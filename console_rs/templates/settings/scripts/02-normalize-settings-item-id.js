@@ -1,6 +1,6 @@
     function normalizeSettingsItemId(itemId) {
       return String(itemId || "").trim().toLowerCase()
-        .replace(/^(?:general|collector|lifecycle|model-policy|model|policy|actor|user|steward|iam-req|azure-group|human-role|iam-policy|integration|service|infra|memory-scope|memory|retention)[:-]/, "");
+        .replace(/^(?:general|collector|lifecycle|model-policy|model|policy|actor|user|session|steward|iam-req|azure-group|human-role|iam-policy|integration|service|infra|memory-scope|memory|retention)[:-]/, "");
     }
 
     function findSettingsDeepLinkItem(panel, targetId) {

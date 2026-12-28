@@ -21,6 +21,7 @@
   const useText = (cap) => (USES[cap] ? t(...USES[cap][1]) : t("이 역할에 연결된 AI 모델입니다.", "The AI model bound to this role."));
   const kind = (tier) => (tier === "T1" ? t("빠른 모델", "Fast model") : tier === "T2" ? t("심층 모델", "Deep model") : t("종류 미지정", "No kind set"));
   const speed = () => ({ label: t("빠른 모델 속도", "Speed of the fast models"), href: "/settings/models#slT1ProbeGroup" });
+  const health = () => ({ label: t("시스템 상태", "System status"), href: "/settings/diagnostics" });
   const usageLink = (id) => ({ label: t("AI 비용과 사용량", "AI cost and usage"), href: window.fdaiV1Selection?.buildItemUrl ? window.fdaiV1Selection.buildItemUrl("llm-cost", id || null) : "/cost/llm" });
 
   // A price of zero with tokens spent means that nobody recorded the price.
@@ -210,7 +211,7 @@
         [t("입력 토큰", "Input tokens"), u ? num(u.prompt_tokens || 0) : "", noCall],
         [t("출력 토큰", "Output tokens"), u ? num(u.completion_tokens || 0) : "", noCall],
       ].filter((f) => f[1] || f[2]),
-      next: state.tone === "live" ? { text: t("할 일은 없습니다.", "Nothing needs to be done."), links: [usageLink(name)] } : { steps: [t("Azure에서 이 모델의 배포가 있는지 확인하세요.", "Check in Azure that this model is deployed.")], links: [speed(), usageLink(name)] },
+      next: state.tone === "live" ? { text: t("할 일은 없습니다.", "Nothing needs to be done."), links: [usageLink(name)] } : { steps: [t("Azure에서 이 모델의 배포가 있는지 확인하세요.", "Check in Azure that this model is deployed.")], links: [speed(), health(), usageLink(name)] },
       refs: [[t("역할 ID", "Role ID"), name], [t("배포 이름", "Deployment"), cap.deployment_name], [t("API 버전", "API version"), (d.endpoint_inventory || []).find((e) => e.deployment === cap.deployment_name)?.api_version]],
     };
   }

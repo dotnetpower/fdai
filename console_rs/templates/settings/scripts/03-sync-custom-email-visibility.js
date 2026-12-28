@@ -397,35 +397,10 @@
       setBadgeElement(document.getElementById("slRuntimeRevBadge"), "neutral", `Live · 미측정 (${msg})`);
     }
 
-    function renderIamUnmeasured(reason) {
-      const msg = reason || "IAM 데이터 미연결";
-      setBadgeElement(document.getElementById("slIamBadge"), "neutral", `Live · 미수집 (${msg})`);
-      const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
-      setTxt("slIamSelfPrincipal", "미수집");
-      setTxt("slIamHumanAccess", "미수집");
-      setTxt("slIamManagedCount", "미수집");
-      setTxt("slIamPendingSummary", "미수집");
-      setTxt("slIamAuditTotal", "미수집");
-      setTxt("slIamUsersTitle", "사용자 · 관측 주체 디렉터리 (미수집)");
-      setTxt("slIamUserTableHeadCol3", "범위 · 활동");
-      const tbody = document.getElementById("slIamUserTbody");
-      if (tbody) {
-        tbody.replaceChildren(createEmptyTableRow(4, `수집된 사용자 및 관측 주체가 없습니다 (${msg}).`));
-      }
-      setTxt("slIamStewardReadiness", "미수집");
-      setTxt("slIamStewardCoverageSummary", "미수집");
-      const stBody = document.getElementById("slIamStewardTbody");
-      if (stBody) {
-        stBody.replaceChildren(createEmptyTableRow(5, `수집된 에이전트 담당자 배정 정보가 없습니다 (${msg}).`));
-      }
-      setTxt("slIamInboxTitle", "권한 요청 · 결정 이력 (미수집)");
-      setBadgeElement(document.getElementById("slIamPendingCount"), "neutral", "미수집");
-      const inboxList = document.getElementById("slIamInboxList");
-      if (inboxList) {
-        inboxList.replaceChildren(
-          createEmptyNoticeBox("수집된 권한 요청 없음", `${msg}: 자가 승인 차단 및 승인자 ≠ 실행자 규칙은 항상 활성입니다.`)
-        );
-      }
+    function renderIamUnmeasured(res) {
+      if (res === READING) return; // the screen shows its own skeleton
+      const status = Number(res?.status) || 0;
+      window.fdaiPeoplePanels.fail("iam", { status: status >= 400 ? status : 0 }, () => hydrateIamPanel());
     }
 
     function renderIntegrationsUnmeasured(reason) {

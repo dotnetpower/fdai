@@ -296,7 +296,7 @@
       } else if (pid === "settings-iam") {
         const cov = document.getElementById("slIamStewardCoverageSummary")?.textContent?.trim();
         const pend = document.getElementById("slIamPendingCount")?.textContent?.trim();
-        if (cov) metrics.push(`15-판테온 담당=${cov}`);
+        if (cov) metrics.push(`에이전트 담당자=${cov}`);
         if (pend) metrics.push(`권한 요청=${pend}`);
       } else if (pid === "settings-integrations") {
         const tr = document.getElementById("slIntPrimaryTransport")?.textContent?.trim();

@@ -76,6 +76,7 @@
       copyTextWithFeedback(ev.currentTarget, draft, tx("변경 요청을 복사했습니다.", "Copied the change request."));
     });
 
+    // The search finds people and agents; the role applies to people.
     function applyIamRoleFilter(opts) {
       const sel = document.getElementById("slIamRoleFilter");
       const searchEl = document.getElementById("slIamUserSearch");
@@ -87,49 +88,29 @@
       if (!opts?.skipUrlSync && getActivePanelId() === "settings-iam") {
         syncSettingsQueryParam({ role: val === "all" ? "" : val, q: rawQ }, { push: false });
       }
-      const tbody = document.getElementById("slIamUserTbody") || document.querySelector("#slIamUserTable tbody");
-      if (!tbody) return;
-      const existingEmpty = document.getElementById("slIamRoleEmptyRow");
-      if (existingEmpty) existingEmpty.remove();
-      const rows = Array.from(tbody.querySelectorAll("tr[data-iam-role]"));
-      let vis = 0;
-      rows.forEach((tr) => {
-        const roleOk = val === "all" || tr.getAttribute("data-iam-role") === val;
-        const textOk = !q || (tr.textContent || "").toLowerCase().includes(q);
-        const ok = roleOk && textOk;
-        tr.hidden = !ok;
-        if (ok) vis += 1;
-      });
-      if (rows.length > 0 && vis === 0) {
+      [["slIamUserTbody", "slIamRoleEmptyRow"], ["slIamActorTbody", "slIamActorEmptyRow"]].forEach(([bodyId, emptyId]) => {
+        const tbody = document.getElementById(bodyId);
+        if (!tbody) return;
+        document.getElementById(emptyId)?.remove();
+        const rows = Array.from(tbody.querySelectorAll("tr[data-sl-item-id]"));
+        rows.forEach((tr) => {
+          const roleOk = val === "all" || !tr.hasAttribute("data-iam-role") || tr.getAttribute("data-iam-role") === val;
+          tr.hidden = !(roleOk && (!q || (tr.textContent || "").toLowerCase().includes(q)));
+        });
+        if (!rows.length || rows.some((tr) => !tr.hidden)) return;
         const tr = document.createElement("tr");
-        tr.id = "slIamRoleEmptyRow";
+        tr.id = emptyId;
         const td = document.createElement("td");
         td.colSpan = 5;
-        td.className = "cell-muted";
-        td.style.textAlign = "center";
-        td.style.padding = "14px";
-        const wrap = document.createElement("div");
-        wrap.className = "toolbar-inline";
-        wrap.style.justifyContent = "center";
-        const msg = document.createElement("span");
-        msg.textContent = q
-          ? `검색어("${q}")와 역할 조건에 일치하는 관측 주체가 없습니다.`
-          : `선택한 역할(${slHumanize.role(val)})에 해당하는 관측 주체가 없습니다.`;
-        const emptyResetBtn = document.createElement("button");
-        emptyResetBtn.type = "button";
-        emptyResetBtn.className = "cs-btn cs-btn-sm";
-        emptyResetBtn.textContent = "필터 초기화";
-        emptyResetBtn.addEventListener("click", () => {
-          if (sel) sel.value = "all";
-          if (searchEl) searchEl.value = "";
-          applyIamRoleFilter();
-        });
-        wrap.append(msg, emptyResetBtn);
-        td.appendChild(wrap);
-        tr.appendChild(td);
-        tbody.appendChild(tr);
-      }
+        td.append(window.FdaiParts.state("empty", { title: tx("조건에 맞는 항목이 없습니다", "Nothing matches") }));
+        tr.append(td);
+        tbody.append(tr);
+      });
     }
+    window.addEventListener("fdai:iam-drawn", () => {
+      applyIamRoleFilter({ skipUrlSync: true });
+      applyIamRequestFilter();
+    });
     document.getElementById("slIamRoleFilter")?.addEventListener("change", () => applyIamRoleFilter());
     document.getElementById("slIamUserSearch")?.addEventListener("input", debounce(() => applyIamRoleFilter(), 220));
     document.getElementById("slIamUserResetBtn")?.addEventListener("click", () => {
@@ -162,21 +143,8 @@
         if (ok) vis += 1;
       });
       if (cards.length > 0 && vis === 0) {
-        const empty = document.createElement("div");
+        const empty = window.FdaiParts.state("empty", { title: tx("조건에 맞는 요청이 없습니다", "No request matches") });
         empty.id = "slIamReqFilterEmpty";
-        empty.className = "sl-empty-notice";
-        const msg = document.createElement("span");
-        msg.textContent = "선택한 검색어 또는 역할 조건에 일치하는 대기 권한 요청이 없습니다.";
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "cs-btn cs-btn-sm";
-        btn.textContent = "필터 초기화";
-        btn.addEventListener("click", () => {
-          if (searchEl) searchEl.value = "";
-          if (roleEl) roleEl.value = "all";
-          applyIamRequestFilter();
-        });
-        empty.append(msg, btn);
         inbox.appendChild(empty);
       }
     }
@@ -199,9 +167,7 @@
       const ready = len >= 20;
       if (cnt) {
         cnt.classList.toggle("is-ready", ready);
-        cnt.textContent = ready
-          ? `✓ 검토 사유 충족 (${len}자 · 승인·반려 가능)`
-          : `${len} / 20자 · 빠른 사유 선택 또는 직접 입력`;
+        cnt.textContent = tx(`${len} / 20자`, `${len} / 20`);
       }
       box?.querySelectorAll(`[data-iam-id="${reqId}"]`).forEach((btn) => {
         btn.disabled = !ready || btn.hasAttribute("data-sl-action-complete");
@@ -224,16 +190,16 @@
         ev.stopPropagation();
         const oid = copyBtn.getAttribute("data-iam-copy-oid") || "";
         if (!oid) return;
-        const orig = copyBtn.textContent || "OID 복사";
+        const orig = copyBtn.textContent || tx("ID 복사", "Copy ID");
         const done = () => {
           copyBtn.textContent = "복사됨 ✓";
-          toast("대상 계정 OID를 클립보드에 복사했습니다.");
+          toast(tx("ID를 복사했습니다.", "Copied the ID."));
           window.setTimeout(() => { copyBtn.textContent = orig; }, 1600);
         };
         if (navigator.clipboard?.writeText) {
           navigator.clipboard.writeText(oid).then(done).catch(() => toast("클립보드 복사에 실패했습니다."));
         } else {
-          toast(`OID: ${oid}`);
+          toast(oid);
         }
         return true;
       }
@@ -290,17 +256,17 @@
           self_owned: false
         });
         if (!res.ok) {
-          toast(`권한 결정 차단 (${res.status}): ${res.data?.message || "정책 위반"}`);
+          toast(res.data?.message || tx("처리하지 못했습니다. 권한이 있는지 확인하고 다시 시도하세요.", "This could not be done. Check your permission and try again."));
           return;
         }
         if (!res.data?.persisted) {
-          toast("권한 결정 검증만 통과했습니다. 읽기 전용 모드에서는 결정 기록을 저장하지 않습니다.");
+          toast(tx("읽기 전용이라 결정을 저장하지 않았습니다.", "This Console is read-only, so the decision was not saved."));
           return;
         }
         const badge = box?.querySelector("[data-iam-req-badge]");
         if (badge) {
-          badge.className = decision === "approve" ? "cs-badge tone-live" : "cs-badge tone-sec";
-          badge.textContent = decision === "approve" ? "승인 완료 (Entra 반영 확인)" : "반려됨";
+          badge.className = `fp-badge tone-${decision === "approve" ? "live" : "neutral"}`;
+          badge.textContent = decision === "approve" ? tx("승인", "Approved") : tx("반려", "Declined");
         }
         box?.querySelectorAll("[data-iam-decide]").forEach((b) => {
           b.setAttribute("data-sl-action-complete", "true");
@@ -308,7 +274,7 @@
         });
         panelHydratedAt.delete("settings-iam");
         await hydrateIamPanel();
-        toast(`${reqId} ${decision === "approve" ? "권한 승인이 기록" : "반려 처리"}되었습니다.`);
+        toast(decision === "approve" ? tx("요청을 승인했습니다.", "The request was approved.") : tx("요청을 반려했습니다.", "The request was declined."));
       });
     });
 

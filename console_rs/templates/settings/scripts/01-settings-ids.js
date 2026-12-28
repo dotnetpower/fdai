@@ -112,51 +112,49 @@
     }
 
     const SETTINGS_ACTION_HELP = [
-      ["[data-sl-save]", "서버 저장 요청", "현재 패널의 설정을 서버에 제출합니다. 영속 저장 여부는 응답으로 확인하며 읽기 전용 검증은 저장 완료가 아닙니다."],
-      ["[data-sl-reset]", "입력 변경 취소", "현재 패널의 저장하지 않은 입력값을 마지막으로 불러온 값으로 되돌립니다. 서버 설정은 변경하지 않습니다."],
-      ["[data-sl-theme], [data-sl-browser-pref]", "브라우저 로컬 설정", "이 브라우저의 표시 환경만 저장합니다. 계정 설정이나 서버 정책은 변경하지 않습니다."],
-      ["#slGeneralDefaultsBtn, #slGeneralDefaultsYesBtn", "계정 설정 기본값 입력", "2단계 확인 후 계정 설정 입력값을 기본값으로 채웁니다. 별도의 서버 저장 요청 전에는 반영되지 않습니다."],
-      ["#slCopyT2DraftBtn, #slIamAzureCopyBtn", "읽기 전용 초안 복사", "클립보드에 초안만 복사합니다. 설정 저장, Terraform 실행 또는 Azure 권한 변경은 하지 않습니다."],
+      ["[data-sl-save]", ["저장", "Save"], ["이 화면에서 바꾼 값을 저장합니다.", "Saves what you changed on this screen."]],
+      ["[data-sl-reset]", ["되돌리기", "Undo"], ["저장하지 않은 값을 처음 상태로 되돌립니다.", "Puts back the values that you have not saved."]],
+      ["[data-sl-theme], [data-sl-browser-pref]", ["이 브라우저에만 저장", "Saved in this browser"], ["이 브라우저의 화면 표시만 바뀝니다.", "Only changes how this browser shows the Console."]],
+      ["#slGeneralDefaultsBtn, #slGeneralDefaultsYesBtn", ["기본값으로 채우기", "Fill in the defaults"], ["계정 설정을 기본값으로 채웁니다. 저장을 눌러야 적용됩니다.", "Fills in the default account settings. They apply once you save."]],
+      ["#slCopyT2DraftBtn, #slIamAzureCopyBtn", ["복사", "Copy"], ["내용만 복사합니다. 설정이나 Azure 권한은 바뀌지 않습니다.", "Only copies the text. No setting or Azure permission changes."]],
       ["#slDiagCopyBtn", "마스킹된 진단 요약 복사", "시크릿과 DSN을 제외한 진단 요약을 클립보드에 복사합니다. 시스템 상태는 변경하지 않습니다."],
-      ["#slValidateT2Btn", "T2 정책 검증", "선택한 모델 조합의 서버 안전 규칙을 검사합니다. 모델 호출이나 배포 변경은 하지 않습니다."],
-      ["#slIamAzureSaveBtn", "Azure IAM 초안 저장 요청", "권한 그룹 초안을 검사하고 허용된 경우 감사 기록과 함께 저장합니다. Azure 권한은 직접 변경하지 않습니다."],
-      ["#slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn", "IAM 기록 저장 요청", "입력한 대상과 범위에 대한 역할, 담당자 또는 권한 요청 기록을 서버에 제출합니다. 서버 권한 검증은 그대로 적용됩니다."],
-      ["[data-iam-decide]", "권한 요청 검토 결정", "선택한 권한 요청을 승인하거나 반려합니다. 확인 후 운영 이력에 기록하며 Entra ID 앱 역할 반영을 별도 확인합니다."],
+      ["#slValidateT2Btn", ["이 조합 확인", "Check this pair"], ["고른 두 모델을 함께 쓸 수 있는지 확인합니다. 모델을 호출하지 않습니다.", "Checks that the two models can be used together. No model is called."]],
+      ["#slIamAzureSaveBtn", ["초안 저장", "Save the draft"], ["권한 초안을 저장합니다. Azure 권한은 Terraform으로 배포할 때 바뀝니다.", "Saves the draft. Permissions in Azure change when you deploy with Terraform."]],
+      ["#slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn", ["저장", "Save"], ["입력한 내용을 저장하고 운영 이력에 남깁니다.", "Saves what you entered and records it in the audit history."]],
+      ["[data-iam-decide]", ["권한 요청 검토", "Review the request"], ["이 요청을 승인하거나 반려하고 운영 이력에 남깁니다.", "Approves or declines the request and records it in the audit history."]],
       ["[data-mem-del-ask], [data-mem-del-yes]", "선택한 메모 삭제 요청", "2단계 확인 후 선택한 운영 메모의 삭제 요청을 제출합니다. 다른 메모와 원본 운영 근거는 대상이 아닙니다."],
       ["[data-mem-extend]", "선택한 메모 기한 연장 요청", "선택한 운영 메모의 보존 기한을 14일 연장하도록 요청합니다. 실제 기한은 다시 불러온 기록으로 확인합니다."],
       ["#slMemoryResetBtn, #slCollectorToolbarResetBtn, #slIamUserResetBtn, [data-sl-memory-reset]", "화면 필터 초기화", "검색어와 범위 필터만 초기화합니다. 저장된 데이터는 삭제하거나 변경하지 않습니다."],
-      ["[data-sl-webhook-test], #slWebhookProbeBtn, #slA1TestBtn", "연결 안전 경계 검사", "입력한 연결의 안전 경계를 검사합니다. 원격 전송 미측정과 경계 검증 결과를 구분하며 연결 성공을 추정하지 않습니다."],
-      ["#slA1PlanBtn", "승인 연결 계획 질문", "채팅에 보호 계획 작성 요청을 넣습니다. 승인 채널을 활성화하거나 서버에 계획을 저장하지 않습니다."],
-      ["[data-sl-switch]", "저장 전 설정 입력", "현재 패널의 입력값만 바꿉니다. 별도의 저장 요청과 서버 검증 전에는 계정 또는 운영 정책에 반영하지 않습니다."],
+      ["[data-sl-webhook-test], #slWebhookProbeBtn, #slA1TestBtn", ["연결 확인", "Check the connection"], ["입력한 주소가 안전하고 쓸 수 있는지 확인합니다. 메시지는 보내지 않습니다.", "Checks that the address is safe and can be used. No message is sent."]],
+      ["#slA1PlanBtn", ["채팅에 묻기", "Ask in chat"], ["연결 순서를 채팅에 묻습니다. 설정은 바뀌지 않습니다.", "Asks in chat how to connect. No setting changes."]],
+      ["[data-sl-switch]", ["저장 전 값", "Not saved yet"], ["값만 바꿉니다. 저장을 눌러야 적용됩니다.", "Only changes the value here. It applies once you save."]],
       ["#slEnvRefreshBtn, #slDiagRefreshBtn, #slBoundaryRetryBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
-      ["[data-sl-mask-toggle]", "마스킹된 연동 주소 표시", "서버가 제공한 표시용 주소를 잠시 보여 주거나 숨깁니다. 시크릿을 조회하거나 연결 설정을 저장하지 않습니다."],
-      ["[data-email-preview-mode]", "알림 미리보기 표시 형식", "현재 화면의 알림 미리보기를 HTML 또는 텍스트로 전환합니다. 이메일을 발송하지 않습니다."],
-      ["#slModelAddBtn", "AI 모델 배포 등록", "입력한 공급자·모델 배포를 카탈로그와 T1/T2 선택 후보에 추가합니다. 비밀키는 저장하지 않으며 프로덕션 엔드포인트를 직접 교체하지 않습니다."],
-      ["[data-model-del]", "등록 모델 배포 삭제", "2단계 확인 후 사용자가 등록한 모델 배포만 카탈로그에서 삭제합니다. 시스템 관측 배포는 보호됩니다."],
+      ["[data-sl-mask-toggle]", ["주소 보기", "Show the address"], ["저장된 주소를 가린 채로 보여 주거나 숨깁니다.", "Shows or hides the masked address."]],
+      ["[data-email-preview-mode]", ["미리보기 형식", "Preview format"], ["미리보기 모양만 바꿉니다. 메일은 보내지 않습니다.", "Only changes the preview. No email is sent."]],
+      ["#slModelAddBtn", ["모델 등록", "Add the model"], ["이 모델을 목록에 넣어 역할별 모델로 고를 수 있게 합니다. 지금 쓰는 모델은 바뀌지 않습니다.", "Adds the model to the list so that you can choose it. The models in use do not change."]],
+      ["[data-model-del]", ["목록에서 빼기", "Remove from the list"], ["직접 등록한 모델을 목록에서 뺍니다. Azure에 있는 모델은 지우지 않습니다.", "Removes a model that you added. The model in Azure stays."]],
       ["#slMemCreateBtn", "운영 참조 메모 등록", "선택한 범위에 참조 전용 운영 메모를 등록합니다. 실행·승인 권한은 부여하지 않으며 비밀키·개인정보는 차단됩니다."],
       ["#slCollectorMoreBtn", "수집기 목록 펼치기", "추가 정상 수집기 목록의 표시만 전환합니다. 저장된 설정은 변경하지 않습니다."],
       ["#slMemoryPolicyModalBtn, #slMemModalConfirmBtn", "보존 정책 안내 확인", "운영 메모 보존·삭제 안전 규칙을 읽고 확인합니다. 메모나 보존 기한은 변경하지 않습니다."],
       ["#slGeneralDefaultsNoBtn, [data-mem-del-no], #slMemModalCancelBtn, #slMemModalCloseBtn, #slStayHereBtn", "요청 없이 닫기", "열린 확인 또는 안내를 닫습니다. 서버에 변경 요청을 보내지 않습니다."],
-      ["#slDiscardAndGoBtn", "입력 변경 취소 후 이동", "현재 패널에서 저장하지 않은 입력값을 되돌린 뒤 선택한 패널로 이동합니다. 서버 설정은 변경하지 않습니다."],
+      ["#slDiscardAndGoBtn", ["저장하지 않고 이동", "Leave without saving"], ["바꾼 값을 버리고 고른 화면으로 이동합니다.", "Drops your changes and opens the chosen screen."]],
       ["#slCloseSettingsBtn", "설정 닫기 (Esc)", "설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다."],
     ];
 
     function annotateSettingsActions(root = document) {
+      const say = (text) => (Array.isArray(text) ? tx(...text) : text);
       SETTINGS_ACTION_HELP.forEach(([selector, title, body]) => {
         root.querySelectorAll(selector).forEach((button) => {
-          button.setAttribute("data-ut-title", title);
-          button.setAttribute("data-ut-body", body);
+          button.setAttribute("data-ut-title", say(title));
+          button.setAttribute("data-ut-body", say(body));
           button.setAttribute("data-ut-tone", "neutral");
         });
       });
-      root.querySelectorAll("[data-sl-webhook-test], [data-mem-extend], #slIamUserResetBtn, #slGeneralDefaultsBtn, #slIamAzureSaveBtn").forEach((button) => {
+      root.querySelectorAll("[data-sl-webhook-test], [data-mem-extend]").forEach((button) => {
         if (button.getAttribute("aria-busy") === "true") return;
         const trBtn = (ko) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko) : ko);
-        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = trBtn("연결 경계 검사");
+        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = tx("연결 확인", "Check");
         else if (button.hasAttribute("data-mem-extend")) button.textContent = trBtn("기한 연장 요청 (+14일)");
-        else if (button.id === "slIamUserResetBtn") button.textContent = trBtn("필터 초기화");
-        else if (button.id === "slGeneralDefaultsBtn") button.textContent = trBtn("계정 기본값 채우기");
-        else if (button.id === "slIamAzureSaveBtn") button.textContent = trBtn("IAM 초안 저장 요청");
       });
     }
 
@@ -167,7 +165,7 @@
       const box = document.createElement("div");
       box.className = "sl-inline-confirm sl-action-confirm";
       box.setAttribute("role", "group");
-      box.setAttribute("aria-label", "설정 변경 영향 확인");
+      box.setAttribute("aria-label", tx("저장하기 전에 확인", "Confirm before saving"));
       const text = document.createElement("p");
       const row = button.closest("[data-iam-req], [data-mem-row]");
       const panel = button.closest("[data-panel-id]");
@@ -178,21 +176,21 @@
         const subjectText = row?.querySelector(".sl-iam-req-subject")?.textContent?.trim() || iamReqId;
         const roleText = row?.querySelector(".sl-iam-role-pill")?.textContent?.trim() || "";
         text.textContent = iamDecide === "approve"
-          ? `${subjectText} 대상 ${roleText} 권한 요청(${iamReqId})을 승인합니다. 운영 이력에 즉시 기록되며 Entra ID 앱 역할 반영을 별도 확인하세요.`
-          : `${subjectText} 대상 ${roleText} 권한 요청(${iamReqId})을 반려합니다. 반려 사유가 운영 이력에 기록됩니다.`;
+          ? tx(`${subjectText}의 ${roleText} 권한 요청을 승인합니다. 실제 역할은 Entra ID에 반영된 뒤 바뀝니다.`, `Approve the ${roleText} role for ${subjectText}. The role changes once Entra ID applies it.`)
+          : tx(`${subjectText}의 ${roleText} 권한 요청을 반려합니다. 이유는 운영 이력에 남습니다.`, `Decline the ${roleText} role for ${subjectText}. The reason stays in the audit history.`);
       } else {
-        text.textContent = `영향 범위: ${iamReqId || row?.getAttribute("data-mem-id") || panel?.getAttribute("data-panel-title") || "현재 설정"} · ${button.getAttribute("data-ut-body")}`;
+        text.textContent = button.getAttribute("data-ut-body") || "";
       }
       const tools = document.createElement("div");
       tools.className = "toolbar-inline";
       const yes = document.createElement("button");
       yes.type = "button";
       yes.className = "cs-btn cs-btn-sm cs-btn-accent";
-      yes.textContent = iamDecide === "approve" ? "권한 승인 확정" : (iamDecide === "reject" ? "권한 반려 확정" : "영향 확인 후 요청");
+      yes.textContent = iamDecide === "approve" ? tx("승인", "Approve") : iamDecide === "reject" ? tx("반려", "Decline") : button.hasAttribute("data-model-del") ? tx("빼기", "Remove") : button.hasAttribute("data-mem-extend") ? tx("연장", "Extend") : tx("저장", "Save");
       const no = document.createElement("button");
       no.type = "button";
       no.className = "cs-btn cs-btn-sm";
-      no.textContent = "취소";
+      no.textContent = tx("취소", "Cancel");
       const close = (restoreFocus = false) => {
         box.remove();
         button.hidden = false;
@@ -204,7 +202,7 @@
       yes.addEventListener("click", () => {
         close();
         if (!button.isConnected || button.disabled) {
-          toast("입력 상태가 바뀌었습니다. 값을 확인한 뒤 다시 요청하세요.");
+          toast(tx("그사이 값이 바뀌었습니다. 확인하고 다시 눌러 주세요.", "The values changed meanwhile. Check them and try again."));
           return;
         }
         confirmedSettingsActions.add(button);
@@ -808,7 +806,7 @@
       if (id.startsWith("scope:") || id.startsWith("onb:") || id.startsWith("onboarding:")) return "settings-scope";
       if (id.startsWith("model:") || id.startsWith("model-policy:")) return "settings-models";
       if (id.startsWith("policy:")) return "settings-runtime";
-      if (id.startsWith("actor:") || id.startsWith("user:") || id.startsWith("steward:") || id.startsWith("iam-") || id.startsWith("azure-group:") || id.startsWith("human-role:")) return "settings-iam";
+      if (id.startsWith("actor:") || id.startsWith("user:") || id.startsWith("session:") || id.startsWith("steward:") || id.startsWith("iam-") || id.startsWith("azure-group:") || id.startsWith("human-role:")) return "settings-iam";
       if (id.startsWith("integration:") || id.startsWith("deliv:")) return "settings-integrations";
       if (id.startsWith("service:") || id.startsWith("infra:")) return "settings-diagnostics";
       if (id.startsWith("memory:") || id.startsWith("memory-scope:") || id.startsWith("retention:")) return "settings-memory";
@@ -1456,7 +1454,7 @@
       const badge = item.badge || { text: sanitizeDrawerText(item.badgeText || ""), tone: item.badgeTone || "neutral" };
       const title = sanitizeDrawerText(item.title || itemId);
       const panelTitle = document.getElementById("activePanelTitle")?.textContent?.trim() || tx("설정", "Settings");
-      const context = { source_domain: "settings_labs", source_panel: panelId, entity_kind: itemId.split(":")[0], entity_id: itemId, display_title: title, ...item.context };
+      const context = { source_domain: "settings_labs", source_panel: panelId, entity_kind: "setting", entity_id: itemId, display_title: title, ...item.context };
       const opened = window.FdaiParts.drawer.open({
         id: itemId,
         title,
