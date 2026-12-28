@@ -2011,7 +2011,7 @@
     } catch { updateThemeToggleUi(); }
   }
   let status = null, csrf = "", connected = false, pending = false, loading = false;
-  let authenticating = false, sessionVersion = 0, statusTask = null;
+  let authenticating = false, sessionVersion = 0, commandCount = 0, statusTask = null;
   let timer = null, liveTickerTimer = null, observedAt = null, reviewKey = "", accountKey = "", noticeKey = "", noticeDetail = "";
   let baseElapsedSeconds = null, baseElapsedObservedMs = 0, userPickedAuthMode = false;
   function isManagedIdentityPrincipal(principal) {
@@ -2816,6 +2816,8 @@
   let networkModeTouched = false;
   let checkingNetwork = false;
   let preservedConsoleAllowedCidrs = "";
+  // Set while the status still names an environment that the operator already cleared from the form.
+  let allowedCidrsDiscarded = false;
   function getSelectedNetworkMode() {
     return qs('input[name="network-access-mode"]:checked')?.value || status?.guided_profile?.network_access_mode || "public";
   }
@@ -3524,7 +3526,7 @@
       }
       const cidrsInp = $("console-allowed-cidrs");
       if (cidrsInp && document.activeElement !== cidrsInp) {
-        const srvCidrs = (status?.guided_profile?.console_allowed_cidrs || "").trim();
+        const srvCidrs = allowedCidrsDiscarded ? "" : (status?.guided_profile?.console_allowed_cidrs || "").trim();
         if (srvCidrs) {
           cidrsInp.value = srvCidrs;
           preservedConsoleAllowedCidrs = srvCidrs;
@@ -6812,13 +6814,16 @@
   function loadStatus(isManual = false) {
     if (destroyed || pending || authenticating) return Promise.resolve();
     if (statusTask) return statusTask;
-    const version = sessionVersion;
+    const version = sessionVersion, commands = commandCount;
     statusTask = (async () => {
       if (isManual && $("refresh")) { loading = true; $("refresh").disabled = true; }
       try {
         const data = await request("status");
         if (destroyed || version !== sessionVersion) return;
         if (!validStatus(data)) throw new Error(text("invalid"));
+        // This answer was on its way before the last command, so it describes the state before it.
+        if (commands !== commandCount) return;
+        allowedCidrsDiscarded = false;
         // A restarted Hub counts from 1 again, so the messages of this page move before its first line.
         if (data.log_seq < hubLogSeq()) { hubLogs = []; pageLogs.forEach(entry => { entry.seq %= 1; }); }
         status = data; csrf = data.csrf_token; connected = true; observedAt = new Date();
@@ -6851,7 +6856,7 @@
   let pendingAction = "";
   async function mutate(path, body) {
     if (pending || !connected) return;
-    pending = true; pendingAction = body?.action || ""; clearTimeout(timer); notice(""); controls();
+    pending = true; commandCount += 1; pendingAction = body?.action || ""; clearTimeout(timer); notice(""); controls();
     const isReadOnlyRefresh = path === "actions" && (body?.action === "refresh" || body?.action === "accounts");
     let timedOutReadOnly = false;
     const stopAction = path === "abort" || (path === "actions" && ["cancel", "kill_orphan"].includes(body?.action));
@@ -6875,6 +6880,7 @@
       }
     }
     finally {
+      if (statusTask) await statusTask;
       pending = false;
       await loadStatus(false);
       if (afterResetNotice) {
@@ -8391,6 +8397,7 @@
   function clearPerEnvironmentTargetInputs({ clearAllowedCidrs = true } = {}) {
     if (clearAllowedCidrs) {
       preservedConsoleAllowedCidrs = "";
+      allowedCidrsDiscarded = true;
       if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
     }
     for (const id of [
@@ -8432,6 +8439,7 @@
       if (consoleTarget) consoleTarget.checked = true;
     } else if (clearAllowedCidrs) {
       preservedConsoleAllowedCidrs = "";
+      allowedCidrsDiscarded = true;
       if ($("console-allowed-cidrs")) $("console-allowed-cidrs").value = "";
     } else {
       capturePreservedAllowedCidrs();
