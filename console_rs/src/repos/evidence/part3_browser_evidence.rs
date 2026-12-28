@@ -38,25 +38,24 @@ pub async fn fetch_rca(
          FROM operator_incident_projection {inc_where} \
          ORDER BY last_seq DESC, correlation_id ASC LIMIT 15"
     );
-    let trans_sql = "(SELECT transition_id, subject_ref, subject_type, state_type, \
+    // A state transition belongs to an incident by its correlation id. One without it was unrelated only
+    // when it happened in the hour before: an older record says nothing about the incident.
+    let trans_sql = "SELECT transition_id, subject_ref, subject_type, state_type, \
         from_state, to_state, lane, authority, \
-        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS eff_ts, \
+        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
         source_identity, completeness_basis_points, \
         COALESCE(array_to_string(correlation_refs, ','), ''), \
-        COALESCE(array_to_string(evidence_refs, ','), '') \
-        FROM operational_state_transition \
-        WHERE EXISTS (SELECT 1 FROM operator_incident_projection p WHERE p.correlation_id = ANY(correlation_refs)) \
-        ORDER BY effective_at DESC LIMIT 20) \
-        UNION \
-        (SELECT transition_id, subject_ref, subject_type, state_type, \
-        from_state, to_state, lane, authority, \
-        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS eff_ts, \
-        source_identity, completeness_basis_points, \
-        COALESCE(array_to_string(correlation_refs, ','), ''), \
-        COALESCE(array_to_string(evidence_refs, ','), '') \
-        FROM operational_state_transition \
-        ORDER BY effective_at DESC LIMIT 20) \
-        ORDER BY eff_ts DESC LIMIT 30";
+        COALESCE(array_to_string(evidence_refs, ','), ''), before.incidents \
+        FROM operational_state_transition CROSS JOIN LATERAL ( \
+          SELECT COALESCE(string_agg(DISTINCT p.correlation_id, ','), '') AS incidents \
+          FROM operator_incident_projection p \
+          WHERE CASE WHEN p.canonical_opened_at ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d' \
+            THEN (left(p.canonical_opened_at, 19) || 'Z')::timestamptz \
+              BETWEEN effective_at AND effective_at + interval '1 hour' \
+            ELSE false END) before \
+        WHERE before.incidents <> '' OR EXISTS (SELECT 1 FROM operator_incident_projection p \
+          WHERE p.correlation_id = ANY(correlation_refs)) \
+        ORDER BY effective_at DESC LIMIT 30";
     let hyp_sql = "SELECT seq, COALESCE(correlation_id, ''), \
         COALESCE(entry->>'rule_id', ''), COALESCE(entry->>'rca_cause', ''), \
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -168,10 +167,23 @@ pub async fn fetch_rca(
                 "source_identity": cell_str(r, 9),
                 "completeness_bps": cell_i64(r, 10).unwrap_or(0),
                 "correlation_refs": cell_str(r, 11),
-                "evidence_refs": cell_str(r, 12)
+                "evidence_refs": cell_str(r, 12),
+                "incidents_after": cell_str(r, 13)
             })
         })
         .collect();
+
+    let excluded_for = |corr: &str| -> Vec<Value> {
+        let names = |t: &Value, key: &str| {
+            t.get(key).and_then(Value::as_str).is_some_and(|c| csv_contains_exact_token(c, corr))
+        };
+        transitions
+            .iter()
+            .filter(|t| names(t, "incidents_after") && !names(t, "correlation_refs"))
+            .take(5)
+            .cloned()
+            .collect()
+    };
 
     let hypotheses: Vec<Value> = hyp_res
         .map(|hr| {
@@ -311,16 +323,7 @@ pub async fn fetch_rca(
         let target_hint = format!("{raw_title} {summary}");
         let t_icon = target_icon_for(&target_hint, &vertical);
 
-        let excluded_transitions: Vec<Value> = transitions
-            .iter()
-            .filter(|t| {
-                !t.get("correlation_refs")
-                    .and_then(Value::as_str)
-                    .is_some_and(|c| csv_contains_exact_token(c, &corr))
-            })
-            .take(5)
-            .cloned()
-            .collect();
+        let excluded_transitions = excluded_for(&corr);
 
         let causal_gates = vec![
             json!({
@@ -359,7 +362,7 @@ pub async fn fetch_rca(
             json!({
                 "key": "exclusion",
                 "label": "비인과 이벤트 배제",
-                "status": "met",
+                "status": if excluded_transitions.is_empty() { "not-measured" } else { "met" },
                 "detail": format!("Excluded {} unrelated concurrent state transition(s)", excluded_transitions.len()),
                 "detail_ko": format!("동시 관측 무관 전이 {}건 원인에서 분리", excluded_transitions.len())
             }),
@@ -591,6 +594,8 @@ pub async fn fetch_rca(
                 .cloned()
                 .collect();
             let has_hyp_trans = !hyp_matched_trans.is_empty();
+            let hyp_excluded = excluded_for(&h_corr);
+            let hyp_excluded_count = hyp_excluded.len();
             let direct_affected_val = if h_target.is_empty() {
                 Value::Null
             } else {
@@ -620,16 +625,7 @@ pub async fn fetch_rca(
                 "correlation_is_not_causation": true,
                 "matched_transitions": hyp_matched_trans,
                 "matched_hypotheses": [h.clone()],
-                "excluded_transitions": transitions
-                    .iter()
-                    .filter(|t| {
-                        !t.get("correlation_refs")
-                            .and_then(Value::as_str)
-                            .is_some_and(|c| csv_contains_exact_token(c, &h_corr))
-                    })
-                    .take(3)
-                    .cloned()
-                    .collect::<Vec<_>>(),
+                "excluded_transitions": hyp_excluded,
                 "timeline_transitions": [],
                 "causal_gates": [
                     {
@@ -653,7 +649,7 @@ pub async fn fetch_rca(
                         }
                     },
                     { "key": "evidence", "label": "Independent observation evidence", "label_ko": "독립 관측 근거", "status": "met", "detail": format!("audit_log #{h_seq} (rca.hypothesis) immutable seal · {repeat_count} repeat(s)"), "detail_ko": format!("audit_log #{h_seq} (rca.hypothesis) 불변 봉인 · 반복 {repeat_count}건") },
-                    { "key": "exclusion", "label": "Non-causal exclusion", "label_ko": "비인과 이벤트 배제", "status": "met", "detail": format!("Excluded {} unrelated concurrent transition(s)", transitions.len().min(3)), "detail_ko": format!("무관한 동시 상태 전이 {}건 분리", transitions.len().min(3)) }
+                    { "key": "exclusion", "label": "Non-causal exclusion", "label_ko": "비인과 이벤트 배제", "status": if hyp_excluded_count == 0 { "not-measured" } else { "met" }, "detail": format!("Excluded {hyp_excluded_count} unrelated concurrent transition(s)"), "detail_ko": format!("무관한 동시 상태 전이 {hyp_excluded_count}건 분리") }
                 ],
                 "timeline_events": [
                     { "offset": format!("#{h_seq}"), "kind": "hypothesis", "title": format!("{rule_ko} 위반 식별"), "source": h.get("actor_role").and_then(Value::as_str).unwrap_or("원인 분석 엔진 (Mimir)"), "timestamp": created_at, "is_causal": true }
@@ -982,6 +978,7 @@ pub async fn fetch_reports(
     let analyzer_where = analyzer_findings_where(one_scope);
     let open_where = open_findings_where(one_scope);
     let q_win_iv = pg_quote_literal(win_iv);
+    let change_where = recorded_change_where_sql!();
     let counts_sql = format!(
         "SELECT \
          (SELECT count(*) FROM audit_log), \
@@ -989,7 +986,7 @@ pub async fn fetch_reports(
          (SELECT count(*) FROM process_event), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where}), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where} AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
-         (SELECT count(*) FROM operational_state_transition), \
+         (SELECT count(*) FROM ontology_resource WHERE {change_where}), \
          (SELECT count(*) FROM browser_evidence_artifact), \
          (SELECT count(*) FROM conversation_outbound_delivery), \
          (SELECT count(*) FROM audit_log WHERE created_at >= NOW() - CAST({q_win_iv} AS interval)), \

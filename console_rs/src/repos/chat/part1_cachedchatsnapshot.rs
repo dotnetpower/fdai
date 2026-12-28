@@ -78,12 +78,13 @@ pub struct ChatChangeSummaryRow {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct ChatTransitionRow {
-    pub subject_type: String,
-    pub state_type: String,
-    pub from_state: String,
-    pub to_state: String,
-    pub recorded_at: String,
+pub struct ChatRecordedChangeRow {
+    pub target_ref: String,
+    /// What changed, in Korean.
+    pub what: String,
+    /// Empty when Azure names nobody.
+    pub who: String,
+    pub at: String,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -246,7 +247,7 @@ pub struct ChatDbEvidence {
     pub oldest_resource_updated_at: String,
     pub newest_resource_updated_at: String,
     pub recent_changes: Vec<ChatChangeSummaryRow>,
-    pub recent_transitions: Vec<ChatTransitionRow>,
+    pub recent_transitions: Vec<ChatRecordedChangeRow>,
     pub scoped_rg_name: String,
     pub scoped_rg_type_counts: Vec<(String, i64)>,
     pub scoped_rg_resources: Vec<ChatResourceStateRow>,

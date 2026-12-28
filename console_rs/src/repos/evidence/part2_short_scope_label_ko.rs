@@ -102,14 +102,18 @@ pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
 }
 
 pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
-    let counts_sql = "SELECT \
+    let counts_sql = concat!(
+        "SELECT \
         (SELECT count(*) FROM audit_log), \
         (SELECT count(*) FROM process_event), \
         (SELECT count(*) FROM operator_incident_projection), \
-        (SELECT count(*) FROM operational_state_transition), \
+        (SELECT count(*) FROM ontology_resource WHERE ",
+        recorded_change_where_sql!(),
+        "), \
         (SELECT count(*) FROM operational_retention_policy), \
         (SELECT count(*) FROM browser_evidence_artifact), \
-        (SELECT count(*) FROM conversation_outbound_delivery)";
+        (SELECT count(*) FROM conversation_outbound_delivery)"
+    );
 
     let (counts_res, head_res, (ontology_resources, available_scopes)) = tokio::join!(
         db.query_single_readonly(counts_sql),
@@ -194,7 +198,7 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
             "audit_log": audit_total,
             "process_event": process_events,
             "operator_incident_projection": incidents,
-            "operational_state_transition": transitions,
+            "recorded_changes": transitions,
             "operational_retention_policy": retention_policies,
             "browser_evidence_artifact": browser_artifacts,
             "conversation_outbound_delivery": conversations,

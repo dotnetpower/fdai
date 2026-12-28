@@ -1367,13 +1367,7 @@
               { x1: 208, x2: 282, label: "규칙 일치" },
               { x1: 478, x2: 552, label: h.severity ? hzSeverity(h.severity) : "기록" }
             ],
-            excluded: transitions.slice(0, 3).map(function (tr, ei) {
-              return {
-                id: "ex-hyp-" + hSeq + "-" + ei,
-                title: hzResourceType(tr.subject_short || "관측 대상") + " (" + hzMode(tr.from_state) + " → " + hzMode(tr.to_state) + ")",
-                reason: hzTimestamp(pickEventTimestamp(tr)) + "에 동시 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다."
-              };
-            }),
+            excluded: [],
             citations: [
               { sourceTag: "감사 #" + hSeq, title: ruleKo, summary: causeRaw, timestamp: h.created_at || "", tab: "audit", auditSeq: hSeq }
             ],

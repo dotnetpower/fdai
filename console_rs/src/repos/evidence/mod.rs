@@ -6,6 +6,8 @@ use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use crate::repos::recorded_changes::recorded_change_where_sql;
+
 mod audit_scope;
 pub(crate) use audit_scope::adopt_upstream_audit_paging;
 mod incident_changes;
@@ -53,3 +55,5 @@ pub mod site_login_probe;
 
 #[cfg(test)]
 mod conversation_owner_tests;
+#[cfg(test)]
+mod rca_exclusion_pg_tests;

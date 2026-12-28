@@ -5,7 +5,7 @@ use super::*;
 
 #[test]
 pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_recent_changes() {
-    use crate::repos::chat::{ChatChangeSummaryRow, ChatResourceStateRow, ChatTransitionRow};
+    use crate::repos::chat::{ChatChangeSummaryRow, ChatRecordedChangeRow, ChatResourceStateRow};
 
     // All 8 core SRE Agent parity questions must classify as Operational (never GeneralOpenEnded)
     for q in [
@@ -108,12 +108,11 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
             updated_count: 5,
             latest_updated_at: "2026-11-28T13:32:30Z".to_string(),
         }],
-        recent_transitions: vec![ChatTransitionRow {
-            subject_type: "Resource".to_string(),
-            state_type: "resource.operational_state".to_string(),
-            from_state: "ready".to_string(),
-            to_state: "stopped".to_string(),
-            recorded_at: "2026-11-06T15:15:07Z".to_string(),
+        recent_transitions: vec![ChatRecordedChangeRow {
+            target_ref: "rg-db/psql-1".to_string(),
+            what: "설정 변경".to_string(),
+            who: String::new(),
+            at: "2026-11-28T13:30:00Z".to_string(),
         }],
         ..Default::default()
     };
@@ -150,6 +149,8 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
     let ch_ctx = build_upstream_evidence_context(&ch_req, &db_ev);
     assert!(ch_ctx.chars().count() < 6000);
     assert!(ch_ctx.contains("total_updated_resources=142"));
+    assert!(ch_ctx.contains("- rg-db/psql-1 : 설정 변경 at 2026-11-28T13:30:00Z"), "{ch_ctx}");
+    assert!(ch_ctx.contains("by not recorded"));
     assert!(ch_ctx.contains("Azure Activity Log"));
     let (ch_ans, _, ch_prop, _, ch_topic) = build_db_grounded_reply(&ch_req, &db_ev);
     assert_eq!(ch_topic, "recent_changes");

@@ -199,7 +199,7 @@ pub(super) fn build_chat_trajectory_with_timings(
                 )
             } else if topic_tag == "recent_changes" {
                 format!(
-                    "실측 변경·신선도 조회: 최근 24시간 갱신 {}건 · 상태 전이 {}건 · 감사 {}건",
+                    "실측 변경·신선도 조회: 최근 24시간 갱신 {}건 · 리소스 변경 {}건 · 감사 {}건",
                     ev.resources_updated_24h, ev.transitions_24h, ev.audits_24h
                 )
             } else if topic_tag == "iam_identity" {

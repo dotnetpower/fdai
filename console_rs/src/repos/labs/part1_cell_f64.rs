@@ -66,25 +66,6 @@ pub(super) fn format_pct(numerator: i64, denominator: i64) -> Option<f64> {
     Some((ratio * 10.0).round() / 10.0)
 }
 
-pub(super) fn humanize_state_ko(raw: &str) -> &'static str {
-    match raw.trim().to_ascii_lowercase().as_str() {
-        "available" | "ready" | "running" | "healthy" => "정상 가용",
-        "degraded" => "성능 저하",
-        "stopped" | "unavailable" | "failed" => "중지/장애",
-        "unknown" | "" => "확인 불가",
-        _ => "관측 상태",
-    }
-}
-
-pub(super) fn humanize_state_type_ko(raw: &str) -> &'static str {
-    match raw.trim() {
-        "resource.availability_state" => "가용성 상태",
-        "resource.health_state" => "헬스 상태",
-        "resource.provisioning_state" => "프로비저닝 상태",
-        _ => "운영 상태 전환",
-    }
-}
-
 pub(super) fn humanize_mechanism_ko(raw: &str) -> String {
     match raw.trim() {
         "kubernetes_dependency_evaluation_provider" => String::from("쿠버네티스 의존성 평가"),
@@ -224,6 +205,25 @@ pub(super) fn humanize_rule_ko(rule_id: &str, rtype: &str) -> String {
     }
 }
 
+/// The latest changes for a table. A change has no state before and after it.
+fn recent_change_rows(rows: &[Vec<Option<String>>], limit: usize) -> Vec<Value> {
+    recorded_changes::latest(rows, limit)
+        .into_iter()
+        .map(|change| {
+            json!({
+                "transition_id": short_digest(&change.id),
+                "raw_transition_id": change.id,
+                "subject": short_subject_name(&change.target_ref),
+                "subject_ref": change.target_ref,
+                "display_state_type": "리소스 변경",
+                "change_text": change.what,
+                "changed_by": change.who,
+                "recorded_at": change.at
+            })
+        })
+        .collect()
+}
+
 /// Panel 1 (`labs`): Summary across all 7 sandbox experiment workbenches.
 pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
     let (batches, trans_total, trans, coverage, ontology, llm, conv_eval, kv_counts, extra_counts) =
@@ -233,13 +233,8 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                  COALESCE(to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                  FROM operational_state_transition_batch",
             ),
-            db.query_single_readonly("SELECT count(*) FROM operational_state_transition"),
-            db.query_single_readonly(
-                "SELECT transition_id, subject_ref, state_type, COALESCE(from_state, ''), to_state, \
-                 to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                 lane, authority, completeness_basis_points \
-                 FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 30",
-            ),
+            db.query_single_readonly(recorded_changes::COUNT_SQL),
+            db.query_single_readonly(recorded_changes::LATEST_SQL),
             db.query_single_readonly(
                 "SELECT count(*), count(*) FILTER (WHERE complete), count(*) FILTER (WHERE NOT complete) \
                  FROM operational_state_transition_coverage",
@@ -362,26 +357,7 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
     let audit_fmt = format_int_commas(audit_total);
     let ont_find_fmt = format_int_commas(ontology_findings);
 
-    let recent_transitions: Vec<Value> = t
-        .rows
-        .iter()
-        .map(|r| {
-            let subject_ref = cell_str(r, 1);
-            let comp_bps = cell_i64(r, 8).unwrap_or(0);
-            json!({
-                "transition_id": cell_str(r, 0),
-                "subject_ref": subject_ref,
-                "subject_name": short_subject_name(&subject_ref),
-                "state_type": cell_str(r, 2),
-                "from_state": cell_str(r, 3),
-                "to_state": cell_str(r, 4),
-                "recorded_at": cell_str(r, 5),
-                "lane": cell_str(r, 6),
-                "authority": cell_str(r, 7),
-                "completeness_pct": (comp_bps as f64) / 100.0
-            })
-        })
-        .collect();
+    let recent_transitions = recent_change_rows(&t.rows, 30);
 
     let twin_summary = if baseline_outcomes > 0 {
         format!("기준선 평가 {base_out_fmt}건 · 위반 {base_viol_fmt}건 · 규칙 {rule_fmt}종")
@@ -445,40 +421,22 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
 
     let mut recent_runs: Vec<Value> = Vec::new();
     for tr in recent_transitions.iter().take(4) {
-        let tid = tr["transition_id"].as_str().unwrap_or("");
-        let subj = tr["subject_name"].as_str().unwrap_or("resource");
-        let from_s = tr["from_state"].as_str().unwrap_or("");
-        let to_s = tr["to_state"].as_str().unwrap_or("");
-        let st_type = tr["state_type"].as_str().unwrap_or("");
-        let tone = match to_s {
-            "available" | "ready" | "running" => "live",
-            "degraded" | "stopped" => "sre",
-            _ => "neutral",
-        };
-        let label = match to_s {
-            "available" | "ready" | "running" => "정상 전환",
-            "degraded" | "stopped" => "주의 전환",
-            _ => "관측 기록",
-        };
-        let from_ko = humanize_state_ko(from_s);
-        let to_ko = humanize_state_ko(to_s);
-        let st_ko = humanize_state_type_ko(st_type);
-        let short_tid = short_digest(tid);
+        let tid = tr["raw_transition_id"].as_str().unwrap_or("");
+        let subj = tr["subject"].as_str().unwrap_or("resource");
+        let change = tr["change_text"].as_str().unwrap_or("");
         recent_runs.push(json!({
-            "run_id": short_tid,
+            "run_id": tr["transition_id"],
             "raw_id": tid,
-            "display_title": format!("{subj} · {st_ko}"),
+            "display_title": format!("{subj} · {change}"),
             "module_id": "aks-commerce",
             "module_label": "AKS 데모 환경",
             "sandbox_scope": "lab-sandbox",
-            "summary": format!("{subj}의 {st_ko}가 '{from_ko}'에서 '{to_ko}' 상태로 관측되었습니다."),
+            "summary": format!("{subj}에서 {change} 기록을 찾았습니다."),
             "side_effects": 0,
-            "status_tone": tone,
-            "status_label": label,
+            "status_tone": "neutral",
+            "status_label": "관측 기록",
             "tech_details": [
-                ["원본 전환 ID", tid],
-                ["상태 유형 키", st_type],
-                ["원본 상태 변경", format!("{from_s} → {to_s}")],
+                ["변경 기록 ID", tid],
                 ["실행 환경", "읽기 전용 격리"]
             ]
         }));
@@ -794,18 +752,8 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
              FROM ontology_resource WHERE object_type = 'Resource' \
              GROUP BY 1 ORDER BY 2 DESC LIMIT 100",
         ),
-        db.query_single_readonly(
-            "SELECT count(*), \
-             count(*) FILTER (WHERE to_state IN ('available', 'ready', 'running')), \
-             COALESCE(round(avg(completeness_basis_points)::numeric, 1), 0) \
-             FROM operational_state_transition",
-        ),
-        db.query_single_readonly(
-            "SELECT transition_id, subject_ref, state_type, from_state, to_state, \
-             completeness_basis_points, \
-             to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 20",
-        ),
+        db.query_single_readonly(recorded_changes::COUNT_SQL),
+        db.query_single_readonly(recorded_changes::LATEST_SQL),
         db.query_single_readonly(
             "SELECT COALESCE(limitation, 'complete'), count(*) \
              FROM operational_state_transition_coverage GROUP BY 1 ORDER BY 2 DESC LIMIT 32",
@@ -876,17 +824,6 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
         .first()
         .and_then(|r| cell_i64(r, 0))
         .unwrap_or_else(|| i64::try_from(tr.rows.len()).unwrap_or(0));
-    let healthy_transitions_i64 = ts.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
-    let availability_ratio = format_pct(healthy_transitions_i64, total_transitions);
-    let avg_comp = if total_transitions == 0 {
-        None
-    } else {
-        ts.rows
-            .first()
-            .and_then(|r| cell_f64(r, 2))
-            .map(|bps| ((bps / 100.0) * 10.0).round() / 10.0)
-    };
-
     let mut coverage_total = 0_i64;
     let mut snapshot_only = 0_i64;
     let mut initial_only = 0_i64;
@@ -919,68 +856,16 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
         })
         .unwrap_or_else(|| String::from("not-recorded"));
 
-    let recent_transitions: Vec<Value> = tr
-        .rows
-        .iter()
-        .take(8)
-        .map(|r| {
-            let raw_tid = cell_str(r, 0);
-            let subj = cell_str(r, 1);
-            let st_type = cell_str(r, 2);
-            let from_s = cell_str(r, 3);
-            let to_s = cell_str(r, 4);
-            json!({
-                "transition_id": short_digest(&raw_tid),
-                "raw_transition_id": raw_tid,
-                "subject": short_subject_name(&subj),
-                "state_type": st_type.clone(),
-                "display_state_type": humanize_state_type_ko(&st_type),
-                "from_state": from_s.clone(),
-                "display_from": humanize_state_ko(&from_s),
-                "to_state": to_s.clone(),
-                "display_to": humanize_state_ko(&to_s),
-                "completeness_pct": (cell_i64(r, 5).unwrap_or(0) as f64) / 100.0,
-                "recorded_at": cell_str(r, 6)
-            })
-        })
-        .collect();
-
-    let latest_pg_state = tr
-        .rows
-        .iter()
-        .find(|r| cell_str(r, 1).contains("postgresql"))
-        .map(|r| {
-            format!(
-                "{} → {}",
-                humanize_state_ko(&cell_str(r, 3)),
-                humanize_state_ko(&cell_str(r, 4))
-            )
-        })
-        .unwrap_or_else(|| {
-            if durable_count > 0 {
-                String::from("전환 기록 없음")
-            } else {
-                String::from("미측정")
-            }
-        });
-    let latest_lb_state = tr
-        .rows
-        .iter()
-        .find(|r| cell_str(r, 1).contains("loadbalancers"))
-        .map(|r| {
-            format!(
-                "{} → {}",
-                humanize_state_ko(&cell_str(r, 3)),
-                humanize_state_ko(&cell_str(r, 4))
-            )
-        })
-        .unwrap_or_else(|| {
-            if edge_count > 0 {
-                String::from("전환 기록 없음")
-            } else {
-                String::from("미측정")
-            }
-        });
+    let changes = recorded_changes::latest(&tr.rows, 60);
+    let recent_transitions = recent_change_rows(&tr.rows, 8);
+    let latest_of = |part: &str, count: i64| {
+        changes.iter().find(|c| c.target_ref.contains(part)).map_or_else(
+            || String::from(if count > 0 { "전환 기록 없음" } else { "미측정" }),
+            |c| c.what.to_string(),
+        )
+    };
+    let latest_pg_state = latest_of("postgresql", durable_count);
+    let latest_lb_state = latest_of("loadbalancers", edge_count);
 
     let has_aks_data = total_resources > 0 || total_batches > 0 || total_transitions > 0;
     let scenario_label = if !has_aks_data {
@@ -993,17 +878,6 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
         format!(
             "실측 시나리오: 주문 처리 · 온톨로지 리소스 {total_resources}개 · 관측 배치 {total_batches}건"
         )
-    };
-
-    let (slo1_tone, slo1_badge) = match availability_ratio {
-        Some(pct) if pct >= 90.0 => ("tone-live", "충족"),
-        Some(_) => ("tone-sre", "주의"),
-        None => ("tone-neutral", "미측정"),
-    };
-    let (slo2_tone, slo2_badge) = match avg_comp {
-        Some(pct) if pct >= 90.0 => ("tone-live", "충족"),
-        Some(_) => ("tone-sre", "주의"),
-        None => ("tone-neutral", "미측정"),
     };
 
     let cov_fmt = format_int_commas(coverage_total);
@@ -1024,8 +898,8 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
                 "name": "state_transitions_recent",
                 "display_name": "최근 상태 변경 횟수",
                 "current": format!("{trans_fmt}건"),
-                "baseline": format!("정상 회복 {healthy_transitions_i64}건"),
-                "source": "postgres:operational_state_transition",
+                "baseline": "실측 스냅샷 기준",
+                "source": "postgres:ontology_resource",
                 "display_source": "로컬 상태 기록"
             }),
             json!({
@@ -1116,20 +990,15 @@ pub async fn fetch_aks_commerce(db: &DbHandle, service_id: &str) -> Value {
             }
         },
         "slo": {
-            "availability_pct": availability_ratio,
-            "completeness_pct": avg_comp,
-            "slo1_status_tone": slo1_tone,
-            "slo1_status_label": slo1_badge,
-            "slo2_status_tone": slo2_tone,
-            "slo2_status_label": slo2_badge,
-            "slo1_label": match availability_ratio {
-                Some(pct) => format!("실측 전환 회복률 {pct:.1}% · 정상 전환 {healthy_transitions_i64}/{total_transitions}건"),
-                None => String::from("데이터 없음 (미수집)")
-            },
-            "slo2_label": match avg_comp {
-                Some(pct) => format!("전환 근거 완전성 {pct:.1}% · 배치 {total_batches}건"),
-                None => String::from("데이터 없음 (미수집)")
-            },
+            // A recorded change has no state before and after it and no completeness.
+            "availability_pct": Value::Null,
+            "completeness_pct": Value::Null,
+            "slo1_status_tone": "tone-neutral",
+            "slo1_status_label": "미측정",
+            "slo2_status_tone": "tone-neutral",
+            "slo2_status_label": "미측정",
+            "slo1_label": "데이터 없음 (미수집)",
+            "slo2_label": "데이터 없음 (미수집)",
             "unmeasured_gap": if coverage_total > 0 {
                 format!(
                     "재고 복제 지연 미수집 · 커버리지 제약: 스냅샷 구간 한정 {snapshot_only}건, 초기 상태 한정 {initial_only}건"

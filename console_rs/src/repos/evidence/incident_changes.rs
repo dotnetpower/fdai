@@ -4,6 +4,7 @@
 //! no proof of one, so the case keeps its verdict and shows the change as a candidate.
 
 use super::{cell_str, pg_quote_literal, short_resource_name, DbHandle, Value};
+use crate::repos::recorded_changes::what_changed;
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -45,20 +46,6 @@ fn changes_sql(correlation_ids: &[String]) -> String {
          ORDER BY incident.correlation_id, at DESC",
         ids.join(", ")
     )
-}
-
-/// The Korean word for a change, or `None` when Azure only refreshed what it reports about a resource.
-fn what_changed(kind: &str, properties: &[String]) -> Option<&'static str> {
-    let reported = |name: &String| {
-        name.starts_with("properties.extended.instanceView.") || name == "properties.provisioningState"
-    };
-    match kind {
-        "create" => Some("생성"),
-        "delete" => Some("삭제"),
-        _ if properties.iter().any(|name| name.contains(".instanceView.powerState.")) => Some("전원 상태 변경"),
-        _ if !properties.is_empty() && properties.iter().all(reported) => None,
-        _ => Some("설정 변경"),
-    }
 }
 
 /// The changes before each incident, newest first. A failed lookup shows no candidates.
@@ -124,19 +111,6 @@ impl ChangeBefore {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_refreshed_report_is_no_change() {
-        let names = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
-        let power = names(&["properties.extended.instanceView.powerState.code", "properties.provisioningState"]);
-        assert_eq!(what_changed("update", &power), Some("전원 상태 변경"));
-        let report = names(&["properties.extended.instanceView.osName", "properties.provisioningState"]);
-        assert_eq!(what_changed("update", &report), None);
-        let size = names(&["properties.hardwareProfile.vmSize", "properties.provisioningState"]);
-        assert_eq!(what_changed("update", &size), Some("설정 변경"));
-        assert_eq!(what_changed("update", &[]), Some("설정 변경"));
-        assert_eq!(what_changed("delete", &[]), Some("삭제"));
-    }
 
     #[tokio::test]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
