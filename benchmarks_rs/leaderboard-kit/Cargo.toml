@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 base64 = { workspace = true }
+fdai-adapter-postgres = { path = "../../crates/adapters/fdai-adapter-postgres" }
 fdai-contracts = { path = "../../crates/contracts/fdai-contracts" }
 fdai-diagnostics = { path = "../../crates/contracts/fdai-diagnostics" }
 fdai-domain-core = { path = "../../crates/core/fdai-domain-core" }

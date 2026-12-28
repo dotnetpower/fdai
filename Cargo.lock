@@ -1110,6 +1110,7 @@ name = "fdai-leaderboard-kit"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "fdai-adapter-postgres",
  "fdai-contracts",
  "fdai-diagnostics",
  "fdai-domain-core",
