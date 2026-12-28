@@ -280,14 +280,16 @@
           });
           const aqHost = panelId === "alert-quality" ? document.getElementById("aqFilterCollapseHost") : null;
           const vrHost = panelId === "vulnerability-risk" ? document.getElementById("vrFilterCollapseHost") : null;
-          const inlineHost = aqHost || vrHost;
+          const blHost = panelId === "configuration-baselines" ? document.getElementById("blFilterCollapseHost") : null;
+          const popHost = vrHost || blHost;
+          const inlineHost = aqHost || popHost;
           if (inlineHost) {
             inlineHost.replaceChildren(detailsEl);
             const conf = vrHost ? document.getElementById("vrConfRow") : null;
             if (conf) bar.append(conf);
-            if (vrHost) {
+            if (popHost) {
               document.addEventListener("click", (ev) => {
-                if (detailsEl.open && ev.target instanceof Node && !vrHost.contains(ev.target)) {
+                if (detailsEl.open && ev.target instanceof Node && !popHost.contains(ev.target)) {
                   detailsEl.open = false;
                 }
               });
@@ -555,19 +557,13 @@
           break;
         }
         case "configuration-baselines": {
-          const hitIdx = BASELINES.findIndex((b) => matchesDeepLinkToken(targetId, [b.id, b.rawRuleRef, b.rawResourceRef, b.humanTitle]));
-          if (hitIdx >= 0) {
-            const hit = BASELINES[hitIdx];
+          const rule = /^rule:/.test(targetId) ? groupBaselinesByRule(BASELINES).find((g) => g.id === targetId) : null;
+          const hit = rule || BASELINES.find((b) => b.id === targetId) || BASELINES.find((b) => matchesDeepLinkToken(targetId, [b.id, b.rawRuleRef, b.rawResourceRef, b.humanTitle]));
+          if (hit) {
             matched = true;
-            prepareOpsDeepLink(panelId, hit);
-            blFilter = "all";
-            if (blView === "baseline") document.querySelector('[data-bl-view="drift"]')?.click();
-            blPage = Math.floor(Math.max(0, baselineVisibleRows().indexOf(hit)) / BL_PAGE_SIZE) + 1;
-            selectedBlId = hit.id;
+            if (!rule) prepareOpsDeepLink(panelId, hit);
             renderBaselines();
-            const sel = `[data-bl-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("blInspectorPane"), document.querySelector(sel));
+            openBaselineItem(hit, null);
           }
           break;
         }
@@ -1351,7 +1347,7 @@
         };
       }
       if (pid === "configuration-baselines" && selectedBlId) {
-        const it = BASELINES.find((x) => x.id === selectedBlId);
+        const it = BASELINES.find((x) => x.id === selectedBlId) || groupBaselinesByRule(BASELINES).find((x) => x.id === selectedBlId);
         if (it) return {
           prompt: explicitPrompt || `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`,
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.id },

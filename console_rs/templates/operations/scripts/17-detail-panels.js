@@ -252,99 +252,84 @@
       return ms ? formatEventClockWithDate(ms) : opsFormatTime(clock);
     }
 
-    /** Body of the baseline inspector: one resource against one rule, or one rule over all resources. */
-    function opsBaselineBody(cur, tools) {
-      const outcome = cur.outcome || (cur.tone === "live" ? "compliant" : "violated");
+    /** A whole subscription is recorded as a masked id; say what it is. */
+    function opsPlaceName(name) {
+      const sub = String(name || "").match(/^scope-([0-9a-f]{8})[0-9a-f]*$/i);
+      return sub ? opsTx(`Azure 구독 ${sub[1]}`, `Azure subscription ${sub[1]}`) : String(name || "");
+    }
+
+    /** What the drawer says about one baseline check: one resource against one rule, or one rule over all resources. */
+    function opsBaselineView(cur) {
+      const outcomeOf = (m) => m.outcome || (m.tone === "live" ? "compliant" : "violated");
+      const outcome = outcomeOf(cur);
       const rule = cur.rawRuleRef ? opsRuleText(cur.rawRuleRef) : (cur.ruleLabel || cur.humanTitle || cur.id);
       const ruleQuoted = `'${rule}'${/기준$/.test(rule) ? "" : " 기준"}`;
-      const place = cur.resourceLeaf || cur.humanTitle || cur.id;
-      const tagged = /^missing_required_tag:/i.test(cur.rawReasonCode || "");
-      const reason = cur.rawReasonCode && outcome !== "compliant" ? opsReasonText(cur.rawReasonCode) : "";
-      const icon = domEl("span", { className: "ops-inline-flex" }, mkIcon(cur.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"));
-      const badge = mkBadge(cur.tone, cur.label, false);
-      const auditLink = domEl("a", {
-        className: "cs-btn",
-        href: buildPanelItemUrl("incidents", cur.resourceLeaf || cur.id),
-        attrs: { "data-action-surface": "navigate" },
-        text: opsTx("관련 장애 찾기", "Find related incidents"),
-      });
-      const heading = (title, sub) => {
-        const head = opsDetailHead(null, title, badge, sub);
-        head.firstElementChild?.prepend(icon);
-        return head;
-      };
+      const checked = [opsTx("확인 시각", "Checked"), opsWhen(cur.timeMs, cur.time)];
+      const version = [opsTx("기준 버전", "Rule version"), cur.ver && cur.ver !== "미수집" ? cur.ver : "", opsTx("점검할 때 버전을 남기지 않았습니다", "The check did not record a version")];
+      const badge = { text: { sec: opsTx("보안 기준 이탈", "Security violation"), sre: opsTx("운영 기준 이탈", "Operations violation"), live: opsTx("기준 일치", "Compliant") }[cur.tone] || opsTx("판정 보류", "Not judged"),
+        tone: { sec: "sre", live: "live" }[cur.tone] || "neutral" };
+      const severityOf = (m) => ({ critical: ["치명", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(m?.filterFacts?.severity || "").toLowerCase()]);
+      const recheck = opsTx("고친 뒤 다음 점검에서 판정이 바뀌는지 확인하세요.", "After the fix, check that the next evaluation changes the result.");
+      const collect = opsTx("이 리소스의 설정이 수집되고 있는지 확인하세요. 판정이 없다는 것은 문제가 없다는 뜻이 아닙니다.", "Check that the settings of this resource are collected. No result does not mean that nothing is wrong.");
+      const fixSteps = (code) => [/^missing_required_tag:/i.test(code || "") ? "" : opsPair(OPS_CHECK_FIRST), opsFixStep(code), recheck].filter(Boolean);
       if (cur.isRuleGroup) {
         const members = Array.isArray(cur.members) ? cur.members : [];
-        const of = (m) => m.outcome || (m.tone === "live" ? "compliant" : "violated");
-        const bad = members.filter((m) => of(m) === "violated");
-        const ok = members.filter((m) => of(m) === "compliant").length;
+        const bad = members.filter((m) => outcomeOf(m) === "violated");
+        const ok = members.filter((m) => outcomeOf(m) === "compliant").length;
         const rest = members.length - bad.length - ok;
-        const step = opsFixStep(bad[0]?.rawReasonCode);
-        // Resources of the same name in several subscriptions show as one line.
-        const names = new Map();
-        bad.forEach((m) => names.set(m.resourceLeaf || m.id, (names.get(m.resourceLeaf || m.id) || 0) + 1));
-        const shown = [...names].slice(0, 20);
-        return [
-          heading(rule),
-          opsSummarySection(
+        const code = bad.find((m) => m.rawReasonCode)?.rawReasonCode || "";
+        const severity = severityOf(bad[0]);
+        return {
+          title: rule,
+          badge,
+          summary: [
             bad.length
               ? opsTx(`판정한 리소스 ${bad.length + ok}개 중 ${bad.length}개가 이 기준을 지키지 않습니다.`, `${bad.length} of ${bad.length + ok} judged resources do not meet this rule.`)
               : ok
-              ? opsTx(`판정한 리소스 ${ok}개에서 위반이 없습니다.`, `None of the ${ok} judged resources violates this rule.`)
+              ? opsTx(`판정한 리소스 ${ok}개에서 이탈이 없습니다.`, `None of the ${ok} judged resources violates this rule.`)
               : opsTx("이 기준으로 판정한 리소스가 아직 없습니다.", "No resource has been judged by this rule yet."),
-            rest ? opsTx(`${rest}개는 평가에 필요한 정보가 없어 판정을 보류했습니다.`, `${rest} could not be judged because information was missing.`) : ""
-          ),
-          mkKvGrid([
-            [opsTx("위반", "Violations"), opsTx(`${bad.length}개`, String(bad.length))],
-            [opsTx("준수", "Compliant"), opsTx(`${ok}개`, String(ok))],
+            rest ? opsTx(`${rest}개는 평가에 필요한 정보가 없어 판정을 보류했습니다.`, `${rest} could not be judged because information was missing.`) : "",
+          ].filter(Boolean),
+          facts: [
+            [opsTx("이탈", "Violations"), opsTx(`${bad.length}개`, String(bad.length))],
+            [opsTx("일치", "Compliant"), opsTx(`${ok}개`, String(ok))],
             [opsTx("판정 보류", "Not judged"), opsTx(`${rest}개`, String(rest))],
-            ["확인 시각", opsWhen(cur.timeMs, cur.time)],
-          ]),
-          shown.length
-            ? opsSection(
-                opsTx("위반한 리소스", "Resources that violate it"),
-                domEl("ul", { className: "ov-dr-steps" }, ...shown.map(([name, n]) => domEl("li", { text: n > 1 ? opsTx(`${name} (${n}개)`, `${name} (${n} resources)`) : name }))),
-                names.size > shown.length ? opsPara(opsTx(`외 이름 ${names.size - shown.length}개`, `${names.size - shown.length} more names`), "is-soft") : null
-              )
-            : null,
-          bad.length ? opsNextSection([step || opsPair(OPS_CHECK_FIRST), opsTx("리소스별 내용은 '설정 변경 감지' 탭에서 확인하세요.", `See the "${opsEnOf("설정 변경 감지")}" tab for each resource.`)]) : null,
-          opsToolRow(...tools),
-          mkTechDetails(cur.rawRuleRef ? [["규칙 ID", cur.rawRuleRef]] : []),
-        ];
+            severity ? [opsTx("심각도", "Severity"), opsPair(severity)] : null,
+            checked,
+            version,
+          ].filter(Boolean),
+          next: bad.length
+            ? { steps: fixSteps(code) }
+            : rest ? { steps: [opsTx("판정하지 못한 리소스의 설정이 수집되고 있는지 확인하세요.", "Check that the settings of the resources that were not judged are collected.")] } : null,
+          refs: [[opsTx("규칙 ID", "Rule ID"), cur.rawRuleRef]],
+        };
       }
-      const summary = outcome === "violated"
-        ? opsTx(`${place} 리소스가 ${ruleQuoted}을 지키지 않습니다.`, `The resource ${place} does not meet the rule "${rule}".`)
-        : outcome === "compliant"
-        ? opsTx(`${place} 리소스가 ${ruleQuoted}을 지키고 있습니다.`, `The resource ${place} meets the rule "${rule}".`)
-        : opsTx(`${place} 리소스를 ${ruleQuoted}으로 평가하지 못했습니다.`, `The resource ${place} could not be judged against the rule "${rule}".`);
-      const severity = { critical: ["치명", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(cur.filterFacts?.severity || "").toLowerCase()];
+      const place = opsPlaceName(cur.resourceLeaf || cur.humanTitle || cur.id);
+      const reason = cur.rawReasonCode && cur.rawReasonCode !== "ontology_posture_drift" ? opsReasonText(cur.rawReasonCode) : "";
+      const severity = outcome === "violated" ? severityOf(cur) : null;
       const type = cur.rawResourceRef ? hRes(cur.rawResourceRef) : "";
-      const steps = outcome === "violated"
-        ? [tagged ? "" : opsPair(OPS_CHECK_FIRST), opsFixStep(cur.rawReasonCode), opsTx("고친 뒤 다음 평가에서 판정이 바뀌는지 확인하세요.", "After the fix, check that the next evaluation changes the result.")]
-        : outcome === "compliant"
-        ? []
-        : [opsTx("이 리소스의 설정이 수집되고 있는지 확인하세요. 판정이 없다는 것은 문제가 없다는 뜻이 아닙니다.", "Check that the settings of this resource are collected. No result does not mean that nothing is wrong.")];
-      return [
-        heading(rule),
-        opsSummarySection(summary, outcome === "violated" && cur.valuesCollected === false
-          ? opsTx("설정 값 자체는 수집하지 않으므로 판정과 이유만 보여 줍니다.", "The setting values are not collected, so only the result and the reason are shown.")
-          : ""),
-        mkKvGrid([
-          reason ? [opsTx("위반 내용", "What is wrong"), reason] : null,
-          [opsTx("영향 대상", "Affected"), type && !place.includes(type) ? `${place} · ${opsTx(type, opsEnOf(type))}` : place, cur.rawResourceRef],
+      return {
+        title: rule,
+        badge,
+        summary: outcome === "violated"
+          ? [opsTx(`${place} 리소스가 ${ruleQuoted}을 지키지 않습니다.`, `The resource ${place} does not meet the rule "${rule}".`), reason ? opsTx(`찾은 문제: ${reason}`, `Problem: ${reason}`) : ""].filter(Boolean)
+          : outcome === "compliant"
+          ? opsTx(`${place} 리소스가 ${ruleQuoted}을 지키고 있습니다.`, `The resource ${place} meets the rule "${rule}".`)
+          : opsTx(`${place} 리소스를 ${ruleQuoted}으로 판정하지 못했습니다. 필요한 설정 정보가 없습니다.`, `The resource ${place} could not be judged against the rule "${rule}" because its settings are not known.`),
+        targets: [{ name: place, icon: cur.icon, sub: type && !place.includes(type) ? opsTx(type, opsEnOf(type)) : "" }],
+        facts: [
+          outcome === "violated" ? [opsTx("문제", "What is wrong"), reason, opsTx("점검 결과에 이유가 없습니다", "The check recorded no reason")] : null,
           severity ? [opsTx("심각도", "Severity"), opsPair(severity)] : null,
-          cur.ver && cur.ver !== "미수집" ? ["기준 버전", cur.ver] : null,
-          ["확인 시각", opsWhen(cur.timeMs, cur.time)],
-        ].filter(Boolean)),
-        opsNextSection(steps, outcome === "violated" ? auditLink : null),
-        cur.valuesCollected === false ? null : domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", opsTx("기준 설정", "Expected setting"), { prose: true })),
-        cur.valuesCollected === false ? null : domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", opsTx("현재 상태", "Current state"), { prose: true })),
-        opsToolRow(...tools),
-        mkTechDetails([
-          cur.rawRuleRef ? ["규칙 ID", cur.rawRuleRef] : null,
-          cur.rawResourceRef ? ["대상 리소스 ID", cur.rawResourceRef] : null,
-        ].filter(Boolean)),
-      ];
+          outcome === "violated" ? [opsTx("설정 값", "Setting value"), "", opsTx("값은 수집하지 않고 판정만 남깁니다", "Only the result is kept, not the value")] : null,
+          checked,
+          version,
+        ].filter(Boolean),
+        next: outcome === "compliant" ? null : {
+          steps: outcome === "violated" ? fixSteps(cur.rawReasonCode) : [collect],
+          links: outcome === "violated" ? [{ label: opsTx("관련 장애 찾기", "Find related incidents"), href: buildPanelItemUrl("incidents", cur.resourceLeaf || cur.id) }] : [],
+        },
+        refs: [[opsTx("규칙 ID", "Rule ID"), cur.rawRuleRef], [opsTx("대상 리소스 ID", "Target resource ID"), cur.rawResourceRef]],
+      };
     }
 
     /**

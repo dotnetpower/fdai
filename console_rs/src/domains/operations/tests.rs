@@ -1958,10 +1958,8 @@ fn baselines_classification_and_plain_korean_invariants() {
         "isSecurityBaselineRule",
         "보안 기준 이탈",
         "운영 기준 이탈",
-        "준수 리소스",
-        "비교 내용 복사",
-        "기준 설정",
-        "현재 상태",
+        "지키는 리소스",
+        "평가 내용 복사",
         "#blTable { table-layout: fixed; width: 100%; }",
     ] {
         assert!(

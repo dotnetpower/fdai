@@ -1093,19 +1093,7 @@
           baselineCoverageFromDb = null;
           replaceArray(BASELINES, []);
           selectedBlId = "";
-          const heading = document.getElementById("blViewHeading");
-          if (heading) heading.textContent = "설정 기준 평가 (실측 조회 중)";
-          const kpiChips = document.getElementById("blKpiChips");
-          if (kpiChips) kpiChips.replaceChildren();
-          const metaCard = document.getElementById("blMetaCard");
-          if (metaCard) {
-            metaCard.replaceChildren(
-              domEl("div", { className: "insp-title", text: "기준선 요약" }),
-              mkKv("활성 세대", "조회 중...", { mono: true }),
-              mkKv("준수 / 이탈", "조회 중..."),
-              mkKv("최근 평가", "조회 중...", { mono: true })
-            );
-          }
+          blUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           renderBaselines();
           break;
         }

@@ -1373,31 +1373,9 @@
       const items = Array.isArray(d?.items) ? d.items : [];
       const cov = d?.coverage || null;
       baselineCoverageFromDb = cov;
-      const kpiChips = document.getElementById("blKpiChips");
-      if (kpiChips) {
-        if (cov) {
-          const vioRes = typeof cov.violated_resources_count === "number" ? ` (${cov.violated_resources_count.toLocaleString()}개 리소스)` : "";
-          kpiChips.replaceChildren(
-            mkBadge("live", baselineCompliantText(cov), true),
-            mkBadge((cov.violated_count ?? 0) > 0 ? "sec" : "neutral", `이탈 ${(cov.violated_count ?? 0).toLocaleString()}건${vioRes}`, true),
-            mkBadge("neutral", baselineAbstainedText(cov), false)
-          );
-        } else {
-          kpiChips.replaceChildren();
-        }
-      }
-      const metaCard = document.getElementById("blMetaCard");
-      if (metaCard) {
-        const gen = baselineVersionText(cov?.generation_id || d?.active_snapshot?.snapshot_id);
-        const compTxt = cov ? `${baselineCompliantText(cov)} · 이탈 ${(cov.violated_count ?? 0).toLocaleString()}건` : "미수집";
-        const updTxt = d?.coverage_updated_at ? shortWhen(d.coverage_updated_at) : "미수집";
-        metaCard.replaceChildren(
-          domEl("div", { className: "insp-title", text: "기준선 요약" }),
-          mkKv("기준 버전", gen, { mono: true }),
-          mkKv("평가 요약", compTxt),
-          mkKv("최근 확인", updTxt, { mono: true })
-        );
-      }
+      blUnreadReason = "";
+      blUpdatedAt = d?.coverage_updated_at ? shortWhen(d.coverage_updated_at) : "";
+      const seenIds = new Map();
       if (!items.length) {
         replaceArray(BASELINES, []);
         selectedBlId = "";
@@ -1405,7 +1383,8 @@
         return;
       }
       const mapped = items.map((it, idx) => {
-        const out = String(it.outcome || "abstained").toLowerCase();
+        const said = String(it.outcome || "").toLowerCase();
+        const out = said === "violated" || said === "compliant" ? said : "abstained";
         const isSecRule = isSecurityBaselineRule(it.rule_ref);
         const tone = out === "violated" ? (isSecRule ? "sec" : "sre") : (out === "compliant" ? "live" : "neutral");
         const label = out === "violated" ? (isSecRule ? "보안 기준 이탈" : "운영 기준 이탈") : (out === "compliant" ? "기준 일치" : "보류 (미확인)");
@@ -1415,14 +1394,19 @@
         const reasonCode = it.reason_code === "ontology_posture_drift" ? "" : String(it.reason_code || "");
         const reasonKo = reasonCode ? (opsReasonKo(reasonCode) || hRes(reasonCode)) : "기록 없음";
         const evaluatedAt = it.evaluated_at || it.updated_at;
+        // Resources of the same name in two places need their own id, or a link opens the wrong one.
+        const plainId = `${leafName} · ${String(it.rule_ref || "").replace(/^rule:/, "") || `rule-${idx + 1}`}`;
+        const twin = (seenIds.get(plainId) || 0) + 1;
+        seenIds.set(plainId, twin);
         return {
-          id: `${leafName} · ${String(it.rule_ref || "").replace(/^rule:/, "") || `rule-${idx + 1}`}`,
+          id: twin > 1 ? `${plainId} #${twin}` : plainId,
           humanTitle: `${leafName} · ${ruleKo}`,
           ruleLabel: ruleKo,
           resourceLeaf: leafName,
           rawRuleRef: it.rule_ref || "",
           rawResourceRef: it.resource_ref || "",
           rawReasonCode: it.reason_code || "",
+          reasonCode,
           filterFacts: { severity: it.severity, status: out, scope: it.subscription || it.scope_ref },
           icon: iconForResourceType(it.rule_ref || it.resource_ref),
           ver: baselineVersionText(it.generation_id),
@@ -1440,7 +1424,7 @@
         };
       });
       replaceArray(BASELINES, mapped);
-      if (!mapped.some((b) => b.id === selectedBlId)) selectedBlId = mapped[0].id;
+      if (!mapped.some((b) => b.id === selectedBlId)) selectedBlId = "";
       syncOpsFilterControls("configuration-baselines");
       renderBaselines();
     }
