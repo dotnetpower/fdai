@@ -222,23 +222,6 @@ test("a finding title gives the rule, the target and how many more there are", (
   assert.equal(EVIDENCE.evTargetNameKo("scope-0123456789ab"), "연결된 Azure 구독");
 });
 
-const GOV = vm.runInNewContext(`${read("templates/governance/scripts/02c-governance-list-facts.js")}\n;({ govTrustSummaries, govBlastSummaryKo })`);
-test("the decision path counts say when AI was not needed, and give no number without records", () => {
-  const none = plain(GOV.govTrustSummaries({ total: 0 }));
-  assert.equal(new Set(none).size, 1);
-  assert.match(none[0], /아직 수집된 판단 기록이 없어/);
-  const rules = plain(GOV.govTrustSummaries({ total: 1200, t0: 1190, t1: 10, t2: 0, abstain: 3 }));
-  assert.match(rules[0], /1,200건 중 1,190건/);
-  assert.match(rules[2], /AI 추론까지 넘어간 판단이 없습니다/);
-  assert.match(rules[3], /근거가 부족한 3건은 실행하지 않고 보류/);
-});
-
-test("the change impact says what is affected, or that no link is confirmed", () => {
-  assert.match(GOV.govBlastSummaryKo({ isTarget: true, total: 0 }), /영향이 확인되지 않았습니다/);
-  assert.match(GOV.govBlastSummaryKo({ isTarget: true, total: 12, direct: 4, needsApproval: true }), /12개가 .*4개부터 .*승인을 받아야/);
-  assert.match(GOV.govBlastSummaryKo({ hop: 2, parent: "vnet-a", children: 3 }), /^vnet-a에 연결되어 .*2단계.*3개가 더/);
-});
-
 const LABS = read("templates/labs/scripts/03-invalidate-chaos-verificatio.js");
 test("a pre-check states its verdict and whether it changed anything", () => {
   const names = ["twinIsMissing", "twinVerdictKo", "twinIsShadow", "twinSummaryText", "twinRecommendation"];

@@ -35,7 +35,6 @@
     "지식 관리 · 연동 지식 소스 현황": "Knowledge · Connected Sources",
     "운영 집계 · 연결 대기": "Operational Summary · Awaiting Connection",
     "운영 집계 · 실시간 불러오는 중": "Operational Summary · Loading Live Data",
-    "상세 정보 · 읽기 전용": "Details · Read-only",
     "상세 드로어 닫기": "Close detail drawer",
     "이 항목 채팅으로 질문": "Ask AI Chat about this item",
 

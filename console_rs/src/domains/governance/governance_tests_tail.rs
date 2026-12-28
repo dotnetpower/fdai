@@ -814,9 +814,8 @@ fn governance_wave8_ui_invariants_hold() -> Result<(), String> {
         "W8-073 violation: min-height: 28px missing in governance/style.css"
     );
     assert!(
-        all_panels.contains("data-fdai-nav-row=\"1\"")
-            && all_scripts.contains("\"data-fdai-nav-row\": \"1\""),
-        "W8-074 violation: data-fdai-nav-row missing in governance tables"
+        all_scripts.contains("\"aria-haspopup\": \"dialog\"") && all_scripts.contains("drawer().open("),
+        "W8-074 violation: the action rows must be buttons that open the shared drawer"
     );
     assert!(
         all_scripts.contains("fdai-copy-chip"),

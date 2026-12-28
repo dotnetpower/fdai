@@ -620,7 +620,6 @@ a { color: inherit; text-decoration: none; }
   /* Ontology & Complex Graph Canvas Vertical Space Maximization */
   .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="ontology"] > .stat-strip,
   .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="architecture"] > .stat-strip,
-  .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="blast-radius"] > .stat-strip,
   .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="workflow-builder"] > .stat-strip {
     display: none;
   }

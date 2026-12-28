@@ -9,6 +9,7 @@
 /* @include: components/summary-primitives.css */
 /* @include: governance/style.css */
 /* @include: governance/rules-screen.css */
+/* @include: governance/criteria-screens.css */
 /* @include: components/mandatory-monitoring.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
@@ -163,7 +164,7 @@
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
       <div class="drawer-head adv-drawer-head">
         <div class="adv-drawer-head-top">
-          <span class="cell-muted" style="font-size:12px">상세 정보 · 읽기 전용</span>
+          <span class="cell-muted" style="font-size:12px">상세 정보</span>
           <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
             <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
           </button>
@@ -191,7 +192,6 @@
 /* @include: governance/scripts/02c-governance-list-facts.js */
 /* @include: governance/scripts/03-render-framework-matrix.js */
 /* @include: governance/scripts/04-clear-doc-preview.js */
-/* @include: governance/scripts/05-inspect-cve-item.js */
 /* @include: governance/scripts/05b-ontology-inspector.js */
 /* @include: governance/scripts/06-load-live-ontology-explore.js */
 /* @include: governance/scripts/07-hydrate-live-ontology.js */
@@ -203,6 +203,12 @@
 /* @include: governance/scripts/10b-documents-studio.js */
 /* @include: governance/scripts/10c-workflow-studio.js */
 /* @include: governance/scripts/10d-automation-blueprints.js */
+    (() => {
+/* @include: governance/scripts/criteria/01-common.js */
+/* @include: governance/scripts/criteria/02-ratio-screen.js */
+/* @include: governance/scripts/criteria/03-policy-screen.js */
+/* @include: governance/scripts/criteria/04-impact-screen.js */
+    })();
 /* @include: governance/scripts/11-handle-live-pulse.js */
     (() => {
 /* @include: governance/scripts/rules/01-core.js */

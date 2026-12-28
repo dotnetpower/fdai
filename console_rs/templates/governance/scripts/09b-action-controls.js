@@ -17,18 +17,27 @@
       let problem = "";
       /** The stored action list and change history. It names the actions even when Core is down. */
       let gates;
-      let selected = "";
       let filter = "all";
       let page = 1;
-      let pageSize = 25;
+      let pageSize = 10;
       let loading = null;
       let formCount = 0;
       let draftsDrawn = "";
       let learnedDrawn = "";
       let budgetsDrawn = "";
       let objectivesDrawn = "";
+      let historyDrawn = "";
       /** Cards of other files that load, draw and reset together with this page. */
       const parts = [];
+      /** The part of the drawer that turns an action on or off. It stays the same, so an open form does too. */
+      const mode = {
+        id: "", drawn: "",
+        note: el("div", { cls: "mm-stack", id: "promoModeNote" }),
+        actions: el("div", { id: "promoModeActions" }),
+        message: el("p", { cls: "act-message", id: "promoModeMessage", role: "status", tabindex: "-1" }),
+      };
+      mode.host = el("div", { cls: "mm-root act-mode", "data-i18n-skip": true }, mode.note, mode.actions, mode.message);
+      let isLinked = false;
 
       const num = (value) => Number(value || 0).toLocaleString(mm.isEn() ? "en-US" : "ko-KR");
       /** Rounded down, so a value below the limit never reads as if it reached it. */
@@ -190,12 +199,9 @@
         const mine = request("").then((data) => [data, ""], (err) => [null, err.message]).then(([data, code]) => {
           if (loading !== mine) return;
           loading = null;
-          const isFirst = !controls;
           controls = data;
           problem = code;
           render();
-          // The action that a link names may be known only now.
-          if (isFirst && data && selGetItem() && selGetItem() !== selected) openLinked(selGetItem());
         });
         loading = mine;
         return mine;
@@ -374,7 +380,7 @@
         $("actFailed").hidden = !count && !message.textContent;
         $("actFailedLine").replaceChildren(...(count ? [
           el("span", { text: tr(`처리하지 못한 이벤트가 ${num(count)}건 있습니다.`, count === 1 ? "1 event could not be processed." : `${num(count)} events could not be processed.`) }),
-          el("button", { type: "button", cls: "cs-btn cs-btn-sm", id: "actRedriveBtn", "data-action-surface": "none", text: tr("다시 시도", "Try again"), on: { click: redrive } }),
+          el("button", { type: "button", cls: "cs-btn", id: "actRedriveBtn", "data-action-surface": "none", text: tr("다시 시도", "Try again"), on: { click: redrive } }),
         ] : []));
       }
       async function redrive(ev) {
@@ -433,7 +439,7 @@
           if (select.value === action_type) compared.replaceChildren(...shown);
         };
         select.addEventListener("change", () => compared.replaceChildren());
-        const button = (cls, text, click) => el("button", { type: "button", cls: `cs-btn cs-btn-sm ${cls}`, "data-action-surface": "none", text, on: { click } });
+        const button = (cls, text, click) => el("button", { type: "button", cls: `cs-btn ${cls}`, "data-action-surface": "none", text, on: { click } });
         actions.append(el("div", { cls: "mm-row" },
           button("cs-btn-accent", tr("이 조치 사용", "Use this action"), decide("use", (name) => ({
             confirm: tr("이 조치 사용", "Use this action"),
@@ -498,7 +504,7 @@
         const actions = el("div");
         const effect = Object.hasOwn(EFFECTS, rule.effect) ? EFFECTS[rule.effect](nameOf(rule.action_type)) : rule.effect;
         put(actions, el("button", {
-          type: "button", cls: "cs-btn cs-btn-sm", "data-action-surface": "none", text: tr("이 규칙 끄기", "Turn this rule off"),
+          type: "button", cls: "cs-btn", "data-action-surface": "none", text: tr("이 규칙 끄기", "Turn this rule off"),
           on: { click: () => ask(actions, {
             path: "/rule-withdraw", body: { id: rule.id }, message: $("actLearnedMessage"), back: "",
             confirm: tr("이 규칙 끄기", "Turn this rule off"),
@@ -535,7 +541,7 @@
         const button = `actBudgetBtn${index}`;
         const amount = el("input", { type: "number", cls: "cs-input", min: "0", step: "any", inputmode: "decimal", value: monthly || "" });
         put(actions, el("button", {
-          type: "button", id: button, cls: "cs-btn cs-btn-sm", "data-action-surface": "none",
+          type: "button", id: button, cls: "cs-btn", "data-action-surface": "none",
           text: monthly ? tr("예산 바꾸기", "Change budget") : tr("예산 정하기", "Set budget"),
           on: { click: () => ask(actions, {
             path: "/budget", body: () => ({ scope, currency, monthly: Number(amount.value) }), message: $("actBudgetMessage"), back: button,
@@ -591,7 +597,7 @@
         const button = `actObjectiveBtn${index}`;
         const goal = el("input", { type: "number", cls: "cs-input", min: "0", max: recovery ? "720" : "99.999", step: "any", inputmode: "decimal", value: target || "" });
         put(actions, el("button", {
-          type: "button", id: button, cls: "cs-btn cs-btn-sm", "data-action-surface": "none",
+          type: "button", id: button, cls: "cs-btn", "data-action-surface": "none",
           text: target ? tr("목표 바꾸기", "Change objective") : tr("목표 정하기", "Set objective"),
           on: { click: () => ask(actions, {
             path: "/objective", body: () => ({ resource_ref: resource, target: Number(goal.value), ...(recovery ? { measure: "recovery_point" } : {}) }), message: $("actObjectiveMessage"), back: button,
@@ -636,12 +642,21 @@
       }
 
       /* ---- Action list ---- */
-      /** Every action that Core or the stored list names. The numbers and the mode come from Core only. */
+      /** The stored numbers come from the same records and limits that Core decides by. */
+      function storedAction(row) {
+        if (!["enforce", "shadow"].includes(row.current_mode)) return null;
+        return {
+          action_type: row.action_type_name, description: "", mode: row.current_mode, executable: row.executable === true, ready: row.ready === true,
+          decided: Number(row.sample_count) || 0, agreed: Number(row.agreed_count) || 0, accuracy: Number(row.accuracy) || 0, shadow_days: row.shadow_days ?? null,
+          min_shadow_samples: Number(row.min_shadow_samples) || 0, min_accuracy: Number(row.min_accuracy) || 0, min_shadow_days: Number(row.min_shadow_days) || 0,
+        };
+      }
+      /** Every action that Core or the stored list names. Without Core, the stored state is shown, but nothing can be changed. */
       function actionRows() {
         const live = new Map((controls?.actions || []).map((action) => [action.action_type, action]));
-        const stored = (gates?.rows || []).map((row) => String(row.action_type_name || "")).filter(Boolean);
-        return [...new Set([...live.keys(), ...stored])].map((id) => {
-          const action = live.get(id) || null;
+        const stored = new Map((gates?.rows || []).filter((row) => row.action_type_name).map((row) => [String(row.action_type_name), row]));
+        return [...new Set([...live.keys(), ...stored.keys()])].map((id) => {
+          const action = live.get(id) || (controls ? null : storedAction(stored.get(id)));
           return { id, action, name: nameOf(id), state: govActionState(action) };
         }).sort((a, b) => STATE_ORDER.indexOf(a.state) - STATE_ORDER.indexOf(b.state)
           || (b.action?.decided || 0) - (a.action?.decided || 0) || a.name.localeCompare(b.name));
@@ -653,49 +668,59 @@
       }
 
       function rowNode({ id, action, name, state }) {
-        const active = id === selected;
         const share = action ? Math.min(100, (action.decided / Math.max(1, action.min_shadow_samples)) * 100) : 0;
-        const fill = el("span", { cls: "gov-promo-prog-fill" });
+        const fill = el("span", { cls: "gc-prog-fill" });
         fill.style.width = `${share.toFixed(1)}%`;
-        const note = !action ? "" : state === "watch" || state === "unsupported"
-          ? missingText(action) : tr(`동의 비율 ${percent(action.accuracy)}`, `${percent(action.accuracy)} agreement`);
+        const missing = action ? govActionMissing(action) : [];
+        const note = !action ? "" : state === "unsupported" ? tr("이 버전에서는 실행할 수 없음", "This version cannot perform it")
+          : !action.decided ? tr("검토한 제안 없음", "No proposal reviewed yet")
+            : missing.includes("accuracy") ? tr(`동의 비율 ${percent(action.accuracy)}, ${percent(action.min_accuracy)} 이상 필요`, `${percent(action.accuracy)} agreement, at least ${percent(action.min_accuracy)} needed`)
+              : tr(`동의 비율 ${percent(action.accuracy)}`, `${percent(action.accuracy)} agreement`);
         return el("button", {
-          type: "button", cls: `gov-promo-row${active ? " is-active" : ""}`, "aria-current": active ? "true" : null,
-          "data-fdai-nav-row": "1", "data-promo-id": id, "data-promo-state": state, title: id,
+          type: "button", cls: "gc-act gc-row", "aria-haspopup": "dialog", "data-action-surface": "none", "data-no-float-open": "true", "data-promo-id": id, "data-promo-state": state,
+          on: { click: (ev) => openAction(id, ev.currentTarget) },
         },
-        el("span", { cls: "gov-res-cell act-name" }, el("img", { src: safeAssetPath(iconForResourceType(id)), width: "16", height: "16", alt: "" }), el("strong", { text: name })),
-        el("span", { cls: "gov-promo-prog" },
-          el("span", { text: action ? tr(`제안 검토 ${num(action.decided)}/${num(action.min_shadow_samples)}건`, `${num(action.decided)} of ${num(action.min_shadow_samples)} proposals reviewed`) : "-" }),
-          action ? el("span", { cls: "gov-promo-prog-bar" }, fill) : null),
-        el("span", { cls: "cell-muted act-note", text: note }),
+        el("img", { src: safeAssetPath(iconForResourceType(id)), width: "16", height: "16", alt: "" }),
+        el("span", { cls: "gc-act-name" }, el("strong", { text: name }), note ? el("small", { text: note }) : null),
+        action ? el("span", { cls: "gc-prog" },
+          el("span", { text: tr(`제안 검토 ${num(action.decided)}/${num(action.min_shadow_samples)}건`, `${num(action.decided)} of ${num(action.min_shadow_samples)} proposals reviewed`) }),
+          el("span", { cls: "gc-prog-bar" }, fill)) : el("span"),
         mm.badge(...STATES[state]()));
       }
 
       function renderRows() {
+        const kit = window.FdaiParts;
+        if (!kit) return;
         const rows = actionRows();
         const labels = { all: tr("전체", "All"), on: tr("실제 변경", "Real changes"), ready: tr("켤 수 있음", "Ready to turn on"), watch: tr("관찰만", "Observe only") };
-        document.querySelectorAll("#govPromotionWorkbench [data-promo-filter]").forEach((button) => {
-          const key = button.getAttribute("data-promo-filter");
-          const known = key === "all" ? rows.length : controls;
-          button.textContent = known ? `${labels[key]} (${num(rows.filter((row) => isIn(row, key)).length)})` : labels[key];
-          button.classList.toggle("is-active", key === filter);
-          button.setAttribute("aria-pressed", String(key === filter));
-        });
+        const known = rows.length > 0 && rows.every((row) => row.action);
+        const filters = $("govPromoFilters");
+        const focusedFilter = filters.contains(document.activeElement);
+        filters.replaceChildren(kit.chips({
+          label: tr("조치 상태 필터", "Filter by state"), active: filter, onChange: (key) => setFilter(key, true),
+          items: Object.entries(labels).map(([key, label]) => ({ key, label, count: key === "all" ? rows.length || undefined : known ? rows.filter((row) => isIn(row, key)).length : undefined })),
+        }));
+        if (focusedFilter) filters.querySelector('[aria-pressed="true"]')?.focus({ preventScroll: true });
+        put($("govPromoNotice"), !controls && problem && rows.length ? el("div", { cls: "mm-row" },
+          el("span", { text: known ? tr("저장된 기록입니다. 관제 서비스에 연결되면 설정을 바꿀 수 있습니다.", "This is what was recorded. Settings can be changed once the monitoring service answers.")
+            : tr("현재 설정을 확인하지 못했습니다.", "The current settings are not known.") }),
+          el("button", { type: "button", cls: "cs-btn", "data-action-surface": "none", text: tr("다시 시도", "Try again"), on: { click: () => loadAll(true) } })) : null);
         const shown = shownRows(rows);
         const pages = Math.max(1, Math.ceil(shown.length / pageSize));
         page = Math.max(1, Math.min(page, pages));
         const slice = shown.slice((page - 1) * pageSize, page * pageSize);
-        if (!rows.some((row) => row.id === selected)) selected = slice[0]?.id || "";
         const list = $("govPromoList");
         const focused = list.contains(document.activeElement) ? document.activeElement.getAttribute("data-promo-id") : null;
-        const waiting = !controls && !problem;
-        const empty = waiting ? tr("조치 목록을 불러오고 있습니다.", "Loading the actions.")
-          : rows.length ? tr("조건에 맞는 조치가 없습니다.", "No action matches.") : problem ? problemText(problem) : tr("등록된 조치가 없습니다.", "No action is registered.");
-        list.replaceChildren(...(slice.length ? slice.map(rowNode) : [el("div", { cls: "insp-card", text: empty })]));
+        const waiting = gates === undefined && !controls && !problem;
+        const empty = () => (waiting ? kit.loading(5)
+          : rows.length ? kit.state("empty", { title: tr("조건에 맞는 조치가 없습니다", "No action matches") })
+            : problem || gates === null ? kit.state("unavailable", { title: tr("조치 목록을 읽지 못했습니다", "The actions could not be read"), text: problem ? problemText(problem) : "", onRetry: () => { loadAll(true); probeGovernanceApi(PANEL, true); } })
+              : kit.state("empty", { title: tr("등록된 조치가 없습니다", "No action is registered") }));
+        list.replaceChildren(...(slice.length ? slice.map(rowNode) : [empty()]));
         if (focused) list.querySelector(`[data-promo-id="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
-        $("govPromoResultMeta").textContent = rows.length ? tr(`${num(rows.length)}건 중 ${num(shown.length)}건`, `${num(shown.length)} of ${num(rows.length)}`) : "";
+        $("govPromoResultMeta").textContent = !rows.length ? "" : shown.length === rows.length ? tr(`${num(rows.length)}건`, num(rows.length)) : tr(`${num(rows.length)}건 중 ${num(shown.length)}건`, `${num(shown.length)} of ${num(rows.length)}`);
         window.fdaiRenderTablePager?.($("govPromoPager"), {
-          total: shown.length, page, pageSize, pageSizes: [25, 50, 100], itemUnit: "건", sticky: true, hideWhenSinglePage: true,
+          total: shown.length, page, pageSize, pageSizes: [10, 25, 50, 100], itemUnit: tr("건", ""), hideWhenSinglePage: true,
           ariaLabel: tr("조치 목록 페이지 이동", "Action list pages"),
           scrollTarget: () => list,
           onPageChange: (next) => { page = next; renderRows(); },
@@ -703,16 +728,22 @@
         });
       }
 
-      /* ---- One action ---- */
-      function renderDetail() {
-        const row = actionRows().find((item) => item.id === selected);
-        const aside = $("promoDetailName").closest("aside");
-        const action = row?.action;
-        const state = row?.state || "unknown";
-        const title = row?.name || tr("선택한 조치 없음", "No action selected");
-        $("promoDetailName").textContent = title;
-        setGovInspectorTitle(aside, title);
-        $("promoDetailBadge").replaceChildren(mm.badge(...STATES[state]()));
+      /* ---- One action, in the drawer ---- */
+      const drawer = () => window.FdaiParts?.drawer;
+      const isDetailOpen = () => Boolean(mode.id && mode.host.isConnected && drawer()?.isOpen());
+      const drawerLinks = (...items) => items.filter((link) => !window.fdaiIsPanelDisabled?.(link.panel)).map(({ label, href }) => ({ label, href }));
+      /** Opens the details of an action. False while the actions are not known yet. */
+      function openAction(id, trigger) {
+        const row = actionRows().find((item) => item.id === id);
+        if (!row) return false;
+        if (id !== mode.id) {
+          if (openForm?.host === mode.actions) closeForm();
+          mode.message.textContent = "";
+        }
+        mode.id = id;
+        return drawDetail(row, trigger);
+      }
+      function drawDetail({ id, action, name, state }, trigger) {
         const summary = {
           on: tr("사람이 승인하면 실제로 바꾸는 조치입니다.", "This action makes real changes once a person approves them."),
           ready: tr("지금은 관찰만 합니다. 필요한 조건을 모두 채워 실제 변경을 켤 수 있습니다.", "It only observes now. It meets the conditions, so real changes can be turned on."),
@@ -720,33 +751,60 @@
           unsupported: tr("지금은 관찰만 합니다. 이 버전에는 이 조치를 실행하는 기능이 없습니다.", "It only observes. This version cannot perform this action."),
           unknown: problem ? tr("현재 설정을 확인하지 못했습니다.", "Its current setting is not known.") : tr("현재 설정을 확인하고 있습니다.", "Checking its current setting."),
         };
-        setGovInspectorSummary(aside, summary[state]);
-
-        const missing = action ? govActionMissing(action) : [];
-        const check = (label, value, key) => el("li", { cls: "gov-check-item" }, el("span", { text: label }),
-          el("span", { cls: `cs-badge tone-${missing.includes(key) ? "sre" : "live"}`, text: value }));
-        $("promoChecklist").replaceChildren(...(action ? [
-          check(tr("사람이 검토한 제안", "Proposals reviewed by a person"), tr(`${num(action.decided)}건 / 최소 ${num(action.min_shadow_samples)}건`, `${num(action.decided)} of at least ${num(action.min_shadow_samples)}`), "samples"),
-          check(tr("사람이 동의한 비율", "Agreement by people"), action.decided
-            ? tr(`${percent(action.accuracy)} / 최소 ${percent(action.min_accuracy)}`, `${percent(action.accuracy)} of at least ${percent(action.min_accuracy)}`)
-            : tr(`아직 없음 / 최소 ${percent(action.min_accuracy)}`, `None yet, at least ${percent(action.min_accuracy)}`), "accuracy"),
-          check(tr("첫 검토 후 지난 기간", "Time since the first review"), action.shadow_days == null
-            ? tr(`아직 없음 / 최소 ${num(action.min_shadow_days)}일`, `None yet, at least ${num(action.min_shadow_days)} days`)
-            : tr(`${num(action.shadow_days)}일 / 최소 ${num(action.min_shadow_days)}일`, `${num(action.shadow_days)} of at least ${num(action.min_shadow_days)} days`), "days"),
-          check(tr("이 버전에서 실행", "Can this version perform it"), action.executable ? tr("가능", "Yes") : tr("불가", "No"), "executor"),
-        ] : []));
-        const changed = changeText(action, action?.changed_by);
-        $("promoLastChange").textContent = changed;
-        $("promoLastChange").hidden = !changed;
-        renderInspectorTechDetails($("promoChecklist").closest(".insp-card"), row ? [["조치 유형 ID", row.id], ["설명", action?.description || ""]] : [], "promoTechDetails");
         renderMode(action, state);
+        const changes = (gates?.audit_history || []).filter((entry) => entry.target === id);
+        mode.drawn = detailSignature({ id, action, state });
+        const [tone, text] = [...STATES[state]()];
+        return drawer().open({
+          id,
+          title: name,
+          badge: { text, tone },
+          summary: [summary[state]],
+          facts: action ? [
+            [tr("사람이 검토한 제안", "Proposals reviewed by a person"), tr(`${num(action.decided)}건 / 최소 ${num(action.min_shadow_samples)}건`, `${num(action.decided)} of at least ${num(action.min_shadow_samples)}`)],
+            [tr("사람이 동의한 비율", "Agreement by people"), action.decided
+              ? tr(`${percent(action.accuracy)} / 최소 ${percent(action.min_accuracy)}`, `${percent(action.accuracy)} of at least ${percent(action.min_accuracy)}`)
+              : tr(`아직 없음 / 최소 ${percent(action.min_accuracy)}`, `None yet, at least ${percent(action.min_accuracy)}`)],
+            [tr("첫 검토 후 지난 기간", "Time since the first review"), action.shadow_days == null
+              ? tr(`아직 없음 / 최소 ${num(action.min_shadow_days)}일`, `None yet, at least ${num(action.min_shadow_days)} days`)
+              : tr(`${num(action.shadow_days)}일 / 최소 ${num(action.min_shadow_days)}일`, `${num(action.shadow_days)} of at least ${num(action.min_shadow_days)} days`)],
+            [tr("이 버전에서 실행", "Can this version perform it"), action.executable ? tr("가능", "Yes") : tr("불가", "No")],
+            ...(action.changed_at ? [
+              [tr("마지막 변경", "Last change"), `${who(action.changed_by)}, ${hTimestamp(action.changed_at)}`],
+              [tr("변경 이유", "Reason"), action.reason, tr("이유를 남기지 않았습니다", "No reason was given")],
+            ] : []),
+          ] : [],
+          sections: [
+            { title: tr("실제 변경", "Real changes"), node: mode.host },
+            { title: tr("바뀐 기록", "Changes"), list: changes.map(historyItem), empty: gates ? tr("이 조치의 설정을 바꾼 기록이 없습니다.", "The setting of this action was never changed.") : tr("기록을 불러오지 못했습니다.", "The history is not available.") },
+          ],
+          next: {
+            text: state === "ready" ? tr("제안이 맞았는지 확인한 뒤 실제 변경을 켤지 정하세요.", "Check that the proposals were right, then decide whether to turn on real changes.")
+              : state === "watch" ? tr("승인 요청에서 이 조치의 제안을 검토하면 켤 수 있는 조건이 채워집니다.", "Reviewing its proposals among the approval requests fills the conditions.") : tr("할 일은 없습니다.", "Nothing needs to be done."),
+            links: drawerLinks(
+              { panel: "hil-queue", label: tr("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" },
+              { panel: "workflow-builder", label: tr("자동화 편집기 열기", "Open the automation editor"), href: "/governance/workflow-builder" }),
+          },
+          refs: [[tr("조치 코드", "Action code"), id], [tr("원본 설명", "Original description"), action?.description || ""]],
+          context: { source_domain: "governance", source_panel: PANEL, entity_kind: "capability", entity_id: id },
+        }, trigger);
+      }
+      const detailSignature = ({ id, action, state }) => JSON.stringify([mm.isEn(), id, action, state, problem, heldText(), (gates?.audit_history || []).filter((entry) => entry.target === id).length]);
+      /** Draws the open drawer again when its action changed. A form that is being filled in stays. */
+      function renderDetail() {
+        if (!isDetailOpen() || mode.host.querySelector(FORM)) return;
+        const row = actionRows().find((item) => item.id === mode.id);
+        if (!row || detailSignature(row) === mode.drawn) return;
+        const focused = mode.host.contains(document.activeElement) ? document.activeElement.id : "";
+        drawDetail(row);
+        if (focused) $(focused)?.focus({ preventScroll: true });
       }
       function renderMode(action, state) {
-        const host = $("promoModeActions");
-        const note = $("promoModeNote");
-        if (!action) {
+        const host = mode.actions;
+        const note = mode.note;
+        if (!action || !controls) {
           put(host);
-          put(note, para(problem ? problemText(problem) : tr("현재 상태를 확인하고 있습니다.", "Checking the current state.")));
+          put(note, problem ? mm.notice(tr("지금은 바꿀 수 없습니다", "This cannot be changed now"), problemText(problem), () => loadAll(true)) : para(tr("현재 상태를 확인하고 있습니다.", "Checking the current state.")));
           return;
         }
         const isOn = state === "on";
@@ -756,7 +814,7 @@
           para(tr("켜도 변경 한 건마다 사람이 승인해야 실행됩니다.", "Even when it is on, a person must approve every single change.")),
           held ? para(held) : null,
           isOn && missingText(action) ? para(tr(`지금은 켜는 조건에 맞지 않습니다: ${missingText(action)}`, `It no longer meets the conditions: ${missingText(action)}`)) : null);
-        const shared = { path: "/action-mode", message: $("promoModeMessage"), back: "promoModeBtn" };
+        const shared = { path: "/action-mode", message: mode.message, back: "promoModeBtn" };
         const name = nameOf(action.action_type);
         const form = isOn ? {
           ...shared,
@@ -781,20 +839,56 @@
           locked ? el("p", { cls: "mm-muted act-why", id: "promoModeWhy", text: tr(`아직 켤 수 없습니다: ${why}`, `Cannot be turned on yet: ${why}`) }) : null);
       }
 
+      function historyParts(entry) {
+        const what = nameOf(entry.action_kind);
+        const target = entry.target && entry.target !== entry.action_kind
+          ? (entry.action_kind.startsWith("governance.python_") ? pythonTaskName(entry.target) : nameOf(entry.target)) : "";
+        return { what, target, time: hTimestamp(entry.created_at) || entry.time || "" };
+      }
+      const historyId = (entry) => `change-${entry.created_at}-${entry.action_kind}`;
+      function historyItem(entry) {
+        const { what, time } = historyParts(entry);
+        return { name: what, sub: [who(entry.actor), time, entry.detail].filter(Boolean).join(" · "), onOpen: (node) => openChange(entry, node) };
+      }
+      function openChange(entry, trigger) {
+        const { what, target, time } = historyParts(entry);
+        const isAction = target && actionRows().some((row) => row.id === entry.target);
+        return drawer().open({
+          id: historyId(entry),
+          title: what,
+          meta: time,
+          summary: [target ? tr(`${who(entry.actor)} 님이 '${target}' 설정을 바꿨습니다.`, `${who(entry.actor)} changed "${target}".`) : tr(`${who(entry.actor)} 님이 바꿨습니다.`, `Changed by ${who(entry.actor)}.`)],
+          targets: target ? [{ name: target, onOpen: isAction ? (node) => openAction(entry.target, node) : undefined }] : [],
+          facts: [
+            [tr("바꾼 사람", "Changed by"), who(entry.actor)],
+            [tr("바꾼 시각", "Changed at"), time],
+            [tr("이유", "Reason"), entry.detail, tr("이유를 남기지 않았습니다", "No reason was given")],
+          ],
+          next: { text: tr("할 일은 없습니다.", "Nothing needs to be done."), links: drawerLinks({ panel: "audit", label: tr("운영 이력 열기", "Open the audit log"), href: "/evidence/audit" }) },
+          refs: [[tr("기록 코드", "Record code"), entry.action_kind], [tr("대상 코드", "Target code"), entry.target]],
+          context: { source_domain: "governance", source_panel: PANEL, entity_kind: "audit_event", entity_id: historyId(entry) },
+        }, trigger);
+      }
       function renderHistory() {
-        const entries = (gates?.audit_history || []).map((entry) => {
-          const time = hTimestamp(entry.created_at) || entry.time;
-          const what = nameOf(entry.action_kind);
-          const python = entry.action_kind.startsWith("governance.python_");
-          const target = entry.target && entry.target !== entry.action_kind
-            ? (python ? pythonTaskName(entry.target) : nameOf(entry.target)) : "";
-          return el("li", { cls: "gov-timeline-item" },
-            el("strong", { text: `${time} · ${target || what}` }),
-            el("span", { cls: "cell-muted", text: [target && what, who(entry.actor), entry.detail].filter(Boolean).join(" · ") }));
+        const kit = window.FdaiParts;
+        if (!kit) return;
+        const host = $("promoAuditHistory");
+        const drawn = JSON.stringify([mm.isEn(), gates === undefined ? 0 : gates === null ? 1 : gates.audit_history || []]);
+        if (drawn === historyDrawn) return;
+        historyDrawn = drawn;
+        const rows = (gates?.audit_history || []).map((entry) => {
+          const { what, target, time } = historyParts(entry);
+          return { title: target || what, sub: [target && what, who(entry.actor), entry.detail].filter(Boolean).join(" · "), end: time, onOpen: (node) => openChange(entry, node) };
         });
-        $("promoAuditHistory").replaceChildren(...(entries.length ? entries : [el("li", { cls: "gov-timeline-item" },
-          el("span", { cls: "cell-muted", text: gates ? tr("아직 바뀐 기록이 없습니다.", "Nothing has been changed yet.")
-            : gates === null ? tr("기록을 불러오지 못했습니다.", "The history is not available.") : tr("기록을 불러오고 있습니다.", "Loading the history.") }))]));
+        host.replaceChildren(gates === undefined ? kit.loading(3)
+          : gates === null ? kit.state("unavailable", { title: tr("바뀐 기록을 읽지 못했습니다", "The changes could not be read"), onRetry: () => probeGovernanceApi(PANEL, true) })
+            : kit.list(rows, { page: 8, empty: tr("아직 바뀐 기록이 없습니다", "Nothing has been changed yet") }));
+      }
+      function renderLinks() {
+        if (!window.FdaiParts) return;
+        $("promoLinks").replaceChildren(...drawerLinks(
+          { panel: "hil-queue", label: tr("승인 요청", "Approval requests"), href: "/operations/hil-queue" },
+          { panel: "workflow-builder", label: tr("자동화 편집기", "Automation editor"), href: "/governance/workflow-builder" }).map((link) => window.FdaiParts.button(link)));
       }
 
       function render() {
@@ -807,6 +901,14 @@
         $("actObjectivesDesc").textContent = tr("정상 응답 비율의 목표를 정하면, 허용한 오류를 너무 빨리 쓰거나 다 썼을 때 알려 드립니다. 최근 28일을 기준으로 계산합니다. 백업하는 자원에는 잃어도 되는 데이터의 최대 시간을 정할 수 있습니다.", "Set the share of good responses that a service must reach. You are told when it uses the allowed errors too fast, or used them up. The last 28 days count. For a resource with a backup, set how many hours of data may be lost.");
         $("actBudgetsTitle").textContent = tr("월 예산", "Monthly budgets");
         $("actBudgetsDesc").textContent = tr("예산을 정하면 이번 달 비용이 넘었거나 넘을 것 같을 때 알려 드립니다. 비용을 막거나 자원을 끄지는 않습니다.", "With a budget, you are told when the cost of this month is over it or will exceed it. Nothing is blocked or turned off.");
+        $("govPromoTitle").textContent = tr("자동화 조치", "Automatic actions");
+        $("govPromoDesc").textContent = tr("모든 조치는 관찰만 하는 상태로 시작합니다. 제안이 충분히 맞는 것을 확인한 뒤 실제 변경을 켜세요.", "Every action starts by only observing. Turn on real changes once its proposals have proven right often enough.");
+        $("govPromoSearch").placeholder = tr("조치 이름 검색", "Search the actions");
+        $("govPromoSearch").setAttribute("aria-label", tr("조치 이름 검색", "Search the actions"));
+        $("govPromoResetBtn").textContent = tr("필터 초기화", "Reset filters");
+        $("promoExportJsonlBtn").textContent = tr("목록 내려받기", "Download the list");
+        $("promoPrintBtn").textContent = tr("인쇄", "Print");
+        $("actHistoryTitle").textContent = tr("바뀐 기록", "Changes");
         renderStop();
         renderFailed();
         renderDrafts();
@@ -816,31 +918,30 @@
         renderRows();
         renderDetail();
         renderHistory();
+        renderLinks();
         parts.forEach((part) => part.render());
+        if (window.FdaiParts && activeGovernancePanelId() === PANEL) {
+          if (!isLinked) {
+            isLinked = true;
+            drawer().onLink(PANEL, openLinked);
+          } else drawer().syncLink();
+        }
       }
       function clearMessages() {
-        ["actStopMessage", "actFailedMessage", "actDraftsMessage", "actLearnedMessage", "actBudgetMessage", "actObjectiveMessage", "promoModeMessage"].forEach((id) => { $(id).textContent = ""; });
+        ["actStopMessage", "actFailedMessage", "actDraftsMessage", "actLearnedMessage", "actBudgetMessage", "actObjectiveMessage"].forEach((id) => { $(id).textContent = ""; });
+        mode.message.textContent = "";
       }
 
-      function select(id, trigger) {
-        const changed = id !== selected;
-        selected = id;
-        if (changed) {
-          if (openForm?.host === $("promoModeActions")) closeForm();
-          $("promoModeMessage").textContent = "";
-        }
-        renderRows();
-        renderDetail();
-        if (!trigger) return;
-        window.fdaiOpenInlineInspector?.($("promoDetailName").closest("aside"), trigger);
-        selSetItem(id);
-      }
-      /** Selects the action that a link names, on whichever page of the list it is. */
+      /** Opens what the address names, and shows its page of the list. */
       function openLinked(id) {
+        const change = (gates?.audit_history || []).find((entry) => historyId(entry) === id);
+        if (change) return openChange(change);
         const index = shownRows(actionRows()).findIndex((row) => row.id === id);
-        if (index >= 0) page = Math.floor(index / pageSize) + 1;
-        select(id);
-        selFocusEl($("govPromoList").querySelector(`[data-promo-id="${CSS.escape(id)}"]`));
+        if (index >= 0 && Math.floor(index / pageSize) + 1 !== page) {
+          page = Math.floor(index / pageSize) + 1;
+          renderRows();
+        }
+        return openAction(id);
       }
       function setFilter(key, push) {
         filter = key;
@@ -849,12 +950,6 @@
         if (push && !applyingGovernanceUrlState) window.FdaiUrlState?.set({ gate_state: key === "all" ? null : key }, { push: true });
       }
 
-      $("govPromotionWorkbench").addEventListener("click", (ev) => {
-        const row = ev.target.closest("[data-promo-id]");
-        if (row) select(row.getAttribute("data-promo-id"), row);
-        const button = ev.target.closest("[data-promo-filter]");
-        if (button) setFilter(button.getAttribute("data-promo-filter"), true);
-      });
       $("govPromoSearch").addEventListener("input", govDebounce(() => {
         page = 1;
         renderRows();
@@ -868,6 +963,7 @@
       $("promoExportJsonlBtn").addEventListener("click", (ev) => {
         govExportJsonlSafe(actionRows().map(({ id, name, state, action }) => ({ name, state, action_type: id, ...action })), "governance-action-controls.jsonl", ev.currentTarget);
       });
+      document.addEventListener("DOMContentLoaded", () => { if (activeGovernancePanelId() === PANEL) render(); });
       // Someone else may have stopped or allowed changes while this page was in the background.
       document.addEventListener("visibilitychange", () => {
         if (!document.hidden) loadAll();
@@ -881,7 +977,11 @@
       return {
         /** Reads the state from Core. Every refresh of the panel calls it, also when the stored list is unchanged. */
         load: () => { loadAll(); },
-        openLinked,
+        setFilter: (key) => setFilter(["on", "ready", "watch"].includes(key) ? key : "all", false),
+        search(text) {
+          $("govPromoSearch").value = text;
+          renderRows();
+        },
         render,
         /** The stored list: undefined while it loads, null when it could not be read. */
         hydrate(payload) {

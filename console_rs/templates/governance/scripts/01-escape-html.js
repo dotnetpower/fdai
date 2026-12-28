@@ -87,7 +87,6 @@
     };
 
     let archLastContainers = [];
-    let blastTargetSeq = 0;
     let ontoSearchSeq = 0;
     let linTargetSeq = 0;
     let docCausalSeq = 0;
@@ -1511,19 +1510,6 @@
         window.__fdaiReportDiag?.("governance", _e);
         return false;
       }
-    }
-
-    function govNotifySafe(payload) {
-      if (!payload) return false;
-      try {
-        if (window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
-          window.fdaiNotifications.push(payload);
-          return true;
-        }
-      } catch (_e) {
-        window.__fdaiReportDiag?.("governance", _e);
-      }
-      return false;
     }
 
     function govFormatPercent(val, digits) {

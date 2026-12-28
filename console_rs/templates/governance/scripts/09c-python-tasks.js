@@ -59,7 +59,7 @@
           }),
         };
         host.append(el("button", {
-          type: "button", cls: "cs-btn cs-btn-sm", id: form.back, "data-action-surface": "none", "aria-label": `${form.confirm}: ${schedule_id}`,
+          type: "button", cls: "cs-btn", id: form.back, "data-action-surface": "none", "aria-label": `${form.confirm}: ${schedule_id}`,
           text: enabled ? tr("멈추기", "Stop") : tr("다시 시작", "Start again"), on: { click: () => ask(host, form) },
         }));
         const machine = String(schedule.resource_ref || "").split("/").pop();
@@ -216,7 +216,7 @@
         const schedules = list?.schedules || [];
         const shown = showsAll ? schedules : schedules.slice(0, FIRST_SHOWN);
         put($("actPythonList"), ...shown.map(scheduleRow), shown.length < schedules.length ? el("li", {}, el("button", {
-          type: "button", cls: "cs-btn cs-btn-sm", "data-action-surface": "none", text: tr(`예약 ${num(schedules.length)}건 모두 보기`, `Show all ${num(schedules.length)} schedules`),
+          type: "button", cls: "cs-btn", "data-action-surface": "none", text: tr(`예약 ${num(schedules.length)}건 모두 보기`, `Show all ${num(schedules.length)} schedules`),
           on: { click: () => { showsAll = true; render(); } },
         })) : null);
         const host = $("actPythonActions");
