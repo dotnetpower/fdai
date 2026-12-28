@@ -441,8 +441,9 @@ impl WorkloadExecutor for K8sApiExecutor {
     fn apply_schema_expand<'a>(
         &'a self,
         plan: &'a SignedUpgradePlan,
+        migrator_image: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<u64>, String>> {
-        Box::pin(run_schema_expand(self.schema_expand_bin.as_deref(), plan))
+        Box::pin(run_schema_expand(self.schema_expand_bin.as_deref(), plan, migrator_image))
     }
 
     fn apply_upgrade<'a>(

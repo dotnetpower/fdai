@@ -638,6 +638,26 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
   automatically rolls back updated components if readback or live `/healthz` + `/readyz` checks
   fail.
 
+### Update through the Lifecycle Agent
+
+An installation with a Lifecycle Agent gets its updates from a Lifecycle Hub. On Container Apps the agent does
+these steps for an approved release:
+
+1. It checks and copies all images of the release.
+2. It migrates the database with the `fdai-pg-migrator` image of the release, in the temporary job
+   `caj-fdai-update-migrate`. If the migration fails twice, the agent changes no app, reports the failure to the
+   Hub, and keeps the job, so that you can read its log.
+3. It updates Core, the Operator API, and the Console, and checks their health. If a check fails, it restores the
+   previous images.
+4. It reports the result to the Hub, and then updates itself.
+
+On AKS the agent can't migrate the database yet. It refuses a release that contains a migration, and reports this
+to the Hub. Use `update-console-azure.sh --override-lifecycle-agent` there instead.
+
+Agents up to release 0.6.99 don't start in a Container Apps installation with a private network. If the log shows
+`health_url must use https:// or loopback`, update once to a later release with
+`update-console-azure.sh --override-lifecycle-agent`. After that, the agent updates itself.
+
 ### Check the signature of a release image
 
 The release workflow signs each release image with [Cosign](https://docs.sigstore.dev/cosign/) before it publishes
