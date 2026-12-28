@@ -473,7 +473,8 @@ mod tests {
         let graph = crate::repos::test_graph::TestGraph::create("chat_record_start", &["vm-a compute.vm"], &[]).await;
         graph
             .run(
-                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                "ALTER TABLE ontology_finding ADD details jsonb, ADD resolved_at timestamptz; \
+                 CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
                  CREATE TABLE audit_log (seq bigint, event_id uuid, correlation_id text, actor text, action_kind text, mode text, \
                    entry jsonb DEFAULT '{}', created_at timestamptz DEFAULT now()); \
                  CREATE TABLE operator_incident_projection (correlation_id text, valid_from_seq bigint, valid_to_seq bigint, \
@@ -494,7 +495,8 @@ mod tests {
                  CREATE TABLE agent_event_delivery (agent text, seq bigint, state text); \
                  CREATE TABLE agent_runtime (agent text, last_seen_at timestamptz, last_error text, last_error_at timestamptz); \
                  CREATE TABLE azure_telemetry_series (resource_id text, resource_type text, metric_or_change_concept text, \
-                   valid_at timestamptz, value double precision, status_tag text)",
+                   valid_at timestamptz, value double precision, status_tag text); \
+                 CREATE TABLE azure_telemetry_rollup_hourly (resource_id text, metric_or_change_concept text, bucket_hour timestamptz)",
             )
             .await;
         let db = graph.db.clone();
