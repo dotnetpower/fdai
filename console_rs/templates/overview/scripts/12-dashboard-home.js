@@ -83,7 +83,7 @@
         if (!data) {
           count.textContent = "";
           list.replaceChildren(createEl("li", "ov-dash-note", reason));
-          list.fdaiDrawn = "";
+          list.fdaiDrawn = null;
           return;
         }
         const sig = data.signals || {};
@@ -131,12 +131,12 @@
           rows.push(createEl("li", "ov-dash-note", unknown ? "장애와 승인 요청 수를 아직 측정하지 못했습니다." : "지금 처리할 일이 없습니다."));
         }
         // The list stays as it is while its content is the same, so a refresh never takes a row away under a click.
-        const drawn = rows.map((item) => item.outerHTML).join("");
-        if (list.fdaiDrawn === drawn) {
+        const before = list.fdaiDrawn;
+        if (before?.length === rows.length && rows.every((item, i) => item.isEqualNode(before[i]))) {
           window.fdaiRefreshRelativeTimes?.();
           return;
         }
-        list.fdaiDrawn = drawn;
+        list.fdaiDrawn = rows.map((item) => item.cloneNode(true));
         // Keep the focused row focused when a refresh redraws the list.
         const focused = list.contains(document.activeElement) ? document.activeElement.getAttribute("data-drawer-item-id") : null;
         list.replaceChildren(...rows);
