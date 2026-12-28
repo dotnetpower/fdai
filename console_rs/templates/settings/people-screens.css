@@ -109,7 +109,7 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 }
 
 /* Operations policy and notes */
-.sl-people .settings-row > .sl-num { flex: 0 0 auto; width: 100px; min-width: 100px; text-align: right; }
+.sl-people .settings-row > .sl-num, .sl-people .settings-row > .toolbar-inline > .sl-num { flex: 0 0 auto; width: 100px; min-width: 100px; text-align: right; }
 .sl-people .settings-row > .cs-badge, .sl-people .settings-row > .cs-switch { flex: 0 0 auto; }
 .sl-people .settings-row.sl-selectable { cursor: pointer; }
 .sl-people .sl-rows > .sl-risk-checklist { display: grid; gap: 8px; margin: 0 0 12px; padding: 12px 14px; border: 0; border-radius: 8px; background: var(--cs-hover-tint); }
