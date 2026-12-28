@@ -21,8 +21,27 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 done
 echo "$*" >> "$AZ_LOG"
 case "$1 $2 $3" in
-  "cognitiveservices account show") echo "${MOCK_PUBLIC_ACCESS:-Enabled}" ;;
+  "cognitiveservices account show")
+    if [[ "$*" == *"-n oai-own"* ]]; then
+      [[ -e "$AZ_LOG.account" ]] || exit 3
+      case "$*" in
+        *provisioningState*) echo "${MOCK_ACCOUNT_STATE:-Succeeded}" ;;
+        *properties.endpoint*) echo "https://oai-own-abc123.openai.azure.com/" ;;
+        *) echo /own ;;
+      esac
+    else echo "${MOCK_PUBLIC_ACCESS:-Enabled}"; fi ;;
   "network private-dns zone") exit 1 ;;
+  "provider show -n") echo "${MOCK_PROVIDER:-Registered}" ;;
+  "provider register -n") [[ "${MOCK_REGISTER:-ok}" == "ok" ]] || { echo "ERROR: (AuthorizationFailed) no register/action" >&2; exit 1; } ;;
+  "rest --method put")
+    if [[ "${MOCK_CREATE:-ok}" == "denied" ]]; then echo "ERROR: Forbidden({\"code\":\"RequestDisallowedByPolicy\"})" >&2; exit 1; fi
+    if [[ "${MOCK_CREATE:-ok}" == "deleted" && ! -e "$AZ_LOG.restored" ]]; then
+      [[ "$*" == *'"restore":true'* ]] || { echo "ERROR: Conflict({\"code\":\"FlagMustBeSetForRestore\"})" >&2; exit 1; }
+      : > "$AZ_LOG.restored"
+    fi
+    : > "$AZ_LOG.account" ;;
+  "cognitiveservices model list") cat "$MODELS" ;;
+  "cognitiveservices usage list") cat "$USAGE" ;;
   "rest --method POST")
     # Resource Graph: an account in another subscription
     [[ "${MOCK_GRAPH:-found}" != "error" ]] || exit 1
@@ -43,8 +62,19 @@ case "$1 $2 $3" in
   "cognitiveservices account list")
     [[ "${MOCK_ACCOUNTS:-one}" != "error" ]] || exit 1
     [[ "${MOCK_ACCOUNTS:-one}" != "none" ]] || { echo '[]'; exit 0; }
+    if [[ "${MOCK_ACCOUNTS:-one}" == "other-fdai" ]]; then
+      echo '[{"kind":"OpenAI","resourceGroup":"rg-other","name":"oai-x","id":"/x","location":"koreacentral","tags":{"fdai:component":"ai-model"},"properties":{"endpoint":"https://x.example/"}}]'; exit 0
+    fi
+    if [[ "${MOCK_ACCOUNTS:-one}" == "own" ]]; then
+      echo '[{"kind":"OpenAI","resourceGroup":"rg-ai","name":"oai-1","id":"/subscriptions/sub-1/oai-1","location":"koreacentral","properties":{"endpoint":"https://oai-1.example/"}},
+        {"kind":"OpenAI","resourceGroup":"RG-test","name":"oai-own","id":"/subscriptions/sub-1/resourceGroups/RG-test/providers/Microsoft.CognitiveServices/accounts/oai-own","location":"koreacentral","tags":{"fdai:component":"ai-model"},"properties":{"endpoint":"https://oai-own-abc123.openai.azure.com/"}}]'; exit 0
+    fi
     echo '[{"kind":"OpenAI","resourceGroup":"rg-ai","name":"oai-1","id":"/subscriptions/sub-1/oai-1","location":"koreacentral","properties":{"endpoint":"https://oai-1.example/"}}]' ;;
   "cognitiveservices account deployment")
+    if [[ "$4" == "create" ]]; then
+      if [[ " ${MOCK_NO_MODEL:-} " == *" $(sed -E 's/.*--model-name ([^ ]+).*/\1/' <<<"$*") "* ]]; then echo "ERROR: (InsufficientQuota) no quota" >&2; exit 1; fi
+      exit 0
+    fi
     model="gpt-5.4"; [[ "${MOCK_ACCOUNTS:-one}" != "embedding" ]] || model="text-embedding-3-large"
     printf '[{"name":"dep-1","properties":{"provisioningState":"Succeeded","model":{"name":"%s"}}}]\n' "$model" ;;
   "role assignment list")
@@ -74,7 +104,12 @@ chmod +x "$T/bin/az" "$T/bin/kubectl"
 #!/usr/bin/env bash
 set -euo pipefail
 source "$COMMON_LIB"
-SUB_ID=sub-1 RG=rg-test REGION=koreacentral NETWORK_MODE="${T_NETWORK:-public}" PRIVATE_DNS_MODE=auto PRIVATE_DNS_RG="" ACR_ID=/sub/acr RUNTIME="${T_RUNTIME:-aca}"
+az_tags_json_for_component() { printf '{"fdai:component":"%s"}' "$1"; }
+verify_private_endpoint_and_dns() { return 1; }
+ensure_private_endpoint_and_dns() { echo "ENDPOINT $*"; [[ "${MOCK_ENDPOINT:-ok}" == "ok" ]] || { echo "ERROR: no join" >&2; exit 1; }; }
+AI_MODEL_MODE="${T_AI:-existing}" AI_ACCOUNT_NAME=oai-own PE_AI_NAME=pe-ai PE_AI_PSC_NAME=psc-ai DNS_LINK_AI_NAME=link-ai
+AKS_VNET_NAME=vnet SUBNET_PE=snet-pe
+SUB_ID=sub-1 RG=rg-test REGION=koreacentral NETWORK_MODE="${T_NETWORK:-public}" PRIVATE_DNS_MODE="${T_DNS:-auto}" PRIVATE_DNS_RG=rg-dns ACR_ID=/sub/acr RUNTIME="${T_RUNTIME:-aca}"
 CA_CONSOLE_NAME=ca-web CA_OPERATOR_NAME=ca-ops CA_CORE_NAME=ca-core AKS_CLUSTER=aks-1 K8S_NAMESPACE=fdai TEMP_FILES=()
 _RG_FRESHLY_CREATED="${T_FRESH:-0}"
 UAMI_CONSOLE=id-console UAMI_OPERATOR=id-operator UAMI_CORE=id-core
@@ -91,6 +126,7 @@ EOF_HEAD
   cat <<'EOF_TAIL'
 bind_openai_rbac
 resolve_deferred_openai_settings
+if [[ "${T_ENDPOINT:-0}" == "1" ]] && openai_endpoint_needed; then retry_openai_private_endpoint vnet snet-pe; fi
 echo "BOUND endpoint=${OAI_ENDPOINT} deployment=${OAI_DEPLOYMENT}"
 echo "API=${OAI_API_VERSION}"
 [[ -z "${T_APPS:-}" ]] || { mapfile -t apps <<<"$T_APPS"; aca_apps_match_openai_settings "${apps[@]}" && echo "APPS=match" || echo "APPS=differ"; }
@@ -102,10 +138,10 @@ EOF_TAIL
 # run <expected-rc> [ENV=value ...]
 run() {
   local want="$1" rc=0; shift
-  : > "$T/roles"; : > "$T/az.log"; rm -f "$T/az.log.up"
+  : > "$T/roles"; : > "$T/az.log"; rm -f "$T/az.log".*
   [[ -z "${PRESET_ROLES:-}" ]] || printf '%s\n' $PRESET_ROLES > "$T/roles"
   env -u AZURE_OPENAI_ENDPOINT -u AZURE_OPENAI_DEPLOYMENT_NAME -u AZURE_OPENAI_API_VERSION \
-    PATH="$T/bin:$PATH" ROLES="$T/roles" AZ_LOG="$T/az.log" COMMON_LIB="$ROOT/scripts/deployment/azure/lib/az-common.sh" "$@" bash "$T/harness.sh" > "$T/out" 2>&1 || rc=$?
+    PATH="$T/bin:$PATH" MODELS="${MODELS:-$T/models.json}" USAGE="${USAGE:-$T/usage.json}" FDAI_STEP_POLL_SECS=0.05 FDAI_OPENAI_POLL_SECS=0 ROLES="$T/roles" AZ_LOG="$T/az.log" COMMON_LIB="$ROOT/scripts/deployment/azure/lib/az-common.sh" "$@" bash "$T/harness.sh" > "$T/out" 2>&1 || rc=$?
   [[ "$rc" -eq "$want" ]] || fail "exit code $rc, expected $want ($*)"
 }
 roles() { sort "$T/roles" | paste -sd, -; }
@@ -221,8 +257,67 @@ match match "$bare" "$bare" "$bare" MOCK_ACCOUNTS=none
 echo "[test] 10. a private-only account is detected on private networks"
 run 0 T_NETWORK=private MOCK_PUBLIC_ACCESS=Disabled; has "has publicNetworkAccess=Disabled" "must warn about missing private DNS"
 
+echo "[test] 11. without a usable account, --ai-model auto creates one with the first model that has quota"
+ID_OWN=/subscriptions/sub-1/resourceGroups/rg-test/providers/Microsoft.CognitiveServices/accounts/oai-own
+model() { printf '{"kind":"%s","model":{"name":"%s","version":"%s","isDefaultVersion":%s,"lifecycleStatus":"%s","skus":[{"name":"%s","usageName":"q.%s"}]}}' "$1" "$2" "$3" "$4" "$5" "$6" "$2"; }
+printf '[%s,%s,%s,%s,%s,%s]' "$(model OpenAI gpt-6-luna 2026-09-22 true GenerallyAvailable GlobalStandard)" \
+  "$(model OpenAI gpt-5.6-luna 1 true Preview GlobalStandard)" "$(model OpenAI gpt-5.4-mini old false GenerallyAvailable GlobalStandard)" \
+  "$(model OpenAI gpt-5.4-mini new true GenerallyAvailable GlobalStandard)" "$(model OpenAI gpt-5.4-nano 1 true GenerallyAvailable Standard)" \
+  "$(model OpenAI gpt-5-mini 1 true GenerallyAvailable GlobalStandard)" > "$T/models.json"
+usage() { printf '[{"name":{"value":"q.gpt-6-luna"},"limit":%s,"currentValue":%s},{"name":{"value":"q.gpt-5.4-mini"},"limit":60,"currentValue":10},{"name":{"value":"q.gpt-5-mini"},"limit":500,"currentValue":0}]' "$1" "$2" > "$T/usage.json"; }
+created() { grep -oE 'deployment create .*' "$T/az.log" | tail -n 1; }
+usage 1000 0
+run 0 T_AI=auto MOCK_ACCOUNTS=none
+has "BOUND endpoint=https://oai-own-abc123.openai.azure.com deployment=fdai-t1-gpt-6-luna" "must bind the new model"
+[[ "$(created)" == *"--model-version 2026-09-22 "*"--sku-capacity 200 "* ]] || fail "model request: $(created)"
+[[ "$(roles)" == "p-console,p-core,p-operator" ]] || fail "granted roles: $(roles)"
+grep -q "role assignment create .*--scope $ID_OWN " "$T/az.log" || fail "roles must be on the new account"
+grep "rest --method put" "$T/az.log" | grep '"disableLocalAuth":true' | grep '"publicNetworkAccess":"Enabled"' | grep -q '"fdai:component":"ai-model"' || fail "account settings"
+hasnt "WARNING" "a created model must not warn"
+run 0 T_AI=auto MOCK_ACCOUNTS=embedding; has "deployment=fdai-t1-gpt-6-luna" "an account without a chat model must not stop the creation"
+run 0 T_AI=auto MOCK_ACCOUNTS=other-fdai; has "deployment=fdai-t1-gpt-6-luna" "the account of another installation must not be used"
+usage 1000 995; run 0 T_AI=auto MOCK_ACCOUNTS=none; has "deployment=fdai-t1-gpt-5.4-mini" "a model without quota must be skipped"
+[[ "$(created)" == *"--model-version new "*"--sku-capacity 50 "* ]] || fail "must use the default version and the free quota: $(created)"
+usage 1000 0; run 0 T_AI=auto MOCK_ACCOUNTS=none MOCK_NO_MODEL="gpt-6-luna gpt-5.4-mini"; has "deployment=fdai-t1-gpt-5-mini" "a refused model must fall through to the next one"
+
+echo "[test] 11b. it never creates anything when a usable account exists or creation is off"
+nothing_created() { ! grep -qE 'rest --method put|deployment create|provider register' "$T/az.log" || fail "must not create: $1"; }
+run 0 T_AI=auto; nothing_created "usable account"; has "BOUND endpoint=https://oai-1.example deployment=dep-1" "discovery first"
+run 0 T_AI=auto MOCK_APPS="$REMOTE"; nothing_created "installed settings"
+run 0 T_AI=auto AZURE_OPENAI_ENDPOINT="$REMOTE" AZURE_OPENAI_DEPLOYMENT_NAME=chat; nothing_created "explicit settings"
+run 0 T_AI=existing MOCK_ACCOUNTS=none; nothing_created "--ai-model existing"
+run 0 T_AI=auto MOCK_ACCOUNTS=error; nothing_created "unreadable accounts"
+
+echo "[test] 11c. rerun and reinstallation: an own account is found first, and a deleted one is restored"
+run 0 T_AI=auto MOCK_ACCOUNTS=own; nothing_created "own account"; has "BOUND endpoint=https://oai-own-abc123.openai.azure.com deployment=dep-1" "the own account must win over others"
+run 0 T_AI=auto MOCK_ACCOUNTS=none MOCK_CREATE=deleted
+has "Restored the deleted AI account" "a soft-deleted account must be restored"
+[[ "$(grep -c 'rest --method put' "$T/az.log")" -eq 3 ]] || fail "create, restore, then apply the settings again"
+
+echo "[test] 11d. a failed creation keeps the installation going and names the cause"
+run 0 T_AI=auto MOCK_ACCOUNTS=none MOCK_CREATE=denied; check_unbound "RequestDisallowedByPolicy"
+run 0 T_AI=auto MOCK_ACCOUNTS=none MOCK_PROVIDER=NotRegistered MOCK_REGISTER=denied; check_unbound "az provider register -n Microsoft.CognitiveServices --subscription sub-1"
+run 0 T_AI=auto MOCK_ACCOUNTS=none MOCK_ACCOUNT_STATE=Failed; check_unbound "the account is in state 'Failed'"
+run 0 T_AI=auto MOCK_ACCOUNTS=none MOCK_NO_MODEL="gpt-6-luna gpt-5.4-mini gpt-5-mini"; check_unbound "no chat model could be created in the AI account 'oai-own' ((InsufficientQuota) no quota)"
+run 0 T_AI=auto MOCK_ACCOUNTS=none MODELS=<(echo '[]'); check_unbound "Request quota"
+run 0 T_AI=auto MOCK_DENY="p-console p-operator p-core"; has "the deployer cannot grant access to the auto-discovered account rg-test/oai-own" "a denied grant on both accounts must warn once"
+
+echo "[test] 11e. private networks close the new account and give it a private endpoint"
+run 0 T_AI=auto MOCK_ACCOUNTS=none T_NETWORK=private-backends T_ENDPOINT=1
+grep "rest --method put" "$T/az.log" | grep -q '"publicNetworkAccess":"Disabled"' || fail "public access must be off"
+has "ENDPOINT privatelink.openai.azure.com account $ID_OWN pe-ai psc-ai link-ai vnet snet-pe" "private endpoint"
+hasnt "WARNING" "a private endpoint that works must not warn"
+run 0 T_AI=auto MOCK_ACCOUNTS=none T_NETWORK=private-backends T_ENDPOINT=1 MOCK_ENDPOINT=fail; has "AI chat will fail, because the private endpoint 'pe-ai'" "a failed endpoint must warn, not stop"
+run 0 T_AI=auto T_NETWORK=private-backends T_ENDPOINT=1; hasnt "ENDPOINT " "an account of somebody else gets no endpoint"
+run 0 T_AI=auto MOCK_ACCOUNTS=none T_NETWORK=private-backends T_DNS=existing; check_unbound "private DNS zone 'privatelink.openai.azure.com' does not exist"
+nothing_created "missing central DNS zone"
+
+echo "[test] 11f. the model order follows the model registry"
+want="$(awk '/^  t1.judge:/ { on = 1; next } on && /^  [a-z]/ { exit } on && /publisher: OpenAI/ { gsub(/.*family: |}.*/, ""); print }' "$ROOT/rule-catalog/llm-registry.yaml" | head -n 6 | paste -sd ' ' -)"
+[[ "$(sed -n 's/^OAI_MODEL_PREFERENCE=(\(.*\))$/\1/p' "$SCRIPT")" == "$want" ]] || fail "OAI_MODEL_PREFERENCE must be: $want"
+
 echo "[test] 7. wiring: both identity paths bind, and every completion marker follows the recap"
-[[ "$(grep -cE '^ *bind_openai_rbac$' "$SCRIPT")" -eq 3 ]] || fail "the skip, repair and deferred AKS paths must all call bind_openai_rbac"
+[[ "$(grep -cE '^ *bind_openai_rbac$' "$SCRIPT")" -eq 4 ]] || fail "the skip, repair and deferred AKS paths, and an own account after a denied one, must all call bind_openai_rbac"
 grep -qE '^ *elif ! aca_apps_match_openai_settings "\$_CORE_APP_JSON" "\$_OP_APP_JSON" "\$_CON_APP_JSON"; then$' "$SCRIPT" || fail "the ACA skip check must compare the Azure OpenAI settings"
 grep -qx resolve_deferred_openai_settings < <(sed -n '/^_AKS_WORKLOADS_EXISTED_BEFORE=0$/,/^K8S_CORE_LLM_ENVS=()$/p' "$SCRIPT") || fail "AKS must resolve deferred settings before rendering the apps"
 [[ "$(grep -cE '^ *emit_deploy_complete "' "$SCRIPT")" -eq "$(grep -B1 -E '^ *emit_deploy_complete "' "$SCRIPT" | grep -cE '^ *print_openai_warnings$')" ]] \

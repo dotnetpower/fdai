@@ -88,6 +88,7 @@ pub use crate::hub_bootstrap_naming::{
     PlannedResourceName,
 };
 pub use crate::hub_bootstrap_egress::EgressProfile;
+pub use crate::hub_bootstrap_ai_model::AiModelMode;
 pub use crate::hub_bootstrap_observe::ObserveProfile;
 pub use crate::hub_bootstrap_validation::{
     build_bootstrap_plan_details, build_bootstrap_plan_details_with_network,
@@ -361,6 +362,7 @@ struct BootstrapSessionState {
     console_allowed_cidrs: Option<String>,
     egress: EgressProfile,
     observe: ObserveProfile,
+    ai_model: AiModelMode,
     /// Network settings that the Hub was started with. A new installation starts from them again.
     start_network: StartNetwork,
     console_entra_app_id: Option<String>,
@@ -453,6 +455,7 @@ impl BootstrapSessionState {
         self.egress = start.egress;
         self.permissions_probe = None;
         self.observe = ObserveProfile::default();
+        self.ai_model = AiModelMode::default();
         self.network_test = network_test::NetworkTestState::default();
         self.console_entra_app_id = None;
         self.console_owner_id = None;
@@ -689,6 +692,7 @@ fn new_bootstrap_session(defaults: BootstrapDefaults) -> BootstrapSessionState {
         console_allowed_cidrs: defaults.console_allowed_cidrs,
         egress: defaults.egress,
         observe: ObserveProfile::default(),
+        ai_model: AiModelMode::default(),
         start_network,
         console_entra_app_id: None,
         console_owner_id: None,
@@ -1277,6 +1281,11 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 Ok(None) => {}
                 Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
             }
+            match AiModelMode::from_payload(&payload) {
+                Ok(Some(ai_model)) => next.ai_model = ai_model,
+                Ok(None) => {}
+                Err(code) => { return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})); }
+            }
             if action == "install" && next.network_access_mode != "public" {
                 // The launcher may leave egress values for Step 2. A plan needs all of them.
                 let code = if next.egress.egress_mode.is_none() {
@@ -1343,7 +1352,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 &sel.region,
                 effective_sub_id.as_deref(),
             );
-            let planned_resources = resolve_planned_resources_with_network(
+            let mut planned_resources = resolve_planned_resources_with_network(
                 &sel,
                 effective_sub_id.as_deref(),
                 next.resource_group.as_deref(),
@@ -1352,6 +1361,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 &next.network_access_mode,
                 &next.naming,
             );
+            next.ai_model.filter_planned(&mut planned_resources);
             if let Some(bad) = planned_resources.iter().find(|r| !r.valid) {
                 return json_resp(
                     StatusCode::UNPROCESSABLE_ENTITY,
@@ -1449,10 +1459,12 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     );
                     let insert_at = d.len().saturating_sub(1);
                     d.insert(insert_at, next.observe.plan_summary());
+                    d.insert(insert_at + 1, next.ai_model.plan_summary());
                     let cli_naming_suffix = format_equivalent_cli_naming_suffix(&next.naming, &planned_resources);
                     if let Some(last) = d.last_mut() {
                         if last.starts_with("Equivalent CLI:") {
                             last.push_str(&next.observe.cli_suffix());
+                            last.push_str(&next.ai_model.cli_suffix());
                             if let Some(ref rv) = next.release_version { last.push_str(&format!(" --release-version {rv}")); }
                             if let Some(ref rc) = next.release_channel { last.push_str(&format!(" --channel {rc}")); }
                             if !cli_naming_suffix.is_empty() { last.push_str(&cli_naming_suffix); }
@@ -1553,7 +1565,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                     crate::hub_bootstrap_tags::resource_tags_digest_fragment(&effective_tags),
                     policy_argv_overrides.join(" "),
                     next.egress.cli_suffix(&next.network_access_mode),
-                    next.observe.cli_suffix()
+                    next.observe.cli_suffix() + &next.ai_model.cli_suffix()
                 );
                 let digest = format!("sha256:{}", sha256_hex(digest_input.as_bytes()));
                 let req_id = format!("req-{}", &sha256_hex(digest.as_bytes())[..12]);
@@ -1617,6 +1629,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                 });
                 next.egress.insert_into(&mut review_target);
                 next.observe.insert_into(&mut review_target);
+                review_target["ai_model"] = json!(next.ai_model);
                 next.review = Some(json!({
                     "id": rev_id,
                     "digest": digest,
@@ -1781,6 +1794,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         });
         plan.egress.insert_into(&mut decision_record);
         plan.observe.insert_into(&mut decision_record);
+        decision_record["ai_model"] = json!(plan.ai_model);
         guard.last_decision = Some(decision_record);
         guard.review = None;
         guard.review_id = None;
@@ -1809,6 +1823,8 @@ mod always_on;
 mod console_owner;
 #[path = "hub_bootstrap_diagnostics.rs"]
 mod diagnostics;
+#[path = "hub_bootstrap_observe_options.rs"]
+mod observe_options;
 #[path = "hub_bootstrap_hub_discovery.rs"]
 mod hub_discovery;
 #[path = "hub_bootstrap_network.rs"]
@@ -1897,6 +1913,7 @@ fn build_bootstrap_routes_inner(
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
         .route("/setup/api/console-owner", post(console_owner::handle_setup_api_console_owner))
         .route("/setup/api/hub-networks", get(hub_discovery::handle_setup_api_hub_networks))
+        .route("/setup/api/observe-options", get(observe_options::handle_setup_api_observe_options))
         .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))
         .route("/setup/api/support-log", get(support_log::handle_setup_api_support_log))
         .route("/setup/api/rollback-plan", get(diagnostics::handle_setup_api_rollback_plan))

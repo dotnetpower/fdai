@@ -1810,7 +1810,7 @@ inspect_openai_access() {
     esac
   done
   if [[ "${#unbound[@]}" -gt 0 ]]; then
-    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun deploy-console-azure.sh.")
+    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Rerun the installation (deploy-console-azure.sh) with its original options: it uses an existing model or creates one. To use a specific account, set AZURE_OPENAI_ENDPOINT first.")
   fi
 }
 

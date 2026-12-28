@@ -126,6 +126,15 @@
   /** The scope that receives the read roles. It bounds what FDAI can read, not what it observes. */
   function readScopeText(read, t) {
     const names = list(read.observe_resource_groups);
+    if (read.observe_scope === "selected") {
+      const targets = list(read.observe_targets);
+      const groups = targets.filter(target => target.includes("/")).length;
+      const subs = targets.length - groups;
+      return [
+        subs ? t(`선택한 구독 ${subs}개 전체`, `${subs} selected subscription${subs > 1 ? "s" : ""}`) : "",
+        groups ? t(`리소스 그룹 ${groups}개`, `${groups} resource group${groups > 1 ? "s" : ""}`) : "",
+      ].filter(Boolean).join(" · ");
+    }
     if (read.observe_scope === "subscription") return t("설치 구독만", "Installation subscription only");
     if (read.observe_scope === "rg") {
       return names.length ? `${t(`그룹 ${names.length}개`, `${names.length} RG${names.length > 1 ? "s" : ""}`)}: ${names.join(", ")}` : t("FDAI 리소스 그룹만", "FDAI resource group only");
@@ -191,6 +200,7 @@
       pe_file: { iconName: "storage-account", title: "Azure Files", note: hubOnly ? t("Hub 상태", "Hub state") : t("PostgreSQL 데이터", "PostgreSQL data") },
       pe_acr: { iconName: "container-registry", title: "Container Registry", note: "Premium" },
       pe_key_vault: { iconName: "key-vault", title: "Key Vault", note: t("비밀값 보관", "App secrets") },
+      pe_ai: { iconName: "azure-openai", title: "Azure OpenAI", note: t("AI 채팅 모델", "AI chat model") },
       pe_postgres: { iconName: "postgresql", title: "PostgreSQL Flexible Server", note: "pgvector" },
     };
     const services = pes.map(pe => ({

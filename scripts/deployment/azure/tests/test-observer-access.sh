@@ -20,6 +20,7 @@ echo "$*" >> "$MOCK_DIR/log"
 arg() { local want="$1"; shift; while [[ $# -gt 0 ]]; do [[ "$1" == "$want" ]] && { echo "$2"; return; }; shift; done; }
 case "$1 $2" in
   "account show") echo "${MOCK_DEFAULT_TENANT:-$MOCK_TENANT}" ;;
+  "containerapp list") cat "$MOCK_DIR/apps.json"; exit "${MOCK_APPS_RC:-0}" ;;
   "account list") cat "$MOCK_DIR/account-list.json" ;;
   "identity list")
     jq -sc '.' "$MOCK_DIR"/identity-*.json 2>/dev/null || echo '[]' ;;
@@ -40,7 +41,7 @@ case "$1 $2" in
         echo 'Bad Request({"error":{"code":"PrincipalNotFound"}})' >&2; exit 1
       fi
       key="$(printf '%s' "$path" | sha256sum | cut -c1-24)"
-      jq -c --arg s "$scope" '. + {scope:$s}' <<<"$(arg --body "$@")" > "$MOCK_DIR/ra-$key.json"
+      jq -c --arg s "$scope" '. + {scope:$s} | .properties.scope = $s' <<<"$(arg --body "$@")" > "$MOCK_DIR/ra-$key.json"
       exit 0
     fi
     case "$path" in
@@ -229,5 +230,60 @@ out="$(console_role /subscriptions/sub-1/resourceGroups/rg-a /subscriptions/sub-
 eq "$(grep -c -- '--role Log Analytics Reader --scope /subscriptions/sub-1/resourceGroups/rg-[ab] ' <<<"$out")" 2 "one Console log role per resource group"
 ! grep -q -- '--scope /subscriptions/sub-1 ' <<<"$out" || fail "resource group observation gives the Console a subscription role"
 eq "$(console_role /subscriptions/sub-1 | grep -c -- '--scope /subscriptions/sub-1 ')" 1 "subscription observation"
+
+echo "[18] install: selected scopes get read-only roles exactly there, and nothing else"
+S1="$(sub_id 1)"; S2="$(sub_id 2)"
+reset_state 2
+OA_TENANT_ID="$TENANT"; OA_CORE_PRINCIPAL="$CORE"; OA_LOG="test"
+fdai_oa_grant_targets "/subscriptions/$S1" "/subscriptions/$S2/resourceGroups/rg-a" >"$T/out" 2>&1
+eq "${#OA_DENIED[@]}" 0 "nothing denied"
+eq "$(cat "$MOCK_DIR"/ra-*.json | jq -r .scope | sort | uniq -c | awk '{print $1, $2}' | paste -sd' ')" \
+  "5 /subscriptions/$S1 5 /subscriptions/$S2/resourceGroups/rg-a" "five read-only roles per scope"
+! grep -q "identity create" "$MOCK_DIR/log" || fail "selected scopes need no reader identities"
+fdai_oa_grant_targets "/subscriptions/$S1" >/dev/null 2>&1
+eq "$(grep -c -- '--method PUT' "$MOCK_DIR/log")" 10 "a second run grants nothing again"
+
+echo "[19] install: a selected scope without permission is reported and never stops the run"
+reset_state 2
+echo "/subscriptions/$S2" > "$MOCK_DIR/deny"
+fdai_oa_grant_targets "/subscriptions/$S1" "/subscriptions/$S2" >"$T/out" 2>&1 || fail "a denied scope stopped the run"
+eq "${OA_DENIED[*]}" "/subscriptions/$S2" "denied scope"
+grep -q -- "--role Reader --scope \"/subscriptions/$S2\"" "$T/out" || fail "no administrator command"
+grep -q "1 of 2 selected scope(s) readable" "$T/out" || fail "wrong count"
+
+echo "[20] install: an inherited role does not replace the selected one, and is named for removal"
+reset_state 1
+MG="/providers/Microsoft.Management/managementGroups/$TENANT"
+_oa_grant "$MG" "$CORE" "$OA_ROLE_READER"
+MOCK_INHERIT_FROM="$MG" fdai_oa_grant_targets "/subscriptions/$S1/resourceGroups/rg-a" >"$T/out" 2>&1
+eq "$(cat "$MOCK_DIR"/ra-*.json | jq -r .scope | grep -c resourceGroups/rg-a)" 5 "own roles at the group"
+grep -q "az role assignment delete --assignee \"$CORE\" --scope \"$MG\"" "$T/out" || fail "the wider role is not named"
+
+echo "[21] install: --observe-targets is checked and reduced to what it means"
+targets() (
+  D="$(dirname "${BASH_SOURCE[0]}")/../deploy-console-azure.sh"
+  eval "$(sed -n '/^validate_azure_resource_group()/,/^}/p; /^OBSERVE_TARGET_LIST=()/p; /^parse_observe_targets()/,/^}/p' "$D")"
+  OBSERVE_TARGETS="$1"; parse_observe_targets 2>&1; echo "$OBSERVE_TARGETS"
+)
+eq "$(targets " ${S1^^} , $S2/rg-a,$S2/RG-A,$S1/rg-b,")" "$S1,$S2/rg-a" "normalized list"
+for bad in "" "rg-a" "$S1/rg a;id" "$S1/" "$S1/rg-a/x" '$(id)'; do
+  if targets "$bad" >/dev/null; then fail "accepted '$bad'"; fi
+done
+if targets "$(for i in $(seq 1 101); do printf '%s/rg-%s,' "$S1" "$i"; done)" >/dev/null; then fail "accepted 101 targets"; fi
+
+echo "[22] install again: the scope of the existing installation is kept"
+apps() { jq -cn --args '[{name:"ca-other", properties:{template:{containers:[{env:[{name:"FDAI_OBSERVE_SCOPE",value:"rg"}]}]}}},
+  {name:"ca-core", properties:{template:{containers:[{env:[$ARGS.positional[] | split("=") | {name:.[0], value:.[1]}]}]}}}]' "$@" > "$MOCK_DIR/apps.json"; }
+installed() { fdai_oa_installed_scope rg-own ca-core "$S1"; }
+apps "OTHER=x" "FDAI_OBSERVE_SCOPE=subscription" "FDAI_OBSERVE_SCOPE_PINNED=1" "FDAI_OBSERVE_TARGETS=$S1,$S2/rg-a"
+eq "$(installed)" "subscription|||$S1,$S2/rg-a" "selection"
+IFS='|' read -r a b c d <<<"$(installed)"; eq "$a/$b/$c/$d" "subscription///$S1,$S2/rg-a" "empty fields stay in place"
+apps "FDAI_OBSERVE_SCOPE=rg" "FDAI_OBSERVE_RGS=rg-a,rg-b"; eq "$(installed)" "rg||rg-a,rg-b|" "groups by name"
+apps "FDAI_OBSERVE_SCOPE=management-group" "FDAI_OBSERVE_MANAGEMENT_GROUP=mg-a"; eq "$(installed)" "management-group|mg-a||" "management group"
+apps "OTHER=x"; eq "$(installed)" "" "an app without a scope"
+echo '[]' > "$MOCK_DIR/apps.json"; eq "$(installed)" "" "no app"
+apps "FDAI_OBSERVE_SCOPE=other"; if installed; then fail "accepted an unknown scope"; fi
+echo '(ResourceGroupNotFound) none' > "$MOCK_DIR/apps.json"; eq "$(MOCK_APPS_RC=3 installed)" "" "no resource group"
+echo '(AuthorizationFailed) denied' > "$MOCK_DIR/apps.json"; if MOCK_APPS_RC=1 installed; then fail "a failed read looks like a new installation"; fi
 
 echo "observer-access: all checks passed"

@@ -16,6 +16,9 @@
 # It never grants a role that can change resources, never deletes an identity or an assignment, and
 # can be repeated safely.
 #
+# `fdai_oa_grant_targets` is the narrow variant: it grants only on the subscriptions and resource groups
+# that the operator selected, and creates no identity.
+#
 # Inputs : OA_RG OA_SUB_ID OA_TENANT_ID OA_REGION OA_CORE_PRINCIPAL, optional OA_MANAGEMENT_GROUP
 #          (default: tenant root), OA_TAG_ARGS (array), OA_LOG (log prefix).
 # Outputs: OA_STATE (ready|pending|unknown), OA_PLAN (array), OA_MODE, OA_POOL_IDS,
@@ -182,9 +185,10 @@ _oa_grant() {
 
 # Grants every missing role at one scope. The Reader role decides the result; the extra roles of
 # Core only widen what it can show, so a failure there is reported and does not count.
+# _oa_grant_scope <scope> [assignment rows]
 _oa_grant_scope() {
-  local scope="$1" rows p entry rc
-  rows="$(_oa_assignments_at "$scope")" || rows='[]'
+  local scope="$1" rows="${2:-}" p entry rc
+  [[ -n "$rows" ]] || rows="$(_oa_assignments_at "$scope")" || rows='[]'
   for p in "$OA_CORE_PRINCIPAL" "${OA_POOL_PRINCIPALS[@]}"; do
     _oa_has "$rows" "$p" "$OA_ROLE_READER" && continue
     rc=0
@@ -336,6 +340,49 @@ fdai_oa_apply() {
   fi
 }
 
+# Prints "denied <scope>" for each scope that stays without access, and "wider <scope>" for each Reader
+# role that Core already holds above a selected scope.
+_oa_each_target() {
+  local dir scope n=0
+  dir="$(mktemp -d "${TMPDIR:-/tmp}/.fdai-oa-XXXXXX")"
+  for scope in "$@"; do
+    (
+      rows="$(_oa_assignments_at "$scope")" || rows='[]'
+      jq -r --arg p "${OA_CORE_PRINCIPAL,,}" --arg r "$OA_ROLE_READER" --arg s "${scope,,}" '.[].properties
+        | select((.principalId // "" | ascii_downcase) == $p and (.roleDefinitionId // "" | ascii_downcase | endswith("/" + $r)))
+        | select((.scope // $s | ascii_downcase) != $s) | "wider \(.scope)"' <<<"$rows" > "${dir}/${n}.wider" || true
+      # Only a role at the scope itself counts. An inherited one may be removed later.
+      rows="$(jq -c --arg s "${scope,,}" 'map(select((.properties.scope // $s | ascii_downcase) == $s))' <<<"$rows")" || rows='[]'
+      _oa_grant_scope "$scope" "$rows" || echo "denied ${scope}" > "${dir}/${n}.denied"
+    ) &
+    n=$((n + 1))
+    if (( n % OA_PARALLEL == 0 )); then wait; fi
+  done
+  wait
+  cat "$dir"/*.denied "$dir"/*.wider 2>/dev/null | sort -u || true
+  rm -rf "$dir"
+}
+
+# fdai_oa_grant_targets <scope>... : read-only roles for Core on exactly these subscriptions and resource
+# groups. Never fails: a scope without permission is reported with the command for an administrator.
+# Needs OA_CORE_PRINCIPAL. Sets OA_DENIED (array of scopes).
+fdai_oa_grant_targets() {
+  local result wider=()
+  OA_POOL_PRINCIPALS=()
+  result="$(_oa_each_target "$@")"
+  mapfile -t OA_DENIED < <(sed -n 's/^denied //p' <<<"$result")
+  mapfile -t wider < <(sed -n 's/^wider //p' <<<"$result")
+  _oa_log "Observation access: $(( $# - ${#OA_DENIED[@]} )) of $# selected scope(s) readable."
+  if [[ "${#OA_DENIED[@]}" -gt 0 ]]; then
+    _oa_log "NOTE: ${#OA_DENIED[@]} selected scope(s) still need permission." >&2
+    fdai_oa_print_admin_commands "${OA_DENIED[@]}"
+  fi
+  if [[ "${#wider[@]}" -gt 0 ]]; then
+    _oa_log "NOTE: Core still holds a wider Reader role from an earlier installation. This script never removes a role. To limit Core to the selection, an administrator can run:" >&2
+    printf '  az role assignment delete --assignee "%s" --scope "%s"\n' $(for w in "${wider[@]}"; do printf '%s %s ' "$OA_CORE_PRINCIPAL" "$w"; done) >&2
+  fi
+}
+
 # AKS only: lets the Core service account sign in as each reader identity.
 fdai_oa_federate_pool() {
   local issuer="$1" subject="$2" cred_name="$3" name
@@ -346,4 +393,22 @@ fdai_oa_federate_pool() {
     az_retry identity federated-credential create -g "$OA_RG" --identity-name "$name" --name "$cred_name" \
       --issuer "$issuer" --subject "$subject" --audience "api://AzureADTokenExchange" -o none >/dev/null || return 1
   done
+}
+
+# Prints "<scope>|<management group>|<resource groups>|<targets>" of the Core app that is already
+# installed, or nothing without one. Fails when Azure could not be read or the value is not known.
+fdai_oa_installed_scope() { # rg core-app subscription
+  local json
+  if ! json="$(az containerapp list -g "$1" --subscription "$3" -o json --only-show-errors 2>&1)"; then
+    [[ "$json" == *ResourceGroupNotFound* ]] && return 0
+    return 1
+  fi
+  jq -er --arg app "$2" '
+    ([.[] | select(.name == $app)][0].properties.template.containers[0].env // []
+      | map(select((.name // "") | startswith("FDAI_OBSERVE_")) | {key: .name, value: (.value // "")}) | from_entries) as $env
+    | ($env.FDAI_OBSERVE_SCOPE // "") as $scope
+    | if $scope == "" then ""
+      elif ($scope | IN("management-group", "subscription", "rg")) then
+        [$scope, ($env.FDAI_OBSERVE_MANAGEMENT_GROUP // ""), ($env.FDAI_OBSERVE_RGS // ""), ($env.FDAI_OBSERVE_TARGETS // "")] | join("|")
+      else error("unknown scope") end' <<<"$json" 2>/dev/null
 }
