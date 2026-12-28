@@ -2,6 +2,7 @@
     "use strict";
 /* @include: shared/rule-text.js */
 /* @include: evidence/scripts/01-item-names.js */
+/* @include: evidence/scripts/01b-record-words.js */
 
     function evTr(text) {
       var s = String(text == null ? "" : text);

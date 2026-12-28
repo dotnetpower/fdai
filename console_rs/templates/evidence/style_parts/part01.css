@@ -284,7 +284,7 @@
       max-width: calc(100vw - 24px);
     }
     #evAuditTable {
-      min-width: 920px;
+      min-width: 0;
       table-layout: fixed;
     }
     #evAuditTable thead th {

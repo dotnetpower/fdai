@@ -1349,7 +1349,6 @@
 
     var liveHydrationFlags = { audit: false, trace: false, rca: false, browser: false, conv: false, reports: false };
     var auditLiveMeta = { nextBeforeSeq: null, hasMore: false, totalCount: 0, loading: false, serverQuery: "" };
-    var corrTimelineCache = {};
     var pinnedDeepLinkAuditRecord = null;
     var lastPulseTick = -1;
     var lastPulseAuditSeq = 0;
@@ -1529,7 +1528,6 @@
       lastReportChartsSig = "";
       stalePanels = {};
       lastSyncedSeqByPanel = {};
-      corrTimelineCacheBySeq = {};
       liveHydrationFlags = { audit: false, trace: false, rca: false, browser: false, conv: false, reports: false };
       livePanelStatus = {
         audit: "loading",
@@ -1543,7 +1541,6 @@
       auditLiveMeta = { nextBeforeSeq: null, hasMore: false, totalCount: 0, loading: false, serverQuery: "", serverAgent: "" };
       knownLiveAuditAgents = {};
       auditState.corr = "";
-      corrTimelineCache = {};
       pinnedDeepLinkAuditRecord = null;
       var trResetBtn = document.getElementById("evTraceLookupReset");
       if (trResetBtn) trResetBtn.hidden = true;
@@ -1551,24 +1548,19 @@
 
       auditState.selectedSeq = null;
       setAuditDrawerOpen(false);
-      applyAuditKpiCard("evAuditKpiAll", "-", "실시간 운영 이력 불러오는 중...", "전체 감사 기록 (PostgreSQL 실측)", "조회 중", "PostgreSQL 운영 이력에서 실측 기록을 조회합니다.");
-      applyAuditKpiCard("evAuditKpiApproval", "-", "승인 · 정책 차단 실측 조회 중...", "담당자 승인 · 정책 차단", "조회 중", "승인자·실행자 분리 기록 및 정책 차단 실측 건수를 표시합니다.");
-      applyAuditKpiCard("evAuditKpiAction", "-", "실행 · 롤백 실측 조회 중...", "실행 완료 · 롤백 복구", "조회 중", "실측 원장에 기록된 실행 및 롤백 건수를 표시합니다.");
-      applyAuditKpiCard("evAuditKpiIntegrity", "확인 중", "변경 불가 운영 이력 무결성 확인 중", "원장 무결성 자동 검증", "확인 중", "변경 불가 운영 이력의 위변조 방지 연결을 검증합니다.");
+      ["evAuditKpiAll", "evAuditKpiApproval", "evAuditKpiAction", "evAuditKpiIntegrity"].forEach(function (id) {
+        applyAuditKpiCard(id, "-", evTx("불러오는 중", "Loading"));
+      });
       renderAuditRatioBar(null, false);
-      setSelectOptions(document.getElementById("evAuditAgent"), [{ value: "all", label: "주체: 전체" }], "all");
+      setSelectOptions(document.getElementById("evAuditAgent"), [{ value: "all", label: "모든 에이전트" }], "all");
       auditState.agent = "all";
       var moreBar = document.getElementById("evAuditMoreBar");
       if (moreBar) moreBar.hidden = true;
 
       traceState.id = "";
       traceState.spanIdx = 0;
-      setSelectOptions(document.getElementById("evTraceSelector"), [{ value: "", label: "추적 사건 불러오는 중..." }], "");
-      var traceCnt = document.getElementById("evTraceStatCount");
-      if (traceCnt) traceCnt.textContent = "-";
-      setPillDrawerAttrs("evTraceStatCount", "PostgreSQL 실측 조회", "상태|실측 조회 중");
-      setPillDrawerAttrs("evTraceStatDuration", "PostgreSQL 실측 조회", "상태|실측 조회 중");
-      setPillDrawerAttrs("evTraceStatComplete", "PostgreSQL 실측 조회", "상태|실측 조회 중");
+      traceCases = [];
+      traceAnswer = null;
 
       rcaState.caseId = "";
       rcaState.selectedId = "root";

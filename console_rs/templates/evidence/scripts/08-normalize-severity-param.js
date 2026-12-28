@@ -442,7 +442,7 @@
         var spLow = spanParam.toLowerCase();
         var byField = tr.spans.findIndex(function (s) {
           return String(s.seq || "") === spanParam ||
-            String(s.rawStepId || "").toLowerCase() === spLow ||
+            String(s.ruleId || "").toLowerCase() === spLow ||
             String(s.name || "").toLowerCase().indexOf(spLow) !== -1;
         });
         if (byField !== -1) return byField;
@@ -456,7 +456,7 @@
           if (actorQ && String(s.actor || "").toLowerCase().indexOf(actorQ) === -1) return false;
           if (statusQ && (String(s.status || "") + " " + String(s.tier || "")).toLowerCase().indexOf(statusQ) === -1) return false;
           if (sevQ !== "all") {
-            var t = toneFromCssVar(s.color);
+            var t = s.tone === "critical" ? "sec" : s.tone;
             if (sevQ === "critical" && t !== "sec") return false;
             if (sevQ === "attention" && t !== "human" && t !== "sre") return false;
             if (sevQ === "normal" && (t === "sec" || t === "human")) return false;
@@ -514,10 +514,9 @@
             }
             traceState.id = pickTraceKey;
             traceState.spanIdx = resolveTraceSpanIndex(TRACES[pickTraceKey], sp);
-            var trSel0 = document.getElementById("evTraceSelector");
-            if (trSel0 && Array.prototype.some.call(trSel0.options, function (o) { return o.value === pickTraceKey; })) trSel0.value = pickTraceKey;
             lastTraceRenderSig = "";
             renderTrace();
+            if (urlSpan) openTraceStep(traceState.spanIdx, true);
             var spEl0 = document.querySelector('#evTraceRows [data-trace-span="' + traceState.spanIdx + '"]');
             if (spEl0 && (urlSpan || urlActor || urlStatus || urlSev)) focusDeepLinkElement(spEl0);
           }
@@ -749,8 +748,6 @@
         if (trMatchedKey && TRACES[trMatchedKey]) {
           traceState.id = trMatchedKey;
           traceState.spanIdx = resolveTraceSpanIndex(TRACES[trMatchedKey], sp);
-          var trSel = document.getElementById("evTraceSelector");
-          if (trSel) ensureSelectHasOption(trSel, trMatchedKey, trMatchedKey);
           var trInp = document.getElementById("evTraceLookupInput");
           if (trInp && !trInp.value) trInp.value = trMatchedKey;
           setPanelDeepLinkNotice("trace", null);
@@ -759,7 +756,8 @@
           if (dlKey !== lastAppliedDeepLinkKey) {
             lastAppliedDeepLinkKey = dlKey;
             var spanTarget = document.querySelector('#evTraceRows [data-trace-span="' + traceState.spanIdx + '"]');
-            focusDeepLinkElement(spanTarget || document.getElementById("evTraceWb"));
+            if (urlSpan) openTraceStep(traceState.spanIdx, true);
+            else if (traceState.spanIdx > 0) focusDeepLinkElement(spanTarget);
           }
         } else if (!deepLinkFallbackTried[dlKey]) {
           deepLinkFallbackTried[dlKey] = true;
@@ -1216,8 +1214,7 @@
         var topAuditRow = document.querySelector("#evAuditTbody tr.aud-row");
         if (topAuditRow) shimmerBorder(topAuditRow, 1000);
       } else if (activePanel === "trace") {
-        shimmerBorder(document.getElementById("evTraceModeBadge"), 950);
-        var activeSpanBtn = document.querySelector("#evTraceRows .ev-wf-row.is-active") || document.querySelector("#evTraceRows .ev-wf-row");
+        var activeSpanBtn = document.querySelector("#evTraceRows .ev-wf-row.is-selected") || document.querySelector("#evTraceRows .ev-wf-row");
         if (activeSpanBtn) shimmerBg(activeSpanBtn, 950);
       } else if (activePanel === "rca") {
         shimmerBorder(document.getElementById("evRcaStatusBadge"), 950);
@@ -1690,7 +1687,7 @@
       if (!bd || bd.hidden) return;
       var panelEl = triggerEl.closest ? triggerEl.closest(".panel-view[data-panel-id]") : null;
       var panelId = panelEl ? panelEl.getAttribute("data-panel-id") : "";
-      if (panelId !== "trace" && panelId !== "rca" && panelId !== "browser-evidence") return;
+      if (panelId !== "rca" && panelId !== "browser-evidence") return;
       var factsHost = document.getElementById("fdaiDrawerFacts");
       if (!factsHost) return;
       var oldSlot = factsHost.querySelector(".ev-dr-rich");
@@ -1700,116 +1697,7 @@
       var askBtn = document.getElementById("fdaiDrawerAskChat");
       var drawerTitle = (triggerEl.getAttribute("data-drawer-title") || "").trim();
 
-      if (panelId === "trace") {
-        var curCid = traceState.id || "";
-        var curTrace = curCid && TRACES[curCid] ? TRACES[curCid] : null;
-        var spans = curTrace && Array.isArray(curTrace.spans) ? curTrace.spans : [];
-        var maxMs = 0;
-        var bnIdx = -1;
-        spans.forEach(function (sp, i) {
-          var ms = typeof sp.durationMs === "number" ? sp.durationMs : 0;
-          if (ms > maxMs) { maxMs = ms; bnIdx = i; }
-        });
-
-        var spanSec = buildEvDrawerSection(
-          "단계별 소요 시간",
-          spans.length > 0 ? (fmtNum(spans.length) + "개 단계 · " + (curTrace.duration || "-")) : "로드된 단계 없음"
-        );
-        if (spans.length === 0) {
-          spanSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: "현재 선택된 실행 추적 단계가 없습니다." }));
-        } else {
-          spans.slice(0, 8).forEach(function (sp, idx) {
-            var durTxt = typeof sp.durationMs === "number" ? safeFormatDurationMs(sp.durationMs) : "미측정";
-            var isBn = idx === bnIdx && maxMs > 0 && spans.length > 1;
-            var rowBtn = mk("button", {
-              type: "button",
-              className: "insp-action-item",
-              style: { display: "grid", gap: "3px", textAlign: "left", width: "100%" },
-              "data-action-surface": "none",
-              onClick: function () {
-                traceState.spanIdx = idx;
-                renderTrace();
-                closeSharedEvidenceDrawer();
-              }
-            }, [
-              mk("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } }, [
-                mk("strong", { style: { fontSize: "12.5px" }, text: (sp.name || ((idx + 1) + ". 실행 단계")) + (isBn ? " (가장 오래 걸림)" : "") }),
-                mk("span", { className: "ev-num-tabular", style: { fontSize: "12px", color: "var(--cs-text-soft)" }, text: durTxt })
-              ]),
-              mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: (sp.stepLabel ? (sp.stepLabel + " · ") : "") + (sp.actor || "시스템") })
-            ]);
-            spanSec.appendChild(rowBtn);
-          });
-        }
-        var isTraceCountPill = /추적 사건/.test(drawerTitle);
-        var isTraceDurationPill = /소요 시간/.test(drawerTitle);
-        if (isTraceDurationPill) rich.appendChild(spanSec);
-
-        var availList = Array.isArray(window.__evLiveTraceCorrelations) && window.__evLiveTraceCorrelations.length > 0
-          ? window.__evLiveTraceCorrelations
-          : Array.prototype.map.call((document.getElementById("evTraceSelector") || { options: [] }).options || [], function (opt) {
-              return { correlation_id: opt.value, label: opt.textContent || opt.value, span_count: null };
-            }).filter(function (x) { return !!x.correlation_id; });
-        if (isTraceCountPill && availList.length > 0) {
-          var corrSec = buildEvDrawerSection("최근 추적 사건", "최근 " + fmtNum(Math.min(6, availList.length)) + "건");
-          availList.slice(0, 6).forEach(function (item) {
-            var itemCid = String(item.correlation_id || "");
-            var isCur = itemCid === curCid;
-            var lbl = item.target_label_ko || item.label || itemCid;
-            var metaRight = (item.started_at ? (safeFormatTimezone(item.started_at, "human") + " · ") : "") + (typeof item.span_count === "number" ? ("단계 " + item.span_count + "개") : (isCur ? "선택됨" : "보기"));
-            corrSec.appendChild(mk("button", {
-              type: "button",
-              className: "insp-action-item",
-              style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", textAlign: "left", width: "100%" },
-              "data-action-surface": "none",
-              onClick: function () {
-                var selEl = document.getElementById("evTraceSelector");
-                if (selEl) selEl.value = itemCid;
-                hydrateEvidencePanel("trace", itemCid);
-                closeSharedEvidenceDrawer();
-              }
-            }, [
-              mk("span", { style: { fontSize: "12px", fontWeight: isCur ? "600" : "400" } }, [isCur ? mk("span", { text: "● " }) : null, mk("span", { text: lbl })]),
-              mk("span", { className: "ev-num-tabular", style: { fontSize: "12px", color: "var(--cs-text-soft)", flexShrink: "0" }, text: metaRight })
-            ]));
-          });
-          rich.appendChild(corrSec);
-        }
-
-        var actSec = buildEvDrawerSection("지금 할 일", "");
-        actSec.appendChild(mk("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, [
-          mk("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm cs-btn-accent",
-            "data-action-surface": "navigate",
-            onClick: function () {
-              closeSharedEvidenceDrawer();
-              var activeSp = spans[traceState.spanIdx] || spans[0];
-              if (activeSp && activeSp.auditSeq) {
-                jumpFromRcaToAudit(curCid, activeSp.auditSeq);
-              } else {
-                jumpFromRcaToAudit(curCid, null);
-              }
-            },
-            text: "운영 이력에서 이 사건 보기"
-          }),
-          window.fdaiIsPanelDisabled?.("rca") ? null : mk("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm",
-            "data-action-surface": "navigate",
-            onClick: function () {
-              closeSharedEvidenceDrawer();
-              openRcaForCorr(curCid);
-            },
-            text: "원인 분석 보기"
-          })
-        ]));
-        rich.appendChild(actSec);
-
-        if (askBtn) {
-          askBtn.dataset.askPrompt = "[감사·이력 · 실행 추적] '" + (curTrace ? curTrace.title : drawerTitle) + "' (" + fmtNum(spans.length) + "개 단계, 총 소요 " + (curTrace ? curTrace.duration : "-") + ")의 병목 구간과 각 에이전트 판단 근거를 요약해 줘.";
-        }
-      } else if (panelId === "rca") {
+      if (panelId === "rca") {
         var rcaKeys = Object.keys(RCA_CASES || {});
         var groundedList = [];
         var abstainedList = [];
@@ -2047,8 +1935,6 @@
           el.title = safeFormatTimezone(iso, "full") + " (" + rel + ")";
           if (el.id === "evBeRelTime") {
             el.textContent = rel === "미측정" ? evTr("신선도 미측정") : (evTr("수집 신선도: ") + evTr(rel));
-          } else if (el.id === "evTraceHeadTime") {
-            el.textContent = safeFormatTimezone(iso, "full") + " (" + rel + ")";
           }
         });
       }

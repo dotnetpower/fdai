@@ -1,0 +1,99 @@
+    /* Audit log on the shared parts (data-parts). Colours, sizes and cards come from fdai-console-parts.css. */
+    .aud-shell { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--fp-gap); }
+    .aud-figure.is-active { border-color: var(--sig-live); }
+    .aud-figure .aud-kpi-val.is-word { font-size: var(--fp-text-title); line-height: 2.15; letter-spacing: 0; }
+    .aud-head-end { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+    [data-panel-id="audit"] .ev-audit-ratio-wrap { padding: 0 var(--fp-pad-x) 12px; border: 0; background: none; }
+    [data-panel-id="audit"] .ev-audit-ratio-legend,
+    [data-panel-id="audit"] .ev-wf-legend-item { font-size: var(--fp-text-meta); }
+    [data-panel-id="audit"] .aud-toolbar,
+    [data-panel-id="audit"] .aud-subbar { padding: 8px var(--fp-pad-x); border: 0; background: none; font-size: var(--fp-text-body); }
+    [data-panel-id="audit"] .aud-table-wrap { border: 0; border-radius: 0; }
+    [data-panel-id="audit"] .aud-table { font-size: var(--fp-text-body); }
+    [data-panel-id="audit"] .aud-table th { font-size: var(--fp-text-meta); font-weight: 600; }
+    [data-panel-id="audit"] .aud-table td { padding-block: 9px; vertical-align: top; line-height: 1.5; }
+    [data-panel-id="audit"] .aud-table th:first-child,
+    [data-panel-id="audit"] .aud-table td:first-child { padding-left: var(--fp-pad-x); }
+    [data-panel-id="audit"] .aud-date-row td { font-size: var(--fp-text-meta); }
+    [data-panel-id="audit"] .aud-summary-title { font-size: var(--fp-text-row); font-weight: 600; white-space: normal; overflow: visible; }
+    [data-panel-id="audit"] .aud-summary-sub { color: var(--cs-text-soft); font-size: var(--fp-text-meta); white-space: normal; overflow: visible; }
+    [data-panel-id="audit"] .aud-repeat-pill { font-size: var(--fp-text-meta); }
+    [data-panel-id="audit"] .aud-actor-name,
+    [data-panel-id="audit"] .aud-mode-cell,
+    [data-panel-id="audit"] .aud-time-cell { color: var(--cs-text-soft); font-size: var(--fp-text-body); }
+    .aud-target-cell { overflow-wrap: anywhere; }
+    .ev-drawer-tools { display: flex; flex-wrap: wrap; gap: 8px; }
+
+    @container (max-width: 760px) {
+      /* One record is one block: outcome and time first, then what happened and to which resource. */
+      [data-panel-id="audit"] .aud-table-wrap .aud-table.aud-table { display: block; min-width: 0; }
+      [data-panel-id="audit"] .aud-table colgroup,
+      [data-panel-id="audit"] .aud-table thead { display: none; }
+      [data-panel-id="audit"] .aud-table tbody { display: block; }
+      [data-panel-id="audit"] .aud-table tr { display: block; }
+      [data-panel-id="audit"] .aud-table tbody tr.aud-row > td { display: block; padding: 0; border: 0; }
+      [data-panel-id="audit"] .aud-table tbody tr.aud-row > td:empty { display: none; }
+      [data-panel-id="audit"] .aud-table tr.aud-date-row td { padding: 8px 14px; }
+      [data-panel-id="audit"] .aud-table tr.aud-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 3px 10px; padding: 10px 14px; border-top: 1px solid var(--cs-hairline-soft); }
+      [data-panel-id="audit"] .aud-row > td:nth-child(2) { grid-column: 1 / -1; grid-row: 2; }
+      [data-panel-id="audit"] .aud-row > td:nth-child(3) { grid-column: 1 / -1; grid-row: 3; }
+      [data-panel-id="audit"] .aud-row > .aud-status-cell { grid-column: 2; grid-row: 1; }
+      [data-panel-id="audit"] .aud-row > .aud-time-cell { grid-column: 1; grid-row: 1; }
+      [data-panel-id="audit"] .aud-table tbody tr.aud-row > .aud-agent-cell,
+      [data-panel-id="audit"] .aud-table tbody tr.aud-row > .aud-mode-cell { display: none; }
+      [data-panel-id="audit"] .aud-toolbar-left > .cs-select { flex: 1 1 calc(50% - 8px); min-width: 0; }
+    }
+
+    /* List of cases beside the chosen case: execution trace and root cause analysis */
+    .ev-master { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 2.2fr); align-items: start; gap: var(--fp-gap); min-width: 0; }
+    .ev-master .fp-row.is-selected { background: var(--sig-live-soft); }
+    .trc-figures { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .trc-figure-value.is-word { font-size: var(--fp-text-title); line-height: 2.15; letter-spacing: 0; }
+    .trc-lookup > .cs-input { flex: 1 1 140px; min-width: 0; }
+    .trc-lookup { margin-bottom: 8px; }
+    .trc-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; min-width: 0; }
+    .trc-meta > span:empty { display: none; }
+    .trc-stages { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0; margin: 14px 0; padding: 0; list-style: none; }
+    .trc-stage { position: relative; padding-top: 16px; }
+    .trc-stage::before { content: ""; position: absolute; top: 3px; left: 2px; z-index: 1; width: 9px; height: 9px; border: 1.5px solid var(--cs-text-soft); border-radius: 50%; background: var(--cs-card); }
+    .trc-stage:not(:last-child)::after { content: ""; position: absolute; top: 8px; left: 14px; right: 0; height: 1px; background: var(--cs-hairline-strong); }
+    .trc-stage.tone-live::before { border-color: var(--sig-live); background: var(--sig-live); }
+    .trc-stage.tone-human::before { border-color: var(--sig-human); background: var(--sig-human); }
+    .trc-stage.tone-sec::before { border-color: var(--sig-sec); background: var(--sig-sec); }
+    .trc-stage > button { display: grid; gap: 1px; width: 100%; padding: 2px 4px 2px 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .trc-stage > button:disabled { cursor: default; }
+    .trc-stage strong { font-size: var(--fp-text-body); font-weight: 600; }
+    .trc-stage span { color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    .trc-tools { margin-bottom: 6px; }
+    .trc-tools > .search-wrap { flex: 0 1 220px; min-width: 150px; }
+    .trc-tools .search-input { width: 100%; }
+    .trc-step { display: grid; grid-template-columns: 22px minmax(0, 1.6fr) minmax(60px, 1fr) 112px 92px; align-items: center; gap: 2px 12px; width: 100%; padding: 8px 6px; border: 0; border-top: 1px solid var(--cs-hairline-soft); background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .trc-step:first-child { border-top: 0; }
+    .trc-step:hover { background: var(--cs-hover-tint); }
+    .trc-step.is-selected { background: var(--sig-live-soft); }
+    .trc-step:focus-visible { outline: 2px solid var(--cs-accent); outline-offset: -2px; }
+    .trc-step-copy { display: grid; min-width: 0; }
+    .trc-step-copy strong { font-size: var(--fp-text-row); font-weight: 600; line-height: 1.45; overflow-wrap: anywhere; }
+    .trc-step small { color: var(--cs-text-soft); font-size: var(--fp-text-meta); line-height: 1.45; overflow-wrap: anywhere; }
+    .trc-track { position: relative; height: 10px; border-radius: 5px; background: var(--cs-shade); }
+    .trc-track > i { position: absolute; top: 0; width: 10px; height: 10px; border-radius: 50%; background: var(--sig-live); }
+    .trc-track > .tone-sre { background: var(--sig-sre); }
+    .trc-track > .tone-human { background: var(--sig-human); }
+    .trc-track > .tone-sec, .trc-track > .tone-critical { background: var(--sig-sec); }
+    .trc-track > .tone-neutral { background: var(--cs-text-soft); }
+    .trc-step-time { display: grid; color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-variant-numeric: tabular-nums; }
+    .trc-step > .fp-badge { justify-self: start; }
+    [data-panel-id="trace"] .cs-disclosure { margin-top: 12px; }
+    @container (max-width: 1100px) {
+      .trc-step { grid-template-columns: 22px minmax(0, 1fr) 100px auto; }
+      .trc-track { display: none; }
+    }
+    @container (max-width: 940px) {
+      .ev-master { grid-template-columns: minmax(0, 1fr); }
+    }
+    @container (max-width: 680px) {
+      .trc-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .trc-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 0; }
+      .trc-step { grid-template-columns: 22px minmax(0, 1fr) auto; }
+      .trc-step-time { grid-column: 2 / -1; grid-row: 2; display: flex; flex-wrap: wrap; gap: 0 10px; }
+    }
