@@ -14,10 +14,16 @@ use std::time::Duration;
 pub const NETWORK_CHECK_SCRIPT_REL: &str = "scripts/deployment/azure/check-network-egress.sh";
 pub const NETWORK_EGRESS_LIB_REL: &str = "scripts/deployment/azure/lib/network-egress.sh";
 pub const NETWORK_CHECK_PREFIX: &str = "FDAI_NETWORK_CHECK_JSON=";
+/// Facts about a failed test for the network team. They are not checks and never change the result.
+pub const NETWORK_EVIDENCE_PREFIX: &str = "FDAI_NETWORK_EVIDENCE_JSON=";
 /// Budget for the read-only hub check. It makes at most a few dozen Azure reads.
 pub const NETWORK_CHECK_TIMEOUT_SECS: u64 = 120;
 const MAX_NETWORK_CHECKS: usize = 64;
 const MAX_CHECK_DETAIL_CHARS: usize = 600;
+const MAX_EVIDENCE_FACTS: usize = 32;
+const MAX_EVIDENCE_ITEMS: usize = 8;
+const MAX_EVIDENCE_CHARS: usize = 240;
+const EVIDENCE_KINDS: [&str; 6] = ["probe", "channel", "vnet", "peering", "route", "container"];
 
 /// Outbound path of a non-public installation.
 ///
@@ -419,6 +425,57 @@ pub fn parse_network_checks(output: &str) -> Vec<NetworkCheck> {
     out
 }
 
+/// Parses `FDAI_NETWORK_EVIDENCE_JSON=` lines. Unknown kinds are dropped and long values are cut, so
+/// the retained facts stay small whatever a command printed.
+#[must_use]
+pub fn parse_network_evidence(output: &str) -> Vec<Value> {
+    fn cut(value: &mut Value, depth: usize) {
+        match value {
+            Value::String(text) => *text = text.chars().filter(|c| !c.is_control()).take(MAX_EVIDENCE_CHARS).collect(),
+            Value::Array(items) => {
+                items.truncate(if depth > 2 { 0 } else { MAX_EVIDENCE_ITEMS });
+                items.iter_mut().for_each(|item| cut(item, depth + 1));
+            }
+            Value::Object(fields) => {
+                if depth > 2 {
+                    fields.clear();
+                }
+                fields.values_mut().for_each(|field| cut(field, depth + 1));
+            }
+            _ => {}
+        }
+    }
+    output
+        .lines()
+        .filter_map(|line| line.split_once(NETWORK_EVIDENCE_PREFIX))
+        .filter_map(|(_, raw)| serde_json::from_str::<Value>(raw.trim()).ok())
+        .filter(|fact| fact["kind"].as_str().is_some_and(|kind| EVIDENCE_KINDS.contains(&kind)))
+        .take(MAX_EVIDENCE_FACTS)
+        .map(|mut fact| {
+            cut(&mut fact, 0);
+            fact
+        })
+        .collect()
+}
+
+/// One log line for a fact, for example `Network detail channel: host=a.example, stage=tcp`.
+#[must_use]
+pub fn evidence_line(fact: &Value) -> String {
+    fn plain(value: &Value) -> String {
+        match value {
+            Value::Null => String::new(),
+            Value::String(text) => text.clone(),
+            Value::Array(items) => items.iter().map(plain).filter(|v| !v.is_empty()).collect::<Vec<_>>().join("; "),
+            Value::Object(fields) => fields.values().map(plain).filter(|v| !v.is_empty()).collect::<Vec<_>>().join(" "),
+            other => other.to_string(),
+        }
+    }
+    let fields = fact.as_object().into_iter().flatten().filter(|(key, _)| key.as_str() != "kind");
+    let values: Vec<String> =
+        fields.map(|(key, value)| (key, plain(value))).filter(|(_, v)| !v.is_empty()).map(|(key, v)| format!("{key}={v}")).collect();
+    format!("Network detail {}: {}", fact["kind"].as_str().unwrap_or("fact"), values.join(", "))
+}
+
 /// Result of a network test run.
 ///
 /// `pass` needs exit code 0, a proven channel and a `udr` route. A NAT probe can leave through the
@@ -497,6 +554,9 @@ pub struct NetworkTestRecord {
     /// Address range of the network that the test prepared.
     #[serde(default)]
     pub vnet_cidr: Option<String>,
+    /// Facts about a failed test, for the network team.
+    #[serde(default)]
+    pub evidence: Vec<Value>,
 }
 
 /// Tells whether a live run may use this egress profile without a word from the operator.

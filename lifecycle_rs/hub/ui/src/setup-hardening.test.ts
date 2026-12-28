@@ -48,8 +48,9 @@ interface SetupHelpers {
   shortenResourceName(name: string, maxLen: number, hyphens: boolean): string;
   onlyHubCandidate(vnets: unknown[], nextHopIp: string, truncated: boolean): { id: string } | null;
   networkTestView(test: unknown): {
-    visible: boolean; running: boolean; passed: boolean; canRun: boolean; recommended: boolean; needsAck: boolean; labelKey: string; phase: string; checks: unknown[]; vnetCidr: string;
+    visible: boolean; running: boolean; passed: boolean; canRun: boolean; recommended: boolean; needsAck: boolean; labelKey: string; phase: string; checks: unknown[]; vnetCidr: string; evidence: unknown[];
   };
+  networkTestReport(net: unknown, lang: string): string;
   withTestedVnetRange(wl: unknown, vnetCidr: string): { subnet_plan: { vnet_cidr: string } };
   privateAccess(message: unknown, url: unknown): { isPrivate: boolean; zone: string };
   networkTestSteps(progress: unknown): { id: string; state: string }[];
@@ -465,6 +466,36 @@ describe("private network setup", () => {
     expect(failureTitle("azure_quota", "en")).toBe("The Azure quota is too low");
     expect(failureTitle("azure_quota", "ko")).toBe("Azure 할당량이 부족합니다");
     for (const unknown of ["deployment_error", "toString", "", null, undefined]) expect(failureTitle(unknown, "en")).toBe("");
+  });
+
+  it("writes a text for the network team that stands alone", () => {
+    const { networkTestReport } = loadSetupHelpers();
+    const channel = (host: string, stage: string, more = {}) => ({ kind: "channel", host, stage, required: true, curl_exit: "28", ip: "198.51.100.7", attempts: 21, dns_ms: 13, tcp_ms: null, tls_ms: null, error: "Connection timed out", ...more });
+    const base = [
+      { kind: "probe", addresses: ["10.20.0.196"], dns_servers: ["168.63.129.16"] },
+      { kind: "vnet", name: "vnet-spoke", ranges: ["10.20.0.0/24"], dns_servers: [] },
+      { kind: "route", subnet: "snet-fdai-probe", table: "rt-spoke", routes: [{ prefix: "0.0.0.0/0", type: "VirtualAppliance", next_hop: "10.9.0.4" }] },
+      { kind: "peering", side: "fdai", name: "fdai-to-hub", state: "Connected", vnet_access: true, forwarded_traffic: false },
+      { kind: "peering", side: "hub", unread: true, error: "(AuthorizationFailed) no read" },
+      { kind: "container", state: "Terminated", exit_code: 0, events: [], logs_error: "" },
+    ];
+    const net = (...facts: unknown[]) => networkTestView({ applies: true, result: { status: "fail", matches_plan: true, tested_at: "2026-12-28T05:11:09Z", checks: [], evidence: [...base, ...facts] } });
+    const en = networkTestReport(net(channel("a.example", "tcp"), channel("b.example", "ok", { ip: "198.51.100.8" })), "en");
+    for (const part of ["2026-12-28 05:11:09 UTC", "10.20.0.0/24", "10.20.0.196", "0.0.0.0/0 -> VirtualAppliance 10.9.0.4 (rt-spoke)", "168.63.129.16 (Azure default)",
+      "1. a.example (198.51.100.7)", "Attempts 21 | DNS 13 ms | TCP - | TLS -", "Error: Connection timed out", "Reached: b.example (198.51.100.8)",
+      "fdai-to-hub, Connected, VNet access on, forwarded traffic off <- turn it on", "Hub side: could not be read: (AuthorizationFailed) no read", "SNAT"]) expect(en).toContain(part);
+    expect(en).not.toMatch(/undefined|null|NaN|TLS inspection|port 53/);
+    // An open port needs other advice than a blocked one, and so does DNS.
+    const silent = networkTestReport(net(channel("a.example", "tls-silent", { tcp_ms: 12 })), "ko");
+    expect(silent).toContain("TCP 443은 연결되지만 TLS 응답이 없음");
+    expect(silent).toContain("TLS 검사 대상에서 제외");
+    expect(silent).not.toContain("SNAT");
+    expect(networkTestReport(net(channel("a.example", "dns-timeout")), "en")).toMatch(/port 53/);
+    expect(networkTestReport(net(channel("a.example", "dns-timeout")), "en")).not.toMatch(/firewall log/);
+    // A container that never ran proves nothing about the firewall.
+    expect(networkTestReport(net(), "en")).toContain("does not show a blocked firewall");
+    expect(networkTestReport(networkTestView({ applies: true, result: { status: "pass", matches_plan: true, evidence: base } }), "en")).toBe("");
+    expect(networkTestReport(networkTestView(undefined), "en")).toBe("");
   });
 
   it("recommends the network test and asks for a word only without its proof", () => {
