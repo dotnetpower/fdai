@@ -738,7 +738,6 @@
       } else if (panelId === "pantheon") {
         applyLiveAgentsSummary(res.data, opts);
         if (!fromPulse) {
-          await fetchPantheonAgentLive(orgState.selected);
           if (!hoState.measured) probePanelEndpoint("handover");
           if (!skillState.measured) probePanelEndpoint("skills");
         }
@@ -877,10 +876,6 @@
         try { agentDetailAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
         agentDetailAbortCtrl = null;
       }
-      if (activePid !== "pantheon" && pantheonAbortCtrl) {
-        try { pantheonAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
-        pantheonAbortCtrl = null;
-      }
     }
 
     function handleRouteOrPanelSync(ev) {
@@ -1013,7 +1008,6 @@
       panelAbortCtrls.clear();
       if (activityAbortCtrl) { try { activityAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); } activityAbortCtrl = null; }
       if (agentDetailAbortCtrl) { try { agentDetailAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); } agentDetailAbortCtrl = null; }
-      if (pantheonAbortCtrl) { try { pantheonAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); } pantheonAbortCtrl = null; }
       if (themeObserver) { try { themeObserver.disconnect(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); } themeObserver = null; }
       if (typeof unsubscribePulse === "function") unsubscribePulse();
     }
@@ -1398,7 +1392,6 @@
       }
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
       renderHandoverTable();
       renderHandoverChecklist();
       renderHoDirtyBar();

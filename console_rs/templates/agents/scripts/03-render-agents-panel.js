@@ -150,8 +150,6 @@
         edge.classList.toggle("is-muted", Boolean(agState.selected) && !isHit && !edge.classList.contains("is-active-flow"));
       });
 
-      renderCanvasSummaryCard(agState.selected);
-
       renderAgentFigures(countsByStatus, agentsMeasured);
       // Hint on the map, or why nothing could be read
       const leadEl = document.getElementById("agLeadSummary");
@@ -343,11 +341,7 @@
                 type: "button", className: "cs-btn cs-btn-sm", text: "역할 구조",
                 onClick: () => {
                   orgState.selected = a.name;
-                  renderOrgInspector(a.name);
                   highlightOrgNode(a.name);
-                  if (typeof fetchPantheonAgentLive === "function") {
-                    fetchPantheonAgentLive(a.name);
-                  }
                   jumpToTab("pantheon");
                   Sel.set(a.id);
                 }
@@ -484,36 +478,6 @@
       pushAgentsActivity("agents.briefing.open", `${list.length}명`);
       askInChat(prompt);
     });
-    // Focus mode also ends from outside this panel (Esc, the exit button), so follow the shell state.
-    const focusModeRoot = document.getElementById("fdaiShellRoot");
-    if (focusModeRoot && typeof MutationObserver === "function") {
-      new MutationObserver(() => {
-        const btn = document.getElementById("orgFocusModeBtn");
-        const on = focusModeRoot.getAttribute("data-focus-mode") === "1";
-        btn?.classList.toggle("is-active", on);
-        btn?.setAttribute("aria-pressed", String(on));
-      }).observe(focusModeRoot, { attributes: true, attributeFilter: ["data-focus-mode"] });
-    }
-    document.getElementById("orgFocusModeBtn")?.addEventListener("click", (ev) => {
-      const btn = ev.currentTarget;
-      let nextOn = btn.getAttribute("aria-pressed") !== "true";
-      if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") {
-        try {
-          const res = window.fdaiFocusMode.toggle();
-          if (typeof res === "boolean") nextOn = res;
-        } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
-      } else {
-        const appEl = document.querySelector(".console-app");
-        if (appEl) {
-          if (nextOn) appEl.setAttribute("data-focus-mode", "1");
-          else appEl.removeAttribute("data-focus-mode");
-        }
-      }
-      btn.classList.toggle("is-active", nextOn);
-      btn.setAttribute("aria-pressed", String(nextOn));
-      pushAgentsActivity("pantheon.focus_mode", String(nextOn));
-    });
-
     document.querySelectorAll("[data-ag-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
         agState.view = btn.getAttribute("data-ag-view") || "constellation";
@@ -631,62 +595,6 @@
       return `${a.name} ${a.role} ${a.shortRole} ${a.owns.join(" ")} ${ownsKo}`.toLowerCase().includes(q);
     }
 
-    function renderOrgSummaryCard(name) {
-      const host = document.getElementById("orgCanvasSummaryCard");
-      if (!host) return;
-      const a = AGENT_MAP[name] || AGENTS[0];
-      const evCount = agentWorkCount(a);
-      const summaryLine = `${agentDoes(a)} ${agentLimit(a)}`;
-      const topMeta = [
-        createEl("strong", { text: `${a.name} · ${a.shortRole}` }),
-        createStatusInlineEl(a.tone, a.statusLabel),
-        createEl("span", { className: "ag-soft-meta", text: T(`맡은 일 ${a.owns.length}종`, `${a.owns.length} areas`) })
-      ];
-      if (evCount != null) topMeta.push(createEl("span", { className: "ag-soft-meta", text: T(`최근 7일 ${evCount.toLocaleString()}건`, `${evCount.toLocaleString()} in 7 days`) }));
-      const left = createEl("div", { className: "ag-canvas-summary-left" },
-        createEl("span", { className: "ag-avatar" }, createIconEl(a.name)),
-        createEl("div", { className: "ag-canvas-summary-copy" },
-          createEl("div", { className: "ag-canvas-summary-top" }, ...topMeta),
-          createEl("span", { className: "ag-canvas-summary-line", attrs: { title: summaryLine }, text: summaryLine })
-        )
-      );
-      const actions = createEl("div", { className: "ag-canvas-summary-actions" },
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "navigate" }, text: "활동 이력",
-          onClick: () => {
-            actState.agent = a.name;
-            const sel = document.getElementById("actAgentSelect");
-            if (sel) sel.value = a.name;
-            renderActivityPanel();
-            if (typeof probeActivityWithFilters === "function") {
-              probeActivityWithFilters();
-            }
-            jumpToTab("agent-activity");
-            Sel.set(a.id);
-          }
-        }),
-        window.fdaiIsPanelDisabled?.("handover") ? null : createEl("button", {
-          type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "navigate" }, text: "담당자 · 인수인계",
-          onClick: () => {
-            hoState.target = a.name;
-            renderHandoverTable();
-            renderHandoverChecklist();
-            jumpToTab("handover");
-            Sel.set(a.id);
-          }
-        }),
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", attrs: { "data-action-surface": "sidebar" }, text: "상세 보기",
-          onClick: (ev) => {
-            if (window.fdaiTip && typeof window.fdaiTip.hide === "function") window.fdaiTip.hide();
-            openDomainInspector("agOrgInspector", ev.currentTarget);
-          }
-        })
-      );
-      host.replaceChildren(left, actions);
-      applyDomainI18nSync(host);
-    }
-
     /** On a narrow screen the tree is wider than its frame: start in the middle, where Odin is. */
     function centerOrgTree() {
       const wrap = document.querySelector(".ag-org-svg-wrap");
@@ -747,7 +655,6 @@
           hintEl.textContent = "";
         }
       }
-      renderOrgSummaryCard(name);
       renderOrgOwnsList();
       window.fdaiEnforceSvgEdgeBehindNode?.(document.querySelector('[data-panel-id="pantheon"]'));
     }
@@ -783,10 +690,6 @@
         }))), (node) => selectAgentAndOpen(a, node))));
     }
 
-    function renderOrgInspector(name) {
-      renderOrgSummaryCard((AGENT_MAP[name] || AGENTS[0]).name);
-    }
-
     document.querySelectorAll("[data-org-branch]").forEach((btn) => {
       btn.addEventListener("click", () => {
         orgState.branch = btn.getAttribute("data-org-branch") || "all";
@@ -801,10 +704,6 @@
           const branchLead = { root: "Odin", forseti: "Forseti", thor: "Thor", staff: "Mimir" }[orgState.branch];
           if (branchLead && AGENT_MAP[branchLead]) {
             orgState.selected = branchLead;
-            renderOrgInspector(orgState.selected);
-            if (typeof fetchPantheonAgentLive === "function") {
-              fetchPantheonAgentLive(orgState.selected);
-            }
           }
         }
         highlightOrgNode(orgState.selected);
@@ -818,12 +717,7 @@
       if (q) {
         const hit = AGENTS.find((a) => matchesOrgQuery(a, q));
         if (hit) {
-          const changed = orgState.selected !== hit.name;
           orgState.selected = hit.name;
-          renderOrgInspector(hit.name);
-          if (changed && typeof fetchPantheonAgentLive === "function") {
-            fetchPantheonAgentLive(hit.name);
-          }
         }
       }
       highlightOrgNode(orgState.selected);

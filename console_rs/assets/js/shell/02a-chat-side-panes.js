@@ -418,7 +418,7 @@
 
   function chatVisualsToggleHtml(on) {
     return `
-          <button type="button" class="ed-visuals-toggle${on ? " is-on" : ""}" id="chatVisualsToggleShell" data-chat-visuals-toggle="1" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="시각화 응답 켜기 또는 끄기" data-ut-title="시각화 응답 (그래프 · 차트)" data-ut-body="활성화 시 리소스 관계 그래프·CIDR 겹침 맵·분포 차트를 함께 표시합니다. 비활성화 시 텍스트·근거 위주로 빠르게 응답합니다.">
+          <button type="button" class="ed-visuals-toggle${on ? " is-on" : ""}" id="chatVisualsToggleShell" data-chat-visuals-toggle="1" role="switch" aria-checked="${on ? "true" : "false"}" aria-label="답변에 그래프와 차트 포함" data-ut-title="그래프와 차트" data-ut-body="관계 그래프와 차트를 답변에 넣습니다.">
             <span class="ed-visuals-toggle-lbl">${on ? "켜짐" : "꺼짐"}</span>
             <span class="ed-visuals-toggle-track"><span class="ed-visuals-toggle-thumb"></span></span>
           </button>`;
@@ -442,7 +442,7 @@
           ${row("resources", tUi("관측 리소스", "Observed resources"), figure(pulse?.azure_resources_total))}
           ${row("incidents", tUi("진행 중인 인시던트", "Open incidents"), figure(pulse?.open_incidents))}
           ${row("hil-queue", tUi("승인 대기", "Waiting for approval"), figure(pulse?.hil_pending))}
-          ${row("ontology", tUi("온톨로지", "Ontology"))}
+          ${row("ontology", tUi("구성도", "Resource map"))}
           ${row("audit", tUi("운영 이력", "Operations history"))}
         </section>`;
     const html = `
@@ -451,7 +451,7 @@
         <section class="chat-side-sec">
           <h4 class="chat-side-head">${esc(tUi("답변 설정", "Answer settings"))}</h4>
           <div class="chat-side-row"><span>${esc(tUi("기준 화면", "Based on screen"))}</span><strong id="chatInspContext">${esc(screen)}</strong></div>
-          <div class="chat-side-row"><span>시각화 응답</span>${chatVisualsToggleHtml(visuals)}</div>
+          <div class="chat-side-row"><span>답변에 그래프와 차트 포함</span>${chatVisualsToggleHtml(visuals)}</div>
           <p class="chat-side-note">${esc(tUi("조회 전용입니다. 변경은 담당자 승인을 거쳐야 실행됩니다.", "Read-only. A change runs only after an owner approves it."))}</p>
         </section>`;
     if (pane.dataset.sig === html) return;

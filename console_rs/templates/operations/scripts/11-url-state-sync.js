@@ -141,7 +141,9 @@
             break;
           }
           case "configuration-baselines": {
-            if (params.view) opsClickIfPresent(panelEl, `[data-bl-view="${CSS.escape(params.view)}"]`);
+            // Addresses of the former "review" view open the same rows: the operations violations.
+            if (params.view === "review") opsClickIfPresent(panelEl, '[data-bl-filter="sre"]');
+            else if (params.view) opsClickIfPresent(panelEl, `[data-bl-view="${CSS.escape(params.view)}"]`);
             if (params.filter) opsClickIfPresent(panelEl, `[data-bl-filter="${CSS.escape(params.filter)}"]`);
             break;
           }

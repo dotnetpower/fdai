@@ -141,7 +141,6 @@
 
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
       renderHandoverTable();
       renderHandoverChecklist();
       renderActivityPanel();
@@ -169,7 +168,6 @@
         });
         updateLiveBoundaryBadge("not-measured", detail);
         renderAgentsPanel();
-        renderOrgInspector(orgState.selected);
         hydrateAgentNodeTooltips();
       } else if (panelId === "handover") {
         hoState.measured = false;
@@ -186,7 +184,6 @@
         });
         renderHandoverTable();
         renderHandoverChecklist();
-        renderOrgInspector(orgState.selected);
         hydrateAgentNodeTooltips();
       } else if (panelId === "agent-activity") {
         TRAJECTORIES.splice(0, TRAJECTORIES.length);
@@ -1308,7 +1305,6 @@
       }
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
       if (hoState.measured || activePanelId() === "handover") {
         renderHandoverChecklist();
       }
@@ -1333,52 +1329,6 @@
         tryResolvePendingDeepLink("agents", opts);
         tryResolvePendingDeepLink("pantheon", opts);
       }
-    }
-
-    let pantheonReqSeq = 0;
-    let pantheonAbortCtrl = null;
-    async function fetchPantheonAgentLive(agentName) {
-      const live = window.fdaiV1Live;
-      if (!live || typeof live.fetchJson !== "function") return;
-      if (pantheonAbortCtrl) {
-        try { pantheonAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
-      }
-      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-      pantheonAbortCtrl = ctrl;
-      const myPanSeq = ++pantheonReqSeq;
-      const mySeq = liveHydrateSeq;
-      const slug = safeAgentSlug(agentName);
-      let res;
-      try {
-        res = await live.fetchJson(
-          `/api/v1/agents/pantheon/${encodeURIComponent(slug)}`,
-          ctrl ? { signal: ctrl.signal } : undefined
-        );
-      } catch (_err) {
-        return;
-      }
-      if ((ctrl && ctrl.signal.aborted) || myPanSeq !== pantheonReqSeq || mySeq !== liveHydrateSeq) return;
-      if (!res.ok || !res.data) return;
-      const ms = res.data.measurement_status || res.data.measurement_state;
-      if (ms !== "measured" || !res.data.live_activity) return;
-      const la = res.data.live_activity;
-      const a = AGENT_MAP[agentName];
-      if (!a) return;
-      a.liveEventCount = Number(la.event_count || 0);
-      a.observed = la.observed !== false;
-      const tsMs = parseEventEpochMs(la);
-      if (tsMs != null) a.lastSeenEpochMs = tsMs;
-      a.since = tsMs != null ? H.timestamp(tsMs) : (la.last_seen_at ? H.timestamp(la.last_seen_at) : "기록 없음");
-      a.liveModes = Array.isArray(la.modes) ? la.modes : [];
-      if (Array.isArray(la.items)) {
-        const recentItems = la.items.slice(0, 5);
-        a.liveRecentItems = recentItems;
-        agentRecentCache.set(agentName, { ts: Date.now(), items: recentItems });
-      }
-      if (orgState.selected === agentName) {
-        renderOrgInspector(agentName, { skipFetch: true });
-      }
-      if (agState.selected === agentName) renderCanvasSummaryCard(agentName);
     }
 
     function applyLiveHandover(payload, opts) {
@@ -1486,7 +1436,6 @@
 
       renderHandoverTable();
       renderHandoverChecklist();
-      renderOrgInspector(orgState.selected, { skipFetch: true });
       hydrateAgentNodeTooltips();
       if (!fromPulse) {
         Shimmer.bg(document.getElementById("hoFilterSummary"), 950);

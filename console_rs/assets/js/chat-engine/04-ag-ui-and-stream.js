@@ -698,7 +698,7 @@
         barsWrap.appendChild(
           el("div", { className: "ed-agui-bar-row" }, [
             el("div", { className: "ed-agui-bar-meta" }, [
-              el("span", {}, String(it.label || "")),
+              el("span", {}, recordWord(it.label)),
               el("strong", {}, valText),
             ]),
             el("div", { className: "ed-agui-bar-track" }, fillNode),
@@ -898,11 +898,88 @@
   }
 
   /* 6. Turn scaffolding shared by stored and live turns. */
+  /* State words and type names that a record keeps as Azure wrote them. */
+  const RECORD_WORDS = {
+    running: ["실행 중", "Running"], started: ["실행 중", "Running"], stopped: ["중지", "Stopped"],
+    deallocated: ["중지(할당 해제)", "Stopped (deallocated)"], succeeded: ["배포 완료", "Provisioned"],
+    failed: ["실패", "Failed"], ready: ["준비됨", "Ready"], enabled: ["사용", "Enabled"], disabled: ["사용 안 함", "Disabled"],
+    creating: ["생성 중", "Creating"], updating: ["업데이트 중", "Updating"], deleting: ["삭제 중", "Deleting"],
+    unknown: ["알 수 없음", "Unknown"], open: ["열림", "Open"], resolved: ["해결됨", "Resolved"], closed: ["종료", "Closed"],
+    critical: ["긴급", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"],
+    "(no type)": ["유형 없음", "No type"], "(no state)": ["상태 없음", "No state"], "(none)": ["없음", "None"],
+  };
+  function recordWord(raw) {
+    const at = uiLocale() === "en" ? 1 : 0;
+    const humanize = window.fdaiV1Humanize && window.fdaiV1Humanize.resourceType;
+    return String(raw == null ? "" : raw).split(/( · |, | \/ )/).map((part) => {
+      const known = RECORD_WORDS[part.trim().toLowerCase().replace(/^powerstate\//, "")];
+      if (known) return known[at];
+      return humanize && /^[a-z]+(\.[a-z_-]+)+$/.test(part) ? humanize(part) : part;
+    }).join("");
+  }
+
+  /* The scope of a lookup is stored in the words the model reads ("changes of the whole estate | last 24 hours").
+     The title of the source already names the record, so a person gets the filters, the target and the period.
+     A text that has none of these forms stays as it is. */
+  function readablePeriod(text, isEn) {
+    if (text === "whole recorded history") return isEn ? "whole recorded history" : "전체 기록 기간";
+    const last = text.match(/^last (\d+) (day|hour|minute)s?$/);
+    if (last) return isEn ? text : `최근 ${last[1]}${{ day: "일", hour: "시간", minute: "분" }[last[2]]}`;
+    const range = text.match(/^(?:since )?(\S+?)?(?:(?: to |until )(\S+))? \(Korean time(?:, both days included)?\)$/);
+    if (!range || !(range[1] || range[2])) return "";
+    const span = `${range[1] || ""} ~ ${range[2] || ""}`.trim();
+    return isEn ? `${span} (KST)` : `${span} (한국 시간)`;
+  }
+
+  function readableTarget(text, isEn) {
+    if (text === "the whole estate") return isEn ? "all observed resources" : "전체 관측 리소스";
+    return isEn ? text : text.replace(/resource group /g, "리소스 그룹 ");
+  }
+
+  /** A stored UTC instant as the time in Korea; any other text stays as it is. */
+  function readableInstant(text) {
+    if (!/^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/.test(text) || Number.isNaN(Date.parse(text))) return text;
+    return `${new Date(text).toLocaleString(uiLocale() === "en" ? "en-US" : "ko-KR", { timeZone: "Asia/Seoul", hourCycle: "h23" })} KST`;
+  }
+
+  function readableRecordScope(text, isEn) {
+    const pieces = text.split(" | ");
+    const out = [];
+    const target = pieces[0].match(/^(?:changes|health|log error rates and failed operations|(?:open|resolved) rule findings) of (.+)$/);
+    const who = pieces[0].match(/^(?:discussions between the agents with|what FDAI did, actor) (.+)$/);
+    if (target) out.push(readableTarget(target[1], isEn));
+    else if (who) out.push(who[1]);
+    else if (!/^(?:incidents|approval requests|discussions between the agents|what FDAI did|Azure cost)$/.test(pieces[0])) return "";
+    pieces.slice(1).forEach((piece) => out.push(readablePeriod(piece, isEn) || piece));
+    return out.join(" · ");
+  }
+
+  function readableLookupScope(raw) {
+    const isEn = uiLocale() === "en";
+    const names = isEn
+      ? { "named": "Name", "of type": "Type", "without type": "Without type", "in resource group": "Resource group", "in state": "State" }
+      : { "named": "이름", "of type": "유형", "without type": "제외한 유형", "in resource group": "리소스 그룹", "in state": "상태" };
+    return String(raw || "").split(" · ").map((piece) => {
+      const text = piece.trim();
+      if (text === "all Azure resources") return isEn ? "All Azure resources" : "Azure 리소스 전체";
+      const record = readableRecordScope(text, isEn);
+      if (record) return record;
+      const parts = text.split(/(?:^|\s)(named|of type|without type|in resource group|in state)\s/);
+      if (parts.length < 3 || parts[0]) return text;
+      const out = [];
+      for (let i = 1; i < parts.length; i += 2) {
+        const plain = parts[i] === "named" || parts[i] === "in resource group";
+        out.push(`${names[parts[i]]}: ${plain ? parts[i + 1] : recordWord(parts[i + 1])}`);
+      }
+      return out.join(" · ");
+    }).join(" · ");
+  }
+
   function buildUserTurn(text, timeLabel, attachments, entering) {
     const kids = [
       el("div", { className: "chat-turn-meta ed-user-meta" }, [
-        el("span", null, "운영자"),
-        el("span", { className: "ed-time" }, `${timeLabel} KST`),
+        el("span", null, tUi("내 질문", "You")),
+        el("span", { className: "ed-time" }, timeLabel),
       ]),
     ];
     if (Array.isArray(attachments) && attachments.length) {

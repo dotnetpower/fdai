@@ -413,7 +413,6 @@
         orgState.selected = a.name;
         orgState.userPicked = true;
         highlightOrgNode(a.name);
-        renderOrgInspector(a.name);
       } else if (activePanelId() === "agents") {
         agState.selected = a.name;
         agState.userPicked = true;

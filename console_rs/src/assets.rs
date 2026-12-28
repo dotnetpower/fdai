@@ -25,10 +25,13 @@ use crate::AppState;
 
 pub const META_STRIP_CSS: &str = include_str!("../templates/components/meta-strip.css");
 pub const PARTS_CSS: &str = include_str!("../assets/css/fdai-console-parts.css");
+pub const CHAT_ANSWER_CSS: &str = include_str!("../assets/css/fdai-chat-answer.css");
 pub const SHARED_CSS: &str = concat!(
     include_str!("../assets/css/fdai-console-shared.css"),
     "\n",
     include_str!("../assets/css/fdai-console-parts.css"),
+    "\n",
+    include_str!("../assets/css/fdai-chat-answer.css"),
     "\n",
     include_str!("../templates/components/meta-strip.css"),
 );
@@ -75,6 +78,7 @@ pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/17-page-patterns.js"),
     include_str!("../assets/js/i18n-catalog/18-security-finding-sentences.js"),
     include_str!("../assets/js/i18n-catalog/19-page-text-empty-and-error-states.js"),
+    include_str!("../assets/js/i18n-catalog/20-page-text-ai-chat.js"),
 );
 pub const I18N_JS: &str = concat!(
     include_str!("../assets/js/i18n/01-exact-dictionary.js"),
@@ -484,14 +488,17 @@ async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
     if crate::template_loader::dev_reload_enabled() {
         let base = crate::template_loader::asset_text("css/fdai-console-shared.css", SHARED_CSS);
         let parts = crate::template_loader::asset_text("css/fdai-console-parts.css", PARTS_CSS);
+        let answer = crate::template_loader::asset_text("css/fdai-chat-answer.css", CHAT_ANSWER_CSS);
         let extra_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("templates/components/meta-strip.css");
         let extra = std::fs::read_to_string(&extra_path)
             .unwrap_or_else(|_| META_STRIP_CSS.to_string());
-        let mut combined = String::with_capacity(base.len() + parts.len() + extra.len() + 2);
+        let mut combined = String::with_capacity(base.len() + parts.len() + answer.len() + extra.len() + 3);
         combined.push_str(&base);
         combined.push('\n');
         combined.push_str(&parts);
+        combined.push('\n');
+        combined.push_str(&answer);
         combined.push('\n');
         combined.push_str(&extra);
         return (

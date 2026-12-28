@@ -1115,88 +1115,88 @@ pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&s
     let sources = vec![
         json!({
             "id": "ontology-inventory",
-            "label": "온톨로지 · 리소스 인벤토리",
+            "label": "리소스와 연결 관계",
             "agent": "Muninn",
             "icon": "/agent-icons/muninn.svg",
             "state": "connected",
             "status": "ready",
             "healthy": true,
             "detail": format!(
-                "Local DB measured · {res_total} total entities ({resource_instances} Azure resources) · {links_total} links · connectivity {conn_label_en}"
+                "{resource_instances} Azure resources · {res_total} records · {links_total} links · {conn_label_en} connected"
             ),
             "detail_ko": format!(
-                "로컬 DB 실측 · 전체 엔티티 {res_total}건 (Azure 리소스 {resource_instances}건) · 관계 {links_total}건 · 연결률 {conn_label}"
+                "Azure 리소스 {resource_instances}개 · 전체 기록 {res_total}건 · 연결 관계 {links_total}건 · 연결률 {conn_label}"
             )
         }),
         json!({
             "id": "audit-log",
-            "label": "운영 이력 (2단계 무결성 검증)",
+            "label": "운영 이력",
             "agent": "Saga",
             "icon": "/agent-icons/saga.svg",
             "state": "connected",
             "status": "ready",
             "healthy": true,
-            "detail": format!("Local DB measured · {audits_total} audit entries · hash chain verified"),
-            "detail_ko": format!("로컬 DB 실측 · 감사 기록 {audits_total}건 · 해시 체인 검증됨")
+            "detail": format!("{audits_total} records"),
+            "detail_ko": format!("기록 {audits_total}건")
         }),
         json!({
             "id": "hil-queue",
-            "label": "인시던트 · 승인 연계 현황",
+            "label": "인시던트와 승인",
             "agent": "Var",
             "icon": "/agent-icons/var.svg",
             "state": "connected",
             "status": "ready",
             "healthy": true,
             "detail": format!(
-                "Local DB measured · {} incidents ({} active) · {hil_pending} pending approvals",
+                "{} incidents ({} active) · {hil_pending} pending approvals",
                 count_text(incidents_total, "not measured"),
                 count_text(active_incidents, "not measured")
             ),
             "detail_ko": format!(
-                "로컬 DB 실측 · 인시던트 {}건 (진행 중 {}건) · 승인 대기 {hil_pending}건",
+                "인시던트 {}건 (진행 중 {}건) · 승인 대기 {hil_pending}건",
                 count_text(incidents_total, "미측정 "),
                 count_text(active_incidents, "미측정 ")
             )
         }),
         json!({
             "id": "operating-rules",
-            "label": "운영 규칙 (MCSB / WARA)",
+            "label": "운영 규칙",
             "agent": "Forseti",
             "icon": "/agent-icons/forseti.svg",
             "state": "connected",
             "status": "ready",
             "healthy": true,
-            "detail": format!("Local DB measured · {rules_total} active rules · {policies_total} policies"),
-            "detail_ko": format!("로컬 DB 실측 · 활성 규칙 {rules_total}개 · 정책 {policies_total}개")
+            "detail": format!("{rules_total} active rules · {policies_total} policies"),
+            "detail_ko": format!("사용 중인 규칙 {rules_total}개 · 정책 {policies_total}개")
         }),
         json!({
             "id": "knowledge-docs",
-            "label": "대화 전달 · AI 호출 현황",
+            "label": "대화 전달과 AI 호출",
             "agent": "Odin",
             "icon": "/agent-icons/odin.svg",
             "state": "connected",
             "status": "ready",
             "healthy": true,
-            "detail": format!("Local DB measured · {deliveries_total} deliveries · {llm_total} AI calls"),
-            "detail_ko": format!("로컬 DB 실측 · 대화 전달 {deliveries_total}건 · AI 호출 {llm_total}건")
+            "detail": format!("{deliveries_total} deliveries · {llm_total} AI calls"),
+            "detail_ko": format!("대화 전달 {deliveries_total}건 · AI 호출 {llm_total}건")
         }),
         json!({
             "id": "focus-cost-export",
-            "label": "비용 내보내기 수집기",
+            "label": "비용 자료",
             "agent": "Njord",
             "icon": "/azure-icons/storage-account.svg",
             "state": if focus_cost_count > 0 { "connected" } else { "unavailable" },
             "status": if focus_cost_count > 0 { "ready" } else { "unavailable" },
             "healthy": focus_cost_count > 0,
             "detail": if focus_cost_count > 0 {
-                format!("Local DB measured · {focus_cost_count} cost export resources")
+                format!("{focus_cost_count} cost export resources")
             } else {
-                "No data (not collected; never substitute 0)".to_string()
+                "No cost data collected".to_string()
             },
             "detail_ko": if focus_cost_count > 0 {
-                format!("로컬 DB 실측 · 비용 내보내기 리소스 {focus_cost_count}건")
+                format!("비용 내보내기 리소스 {focus_cost_count}건")
             } else {
-                "데이터 없음 (미수집 · 0 대체 금지)".to_string()
+                "수집된 비용 자료 없음".to_string()
             }
         }),
     ];

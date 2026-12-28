@@ -140,7 +140,7 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
         }]).to_string();
         let catalog = [version.as_str(), "1", "1", &rules];
         let ontology_row = [resource_id, &resource];
-        let existing = [finding_id, "test-rego", resource_id, "true"];
+        let existing = [finding_id, "test-rego", resource_id, "true", "missing_required_tag:environment"];
         let inserted = [finding_id];
         let activation = json!({"enabled": enabled}).to_string();
         let activation_row = [

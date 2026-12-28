@@ -143,6 +143,21 @@
       return "KST";
     }
 
+    // Short time for the conversation list: the time today, "yesterday", else the day.
+    function shortSessionTime(iso) {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return formatKstTime(iso);
+      const timeZone = getActiveTimezoneName() === "UTC" ? "UTC" : "Asia/Seoul";
+      const loc = chatIsEn() ? "en-US" : "ko-KR";
+      const dayKey = (date) => new Intl.DateTimeFormat("en-CA", { timeZone }).format(date);
+      const clock = new Intl.DateTimeFormat(loc, { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).format(d);
+      const now = new Date();
+      if (dayKey(d) === dayKey(now)) return clock;
+      if (dayKey(d) === dayKey(new Date(now.getTime() - 86400000))) return chatT("어제 ", "Yesterday ") + clock;
+      const sameYear = dayKey(d).slice(0, 4) === dayKey(now).slice(0, 4);
+      return new Intl.DateTimeFormat(loc, { timeZone, year: sameYear ? undefined : "numeric", month: "short", day: "numeric" }).format(d);
+    }
+
     function formatKstTime(iso) {
       if (!iso) return chatT("미측정", "Not measured");
       if (window.fdaiTimezone && typeof window.fdaiTimezone.format === "function") {
@@ -406,7 +421,6 @@
       cdQueueClearBtn: ["예약 질문 전체 취소", "확인 후 아직 전송하지 않은 예약 질문만 제거합니다. 현재 답변은 중지하지 않습니다."],
       cdInboundContextClear: ["조회 범위 해제", "조회 범위를 전체로 돌립니다. 대화와 작성 중인 질문은 유지합니다."],
       cdScrollBottomBtn: ["최신 답변으로 이동", "대화 스레드의 맨 아래로 이동합니다."],
-      inspCopyLinkBtn: ["대화 링크 복사", "선택한 대화를 다시 열 수 있는 주소를 클립보드에 복사합니다."],
       cdAttachBtn: ["참고 파일명 연결", "파일 이름을 질문의 참고 정보로 연결합니다. 파일 내용은 업로드하지 않습니다."],
       cdAttachmentRemove: ["참고 파일명 제거", "연결한 파일 이름만 제거합니다. 로컬 파일은 삭제하지 않습니다."],
       fdaiDrawerClose: ["상세 보기 닫기", "변경을 확인하지 않고 상세 드로어를 닫습니다."],
@@ -445,8 +459,8 @@
       if (!help && button.hasAttribute("data-queue-remove")) help = [label, "확인 후 이 예약 질문만 취소합니다. 현재 답변은 유지합니다."];
       if (!help && button.classList.contains("cd-insp-item-btn")) help = [label || "상세 자료", "선택한 항목의 출처와 이동 경로를 드로어에서 확인합니다."];
       if (!help && button.classList.contains("ed-refs-toggle")) help = ["참조한 내용 펼치기 · 접기", "이 답변에 기록된 조회와 인용 출처를 펼치거나 접습니다."];
-      if (!help && (label === "도움됨" || label === "Helpful")) help = ["도움됨 표시", "이 화면에서 긍정 피드백을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
-      if (!help && (label === "보완 필요" || label === "Needs work")) help = ["보완 필요 표시", "이 화면에서 보완 요청을 선택하거나 해제합니다. 서버에 영구 저장하지 않습니다."];
+      if (!help && (label === "도움됨" || label === "Helpful")) help = ["도움됨 표시", "도움이 된 답변으로 저장합니다. 다시 누르면 취소합니다."];
+      if (!help && (label === "보완 필요" || label === "Needs work")) help = ["보완 필요 표시", "보완이 필요한 답변으로 저장합니다. 다시 누르면 취소합니다."];
       if (!help && (label === "다시 질문" || label === "Ask again")) help = ["같은 질문 다시 전송", "이 답변의 원래 질문을 즉시 다시 전송합니다."];
       if (!help && (label.startsWith("근거 요약") || label.startsWith("Evidence summary"))) help = ["근거 요약 펼치기 · 접기", "이 답변의 요청·세션·출처 요약을 펼치거나 접습니다."];
       if (!help && (/다시 시도|Retry/i).test(label)) help = [label, "실패한 요청을 다시 시도합니다."];
@@ -500,10 +514,7 @@
     const rightRailEl = document.getElementById("cdRightRail");
     const closeLeftOverlayBtnEl = document.getElementById("cdCloseLeftOverlayBtn");
     const closeRightOverlayBtnEl = document.getElementById("cdCloseRightOverlayBtn");
-    const inspCopyLinkBtnEl = document.getElementById("inspCopyLinkBtn");
     const inspCopySessionIdBtnEl = document.getElementById("inspCopySessionIdBtn");
-    const inspSessionTitleEl = document.getElementById("inspSessionTitle");
-    const inspSessionMetaEl = document.getElementById("inspSessionMeta");
     const inspProposalSlotEl = document.getElementById("inspProposalSlot");
     const inspProposalRiskEl = document.getElementById("inspProposalRisk");
     const inspProposalSummaryEl = document.getElementById("inspProposalSummary");
@@ -814,36 +825,21 @@
           const cleaned = sanitizeRawVerificationText(orig);
           if (cleaned !== orig) node.textContent = cleaned;
         });
-      container.querySelectorAll(".ed-refs").forEach((refsEl) => {
-        if (refsEl.dataset.cdSafePill === "1") return;
-        const toggle = refsEl.querySelector(".ed-refs-toggle");
-        if (!toggle) return;
-        refsEl.dataset.cdSafePill = "1";
-        const pill = el("span", "cd-refs-safe-pill", "읽기 전용 · Safe");
-        const tally = toggle.querySelector(".ed-refs-tally");
-        if (tally) toggle.insertBefore(pill, tally);
-        else toggle.appendChild(pill);
-      });
       container.querySelectorAll(".sse-turn-foot").forEach((footEl) => {
         const bar = footEl.querySelector(".chat-action-bar, .sse-turn-actions, .ed-actions")
           || (footEl.firstElementChild && footEl.firstElementChild.querySelector("button") ? footEl.firstElementChild : null);
         if (!bar) return;
         const turnEl = footEl.closest(".chat-turn-agent");
-        // C100-082: Source count summary pill
-        const citeCount = turnEl ? turnEl.querySelectorAll("[data-cite-item]").length : 0;
-        let citePill = bar.querySelector(".cd-cite-count-pill");
-        const citeLabel = citeCount > 0
-          ? chatT("출처 " + citeCount + "건", citeCount + (citeCount === 1 ? " source" : " sources"))
-          : chatT("참고 자료 확인", "Checked scope");
-        if (!citePill) {
-          citePill = el("span", "cd-cite-count-pill", citeLabel);
-          citePill.setAttribute("data-cite-summary-pill", "1");
-          bar.insertBefore(citePill, bar.firstChild);
-        } else if (citePill.textContent !== citeLabel) {
-          citePill.textContent = citeLabel;
-        }
+        const menuPop = bar.querySelector(".cs-action-menu-pop");
+        const addAction = (btn) => {
+          if (menuPop) {
+            btn.classList.add("cs-action-menu-item");
+            btn.setAttribute("role", "menuitem");
+          }
+          (menuPop || bar).appendChild(btn);
+        };
         // W8-093: Ensure verification/source badges never expose raw technical tokens
-        footEl.querySelectorAll(".ed-verify-badge, .chat-verify-badge, .ed-cite-pill, .cd-cite-count-pill, [data-verify-status]").forEach((badge) => {
+        footEl.querySelectorAll(".ed-verify-badge, .chat-verify-badge, .ed-cite-pill, [data-verify-status]").forEach((badge) => {
           if (badge.childElementCount === 0 && badge.textContent) {
             const cleanTxt = sanitizeRawVerificationText(badge.textContent);
             if (cleanTxt !== badge.textContent) badge.textContent = cleanTxt;
@@ -868,7 +864,7 @@
         // C100-082 & W8-096: One-click Markdown copy button with check feedback
         if (bar.dataset.cdMdCopyBtn !== "1") {
           bar.dataset.cdMdCopyBtn = "1";
-          const mdBtn = el("button", "cd-md-copy-btn", chatT("마크다운 복사", "Copy MD"));
+          const mdBtn = el("button", "cd-md-copy-btn", chatT("마크다운으로 복사", "Copy as Markdown"));
           mdBtn.type = "button";
           mdBtn.setAttribute("data-action-surface", "copy");
           mdBtn.setAttribute("data-ut-title", chatT("마크다운 원문 복사", "Copy Markdown"));
@@ -884,7 +880,7 @@
                 window.fdaiAnnounce?.(chatT("답변 마크다운을 클립보드에 복사했습니다.", "Reply Markdown copied to clipboard."));
                 window.setTimeout(() => {
                   mdBtn.classList.remove("is-copied");
-                  mdBtn.textContent = chatT("마크다운 복사", "Copy MD");
+                  mdBtn.textContent = chatT("마크다운으로 복사", "Copy as Markdown");
                 }, 1600);
               }
             } catch (_e) {
@@ -892,7 +888,7 @@
               showMicroToast(chatT("클립보드에 복사하지 못했습니다", "Could not copy to clipboard"));
             }
           });
-          bar.appendChild(mdBtn);
+          addAction(mdBtn);
         }
         // C100-082: Ensure collapsible <details class="ed-verify-tech"> wraps technical rows consistently
         const techPop = footEl.querySelector(".chat-tech-popover");
@@ -908,7 +904,7 @@
         // W7-077: One-click "Add to Checklist" (`window.fdaiRunbookChecklist?.add(...)`) button
         if (bar.dataset.cdChecklistBtn !== "1") {
           bar.dataset.cdChecklistBtn = "1";
-          const clBtn = el("button", "cd-checklist-btn", chatT("체크리스트 추가", "Add to checklist"));
+          const clBtn = el("button", "cd-checklist-btn", chatT("체크리스트에 추가", "Add to checklist"));
           clBtn.type = "button";
           clBtn.setAttribute("data-action-surface", "none");
           clBtn.setAttribute("data-ut-title", chatT("운영 체크리스트 추가", "Add to runbook checklist"));
@@ -919,22 +915,22 @@
             if (addRunbookChecklistItem(heading, md)) {
               clBtn.textContent = chatT("체크리스트 추가됨", "Added");
               showMicroToast(chatT("운영 체크리스트에 항목을 추가했습니다", "Added item to runbook checklist"));
-              window.setTimeout(() => { clBtn.textContent = chatT("체크리스트 추가", "Add to checklist"); }, 1400);
+              window.setTimeout(() => { clBtn.textContent = chatT("체크리스트에 추가", "Add to checklist"); }, 1400);
             } else {
               showMicroToast(chatT("체크리스트에 추가하지 못했습니다", "Could not add to checklist"));
             }
           });
-          bar.appendChild(clBtn);
+          addAction(clBtn);
         }
         if (bar.dataset.cdTraceBtn !== "1") {
           bar.dataset.cdTraceBtn = "1";
-          const btn = el("button", "cd-trace-export-btn", "추적 JSON");
+          const btn = el("button", "cd-trace-export-btn", chatT("조회 과정 저장 (JSON)", "Save the lookup record (JSON)"));
           btn.type = "button";
           btn.setAttribute("data-action-surface", "download");
-          btn.setAttribute("data-ut-title", "추적 영수증 다운로드");
-          btn.setAttribute("data-ut-body", "이 턴의 IQL·SQL 쿼리와 출처 영수증을 JSON으로 내려받습니다.");
+          btn.setAttribute("data-ut-title", "조회 과정 저장");
+          btn.setAttribute("data-ut-body", "이 답변에 쓴 조회문과 출처를 JSON으로 저장합니다.");
           btn.addEventListener("click", downloadChatTraceReceipt);
-          bar.appendChild(btn);
+          addAction(btn);
         }
       });
       // W2-078: Collapsible citation list toggle + safe JSON copy (`fdaiCopyJson`)
@@ -993,7 +989,7 @@
         if (!body) return;
         insightEl.dataset.cdInsightChecklist = "1";
         const row = el("div", "cd-insight-checklist-row");
-        const btn = el("button", "cd-insight-checklist-btn", chatT("세션 요약 체크리스트 등록", "Add summary to checklist"));
+        const btn = el("button", "cd-insight-checklist-btn", chatT("체크리스트에 추가", "Add to checklist"));
         btn.type = "button";
         btn.setAttribute("data-action-surface", "none");
         btn.addEventListener("click", () => {
@@ -1003,7 +999,7 @@
           if (addRunbookChecklistItem(chatT("[세션 요약] ", "[Session Insight] ") + headTitle, detail)) {
             btn.textContent = chatT("체크리스트 등록됨", "Added to checklist");
             showMicroToast(chatT("세션 요약을 운영 체크리스트에 등록했습니다", "Added session summary to runbook checklist"));
-            window.setTimeout(() => { btn.textContent = chatT("세션 요약 체크리스트 등록", "Add summary to checklist"); }, 1400);
+            window.setTimeout(() => { btn.textContent = chatT("체크리스트에 추가", "Add to checklist"); }, 1400);
           } else {
             showMicroToast(chatT("체크리스트에 등록하지 못했습니다", "Could not add summary to checklist"));
           }

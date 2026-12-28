@@ -11,7 +11,6 @@
     const BL_VIEW_TEXT = {
       drift: ["점검 결과", "Check results"],
       baseline: ["규칙별 현황", "By rule"],
-      review: ["운영 기준 검토", "Operations review"],
     };
     const BL_BADGE_TONE = { sec: "sre", sre: "neutral", live: "live", neutral: "neutral" };
     let blFilter = "all", selectedBlId = "";
@@ -220,7 +219,6 @@
         domEl("td", { className: "ops-cell-main" },
           domEl("div", { className: "ops-cell-res" }, mkIcon(b.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"),
             domEl("div", null, domEl("strong", null, opsHighlightNode(blRuleName(b), blQuery)), domEl("small", null, opsHighlightNode(sub, blQuery))))),
-        domEl("td", { ...label("기준 버전", "Version"), text: b.ver === "미수집" ? opsTx("기록 없음", "Not recorded") : b.ver }),
         domEl("td", label("판정", "Result"), window.FdaiParts.badge(blToneText(b.tone), BL_BADGE_TONE[b.tone])),
         domEl("td", { ...label("이탈", "Violations"), text: count }),
         domEl("td", { ...label("확인 시각", "Checked"), className: "ops-cell-time", text: newest.time })
@@ -228,19 +226,11 @@
       return window.FdaiParts.drawer.bindRow(row, (node) => openBaselineEntry(entry, node));
     }
 
-    /** The version column stays out of the way until a version is recorded or the reader turns it on. */
     function attachBaselineColumns() {
       const table = document.getElementById("blTable");
       const host = document.getElementById("blColPickerHost");
-      if (!blColumns && table && host && typeof window.fdaiAttachColumnPicker === "function") {
-        try {
-          const key = "fdai_colvis_ops-baselines";
-          if (localStorage.getItem(key) === null && BASELINES.every((b) => b.ver === "미수집")) localStorage.setItem(key, "[1]");
-        } catch (_e) {
-          window.__fdaiReportDiag?.("operations", _e);
-        }
-        blColumns = window.fdaiAttachColumnPicker(table, "ops-baselines", host);
-      }
+      // The picker remembers columns by position, so the table has a new name since its version column went.
+      if (!blColumns && table && host) blColumns = window.fdaiAttachColumnPicker?.(table, "ops-baseline-checks", host);
       blColumns?.syncCols();
     }
 
@@ -309,7 +299,7 @@
     }));
     document.querySelectorAll("[data-bl-view]").forEach((tab) => tab.addEventListener("click", () => {
       blView = tab.getAttribute("data-bl-view") || "drift";
-      blFilter = blView === "review" ? "sre" : "all";
+      blFilter = "all";
       blPage = 1;
       renderBaselines();
     }));
@@ -337,7 +327,6 @@
     document.getElementById("blGroupBtn")?.addEventListener("click", () => { blGrouped = !blGrouped; blPage = 1; renderBaselines(); });
     document.getElementById("blResetFiltersBtn")?.addEventListener("click", () => {
       blFilter = "all";
-      if (blView === "review") blView = "drift";
       opsWriteUrl({ filter: null, view: blView === "drift" ? null : blView, q: null });
       blClearSearch();
     });

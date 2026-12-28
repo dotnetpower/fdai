@@ -202,7 +202,7 @@
     // Overview
     [re("커버리지 #%"), (_, p) => `Coverage ${p}%`],
     [re("정상 #개"), (_, n) => `${n} healthy`],
-    [re("프로비저닝 실패 #건과 중지된 리소스 #건을 아래에서 바로 확인할 수 있습니다\\."), (_, a, b) => `${count(a, "failed deployment")} and ${count(b, "stopped resource")} are listed below.`],
+    [re("작업이 실패했거나 상태가 나빠진 리소스 #건과 중지된 리소스 #건을 아래에서 바로 확인할 수 있습니다\\."), (_, a, b) => `${count(a, "failed or degraded resource")} and ${count(b, "stopped resource")} are listed below.`],
     [re("Azure 리소스 #개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다\\."), (_, n) => `Observing ${count(n, "Azure resource")}. You can open the details of the main resource groups.`],
     [re("실패 리소스 #건 보기 →"), (_, n) => `View ${count(n, "failed resource")} →`],
     [re("(?:진행 장애) #건"), (_, n) => count(n, "open incident")],

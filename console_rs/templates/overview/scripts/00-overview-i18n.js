@@ -27,7 +27,7 @@
     "CSV로 저장": "Save as CSV",
     "JSONL로 저장": "Save as JSONL",
     "지금 조건에 맞는 리소스를 모두 저장합니다.": "Saves every resource that matches the filters.",
-    "배포 실패, 저하": "Failed or degraded",
+    "작업 실패, 저하": "Failed or degraded",
     "컨테이너": "Containers",
     "데이터베이스": "Databases",
     "스토리지": "Storage",

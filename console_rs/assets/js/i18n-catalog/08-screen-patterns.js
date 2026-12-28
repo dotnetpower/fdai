@@ -158,7 +158,7 @@
     [/^(.+): (.+) 영역에서 '(.+)' 수준 장애가 '(.+)' 상태로 추적 중입니다 \(기록 ([\d,]+)건\)\.$/,
       (_, title, area, sev, st, n) => `${tr(title)}: tracked in ${tr(area)} at severity '${tr(sev)}', state '${tr(st)}' (${count(n, "record")}).`],
     [re("기록 #건"), (_, n) => count(n, "record")],
-    [re("프로비저닝 실패 #건과 중지된 리소스 #건을 아래에서 바로 확인할 수 있습니다\\."), (_, a, b) => `See ${count(a, "failed provisioning", "failed provisionings")} and ${count(b, "stopped resource")} below.`],
+    [re("작업이 실패했거나 상태가 나빠진 리소스 #건과 중지된 리소스 #건을 아래에서 바로 확인할 수 있습니다\\."), (_, a, b) => `See ${count(a, "failed or degraded resource")} and ${count(b, "stopped resource")} below.`],
     [re("실패 리소스 #건 보기"), (_, n) => `View ${count(n, "failed resource")}`],
     [/^호스트 CPU 이상 ([\d,]+)건 \((.+?)( 외)?\)$/, (_, n, host, more) => `${count(n, "host CPU anomaly", "host CPU anomalies")} (${host}${more ? " and more" : ""})`],
     [re("발견 이슈 #건"), (_, n) => `${count(n, "issue")} found`],
