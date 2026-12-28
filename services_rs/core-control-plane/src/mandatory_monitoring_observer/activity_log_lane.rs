@@ -3,19 +3,23 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     ActivityLogCoverageReport, ActivityLogCoverageState, ActivityLogDirectReadStatus,
     ActivityLogSubscriptionCoverage, MandatoryArmEvent, MandatoryEvaluationStatus,
-    MandatoryMonitoringReport, AZURE_ACTIVITY_DEPENDENT_CONTROLS,
+    MandatoryMonitoringReport, AZURE_ACTIVITY_DEPENDENT_CONTROLS, REQ_READ_FROM_RESOURCE,
 };
 
 use crate::azure_inventory_observer::parse_saved_azure_scope_specs;
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
+use fdai_http_runtime::serde_json::Value;
+use futures_util::stream::{self, StreamExt as _};
 
 use super::activity_log_direct::{DirectActivityRead, DirectReadState, DirectReadTarget};
 use super::collectors::MAX_COVERAGE_SUBSCRIPTIONS;
+use super::lanes::{bounded, LaneRun, ARM_CONCURRENCY};
+use super::telemetry_source::MandatoryTelemetrySource;
 use super::{arm_event_key, current_unix_ms, MandatoryMonitoringObserverState};
 
 const SCOPE_TTL_MS: i64 = 5 * 60 * 1_000;
@@ -124,7 +128,7 @@ pub(crate) fn overlay_direct_coverage(
 
 /// The same event can come from ARM and from Log Analytics; counting it twice would fake repetition.
 pub(crate) fn dedupe_arm_events(events: &mut Vec<MandatoryArmEvent>) {
-    let mut seen = std::collections::BTreeSet::new();
+    let mut seen = BTreeSet::new();
     events.retain(|e| seen.insert(arm_event_key(e)));
 }
 
@@ -243,3 +247,102 @@ impl MandatoryMonitoringObserverState {
 #[cfg(test)]
 #[path = "activity_log_lane_tests.rs"]
 mod tests;
+
+/// `true` when the event carries any value of the request, so a rule could judge it.
+pub(crate) fn has_request_details(ev: &MandatoryArmEvent) -> bool {
+    !ev.request_scalars.is_empty()
+        || [
+            &ev.location,
+            &ev.role_definition,
+            &ev.pricing_tier,
+            &ev.deployment_model,
+            &ev.deployment_sku,
+            &ev.nsg_source_prefix,
+            &ev.nsg_access,
+            &ev.sql_fw_start_ip,
+            &ev.public_network_access,
+            &ev.network_acl_default_action,
+        ]
+        .iter()
+        .any(|v| !v.trim().is_empty())
+        || !ev.nsg_source_prefixes.is_empty()
+        || ev.deployment_capacity.is_some()
+        || ev.allow_basic_auth.is_some()
+        || ev.allow_shared_key_access.is_some()
+        || ev.is_enabled_after.is_some()
+}
+
+const AI_ACCOUNT_WRITE: &str = "microsoft.cognitiveservices/accounts/write";
+const AI_DEPLOYMENT_WRITE: &str = "microsoft.cognitiveservices/accounts/deployments/write";
+const AI_API_VERSION: &str = "2023-05-01";
+/// Resources read per cycle; what is left stays unjudged and is retried while the event is recent.
+const MAX_AI_SETTING_READS: usize = 20;
+
+/// Azure records AI account and model deployment writes without a request body.
+fn needs_ai_settings(ev: &MandatoryArmEvent) -> bool {
+    let op = ev.operation.trim();
+    let succeeded = ["success", "succeeded"].iter().any(|s| ev.status.trim().eq_ignore_ascii_case(s));
+    succeeded
+        && !has_request_details(ev)
+        && (op.eq_ignore_ascii_case(AI_ACCOUNT_WRITE) || op.eq_ignore_ascii_case(AI_DEPLOYMENT_WRITE))
+}
+
+fn apply_ai_settings(ev: &mut MandatoryArmEvent, resource: &Value) {
+    let text = |pointer: &str| resource.pointer(pointer).and_then(Value::as_str).unwrap_or("").trim().to_string();
+    if ev.operation.trim().eq_ignore_ascii_case(AI_ACCOUNT_WRITE) {
+        ev.location = text("/location");
+    } else {
+        ev.deployment_model = text("/properties/model/name");
+        ev.deployment_sku = text("/sku/name");
+        ev.deployment_capacity = resource.pointer("/sku/capacity").and_then(Value::as_u64);
+    }
+    if has_request_details(ev) {
+        ev.request_scalars.insert(String::from(REQ_READ_FROM_RESOURCE), String::from("true"));
+    }
+}
+
+impl MandatoryMonitoringObserverState {
+    /// Reads the current region, model, and capacity from the written AI resource itself. A failed
+    /// read leaves the event unchanged, so its rule abstains.
+    pub(crate) async fn read_missing_ai_settings(
+        &self,
+        src: &dyn MandatoryTelemetrySource,
+        run: &LaneRun,
+        events: &mut [MandatoryArmEvent],
+    ) {
+        if !events.iter().any(needs_ai_settings) {
+            return;
+        }
+        let judged: BTreeSet<_> = self
+            .rolling_arm_events
+            .read()
+            .await
+            .iter()
+            .filter(|ev| has_request_details(ev))
+            .map(arm_event_key)
+            .collect();
+        let ids: BTreeSet<String> = events
+            .iter()
+            .filter(|ev| needs_ai_settings(ev) && !judged.contains(&arm_event_key(ev)))
+            .map(|ev| ev.resource_id.trim().trim_end_matches('/').to_ascii_lowercase())
+            .filter(|id| id.starts_with("/subscriptions/"))
+            .take(MAX_AI_SETTING_READS)
+            .collect();
+        let per_call = run.per_call;
+        let read: BTreeMap<String, Value> = stream::iter(ids)
+            .map(|id| async move {
+                let path = format!("{id}?api-version={AI_API_VERSION}");
+                let answer = bounded(per_call, src.arm_get(&path)).await;
+                answer.ok().map(|resource| (id, resource))
+            })
+            .buffer_unordered(ARM_CONCURRENCY)
+            .filter_map(|r| async move { r })
+            .collect()
+            .await;
+        for ev in events.iter_mut().filter(|ev| needs_ai_settings(ev)) {
+            if let Some(resource) = read.get(&ev.resource_id.trim().trim_end_matches('/').to_ascii_lowercase()) {
+                apply_ai_settings(ev, resource);
+            }
+        }
+    }
+}

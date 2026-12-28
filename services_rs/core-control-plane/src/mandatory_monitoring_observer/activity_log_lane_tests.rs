@@ -20,6 +20,7 @@ fn target(sub: &str, groups: Option<&[&str]>) -> DirectReadTarget {
 struct ArmSource {
     activity: Mutex<BTreeMap<String, Result<Value, String>>>,
     la_activity: Mutex<Vec<Value>>,
+    ai_resource: Mutex<Option<Value>>,
 }
 
 impl MandatoryTelemetrySource for ArmSource {
@@ -36,6 +37,10 @@ impl MandatoryTelemetrySource for ArmSource {
     }
     fn arm_get<'a>(&'a self, p: &'a str) -> SourceFuture<'a, Value> {
         let sub = p.trim_start_matches("/subscriptions/").split('/').next().unwrap_or("");
+        if p.contains("Microsoft.CognitiveServices") || p.contains("microsoft.cognitiveservices") {
+            let r = self.ai_resource.lock().unwrap().clone().ok_or_else(|| String::from("http 404"));
+            return Box::pin(async move { r });
+        }
         let r = self.activity.lock().unwrap().get(sub).cloned().unwrap_or_else(|| Ok(json!({"value": []})));
         Box::pin(async move { r })
     }
@@ -280,4 +285,57 @@ async fn unchanged_configuration_is_compliant_only_after_a_comparison() {
     assert_eq!(first.control_statuses["fdai.mon.pq-02"], MandatoryEvaluationStatus::Unobserved, "no earlier snapshot");
     let second = st.run_fast_lane_with(src.as_ref(), now + 300_000).await.unwrap();
     assert_eq!(second.control_statuses["fdai.mon.pq-02"], MandatoryEvaluationStatus::Compliant);
+}
+
+#[tokio::test]
+async fn details_that_arrive_late_are_judged_once() {
+    let src = Arc::new(ArmSource::default());
+    let now = current_unix_ms();
+    let full = role_assignment_event(now);
+    let mut bare = full.clone();
+    bare["properties"] = json!({"statusCode": "Created"});
+    let st = observer(&src, &["sub-1"], true);
+    let statuses = |r: &MandatoryMonitoringReport| {
+        r.findings.iter().filter(|f| f.control_id == "fdai.mon.al-06").map(|f| f.status).collect::<Vec<_>>()
+    };
+    for (event, expected) in [
+        (&bare, vec![MandatoryEvaluationStatus::Abstained]),
+        (&full, vec![MandatoryEvaluationStatus::Violated]),
+        (&full, vec![]),
+        // The empty copy never replaces the detailed one.
+        (&bare, vec![]),
+    ] {
+        src.activity.lock().unwrap().insert(String::from("sub-1"), Ok(json!({"value": [event]})));
+        let report = st.run_fast_lane_with(src.as_ref(), now).await.unwrap();
+        assert_eq!(statuses(&report), expected);
+        assert_eq!(st.rolling_arm_events.read().await.len(), 1);
+    }
+}
+
+#[tokio::test]
+async fn ai_writes_without_a_request_are_judged_from_the_resource() {
+    let now = current_unix_ms();
+    let account = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/ai";
+    let mut event = role_assignment_event(now);
+    event["operationName"]["value"] = json!("Microsoft.CognitiveServices/accounts/deployments/write");
+    event["resourceId"] = json!(format!("{account}/deployments/chat"));
+    event["properties"] = json!({"statusCode": "Created"});
+    let deployment = |capacity: u64| {
+        json!({"sku": {"name": "Standard", "capacity": capacity}, "properties": {"model": {"name": "gpt-4o-mini"}}})
+    };
+    for (resource, expected) in [
+        (Some(deployment(10)), vec![]),
+        (Some(deployment(500)), vec![MandatoryEvaluationStatus::Violated]),
+        (None, vec![MandatoryEvaluationStatus::Abstained]),
+    ] {
+        let src = Arc::new(ArmSource::default());
+        src.activity.lock().unwrap().insert(String::from("sub-1"), Ok(json!({"value": [event.clone()]})));
+        *src.ai_resource.lock().unwrap() = resource;
+        let mut st = observer(&src, &["sub-1"], true);
+        Arc::make_mut(&mut st.config).policy.approved_aoai_model_max_capacity.insert(String::from("gpt-4o-mini"), 50);
+        let report = st.run_fast_lane_with(src.as_ref(), now).await.unwrap();
+        let got: Vec<_> =
+            report.findings.iter().filter(|f| f.control_id == "fdai.mon.al-20").map(|f| f.status).collect();
+        assert_eq!(got, expected, "{:?}", report.findings);
+    }
 }

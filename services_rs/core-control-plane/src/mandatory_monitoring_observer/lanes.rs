@@ -71,7 +71,7 @@ pub const LANE_KUDU: &str = "kudu_probe";
 pub const LANE_EVALUATE_API: &str = "evaluate_api";
 const MAX_KNOWN_ARTIFACTS: usize = 5_000;
 const METRICS_CONCURRENCY: usize = 8;
-const ARM_CONCURRENCY: usize = 4;
+pub(crate) const ARM_CONCURRENCY: usize = 4;
 
 /// Per-lane collection status surfaced on `/status` and used for `live_observer_connected`.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -104,7 +104,7 @@ pub struct KuduKnownArtifacts {
 /// Bounded per-lane source call recorder.
 pub(crate) struct LaneRun {
     deadline: Instant,
-    per_call: Duration,
+    pub(crate) per_call: Duration,
     started: Instant,
     pub(crate) errors: BTreeMap<String, String>,
     pub(crate) ok: BTreeSet<String>,
@@ -194,7 +194,7 @@ fn sanitize_error(e: &str) -> String {
         .collect()
 }
 
-async fn bounded<T>(per_call: Duration, fut: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+pub(crate) async fn bounded<T>(per_call: Duration, fut: impl Future<Output = Result<T, String>>) -> Result<T, String> {
     tokio::time::timeout(per_call, fut)
         .await
         .map_err(|_| String::from("source_call_timeout"))?
@@ -616,7 +616,7 @@ impl MandatoryMonitoringObserverState {
             run.need("workspace_id");
         } else {
             if let Some(rows) = self
-                .la_multi(&mut run, src, &workspaces, "la_azure_activity_10m", LA_AZURE_ACTIVITY_10M_KQL, "PT15M")
+                .la_multi(&mut run, src, &workspaces, "la_azure_activity_10m", LA_AZURE_ACTIVITY_10M_KQL, "PT1H")
                 .await
             {
                 activity_rows.extend(rows);
@@ -642,6 +642,7 @@ impl MandatoryMonitoringObserverState {
         }
         let mut arm_events = map_activity_rows_to_arm_events(&activity_rows, now_ms);
         dedupe_arm_events(&mut arm_events);
+        self.read_missing_ai_settings(src, &run, &mut arm_events).await;
 
         // G6: resource -> (caller, ip) join from the current pull + rolling 65m ARM ring.
         let ring: Vec<_> = self.rolling_arm_events.read().await.iter().cloned().collect();

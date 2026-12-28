@@ -791,12 +791,22 @@ impl MandatoryMonitoringObserverState {
         if !current_arm_events.is_empty() {
             let ring = self.rolling_arm_events.read().await;
             if !ring.is_empty() {
-                let known: BTreeSet<(i64, String, String, String)> =
-                    ring.iter().map(arm_event_key).collect();
+                // An event first seen without its request details was not judged yet, so the copy
+                // that brings them is evaluated and replaces the empty one.
+                let known: BTreeMap<(i64, String, String, String), bool> =
+                    ring.iter().map(|ev| (arm_event_key(ev), activity_log_lane::has_request_details(ev))).collect();
                 drop(ring);
                 let before = current_arm_events.len();
-                current_arm_events.retain(|ev| !known.contains(&arm_event_key(ev)));
+                current_arm_events.retain(|ev| match known.get(&arm_event_key(ev)) {
+                    None => true,
+                    Some(detailed) => !detailed && activity_log_lane::has_request_details(ev),
+                });
                 let dropped = (before - current_arm_events.len()) as u64;
+                let replaced: BTreeSet<_> =
+                    current_arm_events.iter().map(arm_event_key).filter(|k| known.contains_key(k)).collect();
+                if !replaced.is_empty() {
+                    self.rolling_arm_events.write().await.retain(|ev| !replaced.contains(&arm_event_key(ev)));
+                }
                 if dropped > 0 {
                     let mut m = self.lane_metrics.write().await;
                     m.duplicate_arm_events_dropped =

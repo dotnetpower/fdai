@@ -15,7 +15,7 @@ use super::super::cross_plane_correlator::{
 };
 use super::extended_control_rules::{
     extended_failed_recon_control_id, push_unproven_abstention, request_scalar, UnprovenWrites,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_READ_FROM_RESOURCE,
 };
 use super::{
     contains_ci, is_kst_business_hours, is_kst_off_hours, is_new_ip_for_actor, lookup_ci_u64,
@@ -585,6 +585,9 @@ pub fn diagnostic_logs_enabled(logs: &Value) -> Option<bool> {
 /// `true` when the Activity Log record carried its request body, so an absent field means the caller
 /// did not set it rather than that Azure left the body out.
 fn has_request_body(ev: &MandatoryArmEvent) -> bool {
+    if request_scalar(ev, REQ_READ_FROM_RESOURCE).is_some() {
+        return false;
+    }
     request_scalar(ev, REQ_BODY_PRESENT).is_some()
         || !ev.request_scalars.is_empty()
         || ev.allow_shared_key_access.is_some()
@@ -1444,9 +1447,14 @@ pub fn evaluate_mandatory_activity_log_rules(
         }
 
         // AL-17: Microsoft.Security/pricings/write (Free tier downgrade)
-        if op.contains("microsoft.security/pricings/write")
-            && (ev.pricing_tier.trim().eq_ignore_ascii_case("free") || ev.pricing_tier.trim().is_empty())
-        {
+        let is_pricing_write = op.contains("microsoft.security/pricings/write");
+        if is_pricing_write && ev.pricing_tier.trim().is_empty() {
+            // The plan may just as well have been turned on.
+            unproven
+                .entry("fdai.mon.al-17")
+                .or_default()
+                .record(ev, "request_scalar_missing:pricing_tier");
+        } else if is_pricing_write && ev.pricing_tier.trim().eq_ignore_ascii_case("free") {
             push_violation(
                 out,
                 "fdai.mon.al-17",
@@ -1455,7 +1463,7 @@ pub fn evaluate_mandatory_activity_log_rules(
                 ev,
                 format!("Defender for Cloud pricing changed to `{}`", ev.pricing_tier),
                 format!(
-                    "Defender for Cloud 플랜이 Free(또는 미확인 티어 `{}`)로 변경되었습니다.",
+                    "Defender for Cloud 플랜이 `{}` 티어로 변경되었습니다.",
                     ev.pricing_tier
                 ),
                 vec![format!("pricing_tier={}", ev.pricing_tier)],
@@ -1463,7 +1471,12 @@ pub fn evaluate_mandatory_activity_log_rules(
         }
 
         // AL-18: sites & slots basicPublishingCredentialsPolicies/write (allow=true)
-        if is_basic_auth_policy_op(&op) && ev.allow_basic_auth.unwrap_or(true) {
+        if is_basic_auth_policy_op(&op) && ev.allow_basic_auth.is_none() {
+            unproven
+                .entry("fdai.mon.al-18")
+                .or_default()
+                .record(ev, "request_scalar_missing:allow");
+        } else if is_basic_auth_policy_op(&op) && ev.allow_basic_auth == Some(true) {
             push_violation(
                 out,
                 "fdai.mon.al-18",
@@ -1534,7 +1547,13 @@ pub fn evaluate_mandatory_activity_log_rules(
             let sku_ok = policy.approved_aoai_skus.is_empty()
                 || (!sku.is_empty() && contains_ci(&policy.approved_aoai_skus, sku));
             let approved = model_ok && capacity_ok && sku_ok;
-            if !approved {
+            if model_lc.is_empty() && cap_opt.is_none() && sku.is_empty() {
+                // Nothing is known about the deployment. A partly known one still counts as unapproved.
+                unproven
+                    .entry("fdai.mon.al-20")
+                    .or_default()
+                    .record(ev, "request_scalar_missing:deployment");
+            } else if !approved {
                 push_violation(
                     out,
                     "fdai.mon.al-20",

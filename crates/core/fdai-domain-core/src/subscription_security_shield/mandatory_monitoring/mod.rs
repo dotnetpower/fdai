@@ -71,7 +71,7 @@ pub use cost_containment_runbook::{
 pub use entra_directory_rules::{evaluate_entra_directory_rules, EntraDirectoryAuditEvent};
 pub use extended_control_rules::{
     evaluate_extended_activity_log_rules, request_scalars_from_body, REQ_ACR_ADMIN_ENABLED,
-    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_FEDERATED_ISSUER,
+    REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_READ_FROM_RESOURCE, REQ_ENFORCEMENT_MODE, REQ_FEDERATED_ISSUER,
     REQ_FEDERATED_SUBJECT,
     REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
     REQ_WAF_STATE,
