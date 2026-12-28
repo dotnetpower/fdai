@@ -82,7 +82,6 @@ pub(super) fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<Script
     let mut has_set_x = false;
     let mut set_x_nid: Option<u32> = None;
     let mut has_cache_dedup_ctx = false;
-    let mut has_assoc_allowlist = false;
     let mut has_remote_fetch = false;
     let mut has_webhook_sig_verify = false;
     let mut has_install_700 = false;
@@ -148,9 +147,6 @@ pub(super) fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<Script
         }
         if sl.contains("deduplicate") || sl.contains("cache_files") {
             has_cache_dedup_ctx = true;
-        }
-        if sl.starts_with("declare -a ") && sl.contains("=(") || sl.contains("allowed_hosts=") {
-            has_assoc_allowlist = true;
         }
         if sl.contains("curl ") || sl.contains("wget ") {
             has_remote_fetch = true;
@@ -853,7 +849,6 @@ pub(super) fn eval_bash_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<Script
         let is_const_s3 = sl.starts_with("aws s3 ") && !sl.contains("s3://$") && !sl.contains("s3://${");
         let is_const_registry = sl.starts_with("docker pull \"") && !sl.starts_with("docker pull \"$") && !sl.starts_with("docker pull \"${");
         if t_used
-            && !has_assoc_allowlist
             && !is_const_https_url
             && !is_const_s3
             && !is_const_registry

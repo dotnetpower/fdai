@@ -896,7 +896,7 @@ pub(super) fn eval_ruby_file(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<Script
     }
 }
 
-/// Splits multi-handler real-world Bash/PHP/Ruby application files into independent
+/// Splits multi-handler real-world PHP/Ruby application files into independent
 /// call-graph-rooted function scopes (preserving top-level imports/requires and including any
 /// intra-file helper callees invoked by each root handler). Single-entrypoint files (e.g., one
 /// handler calling local helpers) have only 1 independent root and stay unsplit (0% regression).
@@ -915,19 +915,6 @@ fn split_script_fn_scopes(edb: &CodeEdb, kind: u8, nodes: &[u32]) -> Vec<Vec<u32
         let raw = edb.sym(n.code_snippet).trim();
         let low = raw.to_ascii_lowercase();
         let fn_name: Option<String> = match kind {
-            // Bash: `foo() {` or `function foo`
-            0 => {
-                if low.contains("() {") && !low.starts_with('#') && !low.starts_with("if ") {
-                    low.split("()").next().map(|s| s.trim().trim_start_matches("function ").trim().to_owned())
-                } else if let Some(rest) = low.strip_prefix("function ") {
-                    rest.split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                        .next()
-                        .filter(|s| !s.is_empty())
-                        .map(str::to_owned)
-                } else {
-                    None
-                }
-            }
             // PHP: `function name(` or visibility-qualified method
             1 => {
                 let after_fn = low
@@ -1005,9 +992,7 @@ fn split_script_fn_scopes(edb: &CodeEdb, kind: u8, nodes: &[u32]) -> Vec<Vec<u32
             if target.starts_with("__route_") || target.len() < 2 {
                 continue;
             }
-            let is_called = if kind == 0 {
-                fn_texts[i].contains(&format!("{target} "))
-            } else if kind == 2 {
+            let is_called = if kind == 2 {
                 fn_texts[i].contains(&format!("{target}("))
                     || fn_texts[i].contains(&format!("{target} "))
                     || fn_texts[i].contains(&format!(".{target}"))
@@ -1023,11 +1008,7 @@ fn split_script_fn_scopes(edb: &CodeEdb, kind: u8, nodes: &[u32]) -> Vec<Vec<u32
         }
     }
     let roots: Vec<usize> = (0..n_fns).filter(|&i| !called_by_other[i]).collect();
-    let should_split = match kind {
-        0 => roots.len() >= 3,
-        _ => roots.len() >= 2,
-    };
-    if !should_split {
+    if roots.len() < 2 {
         return vec![nodes.to_vec()];
     }
 
@@ -1043,8 +1024,6 @@ fn split_script_fn_scopes(edb: &CodeEdb, kind: u8, nodes: &[u32]) -> Vec<Vec<u32
                 l.starts_with("require")
                     || l.starts_with("use ")
                     || l.starts_with("include")
-                    || l.starts_with("source ")
-                    || l.starts_with("set ")
             })
         })
         .map(|&(_, nid)| nid)
@@ -1074,6 +1053,43 @@ fn split_script_fn_scopes(edb: &CodeEdb, kind: u8, nodes: &[u32]) -> Vec<Vec<u32
         scopes.push(scope);
     }
     scopes
+}
+
+/// Evaluates one script: the top level with the functions it reaches, then each function that nothing
+/// in the script calls. A line is judged with the code that runs together with it, so that a function
+/// added elsewhere changes nothing.
+fn eval_bash_script(edb: &CodeEdb, nodes: &[u32], hits: &mut Vec<ScriptSecurityHit>) {
+    let line_of = |nid: u32| edb.nodes.get(nid as usize).map_or(0, |n| n.span.start_line);
+    let mut sorted = nodes.to_vec();
+    sorted.sort_by_key(|&nid| line_of(nid));
+    let source = sorted.first().and_then(|&nid| edb.nodes.get(nid as usize)).and_then(|n| edb.file_sources.get(&n.span.file_id));
+    let Some(source) = source else {
+        eval_bash_file(edb, &sorted, hits);
+        return;
+    };
+    let script = ShellText::new(source);
+    let runs = script.runs();
+    // Shell options and sourced files hold for every function of the script.
+    let is_shared = |nid: u32| {
+        edb.nodes.get(nid as usize).is_some_and(|n| {
+            let text = edb.sym(n.code_snippet);
+            text.starts_with("set ") || text.starts_with("source ") || text.starts_with(". ")
+        })
+    };
+    for (i, run) in runs.iter().enumerate() {
+        let members: Vec<u32> = sorted
+            .iter()
+            .copied()
+            .filter(|&nid| {
+                let scope = script.scope_of(line_of(nid));
+                run.contains(&scope) || (scope == 0 && is_shared(nid))
+            })
+            .collect();
+        let mut found = Vec::new();
+        eval_bash_file(edb, &members, &mut found);
+        // What the top level reaches was judged with it.
+        hits.extend(found.into_iter().filter(|h| i == 0 || !runs[0].contains(&script.scope_of(line_of(h.0)))));
+    }
 }
 
 /// Evaluates Bash/Shell (`.sh`/`.bash`), PHP, and Ruby files in `edb`.
@@ -1117,10 +1133,13 @@ pub fn evaluate_polyglot_script_security(edb: &CodeEdb, lost: &mut Vec<CoverageL
     let eval_chunk = |chunk: &[(u8, Vec<u32>)]| -> Vec<ScriptSecurityHit> {
         let mut local = Vec::new();
         for (kind, nodes) in chunk {
+            if *kind == 0 {
+                eval_bash_script(edb, nodes, &mut local);
+                continue;
+            }
             let scopes = split_script_fn_scopes(edb, *kind, nodes);
             for scope_nodes in &scopes {
                 match *kind {
-                    0 => eval_bash_file(edb, scope_nodes, &mut local),
                     1 => eval_php_file(edb, scope_nodes, &mut local),
                     _ => eval_ruby_file(edb, scope_nodes, &mut local),
                 }

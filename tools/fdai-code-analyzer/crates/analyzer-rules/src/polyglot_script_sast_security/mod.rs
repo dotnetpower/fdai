@@ -10,6 +10,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use analyzer_edb::{CodeEdb, CoverageLimit, Language, SymId};
 
+use crate::shell_source_judge::ShellText;
+
 pub type ScriptSecurityHit = (u32, &'static str, &'static str, &'static str, &'static str);
 
 

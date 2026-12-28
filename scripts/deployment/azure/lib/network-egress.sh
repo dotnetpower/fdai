@@ -548,7 +548,7 @@ fdai_net_probe_script() {
   # One lost connection is not a blocked channel, so a failed host gets a second try.
   echo 'c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$1/" 2>/dev/null; }'
   echo 'p() { o="$(c "$2")"; r=$?; [ "$r" = 0 ] || { sleep 3; o="$(c "$2")"; r=$?; }; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
-  fdai_net_channels "$@" | while IFS='|' read -r req host; do printf 'p %s %s &\n' "$req" "$host"; done
+  fdai_net_channels "$@" | while IFS='|' read -r req host; do printf 'p %q %q &\n' "$req" "$host"; done
   echo 'wait; echo FDAI_PROBE_DONE'
 }
 
@@ -598,7 +598,7 @@ fdai_net_probe() {
   err="$(mktemp)"
   if az container create -g "$rg" -n "$name" -l "$region" --image "${FDAI_PROBE_IMAGE:-mcr.microsoft.com/azurelinux/base/core:3.0}" \
     --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \
-    --command-line "/bin/bash -c 'echo ${script} | base64 -d | bash'" -o none --only-show-errors 2>"$err"; then
+    --command-line "/bin/bash -c 'echo ${script} | base64 -d | bash'" -o none --only-show-errors 2>"$err"; then # fdai-ignore: fdai-ql/shell-cmdi reason=the script is base64 text, and fdai_net_probe_script quotes each host name with %q
     fdai_net_step channels
     for _ in $(seq 1 12); do
       out="$(az container logs -g "$rg" -n "$name" 2>/dev/null || true)"
