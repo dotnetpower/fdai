@@ -104,6 +104,8 @@ async fn registry(signed: bool, storage_answers: bool) -> Result<String, String>
                 String::from(r#"{"manifests":[]}"#)
             }
         }))
+        // What a proxy that blocks the registry answers.
+        .route("/v2/not-in-the-registry/referrers/{digest}", get(|| async { "<html>Blocked</html>" }))
         .route("/v2/fdai-core-control-plane/manifests/{digest}", get(|| async { MANIFEST }))
         .route("/v2/fdai-core-control-plane/blobs/{digest}", get(move || async move {
             (StatusCode::TEMPORARY_REDIRECT, [("location", blob)]).into_response()
@@ -174,6 +176,16 @@ async fn a_blocked_registry_is_read_through_the_release_hub() -> Result<(), Stri
         let closed = verify_images_with("127.0.0.1:1", hub, &image(IMAGE), RELEASE_SIGNER).await;
         assert!(matches!(&closed, Err((_, SignatureError::Unreachable(host, _))) if host == "127.0.0.1:1"), "{closed:?}");
     }
+    // An image that the registry says is unsigned is refused through the Hub as well.
+    let unsigned = [(String::from("fdai-unsigned"), String::from(IMAGE))];
+    let refused = verify_images_with("127.0.0.1:1", Some(&good), &unsigned, RELEASE_SIGNER).await;
+    assert!(matches!(refused, Err((_, SignatureError::Missing))), "{refused:?}");
+    // A caller may go on when a signature could not be read, so a refused image is reported first.
+    let images = ["not-in-the-registry", "fdai-core-control-plane"].map(|name| (String::from(name), String::from(OTHER_IMAGE)));
+    let unread = verify_images_with(&source, None, &images[..1], RELEASE_SIGNER).await;
+    assert!(matches!(unread, Err((_, SignatureError::Unreachable(..)))), "{unread:?}");
+    let both = verify_images_with(&source, None, &images, RELEASE_SIGNER).await;
+    assert!(matches!(both, Err((_, SignatureError::Invalid(_)))), "{both:?}");
     Ok(())
 }
 

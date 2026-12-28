@@ -1338,8 +1338,8 @@ pub(crate) fn public_ip_feature_failure(
         category: String::from("public_ip_feature_missing"),
         retryable: true,
         is_handoff: true,
-        remediation: String::from("Azure does not let this subscription create a public IP address until a feature is registered. Run the commands below, and repeat the second one until it prints Registered. Then continue. If it stays Pending, Microsoft must approve it: open an Azure support request, or in Step 2 choose the outbound path through a hub (UDR), which needs no public IP."),
-        remediation_ko: String::from("이 구독은 Azure 기능을 등록하기 전에는 공인 IP를 만들 수 없습니다. 아래 명령을 실행하고, 두 번째 명령은 Registered가 나올 때까지 반복하세요. 그런 다음 계속 진행하세요. Pending에서 바뀌지 않으면 Microsoft 승인이 필요하므로 Azure 지원 요청을 여세요. 또는 2단계에서 공인 IP가 필요 없는 허브 경유(UDR) 아웃바운드를 선택하세요."),
+        remediation: String::from("The outbound path NAT gateway creates one public IP, and Azure does not let this subscription create one. To install without a public IP, go back to Step 2 and choose Hub route (UDR): you can skip the commands below. Only to keep the NAT gateway, run them, repeat the second one until it prints Registered, then continue. If it stays Pending, open an Azure support request."),
+        remediation_ko: String::from("아웃바운드 경로로 선택한 NAT 게이트웨이는 공인 IP를 1개 만드는데, Azure가 이 구독에서 공인 IP 생성을 허용하지 않습니다. 공인 IP 없이 설치하려면 2단계로 돌아가 '허브 경유(UDR)'를 선택하세요. 이때 아래 명령은 필요 없습니다. NAT 게이트웨이를 계속 쓸 때만 아래 명령을 실행하고, 두 번째 명령이 Registered를 출력할 때까지 반복한 뒤 계속 진행하세요. Pending에서 바뀌지 않으면 Azure 지원 요청을 여세요."),
         error_detail,
         handoff_role: Some(String::from("Azure Subscription Contributor or Owner (subscription scope)")),
         handoff_role_ko: Some(String::from("Azure 구독 Contributor 또는 Owner (구독 범위)")),
@@ -1426,14 +1426,6 @@ pub(crate) fn classify_named_cause(lower: &str) -> Option<(&'static str, bool, &
             true,
             "Azure could not start a container because outbound traffic from the FDAI VNet is blocked. Return to the network test: it shows each blocked address and the details for your network team. After they allow the addresses, click Resume. Finished stages and created resources are kept.",
             "FDAI VNet의 아웃바운드가 막혀 있어 Azure가 컨테이너를 시작하지 못했습니다. 네트워크 테스트를 다시 실행하면 막힌 주소와 네트워크 담당자에게 전달할 상세 내용이 나옵니다. 방화벽에서 주소를 허용한 뒤 '작업 재개'를 누르세요. 끝난 단계와 만들어진 자원은 그대로 유지됩니다.",
-        ));
-    }
-    if lower.contains("could not read the signature") {
-        return Some((
-            "image_signature_unreachable",
-            true,
-            "This computer could not read the image signatures, so nothing was copied. The error detail names the address and the reason. Allow HTTPS (TCP 443) from this computer to that address. If your network needs a proxy, set HTTPS_PROXY in the terminal and start the Hub again. Then click Resume.",
-            "이 컴퓨터에서 이미지 서명을 읽지 못해 아무것도 복사하지 않았습니다. 아래 오류 원문에 막힌 주소와 이유가 있습니다. 이 컴퓨터에서 그 주소로 나가는 HTTPS(TCP 443)를 허용하세요. 프록시를 쓰는 네트워크라면 터미널에서 HTTPS_PROXY를 설정하고 Hub를 다시 시작하세요. 그런 다음 '작업 재개'를 누르세요.",
         ));
     }
     if lower.contains("policydefinitions/read") || lower.contains("policysetdefinitions/read") {

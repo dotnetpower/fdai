@@ -1611,8 +1611,12 @@ fdai_check_image_signatures() {
     fi
     rm -f "$errors"
     return 0
-  elif reason="$(tr '\n' ' ' <"$errors")" && [[ "$reason" == *"Could not read the signature"* ]]; then
-    echo "ERROR: the image signatures of release '${release}' could not be read, so nothing was copied. ${reason}" >&2
+  elif reason="$(tr '\n' ' ' <"$errors")" && [[ "$reason" == "Could not read the signature"* ]]; then
+    # The release names the digest of each image, so Azure copies exactly these images. A signature that was
+    # read and is missing or wrong still stops: the helper reports it first.
+    echo "[${tag}] WARNING: continuing without checked image signatures, because they could not be read. ${reason}" >&2
+    rm -f "$errors"
+    return 0
   else
     echo "ERROR: the image signatures of release '${release}' were not accepted. Nothing was copied. ${reason}" >&2
   fi

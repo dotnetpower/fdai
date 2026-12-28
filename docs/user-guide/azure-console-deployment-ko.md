@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 4a1ab2d8dc0472da56f555c79ddcc56898808d47
+translation_source_sha: a03744df878a78b0dc40cf0d7423f946681e1394
 translation_revised: 2026-12-28
 ---
 
@@ -672,8 +672,9 @@ Hub에 보고합니다. AKS에서는 대신 `update-console-azure.sh --override-
 - **네트워크:** `fdai-hub`를 실행하는 컴퓨터가 `crfdairh2610release.azurecr.io`와
   `crfdairh2610release.koreacentral.data.azurecr.io`에서 HTTPS로 서명을 읽습니다. 연결하지 못하면
   컴퓨터의 프록시와 인증서를 쓰는 `curl`로 다시 시도하고, 그다음 Release Hub를 통해 서명을 읽습니다. 어느 경우에나
-  같은 방법으로 서명을 확인합니다. 모두 응답하지 않을 때만 설치가 멈추고, 허용해야 하는 주소와 이유를 메시지로 알려
-  줍니다.
+  같은 방법으로 서명을 확인합니다. 모두 응답하지 않으면 주소와 이유를 경고로 남기고 설치나 업데이트를 계속합니다.
+  릴리스에 각 이미지의 다이제스트가 있어서 Azure는 정확히 그 이미지만 복사합니다. 서명이 없거나 잘못된 이미지는
+  계속 거부합니다.
 - **Lifecycle Agent:** 에이전트도 업데이트 전에 같은 방법으로 서명을 확인하고 복사합니다. 서명된 업그레이드 계획에
   이미 각 이미지의 다이제스트가 있습니다. 그래서 에이전트는 이 주소에 연결할 수 없으면 로그에 경고를 남기고
   계속하지만, 서명이 없거나 잘못된 이미지는 거부합니다.
