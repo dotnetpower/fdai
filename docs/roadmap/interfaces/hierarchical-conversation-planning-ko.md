@@ -1,7 +1,7 @@
 ---
 title: 계층형 대화 계획
 translation_of: hierarchical-conversation-planning.md
-translation_source_sha: 0b3e70a26dd608bbca0367f82a052019376a30a0
+translation_source_sha: 11c8d46f25b2ea3caa982963808ab6e0de8ed917
 translation_revised: 2026-12-27
 ---
 
@@ -122,7 +122,8 @@ FDAI는 호출하기 전에 예산을 셉니다. 한도에 도달하면 더 호�
 
 - 한 질문이 다른 질문의 결과를 이어받을 수 없습니다.
 - 조회를 네 개보다 많이 할 수 없습니다.
-- [골든 질문](continuous-semantic-assurance-ko.md)을 묻고 결과를 비교하는 테스트가 없습니다.
+- 사람이 [질문 40개를 묻고 답변을 채점](continuous-semantic-assurance-ko.md#채팅-측정하기)할 수 있습니다. 이를 실행하는 CI
+  워크플로는 없고, 더 큰 골든 데이터셋을 묻는 기능도 없습니다.
 - 이미지를 읽지 않습니다.
 - 더 큰 설계를 만들지, 지금의 계획을 유지하면서 넓힐지 아직 결정하지 않았습니다.
 
