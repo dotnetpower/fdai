@@ -12,7 +12,7 @@ packages under `benchmarks/`.
 
 | Path | Purpose |
 |------|---------|
-| `chat-quality/` | 40 questions for a running Console, each with the query that reads its expected value, one right answer, and wrong answers. [How to run it](../docs/roadmap/interfaces/continuous-semantic-assurance.md#measure-the-chat). |
+| `chat-quality/` | 43 questions for a running Console, each with the query that reads its expected value, one right answer, and wrong answers. [How to run it](../docs/roadmap/interfaces/continuous-semantic-assurance.md#measure-the-chat). |
 | `golden-dataset/` | 280 English/Korean cloud-operations question pairs with 35 semantic, runtime-context, ontology traversal, evidence, limitation, and authority expectations. |
 | `ontology-reasoning/` | 60 English/Korean reasoning cases with gold closed question forms and reviewed outcomes on a generic fixture graph, for the [ontology reasoning compiler](../docs/roadmap/interfaces/ontology-reasoning-compiler.md). |
 | `ontology-retrieval/` | 24 synthetic instances across four current ObjectType schemas, 24 calibration questions, and 64 separately authored English/Korean holdout questions. Offline admission checks sample floors and frozen inputs; no live quality or production qualification is claimed. |

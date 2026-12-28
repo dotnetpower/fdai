@@ -55,11 +55,11 @@ fn run_with(corpus: &Corpus, answer: impl Fn(&Case) -> String) -> Run {
 #[test]
 fn every_right_answer_passes_and_the_grades_do_not_change() {
     let corpus = corpus();
-    assert_eq!(corpus.cases.len(), 40);
-    let run = run_with(&corpus, |c| c.right.clone());
+        let run = run_with(&corpus, |c| c.right.clone());
     let first = report(&corpus, &run).expect("report");
-    assert_eq!(first["correct"], 40, "{:#}", first["cases"]);
-    assert_eq!(first["first_text_client_minus_stored_ms"], json!({"compared": 40, "largest": 10}));
+    let all = corpus.cases.len();
+    assert_eq!(first["correct"], all, "{:#}", first["cases"]);
+    assert_eq!(first["first_text_client_minus_stored_ms"], json!({"compared": all, "largest": 10}));
     let saved: Run = serde_json::from_str(&serde_json::to_string(&run).expect("saved")).expect("read again");
     assert_eq!(first, report(&corpus, &saved).expect("second report"));
 }
