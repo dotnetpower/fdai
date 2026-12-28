@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 65b46a61720b364860b5238d0deb3e6de9adb092
+translation_source_sha: a923a971f9d980b636923ef1ae5d7efce9b80bc0
 translation_revised: 2026-12-29
 ---
 
@@ -691,7 +691,8 @@ az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
 }
 ```
 
-백업은 데이터베이스 볼륨에 `fdai-pre-update.dump`로 남고, 다음 백업이 이 파일을 덮어씁니다. 볼륨 자체가
+업데이트 사전 점검도 이 명령을 실제 이름으로 채워 보여 줍니다. 백업은 데이터베이스 볼륨에
+`fdai-pre-update.dump`로 남고, 다음 백업이 이 파일을 덮어씁니다. 볼륨 자체가
 삭제되면 백업도 함께 사라집니다. `--pre-migration-dump`는 백업을 실행한 PC에 저장하지만, 그 PC에서
 데이터베이스에 접속할 수 있을 때만 동작합니다.
 
@@ -791,7 +792,7 @@ Lifecycle Agent 감지 또는 업데이트를 실패하게 만들 직접 변경.
 
 ### 직접 바꾼 항목
 
-업데이트가 성공하면 이미지, 설정 이름, 실행 개수, 태그, 네트워크 상태를 기록해 둡니다. 기록에는 이름과
+업데이트가 성공하면 이미지, 설정 이름, 실행 개수, 앱과 리소스 그룹의 태그, 네트워크 상태를 기록해 둡니다. 기록에는 이름과
 지문만 들어가며 설정값은 들어가지 않습니다. 다음 업데이트는 설치 환경을 이 기록과 비교하고, 무엇이든
 바꾸기 전에 차이를 계획에 보여 줍니다.
 

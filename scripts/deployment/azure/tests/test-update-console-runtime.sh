@@ -88,6 +88,7 @@ rb_out="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-m
 grep -q "ROLLBACK completed and verified" <<<"$rb_out"
 grep -q "containerapp update -g rg-fdai-mock -n ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_OLD}" "$MOCK_LOG"
 grep -q "containerapp update -g rg-fdai-mock -n ca-custom-core --image custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" "$MOCK_LOG"
+grep -q "^AZ: tag update .*fdai:baseline=v1;.*;rollback;" "$MOCK_LOG" || { echo "FAIL: a rollback must be recorded, or the next update calls it a change made by hand" >&2; exit 1; }
 if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-other --rollback "$snap" --yes >/dev/null 2>&1; then
   echo "FAIL: rollback snapshot for a different RG must be refused" >&2
   exit 1

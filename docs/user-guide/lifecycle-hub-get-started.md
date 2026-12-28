@@ -688,8 +688,9 @@ az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
 }
 ```
 
-The backup stays on the database volume as `fdai-pre-update.dump`, and the next backup replaces it. It
-does not protect you if the volume itself is deleted. `--pre-migration-dump` saves the backup on your
+The preview of an update prints this command with your names filled in. The backup stays on the
+database volume as `fdai-pre-update.dump`, and the next backup replaces it. It does not protect you if
+the volume itself is deleted. `--pre-migration-dump` saves the backup on your
 machine instead, but only when that machine can connect to the database.
 
 ### Update from the CLI (`fdai-hub update-console`)
@@ -791,8 +792,8 @@ the Hub returns `live_execute_not_enabled` together with the equivalent CLI comm
 
 ### Changes made by hand
 
-A successful update records what it left behind: images, setting names, replica counts, tags, and the
-network. The record holds names and fingerprints, never the values of settings. The next update
+A successful update records what it left behind: images, setting names, replica counts, the tags of the
+apps and the resource group, and the network. The record holds names and fingerprints, never the values of settings. The next update
 compares the installation with that record and shows each difference in the plan, before it changes
 anything:
 

@@ -17,7 +17,7 @@ use fdai_http_runtime::format_utc_rfc3339_now;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::io::Write as _;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -270,11 +270,28 @@ fn write_report(log: &Path) -> Option<String> {
     Some(report)
 }
 
+/// The first and the last lines of a log. The facts of a run stand there, and the output between can be large.
+fn log_edges(path: &Path) -> std::io::Result<String> {
+    const EDGE: u64 = 16 * 1024;
+    let mut file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    let mut bytes = Vec::new();
+    if size <= 2 * EDGE {
+        file.read_to_end(&mut bytes)?;
+    } else {
+        (&mut file).take(EDGE).read_to_end(&mut bytes)?;
+        bytes.push(b'\n');
+        file.seek(SeekFrom::Start(size - EDGE))?;
+        file.take(EDGE).read_to_end(&mut bytes)?;
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// The newest stored run, so the page can offer its report after the Hub started again.
 #[must_use]
 pub fn last_run(state_path: Option<&Path>) -> Option<Value> {
     let path = log_files(&directory(state_path)?).pop()?;
-    let text = std::fs::read_to_string(&path).ok()?;
+    let text = log_edges(&path).ok()?;
     let head: BTreeMap<&str, &str> = text.lines().filter_map(|l| l.strip_prefix("# ")?.split_once(": ")).collect();
     let get = |key: &str| head.get(key).copied().unwrap_or("");
     Some(json!({

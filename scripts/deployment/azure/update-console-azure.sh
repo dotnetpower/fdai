@@ -732,6 +732,10 @@ run_rollback_mode() {
   if ! perform_rollback "${all[@]}"; then
     exit "$EXIT_ROLLBACK_UNVERIFIED"
   fi
+  # The older images are now what FDAI left behind, not a change made by hand.
+  local ns=""
+  [[ "$RUNTIME" != "aks" ]] || ns="$K8S_NAMESPACE"
+  fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "rollback" "" "$ns"
   echo "[update-console-azure] READY: rolled back ${RG} (${RUNTIME^^}) from snapshot ${snap}."
   exit 0
 }

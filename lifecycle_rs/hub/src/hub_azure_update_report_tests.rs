@@ -41,7 +41,11 @@ fn a_run_is_stored_without_secrets_and_a_stopped_run_still_gets_a_report() {
         assert_eq!(std::fs::metadata(file).unwrap().permissions().mode() & 0o777, 0o600);
     }
 
-    drop(UpdateRunLog::create(Some(&state), &job("azupd-2")).unwrap());
+    let mut long = UpdateRunLog::create(Some(&state), &job("azupd-2")).unwrap();
+    for n in 0..2000 {
+        long.line(&format!("a long output, line {n}"));
+    }
+    drop(long);
     let last = last_run(Some(&state)).unwrap();
     assert_eq!(last["job_id"], "azupd-2");
     assert_eq!(last["dry_run"], false);

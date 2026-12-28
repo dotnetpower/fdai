@@ -55,14 +55,16 @@ _fdai_mc_doc() {
     def env: map({key: .name, value: (if (.secretRef // "") != "" then "secret:" + .secretRef elif .valueFrom != null then "ref:" + (.valueFrom | tojson) else (.value // "") end)}) | from_entries;
     # Azure adds its defaults to the app but not to the older revision, so empty and derived fields do not count.
     def bare: walk(if type == "object" then with_entries(select(.value != null and .value != "" and .value != [] and (.key | IN("imageType", "ephemeralStorage") | not))) else . end);
+    # Kubernetes has a request and a limit, Container Apps one amount.
+    def amount($k): if .[$k]? != null then "\(.[$k])" else [.requests[$k]?, .limits[$k]?] | map(. // "none") | if . == ["none", "none"] then "" else join("/") end end;
     (.spec.template.spec // .) as $t
     | { min: (if .spec.replicas != null then .spec.replicas else (.scale.minReplicas // 0) end),
         max: (if .spec.replicas != null then .spec.replicas else (.scale.maxReplicas // 10) end),
         rules: (.scale.rules // [] | bare),
         volumes: ($t.volumes // [] | bare), init: ($t.initContainers // [] | bare),
         containers: ([$t.containers[]? | {key: .name, value: {image: (.image // ""), env: (.env // [] | env),
-          cpu: "\(.resources.cpu // .resources.limits.cpu // "")", memory: "\(.resources.memory // .resources.limits.memory // "")",
-          command: ((.command // []) + (.args // [])), probes: ([.probes, .livenessProbe, .readinessProbe, .startupProbe] | map(select(. != null and . != [])) | bare), mounts: (.volumeMounts // [] | bare)}}] | from_entries) }'
+          cpu: (.resources | amount("cpu")), memory: (.resources | amount("memory")),
+          command: ((.command // []) + (.args // [])), probes: ([.probes, .livenessProbe, .readinessProbe, .startupProbe] | map(select(. != null and . != [])) | bare), mounts: ([.volumeMounts // [], .envFrom // []] | bare)}}] | from_entries) }'
 }
 
 # fdai_mc_compare <name> <before document> <now document> <1 when this update sets the image> [settings that the update writes itself]
@@ -154,13 +156,24 @@ fdai_mc_inspect_aca() {
   [[ "$compared" -eq 1 ]] || fdai_mc_add info no_baseline "$rg"
 }
 
+# Replaces the parts of the documents (stdin) that can hold a credential by fingerprints, because the record is
+# stored in the cluster and must not keep a value that was removed from the Deployment.
+_fdai_mc_fingerprints() {
+  local docs line
+  docs="$(cat)"
+  while IFS= read -r line; do
+    jq -cn --argjson l "$line" --arg h "$(printf '%s' "$line" | fdai_sha256 | cut -c1-16)" '{p: $l[0], h: $h}'
+  done < <(jq -c '. as $d | [path(.[].containers[].env[]), path(.[].containers[] | .command, .probes, .mounts), path(.[] | .volumes, .init, .rules)][] | [., (. as $p | $d | getpath($p))]' <<<"$docs") \
+    | jq -cs --argjson d "$docs" 'reduce .[] as $x ($d; setpath($x.p; $x.h))'
+}
+
 _fdai_mc_aks_docs() {
   local kinds doc
   kinds="$(kubectl -n "$1" get deployments -o json 2>/dev/null)" || return 1
   while IFS= read -r doc; do
     [[ -n "$doc" ]] || continue
     jq -cn --arg n "$(jq -r .metadata.name <<<"$doc")" --argjson d "$(_fdai_mc_doc <<<"$doc")" '{($n): $d}'
-  done < <(jq -c '.items[]? | select(.metadata.name | startswith("fdai-"))' <<<"$kinds") | jq -cs 'add // {}'
+  done < <(jq -c '.items[]? | select(.metadata.name | startswith("fdai-"))' <<<"$kinds") | jq -cs 'add // {}' | _fdai_mc_fingerprints
 }
 
 # fdai_mc_inspect_aks <namespace> <names of the deployments that get a new image, space separated>
@@ -288,8 +301,10 @@ fdai_mc_inspect_group() {
     fdai_mc_add stop endpoint_disconnected "$name" "" "Approved" "$state"
   done < <(jq -r '.[]? | .name as $n | ((.privateLinkServiceConnections // []) + (.manualPrivateLinkServiceConnections // []))[]
     | select((.privateLinkServiceConnectionState.status // "Approved") != "Approved") | [$n, .privateLinkServiceConnectionState.status] | @tsv' <<<"${rows:-[]}")
-  # The list for a resource group also holds the locks of the subscription.
-  lock="$(az lock list --resource-group "$2" -o json 2>/dev/null | jq -r '[.[]? | select(.level == "ReadOnly") | .name] | join(", ")' 2>/dev/null || true)"
+  # The list also holds locks of the subscription and of single resources. Of those, only a lock on something that
+  # an update writes counts.
+  lock="$(az lock list --resource-group "$2" -o json 2>/dev/null | jq -r '[.[]? | select(.level == "ReadOnly") | select((.id // "") | (test("/resourceGroups/[^/]+/providers/(?!Microsoft.Authorization/locks/)"; "i") | not)
+      or test("/providers/(Microsoft.App|Microsoft.ContainerRegistry|Microsoft.ContainerService)/"; "i")) | .name] | join(", ")' 2>/dev/null || true)"
   [[ -z "$lock" ]] || fdai_mc_add stop lock_readonly "$2" "$lock"
 }
 
@@ -317,30 +332,44 @@ fdai_mc_recorded_network_aca() {
     (.tags // {}) as $x | {table: ($x[$t] | v), route: ($x[$r] | v), peering: ($x[$p] | v), hub: ($x[$h] | v)}'
 }
 
-# The network of a subnet as the values that the record stores: {table, route, peering, hub}.
+# The network of a subnet as the values that the record stores: {table, route, peering, hub}. Fails when it
+# cannot be read, so that the caller keeps the older record.
 _fdai_mc_network_record() {
-  if [[ -z "$1" ]] || ! _fdai_mc_read_network "$1"; then echo '{}'; return 0; fi
-  jq -cn --arg table "$MC_NET_TABLE" --arg hop "$MC_NET_HOP" --arg route "$MC_NET_ROUTE" --argjson p "$MC_NET_PEERINGS" '
+  local name range via=""
+  [[ -n "$1" ]] && _fdai_mc_read_network "$1" || return 1
+  # The peering that leads to the firewall is the one whose network holds its address.
+  while IFS=$'\t' read -r name range; do
+    if [[ -n "$MC_NET_HOP" && -z "$via" ]] && _fdai_mc_in_range "$MC_NET_HOP" "$range"; then via="$name"; fi
+  done < <(jq -r '.[] | .name as $n | (.remoteVirtualNetworkAddressSpace // .remoteAddressSpace // {}).addressPrefixes[]? | [$n, .] | @tsv' <<<"$MC_NET_PEERINGS")
+  jq -cn --arg table "$MC_NET_TABLE" --arg hop "$MC_NET_HOP" --arg route "$MC_NET_ROUTE" --arg via "$via" --argjson p "$MC_NET_PEERINGS" '
     if $hop == "" then {} else
-      (first($p[] | select(.peeringState == "Connected")) // null) as $c
+      ([$p[] | select(.peeringState == "Connected")] | if $via != "" then map(select(.name == $via)) elif length > 1 then [] else . end | first) as $c
       | {table: $table, route: "\($hop)|\($route)"} + (if $c == null then {} else {peering: "\($c.name)|\($c.useRemoteGateways // false)", hub: ($c.remoteVirtualNetwork.id // "")} end) end'
 }
 
 # fdai_baseline_record <log tag> <subscription> <resource group> <version> [subnet ID] [AKS namespace]
 # Call it as the last step of a successful installation or update. It never fails the caller.
 fdai_baseline_record() {
-  local tag="$1" rg="$3" version="$4" subnet="${5:-}" ns="${6:-}" at net apps app id key value keys pairs failed=() name doc group_tags
+  local tag="$1" rg="$3" version="$4" subnet="${5:-}" ns="${6:-}" at net apps app id key value keys pairs failed=() name doc group_tags stored net_known=1
   [[ -n "${FDAI_AZ_SUBSCRIPTION_ID:-}" ]] || fdai_install_az_subscription_wrapper "$2"
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  net="$(_fdai_mc_network_record "$subnet")"
+  net="$(_fdai_mc_network_record "$subnet")" || net_known=0 net='{}'
   group_tags="$(_fdai_mc_group_tags "$rg")" || group_tags=""
   if [[ -n "$ns" ]]; then
-    doc="$(_fdai_mc_aks_docs "$ns")" || doc='{}'
-    jq -cn --arg v "$version" --arg at "$at" --argjson net "$net" --argjson apps "$doc" --arg n "$FDAI_BASELINE_CONFIGMAP" --arg g "$group_tags" \
+    if [[ "$net_known" -eq 0 ]]; then
+      stored="$(kubectl -n "$ns" get configmap "$FDAI_BASELINE_CONFIGMAP" -o json 2>/dev/null | jq -c '.data["baseline.json"] | fromjson | .network // {}' 2>/dev/null || true)"
+      net="${stored:-"{}"}"
+    fi
+    if ! doc="$(_fdai_mc_aks_docs "$ns")" || [[ -z "$doc" || "$doc" == "{}" ]]; then
+      failed+=("$ns")
+    else
+      jq -cn --arg v "$version" --arg at "$at" --argjson net "$net" --argjson apps "$doc" --arg n "$FDAI_BASELINE_CONFIGMAP" --arg g "$group_tags" \
       '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {"baseline.json": ({version: $v, at: $at, network: $net, group_tags: $g, apps: $apps} | tojson)}}' \
       | kubectl -n "$ns" apply --server-side --force-conflicts -f - >/dev/null 2>&1 || failed+=("$FDAI_BASELINE_CONFIGMAP")
+    fi
   else
     apps="$(az_read containerapp list -g "$rg" -o json 2>/dev/null)" || apps="[]"
+    [[ -n "$(_fdai_mc_aca_apps <<<"${apps:-[]}")" ]] || failed+=("$rg")
     while IFS= read -r app; do
       [[ -n "$app" ]] || continue
       name="$(jq -r .name <<<"$app")" id="$(jq -r .id <<<"$app")"
@@ -353,8 +382,8 @@ fdai_baseline_record() {
         [[ -z "$group_tags" || "${#group_tags}" -gt 256 ]] || pairs+=("${FDAI_BASELINE_GROUP_TAGS_TAG}=${group_tags}")
         while IFS=$'\t' read -r key value; do
           [[ -z "$key" || "${#value}" -gt 256 ]] || pairs+=("${key}=${value:--}")
-        # A network that no longer uses a firewall clears what an earlier run recorded.
-        done < <(jq -r --argjson old "$(jq -c '.tags // {}' <<<"$app")" --arg t "$FDAI_BASELINE_ROUTE_TABLE_TAG" --arg r "$FDAI_BASELINE_ROUTE_TAG" --arg p "$FDAI_BASELINE_PEERING_TAG" --arg h "$FDAI_BASELINE_HUB_TAG" \
+        # A network that no longer uses a firewall clears what an earlier run recorded. One that could not be read does not.
+        done < <([[ "$net_known" -eq 0 ]] || jq -r --argjson old "$(jq -c '.tags // {}' <<<"$app")" --arg t "$FDAI_BASELINE_ROUTE_TABLE_TAG" --arg r "$FDAI_BASELINE_ROUTE_TAG" --arg p "$FDAI_BASELINE_PEERING_TAG" --arg h "$FDAI_BASELINE_HUB_TAG" \
           '[[$t, .table], [$r, .route], [$p, .peering], [$h, .hub]][] | select((.[1] // "") != "" or $old[.[0]] != null) | @tsv' <<<"$net")
       fi
       az tag update --resource-id "$id" --operation Merge --tags "${pairs[@]}" -o none </dev/null >/dev/null 2>&1 || failed+=("$name")
