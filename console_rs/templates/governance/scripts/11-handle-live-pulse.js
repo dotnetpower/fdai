@@ -1257,10 +1257,15 @@
       }
       govShieldLiveInflight = true;
       try {
-        const res = await govFetchAbortable("gov:shield-live", "/api/v1/governance/security/subscription-shield");
-        if (!res || res.aborted || !res.ok || !res.data || !res.data.data) return;
-        if (res.data.data.measurement_status === "measured") {
-          govShieldLiveCache = res.data.data;
+        // The shared card on this page reads the same data, so its answers are used when it has them.
+        let live = await window.fdaiSubscriptionShieldAnswers?.();
+        if (!live) {
+          const res = await govFetchAbortable("gov:shield-live", "/api/v1/governance/security/subscription-shield");
+          if (!res || res.aborted || !res.ok || !res.data || !res.data.data) return;
+          live = res.data.data;
+        }
+        if (live.measurement_status === "measured") {
+          govShieldLiveCache = live;
           polishingGovShield = true;
           try {
             document.querySelectorAll('.panel-view[data-panel-id="rules"] .fdai-shield-card, .panel-view[data-panel-id="blast-radius"] .fdai-shield-card')

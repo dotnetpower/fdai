@@ -347,7 +347,7 @@ pub async fn verify_mutation_auth_with_token(
     }
 
     if has_env_authenticator_configured() {
-        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
+        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env_for_request().await {
             let allowed: &[fdai_http_runtime::OperatorRole] = if policy.require_owner_only {
                 &[fdai_http_runtime::OperatorRole::Owner]
             } else if policy.allow_contributor {

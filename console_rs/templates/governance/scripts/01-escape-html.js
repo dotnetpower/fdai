@@ -24,6 +24,8 @@
     const pendingLiveFrameworks = new Map();
 
     let secPostureCache = null;
+    // True once the security request has answered or failed. Until then the screen shows a skeleton.
+    let secPostureSettled = false;
     let secCvePageCache = null;
     let secUnknownCache = null;
     let secCveOffset = 0;
@@ -175,6 +177,33 @@
       }
       if (text != null) node.textContent = String(text);
       return node;
+    }
+
+    // Stands in for a figure or a list whose request has not answered yet.
+    const GOV_PENDING = Symbol("pending");
+
+    function govSkelLine(width) {
+      return mkEl("span", { className: "cs-skeleton gov-skel-line", style: `width:${width}`, "aria-hidden": "true" });
+    }
+
+    function govFillText(node, value, skelWidth) {
+      if (value === GOV_PENDING) node.appendChild(govSkelLine(skelWidth));
+      else node.textContent = String(value);
+      return node;
+    }
+
+    function govFillSkeletonRows(tbody, cols, rows = 8) {
+      clearEl(tbody);
+      for (let r = 0; r < rows; r += 1) {
+        const tr = mkEl("tr", { className: "gov-skel-row", "aria-hidden": "true" });
+        for (let c = 0; c < cols; c += 1) {
+          const td = mkEl("td");
+          td.appendChild(govSkelLine(c === 0 ? `${88 - (r % 3) * 14}%` : "70%"));
+          if (c === 0) td.appendChild(govSkelLine("46%"));
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
     }
 
     function mkSvgEl(tag, attrs, text) {

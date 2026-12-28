@@ -61,3 +61,87 @@ test("a shortened list keeps the count of everything found", () => {
   assert.equal(entryCount({ alerts: [1, 2] }, "alerts", "alert_count"), 2);
   assert.equal(entryCount({}, "alerts", "alert_count"), 0);
 });
+
+// Runs the read part of the card with a server that answers when the test says so.
+function loadReader(answers, { panelOff = false } = {}) {
+  const part = (from, to) => {
+    const start = SRC.indexOf(from);
+    assert.notEqual(start, -1, from);
+    return SRC.slice(start, SRC.indexOf(to, start));
+  };
+  const asked = [];
+  const waiting = [];
+  const window = { fdaiIsPanelDisabled: () => panelOff };
+  const code = [
+    part("  const st = {", "\n  };") + "\n  };",
+    "function mountIntoVisiblePanels() {} function activeTargetPanelVisible() { return true; }",
+    part("  async function readAnswers()", "\n  document.addEventListener"),
+    part("  function ensureLoadedWhenVisible()", "\n  function init()"),
+    "({ st, refreshAll, ensureLoadedWhenVisible });",
+  ].join("\n");
+  const fetchJson = (url) => {
+    const name = url.replace("/api/v1/subscription-shield/", "");
+    asked.push(name);
+    return new Promise((resolve) => waiting.push(() => resolve(answers[name] ?? null)));
+  };
+  const card = vm.runInNewContext(code, { window, fetchJson });
+  return { ...card, asked, window, answer: () => waiting.splice(0).forEach((fn) => fn()) };
+}
+
+const plain = (value) => JSON.parse(JSON.stringify(value));
+const ANSWERS = {
+  overview: { data: { measurement_status: "measured", total_resources: 9, subscriptions: [{ id: "s" }], alert_count: 1 } },
+  "choke-points": { data: { measurement_status: "measured", choke_points: [{ node_id: "n" }], choke_point_count: 120 } },
+  "inbox-alerts": { data: { measurement_status: "measured", alerts: [{ title: "a" }], alert_count: 900 } },
+};
+
+test("another screen gets the answers of the card without a second read", async () => {
+  const card = loadReader(ANSWERS);
+  card.ensureLoadedWhenVisible();
+  const waiting = card.window.fdaiSubscriptionShieldAnswers();
+  card.answer();
+  assert.deepEqual(plain(await waiting), {
+    measurement_status: "measured", total_resources: 9, subscriptions: [{ id: "s" }],
+    choke_points: [{ node_id: "n" }], choke_point_count: 120, alerts: [{ title: "a" }], alert_count: 900,
+  });
+  assert.equal(card.asked.filter((name) => name === "overview").length, 1);
+});
+
+test("the card does not read again while a read is in progress", async () => {
+  const card = loadReader(ANSWERS);
+  card.ensureLoadedWhenVisible();
+  card.ensureLoadedWhenVisible();
+  assert.equal(card.asked.length, 6);
+  card.answer();
+  await new Promise(setImmediate);
+  card.ensureLoadedWhenVisible();
+  assert.equal(card.asked.length, 6);
+});
+
+test("a refresh during a read gives the newest answers", async () => {
+  const card = loadReader(ANSWERS);
+  card.refreshAll();
+  const waiting = card.window.fdaiSubscriptionShieldAnswers();
+  const first = card.st.shared;
+  card.refreshAll();
+  assert.notEqual(card.st.shared, first);
+  card.answer();
+  assert.equal((await waiting).alert_count, 900);
+});
+
+test("a screen must ask on its own when the card has no complete measured answer", async () => {
+  assert.equal(await loadReader(ANSWERS).window.fdaiSubscriptionShieldAnswers(), null);
+  const refused = { measurement_status: "not-measured", error: "HTTP 503" };
+  for (const [answers, options] of [
+    [{ ...ANSWERS, overview: refused }],
+    [{ ...ANSWERS, "choke-points": refused }],
+    [{ ...ANSWERS, "inbox-alerts": null }],
+    [ANSWERS, { panelOff: true }],
+  ]) {
+    const card = loadReader(answers, options);
+    card.refreshAll();
+    const waiting = card.window.fdaiSubscriptionShieldAnswers();
+    card.answer();
+    assert.equal(await waiting, null);
+  }
+});

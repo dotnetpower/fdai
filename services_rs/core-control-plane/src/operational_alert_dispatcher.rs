@@ -1400,7 +1400,7 @@ async fn require_alert_operator(
     headers: &HeaderMap,
     required: &[OperatorRole],
 ) -> Result<(), (StatusCode, Json<Value>)> {
-    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+    let auth = OperatorAuthenticator::from_env_for_request().await.map_err(|err| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),

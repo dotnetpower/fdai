@@ -407,7 +407,7 @@ pub(crate) async fn authenticate_roles_with_role(
     headers: &HeaderMap,
     required: &[OperatorRole],
 ) -> Result<(String, &'static str), (StatusCode, Json<Value>)> {
-    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+    let auth = OperatorAuthenticator::from_env_for_request().await.map_err(|err| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({

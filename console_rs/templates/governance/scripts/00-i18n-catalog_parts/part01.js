@@ -724,7 +724,6 @@
     "프레임워크 기준 평가 (Live 실측 조회 중...)": "Framework Assessment (Loading Live Data...)",
     "프레임워크 통제 기준을 조회하고 있습니다.": "Querying live framework controls.",
     "실측 프레임워크 기준 불러오는 중...": "Loading live framework controls...",
-    "프레임워크 통제 항목을 불러오는 중...": "Loading framework control items...",
     "실측 프레임워크 기준": "Live Framework Controls",
     "수동/증적 점검": "Manual / Evidence Check",
     "자동 관측": "Automated",
