@@ -96,8 +96,5 @@ async fn threat_intel_candidate_rule_validates_closed_ast_and_preserves_45_rule_
     // 3. Static 64 constitutional rules remain strictly intact
     let static_rules = gov_repo::load_subscription_security_operational_rules();
     assert_eq!(static_rules.len(), 64);
-    assert_eq!(
-        static_rules.iter().filter(|r| r.locked_mandatory).count(),
-        44
-    );
+    assert_eq!(static_rules.iter().filter(|r| !r.exemption_allowed).count(), 44);
 }

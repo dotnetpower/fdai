@@ -278,7 +278,6 @@
     // Governance
     [/^필수 활성화 \((.+) 잠금 · 비활성화 불가\)$/, (_, sev) => `Required (${tr(sev)}, locked, cannot be turned off)`],
     [/^활성화됨 \(ON · (.+) · 관리자 전환 가능\)$/, (_, mode) => `On (${tr(mode)}, an admin can change it)`],
-    [/^(\S+) 규칙은 헌법적 절대 잠금\(locked_constitutional_floor\) 대상으로 비활성화 및 예외 생성이 영구 차단됩니다\.$/, (_, id) => `${id} is locked by the constitutional floor (locked_constitutional_floor). It can never be turned off or excepted.`],
     [/^(\S+) \((.+)\) 규칙은 Critical\/High 필수 활성화 정책에 따라 비활성화할 수 없습니다\.$/, (_, id, sev) => `${id} (${tr(sev)}) cannot be turned off, because critical and high rules must stay on.`],
     [/^(\S+) · (비)?활성화 검토$/, (_, id, off) => `${id}: review turning it ${off ? "off" : "on"}`],
     [re("운영 위반 #건 · 준수 #건"), (_, a, b) => `${count(a, "violation")}, ${b} compliant`],

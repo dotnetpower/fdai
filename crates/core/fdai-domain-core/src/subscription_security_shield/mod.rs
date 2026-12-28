@@ -796,6 +796,7 @@ pub fn evaluate_subscription_defense_within(
     let truncated =
         receipt.observed_nodes > budget.max_nodes || receipt.observed_paths >= budget.max_paths;
     evaluate_structural_and_temporal_signatures(snapshot, &nodes_by_id, &adjacency, &mut findings);
+    findings.retain(|finding| !snapshot.switched_off_signatures.contains(&finding.signature_id));
 
     // Deterministic ordering: Canary/Active first -> Severity -> Blast Radius -> Finding ID
     findings.sort_by(|a, b| {

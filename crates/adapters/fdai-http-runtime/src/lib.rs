@@ -16,6 +16,7 @@ pub mod local_ocr_boxed;
 mod measured_claims;
 mod operator_state_sql;
 pub mod release_key_serial;
+pub mod rule_switch;
 pub mod runtime_settings_store;
 pub mod service_bootstrap;
 pub mod state_store;

@@ -14,7 +14,8 @@ Unlike single-resource OPA/Rego rules in `rule-catalog/catalog/`, these 35 opera
 | CI/CD & Multi-Ecosystem Supply Chain | `sub-shield.sc-01` .. `sub-shield.sc-05` | 5 | `rust_supply_chain` |
 | AI / LLM / MCP Runtime Boundaries | `sub-shield.mcp-01` .. `sub-shield.mcp-04` | 4 | `rust_ai_mcp_guard` |
 
-## Two-Tier Mandatory Enforcement
+## Switches and exemptions
 
-- **`locked_mandatory` (`exemption_allowed: false`, `disable_allowed: false`)**: Non-overridable constitutional safety floor (active attack chains, canary honeytoken tripwires, telemetry silent disappearance, EchoLeak/MCP Rug-Pull/SSRF guards, federated domain tampering, hidden Unicode/SLSA provenance). Visible in **Governance > Operational Rules** with a locked badge; cannot be disabled or exempted.
-- **`mandatory` (`exemption_allowed: true`, `disable_allowed: false`)**: Critical/High posture rules enforced by default, supporting time-bounded, `Var` (HIL)-approved exemptions with rationale and expiry.
+- **On and off**: every rule runs from the start. A signed-in person can turn any of them off and on again in **Governance > Operational Rules**. The Console records the person, the time, and the state before and after. A rule that is off finds nothing and sends no alert. The protections built into the FDAI agents and the chat keep running.
+- **`locked_mandatory` (`exemption_allowed: false`)**: these 44 rules report attacks, such as active attack chains, canary use, lost telemetry, and MCP rug pulls. They take no exemption for a single resource. The name is older than the switch and does not limit it, and `disable_allowed` has no effect.
+- **`mandatory` (`exemption_allowed: true`)**: these 20 critical and high posture rules accept a time-limited exemption with a reason. An Approver or Owner decides it.

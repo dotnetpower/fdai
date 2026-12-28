@@ -8,43 +8,6 @@
         ? "미측정 · 실시간 데이터를 불러올 수 없습니다."
         : "실측 데이터를 불러오는 중...";
 
-      if (panelId === "rules") {
-        RULES.length = 0;
-        rulesLiveTotal = null;
-        rulesLiveActive = null;
-        rulesLiveCollected = null;
-        rulesLiveSecurity = null;
-        rulesLiveSubShield = null;
-        rulesLiveLockedMandatory = null;
-        rulesLiveMandatoryTotal = null;
-        rulesLiveEnabledTotal = null;
-        rulesLiveDisabledTotal = null;
-        rulesLiveNoEvaluatorTotal = null;
-        rulesLiveEvaluatedTotal = null;
-        rulesLiveDetectedTotal = null;
-        rulesLiveDetectedSeverity = null;
-        rulesLiveWithResultTotal = null;
-        const coverageEl = document.getElementById("govRulesCoverage");
-        if (coverageEl) coverageEl.hidden = true;
-        rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
-        rulesLiveSettled = isNotMeasured;
-        // Without the API client no request can answer, so nothing may stay on its skeleton.
-        if (isNotMeasured && !window.fdaiV1Live) secPostureSettled = true;
-        selectedRuleId = "";
-        ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
-          const el = document.getElementById(id);
-          if (el) el.textContent = "-";
-        });
-        renderRulesTable();
-        window.__refreshGovRulesOverview?.();
-        // A framework has its own request, so a failed rule list says nothing about it.
-        if (!isNotMeasured && activeRail.startsWith("fw-")) {
-          loadedLiveFrameworks.delete(activeRail);
-          renderFrameworkMatrix(activeRail);
-        }
-        return;
-      }
-
       if (panelId === "trust-routing") {
         setNeutralStatPills("trust-routing", val, meta, body);
         const panel = document.querySelector('.panel-view[data-panel-id="trust-routing"]');
@@ -391,7 +354,6 @@
       renderLiveBadgeWithPulse(activePid, "loading", "");
     }
 
-
     /* ── 9d. Universal Deep-Link Selection (?item=<id>) for All 13 Panels ──── */
     let lastPulseGraphRefreshMs = 0;
     const govAppliedDeepLinkKeys = new Set();
@@ -447,17 +409,6 @@
       }
     }
 
-    function findRuleByDeepLink(rawItemId) {
-      const key = String(rawItemId || "").trim().toLowerCase();
-      if (!key) return null;
-      const exact = RULES.find((r) => String(r.id).toLowerCase() === key);
-      if (exact) return exact;
-      const normalize = (v) => String(v || "").trim().toLowerCase().replace(/^rule[.:]/, "").replace(/[._:-]+/g, ".");
-      const normalized = normalize(key);
-      const matches = RULES.filter((r) => [r.id, r.title, r.titleKo, r.titleEn, ...(r.aliases || [])].some((v) => normalize(v) === normalized));
-      return matches.length === 1 ? matches[0] : null;
-    }
-
     async function applyDeepLinkSelection(panelId, explicitItemId, opts) {
       const options = opts && typeof opts === "object" ? opts : {};
       if (options.fromPulse) return;
@@ -466,190 +417,8 @@
       const itemId = explicitItemId != null ? String(explicitItemId).trim() : selGetItem();
       if (!itemId) return;
       const pid = panelId || activeGovernancePanelId();
+      if (pid === "rules") return;
       const allowAutoOpen = canAutoOpenDeepLinkInspector(pid, itemId, options);
-
-      if (pid === "rules") {
-        if (/^CVE-\d{4}-\d+/i.test(itemId)) {
-          const upperId = itemId.toUpperCase();
-          const existingRow = activeRail === "sec-cves"
-            ? document.querySelector(`#govSecTbody [data-sec-cve-id="${CSS.escape(upperId)}"]`)
-            : null;
-          if (existingRow) {
-            selFocusEl(existingRow);
-            return;
-          }
-          activateRulesRail("sec-cves");
-          // The linked CVE may be one that was not found here, so the whole list is searched.
-          const searchEl = document.getElementById("govSecCveSearch");
-          if (searchEl) searchEl.value = upperId;
-          const detectedEl = document.getElementById("govSecCveRuntimeOnly");
-          if (detectedEl) detectedEl.checked = false;
-          await loadAndRenderSecurityCves(true, { preserveItem: true });
-          const row = document.querySelector(`#govSecTbody [data-sec-cve-id="${CSS.escape(upperId)}"]`);
-          if (row) selFocusEl(row);
-          return;
-        }
-        if (itemId.startsWith("lens:")) {
-          activateRulesRail("sec-unknown");
-          await loadAndRenderUnknownVulns();
-          const row = document.querySelector(`#govSecTbody [data-sec-lens-id="${CSS.escape(itemId)}"]`);
-          if (row) {
-            selFocusEl(row);
-            if (allowAutoOpen) {
-              markDeepLinkAutoOpened(pid, itemId);
-              row.click();
-            }
-          }
-          return;
-        }
-        if (itemId.startsWith("sec-policy:")) {
-          activateRulesRail("sec-policies");
-          await loadAndRenderSecurityPolicies();
-          return;
-        }
-        if (itemId.startsWith("fw-") && itemId.includes(":")) {
-          const idx = itemId.indexOf(":");
-          const fk = governanceRulesRailKey(itemId.slice(0, idx));
-          const cid = itemId.slice(idx + 1);
-          activateRulesRail(fk);
-          if (!loadedLiveFrameworks.has(fk)) {
-            await loadLiveFramework(fk, false);
-          }
-          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId()) return;
-          const fw = FRAMEWORKS[fk];
-          const ctrl = fw?.items?.find((it) => it.id === cid);
-          if (ctrl) {
-            const search = document.getElementById("govFwSearch");
-            const domain = document.getElementById("govFwDomainFilter");
-            if (search) search.value = "";
-            if (domain) domain.value = "all";
-            renderFrameworkMatrix(fk, cid);
-            renderInspectorControl(fk, ctrl);
-            const row = document.querySelector(`#govFwTbody [data-select-fw-ctrl="${CSS.escape(cid)}"]`);
-            if (row) {
-              document.querySelectorAll("#govFwTbody tr").forEach((tr) => {
-                tr.classList.toggle("is-selected", tr === row);
-                tr.setAttribute("aria-selected", String(tr === row));
-              });
-              selFocusEl(row);
-            }
-            const insp = document.getElementById("govRuleInspector");
-            if (allowAutoOpen && insp && typeof window.fdaiOpenInlineInspector === "function") {
-              markDeepLinkAutoOpened(pid, itemId);
-              window.fdaiOpenInlineInspector(insp, row || null, { source: "deeplink" });
-            }
-          }
-          return;
-        }
-        let rule = findRuleByDeepLink(itemId);
-        // A rule picked from the list on screen keeps the filters and the view it was picked in.
-        const isListed = Boolean(rule) && activeRail.startsWith("rules-") && activeRail !== "rules-overview";
-        const isSubShieldId = /^sub-shield\./i.test(itemId);
-        if (!rule && window.fdaiV1Live?.fetchJson) {
-          const search = itemId.replace(/^rule[.:]/i, "");
-          const fwQ = isSubShieldId ? "&framework=subscription-shield" : "";
-          const resp = await window.fdaiV1Live.fetchJson(`/api/v1/governance/rules?limit=200${fwQ}&search=${encodeURIComponent(search)}`);
-          const curSel = selGetItem();
-          if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel && curSel !== itemId)) return;
-          const found = resp?.data?.data?.rules || resp?.data?.data?.items || [];
-          if (resp && resp.ok && resp.data?.measurement_state === "measured" && found.length) {
-            hydrateLiveRulesFromApi(resp.data.data);
-            rule = findRuleByDeepLink(itemId);
-          }
-          if (!rule) {
-            const detailResp = await window.fdaiV1Live.fetchJson(`/api/v1/governance/rules/${encodeURIComponent(search)}`);
-            const curSel2 = selGetItem();
-            if (seq !== governanceSelectionSeq || epoch !== governanceDataEpoch || pid !== activeGovernancePanelId() || (curSel2 && curSel2 !== itemId)) return;
-            const finding = detailResp?.ok && !detailResp.data?.data?.rule ? detailResp.data?.data?.uncatalogued_finding : null;
-            if (finding?.rule_id) {
-              showUncataloguedFinding(finding, { pid, itemId, allowAutoOpen });
-              return;
-            }
-            const dObj = detailResp?.ok ? (detailResp.data?.data?.rule || detailResp.data?.data) : null;
-            if (dObj && (dObj.rule_id || dObj.id)) {
-              const synth = {
-                id: String(dObj.rule_id || dObj.id),
-                title: String(dObj.title_ko || dObj.title || dObj.rule_id || itemId),
-                titleKo: String(dObj.title_ko || dObj.title || dObj.rule_id || itemId),
-                titleEn: String(dObj.title_en || dObj.title || dObj.rule_id || itemId),
-                category: hCategory(dObj.category || "security"),
-                severity: normalizeSeverityLabel(dObj.severity || "high"),
-                source: isSubShieldId ? "Subscription Shield" : String(dObj.source || dObj.framework || "Catalog"),
-                resLabel: String(dObj.resource_type || "Azure Resource"),
-                enabled: dObj.enabled !== false,
-                mode: hMode(dObj.mode || "shadow"),
-                mandatoryActive: Boolean(dObj.mandatory_active || dObj.locked_mandatory),
-                evaluatorAvailable: dObj.evaluator_available !== false,
-                inputNotCollected: dObj.input_not_collected === true,
-                detectOnly: dObj.detect_only === true,
-                lockedMandatory: Boolean(dObj.locked_mandatory),
-                activationPolicy: String(dObj.activation_policy || ""),
-                summary: String(dObj.summary_ko || dObj.description_ko || dObj.description || ""),
-                findings24h: govRuleViolations(dObj, null),
-                observationEvidence: dObj.observation_evidence || null,
-                interviewRequest: dObj.interview_request || null
-              };
-              if (!RULES.some((r) => String(r.id).toLowerCase() === synth.id.toLowerCase())) {
-                RULES.unshift(synth);
-              }
-              rule = synth;
-            }
-          }
-        }
-        if (rule) {
-          setGovPanelInlineNotice("rules", "clear");
-          const input = document.getElementById("govRuleSearch");
-          const q = (input?.value || "").trim().toLowerCase();
-          const text = [rule.id, rule.title, rule.resLabel, rule.category, rule.source].join(" ").toLowerCase();
-          if (!isListed && q && !text.includes(q)) {
-            if (input) input.value = "";
-            window.FdaiUrlState?.set({ q: null });
-          }
-          if (!isListed) ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
-            const el = document.getElementById(id);
-            if (el) el.value = "all";
-          });
-          selectedRuleId = rule.id;
-          const desiredRail = isSubShieldId ? "rules-subscription-shield" : "rules-all";
-          if (!isListed && activeRail !== desiredRail) {
-            activeRail = desiredRail;
-            document.querySelectorAll("[data-rule-rail]").forEach((b) => {
-              const on = b.getAttribute("data-rule-rail") === desiredRail;
-              b.classList.toggle("is-active", on);
-              if (on) b.setAttribute("aria-current", "page");
-              else b.removeAttribute("aria-current");
-            });
-            if (typeof window.__syncGovSubShieldHostVisibility === "function") {
-              window.__syncGovSubShieldHostVisibility(desiredRail);
-            }
-          }
-          renderRulesTable();
-          renderInspectorRule(rule);
-          const row = document.querySelector(`#govRulesTbody [data-select-rule="${CSS.escape(rule.id)}"]`);
-          if (row) {
-            row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => {
-              tr.classList.toggle("is-selected", tr === row);
-              tr.setAttribute("aria-selected", String(tr === row));
-            });
-            selFocusEl(row);
-          }
-          const insp = document.getElementById("govRuleInspector");
-          if (allowAutoOpen && insp && typeof window.fdaiOpenInlineInspector === "function") {
-            markDeepLinkAutoOpened(pid, itemId);
-            window.fdaiOpenInlineInspector(insp, row || null, { source: "deeplink" });
-          }
-        } else {
-          setGovPanelInlineNotice(
-            "rules",
-            "notfound",
-            isGovEnglishLocale() ? "No rule or finding matches this link" : "이 링크에 맞는 규칙이나 탐지 결과가 없습니다",
-            isGovEnglishLocale()
-              ? `${itemId} is not in the catalog and has no stored finding. The full rule list is shown.`
-              : `${itemId}은(는) 규칙 카탈로그에도, 저장된 탐지 결과에도 없습니다. 전체 규칙 목록을 표시합니다.`
-          );
-        }
-        return;
-      }
 
       if (pid === "trust-routing") {
         const row = document.querySelector(`.panel-view[data-panel-id="trust-routing"] [data-trust-item="${CSS.escape(itemId)}"]`)
@@ -1091,21 +860,14 @@
     }
 
     async function probeGovernanceApi(panelId, forceRefresh, opts) {
+      if (panelId === "rules") return; // governance/scripts/rules loads its own data
       const fromPulse = Boolean(opts && opts.fromPulse);
       const live = window.fdaiV1Live;
       const reqSeq = (govPanelProbeSeq.get(panelId) || 0) + 1;
       govPanelProbeSeq.set(panelId, reqSeq);
       const panel = document.querySelector(`.panel-view[data-panel-id="${panelId}"]`);
       let url = PANEL_API_MAP[panelId];
-      let rulesProbeQuery = "";
-      if (panelId === "rules") {
-        const qParam = window.FdaiUrlState ? window.FdaiUrlState.getParam("q", "") : "";
-        // The filters on screen apply here too, so a refresh keeps the filtered list.
-        const rulesQs = buildLiveRulesQuery(qParam ? { search: qParam } : {});
-        rulesProbeQuery = rulesQs.toString();
-        rulesQs.set("offset", "0");
-        url = `/api/v1/governance/rules?${rulesQs.toString()}`;
-      } else if (panelId === "architecture") {
+      if (panelId === "architecture") {
         const urlScope = window.FdaiUrlState ? window.FdaiUrlState.getParam("scope", "") : "";
         const scopeParam = urlScope || (archCurrentScope && archCurrentScope !== "all" ? archCurrentScope : "all");
         archCurrentScope = scopeParam || "all";
@@ -1174,14 +936,7 @@
           if (nextSig) panelPayloadSig.set(panelId, nextSig);
           setGovPanelInlineNotice(panelId, "clear");
           const payload = effectivePayload;
-          if (panelId === "rules") {
-            rulesLoadedQuery = rulesProbeQuery;
-            hydrateLiveRulesFromApi(payload);
-            if (typeof activeRail === "string" && activeRail === "rules-overview" && typeof window.__loadAndRenderGovRulesOverview === "function") {
-              window.__loadAndRenderGovRulesOverview(false);
-            }
-          }
-          else if (panelId === "trust-routing") hydrateLiveTrustRouting(payload);
+          if (panelId === "trust-routing") hydrateLiveTrustRouting(payload);
           else if (panelId === "ontology") {
             hydrateLiveOntology(payload);
             if (panel) panel.setAttribute("aria-busy", "false");

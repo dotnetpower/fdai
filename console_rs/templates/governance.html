@@ -8,7 +8,7 @@
   <style>
 /* @include: components/summary-primitives.css */
 /* @include: governance/style.css */
-/* @include: governance/rules-overview.css */
+/* @include: governance/rules-screen.css */
 /* @include: components/mandatory-monitoring.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
@@ -187,14 +187,10 @@
   <script>
 /* @include: governance/scripts/00-i18n-catalog.js */
 /* @include: governance/scripts/01-escape-html.js */
-/* @include: governance/scripts/02-rules.js */
 /* @include: components/mandatory-monitoring.js */
-/* @include: governance/scripts/02b-mandatory-monitoring.js */
 /* @include: governance/scripts/02c-governance-list-facts.js */
 /* @include: governance/scripts/03-render-framework-matrix.js */
-/* @include: governance/scripts/03b-rules-overview-and-rail.js */
 /* @include: governance/scripts/04-clear-doc-preview.js */
-/* @include: governance/scripts/04b-security-cve-governance.js */
 /* @include: governance/scripts/05-inspect-cve-item.js */
 /* @include: governance/scripts/05b-ontology-inspector.js */
 /* @include: governance/scripts/06-load-live-ontology-explore.js */
@@ -208,6 +204,17 @@
 /* @include: governance/scripts/10c-workflow-studio.js */
 /* @include: governance/scripts/10d-automation-blueprints.js */
 /* @include: governance/scripts/11-handle-live-pulse.js */
+    (() => {
+/* @include: governance/scripts/rules/01-core.js */
+/* @include: governance/scripts/rules/02-words.js */
+/* @include: governance/scripts/rules/03-names.js */
+/* @include: governance/scripts/rules/04-data.js */
+/* @include: governance/scripts/rules/05-todo.js */
+/* @include: governance/scripts/rules/06-catalog.js */
+/* @include: governance/scripts/rules/07-lists.js */
+/* @include: governance/scripts/rules/08-panel.js */
+/* @include: governance/scripts/rules/09-actions.js */
+    })();
   </script>
 </body>
 </html>

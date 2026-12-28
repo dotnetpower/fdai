@@ -32,12 +32,27 @@ pub fn find_subscription_shield_rule(
         .find(|r| r.id.eq_ignore_ascii_case(key) || r.signature_id.eq_ignore_ascii_case(key))
 }
 
-pub fn is_subscription_shield_locked_rule(rule_id: &str) -> bool {
-    find_subscription_shield_rule(rule_id).is_some_and(|r| r.locked_mandatory)
+/// Whether a guard rule is on. It runs from the start and stays as a person last switched it.
+pub(super) fn shield_rule_on(
+    rule: &SubscriptionShieldOperationalRule,
+    overrides: &Map<String, Value>,
+) -> bool {
+    overrides.get(&rule.id).and_then(|o| o.get("enabled")).and_then(Value::as_bool).unwrap_or(true)
+}
+
+/// The signatures of the guard rules that people turned off. A failed read hides no finding.
+pub(super) async fn switched_off_shield_signatures(db: &DbHandle) -> BTreeSet<String> {
+    let overrides = load_rule_overrides(db).await.unwrap_or_default();
+    load_subscription_security_operational_rules()
+        .iter()
+        .filter(|rule| !shield_rule_on(rule, &overrides))
+        .map(|rule| rule.signature_id.clone())
+        .collect()
 }
 
 pub(super) fn matches_sub_shield_filters(
     r: &SubscriptionShieldOperationalRule,
+    on: bool,
     activation_state: Option<&str>,
     search: Option<&str>,
     severity_filter: Option<&str>,
@@ -107,15 +122,9 @@ pub(super) fn matches_sub_shield_filters(
         for part in st.split('|') {
             let token = part.trim().to_ascii_lowercase();
             match token.as_str() {
-                "disabled" | "optional" | "mode:disabled" | "mode:shadow" | "mode:advise" => {
-                    return false;
-                }
-                "locked_constitutional_floor" | "locked" => {
-                    if !r.locked_mandatory {
-                        return false;
-                    }
-                }
-                "mandatory" | "enabled" | "mode:enforce" | "all" | "" => {}
+                "optional" | "mode:shadow" | "mode:advise" => return false,
+                "disabled" | "mode:disabled" if on => return false,
+                "enabled" | "mode:enforce" if !on => return false,
                 _ => {}
             }
         }
@@ -212,7 +221,17 @@ static SHIELD_LIVE_OUTCOMES_CACHE: OnceLock<
     >,
 > = OnceLock::new();
 
+/// What the guard rules that are on found.
 pub async fn load_subscription_shield_live_outcomes(
+    db: &DbHandle,
+) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
+    let (mut outcomes, off) =
+        tokio::join!(read_shield_live_outcomes(db), switched_off_shield_signatures(db));
+    outcomes.retain(|signature, _| !off.contains(signature));
+    outcomes
+}
+
+async fn read_shield_live_outcomes(
     db: &DbHandle,
 ) -> std::collections::HashMap<String, SubscriptionShieldLiveRuleOutcome> {
     if !db.is_configured() {
@@ -260,6 +279,8 @@ pub(super) async fn resolve_shield_outcomes(
     let mut outcomes = load_subscription_shield_live_outcomes(db).await;
     if let Some(reported) = reported {
         overlay_shield_outcomes(&mut outcomes, reported);
+        let off = switched_off_shield_signatures(db).await;
+        outcomes.retain(|signature, _| !off.contains(signature));
     }
     outcomes
 }
@@ -281,25 +302,16 @@ pub(super) fn catalog_rule_not_evaluated_reason_ko(rule: &CachedRuleDetail) -> &
 pub(super) fn render_subscription_shield_rule_json(
     r: &SubscriptionShieldOperationalRule,
     summary_only: bool,
+    on: bool,
     live_outcome: Option<&SubscriptionShieldLiveRuleOutcome>,
 ) -> Value {
-    let activation_policy = if r.locked_mandatory {
-        "locked_constitutional_floor"
-    } else {
-        "mandatory_critical_high"
-    };
-    let activation_reason = if r.locked_mandatory {
-        "헌법적 보안 안전 바닥(절대 잠금 · 비활성화 및 예외 불가)"
-    } else {
-        "구독 보안 가드 필수 보안 규칙(Critical/High · Var HIL 기한부 예외만 허용)"
-    };
+    let mode = if on { "Enforce" } else { "Disabled" };
     let condition_display = format!(
-        "kind: {}\nreference: {}\nresource_type: {}\nseverity: {}\nlocked_mandatory: {}\nexemption_allowed: {}\nmitre: {}",
+        "kind: {}\nreference: {}\nresource_type: {}\nseverity: {}\nexemption_allowed: {}\nmitre: {}",
         r.check_logic_kind,
         r.check_logic_ref,
         r.resource_type,
         r.severity,
-        r.locked_mandatory,
         r.exemption_allowed,
         r.mitre_techniques.join(", ")
     );
@@ -311,7 +323,7 @@ pub(super) fn render_subscription_shield_rule_json(
                 "compliant": o.compliant,
                 "abstained": o.abstained,
                 "total_evaluated": o.total_evaluated,
-                "sample_violated_resources": o.sample_violated_resources,
+                "sample_violated_resources": o.sample_violated_resources.iter().take(12).collect::<Vec<_>>(),
                 "observed_at_ms": o.observed_at_ms.max(0)
             }),
             finding_facts::decided_violations(
@@ -351,15 +363,13 @@ pub(super) fn render_subscription_shield_rule_json(
             "remediation_action": r.remediates,
             "baseline_outcomes": baseline_outcomes,
             "findings_24h": findings_24h,
-            "mode": "Enforce",
-            "enabled": true,
+            "mode": mode,
+            "enabled": on,
             // No agent proposes a change for these rules, so a person fixes what they find.
             "detect_only": true,
             "mandatory_active": true,
-            "locked_mandatory": r.locked_mandatory,
             "exemption_allowed": r.exemption_allowed,
-            "can_deactivate": false,
-            "activation_policy": activation_policy,
+            "can_deactivate": true,
             "detail_loaded": false
         })
     } else {
@@ -394,7 +404,6 @@ pub(super) fn render_subscription_shield_rule_json(
             "condition": condition_display,
             "parameters": json!({
                 "rule_set_id": "subscription-security.ironclad",
-                "locked_mandatory": r.locked_mandatory,
                 "exemption_allowed": r.exemption_allowed,
                 "autonomy_mode": "shadow",
                 "requires_hil_approval": true
@@ -410,17 +419,13 @@ pub(super) fn render_subscription_shield_rule_json(
             "verify_en": guidance_en.verify,
             "baseline_outcomes": baseline_outcomes,
             "findings_24h": findings_24h,
-            "mode": "Enforce",
-            "enabled": true,
+            "mode": mode,
+            "enabled": on,
             // No agent proposes a change for these rules, so a person fixes what they find.
             "detect_only": true,
             "mandatory_active": true,
-            "locked_mandatory": r.locked_mandatory,
             "exemption_allowed": r.exemption_allowed,
-            "can_deactivate": false,
-            "activation_updated_by": "subscription-security-policy",
-            "activation_reason": activation_reason,
-            "activation_policy": activation_policy,
+            "can_deactivate": true,
             "detail_loaded": true
         })
     }
@@ -518,12 +523,16 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .iter()
         .filter(|r| r.severity.eq_ignore_ascii_case("high"))
         .count() as u64;
-    let sub_shield_locked = sub_shield_all.iter().filter(|r| r.locked_mandatory).count() as u64;
+    let shield_overrides = overrides_res.as_ref().map(Arc::clone).unwrap_or_default();
+    let shield_overrides = shield_overrides.as_ref();
+    let sub_shield_on =
+        sub_shield_all.iter().filter(|r| shield_rule_on(r, shield_overrides)).count() as u64;
     let mut sub_shield_matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
         .iter()
         .filter(|r| {
             matches_sub_shield_filters(
                 r,
+                shield_rule_on(r, shield_overrides),
                 activation_state,
                 search,
                 severity_filter,
@@ -544,11 +553,9 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
 
     let Ok(snap) = snap_res else {
         // If PostgreSQL is offline, still allow inspecting subscription-security catalog rules
-        // when explicitly queried by framework/source, locked state, or `sub-shield.` search.
+        // when explicitly queried by framework/source or `sub-shield.` search.
         let explicit_shield_query = clean_opt(framework_filter)
             .is_some_and(|fw| fw.to_ascii_lowercase().contains("subscription-shield"))
-            || clean_opt(activation_state)
-                .is_some_and(|st| st.eq_ignore_ascii_case("locked_constitutional_floor"))
             || clean_opt(search).is_some_and(|q| q.to_ascii_lowercase().contains("sub-shield"));
         if explicit_shield_query {
             let paged_rules: Vec<Value> = sub_shield_matched
@@ -559,6 +566,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                     render_subscription_shield_rule_json(
                         r,
                         summary_only,
+                        shield_rule_on(r, shield_overrides),
                         shield_outcomes.get(&r.signature_id),
                     )
                 })
@@ -581,9 +589,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "summary": {
                     "total": sub_shield_total,
                     "mandatory_count": sub_shield_total,
-                    "locked_mandatory_count": sub_shield_locked,
-                    "enabled_count": sub_shield_total,
-                    "disabled_count": 0
+                    "enabled_count": sub_shield_on,
+                    "disabled_count": sub_shield_total - sub_shield_on
                 },
                 "rules": paged_rules
             });
@@ -614,16 +621,10 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     };
     let total_all = snap.details_total + sub_shield_total;
     let mandatory_total = snap.details_mandatory + sub_shield_total;
-    let non_mandatory_active = if overrides_map.is_empty() {
-        snap.details_non_mandatory_active
+    let catalog_on = if overrides_map.is_empty() {
+        snap.details_mandatory + snap.details_non_mandatory_active
     } else {
-        snap.details
-            .iter()
-            .filter(|entry| {
-                let activation = entry.activation(override_of(entry));
-                activation.enabled && !activation.mandatory
-            })
-            .count() as u64
+        snap.details.iter().filter(|entry| entry.activation(override_of(entry)).enabled).count() as u64
     };
     let origin_active_raw = snap.details_origin_active + sub_shield_total;
     let origin_collected_raw = snap.details_origin_collected;
@@ -632,7 +633,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     let medium_count = snap.details_medium;
     let low_count = snap.details_low;
 
-    let enabled_total = (mandatory_total + non_mandatory_active).min(total_all);
+    let enabled_total = catalog_on + sub_shield_on;
     let disabled_total = total_all.saturating_sub(enabled_total);
 
     let search_low = clean_opt_bounded(search).map(|q| q.to_lowercase());
@@ -770,7 +771,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     if off < sub_shield_matched.len() {
         for r in sub_shield_matched.iter().skip(off).take(lim) {
             let so = shield_outcomes.get(&r.signature_id);
-            let mut item = render_subscription_shield_rule_json(r, summary_only, so);
+            let on = shield_rule_on(r, shield_overrides);
+            let mut item = render_subscription_shield_rule_json(r, summary_only, on, so);
             let hints = vec![r.resource_type.clone()];
             let (ev_flag, v_refs, v_cnt, c_cnt, a_cnt, ts_secs) = match so {
                 Some(o) if o.evaluated => (
@@ -854,7 +856,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         let RuleActivation { mandatory: mandatory_active, enabled, mode } =
             entry.activation(override_of(entry));
         let evaluator_available = entry.has_evaluator();
-        let can_deactivate = evaluator_available && !mandatory_active;
+        let can_deactivate = evaluator_available;
 
         let outcome = outcomes_map.get(&rule_id);
         let (current_state_ko, recommended_config_ko, benefit_ko, verify_ko) =
@@ -916,7 +918,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             .and_then(|o| o.get("reason"))
             .and_then(Value::as_str)
             .unwrap_or(if mandatory_active {
-                "긴급·높음 심각도 필수 활성화 정책"
+                "긴급·높음 심각도 규칙은 처음부터 켜집니다"
             } else {
                 "운영 규칙 기준 동기화"
             });
@@ -1137,7 +1139,6 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         "summary": {
             "total": total_all,
             "mandatory_count": mandatory_total,
-            "locked_mandatory_count": sub_shield_locked,
             "subscription_shield_total": sub_shield_total,
             "subscription_shield_rule_count": sub_shield_total,
             "enabled_count": enabled_total,
@@ -1173,12 +1174,14 @@ pub async fn fetch_rule_detail_with_outcomes(
     >,
 ) -> Value {
     if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
-        let (shield_outcomes, onto_index) = tokio::join!(
+        let (shield_outcomes, onto_index, overrides) = tokio::join!(
             resolve_shield_outcomes(db, injected_shield_outcomes),
             load_governance_ontology_index(db),
+            load_rule_overrides(db),
         );
+        let on = shield_rule_on(shield_rule, &overrides.unwrap_or_default());
         let so_opt = shield_outcomes.get(&shield_rule.signature_id);
-        let mut rule_val = render_subscription_shield_rule_json(shield_rule, false, so_opt);
+        let mut rule_val = render_subscription_shield_rule_json(shield_rule, false, on, so_opt);
         let hints = vec![shield_rule.resource_type.clone()];
         let (ev_flag, v_refs, v_cnt, c_cnt, a_cnt, ts_secs) = match so_opt {
             Some(o) if o.evaluated => (
@@ -1427,45 +1430,15 @@ async fn lacks_evaluator(db: &DbHandle, rule_id: &str) -> bool {
     })
 }
 
+/// Turns a rule on or off and records who did it. Any rule that FDAI evaluates can be switched.
 pub async fn update_rule_activation(
     db: &DbHandle,
     rule_id: &str,
     enabled: bool,
     severity: &str,
-    actor: &str,
+    by: SwitchedBy<'_>,
     reason: &str,
-    idempotency_key: &str,
 ) -> Result<Value, (u16, Value)> {
-    // Non-overridable Subscription Shield rule lock (enforced before DB even if caller spoofs severity)
-    if let Some(shield_rule) = find_subscription_shield_rule(rule_id) {
-        if !enabled {
-            let (err_code, msg) = if shield_rule.locked_mandatory {
-                (
-                    "locked_constitutional_floor",
-                    "This subscription security guard rule is a locked constitutional safety floor and cannot be disabled or exempted.",
-                )
-            } else {
-                (
-                    "mandatory_severity_locked",
-                    "Critical and High severity subscription security guard rules cannot be disabled; only time-bounded HIL exemptions are permitted.",
-                )
-            };
-            return Err((
-                409,
-                json!({
-                    "error": "mandatory_severity_cannot_be_disabled",
-                    "code": err_code,
-                    "message": msg,
-                    "rule_id": shield_rule.id,
-                    "severity": shield_rule.severity,
-                    "mandatory_active": true,
-                    "locked_mandatory": shield_rule.locked_mandatory,
-                    "exemption_allowed": shield_rule.exemption_allowed,
-                    "can_deactivate": false
-                }),
-            ));
-        }
-    }
     // Turning on a rule that nothing evaluates would only look like protection.
     if enabled && db.is_configured() && lacks_evaluator(db, rule_id).await {
         return Err((
@@ -1479,71 +1452,42 @@ pub async fn update_rule_activation(
             }),
         ));
     }
-    let db_severity = if db.is_configured() {
-        fetch_rule_severity(db, rule_id).await
-    } else {
-        None
-    };
-    let effective_severity = db_severity.as_deref().unwrap_or(severity);
-    if (is_mandatory_rule_severity(severity) || is_mandatory_rule_severity(effective_severity))
-        && !enabled
-    {
-        return Err((
-            409,
-            json!({
-                "error": "mandatory_severity_cannot_be_disabled",
-                "code": "mandatory_severity_locked",
-                "message": "Critical and High severity operating rules are mandatory and cannot be disabled.",
-                "rule_id": rule_id,
-                "severity": effective_severity,
-                "mandatory_active": true,
-                "can_deactivate": false
-            }),
-        ));
-    }
-    let mandatory_active = is_mandatory_rule_severity(effective_severity);
-    let payload = json!({
+    let shield = find_subscription_shield_rule(rule_id);
+    // The stored key carries the id of the catalog, whatever spelling the request used.
+    let rule_id = shield.map_or(rule_id, |rule| rule.id.as_str());
+    let snapshot = load_rule_catalog_snapshot(db).await.ok();
+    let entry = snapshot.as_ref().and_then(|snap| snap.details.iter().find(|rule| rule.rule_id == rule_id));
+    let severity = shield
+        .map(|rule| rule.severity.as_str())
+        .or_else(|| entry.map(|rule| rule.severity.as_str()))
+        .unwrap_or(severity);
+    let on_by_default = entry.is_none_or(|rule| rule.activation(None).enabled);
+    let activation = json!({
         "schema_version": "1.0.0",
-        "mandatory_severities": ["critical", "high"],
         "rule_id": rule_id,
         "enabled": enabled,
-        "mode": if enabled { "Shadow" } else { "Disabled" },
-        "mandatory_active": mandatory_active,
-        "severity": effective_severity,
+        "mode": if enabled { "Enforce" } else { "Disabled" },
+        "mandatory_active": is_mandatory_rule_severity(severity),
+        "severity": severity,
         "reason": reason,
-        "updated_by": actor
+        "updated_by": by.id
     });
-    let key = format!("operator-state:governance:rule-activation:{rule_id}");
-    match db
-        .execute_audited_kv_mutation(
-            &key,
-            &payload.to_string(),
-            actor,
-            "rule.activation.updated",
-            idempotency_key,
-        )
-        .await
-    {
-        Ok(res) => {
+    match db.save_rule_switch(rule_id, &activation, on_by_default, by).await {
+        Ok(changed) => {
             invalidate_rule_overrides_cache();
             Ok(json!({
                 "persisted": true,
                 "pg_persisted": true,
                 "rule_id": rule_id,
                 "enabled": enabled,
-                "severity": effective_severity,
-                "mandatory_active": is_mandatory_rule_severity(effective_severity),
-                "can_deactivate": !is_mandatory_rule_severity(effective_severity),
-                "receipt": res
+                "severity": severity,
+                "changed": changed,
+                "can_deactivate": true
             }))
         }
         Err(reason_code) => Err((
             503,
-            db.not_measured(
-                "governance",
-                "/api/v1/governance/rules/activation",
-                &reason_code,
-            ),
+            db.not_measured("governance", "/api/v1/governance/rules/activation", &reason_code),
         )),
     }
 }
@@ -1553,63 +1497,6 @@ pub async fn fetch_mandatory_rule_counts(db: &DbHandle) -> Option<(u64, u64)> {
     let total = snap.rules_mandatory.max(0) as u64;
     let newly_enforced = snap.rules_mandatory_not_active;
     Some((total, newly_enforced))
-}
-
-pub async fn enforce_mandatory_rules(
-    db: &DbHandle,
-    actor: &str,
-    idempotency_key: &str,
-) -> Result<Value, (u16, Value)> {
-    let (mandatory_count, newly_enforced) = match fetch_mandatory_rule_counts(db).await {
-        Some(pair) => pair,
-        None => {
-            return Err((
-                503,
-                db.not_measured(
-                    "governance",
-                    "/api/v1/governance/rules/enforce-mandatory",
-                    "postgres_unreachable",
-                ),
-            ));
-        }
-    };
-    let payload = json!({
-        "schema_version": "1.0.0",
-        "mandatory_severities": ["critical", "high"],
-        "mandatory_rule_count": mandatory_count,
-        "enforced_count": newly_enforced,
-        "updated_by": actor
-    });
-    match db
-        .execute_audited_kv_mutation(
-            "operator-state:governance:rule-activations:mandatory-sync",
-            &payload.to_string(),
-            actor,
-            "rule.activation.enforce_mandatory",
-            idempotency_key,
-        )
-        .await
-    {
-        Ok(res) => {
-            invalidate_rule_overrides_cache();
-            Ok(json!({
-                "persisted": true,
-                "pg_persisted": true,
-                "mandatory_severities": ["critical", "high"],
-                "mandatory_rule_count": mandatory_count,
-                "enforced_count": newly_enforced,
-                "receipt": res
-            }))
-        }
-        Err(reason_code) => Err((
-            503,
-            db.not_measured(
-                "governance",
-                "/api/v1/governance/rules/enforce-mandatory",
-                &reason_code,
-            ),
-        )),
-    }
 }
 
 pub(super) const MAX_EXEMPTION_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;

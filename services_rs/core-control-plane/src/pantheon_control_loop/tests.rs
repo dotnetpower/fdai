@@ -113,6 +113,7 @@ async fn rule_activation_and_finding_reconciliation_follow_persisted_state()
         (true, true, false, "high", None),
         (true, false, true, "high", None),
         (false, false, false, "medium", None),
+        (false, false, false, "high", None),
         (
             true,
             false,

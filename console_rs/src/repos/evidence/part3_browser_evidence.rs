@@ -1535,7 +1535,7 @@ pub async fn fetch_reports(
         .unwrap_or(0);
     let rules_row_result = if rules_measured {
         format!(
-            "활성 {} / 전체 {}개 (필수 잠금 {}개) · 평가 {}건 · 준수 {}건 · 보류 {}건",
+            "활성 {} / 전체 {}개 (필수 {}개) · 평가 {}건 · 준수 {}건 · 보류 {}건",
             fmt_ko_num(rules_active_cnt),
             fmt_ko_num(rules_total_cnt),
             fmt_ko_num(rules_mandatory_cnt),

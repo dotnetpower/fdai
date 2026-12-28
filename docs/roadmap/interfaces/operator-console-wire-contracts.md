@@ -141,6 +141,21 @@ linked to them. A control without a linked rule or without data isn't shown as s
 state and publishes an event for the audit log. The answer returns the stored state, and
 `GET /api/v1/agents/controls` reads it back.
 
+### 13.17 Operating rules
+
+| Request | Answer |
+|---------|--------|
+| `GET /api/v1/governance/rules/index` | Every rule that can be switched, its state, and what it found. `subscription` limits the result to one subscription |
+| `GET /api/v1/governance/rules/reference` | The catalog rules that FDAI doesn't evaluate. They have no switch |
+| `PATCH /api/v1/governance/rules/{rule_id}/activation` | Turns a rule on or off. The body has `enabled`, true or false |
+| `GET /api/v1/governance/rules/changes` | Who turned a rule on or off and when. `rule_id` limits the result to one rule |
+
+The index names at most `named_per_rule` resources for each rule. `violated` is the full number. A finding of Azure Policy or
+Defender without a matching rule is in `findings`.
+
+A person of the allowed role can turn off any rule, also one of critical severity. The change and its record are saved in one
+transaction, so a change without a record can't exist.
+
 ## Related docs
 
 | To learn about | Read |

@@ -1162,8 +1162,8 @@
     }],
     [/^표지\s*·\s*(.+)$/, function (_m, t) { return "Cover · " + subTr(t); }],
     [/^실제 운영 데이터 \(읽기 전용 · (.+)\)$/, function (_m, sc) { return "Live operational data (Read-only · " + subTr(sc) + ")"; }],
-    [/^활성 (\d[\d,]*) \/ 전체 (\d[\d,]*)개 \(필수 잠금 (\d[\d,]*)개\) · 평가 (\d[\d,]*)건 · 준수 (\d[\d,]*)건 · 보류 (\d[\d,]*)건$/, function (_m, a, b, c, d, e, f) {
-      return "Active " + a + " / " + b + " rules (" + c + " mandatory locked) · " + d + " eval · " + e + " compliant · " + f + " abstained";
+    [/^활성 (\d[\d,]*) \/ 전체 (\d[\d,]*)개 \(필수 (\d[\d,]*)개\) · 평가 (\d[\d,]*)건 · 준수 (\d[\d,]*)건 · 보류 (\d[\d,]*)건$/, function (_m, a, b, c, d, e, f) {
+      return "Active " + a + " / " + b + " rules (" + c + " mandatory) · " + d + " eval · " + e + " compliant · " + f + " abstained";
     }],
     [/^수집 완료 · 활성 (\d[\d,]*) \/ (\d[\d,]*)개$/, function (_m, a, b) {
       return "Collected · Active " + a + " / " + b + " rules";

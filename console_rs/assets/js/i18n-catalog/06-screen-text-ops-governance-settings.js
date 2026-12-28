@@ -331,8 +331,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "좌측 메뉴 접기": "Collapse the left menu",
   "목록 맨 위로 이동": "Go to the top of the list",
   "↑ 맨 위로": "↑ Top",
-  "필수 잠금 정책 및 일괄 활성화 설정 열기": "Open the required lock policy and bulk activation settings",
-  "긴급 · 높음 필수 잠금": "Critical and high: always on",
   "긴급·높음 규칙은 필수 활성 상태로 유지되며, 보통·낮음 규칙만 선택 전환할 수 있습니다.":
     "Critical and high rules always stay on. Only medium and low rules can be switched.",
   "필수 규칙 일괄 활성화": "Turn on all required rules",
@@ -385,7 +383,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "자동 관측으로 확인된 보안 통제 미준수 항목입니다.": "Security controls that automatic observation found not met.",
   "자동 관측이 어려운 조직·비용·아키텍처 기준을 에이전트 인터뷰로 확정합니다.":
     "Organization, cost and architecture checks that are hard to observe automatically are settled in an agent interview.",
-  "긴급·높음 필수 잠금과 절대 잠금 44종을 점검합니다.": "Checks the critical and high required locks and the 44 absolute locks.",
   "가드 보기": "View guards",
   "구독 워크로드에 필요한 복원력 점검 항목의 활성화 여부를 검토하세요.": "Review which resilience checks your workloads need and turn them on.",
   "미적용 및 관측 확장 현황": "Not applied and coverage to add",
@@ -407,7 +404,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "규정 준수": "Compliance",
   "출처·모드·세부 활성 필터 열기": "Open the source, mode and activation filters",
   "사용자 정의": "Custom",
-  "필수 잠금 (긴급·높음)": "Always on (critical and high)",
   "검색 및 필터 초기화": "Reset search and filters",
   "내보내기 및 인쇄 메뉴 열기": "Open the export and print menu",
   "운영 규칙 요약 브리핑 복사": "Copy the rules briefing",

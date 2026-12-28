@@ -1391,8 +1391,8 @@ pub(super) async fn enrich_reports_summary_rules_from_upstream(
                 {
                     if let Some(res) = r.get("result").and_then(Value::as_str) {
                         let replaced = res.replace(
-                            "활성 0 / 전체 0개 (필수 잠금 0개)",
-                            &format!("활성 {active_s} / 전체 {total_s}개 (필수 잠금 {mand_s}개)"),
+                            "활성 0 / 전체 0개 (필수 0개)",
+                            &format!("활성 {active_s} / 전체 {total_s}개 (필수 {mand_s}개)"),
                         );
                         r["result"] = json!(replaced);
                     }

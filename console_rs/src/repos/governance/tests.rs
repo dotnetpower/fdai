@@ -499,7 +499,8 @@ fn a_rule_that_fdai_cannot_evaluate_is_neither_mandatory_nor_active() {
         let state = detail.activation(stored);
         (state.mandatory, state.enabled, state.mode)
     };
-    assert_eq!(activation("rego-high", Some(false)), (true, true, "Enforce"));
+    assert_eq!(activation("rego-high", None), (true, true, "Enforce"));
+    assert_eq!(activation("rego-high", Some(false)), (true, false, "Disabled"));
     assert_eq!(activation("rego-low", None), (false, false, "Disabled"));
     assert_eq!(activation("rego-low", Some(true)), (false, true, "Shadow"));
     // A stored setting from before cannot turn on a rule that nothing evaluates.
@@ -545,8 +546,11 @@ fn a_rule_says_what_it_cannot_do() {
     let shield = load_subscription_security_operational_rules();
     assert!(!shield.is_empty());
     for summary_only in [true, false] {
-        let shown = render_subscription_shield_rule_json(&shield[0], summary_only, None);
-        assert_eq!(shown["detect_only"], true);
+        for on in [true, false] {
+            let shown = render_subscription_shield_rule_json(&shield[0], summary_only, on, None);
+            assert_eq!(shown["detect_only"], true);
+            assert_eq!((&shown["enabled"], &shown["can_deactivate"]), (&json!(on), &json!(true)));
+        }
     }
 }
 

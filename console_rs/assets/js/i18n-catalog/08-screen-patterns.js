@@ -413,7 +413,6 @@
     [/^\[WAF\] 우선 확인 인터뷰 요청 ([\d,]+)건$/, (_, n) => `[WAF] ${count(n, "interview")} to do first`],
     [/^\[구독 보안 가드\] 핵심 공격 경로 차단 규칙 ([\d,]+)건$/, (_, n) => `[Subscription guard] ${count(n, "rule")} that block key attack paths`],
     [/^\[WARA\] 미활성 신뢰성 기준 ([\d,]+)건 검토$/, (_, n) => `[WARA] Review ${count(n, "reliability check")} that ${num(n) === 1 ? "is" : "are"} off`],
-    [/^긴급·높음 필수 잠금과 절대 잠금 ([\d,]+)종을 점검합니다\.$/, (_, n) => `Checks the critical and high required locks and ${count(n, "absolute lock")}.`],
     [/^선택 활성화 가능한 탐지 규칙 ([\d,]+)건$/, (_, n) => `${count(n, "detection rule")} you can turn on`],
     [/^구독 내 대상 리소스 없음 ([\d,]+)건 \(정상 제외\)$/, (_, n) => `${n} without a target resource in the subscription (left out as expected)`],
     [/^현재 연결된 구독에 해당 리소스 유형이 없어 자동 제외된 기준입니다\. 가장 많은 (.+)에 ([\d,]+)건이 있습니다\.$/, (_, what, n) => `Left out automatically because the connected subscriptions have no resource of that type. Most are in ${tr(what)} (${n}).`],

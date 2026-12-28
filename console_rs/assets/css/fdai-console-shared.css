@@ -746,7 +746,6 @@ a { color: inherit; text-decoration: none; }
   }
   .main-canvas[data-layout-tier="fullbleed"] .panel-view > .graph-wb,
   .main-canvas[data-layout-tier="fullbleed"] .panel-view > .wb-3pane,
-  .main-canvas[data-layout-tier="fullbleed"] .panel-view > .gov-rules-wb,
   .main-canvas[data-layout-tier="fullbleed"] .panel-view > .ag-const-grid,
   .main-canvas[data-layout-tier="fullbleed"] .panel-view > .surface-card {
     flex: 1 1 auto;
@@ -768,7 +767,6 @@ a { color: inherit; text-decoration: none; }
   }
   .main-canvas[data-layout-tier="fullbleed"] .graph-grid,
   .main-canvas[data-layout-tier="fullbleed"] .onto-kg-workbench,
-  .main-canvas[data-layout-tier="fullbleed"] .gov-rules-wb,
   .main-canvas[data-layout-tier="fullbleed"] .wb-3pane {
     flex: 1 1 auto;
     min-height: 0 !important;
@@ -776,15 +774,7 @@ a { color: inherit; text-decoration: none; }
     overflow: hidden;
     align-items: stretch;
   }
-  .main-canvas[data-layout-tier="fullbleed"] .gov-rules-wb > * {
-    min-height: 0;
-    max-height: 100%;
-    overflow-y: auto;
-    padding-bottom: 24px;
-  }
   .main-canvas[data-layout-tier="fullbleed"] .graph-tree,
-  .main-canvas[data-layout-tier="fullbleed"] .gov-rules-rail,
-  .main-canvas[data-layout-tier="fullbleed"] .gov-rules-main,
   .main-canvas[data-layout-tier="fullbleed"] .wb-col-list,
   .main-canvas[data-layout-tier="fullbleed"] .wb-col-center,
   .main-canvas[data-layout-tier="fullbleed"] .wb-col-main,
@@ -1161,9 +1151,6 @@ button#incQuickCopyLink,
 button#incTlExpandBtn,
 span.cs-mini-tag[role="button"] {
   min-height: 24px;
-}
-#govTopShieldText {
-  line-height: 1.4;
 }
 .cs-select, .cs-input {
   height: 36px;

@@ -30,6 +30,9 @@ fn decoy_alert(subscription_id: &str, signal: &SecurityActivitySignal) -> Operat
 
 /// Stores an alert for each decoy that the signals report. Does nothing outside a runtime.
 pub(super) fn raise(subscription_id: &str, signals: &[SecurityActivitySignal]) {
+    if crate::rule_switches::switched_off().contains("AP-13") {
+        return;
+    }
     let used: Vec<_> = signals
         .iter()
         .filter(|signal| signal.kind == ActivitySignalKind::CanaryHoneytokenTouched)

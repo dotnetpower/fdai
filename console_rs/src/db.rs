@@ -6,6 +6,7 @@ use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgQueryResult,
 use fdai_http_runtime::incident_interventions::{
     record_intervention, Intervention, InterventionError, InterventionOutcome,
 };
+use fdai_http_runtime::rule_switch::{save_rule_switch_sql, SwitchedBy};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -396,6 +397,26 @@ impl DbHandle {
             KvWrite::Replace,
         )
         .await
+    }
+
+    /// Saves how a rule runs together with who changed it. `true` when that changed the rule.
+    pub(crate) async fn save_rule_switch(
+        &self,
+        rule_id: &str,
+        activation: &Value,
+        on_by_default: bool,
+        by: SwitchedBy<'_>,
+    ) -> Result<bool, String> {
+        let cfg = self.kv_write_config(false)?;
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+        let sql = save_rule_switch_sql(rule_id, activation, on_by_default, by);
+        let saved = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))??;
+        match saved.rows.last().and_then(|row| row.last()) {
+            Some(Some(changed)) => Ok(changed == "true"),
+            _ => Err(String::from("rule_switch_not_saved")),
+        }
     }
 
     /// Records a decision once. A repeat of the same decision by the same actor replays, and a

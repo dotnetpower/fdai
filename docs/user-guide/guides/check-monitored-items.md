@@ -42,20 +42,19 @@ Select the shield icon (**Governance**), open **Operating rules**, then select t
 **Mandatory monitoring** tab. These are the Azure security events that FDAI always watches for:
 **35 core** and **15 extended** items.
 
-![The Mandatory monitoring list. Each row shows an ID, a name, a priority, and a current state.](images/console-monitored-items/monitored-items.en.png)
+![The Mandatory monitoring tab. The settings to complete come first, then the list with a name, a condition, and a current state for each item.](images/console-monitored-items/monitored-items.en.png)
 
-Filter by core or extended, show only the items that aren't working, or search by ID or name.
-Select an item to see its details.
+**Set these up first** lists the settings that affect the most items. Below it, filter the items by
+state, area, group, or priority, or search by ID or name. Select an item to see its details.
 
-![Details of item AL-03: criteria, watched operations, data sources, rollout, and what is stopping it.](images/console-monitored-items/item-detail.en.png)
+![Details of item AL-03: when it alerts, its state now, and what is missing.](images/console-monitored-items/item-detail.en.png)
 
 | Detail | What it tells you |
 |--------|-------------------|
-| Criteria | When FDAI reports the event |
-| Watched operations | The exact Azure operations it looks for |
-| Data sources | The logs it needs |
-| Rollout (default) | **Observe only** means alerts are still sent, with `[shadow]` in the title |
-| What is stopping it now | Why the item isn't working, and what to change |
+| It alerts when | When FDAI reports the event |
+| State now | Whether the item works, and what to change if it doesn't |
+| What must be in place | Settings in Azure that the item depends on |
+| Details | The Azure operations, logs, attack techniques, and ID of the item |
 
 > **`[shadow]` doesn't mean the alert is a test.** Every item starts in observe-only mode so you can
 > review false positives first. Treat the event itself as real until you've checked it.
@@ -64,17 +63,16 @@ Select an item to see its details.
 
 | State | Meaning | What to do |
 |-------|---------|------------|
-| **Working** | FDAI is evaluating the item | Nothing |
-| **Working with conditions** | It works, but depends on a prerequisite | Check the prerequisite in the details |
-| **Building baseline** | FDAI is still learning what's normal | Wait, then check again |
+| **Running** | FDAI is evaluating the item and found nothing | Nothing |
+| **Problem found** | FDAI found something that breaks the rule | Open the item and fix it |
 | **Needs setup** | A required setting, such as an allowlist, is empty | Ask your FDAI administrator to fill it in |
-| **No logs** | A required log had no rows in the last 24 hours | Turn on the log export |
-| **Not observed yet** | No result has been collected | Check step 1, then wait for the next check |
-| **Off** | The item is turned off by policy | Ask your FDAI administrator whether that's intended |
+| **Not running** | A required log had no rows in the last 24 hours, or the item is turned off by policy | Read the reason in the details |
+| **Not enough data** | FDAI hasn't collected a result yet or is still learning what's normal | Check step 1, then wait for the next check |
+| **Unknown** | The monitoring service didn't answer | Try again later. It doesn't mean everything is fine |
 
 ## Step 3: Check what works right now
 
-On the **Mandatory monitoring** tab, select **View detection readiness**. The
+On the **Mandatory monitoring** tab, select **Detection readiness**. The
 **Mandatory monitoring readiness** card shows how many items work and what is stopping the rest.
 
 ![The readiness card. 10 of 35 core and 12 of 15 extended controls work, followed by the causes that stop the most items.](images/console-monitored-items/working-state.en.png)

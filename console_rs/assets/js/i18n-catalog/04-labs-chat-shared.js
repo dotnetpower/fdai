@@ -421,8 +421,6 @@
   "필수 environment 태그 기준": "Required environment tag baseline",
   "필수 운영 태그(environment · workload) 누락 리소스 표준화": "Standardize resources missing required operations tags (environment, workload)",
   "필수 인프라·네트워크·정책 선행 조건 검증": "Verify required infrastructure, network, and policy prerequisites",
-  "필수 잠금 (Critical·High)": "Mandatory lock (Critical · High)",
-  "필수 잠금 20 · 선택 활성 0 · 비활성 0": "20 mandatory locked · 0 optional enabled · 0 disabled",
   "필수 정책 검증": "Mandatory policy verification",
   "필수 태그 자동 추가": "Auto-apply required tags",
   "필요 권한": "Required permission",

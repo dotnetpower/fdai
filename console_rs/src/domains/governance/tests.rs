@@ -516,148 +516,55 @@ async fn governance_partial_summary_and_fallback_and_auth_errors() -> Result<(),
 }
 
 #[tokio::test]
-async fn governance_rule_activation_enforces_mandatory_critical_high_and_toggles_medium(
-) -> Result<(), String> {
-    // 1. Offline: Critical / High deactivation MUST be blocked immediately with 400.
-    let offline_app = build_router(offline_state());
-    for (rule_id, sev) in [
-        ("RULE-SRE-014", "critical"),
-        ("RULE-SEC-041", "High"),
-        ("RULE-SRE-022", "긴급"),
-        ("RULE-SRE-031", "높음"),
-    ] {
+async fn a_rule_of_any_severity_is_switched_through_the_operator_service() -> Result<(), String> {
+    let switch = |app: Router, rule_id: &'static str, body: Value| async move {
         let req = Request::builder()
             .method("PATCH")
             .uri(format!("/api/v1/governance/rules/{rule_id}/activation"))
             .header(header::CONTENT_TYPE, "application/json")
-            .body(Body::from(
-                json!({ "enabled": false, "severity": sev }).to_string(),
-            ))
+            .body(Body::from(body.to_string()))
             .map_err(|e| format!("req error: {e}"))?;
-        let Ok(resp) = offline_app.clone().oneshot(req).await;
-        assert_eq!(
-            resp.status(),
-            StatusCode::BAD_REQUEST,
-            "expected 400 for mandatory severity {sev}"
-        );
+        let Ok(resp) = app.oneshot(req).await;
+        let status = resp.status();
         let parsed: Value = serde_json::from_str(&read_body_string(resp).await?)
             .map_err(|e| format!("json error: {e}"))?;
-        assert_eq!(
-            parsed
-                .get("error")
-                .and_then(|e| e.get("code"))
-                .and_then(Value::as_str),
-            Some("mandatory_severity_locked")
-        );
-    }
+        Ok::<_, String>((status, parsed))
+    };
+    // Without a database and an operator service nothing is saved, and the answer says so.
+    let offline = build_router(offline_state());
+    let (status, body) = switch(offline.clone(), "RULE-SRE-014", json!({ "enabled": false })).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["error"]["code"], "rule_switch_not_saved");
+    let (status, _) = switch(offline, "RULE-SRE-014", json!({})).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // 2. Offline Medium toggle returns honest not-measured with persisted=false.
-    let req_off = Request::builder()
-        .method("PATCH")
-        .uri("/api/v1/governance/rules/RULE-COST-011/activation")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            json!({ "enabled": false, "severity": "medium" }).to_string(),
-        ))
-        .map_err(|e| format!("req error: {e}"))?;
-    let Ok(resp_off) = offline_app.clone().oneshot(req_off).await;
-    assert_eq!(resp_off.status(), StatusCode::OK);
-    let off_json: Value = serde_json::from_str(&read_body_string(resp_off).await?)
-        .map_err(|e| format!("json error: {e}"))?;
-    assert_eq!(
-        off_json.get("measurement_state").and_then(Value::as_str),
-        Some("not-measured")
+    let mock_upstream = Router::new().route(
+        "/rules/{rule_id}/activation",
+        patch(|AxumPath(rid): AxumPath<String>, Json(b): Json<Value>| async move {
+            if rid == "service-account" {
+                let error = json!({ "error": { "code": "signed_in_person_required", "message": "Sign in" } });
+                return (StatusCode::FORBIDDEN, Json(error));
+            }
+            (StatusCode::OK, Json(json!({ "persisted": true, "pg_persisted": true, "activation": b })))
+        }),
     );
-    assert_eq!(
-        off_json.get("persisted").and_then(Value::as_bool),
-        Some(false)
-    );
-
-    // 3. Connected mock upstream proxies Medium toggle & enforce-mandatory cleanly.
-    let mock_upstream = Router::new()
-        .route(
-            "/rules/{rule_id}/activation",
-            patch(
-                |AxumPath(rid): AxumPath<String>, Json(b): Json<Value>| async move {
-                    Json(json!({
-                        "status": "applied",
-                        "persisted": true,
-                        "pg_persisted": true,
-                        "activation": {
-                            "rule_id": rid,
-                            "enabled": b.get("enabled").and_then(Value::as_bool).unwrap_or(true),
-                            "mandatory_active": false
-                        }
-                    }))
-                },
-            ),
-        )
-        .route(
-            "/rules/activation/enforce-mandatory",
-            post(|| async {
-                Json(json!({
-                    "status": "applied",
-                    "mandatory_rule_count": 12,
-                    "enforced_count": 3,
-                    "pg_persisted": true
-                }))
-            }),
-        );
-
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .map_err(|e| format!("bind failed: {e}"))?;
-    let addr = listener
-        .local_addr()
-        .map_err(|e| format!("local_addr failed: {e}"))?;
-    let server_handle = tokio::spawn(async move {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| format!("bind failed: {e}"))?;
+    let addr = listener.local_addr().map_err(|e| format!("local_addr failed: {e}"))?;
+    let server = tokio::spawn(async move {
         let _ = axum::serve(listener, mock_upstream).await;
     });
-
-    let live_app = build_router(AppState::from_repo_root(
-        repo_root(),
-        format!("http://{addr}"),
-    ));
-
-    let req_toggle = Request::builder()
-        .method("PATCH")
-        .uri("/api/v1/governance/rules/RULE-COST-011/activation")
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(
-            json!({ "enabled": true, "severity": "medium", "mode": "Enforce" }).to_string(),
-        ))
-        .map_err(|e| format!("req error: {e}"))?;
-    let Ok(resp_toggle) = live_app.clone().oneshot(req_toggle).await;
-    assert_eq!(resp_toggle.status(), StatusCode::OK);
-    let toggle_json: Value = serde_json::from_str(&read_body_string(resp_toggle).await?)
-        .map_err(|e| format!("json error: {e}"))?;
-    assert_eq!(
-        toggle_json.get("measurement_state").and_then(Value::as_str),
-        Some("measured")
-    );
-    assert_eq!(
-        toggle_json.get("pg_persisted").and_then(Value::as_bool),
-        Some(true)
-    );
-
-    let req_enforce = Request::builder()
-        .method("POST")
-        .uri("/api/v1/governance/rules/enforce-mandatory")
-        .header(header::AUTHORIZATION, "Bearer test-operator-token")
-        .body(Body::empty())
-        .map_err(|e| format!("req error: {e}"))?;
-    let Ok(resp_enforce) = live_app.clone().oneshot(req_enforce).await;
-    assert_eq!(resp_enforce.status(), StatusCode::OK);
-    let enforce_json: Value = serde_json::from_str(&read_body_string(resp_enforce).await?)
-        .map_err(|e| format!("json error: {e}"))?;
-    assert_eq!(
-        enforce_json
-            .get("measurement_state")
-            .and_then(Value::as_str),
-        Some("measured")
-    );
-
-    server_handle.abort();
+    let live = build_router(AppState::from_repo_root(repo_root(), format!("http://{addr}")));
+    for rule_id in ["RULE-SRE-014", "sub-shield.ap-13"] {
+        for enabled in [false, true] {
+            let body = json!({ "enabled": enabled, "severity": "critical" });
+            let (status, answer) = switch(live.clone(), rule_id, body).await?;
+            assert_eq!((status, &answer["persisted"]), (StatusCode::OK, &json!(true)));
+            assert_eq!(answer["data"]["activation"]["enabled"], enabled);
+        }
+    }
+    let (status, answer) = switch(live, "service-account", json!({ "enabled": false })).await?;
+    assert_eq!((status, &answer["error"]["code"]), (StatusCode::FORBIDDEN, &json!("signed_in_person_required")));
+    server.abort();
     Ok(())
 }
 
@@ -695,33 +602,6 @@ fn governance_query_param_decoder_and_mandatory_severity_guards() {
         assert!(
             !gov_repo::is_mandatory_rule_severity(sev),
             "expected non-mandatory severity for {sev}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn governance_repo_update_rule_activation_blocks_mandatory_severity() {
-    let db = crate::db::DbHandle::from_dsn_opt(None, false);
-    let res = gov_repo::update_rule_activation(
-        &db,
-        "RULE-CRIT-001",
-        false,
-        "critical",
-        "tester",
-        "attempt disable",
-        "idem-test-1",
-    )
-    .await;
-    assert!(res.is_err());
-    if let Err((status, body)) = res {
-        assert_eq!(status, 409);
-        assert_eq!(
-            body.get("mandatory_active").and_then(Value::as_bool),
-            Some(true)
-        );
-        assert_eq!(
-            body.get("can_deactivate").and_then(Value::as_bool),
-            Some(false)
         );
     }
 }
@@ -1136,16 +1016,12 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "promotion-gates must list the scheduled Python tasks"
     );
     assert!(
-        html.contains("govFwPager"),
-        "framework controls matrix must paginate large lists"
+        html.contains("rx-pager") && html.contains("const PAGE = 50"),
+        "the long lists of the operating rules screen must be split into pages"
     );
     assert!(
         html.contains("scopeTablePager"),
         "scope table must paginate large resource group lists"
-    );
-    assert!(
-        html.contains("RULES_PAGE_SIZE = 20"),
-        "rules default page size must stay concise at 20"
     );
     assert!(
         html.contains("gov-glossary-popover"),
@@ -1219,8 +1095,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "key governance tables must provide CSV export buttons"
     );
     assert!(
-        html.contains("inFlightRuleToggles"),
-        "rule toggle must guard against concurrent double clicks"
+        html.contains("waitingFor[id] = (waitingFor[id] || Promise.resolve()).then("),
+        "quick clicks on one rule must be saved one after the other"
     );
     assert!(
         html.contains(r#""data-act-form": true"#),
@@ -1348,8 +1224,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "ontology meaning-only authority boundary notice must stay intact"
     );
     assert!(
-        html.contains("mandatory_active"),
-        "Critical/High mandatory rule lock must stay intact"
+        !html.contains("절대 잠금 규칙"),
+        "no rule is locked: every switch is open to a person who may change rules"
     );
     assert!(
         html.contains("function startGovSseWatchdog"),

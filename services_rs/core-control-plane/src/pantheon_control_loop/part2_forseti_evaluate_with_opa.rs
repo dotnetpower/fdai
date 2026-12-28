@@ -146,15 +146,15 @@ pub(super) async fn forseti_evaluate_with_opa(
     let mut active_rules_count = 0usize;
     let mut enabled_rules: BTreeSet<String> = BTreeSet::new();
     for row in raw_rego_rules.iter() {
-        let mandatory = matches!(
+        // A severe rule runs from the start, and any rule stays as a person last switched it.
+        let severe = matches!(
             row.severity.to_ascii_lowercase().as_str(),
             "critical" | "high" | "sev1" | "sev2" | "p0" | "p1"
         );
-        let enabled = mandatory
-            || activation_overrides
-                .get(&row.id)
-                .copied()
-                .unwrap_or(row.origin == "active");
+        let enabled = activation_overrides
+            .get(&row.id)
+            .copied()
+            .unwrap_or(severe || row.origin == "active");
         if enabled {
             active_rules_count += 1;
             enabled_rules.insert(row.id.clone());

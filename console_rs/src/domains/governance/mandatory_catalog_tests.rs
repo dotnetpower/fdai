@@ -110,15 +110,13 @@ async fn definitions_api_derives_counts_and_stays_out_of_the_rule_list() -> Resu
 #[test]
 fn rules_screen_has_a_separate_mandatory_view_with_a_deep_link() {
     for token in [
-        "data-rules-section=\"mandatory\" data-rule-rail=\"mandatory-monitoring\"",
-        "id=\"govMandatoryPane\"",
-        "window.__govMandatoryMonitoring.show()",
-        "params.view === \"mandatory\"",
-        "initParams.get(\"view\") === \"mandatory\"",
-        "/api/v1/governance/mandatory-controls",
+        "[\"watch\", [\"필수 관제\", \"Mandatory monitoring\"]]",
+        "function watchTab()",
+        "`${GOV}mandatory-controls`",
+        // The links that other screens and older messages hold.
+        "standard === \"mandatory-monitoring\" || get(\"view\") === \"mandatory\"",
+        "get(\"control\")",
         "window.fdaiMandatoryMonitoring = (() =>",
-        // The severity lock keeps its own chip.
-        "data-rule-quick=\"mandatory\"",
     ] {
         assert!(
             TEMPLATE.contains(token),
