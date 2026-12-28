@@ -36,6 +36,13 @@
       defender_security_signal: ["Defender 보안 신호", "Defender security signal"],
       honeytoken_touched: ["미끼 자격 증명 사용", "Decoy credential used"],
       attack_stage_chain: ["공격 단계 연속 실행", "Attack stage chain"],
+      agent_agent_health: ["에이전트 상태 이상", "Agent problem"],
+      agent_verdict: ["에이전트 판단 요청", "Agent asks for a decision"],
+      agent_issue: ["에이전트가 보고한 문제", "Problem reported by an agent"],
+      cloud_security_posture_drift: ["보안 설정 이탈", "Security setting drift"],
+      defender_cve_confirmed: ["확인된 취약점", "Confirmed vulnerability"],
+      service_health_planned_maintenance: ["Azure 예정 점검", "Azure planned maintenance"],
+      service_health_advisory: ["Azure 서비스 권고", "Azure service advisory"],
     };
 
     const OPS_ALERT_SOURCE_TEXT = {

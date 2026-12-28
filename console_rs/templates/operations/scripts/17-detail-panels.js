@@ -174,72 +174,102 @@
     const OPS_CHECK_FIRST = ["의도한 설정인지 먼저 확인하세요.", "First check that the setting is intended."];
 
     /** Drawer of one alert rule: how many alerts it sent, for how many events, and what to adjust. */
-    function openAlertRuleDetail(row) {
+    function openAlertRuleDetail(row, trigger) {
       const name = opsRuleText(row.rule);
       const sent = row.deliveries;
       const events = row.episodes;
       const measured = Number.isFinite(sent) && Number.isFinite(events);
       const guard = row.isProtected === true;
-      openDetailDrawer(
-        name,
-        opsTx("알림 규칙 품질 점검", "Alert rule quality check"),
-        [
-          measured ? [opsTx("보낸 알림", "Alerts sent"), opsTx(`${sent}건`, String(sent))] : null,
-          measured ? [opsTx("원인 사건", "Source events"), opsTx(`${events}건`, String(events))] : null,
-          !guard && row.reasonCode ? [opsTx("알림이 많은 이유", "Why there are many alerts"), opsReasonText(row.reasonCode)] : null,
-          !guard && row.rec ? [opsTx("검토할 조건", "Condition to review"), opsTx(row.rec, opsEnOf(row.rec))] : null,
-          [opsTx("지금 할 일", "What to do now"), guard
-            ? opsTx("보호 규칙이므로 알림을 줄이지 말고 그대로 유지하세요.", "This rule is protected. Keep it as it is and do not reduce its alerts.")
-            : opsTx("'알림 개선 초안 만들기'에서 임계치나 평가 시간을 조정한 초안을 검토하세요.", "Review a draft with a different threshold or evaluation window under the alert improvement draft.")],
+      const m = aqMeasurement();
+      return window.FdaiParts.drawer.open({
+        id: row.rule,
+        title: name,
+        badge: guard ? { text: opsTx("중요한 규칙", "Important rule"), tone: "neutral" } : { text: opsTx("조정 검토", "Review"), tone: "sre" },
+        meta: m ? opsTx(`${m.day} 측정${m.old ? " · 오래된 결과" : ""}`, `Measured ${m.day}${m.old ? " · outdated" : ""}`) : "",
+        summary: [
+          measured
+            ? opsTx(`사건 ${events}건에 알림 ${sent}건을 보냈습니다.`, `${sent} alerts were sent for ${events} events.`)
+            : opsTx("이 규칙이 보낸 알림 건수는 측정되지 않았습니다.", "The number of alerts from this rule was not measured."),
+          guard ? opsTx("중요한 규칙이라 알림을 줄이지 않습니다.", "The rule is important, so its alerts are not reduced.") : "",
         ].filter(Boolean),
-        measured
-          ? opsTx(`사건 ${events}건에 알림 ${sent}건이 전달되었습니다.`, `${sent} alerts were delivered for ${events} events.`)
-          : opsTx("이 규칙의 알림 전달 건수는 측정되지 않았습니다.", "The number of alerts from this rule was not measured."),
-        {
-          itemId: row.rule,
-          badgeText: guard ? opsTx("보호 규칙", "Protected rule") : opsTx("조정 검토", "Review"),
-          badgeTone: guard ? "live" : "sre",
-          techFacts: [["규칙 ID", row.rule], row.rawResourceRef ? ["평가 범위 ID", row.rawResourceRef] : null].filter(Boolean),
-          footerLinks: [
-            { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", row.rule) },
-            { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(row.rule) },
-          ],
-          focusContext: { source_domain: "operations", source_panel: "alert-quality", entity_id: row.rule, display_title: name },
-        }
-      );
+        facts: [
+          [opsTx("보낸 알림", "Alerts sent"), Number.isFinite(sent) ? aqItems(sent) : ""],
+          [opsTx("실제 사건", "Actual events"), Number.isFinite(events) ? aqItems(events) : ""],
+          !guard && row.reasonCode ? [opsTx("알림이 많은 이유", "Why there are many alerts"), opsReasonText(row.reasonCode)] : null,
+          !guard && row.rec ? [opsTx("검토할 조건", "Condition to review"), row.rec] : null,
+        ].filter(Boolean),
+        next: {
+          text: guard ? opsTx("할 일은 없습니다.", "Nothing needs to be done.") : "",
+          links: opsRuleLinks(row.rule, row.rule),
+          steps: guard ? [] : [
+            m?.old ? opsTx("측정 결과가 오래되었습니다. 지금도 알림이 많은지 먼저 확인하세요.", "The measurement is outdated. Check first whether there are still many alerts.") : "",
+            opsTx("'알림 개선 초안 만들기'에서 조건을 바꾼 초안을 검토하세요.", "Review a draft with a different condition under \"Draft an alert improvement\"."),
+          ].filter(Boolean),
+        },
+        refs: [
+          [opsTx("규칙 ID", "Rule ID"), row.rule],
+          row.rawResourceRef ? [opsTx("평가 범위 ID", "Scope ID"), maskSubscriptionIds(row.rawResourceRef)] : null,
+        ].filter(Boolean),
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "rule", raw_reason: row.reasonCode },
+      }, trigger);
     }
 
-    /** Drawer of one analyzer signal: which resource does not meet which rule. */
-    function openAnalyzerSignalDetail(row) {
-      const name = opsRuleText(row.rule);
-      const target = opsAlertTarget(row.rawResourceRef);
-      const at = target ? opsTx(target[0], target[1]) : opsTx("대상 기록 없음", "No target recorded");
-      const code = (String(row.rawObservation || "").match(/\(([a-z_]+(?::[\w-]+)?)\)\s*$/i) || [])[1] || "";
-      const found = code ? opsReasonText(code) : (window.fdaiV1I18n?.isEn?.() ? row.rawObservation : humanizeIncidentText(row.rawObservation)).replace(/[.]$/, "");
-      const sev = String(row.severity || "").toLowerCase();
-      openDetailDrawer(
-        name,
-        [opsTx("분석기 신호", "Analyzer signal"), row.updatedAt ? formatEventClockWithDate(row.updatedAt) : ""].filter(Boolean).join(" · "),
-        [
-          [opsTx("대상 리소스", "Target resource"), at],
-          [opsTx("지금 할 일", "What to do now"), opsFixStep(code) || opsTx(...(code ? OPS_CHECK_FIRST : OPS_ALERT_NEXT_DEFAULT))],
+    /** Links from a rule to its definition and to its history. */
+    function opsRuleLinks(rule, query) {
+      return [
+        { label: opsTx("운영 규칙 상세 보기", "Open the rule"), href: buildPanelItemUrl("rules", rule) },
+        { label: opsTx("관련 운영 이력 검색", "Search the related history"), href: buildAuditSearchUrl(query) },
+      ];
+    }
+
+    /** One analyzer signal: which resource does not meet which rule. */
+    function openAnalyzerSignalDetail(row, trigger, own) {
+      const rule = String(row.rule).replace(/^analyzer:/, "");
+      const at = row.target || opsTx("대상 기록 없음", "No target recorded");
+      const code = row.reasonCode;
+      const sev = aqSeverity(row.severity);
+      return window.FdaiParts.drawer.open({
+        id: own === false ? "" : row.rule,
+        title: opsRuleText(row.rule),
+        badge: sev,
+        meta: opsTx("분석기 신호", "Analyzer signal"),
+        summary: row.rawObservation ? opsTx(`${at}에서 확인된 문제: ${row.reason.replace(/[.]$/, "")}.`, `Problem found on ${at}: ${row.reason.replace(/[.]$/, "")}.`) : opsTx("관측 내용이 기록되지 않았습니다.", "No observation was recorded."),
+        targets: row.target ? [{ name: row.target, icon: iconForResourceType(row.rawResourceRef) }] : [],
+        facts: [
+          [opsTx("확인 시각", "Checked"), row.updatedAt ? formatEventClockWithDate(row.updatedAt) : ""],
+          [opsTx("찾은 문제", "Problem"), row.reason],
         ],
-        found ? opsTx(`${at}에서 확인된 문제: ${found}.`, `Problem found on ${at}: ${found}.`) : opsTx("관측 내용이 기록되지 않았습니다.", "No observation was recorded."),
-        {
-          itemId: row.rule,
-          badgeText: hSev(sev || "high"),
-          badgeTone: { critical: "sec", high: "sre" }[sev] || "neutral",
-          techFacts: [
-            ["규칙 ID", String(row.rule).replace(/^analyzer:/, "")],
-            row.rawResourceRef ? ["대상 리소스 ID", maskSubscriptionIds(row.rawResourceRef)] : null,
-            row.rawObservation ? ["기록된 관측 내용", row.rawObservation] : null,
-          ].filter(Boolean),
-          footerLinks: [
-            { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", String(row.rule).replace(/^analyzer:/, "")) },
-            buildSafeAuditLink("", leafResourceName(row.rawResourceRef)),
-          ],
-        }
-      );
+        next: { steps: [opsFixStep(code) || opsTx(...(code ? OPS_CHECK_FIRST : OPS_ALERT_NEXT_DEFAULT))], links: opsRuleLinks(rule, leafResourceName(row.rawResourceRef) || rule) },
+        refs: [
+          [opsTx("규칙 ID", "Rule ID"), rule],
+          row.rawResourceRef ? [opsTx("대상 리소스 ID", "Target resource ID"), maskSubscriptionIds(row.rawResourceRef)] : null,
+          row.rawObservation ? [opsTx("기록된 관측 내용", "Recorded observation"), maskSubscriptionIds(row.rawObservation)] : null,
+        ].filter(Boolean),
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "rule", raw_reason: code, observed_at: row.updatedAt },
+      }, trigger);
+    }
+
+    /** Analyzer signals of one rule, one for each resource. */
+    function openAnalyzerSignalGroup(items, trigger) {
+      const first = items[0];
+      const rule = String(first.rule).replace(/^analyzer:/, "");
+      const times = items.map((r) => Date.parse(r.updatedAt)).filter(Boolean);
+      return window.FdaiParts.drawer.open({
+        id: first.rule,
+        title: opsRuleText(first.rule),
+        badge: aqSeverity(first.severity),
+        meta: opsTx("분석기 신호", "Analyzer signal"),
+        summary: opsTx(`같은 규칙에서 신호 ${items.length}건이 나왔습니다. 찾은 문제: ${first.reason}`, `This rule raised ${items.length} signals. Problem: ${first.reason}`),
+        facts: [[opsTx("최근 확인", "Last checked"), times.length ? formatEventClockWithDate(Math.max(...times)) : ""]],
+        sections: [{
+          title: opsTx("대상", "Targets"),
+          count: aqItems(items.length),
+          list: items.map((r) => ({ name: r.target || opsTx("대상 기록 없음", "No target recorded"), sub: r.reason, onOpen: () => openAnalyzerSignalDetail(r, true, false) })),
+        }],
+        next: { steps: [opsFixStep(first.reasonCode) || opsTx(...(first.reasonCode ? OPS_CHECK_FIRST : OPS_ALERT_NEXT_DEFAULT))], links: opsRuleLinks(rule, rule) },
+        refs: [[opsTx("규칙 ID", "Rule ID"), rule]],
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "rule", raw_reason: first.reasonCode },
+      }, trigger);
     }
 
     /** Text pair -> page language; anything else is returned as it is. */

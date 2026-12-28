@@ -2182,6 +2182,19 @@
     .ops-notice[hidden] { display: none; }
     .ops-notice strong { font-weight: 600; }
     .ops-notice p { margin: 4px 0 0; color: var(--cs-text-soft); }
+    .aq-chart { display: grid; gap: 8px; margin: 10px 0; }
+    .aq-chart[hidden] { display: none; }
+    .aq-bars { display: grid; gap: 4px; width: 100%; padding: 8px; border: 0; border-radius: var(--cs-radius-sm); background: none; color: inherit; font: inherit; font-size: var(--fp-text-body); text-align: left; cursor: pointer; }
+    .aq-bars:hover { background: var(--cs-hover-tint); }
+    .aq-bars:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
+    .aq-bar { display: grid; grid-template-columns: minmax(0, 1fr) 128px; align-items: center; gap: 10px; }
+    .aq-bar > i { height: 10px; border-radius: 3px; background: var(--sig-sre); }
+    .aq-bar.is-events > i { background: var(--cs-text-soft); }
+    .aq-bar > b { color: var(--cs-text-soft); font-size: var(--fp-text-meta); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+    #aqProposalForm { margin-top: 10px; }
+    .ops-rows #aqFindingsTable td.ops-cell-main { width: 32%; }
+    .ops-rows #aqLiveAlertsTable td.ops-cell-main { width: 46%; }
+    #aqProposalForm .cs-select, #aqProposalForm .cs-input { width: 100%; min-width: 0; }
     .ops-scope { display: grid; gap: 0; max-width: 720px; margin: 0; font-size: var(--fp-text-body); }
     .ops-scope > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 16px; padding: 7px 0; border-top: 1px solid var(--cs-hairline-soft); }
     .ops-scope dt { color: var(--cs-text-soft); }

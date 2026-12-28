@@ -6,84 +6,36 @@
     /* ---------------- 7. ALERT-QUALITY PROPOSAL FORM ---------------- */
     let aqViewMode = "core";
     let aqViewChosen = false;
-    const AQ_AXIS_HINTS = {
-      evaluation: {
-        hint: "예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)",
-        placeholder: "예: 15분 내 5회 이상 재시작 시 알림",
-      },
-      routing: {
-        hint: "예: oncall-sre-primary (알림을 받을 담당 팀 또는 채널)",
-        placeholder: "예: oncall-sre-primary",
-      },
-      suppression: {
-        hint: "예: 15m, 30m 또는 야간 억제 창 02:00-04:00",
-        placeholder: "예: 15m 또는 02:00-04:00",
-      },
+    const AQ_AXIS_TEXT = {
+      evaluation: [["알림을 보내는 조건", "When to send the alert"], ["예: 15분 동안 5회 이상", "Example: 5 or more in 15 minutes"]],
+      routing: [["알림을 받을 곳", "Who receives the alert"], ["예: 당직 팀 채널", "Example: on-call team channel"]],
+      suppression: [["알림을 멈출 시간", "When to pause the alert"], ["예: 02:00-04:00", "Example: 02:00-04:00"]],
     };
     function syncAqViewChips(coreCnt, sigCnt) {
-      const totalCnt = (coreCnt || 0) + (sigCnt || 0);
-      const coreBtn = document.getElementById("aqViewCoreBtn");
-      const sigBtn = document.getElementById("aqViewSignalsBtn");
-      const allBtn = document.getElementById("aqViewAllBtn");
-      if (coreBtn) coreBtn.textContent = typeof coreCnt === "number" ? `핵심 알림 규칙만 (${coreCnt})` : "핵심 알림 규칙만";
-      if (sigBtn) sigBtn.textContent = typeof sigCnt === "number" ? `분석기 세부 신호 (${sigCnt})` : "분석기 세부 신호";
-      if (allBtn) allBtn.textContent = typeof coreCnt === "number" ? `전체 보기 (${totalCnt})` : "전체 보기";
-      document.querySelectorAll("[data-aq-view]").forEach((btn) => {
-        const on = (btn.getAttribute("data-aq-view") || "core") === aqViewMode;
-        btn.classList.toggle("is-active", on);
-        btn.setAttribute("aria-pressed", String(on));
-      });
+      opsPaintChips("data-aq-view", aqViewMode, AQ_VIEW_TEXT, Number.isFinite(coreCnt) ? { core: coreCnt, signals: sigCnt || 0, all: coreCnt + (sigCnt || 0) } : null);
     }
     document.querySelectorAll("[data-aq-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
         aqViewMode = btn.getAttribute("data-aq-view") || "core";
         aqViewChosen = true;
-        syncAqViewChips();
-        if (opsAlertQualityData) {
-          hydrateAlertQualityPanel(opsAlertQualityData);
-        }
+        aqRulePage = 1;
+        if (opsAlertQualityData) hydrateAlertQualityPanel(opsAlertQualityData);
+        else syncAqViewChips();
       });
     });
     function updateAqPreview() {
       const rule = document.getElementById("aqRuleSelect")?.value || "";
-      const axis = document.getElementById("aqAxisSelect")?.value || "evaluation";
-      const valInput = document.getElementById("aqValueInput");
-      const val = valInput?.value || "";
-      const axisMeta = AQ_AXIS_HINTS[axis] || AQ_AXIS_HINTS.evaluation;
-      const hintEl = document.getElementById("aqAxisHint");
-      if (hintEl) hintEl.textContent = axisMeta.hint;
-      if (valInput) valInput.setAttribute("placeholder", axisMeta.placeholder);
+      const axis = AQ_AXIS_TEXT[document.getElementById("aqAxisSelect")?.value] || AQ_AXIS_TEXT.evaluation;
+      const input = document.getElementById("aqValueInput");
       const box = document.getElementById("aqPreviewBox");
-      if (box) {
-        if (!rule) {
-          box.replaceChildren(
-            domEl("strong", { text: `제안 미리보기 (${axis})` }),
-            domEl("div", { className: "ops-muted", text: "선택 가능한 실측 규칙이 없습니다." })
-          );
-        } else {
-          const ruleLabel = hRule(rule);
-          const axisMap = { evaluation: "평가 임계·주기", routing: "수신 그룹 라우팅", suppression: "억제 규칙" };
-          box.replaceChildren(
-            domEl("strong", { text: `제안 미리보기 (${axisMap[axis] || axis})` }),
-            domEl("div", { className: "diff-line-del", text: `- ${ruleLabel} (기존 기준 유지)` }),
-            domEl("div", { className: "diff-line-add", text: `+ ${ruleLabel} → ${val || "(값 입력 필요)"} (관찰 전용 검토 초안)` })
-          );
-        }
-      }
+      if (input) input.placeholder = opsTx(...axis[1]);
+      box?.replaceChildren(...(rule
+        ? [
+          domEl("strong", { text: opsRuleText(rule) }),
+          domEl("div", { text: `${opsTx(...axis[0])}: ${input?.value.trim() || opsTx("(값을 입력하세요)", "(enter a value)")}` }),
+        ]
+        : [domEl("div", { className: "ops-muted", text: opsTx("표에서 '제안에 반영'을 누르거나 규칙을 고르세요.", "Press \"Use in draft\" in the table, or choose a rule.") })]));
     }
-    document.querySelectorAll("[data-aq-pick]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const [rule, axis, val] = (btn.getAttribute("data-aq-pick") || "").split("|");
-        const rEl = document.getElementById("aqRuleSelect");
-        const aEl = document.getElementById("aqAxisSelect");
-        const vEl = document.getElementById("aqValueInput");
-        if (rEl && rule) rEl.value = rule;
-        if (aEl && axis) aEl.value = axis;
-        if (vEl && val) vEl.value = val;
-        updateAqPreview();
-        showToast(`${hRule(rule)} 항목을 개선 제안 폼에 불러왔습니다.`);
-      });
-    });
     ["aqRuleSelect", "aqAxisSelect", "aqValueInput"].forEach((id) => {
       const el = document.getElementById(id);
       el?.addEventListener("input", updateAqPreview);
@@ -94,23 +46,26 @@
       const ruleVal = (document.getElementById("aqRuleSelect")?.value || "").trim();
       const propVal = (document.getElementById("aqValueInput")?.value || "").trim();
       if (!ruleVal) {
-        showToast("대상 규칙을 먼저 선택해 주세요.");
+        showToast(opsTx("바꿀 알림 규칙을 먼저 고르세요.", "Choose an alert rule first."));
         return;
       }
       if (!propVal) {
-        showToast("제안 값(임계치·수신 그룹·억제 시간)을 입력해 주세요.");
+        showToast(opsTx("바꿀 값을 입력하세요.", "Enter the new value."));
         document.getElementById("aqValueInput")?.focus();
         return;
       }
       if (!document.getElementById("aqPrecheck")?.checked) {
-        showToast("사전 준비된 처리 규칙 확인 체크박스를 선택해 주세요.");
+        showToast(opsTx("초안임을 확인하는 칸을 선택하세요.", "Confirm that this is only a draft."));
+        document.getElementById("aqPrecheck")?.focus();
         return;
       }
       const submitBtn = e.currentTarget?.querySelector('button[type="submit"]');
-      const axis = document.getElementById("aqAxisSelect")?.value || "evaluation";
-      if (!openChatWithPrompt(`${ruleVal} 규칙의 ${axis} 개선안(${propVal})을 모의 검증 초안으로 검토해 줘. 실제 규칙을 변경하거나 큐에 등록하지 마.`)) return;
-      flashBtnFeedback(submitBtn, "초안 검토", 1800);
-      showToast("개선안 초안을 채팅에서 검토하세요. 규칙 변경·초안 저장·큐 등록은 수행하지 않았습니다.");
+      const axis = opsTx(...(AQ_AXIS_TEXT[document.getElementById("aqAxisSelect")?.value] || AQ_AXIS_TEXT.evaluation)[0]);
+      if (!openChatWithPrompt(opsTx(
+        `'${opsRuleText(ruleVal)}' 규칙(${ruleVal})의 ${axis}을(를) '${propVal}'(으)로 바꾸는 초안을 모의 검증으로 검토해 줘. 실제 규칙을 변경하거나 큐에 등록하지 마.`,
+        `Review a draft for the rule "${opsRuleText(ruleVal)}" (${ruleVal}) as a simulation. ${axis}: "${propVal}". Do not change the real rule and do not queue anything.`))) return;
+      flashBtnFeedback(submitBtn, opsTx("초안 검토", "Draft sent"), 1800);
+      showToast(opsTx("채팅에서 초안을 검토하세요. 실제 규칙은 바뀌지 않았습니다.", "Review the draft in the chat. The real rule did not change."));
     });
 
     /* ---------------- 8. DETECTION-READINESS COVERAGE MATRIX ---------------- */

@@ -162,7 +162,8 @@
       for (const key of ["severity", "status"]) {
         const select = panel.querySelector(`select[data-ops-query-key="${key}"]`);
         if (!select) continue;
-        const present = opsPresentFilterOptions(rows.map((r) => normalizeOpsFilter(r.filterFacts?.[key], key)), OPS_ROW_FILTER_LABELS[key]);
+        const source = panelId === "alert-quality" && key === "severity" ? rows.concat(AQ_ALERTS) : rows;
+        const present = opsPresentFilterOptions(source.map((r) => normalizeOpsFilter(r.filterFacts?.[key], key)), OPS_ROW_FILTER_LABELS[key]);
         const options = [["", OPS_FILTER_SELECT_OPTIONS[key][0][1]], ...present.map(([v, label]) => [v, label === v ? hRes(v) : label])];
         if (select.dataset.opsOptions !== JSON.stringify(options)) {
           select.dataset.opsOptions = JSON.stringify(options);
@@ -281,26 +282,23 @@
           const aqHost = panelId === "alert-quality" ? document.getElementById("aqFilterCollapseHost") : null;
           const vrHost = panelId === "vulnerability-risk" ? document.getElementById("vrFilterCollapseHost") : null;
           const blHost = panelId === "configuration-baselines" ? document.getElementById("blFilterCollapseHost") : null;
-          const popHost = vrHost || blHost;
-          const inlineHost = aqHost || popHost;
-          if (inlineHost) {
-            inlineHost.replaceChildren(detailsEl);
+          const popHost = vrHost || blHost || aqHost;
+          if (popHost) {
+            popHost.replaceChildren(detailsEl);
             const conf = vrHost ? document.getElementById("vrConfRow") : null;
             if (conf) bar.append(conf);
-            if (popHost) {
-              document.addEventListener("click", (ev) => {
-                if (detailsEl.open && ev.target instanceof Node && !popHost.contains(ev.target)) {
-                  detailsEl.open = false;
-                }
-              });
-              detailsEl.addEventListener("keydown", (ev) => {
-                if (ev.key === "Escape" && detailsEl.open) {
-                  ev.stopPropagation();
-                  detailsEl.open = false;
-                  summaryEl.focus();
-                }
-              });
-            }
+            document.addEventListener("click", (ev) => {
+              if (detailsEl.open && ev.target instanceof Node && !popHost.contains(ev.target)) {
+                detailsEl.open = false;
+              }
+            });
+            detailsEl.addEventListener("keydown", (ev) => {
+              if (ev.key === "Escape" && detailsEl.open) {
+                ev.stopPropagation();
+                detailsEl.open = false;
+                summaryEl.focus();
+              }
+            });
           } else {
             host.prepend(detailsEl);
           }
@@ -568,29 +566,16 @@
           break;
         }
         case "alert-quality": {
-          const alertRow = document.querySelector(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
-          if (alertRow) {
+          const alert = AQ_ALERTS.find((row) => row.id === targetId);
+          if (alert) {
             matched = true;
-            alertRow.click();
-            focusAfter(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
+            openOpsAlert(alert, null);
             break;
           }
-          const target = opsAlertQualityRows.find((row) => matchesDeepLinkToken(targetId, [row.rule, row.pick]));
-          if (target) {
-            prepareOpsDeepLink(panelId, target);
-            renderOpsQueryPanel(panelId);
-          }
-          const rows = Array.from(document.querySelectorAll("#aqFindingsTableBody tr"));
-          const hit = rows.find((tr) => matchesDeepLinkToken(targetId, [tr.getAttribute("data-aq-rule"), tr.querySelector("[data-aq-pick]")?.getAttribute("data-aq-pick"), tr.textContent]));
-          if (hit) {
-            if (hit.hidden) {
-              prepareOpsDeepLink(panelId, { rule: hit.getAttribute("data-aq-rule"), title: hit.textContent });
-              renderOpsQueryPanel(panelId);
-            }
+          const entry = aqRuleEntries(opsAlertQualityRows).find((e) => matchesDeepLinkToken(targetId, [e.items[0].rule, e.items[0].pick]));
+          if (entry) {
             matched = true;
-            highlightItemEl(hit);
-            hit.click();
-            focusAfter(`#aqFindingsTableBody tr[data-aq-rule="${CSS.escape(hit.getAttribute("data-aq-rule"))}"]`);
+            openAlertRuleEntry(entry, null);
           }
           break;
         }
@@ -1106,21 +1091,6 @@
       opsPanelFetchedAt.delete(activePanelId());
       probeActivePanelApi(activePanelId(), { force: true });
       if (activePanelId() === "live") startLiveSse();
-    });
-    document.querySelectorAll('[data-panel-id="alert-quality"] svg rect[data-ut-title]').forEach((rect) => {
-      rect.addEventListener("focus", () => {
-        if (!window.fdaiTip) return;
-        const box = rect.getBoundingClientRect();
-        window.fdaiTip.show({
-          title: rect.getAttribute("data-ut-title") || "",
-          val: rect.getAttribute("data-ut-val") || "",
-          meta: rect.getAttribute("data-ut-meta") || "",
-          tone: rect.getAttribute("data-ut-tone") || "auto",
-          x: box.left + box.width / 2,
-          y: box.top,
-        });
-      });
-      rect.addEventListener("blur", () => window.fdaiTip?.hide?.());
     });
 
     const onOpsPanelChange = (ev) => {
