@@ -120,6 +120,11 @@
       const resolved = s.match(/^Resolved:\s*(.+)$/i);
       if (resolved) {
         const inner = resolved[1].trim();
+        const closedBy = {
+          "the provider reports recovery": "Azure에서 복구를 확인함",
+          "a change worked": "적용한 조치로 정상화됨",
+        }[inner.toLowerCase()];
+        if (closedBy) return `${closedBy} · 해결됨`;
         const guid = inner.match(/^azure-policy\.([0-9a-f-]{36})$/i);
         const policy = guid
           ? policyNamesKo[guid[1].toLowerCase()] || `Azure Policy (${guid[1].slice(0, 8)}...)`

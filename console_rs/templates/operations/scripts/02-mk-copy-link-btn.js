@@ -314,37 +314,37 @@
       isLive: false,
       weekBuckets: null,
       dayBuckets: null,
-      topTarget: null,
       anchorAt: "",
       emptyMessage: "",
     };
 
-    function computeGhLevel(total, maxTotal) {
-      if (total <= 0 || maxTotal <= 0) return 0;
-      if (maxTotal <= 4) return Math.min(4, total);
-      const ratio = Math.log1p(total) / Math.log1p(maxTotal);
-      if (ratio <= 0.25) return 1;
-      if (ratio <= 0.52) return 2;
-      if (ratio <= 0.78) return 3;
-      return 4;
+    /** Draws the last known activity again, after the range, the clock or the subscription changed. */
+    function redrawLiveHeatmap(opts = {}) {
+      renderLiveHeatmap(liveHeatmapState.weekBuckets || [], {
+        dayBuckets: liveHeatmapState.dayBuckets || [],
+        anchorAt: liveHeatmapState.anchorAt,
+        latestEventAt: liveHeatmapState.latestEventAt,
+        emptyMessage: liveHeatmapState.emptyMessage,
+        ...opts,
+      });
     }
 
-    function renderLiveHeatmap(rawBuckets, topTarget, opts = {}) {
+    function renderLiveHeatmap(rawBuckets, opts = {}) {
       if (!hmGrid) return;
-      const liveBuckets = Array.isArray(rawBuckets) ? rawBuckets : [];
+      const weekBuckets = Array.isArray(rawBuckets) ? rawBuckets : [];
       liveHeatmapState = {
         isLive: true,
-        weekBuckets: liveBuckets,
+        weekBuckets,
         dayBuckets: Array.isArray(opts.dayBuckets) ? opts.dayBuckets : (liveHeatmapState.dayBuckets),
-        topTarget: topTarget ?? liveHeatmapState.topTarget,
         anchorAt: opts.anchorAt != null ? opts.anchorAt : (liveHeatmapState.anchorAt),
         latestEventAt: opts.latestEventAt != null ? opts.latestEventAt : (liveHeatmapState.latestEventAt),
         emptyMessage: opts.emptyMessage || "",
       };
 
+      const liveBuckets = liveScopedBuckets(weekBuckets, currentSub, liveScopeSubs);
       const range = liveHeatmapRange === "day" ? "day" : "week";
       const tzLabel = localTzLabel();
-      const rawDayBuckets = Array.isArray(liveHeatmapState.dayBuckets) ? liveHeatmapState.dayBuckets : [];
+      const rawDayBuckets = liveScopedBuckets(liveHeatmapState.dayBuckets, currentSub, liveScopeSubs);
       const dayHasFresh = rawDayBuckets.some((b) => (Number(b?.total) || 0) > 0);
       const weekHasData = liveBuckets.some((b) => (Number(b?.total) || 0) > 0);
       const usingLastActiveDay = range === "day" && !dayHasFresh && weekHasData;
@@ -386,8 +386,8 @@
         return d.getTime();
       })();
       const bucketByEpoch = new Map();
-      let maxTotal = 0;
       let sumTotal = 0;
+      let sumCollected = 0;
       let sumHil = 0;
       let sumDeny = 0;
       let activeCells = 0;
@@ -403,21 +403,23 @@
         if (!Number.isFinite(tMs)) return;
         const slotKey = Math.floor(tMs / stepMs) * stepMs;
         if (slotKey < windowStartMs || slotKey >= windowEndMs) return;
-        const prev = bucketByEpoch.get(slotKey) || { total: 0, shadow: 0, hil: 0, deny: 0 };
+        const prev = bucketByEpoch.get(slotKey) || { total: 0, hil: 0, deny: 0, collected: 0 };
         const addTot = Number(b.total) || 0;
         const addHil = Number(b.hil) || 0;
         const addDeny = Number(b.deny) || 0;
         prev.total += addTot;
-        prev.shadow += Number(b.shadow) || 0;
+        prev.collected += Number(b.collected) || 0;
         prev.hil += addHil;
         prev.deny += addDeny;
-        if (prev.total > maxTotal) maxTotal = prev.total;
         sumTotal += addTot;
+        sumCollected += Number(b.collected) || 0;
         sumHil += addHil;
         sumDeny += addDeny;
         bucketByEpoch.set(slotKey, prev);
       });
-      activeCells = Array.from(bucketByEpoch.values()).filter((v) => v.total > 0).length;
+      const slotTotals = Array.from(bucketByEpoch.values(), (v) => v.total);
+      const heatCuts = liveHeatCuts(slotTotals);
+      activeCells = slotTotals.filter((n) => n > 0).length;
 
       const fmtClock = (ms) => {
         const d = new Date(ms);
@@ -440,11 +442,15 @@
             : `운영 활동 밀도 · 최근 7일 (30분 · ${tzLabel})`);
       }
       if (hmDescEl) {
-        hmDescEl.textContent = usingLastActiveDay
+        const rangeTxt = usingLastActiveDay
               ? `최근 24시간 신규 활동은 0건이며, 마지막 기록(${fmtDayDow(nowSlotStartMs)} ${nowSlotStartTxt}) 기준 24시간 활동 분포를 표시합니다.`
               : (range === "day"
                 ? `최근 24시간을 5분 단위로 표시합니다 (${nowSlotStartTxt}–${nowSlotEndTxt} 강조 칸이 현재 구간).`
                 : `최근 7일간 00:00–23:30 시간대별 운영 활동 분포 (${tzLabel} 기준 · 강조 칸이 현재 구간).`);
+        hmDescEl.replaceChildren(
+          document.createTextNode(rangeTxt),
+          ...(currentSub === "all" ? [] : [document.createTextNode(" "), domEl("span", { text: opsTx("선택한 구독의 활동만 셉니다.", "Counts only the activity of the selected subscription.") })])
+        );
       }
       if (hmBadgeEl) {
         hmBadgeEl.className = `cs-badge tone-${usingLastActiveDay ? "sre" : (hasActiveData ? "live" : "neutral")}`;
@@ -465,7 +471,6 @@
         hmSummaryEl.textContent = hasActiveData ? `${unitTxt} · 활성 ${activeCells}구간 · 총 ${sumTotal.toLocaleString()}건${lastDbNote}` : `${unitTxt} · 신규 활동 0건${lastDbNote}`;
       }
 
-      const peakTarget = topTarget || "-";
       const frag = document.createDocumentFragment();
       /* Top X-axis header: 8 groups of 6 columns = 48 columns */
       frag.appendChild(domEl("span", { className: "ops-hm-col-lbl" }));
@@ -516,23 +521,25 @@
           let hil = 0;
           let deny = 0;
           let auto = 0;
+          let collected = 0;
 
           if (!isFutureCell) {
-            const entry = bucketByEpoch.get(slotMs) || { total: 0, shadow: 0, hil: 0, deny: 0 };
+            const entry = bucketByEpoch.get(slotMs) || { total: 0, hil: 0, deny: 0, collected: 0 };
             total = entry.total;
             hil = entry.hil;
             deny = entry.deny;
-            auto = Math.max(0, total - hil - deny);
+            collected = entry.collected;
+            auto = Math.max(0, total - collected - hil - deny);
             rowTotal += total;
           }
 
-          const lv = isFutureCell ? 0 : computeGhLevel(total, maxTotal);
+          const lv = isFutureCell ? 0 : liveHeatLevel(total, heatCuts);
           const slotRangeTxt = `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}–${fmtClock(slotMs + stepMs)}`;
           const nowPrefix = isNowCell ? "[현재 구간] " : "";
           // Lite has no approval flow, so its counts do not name one.
           const splitTxt = isLiteOpsMode() && !hil
-            ? `자동 점검 ${auto} · 차단 ${deny}`
-            : `자동 점검 ${auto} · 승인 ${hil} · 차단 ${deny}`;
+            ? `리소스 수집 ${collected} · 자동 점검 ${auto} · 차단 ${deny}`
+            : `리소스 수집 ${collected} · 자동 점검 ${auto} · 승인 ${hil} · 차단 ${deny}`;
           const label = isFutureCell
             ? `${slotRangeTxt} (${tzLabel}) · 예정 구간`
             : `${nowPrefix}${slotRangeTxt} (${tzLabel}) · 총 ${total.toLocaleString()}건 (${splitTxt})`;
@@ -540,14 +547,14 @@
           const utVal = isFutureCell ? "예정 구간" : `총 ${total.toLocaleString()}건`;
           const utMeta = isFutureCell
             ? "아직 도달하지 않은 시간대입니다."
-            : `${splitTxt}${peakTarget && peakTarget !== "-" ? ` · ${peakTarget}` : ""}`;
+            : splitTxt;
           const utTone = isFutureCell ? "neutral" : (deny > 0 ? "sec" : (hil > 0 ? "human" : (total > 0 || isNowCell ? "live" : "neutral")));
 
           if (!isFutureCell && (!bestReadout || total > bestReadout.total)) {
-            bestReadout = { total, label, slotShort: `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}`, peak: peakTarget };
+            bestReadout = { total, label, slotShort: `${fmtDayDow(slotMs)} ${fmtClock(slotMs)}` };
           }
           if (isNowCell) {
-            nowReadout = { total, label, peak: peakTarget };
+            nowReadout = { total, label };
           }
 
           const btn = domEl("div", {
@@ -556,7 +563,6 @@
               role: "gridcell",
               tabindex: (isNowCell || (usingLastActiveDay && c === colCount - 1)) ? "0" : "-1",
               "data-hm-label": label,
-              "data-hm-peak": peakTarget || "-",
               "data-hm-now": isNowCell ? "1" : "",
               "data-ut-title": utTitle,
               "data-ut-val": utVal,
@@ -572,7 +578,7 @@
 
       hmGrid.replaceChildren(frag);
       if (hmKpiEl) {
-        const autoTotal = Math.max(0, sumTotal - sumHil - sumDeny);
+        const autoTotal = Math.max(0, sumTotal - sumCollected - sumHil - sumDeny);
         const mkHmKpi = (lbl, val, sub) => domEl(
           "div",
           { className: "ops-hm-kpi" },
@@ -582,7 +588,8 @@
         );
         hmKpiEl.replaceChildren(
           mkHmKpi(usingLastActiveDay ? "마지막 활동일" : (range === "day" ? "최근 24시간" : "최근 7일 활동"), `${sumTotal.toLocaleString()}건`, `활성 ${activeCells}구간`),
-          mkHmKpi("자동 점검", `${autoTotal.toLocaleString()}건`, "수집·정기 정책 점검"),
+          mkHmKpi(opsTx("리소스 수집", "Collected changes"), `${sumCollected.toLocaleString()}건`, opsTx("리소스 상태·변경 기록", "States and changes")),
+          mkHmKpi("자동 점검", `${autoTotal.toLocaleString()}건`, opsTx("정책·에이전트 점검", "Policies and agents")),
           isLiteOpsMode() && !sumHil
             ? mkHmKpi("정책 차단", `${sumDeny.toLocaleString()}건`, "기간 내 정책 차단")
             : mkHmKpi("승인 · 차단", `${sumHil.toLocaleString()} / ${sumDeny.toLocaleString()}`, "기간 내 승인 요청·차단"),
@@ -627,12 +634,8 @@
           cell.classList.add("is-selected");
           lastSelectedCell = cell;
           const lbl = cell.getAttribute("data-hm-label") || "";
-          const pk = cell.getAttribute("data-hm-peak") || "-";
           if (hmReadout && lbl) {
-            hmReadout.replaceChildren(
-              domEl("span", null, domEl("strong", { text: lbl })),
-              domEl("span", { className: "ops-muted", text: `주요 대상: ${pk}` })
-            );
+            hmReadout.replaceChildren(domEl("span", null, domEl("strong", { text: lbl })));
           }
           if (window.fdaiTip) {
             const clientX = ev && typeof ev.clientX === "number" ? ev.clientX : 0;
@@ -694,12 +697,7 @@
                 on: {
                   click: () => {
                     liveHeatmapRange = "week";
-                    renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
-                      dayBuckets: liveHeatmapState.dayBuckets || [],
-                      anchorAt: liveHeatmapState.anchorAt,
-                      latestEventAt: liveHeatmapState.latestEventAt,
-                      emptyMessage: liveHeatmapState.emptyMessage,
-                    });
+                    redrawLiveHeatmap();
                   },
                 },
               })
@@ -711,13 +709,10 @@
         } else if (bestReadout && bestReadout.total > 0) {
           hmReadout.replaceChildren(
             domEl("span", null, domEl("strong", { text: bestReadout.label })),
-            domEl("span", { className: "ops-muted", text: `현재 구간 ${nowSlotStartTxt} · 주요 대상: ${bestReadout.peak || "-"}` })
+            domEl("span", { className: "ops-muted", text: `현재 구간: ${nowSlotStartTxt}–${nowSlotEndTxt}` })
           );
         } else if (nowReadout) {
-          hmReadout.replaceChildren(
-            domEl("span", null, domEl("strong", { text: nowReadout.label })),
-            domEl("span", { className: "ops-muted", text: `주요 대상: ${nowReadout.peak || "-"}` })
-          );
+          hmReadout.replaceChildren(domEl("span", null, domEl("strong", { text: nowReadout.label })));
         }
       }
     }
@@ -727,12 +722,7 @@
         const nextRange = btn.getAttribute("data-hm-range") === "day" ? "day" : "week";
         if (liveHeatmapRange === nextRange) return;
         liveHeatmapRange = nextRange;
-        renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
-          dayBuckets: liveHeatmapState.dayBuckets || [],
-          anchorAt: liveHeatmapState.anchorAt,
-          latestEventAt: liveHeatmapState.latestEventAt,
-          emptyMessage: liveHeatmapState.emptyMessage,
-        });
+        redrawLiveHeatmap();
         shimmerBorder(hmGrid, 900);
       });
     });
@@ -745,61 +735,39 @@
     let currentSub = "all";
     let liveTilesExpanded = false;
     const LIVE_TILE_INITIAL_LIMIT = 9;
+    function isOpenLiveIncidentTile(item) {
+      return String(item.id || "").startsWith("inc:") && safeTone(item.tone) !== "live";
+    }
+    function isLiveWarningTile(item) {
+      return !String(item.id || "").startsWith("inc:") && ["sre", "human", "sec"].includes(safeTone(item.tone));
+    }
     function matchesLiveHealth(item) {
       if (liveHealthFilter === "all") return true;
       const tone = safeTone(item.tone);
-      const isOpenInc = String(item.id || "").startsWith("inc:") && tone !== "live";
       if (liveHealthFilter === "healthy") return tone === "live";
-      if (liveHealthFilter === "error") return isOpenInc || tone === "sec";
-      if (liveHealthFilter === "warn") return !isOpenInc && (tone === "sre" || tone === "human");
+      if (liveHealthFilter === "error") return isOpenLiveIncidentTile(item);
+      if (liveHealthFilter === "warn") return isLiveWarningTile(item);
       if (liveHealthFilter === "unmeasured") return tone === "neutral";
       return true;
     }
-    function updateLiveLastUpdatedKst() {
-      const el = document.getElementById("liveLastUpdatedKst");
-      const nowIso = new Date().toISOString();
-      if (el) {
-        const tzClock = window.fdaiTimezone && typeof window.fdaiTimezone.format === "function"
-          ? window.fdaiTimezone.format(nowIso, { timeOnly: true })
-          : "";
-        const clock = tzClock
-          || (window.fdaiV1Humanize?.localClock
-            ? `${window.fdaiV1Humanize.localClock(nowIso)} KST`
-            : `${new Intl.DateTimeFormat("ko-KR", { timeZone: "Asia/Seoul", hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(new Date())} KST`);
-        el.setAttribute("data-live-reltime", nowIso);
-        el.className = "cs-badge tone-live";
-        el.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`마지막 갱신 ${clock}`));
-      }
+    function updateLiveHealthSummary() {
       const healthEl = document.getElementById("liveHealthSummary");
       if (healthEl) {
         const scoped = LIVE_TILES.filter((item) => matchesSub(item.sub));
-        const activeIncTiles = scoped.filter((item) => String(item.id || "").startsWith("inc:") && item.tone !== "live").length;
-        const criticalOtherTiles = scoped.filter((item) => !String(item.id || "").startsWith("inc:") && safeTone(item.tone) === "sec").length;
-        const dbActiveInc = typeof liveActiveIncidentCount === "number" ? liveActiveIncidentCount : 0;
-        const errCnt = Math.max(dbActiveInc, activeIncTiles) + criticalOtherTiles;
-        const warnCnt = scoped.filter((item) => {
-          if (String(item.id || "").startsWith("inc:")) return false;
-          const t = safeTone(item.tone);
-          return t === "sre" || t === "human";
-        }).length;
+        const figures = liveFigures();
+        const errCnt = figures.incidents;
+        // Approvals beyond the listed ones still wait, so they count too.
+        const listedApprovals = scoped.filter((item) => item.id.startsWith("hil:")).length;
+        const warnCnt = scoped.filter(isLiveWarningTile).length + Math.max(0, (figures.approvals || 0) - listedApprovals);
         const tone = errCnt > 0 ? "sec" : (warnCnt > 0 ? "sre" : "live");
         healthEl.className = `cs-badge tone-${tone}`;
         healthEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`진행 장애 ${errCnt} · 주의 ${warnCnt}`));
-        if (errCnt > 0 || warnCnt >= 2) {
-          opsNotify(
-            `live-spike:${errCnt}:${warnCnt}`,
-            errCnt > 0 ? "critical" : "warning",
-            "실시간 모니터링 이상 급증 감지",
-            `현재 장애 ${errCnt}건 · 주의 ${warnCnt}건이 관측되었습니다.`,
-            "/operations/live"
-          );
-        }
       }
     }
     function renderLiveTiles() {
       const wall = document.getElementById("liveTileWall");
       if (!wall) return;
-      updateLiveLastUpdatedKst();
+      updateLiveHealthSummary();
       const q = liveTileQuery.trim().toLowerCase();
       const rows = LIVE_TILES.filter((item) => {
         const subOk = matchesSub(item.sub);
@@ -834,7 +802,7 @@
                     b.classList.toggle("is-active", on);
                     b.setAttribute("aria-pressed", String(on));
                   });
-                  renderLiveTiles();
+                  renderLiveScope();
                   showToast("실시간 모니터링 필터를 초기화했습니다.");
                 },
               },
@@ -877,7 +845,7 @@
           domEl(
             "div",
             { className: "ops-tile-meta" },
-            domEl("span", { className: "ops-tile-agent" }, mkIcon(t.agentIcon, "ops-ico-sm", "/agent-icons/heimdall.svg"), domEl("span", { className: "ops-tile-agent-name", attrs: { title: hActor(t.agent) }, text: hActor(t.agent) })),
+            domEl("span", { className: "ops-tile-agent" }, mkIcon(t.agentIcon, "ops-ico-sm", "/agent-icons/pantheon.svg"), domEl("span", { className: "ops-tile-agent-name", attrs: { title: hActor(t.agent) }, text: hActor(t.agent) })),
             domEl(
               "span",
               { className: "ops-tile-right-meta" },
@@ -907,6 +875,15 @@
             })
           )
         );
+      }
+      const waiting = liveFigures().approvals || 0;
+      const listed = LIVE_TILES.filter((item) => item.id.startsWith("hil:") && matchesSub(item.sub)).length;
+      if (liveFilter === "hil" && waiting > listed) {
+        frag.appendChild(domEl("div", { className: "ops-more-row" }, domEl("a", {
+          className: "cs-btn cs-btn-sm",
+          href: "/operations/hil-queue",
+          text: opsTx(`나머지 승인 요청 ${waiting - listed}건은 승인 화면에서 보기`, `See the other ${waiting - listed} requests on the Approvals screen`),
+        })));
       }
       wall.replaceChildren(frag);
       if (!wall.dataset.delegatedBound) {
@@ -1020,19 +997,6 @@
         renderLiveTiles();
       }
     });
-    document.getElementById("liveFocusModeBtn")?.addEventListener("click", (ev) => {
-      opsToggleFocusMode(ev.currentTarget);
-    });
-    // Focus mode can also end from the shell (Esc), which emits no event.
-    const focusRoot = document.getElementById("fdaiShellRoot");
-    if (focusRoot && typeof MutationObserver === "function") {
-      new MutationObserver(() => {
-        const on = focusRoot.getAttribute("data-focus-mode") === "1";
-        const focusBtn = document.getElementById("liveFocusModeBtn");
-        focusBtn?.classList.toggle("is-active", on);
-        focusBtn?.setAttribute("aria-pressed", String(on));
-      }).observe(focusRoot, { attributes: true, attributeFilter: ["data-focus-mode"] });
-    }
     const savedLiveView = loadOpsViewPref("liveTileView", "flow");
     if (savedLiveView === "queue") {
       document.getElementById("liveTileWall")?.setAttribute("data-view", "queue");

@@ -3,15 +3,10 @@
               <div class="ops-cov-row">
                 <div class="ops-coverage-items">
                   <span class="cs-badge tone-neutral" id="liveStreamStatusBadge"><span class="cs-dot"></span>실시간 연결 확인 중...</span>
-                  <span class="cs-badge tone-neutral" id="liveDataFreshnessBadge"><span class="cs-dot"></span>최근 활동 확인 중</span>
-                  <span class="cs-badge tone-neutral" id="liveLastUpdatedKst" data-live-reltime="" aria-live="polite"><span class="cs-dot"></span>마지막 갱신 - KST</span>
                   <span class="cs-badge tone-neutral" id="liveHealthSummary" aria-live="polite"><span class="cs-dot"></span>진행 장애 - · 주의 -</span>
                   <span class="cs-badge tone-neutral" id="liveUnmeasuredNotice"><span class="cs-dot"></span>수집기 확인 중...</span>
                 </div>
                 <div class="toolbar-inline">
-                  <button type="button" class="cs-btn cs-btn-sm" id="liveFocusModeBtn" aria-pressed="false" data-no-float-open="true" data-action-surface="none">집중 모드</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="liveRefreshNowBtn" data-no-float-open="true" data-action-surface="none">지금 새로고침</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="livePauseBtn" aria-pressed="false" data-no-float-open="true" data-action-surface="none">자동 갱신 일시정지</button>
                   <button type="button" class="cs-btn cs-btn-sm" data-jump-panel="gpu" data-no-float-open="true" data-action-surface="navigate">GPU 현황 열기</button>
                 </div>
               </div>
@@ -46,7 +41,6 @@
                 <div class="ops-hm-daily" id="liveHeatmapDailyBars" aria-label="일자별 운영 활동 분포"></div>
                 <div class="ops-hm-readout" id="liveHeatmapReadout" aria-live="polite">
                   <span><strong>활동 밀도 확인 중</strong></span>
-                  <span class="ops-muted">주요 대상: -</span>
                 </div>
                 <div class="ops-hm-footer">
                   <span id="liveHeatmapSummaryText">운영 활동 집계 준비 중</span>
@@ -67,6 +61,7 @@
                   <div>
                     <h3 class="card-title">수집기 연결 상태</h3>
                     <p class="card-desc">각 데이터 수집기의 현재 상태, 마지막 확인 시각, 응답 속도를 표시합니다.</p>
+                    <p class="card-desc" id="liveSourceScopeNote" hidden>수집기 상태는 전체 구독 기준입니다.</p>
                   </div>
                 </div>
                 <div id="liveSourceHealthList" style="display:grid;gap:8px">

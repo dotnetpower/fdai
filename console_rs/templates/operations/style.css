@@ -319,6 +319,7 @@
     }
     .ops-coverage-strip.is-live-2row {
       display: grid;
+      grid-template-columns: minmax(0, 1fr);
       gap: 6px;
       padding: 8px 12px;
       min-height: 76px;
@@ -356,7 +357,7 @@
     }
     .ops-hm-kpis {
       display: grid;
-      grid-template-columns: repeat(4, minmax(0, 1fr));
+      grid-template-columns: repeat(5, minmax(0, 1fr));
       gap: 8px;
     }
     .ops-hm-kpi {

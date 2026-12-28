@@ -951,7 +951,6 @@
     };
 
     let liveEventSource = null;
-    let livePaused = false;
     let sseErrorCount = 0;
 
     function syncLiveScopeSelects(effectiveScope) {
@@ -1049,7 +1048,7 @@
           }
           syncLiveTileFilterLabels();
           renderLiveTiles();
-          renderLiveHeatmap([], "-", { dayBuckets: [], anchorAt: "", emptyMessage: msg });
+          renderLiveHeatmap([], { dayBuckets: [], anchorAt: "", emptyMessage: msg });
           renderLiveTickerFromItems([], msg);
           break;
         }
@@ -1357,7 +1356,7 @@
           "연결된 구독 없음 (미등록)"
         );
       }
-      updateLiveStreamBadge("not-measured", "실시간 연결 준비 중", "neutral");
+      renderLiveConnection();
       [
         "live", "gpu", "incidents", "hil-queue", "code-security",
         "vulnerability-risk", "configuration-baselines", "alert-quality",
