@@ -1016,16 +1016,12 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "promotion-gates must list the scheduled Python tasks"
     );
     assert!(
-        html.contains("govFwPager"),
-        "framework controls matrix must paginate large lists"
+        html.contains("rx-pager") && html.contains("const PAGE = 50"),
+        "the long lists of the operating rules screen must be split into pages"
     );
     assert!(
         html.contains("scopeTablePager"),
         "scope table must paginate large resource group lists"
-    );
-    assert!(
-        html.contains("RULES_PAGE_SIZE = 20"),
-        "rules default page size must stay concise at 20"
     );
     assert!(
         html.contains("gov-glossary-popover"),
@@ -1099,8 +1095,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "key governance tables must provide CSV export buttons"
     );
     assert!(
-        html.contains("inFlightRuleToggles"),
-        "rule toggle must guard against concurrent double clicks"
+        html.contains("waitingFor[id] = (waitingFor[id] || Promise.resolve()).then("),
+        "quick clicks on one rule must be saved one after the other"
     );
     assert!(
         html.contains(r#""data-act-form": true"#),
@@ -1228,8 +1224,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "ontology meaning-only authority boundary notice must stay intact"
     );
     assert!(
-        html.contains("mandatory_active"),
-        "Critical/High mandatory rule lock must stay intact"
+        !html.contains("절대 잠금 규칙"),
+        "no rule is locked: every switch is open to a person who may change rules"
     );
     assert!(
         html.contains("function startGovSseWatchdog"),

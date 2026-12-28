@@ -301,7 +301,7 @@ fn link_targets_exist_in_the_console() {
     assert!(EMBEDDED_SETTINGS.contains("data-panel-id=\"settings-integrations\""));
     assert_eq!(SCOPE_HREF, "/settings/scope");
     assert!(EMBEDDED_SETTINGS.contains("data-panel-id=\"settings-scope\""));
-    assert!(EMBEDDED_GOVERNANCE.contains("data-rule-rail=\"mandatory-monitoring\""));
+    assert!(EMBEDDED_GOVERNANCE.contains("standard === \"mandatory-monitoring\""));
 }
 
 #[test]
@@ -516,7 +516,6 @@ fn readiness_card_is_wired_and_free_of_a_fixed_count() -> Result<(), String> {
     for file in [
         "components/mandatory-monitoring.js",
         "operations/scripts/15-mandatory-readiness.js",
-        "governance/scripts/02b-mandatory-monitoring.js",
         "settings/scripts/12-azure-alert-intake.js",
         "settings/scripts/13-graph-mail.js",
         "settings/scripts/14-mail-sign-in.js",

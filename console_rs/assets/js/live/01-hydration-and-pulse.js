@@ -307,34 +307,6 @@
     });
   }
 
-  function isMandatorySeverity(severity) {
-    const s = String(severity || "").trim().toLowerCase();
-    return s === "critical" || s === "high" || s === "sev1" || s === "sev2" || s === "p0" || s === "p1" || s === "긴급" || s === "높음";
-  }
-
-  async function toggleRuleActivation(ruleId, enabled, severity, reason, bearerToken) {
-    if (!enabled && isMandatorySeverity(severity)) {
-      return { ok: false, status: 409, data: { error: "mandatory_severity_cannot_be_disabled", rule_id: ruleId, severity } };
-    }
-    return submitAuditedMutation(
-      "/api/v1/governance/rules/" + encodeURIComponent(ruleId) + "/activation",
-      "PATCH",
-      { enabled: !!enabled, severity: String(severity || "medium"), reason: String(reason || "") },
-      bearerToken,
-      "rule-act-" + ruleId + "-" + Date.now()
-    );
-  }
-
-  async function enforceMandatoryRules(bearerToken) {
-    return submitAuditedMutation(
-      "/api/v1/governance/rules/enforce-mandatory",
-      "POST",
-      {},
-      bearerToken,
-      "rule-enforce-mandatory-" + Date.now()
-    );
-  }
-
   function renderAuditIntegrityBadge(container, auditIntegrity) {
     if (!container) return;
     container.replaceChildren();

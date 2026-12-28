@@ -1567,9 +1567,6 @@
     renderSafeTableRows,
     renderMeasurementBadge,
     renderAuditIntegrityBadge,
-    isMandatorySeverity,
-    toggleRuleActivation,
-    enforceMandatoryRules,
     submitAuditedMutation,
     // The console shows measured data only. Panels that still ask get the one possible answer.
     isLiveMode: () => true

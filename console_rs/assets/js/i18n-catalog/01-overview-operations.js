@@ -938,7 +938,6 @@ window.__FDAI_I18N_CATALOG__ = {
   "Container Registry Standard/Premium 처리량 및 이미지 보존 정책 최적화": "Optimize Container Registry Standard/Premium throughput and image retention policy",
   "Container Registry 관리자 계정 비활성화 및 네트워크 접근 제한": "Disable Container Registry admin account and restrict network access",
   "Conversation Assurance · 응답 근거와 안전 경계 심사": "Conversation Assurance · Response grounding and safety boundary review",
-  "Critical · High 필수 잠금": "Critical · High mandatory lock",
   "DB 크기 · 활성 연결": "DB size · Active connections",
   "DDoS 보호 정책 기준": "DDoS protection policy baseline",
   "Deployment 상태: ready 1/1, available 1/1 · 관측기 Pod 정상 동작 확인": "Deployment state: ready 1/1, available 1/1 · Observer pod verified healthy",

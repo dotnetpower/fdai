@@ -10,7 +10,6 @@
       "wb-3pane": "296px",
       "ag-act-3pane": "268px",
       "ag-const-grid": "248px",
-      "gov-rules-wb": "236px",
       "graph-grid": "232px",
       "ag-catalog-wb": "230px",
       "gov-doc-3pane": "230px",
@@ -80,7 +79,7 @@
 
       const panelTitle = panel.getAttribute("data-panel-title") || pid;
       const candidates = Array.from(panel.querySelectorAll("aside, .ov-inspector-card, .gov-inspector")).filter((el) => {
-        if (el.classList.contains("graph-tree") || el.classList.contains("facet-rail") || el.classList.contains("gov-rules-rail") || el.classList.contains("ops-facet-rail") || el.classList.contains("ag-left-rail") || el.classList.contains("settings-nav")) return false;
+        if (el.classList.contains("graph-tree") || el.classList.contains("facet-rail") || el.classList.contains("ops-facet-rail") || el.classList.contains("ag-left-rail") || el.classList.contains("settings-nav")) return false;
         const p = el.parentElement;
         if (!p) return false;
         const kids = Array.from(p.children).filter((c) => c.tagName !== "SCRIPT");
@@ -119,7 +118,7 @@
         // Inject reopen toggle button in toolbar/center header (prefer .toolbar-inline inside .card-head to avoid orphan rows)
         const rawReopenHost = isB
           ? parent?.querySelector(".wb-center-head")
-          : (parent?.closest(".graph-wb")?.querySelector(".graph-toolbar") || parent?.querySelector(".card-head, .wb-center-head, .gov-rules-toolbar, .ag-toolbar, .ov-res-bar") || panel.querySelector(".card-head, .graph-toolbar, .stat-strip"));
+          : (parent?.closest(".graph-wb")?.querySelector(".graph-toolbar") || parent?.querySelector(".card-head, .wb-center-head, .ag-toolbar, .ov-res-bar") || panel.querySelector(".card-head, .graph-toolbar, .stat-strip"));
         const reopenHost = (rawReopenHost && rawReopenHost.classList.contains("card-head") && rawReopenHost.querySelector(":scope > .toolbar-inline")) || rawReopenHost;
         if (reopenHost && !reopenHost.querySelector(`[data-float-open-target="${pid}"]`)) {
           const btn = document.createElement("button");
@@ -431,7 +430,7 @@
 
   // Phase 2: Collapsible Left Tree / Facet Rail ([◀ 접기] / [▶ 탐색 패널])
   function initCollapsibleLeftRails() {
-    const RAIL_SELECTOR = ".graph-tree, .gov-rules-rail, .wb-col-list, .ops-facet-rail, .ag-left-rail, .facet-rail";
+    const RAIL_SELECTOR = ".graph-tree, .wb-col-list, .ops-facet-rail, .ag-left-rail, .facet-rail";
     document.querySelectorAll(".panel-view[data-panel-id]").forEach((panel) => {
       const pid = panel.getAttribute("data-panel-id") || "";
       const rails = Array.from(panel.querySelectorAll(RAIL_SELECTOR));
@@ -450,7 +449,7 @@
         rail.prepend(bar);
 
         const host = grid.closest(".graph-wb")?.querySelector(".graph-toolbar")
-          || grid.querySelector(".gov-rules-toolbar, .ag-toolbar, .card-head")
+          || grid.querySelector(".ag-toolbar, .card-head")
           || panel.querySelector(".graph-toolbar, .stat-strip");
         let restoreBtn = null;
         let restoreBar = null;

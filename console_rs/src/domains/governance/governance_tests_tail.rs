@@ -315,46 +315,24 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         .ok_or_else(|| String::from("missing repo root"))?
         .to_path_buf();
 
-    // Stage 1 [P0 UI]: Verify governance.html exposes top 4-section tabs, reconciled status chips, subscription-shield rail + locked_constitutional_floor filter
-    assert!(
-        TEMPLATE.contains("id=\"govRulesTopNav\"")
-            && TEMPLATE.contains("id=\"govRulesSubNav\"")
-            && TEMPLATE.contains("id=\"govRulesScrollTopBtn\"")
-            && TEMPLATE.contains("id=\"govRulesSideRail\"")
-            && TEMPLATE.contains("id=\"govRulesOverviewPane\"")
-            && TEMPLATE.contains("id=\"govFwVisualSummary\"")
-            && TEMPLATE.contains("id=\"govRulesVisualSummary\"")
-            && TEMPLATE.contains("data-rules-section=\"overview\"")
-            && TEMPLATE.contains("data-rules-section=\"rules\"")
-            && TEMPLATE.contains("data-rules-section=\"frameworks\"")
-            && TEMPLATE.contains("data-rules-section=\"security\"")
-            && TEMPLATE.contains("data-rules-section=\"advisor\""),
-        "governance.html missing top+left two-tier navigation and B-layout summary views"
-    );
-    assert!(
-        !TEMPLATE.contains("class=\"gov-nav-group\""),
-        "governance.html should not render collapsible left-rail accordion groups"
-    );
-    assert!(
-        TEMPLATE.contains("id=\"govRailCountAll\"")
-            && TEMPLATE.contains("id=\"govCountMandatory\"")
-            && TEMPLATE.contains("id=\"govCountOptionalEnabled\"")
-            && TEMPLATE.contains("id=\"govCountDisabled\"")
-            && TEMPLATE.contains("value=\"optional|enabled\"")
-            && TEMPLATE.contains("class=\"gov-filter-popover gov-policy-popover\" id=\"govMandatoryPolicyBanner\"")
-            && TEMPLATE.contains("class=\"gov-filter-popover gov-fw-more-popover\" id=\"govCsaAssessmentsGroup\"")
-            && TEMPLATE.contains("Azure 권장 조치")
-            && !TEMPLATE.contains(">집중 보기<"),
-        "governance.html missing compact 3-tier status strip, policy/maturity popovers, and deduplicated controls"
-    );
-    assert!(
-        TEMPLATE.contains("data-rule-rail=\"rules-subscription-shield\""),
-        "governance.html missing subscription-shield rail button"
-    );
-    assert!(
-        TEMPLATE.contains("value=\"locked_constitutional_floor\""),
-        "governance.html missing locked_constitutional_floor filter option"
-    );
+    // Stage 1 [P0 UI]: the operating rules screen has its seven tabs, a switch without a lock, and no part of the old screen
+    for token in [
+        "id=\"rx\"",
+        "[\"todo\", [\"조치할 항목\", \"To fix\"]]",
+        "[\"ask\", [\"답변할 항목\", \"To answer\"]]",
+        "[\"rules\", [\"탐지 규칙\", \"Detection rules\"]]",
+        "[\"watch\", [\"필수 관제\", \"Mandatory monitoring\"]]",
+        "[\"std\", [\"표준 기준\", \"Standards\"]]",
+        "[\"vuln\", [\"취약점\", \"Vulnerabilities\"]]",
+        "[\"adv\", [\"Azure 권장 조치\", \"Azure recommendations\"]]",
+        "/activation`, \"PATCH\", { enabled: on }",
+        "rules/changes",
+    ] {
+        assert!(TEMPLATE.contains(token), "the operating rules screen is missing {token}");
+    }
+    for gone in ["govRulesSideRail", "locked_constitutional_floor", "절대 잠금", "class=\"gov-nav-group\""] {
+        assert!(!TEMPLATE.contains(gone), "governance.html still holds {gone}");
+    }
 
     // Stage 2 [P0 Live Outcomes]: Mock operator-service rule-outcomes projection flows into rule detail
     let mock_upstream = Router::new()
@@ -863,7 +841,7 @@ fn governance_wave8_ui_invariants_hold() -> Result<(), String> {
 }
 
 #[test]
-fn governance_msrc_eval_status_never_leaks_raw_failed_and_enables_tier_filter() -> Result<(), String> {
+fn governance_msrc_eval_status_never_leaks_raw_failed() -> Result<(), String> {
     let manifest_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let escape_js = std::fs::read_to_string(
         manifest_dir.join("templates/governance/scripts/01-escape-html.js"),
@@ -873,14 +851,10 @@ fn governance_msrc_eval_status_never_leaks_raw_failed_and_enables_tier_filter() 
         manifest_dir.join("assets/js/live/01-hydration-and-pulse.js"),
     )
     .map_err(|e| format!("failed to read 01-hydration-and-pulse.js: {e}"))?;
-    let matrix_js = std::fs::read_to_string(
-        manifest_dir.join("templates/governance/scripts/03-render-framework-matrix.js"),
+    let words_js = std::fs::read_to_string(
+        manifest_dir.join("templates/governance/scripts/rules/02-words.js"),
     )
-    .map_err(|e| format!("failed to read 03-render-framework-matrix.js: {e}"))?;
-    let preview_js = std::fs::read_to_string(
-        manifest_dir.join("templates/governance/scripts/04-clear-doc-preview.js"),
-    )
-    .map_err(|e| format!("failed to read 04-clear-doc-preview.js: {e}"))?;
+    .map_err(|e| format!("failed to read 02-words.js: {e}"))?;
     let i18n_overview = std::fs::read_to_string(
         manifest_dir.join("assets/js/i18n-catalog/01-overview-operations.js"),
     )
@@ -901,13 +875,8 @@ fn governance_msrc_eval_status_never_leaks_raw_failed_and_enables_tier_filter() 
         "stale raw-English failed catalog key must not remain in 01-overview-operations.js"
     );
     assert!(
-        matrix_js.contains("const tierVal = (hasObsOrIv && tierSel)"),
-        "tierSel filter must apply to all frameworks with observation/interview evidence, including MSRC"
-    );
-    assert!(
-        preview_js.contains("실측 탐지 · 조치 필요")
-            && preview_js.contains("관측 대기 · 적용 여부 확인"),
-        "04-clear-doc-preview.js must map MSRC evaluation states cleanly"
+        words_js.contains("auto_violated: \"bad\"") && words_js.contains("bad: [\"개선 필요\", \"Needs work\"]"),
+        "the operating rules screen must name every evaluation state in words"
     );
 
     // Ensure ontology_resource queries never reference a non-existent bare `resource_type` column.

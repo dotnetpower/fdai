@@ -1,7 +1,7 @@
 /* FDAI Console — Subscription-Wide Security Guard & Choke Point Inline Widget
  * Integrates subscription-wide multi-hop attack-path alerts and minimal Choke Point
  * recommendations into existing Operations (vulnerability-risk / hil-queue)
- * and Governance (rules / blast-radius) panels without adding any 9th top-level rail menu.
+ * and Governance (blast-radius) panels without adding any 9th top-level rail menu.
  *
  * UI Invariants:
  * - Quiet neutral 1px card borders only (zero colored left/top accent borders or rails).
@@ -81,7 +81,6 @@
   const TARGET_PANELS = new Set([
     "vulnerability-risk",
     "hil-queue",
-    "rules",
     "blast-radius",
   ]);
 

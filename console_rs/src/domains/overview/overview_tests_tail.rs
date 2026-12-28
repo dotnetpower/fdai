@@ -820,7 +820,6 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
         "#fdaiOntologyKgSearch",
         "#govScopeSearch",
         "#scopeDraftRg",
-        "#govRuleSearch",
         "#slIamUserScopeCustom",
         "#slIamReqScopeCustom",
         "#slMemorySearch",

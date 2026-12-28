@@ -21,6 +21,8 @@ const detections = (c) => c.existing_det_refs.map((id) => DETECTORS.find((d) => 
   .map(({ id, rule_id, title_en, title_ko }) => ({ id, rule_id, title_en, title_ko }));
 const CATALOG = JSON.parse(fs.readFileSync(path.join(ROOT, "../rule-catalog/subscription-security/mandatory-controls.json"), "utf8")).controls
   .map((c) => ({ ...Object.fromEntries(API_FIELDS.map((k) => [k, c[k]])), criteria_en: "English criteria", detections: detections(c) }));
+const RULES = DETECTORS.filter((d) => d.rule_id?.startsWith("sub-shield.")).filter((d, i, all) => all.findIndex((x) => x.rule_id === d.rule_id) === i)
+  .map((d) => ({ id: d.rule_id, title_ko: d.title_ko, title_en: d.title_en, type: "subscription", source: "subscription-shield", severity: "high", detect_only: true, exemption_allowed: false, on: true, judged: true, violated: 0, checked: 1, at_ms: 1 }));
 const EVIL = "<img src=x onerror=\"window.__xss=1\">";
 
 function expand(file, base) {
@@ -104,6 +106,7 @@ async function open(browser, origin, url, fx, viewport = { width: 1440, height: 
       return send(fx.readiness || LIVE);
     }
     if (pathname.endsWith("/mandatory-controls")) return send({ total: CATALOG.length, tiers: { core: 35, extended: 15 }, controls: CATALOG });
+    if (pathname.endsWith("/rules/index")) return send({ data: { measurement_status: "measured", scope: null, checked_at_ms: 1, named_per_rule: 200, rules: RULES, hits: {}, findings: [] } });
     if (pathname.endsWith("/mandatory-monitoring-alert-intake")) return send(fx.intake);
     return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
   });
@@ -180,126 +183,85 @@ async function readiness(browser, origin) {
 }
 
 async function definitions(browser, origin) {
-  const ROWS = "#govMandatoryTbody tr.gov-rule-row";
-  const DRAWER = "#govRuleInspector.is-float-open #govMandatoryInspector";
-  const rowOf = (id) => `[id="mandatory-row-${id}"]`;
-  for (const url of [
-    "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24",
-    "/governance/rules?view=mandatory&control=fdai.mon.al-24",
-  ]) {
+  const PANEL = "#rx .rx-panel";
+  const ROWS = "#rx .rx-row[data-open^='fdai.mon.']";
+  const URL_24 = "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24";
+  const loaded = (p, words) => p.waitForFunction((w) => document.querySelector("#rx")?.innerText.includes(w), words);
+  const press = (p, value) => p.click(`#rx [data-fset="${value}"]`);
+  for (const url of [URL_24, "/governance/rules?view=mandatory&control=fdai.mon.al-24"]) {
     const p = await open(browser, origin, url, {});
-    await p.waitForSelector(`${DRAWER} .insp-card`);
-    check(`deep link opens the definition: ${url}`, await p.locator("#govMandatoryPane").isVisible() && await p.locator("#govRulesCatalogPane").isHidden());
-    check("50 definitions", (await p.locator(ROWS).count()) === 50);
-    await p.waitForFunction(() => document.querySelector("#govMandatoryInspector")?.innerText.includes("먼저 조치해 주세요"));
-    const body = await p.innerText(DRAWER);
-    check("definition shows operations, DET and the setting", /recoveryservices/i.test(body) && body.includes("DET-075") && body.includes("cicd_principals"), body.slice(0, 300));
-    check("deep link moves focus to the row", await p.evaluate(() => document.activeElement?.id === "mandatory-row-fdai.mon.al-24"), await p.evaluate(() => document.activeElement?.id));
-    check("drawer says what the state means and the last result", body.includes("정책에 필요한 값이 아직 비어 있습니다") && body.includes("위반 탐지") && body.includes("진단 설정 필요"), body.slice(0, 400));
-    check("related settings show their titles and open in place", (await p.locator(`${DRAWER} .mm-notes summary`).allInnerTexts()).join() === "규칙 한도");
-    await p.click(`${DRAWER} .mm-notes summary`);
-    check("names in service text are shown as code", (await p.innerText(`${DRAWER} .mm-notes code`)) === "100");
-    const det = p.locator(`${DRAWER} a[href*="item="]`).first();
-    check("a detection has a name and opens its rule", /^DET-075 · \S/.test(await det.innerText()) && /item=sub-shield\./.test(await det.getAttribute("href")), await det.innerText());
-    check("drawer fits its width", await fits(p, "#govMandatoryInspector"));
-    check("chat context names this control", await p.evaluate(async () => {
-      document.querySelector('[id="mandatory-row-fdai.mon.al-24"]').click();
-      await new Promise((r) => setTimeout(r, 120));
-      return window.__FDAI_GOV_ACTIVE_CONTEXT__?.selectedItemId === "fdai.mon.al-24"
-        && document.querySelector("#govMandatoryInspector [data-open-chat-context]").getAttribute("data-chat-prompt")?.includes("fdai.mon.al-24");
-    }), await p.evaluate(() => window.__FDAI_GOV_ACTIVE_CONTEXT__));
-    check("drawer shows only this definition", await p.locator("#govMandatoryDrawerTitle").isVisible() && await p.locator("#inspRuleTitle").isHidden() && await p.locator("#inspActivationBlock").isHidden());
-    check("values are escaped in the drawer", !(await p.evaluate(() => window.__xss)));
-    await shot(p, "definition-drawer", "body");
+    await p.waitForSelector(`${PANEL} h3`);
+    await loaded(p, "먼저 설정할 것");
+    check(`deep link opens the definition: ${url}`, await p.locator('#rx [role=tab][data-tab="watch"][aria-selected=true]').count() === 1);
+    check("50 definitions", (await p.locator(ROWS).count()) === 50, await p.locator(ROWS).count());
+    await p.evaluate(() => document.querySelectorAll("#rx .rx-panel details").forEach((d) => { d.open = true; }));
+    const body = await p.innerText(PANEL);
+    check("definition shows operations, DET and the setting", /recoveryservices/i.test(body) && body.includes("DET-075") && body.includes("정책에 등록하세요"), body.slice(0, 400));
+    check("panel says what the state means and what must be in place", body.includes("기준에 맞지 않는 상태가 발견됐습니다.") && body.includes("진단 설정 필요"), body.slice(0, 400));
+    check("related settings show their titles", body.includes("규칙 한도"));
+    check("names in service text are shown as code", (await p.locator(`${PANEL} details code`).allInnerTexts()).includes("100"));
+    check("a linked detection opens its rule", await p.waitForSelector(`${PANEL} [data-rule^="sub-shield."]`, { state: "attached", timeout: 5000 }).then(() => true, () => false));
+    check("an attack technique has its name", /T1\d{3}(\.\d{3})? [A-Z]/.test(body), body);
+    check("panel fits its width", await fits(p, PANEL));
+    check("values are escaped in the panel", !(await p.evaluate(() => window.__xss)));
+    await shot(p, "definition-panel", "body");
 
     await p.keyboard.press("Escape");
-    await p.waitForSelector(DRAWER, { state: "hidden" });
-    await shot(p, "definition-desktop", "#govMandatoryPane");
-    check("state summary counts the live answer", /동작 20건/.test(await p.innerText("#govMandatoryVisualSummary")), await p.innerText("#govMandatoryVisualSummary"));
-    const rail = await p.innerText("#govRulesSideRail");
-    check("left menu lists states, areas and tiers", ["운영 상태별", "동작하지 않는 항목", "감시 영역별", "활동 로그", "구분별", "확장 통제"].every((t) => rail.includes(t)), rail);
-    await p.click("#govRulesSideRail .cs-subrail-item:has-text('주기 실행·쿼리')");
-    check("left menu filters by area", (await p.locator(ROWS).count()) === 3);
-    await p.click("#govRulesSideRail .cs-subrail-item:has-text('전체 정의')");
-    check("left menu clears the filters", (await p.locator(ROWS).count()) === 50);
-    await p.click('[data-mm-bar="state:needs_policy_configuration"]');
-    check("summary bar filters the table", (await p.locator(ROWS).count()) === 1 && (await p.inputValue("#govMandatoryStateFilter")) === "needs_policy_configuration");
-    check("summary bar keeps focus", await p.evaluate(() => document.activeElement?.dataset.mmBar === "state:needs_policy_configuration"));
-    await p.selectOption("#govMandatoryStateFilter", "not_working");
-    check("not working filter", (await p.locator(ROWS).count()) === 29);
-    await p.click("#govMandatoryActiveFilters .cs-btn");
-    check("clear all restores the list", (await p.locator(ROWS).count()) === 50 && await p.locator("#govMandatoryActiveFilters").isHidden());
-    await p.selectOption("#govMandatorySectionFilter", "periodic_query");
+    await p.waitForSelector(PANEL, { state: "detached" });
+    check("closing returns focus to the row", await p.evaluate(() => document.activeElement?.dataset.open === "fdai.mon.al-24"), await p.evaluate(() => document.activeElement?.outerHTML.slice(0, 80)));
+    await shot(p, "definition-desktop", "#rx");
+    check("the headline counts what runs", (await p.innerText("#rx .rx-hero")).includes("21가지가 작동하고 있습니다"), await p.innerText("#rx .rx-hero"));
+    await press(p, "s=off");
+    check("not running filter", (await p.locator(ROWS).count()) === 29, await p.locator(ROWS).count());
+    await press(p, "s=");
+    await p.selectOption('#rx [data-fpick="area"]', "periodic_query");
     check("area filter", (await p.locator(ROWS).count()) === 3);
-    await p.selectOption("#govMandatorySectionFilter", "all");
-    await p.selectOption("#govMandatoryTierFilter", "extended");
+    await p.selectOption('#rx [data-fpick="area"]', "");
+    await p.selectOption('#rx [data-fpick="tier"]', "extended");
     check("extended filter", (await p.locator(ROWS).count()) === 15);
-    await p.fill("#govMandatorySearch", "no such control");
-    check("empty result is explained", (await p.innerText("#govMandatoryTbody")).includes("조건에 맞는 항목이 없습니다"));
-    await p.fill("#govMandatorySearch", "");
+    await p.fill("#rx .rx-search", "no such control");
+    await loaded(p, "조건에 맞는 항목이 없습니다");
+    await p.fill("#rx .rx-search", "");
+    await p.waitForFunction((r) => document.querySelectorAll(r).length === 15, ROWS);
 
-    await p.locator(rowOf("fdai.mon.al-25")).press("Enter");
-    await p.waitForSelector(DRAWER);
-    check("keyboard opens and URL follows", new URL(p.url()).searchParams.get("control") === "fdai.mon.al-25" && (await p.innerText(DRAWER)).includes("AL-25"), p.url());
-    check("keyboard open moves focus into the drawer", await p.evaluate(() => Boolean(document.activeElement?.closest("#govRuleInspector"))));
-    await p.keyboard.press("Escape");
-    await p.waitForSelector(DRAWER, { state: "hidden" });
-    await p.waitForTimeout(150);
-    check("closing returns focus to the row", await p.evaluate(() => document.activeElement?.id === "mandatory-row-fdai.mon.al-25"), await p.evaluate(() => document.activeElement?.id));
-
-    await p.click("#govRulesTabRules");
-    check("leaving clears the URL and restores the catalog", !new URL(p.url()).searchParams.has("control") && await p.locator("#govMandatoryPane").isHidden() && await p.locator("#govRulesCatalogPane").isVisible(), p.url());
-    check("leaving gives the drawer back to the rules", await p.evaluate(() => !document.querySelector("#govRuleInspector").hasAttribute("data-insp-view")));
-    await p.click("#govRulesTabMandatory");
-    check("coming back starts without filters", (await p.locator(ROWS).count()) === 50 && (await p.inputValue("#govMandatoryTierFilter")) === "all");
-    check("rules has no page error from this feature", !p.errors.some((e) => /mandatory/i.test(e)), p.errors);
+    await p.locator('#rx [data-open="fdai.mon.al-25"]').press("Enter");
+    await p.waitForSelector(PANEL);
+    check("keyboard opens and URL follows", new URL(p.url()).searchParams.get("item") === "fdai.mon.al-25" && new URL(p.url()).searchParams.get("tab") === "watch", p.url());
+    await p.click('#rx [role=tab][data-tab="rules"]');
+    check("leaving clears the item in the URL", !new URL(p.url()).searchParams.has("item") && new URL(p.url()).searchParams.get("tab") === "rules", p.url());
+    await p.click('#rx [role=tab][data-tab="watch"]');
+    check("coming back starts without filters", (await p.locator(ROWS).count()) === 50 && (await p.inputValue('#rx [data-fpick="tier"]')) === "");
+    check("rules has no page error", p.errors.length === 0, p.errors);
     await p.context().close();
   }
-  for (const [lang, words] of [["ko", ["필수 관제", "설정 필요", "확인된 원인"]], ["en", ["Mandatory monitoring", "Known causes"]]]) {
-    const c = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-24", { lang });
-    await c.waitForSelector(`${DRAWER} .mm-list li`);
+  for (const [lang, words] of [["ko", "현재 상태와 조치 방법"], ["en", "Tell me the current state of"]]) {
+    const c = await open(browser, origin, URL_24, { lang });
+    await c.waitForSelector(`${PANEL} [data-job="chat"]`);
     const sent = [];
     c.on("request", (r) => { if (r.method() === "POST" && /chat/.test(r.url())) sent.push(r.url()); });
-    await c.click(`${DRAWER} [data-open-chat-context]`);
+    await c.click(`${PANEL} [data-job="chat"]`);
     await c.waitForFunction(() => document.querySelector("#chatInput")?.value, null, { timeout: 5000 }).catch(() => {});
     const draft = await c.evaluate(() => document.querySelector("#chatInput")?.value || "");
-    check(`chat button opens the chat with a question (${lang})`, await c.locator("#chatInput").isVisible() && ["fdai.mon.al-24", ...words].every((w) => draft.includes(w)), draft);
+    check(`chat button opens the chat with a question (${lang})`, await c.locator("#chatInput").isVisible() && draft.includes("fdai.mon.al-24") && draft.includes(words), draft);
     check(`the question waits for the operator (${lang})`, sent.length === 0, sent);
     if (lang === "en") check("the English question has no Korean", !HANGUL.test(draft), draft);
     await c.context().close();
-
-    // The rules API is not a fixture here, so the test names the item the drawer would show.
-    const r = await open(browser, origin, "/governance/rules?framework=rules-all", { lang });
-    await r.evaluate(() => {
-      document.querySelector("#inspRuleId").textContent = "sub-shield.test-1";
-      document.querySelector("#inspRuleTitle").textContent = "Test rule";
-      document.querySelector("#govRuleInspector > .insp-card [data-open-chat-context]").click();
-    });
-    await r.waitForFunction(() => document.querySelector("#chatInput")?.value, null, { timeout: 5000 }).catch(() => {});
-    const ask = await r.evaluate(() => document.querySelector("#chatInput")?.value || "");
-    check(`rule chat button drafts a question about the rule (${lang})`, await r.locator("#chatInput").isVisible() && ask.includes("'Test rule'") && ask.includes("(sub-shield.test-1)") && HANGUL.test(ask) === (lang === "ko"), ask);
-    await r.context().close();
   }
-  const source = fs.readFileSync(path.join(ROOT, "templates/governance/scripts/02b-mandatory-monitoring.js"), "utf8");
-  const unnamed = [...new Set(CATALOG.flatMap((c) => c.mitre_techniques))].filter((id) => !source.includes(`"${id}": "`));
-  check("every MITRE technique has a name", unnamed.length === 0, unnamed);
   const p = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring&control=fdai.mon.al-22", { lang: "en", readiness: OFFLINE }, { width: 390, height: 844 });
-  await p.waitForSelector(`${DRAWER} .insp-card`);
-  await p.waitForSelector("#govMandatoryLive [role=alert]", { state: "attached" });
-  await shot(p, "definition-drawer-narrow-offline-en", "body");
-  const en = `${await p.innerText("#govMandatoryPane")}\n${await p.innerText("#govMandatoryInspector")}\n${await p.innerText("#govMandatoryDrawerTitle")}`;
+  await loaded(p, "it is unknown whether they run now");
+  await shot(p, "definition-panel-narrow-offline-en", "body");
+  const en = await p.evaluate(() => document.querySelector("#rx").textContent);
   check("English definitions have no Korean", !HANGUL.test(en), en.match(/.{0,20}[\uAC00-\uD7A3].{0,20}/)?.[0]);
-  check("tab label follows the language", (await p.innerText("#govRulesTabMandatory")).startsWith("Mandatory monitoring"));
-  check("offline states are unknown and not counted", en.includes("Live state unknown") && !/\bWorking\b/.test(en) && await p.locator("#govMandatoryStateFilter").isHidden());
-  await p.click("#govRuleInspector [data-float-close]");
-  check("definitions fit a narrow screen", await fits(p, "#govMandatoryPane"));
-  await shot(p, "definition-narrow-offline-en", "#govMandatoryPane");
+  check("offline states are unknown and not counted", en.includes("Unknown, because the monitoring service did not answer.") && !en.includes("of them are running") && await p.locator('#rx [data-fset^="s="]').count() === 0);
+  await p.click("#rx [data-close]");
+  check("definitions fit a narrow screen", await fits(p, "#rx"));
+  await shot(p, "definition-narrow-offline-en", "#rx");
   await p.context().close();
 
   const dark = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring", { dark: true });
-  await dark.waitForSelector('[data-mm-bar="state:active"]');
-  check("no link opens no drawer", await dark.locator(DRAWER).count() === 0);
-  await shot(dark, "definition-dark", "#govMandatoryPane");
+  await loaded(dark, "먼저 설정할 것");
+  check("no link opens no panel", await dark.locator(PANEL).count() === 0);
+  await shot(dark, "definition-dark", "#rx");
   await dark.context().close();
 }
 
