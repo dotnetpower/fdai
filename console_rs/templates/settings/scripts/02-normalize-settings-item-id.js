@@ -36,6 +36,11 @@
         pendingDeepLinkItemId = null;
         return true;
       }
+      // The shared detail drawer opens the items of these panels (00e-setup-panels.js).
+      if (window.fdaiSetupPanels.owns(activePanelId, targetId)) {
+        pendingDeepLinkItemId = null;
+        return true;
+      }
       const el = findSettingsDeepLinkItem(activePanel, targetId);
       if (!el) return false;
       const subpanel = el.closest("[data-iam-subpanel]");
@@ -51,9 +56,6 @@
         activateIamSubtab("iam-azure", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("iam-policy:")) {
         activateIamSubtab("iam-matrix", { skipPersist: true, skipUrlSync: true });
-      } else if (targetId.startsWith("service:")) {
-        const disc = document.getElementById("slDiagServicesDisclosure");
-        if (disc) disc.open = true;
       }
       // R044: Automatically expand any enclosing <details> disclosure (e.g., human-role table, JSON policy)
       let anc = el.closest("details");

@@ -123,7 +123,7 @@
       ["[data-iam-decide]", "권한 요청 검토 결정", "선택한 권한 요청을 승인하거나 반려합니다. 확인 후 운영 이력에 기록하며 Entra ID 앱 역할 반영을 별도 확인합니다."],
       ["[data-mem-del-ask], [data-mem-del-yes]", "선택한 메모 삭제 요청", "2단계 확인 후 선택한 운영 메모의 삭제 요청을 제출합니다. 다른 메모와 원본 운영 근거는 대상이 아닙니다."],
       ["[data-mem-extend]", "선택한 메모 기한 연장 요청", "선택한 운영 메모의 보존 기한을 14일 연장하도록 요청합니다. 실제 기한은 다시 불러온 기록으로 확인합니다."],
-      ["#slMemoryResetBtn, #slCollectorResetBtn, #slIamUserResetBtn, [data-sl-memory-reset]", "화면 필터 초기화", "검색어와 범위 필터만 초기화합니다. 저장된 데이터는 삭제하거나 변경하지 않습니다."],
+      ["#slMemoryResetBtn, #slCollectorToolbarResetBtn, #slIamUserResetBtn, [data-sl-memory-reset]", "화면 필터 초기화", "검색어와 범위 필터만 초기화합니다. 저장된 데이터는 삭제하거나 변경하지 않습니다."],
       ["[data-sl-webhook-test], #slWebhookProbeBtn, #slA1TestBtn", "연결 안전 경계 검사", "입력한 연결의 안전 경계를 검사합니다. 원격 전송 미측정과 경계 검증 결과를 구분하며 연결 성공을 추정하지 않습니다."],
       ["#slA1PlanBtn", "승인 연결 계획 질문", "채팅에 보호 계획 작성 요청을 넣습니다. 승인 채널을 활성화하거나 서버에 계획을 저장하지 않습니다."],
       ["[data-sl-switch]", "저장 전 설정 입력", "현재 패널의 입력값만 바꿉니다. 별도의 저장 요청과 서버 검증 전에는 계정 또는 운영 정책에 반영하지 않습니다."],
@@ -291,7 +291,6 @@
       const safeTone = ["live", "sre", "sec", "human", "neutral"].includes(tone) ? tone : "neutral";
       const useInline = badgeEl.classList.contains("cs-status-inline") || [
         "slGeneralStatusBadge",
-        "slEnvCollectorUnmeasured",
         "slModelsStatusBadge",
         "slIamAzureGroupBadge",
         "slIamPendingCount",
@@ -792,8 +791,6 @@
       const effective = Boolean(active) && !isReducedMotionActive();
       [
         "slLiveBoundaryBar",
-        "slEnvVenueStrip",
-        "slDiagVenueStrip",
         "slIntegrationsDbSummary"
       ].forEach((id) => {
         const el = document.getElementById(id);
@@ -1175,99 +1172,6 @@
           ]
         };
       }
-      if (itemId.startsWith("prov:") || itemId.startsWith("stage-")) {
-        const heading = el?.querySelector("strong")?.textContent?.trim() || "배포 단계";
-        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "배포 재생 근거 및 선행 검증 단계입니다.";
-        const badge = el?.querySelector(".cs-status-inline, .cs-badge")?.textContent?.trim() || "확인 중";
-        const isDone = rowSays(badge, "정상", "통과", "완료");
-        const rawRunId = document.getElementById("slProvRunId")?.textContent?.trim() || "";
-        const prog = document.getElementById("slProvProgressSummary")?.textContent?.trim() || "미측정";
-        const pathTitle = document.getElementById("slProvPathTitle")?.textContent?.trim() || "배포 경로";
-        const progVal = rawRunId && rawRunId !== "-" ? `${prog} (${rawRunId})` : prog;
-        return {
-          itemId,
-          title: heading,
-          subtitle: "배포 관리 · 단계 검증",
-          badgeText: badge,
-          badgeTone: isDone ? "live" : "neutral",
-          body: subText,
-          facts: [
-            ["선택 배포 경로", pathTitle],
-            ["전체 진행률", progVal],
-            ["조치 가이드", isDone ? "" : "실행 환경이나 관제 범위 화면에서 빠진 조건을 채우세요."]
-          ],
-          techFacts: [],
-          footerLinks: [
-            { href: "/settings/scope", label: "관제 범위 설정 →" },
-            { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
-            { href: "/settings/diagnostics", label: "시스템 상태 진단 →" }
-          ]
-        };
-      }
-      if (itemId.startsWith("service:")) {
-        const svcKey = itemId.slice("service:".length);
-        const cells = Array.from(el?.querySelectorAll("td") || []).map((td) => td.textContent.trim());
-        const koName = cells[0] || slHumanize.serviceName(svcKey);
-        const portTxt = cells[1] || "포트 미지정";
-        const httpTxt = cells[2] && cells[2] !== "-" ? cells[2] : "미응답 (로컬 포트 비활성)";
-        const p95Txt = cells[3] && cells[3] !== "-" ? cells[3] : "미측정";
-        const rssTxt = cells[4] && cells[4] !== "-" ? cells[4] : "미측정";
-        const upTxt = cells[5] && cells[5] !== "-" ? cells[5] : "미측정";
-        const statusTxt = cells[6] || "확인 중";
-        const isLiveHealthy = rowSays(statusTxt, "정상");
-        const diagTs = document.getElementById("slDiagTimestamp")?.textContent?.trim();
-        const obsLabel = diagTs && diagTs !== "-" ? diagTs : nowTime();
-        return {
-          itemId,
-          title: koName,
-          subtitle: "시스템 상태 진단 · 서비스",
-          badgeText: statusTxt,
-          badgeTone: isLiveHealthy ? "live" : "neutral",
-          body: slHumanize.serviceDesc(svcKey),
-          facts: [
-            ["응답 시간", isLiveHealthy ? p95Txt : ""],
-            ["메모리 사용량", isLiveHealthy ? rssTxt : ""],
-            ["가동 시간", isLiveHealthy ? upTxt : ""],
-            ["최근 확인", obsLabel],
-            ["조치 가이드", isLiveHealthy ? "" : "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요."]
-          ],
-          stateText: isLiveHealthy ? "정상으로 응답하고 있습니다." : `응답을 확인하지 못했습니다.`,
-          techFacts: [["서비스 이름", svcKey], ["상태 확인 주소", `${portTxt} /healthz`], ["HTTP 응답", httpTxt]],
-          footerLinks: [
-            { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
-            { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
-          ]
-        };
-      }
-      if (itemId.startsWith("infra:")) {
-        const cid = itemId.slice("infra:".length);
-        const heading = el?.querySelector("strong")?.textContent?.trim() || cid;
-        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "핵심 인프라 연결 상태입니다.";
-        const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "진단 대기";
-        const isHealthy = rowSays(badge, "정상");
-        const diagTs = document.getElementById("slDiagTimestamp")?.textContent?.trim();
-        const obsLabel = diagTs && diagTs !== "-" ? diagTs : nowTime();
-        const checkGuide = cid === "postgres"
-          ? ".fdai/local-runtime.env 및 localhost:5432 연결 상태를 확인하세요."
-          : (cid === "event-bus" ? "PostgreSQL 연결과 쓰기 권한을 확인하세요." : "점검 결과를 확인한 뒤 [지금 다시 진단]을 누르세요.");
-        return {
-          itemId,
-          title: heading,
-          subtitle: "시스템 상태 진단 · 핵심 인프라",
-          badgeText: badge,
-          badgeTone: isHealthy ? "live" : "neutral",
-          body: subText,
-          facts: [
-            ["최근 확인", obsLabel],
-            ["확인 포인트", isHealthy ? "" : checkGuide]
-          ],
-          techFacts: [],
-          footerLinks: [
-            { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
-            { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
-          ]
-        };
-      }
       if (itemId.startsWith("deliv:")) {
         const delivId = itemId.slice("deliv:".length);
         const cells = Array.from(el?.querySelectorAll("td") || []).map((td) => td.textContent.trim());
@@ -1332,35 +1236,6 @@
           footerLinks: [
             { href: "/settings/integrations?tab=delivery", label: "알림 전송 이력 · 브레이커 →" },
             { href: "/settings/models", label: "AI 모델 · OCR 확인 →" }
-          ]
-        };
-      }
-      if (itemId.startsWith("collector:")) {
-        const rawId = itemId.slice("collector:".length);
-        const heading = el?.querySelector("strong")?.textContent?.trim() || slHumanize.probeName(rawId);
-        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || slHumanize.probeDesc(rawId);
-        const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim() || "확인 중";
-        const isLive = rowSays(badge, "정상");
-        const guide = rawId.startsWith("audit.")
-          ? "PostgreSQL 연결을 확인하고, 운영 이력 화면에서 끊어진 기록이 있는지 확인하세요."
-          : (rawId.startsWith("identity.") ? "로그인 설정 값(테넌트, 앱 ID)이 채워져 있는지 확인하세요."
-            : (rawId.startsWith("agent-events.") ? "PostgreSQL 연결과 쓰기 권한을 확인하세요."
-              : "수집기의 로그인 정보와 환경변수를 확인한 뒤 [상태 다시 확인]을 누르세요."));
-        return {
-          itemId,
-          title: heading,
-          subtitle: "실행 환경 · 수집기 점검",
-          badgeText: badge,
-          badgeTone: isLive ? "live" : "neutral",
-          body: subText,
-          facts: [
-            ["실행 환경", document.getElementById("slEnvVenue")?.textContent?.trim() || modeTag],
-            ["조치 가이드", isLive ? "" : guide]
-          ],
-          techFacts: [],
-          footerLinks: [
-            { href: buildCrossPanelUrl("settings-diagnostics", "infra:postgres"), label: "시스템 상태 진단 →" },
-            { href: "/settings/scope", label: "관제 범위 설정 →" }
           ]
         };
       }
@@ -1465,40 +1340,6 @@
           techFacts: [],
           footerLinks: [
             { href: buildCrossPanelUrl("ontology", null), label: "온톨로지 탐색기 →" }
-          ]
-        };
-      }
-      if (itemId.startsWith("onb:")) {
-        const heading = el?.querySelector("strong")?.textContent?.trim() || "초기 설정 점검 항목";
-        const subText = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "관제 준비 항목의 실측 점검 상태입니다.";
-        const badge = el?.querySelector(".cs-status-inline")?.textContent?.trim() || "확인 필요";
-        const isDone = rowSays(badge, "완료");
-        const scopeSummary = document.getElementById("slAzScopeSummary")?.textContent?.trim()
-          || document.getElementById("slAzScopeBadgeText")?.textContent?.trim()
-          || "확인 중";
-        return {
-          itemId,
-          title: heading,
-          subtitle: "관제 범위 · 초기 설정 확인",
-          badgeText: badge,
-          badgeTone: isDone ? "live" : "sre",
-          body: subText,
-          facts: [
-            ["연결된 Azure 범위", scopeSummary],
-            ["전체 완료율", document.getElementById("slOnbPercentText")?.textContent?.trim() || "미측정"],
-            ["빠진 리소스", document.getElementById("slOnbMissingRes")?.textContent?.trim() || "미측정"],
-            ["빠진 권한", document.getElementById("slOnbMissingRole")?.textContent?.trim() || "미측정"],
-            ["다음 조치", isDone ? "" : "사용자 · 권한 화면이나 배포 관리 화면에서 빠진 항목을 채우세요."]
-          ].filter(([k]) => {
-            // Each checklist row shows its own fact; only the overall row shows all of them.
-            const own = { "onb-db-2": "빠진 리소스", "onb-db-3": "빠진 권한", "onb-db-4": "연결된 Azure 범위", "onb-db-5": "전체 완료율" }[itemId.replace(/^onb:/, "")];
-            return !own || k === own || k === "다음 조치";
-          }),
-          techFacts: [],
-          footerLinks: [
-            { href: "/settings/iam", label: "사용자 · 권한 설정 →" },
-            { href: "/settings/provision", label: "배포 관리 확인 →" },
-            { href: "/settings/environment", label: "실행 환경 · 수집기 →" }
           ]
         };
       }

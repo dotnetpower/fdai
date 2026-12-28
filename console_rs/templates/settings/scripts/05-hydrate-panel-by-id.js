@@ -105,20 +105,15 @@
       if (topPulse) sh.pulse(topPulse, 1150);
 
       if (panelId === "settings-environment") {
-        sh.border(document.getElementById("slEnvVenueStrip"), 1150);
-        sh.pulse(document.getElementById("slEnvLivePulse"), 1150);
         const liveCards = document.querySelectorAll('#slCollectorList [data-collector-status="live"]');
         const cap = isDelta ? liveCards.length : Math.min(liveCards.length, 3);
         for (let i = 0; i < cap; i++) sh.bg(liveCards[i], 1100);
       } else if (panelId === "settings-provision") {
-        sh.border(document.getElementById("slProvCoverageStrip"), 1150);
         sh.pulse(document.getElementById("slProvStageStatus"), 1150);
       } else if (panelId === "settings-scope") {
         sh.border(document.getElementById("slAzScopeCard"), 1150);
         sh.pulse(document.getElementById("slOnbStatusBadge"), 1150);
       } else if (panelId === "settings-diagnostics") {
-        sh.border(document.getElementById("slDiagVenueStrip"), 1150);
-        sh.pulse(document.getElementById("slDiagLivePulse"), 1150);
         const pgCard = document.querySelector('#slDiagInfraGrid [data-infra-id="postgres"]');
         if (pgCard) {
           sh.border(pgCard, 1200);
@@ -126,7 +121,7 @@
         }
         if (isDelta) {
           document.querySelectorAll("#slDiagServiceTbody tr").forEach((tr) => sh.bg(tr, 1050));
-          document.querySelectorAll("#slDiagInfraGrid .sl-infra-card:not(.is-unmeasured)").forEach((c) => sh.bg(c, 1050));
+          document.querySelectorAll("#slDiagInfraGrid [data-infra-id]").forEach((c) => sh.bg(c, 1050));
         }
       } else if (panelId === "settings-models") {
         sh.pulse(document.getElementById("slModelsStatusBadge"), 1150);
@@ -166,7 +161,6 @@
       if (!lastLivePulseRxMs || !lastLivePulsePayload) return;
       if (lastLivePulsePayload.measurement_status !== "measured") return;
       const age = formatRelativeAgeKo(lastLivePulseRxMs);
-      const clockWithAge = age ? `${lastLiveClockStr} · ${age}` : lastLiveClockStr;
       const lat = typeof lastLivePulsePayload.db_latency_ms === "number" ? `${lastLivePulsePayload.db_latency_ms}ms` : "미측정";
       const topPulse = document.getElementById("slLivePulseSummary");
       if (topPulse) {
@@ -175,10 +169,6 @@
         topPulse.setAttribute("data-ut-tip", pulseText);
         document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
       }
-      const envChecked = document.getElementById("slEnvCheckedAt");
-      if (envChecked && lastLiveClockStr) envChecked.textContent = clockWithAge;
-      const diagTs = document.getElementById("slDiagTimestamp");
-      if (diagTs && lastLiveClockStr) diagTs.textContent = clockWithAge;
     }
 
     function ensureRelativeClockTicker() {
@@ -267,7 +257,6 @@
       const measured = payload.measurement_status === "measured";
       syncStreamingMarks(measured);
       const lat = typeof payload.db_latency_ms === "number" ? `${payload.db_latency_ms}ms` : "미측정";
-      const auditTotal = payload.audit_total != null ? Number(payload.audit_total).toLocaleString() : "-";
       const pulseLine = measured
         ? `실시간 연결됨 · DB 응답 ${lat}`
         : "실시간 미연결";
@@ -278,25 +267,6 @@
         topPulse.textContent = pulseText;
         topPulse.setAttribute("data-ut-tip", pulseText);
         document.getElementById("slHeaderLiveChip")?.setAttribute("data-ut-tip", pulseText);
-      }
-
-      const envPulse = document.getElementById("slEnvLivePulse");
-      if (envPulse) envPulse.textContent = pulseLine;
-      const envChecked = document.getElementById("slEnvCheckedAt");
-      if (envChecked && measured) envChecked.textContent = `${lastLiveClockStr} · 방금 전`;
-
-      const diagPulse = document.getElementById("slDiagLivePulse");
-      const pgInfo = lastDiagnosticsPayload?.infrastructure?.postgres;
-      const dbSizePart = pgInfo?.database_size ? ` · ${pgInfo.database_size}` : "";
-      if (diagPulse) diagPulse.textContent = measured
-        ? `실시간 연결됨 · DB 응답 ${lat}${dbSizePart}`
-        : "실시간 미연결";
-      const diagTs = document.getElementById("slDiagTimestamp");
-      if (diagTs && measured) diagTs.textContent = `${lastLiveClockStr} · 방금 전`;
-
-      const pgSub = document.querySelector('#slDiagInfraGrid [data-infra-id="postgres"] .wb-item-sub');
-      if (pgSub && measured) {
-        pgSub.textContent = `실시간 연결됨 · DB 응답 ${lat}${dbSizePart} · 감사 기록 ${auditTotal}건`;
       }
 
       const activePid = getActivePanelId();
@@ -1391,12 +1361,6 @@
       if (lastLivePulseRxMs) {
         lastLiveClockStr = nowTime(lastLivePulseRxMs);
         refreshRelativeClockLabels();
-      } else {
-        const ts = nowTime();
-        const envChecked = document.getElementById("slEnvCheckedAt");
-        if (envChecked) envChecked.textContent = ts;
-        const diagTs = document.getElementById("slDiagTimestamp");
-        if (diagTs) diagTs.textContent = ts;
       }
     });
 

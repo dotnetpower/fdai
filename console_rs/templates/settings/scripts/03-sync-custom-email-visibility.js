@@ -39,151 +39,6 @@
       });
     });
 
-    /* The page ships without service rows, because a row in the template would claim a service that was not checked.
-       The rows come from the answer; without one, a single row says why there is nothing to show. */
-    function renderDiagnosticsServiceRows(services, emptyText) {
-      const tbody = document.getElementById("slDiagServiceTbody");
-      if (!tbody) return;
-      const keys = services.map((svc) => String(svc.service || ""));
-      const shown = Array.from(tbody.rows).map((tr) => tr.getAttribute("data-diag-service"));
-      if (keys.length && keys.length === shown.length && keys.every((key) => shown.includes(key))) return;
-      if (!keys.length) {
-        if (shown.some(Boolean)) return;
-        const cell = document.createElement("td");
-        cell.colSpan = 7;
-        cell.className = "cell-muted";
-        cell.textContent = emptyText;
-        const tr = document.createElement("tr");
-        tr.append(cell);
-        tbody.replaceChildren(tr);
-        return;
-      }
-      tbody.replaceChildren(...services.map((svc, idx) => {
-        const tr = document.createElement("tr");
-        tr.setAttribute("data-diag-service", keys[idx]);
-        const cells = [["cell-strong"], ["cell-mono"], ["cell-num", "data-diag-http"], ["cell-num", "data-diag-p95"],
-          ["cell-num", "data-diag-rss"], ["cell-num", "data-diag-uptime"], ["", "data-diag-status"]];
-        tr.append(...cells.map(([cls, attr]) => {
-          const td = document.createElement("td");
-          if (cls) td.className = cls;
-          if (attr) td.setAttribute(attr, "");
-          return td;
-        }));
-        tr.cells[1].textContent = svc.port != null ? `:${svc.port}` : "-";
-        return tr;
-      }));
-    }
-
-    function renderDiagnosticsUnmeasured(reasonText) {
-      const reason = reasonText || "진단 API 미연결 (미수집)";
-      const obsNow = nowTime();
-      const healthyCnt = document.getElementById("slDiagHealthyCount");
-      if (healthyCnt) healthyCnt.textContent = "미연결 (로컬 서비스 6종 미기동)";
-      const tsEl = document.getElementById("slDiagTimestamp");
-      if (tsEl) tsEl.textContent = "-";
-      const diagPulse = document.getElementById("slDiagLivePulse");
-      if (diagPulse) diagPulse.textContent = reasonText || "미연결";
-      renderDiagnosticsServiceRows([], reason);
-      document.querySelectorAll("#slDiagServiceTable tr[data-diag-service]").forEach((tr) => {
-        const svcKey = String(tr.getAttribute("data-diag-service") || "");
-        const itemId = `service:${svcKey}`;
-        const koName = slHumanize.serviceName(svcKey);
-        const portTxt = tr.cells?.[1]?.textContent?.trim() || "포트 미지정";
-        const httpCell = tr.querySelector("[data-diag-http]");
-        const p95Cell = tr.querySelector("[data-diag-p95]");
-        const rssCell = tr.querySelector("[data-diag-rss]");
-        const upCell = tr.querySelector("[data-diag-uptime]");
-        const statusCell = tr.querySelector("[data-diag-status]");
-        if (httpCell) httpCell.textContent = "-";
-        if (p95Cell) p95Cell.textContent = "-";
-        if (rssCell) rssCell.textContent = "-";
-        if (upCell) upCell.textContent = "-";
-        renderStatusBadge(
-          statusCell,
-          "neutral",
-          "미연결",
-          "미측정 상태",
-          "진단 응답을 아직 수신하지 못했습니다."
-        );
-        slItemRegistry.set(itemId, {
-          itemId,
-          title: koName,
-          subtitle: "시스템 상태 진단 · 서비스",
-          badgeText: "미연결",
-          badgeTone: "neutral",
-          body: slHumanize.serviceDesc(svcKey),
-          facts: [
-            ["확인하지 못한 이유", reason],
-            ["최근 확인", obsNow],
-            ["조치 가이드", "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요."]
-          ],
-          stateText: "진단 응답을 아직 받지 못했습니다.",
-          techFacts: [["서비스 이름", svcKey], ["상태 확인 주소", `${portTxt} /healthz`]],
-          footerLinks: [
-            { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
-            { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
-          ]
-        });
-      });
-      const infraGrid = document.getElementById("slDiagInfraGrid");
-      if (infraGrid) {
-        const defaults = [
-          ["postgres", "PostgreSQL 상태 저장소", "/azure-icons/postgresql.svg"],
-          ["event-bus", "에이전트 이벤트 저장소", "/azure-icons/monitor.svg"],
-          ["ontology-cache", "온톨로지 · 카탈로그 런타임", "/azure-icons/cache-redis.svg"],
-          ["identity-keyvault", "로그인 인증 설정 · 운영 이력", "/azure-icons/key-vault.svg"]
-        ];
-        const frag = document.createDocumentFragment();
-        defaults.forEach(([id, name, ico]) => {
-          const itemId = `infra:${id}`;
-          const card = document.createElement("div");
-          card.className = "sl-infra-card is-unmeasured sl-selectable";
-          card.setAttribute("data-infra-id", id);
-          card.setAttribute("data-sl-item-id", itemId);
-          card.tabIndex = 0;
-          const pair = document.createElement("div");
-          pair.className = "sl-icon-pair";
-          const img = document.createElement("img");
-          img.className = "sl-az-ico";
-          img.src = ico;
-          img.alt = "";
-          const info = document.createElement("div");
-          const strong = document.createElement("strong");
-          strong.textContent = name;
-          const sub = document.createElement("div");
-          sub.className = "wb-item-sub";
-          sub.textContent = reasonText || "미수집 (수집기 미연결)";
-          info.appendChild(strong);
-          info.appendChild(sub);
-          pair.appendChild(img);
-          pair.appendChild(info);
-          const badge = document.createElement("span");
-          setBadgeElement(badge, "neutral", "미측정");
-          card.appendChild(pair);
-          card.appendChild(badge);
-          frag.appendChild(card);
-          slItemRegistry.set(itemId, {
-            itemId,
-            title: name,
-            subtitle: "시스템 상태 진단 · 핵심 인프라",
-            badgeText: "진단 대기",
-            badgeTone: "neutral",
-            body: `${name} 연결 프로브가 아직 수집되지 않았습니다 (${reason}).`,
-            facts: [
-              ["연결 상태", `미연결 (${reason})`],
-              ["최근 확인", obsNow],
-              ["확인 포인트", id === "postgres" ? ".fdai/local-runtime.env 및 localhost:5432 기동 상태를 확인하세요." : "인프라 기동 후 [지금 다시 진단]을 실행하세요."]
-            ],
-            techFacts: [],
-            footerLinks: [
-              { href: "/settings/environment", label: "실행 환경 · 수집기 →" }
-            ]
-          });
-        });
-        infraGrid.replaceChildren(frag);
-      }
-    }
-
     let lastDiagnosticsPayload = null;
     let diagProbeSeq = 0;
     let diagAbortController = null;
@@ -218,321 +73,33 @@
       if (!res.ok || !res.data) {
         if (fromPulse) return null;
         lastDiagnosticsPayload = null;
-        renderDiagnosticsUnmeasured("진단 API 미연결 (미수집)");
-        showPanelRecoveryError(
-          diagBody,
-          `실시간 진단 API에 연결할 수 없습니다 (${res.status || "네트워크 단절"}). 기존 화면은 안전한 읽기 전용 상태로 유지됩니다.`,
-          () => refreshDiagnosticsProbe(false)
-        );
-        if (!silent) toast(`진단 프로브 미연결 · ${ts}`);
+        window.fdaiSetupPanels.fail("diagnostics", { status: res.status }, () => refreshDiagnosticsProbe(false));
+        if (!silent) toast(window.FdaiParts.tx(`진단 결과를 불러오지 못했습니다 · ${ts}`, `The check result could not be loaded · ${ts}`));
         return;
       }
-      const nextSig = computeStablePayloadSignature(res.data);
-      if (fromPulse && nextSig && panelPayloadSignatures.get("settings-diagnostics") === nextSig) {
-        lastDiagnosticsPayload = res.data;
-        return res.data;
-      }
-      if (nextSig) panelPayloadSignatures.set("settings-diagnostics", nextSig);
       lastDiagnosticsPayload = res.data;
-      const tsEl = document.getElementById("slDiagTimestamp");
-      if (tsEl) tsEl.textContent = ts;
-      if (Array.isArray(res.data.services)) {
-        const healthyCnt = document.getElementById("slDiagHealthyCount");
-        if (healthyCnt) healthyCnt.textContent = window.fdaiSettingsFacts.serviceHealthText(res.data);
-        renderDiagnosticsServiceRows(res.data.services, "점검한 서비스가 없습니다.");
-        res.data.services.forEach((svc) => {
-          const svcKey = String(svc.service || "");
-          const tr = document.querySelector(`#slDiagServiceTable tr[data-diag-service="${svcKey}"]`);
-          if (!tr) return;
-          const itemId = `service:${svcKey}`;
-          tr.classList.add("sl-selectable");
-          tr.setAttribute("data-sl-item-id", itemId);
-          tr.tabIndex = 0;
-          const koName = slHumanize.serviceName(svcKey);
-          const nameCell = tr.querySelector("td.cell-strong");
-          if (nameCell) nameCell.textContent = koName;
-          const httpCell = tr.querySelector("[data-diag-http]");
-          const p95Cell = tr.querySelector("[data-diag-p95]");
-          const rssCell = tr.querySelector("[data-diag-rss]");
-          const upCell = tr.querySelector("[data-diag-uptime]");
-          const statusCell = tr.querySelector("[data-diag-status]");
-          const measured = svc.measurement_state === "measured";
-          const outsideInstall = !measured && svc.expected === false;
-          if (measured) {
-            if (httpCell) httpCell.textContent = svc.http_status === 200 ? "정상 (200)" : `HTTP ${svc.http_status}`;
-            if (p95Cell) {
-              const latNum = Number(svc.latency_ms);
-              const pct = Number.isFinite(latNum) ? Math.min(100, Math.max(8, Math.round((latNum / 120) * 100))) : 0;
-              const track = document.createElement("span");
-              track.className = "sl-mini-track";
-              track.setAttribute("aria-hidden", "true");
-              const fill = document.createElement("span");
-              fill.className = `sl-mini-fill${latNum > 80 ? " is-warn" : ""}`;
-              fill.style.width = `${pct}%`;
-              track.appendChild(fill);
-              p95Cell.replaceChildren(document.createTextNode(`${svc.latency_ms} ms`), track);
-            }
-            const upLabel = svc.uptime
-              ? String(svc.uptime)
-              : (svc.uptime_seconds != null
-                  ? (svc.uptime_seconds >= 3600
-                      ? `${Math.floor(svc.uptime_seconds / 3600)}h ${Math.floor((svc.uptime_seconds % 3600) / 60)}m`
-                      : (svc.uptime_seconds >= 60
-                          ? `${Math.floor(svc.uptime_seconds / 60)}m ${svc.uptime_seconds % 60}s`
-                          : `${svc.uptime_seconds}s`))
-                  : "-");
-            if (rssCell) rssCell.textContent = svc.rss_mb != null ? `${svc.rss_mb} MB` : "-";
-            if (upCell) upCell.textContent = upLabel;
-            renderStatusBadge(
-              statusCell,
-              svc.status === "healthy" ? "live" : "sre",
-              svc.status === "healthy" ? "✓ 정상" : "! 저하"
-            );
-          } else {
-            if (httpCell) httpCell.textContent = "-";
-            if (p95Cell) {
-              const unmTrack = document.createElement("span");
-              unmTrack.className = "sl-mini-track cs-track-unmeasured";
-              unmTrack.setAttribute("aria-hidden", "true");
-              p95Cell.replaceChildren(document.createTextNode("-"), unmTrack);
-            }
-            if (rssCell) rssCell.textContent = "-";
-            if (upCell) upCell.textContent = "-";
-            renderStatusBadge(
-              statusCell,
-              "neutral",
-              outsideInstall ? "- 주소 미설정" : "- 미연결",
-              outsideInstall ? "점검 대상 아님" : "미수집 상태",
-              outsideInstall
-                ? "이 설치에 서비스 주소가 없어 상태를 확인하지 않습니다."
-                : "로컬 대상 포트가 비활성 상태입니다."
-            );
-          }
-          const portLabel = svc.port != null ? `:${svc.port}` : "포트 미지정";
-          const healthPath = String(svc.healthz_path || "/healthz");
-          const connSummary = measured
-            ? (svc.status === "healthy" ? "정상으로 응답하고 있습니다." : "응답이 늦거나 비정상입니다.")
-            : (outsideInstall ? "이 설치에 서비스 주소가 없어 상태를 확인하지 않습니다." : "서비스가 응답하지 않습니다.");
-          const actionGuide = measured
-            ? (svc.status === "healthy"
-                ? ""
-                : "서비스 로그와 저장소, 이벤트 버스 연결을 점검하세요.")
-            : outsideInstall
-              ? "이 서비스를 쓰려면 주소를 설정한 뒤 다시 진단하세요."
-              : (svcKey === "fdai-core-control-plane"
-              ? "저장소와 이벤트 버스가 실행 중인지 확인한 뒤 서비스를 시작하세요."
-              : "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요.");
-          slItemRegistry.set(itemId, {
-            itemId,
-            title: koName,
-            subtitle: "시스템 상태 진단 · 서비스",
-            badgeText: measured ? (svc.status === "healthy" ? "정상 응답" : "응답 주의") : (outsideInstall ? "주소 미설정" : "미연결"),
-            badgeTone: measured ? (svc.status === "healthy" ? "live" : "sre") : "neutral",
-            body: slHumanize.serviceDesc(svcKey),
-            facts: [
-              ["응답 시간", measured && svc.latency_ms != null ? `${svc.latency_ms}ms` : ""],
-              ["메모리 사용량", measured && svc.rss_mb != null ? `${svc.rss_mb} MB` : ""],
-              ["가동 시간", measured && svc.uptime ? String(svc.uptime) : ""],
-              ["최근 확인", ts],
-              ["조치 가이드", actionGuide]
-            ],
-            stateText: connSummary,
-            techFacts: [["서비스 이름", svcKey], ["상태 확인 주소", `${portLabel} ${healthPath}`], ["HTTP 응답", svc.http_status]],
-            footerLinks: [
-              { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
-              { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
-            ]
-          });
-        });
-      }
-      const infraGrid = document.getElementById("slDiagInfraGrid");
-      const comps = res.data.infrastructure?.components;
-      if (infraGrid) {
-        if (Array.isArray(comps) && comps.length > 0) {
-          const iconMap = {
-            postgres: "/azure-icons/postgresql.svg",
-            "event-bus": "/azure-icons/monitor.svg",
-            "ontology-cache": "/azure-icons/cache-redis.svg",
-            "identity-keyvault": "/azure-icons/key-vault.svg"
-          };
-          const frag = document.createDocumentFragment();
-          comps.forEach((c) => {
-            const measured = c.measurement_status === "measured" || c.measurement_state === "measured";
-            const cid = String(c.id || "infra");
-            const itemId = `infra:${cid}`;
-            const card = document.createElement("div");
-            card.className = (measured ? "sl-infra-card" : "sl-infra-card is-unmeasured") + " sl-selectable";
-            card.setAttribute("data-infra-id", cid);
-            card.setAttribute("data-sl-item-id", itemId);
-            card.setAttribute("data-ut-title", String(c.label || cid));
-            card.setAttribute("data-ut-body", String(c.detail_ko || c.detail || (measured ? "실측 연결 확인됨" : "기동 점검 대기 중입니다.")));
-            card.setAttribute("data-ut-tone", measured ? (c.status === "healthy" ? "live" : "sre") : "neutral");
-            card.tabIndex = 0;
-            const pair = document.createElement("div");
-            pair.className = "sl-icon-pair";
-            const img = document.createElement("img");
-            img.className = "sl-az-ico";
-            img.src = iconMap[cid] || "/azure-icons/monitor.svg";
-            img.alt = "";
-            const info = document.createElement("div");
-            const strong = document.createElement("strong");
-            strong.textContent = String(c.name || cid);
-            const isEn = document.documentElement.lang === "en";
-            const detailText = window.fdaiSettingsFacts.sizeText((isEn ? (c.detail || c.detail_ko) : (c.detail_ko || c.detail))
-              || (measured ? "실측 연결 확인됨" : "기동 프로브 기록 대기 중"));
-            const sub = document.createElement("div");
-            sub.className = "wb-item-sub";
-            sub.textContent = detailText;
-            info.appendChild(strong);
-            info.appendChild(sub);
-            pair.appendChild(img);
-            pair.appendChild(info);
-            const badge = document.createElement("span");
-            const tone = !measured ? "neutral" : (c.status === "healthy" ? "live" : "sre");
-            const label = !measured ? "미수집" : (c.status === "healthy" ? "정상" : "주의");
-            setBadgeElement(badge, tone, label);
-            card.appendChild(pair);
-            card.appendChild(badge);
-            frag.appendChild(card);
-            const infraAbout = {
-              postgres: "운영 데이터와 이력을 저장하는 데이터베이스입니다.",
-              "event-bus": "에이전트가 주고받는 이벤트를 순서대로 저장하고 전달합니다.",
-              "ontology-cache": "기록 보존 정책과 연결 도구(MCP) 목록을 담은 표입니다.",
-              "identity-keyvault": "로그인 설정이 채워져 있는지, 운영 이력 표를 읽을 수 있는지 확인합니다."
-            };
-            const infraState = !measured
-              ? "아직 점검 결과가 없습니다."
-              : (c.status === "healthy" ? "정상으로 동작하고 있습니다." : "점검에 실패했거나 응답이 늦습니다.");
-            const infraFacts = cid === "postgres" && measured ? [] : [["점검 결과", detailText]];
-            const infraTech = [["구성 요소 ID", cid]];
-            if (c.tech && typeof c.tech === "object") {
-              if (c.tech.endpoint) infraTech.push(["연결 주소", String(c.tech.endpoint)]);
-              if (c.tech.db_latency_ms != null) infraFacts.push(["응답 시간", `${c.tech.db_latency_ms}ms`]);
-              if (c.tech.database_size || c.tech.connections) {
-                infraFacts.push(["저장 용량", window.fdaiSettingsFacts.sizeText(c.tech.database_size)]);
-                infraFacts.push(["사용 중인 연결 / 최대", String(c.tech.connections || "").replace("/", " / ")]);
-              }
-              if (cid === "postgres") {
-                [["운영 이력", c.tech.audit_log_count], ["AI 호출 기록", c.tech.llm_invocation_count], ["보존 정책", c.tech.retention_policy_count]]
-                  .forEach(([k, n]) => { if (n != null) infraFacts.push([k, `${Number(n).toLocaleString()}건`]); });
-              }
-            }
-            const infraGuide = measured && c.status === "healthy"
-              ? ""
-              : (measured
-                ? "서비스 로그와 연결 설정을 확인하세요."
-                : (cid === "postgres" ? "데이터베이스가 실행 중인지, 연결 설정이 맞는지 확인하세요." : "서비스를 시작한 뒤 [지금 다시 진단]을 누르세요."));
-            infraFacts.push(["최근 확인", ts]);
-            infraFacts.push(["확인 포인트", infraGuide]);
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: String(c.name || cid),
-              subtitle: "시스템 상태 진단 · 핵심 인프라",
-              badgeText: label,
-              badgeTone: tone,
-              stateText: infraState,
-              body: infraAbout[cid] || "",
-              facts: infraFacts,
-              techFacts: infraTech,
-              footerLinks: [
-                { href: "/settings/environment", label: "실행 환경 · 수집기 →" },
-                { href: buildCrossPanelUrl("live", null), label: "실시간 관제 →" }
-              ]
-            });
-          });
-          infraGrid.replaceChildren(frag);
-        } else {
-          const emptyCard = document.createElement("div");
-          emptyCard.className = "sl-infra-card is-unmeasured";
-          const info = document.createElement("div");
-          const st = document.createElement("strong");
-          st.textContent = "핵심 인프라 프로브";
-          const sub = document.createElement("div");
-          sub.className = "wb-item-sub";
-          sub.textContent = "수집된 인프라 진단 컴포넌트가 없습니다 (미측정)";
-          info.appendChild(st);
-          info.appendChild(sub);
-          const b = document.createElement("span");
-          setBadgeElement(b, "neutral", "미측정");
-          emptyCard.appendChild(info);
-          emptyCard.appendChild(b);
-          infraGrid.replaceChildren(emptyCard);
-        }
-      }
-      const pgInfo = res.data.infrastructure?.postgres;
-      const diagPulse = document.getElementById("slDiagLivePulse");
-      if (diagPulse) {
-        if (pgInfo) {
-          const latText = pgInfo.db_latency_ms != null ? `${pgInfo.db_latency_ms}ms` : "측정됨";
-          const sizePart = pgInfo.database_size ? ` · ${pgInfo.database_size}` : "";
-          diagPulse.textContent = `실시간 연결됨 · DB 응답 ${latText}${sizePart}`;
-        } else {
-          diagPulse.textContent = "실시간 미연결";
-        }
-      }
-      const diagSections = document.getElementById("slDiagBodySections");
-      const offlineBadge = document.getElementById("slDiagOfflineSummary");
-      const svcDisc = document.getElementById("slDiagServicesDisclosure");
-      const infraMeasured = res.data.infrastructure?.measurement_status === "measured" || res.data.infrastructure?.measurement_state === "measured";
-      const allSvcsOffline = (res.data.services_measured ?? 0) === 0;
-      const infraFirst = allSvcsOffline && infraMeasured;
-      const measuredInfraCnt = Array.isArray(comps)
-        ? comps.filter((c) => c.measurement_status === "measured" || c.measurement_state === "measured").length
-        : 0;
-      const totalInfraCnt = Array.isArray(comps) && comps.length > 0 ? comps.length : 4;
-      if (diagSections) diagSections.classList.toggle("is-infra-first", infraFirst);
-      if (offlineBadge) {
-        offlineBadge.hidden = !infraFirst;
-        if (infraFirst) {
-          offlineBadge.textContent = `부분 실측: 핵심 인프라 ${measuredInfraCnt}/${totalInfraCnt} 연결 · 로컬 서비스 0/6 미기동 (인프라 우선 표시)`;
-        }
-      }
-      const diagEmptyNotice = document.getElementById("slDiagEmptyNotice");
-      if (diagEmptyNotice) {
-        diagEmptyNotice.hidden = !allSvcsOffline;
-      }
-      if (!fromPulse && svcDisc && !String(pendingDeepLinkItemId || "").startsWith("service:")) {
-        svcDisc.open = !infraFirst;
-      }
-      if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
-      if (lastOpenedDrawerItemId && (lastOpenedDrawerItemId.startsWith("service:") || lastOpenedDrawerItemId.startsWith("infra:"))) {
-        const openDr = document.getElementById("fdaiFloatDrawer");
-        if (openDr && !openDr.hidden) {
-          const escSel = typeof CSS !== "undefined" && typeof CSS.escape === "function"
-            ? CSS.escape(lastOpenedDrawerItemId)
-            : lastOpenedDrawerItemId.replace(/["\\]/g, "\\$&");
-          const activeEl = document.querySelector(`.panel-view[data-panel-id="settings-diagnostics"] [data-sl-item-id="${escSel}"]`);
-          if (activeEl) openSettingsItemDrawer(activeEl, { focus: false, push: false, userGesture: true, source: "user" });
-        }
-      }
+      window.fdaiSetupPanels.set("diagnostics", res.data);
       if (!silent) {
-        const tsElNow = document.getElementById("slDiagTimestamp");
-        if (tsElNow) tsElNow.textContent = `${ts} · 방금 확인`;
         shimmerActivePanel("settings-diagnostics", true);
-        toast(`핵심 6개 서비스 및 주요 인프라 4종 실시간 진단 완료 · ${ts}`);
+        toast(window.FdaiParts.tx(`서비스와 저장소를 다시 진단했습니다 · ${ts}`, `Services and stores checked again · ${ts}`));
       }
     }
     const diagRefreshBtn = document.getElementById("slDiagRefreshBtn");
     diagRefreshBtn?.addEventListener("click", () => runWithSubmitLock(diagRefreshBtn, async () => {
       const origLabel = diagRefreshBtn.textContent || "지금 다시 진단 ↻";
-      const fb = document.getElementById("slDiagProbeFeedback");
       diagRefreshBtn.textContent = "진단 중...";
-      if (fb) fb.textContent = "6대 핵심 서비스 및 4종 인프라 헬스 프로브 일괄 재측정 중...";
       try {
         await refreshDiagnosticsProbe(false);
-        if (fb) {
-          const healthyTxt = document.getElementById("slDiagHealthyCount")?.textContent || "확인 완료";
-          fb.textContent = `일괄 재측정 완료 (${healthyTxt}) · ${nowTime()}`;
-        }
       } finally {
         diagRefreshBtn.textContent = origLabel;
       }
     }));
     document.getElementById("slDiagCopyBtn")?.addEventListener("click", (ev) => {
+      const checkedAt = window.fdaiSetupPanels.checkedAt("diagnostics") || "미측정";
       const summary = lastDiagnosticsPayload?.redacted_support_summary
-        ? Object.assign({ checked_at: document.getElementById("slDiagTimestamp")?.textContent }, lastDiagnosticsPayload.redacted_support_summary)
+        ? Object.assign({ checked_at: checkedAt }, lastDiagnosticsPayload.redacted_support_summary)
         : {
-            checked_at: document.getElementById("slDiagTimestamp")?.textContent,
+            checked_at: checkedAt,
             engine: "pure-rust-axum",
             redacted: true,
             secrets_included: false,
@@ -542,10 +109,6 @@
       copyTextWithFeedback(ev.currentTarget, JSON.stringify(summary, null, 2), copyMsg);
       window.fdaiAnnounce?.(copyMsg);
     });
-    document.getElementById("slDiagEmptyCopyBtn")?.addEventListener("click", () => {
-      document.getElementById("slDiagCopyBtn")?.click();
-    });
-
     function filterMemory(opts) {
       const sc = document.getElementById("slMemoryScope")?.value || "all";
       const exp = document.getElementById("slMemoryExpiryFilter")?.value || "all";
@@ -817,59 +380,6 @@
       setBadgeElement(document.getElementById("slGeneralStatusBadge"), "neutral", `Live · 미측정 (${reason || "미연결"})`);
     }
 
-    function renderEnvironmentUnmeasured(reason) {
-      const msg = reason || "데이터 소스 미연결";
-      const venueEl = document.getElementById("slEnvVenue");
-      if (venueEl) venueEl.textContent = "미측정";
-      const storeEl = document.getElementById("slEnvStore");
-      if (storeEl) storeEl.textContent = "미연결";
-      const healthyEl = document.getElementById("slEnvCollectorHealthy");
-      if (healthyEl) healthyEl.textContent = "미측정";
-      setBadgeElement(document.getElementById("slEnvCollectorUnmeasured"), "neutral", "미측정 · 데이터 없음");
-      const checkedEl = document.getElementById("slEnvCheckedAt");
-      if (checkedEl) checkedEl.textContent = "-";
-      const pulseEl = document.getElementById("slEnvLivePulse");
-      if (pulseEl) pulseEl.textContent = "미연결";
-      const colTitle = document.getElementById("slCollectorSectionTitle");
-      if (colTitle) colTitle.textContent = "수집기 · 준비 프로브 상태 (미측정)";
-      const colFilter = document.getElementById("slCollectorFilter");
-      if (colFilter && colFilter.options.length >= 3) {
-        colFilter.options[0].textContent = "상태: 전체 (0)";
-        colFilter.options[1].textContent = "정상 (0)";
-        colFilter.options[2].textContent = "미수집 (0건)";
-      }
-      const listEl = document.getElementById("slCollectorList");
-      if (listEl) {
-        listEl.replaceChildren(
-          createEmptyNoticeBox("수집된 수집기 · 프로브 데이터 없음", `${msg}: 수집되지 않은 값은 0 또는 예제 데이터로 대체하지 않습니다.`)
-        );
-      }
-      const lifeBody = document.getElementById("slEnvLifecycleBody");
-      if (lifeBody) {
-        const frag = document.createDocumentFragment();
-        [
-          ["실행 환경", "미측정"],
-          ["환경 프로필 리비전", "미측정"],
-          ["DB 크기 · 활성 연결", "미연결"],
-          ["보존 정책", "미측정"],
-          ["MCP 카탈로그", "미측정"],
-          ["라이선스 상태", "미측정"]
-        ].forEach(([k, v]) => {
-          const kv = document.createElement("div");
-          kv.className = "insp-kv insp-kv-wrap";
-          const sp = document.createElement("span");
-          sp.textContent = k;
-          const st = document.createElement("strong");
-          st.textContent = v;
-          if (String(v || "").length >= 16) st.setAttribute("data-ut-tip", String(v));
-          kv.appendChild(sp);
-          kv.appendChild(st);
-          frag.appendChild(kv);
-        });
-        lifeBody.replaceChildren(frag);
-      }
-    }
-
     function renderModelsUnmeasured(reason) {
       const msg = reason || "모델 카탈로그 미연결";
       setBadgeElement(document.getElementById("slModelsStatusBadge"), "neutral", `Live · 미측정 (${msg})`);
@@ -1008,12 +518,10 @@
     // Show every field as not measured until the live reads answer.
     function applyLiveUnmeasuredBaseline() {
       renderGeneralUnmeasured("실측 조회 중");
-      renderEnvironmentUnmeasured("실측 조회 중");
       renderModelsUnmeasured("실측 조회 중");
       renderRuntimeUnmeasured("실측 조회 중");
       renderIamUnmeasured("실측 조회 중");
       renderIntegrationsUnmeasured("실측 조회 중");
-      renderDiagnosticsUnmeasured("실시간 프로브 조회 중");
       renderMemoryUnmeasured("실측 조회 중");
     }
 
@@ -1061,185 +569,10 @@
       if (res?.aborted) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         if (fromPulse) return null;
-        renderEnvironmentUnmeasured(res.data?.reason || "데이터 소스 미연결");
+        window.fdaiSetupPanels.fail("environment", { status: res.status }, () => hydrateEnvironmentPanel());
         return res.data;
       }
-      const nextSig = computeStablePayloadSignature(res.data.data);
-      if (fromPulse && nextSig && panelPayloadSignatures.get("settings-environment") === nextSig) {
-        return res.data;
-      }
-      if (nextSig) panelPayloadSignatures.set("settings-environment", nextSig);
-      const d = res.data.data;
-      const venueEl = document.getElementById("slEnvVenue");
-      if (venueEl) venueEl.textContent = slHumanize.env(d.venue);
-      const storeEl = document.getElementById("slEnvStore");
-      if (storeEl) storeEl.textContent = d.db_size ? `${d.state_store || "PostgreSQL :5432"} · ${window.fdaiSettingsFacts.sizeText(d.db_size)}` : String(d.state_store || "미측정");
-      const collectors = Array.isArray(d.collectors) ? d.collectors : [];
-      const liveCnt = collectors.filter((c) => c.status === "live").length;
-      const unmCnt = collectors.length - liveCnt;
-      const healthyEl = document.getElementById("slEnvCollectorHealthy");
-      if (healthyEl) healthyEl.textContent = collectors.length > 0 ? `${liveCnt} / ${collectors.length}` : "수집기 0건";
-      setBadgeElement(
-        document.getElementById("slEnvCollectorUnmeasured"),
-        "neutral",
-        collectors.length > 0 ? `미수집 ${unmCnt}건` : "수집된 프로브 없음"
-      );
-      const colTitle = document.getElementById("slCollectorSectionTitle");
-      if (colTitle) colTitle.textContent = `수집기 · 준비 점검 상태 (${collectors.length}건 · 실측)`;
-      const colFilter = document.getElementById("slCollectorFilter");
-      if (colFilter && colFilter.options.length >= 3) {
-        colFilter.options[0].textContent = `상태: 전체 (${collectors.length}건)`;
-        colFilter.options[1].textContent = `정상 (${liveCnt}건)`;
-        colFilter.options[2].textContent = `미수집 (${unmCnt}건)`;
-      }
-      const checkedEl = document.getElementById("slEnvCheckedAt");
-      if (checkedEl) {
-        checkedEl.textContent = d.checked_at ? slHumanize.ts(d.checked_at) : "-";
-      }
-
-      const listEl = document.getElementById("slCollectorList");
-      if (listEl) {
-        if (collectors.length > 0) {
-          // Put unmeasured/attention collectors first so issues are never buried below 15 healthy probes.
-          const orderedCollectors = collectors.slice().sort((a, b) => {
-            const aUnm = a.status !== "live" ? 0 : 1;
-            const bUnm = b.status !== "live" ? 0 : 1;
-            return aUnm - bUnm;
-          });
-          listEl.classList.toggle("sl-collector-grid", liveCnt >= 2);
-          const frag = document.createDocumentFragment();
-          orderedCollectors.forEach((c) => {
-            const isLive = c.status === "live";
-            const rawId = String(c.id || "collector");
-            const itemId = `collector:${rawId}`;
-            const koName = slHumanize.probeName(rawId, c);
-            const statusKo = slHumanize.probeStatus(c.probe_status || c.status);
-            const failKo = slHumanize.failureClass(c.failure_class);
-            const lat = typeof c.latency_ms === "number" ? `${c.latency_ms.toFixed(1)} ms` : "미측정";
-            const obsKo = c.observed_at ? slHumanize.ts(c.observed_at) : "미측정";
-
-            const box = document.createElement("div");
-            box.className = (isLive ? "sl-flat-item" : "sl-unmeasured-box") + " sl-selectable";
-            box.setAttribute("data-collector-row", "");
-            box.setAttribute("data-collector-status", isLive ? "live" : "unmeasured");
-            box.setAttribute("data-sl-item-id", itemId);
-            box.setAttribute("data-ut-title", `${koName} (${isLive ? "정상" : "미수집"})`);
-            box.setAttribute("data-ut-body", isLive ? `${slHumanize.probeDesc(rawId, c)} 최근 응답 ${lat}.` : `${slHumanize.probeDesc(rawId, c)} 누락 사유: ${failKo}`);
-            box.setAttribute("data-ut-tone", isLive ? "live" : "neutral");
-            box.tabIndex = 0;
-
-            const head = document.createElement("div");
-            head.className = "card-head";
-            const pair = document.createElement("div");
-            pair.className = "sl-icon-pair";
-            const img = document.createElement("img");
-            img.className = "sl-az-ico";
-            img.src = isLive ? "/azure-icons/monitor.svg" : "/azure-icons/storage-account.svg";
-            img.alt = "";
-            const info = document.createElement("div");
-            const title = document.createElement("strong");
-            title.textContent = koName;
-            const sub = document.createElement("div");
-            sub.className = "wb-item-sub";
-            sub.textContent = isLive
-              ? `${statusKo} · 응답 ${lat} · 관측 ${obsKo}`
-              : `미수집 · 사유: ${failKo}`;
-            info.appendChild(title);
-            info.appendChild(sub);
-            pair.appendChild(img);
-            pair.appendChild(info);
-
-            const badge = document.createElement("span");
-            badge.className = "cs-status-inline";
-            setBadgeElement(badge, isLive ? "live" : "neutral", isLive ? "정상" : "미수집");
-            head.appendChild(pair);
-            head.appendChild(badge);
-            box.appendChild(head);
-
-            const note = document.createElement("div");
-            note.className = "wb-item-sub";
-            note.textContent = isLive
-              ? slHumanize.probeDesc(rawId, c)
-              : `누락 사유: ${failKo} · 클릭하여 원인 · 조치 확인`;
-            box.appendChild(note);
-            frag.appendChild(box);
-
-            const guideByReason = {
-              case_history_unconfigured: "장애·운영 사례를 저장할 저장소를 설정하세요.",
-              billing_export_container_unconfigured: "Azure 비용 내보내기 파일이 저장되는 컨테이너를 연결하세요.",
-              cost_management_reader_missing: "구독의 비용 읽기 권한이 있는지 확인하세요."
-            };
-            const collectorGuide = isLive
-              ? ""
-              : guideByReason[c.failure_class] || (rawId.startsWith("audit.")
-                ? "PostgreSQL 연결을 확인하고, 운영 이력 화면에서 끊어진 기록을 확인하세요."
-                : (rawId.startsWith("identity.")
-                  ? "로그인 인증 환경변수(테넌트, 앱 ID)를 확인한 뒤 재점검하세요."
-                  : (rawId.startsWith("agent-events.")
-                    ? "PostgreSQL 연결과 쓰기 권한을 확인하세요."
-                    : "수집기의 로그인 정보와 환경변수를 확인한 뒤 [상태 다시 확인]을 누르세요.")));
-            slItemRegistry.set(itemId, {
-              itemId,
-              title: koName,
-              subtitle: "실행 환경 · 수집기 점검",
-              badgeText: isLive ? "정상" : "미수집",
-              badgeTone: isLive ? "live" : "neutral",
-              body: slHumanize.probeDesc(rawId, c),
-              facts: [
-                ["응답 시간", isLive && typeof c.latency_ms === "number" ? `${c.latency_ms.toFixed(1)}ms` : ""],
-                ["수집하지 못한 이유", isLive ? "" : failKo],
-                ["마지막 확인", c.observed_at ? slHumanize.ts(c.observed_at) : (isLive && d.checked_at ? slHumanize.ts(d.checked_at) : "")],
-                ["조치 가이드", collectorGuide]
-              ],
-              stateText: isLive ? "점검을 정상으로 통과했습니다." : "아직 수집하지 못하고 있습니다.",
-              techFacts: [["점검 ID", rawId], ["실패 코드", c.failure_class]],
-              footerLinks: [
-                { href: buildCrossPanelUrl("settings-diagnostics", "infra:postgres"), label: "시스템 상태 진단 →" },
-                { href: "/settings/scope", label: "관제 범위 설정 →" }
-              ]
-            });
-          });
-          listEl.replaceChildren(frag);
-          filterCollectors();
-        } else {
-          listEl.replaceChildren(
-            createEmptyNoticeBox("수집된 기동 점검 기록 없음", "수집된 기동 점검 기록이 0건입니다.")
-          );
-        }
-      }
-
-      const lifeBody = document.getElementById("slEnvLifecycleBody");
-      if (lifeBody) {
-        const frag = document.createDocumentFragment();
-        const dbConnTxt = d.db_size
-          ? (d.db_active_connections != null ? `${d.db_size} · 활성 연결 ${d.db_active_connections}개` : d.db_size)
-          : "미측정";
-        const rows = [
-          ["에디션", window.fdaiSettingsFacts.editionText(res.data.installation?.edition)[0]],
-          ["배포 리비전", res.data.installation?.revision || "미측정"],
-          ["실행 환경", slHumanize.env(d.venue)],
-          ["환경 프로필 리비전", d.environment_profile?.revision != null ? `리비전 ${d.environment_profile.revision}` : "미측정"],
-          ["저장소 용량 · 연결", dbConnTxt],
-          ["운영 보존 정책", `${d.retention_policy_count ?? 0}건`],
-          ["MCP 카탈로그", d.mcp_catalog?.revision != null ? `리비전 ${d.mcp_catalog.revision}` : "미측정"],
-          ["라이선스 상태", window.fdaiSettingsFacts.licenseText(d.licensing)[0]]
-        ];
-        rows.forEach(([k, v]) => {
-          const fullVal = String(v == null ? "미측정" : v);
-          const kv = document.createElement("div");
-          kv.className = "insp-kv insp-kv-wrap";
-          const sp = document.createElement("span");
-          sp.textContent = k;
-          const st = document.createElement("strong");
-          st.textContent = fullVal;
-          if (fullVal.length >= 16 || /[/:\\]/.test(fullVal)) st.setAttribute("data-ut-tip", fullVal);
-          kv.appendChild(sp);
-          kv.appendChild(st);
-          frag.appendChild(kv);
-        });
-        lifeBody.replaceChildren(frag);
-      }
-      if (!fromPulse && pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
+      window.fdaiSetupPanels.set("environment", res.data);
       return res.data;
     }
 

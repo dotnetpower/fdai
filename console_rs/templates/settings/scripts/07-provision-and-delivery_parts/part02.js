@@ -61,44 +61,22 @@
       safeCopyJson(payload, "현재 표시 환경설정 JSON을 클립보드에 복사했습니다.");
     });
 
-    // W2-100: Environment collector toolbar reset button
-    document.getElementById("slCollectorToolbarResetBtn")?.addEventListener("click", () => {
-      const resetBtn = document.getElementById("slCollectorResetBtn");
-      if (resetBtn) {
-        resetBtn.click();
-        return;
-      }
-      const s = document.getElementById("slCollectorSearch");
-      const f = document.getElementById("slCollectorFilter");
-      if (s) { s.value = ""; s.dispatchEvent(new Event("input", { bubbles: true })); }
-      if (f) { f.value = "all"; f.dispatchEvent(new Event("change", { bubbles: true })); }
-      showToast("수집기 필터를 초기화했습니다.");
-    });
-
-    // W2-101: Provision summary JSON copy & Onboarding incomplete-only filter toggle
+    // W2-101: Provision summary JSON copy
     document.getElementById("slProvCopyJsonBtn")?.addEventListener("click", () => {
-      const selectedPath = document.querySelector("#slProvPathGrid [data-prov-path].is-selected")?.getAttribute("data-prov-path") || "hub";
-      const rows = provTabRows() || [];
+      const { path, tab, provision } = setup();
+      const rows = provision?.[tab] || [];
       const payload = {
         panel: "settings-provision",
         mode: "live",
-        section: provSection,
-        deployment_path: selectedPath,
-        run_id: document.getElementById("slProvRunId")?.textContent?.trim() || "-",
-        progress: document.getElementById("slProvProgressSummary")?.textContent?.trim() || "미측정",
-        active_tab: provTab,
-        stages: rows.map((r) => ({ id: r.id, label: r.label, tone: r.tone, badge: r.badge })),
+        section: "provision",
+        deployment_path: path,
+        run_id: provision?.run?.id || "-",
+        progress: provision ? `${provision.confirmed} / ${provision.stages.length}` : "미측정",
+        active_tab: tab,
+        stages: rows.map((r) => ({ id: r.id, label: r.title, tone: r.badge.tone, badge: r.badge.text })),
         copied_at: new Date().toISOString(),
       };
       safeCopyJson(payload, "배포 단계 요약 JSON을 클립보드에 복사했습니다.");
-    });
-
-    document.getElementById("slOnbIncompleteToggleBtn")?.addEventListener("click", (ev) => {
-      onbIncompleteOnly = !onbIncompleteOnly;
-      const btn = ev.currentTarget;
-      btn.setAttribute("aria-pressed", String(onbIncompleteOnly));
-      btn.classList.toggle("is-active", onbIncompleteOnly);
-      renderOnboardingChecklist();
     });
 
     // W2-104: IAM 3-Tier group table CSV export & IAM search Esc clear
@@ -166,37 +144,25 @@
       const payload = {
         panel: "settings-diagnostics",
         mode: "live",
-        healthy_summary: document.getElementById("slDiagHealthyCount")?.textContent?.trim() || "미측정",
-        checked_at: document.getElementById("slDiagTimestamp")?.textContent?.trim() || "미측정",
+        healthy_summary: setup().services ? `${setup().services.ok} / ${setup().services.expected}` : "미측정",
+        checked_at: window.fdaiSetupPanels.checkedAt("diagnostics") || "미측정",
         services: rows,
         redacted: true,
         secrets_included: false,
         copied_at: new Date().toISOString(),
       };
-      safeCopyJson(payload, `6대 서비스 진단 리포트 JSON(${rows.length}건)을 클립보드에 복사했습니다.`);
+      safeCopyJson(payload, `서비스 진단 리포트 JSON(${rows.length}건)을 클립보드에 복사했습니다.`);
     });
 
-    // W3-101: Collector search safe highlight + collector field column picker
-    const colSearchEl = document.getElementById("slCollectorSearch");
-    function applyCollectorHighlight() {
-      const q = (colSearchEl?.value || "").trim();
-      document.querySelectorAll("#slCollectorList [data-collector-row]").forEach((row) => {
-        row.querySelectorAll("strong, .wb-item-sub").forEach((n) => safeHighlightNode(n, q));
-      });
-    }
-    colSearchEl?.addEventListener("input", applyCollectorHighlight);
-    document.getElementById("slCollectorToolbarResetBtn")?.addEventListener("click", () => {
-      window.setTimeout(applyCollectorHighlight, 20);
-    });
+    // W3-101: Collector field column picker (00e-setup-panels.js marks the search word)
     const colPickerBtn = document.getElementById("slCollectorColPickerBtn");
     const colPickerMenu = document.getElementById("slCollectorColPickerMenu");
     if (colPickerBtn && colPickerMenu) {
       const fields = [
-        { key: "sub", label: "세부 설명", selector: ".wb-item-sub" },
-        { key: "status", label: "상태 배지", selector: ".cs-status-inline" },
-        { key: "reason", label: "차단 사유", selector: ".cs-disclosure" },
+        { key: "sub", label: "세부 설명" },
+        { key: "status", label: "상태 배지" },
+        { key: "reason", label: "차단 사유" },
       ];
-      const hiddenFields = new Set();
       const frag = document.createDocumentFragment();
       fields.forEach((f) => {
         const lbl = document.createElement("label");
@@ -204,13 +170,7 @@
         const cb = document.createElement("input");
         cb.type = "checkbox";
         cb.checked = true;
-        cb.addEventListener("change", () => {
-          if (cb.checked) hiddenFields.delete(f.key);
-          else hiddenFields.add(f.key);
-          document.querySelectorAll(`#slCollectorList [data-collector-row] ${f.selector}`).forEach((node) => {
-            node.hidden = hiddenFields.has(f.key);
-          });
-        });
+        cb.addEventListener("change", () => window.fdaiSetupPanels.toggleField(f.key, cb.checked));
         lbl.appendChild(cb);
         lbl.appendChild(el("span", "", f.label));
         frag.appendChild(lbl);
@@ -232,13 +192,13 @@
 
     // W3-102: Onboarding checklist Markdown summary copy
     document.getElementById("slOnbCopyMdBtn")?.addEventListener("click", () => {
-      const items = liveOnbItems || [];
-      const doneCnt = items.filter((it) => it.done).length;
+      const items = setup().onboarding?.rows || [];
+      const doneCnt = items.filter((it) => it.state === "ok").length;
       const pct = items.length ? Math.round((doneCnt / items.length) * 100) : 0;
       const lines = [
         `# FDAI 초기 설정 체크리스트 (${doneCnt} / ${items.length} 완료 · ${pct}%)`,
         "",
-        ...items.map((it) => `- [${it.done ? "x" : " "}] **${it.title}**${it.detail ? ` - ${it.detail}` : ""}`),
+        ...items.map((it) => `- [${it.state === "ok" ? "x" : " "}] **${it.title}** - ${it.badge.text}${it.sub ? `, ${it.sub}` : ""}`),
       ];
       safeCopyText(lines.join("\n"), "초기 설정 체크리스트 마크다운 요약을 복사했습니다.");
     });
@@ -359,24 +319,25 @@
 
     // W4-100: Collector status list JSONL export
     document.getElementById("slCollectorExportJsonlBtn")?.addEventListener("click", () => {
-      const items = Array.from(document.querySelectorAll("#slCollectorList [data-collector-row]"))
-        .filter((r) => !r.hidden)
-        .map((row) => ({
-          id: row.getAttribute("data-sl-item-id") || "",
-          status: row.getAttribute("data-collector-status") || "",
-          name: row.querySelector("strong")?.textContent?.trim() || "",
-          summary: row.querySelector(".wb-item-sub")?.textContent?.trim() || "",
-          block_reason: row.querySelector(".disc-body")?.textContent?.replace(/\s+/g, " ").trim() || "",
-        }));
+      const items = window.fdaiSetupPanels.visibleCollectors().map((r) => ({
+        id: r.id,
+        status: r.raw.state,
+        name: r.title,
+        summary: r.raw.about,
+        block_reason: r.raw.reason,
+        latency: r.raw.latency,
+        observed_at: r.raw.at,
+      }));
       safeExportJsonl("fdai-collectors.jsonl", items, `수집기 상태 ${items.length}건을 JSONL로 내보냈습니다.`);
     });
 
     // W4-101: Provision / Onboarding checklist JSONL export
     document.getElementById("slProvExportJsonlBtn")?.addEventListener("click", () => {
-      const stageRows = (provTabRows() || [])
-        .map((r) => ({ kind: `provision:${provTab}`, id: r.id, label: r.label, tone: r.tone, badge: r.badge, detail: r.detail || "" }));
-      const onbRows = (liveOnbItems || [])
-        .map((it) => ({ kind: "onboarding", id: it.id, done: Boolean(it.done), title: it.title, detail: it.detail || "" }));
+      const { tab, provision, onboarding } = setup();
+      const stageRows = (provision?.[tab] || [])
+        .map((r) => ({ kind: `provision:${tab}`, id: r.id, label: r.title, tone: r.badge.tone, badge: r.badge.text, detail: r.sub || "" }));
+      const onbRows = (onboarding?.rows || [])
+        .map((it) => ({ kind: "onboarding", id: it.id, done: it.state === "ok", title: it.title, detail: it.sub || "" }));
       const items = [...stageRows, ...onbRows];
       safeExportJsonl("fdai-provision-onboarding.jsonl", items, `배포·초기설정 항목 ${items.length}건을 JSONL로 내보냈습니다.`);
     });
@@ -577,7 +538,7 @@
         const hint = document.getElementById("slBrowserSavedHint");
         if (hint) { hint.textContent = msg; hint.hidden = false; }
         const envTzLegend = document.getElementById("slEnvTzLegend");
-        if (envTzLegend) envTzLegend.textContent = tz === "UTC" ? "· 표시 기준 시각: UTC (협정 세계시)" : "· 표시 기준 시각: KST (한국 표준시)";
+        if (envTzLegend) envTzLegend.textContent = tz === "UTC" ? "표시 기준 시각: UTC (협정 세계시)" : "표시 기준 시각: KST (한국 표준시)";
         window.fdaiAnnounce?.(msg);
         showToast(msg);
       });
@@ -591,8 +552,7 @@
       document.documentElement.setAttribute("data-display-tz", nextTz);
       syncTzButtons(nextTz);
       const envTzLegend = document.getElementById("slEnvTzLegend");
-      if (envTzLegend) envTzLegend.textContent = nextTz === "UTC" ? "· 표시 기준 시각: UTC (협정 세계시)" : "· 표시 기준 시각: KST (한국 표준시)";
-      renderProvisionTab();
+      if (envTzLegend) envTzLegend.textContent = nextTz === "UTC" ? "표시 기준 시각: UTC (협정 세계시)" : "표시 기준 시각: KST (한국 표준시)";
       renderDeliveryTab();
     });
 
@@ -689,21 +649,20 @@
 
     // W7-100: Environment unmeasured collector recovery checklist
     document.getElementById("slEnvAddChecklistBtn")?.addEventListener("click", () => {
-      const unmeasured = Array.from(document.querySelectorAll('#slCollectorList [data-collector-row][data-collector-status="unmeasured"]'))
-        .map((row) => ({
-          title: `[수집기 복구] ${row.querySelector("strong")?.textContent?.trim() || "미수집 수집기"}`,
-          detail: row.querySelector(".disc-body")?.textContent?.replace(/\s+/g, " ").trim() || "",
-        }));
-      const items = unmeasured.length ? unmeasured : [{ title: "[수집기 점검] 전체 수집기 상태 재확인" }];
+      if (!setup().collectors) return showToast(window.FdaiParts.tx("수집기 상태를 아직 불러오지 못했습니다.", "The collectors are not loaded yet."));
+      const items = setup().collectors.rows
+        .filter((r) => r.state !== "ok")
+        .map((r) => ({ title: `[수집기 복구] ${r.title}`, detail: r.raw.reason }));
+      if (!items.length) return showToast(window.FdaiParts.tx("복구할 수집기가 없습니다.", "No collector needs recovery."));
       const cnt = addRunbookChecklistItems("settings-environment", items);
       showToast(`운영 체크리스트에 수집기 복구 항목 ${fmtNumber(cnt)}건을 추가했습니다.`);
     });
 
     // W7-101: Provision batch send incomplete onboarding items to runbook checklist
     document.getElementById("slOnbSendChecklistBtn")?.addEventListener("click", () => {
-      const items = (liveOnbItems || [])
-        .filter((it) => !it.done)
-        .map((it) => ({ title: `[초기 설정] ${it.title}`, detail: it.detail || "" }));
+      const items = (setup().onboarding?.rows || [])
+        .filter((it) => it.state !== "ok")
+        .map((it) => ({ title: `[초기 설정] ${it.title}`, detail: it.sub || "" }));
       if (!items.length) {
         showToast("전송할 미완료 초기 설정 항목이 없습니다.");
         return;
@@ -746,14 +705,12 @@
 
     // W7-106: Diagnostics unhealthy service inspection checklist
     document.getElementById("slDiagAddChecklistBtn")?.addEventListener("click", () => {
-      const badRows = Array.from(document.querySelectorAll("#slDiagServiceTbody tr[data-diag-service]"))
-        .filter((tr) => !tr.querySelector(".tone-live"))
-        .map((tr) => {
-          const name = tr.children[0]?.textContent?.trim() || tr.getAttribute("data-diag-service") || "서비스";
-          const port = tr.children[1]?.textContent?.trim() || "";
-          return { title: `[서비스 점검] ${name} (${port}) 응답 상태 확인` };
-        });
-      const items = badRows.length ? badRows : [{ title: "[진단 점검] 6대 핵심 서비스 및 4종 인프라 헬스 상태 재확인" }];
+      const { services, components } = setup();
+      if (!services) return showToast(window.FdaiParts.tx("진단 결과를 아직 불러오지 못했습니다.", "The check result is not loaded yet."));
+      // A service this installation does not use is not a fault.
+      const items = services.bad.concat(components.rows.filter((r) => r.state === "check"))
+        .map((r) => ({ title: `[서비스 점검] ${r.title}${r.port ? ` (${r.port})` : ""}`, detail: r.sub || r.badge.text }));
+      if (!items.length) return showToast(window.FdaiParts.tx("점검이 필요한 서비스가 없습니다.", "No service needs a check."));
       const cnt = addRunbookChecklistItems("settings-diagnostics", items);
       showToast(`운영 체크리스트에 서비스 점검 항목 ${fmtNumber(cnt)}건을 추가했습니다.`);
     });

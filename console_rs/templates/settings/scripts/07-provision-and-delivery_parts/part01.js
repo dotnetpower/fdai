@@ -455,20 +455,6 @@
     return map[k] || String(code || "-");
   }
 
-  function humanProbeName(id, probe) {
-    const k = String(id || "").trim();
-    const fact = window.fdaiSettingsFacts.probeText(k, probe);
-    if (fact) return fact[0][0];
-    const map = {
-      "audit.append": "감사 로그 기록 점검",
-      "db.connection": "PostgreSQL 원장 연결 점검",
-      "ontology.ready": "온톨로지 스키마 준비 점검",
-      "policy.bundle": "정책 번들 무결성 점검",
-      "semantic.catalog": "시맨틱 카탈로그 로드 점검",
-    };
-    return map[k] || k || "기동 준비 프로브";
-  }
-
   function setUrlParam(patch, opts) {
     if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
       window.FdaiUrlState.set(patch, { push: opts?.push !== false });
@@ -491,21 +477,6 @@
   // 1. Settings Provision & Onboarding Panel (settings-provision)
   // =========================================================================
 
-  const PROV_PATHS = {
-    hub: {
-      title: "Hub 서명 이미지 · 7단계 배포 재생 현황",
-      desc: "다이제스트 검증 후 실패 시 임의로 소스 빌드로 우회하지 않습니다.",
-    },
-    source: {
-      title: "로컬 소스 빌드 (--source) · 7단계 배포 재생 현황",
-      desc: "Hub 독립적 1줄 소스 배포 경로입니다. 기본 30일 Trial이며 무결성 서명 키 선택 시 전체 권한으로 동작합니다.",
-    },
-    offline: {
-      title: "서명 오프라인 패키지 · 7단계 배포 재생 현황",
-      desc: "폐쇄망 반입 서명 번들의 체크섬과 공개키 서명을 검증한 뒤 배포합니다.",
-    },
-  };
-
   const CHANNEL_LABEL_KO = {
     git_ops_pull: "GitOps 자동 반영 (Flux · Argo)",
     existing_vnet_runner: "사내 망 기존 배포 서버 사용",
@@ -523,14 +494,8 @@
     Unknown: "상태 미확인",
   };
 
-  let provSection = "provision";
-  let provTab = "stages";
-  let provPath = "hub";
-  let provHasRun = false;
-  let provStageStep = 0;
-  let onbIncompleteOnly = false;
-  let liveProvTabRows = { stages: null, readiness: null, resources: null };
-  let liveOnbItems = null;
+  // The rows on the screen (00e-setup-panels.js); exports and checklists send the same rows.
+  const setup = () => window.fdaiSetupPanels.state();
   let privAksSeq = 0;
 
   function setProvSection(next, opts) {
@@ -543,10 +508,6 @@
       }
       return;
     }
-    provSection = "provision";
-    document.querySelectorAll("[data-prov-section-panel]").forEach((panel) => {
-      panel.hidden = panel.getAttribute("data-prov-section-panel") !== "provision";
-    });
   }
 
   function syncProvisionFromUrl() {
@@ -565,207 +526,6 @@
       return;
     }
     setProvSection("provision", { skipUrlSync: true });
-  }
-
-  // The selected path decides only the image stage; the other rows describe this installation now.
-  function provTabRows() {
-    const rows = liveProvTabRows[provTab];
-    if (!Array.isArray(rows) || provTab !== "stages") return rows;
-    return rows.map((r) => (r.id === "stage-3-signature" ? { ...r, ...window.fdaiSettingsFacts.signatureStage(provPath) } : r));
-  }
-
-  function renderProvisionTab() {
-    const body = document.getElementById("slProvTabBody");
-    const statusBadge = document.getElementById("slProvStageStatus");
-    const progTrack = document.getElementById("slProvProgressTrack");
-    const progFill = document.getElementById("slProvProgressFill");
-    if (!body) return;
-
-    const rows = provTabRows();
-
-    if (!Array.isArray(rows) || rows.length === 0) {
-      body.replaceChildren(
-        mkEmptyBox("수집된 배포 근거 없음 (미측정)", "상위 운영 API 또는 PostgreSQL에서 해당 배포 근거 항목이 아직 수집되지 않았습니다.")
-      );
-      if (statusBadge) {
-        statusBadge.className = "cs-badge tone-neutral";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode("미측정"));
-      }
-      if (provTab === "stages" && progTrack && progFill) {
-        progTrack.setAttribute("aria-valuenow", "0");
-        progFill.style.width = "0%";
-      }
-      return;
-    }
-
-    if (provTab === "stages") {
-      // Without a deployment run there is no progress to show, only what is in place now.
-      const hasRun = provHasRun;
-      const doneCnt = rows.filter((r) => r.tone === "live").length;
-      const pct = hasRun ? Math.round((doneCnt / rows.length) * 100) : 0;
-      if (progTrack) progTrack.setAttribute("aria-valuenow", String(pct));
-      if (progFill) progFill.style.width = `${pct}%`;
-      const sumEl = document.getElementById("slProvProgressSummary");
-      if (sumEl) {
-        sumEl.textContent = hasRun
-          ? `${fmtPercent(pct)} (${fmtNumber(doneCnt)} / ${fmtNumber(rows.length)} 단계)`
-          : `실행 기록 없음 · 현재 확인 ${fmtNumber(doneCnt)} / ${fmtNumber(rows.length)}`;
-      }
-    }
-
-    const frag = document.createDocumentFragment();
-    rows.forEach((r, idx) => {
-      const tone = safeTone(r.tone || "neutral");
-      if (r.detail) {
-        const sym = tone === "live" ? "✓" : tone === "sre" ? "●" : tone === "sec" ? "×" : "○";
-        const row = el("div", "sl-prov-stage-row sl-selectable");
-        row.setAttribute("role", "button");
-        row.setAttribute("tabindex", "0");
-        const rowId = r.id || `${provTab}-${idx + 1}`;
-        row.setAttribute("data-prov-row-id", rowId);
-        row.setAttribute("data-sl-item-id", rowId.startsWith("stage-") ? rowId : `prov:${rowId}`);
-        if (provTab === "stages" && idx === (provStageStep % rows.length)) {
-          row.classList.add("is-focused");
-        }
-        const copy = el("div", "sl-prov-stage-copy");
-        copy.appendChild(el("strong", "", `${sym} ${r.label}`));
-        copy.appendChild(el("span", "wb-item-sub", r.detail));
-        row.appendChild(copy);
-        row.appendChild(mkStatusInline(tone, r.badge || "-"));
-        row.addEventListener("click", () => {
-          provStageStep = idx;
-          renderProvisionTab();
-        });
-        row.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            provStageStep = idx;
-            renderProvisionTab();
-          }
-        });
-        frag.appendChild(row);
-      } else {
-        const kv = mkKv(r.label, mkStatusInline(tone, r.badge || "-"));
-        frag.appendChild(kv);
-      }
-    });
-    body.replaceChildren(frag);
-
-    if (statusBadge) {
-      if (provTab === "stages") {
-        const idx = (provStageStep % rows.length) + 1;
-        statusBadge.className = "cs-badge tone-live";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(`단계 ${idx} / ${rows.length}`));
-      } else if (provTab === "readiness") {
-        statusBadge.className = "cs-badge tone-live";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(`준비 프로브 ${rows.length}건`));
-      } else {
-        statusBadge.className = "cs-badge tone-live";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(`생성 리소스 ${rows.length}건`));
-      }
-    }
-  }
-
-  function renderOnboardingChecklist() {
-    const box = document.getElementById("slOnbChecklist");
-    const badge = document.getElementById("slOnbStatusBadge");
-    const track = document.getElementById("slOnbProgressTrack");
-    const fill = document.getElementById("slOnbProgressFill");
-    const pctText = document.getElementById("slOnbPercentText");
-    if (!box) return;
-
-    const items = liveOnbItems;
-    if (!Array.isArray(items) || items.length === 0) {
-      const answered = Array.isArray(items);
-      box.replaceChildren(
-        mkEmptyBox("초기 설정 점검 데이터 없음 (미측정)", answered
-          ? "초기 설정 점검 결과를 기록하는 기능이 아직 없습니다. 위의 준비 상태 카드에서 수집 상태를 확인하세요."
-          : "운영 API 응답을 받지 못해 초기 설정 점검 결과를 확인하지 못했습니다.")
-      );
-      const probeModeEl = document.getElementById("slOnbProbeModeDesc");
-      if (probeModeEl && answered) probeModeEl.textContent = "점검 상태: 미측정 (기록 기능 없음)";
-      if (badge) {
-        badge.className = "cs-badge tone-neutral";
-        badge.replaceChildren(el("span", "cs-dot"), document.createTextNode("미측정"));
-      }
-      if (track) track.setAttribute("aria-valuenow", "0");
-      if (fill) fill.style.width = "0%";
-      if (pctText) pctText.textContent = "미측정";
-      return;
-    }
-
-    const doneCount = items.filter((it) => it.done).length;
-    const pct = Math.round((doneCount / items.length) * 100);
-    if (track) track.setAttribute("aria-valuenow", String(pct));
-    if (fill) fill.style.width = `${pct}%`;
-    if (pctText) pctText.textContent = `${fmtPercent(pct)} (${fmtNumber(doneCount)} / ${fmtNumber(items.length)})`;
-    if (badge) {
-      const allDone = doneCount === items.length;
-      badge.className = `cs-badge tone-${allDone ? "live" : "sre"}`;
-      badge.replaceChildren(
-        el("span", "cs-dot"),
-        document.createTextNode(allDone ? `준비 완료 · ${doneCount} / ${items.length}` : `보완 필요 · ${doneCount} / ${items.length} 완료`)
-      );
-    }
-
-    const visibleItems = onbIncompleteOnly ? items.filter((it) => !it.done) : items;
-    if (visibleItems.length === 0) {
-      box.replaceChildren(
-        mkEmptyBox("미완료 초기 설정 항목이 없습니다", "모든 초기 설정 항목이 완료 상태로 표시되어 있습니다.")
-      );
-      return;
-    }
-
-    const frag = document.createDocumentFragment();
-    visibleItems.forEach((it, idx) => {
-      const row = el("div", "sl-onb-item sl-selectable");
-      row.setAttribute("data-sl-item-id", `onb:${it.id || idx + 1}`);
-      row.tabIndex = 0;
-      const left = el("div", "sl-onb-item-main");
-      const toggleBtn = el("button", `sl-onb-check ${it.done ? "is-done" : ""}`, it.done ? "✓" : "○");
-      toggleBtn.type = "button";
-      toggleBtn.setAttribute("aria-pressed", String(Boolean(it.done)));
-      toggleBtn.setAttribute("aria-label", `${it.title} 완료 여부 전환`);
-      toggleBtn.addEventListener("click", () => {
-        it.done = !it.done;
-        renderOnboardingChecklist();
-      });
-      const copy = el("div", "sl-onb-copy");
-      copy.appendChild(el("strong", "", it.title));
-      if (it.detail) {
-        const rawDetail = String(it.detail);
-        const shortDetail = rawDetail.replace(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-([0-9a-f]{12})/gi, (_, p1, p5) => `${p1}…${p5.slice(-4)}`);
-        const detailEl = el("span", "wb-item-sub", shortDetail);
-        if (shortDetail !== rawDetail) detailEl.setAttribute("data-ut-tip", rawDetail);
-        copy.appendChild(detailEl);
-      }
-      left.appendChild(toggleBtn);
-      left.appendChild(copy);
-      row.appendChild(left);
-
-      const right = el("div", "toolbar-inline");
-      right.appendChild(mkStatusInline(it.done ? "live" : "sre", it.done ? "완료" : "보완 필요"));
-      if (it.action === "iam") {
-        const a = el("a", "cs-btn cs-btn-sm", "IAM 설정");
-        a.href = "/settings/iam";
-        a.setAttribute("data-action-surface", "navigate");
-        right.appendChild(a);
-      } else if (it.action === "env") {
-        const a = el("a", "cs-btn cs-btn-sm", "환경 보기");
-        a.href = "/settings/environment";
-        a.setAttribute("data-action-surface", "navigate");
-        right.appendChild(a);
-      } else if (it.action === "provision") {
-        const a = el("a", "cs-btn cs-btn-sm", "배포 관리");
-        a.href = "/settings/provision";
-        a.setAttribute("data-action-surface", "navigate");
-        right.appendChild(a);
-      }
-      row.appendChild(right);
-      frag.appendChild(row);
-    });
-    box.replaceChildren(frag);
-    window.fdaiActionAffordance?.enhance?.(box);
   }
 
   async function requestObservers(path, body) {
@@ -1084,246 +844,18 @@
 
   async function hydrateProvisionAndOnboarding(opts) {
     const signal = opts?.signal;
-
-    const [provRes, onbRes] = await Promise.allSettled([
-      fetch("/api/v1/operations/provision", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-      fetch("/api/v1/operations/onboarding", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-      hydratePrivateAks(signal),
-    ]);
-
-    if (signal && signal.aborted) return;
-
-    // Provision payload hydration
-    if (provRes.status === "fulfilled" && provRes.value && typeof provRes.value === "object") {
-      const rawProv = provRes.value;
-      const d = (rawProv.data && typeof rawProv.data === "object") ? rawProv.data : rawProv;
-      const probes = Array.isArray(d?.startup_readiness?.payload?.results) ? d.startup_readiness.payload.results : [];
-      const passedProbes = probes.filter((p) => p.status === "passed" || p.status === "ok").length;
-      const totalProbes = probes.length;
-      const snaps = Array.isArray(d?.snapshots) ? d.snapshots : [];
-      const pf = Array.isArray(d?.preflight) ? d.preflight : [];
-      const ent = d?.entitlement && typeof d.entitlement === "object" ? d.entitlement : null;
-      const progRun = (d?.latest_progress_run && typeof d.latest_progress_run === "object")
-        ? d.latest_progress_run
-        : (d?.progress_run && typeof d.progress_run === "object" ? d.progress_run : null);
-      const runId = progRun?.id || progRun?.run_id || "";
-      const runLabel = progRun?.name || runId || "미측정";
-      const pfRev = pf[0]?.payload?.revision ?? null;
-      const auditProbe = probes.find((p) => p.probe_id === "audit.chain") || null;
-      const auditLinked = auditProbe?.check === "hash_links" && auditProbe.status === "passed";
-      provHasRun = Boolean(progRun);
-
-      const streamEl = document.getElementById("slProvStreamState");
-      const runIdEl = document.getElementById("slProvRunId");
-      if (streamEl) streamEl.textContent = "실시간 연결됨";
-      if (runIdEl) runIdEl.textContent = runId || "기록 없음";
-
-      const sumBody = document.getElementById("slProvSummaryBody");
-      if (sumBody) {
-        const snapTxt = snaps[0]
-          ? `${fmtNumber(snaps[0].resource_count)}개 리소스 / ${fmtNumber(snaps[0].link_count)}개 관계`
-          : "미측정";
-        const entLabel = ent?.notice && ent.notice !== "none" ? ent.notice : (ent ? "정상 권한" : "미측정");
-        const stageLabel = progRun?.stage ? humanMode(progRun.stage) : (progRun?.state ? humanMode(progRun.state) : "확인 대기");
-        const recordedAt = progRun?.recorded_at || ent?.observed_at || "";
-        const nodes = [
-          mkKv("최근 실행 상태", runId ? `${stageLabel} (${runLabel})` : "실행 기록 없음"),
-          mkKv("사전 점검 리비전", pfRev != null ? `리비전 ${fmtNumber(pfRev)}` : "미측정"),
-          mkKv("활성 스냅샷", snapTxt),
-          mkKv("사용 권한 상태", entLabel),
-        ];
-        if (probes.length > 0) {
-          nodes.push(mkKv("기동 준비 프로브", `${passedProbes} / ${totalProbes} 통과`));
-        }
-        if (recordedAt) {
-          nodes.push(mkKv("마지막 관측 시각", shortWhen(recordedAt)));
-        }
-        sumBody.replaceChildren(...nodes);
+    const read = async (name) => {
+      await window.fdaiSetupPanels.ready;
+      try {
+        const data = await window.FdaiParts.fetchJson(`/api/v1/operations/${name}`, { signal });
+        window.fdaiSetupPanels.set(name, data);
+      } catch (err) {
+        // A background refresh that fails keeps the last answer on the screen.
+        if (signal?.aborted || err?.name === "AbortError" || opts?.fromPulse) return;
+        window.fdaiSetupPanels.fail(name, err, () => read(name));
       }
-
-      liveProvTabRows.readiness = probes.map((p, idx) => {
-        const ok = p.status === "passed" || p.status === "ok";
-        const lat = typeof p.latency_ms === "number" ? `${p.latency_ms.toFixed(1)}ms` : "미측정";
-        return {
-          id: p.probe_id || `probe-${idx + 1}`,
-          label: humanProbeName(p.probe_id, p),
-          tone: ok ? "live" : "sre",
-          badge: `${ok ? "통과" : humanMode(p.status || "점검 필요")} · ${lat}`,
-        };
-      });
-
-      liveProvTabRows.stages = [
-        {
-          id: "stage-1-entitlement",
-          label: "1단계 · 라이선스 · 사용 권한 검증",
-          detail: "구독·권한 프로젝션 및 실행 범위 경계 확인",
-          tone: ent ? "live" : "neutral",
-          badge: ent ? (ent.notice === "none" ? "정상 권한 확인" : (ent.notice || "확인됨")) : "미측정",
-        },
-        {
-          id: "stage-2-preflight",
-          label: "2단계 · 배포 환경 사전 점검",
-          detail: "필수 인프라·네트워크·정책 선행 조건 검증",
-          tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pfRev ?? "-"} · ${shortWhen(pf[0]?.updated_at)}` : "기록 대기",
-        },
-        {
-          id: "stage-3-signature",
-          label: "3단계 · Hub 공개키 서명 · 다이제스트 검증",
-          detail: "hub.msfdai.com 서명 이미지 검증 · 실패 시 소스 빌드 임의 우회 금지",
-          tone: "neutral",
-          badge: "배포 실행 시 검증",
-        },
-        {
-          id: "stage-4-db-migration",
-          label: "4단계 · PostgreSQL 원장 스키마 · 기동 프로브",
-          detail: "데이터베이스 스키마·운영 이력·시맨틱 카탈로그 기동 준비 확인",
-          tone: totalProbes > 0 && passedProbes === totalProbes ? "live" : (totalProbes > 0 ? "sre" : "neutral"),
-          badge: totalProbes > 0 ? `프로브 ${passedProbes} / ${totalProbes} 통과` : "미측정",
-        },
-        {
-          id: "stage-5-inventory",
-          label: "5단계 · Azure Resource Graph 인벤토리 스냅샷",
-          detail: snaps[0]
-            ? `활성 스냅샷 기준 ${snaps[0].resource_count ?? "미측정"}개 리소스 · ${snaps[0].link_count ?? "미측정"}개 관계 적재`
-            : "인벤토리 스냅샷 수집 대기",
-          tone: snaps[0] && (snaps[0].status === "active" || snaps[0].status === "superseded") ? "live" : "neutral",
-          badge: snaps[0] ? `${humanMode(snaps[0].status)} · ${snaps[0].resource_count ?? "미측정"}개` : "미수집",
-        },
-        {
-          id: "stage-6-control-plane",
-          label: "6단계 · 제어 평면 · 관측 수집기 연결",
-          detail: "핵심 제어 루프·관측 에이전트 채널 정상 연결 확인",
-          tone: progRun ? "live" : "neutral",
-          badge: progRun ? `${runLabel} 완료` : "실행 기록 대기",
-        },
-        {
-          id: "stage-7-effect-verify",
-          label: "7단계 · 독립 효과 검증 · 운영 이력 봉인",
-          detail: "최근 운영 이력의 해시 연결만 확인합니다. 배포 효과 검증 기록은 아직 없습니다.",
-          tone: auditLinked ? "live" : (auditProbe?.status === "failed" ? "sre" : "neutral"),
-          badge: auditLinked
-            ? `최근 ${fmtNumber(auditProbe.records_checked)}건 해시 연결 확인`
-            : (auditProbe?.status === "failed" ? "운영 이력 점검 실패" : "미측정"),
-        },
-      ];
-
-      liveProvTabRows.resources = snaps.slice(0, 6).map((s, idx) => ({
-        id: s.id || `res-snap-${idx + 1}`,
-        label: `${s.source || "인벤토리 스냅샷"} #${idx + 1}`,
-        tone: s.status === "active" ? "live" : "neutral",
-        badge: `${s.resource_count ?? "미측정"}개 리소스 / ${s.link_count ?? "미측정"}개 관계`,
-      }));
-    } else {
-      liveProvTabRows = { stages: [], readiness: [], resources: [] };
-      const streamEl = document.getElementById("slProvStreamState");
-      if (streamEl) streamEl.textContent = "미연결 · 미측정";
-      const sumBody = document.getElementById("slProvSummaryBody");
-      if (sumBody) {
-        sumBody.replaceChildren(mkEmptyBox("배포 요약 미측정", "상위 운영 API에서 배포 프로젝션을 가져오지 못했습니다."));
-      }
-    }
-    renderProvisionTab();
-
-    // Onboarding payload hydration
-    if (onbRes.status === "fulfilled" && onbRes.value && typeof onbRes.value === "object") {
-      const rawOnb = onbRes.value;
-      const d = (rawOnb.data && typeof rawOnb.data === "object") ? rawOnb.data : rawOnb;
-      const onb = d?.onboarding && typeof d.onboarding === "object" ? d.onboarding : null;
-      if (!onb) {
-        liveOnbItems = [];
-      } else {
-        const missingRes = Array.isArray(onb.missing_resources) ? onb.missing_resources : [];
-        const missingRoles = Array.isArray(onb.missing_role_assignments) ? onb.missing_role_assignments : [];
-        const scopeEntries = Array.isArray(d?.effective_scope?.monitoring?.entries) ? d.effective_scope.monitoring.entries : [];
-        const subLabel = scopeEntries.length > 0
-          ? scopeEntries.map((e) => e.subscription || e.address).filter(Boolean).join(", ")
-          : "미등록";
-        const probes = Array.isArray(d?.startup_readiness?.payload?.results) ? d.startup_readiness.payload.results : [];
-        const passedProbes = probes.filter((p) => p.status === "passed" || p.status === "ok").length;
-        const totalProbes = probes.length;
-
-        const probeDesc = document.getElementById("slOnbProbeModeDesc");
-        if (probeDesc) probeDesc.textContent = `프로브 상태: ${humanMode(onb.probe_mode || "unconfigured")} · PostgreSQL 실측`;
-        const presEl = document.getElementById("slOnbPresentRes");
-        if (presEl) presEl.textContent = onb.present_resource_count != null ? `${onb.present_resource_count}개` : "미측정";
-        const missResEl = document.getElementById("slOnbMissingRes");
-        if (missResEl) {
-          missResEl.textContent = missingRes.length
-            ? `${missingRes.length}개 (${missingRes.join(", ")})`
-            : "0개 (누락 없음)";
-        }
-        const missRoleEl = document.getElementById("slOnbMissingRole");
-        if (missRoleEl) missRoleEl.textContent = `${missingRoles.length}건`;
-
-        const tupleCard = document.getElementById("slOnbMissingTupleCard");
-        if (tupleCard) {
-          if (missingRoles.length > 0) {
-            const first = missingRoles[0];
-            const roleTxt = typeof first === "string" ? first : (first?.role || JSON.stringify(first));
-            tupleCard.replaceChildren(
-              el("div", "insp-title", "누락 RBAC 3-튜플 (주체 · 역할 · 대상)"),
-              mkKv("필요 역할", roleTxt),
-              mkKv("대상 범위", subLabel, true)
-            );
-          } else {
-            tupleCard.replaceChildren(
-              el("div", "insp-title", "RBAC · 유효 범위 검증 완료"),
-              mkKv("확인된 역할", onb.present_role_count != null ? `${onb.present_role_count}개 할당 완료` : "미측정"),
-              mkKv("프로브 상태", humanMode(onb.probe_mode || "configured")),
-              mkKv("대상 범위", subLabel, true)
-            );
-          }
-        }
-
-        liveOnbItems = [
-          {
-            id: "onb-db-1",
-            done: Boolean(onb.ready && !onb.blocked),
-            title: "초기 설정 전체 상태",
-            detail: onb.ready ? "초기 설정을 마쳤습니다. 막고 있는 항목이 없습니다." : (onb.error ? `막고 있는 이유: ${onb.error}` : "아직 끝나지 않은 항목이 있습니다."),
-            action: null,
-          },
-          {
-            id: "onb-db-2",
-            done: missingRes.length === 0,
-            title: `필수 Azure 리소스 연결 (${onb.present_resource_count ?? "미측정"}개 확인 · 누락 ${missingRes.length}개)`,
-            detail: missingRes.length ? `누락 리소스: ${missingRes.join(", ")}` : "필요한 Azure 리소스를 모두 확인했습니다.",
-            action: missingRes.length ? "provision" : null,
-          },
-          {
-            id: "onb-db-3",
-            done: missingRoles.length === 0,
-            title: `Azure RBAC 역할 할당 (${onb.present_role_count ?? "미측정"}개 확인 · 누락 ${missingRoles.length}건)`,
-            detail: missingRoles.length ? `빠진 역할: ${missingRoles.join(", ")}` : "필요한 Azure 역할이 모두 할당되어 있습니다.",
-            action: missingRoles.length ? "iam" : null,
-          },
-          {
-            id: "onb-db-4",
-            done: scopeEntries.length > 0,
-            title: `관제할 Azure 범위 등록 (구독 ${scopeEntries.length}개)`,
-            detail: scopeEntries.length > 0 ? `관측 범위: ${subLabel}` : "등록된 관측 구독 범위가 없습니다.",
-            action: "env",
-          },
-          {
-            id: "onb-db-5",
-            done: totalProbes > 0 && passedProbes === totalProbes,
-            title: `서비스 시작 점검 (${totalProbes > 0 ? `${passedProbes} / ${totalProbes} 통과` : "미측정"})`,
-            detail: totalProbes > 0 ? "데이터베이스와 핵심 서비스가 제대로 시작했는지 확인합니다." : "점검 결과가 아직 없습니다.",
-            action: "env",
-          },
-        ];
-      }
-    } else {
-      liveOnbItems = null;
-      const probeDesc = document.getElementById("slOnbProbeModeDesc");
-      if (probeDesc) probeDesc.textContent = "프로브 상태: 미측정 (상위 API 미연결)";
-      const tupleCard = document.getElementById("slOnbMissingTupleCard");
-      if (tupleCard) {
-        tupleCard.replaceChildren(mkEmptyBox("누락 권한 정보 미측정", "온보딩 프로브 응답을 불러오지 못했습니다."));
-      }
-    }
-    renderOnboardingChecklist();
+    };
+    await Promise.allSettled([read("provision"), read("onboarding"), hydratePrivateAks(signal)]);
   }
 
   // =========================================================================
@@ -1607,62 +1139,6 @@
   // =========================================================================
 
   function bindEvents() {
-    // Provision section tabs (배포 관리 | 초기 설정 체크리스트)
-    document.querySelectorAll("#slProvSectionTabs [data-prov-section]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        setProvSection(btn.getAttribute("data-prov-section"), { push: true });
-      });
-    });
-
-    // 3 deployment paths radio cards (click + ArrowLeft/ArrowRight keyboard navigation)
-    const provPathBtns = Array.from(document.querySelectorAll("#slProvPathGrid [data-prov-path]"));
-    function selectProvPathBtn(btn, focusBtn) {
-      const key = btn.getAttribute("data-prov-path") || "hub";
-      provPathBtns.forEach((x) => {
-        const on = x === btn;
-        x.classList.toggle("is-selected", on);
-        x.setAttribute("aria-checked", String(on));
-        x.tabIndex = on ? 0 : -1;
-      });
-      if (focusBtn) btn.focus();
-      provPath = PROV_PATHS[key] ? key : "hub";
-      renderProvisionTab();
-      const meta = PROV_PATHS[key];
-      if (meta) {
-        const t = document.getElementById("slProvPathTitle");
-        const d = document.getElementById("slProvPathDesc");
-        if (t) t.textContent = meta.title;
-        if (d) d.textContent = meta.desc;
-      }
-      showToast(`배포 경로 선택: ${meta ? meta.title : key}`);
-    }
-    provPathBtns.forEach((btn, idx) => {
-      btn.tabIndex = btn.classList.contains("is-selected") ? 0 : -1;
-      btn.addEventListener("click", () => selectProvPathBtn(btn, false));
-      btn.addEventListener("keydown", (ev) => {
-        if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
-          ev.preventDefault();
-          selectProvPathBtn(provPathBtns[(idx + 1) % provPathBtns.length], true);
-        } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
-          ev.preventDefault();
-          selectProvPathBtn(provPathBtns[(idx - 1 + provPathBtns.length) % provPathBtns.length], true);
-        }
-      });
-    });
-
-    // Provision evidence subtabs (단계 진행 | 준비 상태 | 생성 리소스)
-    document.querySelectorAll("#slProvEvidenceTabs [data-prov-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        provTab = btn.getAttribute("data-prov-tab") || "stages";
-        document.querySelectorAll("#slProvEvidenceTabs [data-prov-tab]").forEach((x) => {
-          const on = x === btn;
-          x.classList.toggle("is-active", on);
-          x.setAttribute("aria-selected", String(on));
-        });
-        renderProvisionTab();
-      });
-    });
-
     // Private AKS refresh
     document.getElementById("slPrivAksRefreshBtn")?.addEventListener("click", () => {
       hydratePrivateAks().catch(() => {});
@@ -1715,46 +1191,17 @@
 
     // Environment collector CSV export + one-click block reason copy (C100-105)
     document.getElementById("slCollectorExportCsvBtn")?.addEventListener("click", () => {
-      const rows = Array.from(document.querySelectorAll("#slCollectorList [data-collector-row]"))
-        .filter((r) => !r.hidden);
+      const rows = window.fdaiSetupPanels.visibleCollectors();
       if (!rows.length) {
         showToast("내보낼 수집기 항목이 없습니다.");
         return;
       }
-      const csvRows = rows.map((row) => {
-        const id = row.getAttribute("data-sl-item-id") || "";
-        const status = row.getAttribute("data-collector-status") || "";
-        const title = row.querySelector("strong")?.textContent?.trim() || "";
-        const desc = row.querySelector(".wb-item-sub")?.textContent?.trim() || "";
-        const reason = row.querySelector(".disc-body")?.textContent?.replace(/\s+/g, " ").trim() || "없음";
-        return [id, title, status, desc, reason];
-      });
+      const csvRows = rows.map((r) => [r.raw.id, r.title, r.badge.text, r.raw.about, r.raw.reason]);
       downloadCsvFile(
         "fdai-collectors.csv",
         ["수집기 ID", "이름", "상태", "설명", "차단 사유"],
         csvRows
       );
       showToast(`수집기 ${csvRows.length}건을 CSV로 내보냈습니다.`);
-    });
-
-    document.getElementById("slCollectorList")?.addEventListener("click", async (ev) => {
-      const copyBtn = ev.target?.closest?.("[data-sl-copy-reason]");
-      if (!copyBtn) return;
-      ev.stopPropagation();
-      const discBody = copyBtn.closest(".disc-body");
-      const reasonLines = discBody
-        ? Array.from(discBody.querySelectorAll("div:not(.toolbar-inline)"))
-            .map((d) => (d.textContent || "").trim())
-            .filter(Boolean)
-            .join("\n")
-        : "";
-      if (!reasonLines) return;
-      try {
-        await navigator.clipboard.writeText(reasonLines);
-        showToast("수집기 차단 사유를 클립보드에 복사했습니다.");
-      } catch (_e) {
-        window.__fdaiReportDiag?.("settings", _e);
-        showToast("클립보드 복사에 실패했습니다. 내용을 직접 선택해 복사하세요.");
-      }
     });
 
