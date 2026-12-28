@@ -1264,7 +1264,7 @@ mod tests {
         assert!(!is_allowed_probe_url("https://172.31.255.1/login"));
         assert!(!is_allowed_probe_url("https://localhost/login"));
         assert!(!is_allowed_probe_url(
-            "https://ca-fdai-core.internal.salmonmeadow.koreacentral.azurecontainerapps.io"
+            "https://ca-fdai-core.internal.example.koreacentral.azurecontainerapps.io"
         ));
         assert!(is_allowed_probe_url("https://portal.example.com/login"));
         assert_eq!(

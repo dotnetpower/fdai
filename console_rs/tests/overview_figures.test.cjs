@@ -151,3 +151,26 @@ test("a resource without a state has its own status and Back reopens the previou
   assert.match(source(`${SCRIPTS}/01-escape-html.js`), /\["live", "stateless", "sre", "sec", "delayed", "stopped"\]\.includes\(low\)/);
   assert.match(source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`), /pendingJumpResource = \{ id: item, ts: Date\.now\(\) \}/);
 });
+
+test("rows that share one model each open their own usage", () => {
+  const { ovLlmRowId, ovLlmRowOf } = load(`${SCRIPTS}/07-apply-live-control-assurance.js`, "fdai-ov-llm-row", ["ovLlmRowId", "ovLlmRowOf"]);
+  const models = [
+    { tier: "auto", model_key: "m", capability_id: "chat.intent", calls: 58, prompt_tokens: 188083 },
+    { tier: "auto", model_key: "m", capability_id: "chat.generation", calls: 51, prompt_tokens: 174914 },
+    { tier: "auto", model_key: "m", capability_id: "chat.generation_repair", calls: 1, prompt_tokens: 2635 },
+    { tier: "auto", model_key: "m", calls: 3, prompt_tokens: 7 },
+  ];
+  assert.equal(new Set(models.map(ovLlmRowId)).size, models.length);
+  for (const m of models) assert.equal(ovLlmRowOf(models, ovLlmRowId(m)), m);
+  assert.equal(ovLlmRowOf(models, "llm:auto:m:gone"), null, "a missing row never shows another one");
+  assert.equal(ovLlmRowOf(null, "llm:T0:deterministic-rules"), null);
+});
+
+test("a call without a recorded tier is never called T1, and its tokens stay in the trend", () => {
+  const { ovLlmTier, ovLlmBucket } = load(`${SCRIPTS}/07-apply-live-control-assurance.js`, "fdai-ov-llm-row", ["ovLlmTier", "ovLlmBucket"]);
+  assert.deepEqual(["T1", "t2", "auto", "", null].map((tier) => ovLlmTier({ tier }).key), ["T1", "T2", "NONE", "NONE", "NONE"]);
+  const b = ovLlmBucket({ t1_tokens: 10, t1_invocations: 1, t2_tokens: 5, t2_invocations: 1, untiered_tokens: 379411, untiered_invocations: 110 });
+  assert.equal(b.tokens, 379426);
+  assert.equal(b.calls, 112);
+  assert.equal(ovLlmBucket({}).tokens, 0);
+});

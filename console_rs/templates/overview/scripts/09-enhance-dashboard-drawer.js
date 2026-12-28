@@ -393,15 +393,16 @@
             const t0Pct = typeof ld.t0_share_pct === "number" ? ld.t0_share_pct : 0;
             const t1Pct = typeof ld.t1_share_pct === "number" ? ld.t1_share_pct : 0;
             const t2Pct = typeof ld.t2_share_pct === "number" ? ld.t2_share_pct : 0;
+            const nonePct = typeof ld.untiered_share_pct === "number" ? ld.untiered_share_pct : 0;
 
             const sTier = drSection("T0 · T1 · T2 호출 비중 및 캐시 효율", `총 ${fmtNum(ld.total_invocations)}회`);
             sTier.appendChild(drBar([
               { pct: t0Pct, color: "var(--sig-live)", label: `T0 무토큰 ${t0Pct.toFixed(1)}%` },
               { pct: t1Pct, color: "var(--sig-auto)", label: `T1 경량 ${t1Pct.toFixed(1)}%` },
               { pct: t2Pct, color: "var(--sig-human)", label: `T2 심층 ${t2Pct.toFixed(1)}%` },
+              ...(ld.untiered_invocations > 0 ? [{ pct: nonePct, color: "var(--cs-text-soft)", label: `등급 미지정 ${nonePct.toFixed(1)}%` }] : []),
             ]));
-            const modelKey = itemId === "llm:T0:deterministic-rules" ? "" : itemId.split(":").slice(2).join(":");
-            const curMod = modelKey ? models.find((x) => x && x.model_key === modelKey) : null;
+            const curMod = ovLlmRowOf(models, itemId);
             const totCost = Number(ld.total_cost_usd || 0);
             const shareCost = curMod && totCost > 0 ? `${((Number(curMod.cost_total_usd || 0) / totCost) * 100).toFixed(1)}%` : "-";
             const llmRows = curMod
@@ -409,11 +410,12 @@
                   ["입력 / 출력 토큰", `${fmtNum(curMod.prompt_tokens)} / ${fmtNum(curMod.completion_tokens)}`],
                   ["호출당 평균 토큰", curMod.invocations > 0 ? `${Math.round(Number(curMod.total_tokens || 0) / curMod.invocations).toLocaleString()} tok` : "-"],
                   ["전체 AI 비용 비중", `${fmtUsd(curMod.cost_total_usd)} (${shareCost})`],
-                  ["프롬프트 캐시 적중률", cacheHit],
+                  ["캐시 적중률 (모든 모델 합계)", cacheHit],
                 ]
               : [
                   ["T0 무토큰 처리", `${fmtNum(ld.t0_invocations)}회 (${fmtPct(ld.t0_share_pct)})`],
                   ["T1 / T2 LLM 호출", `T1 ${fmtNum(ld.t1_invocations)}회 · T2 ${fmtNum(ld.t2_invocations)}회`],
+                  ...(ld.untiered_invocations > 0 ? [["등급 미지정 호출", `${fmtNum(ld.untiered_invocations)}회`]] : []),
                   ["기간 총 AI 비용", `${fmtUsd(ld.total_cost_usd)} (${fmtNum(ld.total_tokens)} 토큰)`],
                   ["프롬프트 캐시 적중률", cacheHit],
                 ];
@@ -424,14 +426,15 @@
               const sModList = drSection("활성 모델별 토큰 · 비용 분포", `${models.length}개 모델`);
               const mList = createEl("div", "ov-dr-list");
               models.slice(0, 4).forEach((m) => {
-                const isT2 = String(m.tier || "").toUpperCase() === "T2";
+                const tier = ovLlmTier(m);
+                const isT2 = tier.key === "T2";
                 const mCap = humanizeDrawerText(m.capability_id || "control_plane");
                 mList.appendChild(drItemLink({
                   icon: isT2 ? "/azure-icons/ai-foundry.svg" : "/azure-icons/azure-openai.svg",
-                  title: `${m.model_key} (${String(m.tier || "T1").toUpperCase()})`,
+                  title: `${m.model_key} (${tier.key === "NONE" ? tier.badge : tier.key})`,
                   sub: `${mCap} · ${fmtNum(m.invocations)}회 · 입력 ${fmtNum(m.prompt_tokens)} / 출력 ${fmtNum(m.completion_tokens)} tok`,
                   badge: fmtUsd(m.cost_total_usd),
-                  tone: isT2 ? "human" : "live",
+                  tone: tier.tone,
                   href: "/settings/models",
                 }));
               });
@@ -442,8 +445,8 @@
             const peakBuckets = [...buckets]
               .map((b) => ({
                 b,
-                tok: Number(b.t1_tokens || 0) + Number(b.t2_tokens || 0),
-                calls: Number(b.t1_invocations || 0) + Number(b.t2_invocations || 0),
+                tok: ovLlmBucket(b).tokens,
+                calls: ovLlmBucket(b).calls,
               }))
               .filter((x) => x.tok > 0 || x.calls > 0)
               .sort((a, b) => b.tok - a.tok)
@@ -456,7 +459,7 @@
                 pList.appendChild(drItemLink({
                   icon: "/azure-icons/monitor.svg",
                   title: `${lbl} · ${tok.toLocaleString()} 토큰`,
-                  sub: `T1 ${fmtNum(b.t1_invocations)}회 (${fmtNum(b.t1_tokens)} tok) · T2 ${fmtNum(b.t2_invocations)}회 (${fmtNum(b.t2_tokens)} tok)`,
+                  sub: `T1 ${fmtNum(b.t1_invocations)}회 (${fmtNum(b.t1_tokens)} tok) · T2 ${fmtNum(b.t2_invocations)}회 (${fmtNum(b.t2_tokens)} tok)${b.untiered_invocations > 0 ? ` · 등급 미지정 ${fmtNum(b.untiered_invocations)}회 (${fmtNum(b.untiered_tokens)} tok)` : ""}`,
                   badge: `${calls}회`,
                   tone: Number(b.t2_invocations || 0) > 0 ? "human" : "live",
                   href: ovBuildItemUrl("audit", itemId || ""),

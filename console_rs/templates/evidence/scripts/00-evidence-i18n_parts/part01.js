@@ -286,8 +286,10 @@
     "현재 선택된 RCA 사건과 노드로 바로 열리는 URL을 복사합니다. (읽기 전용)":
       "Copies a URL linking directly to the selected RCA case and node. (Read-only)",
     "원인 제외 이벤트 표시 전환": "Toggle Excluded Events",
-    "동시 발생했으나 인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다.":
-      "Expands or collapses concurrent events excluded for lacking a causal path.",
+    "관련 없는 이벤트": "Unrelated Events",
+    "원인에서 제외": "Ruled out as a cause",
+    "인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다.":
+      "Expands or collapses events excluded for lacking a causal path.",
     "각 단계를 누르면 검증된 인과 근거가 아래에 표시됩니다.":
       "Click any node to inspect its verified causal evidence below.",
     "원인 분석 사건 불러오는 중...": "Loading RCA cases...",
@@ -1053,10 +1055,10 @@
     "클릭해 다음 단계 근거 보기 · 상관관계 ≠ 인과관계":
       "Click to view next-stage evidence · Correlation ≠ Causation",
     "보류": "Held",
-    "동시 발생한 원인 제외 이벤트가 기록되지 않았습니다.":
-      "No concurrent excluded events recorded.",
-    "동시 발생했으나 인과 경로 없음 · 클릭하여 상세 확인":
-      "Concurrent but no causal path · Click for details",
+    "원인에서 제외한 이벤트가 기록되지 않았습니다.":
+      "No excluded events recorded.",
+    "인과 경로 없음 · 클릭하여 상세 확인":
+      "No causal path · Click for details",
     "RCA 원인 제외 근거 스니펫 (JSON)": "RCA Exclusion Evidence Snippet (JSON)",
     "관련 없는 이벤트 (원인 제외)": "Unrelated Events (Excluded)",
     "사건 ID": "Case ID",

@@ -1807,7 +1807,7 @@ mod tests {
         // 2) NFS FileStorage account with httpsOnly=false + TLS1_2 must abstain (not false-positive fail).
         let nfs_idx = make_index(vec![
             (
-                "stfdaipgnfsddcc51",
+                "stfdaipgnfs000000",
                 "object-storage",
                 json!({
                     "kind": "FileStorage",

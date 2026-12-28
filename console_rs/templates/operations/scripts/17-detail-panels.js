@@ -919,7 +919,7 @@
       const summary = resolved
         ? [cur.isReclassified
             ? opsTx("서비스에 영향을 준 장애가 아니라 규칙 위반이어서 발견 사항으로 재분류했습니다. 위반이 해결된 것은 아닙니다.", "This is a rule violation without service impact, so it is now a finding. The violation itself may still be open.")
-            : opsTx("이 장애는 해결되어 종료되었습니다.", "This incident is resolved and closed."), !isRule && cur.summary && cur.summary !== cur.title ? opsTx(cur.summary, opsEnOf(cur.summary)) : ""]
+            : opsTx(...(OPS_INCIDENT_ENDINGS[cur.ending] || OPS_INCIDENT_ENDINGS.unknown).say), !isRule && cur.summary && cur.summary !== cur.title ? opsTx(cur.summary, opsEnOf(cur.summary)) : ""]
         : isRule
         ? [
             wholeSub
