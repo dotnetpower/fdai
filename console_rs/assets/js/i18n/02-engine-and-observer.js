@@ -1326,14 +1326,14 @@
     applyLocale(lang, document);
     // Second pass after deferred shell/domain scripts finish mounting topbar, rail, panels, and canvases.
     if (lang === "en") {
-      window.setTimeout(() => {
+      const applyAgain = () => {
+        // The language can change before this runs. That choice stays.
+        if (currentLang !== "en") return;
         applyLocale("en", document);
         try { window.dispatchEvent(new Event("resize")); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
-      }, 80);
-      window.setTimeout(() => {
-        applyLocale("en", document);
-        try { window.dispatchEvent(new Event("resize")); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("fdai-console-i18n", _e); }
-      }, 320);
+      };
+      window.setTimeout(applyAgain, 80);
+      window.setTimeout(applyAgain, 320);
     }
   }
 
