@@ -1286,16 +1286,17 @@ fi`,
 
       // 12) Reconciled / baseline drift or generic non-Azure incident
       if (/baseline drift|기준선 이탈|reconciled|정합화/.test(raw) || (cur.tone === "live" && !cur.isReclassified)) {
+        const drift = /baseline drift|기준선 이탈|reconciled|정합화/.test(raw);
         return {
-          title: `${resLeaf} 기준선 정합화 검증 및 재발 방지 점검`,
+          title: drift ? `${resLeaf} 기준선 정합화 검증 및 재발 방지 점검` : `${resLeaf} 현재 상태 확인`,
           actionType: "governance.baseline.verify_reconciled",
           riskClass: "A1 · 사후 검증 (읽기 전용)",
           mode: "shadow",
-          rollback: "변경 없음 (종결된 기준선 유지 상태)",
-          stopCondition: "신규 드리프트 재감지 시 즉시 조사 재개",
+          rollback: drift ? "변경 없음 (종결된 기준선 유지 상태)" : "해당 없음 (조회 명령만 제공)",
+          stopCondition: drift ? "신규 드리프트 재감지 시 즉시 조사 재개" : "해당 없음 (조회 명령만 제공)",
           blastRadius: blast,
-          before: [`- 대상(${resLeaf}): 설정 기준선 이탈 감지 이력`],
-          after: [`+ 현재 상태: 기준선 정합화 완료 · 정기 드리프트 감시 유지`],
+          before: [drift ? `- 대상(${resLeaf}): 설정 기준선 이탈 감지 이력` : `- 대상(${resLeaf}): 장애 발생 이력`],
+          after: [drift ? `+ 현재 상태: 기준선 정합화 완료 · 정기 드리프트 감시 유지` : `+ 기록된 상태: ${cur.status}`],
           cliCmd: subId !== "<subscription-id>"
             ? `# 구독 정책 준수 요약 확인 (읽기 전용)\naz policy state summarize --subscription "${subId}" --query "results.{nonCompliantResources:nonCompliantResources, nonCompliantPolicies:nonCompliantPolicies}" -o table`
             : `# 운영 기준선 및 최신 인벤토리 정합 상태 확인 (읽기 전용)\naz account list --query "[].{name:name, id:id, state:state}" -o table`,
@@ -1661,6 +1662,7 @@ fi`,
       const linkedApproval = liteOps ? null : cur.linkedHil;
       // A record that became a finding is closed, but its violation still needs a fix.
       const isResolved = !cur.isReclassified && (cur.tone === "live" || cur.status === "해결됨");
+      const incEnding = OPS_INCIDENT_ENDINGS[cur.ending] || OPS_INCIDENT_ENDINGS.unknown;
       const hypUnconfirmed = !cur.hypothesis || /대기|미확정|추정|가능성|1차|진행 중|분석 중|조사 중|추적|초기 관측|in progress|pending|investigating/i.test(String(cur.hypothesis));
       // The incident record has no cause analysis: a rule breach says what is wrong, not why.
       const causeMissing = cur.causeAnalyzed === false;
@@ -1673,7 +1675,7 @@ fi`,
       const cleanSummarySentence = String(cur.summary || cleanTitle).trim().replace(/\.$/, "");
       const ruleBlufScope = [cur.affectedText || "영향 대상 1건", cur.ruleLabelKo || cur.vertical].filter(Boolean).join(" · ");
       const blufLine = isResolved
-        ? `${cleanTitle} 건이 정상화되어 종결되었습니다. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다.`
+        ? opsTx(...incEnding.say)
         : cur.isReclassified
         ? opsTx("서비스에 영향을 준 장애가 아니라 규칙 위반이어서 발견 사항으로 재분류했습니다. 위반이 해결된 것은 아닙니다.", "This is a rule violation without service impact, so it is now a finding. The violation itself may still be open.")
         : (liteOps
@@ -1711,9 +1713,9 @@ fi`,
             `- ${cur.hypothesis || "기준선 대사 및 상태 복구 확인"}`,
             impactLine,
             ``,
-            `■ 3. 독립 효과 검증 및 후속 조치`,
+            `■ 3. 해결 확인 및 후속 조치`,
             ...(guide.checklist || []).map((c) => `- [${c.done ? "완료" : "미완료"}] ${c.label} (${c.owner})`),
-            `- 후속 조치: ${cur.recommendedAction || "기준선 유지 관찰"}`,
+            `- 후속 조치: ${incEnding.next[0]}`,
           ].join("\n")
         : [
             `[상황 보고 · ${cur.id}] ${cleanTitle}`,
@@ -2121,12 +2123,12 @@ fi`,
               ),
               domEl(
                 "section",
-                { className: "cs-brief-section", attrs: { "aria-label": isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트" } },
+                { className: "cs-brief-section", attrs: { "aria-label": isResolved ? "해결 확인" : "진행 조치 및 체크리스트" } },
                 domEl(
                   "div",
                   { className: "cs-brief-head" },
-                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "03" }), domEl("h4", { className: "cs-brief-title", text: `${isResolved ? "독립 효과 검증" : "진행 조치 및 체크리스트"} (${(guide.checklist || []).filter((c) => c.done).length} / ${(guide.checklist || []).length})` })),
-                  domEl("span", { className: `cs-brief-tag ${isResolved ? "is-ok" : ""}`.trim(), text: isResolved ? "검증 완료" : "진행 추적" })
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "03" }), domEl("h4", { className: "cs-brief-title", text: `${isResolved ? "해결 확인" : "진행 조치 및 체크리스트"} (${(guide.checklist || []).filter((c) => c.done).length} / ${(guide.checklist || []).length})` })),
+                  domEl("span", { className: `cs-brief-tag ${isResolved ? (incEnding.verified ? "is-ok" : "is-warn") : ""}`.trim(), text: isResolved ? (incEnding.verified ? "확인 완료" : "검증 기록 없음") : "진행 추적" })
                 ),
                 domEl("ul", { className: "ops-inc-checklist" }, ...checklistNodes)
               )
@@ -2136,11 +2138,11 @@ fi`,
               { className: "ops-inc-remediation-col" },
               domEl(
                 "section",
-                { className: "cs-brief-section", id: "incRemediationSection", attrs: { "aria-label": isResolved ? "기준선 유지 및 후속 조치" : "다음 단계 및 실행 가능한 조치안" } },
+                { className: "cs-brief-section", id: "incRemediationSection", attrs: { "aria-label": isResolved ? "후속 조치" : "다음 단계 및 실행 가능한 조치안" } },
                 domEl(
                   "div",
                   { className: "cs-brief-head" },
-                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "기준선 유지 및 후속 조치" : (inspectOnly ? "상태 확인 명령 (조회 전용)" : "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)") })),
+                  domEl("div", { className: "cs-brief-title-wrap" }, domEl("span", { className: "cs-brief-num", text: "04" }), domEl("h4", { className: "cs-brief-title", text: isResolved ? "후속 조치" : (inspectOnly ? "상태 확인 명령 (조회 전용)" : "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)") })),
                   domEl("span", { className: "cs-brief-tag", text: incPlan.riskClass })
                 ),
                 domEl(
@@ -2448,75 +2450,15 @@ fi`,
           () => {
             cur.status = stTextMap[stVal] || cur.status;
             cur.tone = stVal === "resolved" ? "live" : (cur.tone === "live" ? "sre" : cur.tone);
-            const leadWho = hActor((cur.agents && cur.agents[0]) || "Heimdall");
-            if (liteOps) {
-              if (stVal === "resolved") {
-                cur.phases = [
-                  { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadWho },
-                  { n: "2. 조치 가이드", st: "done", badge: "확인 완료", tone: "live", who: "운영자 · CLI/Terraform" },
-                  { n: "3. 해소 재검증", st: "done", badge: "검증됨", tone: "live", who: "상태 재검증 · 자동 수집" },
-                ];
-              } else if (stVal === "verifying") {
-                cur.phases = [
-                  { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadWho },
-                  { n: "2. 조치 가이드", st: "done", badge: "적용 완료", tone: "live", who: "운영자 · CLI/Terraform" },
-                  { n: "3. 해소 재검증", st: "current", badge: "효과 확인 중", tone: "sre", who: "상태 재검증 · 자동 수집" },
-                ];
-              } else if (stVal === "responding") {
-                cur.phases = [
-                  { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadWho },
-                  { n: "2. 조치 가이드", st: "current", badge: "대응 진행 중", tone: "sre", who: "운영자 · CLI/Terraform" },
-                  { n: "3. 해소 재검증", st: "wait", badge: "예정", tone: "neutral", who: "상태 재검증 · 자동 수집" },
-                ];
-              } else if (stVal === "review") {
-                cur.phases = [
-                  { n: "1. 탐지·관측", st: "done", badge: "규칙 확인", tone: "live", who: leadWho },
-                  { n: "2. 조치 가이드", st: "current", badge: "조치 검토", tone: "sre", who: "CLI · Terraform 준비됨" },
-                  { n: "3. 해소 재검증", st: "wait", badge: "대기", tone: "neutral", who: "상태 재검증 · 자동 수집" },
-                ];
-              } else {
-                cur.phases = [
-                  { n: "1. 탐지·관측", st: "current", badge: "조사 중", tone: "sre", who: leadWho },
-                  { n: "2. 조치 가이드", st: "wait", badge: "준비 시", tone: "neutral", who: "운영자 · CLI/Terraform" },
-                  { n: "3. 해소 재검증", st: "wait", badge: "예정", tone: "neutral", who: "상태 재검증 · 자동 수집" },
-                ];
-              }
-            } else if (stVal === "resolved") {
-              cur.phases = [
-                { n: "1. 조사", st: "done", badge: "완료", tone: "live", who: leadWho },
-                { n: "2. 승인", st: "done", badge: "해당 완료", tone: "live", who: hActor("Var") },
-                { n: "3. 대응", st: "done", badge: "완료", tone: "live", who: hActor("Thor") },
-                { n: "4. 검증", st: "done", badge: "검증됨", tone: "live", who: "효과 검증기 · 운영 이력" },
-              ];
-            } else if (stVal === "verifying") {
-              cur.phases = [
-                { n: "1. 조사", st: "done", badge: "수집됨", tone: "live", who: leadWho },
-                { n: "2. 승인", st: "done", badge: "확인됨", tone: "live", who: hActor("Var") },
-                { n: "3. 대응", st: "done", badge: "완료", tone: "live", who: hActor("Thor") },
-                { n: "4. 검증", st: "current", badge: "효과 확인 중", tone: "sre", who: "효과 검증기 · 운영 이력" },
-              ];
-            } else if (stVal === "responding") {
-              cur.phases = [
-                { n: "1. 조사", st: "done", badge: "수집됨", tone: "live", who: leadWho },
-                { n: "2. 승인", st: "done", badge: "확인됨", tone: "live", who: hActor("Var") },
-                { n: "3. 대응", st: "current", badge: "조치 중", tone: "sre", who: hActor("Thor") },
-                { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
-              ];
-            } else if (stVal === "review") {
-              cur.phases = [
-                { n: "1. 조사", st: "done", badge: "규칙 확인", tone: "live", who: leadWho },
-                { n: "2. 조치·승인", st: "current", badge: "조치 검토", tone: "sre", who: `권장안 준비 · ${hActor("Var")}` },
-                { n: "3. 대응", st: "wait", badge: "대기", tone: "neutral", who: hActor("Thor") },
-                { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
-              ];
-            } else {
-              cur.phases = [
-                { n: "1. 조사", st: "current", badge: "조사 중", tone: "sre", who: leadWho },
-                { n: "2. 승인", st: "wait", badge: "필요 시", tone: "neutral", who: hActor("Var") },
-                { n: "3. 대응", st: "wait", badge: "대기", tone: "neutral", who: hActor("Thor") },
-                { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
-              ];
+            cur.ending = stVal === "resolved" ? "person" : "";
+            if (cur.ending) {
+              cur.checklist = opsClosedChecklist(cur.ending, hActor((cur.agents && cur.agents[0]) || "Heimdall"));
+              cur.recommendedAction = OPS_INCIDENT_ENDINGS[cur.ending].next[0];
             }
+            cur.phases = opsIncidentPhases({
+              stage: stVal, lite: liteOps, lead: hActor((cur.agents && cur.agents[0]) || "Heimdall"), tone: "sre", ending: cur.ending,
+              linkedHil: cur.linkedHil, byPerson: true, approver: hActor("Var"), executor: hActor("Thor"),
+            });
             cur.timeline.push({ time: nowClockStr(), delta: "상태", actor: "운영자", actorIcon: "", category: stVal === "resolved" ? "verify" : "approval", catLabel: "상태 전환", tone: stVal === "resolved" ? "live" : "human", title: `상태 전환 (${stTextMap[stVal]})`, detail: reason, chips: ["운영 이력 저장"] });
           }
         );

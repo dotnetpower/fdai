@@ -52,3 +52,5 @@ pub mod site_login_probe;
 
 #[cfg(test)]
 mod conversation_owner_tests;
+#[cfg(test)]
+mod rca_pg_tests;

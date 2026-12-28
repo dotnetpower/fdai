@@ -1,7 +1,7 @@
     /* ---------------- READABLE NAMES FOR RECORDED ITEMS (side panels and drawers) ---------------- */
     function evTargetNameKo(raw) {
       var t = String(raw || "").trim();
-      return /^scope-[0-9a-f]{8,}$/i.test(t) ? "연결된 Azure 구독" : t;
+      return /^(?:scope-[0-9a-f]{8,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(t) ? "연결된 Azure 구독" : t;
     }
 
     /**
@@ -65,6 +65,12 @@
       return s
         .replace(/^인시던트 투영 이력 (\d+)건 관측/, "사건 기록 $1건")
         .replace(/^시각 (.+) 관측$/, "$1에 관측");
+    }
+
+    /** When an item was recorded. An item without `evidenceAt` belongs to the incident itself and has its time. */
+    function evItemTimeText(item, caseTime, format) {
+      if (!item || item.evidenceAt === undefined) return caseTime;
+      return item.evidenceAt ? format(item.evidenceAt) : "기록되지 않음";
     }
 
     function evVerdictKo(verdict, recorded) {

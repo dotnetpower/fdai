@@ -53,6 +53,7 @@ const CASES = {
     ["누적 모델 호출 61회 (임베딩 59 · AI 응답 2) · 정식 평가 미수집", "61 model calls in total (59 embeddings, 2 AI answers) · No formal evaluation yet"],
   ],
   overview: [
+    ["캐시 적중률 (모든 모델 합계)", "Cache hit rate (all models together)"],
     ["운영 서비스 응답 일시 오류 (503) (미측정)", "The operations service did not answer (503), not measured"],
     ["현재 관측된 0개 리소스(0개 리소스 그룹 · 마지막 수집 Dec 27 16:40:33) 중 일치 항목이 없습니다. 찾는 리소스가 보이지 않으면 관측 범위에서 구독·리소스 그룹 수집 여부를 확인하세요.", /^No match among 0 observed resources \(0 resource groups, last collected Dec 27 16:40:33\)\./],
     ["750건 (취약점 1건 포함)", "750 (1 vulnerability included)"],
@@ -101,6 +102,9 @@ const CASES = {
     ["관찰 전용 (리소스 미변경) · 상관 작업 40단계", "Observe only (no resource changed), 40 linked steps"],
   ],
   evidence: [
+    ["인과 경로 없음 · 클릭하여 상세 확인", "No causal path · Click for details"],
+    ["원인에서 제외", "Ruled out as a cause"],
+    ["무관한 관측 전이 5건 원인에서 분리", "5 unrelated state changes were ruled out"],
     ["다중 가설 비교 (채택 · 판단 보류 (정보 부족) · 반증 기각)", "Competing Hypotheses (Adopted · Held · Refuted)"],
     ["Resource reported Unavailable (cause: unplanned) 직접 연결된 변경 기록이 없어 원인은 아직 정하지 않았습니다.", "Resource reported Unavailable (cause: unplanned) No change is linked directly, so the cause is not decided yet."],
     ["실시간 모니터링에서 보기", /^View in /],

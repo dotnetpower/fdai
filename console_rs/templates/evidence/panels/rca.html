@@ -54,7 +54,7 @@
           <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyMd" data-action-surface="copy" data-ut-title="원인 분석 요약 마크다운 복사" data-ut-body="선택한 원인 분석 사건의 인과 사슬·검증 게이트·근거 요약을 마크다운으로 클립보드에 복사합니다. (읽기 전용)" data-ut-tone="neutral">요약 MD 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="evRcaCopyLink" data-action-surface="copy" data-ut-title="원인 분석 고유 링크 복사" data-ut-body="현재 선택된 RCA 사건과 노드로 바로 열리는 URL을 복사합니다. (읽기 전용)" data-ut-tone="neutral">링크 복사</button>
           <button type="button" class="cs-btn cs-btn-sm" id="evRcaExportMd" data-action-surface="download" data-ut-title="RCA Postmortem Markdown 내보내기" data-ut-body="선택한 원인 분석 사건의 인과 사슬·4대 검증 게이트·타임라인·다중 가설 비교·근거 인용을 Markdown 포스트모템 초안으로 로컬 저장합니다. (읽기 전용)" data-ut-tone="auto">Postmortem MD</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="evRcaToggleExcluded" data-action-surface="none" aria-expanded="true" data-ut-title="원인 제외 이벤트 표시 전환" data-ut-body="동시 발생했으나 인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다." data-ut-tone="neutral">관련 없는 이벤트 숨기기</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="evRcaToggleExcluded" data-action-surface="none" aria-expanded="true" data-ut-title="원인 제외 이벤트 표시 전환" data-ut-body="인과 경로가 없어 배제된 이벤트 영역을 접거나 펼칩니다." data-ut-tone="neutral">관련 없는 이벤트 숨기기</button>
         </div>
       </div>
 
@@ -102,7 +102,7 @@
 
       <div class="ev-excluded-panel" id="evRcaExcludedBox">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">
-          <span class="insp-title">관련 없는 이벤트 (동시 발생했으나 인과 관계 없음)</span>
+          <span class="insp-title">관련 없는 이벤트</span>
           <span class="cs-status-inline tone-neutral"><span class="cs-dot" style="background:var(--cs-hairline)"></span>상관관계 ≠ 인과관계</span>
         </div>
         <div class="ev-excluded-grid" id="evRcaExcludedGrid"></div>
