@@ -279,16 +279,17 @@ const SCENARIOS = {
     await owner.locator("#slTurnBudget").blur();
     for (let i = 0; i < 40 && !owner.changes.length; i += 1) await owner.waitForTimeout(100);
     assert.deepEqual(owner.changes.map((c) => [c.to, c.sent.turn_budget_sec]), [[SAVE, 61]]);
-
-    const cost = owner.locator("#slCostAlertMin");
-    await owner.waitForFunction(() => /저장/.test(document.getElementById("slRuntimeAutoSaveState").innerText) && document.getElementById("slTurnBudget").getAttribute("data-initial-value") === "61");
-    await cost.fill("-1");
-    await owner.waitForFunction(() => /0 이상의 정수/.test(document.getElementById("slCostAlertMinHint").innerText));
-    await cost.fill("5");
-    await cost.blur();
-    for (let i = 0; i < 40 && owner.changes.length < 2; i += 1) await owner.waitForTimeout(100);
-    assert.equal(owner.changes[1]?.sent.cost_alert_min, 5);
     assert.deepEqual(owner.errors, []);
+
+    const spender = await open(browser, origin, "/settings/runtime", as(true));
+    await spender.waitForFunction(() => /마지막 저장/.test(document.getElementById("slRuntimeRevBadge").innerText));
+    await spender.fill("#slCostAlertMin", "-1");
+    await spender.waitForFunction(() => /0 이상의 정수/.test(document.getElementById("slCostAlertMinHint").innerText));
+    await spender.fill("#slCostAlertMin", "5");
+    await spender.locator("#slCostAlertMin").blur();
+    for (let i = 0; i < 40 && !spender.changes.length; i += 1) await spender.waitForTimeout(100);
+    assert.deepEqual(spender.changes.map((c) => [c.to, c.sent.cost_alert_min]), [[SAVE, 5]]);
+    assert.deepEqual(spender.errors, []);
   },
 
   async "the sign-in page says what to do in every state"(browser) {
