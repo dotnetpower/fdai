@@ -1190,6 +1190,22 @@
   };
 
   const ACTION_KIND_KO = {
+    "agent.event": "로그 신호 수신",
+    "agent.anomaly": "평소와 다르다고 판단",
+    "agent.drift": "변경 감지",
+    "agent.prospective-lineage": "예상 결과를 미리 기록",
+    "agent.action_run.planned": "조치 계획 작성",
+    "agent.rollback": "되돌릴 방법 확인",
+    "agent.action_run.awaiting_approval": "사람에게 승인 요청",
+    "agent.action_run.superseded": "이유가 사라져 조치 취소",
+    "agent.context-index": "사례를 닫고 보관",
+    "agent.handoff-escalation": "사람에게 알림",
+    "agent.agent-health": "에이전트 상태 변화",
+    "agent.state-snapshot": "전체 현황 저장",
+    "agent.resilience-score": "복원력 점수 계산",
+    "agent.chaos-experiment": "장애 시험 제안",
+    "agent.capacity-forecast": "용량 부족 예측",
+    "agent.verdict": "지난 판정 다시 확인",
     "hil.requested": "담당자 승인 요청 생성",
     "hil.approved": "담당자 승인 완료",
     "hil.rejected": "담당자 승인 반려",
@@ -1405,7 +1421,8 @@
     if (key.startsWith("policy.") || key.startsWith("rule.")) return "운영 정책 평가 이벤트";
     if (key.startsWith("inventory.") || key.startsWith("ontology.")) return "리소스 상태 갱신";
     if (key.startsWith("container.")) return "컨테이너 운영 이벤트";
-    if (key.startsWith("action.")) return "운영 조치 처리";
+    if (key.startsWith("action.") || key.startsWith("agent.action_run.")) return "운영 조치 처리";
+    if (key.startsWith("agent.")) return "에이전트 기록";
     return s;
   }
 
@@ -1487,7 +1504,8 @@
     const actionKo = humanizeAction(rawAction);
     const targetKo = humanizeResourceType(rawTarget);
     const modeKo = rawMode ? humanizeMode(rawMode) : "";
-    const title = rawTarget && targetKo !== "관측 대상"
+    // A target without a Korean name is an internal key, so it stays in the reference rows only.
+    const title = rawTarget && targetKo !== "관측 대상" && /[가-힣]/.test(targetKo)
       ? `${targetKo}: ${actionKo}`
       : actionKo;
     const description = `${actorKo}에서 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다.${modeKo ? ` 현재 실행 모드는 ${modeKo}입니다.` : ""}`;

@@ -809,7 +809,7 @@
             triggerEl,
             panelId,
             itemId,
-            `진행 장애 ${fmtNum(sig.active_incidents)}건 · 최근 평가 규칙 위반 ${fmtCount(sig.baseline_violated)} · 열린 위반 항목 높음 ${fmtNum(baseSev.high)} · 보통 ${fmtNum(baseSev.medium)} · 분석기 감지 ${fmtNum(analyzerEff)}건 · 코드 보안 이슈 ${fmtNum(sig.code_security_issues)}건`
+            `진행 장애 ${fmtNum(sig.active_incidents)}건 · 최근 평가 규칙 위반 ${fmtCount(sig.baseline_violated)} · 열린 발견 사항 높음 ${fmtNum(baseSev.high)} · 보통 ${fmtNum(baseSev.medium)} · 분석기 감지 ${fmtNum(analyzerEff)}건 · 코드 보안 이슈 ${fmtNum(sig.code_security_issues)}건`
           );
 
           const riskSumEl = document.getElementById("fdaiDrawerBody");
@@ -835,9 +835,9 @@
           }
 
           if (topBaseItems.length) {
-            const sBase = drSection("열린 위반 항목", "", {
+            const sBase = drSection("열린 발견 사항", "", {
               dotColor: "var(--sig-sre)",
-              countText: `높음 ${fmtNum(baseSev.high)} · 보통 ${fmtNum(baseSev.medium)} · 낮음 ${fmtNum(baseSev.low)}`,
+              countText: `Azure Policy·Defender 포함 · 높음 ${fmtNum(baseSev.high)} · 보통 ${fmtNum(baseSev.medium)} · 낮음 ${fmtNum(baseSev.low)}`,
               moreHref: "/governance/rules",
               moreLabel: "전체 보기",
             });
@@ -871,24 +871,24 @@
 
         // A-3: Requests waiting for approval
         if (itemId === "kpi:human") {
-          const autoN = Number(byOut.auto || 0);
           syncDrawerAskChatPrompt(
             triggerEl,
             panelId,
             itemId,
-            `승인 대기 ${fmtNum(hilPendingEff)}건 · 누적 요청 ${fmtNum(sig.hil_requested_total)}건 · 시간 만료 ${fmtNum(sig.hil_timeout_total)}건 · 자동 준수 ${autoN.toLocaleString()}건`
+            `승인 대기 ${fmtNum(hilPendingEff)}건`
           );
 
           const hilSumEl = document.getElementById("fdaiDrawerBody");
           if (hilSumEl) hilSumEl.hidden = true;
-          rich.appendChild(drKpiStrip([
+          const figures = (expired, total) => drKpiStrip([
             { label: "승인 대기", value: `${fmtNum(hilPendingEff)}건`, dotColor: "var(--sig-human)", href: "/operations/hil-queue" },
-            { label: "누적 요청", value: `${fmtNum(sig.hil_requested_total)}건`, dotColor: "var(--cs-text-soft)", href: "/operations/hil-queue" },
-            { label: "자동 준수", value: `${fmtNum(autoN)}건`, dotColor: "var(--sig-live)", href: "/overview/control-assurance" },
-          ]));
-          const sQueue = drSection("승인 요청 기록", "", {
+            { label: "시간 만료", value: `${fmtNum(expired)}건`, dotColor: "var(--sig-sre)", href: "/operations/hil-queue" },
+            { label: "전체 요청", value: `${fmtNum(total)}건`, dotColor: "var(--cs-text-soft)", href: "/operations/hil-queue" },
+          ]);
+          let strip = rich.appendChild(figures(null, null));
+          const sQueue = drSection("기다리는 요청", "", {
             dotColor: "var(--sig-human)",
-            countText: `${fmtNum(hilPendingEff)}건`,
+            countText: "",
             moreHref: "/operations/hil-queue",
             moreLabel: "대기열 열기",
           });
@@ -906,39 +906,33 @@
             qList.replaceChildren(drEditionOffNote("승인 대기열 화면"));
             return;
           }
-          const hilData = await fetchDrawerLazyJson("/api/v1/operations/hil-queue?limit=5", signal);
+          const hilData = await fetchDrawerLazyJson("/api/v1/operations/hil-queue?limit=100", signal);
           if (reqId !== drawerRichReqSeq) return;
-          const hItems = hilData && Array.isArray(hilData.items) ? hilData.items : [];
-          const queueTotal = hilData && typeof hilData.total_count === "number"
-            ? hilData.total_count
-            : (hilData && typeof hilData.count === "number" ? hilData.count : hItems.length);
-          if (queueTotal > 0) {
-            const waiting = typeof hilData.pending_count === "number" ? hilData.pending_count : hilPendingEff;
-            drSetSectionCount(sQueue, `대기 ${waiting.toLocaleString()}건 · 전체 ${queueTotal.toLocaleString()}건`);
+          const allItems = hilData && Array.isArray(hilData.items) ? hilData.items : [];
+          const hItems = allItems.filter((it) => String(it.status || "").toLowerCase() === "pending" && it.expired !== true);
+          const queueTotal = typeof hilData?.total_count === "number" ? hilData.total_count : (typeof hilData?.count === "number" ? hilData.count : null);
+          if (queueTotal !== null) {
+            // The list ends at 100 requests, so the expired ones are counted only when it is complete.
+            const expired = allItems.length >= queueTotal ? allItems.filter((it) => it.expired === true || String(it.status || "").toLowerCase() === "expired").length : null;
+            const next = figures(expired, queueTotal);
+            strip.replaceWith(next);
+            strip = next;
           }
+          if (hItems.length > 5) drSetSectionCount(sQueue, `${hItems.length}건 중 5건`);
           if (hItems.length) {
             const frag = document.createDocumentFragment();
             hItems.slice(0, 5).forEach((it) => {
-              const ruleKo = ovHumanize.ruleId(it.rule_id || "");
               const actKo = ovHumanize.remediationAction(it.action_type || "");
-              const ctxSum = it.approval_context && typeof it.approval_context.summary === "string"
-                ? it.approval_context.summary.trim()
-                : "";
-              const resRaw = String(it.target_resource_ref || "").split("/").pop() || "대상 리소스";
-              const resShort = ovHumanize.shortResource(resRaw) || resRaw;
-              const sevKo = ovHumanize.severity(it.severity || "low");
-              const rawSt = String(it.status || "").trim().toLowerCase();
-              const stKo = rawSt === "approved_ready_to_execute"
-                ? "승인 완료 · 실행 대기"
-                : (approvalStatusLabelKo(it.status) || "승인 대기");
+              const target = ovPointTarget({ resource_ref: it.target_resource_ref }, null);
+              const name = target?.name || ovHumanize.shortResource(String(it.target_resource_ref || "").split("/").pop() || "") || "대상 리소스";
+              const why = opsReasonKo(it.approval_context?.reason) || opsRuleNameKo(it.rule_id);
               const expRaw = (it.approval_context && it.approval_context.expires_at) || it.expires_at || "";
               frag.appendChild(drItemLink({
-                icon: "/azure-icons/virtual-machine.svg",
-                title: ruleKo || actKo || ctxSum || "승인 요청",
-                sub: ctxSum || `대상: ${resShort} · 조치: ${actKo || "승인 검토"}`,
-                // The expiry keeps its own non-truncating tail so a long context never hides it.
+                icon: window.fdaiResolveAzureIcon(target?.type || "", name),
+                title: actKo || opsRuleNameKo(it.rule_id) || "승인 요청",
+                sub: [name, why].filter(Boolean).join(" · "),
                 subTail: expRaw ? `만료 ${ovHumanize.timestamp(expRaw)}` : "",
-                badge: `${stKo} · ${sevKo}`,
+                badge: ovHumanize.severity(it.severity || "low"),
                 tone: it.severity === "critical" || it.severity === "high" ? "sec" : "human",
                 href: ovBuildItemUrl("hil-queue", it.approval_id || it.correlation_id || ""),
               }));

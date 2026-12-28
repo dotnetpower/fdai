@@ -42,6 +42,10 @@ test("a point names what happened and never shows its internal code", () => {
   }
 });
 
+test("a title without a recorded rule or reason does not end with a colon", () => {
+  assert.equal(load().ovPointTitle(point("agent.prospective-lineage", {})), "예상 결과 기록");
+});
+
 test("the first sentence does not turn a record into an incident or a change", () => {
   const f = load();
   assert.match(f.ovPointLead(point("agent.drift", { correlation_id: "readiness" })), /Azure 설정이 바뀌었다는 뜻이 아닙니다/);
@@ -57,6 +61,10 @@ test("the target comes from the point, then its trace, and is not guessed", () =
   assert.deepEqual({ ...target }, { ref: REF, name: "ca-core", type: "microsoft.app/containerapps", group: "rg-app" });
   assert.equal(f.ovPointTarget(point("agent.anomaly", { reason: "anomaly on scope-0a1b" })).name, "Azure 구독 전체");
   assert.equal(f.ovPointTarget(point("agent.anomaly", { reason: "no resource here" }), {}), null);
+  // An Azure name may hold spaces, but a sentence ends the reference at the first one.
+  const spaced = f.ovPointTarget(point("inventory.upsert", { resource_ref: REF.replace("ca-core", "failure anomalies - ca-core") }));
+  assert.equal(spaced.name, "failure anomalies - ca-core");
+  assert.equal(f.ovPointTarget(point("agent.anomaly", { reason: `anomaly on ${REF} today` })).name, "ca-core");
 });
 
 test("the next step follows the current state of the approval, incident or problem", () => {
