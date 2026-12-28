@@ -2274,7 +2274,10 @@
     }
     const elapsed = formatElapsedBetween(since, null);
     setText("live-console-now", `${title}${elapsed ? ` · ${spoken(elapsed)}` : ""}`);
-    if (!inTest) setText("run-line-text", newest?.message || title);
+    if (inTest) return;
+    // A warning says what went wrong, not what is running now. The log below shows it.
+    const step = hubLogs.findLast(entry => !["warn", "error"].includes(entry.level))?.message || title;
+    setText("run-line-text", step.length > 160 ? `${step.slice(0, 159).trimEnd()}…` : step);
   }
   function syncLiveTicker() {
     const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running" || status?.phase === "review" || networkTestRunning()) && !isDocumentHidden();
@@ -2437,6 +2440,10 @@
     if (dnsReuse) return `Private DNS: 리소스 그룹 ${dnsReuse[1]}의 기존 Private DNS 영역 사용`;
     if (detail.startsWith("Private DNS: auto-create ")) return "Private DNS: 설치 리소스 그룹에 Private DNS 영역과 VNet 링크 자동 생성";
     if (detail.startsWith("Console ingress CIDR allowlist: ")) return `콘솔 접속 허용 CIDR: ${detail.slice(32)}`;
+    if (detail === "AI model: use an existing Azure OpenAI account only") return "AI 모델: 기존 Azure OpenAI 계정만 사용";
+    if (detail.startsWith("AI model: use an existing Azure OpenAI account, otherwise create one")) {
+      return "AI 모델: 기존 Azure OpenAI 계정을 사용하고, 없으면 계정과 채팅 모델을 새로 만듦 (토큰 사용량만큼 과금, 요청은 설치 리전 밖의 Azure에서 처리될 수 있음)";
+    }
     if (detail.startsWith("Release version: ")) return `FDAI 버전: ${detail.slice(17)}`;
     if (detail.startsWith("Azure resource tags: ")) return `Azure 리소스 태그: ${detail.slice(21)}`;
     if (detail.startsWith("Azure Policy-derived deploy options: ")) {
@@ -3073,6 +3080,8 @@
       const value = input.value.trim();
       if (used) input.value = used;
       else if (document.activeElement !== input && (!value || value === autoPeeringNames[side])) input.value = next[side];
+      // The field is often narrower than the name.
+      input.title = input.value;
     }
     autoPeeringNames = next;
     const helpKey = existing?.hub_name && existing?.fdai_name ? "peeringNameFixed" : "peeringNameHelp";
@@ -5860,6 +5869,7 @@
       node.setAttribute("aria-label", text(node.dataset.i18nAriaLabel));
     });
     updateThemeToggleUi();
+    if (lastPreflight) renderPreflightRows(lastPreflight);
     if (noticeKey) notice(noticeKey, noticeDetail);
     if (status) render();
     else renderTelemetryAndArch();
@@ -6668,7 +6678,8 @@
     const words = kind === "stopped" ? [text(dry ? "runStopTextDry" : "stoppedCost"), !dry && wait && text("stoppedWait")(wait)]
       : command ? [text("handoffWaits")(at), done > 0 && text("handoffKeeps")(done)]
       : diag ? [guidance.startsWith(`${title}. `) ? guidance.slice(title.length + 2) : guidance]
-      : [localizeMessage(status.message), bootstrapErrorMessage(status.error_code, locale)];
+      // After a restart the message already says what to do.
+      : [localizeMessage(status.message), status.error_code !== "hub_restarted_during_execution" && bootstrapErrorMessage(status.error_code, locale)];
     setText("failure-diag-text", words.filter(Boolean).join(" "));
     const hint = failureCategoryHint(diag?.category, locale);
     $("failure-diag-category-hint").hidden = !hint;
@@ -7268,14 +7279,265 @@
     lastPfRenderKey = "";
     const li = document.createElement("li");
     li.className = "preflight-item";
+    li.dataset.i18n = "preflightChecking";
     li.textContent = text("preflightChecking");
     $("preflight-list")?.replaceChildren(li);
-    if ($("preflight-summary-pill")) {
-      $("preflight-summary-pill").dataset.status = "warn";
-      $("preflight-summary-pill").textContent = text("preflightCheckingPill");
+    const pill = $("preflight-summary-pill");
+    if (pill) {
+      pill.dataset.status = "warn";
+      pill.dataset.i18n = "preflightCheckingPill";
+      pill.textContent = text("preflightCheckingPill");
     }
     syncNetworkCheckUi();
     renderLaunch();
+  }
+
+  // Also runs when the language changes, so the rows do not wait for the next answer of the Hub.
+  function renderPreflightRows(pf) {
+    const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
+    if (pfKey !== lastPfRenderKey) {
+      lastPfRenderKey = pfKey;
+      const tcWrap = $("toolchain-chips");
+      if (tcWrap && Array.isArray(pf.toolchain_meta) && pf.toolchain_meta.length > 0) {
+        tcWrap.replaceChildren(...pf.toolchain_meta.map(item => {
+          const chip = document.createElement("span");
+          chip.className = "tool-chip";
+          const optionalMissing = !item.present && !item.required;
+          if (optionalMissing) chip.dataset.optional = "true";
+          const reasonText = (locale === "ko" && item.reason_ko) ? item.reason_ko : (item.reason || "");
+          if (reasonText) chip.title = reasonText;
+          const dot = document.createElement("span");
+          dot.className = "pf-dot";
+          dot.dataset.status = item.status || (item.present ? "pass" : (item.required ? "fail" : "optional"));
+          dot.setAttribute("aria-hidden", "true");
+          const lbl = document.createElement("span");
+          lbl.textContent = item.tool;
+          chip.append(dot, lbl);
+          if (!item.present) {
+            const tag = document.createElement("span");
+            tag.className = "tool-chip-tag";
+            tag.textContent = item.required
+              ? (locale === "ko" ? "필수" : "req")
+              : (locale === "ko" ? "선택" : "opt");
+            chip.append(tag);
+          }
+          return chip;
+        }));
+      } else if (tcWrap && pf.toolchain && typeof pf.toolchain === "object") {
+        tcWrap.replaceChildren(...Object.entries(pf.toolchain).map(([tool, present]) => {
+          const chip = document.createElement("span");
+          chip.className = "tool-chip";
+          const dot = document.createElement("span");
+          dot.className = "pf-dot";
+          dot.dataset.status = present ? "pass" : "warn";
+          dot.setAttribute("aria-hidden", "true");
+          const lbl = document.createElement("span");
+          lbl.textContent = tool;
+          chip.append(dot, lbl);
+          return chip;
+        }));
+      }
+      const list = $("preflight-list");
+      if (list && Array.isArray(pf.checks)) {
+        const pill = $("preflight-summary-pill");
+        if (pill) {
+          const warns = pf.checks.filter(chk => chk && chk.status !== "pass" && chk.reference !== true).length;
+          delete pill.dataset.i18n;
+          pill.dataset.status = warns > 0 ? "warn" : "pass";
+          pill.textContent = warns > 0
+            ? (locale === "ko" ? `확인 필요 ${warns}건` : `${warns} to review`)
+            : (locale === "ko" ? "점검 정상" : "All clear");
+        }
+        list.replaceChildren(...pf.checks.map(chk => {
+          const li = document.createElement("li");
+          li.className = "preflight-item";
+          const dot = document.createElement("span");
+          dot.className = "pf-dot";
+          dot.dataset.status = chk.reference === true ? "optional" : (chk.status || "warn");
+          dot.setAttribute("aria-hidden", "true");
+          const body = document.createElement("div");
+          const title = document.createElement("strong");
+          title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
+          if (chk.reference === true) title.textContent = `${text("referenceMark")}: ${title.textContent}`;
+          if (chk.status === "unverified") title.textContent += ` · ${text("checkUnverified")}`;
+          const detail = document.createElement("div");
+          detail.className = "muted";
+          detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
+          body.append(title, detail);
+          if (Array.isArray(chk.suggested_rgs) && chk.suggested_rgs.length > 0) {
+            const rgRow = document.createElement("div");
+            rgRow.className = "pf-action-row";
+            chk.suggested_rgs.forEach(rgName => {
+              const btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "quiet pf-action-btn";
+              btn.textContent = locale === "ko" ? `기존 RG 적용: ${rgName}` : `Use existing RG: ${rgName}`;
+              btn.addEventListener("click", async () => {
+                const rgInput = $("resource-group");
+                if (rgInput) {
+                  rgManuallyEdited = true;
+                  rgResetToAuto = false;
+                  rgInput.value = rgName;
+                  rgInput.dispatchEvent(new Event("input", { bubbles: true }));
+                }
+                await action("configure", { resource_group: rgName });
+                await refreshPreflightAndLogs(true);
+              });
+              rgRow.append(btn);
+            });
+            body.append(rgRow);
+          }
+          if (chk.id === "azure-readonly-policy-inspection") {
+            const polOv = chk.recommended_overrides || {};
+            const hasNetOverride = typeof polOv.network_access_mode === "string" && polOv.network_access_mode.trim().length > 0;
+            const hasRegionOverride = typeof polOv.region === "string" && polOv.region.trim().length > 0;
+            const polReqTags = Array.isArray(chk.policy_inspection?.required_tags)
+              ? chk.policy_inspection.required_tags.filter(t => typeof t === "string" && t.trim())
+              : [];
+            const polAllowedTags = (chk.policy_inspection?.allowed_tag_values && typeof chk.policy_inspection.allowed_tag_values === "object")
+              ? chk.policy_inspection.allowed_tag_values
+              : {};
+            const mergedPolicyTags = [...polReqTags];
+            Object.keys(polAllowedTags).forEach(k => {
+              if (k && !mergedPolicyTags.some(t => t.toLowerCase() === k.toLowerCase())) {
+                mergedPolicyTags.push(k);
+              }
+            });
+            if (mergedPolicyTags.length > 0) {
+              detectedPolicyRequiredTags = mergedPolicyTags;
+              const tagSummary = detectedPolicyRequiredTags.map(k => {
+                const matchKey = Object.keys(polAllowedTags).find(ak => ak.toLowerCase() === k.toLowerCase());
+                const vals = matchKey && Array.isArray(polAllowedTags[matchKey]) ? polAllowedTags[matchKey].filter(Boolean) : [];
+                if (vals.length > 0) {
+                  return locale === "ko" ? `${k} (허용: ${vals.join(", ")})` : `${k} (allowed: ${vals.join(", ")})`;
+                }
+                return k;
+              }).join("; ");
+              if ($("resource-tags-policy-hint") && $("resource-tags-policy-text")) {
+                $("resource-tags-policy-hint").hidden = false;
+                $("resource-tags-policy-text").textContent = locale === "ko"
+                  ? `Azure Policy 필수 태그 감지: ${tagSummary}`
+                  : `Azure Policy required tags detected: ${tagSummary}`;
+              }
+            } else {
+              detectedPolicyRequiredTags = [];
+              if ($("resource-tags-policy-hint")) {
+                $("resource-tags-policy-hint").hidden = true;
+              }
+            }
+            if (hasNetOverride || hasRegionOverride || polReqTags.length > 0) {
+              const polRow = document.createElement("div");
+              polRow.className = "pf-action-row";
+              if (hasNetOverride || hasRegionOverride) {
+                const applyBtn = document.createElement("button");
+                applyBtn.type = "button";
+                applyBtn.className = "secondary pf-action-btn";
+                const parts = [];
+                if (hasNetOverride) parts.push(polOv.network_access_mode);
+                if (hasRegionOverride) parts.push(polOv.region);
+                applyBtn.textContent = locale === "ko"
+                  ? `정책 안전 설정 적용 (${parts.join(" · ")})`
+                  : `Apply policy-safe settings (${parts.join(" · ")})`;
+                applyBtn.addEventListener("click", async () => {
+                  applyBtn.disabled = true;
+                  try {
+                    const patch = {};
+                    if (hasNetOverride) {
+                      patch.network_access_mode = polOv.network_access_mode;
+                      const radio = qs(`input[name="network-access-mode"][value="${escapeAttrValue(polOv.network_access_mode)}"]`);
+                      if (radio) {
+                        radio.checked = true;
+                        radio.dispatchEvent(new Event("change", { bubbles: true }));
+                      }
+                    }
+                    if (hasRegionOverride) {
+                      patch.region = polOv.region;
+                      const regSel = $("region");
+                      if (regSel) {
+                        regSel.value = polOv.region;
+                        regSel.dispatchEvent(new Event("change", { bubbles: true }));
+                      }
+                    }
+                    await action("configure", patch);
+                    await refreshPreflightAndLogs(true);
+                  } finally {
+                    applyBtn.disabled = false;
+                  }
+                });
+                polRow.append(applyBtn);
+              }
+              if (polReqTags.length > 0) {
+                const tagBtn = document.createElement("button");
+                tagBtn.type = "button";
+                tagBtn.className = "quiet pf-action-btn";
+                tagBtn.textContent = locale === "ko"
+                  ? `필수 태그 입력란에 채우기 (${detectedPolicyRequiredTags.join(", ")})`
+                  : `Prefill required tags (${detectedPolicyRequiredTags.join(", ")})`;
+                tagBtn.addEventListener("click", () => {
+                  if (!navigateToStep(2)) return;
+                  const inp = $("resource-tags");
+                  if (inp) {
+                    tagsManuallyEdited = true;
+                    inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
+                    focusField("resource-tags");
+                  }
+                });
+                polRow.append(tagBtn);
+              }
+              body.append(polRow);
+            }
+          }
+          if (chk.can_auto_fix && chk.id === "azure-resource-providers") {
+            const fixRow = document.createElement("div");
+            fixRow.className = "pf-action-row";
+            const regBtn = document.createElement("button");
+            regBtn.type = "button";
+            regBtn.className = "secondary pf-action-btn";
+            regBtn.textContent = locale === "ko" ? "미등록 RP 지금 등록" : "Register missing RPs now";
+            regBtn.addEventListener("click", async () => {
+              regBtn.disabled = true;
+              regBtn.textContent = locale === "ko" ? "RP 등록 요청 중..." : "Registering RPs...";
+              try {
+                await action("register_providers");
+                await refreshPreflightAndLogs(true);
+              } finally {
+                regBtn.disabled = false;
+              }
+            });
+            fixRow.append(regBtn);
+            body.append(fixRow);
+          }
+          if (typeof chk.action_commands === "string" && chk.action_commands.trim()) {
+            const cmdWrap = document.createElement("div");
+            cmdWrap.className = "pf-cmd-box";
+            const cmdHead = document.createElement("div");
+            cmdHead.className = "pf-cmd-head";
+            const cmdLbl = document.createElement("span");
+            cmdLbl.className = "muted";
+            cmdLbl.textContent = locale === "ko" ? "권한 관리자용 1회 CLI 명령" : "1-time Admin CLI commands";
+            const copyBtn = document.createElement("button");
+            copyBtn.type = "button";
+            copyBtn.className = "quiet pf-action-btn";
+            copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI";
+            copyBtn.addEventListener("click", async () => {
+              try {
+                await navigator.clipboard.writeText(chk.action_commands);
+                copyBtn.textContent = locale === "ko" ? "복사됨 ✓" : "Copied ✓";
+                setTimeout(() => { copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI"; }, 1800);
+              } catch { /* ignore clipboard errors */ }
+            });
+            const pre = document.createElement("pre");
+            pre.className = "pf-cmd-pre";
+            pre.textContent = chk.action_commands;
+            cmdHead.append(cmdLbl, copyBtn);
+            cmdWrap.append(cmdHead, pre);
+            body.append(cmdWrap);
+          }
+          li.append(dot, body);
+          return li;
+        }));
+      }
+    }
   }
 
   async function refreshPreflightAndLogs(force = false) {
@@ -7311,249 +7573,7 @@
       lastPreflight = pf;
       syncNetworkCheckUi();
       renderLaunch();
-      const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
-      if (pfKey !== lastPfRenderKey) {
-        lastPfRenderKey = pfKey;
-        const tcWrap = $("toolchain-chips");
-        if (tcWrap && Array.isArray(pf.toolchain_meta) && pf.toolchain_meta.length > 0) {
-          tcWrap.replaceChildren(...pf.toolchain_meta.map(item => {
-            const chip = document.createElement("span");
-            chip.className = "tool-chip";
-            const optionalMissing = !item.present && !item.required;
-            if (optionalMissing) chip.dataset.optional = "true";
-            const reasonText = (locale === "ko" && item.reason_ko) ? item.reason_ko : (item.reason || "");
-            if (reasonText) chip.title = reasonText;
-            const dot = document.createElement("span");
-            dot.className = "pf-dot";
-            dot.dataset.status = item.status || (item.present ? "pass" : (item.required ? "fail" : "optional"));
-            dot.setAttribute("aria-hidden", "true");
-            const lbl = document.createElement("span");
-            lbl.textContent = item.tool;
-            chip.append(dot, lbl);
-            if (!item.present) {
-              const tag = document.createElement("span");
-              tag.className = "tool-chip-tag";
-              tag.textContent = item.required
-                ? (locale === "ko" ? "필수" : "req")
-                : (locale === "ko" ? "선택" : "opt");
-              chip.append(tag);
-            }
-            return chip;
-          }));
-        } else if (tcWrap && pf.toolchain && typeof pf.toolchain === "object") {
-          tcWrap.replaceChildren(...Object.entries(pf.toolchain).map(([tool, present]) => {
-            const chip = document.createElement("span");
-            chip.className = "tool-chip";
-            const dot = document.createElement("span");
-            dot.className = "pf-dot";
-            dot.dataset.status = present ? "pass" : "warn";
-            dot.setAttribute("aria-hidden", "true");
-            const lbl = document.createElement("span");
-            lbl.textContent = tool;
-            chip.append(dot, lbl);
-            return chip;
-          }));
-        }
-        const list = $("preflight-list");
-        if (list && Array.isArray(pf.checks)) {
-          const pill = $("preflight-summary-pill");
-          if (pill) {
-            const warns = pf.checks.filter(chk => chk && chk.status !== "pass" && chk.reference !== true).length;
-            pill.dataset.status = warns > 0 ? "warn" : "pass";
-            pill.textContent = warns > 0
-              ? (locale === "ko" ? `확인 필요 ${warns}건` : `${warns} to review`)
-              : (locale === "ko" ? "점검 정상" : "All clear");
-          }
-          list.replaceChildren(...pf.checks.map(chk => {
-            const li = document.createElement("li");
-            li.className = "preflight-item";
-            const dot = document.createElement("span");
-            dot.className = "pf-dot";
-            dot.dataset.status = chk.reference === true ? "optional" : (chk.status || "warn");
-            dot.setAttribute("aria-hidden", "true");
-            const body = document.createElement("div");
-            const title = document.createElement("strong");
-            title.textContent = (locale === "ko" && chk.label_ko) ? chk.label_ko : (chk.label || chk.id);
-            if (chk.reference === true) title.textContent = `${text("referenceMark")}: ${title.textContent}`;
-            if (chk.status === "unverified") title.textContent += ` · ${text("checkUnverified")}`;
-            const detail = document.createElement("div");
-            detail.className = "muted";
-            detail.textContent = (locale === "ko" && chk.detail_ko) ? chk.detail_ko : (chk.detail || "");
-            body.append(title, detail);
-            if (Array.isArray(chk.suggested_rgs) && chk.suggested_rgs.length > 0) {
-              const rgRow = document.createElement("div");
-              rgRow.className = "pf-action-row";
-              chk.suggested_rgs.forEach(rgName => {
-                const btn = document.createElement("button");
-                btn.type = "button";
-                btn.className = "quiet pf-action-btn";
-                btn.textContent = locale === "ko" ? `기존 RG 적용: ${rgName}` : `Use existing RG: ${rgName}`;
-                btn.addEventListener("click", async () => {
-                  const rgInput = $("resource-group");
-                  if (rgInput) {
-                    rgManuallyEdited = true;
-                    rgResetToAuto = false;
-                    rgInput.value = rgName;
-                    rgInput.dispatchEvent(new Event("input", { bubbles: true }));
-                  }
-                  await action("configure", { resource_group: rgName });
-                  await refreshPreflightAndLogs(true);
-                });
-                rgRow.append(btn);
-              });
-              body.append(rgRow);
-            }
-            if (chk.id === "azure-readonly-policy-inspection") {
-              const polOv = chk.recommended_overrides || {};
-              const hasNetOverride = typeof polOv.network_access_mode === "string" && polOv.network_access_mode.trim().length > 0;
-              const hasRegionOverride = typeof polOv.region === "string" && polOv.region.trim().length > 0;
-              const polReqTags = Array.isArray(chk.policy_inspection?.required_tags)
-                ? chk.policy_inspection.required_tags.filter(t => typeof t === "string" && t.trim())
-                : [];
-              const polAllowedTags = (chk.policy_inspection?.allowed_tag_values && typeof chk.policy_inspection.allowed_tag_values === "object")
-                ? chk.policy_inspection.allowed_tag_values
-                : {};
-              const mergedPolicyTags = [...polReqTags];
-              Object.keys(polAllowedTags).forEach(k => {
-                if (k && !mergedPolicyTags.some(t => t.toLowerCase() === k.toLowerCase())) {
-                  mergedPolicyTags.push(k);
-                }
-              });
-              if (mergedPolicyTags.length > 0) {
-                detectedPolicyRequiredTags = mergedPolicyTags;
-                const tagSummary = detectedPolicyRequiredTags.map(k => {
-                  const matchKey = Object.keys(polAllowedTags).find(ak => ak.toLowerCase() === k.toLowerCase());
-                  const vals = matchKey && Array.isArray(polAllowedTags[matchKey]) ? polAllowedTags[matchKey].filter(Boolean) : [];
-                  if (vals.length > 0) {
-                    return locale === "ko" ? `${k} (허용: ${vals.join(", ")})` : `${k} (allowed: ${vals.join(", ")})`;
-                  }
-                  return k;
-                }).join("; ");
-                if ($("resource-tags-policy-hint") && $("resource-tags-policy-text")) {
-                  $("resource-tags-policy-hint").hidden = false;
-                  $("resource-tags-policy-text").textContent = locale === "ko"
-                    ? `Azure Policy 필수 태그 감지: ${tagSummary}`
-                    : `Azure Policy required tags detected: ${tagSummary}`;
-                }
-              } else {
-                detectedPolicyRequiredTags = [];
-                if ($("resource-tags-policy-hint")) {
-                  $("resource-tags-policy-hint").hidden = true;
-                }
-              }
-              if (hasNetOverride || hasRegionOverride || polReqTags.length > 0) {
-                const polRow = document.createElement("div");
-                polRow.className = "pf-action-row";
-                if (hasNetOverride || hasRegionOverride) {
-                  const applyBtn = document.createElement("button");
-                  applyBtn.type = "button";
-                  applyBtn.className = "secondary pf-action-btn";
-                  const parts = [];
-                  if (hasNetOverride) parts.push(polOv.network_access_mode);
-                  if (hasRegionOverride) parts.push(polOv.region);
-                  applyBtn.textContent = locale === "ko"
-                    ? `정책 안전 설정 적용 (${parts.join(" · ")})`
-                    : `Apply policy-safe settings (${parts.join(" · ")})`;
-                  applyBtn.addEventListener("click", async () => {
-                    applyBtn.disabled = true;
-                    try {
-                      const patch = {};
-                      if (hasNetOverride) {
-                        patch.network_access_mode = polOv.network_access_mode;
-                        const radio = qs(`input[name="network-access-mode"][value="${escapeAttrValue(polOv.network_access_mode)}"]`);
-                        if (radio) {
-                          radio.checked = true;
-                          radio.dispatchEvent(new Event("change", { bubbles: true }));
-                        }
-                      }
-                      if (hasRegionOverride) {
-                        patch.region = polOv.region;
-                        const regSel = $("region");
-                        if (regSel) {
-                          regSel.value = polOv.region;
-                          regSel.dispatchEvent(new Event("change", { bubbles: true }));
-                        }
-                      }
-                      await action("configure", patch);
-                      await refreshPreflightAndLogs(true);
-                    } finally {
-                      applyBtn.disabled = false;
-                    }
-                  });
-                  polRow.append(applyBtn);
-                }
-                if (polReqTags.length > 0) {
-                  const tagBtn = document.createElement("button");
-                  tagBtn.type = "button";
-                  tagBtn.className = "quiet pf-action-btn";
-                  tagBtn.textContent = locale === "ko"
-                    ? `필수 태그 입력란에 채우기 (${detectedPolicyRequiredTags.join(", ")})`
-                    : `Prefill required tags (${detectedPolicyRequiredTags.join(", ")})`;
-                  tagBtn.addEventListener("click", () => {
-                    if (!navigateToStep(2)) return;
-                    const inp = $("resource-tags");
-                    if (inp) {
-                      tagsManuallyEdited = true;
-                      inp.value = mergeTagKeysIntoTemplate(inp.value, detectedPolicyRequiredTags);
-                      focusField("resource-tags");
-                    }
-                  });
-                  polRow.append(tagBtn);
-                }
-                body.append(polRow);
-              }
-            }
-            if (chk.can_auto_fix && chk.id === "azure-resource-providers") {
-              const fixRow = document.createElement("div");
-              fixRow.className = "pf-action-row";
-              const regBtn = document.createElement("button");
-              regBtn.type = "button";
-              regBtn.className = "secondary pf-action-btn";
-              regBtn.textContent = locale === "ko" ? "미등록 RP 지금 등록" : "Register missing RPs now";
-              regBtn.addEventListener("click", async () => {
-                regBtn.disabled = true;
-                regBtn.textContent = locale === "ko" ? "RP 등록 요청 중..." : "Registering RPs...";
-                try {
-                  await action("register_providers");
-                  await refreshPreflightAndLogs(true);
-                } finally {
-                  regBtn.disabled = false;
-                }
-              });
-              fixRow.append(regBtn);
-              body.append(fixRow);
-            }
-            if (typeof chk.action_commands === "string" && chk.action_commands.trim()) {
-              const cmdWrap = document.createElement("div");
-              cmdWrap.className = "pf-cmd-box";
-              const cmdHead = document.createElement("div");
-              cmdHead.className = "pf-cmd-head";
-              const cmdLbl = document.createElement("span");
-              cmdLbl.className = "muted";
-              cmdLbl.textContent = locale === "ko" ? "권한 관리자용 1회 CLI 명령" : "1-time Admin CLI commands";
-              const copyBtn = document.createElement("button");
-              copyBtn.type = "button";
-              copyBtn.className = "quiet pf-action-btn";
-              copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI";
-              copyBtn.addEventListener("click", async () => {
-                try {
-                  await navigator.clipboard.writeText(chk.action_commands);
-                  copyBtn.textContent = locale === "ko" ? "복사됨 ✓" : "Copied ✓";
-                  setTimeout(() => { copyBtn.textContent = locale === "ko" ? "CLI 복사" : "Copy CLI"; }, 1800);
-                } catch { /* ignore clipboard errors */ }
-              });
-              const pre = document.createElement("pre");
-              pre.className = "pf-cmd-pre";
-              pre.textContent = chk.action_commands;
-              cmdHead.append(cmdLbl, copyBtn);
-              cmdWrap.append(cmdHead, pre);
-              body.append(cmdWrap);
-            }
-            li.append(dot, body);
-            return li;
-          }));
-        }
-      }
+      renderPreflightRows(pf);
       renderLaunch();
     } catch {
       // Ask again on the next refresh, because the old rows may be gone.

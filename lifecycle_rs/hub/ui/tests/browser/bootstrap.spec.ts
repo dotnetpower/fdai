@@ -2657,6 +2657,12 @@ test("a failed range check stops the network test, and checks of the previous ta
   app.set(state("10.2.0.0/24"));
   await app.refresh();
   await expect(page.locator("#preflight-list")).toHaveText("Checking the values that you entered. This can take up to a minute.");
+  // Another language does not wait for the answer of the running check.
+  await page.locator("#locale").selectOption("ko");
+  await expect(page.locator("#preflight-list")).toHaveText("입력한 값을 점검하고 있습니다. 최대 1분 정도 걸립니다.");
+  await expect(page.locator("#preflight-summary-pill")).toHaveText("점검 중");
+  await page.locator("#locale").selectOption("en");
+  await expect(page.locator("#preflight-summary-pill")).toHaveText("Checking");
   answer();
   await expect(page.locator("#preflight-list")).toContainText("Free.");
   await expect(page.locator("#network-test-run")).toBeVisible();
@@ -2944,6 +2950,13 @@ test("estimated times come from measured stages only and count down while a stag
   await app.refresh();
   await expect(running.locator(".stage-est")).toContainText("longer than estimated");
   await expect(left).toHaveText("about 8 min left");
+  // On a phone the long time text wraps, not the name of the stage letter by letter.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator("#locale").selectOption("ko");
+  const title = running.locator(".provision-stage-title");
+  expect(await title.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(100);
+  await page.locator("#locale").selectOption("en");
+  await page.setViewportSize({ width: 1280, height: 900 });
 
   // No duration was measured for these AKS stages, so none is claimed.
   app.set(working(100, { runtime_platform: "aks", database_placement: "postgres-flex" }));
@@ -2990,7 +3003,16 @@ test("the running stage and its log stay on screen while the installation works"
   // Exactly one stage is marked as running, and the summary names it.
   await expect(page.locator(".provision-stage--active")).toHaveCount(1);
   await expect(page.locator("#stage-progress-step")).toContainText("stage 2 of 4");
-  await expect(page.locator("#run-line-text")).toHaveText("Waiting for RBAC");
+  // A warning is no progress. It stays in the log, however long it is, and the layout does not move.
+  await expect(page.locator("#run-line-text")).toHaveText("Importing images");
+  const stopHeight = () => page.locator("#abort-bootstrap").evaluate(el => el.getBoundingClientRect().height);
+  const oneLine = await stopHeight();
+  lines[1] = entry(2, "acr_images", `Importing ${"a long list of images ".repeat(30)}`);
+  app.setLogs(lines);
+  await app.refresh();
+  await page.locator("#log-level-filter").selectOption("all");
+  await expect.poll(async () => (await page.locator("#run-line-text").innerText()).length).toBe(160);
+  expect(await stopHeight()).toBe(oneLine);
 
   // Reading older lines is not interrupted; a button leads back to the newest line.
   app.setLogs([...lines, ...Array.from({ length: 60 }, (_, i) => entry(i + 4, "acr_images", `Layer ${i + 1} copied`))]);
@@ -3121,9 +3143,11 @@ test.describe("the screens of a started installation", () => {
     const detail = page.locator("#resume-checkpoint-detail");
     await expect(detail).toHaveText("완료된 5단계는 확인만 하고 건너뜁니다.");
     const checkpoint = { can_resume_in_place: true, resume_from_stage: "runtime_infra", completed_count: 5, total_stages: 8, persisted_across_restart: true };
-    app.set(run("failed", "failed", { error_code: "hub_restarted_during_execution", telemetry: { resume_checkpoint: checkpoint } }));
+    app.set(run("failed", "failed", { error_code: "hub_restarted_during_execution", telemetry: { resume_checkpoint: checkpoint },
+      message: "Lifecycle Hub restarted while deployment was in progress. Resume from the retained stage checkpoint below." }));
     await app.refresh();
     await expect(page.locator("#failure-diag-heading")).toHaveText("설치 중에 Lifecycle Hub가 다시 시작되었습니다");
+    await expect(page.locator("#failure-diag-text")).toHaveText("배포 중에 Lifecycle Hub가 다시 시작되었습니다. 아래에서 멈춘 단계부터 다시 시작하세요.");
     await expect(detail).toContainText("Hub를 다시 시작한 뒤에도");
   });
 

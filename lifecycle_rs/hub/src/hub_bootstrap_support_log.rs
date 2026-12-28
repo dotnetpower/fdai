@@ -1230,7 +1230,7 @@ pub(super) fn build_bootstrap_support_log(
     if let Some(ref dns_rg) = guard.private_dns_resource_group {
         masker.register_identifier("rg", dns_rg, "identifiers");
     }
-    guard.observe.identifiers().for_each(|(kind, name)| { masker.register_identifier(kind, name, "identifiers"); });
+    guard.observe.identifiers().chain(guard.egress.identifiers()).for_each(|(kind, name)| { masker.register_identifier(kind, name, "identifiers"); });
     if let Some(ref vnet) = guard.vnet_name {
         masker.register_identifier("vnet", vnet, "identifiers");
     }
@@ -1770,11 +1770,11 @@ mod tests {
         let hub_id = "/subscriptions/22222222-2222-2222-2222-222222222222/resourceGroups/rg-corp-hub/providers/Microsoft.Network/virtualNetworks/vnet-corp-hub";
         let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
         s.network_access_mode = String::from("private-backends");
-        s.egress = EgressProfile::parse(Some("udr"), Some(hub_id), Some("10.9.0.4")).unwrap();
+        s.egress = EgressProfile::parse(Some("udr"), Some(hub_id), Some("10.9.0.4")).unwrap().with_peering_names(Some("vnet-corp-hub_to_contoso"), Some("contoso_to_hub")).unwrap();
         let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
         let body = build_bootstrap_support_log(&s, &hub, "all").to_string();
         assert!(body.contains("udr"), "{body}");
-        for raw in ["22222222-2222-2222-2222-222222222222", "rg-corp-hub", "vnet-corp-hub", "10.9.0.4"] {
+        for raw in ["22222222-2222-2222-2222-222222222222", "rg-corp-hub", "vnet-corp-hub", "contoso", "10.9.0.4"] {
             assert!(!body.contains(raw), "{raw} must be masked");
         }
     }

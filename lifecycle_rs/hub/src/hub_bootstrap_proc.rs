@@ -491,6 +491,12 @@ where
     let mut cmd = Command::new(&spec.script_path);
     cmd.env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "yes_without_prompt");
     cmd.env("AZURE_CORE_NO_COLOR", "true");
+    // The script checks the image signatures with this program. It is often not on PATH.
+    if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
+        if let Ok(helper) = std::env::current_exe() {
+            cmd.env("FDAI_ENROLLMENT_HELPER", helper);
+        }
+    }
     if serial.is_some() {
         if spec.dry_run {
             return (
@@ -757,6 +763,19 @@ mod tests {
         assert_eq!(err2.as_deref(), Some("executor_timeout"));
         assert!(log2.contains("no FDAI_STAGE_* progress for 2s"), "{log2}");
         assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    #[tokio::test]
+    async fn the_script_always_learns_where_the_hub_program_is() {
+        let (_root, script) = write_script("#!/bin/sh\necho \"helper=$FDAI_ENROLLMENT_HELPER\"\n");
+        let spec = ExecCommandSpec { script_path: script, argv: vec![], dry_run: false, asset_root: None };
+        let t = ExecTimeouts { overall_secs: 30, stage_secs: None, grace_secs: 1 };
+        // No customer serial is given: the image signatures still have to be checked.
+        let (code, log, _) = run_exec_spec_streaming_with(&spec, t, None, |_| {}, |_| {}).await;
+        assert_eq!(code, 0, "{log}");
+        let expected = std::env::var("FDAI_ENROLLMENT_HELPER")
+            .unwrap_or_else(|_| std::env::current_exe().expect("exe").display().to_string());
+        assert!(log.contains(&format!("helper={expected}")), "{log}");
     }
 
     #[test]
