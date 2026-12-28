@@ -160,6 +160,25 @@ describe("release map layout", () => {
     expect(closed.columns.find((column) => column.days.includes(newest))?.open).toBe(false);
   });
 
+  it("slides a label off the lines beside it, and counts the releases it has to cover", () => {
+    const place = (channels: Record<number, string[]>) => {
+      const builds = series([40], (index) => channels[index] ?? DEV);
+      const days = groupByDay(builds);
+      return laneMarkers(builds, mapLanes(builds), layoutReleaseMap(days, 480, [], new Set()), () => 50);
+    };
+    const RC = ["DEV", "RELEASE_CANDIDATE"];
+    const seen = (channels: Record<number, string[]>) => place(channels)
+      .map(({ build, mark, hidden, x, chipX }) => [build.index, mark, hidden, Math.round(chipX - x)]);
+    // Builds are 12 px apart and a chip is 70 px wide.
+    expect(seen({ 10: LIVE, 30: LIVE })).toEqual([[30, "chip", 0, 0], [10, "chip", 0, 0]]);
+    // The next release is one build to the right: the candidate keeps its name, to the left of that line.
+    expect(seen({ 29: RC, 30: LIVE })).toEqual([[30, "chip", 0, 0], [29, "chip", 0, -30]]);
+    // Lines on both sides leave no room for a name.
+    expect(seen({ 28: LIVE, 29: RC, 30: LIVE }).at(-1)).toEqual([29, "dot", 0, 0]);
+    // At the right edge the newest release cannot move away, so its label counts the one below it.
+    expect(seen({ 37: LIVE, 39: LIVE })).toEqual([[39, "chip", 1, -29], [37, "covered", 0, 0]]);
+  });
+
   it("names a release once, on the highest channel it reached, and counts what a folded day hides", () => {
     const builds = series([16, 16, 16, 31], (index) =>
       index === 3 || index === 9 ? LIVE : index === 20 ? ["DEV", "RELEASE_CANDIDATE"] : index === 40 ? ["DEV", "custom-pilot"] : DEV);

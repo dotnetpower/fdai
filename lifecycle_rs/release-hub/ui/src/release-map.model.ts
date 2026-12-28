@@ -208,26 +208,93 @@ export function layoutReleaseMap(
   return { columns, x, pitch: low, width };
 }
 
-export type LaneMarker = { build: Build; lane: number; x: number; labelled: boolean; hidden: number; chipX: number };
+export type LaneMarker = {
+  build: Build;
+  lane: number;
+  x: number;
+  /** `covered`: the chip of a newer release sits on this point and counts it. */
+  mark: "chip" | "dot" | "covered";
+  /** Older releases of this lane that the chip stands for: folded ones and ones it would cover. */
+  hidden: number;
+  chipX: number;
+  chipWidth: number;
+};
 
-/** Where a channel lane names a release. A release is named once, on the highest channel it reached. */
-export function laneMarkers(builds: readonly Build[], lanes: readonly string[], layout: MapLayout): LaneMarker[] {
+const CHIP_PADDING = 20;
+/** How far inside its chip the line of a release stays. With LINE_CLEARANCE it fits between lines MIN_PITCH apart. */
+const CHIP_INSET = 4;
+const CHIP_GAP = 4;
+const DOT_CLEARANCE = 9;
+/** A line of another release, with the small point that marks this channel on it. */
+const LINE_CLEARANCE = 7;
+
+export const chipText = (id: string, hidden: number) => `v${id}${hidden ? ` +${hidden}` : ""}`;
+
+type Span = readonly [left: number, right: number];
+const around = (x: number, clearance = DOT_CLEARANCE): Span => [x - clearance, x + clearance];
+
+/** The left edge nearest to centred that keeps the chip on its own line and off every `blocked` span. */
+function placeChip(x: number, chipWidth: number, width: number, blocked: readonly Span[]): number | null {
+  const bound = (left: number) => Math.max(0, Math.min(width - chipWidth, left));
+  const centred = bound(x - chipWidth / 2);
+  const low = Math.min(centred, bound(x + CHIP_INSET - chipWidth));
+  const high = Math.max(centred, bound(x - CHIP_INSET));
+  return [centred, ...blocked.flatMap(([left, right]) => [left - chipWidth, right])]
+    .filter((left) => left >= low && left <= high
+      && blocked.every((span) => left + chipWidth <= span[0] || left >= span[1]))
+    .sort((a, b) => Math.abs(a - centred) - Math.abs(b - centred))[0] ?? null;
+}
+
+/**
+ * Where a channel lane names a release. A release is named once, on the highest channel it reached.
+ * Chips slide along their own line to stay clear of other lines, dots, and chips. A release without
+ * room for a chip becomes a dot, except the newest of a lane, whose chip counts the ones it covers.
+ */
+export function laneMarkers(
+  builds: readonly Build[], lanes: readonly string[], layout: MapLayout,
+  measure: (text: string) => number = (text) => text.length * 7.5,
+): LaneMarker[] {
   const markers: LaneMarker[] = [];
+  const chipWidth = (build: Build, hidden: number) => Math.ceil(measure(chipText(build.release.id, hidden))) + CHIP_PADDING;
   lanes.slice(0, -1).forEach((channel, lane) => {
-    let edge = Number.POSITIVE_INFINITY;
     const named = (build: Build) => lanes.findIndex((name) => build.release.channels.includes(name)) === lane;
-    for (const build of [...builds].reverse()) {
-      if (!named(build)) continue;
+    const own = [...builds].reverse().filter(named).flatMap((build) => {
       const column = layout.columns.find((item) => item.builds.includes(build))!;
-      if (!column.open && column.builds.some((other) => other.index > build.index && named(other))) continue;
+      if (!column.open && column.builds.some((other) => other.index > build.index && named(other))) return [];
       const hidden = column.open ? 0 : column.builds.filter((other) => other.index < build.index && named(other)).length;
-      const width = 22 + build.release.id.length * 7 + (hidden ? 18 : 0);
-      const x = layout.x[build.index]!;
-      const chipX = Math.max(width / 2, Math.min(layout.width - width / 2, x));
-      const labelled = chipX + width / 2 < edge - 4;
-      edge = labelled ? chipX - width / 2 : x - 6;
-      markers.push({ build, lane, x, labelled, hidden, chipX: labelled ? chipX : x });
-    }
+      return [{ build, hidden, x: layout.x[build.index]! }];
+    });
+    // Releases that reached a higher channel draw their line through this lane.
+    const crossing = markers.map((marker) => marker.x);
+    const taken: Span[] = [];
+    const covered = new Set<(typeof own)[number]>();
+    own.forEach((item, position) => {
+      if (covered.has(item)) return;
+      const older = own.slice(position + 1);
+      const lines = crossing.filter((x) => Math.abs(x - item.x) >= 1).map((x) => around(x, LINE_CLEARANCE));
+      let hidden = item.hidden;
+      let width = chipWidth(item.build, hidden);
+      let left = placeChip(item.x, width, layout.width, [...lines, ...taken, ...older.map((other) => around(other.x))]);
+      if (left === null && position === 0) {
+        for (let known = -1; known !== covered.size;) {
+          known = covered.size;
+          hidden = item.hidden + [...covered].reduce((sum, other) => sum + 1 + other.hidden, 0);
+          width = chipWidth(item.build, hidden);
+          left = placeChip(item.x, width, layout.width, lines);
+          if (left === null) break;
+          for (const other of older) {
+            const [start, end] = around(other.x);
+            if (end > left && start < left + width) covered.add(other);
+          }
+        }
+        if (left === null) covered.clear();
+      }
+      taken.push(left === null ? around(item.x) : [left - CHIP_GAP, left + width + CHIP_GAP]);
+      markers.push(left === null
+        ? { ...item, lane, mark: "dot", chipX: item.x, chipWidth: 0 }
+        : { ...item, lane, mark: "chip", hidden, chipX: left + width / 2, chipWidth: width });
+    });
+    for (const item of covered) markers.push({ ...item, lane, mark: "covered", chipX: item.x, chipWidth: 0 });
   });
   return markers;
 }
