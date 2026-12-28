@@ -885,17 +885,6 @@
       return raw;
     }
 
-    function inferSkillAgents(nameOrCat) {
-      const low = String(nameOrCat || "").toLowerCase();
-      if (low.includes("chaos") || low.includes("fault")) return ["Loki", "Forseti", "Var"];
-      if (low.includes("cost") || low.includes("scale") || low.includes("capacity")) return ["Njord", "Freyr", "Forseti"];
-      if (low.includes("alert") || low.includes("triage") || low.includes("observ")) return ["Huginn", "Heimdall", "Forseti"];
-      if (low.includes("security") || low.includes("exemption") || low.includes("governance") || low.includes("rule")) return ["Mimir", "Forseti", "Saga"];
-      if (low.includes("restart") || low.includes("failover") || low.includes("vm") || low.includes("deploy")) return ["Thor", "Var", "Vidar"];
-      if (low.includes("debug") || low.includes("review") || low.includes("plan")) return ["Odin", "Norns", "Bragi"];
-      return ["Odin", "Forseti", "Saga"];
-    }
-
     function statusMetaForLive(status) {
       if (status === "working") return { status: "working", label: "작업 중", tone: "live" };
       if (status === "watching") return { status: "watching", label: "감시 중", tone: "neutral" };

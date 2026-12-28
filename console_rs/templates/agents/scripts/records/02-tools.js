@@ -44,7 +44,7 @@
       "tool.revoke-developer-deploy-token": [null, null, "규정을 어겼거나 침해된 개발자 단말의 배포 권한을 회수합니다.", "Revokes the deployment credentials of a non-compliant or compromised developer device."],
       "tool.sync-siem-incident": [null, null, "확인된 보안 문제나 처리 결과를 외부 SIEM의 사고 기록과 맞춥니다.", "Brings a confirmed finding or decision in line with the incident in an external SIEM."],
     };
-    const tl = { q: "", kind: "all", status: "all", effect: "all", field: "all", agent: "all", page: 1 };
+    const tl = { q: "", kind: "all", status: "all", effect: "all", field: "all", page: 1 };
 
     function tlActionWords(id, category, description) {
       const own = TL_WORDS[id] || [];
@@ -71,17 +71,17 @@
     function tlRowsOf(data) {
       const actions = (data?.action_types || []).filter((at) => at?.name).map((at) => {
         const words = tlActionWords(at.name, at.category, at.description);
-        return { id: at.name, kind: "action", raw: at, ...words, field: TL_FIELDS[at.category] ? at.category : "ops", effect: tlEffectOf(at), state: tlLifecycle(at.lifecycle), version: at.version, agents: inferSkillAgents(`${at.category || ""} ${at.name}`) };
+        return { id: at.name, kind: "action", raw: at, ...words, field: TL_FIELDS[at.category] ? at.category : "ops", effect: tlEffectOf(at), state: tlLifecycle(at.lifecycle), version: at.version };
       });
       const byName = new Map(actions.map((a) => [a.id, a]));
       const workflows = (data?.workflows || []).filter((wf) => wf?.workflow_name).map((wf) => {
         const steps = Object.keys(wf.resolved_action_versions || {});
         const effect = steps.map((name) => byName.get(name)?.effect || "A2").sort().pop() || "A0";
-        return { id: `workflow:${wf.workflow_name}`, kind: "workflow", raw: wf, ...tlWorkflowWords(wf.workflow_name), field: "workflow", effect, state: tlLifecycle(wf.lifecycle), version: wf.workflow_version, steps, agents: inferSkillAgents(wf.workflow_name) };
+        return { id: `workflow:${wf.workflow_name}`, kind: "workflow", raw: wf, ...tlWorkflowWords(wf.workflow_name), field: "workflow", effect, state: tlLifecycle(wf.lifecycle), version: wf.workflow_version, steps };
       });
       const older = actions.length || workflows.length ? [] : (data?.skills || data?.items || []).filter((sk) => sk?.id || sk?.name).map((sk) => {
         const id = String(sk.id || sk.name);
-        return { id, kind: sk.kind === "workflow" ? "workflow" : "action", raw: sk, ...tlActionWords(id, sk.category, sk.description), field: TL_FIELDS[sk.category] ? sk.category : "ops", effect: "A2", state: tlLifecycle(sk.lifecycle || sk.status), version: sk.version, agents: sk.allowed_agents?.length ? sk.allowed_agents : inferSkillAgents(id) };
+        return { id, kind: sk.kind === "workflow" ? "workflow" : "action", raw: sk, ...tlActionWords(id, sk.category, sk.description), field: TL_FIELDS[sk.category] ? sk.category : "ops", effect: "A2", state: tlLifecycle(sk.lifecycle || sk.status), version: sk.version, agents: sk.allowed_agents || [] };
       });
       return [...actions, ...workflows, ...older];
     }
@@ -102,8 +102,6 @@
         rcPick(tl, "effect", Object.keys(TL_EFFECTS));
         if (tl.effect === "all") rcPick(tl, "effect", Object.keys(TL_EFFECTS), "risk");
         rcPick(tl, "field", Object.keys(TL_FIELDS), "cat");
-        const raw = rcParam("agent");
-        tl.agent = raw ? rcAgentOf(raw)?.name || "all" : "all";
       },
       draw: tlDraw,
       openLinked: (id) => tlOpen(id),
@@ -112,11 +110,11 @@
     function tlChoose(patch) {
       Object.assign(tl, patch, { page: 1 });
       const set = (v) => (v === "all" ? null : v);
-      window.FdaiUrlState?.set({ kind: set(tl.kind), status: set(tl.status), effect: set(tl.effect), cat: set(tl.field), agent: set(tl.agent), q: tl.q.trim() || null }, { push: true });
+      window.FdaiUrlState?.set({ kind: set(tl.kind), status: set(tl.status), effect: set(tl.effect), cat: set(tl.field), q: tl.q.trim() || null }, { push: true });
       gcDraw(tlScreen);
     }
     /** `skip` leaves one filter out, so that its choices keep their counts. */
-    const tlShown = (skip) => tlRows().filter((r) => ["kind", "status", "effect", "field", "agent"].every((key) => key === skip || tl[key] === "all" || (key === "agent" ? r.agents.includes(tl.agent) : key === "status" ? r.state === tl.status : r[key] === tl[key])) && rcHas(tl.q.trim(), r.title, r.text, r.id));
+    const tlShown = (skip) => tlRows().filter((r) => ["kind", "status", "effect", "field"].every((key) => key === skip || tl[key] === "all" || (key === "status" ? r.state : r[key]) === tl[key]) && rcHas(tl.q.trim(), r.title, r.text, r.id));
 
     /* ---- the limits of an action in words ---- */
     const tlSpan = (s) => (s >= 3600 ? gcTx(`${s / 3600}시간`, `${s / 3600} h`) : s >= 60 ? gcTx(`${s / 60}분`, `${s / 60} min`) : gcTx(`${s}초`, `${s} s`));
@@ -185,7 +183,7 @@
           action && (raw.stop_conditions || []).length ? { title: gcTx("바로 멈추는 때", "When it stops at once"), count: String(raw.stop_conditions.length), node: gcEl("ul", { className: "rc-plain" }, raw.stop_conditions.map((c) => gcEl("li", null, tlStop(c)))) } : null,
           steps.length ? { title: gcTx("들어 있는 작업", "Actions inside"), count: String(steps.length), list: steps.map(tlRowLink) } : null,
           action ? { title: gcTx("이 작업을 쓰는 워크플로", "Workflows that use it"), count: usedBy.length ? String(usedBy.length) : "", list: usedBy.map(tlRowLink), empty: gcTx("이 작업을 쓰는 워크플로가 없습니다.", "No workflow uses it.") } : null,
-          { title: gcTx("관련 에이전트", "Related agents"), text: gcTx("도구 이름으로 추정한 것이며 권한이 아닙니다.", "A guess from the name of the tool, not a permission."), node: rcAgentChips(row.agents) },
+          row.agents?.length ? { title: gcTx("쓸 수 있는 에이전트", "Agents that may use it"), node: rcAgentChips(row.agents) } : null,
           { title: gcTx("입력 · 출력 상세 형식", "Settings of the tool"), node: rcCode(raw, gcTx("도구 설정 형식", "Settings of the tool"), gcTx("등록된 설정 보기", "Show the stored settings")) },
         ].filter(Boolean),
         next: {
@@ -216,7 +214,6 @@
           pick("skillCatSelect", "field", gcTx("카테고리 필터", "Filter by area"), gcTx("분야 전체", "All areas"), TL_FIELDS),
           pick("skillEffectSelect", "effect", gcTx("바꾸는 정도 필터", "Filter by how much it changes"), gcTx("바꾸는 정도 전체", "Any change"), TL_EFFECTS),
           pick("skillStatusSelect", "status", gcTx("상태 필터", "Filter by state"), gcTx("상태 전체", "Any state"), TL_STATES),
-          gcSelect({ id: "skillAgentSelect", label: gcTx("관련 에이전트 필터(추정)", "Filter by related agent (a guess)"), value: tl.agent, options: [["all", gcTx("관련 에이전트 전체", "All related agents")], ...AGENTS.filter((a) => all.some((r) => r.agents.includes(a.name))).map((a) => [a.name, agentTitle(a.name)])], onChange: (v) => tlChoose({ agent: v }) }),
         ],
         chips: () => [parts.chips({ label: gcTx("종류", "Kind"), active: tl.kind, onChange: (v) => tlChoose({ kind: v }), items: [{ key: "all", label: gcTx("전체 도구", "All tools"), count: tlShown("kind").length }, ...Object.entries(TL_KINDS).map(([key, name]) => ({ key, label: gcT(name), count: tally("kind")(key) }))] })],
         draw() {

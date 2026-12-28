@@ -61,7 +61,6 @@
       const row = fnRows().find((r) => r.id.toLowerCase() === String(id || "").toLowerCase());
       if (!row) return false;
       const near = fnRows().filter((r) => r.raw.category === row.raw.category && r.id !== row.id);
-      const agents = inferSkillAgents(`${row.raw.category || ""} ${row.id}`);
       const source = String(row.raw.official_source || "");
       return window.FdaiParts.drawer.open({
         id: row.id,
@@ -77,7 +76,6 @@
         ],
         sections: [
           near.length ? { title: gcTx("비슷한 기능", "Similar functions"), count: String(near.length), list: near.map((r) => ({ name: r.name, sub: gcT(FN_EFFECTS[r.effect]), onOpen: (node) => fnOpen(r.id, node) })) } : null,
-          { title: gcTx("관련 에이전트", "Related agents"), text: gcTx("기능 이름으로 추정한 것이며 권한이 아닙니다.", "A guess from the name of the function, not a permission."), node: rcAgentChips(agents) },
         ].filter(Boolean),
         next: {
           text: row.way === "external-binding" ? gcTx("외부 도구를 연결했는지 연동 화면에서 확인하세요.", "Check under Integrations that the external tool is connected.") : gcTx("할 일은 없습니다.", "Nothing needs to be done."),
