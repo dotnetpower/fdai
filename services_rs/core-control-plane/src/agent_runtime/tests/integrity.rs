@@ -1,0 +1,44 @@
+//! Which audit entries count as changed.
+
+use super::*;
+use fdai_contracts::digest::sha256_prefixed_hex;
+
+impl Lab {
+    /// Appends an entry with the hash that deliberations wrote until 2026-12-26.
+    async fn older_entry(&self, tokens: u32, written: &Value) -> String {
+        let entry = json!({"cadence": "morning", "total_tokens": tokens});
+        let kind = "pantheon.deliberation.sealed";
+        let hash = sha256_prefixed_hex(format!("session-{tokens}|{kind}|{written}").as_bytes());
+        self.db.scalar(&format!(
+            "INSERT INTO audit_log (event_id, correlation_id, actor, action_kind, mode, entry, previous_hash, entry_hash) \
+             VALUES (gen_random_uuid(), 'session-{tokens}', 'fdai.pantheon.saga', '{kind}', 'shadow', '{entry}', \
+               (SELECT entry_hash FROM audit_log ORDER BY seq DESC LIMIT 1), '{}') RETURNING seq",
+            hash.trim_start_matches("sha256:")
+        )).await
+    }
+}
+
+agent_tests! {
+    an_older_entry_is_intact_until_somebody_changes_it(lab) {
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        let written = json!({"cadence": "morning", "total_tokens": 0});
+        let intact = lab.older_entry(0, &written).await;
+        let changed = lab.older_entry(5, &written).await;
+        // An earlier check did not know the older format and reported the intact entry.
+        for (seq, id) in [(&intact, "false"), (&changed, "true")] {
+            let alert = json!({"alert_id": id, "category": "agent_issue", "state": "open",
+                "vector": format!("Audit entry {seq} was changed after it was written"),
+                "observation": "its_content_does_not_match_its_hash"});
+            lab.db.query(&format!("INSERT INTO state_kv (key, value) \
+                VALUES ('runtime:operational-alert:{id}', '{alert}')")).await;
+        }
+        lab.db.query("DELETE FROM agent_state WHERE key = 'chain-checked'").await;
+        lab.settle().await;
+        let reported = lab.db.query("SELECT payload->>'issue_id' FROM agent_event WHERE topic = 'object.issue'").await;
+        assert_eq!(reported, [[format!("audit-chain:{changed}")]]);
+        let states = lab.db.query("SELECT value->>'state' FROM state_kv \
+            WHERE key IN ('runtime:operational-alert:false', 'runtime:operational-alert:true') ORDER BY key").await;
+        assert_eq!(states, [["resolved"], ["open"]]);
+    }
+}

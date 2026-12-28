@@ -682,10 +682,14 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
                    AND (d.attempts >= {} \
                      OR d.next_attempt_at < clock_timestamp() - interval '15 minutes')) \
                  THEN 'degraded' \
-               ELSE 'active' END, COALESCE(r.last_error, '') \
+               ELSE 'active' END, \
+               CASE WHEN r.last_seen_at < clock_timestamp() - interval '{} seconds' \
+                 AND r.last_error_at < r.last_seen_at THEN '' ELSE COALESCE(r.last_error, '') END \
              FROM agent_runtime r WHERE r.last_seen_at IS NOT NULL ORDER BY r.agent",
             super::super::STALE_AFTER_S,
-            super::super::store::TELL_AFTER_ATTEMPTS
+            super::super::store::TELL_AFTER_ATTEMPTS,
+            // An agent that worked after its last error did not stop because of it.
+            super::super::STALE_AFTER_S
         ))
         .await?;
     for row in &rows {

@@ -17,6 +17,19 @@ agent_tests! {
         assert_eq!(look().await, 14, "an agent that stays away is reported");
     }
 
+    a_stop_names_an_error_only_when_it_is_the_last_thing_that_happened(lab) {
+        lab.settle().await;
+        lab.db.query("UPDATE agent_runtime SET last_error = 'lock timeout', next_tick_at = 'infinity', \
+            last_seen_at = now() - interval '1 hour', last_error_at = now() - interval '2 hours' \
+            WHERE agent IN ('Loki', 'Njord')").await;
+        lab.db.query("UPDATE agent_runtime SET last_error_at = now() - interval '50 minutes' WHERE agent = 'Njord'").await;
+        lab.db.query("UPDATE agent_runtime SET next_tick_at = now() WHERE agent = 'Heimdall'").await;
+        while lab.runtime.tick_next().await.expect("tick") {}
+        let reasons = lab.db.query("SELECT payload->>'agent', payload->>'reason' FROM agent_event \
+            WHERE topic = 'object.agent-health' AND payload->>'state' = 'stopped' ORDER BY 1").await;
+        assert_eq!(reasons, [["Loki", ""], ["Njord", "lock timeout"]]);
+    }
+
     a_busy_agent_stays_seen_and_a_hanging_one_does_not(lab) {
         lab.settle().await;
         let beat = Duration::from_millis(40);

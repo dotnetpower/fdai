@@ -430,6 +430,7 @@ macro_rules! agent_tests {
 }
 
 mod closed_loops;
+mod integrity;
 mod presence;
 mod safeguards;
 
