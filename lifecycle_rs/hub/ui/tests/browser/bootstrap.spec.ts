@@ -1660,6 +1660,72 @@ test("UAMI vs User Entra ID cards, live progress indicators, and read-only step 
   await expect(page.locator("#working-readonly-banner")).toBeHidden();
 });
 
+/** A finished installation that allowed one address range, and the empty setup that follows a reset. */
+function finishedWithRange() {
+  const ready = {
+    ...idle(), phase: "ready", request_id: "req-done-1", deployment_ready: true, console_url: "https://old-console.example.invalid/",
+    guided_profile: { ...guidedProfile, network_access_mode: "private-backends", console_allowed_cidrs: "203.0.113.10/32" },
+  };
+  return { ready, cleared: { ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends" } } };
+}
+
+/** Holds the answers of one endpoint until `release`, and tells when a request is waiting. */
+async function hold(page: Page, pattern: string, answer: () => Record<string, unknown>) {
+  let release!: () => void;
+  let arrived!: () => void;
+  const released = new Promise<void>(done => { release = done; });
+  const waiting = new Promise<void>(done => { arrived = done; });
+  await page.route(pattern, async route => {
+    const json = answer();
+    arrived();
+    await released;
+    await route.fulfill({ json });
+  });
+  return { release, waiting };
+}
+
+test("a late answer during a reset does not bring back the allowed range of the previous environment", async ({ page }) => {
+  const { ready, cleared } = finishedWithRange();
+  const app = await fixture(page, ready);
+  const options = await hold(page, "**/setup/api/observe-options*", () => noObserveOptions);
+  const reset = await hold(page, "**/setup/api/actions", () => { app.set(cleared); return { authenticated: true }; });
+  await app.open();
+  await page.locator("#step-2 .step-trigger").click();
+  await options.waiting;
+  const range = page.locator("#console-allowed-cidrs");
+  await expect(range).toHaveValue("203.0.113.10/32");
+  await page.locator("#step-4 .step-trigger").click();
+  await page.locator("#ready-new-install").click();
+  await reset.waiting;
+  await expect(range).toHaveValue("");
+  const answered = page.waitForResponse(/observe-options/);
+  options.release();
+  await (await answered).finished();
+  await page.evaluate(() => new Promise(done => setTimeout(done, 100)));
+  await expect(range).toHaveValue("");
+  reset.release();
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(range).toHaveValue("");
+});
+
+test("a status answer from before a reset neither undoes it nor hides its result", async ({ page }) => {
+  const { ready, cleared } = finishedWithRange();
+  const app = await fixture(page, ready);
+  await app.open();
+  await expect(page.locator("#ready-new-install")).toBeEnabled();
+  const before = await hold(page, "**/setup/api/status", () => ready);
+  await page.locator("#refresh").click();
+  await before.waiting;
+  await page.unroute("**/setup/api/status");
+  const posted = page.waitForResponse(/setup\/api\/actions/);
+  app.set(cleared);
+  await page.locator("#ready-new-install").click();
+  await (await posted).finished();
+  before.release();
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator("#console-allowed-cidrs")).toHaveValue("");
+});
+
 test("reinstalling after a completed deployment works from Step 2, ready CTA (console & hub), and ?fresh=1", async ({ page }) => {
   const readyState = {
     ...idle(),
