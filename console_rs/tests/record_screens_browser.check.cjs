@@ -58,6 +58,7 @@ async function main() {
       check("owners: the list holds only agents without an owner", rows > 0 && (await s.page.locator("#hoTable tbody tr", { hasText: "담당자 없음" }).count()) === rows, rows);
       await s.page.locator("#hoTable tbody tr").first().click();
       check("owners: the drawer says that nobody is responsible", (await s.drawer()).includes("맡은 사람이 없습니다"));
+      check("owners: the contact rule says that it sends nothing", /FDAI가 대신 연락하지 않습니다/.test(await s.text(s.panel)));
       const link = s.page.url();
       await s.done("owners");
       const again = await open(link.slice(origin.length));
@@ -109,6 +110,7 @@ async function main() {
       await s.page.selectOption("#skillEffectSelect", "all");
       await s.page.locator(`${s.panel} tbody tr`).first().click();
       check("tools: a tool says whether a person approves it", /승인/.test(await s.drawer()));
+      check("tools: no agent is guessed from the name", !/관련 에이전트/.test(await s.drawer()) && !(await s.page.locator("#skillAgentSelect").count()));
       await s.done("tools");
       const f = await open("/agents/capabilities?effect=mutating");
       check("functions: the filter of the address is applied", (await f.page.inputValue("#capEffectSelect")) !== "all", await f.page.inputValue("#capEffectSelect"));
@@ -167,6 +169,26 @@ async function main() {
       await s.page.click("#evRepSchedSubmitBtn");
       check("mail: a new schedule is saved", await said("등록되었습니다") && s.seen.sent.at(-1)[2].recipients[0] === "lead@example.com");
       await s.done("mail");
+    },
+    async "the badge of the page says how much was checked"() {
+      const block = (audit_integrity, integrity_alert = false) => (url) => (/evidence\/(reports|audit)$/.test(url.pathname) ? [200, { measurement_state: "measured", audit_integrity, integrity_alert }] : null);
+      const cases = [
+        ["newest", { status: "verified", checked_window: 25, current_record_count: 4000 }, "최신 25건 점검 이상 없음"],
+        ["all", { status: "verified", checked_window: 12, current_record_count: 12 }, "전체 12건 점검 이상 없음"],
+        ["no range", { status: "verified" }, "점검 범위 미확인"],
+        ["no check", { status: "not-measured" }, "기록 점검 안 됨"],
+      ];
+      for (const [name, integrity, text] of cases) {
+        const s = await open("/evidence/reports", block(integrity));
+        check(`badge: ${name}`, await s.until((t) => document.querySelector("#evLiveBridgeBadge").innerText.includes(t), text), await s.text("#evLiveBridgeBadge"));
+        await s.done(`badge: ${name}`);
+      }
+      const bad = await open("/evidence/reports", block({ status: "tampered", checked_window: 25 }, true));
+      check("badge: a problem is a warning", await bad.until(() => document.querySelector("#evLiveBridgeBadge").innerText.includes("경고")));
+      await bad.done("badge: problem");
+      const en = await open("/evidence/reports", block(cases[0][1]), { lang: "en" });
+      check("badge: English", await en.until(() => /newest 25 records checked, no problem/.test(document.querySelector("#evLiveBridgeBadge").innerText)), await en.text("#evLiveBridgeBadge"));
+      await en.done("badge: English");
     },
     async "reports: login pages"() {
       const s = await open("/evidence/reports?view=login", null, { write: () => [403, { error: "insufficient_role" }] });

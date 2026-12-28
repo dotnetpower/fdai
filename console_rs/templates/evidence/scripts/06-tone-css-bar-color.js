@@ -1063,7 +1063,7 @@
           "- 생성 시각 (" + getActiveEvidenceTz() + "): " + safeFormatTimezone(nowIso, "full"),
           "- 보고서: " + (rep ? (rep.title + " (" + rep.id + ")") : "종합 운영 현황"),
           "- 기간 / 범위: " + (repState.win || "7d") + " / " + (repState.scope || "all"),
-          "- 무결성 요약: " + ((rep && rep.integritySummary) || liveBridgeState.integrity || "미측정"),
+          "- 무결성 요약: " + ((rep && rep.integritySummary) || integrityCheckText()),
           "- Read-Only Handover Package (execution_authority=false)",
           ""
         ];
@@ -1100,18 +1100,27 @@
     var lastPulseMeta = { seq: null, latency: null, total: null };
     var livePanelsCleared = false;
 
+    /** What the integrity check really covered. It recomputes only the newest records, so the text says how many. */
+    function integrityCheckText() {
+      var status = liveBridgeState.integrity || "not-measured";
+      if (liveBridgeState.integrityAlert) return "점검한 기록에서 이상 발견";
+      if (status !== "verified") return "기록 점검 안 됨";
+      var block = liveBridgeState.integrityBlock || {};
+      var checked = Number(block.checked_window) || 0;
+      if (!checked) return "점검 범위 미확인";
+      var total = Number(block.current_record_count) || 0;
+      return (total > 0 && total <= checked ? "전체 " : "최신 ") + fmtNum(checked) + "건 점검 이상 없음";
+    }
     function renderLiveBridgeBadge() {
       var badge = document.getElementById("evLiveBridgeBadge");
       if (!badge) return;
-      var integrity = liveBridgeState.integrity || "not-measured";
       if (liveBridgeState.integrityAlert) {
         setBadge(badge, "sec", "감사 무결성 경고");
         badge.setAttribute("data-ut-val", "무결성 점검 필요");
         badge.setAttribute("data-ut-body", "위변조 방지 연결 결손 또는 변조 경고가 탐지되었습니다. 즉시 운영 이력을 확인하세요.");
         return;
       }
-      var intKo = integrity === "verified" ? "무결성 검증됨" : (integrity === "not-measured" ? "무결성 미측정" : (integrity || ""));
-      var intPart = intKo ? (" · " + intKo) : "";
+      var intPart = " · " + integrityCheckText();
       if (lastPulseMeta.seq !== null) {
         setBadge(badge, "live", "실시간 동기화 중" + intPart);
         badge.setAttribute("data-ut-val", "실시간 동기화 중");

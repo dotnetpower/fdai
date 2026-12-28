@@ -1377,10 +1377,7 @@
     "백엔드 응답을 확인할 수 없어 미측정 상태로 유지합니다. (0 대체 금지)":
       "Backend unreachable; kept as not measured (never substitute 0).",
     "백엔드 API 응답 없음": "Backend API unreachable",
-    "실시간 운영 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.":
-      "Connected to the live operational ledger with integrity verified.",
-    "실시간 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.":
-      "Connected to the live operational ledger with integrity verified.",
+    "실시간 운영 이력과 정상 연결되어 있습니다.": "Connected to the live record.",
     "운영자 서비스 오프라인 또는 미인증": "Operator service offline or unauthenticated",
     "실시간 원장 감시 중": "Monitoring live ledger",
     "현재 화면의 실시간 원장 데이터를 다시 조회했습니다.":

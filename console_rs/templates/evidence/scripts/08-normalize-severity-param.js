@@ -769,6 +769,7 @@
         liveBridgeState.measurement_state = d.measurement_state || "not-measured";
         if (d.audit_integrity && typeof d.audit_integrity.status === "string" && d.audit_integrity.status) {
           liveBridgeState.integrity = d.audit_integrity.status;
+          liveBridgeState.integrityBlock = d.audit_integrity;
           liveBridgeState.integrityAlert = !!d.integrity_alert;
         } else if (typeof d.integrity_alert === "boolean" && d.integrity_alert) {
           liveBridgeState.integrityAlert = true;
@@ -784,6 +785,7 @@
               var ai = intRes && intRes.ok && intRes.data && intRes.data.audit_integrity;
               if (ai && typeof ai.status === "string" && ai.status) {
                 liveBridgeState.integrity = ai.status;
+                liveBridgeState.integrityBlock = ai;
                 liveBridgeState.integrityAlert = !!(intRes.data && intRes.data.integrity_alert);
                 renderLiveBridgeBadge();
               }
@@ -791,7 +793,7 @@
           }
           stalePanels[targetPanel] = false;
           if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel[targetPanel] = lastPulseAuditSeq;
-          badge.setAttribute("data-ut-body", "실시간 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");
+          badge.setAttribute("data-ut-body", "실시간 운영 이력과 정상 연결되어 있습니다.");
           var nextSig = computeEvidencePayloadSig(targetPanel, d);
           if (opts.fromPulse && nextSig && lastPulsePayloadSig[targetPanel] === nextSig) {
             return;
