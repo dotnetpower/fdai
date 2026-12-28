@@ -73,7 +73,7 @@ const CASES = {
     ["12/28 13:00부터", "From 12/28 13:00"],
     ["로그 오류가 평소보다 급증함: 확인 필요로 판정", "Log errors rose far above normal: judged as needing review"],
     ["승인 요청: 1시간 동안 설정이 12번 바뀜", "Approval requested: Settings changed 12 times in one hour"],
-    ["장애 해결: Azure에서 계획되지 않은 중단 발생", "Incident resolved: Unplanned outage in Azure"],
+    ["장애 해결: Azure 쪽 문제로 리소스 중단", "Incident resolved: Resource down, reported by Azure"],
     ["사람에게 알림 · 심각도 높음", "Sent to a person · Severity high"],
     ["약 1시간 뒤 메모리 사용률 90% 도달 예상", "Memory usage may reach 90% in about 1 hour"],
     ["Bragi 에이전트 상태가 바뀜", "Status of agent Bragi changed"],

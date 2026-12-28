@@ -972,6 +972,7 @@
   "모니터링": "Monitoring",
   "모니터링 · 수집기": "Monitoring · Collectors",
   "모니터링 대상 워크로드에서 컨테이너 반복 재시작 급증 감지": "Container restart spike detected in monitored workload",
+  "컨테이너 재시작 급증": "Containers restart too often",
   "모니터링 범위 평가 창 점검": "Check monitoring scope evaluation window",
   "모니터링 유효 범위(Scope) 등록 (1개 구독)": "Effective monitoring scope registered (1 subscription)",
   "모니터링 점검 완료율": "Monitoring verification rate",

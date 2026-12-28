@@ -934,8 +934,8 @@
       const exact = {
         "Configuration baseline drift reconciled after inventory sync": "리소스 동기화 후 설정 기준선 이탈 자동 복구 완료",
         "Configuration drift verified and reconciled in shadow mode.": "관찰 모드에서 설정 기준선 이탈을 확인하고 정상화했습니다.",
-        "One actor gained privilege, removed logs, and read credentials": "한 주체가 권한 획득, 로그 삭제, 키 조회를 이어서 실행함",
-        "Azure Resource Health: unplanned outage": "Azure 리소스 상태: 계획되지 않은 장애",
+        "One actor gained privilege, removed logs, and read credentials": "권한 획득 뒤 로그 삭제와 키 조회",
+        "Azure Resource Health: unplanned outage": "Azure 쪽 문제로 리소스 중단",
         "change safety": "변경 안전",
         "change-safety": "변경 안전",
         "change_safety": "변경 안전",

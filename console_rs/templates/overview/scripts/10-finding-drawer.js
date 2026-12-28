@@ -7,10 +7,10 @@
         cost_governance: "비용 거버넌스",
       };
 
-      /** Alert rules that open an incident. Their recorded sentence is English only. */
+      /** Alert rules that open an incident. Their recorded sentence is English only. Same names as in shared/incident-text.js. */
       const OV_ALERT_RULE_KO = {
-        "fdai.alert.attack_stage_chain": "한 사용자가 권한을 얻은 뒤 로그를 지우고 자격 증명을 읽음",
-        "fdai.alert.resource_health_outage": "Azure에서 계획되지 않은 중단 발생",
+        "fdai.alert.attack_stage_chain": "권한 획득 뒤 로그 삭제와 키 조회",
+        "fdai.alert.resource_health_outage": "Azure 쪽 문제로 리소스 중단",
       };
 
       /** What is wrong, or "" when neither a rule nor a sentence was recorded. */

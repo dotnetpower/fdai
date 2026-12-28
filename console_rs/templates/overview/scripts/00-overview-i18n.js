@@ -231,8 +231,9 @@
     "내보내기": "Export",
     "AI 서비스": "AI service",
     "클릭하면 자세히 볼 수 있습니다": "Click for details",
-    "한 사용자가 권한을 얻은 뒤 로그를 지우고 자격 증명을 읽음": "One user gained access, deleted logs and read credentials",
-    "Azure에서 계획되지 않은 중단 발생": "Unplanned outage in Azure",
+    "권한 획득 뒤 로그 삭제와 키 조회": "Privilege gained, logs removed, keys read",
+    "Azure 쪽 문제로 리소스 중단": "Resource down, reported by Azure",
+    "컨테이너 재시작 급증": "Containers restart too often",
 
     // Page header, live banner, error callout, sample switch confirm, bottom ticker, drawer shell
     "에이전트 주도 Azure 구독 상시 관측 · SRE 안정성 및 보안 노출 위험 점검 · 비용 및 운영 거버넌스":
