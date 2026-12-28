@@ -423,13 +423,11 @@ pub(super) fn build_upstream_evidence_context(
             let shield_rules =
                 crate::repos::governance::load_subscription_security_operational_rules();
             if !shield_rules.is_empty() {
-                let locked_cnt = shield_rules.iter().filter(|r| r.locked_mandatory).count();
-                let exemptable_cnt = shield_rules.len().saturating_sub(locked_cnt);
+                let exemptable_cnt = shield_rules.iter().filter(|r| r.exemption_allowed).count();
                 lines.push(format!(
-                    "Subscription Security Guard (total={}, locked_floor={}, time_bound_hil_exemptable={})",
-                    shield_rules.len(),
-                    locked_cnt,
-                    exemptable_cnt
+                    "Subscription Security Guard (total={}, time_bound_exemptable={exemptable_cnt}). \
+                     No rule is locked: a signed-in person can turn any of them on or off, and each change is recorded.",
+                    shield_rules.len()
                 ));
             }
         }

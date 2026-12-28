@@ -23,7 +23,9 @@ The observation-first product default loads rules for audit, replay, and advisor
 
 The OPA builder stage is part of every Rule revision identity, but reviewed security-only updates do not change the policy. Within the recorded Go minor-series baseline, the identity gate normalizes Go patch releases, strips the exact `github.com/klauspost/compress@v1.18.7` override, and maps the reviewed `golang.org/x/net@v0.62.0` pin and its required `x/crypto@v0.58.0` and `x/text@v0.43.0` pins to their retained `v0.60.0`, `v0.57.0`, and `v0.42.0` identity inputs. Other module versions, a new Go minor series, an OPA version change, or any other builder change still requires a Rule version bump. A new Go series joins the baseline table only together with that bump.
 
-> **Status (2026-12-27):** Partly built. In the Console, a person turns a medium or low rule on or off, and creates
+> **Status (2026-12-29):** Partly built. In the Console, a signed-in person turns any rule that FDAI evaluates on or
+> off, critical and high rules included. Each change is recorded with the person, the time, and the state before and
+> after ([`rule_switch.rs`](../../../crates/adapters/fdai-http-runtime/src/rule_switch.rs)). A person also creates
 > or revokes a time-limited exemption for a subscription security rule. A second person promotes a registered
 > candidate rule from shadow to enforce
 > ([`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs)). Rule sets, assignments, overrides, activation

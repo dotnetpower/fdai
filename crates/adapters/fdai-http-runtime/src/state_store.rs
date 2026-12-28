@@ -337,9 +337,7 @@ impl RuntimeStateStore {
 
     /// What a change of a rule stores. A caller with a database saves this first, so a failed save
     /// changes nothing here either.
-    pub fn rule_activation_record(
-        req: RuleActivationUpdate<'_>,
-    ) -> Result<StoredRuleActivation, &'static str> {
+    pub fn rule_activation_record(req: RuleActivationUpdate<'_>) -> StoredRuleActivation {
         let RuleActivationUpdate {
             rule_id,
             enabled,
@@ -350,18 +348,13 @@ impl RuntimeStateStore {
             now_iso,
         } = req;
         let mandatory = is_mandatory_rule_severity(severity);
-        if mandatory && !enabled {
-            return Err("mandatory_severity_cannot_be_disabled");
-        }
         let resolved_mode = match mode.map(str::trim).filter(|s| !s.is_empty()) {
             Some(m) => m.to_string(),
             None if enabled => String::from("Enforce"),
             None => String::from("Disabled"),
         };
         let resolved_reason = if reason.trim().is_empty() {
-            if mandatory {
-                String::from("Critical/High mandatory activation policy")
-            } else if enabled {
+            if enabled {
                 String::from("Administrator enabled rule from console")
             } else {
                 String::from("Administrator disabled rule from console")
@@ -370,23 +363,23 @@ impl RuntimeStateStore {
             reason.trim().chars().take(500).collect()
         };
 
-        Ok(StoredRuleActivation {
+        StoredRuleActivation {
             rule_id: rule_id.to_string(),
-            enabled: mandatory || enabled,
+            enabled,
             mode: resolved_mode,
             severity: severity.to_string(),
             mandatory_active: mandatory,
             updated_at: now_iso.to_string(),
             updated_by: actor_subject_id.to_string(),
             reason: resolved_reason,
-        })
+        }
     }
 
     pub async fn set_rule_activation(
         &self,
         req: RuleActivationUpdate<'_>,
-    ) -> Result<StoredRuleActivation, &'static str> {
-        let record = Self::rule_activation_record(req)?;
+    ) -> StoredRuleActivation {
+        let record = Self::rule_activation_record(req);
         let RuleActivationUpdate { rule_id, severity, actor_subject_id, now_iso, .. } = req;
         let (resolved_mode, resolved_reason) = (record.mode.clone(), record.reason.clone());
         let mandatory = record.mandatory_active;
@@ -442,62 +435,7 @@ impl RuntimeStateStore {
         })
         .to_string();
         let _ = self.publish_live_event("rule.activation.updated", payload);
-        Ok(record)
-    }
-
-    pub async fn enforce_mandatory_rules(
-        &self,
-        mandatory_rules: &[(String, String)],
-        actor_subject_id: &str,
-        now_iso: &str,
-    ) -> usize {
-        let mut enforced = 0_usize;
-        let mut st = self.inner.write().await;
-        for (rule_id, severity) in mandatory_rules {
-            if !is_mandatory_rule_severity(severity) {
-                continue;
-            }
-            let needs_update = st
-                .rule_activations
-                .get(rule_id)
-                .map(|r| !r.enabled || !r.mandatory_active)
-                .unwrap_or(true);
-            if needs_update {
-                st.rule_activations.insert(
-                    rule_id.clone(),
-                    StoredRuleActivation {
-                        rule_id: rule_id.clone(),
-                        enabled: true,
-                        mode: String::from("Enforce"),
-                        severity: severity.clone(),
-                        mandatory_active: true,
-                        updated_at: now_iso.to_string(),
-                        updated_by: actor_subject_id.to_string(),
-                        reason: String::from("Mandatory activation enforced for Critical/High rule"),
-                    },
-                );
-                enforced = enforced.saturating_add(1);
-            }
-        }
-        if enforced > 0 {
-            st.next_seq = st.next_seq.saturating_add(1);
-            let seq = st.next_seq;
-            st.audit_records.push_back(AuditRecord {
-                seq,
-                recorded_at: now_iso.to_string(),
-                action_kind: String::from("governance.rule.enforce_mandatory"),
-                outcome: String::from("applied"),
-                tier: String::from("T0"),
-                correlation_id: format!("rule-enforce-mandatory-{seq}"),
-                actor_subject_id: actor_subject_id.to_string(),
-                detail: format!("enforced mandatory activation on {enforced} Critical/High rules"),
-            });
-            while st.audit_records.len() > MAX_AUDIT_RECORDS {
-                st.audit_records.pop_front();
-            }
-            self.flush_atomic_locked(&st);
-        }
-        enforced
+        record
     }
 
     fn flush_atomic_locked(&self, st: &PersistedState) {

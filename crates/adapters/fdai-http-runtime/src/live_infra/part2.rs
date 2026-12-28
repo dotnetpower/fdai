@@ -1411,7 +1411,7 @@ impl LiveInfraHandle {
                                 rule_id.to_string(),
                                 StoredRuleActivation {
                                     rule_id: rule_id.to_string(),
-                                    enabled: if mandatory_active { true } else { enabled },
+                                    enabled,
                                     mode,
                                     severity,
                                     mandatory_active,
@@ -1441,33 +1441,23 @@ impl LiveInfraHandle {
         out
     }
 
-    /// Saves each rule in its own row, like the console. One row for all rules lost the other rules
-    /// after a failed read, and the console's row of a rule won over it.
-    pub async fn persist_rule_activations(
+    /// Saves how a rule runs, with a record of who changed it and what it was before.
+    pub async fn persist_rule_switch(
         &self,
-        records: &[StoredRuleActivation],
+        record: &StoredRuleActivation,
+        by: crate::rule_switch::SwitchedBy<'_>,
         now_iso: &str,
     ) -> bool {
-        let mut rows = Vec::with_capacity(records.len());
-        for record in records {
-            let Ok(raw) = serde_json::to_string(record) else {
-                return false;
-            };
-            let key = format!("operator-state:governance:rule-activation:{}", record.rule_id);
-            rows.push(format!(
-                "({}, {}::jsonb, NOW())",
-                pg_quote_literal(&key),
-                pg_quote_literal(&raw)
-            ));
-        }
-        if rows.is_empty() {
-            return self.pg_configured();
-        }
-        let sql = format!(
-            "INSERT INTO state_kv (key, value, updated_at) VALUES {} \
-             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW()",
-            rows.join(", ")
-        );
+        let Ok(activation) = serde_json::to_value(record) else {
+            return false;
+        };
+        let snapshot = self.load_or_refresh_rules_catalog(now_iso).await;
+        let on_by_default = record.mandatory_active
+            || snapshot.is_none_or(|catalog| {
+                let listed = catalog.rules.iter().find(|r| r.get("id").and_then(Value::as_str) == Some(&record.rule_id));
+                listed.is_none_or(|r| r.get("origin").and_then(Value::as_str) == Some("active"))
+            });
+        let sql = crate::rule_switch::save_rule_switch_sql(&record.rule_id, &activation, on_by_default, by);
         let ok = self.pg_query(&sql, now_iso).await.is_some();
         if ok {
             self.invalidate_rules_cache().await;
@@ -1486,29 +1476,6 @@ impl LiveInfraHandle {
             .get(clamped_id.as_str())
             .filter(|s| !s.is_empty())
             .cloned()
-    }
-
-    pub async fn list_mandatory_severity_rules(&self, now_iso: &str) -> Vec<(String, String)> {
-        let Some(snapshot) = self.load_or_refresh_rules_catalog(now_iso).await else {
-            return Vec::new();
-        };
-        let mut out = Vec::new();
-        for r in &snapshot.rules {
-            let id = r.get("id").and_then(Value::as_str).unwrap_or("").trim();
-            let sev = r
-                .get("severity")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .unwrap_or("medium");
-            if !id.is_empty() && is_mandatory_rule_severity(sev) {
-                out.push((id.to_string(), sev.to_string()));
-                if out.len() >= 5000 {
-                    break;
-                }
-            }
-        }
-        out
     }
 
     pub async fn query_rules(
@@ -1626,10 +1593,10 @@ impl LiveInfraHandle {
                 } else {
                     page_disabled_count = page_disabled_count.saturating_add(1);
                 }
-                let activation_source = if mandatory {
-                    "mandatory_severity"
-                } else if override_rec.is_some() {
+                let activation_source = if override_rec.is_some() {
                     "admin_override"
+                } else if mandatory {
+                    "mandatory_severity"
                 } else {
                     "catalog_default"
                 };
@@ -1640,7 +1607,7 @@ impl LiveInfraHandle {
                 );
                 obj.insert("enabled".to_string(), json!(enabled));
                 obj.insert("mandatory_active".to_string(), json!(mandatory));
-                obj.insert("can_deactivate".to_string(), json!(!mandatory));
+                obj.insert("can_deactivate".to_string(), json!(true));
                 obj.insert("activation_source".to_string(), json!(activation_source));
                 if let Some(ov) = override_rec {
                     obj.insert("mode".to_string(), json!(ov.mode));
@@ -1667,11 +1634,6 @@ impl LiveInfraHandle {
             "offset": offset,
             "limit": limit,
             "resource_type_count": summary.resource_type_count,
-            "activation_policy": {
-                "mandatory_severities": ["critical", "high"],
-                "admin_toggle_allowed_for": ["medium", "low", "info"],
-                "critical_high_cannot_be_disabled": true
-            },
             "activation_summary": {
                 "mandatory_total": mandatory_total,
                 "page_mandatory_count": page_mandatory_count,

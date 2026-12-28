@@ -251,20 +251,16 @@ async fn subscription_security_36_operational_rules_integrate_with_governance_wo
         );
     }
 
-    // Verify detail lookup, filtered query, and non-overridable locked floor even with spoofed severity="low"
+    // Detail lookup, filtered query, and a switch without a database
     let db = crate::db::DbHandle::from_dsn_opt(None, false);
     let detail = gov_repo::fetch_rule_detail(&db, "sub-shield.ap-13").await;
-    assert_eq!(
-        detail.pointer("/rule/locked_mandatory"),
-        Some(&Value::Bool(true))
-    );
     assert_eq!(
         detail.pointer("/rule/exemption_allowed"),
         Some(&Value::Bool(false))
     );
     assert_eq!(
         detail.pointer("/rule/can_deactivate"),
-        Some(&Value::Bool(false))
+        Some(&Value::Bool(true))
     );
 
     let filtered = gov_repo::fetch_rules_filtered(
@@ -296,21 +292,11 @@ async fn subscription_security_36_operational_rules_integrate_with_governance_wo
         "sub-shield.ap-13",
         false,
         "low",
-        "spoofed-actor",
-        "attempt bypass",
-        "idem-lock-test-1",
+        fdai_http_runtime::rule_switch::SwitchedBy { id: "person", name: None },
+        "",
     )
     .await;
-    let Err((status, body)) = deny else {
-        return Err(String::from(
-            "expected 409 rejection for locked_mandatory rule",
-        ));
-    };
-    assert_eq!(status, 409);
-    assert_eq!(
-        body.get("code").and_then(Value::as_str),
-        Some("locked_constitutional_floor")
-    );
+    assert!(matches!(deny, Err((503, _))), "nothing can be saved without a database");
 
     let posture = gov_repo::fetch_security_governance_posture(&db).await;
     assert_eq!(
@@ -480,7 +466,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
     let Ok(resp_unauth) = app.clone().oneshot(req_ex_unauth).await;
     assert_eq!(resp_unauth.status(), StatusCode::UNAUTHORIZED);
 
-    // 3a. Locked mandatory rule (`sub-shield.ap-13`) MUST return HTTP 409 locked_constitutional_floor
+    // 3a. Locked mandatory rule (`sub-shield.ap-13`) MUST return HTTP 409 rule_takes_no_exemption
     let req_ex_locked = Request::builder()
         .method("POST")
         .uri("/api/v1/governance/exemptions")
@@ -507,7 +493,7 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
         ex_locked_json
             .pointer("/error/code")
             .and_then(Value::as_str),
-        Some("locked_constitutional_floor")
+        Some("rule_takes_no_exemption")
     );
 
     // 3b. Hardening check: spoofed client `now_ms: 0` cannot smuggle an already-expired exemption
@@ -683,7 +669,6 @@ async fn governance_closed_loop_all_5_stages_and_5way_parity_gate() -> Result<()
 
     let rules = gov_repo::load_subscription_security_operational_rules();
     assert_eq!(rules.len(), 64);
-    assert_eq!(rules.iter().filter(|r| r.locked_mandatory).count(), 44);
     assert_eq!(rules.iter().filter(|r| r.exemption_allowed).count(), 20);
     for sig in sigs {
         let sig_id = sig

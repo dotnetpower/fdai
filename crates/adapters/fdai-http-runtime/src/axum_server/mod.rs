@@ -7,7 +7,7 @@ use crate::auth::{
 };
 use crate::console_routes::{build_console_get_projection, build_runtime_settings_json};
 use crate::state_store::{
-    is_mandatory_rule_severity, RuleActivationUpdate, RuntimeStateStore,
+    RuleActivationUpdate, RuntimeStateStore,
 };
 use axum::body::{to_bytes, Body};
 use axum::extract::{ConnectInfo, Request, State};

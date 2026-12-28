@@ -88,91 +88,32 @@ async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_
 }
 
 #[tokio::test]
-async fn rule_activation_enforces_mandatory_critical_and_high_severities() {
-    assert!(is_mandatory_rule_severity("critical"));
-    assert!(is_mandatory_rule_severity("High"));
-    assert!(is_mandatory_rule_severity("긴급"));
-    assert!(is_mandatory_rule_severity("높음"));
-    assert!(!is_mandatory_rule_severity("medium"));
-    assert!(!is_mandatory_rule_severity("low"));
-    assert!(!is_mandatory_rule_severity("보통"));
+async fn a_person_turns_a_rule_of_any_severity_off_and_on() {
+    for severe in ["critical", "High", "긴급", "높음"] {
+        assert!(is_mandatory_rule_severity(severe));
+    }
+    for other in ["medium", "low", "보통"] {
+        assert!(!is_mandatory_rule_severity(other));
+    }
 
     let store = RuntimeStateStore::open(None);
 
-    let denied_crit = store
-        .set_rule_activation(RuleActivationUpdate {
-            rule_id: "RULE-SRE-014",
-            enabled: false,
-            mode: Some("Disabled"),
-            severity: "critical",
-            actor_subject_id: "admin@corp",
-            reason: "attempt disable critical",
-            now_iso: "2026-11-26T10:00:00Z",
-        })
-        .await;
-    assert_eq!(denied_crit.err(), Some("mandatory_severity_cannot_be_disabled"));
-
-    let denied_high = store
-        .set_rule_activation(RuleActivationUpdate {
-            rule_id: "RULE-SEC-041",
-            enabled: false,
-            mode: Some("Disabled"),
-            severity: "High",
-            actor_subject_id: "admin@corp",
-            reason: "attempt disable high",
-            now_iso: "2026-11-26T10:00:01Z",
-        })
-        .await;
-    assert_eq!(denied_high.err(), Some("mandatory_severity_cannot_be_disabled"));
-
-    let disabled_med = store
-        .set_rule_activation(RuleActivationUpdate {
-            rule_id: "RULE-COST-011",
-            enabled: false,
-            mode: None,
-            severity: "medium",
-            actor_subject_id: "admin@corp",
-            reason: "maintenance window",
-            now_iso: "2026-11-26T10:00:02Z",
-        })
-        .await;
-    assert!(disabled_med.is_ok());
-    if let Ok(rec) = disabled_med {
-        assert!(!rec.enabled);
-        assert!(!rec.mandatory_active);
-        assert_eq!(rec.mode, "Disabled");
+    for (rule_id, severity) in [("RULE-SRE-014", "critical"), ("RULE-COST-011", "medium")] {
+        for enabled in [false, true] {
+            let saved = store
+                .set_rule_activation(RuleActivationUpdate {
+                    rule_id,
+                    enabled,
+                    mode: None,
+                    severity,
+                    actor_subject_id: "admin@corp",
+                    reason: "",
+                    now_iso: "2026-11-26T10:00:00Z",
+                })
+                .await;
+            assert_eq!((saved.enabled, saved.mode.as_str()), (enabled, if enabled { "Enforce" } else { "Disabled" }));
+            let listed = store.rule_activations_snapshot().await;
+            assert_eq!(listed.get(rule_id).map(|r| r.enabled), Some(enabled));
+        }
     }
-
-    let enabled_med = store
-        .set_rule_activation(RuleActivationUpdate {
-            rule_id: "RULE-COST-011",
-            enabled: true,
-            mode: Some("Enforce"),
-            severity: "medium",
-            actor_subject_id: "admin@corp",
-            reason: "",
-            now_iso: "2026-11-26T10:00:03Z",
-        })
-        .await;
-    assert!(enabled_med.is_ok());
-    if let Ok(rec) = enabled_med {
-        assert!(rec.enabled);
-        assert_eq!(rec.mode, "Enforce");
-    }
-
-    let enforced = store
-        .enforce_mandatory_rules(
-            &[
-                (String::from("RULE-SRE-014"), String::from("critical")),
-                (String::from("RULE-SEC-041"), String::from("high")),
-                (String::from("RULE-COST-011"), String::from("medium")),
-            ],
-            "admin@corp",
-            "2026-11-26T10:00:04Z",
-        )
-        .await;
-    assert_eq!(enforced, 2);
-    let snap = store.rule_activations_snapshot().await;
-    assert!(snap.get("RULE-SRE-014").map(|r| r.enabled && r.mandatory_active).unwrap_or(false));
-    assert!(snap.get("RULE-SEC-041").map(|r| r.enabled && r.mandatory_active).unwrap_or(false));
 }

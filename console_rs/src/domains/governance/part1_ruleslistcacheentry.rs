@@ -360,14 +360,6 @@ pub(super) fn should_fetch_live_shield_outcomes(
     true
 }
 
-pub(super) fn is_mandatory_rule_severity(severity: &str) -> bool {
-    let norm = severity.trim().to_ascii_lowercase();
-    matches!(
-        norm.as_str(),
-        "critical" | "high" | "sev1" | "sev2" | "p0" | "p1" | "긴급" | "높음"
-    )
-}
-
 pub(super) fn is_safe_rule_id(rule_id: &str) -> bool {
     !rule_id.is_empty()
         && rule_id.len() <= 160
@@ -640,13 +632,7 @@ pub fn router() -> Router<AppState> {
                     .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
             ),
         )
-        .route(
-            "/api/v1/governance/rules/enforce-mandatory",
-            post(
-                api_governance_rules_enforce_mandatory
-                    .layer(DefaultBodyLimit::max(MAX_GOVERNANCE_WRITE_BODY_BYTES)),
-            ),
-        )
+        .route("/api/v1/governance/rules/changes", get(api_governance_rule_changes))
         .route(
             "/api/v1/governance/rules/findings-summary",
             get(api_governance_rules_findings_summary),
@@ -1539,7 +1525,6 @@ pub(super) async fn api_governance_rules(
         "panel": "rules",
         "admin_toggle_supported": true,
         "mandatory_severities": ["critical", "high"],
-        "critical_high_cannot_be_disabled": true,
         "frameworks": ["MCSB", "CAF", "WARA", "MSRC", "BestPractices", "Subscription Shield"]
     });
     let auth = extract_auth(&headers);
@@ -1602,8 +1587,7 @@ pub(super) async fn api_governance_rules(
     }) || fw_param.is_some_and(|v| {
         let low = v.trim().to_ascii_lowercase();
         low == "subscription-shield" || low == "subscription shield"
-    }) || act_param
-        .is_some_and(|v| v.eq_ignore_ascii_case("locked_constitutional_floor"));
+    });
     let requires_pg_local_filter = act_param.is_some_and(|v| {
         let low = v.trim().to_ascii_lowercase();
         !low.is_empty() && low != "all"

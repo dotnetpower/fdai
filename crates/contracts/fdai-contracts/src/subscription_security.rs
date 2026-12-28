@@ -5,7 +5,7 @@
 //! and shadow-mode HIL-gated security alert notifications.
 
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub const SUBSCRIPTION_SECURITY_SCHEMA_VERSION: &str = "1.0.0";
 pub const DEFAULT_MAX_FRESHNESS_SECONDS: u64 = 900;
@@ -368,6 +368,9 @@ pub struct SubscriptionSecuritySnapshot {
     pub rolling_provisioning_velocity: RollingProvisioningVelocity,
     #[serde(default)]
     pub breakout_horizon: BreakoutHorizonSummary,
+    /// Signatures of the rules that people turned off. They find nothing.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub switched_off_signatures: BTreeSet<String>,
 }
 
 impl SubscriptionSecuritySnapshot {
@@ -394,6 +397,7 @@ impl SubscriptionSecuritySnapshot {
             off_hours_policy: OffHoursWindowPolicy::default(),
             rolling_provisioning_velocity: RollingProvisioningVelocity::default(),
             breakout_horizon: BreakoutHorizonSummary::default(),
+            switched_off_signatures: BTreeSet::new(),
         }
     }
 }

@@ -290,11 +290,6 @@ pub async fn build_console_get_projection(
             Some(json!({
                 "schema_version": "1.0.0",
                 "observed_at": now_iso,
-                "activation_policy": {
-                    "mandatory_severities": ["critical", "high"],
-                    "admin_toggle_allowed_for": ["medium", "low", "info"],
-                    "critical_high_cannot_be_disabled": true
-                },
                 "activations": merged,
                 "history": history
             }))
