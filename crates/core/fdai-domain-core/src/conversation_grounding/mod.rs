@@ -21,19 +21,28 @@ use std::collections::BTreeSet;
 
 mod part1_epistemicmode;
 #[allow(unused_imports)]
-pub use part1_epistemicmode::{EpistemicMode, CatalogSnapshot, SemanticQuestionForm, AbsenceProofReceipt, VClaimVerdict, VClaimInput, classify_epistemic_mode, evaluate_turn_hot_pre_reasoning, bind_turn_hot_verdict, build_semantic_question_form_prompts, build_semantic_question_form_prompts_with_history, parse_and_validate_question_form, build_epistemic_prompt_contract, build_epistemic_prompt_contract_localized, build_absence_proof_summary, verify_answer_claims, verify_answer_claims_full, is_soft_disclosure_violation, apply_soft_disclosure_annotation, humanize_grounding_violation, build_fail_closed_evidence_answer, build_fail_closed_evidence_answer_localized, detect_epistemic_request_fallback};
+pub use part1_epistemicmode::{EpistemicMode, CatalogSnapshot, SemanticQuestionForm, AbsenceProofReceipt, VClaimVerdict, VClaimInput, classify_epistemic_mode, evaluate_turn_hot_pre_reasoning, bind_turn_hot_verdict, build_semantic_question_form_prompts, build_semantic_question_form_prompts_with_history, parse_and_validate_question_form, build_epistemic_prompt_contract, build_epistemic_prompt_contract_localized, build_absence_proof_summary, verify_answer_claims, verify_answer_claims_full, is_soft_disclosure_violation, apply_soft_disclosure_annotation, correct_miscopied_guids, humanize_grounding_violation, build_fail_closed_evidence_answer, build_fail_closed_evidence_answer_localized, detect_epistemic_request_fallback};
 #[allow(unused_imports)]
 use part1_epistemicmode::{extract_json_object_slice, extract_clean_string_vec, extract_candidate_identifiers, has_unnegated_presence_claim_for_concepts, has_grounded_evidence_anchor};
+pub mod azure_reads;
 pub mod evidence_plan;
+pub mod number_claims;
 pub mod number_support;
 
 /// Rules that `verify_answer_claims_full` applies to every answer (V1 to V12).
 pub const V_CLAIM_RULES: u32 = 12;
 
-/// The concrete names and identifiers in a text, as the verifier finds them in an answer.
+/// The concrete names and identifiers in a text, as the verifier finds them in an answer. A long
+/// Azure path names each of its parts: a network often stands in a record only in a subnet's path.
 #[must_use]
 pub fn candidate_identifiers(text: &str) -> Vec<String> {
-    extract_candidate_identifiers(text)
+    let mut found = extract_candidate_identifiers(text);
+    if text.contains('/') {
+        let parts = extract_candidate_identifiers(&text.replace('/', " "));
+        let known: std::collections::BTreeSet<String> = found.iter().map(|t| t.to_ascii_lowercase()).collect();
+        found.extend(parts.into_iter().filter(|p| !known.contains(&p.to_ascii_lowercase())));
+    }
+    found
         .into_iter()
         .filter(|token| is_concrete_instance_identifier(token))
         .collect()

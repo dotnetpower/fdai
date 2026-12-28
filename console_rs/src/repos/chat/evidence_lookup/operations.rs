@@ -6,7 +6,7 @@ use crate::repos::overview::{
 };
 
 /// First words of a text field.
-fn brief(raw: &str, cap: usize) -> String {
+pub(super) fn brief(raw: &str, cap: usize) -> String {
     let one_line = raw.split_whitespace().collect::<Vec<_>>().join(" ");
     if one_line.chars().count() <= cap {
         one_line
@@ -30,6 +30,16 @@ fn open_and_ended(states: &[(String, i64)]) -> String {
     )
 }
 
+/// What is open now, next to a list that holds only what was opened in one period.
+fn open_whenever(open: &[String]) -> String {
+    format!(
+        "OPEN RIGHT NOW: {}, whenever they were opened{}{}. This is the number for how many incidents are open. All other counts here are only about incidents that were opened in this period.",
+        open.len(),
+        if open.is_empty() { "" } else { ": " },
+        open.iter().take(10).cloned().collect::<Vec<_>>().join("; "),
+    )
+}
+
 pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let named = !lookup.names.is_empty();
     let mut what = if named { format!("incident {}", lookup.names.join(", ")) } else { String::from("incidents") };
@@ -38,16 +48,17 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     }
     let mut result = LookupResult::new(lookup, format!("{what} | {}", period_text(lookup)));
     let list = sql_list(&lookup.names);
+    let mut name_note = None;
     let by_number = format!(
         "(lower(canonical_incident_number) IN ({list}) OR lower(canonical_incident_id) IN ({list}) \
           OR lower(correlation_id) IN ({list}))"
     );
     let mut condition = if named {
         // The name may also be the resource that the incident is about.
-        format!(
-            "valid_to_seq IS NULL AND has_canonical_incident AND {REAL_INCIDENT_SQL} AND ({by_number} OR ({CURRENT_INCIDENT_PREDICATE_SQL} AND ({})))",
-            lookup.names.iter().map(|n| format!("search_document ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
-        )
+        let from = format!("operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}");
+        let (names, note) = name_condition(db, lookup, &from, "search_document").await;
+        name_note = note;
+        format!("valid_to_seq IS NULL AND has_canonical_incident AND {REAL_INCIDENT_SQL} AND ({by_number} OR ({CURRENT_INCIDENT_PREDICATE_SQL} AND {names}))")
     } else {
         CURRENT_INCIDENT_PREDICATE_SQL.to_string()
     };
@@ -81,17 +92,39 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          AND {REAL_INCIDENT_SQL} AND NOT ({CURRENT_INCIDENT_PREDICATE_SQL}){}",
         period_sql(lookup, OPENED_SQL)
     );
-    let Ok(read) = db.query_many_readonly(&[&sql, &groups, &moved]).await else {
+    // "0 open" of the last day was read as "nothing is open", although older incidents still were.
+    let open_now = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=the text is constant
+        "SELECT canonical_incident_number, COALESCE(NULLIF(projected_severity, ''), 'not set'), COALESCE(canonical_opened_at, '') \
+         FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} \
+         AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed') ORDER BY 3 DESC, 1 LIMIT 1000"
+    );
+    let Ok(read) = db.query_many_readonly(&[&sql, &groups, &moved, &open_now]).await else {
         return result.failed();
     };
     let rows = &read[0].rows;
     result.total = Some(rows_total(rows, 7));
+    let of_a_period = !named && !period_sql(lookup, OPENED_SQL).is_empty();
     result.listed = rows.len();
+    if !named {
+        note_record_start(db, lookup, &mut result, FIRST_RECORD_SQL, "FDAI").await;
+        if result.before_records {
+            return result;
+        }
+    }
     let moved = read[2].rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     if !named && moved > 0 {
         result.lines.push(format!(
             "Not counted here: {moved} earlier incidents of this period that were moved to rule findings, because they are rule violations without a service impact. Name this number when the question asks how many incidents there were."
         ));
+    }
+    if of_a_period {
+        for row in read[3].rows.iter().take(10) {
+            result.identifier(&cell_str(row, 0));
+        }
+        let open: Vec<String> =
+            read[3].rows.iter().map(|r| format!("{} severity {} opened {}", cell_str(r, 0), cell_str(r, 1), format_iso_utc_to_kst(&cell_str(r, 2)))).collect();
+        result.lines.push(open_whenever(&open));
     }
     if rows.is_empty() {
         result.lines.push(String::from(if named {
@@ -101,7 +134,12 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         }));
         return result;
     }
-    result.lines.push(open_and_ended(&read[1].rows.iter().map(|r| (cell_str(r, 0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>()));
+    // An incident that was found by its number needs no word about names.
+    let numbered = rows.iter().any(|r| lookup.names.iter().any(|n| [0, 5].iter().any(|i| cell_str(r, *i).eq_ignore_ascii_case(n))));
+    result.lines.extend(name_note.filter(|_| !numbered));
+    // Of a period, "open: 0" stood next to the older ones that are open, and won.
+    let of_this_period = if of_a_period { "Of those that were opened in this period: " } else { "" };
+    result.lines.push(of_this_period.to_string() + &open_and_ended(&read[1].rows.iter().map(|r| (cell_str(r, 0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>()));
     result.lines.push(format!(
         "Complete count by state and severity: {}",
         read[1].rows.iter().map(|r| format!("{} {} {}", cell_str(r, 0), cell_str(r, 1), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
@@ -198,10 +236,10 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     let mut result = LookupResult::new(lookup, format!("approval requests | {}", period_text(lookup)));
     let mut filter = period_sql(lookup, "updated_at");
     if !lookup.names.is_empty() {
-        filter.push_str(&format!(
-            " AND ({})",
-            lookup.names.iter().map(|n| format!("value::text ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
-        ));
+        let from = format!("state_kv WHERE (key LIKE 'hil\\_park:%' OR key LIKE 'console\\_v1:operations:hil\\_decision:%'){filter}");
+        let (names, note) = name_condition(db, lookup, &from, "value::text").await;
+        filter.push_str(&format!(" AND {names}"));
+        result.lines.extend(note);
     }
     let pending = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
@@ -229,6 +267,12 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     let waiting = &read[0].rows;
     result.total = Some(rows_total(waiting, 9));
     result.listed = waiting.len();
+    if rows_total(&read[1].rows, 7) == 0 {
+        note_record_start(db, lookup, &mut result, FIRST_RECORD_SQL, "FDAI").await;
+        if result.before_records {
+            return result;
+        }
+    }
     result.lines.push(if lookup.names.is_empty() {
         format!("Waiting for a person now: {}", rows_total(waiting, 9))
     } else {
@@ -289,15 +333,15 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         ));
     }
     if !lookup.names.is_empty() {
-        condition.push_str(&format!(
-            " AND ({})",
-            lookup.names.iter().map(|n| format!("(entry::text ILIKE {like} OR correlation_id ILIKE {like})", like = quote_like_contains(n))).collect::<Vec<_>>().join(" OR ")
-        ));
+        let from = format!("audit_log WHERE {condition}");
+        let (names, note) = name_condition(db, lookup, &from, "concat_ws(' ', correlation_id, entry::text)").await;
+        condition.push_str(&format!(" AND {names}"));
+        result.lines.extend(note);
     }
     let groups = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT regexp_replace(actor, '^fdai\\.pantheon\\.', ''), action_kind, mode, count(*), \
-         to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), sum(count(*)) OVER ()::bigint \
+         to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), sum(count(*)) OVER ()::bigint, count(*) OVER () \
          FROM audit_log WHERE {condition} GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 2 LIMIT 60"
     );
     let rows = format!(
@@ -312,12 +356,33 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     };
     result.total = Some(rows_total(&read[0].rows, 5));
     result.listed = read[1].rows.len();
+    // The agents began to record later than the rest of FDAI.
+    let (first, record) = match agent_named(&lookup.actor) {
+        Some(agent) => (
+            // fdai-ignore: fdai.rust.sql-format-string reason=the name is one of the fixed agent names
+            format!(
+                "SELECT least((SELECT min(emitted_at) FROM agent_event), (SELECT min(created_at) FROM audit_log \
+                 WHERE regexp_replace(lower(actor), '^.*\\.', '') = {}))",
+                pg_quote_literal(&agent.to_ascii_lowercase())
+            ),
+            agent,
+        ),
+        None => (FIRST_RECORD_SQL.to_string(), "FDAI"),
+    };
+    note_record_start(db, lookup, &mut result, &first, record).await;
+    if result.before_records {
+        return result;
+    }
     result.lines.push(String::from("Mode shadow means that FDAI only recorded what it would do and changed nothing."));
     for r in &read[0].rows {
         result.lines.push(format!("  {} | {} | mode {} | {} times | last {}", cell_str(r, 0), cell_str(r, 1), cell_str(r, 2),
             cell_i64(r, 3).unwrap_or(0), format_iso_utc_to_kst(&cell_str(r, 4))));
         result.identifier(&cell_str(r, 0));
         result.identifier(&cell_str(r, 1));
+    }
+    let kinds = rows_total(&read[0].rows, 6);
+    if kinds > 60 {
+        result.lines.push(format!("{} further kinds of records are not listed here. Say so when all of them are asked for.", kinds - 60));
     }
     result.lines.push(String::from("Newest records:"));
     for r in &read[1].rows {
@@ -333,7 +398,7 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
 }
 
 pub(super) async fn deliberations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
-    let mut result = LookupResult::new(lookup, format!("discussions between the agents | {}", period_text(lookup)));
+    let mut result = LookupResult::new(lookup, format!("discussions between the agents{} | {}", if lookup.actor.is_empty() { String::new() } else { format!(" with {}", lookup.actor) }, period_text(lookup)));
     let mut condition = format!("true{}", period_sql(lookup, "s.created_at"));
     let words: Vec<&String> = lookup.names.iter().chain((!lookup.text.is_empty()).then_some(&lookup.text)).collect();
     if !words.is_empty() {
@@ -351,17 +416,36 @@ pub(super) async fn deliberations(db: &DbHandle, lookup: &EvidenceLookup) -> Loo
          to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), count(*) OVER () \
          FROM agent_deliberation_session s WHERE {condition} ORDER BY s.created_at DESC LIMIT 15"
     );
-    let Ok(read) = db.query_single_readonly(&sessions).await else {
+    let conclusions = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT s.consensus_state, count(*), to_char((SELECT min(created_at) FROM agent_deliberation_session) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM agent_deliberation_session s WHERE {condition} GROUP BY 1 ORDER BY 2 DESC, 1"
+    );
+    let Ok(mut both) = db.query_many_readonly(&[&sessions, &conclusions]).await else {
+        return result.failed();
+    };
+    let (Some(conclusions), Some(read)) = (both.pop(), both.pop()) else {
         return result.failed();
     };
     result.total = Some(rows_total(&read.rows, 8));
     result.listed = read.rows.len();
+    note_record_start(db, lookup, &mut result, "SELECT min(created_at) FROM agent_deliberation_session", "discussions between the agents").await;
+    if result.before_records {
+        return result;
+    }
     if read.rows.is_empty() && !words.is_empty() {
         // The searched words may not be in a title. The newest sessions are then the honest answer.
         let wide = EvidenceLookup { names: Vec::new(), text: String::new(), ..lookup.clone() };
         let mut all = Box::pin(deliberations(db, &wide)).await;
         all.lines.insert(0, String::from("No discussion contains the searched words. These are the newest ones:"));
         return all;
+    }
+    if let Some(first) = conclusions.rows.first() {
+        result.lines.push(format!(
+            "Complete count of discussions by conclusion: {}. The first recorded discussion is from {}: nothing is known about earlier ones.",
+            conclusions.rows.iter().map(|r| format!("{} {}", cell_str(r, 0), cell_i64(r, 1).unwrap_or(0))).collect::<Vec<_>>().join(", "),
+            format_iso_utc_to_kst(&cell_str(first, 2))
+        ));
     }
     for r in &read.rows {
         let people: Vec<String> = serde_json::from_str(&cell_str(r, 5)).unwrap_or_default();
@@ -433,12 +517,19 @@ pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
 
 #[cfg(test)]
 mod tests {
-    use super::open_and_ended;
+    use super::{open_and_ended, open_whenever};
 
     #[test]
     fn an_incident_in_progress_counts_as_open() {
         let states = [("open", 3), ("in_progress", 1), ("resolved", 2), ("closed", 5)].map(|(s, n)| (String::from(s), n));
         let line = open_and_ended(&states);
         assert!(line.contains("in progress): 4.") && line.ends_with("closed: 7."), "{line}");
+    }
+
+    #[test]
+    fn a_period_never_hides_what_is_still_open() {
+        let line = open_whenever(&[String::from("INC-1 severity high opened x"), String::from("INC-2 severity low opened y")]);
+        assert!(line.starts_with("OPEN RIGHT NOW: 2, whenever they were opened: INC-1 severity high") && line.contains("only about incidents"), "{line}");
+        assert!(open_whenever(&[]).starts_with("OPEN RIGHT NOW: 0, whenever they were opened."));
     }
 }

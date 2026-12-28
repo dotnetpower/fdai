@@ -150,6 +150,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     if db_configured {
         fdai_console_v1::spawn_live_pulse_recorder(state.db.clone());
         fdai_console_v1::resource_index::spawn_warmup(state.db.clone());
+        fdai_console_v1::repos::chat::spawn_conversation_retention(state.db.clone());
         fdai_console_v1::repos::governance::spawn_rule_catalog_warmup(state.db.clone());
         fdai_console_v1::repos::governance::spawn_document_projection_reconciler(state.db.clone());
     }

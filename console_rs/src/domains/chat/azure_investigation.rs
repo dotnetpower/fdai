@@ -1,0 +1,452 @@
+//! Looks into the live Azure step by step for one question, as an engineer would. The model proposes the
+//! next reads after it saw the results so far. Core checks each read and makes it with its reader
+//! identity. The results become records of the answer, next to what was read from the database.
+
+use super::application_log_lines::ask_core;
+use super::planned_evidence::{asked_in_english, post_to_operator, records_step, PlannedEvidence};
+use super::*;
+use crate::repos::chat::LookupResult;
+use fdai_domain_core::conversation_grounding::azure_reads::MAX_STEPS;
+
+pub(super) const SOURCE: &str = "azure";
+/// The inventory is read every few minutes. After this time something is wrong with it.
+const STALE_AFTER_SECS: i64 = 1800;
+/// Measured values stay true for their time, so old ones are kept. They only say that newer ones are missing.
+const METRIC_STALE_AFTER_SECS: i64 = 7200;
+/// No new step starts after this time. A step takes 5 to 20 seconds.
+const LAST_START: Duration = Duration::from_secs(75);
+/// What the model sees of all results when it proposes the next step.
+const RESULTS_CHARS: usize = 28_000;
+const RESULT_CHARS: usize = 7_000;
+const OLD_RESULT_CHARS: usize = 600;
+const PROPOSAL_DEADLINE: Duration = Duration::from_secs(40);
+/// The verdict over all results takes longer than the choice of a read.
+const JUDGE_DEADLINE: Duration = Duration::from_secs(60);
+
+/// How an answer is written that rests on a look into Azure. It widens the rules for records.
+pub(super) const RULES: &str = "\
+[HOW TO ANSWER AFTER A LOOK INTO AZURE]\n\
+Azure was read live for this question, so work like the most experienced engineer of the team: judge, do not only report. These rules go before every general rule about length and style: here a full answer is wanted, not three to five points.\n\
+- A live read is newer than the stored records. Where they differ, only the live read is right: do not mention the old value.\n\
+- Only when the operator asks for one fact or says that it shall be short, answer in a few lines. A summary of errors, changes or a period is no short answer: it needs the likely cause of the largest items and what to do.\n\
+- The first sentence is the conclusion: yes or no, the number, the cause, or that the claim of the question is not true. When the question states a symptom, such as slow, down or expensive, say first whether the measurements show it, and judge the size of the values: 40 ms is not slow. When the cause is not proven, say what is ruled out and which cause is the most likely one.\n\
+- What a complete read does not list does not exist: say so plainly. A VM that is missing from all protected items has no backup. Only a read that says it is not complete leaves a doubt.\n\
+- Conclude from what is seen, as an engineer does: an application that gets an error from inside a database has reached that database, and requests that were answered prove that the way is open. Say yes or no with that evidence, and not that it cannot be known because nobody ran a test.\n\
+- Then the findings that carry it, the most serious first, each with its evidence: exact name, value and time. Use a table when three or more things share the same fields. Leave out what does not matter for the question.\n\
+- Judge each finding: how risky, what it affects, whether it is intended, and whether it is safe to change. Say what a judgement rests on. Something that explains itself, such as the disk of a VM that is switched off, is no finding.\n\
+- Use what was read: each group of errors with its number, first and last time and whether it still goes on; each holder of a right with a verdict of its own. A finding without its time, its cause or the next step is half an answer.\n\
+- Do not take the conclusion back in the next sentence. What is left open is named once, at the end.\n\
+- Then what to do, in order. Every step that is done with Azure has its exact az command in a code block, with the real names from the records and the values that you propose. Angle brackets stand only for a name or a secret that the person has to choose. An answer about a plan, a change, a repair or a check without commands is incomplete. For a change also what it affects, how to check it afterwards and how to undo it. Chat ran none of it, so never write as if it was done.\n\
+- Write for a colleague who has to act. State your confidence at most once and only when it is not high. Do not describe the records or how they were read, do not repeat a missing item, and do not add to a fact that it proves nothing else.\n\
+- For a plan or a deployment: what exists now, the decisions that are needed first, then numbered stages with commands from the preparation over the check to the rollback, made for the real networks, names and free addresses of the records. Every stage that creates or changes something holds the complete command for it, with all of its options filled in, not only commands that look. A part that is put in front of a system forwards to the application that serves its users, at the port of its ingress (443 for a container app) and not at the port inside the container.\n\
+- When something shall be created, started or changed, always show the complete proposal with its command, also when a permission or a check is still open: say next to it what is open and who settles it. A policy, an approval or a schedule that is not known yet is no reason to hold a command back. That FDAI itself cannot carry it out is one sentence, and never a reason to leave out how it is done. Do not recite the safeguards of FDAI (stop condition, lock, key, audit): say only which approval this change needs.\n\
+- Propose a value for every decision, with its reason in a few words: size, SKU, redundancy, address range out of the free ones, access, protocol. Write that value into the command, such as --sku Standard_LRS, and never <sku>. The person then only corrects what does not fit. Never say only that a value has to be decided.\n\
+- Among changes and faults, what is still in effect comes first: something that is switched off, removed or cut right now matters more than something that was put back.\n\
+- For a runbook, a query, an alert rule, a template or a diagram: write the complete one in the answer, in code blocks, made for this environment, with the az commands that put it in place, and only with ways that work here: a VM without a public address is reached with az vm run-command invoke, not with SSH. Draw a diagram as a ```mermaid block that starts with flowchart LR, with short quoted labels and no styles. A box around parts stands for the resource group or network that they really are in. Show the way in, who calls whom, where data is kept, and the way out.\n\
+- Name in at most two lines at the end what was not checked, but only what could change the conclusion. Leave it out when nothing does. A read that failed is not zero. Do not mention that chat only reads, or that no document was uploaded, unless the question is about it.\n\
+- End with one short offer or the one decision that you need.\n\
+- General engineering knowledge is welcome for explanations, causes, commands and good practice. Say it as general knowledge. Names, values, times and states of this environment come only from the records.\n\
+- A new thing that a plan creates has no name yet. Write it as a placeholder in angle brackets, such as <new-gateway-name>, and never invent a name for it.\n\
+- Give the answer in the form that was asked: every holder for who, every family or service with its own verdict, a row for each hour for a course over time. Say what is left out of a comparison.\n\
+- The first sentence and the details say the same. When the setting itself contradicts a first hit, the setting is right and the hit is dropped, not reported.\n\
+- When a symptom was not measured, that is the conclusion. An error that has no proven link to it is a side finding and never the headline.\n\
+- A switch is on only when its value says so. When the value is missing, the default holds, such as no purge protection.\n\
+- When a part on which others depend is off or cut, and their failures fit to it in time, name it as the most likely cause, for example applications that cannot get tokens or secrets while their default route ends at a VM that is switched off. Give the command that repairs it. A private endpoint only carries the data of its service: the token for it still comes from the login service over the way out. Symptoms that this explains are one cause and not rivals of it.\n\
+- For every change say the present values of what changes and of what bounds it (minimum and maximum, CPU, memory, size, mode), and its side effects, such as a new revision, or a minimum that then equals the maximum so that nothing is left to grow. Say how to go back, and what cannot be undone or can only be set at creation.\n\
+- For a ranking say how many were compared, and give the amount as well as the share of the limit when both were read, because the largest amount and the fullest one are often different things.\n\
+- When the answer is that there is none, say how many of each kind were checked. For values over time, give the rows in the order of time without gaps, also the latest ones, with the number of requests beside a response time: a value from almost no traffic proves little.\n\
+- For a review of an environment, go through all five pillars of the Well-Architected Framework by name: reliability, security, cost, operations, performance. Say for each what was found, then give one order of repair for all.\n\
+- For a list of checks, put the command or the query next to each check.\n\
+[COMMANDS THAT ARE OFTEN WRITTEN WRONGLY]\n\
+Use only commands and options that you are sure of. A command that fails is worse than none.\n\
+- Container apps: shares of traffic between revisions need the multiple revision mode. In single mode go back with az containerapp revision copy --from-revision <old revision>, which makes a new revision from the old one, or first az containerapp revision set-mode --mode multiple. Say which mode the app has. external=true in an environment with internal=true means that the application is reached from the virtual network and from networks that are connected to it, and not from the Internet. external=false means only from inside the environment. Secrets and the database keep their present state when a revision goes back.\n\
+- Logs of container apps in KQL: ContainerAppSystemLogs_CL has ContainerAppName_s, RevisionName_s, Type_s, Reason_s (the name of the event, such as a failed probe or a failed pull), Log_s (its text) and Count_d. ContainerAppConsoleLogs_CL has ContainerAppName_s, RevisionName_s, ContainerName_s, Stream_s and Log_s. Filter an event by Reason_s.\n\
+- An activity log alert takes one operation for each rule in the portal and in az monitor activity-log alert create, because its conditions must all be true. Two operations need two rules. An alert also needs its planned noise named: what stops or changes on a schedule and would set it off.\n\
+- az monitor metrics alert create: --condition \"avg <metric> > <value>\" with --window-size, --evaluation-frequency, --scopes and --action. The threshold has the unit of the metric: UsageNanoCores counts nanocores (0.5 CPU = 500000000), CpuPercentage counts percent.\n\
+- az monitor scheduled-query create: --condition \"count 'Q' > 0\" with --condition-query Q=\"<KQL>\", --scopes with the full id of the workspace, --evaluation-frequency, --window-size, --action-groups. It has no --enabled, and --query only filters the output of az.\n\
+- az network application-gateway create: always --priority, and with WAF_v2 also --waf-policy, which is created before with az network application-gateway waf-policy create. A listener on 443 needs --cert-file and --cert-password, or --key-vault-secret-id with an identity. Never put a system on the Internet over HTTP or without a WAF: when there is no certificate yet, the plan has a stage that imports or creates it, such as with az keyvault certificate import. A backend that serves by host name needs the host name in the HTTP settings and in the probe. Check with az network application-gateway show-backend-health.\n\
+- OS disk: the VM has to be deallocated before az disk update --size-gb and started after it, then the partition and the file system are grown inside, such as with growpart and resize2fs or xfs_growfs. A disk never gets smaller again.\n\
+- NSG: az network nic list-effective-nsg shows what applies. Rules go by priority, 100 is the first possible one, so nothing can stand before a deny rule at 100: that rule has to get a higher number first. Azure Bastion or az vm run-command invoke are ways in without opening SSH to the Internet.\n\
+- az monitor activity-log list returns only 50 events unless --max-events says more.\n\
+- Infrastructure encryption of a storage account can only be set when it is created. az role assignment list takes --all or --scope, not both. vCPU of Spot VMs count in their own quota for all families together.\n";
+
+fn older_than(record: &LookupResult, secs: i64) -> bool {
+    let now = parse_iso_utc_to_unix_secs(&now_utc_iso()).unwrap_or(0);
+    parse_iso_utc_to_unix_secs(&record.observed_at).is_some_and(|seen| now - seen > secs)
+}
+
+fn is_old_state(record: &LookupResult) -> bool {
+    matches!(record.source.as_str(), "resource" | "health" | "change") && older_than(record, STALE_AFTER_SECS)
+}
+
+/// Whether a lookup about Azure gave nothing that can be used: the stored state of resources is too old, or the lookup failed.
+pub(super) fn is_stale(results: &[LookupResult]) -> bool {
+    results.iter().any(|r| is_old_state(r) || is_unread(r) || (r.source == "metric" && older_than(r, METRIC_STALE_AFTER_SECS)))
+}
+
+fn is_unread(record: &LookupResult) -> bool {
+    record.total.is_none() && !record.before_records && matches!(record.source.as_str(), "resource" | "change" | "metric" | "log" | "health" | "cost")
+}
+
+/// Azure was read again, so the old state must not reach the answer: it was mixed with the new one.
+fn drop_old_state(results: &mut Vec<LookupResult>) {
+    if results.iter().any(|r| r.source == SOURCE) {
+        results.retain(|r| !is_old_state(r) && !is_unread(r));
+    }
+}
+
+fn text<'a>(value: &'a Value, key: &str) -> &'a str {
+    value[key].as_str().unwrap_or("")
+}
+
+/// `2026-12-28T01:02:03Z` inside a text as `2026-12-28 10:02:03 KST`, so that nobody has to count hours.
+fn korean_times(line: &str) -> String {
+    let (mut out, mut rest) = (String::with_capacity(line.len()), line);
+    while let Some(at) = rest.find("T") {
+        let stamp = at.checked_sub(10).and_then(|from| {
+            let tail = rest.get(from..)?;
+            let end = tail.find('Z')?;
+            let stamp = tail.get(..=end)?;
+            let plain = (17..=30).contains(&stamp.len()) && stamp[..end].chars().all(|c| c.is_ascii_digit() || "-T:.".contains(c));
+            plain.then(|| (from, from + end + 1, stamp))
+        });
+        let read = stamp.and_then(|(from, to, stamp)| {
+            // `…T01:02Z` of a metric has no seconds.
+            let whole = if stamp.len() == 17 { stamp.replace('Z', ":00Z") } else { stamp.to_string() };
+            let seen = crate::repos::chat::format_iso_utc_to_kst_en(&whole);
+            seen.ends_with("KST").then_some((from, to, seen))
+        });
+        match read {
+            Some((from, to, seen)) => {
+                out.push_str(&rest[..from]);
+                out.push_str(&seen);
+                rest = &rest[to..];
+            }
+            None => {
+                out.push_str(&rest[..=at]);
+                rest = &rest[at + 1..];
+            }
+        }
+    }
+    out + rest
+}
+
+/// One read as a record of the answer.
+fn record_of(found: &Value, read_at: &str) -> LookupResult {
+    let raw: Vec<&str> = found["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    let mut lines: Vec<String> = raw.iter().map(|line| korean_times(line)).collect();
+    if !text(found, "note").is_empty() {
+        lines.push(format!("Not complete: {}", korean_times(text(found, "note"))));
+    }
+    if raw.is_empty() {
+        lines.insert(0, String::from("Nothing matched. This was measured in Azure just now."));
+    }
+    LookupResult {
+        source: String::from(SOURCE),
+        what: text(found, "title").to_string(),
+        total: found["total"].as_i64(),
+        listed: raw.len(),
+        lines,
+        observed_at: read_at.to_string(),
+        ..LookupResult::default()
+    }
+}
+
+/// The same read for the model that proposes the next ones: with its request, so that it can correct it.
+fn result_text(step: usize, read: &Value, found: &Value) -> String {
+    let mut asked = read.clone();
+    if let Some(fields) = asked.as_object_mut() {
+        fields.remove("title");
+    }
+    let mut room = RESULT_CHARS;
+    let all = found["lines"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let mut lines: Vec<&str> = Vec::new();
+    for line in all.iter().filter_map(Value::as_str) {
+        room = room.saturating_sub(line.chars().count());
+        if room == 0 {
+            lines.push("(more lines are left out here, the answer has them)");
+            break;
+        }
+        lines.push(line);
+    }
+    let body = if found["ok"] == true {
+        let note = text(found, "note");
+        format!("total {}\n{}{}", found["total"], lines.join("\n"), if note.is_empty() { String::new() } else { format!("\nnote: {note}") })
+    } else {
+        format!("FAILED: {}", text(found, "error"))
+    };
+    format!("## step {step}: {}\n{asked}\n{body}\n", text(found, "title"))
+}
+
+/// All results for the next step. The newest ones stay whole, older ones shrink to their first lines.
+fn within_limit(results: &[String]) -> String {
+    let mut left = RESULTS_CHARS;
+    let mut kept: Vec<String> = Vec::new();
+    for result in results.iter().rev() {
+        let size = result.chars().count();
+        let room = if size <= left { size } else { OLD_RESULT_CHARS };
+        left = left.saturating_sub(room);
+        let mut text: String = result.chars().take(room).collect();
+        if room < size {
+            text.push_str("\n(shortened here, the answer has all of it)\n");
+        }
+        kept.push(text);
+    }
+    kept.reverse();
+    kept.concat()
+}
+
+fn add_usage(sum: &mut Option<Value>, more: &Value) {
+    let Some(more) = more.as_object() else { return };
+    let sum = sum.get_or_insert_with(|| json!({}));
+    for (key, value) in more {
+        let both = sum[key].as_u64().unwrap_or(0) + value.as_u64().unwrap_or(0);
+        sum[key] = json!(both);
+    }
+}
+
+/// Reads until the model has what it needs, or the time is over. A look that could not start says so.
+async fn investigate(
+    state: &AppState,
+    auth: &SafeAuthHeaders,
+    question: &str,
+    history: &str,
+    planned: &mut PlannedEvidence,
+    progress: Option<&tokio::sync::mpsc::Sender<Event>>,
+    english: bool,
+) {
+    let started = Instant::now();
+    let opened = ask_core(state, auth, "/internal/azure/read", &json!({"reads": []})).await;
+    let Some(scope) = opened.map(|answer| answer["scope"].clone()).filter(|scope| scope.as_array().is_some_and(|s| !s.is_empty())) else {
+        planned.gaps.push(String::from("Azure could not be read live just now, so only the stored records below were used"));
+        return;
+    };
+    // What the database already said saves reads.
+    let records = planned.results.iter().map(|r| r.evidence(1500)).collect::<Vec<_>>().join("\n");
+    let stale = is_stale(&planned.results);
+    let mut results: Vec<String> = Vec::new();
+    let mut asked: Vec<Value> = Vec::new();
+    let mut failed: Vec<(Value, String)> = Vec::new();
+    let mut read_at = String::new();
+    for step in 1..=MAX_STEPS {
+        if started.elapsed() > LAST_START {
+            planned.gaps.push(String::from("the look into Azure ended because of its time limit"));
+            break;
+        }
+        let ask = json!({
+            "question": question, "history": history, "records": known_records(&records, stale, read_at.is_empty()), "results": within_limit(&results), "scope": scope,
+            "now": now_utc_iso(), "steps_left": MAX_STEPS - step,
+        });
+        let next = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, PROPOSAL_DEADLINE).await;
+        let Some(next) = next.filter(|next| next["available"] == true) else {
+            planned.gaps.push(String::from("the look into Azure ended early, because the model gave no next step"));
+            break;
+        };
+        add_usage(&mut planned.usage, &next["usage"]);
+        for refused in next["refused"].as_array().into_iter().flatten() {
+            results.push(format!("## step {step}: refused before it was read\n{}\nREFUSED: {}\n", text(refused, "read"), text(refused, "why")));
+        }
+        let mut reads = next["reads"].as_array().cloned().unwrap_or_default();
+        reads.retain(|read| {
+            let plain = without_title(read);
+            let new = !asked.contains(&plain);
+            if new {
+                asked.push(plain);
+            }
+            new
+        });
+        if reads.is_empty() {
+            // Only refused reads: the model sees the reasons and proposes again.
+            if next["refused"].as_array().is_some_and(|refused| !refused.is_empty()) {
+                continue;
+            }
+            planned.points = points_of(&next);
+            planned.gaps.extend(next["gaps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
+            break;
+        }
+        if let Some(tx) = progress {
+            let titles = reads.iter().map(|read| text(read, "title")).collect::<Vec<_>>().join(", ");
+            let label = if english { format!("Azure, step {step}: {titles}") } else { format!("Azure 확인 {step}단계: {titles}") };
+            let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
+        }
+        let Some(answer) = ask_core(state, auth, "/internal/azure/read", &json!({ "reads": reads })).await else {
+            planned.gaps.push(String::from("a step of the look into Azure gave no answer"));
+            break;
+        };
+        for (read, found) in reads.iter().zip(answer["results"].as_array().into_iter().flatten()) {
+            results.push(result_text(step, read, found));
+            let plain = without_title(read);
+            failed.retain(|(before, _)| *before != plain);
+            if found["ok"] == true {
+                read_at = text(&answer, "read_at").to_string();
+                planned.results.push(record_of(found, &read_at));
+            } else {
+                let why = text(found, "error");
+                if why.contains("in time") {
+                    // A busy service often answers the second time.
+                    asked.retain(|before| *before != plain);
+                }
+                failed.push((plain, format!("{}: {why}", text(found, "title"))));
+            }
+        }
+        if let Some(tx) = progress {
+            planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+            let mut so_far = records_step(planned, english);
+            so_far["status"] = json!("running");
+            let _ = tx.send(make_sse_event("trajectory", &so_far)).await;
+        }
+    }
+    // One fact needs no judge. Everything else is weighed once as a whole before the answer is written.
+    if !read_at.is_empty() && (results.len() > 1 || planned.points.len() != 1) {
+        if let Some(tx) = progress {
+            let label = if english { "Weighing what was found" } else { "찾은 내용을 종합해 판단하는 중" };
+            let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
+        }
+        let ask = json!({
+            "question": question, "history": history, "records": known_records(&records, stale, false), "results": within_limit(&results), "scope": scope,
+            "now": now_utc_iso(), "judge": true,
+        });
+        if let Some(last) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, JUDGE_DEADLINE).await {
+            add_usage(&mut planned.usage, &last["usage"]);
+            let points = points_of(&last);
+            if !points.is_empty() {
+                planned.points = points;
+            }
+        }
+    }
+    planned.failed_reads.extend(failed.into_iter().map(|(_, why)| why));
+    if !read_at.is_empty() {
+        planned.results.push(places_of(&scope, &read_at, english));
+    }
+}
+
+fn points_of(next: &Value) -> Vec<String> {
+    next["points"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from).collect()
+}
+
+fn without_title(read: &Value) -> Value {
+    let mut plain = read.clone();
+    plain.as_object_mut().map(|fields| fields.remove("title"));
+    plain
+}
+
+/// Said again after the state was read, the reminder made the model read the same thing in every step.
+fn known_records(records: &str, stale: bool, nothing_read: bool) -> String {
+    let reminder = if stale && nothing_read { "A stored record below is old or could not be read. Read what the question needs from Azure itself.\n" } else { "" };
+    format!("{reminder}{records}")
+}
+
+/// The subscriptions that were read. An answer that names one of them, in a command or a table, names something real.
+fn places_of(scope: &Value, read_at: &str, english: bool) -> LookupResult {
+    let places = scope.as_array().map(Vec::as_slice).unwrap_or_default();
+    LookupResult {
+        source: String::from(SOURCE),
+        what: String::from(if english { "observed subscriptions" } else { "관찰하는 구독" }),
+        total: i64::try_from(places.len()).ok(),
+        listed: places.len(),
+        lines: places.iter().map(|place| format!("subscription {} | id {}", text(place, "name"), text(place, "subscription"))).collect(),
+        observed_at: read_at.to_string(),
+        ..LookupResult::default()
+    }
+}
+
+/// Looks into Azure, and leaves out what it replaced.
+pub(super) async fn look(
+    state: &AppState,
+    auth: &SafeAuthHeaders,
+    req: &ParsedStreamRequest,
+    history: &str,
+    planned: &mut PlannedEvidence,
+    progress: Option<&tokio::sync::mpsc::Sender<Event>>,
+) {
+    investigate(state, auth, &req.raw_prompt, history, planned, progress, asked_in_english(req)).await;
+    drop_old_state(&mut planned.results);
+}
+
+/// What was not read, for the prompt of the answer.
+pub(super) fn gaps_text(planned: &PlannedEvidence) -> String {
+    let mut out = String::new();
+    if !planned.points.is_empty() {
+        out.push_str(&format!(
+            "[POINTS THAT THE ANSWER HAS TO MAKE]\nWorked out from the results when the look ended. Compare each with the records: the records are right when they differ. Make every one of them, in this order, and add the details, tables and complete commands that belong to it.\n- {}\n",
+            planned.points.join("\n- ")
+        ));
+    }
+    if !planned.gaps.is_empty() {
+        out.push_str(&format!("[NOT CHECKED OR ONLY IN PART]\n- {}\n", planned.gaps.join("\n- ")));
+    }
+    if !planned.failed_reads.is_empty() {
+        out.push_str(&format!(
+            "[READS THAT FAILED] Say nothing about one that another record answers. Otherwise tell what is missing and why.\n- {}\n",
+            planned.failed_reads.join("\n- ")
+        ));
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_time_of_azure_becomes_korean_time() {
+        assert_eq!(korean_times("Total at 2026-12-28T16:02:03.1234567Z, then T and 2026-12-28T01:00Z."),
+            "Total at 2026-12-29 01:02:03 KST, then T and 2026-12-28 10:00:00 KST.");
+        assert_eq!(korean_times("한글T 2026-12-28Tx"), "한글T 2026-12-28Tx");
+    }
+
+    #[test]
+    fn a_read_tells_what_it_leaves_out_and_an_empty_one_is_measured() {
+        let record = record_of(&json!({"title": "VM", "ok": true, "total": 9, "lines": ["name: a"], "note": "only 1 of 9 rows are shown"}), "2026-12-28T01:00:00Z");
+        assert_eq!((record.total, record.listed, record.lines.len()), (Some(9), 1, 2));
+        let none = record_of(&json!({"title": "VM", "ok": true, "total": 0, "lines": []}), "");
+        assert!(none.lines[0].contains("measured"));
+        let failed = result_text(2, &json!({"title": "x", "query": "resources"}), &json!({"title": "x", "ok": false, "error": "HTTP 400"}));
+        assert!(failed.contains("FAILED: HTTP 400") && failed.contains("resources"));
+    }
+
+    #[test]
+    fn an_old_state_of_resources_is_read_again() {
+        let seen = |source: &str, at: &str| vec![LookupResult { source: source.into(), total: Some(1), observed_at: at.into(), ..LookupResult::default() }];
+        assert!(is_stale(&seen("resource", "2026-12-01T00:00:00Z")));
+        assert!(!is_stale(&seen("resource", &now_utc_iso())) && !is_stale(&seen("audit", "2026-12-01T00:00:00Z")) && !is_stale(&seen("resource", "")));
+        // A log that could not be read is looked up in Azure. A period before the first record stays unknown.
+        let unread = |before_records: bool| [LookupResult { source: "log".into(), before_records, ..LookupResult::default() }];
+        assert!(is_stale(&seen("metric", "2026-12-01T00:00:00Z")) && !is_stale(&seen("metric", &now_utc_iso())));
+        assert!(is_stale(&unread(false)) && !is_stale(&unread(true)));
+    }
+
+    #[test]
+    fn an_old_state_leaves_when_azure_was_read() {
+        let old = LookupResult { source: "resource".into(), observed_at: "2026-12-01T00:00:00Z".into(), ..LookupResult::default() };
+        let mut only_old = vec![old.clone()];
+        drop_old_state(&mut only_old);
+        assert_eq!(only_old.len(), 1);
+        let mut both = vec![old, LookupResult { source: SOURCE.into(), ..LookupResult::default() }];
+        drop_old_state(&mut both);
+        assert_eq!((both.len(), both[0].source.as_str()), (1, SOURCE));
+    }
+
+    #[test]
+    fn the_reminder_of_an_old_state_ends_with_the_first_read() {
+        assert!(known_records("r", true, true).ends_with("itself.\nr"));
+        assert_eq!((known_records("r", true, false), known_records("r", false, true)), (String::from("r"), String::from("r")));
+        let places = places_of(&json!([{"name": "prod", "subscription": "0000-1"}]), "2026-12-28T17:00:00Z", false);
+        assert_eq!((places.total, places.lines), (Some(1), vec![String::from("subscription prod | id 0000-1")]));
+    }
+
+    #[test]
+    fn the_newest_results_stay_whole() {
+        let all: Vec<String> = ["old", "mid", "new"].iter().map(|name| format!("{name}{}", "x".repeat(13_000))).collect();
+        let text = within_limit(&all);
+        assert!(text.contains(&all[2]) && text.contains(&all[1]) && !text.contains(&all[0]) && text.starts_with("old"));
+        assert!(text.contains("shortened here"));
+    }
+
+    #[test]
+    fn the_tokens_of_all_steps_are_added() {
+        let mut sum = Some(json!({"input_tokens": 5}));
+        add_usage(&mut sum, &json!({"input_tokens": 7, "output_tokens": 2}));
+        assert_eq!(sum, Some(json!({"input_tokens": 12, "output_tokens": 2})));
+    }
+}

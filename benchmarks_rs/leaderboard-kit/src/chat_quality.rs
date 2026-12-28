@@ -18,6 +18,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const ASK_AT_ONCE: usize = 3;
+/// The number review runs after the answer, and a doubted answer is read twice. The doubted ones come last,
+/// so a short wait would leave out just these. The wait ends when no new review came for this long.
+const REVIEW_QUIET: Duration = Duration::from_secs(45);
+const REVIEW_WAIT: Duration = Duration::from_secs(600);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Debug, Deserialize)]
@@ -40,6 +44,12 @@ pub struct Case {
     /// The case whose conversation this question continues.
     #[serde(default)]
     pub after: Option<String>,
+    /// The agents that the composer sends for the `@` names in the question.
+    #[serde(default)]
+    pub asked_agents: Vec<String>,
+    /// How the composer asks: a plain question without it, or `discussion`.
+    #[serde(default)]
+    pub mode: Option<String>,
     /// Facts that must hold although the texts show no value of them.
     #[serde(default)]
     pub needs: Vec<String>,
@@ -58,6 +68,9 @@ pub struct Case {
 #[serde(deny_unknown_fields)]
 pub struct ExpectedPlan {
     pub intent: String,
+    /// Another reading of the question that is just as right.
+    #[serde(default)]
+    pub or_intent: Option<String>,
     /// One of these must have been read. Empty when the question needs no records.
     #[serde(default)]
     pub sources: Vec<String>,
@@ -98,6 +111,9 @@ pub struct Reply {
     pub total_ms: u64,
     /// The record that the Console stored for the question.
     pub record: Option<Value>,
+    /// What the number review of the Console found, when it is turned on.
+    #[serde(default)]
+    pub number_review: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -293,7 +309,7 @@ fn answer_faults(case: &Case, answer: &str, facts: &Facts) -> Option<Vec<String>
 fn plan_faults(case: &Case, record: &Value) -> Vec<String> {
     let mut faults = Vec::new();
     let intent = record.get("intent").and_then(Value::as_str).unwrap_or("");
-    if intent != case.plan.intent {
+    if intent != case.plan.intent && Some(intent) != case.plan.or_intent.as_deref() {
         faults.push(format!("the question was understood as `{intent}`, not `{}`", case.plan.intent));
     }
     let read = read_sources(record);
@@ -302,6 +318,13 @@ fn plan_faults(case: &Case, record: &Value) -> Vec<String> {
         faults.push(format!("it read `{}`, and none of `{}`", got.join("`, `"), case.plan.sources.join("`, `")));
     }
     faults
+}
+
+/// Whether no model read the question or none wrote the answer, for example because it was busy. The
+/// Console then shows its records, and that says nothing about the quality of an answer.
+fn without_model(record: &Value) -> bool {
+    let text = |path: &str| record.pointer(path).and_then(Value::as_str).unwrap_or("");
+    matches!(text("/measured/planned_by"), "names" | "none") || text("/measured/models/answer") == "console-v1-records"
 }
 
 fn read_sources(record: &Value) -> Vec<(&str, Option<i64>)> {
@@ -339,6 +362,9 @@ pub fn grade_case(case: &Case, run: &Run) -> Grade {
     let Some(record) = reply.record.as_ref() else {
         return unmeasured(Owner::Service, String::from("no record of the question was stored"));
     };
+    if without_model(record) {
+        return unmeasured(Owner::Service, String::from("no model answered"));
+    }
     let Some(text) = answer_faults(case, &reply.answer, &run.facts_before) else {
         return unmeasured(Owner::Collector, String::from("an expected value is empty"));
     };
@@ -423,8 +449,51 @@ pub fn report(corpus: &Corpus, run: &Run) -> Result<Value, String> {
         },
         "first_text_client_minus_stored_ms": {"compared": gaps.len(), "largest": gaps.iter().max()},
         "written_again": stored_ms("/measured/rewrites").iter().filter(|n| **n > 0).count(),
+        "number_review": reviewed_numbers(&grades, run),
         "cases": grades,
     }))
+}
+
+/// Holds the number review against the grades. A number that it doubts in a correct answer is probably a
+/// false alarm. A wrong answer where it doubts nothing is one that it missed, unless a number was not at
+/// fault. Only the ids of the cases are named, so a person can look at the answers in the run file.
+fn reviewed_numbers(grades: &[Grade], run: &Run) -> Value {
+    let (mut read, mut not_read, mut fits, mut unread_numbers) = (0, 0, 0, 0);
+    let mut doubted = [Vec::new(), Vec::new()];
+    let mut missed: Vec<&str> = Vec::new();
+    for grade in grades.iter().filter(|g| g.verdict != Verdict::NotMeasured) {
+        let Some(review) = run.replies.get(&grade.id).and_then(|r| r.number_review.as_ref()) else { continue };
+        let Some(findings) = review.pointer("/result/findings").and_then(Value::as_array) else {
+            not_read += 1;
+            continue;
+        };
+        read += 1;
+        let number = |path: &str| review.pointer(path).and_then(Value::as_u64).unwrap_or(0);
+        fits += number("/result/fits");
+        unread_numbers += number("/result/not_read");
+        let wrong = grade.verdict == Verdict::Wrong;
+        if wrong && findings.is_empty() {
+            missed.push(&grade.id);
+        }
+        for finding in findings {
+            doubted[usize::from(wrong)].push(json!({"id": grade.id, "mark": finding["mark"], "misfits": finding["misfits"]}));
+        }
+    }
+    let [in_correct, in_wrong] = doubted;
+    json!({
+        "answers_read": read, "answers_not_read": not_read,
+        "numbers_fit": fits, "numbers_not_read": unread_numbers,
+        "doubted_in_correct_answers": in_correct, "doubted_in_wrong_answers": in_wrong,
+        "wrong_answers_without_doubt": missed,
+    })
+}
+
+async fn stored_json(cfg: &PgConnectionConfig, key: &str) -> Result<Option<Value>, String> {
+    // fdai-ignore: fdai.rust.sql-format-string reason=the key is a quoted literal
+    let sql = format!("SELECT value::text FROM state_kv WHERE key = {}", pg_quote_literal(key));
+    let read = PgWireClient::query_many_readonly_pooled(cfg, &[&sql]).await?;
+    let cell = read.first().and_then(|r| r.rows.first()).and_then(|r| r.first()).cloned().flatten();
+    Ok(cell.and_then(|raw| serde_json::from_str(&raw).ok()))
 }
 
 /// Reads each fact with its own query. A fact without exactly one row is left out, which makes its
@@ -445,9 +514,19 @@ async fn read_facts(cfg: &PgConnectionConfig, corpus: &Corpus) -> Facts {
     facts
 }
 
-async fn ask(url: &str, question: &str, session: &str) -> Result<Reply, String> {
+fn request_body(case: &Case, question: &str, session: &str) -> Value {
+    let mut body = json!({"message": question, "session_id": session, "context": "overview"});
+    if !case.asked_agents.is_empty() {
+        body["asked_agents"] = json!(case.asked_agents);
+    }
+    if let Some(mode) = case.mode.as_ref() {
+        body["mode"] = json!(mode);
+    }
+    body
+}
+
+async fn ask(url: &str, body: &Value) -> Result<Reply, String> {
     let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let body = json!({"message": question, "session_id": session, "context": "overview"});
     let request = Request::builder()
         .method(Method::POST)
         .uri(format!("{url}/api/v1/chat/stream"))
@@ -517,13 +596,14 @@ pub async fn run_questions(url: &str, dsn: &str, release: &str, tag: &str, corpu
             // Without the expected value there is nothing to grade, so the model is not asked.
             let Some(question) = fill(&case.ask, &facts_before) else { continue };
             let session = format!("eval-{tag}-{}", case.after.as_ref().unwrap_or(&case.id));
+            let body = request_body(case, &question, &session);
             let (id, url, slots, stop) = (case.id.clone(), url.to_string(), Arc::clone(&slots), Arc::clone(&stop));
             asked.spawn(async move {
                 let _slot = slots.acquire_owned().await;
                 if stop.load(Ordering::Relaxed) {
                     return (id, Err(String::from("not asked, because the model had refused more work")));
                 }
-                let reply = tokio::time::timeout(ANSWER_TIMEOUT, ask(&url, &question, &session))
+                let reply = tokio::time::timeout(ANSWER_TIMEOUT, ask(&url, &body))
                     .await
                     .unwrap_or_else(|_| Err(format!("no answer within {} seconds", ANSWER_TIMEOUT.as_secs())));
                 if reply.as_ref().err().is_some_and(|e| is_limit(e)) {
@@ -538,14 +618,24 @@ pub async fn run_questions(url: &str, dsn: &str, release: &str, tag: &str, corpu
         }
     }
     for reply in replies.values_mut().filter(|r| !r.request_id.is_empty()) {
-        let sql = format!(
-            // fdai-ignore: fdai.rust.sql-format-string reason=the key is a quoted literal
-            "SELECT value::text FROM state_kv WHERE key = {}",
-            pg_quote_literal(&format!("chat:question:{}", reply.request_id))
-        );
-        let read = PgWireClient::query_many_readonly_pooled(&cfg, &[&sql]).await?;
-        let cell = read.first().and_then(|r| r.rows.first()).and_then(|r| r.first()).cloned().flatten();
-        reply.record = cell.and_then(|raw| serde_json::from_str(&raw).ok());
+        reply.record = stored_json(&cfg, &format!("chat:question:{}", reply.request_id)).await?;
+    }
+    let started = Instant::now();
+    let mut newest = started;
+    loop {
+        for reply in replies.values_mut().filter(|r| !r.request_id.is_empty() && r.number_review.is_none()) {
+            reply.number_review = stored_json(&cfg, &format!("chat:number-review:{}", reply.request_id)).await?;
+            if reply.number_review.is_some() {
+                newest = Instant::now();
+            }
+        }
+        // Without any, the review is turned off. Some answers never get one, because they state no number.
+        let some = replies.values().any(|r| r.number_review.is_some());
+        let all = replies.values().all(|r| r.number_review.is_some());
+        if !some || all || newest.elapsed() > REVIEW_QUIET || started.elapsed() > REVIEW_WAIT {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
     Ok(Run {
         release: release.to_string(),

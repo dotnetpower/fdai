@@ -25,7 +25,7 @@ use tokio::sync::RwLock;
 
 mod empirical_causal_enrichment;
 mod evidence_lookup;
-pub use evidence_lookup::{evidence_plan_catalog, run_evidence_lookups, LookupResult, LookupSeries};
+pub use evidence_lookup::{agent_named, evidence_plan_catalog, today_and_yesterday, log_line_period, run_evidence_lookups, LookupResult, LookupSeries, AGENT_DUTIES};
 mod ledger_breakdowns;
 use ledger_breakdowns::query_ledger_breakdowns;
 pub use ledger_breakdowns::{
@@ -37,6 +37,12 @@ use ledger_census::query_ledger_census;
 pub use ledger_census::{
     named_target_tokens, ChatApprovalGroup, ChatIncidentGroup, ChatLedgerCensus, ChatNamedChange,
     ChatNamedIncident, ChatNamedLink, ChatNamedResource, ChatNamedTarget,
+};
+mod retention;
+pub use retention::spawn_conversation_retention;
+mod shared_state;
+pub use shared_state::{
+    count_chat_request, read_sealed, share_sealed, take_sealed, SharedFocus,
 };
 mod part1_cachedchatsnapshot;
 #[allow(unused_imports)]

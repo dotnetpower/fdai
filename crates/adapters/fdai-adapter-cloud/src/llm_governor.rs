@@ -763,6 +763,8 @@ pub struct LiveSseAccumulated {
     pub aborted_degenerate: bool,
     /// The model stopped at its output limit, so the text ends in the middle.
     pub cut_short: bool,
+    /// The model said that its answer ends here. Without that the connection broke off.
+    pub ended: bool,
     pub first_delta_at: Option<std::time::Instant>,
 }
 
@@ -788,6 +790,9 @@ fn process_live_sse_line(
         return false;
     };
     let d = data.trim();
+    if d == "[DONE]" {
+        acc.ended = true;
+    }
     if d.is_empty() || d == "[DONE]" {
         return false;
     }
@@ -824,8 +829,9 @@ fn process_live_sse_line(
             acc.total_tokens = Some(tt);
         }
     }
-    if v.pointer("/choices/0/finish_reason").and_then(serde_json::Value::as_str) == Some("length") {
-        acc.cut_short = true;
+    if let Some(reason) = v.pointer("/choices/0/finish_reason").and_then(serde_json::Value::as_str) {
+        acc.ended = true;
+        acc.cut_short |= reason == "length";
     }
     if let Some(delta) = v
         .pointer("/choices/0/delta/content")
@@ -890,6 +896,7 @@ pub async fn read_sse_stream_live(
         if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw_str.trim()) {
             if let Some(msg) = v.pointer("/choices/0/message/content").and_then(serde_json::Value::as_str) {
                 if !msg.is_empty() {
+                    acc.ended = true;
                     acc.text.push_str(msg);
                     if let Some(tx) = delta_tx {
                         let _ = tx.send(msg.to_string());
@@ -917,6 +924,9 @@ pub async fn read_sse_stream_live(
                 acc.total_tokens = v.pointer("/usage/total_tokens").and_then(serde_json::Value::as_u64);
             }
         }
+    }
+    if !acc.ended && !acc.text.is_empty() {
+        return Err(String::from("Azure OpenAI stream broke off before the answer ended"));
     }
     Ok(acc)
 }
@@ -1349,7 +1359,7 @@ mod tests {
         ] {
             process_live_sse_line(line, &mut acc, &mut detector, |_| None, None);
         }
-        assert!(acc.cut_short);
+        assert!(acc.cut_short && acc.ended);
         assert_eq!(acc.text, "1. vm-a");
         assert!(cut_short_note("전체 목록을 아래에 적습니다").contains("나머지도"));
         assert!(cut_short_note("The list").contains("stops here"));

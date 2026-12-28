@@ -816,6 +816,8 @@ pub fn build_inventory_observer_routes(state: AzureInventoryObserverState) -> Ro
             "/internal/inventory/observer/azure-scope/resource-groups",
             get(super::scope_proxy::handle_azure_scope_resource_groups),
         )
+        .route("/internal/azure/read", post(super::azure_reads::handle_azure_read))
+        .route("/internal/change/judge", post(super::change_judgment::handle_judge))
         .with_state(state)
 }
 
@@ -1963,7 +1965,8 @@ pub(super) async fn send_arm_json(
             continue;
         }
         let preview = String::from_utf8_lossy(&bytes);
-        let snippet: String = preview.chars().take(240).collect();
+        // Resource Graph says what is wrong with a query only behind a long text.
+        let snippet: String = preview.chars().take(if code == 400 { 4_000 } else { 240 }).collect();
         return Err(format!("ARM HTTP {status}: {snippet}"));
     }
 

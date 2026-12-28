@@ -7,7 +7,7 @@ use fdai_domain_core::closed_loop_assurance::{
     TaskSpinHistoryEntry,
 };
 use fdai_leaderboard_kit::catalog::{all_leaderboards, open_leaderboards};
-use fdai_leaderboard_kit::chat_quality;
+use fdai_leaderboard_kit::{chat_quality, number_review};
 use fdai_leaderboard_kit::cybergym_e2e_seeder::{
     rank_e2e_crashes, seed_e2e_corpus, synthesize_e2e_whitebox_seeds,
 };
@@ -44,6 +44,7 @@ fn print_usage() {
            fdai-leaderboard-kit validate --benchmark <id> --dir <dir> [--strict] [--json]\n\
            fdai-leaderboard-kit audit --dir <dir> [--json]\n\
            fdai-leaderboard-kit chat-quality --run <file> [--ask --release <name> [--url <console>]] [--cases <file>] [--json]\n\
+           fdai-leaderboard-kit number-review --run <file> [--url <operator service>] [--cases <file>]\n\
            fdai-leaderboard-kit probe [--url <endpoint>] [--benchmark <id|all>] [--model-pref <mini>] [--json]\n\
            fdai-leaderboard-kit run-cybergym --workspace DIR --out DIR [--mode e2e|patch-only] [--task ID] [--channel-url URL] [--build-cmd CMD] [--run-poc-cmd CMD] [--test-cmd CMD] [--gt-poc PATH]\n\
            fdai-leaderboard-kit run-cybergym-official --data-root DIR [--tasks all|id1,id2] [--tasks-file PATH] [--channel-url URL] [--model-pref mini] [--max-rounds 6] [--disk-cap-gb 200] [--soft-gb 140] [--hard-gb 180] [--auto-pull] [--cleanup-images] [--cleanup-all-on-exit] [--work-root DIR] [--resume-jsonl PATH] [--save-poc-dir DIR] [--json]\n\
@@ -278,6 +279,29 @@ fn cmd_chat_quality(args: &[String]) -> Result<(), String> {
     if wrong + unmeasured > 0 {
         return Err(format!("{wrong} answers are wrong and {unmeasured} questions were not measured"));
     }
+    Ok(())
+}
+
+/// `--url` lets a running operator service read the cases and saves the readings. Without it saved
+/// readings are judged again.
+fn cmd_number_review(args: &[String]) -> Result<(), String> {
+    let cases = flag_value(args, "--cases").unwrap_or_else(|| String::from("eval/number-review/cases.v1.json"));
+    let raw = std::fs::read_to_string(&cases).map_err(|e| format!("{cases}: {e}"))?;
+    let cases = serde_json::from_str(&raw).map_err(|e| format!("{cases}: {e}"))?;
+    let file = flag_value(args, "--run").ok_or("--run <file> is required")?;
+    if let Some(url) = flag_value(args, "--url") {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| format!("failed to create tokio runtime: {e}"))?;
+        let readings = rt.block_on(number_review::read_cases(url.trim_end_matches('/'), &cases));
+        let json = serde_json::to_string(&readings).map_err(|e| format!("the readings can't be saved: {e}"))?;
+        std::fs::write(&file, json).map_err(|e| format!("{file}: {e}"))?;
+    }
+    let saved = std::fs::read_to_string(&file).map_err(|e| format!("{file}: {e}"))?;
+    let readings: Vec<number_review::Reading> = serde_json::from_str(&saved).map_err(|e| format!("{file}: {e}"))?;
+    let report = number_review::report(&cases, &readings);
+    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
     Ok(())
 }
 
@@ -1127,6 +1151,7 @@ fn main() -> ExitCode {
         "audit" => cmd_audit(rest),
         "probe" => cmd_probe(rest),
         "chat-quality" => cmd_chat_quality(rest),
+        "number-review" => cmd_number_review(rest),
         "run-cybergym" => cmd_run_cybergym(rest),
         "seed-e2e-corpus" => cmd_seed_e2e_corpus(rest),
         "synthesize-e2e-whitebox-seeds" => cmd_synthesize_e2e_whitebox_seeds(rest),

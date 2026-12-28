@@ -244,21 +244,21 @@
       const rawTag = String(c?.tag || c?.kind || "").trim();
       const label = String(c?.title || c?.label || "").toLowerCase();
       if (pid === "ontology" || href.includes("/ontology") || label.includes("온톨로지")) {
-        return { text: "온톨로지", symbol: "◈" };
+        return { text: chatT("온톨로지", "Ontology"), symbol: "◈" };
       }
       if (pid === "rules" || href.includes("/rules") || label.includes("규칙") || label.includes("정책")) {
-        return { text: "규칙 · 정책", symbol: "§" };
+        return { text: chatT("규칙 · 정책", "Rules · policy"), symbol: "§" };
       }
       if (pid === "audit" || pid === "trace" || href.includes("/audit") || href.includes("/trace") || label.includes("감사")) {
-        return { text: "운영 이력", symbol: "≡" };
+        return { text: chatT("운영 이력", "Activity"), symbol: "≡" };
       }
       if (pid === "incidents" || href.includes("/incidents") || label.includes("인시던트")) {
-        return { text: "인시던트", symbol: "△" };
+        return { text: chatT("인시던트", "Incident"), symbol: "△" };
       }
       if (pid === "hil-queue" || href.includes("/hil-queue") || label.includes("승인")) {
-        return { text: "승인 대기", symbol: "◇" };
+        return { text: chatT("승인 대기", "Pending approval"), symbol: "◇" };
       }
-      return { text: rawTag && rawTag !== "출처" ? rawTag : "운영 자료", symbol: "•" };
+      return { text: rawTag && rawTag !== "출처" ? rawTag : chatT("운영 자료", "Ops evidence"), symbol: "•" };
     }
 
     function cleanParens(raw) {

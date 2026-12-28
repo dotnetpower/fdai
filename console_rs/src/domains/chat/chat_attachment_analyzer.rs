@@ -1,8 +1,10 @@
 //! Ephemeral in-memory attachment analyzer for FDAI Console Chat (`.csv`, `.xlsx`, `.json`, `.jsonl`).
 //!
 //! Security & privacy invariants:
-//! - Zero disk persistence, zero DB persistence, zero raw-row logging: raw file bytes live ONLY
-//!   inside the request stack frame and are dropped immediately after analysis.
+//! - Zero disk persistence and zero raw-row logging: raw file bytes live ONLY inside the request stack
+//!   frame and are dropped immediately after analysis.
+//! - Only the result is kept, for a short time. Between consoles it travels through the database,
+//!   encrypted with the token that only the uploader got (`repos::chat::share_sealed`).
 //! - Zero raw PII in stored/returned summaries: never stores UPNs, emails, IP addresses, tenant IDs,
 //!   or raw cell values in the one-time analysis cache.
 //! - Zero external XLSX crate bloat: Pure-Rust ZIP Central-Directory + OOXML XML reader using
@@ -22,10 +24,11 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use super::chat_attachment_cli_summary::{
     is_cli_log_summary_json, parse_cli_log_summary_attachment, render_cli_log_summary_markdown,
+    share_cli_summary_export,
     store_ephemeral_cli_summary_export, CliLogSummaryAttachment, MAX_CLI_SUMMARY_BYTES,
 };
 use super::chat_attachment_easm::{
-    render_easm_attachment_markdown, store_ephemeral_easm_export, summarize_easm_csv_attachment,
+    render_easm_attachment_markdown, share_easm_export, store_ephemeral_easm_export, summarize_easm_csv_attachment,
     EasmAttachmentSummary,
 };
 use super::chat_attachment_m365::{
@@ -48,12 +51,15 @@ use fdai_domain_core::subscription_security_shield::m365_audit_detector::{
     M365AuditRecord,
 };
 use flate2::read::DeflateDecoder;
+use super::chat_attachment_document::{read_document, AttachedDocument};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{enforce_chat_principal_quota, sanitize_attachment_name, secure_json_response};
 
 pub(super) const MAX_CHAT_ATTACHMENT_BYTES: usize = 160 * 1024 * 1024;
-const MAX_XLSX_ZIP_ENTRIES: usize = 256;
+/// A presentation has several files for each slide and picture.
+const MAX_XLSX_ZIP_ENTRIES: usize = 4096;
 const MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_XLSX_CELL_BYTES: usize = 256 * 1024 * 1024;
@@ -63,6 +69,7 @@ const XLSX_FIRST_SHEET: &str = "xl/worksheets/sheet1.xml";
 const MAX_GENERAL_TABLE_ROWS: usize = 250_000;
 const EPHEMERAL_CACHE_MAX_ENTRIES: usize = 16;
 const EPHEMERAL_CACHE_TTL_SECS: u64 = 120;
+const SHARED_ANALYSIS: &str = "analysis";
 
 static EPHEMERAL_STORE: OnceLock<Mutex<BTreeMap<String, StoredEphemeralAnalysis>>> =
     OnceLock::new();
@@ -73,7 +80,7 @@ struct StoredEphemeralAnalysis {
     analysis: ChatAttachmentAnalysis,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum AttachmentDetectedKind {
     EntraSignInLog,
     M365UnifiedAuditLog,
@@ -82,6 +89,7 @@ pub(super) enum AttachmentDetectedKind {
     EasmInventoryCsv,
     GeneralTable,
     JsonRecords,
+    Document,
 }
 
 impl AttachmentDetectedKind {
@@ -94,12 +102,13 @@ impl AttachmentDetectedKind {
             Self::EasmInventoryCsv => "easm_inventory_csv",
             Self::GeneralTable => "general_table",
             Self::JsonRecords => "json_records",
+            Self::Document => "document",
         }
     }
 }
 
 /// Zero-PII quantitative summary of an ephemeral ARM Activity Log JSON attachment.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct ArmActivityAttachmentSummary {
     pub(super) records_evaluated: usize,
     pub(super) distinct_subscriptions: usize,
@@ -112,7 +121,7 @@ pub(super) struct ArmActivityAttachmentSummary {
     pub(super) ap16_killchain_detected: bool,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct GeneralColumnStat {
     pub(super) name: String,
     pub(super) non_empty: usize,
@@ -122,7 +131,7 @@ pub(super) struct GeneralColumnStat {
     pub(super) error_like_count: usize,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub(super) struct GeneralTableSummary {
     pub(super) row_count: usize,
     pub(super) column_count: usize,
@@ -133,7 +142,7 @@ pub(super) struct GeneralTableSummary {
     pub(super) threat_rule_hits: BTreeMap<String, usize>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub(super) struct ChatAttachmentAnalysis {
     pub(super) filename: String,
     pub(super) format: String,
@@ -150,6 +159,7 @@ pub(super) struct ChatAttachmentAnalysis {
     pub(super) entra_signals_emitted: usize,
     pub(super) entra_max_score_x100: u32,
     pub(super) general_summary: Option<GeneralTableSummary>,
+    pub(super) document: Option<AttachedDocument>,
 }
 
 fn unix_secs_now() -> u64 {
@@ -229,9 +239,9 @@ pub(super) async fn emit_ephemeral_attachment_sse(
         "total": 2,
         "phase": "attachment_analysis",
         "title": if english {
-            "In-Memory Attachment Analysis (Zero Disk/DB Storage)"
+            "Attachment analysis (the file itself is not stored)"
         } else {
-            "첨부 파일 인메모리 분석 (디스크·DB 비저장)"
+            "첨부 파일 분석 (원본 파일은 저장하지 않음)"
         },
         "status": "done",
         "duration_ms": att.elapsed_ms,
@@ -294,6 +304,37 @@ pub(super) fn take_ephemeral_analysis(token: &str) -> Option<ChatAttachmentAnaly
     guard.remove(trimmed).map(|entry| entry.analysis)
 }
 
+/// The result of an upload, used once. The file may have gone to another console than the question.
+pub(super) async fn take_attachment_analysis(db: &crate::db::DbHandle, token: &str) -> Option<ChatAttachmentAnalysis> {
+    let shared = crate::repos::chat::take_sealed(db, SHARED_ANALYSIS, token).await;
+    take_ephemeral_analysis(token).or(shared)
+}
+
+/// The turn whose upload has no result any more. Answering without the file would look like an answer
+/// about it.
+pub(super) fn lost_attachment_answer(english: bool) -> super::UpstreamStreamResult {
+    super::UpstreamStreamResult {
+        reachable: true,
+        status: 200,
+        answer: Some(String::from(if english {
+            "The result of the attached file is no longer available. It is kept for two minutes and used once. Attach the file again and send the question."
+        } else {
+            "첨부 파일의 분석 결과를 더는 찾을 수 없습니다. 분석 결과는 2분 동안만 보관하고 한 번만 사용합니다. 파일을 다시 첨부해 질문을 보내 주세요."
+        })),
+        model: Some(String::from("fdai-t0-ephemeral-attachment-analyzer")),
+        source: Some(String::from("fdai-ephemeral-memory-only")),
+        usage: None,
+        verification: Some(json!({
+            "status": "not-measured",
+            "epistemic_mode": "ephemeral_attachment_analysis",
+            "reason_code": "attachment_result_expired",
+            "execution_authority": false
+        })),
+        prompt: None,
+        elapsed_ms: 0,
+    }
+}
+
 fn read_le_u16(buf: &[u8], off: usize) -> Option<u16> {
     let slice = buf.get(off..off.checked_add(2)?)?;
     Some(u16::from_le_bytes([slice[0], slice[1]]))
@@ -304,7 +345,8 @@ fn read_le_u32(buf: &[u8], off: usize) -> Option<u32> {
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-fn extract_zip_entries_bounded(
+/// A wanted name that ends with `*` stands for every name with that start.
+pub(super) fn extract_zip_entries_bounded(
     zip_bytes: &[u8],
     wanted: &[&str],
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
@@ -398,7 +440,8 @@ fn extract_zip_entries_bounded(
                 held != XLSX_FIRST_SHEET
                     && (lower == XLSX_FIRST_SHEET || lower.as_str() < held)
             });
-        if !is_better_sheet && !wanted.iter().any(|w| lower == *w) {
+        let is_wanted = |w: &&str| w.strip_suffix('*').map_or(lower == **w, |start| lower.starts_with(start));
+        if !is_better_sheet && !wanted.iter().any(is_wanted) {
             continue;
         }
         if uncomp_size > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES {
@@ -468,7 +511,7 @@ fn extract_zip_entries_bounded(
     Ok(out)
 }
 
-fn decode_xml_entities(raw: &str) -> String {
+pub(super) fn decode_xml_entities(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_string();
     }
@@ -984,6 +1027,7 @@ fn summarize_entra_report(
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
         general_summary: None,
+        document: None,
     }
 }
 
@@ -1137,6 +1181,28 @@ pub(super) fn analyze_ephemeral_attachment(
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
 
+    if let Some(read) = read_document(&ext, bytes) {
+        let document = read?;
+        return Ok(ChatAttachmentAnalysis {
+            filename: safe_name,
+            format: ext,
+            detected_kind: AttachmentDetectedKind::Document,
+            records_evaluated: document.total_parts,
+            column_names: Vec::new(),
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+            entra_summary: None,
+            m365_summary: None,
+            arm_summary: None,
+            cli_summary: None,
+            easm_summary: None,
+            entra_category_counts: BTreeMap::new(),
+            entra_signals_emitted: 0,
+            entra_max_score_x100: 0,
+            general_summary: None,
+            document: Some(document),
+        });
+    }
+
     if ext == "xlsx" || bytes.starts_with(b"PK\x03\x04") {
         let rows = extract_xlsx_first_sheet_rows(bytes)?;
         if rows.is_empty() {
@@ -1193,6 +1259,7 @@ pub(super) fn analyze_ephemeral_attachment(
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
             general_summary: Some(gen),
+            document: None,
         });
     }
 
@@ -1397,6 +1464,7 @@ pub(super) fn analyze_ephemeral_attachment(
                 entra_signals_emitted: corr.signals.len() + ext_signals.len(),
                 entra_max_score_x100: max_score,
                 general_summary: None,
+                document: None,
             });
         }
         let table_rows: Vec<Vec<String>> = json_rows
@@ -1438,6 +1506,7 @@ pub(super) fn analyze_ephemeral_attachment(
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
             general_summary: Some(gen),
+            document: None,
         });
     }
 
@@ -1545,6 +1614,7 @@ pub(super) fn analyze_ephemeral_attachment(
         entra_signals_emitted: 0,
         entra_max_score_x100: 0,
         general_summary: Some(gen),
+        document: None,
     })
 }
 
@@ -1564,7 +1634,7 @@ pub(super) fn render_attachment_analysis_markdown(
                 analysis.filename
             ));
             md.push_str(&format!(
-                "- **Privacy boundary**: Ephemeral RAM-only analysis (`raw_file_persisted=false`, zero disk/DB storage, zero raw PII retained)\n- **Dataset**: `{}` rows (`{}` format, analyzed in `{} ms`)\n- **Overall verdict**: {} ({} prioritized security signals emitted, max score `{}`)\n\n",
+                "- **Privacy boundary**: The file is not stored. Only the result is kept, encrypted, for two minutes at most, without raw customer identifiers\n- **Dataset**: `{}` rows (`{}` format, analyzed in `{} ms`)\n- **Overall verdict**: {} ({} prioritized security signals emitted, max score `{}`)\n\n",
                 s.records_evaluated,
                 analysis.format.to_ascii_uppercase(),
                 analysis.elapsed_ms,
@@ -1606,7 +1676,7 @@ pub(super) fn render_attachment_analysis_markdown(
                 analysis.filename
             ));
             md.push_str(&format!(
-                "- **보안·프라이버시 경계**: 요청 메모리 전용 분석 완료 (**디스크·DB·로그 비저장**, 원시 고객 식별자 미보관)\n- **분석 규모**: 총 **{}행** (`{}` 포맷 · 소요 **{} ms**)\n- **종합 판정**: {} (우선순위 보안 시그널 **{}건** 도출 · 최고 위험 점수 `{}`)\n\n",
+                "- **보안·프라이버시 경계**: **원본 파일은 저장하지 않습니다.** 분석 결과만 암호화해 최대 2분 보관하며, 원시 고객 식별자는 넣지 않습니다\n- **분석 규모**: 총 **{}행** (`{}` 포맷 · 소요 **{} ms**)\n- **종합 판정**: {} (우선순위 보안 시그널 **{}건** 도출 · 최고 위험 점수 `{}`)\n\n",
                 s.records_evaluated,
                 analysis.format.to_ascii_uppercase(),
                 analysis.elapsed_ms,
@@ -1649,7 +1719,7 @@ pub(super) fn render_attachment_analysis_markdown(
         if english {
             md.push_str(&format!(
                 "### In-Memory Azure ARM Activity Log & Ontology Distillation Analysis (`{}`)\n\n\
-                 - **Privacy boundary**: Ephemeral RAM-only analysis (`raw_file_persisted=false`, zero raw PII retained)\n\
+                 - **Privacy boundary**: The file is not stored. Only the result is kept, encrypted, for two minutes at most, without raw PII\n\
                  - **Dataset**: `{}` events across `{}` subscriptions (`{}`, `{} ms`)\n\
                  - **AI Control-Plane Summary**: accounts_created=`{}`, model_deployments=`{}`, listKeys=`{}`, cross_sub_sprawl_actors=`{}`, dataplane_blindspots=`{}`, bitemporal_edges_distilled=`{}`, AP-16=`{}`\n",
                 analysis.filename,
@@ -1668,7 +1738,7 @@ pub(super) fn render_attachment_analysis_markdown(
         } else {
             md.push_str(&format!(
                 "### 메모리 전용 Azure ARM 활동 로그 · 온톨로지 증류 분석 (`{}`)\n\n\
-                 - **개인정보 격리**: RAM 전용 일회성 분석 (`raw_file_persisted=false`, 원본 PII 미저장)\n\
+                 - **개인정보 격리**: 원본 파일은 저장하지 않고, 분석 결과만 암호화해 최대 2분 보관 (원본 PII 미포함)\n\
                  - **분석 범위**: `{}`건 이벤트 · `{}`개 구독 (`{}`, `{} ms`)\n\
                  - **AI 제어면·온톨로지 요약**: AI 계정 생성=`{}`건, 모델 배포=`{}`건, `listKeys`=`{}`건, 크로스-구독 AI Sprawl 행위자=`{}`명, 데이터플레인 진단 공백=`{}`건, 양시점 증류 엣지=`{}`건, AP-16 킬체인=`{}`\n",
                 analysis.filename,
@@ -1688,7 +1758,7 @@ pub(super) fn render_attachment_analysis_markdown(
     } else if let Some(ref g) = analysis.general_summary {
         if english {
             md.push_str(&format!(
-                "### In-Memory Tabular File Analysis (`{}`)\n\n- **Privacy boundary**: Ephemeral RAM-only analysis (`raw_file_persisted=false`)\n- **Format**: `{}` · **Rows**: `{}` · **Columns**: `{}` · **Elapsed**: `{} ms`\n- **Error-like rows**: `{}` · **Warning-like rows**: `{}`\n\n",
+                "### In-Memory Tabular File Analysis (`{}`)\n\n- **Privacy boundary**: The file is not stored. Only the result is kept, encrypted, for two minutes at most\n- **Format**: `{}` · **Rows**: `{}` · **Columns**: `{}` · **Elapsed**: `{} ms`\n- **Error-like rows**: `{}` · **Warning-like rows**: `{}`\n\n",
                 analysis.filename,
                 analysis.format.to_ascii_uppercase(),
                 g.row_count,
@@ -1722,7 +1792,7 @@ pub(super) fn render_attachment_analysis_markdown(
             }
         } else {
             md.push_str(&format!(
-                "### 첨부 표 파일 인메모리 분석 결과 (`{}`)\n\n- **보안·프라이버시 경계**: 요청 메모리 전용 분석 완료 (**디스크·DB 비저장**)\n- **포맷**: `{}` · **행 수**: **{}행** · **컬럼 수**: **{}개** · **소요 시간**: `{} ms`\n- **오류/실패 키워드 포함 행**: **{}건** · **경고/높음 키워드 포함 행**: **{}건**\n\n",
+                "### 첨부 표 파일 인메모리 분석 결과 (`{}`)\n\n- **보안·프라이버시 경계**: **원본 파일은 저장하지 않습니다.** 분석 결과만 암호화해 최대 2분 보관합니다\n- **포맷**: `{}` · **행 수**: **{}행** · **컬럼 수**: **{}개** · **소요 시간**: `{} ms`\n- **오류/실패 키워드 포함 행**: **{}건** · **경고/높음 키워드 포함 행**: **{}건**\n\n",
                 analysis.filename,
                 analysis.format.to_ascii_uppercase(),
                 g.row_count,
@@ -1848,11 +1918,13 @@ pub(super) async fn api_chat_analyze_attachment(
                 if let Some(ref mut cs) = analysis.cli_summary {
                     cs.export_token = Some(token.clone());
                 }
+                share_cli_summary_export(&state, &token, &analysis.filename, &body).await;
                 store_ephemeral_cli_summary_export(&token, &analysis.filename, body.to_vec());
                 Some(format!("/api/v1/chat/attachments/{token}/export.xlsx"))
             } else if is_easm_csv {
                 if let Some(ref mut es) = analysis.easm_summary {
                     es.export_token = Some(token.clone());
+                    share_easm_export(&state, &token, &analysis.filename, &es.report).await;
                     store_ephemeral_easm_export(&token, &analysis.filename, es.report.clone());
                 }
                 Some(format!("/api/v1/chat/attachments/{token}/easm.xlsx"))
@@ -1870,7 +1942,7 @@ pub(super) async fn api_chat_analyze_attachment(
             };
             let meta = json!({
                 "ok": true,
-                "ephemeral_memory_only": true,
+                "ephemeral_memory_only": !(state.db.is_configured() && state.db.mutations_allowed()),
                 "raw_file_persisted": false,
                 "filename": analysis.filename,
                 "format": analysis.format,
@@ -1884,7 +1956,10 @@ pub(super) async fn api_chat_analyze_attachment(
                 "xlsx_export_url": xlsx_export_url,
                 "easm_export_urls": easm_export_urls,
             });
-            store_ephemeral_analysis_with_token(now_s, &token, analysis);
+            // One copy only: a second one here could be used again after another console used the first.
+            if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &token, &analysis, EPHEMERAL_CACHE_TTL_SECS).await {
+                store_ephemeral_analysis_with_token(now_s, &token, analysis);
+            }
             let mut resp_obj = meta;
             if let Some(map) = resp_obj.as_object_mut() {
                 map.insert(String::from("analysis_token"), Value::String(token));

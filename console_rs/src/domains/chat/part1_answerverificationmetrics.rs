@@ -3,7 +3,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const MAX_VCLAIM_ALLOWED_IDENTIFIERS: usize = 768;
+/// A look into Azure reads hundreds of names, and a name that is cut off here counts as invented.
+pub(super) const MAX_VCLAIM_ALLOWED_IDENTIFIERS: usize = 4096;
 pub(super) const VCLAIM_SLOT1_PRIMARY_CAP: usize = 384;
 pub(super) const VCLAIM_SLOT2_DOMAIN_CAP: usize = 192;
 
@@ -1098,6 +1099,8 @@ pub(super) struct ParsedStreamRequest {
     pub(super) include_visuals: bool,
     pub(super) focus_context: Option<fdai_domain_core::chat_focus_grounding::ChatFocusContext>,
     pub(super) prior_user_prompt: Option<String>,
+    /// FDAI agents that the operator named with `@`.
+    pub(super) asked_agents: Vec<&'static str>,
     pub(super) viewer: PrivateDataViewer,
 }
 

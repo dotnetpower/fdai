@@ -398,7 +398,9 @@ hold counts and references, and never the words of a person.
 ### 6.3 NL query orchestration
 
 The chat chooses its tools from the question. The names of the agents appear in the answer as the owners of the
-facts, for example Saga for the audit log. This doesn't start the agent.
+facts, for example Saga for the audit log. This doesn't start the agent. The same holds when a person names an
+agent with `@`: the chat reads the events of that agent, and Bragi writes the answer
+([how it works](../interfaces/operator-console-runtime-model.md#411-cross-process-agent-introspection)).
 
 #### 6.3.1 Shadow answer planning
 

@@ -3,7 +3,7 @@
 //! and Typst vector PDF source builder for FDAI Console Command Deck.
 //!
 //! Security & design invariants:
-//! - Zero disk persistence, zero DB persistence, zero raw-file logging.
+//! - The file is not stored or logged. The report is kept for 15 minutes, encrypted in the database.
 //! - Strict 3-tier terminology: "취약점" reserved strictly for registered CVE/KEV;
 //!   exposed surfaces use "노출 · 연계 위험" and heuristics use "사전 점검 신호".
 //! - Self-contained HTML uses quiet neutral borders (zero colored left/top rail borders)
@@ -16,7 +16,7 @@ use std::collections::BTreeMap;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use axum::extract::{Path as AxumPath, Query};
+use axum::extract::{Path as AxumPath, Query, State};
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use fdai_contracts::external_attack_surface::{
@@ -36,8 +36,11 @@ use crate::pdf_engine::{compile_typst_to_pdf, VirtualAsset};
 
 use super::chat_attachment_analyzer::{AttachmentDetectedKind, ChatAttachmentAnalysis};
 use super::secure_json_response;
+use crate::repos::chat::{read_sealed, share_sealed};
+use crate::AppState;
 
 const EASM_EXPORT_TTL_SECS: u64 = 900;
+const SHARED_REPORT: &str = "easm-report";
 const MAX_EASM_EXPORT_ENTRIES: usize = 64;
 
 /// Verified PNG visual capture attachment for Stage 2/3 EASM Typst PDF embedding and
@@ -125,15 +128,6 @@ pub fn attach_ephemeral_easm_visual_captures(
     true
 }
 
-pub(super) fn get_ephemeral_easm_export(token: &str) -> Option<(String, EasmTriageReport)> {
-    let now_s = unix_secs_now_easm_export();
-    let mut guard = easm_export_store().lock().ok()?;
-    guard.retain(|_, v| now_s.saturating_sub(v.stored_at_secs) <= EASM_EXPORT_TTL_SECS);
-    guard
-        .get(token)
-        .map(|v| (v.filename.clone(), v.report.clone()))
-}
-
 fn get_ephemeral_easm_export_with_captures(
     token: &str,
 ) -> Option<(String, EasmTriageReport, Vec<EasmVisualCaptureAttachment>)> {
@@ -149,6 +143,19 @@ fn get_ephemeral_easm_export_with_captures(
     })
 }
 
+/// The report for a download that another console may answer.
+pub(super) async fn share_easm_export(state: &AppState, token: &str, filename: &str, report: &EasmTriageReport) {
+    share_sealed(&state.db, SHARED_REPORT, token, &(filename, report), EASM_EXPORT_TTL_SECS).await;
+}
+
+async fn easm_export_of(state: &AppState, token: &str) -> Option<(String, EasmTriageReport, Vec<EasmVisualCaptureAttachment>)> {
+    if let Some(own) = get_ephemeral_easm_export_with_captures(token) {
+        return Some(own);
+    }
+    let (filename, report) = read_sealed(&state.db, SHARED_REPORT, token).await?;
+    Some((filename, report, Vec::new()))
+}
+
 #[derive(Debug, Default, Deserialize)]
 pub(super) struct EasmExportQuery {
     pub lang: Option<String>,
@@ -160,7 +167,7 @@ fn is_english_lang(raw: Option<&str>) -> bool {
 }
 
 /// Zero-PII ephemeral summary of an EASM inventory CSV attachment.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub(super) struct EasmAttachmentSummary {
     pub(super) report: EasmTriageReport,
     pub(super) export_token: Option<String>,
@@ -212,6 +219,7 @@ pub(super) fn summarize_easm_csv_attachment(
         entra_signals_emitted: critical_and_high,
         entra_max_score_x100: max_roi,
         general_summary: None,
+        document: None,
     }
 }
 
@@ -244,7 +252,7 @@ pub(super) fn render_easm_attachment_markdown(
             analysis.filename
         ));
         md.push_str(&format!(
-            "- **Privacy & Safety Boundary**: Ephemeral RAM-only triage (`raw_file_persisted=false`); Fail-Closed Authorization Scope Gate active (active probing and headless capture require verified customer ownership).\n\
+            "- **Privacy & Safety Boundary**: The file is not stored, and the report is kept encrypted for 15 minutes; Fail-Closed Authorization Scope Gate active (active probing and headless capture require verified customer ownership).\n\
              - **Scope Analyzed**: `{}` observations across `{}` unique hosts (`{}`, `{} ms`)\n\
              - **Severity Breakdown**: Critical `{}` | High `{}` | Medium `{}` | Low `{}`\n\n",
             s.total_observations,
@@ -282,7 +290,7 @@ pub(super) fn render_easm_attachment_markdown(
             analysis.filename
         ));
         md.push_str(&format!(
-            "- **보안·안전 경계**: RAM 전용 일회성 분석 (`raw_file_persisted=false`); Fail-Closed 소유권 검증 게이트 적용 (능동 프로브·화면 캡처는 소유권이 확인된 고객 자산에만 허용)\n\
+            "- **보안·안전 경계**: 원본 파일은 저장하지 않고, 보고서만 암호화해 15분 보관; Fail-Closed 소유권 검증 게이트 적용 (능동 프로브·화면 캡처는 소유권이 확인된 고객 자산에만 허용)\n\
              - **분석 모수**: 총 `{}`건 관측 · 고유 호스트 `{}`개 (`{}`, `{} ms`)\n\
              - **심각도 분포**: Critical `{}` | High `{}` | Medium `{}` | Low `{}`\n\n",
             s.total_observations,
@@ -360,11 +368,11 @@ pub(super) fn render_easm_attachment_markdown(
         let lang = if english { "en" } else { "ko" };
         if english {
             md.push_str(&format!(
-                "\n**Download ephemeral EASM reports (RAM-only, 15m TTL):** [HTML](/api/v1/chat/attachments/{token}/easm.html?lang={lang}) | [Vector PDF](/api/v1/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v1/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
+                "\n**Download the EASM reports (available for 15 minutes):** [HTML](/api/v1/chat/attachments/{token}/easm.html?lang={lang}) | [Vector PDF](/api/v1/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v1/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
             ));
         } else {
             md.push_str(&format!(
-                "\n**휘발성 EASM 보고서 다운로드 (RAM 전용 · 15분 TTL):** [HTML 보고서](/api/v1/chat/attachments/{token}/easm.html?lang={lang}) | [벡터 PDF](/api/v1/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v1/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
+                "\n**EASM 보고서 다운로드 (15분 동안 가능):** [HTML 보고서](/api/v1/chat/attachments/{token}/easm.html?lang={lang}) | [벡터 PDF](/api/v1/chat/attachments/{token}/easm.pdf?lang={lang}) | [Excel (.xlsx)](/api/v1/chat/attachments/{token}/easm.xlsx?lang={lang})\n"
             ));
         }
     }
@@ -392,10 +400,11 @@ fn sanitize_download_stem(filename: &str) -> String {
 }
 
 pub(super) async fn api_chat_attachment_export_easm_html(
+    State(state): State<AppState>,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<EasmExportQuery>,
 ) -> Response {
-    let Some((filename, report)) = get_ephemeral_easm_export(&token) else {
+    let Some((filename, report, _)) = easm_export_of(&state, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({
@@ -433,11 +442,11 @@ pub(super) async fn api_chat_attachment_export_easm_html(
 }
 
 pub(super) async fn api_chat_attachment_export_easm_pdf(
+    State(state): State<AppState>,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<EasmExportQuery>,
 ) -> Response {
-    let Some((filename, report, visual_captures)) = get_ephemeral_easm_export_with_captures(&token)
-    else {
+    let Some((filename, report, visual_captures)) = easm_export_of(&state, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({
@@ -502,10 +511,11 @@ pub(super) async fn api_chat_attachment_export_easm_pdf(
 }
 
 pub(super) async fn api_chat_attachment_export_easm_xlsx(
+    State(state): State<AppState>,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<EasmExportQuery>,
 ) -> Response {
-    let Some((filename, report)) = get_ephemeral_easm_export(&token) else {
+    let Some((filename, report, _)) = easm_export_of(&state, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({

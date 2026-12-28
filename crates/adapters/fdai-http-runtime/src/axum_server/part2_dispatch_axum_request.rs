@@ -3,26 +3,6 @@
 #[allow(unused_imports)]
 use super::*;
 
-
-/// Sends each piece of model text to the client as a `delta` event, in order. Await the handle
-/// after the sender is dropped, so that later events cannot overtake the text.
-fn spawn_delta_forwarder(
-    sse_tx: &tokio::sync::mpsc::Sender<Event>,
-) -> (tokio::sync::mpsc::UnboundedSender<String>, tokio::task::JoinHandle<()>) {
-    // fdai-ignore: fdai-ql/conc-unbounded-channel-oom reason=holds one model answer, whose length the model call limits
-    let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let sse_tx = sse_tx.clone();
-    let handle = tokio::spawn(async move {
-        while let Some(chunk) = delta_rx.recv().await {
-            let data = serde_json::json!({ "text": chunk }).to_string();
-            if sse_tx.send(Event::default().event("delta").data(data)).await.is_err() {
-                break;
-            }
-        }
-    });
-    (delta_tx, handle)
-}
-
 /// Answer style that an operator saved in the general settings. It belongs in the context of one turn,
 /// because the system prompt must stay byte-identical for the prompt cache.
 fn saved_answer_style() -> String {
@@ -182,6 +162,8 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         && norm_path != "/chat/stream"
         && norm_path != "/chat/question-form"
         && norm_path != "/chat/evidence-plan"
+        && norm_path != "/chat/number-reading"
+        && norm_path != "/chat/next-reads"
         && norm_path != "/ontology/causal/intervene"
         && norm_path != "/ontology/causal/counterfactual"
         && norm_path != "/ontology/causal/simulate-feedback"
@@ -226,6 +208,8 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             json_api_response(StatusCode::OK, &body, &[], head_only)
         }
         ("POST", "/chat/evidence-plan") => handle_evidence_plan(req.into_body()).await,
+        ("POST", "/chat/next-reads") => handle_next_reads(req.into_body()).await,
+        ("POST", "/chat/number-reading") => handle_number_reading(req.into_body()).await,
         ("POST", "/chat/question-form") => {
             static ACTIVE_QF_REQUESTS: std::sync::atomic::AtomicUsize =
                 std::sync::atomic::AtomicUsize::new(0);
@@ -512,12 +496,14 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 .get("busy_mode")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
+            let long_answer = parsed_req["long_answer"] == true;
             let chat_reasoning_effort: Option<&'static str> =
                 fdai_contracts::runtime_settings::var("FDAI_AZURE_REASONING_EFFORT")
                     .ok()
                     .and_then(|raw| fdai_adapter_cloud::llm_governor::normalize_reasoning_effort(&raw))
                     .or_else(|| {
-                        if !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
+                        // With "low" the model used no thinking at all for an answer after a look into Azure.
+                        if long_answer || !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
                             Some("medium")
                         } else if req_tier == "precise" {
                             Some("low")
@@ -698,7 +684,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         turn_context_block.push('\n');
                     }
                 }
-                const MAX_EVIDENCE_CTX_CHARS: usize = 20_000;
+                const MAX_EVIDENCE_CTX_CHARS: usize = 80_000;
                 let evidence_ctx_truncated = evidence_ctx.chars().count() > MAX_EVIDENCE_CTX_CHARS;
                 if !evidence_ctx.is_empty() {
                     turn_context_block.push_str("--- FDAI Measured Evidence (Read-Only Local DB) ---\n");
@@ -771,7 +757,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false),
                         requested_concepts: str_vec("requested_concepts", 12),
-                        allowed_identifiers: str_vec("allowed_identifiers", 768),
+                        allowed_identifiers: str_vec("allowed_identifiers", 4096),
                         authoritative_total_resources: vc
                             .get("authoritative_total_resources")
                             .and_then(serde_json::Value::as_i64),
@@ -934,42 +920,20 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                 let (sse_tx, sse_rx) = tokio::sync::mpsc::channel::<Event>(64);
                 let resp = build_channel_sse_response(state.active_sse_leases, sse_rx);
                 tokio::spawn(async move {
-                    let (delta_tx, forward_handle) = spawn_delta_forwarder(&sse_tx);
-
+                    let model = patient_model::ChatModel {
+                        adapter: &adapter,
+                        config: &az_cfg,
+                        system: &sys_prompt,
+                        history: &conv_history,
+                        cache_key: &bragi_cache_key,
+                        long: long_answer,
+                    };
                     let t_call1 = std::time::Instant::now();
-                    let live_sender = (!is_console_repair_attempt || stream_repair).then_some(delta_tx);
                     let first_res = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
                         chat_reasoning_effort,
-                        async {
-                            match adapter
-                                .stream_chat_with_history_usage_and_cache_key(
-                                    &az_cfg,
-                                    &sys_prompt,
-                                    &conv_history,
-                                    &effective_prompt,
-                                    Some(&bragi_cache_key),
-                                    live_sender,
-                                )
-                                .await
-                            {
-                                Ok(c) => Ok(c),
-                                Err(_) => {
-                                    adapter
-                                        .complete_chat_with_history_usage_and_cache_key(
-                                            &az_cfg,
-                                            &sys_prompt,
-                                            &conv_history,
-                                            &effective_prompt,
-                                            false,
-                                            Some(&bragi_cache_key),
-                                        )
-                                        .await
-                                }
-                            }
-                        },
+                        model.answer(&effective_prompt, &sse_tx, !is_console_repair_attempt || stream_repair),
                     )
                     .await;
-                    let _ = forward_handle.await;
 
                     let v_claim_status: String;
                     let v_claim_reason: String;
@@ -1000,6 +964,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
 
                             if let Some(vin) = v_input.as_ref() {
                                 v_claim_epistemic = vin.epistemic_mode.clone();
+                                final_text = fdai_domain_core::conversation_grounding::correct_miscopied_guids(vin, &final_text);
                                 let verdict = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
                                     vin,
                                     &final_text,
@@ -1023,49 +988,17 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                                         verdict.retry_guidance
                                     );
                                     let t_call2 = std::time::Instant::now();
-                                    let (repair_tx, repair_forward) = if stream_repair {
+                                    if stream_repair {
                                         let _ = sse_tx.send(Event::default().event("restart").data("{}")).await;
-                                        let (tx, handle) = spawn_delta_forwarder(&sse_tx);
-                                        (Some(tx), Some(handle))
-                                    } else {
-                                        (None, None)
-                                    };
+                                    }
                                     let repair_res = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
                                         chat_reasoning_effort,
-                                        async {
-                                            if let Some(tx) = repair_tx {
-                                                let live = adapter
-                                                    .stream_chat_with_history_usage_and_cache_key(
-                                                        &az_cfg,
-                                                        &sys_prompt,
-                                                        &conv_history,
-                                                        &repair_prompt,
-                                                        Some(&bragi_cache_key),
-                                                        Some(tx),
-                                                    )
-                                                    .await;
-                                                if live.is_ok() {
-                                                    return live;
-                                                }
-                                            }
-                                            adapter
-                                                .complete_chat_with_history_usage_and_cache_key(
-                                                    &az_cfg,
-                                                    &sys_prompt,
-                                                    &conv_history,
-                                                    &repair_prompt,
-                                                    false,
-                                                    Some(&bragi_cache_key),
-                                                )
-                                                .await
-                                        },
+                                        model.answer(&repair_prompt, &sse_tx, stream_repair),
                                     )
                                     .await;
-                                    if let Some(handle) = repair_forward {
-                                        let _ = handle.await;
-                                    }
                                     match repair_res {
-                                        Ok(comp2) => {
+                                        Ok(mut comp2) => {
+                                            comp2.text = fdai_domain_core::conversation_grounding::correct_miscopied_guids(vin, &comp2.text);
                                             let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
                                             if let Some(p) = comp2.prompt_tokens {
                                                 total_in = total_in.saturating_add(p);
@@ -1206,9 +1139,10 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         Err(e) => {
                             let err = serde_json::json!({
                                 "error": {
-                                    "status": 502,
-                                    "code": "azure_openai_upstream_error",
-                                    "message": e
+                                    "status": e.status,
+                                    "code": e.code,
+                                    "message": e.message,
+                                    "retry_after_ms": e.wait.map(|w| u64::try_from(w.as_millis()).unwrap_or(0))
                                 }
                             });
                             let _ = sse_tx

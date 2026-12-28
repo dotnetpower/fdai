@@ -235,7 +235,15 @@ pub(super) fn is_focus_followup_prompt(prompt: &str) -> bool {
 /// - Explicit `focus_context` is persisted for the session.
 /// - Global resource/count/mutation/slash queries clear stale session focus.
 /// - Anaphoric/focus follow-up questions recall the session's last focus context.
-pub(super) fn reconcile_session_focus_context(req: &mut ParsedStreamRequest) {
+/// What a question does with the item that its conversation is about.
+enum FocusStep {
+    Remember(fdai_domain_core::chat_focus_grounding::ChatFocusContext),
+    Forget,
+    Recall,
+    Leave,
+}
+
+fn focus_step(req: &ParsedStreamRequest) -> FocusStep {
     let clean = strip_panel_header_prefix(&req.prompt);
     let type_hints = infer_prompt_resource_type_hints(&clean);
     let state_filter = infer_prompt_state_filter(&clean);
@@ -246,20 +254,51 @@ pub(super) fn reconcile_session_focus_context(req: &mut ParsedStreamRequest) {
 
     if let Some(ref fc) = req.focus_context {
         if !fc.display_title.trim().is_empty() || !fc.entity_id.trim().is_empty() {
-            remember_session_focus(&req.session_id, fc);
-            return;
+            return FocusStep::Remember(fc.clone());
         }
     }
 
     if is_global_override {
-        clear_session_focus(&req.session_id);
-        return;
+        return FocusStep::Forget;
     }
+    if is_focus_followup_prompt(&clean) { FocusStep::Recall } else { FocusStep::Leave }
+}
 
-    if is_focus_followup_prompt(&clean) {
-        if let Some(prev_fc) = recall_session_focus(&req.session_id) {
-            req.focus_context = Some(prev_fc);
+/// Keeps the item of a conversation for its next question. The database comes first, because another
+/// console may have answered the question in between.
+pub(super) async fn reconcile_session_focus(db: &crate::db::DbHandle, req: &mut ParsedStreamRequest) {
+    let step = focus_step(req);
+    let shared = match &step {
+        FocusStep::Leave => None,
+        _ => crate::repos::chat::SharedFocus::of(db, req.viewer.owner_id(), req.session_id.trim()),
+    };
+    match step {
+        FocusStep::Remember(focus) => {
+            remember_session_focus(&req.session_id, &focus);
+            if let (Some(shared), Ok(focus)) = (&shared, serde_json::to_value(&focus)) {
+                if let Err(reason) = shared.set(&focus).await {
+                    eprintln!("[fdai-console] the item of a conversation was not shared: {reason}");
+                }
+            }
         }
+        FocusStep::Forget => {
+            clear_session_focus(&req.session_id);
+            if let Some(shared) = &shared {
+                if let Err(reason) = shared.clear().await {
+                    eprintln!("[fdai-console] the item of a conversation was not removed: {reason}");
+                }
+            }
+        }
+        FocusStep::Recall => {
+            let recalled = match &shared {
+                Some(shared) => shared.get().await.and_then(|v| serde_json::from_value(v).ok()),
+                None => recall_session_focus(&req.session_id),
+            };
+            if recalled.is_some() {
+                req.focus_context = recalled;
+            }
+        }
+        FocusStep::Leave => {}
     }
 }
 
@@ -1477,9 +1516,10 @@ mod tests {
         assert!(r_del.contains("삭제 · 제거**를"));
     }
 
-    #[test]
-    fn session_focus_continuity_answers_shadow_followup_and_clears_on_global_query() {
+    #[tokio::test]
+    async fn session_focus_continuity_answers_shadow_followup_and_clears_on_global_query() {
         let ev = sample_evidence_with_vms();
+        let db = crate::db::DbHandle::from_dsn_opt(None, false);
         let mut t1 = parse_stream_request(&json!({
             "session_id": "unit-mt-focus",
             "message": "'사용량 · 비용 집계' 항목의 현재 상태, 실측 근거, 권장 조치를 분석해 줘.",
@@ -1491,7 +1531,7 @@ mod tests {
                 "display_title": "사용량 · 비용 집계"
             }
         }));
-        reconcile_session_focus_context(&mut t1);
+        reconcile_session_focus(&db, &mut t1).await;
         let (r1, _, _, _, top1) = build_db_grounded_reply_with_focus(&t1, &ev, None);
         assert_eq!(top1, "focused_item");
         assert!(!r1.contains("스토리지 연동 권한"));
@@ -1500,7 +1540,7 @@ mod tests {
             "session_id": "unit-mt-focus",
             "message": "이거 왜 관찰 전용이야?"
         }));
-        reconcile_session_focus_context(&mut t2);
+        reconcile_session_focus(&db, &mut t2).await;
         assert!(t2.focus_context.is_some());
         let (r2, _, _, _, top2) = build_db_grounded_reply_with_focus(&t2, &ev, None);
         assert_eq!(top2, "focused_item");
@@ -1511,7 +1551,7 @@ mod tests {
             "session_id": "unit-mt-focus",
             "message": "지금 서버 몇대야?"
         }));
-        reconcile_session_focus_context(&mut t3);
+        reconcile_session_focus(&db, &mut t3).await;
         assert!(t3.focus_context.is_none());
         let (r3, _, _, _, top3) = build_db_grounded_reply_with_focus(&t3, &ev, None);
         assert_eq!(top3, "resource_states");

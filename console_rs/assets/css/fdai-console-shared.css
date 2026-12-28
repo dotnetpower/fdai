@@ -2862,6 +2862,29 @@ a:hover > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
   gap: 4px;
   margin-bottom: 6px;
 }
+/* @agent: the list while typing, the chips above the question, and the note on the answer */
+.agent-mention-menu {
+  position: fixed;
+  z-index: 2400;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  box-shadow: var(--cs-card-lift, var(--cs-shadow));
+}
+.agent-mention-menu[hidden], .agent-ask-chips[hidden], .ed-asked[hidden] { display: none; }
+.cmd-row.agent-mention-row { justify-content: flex-start; padding: 7px 10px; }
+.agent-mention-row > strong, .agent-mention-role { flex: 0 0 auto; white-space: nowrap; }
+.agent-mention-role { color: var(--cs-text-soft); }
+.agent-mention-duty { min-width: 0; flex: 1 1 auto; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--cs-text-soft); }
+.agent-ask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-ask-chip, .ed-asked { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--cs-text); }
+.agent-ask-chip { padding: 2px 4px 2px 8px; border: 1px solid var(--cs-hairline); border-radius: 999px; background: var(--cs-shade); }
+.agent-ask-chip img { width: 14px; height: 14px; }
+.agent-ask-chip button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--cs-text-soft); font-size: 14px; line-height: 1; cursor: pointer; }
+.agent-ask-chip button:hover, .agent-ask-chip button:focus-visible { background: var(--cs-hairline); color: var(--cs-text); }
 .agent-ico { width: 20px; height: 20px; border-radius: 50%; object-fit: contain; flex-shrink: 0; }
 .hm-cell { cursor: pointer; }
 .hm-readout { font-size: 12px; color: var(--cs-text-soft); padding: 6px 10px; border: 1px solid var(--cs-hairline-soft); border-radius: var(--cs-radius-sm); background: var(--cs-bg); margin-top: 8px; }
@@ -12554,6 +12577,19 @@ ol.cs-md-sublist { list-style-type: lower-alpha; }
 :root[data-theme="dark"] .ed-prose .chat-code-head .ed-lang[data-lang="iql"] { color: #8db9ff; }
 
 .ed-prose .chat-code-head { padding: 5px 8px 5px 10px; }
+
+/* A drawing of an answer keeps its size and scrolls, so that its text stays readable. */
+.chat-diagram { overflow: auto; max-height: 640px; padding: 6px; background: var(--cs-code-surface); }
+.chat-diagram:focus-visible { outline: 2px solid var(--ed-ink-2); outline-offset: -2px; }
+.chat-diagram svg { display: block; margin: 0 auto; max-width: none; }
+.chat-diagram-node rect { fill: var(--cs-code-chrome); stroke: var(--ed-ink-3); stroke-width: 1; }
+.chat-diagram-node text { fill: var(--ed-ink-2); font-size: 12px; }
+.chat-diagram-node .is-strong { fill: var(--ed-ink); font-weight: 600; }
+.chat-diagram-node .chat-diagram-group { fill: var(--ed-ink-3); font-size: 11px; font-weight: 400; }
+.chat-diagram-link { fill: none; stroke: var(--ed-ink-3); stroke-width: 1.4; }
+.chat-diagram-link.is-dashed { stroke-dasharray: 5 4; }
+.chat-diagram-arrow { fill: var(--ed-ink-3); }
+.chat-diagram-label { fill: var(--ed-ink-2); font-size: 11px; paint-order: stroke; stroke: var(--cs-code-surface); stroke-width: 4px; }
 
 .ed-prose .chat-code-block pre.ed-hl {
   max-height: 420px;

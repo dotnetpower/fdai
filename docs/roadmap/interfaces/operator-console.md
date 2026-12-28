@@ -100,6 +100,32 @@ one.
 A request such as "just fix it" gets an answer that says that nothing was changed, together with the form
 for the change. When the form is sent, the change waits for another person.
 
+The form offers only the actions that the executor can carry out on that resource. For anything else, such as
+a restart, chat says that there is no such action and names the ones that exist.
+
+### 7.5 Whether a change would be possible
+
+Before anybody approves a change, chat says whether it would work and what stops it. The same check answers
+questions such as "may FDAI create a VM here?".
+
+| What is checked | Who reads it |
+|-----------------|--------------|
+| The rights of the identity that carries out changes, and deny assignments | The executor, for itself (`POST /internal/executor/permissions`) |
+| Locks on the resource, on what contains it and, for a deletion, on what it contains | Core |
+| Azure Policy, the region and the resource type, only for a new resource | Core |
+| Whether FDAI has an action for it, its shadow mode and the switch that stops every change | Core |
+
+`POST /internal/change/judge` on Core puts these together
+(`services_rs/core-control-plane/src/azure_inventory_observer/change_judgment.rs`). It changes nothing.
+
+- **The result is possible, not possible, or unknown.** A check that couldn't be read makes it unknown at
+  best, never possible.
+- **Azure Policy isn't checked for a change or a deletion of an existing resource.** Chat says so. For a new
+  resource, only its type and region are checked, so its detailed settings can still be refused.
+- **FDAI can't create or delete a resource.** Chat still names the locks, policies and the usual role that
+  matter for it.
+- **It isn't about the person who asks.** What a person may do depends on their own role in the Console.
+
 ## 8. Channel integration (push vs pull)
 
 | Channel | Messages from FDAI | Chat with FDAI |
@@ -159,10 +185,23 @@ correction.
 ## 12. Failure modes
 
 - **No model:** the Console answers from the records it has and says that the model didn't answer.
+- **The model has too many requests:** the Operator service waits up to eight seconds, for the time that Azure
+  names, and the person sees that it waits. When the wait is longer, the Console shows the records and says
+  why. Other questions don't call the model until the time is over.
+- **The answer breaks off:** text without an end mark is never shown as a complete answer.
+- **Log lines can't be read:** `POST /internal/log/lines` on Core reads the error lines of applications from
+  Log Analytics with one fixed query, within about five seconds. Workspaces that didn't answer are counted,
+  and the answer never presents them as zero.
+- **What stops a change can't be read:** the answer says that it is unknown. It is never told as allowed.
 - **The answer fails the check twice:** a fixed text with the verified facts replaces it.
 - **The database doesn't answer:** the value is reported as not measured.
 - **Too many answers at once:** the next request gets `429`.
 - **The page closes:** the answer is still finished and saved.
+
+Several Consoles can share one database. The item that a conversation is about, the request limit, and the
+result of an attached file then pass through it with an end time (`console_rs/src/repos/chat/shared_state.rs`).
+Saved conversations stay until a person deletes them, unless `FDAI_CHAT_RETENTION_DAYS` is set on the settings
+page. It has no default.
 
 ## 13. Data + wire contracts
 

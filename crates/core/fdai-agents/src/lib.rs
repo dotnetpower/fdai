@@ -12,6 +12,7 @@ pub mod judge;
 pub mod learn;
 pub mod objective;
 pub mod open_port;
+pub mod permission;
 pub mod promotion;
 pub mod python_task;
 pub mod readiness;

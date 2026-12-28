@@ -168,6 +168,9 @@ mod tests {
             read_ms: 0,
             order: Default::default(),
             notes: Vec::new(),
+            gaps: Vec::new(),
+            failed_reads: Vec::new(),
+            points: Vec::new(),
         }
     }
 

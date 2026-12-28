@@ -6,7 +6,7 @@ title: Continuous Semantic Assurance
 This document describes how FDAI should keep checking that it understands operator questions correctly, in English and
 in Korean.
 
-> **Current state (checked 2026-12-28):** **Partly built.** One command asks 43 questions from
+> **Current state (checked 2026-12-28):** **Partly built.** One command asks 75 questions from
 > [`eval/chat-quality`](../../../eval/chat-quality/cases.v1.json) and grades the answers. A person starts it. No CI
 > workflow and no schedule does. Nothing reads the larger [`eval/golden-dataset`](../../../eval/golden-dataset/README.md).
 > Its Python generators, its live runner, and the scheduled campaigns were removed. The earlier design, with its receipt format, is in
@@ -22,7 +22,7 @@ small set of questions.
 
 | Input | What is there | Who reads it |
 |-------|---------------|--------------|
-| [Chat quality cases](../../../eval/chat-quality/cases.v1.json) | 43 questions, 4 of them in English, with the query that reads each expected value | `fdai-leaderboard-kit chat-quality` |
+| [Chat quality cases](../../../eval/chat-quality/cases.v1.json) | 75 questions, 4 of them in English and 26 to agents named with `@`, with the query that reads each expected value | `fdai-leaderboard-kit chat-quality` |
 | Golden dataset | 35 expectations, each written as 8 questions in English and 8 in Korean, 560 questions in total | Nobody |
 | [Question bank](../../../eval/golden-dataset/question-bank) | 600 questions and 500 candidates | Nobody |
 | [Corpus manifest](../../../eval/golden-dataset/corpus-manifest.json) | Counts and digests that the Python builder wrote | Nobody. Nothing can write it again |
@@ -49,11 +49,27 @@ cargo run -p fdai-leaderboard-kit -- chat-quality --ask --release <name> --run .
 - **Limits:** the cases look for expected names, numbers, and words. They don't judge every sentence of an answer. A
   model can answer the same question differently the next time, so compare the counts of several runs.
 
+- **Model use:** one run takes about 600,000 tokens. The Operator service stops at 2 million an hour, so more than
+  three runs in an hour end as "not measured".
+
 The report shows no question, answer, or resource name. The run file does, so keep it out of Git.
 
 For every question the Console also stores the time to the first text, the time of each step, whether the answer was
 written again, the models, and a version of each prompt. The version is a digest of the prompt text without the lists of
 the installation. `measured_quality` in the reply of the chat session endpoint sums them up for the last 24 hours.
+
+### Measure the number review
+
+[Review cases](../../../eval/number-review/cases.v1.json) hold invented records, one right answer, and wrong answers
+whose wrong numbers are marked. The command needs a running Operator service and no database:
+
+```bash
+cargo run -p fdai-leaderboard-kit -- number-review --run .fdai/chat-quality/review.json --url http://127.0.0.1:8010
+```
+
+It reports how many wrong numbers the
+[number review](operator-console-runtime-model.md#the-number-review) found, and how many right numbers it took for
+wrong. Without `--url` it judges the saved readings again.
 
 ## What checks answers today
 
@@ -82,7 +98,8 @@ These profiles are the target. None is built. A person has to start the command 
 - The release, the corpus version, the model, and the seed. Chat sends no seed to the model, so the report shows it as
   empty.
 - For every question: the understood meaning, the records that were read, and the result.
-- Three separate results: correct, wrong, and not measured. A question that wasn't asked never counts as correct.
+- Three separate results: correct, wrong, and not measured. A question that wasn't asked never counts as correct. When
+  no model answered, for example because it was busy, the question is not measured.
 - No secrets, no subscription ids, and no full customer text.
 
 ## Failure ownership
