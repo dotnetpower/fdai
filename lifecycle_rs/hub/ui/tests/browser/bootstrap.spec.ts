@@ -2828,6 +2828,125 @@ test.describe("the screens of a started installation", () => {
     await expect(detail).toContainText("Hub를 다시 시작한 뒤에도");
   });
 
+  // A failed installation in a private network whose cause can be a blocked address.
+  const imageFailure = { category: "acr_pull_rbac_propagation", remediation: "Wait, then resume.", remediation_ko: "잠시 뒤 작업을 재개하세요.", error_detail: "ERROR: Failed to pull image: i/o timeout" };
+  const failedNetwork = (test: Record<string, unknown> = {}, over: Record<string, unknown> = {}) => {
+    const base = run("failed", "failed", { error_code: "executor_exit_1", last_failure_diagnosis: imageFailure, telemetry: {
+      execute_live_enabled: true, resume_checkpoint: { can_resume_in_place: true, resume_from_stage: "runtime_infra", completed_count: 5, total_stages: 8 } } });
+    return {
+      ...base, execution: { ...base.execution, review_id: "review-failed" },
+      guided_profile: { ...guidedProfile, network_access_mode: "private-backends", subscription_name: "Spoke", ...udr },
+      network_test: { applies: true, after_failure: true, recommended: true, can_run: true, job: null, result: null, diagnosis: null, progress: null, ...test }, ...over,
+    };
+  };
+  const blockedCheck = { id: "network:channel:mcr.microsoft.com", label: "Outbound channel: mcr.microsoft.com", status: "fail", detail: "TCP 443 timed out." };
+  const blocked = failedNetwork({ job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [blockedCheck] },
+    diagnosis: { category: "network_channel_blocked", remediation: "Allow it.", remediation_ko: "허용하세요." } });
+
+  test("a failed installation can test the network again and keeps its record and its resume point", async ({ page }) => {
+    const app = await fixture(page, failedNetwork());
+    await app.open();
+    const card = page.locator("#run-network-card");
+    const start = page.locator("#network-test-run");
+    const resume = page.locator("#resume");
+    const stat = page.locator("#network-test-badge");
+    await expect(card).toBeVisible();
+    await expect(page.locator("#network-test-tag")).toHaveText("Recommended");
+    await expect(stat).toHaveText("about 2 to 5 min");
+    await expect(page.locator("#network-test-help")).toContainText('The installation record and "Resume from stage 6" stay as they are.');
+    await expect(start).toHaveText("Test the network again");
+    // The test is an offer. Resume stays the filled button.
+    await expect(start).toHaveClass(/secondary/);
+    await expect(resume).not.toHaveClass(/secondary/);
+
+    // It creates resources, so it asks first. A cancelled question sends nothing.
+    await start.click();
+    await expect(page.locator("#network-test-confirm-text")).toBeFocused();
+    await expect(page.locator("#network-test-confirm-text")).toContainText("resource group rg-run under the subscription Spoke");
+    await expect(resume).toHaveClass(/secondary/);
+    await page.locator("#network-test-dismiss").click();
+    await expect(start).toBeFocused();
+    await expect(resume).not.toHaveClass(/secondary/);
+    expect(app.posts).toHaveLength(0);
+
+    const steps = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
+    app.set(failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [] } }));
+    await start.click();
+    await page.locator("#network-test-approve").click();
+    await expect.poll(() => app.posts.length).toBe(1);
+    expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-failed", confirm_create_resources: true } });
+    await expect(stat).toHaveText("Testing · step 8 of 9");
+    await expect(page.locator("#run-heading")).toHaveText("The installation stopped at stage 6");
+    await expect(page.locator("#failure-diag-heading")).toHaveText("The container image could not be downloaded");
+    for (const id of ["#resume", "#recovery-edit", "#reset", "#inspect"]) await expect(page.locator(id)).toBeDisabled();
+    await page.locator("#network-test-live > summary").click();
+    await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
+
+    // The page polls while the test runs, so the blocked address appears without a refresh.
+    app.set(blocked);
+    await expect(stat).toHaveText("The firewall blocks 1 address");
+    await expect(page.locator("#network-test-help")).toContainText("the installation can stop at the same stage again");
+    await expect(page.locator("#network-test-blocked li")).toHaveText(["mcr.microsoft.comTCP 443 timed out."]);
+    await expect(page.locator("#network-copy-blocked")).toBeVisible();
+    await expect(page.locator("#run-board #live-console")).toHaveCount(1);
+    await expect(start).toHaveText("Test again");
+    await expect(start).not.toHaveClass(/secondary/);
+    // The operator can still resume.
+    await expect(resume).toHaveClass(/secondary/);
+    await expect(resume).toBeEnabled();
+
+    app.set(failedNetwork({ job: { status: "succeeded" }, result: { status: "pass", matches_plan: true, checks: [{ ...blockedCheck, status: "pass" }] } }));
+    await app.refresh();
+    await expect(stat).toHaveText("Passed · all 1 working");
+    await expect(page.locator("#network-test-help")).toContainText("Every required address can be reached.");
+    await expect(start).toHaveClass(/secondary/);
+    await expect(resume).not.toHaveClass(/secondary/);
+    await resume.click();
+    await expect.poll(() => app.posts.length).toBe(2);
+    expect(app.posts[1].body).toEqual({ action: "resume", payload: {} });
+  });
+
+  test("the network test of a failed installation can be stopped, and it leaves other failures alone", async ({ page }) => {
+    const app = await fixture(page, failedNetwork({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps: ["hub"], step: "hub", checks: [] } }));
+    await app.open();
+    app.set(failedNetwork({ job: { status: "cancelled" } }));
+    await page.locator("#network-test-stop").click();
+    await expect.poll(() => app.posts.length).toBe(1);
+    expect(app.posts[0].body).toMatchObject({ action: "cancel" });
+    await expect(page.locator("#network-test-badge")).toHaveText("Stopped");
+    await expect(page.locator("#failure-diag-heading")).toHaveText("The container image could not be downloaded");
+    await expect(page.locator("#resume")).toBeEnabled();
+
+    app.set(failedNetwork({ applies: false, after_failure: false }, { last_failure_diagnosis: { category: "azure_quota", remediation: "Raise the quota." } }));
+    await app.refresh();
+    await expect(page.locator("#failure-diag-heading")).toHaveText("The Azure quota is too low");
+    await expect(page.locator("#run-network-card")).toBeHidden();
+
+    // A new plan has the same row back between the prerequisites and the dry run.
+    const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
+    app.set(failedNetwork({ after_failure: false }, { phase: "review", execution: null, last_failure_diagnosis: null, error_code: null, request_id: "req-net", review }));
+    await app.refresh();
+    await expect(page.locator("#checks-network-slot > #network-test-card")).toBeVisible();
+    await expect(page.locator("#network-test-help")).toContainText("before you deploy");
+  });
+
+  for (const width of [390, 1280]) {
+    test(`the network test of a failed installation fits a ${width} px page in Korean`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const app = await fixture(page, blocked);
+      await app.open();
+      await page.locator("#locale").selectOption("ko");
+      await expect(page.locator("#network-test-badge")).toHaveText("방화벽이 주소 1개를 막고 있습니다");
+      await expect(page.locator("#network-test-help")).toContainText("또 멈출 수 있습니다");
+      await expect(page.locator("#network-test-run")).toHaveText("다시 테스트");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      app.set(failedNetwork({ job: { status: "running", started_at: new Date(Date.now() - 72_000).toISOString() }, progress: { steps: ["hub"], step: "hub", checks: [] } }));
+      await app.refresh();
+      await expect(page.locator("#network-test-now")).toContainText(/1분 1\d초/);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    });
+  }
+
   test("a finished installation keeps its record in the last step and in Step 3", async ({ page }) => {
     const app = await fixture(page, run("ready", "succeeded", { deployment_ready: true, console_url: "https://console.example.invalid/" }));
     await app.open();

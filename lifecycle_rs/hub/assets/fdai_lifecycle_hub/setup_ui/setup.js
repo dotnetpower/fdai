@@ -997,6 +997,12 @@
     networkTestHelpRecommended: "Finds the addresses that your firewall blocks, before you deploy. The deployment uses the network that the test creates.",
     networkTestHelpOptional: "Creates the VNet and NAT gateway, then reaches the required addresses from a temporary container. The result cannot prove the NAT path itself.",
     networkTestBlocked: "Fix the failed checks below in Step 2 before you test the network. Nothing was created.",
+    networkTestAfter: {
+      time: "about 2 to 5 min", run: "Test the network again",
+      help: resume => `A firewall that blocks a required address can cause this stop. The installation record and "${resume}" stay as they are.`,
+      blocked: "If you resume now, the installation can stop at the same stage again. Allow outbound TCP 443 to these addresses on the firewall, check that it translates the VNet range (SNAT), then test again.",
+      passed: resume => `Every required address can be reached. Follow the guidance above, then select "${resume}".`,
+    },
     preflightChecking: "Checking the values that you entered. This can take up to a minute.",
     preflightCheckingPill: "Checking",
     namingTokenInvalid: fields => `${fields}: use only English letters and digits.`,
@@ -1553,6 +1559,12 @@
     networkTestHelpRecommended: "방화벽이 필요한 주소를 막는지 배포 전에 찾습니다. 여기서 만든 네트워크는 배포에서 다시 사용합니다.",
     networkTestHelpOptional: "VNet과 NAT 게이트웨이를 만든 뒤 임시 컨테이너에서 필요한 주소에 접속해 봅니다. NAT 경로 자체는 이 결과로 입증되지 않습니다.",
     networkTestBlocked: "네트워크를 테스트하기 전에 2단계에서 아래 실패 항목을 고치세요. 아직 아무것도 만들지 않았습니다.",
+    networkTestAfter: {
+      time: "약 2~5분", run: "네트워크 다시 테스트",
+      help: resume => `방화벽이 필요한 주소를 막아서 멈췄을 수 있습니다. 설치 기록과 '${resume}'은 그대로 남습니다.`,
+      blocked: "이 상태로 다시 시작하면 같은 단계에서 또 멈출 수 있습니다. 방화벽에서 아래 주소의 아웃바운드 TCP 443을 허용하고 VNet 대역의 주소 변환(SNAT)을 확인한 뒤 다시 테스트하세요.",
+      passed: resume => `필요한 주소에는 모두 접속됩니다. 위의 안내를 확인한 뒤 '${resume}'을 누르세요.`,
+    },
     preflightChecking: "입력한 값을 점검하고 있습니다. 최대 1분 정도 걸립니다.",
     preflightCheckingPill: "점검 중",
     namingTokenInvalid: fields => `${fields}: 영문자와 숫자만 쓸 수 있습니다.`,
@@ -2073,12 +2085,14 @@
     if ($(id).parentElement !== $(slot)) $(slot).append($(id));
   }
   const networkTestRunning = () => status?.network_test?.job?.status === "running";
+  // The Hub offers the test after a failed installation when a blocked address can explain the failure.
+  const networkAfterFailure = () => status?.network_test?.after_failure === true && runKind() === "failed";
   // The console sits next to the stages, or inside the network test card while that test runs.
   function placeLiveConsole() {
     const box = $("live-console");
     if (!box) return;
     const phase = status?.phase;
-    const inTest = phase === "review" && networkTestRunning();
+    const inTest = networkTestRunning();
     box.hidden = !inTest && (!(phase === "working" || (status?.execution && runKind())) || $("stages-section").hidden);
     const home = $(inTest ? "network-log-slot" : "run-board");
     if (box.parentElement !== home) {
@@ -2090,7 +2104,7 @@
   function renderLiveTail() {
     const box = $("live-console");
     if (!box || box.hidden) return;
-    const inTest = networkTestRunning() && status?.phase === "review";
+    const inTest = networkTestRunning();
     const live = connected && (inTest || status?.phase === "working" || status?.execution?.status === "still_running");
     box.dataset.live = String(live);
     setText("live-console-state", text(live ? "liveLogOn" : "liveLogOff"));
@@ -2115,7 +2129,7 @@
     if (!inTest) setText("run-line-text", newest?.message || title);
   }
   function syncLiveTicker() {
-    const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running" || status?.phase === "review") && !isDocumentHidden();
+    const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running" || status?.phase === "review" || networkTestRunning()) && !isDocumentHidden();
     if (shouldRun && !liveTickerTimer) {
       liveTickerTimer = setInterval(updateLiveIndicators, 1000);
     } else if (!shouldRun && liveTickerTimer) {
@@ -2143,6 +2157,7 @@
     "Sign in to Azure to begin first installation.": "1단계에서 'Azure 로그인' 또는 '구독 목록 조회'를 눌러 시작하세요.",
     "Signed in. Review the active subscription and choose AKS or ACA.": "Azure 연결이 완료되었습니다. 현재 구독을 검토하고 AKS 또는 ACA를 선택하세요.",
     "The network is ready and every required channel works. You can start the installation.": "네트워크가 준비되었고 필요한 모든 채널이 동작합니다. 설치를 시작할 수 있습니다.",
+    "The network reaches every required address. You can resume the installation.": "필요한 주소에 모두 접속됩니다. 설치를 다시 시작할 수 있습니다.",
     "The network is ready, but the test could not prove every channel.": "네트워크는 준비되었지만 일부 채널은 테스트로 검증하지 못했습니다.",
     "The network test failed. Fix the failed checks and run the test again.": "네트워크 테스트에 실패했습니다. 실패한 항목을 해결한 뒤 다시 테스트하세요.",
     "Active Azure subscription refreshed.": "현재 Azure 기본 구독을 새로 고쳤습니다.",
@@ -3350,7 +3365,7 @@
     const at = steps.findIndex(step => step.state === "active");
     if (at < 0) return;
     const elapsed = formatElapsedBetween(test.job.started_at, null);
-    setText("network-test-now", `${text("networkTestStep")[steps[at].id] || steps[at].id}${elapsed ? ` · ${elapsed}` : ""}`);
+    setText("network-test-now", `${text("networkTestStep")[steps[at].id] || steps[at].id}${elapsed ? ` · ${spoken(elapsed)}` : ""}`);
     setText("network-test-badge", text("networkTestRunning")(at + 1, steps.length));
     $("network-test-bar").firstElementChild.style.width = `${Math.round((at + 1) / steps.length * 100)}%`;
   }
@@ -3374,7 +3389,8 @@
       return li;
     }));
   }
-  function renderNetworkTest({ net, blockers, failed, testFirst, expired, target }) {
+  // `resume` is the name of the button that continues a failed installation. It is empty for an open plan.
+  function renderNetworkTest({ net, blockers, failed, testFirst, expired, target, resume = "" }) {
     const card = $("network-test-card");
     card.hidden = !net.visible;
     if (card.hidden) return;
@@ -3384,19 +3400,24 @@
     const count = value => checks.filter(chk => chk.status === value).length;
     const hosts = blockers.length ? [] : blockedHosts(checks);
     $("network-test-tag").hidden = net.running || net.passed || failed;
-    $("network-test-tag").dataset.kind = net.recommended ? "recommended" : "optional";
-    setText("network-test-tag", text(net.recommended ? "tagRecommended" : "tagOptional"));
+    const recommended = net.recommended || Boolean(resume), after = text("networkTestAfter");
+    $("network-test-tag").dataset.kind = recommended ? "recommended" : "optional";
+    setText("network-test-tag", text(recommended ? "tagRecommended" : "tagOptional"));
     if (!net.running) {
       setText("network-test-badge", blockers.length ? text("networkTestFixFirst")
         : net.passed ? text("networkTestPassed")(count("pass"), checks.length - count("pass"))
-        : net.phase === "failed" ? text("networkTestFailed")(hosts.length) : text(net.labelKey));
+        : net.phase === "failed" ? text("networkTestFailed")(hosts.length)
+        : resume && net.labelKey === "networkTestNone" ? after.time : text(net.labelKey));
     }
     setText("network-test-when", net.running ? "" : formatClock(net.testedAt));
     // A failure of the earlier inputs does not describe the plan that is on the page now.
     const diag = net.running || net.passed || blockers.length || net.labelKey === "networkTestStale" ? null : test.diagnosis;
     const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
-    setText("network-test-help", !net.canRun ? text("networkTestNeedsLive") : blockers.length ? text("networkTestBlocked") : diagText || text(net.recommended ? "networkTestHelpRecommended" : "networkTestHelpOptional"));
-    $("network-test-help").hidden = net.running || net.passed;
+    const help = !resume ? text(net.recommended ? "networkTestHelpRecommended" : "networkTestHelpOptional")
+      : net.passed ? after.passed(resume) : after.help(resume);
+    setText("network-test-help", !net.canRun ? text("networkTestNeedsLive") : blockers.length ? text("networkTestBlocked")
+      : resume && diag?.category === "network_channel_blocked" ? after.blocked : diagText || help);
+    $("network-test-help").hidden = net.running || (net.passed && !resume);
     renderNetworkTestSteps(net.running ? test : null);
     const viewKey = JSON.stringify([locale, net.labelKey, checks]);
     if ($("network-test-list").dataset.key !== viewKey) {
@@ -3434,13 +3455,13 @@
     $("network-test-ask").hidden = !asking;
     setText("network-test-confirm-text", text("networkTestAsk")(target.rg, target.sub));
     $("network-test-run").hidden = !net.canRun || net.running || blockers.length > 0 || asking;
-    setText("network-test-run", launchPreparing === "test" ? text("dryRunLivePreparing") : text(test.result || test.job ? "networkTestAgain" : "networkTestRun"));
+    setText("network-test-run", launchPreparing === "test" ? text("dryRunLivePreparing") : test.result || test.job ? text("networkTestAgain") : resume ? after.run : text("networkTestRun"));
     // One filled button at a time: the open question has its own.
     $("network-test-run").classList.toggle("secondary", !testFirst || expired || Boolean(launchAsk));
     $("network-test-stop").hidden = !net.running;
     $("network-test-edit").hidden = blockers.length === 0;
     $("network-copy-blocked").hidden = hosts.length === 0;
-    $("network-copy-firewall").hidden = !launchWhitelist || net.running || net.passed || hosts.length > 0 || blockers.length > 0 || asking;
+    $("network-copy-firewall").hidden = !launchWhitelist || Boolean(resume) || net.running || net.passed || hosts.length > 0 || blockers.length > 0 || asking;
   }
   function isValidCidrListClient(raw) {
     const t = String(raw || "").trim();
@@ -5513,9 +5534,10 @@
   }
   function controls() {
     const available = connected && !pending && !authenticating;
-    const active = status?.phase === "working" || status?.phase === "review";
+    const testing = networkTestRunning();
+    const active = status?.phase === "working" || status?.phase === "review" || testing;
     const fresh = available && !active && (!status?.request_id || status?.phase === "ready");
-    const recovery = ["failed", "blocked", "interrupted", "unverified"].includes(status?.phase);
+    const recovery = !testing && ["failed", "blocked", "interrupted", "unverified"].includes(status?.phase);
     const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
     const activeAccount = hasAccounts ? status.accounts[0] : null;
     const activeIsMi = isManagedIdentityAccount(activeAccount);
@@ -5578,10 +5600,12 @@
         (!isHub && Boolean(observeInputError(getObserveInputs())));
     }
     $("refresh").disabled = loading;
-    const testing = networkTestRunning();
     const canLaunch = available && !launchPreparing && !testing && Boolean(reviewCurrent() || isDryRunSuccess(status));
-    for (const id of ["network-test-run", "dryrun-start", "deploy-open"]) $(id).disabled = !canLaunch;
-    for (const id of ["approve", "network-test-approve", "deploy-test-first"]) $(id).disabled = !available || testing || !reviewCurrent();
+    for (const id of ["dryrun-start", "deploy-open"]) $(id).disabled = !canLaunch;
+    for (const id of ["approve", "deploy-test-first"]) $(id).disabled = !available || testing || !reviewCurrent();
+    const canTestFailed = available && !testing && networkAfterFailure();
+    $("network-test-run").disabled = !canLaunch && !canTestFailed;
+    $("network-test-approve").disabled = !available || testing || !(reviewCurrent() || canTestFailed);
     $("network-test-stop").disabled = !available;
     $("decline").disabled = !available || testing || status?.phase !== "review";
     for (const id of ["replan", "expired-edit", "launch-edit", "network-test-edit", "prereq-edit"]) $(id).disabled = !available || testing;
@@ -5706,12 +5730,35 @@
     $("review-whitelist-row").hidden = rules === 0;
     setText("review-whitelist-count", text("refRules")(rules));
   }
+  // The button that continues an installation from its saved stage.
+  function resumeName() {
+    const { from } = runPosition();
+    return from ? text("resumeFrom")(from) : text("resume");
+  }
+  // While the test found a problem or asks to start, its own button is the filled one instead of Resume.
+  const networkTestFirst = () => networkAfterFailure() && (launchAsk === "test" || networkTestView(status.network_test).phase === "failed");
+  // The test of a failed installation has its own card below the reason. It uses the plan of that run.
+  function renderNetworkAfterFailure() {
+    const shown = networkAfterFailure();
+    $("run-network-card").hidden = !shown;
+    place("network-test-card", shown ? "run-network-card" : "checks-network-slot");
+    if (!shown) return false;
+    const net = networkTestView(status.network_test), target = runTarget(), failed = net.phase === "failed";
+    if (net.running || launchAsk !== "test") launchAsk = "";
+    renderNetworkTest({
+      net, blockers: [], failed, testFirst: failed, expired: false, resume: resumeName(),
+      target: { rg: target.resource_group || "-", sub: target.subscription_name || target.subscription_id || targetSubscription()?.name || "-" },
+    });
+    $("resume").classList.toggle("secondary", networkTestFirst());
+    return true;
+  }
   function renderLaunch() {
     const review = status?.phase === "review" ? status.review : null;
+    const afterFailure = renderNetworkAfterFailure();
     const afterDryRun = isDryRunSuccess(status);
     $("review-section").hidden = !review && !afterDryRun;
     launchWasExpired = reviewExpired();
-    if (!review && !afterDryRun) { launchAsk = ""; return; }
+    if (!review && !afterDryRun) { if (!afterFailure) launchAsk = ""; return; }
     const profile = status.guided_profile || {}, source = review?.target || profile;
     const net = networkTestView(status.network_test);
     if (!review || launchWasExpired || net.running) launchAsk = "";
@@ -5748,8 +5795,10 @@
   // are planned again first. The two actions that create resources ask in place before they start.
   async function launch(kind) {
     if (!connected || pending || launchPreparing) return;
-    if (!status.review && !(await replan(kind))) return;
-    if (!reviewCurrent()) return;
+    if (kind !== "test" || !networkAfterFailure()) {
+      if (!status.review && !(await replan(kind))) return;
+      if (!reviewCurrent()) return;
+    }
     if (kind === "dry-run") return decide(true);
     launchAsk = kind;
     renderLaunch();
@@ -5832,6 +5881,7 @@
       return true;
     }
     if (["unverified", "blocked", "failed", "interrupted"].includes(phase) && targetStep === 2 && status.request_id) {
+      if (networkTestRunning()) return false;
       if (!confirmDestructiveReset()) return false;
       capturePreservedAllowedCidrs();
       pendingBackTarget = 2;
@@ -6249,10 +6299,10 @@
     const command = kind === "handoff" && typeof diag.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
     const verified = status.handoff_verification;
     const resume = kind === "stopped" ? text(dry ? "resumeDry" : "resumeStopped") : command ? text("resumeUnchecked")
-      : dry ? text("resumeDry") : from ? text("resumeFrom")(from) : text("resume");
+      : dry ? text("resumeDry") : resumeName();
     setText("resume", resume);
     $("resume").hidden = adjustable || Boolean(command && !handoffTried && !verified);
-    $("resume").classList.toggle("secondary", Boolean(command));
+    $("resume").classList.toggle("secondary", Boolean(command) || networkTestFirst());
     $("verify-handoff-btn").hidden = !command;
     $("verify-handoff-btn").disabled = pending;
     setText("verify-handoff-btn", text(pending && pendingAction === "verify_handoff" ? "verifyingHandoff" : "verifyHandoff"));
@@ -6754,7 +6804,7 @@
     clearTimeout(timer);
     if (destroyed) return;
     const pageHidden = isDocumentHidden();
-    const needsPoll = status?.phase === "working" || status?.phase === "review";
+    const needsPoll = status?.phase === "working" || status?.phase === "review" || networkTestRunning();
     if (!pageHidden && needsPoll && !pending && !authenticating) {
       timer = setTimeout(() => { if (!destroyed) loadStatus(false); }, status?.phase === "working" || status?.network_test?.job?.status === "running" ? 1500 : 5000);
     }
@@ -7818,9 +7868,10 @@
   onClick("network-test-dismiss", () => closeLaunchAsk("network-test-run"));
   onClick("deploy-dismiss", () => closeLaunchAsk("deploy-open"));
   onClick("network-test-approve", () => {
-    if (!reviewCurrent()) return;
+    const reviewId = networkAfterFailure() ? status.execution.review_id : reviewCurrent() && status.review.id;
+    if (!reviewId) return;
     launchAsk = "";
-    action("prepare_network", { review_id: status.review.id, confirm_create_resources: true });
+    action("prepare_network", { review_id: reviewId, confirm_create_resources: true });
   });
   onClick("network-test-stop", () => action("cancel"));
   onClick("replan", async () => { if (await replan("replan")) $("review-heading").focus(); });

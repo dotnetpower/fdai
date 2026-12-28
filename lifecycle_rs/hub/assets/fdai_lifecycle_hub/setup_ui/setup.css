@@ -460,6 +460,7 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .launch-card p { margin: 0; max-width: none; font-size: 13px; line-height: 1.55; color: var(--setup-muted); }
 .launch-card-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 12px 18px 10px; font-size: 13px; color: var(--setup-muted); }
 .launch-row { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; gap: 4px 12px; align-items: center; padding: 13px 18px; border-top: 1px solid var(--setup-rule); }
+#run-network-card > .launch-row { border-top: 0; }
 .launch-row[data-state="fail"] { background: var(--setup-danger-bg); }
 .launch-mark { align-self: start; box-sizing: border-box; display: grid; place-items: center; width: 20px; height: 20px; margin-top: 2px; border: 2px solid var(--setup-rule-strong); border-radius: 50%; font-size: 12px; font-weight: 700; line-height: 1; }
 .launch-row:has(> .launch-row-main > p:not([hidden])) .launch-mark { align-self: start; }
