@@ -47,6 +47,7 @@ const DASHBOARD_DATA = {
       raw_status: "open",
       raw_vertical: "resilience",
       raw_severity: "high",
+      observation_class: "incident",
       badge_label: "장애 · 높음",
       tone: "sre",
       icon: "/azure-icons/monitor.svg",

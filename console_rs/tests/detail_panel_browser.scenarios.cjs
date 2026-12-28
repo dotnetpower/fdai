@@ -164,7 +164,7 @@ async function run(harness) {
       check("Escape closes the panel and clears ?item", afterEsc.item === null && afterEsc.path === "/overview/dashboard", afterEsc);
 
       // Mouse open pushes one history entry; Back closes and stays on the route; focus returns.
-      const chip = page.locator(".signal-chip[data-drawer-title]:visible").first();
+      const chip = page.locator("#ovDashTodoList [data-drawer-title]:visible").first();
       const chipId = await chip.getAttribute("data-drawer-item-id");
       const h0 = await page.evaluate(() => window.__pushCount);
       await chip.click();

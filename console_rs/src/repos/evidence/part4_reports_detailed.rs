@@ -4,7 +4,7 @@
 use super::*;
 use super::report_risks::{
     analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
-    report_risks, resources_where, risk_tiers_sql, ReportRisks, DEFENDER_CVES_SQL,
+    report_risks, resources_where, risk_tiers_sql, ReportRisks, DEFENDER_CVE_COUNT_SQL,
 };
 use crate::repos::overview::INCIDENT_STATE_SQL;
 
@@ -230,9 +230,9 @@ pub async fn fetch_reports_detailed(
         async {
             tokio::join!(
                 async {
-                    // The Defender for Cloud summary does not say which subscription a CVE belongs to.
+                    // This count covers every subscription.
                     match is_all_scope {
-                        true => Some(db.query_single_readonly(DEFENDER_CVES_SQL).await),
+                        true => Some(db.query_single_readonly(DEFENDER_CVE_COUNT_SQL).await),
                         false => None,
                     }
                 },
@@ -682,12 +682,11 @@ pub async fn fetch_reports_detailed(
         vulnerability_total,
         exposure_total,
         precheck_total,
-        defender_cves,
-    } = report_risks(
-        risks_res.as_ref().map(|qr| qr.rows.as_slice()).unwrap_or_default(),
-        defender_cve_res.as_ref().and_then(|res| res.as_ref().ok()).map(|qr| qr.rows.as_slice()),
-        &code_cves,
-    );
+    } = report_risks(risks_res.as_ref().map(|qr| qr.rows.as_slice()).unwrap_or_default());
+    let defender_cves = defender_cve_res
+        .as_ref()
+        .and_then(|res| res.as_ref().ok())
+        .map(|qr| qr.rows.first().and_then(|row| cell_i64(row, 0)).unwrap_or(0));
 
     let security_summary = json!({
         // False when a query failed, so a count of 0 does not mean that there is no risk.

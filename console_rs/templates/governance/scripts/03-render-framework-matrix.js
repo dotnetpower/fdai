@@ -331,7 +331,7 @@
         if (sevEl) sevEl.value = "all";
         if (expEl) expEl.value = "all";
         if (priEl) priEl.value = "ALL";
-        if (rtEl) rtEl.checked = false;
+        if (rtEl) rtEl.checked = true;
         if (typeof secCveOffset !== "undefined") secCveOffset = 0;
         lastSecRail = "sec-cves";
       } else if (section === "mandatory") {
@@ -352,7 +352,7 @@
         if (rq) rq.value = "";
         ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
           const el = document.getElementById(id);
-          if (el) el.value = "all";
+          if (el) el.value = id === "govRuleActState" ? "detected" : "all";
         });
         window.__govShieldFamilyFilter = "all";
       }
@@ -550,7 +550,7 @@
       });
     });
     document.querySelectorAll("[data-rule-rail]").forEach((btn) => {
-      if (btn.closest("#govRulesQuickChips") || btn.hasAttribute("data-rules-section")) return;
+      if (btn.closest("#govRulesQuickChips") || btn.hasAttribute("data-rules-section") || btn.hasAttribute("data-sec-cve-view")) return;
       btn.addEventListener("click", () => {
         selSetItem(null);
         activateRulesRail(btn.getAttribute("data-rule-rail") || "rules-all");
@@ -569,7 +569,8 @@
           sev: g("govRuleSev") === "all" ? null : g("govRuleSev"),
           src: g("govRuleSrc") === "all" ? null : g("govRuleSrc"),
           mode: g("govRuleMode") === "all" ? null : g("govRuleMode"),
-          act: g("govRuleActState") === "all" ? null : g("govRuleActState")
+          // Written out for the full list too, because a link without it opens the detected rules.
+          act: g("govRuleActState") === "all" && activeRail !== "rules-all" ? null : g("govRuleActState")
         });
       } finally {
         applyingGovernanceUrlState = false;
@@ -605,7 +606,7 @@
       const src = document.getElementById("govRuleSrc")?.value || "all";
       const mode = document.getElementById("govRuleMode")?.value || "all";
       const actState = document.getElementById("govRuleActState")?.value || "all";
-      const advActActive = actState !== "all" && !["mandatory", "optional|enabled", "disabled"].includes(actState);
+      const advActActive = actState !== "all" && !["detected", "mandatory", "optional|enabled", "disabled"].includes(actState);
       const advCnt = [src !== "all", mode !== "all", advActActive].filter(Boolean).length;
       const advBadge = document.getElementById("govRuleAdvFilterCount");
       if (advBadge) {
@@ -615,7 +616,7 @@
       const resetBtn = document.getElementById("govRuleReset");
       if (resetBtn) {
         const anyFilter = Boolean(
-          qVal || cat !== "all" || sev !== "all" || src !== "all" || mode !== "all" || actState !== "all" || activeRail !== "rules-all"
+          qVal || cat !== "all" || sev !== "all" || src !== "all" || mode !== "all" || actState !== "detected" || activeRail !== "rules-all"
         );
         resetBtn.hidden = !anyFilter;
       }
@@ -624,6 +625,8 @@
         activeQuick = "subscription-shield";
       } else if (cat === "all" && sev === "all" && src === "all" && mode === "all" && actState === "all") {
         activeQuick = "all";
+      } else if (actState === "detected") {
+        activeQuick = "detected";
       } else if (actState === "mandatory" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
         activeQuick = "mandatory";
       } else if (actState === "optional|enabled" && cat === "all" && sev === "all" && src === "all" && mode === "all") {
@@ -676,7 +679,7 @@
       selSetItem(null);
       if (key === "subscription-shield") {
         const nextRail = activeRail === "rules-subscription-shield" ? "rules-all" : "rules-subscription-shield";
-        activateRulesRail(nextRail);
+        activateRulesRail(nextRail, { resetFilters: nextRail === "rules-all" });
         syncRulesFacetUrl();
         return;
       }
@@ -687,7 +690,9 @@
       setVal("govRuleSrc", "all");
       setVal("govRuleMode", "all");
       setVal("govRuleActState", "all");
-      if (key === "mandatory") {
+      if (key === "detected") {
+        setVal("govRuleActState", "detected");
+      } else if (key === "mandatory") {
         setVal("govRuleActState", "mandatory");
       } else if (key === "optional-enabled") {
         setVal("govRuleActState", "optional|enabled");
@@ -719,17 +724,17 @@
       });
       ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState", "govFwDomainFilter", "govFwTierFilter", "govSecCveSev", "govSecCveExploit"].forEach((id) => {
         const el = document.getElementById(id);
-        if (el) el.value = "all";
+        if (el) el.value = id === "govRuleActState" ? "detected" : "all";
       });
       const secPriEl = document.getElementById("govSecCvePriority");
       if (secPriEl) secPriEl.value = "ALL";
       const secRtEl = document.getElementById("govSecCveRuntimeOnly");
-      if (secRtEl) secRtEl.checked = false;
+      if (secRtEl) secRtEl.checked = true;
       window.__govShieldFamilyFilter = "all";
       document.querySelectorAll("#govRulesQuickChips [data-rule-quick]").forEach((btn) => {
-        const isAll = btn.getAttribute("data-rule-quick") === "all";
-        btn.classList.toggle("is-active", isAll);
-        btn.setAttribute("aria-pressed", String(isAll));
+        const isDefault = btn.getAttribute("data-rule-quick") === "detected";
+        btn.classList.toggle("is-active", isDefault);
+        btn.setAttribute("aria-pressed", String(isDefault));
       });
       if (window.FdaiUrlState && activeGovernancePanelId() === "rules") {
         window.FdaiUrlState.set({

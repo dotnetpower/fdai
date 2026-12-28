@@ -129,6 +129,14 @@
         ["Defender for Cloud 요금제 변경", "Defender for Cloud plan changed"],
         ["Azure Portal에서 현재 요금제를 확인하고, 의도하지 않은 변경이면 되돌리세요.", "Check the current plan in the Azure portal, and restore it if the change was not intended."],
       ],
+      "al-08": [
+        ["승인되지 않은 구독·리전에 AI 서비스 계정 생성·변경", "AI service account created or changed in an unapproved subscription or region"],
+        ["계획된 작업인지 확인하고, 맞으면 그 구독과 리전을 승인 목록에 추가하세요.", "Check that the work was planned. If so, add the subscription and region to the approved list."],
+      ],
+      "al-20": [
+        ["승인되지 않은 AI 모델·용량 배포", "AI model or capacity deployed without approval"],
+        ["승인된 모델과 용량인지 확인하고, 아니면 배포를 삭제하세요.", "Check that the model and the capacity are approved. If not, delete the deployment."],
+      ],
       "pq-02": [
         ["공용 IP 신규 생성", "New public IP address"],
         ["이 공용 IP가 필요한지 확인하고, 아니면 연결을 해제하고 삭제하세요.", "Check that this public IP is needed. If not, detach and delete it."],
@@ -188,6 +196,11 @@
         ["대상 리소스의 최근 변경과 지표를 확인하세요.", "Check the recent changes and metrics of the target resource."],
       ],
     };
+    /** Evidence texts of an incident that was opened from an alert, or null. */
+    function opsAlertEvidence(ruleId) {
+      const kind = String(ruleId || "").replace(/^fdai\.alert\./, "");
+      return Object.prototype.hasOwnProperty.call(OPS_ALERT_EVIDENCE_TEXT, kind) ? OPS_ALERT_EVIDENCE_TEXT[kind] : null;
+    }
     const OPS_ALERT_NEXT_DEFAULT = ["대상 리소스의 최근 변경과 상태를 확인하세요.", "Check the recent changes and the state of the target resource."];
     /** What the metric means, because the platform name alone does not say it. */
     const OPS_ALERT_METRIC_TEXT = {
@@ -308,6 +321,17 @@
         return done(check[0], summary, check[1]);
       }
 
+      const altered = title.match(/^Audit entry (\d+) was changed after it was written$/i);
+      if (altered) {
+        const missing = /before_it/.test(observation);
+        return done(
+          [`감사 기록 ${altered[1]}번의 무결성 확인 실패`, `Audit entry ${altered[1]} failed its integrity check`],
+          missing
+            ? ["바로 앞의 감사 기록이 없거나 저장된 뒤 바뀌었습니다.", "The audit entry before it is missing or was changed after it was stored."]
+            : ["기록의 내용이 저장할 때 남긴 확인값과 다릅니다.", "The content of the entry does not match the check value stored with it."],
+          ["누가 데이터베이스를 직접 바꿨는지 확인하고, 해당 기록을 백업과 비교하세요.", "Find out who changed the database directly, and compare the entry with a backup."]
+        );
+      }
       const metric = title.match(/^Critical (?:Azure Monitor|OTLP metric) stress on (.+)$/i);
       if (metric) {
         const label = OPS_ALERT_METRIC_TEXT[metric[1].toLowerCase()];

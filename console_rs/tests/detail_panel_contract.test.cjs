@@ -409,7 +409,6 @@ test("dashboard drawer is laid out as head, key facts, next actions and one coll
 test("repeated boilerplate is gone and lazy sections load as accessible skeletons", () => {
   assert.ok(!OV_09.includes('["검증 기준", "미측정 0 대체 금지 · 조회 전용"]'));
   assert.ok(!OV_09.includes('drCheckPills("안전장치 및 추적 경계"'));
-  assert.match(OV_09, /rich\.appendChild\(drBoundaryNote\(/);
   assert.ok(!/createEl\("div", "ov-dr-loading", "[^"]*불러오는 중/.test(OV_09), "no loading text nodes");
   assert.ok((OV_09.match(/drLoading\("/g) || []).length >= 3);
   const loading = functionSource(OV_08, "function drLoading(label)");

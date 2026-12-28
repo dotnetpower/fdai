@@ -65,6 +65,16 @@ const CASES = {
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
     ["11/25, 점검 1건, 담당자 승인 요청 12건", "11/25, 1 check, 12 approval requests"],
     ["확인·승인 0건", "0 for review or approval"],
+    ["장애 2건 · 승인 3건 (전체 범위)", "Incidents 2 · approvals 3 (all scopes)"],
+    ["장애 미측정 · 승인 미측정", "Incidents not measured · approvals not measured"],
+    ["12/28 13:00부터", "From 12/28 13:00"],
+    ["로그 오류가 평소보다 급증함: 확인 필요로 판정", "Log errors rose far above normal: judged as needing review"],
+    ["승인 요청: 1시간 동안 설정이 12번 바뀜", "Approval requested: Settings changed 12 times in one hour"],
+    ["장애 해결: Azure에서 계획되지 않은 중단 발생", "Incident resolved: Unplanned outage in Azure"],
+    ["사람에게 알림 · 심각도 높음", "Sent to a person · Severity high"],
+    ["약 1시간 뒤 메모리 사용률 90% 도달 예상", "Memory usage may reach 90% in about 1 hour"],
+    ["Bragi 에이전트 상태가 바뀜", "Status of agent Bragi changed"],
+    ["보안 · 대상 1개", "Security, 1 target"],
     ["구독 11111111-222… (비활성 · 실행 1회)", /^Subscription 11111111-222… \((?:Inactive|Disabled) · 1 run\)$/],
     ["구독 11111111… · 대화 #2", "Subscription 11111111… · Conversation #2"],
     ["연결 구독 11111111… (실측)", "Connected subscription 11111111… (Live)"],
@@ -113,7 +123,15 @@ const CASES = {
     ["정기 발송 일정 등록", "Save schedule"],
   ],
   governance: [
-    ["평가하는 탐지 규칙", "Evaluated detection rules"],
+    ["위반이 탐지된 규칙", "Rules with violations"],
+    ["Defender for Cloud가 보고한 CVE 중 53건은 대상 리소스가 현재 인벤토리에 없어 탐지에서 제외했습니다. 삭제된 리소스의 기록일 수 있습니다.", "53 CVEs that Defender for Cloud reports are left out, because the resource is not in the current inventory. It may have been deleted."],
+    ["Defender for Cloud가 Azure 리소스 20개에서 이 취약점을 보고하고 있습니다.", "Defender for Cloud reports this vulnerability on 20 Azure resources."],
+    ["acr01 외 19개에서 Defender for Cloud가 탐지한 높음 (CVSS 미측정) 보안 취약점(CVE-2026-1)입니다.", "Defender for Cloud found CVE-2026-1 on acr01 and 19 more. Severity: High (CVSS not measured)."],
+    ["코드 저장소 또는 컨테이너 이미지에서 탐지 (연결된 Azure 리소스 없음)", "Found in a code repository or container image (no linked Azure resource)"],
+    ["탐지 규칙 카탈로그 · 탐지된 규칙 (26건)", "Rules with violations (26)"],
+    ["평가 결과가 있는 규칙 64건에서 위반이 탐지되지 않았습니다.", "No violation was found by the 64 rules that have a result."],
+    ["내 환경에서 탐지된 CVE (279건)", "CVEs found in my environment (279)"],
+    ["내 환경에서 탐지된 CVE (미측정)", "CVEs found in my environment (not measured)"],
     ["참고용", "Reference only"],
     ["FDAI가 평가하지 않는 수집 규칙 8,518건", "8,518 collected rules that FDAI does not evaluate"],
     ["Azure Policy 정의에서 수집한 기준입니다. Azure Policy에 할당해야 준수 여부를 확인할 수 있습니다.", "These come from Azure Policy definitions. Assign the policy in Azure Policy to check them."],
@@ -241,6 +259,14 @@ test("text a screen painted in Korean gets the same English the screen would wri
   assert.equal(i18n.translate("준비됨"), "Ready");
   i18n.t("준비됨", "Something else");
   assert.equal(i18n.translate("준비됨"), "Ready");
+});
+
+test("a long text without an English version does not keep the translator busy", () => {
+  const engine = loadEngine("governance");
+  const step = (i) => `id: s${i} title: "없는 문장 ${i} · 모르는 말 (${i})" next: a → b / c`;
+  const start = Date.now();
+  engine.translate(Array.from({ length: 12 }, (_, i) => step(i)).join(" "));
+  assert.ok(Date.now() - start < 2000, `it took ${Date.now() - start} ms`);
 });
 
 test("the screen catalogs hold English only, in ASCII punctuation, with no key twice", () => {
@@ -405,10 +431,10 @@ test("sentences that only live data produces are fully English, before and after
   const cases = {
     "변경 불가 운영 이력 1,451건이 연속 해시 체인으로 기록되어 사후 변조 없이 검증 가능합니다.":
       "1,451 records in the immutable operations history are linked in a hash chain, so later changes can be detected.",
-    "감사 원장 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
-      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
-    "운영 이력 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
-      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
+    "감사 원장 1,451건을 모두 확인했고, 안전 정책 위반은 0건입니다.":
+      "All 1,451 audit records were checked. There are no safety policy violations.",
+    "운영 이력 1,451건을 모두 확인했고, 안전 정책 위반은 0건입니다.":
+      "All 1,451 audit records were checked. There are no safety policy violations.",
     "활성 운영 규칙 53개가 상시 평가 중이며, 위험 관문 평가 0건이 기록되었습니다.":
       "53 active rules are always evaluated, and 0 risk gate evaluations are recorded.",
     "(상위 500)": "(top 500)",
@@ -449,4 +475,15 @@ test("every Azure Policy name on the operations screens has an English text", ()
   const names = read(path.join(ROOT, "templates"), "shared/rule-text.js").split("const AZURE_POLICY_DEF_KO = {")[1].split("};")[0];
   const left = [...names.matchAll(/: "([^"]+)"/g)].map((m) => m[1]).filter((ko) => HANGUL.test(i18n.translate(ko)));
   assert.deepEqual(left, []);
+});
+
+test("every fixed sentence of the dashboard and of a chart point has an English text", () => {
+  const i18n = loadEngine("overview");
+  const scripts = ["11-point-drawer.js", "12-dashboard-home.js"].map((file) => fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8"))
+    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+  const panel = fs.readFileSync(path.join(ROOT, "templates/overview/panels/dashboard.html"), "utf8");
+  const texts = [...[...scripts.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]), ...[...panel.replace(/<span[^>]*data-i18n-skip>[^<]*/g, "").matchAll(/>([^<>]+)</g)].map((m) => m[1].trim())]
+    .filter((text) => HANGUL.test(text) && !/^\s/.test(text) && text !== "승인 미측정" && text !== "해결");
+  assert.ok(texts.length > 150);
+  assert.deepEqual([...new Set(texts)].filter((text) => HANGUL.test(i18n.translate(text))), []);
 });

@@ -765,7 +765,7 @@
           setSel("govRuleSev", params.sev);
           setSel("govRuleSrc", params.src);
           setSel("govRuleMode", params.mode);
-          setSel("govRuleActState", params.act);
+          setSel("govRuleActState", govRuleActFromUrl(params));
           if (params.shield_family) {
             window.__govShieldFamilyFilter = params.shield_family;
           } else {
@@ -785,7 +785,7 @@
           const spri = document.getElementById("govSecCvePriority");
           if (spri) spri.value = params.sec_pri || "ALL";
           const srt = document.getElementById("govSecCveRuntimeOnly");
-          if (srt) srt.checked = params.sec_rt === "1" || params.sec_rt === "true";
+          if (srt) srt.checked = govCveDetectedFromUrl(params);
           const slim = Number(params.sec_limit || "");
           if (SEC_CVE_LIMIT_OPTIONS.includes(slim)) {
             secCveLimit = slim;
@@ -801,6 +801,9 @@
           const hasExplicitRulesFilter = Boolean(params.cat || params.sev || params.src || params.mode || params.act || params.q || params.shield_family || params.item);
           const defaultRulesRail = hasExplicitRulesFilter ? "rules-all" : "rules-overview";
           const rail = advisorLink ? "adv-waf" : governanceRulesRailKey(params.framework || (params.view === "mandatory" ? "mandatory-monitoring" : defaultRulesRail));
+          // The address names the filter that was applied, so a later search or a picked rule that
+          // is added to the address does not change it.
+          if (rail === "rules-all" && !params.act) window.FdaiUrlState?.set({ act: govRuleActFromUrl(params) });
           const isLegacyRulesRail = rail === "rules-active" || rail === "rules-collected";
           const button = isLegacyRulesRail ? document.querySelector('[data-rule-rail="rules-all"]') : document.querySelector(`[data-rule-rail="${CSS.escape(rail)}"]`);
           if (button) {

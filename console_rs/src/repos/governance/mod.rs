@@ -173,6 +173,7 @@ use msrc_assessment::{
     build_extra_runtime_cve_entries, build_msrc_advisory_assessment,
     build_msrc_framework_controls_page, classify_msrc_advisory_state,
     collect_runtime_cve_rows_from_ops_security, infer_canonical_azure_resource_types,
+    runtime_detected_facets,
     MsrcAdvisoryAssessmentBundle, MsrcAdvisoryEvalState, MsrcFrameworkPageOutput,
 };
 mod security_csaf_catalog_p1;

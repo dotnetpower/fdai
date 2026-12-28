@@ -12,6 +12,7 @@ const names = [
   "govDocParts", "govDocSummaryKo", "govActionState", "govActionMissing", "govWfStepSummary",
   "govIsPythonId", "govIsPythonVersion", "govIsPythonFile", "govIsScheduleName", "govIsMachineId", "govIsCron", "govLastRequest",
   "govRuleCoverageText", "govRuleModeKo", "govFrameworkBar", "govInterviewVerdict",
+  "govRuleActFromUrl", "govCveDetectedFromUrl", "govNoDetectedText",
 ];
 const facts = vm.runInNewContext(
   `${fs.readFileSync(path.join(dir, "02c-governance-list-facts.js"), "utf8")}\n;({ ${names.join(", ")} })`
@@ -173,6 +174,30 @@ test("the rules page says how many rules are really evaluated, only from counts 
   assert.match(facts.govRuleCoverageText(measured, true), /85 of 1,200 rules\. 40 of them have a recent result\. .* 5 are turned off\./);
   assert.equal(facts.govRuleCoverageText({ total: 64 }, false), "");
   assert.equal(facts.govRuleCoverageText(undefined, false), "");
+});
+
+test("the rules page names the findings that its list does not hold", () => {
+  const counts = { total: 1200, evaluated_count: 90, no_evaluator_count: 1100, input_not_collected_count: 0, detected_outside_catalog_count: 113 };
+  assert.match(facts.govRuleCoverageText(counts, false), /이 목록에 없는 Azure Policy · Defender 규칙 113건에서도 탐지 결과가 있습니다\.$/);
+  assert.match(facts.govRuleCoverageText(counts, true), /report findings for 113 rules that are not in this list\.$/);
+  assert.doesNotMatch(facts.govRuleCoverageText({ ...counts, detected_outside_catalog_count: 0 }, false), /목록에 없는/);
+});
+
+test("a plain link opens what was detected, and a link that names a target never hides it", () => {
+  const act = (query) => facts.govRuleActFromUrl(Object.fromEntries(new URLSearchParams(query)));
+  ["", "framework=rules-all", "page=2"].forEach((q) => assert.equal(act(q), "detected", q));
+  ["q=tls", "sev=high", "cat=security", "src=x", "mode=enforce", "shield_family=a", "item=r1", "framework=rules-security", "act=all"]
+    .forEach((q) => assert.equal(act(q), "all", q));
+  assert.equal(act("act=enabled&q=tls"), "enabled");
+  const cve = (query) => facts.govCveDetectedFromUrl(Object.fromEntries(new URLSearchParams(query)));
+  ["", "framework=sec-cves", "sec_rt=1&sec_sev=high"].forEach((q) => assert.equal(cve(q), true, q));
+  ["sec_rt=0", "sec_q=CVE-2026-1", "sec_exp=exploited", "sec_sev=high", "item=CVE-2026-1"].forEach((q) => assert.equal(cve(q), false, q));
+});
+
+test("an empty list of detected rules says whether anything was evaluated", () => {
+  assert.equal(facts.govNoDetectedText(64, false), "평가 결과가 있는 규칙 64건에서 위반이 탐지되지 않았습니다.");
+  assert.equal(facts.govNoDetectedText(0, false), "아직 평가 결과가 있는 규칙이 없습니다.");
+  assert.equal(facts.govNoDetectedText(null, false), "미측정 상태입니다.");
 });
 
 test("a rule never shows a mode that it cannot reach", () => {

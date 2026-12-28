@@ -24,183 +24,67 @@
           }
           restoreSelectOptions(globalSub, liveSubPairs, resState.sub);
         }
-        const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
-        // The approval queue and the audit log are not split by scope.
-        const globalNote = resState.sub && resState.sub !== "all" ? " (전체 범위)" : "";
-        const evCount = data.posture && typeof data.posture.event_count === "number" ? data.posture.event_count : null;
-        const shadow = data.posture && typeof data.posture.shadow_share === "number" ? data.posture.shadow_share : null;
-        const enforce = data.posture && typeof data.posture.enforce_share === "number" ? data.posture.enforce_share : null;
-        const policyEsc = data.posture && typeof data.posture.policy_escape_count === "number" ? data.posture.policy_escape_count : 0;
-        const obsRes = typeof data.observed_resources === "number" ? data.observed_resources : null;
-        const azRes = typeof data.azure_resources === "number" ? data.azure_resources : null;
-        const failedRes = typeof data.failed_resources === "number" ? data.failed_resources : null;
-        const stoppedRes = typeof data.stopped_resources === "number" ? data.stopped_resources : null;
-        const unobsRes = typeof data.unobserved_resources === "number" ? data.unobserved_resources : null;
-        const healthyRes = typeof data.succeeded_resources === "number"
-          ? data.succeeded_resources
-          : (azRes !== null
-              ? Math.max(0, azRes - (failedRes || 0) - (stoppedRes || 0) - (unobsRes || 0))
-              : null);
-        const covPct = typeof data.coverage_pct === "number" ? data.coverage_pct : null;
-        const rulesCnt = typeof data.active_rules_count === "number" ? data.active_rules_count : null;
+        const posture = data.posture || {};
         const sig = data.signals || {};
-        const obsArr = Array.isArray(data.recent_observations) ? data.recent_observations : [];
-        const inc = typeof sig.active_incidents === "number" ? sig.active_incidents : null;
-        const hilRaw = typeof sig.hil_pending === "number" ? sig.hil_pending : null;
-        const hilFromTotals = (typeof sig.hil_requested_total === "number" && sig.hil_requested_total > 0)
-          ? Math.max(0, sig.hil_requested_total - (typeof sig.hil_timeout_total === "number" ? sig.hil_timeout_total : 0))
-          : null;
-        // hil_pending is the approval-queue count shared with the live pulse; a measured 0 is
-        // authoritative. The audit-delta estimate is used only when the queue count is absent.
-        const hil = hilRaw !== null ? hilRaw : hilFromTotals;
-        const baseViol = typeof sig.baseline_violated === "number" ? sig.baseline_violated : null;
+        const byClass = sig.by_class || {};
+        const count = (value) => (typeof value === "number" ? value : null);
+        const evCount = count(posture.event_count);
+        const policyEsc = count(posture.policy_escape_count) || 0;
+        const azRes = count(data.azure_resources);
+        const failedRes = count(data.failed_resources);
+        const covPct = count(data.coverage_pct);
+        const inc = count(sig.active_incidents);
+        const baseViol = count(sig.baseline_violated);
+        const signs = count(byClass.open_security_signs);
 
-        if (cards[0]) {
-          const valEl = cards[0].querySelector('[data-ov-kpi="resources"]');
-          if (valEl) valEl.textContent = azRes !== null ? `${azRes.toLocaleString()}개` : "미측정";
-          setBadgeWithDot(
-            cards[0].querySelector(".cs-badge"),
-            covPct !== null ? "cs-badge tone-live" : "cs-badge",
-            covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "커버리지 미측정"
-          );
-          const foots = cards[0].querySelectorAll(".kpi-foot span");
-          // Types that report no state are collected, but nothing says they are healthy.
-          const statelessRes = typeof data.stateless_resources === "number" ? data.stateless_resources : 0;
-          if (foots[0]) foots[0].textContent = healthyRes !== null ? `정상 ${Math.max(0, healthyRes - statelessRes).toLocaleString()}개` : "정상 상태 미측정";
-          const resBreakdownParts = [];
-          if (statelessRes > 0) resBreakdownParts.push(`상태 미제공 ${statelessRes.toLocaleString()}`);
-          if (failedRes !== null && failedRes > 0) resBreakdownParts.push(`실패 ${failedRes.toLocaleString()}`);
-          if (stoppedRes !== null && stoppedRes > 0) resBreakdownParts.push(`중지 ${stoppedRes.toLocaleString()}`);
-          if (unobsRes !== null) resBreakdownParts.push(`미수집 ${unobsRes.toLocaleString()}`);
-          if (foots[1]) foots[1].textContent = resBreakdownParts.length ? resBreakdownParts.join(" · ") : "미수집 분리";
-          setDrawerAttrs(cards[0], {
-            title: "관측 중인 Azure 리소스 현황",
-            badge: covPct !== null ? `수집률 ${covPct.toFixed(1)}%` : "실측 연동",
-            tone: covPct !== null ? "live" : "neutral",
-            meta: `Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(obsRes)}개`,
-            facts: "",
-            tech: "",
-            body: failedRes !== null && failedRes > 0
-              ? `프로비저닝 실패 ${failedRes.toLocaleString()}건과 중지된 리소스 ${fmtNum(stoppedRes)}건을 아래에서 바로 확인할 수 있습니다.`
-              : `Azure 리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다.`,
-            itemId: "kpi:resources",
-            href: (failedRes !== null && failedRes > 0) ? "/overview/resources?status=failed" : ovBuildItemUrl("resources", ""),
-            hrefLabel: (failedRes !== null && failedRes > 0) ? `실패 리소스 ${failedRes.toLocaleString()}건 보기 →` : "리소스 전체 보기 →",
-          });
+        /** One figure, one line below it. `alert` marks a figure that needs a person. */
+        function setTile(key, value, foot, alert, drawer) {
+          const tile = sec.querySelector(`[data-ov-tile="${key}"]`);
+          if (!tile) return;
+          tile.querySelector(".kpi-val").textContent = value === null ? "미측정" : value.toLocaleString();
+          tile.querySelector(".kpi-foot span").textContent = value === null ? "아직 측정하지 못했습니다" : foot;
+          tile.classList.toggle("is-alert", Boolean(alert && value));
+          if (drawer) setDrawerAttrs(tile, { facts: "", tech: "", ...drawer });
         }
+        setTile("signs", signs, signs ? "확인 필요" : "열린 징후 없음", true);
+        if (ovPanelOff("alert-quality")) sec.querySelector('[data-ov-tile="signs"]')?.removeAttribute("href");
+        setTile("violations", baseViol, "최근 평가 기준", true, {
+          title: "감지된 운영 · 보안 리스크 현황",
+          badge: inc ? `진행 장애 ${inc.toLocaleString()}건` : "리스크 추적 중",
+          tone: "sre",
+          meta: baseViol !== null
+            ? `진행 장애 ${fmtNum(inc)}건 · 최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`
+            : `진행 장애 ${fmtNum(inc)}건 · 보안 이슈 ${fmtNum(sig.code_security_issues)}건`,
+          body: "지금 우선 대응해야 할 진행 장애와 상위 기준선 규칙 위반 항목을 심각도 순으로 정리했습니다.",
+          itemId: "kpi:risks",
+          href: ovBuildItemUrl("incidents", ""),
+          hrefLabel: "장애 대응 화면 열기 →",
+        });
+        setTile("resources", azRes, `${covPct !== null ? `커버리지 ${covPct.toFixed(1)}%` : "커버리지 미측정"} · 실패 ${fmtNum(failedRes)}`, false, {
+          title: "관측 중인 Azure 리소스 현황",
+          badge: covPct !== null ? `수집률 ${covPct.toFixed(1)}%` : "실측 연동",
+          tone: covPct !== null ? "live" : "neutral",
+          meta: `Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(data.observed_resources)}개`,
+          body: failedRes
+            ? `프로비저닝 실패 ${failedRes.toLocaleString()}건과 중지된 리소스 ${fmtNum(data.stopped_resources)}건을 아래에서 바로 확인할 수 있습니다.`
+            : `Azure 리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다.`,
+          itemId: "kpi:resources",
+          href: failedRes ? "/overview/resources?status=failed" : ovBuildItemUrl("resources", ""),
+          hrefLabel: failedRes ? `실패 리소스 ${failedRes.toLocaleString()}건 보기 →` : "리소스 전체 보기 →",
+        });
+        const enforcePct = Math.round((count(posture.enforce_share) || 0) * 100);
+        setTile("policy", evCount === null ? null : policyEsc, enforcePct > 0 ? `실행 ${enforcePct}%` : "관찰 전용", true, {
+          title: "운영 거버넌스 · 안전 통제 현황",
+          badge: `안전 정책 이탈 ${policyEsc}건`,
+          tone: policyEsc === 0 ? "live" : "sec",
+          meta: `활성 규칙 ${fmtNum(data.active_rules_count)}개 · 감사 ${fmtNum(evCount)}건`,
+          body: "확인이 필요한 주의 · 미측정 통제 항목과 현재 자율성 단계 · AI 호출 절감 현황입니다.",
+          itemId: "kpi:governance",
+          href: ovBuildItemUrl("control-assurance", ""),
+          hrefLabel: "안전 통제 현황 보기 →",
+        });
 
-        if (cards[1]) {
-          const valEl = cards[1].querySelector('[data-ov-kpi="risks"]');
-          if (valEl) valEl.textContent = inc !== null ? `${inc.toLocaleString()}건` : "미측정";
-          const codeSecCnt = typeof sig.code_security_issues === "number" ? sig.code_security_issues : null;
-          const obsAnalyzerCnt = obsArr.filter((o) => o && (o.assessed_by || o.deep_link_panel === "audit")).length;
-          const analyzerCnt = (typeof sig.analyzer_findings_count === "number" && sig.analyzer_findings_count > 0)
-            ? sig.analyzer_findings_count
-            : (obsAnalyzerCnt > 0 ? obsAnalyzerCnt : (typeof sig.analyzer_findings_count === "number" ? sig.analyzer_findings_count : null));
-          if (baseViol !== null) {
-            setBadgeWithDot(cards[1].querySelector(".cs-badge"), "cs-badge tone-sre", `최근 평가 위반 ${baseViol.toLocaleString()}건`);
-          } else if (codeSecCnt !== null || analyzerCnt !== null) {
-            setBadgeWithDot(cards[1].querySelector(".cs-badge"), "cs-badge tone-sre", `분석 ${fmtNum(analyzerCnt)} · 보안 ${fmtNum(codeSecCnt)}건`);
-          } else {
-            setBadgeWithDot(cards[1].querySelector(".cs-badge"), "cs-badge", "실측 대기");
-          }
-          const foots = cards[1].querySelectorAll(".kpi-foot span");
-          if (foots[0]) foots[0].textContent = inc !== null ? `진행 장애 ${inc.toLocaleString()}건` : "장애 미측정";
-          const byClass = sig.by_class || {};
-          const signCnt = typeof byClass.open_security_signs === "number" ? byClass.open_security_signs : null;
-          const findingCnt = typeof byClass.open_findings === "number" ? byClass.open_findings : null;
-          if (foots[1]) {
-            foots[1].textContent = signCnt !== null || findingCnt !== null
-              ? `의심 징후 ${fmtNum(signCnt)}건 · 발견 사항 ${fmtNum(findingCnt)}건`
-              : baseViol !== null
-              ? `최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`
-              : (codeSecCnt !== null ? `보안 이슈 ${codeSecCnt.toLocaleString()}건 · 분석 ${fmtNum(analyzerCnt)}건` : "예측 데이터 대기");
-          }
-          setDrawerAttrs(cards[1], {
-            title: "감지된 운영 · 보안 리스크 현황",
-            badge: inc && inc > 0 ? `진행 장애 ${inc.toLocaleString()}건` : "리스크 추적 중",
-            tone: "sre",
-            meta: baseViol !== null
-              ? `진행 장애 ${fmtNum(inc)}건 · 최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`
-              : `진행 장애 ${fmtNum(inc)}건 · 보안 이슈 ${fmtNum(codeSecCnt)}건`,
-            facts: "",
-            tech: "",
-            body: "지금 우선 대응해야 할 진행 장애와 상위 기준선 규칙 위반 항목을 심각도 순으로 정리했습니다.",
-            itemId: "kpi:risks",
-            href: ovBuildItemUrl("incidents", ""),
-            hrefLabel: "장애 대응 화면 열기 →",
-          });
-        }
-
-        if (cards[2]) {
-          const valEl = cards[2].querySelector('[data-ov-kpi="human"]');
-          if (valEl) valEl.textContent = hil !== null ? `${hil.toLocaleString()}건` : "미측정";
-          const autoCnt = data.routing && data.routing.by_outcome && typeof data.routing.by_outcome.auto === "number" ? data.routing.by_outcome.auto : null;
-          setBadgeWithDot(
-            cards[2].querySelector(".cs-badge"),
-            hil !== null ? "cs-badge tone-human" : "cs-badge",
-            typeof sig.hil_requested_total === "number" ? `요청 ${sig.hil_requested_total.toLocaleString()}건` : (hil !== null ? `대기 ${hil.toLocaleString()}건` : "미측정")
-          );
-          const foots = cards[2].querySelectorAll(".kpi-foot span");
-          if (foots[0]) foots[0].textContent = hil !== null ? `대기 ${hil.toLocaleString()} · 만료 ${fmtNum(sig.hil_timeout_total)}${globalNote}` : "승인 대기 미측정";
-          if (foots[1]) foots[1].textContent = autoCnt !== null ? `자동 준수 ${autoCnt.toLocaleString()}건` : "자동 준수 미측정";
-          setDrawerAttrs(cards[2], {
-            title: "사람 확인 · 승인 대기 현황",
-            badge: hil !== null ? `대기 ${hil.toLocaleString()}건` : "미측정",
-            tone: "human",
-            meta: `누적 요청 ${fmtNum(sig.hil_requested_total)}건 · 만료 ${fmtNum(sig.hil_timeout_total)}건`,
-            facts: "",
-            tech: "",
-            body: "운영자 확인을 기다리는 승인 · 실행 대기 요청을 우선순위 순으로 바로 검토할 수 있습니다.",
-            itemId: "kpi:human",
-            href: ovBuildItemUrl("hil-queue", ""),
-            hrefLabel: "승인 대기열 열기 →",
-          });
-        }
-
-        if (cards[3]) {
-          // Report the measured datum (policy escapes) and the autonomy stage, never a blanket
-          // "healthy": this card does not cover posture or baseline-rule findings shown elsewhere.
-          const valEl = cards[3].querySelector(".kpi-val");
-          if (valEl) {
-            valEl.textContent = evCount === null ? "미측정" : `정책 이탈 ${policyEsc.toLocaleString()}건`;
-          }
-          const enforcePct = enforce !== null ? Math.round(enforce * 100) : null;
-          setBadgeWithDot(
-            cards[3].querySelector(".cs-badge"),
-            evCount === null ? "cs-badge" : (policyEsc > 0 ? "cs-badge tone-sec" : "cs-badge"),
-            evCount === null
-              ? "미측정"
-              : (policyEsc > 0
-                ? "즉시 확인 필요"
-                : (enforcePct !== null && enforcePct > 0 ? `실행 ${enforcePct}%` : "관찰 전용"))
-          );
-          const foots = cards[3].querySelectorAll(".kpi-foot span");
-          if (foots[0]) {
-            foots[0].textContent = shadow !== null
-              ? `관찰 ${(shadow * 100).toFixed(0)}% · 실행 ${((enforce || 0) * 100).toFixed(0)}%`
-              : "자율성 모드 미측정";
-          }
-          if (foots[1]) {
-            foots[1].textContent = evCount !== null
-              ? `규칙 ${fmtNum(rulesCnt)}개 · 감사 ${evCount.toLocaleString()}건${globalNote}`
-              : "운영 이력 미측정";
-          }
-          setDrawerAttrs(cards[3], {
-            title: "운영 거버넌스 · 안전 통제 현황",
-            badge: `안전 정책 이탈 ${policyEsc}건`,
-            tone: policyEsc === 0 ? "live" : "sec",
-            meta: `활성 규칙 ${fmtNum(rulesCnt)}개 · 감사 ${fmtNum(evCount)}건`,
-            facts: "",
-            tech: "",
-            body: "확인이 필요한 주의 · 미측정 통제 항목과 현재 자율성 단계 · AI 호출 절감 현황입니다.",
-            itemId: "kpi:governance",
-            href: ovBuildItemUrl("control-assurance", ""),
-            hrefLabel: "안전 통제 현황 보기 →",
-          });
-        }
-
-        renderLiveDashboardSparks(cards, data);
+        renderDashboardTodo(data);
 
         // Keep Live timeline continuously sliding at NOW by default; only switch to last-recorded when user explicitly pins archive
         if (dashTimelineUserChoice === null) {
@@ -209,123 +93,8 @@
             : "live";
         }
 
-        updateDashboardChartSummary();
-
         // Hydrate live scatter SVG (strictly past..=NOW <= 640, honest not-measured future +5m)
         renderLiveDashboardScatter(data);
-
-        // Hydrate stacked bar SVG from real PostgreSQL time_buckets (wide full-width 1080x224)
-        const stackedSvg = sec.querySelector('[data-chart-view="stacked"] svg');
-        const tBuckets = Array.isArray(data.time_buckets) ? data.time_buckets : [];
-        if (stackedSvg) {
-          const stackedSig = `st:${activeDashWindow}:${tBuckets.map((b) => `${b.label}:${b.total}:${b.human}`).join("|")}`;
-          if (shouldRedrawSvg(stackedSvg, stackedSig)) {
-          setSvgViewBox(stackedSvg, 1080, 224);
-          if (tBuckets.length) {
-            const maxTot = Math.max(...tBuckets.map((b) => Number(b.total || 0)), 10) * 1.15;
-            const nB = tBuckets.length;
-            const plotW = 976;
-            const slotW = plotW / Math.max(nB, 1);
-            const barW = Math.min(72, Math.max(12, Math.floor(slotW * 0.46)));
-            const startX = 56;
-            const baseY = 188;
-            const scaleH = 148;
-            const frag = document.createDocumentFragment();
-            frag.appendChild(createSvgEl("line", { x1: 46, y1: baseY, x2: 1064, y2: baseY, stroke: "var(--cs-hairline)" }));
-            frag.appendChild(createSvgEl("line", { x1: 46, y1: 114, x2: 1064, y2: 114, stroke: "var(--cs-hairline)", "stroke-dasharray": "3 3" }));
-            frag.appendChild(createSvgEl("line", { x1: 46, y1: 40, x2: 1064, y2: 40, stroke: "var(--cs-hairline)", "stroke-dasharray": "3 3" }));
-            // Y-axis values for the baseline and both dashed guides (0, half, full scale).
-            [[baseY, 0], [114, (baseY - 114) / scaleH], [40, (baseY - 40) / scaleH]].forEach(([yPos, frac]) => {
-              const yLbl = createSvgEl("text", { x: 42, y: yPos + 4, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 11 });
-              yLbl.textContent = Math.round(maxTot * frac).toLocaleString();
-              frag.appendChild(yLbl);
-            });
-            const g = createSvgEl("g");
-            const hPts = [];
-            let peakIdx = -1;
-            let peakVal = 0;
-            tBuckets.forEach((b, idx) => {
-              const tv = Number(b.total || (Number(b.auto || 0) + Number(b.sre || 0) + Number(b.sec || 0) + Number(b.human || 0)));
-              if (tv > peakVal) { peakVal = tv; peakIdx = idx; }
-            });
-            const tickStep = nB > 8 ? Math.ceil(nB / 7) : 1;
-            tBuckets.forEach((b, idx) => {
-              const bLabel = String(b.label || "");
-              const cx = startX + slotW * idx + slotW / 2;
-              const x = cx - barW / 2;
-              const autoV = Number(b.auto || 0);
-              const sreV = Number(b.sre || 0);
-              const secV = Number(b.sec || 0);
-              const humV = Number(b.human || 0);
-              const totV = Number(b.total || (autoV + sreV + secV + humV));
-              const hAuto = autoV > 0 ? Math.max(4, (autoV / maxTot) * scaleH) : 0;
-              const hSre = sreV > 0 ? Math.max(4, (sreV / maxTot) * scaleH) : 0;
-              const hSec = secV > 0 ? Math.max(4, (secV / maxTot) * scaleH) : 0;
-              let curY = baseY;
-              if (hAuto > 0) {
-                curY -= hAuto;
-                g.appendChild(createSvgEl("rect", {
-                  class: "cs-ut-chart-bar",
-                  x: x.toFixed(1), y: curY.toFixed(1), width: barW, height: hAuto.toFixed(1), rx: 3, fill: "var(--sig-auto)",
-                  "data-ut-title": `${bLabel} · 자동·관측 처리`, "data-ut-val": `${autoV.toLocaleString()}건`, "data-ut-body": `구간 전체 ${totV.toLocaleString()}건 (자동 ${autoV} · SRE ${sreV} · 위험관문 ${secV} · 승인 ${humV})`, "data-ut-tone": "auto",
-                }));
-              }
-              if (hSre > 0) {
-                curY -= hSre;
-                g.appendChild(createSvgEl("rect", {
-                  class: "cs-ut-chart-bar",
-                  x: x.toFixed(1), y: curY.toFixed(1), width: barW, height: hSre.toFixed(1), rx: 2, fill: "var(--sig-sre)",
-                  "data-ut-title": `${bLabel} · SRE 이상·보류`, "data-ut-val": `${sreV.toLocaleString()}건`, "data-ut-body": `구간 전체 ${totV.toLocaleString()}건 중 SRE·보류 항목`, "data-ut-tone": "sre",
-                }));
-              }
-              if (hSec > 0) {
-                curY -= hSec;
-                g.appendChild(createSvgEl("rect", {
-                  class: "cs-ut-chart-bar",
-                  x: x.toFixed(1), y: curY.toFixed(1), width: barW, height: hSec.toFixed(1), rx: 2, fill: "var(--sig-sec)",
-                  "data-ut-title": `${bLabel} · 보안·위험 관문`, "data-ut-val": `${secV.toLocaleString()}건`, "data-ut-body": `구간 전체 ${totV.toLocaleString()}건 중 보안·위험 관문 항목`, "data-ut-tone": "sec",
-                }));
-              }
-              // R063: Peak callout above highest bucket
-              if (idx === peakIdx && peakVal > 0) {
-                const pkTxt = createSvgEl("text", { x: cx.toFixed(1), y: Math.max(16, curY - 6).toFixed(1), "text-anchor": "middle", fill: "var(--cs-text)", "font-size": 12, "font-weight": "600" });
-                pkTxt.textContent = `최고 ${peakVal.toLocaleString()}`;
-                g.appendChild(pkTxt);
-              }
-              const isLatest = idx === nB - 1;
-              if (idx === 0 || isLatest || idx % tickStep === 0) {
-                const lbl = createSvgEl("text", {
-                  x: cx.toFixed(1), y: 210, "text-anchor": "middle",
-                  fill: isLatest ? "var(--cs-text)" : "var(--cs-text-soft)",
-                  "font-size": 12,
-                  ...(isLatest ? { "font-weight": "600" } : {}),
-                });
-                lbl.textContent = ovBucketAxisLabel(b);
-                g.appendChild(lbl);
-              }
-              const hy = baseY - Math.min(scaleH, (humV > 0 ? Math.max(6, (humV / Math.max(1, maxTot * 0.05)) * 40) : 0));
-              hPts.push({ x: cx, y: hy, v: humV, l: bLabel });
-            });
-            frag.appendChild(g);
-            if (hPts.length > 1) {
-              frag.appendChild(createSvgEl("polyline", {
-                fill: "none", stroke: "var(--sig-human)", "stroke-width": "2.4", "stroke-linecap": "round", "stroke-linejoin": "round",
-                points: hPts.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" "),
-              }));
-            }
-            attachSvgCrosshair(stackedSvg, { minX: 46, maxX: 1064, topY: 18, botY: baseY });
-            hPts.forEach((p, idx) => {
-              frag.appendChild(createSvgEl("circle", {
-                cx: p.x.toFixed(1), cy: p.y.toFixed(1), r: idx === hPts.length - 1 ? "5" : "3.6", fill: "var(--sig-human)",
-                "data-ut-title": `${p.l} · 담당자 승인 요청`, "data-ut-val": `${p.v.toLocaleString()}건`, "data-ut-tone": "human",
-              }));
-            });
-            stackedSvg.replaceChildren(frag);
-          } else {
-            buildEmptySvgMessage(stackedSvg, 1080, 224, `선택 구간(${activeDashWindow}) 실측 버킷이 없습니다`, "다른 시간 범위를 선택해 기록을 확인해 보세요.");
-          }
-          }
-        }
 
         // Hydrate domain breakdown bars from real PostgreSQL domain_breakdown
         const domainBars = sec.querySelector('[data-chart-view="domain"] .domain-bars');
@@ -376,49 +145,6 @@
         }
 
         const obs = Array.isArray(data.recent_observations) ? data.recent_observations : [];
-        const sigChips = sec.querySelectorAll(".signal-rail .signal-chip");
-        function setSignalChip(btn, dotColor, label, opts) {
-          if (!btn) return;
-          btn.replaceChildren();
-          const dot = createEl("span", "cs-dot");
-          dot.style.background = dotColor;
-          btn.appendChild(dot);
-          btn.appendChild(document.createTextNode(label));
-          btn.setAttribute("data-action-surface", "sidebar");
-          setDrawerAttrs(btn, opts);
-          if (typeof window.fdaiEnhanceActionAffordances === "function") {
-            window.fdaiEnhanceActionAffordances(btn.parentElement || btn, { autoInfer: true });
-          }
-        }
-        if (sigChips[0]) {
-          if (hil !== null) {
-            setSignalChip(sigChips[0], "var(--sig-human)", `승인 대기 ${hil.toLocaleString()}건`, {
-              title: `담당자 승인 대기 ${hil.toLocaleString()}건`,
-              badge: "사람 확인 필요",
-              tone: "human",
-              meta: `누적 요청 ${fmtNum(sig.hil_requested_total)}건 · 만료 ${fmtNum(sig.hil_timeout_total)}건`,
-              facts: "",
-              tech: "",
-              body: `운영자 확인을 기다리는 승인 · 실행 대기 요청을 아래에서 바로 검토할 수 있습니다.`,
-              itemId: "signal:hil",
-              href: ovBuildItemUrl("hil-queue", ""),
-              hrefLabel: "승인 대기열 열기 →",
-            });
-          } else {
-            setSignalChip(sigChips[0], "var(--cs-text-soft)", "승인 대기: 미측정", {
-              title: "담당자 승인 대기 (미측정)",
-              badge: "미측정",
-              tone: "neutral",
-              meta: "승인 대기열 미측정",
-              facts: "",
-              tech: "",
-              body: "승인 대기열 실측 값이 아직 수집되지 않았습니다.",
-              itemId: "signal:hil",
-              href: ovBuildItemUrl("hil-queue", ""),
-              hrefLabel: "승인 대기열 확인 →",
-            });
-          }
-        }
         function formatObservationLabel(item) {
           if (!item) return "관측 대상";
           const rawTarget = String(item.target || item.id || "").trim();
@@ -432,81 +158,12 @@
           return ovHumanize.resourceType(rawTarget);
         }
 
-        if (sigChips[1]) {
-          const topObs = obs[0] || null;
-          const topName = topObs ? formatObservationLabel(topObs) : (inc !== null ? `진행 장애 ${inc.toLocaleString()}건` : "관측 대기");
-          const topPanel = topObs ? (topObs.deep_link_panel || "incidents") : "incidents";
-          const topItem = topObs ? (topObs.deep_link_item || topObs.id || "") : "";
-          setSignalChip(
-            sigChips[1],
-            topObs || (inc && inc > 0) ? "var(--sig-sre)" : "var(--sig-live)",
-            topObs ? `최근 감지 · ${topName}` : (inc !== null ? `진행 장애 ${inc.toLocaleString()}건` : "진행 장애: 미측정"),
-            topObs && ovObservationDrawerAttrs(topObs) ? ovObservationDrawerAttrs(topObs) : {
-              title: topObs ? `${topName}${topObs.incident_number ? ` (${topObs.incident_number})` : ""}` : "운영 장애 실측 현황",
-              badge: topObs ? (topObs.badge_label || "실측 관측") : "장애",
-              tone: topObs ? (topObs.tone || "sre") : "live",
-              meta: topObs ? `${topObs.category || "관측"} · ${ovHumanize.timestamp(topObs.observed_at)}` : "장애 기록 실측",
-              facts: "",
-              tech: "",
-              body: topObs ? (topObs.summary || "실제 운영 장애·관측 기록에서 조회된 항목입니다.") : "실제 운영 기록에서 조회된 장애 상태입니다.",
-              itemId: topItem || "signal:incident",
-              href: topItem ? ovBuildItemUrl(topPanel, topItem) : ovBuildItemUrl("incidents", ""),
-              hrefLabel: topPanel === "audit" ? "감사 기록 열기 →" : "인시던트 상세 열기 →",
-            }
-          );
-        }
-        if (sigChips[2]) {
-          const codeSecCnt = typeof sig.code_security_issues === "number" ? sig.code_security_issues : null;
-          const analyzerCnt = typeof sig.analyzer_findings_count === "number" ? sig.analyzer_findings_count : null;
-          if (baseViol !== null) {
-            setSignalChip(sigChips[2], "var(--sig-sec)", `최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`, {
-              title: `최근 평가 규칙 위반 ${baseViol.toLocaleString()}건`,
-              badge: "기준선 평가",
-              tone: "sec",
-              meta: `활성 규칙 ${fmtNum(rulesCnt)}개 · 안전 정책 이탈 ${policyEsc}건`,
-              facts: "",
-              tech: "",
-              body: "심각도 높은 규칙 위반부터 대상 리소스를 확인하고 우선 조치할 수 있습니다.",
-              itemId: "signal:security",
-              href: ovBuildItemUrl("rules", ""),
-              hrefLabel: "위반 규칙 전체 보기 →",
-            });
-          } else if (codeSecCnt !== null || analyzerCnt !== null) {
-            setSignalChip(sigChips[2], "var(--sig-sec)", `보안 이슈 ${fmtNum(codeSecCnt)}건 · 분석 ${fmtNum(analyzerCnt)}건`, {
-              title: `코드 보안 이슈 ${fmtNum(codeSecCnt)}건 및 자동 분석 감지`,
-              badge: "보안 · 분석 감지",
-              tone: "sec",
-              meta: `보안 이슈 ${fmtNum(codeSecCnt)}건 · 분석 ${fmtNum(analyzerCnt)}건`,
-              facts: "",
-              tech: "",
-              body: "우선 대응할 보안 노출 위험 및 자동 분석 감지 항목을 확인합니다.",
-              itemId: "signal:security",
-              href: "/operations/code-security",
-              hrefLabel: "코드 보안 화면 열기 →",
-            });
-          } else {
-            setSignalChip(sigChips[2], "var(--cs-text-soft)", "기준선·보안 신호: 미측정", {
-              title: "기준선 · 보안 신호 (미측정)",
-              badge: "미측정",
-              tone: "neutral",
-              meta: "실측 대기",
-              facts: "",
-              tech: "",
-              body: "기준선·보안 스캔 실측 항목이 아직 수집되지 않았습니다.",
-              itemId: "signal:security",
-              href: "/operations/code-security",
-              hrefLabel: "보안 화면 확인 →",
-            });
-          }
-        }
-
         const tMono = sec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono");
         const tBadge = sec.querySelector(".decision-ticker .cs-badge");
         const tText = sec.querySelector(".decision-ticker .ticker-text");
         const tLink = sec.querySelector(".decision-ticker a.cs-btn");
         const discSum = sec.querySelector("#ovDashboardAuditDisclosure > summary > span:first-child");
-        const discMeta = sec.querySelector("#ovDashboardAuditDisclosure > summary > .disc-meta");
-        if (discMeta) discMeta.textContent = `조회 전용 · 안전 정책 이탈 ${policyEsc}건`;
+        if (discSum) discSum.textContent = `전체 관측 항목 ${obs.length}건`;
         const tbody = sec.querySelector("#tbl-dashboard tbody");
 
         if (obs.length) {
@@ -526,7 +183,6 @@
           if (tLink) {
             tLink.setAttribute("href", ovBuildItemUrl(first.deep_link_panel || "audit", first.deep_link_item || first.id || ""));
           }
-          if (discSum) discSum.textContent = `실측 주요 관측 항목 및 상세 분석 (${obs.length}건)`;
 
           if (tbody) {
             const frag = document.createDocumentFragment();
@@ -606,7 +262,6 @@
           if (tMono) tMono.textContent = data.last_recorded_at ? ovHumanize.timestamp(data.last_recorded_at) : "--:--:--";
           setBadgeWithDot(tBadge, "cs-badge", "관측 없음");
           if (tText) tText.textContent = "최근 기록된 주요 인시던트·분석기 관측 항목이 없습니다.";
-          if (discSum) discSum.textContent = "실측 주요 관측 항목 및 감사 드릴다운 (0건)";
           if (tbody) {
             const emptyTr = createEl("tr", "empty-row");
             emptyTr.setAttribute("data-empty-row", "tbl-dashboard");

@@ -131,7 +131,8 @@ async function checkDesktop(page, origin) {
   for (const [width, height] of [[1440, 900], [993, 641], [390, 844]]) {
     guestHealthy = false;
     await page.setViewportSize({ width, height });
-    await refresh(page.locator("#liveRefreshNowBtn"));
+    await page.reload();
+    await badge.waitFor({ state: "attached" });
     await trigger.click();
     await review.click();
     await details.waitFor();
