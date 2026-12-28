@@ -28,6 +28,12 @@
         return pending && (!text || text === "-") ? GOV_PENDING : (text || fallback);
       };
 
+      const advisorCountText = (fallback) => {
+        const n = window.__govAdvisorSummaryCache?.totalActiveRecs ?? advSummaryCache?.summary?.active_recommendations;
+        if (typeof n === "number") return tr(`${fmtNum(n)}건`, fmtNum(n));
+        return advSummaryPending() ? GOV_PENDING : fallback;
+      };
+
       const foundText = (n) => (typeof n === "number" ? tr(`탐지 ${fmtNum(n)}`, `${fmtNum(n)} found`) : "");
 
       const FW_GROUPS = [
@@ -211,7 +217,7 @@
           const items = [
             makeRailItem(tr("통합 요약 홈", "Overview Home"), null, "", true, () => activateRulesRail("rules-overview")),
             makeRailItem(tr("탐지 규칙", "Detection Rules"), rulesTotalPending() ? GOV_PENDING : (foundText(rulesLiveDetectedTotal) || fmtNum(rulesTotal)), rulesLiveDetectedTotal > 0 ? "is-alert" : "", false, () => activateRulesRail("rules-all", { resetFilters: true })),
-            makeRailItem(tr("필수 관제", "Mandatory Monitoring"), document.getElementById("govTabCountMandatory")?.textContent?.trim() || "-", "", false, () => activateRulesRail("mandatory-monitoring")),
+            makeRailItem(tr("필수 관제", "Mandatory Monitoring"), fmtNum(window.__govMandatoryMonitoring?.total() ?? null), "", false, () => activateRulesRail("mandatory-monitoring")),
             makeRailItem(
               tr("표준 기준 평가 12종", "Standard Frameworks"),
               totals.auto_violated > 0 ? tr(`위반 ${fmtNum(totals.auto_violated)}`, `${fmtNum(totals.auto_violated)} fail`) : (fwSummaryPending() ? GOV_PENDING : "12"),
@@ -228,7 +234,7 @@
             ),
             makeRailItem(
               tr("Azure 권장 조치", "Azure Advisor"),
-              railCount("govAdvWafCount", "WAF", advSummaryPending()),
+              advisorCountText("WAF"),
               "",
               false,
               () => activateRulesRail("adv-waf", { resetFilters: true })
@@ -378,9 +384,7 @@
           const advCache = window.__govAdvisorSummaryCache || {};
           const ovPillars = Array.isArray(advCache.overview?.pillars) ? advCache.overview.pillars : [];
           const findPillar = (id) => ovPillars.find((p) => p.pillar === id);
-          const totalActive = advCache.totalActiveRecs != null
-            ? tr(`${fmtNum(advCache.totalActiveRecs)}건`, `${fmtNum(advCache.totalActiveRecs)}`)
-            : railCount("govAdvWafCount", null, advSummaryPending());
+          const totalActive = advisorCountText(null);
 
           const pillars = [
             { id: "all", ko: "전체 영역 (5대)", en: "All 5 Pillars" },
@@ -472,12 +476,6 @@
             advSummaryRequest = null;
             advSummarySettled = true;
             if (res && res.ok && res.data) advSummaryCache = res.data.data || res.data;
-            const advCount = document.getElementById("govAdvWafCount");
-            const advActive = advSummaryCache?.summary?.active_recommendations;
-            if (advCount && advCount.hidden && typeof advActive === "number") {
-              advCount.textContent = tr(`${fmtNum(advActive)}건`, fmtNum(advActive));
-              advCount.hidden = false;
-            }
             refreshOverviewParts();
             return advSummaryCache;
           });

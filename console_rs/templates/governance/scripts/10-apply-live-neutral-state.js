@@ -31,8 +31,6 @@
         // Without the API client no request can answer, so nothing may stay on its skeleton.
         if (isNotMeasured && !window.fdaiV1Live) secPostureSettled = true;
         selectedRuleId = "";
-        const tabSecEl = document.getElementById("govTabCountSecurity");
-        if (tabSecEl) { tabSecEl.textContent = "-"; tabSecEl.hidden = true; }
         ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
           const el = document.getElementById(id);
           if (el) el.textContent = "-";

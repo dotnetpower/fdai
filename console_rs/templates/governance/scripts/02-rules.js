@@ -145,7 +145,6 @@
       const enabledCnt = RULES.filter((r) => r.enabled).length;
       const disabledCnt = RULES.length - enabledCnt;
       const badge = document.getElementById("govRulePolicySummaryBadge");
-      const tabRules = document.getElementById("govTabCountRules");
       const railAll = document.getElementById("govRailCountAll");
       const cntDetected = document.getElementById("govCountDetected");
       const detectedText = rulesLiveDetectedTotal == null ? "-" : Number(rulesLiveDetectedTotal).toLocaleString("ko-KR");
@@ -158,7 +157,6 @@
       const subShieldLoadedCnt = RULES.filter((r) => r.source === "Subscription Shield" || String(r.id || "").startsWith("sub-shield.")).length;
       if (rulesLiveTotal == null) {
         setBadgeEl(badge, "neutral", rulesLiveStatusText || "운영 규칙 확인 중...", true);
-        if (tabRules) tabRules.textContent = "-";
         if (railAll) railAll.textContent = "-";
         if (cntMand) cntMand.textContent = "-";
         if (cntOptOn) cntOptOn.textContent = "-";
@@ -183,8 +181,6 @@
         true
       );
       const fmtCount = (n) => Number(n).toLocaleString("ko-KR");
-      // The tab counts what was found. The size of the catalog would read as a number of problems.
-      if (tabRules) tabRules.textContent = rulesLiveDetectedTotal == null ? "-" : `탐지 ${detectedText}`;
       if (railAll) railAll.textContent = fmtCount(dispTotal);
       if (cntMand) cntMand.textContent = fmtCount(dispMand);
       if (cntOptOn) cntOptOn.textContent = fmtCount(dispOptOn);

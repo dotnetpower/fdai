@@ -587,11 +587,6 @@
         $("govMandatoryReadinessLink").textContent = tr("탐지 준비 상태 보기", "View detection readiness");
         $("govTabLabelMandatory").textContent = tr("필수 관제", "Mandatory monitoring");
         $("govRulesSectionTabs").setAttribute("aria-label", tr("운영 규칙 영역", "Rules sections"));
-        const tab = $("govTabCountMandatory");
-        if (tab && catalog) {
-          tab.textContent = String(catalog.total);
-          tab.hidden = false;
-        }
         renderLive();
         renderSummary();
         renderFilterBar();
@@ -716,5 +711,5 @@
         render();
       });
 
-      return { show, hide, loadCount, resetFilters, railGroups, railNote, selection };
+      return { show, hide, loadCount, total: () => catalog?.total ?? null, resetFilters, railGroups, railNote, selection };
     })();

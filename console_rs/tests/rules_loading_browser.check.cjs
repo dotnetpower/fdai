@@ -89,10 +89,12 @@ const SCENARIOS = {
     page.release.posture();
     await page.waitForFunction((s) => /279 CVE/.test(document.querySelectorAll(s)[2].innerText), TILES);
     assert.match(await page.locator(TILES).nth(2).locator(".cs-kpi-val").innerText(), /^279 CVE/, "the published list is not the headline");
-    assert.match(await text(page, "#govTabCountSecurity"), /^탐지 279$/);
+    assert.match(await text(page, "#govRulesSideRail"), /탐지 279/);
     page.release.rules();
     await page.waitForFunction(() => !document.querySelector("#govRulesOverviewPane .cs-skeleton, #govRulesSideRail .cs-skeleton"));
-    assert.match(await text(page, "#govTabCountRules"), /^탐지 26$/);
+    // The left menu carries the counts; the tabs above it carry names only.
+    assert.match(await text(page, "#govRulesSideRail"), /탐지 26[\s\S]*32건/);
+    assert.doesNotMatch(await text(page, "#govRulesSectionTabs"), /\d/);
     assert.deepEqual(page.errors, []);
   },
   async "a request that fails ends its skeleton and says so"(browser, origin) {
@@ -167,8 +169,8 @@ const SCENARIOS = {
     await ready(page);
     page.release.rules();
     page.release.posture();
-    await page.waitForFunction(() => /^26 found$/.test(document.getElementById("govTabCountRules").innerText));
-    await page.waitForFunction(() => /^279 found$/.test(document.getElementById("govTabCountSecurity").innerText));
+    await page.waitForFunction(() => /Violations found\s*26\b/.test(document.getElementById("govRulesSideRail").innerText));
+    assert.doesNotMatch(await text(page, "#govRulesSectionTabs"), /\d/);
     // A text without an English version once kept the translator busy for minutes.
     const start = Date.now();
     for (let i = 0; i < 20; i += 1) {
@@ -190,9 +192,10 @@ const SCENARIOS = {
   async "reduced motion keeps the shape and stops the shimmer"(browser, origin) {
     const page = await open(browser, origin, { held: ["summary"], reducedMotion: "reduce" });
     await ready(page);
-    const row = page.locator("#govOverviewFwDistList .cs-skeleton").first();
-    await row.waitFor();
-    assert.equal(await row.evaluate((e) => getComputedStyle(e).animationName), "none");
+    const selector = "#govOverviewFwDistList .cs-skeleton";
+    await page.waitForSelector(selector);
+    // Read in one step: a redraw in between would leave a detached row without a style.
+    assert.equal(await page.evaluate((s) => getComputedStyle(document.querySelector(s)).animationName, selector), "none");
   },
 };
 
