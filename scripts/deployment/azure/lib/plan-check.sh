@@ -5,14 +5,15 @@
 # One Azure answer is not enough, so the check asks in three ways:
 #   policy    Azure Policy, for each planned resource. The deployment validation lets some denials pass.
 #   plan      Deployment validation of all resources together: names, regions, sizes, quota.
-#   services  Limits that neither of them reports, such as a region closed for PostgreSQL.
+#   services  Limits that neither of them reports, such as a region closed for PostgreSQL, or a name that is in
+#             use in Azure. The deployment validation accepts the name of a deleted Key Vault, for example.
 #
 # Each result is one line: FDAI_PLAN_CHECK_JSON={id, status, detail}. Status is pass, warn, fail or
 # unverified. The planned names and settings come from the variables of deploy-console-azure.sh.
 # deploy-lifecycle-hub-azure.sh sets the same variables for its resources, and three of its own:
 #   FDAI_PLAN_APP    the container app. Only this app makes the resource group a running installation.
 #   FDAI_PLAN_IMAGE  the image that Container Apps pulls without a sign-in. An empty value is a finding, and
-#                    FDAI_PLAN_IMAGE_PROBLEM says why: unreadable, unsigned or built.
+#                    FDAI_PLAN_IMAGE_PROBLEM says why: unreadable, unsigned, built or unknown.
 #   FDAI_PLAN_VNET   0 when the installation creates no VNet.
 # An empty ACR_NAME plans no container registry.
 # The Lifecycle Hub never takes over resources of FDAI, so a planned name that FDAI uses is a finding too.
@@ -28,7 +29,7 @@ _fdai_plan_rest() { timeout "${FDAI_PLAN_CHECK_TIMEOUT:-60}" az rest -o json --o
 fdai_plan_aks_vm_size() {
   local answer offered size
   answer="$(_fdai_plan_rest --method get --url "$(_fdai_plan_arm)/subscriptions/$1/providers/Microsoft.Compute/skus?api-version=2021-07-01&\$filter=location%20eq%20'$2'" 2>/dev/null \
-    | jq -r '[.value[] | select(.resourceType == "virtualMachines")] | length, (.[] | select(((.restrictions // []) | length) == 0) | .name)' 2>/dev/null)" || return 2
+    | jq -r '[.value[] | select(.resourceType == "virtualMachines")] | length, ([.[] | select((.restrictions // []) | all(.type == "Zone"))] | sort_by((.restrictions // []) | length)[] | .name)' 2>/dev/null)" || return 2
   [[ "$answer" =~ ^[1-9] ]] || return 2
   offered="$(tail -n +2 <<<"$answer")"
   for size in $FDAI_AKS_VM_SIZES; do
@@ -307,6 +308,65 @@ _fdai_plan_owner() {
   fi
 }
 
+# Is a planned name free that must be unique in all of Azure? The installation would find that out only when it
+# creates the resource. $3 holds the types that the resource group already has under the planned names.
+_fdai_plan_names() {
+  local sub="$1" resources="$2" have="$3" dir type name api file own group deleted fails="" notes="" unread="" n=0
+  dir="$(mktemp -d)"
+  while IFS=$'\t' read -r type name; do
+    grep -Fixq "$type" <<<"$have" && continue
+    case "${type##*/}" in
+      registries) api=2023-07-01 ;; storageAccounts) api=2023-01-01 ;; vaults) api=2022-07-01 ;; flexibleServers) api=2022-12-01 ;; *) continue ;;
+    esac
+    n=$((n + 1))
+    printf '%s\t%s\n' "$type" "$name" >"$dir/$n.name"
+    { _fdai_plan_rest --method post --url "$(_fdai_plan_arm)/subscriptions/${sub}/providers/${type%%/*}/checkNameAvailability?api-version=${api}" \
+        --headers Content-Type=application/json --body "$(jq -cn --arg name "$name" --arg type "$type" '{name: $name, type: $type}')" >"$dir/$n.out" 2>/dev/null || true; } &
+  done < <(jq -r '.[] | [.type, .name] | @tsv' <<<"$resources")
+  wait
+  for file in "$dir"/*.name; do
+    [[ -e "$file" ]] || continue
+    IFS=$'\t' read -r type name <"$file"
+    case "$(jq -r '"\(.nameAvailable) \(.reason // "")"' "${file%.name}.out" 2>/dev/null || true)" in
+      "true "*) continue ;;
+      "false AlreadyExists") ;;
+      "false "*) fails+="${fails:+ }${name}: Azure does not allow this name."; continue ;;
+      *) unread+="${unread:+, }${name}"; continue ;;
+    esac
+    if ! own="$(az resource list --subscription "$sub" --name "$name" --resource-type "$type" --query '[0].id' -o tsv --only-show-errors 2>/dev/null </dev/null)"; then
+      unread+="${unread:+, }${name}"
+      continue
+    fi
+    if [[ -n "$own" ]]; then
+      group="$(sed -E 's|.*/resourceGroups/([^/]+)/.*|\1|I' <<<"$own")"
+      if [[ "${group,,}" == "${RG,,}" ]]; then continue
+      elif [[ "$type" == */registries && -z "${FDAI_PLAN_APP:-}" ]]; then notes+="${notes:+ }${name}: the installation shares this registry of the resource group ${group}."
+      else fails+="${fails:+ }${name}: the resource group ${group} uses this name."; fi
+      continue
+    fi
+    deleted=""
+    [[ "$type" != */vaults ]] || deleted="$(fdai_kv_deleted "$sub" "$name" || true)"
+    case "$(fdai_kv_deleted_use "$deleted" "$RG" "$REGION")" in
+      recover) notes+="${notes:+ }${name}: the installation recovers this deleted Key Vault." ;;
+      blocked)
+        fails+="${fails:+ }${name}: a deleted Key Vault of the resource group $(cut -f1 <<<"$deleted") in $(cut -f2 <<<"$deleted") keeps this name until $(cut -f3 <<<"$deleted")."
+        if [[ -n "${FDAI_PLAN_APP:-}" && "$(cut -f4 <<<"$deleted")" == "control-plane" ]]; then fails+=" It belongs to FDAI, so the Lifecycle Hub does not take it."
+        else fails+=" An installation in that resource group and region can recover it."; fi ;;
+      *) fails+="${fails:+ }${name}: another installation or another Azure customer uses this name." ;;
+    esac
+  done
+  rm -rf "$dir"
+  if [[ -n "$fails" ]]; then
+    fdai_net_check names fail "Azure cannot create resources with these names. ${fails} Enter other names, or choose another region."
+  elif [[ -n "$unread" ]]; then
+    fdai_net_check names unverified "Azure did not say whether these names are free: ${unread}."
+  elif [[ -n "$notes" ]]; then
+    fdai_net_check names warn "The installation uses names that exist already. ${notes}"
+  elif [[ "$n" -gt 0 ]]; then
+    fdai_net_check names pass "The names that must be unique in Azure are free."
+  fi
+}
+
 # A read-only lock stops every change. Azure reports it only when the change is made.
 _fdai_plan_locks() {
   local sub="$1" rg="$2" state="$3" scope locks
@@ -371,6 +431,7 @@ _fdai_plan_image() {
   local image="$1" host name ref dir code challenge realm service token=""
   if [[ -z "$image" ]]; then
     case "${FDAI_PLAN_IMAGE_PROBLEM:-}" in
+      unknown) fdai_net_check image fail "Azure did not say whether a Lifecycle Hub runs already, so its image could be replaced. Check the Azure sign-in and start again, or enter an image with its digest." ;;
       unsigned) fdai_net_check image fail "None of the newest Lifecycle Hub images in ${FDAI_HUB_IMAGE_REGISTRY} has an accepted signature. Enter an image with its digest, or try again later." ;;
       built) fdai_net_check image fail "The running Hub uses an image that was built from source. Enter an image with its digest, or build it from source again." ;;
       *) fdai_net_check image fail "This computer cannot read the newest Lifecycle Hub image from ${FDAI_HUB_IMAGE_REGISTRY}. Allow HTTPS to this address, or enter an image with its digest." ;;
@@ -413,12 +474,12 @@ _fdai_plan_image() {
 # Runs all checks at the same time, and prints every problem at once. Returns 1 when the installation would
 # fail. An installation also stops there, but only for findings that are certain.
 fdai_plan_check() {
-  local mode="$1" sub="$2" release="${3:-}" state bad=fail size="" resources dir rc=0 line vnet_id have="" found app fdai_app=0
+  local mode="$1" sub="$2" release="${3:-}" state bad=fail size="" resources dir rc=0 line vnet_id have="" found app fdai_app=0 ips vnets envs
   [[ "${FDAI_SKIP_PLAN_CHECK:-0}" != "1" && -n "$sub" && -n "$REGION" ]] || return 0
   vnet_id="/subscriptions/${sub}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/${RESOLVED_VNET_NAME:-none}"
   if [[ -n "${FDAI_PLAN_APP:-}" ]]; then
     state=new
-    if app="$(az containerapp show --subscription "$sub" -g "$RG" -n "$FDAI_PLAN_APP" --query '[id, tags."fdai:layer"]' -o tsv --only-show-errors 2>/dev/null </dev/null)"; then
+    if app="$(az resource show --ids "/subscriptions/${sub}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${FDAI_PLAN_APP}" --query '[id, tags."fdai:layer"]' -o tsv --only-show-errors 2>/dev/null </dev/null)"; then
       if grep -qw control-plane <<<"$app"; then fdai_app=1; else state=installed; fi
     fi
   else
@@ -456,9 +517,11 @@ fdai_plan_check() {
   if [[ -n "$release" ]]; then _fdai_plan_release "$release" >"$dir/6" & fi
   if [[ -n "${FDAI_PLAN_APP:-}" ]]; then _fdai_plan_owner "$sub" "$resources" "$found" "$fdai_app" >"$dir/11" & fi
   if [[ -n "${FDAI_PLAN_IMAGE+x}" ]]; then _fdai_plan_image "$FDAI_PLAN_IMAGE" >"$dir/10" & fi
-  if [[ "$have" != *Microsoft.App/managedEnvironments* && "$have" != *publicIPAddresses* ]]; then
-    fdai_ready_limits "$sub" "$REGION" "$([[ "${EGRESS_MODE:-}" == "nat" ]] && echo 1 || echo 0)" >"$dir/9" &
-  fi
+  _fdai_plan_names "$sub" "$resources" "$have" >"$dir/12" &
+  # Only new resources count toward a limit.
+  read -r ips vnets envs < <(jq -r --arg have "$have" '($have | split("\n")) as $have | [.[].type | select(IN($have[]) | not)]
+    | [("publicIPAddresses", "virtualNetworks", "managedEnvironments") as $t | map(select(endswith("/" + $t))) | length] | @tsv' <<<"$resources")
+  if (( ips + vnets + envs > 0 )); then fdai_ready_limits "$sub" "$REGION" "$ips" "$vnets" "$envs" >"$dir/9" & fi
   wait
   rc=0
   while IFS= read -r line; do

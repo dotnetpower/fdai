@@ -98,3 +98,22 @@ fn shown_names_are_the_names_of_the_deploy_script() {
         }
     }
 }
+
+#[test]
+fn the_shown_hub_command_has_the_network_options_of_the_executed_one() {
+    let mut s = super::super::new_bootstrap_session(super::super::BootstrapDefaults::public_network());
+    s.select_install_target("lifecycle-hub");
+    s.network_access_mode = String::from("private-backends");
+    s.vnet_cidr = Some(String::from("10.9.8.0/24"));
+    s.private_dns_mode = String::from("existing");
+    s.private_dns_resource_group = Some(String::from("rg-dns(hub)"));
+    s.egress = crate::hub_bootstrap_egress::EgressProfile::parse(Some("nat"), None, None).unwrap();
+    s.hub_entra_tenant_id = Some(String::from(SUB));
+    s.hub_entra_client_id = Some(String::from(SUB));
+    s.hub_entra_operator_ids = Some(String::from(SUB));
+    let shown = super::super::always_on::cli_suffix(&s, Some("vnet-ops"), &[]);
+    assert_eq!(
+        shown,
+        format!(" --vnet-name vnet-ops --vnet-cidr 10.9.8.0/24 --network-mode private-backends --private-dns-mode existing --private-dns-rg \"rg-dns(hub)\" --egress-mode nat --entra-operator-ids {SUB}")
+    );
+}

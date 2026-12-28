@@ -929,6 +929,7 @@ pub fn prepare_exec_spec_with_target(
     })
 }
 
+#[derive(Default)]
 pub struct LifecycleHubExecTarget<'a> {
     pub region: &'a str,
     pub database_placement: &'a str,

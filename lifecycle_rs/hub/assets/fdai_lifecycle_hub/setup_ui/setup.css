@@ -117,6 +117,7 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 /* Minimal Top Bar (aligned with Release Hub & Lifecycle Hub workspace-bar) */
 .masthead { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 12px; min-height: 52px; padding: 6px max(24px, calc((100% - 1200px) / 2)); border-bottom: 1px solid var(--setup-rule); background: color-mix(in srgb, var(--setup-surface) 92%, transparent); backdrop-filter: blur(8px); position: sticky; top: 0; z-index: 20; }
 .brand-wrap, .masthead-controls { display: flex; align-items: center; flex-wrap: nowrap; gap: 8px; min-width: 0; }
+.masthead .meta-tag { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .brand-logo { width: 24px; height: 24px; object-fit: contain; border-radius: 5px; flex: 0 0 24px; }
 .brand-dot { width: 24px; height: 24px; border-radius: 5px; background: var(--setup-primary-bg); color: var(--setup-primary-text); display: inline-grid; place-items: center; font-size: 12px; font-weight: 700; flex: 0 0 24px; }
 .brand-stack { display: grid; gap: 1px; line-height: 1.2; flex-shrink: 0; }

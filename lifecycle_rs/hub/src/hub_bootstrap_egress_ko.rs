@@ -116,6 +116,20 @@ const DETAILS: &[(&str, &str)] = &[
     ("The running Hub uses an image that was built from source. Enter an image with its digest, or build it from source again.", "실행 중인 Hub가 소스에서 빌드한 이미지를 사용합니다. 이미지를 다이제스트와 함께 입력하거나 소스에서 다시 빌드하세요."),
     ("This computer cannot read the newest Lifecycle Hub image from {}. Allow HTTPS to this address, or enter an image with its digest.", "이 컴퓨터에서 {0}의 최신 Lifecycle Hub 이미지를 읽을 수 없습니다. 이 주소로 HTTPS 연결을 허용하거나 이미지를 다이제스트와 함께 입력하세요."),
     ("The image {} was not checked, because its name has no registry address.", "{0} 이미지는 이름에 레지스트리 주소가 없어 확인하지 않았습니다."),
+    ("Azure did not say whether a Lifecycle Hub runs already, so its image could be replaced. Check the Azure sign-in and start again, or enter an image with its digest.", "이미 실행 중인 Lifecycle Hub가 있는지 Azure에서 확인하지 못했습니다. 그대로 진행하면 실행 중인 이미지가 바뀔 수 있습니다. Azure 로그인을 확인하고 다시 시작하거나, 이미지를 다이제스트와 함께 입력하세요."),
+    ("Azure cannot create resources with these names. {} Enter other names, or choose another region.", "Azure에서 이 이름으로 리소스를 만들 수 없습니다. {0} 다른 이름을 입력하거나 다른 리전을 선택하세요."),
+    ("Azure did not say whether these names are free: {}.", "이 이름을 쓸 수 있는지 Azure에서 확인하지 못했습니다: {0}"),
+    ("The installation uses names that exist already. {}", "이미 있는 이름을 그대로 씁니다. {0}"),
+    // One name of the texts above. They come later, because a text with several names also ends like one of these.
+    ("{}: Azure does not allow this name.", "{0}: Azure에서 허용하지 않는 이름입니다."),
+    ("{}: the installation shares this registry of the resource group {}.", "{0}: 리소스 그룹 {1}에 있는 이 레지스트리를 함께 씁니다."),
+    ("{}: the resource group {} uses this name.", "{0}: 리소스 그룹 {1}에서 쓰고 있는 이름입니다."),
+    ("{}: the installation recovers this deleted Key Vault.", "{0}: 삭제된 이 Key Vault를 복구해 씁니다."),
+    ("{}: a deleted Key Vault of the resource group {} in {} keeps this name until {}.", "{0}: {2} 리전의 리소스 그룹 {1}에서 삭제된 Key Vault가 {3}까지 이 이름을 차지합니다."),
+    ("It belongs to FDAI, so the Lifecycle Hub does not take it.", "FDAI의 Key Vault이므로 Lifecycle Hub에서 쓰지 않습니다."),
+    ("An installation in that resource group and region can recover it.", "같은 리소스 그룹과 리전에 설치하면 복구해 쓸 수 있습니다."),
+    ("{}: another installation or another Azure customer uses this name.", "{0}: 다른 설치나 다른 Azure 사용자가 쓰고 있는 이름입니다."),
+    ("The names that must be unique in Azure are free.", "Azure 전역에서 고유해야 하는 이름을 모두 쓸 수 있습니다."),
     ("The registry offers the image {} without a sign-in.", "로그인 없이 레지스트리에서 이미지를 받을 수 있습니다: {0}"),
     ("The registry has no image {}. Check the name and the digest.", "레지스트리에 이 이미지가 없습니다: {0}. 이름과 다이제스트를 확인하세요."),
     ("The registry gives the image {} only after a sign-in, and Container Apps pulls it without one. Use an image that is public.", "레지스트리가 로그인을 요구하는 이미지입니다: {0}. Container Apps는 로그인 없이 이미지를 받으므로 공개 이미지를 사용하세요."),
@@ -155,7 +169,12 @@ pub(crate) fn detail_ko(detail: &str) -> String {
         let Some(values) = capture(en, text) else { continue };
         let mut out = (*ko).to_string();
         for (i, value) in values.iter().enumerate() {
-            out = out.replace(&format!("{{{i}}}"), value);
+            // A value can hold sentences of its own, one for each name.
+            let value = value.split_inclusive(". ").map(|part| {
+                let text = part.trim_end();
+                detail_ko(text) + &part[text.len()..]
+            });
+            out = out.replace(&format!("{{{i}}}"), &value.collect::<String>());
         }
         return out + suffix;
     }
@@ -178,6 +197,14 @@ mod tests {
             "a.example: HTTPS 연결에 실패했습니다 (curl 종료 코드 56). 이 채널은 선택 사항입니다."
         );
         assert_eq!(detail_ko("vnet-hub in subscription sub-1 (10.0.0.0/16, 10.1.0.0/16)"), "vnet-hub · 구독 sub-1 · 주소 대역 10.0.0.0/16, 10.1.0.0/16");
+        assert_eq!(
+            detail_ko("Azure cannot create resources with these names. kv-a: a deleted Key Vault of the resource group rg-old in koreacentral keeps this name until 2027-03-01. An installation in that resource group and region can recover it. st1: the resource group rg-b uses this name. Enter other names, or choose another region."),
+            "Azure에서 이 이름으로 리소스를 만들 수 없습니다. kv-a: koreacentral 리전의 리소스 그룹 rg-old에서 삭제된 Key Vault가 2027-03-01까지 이 이름을 차지합니다. 같은 리소스 그룹과 리전에 설치하면 복구해 쓸 수 있습니다. st1: 리소스 그룹 rg-b에서 쓰고 있는 이름입니다. 다른 이름을 입력하거나 다른 리전을 선택하세요."
+        );
+        assert_eq!(
+            detail_ko("The installation uses names that exist already. kv-a: the installation recovers this deleted Key Vault. crx: the installation shares this registry of the resource group rg-b."),
+            "이미 있는 이름을 그대로 씁니다. kv-a: 삭제된 이 Key Vault를 복구해 씁니다. crx: 리소스 그룹 rg-b에 있는 이 레지스트리를 함께 씁니다."
+        );
         assert_eq!(detail_ko("A new message."), "A new message.");
     }
 

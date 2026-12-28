@@ -413,6 +413,7 @@ fn check_label(id: &str) -> (String, String) {
         "node-size" => ("AKS node size", "AKS 노드 크기"),
         "release" => ("Release and images", "릴리스와 이미지"),
         "image" => ("Container image", "컨테이너 이미지"),
+        "names" => ("Names that must be unique in Azure", "Azure 전역 고유 이름"),
         "owner" => ("Resources of FDAI", "FDAI 리소스와 겹침"),
         "locks" => ("Resource locks", "리소스 잠금"),
         "tools" => ("Tools on this computer", "이 컴퓨터의 도구"),
@@ -612,6 +613,10 @@ pub fn network_gate(
     }
 }
 
+/// The always-on Hub pulls its image from this registry at every start. Same hosts as `fdai_hub_image_hosts`
+/// in `hub-image.sh` for a published image.
+pub const HUB_IMAGE_HOSTS: [&str; 2] = ["crfdairh2610release.azurecr.io", "crfdairh2610release.koreacentral.data.azurecr.io"];
+
 /// Hosts the live probe tests from inside the spoke. Same list as `fdai_net_channels` in
 /// `network-egress.sh`; a test compares both. Returns `(required, host)`.
 #[must_use]
@@ -621,9 +626,11 @@ pub fn egress_channels(
     arm_host: &str,
     graph_host: &str,
     release_hub_host: &str,
+    image_hosts: &[&str],
 ) -> Vec<(bool, String)> {
     let mut out: Vec<(bool, String)> = [aad_host, arm_host, graph_host, "mcr.microsoft.com", release_hub_host]
         .into_iter()
+        .chain(image_hosts.iter().copied())
         .filter(|h| !h.is_empty())
         .map(|h| (true, h.to_string()))
         .collect();
@@ -668,6 +675,7 @@ pub fn egress_rules(
         cloud.arm_host(),
         cloud.graph_host(),
         release_hub_host,
+        if input.install_target == "lifecycle-hub" { &HUB_IMAGE_HOSTS } else { &[] },
     );
     let hosts = |required: bool| -> Vec<String> {
         channels.iter().filter(|(r, _)| *r == required).map(|(_, h)| h.clone()).collect()

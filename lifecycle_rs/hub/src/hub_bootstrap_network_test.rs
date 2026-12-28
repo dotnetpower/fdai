@@ -320,6 +320,7 @@ fn preflight_args(s: &BootstrapSessionState) -> Option<Vec<String>> {
         ("--vnet-id", vnet_id.as_str()),
         ("--resource-group", vnet_id.split('/').nth(4).unwrap_or("")),
         ("--region", s.region.as_str()),
+        ("--runtime", if s.install_target != "lifecycle-hub" && s.runtime_platform == "aks" { "aks" } else { "" }),
         ("--entra-app-id", s.console_entra_app_id.as_deref().unwrap_or("")),
     ] {
         if !value.trim().is_empty() {

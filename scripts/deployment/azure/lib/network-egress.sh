@@ -678,7 +678,8 @@ fdai_net_assert_public_ips() {
 }
 
 # Outbound channels a spoke needs, one "required|host" per line. The Hub whitelist manifest lists
-# the same hosts for firewall requests (hub_bootstrap_whitelist.rs).
+# the same hosts for firewall requests (hub_bootstrap_whitelist.rs). Arguments after the second one are more
+# required hosts, such as the registry that the workload pulls its image from.
 fdai_net_channels() {
   local runtime="$1" release_hub="${2:-}" host
   for host in "${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}" "${FDAI_ARM_ENDPOINT:-https://management.azure.com}" \
@@ -686,6 +687,7 @@ fdai_net_channels() {
     host="${host#*://}"; host="${host%%/*}"; host="${host%%:*}"
     [[ -n "$host" ]] && echo "1|${host}"
   done
+  for host in "${@:3}"; do echo "1|${host}"; done
   echo "0|global.handler.control.monitor.azure.com"
   if [[ "$runtime" == "aks" ]]; then
     printf '1|%s\n' packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com
@@ -846,7 +848,7 @@ fdai_net_azure_facts() {
 }
 
 # Test every channel from inside the spoke with a temporary container that has no public IP.
-#   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL
+#   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL [MORE HOSTS...]
 fdai_net_probe() {
   local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" read_now logs_error="" rc=0 start prefix="${4##*/}" err shown="" line deadline
   if (( prefix > 24 )); then
@@ -863,7 +865,7 @@ fdai_net_probe() {
       --address-prefixes "$(( start >> 24 & 255 )).$(( start >> 16 & 255 )).$(( start >> 8 & 255 )).$(( start & 255 ))/28" \
       --default-outbound-access false --delegations Microsoft.ContainerInstance/containerGroups "${EGRESS_SUBNET_ARGS[@]}" -o none
   fi
-  script="$(fdai_net_probe_script "$runtime" "$release_hub" | base64 | tr -d '\n')"
+  script="$(fdai_net_probe_script "$runtime" "$release_hub" "${@:7}" | base64 | tr -d '\n')"
   err="$(mktemp)"
   if az container create -g "$rg" -n "$name" -l "$region" --image "${FDAI_PROBE_IMAGE:-mcr.microsoft.com/azurelinux/base/core:3.0}" \
     --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \

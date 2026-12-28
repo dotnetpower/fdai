@@ -1837,6 +1837,9 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
   await expect(page.locator("#configuration-fields")).toBeEnabled();
   await expect(page.locator("#console-allowed-cidrs")).toHaveValue("");
+  await expect(page.locator("#card-target-console")).toHaveClass(/is-selected/);
+  await expect(page.locator("#console-runtime-field")).toBeVisible();
+  await expect(page.locator("#hub-entra-config-card")).toBeHidden();
 
   // 3b. Clicking #reset while `phase === "ready"` (Step 3 recovery box when console_url is absent)
   //     also sends `clear_target: true` and clears stale target inputs.
@@ -2206,6 +2209,7 @@ test("names of the last plan are shown, sent again, and can be forgotten", async
   await expect(page.locator("#tc-subnet")).toHaveValue("sbn");
   await expect(page.locator("#region")).toHaveValue("japaneast");
   await expect(page.locator("#vnet-name")).toHaveValue("vnet-acme-shared");
+  await expect(page.locator('#naming-preview-body input[data-resource-key="vnet"]')).toHaveValue("vnet-acme-shared");
   await expect(page.locator("#naming-disclosure")).not.toHaveAttribute("open", "");
   await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
@@ -2280,6 +2284,59 @@ test("the always-on Hub takes no name of the FDAI plan, and each target keeps it
   await expect(page.locator("#naming-org")).toHaveValue("acme");
 });
 
+test("a name that is reset stays reset for its own target", async ({ page }) => {
+  const base = idle();
+  const app = await fixture(page, {
+    ...base,
+    guided_profile: {
+      ...base.guided_profile, install_target: "lifecycle-hub", region: "koreacentral",
+      resource_group: null, resource_group_mode: "auto", vnet_name: null, vnet_name_mode: "auto",
+      other_target_names: { resource_group: "rg-acme-fdai", vnet_name: "vnet-acme-fdai", naming: { mode: "caf" } },
+    },
+  });
+  await app.open();
+  await page.locator("#card-target-console").click();
+  await page.locator("#vnet-disclosure > summary").click();
+  await page.locator("#rg-reset-btn").click();
+  await page.locator("#vnet-reset-btn").click();
+  const names = async () => {
+    await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aca-koreacentral");
+    await expect(page.locator("#vnet-name")).not.toHaveValue("vnet-acme-fdai");
+  };
+  await names();
+  await app.refresh();
+  await names();
+  await page.locator("#card-target-hub").click();
+  await page.locator("#card-target-console").click();
+  await names();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.payload).toMatchObject({ install_target: "console", resource_group: "", vnet_name: "" });
+});
+
+test("the always-on Hub shows its image, and no edition, owner or release of the Console", async ({ page }) => {
+  const app = await fixture(page);
+  await app.open();
+  const consoleOnly = ["#group-access", "#release-version-field", "#rail-edition-val"];
+  await page.locator("#optional-fields-disclosure > summary").click();
+  for (const id of consoleOnly) await expect(page.locator(id)).toBeVisible();
+  await page.locator("#card-target-hub").click();
+  for (const id of consoleOnly) await expect(page.locator(id)).toBeHidden();
+
+  const target = { install_target: "lifecycle-hub", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "koreacentral", resource_group: "rg-fdai-hub-krc" };
+  const review = (hubImage: string | null) => ({
+    ...idle(), phase: "review", request_id: "req-hub", guided_profile: { ...guidedProfile, install_target: "lifecycle-hub" },
+    review: { ...exactReview(), target: { ...target, hub_image: hubImage }, planned_resources: [{ key: "key_vault", name: "kv-fdai-hub-krc", label: "Hub Key Vault", valid: true }] },
+  });
+  app.set(review(null));
+  await app.open();
+  await expect(page.locator("#launch-version")).toHaveText("Newest signed Hub image");
+  await expect(page.locator("#review-target-resources")).toHaveText("Hub Key Vault");
+  app.set(review(`reg.example.com/fdai-lifecycle-hub@sha256:${"a".repeat(64)}`));
+  await app.open();
+  await expect(page.locator("#launch-version")).toHaveText("fdai-lifecycle-hub@sha256:aaaaaaaaaaaa");
+});
+
 test("private endpoints are the default, and the plan button says what it waits for", async ({ page }) => {
   const app = await fixture(page, { ...idle(), guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends" } });
   await app.open();
@@ -2339,6 +2396,31 @@ test("a global name that Azure refuses stops the plan at its field", async ({ pa
   await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({ action: "install", payload: { naming: { overrides: { key_vault: "acme-fdai-kv2" } } } });
+});
+
+test("a name that was freed in Azure is asked again, and one plan is sent while Azure answers", async ({ page }) => {
+  const app = await fixture(page, idle());
+  const vault = (state: string) => [{ key: "key_vault", name: "kv", state, detail: "In use.", detail_ko: "In use." }];
+  app.setGlobalNames(vault("taken"));
+  await app.open();
+  await expect(page.locator("#global-names")).toContainText("Azure cannot create these names");
+  expect(app.availabilityAsks.at(-1)).not.toHaveProperty("renew");
+
+  const asks: Record<string, unknown>[] = [];
+  const answer = await hold(page, "**/setup/api/naming/availability", () => ({ names: vault("available") }));
+  page.on("request", request => { if (request.url().endsWith("/naming/availability")) asks.push(request.postDataJSON()); });
+  await page.locator("#install").click();
+  await answer.waiting;
+  await expect(page.locator("#install")).toBeDisabled();
+  await expect(page.locator("#install")).toHaveText("Checking with Azure...");
+  await expect(page.locator("#configuration-fields")).toHaveAttribute("disabled", "");
+  await page.locator("#install-form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  answer.release();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(asks).toHaveLength(1);
+  expect(asks[0]).toMatchObject({ renew: true });
+  await expect(page.locator("#install")).toHaveText("Next: Review plan →");
+  expect(app.posts).toHaveLength(1);
 });
 
 test("a plan continues when Azure cannot answer about global names", async ({ page }) => {

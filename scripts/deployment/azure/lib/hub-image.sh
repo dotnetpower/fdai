@@ -2,6 +2,8 @@
 # Finds the newest published Lifecycle Hub image that FDAI signed. Reads only.
 
 FDAI_HUB_IMAGE_REGISTRY="${FDAI_HUB_IMAGE_REGISTRY:-crfdairh2610release.azurecr.io}"
+# The registry sends the layers of an image from this address.
+FDAI_HUB_IMAGE_DATA_HOST="${FDAI_HUB_IMAGE_DATA_HOST:-crfdairh2610release.koreacentral.data.azurecr.io}"
 # The workflow that publishes and signs the Hub images.
 FDAI_HUB_IMAGE_SIGNER="${FDAI_IMAGE_SIGNER_IDENTITY:-https://github.com/dotnetpower/fdai/.github/workflows/hub-image-publish.yml@refs/heads/main}"
 
@@ -23,4 +25,13 @@ fdai_newest_hub_image() {
     fi
   done <<<"$tags"
   return 2
+}
+
+# Print the addresses that Container Apps needs for image $1, one per line. Without $1: for the newest published one.
+fdai_hub_image_hosts() {
+  local host="${1:-$FDAI_HUB_IMAGE_REGISTRY/}"
+  host="${host%%/*}"
+  [[ "$host" == *.* ]] || return 0
+  echo "$host"
+  [[ "$host" != "$FDAI_HUB_IMAGE_REGISTRY" ]] || echo "$FDAI_HUB_IMAGE_DATA_HOST"
 }

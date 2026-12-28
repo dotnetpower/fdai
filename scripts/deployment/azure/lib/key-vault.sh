@@ -72,6 +72,24 @@ fdai_kv_private_dns_zone() {
 
 fdai_kv_secret_uri() { printf '%s/secrets/%s' "$FDAI_KV_URI" "$1"; }
 
+# Print the resource group, region, end of the retention and "fdai:layer" tag of the deleted vault $2 in
+# subscription $1, separated by tabs. Nothing means that there is none, or that the account cannot list them.
+fdai_kv_deleted() {
+  az keyvault list-deleted --subscription "$1" --resource-type vault --query "[?name=='$2'] | [0].properties" -o json --only-show-errors </dev/null 2>/dev/null \
+    | jq -r 'select(. != null) | [(.vaultId | split("/")[4]), .location, ((.scheduledPurgeDate // "-")[0:10]), (.tags["fdai:layer"] // "")] | @tsv' 2>/dev/null
+}
+
+# What the line $1 of fdai_kv_deleted means for resource group $2 and region $3: recover, blocked or none. The
+# Lifecycle Hub (FDAI_PLAN_APP or HUB_APP_NAME is set) never takes a vault of FDAI.
+fdai_kv_deleted_use() {
+  local group region layer
+  [[ -n "$1" ]] || { echo none; return 0; }
+  IFS=$'\t' read -r group region _ layer <<<"$1"
+  if [[ "${group,,}" != "${2,,}" || "${region,,}" != "${3,,}" ]]; then echo blocked
+  elif [[ -n "${FDAI_PLAN_APP:-${HUB_APP_NAME:-}}" && "$layer" == "control-plane" ]]; then echo blocked
+  else echo recover; fi
+}
+
 # fdai_kv_ensure_vault <name> <region> <public|private> [az tag arguments...]
 # Creates the vault, or recovers the one that a deleted installation left behind in the same resource group.
 # Purge protection stays off unless KEY_VAULT_PURGE_PROTECTION=1: Azure can never turn it off again, and it
@@ -79,7 +97,7 @@ fdai_kv_secret_uri() { printf '%s/secrets/%s' "$FDAI_KV_URI" "$1"; }
 fdai_kv_ensure_vault() {
   local name="$1" region="$2" access="$3"
   shift 3
-  local json rc=0 err deleted deleted_id deleted_rg deleted_region
+  local json rc=0 err deleted deleted_rg deleted_region
   local -a purge=()
   [[ "${KEY_VAULT_PURGE_PROTECTION:-0}" == "1" ]] && purge=(--enable-purge-protection true)
   json="$(az_read keyvault show -g "$RG" -n "$name" -o json)" || rc=$?
@@ -90,13 +108,10 @@ fdai_kv_ensure_vault() {
   if [[ "$rc" -eq 3 ]]; then
     # A deleted vault keeps its name until its retention ends. Without permission to list deleted vaults,
     # the create call below reports the conflict.
-    deleted="$(az keyvault list-deleted --resource-type vault \
-      --query "[?name=='${name}'] | [0].{id:properties.vaultId,location:properties.location}" -o json </dev/null 2>/dev/null || true)"
-    deleted_id="$(jq -r '.id // empty' <<<"${deleted:-null}" 2>/dev/null || true)"
-    if [[ -n "$deleted_id" ]]; then
-      deleted_region="$(jq -r '.location // empty' <<<"$deleted")"
-      deleted_rg="$(sed -E 's|.*/resourceGroups/([^/]+)/.*|\1|I' <<<"$deleted_id")"
-      if [[ "${deleted_rg,,}" != "${RG,,}" || "${deleted_region,,}" != "${region,,}" ]]; then
+    deleted="$(fdai_kv_deleted "$SUB_ID" "$name" || true)"
+    if [[ -n "$deleted" ]]; then
+      IFS=$'\t' read -r deleted_rg deleted_region _ <<<"$deleted"
+      if [[ "$(fdai_kv_deleted_use "$deleted" "$RG" "$region")" == "blocked" ]]; then
         cat >&2 <<KV_NAME_EOF
 ERROR: the Key Vault name '${name}' still belongs to a deleted vault (resource group '${deleted_rg}', region '${deleted_region}').
 Choose another name with --key-vault-name <name>, or, if nobody needs the deleted secrets, remove that vault permanently and resume:

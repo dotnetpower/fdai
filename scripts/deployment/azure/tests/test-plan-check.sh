@@ -15,6 +15,7 @@ echo "$*" >>"$CALLS"
 body() { local a; for a in "$@"; do [[ "$a" != @* ]] || cat "${a#@}"; done; }
 case "$*" in
   *"length([?type"*) echo "${M_APPS:-0}" ;;
+  *"resource list"*"--name"*) [[ -z "${M_OWNFAIL:-}" ]] || exit 1; [[ -z "${M_OWN:-}" ]] || echo "/subscriptions/x/resourceGroups/$M_OWN/providers/t/n" ;;
   *"resource list"*) [[ -n "${M_TYPES:-}" ]] || exit 3; printf '%s\n' $M_TYPES | tr = '\t' ;;
   *checkPolicyRestrictions*)
     [[ -z "${M_NOPOLICY:-}" ]] || exit 1
@@ -27,15 +28,20 @@ case "$*" in
       '{value:[{restricted:$r,supportedServerEditions:[{supportedServerSkus:[{name:"Standard_D2ds_v5",supportedHaMode:$ha},{name:"Standard_B1ms"}]}]}]}' ;;
   *Microsoft.Compute/skus*)
     [[ -n "${M_SIZES+x}" ]] || exit 1
-    jq -cn --arg s "$M_SIZES" '{value:([{resourceType:"virtualMachines",name:"Standard_D2ds_v5",restrictions:[{type:"Location"}]}] + ($s|split(" ")|map(select(. != "")|{resourceType:"virtualMachines",name:.,restrictions:[]})))}' ;;
+    jq -cn --arg s "$M_SIZES" '{value:([{resourceType:"virtualMachines",name:"Standard_D2ds_v5",restrictions:[{type:"Location"},{type:"Zone"}]},{resourceType:"virtualMachines",name:"Standard_D2s_v5",restrictions:(if env.M_ZONED then [{type:"Zone"}] else [{type:"Location"}] end)}] + ($s|split(" ")|map(select(. != "")|{resourceType:"virtualMachines",name:.,restrictions:[]})))}' ;;
+  *checkNameAvailability*)
+    [[ -z "${M_NONAMES:-}" ]] || exit 1
+    if [[ -n "${M_TAKEN:-}" && "$*" == *"/providers/$M_TAKEN/"* ]]; then echo "{\"nameAvailable\":false,\"reason\":\"${M_REASON:-AlreadyExists}\"}"; else echo '{"nameAvailable":true}'; fi ;;
+  *"list-deleted"*) [[ -z "${M_DELETED:-}" ]] && echo null || IFS=, read -r g l t <<<"$M_DELETED"
+    [[ -z "${M_DELETED:-}" ]] || jq -cn --arg g "$g" --arg l "$l" --arg t "$t" '{vaultId:"/subscriptions/x/resourceGroups/\($g)/providers/Microsoft.KeyVault/vaults/v",location:$l,scheduledPurgeDate:"2027-03-01T00:00:00Z",tags:{"fdai:layer":$t}}' ;;
   *Authorization/locks*) jq -cn --arg l "${M_LOCK:-CanNotDelete}" '{value:[{name:"keep",properties:{level:$l}}]}' ;;
   *"private-dns zone list"*) printf '%s\n' ${M_ZONES:-} ;;
-  *"list-usages"*) echo '[{"name":{"value":"PublicIPAddresses"},"currentValue":20,"limit":20}]' ;;
-  *"Microsoft.App/locations"*) echo '{"value":[]}' ;;
+  *"list-usages"*) echo '[{"name":{"value":"PublicIPAddresses"},"currentValue":20,"limit":20},{"name":{"value":"VirtualNetworks"},"currentValue":'"${M_VNETS:-1}"',"limit":50}]' ;;
+  *"Microsoft.App/locations"*) echo '{"value":[{"name":{"value":"ManagedEnvironmentCount"},"currentValue":'"${M_ENVS:-1}"',"limit":15}]}' ;;
   *"extension show"*) [[ -z "${M_NOEXT:-}" ]] ;;
   *"vnet show"*|*"group show"*) exit 3 ;;
   *"flexible-server show"*) echo "${M_PGADMIN:-}" ;;
-  *"containerapp show"*) [[ -n "${M_HUB:-}" ]] && echo "$M_HUB" ;;
+  *"resource show"*Microsoft.App/containerApps/*) [[ -z "${M_HUBFAIL:-}" ]] || exit 1; [[ -n "${M_HUB:-}" ]] || exit 3; echo "$M_HUB" ;;
   *"get-access-token"*) [[ -z "${M_NOTOKEN:-}" ]] && echo secret-token ;;
   *"account show"*) echo 22222222-2222-2222-2222-222222222222 ;;
 esac
@@ -116,7 +122,7 @@ want_now() {
 
 clean="$(run dry-run aca)"
 [[ "$clean" == *"EXIT=0" && -z "$(rows <<<"$clean" | jq -c 'select(.status != "pass")')" ]] || fail "a plan without problems has findings: $clean"
-[[ "$(rows <<<"$clean" | jq -rs 'map(.id) | sort | join(" ")')" == "azure-limits database locks plan policy release tools" ]] || fail "missing checks: $clean"
+[[ "$(rows <<<"$clean" | jq -rs 'map(.id) | sort | join(" ")')" == "azure-limits database locks names plan policy release tools" ]] || fail "missing checks: $clean"
 echo "PASS plan without problems"
 
 want policy fail "'No public storage' -> kv-x (vaults)" 1 dry-run aca M_DENY=KeyVault/vaults
@@ -151,7 +157,28 @@ want node-size fail "none of the node sizes" 1 dry-run aks M_SIZES=
 want node-size pass "Standard_D2s_v4" 0 dry-run aks "M_SIZES=Standard_B2ms Standard_D2s_v4"
 want dns-zones fail "lacks these private DNS zones: privatelink.vaultcore.azure.net" 1 dry-run aca PRIVATE_DNS_MODE=existing PRIVATE_DNS_RG=rg-dns \
   "M_ZONES=privatelink.azurecr.io privatelink.postgres.database.azure.com"
+# A size with a limit for some zones works, because the cluster uses no zones. A size without limits comes first.
+want node-size pass "Standard_D2s_v5" 0 dry-run aks M_SIZES= M_ZONED=1
+want node-size pass "Standard_D2s_v5" 0 dry-run aks M_SIZES=Standard_B2ms M_ZONED=1
+# Only the limits of resources that the installation creates count.
+want azure-limits fail "ManagedEnvironmentCount 15/15" 1 dry-run aca M_ENVS=15
+want azure-limits pass "have room" 0 dry-run aks M_ENVS=15 M_SIZES=Standard_B2ms
+want azure-limits fail "VirtualNetworks 50/50" 1 dry-run aks M_VNETS=50 M_SIZES=Standard_B2ms
+want azure-limits pass "have room" 0 dry-run aca M_VNETS=50 NETWORK_MODE=public EGRESS_MODE=
 settle; echo "PASS services"
+
+# Names that must be unique in Azure. The deployment validation accepts all of these.
+want names pass "are free" 0 dry-run aca
+want names unverified "whether these names are free: crx" 0 dry-run aca M_NONAMES=1
+want names fail "kv-x: another installation or another Azure customer" 1 install aca M_TAKEN=Microsoft.KeyVault
+want names fail "kv-x: Azure does not allow this name." 1 dry-run aca M_TAKEN=Microsoft.KeyVault M_REASON=AccountNameInvalid
+want names fail "stx: the resource group rg-other uses this name." 1 dry-run aca M_TAKEN=Microsoft.Storage M_OWN=rg-other DATABASE_MODE=self-hosted
+want names warn "crx: the installation shares this registry of the resource group rg-other." 0 dry-run aca M_TAKEN=Microsoft.ContainerRegistry M_OWN=rg-other
+want names pass "are free" 0 dry-run aca M_TAKEN=Microsoft.KeyVault M_OWN=RG-X
+want names unverified "free: kv-x" 0 dry-run aca M_TAKEN=Microsoft.KeyVault M_OWNFAIL=1
+want names warn "kv-x: the installation recovers this deleted Key Vault." 0 dry-run aca M_TAKEN=Microsoft.KeyVault M_DELETED=RG-X,koreacentral,control-plane
+want names fail "of the resource group rg-old in koreacentral keeps this name until 2027-03-01" 1 dry-run aca M_TAKEN=Microsoft.KeyVault M_DELETED=rg-old,koreacentral
+settle; echo "PASS names"
 
 several="$(run dry-run aca M_PG=Enabled M_LOCK=ReadOnly M_DENY=KeyVault/vaults | rows | jq -rs '[.[] | select(.status == "fail") | .id] | sort | join(" ")')"
 [[ "$several" == "database locks policy" ]] || fail "all problems must show at once, got: $several"
@@ -159,7 +186,7 @@ several="$(run dry-run aca M_PG=Enabled M_LOCK=ReadOnly M_DENY=KeyVault/vaults |
 [[ "$(run install aca FDAI_SKIP_PLAN_CHECK=1 M_PG=Enabled)" == "EXIT=0" ]] || fail "the check cannot be skipped"
 # A stopped installation: its database and its network exist, so their limits say nothing.
 again="$(run install aca M_PG=Enabled EGRESS_MODE=nat "M_TYPES=Microsoft.DBforPostgreSQL/flexibleServers=psql-x Microsoft.Network/publicIPAddresses=PIP-ng-vnet-x" M_LOCK=CanNotDelete)"
-[[ "$again" == *"EXIT=0" && "$again" != *'"id":"database"'* && "$again" != *azure-limits* ]] || fail "a resumed installation stops for resources that exist: $again"
+[[ "$again" == *"EXIT=0" && "$again" != *'"id":"database"'* && "$again" != *'"id":"azure-limits","status":"fail"'* ]] || fail "a resumed installation stops for resources that exist: $again"
 want database fail "does not let this subscription" 1 install aca M_PG=Enabled "M_TYPES=Microsoft.DBforPostgreSQL/flexibleServers=psql-other"
 settle; echo "PASS all at once, running and resumed installations"
 
@@ -203,6 +230,9 @@ hub 1 owner fail "resources of FDAI: kv-fdai-hub-krc-$HASH, psql-fdai-hub-krc-$H
 hub 1 owner fail "resources of FDAI: psql-fdai-hub-krc-$HASH. Enter" "M_TYPES=$PG=" M_PGADMIN=fdaiadmin -- --hub-image "$IMAGE" --yes --database managed
 hub 1 owner fail "resources of FDAI: ca-fdai-hub-krc-$HASH. Enter" $'M_HUB=/subscriptions/x\ncontrol-plane' -- --hub-image "$IMAGE" --yes
 hub 1 owner fail "The resource group rg-shared holds FDAI" "M_TYPES=Microsoft.KeyVault/vaults=kv-other=control-plane" -- --hub-image "$IMAGE" --yes --resource-group rg-shared
+hub 0 names warn "recovers this deleted Key Vault" M_TAKEN=Microsoft.KeyVault M_DELETED=rg-ops,koreacentral,ops-bootstrap -- --hub-image "$IMAGE" --dry-run --resource-group rg-ops
+hub 1 names fail "It belongs to FDAI, so the Lifecycle Hub does not take it." M_TAKEN=Microsoft.KeyVault M_DELETED=rg-ops,koreacentral,control-plane -- --hub-image "$IMAGE" --yes --resource-group rg-ops
+hub 1 image fail "whether a Lifecycle Hub runs already" M_HUBFAIL=1 -- --yes
 hub 0 image pass "without a sign-in" -- --hub-image "$IMAGE" --dry-run
 hub 1 image fail "has no image" M_IMAGE=404 -- --hub-image "$IMAGE" --dry-run
 hub 1 image fail "only after a sign-in" M_IMAGE=401 -- --hub-image "$IMAGE" --yes
@@ -233,9 +263,15 @@ built="$(M_HUB="crown.azurecr.io/fdai-lifecycle-hub@sha256:1" bash "$SD/deploy-l
 [[ "$built" == *"No container image for the Lifecycle Hub (built)"* ]] || fail "a Hub built from source: $built"
 hub_line() { grep -nF -- "$1" "$SD/deploy-lifecycle-hub-azure.sh" | tail -n 1 | cut -d: -f1; }
 [[ "$(hub_line 'hub_plan_check install')" -lt "$(hub_line 'az provider register -n')" ]] || fail "the check must run before the first change of the Hub installation"
+# The network test creates no container app, so it needs no image. It tests the registry of the image instead.
+test_only="$(M_TAGS=none bash "$SD/deploy-lifecycle-hub-azure.sh" --subscription "$SUB" --region koreacentral --network-mode private-backends --egress-mode nat --prepare-network --dry-run 2>&1 | rows | jq -r .id)" || true
+[[ -n "$test_only" && "$test_only" != *image* ]] || fail "the network test asks for an image: $test_only"
+( source "$SD/lib/hub-image.sh"
+  [[ "$(fdai_hub_image_hosts "" | paste -sd' ')" == "crfdairh2610release.azurecr.io crfdairh2610release.koreacentral.data.azurecr.io" ]]
+  [[ "$(fdai_hub_image_hosts "$IMAGE")" == reg.example.com && -z "$(fdai_hub_image_hosts library/x)" ]] ) || fail "the addresses of the image"
 echo "PASS Lifecycle Hub installer"
 
-! grep -vE '^(containerapp show|postgres flexible-server show|group show|provider|version|resource|network|extension|account|rest -o json --only-show-errors --method (get|post)|rest --method (get|GET)) ?' "$CALLS" || fail "unexpected command"
+! grep -vE '^(keyvault list-deleted|containerapp show|postgres flexible-server show|group show|provider|version|resource|network|extension|account|rest -o json --only-show-errors --method (get|post)|rest --method (get|GET)) ?' "$CALLS" || fail "unexpected command"
 ! grep -E ' (create|update|delete|set|add|put|patch) ' "$CALLS" || fail "the check changes Azure"
 ! grep -q "shows the token" "$CALLS" || fail "a command line shows the token"
 echo "PASS only reads"

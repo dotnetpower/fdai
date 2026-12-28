@@ -44,20 +44,21 @@ fdai_ready_range() {
   fdai_net_check address-range pass "No other VNet in this subscription uses ${cidr}."
 }
 
-# Azure limits of a region that a new installation needs. $3 is the number of public IP addresses.
+# Azure limits of a region that a new installation needs. $3 is the number of public IP addresses, $4 of VNets
+# and $5 of Container Apps environments.
 fdai_ready_limits() {
-  local sub="$1" region="$2" ips="$3" net env name need used limit full="" unread=""
+  local sub="$1" region="$2" ips="$3" vnets="${4:-1}" envs="${5:-1}" net env name need used limit full="" unread=""
   net="$(az network list-usages --subscription "$sub" --location "$region" -o json --only-show-errors 2>/dev/null)" || unread=1
   env="$(az rest --method get --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${sub}/providers/Microsoft.App/locations/${region}/usages?api-version=2024-03-01" -o json --only-show-errors 2>/dev/null)" || unread=1
   while read -r name need; do
     [[ "$need" -gt 0 ]] || continue
     read -r used limit < <(jq -rs --arg n "$name" 'first(.[] | (if type == "object" then .value else . end)[]? | select(.name.value == $n) | "\(.currentValue | tonumber | floor) \(.limit | tonumber | floor)") // empty' <<<"${net:-[]} ${env:-[]}") || { used="" limit=""; continue; }
     if [[ -n "$limit" ]] && (( limit >= 0 && used + need > limit )); then full+="${full:+, }${name} ${used}/${limit}"; fi
-  done <<<"VirtualNetworks 1
+  done <<<"VirtualNetworks ${vnets}
 PublicIPAddresses ${ips}
 StandardSkuPublicIpAddresses ${ips}
 NatGateways ${ips}
-ManagedEnvironmentCount 1"
+ManagedEnvironmentCount ${envs}"
   if [[ -n "$full" ]]; then
     fdai_net_check azure-limits fail "An Azure limit in ${region} is used up: ${full}. Delete unused resources, request a higher quota, or choose another region."
   elif [[ -n "$unread" ]]; then

@@ -185,9 +185,13 @@ pub(super) fn handle_forget(ctx: &Arc<BootstrapContext>) -> Response {
     if let Some(path) = s.saved_names.path.as_deref() {
         remove(path);
     }
+    // The saved names belong to FDAI, also while the always-on Hub is selected.
+    let target = s.install_target.clone();
+    s.select_install_target("console");
     s.naming = NamingConvention::default();
     s.resource_group = None;
     s.vnet_name = None;
+    s.select_install_target(&target);
     s.region = s.saved_names.start_region.clone();
     s.saved_names.restored = false;
     s.push_log("info", "configure", "Saved names and region removed. Default names are used.");

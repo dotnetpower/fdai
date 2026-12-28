@@ -946,7 +946,7 @@
     baselineTitle: "Existing AKS resource baseline",
     baseline: "The read-only-console runtime profile still deploys the existing AKS infrastructure and its supporting resources. It is not a reduced-cost runtime. Review the actual resources and cost evidence in each plan.",
     prepareHelp: "The launcher fixes these defaults outside the browser. Review the target subscription, runtime, and target resource group, then continue to plan review.",
-    prepare: "Next: Review plan →", decision: "YOUR DECISION", 
+    prepare: "Next: Review plan →", preparePlanning: "Checking with Azure...", hubImageNewest: "Newest signed Hub image", decision: "YOUR DECISION",
     reviewPreapplyNote: "No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.",
     reviewTargetSubscription: "Azure subscription", reviewTargetRg: "Target resource group", reviewTargetRegion: "Azure region",
     reviewTargetRuntime: "Runtime & database", reviewTargetEdition: "Edition & artifacts", reviewTargetResources: "Azure resources",
@@ -1541,7 +1541,7 @@
     baselineTitle: "기존 AKS 리소스 구성",
     baseline: "read-only-console 런타임 프로파일도 기존 AKS 인프라와 지원 리소스를 배포합니다. 비용을 줄인 런타임이 아닙니다. 각 계획에서 실제 리소스와 비용 근거를 검토하세요.",
     prepareHelp: "기본값은 런처에서 안전하게 고정되며, 아래 대상 구독·런타임·DB·설치 리소스 그룹을 확인한 뒤 다음 단계에서 실제 배포 계획을 검토합니다.",
-    prepare: "다음: 계획 검토 →", decision: "승인 검토",
+    prepare: "다음: 계획 검토 →", preparePlanning: "Azure에서 확인하는 중...", hubImageNewest: "서명된 최신 Hub 이미지", decision: "승인 검토",
     reviewPreapplyNote: "아직 Azure 리소스가 생성되거나 변경되지 않았습니다. 아래 계획을 승인해야 배포가 시작됩니다.",
     reviewTargetSubscription: "Azure 구독", reviewTargetRg: "설치 리소스 그룹", reviewTargetRegion: "대상 리전",
     reviewTargetRuntime: "런타임 · 데이터베이스", reviewTargetEdition: "에디션 · 아티팩트", reviewTargetResources: "생성 · 구성될 Azure 리소스",
@@ -2911,7 +2911,7 @@
       vnetManuallyEdited = false;
       vnetCidrManuallyEdited = false;
     }
-    if (profile.vnet_name_mode !== "custom") {
+    if (!selectedTargetNames()?.vnet_name) {
       vnetResetToAuto = false;
     }
     if (nameEl) {
@@ -4183,7 +4183,7 @@
     };
     const srvCustomRg = serverCustomResourceGroup();
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
-    const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
+    const explicitVnet = submittedVnetName();
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const netMode = getSelectedNetworkMode();
     const isPrivate = netMode !== "public";
@@ -4351,6 +4351,11 @@
     clearTimeout(globalNamesTimer);
     globalNamesTimerKey = "";
     const input = globalNamesInput(plannedRowsNow());
+    // The operator may have freed a name in Azure since the last answer.
+    if (globalNames.key === input.key && globalNames.rows.some(isBlockedName)) {
+      globalNames = { key: "", state: "", rows: [] };
+      input.body.renew = true;
+    }
     const wait = new Promise(done => { setTimeout(done, 15000); });
     await Promise.race([readGlobalNames(input), wait]);
     return globalNames.key === input.key ? globalNames.rows.filter(isBlockedName) : [];
@@ -4409,7 +4414,7 @@
     const cfg = readNamingConfigFromUi();
     const srvCustomRg = serverCustomResourceGroup();
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
-    const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
+    const explicitVnet = submittedVnetName();
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const body = {
       install_target: getSelectedInstallTarget(),
@@ -5262,7 +5267,7 @@
       return;
     }
     syncNamingFromServer();
-    if ($("names-restored")) $("names-restored").hidden = status?.guided_profile?.names_restored !== true;
+    syncNamesRestored();
     const cfg = readNamingConfigFromUi();
     const isCustomMode = hasCustomPatternInputs(cfg);
     updatePresetButtonsUi(cfg);
@@ -5291,8 +5296,9 @@
       }
     }
     const vnetRow = rows.find(r => r.key === "vnet");
+    // The name of the VNet field is not its own default.
     const plannedVnetName = vnetRow
-      ? vnetRow.name
+      ? (submittedVnetName() ? vnetRow.rule_name : vnetRow.name)
       : (isCustomMode
         ? composeDelimited([cfg.prefix, cfg.org_code, cfg.system_code || "fdai", cfg.type_codes.vnet || "vnet", cfg.env_code, cfg.workload_code, cfg.mgmt_code, cfg.zone_code, cfg.postfix], cfg.delimiter || "-")
         : computeDefaultVnetName(runtimeVal, regionVal));
@@ -5442,6 +5448,10 @@
       syncInstallTargetUi();
     }
   }
+  // The restored names are the names of FDAI.
+  function syncNamesRestored() {
+    if ($("names-restored")) $("names-restored").hidden = status?.guided_profile?.names_restored !== true || getSelectedInstallTarget() === "lifecycle-hub";
+  }
   function getSelectedInstallTarget() {
     return qs('input[name="install-target"]:checked')?.value || "console";
   }
@@ -5460,6 +5470,11 @@
     if ($("network-access-field")) $("network-access-field").hidden = false;
     if ($("org-prefix-card")) $("org-prefix-card").hidden = isHub;
     if ($("hub-entra-config-card")) $("hub-entra-config-card").hidden = !isHub;
+    // The Console edition, its owner and its release do not apply to the always-on Hub.
+    if ($("group-access")) $("group-access").closest("section").hidden = isHub;
+    if ($("release-version-field")) $("release-version-field").hidden = isHub;
+    if ($("rail-edition-val")) $("rail-edition-val").parentElement.hidden = isHub;
+    syncNamesRestored();
     if (isHub) {
       const acaRadio = qs('input[name="runtime-platform"][value="container-apps"]');
       if (acaRadio && !acaRadio.checked) acaRadio.checked = true;
@@ -5524,7 +5539,7 @@
     const resetBtn = $("rg-reset-btn");
     const errEl = $("rg-error");
     const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
-    if (status?.guided_profile?.resource_group_mode !== "custom") {
+    if (!selectedTargetNames()?.resource_group) {
       rgResetToAuto = false;
     }
     if (input) {
@@ -6155,7 +6170,7 @@
     if ($("managed-identity-id")) $("managed-identity-id").disabled = $("login").disabled || !Boolean($("managed-identity")?.checked);
     if ($("managed-identity-id-field")) $("managed-identity-id-field").hidden = !Boolean($("managed-identity")?.checked);
     $("accounts").disabled = !fresh;
-    $("configuration-fields").disabled = !fresh || !hasAccounts;
+    $("configuration-fields").disabled = !fresh || !hasAccounts || planning;
     if ($("install")) {
       const isHub = getSelectedInstallTarget() === "lifecycle-hub";
       const runtimeVal = isHub ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
@@ -6163,7 +6178,9 @@
       const vnetOk = isValidVnetName($("vnet-name")?.value || "") && !vnetCidrErrorText($("vnet-cidr")?.value || "");
       const namingOk = isHub || isNamingValidNow();
       const privateNetOk = isPrivateNetworkValidNow(runtimeVal);
-      $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
+      $("install").dataset.i18n = planning ? "preparePlanning" : "prepare";
+      setText("install", text($("install").dataset.i18n));
+      $("install").disabled = planning || !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
         (!isHub && Boolean(observeInputError(getObserveInputs())));
       // A private network is the default and needs an outbound path, so say why the button waits.
       const egressErr = fresh && hasAccounts ? egressInputError(getSelectedNetworkMode(), getEgressInputs()) : "";
@@ -6547,15 +6564,17 @@
     const estimate = formatTotalEstimate(target);
     setText("review-target-time", estimate.value);
     setText("review-target-time-note", estimate.note);
-    setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${verSummary}`);
-    const resourceItems = runtimeVal === "container-apps"
+    const consoleTarget = (target.install_target || profile.install_target) !== "lifecycle-hub";
+    const hubImage = String(target.hub_image || "").split("/").pop().replace(/(@sha256:[0-9a-f]{12})[0-9a-f]+$/, "$1");
+    setText("review-target-edition", consoleTarget ? `${formatEditionShort(editionVal, locale)} · ${verSummary}` : hubImage || text("hubImageNewest"));
+    const planned = [review?.planned_resources, profile.planned_resources].find(Array.isArray) || [];
+    const resourceItems = !consoleTarget ? planned.map(r => (locale === "ko" && r.label_ko) || r.label || r.key) : runtimeVal === "container-apps"
       ? (dbVal === "postgres-flex"
         ? (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core 앱", "ACR", "관리 ID", "PostgreSQL Flexible Server"] : ["Resource group", "ACA Environment", "Console/Operator/Core apps", "ACR", "Managed identities", "PostgreSQL Flexible Server"])
         : (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core/PG 내부 앱", "ACR", "관리 ID", "Log Analytics"] : ["Resource group", "ACA Environment", "Console/Operator/Core/PG internal app", "ACR", "Managed identities", "Log Analytics"]))
       : (dbVal === "postgres-flex"
         ? (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID", "PostgreSQL Flexible Server", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "Managed identities", "PostgreSQL Flexible Server", "Workloads"])
         : (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID", "PostgreSQL StatefulSet(PVC)", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "Managed identities", "PostgreSQL StatefulSet (PVC)", "Workloads"]));
-    const consoleTarget = (target.install_target || profile.install_target) !== "lifecycle-hub";
     if (consoleTarget) resourceItems.push("Key Vault");
     if (consoleTarget && reviewNetMode !== "public") {
       const egressMode = target.egress_mode || profile.egress_mode;
@@ -6565,7 +6584,6 @@
     }
     const resEl = $("review-target-resources");
     if (resEl) { resEl.replaceChildren(...resourceItems.map(item => { const chip = document.createElement("span"); chip.className = "resource-chip"; chip.textContent = item; return chip; })); }
-    const planned = [review?.planned_resources, profile.planned_resources].find(Array.isArray) || [];
     const mismatchEl = $("review-version-mismatch");
     if (mismatchEl && (target.install_target || profile.install_target) === "lifecycle-hub") {
       mismatchEl.hidden = true;
@@ -8723,6 +8741,9 @@
     applyNamingPreset("caf");
     namingDraft = namingTemplatesDraft = null;
     regionManuallyEdited = false;
+    // Typed or reset names of FDAI are forgotten too, not only the ones that the Hub saved.
+    delete targetNameDrafts.console;
+    rgResetToAuto = vnetResetToAuto = false;
     await action("forget_names");
     $("naming-org")?.focus();
   });
@@ -8844,7 +8865,20 @@
     }
     return inputs;
   }
+  // Azure can take some seconds to answer. Step 2 waits for it, so that nothing changes below the plan.
+  let planning = false;
+  async function whilePlanning(answer) {
+    planning = true;
+    controls();
+    try {
+      return await answer;
+    } finally {
+      planning = false;
+      controls();
+    }
+  }
   async function submitTargetPlan() {
+    if (planning) return;
     const installTarget = getSelectedInstallTarget();
     const isHubTarget = installTarget === "lifecycle-hub";
     const runtimePlatform = isHubTarget ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
@@ -8952,8 +8986,7 @@
       const hubTid = $("hub-entra-tenant-id")?.value?.trim() || "";
       const hubCid = $("hub-entra-client-id")?.value?.trim() || "";
       const hubOids = $("hub-entra-operator-ids")?.value?.trim() || "";
-      if (appName) hubPayload.hub_app_name = appName;
-      else if (status?.guided_profile?.install_target === "lifecycle-hub") hubPayload.hub_app_name = "";
+      hubPayload.hub_app_name = appName;
       if (hubImg) hubPayload.hub_image = hubImg;
       else if (status?.guided_profile?.hub_image) hubPayload.hub_image = "";
       if (hubTid) hubPayload.hub_entra_tenant_id = hubTid;
@@ -8973,7 +9006,9 @@
       focusField("naming-disclosure");
       return;
     }
-    const [blockedNames] = await Promise.all([settleGlobalNames(), settleObserveOptions()]);
+    // Read before the wait, so the plan holds one state of the page.
+    const targetNames = getTargetNameInputs(runtimePlatform);
+    const [blockedNames] = await whilePlanning(Promise.all([settleGlobalNames(), settleObserveOptions()]));
     if (blockedNames.length > 0) {
       focusBlockedName(blockedNames[0]);
       return;
@@ -8995,7 +9030,7 @@
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
     const consoleOwnerId = consoleOwnerValue();
-    if (consoleOwnerId && !(await checkConsoleOwner())) {
+    if (consoleOwnerId && !(await whilePlanning(checkConsoleOwner()))) {
       focusField("console-owner-id");
       syncConsoleOwner();
       return;
@@ -9018,7 +9053,7 @@
     }
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
-    Object.assign(payload, getTargetNameInputs(runtimePlatform));
+    Object.assign(payload, targetNames);
     if (loadedStencilProfileJson) {
       payload.stencil_profile_json = loadedStencilProfileJson;
     } else if (status?.guided_profile?.stencil_profile_loaded && (status?.phase === "ready" || editionManuallyEdited)) {
@@ -9041,13 +9076,15 @@
       // Each target keeps the names that were entered for it.
       targetNameDrafts[getSelectedInstallTarget() === "lifecycle-hub" ? "console" : "lifecycle-hub"] = {
         group: rgManuallyEdited ? $("resource-group").value : "", vnet: vnetManuallyEdited ? $("vnet-name").value : "",
+        groupReset: rgResetToAuto, vnetReset: vnetResetToAuto,
       };
       const draft = targetNameDrafts[getSelectedInstallTarget()];
       rgManuallyEdited = Boolean(draft?.group);
       vnetManuallyEdited = Boolean(draft?.vnet);
       if (rgManuallyEdited) $("resource-group").value = draft.group;
       if (vnetManuallyEdited) $("vnet-name").value = draft.vnet;
-      rgResetToAuto = vnetResetToAuto = false;
+      rgResetToAuto = Boolean(draft?.groupReset);
+      vnetResetToAuto = Boolean(draft?.vnetReset);
       syncInstallTargetUi();
       renderTelemetryAndArch();
       controls();
@@ -9178,6 +9215,7 @@
     vnetCidrManuallyEdited = false;
     vnetResetToAuto = false;
     targetNameDrafts = {};
+    syncInstallTargetUi();
     namingTouched = false;
     namingSyncedFromServer = false;
     userPickedReleaseVersion = false;

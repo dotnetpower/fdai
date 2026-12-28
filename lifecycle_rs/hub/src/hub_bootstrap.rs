@@ -1498,9 +1498,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         if last.starts_with("Equivalent CLI:") {
                             if let Some(ref id) = effective_sub_id { last.push_str(&format!(" --subscription {id}")); }
                             last.push_str(&format!(" --mode {}", sel.deployment_mode));
-                            if is_hub_target && next.network_access_mode != "public" {
-                                last.push_str(&format!(" --network-mode {}{}", next.network_access_mode, next.egress.cli_suffix(&next.network_access_mode)));
-                            }
+                            if is_hub_target { last.push_str(&always_on::cli_suffix(&next, effective_vnet_name.as_deref(), &planned_resources)); }
                             last.push_str(&tags_cli);
                         }
                     }

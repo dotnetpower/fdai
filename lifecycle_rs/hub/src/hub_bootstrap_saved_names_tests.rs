@@ -142,6 +142,20 @@ async fn names_and_region_of_a_plan_return_after_the_hub_is_installed_again() {
 }
 
 #[tokio::test]
+async fn forgetting_removes_the_names_of_fdai_while_the_hub_target_is_selected() {
+    let dir = TempDir::new();
+    let hub = TestHub::start(&dir.0, BootstrapDefaults::public_network()).await;
+    hub.action("configure", plan()).await;
+    let selected = hub.action("configure", json!({"install_target": "lifecycle-hub", "resource_group": "rg-ops-hub"})).await;
+    assert_eq!(selected["other_target_names"]["resource_group"], "rg-acme-shared");
+    let after = hub.action("forget_names", json!({})).await;
+    assert_eq!((&after["install_target"], &after["resource_group"]), (&json!("lifecycle-hub"), &json!("rg-ops-hub")));
+    let fdai = &after["other_target_names"];
+    assert!(fdai["resource_group"].is_null() && fdai["vnet_name"].is_null() && fdai["naming"]["org_code"] == "", "{fdai}");
+    assert!(!dir.0.join(FILE_NAME).exists());
+}
+
+#[tokio::test]
 async fn a_plan_with_default_names_forgets_the_earlier_ones() {
     let dir = TempDir::new();
     let hub = TestHub::start(&dir.0, BootstrapDefaults::public_network()).await;
