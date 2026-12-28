@@ -787,6 +787,19 @@
     "관리 ID 인증 · 만료 임박 0건": "Managed Identity Auth · 0 expiring soon",
 
     // ===== settings-memory.html =====
+    "운영하면서 기억해 둘 내용을 남기고, 기한이 지나면 정리합니다": "Write down what to remember for operations and clear it when its time is over",
+    "자동화가 어디까지 실행할지와 승인 기한, 장애 알림": "How far automation goes, the time for approvals, and outage alerts",
+    "메모 내용이나 대상": "Text or target of a note",
+    "메모 대상": "What the note is about",
+    "메모 기한": "Time left",
+    "운영 메모 검색": "Search the notes",
+    "예: 매일 새벽 2~3시에는 정기 작업 때문에 CPU 사용률이 올라갑니다.": "Example: CPU use goes up from 2 to 3 a.m. every day because of a regular job.",
+    "운영 기록 보관 규칙": "How long records are kept",
+    "자동화 실행 범위": "How far automation goes",
+    "자동화 실행 범위를 바꾸면 달라지는 점": "What changes with how far automation goes",
+    "승인 요청의 유효 시간": "Time to answer an approval request",
+    "에이전트 토론 한 차례의 시간 제한 (초)": "Time limit for one round of agent discussion (seconds)",
+    "동시에 하는 에이전트 토론": "Agent discussions at the same time",
     "권한 비부여 원칙": "No-Authority-Grant Principle",
     "저장된 운영 메모는 참조 컨텍스트일 뿐이며 실행·승인·정책 우회 권한을 절대 부여하지 않습니다.":
       "Stored operational memories are reference context only and never grant execution, approval, or policy-bypass authority.",

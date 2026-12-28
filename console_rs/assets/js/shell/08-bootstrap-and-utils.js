@@ -673,7 +673,7 @@
         if (!b.closest("form")) b.setAttribute("type", "button");
       });
       scope.querySelectorAll("select:not([aria-label])").forEach((s) => {
-        s.setAttribute("aria-label", s.getAttribute("name") || "선택");
+        if (!s.labels?.length) s.setAttribute("aria-label", s.getAttribute("name") || "선택");
       });
       scope.querySelectorAll("svg:not([aria-hidden]):not([aria-label]):not([role])").forEach((svg) => {
         svg.setAttribute("aria-hidden", "true");

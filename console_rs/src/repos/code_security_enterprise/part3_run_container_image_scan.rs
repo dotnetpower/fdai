@@ -154,6 +154,8 @@ pub async fn run_container_image_scan(
         "total_layers_scanned": inv_props.get("totalLayersScanned"),
         "elf_binaries_analyzed": inv_props.get("elfBinariesAnalyzed"),
         "ghost_secrets_count": inv_props.get("ghostSecretsCount"),
+        "library_name_matches_count": inv_props.get("libraryNameMatchesCount"),
+        "library_name_matches": inv_props.get("libraryNameMatches"),
         "entrypoint_reachable_vulns": inv_props.get("entrypointReachableVulns"),
         "installed_unused_vulns": inv_props.get("installedUnusedVulns"),
         "base_image_fix_groups": inv_props.get("baseImageFixGroups"),
@@ -1439,8 +1441,20 @@ pub async fn enrich_and_build_enterprise_posture(
     let mut img_ep_reachable_total: u64 = 0;
     let mut img_unused_total: u64 = 0;
     let mut img_base_fix_groups_count: usize = 0;
+    let mut img_library_name_matches: u64 = 0;
+    // The runs are newest first. An image that was checked again counts with its newest run only.
+    let mut images_seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for run in &scan_runs {
         if let Some(cov) = run.get("coverage_receipt") {
+            let image = cov.get("image_target").and_then(Value::as_str).unwrap_or("");
+            if !image.is_empty() && !images_seen.insert(image) {
+                continue;
+            }
+            img_library_name_matches = img_library_name_matches.saturating_add(
+                cov.get("library_name_matches_count")
+                    .and_then(Value::as_u64)
+                    .unwrap_or(0),
+            );
             img_ghost_secrets_total = img_ghost_secrets_total.saturating_add(
                 cov.get("ghost_secrets_count")
                     .and_then(Value::as_u64)
@@ -1471,6 +1485,7 @@ pub async fn enrich_and_build_enterprise_posture(
         "image_security_summary".to_string(),
         json!({
             "ghost_secrets_total": img_ghost_secrets_total,
+            "library_name_matches_total": img_library_name_matches,
             "entrypoint_reachable_total": img_ep_reachable_total,
             "installed_unused_total": img_unused_total,
             "base_image_fix_groups_count": img_base_fix_groups_count

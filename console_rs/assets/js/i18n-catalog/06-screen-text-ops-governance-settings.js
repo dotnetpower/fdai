@@ -677,6 +677,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "변경 전 안전 점검 5가지": "Five safety checks before a change",
   "예시 값으로만 점검합니다. 저장하거나 바꾸는 것은 없습니다.": "Runs on sample values only. Nothing is stored or changed.",
   "예시로 점검해 보기": "Try the checks on a sample",
+  "변경 요청 등록": "Register a change",
+  "일정 등록": "Add an entry",
   "결과 복사": "Copy result",
   "가장 위험한 A4 등급 변경은 항상 거부합니다. 변경한 뒤에는 Heimdall이 상태를 확인하고, 나빠지면 Vidar가 되돌립니다.": "The most dangerous changes (A4) are always denied. After a change, Heimdall checks the result and Vidar undoes it if things get worse.",
   "변경 정책": "Change policies",

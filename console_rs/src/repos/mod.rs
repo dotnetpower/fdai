@@ -2,6 +2,7 @@
 
 pub mod advisor;
 pub mod agents;
+pub mod change_registration;
 pub mod changes;
 pub mod chat;
 pub mod chat_focus_resolver;

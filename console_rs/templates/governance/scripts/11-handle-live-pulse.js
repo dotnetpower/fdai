@@ -267,21 +267,6 @@
           document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${CSS.escape(savedTab)}"]`)?.click();
         }
       } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
-
-      // 4. Debounced GitHub repository workbench search input sync (C100-067)
-      const ghSearch = document.querySelector('.panel-view[data-panel-id="github"] [data-wb-search]');
-      if (ghSearch && !ghSearch.dataset.govDebounced) {
-        ghSearch.dataset.govDebounced = "1";
-        ghSearch.addEventListener("input", govDebounce(() => {
-          const q = (ghSearch.value || "").trim().toLowerCase();
-          document.querySelectorAll('.panel-view[data-panel-id="github"] [data-wb-item]').forEach((it) => {
-            it.hidden = Boolean(q && !(it.textContent || "").toLowerCase().includes(q));
-          });
-          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "github") {
-            window.FdaiUrlState.set({ q: q || null });
-          }
-        }, 220));
-      }
     })();
 
     if (!window.__govPulseWired) {
@@ -323,8 +308,10 @@
           syncWorkflowStudioUi(false, true);
         } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
           renderGovBlueprints();
-        } else if (pid === "documents" && typeof renderDocsTable === "function") {
+        } else if (["knowledge", "documents", "github", "gitlab", "azure-devops"].includes(pid)) {
           renderDocsTable();
+          renderKnowledgeScreen();
+          renderRepositoryScreen(pid);
         }
       });
     }
@@ -457,7 +444,7 @@
       const panelTitle = panel?.getAttribute("data-panel-title") || pid;
       let selectedTitle = "";
       if (pid === "rules") selectedTitle = window.fdaiRulesSelectedTitle?.() || "";
-      else if (pid === "documents") selectedTitle = document.getElementById("docPrevTitle")?.textContent?.trim() || "";
+      else if (pid === "documents") selectedTitle = DOCS.find((d) => d.id === item)?.name || "";
       else if (pid === "architecture") selectedTitle = govInspectorTitleOf("archDetailInspector");
       else if (pid === "workflow-builder") selectedTitle = govInspectorTitleOf("wfStepInspector");
       else if (pid === "ontology") {
@@ -734,20 +721,12 @@
         } else if (pid === "knowledge") {
           const ksSel = document.getElementById("govKnowledgeSrcFilter");
           const ksVal = params.k_src || "all";
-          if (ksSel && ksSel.value !== ksVal) {
+          if (ksSel && ksSel.value !== ksVal && Array.from(ksSel.options).some((o) => o.value === ksVal)) {
             ksSel.value = ksVal;
-            if (typeof window.__govRenderKnowledgeRows === "function") window.__govRenderKnowledgeRows();
+            renderKnowledgeScreen();
           }
         } else if (pid === "documents") {
-          const colVal = params.col || "all";
-          const colBtn = document.querySelector(`#govDocWorkbench [data-doc-col="${CSS.escape(colVal)}"]`);
-          if (colBtn && !colBtn.classList.contains("is-active")) colBtn.click();
-          const stVal = params.doc_status || "all";
-          const stBtn = document.querySelector(`#govDocWorkbench [data-doc-status-filter="${CSS.escape(stVal)}"]`);
-          if (stBtn && !stBtn.classList.contains("is-active")) stBtn.click();
-          const tabVal = params.doc_tab || "preview";
-          const tabBtn = document.querySelector(`#docInspTabs [data-doc-insp-tab="${CSS.escape(tabVal)}"]`);
-          if (tabBtn && !tabBtn.classList.contains("is-active")) tabBtn.click();
+          restoreDocFilters(params);
           if (params.doc_mode === "new" && typeof openDocEditor === "function") {
             if (document.getElementById("govDocEditorPane")?.hidden) openDocEditor(null, { fork: false });
           } else if ((params.doc_mode === "edit" || params.doc_mode === "fork") && typeof openDocEditor === "function") {
@@ -1220,8 +1199,10 @@
           } else if (activeTab === "lineage" && linGraphState?.data && typeof scheduleLineageRender === "function") {
             scheduleLineageRender();
           }
-        } else if (pid === "documents" && typeof renderDocsTable === "function") {
+        } else if (["knowledge", "documents", "github", "gitlab", "azure-devops"].includes(pid)) {
           renderDocsTable();
+          renderKnowledgeScreen();
+          renderRepositoryScreen(pid);
         } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
           renderGovBlueprints();
         }

@@ -114,6 +114,7 @@
       "object-storage.cost-center-tag.required": ["스토리지 비용 센터 태그", "Storage cost center tag"],
       "object-storage.owner-tag.required": ["스토리지 소유자 태그", "Storage owner tag"],
       "ops.change-summary": ["변경 요약 보고", "Change summary report"],
+      "ai.cognitive-services.governance-hardening": ["AI 서비스 접근과 모델 배포 통제", "AI service access and model deployment"],
       "resource-group.cost-center-tag.required": ["리소스 그룹 비용 센터 태그", "Resource group cost center tag"],
       "resource-group.environment-tag.required": ["리소스 그룹 환경 태그", "Resource group environment tag"],
       "resource-group.owner-tag.required": ["리소스 그룹 소유자 태그", "Resource group owner tag"],

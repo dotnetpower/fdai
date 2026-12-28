@@ -31,14 +31,15 @@
       draft: { stage: "open", tone: "neutral", label: ["작성 중", "Draft"], say: ["아직 작성 중입니다. 바뀐 것은 없습니다.", "It is still being written. Nothing has changed."], next: ["요청한 사람이 내용을 채우면 안전 점검이 시작됩니다.", "The safety checks start when the requester has filled it in."] },
       assessed: { stage: "open", tone: "neutral", label: ["점검 마침", "Checked"], say: ["안전 점검을 마쳤습니다. 바뀐 것은 없습니다.", "The safety checks are done. Nothing has changed."], next: ["일정을 정하거나 승인을 요청하세요.", "Set a time or ask for the approval."] },
       scheduled: { stage: "open", tone: "neutral", label: ["예정", "Planned"], say: ["정해진 시각에 바꿀 예정입니다. 아직 바뀐 것은 없습니다.", "It will run at the planned time. Nothing has changed yet."], next: ["시작 전에 동결 기간과 겹치지 않는지 확인하세요.", "Before it starts, check that it does not run into a freeze."] },
-      pending_approval: { stage: "open", tone: "human", label: ["승인 대기", "Waits for approval"], say: ["사람의 승인을 기다립니다. 승인 전에는 바뀌지 않습니다.", "It waits for a person. Nothing changes before the approval."], next: ["승인 요청 화면에서 승인하거나 거절하세요.", "Approve or reject it on the approval screen."], approve: true },
-      approved: { stage: "run", tone: "live", label: ["승인됨", "Approved"], say: ["승인되었고 실행을 기다립니다.", "It is approved and waits to run."], next: ["정해진 시각에 실행되는지 확인하세요.", "Check that it runs at the planned time."] },
+      pending_approval: { stage: "open", tone: "human", label: ["승인 대기", "Waits for approval"], say: ["사람의 승인을 기다립니다. 승인 전에는 바뀌지 않습니다.", "It waits for a person. Nothing changes before the approval."], next: ["내용과 되돌리는 방법을 확인한 뒤 아래에서 승인하거나 거절하세요.", "Check the content and the way back, then approve or reject it below."] },
+      approved: { stage: "run", tone: "live", label: ["승인됨", "Approved"], say: ["승인되었습니다. 예정 시각에 담당자가 바꿉니다.", "It is approved. The person in charge makes the change at the planned time."], next: ["예정 시각에 바꾸고, 시작과 끝을 아래에서 기록하세요.", "Make the change at the planned time and record its start and end below."] },
       implementing: { stage: "run", tone: "sre", label: ["변경 중", "Changing"], say: ["지금 바꾸고 있습니다.", "It is being changed now."], next: ["끝날 때까지 같은 대상에 다른 변경을 하지 마세요.", "Do not change the same target until it ends."] },
-      verifying: { stage: "run", tone: "sre", label: ["결과 확인 중", "Checking"], say: ["바꾼 뒤 상태가 나빠지지 않았는지 확인하고 있습니다.", "The change is done, and its effect is being checked."], next: ["확인이 끝날 때까지 기다리세요. 나빠지면 되돌립니다.", "Wait for the check. The change is undone if things get worse."] },
+      verifying: { stage: "run", tone: "sre", label: ["결과 확인 중", "Checking"], say: ["바꾼 뒤 상태가 나빠지지 않았는지 확인하고 있습니다.", "The change is done, and its effect is being checked."], next: ["대상이 정상인지 확인하세요. 나빠졌으면 되돌리고 기록하세요.", "Check that the target works. If it got worse, undo the change and record it."] },
       closed: { stage: "done", tone: "live", label: ["완료", "Done"], say: ["변경을 마쳤습니다.", "The change is complete."] },
-      rolled_back: { stage: "done", tone: "sec", label: ["되돌림", "Undone"], say: ["바꾼 뒤 문제가 있어 원래대로 되돌렸습니다.", "The change caused a problem and was undone."], next: ["운영 이력에서 되돌린 이유를 확인한 뒤 다시 요청하세요.", "Read in the audit log why it was undone before you ask again."], audit: true },
+      rolled_back: { stage: "done", tone: "sec", label: ["되돌림", "Undone"], say: ["바꾼 뒤 문제가 있어 원래대로 되돌렸습니다.", "The change caused a problem and was undone."], next: ["되돌린 이유를 확인한 뒤 다시 요청하세요.", "Read why it was undone before you ask again."], audit: true },
       rejected: { stage: "done", tone: "neutral", label: ["거절됨", "Rejected"], say: ["거절되어 바뀐 것은 없습니다.", "It was rejected, so nothing changed."] },
     };
+    const CHG_WITHDRAWN = { stage: "done", tone: "neutral", label: ["취소됨", "Withdrawn"], say: ["요청한 사람이 취소했습니다. 바뀐 것은 없습니다.", "The requester withdrew it, so nothing changed."] };
     const CHG_RISK_TEXT = {
       A0: ["A0 · 읽기만 함", "A0 · read only"], A1: ["A1 · 낮음", "A1 · low"], A2: ["A2 · 보통", "A2 · medium"], A3: ["A3 · 높음", "A3 · high"], A4: ["A4 · 항상 거부", "A4 · always denied"],
     };
@@ -95,10 +96,12 @@
       return days;
     }
     const chgScopeKey = (raw) => String(raw || "").trim().toLowerCase().replace(/^\/+|\/+$/g, "");
-    /** Same rule as the server: "*", a prefix with "*" at its end, or the exact scope. */
+    /** Same rule as the server: "*", a prefix with "*" at its end, or the exact scope. "x/*" includes x
+        itself, and a change of a whole group also touches a freeze of one resource in it. */
     function chgScopeMatches(scope, pattern) {
       const p = chgScopeKey(pattern);
-      return p === "*" || (p.endsWith("*") ? chgScopeKey(scope).startsWith(p.slice(0, -1)) : chgScopeKey(scope) === p);
+      const s = chgScopeKey(scope);
+      return p === "*" || p === `${s}/*` || Boolean(s && p.startsWith(`${s}/`)) || (p.endsWith("*") ? chgScopeKey(scope).startsWith(p.slice(0, -1)) : chgScopeKey(scope) === p);
     }
     /** Where a window stands now. A window that was switched off, or whose end is over, blocks nothing. */
     function chgWindowPhase(w, now = Date.now()) {
@@ -116,7 +119,8 @@
     function chgReadRequest(r) {
       const type = CHG_TYPE_TEXT[String(r.change_model || "").toLowerCase()] ? String(r.change_model).toLowerCase() : "normal";
       const code = String(r.state || "").toLowerCase();
-      const stateView = CHG_STATES[code] || { stage: "open", tone: "neutral", label: ["상태 기록 없음", "State not recorded"], say: ["지금 상태가 기록되지 않았습니다.", "The current state is not recorded."] };
+      const withdrawn = code === "rejected" && r.records?.[r.records.length - 1]?.action === "withdraw";
+      const stateView = (withdrawn ? CHG_WITHDRAWN : CHG_STATES[code]) || { stage: "open", tone: "neutral", label: ["상태 기록 없음", "State not recorded"], say: ["지금 상태가 기록되지 않았습니다.", "The current state is not recorded."] };
       return { ...r, id: String(r.change_id || ""), type, stateView, startMs: chgMs(r.planned_start_utc), endMs: chgMs(r.planned_end_utc) };
     }
     function chgReadWindow(w) {
@@ -126,7 +130,7 @@
 
     const chgRows = (name) => (chgData[name]?.ok ? chgData[name].rows : []);
     const chgLeaf = (raw) => opsPlaceName(String(raw || "").split("/").filter(Boolean).pop() || "");
-    const chgScopeText = (raw) => (chgScopeKey(raw) === "*" ? opsTx("모든 대상", "Every target") : String(raw || "").endsWith("*") ? opsTx(`${raw} 아래 전체`, `Everything under ${raw}`) : chgLeaf(raw) || opsTx("기록 없음", "Not recorded"));
+    const chgScopeText = (raw) => (chgScopeKey(raw) === "*" ? opsTx("모든 대상", "Every target") : String(raw || "").endsWith("/*") ? opsTx(`${chgLeaf(raw.slice(0, -2))} · 안의 리소스 모두 포함`, `${chgLeaf(raw.slice(0, -2))} with everything in it`) : String(raw || "").endsWith("*") ? opsTx(`${raw} 아래 전체`, `Everything under ${raw}`) : chgLeaf(raw) || opsTx("기록 없음", "Not recorded"));
     const chgTitle = (r) => String(r.summary || "").trim() || chgLeaf(r.target_scope) || r.id;
     const chgRange = (a, b) => (a && b ? `${formatEventClockWithDate(a)} – ${formatEventClockWithDate(b)}` : "");
     /** Short day and time for a table cell. */
@@ -209,7 +213,7 @@
       if (!all.length) {
         return blank(parts.state("empty", {
           title: opsTx("등록된 변경 요청이 없습니다", "No change request is registered"),
-          text: opsTx("변경 요청이 등록되면 진행 단계와 일정을 여기에 표시합니다. FDAI가 제안한 조치는 승인 요청 화면에 있습니다.", "A registered change request shows up here with its state and time. Actions that FDAI proposes are on the approval screen."),
+          text: opsTx("위의 변경 요청 등록 버튼으로 계획한 변경을 남기세요. FDAI가 제안한 조치는 승인 요청 화면에 있습니다.", "Use the button above to register a planned change. Actions that FDAI proposes are on the approval screen."),
         }));
       }
       const rows = chgFiltered();
@@ -238,7 +242,6 @@
       const need = Number(r.quorum_required) || 0;
       const got = Number(r.quorum_approved) || 0;
       const links = [
-        r.stateView.approve && !off("hil-queue") ? { label: opsTx("승인 요청 열기", "Open the approval requests"), href: "/operations/hil-queue" } : null,
         r.stateView.audit && !off("audit") ? { label: opsTx("운영 이력 열기", "Open the audit log"), href: "/evidence/audit" } : null,
         blocked.length && !off("change-calendar") ? { label: opsTx("변경 캘린더 열기", "Open the change calendar"), href: "/operations/change-calendar" } : null,
         r.stateView.stage !== "done" && !off("blast-radius") ? { label: opsTx("변경 영향 살펴보기", "See what it affects"), href: "/governance/blast-radius" } : null,
@@ -252,7 +255,7 @@
         summary: [
           opsTx(...r.stateView.say),
           opsTx(...CHG_TYPE_SAY[r.type]),
-          r.promotion_mode === "enforce" ? "" : opsTx("연습으로 등록된 요청이라 실제 리소스는 바뀌지 않습니다.", "It is registered as practice, so no real resource changes."),
+          r.promotion_mode === "enforce" ? "" : opsTx("FDAI는 이 변경을 대신 실행하지 않습니다. 담당자가 직접 바꿉니다.", "FDAI does not carry it out. The person in charge makes the change."),
         ],
         targets: [{ name: chgScopeText(r.target_scope), icon: iconForResourceType(liveRefType(`${r.target_scope || ""}/`) || r.target_scope) }],
         facts: [
@@ -263,7 +266,9 @@
           [opsTx("요청한 쪽", "Requested by"), r.requested_by ? opsTx(hActor(r.requested_by), opsEnOf(hActor(r.requested_by))) : ""],
           r.external_ticket_ref ? [opsTx("외부 티켓", "Outside ticket"), r.external_ticket_ref] : null,
         ].filter(Boolean),
+        flow: chgHistory(r),
         sections: [
+          chgRequestActs(r),
           blocked.length ? { title: opsTx("겹치는 동결 기간", "Freezes in the way"), count: String(blocked.length), list: blocked.map((w) => ({ name: w.title || w.id, sub: chgRange(w.startMs, w.endMs), badge: { text: opsTx(...w.kindView.label), tone: w.kindView.tone }, onOpen: (node) => openChangeWindow(w, node) })) } : null,
           opsDrawerTools({ change_id: r.id, type: r.type, state: r.state, risk_tier: r.risk_tier, target_scope: r.target_scope, planned_start_utc: r.planned_start_utc, planned_end_utc: r.planned_end_utc, summary: r.summary }, "변경 요청", chgTitle(r), r.id),
         ].filter(Boolean),
@@ -391,8 +396,11 @@
           [opsTx("시작", "Starts"), w.startMs ? formatEventClockWithDate(w.startMs) : ""],
           [opsTx("끝", "Ends"), w.endMs ? formatEventClockWithDate(w.endMs) : ""],
           [opsTx("등록한 시간대", "Entered in time zone"), w.timezone],
+          [opsTx("등록한 사람", "Registered by"), w.records?.find((x) => x.action === "register")?.actor || "", opsTx("등록 기록이 없습니다", "Nothing was recorded")],
         ],
+        flow: chgHistory(w),
         sections: [
+          chgWindowActs(w),
           hit.length ? { title: opsTx("이 기간에 걸리는 변경 요청", "Change requests in this time"), count: String(hit.length), list: hit.map((r) => ({ name: chgTitle(r), sub: chgRange(r.startMs, r.endMs), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
           opsDrawerTools({ window_id: w.id, kind: w.window_kind, title: w.title, scope: w.scope_pattern, start_utc: w.start_utc, end_utc: w.end_utc }, "변경 일정", w.title || w.id, w.id),
         ].filter(Boolean),
@@ -423,7 +431,7 @@
         ],
         sections: [opsDrawerTools({ finding_id: u.finding_id, resource_id: u.resource_id, severity: u.severity, detected_at_utc: u.detected_at_utc }, "요청 없이 바뀐 리소스", chgLeaf(u.resource_id), u.finding_id)],
         next: {
-          steps: [opsTx("바꾼 사람에게 의도한 변경인지 확인하세요.", "Ask the person who changed it whether it was meant."), opsTx("의도한 변경이면 요청으로 남기고, 아니면 되돌리세요.", "If it was, register it as a request. If not, undo it.")],
+          steps: [opsTx("바꾼 사람에게 의도한 변경인지 확인하세요.", "Ask the person who changed it whether it was meant."), opsTx("의도하지 않은 변경이면 되돌리세요. 다음부터는 바꾸기 전에 변경 요청을 등록하세요.", "If it was not, undo it. Next time, register a change request before the change.")],
           links: [off("configuration-baselines") ? null : { label: opsTx("설정 기준 확인", "Check the baselines"), href: "/operations/configuration-baselines" }, off("incidents") ? null : { label: opsTx("관련 장애 확인", "Check related incidents"), href: "/operations/incidents" }].filter(Boolean),
         },
         refs: [[opsTx("찾은 기록 번호", "Finding ID"), u.finding_id], [opsTx("리소스 원본", "Resource ID"), u.resource_id], [opsTx("맞춰 본 요청", "Matched request"), u.matched_change_id]],
@@ -606,13 +614,18 @@
 
     function openChangeLink(id) {
       const key = String(id || "").toLowerCase();
+      clearDeepLinkNotFound(activePanelId());
       const by = (rows, field) => rows.find((r) => String(r[field] || "").toLowerCase() === key);
       const r = by(chgRows("requests"), "id");
       if (r) return openChangeRequest(r, null);
       const w = by(chgRows("windows"), "id");
       if (w) return openChangeWindow(w, null);
       const u = by(chgRows("unauthorized"), "finding_id");
-      return u ? openOutsideChange(u, null) : false;
+      if (u) return openOutsideChange(u, null);
+      // Only lists that were read can say that the item is gone.
+      if (/^\d{4}-/.test(key) || !["requests", "windows", "unauthorized"].every((name) => chgData[name]?.ok)) return false;
+      showDeepLinkNotFound(activePanelId(), String(id));
+      return false;
     }
     function startChangeScreens() {
       CHG_PANELS.forEach((id) => window.FdaiParts?.drawer.onLink(id, openChangeLink));

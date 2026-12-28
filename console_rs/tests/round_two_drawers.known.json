@@ -1,5 +1,4 @@
 {
-  "/governance/knowledge | link | tr.gov-rule-row": "The address of an item does not open it again.",
   "/labs/agent-gateway | other-subject | button.ag-target-card": "The panel shows the tools and does not name the chosen card.",
   "/labs/agent-gateway | raw-code | button.ag-target-card": "The tools are listed by their internal names.",
   "/labs/agent-gateway | wrong-language | button.ag-target-card": "The tool descriptions are in English only.",

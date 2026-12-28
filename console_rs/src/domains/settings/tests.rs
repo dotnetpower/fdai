@@ -1123,7 +1123,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "class=\"cs-subtabs\"",
         "fdaiV1Prefs",
         "sl-body-wide",
-        "cs-empty-state",
+        "P.parts().state(",
         "sl-env-stack",
         "sl-env-lifecycle-grid",
         "font-variant-numeric: tabular-nums",

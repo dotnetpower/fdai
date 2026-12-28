@@ -174,7 +174,7 @@ pub(super) struct ModelDeploymentCreateRequest {
     pub(super) capacity_tpm: Option<u64>,
 }
 
-pub(super) fn contains_secret_pattern(text: &str) -> bool {
+pub(crate) fn contains_secret_pattern(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
     low.contains("sk-")
         || low.contains("ghp_")

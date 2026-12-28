@@ -48,6 +48,7 @@ pub use part1_diagnostic_http_client::{
     has_distinct_t2_publishers, is_valid_iana_timezone, mask_webhook_url, panel_ids, router,
 };
 mod part2_merge_models_catalog_and_ver;
+pub(crate) use part2_merge_models_catalog_and_ver::contains_secret_pattern;
 #[allow(unused_imports)]
 use part2_merge_models_catalog_and_ver::{
     api_settings_models_arm_catalog, api_settings_models_deployment_create,
@@ -56,7 +57,7 @@ use part2_merge_models_catalog_and_ver::{
     api_settings_models_provision_plan, api_settings_models_t1_probe_get,
     api_settings_models_t1_probe_patch, api_settings_models_t1_probe_run, api_settings_runtime_get,
     api_settings_runtime_patch, api_settings_telemetry_governance_get,
-    build_azure_iam_groups_payload, contains_secret_pattern, merge_models_catalog_and_verifiers,
+    build_azure_iam_groups_payload, merge_models_catalog_and_verifiers,
     render_azure_iam_tfvars_preview, ArmCatalogQuery, ModelDeploymentCreateRequest,
     ModelDeploymentDeleteRequest, ModelProvisionApplyRequest, ModelProvisionCancelRequest,
     ModelProvisionPlanRequest, RuntimePatchRequest, T1ProbeConfigPatchRequest, T1ProbeRunRequest,

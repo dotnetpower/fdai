@@ -450,6 +450,12 @@
         case "background-tasks":
           matched = Boolean(openTaskLink(panelId, targetId));
           break;
+        case "change-requests":
+        case "change-calendar":
+          // These lists are read later. The screen itself says when the item is gone.
+          openChangeLink(targetId);
+          matched = true;
+          break;
         case "incidents": {
           const hit = INCIDENTS.find((it) => {
             const histSeqs = (it.timeline || []).map((t) => t.seq).filter(Boolean);

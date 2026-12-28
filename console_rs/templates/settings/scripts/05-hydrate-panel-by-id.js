@@ -138,7 +138,7 @@
       } else if (panelId === "settings-runtime") {
         sh.pulse(document.getElementById("slRuntimeRevBadge"), 1150);
       } else if (panelId === "settings-memory") {
-        sh.pulse(document.getElementById("slMemoryStatusBadge"), 1150);
+        sh.pulse(document.getElementById("slMemoryCount"), 1150);
         if (isDelta) sh.border(document.getElementById("slRetentionPolicyGroup"), 1100);
       }
     }
@@ -668,42 +668,42 @@
     // Operational Memory Creation handler
     const memCreateBtn = document.getElementById("slMemCreateBtn");
     memCreateBtn?.addEventListener("click", () => runWithSubmitLock(memCreateBtn, async () => {
-      const scEl = document.getElementById("slMemCreateScope");
-      const refEl = document.getElementById("slMemCreateScopeRef");
       const ttlEl = document.getElementById("slMemCreateTtl");
       const bodyEl = document.getElementById("slMemCreateBody");
       const fb = document.getElementById("slMemCreateFeedback");
-      const scope = scEl?.value || "subscription";
-      const scopeRef = (refEl?.value || "subscription").trim();
+      const target = window.fdaiMemoryScreen.target();
+      if (!target.scope_ref || /\s/.test(target.scope_ref)) {
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("메모를 남길 대상을 고르거나 이름을 적어 주세요.", "Choose or type what the note is about."); }
+        return;
+      }
       const ttlDays = Number(ttlEl?.value || 30);
       const body = (bodyEl?.value || "").trim();
       if (body.length < 10) {
         bodyEl?.setAttribute("aria-invalid", "true");
         bodyEl?.classList.add("sl-input-invalid");
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "운영 메모 내용은 최소 10자 이상 입력해야 합니다."; }
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("메모는 10자 이상 적어 주세요.", "Write at least 10 characters."); }
         bodyEl?.focus();
         return;
       }
       if (/sk-|ghp_|akia|bearer |api_key=|password=|secret=|-----begin /i.test(body)) {
         bodyEl?.setAttribute("aria-invalid", "true");
         bodyEl?.classList.add("sl-input-invalid");
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = "비밀키·토큰·인증 정보는 운영 메모에 저장할 수 없습니다."; }
+        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("비밀번호, 키, 토큰은 메모에 저장할 수 없습니다.", "Passwords, keys and tokens cannot be saved in a note."); }
         bodyEl?.focus();
         return;
       }
       bodyEl?.setAttribute("aria-invalid", "false");
       bodyEl?.classList.remove("sl-input-invalid");
-      const origLabel = memCreateBtn.textContent || "운영 메모 등록";
-      memCreateBtn.textContent = "등록 중...";
+      const origLabel = memCreateBtn.textContent;
+      memCreateBtn.textContent = tx("저장하는 중", "Saving");
       try {
         const res = await callSettingsApi("/api/v1/settings/memory", "POST", {
-          scope,
-          scope_ref: scopeRef,
+          ...target,
           body,
           ttl_days: ttlDays
         });
         if (!res.ok) {
-          const msg = res.data?.message || `운영 메모 등록이 거부되었습니다 (${res.status}).`;
+          const msg = tx("메모를 저장하지 못했습니다. 내용은 그대로 두었습니다. 잠시 후 다시 시도해 주세요.", "The note was not saved. Your text is still here. Please try again in a moment.");
           if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = msg; }
           toast(msg);
           return;
@@ -711,15 +711,15 @@
         if (fb) {
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
-            ? "운영 참조 메모가 감사 기록과 함께 저장되었습니다 (실행 권한 없음)."
-            : "운영 메모 안전 규칙 검증 통과 (읽기 전용 보호 모드).";
+            ? tx("메모를 저장했습니다.", "The note was saved.")
+            : tx("읽기 전용이라 저장하지 않았습니다.", "Nothing was saved because the console is read-only.");
         }
         if (res.data?.persisted) {
           if (bodyEl) bodyEl.value = "";
           panelHydratedAt.delete("settings-memory");
           await hydrateMemoryPanel();
         }
-        toast(res.data?.persisted ? "운영 참조 메모를 저장했습니다." : "운영 메모 검증 통과 (읽기 전용 모드)");
+        toast(res.data?.persisted ? tx("메모를 저장했습니다.", "The note was saved.") : tx("읽기 전용이라 저장하지 않았습니다.", "Nothing was saved because the console is read-only."));
       } finally {
         memCreateBtn.textContent = origLabel;
       }

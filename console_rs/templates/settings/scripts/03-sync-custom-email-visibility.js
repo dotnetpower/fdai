@@ -126,34 +126,7 @@
           syncSettingsQueryParam(patch, { push: false });
         }
       }
-      const memRows = Array.from(document.querySelectorAll("[data-mem-row]"));
-      const refRows = Array.from(document.querySelectorAll("[data-mem-ref-row]"));
-      const rows = memRows.length > 0 ? memRows : refRows;
-      let vis = 0;
-      rows.forEach((row) => {
-        const daysAttr = row.getAttribute("data-mem-days");
-        const days = daysAttr != null && daysAttr !== "" ? Number(daysAttr) : null;
-        const expiryOk = exp === "all"
-          || (exp === "soon" && days != null && Number.isFinite(days) && days <= 7)
-          || (exp === "normal" && (days == null || !Number.isFinite(days) || days > 7));
-        const ok = (sc === "all" || row.getAttribute("data-mem-scope") === sc)
-          && expiryOk
-          && (!q || (row.textContent || "").toLowerCase().includes(q));
-        row.hidden = !ok;
-        if (ok) vis += 1;
-      });
-      const cnt = document.getElementById("slMemoryCount");
-      if (cnt) {
-        if (memRows.length > 0) {
-          cnt.textContent = `표시: ${vis} / ${memRows.length}건`;
-        } else if (refRows.length > 0) {
-          cnt.textContent = `저장된 메모: 0건 · 참조 범위 ${vis} / ${refRows.length}건`;
-        } else {
-          cnt.textContent = "저장된 메모: 0건";
-        }
-      }
-      const empty = document.getElementById("slMemoryEmpty");
-      if (empty) empty.hidden = rows.length === 0 || vis > 0;
+      window.fdaiMemoryScreen.drawNotes();
     }
     document.getElementById("slMemoryScope")?.addEventListener("change", () => filterMemory());
     document.getElementById("slMemoryExpiryFilter")?.addEventListener("change", () => filterMemory());
@@ -164,7 +137,7 @@
       if (e) e.value = "all";
       if (q) q.value = "";
       filterMemory();
-      toast("검색어와 범위·만료 필터를 초기화했습니다. 저장된 메모는 변경하지 않았습니다.");
+      toast(tx("검색어와 필터를 지웠습니다.", "Search and filters cleared."));
     });
 
     // Event delegation so both server-hydrated and initial memory rows work identically.
@@ -175,21 +148,21 @@
           const row = extendBtn.closest("[data-mem-row]");
           const memId = row?.getAttribute("data-mem-id");
           if (!memId) {
-            toast("운영 메모 식별자가 없습니다. 요청을 보내지 않았습니다.");
+            toast(tx("메모를 찾지 못했습니다. 화면을 새로 고쳐 주세요.", "The note was not found. Reload the screen."));
             return;
           }
           const res = await callSettingsApi("/api/v1/settings/memory/extend", "POST", { memory_id: memId, extend_days: 14 });
           if (!res.ok) {
-            toast(`운영 메모 연장 실패 (${res.status})`);
+            toast(tx("메모 기한을 연장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The note could not be extended. Please try again in a moment."));
             return;
           }
           if (!res.data?.persisted) {
-            toast("메모 연장 검증만 통과했습니다. 보존 기한은 변경하지 않았습니다.");
+            toast(tx("읽기 전용이라 연장하지 않았습니다.", "Nothing was extended because the console is read-only."));
             return;
           }
           panelHydratedAt.delete("settings-memory");
           await hydrateMemoryPanel();
-          toast("메모 연장 요청을 기록했습니다. 실제 기한은 다시 불러온 메모에서 확인하세요.");
+          toast(tx("메모 기한을 14일 연장했습니다.", "The note is kept 14 days longer."));
         });
         return;
       }
@@ -198,12 +171,6 @@
         delAskBtn.hidden = true;
         const c = delAskBtn.parentElement?.querySelector("[data-mem-del-confirm]");
         if (c) {
-          if (!c.querySelector("[data-mem-delete-impact]")) {
-            const scope = document.createElement("span");
-            scope.setAttribute("data-mem-delete-impact", "");
-            scope.textContent = `영향 범위: 운영 메모 ${delAskBtn.closest("[data-mem-row]")?.getAttribute("data-mem-id") || "식별자 없음"}만 삭제 요청합니다. 원본 운영 근거는 보존합니다.`;
-            c.prepend(scope);
-          }
           c.hidden = false;
           c.querySelector("[data-mem-del-yes]")?.focus();
         }
@@ -223,21 +190,21 @@
           const row = delYesBtn.closest("[data-mem-row]");
           const memId = row?.getAttribute("data-mem-id");
           if (!memId) {
-            toast("운영 메모 식별자가 없습니다. 삭제 요청을 보내지 않았습니다.");
+            toast(tx("메모를 찾지 못했습니다. 화면을 새로 고쳐 주세요.", "The note was not found. Reload the screen."));
             return;
           }
           const res = await callSettingsApi("/api/v1/settings/memory/delete", "POST", { memory_id: memId, confirmed: true });
           if (!res.ok) {
-            toast(`운영 메모 삭제 실패 (${res.status})`);
+            toast(tx("메모를 삭제하지 못했습니다. 잠시 후 다시 시도해 주세요.", "The note could not be deleted. Please try again in a moment."));
             return;
           }
           if (!res.data?.persisted) {
-            toast("메모 삭제 검증만 통과했습니다. 저장된 메모는 삭제하지 않았습니다.");
+            toast(tx("읽기 전용이라 삭제하지 않았습니다.", "Nothing was deleted because the console is read-only."));
             return;
           }
           panelHydratedAt.delete("settings-memory");
           await hydrateMemoryPanel();
-          toast("선택한 메모의 삭제 요청을 기록했습니다. 실제 삭제 여부는 다시 불러온 기록으로 확인하세요.");
+          toast(tx("메모를 삭제했습니다.", "The note was deleted."));
         });
       }
     });
@@ -264,7 +231,7 @@
     document.getElementById("slMemModalCancelBtn")?.addEventListener("click", closeMemoryModal);
     document.getElementById("slMemModalConfirmBtn")?.addEventListener("click", () => {
       closeMemoryModal();
-      toast("운영 메모 보존·삭제 불변식(실행 권한 없음 · 2단계 확인 필수)을 확인했습니다.");
+      
     });
     document.getElementById("slMemoryConfirmModal")?.addEventListener("click", (ev) => {
       if (ev.target === ev.currentTarget) closeMemoryModal();
@@ -329,38 +296,6 @@
       return Boolean(bar && !bar.hidden);
     }
 
-    // R070: Graceful shared .cs-empty-state presentation for 0-service / 0-webhook / 0-memory edge cases
-    function createEmptyNoticeBox(titleText, detailText) {
-      const box = document.createElement("div");
-      box.className = "cs-empty-state fdai-empty-elegant";
-      if (titleText) {
-        const head = document.createElement("div");
-        head.className = "cs-empty-state-head";
-        const h4 = document.createElement("h4");
-        h4.className = "cs-empty-state-title";
-        h4.textContent = titleText;
-        head.appendChild(h4);
-        box.appendChild(head);
-      }
-      if (detailText) {
-        const p = document.createElement("p");
-        p.className = "cs-empty-state-desc";
-        p.textContent = detailText;
-        box.appendChild(p);
-      }
-      return box;
-    }
-
-    function createEmptyTableRow(colSpan, text) {
-      const tr = document.createElement("tr");
-      const td = document.createElement("td");
-      td.colSpan = colSpan;
-      td.className = "cell-muted";
-      td.textContent = text;
-      tr.appendChild(td);
-      return tr;
-    }
-
     function replaceSelectOptions(sel, items, selectedValue) {
       if (!sel) return;
       const frag = document.createDocumentFragment();
@@ -392,11 +327,6 @@
       if (panel) evaluateFormPanel(panel);
     }
 
-    function renderRuntimeUnmeasured(reason) {
-      const msg = reason || "정책 저장소 미연결";
-      setBadgeElement(document.getElementById("slRuntimeRevBadge"), "neutral", `Live · 미측정 (${msg})`);
-    }
-
     function renderIamUnmeasured(res) {
       if (res === READING) return; // the screen shows its own skeleton
       const status = Number(res?.status) || 0;
@@ -414,55 +344,6 @@
       if (!isFormPanelDirty("settings-integrations")) setControlInitial(document.getElementById("slCustomEmailInput"), "");
     }
 
-    function renderMemoryUnmeasured(reason) {
-      const msg = reason || "메모 저장소 미연결";
-      setBadgeElement(document.getElementById("slMemoryStatusBadge"), "neutral", `Live · 미측정 (${msg})`);
-      const cnt = document.getElementById("slMemoryCount");
-      if (cnt) cnt.textContent = "저장된 메모: 미측정";
-      const listEl = document.getElementById("slMemoryList");
-      if (listEl) {
-        const frag = document.createDocumentFragment();
-        const title = document.createElement("div");
-        title.className = "insp-title";
-        title.textContent = "활성 운영 메모 (미측정)";
-        frag.appendChild(title);
-        frag.appendChild(createEmptyNoticeBox("수집된 운영 메모 없음", `${msg}: 예제 메모를 표시하지 않습니다.`));
-        const empty = createEmptyNoticeBox(
-          "조건과 일치하는 저장된 운영 메모가 없습니다",
-          "범위 필터나 검색어를 초기화하면 전체 활성 운영 메모와 관측 범위를 다시 확인할 수 있습니다."
-        );
-        empty.id = "slMemoryEmpty";
-        empty.hidden = true;
-        const emptyActs = document.createElement("div");
-        emptyActs.className = "cs-empty-state-actions";
-        const emptyReset = document.createElement("button");
-        emptyReset.type = "button";
-        emptyReset.className = "cs-btn cs-btn-sm";
-        emptyReset.setAttribute("data-sl-memory-reset", "");
-        emptyReset.textContent = "필터 초기화";
-        emptyActs.appendChild(emptyReset);
-        empty.appendChild(emptyActs);
-        frag.appendChild(empty);
-        listEl.replaceChildren(frag);
-      }
-      setBadgeElement(document.getElementById("slRetentionPolicyCountBadge"), "neutral", "미측정");
-      const retBody = document.getElementById("slRetentionPolicyBody");
-      if (retBody) {
-        retBody.replaceChildren(createEmptyTableRow(5, `수집된 보존 정책 데이터가 없습니다 (${msg}).`));
-      }
-      const modalRet = document.getElementById("slMemModalRetCount");
-      if (modalRet) modalRet.textContent = "미측정";
-      const compSum = document.getElementById("slMemoryCompactionSummary");
-      if (compSum) compSum.textContent = "압축 이력 · 미측정";
-      const compBody = document.getElementById("slMemoryCompactionBody");
-      if (compBody) {
-        const line = document.createElement("div");
-        line.className = "wb-item-sub";
-        line.textContent = `데이터 소스 미연결로 압축 이력을 조회하지 못했습니다 (${msg}).`;
-        compBody.replaceChildren(line);
-      }
-    }
-
     // The read is still running.
     const READING = "실측 조회 중";
 
@@ -470,10 +351,8 @@
     function applyLiveUnmeasuredBaseline() {
       renderGeneralUnmeasured(READING);
       renderModelsUnmeasured(READING);
-      renderRuntimeUnmeasured(READING);
       renderIamUnmeasured(READING);
       renderIntegrationsUnmeasured(READING);
-      renderMemoryUnmeasured(READING);
     }
 
     async function hydrateGeneralPanel() {

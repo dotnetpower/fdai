@@ -428,6 +428,17 @@ impl DbHandle {
         }
     }
 
+    /// Runs one statement that changes a change request or a calendar entry together with the record
+    /// of who did it. `true` when it changed something.
+    pub(crate) async fn save_change_record(&self, sql: &str) -> Result<bool, String> {
+        let cfg = self.kv_write_config(false)?;
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+        let saved = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))??;
+        Ok(saved.rows.last().is_some_and(|row| cell_i64(row, 0) == Some(1)))
+    }
+
     /// Records a decision once. A repeat of the same decision by the same actor replays, and a
     /// different one is refused, so a later request can never replace a recorded approval.
     pub(crate) async fn record_first_audited_decision(

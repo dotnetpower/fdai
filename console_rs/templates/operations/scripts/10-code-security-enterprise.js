@@ -321,7 +321,10 @@
         cov.truncated_sbom_count ? opsTx(`목록에 담지 못한 패키지 ${Number(cov.truncated_sbom_count).toLocaleString()}개`, `${Number(cov.truncated_sbom_count).toLocaleString()} packages not listed`) : "",
         cov.truncated_findings_count ? opsTx(`목록에 담지 못한 이슈 ${Number(cov.truncated_findings_count).toLocaleString()}건`, `${Number(cov.truncated_findings_count).toLocaleString()} findings not listed`) : "",
       ].filter(Boolean);
+      const named = Number(cov.library_name_matches_count || 0);
+      const namedAt = (Array.isArray(cov.library_name_matches) ? cov.library_name_matches : []).map((m) => `${m.path}:${m.line}`);
       const skipped = [
+        named ? { name: opsTx(`비밀 값이 아닌 공개 라이브러리 코드 ${named.toLocaleString()}줄`, `${named.toLocaleString()} lines of public library code that hold no secret`), sub: opsTx("password 같은 이름만 쓰거나 파이썬 기본 설명서의 예시 값입니다. 실제 값으로 보이는 줄은 라이브러리 안이라도 이슈로 알립니다.", "They only use a name such as password, or show a sample from the Python documentation. A value that looks real is reported, also inside a library.") } : null,
         src?.skipped_folders?.count ? { name: opsTx("일부러 뺀 폴더", "Folders left out on purpose"), sub: src.skipped_folders.paths.join(", ") } : null,
         src?.ignored_by_git?.count ? { name: opsTx(`Git이 무시하는 파일과 폴더 ${src.ignored_by_git.count.toLocaleString()}개`, `${src.ignored_by_git.count.toLocaleString()} files and folders that Git ignores`), sub: src.ignored_by_git.paths.join(", ") + (src.ignored_by_git.count > src.ignored_by_git.paths.length ? " …" : "") } : null,
         gap("accepted_findings") ? { name: opsTx(`사유를 적고 넘긴 이슈 ${gap("accepted_findings").toLocaleString()}건`, `${gap("accepted_findings").toLocaleString()} findings accepted with a reason`), sub: "" } : null,
@@ -345,6 +348,7 @@
         sections: [
           left.length || imageGaps ? { title: run.coverage_complete ? opsTx("일부만 본 부분", "Read only in part") : opsTx("검사하지 못한 부분", "What was not checked"), node: csBullets([...left, imageGaps]) } : null,
           skipped.length ? { title: opsTx("검사에서 뺀 것", "Left out of the check"), node: csBullets(skipped) } : null,
+          namedAt.length ? { title: opsTx("이슈에서 뺀 라이브러리 코드", "Library code left out of the findings"), count: String(named), list: namedAt.map((at) => ({ name: at.split("/").pop(), sub: at })) } : null,
         ].filter(Boolean),
         next: run.coverage_complete ? null : { text: opsTx("검사하지 못한 부분을 확인한 뒤 다시 스캔하세요.", "Look at the parts that were not checked, then scan again.") },
         refs: [[opsTx("스캔 ID", "Scan ID"), run.run_id], [image ? opsTx("이미지 지문", "Image digest") : opsTx("스캔한 커밋", "Scanned commit"), run.commit_sha], [opsTx("취약점 목록 상태 (OSV)", "Vulnerability list (OSV)"), cov.osv_db?.status]],
@@ -404,6 +408,7 @@
         [opsTx("이미지를 실행할 때 쓰이는 취약한 패키지", "Vulnerable packages used when the image runs"), csCount(img.entrypoint_reachable_total)],
         [opsTx("베이스 이미지를 바꾸면 한 번에 고쳐지는 묶음", "Bundles a newer base image would settle"), csCount(img.base_image_fix_groups_count)],
         [opsTx("지운 층에 남은 비밀 값", "Secrets left in deleted layers"), csCount(img.ghost_secrets_total)],
+        [opsTx("비밀 값에서 뺀 공개 라이브러리 코드", "Library code left out of the secrets"), csCount(img.library_name_matches_total)],
       ])] : []));
 
       const tools = Array.isArray(ent.scanner_inventory) ? ent.scanner_inventory : [];

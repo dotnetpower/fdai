@@ -164,71 +164,8 @@
         return;
       }
 
-      if (panelId === "knowledge") {
-        setNeutralStatPills("knowledge", val, meta, body);
-        const kPanel = document.querySelector('.panel-view[data-panel-id="knowledge"]');
-        if (!kPanel) return;
-        kPanel.querySelectorAll(".gov-source-card").forEach((card) => {
-          setBadgeEl(card.querySelector(".cs-badge"), "neutral", val, true);
-          const metaSpan = card.querySelector(".wb-item-meta span");
-          if (metaSpan) metaSpan.textContent = msg;
-        });
-        const tbody = kPanel.querySelector("table.cs-table tbody");
-        if (tbody) {
-          clearEl(tbody);
-          const tr = mkEl("tr");
-          tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:16px" }, msg));
-          tbody.appendChild(tr);
-        }
-        return;
-      }
-
-      if (panelId === "github") {
-        setNeutralStatPills("github", val, meta, body);
-        const gPanel = document.querySelector('.panel-view[data-panel-id="github"]');
-        if (!gPanel) return;
-        const lh = gPanel.querySelector(".wb-list-head strong");
-        if (lh) lh.textContent = `연결된 GitHub 저장소 (${val})`;
-        const lb = gPanel.querySelector(".wb-list-body");
-        if (lb) { clearEl(lb); lb.appendChild(mkEl("div", { className: "insp-card", style: "margin:8px" }, msg)); }
-        const dt = gPanel.querySelector("[data-wb-detail-title]");
-        if (dt) dt.textContent = isNotMeasured ? "GitHub 연동 상태 미측정" : "GitHub 연동 상태 확인 중...";
-        const ds = gPanel.querySelector("[data-wb-detail-sub]");
-        if (ds) ds.textContent = msg;
-        setBadgeEl(gPanel.querySelector("[data-wb-detail-badge]"), "neutral", val, true);
-        const cp = document.getElementById("githubCopyShaBtn");
-        if (cp) { cp.setAttribute("data-copy-text", ""); cp.hidden = true; }
-        const db = gPanel.querySelector("[data-wb-detail-body]");
-        if (db) db.textContent = msg;
-        const tl = gPanel.querySelector(".gov-timeline-list");
-        if (tl) {
-          clearEl(tl);
-          const li = mkEl("li", { className: "gov-timeline-item" });
-          li.appendChild(mkEl("strong", null, val));
-          li.appendChild(mkEl("span", { className: "cell-muted" }, msg));
-          tl.appendChild(li);
-        }
-        const digEl = document.getElementById("githubReadmeDigest");
-        if (digEl) digEl.textContent = val;
-        const maskEl = document.getElementById("githubMaskingStatus");
-        if (maskEl) maskEl.textContent = val;
-        return;
-      }
-
-      if (panelId === "gitlab" || panelId === "azure-devops") {
-        setNeutralStatPills(panelId, val, meta, body);
-        const cardBadge = document.querySelector(`.panel-view[data-panel-id="${panelId}"] section.surface-card .card-head .cs-badge`);
-        setBadgeEl(cardBadge, "neutral", isNotMeasured ? "미측정 · API 연결 대기" : "연동 상태 확인 중...", true);
-        return;
-      }
-
-      if (panelId === "documents") {
-        DOCS.length = 0;
-        selectedDocId = "";
-        docsLiveStatusText = msg;
-        setNeutralStatPills("documents", val, meta, body);
-        document.querySelectorAll("#govDocWorkbench [data-doc-col] .gov-rail-count").forEach((c) => { c.textContent = "-"; });
-        renderDocsTable();
+      if (["knowledge", "documents", "github", "gitlab", "azure-devops"].includes(panelId)) {
+        clearKnowledgeScreen(panelId, isNotMeasured);
         return;
       }
 
@@ -448,69 +385,6 @@
       }
 
       if (pid === "automation-blueprints") return; // 10d-automation-blueprints.js opens the linked item itself.
-
-      if (pid === "knowledge") {
-        const findRow = () => document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(itemId)}"]`)
-          || document.querySelector(`.panel-view[data-panel-id="knowledge"] [data-knowledge-item="${CSS.escape(`knowledge:${itemId}`)}"]`);
-        let row = findRow();
-        if (!row && typeof window.__govRenderKnowledgeRows === "function") {
-          const search = document.getElementById("govKnowledgeSearch");
-          const source = document.getElementById("govKnowledgeSrcFilter");
-          const previousSearch = search?.value || "";
-          const previousSource = source?.value || "all";
-          if (search) search.value = "";
-          if (source) source.value = "all";
-          window.__govRenderKnowledgeRows();
-          row = findRow();
-          if (row) window.FdaiUrlState?.set({ q: null });
-          else {
-            if (search) search.value = previousSearch;
-            if (source) source.value = previousSource;
-            window.__govRenderKnowledgeRows();
-          }
-        }
-        if (row) {
-          row.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === row));
-          selFocusEl(row);
-        }
-        return;
-      }
-
-      if (pid === "github") {
-        const key = itemId.startsWith("github:") ? itemId.slice(7) : itemId;
-        const btn = document.querySelector(`.panel-view[data-panel-id="github"] [data-wb-source-id="${CSS.escape(key)}"]`)
-          || document.querySelector(`.panel-view[data-panel-id="github"] [data-wb-title="${CSS.escape(key)}"]`);
-        if (btn) {
-          btn.click();
-          selFocusEl(btn);
-        }
-        return;
-      }
-
-      if (pid === "gitlab" || pid === "azure-devops") {
-        const card = document.querySelector(`.panel-view[data-panel-id="${pid}"] section.surface-card`);
-        if (card) selFocusEl(card);
-        return;
-      }
-
-      if (pid === "documents") {
-        const doc = DOCS.find((d) => d.id === itemId || (d.onto || []).includes(itemId) || d.name === itemId);
-        if (doc) {
-          selectedDocId = doc.id;
-          activeDocCol = "all";
-          const search = document.getElementById("govDocSearch");
-          const q = (search?.value || "").trim().toLowerCase();
-          const text = [doc.name, doc.collection, hCollection(doc.collection), ...(doc.onto || [])].join(" ").toLowerCase();
-          if (q && !text.includes(q)) {
-            if (search) search.value = "";
-            window.FdaiUrlState?.set({ q: null });
-          }
-          docVisibleLimit = Math.max(docVisibleLimit, DOCS.length);
-          renderDocsTable();
-          const row = document.querySelector(`#govDocTbody [data-select-doc="${CSS.escape(doc.id)}"]`);
-          if (row) selFocusEl(row);
-        }
-      }
     }
 
     async function probeGovernanceApi(panelId, forceRefresh, opts) {

@@ -40,13 +40,14 @@ use part1_ruleslistcacheentry::{
     proxy_governance_get_or_db, query_usize,
     reason_for_outcome, require_governance_approver, require_governance_mutation_auth, rules_cache_key, rules_list_cache,
     sanitize_query_string, should_fetch_live_shield_outcomes,
-    validate_auth_header_strict, validate_same_origin_mutation, validate_security_cves_query,
+    validate_auth_header_strict, validate_security_cves_query,
     validate_security_filter_enums, verify_governance_mutation_auth_with_config,
     RulesListCacheEntry, API_ENDPOINTS, HEADER_OPERATOR_TOKEN, MAX_AUTH_HEADER_BYTES,
     MAX_GOVERNANCE_WRITE_BODY_BYTES, MAX_QUERY_PAIRS, MAX_RAW_QUERY_BYTES, PANELS,
     RULES_LIST_CACHE, RULES_LIST_CACHE_MAX_ENTRIES, RULES_LIST_CACHE_TTL_SECS,
     RULES_LIST_SINGLEFLIGHT,
 };
+pub(crate) use part1_ruleslistcacheentry::validate_same_origin_mutation;
 pub use part1_ruleslistcacheentry::{api_endpoints, panel_ids, router};
 mod part2_governance_rule_detail;
 #[allow(unused_imports)]

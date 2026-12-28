@@ -234,6 +234,13 @@ pub async fn fetch_settings_diagnostics_db(db: &DbHandle) -> Option<Value> {
     }))
 }
 
+/// Days left of a period that started at `created_at`. An expired note stays visible with 0 days.
+fn days_left(total: Option<i64>, created_at: &str, now_epoch_secs: i64) -> Option<i64> {
+    let elapsed = crate::repos::operations::parse_utc_iso_epoch_secs(created_at)
+        .map_or(0, |start| (now_epoch_secs - start).max(0) / 86400);
+    total.map(|days| (days - elapsed).max(0))
+}
+
 /// `fact_owner` limits personal memory facts to that person. `None` is a local console, where one
 /// person owns everything.
 pub async fn fetch_settings_memory(
@@ -286,8 +293,8 @@ pub async fn fetch_settings_memory(
         db.query_single_readonly(comp_sql),
         db.query_single_readonly(onto_scopes_sql),
         db.query_single_readonly(onto_cnt_sql),
-        fetch_kv_prefix_list(db, "settings:memory:action:", 50),
-        fetch_kv_prefix_list(db, "settings:memory:item:", 50),
+        fetch_kv_prefix_list(db, "settings:memory:action:", 500),
+        fetch_kv_prefix_list(db, "settings:memory:item:", 500),
         db.query_single_readonly(scopes_sql),
     )
     else {
@@ -324,6 +331,9 @@ pub async fn fetch_settings_memory(
     }
 
     let search_lower = search_q.to_ascii_lowercase();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0));
     let mut items: Vec<Value> = Vec::new();
 
     for r in &op_res.rows {
@@ -346,6 +356,7 @@ pub async fn fetch_settings_memory(
             (None, Some(extra)) => Some(extra),
             (base, None) => base,
         };
+        let expires_days = days_left(expires_days, &cell_str(r, 6), now);
         let item = json!({
             "memory_id": mem_id,
             "scope": scope_kind,
@@ -422,6 +433,7 @@ pub async fn fetch_settings_memory(
             (None, Some(e)) => Some(e),
             (b, None) => b,
         };
+        let expires_days = days_left(expires_days, &ts, now);
         let item = json!({
             "memory_id": mem_id,
             "scope": scope_kind,
@@ -504,6 +516,18 @@ pub async fn fetch_settings_memory(
 #[cfg(test)]
 mod probe_text_tests {
     use super::*;
+
+    #[test]
+    fn a_note_counts_its_days_down_and_never_below_zero() {
+        let start = "2026-12-01T00:00:00Z";
+        let at = |days: i64| {
+            crate::repos::operations::parse_utc_iso_epoch_secs(start).expect("time") + days * 86400
+        };
+        assert_eq!(super::days_left(Some(30), start, at(0)), Some(30));
+        assert_eq!(super::days_left(Some(30), start, at(12)), Some(18));
+        assert_eq!(super::days_left(Some(30), start, at(45)), Some(0));
+        assert_eq!(super::days_left(None, start, at(45)), None);
+    }
 
     #[test]
     fn audit_text_claims_links_only_when_the_probe_followed_them() {
