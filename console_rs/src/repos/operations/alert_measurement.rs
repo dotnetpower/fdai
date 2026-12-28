@@ -2,7 +2,8 @@
 //!
 //! The figures say how often the same alert came again, how many alerts ended without a person, how
 //! many nobody answered, and what people decided. A share that no person's decision supports is
-//! null, never zero.
+//! null, never zero. Alerts that were closed together have a figure of their own, because nobody
+//! looked at them one by one.
 
 use super::*;
 
@@ -13,6 +14,8 @@ const SHORT_MINUTES: i64 = 10;
 
 /// One row per alert kind. "The same alert" has the same kind, resource and title. A time that is
 /// no timestamp counts as the time of the last write, so one bad record cannot stop the reading.
+/// A person's decision on one alert always names a disposition, so a stored reason without one means
+/// that the alert was closed together with others.
 fn measurement_sql() -> String {
     // fdai-ignore: fdai.rust.sql-format-string reason=only integer constants are inserted
     format!(
@@ -20,7 +23,9 @@ fn measurement_sql() -> String {
            COALESCE(NULLIF(value->>'category', ''), value->>'alert_kind', '') AS kind, \
            COALESCE(value->>'resource', '') AS resource, COALESCE(value->>'vector', '') AS title, \
            lower(COALESCE(value->>'state', 'open')) AS state, \
-           COALESCE(value->>'acknowledged_by', '') <> '' AS answered, \
+           COALESCE(value->>'acknowledged_by', '') <> '' AS by_person, \
+           lower(COALESCE(value->>'state', '')) = 'resolved' AND COALESCE(value->>'disposition', '') = '' \
+             AND COALESCE(value->>'disposition_reason', '') <> '' AS closed_together, \
            COALESCE(value->>'disposition', '') AS decision, \
            CASE WHEN COALESCE(value->>'first_detected_at', value->>'detected_at', '') ~ '{ISO_TIME}' \
              THEN COALESCE(value->>'first_detected_at', value->>'detected_at')::timestamptz \
@@ -33,12 +38,13 @@ fn measurement_sql() -> String {
            count(*) FILTER (WHERE state NOT IN ('acknowledged', 'resolved')), \
            count(*) FILTER (WHERE state NOT IN ('acknowledged', 'resolved') \
              AND raised_at < now() - interval '1 day'), \
-           count(*) FILTER (WHERE state = 'resolved' AND NOT answered), \
-           count(*) FILTER (WHERE state = 'resolved' AND NOT answered \
+           count(*) FILTER (WHERE state = 'resolved' AND NOT by_person AND NOT closed_together), \
+           count(*) FILTER (WHERE state = 'resolved' AND NOT by_person AND NOT closed_together \
              AND ended_at - raised_at <= interval '{SHORT_MINUTES} minutes'), \
-           count(*) FILTER (WHERE answered), \
+           count(*) FILTER (WHERE by_person AND NOT closed_together), \
            count(*) FILTER (WHERE decision = 'promoted'), \
-           count(*) FILTER (WHERE decision = 'expected_work') \
+           count(*) FILTER (WHERE decision = 'expected_work'), \
+           count(*) FILTER (WHERE closed_together) \
          FROM alert WHERE raised_at >= now() - interval '{WINDOW_DAYS} days' \
          GROUP BY kind ORDER BY 2 DESC, 1"
     )
@@ -59,6 +65,7 @@ struct Figures {
     answered: i64,
     promoted: i64,
     expected: i64,
+    closed_together: i64,
 }
 
 impl Figures {
@@ -73,6 +80,7 @@ impl Figures {
         self.answered += other.answered;
         self.promoted += other.promoted;
         self.expected += other.expected;
+        self.closed_together += other.closed_together;
     }
 
     fn json(&self) -> Value {
@@ -91,7 +99,8 @@ impl Figures {
             "ended_alone": self.ended_alone,
             "ended_alone_shortly": self.ended_alone_shortly,
             "answered": self.answered,
-            "answered_pct": share(self.answered, self.raised),
+            "answered_pct": share(self.answered, self.raised - self.closed_together),
+            "closed_together": self.closed_together,
             "judged": judged,
             "judged_real": self.promoted,
             "judged_expected": self.expected,
@@ -120,6 +129,7 @@ pub(super) async fn measure_alert_quality(db: &DbHandle) -> Value {
             answered: n(8),
             promoted: n(9),
             expected: n(10),
+            closed_together: n(11),
         };
         total.add(&figures);
         let mut kind = figures.json();
@@ -166,7 +176,8 @@ mod tests {
                    ('a5', jsonb_build_object('category', 'cpu', 'resource', 'vm3', 'vector', 'T', 'state', 'open', 'detected_at', at('8 days'))), \
                    ('a6', jsonb_build_object('category', 'cpu', 'resource', 'vm4', 'vector', 'T', 'state', 'open', 'detected_at', at('1 hour'), 'synthetic', true)), \
                    ('b1', jsonb_build_object('category', 'act', 'resource', 'vm1', 'vector', 'T', 'state', 'acknowledged', 'detected_at', at('1 hour'), 'acknowledged_by', 'op', 'disposition', 'expected_work')), \
-                   ('b2', jsonb_build_object('category', 'act', 'resource', 'vm2', 'vector', 'U', 'state', 'resolved', 'detected_at', at('1 hour'), 'acknowledged_by', 'op', 'disposition', 'promoted')) \
+                   ('b2', jsonb_build_object('category', 'act', 'resource', 'vm2', 'vector', 'U', 'state', 'resolved', 'detected_at', at('1 hour'), 'acknowledged_by', 'op', 'disposition', 'promoted')), \
+                   ('c1', jsonb_build_object('category', 'old', 'resource', 'vm9', 'vector', 'V', 'state', 'resolved', 'detected_at', at('1 hour'), 'resolved_at', at('55 minutes'), 'acknowledged_by', 'op', 'disposition_reason', 'its cause is gone')) \
                  ) rows(id, v)",
             )
             .await;
@@ -183,6 +194,10 @@ mod tests {
         let act = &measured["kinds"][1];
         assert_eq!((&act["repeated"], &act["ended_alone"]), (&json!(0), &json!(0)));
         assert_eq!((&act["answered"], &act["judged"], &act["expected_pct"]), (&json!(2), &json!(2), &json!(50.0)));
-        assert_eq!((&measured["total"]["raised"], &measured["total"]["answered_pct"]), (&json!(6), &json!(33.3)));
+        let old = &measured["kinds"][2];
+        assert_eq!((&old["closed_together"], &old["answered"], &old["ended_alone"], &old["judged"]), (&json!(1), &json!(0), &json!(0), &json!(0)));
+        assert!(old["answered_pct"].is_null() && old["expected_pct"].is_null());
+        let total = &measured["total"];
+        assert_eq!((&total["raised"], &total["closed_together"], &total["answered_pct"]), (&json!(7), &json!(1), &json!(33.3)));
     }
 }
