@@ -291,6 +291,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "읽기 전용 (변경 권한 없음)": "Read-only (no change permission)",
   "프라이빗 DNS 영역 그룹": "Private DNS zone group",
   "배포 실패": "Deployment failed",
+  "마지막 작업 실패": "Last operation failed",
+  "작업 실패, 저하": "Failed or degraded",
   "중지 상태": "Stopped",
   "조건과 일치하는 리소스가 없습니다": "No resource matches",
   "필터 결과 0건": "0 results",

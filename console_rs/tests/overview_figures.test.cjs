@@ -169,7 +169,7 @@ test("a resource without a state has its own status and a link opens its panel",
 test("the state of a resource is read from its own record and never guessed as healthy", () => {
   const { ovResState } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResState"]);
   const key = (status, provisioning) => ovResState({ status, axes: { provisioning } }).key;
-  assert.equal(key("sre", "배포 실패"), "failed");
+  assert.equal(key("sre", "마지막 작업 실패"), "failed");
   assert.equal(key("sre", "정상 완료"), "sre");
   assert.equal(key("sec", "정상 완료"), "sec");
   assert.equal(key("live", "정상 완료"), "live");
@@ -256,4 +256,13 @@ test("unknown cells come last in both sort directions", () => {
   const sorted = (dir) => [3, null, 20, 1].sort((a, b) => cmp(a, b, dir));
   assert.deepEqual(sorted("ascending"), [1, 3, 20, null]);
   assert.deepEqual(sorted("descending"), [20, 3, 1, null]);
+});
+
+test("a failed state is not called a failed deployment, because Azure does not say which operation failed", () => {
+  const files = [
+    source(`${SCRIPTS}/01b-resources.js`), source(`${SCRIPTS}/06-apply-live-dashboard.js`), source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`),
+    fs.readFileSync(path.join(__dirname, "../src/repos/overview/part2_dashboard.rs"), "utf8"),
+  ];
+  files.forEach((text) => assert.doesNotMatch(text, /배포 실패|배포가 실패|배포에 실패|프로비저닝 실패|다시 배포하세요|deployment failed|deploy again/i));
+  assert.match(files[3], /"failed" => "마지막 작업 실패"/);
 });

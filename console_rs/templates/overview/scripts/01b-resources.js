@@ -21,12 +21,13 @@
       /* A deployment that is still moving is neither healthy nor broken, so it gets its own words. */
       const OV_RES_MOVING = {
         creating: ["생성 중", "Creating"], updating: ["변경 중", "Updating"], deleting: ["삭제 중", "Deleting"], scheduledfordelete: ["삭제 예정", "Scheduled for deletion"],
-        accepted: ["배포 요청됨", "Deployment requested"], provisioning: ["배포 중", "Deploying"], migrating: ["이전 중", "Moving"], canceled: ["배포 취소됨", "Deployment canceled"],
+        accepted: ["배포 요청됨", "Deployment requested"], provisioning: ["배포 중", "Deploying"], migrating: ["이전 중", "Moving"], canceled: ["작업 취소됨", "Operation canceled"],
       };
       const OV_RES_STATES = {
         live: { text: ["정상", "Healthy"], tone: "live" },
         sre: { text: ["상태 저하", "Degraded"], tone: "sre" },
-        failed: { text: ["배포 실패", "Deployment failed"], tone: "sre" },
+        /* Azure reports "failed" after any operation, a deletion too, and FDAI does not record which one it was. */
+        failed: { text: ["마지막 작업 실패", "Last operation failed"], tone: "sre" },
         sec: { text: ["보안 이상", "Security problem"], tone: "sec" },
         stopped: { text: ["중지됨", "Stopped"], tone: "neutral" },
         delayed: { text: ["수집 지연", "Late"], tone: "human" },
@@ -42,7 +43,7 @@
         const status = String((r && r.status) || "").toLowerCase();
         const deploy = String((r && r.axes && r.axes.provisioning) || "").trim();
         const as = (key, text) => ({ key, text: text || OV_RES_STATES[key].text, tone: OV_RES_STATES[key].tone, problem: ["sre", "failed", "sec"].includes(key) });
-        if (status === "sre") return as(deploy === "배포 실패" ? "failed" : "sre");
+        if (status === "sre") return as(deploy === "마지막 작업 실패" ? "failed" : "sre");
         if (["sec", "stopped", "stateless", "delayed"].includes(status)) return as(status);
         if (status !== "live") return as("uncollected");
         const moving = OV_RES_MOVING[deploy.toLowerCase()];
@@ -165,23 +166,23 @@
       const OV_RES_SAY = {
         live: ["마지막으로 읽은 배포 상태는 정상입니다.", "The last deployment state read is normal."],
         sre: ["Azure가 이 리소스의 상태가 나빠졌다고 알렸습니다.", "Azure reported that this resource is degraded."],
-        failed: ["마지막 배포가 실패했습니다. 리소스가 만들어지지 않았거나 설정이 끝까지 적용되지 않았을 수 있습니다.", "The last deployment failed. The resource may be missing or only partly set up."],
+        failed: ["Azure가 이 리소스에 마지막으로 한 작업이 실패했습니다. 생성, 변경, 삭제 중 무엇이었는지는 기록되지 않았습니다.", "The last operation of Azure on this resource failed. It was not recorded whether this was a creation, a change or a deletion."],
         sec: ["보안 점검이 필요한 상태로 기록되었습니다.", "It is recorded as needing a security check."],
         stopped: ["중지된 상태입니다. 이 리소스를 쓰는 서비스는 응답하지 않습니다.", "It is stopped. Services that use it do not answer."],
         delayed: ["상태 수집이 늦어지고 있습니다.", "The state is late."],
         stateless: ["이 유형은 Azure가 상태를 알려 주지 않아, 있는지만 확인합니다.", "Azure gives no state for this type. FDAI only checks that it exists."],
         uncollected: ["아직 상태를 읽지 못했습니다. 정상으로 판단하지 않습니다.", "The state was not read yet. FDAI does not call it normal."],
-        moving: ["배포가 아직 진행 중이거나 취소되었습니다.", "The deployment is still running or was canceled."],
+        moving: ["마지막 작업이 아직 진행 중이거나 취소되었습니다.", "The last operation is still running or was canceled."],
         other: ["Azure가 알린 상태를 정상인지 판단하지 못했습니다.", "FDAI cannot tell whether the state Azure reported is normal."],
       };
       const OV_RES_TODO = {
         sre: ["Azure Portal에서 상태가 나빠진 원인을 확인하세요.", "Find the cause in the Azure portal."],
-        failed: ["Azure Portal에서 실패 원인을 확인한 뒤 다시 배포하세요. 쓰지 않는 리소스라면 삭제하세요.", "Find the cause in the Azure portal and deploy again. Delete the resource if nobody needs it."],
+        failed: ["Azure Portal의 활동 로그에서 어떤 작업이 왜 실패했는지 확인하세요.", "Check in the activity log of the Azure portal which operation failed and why."],
         sec: ["Azure Portal에서 보안 설정을 확인하고, 관련 장애가 있는지 보세요.", "Check its security settings in the Azure portal and look for related incidents."],
         stopped: ["의도한 중지인지 확인하세요. 아니라면 Azure Portal에서 다시 시작하세요.", "Check that it was stopped on purpose. If not, start it in the Azure portal."],
         delayed: ["수집 설정을 확인하세요.", "Check the collection settings."],
         uncollected: ["수집기가 이 구독을 읽을 권한이 있는지 확인하세요.", "Check that the collector may read this subscription."],
-        moving: ["잠시 뒤 새로고침해서 배포가 끝났는지 확인하세요.", "Refresh in a while to see whether the deployment has finished."],
+        moving: ["잠시 뒤 새로고침해서 작업이 끝났는지 확인하세요.", "Refresh in a while to see whether the operation has finished."],
         other: ["Azure Portal에서 상태를 확인하세요.", "Check the state in the Azure portal."],
       };
 
@@ -636,7 +637,7 @@
         }
         if (!total) {
           resProblems = { sig: "", items: null, failed: false };
-          host.replaceChildren(createEl("p", "ov-res-calm", ovResTx("배포에 실패했거나 상태가 나빠진 리소스가 없습니다.", "No resource has failed or is degraded.")));
+          host.replaceChildren(createEl("p", "ov-res-calm", ovResTx("작업이 실패했거나 상태가 나빠진 리소스가 없습니다.", "No resource has failed or is degraded.")));
           return;
         }
         const sig = `${resState.sub}|${resEpoch}|${document.documentElement.lang}`;
