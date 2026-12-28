@@ -261,6 +261,17 @@ pub fn simulate_counterfactual_compromise(
         ));
     }
 
+    // Red-team hardened (`RT-SEC-09`): dynamically normalize EVERY inhibitor declared on graph edges
+    // so any unmeasured inhibitor evaluates as `UnlessVerdict::Unknown` (never silently `Allow`).
+    let mut normalized_inhibitors = active_inhibitors.clone();
+    for edge_vec in adj.values() {
+        for (_, cedge) in edge_vec {
+            for inh in &cedge.unless_inhibitors {
+                normalized_inhibitors.entry(inh.clone()).or_insert(None);
+            }
+        }
+    }
+
     let mut results = Vec::new();
     for start in &snapshot.nodes {
         // Hypothetically compromise every workload, runner, endpoint, human principal, or internet node
@@ -285,17 +296,6 @@ pub fn simulate_counterfactual_compromise(
         let mut uncertain_edges = 0_usize;
         let mut inhibited_edges = 0_usize;
         let mut first_hop_counts: BTreeMap<&str, usize> = BTreeMap::new();
-
-        // Red-team hardened (`RT-SEC-09`): dynamically normalize EVERY inhibitor declared on graph edges
-        // so any unmeasured inhibitor evaluates as `UnlessVerdict::Unknown` (never silently `Allow`).
-        let mut normalized_inhibitors = active_inhibitors.clone();
-        for edge_vec in adj.values() {
-            for (_, cedge) in edge_vec {
-                for inh in &cedge.unless_inhibitors {
-                    normalized_inhibitors.entry(inh.clone()).or_insert(None);
-                }
-            }
-        }
 
         while let Some((curr, depth, first_hop)) = queue.pop_front() {
             if depth >= 6 {
