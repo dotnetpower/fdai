@@ -1,4 +1,4 @@
-          <section class="panel-view" data-panel-id="components-overview" data-panel-title="컴포넌트 카탈로그" data-panel-subtitle="Calm Slate 디자인 시스템 · 구조별 하위 페이지 및 1:1 실측 UI 표본" hidden>
+          <section class="panel-view" data-parts data-panel-id="components-overview" data-panel-title="컴포넌트 카탈로그" data-panel-subtitle="Calm Slate 디자인 시스템 · 구조별 하위 페이지 및 1:1 실측 UI 표본" hidden>
             <nav class="comp-subnav" aria-label="컴포넌트 하위 페이지">
               <a class="comp-subnav-link is-active" href="/labs/components-overview" data-action-surface="navigate">개요 · 토큰</a>
               <a class="comp-subnav-link" href="/labs/components-drawer" data-action-surface="navigate">우측 사이드바 (1:1)</a>
@@ -10,17 +10,16 @@
 
             <div id="sharedPartsSamples" class="fp-stack" data-parts></div>
 
-            <article class="cs-card" style="padding:18px 20px;">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                <div>
-                  <h3 style="margin:0;font-size:15px;font-weight:650;">구조별 컴포넌트 하위 페이지</h3>
-                  <p class="cell-muted" style="margin:4px 0 0;font-size:12.5px;">각 컴포넌트 영역을 독립된 템플릿 파일과 라우트로 분리해 화면 크기·툴팁·버튼 동작을 실측 검증할 수 있습니다.</p>
-                </div>
-                <div class="toolbar-inline">
+            <article class="fp-card">
+              <div class="fp-card-head">
+                <h3>구조별 컴포넌트 하위 페이지</h3>
+                <div class="toolbar-inline comp-head-end">
                   <a class="cs-btn cs-btn-sm" href="/components" data-action-surface="navigate">전체 카탈로그 (v1)</a>
                   <a class="cs-btn cs-btn-sm" href="/components-v2" data-action-surface="navigate">스튜디오 (v2)</a>
                 </div>
               </div>
+              <div class="fp-card-body">
+              <p class="comp-note">각 컴포넌트 영역을 독립된 템플릿 파일과 라우트로 분리해 화면 크기·툴팁·버튼 동작을 실측 검증할 수 있습니다.</p>
 
               <div class="comp-hub-grid">
                 <a class="comp-hub-card" href="/labs/components-drawer" data-action-surface="navigate">
@@ -68,11 +67,13 @@
                   <div class="comp-hub-card-meta"><span>labs/panels/components-visuals.html</span><span>→</span></div>
                 </a>
               </div>
+              </div>
             </article>
 
-            <article class="cs-card" style="padding:18px 20px;margin-top:14px;">
-              <h3 style="margin:0;font-size:15px;font-weight:650;">핵심 디자인 토큰 · 타이포그래피 기준</h3>
-              <p class="cell-muted" style="margin:4px 0 0;font-size:12.5px;">좌측·상단 컬러 액센트 보더 금지 · 점선(dashed) 금지 · 최소 12px · 숫자/한글 카운트는 Sans + tabular-nums 사용(모노스페이스는 코드·ID 한정).</p>
+            <article class="fp-card">
+              <div class="fp-card-head"><h3>핵심 디자인 토큰 · 타이포그래피 기준</h3></div>
+              <div class="fp-card-body">
+              <p class="comp-note">좌측·상단 컬러 액센트 보더 금지 · 점선(dashed) 금지 · 최소 12px · 숫자/한글 카운트는 Sans + tabular-nums 사용(모노스페이스는 코드·ID 한정).</p>
               <div class="comp-token-grid">
                 <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--cs-surface);"></span><div class="comp-token-copy"><span class="comp-token-name">Surface</span><span class="comp-token-var">--cs-surface</span></div></div>
                 <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--cs-shade);"></span><div class="comp-token-copy"><span class="comp-token-name">Shade / Hover</span><span class="comp-token-var">--cs-shade</span></div></div>
@@ -80,6 +81,7 @@
                 <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--sig-sre);"></span><div class="comp-token-copy"><span class="comp-token-name">주의 · SRE</span><span class="comp-token-var">--sig-sre</span></div></div>
                 <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--sig-sec);"></span><div class="comp-token-copy"><span class="comp-token-name">실패 · 보안</span><span class="comp-token-var">--sig-sec</span></div></div>
                 <div class="comp-token-item"><span class="comp-token-swatch" style="background:var(--sig-human);"></span><div class="comp-token-copy"><span class="comp-token-name">사람 확인</span><span class="comp-token-var">--sig-human</span></div></div>
+              </div>
               </div>
             </article>
           </section>
