@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ko" data-theme="dark" data-kind="/*FDAI_ERROR_KIND*/">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>FDAI</title>
+  <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
+  <style>
+    :root { --bg: #0d1117; --card: #161c26; --edge: #2b3442; --text: #e8edf5; --soft: #a3afc1; --accent: #0f766e; --hover: #0d857b; --quiet: rgba(255, 255, 255, .06); --focus: #2dd4bf; }
+    html[data-theme="light"] { --bg: #f3f5f8; --card: #fff; --edge: #dbe1ea; --text: #131c2e; --soft: #55637a; --accent: #0f766e; --hover: #115e59; --quiet: rgba(15, 23, 42, .05); --focus: #0f766e; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--text); font: 14px/1.6 "Segoe UI Variable Text", Pretendard, "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    main { width: 100%; max-width: 480px; padding: 28px; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
+    h1 { margin: 22px 0 8px; font-size: 22px; line-height: 1.35; }
+    p { margin: 0; color: var(--soft); word-break: keep-all; }
+    .address { display: block; margin-top: 14px; padding: 9px 12px; border-radius: 8px; background: var(--quiet); font: 12px/1.5 ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+    .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 22px; }
+    .btn { display: inline-flex; align-items: center; justify-content: center; min-height: 38px; padding: 8px 16px; border: 1px solid var(--edge); border-radius: 8px; background: none; color: var(--text); font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
+    .btn:hover { background: var(--quiet); }
+    .btn.is-main { border-color: var(--accent); background: var(--accent); color: #fff; }
+    .btn.is-main:hover { background: var(--hover); }
+    .btn:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+    [hidden] { display: none; }
+    @media (max-width: 480px) { main { padding: 22px 18px; } .btn { flex: 1 1 100%; min-height: 44px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand"><img src="/brand/fdai-favicon.svg" alt="" width="22" height="22">FDAI</div>
+    <h1 id="title">페이지를 열 수 없습니다</h1>
+    <p id="text"></p>
+    <code class="address" id="address" hidden></code>
+    <div class="actions">
+      <a class="btn is-main" id="home" href="/">콘솔 첫 화면</a>
+      <button class="btn" id="retry" type="button" hidden></button>
+      <button class="btn" id="back" type="button" hidden></button>
+    </div>
+  </main>
+  <script>
+  (() => {
+    const COPY = {
+      ko: {
+        "not-found": ["없는 페이지", "주소가 바뀌었거나 잘못 입력되었습니다. 첫 화면의 메뉴에서 찾아보세요."],
+        "menu-off": ["쓸 수 없는 메뉴", "이 설치본의 에디션에는 이 메뉴가 들어 있지 않습니다."],
+        failed: ["페이지를 열지 못했습니다", "콘솔에서 오류가 났습니다. 잠시 뒤 다시 시도하세요. 계속 열리지 않으면 관리자에게 아래 주소를 알려 주세요."],
+        home: "콘솔 첫 화면", retry: "다시 시도", back: "이전 화면",
+      },
+      en: {
+        "not-found": ["Page not found", "The address has changed or was typed wrong. Look for the page in the menu of the first screen."],
+        "menu-off": ["Menu not available", "The edition of this installation does not include this menu."],
+        failed: ["The page did not open", "The console had an error. Try again in a moment. If it keeps happening, give the address below to an administrator."],
+        home: "Console start", retry: "Try again", back: "Go back",
+      },
+    };
+    const saved = (key) => { try { return localStorage.getItem(key); } catch (_) { return null; } };
+    const lang = ["ko", "en"].find((l) => l === saved("fdai_v1_lang")) || ((navigator.language || "ko").toLowerCase().startsWith("en") ? "en" : "ko");
+    const theme = saved("fdai_v1_theme");
+    const root = document.documentElement;
+    if (theme === "light" || (theme !== "dark" && matchMedia("(prefers-color-scheme: light)").matches)) root.dataset.theme = "light";
+    root.lang = lang;
+    const copy = COPY[lang];
+    const kind = copy[root.dataset.kind] ? root.dataset.kind : "failed";
+    const $ = (id) => document.getElementById(id);
+    [$("title").textContent, $("text").textContent] = copy[kind];
+    document.title = `${copy[kind][0]} · FDAI`;
+    $("home").textContent = copy.home;
+    $("address").textContent = location.pathname;
+    $("address").hidden = false;
+    $("retry").textContent = copy.retry;
+    $("retry").hidden = kind !== "failed";
+    $("retry").addEventListener("click", () => location.reload());
+    $("back").textContent = copy.back;
+    $("back").hidden = history.length < 2;
+    $("back").addEventListener("click", () => history.back());
+  })();
+  </script>
+</body>
+</html>

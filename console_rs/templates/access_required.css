@@ -3,9 +3,9 @@
       --ar-sky-0: #040712;
       --ar-sky-1: #091026;
       --ar-sky-2: #120d28;
-      --ar-glass: rgba(10, 15, 30, 0.66);
+      --ar-glass: rgba(20, 26, 36, 0.93);
       --ar-glass-elevated: rgba(16, 23, 42, 0.60);
-      --ar-glass-inset: rgba(6, 10, 22, 0.54);
+      --ar-glass-inset: rgba(255, 255, 255, 0.035);
       --ar-glass-hover: rgba(255, 255, 255, 0.07);
       --ar-border: rgba(226, 234, 255, 0.14);
       --ar-border-strong: rgba(226, 234, 255, 0.24);
@@ -14,17 +14,16 @@
       --ar-text: #f3f6fc;
       --ar-text-secondary: #c5cfe2;
       --ar-muted: #93a1bc;
-      --ar-accent: #5ea8ff;
-      --ar-accent-solid: #2b74ec;
-      --ar-accent-hover: #4289f8;
-      --ar-accent-glow: rgba(43, 116, 236, 0.26);
+      --ar-accent: #2dd4bf;
+      --ar-accent-solid: #0f766e;
+      --ar-accent-hover: #0d857b;
       --ar-ok: #3dd68c;
       --ar-warn: #f0b849;
       --ar-danger: #f97583;
       --ar-neutral-dot: #94a3b8;
       --ar-shadow: 0 32px 84px rgba(2, 4, 14, 0.68), 0 8px 24px rgba(2, 4, 14, 0.42);
       --ar-btn-primary-text: #ffffff;
-      --ar-nebula-opacity: 1;
+      --ar-nebula-opacity: 0.7;
       --ar-nebula-teal: rgba(45, 212, 191, 0.30);
       --ar-nebula-sapphire: rgba(56, 139, 253, 0.32);
       --ar-nebula-amethyst: rgba(139, 92, 246, 0.34);
@@ -32,17 +31,17 @@
       --ar-nebula-band: rgba(125, 178, 255, 0.14);
       --ar-vignette: rgba(3, 5, 14, 0.62);
       --ar-step-line: rgba(226, 232, 255, 0.14);
-      --ar-step-active-ring: rgba(94, 168, 255, 0.35);
-      --ar-focus: rgba(94, 168, 255, 0.55);
+      --ar-step-active-ring: rgba(45, 212, 191, 0.22);
+      --ar-focus: rgba(45, 212, 191, 0.60);
     }
 
     html[data-theme="light"] {
       --ar-sky-0: #ecf2fb;
       --ar-sky-1: #f4f1fb;
       --ar-sky-2: #eaf5f6;
-      --ar-glass: rgba(255, 255, 255, 0.78);
+      --ar-glass: rgba(255, 255, 255, 0.95);
       --ar-glass-elevated: rgba(255, 255, 255, 0.68);
-      --ar-glass-inset: rgba(244, 247, 253, 0.76);
+      --ar-glass-inset: rgba(15, 23, 42, 0.028);
       --ar-glass-hover: rgba(15, 23, 42, 0.045);
       --ar-border: rgba(30, 41, 66, 0.11);
       --ar-border-strong: rgba(30, 41, 66, 0.20);
@@ -51,17 +50,16 @@
       --ar-text: #131c2e;
       --ar-text-secondary: #344156;
       --ar-muted: #55637a;
-      --ar-accent: #1d64d8;
-      --ar-accent-solid: #1b5fd1;
-      --ar-accent-hover: #154eb0;
-      --ar-accent-glow: rgba(29, 100, 216, 0.22);
+      --ar-accent: #0f766e;
+      --ar-accent-solid: #0f766e;
+      --ar-accent-hover: #115e59;
       --ar-ok: #127a48;
       --ar-warn: #9c6500;
       --ar-danger: #c62839;
       --ar-neutral-dot: #64748b;
       --ar-shadow: 0 28px 72px rgba(20, 32, 64, 0.11), 0 4px 18px rgba(20, 32, 64, 0.05);
       --ar-btn-primary-text: #ffffff;
-      --ar-nebula-opacity: 0.92;
+      --ar-nebula-opacity: 0.6;
       --ar-nebula-teal: rgba(45, 212, 191, 0.26);
       --ar-nebula-sapphire: rgba(59, 130, 246, 0.24);
       --ar-nebula-amethyst: rgba(139, 92, 246, 0.25);
@@ -69,8 +67,8 @@
       --ar-nebula-band: rgba(99, 149, 242, 0.14);
       --ar-vignette: rgba(226, 234, 248, 0.36);
       --ar-step-line: rgba(30, 41, 66, 0.13);
-      --ar-step-active-ring: rgba(29, 100, 216, 0.24);
-      --ar-focus: rgba(29, 100, 216, 0.45);
+      --ar-step-active-ring: rgba(15, 118, 110, 0.18);
+      --ar-focus: rgba(15, 118, 110, 0.50);
     }
 
     *, *::before, *::after { box-sizing: border-box; }
@@ -335,7 +333,6 @@
       font-size: 12px;
       font-weight: 500;
       letter-spacing: 0.06em;
-      text-transform: uppercase;
       color: var(--ar-muted);
       line-height: 1.2;
     }
@@ -419,7 +416,7 @@
     .ar-monolith {
       width: 100%;
       max-width: 960px;
-      border-radius: 20px;
+      border-radius: 12px;
       border: 1px solid var(--ar-border);
       background: var(--ar-glass);
       -webkit-backdrop-filter: blur(28px) saturate(1.42);
@@ -630,7 +627,7 @@
        ======================================================================== */
     .ar-unauth-box {
       padding: 24px;
-      border-radius: 14px;
+      border-radius: 8px;
       border: 1px solid var(--ar-hairline);
       background: var(--ar-glass-inset);
       display: flex;
@@ -664,13 +661,12 @@
       font-size: 12px;
       font-weight: 600;
       letter-spacing: 0.05em;
-      text-transform: uppercase;
       color: var(--ar-muted);
     }
 
     .ar-identity {
       margin: 0;
-      border-radius: 14px;
+      border-radius: 8px;
       border: 1px solid var(--ar-hairline);
       background: var(--ar-glass-inset);
       display: grid;
@@ -745,7 +741,7 @@
 
     .ar-status-box {
       padding: 18px;
-      border-radius: 14px;
+      border-radius: 8px;
       border: 1px solid var(--ar-border);
       background: var(--ar-glass-inset);
       display: flex;
@@ -775,13 +771,19 @@
     }
 
     .ar-status-meta {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px 16px;
-      padding-top: 8px;
+      display: grid;
+      gap: 8px;
+      padding-top: 10px;
       border-top: 1px solid var(--ar-hairline);
-      font-size: 12px;
-      color: var(--ar-muted);
+      font-size: 13px;
+      color: var(--ar-text);
+    }
+
+    .ar-status-meta > span {
+      display: grid;
+      grid-template-columns: 112px minmax(0, 1fr);
+      gap: 12px;
+      overflow-wrap: anywhere;
     }
 
     .ar-status-meta strong {
@@ -940,18 +942,16 @@
     }
 
     .ar-btn-primary {
-      background: linear-gradient(180deg, var(--ar-accent-hover) 0%, var(--ar-accent-solid) 100%);
-      border-color: rgba(255, 255, 255, 0.20);
+      background: var(--ar-accent-solid);
+      border-color: var(--ar-accent-solid);
       color: var(--ar-btn-primary-text);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 5px 14px var(--ar-accent-glow);
       font-size: 13px;
       padding: 9px 18px;
     }
 
     .ar-btn-primary:hover:not(:disabled) {
-      background: linear-gradient(180deg, var(--ar-accent) 0%, var(--ar-accent-hover) 100%);
-      border-color: rgba(255, 255, 255, 0.30);
-      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 7px 18px var(--ar-accent-glow);
+      background: var(--ar-accent-hover);
+      border-color: var(--ar-accent-hover);
     }
 
     .ar-btn-ghost {

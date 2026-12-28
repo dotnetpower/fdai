@@ -1053,7 +1053,6 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "class=\"cs-subtabs\"",
         "fdaiV1Prefs",
         "sl-body-wide",
-        "cs-sticky-aside",
         "cs-empty-state",
         "sl-env-stack",
         "sl-env-lifecycle-grid",

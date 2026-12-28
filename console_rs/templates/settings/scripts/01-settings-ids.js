@@ -178,6 +178,10 @@
         text.textContent = iamDecide === "approve"
           ? tx(`${subjectText}의 ${roleText} 권한 요청을 승인합니다. 실제 역할은 Entra ID에 반영된 뒤 바뀝니다.`, `Approve the ${roleText} role for ${subjectText}. The role changes once Entra ID applies it.`)
           : tx(`${subjectText}의 ${roleText} 권한 요청을 반려합니다. 이유는 운영 이력에 남습니다.`, `Decline the ${roleText} role for ${subjectText}. The reason stays in the audit history.`);
+      } else if (button.id === "slIamAssignUserBtn") {
+        const who = document.getElementById("slIamUserDisplayName")?.value.trim() || document.getElementById("slIamUserSubject")?.value.trim();
+        const role = document.getElementById("slIamUserRole")?.selectedOptions[0]?.textContent.trim() || "";
+        text.textContent = tx(`${who}에게 ${role} 역할을 줍니다. 운영 이력에 남습니다.`, `Give ${who} the ${role} role. This is recorded in the audit history.`);
       } else {
         text.textContent = button.getAttribute("data-ut-body") || "";
       }
