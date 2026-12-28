@@ -584,6 +584,8 @@
 
     function enhanceSvgChartsAndGraphs(root) {
       root.querySelectorAll("svg").forEach((svg) => {
+        // A chart with its own text for every mark needs no estimated values and no crosshair.
+        if (svg.hasAttribute("data-ut-own")) return;
         if (svg.closest(".topbar, .icon-rail, .rail-btn, .icon-btn, button.cs-btn, .fdai-heartbeat-indicator, .fdai-live-pulse-pill")) return;
         const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
         const vbW = vb[2] || 0;

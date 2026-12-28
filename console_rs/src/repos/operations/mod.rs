@@ -7,6 +7,7 @@ use std::collections::BTreeMap;
 
 mod part1_parse_json_cell;
 mod hil_queue;
+mod live_monitor;
 mod requested_actions;
 use requested_actions::executable_actions;
 pub use requested_actions::judged_parameters;

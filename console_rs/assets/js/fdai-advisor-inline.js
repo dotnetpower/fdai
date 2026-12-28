@@ -1264,11 +1264,6 @@
     const totalActiveRecs = typeof ovSum.active_recommendations === "number"
       ? ovSum.active_recommendations
       : Number(k.matching_recommendations ?? rawItems.length);
-    const railCnt = document.getElementById("govAdvWafCount");
-    if (railCnt) {
-      railCnt.textContent = `${Number(totalActiveRecs).toLocaleString("ko-KR")}건`;
-      railCnt.hidden = false;
-    }
 
     const totalYearlySavings = Number(ovSum.total_yearly_savings_usd ?? k.total_yearly_savings_usd ?? 0);
     const totalCarbonKg = Number(ovSum.total_yearly_carbon_kg_co2e ?? k.total_yearly_carbon_kg_co2e ?? 0);

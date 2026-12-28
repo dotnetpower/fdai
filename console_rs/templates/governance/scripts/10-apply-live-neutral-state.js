@@ -21,6 +21,9 @@
         rulesLiveDisabledTotal = null;
         rulesLiveNoEvaluatorTotal = null;
         rulesLiveEvaluatedTotal = null;
+        rulesLiveDetectedTotal = null;
+        rulesLiveDetectedSeverity = null;
+        rulesLiveWithResultTotal = null;
         const coverageEl = document.getElementById("govRulesCoverage");
         if (coverageEl) coverageEl.hidden = true;
         rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
@@ -28,8 +31,6 @@
         // Without the API client no request can answer, so nothing may stay on its skeleton.
         if (isNotMeasured && !window.fdaiV1Live) secPostureSettled = true;
         selectedRuleId = "";
-        const tabSecEl = document.getElementById("govTabCountSecurity");
-        if (tabSecEl) { tabSecEl.textContent = "-"; tabSecEl.hidden = true; }
         ["govFwCountMcsb", "govFwCountCaf", "govFwCountWara", "govFwCountMsrc", "govFwCountWaf"].forEach((id) => {
           const el = document.getElementById(id);
           if (el) el.textContent = "-";
@@ -477,9 +478,12 @@
             selFocusEl(existingRow);
             return;
           }
+          activateRulesRail("sec-cves");
+          // The linked CVE may be one that was not found here, so the whole list is searched.
           const searchEl = document.getElementById("govSecCveSearch");
           if (searchEl) searchEl.value = upperId;
-          activateRulesRail("sec-cves");
+          const detectedEl = document.getElementById("govSecCveRuntimeOnly");
+          if (detectedEl) detectedEl.checked = false;
           await loadAndRenderSecurityCves(true, { preserveItem: true });
           const row = document.querySelector(`#govSecTbody [data-sec-cve-id="${CSS.escape(upperId)}"]`);
           if (row) selFocusEl(row);
@@ -538,6 +542,8 @@
           return;
         }
         let rule = findRuleByDeepLink(itemId);
+        // A rule picked from the list on screen keeps the filters and the view it was picked in.
+        const isListed = Boolean(rule) && activeRail.startsWith("rules-") && activeRail !== "rules-overview";
         const isSubShieldId = /^sub-shield\./i.test(itemId);
         if (!rule && window.fdaiV1Live?.fetchJson) {
           const search = itemId.replace(/^rule[.:]/i, "");
@@ -595,17 +601,17 @@
           const input = document.getElementById("govRuleSearch");
           const q = (input?.value || "").trim().toLowerCase();
           const text = [rule.id, rule.title, rule.resLabel, rule.category, rule.source].join(" ").toLowerCase();
-          if (q && !text.includes(q)) {
+          if (!isListed && q && !text.includes(q)) {
             if (input) input.value = "";
             window.FdaiUrlState?.set({ q: null });
           }
-          ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
+          if (!isListed) ["govRuleCat", "govRuleSev", "govRuleSrc", "govRuleMode", "govRuleActState"].forEach((id) => {
             const el = document.getElementById(id);
             if (el) el.value = "all";
           });
           selectedRuleId = rule.id;
           const desiredRail = isSubShieldId ? "rules-subscription-shield" : "rules-all";
-          if (activeRail !== desiredRail) {
+          if (!isListed && activeRail !== desiredRail) {
             activeRail = desiredRail;
             document.querySelectorAll("[data-rule-rail]").forEach((b) => {
               const on = b.getAttribute("data-rule-rail") === desiredRail;

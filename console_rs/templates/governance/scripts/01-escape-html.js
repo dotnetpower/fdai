@@ -1048,7 +1048,8 @@
     }
 
     function mkFilterEmptyTd(colSpan, message, onReset, resetLabel) {
-      const td = mkEl("td", { colspan: String(colSpan) });
+      // The row holds no item, so a click on its button must not open the detail drawer.
+      const td = mkEl("td", { colspan: String(colSpan), "data-no-float-open": "1" });
       const box = mkEl("div", { className: "gov-filter-empty-box fdai-empty-elegant" });
       box.appendChild(mkEl("span", null, message));
       if (typeof onReset === "function") {

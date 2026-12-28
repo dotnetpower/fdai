@@ -796,6 +796,9 @@
     }
 
     // Never perform partial-word substitution that creates broken mixed Korean-English text.
+    // Remember that this text has no English: a long text asks for the same pieces so often that
+    // the page stops answering. The cache is emptied when a catalog adds texts.
+    cacheSet(norm, norm);
     return seg;
   }
 

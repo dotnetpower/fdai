@@ -168,7 +168,7 @@
             ? domEl("a", {
                 className: "cs-btn cs-btn-sm",
                 text: "CVE 목록 보기 →",
-                attrs: { href: "/governance/rules?framework=sec-cves", "data-action-surface": "navigate" },
+                attrs: { href: "/governance/rules?framework=sec-cves&sec_rt=0", "data-action-surface": "navigate" },
               })
             : null,
           cd
@@ -951,7 +951,6 @@
     };
 
     let liveEventSource = null;
-    let livePaused = false;
     let sseErrorCount = 0;
 
     function syncLiveScopeSelects(effectiveScope) {
@@ -1024,33 +1023,12 @@
       switch (panelId) {
         case "live": {
           updateGuestLogReview(null, null);
-          const lbl = document.getElementById("liveActiveRulesLabel");
-          if (lbl) lbl.textContent = "승인 대기";
-          const rulesEl = document.getElementById("liveActiveRulesCount");
-          if (rulesEl) rulesEl.textContent = "미측정";
-          const obsEl = document.getElementById("liveObservedCount");
-          if (obsEl) obsEl.textContent = "미측정";
-          const dropEl = document.getElementById("liveDroppedFrames");
-          if (dropEl) dropEl.textContent = "미측정";
-          const unmEl = document.getElementById("liveUnmeasuredNotice");
-          if (unmEl) {
-            unmEl.className = "cs-badge tone-neutral";
-            unmEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(msg));
-          }
-          const srcList = document.getElementById("liveSourceHealthList");
-          if (srcList) srcList.replaceChildren(mkEmptyBox("관측 소스 상태 없음", msg));
           replaceArray(LIVE_TILES, []);
-          LIVE_TICKER_ENTRIES.splice(0, LIVE_TICKER_ENTRIES.length);
           lastLiveSseRxAt = 0;
-          const freshBadge = document.getElementById("liveTileFreshnessBadge");
-          if (freshBadge) {
-            freshBadge.className = "cs-badge tone-neutral";
-            freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("관측 대기"));
-          }
-          syncLiveTileFilterLabels();
-          renderLiveTiles();
-          renderLiveHeatmap([], "-", { dayBuckets: [], anchorAt: "", emptyMessage: msg });
-          renderLiveTickerFromItems([], msg);
+          liveSources = [];
+          liveEmptyText = msg;
+          liveHeatmapState = { isLive: true, weekBuckets: [], dayBuckets: [] };
+          renderLiveBoard();
           break;
         }
         case "gpu": {
@@ -1292,7 +1270,7 @@
     function resetInteractiveModeState() {
       Object.keys(hilDecisions).forEach((k) => delete hilDecisions[k]);
       currentSub = "all";
-      liveFilter = "all";
+      liveBoard.kind = "all";
       incFilter = "all";
       incQuery = "";
       window._opsIncInterveneOpen = false;
@@ -1357,7 +1335,7 @@
           "연결된 구독 없음 (미등록)"
         );
       }
-      updateLiveStreamBadge("not-measured", "실시간 연결 준비 중", "neutral");
+      renderLiveConnection();
       [
         "live", "gpu", "incidents", "hil-queue", "code-security",
         "vulnerability-risk", "configuration-baselines", "alert-quality",

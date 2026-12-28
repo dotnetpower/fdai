@@ -1017,19 +1017,22 @@
           const typeEn = opsEnOf(t.targetHuman);
           const gone = kind === "deleted_resource";
           const source = kind === "observer_source";
+          const deployment = /(?:^|\/)deployments$/i.test(String(raw.resource_type || ""));
           const isGuid = /^[0-9a-f]{8}(?:-|…|\.)/i.test(leaf);
           return {
             title: isGuid ? opsTx(t.targetHuman, typeEn) : opsTx(`${leaf} · ${t.targetHuman}`, `${leaf} · ${typeEn}`),
             facts: [[source ? "데이터 원본" : "대상 리소스", isGuid ? opsTx(t.targetHuman, typeEn) : pair ? opsTx(pair[0], pair[1]) : leaf], sub, time],
             summary: gone
               ? opsTx("이 리소스가 Azure에서 삭제된 것을 확인했습니다. 의도한 삭제인지 확인하세요.", "This resource was deleted from Azure. Check that the deletion was intended.")
+              : deployment
+                ? opsTx("Azure 배포 작업의 기록입니다. 배포로 바뀐 리소스는 따로 표시됩니다. 지금 할 일은 없습니다.", "This is the record of an Azure deployment. The resources that it changed are listed on their own. Nothing to do now.")
               : source
                 ? opsTx("이 데이터 원본에서 최신 상태를 가져왔습니다.", "The latest data was collected from this source.")
                 : opsTx("이 리소스의 최신 상태를 Azure에서 가져와 목록에 반영했습니다. 지금 할 일은 없습니다.", "The latest state of this resource was read from Azure and saved to the inventory. Nothing to do now."),
           };
         }
       }
-      if (kind === "audit_event" && raw.rule_id && raw.resource_name && /t0_evaluate/.test(raw.action_kind || "")) {
+      if (kind === "audit_event" && raw.rule_id && !liveSignalRule(raw.rule_id) && raw.resource_name && /t0_evaluate/.test(raw.action_kind || "")) {
         const rule = hRule(raw.rule_id);
         const ruleKo = /기준$/.test(rule) ? `'${rule}'` : `'${rule}' 기준`;
         const reason = opsReasonText(raw.reason);

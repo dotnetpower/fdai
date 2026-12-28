@@ -1105,7 +1105,8 @@ pub(super) const LIVE_DB_ENRICH_KEYS: &[&str] = &[
     "latest_audit_events",
     "realtime_resources",
     "source_health",
-    "state_transitions",
+    "scope_counts",
+    "scope_subscriptions",
     "heatmap_buckets",
     "heatmap_day_buckets",
     "heatmap_anchor_at",
@@ -1132,6 +1133,27 @@ pub(super) fn merge_db_live_fields(target: &mut Map<String, Value>, db_val: &Val
             }
         }
     }
+    merge_live_incidents(target, obj);
+}
+
+/// Adds the recorded incidents that the operator service did not send, and the resource and title
+/// of the ones that it did. Without an answer from the service the recorded incidents stand alone.
+fn merge_live_incidents(target: &mut Map<String, Value>, db_obj: &Map<String, Value>) {
+    let Some(db_incidents) = db_obj.get("incidents").filter(|v| v.is_array()) else {
+        return;
+    };
+    let mut merged = match target.get("incidents") {
+        None | Some(Value::Null) => {
+            target.insert("incidents".to_string(), db_incidents.clone());
+            return;
+        }
+        Some(Value::Array(items)) => Map::from_iter([("items".to_string(), json!(items))]),
+        Some(Value::Object(list)) => list.clone(),
+        Some(_) => return,
+    };
+    let recorded = Map::from_iter([("items".to_string(), db_incidents.clone())]);
+    enrich_incident_items_from_db(&mut merged, &recorded);
+    target.insert("incidents".to_string(), Value::Object(merged));
 }
 
 pub(super) async fn api_operations_live(
@@ -1257,6 +1279,7 @@ pub(super) async fn build_live_stream_payload(
                 "events_last_1h": db_snap.get("events_last_1h").cloned().unwrap_or_else(|| json!(0)),
                 "events_last_24h": db_snap.get("events_last_24h").cloned().unwrap_or_else(|| json!(0)),
                 "recent_5m_buckets": db_snap.get("recent_5m_buckets").cloned().unwrap_or_else(|| json!([])),
+                "scope_counts": db_snap.get("scope_counts").cloned().unwrap_or(Value::Null),
                 "source_health": db_snap.get("source_health").cloned().unwrap_or_else(|| json!([])),
                 "observed_at": db_snap.get("observed_at").cloned().unwrap_or_else(|| json!("")),
                 "db_latency_ms": db_snap.get("db_latency_ms").cloned().unwrap_or(Value::Null),
@@ -1293,6 +1316,20 @@ pub(super) async fn build_live_stream_payload(
         "incidents": Value::Null,
         "reason": reason
     })
+}
+
+/// Last event of a stream that ends as planned. The page opens the next stream and does not report a
+/// lost connection.
+pub(super) const LIVE_SSE_ROTATE: &str = "rotate";
+
+/// Event sent at a position of the stream, or `None` after its planned end.
+pub(super) fn live_stream_event_kind(seq: u64) -> Option<&'static str> {
+    match seq {
+        0 => Some("snapshot"),
+        n if n < MAX_LIVE_SSE_TICKS => Some("tick"),
+        MAX_LIVE_SSE_TICKS => Some(LIVE_SSE_ROTATE),
+        _ => None,
+    }
 }
 
 pub(super) async fn api_operations_live_stream(
@@ -1332,15 +1369,15 @@ pub(super) async fn api_operations_live_stream(
     let event_stream = stream::unfold(
         (state, auth_owned, ticker, 0_u64, permit, lease_guard),
         |(state, auth_owned, mut ticker, seq, permit, lease_guard)| async move {
-            if seq >= MAX_LIVE_SSE_TICKS {
-                return None;
-            }
+            let event_kind = live_stream_event_kind(seq)?;
             if seq > 0 {
                 ticker.tick().await;
             }
-            let event_kind = if seq == 0 { "snapshot" } else { "tick" };
-            let payload =
-                build_live_stream_payload(&state, auth_owned.as_deref(), seq, event_kind).await;
+            let payload = if event_kind == LIVE_SSE_ROTATE {
+                json!({ "kind": LIVE_SSE_ROTATE, "seq": seq })
+            } else {
+                build_live_stream_payload(&state, auth_owned.as_deref(), seq, event_kind).await
+            };
             let event = Event::default()
                 .id(format!("ops-live-{seq}"))
                 .event(event_kind)

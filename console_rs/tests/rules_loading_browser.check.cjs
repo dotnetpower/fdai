@@ -13,7 +13,8 @@ const ANSWERS = {
   summary: ["**/api/v1/governance/frameworks/summary*", measured({ totals: { framework_count: 12, total_controls: 86, auto_violated: 8, interview_required: 72, not_in_scope: 0 }, frameworks: [FRAMEWORK] })],
   advisor: ["**/api/v1/advisor/overview*", { overall_score_pct: 43.1, summary: { active_recommendations: 32 } }],
   posture: ["**/api/v1/governance/security/posture*", measured({ msrc_csaf: { total_cves: 14427, runtime_detected_unique_cves: 279, exploited_count: 1871 } })],
-  rules: [/\/api\/v1\/governance\/rules\?/, measured({ rules: [], total: 8635, filtered_total: 0, summary: { total: 8635, enabled_count: 117, disabled_count: 8518, mandatory_count: 100 } })],
+  rules: [/\/api\/v1\/governance\/rules\?/, measured({ rules: [], total: 8635, filtered_total: 0, summary: { total: 8635, enabled_count: 117, disabled_count: 8518, mandatory_count: 100, evaluated_count: 117, no_evaluator_count: 8518, input_not_collected_count: 0, with_result_count: 64, detected_count: 26, detected_outside_catalog_count: 113 } })],
+  cves: [/\/api\/v1\/governance\/security\/cves\?/, measured({ cves: [], items: [], summary: { msrc_total_cves: 14427, runtime_detected_unique_cves: 279, defender_unconfirmed_cves: 53, filtered_total: 0 } })],
 };
 
 // Holds the named answers until the scenario releases them.
@@ -51,6 +52,13 @@ const text = (page, selector) => page.locator(selector).innerText();
 const TILES = "#govOverviewKpiStrip .cs-kpi-tile";
 const ready = (page) => page.waitForSelector("#govRulesShell[data-rules-ready]");
 
+// Waits until the last request that a scenario recorded asks for this value.
+async function lastAsks(page, seen, key, value) {
+  for (let i = 0; i < 50 && (seen.at(-1)?.get(key) ?? null) !== value; i += 1) await page.waitForTimeout(100);
+  assert.ok(seen.length, `no request was made for ${key}=${value}`);
+  assert.equal(seen.at(-1).get(key), value);
+}
+
 const SCENARIOS = {
   async "the page carries a skeleton before any script runs"(browser, origin) {
     const page = await open(browser, origin, { scripts: false });
@@ -79,10 +87,14 @@ const SCENARIOS = {
     page.release.advisor();
     await page.waitForFunction((s) => /43\.1%/.test(document.querySelectorAll(s)[3].innerText), TILES);
     page.release.posture();
-    await page.waitForFunction((s) => /14,427/.test(document.querySelectorAll(s)[2].innerText), TILES);
+    await page.waitForFunction((s) => /279 CVE/.test(document.querySelectorAll(s)[2].innerText), TILES);
+    assert.match(await page.locator(TILES).nth(2).locator(".cs-kpi-val").innerText(), /^279 CVE/, "the published list is not the headline");
+    assert.match(await text(page, "#govRulesSideRail"), /탐지 279/);
     page.release.rules();
     await page.waitForFunction(() => !document.querySelector("#govRulesOverviewPane .cs-skeleton, #govRulesSideRail .cs-skeleton"));
-    assert.match(await text(page, "#govTabCountRules"), /8,635/);
+    // The left menu carries the counts; the tabs above it carry names only.
+    assert.match(await text(page, "#govRulesSideRail"), /탐지 26[\s\S]*32건/);
+    assert.doesNotMatch(await text(page, "#govRulesSectionTabs"), /\d/);
     assert.deepEqual(page.errors, []);
   },
   async "a request that fails ends its skeleton and says so"(browser, origin) {
@@ -109,6 +121,66 @@ const SCENARIOS = {
       if (failed) assert.match(await text(page, "#govRulesTbody"), /미측정/);
     }
   },
+  async "both lists open with what was detected, and everything else is one click away"(browser, origin) {
+    const asked = (page, part) => {
+      const seen = [];
+      page.on("request", (request) => { if (request.url().includes(part)) seen.push(new URL(request.url()).searchParams); });
+      return seen;
+    };
+    for (const [link, act] of [["", "detected"], ["&act=all", null], ["&q=tls", null], ["&act=enabled", "enabled"]]) {
+      const page = await open(browser, origin, { query: `?framework=rules-all${link}`, held: ["rules"] });
+      const seen = asked(page, "/api/v1/governance/rules?");
+      await ready(page);
+      page.release.rules();
+      await page.waitForFunction(() => document.getElementById("govRulesTbody").getAttribute("aria-busy") === "false");
+      const last = await page.evaluate(() => document.getElementById("govRuleActState").value);
+      assert.equal(last, act || "all", link);
+      if (act !== "detected") continue;
+      assert.match(await text(page, "#govRulesTbody"), /평가 결과가 있는 규칙 64건에서 위반이 탐지되지 않았습니다/);
+      assert.equal(await visible(page, "#govRuleReset"), 0, "the default view has nothing to reset");
+      await page.locator("#govRulesTbody button").click();
+      await page.waitForFunction(() => new URLSearchParams(location.search).get("act") === "all");
+      await page.waitForFunction(() => !/탐지되지/.test(document.getElementById("govRulesTbody").innerText));
+      await page.locator("#govRulesSideRail button", { hasText: "탐지됨" }).click();
+      await page.waitForFunction(() => new URLSearchParams(location.search).get("act") === "detected");
+      await page.waitForFunction(() => /탐지되지 않았습니다/.test(document.getElementById("govRulesTbody").innerText));
+      await page.locator("#govRuleSearch").fill("tls");
+      await page.waitForFunction(() => new URLSearchParams(location.search).get("q") === "tls");
+      await lastAsks(page, seen, "search", "tls");
+      assert.equal(seen.at(-1).get("activation_state"), "detected", "a search keeps the filter");
+      assert.match(await text(page, "#govRulesTbody"), /탐지된 규칙 중에는 조건에 맞는 규칙이 없습니다/);
+    }
+    for (const [link, only] of [["", true], ["&sec_rt=0", false], ["&sec_q=CVE-2026-1", false]]) {
+      const page = await open(browser, origin, { query: `?framework=sec-cves${link}`, held: ["cves"] });
+      await ready(page);
+      page.release.cves();
+      // CVEs on a resource that is gone are left out of the count, but never silently.
+      await page.waitForFunction(() => /53건은 대상 리소스가 현재 인벤토리에 없어/.test(document.getElementById("govSecBannerText").innerText));
+      await page.waitForFunction(() => /CVE/.test(document.querySelector("#govSecTbody")?.innerText || ""));
+      assert.equal(await page.locator("#govSecCveRuntimeOnly").isChecked(), only, link);
+      if (!only) continue;
+      const seen = asked(page, "/security/cves?");
+      await page.locator("#govRulesSideRail button", { hasText: "전체 CVE 공개 목록" }).click();
+      await page.waitForFunction(() => new URLSearchParams(location.search).get("sec_rt") === "0");
+      await lastAsks(page, seen, "runtime_only", null);
+      assert.equal(await page.locator('[data-sec-cve-view="all"]').getAttribute("aria-pressed"), "true");
+    }
+  },
+  async "an English page answers and shows the detected counts"(browser, origin) {
+    const page = await open(browser, origin, { query: "?framework=rules-all", held: ["rules", "posture"], locale: "en-US" });
+    await ready(page);
+    page.release.rules();
+    page.release.posture();
+    await page.waitForFunction(() => /Violations found\s*26\b/.test(document.getElementById("govRulesSideRail").innerText));
+    assert.doesNotMatch(await text(page, "#govRulesSectionTabs"), /\d/);
+    // A text without an English version once kept the translator busy for minutes.
+    const start = Date.now();
+    for (let i = 0; i < 20; i += 1) {
+      await page.evaluate(() => document.title);
+      await page.waitForTimeout(50);
+    }
+    assert.ok(Date.now() - start < 6000, `the page took ${Date.now() - start} ms`);
+  },
   async "the other tabs do not keep a skeleton after a failure"(browser, origin) {
     for (const [query, pane] of [["mcsb", "#govFrameworkPane"], ["sec-cves", "#govSecurityVulnPane"], ["adv-waf", "#govAdvisorWafPane"]]) {
       const page = await open(browser, origin, { query: `?framework=${query}` });
@@ -122,9 +194,10 @@ const SCENARIOS = {
   async "reduced motion keeps the shape and stops the shimmer"(browser, origin) {
     const page = await open(browser, origin, { held: ["summary"], reducedMotion: "reduce" });
     await ready(page);
-    const row = page.locator("#govOverviewFwDistList .cs-skeleton").first();
-    await row.waitFor();
-    assert.equal(await row.evaluate((e) => getComputedStyle(e).animationName), "none");
+    const selector = "#govOverviewFwDistList .cs-skeleton";
+    await page.waitForSelector(selector);
+    // Read in one step: a redraw in between would leave a detached row without a style.
+    assert.equal(await page.evaluate((s) => getComputedStyle(document.querySelector(s)).animationName, selector), "none");
   },
 };
 
