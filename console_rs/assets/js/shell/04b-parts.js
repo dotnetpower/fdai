@@ -252,6 +252,7 @@
          flow: [{ title, text, time, current }],
          next: { text, steps: [], links: [{ label, href | onClick }] }, or null when nothing has to be done,
          refs: [[label, value]], jump: { label, href }, ask,
+         part: which part of the item this is, when several parts share its id and title,
          context: { entity_kind, event_type, actor, … } (what the chat is told about the item besides its name and facts),
          load: async (signal) => more of the fields above, pending: ["section title"],
        }, trigger)
@@ -303,7 +304,8 @@
         const btn = pinButton();
         if (!bd || !panel) return;
         const mine = isOpen() && Boolean(partsRoot());
-        if (btn) btn.hidden = !mine;
+        // On a phone the panel fills the screen, so there is nothing to pin it beside.
+        if (btn) btn.hidden = !mine || window.innerWidth <= FdaiDetailPanelKit.SHEET_MAX_WIDTH;
         if (mine) syncInspectorPinState(true); // writes the label of every pin button
         const dock = mine && drawerPinned && canDockInspector();
         bd.classList.toggle("is-pin-docked", dock);
@@ -537,9 +539,11 @@
         stop();
         const mine = run;
         dismissed = "";
-        // The same item drawn again: keep the reading position, the open references and the page's focus.
+        // The same part of the same item drawn again: keep the reading position, the open references and
+        // the page's focus. Anything else starts at its top, also when it shares the item's id.
+        const part = [opts.title, opts.part].map(clean).join("|");
         const body = host.closest(".drawer-body");
-        const same = isOpen() && Boolean(opts.id) && activeDrawerItemId === String(opts.id);
+        const same = isOpen() && Boolean(opts.id) && activeDrawerItemId === String(opts.id) && partsRoot()?.dataset.part === part;
         const keepTop = same && body ? body.scrollTop : 0;
         const keepRefs = same && partsRoot()?.querySelector("details.drawer-tech-details")?.open === true;
         const held = docked && !fromUser && !document.getElementById("fdaiDrawerPanel").contains(document.activeElement) ? document.activeElement : null;
@@ -567,9 +571,11 @@
         const root = el("div", "ov-dr-rich");
         root.id = "fdaiPartsDrawer";
         root.setAttribute("data-parts", "");
+        root.dataset.part = part;
         host.replaceChildren(root);
         drawHead(opts);
         syncPin();
+        if (!same && body) body.scrollTop = 0;
         const resume = () => {
           const refs = keepRefs ? root.querySelector("details.drawer-tech-details") : null;
           if (refs) refs.open = true;

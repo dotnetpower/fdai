@@ -136,6 +136,7 @@ async function main() {
       await page.locator(ROWS).first().click();
       const problems = await drawerProblems(page, { needsNext: true });
       check("a complete panel", problems.length === 0, problems);
+      check("no pin where it cannot stand beside the page", !(await drawer(page).locator("[data-float-pin]").isVisible()));
       check("the panel fills the width", await drawer(page).evaluate((p) => Math.round(p.getBoundingClientRect().width) === innerWidth));
     }),
     ...["ko", "en"].map((lang) => scene(`pin ${lang}`, SAMPLES, { lang }, async (page, check) => {
@@ -191,15 +192,21 @@ async function main() {
     }),
     scene("the same item again", SAMPLES, { height: 500 }, async (page, check) => {
       const top = () => page.evaluate(() => document.querySelector("#fdaiDrawerPanel .drawer-body").scrollTop);
-      const draw = (id) => page.evaluate((i) => window.FdaiParts.drawer.open({
+      const draw = (id, more = {}) => page.evaluate(([i, extra]) => window.FdaiParts.drawer.open({
         id: i, title: `항목 ${i}`, summary: "요약", refs: [["기록 번호", "r-1"]], context: { entity_kind: "finding", actor: "Huginn" },
-        facts: [["발견한 규칙", "공용 접속 금지"]], sections: Array.from({ length: 12 }, (_, n) => ({ title: `근거 ${n}`, text: "내용" })),
-      }), id);
+        facts: [["발견한 규칙", "공용 접속 금지"]], sections: Array.from({ length: 12 }, (_, n) => ({ title: `근거 ${n}`, text: "내용" })), ...extra,
+      }), [id, more]);
       await draw("a");
       await drawer(page).locator("details").evaluate((d) => { d.open = true; document.querySelector("#fdaiDrawerPanel .drawer-body").scrollTop = 300; });
       await draw("a");
       check("keeps the reading position", (await top()) === 300, await top());
       check("keeps the references open", await drawer(page).locator("details").evaluate((d) => d.open));
+      await draw("a", { title: "항목 a의 기록" });
+      check("another title under the same id starts at the top", (await top()) === 0, await top());
+      await page.evaluate(() => { document.querySelector("#fdaiDrawerPanel .drawer-body").scrollTop = 200; });
+      await draw("a", { title: "항목 a의 기록", part: "2" });
+      check("another part under the same title starts at the top", (await top()) === 0, await top());
+      await page.evaluate(() => { document.querySelector("#fdaiDrawerPanel .drawer-body").scrollTop = 200; });
       await draw("b");
       check("another item starts at the top", (await top()) === 0, await top());
       const told = await page.evaluate(() => {
