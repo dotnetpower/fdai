@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 901a327e003744bf628b0a7ea732d87f0a026504
+translation_source_sha: 74e2d1c22c3800c58c18cdce5620a28d6a85b290
 translation_revised: 2026-12-27
 ---
 
@@ -591,6 +591,22 @@ fdai-hub update-console --resource-group <resource-group> --yes
   생략 가능), `--allow-rollback` 없이는 다운그레이드를 차단하고, Lifecycle Agent가 감지되면
   `--override-lifecycle-agent` 없이는 중단하며, readback 또는 `/healthz`·`/readyz` 검증 실패 시
   업데이트된 컴포넌트를 이전 이미지로 자동 롤백합니다.
+
+### 릴리스 이미지의 서명 확인
+
+릴리스 작업 흐름은 릴리스를 게시하기 전에 각 이미지를 [Cosign](https://docs.sigstore.dev/cosign/)으로
+서명합니다. 이 변경 이전의 릴리스에는 이미지 서명이 없습니다. 이미지를 확인하려면 Cosign을 설치하고 릴리스
+매니페스트에 나온 `image_ref`를 사용하세요:
+
+```bash
+cosign verify \
+  --certificate-identity https://github.com/dotnetpower/fdai/.github/workflows/release-hub-publish.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  <image_ref>
+```
+
+FDAI 릴리스 작업 흐름의 서명이 없는 이미지면 명령이 실패합니다. 설치 프로그램과 업데이트 프로그램은 이 확인을
+실행하지 않습니다.
 
 ## 배포 방식별 시작, 재시작 및 필수 보안 관제
 

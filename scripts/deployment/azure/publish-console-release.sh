@@ -25,6 +25,7 @@
 #     [--min-healthy-canaries <int>] \
 #     [--canary-observations-json <json-array>] \
 #     [--trivy-scan] \
+#     [--sign-images] \
 #     [--buildx-cache-ref <oci-ref>] \
 #     [--buildx-cache-scope <scope>] \
 #     [--no-anonymous-pull] \
@@ -54,6 +55,7 @@ MIN_SOAK_SECONDS=""
 MIN_HEALTHY_CANARIES=""
 CANARY_OBSERVATIONS_JSON=""
 TRIVY_SCAN=0
+SIGN_IMAGES=0
 BUILDX_CACHE_REF=""
 BUILDX_CACHE_SCOPE=""
 ENABLE_ANONYMOUS_PULL=1
@@ -84,6 +86,7 @@ while [[ $# -gt 0 ]]; do
     --min-healthy-canaries) MIN_HEALTHY_CANARIES="$2"; shift 2 ;;
     --canary-observations-json) CANARY_OBSERVATIONS_JSON="$2"; shift 2 ;;
     --trivy-scan) TRIVY_SCAN=1; shift ;;
+    --sign-images) SIGN_IMAGES=1; shift ;;
     --buildx-cache-ref) BUILDX_CACHE_REF="$2"; shift 2 ;;
     --buildx-cache-scope) BUILDX_CACHE_SCOPE="$2"; shift 2 ;;
     --no-anonymous-pull) ENABLE_ANONYMOUS_PULL=0; shift ;;
@@ -95,7 +98,7 @@ while [[ $# -gt 0 ]]; do
     --component-digest) COMPONENT_DIGEST_ARGS+=("$2"); shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      sed -n '2,36p' "$0"
+      sed -n '2,37p' "$0"
       exit 0
       ;;
     *) echo "ERROR: unknown argument '$1'" >&2; exit 2 ;;
@@ -221,6 +224,20 @@ if [[ -n "$CANARY_OBSERVATIONS_JSON" ]]; then
   }
 fi
 
+if [[ "$SIGN_IMAGES" -eq 1 ]]; then
+  if [[ "$BUILD_ONLY" -eq 1 ]]; then
+    echo "ERROR: --sign-images works on a release, not with --only-stack or --only-agent" >&2
+    exit 2
+  fi
+  # Cosign signs as the GitHub workflow that runs this script, so there is no signing key to keep.
+  if [[ -z "${GITHUB_WORKFLOW_REF:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" ]]; then
+    echo "ERROR: --sign-images needs a GitHub Actions job with 'id-token: write'" >&2
+    exit 1
+  fi
+  for cmd in cosign docker; do
+    command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: --sign-images requires '$cmd' on PATH" >&2; exit 1; }
+  done
+fi
 for cmd in az jq curl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: required command '$cmd' not found" >&2; exit 1; }
 done
@@ -379,6 +396,28 @@ resolve_tag_digest() {
     sleep $((attempt * 5))
   done
   return 0
+}
+
+# Signs one image reference and checks the signature. An image that this workflow already signed stays
+# as it is, so a release that reuses an image does not add another signature.
+sign_image() {
+  local ref="$1" attempt
+  local verify=(cosign verify
+    --certificate-identity "${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_WORKFLOW_REF}"
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com "$ref")
+  if "${verify[@]}" >/dev/null 2>&1; then
+    echo "[publish-console-release] ${ref} is already signed."
+    return 0
+  fi
+  for attempt in 1 2 3; do
+    if cosign sign --yes "$ref" >/dev/null && "${verify[@]}" >/dev/null; then
+      echo "[publish-console-release] Signed ${ref}"
+      return 0
+    fi
+    [[ "$attempt" -eq 3 ]] || sleep $((attempt * 5))
+  done
+  echo "ERROR: could not sign ${ref}" >&2
+  return 1
 }
 
 mirror_single_image() {
@@ -1010,6 +1049,34 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "[publish-console-release] DRY-RUN manifest:"
   echo "$MANIFEST_JSON" | jq .
   exit 0
+fi
+
+# The release names the image itself; its version tag can point to a list that holds the image. Both get a
+# signature, so a check by digest and a check by tag succeed.
+if [[ "$SIGN_IMAGES" -eq 1 ]]; then
+  az acr login -n "$ACR_NAME" >/dev/null
+  sign_pids=()
+  for comp in core-control-plane operator-service console-v1 pg-migrator lifecycle-agent; do
+    dg="${COMP_DIGESTS[$comp]:-}"
+    [[ -n "$dg" ]] || continue
+    (
+      image="${ACR_LOGIN}/${COMP_REPOS[$comp]}"
+      sign_image "${image}@${dg}" || exit 1
+      tag_dg="$(docker buildx imagetools inspect "${image}:${IMAGE_TAG}" --format '{{.Manifest.Digest}}' 2>/dev/null || true)"
+      if [[ "$tag_dg" =~ ^sha256:[0-9a-f]{64}$ && "$tag_dg" != "$dg" ]]; then
+        sign_image "${image}@${tag_dg}" || exit 1
+      fi
+    ) &
+    sign_pids+=("$!")
+  done
+  sign_failed=0
+  for pid in "${sign_pids[@]}"; do
+    wait "$pid" || sign_failed=1
+  done
+  if [[ "$sign_failed" -ne 0 ]]; then
+    echo "ERROR: release ${VERSION} is not published, because an image has no valid signature" >&2
+    exit 1
+  fi
 fi
 
 # 1. Upload OCI manifest pointers for each component (skip when promoting an already-registered release).
