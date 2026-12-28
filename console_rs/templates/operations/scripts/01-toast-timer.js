@@ -383,7 +383,7 @@
       }
       const focusSelectors = {
         live: ".live-row, .live-line",
-        gpu: ".ops-gpu-node.is-selected, .ops-gpu-node",
+        gpu: "#gpuBody tr",
         incidents: "#incListBody .fp-row.is-active, #incListBody .fp-row",
         "hil-queue": "#hilListBody tr",
         "code-security": "#csTableBody tr",
@@ -391,10 +391,10 @@
         "configuration-baselines": "tr.row-active, #blTableBody tr",
         "alert-quality": "#aqFindingsTableBody tr",
         "detection-readiness": "#detMatrixBody tr",
-        "workflow-apps": ".kanban-card",
-        processes: ".ops-dag-node.is-active, .ops-dag-node",
-        "scheduler-runs": ".ops-slot-pill.is-active, .ops-slot-pill",
-        "background-tasks": "#bgTaskTableBody tr",
+        "workflow-apps": "#wfBody tr, #wfBoard .wf-card",
+        processes: "#procBody tr",
+        "scheduler-runs": "#schedBody tr",
+        "background-tasks": "#bgBody tr",
         "change-requests": "#chgReqListBody [data-chg-id]",
         "change-calendar": "#chgCalWindowsBody [data-window-id]",
       };

@@ -8,7 +8,6 @@ const vm = require("node:vm");
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
 const HANGUL = /[가-힣]/;
-const DAY = 86400000;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 function block(src, name) {
@@ -51,33 +50,12 @@ function loadOps(lang) {
     formatEventClockWithDate: (ms) => new Date(ms).toISOString().slice(0, 16), opsFormatTime: (v) => String(v || "-"),
     opsFormatDurationMs: (ms) => `${ms}ms`, Intl, Date, Number, String, Math,
   };
-  const names = ["opsReadScheduledRun", "opsApprovalView", "opsBaselineView", "opsReadCloudFinding", "opsIncidentView", "opsIncidentActs"];
+  const names = ["opsApprovalView", "opsBaselineView", "opsReadCloudFinding", "opsIncidentView", "opsIncidentActs"];
   const readable = ["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(OPS_READABLE, n)).join("\n");
   return vm.runInNewContext(`(() => {${SHARED}\n${readable}\n${OPS_DETAIL}\nreturn { ${names.join(", ")} };})()`, sandbox);
 }
 const KO = loadOps("ko");
 const EN = loadOps("en");
-
-test("a scheduled run says what its recorded state means, and never calls an unknown state done", () => {
-  const said = (task, status, extra = {}) => KO.opsReadScheduledRun(task, { raw: { status, started_at: new Date().toISOString(), ...extra } });
-  assert.match(said("inventory-snapshot", "active").summary[0], /지금 이 목록을 사용하고 있습니다/);
-  assert.match(said("inventory-snapshot", "collecting").summary[0], /아직 끝나지 않았습니다/);
-  assert.match(said("inventory-snapshot", "failed").summary[0], /수집하지 못했습니다/);
-  assert.match(said("cost-governance-analytics", "disabled").summary[0], /기능이 꺼져 있어.*오류는 아닙니다/);
-  assert.match(said("cost-governance-analytics", "partial").summary[0], /일부만 분석/);
-  assert.match(said("other", "dispatched").summary[0], /실행을 요청했습니다/);
-  assert.match(said("other", "lost").summary[0], /결과를 받지 못했습니다/);
-  for (const task of ["inventory-snapshot", "cost-governance-analytics", "other"]) {
-    assert.match(said(task, "").summary[0], /기록되지 않았습니다/, task);
-    assert.match(said(task, "something-new").summary[0], /기록되지 않았습니다/, task);
-  }
-});
-
-test("an old resource list says how old it is", () => {
-  const old = KO.opsReadScheduledRun("inventory-snapshot", { raw: { status: "active", started_at: new Date(Date.now() - 5 * DAY).toISOString() } });
-  assert.match(old.summary[1], /^5일 전 목록/);
-  assert.equal(old.steps.length, 1);
-});
 
 const approval = (over = {}, raw = {}) => ({
   id: "ap-1", action: "필수 태그 추가", pending: false, expired: false, status: "x", tone: "neutral",
@@ -162,12 +140,6 @@ test("a chain of actions of one account is read step by step, and any other text
 });
 
 test("the English sidebars of the operations screens hold no Korean sentence", () => {
-  const texts = [
-    ...["active", "failed", "collecting", "superseded", ""].map((status) => EN.opsReadScheduledRun("inventory-snapshot", { raw: { status, started_at: "2026-01-01T00:00:00Z" } })),
-    ...["disabled", "failed", "partial", "complete", ""].map((status) => EN.opsReadScheduledRun("cost-governance-analytics", { raw: { status } })),
-    ...["lost", "claimed", "running", "dispatched", "completed", ""].map((status) => EN.opsReadScheduledRun("other", { raw: { status } })),
-  ].flatMap((r) => [...r.summary, ...r.steps, ...r.rows.flat()]);
-  for (const text of texts) assert.doesNotMatch(String(text), HANGUL);
   for (const over of [{ pending: true }, { expired: true }, {}]) {
     const summary = approvalText(EN, over);
     assert.doesNotMatch(summary, HANGUL);

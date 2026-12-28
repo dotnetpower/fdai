@@ -10,6 +10,8 @@
           "code-security": "csSearchInput",
           "vulnerability-risk": "vrSearchInput",
           "workflow-apps": "wfSearchInput",
+          processes: "procSearchInput",
+          "background-tasks": "bgSearchInput",
         };
         const targetId = searchMap[activePanelId()];
         const inp = targetId ? document.getElementById(targetId) : null;

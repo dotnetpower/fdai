@@ -1360,8 +1360,8 @@ pub(super) async fn api_operations_automation_blueprints(State(state): State<App
 }
 
 pub(super) async fn api_operations_processes(State(state): State<AppState>) -> Response {
-    let read = ops_repo::fetch_workflows_and_processes(&state.db);
-    database_response(&state, "processes", read, json!({ "dag_stages": 5 })).await
+    let read = ops_repo::fetch_processes(&state.db);
+    database_response(&state, "processes", read, json!({ "read_only": true })).await
 }
 
 pub(super) async fn api_operations_scheduler_runs(State(state): State<AppState>) -> Response {

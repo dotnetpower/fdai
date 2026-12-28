@@ -1302,9 +1302,7 @@ pub async fn fetch_architecture(
     let all_total_sql = "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'";
     let link_sql =
         "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 15";
-    let snap_sql = "SELECT id, status, source, resource_count, link_count, \
-                    to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1";
+    let snap_sql = inventory_now::CURRENT_INVENTORY_SQL;
     let summary_sql = format!(
         "SELECT \
             count(*), \

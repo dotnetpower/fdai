@@ -193,9 +193,6 @@
     .wb-col-inspector,
     .insp-card,
     .cs-disclosure,
-    #gpuDetailPane,
-    #procMetaPane,
-    #schedInspectorPane,
     #provSummaryPane {
       min-width: 0;
       overflow-wrap: anywhere;
@@ -474,21 +471,6 @@
     .ops-meter-threshold { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--cs-text-soft); opacity: 0.6; }
 
     /* GPU Rack Matrix */
-    .ops-gpu-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
-    .ops-gpu-node {
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius);
-      background: var(--cs-card);
-      padding: 14px 16px;
-      display: grid;
-      gap: 10px;
-      text-align: left;
-      cursor: pointer;
-      font-family: var(--cs-font);
-      color: var(--cs-text);
-    }
-    .ops-gpu-node:hover, .ops-gpu-node.is-selected { border-color: var(--cs-text-soft); background: var(--cs-bg); }
-    .ops-gpu-node.is-unconnected { border-color: var(--cs-hairline-soft); background: var(--cs-shade); }
     .ops-gauge-row { display: grid; gap: 4px; font-size: 12px; }
     .ops-gauge-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
     .ops-gauge-head span { color: var(--cs-text-soft); }
@@ -547,12 +529,10 @@
       .ops-safeguard-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-safeguard-item, .ops-safeguard-item:nth-child(n+5) { grid-column: auto; }
     }
-    /* Workflow Apps Adaptive Grid (eliminates 75% empty 4-col kanban) */
+    /* Automation runs adaptive grid (eliminates 75% empty 4-col kanban) */
     .panel-view[data-panel-id="workflow-apps"] .surface-card,
     .panel-view[data-panel-id="workflow-apps"] #wfBoardShell,
-    .panel-view[data-panel-id="workflow-apps"] #wfSchedulePane,
-    .panel-view[data-panel-id="workflow-apps"] #wfKanbanBoard,
-    .panel-view[data-panel-id="workflow-apps"] #wfKanbanBoard .kanban-col {
+    .panel-view[data-panel-id="workflow-apps"] #wfSchedulePane {
       min-width: 0;
       max-width: 100%;
       box-sizing: border-box;
@@ -603,39 +583,16 @@
       min-width: 0;
       max-width: 100%;
     }
-    .ops-wf-card {
-      min-width: 0;
-      max-width: 100%;
-      box-sizing: border-box;
-      overflow-wrap: anywhere;
-      word-break: keep-all;
-    }
     @media (max-width: 1200px) {
       .ops-wf-kpi-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .ops-wf-adaptive-grid,
-      .panel-view[data-panel-id="workflow-apps"] #wfKanbanBoard.kanban-board { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .ops-wf-adaptive-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 720px) {
       .ops-wf-kpi-bar,
-      .ops-wf-adaptive-grid,
-      .panel-view[data-panel-id="workflow-apps"] #wfKanbanBoard.kanban-board { grid-template-columns: minmax(0, 1fr); }
+      .ops-wf-adaptive-grid { grid-template-columns: minmax(0, 1fr); }
       .panel-view[data-panel-id="workflow-apps"] .search-wrap { flex: 1 1 100%; max-width: 100%; }
     }
     /* Configuration Baselines KPI chips & Scheduler 12h Axis */
-    .ops-sched-axis {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 6px 12px;
-      padding: 6px 10px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-      font-family: var(--cs-font-mono);
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      margin-bottom: 8px;
-    }
-    .ops-sched-legend { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 12px; color: var(--cs-text-soft); }
 
     /* Incidents Workbench: Clean Editorial Flat Layout (Zero Box-in-Box Clutter) */
     .panel-view[data-panel-id="incidents"] [data-ops-filter-bar] {
@@ -1120,23 +1077,6 @@
     }
 
     /* Automation DAG, Templates, Schedule Timeline */
-    .ops-dag-strip { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
-    .ops-dag-node {
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-      padding: 10px;
-      display: grid;
-      gap: 4px;
-      font-size: 12px;
-      cursor: pointer;
-      transition: border-color .15s ease, background .15s ease;
-    }
-    .ops-dag-node:hover { border-color: var(--cs-text-soft); background: var(--cs-card); }
-    .ops-dag-node.is-active { background: var(--cs-card); border-color: var(--cs-text-soft); box-shadow: 0 1px 4px rgba(17, 24, 39, 0.06); }
-    .ops-dag-node.is-selected { border-color: var(--cs-ink); box-shadow: 0 0 0 1px var(--cs-ink); }
-    .ops-dag-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-    .ops-dag-step-idx { font-family: var(--cs-font-mono); font-size: 12px; font-weight: 700; color: var(--cs-text-soft); }
     .ops-sg-progress-bar { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin: 6px 0 10px; }
     .ops-sg-seg { height: 5px; border-radius: 2px; background: var(--cs-hairline); }
     .ops-sg-seg.is-ok { background: var(--sig-live); }
@@ -1146,7 +1086,6 @@
     .ops-aq-bar { cursor: pointer; transition: opacity .15s ease; }
     .ops-aq-bar:hover, .ops-aq-bar:focus-visible { opacity: 1 !important; outline: none; stroke: var(--cs-ink); stroke-width: 1.5; }
     .ops-responsive-svg { width: 100%; height: auto; display: block; }
-    .ops-gpu-node.is-selected, .ops-wf-card.is-selected { border-color: var(--cs-ink); box-shadow: 0 0 0 1px var(--cs-ink); }
     .ops-card-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
     .ops-timeline-lane {
       display: grid;
@@ -1159,19 +1098,6 @@
     }
     .ops-timeline-lane:last-child { border-bottom: 0; }
     .ops-timeline-slots { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 6px; }
-    .ops-slot-pill {
-      padding: 4px 6px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-badge);
-      background: var(--cs-bg);
-      color: var(--cs-text);
-      font-size: 12px;
-      font-family: var(--cs-font-mono);
-      text-align: center;
-      cursor: pointer;
-    }
-    .ops-slot-pill:hover, .ops-slot-pill.is-active { border-color: var(--sig-live); background: var(--cs-shade); }
-    .ops-slot-pill.is-future { background: var(--cs-shade); border-color: var(--cs-hairline-soft); color: var(--cs-text-soft); }
 
     /* Provision 3 Paths & Onboarding Interactive Checklist */
     .ops-path-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -1312,7 +1238,6 @@
     }
     @media (max-width: 1180px) {
       .ops-facet-3col > .wb-col-inspector { border-left: 0; border-top: 1px solid var(--cs-hairline); }
-      .ops-dag-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .ops-card-grid-3, .ops-path-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     @media (max-width: 900px) {
@@ -1321,7 +1246,7 @@
       .ops-facet-3col > .facet-main { border-left: 0; }
     }
     @media (max-width: 780px) {
-      .ops-gpu-grid, .ops-card-grid-3, .ops-path-grid, .ops-dag-strip { grid-template-columns: minmax(0, 1fr); }
+      .ops-card-grid-3, .ops-path-grid { grid-template-columns: minmax(0, 1fr); }
       .ops-timeline-lane { grid-template-columns: minmax(0, 1fr); }
       .ops-timeline-slots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
       .ops-ratio-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
@@ -1330,14 +1255,13 @@
 
     /* Wave 9 (R081-R090): 1440/1280/993 responsive, dark mode, WCAG 2.1 AA, reduced motion, print */
     .panel-view { overflow-x: clip; max-width: 100%; }
-    .ops-sched-axis { flex-wrap: wrap; row-gap: 4px; }
     .ops-panel-toolbar { flex-wrap: wrap; }
     @media (max-width: 1320px) {
       .ops-timeline-lane { grid-template-columns: 164px minmax(0, 1fr); }
     }
     @media (max-width: 1024px) {
       .split-2to1 { grid-template-columns: minmax(0, 1fr) !important; }
-      .ops-gpu-grid, .ops-path-grid, .ops-timeline-lane { grid-template-columns: minmax(0, 1fr); }
+      .ops-path-grid, .ops-timeline-lane { grid-template-columns: minmax(0, 1fr); }
       .ops-ratio-row { grid-template-columns: minmax(0, 1fr); gap: 4px; }
       .ops-coverage-strip { flex-wrap: wrap; gap: 8px; }
       .wb-3pane[data-ops-wb]:not([data-left-rail-collapsed="true"]) { grid-template-columns: 240px minmax(0, 1fr) !important; }
@@ -1347,26 +1271,14 @@
       grid-template-columns: minmax(0, 1fr) !important;
     }
 
-    :root[data-theme="dark"] .ops-dag-node.is-active,
     :root[data-theme="dark"] .ops-path-card.is-selected {
       box-shadow: 0 2px 10px rgba(0, 0, 0, 0.42);
     }
-    :root[data-theme="dark"] .ops-matrix-btn.is-unmeasured,
-    :root[data-theme="dark"] .ops-slot-pill.is-future {
+    :root[data-theme="dark"] .ops-matrix-btn.is-unmeasured {
       background: var(--cs-shade);
       color: var(--cs-text-soft);
       border-color: var(--cs-hairline);
     }
-    :root[data-theme="dark"] .ops-gpu-node.is-selected,
-    :root[data-theme="dark"] .ops-wf-card.is-selected,
-    :root[data-theme="dark"] .ops-dag-node.is-selected {
-      border-color: var(--cs-text);
-      box-shadow: 0 0 0 1px var(--cs-text);
-    }
-    .ops-gpu-node:focus-visible,
-    .ops-dag-node:focus-visible,
-    .ops-slot-pill:focus-visible,
-    .ops-wf-card:focus-visible,
     .ops-wf-kpi-btn:focus-visible,
     .ops-path-card:focus-visible,
     .ops-safeguard-item:focus-visible,
@@ -1374,10 +1286,6 @@
       outline: 2px solid var(--cs-ink);
       outline-offset: 2px;
     }
-    :root[data-theme="dark"] .ops-gpu-node:focus-visible,
-    :root[data-theme="dark"] .ops-dag-node:focus-visible,
-    :root[data-theme="dark"] .ops-slot-pill:focus-visible,
-    :root[data-theme="dark"] .ops-wf-card:focus-visible,
     :root[data-theme="dark"] .ops-wf-kpi-btn:focus-visible,
     :root[data-theme="dark"] .ops-path-card:focus-visible,
     :root[data-theme="dark"] .ops-safeguard-item:focus-visible,
@@ -1386,20 +1294,14 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .ops-dag-node,
       .ops-aq-bar,
-      .ops-meter-fill,
-      .ops-gpu-node,
-      .ops-slot-pill {
+      .ops-meter-fill {
         animation: none !important;
         transition: none !important;
       }
     }
-    :root[data-reduced-motion="true"] .ops-dag-node,
     :root[data-reduced-motion="true"] .ops-aq-bar,
-    :root[data-reduced-motion="true"] .ops-meter-fill,
-    :root[data-reduced-motion="true"] .ops-gpu-node,
-    :root[data-reduced-motion="true"] .ops-slot-pill {
+    :root[data-reduced-motion="true"] .ops-meter-fill {
       animation: none !important;
       transition: none !important;
     }
@@ -1407,7 +1309,6 @@
     /* Control Plane v3 Element-Level Refinement (Operations 20 Panels) */
     .ops-coverage-strip,
     .ops-inline-bar,
-    .ops-gpu-node,
     .ops-path-card,
     .panel-view .surface-card,
     .panel-view .cs-guide-strip {
@@ -1415,10 +1316,7 @@
       border-radius: var(--cs-radius);
       box-shadow: var(--cs-card-lift);
     }
-    .ops-gpu-node:hover,
-    .ops-path-card:hover,
-    .ops-dag-node:hover,
-    .ops-wf-card:hover {
+    .ops-path-card:hover {
       background: var(--cs-hover-tint);
       border-color: var(--cs-edge);
     }
@@ -1724,7 +1622,6 @@
       .insp-card,
       .diff-box,
       .ops-safeguard-item,
-      .ops-gpu-node,
       .ops-prov-stage-row {
         break-inside: avoid;
         page-break-inside: avoid;
@@ -1733,8 +1630,6 @@
 
     @media (max-width: 640px) {
       .ops-coverage-item { white-space: normal; }
-      #bgCreateForm { grid-template-columns: minmax(0, 1fr); }
-      #bgCreateForm .cs-btn { min-width: 0; white-space: normal; }
     }
 
     /* Incidents: a list of incidents beside the chosen one */
@@ -1876,6 +1771,21 @@
     #chgCalTable td.ops-cell-main { width: 40%; }
     #chgCalTable tr.is-done td { color: var(--cs-text-soft); }
     .chg-warn { display: block; color: var(--sig-sre); font-size: var(--fp-text-meta); }
+    /* Work that runs: jobs, background work, automations and GPUs. */
+    .ops-rows :is(#procTable, #schedTable, #bgTable, #wfTable, #gpuTable) td.ops-cell-main { width: 42%; }
+    .ops-rows tr.is-old td, .ops-rows tr.is-old td.ops-cell-main strong { color: var(--cs-text-soft); font-weight: 500; }
+    .wf-lane h4 { display: flex; gap: 6px; margin: 14px 0 8px; font-size: var(--fp-text-body); font-weight: 600; }
+    .wf-lane h4 span { color: var(--cs-text-soft); font-weight: 500; }
+    .wf-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 10px; }
+    .wf-card { display: grid; align-content: start; gap: 4px; padding: 14px; border: 1px solid var(--cs-hairline-soft); border-radius: 10px; background: var(--cs-card); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+    .wf-card:hover { border-color: var(--cs-text-soft); }
+    .wf-card:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--cs-focus-ring); }
+    .wf-card strong { font-size: var(--fp-text-row); font-weight: 600; line-height: 1.4; }
+    .wf-card small { color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    .bg-form { display: grid; gap: 12px; justify-items: start; max-width: 720px; }
+    .bg-form label { display: grid; gap: 6px; width: 100%; font-size: var(--fp-text-meta); color: var(--cs-text-soft); }
+    .bg-form .chat-textarea, .bg-form .cs-input { width: 100%; }
+    .bg-form .chg-note { margin: 0; }
     .chg-note { margin: 10px 0; color: var(--cs-text-soft); font-size: var(--fp-text-body); }
     .chg-gates { display: grid; margin: 0; padding: 0; list-style: none; counter-reset: gate; }
     .chg-gates li { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid var(--cs-hairline-soft); counter-increment: gate; }

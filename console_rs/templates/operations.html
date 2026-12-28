@@ -145,59 +145,11 @@
           <!-- ==================== 9. WORKFLOW-APPS (자동화 실행: 칸반 ↔ 스케줄) ==================== -->
 <!-- @include: operations/panels/workflow-apps.html -->
 
-          <!-- ==================== 10. PROCESSES (실행 중인 작업: 5단계 흐름 + 조사·계획) ==================== -->
-          <section class="panel-view" data-panel-id="processes" data-hub-root="workflow-apps" data-panel-title="실행 중인 작업" data-panel-summary="진행 중인 운영 작업의 5단계 실행 흐름, 조사 현황 및 계획 후보 비교" hidden>
-            <section class="split-2to1" aria-label="실행 중인 작업 목록 및 실행 흐름">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">작업 실행 흐름 (5단계)</h3>
-                    <p class="card-desc">실행 항목을 선택하면 5단계 진행 상태, 조사 현황, 계획 후보 비교가 동기화됩니다.</p>
-                  </div>
-                  <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
-                    <div class="search-wrap" style="min-width:180px">
-                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                      <input type="search" class="cs-input search-input" id="procSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="프로세스·대상 검색..." aria-label="실행 중인 프로세스 검색" data-resource-autocomplete="1">
-                      <button type="button" class="search-clear" id="procSearchClear" aria-label="검색어 지우기" hidden>×</button>
-                    </div>
-                    <div class="wb-filter-chips" id="procSelector" role="group" aria-label="프로세스 선택"></div>
-                  </div>
-                </div>
-                <div class="ops-dag-strip" id="procDagStrip"></div>
-                <div class="diff-split" id="procRoomsGrid"></div>
-              </div>
+          <!-- ==================== 10. PROCESSES (실행 중인 작업) ==================== -->
+<!-- @include: operations/panels/processes.html -->
 
-              <aside class="surface-card" id="procMetaPane" aria-label="프로세스 런타임 상세"></aside>
-            </section>
-          </section>
-
-          <!-- ==================== 13. SCHEDULER-RUNS (정기 작업 이력: 타임라인) ==================== -->
-          <section class="panel-view" data-panel-id="scheduler-runs" data-hub-root="workflow-apps" data-panel-title="정기 작업 이력" data-panel-summary="정기 스케줄러 실행 타임라인과 실행별 소요·오류 상세" hidden>
-            <div class="ops-inline-bar">
-              <select class="cs-select" id="schedTaskFilter" aria-label="정기 작업 선택">
-                <option value="all">작업: 전체 정기 작업</option>
-                <option value="inventory-reconciliation">리소스 동기화</option>
-                <option value="local-analyzer">로컬 분석 점검</option>
-                <option value="observation-campaign">관측 수집 캠페인</option>
-              </select>
-              <button type="button" class="wb-chip" id="schedFailedOnlyBtn" aria-pressed="false" data-sched-failed-only="false">실패 · 지연만</button>
-              <button type="button" class="cs-btn cs-btn-sm" id="schedExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">내보내기</button>
-              <span class="cs-badge tone-neutral" id="schedSourceBadge"><span class="cs-dot"></span>정기 스케줄러 조회 중...</span>
-              <span class="ops-muted" id="schedMetricsSummary">정기 실행 통계 조회 중...</span>
-            </div>
-            <section class="split-2to1" aria-label="정기 작업 타임라인 및 실행 상세">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">최근 12시간 정기 실행 타임라인</h3>
-                    <p class="card-desc">시간 슬롯을 선택하면 우측에 해당 실행의 소요·완료·오류 상세가 표시됩니다.</p>
-                  </div>
-                </div>
-                <div id="schedTimelineBody"></div>
-              </div>
-              <aside class="surface-card" id="schedInspectorPane" aria-label="정기 실행 시도 상세"></aside>
-            </section>
-          </section>
+          <!-- ==================== 13. SCHEDULER-RUNS (정기 작업 이력) ==================== -->
+<!-- @include: operations/panels/scheduler-runs.html -->
 
           <!-- ==================== 14. BACKGROUND-TASKS (백그라운드 작업) ==================== -->
 <!-- @include: operations/panels/background-tasks.html -->
@@ -271,6 +223,7 @@
 /* @include: operations/scripts/08-render-live-alert-quality-ch.js */
 /* @include: operations/scripts/10-code-security-enterprise.js */
 /* @include: operations/scripts/21-change-screens.js */
+/* @include: operations/scripts/22-task-screens.js */
 /* @include: operations/scripts/11-url-state-sync.js */
 /* @include: operations/scripts/12-threat-coverage-matrix.js */
 /* @include: components/mandatory-monitoring.js */
