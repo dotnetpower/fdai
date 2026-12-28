@@ -165,15 +165,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ env.TARGET_COMMIT_SHA }}
-          fetch-depth: 1
-
-      - name: Fetch PR base commit for shallow diff
-        if: github.event_name == 'pull_request'
-        env:
-          BASE_COMMIT_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          set -euo pipefail
-          git fetch --no-tags --depth=1 origin "$BASE_COMMIT_SHA"
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 1 }}
 
       - name: Ensure Rust toolchain is available
         id: rust
@@ -221,7 +213,6 @@ jobs:
       - name: Select PR packaging checks or explicit candidate images
         id: select
         env:
-          BASE_COMMIT_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
           EVENT_NAME: ${{ github.event_name }}
           SELECTED_IMAGES: ${{ inputs.images }}
           CARGO_INCREMENTAL: "0"
@@ -268,14 +259,15 @@ jobs:
             [[ -n "$raw_matrix" ]] || raw_matrix='{"include":[]}'
             raw_matrix="$(jq -c --argjson hubs "$hub_selected" '{include: ((.include // []) + $hubs)}' <<<"$raw_matrix")"
           else
-            [[ "$BASE_COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]] &&
-              [[ "$BASE_COMMIT_SHA" != "0000000000000000000000000000000000000000" ]] || {
-                echo "pull-request packaging checks require an exact base SHA" >&2
-                exit 1
-              }
+            # The event's base.sha can be an older main commit, which would add the changes of other
+            # pull requests. The first parent of the merge commit is the main commit it was built on.
+            base_commit="$(git rev-parse --verify "${TARGET_COMMIT_SHA}^1")" || {
+              echo "pull-request packaging checks require the first parent of the merge commit" >&2
+              exit 1
+            }
             # Zero-compile PR packaging selector mirroring tools_rs/fdai-deployment-cli/src/supply_chain_ops.rs.
             raw_matrix="$(
-              git diff --no-renames --name-only "$BASE_COMMIT_SHA" "$TARGET_COMMIT_SHA" |
+              git diff --no-renames --name-only "$base_commit" "$TARGET_COMMIT_SHA" |
                 jq -Rsc --argjson hub_targets "$hub_targets" '
                   def hub_targets: $hub_targets;
                   def is_hub_input:

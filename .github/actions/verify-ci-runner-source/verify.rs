@@ -436,6 +436,7 @@ struct GitEvidence {
     main_sha: String,
     target_sha: String,
     workflow_equal: bool,
+    /// The target itself, or the first parent of a PR merge commit, is on protected main.
     ancestor: bool,
     parents: Vec<String>,
     head_sha: Option<String>,
@@ -542,7 +543,6 @@ fn admit(ctx: &Context, api: &ApiEvidence, git: &GitEvidence) -> Result<(), Stri
         "PR base repository mismatch",
     )?;
     let head_sha = validate_commit(head.get("sha"))?;
-    let base_sha = validate_commit(base.get("sha"))?;
     let head_ref = head.get("ref").and_then(Json::as_str).unwrap_or("");
     require(
         validate_commit(run.get("head_sha"))? == head_sha
@@ -554,9 +554,13 @@ fn admit(ctx: &Context, api: &ApiEvidence, git: &GitEvidence) -> Result<(), Stri
         validate_commit(pr.get("merge_commit_sha"))? == ctx.target_sha
             && git.merge_sha.as_deref() == Some(ctx.target_sha.as_str())
             && git.head_sha.as_deref() == Some(head_sha)
-            && git.parents == vec![base_sha.to_string(), head_sha.to_string()],
+            && git.parents.len() == 2
+            && git.parents[1] == head_sha,
         "PR merge object binding mismatch",
     )?;
+    // The API `base.sha` is not compared: after a push to a branch that is behind main it keeps an
+    // older main commit, while GitHub builds the merge commit on the current one.
+    require(git.ancestor, "PR merge base must be an ancestor of protected origin/main")?;
     if head_repo_id == ctx.repository_id {
         require(repo_matches(Some(head_repo), ctx)?, "PR head repository mismatch")?;
         if !git.workflow_equal {
@@ -685,12 +689,8 @@ impl BareGit {
         }
         // Use a blobless partial fetch so commit/tree history is verified without downloading
         // unrelated repository blobs; cat-file lazily fetches only the two workflow blobs.
-        // PR admission checks exact merge parents (depth 2) and never invokes merge-base ancestry.
-        let mut fetch_args = vec!["fetch", "--filter=blob:none", "--force", "--no-tags"];
-        if is_pr {
-            fetch_args.push("--depth=2");
-        }
-        fetch_args.push("origin");
+        // Never limit the depth: a shallow boundary would cut the ancestry checks below.
+        let mut fetch_args = vec!["fetch", "--filter=blob:none", "--force", "--no-tags", "origin"];
         for r in &refs {
             fetch_args.push(r.as_str());
         }
@@ -700,11 +700,6 @@ impl BareGit {
         let target_blob = self.call(&["cat-file", "blob", &format!("{target}:{}", ctx.workflow_path)], false)?.1;
         let main_blob = self.call(&["cat-file", "blob", &format!("{main}:{}", ctx.workflow_path)], false)?.1;
         let equal = target_blob == main_blob;
-        let ancestor = if is_pr {
-            false
-        } else {
-            self.call(&["merge-base", "--is-ancestor", &target, &main], true)?.0 == 0
-        };
         let (_, rev_out) = self.call(&["rev-list", "--parents", "-n", "1", &target], false)?;
         let rev_str = String::from_utf8_lossy(&rev_out);
         let mut parents = Vec::new();
@@ -712,6 +707,11 @@ impl BareGit {
             require(is_sha40(tok), "invalid commit evidence")?;
             parents.push(tok.to_string());
         }
+        let on_main = if is_pr { parents.first() } else { Some(&target) };
+        let ancestor = match on_main {
+            Some(commit) => self.call(&["merge-base", "--is-ancestor", commit, &main], true)?.0 == 0,
+            None => false,
+        };
         Ok(GitEvidence {
             main_sha: main,
             target_sha: target,
@@ -812,5 +812,161 @@ mod tests {
         assert_eq!(is_pr_merge_ref("refs/pull/0/merge"), None);
         assert!(is_release_tag_ref("refs/tags/v0.1.304"));
         assert!(!is_release_tag_ref("refs/tags/latest"));
+    }
+
+    const OLD_MAIN: &str = "1111111111111111111111111111111111111111";
+    const MAIN: &str = "2222222222222222222222222222222222222222";
+    const HEAD: &str = "3333333333333333333333333333333333333333";
+    const MERGE: &str = "4444444444444444444444444444444444444444";
+    const OTHER: &str = "5555555555555555555555555555555555555555";
+
+    fn json(text: &str) -> Json {
+        parse_json(text).expect("test JSON")
+    }
+
+    fn pr_context(target: &str, origin_url: &str) -> Context {
+        let path = ".github/workflows/ci.yml";
+        Context {
+            repository: "o/r".into(),
+            repository_id: 7,
+            run_id: 9,
+            run_attempt: 1,
+            event_name: "pull_request".into(),
+            git_ref: "refs/pull/5/merge".into(),
+            sha: target.into(),
+            workflow_ref: format!("o/r/{path}@refs/pull/5/merge"),
+            workflow_sha: target.into(),
+            actor: "dev".into(),
+            actor_id: 3,
+            triggering_actor: "dev".into(),
+            target_sha: target.into(),
+            workflow_path: path.into(),
+            origin_url: origin_url.into(),
+        }
+    }
+
+    /// Admits PR 5, whose API record still names `OLD_MAIN` as its base.
+    fn admit_pr(base_ref: &str, merge_commit: &str, git: &GitEvidence) -> Result<(), String> {
+        let repo = r#"{"id":7,"full_name":"o/r","default_branch":"main"}"#;
+        let user = r#"{"id":3,"login":"dev"}"#;
+        let api = ApiEvidence {
+            repository: json(repo),
+            run: json(&format!(
+                r#"{{"id":9,"run_attempt":1,"status":"in_progress","conclusion":null,"event":"pull_request",
+                "repository":{repo},"path":".github/workflows/ci.yml","actor":{user},"triggering_actor":{user},
+                "workflow_id":8,"head_sha":"{HEAD}","head_branch":"topic"}}"#
+            )),
+            workflow: json(r#"{"id":8,"path":".github/workflows/ci.yml","state":"active"}"#),
+            main: json(&format!(r#"{{"name":"main","protected":true,"commit":{{"sha":"{MAIN}"}}}}"#)),
+            pull_request: Some(json(&format!(
+                r#"{{"number":5,"state":"open","merged":false,"merge_commit_sha":"{merge_commit}",
+                "base":{{"ref":"{base_ref}","sha":"{OLD_MAIN}","repo":{repo}}},
+                "head":{{"ref":"topic","sha":"{HEAD}","repo":{repo}}}}}"#
+            ))),
+            permission: None,
+        };
+        admit(&pr_context(MERGE, "https://github.com/o/r.git"), &api, git)
+    }
+
+    fn pr_evidence(parents: &[&str], ancestor: bool) -> GitEvidence {
+        GitEvidence {
+            main_sha: MAIN.into(),
+            target_sha: MERGE.into(),
+            workflow_equal: true,
+            ancestor,
+            parents: parents.iter().map(|p| (*p).to_string()).collect(),
+            head_sha: Some(HEAD.into()),
+            merge_sha: Some(MERGE.into()),
+            release_sha: None,
+        }
+    }
+
+    #[test]
+    fn pr_is_admitted_when_only_the_api_base_is_stale() {
+        assert_eq!(admit_pr("main", MERGE, &pr_evidence(&[MAIN, HEAD], true)), Ok(()));
+        assert_eq!(admit_pr("main", MERGE, &pr_evidence(&[OLD_MAIN, HEAD], true)), Ok(()));
+    }
+
+    #[test]
+    fn pr_merge_commit_must_join_protected_main_and_the_exact_head() {
+        let binding = Err(String::from("PR merge object binding mismatch"));
+        for parents in [
+            &[][..],
+            &[HEAD],
+            &[MAIN],
+            &[MAIN, OTHER],
+            &[HEAD, MAIN],
+            &[MAIN, HEAD, OTHER],
+        ] {
+            assert_eq!(admit_pr("main", MERGE, &pr_evidence(parents, true)), binding, "{parents:?}");
+        }
+        assert_eq!(admit_pr("main", OTHER, &pr_evidence(&[MAIN, HEAD], true)), binding);
+        let mut moved = pr_evidence(&[MAIN, HEAD], true);
+        moved.merge_sha = Some(OTHER.into());
+        assert_eq!(admit_pr("main", MERGE, &moved), binding);
+        let mut pushed = pr_evidence(&[MAIN, HEAD], true);
+        pushed.head_sha = Some(OTHER.into());
+        assert_eq!(admit_pr("main", MERGE, &pushed), binding);
+
+        assert_eq!(
+            admit_pr("main", MERGE, &pr_evidence(&[OTHER, HEAD], false)),
+            Err(String::from("PR merge base must be an ancestor of protected origin/main"))
+        );
+        assert_eq!(
+            admit_pr("topic-base", MERGE, &pr_evidence(&[MAIN, HEAD], true)),
+            Err(String::from("PR base repository mismatch"))
+        );
+    }
+
+    #[test]
+    fn git_evidence_follows_the_first_merge_parent_through_main_history() {
+        let root = env::temp_dir().join(format!("ci-admission-test-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let origin = root.join("origin");
+        fs::create_dir_all(origin.join(".github/workflows")).expect("test directory");
+        let run = |args: &[&str]| -> String {
+            let out = Command::new("/usr/bin/git")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .args(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false"])
+                .arg("-C")
+                .arg(&origin)
+                .args(args)
+                .output()
+                .expect("git");
+            assert!(out.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let commit = |message: &str| {
+            run(&["commit", "-q", "--allow-empty", "-m", message]);
+            run(&["rev-parse", "HEAD"])
+        };
+        run(&["init", "-q", "-b", "main"]);
+        fs::write(origin.join(".github/workflows/ci.yml"), "name: CI\n").expect("test workflow");
+        run(&["add", "."]);
+        let first = commit("first");
+        run(&["checkout", "-q", "-b", "topic"]);
+        let head = commit("topic");
+        let unrelated = run(&["commit-tree", "-m", "unrelated", "HEAD^{tree}"]);
+        run(&["checkout", "-q", "main"]);
+        for n in 0..5 {
+            commit(&format!("main {n}"));
+        }
+        let main = run(&["rev-parse", "main"]);
+        run(&["update-ref", "refs/pull/5/head", &head]);
+
+        // The base is main itself, a much older main commit, or a commit that main never had.
+        let bases = vec![(&main, true), (&first, true), (&unrelated, false)];
+        for (n, (base, expected)) in bases.into_iter().enumerate() {
+            let merge = run(&["commit-tree", "-p", base, "-p", &head, "-m", "merge", "main^{tree}"]);
+            run(&["update-ref", "refs/pull/5/merge", &merge]);
+            let git = BareGit::new(root.join(format!("bare{n}")), "token").expect("bare repository");
+            let evidence = git
+                .collect_evidence(&pr_context(&merge, &origin.to_string_lossy()))
+                .expect("git evidence");
+            assert_eq!(evidence.parents, [base.clone(), head.clone()]);
+            assert_eq!(evidence.ancestor, expected, "base {n}");
+        }
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,8 +1,8 @@
 ---
 title: 배포 리소스 규약
 translation_of: deployment-resource-conventions.md
-translation_source_sha: d0b88d0500e12f261bb8b0790f59707d1da34146
-translation_revised: 2026-12-27
+translation_source_sha: 74673c5499e98fc3013d982d0968a6c3994f0f57
+translation_revised: 2026-12-28
 ---
 # 배포 리소스 규약
 
@@ -524,7 +524,8 @@ Terraform 상태는 운영자가 승인한 암호화 저장 위치에 보관하�
 새 CI 전용 소스 가드 `.github/actions/verify-ci-runner-source`는 기존 검증기에 추가하는 기능입니다.
 신뢰할 수 있는 소스를 먼저 게시한 뒤, 별도로 검토할 2단계 PR 경로 변경에서 게시된 가드를 사용합니다.
 경로 전환은 명시적으로 활성화하며, 실제 운영 활성화는 별도 단계입니다. 프로덕션/main 전용 소스 검증기와 그 권한은 변경하지 않으며,
-후보 코드가 제어하는 검증 코드로 대체하지 않습니다. 자격 증명 입력, 이미지 빌드, 정확한 대상에 대한
+후보 코드가 제어하는 검증 코드로 대체하지 않습니다. PR에서는 첫 번째 부모가 보호된 `main`에 있고
+두 번째 부모가 PR의 정확한 head인 현재 병합 커밋만 승인합니다. 자격 증명 입력, 이미지 빌드, 정확한 대상에 대한
 적용, 할당량 확인, ID 격리, 실제 실행 및 회수 증적은 운영 단계의 완료 조건으로 남아 있습니다.
 
 ### 명시적 CI 경로 전환과 독립 canary 검증
