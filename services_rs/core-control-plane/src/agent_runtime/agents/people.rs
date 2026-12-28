@@ -538,6 +538,28 @@ async fn close_alerts(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), St
     Ok(())
 }
 
+/// Ends the alerts about the earlier state of an agent.
+async fn end_health_alerts(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
+    let about = pg_quote_literal(&format!("Agent {} is ", event.text("agent")));
+    let open = tx
+        .sql(&format!(
+            "SELECT value->>'alert_id' FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+               AND value->>'category' = 'agent_agent_health' AND starts_with(value->>'vector', {about}) \
+               AND COALESCE(value->>'state', 'open') <> 'resolved'"
+        ))
+        .await?;
+    for row in &open {
+        let resolve = crate::operational_alert_dispatcher::build_operational_alert_resolve_sql(
+            cell(row, 0),
+            &event.emitted_at,
+        );
+        if let Some(resolve) = resolve {
+            tx.sql(&resolve).await?;
+        }
+    }
+    Ok(())
+}
+
 /// True while the collector that measured this problem has an open alert about it. A second message
 /// about the same problem says nothing new. When the collector could not store its alert, there is
 /// none, and the agents tell people.
@@ -694,8 +716,12 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
             let told_now = json!({"at_s": tx.now_s, "count": 1, "alert_id": alert_id});
             tx.set_state(&told, &told_now).await
         }
-        topic::AGENT_HEALTH if event.text("state") == "active" => Ok(()),
         topic::AGENT_HEALTH => {
+            // An agent has one state at a time, so the alert about its last one is over.
+            end_health_alerts(tx, event).await?;
+            if event.text("state") == "active" {
+                return Ok(());
+            }
             let title = format!("Agent {} is {}", event.text("agent"), event.text("state"));
             let severity =
                 if event.text("state") == "slower_than_usual" { "medium" } else { "high" };

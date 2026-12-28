@@ -50,4 +50,27 @@ agent_tests! {
         lab.runtime.while_seen(loki, beat, hangs).await;
         assert_eq!(seen().await, "false", "no sign of life after too many beats");
     }
+
+    each_stop_of_an_agent_is_one_alert(lab) {
+        lab.settle().await;
+        lab.db.query("UPDATE agent_runtime SET next_tick_at = 'infinity'").await;
+        // Only the health check runs, so nothing else ends an alert.
+        let look = async |agent: &str, away: &str| {
+            lab.db.query(&format!("UPDATE agent_runtime SET last_seen_at = now() - interval '{away}' WHERE agent = '{agent}'")).await;
+            lab.db.query("UPDATE agent_runtime SET next_tick_at = now() WHERE agent = 'Heimdall'").await;
+            lab.runtime.tick_next().await.expect("tick");
+            while lab.runtime.run_next().await.expect("run") {}
+            let rows = lab.db.query("SELECT value->>'vector', value->>'state' FROM state_kv \
+                WHERE key LIKE 'runtime:operational-alert:%' ORDER BY value->>'state', value->>'vector'").await;
+            rows.iter().map(|row| row.join(": ")).collect::<Vec<_>>().join(", ")
+        };
+        for _ in 0..3 {
+            assert_eq!(look("Loki", "1 hour").await, "Agent Loki is stopped: open", "a lasting state is one alert");
+        }
+        assert_eq!(look("Njord", "1 hour").await, "Agent Loki is stopped: open, Agent Njord is stopped: open");
+        assert_eq!(look("Loki", "0 s").await, "Agent Njord is stopped: open, Agent Loki is stopped: resolved");
+        assert_eq!(look("Loki", "1 hour").await,
+            "Agent Loki is stopped: open, Agent Njord is stopped: open, Agent Loki is stopped: resolved",
+            "a stop that returns is a new alert");
+    }
 }
