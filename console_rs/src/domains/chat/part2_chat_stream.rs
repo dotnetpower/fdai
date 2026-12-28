@@ -129,7 +129,9 @@ pub(super) async fn api_chat_stream(
             Some(token) => take_attachment_analysis(&state_bg.db, token).await,
             None => None,
         };
-        let has_attachment_analysis = req.attachment_analysis_token.is_some();
+        let document = attachment_analysis.as_ref().and_then(|a| Some((a, a.document.as_ref()?)));
+        // A table is answered from its counts, a document by the model.
+        let has_attachment_analysis = req.attachment_analysis_token.is_some() && document.is_none();
         reconcile_session_focus(&state_bg.db, &mut req).await;
         let is_console_item_ask = req.focus_context.is_some()
             || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
@@ -173,6 +175,7 @@ pub(super) async fn api_chat_stream(
             && state_bg.db.is_configured()
             && needs_plan(&req, conv_kind);
         let is_pure_self_knowledge = !wants_plan
+            && document.is_none()
             && !has_live_focus_target
             && !is_console_item_ask
             && !is_general_tech_or_live_priority
@@ -257,7 +260,15 @@ pub(super) async fn api_chat_stream(
             return;
         }
 
-        let (db_evidence, mut tool_bundle, focus_ledger_ev, handover_ledger_val, alerts_ledger_pair, planned, db_query_ms) = if should_query_db || wants_plan {
+        let (db_evidence, mut tool_bundle, focus_ledger_ev, handover_ledger_val, alerts_ledger_pair, planned, db_query_ms) = if let Some((attached, document)) = document {
+            let label = json!({ "label": "첨부한 문서를 읽는 중…" });
+            if tx.send(make_sse_event("status", &label)).await.is_err() {
+                return;
+            }
+            let planned = read_with_document(&state_bg, &req, attached, document).await;
+            let ms = planned.read_ms;
+            (None, AutonomousToolBundle::default(), None, None, None, Some(planned), Some(ms))
+        } else if should_query_db || wants_plan {
             if tx
                 .send(make_sse_event(
                     "status",
@@ -667,7 +678,7 @@ pub(super) async fn api_chat_stream(
             has_attachment_analysis || is_pure_self_knowledge || t0_fast_answer.is_some();
         let since_question = || u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0);
         let before_answer_ms = since_question();
-        let (mut upstream_res, first_text_ms) = if let Some(ref att) = attachment_analysis {
+        let (mut upstream_res, first_text_ms) = if let Some(att) = attachment_analysis.as_ref().filter(|a| a.document.is_none()) {
             let Some(res) = emit_ephemeral_attachment_sse(
                 att,
                 &req.prompt,
@@ -919,6 +930,12 @@ pub(super) async fn api_chat_stream(
                     det.insert(String::from("t0_fast_path"), json!(true));
                     det.insert(String::from("llm_calls"), json!(0));
                 }
+            }
+        }
+        if document.is_some() {
+            // The conversation is stored, and the document must not be stored with it.
+            for step in bundle.trajectory.iter_mut().filter_map(Value::as_object_mut) {
+                step.remove("prompt");
             }
         }
         // Safe Versioned Memory: non-overwriting automatic learning capture on deep verified network/inference turns

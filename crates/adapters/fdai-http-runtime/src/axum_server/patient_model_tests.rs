@@ -92,11 +92,16 @@ async fn a_long_wait_ends_the_turn_at_once_and_holds_back_the_next_question() {
 
 #[tokio::test]
 async fn a_broken_answer_is_fetched_once_more_in_one_piece() {
-    let broken = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: 900\r\nConnection: close\r\n\r\ndata: {\"choices\":[{\"delta\":{\"content\":\"thr\"}}]}\n\n";
-    let whole = reply("200 OK", "Content-Type: application/json\r\n", r#"{"choices":[{"message":{"content":"three machines"}}]}"#);
-    let (config, calls) = model_server("patient-broken", vec![broken.to_string(), whole]).await;
-    assert_eq!(ask(&config).await.0.as_deref(), Ok("three machines"));
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    // The second one closes the connection as if everything was sent. Only the end mark is missing.
+    for (name, length) in [("patient-broken", "Content-Length: 900\r\n"), ("patient-no-end", "")] {
+        let broken = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n{length}Connection: close\r\n\r\ndata: {{\"choices\":[{{\"delta\":{{\"content\":\"thr\"}}}}]}}\n\n"
+        );
+        let whole = reply("200 OK", "Content-Type: application/json\r\n", r#"{"choices":[{"message":{"content":"three machines"}}]}"#);
+        let (config, calls) = model_server(name, vec![broken, whole]).await;
+        assert_eq!(ask(&config).await.0.as_deref(), Ok("three machines"), "{name}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
 }
 
 #[tokio::test]

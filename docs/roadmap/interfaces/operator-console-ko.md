@@ -1,7 +1,7 @@
 ---
 title: FDAI Console 대화
 translation_of: operator-console.md
-translation_source_sha: 7bfca9aff1be72d9cfa6068dba01ab9530aee8d4
+translation_source_sha: e14228a0be03d9eda22e35a4310bea7436456a18
 translation_revised: 2026-11-30
 ---
 # FDAI Console 대화
@@ -148,10 +148,21 @@ Slack 사용자는 FDAI 사람과 잇는 구성(`FDAI_SLACK_PRINCIPAL_MAP_JSON`)
 ## 12. 실패 모드
 
 - **모델이 없을 때:** Console이 가진 기록으로 답하고 모델이 응답하지 않았다고 알립니다.
+- **모델에 요청이 너무 많을 때:** Operator 서비스가 Azure가 알려 준 시간만큼 최대 8초를 기다리고, 기다린다는
+  사실을 화면에 보여 줍니다. 더 오래 기다려야 하면 Console이 기록을 보여 주고 이유를 알립니다. 그 시간이 지날
+  때까지 다른 질문도 모델을 부르지 않습니다.
+- **답이 중간에 끊길 때:** 끝 표시가 없는 글은 완성된 답으로 보여 주지 않습니다.
+- **로그를 읽지 못할 때:** Core의 `POST /internal/log/lines`가 정해진 쿼리 하나로 앱의 오류 줄을 Log Analytics에서
+  약 5초 안에 읽습니다. 응답하지 않은 작업 영역은 수를 밝히며, 답변에서 0으로 다루지 않습니다.
 - **답이 확인을 두 번 통과하지 못할 때:** 확인된 사실로 만든 정해진 글로 바꿉니다.
 - **데이터베이스가 응답하지 않을 때:** 값을 측정되지 않음으로 알립니다.
 - **동시에 처리하는 답이 너무 많을 때:** 다음 요청은 `429`를 받습니다.
 - **화면이 닫힐 때:** 답은 끝까지 작성되어 저장됩니다.
+
+Console 여러 대가 데이터베이스 하나를 함께 쓸 수 있습니다. 이때 대화가 다루는 항목, 요청 한도, 첨부 파일의
+결과는 끝나는 시각과 함께 데이터베이스를 거칩니다(`console_rs/src/repos/chat/shared_state.rs`). 저장된 대화는
+사람이 지울 때까지 남습니다. 설정 화면에서 `FDAI_CHAT_RETENTION_DAYS`를 정하면 그 기간이 지난 대화를 지우며,
+기본값은 없습니다.
 
 ## 13. 데이터 + wire 계약
 

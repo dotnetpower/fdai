@@ -411,6 +411,7 @@ pub(super) fn parse_cli_log_summary_attachment(
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
         general_summary: None,
+        document: None,
     })
 }
 

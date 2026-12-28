@@ -26,6 +26,13 @@ fn pg_config_from_env() -> Result<PgConnectionConfig, String> {
     PgConnectionConfig::from_dsn(&dsn)
 }
 
+const READ_ROLES: &[OperatorRole] = &[
+    OperatorRole::Reader,
+    OperatorRole::Contributor,
+    OperatorRole::Approver,
+    OperatorRole::Owner,
+];
+
 pub(crate) async fn require_internal_control_operator(
     headers: &HeaderMap,
 ) -> Result<(), Response> {
@@ -35,6 +42,10 @@ pub(crate) async fn require_internal_control_operator(
         OperatorRole::Owner,
     ];
     require_effect_auth(headers, WRITE_ROLES).await
+}
+
+pub(crate) async fn require_internal_reader(headers: &HeaderMap) -> Result<(), Response> {
+    require_effect_auth(headers, READ_ROLES).await
 }
 
 pub(crate) async fn require_internal_control_owner(
@@ -102,12 +113,6 @@ async fn require_effect_auth(
 }
 
 async fn handle_recent_effect_observations(headers: HeaderMap) -> Response {
-    const READ_ROLES: &[OperatorRole] = &[
-        OperatorRole::Reader,
-        OperatorRole::Contributor,
-        OperatorRole::Approver,
-        OperatorRole::Owner,
-    ];
     if let Err(resp) = require_effect_auth(&headers, READ_ROLES).await {
         return resp;
     }

@@ -13,7 +13,7 @@ pub const LOOKUP_SOURCES: [(&str, &str); 17] = [
     ("relation", "Dependencies of named resources: what they use, what uses them, and so what a failure affects. For the connection or network path between two things, put both names in names, or one name and the type of the other in types. For a failure question give only the names."),
     ("change", "Who changed, started, stopped, created or deleted what in Azure, and when (activity log and resource changes)."),
     ("metric", "Measured values over time: CPU, memory, requests, errors, latency, connections. Needs `metrics`."),
-    ("log", "Error rate per log table and the failed operations found in logs."),
+    ("log", "The error lines that applications and containers wrote, container restarts, the error rate per log table, and failed Azure operations."),
     ("health", "Azure resource health and service health events."),
     ("incident", "FDAI incidents: count, list, timeline, recorded cause and evidence, similar earlier incidents and how they ended."),
     ("finding", "Rule violations, recommendations and vulnerabilities on resources, and what each rule says."),

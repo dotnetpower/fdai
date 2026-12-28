@@ -764,8 +764,8 @@ impl DbHandle {
             .map_err(|_| String::from("pg_mutation_timeout"))?
     }
 
-    /// Runs one statement of `repos::chat::shared_state`, which quotes every value. Those rows expire
-    /// and change nothing that an audit has to explain, so no audit entry is written.
+    /// Runs one statement of `repos::chat`, which quotes every value. The shared rows expire
+    /// and change nothing that an audit has to explain. `retention` writes its own audit entry.
     pub(crate) async fn change_shared_chat_state(&self, sql: &str) -> Result<PgQueryResult, String> {
         let cfg = self.kv_write_config(false)?;
         let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
