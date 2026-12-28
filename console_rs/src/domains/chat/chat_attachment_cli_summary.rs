@@ -24,12 +24,14 @@ use crate::AppState;
 
 use super::chat_attachment_analyzer::{AttachmentDetectedKind, ChatAttachmentAnalysis};
 use super::{enforce_chat_principal_quota, secure_json_response};
+use crate::repos::chat::{read_sealed, share_sealed};
 
 pub(super) const CLI_SUMMARY_SCHEMA_V1: &str = "fdai.log_cli_summary.v1";
 /// A summary holds counts and short lists. Up to 32 of them stay in memory for the Excel export.
 pub(super) const MAX_CLI_SUMMARY_BYTES: usize = 4 * 1024 * 1024;
 const CLI_SUMMARY_XLSX_CACHE_MAX_ENTRIES: usize = 32;
 const CLI_SUMMARY_XLSX_CACHE_TTL_SECS: u64 = 1800;
+const SHARED_SUMMARY: &str = "cli-summary";
 
 #[derive(Clone, Debug)]
 struct StoredCliSummaryExport {
@@ -95,7 +97,21 @@ pub(super) fn get_ephemeral_cli_summary_export(token: &str) -> Option<(String, V
         .map(|entry| (entry.filename.clone(), entry.raw_json.clone()))
 }
 
-#[derive(Clone, Debug, Default)]
+/// The summary for a download that another console may answer.
+pub(super) async fn share_cli_summary_export(state: &AppState, token: &str, filename: &str, raw_json: &[u8]) {
+    let content = (filename, String::from_utf8_lossy(raw_json));
+    share_sealed(&state.db, SHARED_SUMMARY, token, &content, CLI_SUMMARY_XLSX_CACHE_TTL_SECS).await;
+}
+
+async fn cli_summary_export_of(state: &AppState, token: &str) -> Option<(String, Vec<u8>)> {
+    if let Some(own) = get_ephemeral_cli_summary_export(token) {
+        return Some(own);
+    }
+    let (filename, json): (String, String) = read_sealed(&state.db, SHARED_SUMMARY, token).await?;
+    Some((filename, json.into_bytes()))
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub(super) struct CliLogSummaryAttachment {
     pub(super) from_utc: String,
     pub(super) to_utc: String,
@@ -550,11 +566,11 @@ pub(super) fn render_cli_log_summary_markdown(
         let en_href = format!("/api/v1/chat/attachments/{token}/export.xlsx?lang=en");
         if english {
             md.push_str(&format!(
-                "**Executive Excel (.xlsx) Report**: [Download Executive Excel (.xlsx)]({en_href}) · [한국어 (.xlsx)]({ko_href}) *(Zero-PII in-memory workbook · zero disk/DB persistence)*\n\n"
+                "**Executive Excel (.xlsx) Report**: [Download Executive Excel (.xlsx)]({en_href}) · [한국어 (.xlsx)]({ko_href}) *(Zero-PII · the summary is kept encrypted for 30 minutes)*\n\n"
             ));
         } else {
             md.push_str(&format!(
-                "**Executive Excel (.xlsx) 보고서**: [Executive Excel (.xlsx) 다운로드 (한국어)]({ko_href}) · [English (.xlsx)]({en_href}) *(Zero-PII 메모리 전용 생성 · 디스크/DB 비저장)*\n\n"
+                "**Executive Excel (.xlsx) 보고서**: [Executive Excel (.xlsx) 다운로드 (한국어)]({ko_href}) · [English (.xlsx)]({en_href}) *(Zero-PII · 요약은 암호화해 30분 보관)*\n\n"
             ));
         }
     }
@@ -640,16 +656,17 @@ fn build_xlsx_binary_response(
     );
     headers.insert(
         header::HeaderName::from_static("x-fdai-raw-file-persisted"),
-        HeaderValue::from_static("false"),
+        HeaderValue::from_static("encrypted-30m"),
     );
     resp
 }
 
 pub(super) async fn api_chat_attachment_export_xlsx(
+    State(state): State<AppState>,
     AxumPath(token): AxumPath<String>,
     Query(query): Query<CliSummaryXlsxQuery>,
 ) -> Response {
-    let Some((filename, raw_json)) = get_ephemeral_cli_summary_export(&token) else {
+    let Some((filename, raw_json)) = cli_summary_export_of(&state, &token).await else {
         return secure_json_response(
             StatusCode::NOT_FOUND,
             json!({

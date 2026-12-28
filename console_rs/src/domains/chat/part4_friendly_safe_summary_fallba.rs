@@ -1068,6 +1068,11 @@ pub(super) async fn run_console_secondary_grounding_guard(
     }));
 }
 
+/// The status of an answer that did not come in time, also when the operator service reports it.
+pub(super) const MODEL_TOO_SLOW: u16 = 504;
+/// The status of an answer that the model refused because it has too many requests.
+pub(super) const MODEL_BUSY: u16 = 429;
+
 /// Passes the answer on as it is written. The second value is the time until its first text left.
 pub(super) async fn relay_upstream_chat_stream_live(
     upstream: &crate::upstream::UpstreamClient,
@@ -1138,6 +1143,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
                 _ = tx.closed() => return (empty_res(false, 0, &started), None),
                 res = &mut req_fut => match res {
                     Ok(Ok(r)) => break r,
+                    Err(_) => return (empty_res(true, MODEL_TOO_SLOW, &started), None),
                     _ => return (empty_res(false, 0, &started), None),
                 },
                 _ = ticker.tick() => {
@@ -1162,11 +1168,12 @@ pub(super) async fn relay_upstream_chat_stream_live(
     let mut parsed_offset: usize = 0;
     let mut first_text_ms: Option<u64> = None;
     let mut delta_idx: usize = 0;
+    let mut waiting_for_model = false;
 
     loop {
         let remaining = TOTAL_UPSTREAM_TIMEOUT.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            return (empty_res(true, status, &started), first_text_ms);
+            return (empty_res(true, MODEL_TOO_SLOW, &started), first_text_ms);
         }
         let next_frame = if let Some(tx) = live_tx {
             let frame_fut = tokio::time::timeout(remaining, body.frame());
@@ -1177,7 +1184,11 @@ pub(super) async fn relay_upstream_chat_stream_live(
                     res = &mut frame_fut => break res,
                     _ = ticker.tick(), if first_text_ms.is_none() => {
                         let secs = started.elapsed().as_secs_f64();
-                        let hb = format!("실측 자료 기반 Bragi 답변 작성 중… ({secs:.1}초)");
+                        let hb = if waiting_for_model {
+                            format!("AI 모델에 요청이 많아 잠시 기다리는 중… ({secs:.1}초)")
+                        } else {
+                            format!("실측 자료 기반 Bragi 답변 작성 중… ({secs:.1}초)")
+                        };
                         if tx.send(make_sse_event("status", &json!({ "label": hb }))).await.is_err() {
                             return (empty_res(true, status, &started), first_text_ms);
                         }
@@ -1189,7 +1200,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
         };
 
         let Ok(opt_frame) = next_frame else {
-            return (empty_res(true, status, &started), first_text_ms);
+            return (empty_res(true, MODEL_TOO_SLOW, &started), first_text_ms);
         };
         let Some(frame_res) = opt_frame else {
             break;
@@ -1238,6 +1249,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
                                 data_lines.push(rest.trim_start());
                             }
                         }
+                        waiting_for_model = ev_name == "waiting";
                         // The first draft failed the evidence check and a rewrite follows it.
                         if ev_name == "restart" && tx.send(restart_event()).await.is_err() {
                             return (empty_res(true, status, &started), first_text_ms);
@@ -1287,8 +1299,8 @@ pub(super) async fn relay_upstream_chat_stream_live(
     (result, first_text_ms)
 }
 
-/// Tells the browser that the text shown so far will be replaced by a rewrite.
-fn restart_event() -> Event {
+/// Tells the browser that the text shown so far will be replaced.
+pub(super) fn restart_event() -> Event {
     make_sse_event("restart", &json!({}))
 }
 
@@ -1301,6 +1313,7 @@ pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> Upstrea
     let mut current_event = String::new();
     let mut data_lines: Vec<&str> = Vec::new();
     let mut last_done: Option<Value> = None;
+    let mut failed_status: Option<u16> = None;
     let mut streamed_delta = String::new();
 
     for line in raw_text.lines().chain(std::iter::once("")) {
@@ -1320,6 +1333,9 @@ pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> Upstrea
                         {
                             streamed_delta.push_str(chunk);
                         }
+                    } else if current_event == "error" {
+                        let reported = parsed.pointer("/error/status").and_then(Value::as_u64);
+                        failed_status = Some(reported.and_then(|s| u16::try_from(s).ok()).unwrap_or(502));
                     } else if current_event == "done"
                         || parsed.get("answer").is_some()
                         || parsed.get("reply").is_some()
@@ -1348,32 +1364,10 @@ pub(super) fn parse_upstream_sse_payload(raw_text: &str, status: u16) -> Upstrea
         }
     };
 
-    if let Some(done_val) = last_done {
-        extract_done_fields(&done_val, status, delta_fallback)
-    } else if delta_fallback.is_some() {
-        UpstreamStreamResult {
-            reachable: true,
-            status,
-            answer: delta_fallback,
-            model: None,
-            source: Some("operator-service".to_string()),
-            usage: None,
-            verification: None,
-            prompt: None,
-            elapsed_ms: 0,
-        }
-    } else {
-        UpstreamStreamResult {
-            reachable: true,
-            status,
-            answer: None,
-            model: None,
-            source: None,
-            usage: None,
-            verification: None,
-            prompt: None,
-            elapsed_ms: 0,
-        }
+    // Text without its end is no answer: a list or a "not" can be missing.
+    match last_done {
+        Some(done_val) => extract_done_fields(&done_val, status, delta_fallback),
+        None => no_model_answer_result(failed_status.unwrap_or(status)),
     }
 }
 

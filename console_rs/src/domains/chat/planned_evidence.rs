@@ -493,7 +493,7 @@ pub(super) fn planned_payload(
         "expected_language_en": v_in.expected_language_en,
         "record_numbers": v_in.record_numbers,
     });
-    let records = records_as_answer(planned, english, false);
+    let records = records_as_answer(planned, english, None);
     (text, context, v_in, records)
 }
 
@@ -710,16 +710,18 @@ fn followups(planned: &PlannedEvidence, english: bool) -> Vec<String> {
 }
 
 /// The turn when the model wrote no answer: the records without a conclusion, and marked as such.
+/// `status` is how the model call ended.
 pub(super) fn records_without_model(
     planned: &PlannedEvidence,
     req: &ParsedStreamRequest,
+    status: u16,
 ) -> UpstreamStreamResult {
     let english = asked_in_english(req);
     let order = planned.is_order();
     let answer = match (order, english) {
         (true, true) => planned.order.statement_en.clone(),
         (true, false) => planned.order.statement_ko.clone(),
-        (false, _) => records_as_answer(planned, english, true),
+        (false, _) => records_as_answer(planned, english, Some(status)),
     };
     UpstreamStreamResult {
         reachable: true,
@@ -731,7 +733,12 @@ pub(super) fn records_without_model(
         verification: Some(json!({
             "status": if order { "order_prepared" } else { "records_shown" },
             "epistemic_mode": "observed_fact",
-            "reason_code": if order { "order_form" } else { "no_model_answer" },
+            "reason_code": match (order, status) {
+                (true, _) => "order_form",
+                (_, MODEL_BUSY) => "model_rate_limited",
+                (_, MODEL_TOO_SLOW) => "model_timeout",
+                _ => "no_model_answer",
+            },
             "checks_completed": if order { Value::Null } else { json!(0) },
             "checks_total": if order { Value::Null } else { json!(V_CLAIM_RULES) },
             "execution_authority": false
@@ -741,14 +748,18 @@ pub(super) fn records_without_model(
     }
 }
 
-/// The records themselves, without a conclusion. Shown when the model wrote nothing, or nothing that
-/// passed the check.
-fn records_as_answer(planned: &PlannedEvidence, english: bool, no_model: bool) -> String {
-    let mut out = String::from(match (english, no_model) {
-        (true, true) => "The AI model did not answer, so here are the records without a conclusion.\n",
-        (true, false) => "The written answer did not match the records, so here are the records themselves.\n",
-        (false, true) => "AI 모델이 답하지 않아, 조회한 기록을 결론 없이 그대로 보여 드립니다.\n",
-        (false, false) => "작성한 답변이 기록과 맞지 않아, 조회한 기록을 그대로 보여 드립니다.\n",
+/// The records themselves, without a conclusion. Shown when the model wrote nothing (`Some` with how
+/// its call ended), or nothing that passed the check.
+fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Option<u16>) -> String {
+    let mut out = String::from(match (english, unanswered) {
+        (true, Some(MODEL_BUSY)) => "The AI model has too many requests right now, so here are the records without a conclusion. Ask again in a minute for a written answer.\n",
+        (true, Some(MODEL_TOO_SLOW)) => "The AI model did not answer in time, so here are the records without a conclusion.\n",
+        (true, Some(_)) => "The AI model did not answer, so here are the records without a conclusion.\n",
+        (true, None) => "The written answer did not match the records, so here are the records themselves.\n",
+        (false, Some(MODEL_BUSY)) => "지금 AI 모델에 요청이 많아, 조회한 기록을 결론 없이 그대로 보여 드립니다. 1분쯤 뒤에 다시 물으면 정리한 답을 받을 수 있습니다.\n",
+        (false, Some(MODEL_TOO_SLOW)) => "AI 모델이 제시간에 답하지 않아, 조회한 기록을 결론 없이 그대로 보여 드립니다.\n",
+        (false, Some(_)) => "AI 모델이 답하지 않아, 조회한 기록을 결론 없이 그대로 보여 드립니다.\n",
+        (false, None) => "작성한 답변이 기록과 맞지 않아, 조회한 기록을 그대로 보여 드립니다.\n",
     });
     let dated = |line: &str| if english { iso_dates(line) } else { line.to_string() };
     for r in &planned.results {

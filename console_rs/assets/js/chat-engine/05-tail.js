@@ -640,7 +640,7 @@
             el(
               "span",
               { style: "opacity:0.7;" },
-              tUi("Zero-PII 메모리 전용 생성", "Zero-PII in-memory export")
+              tUi("Zero-PII · 30분 동안 다운로드", "Zero-PII · available for 30 minutes")
             ),
           ]
         );

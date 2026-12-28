@@ -886,6 +886,7 @@ name = "fdai-console-v1"
 version = "0.1.0"
 dependencies = [
  "axum",
+ "base64 0.22.1",
  "fdai-adapter-cloud",
  "fdai-adapter-postgres",
  "fdai-agents",

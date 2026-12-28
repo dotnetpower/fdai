@@ -125,12 +125,12 @@ pub(super) async fn api_chat_stream(
             .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
             .and_then(|m| m.get("content").and_then(Value::as_str))
             .map(str::to_string);
-        let attachment_analysis = req
-            .attachment_analysis_token
-            .as_deref()
-            .and_then(take_ephemeral_analysis);
-        let has_attachment_analysis = attachment_analysis.is_some();
-        reconcile_session_focus_context(&mut req);
+        let attachment_analysis = match req.attachment_analysis_token.as_deref() {
+            Some(token) => take_attachment_analysis(&state_bg.db, token).await,
+            None => None,
+        };
+        let has_attachment_analysis = req.attachment_analysis_token.is_some();
+        reconcile_session_focus(&state_bg.db, &mut req).await;
         let is_console_item_ask = req.focus_context.is_some()
             || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
         let mut conv_kind = if is_console_item_ask {
@@ -192,7 +192,7 @@ pub(super) async fn api_chat_stream(
             build_closed_evidence_pack(&sk_hits)
         };
         let status_label = if has_attachment_analysis {
-            "첨부 파일 인메모리 분석 결과 정리 중 (디스크·DB 비저장)…"
+            "첨부 파일 분석 결과 정리 중…"
         } else if is_pure_self_knowledge {
             "FDAI 증류 제품 지식(L0-Meta) · 최신 문서 변경 여부 확인 중…"
         } else if wants_plan {
@@ -679,6 +679,13 @@ pub(super) async fn api_chat_stream(
                 return;
             };
             (res, Some(0))
+        } else if has_attachment_analysis {
+            let lost = lost_attachment_answer(is_english_dominant_prompt(&req.raw_prompt));
+            let text = json!({ "text": lost.answer });
+            if tx.send(make_sse_event("delta", &text)).await.is_err() {
+                return;
+            }
+            (lost, Some(0))
         } else if is_pure_self_knowledge {
             let sk_rev = sk_snap_opt.as_ref().map_or(1, |s| s.revision);
             let sk_fp = sk_snap_opt
@@ -826,8 +833,13 @@ pub(super) async fn api_chat_stream(
             generation_ms: upstream_res.elapsed_ms,
             total_ms: u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0),
         };
+        // What is shown of a broken answer gives way to the records.
+        let streamed_deltas = streamed_deltas && upstream_res.answer.is_some();
+        if upstream_res.answer.is_none() && first_text_ms.is_some() {
+            let _ = tx.send(restart_event()).await;
+        }
         if let Some(p) = planned.as_ref().filter(|p| upstream_res.answer.is_none() && !req.mutation_blocked && p.has_basis()) {
-            upstream_res = records_without_model(p, &req);
+            upstream_res = records_without_model(p, &req, upstream_res.status);
         }
         if upstream_res.answer.is_none()
             && sk_intent != SelfKnowledgeIntent::NotSelfKnowledge
@@ -1122,7 +1134,7 @@ pub(super) async fn api_chat_messages(
         .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
         .and_then(|m| m.get("content").and_then(Value::as_str))
         .map(str::to_string);
-    reconcile_session_focus_context(&mut req);
+    reconcile_session_focus(&state.db, &mut req).await;
     let is_console_item_ask = req.focus_context.is_some()
         || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
     let mut conv_kind = if is_console_item_ask {
@@ -1487,7 +1499,7 @@ pub(super) async fn api_chat_messages(
     }
 
     if let Some(p) = planned.as_ref().filter(|p| upstream_res.answer.is_none() && !req.mutation_blocked && p.has_basis()) {
-        upstream_res = records_without_model(p, &req);
+        upstream_res = records_without_model(p, &req, upstream_res.status);
     }
     if upstream_res.answer.is_none()
         && sk_intent != SelfKnowledgeIntent::NotSelfKnowledge

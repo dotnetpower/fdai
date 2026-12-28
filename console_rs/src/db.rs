@@ -764,6 +764,16 @@ impl DbHandle {
             .map_err(|_| String::from("pg_mutation_timeout"))?
     }
 
+    /// Runs one statement of `repos::chat::shared_state`, which quotes every value. Those rows expire
+    /// and change nothing that an audit has to explain, so no audit entry is written.
+    pub(crate) async fn change_shared_chat_state(&self, sql: &str) -> Result<PgQueryResult, String> {
+        let cfg = self.kv_write_config(false)?;
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+        tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))?
+    }
+
     /// Upserts an air-gapped threat telemetry record strictly inside `state_kv` under
     /// `runtime:threat-event:*` or `runtime:threat-surface-coverage:*` on loopback PostgreSQL.
     pub async fn upsert_threat_telemetry_kv(
