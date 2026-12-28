@@ -118,6 +118,43 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
 }
 
 #[test]
+fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(), String> {
+    let sub = "11111111-2222-3333-4444-555555555555";
+    let mut req = AzureDirectUpdateRequest {
+        resource_group: String::from("sample-fdai-rg-prd"),
+        subscription_id: None,
+        runtime: None,
+        channel: None,
+        target_version: None,
+        components: None,
+        dry_run: true,
+        skip_migrations: false,
+        allow_rollback: false,
+        override_lifecycle_agent: false,
+    };
+    assert!(needs_dry_run_subscription(&req));
+    req.subscription_id = Some(String::from("  "));
+    assert!(needs_dry_run_subscription(&req));
+    req.dry_run = false;
+    assert!(!needs_dry_run_subscription(&req), "a live request must name its subscription itself");
+
+    assert_eq!(signed_in_subscription(Err(String::from("az_command_timeout"))), None);
+    assert_eq!(signed_in_subscription(Ok(String::from("\n"))), None);
+    assert_eq!(signed_in_subscription(Ok(String::from("Please run az login\n"))), None);
+
+    // The preview then runs in exactly the subscription that the live update will repeat.
+    req.dry_run = true;
+    req.subscription_id = signed_in_subscription(Ok(format!("{sub}\n")));
+    assert_eq!(req.subscription_id.as_deref(), Some(sub));
+    assert!(!needs_dry_run_subscription(&req));
+    let (argv, _, _, _) =
+        build_update_console_argv(&req, "https://hub.example.com", false, Some("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="))
+            .map_err(|e| e.code)?;
+    assert!(argv.windows(2).any(|w| w == ["--subscription", sub]));
+    Ok(())
+}
+
+#[test]
 fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
     let mut job = AzureDirectUpdateJob {
         job_id: String::from("azupd-1"),

@@ -87,6 +87,13 @@ describe("Azure direct update gating", () => {
     expect(riskyLiveOptions(live)).toEqual(["--allow-rollback"]);
   });
 
+  it("takes the subscription of the preview when the page did not name one", () => {
+    const ok = job();
+    const fromLink = { jobId: ok.job_id, request: buildDirectUpdateRequest({ ...form, subscriptionId: "" }, true) };
+    expect(fromLink.request.subscription_id).toBeUndefined();
+    expect(buildLiveRequestFromDryRun(ok, fromLink)?.subscription_id).toBe("sub-1");
+  });
+
   it("refuses a live request when the job echo diverges from what was reviewed", () => {
     const ok = job();
     expect(buildLiveRequestFromDryRun(job({ resource_group: "other-rg" }), reviewedFor(ok))).toBeNull();
