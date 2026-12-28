@@ -378,16 +378,10 @@ ensure_aca_executor_token() {
   fdai_aca_patch_secrets "$core_id" "$merged"
 }
 
-# Sends an app or job definition from standard input. References are checked by Azure after the request, so
-# that path waits for the result.
+# Sends an app or job definition from standard input and waits for the result. Azure checks secret references
+# and pulls the images only after it accepted the request, so both can still be refused and are sent again.
 put_aca_definition() {
-  local resource="$1"
-  if [[ -n "$FDAI_KV_NAME" ]]; then
-    fdai_aca_send_with_refs PUT "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/${resource}"
-  else
-    az rest --method put --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/${resource}?api-version=2025-01-01" \
-      --body @/dev/stdin --headers Content-Type=application/json --output none
-  fi
+  fdai_aca_send_with_refs PUT "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/$1"
 }
 
 # Helper: idempotent ACA internal workload upsert with shared DB & control-token secrets via ARM stdin
