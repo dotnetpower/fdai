@@ -17,6 +17,9 @@
     let rulesLiveDisabledTotal = null;
     let rulesLiveNoEvaluatorTotal = null;
     let rulesLiveEvaluatedTotal = null;
+    let rulesLiveDetectedTotal = null;
+    let rulesLiveDetectedSeverity = null;
+    let rulesLiveWithResultTotal = null;
     let rulesLoadedRail = "rules-all";
     let rulesRequestedQuery = "";
     let rulesLoadedQuery = "";
@@ -142,8 +145,10 @@
       const enabledCnt = RULES.filter((r) => r.enabled).length;
       const disabledCnt = RULES.length - enabledCnt;
       const badge = document.getElementById("govRulePolicySummaryBadge");
-      const tabRules = document.getElementById("govTabCountRules");
       const railAll = document.getElementById("govRailCountAll");
+      const cntDetected = document.getElementById("govCountDetected");
+      const detectedText = rulesLiveDetectedTotal == null ? "-" : Number(rulesLiveDetectedTotal).toLocaleString("ko-KR");
+      if (cntDetected) cntDetected.textContent = detectedText;
       const cntMand = document.getElementById("govCountMandatory");
       const cntOptOn = document.getElementById("govCountOptionalEnabled");
       const cntDis = document.getElementById("govCountDisabled");
@@ -152,7 +157,6 @@
       const subShieldLoadedCnt = RULES.filter((r) => r.source === "Subscription Shield" || String(r.id || "").startsWith("sub-shield.")).length;
       if (rulesLiveTotal == null) {
         setBadgeEl(badge, "neutral", rulesLiveStatusText || "운영 규칙 확인 중...", true);
-        if (tabRules) tabRules.textContent = "-";
         if (railAll) railAll.textContent = "-";
         if (cntMand) cntMand.textContent = "-";
         if (cntOptOn) cntOptOn.textContent = "-";
@@ -177,7 +181,6 @@
         true
       );
       const fmtCount = (n) => Number(n).toLocaleString("ko-KR");
-      if (tabRules) tabRules.textContent = fmtCount(dispTotal);
       if (railAll) railAll.textContent = fmtCount(dispTotal);
       if (cntMand) cntMand.textContent = fmtCount(dispMand);
       if (cntOptOn) cntOptOn.textContent = fmtCount(dispOptOn);
@@ -1085,6 +1088,7 @@
             return false;
           }
         }
+        if (actState === "detected" && !(Number(r.baselineOutcomes?.violated) > 0)) return false;
         if (servedFiltered) return true;
         if (cat !== "all" && r.category !== cat) return false;
         if (sev !== "all" && r.severity !== sev) return false;
@@ -1104,13 +1108,14 @@
       }
       const sevSelEl = document.getElementById("govRuleSev");
       if (sevSelEl && sevSelEl.options.length >= 5) {
-        const useServerSev = rulesLiveSeverityFacets != null;
+        const sevFacets = actState === "detected" && rulesLiveDetectedSeverity ? rulesLiveDetectedSeverity : rulesLiveSeverityFacets;
+        const useServerSev = sevFacets != null;
         const hasLoadedRules = RULES.length > 0 || false;
         if (useServerSev) {
-          const c = Number(rulesLiveSeverityFacets.critical || 0);
-          const h = Number(rulesLiveSeverityFacets.high || 0);
-          const m = Number(rulesLiveSeverityFacets.medium || 0);
-          const l = Number(rulesLiveSeverityFacets.low || 0);
+          const c = Number(sevFacets.critical || 0);
+          const h = Number(sevFacets.high || 0);
+          const m = Number(sevFacets.medium || 0);
+          const l = Number(sevFacets.low || 0);
           sevSelEl.options[0].textContent = "심각도: 전체";
           sevSelEl.options[1].textContent = `긴급 (${c.toLocaleString("ko-KR")})`;
           sevSelEl.options[2].textContent = `높음 (${h.toLocaleString("ko-KR")})`;
@@ -1218,7 +1223,9 @@
       const securityRailCount = activeRail === "rules-security" && typeof rulesLiveFilteredTotal === "number" ? rulesLiveFilteredTotal : (rulesLiveSecurity != null ? rulesLiveSecurity : filtered.length);
       const subShieldRailCount = rulesLiveSubShield != null ? rulesLiveSubShield : filtered.length;
       const lockedFloorCnt = rulesLiveLockedMandatory != null ? rulesLiveLockedMandatory : (null);
-      const rulesAllLabel = actState === "mandatory"
+      const rulesAllLabel = actState === "detected"
+        ? `탐지된 규칙 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
+        : actState === "mandatory"
         ? `필수 잠금 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
         : actState === "optional|enabled"
           ? `선택 활성 (${Number(scopeTotalDisplay).toLocaleString("ko-KR")}건)`
@@ -1274,7 +1281,8 @@
         if (sVal !== "all") chips.push({ label: `심각도: ${sVal}`, onRemove: () => { const el = document.getElementById("govRuleSev"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
         if (rVal !== "all") chips.push({ label: `출처: ${rVal}`, onRemove: () => { const el = document.getElementById("govRuleSrc"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
         if (mVal !== "all") chips.push({ label: `모드: ${mVal}`, onRemove: () => { const el = document.getElementById("govRuleMode"); if (el) el.value = "all"; triggerRefetchOrRender(); } });
-        if (aVal !== "all") {
+        // The first chip above the list already shows this one, and it is on by default.
+        if (aVal !== "all" && aVal !== "detected") {
           const actLabelMap = {
             enabled: "활성화됨 (ON 전체)",
             disabled: "비활성화됨 (OFF)",
@@ -1301,14 +1309,26 @@
         clearEl(tbody);
         const tr = mkEl("tr");
         const isUnloaded = !RULES.length && (rulesLiveTotal == null || !hasActiveRuleFilters);
-        const msg = isUnloaded
+        const onlyDetected = actState === "detected" && !isUnloaded;
+        const noOtherFilter = !q && cat === "all" && sev === "all" && src === "all" && mode === "all";
+        const msg = onlyDetected && noOtherFilter
+          ? govNoDetectedText(rulesLiveWithResultTotal, isGovEnglishLocale())
+          : onlyDetected
+          ? "탐지된 규칙 중에는 조건에 맞는 규칙이 없습니다."
+          : isUnloaded
           ? (rulesLiveStatusText || "수집된 운영 규칙이 없습니다.")
           : "검색 · 필터 조건에 일치하는 탐지 규칙이 없습니다.";
-        const resetRules = isUnloaded ? null : () => {
+        const searchAllRules = () => {
+          const act = document.getElementById("govRuleActState");
+          if (!act) return;
+          act.value = "all";
+          act.dispatchEvent(new Event("change"));
+        };
+        const resetRules = isUnloaded ? null : onlyDetected ? searchAllRules : () => {
           document.getElementById("govRuleReset")?.click();
           window.fdaiAnnounce?.("규칙 검색 필터가 초기화되었습니다.");
         };
-        tr.appendChild(mkFilterEmptyTd(7, msg, resetRules, "필터 초기화"));
+        tr.appendChild(mkFilterEmptyTd(7, msg, resetRules, onlyDetected ? "전체 규칙에서 찾기" : "필터 초기화"));
         tbody.appendChild(tr);
         if (!RULES.length && ruleListOwnsInspector()) {
           clearRuleInspector("선택된 규칙 없음", msg);

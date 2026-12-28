@@ -168,7 +168,7 @@
             ? domEl("a", {
                 className: "cs-btn cs-btn-sm",
                 text: "CVE 목록 보기 →",
-                attrs: { href: "/governance/rules?framework=sec-cves", "data-action-surface": "navigate" },
+                attrs: { href: "/governance/rules?framework=sec-cves&sec_rt=0", "data-action-surface": "navigate" },
               })
             : null,
           cd

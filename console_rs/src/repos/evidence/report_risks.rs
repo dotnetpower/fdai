@@ -8,8 +8,6 @@ use crate::repos::overview::{
 
 /// Rows that a report lists per tier. The tier totals count every finding in scope.
 const LISTED_PER_TIER: usize = 60;
-/// Vulnerabilities that only the Defender for Cloud summary names.
-const LISTED_DEFENDER_CVES: usize = 60;
 
 /// Resource that an approval request targets.
 const HIL_TARGET_SQL: &str = "COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', '')";
@@ -106,20 +104,13 @@ pub(super) fn risk_tiers_sql(scope: Option<&str>) -> String {
     )
 }
 
-/// CVE ids of the Defender for Cloud summary, and whether an open finding already covers each.
-pub(super) const DEFENDER_CVES_SQL: &str = "\
-    WITH named AS ( \
-      SELECT DISTINCT UPPER(TRIM(cve)) AS cve \
-      FROM state_kv, jsonb_array_elements_text( \
-        CASE WHEN jsonb_typeof(value->'cves') = 'array' THEN value->'cves' ELSE '[]'::jsonb END) cve \
-      WHERE key = 'runtime:cloud-defender-cves:v1' \
-    ), covered AS ( \
-      SELECT DISTINCT found[1] AS cve FROM ontology_finding f, \
-        regexp_matches(UPPER(f.rule_id || ' ' || COALESCE(f.details->>'cve_ids', '')), 'CVE-[0-9]+-[0-9]+', 'g') found \
-      WHERE f.state = 'open' \
-    ) \
-    SELECT cve, (cve IN (SELECT cve FROM covered))::text \
-    FROM named WHERE cve ~ '^CVE-[0-9]+-[0-9]+$' ORDER BY cve LIMIT 5000";
+/// Number of CVEs that Defender for Cloud found on a known resource. No row when it was never read.
+/// Its summary also names CVEs of deleted resources, so the open findings are counted.
+pub(super) const DEFENDER_CVE_COUNT_SQL: &str = "\
+    SELECT (SELECT count(DISTINCT found[1]) FROM ontology_finding f, \
+              regexp_matches(UPPER(f.rule_id || ' ' || COALESCE(f.details->>'cve_ids', '')), 'CVE-[0-9]+-[0-9]+', 'g') found \
+            WHERE f.state = 'open' AND f.rule_id LIKE 'defender.cve.%') \
+    FROM state_kv WHERE key = 'runtime:cloud-defender-cves:v1'";
 
 /// The three lists of a report and their complete counts.
 #[derive(Default)]
@@ -130,17 +121,9 @@ pub(super) struct ReportRisks {
     pub vulnerability_total: u64,
     pub exposure_total: u64,
     pub precheck_total: u64,
-    /// CVE ids in the Defender for Cloud summary. `None` when the report covers one subscription,
-    /// because the summary does not name the subscription of a CVE.
-    pub defender_cves: Option<u64>,
 }
 
-/// `code_cves` holds the upper-case CVE ids that the report counts as code issues.
-pub(super) fn report_risks(
-    tier_rows: &[Vec<Option<String>>],
-    defender_rows: Option<&[Vec<Option<String>>]>,
-    code_cves: &std::collections::BTreeSet<String>,
-) -> ReportRisks {
+pub(super) fn report_risks(tier_rows: &[Vec<Option<String>>]) -> ReportRisks {
     let mut risks = ReportRisks::default();
     for row in tier_rows {
         let (tier, rule_id) = (cell_str(row, 0), cell_str(row, 1));
@@ -178,26 +161,6 @@ pub(super) fn report_risks(
             "summary": summary, "source": source,
         }));
     }
-    risks.defender_cves = defender_rows.map(|rows| rows.len() as u64);
-    let mut listed = 0;
-    for row in defender_rows.unwrap_or_default() {
-        let cve = cell_str(row, 0);
-        if cell_str(row, 1) == "true" || code_cves.contains(&cve) {
-            continue;
-        }
-        risks.vulnerability_total += 1;
-        listed += 1;
-        if listed <= LISTED_DEFENDER_CVES {
-            // The summary holds the ids alone, so neither the severity nor the resource is known.
-            risks.vulnerabilities.push(json!({
-                "cve_id": cve,
-                "severity": "unrated",
-                "resource": "Azure Defender for Cloud",
-                "summary": format!("Defender for Cloud ARG securityresources에서 관측된 공식 취약점 ({cve})"),
-                "source": "defender_for_cloud_securityresources",
-            }));
-        }
-    }
     risks
 }
 
@@ -205,7 +168,6 @@ pub(super) fn report_risks(
 mod tests {
     use super::*;
     use crate::repos::overview::subscription_scope_hash;
-    use std::collections::BTreeSet;
 
     fn row(cells: &[&str]) -> Vec<Option<String>> {
         cells.iter().map(|cell| Some((*cell).to_string())).collect()
@@ -217,23 +179,10 @@ mod tests {
             row(&["cve", "defender.cve.cve-2026-1", "s/vm-1", "unrated", "", "defender_for_cloud", "", "70"]),
             row(&["exposure", "object-storage.public", "s/st-1", "high", "Public", "ontology_finding", "", "312"]),
         ];
-        let named = [
-            row(&["CVE-2026-1", "true"]),
-            row(&["CVE-2026-2", "false"]),
-            row(&["CVE-2026-3", "false"]),
-        ];
-        let code_cves = BTreeSet::from([String::from("CVE-2026-3")]);
-        let risks = report_risks(&tiers, Some(&named), &code_cves);
-        // CVE-2026-1 is an open finding and CVE-2026-3 a code issue, so only CVE-2026-2 adds one.
-        assert_eq!((risks.vulnerability_total, risks.exposure_total, risks.precheck_total), (71, 312, 0));
-        assert_eq!(risks.vulnerabilities.len(), 2);
+        let risks = report_risks(&tiers);
+        assert_eq!((risks.vulnerability_total, risks.exposure_total, risks.precheck_total), (70, 312, 0));
         assert_eq!(risks.vulnerabilities[0]["cve_id"], "CVE-2026-1");
-        assert_eq!(risks.vulnerabilities[1]["severity"], "unrated");
-        assert_eq!(risks.defender_cves, Some(3));
-
-        let one_subscription = report_risks(&tiers, None, &code_cves);
-        assert_eq!(one_subscription.vulnerability_total, 70);
-        assert_eq!(one_subscription.defender_cves, None);
+        assert_eq!(risks.vulnerabilities[0]["severity"], "unrated");
     }
 
     #[tokio::test]
@@ -250,7 +199,7 @@ mod tests {
                    SELECT 'object-storage.public', scope || '/storage/a' || i, 'high', 'open', now(), '{{}}'::jsonb \
                      FROM generate_series(1, 65) i, (VALUES ('{my_scope}'), ('scope-other')) s(scope); \
                  INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at, details) VALUES \
-                   ('defender.assessment.z', '{my_scope}/vm/1', 'medium', 'open', now(), \
+                   ('defender.cve.cve-2026-10', '{my_scope}/vm/1', 'medium', 'open', now(), \
                     '{{\"severity_rated\": false, \"cve_ids\": [\"CVE-2026-10\"]}}'), \
                    ('object-storage.public', '{my_scope}/storage/gone', 'high', 'resolved', now(), '{{}}'); \
                  INSERT INTO state_kv (key, value) VALUES \
@@ -271,16 +220,18 @@ mod tests {
             analyzer_findings_where(Some(mine))
         ))
         .await;
-        let defender = read(DEFENDER_CVES_SQL.to_string()).await;
+        let defender = read(DEFENDER_CVE_COUNT_SQL.to_string()).await;
         graph.remove().await;
 
-        let one = report_risks(&one.expect("one"), None, &BTreeSet::new());
+        let one = report_risks(&one.expect("one"));
         // The analyzer finding on a1 is the same issue as its open finding.
         assert_eq!((one.vulnerability_total, one.exposure_total, one.precheck_total), (1, 65, 1));
         assert_eq!(one.exposures.len(), LISTED_PER_TIER);
         assert_eq!(one.vulnerabilities[0]["severity"], "unrated");
-        let all = report_risks(&all.expect("all"), Some(&defender.expect("cves")), &BTreeSet::new());
-        assert_eq!((all.vulnerability_total, all.exposure_total, all.precheck_total), (2, 130, 2));
+        let all = report_risks(&all.expect("all"));
+        // Defender also names CVE-2026-1, but on no resource of the inventory.
+        assert_eq!((all.vulnerability_total, all.exposure_total, all.precheck_total), (1, 130, 2));
+        assert_eq!(cell_i64(&defender.expect("cves")[0], 0), Some(1));
         assert_eq!(cell_i64(&analyzer.expect("analyzer")[0], 0), Some(2));
     }
 }

@@ -782,6 +782,50 @@ pub(super) fn collect_runtime_cve_rows_from_ops_security(
     runtime_cve_rows
 }
 
+/// How the CVEs found in this environment spread over severity and exploitation. The counts of the
+/// published catalog say nothing about that.
+pub(super) fn runtime_detected_facets(
+    ops_sec: &Value,
+    catalog: &MsrcCsafCatalogCache,
+    known_runtime_cves: &HashSet<String>,
+) -> Value {
+    let mut runtime_cves = known_runtime_cves.clone();
+    let rows =
+        collect_runtime_cve_rows_from_ops_security(ops_sec, catalog, None, None, &mut runtime_cves);
+    let catalog_ids: HashSet<&str> = catalog.cves.iter().map(|c| c.cve_id.as_str()).collect();
+    let mut found = build_extra_runtime_cve_entries(&rows, &catalog_ids, None, None);
+    found.extend(
+        query_msrc_cves_from_cache(
+            catalog,
+            &runtime_cves,
+            None,
+            None,
+            None,
+            None,
+            true,
+            usize::MAX,
+            0,
+        )
+        .items,
+    );
+    let with = |key: &str, value: &str| {
+        found.iter().filter(|c| c.get(key).and_then(Value::as_str) == Some(value)).count()
+    };
+    let disclosed = found
+        .iter()
+        .filter(|c| c.get("publicly_disclosed").and_then(Value::as_bool) == Some(true))
+        .count();
+    let (critical, high) = (with("severity", "critical"), with("severity", "high"));
+    json!({
+        "total": found.len(),
+        "critical": critical,
+        "high": high,
+        "other": found.len() - critical - high,
+        "exploited": with("exploit_status", "exploited"),
+        "publicly_disclosed": disclosed
+    })
+}
+
 pub(super) fn build_extra_runtime_cve_entries(
     runtime_cve_rows: &[Value],
     msrc_cve_ids: &HashSet<&str>,
@@ -1634,6 +1678,10 @@ mod tests {
         assert_eq!(extra.len(), 1);
         assert_eq!(extra[0]["cve_id"], "CVE-2026-125634");
         assert_eq!(extra[0]["runtime_detected"], true);
+
+        let facets = runtime_detected_facets(&ops_sec, &empty_catalog, &runtime_cves);
+        let sum = ["critical", "high", "other"].iter().filter_map(|k| facets[k].as_u64()).sum::<u64>();
+        assert_eq!((facets["total"].as_u64(), sum), (Some(1), 1), "every found CVE has one bar");
     }
 
     #[test]
