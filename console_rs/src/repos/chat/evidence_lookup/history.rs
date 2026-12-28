@@ -56,10 +56,20 @@ async fn identity_names(db: &DbHandle) -> Vec<(String, String)> {
 }
 
 pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    // An agent has no identity in Azure, so its name is no caller that could be searched.
+    let agent = agent_named(&lookup.actor);
+    let everyone = EvidenceLookup { actor: String::new(), ..lookup.clone() };
+    let lookup = if agent.is_some() { &everyone } else { lookup };
+    let by = if lookup.actor.is_empty() { String::new() } else { format!(" | only those made by {}", lookup.actor) };
     let mut result = LookupResult::new(
         lookup,
-        format!("changes of {} | {}", target_text(lookup), period_text(lookup)),
+        format!("changes of {} | {}{by}", target_text(lookup), period_text(lookup)),
     );
+    if let Some(agent) = agent {
+        result.lines.push(format!(
+            "These changes are of EVERYONE who works in Azure. {agent} has no identity of its own in Azure, so they don't show whether FDAI made one: the records of {agent} do."
+        ));
+    }
     let (found, identities) = tokio::join!(estate::targets(db, lookup), identity_names(db));
     if found.len() > 1 {
         result.lines.push(format!("The name stands for {} resources.", found.len()));
@@ -144,6 +154,13 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
     result.total = Some(act_total + change_total);
     result.listed = changes.len()
         + acts.iter().map(|r| usize::try_from(cell_i64(r, 6).unwrap_or(0)).unwrap_or(0)).sum::<usize>();
+    let first = "SELECT least((SELECT min(effective_at) FROM inventory_observation_journal WHERE source_identity = 'fdai.delivery.azure_log_observer'), \
+                 (SELECT min((properties->>'effective_at')::timestamptz) FROM ontology_resource WHERE object_type = 'Change' \
+                  AND properties->>'effective_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T'))";
+    note_record_start(db, lookup, &mut result, first, "changes in Azure").await;
+    if result.before_records {
+        return result;
+    }
     if let Some(row) = read.get(6).and_then(|r| r.rows.first()) {
         result.observed_at = cell_str(row, 1);
         result.lines.push(format!(
@@ -152,6 +169,7 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             format_iso_utc_to_kst(&cell_str(row, 1))
         ));
     }
+    result.lines.extend(two_kinds_of_changes(act_total, change_total));
     let touched = &read[5].rows;
     if read[4].rows.len() > 1 {
         let n = |r: &[Option<String>], i: usize| cell_i64(r, i).unwrap_or(0);
@@ -244,6 +262,19 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         result.identifier(&caller);
     }
     result
+}
+
+/// The total of the changes adds two sources that can both know the same change. Without this line, answers
+/// gave the sum as the number of operations in the activity log.
+fn two_kinds_of_changes(acts: i64, settings: i64) -> Option<String> {
+    (acts > 0 && settings > 0).then(|| {
+        format!(
+            "The total {} is NOT a number of changes. It adds two kinds of records: {acts} operations in the Azure activity log and \
+             {settings} changed settings found by Azure Resource Graph. One change can stand in both. To say how many changes there were, \
+             give both counts, each with its source, and never the sum.",
+            acts + settings
+        )
+    })
 }
 
 /// Values as people read them.
@@ -424,6 +455,8 @@ pub(super) async fn metrics(db: &DbHandle, lookup: &EvidenceLookup, ahead: bool)
     result
 }
 
+const FIRST_ACTIVITY_SQL: &str = "SELECT min(effective_at) FROM inventory_observation_journal WHERE source_identity = 'fdai.delivery.azure_log_observer'";
+
 pub(super) async fn logs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut lookup = lookup.clone();
     if lookup.last_minutes == 0 && lookup.since.is_empty() {
@@ -455,6 +488,12 @@ pub(super) async fn logs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult
     };
     let failures = &read[0].rows;
     result.total = Some(rows_total(failures, 4));
+    if read[1].rows.is_empty() {
+        note_record_start(db, lookup, &mut result, FIRST_ACTIVITY_SQL, "failed operations in Azure").await;
+        if result.before_records {
+            return result;
+        }
+    }
     result.lines.push(format!("Failed Azure operations in the activity log: {}", rows_total(failures, 4)));
     for r in failures {
         result.listed += usize::try_from(cell_i64(r, 1).unwrap_or(0)).unwrap_or(0);
@@ -539,6 +578,13 @@ pub(super) async fn health(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_total_of_two_kinds_says_what_it_adds() {
+        let line = two_kinds_of_changes(4750, 2891).expect("a line");
+        assert!(line.contains("total 7641 is NOT") && line.contains("4750 operations") && line.contains("2891 changed settings"), "{line}");
+        assert_eq!((two_kinds_of_changes(5, 0), two_kinds_of_changes(0, 5)), (None, None));
+    }
 
     #[test]
     fn a_trend_needs_points_and_follows_them() {

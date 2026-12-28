@@ -15,13 +15,13 @@ pub const LOOKUP_SOURCES: [(&str, &str); 17] = [
     ("metric", "Measured values over time: CPU, memory, requests, errors, latency, connections. Needs `metrics`."),
     ("log", "The error lines that applications and containers wrote, container restarts, the error rate per log table, and failed Azure operations."),
     ("health", "Azure resource health and service health events."),
-    ("incident", "FDAI incidents: count, list, timeline, recorded cause and evidence, similar earlier incidents and how they ended."),
-    ("finding", "Rule violations, recommendations and vulnerabilities on resources, and what each rule says."),
+    ("incident", "FDAI incidents: count, list, timeline, recorded cause and evidence, similar earlier incidents and how they ended. A rule violation is no incident."),
+    ("finding", "Rule violations, recommendations and vulnerabilities on resources: how many are open, how severe, and what each rule says."),
     ("approval", "Requests that wait for a person, and who approved or rejected earlier ones."),
     ("audit", "What FDAI itself did: decisions, planned actions, rollbacks and escalations, with the actor."),
     ("cost", "Measured cost per service, resource group, resource or day."),
     ("deliberation", "Discussions between the FDAI agents: sessions, conclusions and who said what."),
-    ("agent", "State of the 15 FDAI agents: last activity and errors."),
+    ("agent", "State of the 15 FDAI agents: last activity and errors. With an agent as `actor`: what that agent recorded and received, such as the runs of Thor or the verdicts of Forseti."),
     ("document", "Runbooks and other documents that this organization uploaded."),
     ("forecast", "Where a measured metric is heading. Needs `metrics`."),
     ("product", "How FDAI itself works: its rules, shadow and enforce modes, terms, and on which screen something is done, such as the emergency stop of all automatic execution, roles and emergency access."),
@@ -179,7 +179,7 @@ pub fn build_evidence_plan_prompts(
          intent:\n\
          - answer: any question. A question about how to change something, or whether something can be changed, is also a question.\n\
          - chat: greeting, thanks, or general knowledge that needs no record of this organization.\n\
-         - change_resource: an order to change, start, stop, restart, create or delete an Azure resource.\n\
+         - change_resource: an order to change, start, stop, restart, create or delete an Azure resource. To approve a request, activate a rule, start an experiment or a rollback, or turn automatic execution on is work of FDAI and no change of a resource: that is answer, with the source product.\n\
          - open_incident: an order to register an incident. send_report: an order to make or send a report, a file or a message.\n\
          - schedule_check: an order to repeat a check or notify later. remember: an order to keep a fact for later. forget: an order to delete such a kept fact. support_request: an order to open an Azure support case.\n\
          For an order, still add the lookups that show the target.\n\n\
@@ -202,7 +202,7 @@ pub fn build_evidence_plan_prompts(
          - metrics: only names of metrics, without the type in brackets.\n\
          - actor: a person, identity or agent that the question names. text: words to search in documents. For product, write 3 to 6 English search terms of the feature that is asked.\n\
          - by: service, resource, group, day, type, rule, severity, state or actor, when the question asks for a breakdown.\n\
-         - last: a period back from now such as 30m, 1h, 24h, 7d, 30d. since and until: YYYY-MM-DD in Korean time, both included, for a calendar period such as this month, last month or two named days. Leave all three out when the question names no period.\n\n\
+         - last: a period back from now such as 30m, 1h, 24h, 7d, 30d. since and until: YYYY-MM-DD in Korean time, both included, for a calendar period such as yesterday, this month, last month or two named days. When the question names a period, EVERY lookup has it, also one for each agent. Leave all three out only when the question names no period.\n\n\
          Complete lists:\nresource_types: {}\nresource_groups: {}\nmetrics: {}\naction_types: {}",
         catalog.resource_types.join(", "),
         catalog.resource_groups.join(", "),
@@ -366,6 +366,12 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
                 .filter(|x| !list.iter().any(|known| matches(x, known)))
                 .collect::<Vec<_>>()
         })
+        // A period that can't be read must be told. Without it, other days would be counted for the asked ones.
+        .chain(["last", "since", "until"].into_iter().filter_map(|key| {
+            let raw = text_field(item, key, 40);
+            let read = if key == "last" { minutes_of(&raw) > 0 } else { !calendar_field(&raw).is_empty() };
+            (!raw.is_empty() && !read).then(|| format!("period {raw}"))
+        }))
         .chain(list_field(item, "unmatched", 60))
         .collect();
         let lookup = EvidenceLookup {
@@ -465,6 +471,17 @@ mod tests {
             metrics: vec![String::from("percentage_cpu (compute.vm)")],
             action_types: vec![String::from("ops.start-vm")],
         }
+    }
+
+    #[test]
+    fn a_period_that_cannot_be_read_is_told() {
+        let of = |period: &str| {
+            let raw = format!(r#"{{"intent":"answer","lookups":[{{"source":"agent","actor":"Thor",{period}}}]}}"#);
+            parse_evidence_plan(&raw, &catalog()).expect("a plan").lookups[0].unmatched.clone()
+        };
+        assert_eq!(of(r#""last":"yesterday""#), ["period yesterday"]);
+        assert_eq!(of(r#""since":"2026-02-30","until":"2026-03-01""#), ["period 2026-02-30"]);
+        assert!(of(r#""last":"7d""#).is_empty() && of(r#""since":"2026-12-27""#).is_empty());
     }
 
     #[test]

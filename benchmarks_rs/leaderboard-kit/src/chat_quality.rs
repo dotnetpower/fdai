@@ -40,6 +40,12 @@ pub struct Case {
     /// The case whose conversation this question continues.
     #[serde(default)]
     pub after: Option<String>,
+    /// The agents that the composer sends for the `@` names in the question.
+    #[serde(default)]
+    pub asked_agents: Vec<String>,
+    /// How the composer asks: a plain question without it, or `discussion`.
+    #[serde(default)]
+    pub mode: Option<String>,
     /// Facts that must hold although the texts show no value of them.
     #[serde(default)]
     pub needs: Vec<String>,
@@ -58,6 +64,9 @@ pub struct Case {
 #[serde(deny_unknown_fields)]
 pub struct ExpectedPlan {
     pub intent: String,
+    /// Another reading of the question that is just as right.
+    #[serde(default)]
+    pub or_intent: Option<String>,
     /// One of these must have been read. Empty when the question needs no records.
     #[serde(default)]
     pub sources: Vec<String>,
@@ -293,7 +302,7 @@ fn answer_faults(case: &Case, answer: &str, facts: &Facts) -> Option<Vec<String>
 fn plan_faults(case: &Case, record: &Value) -> Vec<String> {
     let mut faults = Vec::new();
     let intent = record.get("intent").and_then(Value::as_str).unwrap_or("");
-    if intent != case.plan.intent {
+    if intent != case.plan.intent && Some(intent) != case.plan.or_intent.as_deref() {
         faults.push(format!("the question was understood as `{intent}`, not `{}`", case.plan.intent));
     }
     let read = read_sources(record);
@@ -302,6 +311,13 @@ fn plan_faults(case: &Case, record: &Value) -> Vec<String> {
         faults.push(format!("it read `{}`, and none of `{}`", got.join("`, `"), case.plan.sources.join("`, `")));
     }
     faults
+}
+
+/// Whether no model read the question or none wrote the answer, for example because it was busy. The
+/// Console then shows its records, and that says nothing about the quality of an answer.
+fn without_model(record: &Value) -> bool {
+    let text = |path: &str| record.pointer(path).and_then(Value::as_str).unwrap_or("");
+    matches!(text("/measured/planned_by"), "names" | "none") || text("/measured/models/answer") == "console-v1-records"
 }
 
 fn read_sources(record: &Value) -> Vec<(&str, Option<i64>)> {
@@ -339,6 +355,9 @@ pub fn grade_case(case: &Case, run: &Run) -> Grade {
     let Some(record) = reply.record.as_ref() else {
         return unmeasured(Owner::Service, String::from("no record of the question was stored"));
     };
+    if without_model(record) {
+        return unmeasured(Owner::Service, String::from("no model answered"));
+    }
     let Some(text) = answer_faults(case, &reply.answer, &run.facts_before) else {
         return unmeasured(Owner::Collector, String::from("an expected value is empty"));
     };
@@ -445,9 +464,19 @@ async fn read_facts(cfg: &PgConnectionConfig, corpus: &Corpus) -> Facts {
     facts
 }
 
-async fn ask(url: &str, question: &str, session: &str) -> Result<Reply, String> {
+fn request_body(case: &Case, question: &str, session: &str) -> Value {
+    let mut body = json!({"message": question, "session_id": session, "context": "overview"});
+    if !case.asked_agents.is_empty() {
+        body["asked_agents"] = json!(case.asked_agents);
+    }
+    if let Some(mode) = case.mode.as_ref() {
+        body["mode"] = json!(mode);
+    }
+    body
+}
+
+async fn ask(url: &str, body: &Value) -> Result<Reply, String> {
     let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build_http();
-    let body = json!({"message": question, "session_id": session, "context": "overview"});
     let request = Request::builder()
         .method(Method::POST)
         .uri(format!("{url}/api/v1/chat/stream"))
@@ -517,13 +546,14 @@ pub async fn run_questions(url: &str, dsn: &str, release: &str, tag: &str, corpu
             // Without the expected value there is nothing to grade, so the model is not asked.
             let Some(question) = fill(&case.ask, &facts_before) else { continue };
             let session = format!("eval-{tag}-{}", case.after.as_ref().unwrap_or(&case.id));
+            let body = request_body(case, &question, &session);
             let (id, url, slots, stop) = (case.id.clone(), url.to_string(), Arc::clone(&slots), Arc::clone(&stop));
             asked.spawn(async move {
                 let _slot = slots.acquire_owned().await;
                 if stop.load(Ordering::Relaxed) {
                     return (id, Err(String::from("not asked, because the model had refused more work")));
                 }
-                let reply = tokio::time::timeout(ANSWER_TIMEOUT, ask(&url, &question, &session))
+                let reply = tokio::time::timeout(ANSWER_TIMEOUT, ask(&url, &body))
                     .await
                     .unwrap_or_else(|_| Err(format!("no answer within {} seconds", ANSWER_TIMEOUT.as_secs())));
                 if reply.as_ref().err().is_some_and(|e| is_limit(e)) {

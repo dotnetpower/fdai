@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 9cb1ac847c622bbc7a4aa2a0186f1299c6581094
-translation_revised: 2026-11-30
+translation_source_sha: 6c6bcb804066fa478339a32ebcfb1dfab542b291
+translation_revised: 2026-12-28
 ---
 
 # Operator Console - Narrator, DI Seams, and 세션 모델
@@ -56,8 +56,21 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
 
 ### 4.1.1 프로세스 간 에이전트 introspection
 
-**Rust 버전에는 구현되지 않았습니다.** 채팅은 에이전트에게 직접 묻지 않습니다. 에이전트에 대한 질문에는 그
-에이전트가 PostgreSQL에 저장한 기록으로 답합니다.
+**Rust 버전에는 구현되지 않았습니다.** 채팅 질문 때문에 실행되는 에이전트는 없습니다. 에이전트는 모델 없이
+이벤트를 처리하므로 직접 하는 말이 없습니다.
+
+대신 `@Thor 오늘 뭐 했어?`처럼 `@`로 에이전트를 세 개까지 지정할 수 있습니다.
+
+- **고르기:** `@`를 입력하면 15개 에이전트가 역할과 함께 나옵니다. 영어 이름, 한글 이름, 역할의 단어로 찾습니다.
+  고른 에이전트는 질문을 보낼 때까지 입력창 위에 보입니다. 이 부품은
+  `console_rs/assets/js/shell/02b-agent-mentions.js`이고 에이전트 토론 화면도 같은 목록을 씁니다.
+- **기록:** 브라우저가 이름을 `asked_agents`로 보냅니다. Console은 계획의 다른 기록보다 먼저 그 에이전트가 쓰고
+  받은 이벤트를 읽습니다(`console_rs/src/repos/chat/evidence_lookup/agent_log.rs`). 질문에 기간이 없으면 최근
+  7일을 읽습니다. 리소스는 이벤트에 이름 전체가 있을 때만 세고, 이름이 더 긴 리소스는 따로 알려 줍니다. 건수는
+  이벤트와 작업의 모든 종류를 포함합니다. 첫 이벤트보다 앞선 기간에는 0건이 아니라 "알 수 없음"으로 답합니다.
+- **답변:** Bragi가 3인칭으로 쓰고, 누구의 기록을 썼는지 답변에 표시합니다. 다른 에이전트의 일을 물으면 그
+  에이전트를 알려 줍니다. 기록이 없으면 없다고 답합니다.
+- **지시:** `@Thor vm-a 재시작해`는 이름 없이 지시했을 때와 같은 양식을 준비할 뿐 아무것도 실행하지 않습니다.
 
 ### 4.2 에스컬레이션 트리거 (T1 -> T2)
 

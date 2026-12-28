@@ -288,11 +288,12 @@
                         <button type="button" id="cdAttachmentRemove" data-action-surface="none" aria-label="첨부 파일 제거" data-ut-title="첨부 제거" data-ut-body="첨부된 참고 파일을 제거합니다." style="border:0;background:transparent;cursor:pointer;color:inherit;font-size:13px;line-height:1;">×</button>
                       </div>
                       <input type="file" id="cdFileInput" accept=".csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
-                      <textarea class="chat-pill-textarea" id="cdInput" rows="1" placeholder="운영 현황·인시던트·리소스·감사 기록을 질문하세요 (/ 명령)" aria-label="질문 입력" aria-controls="cdSlashPopover" aria-expanded="false" aria-autocomplete="list"></textarea>
+                      <textarea class="chat-pill-textarea" id="cdInput" data-agent-mentions="chips" rows="1" placeholder="운영 현황·인시던트·리소스·감사 기록을 질문하세요 (/ 명령, @ 에이전트)" aria-label="질문 입력" aria-controls="cdSlashPopover" aria-expanded="false" aria-autocomplete="list"></textarea>
                       <div class="chat-pill-bar">
                         <div class="chat-pill-left">
                           <button type="button" class="chat-pill-icon-btn" id="cdAttachBtn" data-action-surface="modal" aria-label="참고 파일 첨부" data-ut-title="파일 첨부" data-ut-body="질문에 함께 참고할 로컬 파일을 첨부합니다.">+</button>
                           <button type="button" class="chat-pill-icon-btn" id="cdSlashBtn" data-action-surface="menu" aria-label="빠른 명령어 열기" data-ut-title="빠른 명령어" data-ut-body="/risks, /approvals, /ontology, /trace 빠른 명령어 목록을 엽니다.">/</button>
+                          <button type="button" class="chat-pill-icon-btn" data-agent-mention-for="cdInput" data-action-surface="menu" aria-label="에이전트에게 질문" data-ut-title="에이전트에게 질문" data-ut-body="@를 입력해도 됩니다. 고른 에이전트가 남긴 기록으로 답합니다.">@</button>
                           <select class="chat-ghost-select" id="cdModeSelect" aria-label="답변 방식" data-ut-title="답변 방식" data-ut-body="단일 요약은 핵심만 빠르게 정리하고, 다중 관점 토론은 탐지·계통·정책 관점을 함께 비교합니다.">
                             <option value="operator">단일 요약</option>
                             <option value="discussion">다중 관점 토론</option>

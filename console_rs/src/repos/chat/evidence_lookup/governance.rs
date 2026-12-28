@@ -46,6 +46,10 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
     let rules = &read[1].rows;
     let total = rows_total(rules, 5);
     result.total = Some(total);
+    note_record_start(db, lookup, &mut result, FIRST_RECORD_SQL, "FDAI").await;
+    if result.before_records {
+        return result;
+    }
     if rules.is_empty() {
         result.lines.push(String::from("No finding matches. This is a measured zero, not proof that everything is safe."));
         if !lookup.names.is_empty() {
@@ -173,40 +177,58 @@ pub(super) async fn costs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     result
 }
 
+/// The searched words that a section doesn't hold. `held` has a `0` for each of them.
+fn missing_words(wanted: &[&str], held: &str) -> String {
+    let missing: Vec<&str> = wanted.iter().zip(held.chars()).filter(|(_, sign)| *sign == '0').map(|(word, _)| *word).collect();
+    if missing.is_empty() { String::new() } else { format!(" | does NOT mention: {}", missing.join(", ")) }
+}
+
 pub(super) async fn documents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let words = [lookup.text.clone(), lookup.names.join(" ")].join(" ");
     let words = words.trim();
     let mut result = LookupResult::new(lookup, format!("uploaded documents about \"{words}\""));
-    let terms: Vec<String> = words
+    let wanted: Vec<&str> = words
         .split(|c: char| !c.is_alphanumeric() && c != '-')
         .filter(|w| w.chars().count() >= 2)
         .take(12)
-        .map(quote_like_contains)
         .collect();
+    let terms: Vec<String> = wanted.iter().map(|w| quote_like_contains(w)).collect();
     let score = if terms.is_empty() {
         String::from("0")
     } else {
         terms.iter().map(|t| format!("(k.text ILIKE {t} OR k.metadata->>'title' ILIKE {t})::int")).collect::<Vec<_>>().join(" + ")
     };
+    // One sign for each searched word: 1 when the section holds it.
+    let held = if terms.is_empty() {
+        String::from("''")
+    } else {
+        terms.iter().map(|t| format!("(k.text ILIKE {t} OR k.metadata->>'title' ILIKE {t})::int::text")).collect::<Vec<_>>().join(" || ")
+    };
     let sql = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT k.doc_id, COALESCE(k.metadata->>'title', k.doc_id), k.source_ref, left(k.text, 1500), ({score}) AS hits, count(*) OVER (), \
-         to_char(k.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') FROM knowledge_chunk k ORDER BY hits DESC, k.created_at DESC LIMIT 4"
+         to_char(k.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), {held}, \
+         count(*) FILTER (WHERE ({score}) > 0) OVER () FROM knowledge_chunk k ORDER BY hits DESC, k.created_at DESC LIMIT 4"
     );
     let Ok(read) = db.query_single_readonly(&sql).await else {
         return result.failed();
     };
     let stored = rows_total(&read.rows, 5);
     let hits: Vec<&Vec<Option<String>>> = read.rows.iter().filter(|r| cell_i64(r, 4).unwrap_or(0) > 0 || terms.is_empty()).collect();
-    result.total = Some(i64::try_from(hits.len()).unwrap_or(0));
+    result.total = Some(if terms.is_empty() { stored } else { rows_total(&read.rows, 8) });
     result.listed = hits.len();
     result.lines.push(format!("{stored} text sections of uploaded documents are stored in total."));
     if hits.is_empty() {
         result.lines.push(String::from("None contains the searched words. Say that this organization uploaded no document about it, and that a runbook can be uploaded on the knowledge screen. General advice must be marked as general advice."));
         return result;
     }
+    if hits.iter().all(|r| cell_str(r, 7).contains('0')) {
+        result.lines.push(String::from(
+            "NO section holds all of the searched words. A section without the words of the subject is not about it: then say that no document about it was uploaded, and name the found one only as another document."
+        ));
+    }
     for r in hits {
-        result.lines.push(format!("- {} | source {} | {}", cell_str(r, 1), cell_str(r, 2), cell_str(r, 3)));
+        result.lines.push(format!("- {} | source {}{} | {}", cell_str(r, 1), cell_str(r, 2), missing_words(&wanted, &cell_str(r, 7)), cell_str(r, 3)));
         result.identifier(&cell_str(r, 1));
         result.identifier(&cell_str(r, 0));
         let at = cell_str(r, 6);
@@ -215,4 +237,15 @@ pub(super) async fn documents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::missing_words;
+
+    #[test]
+    fn a_section_names_the_searched_words_it_lacks() {
+        assert_eq!(missing_words(&["failover", "runbook"], "01"), " | does NOT mention: failover");
+        assert!(missing_words(&["runbook"], "1").is_empty());
+    }
 }

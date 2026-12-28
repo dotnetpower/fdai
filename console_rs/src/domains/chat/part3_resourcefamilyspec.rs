@@ -1096,6 +1096,7 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         include_visuals,
         focus_context,
         prior_user_prompt: None,
+        asked_agents: super::asked_agents::parse_asked_agents(val),
         viewer: PrivateDataViewer::default(),
     }
 }

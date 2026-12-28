@@ -323,7 +323,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "교대 핸드오버 마크다운 내보내기": "Export the shift handover as Markdown",
   "운영 요약 브리핑 내보내기": "Export the operations briefing",
   "요약 브리핑 (.md)": "Briefing (.md)",
-  "운영 현황·인시던트·리소스·감사 기록을 질문하세요 (/ 명령)": "Ask about operations, incidents, resources and audit records (/ for commands)",
+  "운영 현황·인시던트·리소스·감사 기록을 질문하세요 (/ 명령, @ 에이전트)": "Ask about operations, incidents, resources and audit records (/ for commands, @ for agents)",
   "리전 · 한국 중부": "Region: Korea Central",
   "리전 · 오스트레일리아 동부": "Region: Australia East",
   // Tooltips

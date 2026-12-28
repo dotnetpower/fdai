@@ -4,6 +4,7 @@
 //! value from the plan reaches it only as a quoted literal. A result always says how many records
 //! match in total and how many of them it lists, so an answer never presents a part as the whole.
 
+mod agent_log;
 mod estate;
 mod governance;
 mod graph;
@@ -11,6 +12,7 @@ mod history;
 mod operations;
 mod properties;
 
+pub use agent_log::{agent_named, AGENT_DUTIES};
 pub use history::log_line_period;
 
 use super::*;
@@ -36,6 +38,8 @@ pub struct LookupResult {
     pub what: String,
     /// `None` when the read failed: that is neither zero nor an answer.
     pub total: Option<i64>,
+    /// The period lies before the first record, so nothing can be said about it. This is no zero.
+    pub before_records: bool,
     pub listed: usize,
     /// Entries that earlier answers already showed, so they are not listed again.
     pub skipped: i64,
@@ -56,6 +60,8 @@ pub struct LookupResult {
     pub period_en: String,
     /// Azure resource ids the names stand for, in the order of the lines.
     pub resource_ids: Vec<String>,
+    /// The FDAI agent that wrote these records, when they are the records of one agent.
+    pub agent: &'static str,
 }
 
 impl LookupResult {
@@ -82,6 +88,7 @@ impl LookupResult {
     #[must_use]
     pub fn evidence(&self, budget: usize) -> String {
         let count = match self.total {
+            None if self.before_records => String::from("total=unknown (nothing was recorded yet in this period)"),
             None => String::from("total=unknown (read failed)"),
             Some(total) if self.skipped > 0 => {
                 let listed = i64::try_from(self.listed).unwrap_or(0);
@@ -167,6 +174,49 @@ pub(super) fn period_sql(lookup: &EvidenceLookup, column: &str) -> String {
     out
 }
 
+/// Three columns about a record that began at `first`: when that was (ISO, UTC), whether the whole period
+/// lies before it, and whether a part of the period does.
+pub(super) fn record_start_sql(lookup: &EvidenceLookup, first: &str) -> String {
+    let (from, to) = period(lookup);
+    let or_now = |bound: Option<String>| bound.unwrap_or_else(|| String::from("now()"));
+    format!(
+        "to_char({first} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         COALESCE({} <= {first}, {first} IS NULL), COALESCE({} < {first}, false)",
+        or_now(to),
+        or_now(from)
+    )
+}
+
+/// When FDAI wrote its first record of any kind.
+pub(super) const FIRST_RECORD_SQL: &str = "SELECT least((SELECT min(created_at) FROM audit_log), \
+     (SELECT min(CASE WHEN canonical_opened_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN canonical_opened_at::timestamptz END) \
+      FROM operator_incident_projection))";
+
+/// A count of zero for a time in which nothing was recorded yet is no zero, and a count for a period that
+/// began earlier than the record is not one of the whole period. `first_sql` reads the begin of the record.
+pub(super) async fn note_record_start(db: &DbHandle, lookup: &EvidenceLookup, result: &mut LookupResult, first_sql: &str, record: &str) {
+    if period(lookup) == (None, None) || result.total.is_none() {
+        return;
+    }
+    // fdai-ignore: fdai.rust.sql-format-string reason=the bounds are quoted literals and the rest is constant
+    let sql = format!("SELECT {} FROM ({first_sql}) l(first)", record_start_sql(lookup, "l.first"));
+    let Ok(read) = db.query_single_readonly(&sql).await else { return };
+    let Some(row) = read.rows.first() else { return };
+    let start = format_iso_utc_to_kst(&cell_str(row, 0));
+    if cell_str(row, 1).starts_with('t') && result.total == Some(0) {
+        result.before_records = true;
+        result.total = None;
+        result.listed = 0;
+        result.lines = vec![format!(
+            "The record of {record} starts at {start}, after this period. What happened in it is UNKNOWN. Answer that it is unknown because nothing was recorded yet. Never say that there were 0."
+        )];
+    } else if cell_str(row, 2).starts_with('t') {
+        result.lines.insert(0, format!(
+            "The record of {record} starts at {start}. Every count here is SINCE THEN and not for the whole period. What happened earlier is unknown, not zero."
+        ));
+    }
+}
+
 pub(super) fn period_text(lookup: &EvidenceLookup) -> String {
     match (lookup.since.as_str(), lookup.until.as_str(), lookup.last_minutes) {
         ("", "", 0) => String::from("whole recorded history"),
@@ -200,6 +250,44 @@ pub(super) fn short_target(id: &str) -> String {
         _ => leaf.to_string(),
     }
 }
+
+/// Records whose `text` holds one of the names as a whole. `vm-a` is in `rg/vm-a` and `vm-a.b`, but not in
+/// `vm-a_osdisk` or `vm-a-2`, which are other resources.
+fn whole_names_sql(text: &str, names: &[String]) -> String {
+    let one = |name: &String| {
+        let escaped: String = name
+            .chars()
+            .flat_map(|c| (!c.is_alphanumeric() && c.is_ascii()).then_some('\\').into_iter().chain([c]))
+            .collect();
+        let pattern = pg_quote_literal(&format!("(^|[^[:alnum:]_-]){escaped}($|[^[:alnum:]_-])"));
+        format!("({text} ILIKE {} AND {text} ~* {pattern})", quote_like_contains(name))
+    };
+    format!("({})", names.iter().map(one).collect::<Vec<_>>().join(" OR "))
+}
+
+fn partial_names_sql(text: &str, names: &[String]) -> String {
+    let any = names.iter().map(|n| format!("{text} ILIKE {}", quote_like_contains(n))).collect::<Vec<_>>().join(" OR ");
+    format!("({any})")
+}
+
+/// The condition for the names of a lookup, and what to say about it. Only when no record of `from` (a
+/// table with its conditions) has the whole name, a part of a name counts, and the answer has to say so.
+pub(super) async fn name_condition(db: &DbHandle, lookup: &EvidenceLookup, from: &str, text: &str) -> (String, Option<String>) {
+    let whole = whole_names_sql(text, &lookup.names);
+    // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+    let found = db.query_single_readonly(&format!("SELECT EXISTS (SELECT 1 FROM {from} AND {whole})")).await;
+    if found.is_ok_and(|r| r.rows.first().is_some_and(|row| cell_str(row, 0).starts_with('f'))) {
+        let note = format!(
+            "No record has the exact name {}. What follows only has it as a part of other names: say so, and give their full names.",
+            lookup.names.join(", ")
+        );
+        return (partial_names_sql(text, &lookup.names), Some(note));
+    }
+    (whole, None)
+}
+
+/// Lookups that restrict their records to `actor`. The others say that they don't.
+const READS_ACTOR: [&str; 4] = ["agent", "audit", "change", "deliberation"];
 
 /// The complete lists a plan may choose from. They change slowly, so one minute of reuse is enough.
 pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog> {
@@ -296,13 +384,16 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
         "approval" => operations::approvals(db, lookup).await,
         "audit" => operations::audit(db, lookup).await,
         "deliberation" => operations::deliberations(db, lookup).await,
-        "agent" => operations::agents(db, lookup).await,
+        "agent" => match agent_log::agent_of(lookup) {
+            Some(agent) => agent_log::records(db, lookup, agent).await,
+            None => operations::agents(db, lookup).await,
+        },
         "finding" => governance::findings(db, lookup).await,
         "cost" => governance::costs(db, lookup).await,
         "document" => governance::documents(db, lookup).await,
         _ => return None,
     };
-    if result.total.is_none() {
+    if result.total.is_none() && !result.before_records {
         eprintln!("chat evidence: the {} lookup could not be read", lookup.source);
     }
     if !lookup.unmatched.is_empty() {
@@ -310,6 +401,9 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
             "UNKNOWN FILTER: {} exists in no list of this inventory. The records below are NOT restricted by it. Say so.",
             lookup.unmatched.join(", ")
         ));
+    }
+    if !lookup.actor.is_empty() && !READS_ACTOR.contains(&lookup.source.as_str()) {
+        result.lines.insert(0, format!("These records are of everyone. They are NOT restricted to {}.", lookup.actor));
     }
     Some(result)
 }
@@ -346,6 +440,38 @@ mod tests {
         result.lines = (0..400).map(|i| format!("- line {i} with some more words in it")).collect();
         assert!(result.evidence(7_000).contains("further entries are left out here"));
         assert!(result.clone().failed().evidence(7_000).contains("total=unknown"));
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_time_without_any_record_is_unknown_for_every_source() {
+        let dsn = std::env::var("FDAI_VALIDATION_DATABASE_URL").expect("database address");
+        let db = DbHandle::from_dsn_opt(Some(&dsn), false);
+        for (source, actor) in [("audit", ""), ("audit", "Thor"), ("change", ""), ("incident", ""), ("approval", ""),
+            ("finding", ""), ("deliberation", ""), ("log", ""), ("agent", "Thor")] {
+            let month = EvidenceLookup {
+                source: source.to_string(),
+                actor: actor.to_string(),
+                since: String::from("2000-01-01"),
+                until: String::from("2000-01-31"),
+                ..EvidenceLookup::default()
+            };
+            let read = run_evidence_lookups(&db, &[month]).await;
+            assert!(read[0].before_records && read[0].total.is_none(), "{source} {actor}: {:?}", read[0]);
+            assert!(read[0].lines.iter().any(|l| l.contains("UNKNOWN")), "{source} {actor}: {:?}", read[0].lines);
+        }
+    }
+
+    #[test]
+    fn a_period_before_the_first_record_is_unknown_and_no_failure() {
+        let result = LookupResult { before_records: true, ..LookupResult::new(&EvidenceLookup::default(), "x") };
+        assert!(result.evidence(7_000).contains("total=unknown (nothing was recorded yet"));
+    }
+
+    #[test]
+    fn a_name_is_matched_as_a_whole_and_its_signs_are_no_pattern() {
+        let sql = whole_names_sql("t", &[String::from("vm.a'")]);
+        assert!(sql.contains(r"~* '(^|[^[:alnum:]_-])vm\.a\''($|[^[:alnum:]_-])'"), "{sql}");
     }
 
     #[test]

@@ -1098,6 +1098,8 @@ pub(super) struct ParsedStreamRequest {
     pub(super) include_visuals: bool,
     pub(super) focus_context: Option<fdai_domain_core::chat_focus_grounding::ChatFocusContext>,
     pub(super) prior_user_prompt: Option<String>,
+    /// FDAI agents that the operator named with `@`.
+    pub(super) asked_agents: Vec<&'static str>,
     pub(super) viewer: PrivateDataViewer,
 }
 

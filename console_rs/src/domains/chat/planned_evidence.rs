@@ -6,6 +6,7 @@ use fdai_domain_core::conversation_grounding::evidence_plan::{
     parse_evidence_plan, prompt_version, EvidenceLookup, EvidencePlan, EvidencePlanCatalog,
 };
 use super::application_log_lines::application_log_lines;
+use super::asked_agents::{asked_agents_rules, asked_agents_voice, other_records_note, read_asked_agents};
 use super::chat_attachment_analyzer::ChatAttachmentAnalysis;
 use super::chat_attachment_document::{with_document, AttachedDocument};
 use super::planned_orders::{planned_order, PlannedOrder};
@@ -38,13 +39,13 @@ pub(super) struct PlannedEvidence {
 pub(super) fn needs_plan(req: &ParsedStreamRequest, kind: ConversationalKind) -> bool {
     !req.tier.eq_ignore_ascii_case("t0")
         && !req.raw_prompt.trim().starts_with('/')
-        && !matches!(
+        && !(req.asked_agents.is_empty() && matches!(
             kind,
             ConversationalKind::Greeting
                 | ConversationalKind::ThanksOrAck
                 | ConversationalKind::PingOrTest
                 | ConversationalKind::IdentityOrCapability
-        )
+        ))
 }
 
 /// The last turns, so that "the second one" can be resolved.
@@ -162,8 +163,10 @@ pub(super) async fn plan_and_read(
             Some(planned) => planned,
             // An order without a plan keeps its refusal.
             None if req.mutation_blocked => return None,
-            None => plan_of_names(&req.raw_prompt)?,
+            None if req.asked_agents.is_empty() => plan_of_names(&req.raw_prompt)?,
+            None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
+    read_asked_agents(&mut planned.plan, &req.asked_agents);
     // How the question was read is shown while the records are still being read.
     if let Some(tx) = progress {
         let _ = tx.send(make_sse_event("trajectory", &plan_step(&planned))).await;
@@ -230,6 +233,7 @@ pub(super) async fn read_with_document(
 ) -> PlannedEvidence {
     let mut planned = plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread);
     planned.plan.reading = String::from("첨부한 문서를 읽고 답합니다");
+    read_asked_agents(&mut planned.plan, &req.asked_agents);
     let started = Instant::now();
     planned.results = run_evidence_lookups(&state.db, &planned.plan.lookups).await;
     // A name in the question can stand only in the document.
@@ -443,6 +447,7 @@ pub(super) fn planned_payload(
         "[LANGUAGE CONTRACT]\n- 운영자가 한국어로 질문했습니다. 이름과 식별자를 빼고 모두 자연스러운 한국어로 답하세요. 기록 안의 영어 문장도 한국어로 옮겨 쓰세요. 줄표(—)는 쓰지 마세요.\n"
     });
     text.push_str(super::ledger_census_context::INFERENCE_CONFIDENCE_CONTRACT);
+    text.push_str(&asked_agents_rules(&req.asked_agents));
     if !planned.plan.reading.is_empty() {
         text.push_str(&format!("[THE QUESTION WAS READ AS] {}\n", planned.plan.reading));
     }
@@ -474,6 +479,9 @@ pub(super) fn planned_payload(
             .map(|(r, b)| if b.contains("are left out here") { r.evidence(budget + spare / cut) } else { b })
             .collect();
     }
+    for (block, result) in blocks.iter_mut().zip(&planned.results).filter(|(_, r)| r.agent.is_empty()) {
+        block.insert_str(0, &other_records_note(&req.asked_agents, &result.source));
+    }
     let records_text = blocks.join("\n");
     text.push_str(&if english { iso_dates(&records_text) } else { records_text });
     if !open_item.is_empty() {
@@ -481,6 +489,7 @@ pub(super) fn planned_payload(
         text.push_str(open_item);
     }
     text.push_str("\n[END OF RECORDS]\n");
+    text.push_str(&asked_agents_voice(&req.asked_agents));
 
     let mut allowed: Vec<String> = Vec::new();
     // Whatever stands in the records or was named by the operator is no invented name.
@@ -582,17 +591,20 @@ pub(super) fn plan_step(planned: &PlannedEvidence) -> Value {
     step
 }
 
-fn records_step(planned: &PlannedEvidence) -> Value {
+fn records_step(planned: &PlannedEvidence, english: bool) -> Value {
     let queries: Vec<Value> = planned
         .results
         .iter()
         .map(|r| {
             json!({
                 "stage": r.source,
-                "title": source_label(&r.source),
+                "title": result_label(r, english),
                 "row_count": r.total,
                 "summary": match r.total {
+                    Some(total) if english => format!("{} · {total}", r.what),
                     Some(total) => format!("{} · {total}건", r.what),
+                    None if r.before_records => format!("{} · {}", r.what, if english { "not recorded yet" } else { "기록 시작 전" }),
+                    None if english => format!("{} · not read", r.what),
                     None => format!("{} · 읽지 못함", r.what),
                 },
                 "observed_at": r.observed_at,
@@ -606,10 +618,7 @@ fn records_step(planned: &PlannedEvidence) -> Value {
         "title": "기록 조회",
         "status": "done",
         "duration_ms": planned.read_ms,
-        "summary": planned.results.iter().map(|r| match r.total {
-            Some(total) => format!("{} {total}건", source_label(&r.source)),
-            None => format!("{} 읽지 못함", source_label(&r.source)),
-        }).collect::<Vec<_>>().join(" · "),
+        "summary": planned.results.iter().map(|r| counted_label(r, english)).collect::<Vec<_>>().join(" · "),
         "queries": queries
     })
 }
@@ -635,6 +644,52 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
         _ => "기록",
+    }
+}
+
+fn source_label_en(source: &str) -> &'static str {
+    match source {
+        "resource" => "Azure resources",
+        "relation" => "Connections",
+        "change" => "Changes",
+        "metric" => "Metrics",
+        "forecast" => "Metric trend",
+        "log" => "Log errors",
+        "health" => "Health",
+        "incident" => "Incidents",
+        "finding" => "Rule violations",
+        "approval" => "Approval requests",
+        "audit" => "FDAI activity",
+        "cost" => "Cost",
+        "deliberation" => "Agent discussions",
+        "agent" => "Agent state",
+        "document" => "Uploaded documents",
+        "attachment" => "Attached document",
+        "product" => "FDAI guide",
+        "me" => "Signed-in person",
+        _ => "Records",
+    }
+}
+
+/// The label of what was read, with the agent whose records they are.
+fn result_label(result: &LookupResult, english: bool) -> String {
+    match (result.agent, english) {
+        ("", true) => source_label_en(&result.source).to_string(),
+        ("", false) => source_label(&result.source).to_string(),
+        (agent, true) => format!("{agent} records"),
+        (agent, false) => format!("{agent} 기록"),
+    }
+}
+
+fn counted_label(result: &LookupResult, english: bool) -> String {
+    let label = result_label(result, english);
+    match (result.total, english) {
+        (None, true) if result.before_records => format!("{label}: not recorded yet"),
+        (None, false) if result.before_records => format!("{label} 시작 전"),
+        (Some(total), true) => format!("{label}: {total}"),
+        (Some(total), false) => format!("{label} {total}건"),
+        (None, true) => format!("{label}: not read"),
+        (None, false) => format!("{label} 읽지 못함"),
     }
 }
 
@@ -664,7 +719,7 @@ pub(super) fn apply_plan_to_bundle(
     let last = bundle.trajectory.pop();
     let mut steps = vec![plan_step(planned)];
     if !planned.results.is_empty() {
-        steps.push(records_step(planned));
+        steps.push(records_step(planned, asked_in_english(req)));
     }
     steps.extend(last);
     let total = steps.len();
@@ -688,7 +743,8 @@ pub(super) fn apply_plan_to_bundle(
     bundle.citations = planned
         .results
         .iter()
-        .filter(|r| r.total.is_some_and(|t| t > 0) && r.source != "me" && r.source != "attachment")
+        // That an asked agent recorded nothing is an answer too.
+        .filter(|r| (r.before_records || r.total.is_some_and(|t| t > 0 || !r.agent.is_empty())) && r.source != "me" && r.source != "attachment")
         .enumerate()
         .map(|(i, r)| {
             let (panel, path) = source_screen(&r.source);
@@ -700,7 +756,8 @@ pub(super) fn apply_plan_to_bundle(
             };
             json!({
                 "id": i + 1,
-                "label": format!("{} {}건", source_label(&r.source), r.total.unwrap_or(0)),
+                "label": counted_label(r, asked_in_english(req)),
+                "agent": r.agent,
                 "detail": r.what,
                 "panel_id": if item.is_empty() { panel } else { "ontology" },
                 "item_id": item,
@@ -805,10 +862,15 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
     let dated = |line: &str| if english { iso_dates(line) } else { line.to_string() };
     for r in &planned.results {
         let total = r.total.map_or_else(
-            || String::from(if english { "could not be read" } else { "읽지 못함" }),
+            || String::from(match (r.before_records, english) {
+                (true, true) => "unknown, nothing was recorded yet in this period",
+                (true, false) => "이 기간에는 아직 기록이 없어 알 수 없음",
+                (false, true) => "could not be read",
+                (false, false) => "읽지 못함",
+            }),
             |t| t.to_string(),
         );
-        out.push_str(&format!("\n**{}: {total}**\n", if english { r.source.as_str() } else { source_label(&r.source) }));
+        out.push_str(&format!("\n**{}: {total}**\n", result_label(r, english)));
         for line in r.lines.iter().map(|l| l.trim_start()) {
             let entry = line.strip_prefix("- ").or_else(|| {
                 line.split_once(". ").filter(|(n, _)| n.parse::<u32>().is_ok()).map(|(_, rest)| rest)

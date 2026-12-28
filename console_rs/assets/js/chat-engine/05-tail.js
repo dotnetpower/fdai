@@ -1,9 +1,24 @@
-  function buildAgentHead(badgeEl) {
+  /* Whose records an answer used, when the question named agents with @. The server says it per source. */
+  function showAskedAgents(slot, citations) {
+    const agents = Array.from(new Set((citations || []).map((c) => c && c.agent).filter((name) => /^[A-Z][a-z]+$/.test(name || ""))));
+    /* The other records of the plan have an empty agent. Product knowledge has none. */
+    const others = (citations || []).some((c) => c && c.agent === "");
+    slot.hidden = !agents.length;
+    slot.replaceChildren(
+      ...agents.map((name) => el("img", { src: `/agent-icons/${name.toLowerCase()}.svg`, alt: "", width: "14", height: "14" })),
+      document.createTextNode(others
+        ? tUi(`${agents.join(" · ")}의 기록과 다른 기록으로 답변`, `From the records of ${agents.join(" and ")} and other records`)
+        : tUi(`${agents.join(" · ")}의 기록으로 답변`, `From the records of ${agents.join(" and ")}`))
+    );
+  }
+
+  function buildAgentHead(badgeEl, askedSlot) {
     return el("div", { className: "chat-turn-meta ed-meta" }, [
       el("span", { className: "chat-agent-id ed-agent" }, [
         el("span", { className: "ed-avatar" }, el("img", { src: "/agent-icons/bragi.svg", alt: "", width: "16", height: "16" })),
         el("strong", null, "Bragi"),
       ]),
+      askedSlot,
       badgeEl,
     ]);
   }
@@ -29,6 +44,8 @@
       traj.el.hidden = true;
     }
     refs.setCitationList(citations);
+    const askedSlot = el("span", { className: "ed-asked", "data-i18n-skip": "" });
+    showAskedAgents(askedSlot, citations);
 
     const proseWrap = el("div", { className: "agent-prose chat-md ed-prose" });
     const evidenceWrap = el("div", { className: "ed-evidence", "data-sse-evidence": "" });
@@ -108,7 +125,7 @@
       : null;
     container.appendChild(
       el("div", { id: `turn-${turnIdx}`, className: "chat-turn-agent ed-turn", "data-sse-turn": "1", "data-fx-done": "true" }, [
-        buildAgentHead(makeBadge(badgeTone, srcLabel, true)),
+        buildAgentHead(makeBadge(badgeTone, srcLabel, true), askedSlot),
         refs.el,
         proseWrap,
         storedSurfaceDock,
@@ -167,6 +184,7 @@
     transcriptEl.appendChild(userTurn);
 
     const badgeEl = makeBadge("tone-sre", "온톨로지 · 자료 조회 중…", true, { "data-sse-state-badge": "" });
+    const askedSlot = el("span", { className: "ed-asked", "data-i18n-skip": "", hidden: true });
     const trajWidget = createTrajectoryWidget({ live: true });
     const refsRail = createReferenceRail({ live: true });
     const proseWrap = el("div", { className: "agent-prose chat-md ed-prose is-streamed", "data-sse-prose": "" });
@@ -198,7 +216,7 @@
         "data-live": "true",
         "aria-busy": "true",
       },
-      [buildAgentHead(badgeEl), refsRail.el, proseWrap, surfaceSlot, evidenceEl, insightSlot, trajWidget.el, footEl]
+      [buildAgentHead(badgeEl, askedSlot), refsRail.el, proseWrap, surfaceSlot, evidenceEl, insightSlot, trajWidget.el, footEl]
     );
     transcriptEl.appendChild(agentTurn);
     if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
@@ -243,8 +261,10 @@
     };
 
     const streamBuf = createSmoothStreamBuffer(proseWrap, follower, highlightCitation);
+    const askedAgents = window.fdaiAgentMentions ? window.fdaiAgentMentions.inText(text) : [];
     const reqBody = {
       message: text,
+      ...(askedAgents.length ? { asked_agents: askedAgents } : {}),
       // A conversation without a name is a new one. "active" would read the history of the last one.
       session_id: p.sessionId && p.sessionId !== "active" ? p.sessionId : `conv-${Date.now()}`,
       mode: p.mode || "operator",
@@ -421,6 +441,7 @@
         }
         lastCitations = Array.isArray(payload.citations) ? payload.citations : null;
         refsRail.setCitationList(lastCitations);
+        showAskedAgents(askedSlot, lastCitations);
         evidenceEl.replaceChildren(
           buildEvidenceFragment(payload, {
             selectedNode: reqBody.selected_node,

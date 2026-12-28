@@ -135,7 +135,7 @@ pub(super) async fn api_chat_stream(
         reconcile_session_focus(&state_bg.db, &mut req).await;
         let is_console_item_ask = req.focus_context.is_some()
             || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
-        let mut conv_kind = if is_console_item_ask {
+        let mut conv_kind = if is_console_item_ask || !req.asked_agents.is_empty() {
             ConversationalKind::Operational
         } else {
             classify_conversational_kind(&req.prompt)
@@ -1154,7 +1154,7 @@ pub(super) async fn api_chat_messages(
     reconcile_session_focus(&state.db, &mut req).await;
     let is_console_item_ask = req.focus_context.is_some()
         || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
-    let mut conv_kind = if is_console_item_ask {
+    let mut conv_kind = if is_console_item_ask || !req.asked_agents.is_empty() {
         ConversationalKind::Operational
     } else {
         classify_conversational_kind(&req.prompt)

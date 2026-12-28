@@ -204,6 +204,7 @@ mod part7_grounded_citations_and_follo;
 use part7_grounded_citations_and_follo::build_grounded_citations_and_followups;
 mod chat_attachment_analyzer;
 mod application_log_lines;
+mod asked_agents;
 mod chat_attachment_cli_summary;
 mod chat_attachment_document;
 pub mod chat_attachment_easm;
