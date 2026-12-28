@@ -1087,7 +1087,9 @@
           const res = await callSettingsApi("/api/v1/settings/runtime", "PATCH", payload);
           if (meta.seq !== saveSeq) return;
           if (!res.ok) {
-            const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
+            const errMsg = res.data?.error === "owner_role_required"
+              ? tx("운영 정책은 소유자만 바꿀 수 있습니다.", "Only an Owner can change the operations policy.")
+              : `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 거부 · 확인 필요");
             showPanelRecoveryError(panel, errMsg, triggerRetry);
             toast(errMsg);

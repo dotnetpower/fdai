@@ -259,6 +259,29 @@ const SCENARIOS = {
     }));
   },
 
+  async "an approver sees the operating policy but cannot change it, and an owner can"(browser, origin) {
+    const POLICY = "/api/v1/settings/runtime";
+    const SAVE = `PATCH ${POLICY}`;
+    const as = (can_manage) => ({ [POLICY]: { measurement_status: "measured", measurement_state: "measured", db_writes_allowed: true, can_manage, data: { revision: 3, autonomy_profile: "multi-operator-shadow", approval_expiry_min: 4320, turn_budget_sec: 60, batch_concurrency: 1, availability_policy: { enabled: true } } }, [SAVE]: { persisted: true } });
+    const page = await open(browser, origin, "/settings/runtime", as(false));
+    const note = page.locator("#slRuntimeOwnerOnly");
+    await note.waitFor();
+    assert.match(await note.innerText(), /소유자만/);
+    const controls = page.locator('[data-sl-form-panel="settings-runtime"] :is([data-sl-control], [data-sl-switch])');
+    assert.equal(await controls.count(), 5);
+    for (const control of await controls.all()) assert.ok(await control.isDisabled());
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+
+    const owner = await open(browser, origin, "/settings/runtime", as(true));
+    await owner.waitForFunction(() => /리비전/.test(document.getElementById("slRuntimeRevBadge").innerText));
+    assert.ok(!(await owner.locator("#slRuntimeOwnerOnly").isVisible()));
+    await owner.fill("#slTurnBudget", "61");
+    await owner.locator("#slTurnBudget").blur();
+    for (let i = 0; i < 40 && !owner.changes.length; i += 1) await owner.waitForTimeout(100);
+    assert.deepEqual(owner.changes.map((c) => [c.to, c.sent.turn_budget_sec]), [[SAVE, 61]]);
+    assert.deepEqual(owner.errors, []);
+  },
+
   async "the sign-in page says what to do in every state"(browser) {
     await Promise.all(Object.entries(ACCESS).flatMap(([state, [, ko, en]]) => LOOKS.map(async (look) => {
       const page = await alone(browser, accessPage(state), { ...look, name: `access-${state}` });

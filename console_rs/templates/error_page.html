@@ -7,10 +7,10 @@
   <title>FDAI</title>
   <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
   <style>
-    :root { --bg: #0d1117; --card: #161c26; --edge: #2b3442; --text: #e8edf5; --soft: #a3afc1; --accent: #0f766e; --hover: #0d857b; --quiet: rgba(255, 255, 255, .06); --focus: #2dd4bf; }
-    html[data-theme="light"] { --bg: #f3f5f8; --card: #fff; --edge: #dbe1ea; --text: #131c2e; --soft: #55637a; --accent: #0f766e; --hover: #115e59; --quiet: rgba(15, 23, 42, .05); --focus: #0f766e; }
+    :root { --bg: #0b1018; --glow: rgba(45, 212, 191, .13); --card: #161c26; --edge: #2b3442; --text: #e8edf5; --soft: #a3afc1; --accent: #0f766e; --hover: #0d857b; --quiet: rgba(255, 255, 255, .06); --focus: #2dd4bf; }
+    html[data-theme="light"] { --bg: #eef2f6; --glow: rgba(20, 184, 166, .14); --card: #fff; --edge: #dbe1ea; --text: #131c2e; --soft: #55637a; --accent: #0f766e; --hover: #115e59; --quiet: rgba(15, 23, 42, .05); --focus: #0f766e; }
     * { box-sizing: border-box; }
-    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: var(--bg); color: var(--text); font: 14px/1.6 "Segoe UI Variable Text", Pretendard, "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px 16px; background: radial-gradient(70% 55% at 50% 0%, var(--glow), transparent 75%) fixed, var(--bg); color: var(--text); font: 14px/1.6 "Segoe UI Variable Text", Pretendard, "Noto Sans KR", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     main { width: 100%; max-width: 480px; padding: 28px; border: 1px solid var(--edge); border-radius: 12px; background: var(--card); }
     .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; }
     h1 { margin: 22px 0 8px; font-size: 22px; line-height: 1.35; }

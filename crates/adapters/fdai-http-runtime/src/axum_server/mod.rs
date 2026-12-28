@@ -3,7 +3,7 @@
 
 use crate::auth::{
     check_loopback_and_origin, AuthError, OperatorAuthenticator, OperatorRole,
-    VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, READER_ROLES,
+    VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, OWNER_ROLES, READER_ROLES,
 };
 use crate::console_routes::{build_console_get_projection, build_runtime_settings_json};
 use crate::state_store::{

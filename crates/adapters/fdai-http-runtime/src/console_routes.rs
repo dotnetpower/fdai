@@ -32,7 +32,6 @@ fn capabilities_for_role(role: OperatorRole) -> &'static [&'static str] {
             "incidents.read",
             "incidents.intervene",
             "hil.approve",
-            "runtime.settings.manage",
         ],
         OperatorRole::Owner => &[
             "console.read",
@@ -402,8 +401,7 @@ pub fn build_runtime_settings_json(
     identity: &VerifiedOperatorIdentity,
     durable_store: bool,
 ) -> Value {
-    let can_manage = identity.principal.roles.contains(&OperatorRole::Owner)
-        || identity.principal.roles.contains(&OperatorRole::Approver);
+    let can_manage = identity.principal.roles.contains(&OperatorRole::Owner);
     let autonomy_override = stored.overrides.get("autonomy_default").cloned();
     let autonomy_effective = autonomy_override
         .clone()

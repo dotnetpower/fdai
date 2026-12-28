@@ -13,16 +13,7 @@
   <!--FDAI_ACCESS_BOOTSTRAP-->
 </head>
 <body>
-  <div class="ar-nebula" aria-hidden="true">
-    <div class="ar-nebula-band"></div>
-    <div class="ar-cloud ar-cloud-a"></div>
-    <div class="ar-cloud ar-cloud-b"></div>
-    <div class="ar-cloud ar-cloud-c"></div>
-    <div class="ar-cloud ar-cloud-d"></div>
-    <canvas id="arStarCanvas"></canvas>
-    <div class="ar-nebula-grain"></div>
-    <div class="ar-nebula-vignette"></div>
-  </div>
+  <div class="ar-backdrop" aria-hidden="true"><canvas id="arMapCanvas"></canvas></div>
 
   <div class="ar-shell">
     <header class="ar-topbar">
@@ -193,6 +184,8 @@
       return "dark";
     }
 
+    let redrawMap = () => {};
+
     function applyTheme(theme) {
       document.documentElement.setAttribute("data-theme", theme);
       const sun = $("arThemeIconSun");
@@ -201,231 +194,144 @@
         sun.style.display = theme === "dark" ? "block" : "none";
         moon.style.display = theme === "dark" ? "none" : "block";
       }
-      if (typeof window.__arRedrawStars === "function") {
-        window.__arRedrawStars(true);
-      }
+      redrawMap();
     }
 
     let currentTheme = resolveInitialTheme();
     applyTheme(currentTheme);
 
-    /* Procedural high-DPI volumetric nebula filaments, galactic dust band & starfield */
-    (function initStarfield() {
-      const canvas = $("arStarCanvas");
-      if (!canvas || !canvas.getContext) return;
-      const ctx = canvas.getContext("2d");
-      const nebulaOffscreen = document.createElement("canvas");
-      const nebCtx = nebulaOffscreen.getContext("2d");
-      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      let width = 0;
-      let height = 0;
-      let dpr = 1;
-      let rafId = 0;
-      let stars = [];
+    /* The background: a quiet map of connected resources. Now and then one of them turns amber, a
+       signal runs to it from its hub, and it is well again. */
+    (function initMap() {
+      const canvas = $("arMapCanvas");
+      const ctx = canvas?.getContext?.("2d");
+      if (!ctx) return;
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const EVERY = 2600, RUN = 1500, GLOW = 1100; // one signal: start, travel, fade
+      let width = 0, height = 0, frame = 0, hubs = [], leaves = [], links = [];
 
-      function seededRandom(seed) {
-        let s = seed % 2147483647;
-        if (s <= 0) s += 2147483646;
-        return () => {
-          s = (s * 16807) % 2147483647;
-          return (s - 1) / 2147483646;
-        };
+      function random(seed) {
+        let s = seed;
+        return () => (s = (s * 16807) % 2147483647) / 2147483647;
       }
+      const far = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
-      function paintOffscreenNebula() {
-        if (!nebCtx || width <= 0 || height <= 0) return;
-        nebulaOffscreen.width = Math.max(1, Math.floor(width));
-        nebulaOffscreen.height = Math.max(1, Math.floor(height));
-        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-        const rand = seededRandom(847291);
-        nebCtx.clearRect(0, 0, width, height);
-
-        /* Sweeping diagonal galactic nebula plumes (Carina / Orion inspired) */
-        const darkClouds = [
-          { x: 0.14, y: 0.18, rx: 0.42, ry: 0.24, rot: -0.45, color: [45, 212, 191], a: 0.16 },
-          { x: 0.26, y: 0.30, rx: 0.34, ry: 0.18, rot: -0.38, color: [56, 139, 253], a: 0.18 },
-          { x: 0.52, y: 0.46, rx: 0.48, ry: 0.15, rot: -0.34, color: [110, 148, 255], a: 0.11 },
-          { x: 0.78, y: 0.62, rx: 0.38, ry: 0.22, rot: -0.30, color: [147, 94, 248], a: 0.19 },
-          { x: 0.86, y: 0.24, rx: 0.28, ry: 0.16, rot: -0.52, color: [216, 120, 212], a: 0.13 },
-          { x: 0.68, y: 0.36, rx: 0.24, ry: 0.12, rot: -0.26, color: [244, 196, 138], a: 0.08 },
-          { x: 0.22, y: 0.78, rx: 0.32, ry: 0.17, rot: -0.22, color: [34, 184, 207], a: 0.12 }
-        ];
-        const lightClouds = [
-          { x: 0.14, y: 0.18, rx: 0.42, ry: 0.24, rot: -0.45, color: [20, 184, 166], a: 0.11 },
-          { x: 0.26, y: 0.30, rx: 0.34, ry: 0.18, rot: -0.38, color: [59, 130, 246], a: 0.10 },
-          { x: 0.52, y: 0.46, rx: 0.48, ry: 0.15, rot: -0.34, color: [124, 114, 232], a: 0.08 },
-          { x: 0.78, y: 0.62, rx: 0.38, ry: 0.22, rot: -0.30, color: [139, 92, 246], a: 0.11 },
-          { x: 0.86, y: 0.24, rx: 0.28, ry: 0.16, rot: -0.52, color: [219, 112, 186], a: 0.09 },
-          { x: 0.68, y: 0.36, rx: 0.24, ry: 0.12, rot: -0.26, color: [232, 164, 98], a: 0.06 }
-        ];
-        const plumes = isDark ? darkClouds : lightClouds;
-
-        nebCtx.globalCompositeOperation = isDark ? "screen" : "multiply";
-        for (let i = 0; i < plumes.length; i++) {
-          const p = plumes[i];
-          /* Layer 5 organic sub-puffs per plume for authentic gaseous filament texture */
-          for (let j = 0; j < 5; j++) {
-            const jx = (p.x + (rand() - 0.5) * 0.11) * width;
-            const jy = (p.y + (rand() - 0.5) * 0.09) * height;
-            const rx = Math.max(width, height) * p.rx * (0.58 + rand() * 0.56);
-            const ry = Math.max(width, height) * p.ry * (0.52 + rand() * 0.54);
-            const alpha = p.a * (0.48 + rand() * 0.52) * 0.48;
-            nebCtx.save();
-            nebCtx.translate(jx, jy);
-            nebCtx.rotate(p.rot + (rand() - 0.5) * 0.28);
-            nebCtx.scale(1, ry / Math.max(1, rx));
-            const g = nebCtx.createRadialGradient(0, 0, 0, 0, 0, rx);
-            g.addColorStop(0, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," + alpha.toFixed(3) + ")");
-            g.addColorStop(0.45, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," + (alpha * 0.38).toFixed(3) + ")");
-            g.addColorStop(1, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + ",0)");
-            nebCtx.fillStyle = g;
-            nebCtx.beginPath();
-            nebCtx.arc(0, 0, rx, 0, Math.PI * 2);
-            nebCtx.fill();
-            nebCtx.restore();
+      function build() {
+        const rand = random(20261229);
+        const step = Math.max(190, Math.min(260, width / 6));
+        hubs = []; leaves = []; links = [];
+        for (let row = 0, y = step * 0.35; y < height + step * 0.4; row += 1, y += step * 0.82) {
+          for (let x = (row % 2 ? 0 : step / 2) - step * 0.1; x < width + step * 0.4; x += step) {
+            hubs.push({ x: x + (rand() - 0.5) * step * 0.34, y: y + (rand() - 0.5) * step * 0.3 });
           }
         }
-
-        /* Fine luminous stardust cluster along the diagonal galactic plane */
-        nebCtx.globalCompositeOperation = "source-over";
-        const dustCount = Math.min(300, Math.max(140, Math.round((width * height) / 4800)));
-        for (let i = 0; i < dustCount; i++) {
-          const u = rand();
-          const spread = (rand() + rand() - 1) * 0.26;
-          const x = u * width;
-          const y = (0.14 + u * 0.68 + spread) * height;
-          const r = 0.35 + rand() * 0.65;
-          const a = (0.08 + rand() * 0.34) * (isDark ? 1 : 0.36);
-          nebCtx.fillStyle = isDark
-            ? "rgba(218,232,255," + a.toFixed(3) + ")"
-            : "rgba(68,94,162," + a.toFixed(3) + ")";
-          nebCtx.beginPath();
-          nebCtx.arc(x, y, r, 0, Math.PI * 2);
-          nebCtx.fill();
-        }
+        const seen = new Set();
+        hubs.forEach((hub, i) => {
+          hubs.map((other, j) => [far(hub, other), j]).filter(([, j]) => j !== i).sort((p, q) => p[0] - q[0]).slice(0, 2).forEach(([, j]) => {
+            const key = `${Math.min(i, j)}-${Math.max(i, j)}`;
+            if (!seen.has(key)) { seen.add(key); links.push([hub, hubs[j]]); }
+          });
+          const count = 3 + Math.floor(rand() * 3), turn = rand() * Math.PI * 2;
+          for (let n = 0; n < count; n += 1) {
+            const angle = turn + (n / count) * Math.PI * 2 + (rand() - 0.5) * 0.5, reach = step * (0.17 + rand() * 0.13);
+            leaves.push({ hub, x: hub.x + Math.cos(angle) * reach, y: hub.y + Math.sin(angle) * reach, r: 2 + rand() * 1.4 });
+          }
+        });
       }
 
-      function buildStars() {
-        const rand = seededRandom(20260719);
-        const area = Math.max(1, width * height);
-        const count = Math.min(165, Math.max(80, Math.round(area / 9600)));
-        const darkPalette = [
-          [242, 247, 255],
-          [194, 224, 255],
-          [224, 212, 255],
-          [174, 242, 232],
-          [255, 234, 198]
-        ];
-        const lightPalette = [
-          [54, 88, 168],
-          [94, 72, 166],
-          [24, 126, 134],
-          [78, 102, 148]
-        ];
-        stars = [];
-        for (let i = 0; i < count; i++) {
-          const isHero = i < 8;
-          const baseRadius = isHero ? (1.25 + rand() * 0.7) : (0.45 + rand() * 1.0);
-          stars.push({
-            x: rand() * width,
-            y: rand() * height,
-            r: baseRadius,
-            phase: rand() * Math.PI * 2,
-            speed: 0.35 + rand() * 0.85,
-            baseAlpha: isHero ? (0.72 + rand() * 0.24) : (0.20 + rand() * 0.56),
-            darkRgb: darkPalette[Math.floor(rand() * darkPalette.length)],
-            lightRgb: lightPalette[Math.floor(rand() * lightPalette.length)],
-            hero: isHero
-          });
+      /** The leaf of a signal number. It lies beside the card, where it can be seen. */
+      function chosen(n) {
+        const open = leaves.filter((l) => l.x > 24 && l.x < width - 24 && l.y > 24 && l.y < height - 24 && (Math.abs(l.x - width / 2) > 500 || Math.abs(l.y - height / 2) > 300));
+        return open[Math.floor(random(n * 7919 + 13)() * open.length)];
+      }
+
+      function line(from, to, color, thick) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = thick;
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+      }
+      function dot(x, y, r, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function draw(now) {
+        const dark = document.documentElement.getAttribute("data-theme") !== "light";
+        const ink = (rgb, a) => `rgba(${rgb},${a})`;
+        const link = dark ? "148,178,196" : "71,98,120", teal = dark ? "45,212,191" : "13,148,136", amber = dark ? "245,180,80" : "202,120,8", card = dark ? "#0f1722" : "#ffffff";
+        ctx.clearRect(0, 0, width, height);
+        links.forEach(([from, to]) => line(from, to, ink(link, dark ? 0.13 : 0.16), 1));
+        leaves.forEach((l) => line(l.hub, l, ink(link, dark ? 0.1 : 0.13), 1));
+
+        const signals = [];
+        if (!still) {
+          const latest = Math.floor(now / EVERY);
+          for (let n = Math.max(0, latest - 1); n <= latest; n += 1) {
+            const leaf = chosen(n + 1), age = now - n * EVERY;
+            if (leaf && age < RUN + GLOW) signals.push({ leaf, age });
+          }
         }
+        leaves.forEach((l) => {
+          if (!signals.some((s) => s.leaf === l && s.age < RUN)) dot(l.x, l.y, l.r, ink(link, dark ? 0.42 : 0.4));
+        });
+        hubs.forEach((h) => {
+          ctx.fillStyle = card;
+          ctx.strokeStyle = ink(teal, dark ? 0.5 : 0.48);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(h.x - 7, h.y - 7, 14, 14, 4) : ctx.rect(h.x - 7, h.y - 7, 14, 14);
+          ctx.fill();
+          ctx.stroke();
+          dot(h.x, h.y, 2, ink(teal, dark ? 0.8 : 0.7));
+        });
+        signals.forEach(({ leaf, age }) => {
+          if (age < RUN) {
+            const seen = Math.min(1, age / 350), way = Math.max(0, (age - 500) / (RUN - 500));
+            dot(leaf.x, leaf.y, 9, ink(amber, 0.16 * seen));
+            dot(leaf.x, leaf.y, 3.6, ink(amber, 0.95 * seen));
+            if (way > 0) {
+              const at = { x: leaf.hub.x + (leaf.x - leaf.hub.x) * way, y: leaf.hub.y + (leaf.y - leaf.hub.y) * way };
+              line(leaf.hub, at, ink(teal, 0.75), 1.6);
+              dot(at.x, at.y, 2.8, ink(teal, 1));
+            }
+          } else {
+            const left = 1 - (age - RUN) / GLOW;
+            line(leaf.hub, leaf, ink(teal, 0.6 * left), 1.6);
+            dot(leaf.x, leaf.y, 5 + (1 - left) * 14, ink(teal, 0.22 * left));
+            dot(leaf.x, leaf.y, 3.6, ink(teal, 0.4 + 0.6 * left));
+          }
+        });
       }
 
       function resize() {
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const sharp = Math.min(window.devicePixelRatio || 1, 2);
         width = window.innerWidth;
         height = window.innerHeight;
-        canvas.width = Math.max(1, Math.floor(width * dpr));
-        canvas.height = Math.max(1, Math.floor(height * dpr));
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        paintOffscreenNebula();
-        buildStars();
-        drawFrame(performance.now());
+        canvas.width = Math.floor(width * sharp);
+        canvas.height = Math.floor(height * sharp);
+        ctx.setTransform(sharp, 0, 0, sharp, 0, 0);
+        build();
+        draw(performance.now());
       }
-
-      function drawFrame(now) {
-        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-        const t = now * 0.001;
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(nebulaOffscreen, 0, 0, width, height);
-
-        for (let i = 0; i < stars.length; i++) {
-          const s = stars[i];
-          const twinkle = reducedMotion ? 1 : (0.72 + 0.28 * Math.sin(t * s.speed + s.phase));
-          const alpha = s.baseAlpha * twinkle * (isDark ? 1 : 0.38);
-          const rgb = isDark ? s.darkRgb : s.lightRgb;
-          const color = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha.toFixed(3) + ")";
-
-          if (s.hero) {
-            const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r * 7.2);
-            glow.addColorStop(0, "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (alpha * 0.52).toFixed(3) + ")");
-            glow.addColorStop(1, "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ",0)");
-            ctx.fillStyle = glow;
-            ctx.beginPath();
-            ctx.arc(s.x, s.y, s.r * 7.2, 0, Math.PI * 2);
-            ctx.fill();
-
-            /* Delicate 4-point optical diffraction cross */
-            const ray = s.r * 5.6;
-            ctx.strokeStyle = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (alpha * 0.44).toFixed(3) + ")";
-            ctx.lineWidth = 0.65;
-            ctx.beginPath();
-            ctx.moveTo(s.x - ray, s.y);
-            ctx.lineTo(s.x + ray, s.y);
-            ctx.moveTo(s.x, s.y - ray);
-            ctx.lineTo(s.x, s.y + ray);
-            ctx.stroke();
-          }
-
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
       function tick(now) {
-        if (document.hidden || reducedMotion) {
-          rafId = 0;
-          return;
-        }
-        drawFrame(now);
-        rafId = window.requestAnimationFrame(tick);
+        draw(now);
+        frame = window.requestAnimationFrame(tick);
+      }
+      function run() {
+        window.cancelAnimationFrame(frame);
+        if (!still && !document.hidden) frame = window.requestAnimationFrame(tick);
       }
 
-      function start() {
-        if (reducedMotion || document.hidden || rafId) return;
-        rafId = window.requestAnimationFrame(tick);
-      }
-
-      window.__arRedrawStars = (rebuildNebula) => {
-        if (rebuildNebula) paintOffscreenNebula();
-        drawFrame(performance.now());
-      };
+      redrawMap = () => draw(performance.now());
       window.addEventListener("resize", resize, { passive: true });
-      document.addEventListener("visibilitychange", () => {
-        if (document.hidden) {
-          if (rafId) {
-            window.cancelAnimationFrame(rafId);
-            rafId = 0;
-          }
-        } else {
-          drawFrame(performance.now());
-          start();
-        }
-      });
-
+      document.addEventListener("visibilitychange", run);
       resize();
-      start();
+      run();
     })();
 
     const COPY = {

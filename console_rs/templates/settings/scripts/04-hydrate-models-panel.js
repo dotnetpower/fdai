@@ -110,9 +110,20 @@
       return res.data;
     }
 
+    /** Only an Owner changes the operating policy. Everyone else reads it. */
+    function lockRuntimePolicy(locked) {
+      const panel = document.querySelector('[data-sl-form-panel="settings-runtime"]');
+      const note = document.getElementById("slRuntimeOwnerOnly");
+      if (!panel || !note) return;
+      note.hidden = !locked;
+      note.textContent = tx("운영 정책은 소유자만 바꿀 수 있습니다. 지금은 보기만 할 수 있습니다.", "Only an Owner can change the operations policy. You can view it here.");
+      panel.querySelectorAll("[data-sl-control], [data-sl-switch]").forEach((control) => { control.disabled = locked; });
+    }
+
     async function hydrateRuntimePanel() {
       const res = await callSettingsApi("/api/v1/settings/runtime", "GET");
       if (res?.aborted) return null;
+      if (typeof res.data?.can_manage === "boolean") lockRuntimePolicy(!res.data.can_manage);
       if (!isMeasuredResp(res) || !res.data.data) {
         renderRuntimeUnmeasured(res.data?.reason || "정책 저장소 미연결");
         return res.data;
