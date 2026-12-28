@@ -4,6 +4,8 @@
 
 use analyzer_edb::{CodeEdb, SymId};
 
+use crate::shell_source_judge::ShellText;
+
 /// Maximum Bash script size analyzed per file (2 MiB DoS cap).
 pub const MAX_BASH_ORACLE_SOURCE_BYTES: usize = 2 * 1024 * 1024;
 
@@ -121,11 +123,9 @@ fn has_barrier(fl: &str, cwe_id: &str) -> bool {
         "CWE-89" => has_printf_q || has_printf_d || has_regex_allowlist || fl.contains(".param set"),
         "CWE-78" => has_checksum_verify || has_printf_q || (has_regex_allowlist && !fl.contains("eval ") && !fl.contains("sed -i ")),
         "CWE-22" => has_path_containment || (fl.contains("*..*") && (fl.contains("return 1") || fl.contains("exit 1"))),
-        "CWE-918" => {
-            (fl.contains("=~ ^https://") && (fl.contains("return 1") || fl.contains("exit 1")))
-                || fl.contains("allowed_hosts")
-                || fl.contains("allowed_domains")
-        }
+        // A list of hosts is a barrier only when the address is compared with it, which
+        // `ShellText::is_confirmed` finds out.
+        "CWE-918" => fl.contains("=~ ^https://") && (fl.contains("return 1") || fl.contains("exit 1")),
         _ => false,
     }
 }
@@ -334,72 +334,30 @@ fn is_bash_harness_source(path: &str, src: &str) -> bool {
         || src.contains("BENCHMARK_TEST")
 }
 
-/// Extracts `(start_line, end_line, body)` blocks by column-0 Bash function definitions (`^name() {`),
-/// splitting top-level scripts on column-0 `else` so safe/unsafe dual-mode branches stay isolated.
-fn extract_bash_scopes(src: &str) -> Vec<(u32, u32, String)> {
-    let lines: Vec<&str> = src.lines().collect();
-    let mut fn_starts: Vec<usize> = Vec::new();
-    for (idx, line) in lines.iter().enumerate() {
-        if line.starts_with(' ') || line.starts_with('\t') || line.starts_with('#') {
-            continue;
-        }
-        let code = strip_bash_comments_preserving_strings(line);
-        let code = code.trim_end();
-        let is_fn = (code.starts_with("function ") && code.ends_with('{'))
-            || (code.contains("()") && code.ends_with('{') && !code.starts_with("if ") && !code.starts_with("for "));
-        if is_fn {
-            fn_starts.push(idx);
-        }
+/// 0-based lines of each part of a script that is judged on its own: the top level and every function,
+/// up to its closing brace. The top level is cut at its first column-0 `else`, so that a safe and an
+/// unsafe branch never share a barrier.
+fn bash_parts(script: &ShellText<'_>) -> Vec<Vec<usize>> {
+    let mut parts = script.scopes();
+    if let Some(cut) = parts[0].iter().position(|&i| script.line(i).trim_end() == "else") {
+        let rest = parts[0].split_off(cut);
+        parts.push(rest);
     }
-    if fn_starts.is_empty() {
-        // Split top-level scripts on column-0 `else` so SAFE_MODE vs UNSAFE_MODE branches never bleed barriers
-        if let Some(else_idx) = lines.iter().position(|l| l.trim_end() == "else") {
-            return vec![
-                (1, else_idx as u32, lines[..else_idx].join("\n")),
-                (else_idx as u32 + 1, lines.len().max(1) as u32, lines[else_idx..].join("\n")),
-            ];
-        }
-        return vec![(1, lines.len().max(1) as u32, src.to_owned())];
-    }
-    let mut scopes: Vec<(u32, u32, String)> = Vec::new();
-    if fn_starts[0] > 0 {
-        scopes.push((1, fn_starts[0] as u32, lines[..fn_starts[0]].join("\n")));
-    }
-    for i in 0..fn_starts.len() {
-        let st = fn_starts[i];
-        let en = if i + 1 < fn_starts.len() {
-            fn_starts[i + 1].saturating_sub(1)
-        } else {
-            lines.len().saturating_sub(1)
-        };
-        scopes.push((st as u32 + 1, en as u32 + 1, lines[st..=en].join("\n")));
-    }
-    scopes
+    parts
 }
 
-/// Extracts only the single Bash scope containing `target_line` (1-based) without re-allocating
-/// every other function in the script, enforcing `MAX_BASH_ORACLE_SOURCE_BYTES`.
-fn extract_enclosing_bash_scope(src: &str, target_line: u32) -> Option<String> {
-    let bounded = if src.len() > MAX_BASH_ORACLE_SOURCE_BYTES {
-        let mut cut = MAX_BASH_ORACLE_SOURCE_BYTES;
-        while cut > 0 && !src.is_char_boundary(cut) {
-            cut -= 1;
-        }
-        &src[..cut]
-    } else {
-        src
-    };
-    for (st, en, body) in extract_bash_scopes(bounded) {
-        if st <= target_line && target_line <= en {
-            return Some(body);
-        }
+fn text_of(script: &ShellText<'_>, part: &[usize]) -> String {
+    let mut out = String::new();
+    for &i in part {
+        out.push_str(script.line(i));
+        out.push('\n');
     }
-    None
+    out
 }
 
 /// Returns true if the Bash function/scope containing `line_no` in `fid` has a verified safety barrier for `cwe_id`.
 #[must_use]
-pub fn bash_line_is_barrier_safe(edb: &CodeEdb, fid: SymId, line_no: u32, cwe_id: &str) -> bool {
+pub fn bash_line_is_barrier_safe(edb: &CodeEdb, fid: SymId, script: &ShellText<'_>, line_no: u32, cwe_id: &str) -> bool {
     let path = edb.sym(fid);
     if !(path.ends_with(".sh") || path.ends_with(".bash")) {
         return false;
@@ -410,8 +368,11 @@ pub fn bash_line_is_barrier_safe(edb: &CodeEdb, fid: SymId, line_no: u32, cwe_id
     if is_bash_harness_source(path, src) {
         return false;
     }
-    extract_enclosing_bash_scope(src, line_no)
-        .is_some_and(|body| check_bash_fn_barrier_safe(&body, cwe_id))
+    let at = (line_no as usize).saturating_sub(1);
+    bash_parts(script)
+        .iter()
+        .find(|part| part.binary_search(&at).is_ok())
+        .is_some_and(|part| check_bash_fn_barrier_safe(&text_of(script, part), cwe_id))
 }
 
 /// Evaluates real-world multi-file Bash scripts in `edb.file_sources` with multiline context and per-function barriers.
@@ -428,9 +389,10 @@ pub fn evaluate_bash_realworld_patterns(
         if is_bash_harness_source(path, src) {
             continue;
         }
-        for (st, _en, body) in extract_bash_scopes(src) {
-            let blines: Vec<&str> = body.lines().collect();
-            let scope = BashScope::new(&body);
+        let script = ShellText::new(src);
+        for part in bash_parts(&script) {
+            let blines: Vec<&str> = part.iter().map(|&i| script.line(i)).collect();
+            let scope = BashScope::new(&text_of(&script, &part));
             for (off, &raw_line) in blines.iter().enumerate() {
                 let prev_start = off.saturating_sub(5);
                 let prev_ctx = blines[prev_start..off].join("\n");
@@ -440,7 +402,7 @@ pub fn evaluate_bash_realworld_patterns(
                     } else {
                         "warning"
                     };
-                    out.push((fid, st + off as u32, rid, cwe, title, sev));
+                    out.push((fid, part[off] as u32 + 1, rid, cwe, title, sev));
                 }
             }
         }

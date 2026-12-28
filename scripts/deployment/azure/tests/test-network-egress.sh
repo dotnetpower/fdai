@@ -87,6 +87,13 @@ fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|0|200|1.2.3.4" >/dev/null && f
 fdai_net_probe_verdict <<<"" >/dev/null && fail "an empty probe must not pass"
 echo "PASS probe verdicts"
 
+# The probe is a script that bash runs in the spoke, so a host name must stay one word of data.
+probe="$(fdai_net_probe_script container-apps 'https://hub.example.com;echo${IFS}INJECTED')"
+ran="$(sed -n '/^p /p' <<<"$probe" | { echo 'p() { echo "host=$2"; }'; cat; echo wait; } | bash)"
+grep -qx 'host=hub.example.com;echo${IFS}INJECTED' <<<"$ran" || fail "the probe changed the host name: ${ran}"
+grep -qx INJECTED <<<"$ran" && fail "the probe ran a command from the release hub address"
+echo "PASS probe host names"
+
 # A new route can need more than a minute, so the probe keeps trying. A blocked address still ends.
 mkdir -p "$T/bin"
 cat >"$T/bin/curl" <<'MOCK'
