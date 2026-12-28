@@ -29,7 +29,10 @@ async fn queue(tx: &mut AgentTx<'_>, id: &str, request: Value) -> Result<(), Str
         && ["signal.anomaly.", "signal.security.", "signal.forecast."]
             .iter()
             .any(|signal| text(&request, "rule_id").starts_with(signal));
-    let rank = if planned || happens_now { 0 } else { severity_rank(text(&request, "severity")) };
+    // A real change waits for this answer. The questions of the shadow mode only teach the agents, and
+    // a list full of them must not hide it.
+    let real = text(&request, "mode") == "enforce";
+    let rank = if planned || happens_now || real { 0 } else { severity_rank(text(&request, "severity")) };
     tx.set_state(&format!("ask:{id}"), &json!({"rank": rank, "request": request})).await
 }
 

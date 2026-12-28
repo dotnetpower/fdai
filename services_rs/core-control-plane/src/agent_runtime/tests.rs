@@ -1713,6 +1713,20 @@ agent_tests! {
             .map(|row| row.into_iter().map(|v| v.unwrap_or("").to_string()).collect::<Vec<_>>()));
     }
 
+    a_list_full_of_shadow_questions_still_shows_a_real_change(lab) {
+        lab.db.query("INSERT INTO agent_state (agent, key, value) SELECT 'Var', 'open:q' || n, \
+            '{\"expires_s\": 99999999999}' FROM generate_series(1, 30) n").await;
+        let asked = "SELECT COALESCE(string_agg(value->'action'->>'target_resource_ref', ','), '') FROM state_kv \
+            WHERE key LIKE 'hil_park:%'";
+        lab.finding("vm-1", "high").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar(asked).await, "", "a shadow question waits for room");
+        lab.enforce().await;
+        lab.finding("vm-2", "low").await;
+        lab.settle().await;
+        assert_eq!(lab.db.scalar(asked).await, "vm-2");
+    }
+
     a_full_list_of_questions_still_shows_an_urgent_one(lab) {
         lab.db.query("INSERT INTO agent_state (agent, key, value) SELECT 'Var', 'open:q' || n, \
             '{\"expires_s\": 99999999999}' FROM generate_series(1, 20) n").await;
