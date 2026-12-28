@@ -210,6 +210,8 @@
         style: "width:100%;min-height:64px",
         attrs: { maxlength: "500", "aria-label": opsTx("판단한 이유", "Reason"), placeholder: opsTx("판단한 이유를 5자 이상 적어 주세요.", "Give the reason in at least 5 characters.") },
       });
+      // Fits both decisions, so a person only has to click. The decision itself is stored next to it.
+      reason.value = opsTx("알림 내용을 확인하고 판단했습니다.", "I checked this alert and decided.");
       const decide = async (button, decision, impact) => {
         const why = reason.value.trim();
         if (why.length < 5) {
@@ -257,6 +259,7 @@
         opsTx("이 알림을 정상 작업으로 기록하고 닫힌 목록으로 옮깁니다. 같은 일이 다시 생기면 새로 알립니다.", "Records this alert as planned work. The same event raises a new alert."), false);
       host.appendChild(domEl("section", { className: "ops-alert-decision", attrs: { "data-alert-decision-box": alertId } },
         domEl("h4", { className: "drawer-block-title", text: opsTx("판단하기", "Decide") }),
+        domEl("p", { className: "ops-muted", text: opsTx("이유는 그대로 두거나 고쳐 쓸 수 있습니다.", "Keep the reason as it is, or change it.") }),
         reason,
         domEl("div", { className: "toolbar-inline", style: "margin-top:8px" }, promote, expected)));
     }
