@@ -237,6 +237,41 @@ async function main() {
       await page.evaluate(() => window.FdaiParts.drawer.open({ id: "new", title: "새 창" }, document.body));
       check("and gives it back", (await shown()) === "true,false,new", await shown());
     }),
+    scene("text from data stays text", SAMPLES, {}, async (page, check) => {
+      const seen = await page.evaluate(async () => {
+        const evil = (n) => `<img src=x onerror="window.__ran=1"><b class="evil">${n}</b>"'`;
+        const bad = "javascript:window.__ran=1";
+        const P = window.FdaiParts;
+        const view = (load) => ({
+          id: evil("id"), title: evil("title"), meta: evil("meta"), badge: { text: evil("badge"), tone: evil("tone") }, summary: evil("summary"), ask: evil("ask"),
+          targets: [{ name: evil("name"), type: evil("type"), sub: evil("sub"), icon: bad, href: bad, badge: { text: evil("mark") } }, { name: evil("type only"), type: evil("type") }],
+          facts: [[evil("fact"), evil("value")], [evil("gap"), "", evil("why")]],
+          sections: [{ title: evil("section"), count: evil("count"), text: evil("text"), link: { label: evil("more"), href: bad }, list: [{ name: evil("row"), onOpen: () => {} }] }, { title: evil("none"), empty: evil("empty") }],
+          flow: [{ title: evil("step"), text: evil("step text"), time: evil("time") }],
+          next: { text: evil("next"), steps: [evil("do")], links: [{ label: evil("go"), href: bad }, { label: "press", onClick: async () => { throw Object.assign(new Error("x"), { userMessage: evil("toast") }); } }] },
+          refs: [[evil("ref"), evil("ref value")]], jump: { label: evil("jump"), href: bad }, context: { actor: evil("actor") }, load,
+        });
+        P.drawer.open(view(async () => { throw new Error("<b class=evil>failed</b>"); }), document.body);
+        await new Promise((r) => setTimeout(r, 100));
+        P.drawer.open(view(async () => ({ title: evil("late title"), facts: [[evil("late"), evil("late value")]] })), document.body);
+        await new Promise((r) => setTimeout(r, 100));
+        Array.from(document.querySelectorAll("#fdaiPartsDrawer .ov-dr-action")).find((b) => b.textContent.includes("press")).click();
+        const page_ = document.createElement("div");
+        page_.append(P.row({ badge: P.badge(evil("b"), evil("t")), title: evil("t"), sub: evil("s"), end: evil("e"), href: bad }), P.figure({ label: evil("l"), value: evil("v"), note: evil("n"), href: bad }), P.state("error", { title: evil("t"), text: evil("x") }), P.chips({ label: evil("c"), items: [{ key: "a", label: evil("chip") }], active: "a", onChange: () => {} }), P.button({ label: evil("btn"), href: bad, hint: evil("h") }));
+        document.body.append(page_);
+        await new Promise((r) => setTimeout(r, 300));
+        const drawer = document.getElementById("fdaiDrawerPanel");
+        return {
+          ran: window.__ran === 1,
+          made: document.querySelectorAll(".evil, img[src='x'], [onerror]").length,
+          links: Array.from(document.querySelectorAll("a[href], img[src]")).filter((a) => /^\s*javascript:/i.test(a.getAttribute("href") || a.getAttribute("src"))).length,
+          missing: ["late title", "meta", "badge", "summary", "name", "sub", "mark", "value", "late value", "why", "section", "count", "text", "row", "empty", "step", "time", "next", "do", "ref value"].filter((n) => !drawer.textContent.includes(`<b class="evil">${n}</b>`)),
+          toast: document.body.textContent.includes('<b class="evil">toast</b>'),
+        };
+      });
+      check("no markup and no script came out of it", !seen.ran && seen.made === 0 && seen.links === 0, seen);
+      check("every value is shown as written", seen.missing.length === 0 && seen.toast, seen);
+    }),
     scene("a closed item stays closed", `${COVERAGE}?item=T02`, {}, async (page, check) => {
       await page.waitForFunction(() => !document.getElementById("fdaiDrawerBackdrop").hidden);
       await page.keyboard.press("Escape");
