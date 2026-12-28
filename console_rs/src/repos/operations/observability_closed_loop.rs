@@ -490,4 +490,32 @@ mod tests {
         assert_eq!(stored["disposition_class"], "security");
         assert!(stored["acknowledged_at"].as_str().is_some_and(|at| at.contains('T')));
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn alerts_that_ended_together_do_not_hide_the_open_ones() {
+        let graph = crate::repos::test_graph::TestGraph::create("alert_list", &[], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 INSERT INTO state_kv SELECT 'runtime:operational-alert:done' || n, \
+                   jsonb_build_object('state', 'resolved'), now() - n * interval '1 second' FROM generate_series(1, 600) n; \
+                 INSERT INTO state_kv SELECT 'runtime:operational-alert:open' || n, \
+                   jsonb_build_object('state', 'open'), now() - interval '9 days' FROM generate_series(1, 3) n",
+            )
+            .await;
+        let read = crate::repos::operations::fetch_alert_quality(&graph.db, Some("done600")).await;
+        graph.remove().await;
+
+        let listed: Vec<(&str, &str)> = read["operational_alerts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|alert| (alert["alert_id"].as_str().unwrap_or(""), alert["state"].as_str().unwrap_or("")))
+            .collect();
+        assert_eq!(listed.iter().filter(|(_, state)| *state == "open").count(), 3);
+        assert_eq!(listed.len(), 3 + 200 + 1);
+        assert_eq!(listed[0], ("done600", "resolved"));
+        assert_eq!(read["ack_summary"]["open"], 3);
+    }
 }
