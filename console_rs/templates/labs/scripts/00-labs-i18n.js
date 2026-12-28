@@ -1644,6 +1644,7 @@
     [/^근거 부족으로 판단 보류 ([\d,]+)건$/, (_, n) => `${n} withheld for lack of evidence`],
     [/^근거 완전성 (.+)$/, (_, v) => `Evidence complete: ${tr(v)}`],
     [/^(.+?)에서 (생성|삭제|설정 변경|전원 상태 변경) 기록을 찾았습니다\.$/, (_, s, w) => `A record was found for ${s}: ${tr(w).toLowerCase()}.`],
+    [/^(\S+) \(활동 로그로 추정, (.+)\)$/, (_, who, at) => `${who} (probable, from the activity log, ${at})`],
     [/^변경한 주체 (.+)$/, (_, v) => `Changed by ${tr(v)}`],
     [/^(.+) · (생성|삭제|설정 변경|전원 상태 변경)$/, (_, s, w) => `${s} · ${tr(w)}`],
     [/^기록 시각 (.+)$/, (_, t) => `Recorded ${tr(t)}`],

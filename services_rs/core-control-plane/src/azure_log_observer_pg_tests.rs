@@ -319,7 +319,7 @@ async fn a_log_error_burst_ends_when_the_errors_stop() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
-async fn the_activity_log_names_who_made_a_change_that_azure_left_open() {
+async fn the_activity_log_only_suggests_who_made_a_change_that_azure_left_open() {
     const APP: &str = "00000000-0000-0000-0000-0000000000a1";
     const IDENTITY: &str = "00000000-0000-0000-0000-0000000000b2";
     with_test_database(|db| async move {
@@ -380,8 +380,8 @@ async fn the_activity_log_names_who_made_a_change_that_azure_left_open() {
         }
         let actors = db
             .query(
-                "SELECT id || ' ' || (properties->>'actor_ref') || ' ' || COALESCE(properties->>'actor_name', '-') \
-                    || ' ' || COALESCE(properties->>'actor_evidence_ref', '-') \
+                "SELECT concat_ws(' ', id, properties->>'actor_ref', properties->>'actor_name', '|', properties->>'probable_actor_ref', \
+                    properties->>'probable_actor_name', properties->>'probable_actor_at', properties->>'probable_actor_evidence_ref') \
                  FROM ontology_resource WHERE object_type = 'Change' ORDER BY id COLLATE \"C\"",
             )
             .await;
@@ -389,15 +389,15 @@ async fn the_activity_log_names_who_made_a_change_that_azure_left_open() {
         assert_eq!(
             actors,
             [
-                format!("app {APP} id-deploy azure-activity-log:ev-app"),
-                String::from("failed System - -"),
-                format!("identity {IDENTITY} id-core -"),
-                String::from("known first@example.com - -"),
-                String::from("late System - -"),
-                String::from("one A@example.com - azure-activity-log:ev-one"),
-                String::from("read System - -"),
-                String::from("strange System - -"),
-                String::from("two Unspecified - -"),
+                format!("app unknown | {APP} id-deploy 2026-12-28T09:59:00Z azure-activity-log:ev-app"),
+                String::from("failed System |"),
+                format!("identity {IDENTITY} id-core |"),
+                String::from("known first@example.com |"),
+                String::from("late System |"),
+                String::from("one System | A@example.com 2026-12-28T10:00:30Z azure-activity-log:ev-one"),
+                String::from("read System |"),
+                String::from("strange System |"),
+                String::from("two Unspecified |"),
             ]
         );
     })

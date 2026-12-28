@@ -442,7 +442,7 @@
     [/^이 변경이 원인이라는 증거는 아직 없습니다\.$/, function () { return "Nothing proves yet that this change was the cause."; }],
     [/^사건 전 1시간 안에 같은 리소스의 변경 (\d+)건$/, function (_m, n) { return "Changes of the same resource in the hour before the incident: " + n; }],
     [/^사건 전 1시간 안에 같은 리소스에서 (.+) · 시각 (.+) · 변경한 주체 (.+)$/, function (_m, what, at, who) {
-      return "In the hour before the incident, on the same resource: " + subTr(what) + " · at " + subTr(at) + " · changed by " + (who === "알 수 없음" ? "unknown" : who);
+      return "In the hour before the incident, on the same resource: " + subTr(what) + " · at " + subTr(at) + " · changed by " + (who === "알 수 없음" ? "unknown" : who.replace("활동 로그로 추정", "probable, from the activity log"));
     }],
     [/^([^\s가-힣]+) (전원 상태 변경|설정 변경|생성|삭제)$/, function (_m, name, what) {
       return name + ": " + { "전원 상태 변경": "power state changed", "설정 변경": "settings changed", "생성": "created", "삭제": "deleted" }[what];

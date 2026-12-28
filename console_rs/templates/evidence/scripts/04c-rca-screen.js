@@ -36,6 +36,8 @@
     var RCA_CHANGE_WORDS = { "생성": "Created", "삭제": "Deleted", "설정 변경": "Settings changed", "전원 상태 변경": "Power state changed" };
     /** Azure names an account by its number and its own work "System"; neither tells a reader who made the change. */
     function rcaChangedBy(raw) {
+      var guess = /^(.+) \(활동 로그로 추정, (.+)\)$/.exec(raw);
+      if (guess) return evTx(rcaChangedBy(guess[1]) + " · 활동 로그로 추정 (" + guess[2] + ")", rcaChangedBy(guess[1]) + " · probable, from the activity log (" + guess[2] + ")");
       if (/^system$/i.test(raw)) return evTx("Azure 자체 작업", "Azure itself");
       if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw)) return evTx("계정 이름은 모름 (끝자리 " + raw.slice(-4) + ")", "Account with no known name (ends in " + raw.slice(-4) + ")");
       return raw;
@@ -501,7 +503,7 @@
             [evTx("마지막 변경 기록 (모든 리소스)", "Last recorded change (all resources)"), when(c.lastChangeAt), rcaNoChange(c.lastChangeAt)],
             [evTx("원인에서 뺀 신호", "Signals left out"), evTx(fmtNum(c.excluded.length) + "건", fmtNum(c.excluded.length))]
           ],
-          sections: c.before.length ? [{ title: evTx("장애 전 1시간 안의 변경", "Changes in the hour before"), list: c.before.map(function (x) { return { name: x.title, sub: [x.by, evShortTime(x.at)].filter(Boolean).join(" · "), onOpen: function () { openRcaItem(x.id); } }; }) }] : [],
+          sections: c.before.length ? [{ title: evTx("장애 전 1시간 안의 변경", "Changes in the hour before"), list: c.before.map(function (x) { return { name: x.title, sub: [rcaChangedBy(x.by), evShortTime(x.at)].filter(Boolean).join(" · "), onOpen: function () { openRcaItem(x.id); } }; }) }] : [],
           flow: flow("root"), next: next, ask: ask(evTx("원인을 정하지 못한 이유", "why the cause is open"))
         };
       }

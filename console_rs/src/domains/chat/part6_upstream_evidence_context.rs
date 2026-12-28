@@ -1107,7 +1107,11 @@ pub(super) fn build_upstream_evidence_context(
                     t.what,
                     t.at,
                     format_iso_utc_to_kst(&t.at),
-                    if t.who.is_empty() { "not recorded" } else { t.who.as_str() }
+                    if t.who.is_empty() {
+                        String::from("not recorded")
+                    } else {
+                        t.who.replace("활동 로그로 추정", "PROBABLE only, inferred from the Activity Log: always say \"활동 로그로 추정\" or \"probably\" and never call it confirmed; log time")
+                    }
                 ));
             }
         }
