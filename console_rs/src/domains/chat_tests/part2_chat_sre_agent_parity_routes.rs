@@ -906,7 +906,7 @@ pub(super) async fn multiturn_history_session_url_and_actor_classification_invar
     assert!(is_system_audit_actor("console-chat"));
     assert!(is_system_audit_actor("unknown"));
     assert!(!is_system_audit_actor("alice@contoso.com"));
-    assert!(!is_system_audit_actor("moonchoi"));
+    assert!(!is_system_audit_actor("operator-name"));
 
     // 2. Multi-turn history context loads prior turns, redacts secrets, and blocks whitelist poisoning from unverified turns
     let store: SharedChatStore = Arc::new(RwLock::new(ChatMemoryStore::default()));

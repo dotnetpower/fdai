@@ -1718,19 +1718,19 @@ mod tests {
     #[test]
     fn msrc_assessment_never_matches_resource_group_substring_as_aks_or_leaks_repo_name() {
         let rg_with_aks = ObservedOntologyResource {
-            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-dev-wus2".to_string(),
-            name: "rg-fdaiaks-dev-wus2".to_string(),
+            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-example".to_string(),
+            name: "rg-fdaiaks-example".to_string(),
             resource_type: "resource-group".to_string(),
             resource_type_low: "resource-group".to_string(),
-            resource_group: "rg-fdaiaks-dev-wus2".to_string(),
+            resource_group: "rg-fdaiaks-example".to_string(),
             subscription_id: "sub-1".to_string(),
         };
         let pg_in_aks_rg = ObservedOntologyResource {
-            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-dev-wus2/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-fdaiaks-dev-wus2-2b95a2".to_string(),
-            name: "psql-fdaiaks-dev-wus2-2b95a2".to_string(),
+            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-example/providers/Microsoft.DBforPostgreSQL/flexibleServers/psql-fdaiaks-example-000000".to_string(),
+            name: "psql-fdaiaks-example-000000".to_string(),
             resource_type: "postgresql-server".to_string(),
             resource_type_low: "postgresql-server".to_string(),
-            resource_group: "rg-fdaiaks-dev-wus2".to_string(),
+            resource_group: "rg-fdaiaks-example".to_string(),
             subscription_id: "sub-1".to_string(),
         };
         assert!(
@@ -1743,11 +1743,11 @@ mod tests {
         );
 
         let aks_pool = ObservedOntologyResource {
-            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-dev-wus2/providers/Microsoft.ContainerService/managedClusters/aks-01/agentPools/nodepool1".to_string(),
+            id: "/subscriptions/sub-1/resourceGroups/rg-fdaiaks-example/providers/Microsoft.ContainerService/managedClusters/aks-01/agentPools/nodepool1".to_string(),
             name: "nodepool1".to_string(),
             resource_type: "kubernetes-node-pool".to_string(),
             resource_type_low: "kubernetes-node-pool".to_string(),
-            resource_group: "rg-fdaiaks-dev-wus2".to_string(),
+            resource_group: "rg-fdaiaks-example".to_string(),
             subscription_id: "sub-1".to_string(),
         };
         let onto = sample_ontology(vec![rg_with_aks, pg_in_aks_rg, aks_pool]);
