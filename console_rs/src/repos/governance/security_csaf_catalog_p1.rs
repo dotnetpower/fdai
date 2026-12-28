@@ -954,7 +954,8 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
         FROM state_kv sk \
         WHERE sk.key LIKE 'runtime:code-security-issues:%:artifacts%' \
         ORDER BY updated_at DESC LIMIT 10";
-    let cloud_cve_sql = "SELECT COALESCE((sk.value->'cves')::text, '[]') \
+    let cloud_cve_sql = "SELECT (COALESCE(sk.value->'cves', '[]') \
+          || COALESCE(sk.value->'unconfirmed_cves', '[]'))::text \
         FROM state_kv sk \
         WHERE sk.key = 'runtime:cloud-defender-cves:v1' \
         LIMIT 1";
@@ -967,7 +968,7 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
         finding_facts::load_defender_cve_findings(db),
     );
     if let Some(obj) = ops_sec_val.as_object_mut() {
-        obj.insert("defender_cve_findings".to_string(), Value::Object(defender_findings));
+        obj.insert("defender_cve_findings".to_string(), json!(defender_findings));
     }
     let ops_sec_ok = ops_sec_val
         .get("measurement_status")
@@ -1031,23 +1032,6 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
                 }
             }
         }
-        if let Ok(cq) = cloud_cve_res {
-            for row in &cq.rows {
-                if let Ok(Value::Array(cves)) = serde_json::from_str::<Value>(&cell_str(row, 0)) {
-                    for c in cves {
-                        if let Some(raw) = c.as_str() {
-                            let cid = raw.trim().to_ascii_uppercase();
-                            if cid.starts_with("CVE-") {
-                                rt_set.insert(cid);
-                                if rt_set.len() >= 5000 {
-                                    break 'collect_rt;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
         if let Some(issues) = ops_sec_val
             .get("code_security_issues")
             .and_then(Value::as_array)
@@ -1068,6 +1052,20 @@ pub(super) async fn fetch_msrc_projection_and_runtime_cves_with_ops_sec(
                 }
             }
         }
+    }
+    let reported: Vec<String> = cloud_cve_res
+        .iter()
+        .flat_map(|result| &result.rows)
+        .filter_map(|row| serde_json::from_str::<Vec<String>>(&cell_str(row, 0)).ok())
+        .flatten()
+        .map(|cve| cve.trim().to_ascii_uppercase())
+        .filter(|cve| cve.starts_with("CVE-"))
+        .take(5000)
+        .collect();
+    let unconfirmed =
+        finding_facts::split_reported_cves(reported, defender_findings.as_ref(), &mut rt_set);
+    if let Some(obj) = ops_sec_val.as_object_mut() {
+        obj.insert("defender_unconfirmed_cves".to_string(), json!(unconfirmed));
     }
     let rt_arc = Arc::new(rt_set);
     let ops_arc = Arc::new(ops_sec_val);
@@ -1550,7 +1548,13 @@ pub async fn fetch_security_cves(
             .get("runtime_detected")
             .and_then(Value::as_bool)
             .unwrap_or(false);
-        let assessed = build_msrc_advisory_assessment(item, &onto_index, &interviews, 12);
+        let mut assessed = build_msrc_advisory_assessment(item, &onto_index, &interviews, 12);
+        let defender = ops_sec.get("defender_cve_findings").and_then(|found| found.get(&cve_id));
+        if let Some(finding) = defender {
+            let from_code = item["source"] == "runtime-code-security";
+            finding_facts::add_detected_resources(&mut assessed.observation_evidence, finding, from_code);
+            item["detected_resource_count"] = finding["resource_count"].clone();
+        }
         if assessed.obs_tier == "auto_observed" {
             cve_auto_observed_cnt += 1;
         } else if assessed.state.assessment_state == "not_in_scope" {
@@ -1640,6 +1644,7 @@ pub async fn fetch_security_cves(
             "product_mapping_count": catalog.product_mapping_count,
             "runtime_detected_unique_cves": if db_available { json!(runtime_cves.len()) } else { Value::Null },
             "runtime_detected_facets": if db_available { detected_facets } else { Value::Null },
+            "defender_unconfirmed_cves": ops_sec.get("defender_unconfirmed_cves").cloned().unwrap_or(Value::Null),
             "runtime_msrc_crosswalk_matched": if db_available { json!(msrc_runtime_matched) } else { Value::Null },
             "interview_required_count": cve_interview_required_cnt,
             "auto_observed_count": cve_auto_observed_cnt,

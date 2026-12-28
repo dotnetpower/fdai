@@ -114,6 +114,10 @@ const CASES = {
   ],
   governance: [
     ["위반이 탐지된 규칙", "Rules with violations"],
+    ["Defender for Cloud가 보고한 CVE 중 53건은 대상 리소스가 현재 인벤토리에 없어 탐지에서 제외했습니다. 삭제된 리소스의 기록일 수 있습니다.", "53 CVEs that Defender for Cloud reports are left out, because the resource is not in the current inventory. It may have been deleted."],
+    ["Defender for Cloud가 Azure 리소스 20개에서 이 취약점을 보고하고 있습니다.", "Defender for Cloud reports this vulnerability on 20 Azure resources."],
+    ["acr01 외 19개에서 Defender for Cloud가 탐지한 높음 (CVSS 미측정) 보안 취약점(CVE-2026-1)입니다.", "Defender for Cloud found CVE-2026-1 on acr01 and 19 more. Severity: High (CVSS not measured)."],
+    ["코드 저장소 또는 컨테이너 이미지에서 탐지 (연결된 Azure 리소스 없음)", "Found in a code repository or container image (no linked Azure resource)"],
     ["탐지 규칙 카탈로그 · 탐지된 규칙 (26건)", "Rules with violations (26)"],
     ["평가 결과가 있는 규칙 64건에서 위반이 탐지되지 않았습니다.", "No violation was found by the 64 rules that have a result."],
     ["내 환경에서 탐지된 CVE (279건)", "CVEs found in my environment (279)"],

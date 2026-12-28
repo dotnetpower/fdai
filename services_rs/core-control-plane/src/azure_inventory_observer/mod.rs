@@ -72,6 +72,7 @@ mod cycle_lock;
 pub use cycle_lock::CycleOutcome;
 #[cfg(test)]
 pub(crate) use part2_existing_row_fingerprint::store_cluster_snapshots;
+mod defender_cves;
 mod delta_changes;
 mod discovery_progress;
 pub use discovery_progress::DiscoveryProgress;

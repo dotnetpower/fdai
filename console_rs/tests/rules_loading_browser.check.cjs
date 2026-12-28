@@ -14,7 +14,7 @@ const ANSWERS = {
   advisor: ["**/api/v1/advisor/overview*", { overall_score_pct: 43.1, summary: { active_recommendations: 32 } }],
   posture: ["**/api/v1/governance/security/posture*", measured({ msrc_csaf: { total_cves: 14427, runtime_detected_unique_cves: 279, exploited_count: 1871 } })],
   rules: [/\/api\/v1\/governance\/rules\?/, measured({ rules: [], total: 8635, filtered_total: 0, summary: { total: 8635, enabled_count: 117, disabled_count: 8518, mandatory_count: 100, evaluated_count: 117, no_evaluator_count: 8518, input_not_collected_count: 0, with_result_count: 64, detected_count: 26, detected_outside_catalog_count: 113 } })],
-  cves: [/\/api\/v1\/governance\/security\/cves\?/, measured({ cves: [], items: [], summary: { msrc_total_cves: 14427, runtime_detected_unique_cves: 279, filtered_total: 0 } })],
+  cves: [/\/api\/v1\/governance\/security\/cves\?/, measured({ cves: [], items: [], summary: { msrc_total_cves: 14427, runtime_detected_unique_cves: 279, defender_unconfirmed_cves: 53, filtered_total: 0 } })],
 };
 
 // Holds the named answers until the scenario releases them.
@@ -154,6 +154,8 @@ const SCENARIOS = {
       const page = await open(browser, origin, { query: `?framework=sec-cves${link}`, held: ["cves"] });
       await ready(page);
       page.release.cves();
+      // CVEs on a resource that is gone are left out of the count, but never silently.
+      await page.waitForFunction(() => /53건은 대상 리소스가 현재 인벤토리에 없어/.test(document.getElementById("govSecBannerText").innerText));
       await page.waitForFunction(() => /CVE/.test(document.querySelector("#govSecTbody")?.innerText || ""));
       assert.equal(await page.locator("#govSecCveRuntimeOnly").isChecked(), only, link);
       if (!only) continue;

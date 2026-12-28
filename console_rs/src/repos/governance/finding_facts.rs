@@ -220,15 +220,22 @@ fn describe_uncatalogued_finding(
     }))
 }
 
-/// Title, severity and affected resources Defender for Cloud reported, by CVE id.
-pub(super) async fn load_defender_cve_findings(db: &DbHandle) -> Map<String, Value> {
+/// Resources a CVE names in its detail.
+const NAMED_RESOURCES: usize = 20;
+
+/// Title, severity and affected resources Defender for Cloud reported, by CVE id. An open finding
+/// always names a resource of the inventory. `None` when the findings could not be read.
+pub(super) async fn load_defender_cve_findings(db: &DbHandle) -> Option<Map<String, Value>> {
     let sql = "SELECT upper(c.cve), \
                       COALESCE(max(f.details->>'observation'), ''), \
                       CASE min(CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 \
                                                WHEN 'medium' THEN 2 ELSE 3 END) \
                         WHEN 0 THEN 'critical' WHEN 1 THEN 'high' WHEN 2 THEN 'medium' ELSE 'low' END, \
                       count(DISTINCT f.resource_ref), \
-                      COALESCE(min(COALESCE(NULLIF(r.properties->>'name', ''), f.resource_ref)), '') \
+                      COALESCE(min(COALESCE(NULLIF(r.properties->>'name', ''), f.resource_ref)), ''), \
+                      jsonb_agg(DISTINCT jsonb_build_object('resource_id', f.resource_ref, \
+                        'name', COALESCE(NULLIF(r.properties->>'name', ''), regexp_replace(f.resource_ref, '.*/', '')), \
+                        'resource_type', COALESCE(r.properties->>'type', '')))::text \
                FROM ontology_finding f \
                CROSS JOIN LATERAL jsonb_array_elements_text( \
                  CASE jsonb_typeof(f.details->'cve_ids') WHEN 'array' THEN f.details->'cve_ids' \
@@ -236,12 +243,22 @@ pub(super) async fn load_defender_cve_findings(db: &DbHandle) -> Map<String, Val
                LEFT JOIN ontology_resource r ON r.id = f.resource_ref \
                WHERE f.state = 'open' AND f.rule_id LIKE 'defender.cve.%' \
                GROUP BY 1 LIMIT 5000";
-    let Ok(res) = db.query_single_readonly(sql).await else {
-        return Map::new();
-    };
-    res.rows
+    let res = db.query_single_readonly(sql).await.ok()?;
+    let findings = res
+        .rows
         .iter()
         .map(|row| {
+            let mut resources: Vec<Value> =
+                serde_json::from_str(&cell_str(row, 5)).unwrap_or_default();
+            resources.truncate(NAMED_RESOURCES);
+            for resource in resources.iter_mut().filter_map(Value::as_object_mut) {
+                let id = resource.get("resource_id").and_then(Value::as_str).unwrap_or("");
+                let group = json!(extract_resource_group_from_id(id, &json!({})));
+                let link = format!("/governance/ontology?item={}", encode_query_component(id));
+                resource.insert(String::from("resource_group"), group);
+                resource.insert(String::from("ontology_link"), json!(link));
+                resource.insert(String::from("verdict"), json!("violated"));
+            }
             (
                 cell_str(row, 0),
                 json!({
@@ -249,10 +266,44 @@ pub(super) async fn load_defender_cve_findings(db: &DbHandle) -> Map<String, Val
                     "severity": cell_str(row, 2),
                     "resource_count": cell_i64(row, 3).unwrap_or(0),
                     "resource": cell_str(row, 4),
+                    "resources": resources,
                 }),
             )
         })
-        .collect()
+        .collect();
+    Some(findings)
+}
+
+/// Splits the CVEs that Defender for Cloud reports: those of an open finding are found here, and the
+/// count of the others is returned. Defender keeps reporting a deleted resource for a while. Without
+/// the findings nobody knows, so every CVE stays.
+pub(super) fn split_reported_cves(
+    reported: Vec<String>,
+    findings: Option<&Map<String, Value>>,
+    found: &mut HashSet<String>,
+) -> usize {
+    found.extend(findings.into_iter().flat_map(|known| known.keys().cloned()));
+    let (known, unknown): (HashSet<String>, HashSet<String>) = reported
+        .into_iter()
+        .partition(|cve| findings.is_none_or(|known| known.contains_key(cve)));
+    found.extend(known);
+    unknown.difference(found).count()
+}
+
+/// Adds the resources on which Defender for Cloud found the CVE to its evidence.
+pub(super) fn add_detected_resources(evidence: &mut Value, finding: &Value, from_code: bool) {
+    let resources = finding["resources"].as_array().cloned().unwrap_or_default();
+    let count = finding["resource_count"].as_u64().unwrap_or(0);
+    let mut matched = Vec::new();
+    if from_code {
+        matched = evidence["matched_resources"].as_array().cloned().unwrap_or_default();
+    }
+    let total = matched.len() as u64 + count;
+    matched.extend(resources);
+    evidence["truncated"] = json!(total > matched.len() as u64);
+    evidence["matched_resources"] = json!(matched);
+    evidence["summary"]["matched_total"] = json!(total);
+    evidence["summary"]["violated_count"] = json!(total);
 }
 
 /// Display values of a CVE only Defender for Cloud reported. Unknown values stay unknown.
@@ -426,10 +477,30 @@ mod tests {
             ("OpenSSL overflow", "medium")
         );
         assert_eq!(known.target, "vm1 외 2개");
+        let mut evidence = json!({ "matched_resources": [{ "name": "a candidate" }], "summary": {} });
+        let found = json!({ "resource_count": 3, "resources": [{ "name": "vm1" }] });
+        add_detected_resources(&mut evidence, &found, false);
+        assert_eq!(evidence["matched_resources"], json!([{ "name": "vm1" }]));
+        assert_eq!((&evidence["summary"]["matched_total"], &evidence["truncated"]), (&json!(3), &json!(true)));
         let unknown = describe_defender_cve("CVE-2026-1", None);
         assert_eq!(unknown.severity, "undetermined");
         assert!(!unknown.title_ko.contains("CVE-2026-1"));
         assert_eq!(known_cvss(0.0), Value::Null);
         assert_eq!(deadline_for_priority("P1").map(|d| d.0), Some("urgent_72h"));
+    }
+
+    #[test]
+    fn a_reported_cve_without_a_known_resource_is_not_found_here() {
+        let ids = |names: &[&str]| names.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let findings = Map::from_iter([(String::from("CVE-2026-1"), json!({}))]);
+        let mut found = HashSet::from([String::from("CVE-2026-3")]);
+        let reported = ids(&["CVE-2026-1", "CVE-2026-2", "CVE-2026-3"]);
+        // CVE-2026-3 was found by a code scan, so only CVE-2026-2 is left out.
+        assert_eq!(split_reported_cves(reported.clone(), Some(&findings), &mut found), 1);
+        assert!(found.contains("CVE-2026-1") && !found.contains("CVE-2026-2"));
+        // A failed read must not hide a vulnerability.
+        let mut found = HashSet::new();
+        assert_eq!(split_reported_cves(reported, None, &mut found), 0);
+        assert_eq!(found.len(), 3);
     }
 }
