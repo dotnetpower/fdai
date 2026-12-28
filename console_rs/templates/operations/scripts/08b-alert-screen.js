@@ -336,6 +336,8 @@
       return { a, day: end ? day(end) : "", old: Boolean(valid) && valid < Date.now() };
     }
 
+    const aqNotMeasuredText = () => opsTx("잦은 알림이 없다는 뜻이 아닙니다. 되풀이된 실제 알림은 운영 알림 목록에서 묶어 볼 수 있습니다.", "This does not mean that no rule repeats alerts. The list of operational alerts groups the real alerts that repeat.");
+
     function aqShow(id, prepare) {
       prepare();
       document.getElementById(id)?.scrollIntoView({ block: "start", behavior: "smooth" });
@@ -544,6 +546,8 @@
       const note = document.getElementById("aqAckBadge");
       if (!tbody || !state || !wrap) return;
       const ready = aqIsRead();
+      const title = document.getElementById("aqChartTitle");
+      if (title) title.textContent = ready && !aqMeasurement() ? opsTx("알림 규칙과 분석기 신호", "Alert rules and analyzer signals") : opsTx("같은 알림이 잦은 규칙", "Rules that repeat alerts");
       const chart = document.getElementById("aqChartHost");
       if (chart) chart.hidden = !ready || aqViewMode === "signals" || !core.length;
       renderLiveAlertQualityChart(ready ? core : []);
@@ -551,9 +555,12 @@
       if (note) {
         const sent = Number(m?.a.confirmed_deliveries);
         const seen = Number(m?.a.acknowledgements);
-        note.hidden = !m || aqViewMode === "signals";
+        note.hidden = !ready || aqViewMode === "signals" || (!m && !opsAlertQualityRows.length);
         note.className = m?.old ? "ops-notice" : "ops-note";
-        note.replaceChildren(...(!m ? [] : [
+        note.replaceChildren(...(!m ? [
+          domEl("strong", { text: opsTx("알림 규칙은 아직 측정하지 않았습니다. ", "The alert rules have not been measured yet. ") }),
+          aqNotMeasuredText(),
+        ] : [
           m.old ? domEl("strong", { text: opsTx("오래된 측정 결과입니다. ", "This measurement is outdated. ") }) : "",
           opsTx(`${m.day}에 끝난 하루 동안의 기록입니다.`, `It covers the day that ended on ${m.day}.`),
           Number.isFinite(sent) && sent > 0 && Number.isFinite(seen) ? opsTx(` 보낸 알림 ${sent.toLocaleString()}건 중 ${seen.toLocaleString()}건(${((seen / sent) * 100).toFixed(1)}%)을 사람이 확인했습니다.`, ` People acknowledged ${seen.toLocaleString()} of ${sent.toLocaleString()} alerts (${((seen / sent) * 100).toFixed(1)}%).`) : "",
@@ -571,7 +578,7 @@
       const rows = aqViewMode === "core" ? core : aqViewMode === "signals" ? signals : matched;
       if (!rows.length) {
         return blank(window.FdaiParts.state("empty", !opsAlertQualityRows.length
-          ? { title: opsTx("아직 측정한 결과가 없습니다", "Nothing has been measured yet"), text: opsTx("잦은 알림이 없다는 뜻이 아닙니다. 알림 품질을 측정하면 결과가 나옵니다.", "This does not mean that no rule repeats alerts. Results appear after the alert quality is measured.") }
+          ? { title: opsTx("아직 측정한 결과가 없습니다", "Nothing has been measured yet"), text: aqNotMeasuredText() }
           : aqViewMode === "core" && signals.length ? { title: opsTx("측정한 알림 규칙이 없습니다", "No alert rule was measured"), text: opsTx(`분석기 신호 ${signals.length}건은 '분석기 세부 신호'에 있습니다.`, `${signals.length} analyzer signals are under "Analyzer signals".`) }
           : { title: opsTx("조건에 맞는 항목이 없습니다", "Nothing matches") }));
       }

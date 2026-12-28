@@ -785,10 +785,12 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
     let mut reports: Vec<Value> = Vec::new();
     let mut plans: Vec<Value> = Vec::new();
 
-    for row in &aq.rows {
-        let key = cell_str(row, 0);
-        let parsed = parse_json_cell(row, 1);
-        let updated_at = cell_str(row, 2);
+    let quality_rows: Vec<(String, Value, String)> = aq
+        .rows
+        .iter()
+        .map(|row| (cell_str(row, 0), parse_json_cell(row, 1), cell_str(row, 2)))
+        .collect();
+    for (key, parsed, updated_at) in without_sample_quality(quality_rows) {
         if key.contains(":index:") {
             if latest_index.is_null() {
                 latest_index = json!({ "key": key, "updated_at": updated_at, "payload": parsed });
@@ -873,6 +875,25 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
     })
 }
 
+/// The tenant that the retired local seeding script wrote into its fixed example numbers.
+const SAMPLE_QUALITY_TENANT: &str = "tenant:azure-local";
+
+/// Leaves out the example records of the retired local seeding script, which look like a
+/// measurement. The stored rows stay; every record under the same owner digest belongs to them.
+fn without_sample_quality(rows: Vec<(String, Value, String)>) -> Vec<(String, Value, String)> {
+    let owner = |key: &str| key.split(':').nth(1).unwrap_or_default().to_owned();
+    let samples: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter(|(_, v, _)| {
+            ["/assessment/tenant_ref", "/plan/tenant_ref"]
+                .iter()
+                .any(|p| v.pointer(p).and_then(Value::as_str) == Some(SAMPLE_QUALITY_TENANT))
+        })
+        .map(|(key, _, _)| owner(key))
+        .collect();
+    rows.into_iter().filter(|(key, _, _)| !samples.contains(&owner(key))).collect()
+}
+
 /// One row of the complete alert count.
 struct OperationalAlertGroup {
     state: String,
@@ -929,6 +950,19 @@ mod operational_alert_summary_tests {
             category: category.into(),
             count,
         }
+    }
+
+    #[test]
+    fn example_quality_records_are_never_shown_as_a_measurement() {
+        let row = |key: &str, value: Value| (key.to_owned(), value, String::new());
+        let kept = without_sample_quality(vec![
+            row("operator-alert-quality:aaa:index:latest", json!({})),
+            row("operator-alert-quality:aaa:report:1", json!({"assessment": {"tenant_ref": "tenant:azure-local"}})),
+            row("operator-alert-quality:aaa:plan:1", json!({"plan": {"tenant_ref": "tenant:azure-local"}})),
+            row("operator-alert-quality:bbb:report:1", json!({"assessment": {"tenant_ref": "tenant:example"}})),
+        ]);
+        let keys: Vec<&str> = kept.iter().map(|(key, _, _)| key.as_str()).collect();
+        assert_eq!(keys, ["operator-alert-quality:bbb:report:1"]);
     }
 
     #[test]
