@@ -681,13 +681,13 @@ fdai_net_ensure_egress() {
   case "$EGRESS_MODE" in
     udr)
       if ! az network route-table show -g "$rg" -n "$rt" >/dev/null 2>&1; then
-        az network route-table create -g "$rg" -n "$rt" -l "$region" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+        az network route-table create -g "$rg" -n "$rt" -l "$region" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none || return 1
       fi
       current="$(az network route-table route show -g "$rg" --route-table-name "$rt" -n default-via-hub --query nextHopIpAddress -o tsv 2>/dev/null || true)"
       if [[ "$current" != "$EGRESS_NEXT_HOP_IP" ]]; then
         [[ -z "$current" ]] || fdai_net_changed "Route table ${rt}" "The default route went to ${current}. This run changed it to ${EGRESS_NEXT_HOP_IP}, the address in the plan."
         az network route-table route create -g "$rg" --route-table-name "$rt" -n default-via-hub \
-          --address-prefix 0.0.0.0/0 --next-hop-type VirtualAppliance --next-hop-ip-address "$EGRESS_NEXT_HOP_IP" -o none
+          --address-prefix 0.0.0.0/0 --next-hop-type VirtualAppliance --next-hop-ip-address "$EGRESS_NEXT_HOP_IP" -o none || return 1
       fi
       EGRESS_SUBNET_ARGS=(--route-table "$rt")
       ;;
@@ -698,7 +698,7 @@ fdai_net_ensure_egress() {
           [[ "$err" == *AllowBringYourOwnPublicIpAddress* ]] && fdai_net_public_ip_handoff
           return 1
         fi
-        az network nat gateway create -g "$rg" -n "$nat" -l "$region" --public-ip-addresses "$pip" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+        az network nat gateway create -g "$rg" -n "$nat" -l "$region" --public-ip-addresses "$pip" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none || return 1
       fi
       EGRESS_SUBNET_ARGS=(--nat-gateway "$nat")
       ;;
@@ -1119,9 +1119,10 @@ fdai_net_probe_start() {
 
 # Stop the test when the installation ends early. Azure deletes the container after the command returns.
 # A result that is ready is shown first, because a blocked address is a frequent cause of the failure.
+# $1 is the exit code. A run that somebody stopped (128 and more) has only a few seconds, so it shows nothing.
 fdai_net_probe_abort() {
   [[ -n "$FDAI_PROBE_PID" ]] || return 0
-  if ! kill -0 "$FDAI_PROBE_PID" 2>/dev/null; then
+  if (( ${1:-1} < 128 )) && ! kill -0 "$FDAI_PROBE_PID" 2>/dev/null; then
     fdai_net_probe_finish failed || true
     return 0
   fi

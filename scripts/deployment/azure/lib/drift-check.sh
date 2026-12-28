@@ -14,12 +14,20 @@ _fdai_drift_az() { az "$@" --subscription "$_FDAI_DRIFT_SUB" -o json --only-show
 # A read that fails is a line of its own, so a missing answer is never "no difference".
 _fdai_drift_unread() { jq -cn --arg n "$1" '{issue: "unread", name: $n}'; }
 
+# The group can hold resources of other people. jq filter for those of this installation: by tag or by name.
+_fdai_drift_own() {
+  jq -c --args '($ARGS.positional | map(select(. != "") | ascii_downcase)) as $names
+    | map(select((.tags // {})["fdai:managed"] == "true" or (.name | ascii_downcase | IN($names[]))))' \
+    "${CA_CONSOLE_NAME:-}" "${CA_OPERATOR_NAME:-}" "${CA_CORE_NAME:-}" "${CA_POSTGRES_NAME:-}" "${PE_ACR_NAME:-}" "${PE_KV_NAME:-}" "${PE_PG_NAME:-}" "${PE_FILE_NAME:-}" "${PE_AI_NAME:-}" \
+    "${KEY_VAULT_NAME:-}" "${STORAGE_ACCOUNT:-}" "${ACR_NAME:-}" "${PG_SERVER:-}" "${AI_ACCOUNT_NAME:-}"
+}
+
 _fdai_drift_endpoints() {
   local json
   json="$(_fdai_drift_az network private-endpoint list -g "$RG")" || { _fdai_drift_unread "private endpoints"; return 0; }
   # "Rejected" and "Pending" are decisions of a person. "Disconnected" means that the target went away.
   jq -c '.[] | ((.privateLinkServiceConnections // []) + (.manualPrivateLinkServiceConnections // []))[0].privateLinkServiceConnectionState.status as $s
-    | select($s != "Approved") | {issue: (if $s == "Rejected" or $s == "Pending" then "refused" else "cut" end), name}' <<<"$json"
+    | select($s != "Approved") | {issue: (if $s == "Rejected" or $s == "Pending" then "refused" else "cut" end), name}' < <(_fdai_drift_own <<<"$json")
 }
 
 _fdai_drift_addresses() {
@@ -36,7 +44,7 @@ _fdai_drift_apps() {
   jq -c --arg reg "${ACR_NAME:-}" '.[] | . as $a | .properties as $p
     | (if ($p.runningStatus // "Running") == "Stopped" then {issue: "stopped", name: $a.name}
        elif ($p.latestReadyRevisionName // "") != ($p.latestRevisionName // "") then {issue: "unready", name: $a.name} else empty end),
-      (if $reg != "" and any($p.template.containers[]?; .image | startswith($reg + ".") | not) then {issue: "image", name: $a.name} else empty end)' <<<"$json"
+      (if $reg != "" and any($p.template.containers[]?; .image | startswith($reg + ".") | not) then {issue: "image", name: $a.name} else empty end)' < <(_fdai_drift_own <<<"$json")
 }
 
 # Print the resource $1 when it accepts public traffic.
@@ -65,6 +73,11 @@ fdai_drift_check() {
   planned="$(fdai_plan_resources "$1" "${AKS_VM_SIZE:-Standard_D2ds_v5}" 2>/dev/null || echo '[]')"
   # An old installation can keep its VNet under another name.
   [[ -z "$app" ]] || vnet="$(_fdai_drift_az network vnet show -g "$RG" -n "$RESOLVED_VNET_NAME" || true)"
+  # The registry can be a shared one of another resource group.
+  if [[ -n "${ACR_NAME:-}" ]] && ! jq -e --arg n "$ACR_NAME" 'any(.[]; (.name | ascii_downcase) == ($n | ascii_downcase))' <<<"$list" >/dev/null \
+    && _fdai_drift_az acr show -n "$ACR_NAME" >/dev/null; then
+    planned="$(jq -c --arg n "$ACR_NAME" 'map(select(.name != $n))' <<<"$planned")"
+  fi
   # A subnet that was prepared before keeps its own route table, so the planned one does not exist.
   if jq -e --arg n "$app" 'any(.subnets[]?; .name == $n and .routeTable != null)' <<<"$vnet" >/dev/null 2>&1; then own_route=true; fi
   # Each reader prints short lines, so they can share one output.
@@ -78,7 +91,7 @@ fdai_drift_check() {
     if [[ "$NETWORK_MODE" != "public" ]]; then
       while IFS= read -r id; do
         [[ -z "$id" ]] || _fdai_drift_public "$id" &
-      done < <(jq -r '.[] | select(.type | ascii_downcase | IN("microsoft.keyvault/vaults", "microsoft.storage/storageaccounts", "microsoft.containerregistry/registries", "microsoft.dbforpostgresql/flexibleservers", "microsoft.cognitiveservices/accounts")) | .id' <<<"$list")
+      done < <(jq -r '.[] | select(.type | ascii_downcase | IN("microsoft.keyvault/vaults", "microsoft.storage/storageaccounts", "microsoft.containerregistry/registries", "microsoft.dbforpostgresql/flexibleservers", "microsoft.cognitiveservices/accounts")) | .id' < <(_fdai_drift_own <<<"$list"))
     fi
     wait
   )"

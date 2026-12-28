@@ -10,16 +10,16 @@ source "$SD/lib/network-egress.sh"
 source "$SD/lib/run-report.sh"
 # shellcheck source=../lib/drift-check.sh
 source "$SD/lib/drift-check.sh"
-RG=rg RUNTIME=aca NETWORK_MODE=private-backends EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4 RESOLVED_VNET_NAME=vnet NET_HUB_VNET_ID=/s/Hub/hub-vnet
+RG=rg RUNTIME=aca NETWORK_MODE=private-backends EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4 RESOLVED_VNET_NAME=vnet PE_KV_NAME=pep-kv KEY_VAULT_NAME=KV NET_HUB_VNET_ID=/s/Hub/hub-vnet
 SUBNET_ACA=apps SUBNET_PE=pe ACR_NAME=reg STORAGE_ACCOUNT=st AI_ACCOUNT_NAME=ai
 fdai_plan_resources() { echo '[{"type":"Microsoft.KeyVault/vaults","name":"KV"},{"type":"Microsoft.Storage/storageAccounts","name":"st"},{"type":"Microsoft.Insights/components","name":"appi","optional":true}]'; }
 
 LIST='[{"type":"Microsoft.KeyVault/vaults","name":"kv","id":"/x/kv"},{"type":"Microsoft.Storage/storageAccounts","name":"st","id":"/x/st"}]'
 ENDPOINTS='[{"name":"pep-kv","privateLinkServiceConnections":[{"privateLinkServiceConnectionState":{"status":"Approved"}}]}]'
 VNET='{"name":"vnet","addressSpace":{"addressPrefixes":["10.1.0.0/24"]},"subnets":[{"name":"apps","addressPrefix":"10.1.0.0/26","routeTable":{"id":"/s/rt-vnet"}},{"name":"pe","addressPrefix":"10.1.0.64/26"}],"virtualNetworkPeerings":[{"name":"to-hub","peeringState":"Connected","remoteVirtualNetwork":{"id":"/S/hub/hub-vnet"}}]}'
-APPS='[{"name":"web","properties":{"runningStatus":"Running","latestReadyRevisionName":"r1","latestRevisionName":"r1","template":{"containers":[{"image":"reg.azurecr.io/a:1"}]}}}]'
+APPS='[{"name":"web","tags":{"fdai:managed":"true"},"properties":{"runningStatus":"Running","latestReadyRevisionName":"r1","latestRevisionName":"r1","template":{"containers":[{"image":"reg.azurecr.io/a:1"}]}}}]'
 ROUTE='{"routes":[{"addressPrefix":"0.0.0.0/0","nextHopIpAddress":"10.0.0.4"}]}'
-IPS='[]' OPEN="" FAILS="" DONE=""
+SHARED=0 IPS='[]' OPEN="" FAILS="" DONE=""
 az() {
   [[ -z "$FAILS" || "$*" != *"$FAILS"* ]] || return 1
   case "$*" in
@@ -30,6 +30,7 @@ az() {
     "network vnet show"*) echo "$VNET" ;;
     "network route-table show"*) echo "$ROUTE" ;;
     "containerapp list"*) echo "$APPS" ;;
+    "acr show"*) [[ "$SHARED" == 1 ]] && echo "{}" ;;
     "resource update"*|"rest --method post"*) echo "$*" >&9 ;;
     *) fail "unexpected command: $*" ;;
   esac
@@ -59,6 +60,13 @@ echo "PASS unchanged"
   VNET="$(jq -c '.subnets[0].routeTable.id = "/s/corp-rt"' <<<"$VNET")"; [[ "$(found)" == "drift pass"* ]] || fail "a prepared route table replaces the planned one: $(found)" )
 ( fdai_plan_resources() { echo '[{"type":"Microsoft.Network/routeTables","name":"rt-vnet"}]'; }
   VNET="$(jq -c 'del(.subnets[0].routeTable)' <<<"$VNET")"; expect "drift-missing warn Resources of this installation are missing: rt-vnet." )
+( fdai_plan_resources() { echo '[{"type":"Microsoft.ContainerRegistry/registries","name":"reg"}]'; }
+  expect "drift-missing warn Resources of this installation are missing: reg."
+  SHARED=1; [[ "$(found)" == "drift pass"* ]] || fail "a shared registry of another group is not missing: $(found)" )
+# Resources of other people in the same group are left alone.
+( APPS="$(jq -c '.[0] | .name = "theirs" | .tags = null | .properties.runningStatus = "Stopped" | [.]' <<<"$APPS")"
+  ENDPOINTS="${ENDPOINTS/pep-kv/pep-theirs}"; ENDPOINTS="${ENDPOINTS/Approved/Rejected}"
+  [[ "$(found)" == "drift pass"* && -z "$(fdai_drift_correct sub 9>&1)" ]] || fail "somebody else's app and endpoint: $(found)" )
 echo "PASS changes by hand"
 
 corrected() { fdai_drift_correct sub 9>&1; }

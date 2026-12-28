@@ -3178,6 +3178,7 @@
   // The subnets of the VNet that exists already, so the operator can use the ones that were prepared.
   let vnetSubnets = { id: "", state: "", subnets: [] };
   const pickedSubnets = {};
+  let pickedSubnetsVnet = "";
   function appSubnetKey() {
     return qs('input[name="runtime-platform"]:checked')?.value === "aks" ? "subnet_aks" : "subnet_aca";
   }
@@ -3204,10 +3205,13 @@
     const id = hubSearch.state === "ready" && targetSubscription()?.id && group && vnet
       ? `/subscriptions/${targetSubscription().id}/resourceGroups/${group}/providers/Microsoft.Network/virtualNetworks/${vnet}` : "";
     if (id !== vnetSubnets.id && !["working", "review"].includes(status?.phase)) {
-      // A subnet belongs to its VNet, so another VNet starts without a choice.
-      for (const key of Object.keys(pickedSubnets)) {
-        if (namingOverrides[key] === pickedSubnets[key]) delete namingOverrides[key];
-        delete pickedSubnets[key];
+      // A subnet belongs to its VNet, so another VNet starts without a choice. A new search keeps the choice.
+      if (id && id !== pickedSubnetsVnet) {
+        for (const key of Object.keys(pickedSubnets)) {
+          if (namingOverrides[key] === pickedSubnets[key]) delete namingOverrides[key];
+          delete pickedSubnets[key];
+        }
+        pickedSubnetsVnet = id;
       }
       if (id) readVnetSubnets(id);
       else vnetSubnets = { id: "", state: "", subnets: [] };

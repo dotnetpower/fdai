@@ -788,11 +788,6 @@ cleanup_resources() {
   fi
   _CLEANUP_DONE=1
   fdai_step_stop
-  fdai_net_probe_abort
-  # A stopped run has only a few seconds, so only a failed run reads the resources.
-  if [[ "$rc" -ne 0 && "$rc" -lt 128 && "${DRY_RUN:-0}" != "1" && "${_RUN_FACTS_DONE:-0}" != "1" && "${_RUN_FACTS_READY:-0}" == "1" ]]; then
-    report_run_state
-  fi
   if [[ "${CLEANUP_AKS_MIGRATE_OBJECTS:-0}" == "1" ]] && command -v kubectl >/dev/null 2>&1; then
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete job fdai-pg-migrate --ignore-not-found >/dev/null 2>&1 || true
     kubectl -n "${K8S_NAMESPACE:-fdai}" delete configmap fdai-pg-migration-sql --ignore-not-found >/dev/null 2>&1 || true
@@ -812,6 +807,12 @@ cleanup_resources() {
       -g "$TEMP_FW_PG_RG" -s "$TEMP_FW_PG_SERVER" -n temp-migrate --yes >/dev/null 2>&1 || true
     TEMP_FW_PG_RG=""
     TEMP_FW_PG_SERVER=""
+  fi
+  # After the steps that close temporary access.
+  fdai_net_probe_abort "$rc"
+  # A stopped run has only a few seconds, so only a failed run reads the resources.
+  if [[ "$rc" -ne 0 && "$rc" -lt 128 && "${DRY_RUN:-0}" != "1" && "${_RUN_FACTS_DONE:-0}" != "1" && "${_RUN_FACTS_READY:-0}" == "1" ]]; then
+    report_run_state
   fi
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
@@ -2551,7 +2552,11 @@ resolve_release_source() {
           RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
         fi
       else
+        # Without a choice, the newest release for customers, as the setup page shows it. A Hub without one uses the newest.
         if [[ "$BUILD_FROM_SOURCE" -eq 0 ]]; then
+          RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\"RELEASE\") != null) and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+        fi
+        if [[ -z "${RH_SELECTED_JSON:-}" && "$BUILD_FROM_SOURCE" -eq 0 ]]; then
           RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
         fi
         if [[ -z "${RH_SELECTED_JSON:-}" ]]; then
@@ -3100,7 +3105,7 @@ if [[ "$ACTIVATE_EXISTING" -eq 0 ]]; then
     [[ -n "${VNET_ACA_PREFIX:-}${VNET_AKS_PREFIX:-}" ]] || set_vnet_subnets "${VNET_CIDR:-${VNET_POOL_DEFAULT%% *}}"
     fdai_plan_check install "$SUB_ID" "$([[ "$BUILD_FROM_SOURCE" -eq 1 ]] || echo check_planned_release)"
   ) || exit 1
-  [[ "$_RG_EXISTED_BEFORE" -eq 0 ]] || fdai_drift_correct "$SUB_ID"
+  [[ "$_RG_EXISTED_BEFORE" -eq 0 || "$PREPARE_NETWORK" == "1" ]] || fdai_drift_correct "$SUB_ID"
 fi
 
 if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
