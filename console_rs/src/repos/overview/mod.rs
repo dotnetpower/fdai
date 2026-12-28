@@ -51,7 +51,7 @@ use scope_sql::{
     RESOURCE_GROUP_EXPR_SQL,
 };
 pub(crate) use scope_sql::{
-    current_incident_sql, incident_scope_sql, incident_state_sql, resource_ref_scope_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
+    current_incident_sql, incident_scope_sql, incident_state_sql, resource_ref_scope_sql, CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL, REAL_INCIDENT_SQL,
 };
 mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};

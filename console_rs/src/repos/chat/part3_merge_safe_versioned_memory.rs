@@ -4,7 +4,7 @@
 use super::part2_format_iso_utc_to_kst::chat_memory_key;
 use super::*;
 use crate::repos::overview::{
-    CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL,
+    CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_COUNTS_SQL, INCIDENT_STATE_SQL, REAL_INCIDENT_SQL,
 };
 
 /// How many notes one person can keep.
@@ -532,7 +532,7 @@ pub async fn fetch_chat_session_turns_from_db(
         "SELECT correlation_id, {INCIDENT_STATE_SQL}, projected_vertical, projected_severity, \
          COALESCE(canonical_incident_number, correlation_id), COALESCE(search_document, '') \
          FROM operator_incident_projection \
-         WHERE correlation_id = {q_id} OR canonical_incident_number = {q_id} \
+         WHERE (correlation_id = {q_id} OR canonical_incident_number = {q_id}) AND {REAL_INCIDENT_SQL} \
          ORDER BY last_seq DESC LIMIT 1"
     );
     if let Ok(inc_res) = db.query_single_readonly(&inc_sql).await {

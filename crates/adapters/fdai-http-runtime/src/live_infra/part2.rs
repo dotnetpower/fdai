@@ -490,7 +490,7 @@ impl LiveInfraHandle {
     }
 
     pub async fn query_findings(&self, now_iso: &str) -> Option<Value> {
-        let sql = "SELECT value::text FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' ORDER BY updated_at DESC LIMIT 200";
+        let sql = concat!("SELECT value::text FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", crate::real_finding_sql!(), " ORDER BY updated_at DESC LIMIT 200");
         let res = self.pg_query(sql, now_iso).await?;
         let mut items: Vec<Value> = Vec::with_capacity(res.rows.len());
         for row in &res.rows {
@@ -1686,7 +1686,7 @@ impl LiveInfraHandle {
         if counts.is_empty() {
             if let Some(fres) = self
                 .pg_query(
-                    "SELECT COALESCE(NULLIF(value->>'signal', ''), 'observed'), count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' GROUP BY 1 LIMIT 200",
+                    concat!("SELECT COALESCE(NULLIF(value->>'signal', ''), 'observed'), count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", crate::real_finding_sql!(), " GROUP BY 1 LIMIT 200"),
                     now_iso,
                 )
                 .await
@@ -1711,7 +1711,7 @@ impl LiveInfraHandle {
     pub async fn query_detection_coverage(&self, now_iso: &str) -> Option<Value> {
         let res = self
             .pg_query(
-                "SELECT (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%')",
+                concat!("SELECT (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", crate::real_finding_sql!(), ")"),
                 now_iso,
             )
             .await?;

@@ -43,7 +43,7 @@ pub async fn fetch_summary(db: &DbHandle) -> Value {
     let inc_sql = crate::repos::overview::INCIDENT_COUNTS_SQL;
     let hil_sql = crate::repos::overview::HIL_PARK_PENDING_COUNT_SQL;
     let find_sql =
-        "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'";
+        concat!("SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", fdai_http_runtime::real_finding_sql!());
     let cov_sql = "SELECT count(*), SUM(CASE WHEN complete THEN 1 ELSE 0 END) \
                    FROM operational_state_transition_coverage";
     let snap_sql = "SELECT id, status, COALESCE(resource_count, 0), COALESCE(link_count, 0), \
@@ -1457,7 +1457,7 @@ pub async fn fetch_incidents_filtered_scoped(
     let search = search.map(str::trim).filter(|s| !s.is_empty());
     // A search also finds the records that became findings, so an old link still opens.
     let mut clauses: Vec<String> = vec![String::from(if search.is_some() {
-        "valid_to_seq IS NULL AND has_canonical_incident"
+        concat!("valid_to_seq IS NULL AND has_canonical_incident AND ", fdai_http_runtime::real_incident_sql!())
     } else {
         crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL
     })];

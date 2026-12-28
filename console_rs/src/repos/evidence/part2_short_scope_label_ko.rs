@@ -2,6 +2,8 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::overview::current_incident_sql;
+use crate::repos::sample_records::{real_process_sql, REAL_PROCESS_SQL};
 
 pub(crate) fn short_scope_label_ko(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -105,8 +107,12 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
     let counts_sql = concat!(
         "SELECT \
         (SELECT count(*) FROM audit_log), \
-        (SELECT count(*) FROM process_event), \
-        (SELECT count(*) FROM operator_incident_projection), \
+        (SELECT count(*) FROM process_event WHERE ",
+        real_process_sql!(),
+        "), \
+        (SELECT count(*) FROM operator_incident_projection WHERE ",
+        current_incident_sql!(),
+        "), \
         (SELECT count(*) FROM ontology_resource WHERE ",
         recorded_change_where_sql!(),
         "), \
@@ -739,7 +745,7 @@ pub async fn fetch_trace(
         to_char(max(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         COALESCE(max(NULLIF(COALESCE(payload->>'target_resource_ref', payload->>'resource_id', ''), '')), '') \
         FROM process_event \
-        WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
+        WHERE correlation_id IS NOT NULL AND correlation_id <> '' AND {REAL_PROCESS_SQL} \
         GROUP BY correlation_id \
         ORDER BY max(recorded_at) DESC, max(seq) DESC LIMIT {TRACE_LIST_LIMIT}");
     let audit_list_sql = format!("WITH recent AS (SELECT correlation_id, max(seq) AS last_seq FROM audit_log \
@@ -767,7 +773,7 @@ pub async fn fetch_trace(
     let totals_sql = format!(
         "SELECT (SELECT count(*) FROM (\
          SELECT correlation_id FROM audit_log WHERE correlation_id <> '' \
-         UNION SELECT correlation_id FROM process_event WHERE correlation_id <> '') t), \
+         UNION SELECT correlation_id FROM process_event WHERE correlation_id <> '' AND {REAL_PROCESS_SQL}) t), \
          {span_total_sql}"
     );
 

@@ -6,7 +6,8 @@ use super::report_risks::{
     analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
     resources_where,
 };
-use crate::repos::overview::INCIDENT_STATE_SQL;
+use crate::repos::overview::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_STATE_SQL};
+use crate::repos::sample_records::REAL_PROCESS_SQL;
 
 pub async fn fetch_rca(
     db: &DbHandle,
@@ -24,7 +25,7 @@ pub async fn fetch_rca(
         ));
     }
     let inc_where = if inc_clauses.is_empty() {
-        String::new()
+        format!("WHERE {CURRENT_INCIDENT_PREDICATE_SQL}")
     } else {
         format!("WHERE {}", inc_clauses.join(" AND "))
     };
@@ -40,7 +41,7 @@ pub async fn fetch_rca(
     );
     // A state transition belongs to an incident by its correlation id. One without it was unrelated only
     // when it happened in the hour before: an older record says nothing about the incident.
-    let trans_sql = "SELECT transition_id, subject_ref, subject_type, state_type, \
+    let trans_sql = concat!("SELECT transition_id, subject_ref, subject_type, state_type, \
         from_state, to_state, lane, authority, \
         to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
         source_identity, completeness_basis_points, \
@@ -52,10 +53,10 @@ pub async fn fetch_rca(
           WHERE CASE WHEN p.canonical_opened_at ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d' \
             THEN (left(p.canonical_opened_at, 19) || 'Z')::timestamptz \
               BETWEEN effective_at AND effective_at + interval '1 hour' \
-            ELSE false END) before \
+            ELSE false END AND ", fdai_http_runtime::real_incident_sql!(), ") before \
         WHERE before.incidents <> '' OR EXISTS (SELECT 1 FROM operator_incident_projection p \
           WHERE p.correlation_id = ANY(correlation_refs)) \
-        ORDER BY effective_at DESC LIMIT 30";
+        ORDER BY effective_at DESC LIMIT 30");
     let hyp_sql = "SELECT seq, COALESCE(correlation_id, ''), \
         COALESCE(entry->>'rule_id', ''), COALESCE(entry->>'rca_cause', ''), \
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -987,7 +988,7 @@ pub async fn fetch_reports(
         "SELECT \
          (SELECT count(*) FROM audit_log), \
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'hil.%' OR action_kind LIKE 'risk_gate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
-         (SELECT count(*) FROM process_event), \
+         (SELECT count(*) FROM process_event WHERE {REAL_PROCESS_SQL}), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where}), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where} AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
          (SELECT count(*) FROM ontology_resource WHERE {change_where}), \
