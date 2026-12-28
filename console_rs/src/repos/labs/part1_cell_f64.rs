@@ -257,17 +257,17 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                  FROM llm_invocation",
             ),
             db.query_single_readonly("SELECT count(*) FROM conversation_assurance_assessment"),
-            db.query_single_readonly(
+            db.query_single_readonly(concat!(
                 "SELECT \
                  count(*) FILTER (WHERE key LIKE 'baseline-evaluation:outcomes:%'), \
                  count(*) FILTER (WHERE key LIKE 'baseline-evaluation:outcomes:%' AND value->>'outcome' = 'violated'), \
                  count(*) FILTER (WHERE key LIKE 'decision-evidence-admission:v1:%'), \
                  count(*) FILTER (WHERE key LIKE 'operator-semantic-result:%'), \
                  count(*) FILTER (WHERE key LIKE 'measurement:control-loop:v1:%'), \
-                 count(*) FILTER (WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
+                 count(*) FILTER (WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", fdai_http_runtime::real_finding_sql!(), "), \
                  count(*) \
                  FROM state_kv",
-            ),
+            )),
             db.query_single_readonly(
                 "SELECT \
                  (SELECT count(*) FROM ontology_link), \
@@ -1071,16 +1071,16 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
              WHERE key LIKE 'runtime:code-security-issues:%' AND key NOT LIKE '%:artifacts-%' \
              ORDER BY updated_at DESC LIMIT 4",
         ),
-        db.query_single_readonly(
+        db.query_single_readonly(concat!(
             "SELECT key, \
              COALESCE(value->>'signal', 'unknown'), \
              COALESCE(value->>'severity', 'medium'), \
              COALESCE(value->>'status', 'active'), \
              COALESCE(value->>'assessed_by', 'Heimdall'), \
              to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-             FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
+             FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", fdai_http_runtime::real_finding_sql!(), " \
              ORDER BY updated_at DESC LIMIT 6",
-        ),
+        )),
         db.query_single_readonly(
             "SELECT id, \
              COALESCE(properties->>'severity', 'medium'), \
@@ -1092,16 +1092,16 @@ pub async fn fetch_assurance_twin(db: &DbHandle, review_key: Option<&str>) -> Va
                WHEN 'critical' THEN 1 WHEN 'high' THEN 2 WHEN 'medium' THEN 3 ELSE 4 END, id \
              LIMIT 6",
         ),
-        db.query_single_readonly(
+        db.query_single_readonly(concat!(
             "SELECT \
              count(*) FILTER (WHERE action_kind = 'control_loop.compliant'), \
              count(*) FILTER (WHERE action_kind = 'control_loop.abstain'), \
              count(*) FILTER (WHERE action_kind = 'risk_gate.unified'), \
              COALESCE(MAX(entry_hash), ''), \
-             (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%'), \
+             (SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", fdai_http_runtime::real_finding_sql!(), "), \
              COALESCE(to_char(MAX(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
              FROM audit_log",
-        ),
+        )),
         db.query_single_readonly(
             "SELECT r.id, \
              COALESCE(r.properties->>'resource_type', r.object_type), \

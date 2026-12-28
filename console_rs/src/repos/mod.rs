@@ -17,6 +17,7 @@ pub mod private_aks;
 pub(crate) mod recorded_changes;
 mod private_aks_commands;
 mod direct_change;
+pub(crate) mod sample_records;
 pub mod private_aks_executor;
 pub mod service_health;
 pub mod settings;

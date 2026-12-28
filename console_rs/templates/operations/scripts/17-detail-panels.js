@@ -181,50 +181,47 @@
 
     /** Name of a rule in the page language. */
     function opsRuleText(ruleRef) {
+      if (/^alert:/.test(String(ruleRef))) return aqKindName(String(ruleRef).slice(6));
       const ko = hRule(ruleRef);
       return opsTx(ko, opsEnOf(ko));
     }
 
     const OPS_CHECK_FIRST = ["의도한 설정인지 먼저 확인하세요.", "First check that the setting is intended."];
 
-    /** Drawer of one alert rule: how many alerts it sent, for how many events, and what to adjust. */
+    /** Drawer of one alert kind: how often it repeats, how it ends, and what to adjust. */
     function openAlertRuleDetail(row, trigger) {
-      const name = opsRuleText(row.rule);
-      const sent = row.deliveries;
-      const events = row.episodes;
-      const measured = Number.isFinite(sent) && Number.isFinite(events);
-      const guard = row.isProtected === true;
+      const k = row.figures;
       const m = aqMeasurement();
+      const listed = AQ_ALERTS.filter((a) => a.kind === row.category);
       return window.FdaiParts.drawer.open({
         id: row.rule,
-        title: name,
-        badge: guard ? { text: opsTx("중요한 규칙", "Important rule"), tone: "neutral" } : { text: opsTx("조정 검토", "Review"), tone: "sre" },
-        meta: m ? opsTx(`${m.day} 측정${m.old ? " · 오래된 결과" : ""}`, `Measured ${m.day}${m.old ? " · outdated" : ""}`) : "",
+        title: opsRuleText(row.rule),
+        badge: { text: opsTx("반복 알림", "Repeats"), tone: "sre" },
+        meta: opsTx(`최근 ${m.days}일`, `Last ${m.days} days`),
         summary: [
-          measured
-            ? opsTx(`사건 ${events}건에 알림 ${sent}건을 보냈습니다.`, `${sent} alerts were sent for ${events} events.`)
-            : opsTx("이 규칙이 보낸 알림 건수는 측정되지 않았습니다.", "The number of alerts from this rule was not measured."),
-          guard ? opsTx("중요한 규칙이라 알림을 줄이지 않습니다.", "The rule is important, so its alerts are not reduced.") : "",
+          opsTx(`알림 ${aqItems(k.raised)} 중 ${aqItems(k.repeated)}은 같은 대상에서 이미 받은 알림입니다.`, `${aqItems(k.repeated)} of ${aqItems(k.raised)} alerts had already been raised for the same resource.`),
+          Number(k.open_over_a_day) ? opsTx(`${aqItems(k.open_over_a_day)}은 하루가 넘도록 확인하지 않았습니다.`, `${aqItems(k.open_over_a_day)} have not been checked for over a day.`) : "",
         ].filter(Boolean),
         facts: [
-          [opsTx("보낸 알림", "Alerts sent"), Number.isFinite(sent) ? aqItems(sent) : ""],
-          [opsTx("실제 사건", "Actual events"), Number.isFinite(events) ? aqItems(events) : ""],
-          !guard && row.reasonCode ? [opsTx("알림이 많은 이유", "Why there are many alerts"), opsReasonText(row.reasonCode)] : null,
-          !guard && row.rec ? [opsTx("검토할 조건", "Condition to review"), row.rec] : null,
-        ].filter(Boolean),
-        next: {
-          text: guard ? opsTx("할 일은 없습니다.", "Nothing needs to be done.") : "",
-          links: opsRuleLinks(row.rule, row.rule),
-          steps: guard ? [] : [
-            m?.old ? opsTx("측정 결과가 오래되었습니다. 지금도 알림이 많은지 먼저 확인하세요.", "The measurement is outdated. Check first whether there are still many alerts.") : "",
-            opsTx("'알림 개선 초안 만들기'에서 조건을 바꾼 초안을 검토하세요.", "Review a draft with a different condition under \"Draft an alert improvement\"."),
-          ].filter(Boolean),
-        },
-        refs: [
-          [opsTx("규칙 ID", "Rule ID"), row.rule],
-          row.rawResourceRef ? [opsTx("평가 범위 ID", "Scope ID"), maskSubscriptionIds(row.rawResourceRef)] : null,
-        ].filter(Boolean),
-        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "rule", raw_reason: row.reasonCode },
+          [opsTx("반복된 알림", "Repeated alerts"), aqShare(k.repeated, k.repeated_pct)],
+          [opsTx("확인할 알림", "Alerts to check"), aqItems(k.open)],
+          [opsTx("사람이 확인한 알림", "Checked by a person"), aqShare(k.answered, k.answered_pct)],
+          [opsTx("저절로 끝난 알림", "Ended by themselves"), !Number(k.ended_alone) ? aqItems(0) : opsTx(`${aqItems(k.ended_alone)}, ${m.minutes}분 안에 ${aqItems(k.ended_alone_shortly)}`, `${aqItems(k.ended_alone)}, ${aqItems(k.ended_alone_shortly)} within ${m.minutes} minutes`)],
+          [opsTx("오탐 비율", "False alerts"), Number.isFinite(k.expected_pct) ? opsTx(`${aqPct(k.judged_expected, k.expected_pct)} (판단한 ${aqItems(k.judged)} 중 정상 작업)`, `${aqPct(k.judged_expected, k.expected_pct)} (expected work, of ${aqItems(k.judged)} judged)`) : opsTx("미측정 (판단한 알림이 아직 없음)", "Not measured (no alert judged yet)")],
+          [opsTx("검토할 조건", "Condition to review"), row.rec],
+        ],
+        sections: [{
+          title: opsTx("최근 알림", "Latest alerts"),
+          count: aqItems(listed.length),
+          list: listed.map((a) => ({ name: a.title, sub: [a.target, a.atMs ? formatEventClockWithDate(a.at) : ""].filter(Boolean).join(" · "), onOpen: () => openOpsAlert(a, true) })),
+          empty: opsTx("최근에 받은 목록에는 이 종류의 알림이 없습니다.", "The latest list has no alert of this kind."),
+        }],
+        next: { steps: [
+          opsPair(opsReadAlert({ category: row.category, title: "" }).next),
+          opsTx("'알림 개선 초안 만들기'에서 조건을 바꾼 초안을 검토하세요.", "Review a draft with a different condition under \"Draft an alert improvement\"."),
+        ] },
+        refs: [[opsTx("종류 ID", "Kind ID"), row.category]],
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", raw_reason: row.category },
       }, trigger);
     }
 

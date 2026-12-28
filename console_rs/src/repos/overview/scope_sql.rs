@@ -13,16 +13,22 @@ use fdai_adapter_postgres::pg_quote_literal;
 /// an incident only when a person worked on it.
 macro_rules! current_incident_sql {
     () => {
-        "valid_to_seq IS NULL AND has_canonical_incident \
-         AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w \
+        concat!(
+            "valid_to_seq IS NULL AND has_canonical_incident AND ",
+            fdai_http_runtime::real_incident_sql!(),
+            " AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w \
          WHERE w.key LIKE 'console\\_v1:operations:intervention:%' \
          AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number)))"
+        )
     };
 }
 pub(crate) use current_incident_sql;
 
 /// [`current_incident_sql`] for queries that are built with `format!`.
 pub(crate) const CURRENT_INCIDENT_PREDICATE_SQL: &str = current_incident_sql!();
+
+/// [`fdai_http_runtime::real_incident_sql`] for queries that are built with `format!`.
+pub(crate) const REAL_INCIDENT_SQL: &str = fdai_http_runtime::real_incident_sql!();
 
 pub(crate) use fdai_http_runtime::incident_state_sql;
 
