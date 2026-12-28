@@ -112,6 +112,11 @@ installation still accepts Console allowlist CIDRs, because the others have no p
    nothing in Azure and never needs the test.
 4. A live deployment of a `udr` plan without a passing test needs an explicit acknowledgment. The
    server rejects the request without it, and records the acceptance in the audit log.
+5. A failed live installation offers the test again when a blocked address can explain the failure: an
+   image download, DNS, timeout, private network or unknown cause. The test uses the retained plan,
+   needs the same confirmation, and changes neither the record of the failed run nor its resume point.
+   Resume waits while the test runs, and never needs its result. A result from before the
+   installation is not shown, because it does not explain the failure.
 
 A result is `pass`, `warn`, `fail` or `unverified`, and only `pass` is proof. It counts for the same
 subscription, resource group, region, VNet and outbound inputs only. The test is not recommended for
