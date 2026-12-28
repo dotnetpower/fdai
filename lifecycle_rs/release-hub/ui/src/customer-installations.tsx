@@ -245,10 +245,12 @@ function EntitlementDelivery({ row, t, busy, setBusy, onClose }: {
 export function CustomerInstallations({
   locale,
   authenticated = false,
+  readOnly = false,
   onSignIn,
 }: {
   locale: "en" | "ko";
   authenticated?: boolean;
+  readOnly?: boolean;
   onSignIn?: () => void;
 }) {
   const t = (en: string, ko: string) => locale === "ko" ? ko : en;
@@ -429,7 +431,7 @@ export function CustomerInstallations({
         <button disabled={loading || !storageFallback.has_more} onClick={() => setOffset(offset + pageSize)}>{t("Next", "다음")}</button>
       </nav>
     </>}
-    {records && <section>
+    {records && !readOnly && <section>
       <h2>{t("Issue installation serial", "설치 시리얼 발급")}</h2>
       <p>{t("You can issue a serial before the Azure target is known. Enrollment does not activate a license.", "Azure 대상이 정해지기 전에 발급할 수 있습니다. 설치본 등록만으로 사용권이 활성화되지는 않습니다.")}</p>
       <form class="request-filter" onSubmit={event => { event.preventDefault(); void issue(); }}>
@@ -472,7 +474,7 @@ export function CustomerInstallations({
           <td><button type="button" aria-expanded={detail?.id === row.installation_id}
             onClick={() => setDetail(detail?.id === row.installation_id ? null : { id: row.installation_id, offset: 0 })}>
             {t("History", "이력")}
-          </button>{" "}<button type="button" disabled={busy || loading || error !== null || !!row.revoked_at}
+          </button>{!readOnly && <>{" "}<button type="button" disabled={busy || loading || error !== null || !!row.revoked_at}
             onClick={() => { setDeliveryId(null); setConfirmation(row); }}>{t("Revoke", "폐기")}</button>
             {row.claimed_at !== null && row.revoked_at === null && <>{" "}<button type="button"
               disabled={busy || loading || error !== null}
@@ -482,7 +484,7 @@ export function CustomerInstallations({
                 deliveryTrigger.current = event.currentTarget;
                 setConfirmation(null);
                 setDeliveryId(deliveryId === row.installation_id ? null : row.installation_id);
-              }}>{t("Deliver entitlement", "사용권 전달")}</button></>}
+              }}>{t("Deliver entitlement", "사용권 전달")}</button></>}</>}
           </td>
         </tr>)}</tbody>
       </table>

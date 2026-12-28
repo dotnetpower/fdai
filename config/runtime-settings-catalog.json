@@ -259,6 +259,7 @@
     {"name": "FDAI_HUB_PUBLISHER_ROLE", "class": "deployment", "reason": "separate_product"},
     {"name": "FDAI_HUB_ALLOW_UNAUTHENTICATED_NON_LOOPBACK", "class": "deployment", "reason": "separate_product"},
     {"name": "FDAI_HUB_OPERATOR_IDS", "class": "deployment", "reason": "separate_product"},
+    {"name": "FDAI_HUB_VIEWER_IDS", "class": "deployment", "reason": "separate_product"},
     {"name": "FDAI_HUB_REMOTE_CONFIG", "class": "deployment", "reason": "separate_product"},
     {"name": "FDAI_HUB_REMOTE_ORIGIN", "class": "deployment", "reason": "separate_product"},
     {"name": "FDAI_HUB_SPA_CLIENT_ID", "class": "deployment", "reason": "separate_product"},

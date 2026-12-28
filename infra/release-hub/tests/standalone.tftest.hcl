@@ -230,9 +230,32 @@ run "defaults_preserve_older_runtime_config" {
     condition = (
       !contains(keys(output.deployment.runtime_config.auth), "public_catalog_export") &&
       !contains(keys(output.deployment.runtime_config.auth), "development_recovery") &&
+      !contains(keys(output.deployment.runtime_config.auth), "viewer_ids") &&
       !contains(keys(output.deployment.runtime_config), "timestamp_renewal_check_seconds")
     )
     error_message = "Default settings must not add keys that older Hub images reject."
+  }
+}
+
+run "viewer_ids_reach_runtime" {
+  command = plan
+  variables {
+    operator_auth = {
+      profile        = "remote-development"
+      tenant_id      = "00000000-0000-0000-0000-000000000001"
+      audience       = "example-api"
+      spa_client_id  = "example-browser"
+      operator_scope = "Hub.Access"
+      operator_ids   = ["example-operator"]
+      viewer_ids     = ["example-viewer"]
+    }
+  }
+  assert {
+    condition = (
+      contains(output.deployment.runtime_config.auth.viewer_ids, "example-viewer") &&
+      !contains(output.deployment.runtime_config.auth.operator_ids, "example-viewer")
+    )
+    error_message = "View-only people must reach the Release Hub without becoming operators."
   }
 }
 

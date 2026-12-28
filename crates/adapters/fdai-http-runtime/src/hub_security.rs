@@ -23,6 +23,9 @@ pub struct HubRemotePolicy {
     pub spa_client_id: Option<String>,
     pub operator_scope: Option<String>,
     pub operator_ids: BTreeSet<String>,
+    /// Release Hub only: people who may read but not change anything. `operator_ids` wins when a
+    /// person is in both lists. The Lifecycle Hub has its own route roles and ignores this list.
+    pub viewer_ids: BTreeSet<String>,
     pub public_catalog_export: bool,
     pub allowed_hosts: BTreeSet<String>,
     pub redirect_hosts: BTreeSet<String>,
@@ -134,28 +137,11 @@ impl HubRemotePolicy {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let mut operator_ids: BTreeSet<String> = std::env::var("FDAI_HUB_OPERATOR_IDS")
-            .unwrap_or_default()
-            .split(',')
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if operator_ids.is_empty() {
-            if let Some(arr) = remote_cfg_auth
-                .as_ref()
-                .and_then(|a| a.get("operator_ids"))
-                .and_then(Value::as_array)
-            {
-                for v in arr {
-                    if let Some(s) = v.as_str() {
-                        let norm = s.trim().to_ascii_lowercase();
-                        if !norm.is_empty() {
-                            operator_ids.insert(norm);
-                        }
-                    }
-                }
-            }
-        }
+        let people = |env: &str, key: &str| {
+            principal_list(&std::env::var(env).unwrap_or_default(), remote_cfg_auth.as_ref(), key)
+        };
+        let operator_ids = people("FDAI_HUB_OPERATOR_IDS", "operator_ids");
+        let viewer_ids = people("FDAI_HUB_VIEWER_IDS", "viewer_ids");
 
         let public_catalog_export = std::env::var("FDAI_HUB_PUBLIC_CATALOG_EXPORT")
             .ok()
@@ -316,6 +302,7 @@ impl HubRemotePolicy {
             spa_client_id: eff_spa_client_id,
             operator_scope,
             operator_ids,
+            viewer_ids,
             public_catalog_export,
             allowed_hosts,
             redirect_hosts,
@@ -327,6 +314,14 @@ impl HubRemotePolicy {
             publisher_object_ids,
             agent_bindings,
         }
+    }
+
+    /// Whether this person may only read the Release Hub.
+    #[must_use]
+    pub fn is_release_viewer(&self, id: &VerifiedHubPrincipal) -> bool {
+        id.principal_kind == OperatorPrincipalKind::Human
+            && lists_principal(&self.viewer_ids, id)
+            && !lists_principal(&self.operator_ids, id)
     }
 
     #[must_use]
@@ -600,6 +595,23 @@ fn scope_claim_matches(scopes: &BTreeSet<String>, required_scope: &str) -> bool 
     })
 }
 
+/// People named in a comma-separated variable or, when it is empty, in the remote configuration.
+fn principal_list(env: &str, config: Option<&Value>, key: &str) -> BTreeSet<String> {
+    let normalize = |raw: &str| Some(raw.trim().to_ascii_lowercase()).filter(|s| !s.is_empty());
+    let from_env: BTreeSet<String> = env.split(',').filter_map(normalize).collect();
+    if !from_env.is_empty() {
+        return from_env;
+    }
+    let listed = config.and_then(|auth| auth.get(key)).and_then(Value::as_array);
+    listed.into_iter().flatten().filter_map(Value::as_str).filter_map(normalize).collect()
+}
+
+/// Whether an allowlist names this person by object id or sign-in name.
+fn lists_principal(ids: &BTreeSet<String>, id: &VerifiedHubPrincipal) -> bool {
+    let name = id.username.as_deref().unwrap_or("").to_ascii_lowercase();
+    ids.contains(&id.subject_id.to_ascii_lowercase()) || (!name.is_empty() && ids.contains(&name))
+}
+
 pub(crate) fn authorize_hub_principal(
     id: VerifiedHubPrincipal,
     policy: &HubRemotePolicy,
@@ -685,11 +697,9 @@ pub(crate) fn authorize_hub_principal(
         }
         return Ok(id);
     }
-    let name_low = id.username.as_deref().unwrap_or("").to_ascii_lowercase();
-    let operator_id_matched = !policy.operator_ids.is_empty()
-        && (policy.operator_ids.contains(&principal_low)
-            || (!name_low.is_empty() && policy.operator_ids.contains(&name_low)));
-    if !policy.operator_ids.is_empty() && !operator_id_matched {
+    let operator_id_matched = lists_principal(&policy.operator_ids, &id);
+    let viewer = is_release_hub && policy.is_release_viewer(&id);
+    if !policy.operator_ids.is_empty() && !operator_id_matched && !viewer {
         return Err((StatusCode::FORBIDDEN, String::from("operator_not_allowlisted")));
     }
     let scope_matched = policy
@@ -700,8 +710,11 @@ pub(crate) fn authorize_hub_principal(
     if policy.operator_scope.is_some() && !scope_matched && !rbac_matched {
         return Err((StatusCode::FORBIDDEN, String::from("operator_scope_or_role_required")));
     }
-    if !(operator_id_matched || scope_matched || rbac_matched) {
+    if !(operator_id_matched || viewer || scope_matched || rbac_matched) {
         return Err((StatusCode::FORBIDDEN, String::from("operator_authorization_required")));
+    }
+    if viewer && !matches!(*method, Method::GET | Method::HEAD) {
+        return Err((StatusCode::FORBIDDEN, String::from("viewer_read_only")));
     }
     // Authentication only establishes *that* the human may call the Hub. A scope-only match
     // (delegated `scp` without app role / mapped group / operator_ids) is capped at Contributor
@@ -1220,6 +1233,7 @@ mod tests {
             spa_client_id: None,
             operator_scope: None,
             operator_ids: BTreeSet::new(),
+            viewer_ids: BTreeSet::new(),
             public_catalog_export: false,
             allowed_hosts: allowed.iter().map(|s| s.to_ascii_lowercase()).collect(),
             redirect_hosts: BTreeSet::new(),
@@ -1450,6 +1464,79 @@ mod tests {
             None
         );
         Ok(())
+    }
+
+    #[test]
+    fn people_come_from_the_variable_first_and_the_configuration_otherwise() {
+        let config = json!({"operator_ids": ["Op-1"], "viewer_ids": [" View-1 ", "", 7]});
+        assert_eq!(principal_list("", Some(&config), "viewer_ids"), [String::from("view-1")].into());
+        assert_eq!(principal_list("A, b,", Some(&config), "viewer_ids"), [String::from("a"), String::from("b")].into());
+        assert!(principal_list("", Some(&json!({"operator_ids": ["op"]})), "viewer_ids").is_empty());
+        assert!(principal_list("", None, "operator_ids").is_empty());
+    }
+
+    #[test]
+    fn release_viewers_read_but_never_change_the_release_hub() {
+        let person = |subject: &str, name: &str| VerifiedHubPrincipal {
+            subject_id: String::from(subject),
+            principal_kind: OperatorPrincipalKind::Human,
+            username: Some(String::from(name)),
+            authorized_party: None,
+            app_roles: BTreeSet::new(),
+            scopes: [String::from("Hub.Access")].into(),
+            groups: BTreeSet::new(),
+            // Even a mapped approver role does not lift the explicit view-only listing.
+            rbac_roles: [crate::auth::OperatorRole::Approver].into(),
+            authenticated_via_credential: true,
+        };
+        let mut policy = sample_policy(&["hub.example.com"], Some("https://hub.example.com"));
+        policy.operator_scope = Some(String::from("Hub.Access"));
+        policy.operator_ids = [String::from("operator-oid"), String::from("both-oid")].into();
+        policy.viewer_ids = [String::from("viewer-oid"), String::from("named@example.com"), String::from("both-oid")].into();
+        let check = |policy: &HubRemotePolicy, id: VerifiedHubPrincipal, method: Method, path: &str, release: bool| {
+            authorize_hub_principal(id, policy, &method, path, release).err().map(|e| e.1)
+        };
+        let viewer = || person("VIEWER-OID", "viewer@example.com");
+
+        assert_eq!(check(&policy, viewer(), Method::GET, "/v1/catalog", true), None);
+        assert_eq!(check(&policy, viewer(), Method::HEAD, "/v1/catalog/export", true), None);
+        assert_eq!(check(&policy, person("other", "Named@Example.com"), Method::GET, "/v1/catalog", true), None);
+        for (method, path) in [
+            (Method::POST, "/v1/releases/1.0.0/publish"),
+            (Method::POST, "/v1/releases/1.0.0/recall"),
+            (Method::POST, "/v1/capabilities/x/recall"),
+            (Method::POST, "/v1/catalog/renew"),
+            (Method::POST, "/v1/stencil-grants"),
+            (Method::POST, "/v1/customer-installations"),
+            (Method::POST, "/v1/stencils/compose"),
+            (Method::PUT, "/v2/fdai/console-v1/manifests/1.0.0"),
+            (Method::DELETE, "/v1/anything"),
+        ] {
+            assert_eq!(check(&policy, viewer(), method, path, true).as_deref(), Some("viewer_read_only"), "{path}");
+        }
+
+        // An operator in both lists keeps full access, and an unlisted person still gets nothing.
+        assert_eq!(check(&policy, person("both-oid", "b@example.com"), Method::POST, "/v1/catalog/renew", true), None);
+        assert_eq!(
+            check(&policy, person("stranger", "s@example.com"), Method::GET, "/v1/catalog", true).as_deref(),
+            Some("operator_not_allowlisted")
+        );
+        // The list opens nothing on the Lifecycle Hub.
+        assert_eq!(
+            check(&policy, viewer(), Method::GET, "/v1/installations", false).as_deref(),
+            Some("operator_not_allowlisted")
+        );
+        // A viewer stays a viewer when the operator list is open to every tenant user.
+        policy.operator_ids.clear();
+        assert_eq!(check(&policy, viewer(), Method::POST, "/v1/catalog/renew", true).as_deref(), Some("viewer_read_only"));
+        // The listing does not replace the Hub scope.
+        let mut unscoped = viewer();
+        unscoped.scopes.clear();
+        unscoped.rbac_roles.clear();
+        assert_eq!(
+            check(&policy, unscoped, Method::GET, "/v1/catalog", true).as_deref(),
+            Some("operator_scope_or_role_required")
+        );
     }
 
     #[test]

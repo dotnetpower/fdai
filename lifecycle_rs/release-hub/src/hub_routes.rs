@@ -5,7 +5,7 @@ use crate::hub_state::{
     is_valid_component_slug, is_valid_semver, is_valid_sha256_digest, now_unix_secs,
     parse_strict_json_object, sha256_hex, CapabilityRecallRecord, CatalogError, CatalogEvent,
     PromotionRunReceipt, ReleaseHubState, StoredRelease, CANDIDATE_DOCKER_TAGS, MAX_BODY_BYTES,
-    MAX_STENCIL_BODY_BYTES, OCI_IMAGE_MANIFEST_MEDIA_TYPE,
+    MAX_STENCIL_BODY_BYTES, OCI_IMAGE_MANIFEST_MEDIA_TYPE, REQUEST_PRINCIPAL,
 };
 use crate::hub_downloads::build_downloads_routes;
 use crate::hub_stencil_routes::{build_stencil_and_customer_routes, require_customer_grant};
@@ -354,8 +354,9 @@ async fn release_hub_guard_middleware(
         }
     }
     let path = req.uri().path().to_string();
+    let mut principal = None;
     if !crate::customer_installations::uses_installation_auth(req.method(), &path) {
-        if let Err((code, msg)) = fdai_http_runtime::enforce_hub_remote_auth(
+        match fdai_http_runtime::hub_security::enforce_hub_remote_auth_principal(
             &st.authenticator,
             &st.remote_policy,
             req.headers(),
@@ -365,13 +366,16 @@ async fn release_hub_guard_middleware(
         )
         .await
         {
-            fdai_http_runtime::log_structured_hub_event("release-hub", "warn", "auth_denied", &corr_id, &msg);
-            let extra = if code == StatusCode::UNAUTHORIZED {
-                vec![("www-authenticate", String::from("Bearer")), ("x-correlation-id", corr_id)]
-            } else {
-                vec![("x-correlation-id", corr_id)]
-            };
-            return json_resp(code, &json!({ "error": msg }), &extra, false);
+            Ok(verified) => principal = verified,
+            Err((code, msg)) => {
+                fdai_http_runtime::log_structured_hub_event("release-hub", "warn", "auth_denied", &corr_id, &msg);
+                let extra = if code == StatusCode::UNAUTHORIZED {
+                    vec![("www-authenticate", String::from("Bearer")), ("x-correlation-id", corr_id)]
+                } else {
+                    vec![("x-correlation-id", corr_id)]
+                };
+                return json_resp(code, &json!({ "error": msg }), &extra, false);
+            }
         }
     }
     let catalog_state_route = [
@@ -384,7 +388,7 @@ async fn release_hub_guard_middleware(
             return err_resp(&error);
         }
     }
-    let mut resp = next.run(req).await;
+    let mut resp = REQUEST_PRINCIPAL.scope(principal, next.run(req)).await;
     if catalog_state_route && resp.status().is_success() {
         if let Err(error) = st.require_hydrated() {
             resp = err_resp(&error);
@@ -413,7 +417,10 @@ async fn handle_entra_login(State(st): State<Arc<ReleaseHubState>>, req: Request
 
 async fn handle_entra_logout(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) -> Response {
     if let Err(e) = check_same_origin_mutation(&headers) { return err_resp(&e); }
-    json_resp(StatusCode::OK, &st.entra_sign_out(), &[], false)
+    match st.entra_sign_out() {
+        Ok(val) => json_resp(StatusCode::OK, &val, &[], false),
+        Err(e) => err_resp(&e),
+    }
 }
 
 const PUBLIC_CATALOG_CACHE_CONTROL: &str = "public, max-age=30, stale-while-revalidate=60";
@@ -1343,6 +1350,125 @@ mod tests {
         assert_eq!(oci_code, StatusCode::UNAUTHORIZED);
         assert!(String::from_utf8_lossy(&oci_body).contains("DENIED"));
 
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn remote_hub_attributes_each_request_to_its_verified_token() {
+        let policy = fdai_http_runtime::HubRemotePolicy {
+            service_id: String::from("release-hub"),
+            remote_origin: Some(String::from("http://127.0.0.1")),
+            tenant_id: Some(String::from("00000000-0000-0000-0000-000000000001")),
+            allowed_hosts: [String::from("127.0.0.1")].into(),
+            ..Default::default()
+        };
+        let mut st = ReleaseHubState::open_with_config(None, None, None, policy);
+        Arc::get_mut(&mut st).expect("sole owner").authenticator =
+            fdai_http_runtime::OperatorAuthenticator::new(fdai_http_runtime::AuthMode::StaticTestBearer {
+                expected_token: String::from("synthetic-token"),
+            });
+        let app = build_release_hub_router_with_state(Arc::clone(&st));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+        let bearer = Some(("authorization", "Bearer synthetic-token"));
+
+        let (code, _, _) = send_req(port, "GET", "/v1/auth/session", None, None).await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+
+        let (code, _, body) = send_req(port, "GET", "/v1/auth/session", None, bearer).await;
+        assert_eq!(code, StatusCode::OK);
+        let status: Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(status["authenticated"], true);
+        assert_eq!(status["session"]["auth_method"], "entra-remote-jwt");
+        assert_eq!(status["session"]["tenant_id"], "00000000-0000-0000-0000-000000000001");
+        let verified = status["actor"].as_str().expect("actor").to_string();
+        assert!(verified.starts_with("entra:"), "{verified}");
+
+        // A signed-in caller cannot act under a name it typed.
+        for (path, payload) in [
+            ("/v1/auth/entra/login", json!({"mode": "workstation", "principal": "someone-else@example.com"})),
+            ("/v1/auth/entra/logout", json!({})),
+        ] {
+            let (code, _, body) = send_req(port, "POST", path, Some(payload.to_string()), bearer).await;
+            assert_eq!(code, StatusCode::FORBIDDEN, "{path}");
+            assert!(String::from_utf8_lossy(&body).contains("remote_local_session_disabled"));
+        }
+
+        let (code, _, body) = send_req(
+            port,
+            "POST",
+            "/v1/catalog/renew",
+            Some(json!({"revision": 0, "confirmation": "renew 0", "reason": "attribution test"}).to_string()),
+            bearer,
+        ).await;
+        assert_eq!(code, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+        let snapshot: Value = serde_json::from_slice(&body).expect("json");
+        let actors: Vec<&str> = snapshot["events"].as_array().expect("events").iter()
+            .filter_map(|event| event["actor"].as_str()).collect();
+        assert_eq!(actors, [verified.as_str()]);
+
+        // Outside a verified request the remote Hub never falls back to a local name.
+        assert_eq!(st.current_actor(), crate::hub_state::UNVERIFIED_REMOTE_ACTOR);
+        srv.abort();
+    }
+
+    #[tokio::test]
+    async fn remote_viewer_reads_the_hub_and_changes_nothing() {
+        let bearer = Some(("authorization", "Bearer synthetic-token"));
+        let serve = |viewer_ids: std::collections::BTreeSet<String>| async move {
+            let policy = fdai_http_runtime::HubRemotePolicy {
+                service_id: String::from("release-hub"),
+                remote_origin: Some(String::from("http://127.0.0.1")),
+                tenant_id: Some(String::from("00000000-0000-0000-0000-000000000001")),
+                allowed_hosts: [String::from("127.0.0.1")].into(),
+                viewer_ids,
+                ..Default::default()
+            };
+            let mut st = ReleaseHubState::open_with_config(None, None, None, policy);
+            Arc::get_mut(&mut st).expect("sole owner").authenticator =
+                fdai_http_runtime::OperatorAuthenticator::new(fdai_http_runtime::AuthMode::StaticTestBearer {
+                    expected_token: String::from("synthetic-token"),
+                });
+            let app = build_release_hub_router_with_state(Arc::clone(&st));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+            let port = listener.local_addr().expect("addr").port();
+            let srv = tokio::spawn(async move {
+                let _ = fdai_http_runtime::axum::serve(listener, app).await;
+            });
+            (st, port, srv)
+        };
+        let session = |port: u16| async move {
+            let (code, _, body) = send_req(port, "GET", "/v1/auth/session", None, bearer).await;
+            assert_eq!(code, StatusCode::OK);
+            serde_json::from_slice::<Value>(&body).expect("json")
+        };
+
+        let (_, port, srv) = serve(Default::default()).await;
+        let operator = session(port).await;
+        assert_eq!(operator["access"], "operator");
+        let subject = operator["session"]["subject_id"].as_str().expect("subject").to_ascii_lowercase();
+        srv.abort();
+
+        let (st, port, srv) = serve([subject].into()).await;
+        assert_eq!(session(port).await["access"], "viewer");
+        let (code, _, _) = send_req(port, "GET", "/v1/catalog", None, bearer).await;
+        assert_eq!(code, StatusCode::OK);
+        for (method, path) in [
+            ("POST", "/v1/catalog/renew"),
+            ("POST", "/v1/releases/1.0.0/register"),
+            ("POST", "/v1/releases/1.0.0/promote"),
+            ("POST", "/v1/capabilities/isolated-executor/recall"),
+            ("PUT", "/v2/fdai/console-v1/manifests/1.0.0"),
+        ] {
+            let body = json!({"revision": 0, "confirmation": "renew 0", "reason": "viewer test"}).to_string();
+            let (code, _, body) = send_req(port, method, path, Some(body), bearer).await;
+            assert_eq!(code, StatusCode::FORBIDDEN, "{path}");
+            assert!(String::from_utf8_lossy(&body).contains("viewer_read_only"), "{path}");
+        }
+        assert_eq!(st.data.read().expect("state").revision, 0);
         srv.abort();
     }
 
