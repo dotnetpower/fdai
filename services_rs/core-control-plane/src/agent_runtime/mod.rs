@@ -69,11 +69,28 @@ impl SignalSink {
     }
 }
 
+/// A problem that the log and metric collector measured on one resource.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedAnomaly {
+    pub resource_id: String,
+    pub resource_type: String,
+    /// [`LOG_ERROR_BURST`] or [`METRIC_STRESS`].
+    pub symptom: &'static str,
+    /// What was measured, for the person who reads it.
+    pub detail: String,
+}
+
+/// Many of the log records of a resource are errors.
+pub const LOG_ERROR_BURST: &str = "log_error_burst";
+/// A platform metric is at a critical level. Unlike `metric_stress_critical` of an application, it
+/// can also be an error count or an availability, so it does not ask for more capacity.
+pub const METRIC_STRESS: &str = "metric_stress";
+
 /// Passes what the collectors found to Huginn. A signal waits until the database has stored it.
 pub fn relay_collectors(
     sink: SignalSink,
     mut inventory: broadcast::Receiver<InventoryStreamEvent>,
-    mut log_errors: broadcast::Receiver<Vec<String>>,
+    mut anomalies: broadcast::Receiver<Vec<ObservedAnomaly>>,
 ) {
     use broadcast::error::RecvError;
     let signal = |resource: &str, kind: &str, change: &str, collector: &str| IncomingSignal {
@@ -110,13 +127,16 @@ pub fn relay_collectors(
     });
     tokio::spawn(async move {
         loop {
-            let kind = "observability.log-error-burst";
-            let signals: Vec<IncomingSignal> = match log_errors.recv().await {
-                Ok(ids) => {
-                    ids.iter().map(|id| signal(id, kind, "anomaly", "azure_log_observer")).collect()
-                }
+            let signals: Vec<IncomingSignal> = match anomalies.recv().await {
+                Ok(found) => found
+                    .into_iter()
+                    .map(|anomaly| IncomingSignal {
+                        detail: Some(anomaly.detail),
+                        ..signal(&anomaly.resource_id, &anomaly.resource_type, anomaly.symptom, "azure_log_observer")
+                    })
+                    .collect(),
                 Err(RecvError::Lagged(_)) => {
-                    vec![signal("*", kind, "missed_changes", "azure_log_observer")]
+                    vec![signal("*", "observability.resync", "missed_changes", "azure_log_observer")]
                 }
                 Err(RecvError::Closed) => return,
             };

@@ -535,6 +535,69 @@ async fn close_alerts(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), St
     Ok(())
 }
 
+/// True while the collector that measured this problem has an open alert about it. A second message
+/// about the same problem says nothing new. When the collector could not store its alert, there is
+/// none, and the agents tell people.
+async fn collector_told_people(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<bool, String> {
+    let alert_kind = match event.text("rule_id").strip_prefix("signal.anomaly.") {
+        Some(super::super::LOG_ERROR_BURST) => "log_error_burst",
+        Some(super::super::METRIC_STRESS) => "metric_stress_critical",
+        _ => return Ok(false),
+    };
+    let open = tx
+        .sql(&format!(
+            "SELECT 1 FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+               AND value->>'surface' = 'azure_log_observer' AND value->>'category' = '{alert_kind}' \
+               AND value->>'resource' = {} \
+               AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged') LIMIT 1",
+            pg_quote_literal(event.text("resource_ref"))
+        ))
+        .await?;
+    Ok(!open.is_empty())
+}
+
+/// Ends the alerts whose subject is over: the finding is closed or went away with its resource, or
+/// the agent works again or has another state now.
+///
+/// Alerts of an older version name no finding. Such an alert ends only when its rule and resource
+/// have a closed finding and no open one, or when the resource is gone.
+///
+/// An alert that a person promoted belongs to its incident, which ends on its own evidence.
+async fn end_settled_alerts(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let sql = format!(
+        "WITH ended AS (UPDATE state_kv AS alert SET updated_at = clock_timestamp(), \
+             value = alert.value || jsonb_build_object('state', 'resolved', 'resolved_at', \
+               to_char(to_timestamp({}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+           WHERE alert.key LIKE 'runtime:operational-alert:%' \
+             AND COALESCE(alert.value->>'state', 'open') IN ('open', 'acknowledged') \
+             AND COALESCE(alert.value->>'disposition', '') <> 'promoted' \
+             AND ((starts_with(alert.value->>'evidence_digest', 'finding:') \
+                 AND NOT EXISTS (SELECT 1 FROM ontology_finding found \
+                   WHERE 'finding:' || found.id = alert.value->>'evidence_digest' \
+                     AND found.state = 'open')) \
+               OR (alert.value->>'evidence_digest' ~ '^(posture|opa):' \
+                 AND NOT EXISTS (SELECT 1 FROM ontology_finding found \
+                   WHERE found.resource_ref = alert.value->>'resource' \
+                     AND found.rule_id = alert.value->>'recommended_guard' AND found.state = 'open') \
+                 AND (EXISTS (SELECT 1 FROM ontology_finding found \
+                     WHERE found.resource_ref = alert.value->>'resource' \
+                       AND found.rule_id = alert.value->>'recommended_guard') \
+                   OR NOT EXISTS (SELECT 1 FROM ontology_resource known \
+                     WHERE known.id = alert.value->>'resource'))) \
+               OR (alert.value->>'category' = 'agent_agent_health' \
+                 AND NOT EXISTS (SELECT 1 FROM agent_state health \
+                   WHERE health.agent = 'Heimdall' AND starts_with(health.key, 'health:') \
+                     AND health.value->>'state' <> 'active' \
+                     AND alert.value->>'vector' = \
+                       'Agent ' || substr(health.key, 8) || ' is ' || (health.value->>'state')))) \
+           RETURNING alert.value->>'alert_id' AS id) \
+         SELECT pg_notify({}, jsonb_build_object('alert_id', id, 'state', 'resolved')::text) FROM ended",
+        tx.now_s,
+        pg_quote_literal(crate::operational_alert_dispatcher::OPERATIONAL_ALERT_NOTIFY_CHANNEL),
+    );
+    tx.sql(&sql).await.map(|_| ())
+}
+
 /// Announces a severe new finding once. A finding that is judged again is not news.
 async fn announce_finding(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     let severity = AlertSeverity::parse_lossy(event.text("severity"));
@@ -588,6 +651,9 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
             }
             let unresolved = event.text("route") == "abstain";
             if !unresolved || !matches!(event.text("severity"), "critical" | "high") {
+                return Ok(());
+            }
+            if collector_told_people(tx, event).await? {
                 return Ok(());
             }
             // One message for each problem and hour, and for each person whose actions raise
@@ -650,6 +716,7 @@ pub(super) async fn bragi(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
 
 /// Reports finished conversation turns to the learning agents. It never copies what people wrote.
 pub(super) async fn bragi_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    end_settled_alerts(tx).await?;
     let cursor = tx.state("turn-cursor").await?;
     let after = cursor.as_ref().map_or("", |cursor| text(cursor, "at")).to_string();
     if after.is_empty() {

@@ -159,7 +159,7 @@ pub struct AzureLogObserverState {
     in_flight: Arc<AtomicBool>,
     log_token_cache: Arc<RwLock<Option<CachedToken>>>,
     arm_token_cache: Arc<RwLock<Option<CachedToken>>>,
-    anomaly_tx: tokio::sync::broadcast::Sender<Vec<String>>,
+    anomaly_tx: tokio::sync::broadcast::Sender<Vec<crate::agent_runtime::ObservedAnomaly>>,
 }
 
 struct InFlightGuard<'a>(&'a AtomicBool);
@@ -210,7 +210,7 @@ impl AzureLogObserverState {
             anomaly_tx: tokio::sync::broadcast::channel(256).0,
         }
     }
-    pub fn subscribe_anomalies(&self) -> tokio::sync::broadcast::Receiver<Vec<String>> {
+    pub fn subscribe_anomalies(&self) -> tokio::sync::broadcast::Receiver<Vec<crate::agent_runtime::ObservedAnomaly>> {
         self.anomaly_tx.subscribe()
     }
 
@@ -352,9 +352,9 @@ impl AzureLogObserverState {
                     let _ = persist_activity_outcome(&mut client, ao, &now_iso).await;
                 }
                 if let Some(ref mo) = metrics_outcome {
-                    if let Ok(crit_rids) = persist_metrics_outcome(&mut client, mo, &now_iso).await {
-                        if !crit_rids.is_empty() {
-                            let _ = self.anomaly_tx.send(crit_rids);
+                    if let Ok(critical) = persist_metrics_outcome(&mut client, mo, &now_iso).await {
+                        if !critical.is_empty() {
+                            let _ = self.anomaly_tx.send(critical);
                         }
                     }
                 }

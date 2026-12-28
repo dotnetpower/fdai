@@ -395,6 +395,7 @@ async fn ingest_verified_events(
             source: format!("fdai.ingress.{}", ev.source_kind),
             source_event_id: Some(ev.event_id.clone()),
             initiator: Some(ev.initiator.trim().to_string()).filter(|who| !who.is_empty()),
+            detail: None,
         })
         .collect();
     if let Err(resp) = st.store_signals(&signals).await {

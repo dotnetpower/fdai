@@ -3,6 +3,7 @@
 
 use super::metrics::MetricsOutcome;
 use super::{current_unix_secs, five_minute_slot_iso, sha256_hex, ActivityLogOutcome, LogAnalyticsOutcome, LOG_OBSERVER_SOURCE_IDENTITY};
+use crate::agent_runtime::{ObservedAnomaly, METRIC_STRESS};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{json, Value};
 
@@ -10,7 +11,7 @@ pub(super) async fn persist_metrics_outcome(
     client: &mut PgWireClient,
     outcome: &MetricsOutcome,
     now_iso: &str,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<ObservedAnomaly>, String> {
     let reason_codes: Vec<&str> = if outcome.error.is_some() {
         vec!["metrics_query_error"]
     } else {
@@ -53,7 +54,7 @@ pub(super) async fn persist_metrics_outcome(
     if outcome.error.is_none() && outcome.targets_succeeded > 0 {
         let sub_hash = &sha256_hex(outcome.subscription_id.as_bytes())[..16];
         let fallback_scope = format!("scope-{sub_hash}");
-        let mut critical_rids = Vec::new();
+        let mut critical = Vec::new();
         for s in &outcome.samples {
             let sample_scope = s
                 .resource_id
@@ -64,8 +65,16 @@ pub(super) async fn persist_metrics_outcome(
             if crate::azure_log_observer_telemetry::persist_metric_series_points(
                 client, sample_scope, &s.resource_id, &s.resource_type, &s.metric_name,
                 &s.series_points, s.latest_value, &s.latest_timestamp, now_iso,
-            ).await && critical_rids.len() < 16 {
-                critical_rids.push(s.resource_id.clone());
+            ).await && critical.len() < 16 {
+                critical.push(ObservedAnomaly {
+                    resource_id: s.resource_id.clone(),
+                    resource_type: s.resource_type.clone(),
+                    symptom: METRIC_STRESS,
+                    detail: match s.latest_value {
+                        Some(value) => format!("{} is at a critical level: {value:.2}", s.metric_name),
+                        None => format!("{} is at a critical level", s.metric_name),
+                    },
+                });
             }
         }
         let slot_5m = current_unix_secs() / 300;
@@ -92,7 +101,7 @@ pub(super) async fn persist_metrics_outcome(
             now_iso,
         )
         .await;
-        return Ok(critical_rids);
+        return Ok(critical);
     }
     Ok(Vec::new())
 }

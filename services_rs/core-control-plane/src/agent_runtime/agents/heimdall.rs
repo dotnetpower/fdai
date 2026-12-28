@@ -49,7 +49,11 @@ pub(super) async fn on_event(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result
                 if count_in_hour(tx, &format!("symptom:{resource}|{symptom}")).await? > 1 {
                     return Ok(());
                 }
-                anomaly(tx, event, symptom, "high", format!("{symptom} on {resource}")).await
+                let reason = match event.text("reason") {
+                    "" => format!("{symptom} on {resource}"),
+                    measured => measured.to_string(),
+                };
+                anomaly(tx, event, symptom, "high", reason).await
             }
             _ => Ok(()),
         },
