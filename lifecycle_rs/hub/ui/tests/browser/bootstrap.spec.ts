@@ -1961,10 +1961,14 @@ test("private network setup needs an outbound path and sends only the fields of 
   await expect(page.locator("#install")).toBeEnabled();
   await expect(page.locator("#network-check-list li")).toHaveCount(0);
 
-  app.setAfterPost({ ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
+  const names = {
+    fdai_peering_name: await page.locator("#fdai-peering-name").inputValue(),
+    hub_peering_name: await page.locator("#hub-peering-name").inputValue(),
+  };
+  app.setAfterPost({ ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr, ...names } });
   await page.locator("#check-network").click();
   await expect.poll(() => app.posts.length).toBe(1);
-  expect(app.posts[0].body).toMatchObject({ action: "configure", payload: { network_access_mode: "private-backends", ...udr } });
+  expect(app.posts[0].body).toMatchObject({ action: "configure", payload: { network_access_mode: "private-backends", ...udr, ...names } });
   await expect(page.locator("#network-check-list li")).toHaveText([/Hub VNet · Passed/, /Next hop · Not verified/]);
   // An edited value no longer matches the checked one.
   await page.locator("#egress-next-hop-ip").fill("10.9.0.5");
@@ -2021,6 +2025,138 @@ test("the operator can name both sides of the peering", async ({ page }) => {
   await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({ action: "install", payload: { ...udr, ...names } });
+});
+
+test("peering names are filled in from both VNets and follow them until the operator changes one", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  const vnet = page.locator("#vnet-name");
+  const fdai = page.locator("#fdai-peering-name");
+  const hub = page.locator("#hub-peering-name");
+  const auto = await vnet.inputValue();
+  await expect(fdai).toHaveValue(`${auto}_to_vnet-hub`);
+  await expect(hub).toHaveValue(`vnet-hub_to_${auto}`);
+
+  await vnet.fill("acme-fdai-vnet");
+  await expect(fdai).toHaveValue("acme-fdai-vnet_to_vnet-hub");
+  await expect(hub).toHaveValue("vnet-hub_to_acme-fdai-vnet");
+
+  // An emptied field gets the name back; a changed one stays when the VNet name changes again.
+  await fdai.fill("");
+  await fdai.blur();
+  await expect(fdai).toHaveValue("acme-fdai-vnet_to_vnet-hub");
+  await hub.fill("team-rule-1");
+  await vnet.fill("other-vnet");
+  await expect(fdai).toHaveValue("other-vnet_to_vnet-hub");
+  await expect(hub).toHaveValue("team-rule-1");
+
+  // A long VNet name still gives a name that Azure accepts.
+  await vnet.fill(`a${"b".repeat(62)}c`);
+  await expect.poll(async () => (await fdai.inputValue()).length).toBeLessThanOrEqual(80);
+  await expect(fdai).toHaveValue(/^ab+c_to_vnet-hub$/);
+  await expect(fdai).toHaveAttribute("aria-invalid", "false");
+
+  await vnet.fill("other-vnet");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({
+    action: "install", payload: { ...udr, fdai_peering_name: "other-vnet_to_vnet-hub", hub_peering_name: "team-rule-1" },
+  });
+});
+
+test("automatic peering names from the Hub follow a new VNet name, and names of a plan stay", async ({ page }) => {
+  const profile = {
+    ...guidedProfile, network_access_mode: "private-backends", ...udr, effective_vnet_name: "acme-vnet",
+    default_vnet_name: "acme-vnet", vnet_name: "acme-vnet", vnet_name_mode: "custom", fdai_peering_name: "acme-vnet_to_vnet-hub", hub_peering_name: "hub-team-rule",
+  };
+  const app = await fixture(page, { ...idle(), guided_profile: profile });
+  await app.open();
+  await expect(page.locator("#fdai-peering-name")).toHaveValue("acme-vnet_to_vnet-hub");
+  await page.locator("#vnet-name").fill("new-vnet");
+  await expect(page.locator("#fdai-peering-name")).toHaveValue("new-vnet_to_vnet-hub");
+  await expect(page.locator("#hub-peering-name")).toHaveValue("hub-team-rule");
+
+  // A plan made without names must not show names that it does not use.
+  app.set({ ...idle(), phase: "review", request_id: "request-1", review: exactReview(), guided_profile: { ...profile, fdai_peering_name: null, hub_peering_name: null } });
+  await app.refresh();
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "3");
+  await expect(page.locator("#fdai-peering-name")).toHaveValue("");
+});
+
+test("two long VNet names give peering names of 80 characters", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId.replace("vnet-hub", `h${"u".repeat(36)}-${"b".repeat(26)}`));
+  await page.locator("#vnet-name").fill(`f${"d".repeat(63)}`);
+  for (const [side, name] of [["fdai", `f${"d".repeat(37)}_to_h${"u".repeat(36)}`], ["hub", `h${"u".repeat(36)}_to_f${"d".repeat(37)}`]]) {
+    await expect(page.locator(`#${side}-peering-name`)).toHaveValue(name);
+    await expect(page.locator(`#${side}-peering-name`)).toHaveAttribute("aria-invalid", "false");
+  }
+});
+
+test("the operator can install over a peering that already exists", async ({ page }) => {
+  const made = (vnet: string, more = {}) => ({
+    vnet_id: `/subscriptions/${account.id}/resourceGroups/rg-made/providers/Microsoft.Network/virtualNetworks/${vnet}`, vnet,
+    resource_group: "rg-made", subscription_id: account.id, region: "westus3", cidr: "10.42.5.0/24",
+    fdai_name: `${vnet}_to_hub`, hub_name: `hub_to_${vnet}`, connected: true, ...more,
+  });
+  const app = await fixture(page);
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, peerings: [
+    made("vnet-made"), made("vnet-half", { hub_name: null, connected: false }),
+    made("vnet-far", { region: "koreacentral" }), made("vnet-foreign", { subscription_id: "33333333-3333-3333-3333-333333333333" }),
+  ] }] });
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  const picker = page.locator("#peering-picker");
+  const fdai = page.locator("#fdai-peering-name");
+  const hub = page.locator("#hub-peering-name");
+  await expect(picker.locator("option")).toHaveText([
+    "Create a new peering", "vnet-made · 10.42.5.0/24 · rg-made · vnet-made_to_hub ↔ hub_to_vnet-made · Connected",
+    "vnet-half · 10.42.5.0/24 · rg-made · vnet-half_to_hub · Not connected",
+  ]);
+  await expect(picker).toHaveValue("");
+  const before = { group: await page.locator("#resource-group").inputValue(), vnet: await page.locator("#vnet-name").inputValue() };
+  await page.locator("#vnet-cidr").fill("10.99.0.0/24");
+
+  await picker.selectOption({ index: 1 });
+  await expect(page.locator("#resource-group")).toHaveValue("rg-made");
+  await expect(page.locator("#vnet-name")).toHaveValue("vnet-made");
+  await expect(page.locator("#vnet-cidr")).toHaveValue("");
+  await expect(page.locator("#peering-picker-help")).toContainText("VNet vnet-made in resource group rg-made");
+  await expect(fdai).toHaveValue("vnet-made_to_hub");
+  await expect(hub).toHaveValue("hub_to_vnet-made");
+  await expect(fdai).toHaveJSProperty("readOnly", true);
+  await expect(page.locator("#fdai-peering-name-help")).toContainText("names of the existing peering");
+
+  // The missing side can still be named.
+  await picker.selectOption({ index: 2 });
+  await expect(fdai).toHaveValue("vnet-half_to_hub");
+  await expect(hub).toHaveValue("vnet-hub_to_vnet-half");
+  await expect(hub).toHaveJSProperty("readOnly", false);
+  await expect(page.locator("#peering-picker-help")).toContainText("missing or not connected");
+
+  // A new peering brings the earlier target back.
+  await picker.selectOption("");
+  await expect(page.locator("#resource-group")).toHaveValue(before.group);
+  await expect(page.locator("#vnet-name")).toHaveValue(before.vnet);
+  await expect(page.locator("#vnet-cidr")).toHaveValue("10.99.0.0/24");
+  await expect(fdai).toHaveValue(`${before.vnet}_to_vnet-hub`);
+  await expect(fdai).toHaveJSProperty("readOnly", false);
+
+  await picker.selectOption({ index: 1 });
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: {
+    ...udr, resource_group: "rg-made", vnet_name: "vnet-made", vnet_cidr: "",
+    fdai_peering_name: "vnet-made_to_hub", hub_peering_name: "hub_to_vnet-made",
+  } });
 });
 
 test("read access scope defaults to the root management group and is checked before it is sent", async ({ page }) => {
