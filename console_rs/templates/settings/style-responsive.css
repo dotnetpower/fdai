@@ -179,8 +179,11 @@
     @container (max-width: 1020px) {
       .sl-2col-cards, .sl-radio-grid, .sl-infra-grid, .sl-t2-grid, .sl-collector-grid { grid-template-columns: minmax(0, 1fr); }
     }
+    /* A pinned detail or the chat makes the page this narrow on a wide screen too: the menu moves above the page. */
     @container (max-width: 780px) {
-      .settings-nav { position: static; max-height: none; flex-direction: row; overflow-x: auto; padding: 10px; }
+      .content-wrap.sl-settings-wrap > .settings-2col.sl-unified-workspace { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+      .sl-unified-workspace > .settings-nav { position: static; max-height: none; display: flex; flex-flow: row wrap; align-items: center; gap: 6px; padding: 0 0 12px; border-right: 0; border-bottom: 1px solid var(--cs-edge); }
+      .sl-nav-search-wrap { flex: 1 0 100%; }
       .settings-nav-btn { width: auto; white-space: nowrap; flex: 0 0 auto; }
       .settings-nav-sep, .settings-nav-section-lbl { display: none; }
     }

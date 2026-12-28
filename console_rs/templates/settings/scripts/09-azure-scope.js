@@ -578,7 +578,7 @@
     const whole = scope.mode === MODE_ALL;
     const groups = scope.resourceGroups;
     const edit = { label: t("범위 설정 열기", "Open the scope settings"), onClick: () => { window.FdaiParts.drawer.close(); openDialog(); } };
-    window.FdaiParts.drawer.open({
+    const detail = {
       id: "subscription:" + scope.subscriptionId,
       title: nameOf(scope.subscriptionId),
       badge: lost ? { text: t("찾을 수 없음", "Not found"), tone: "sre" } : { text: t("관제 중", "Monitored"), tone: "live" },
@@ -597,7 +597,9 @@
         ? { text: t("Azure에서 구독이 있는지 확인하고, 필요 없으면 관제 범위에서 빼세요.", "Check in Azure that the subscription exists. Remove it from the scope if it is no longer needed."), links: [edit] }
         : { text: t("지금 할 일은 없습니다. 지켜볼 범위를 바꿀 때만 설정을 여세요.", "Nothing to do now. Open the settings only to change what is monitored."), links: [edit] },
       refs: [[t("구독 ID", "Subscription ID"), scope.subscriptionId]],
-    }, trigger);
+    };
+    detail.context = window.fdaiSetupPanels.chatContext(detail.id, detail);
+    window.FdaiParts.drawer.open(detail, trigger);
     return true;
   }
 
