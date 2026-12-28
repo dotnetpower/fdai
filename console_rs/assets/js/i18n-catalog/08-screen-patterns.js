@@ -396,7 +396,7 @@
     [/^현재 표시 조건 ([\d,]+)건(?: \(카탈로그 밖 탐지 ([\d,]+)건 포함\))?$/, (_, n, extra) => `${n} match the filters${extra ? ` (${extra} found outside the catalog)` : ""}`],
     [/^탐지 ([\d,]+)$/, (_, n) => `${n} found`],
     [/^탐지됨 ([\d,]+)건$/, (_, n) => `${n} with violations`],
-    [/^탐지된 규칙 \(([\d,]+)건\)$/, (_, n) => `Rules with violations (${n})`],
+    [/^(?:탐지 규칙 카탈로그 · )?탐지된 규칙 \(([\d,]+)건\)$/, (_, n) => `Rules with violations (${n})`],
     [/^평가하는 규칙 ([\d,]+)건 중$/, (_, n) => `of ${n} evaluated`],
     [/^평가 결과가 있는 규칙 ([\d,]+)건에서 위반이 탐지되지 않았습니다\.$/, (_, n) => `No violation was found by the ${n} rules that have a result.`],
     [/^내 환경에서 탐지된 CVE \((?:([\d,]+)건|미측정)\)$/, (_, n) => `CVEs found in my environment (${n || "not measured"})`],

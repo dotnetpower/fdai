@@ -114,6 +114,7 @@ const CASES = {
   ],
   governance: [
     ["위반이 탐지된 규칙", "Rules with violations"],
+    ["탐지 규칙 카탈로그 · 탐지된 규칙 (26건)", "Rules with violations (26)"],
     ["평가 결과가 있는 규칙 64건에서 위반이 탐지되지 않았습니다.", "No violation was found by the 64 rules that have a result."],
     ["내 환경에서 탐지된 CVE (279건)", "CVEs found in my environment (279)"],
     ["내 환경에서 탐지된 CVE (미측정)", "CVEs found in my environment (not measured)"],
