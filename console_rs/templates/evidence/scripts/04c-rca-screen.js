@@ -312,7 +312,7 @@
         var n = all.filter(function (x) { return x.known; }).length;
         setTraceFigure("evRcaStatDone", evTx(fmtNum(all.length) + "건", fmtNum(all.length)), evTx("장애 " + fmtNum(all.filter(function (x) { return !x.byRule; }).length) + "건, 규칙 위반 " + fmtNum(all.filter(function (x) { return x.byRule; }).length) + "건", evCount(all.filter(function (x) { return !x.byRule; }).length, "incident") + ", " + evCount(all.filter(function (x) { return x.byRule; }).length, "rule finding")));
         setTraceFigure("evRcaStatRate", evTx(fmtNum(n) + "건", fmtNum(n)), all.length ? evTx("전체의 " + Math.round((n / all.length) * 100) + "%", Math.round((n / all.length) * 100) + "% of all") : "");
-        setTraceFigure("evRcaStatTime", evTx("기록 없음", "Not recorded"), evTx("걸린 시간을 재지 않음", "The time is not measured"));
+        setTraceFigure("evRcaStatTime", evTx("미측정", "Not measured"), evTx("분석을 시작하고 끝낸 시각이 기록되지 않음", "The start and end of an analysis are not recorded"));
       } else {
         ["evRcaStatDone", "evRcaStatRate", "evRcaStatTime"].forEach(function (id) {
           setTraceFigure(id, status === "not-measured" ? evTx("확인 안 됨", "Unknown") : "-", status === "not-measured" ? evTx("서버에 연결할 수 없음", "The server cannot be reached") : evTx("불러오는 중", "Loading"));
