@@ -242,6 +242,31 @@ for cmd in az jq curl; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: required command '$cmd' not found" >&2; exit 1; }
 done
 
+# Titles of the commits since the newest older release, so the Release Hub can show what a build
+# contains. Prints `null` when the range is unknown (first release, shallow history, or a commit that
+# does not descend from the older release); a missing record never blocks a publication.
+MAX_CHANGE_TITLES=40
+release_changes_json() {
+  local previous since_release since_commit
+  previous="$(printf '%s' "$CAT_PREFLIGHT" | jq -r --arg v "$VERSION" '
+    def core: split("-")[0] | split("+")[0] | split(".") | map(tonumber);
+    ($v | core) as $current
+    | [.releases[]? | select(.id | test("^[0-9]+\\.[0-9]+\\.[0-9]+$")) | select((.id | core) < $current)]
+    | if length == 0 then empty
+      else max_by(.id | core) | "\(.id) \((.manifest | fromjson? | .source_commit?) // "")"
+      end' 2>/dev/null || true)"
+  read -r since_release since_commit <<<"$previous" || true
+  if [[ ! "${since_commit:-}" =~ ^[0-9a-f]{40}$ ]] \
+    || ! git -C "$ROOT" merge-base --is-ancestor "$since_commit" "$SOURCE_COMMIT" 2>/dev/null; then
+    echo null
+    return 0
+  fi
+  git -C "$ROOT" log --no-merges --format=%s "${since_commit}..${SOURCE_COMMIT}" \
+    | jq -Rn --arg release "$since_release" --arg commit "$since_commit" --argjson max "$MAX_CHANGE_TITLES" '
+        [inputs | select(length > 0) | .[0:200]] as $titles
+        | {since_release: $release, since_commit: $commit, total: ($titles | length), titles: $titles[0:$max]}'
+}
+
 rh_api() {
   local method="$1" path="$2" body="${3:-}"
   if [[ -n "$body" ]]; then
@@ -1007,6 +1032,11 @@ if [[ "$BUILD_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
+CHANGES_JSON="$(release_changes_json)"
+if [[ "$CHANGES_JSON" == "null" ]]; then
+  echo "[publish-console-release] No change titles recorded: the commit range since the previous release is not available here."
+fi
+
 MANIFEST_JSON="$(jq -cn \
   --arg ver "$VERSION" \
   --arg commit "$SOURCE_COMMIT" \
@@ -1019,6 +1049,7 @@ MANIFEST_JSON="$(jq -cn \
   --arg dg_agent "${COMP_DIGESTS[lifecycle-agent]:-}" \
   --argjson anon_pull "$([[ "$ENABLE_ANONYMOUS_PULL" -eq 1 ]] && echo true || echo false)" \
   --argjson schema_rev "$SCHEMA_TARGET" \
+  --argjson changes "$CHANGES_JSON" \
   '{
     schema_version: "fdai.application-release.v1",
     product: "fdai-console",
@@ -1043,7 +1074,7 @@ MANIFEST_JSON="$(jq -cn \
     + (if $dg_agent != "" then [
       { component: "lifecycle-agent", repository: "fdai-lifecycle-agent", image_digest: $dg_agent, image_ref: ($reg + "/fdai-lifecycle-agent@" + $dg_agent) }
     ] else [] end))
-  }')"
+  } + (if $changes != null then { changes: $changes } else {} end)')"
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
   echo "[publish-console-release] DRY-RUN manifest:"

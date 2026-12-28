@@ -762,6 +762,46 @@ pub_out="$(bash "$SCRIPTS_DIR/publish-console-release.sh" \
 grep -q '"component": "pg-migrator"' <<<"$pub_out"
 grep -q '"anonymous_pull": true' <<<"$pub_out"
 
+# --- Test 13b: change titles since the previous release are recorded, and an unknown range is not ---
+echo "[test] 13b. publish-console-release.sh records change titles since the newest older release"
+CHANGES_REPO="$TMPDIR_TEST/changes-repo"
+git init -q "$CHANGES_REPO"
+changes_commit() {
+  git -C "$CHANGES_REPO" -c user.name=test -c user.email=test@example.invalid -c commit.gpgsign=false \
+    -c core.hooksPath=/dev/null commit -q --allow-empty -m "$1"
+  git -C "$CHANGES_REPO" rev-parse HEAD
+}
+c_base="$(changes_commit "chore: base")"
+c_prev="$(changes_commit "feat(console): previous release")"
+c_fix="$(changes_commit 'fix(hub): keep "quotes" and $(symbols)')"
+c_head="$(changes_commit "feat(hub): newest change")"
+recorded_changes() (
+  # $1 version, $2 commit to publish, $3 JSON array of {id, commit} already registered
+  ROOT="$CHANGES_REPO" VERSION="$1" SOURCE_COMMIT="$2"
+  CAT_PREFLIGHT="$(jq -cn --argjson known "$3" \
+    '{releases: [$known[] | {id, manifest: ({source_commit: .commit} | tojson)}]}')"
+  eval "$(sed -n '/^MAX_CHANGE_TITLES=/,/^}/p' "$SCRIPTS_DIR/publish-console-release.sh")"
+  release_changes_json
+)
+known="$(jq -cn --arg base "$c_base" --arg prev "$c_prev" --arg head "$c_head" \
+  '[{id:"0.6.9",commit:$base},{id:"0.6.10",commit:$prev},{id:"0.7.0",commit:$head}]')"
+changes="$(recorded_changes 0.6.11 "$c_head" "$known")"
+jq -e --arg prev "$c_prev" '.since_release == "0.6.10" and .since_commit == $prev and .total == 2
+  and .titles == ["feat(hub): newest change", "fix(hub): keep \"quotes\" and $(symbols)"]' <<<"$changes" >/dev/null \
+  || { echo "FAIL: change titles must cover the commits since 0.6.10, got: $changes" >&2; exit 1; }
+jq -e '.total == 0 and .titles == []' <<<"$(recorded_changes 0.6.11 "$c_prev" "$known")" >/dev/null \
+  || { echo "FAIL: a rebuild of the same commit must record zero changes" >&2; exit 1; }
+[[ "$(recorded_changes 0.6.11 "$c_base" "$known")" == "null" ]] \
+  || { echo "FAIL: a commit older than the previous release must record nothing" >&2; exit 1; }
+[[ "$(recorded_changes 0.1.0 "$c_head" "$known")" == "null" ]] \
+  || { echo "FAIL: the first release has no range to record" >&2; exit 1; }
+missing="$(jq -cn '[{id:"0.6.10",commit:("d"*40)}]')"
+[[ "$(recorded_changes 0.6.11 "$c_head" "$missing")" == "null" ]] \
+  || { echo "FAIL: a commit missing from a shallow checkout must record nothing" >&2; exit 1; }
+[[ "$(recorded_changes 0.6.11 "$c_fix" "$known" | jq '.total')" == "1" ]]
+! grep -q '"changes"' <<<"$pub_out" \
+  || { echo "FAIL: a manifest without a known range must not claim changes" >&2; exit 1; }
+
 # --- Test 14: Private ACR: server-side import, registry-bound identity, container name ---
 echo "[test] 14. Private ACR update uses the registry identity and names the container"
 write_aca_list \
