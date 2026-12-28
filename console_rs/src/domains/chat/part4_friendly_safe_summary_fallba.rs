@@ -1068,12 +1068,13 @@ pub(super) async fn run_console_secondary_grounding_guard(
     }));
 }
 
+/// Passes the answer on as it is written. The second value is the time until its first text left.
 pub(super) async fn relay_upstream_chat_stream_live(
     upstream: &crate::upstream::UpstreamClient,
     payload: &Value,
     auth: &SafeAuthHeaders,
     live_tx: Option<&tokio::sync::mpsc::Sender<Event>>,
-) -> (UpstreamStreamResult, bool) {
+) -> (UpstreamStreamResult, Option<u64>) {
     let started = Instant::now();
     let elapsed_now = |s: &Instant| u64::try_from(s.elapsed().as_millis()).unwrap_or(0);
     let empty_res = |reachable: bool, status: u16, s: &Instant| UpstreamStreamResult {
@@ -1090,7 +1091,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
     let base_url = upstream.base_url();
     let full_url = format!("{}/chat/stream", base_url.trim_end_matches('/'));
     let Ok(uri) = full_url.parse::<Uri>() else {
-        return (empty_res(false, 0, &started), false);
+        return (empty_res(false, 0, &started), None);
     };
 
     let http = shared_http_client();
@@ -1121,7 +1122,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
     );
 
     let Ok(req) = builder.body(Full::new(body_bytes)) else {
-        return (empty_res(false, 0, &started), false);
+        return (empty_res(false, 0, &started), None);
     };
 
     const TOTAL_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(35);
@@ -1134,23 +1135,23 @@ pub(super) async fn relay_upstream_chat_stream_live(
     let resp = loop {
         if let Some(tx) = live_tx {
             tokio::select! {
-                _ = tx.closed() => return (empty_res(false, 0, &started), false),
+                _ = tx.closed() => return (empty_res(false, 0, &started), None),
                 res = &mut req_fut => match res {
                     Ok(Ok(r)) => break r,
-                    _ => return (empty_res(false, 0, &started), false),
+                    _ => return (empty_res(false, 0, &started), None),
                 },
                 _ = ticker.tick() => {
                     let secs = started.elapsed().as_secs_f64();
                     let hb = format!("실측 자료 기반 Bragi 답변 작성 중… ({secs:.1}초)");
                     if tx.send(make_sse_event("status", &json!({ "label": hb }))).await.is_err() {
-                        return (empty_res(false, 0, &started), false);
+                        return (empty_res(false, 0, &started), None);
                     }
                 }
             }
         } else {
             match req_fut.await {
                 Ok(Ok(r)) => break r,
-                _ => return (empty_res(false, 0, &started), false),
+                _ => return (empty_res(false, 0, &started), None),
             }
         }
     };
@@ -1159,26 +1160,26 @@ pub(super) async fn relay_upstream_chat_stream_live(
     let mut body = resp.into_body();
     let mut raw_buf: Vec<u8> = Vec::with_capacity(4096);
     let mut parsed_offset: usize = 0;
-    let mut streamed_deltas = false;
+    let mut first_text_ms: Option<u64> = None;
     let mut delta_idx: usize = 0;
 
     loop {
         let remaining = TOTAL_UPSTREAM_TIMEOUT.saturating_sub(started.elapsed());
         if remaining.is_zero() {
-            return (empty_res(true, status, &started), streamed_deltas);
+            return (empty_res(true, status, &started), first_text_ms);
         }
         let next_frame = if let Some(tx) = live_tx {
             let frame_fut = tokio::time::timeout(remaining, body.frame());
             tokio::pin!(frame_fut);
             loop {
                 tokio::select! {
-                    _ = tx.closed() => return (empty_res(true, status, &started), streamed_deltas),
+                    _ = tx.closed() => return (empty_res(true, status, &started), first_text_ms),
                     res = &mut frame_fut => break res,
-                    _ = ticker.tick(), if !streamed_deltas => {
+                    _ = ticker.tick(), if first_text_ms.is_none() => {
                         let secs = started.elapsed().as_secs_f64();
                         let hb = format!("실측 자료 기반 Bragi 답변 작성 중… ({secs:.1}초)");
                         if tx.send(make_sse_event("status", &json!({ "label": hb }))).await.is_err() {
-                            return (empty_res(true, status, &started), streamed_deltas);
+                            return (empty_res(true, status, &started), first_text_ms);
                         }
                     }
                 }
@@ -1188,17 +1189,17 @@ pub(super) async fn relay_upstream_chat_stream_live(
         };
 
         let Ok(opt_frame) = next_frame else {
-            return (empty_res(true, status, &started), streamed_deltas);
+            return (empty_res(true, status, &started), first_text_ms);
         };
         let Some(frame_res) = opt_frame else {
             break;
         };
         let Ok(frame) = frame_res else {
-            return (empty_res(true, status, &started), streamed_deltas);
+            return (empty_res(true, status, &started), first_text_ms);
         };
         if let Some(chunk) = frame.data_ref() {
             if raw_buf.len().saturating_add(chunk.len()) > MAX_UPSTREAM_SSE_BYTES {
-                return (empty_res(true, status, &started), streamed_deltas);
+                return (empty_res(true, status, &started), first_text_ms);
             }
             raw_buf.extend_from_slice(chunk);
 
@@ -1239,7 +1240,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
                         }
                         // The first draft failed the evidence check and a rewrite follows it.
                         if ev_name == "restart" && tx.send(restart_event()).await.is_err() {
-                            return (empty_res(true, status, &started), streamed_deltas);
+                            return (empty_res(true, status, &started), first_text_ms);
                         }
                         if matches!(ev_name.as_str(), "delta" | "token" | "chunk")
                             && !data_lines.is_empty()
@@ -1254,7 +1255,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
                                 {
                                     if !txt.is_empty() {
                                         let safe_txt = sanitize_live_stream_delta(txt);
-                                        streamed_deltas = true;
+                                        first_text_ms.get_or_insert_with(|| elapsed_now(&started));
                                         let ev = make_sse_event(
                                             "delta",
                                             &json!({ "index": delta_idx, "text": safe_txt }),
@@ -1263,7 +1264,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
                                         if tx.send(ev).await.is_err() {
                                             return (
                                                 empty_res(true, status, &started),
-                                                streamed_deltas,
+                                                first_text_ms,
                                             );
                                         }
                                     }
@@ -1277,13 +1278,13 @@ pub(super) async fn relay_upstream_chat_stream_live(
     }
 
     if status != 200 {
-        return (empty_res(true, status, &started), streamed_deltas);
+        return (empty_res(true, status, &started), first_text_ms);
     }
 
     let text = String::from_utf8_lossy(&raw_buf);
     let mut result = parse_upstream_sse_payload(&text, status);
     result.elapsed_ms = elapsed_now(&started);
-    (result, streamed_deltas)
+    (result, first_text_ms)
 }
 
 /// Tells the browser that the text shown so far will be replaced by a rewrite.

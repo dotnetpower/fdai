@@ -3,7 +3,7 @@
 
 use super::*;
 use fdai_domain_core::conversation_grounding::evidence_plan::{
-    build_evidence_plan_prompts, parse_evidence_plan, EvidencePlanCatalog,
+    build_evidence_plan_prompts, evidence_plan_prompt_version, parse_evidence_plan, EvidencePlanCatalog,
 };
 
 static ACTIVE_REQUESTS: AtomicUsize = AtomicUsize::new(0);
@@ -91,7 +91,7 @@ pub(super) async fn handle_evidence_plan(body: Body) -> Response {
             "reasoning_tokens": answer.reasoning_tokens,
             "total_tokens": answer.total_tokens
         },
-        "prompt": {"system_prompt": system, "user_prompt": user}
+        "prompt": {"version": evidence_plan_prompt_version(), "system_prompt": system, "user_prompt": user}
     });
     json_api_response(StatusCode::OK, &body, &[], false)
 }

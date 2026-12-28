@@ -143,6 +143,20 @@ impl EvidencePlanCatalog {
     }
 }
 
+/// Names a prompt by its text, so that an answer can be traced to the exact wording that produced it.
+/// Nobody has to raise a number by hand, and an edit can't be forgotten.
+#[must_use]
+pub fn prompt_version(text: &str) -> String {
+    fdai_contracts::digest::sha256_hex_raw(text.as_bytes())[..12].to_string()
+}
+
+/// The version of the planning prompt without the lists of one installation, which change every day.
+#[must_use]
+pub fn evidence_plan_prompt_version() -> &'static str {
+    static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    VERSION.get_or_init(|| prompt_version(&build_evidence_plan_prompts("", "", "", &EvidencePlanCatalog::default()).0))
+}
+
 /// The system prompt is the same for every question on the same inventory, so the provider can cache it.
 #[must_use]
 pub fn build_evidence_plan_prompts(
@@ -451,6 +465,15 @@ mod tests {
             metrics: vec![String::from("percentage_cpu (compute.vm)")],
             action_types: vec![String::from("ops.start-vm")],
         }
+    }
+
+    #[test]
+    fn a_prompt_version_follows_the_wording_and_not_the_lists_of_an_installation() {
+        assert_eq!(prompt_version("a"), prompt_version("a"));
+        assert_ne!(prompt_version("a"), prompt_version("a "));
+        let empty = build_evidence_plan_prompts("", "", "", &EvidencePlanCatalog::default()).0;
+        assert_eq!(evidence_plan_prompt_version(), prompt_version(&empty));
+        assert_eq!(evidence_plan_prompt_version().len(), 12);
     }
 
     #[test]
