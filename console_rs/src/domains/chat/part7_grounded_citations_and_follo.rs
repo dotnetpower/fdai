@@ -261,12 +261,12 @@ pub(super) fn build_grounded_citations_and_followups(
                 (
                     if is_en {
                         format!(
-                            "Audit Ledger ({} entries · latest #{} · integrity verified)",
+                            "Audit Ledger ({} entries · latest #{})",
                             ev.audits_total, seq
                         )
                     } else {
                         format!(
-                            "운영 이력 기록 ({}건 · 최신 #{} · 무결성 검증됨)",
+                            "운영 이력 기록 ({}건 · 최신 #{})",
                             ev.audits_total, seq
                         )
                     },
@@ -510,11 +510,11 @@ pub(super) fn build_grounded_citations_and_followups(
             push_cite(
                 if is_en {
                     format!(
-                        "Audit Ledger ({} entries · integrity verified)",
+                        "Audit Ledger ({} entries)",
                         ev.audits_total
                     )
                 } else {
-                    format!("운영 이력 기록 ({}건 · 무결성 검증됨)", ev.audits_total)
+                    format!("운영 이력 기록 ({}건)", ev.audits_total)
                 },
                 latest_audit_seq_opt.map_or_else(
                     || String::from("audit:unmeasured"),
@@ -607,11 +607,11 @@ pub(super) fn build_grounded_citations_and_followups(
                 push_cite(
                     if is_en {
                         format!(
-                            "Audit Ledger ({} entries · integrity verified)",
+                            "Audit Ledger ({} entries)",
                             ev.audits_total
                         )
                     } else {
-                        format!("운영 이력 기록 ({}건 · 무결성 검증됨)", ev.audits_total)
+                        format!("운영 이력 기록 ({}건)", ev.audits_total)
                     },
                     latest_audit_seq_opt.map_or_else(
                         || String::from("audit:unmeasured"),
@@ -728,7 +728,7 @@ pub(super) fn build_grounded_citations_and_followups(
             ],
             "unavailable" => vec![
                 "Summarize observed Azure inventory and health status".to_string(),
-                "Show recent audit trail and integrity verification status".to_string(),
+                "Show the most recent audit trail entries".to_string(),
             ],
             "hil" => vec![
                 "Show currently open incidents and priority risks".to_string(),
@@ -740,14 +740,14 @@ pub(super) fn build_grounded_citations_and_followups(
             ],
             "help" => vec![
                 "Summarize active incidents and operational risks".to_string(),
-                "Show recent audit trail and integrity status".to_string(),
+                "Show the most recent audit trail entries".to_string(),
             ],
             "iam_identity" => vec![
                 "List observed Managed Identity resources in this subscription".to_string(),
                 "Check governance rules related to privileged role assignments".to_string(),
             ],
             _ => vec![
-                "Show recent audit trail and integrity verification status".to_string(),
+                "Show the most recent audit trail entries".to_string(),
                 "Show pending HIL approvals and 7-safeguard boundaries".to_string(),
             ],
         }
@@ -778,7 +778,7 @@ pub(super) fn build_grounded_citations_and_followups(
             ],
             "unavailable" => vec![
                 "실측 데이터 소스별 수집 현황 요약하기".to_string(),
-                "최근 감사 기록 무결성 상태 확인하기".to_string(),
+                "최근 감사 기록 확인하기".to_string(),
             ],
             "hil" => vec![
                 match &top_inc {
@@ -793,14 +793,14 @@ pub(super) fn build_grounded_citations_and_followups(
             ],
             "help" => vec![
                 "진행 중인 인시던트와 핵심 리스크 요약하기".to_string(),
-                "최근 감사 기록 5건 무결성 확인하기".to_string(),
+                "최근 감사 기록 5건 확인하기".to_string(),
             ],
             "iam_identity" => vec![
                 "구독 내 관리 ID(Managed Identity) 리소스 현황 보여 줘".to_string(),
                 "구독 역할 할당(권한) 관련 거버넌스 규칙 확인해 줘".to_string(),
             ],
             _ => vec![
-                "/trace 최신 운영 이력 무결성 검증".to_string(),
+                "/trace 최신 운영 이력 확인".to_string(),
                 match &top_inc {
                     Some(inc_id) => format!("{inc_id} 인시던트 및 승인 안전장치 확인"),
                     None => "/approvals 7대 안전장치 및 승인 경계 확인".to_string(),

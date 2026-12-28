@@ -251,7 +251,7 @@
             policies_total
         ),
         format!(
-            "감사 이력 요약: 운영 이력 {}건 무결성 검증 완료",
+            "감사 이력 요약: 운영 이력 {}건",
             audits_total
         ),
     ];
@@ -534,13 +534,13 @@
     {
         executed_queries.push(ChatExecutedQuery {
             stage: "audit_log".to_string(),
-            title: "운영 이력 · 무결성 해시 검증".to_string(),
+            title: "운영 이력 조회".to_string(),
             iql: None,
             sql: recent_audit_sql.to_string(),
             row_count: recent_audits.len(),
             duration_ms: step3_ms,
             summary: format!(
-                "운영 이력 총 {audits_total}건 · 최근 {}건 무결성 검증 완료",
+                "운영 이력 총 {audits_total}건 · 최근 {}건 조회",
                 recent_audits.len()
             ),
         });

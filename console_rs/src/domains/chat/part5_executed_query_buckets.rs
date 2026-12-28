@@ -229,7 +229,7 @@ pub(super) fn build_chat_trajectory_with_timings(
                 )
             } else if topic_tag == "trace" {
                 format!(
-                    "운영 이력 원장 조회: 감사 기록 {}건 (최신 #{} · 무결성 검증)",
+                    "운영 이력 원장 조회: 감사 기록 {}건 (최신 #{})",
                     ev.audits_total,
                     ev.latest_audit_seq.unwrap_or(0)
                 )
@@ -267,7 +267,7 @@ pub(super) fn build_chat_trajectory_with_timings(
                     "활성 규칙 {}개 · 정책 {}개 대조",
                     ev.rules_total, ev.policies_total
                 ),
-                "trace" => format!("운영 이력 {}건 무결성 해시 체인 검증", ev.audits_total),
+                "trace" => format!("운영 이력 {}건 조회", ev.audits_total),
                 "risks" => format!("인시던트 {}건 우선순위 대조", ev.incidents_total),
                 _ => format!(
                     "활성 규칙 {}개 · 정책 {}개 · 인시던트 {}건 · 운영 이력 {}건 대조",
