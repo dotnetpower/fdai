@@ -449,6 +449,40 @@ pub(crate) fn classify_aca_managed_env_network_failure(
     }
 }
 
+/// Classifies a setup that does not fit what already runs in the resource group, and a database whose objects do not match the version.
+pub(crate) fn classify_changed_installation(
+    lower: &str,
+    err_lower: &str,
+) -> Option<(&'static str, &'static str, &'static str)> {
+    if lower.contains("already runs fdai in the ") && lower.contains("cannot be converted to --network-mode") {
+        return Some((
+            "network_mode_differs",
+            "The FDAI in this resource group uses another network mode, and Azure cannot change it in place. In Step 2, choose the network mode of the existing installation, or another resource group.",
+            "이 리소스 그룹에 설치된 FDAI는 다른 네트워크 모드를 사용하며, Azure에서는 설치한 뒤에 바꿀 수 없습니다. 2단계에서 기존 설치와 같은 네트워크 모드를 선택하거나 다른 리소스 그룹을 선택하세요.",
+        ));
+    }
+    if lower.contains("an installation cannot go back to") {
+        return Some((
+            "older_release_version",
+            "The selected version is older than the FDAI in this resource group (see error detail below). In Step 2, choose the installed version or a newer one.",
+            "선택한 버전이 이 리소스 그룹에 설치된 FDAI보다 이전 버전입니다(아래 오류 원문 참고). 2단계에서 설치된 버전이나 더 새로운 버전을 선택하세요.",
+        ));
+    }
+    // psql puts the object name in double quotes. Azure errors with the same words do not name such an object.
+    let database_object = err_lower.lines().any(|line| {
+        (line.contains("does not exist") || line.contains("already exists"))
+            && !line.contains("skipping")
+            && ["relation \"", "column \"", "database \"", "role \"", "type \"", "schema \"", "extension \""]
+                .iter()
+                .any(|object| line.contains(object))
+    });
+    database_object.then_some((
+        "database_schema_mismatch",
+        "The database has other objects than this version expects, for example after a migration that stopped halfway (see error detail below). Keep the database and its storage. Click Resume to run the migrations again, and if the same error returns, send the support log.",
+        "데이터베이스에 있는 테이블이나 역할이 이 버전이 기대하는 것과 다릅니다. 마이그레이션이 중간에 멈춘 경우 등에 생깁니다(아래 오류 원문 참고). 데이터베이스와 스토리지는 삭제하지 마세요. '작업 재개'를 눌러 마이그레이션을 다시 실행하고, 같은 오류가 반복되면 지원 로그를 전달하세요.",
+    ))
+}
+
 pub(crate) fn classify_pending_delete_failure(
     lower: &str,
 ) -> Option<(&'static str, &'static str, &'static str)> {
@@ -1309,7 +1343,8 @@ pub(crate) fn classify_named_cause(lower: &str) -> Option<(&'static str, bool, &
             "설치를 막은 Azure Policy의 내용을 이 계정으로 읽을 수 없습니다. 정책 관리자에게 필요한 태그, 허용 값, 설정을 확인해 2단계에 입력한 뒤 '작업 재개'를 누르세요.",
         ));
     }
-    if lower.contains("non-recalled release matched version") || lower.contains("has no prebuilt oci container registry") {
+    if lower.contains("non-recalled release matched version") || lower.contains("has no prebuilt oci container registry")
+        || lower.contains("source build requires a full fdai repository checkout") {
         return Some((
             "release_not_installable",
             false,

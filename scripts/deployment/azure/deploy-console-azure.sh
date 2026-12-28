@@ -2479,6 +2479,7 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   # An old tool stops the real installation, so the dry run must say it too.
   fdai_require_tool_versions az jq || exit 1
   if [[ "$RUNTIME" == "aca" && -n "$DRY_SUB_ID" ]]; then
+    fdai_ready_version "$DRY_SUB_ID" "$RG" "$IMAGE_TAG" || exit 1
     fdai_ready_network_mode "$DRY_SUB_ID" "$RG" "$ENV_NAME" "$NETWORK_INTERNAL" "$NETWORK_MODE" || exit 1
   fi
   exit 0
@@ -2530,6 +2531,7 @@ fdai_install_az_subscription_wrapper "$SUB_ID"
 fdai_hold_install_lock "$SUB_ID" "$RG" || exit 1
 fdai_init_cloud_endpoints
 ARM_ENDPOINT="$FDAI_ARM_ENDPOINT"
+[[ "$RUNTIME" != "aca" ]] || fdai_ready_version "$SUB_ID" "$RG" "$IMAGE_TAG" || exit 1
 PG_DNS_SUFFIX="$FDAI_PG_DNS_SUFFIX"
 
 # resolve_existing_rg_region -> prints RG location; rc 3 when the RG does not exist; exits on read failure
@@ -5320,7 +5322,12 @@ if [[ -n "$APP_ID" ]]; then
   _ENTRA_APP_JSON="$(az ad app show --id "$APP_ID" -o json 2>/dev/null || true)"
   OBJ_ID="$(printf '%s' "$_ENTRA_APP_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
   if can_auto_skip_stage; then
-    if [[ -z "$OBJ_ID" || "${FDAI_SKIP_ENTRA_GRAPH_MUTATION:-0}" == "1" ]]; then
+    if [[ -z "$OBJ_ID" ]]; then
+      # An account without directory read access gets the same empty answer as a wrong App ID.
+      _ENTRA_STAGE_SKIPPED=1
+      echo "[deploy-console-azure] Skipping stage entra_app (not verified: this account could not read an Entra app with appId=${APP_ID})."
+      echo "WARNING: check that the App ID exists. An account that can read the directory runs: az ad app show --id ${APP_ID} --query displayName -o tsv" >&2
+    elif [[ "${FDAI_SKIP_ENTRA_GRAPH_MUTATION:-0}" == "1" ]]; then
       _ENTRA_STAGE_SKIPPED=1
       echo "[deploy-console-azure] Skipping stage entra_app (verified: pre-provisioned Entra app '${ENTRA_APP_NAME}', appId=${APP_ID})."
     elif az ad sp show --id "$APP_ID" >/dev/null 2>&1; then

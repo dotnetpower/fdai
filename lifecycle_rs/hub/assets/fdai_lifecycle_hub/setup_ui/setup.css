@@ -397,6 +397,9 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .dry-run-card { display: flex; flex-direction: column; gap: 12px; border-color: color-mix(in srgb, var(--setup-success) 30%, var(--setup-rule)); }
 .dry-run-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; }
 .dry-run-title-group { display: inline-flex; align-items: center; gap: 9px; }
+.dry-run-card[data-must-fix="true"] { border-color: color-mix(in srgb, var(--setup-warning) 45%, var(--setup-rule)); }
+.dry-run-card[data-must-fix="true"] .dry-run-check { background: var(--setup-warning); }
+.dry-run-card[data-must-fix="true"] .dry-run-check::after { content: "!"; width: auto; height: auto; border: 0; transform: none; color: var(--setup-on-success); font-weight: 700; font-size: 14px; line-height: 1; }
 .dry-run-check { position: relative; display: inline-grid; place-items: center; width: 22px; height: 22px; flex: 0 0 22px; border-radius: 50%; background: var(--setup-success); }
 .dry-run-check::after { content: ""; width: 5px; height: 9px; border-right: 2px solid var(--setup-on-success); border-bottom: 2px solid var(--setup-on-success); transform: rotate(42deg) translate(-1px, -1px); }
 .dry-run-copy { margin: 0; max-width: none; font-size: 13px; line-height: 1.5; color: var(--setup-muted); }
@@ -600,6 +603,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
   .wizard-header, .step-pane { padding: 14px; }
   #notice { margin: 12px 14px 0; }
   .status-section, .decision-column > section, .perm-strip { padding: 12px; }
+  .perm-strip-bar { grid-template-columns: minmax(0, 1fr); justify-items: start; gap: 6px; }
+  .perm-strip-summary > .muted { min-width: 0; overflow-wrap: anywhere; }
   .provision-stage { grid-template-columns: 20px minmax(0, 1fr); }
   .stage-right { grid-column: 2; justify-content: flex-start; }
   .metadata > div, .review-metadata > div { grid-template-columns: 1fr; gap: 2px; }
@@ -663,7 +668,7 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .naming-tc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px; margin-top: 8px; }
 .naming-tc-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--setup-subtle); }
 .naming-tc-grid input { padding: 5px 8px; font-size: 13px; font-family: var(--setup-mono, monospace); }
-.naming-preview-wrap { margin-top: 6px; border: 1px solid var(--setup-rule); border-radius: 6px; overflow: hidden; }
+.naming-preview-wrap { margin-top: 6px; border: 1px solid var(--setup-rule); border-radius: 6px; overflow-x: auto; }
 .naming-preview-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--setup-shade); font-size: 13px; border-bottom: 1px solid var(--setup-rule); }
 .naming-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .naming-table th, .naming-table td { padding: 7px 10px; text-align: left; border-bottom: 1px solid var(--setup-rule); vertical-align: middle; }
@@ -674,7 +679,8 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .setup-wizard-root .naming-global-tag { display: inline-flex; align-items: center; padding: 0 5px; border-radius: 4px; background: var(--setup-active); color: var(--setup-accent); font-size: 10px; font-weight: 600; }
 .setup-wizard-root .naming-len-cell { font-family: var(--setup-mono); font-size: 11px; color: var(--setup-muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .setup-wizard-root .naming-len-cell.is-over { color: var(--setup-danger); font-weight: 700; }
-.naming-row-input { width: 100%; min-width: 170px; padding: 4px 8px; font-family: var(--setup-mono, monospace); font-size: 13px; }
+/* The table class is needed: the general input rule of the wizard is stronger than one class. */
+.naming-table .naming-row-input { width: 100%; min-width: 290px; padding: 4px 8px; font-family: var(--setup-mono, monospace); font-size: 13px; }
 .naming-row-input[aria-invalid="true"] { border-color: var(--setup-danger); }
 .naming-status-ok { color: var(--setup-success); font-weight: 600; white-space: nowrap; font-size: 12px; }
 .naming-status-err { color: var(--setup-danger); font-weight: 600; font-size: 12px; white-space: nowrap; }

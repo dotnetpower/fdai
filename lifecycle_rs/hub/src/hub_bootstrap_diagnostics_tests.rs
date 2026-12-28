@@ -1325,3 +1325,25 @@ fn a_missing_or_older_version_fails_before_the_plan() {
     // An unread catalog says nothing about the version.
     assert_eq!(detail(Some("9.9.9"), &[], None), None);
 }
+
+#[test]
+fn a_policy_that_the_setup_meets_needs_no_action_and_a_conflict_names_the_value() {
+    let mut pol = crate::hub_bootstrap_policy_inspector::ReadOnlyPolicyInspection::not_measured("x");
+    pol.status = String::from("measured");
+    pol.tag_or_naming_restricted = true;
+    assert!(!pol.is_met_when_plan_has_no_conflict(), "a tag rule without known keys needs a look");
+    pol.required_tags = vec![String::from("env"), String::from("owner")];
+    pol.allowed_tag_values = [(String::from("env"), vec![String::from("prd"), String::from("dev")])].into();
+    assert!(pol.is_met_when_plan_has_no_conflict());
+    let judge = |tags: &[(&str, &str)]| {
+        let tags: std::collections::BTreeMap<String, String> = tags.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+        crate::hub_bootstrap_policy_inspector::evaluate_plan_against_policy("koreacentral", "production", "console", "full-private", &tags, &pol)
+            .map(|c| (c.setup_text(&tags, true), c.setup_text(&tags, false)))
+    };
+    assert_eq!(judge(&[("env", "prd"), ("owner", "me")]), None);
+    let (ko, en) = judge(&[("env", "prod")]).unwrap();
+    assert!(ko.contains("env=prod (허용 값: prd, dev)") && ko.contains("owner 없음"), "{ko}");
+    assert!(en.contains("env=prod (allowed: prd, dev)") && en.contains("owner is missing"), "{en}");
+    pol.local_auth_disabled_mandated = true;
+    assert!(!pol.is_met_when_plan_has_no_conflict(), "the plan check does not cover this rule");
+}

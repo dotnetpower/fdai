@@ -1003,6 +1003,24 @@ pub fn record_bootstrap_completion(
     }
 }
 
+/// Reads from Azure which FDAI version runs in a resource group. `None` when no FDAI runs there, or when
+/// the version cannot be told: an AKS installation, or a digest that Release Hub does not list.
+pub(crate) async fn read_installed_release(hub: &LifecycleHubState, subscription_id: &str, resource_group: &str) -> Option<String> {
+    let args = ["containerapp", "list", "--subscription", subscription_id, "-g", resource_group, "-o", "json", "--only-show-errors"];
+    let raw = run_az_stdout(&args, 25).await.ok()?;
+    let release = |versions: &BTreeMap<String, String>| {
+        parse_aca_discovery_json(&raw, subscription_id, versions).into_iter().find_map(|i| i.current_release)
+    };
+    if let Some(version) = release(&BTreeMap::new()) {
+        return Some(version);
+    }
+    // An update pins the images by digest, and only Release Hub knows the version of a digest.
+    if !raw.contains("@sha256:") {
+        return None;
+    }
+    release(&fetch_catalog_digest_map_best_effort(&resolve_https_release_hub_url(hub)).await)
+}
+
 async fn fetch_catalog_digest_map_best_effort(hub_url: &str) -> BTreeMap<String, String> {
     let url = format!("{}/v1/catalog/export", hub_url.trim_end_matches('/'));
     let fut = fetch_http_get_bounded(&url, MAX_CATALOG_LOOKUP_BYTES);
@@ -1014,7 +1032,7 @@ async fn fetch_catalog_digest_map_best_effort(hub_url: &str) -> BTreeMap<String,
     }
 }
 
-async fn run_az_stdout(args: &[&str], timeout_secs: u64) -> Result<String, String> {
+pub(crate) async fn run_az_stdout(args: &[&str], timeout_secs: u64) -> Result<String, String> {
     let mut cmd = Command::new("az");
     cmd.args(args)
         .stdin(Stdio::null())

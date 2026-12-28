@@ -1557,34 +1557,16 @@ pub fn resolve_planned_resources_with_network(
     rows
 }
 
+/// Naming flags for the command that the review shows. They name every resource, as the real run does,
+/// because no single flag carries the environment code or the templates.
 #[must_use]
-pub fn format_equivalent_cli_naming_suffix(naming: &NamingConvention) -> String {
-    if !naming.is_custom_active() {
+pub fn format_equivalent_cli_naming_suffix(naming: &NamingConvention, planned: &[PlannedResourceName]) -> String {
+    let mut argv = Vec::new();
+    // An invalid name is shown in the name table, and such a plan cannot start.
+    if append_naming_cli_args(&mut argv, naming, planned).is_err() {
         return String::new();
     }
-    let mut out = String::from(" --allow-custom-naming");
-    if !naming.org_code.is_empty() {
-        out.push_str(&format!(" --naming-org {}", naming.org_code));
-    }
-    if !naming.system_code.is_empty() {
-        out.push_str(&format!(" --naming-system {}", naming.system_code));
-    }
-    if !naming.workload_code.is_empty() {
-        out.push_str(&format!(" --naming-workload {}", naming.workload_code));
-    }
-    if !naming.mgmt_code.is_empty() {
-        out.push_str(&format!(" --naming-mgmt {}", naming.mgmt_code));
-    }
-    if !naming.zone_code.is_empty() {
-        out.push_str(&format!(" --naming-zone {}", naming.zone_code));
-    }
-    if !naming.prefix.is_empty() {
-        out.push_str(&format!(" --naming-prefix {}", naming.prefix));
-    }
-    if !naming.postfix.is_empty() {
-        out.push_str(&format!(" --naming-postfix {}", naming.postfix));
-    }
-    out
+    argv.iter().map(|a| format!(" {a}")).collect()
 }
 
 #[must_use]
