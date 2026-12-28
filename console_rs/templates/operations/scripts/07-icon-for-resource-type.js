@@ -707,77 +707,12 @@
         const isExplicitInvestigating = !isResolved && !needsApproval && !isMitigating && !isVerifying && lifecycleLow === "investigating";
         const isActionReview = !isRecovered && !needsApproval && !isMitigating && !isVerifying && !isExplicitInvestigating && (isReclassified || isRuleConfirmed || lifecycleLow === "review");
         const leadActorKo = hActor(realAgents[0] || "Heimdall");
-        const phases = liteMode
-          ? (isRecovered
-              ? [
-                  { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadActorKo },
-                  { n: "2. 조치 가이드", st: "done", badge: "확인 완료", tone: "live", who: "운영자 · CLI/Terraform" },
-                  { n: "3. 해소 재검증", st: "done", badge: "검증됨", tone: "live", who: "상태 재검증 · 자동 수집" },
-                ]
-              : isVerifying
-                ? [
-                    { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadActorKo },
-                    { n: "2. 조치 가이드", st: "done", badge: "적용 완료", tone: "live", who: "운영자 · CLI/Terraform" },
-                    { n: "3. 해소 재검증", st: "current", badge: "효과 확인 중", tone: "sre", who: "상태 재검증 · 자동 수집" },
-                  ]
-                : isMitigating
-                  ? [
-                      { n: "1. 탐지·관측", st: "done", badge: "완료", tone: "live", who: leadActorKo },
-                      { n: "2. 조치 가이드", st: "current", badge: "대응 진행 중", tone: "sre", who: "운영자 · CLI/Terraform" },
-                      { n: "3. 해소 재검증", st: "wait", badge: "예정", tone: "neutral", who: "상태 재검증 · 자동 수집" },
-                    ]
-                  : isActionReview
-                    ? [
-                        { n: "1. 탐지·관측", st: "done", badge: "규칙 확인", tone: "live", who: leadActorKo },
-                        { n: "2. 조치 가이드", st: "current", badge: "조치 검토", tone: sevMeta.tone, who: "CLI · Terraform 준비됨" },
-                        { n: "3. 해소 재검증", st: "wait", badge: "대기", tone: "neutral", who: "상태 재검증 · 자동 수집" },
-                      ]
-                    : [
-                        { n: "1. 탐지·관측", st: "current", badge: "조사 중", tone: sevMeta.tone, who: leadActorKo },
-                        { n: "2. 조치 가이드", st: "wait", badge: "준비 시", tone: "neutral", who: "운영자 · CLI/Terraform" },
-                        { n: "3. 해소 재검증", st: "wait", badge: "예정", tone: "neutral", who: "상태 재검증 · 자동 수집" },
-                      ])
-          : (isRecovered
-              ? [
-                  { n: "1. 조사", st: "done", badge: "완료", tone: "live", who: leadActorKo },
-                  { n: "2. 승인", st: "done", badge: "해당 완료", tone: "live", who: hActor("Var") },
-                  { n: "3. 대응", st: "done", badge: "완료", tone: "live", who: hActor("Thor") },
-                  { n: "4. 검증", st: "done", badge: "검증됨", tone: "live", who: "효과 검증기 · 운영 이력" },
-                ]
-              : needsApproval
-                ? [
-                    { n: "1. 조사", st: "done", badge: "수집됨", tone: "live", who: leadActorKo },
-                    { n: "2. 승인", st: "current", badge: "승인 대기", tone: "human", who: hActor("Var") },
-                    { n: "3. 대응", st: "wait", badge: "대기", tone: "neutral", who: hActor("Thor") },
-                    { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
-                  ]
-                : isMitigating
-                  ? [
-                      { n: "1. 조사", st: "done", badge: "수집됨", tone: "live", who: leadActorKo },
-                      { n: "2. 승인", st: "done", badge: "확인됨", tone: "live", who: hActor("Var") },
-                      { n: "3. 대응", st: "current", badge: "조치 중", tone: "sre", who: hActor("Thor") },
-                      { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
-                    ]
-                  : isVerifying
-                    ? [
-                        { n: "1. 조사", st: "done", badge: "수집됨", tone: "live", who: leadActorKo },
-                        { n: "2. 승인", st: "done", badge: "확인됨", tone: "live", who: hActor("Var") },
-                        { n: "3. 대응", st: "done", badge: "완료", tone: "live", who: hActor("Thor") },
-                        { n: "4. 검증", st: "current", badge: "효과 확인 중", tone: "sre", who: "효과 검증기 · 운영 이력" },
-                      ]
-                    : isActionReview
-                      ? [
-                          { n: "1. 조사", st: "done", badge: "규칙 확인", tone: "live", who: leadActorKo },
-                          { n: "2. 조치·승인", st: "current", badge: "조치 검토", tone: sevMeta.tone, who: `권장안 준비 · ${hActor("Var")}` },
-                          { n: "3. 대응", st: "wait", badge: "대기", tone: "neutral", who: hActor("Thor") },
-                          { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
-                        ]
-                      : [
-                          { n: "1. 조사", st: "current", badge: "조사 중", tone: sevMeta.tone, who: leadActorKo },
-                          { n: "2. 승인", st: "wait", badge: "필요 시", tone: "neutral", who: hActor("Var") },
-                          { n: "3. 대응", st: "wait", badge: "대기", tone: "neutral", who: hActor("Thor") },
-                          { n: "4. 검증", st: "wait", badge: "예정", tone: "neutral", who: "효과 검증기 · 운영 이력" },
-                        ]);
+        const ending = isRecovered ? opsIncidentEnding(it) : "";
+        const phases = opsIncidentPhases({
+          stage: isRecovered ? "resolved" : needsApproval ? "approval" : isMitigating ? "responding" : isVerifying ? "verifying" : isActionReview ? "review" : "investigating",
+          lite: liteMode, lead: leadActorKo, tone: sevMeta.tone, ending, linkedHil: linkedHilRef,
+          byPerson: opsStateSetByPerson(it), approver: hActor("Var"), executor: hActor("Thor"),
+        });
         const sevRank = sev === "critical" ? 1 : (sev === "high" ? 2 : (sev === "medium" ? 3 : 4));
         const cleanTimeline = timeline.map((ev, tIdx) => ({
           ...ev,
@@ -795,15 +730,17 @@
               : (isVerifying
                 ? "효과 확인 중"
                 : (isActionReview ? "조치 검토" : "조사 중"))));
-        const checklistItems = isRuleConfirmed
+        const checklistItems = isRecovered
+          ? opsClosedChecklist(ending, leadActorKo)
+          : isRuleConfirmed
           ? [
               { done: true, label: "장애 탐지 및 규칙 미준수 확인", owner: leadActorKo },
               { done: true, label: "권장 조치안(Dry-Run · az CLI · Terraform) 준비", owner: "조치 가이드" },
-              { done: isRecovered, label: liteMode ? "조치 적용 및 상태 재검증" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 재검증" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
             ]
           : [
               { done: true, label: "장애 목록 반영 확인", owner: leadActorKo },
-              { done: isRecovered, label: liteMode ? "조치 적용 및 상태 재검증" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 재검증" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
             ];
         return {
           id,
@@ -814,6 +751,7 @@
           sevRank,
           isRuleConfirmed,
           isReclassified,
+          ending,
           liteMode,
           ruleId: rawRuleId,
           policyDefinitionId: it.policy_definition_id || "",
@@ -853,7 +791,7 @@
           hypothesis: hypothesisKo,
           causeAnalyzed,
           recommendedAction: isRecovered
-            ? "사후 효과 확인 및 기준선 유지 확인 완료"
+            ? OPS_INCIDENT_ENDINGS[ending].next[0]
             : (liteMode
               ? "아래 권장 조치안(az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요."
               : (isRuleConfirmed

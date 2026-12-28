@@ -61,3 +61,6 @@ pub use part3_outcomes::{
     fetch_llm_cost, fetch_outcomes, fetch_verticals, resolve_baseline_outcome_display,
     OutcomeRuleDisplay,
 };
+
+#[cfg(test)]
+mod llm_cost_pg_tests;

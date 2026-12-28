@@ -145,8 +145,8 @@
           moreHref: "/overview/resources?status=failed",
           moreLabel: "전체 보기",
           items: [
-            { icon: "/azure-icons/monitor.svg", title: "pe-fdai-events-wus2", sub: "프라이빗 엔드포인트 · rg-vm-wus2", href: "/overview/resources?status=failed" },
-            { icon: "/azure-icons/monitor.svg", parent: "pe-fdai-events-wus2", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-wus2", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/monitor.svg", title: "pe-events-example", sub: "프라이빗 엔드포인트 · rg-vm-example", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/monitor.svg", parent: "pe-events-example", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-example", href: "/overview/resources?status=failed" },
           ],
         },
       ],
@@ -624,7 +624,7 @@
         codeBlock: {
           title: "rca_evidence_bundle.json",
           lang: "json",
-          code: "{\n  \"case_id\": \"RCA-2026-041\",\n  \"hypothesis_rank\": 1,\n  \"confidence\": 0.88,\n  \"falsification_passed\": true,\n  \"root_resource\": \"pe-fdai-events-wus2/zg-servicebus\"\n}",
+          code: "{\n  \"case_id\": \"RCA-2026-041\",\n  \"hypothesis_rank\": 1,\n  \"confidence\": 0.88,\n  \"falsification_passed\": true,\n  \"root_resource\": \"pe-events-example/zg-servicebus\"\n}",
         },
       },
       quickActions: [
@@ -654,7 +654,7 @@
         {
           role: "agent",
           agent: "Bragi · 실측 온톨로지 근거",
-          text: "실측 인벤토리 기준 프로비저닝 실패 7건 중 프라이빗 엔드포인트 2건(pe-fdai-postgres-current-vm-wus2, pe-fdai-events-wus2 / zg-servicebus)이 하위 서비스 연결에 직접 영향을 줍니다.",
+          text: "실측 인벤토리 기준 프로비저닝 실패 7건 중 프라이빗 엔드포인트 2건(pe-postgres-example, pe-events-example / zg-servicebus)이 하위 서비스 연결에 직접 영향을 줍니다.",
           routes: [
             { label: "실패 리소스 7건 점검", href: "/overview/resources?status=failed" },
             { label: "온톨로지 영향 탐색", href: "/governance/ontology" },
@@ -956,8 +956,8 @@
           moreHref: "/overview/resources?status=failed",
           moreLabel: "전체 보기",
           items: [
-            { icon: "/azure-icons/monitor.svg", title: "pe-fdai-postgres-current-vm-wus2", sub: "프라이빗 엔드포인트 · rg-fdai-vm-private-access-wus2", href: "/overview/resources?status=failed" },
-            { icon: "/azure-icons/monitor.svg", parent: "pe-fdai-events-wus2", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-wus2", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/monitor.svg", title: "pe-postgres-example", sub: "프라이빗 엔드포인트 · rg-private-access-example", href: "/overview/resources?status=failed" },
+            { icon: "/azure-icons/monitor.svg", parent: "pe-events-example", title: "zg-servicebus", sub: "프라이빗 DNS 영역 그룹 · rg-vm-example", href: "/overview/resources?status=failed" },
           ],
           overflowLabel: "외 5건 더 보기",
           overflowHref: "/overview/resources?status=failed",

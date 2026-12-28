@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::overview::CURRENT_INCIDENT_PREDICATE_SQL;
 
 pub(crate) fn short_scope_label_ko(raw: &str) -> String {
     let trimmed = raw.trim();
@@ -102,17 +103,20 @@ pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
 }
 
 pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
-    let counts_sql = "SELECT \
+    // Older versions of an incident are not further incidents.
+    let counts_sql = format!(
+        "SELECT \
         (SELECT count(*) FROM audit_log), \
         (SELECT count(*) FROM process_event), \
-        (SELECT count(*) FROM operator_incident_projection), \
+        (SELECT count(*) FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}), \
         (SELECT count(*) FROM operational_state_transition), \
         (SELECT count(*) FROM operational_retention_policy), \
         (SELECT count(*) FROM browser_evidence_artifact), \
-        (SELECT count(*) FROM conversation_outbound_delivery)";
+        (SELECT count(*) FROM conversation_outbound_delivery)"
+    );
 
     let (counts_res, head_res, (ontology_resources, available_scopes)) = tokio::join!(
-        db.query_single_readonly(counts_sql),
+        db.query_single_readonly(&counts_sql),
         check_head_integrity(db, 25),
         fetch_connected_scopes(db),
     );

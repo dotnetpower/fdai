@@ -997,7 +997,7 @@ async fn overview_clean_resource_routes_serve_resources_and_redirect_aliases() {
 #[test]
 fn operating_outcomes_resolve_scope_refs_and_distinct_rule_titles() {
     let vm_scope_ref = "resource:scope-ddcc51d93c16973d/resource-group/rg-fdai-cg17-sec/providers/microsoft.compute/virtualmachines/cg-sec-18";
-    let rg_scope_ref = "scope-ddcc51d93c16973d/resource-group/rg-vm-wus2";
+    let rg_scope_ref = "scope-ddcc51d93c16973d/resource-group/rg-vm-example";
     let sub_scope_ref = "scope-ddcc51d93c16973d/subscription/00000000-0000-0000-0000-000000000001";
 
     assert_eq!(

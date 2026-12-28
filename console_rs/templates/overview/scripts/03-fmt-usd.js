@@ -1101,6 +1101,7 @@
           set("ovLlmTierT0", stateLabel);
           set("ovLlmTierT1", stateLabel);
           set("ovLlmTierT2", stateLabel);
+          set("ovLlmTierNone", stateLabel);
           sec.querySelectorAll("aside .ov-inspector-card:first-child .ov-bar-fill").forEach((b) => { b.style.width = "0%"; });
           sec.querySelectorAll("aside .ov-inspector-card:nth-child(2) .insp-kv strong").forEach((s, idx) => {
             if (idx < 3) s.textContent = stateLabel;

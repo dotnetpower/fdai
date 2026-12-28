@@ -1406,7 +1406,7 @@ pub async fn query_chat_evidence_with_form(
             && (!recent_changes.is_empty() || !newest_resource_updated_at.is_empty()))
         || (!keywords.is_empty() && !matched_resources.is_empty());
     // Only populate generic recent-resource samples when the user did NOT ask about a specific
-    // resource/keyword. Never substitute unrelated resources (e.g. avatar-worker-01) when a
+    // resource/keyword. Never substitute unrelated resources (e.g. vm-worker-01) when a
     // specific target such as `firewall` has 0 direct matches in ontology_resource.
     if matched_resources.is_empty()
         && !form_verified_absence

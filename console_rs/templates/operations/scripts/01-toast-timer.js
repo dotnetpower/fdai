@@ -987,7 +987,7 @@
       // Defender for Cloud and Azure security recommendations
       const postureKo = opsPostureTitleKo(stripped);
       if (postureKo) {
-        // Preserve trailing resource name if present like "(kv-fdairh2610-release)" on non-scope titles
+        // Preserve trailing resource name if present like "(kv-example-release)" on non-scope titles
         const resTail = stripped.match(/\(([a-z0-9][a-z0-9._-]{2,})\)$/i);
         return resTail && !/^scope-/i.test(resTail[1]) ? `${postureKo} · ${resTail[1]}` : postureKo;
       }
