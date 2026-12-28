@@ -1403,12 +1403,12 @@
   }
 
   const FULLBLEED_PANELS = new Set([
-    "ontology", "architecture", "blast-radius", "workflow-builder",
+    "ontology", "architecture", "workflow-builder",
     "rules", "agents", "pantheon", "agent-activity",
     "conversation-search"
   ]);
   const WIDE_GRAPH_AUTODOCK_PANELS = new Set([
-    "agents", "pantheon", "blast-radius", "workflow-builder"
+    "agents", "pantheon", "workflow-builder"
   ]);
 
   function autoDockWideGraphInspector(panelId) {

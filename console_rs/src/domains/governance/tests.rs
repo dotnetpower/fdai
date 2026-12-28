@@ -1137,8 +1137,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     );
     // Wave 7 (R061-R070) visualization polish: unmeasured tracks, KG arrows/dimming, empty-zone cards, 3-way sync, preserveAspectRatio
     assert!(
-        html.contains("cs-track-unmeasured"),
-        "0-event ratio/progress bars must use .cs-track-unmeasured"
+        html.contains(".gc-bar.is-empty"),
+        "0-event ratio bars must be drawn empty"
     );
     assert!(
         html.contains("kg-arr-live"),

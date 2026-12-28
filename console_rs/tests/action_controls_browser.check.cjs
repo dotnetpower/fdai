@@ -161,10 +161,11 @@ async function refresh(browser, origin) {
 async function modes(browser, origin) {
   const state = controls();
   const p = await open(browser, origin, { state, apply: (b) => { state.actions.find((a) => a.action_type === b.action_type).mode = b.mode; } }, { query: "?item=ops.scale-in" });
-  await says(p, "#promoDetailName", "처리 용량 줄이기");
+  await says(p, "#fdaiDrawerTitle", "처리 용량 줄이기");
   check("a linked action that is not ready cannot be turned on, with the reason", (await p.isDisabled("#promoModeBtn"))
     && /38건 더 필요[\s\S]*95%/.test(await p.textContent("#promoModeWhy")), await p.textContent("#promoModeActions"));
-  await p.click('[data-promo-filter="ready"]');
+  await p.click("#fdaiDrawerClose");
+  await p.locator("#govPromoFilters button", { hasText: "켤 수 있음" }).click();
   check("the filter shows only what can be turned on", (await p.locator("[data-promo-id]").count()) === 1);
   await p.click(`[data-promo-id="${TLS}"]`);
   await p.click("#promoModeBtn");
@@ -177,6 +178,7 @@ async function modes(browser, origin) {
   await p.click("#promoModeBtn");
   await answer(p, "취소");
   await says(p, "#promoModeMessage", "관찰 전용으로 되돌렸습니다");
+  check("the open details follow the change", (await p.innerText("#fdaiDrawerMeta")).includes("켤 수 있음"), await p.innerText("#fdaiDrawerMeta"));
   check("both changes name the action and the mode", p.sent.map(([, b]) => `${b.action_type}:${b.mode}`).join() === `${TLS}:enforce,${TLS}:shadow`, JSON.stringify(p.sent));
   await close(p, "modes");
 }
@@ -394,8 +396,8 @@ async function noState(browser, origin) {
   check("without Core no state and no button is shown", (await p.locator("#actStopBtn, #promoModeBtn").count()) === 0
     && (await p.getAttribute("[data-promo-id]", "data-promo-state")) === "unknown", await p.innerText("#actStopCard"));
   check("without Core no number is shown", !/\d+\/\d+/.test(await p.innerText("#govPromoList")), await p.innerText("#govPromoList"));
-  const history = await p.locator("#promoAuditHistory").evaluate((n) => [...n.children].map((li) => li.textContent).join("\n"));
-  check("the history says what changed, by whom and why", /최소 TLS 버전 설정.*실제 변경 켬 · Kim · enough\n.*모든 변경 중지.*Lee · outage$/.test(history), history);
+  const history = await p.locator("#promoAuditHistory").textContent();
+  check("the history says what changed, by whom and why", /최소 TLS 버전 설정.*실제 변경 켬 · Kim · enough.*모든 변경 중지.*Lee · outage/.test(history), history);
   check("without Core no schedule and no button is shown", (await p.locator("#actPythonStore, #actPythonList li").count()) === 0
     && (await p.innerText("#actPythonNote")).includes("연결할 수 없거나"), await p.innerText("#actPython"));
   fx.python = python();
@@ -409,6 +411,25 @@ async function noState(browser, origin) {
   await close(p, "no state");
 }
 
+/** The stored list has the same numbers as Core, so it still says what each action does. */
+async function storedState(browser, origin) {
+  const row = (action_type_name, extra) => ({ action_type_name, current_mode: "shadow", ready: false, executable: true, sample_count: 12, agreed_count: 9, accuracy: 0.75, shadow_days: 3, min_shadow_samples: 50, min_accuracy: 0.95, min_shadow_days: 14, ...extra });
+  const fx = { down: "core_unreachable", stored: { measurement_state: "measured", data: { rows: [row(TLS), row("ops.start-vm", { current_mode: "enforce" })], audit_history: [] } } };
+  const p = await open(browser, origin, fx, { query: `?item=${TLS}` });
+  await says(p, "#fdaiDrawerTitle", "최소 TLS 버전 설정");
+  check("a link opens its details without Core", /12건 \/ 최소 50건/.test(await p.innerText("#fdaiDrawerPanel")), await p.innerText("#fdaiDrawerPanel"));
+  check("without Core the details say why nothing can be changed", (await p.innerText("#promoModeNote")).includes("바꿀 수 없습니다") && (await p.locator("#promoModeBtn").count()) === 0);
+  await p.click("#fdaiDrawerClose");
+  const states = await p.locator("[data-promo-id]").evaluateAll((all) => all.map((n) => n.dataset.promoState).join());
+  check("the stored state is shown", states === "on,watch", states);
+  check("the list says that it is a record and offers a retry", /저장된 기록[\s\S]*다시/.test(await p.innerText("#govPromoNotice")), await p.innerText("#govPromoNotice"));
+  fx.state = controls();
+  await p.locator("#govPromoNotice button").click();
+  await p.waitForSelector("#actStopBtn");
+  check("the retry removes the notice", (await p.innerText("#govPromoNotice")) === "" && (await p.locator("[data-promo-id]").count()) === 4);
+  await close(p, "stored state");
+}
+
 async function englishAndNarrow(browser, origin) {
   const fx = { state: controls(), python: python(), machines: [{ id: VM, name: "vm-a", resource_group: "rg-a" }], compared: COMPARED, english: true };
   const p = await open(browser, origin, fx, { width: 390 });
@@ -418,6 +439,7 @@ async function englishAndNarrow(browser, origin) {
   const panel = await p.innerText('[data-panel-id="promotion-gates"]');
   check("the English page has no Korean", !HANGUL.test(panel), panel.match(/.*[\uAC00-\uD7A3].*/)?.[0]);
   check("the page fits 390 px", await fits());
+  check("every state label stays on one line at 390 px", await p.$$eval(".gc-act > .cs-badge", (all) => all.length > 0 && all.every((one) => one.getBoundingClientRect().height < 32)));
   await p.keyboard.press("Escape");
   await p.selectOption("#actDraftList select", TLS);
   await p.locator("#actDraftList button").nth(1).click();
@@ -431,7 +453,7 @@ async function englishAndNarrow(browser, origin) {
   }
   await p.click(`[data-promo-id="${TLS}"]`);
   await p.click("#promoModeBtn");
-  const detail = await p.locator("#promoDetailName").evaluate((n) => n.closest("aside").innerText);
+  const detail = await p.innerText("#fdaiDrawerPanel");
   check("the English detail has no Korean", !HANGUL.test(detail), detail.match(/.*[\uAC00-\uD7A3].*/)?.[0]);
   check("the detail fits 390 px", await fits());
   fx.python.schedules[1].reason = "디스크를 확인합니다";
@@ -467,9 +489,14 @@ async function main() {
     console.error(`needs-infrastructure: ${err.message}`);
     process.exit(2);
   }
-  for (const scenario of [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, budgets, objectives, whatIf, schedules, storeAndPlan, refusals, noState, englishAndNarrow]) {
-    await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));
-  }
+  // Each scenario has its own page, so four of them run at the same time.
+  const waiting = [stopAndAllow, refresh, modes, eventsAndDrafts, learnedRules, budgets, objectives, whatIf, schedules, storeAndPlan, refusals, noState, storedState, englishAndNarrow];
+  const work = async () => {
+    for (let scenario = waiting.shift(); scenario; scenario = waiting.shift()) {
+      await scenario(browser, origin).catch((err) => failures.push(`${scenario.name}: ${err.message}`));
+    }
+  };
+  await Promise.all([work(), work(), work(), work()]);
   await browser.close();
   server.close();
   console.log(`${passed} passed, ${failures.length} failed`);

@@ -121,13 +121,15 @@ use exemptions_and_gates_p1::{
 };
 pub use exemptions_and_gates_p1::{
     create_governance_exemption, fetch_architecture, fetch_scope,
-    fetch_trust_routing, list_candidate_rules, list_governance_exemptions, promote_candidate_rule,
+    list_candidate_rules, list_governance_exemptions, promote_candidate_rule,
     register_candidate_rule, revoke_governance_exemption, validate_governance_exemption_request,
     CandidateRuleCreateReq, CandidateRulePromoteReq, GovernanceExemptionCreateReq,
 };
 pub(crate) use exemptions_and_gates_p1::EXEMPTION_STATUS_SQL;
 pub(crate) use blast_radius::impact_runs_to_holder;
-pub use blast_radius::fetch_blast_radius;
+pub use blast_radius::{fetch_blast_radius, fetch_blast_radius_list};
+mod trust_routing;
+pub use trust_routing::fetch_trust_routing;
 mod exemptions_and_gates_p2;
 pub use exemptions_and_gates_p2::{
     fetch_promotion_gates, load_workflow_drafts_map, validate_workflow_draft_static,

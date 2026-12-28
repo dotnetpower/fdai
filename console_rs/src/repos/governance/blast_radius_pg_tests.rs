@@ -140,7 +140,10 @@ async fn every_affected_subscription_counts_although_the_list_is_a_sample() {
         )
         .await;
     let impact = fetch_blast_radius(&graph.db, Some("scope-1/acr"), Some(3)).await;
+    let whole = fetch_blast_radius_list(&graph.db, Some("scope-1/acr"), Some(3), true).await;
     graph.remove().await;
+    assert_eq!(whole["affected_resources"].as_array().expect("whole list").len(), 61);
+    assert_eq!(whole["affected_resources_truncated"], false);
     assert_eq!(impact["total_affected"], 61);
     assert_eq!(impact["affected_resources"].as_array().expect("list").len(), 45);
     assert_eq!(impact["affected_resources_truncated"], true);

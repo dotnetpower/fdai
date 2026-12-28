@@ -308,9 +308,7 @@
       window.addEventListener("fdai:timezone-change", (ev) => {
         window.__govActiveTimezone = ev?.detail?.tz || ev?.detail?.timezone || (window.fdaiTimezone && typeof window.fdaiTimezone.get === "function" ? window.fdaiTimezone.get() : "KST") || "KST";
         const pid = activeGovernancePanelId();
-        if (pid === "trust-routing" && window.__govTrustLastPayload && typeof hydrateLiveTrustRouting === "function") {
-          hydrateLiveTrustRouting(window.__govTrustLastPayload);
-        } else if (pid === "ontology") {
+        if (pid === "ontology") {
           if (window.__ontoSelectedNodeObj && typeof updateOntologyInspectorForNode === "function") {
             updateOntologyInspectorForNode(window.__ontoSelectedNodeObj, { exploreData: window.__ontoExploreLatest || null, isCenter: true });
           }
@@ -319,12 +317,8 @@
           hydrateLiveScope(window.__govScopeLastPayload);
         } else if (pid === "architecture" && typeof archLastPayload !== "undefined" && archLastPayload && typeof hydrateLiveArchitecture === "function") {
           hydrateLiveArchitecture(archLastPayload);
-        } else if (pid === "blast-radius" && typeof lastBlastPayload !== "undefined" && lastBlastPayload && typeof hydrateLiveBlastRadius === "function") {
-          hydrateLiveBlastRadius(lastBlastPayload);
         } else if (pid === "promotion-gates") {
           govActionControls.render();
-        } else if (pid === "change-policies" && window.__govChgPolicyLastPayload && typeof hydrateLiveChangePolicies === "function") {
-          hydrateLiveChangePolicies(window.__govChgPolicyLastPayload);
         } else if (pid === "workflow-builder" && typeof syncWorkflowStudioUi === "function") {
           syncWorkflowStudioUi(false, true);
         } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
@@ -464,8 +458,6 @@
       let selectedTitle = "";
       if (pid === "rules") selectedTitle = window.fdaiRulesSelectedTitle?.() || "";
       else if (pid === "documents") selectedTitle = document.getElementById("docPrevTitle")?.textContent?.trim() || "";
-      else if (pid === "promotion-gates") selectedTitle = document.getElementById("promoDetailName")?.textContent?.trim() || "";
-      else if (pid === "blast-radius") selectedTitle = govInspectorTitleOf("blastDetailInspector");
       else if (pid === "architecture") selectedTitle = govInspectorTitleOf("archDetailInspector");
       else if (pid === "workflow-builder") selectedTitle = govInspectorTitleOf("wfStepInspector");
       else if (pid === "ontology") {
@@ -628,7 +620,7 @@
       const selItem = selGetItem();
       applyingGovernanceUrlState = true;
       try {
-        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "promotion-gates": "govPromoSearch", "blast-radius": "blastAffSearch", "automation-blueprints": "govBpSearchInput" }[pid];
+        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "automation-blueprints": "govBpSearchInput" }[pid];
         const searchInput = searchId ? document.getElementById(searchId) : null;
         if (searchInput && searchInput.value !== (params.q || "")) {
           searchInput.value = params.q || "";
@@ -708,39 +700,6 @@
             const fBtn = document.getElementById("fdaiOntologyKgFocusToggle");
             if (fBtn && fBtn.getAttribute("aria-pressed") !== "true") fBtn.click();
           }
-        } else if (pid === "blast-radius") {
-          const hopNum = Number(params.hop || "1");
-          if ([1, 2, 3].includes(hopNum) && typeof applyBlastHopSelection === "function") {
-            applyBlastHopSelection(hopNum);
-          }
-          const ahSel = document.getElementById("blastAffHopFilter");
-          const ahVal = params.aff_hop || "all";
-          if (ahSel && ahSel.value !== ahVal) {
-            ahSel.value = ahVal;
-          }
-          const hiBtn = document.getElementById("blastHighImpactChip");
-          if (hiBtn) {
-            const wantHi = params.high_impact === "1" || params.high_impact === "true";
-            hiBtn.setAttribute("aria-pressed", String(wantHi));
-            hiBtn.classList.toggle("is-active", wantHi);
-          }
-          if (typeof window.__govRenderBlastAffectedRows === "function") window.__govRenderBlastAffectedRows();
-        } else if (pid === "change-policies") {
-          const modeSel = document.getElementById("govChgModeFilter");
-          const wantMode = params.mode || "all";
-          if (modeSel && Array.from(modeSel.options).some((o) => o.value === wantMode)) {
-            modeSel.value = wantMode;
-          }
-          if (typeof renderChangePolicyTemplates === "function") renderChangePolicyTemplates();
-        } else if (pid === "trust-routing") {
-          const tierVal = params.tier || "all";
-          const tBtn = document.querySelector(`#trustTierFilterGroup [data-trust-tier="${CSS.escape(tierVal)}"]`);
-          if (tBtn && !tBtn.classList.contains("is-active")) tBtn.click();
-          const pSel = document.getElementById("trustPeriodSelect");
-          const wantPeriod = params.period || "24h";
-          if (pSel && Array.from(pSel.options).some((o) => o.value === wantPeriod) && pSel.value !== wantPeriod) {
-            pSel.value = wantPeriod;
-          }
         } else if (pid === "scope") {
           const saSel = document.getElementById("govScopeActionFilter");
           const saVal = params.scope_action || "all";
@@ -755,9 +714,8 @@
           }
           if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
         } else if (pid === "promotion-gates") {
-          const gsVal = params.gate_state || "all";
-          const gsBtn = document.querySelector(`#govPromotionWorkbench [data-promo-filter="${CSS.escape(gsVal)}"]`);
-          if (gsBtn && !gsBtn.classList.contains("is-active")) gsBtn.click();
+          govActionControls.search(params.q || "");
+          govActionControls.setFilter(params.gate_state);
         } else if (pid === "workflow-builder") {
           const yamlEl = document.getElementById("wfYamlPreview");
           if (yamlEl) {
@@ -808,7 +766,7 @@
       } finally {
         applyingGovernanceUrlState = false;
       }
-      const targetItem = selItem || (pid === "architecture" ? params.node : (pid === "blast-radius" ? params.target : "")) || "";
+      const targetItem = selItem || (pid === "architecture" ? params.node : "") || "";
       return restoreSelection && !opts?.fromPulse ? applyDeepLinkSelection(pid, targetItem, opts) : Promise.resolve();
     }
 

@@ -955,7 +955,7 @@ pub(super) async fn api_governance_blast_radius(
             json!({ "domain": "governance", "error": governance_error_payload("invalid_query", msg) }),
         );
     }
-    let allowed = ["target", "hop", "risk_class", "subscription"];
+    let allowed = ["target", "hop", "risk_class", "subscription", "list"];
     let primary = build_upstream_path("/blast-radius", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
@@ -981,7 +981,8 @@ pub(super) async fn api_governance_blast_radius(
         move || async move {
             let target = params.get("target").map(String::as_str);
             let hop = query_usize(&params, "hop");
-            gov_repo::fetch_blast_radius(&db, target, hop).await
+            let whole = params.get("list").is_some_and(|list| list == "all");
+            gov_repo::fetch_blast_radius_list(&db, target, hop, whole).await
         },
     )
     .await

@@ -338,25 +338,11 @@
         const srcId = wbItem.getAttribute("data-wb-source-id") || wbItem.getAttribute("data-wb-title") || "";
         if (srcId && activeGovernancePanelId() === "github") selSetItem(`github:${srcId}`);
       }
-      const trustRow = e.target.closest("[data-trust-item]");
-      if (trustRow) {
-        const tid = trustRow.getAttribute("data-trust-item") || "";
-        trustRow.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === trustRow));
-        if (tid && activeGovernancePanelId() === "trust-routing") selSetItem(tid);
-        return;
-      }
       const scopeRow = e.target.closest("[data-scope-item]");
       if (scopeRow) {
         const sid = scopeRow.getAttribute("data-scope-item") || "";
         scopeRow.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === scopeRow));
         if (sid && activeGovernancePanelId() === "scope") selSetItem(sid);
-        return;
-      }
-      const blastAffRow = e.target.closest("[data-blast-aff-item]");
-      if (blastAffRow) {
-        const bid = blastAffRow.getAttribute("data-blast-aff-item") || "";
-        blastAffRow.closest("tbody")?.querySelectorAll("tr").forEach((tr) => tr.classList.toggle("is-selected", tr === blastAffRow));
-        if (bid && activeGovernancePanelId() === "blast-radius") selSetItem(bid);
         return;
       }
       const knowRow = e.target.closest("[data-knowledge-item]");

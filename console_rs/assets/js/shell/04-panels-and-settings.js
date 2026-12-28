@@ -1,7 +1,7 @@
   // Convert all 25 Group A (21) + Group B (4) panels to Full-Width Default + Right Floating Slide-Over Drawer
   function initFloatingInspectors() {
     const GROUP_A = new Set([
-      "rules", "ontology", "architecture", "blast-radius", "workflow-builder", "documents", "promotion-gates",
+      "rules", "ontology", "architecture", "workflow-builder", "documents", "promotion-gates",
       "resources", "gpu", "code-security", "vulnerability-risk", "configuration-baselines", "detection-readiness", "processes", "scheduler-runs",
       "agents", "pantheon", "agent-activity", "skills", "capabilities", "conversation-assurance", "rca"
     ]);
