@@ -375,6 +375,58 @@ test("a long lineage fits the page, folds older days, and restores a release fro
   expect(unexpected).toEqual([]);
 });
 
+/** Promotions that sit close together, on folded days and next to the right edge. */
+function crowdedCatalog() {
+  const live = new Set([2, 3, 11, 12, 30, 45, 62, 120, 127, 129]);
+  const candidate = new Set([0, 1, 20, 25, 28, 118, 126]);
+  let index = 0;
+  const releases = [2, 1, 1, 9, 27, 23, 18, 31, 18].flatMap((count, day) => Array.from({ length: count }, () => {
+    const position = index++;
+    const channels = ["DEV", ...(live.has(position) ? ["RELEASE_CANDIDATE", "RELEASE"] : candidate.has(position) ? ["RELEASE_CANDIDATE"] : [])];
+    return {
+      ...release(`0.6.${position}`, "published" as const, channels, `Stack 0.6.${position}`),
+      published_at: `2026-11-${String(day + 1).padStart(2, "0")}T12:00:00Z`,
+    };
+  }));
+  return { ...catalog, releases, channels: { DEV: releases.map((item) => item.id) } };
+}
+
+test("version labels of the lineage never cover each other, a dot, or the line of another release", async ({ page }) => {
+  const unexpected = await serveAuthenticatedBuild(page, crowdedCatalog());
+  for (const width of [1860, 1440, 1024, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${origin}/#/edition`);
+    const graph = page.locator(".rh-map-plot");
+    await expect(graph.locator(".rh-map-build").last()).toHaveAttribute("aria-pressed", "true");
+    if (process.env.FDAI_SHOT) await page.locator(".rh-map").screenshot({ path: `${process.env.FDAI_SHOT}-${width}.png` });
+    expect(await graph.evaluate((plot) => {
+      const marks = [...plot.querySelectorAll<HTMLElement>(".rh-map-chip")].map((item) => ({ item, box: item.getBoundingClientRect() }));
+      const lines = [...plot.querySelectorAll<SVGLineElement>("svg g line")].map((item) => item.getBoundingClientRect());
+      const label = plot.querySelector(".rh-map-selected")!.getBoundingClientRect();
+      const problems: string[] = [];
+      const meets = (a: DOMRect, b: DOMRect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      marks.forEach(({ item, box }, index) => {
+        const name = item.title;
+        for (const other of marks.slice(index + 1)) if (meets(box, other.box)) problems.push(`${name} covers ${other.item.title}`);
+        if (item.scrollWidth > item.clientWidth) problems.push(`${name} is cut off`);
+        const middle = (box.top + box.bottom) / 2;
+        const own = lines.filter((line) => Math.abs(line.top - middle) < 2 && line.left > box.left && line.right < box.right);
+        if (own.length === 0) problems.push(`${name} is away from its line`);
+        for (const line of lines) {
+          const passes = line.top < middle - 2 && line.bottom > middle && line.right > box.left && line.left < box.right;
+          if (passes && !own.some((mine) => Math.abs(mine.left - line.left) < 1)) problems.push(`a line crosses ${name}`);
+        }
+      });
+      for (const target of [...lines, ...[...plot.querySelectorAll(".rh-map-fold, .rh-map-day")].map((item) => item.getBoundingClientRect())]) {
+        if (meets(label, target)) problems.push("the selected version is covered");
+      }
+      return problems;
+    }), `at ${width} px`).toEqual([]);
+    await expect(graph.locator(".rh-map-chip.is-release").filter({ hasText: "v0.6.129" })).toBeVisible();
+  }
+  expect(unexpected).toEqual([]);
+});
+
 test("the lineage compares a release with the live version and filters by kind", async ({ page }) => {
   const unexpected = await serveAuthenticatedBuild(page, longCatalog([30, 40]));
   await page.setViewportSize({ width: 1440, height: 900 });

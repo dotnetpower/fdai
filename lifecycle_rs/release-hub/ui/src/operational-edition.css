@@ -114,7 +114,6 @@
 .rh-edition .rh-map-plot button:focus-visible { outline: 2px solid var(--rh-accent); outline-offset: 1px; }
 .rh-edition .rh-map-plot button.rh-map-chip {
   z-index: 3;
-  padding: 0 9px;
   transform: translate(-50%, -50%);
   border-radius: 999px;
   background: var(--rh-surface-subtle);
