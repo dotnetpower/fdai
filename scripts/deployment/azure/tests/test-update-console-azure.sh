@@ -1324,6 +1324,61 @@ if PATH="$SPLIT_BIN:$PATH" MOCK_CATALOG_ALREADY_REGISTERED="1.3.0" MOCK_PUBLISH_
   exit 1
 fi
 
+# --sign-images signs every image and the list behind its version tag before the release is registered,
+# leaves a signed image alone, and publishes nothing when signing fails.
+cat > "$SPLIT_BIN/cosign" <<'MOCK_COSIGN'
+#!/usr/bin/env bash
+echo "COSIGN: $*" >> "$MOCK_LOG"
+ref="${!#}"
+case "$1" in
+  verify) grep -qxF "$ref" "$MOCK_SIGNED" ;;
+  sign) [[ "$ref" != *"${MOCK_SIGN_FAIL:-none}"* ]] && echo "$ref" >> "$MOCK_SIGNED" ;;
+esac
+MOCK_COSIGN
+printf '#!/bin/sh\nexit 0\n' > "$SPLIT_BIN/sleep"
+rm "$SPLIT_BIN/docker"
+cat > "$SPLIT_BIN/docker" <<'MOCK_DOCKER_TAGS'
+#!/usr/bin/env bash
+echo "DOCKER: $*" >> "$MOCK_LOG"
+[[ "$*" != "buildx imagetools inspect "* ]] || echo "sha256:$(printf 'e%.0s' {1..64})"
+MOCK_DOCKER_TAGS
+chmod +x "$SPLIT_BIN/cosign" "$SPLIT_BIN/sleep" "$SPLIT_BIN/docker"
+export MOCK_SIGNED="$TMPDIR_TEST/signed-images"
+: > "$MOCK_SIGNED"
+publish_signed() { # <version>
+  : > "$MOCK_LOG"
+  PATH="$SPLIT_BIN:$PATH" MOCK_PUBLISH_VERSION="$1" GITHUB_SERVER_URL=https://github.com \
+    GITHUB_WORKFLOW_REF=example/repo/.github/workflows/release.yml@refs/heads/main ACTIONS_ID_TOKEN_REQUEST_URL=https://token.example \
+    bash "$SCRIPTS_DIR/publish-console-release.sh" \
+      --release-hub-url https://hub.msfdai.com --acr pubfdai \
+      --version "$1" --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+      --skip-build --sign-images \
+      --component-digest "core-control-plane=${DG_CORE}" \
+      --component-digest "operator-service=${DG_OP}" \
+      --component-digest "console-v1=${DG_WEB}" \
+      --component-digest "pg-migrator=${DG_MIG}" \
+      --component-digest "lifecycle-agent=${DG_OLD}" > "$TMPDIR_TEST/sign.out" 2>&1
+}
+if MOCK_SIGN_FAIL=fdai-pg-migrator publish_signed 1.24.0; then
+  echo "FAIL: a release with an unsigned image must not be published" >&2
+  exit 1
+fi
+! grep -q 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out" || { echo "FAIL: registered a release with an unsigned image" >&2; exit 1; }
+publish_signed 1.24.0 || { cat "$TMPDIR_TEST/sign.out" >&2; echo "FAIL: signed publish failed" >&2; exit 1; }
+[[ "$(sort -u "$MOCK_SIGNED" | wc -l)" == 10 && "$(wc -l < "$MOCK_SIGNED")" == 10 ]] \
+  || { echo "FAIL: each of the 5 images and its version tag must be signed exactly once" >&2; exit 1; }
+grep -q -- '^COSIGN: verify --certificate-identity https://github.com/example/repo/.github/workflows/release.yml@refs/heads/main ' "$MOCK_LOG" \
+  || { echo "FAIL: a signature must be checked against this workflow" >&2; exit 1; }
+last_sign="$(grep -n '] Signed ' "$TMPDIR_TEST/sign.out" | tail -1 | cut -d: -f1)"
+first_upload="$(grep -n -m1 'Uploaded OCI manifest' "$TMPDIR_TEST/sign.out" | cut -d: -f1)"
+[[ -n "$last_sign" && -n "$first_upload" && "$last_sign" -lt "$first_upload" ]] || { echo "FAIL: images must be signed before the release is registered" >&2; exit 1; }
+publish_signed 1.25.0 && ! grep -q '^COSIGN: sign ' "$MOCK_LOG" || { echo "FAIL: a signed image must not be signed again" >&2; exit 1; }
+if PATH="$SPLIT_BIN:$PATH" env -u GITHUB_WORKFLOW_REF bash "$SCRIPTS_DIR/publish-console-release.sh" \
+  --release-hub-url https://hub.msfdai.com --acr pubfdai --version 1.26.0 --skip-build --sign-images >/dev/null 2>&1; then
+  echo "FAIL: --sign-images must refuse to run outside a GitHub workflow" >&2
+  exit 1
+fi
+
 # --- Test 43: FDAI_RELEASE_LTO defaults to off, honors thin override, and rejects invalid values ---
 echo "[test] 43. publish-console-release.sh passes CARGO_PROFILE_RELEASE_LTO=off by default and validates overrides"
 : > "$MOCK_LOG"

@@ -29,6 +29,8 @@ pub const MAX_COMPRESSION_RATIO: usize = 100;
 pub const MAX_TAR_ENTRIES: usize = 150_000;
 pub const MAX_LAYERS: usize = 128;
 const MAX_PLATFORMS: usize = 8;
+const MAX_REFERRERS: usize = 16;
+const MAX_SIGNATURE_BYTES: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Default)]
 pub struct TarEntry {
@@ -1278,6 +1280,63 @@ fn curl_registry_get(url: &str, accept: &str, token: Option<&str>, max_bytes: u6
     Ok(out.stdout)
 }
 
+/// What is attached to `subject` in the registry. A signature also gets its content, because a type name
+/// alone is not a signature.
+fn registry_referrers(host: &str, repo: &str, subject: &str, token: Option<&str>) -> Vec<ReferrerArtifact> {
+    let list_url = format!("https://{host}/v2/{repo}/referrers/{subject}");
+    let list = curl_registry_get(&list_url, "application/vnd.oci.image.index.v1+json", token, 4 * 1024 * 1024)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let text = |v: &Value, key: &str| v.get(key).and_then(Value::as_str).unwrap_or("").to_string();
+    let mut referrers = Vec::new();
+    for rd in list.iter().filter_map(|l| l.get("manifests")?.as_array()).flatten().take(MAX_REFERRERS) {
+        let digest = text(rd, "digest");
+        let artifact_type = text(rd, "artifactType");
+        let signature = is_safe_oci_digest(&digest)
+            && crate::provenance::is_signature_type(&artifact_type.to_ascii_lowercase());
+        let payload_json = signature
+            .then(|| {
+                let url = format!("https://{host}/v2/{repo}/manifests/{digest}");
+                let accept = "application/vnd.oci.image.manifest.v1+json";
+                let manifest = curl_registry_get(&url, accept, token, MAX_SIGNATURE_BYTES).ok()?;
+                verify_sha256_digest(&digest, &manifest).ok()?;
+                signature_content(&serde_json::from_slice(&manifest).ok()?, subject, |blob| {
+                    let url = format!("https://{host}/v2/{repo}/blobs/{blob}");
+                    curl_registry_get(&url, "*/*", token, MAX_SIGNATURE_BYTES).ok()
+                })
+            })
+            .flatten();
+        referrers.push(ReferrerArtifact {
+            digest,
+            artifact_type,
+            media_type: text(rd, "mediaType"),
+            annotations: BTreeMap::new(),
+            payload_json,
+        });
+    }
+    referrers
+}
+
+/// The signature that `manifest` holds for `subject`. `None` when it belongs to another image or when its
+/// content is missing or changed.
+fn signature_content(manifest: &Value, subject: &str, blob: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Value> {
+    if manifest.pointer("/subject/digest")?.as_str()? != subject {
+        return None;
+    }
+    let layer = manifest.pointer("/layers/0")?;
+    let digest = layer.get("digest")?.as_str().filter(|d| is_safe_oci_digest(d))?;
+    let bytes = blob(digest).filter(|b| !b.is_empty() && verify_sha256_digest(digest, b).is_ok())?;
+    let content = serde_json::from_slice::<Value>(&bytes).ok();
+    if layer.get("mediaType")?.as_str()?.contains("sigstore.bundle") {
+        return content.filter(|c| {
+            c.get("verificationMaterial").is_some()
+                && (c.get("dsseEnvelope").is_some() || c.get("messageSignature").is_some())
+        });
+    }
+    // A Notation signature in COSE format is not JSON; its manifest stands for it.
+    Some(content.unwrap_or_else(|| manifest.clone()))
+}
+
 /// Streams OCI manifests (including multi-arch index), config, layers, and OCI Referrers
 /// read-only from Azure Container Registry (`*.azurecr.io/...`) or any OCI Registry v2 endpoint.
 pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, String> {
@@ -1311,6 +1370,12 @@ pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, Stri
         targets.push((dg, String::from("linux/amd64")));
     }
 
+    let index_referrers = if root_doc.get("manifests").is_some() {
+        let index_digest = format!("sha256:{}", analyzer_sca::osv::sha256_hex_bytes(&root_bytes));
+        registry_referrers(&host, &repo, &index_digest, token.as_deref())
+    } else {
+        Vec::new()
+    };
     let mut manifests = Vec::new();
     if targets.len() > MAX_PLATFORMS {
         let left_out: Vec<&str> = targets[MAX_PLATFORMS..].iter().map(|(_, platform)| platform.as_str()).collect();
@@ -1360,36 +1425,9 @@ pub fn load_from_oci_registry(image_ref: &str) -> Result<LoadedImageBundle, Stri
         let cmds = non_empty_layer_commands(&config.history);
 
         // Fetch OCI Referrers API (signatures, SLSA provenance, attached SBOMs).
-        let ref_url = format!("https://{host}/v2/{repo}/referrers/{m_digest}");
-        let mut referrers = Vec::new();
-        if let Ok(rb) = curl_registry_get(
-            &ref_url,
-            "application/vnd.oci.image.index.v1+json",
-            token.as_deref(),
-            4 * 1024 * 1024,
-        ) {
-            if let Ok(rdoc) = serde_json::from_slice::<Value>(&rb) {
-                if let Some(rarr) = rdoc.get("manifests").and_then(Value::as_array) {
-                    for rd in rarr.iter().take(16) {
-                        referrers.push(ReferrerArtifact {
-                            digest: rd.get("digest").and_then(Value::as_str).unwrap_or("").to_string(),
-                            artifact_type: rd
-                                .get("artifactType")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                            media_type: rd
-                                .get("mediaType")
-                                .and_then(Value::as_str)
-                                .unwrap_or("")
-                                .to_string(),
-                            annotations: BTreeMap::new(),
-                            payload_json: None,
-                        });
-                    }
-                }
-            }
-        }
+        // A signature on the index covers every platform in it.
+        let mut referrers = registry_referrers(&host, &repo, m_digest, token.as_deref());
+        referrers.extend(index_referrers.iter().cloned());
 
         let mut layers = Vec::new();
         if let Some(l_arr) = m_doc.get("layers").and_then(Value::as_array) {
@@ -1526,6 +1564,29 @@ mod tests {
         ] {
             assert_eq!(url(refused), None, "{refused}");
         }
+    }
+
+    #[test]
+    fn a_signature_counts_only_with_its_content_and_for_its_image() {
+        let digest_of = |b: &[u8]| format!("sha256:{}", analyzer_sca::osv::sha256_hex_bytes(b));
+        let image = digest_of(b"image");
+        let signed = |media_type: &str, body: &[u8]| {
+            serde_json::json!({
+                "subject": {"digest": image},
+                "layers": [{"mediaType": media_type, "digest": digest_of(body)}],
+            })
+        };
+        let bundle_type = "application/vnd.dev.sigstore.bundle.v0.3+json";
+        let bundle: &[u8] = br#"{"verificationMaterial":{},"dsseEnvelope":{}}"#;
+        let good = signed(bundle_type, bundle);
+        assert!(signature_content(&good, &image, |_| Some(bundle.to_vec())).is_some());
+        assert!(signature_content(&good, &digest_of(b"other"), |_| Some(bundle.to_vec())).is_none(), "another image");
+        assert!(signature_content(&good, &image, |_| Some(b"changed".to_vec())).is_none(), "changed content");
+        assert!(signature_content(&good, &image, |_| None).is_none(), "missing content");
+        let empty = signed(bundle_type, b"{}");
+        assert!(signature_content(&empty, &image, |_| Some(b"{}".to_vec())).is_none(), "no signature inside");
+        let cose = signed("application/cose", b"\xd2\x84");
+        assert!(signature_content(&cose, &image, |_| Some(b"\xd2\x84".to_vec())).is_some(), "Notation COSE");
     }
 
     #[test]

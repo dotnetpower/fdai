@@ -607,6 +607,22 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
   automatically rolls back updated components if readback or live `/healthz` + `/readyz` checks
   fail.
 
+### Check the signature of a release image
+
+The release workflow signs each release image with [Cosign](https://docs.sigstore.dev/cosign/) before it publishes
+the release. Releases from before this change have no image signature. To check an image, install Cosign and use
+the `image_ref` that the release manifest names:
+
+```bash
+cosign verify \
+  --certificate-identity https://github.com/dotnetpower/fdai/.github/workflows/release-hub-publish.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  <image_ref>
+```
+
+The command fails when the image has no signature from the FDAI release workflow. The installer and the updater
+don't run this check.
+
 ## Start, restart and mandatory monitoring by deployment path
 
 FDAI starts with its host on Azure. Whether [mandatory monitoring](../roadmap/rules-and-detection/mandatory-security-monitoring.md)

@@ -62,12 +62,17 @@ fn extract_name_from_purl(purl: &str) -> Option<String> {
     }
 }
 
-fn is_valid_signature_referrer(r: &crate::loader::ReferrerArtifact) -> bool {
-    let low = format!("{} {}", r.artifact_type, r.media_type).to_ascii_lowercase();
-    let recognized_type = low.contains("application/vnd.cncf.notary.signature")
+/// Artifact types that hold a signature: Notation, Cosign and Sigstore bundles.
+pub(crate) fn is_signature_type(low: &str) -> bool {
+    low.contains("application/vnd.cncf.notary.signature")
         || low.contains("application/vnd.dev.cosign.artifact.sig")
         || low.contains("application/vnd.dev.sigstore.bundle")
         || low.contains("application/vnd.dsse.envelope")
+}
+
+fn is_valid_signature_referrer(r: &crate::loader::ReferrerArtifact) -> bool {
+    let low = format!("{} {}", r.artifact_type, r.media_type).to_ascii_lowercase();
+    let recognized_type = is_signature_type(&low)
         || (low.contains("cosign") && r.annotations.keys().any(|k| k.contains("signature")))
         || (low.contains("notary") && !r.digest.is_empty());
     let has_valid_digest = crate::loader::is_safe_oci_digest(&r.digest);
