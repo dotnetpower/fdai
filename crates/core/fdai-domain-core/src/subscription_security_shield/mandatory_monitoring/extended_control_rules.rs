@@ -52,6 +52,8 @@ pub const REQ_ENFORCEMENT_MODE: &str = "enforcement_mode";
 /// Set to `true` when the record carried a request body at all, so `al-10` can tell a benign write
 /// from one whose body Azure left out. Only network and PaaS writes carry it.
 pub const REQ_BODY_PRESENT: &str = "request_body_present";
+/// Marks values read from the resource after the write because Azure recorded no request body.
+pub const REQ_READ_FROM_RESOURCE: &str = "read_from_resource";
 /// Container registry `adminUserEnabled`. Collected as evidence; no rule reads it yet.
 pub const REQ_ACR_ADMIN_ENABLED: &str = "acr_admin_enabled";
 
@@ -571,7 +573,7 @@ pub(super) fn extended_failed_recon_control_id(op: &str) -> Option<&'static str>
         .map(|r| r.control_id)
 }
 
-fn is_canceled_status(status: &str) -> bool {
+pub(super) fn is_canceled_status(status: &str) -> bool {
     let s = status.trim();
     s.eq_ignore_ascii_case("canceled") || s.eq_ignore_ascii_case("cancelled")
 }

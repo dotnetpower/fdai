@@ -177,6 +177,17 @@ fn al06_cicd_principal_is_not_rbac_allowlisted() {
 }
 
 #[test]
+fn al06_names_the_role_that_was_given() {
+    let full = format!("/subscriptions/s/providers/Microsoft.Authorization/roleDefinitions/{OWNER_ROLE_DEF_GUID}");
+    let out = run_al(&[rbac("someone@example.invalid", &full, MON_11_KST)], &policy());
+    let hit = of(&out, "fdai.mon.al-06")[0];
+    assert!(hit.title_en.contains("Owner") && hit.title_ko.contains("Owner"), "{}", hit.title_en);
+    assert!(has_ev(hit, "role=Owner"));
+    assert!(has_ev(hit, &format!("role_definition={full}")));
+    assert_eq!(role_label("/x/roleDefinitions/custom-1"), "custom-1");
+}
+
+#[test]
 fn al06_non_privileged_default_negative_and_opt_in_medium() {
     let e = rbac("someone@example.invalid", READER_ROLE_DEF_GUID, MON_20_KST);
     assert!(of(&run_al(std::slice::from_ref(&e), &policy()), "fdai.mon.al-06").is_empty());
@@ -1334,4 +1345,32 @@ fn a_silent_azure_diagnostics_table_abstains_key_vault_and_openai() {
     for control in ["fdai.mon.ex-09", "fdai.mon.ex-10"] {
         assert_eq!(r.control_statuses[control], MandatoryEvaluationStatus::Abstained, "{control}");
     }
+}
+
+#[test]
+fn an_unknown_request_is_never_reported_as_a_violation() {
+    use MandatoryEvaluationStatus::{Abstained, Violated};
+    let status = |cid: &str, e: MandatoryArmEvent| {
+        of(&run_al(&[e], &policy()), cid).iter().map(|f| f.status).collect::<Vec<_>>()
+    };
+    let pricing = || ev("Microsoft.Security/pricings/write", GAP_OUTSIDER, MON_11_KST);
+    let basic = || ev("Microsoft.Web/sites/basicPublishingCredentialsPolicies/write", GAP_OUTSIDER, MON_11_KST);
+    assert_eq!(status("fdai.mon.al-17", pricing()), vec![Abstained]);
+    assert_eq!(status("fdai.mon.al-17", MandatoryArmEvent { pricing_tier: String::from("Free"), ..pricing() }), vec![Violated]);
+    assert_eq!(status("fdai.mon.al-18", basic()), vec![Abstained]);
+    assert_eq!(status("fdai.mon.al-18", MandatoryArmEvent { allow_basic_auth: Some(true), ..basic() }), vec![Violated]);
+    assert_eq!(status("fdai.mon.al-20", deploy("", None, "")), vec![Abstained]);
+    // One known value is enough to see that the deployment is not an approved one.
+    assert_eq!(status("fdai.mon.al-20", deploy("", Some(10), "")), vec![Violated]);
+    assert_eq!(status("fdai.mon.al-20", deploy("unlisted-model", None, "")), vec![Violated]);
+}
+
+#[test]
+fn a_region_read_from_the_account_does_not_prove_its_network_settings() {
+    let mut e = ev("Microsoft.CognitiveServices/accounts/write", GAP_OUTSIDER, MON_11_KST);
+    e.location = String::from("eastus");
+    e.request_scalars.insert(String::from(REQ_READ_FROM_RESOURCE), String::from("true"));
+    let out = run_al(&[e], &policy());
+    assert_eq!(of(&out, "fdai.mon.al-08")[0].status, MandatoryEvaluationStatus::Violated);
+    assert_eq!(of(&out, "fdai.mon.al-10")[0].status, MandatoryEvaluationStatus::Abstained);
 }

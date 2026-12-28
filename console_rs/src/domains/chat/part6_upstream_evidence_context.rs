@@ -1096,24 +1096,23 @@ pub(super) fn build_upstream_evidence_context(
         }
         if !ev.recent_transitions.is_empty() {
             lines.push(format!(
-                "\nRecent Operational State Transitions (last_24h={}, latest_recorded={}):",
+                "\nRecent Changes of Azure Resources (last_24h={}, latest_recorded={}):",
                 ev.transitions_24h,
                 ev.recent_transitions.len()
             ));
             for t in ev.recent_transitions.iter().take(8) {
                 lines.push(format!(
-                    "- {} {} : {} -> {} at {} ({})",
-                    t.subject_type,
-                    t.state_type,
-                    t.from_state,
-                    t.to_state,
-                    t.recorded_at,
-                    format_iso_utc_to_kst(&t.recorded_at)
+                    "- {} : {} at {} ({}) by {}",
+                    t.target_ref,
+                    t.what,
+                    t.at,
+                    format_iso_utc_to_kst(&t.at),
+                    if t.who.is_empty() { "not recorded" } else { t.who.as_str() }
                 ));
             }
         }
         lines.push(String::from(
-            "IMPORTANT: Report the exact counts and observation times (KST/UTC) above and state what they cover: inventory updates, state transitions and the FDAI audit_log. Live Azure Activity Log caller/write events need the Azure Activity Log connector."
+            "IMPORTANT: Report the exact counts and observation times (KST/UTC) above and state what they cover: inventory updates, resource changes and the FDAI audit_log. Live Azure Activity Log caller/write events need the Azure Activity Log connector."
         ));
     }
 

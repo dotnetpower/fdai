@@ -59,7 +59,7 @@ pub use part1_cachedchatsnapshot::{
     short_resource_id, ChatAuditRow, ChatChangeSummaryRow, ChatCodeSecurityRow, ChatDbEvidence,
     ChatExecutedQuery, ChatIncidentRow, ChatKnowledgeDocRow, ChatLinkRow, ChatRbacIdentityEvidence,
     ChatRbacPrincipalRow, ChatResourceGroupRow, ChatResourceRow, ChatResourceStateRow,
-    ChatRuleSummaryRow, ChatSecurityPostureRow, ChatTransitionRow,
+    ChatRuleSummaryRow, ChatSecurityPostureRow, ChatRecordedChangeRow,
 };
 mod part2_format_iso_utc_to_kst;
 pub(crate) use part2_format_iso_utc_to_kst::list_persisted_chat_sessions;

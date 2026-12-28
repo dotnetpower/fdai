@@ -113,6 +113,7 @@ fn three_way_ssot_consistency_across_json_catalog_rust_and_terraform() {
             ev.role_definition = OWNER_ROLE_DEF_GUID.to_string();
             ev.pricing_tier = String::from("Free");
             ev.allow_basic_auth = Some(true);
+            ev.deployment_model = String::from("unlisted-model");
             ev.nsg_source_prefix = String::from("Internet");
             ev.nsg_access = String::from("Allow");
             ev.sql_fw_start_ip = String::from("0.0.0.0");

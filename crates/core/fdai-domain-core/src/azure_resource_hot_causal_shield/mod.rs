@@ -38,10 +38,7 @@
 #![deny(clippy::all)]
 
 use crate::anti_hallucination::{evaluate_subtractive_rubric_with_hot, resolve_epistemic_empty};
-use crate::causal_ontology::{
-    evaluate_unless_inhibition, simulate_time_unrolled_feedback, CausalEdge, CausalGraph,
-    UnlessVerdict,
-};
+use crate::causal_ontology::{evaluate_unless_inhibition, CausalEdge, CausalGraph, UnlessVerdict};
 use crate::higher_order_monitor::{
     apply_hot_subtractive_risk_gate, bind_higher_order_thought, clamp01_finite,
     compute_hot_canonical_digest_hex, compute_recurrent_convergence, evaluate_observer_hot_health,
@@ -59,9 +56,7 @@ use fdai_contracts::azure_resource_hot_causal::{
     AzureReadOnlyProbePlanContract, AzureResourceHotCausalReportContract,
     AzureTemporalCausalVerdictContract, AzureUnknownVulnPredictionContract,
 };
-use fdai_contracts::subscription_security::{
-    SecurityNode, SecurityNodeKind, SubscriptionSecuritySnapshot,
-};
+use fdai_contracts::subscription_security::{SecurityNodeKind, SubscriptionSecuritySnapshot};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub const AZURE_HOT_CAUSAL_SCHEMA_VERSION: &str = "1.0.0";
@@ -108,7 +103,7 @@ pub use probes::{
     adjudicate_read_only_probe_outcomes, is_trusted_azure_probe_authority,
     is_valid_sha256_probe_digest,
 };
-use counterfactual::{build_dynamical_security_edges, conformal_half_width};
+use counterfactual::{build_dynamical_security_edges, conformal_half_width, guards_of, CompromiseSimulator};
 use probes::{
     action_type_for_guard, is_constitutional_floor_node, probe_kind_for_guard,
     sanitize_and_dedup_snapshot_nodes, synthesize_tri_state_guard_map,
@@ -402,11 +397,6 @@ pub fn evaluate_azure_resource_hot_causal_shield(
     let invariant_violations = evaluate_security_invariants(&invariant_dsl, snapshot);
     let violated_invariants_count = invariant_violations.iter().filter(|r| r.violated).count();
     let dynamical_edges = build_dynamical_security_edges(snapshot);
-    let crown_jewels: Vec<&SecurityNode> = snapshot
-        .nodes
-        .iter()
-        .filter(|n| n.is_crown_jewel || n.is_evidence_store)
-        .collect();
     let (half_width, conformal_sample_count) = conformal_half_width(&input.historical_residuals);
     let total_unmeasured_confounders: usize = temporal_verdicts
         .iter()
@@ -456,6 +446,13 @@ pub fn evaluate_azure_resource_hot_causal_shield(
         all_probe_plans.push(observer_blindspot_watchdog_probe);
     }
 
+    let simulator = CompromiseSimulator::new(snapshot, &dynamical_edges, &guard_map);
+    let mut edge_guards: BTreeMap<&str, Vec<&Vec<String>>> = BTreeMap::new();
+    for edge in &dynamical_edges {
+        for end in [&edge.from, &edge.to] {
+            edge_guards.entry(end).or_default().push(&edge.unless_inhibitors);
+        }
+    }
     for (idx, node) in snapshot.nodes.iter().enumerate() {
         if predictions.len() >= MAX_PREDICTIONS_PER_SUBSCRIPTION {
             break;
@@ -466,17 +463,9 @@ pub fn evaluate_azure_resource_hot_causal_shield(
 
         // Collect all guard predicates attached to this resource or its outgoing/incoming edges
         let mut resource_guards: BTreeSet<String> = BTreeSet::new();
-        for gkey in guard_map.keys() {
-            if gkey.starts_with(&format!("{}::", node.node_id)) {
-                resource_guards.insert(gkey.clone());
-            }
-        }
-        for edge in &dynamical_edges {
-            if edge.from == node.node_id || edge.to == node.node_id {
-                for inh in &edge.unless_inhibitors {
-                    resource_guards.insert(inh.clone());
-                }
-            }
+        resource_guards.extend(guards_of(&node.node_id, &guard_map).map(|(guard, _)| guard.clone()));
+        for guards in edge_guards.get(node.node_id.as_str()).into_iter().flatten() {
+            resource_guards.extend(guards.iter().cloned());
         }
 
         let mut inhibited_guards = Vec::new();
@@ -497,36 +486,11 @@ pub fn evaluate_azure_resource_hot_causal_shield(
         }
 
         // Run Time-Unrolled Nonlinear Dynamical Feedback Simulation (`do(compromise(node) = 1.0)`)
-        let mut init_state: BTreeMap<String, f64> = BTreeMap::new();
-        for n in &snapshot.nodes {
-            init_state.insert(n.node_id.clone(), 0.0);
-        }
-        let sim_receipt = simulate_time_unrolled_feedback(
-            &dynamical_edges,
-            &init_state,
-            &node.node_id,
-            1.0,
-            10,
-            0.75,
-            &guard_map,
-        );
-
-        let mut peak_cj_risk = 0.0_f64;
-        let mut top_cj_id = node.node_id.clone();
-        if let Ok(ref sim) = sim_receipt {
-            for cj in &crown_jewels {
-                let v = sim
-                    .final_values
-                    .get(&cj.node_id)
-                    .copied()
-                    .unwrap_or(0.0)
-                    .abs();
-                if v > peak_cj_risk {
-                    peak_cj_risk = v;
-                    top_cj_id = cj.node_id.clone();
-                }
-            }
-        }
+        let (mut peak_cj_risk, reached) = simulator
+            .as_ref()
+            .and_then(|simulator| Some(simulator.peak(&simulator.spread(&node.node_id)?, None)))
+            .unwrap_or((0.0, None));
+        let mut top_cj_id = reached.unwrap_or(&node.node_id).to_string();
         if (node.is_crown_jewel || node.is_evidence_store)
             && (!absent_guards.is_empty() || !uncertain_guards.is_empty())
         {

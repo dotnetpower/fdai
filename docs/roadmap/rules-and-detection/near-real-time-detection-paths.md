@@ -13,13 +13,37 @@ Terraform stack has no runner for that job: `analyzer_tick_cron_expression` acce
 value.
 Faster push paths remain opt-in through Terraform and composition seams.
 
-> **Current delivery boundary**: Routed metric providers and both
-> Terraform primitives are implemented, and one focused test drives a tick through a
-> `RoutedMetricProvider` to a published Event. The Operator Service verifies, normalizes, durably
-> queues, and publishes Common Alert Schema records. Core independently consumes a configured
-> diagnostic Event Hub, normalizes whitelisted `AllMetrics` records, and publishes them to the
-> ordinary ingest topic. Both paths remain `implemented`, not `validated`, until governed live
-> latency and delivery evidence is retained.
+> **Status (2026-12-29):** The Rust Core detects through the paths in [What runs today](#what-runs-today).
+> `RoutedMetricProvider`, the diagnostic Event Hub consumer (`FDAI_DIAGNOSTIC_*`), the
+> `detection.resource_availability` policy, the analyzer job with its receipts, the
+> `alert_rule_authoring_cli`, and the `/webhook/azure-monitor` route aren't built in Rust. Where this page
+> describes them, it describes the Python version and the design to rebuild.
+
+## What runs today
+
+| Path | How often or how fast | Where |
+|------|-----------------------|-------|
+| Azure Resource Graph changes and inventory | Every 30 s for changes and 60 s for the inventory by default (`FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS`, `FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS`) | [`azure_inventory_observer`](../../../services_rs/core-control-plane/src/azure_inventory_observer/mod.rs) |
+| Activity Log and Log Analytics signals | Every 60 s by default (`FDAI_LOG_OBSERVER_INTERVAL_SECS`), plus the publishing delay of Azure | [`azure_log_observer.rs`](../../../services_rs/core-control-plane/src/azure_log_observer.rs) |
+| Mandatory security controls | Three lanes, the fastest every 5 minutes, and an optional Event Hub | [Mandatory security monitoring](mandatory-security-monitoring.md) |
+| Push from Event Grid, Action Groups, pipelines, and OTLP metrics | On arrival, when a deployment connects a sender | [`realtime_event_ingress.rs`](../../../services_rs/core-control-plane/src/realtime_event_ingress.rs) |
+
+Core accepts pushes at these addresses. Every caller needs an Entra ID token: a Contributor, Approver, or
+Owner, or for the two Azure addresses the identity in `FDAI_EVENTGRID_AAD_APP_ID` or
+`FDAI_EVENTGRID_AAD_OBJECT_ID`.
+
+- `/api/v1/ingress/azure-monitor-alert` takes the Common Alert Schema. Each alert rule, with the dimensions
+  it splits on, has its own alert for each resource that it names. When Azure sends `Resolved`, that alert
+  ends. An alert without a resource counts for its subscription.
+- `/api/v1/ingress/azure-eventgrid` takes resource events. An attempt that failed or was cancelled changed
+  nothing, so it raises no alert, but the agents still count it. A change that a mandatory control judges
+  raises no second alert here.
+- `/api/v1/ingress/events` and `/api/v1/ingress/otlp-metrics` take the events and metrics of your own
+  senders. A batch of more than 256 events or 512 metrics is refused with HTTP 413 and nothing is stored.
+
+An event that arrives again with the same ID counts once. No push grants a permission to act.
+[`azure-eventgrid-50sub-onboarding.sh`](../../../deploy_rs/azure-eventgrid-50sub-onboarding.sh) connects
+subscriptions; it changes Azure only with `--apply`. Delivery from real Azure isn't proven yet.
 
 ## Detected issue lifecycle and user delivery
 
@@ -149,7 +173,7 @@ static.
 - [Normalizer](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/azure_monitor.rs) -
   Common Alert Schema -> `Event`. Shared cross-service contract, unit tested
   against fired / resolved / malformed payloads.
-- [Webhook route](../../../services_rs/operator-service/src/) -
+- Webhook route (Python version; Core now serves `/api/v1/ingress/azure-monitor-alert`) -
   Starlette `POST /webhook/azure-monitor`. HMAC-SHA256 verification
   (constant-time compare), 256 KiB body cap, durable proposal outbox, and
   direct ingest-topic publication keyed by the normalized Resource id.
@@ -177,10 +201,8 @@ module "aks_cpu_alert" {
 }
 ```
 
-The FDAI route requires `Authorization: Bearer <FDAI_AZURE_MONITOR_WEBHOOK_TOKEN>`.
-The shipped Action Group webhook receiver does not add this header. A fork must place a trusted
-proxy that injects the token, or an Entra-authenticated secure-webhook adapter, between the Action
-Group and `https://<fdai-endpoint>/webhook/azure-monitor`.
+For the Rust address, turn on Entra ID authentication in the webhook receiver of the Action Group and set
+`FDAI_EVENTGRID_AAD_OBJECT_ID` to the identity that Azure then uses. A static token isn't accepted there.
 
 ## Push path #2 - Diagnostic Setting -> Event Hub -> Kafka (~15-60 s)
 
@@ -322,10 +344,9 @@ None of the combinations require an upstream core change, but they do require fo
 composition binding, and path #1 also requires an authentication bridge.
 ## What is NOT yet shipped
 
-- **External Action Group receiver for path #1.** The FDAI-side HMAC bridge is implemented, but
-  the shipped Action Group webhook does not add the Bearer header. A fork must supply a trusted
-  token-injecting proxy or an Entra-authenticated secure-webhook binding.
-The managed authoring pipeline is now shipped separately from the push transports. A deployment
+- **Everything that the status note at the top lists as not built in Rust.**
+
+The managed authoring pipeline was shipped in Python, separately from the push transports. A deployment
 lists reviewed static-threshold alerts under
 [`rule-catalog/metric-alerts/`](../../../rule-catalog/metric-alerts/README.md), and the
 `alert_rule_authoring_cli` generator materializes them into inputs for the path #1 Terraform

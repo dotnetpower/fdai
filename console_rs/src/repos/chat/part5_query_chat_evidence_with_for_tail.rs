@@ -230,7 +230,7 @@
             )
         } else if change_prompt {
             format!(
-                "실측 변경·신선도 조회: 최근 24시간 갱신 리소스 {}건 · 상태 전이 {}건 · 감사 {}건",
+                "실측 변경·신선도 조회: 최근 24시간 갱신 리소스 {}건 · 리소스 변경 {}건 · 감사 {}건",
                 resources_updated_24h, transitions_24h, audits_24h
             )
         } else {
@@ -474,7 +474,7 @@
                 row_count: recent_changes.len(),
                 duration_ms: step1_ms,
                 summary: format!(
-                    "최근 24시간 갱신 리소스 {resources_updated_24h}건 ({}개 그룹/유형 버킷) · 상태 전이 {transitions_24h}건",
+                    "최근 24시간 갱신 리소스 {resources_updated_24h}건 ({}개 그룹/유형 버킷) · 리소스 변경 {transitions_24h}건",
                     recent_changes.len()
                 ),
             }

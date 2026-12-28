@@ -40,7 +40,7 @@ fn parse_log_analytics_and_activity_payloads() {
             "level": "Informational"
         }]
     });
-    let events = parse_activity_log_events(&act_json, "sub-1");
+    let events = parse_activity_log_events(&act_json, "sub-1", false);
     assert_eq!(events.len(), 1);
     assert!(events[0].resource_id.contains("/resource-group/rg-demo/"));
     assert_eq!(events[0].operation, "Microsoft.Compute/virtualMachines/write");
@@ -61,6 +61,42 @@ fn parse_log_analytics_and_activity_payloads() {
     assert_eq!(parsed.points, 2);
     assert_eq!(parsed.latest_value, Some(22.25));
     assert_eq!(parsed.latest_timestamp, "2026-11-29T00:45:00Z");
+}
+
+#[test]
+fn one_act_raises_one_alert_and_an_unread_subscription_still_raises_it() {
+    let record = |operation: &str, status: &str| {
+        json!({
+            "eventDataId": format!("{operation}-{status}"), "operationName": { "value": operation },
+            "status": { "value": status }, "level": "Informational", "eventTimestamp": "2026-12-26T00:01:00Z",
+            "resourceId": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.X/y/z"
+        })
+    };
+    let hits = |operation: &str, controls_judge: bool| {
+        let records = ["Started", "Accepted", "Succeeded", "Failed", "Canceled"].map(|s| record(operation, s));
+        parse_activity_log_events(&json!({ "value": records }), "s", controls_judge)
+            .iter()
+            .filter(|ev| !ev.threat_hits().is_empty())
+            .map(|ev| ev.operation_status.clone())
+            .collect::<Vec<_>>()
+    };
+    let grant = "Microsoft.Authorization/roleAssignments/write";
+    let peering = "Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write";
+    // A control reads the granted role, so the operation name adds nothing.
+    assert!(hits(grant, true).is_empty());
+    // No control reads this subscription, or no control knows the operation.
+    assert_eq!(hits(grant, false), ["Succeeded"]);
+    assert_eq!(hits(peering, true), ["Succeeded"]);
+}
+
+#[test]
+fn an_outage_event_passes_while_controls_judge_the_subscription() {
+    let event = json!({ "value": [{
+        "eventDataId": "h", "operationName": { "value": "Microsoft.Resourcehealth/healthevent/Activated/action" },
+        "status": { "value": "Active" }, "level": "Critical",
+        "resourceId": "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm"
+    }] });
+    assert!(parse_activity_log_events(&event, "s", true)[0].raises_alerts());
 }
 
 fn metric_response(unit: &str, sample: Value) -> Value {

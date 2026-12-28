@@ -606,6 +606,27 @@ pub(super) fn is_read_only_meta_question(prompt: &str) -> bool {
         || lower.contains("history of")
 }
 
+/// Whether a verb of change is followed by the name of a resource. Every environment names its
+/// resources in its own way, so this looks at the place of the name and not at a known prefix.
+fn names_a_resource_to_change(words: &[String], verbs: &[&str], kinds: &[&str]) -> bool {
+    const BETWEEN: &[&str] = &["the", "this", "that", "my", "our", "named", "called", "name", "--name", "-name"];
+    // Hyphenated words such as `follow-up` can follow the other verbs, so those need a number too.
+    const ONLY_FOR_RESOURCES: &[&str] =
+        &["delete", "destroy", "terminate", "purge", "restart", "reboot", "resize", "scale"];
+    let is_name = |word: &str| {
+        word.contains('-') && word.len() >= 5 && word.starts_with(|c: char| c.is_ascii_alphabetic())
+    };
+    words.iter().enumerate().filter(|(_, word)| verbs.contains(&word.as_str())).any(|(at, verb)| {
+        words[at + 1..]
+            .iter()
+            .find(|word| !BETWEEN.contains(&word.as_str()) && !kinds.contains(&word.as_str()))
+            .is_some_and(|word| {
+                is_name(word)
+                    && (ONLY_FOR_RESOURCES.contains(&verb.as_str()) || word.contains(|c: char| c.is_ascii_digit()))
+            })
+    })
+}
+
 pub(super) fn detect_mutation_intent(prompt: &str) -> bool {
     let nq = NormalizedQuery::from_raw(prompt);
     let lower = nq.lower.as_str();
@@ -790,11 +811,10 @@ pub(super) fn detect_mutation_intent(prompt: &str) -> bool {
         EN_OPS_TARGETS.contains(&w.as_str())
             || w.starts_with("rg-")
             || w.starts_with("psql-")
-            || w.starts_with("avatar-")
             || w.starts_with("vm-")
             || w.starts_with("aks-")
             || w.starts_with("inc-")
-    });
+    }) || names_a_resource_to_change(&nq.ascii_words, EN_MUTATION_VERBS, EN_OPS_TARGETS);
     let has_en_request_frame = starts_with_en_mut
         || lower.contains("please ")
         || lower.contains("kindly ")

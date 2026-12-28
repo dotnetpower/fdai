@@ -664,3 +664,54 @@ fn hot_causal_gateway_end_to_end_prediction_probe_verification_and_settlement(
     assert_eq!(hot_calibration.total_settlements, 1);
     Ok(())
 }
+
+/// The observer judges every subscription each two minutes. With a simulation whose cost grows with
+/// the square of the subscription this took more than nine minutes. It takes less than a second now.
+#[test]
+fn a_large_subscription_is_judged_long_before_the_next_round() -> Result<(), &'static str> {
+    let sub = "sub-customer-prod-01";
+    let mut bundle = sample_azure_bundle();
+    let kinds = [
+        "Microsoft.Compute/virtualMachines", "Microsoft.Compute/disks", "Microsoft.Network/networkInterfaces",
+        "Microsoft.Storage/storageAccounts", "Microsoft.KeyVault/vaults", "Microsoft.App/containerApps",
+        "Microsoft.Insights/metricAlerts", "Microsoft.Network/networkSecurityGroups",
+        "Microsoft.CognitiveServices/accounts", "Microsoft.DBforPostgreSQL/flexibleServers",
+    ];
+    for i in 0..950 {
+        let kind = kinds[i % kinds.len()];
+        bundle.resources.push(AzureResourceGraphRecord {
+            id: format!("/subscriptions/{sub}/resourceGroups/rg-{}/providers/{kind}/r{i}", i % 40),
+            resource_type: String::from(kind),
+            name: format!("r{i}"),
+            resource_group: format!("rg-{}", i % 40),
+            properties: json!({"publicNetworkAccess": if i % 3 == 0 {"Enabled"} else {"Disabled"}, "unrestrictedOutbound": true}),
+            identity: json!({"userAssignedIdentities": {format!("/subscriptions/{sub}/id-{}", i % 60): {"principalId": format!("p-{}", i % 60)}}}),
+            tags: BTreeMap::new(),
+            has_can_not_delete_lock: false,
+        });
+    }
+    for i in 0..200 {
+        bundle.role_bindings.push(AzureRoleBindingRecord {
+            principal_id: format!("p-{}", i % 90),
+            role_definition_name: String::from(["Contributor", "Reader", "Key Vault Secrets User", "Owner"][i % 4]),
+            scope: if i % 3 == 0 { format!("/subscriptions/{sub}") } else { format!("/subscriptions/{sub}/resourceGroups/rg-{}", i % 40) },
+            has_abac_condition: false,
+        });
+    }
+    let base = bundle.activity_signals[0].clone();
+    for i in 0..600 {
+        let mut s = base.clone();
+        s.signal_id = format!("sig-{i}");
+        s.actor_id = format!("actor-{}", i % 30);
+        s.target_node_id = format!("/subscriptions/{sub}/resourceGroups/rg-{}/providers/{}/r{i}", i % 40, kinds[i % kinds.len()]);
+        s.event_time_ms -= i as i64 * 1000;
+        bundle.activity_signals.push(s);
+    }
+    let snapshot = project_azure_inventory_to_snapshot(&bundle);
+    assert!(snapshot.nodes.len() > 1000 && snapshot.edges.len() > 1800);
+    let started = std::time::Instant::now();
+    let state = SubscriptionShieldGatewayState::new(None);
+    evaluate_and_record(&state, snapshot, None).map_err(|_| "evaluation")?;
+    assert!(started.elapsed().as_secs() < 60, "took {:?}", started.elapsed());
+    Ok(())
+}

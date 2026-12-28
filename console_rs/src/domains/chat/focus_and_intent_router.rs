@@ -518,10 +518,18 @@ pub(super) fn build_focused_item_grounded_reply(
             || (!r.title_ko.trim().is_empty() && t_l.contains(&r.title_ko.to_ascii_lowercase()))
             || (!r.title_ko.trim().is_empty() && r.title_ko.to_ascii_lowercase().contains(&t_l))
     });
-    let matched_audit = fc
-        .and_then(|f| f.audit_seq)
-        .and_then(|seq| ev.recent_audits.iter().find(|a| a.seq == seq))
-        .or_else(|| ev.recent_audits.first());
+    // The newest record stands in only when no record was chosen: another record is a wrong answer.
+    let chosen_seq = fc.and_then(|f| f.audit_seq).or_else(|| {
+        entity_id.strip_prefix("audit:").or_else(|| entity_id.strip_prefix("audit-"))?.parse().ok()
+    });
+    let matched_audit = ev.recent_audits.iter().find(|a| match chosen_seq {
+        Some(seq) => a.seq == seq,
+        None => entity_id.is_empty() || (!a.correlation_id.is_empty() && entity_id.ends_with(&a.correlation_id)),
+    });
+    let chosen_label = chosen_seq.map_or_else(|| entity_id.to_string(), |seq| format!("#{seq}"));
+    // The focus lookup reads the whole log, so it can hold a record that is no longer recent.
+    let chosen_in_ledger = !ledger_snippet.is_empty()
+        && chosen_seq.is_none_or(|seq| ledger_snippet.contains(&format!("audit_seq=#{seq} ")));
     let is_agent_catalog_kind = matches!(kind.as_str(), "capability" | "skill" | "agent");
     let is_cost_kpi_card = !is_agent_catalog_kind
         && (kind == "cost_governance"
@@ -563,6 +571,12 @@ pub(super) fn build_focused_item_grounded_reply(
                 lines.push(format!(
                     "- **Observed audit entry (`#{}`)**: actor `{}` · action `{}` · target `{}` [1].",
                     a.seq, a.actor, a.action_kind, a.target_resource
+                ));
+            } else if chosen_in_ledger {
+                lines.push(format!("- **Selected audit entry (`{chosen_label}`)**: see the ledger evidence below [1]."));
+            } else if !chosen_label.is_empty() {
+                lines.push(format!(
+                    "- **Selected audit entry (`{chosen_label}`)**: I could not find this entry, so I cannot describe it."
                 ));
             }
         }
@@ -661,13 +675,16 @@ pub(super) fn build_focused_item_grounded_reply(
                     a.seq, ev.audits_total
                 ));
             } else {
-                let seq_label = fc
-                    .and_then(|f| f.audit_seq)
-                    .map(|s| format!("`#{s}`"))
-                    .unwrap_or_else(|| String::from("선택 항목"));
+                let found = if chosen_label.is_empty() {
+                    String::from("- **감사 기록**: 조회된 최근 기록이 없습니다.")
+                } else if chosen_in_ledger {
+                    format!("- **선택한 감사 기록 (`{chosen_label}`)**: 내용은 아래 원장 근거에 있습니다.")
+                } else {
+                    format!("- **선택한 감사 기록 (`{chosen_label}`)**: 이 기록을 찾지 못해 내용을 설명할 수 없습니다.")
+                };
                 lines.push(format!(
-                    "- **실측 감사 기록 ({seq_label})**: 전체 운영 이력 **{}건**(최신 기록: {latest_audit_kst}) 및 인시던트 **{}건** · 승인 대기 **{}건**과 연계 조회되었습니다 [1].",
-                    ev.audits_total, ev.incidents_total, ev.hil_pending_total
+                    "{found} 전체 운영 이력은 **{}건**입니다 (최신 기록: {latest_audit_kst}) [1].",
+                    ev.audits_total
                 ));
             }
             if !ledger_snippet.is_empty() {
@@ -1116,7 +1133,10 @@ fn extract_explicit_resource_token(prompt: &str) -> Option<String> {
                 || low.starts_with("nsg-")
                 || low.starts_with("vnet-")
                 || low.starts_with("cg-")
-                || low.starts_with("avatar-")
+                // Names like `example-worker-02` follow the naming of each environment.
+                || (low.matches('-').count() >= 2
+                    && low.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && low.ends_with(|c: char| c.is_ascii_digit()))
                 || low.starts_with("inc-")
                 || low.starts_with("hil-"));
         if is_named_resource {
@@ -1500,6 +1520,46 @@ mod tests {
     }
 
     #[test]
+    fn a_chosen_audit_record_is_never_replaced_by_the_newest_one() {
+        let mut ev = sample_evidence_with_vms();
+        ev.recent_audits = [(900, "newest.action", "corr-new"), (850, "older.action", "corr-old")]
+            .map(|(seq, action, corr)| crate::repos::chat::ChatAuditRow {
+                seq,
+                action_kind: action.into(),
+                correlation_id: corr.into(),
+                actor: "Saga".into(),
+                ..Default::default()
+            })
+            .to_vec();
+        let ask = |message: &str, id: &str, seq: Option<i64>, found: Option<&str>| {
+            let req = parse_stream_request(&json!({"message": message, "focus_context": {
+                "source_domain": "evidence", "source_panel": "audit", "entity_kind": "audit_event",
+                "entity_id": id, "audit_seq": seq, "display_title": "x"
+            }}));
+            let ledger = found.map(|line| crate::repos::chat_focus_resolver::FocusLedgerEvidence {
+                ledger_found: true,
+                evidence_block: line.into(),
+                ..Default::default()
+            });
+            build_focused_item_grounded_reply(&req, &ev, ledger.as_ref(), message.is_ascii(), "-").0
+        };
+        for (message, missing) in [("이 기록을 설명해 줘", "찾지 못해"), ("Explain this entry", "could not find")] {
+            assert!(ask(message, "", None, None).contains("#900"), "nothing chosen: the newest");
+            for (id, seq) in [("", Some(850)), ("audit:850", None), ("trace:corr-old", None)] {
+                let reply = ask(message, id, seq, None);
+                assert!(reply.contains("#850") && !reply.contains("#900"), "{reply}");
+            }
+            for (id, seq) in [("audit:12", Some(12)), ("audit:12", None), ("rca:other", None)] {
+                let reply = ask(message, id, seq, None);
+                assert!(reply.contains(missing) && !reply.contains("#900"), "{reply}");
+            }
+            let line = "- audit_seq=#12 | action=old.action | actor=Saga";
+            let reply = ask(message, "audit:12", Some(12), Some(line));
+            assert!(reply.contains("old.action") && !reply.contains(missing), "{reply}");
+        }
+    }
+
+    #[test]
     fn agent_skill_and_incident_focused_replies_include_real_ledger_details() {
         let ev = sample_evidence_with_vms();
         assert!(prompt_is_console_item_or_agent_ops_ask("Njord 에이전트의 역할, 권한 경계, 최근 활동 근거를 설명해 줘."));
@@ -1547,7 +1607,7 @@ mod tests {
             }
         }));
         let (r_aud, _, _, _, _) = build_db_grounded_reply_with_focus(&aud_q, &ev, None);
-        assert!(r_aud.contains("실측 감사 기록"));
+        assert!(r_aud.contains("이 기록을 찾지 못해"), "{r_aud}");
         assert!(r_aud.contains("11504건"));
 
         // "DB 몇 개 운영 중이야?" must NOT be corrupted by typo normalizer into "중지야"

@@ -40,7 +40,17 @@ pub fn unusual_latest(values: &[f64], min_relative_change: f64) -> Option<Unusua
     if change.abs() <= min_relative_change * expected.abs().max(f64::EPSILON) {
         return None;
     }
-    let spread = (1.4826 * deviation).max(expected.abs() * 0.01).max(1e-9);
+    // When more than half of the samples are equal, the median deviation is zero, and every other
+    // value that occurs now and then would look unusual. The 90th percentile still knows them, and
+    // it ignores a single outlier.
+    let deviation = if deviation > 0.0 {
+        1.4826 * deviation
+    } else {
+        let mut distances: Vec<f64> = history.iter().map(|value| (value - expected).abs()).collect();
+        distances.sort_by(f64::total_cmp);
+        distances[(distances.len() - 1) * 9 / 10] / 1.645
+    };
+    let spread = deviation.max(expected.abs() * 0.01).max(1e-9);
     let score = change / spread;
     (score.abs() >= UNUSUAL_SCORE).then_some(Unusual { latest: *latest, expected, score })
 }
@@ -68,7 +78,8 @@ pub fn worse_when(concept: &str) -> Worse {
         Worse::Down
     } else if has(&[
         "error", "fail", "latency", "responsetime", "response_time", "5xx", "degraded", "throttl",
-        "unhealthy", "dropped",
+        "unhealthy", "dropped", "deadletter", "dead_letter", "dead-letter", "backlog", "queue_length",
+        "queue_depth", "delay", "duration", "timeout", "timed_out", "restart", "evict",
     ]) || is_share(&concept)
     {
         Worse::Up
@@ -154,6 +165,27 @@ mod tests {
         assert!(unusually_bad("available_memory_bytes", &after(8e9, 1e9)).is_some());
         assert!(unusually_bad("http5xx", &after(0.0, 4.0)).is_some());
         assert!(unusually_bad("successfulpullcount", &after(1.0, 900.0)).is_none());
+    }
+
+    #[test]
+    fn a_value_that_occurs_now_and_then_is_usual_and_a_first_or_larger_one_is_not() {
+        let mostly_zero = |last: f64| [vec![0.0; 60], vec![4.0, 0.0, 5.0, 0.0, 4.0, 0.0, 0.0, 5.0, 0.0, 4.0], vec![0.0; 2], vec![last]].concat();
+        assert_eq!(unusual_latest(&[vec![2.0, 3.0, 2.0, 1.0].repeat(4), vec![2.0, 3.0]].concat(), 0.3), None);
+        assert!(unusually_bad("errors", &mostly_zero(40.0)).is_some());
+        assert!(unusually_bad("errors", &[vec![0.0; 72], vec![1.0]].concat()).is_some(), "the first error ever");
+    }
+
+    #[test]
+    fn work_that_waits_or_restarts_is_bad_and_more_traffic_is_not() {
+        let usual = |then: f64| [vec![2.0, 3.0, 2.0, 1.0, 2.0, 3.0, 2.0, 1.0, 2.0, 3.0, 2.0, 1.0, 2.0], vec![then]].concat();
+        for concept in ["DeadletteredMessages", "WatermarkDelay", "Duration", "queue_length", "pod_restart_count"] {
+            assert!(unusually_bad(concept, &usual(60.0)).is_some(), "{concept}");
+            assert!(unusually_bad(concept, &usual(3.0)).is_none(), "{concept} as usual");
+            assert!(unusually_bad(concept, &usual(0.0)).is_none(), "{concept} got better");
+        }
+        for concept in ["Requests", "IncomingMessages", "Throughput", "active_connections"] {
+            assert!(unusually_bad(concept, &usual(60.0)).is_none(), "{concept}");
+        }
     }
 
     #[test]

@@ -32,6 +32,26 @@
       };
     }
 
+    /** A change of the same resource in the hour before the incident. It is worth a look and proves nothing. */
+    var RCA_CHANGE_WORDS = { "생성": "Created", "삭제": "Deleted", "설정 변경": "Settings changed", "전원 상태 변경": "Power state changed" };
+    /** Azure names an account by its number and its own work "System"; neither tells a reader who made the change. */
+    function rcaChangedBy(raw) {
+      if (/^system$/i.test(raw)) return evTx("Azure 자체 작업", "Azure itself");
+      if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw)) return evTx("계정 이름은 모름 (끝자리 " + raw.slice(-4) + ")", "Account with no known name (ends in " + raw.slice(-4) + ")");
+      return raw;
+    }
+    function rcaChangeBeforeOf(b, i) {
+      var name = evRecordTarget(b.target_ref || b.target_short, b.target_short) || evTx("이름 없는 리소스", "Unnamed resource");
+      var what = evTx(b.change || "", RCA_CHANGE_WORDS[b.change] || "") || evTx("변경", "Changed");
+      return {
+        id: "before-" + i, before: true, name: name, change: what, title: what + " · " + name,
+        verdict: evTx("확인할 후보", "To be checked"), tone: "human", at: b.at || "", target: name, ref: b.target_ref || "", by: b.changed_by || "",
+        source: /resource.?(graph|changes)|arm|azure_inventory/i.test(b.source || "") ? evTx("Azure 변경 기록", "Azure change record") : (b.source || ""),
+        basis: evTx("장애 전 1시간 안에 같은 리소스가 바뀌었습니다.", "The same resource changed in the hour before the incident."),
+        missing: evTx("이 변경이 원인이라는 증거는 아직 없습니다.", "Nothing proves yet that this change was the cause.")
+      };
+    }
+
     /** One case of the answer, in the words of the screen. */
     function rcaCaseOf(c, lastChangeAt) {
       var byRule = c.case_kind === "hypothesis";
@@ -60,9 +80,14 @@
         excluded.push(rcaChangeOf({ subject_short: h.subject_short, observed_at: h.observed_at }, "ex-ref-" + i));
       });
       var opened = c.opened_at || "";
-      var stale = lastChangeAt && opened && parseIsoDateSafe(lastChangeAt) < parseIsoDateSafe(opened);
-      var why = known ? "" : !lastChangeAt ? evTx("리소스 상태가 바뀐 기록이 없어 원인을 정하지 못했습니다.", "The cause is open, because no resource state change was recorded.")
-        : stale ? evTx("리소스 상태 변경 기록이 " + evShortTime(lastChangeAt) + "까지만 있어 원인을 정하지 못했습니다.", "The cause is open, because the last recorded resource state change is from " + evShortTime(lastChangeAt) + ".")
+      var before = known || byRule ? [] : (c.changes_before || []).map(rcaChangeBeforeOf);
+      // Changes stopped arriving when the newest one of all resources is more than a day older than the incident.
+      var stale = !!(lastChangeAt && opened && parseIsoDateSafe(opened) - parseIsoDateSafe(lastChangeAt) > 86400000);
+      var why = known ? ""
+        : before.length ? evTx("장애 전 1시간 안에 이 리소스가 바뀐 기록이 " + fmtNum(before.length) + "건 있습니다. 원인인지는 아직 확인되지 않았습니다.", evCount(before.length, "change") + " of this resource in the hour before the incident. It is not known yet whether this was the cause.")
+        : lastChangeAt === null ? evTx("리소스 변경 기록을 읽지 못해 원인을 정하지 못했습니다.", "The cause is open, because the resource changes could not be read.")
+        : !lastChangeAt ? evTx("리소스가 바뀐 기록이 없어 원인을 정하지 못했습니다.", "The cause is open, because no resource change was recorded.")
+        : stale ? evTx("리소스 변경 기록이 " + evShortTime(lastChangeAt) + "까지만 있어 원인을 정하지 못했습니다.", "The cause is open, because the last recorded resource change is from " + evShortTime(lastChangeAt) + ".")
         : evTx("이 장애와 이어진 변경 기록이 없어 원인을 정하지 못했습니다.", "The cause is open, because no recorded change is tied to this incident.");
       var what = words ? evTx(words.what[0], words.what[1])
         : byRule ? evTx("규칙 점검에서 이 문제를 찾았습니다. 리소스는 바꾸지 않았습니다.", "A rule check found this problem. The resource was not changed.")
@@ -77,12 +102,14 @@
         };
       }));
       // Azure names its own side when it reports an outage. Any other incident has no candidate yet.
-      if (!candidates.length && words && words.cause) candidates.push({
+      candidates = candidates.concat(before);
+      if (!known && words && words.cause) candidates.push({
         id: "open-0", title: evTx(words.cause[0], words.cause[1]), verdict: evTx("근거 부족", "Not enough evidence"), tone: "human", at: "", target: target, ref: ref,
         basis: evTx("Azure가 계획된 작업이 아니라고 알렸습니다.", "Azure said that it was not planned maintenance."), missing: evTx("더 자세한 이유는 알리지 않았습니다.", "It gave no further reason.")
       });
 
       var events = changes.slice(0, 4).map(function (x) { return { at: x.at, title: x.name, text: x.change, node: x.id }; });
+      before.forEach(function (x) { events.push({ at: x.at, title: evTx("장애 전 변경", "Change before the incident"), text: x.title, node: x.id }); });
       if (opened) events.push({ at: opened, title: byRule ? evTx("규칙 점검에서 문제 확인", "Problem found by a rule check") : evTx("장애 등록", "Incident opened"), text: problem, node: "fail" });
       if (c.state_at && c.state_at !== opened && !byRule) events.push({ at: c.state_at, title: done ? evTx("장애 종료", "Incident closed") : evTx("마지막 상태 기록", "Last state record"), text: evTx(st[0], st[1]), node: "fail" });
       events.sort(function (a, b) { return (parseIsoDateSafe(a.at) || 0) - (parseIsoDateSafe(b.at) || 0); });
@@ -91,7 +118,7 @@
       (c.causal_gates || []).forEach(function (g) { gate[g.key] = g.status; });
       var gateOf = function (key, title, yes, no) {
         var ok = gate[key] === "met";
-        return { key: key, title: title, ok: ok, status: ok ? evTx("확인", "Confirmed") : gate[key] === "unmet" ? evTx("없음", "None") : evTx("확인 못 함", "Not known"), text: ok ? yes : no };
+        return { key: key, title: title, ok: ok, status: ok ? evTx("확인", "Confirmed") : gate[key] === "unmet" || key === "exclusion" ? evTx("없음", "None") : evTx("확인 못 함", "Not known"), text: ok ? yes : no };
       };
       var blast = c.blast_radius || {};
       var num = function (v) { return typeof v === "number" ? v : null; };
@@ -104,23 +131,24 @@
         state: { text: byRule ? evTx("규칙 점검 기록", "Rule check record") : evTx(st[0], st[1]), tone: byRule ? "neutral" : st[2] },
         badge: byRule ? { text: evTx("규칙 위반 확인", "Rule not met"), tone: "sre" } : known ? { text: evTx("원인 확인", "Cause found"), tone: "live" } : { text: evTx("원인 미확정", "Cause open"), tone: "human" },
         openedAt: opened, stateAt: c.state_at || "", repeat: Number(c.repeat_count || 0), history: Number(c.history_count || 0), ruleId: ruleId,
-        what: what, why: why, lastChangeAt: lastChangeAt, stale: !!stale,
-        changes: changes, candidates: candidates, excluded: excluded, events: events,
+        what: what, why: why, lastChangeAt: lastChangeAt, stale: stale,
+        changes: changes, before: before, candidates: candidates, excluded: excluded, events: events,
         gates: [
           gateOf("temporal", evTx("시간 순서", "Order in time"), evTx("문제보다 먼저 일어난 변경이 있습니다.", "A change happened before the problem."), byRule ? evTx("점검 시점의 상태만 기록되어 있습니다.", "Only the state at the time of the check is recorded.") : evTx("문제 앞에 일어난 변경 기록이 없습니다.", "No change before the problem is recorded.")),
           gateOf("topology", evTx("연결 관계", "Connection"), evTx("바뀐 리소스와 대상이 이어져 있습니다.", "The changed resource and the target are connected."), byRule ? evTx("어느 리소스인지 기록되지 않았습니다.", "The record does not name the resource.") : evTx("이어진 리소스의 변경을 찾지 못했습니다.", "No change on a connected resource was found.")),
           gateOf("evidence", evTx("기록 근거", "Evidence"), byRule ? evTx("규칙 점검 기록이 남아 있습니다.", "The rule check is on record.") : evTx("이 장애와 직접 이어진 기록이 있습니다.", "A record is tied directly to the incident."), evTx("이 장애와 직접 이어진 기록이 없습니다.", "No record is tied directly to the incident.")),
-          gateOf("exclusion", evTx("무관한 신호 제외", "Unrelated signals left out"), evTx("무관한 변경 " + fmtNum(excluded.length) + "건을 뺐습니다.", evCount(excluded.length, "unrelated change") + " left out."), evTx("무관한 변경을 가려내지 못했습니다.", "Unrelated changes were not separated."))
+          gateOf("exclusion", evTx("무관한 신호 제외", "Unrelated signals left out"), evTx("무관한 변경 " + fmtNum(excluded.length) + "건을 뺐습니다.", evCount(excluded.length, "unrelated change") + " left out."), evTx("원인에서 뺀 변경이 없습니다.", "No change was left out."))
         ],
         blast: { direct: num(blast.direct_affected_count), resources: num(blast.snapshot_resources), links: num(blast.snapshot_links) },
-        citations: (c.evidence_citations || []).map(function (ci) {
+        // The changes before the incident are possible causes above, and no evidence.
+        citations: (c.evidence_citations || []).filter(function (ci) { return ci.source_tag !== "사건 전 변경"; }).map(function (ci) {
           var seq = Number(ci.audit_seq || ci.auditSeq || 0);
           return { tab: ci.tab || "audit", seq: seq, href: ci.href || "", at: ci.timestamp || "", title: byRule ? evTx("규칙 점검: ", "Rule check: ") + problem : (evIncidentTitle(String(ci.title || "").replace(/\s*\([a-z_]+(?:\.[a-z_]+)+\)$/, "")) || evTx("근거 기록", "Evidence record")), sub: ci.tab === "trace" ? evTx("실행 추적", "Execution trace") : seq ? evTx("감사 기록 #" + seq, "Audit record #" + seq) : evTx("연결된 기록", "Linked record") };
         }),
         hil: (c.linked_hil || []).map(function (h) {
           return { title: evNameOf(h.rule_label_ko || h.ruleLabelKo || "", h.rule_id || "approval") || evTx("승인 대기", "Waiting for approval"), sub: [evNameOf(h.action_label_ko || h.actionLabelKo || "", h.action_type || ""), h.target ? evRecordTarget(h.target, "") : ""].filter(Boolean).join(" · ") };
         }),
-        steps: rcaSteps({ words: words, done: done, byRule: byRule, known: known, stale: stale, lastChangeAt: lastChangeAt })
+        steps: rcaSteps({ words: words, done: done, byRule: byRule, known: known, before: before, stale: stale, lastChangeAt: lastChangeAt })
       };
     }
 
@@ -129,7 +157,8 @@
       var out = [];
       if (o.done) out.push(evTx("이 장애는 끝났습니다. 멈춘 동안 실패한 작업이 있으면 다시 실행하세요.", "This incident is over. Rerun any work that failed meanwhile."));
       else out.push(o.words ? evTx(o.words.next[0], o.words.next[1]) : evTx("대상 리소스의 지금 상태와 최근에 바꾼 설정을 확인하세요.", "Check the present state of the resource and its latest changes."));
-      if (!o.known && (o.stale || !o.lastChangeAt)) out.push(evTx("리소스 상태 변경 기록이 계속 들어오는지 확인하세요. 기록이 있어야 다음 장애의 원인을 찾을 수 있습니다.", "Check that resource state changes still arrive. FDAI needs them to find the cause of the next incident."));
+      if (o.before.length) out.push(evTx("장애 직전에 바뀐 내용이 예정된 작업이었는지 확인하세요.", "Check whether the change just before the incident was planned."));
+      else if (!o.known && (o.stale || !o.lastChangeAt)) out.push(evTx("리소스 변경 기록이 계속 들어오는지 확인하세요. 기록이 있어야 다음 장애의 원인을 찾을 수 있습니다.", "Check that resource changes still arrive. FDAI needs them to find the cause of the next incident."));
       else if (!o.known) out.push(evTx("장애 앞뒤로 배포나 설정 변경이 있었는지 확인하세요.", "Check whether a deployment or a setting changed around that time."));
       return out;
     }
@@ -151,7 +180,9 @@
           list.push(byKey[key]);
         });
       }
-      var last = changes.map(pickEventTimestamp).filter(function (t) { return parseIsoDateSafe(t); }).sort(function (a, b) { return parseIsoDateSafe(b) - parseIsoDateSafe(a); })[0] || "";
+      // null: the time could not be read. "": nothing was ever recorded.
+      var last = (data.summary || {}).latest_change_at;
+      if (last === undefined) last = changes.map(pickEventTimestamp).filter(function (t) { return parseIsoDateSafe(t); }).sort(function (a, b) { return parseIsoDateSafe(b) - parseIsoDateSafe(a); })[0] || "";
       rcaAnswer = d;
       liveHydrationFlags.rca = true;
       livePanelStatus.rca = "measured";
@@ -344,6 +375,11 @@
       fill("evRcaTracking", rcaRefs(c).filter(function (r) { return r[1]; }).map(function (r) { return mk("div", null, [mk("dt", { text: r[0] }), mk("dd", null, [mk("code", { text: r[1] })])]); }));
     }
 
+    /** Why no time of a last change can be shown. */
+    function rcaNoChange(at) {
+      return at === null ? evTx("지금은 읽지 못했습니다", "It could not be read now") : evTx("변경 기록이 하나도 없습니다", "No change was ever recorded");
+    }
+
     function rcaType(ref) { return (String(ref || "").match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || ""; }
 
     /** Cause, spread and result. A part without a record says that it is not known. */
@@ -352,7 +388,7 @@
       return [
         first ? { id: "root", role: evTx("원인", "Cause"), title: first.name, text: first.change, tone: "sre" }
           : c.known ? { id: "root", role: evTx("원인", "Cause"), title: c.candidates[0].title, text: evTx("규칙 점검에서 확인", "Found by a rule check"), tone: "sre" }
-          : { id: "root", role: evTx("원인", "Cause"), title: evTx("아직 모름", "Not known yet"), text: evTx("이어진 변경 기록 없음", "No related change recorded"), tone: "unknown" },
+          : { id: "root", role: evTx("원인", "Cause"), title: evTx("아직 모름", "Not known yet"), text: c.before.length ? evTx("확인할 변경 " + fmtNum(c.before.length) + "건", evCount(c.before.length, "change") + " to check") : evTx("이어진 변경 기록 없음", "No related change recorded"), tone: "unknown" },
         first ? { id: "prop", role: evTx("퍼진 경로", "Spread"), title: evTx("연결된 리소스", "Connected resource"), text: evTx("변경 " + fmtNum(c.changes.length) + "건이 이어짐", evCount(c.changes.length, "change") + " tied to it"), tone: "sre" }
           : { id: "prop", role: evTx("퍼진 경로", "Spread"), title: c.byRule ? evTx("다른 리소스로 퍼지지 않음", "No spread to others") : evTx("확인 못 함", "Not known"), text: c.byRule ? evTx("설정 점검 결과", "Result of a settings check") : evTx("원인을 알아야 정할 수 있음", "Needs the cause first"), tone: "unknown" },
         { id: "fail", role: evTx("결과", "Result"), title: c.name, text: [c.target, c.state.text].filter(Boolean).join(" · "), tone: c.done ? "live" : c.byRule ? "neutral" : "sec" }
@@ -418,6 +454,25 @@
       var flow = function (at) { return chain.map(function (n) { return { title: n.role + ": " + n.title, text: n.text, current: n.id === at }; }); };
       var cand = c.candidates.find(function (h) { return h.id === id; });
       if (id === "root" && c.known) cand = c.candidates[0];
+      if (cand && cand.before) {
+        var lead = c.openedAt && cand.at ? parseIsoDateSafe(c.openedAt) - parseIsoDateSafe(cand.at) : 0;
+        return {
+          node: cand.id, title: cand.title, badge: { text: cand.verdict, tone: cand.tone }, meta: evTx("원인 후보", "Possible cause"),
+          summary: cand.basis + " " + cand.missing,
+          targets: [{ name: cand.target, type: rcaType(cand.ref), sub: auditTargetGroup(cand.ref) }],
+          facts: [
+            [evTx("바뀐 내용", "Change"), cand.change],
+            [evTx("바뀐 시각", "Changed at"), when(cand.at), evTx("시각이 남아 있지 않습니다", "No time was recorded")],
+            [evTx("바꾼 쪽", "Changed by"), rcaChangedBy(cand.by), evTx("Azure가 알려 주지 않았습니다", "Azure did not say")],
+            [evTx("장애와의 시간 차이", "Distance to the incident"), lead > 0 ? evTx(evDuration(lead) + " 전", evDuration(lead) + " before") : lead === 0 && cand.at ? evTx("같은 시각", "At the same time") : ""],
+            [evTx("알려 준 곳", "Reported by"), cand.source]
+          ],
+          flow: flow("root"),
+          next: { text: evTx("이 변경이 예정된 작업이었는지 바꾼 쪽에 확인하세요. 아니라면 되돌릴 수 있는지 보세요.", "Ask whoever changed it whether it was planned. If not, see whether it can be undone."), links: rcaLinks(c) },
+          refs: [[evTx("바뀐 리소스 원본", "Changed resource reference"), cand.ref], [evTx("바꾼 계정", "Account that made the change"), cand.by]],
+          ask: ask(evTx("장애 전에 일어난 변경 '" + cand.title + "'", "the change before the incident '" + cand.title + "'"))
+        };
+      }
       if (cand) {
         return {
           node: id === "root" ? "root" : cand.id, title: cand.title, badge: { text: cand.verdict, tone: cand.tone },
@@ -442,9 +497,11 @@
           facts: [
             [evTx("장애가 난 시각", "Incident time"), when(c.openedAt)],
             [evTx("이어진 변경 기록", "Related changes"), evTx("0건", "0")],
-            [evTx("마지막 상태 변경 기록", "Last state change on record"), when(c.lastChangeAt), evTx("상태 변경 기록이 하나도 없습니다", "No state change was ever recorded")],
+            [evTx("확인할 변경", "Changes to check"), evTx(fmtNum(c.before.length) + "건", fmtNum(c.before.length))],
+            [evTx("마지막 변경 기록 (모든 리소스)", "Last recorded change (all resources)"), when(c.lastChangeAt), rcaNoChange(c.lastChangeAt)],
             [evTx("원인에서 뺀 신호", "Signals left out"), evTx(fmtNum(c.excluded.length) + "건", fmtNum(c.excluded.length))]
           ],
+          sections: c.before.length ? [{ title: evTx("장애 전 1시간 안의 변경", "Changes in the hour before"), list: c.before.map(function (x) { return { name: x.title, sub: [x.by, evShortTime(x.at)].filter(Boolean).join(" · "), onOpen: function () { openRcaItem(x.id); } }; }) }] : [],
           flow: flow("root"), next: next, ask: ask(evTx("원인을 정하지 못한 이유", "why the cause is open"))
         };
       }
@@ -504,14 +561,14 @@
       var rows = function (list) {
         return list.slice(0, 20).map(function (c) { return { name: c.name, sub: [c.target, evShortTime(c.openedAt)].filter(Boolean).join(" · "), badge: { text: c.badge.text, tone: c.badge.tone }, onOpen: function () { evCloseDrawer(); rcaShow(c.id); setUrlSelectedItem("rca:" + c.id); } }; });
       };
-      var data = (rcaAnswer || {}).data || {};
+      var withChange = all.filter(function (c) { return c.before.length; }).length;
       var last = (all[0] || {}).lastChangeAt;
       var facts = [
         [evTx("분석한 일", "Cases"), evTx(fmtNum(all.length) + "건", fmtNum(all.length))],
         [evTx("원인 확인", "Cause found"), evTx(fmtNum(known.length) + "건", fmtNum(known.length))],
         [evTx("원인 미확정", "Cause open"), evTx(fmtNum(all.length - known.length) + "건", fmtNum(all.length - known.length))],
-        [evTx("비교한 상태 변경 기록", "State changes compared"), evTx(fmtNum((data.transitions || []).length) + "건", fmtNum((data.transitions || []).length))],
-        [evTx("마지막 상태 변경 기록", "Last state change on record"), last ? safeFormatTimezone(last, "full") : "", evTx("상태 변경 기록이 하나도 없습니다", "No state change was ever recorded")]
+        [evTx("확인할 변경이 있는 장애", "Incidents with a change to check"), evTx(fmtNum(withChange) + "건", fmtNum(withChange))],
+        [evTx("마지막 변경 기록", "Last recorded change"), last ? safeFormatTimezone(last, "full") : "", rcaNoChange(last)]
       ];
       evOpenDrawer("rca", {
         id: "rca-" + kind,
@@ -521,7 +578,7 @@
           : evTx("분석을 시작하고 끝낸 시각을 기록하지 않아 시간을 셀 수 없습니다.", "The start and end of an analysis are not recorded, so no time can be shown."),
         facts: facts,
         sections: kind === "time" ? [] : [{ title: kind === "cases" ? evTx("분석한 일 목록", "Cases") : evTx("원인을 확인한 일", "Cases with a known cause"), list: rows(kind === "cases" ? all : known), empty: evTx("원인을 확인한 일이 없습니다.", "No case has a known cause.") }],
-        next: { text: all.some(function (c) { return !c.known && c.stale; }) ? evTx("리소스 상태 변경 기록이 멈춰 있습니다. 기록이 다시 들어와야 새 장애의 원인을 찾을 수 있습니다.", "Resource state changes have stopped arriving. FDAI needs them to find the cause of new incidents.") : evTx("할 일은 없습니다.", "Nothing needs to be done.") }
+        next: { text: all.some(function (c) { return !c.known && c.stale; }) ? evTx("리소스 변경 기록이 멈춰 있습니다. 기록이 다시 들어와야 새 장애의 원인을 찾을 수 있습니다.", "Resource changes have stopped arriving. FDAI needs them to find the cause of new incidents.") : evTx("할 일은 없습니다.", "Nothing needs to be done.") }
       }, trigger);
     }
 

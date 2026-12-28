@@ -703,21 +703,18 @@ impl ScopedLogErrors {
 }
 
 /// Stores the error rate of every resource and table, and raises or ends one alert for each of them.
-/// Returns the resources with a raised error rate.
+/// Returns the resources with such an alert, so the agents look at exactly what people are told.
 pub async fn persist_scoped_log_errors(
     client: &mut PgWireClient,
     read: &ScopedLogErrors,
     slot_iso: &str,
     now_iso: &str,
-) -> Vec<String> {
-    let mut raised = Vec::new();
+) -> Vec<crate::agent_runtime::ObservedAnomaly> {
+    let mut raised: Vec<crate::agent_runtime::ObservedAnomaly> = Vec::new();
     let (mut bursting, mut over) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
     for ((scope, resource, table), count) in &read.counts {
         let (total, errors) = (count.total, count.errors);
         let rate = if total > 0 { errors as f64 / total as f64 } else { 0.0 };
-        if rate >= 0.05 && !raised.contains(resource) {
-            raised.push(resource.clone());
-        }
         persist_telemetry_series_point(
             client, scope, resource, "observability.log-resource", &format!("resource_log_error_rate_{table}"),
             slot_iso, rate, if errors > 0 { "warning" } else { "ok" }, None,
@@ -725,6 +722,16 @@ pub async fn persist_scoped_log_errors(
         .await;
         let alert = crate::operational_alert_dispatcher::conditional_alert_id(ALERT_SOURCE, BURST_ALERT, resource, table);
         if rate >= 0.15 && errors >= BURST_MIN_ERRORS {
+            let detail = format!("{errors} of {total} records in {table} are errors");
+            match raised.iter_mut().find(|known| known.resource_id == *resource) {
+                Some(known) => known.detail = format!("{}; {detail}", known.detail),
+                None => raised.push(crate::agent_runtime::ObservedAnomaly {
+                    resource_id: resource.clone(),
+                    resource_type: String::from("observability.log-resource"),
+                    symptom: crate::agent_runtime::LOG_ERROR_BURST,
+                    detail,
+                }),
+            }
             dispatch_log_or_activity_alert(
                 client,
                 BURST_ALERT,

@@ -1,8 +1,8 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 4934fb3c84561514389b4e9259ced59986846f90
-translation_revised: 2026-12-25
+translation_source_sha: f2a403176628c35caeca814a788b94d21d9c7d39
+translation_revised: 2026-12-29
 ---
 # 필수 보안 관제 기준
 
@@ -199,6 +199,9 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 | `al-04`, `al-19` | 비허용 호출자, 신규 원본 IP, 10분 내 반복의 세 신호를 가중 점수로 합산합니다. 허용 호출자의 약한 신호 하나는 중(Medium), 비허용 호출자이거나 신호가 둘 이상이면 상(High)입니다. 근거에 `signal_score`를 기록합니다. |
 | `al-09` | `restore-*`가 아니면서 비어 있지 않은 `approved_slot_names`에 없는 신규 슬롯은 비-CI/CD 호출자일 때 `restore-*` 슬롯과 동일하게 상향합니다(`is_unapproved_new_slot`). |
 | `al-10` | 공용 액세스 쓰기는 Azure가 요청 본문을 기록했을 때만 `compliant`입니다. 본문이 없는 쓰기는 `Abstained`입니다. |
+| `al-17`, `al-18`, `al-20` | 요청 값을 하나도 알 수 없으면 `Abstained`입니다. 위반도 `compliant`도 아닙니다. `al-20`은 아는 값 하나로도 승인되지 않은 배포임을 판단할 수 있습니다. |
+| `al-*` 요청 세부 정보 | Azure는 작업을 시작하는 기록에만 요청 본문을 남깁니다. FDAI는 상관관계 ID, 작업, 리소스를 기준으로 본문을 마지막 기록에 연결합니다. AI 계정과 모델 배포 쓰기에는 본문이 전혀 없으므로 FDAI가 리소스에서 지역, 모델, 용량을 직접 읽고, 읽지 못하면 판단을 보류합니다. |
+| 작업 시그니처 | 작업 이름만 아는 시그니처는 실제로 적용된 작업에만 경보를 만들고, 통제가 직접 판단하는 작업에는 만들지 않습니다. 한 구독의 Activity Log 직접 읽기가 멈추면 시그니처가 다시 경보를 만듭니다. |
 | `al-recon` | 실패한 고위험 호출은 해당 작업을 맡은 통제로 기록합니다. 알 수 없는 작업은 `al-14`로 남깁니다. |
 | `ex-02` | 비상용 계정의 로그인 실패도 탐지 결과로 만듭니다. |
 | `ex-03` | `allowed_key_callers`, CI/CD, 옵저버 주체는 네이티브 규칙에서도 제외합니다. 역할 할당 직후의 키 조회는 항상 알립니다. |
@@ -423,7 +426,9 @@ Query API는 30초에 200건 허용). 주간 커버리지 결과로 Activity Log
 - **과탐(노이즈) 방지:** 모든 Scheduled Query Rule의 상태 기반 `auto_mitigation_enabled = true`,
   문맥 필터 상 이벤트의 전용 웹훅 필터 Action Group(`fdai_webhook_only`) 사전 필터링, 비종결 ARM
   상태(`Started`/`Accepted`) 중복 집계 제거, `dedup_window_ms`(기본 10분) 내 동일
-  `(control_id, status, target_resource, actor)` 결정론적 병합 및 중복 건수 기록.
+  `(control_id, status, target_resource, actor)` 결정론적 병합 및 중복 건수 기록. 어떤 통제에도
+  속하지 않는 Azure Monitor 메트릭 경보는 규칙과 리소스마다 알림이 따로 있고, Azure가 `Resolved`를
+  보내면 끝납니다. 쿼리 경보와 통제 알림은 열린 상태로 남습니다.
 - **알림 유실 방지:** 모든 Scheduled Query Rule은 상태 기반 알림을 `FdaiActor`, `FdaiTarget`,
   `FdaiDetail` 열로 나누므로, 열려 있는 알림은 같은 조합의 반복만 막습니다. 디스패처는 행위자별로
   반복을 병합합니다. 웹훅 발송 한도를 넘거나, 채널 차단기가 열려 있거나, HTTP 429를 받은 High 또는
@@ -448,7 +453,7 @@ Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `
 활성화 후 주기 번들이 아직 도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 주기 ARG 쿼리는
 하위 `basicPublishingCredentialsPolicies` 리소스(`ARG_BASIC_AUTH_POLICIES_KQL`)를 직접 조회해 SCM/FTP
 Basic Auth 상태를 정확히 반영하며, `/evaluate`는 주기 간 롤링 ARM 이력을 상관 분석하고 `al-05` Stopped 상태를
-보강하며, 웹훅은 `Resolved` 알람을 최상단에서 차단하고 Defender(`Security` -> `ex-11`) 및 예산
+보강하며, 웹훅은 `Resolved`로 알림을 만들지 않으며 Defender(`Security` -> `ex-11`) 및 예산
 (`Cost Management` -> `ex-06`) 알람을 누락 없이 라우팅합니다. 루트 Terraform 출력
 `mandatory_35_monitoring_readiness_warnings`는 `terraform plan`/`apply` 시점에 미설정 항목을 즉시 경고하고,
 `mandatory_monitoring_core_service_config` 출력이 모든 정책 허용 목록을 포함해 독립 HTTP `core-control-plane`

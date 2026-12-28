@@ -7,6 +7,9 @@
 //! Rows are projected to the exact column names of [`super::collectors::LA_AZURE_ACTIVITY_10M_KQL`]
 //! so both sources share one mapper. Only whitelisted request-body scalars survive; the body itself
 //! is never kept, logged, or returned.
+//!
+//! Azure writes the request body only on the `Started` record of an operation, never on the final
+//! one. Rules judge final records, so [`ActivityRowBuilder`] carries the values over from the start.
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -20,6 +23,7 @@ use futures_util::stream::{self, StreamExt as _};
 
 use super::collectors::{format_iso_utc, COVERAGE_ARM_CONCURRENCY};
 use super::telemetry_source::MandatoryTelemetrySource;
+use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use crate::azure_log_observer::ARM_BASE_URL;
 use crate::azure_log_observer_telemetry::{
     build_activity_log_rg_batches, extract_safe_arm_next_link, MAX_ACTIVITY_LOG_PAGES,
@@ -137,16 +141,28 @@ async fn read_subscription(
     per_call: Duration,
     deadline: Instant,
 ) -> (Vec<Value>, DirectReadState) {
+    let mut builder = ActivityRowBuilder::new(target.subscription_id.trim());
+    let state = read_pages(src, target, since_ms, per_call, deadline, &mut builder).await;
+    (builder.finish(), state)
+}
+
+async fn read_pages(
+    src: &dyn MandatoryTelemetrySource,
+    target: &DirectReadTarget,
+    since_ms: i64,
+    per_call: Duration,
+    deadline: Instant,
+    builder: &mut ActivityRowBuilder,
+) -> DirectReadState {
     let sub = target.subscription_id.trim();
     if !is_valid_subscription_id(sub) {
-        return (Vec::new(), DirectReadState::Failed(String::from("invalid_subscription_id")));
+        return DirectReadState::Failed(String::from("invalid_subscription_id"));
     }
-    let mut rows = Vec::new();
     let mut truncated = false;
     for batch in build_activity_log_rg_batches(target.resource_groups.as_deref()) {
         let mut next = match first_page_path(sub, since_ms, batch.as_deref()) {
             Ok(p) => Some(p),
-            Err(e) => return (rows, DirectReadState::Failed(e)),
+            Err(e) => return DirectReadState::Failed(e),
         };
         let mut pages = 0_usize;
         while let Some(path) = next.take() {
@@ -156,17 +172,17 @@ async fn read_subscription(
             }
             pages += 1;
             if Instant::now() >= deadline {
-                return (rows, DirectReadState::Failed(String::from("lane_deadline_exceeded")));
+                return DirectReadState::Failed(String::from("lane_deadline_exceeded"));
             }
             let page = match tokio::time::timeout(per_call, src.arm_get(&path)).await {
                 Ok(Ok(v)) => v,
-                Ok(Err(e)) => return (rows, DirectReadState::Failed(status_only(&e))),
-                Err(_) => return (rows, DirectReadState::Failed(String::from("source_call_timeout"))),
+                Ok(Err(e)) => return DirectReadState::Failed(status_only(&e)),
+                Err(_) => return DirectReadState::Failed(String::from("source_call_timeout")),
             };
             let Some(events) = page.get("value").and_then(Value::as_array) else {
-                return (rows, DirectReadState::Failed(String::from("malformed_response")));
+                return DirectReadState::Failed(String::from("malformed_response"));
             };
-            rows.extend(events.iter().filter_map(|e| activity_event_to_row(e, sub)));
+            events.iter().for_each(|e| builder.push(e));
             next = extract_safe_arm_next_link(&page, ARM_BASE_URL)
                 .and_then(|u| u.strip_prefix(ARM_BASE_URL).map(String::from));
             // A present but rejected link means unread pages, not the end of the data.
@@ -175,14 +191,13 @@ async fn read_subscription(
             }
         }
     }
-    let state = if truncated {
+    if truncated {
         DirectReadState::Truncated
     } else if target.resource_groups.as_ref().is_some_and(|g| !g.is_empty()) {
         DirectReadState::Scoped
     } else {
         DirectReadState::Complete
-    };
-    (rows, state)
+    }
 }
 
 /// ARM error bodies can echo principals and resource names, so only `http <status>` survives.
@@ -243,13 +258,117 @@ fn request_body(event: &Value) -> Value {
     }
 }
 
+type RequestColumns = Vec<(&'static str, String)>;
+
+/// Whitelisted values of the request body; empty when the record carries no body.
+fn request_columns(event: &Value) -> RequestColumns {
+    let body = request_body(event);
+    if body.as_object().is_none_or(Map::is_empty) {
+        return Vec::new();
+    }
+    super::collectors::ACTIVITY_REQUEST_COLUMNS
+        .iter()
+        .map(|(column, pointer)| (*column, text(&body, pointer)))
+        .filter(|(_, value)| !value.is_empty())
+        .chain(std::iter::once(("HasRequestBody", String::from("true"))))
+        .collect()
+}
+
+fn is_opening_status(status: &str) -> bool {
+    ["start", "started", "accept", "accepted"].iter().any(|s| status.eq_ignore_ascii_case(s))
+}
+
+/// Records of one operation on one resource: `(correlation id, operation, resource)`, lowercase.
+type OperationKey = (String, String, String);
+
+fn operation_key(event: &Value) -> OperationKey {
+    let id = match text(event, "/correlationId") {
+        id if id.is_empty() => text(event, "/operationId"),
+        id => id,
+    };
+    let resource = text(event, "/resourceId");
+    (
+        id.to_ascii_lowercase(),
+        text(event, "/operationName/value").to_ascii_lowercase(),
+        resource.trim_end_matches('/').to_ascii_lowercase(),
+    )
+}
+
+fn event_time_ms(event: &Value) -> i64 {
+    parse_iso8601_utc_ms(&text(event, "/eventTimestamp")).unwrap_or(0)
+}
+
+struct OpenedRequest {
+    operation_id: String,
+    at_ms: i64,
+    columns: RequestColumns,
+}
+
+/// Builds rows from the lifecycle records of one subscription, in any order and across pages.
+struct ActivityRowBuilder {
+    subscription_id: String,
+    opened: BTreeMap<OperationKey, Vec<OpenedRequest>>,
+    closed: Vec<ClosedOperation>,
+}
+
+struct ClosedOperation {
+    key: OperationKey,
+    operation_id: String,
+    at_ms: i64,
+    row: Value,
+}
+
+impl ActivityRowBuilder {
+    fn new(subscription_id: &str) -> Self {
+        Self { subscription_id: subscription_id.to_string(), opened: BTreeMap::new(), closed: Vec::new() }
+    }
+
+    fn push(&mut self, event: &Value) {
+        let operation_id = text(event, "/operationId").to_ascii_lowercase();
+        let at_ms = event_time_ms(event);
+        if let Some(row) = activity_event_to_row(event, &self.subscription_id) {
+            self.closed.push(ClosedOperation { key: operation_key(event), operation_id, at_ms, row });
+        } else if is_opening_status(&text(event, "/status/value")) {
+            let columns = request_columns(event);
+            let key = operation_key(event);
+            if !columns.is_empty() && !key.0.is_empty() {
+                self.opened.entry(key).or_default().push(OpenedRequest { operation_id, at_ms, columns });
+            }
+        }
+    }
+
+    /// A long operation can end under another operation id, so the correlation id decides then: the
+    /// newest request that began before the end.
+    fn finish(self) -> Vec<Value> {
+        let Self { opened, closed, .. } = self;
+        closed
+            .into_iter()
+            .map(|mut end| {
+                let has_body = end.row.get("HasRequestBody").is_some();
+                let request = opened.get(&end.key).filter(|_| !has_body).and_then(|requests| {
+                    requests
+                        .iter()
+                        .find(|r| !r.operation_id.is_empty() && r.operation_id == end.operation_id)
+                        .or_else(|| requests.iter().filter(|r| r.at_ms <= end.at_ms).max_by_key(|r| r.at_ms))
+                });
+                if let (Some(request), Some(row)) = (request, end.row.as_object_mut()) {
+                    for (column, value) in &request.columns {
+                        row.insert((*column).to_string(), Value::String(value.clone()));
+                    }
+                }
+                end.row
+            })
+            .collect()
+    }
+}
+
 /// Projects one ARM event to the shared row shape. `None` for non-terminal lifecycle records.
 #[must_use]
 pub fn activity_event_to_row(event: &Value, subscription_id: &str) -> Option<Value> {
     let operation = text(event, "/operationName/value");
     let status = text(event, "/status/value");
     if operation.is_empty()
-        || ["start", "started", "accept", "accepted"].contains(&status.to_ascii_lowercase().as_str())
+        || is_opening_status(&status)
     {
         return None;
     }
@@ -278,12 +397,8 @@ pub fn activity_event_to_row(event: &Value, subscription_id: &str) -> Option<Val
     );
     let status_code = text(event, "/properties/statusCode");
     put("StatusCode", if status_code.is_empty() { text(event, "/subStatus/value") } else { status_code });
-    let body = request_body(event);
-    for (column, pointer) in super::collectors::ACTIVITY_REQUEST_COLUMNS {
-        put(column, text(&body, pointer));
-    }
-    if body.as_object().is_some_and(|o| !o.is_empty()) {
-        put("HasRequestBody", String::from("true"));
+    for (column, value) in request_columns(event) {
+        put(column, value);
     }
     Some(Value::Object(row))
 }

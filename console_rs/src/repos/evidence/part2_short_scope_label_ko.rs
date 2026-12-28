@@ -103,13 +103,14 @@ pub(super) async fn fetch_connected_scopes(db: &DbHandle) -> (i64, Vec<Value>) {
 }
 
 pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
+    const CHANGE: &str = recorded_change_where_sql!();
     // Older versions of an incident are not further incidents.
     let counts_sql = format!(
         "SELECT \
         (SELECT count(*) FROM audit_log), \
         (SELECT count(*) FROM process_event), \
         (SELECT count(*) FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}), \
-        (SELECT count(*) FROM operational_state_transition), \
+        (SELECT count(*) FROM ontology_resource WHERE {CHANGE}), \
         (SELECT count(*) FROM operational_retention_policy), \
         (SELECT count(*) FROM browser_evidence_artifact), \
         (SELECT count(*) FROM conversation_outbound_delivery)"
@@ -198,7 +199,7 @@ pub async fn fetch_evidence_summary(db: &DbHandle) -> Value {
             "audit_log": audit_total,
             "process_event": process_events,
             "operator_incident_projection": incidents,
-            "operational_state_transition": transitions,
+            "recorded_changes": transitions,
             "operational_retention_policy": retention_policies,
             "browser_evidence_artifact": browser_artifacts,
             "conversation_outbound_delivery": conversations,
