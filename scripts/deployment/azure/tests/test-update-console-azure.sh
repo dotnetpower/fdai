@@ -116,6 +116,11 @@ if [[ "$url" == *"/auth/config" ]]; then
   echo '{}'
   exit 0
 fi
+if [[ "$url" == *"/v1/installation-reports" ]]; then
+  echo "REPORT: $url" >> "$MOCK_LOG"
+  printf 202
+  exit 0
+fi
 if [[ "$url" == *"/v1/catalog/export" ]]; then
   if [[ -n "$out_file" ]]; then
     cp "$MOCK_CATALOG_FILE" "$out_file"
@@ -756,6 +761,15 @@ write_aca_list \
 noop_out="$(bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes)"
 grep -q "already running release '1.10.0'" <<<"$noop_out"
 ! grep -q "containerapp update" "$MOCK_LOG"
+# An installation from before the report existed appears at the Release Hub when its update runs again.
+grep -qx "REPORT: https://hub.msfdai.com/v1/installation-reports" "$MOCK_LOG"
+for quiet in "--dry-run" "--only core-control-plane --allow-skew --yes" "--installation-report off --yes"; do
+  : > "$MOCK_LOG"
+  # shellcheck disable=SC2086
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock $quiet >/dev/null
+  ! grep -q "^REPORT" "$MOCK_LOG" || { echo "FAIL: '$quiet' must not report the installation" >&2; exit 1; }
+done
+grep -q "AZ: tag update .*--tags fdai-installation-report=off" "$MOCK_LOG"
 
 # --- Test 9: Downgrade guard + --allow-rollback ---
 echo "[test] 9. Downgrade blocked by default, allowed with --allow-rollback"

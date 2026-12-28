@@ -32,6 +32,10 @@ pub(super) struct RetainedExecutionPlan {
     /// Absent in checkpoints saved before the installer could create an AI account.
     #[serde(default)]
     pub ai_model: AiModelMode,
+    /// Whether the installer tells the Release Hub about this installation. Chosen with the approval, so a
+    /// resumed run keeps it. `None` leaves it to the installer.
+    #[serde(default)]
+    pub installation_report: Option<bool>,
     pub console_entra_app_id: Option<String>,
     pub console_owner_id: Option<String>,
     pub naming: NamingConvention,
@@ -79,6 +83,7 @@ impl Default for RetainedExecutionPlan {
             egress: EgressProfile::default(),
             observe: ObserveProfile::default(),
             ai_model: AiModelMode::default(),
+            installation_report: None,
             console_entra_app_id: None,
             console_owner_id: None,
             naming: NamingConvention::default(),
@@ -974,6 +979,7 @@ pub(super) fn plan_from_review(
         egress: net.egress,
         observe: ObserveProfile::from_review_target(review.get("target"), &guard.observe),
         ai_model: AiModelMode::from_review_target(review.get("target"), guard.ai_model),
+        installation_report: None,
         console_entra_app_id: rev_str("console_entra_app_id").or_else(|| guard.console_entra_app_id.clone()),
         console_owner_id: rev_str("console_owner_id").or_else(|| guard.console_owner_id.clone()),
         naming: review
@@ -1059,6 +1065,7 @@ pub(super) fn exec_spec_for_plan(
             egress: Some(&plan.egress),
             observe: Some(&plan.observe),
             ai_model: Some(plan.ai_model),
+            installation_report: plan.installation_report,
             console_entra_app_id: plan.console_entra_app_id.as_deref(),
             console_owner_id: plan.console_owner_id.as_deref(),
             naming: Some(&plan.naming),

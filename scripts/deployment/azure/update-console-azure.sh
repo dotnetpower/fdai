@@ -38,6 +38,7 @@
 #     [--override-lifecycle-agent] \
 #     [--allow-skew] \
 #     [--pre-migration-dump] \
+#     [--installation-report on|off] \
 #     [--dry-run] \
 #     [--yes|-y]
 #
@@ -63,6 +64,10 @@
 #
 # Mandatory monitoring: the plan reports whether Core collects on a schedule. An update never changes that
 # setting by itself; --enable-mandatory-monitoring turns it on, also when it was turned off before.
+#
+# Installation report: at the end the script tells the Release Hub the subscription ID, version, region, that this was
+# an update, and a hash of the subscription and resource group name. It also does so when everything is already current.
+# --installation-report off sends nothing and is remembered in the resource group tag fdai-installation-report.
 #
 # A stopped AKS cluster ends the run with exit code 2 and prints the command that starts it.
 #
@@ -183,6 +188,7 @@ while [[ $# -gt 0 ]]; do
     --override-lifecycle-agent) OVERRIDE_LIFECYCLE_AGENT=1; shift ;;
     --allow-skew) ALLOW_SKEW=1; shift ;;
     --pre-migration-dump) PRE_MIGRATION_DUMP=1; shift ;;
+    --installation-report) require_opt_arg "$1" "$#"; fdai_installation_report_option "$2" || exit 2; shift 2 ;;
     --rollback) require_opt_arg "$1" "$#"; ROLLBACK_SNAPSHOT="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --yes|-y) AUTO_YES=1; shift ;;
@@ -1998,6 +2004,13 @@ if [[ "${#SKEW_ITEMS[@]}" -gt 0 ]]; then
   echo "[update-console-azure] WARNING: --allow-skew: proceeding with ${#SKEW_ITEMS[@]} workload(s) left on other releases." >&2
 fi
 
+# Reports the version that the Console runs now. A run that leaves the Console out proves no version.
+report_installation() {
+  [[ " ${T_COMP[*]} " == *" console-v1 "* ]] || return 0
+  fdai_installation_report_send update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "${ACA_REGION:-$RG_LOCATION}" "$RESOLVED_VERSION" update
+}
+fdai_installation_report_resolve update-console-azure "$HUB_URL" "$RG"
+
 AUTH_REPAIR_PENDING=0
 if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH_APP_NEEDS_PATCH" -eq 1 ) ]]; then
   AUTH_REPAIR_PENDING=1
@@ -2006,6 +2019,10 @@ fi
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   print_monitoring_warning
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
+  if [[ "$DRY_RUN" -ne 1 ]]; then
+    fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
+    report_installation
+  fi
   exit 0
 fi
 
@@ -2035,12 +2052,14 @@ if [[ "$AUTO_YES" -ne 1 ]]; then
   fi
 fi
 
+fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
 # Role grants are independent of the rollout, so they come first and are kept if the rollout rolls back.
 grant_openai_access
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 ]]; then
   print_monitoring_warning
   print_openai_warnings
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. Only Azure OpenAI access was processed."
+  report_installation
   exit 0
 fi
 
@@ -3014,3 +3033,4 @@ if [[ -n "$CONSOLE_FQDN" ]]; then
   echo "[update-console-azure] Console URL: https://${CONSOLE_FQDN}"
 fi
 echo "[update-console-azure] Rollback snapshot: ${SNAPSHOT_FILE}"
+report_installation

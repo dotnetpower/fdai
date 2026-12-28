@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: f651acdff9d6216460b2b308df3800cfdb0dea67
-translation_revised: 2026-12-27
+translation_source_sha: 51fb5ff9d1eb69ca74f4a91a9152edfc1b1404ff
+translation_revised: 2026-12-28
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -209,6 +209,20 @@ scripts/deployment/azure/deploy-console-azure.sh \
    이미지를 빌드하고(기존 태그 재사용 시 `--skip-build` 사용) `fdai-core-control-plane`,
    `fdai-operator-service`, `fdai-console-v1`를 ACA(Easy Auth v2 포함) 또는 AKS(Azure Workload
    Identity 연합 자격 증명 포함)에 배포합니다.
+6. `--release-hub-url`을 지정하면 어느 구독에서 어떤 버전을 실행하는지 해당 Release Hub에 알립니다. 자세한
+   내용은 [Release Hub에 설치 알리기](#release-hub에-설치-알리기)를 참고하세요.
+
+### Release Hub에 설치 알리기
+
+Release Hub에서 설치하거나 업데이트하면 마지막에 보고를 한 번 보냅니다. Release Hub 운영자는 이 보고로 어느
+환경이 어떤 버전을 실행하는지 확인합니다. 보고에는 구독 ID, 버전, 리전, 설치인지 업데이트인지, 환경을 구분하는
+해시가 들어 있습니다. 테넌트, 리소스 그룹 이름, 계정 정보는 들어 있지 않습니다. 이 내용은 Azure를 바꾸기 전에
+계획에 표시됩니다.
+
+아무것도 보내지 않으려면 `--installation-report off`를 추가하세요. 스크립트는 이 선택을 리소스 그룹 태그
+`fdai-installation-report`에 저장하고 이후 업데이트에도 적용합니다. 다시 켜려면 `--installation-report on`을
+사용하세요. Release Hub에 연결할 수 없어도 설치는 성공합니다. 자세한 내용은
+[설치된 환경 확인](../roadmap/deployment/hub-image-deployment-ko.md#설치된-환경-확인)을 참고하세요.
 
 ### Key Vault에 저장하는 애플리케이션 비밀
 
@@ -602,6 +616,8 @@ fdai-hub update-console --resource-group <resource-group> --yes
 - Core가 필수 보안 관제 데이터를 주기적으로 수집하는지 계획의 `Monitoring` 항목에 표시하며, 이 설정을
   임의로 바꾸지 않습니다. 켜려면 `--enable-mandatory-monitoring`을 지정하세요.
 - AKS 클러스터가 중지되어 있으면 멈추고, 시작에 필요한 `az aks start` 명령을 출력합니다.
+- 마지막에 버전을 Release Hub에 알립니다. 이미 최신이어도 알립니다. 끄려면 `--installation-report off`를
+  사용하세요. 자세한 내용은 [Release Hub에 설치 알리기](#release-hub에-설치-알리기)를 참고하세요.
 - Azure OpenAI가 설정된 앱이 해당 계정에 키 없이 접근할 수 있는 역할을 가졌는지 확인합니다. 빠진
   `Cognitive Services OpenAI User` 역할은 계획에 표시되고, 승인하면 부여됩니다. 이미지가 이미
   최신이어도 마찬가지입니다. 역할을 부여할 권한이 없으면 업데이트를 계속하고 Azure RBAC 관리자가

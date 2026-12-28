@@ -1762,6 +1762,11 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
                 return json_resp(StatusCode::CONFLICT, &json!({"error": code}));
             }
         }
+        let installation_report = match body.get("installation_report") {
+            None => None,
+            Some(Value::Bool(report)) if approved => Some(*report),
+            Some(_) => return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": "invalid_installation_report"})),
+        };
         let enrollment = match body.get("installation_serial") {
             None => None,
             Some(Value::String(serial)) if approved && live_apply_requested && is_live_bootstrap_execute_enabled() => {
@@ -1783,7 +1788,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         let decision_req_id = expected_req_id.to_string();
         let decision_rev_id = expected_rev_id.to_string();
         let decision_digest = expected_digest.to_string();
-        let plan = resume::plan_from_review(&guard, &ctx.hub, &review, live_apply_requested);
+        let mut plan = resume::plan_from_review(&guard, &ctx.hub, &review, live_apply_requested);
+        plan.installation_report = installation_report;
         let mut decision_record = json!({
             "approved": approved,
             "request_id": decision_req_id,
@@ -1808,6 +1814,7 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
         plan.egress.insert_into(&mut decision_record);
         plan.observe.insert_into(&mut decision_record);
         decision_record["ai_model"] = json!(plan.ai_model);
+        decision_record["installation_report"] = json!(plan.installation_report);
         guard.last_decision = Some(decision_record);
         guard.review = None;
         guard.review_id = None;

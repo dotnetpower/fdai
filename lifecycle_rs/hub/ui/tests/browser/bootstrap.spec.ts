@@ -21,6 +21,7 @@ const guidedProfile = {
   database_placement: "postgres-aca",
   approval_mode: "continuous",
   trust_configured: true,
+  release_hub_url: "https://hub.msfdai.com",
 };
 const idle = () => ({
   phase: "idle", request_id: null, action: null, message: "Local setup is ready for a request.",
@@ -2655,9 +2656,18 @@ test("a passed network test makes the deployment the next step", async ({ page }
   await page.locator("#installation-serial").fill("AAAA-BBBB-CCCC-DDDD");
   await app.refresh();
   await expect(page.locator("#installation-serial")).toHaveValue("AAAA-BBBB-CCCC-DDDD");
+  // The page says what the Release Hub gets, and the operator can turn it off before the deployment.
+  await expect(page.locator("#installation-report-note")).toContainText("subscription ID, version, region");
+  await expect(page.locator("#installation-report-note")).toContainText("hub.msfdai.com");
+  await expect(page.locator("#installation-report")).toBeChecked();
+  await page.getByLabel("Report this installation to the Release Hub").uncheck();
+  await app.refresh();
+  await expect(page.locator("#installation-report")).not.toBeChecked();
   await page.locator("#approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
-  expect(app.posts[0].body).toMatchObject({ approved: true, execute_live: true, installation_serial: "AAAA-BBBB-CCCC-DDDD" });
+  expect(app.posts[0].body).toMatchObject({
+    approved: true, execute_live: true, installation_serial: "AAAA-BBBB-CCCC-DDDD", installation_report: false,
+  });
   expect(app.posts[0].body.acknowledge_unverified_network).toBeUndefined();
 });
 
@@ -2684,7 +2694,7 @@ test("after a dry run every button plans the same values again and continues on 
   await expect(page.locator("#status-section")).toBeHidden();
   await page.locator("#approve").click();
   await expect.poll(() => app.posts.length).toBe(2);
-  expect(app.posts[1].body).toMatchObject({ approved: true, review_id: "review-live", execute_live: true });
+  expect(app.posts[1].body).toMatchObject({ approved: true, review_id: "review-live", execute_live: true, installation_report: true });
 
   // The result belongs to its own values only.
   app.set(live({ dry_run: { ...dry_run, matches_plan: false } }));

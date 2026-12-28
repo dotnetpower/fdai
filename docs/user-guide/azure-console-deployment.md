@@ -210,6 +210,20 @@ example to read the log of one step at a time, set `FDAI_PARALLEL_STEPS=0` befor
    (skip with `--skip-build` when reusing prebuilt tags) and deploys `fdai-core-control-plane`,
    `fdai-operator-service`, and `fdai-console-v1` to ACA (with Easy Auth v2) or AKS (with Azure
    Workload Identity federated credentials).
+6. With `--release-hub-url`, tells that Release Hub which version runs in which subscription. See
+   [Report the installation to the Release Hub](#report-the-installation-to-the-release-hub).
+
+### Report the installation to the Release Hub
+
+An installation or update from a Release Hub ends with one report, so the Release Hub operator can see which
+environments run which version. The report holds the subscription ID, version, region, whether it was an
+installation or an update, and a hash that tells your environments apart. It doesn't hold the tenant, the
+resource group name, or any account. The plan shows this before anything changes.
+
+To send nothing, add `--installation-report off`. The scripts store the choice in the resource group tag
+`fdai-installation-report`, and later updates follow it. Use `--installation-report on` to change it back. If the
+Release Hub can't be reached, the installation still succeeds. For the details, see
+[See installed environments](../roadmap/deployment/hub-image-deployment.md#see-installed-environments).
 
 ### Application secrets in Key Vault
 
@@ -619,6 +633,9 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
 - Reports whether Core collects data for mandatory monitoring, and never changes that setting by
   itself. The plan shows it as `Monitoring`. To turn it on, pass `--enable-mandatory-monitoring`.
 - Stops when the AKS cluster is stopped, and prints the `az aks start` command for it.
+- Reports the version to the Release Hub at the end, also when everything is already current. Turn it off with
+  `--installation-report off`. See
+  [Report the installation to the Release Hub](#report-the-installation-to-the-release-hub).
 - Checks that each app configured for Azure OpenAI holds a role that allows keyless access to that
   account. The plan lists missing `Cognitive Services OpenAI User` roles, and they are granted after
   you approve it, even if the images are already current. If you can't grant roles, the update

@@ -104,12 +104,41 @@ The wrapper resolves its own checkout before interpreting `--source .`. With an 
 use `fdaictl provision azure --source <checkout>` instead. Source mode does not download a
 catalog. Offline installation isn't available in this version, and `--offline-kit` is refused.
 
+## See installed environments
+
+At the end of an installation or update from a Release Hub, the deployment script sends one report to
+`POST /v1/installation-reports`. It needs neither a serial nor an account. **Deployment management >
+Customer installations** lists these environments under **Installed environments**.
+
+| Sent | Not sent |
+|------|----------|
+| Subscription ID, version, region, install or update | Tenant ID, resource group name, account, customer name, Console address |
+| SHA-256 hash of the subscription ID and resource group name, which tells environments apart | Azure credentials, configuration, resource data |
+
+The Hub adds the time of the first and the last report. It keeps one entry for each environment.
+
+- **Notice and choice:** The plan shows what is sent before anything changes. `--installation-report off`
+  sends nothing. The script stores that choice in the resource group tag `fdai-installation-report`, so later
+  updates follow it. The Lifecycle Hub setup has the same choice next to the deployment confirmation.
+- **No effect on the installation:** A report that fails prints a note, and the installation still succeeds.
+- **No proof:** Anyone can send a report, so the list is marked as unverified. The Hub accepts only versions
+  that it published, limits the number of reports, and never lets a report change the subscription of an entry.
+  Only a [serial](hub-managed-lifecycle-entitlement.md#customer-installation-serial) enrolls an installation.
+- **Storage:** With Blob storage, the reports are in `installation-reports.json` next to the catalog state, so
+  they can't block a release. Otherwise they are in a file next to the state file.
+- **Access:** Reading the list needs a signed-in person who may open the Hub. Sending needs no account, but only a
+  Hub with a public catalog accepts reports.
+
+An environment from before this report appears after its next update. The list doesn't show source builds,
+networks that can't reach the Hub, or a version change by the Lifecycle Agent or `--rollback`. An entry stays
+after its environment is deleted; compare the time of the last report.
+
 ## See subscription deployment requests
 
 Release Hub has an intake for self-reported deployment requests: `POST /v1/deployment-requests`
 stores bounded metadata, and `GET /v1/deployment-requests` is operator-only. The deployment command
 doesn't send a request today, so an installation from a clone doesn't appear in the
-**Deployment requests** view. A request would never prove deployment success or subscription ownership.
+**Deployment requests** view. It appears under [installed environments](#see-installed-environments). A request would never prove deployment success or subscription ownership.
 
 ## Current limits
 
