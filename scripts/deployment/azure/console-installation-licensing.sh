@@ -595,9 +595,9 @@ deploy_lifecycle_agent() {
         }
       } + (if ($tags | length) > 0 then { tags: $tags } else {} end))' >"$body_file"
     local put_rc=0
-    az rest --method put \
-      --uri "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_agent}?api-version=2025-01-01" \
-      --headers "Content-Type=application/json" --body "@${body_file}" -o none || put_rc=$?
+    put_aca_resource_with_acr_retry \
+      "https://management.azure.com/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${ca_agent}?api-version=2025-01-01" \
+      "$body_file" "$ca_agent" || put_rc=$?
     rm -f "$body_file"
     [[ "$put_rc" -eq 0 ]] || { echo "ERROR: Lifecycle Agent ACA PUT failed for '${ca_agent}'." >&2; return 1; }
     echo "[deploy-console-azure] Lifecycle Agent '${ca_agent}' configured for Hub '${LIFECYCLE_HUB_URL}' (installation=${inst_id}, image=${agent_image}, /state=Azure Files)."
