@@ -111,15 +111,15 @@
     let docUploadAnalysis = null;
     let docUploadTargetId = null;
     const DOC_BLOCK_TYPES = [
-      { key: "heading1", label: "제목 1 (H1)", hint: "/h1" },
-      { key: "heading2", label: "제목 2 (H2)", hint: "/h2" },
-      { key: "heading3", label: "제목 3 (H3)", hint: "/h3" },
+      { key: "heading1", label: "큰 제목", hint: "/h1" },
+      { key: "heading2", label: "제목", hint: "/h2" },
+      { key: "heading3", label: "작은 제목", hint: "/h3" },
       { key: "paragraph", label: "본문 문단", hint: "/p" },
       { key: "bullet", label: "글머리 목록", hint: "/list" },
       { key: "todo", label: "체크리스트", hint: "/todo" },
-      { key: "callout", label: "콜아웃 메모", hint: "/callout" },
-      { key: "code", label: "코드 (YAML/Rego)", hint: "/code" },
-      { key: "causal_rule", label: "인과 규칙 (A → B)", hint: "/causal" },
+      { key: "callout", label: "강조 상자", hint: "/callout" },
+      { key: "code", label: "코드", hint: "/code" },
+      { key: "causal_rule", label: "원인 → 결과", hint: "/causal" },
       { key: "divider", label: "구분선", hint: "/hr" }
     ];
 
@@ -250,6 +250,7 @@
       "storage-accounts": "스토리지 계정",
       "storage accounts": "스토리지 계정",
       "secret-store": "키 볼트 (Key Vault)",
+      "ai.cognitive-services": "Azure AI 서비스",
       "secret_store": "키 볼트 (Key Vault)",
       "secretstore": "키 볼트 (Key Vault)",
       "anomaly-alert-rule": "이상 탐지 알림 규칙",

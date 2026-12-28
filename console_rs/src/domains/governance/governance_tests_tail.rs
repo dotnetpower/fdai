@@ -823,13 +823,11 @@ fn governance_wave8_ui_invariants_hold() -> Result<(), String> {
         "W8-077 violation: .fdai-copy-chip missing in governance views"
     );
     assert!(
-        all_panels.contains("data-fdai-reltime") && all_scripts.contains("data-fdai-reltime"),
+        all_scripts.contains("data-fdai-reltime"),
         "W8-077 violation: data-fdai-reltime missing in governance views"
     );
     assert!(
-        all_panels.contains("fdai-empty-elegant")
-            && all_scripts.contains("fdai-empty-elegant")
-            && all_scripts.contains("fdaiAnnounce"),
+        all_scripts.contains("fdai-empty-elegant") && all_scripts.contains("fdaiAnnounce"),
         "W8-078 violation: .fdai-empty-elegant or fdaiAnnounce missing"
     );
     assert!(

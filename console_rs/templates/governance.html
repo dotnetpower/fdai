@@ -103,54 +103,8 @@
 <!-- @include: governance/panels/automation-blueprints.html -->
 <!-- @include: governance/panels/knowledge.html -->
 <!-- @include: governance/panels/github.html -->
-<section class="panel-view" data-panel-id="gitlab" data-hub-root="knowledge" data-panel-title="GitLab 연동" data-panel-summary="GitLab 프로젝트 지식 소스 연동 상태 및 3단계 준비 안내" hidden>
-  <div class="stat-strip" id="gitlabStatStrip" aria-label="GitLab 연동 핵심 요약" hidden>
-    <button type="button" class="stat-pill" data-drawer-title="GitLab 연동 · 연결 상태" data-drawer-meta="지식 연동 · 자격 증명 미설정" data-drawer-badge="미연결" data-drawer-tone="auto" data-drawer-facts="연결 상태|미연결;필수 선행 작업|읽기 전용 토큰 등록;허용 범위|프로젝트·브랜치 허용 목록 승인 후 색인;권한 경계|저장소 조회 전용 (직접 푸시 불가)" data-drawer-body="GitLab 저장소 자격 증명이 아직 등록되지 않았습니다. 외부 연동 설정에서 읽기 전용 토큰을 연결하면 프로젝트 런북과 기준선 문서가 자동으로 색인됩니다." data-drawer-href="/settings/integrations" data-drawer-href-label="외부 연동 설정 열기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">연결 상태</span><span class="stat-pill-v">미연결</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="GitLab 연동 · 동기화 프로젝트" data-drawer-meta="지식 연동 · 연동 대기" data-drawer-badge="미수집" data-drawer-tone="neutral" data-drawer-facts="동기화 프로젝트|미수집 (연동 대기);색인 대상|운영 런북 · 아키텍처 문서 · IaC 기준선;연결 방식|허용 목록 기반 선택 동기화;다음 단계|외부 연동에서 프로젝트 등록" data-drawer-body="GitLab 프로젝트가 연결되면 허용된 저장소의 문서와 기준선이 근거 출처와 함께 자동 수집됩니다." data-drawer-href="/settings/integrations" data-drawer-href-label="GitLab 연동 설정 열기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">동기화 프로젝트</span><span class="stat-pill-v" aria-label="데이터 없음 (미수집)">-</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="GitLab 연동 · 최근 동기화" data-drawer-meta="지식 연동 · 관측 대기" data-drawer-badge="이력 없음" data-drawer-tone="neutral" data-drawer-facts="최근 동기화|이력 없음;추적 항목|최신 커밋 해시 · 동기화 시각 · 신선도 상태;연결 상태|미연결;권장 조치|읽기 전용 토큰 등록 후 최초 동기화 실행" data-drawer-body="저장소 연결을 마치면 최초 관측 시점부터 커밋 해시와 동기화 신선도 이력이 자동으로 기록됩니다." data-drawer-href="/settings/integrations" data-drawer-href-label="외부 연동 설정 열기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">최근 동기화</span><span class="stat-pill-v" aria-label="이력 없음 (미관측)">-</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="GitLab 연동 · 권한 모델" data-drawer-meta="지식 연동 · 최소 권한 읽기 전용" data-drawer-badge="조회 전용" data-drawer-tone="live" data-drawer-facts="권한 모델|조회 전용 (read_repository);쓰기·푸시 권한|차단;변경 반영 방식|검토 가능한 변경 제안 초안만 생성;보안 원칙|최소 권한 토큰만 안전 금고 보관" data-drawer-body="외부 저장소 지식 연동은 읽기 전용 권한만 사용하며 원격 저장소에 직접 커밋하거나 푸시하지 않습니다." data-drawer-href="/governance/knowledge" data-drawer-href-label="통합 지식 관리 보기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">권한 모델</span><span class="stat-pill-v">조회 전용</span></button>
-  </div>
-  <section class="cs-connector-empty fdai-empty-elegant" aria-label="GitLab 연동 미연결 안내">
-    <div class="card-head" style="margin:0">
-      <div><h3 class="card-title">GitLab 저장소 연동 · 미연결 상태</h3><p class="card-desc">연결되지 않은 외부 저장소는 동기화됨으로 표시하지 않습니다. 읽기 전용 토큰을 등록하면 프로젝트 런북과 기준선 색인이 시작됩니다.</p></div>
-      <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미연결 · 설정 필요</span></span>
-    </div>
-    <div class="cs-connector-empty-steps">
-      <div class="cs-connector-step"><strong>1. 읽기 전용 토큰 등록</strong><span class="cell-muted">저장소 읽기 전용 최소 권한 토큰을 안전 금고에 등록합니다.</span></div>
-      <div class="cs-connector-step"><strong>2. 허용 프로젝트 · 브랜치 승인</strong><span class="cell-muted">색인 대상 GitLab 프로젝트 및 브랜치 허용 목록을 지정합니다.</span></div>
-      <div class="cs-connector-step"><strong>3. 커밋 증적 · 신선도 관측</strong><span class="cell-muted">최초 커밋 해시와 동기화 시각(<time data-fdai-reltime="">미관측</time>)이 자동 기록됩니다.</span></div>
-    </div>
-    <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/integrations" data-action-surface="navigate">연동 설정 열기</a>
-      <button type="button" class="cs-btn" data-gov-retry-panel="gitlab" data-action-surface="none">연결 상태 다시 확인</button>
-      <button type="button" class="cs-btn" data-jump-panel="knowledge" data-action-surface="navigate">지식 관리로 이동</button>
-    </div>
-  </section>
-</section>
-<section class="panel-view" data-panel-id="azure-devops" data-hub-root="knowledge" data-panel-title="Azure DevOps 연동" data-panel-summary="Azure DevOps Wiki · 파이프라인 · 저장소 연동 상태 (미연결 시 정직한 안내)" hidden>
-  <div class="stat-strip" id="adoStatStrip" aria-label="Azure DevOps 연동 핵심 요약" hidden>
-    <button type="button" class="stat-pill" data-drawer-title="Azure DevOps 연동 · 연결 상태" data-drawer-meta="지식 연동 · 조직 인증 미설정" data-drawer-badge="미연결" data-drawer-tone="auto" data-drawer-facts="연결 상태|미연결;필수 선행 작업|Entra ID 또는 Key Vault 읽기 인증 등록;연동 범위|승인된 프로젝트 Wiki · 배포 파이프라인 이력;권한 경계|조회 전용 (파이프라인 실행 불가)" data-drawer-body="Azure DevOps 조직 인증이 아직 등록되지 않았습니다. 외부 연동 설정에서 읽기 전용 연결을 완료하면 Wiki와 배포 이력이 지식 근거로 색인됩니다." data-drawer-href="/settings/integrations" data-drawer-href-label="외부 연동 설정 열기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">연결 상태</span><span class="stat-pill-v">미연결</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="Azure DevOps 연동 · 연결 프로젝트" data-drawer-meta="지식 연동 · 연동 대기" data-drawer-badge="미수집" data-drawer-tone="neutral" data-drawer-facts="연결 프로젝트|미수집 (연동 대기);수집 대상|프로젝트 Wiki · 릴리스·빌드 메타데이터;연결 방식|허용 프로젝트 목록 승인 후 동기화;다음 단계|외부 연동에서 조직·프로젝트 지정" data-drawer-body="조직과 허용 프로젝트를 등록하면 관련 Wiki 문서와 배포 변경 이력이 자동으로 수집·연결됩니다." data-drawer-href="/settings/integrations" data-drawer-href-label="Azure DevOps 연동 설정 열기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">연결 프로젝트</span><span class="stat-pill-v" aria-label="데이터 없음 (미수집)">-</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="Azure DevOps 연동 · Wiki · 파이프라인" data-drawer-meta="지식 연동 · 관측 대기" data-drawer-badge="이력 없음" data-drawer-tone="neutral" data-drawer-facts="Wiki · 파이프라인 이력|이력 없음;추적 항목|문서 다이제스트 · 최근 배포 시각 · 변경 연결;연결 상태|미연결;권장 조치|조직 인증 완료 후 최초 색인 확인" data-drawer-body="조직 연동과 허용 프로젝트 승인을 완료하면 Wiki 문서와 배포 파이프라인 변경 이력이 자동으로 동기화됩니다." data-drawer-href="/settings/integrations" data-drawer-href-label="외부 연동 설정 열기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">Wiki · 파이프라인</span><span class="stat-pill-v" aria-label="이력 없음 (미관측)">-</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="Azure DevOps 연동 · 권한 모델" data-drawer-meta="지식 연동 · 최소 권한 읽기 전용" data-drawer-badge="조회 전용" data-drawer-tone="live" data-drawer-facts="권한 모델|조회 전용 (Wiki·빌드 이력 읽기);파이프라인 실행|차단;저장소 쓰기|차단;보안 원칙|최소 권한 범위만 승인" data-drawer-body="Azure DevOps 지식 연동은 Wiki와 빌드·릴리스 이력 읽기 권한만 요청하며 파이프라인을 실행하거나 코드를 수정하지 않습니다." data-drawer-href="/governance/knowledge" data-drawer-href-label="통합 지식 관리 보기"><span class="cs-dot" style="background:var(--sig-auto)"></span><span class="stat-pill-k">권한 모델</span><span class="stat-pill-v">조회 전용</span></button>
-  </div>
-  <section class="cs-connector-empty fdai-empty-elegant" aria-label="Azure DevOps 연동 미연결 안내">
-    <div class="card-head" style="margin:0">
-      <div><h3 class="card-title">Azure DevOps 연동 · 미연결 상태</h3><p class="card-desc">연결되지 않은 Azure DevOps 조직은 임의로 동기화됨으로 표기하지 않습니다. 읽기 전용 조직 인증 후 Wiki·파이프라인 색인이 시작됩니다.</p></div>
-      <span class="cs-status-inline"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>미연결 · 설정 필요</span></span>
-    </div>
-    <div class="cs-connector-empty-steps">
-      <div class="cs-connector-step"><strong>1. 조직 · Entra ID 읽기 연결</strong><span class="cell-muted">Entra ID 또는 Key Vault 기반 읽기 전용 인증을 등록합니다.</span></div>
-      <div class="cs-connector-step"><strong>2. 프로젝트 · Wiki 허용 범위</strong><span class="cell-muted">동기화할 프로젝트·Wiki 허용 목록을 승인합니다.</span></div>
-      <div class="cs-connector-step"><strong>3. Wiki · 배포 이력 관측</strong><span class="cell-muted">최초 동기화 버전과 신선도 기록(<time data-fdai-reltime="">미관측</time>)이 자동 추적됩니다.</span></div>
-    </div>
-    <div class="toolbar-inline">
-      <a class="cs-btn cs-btn-accent" href="/settings/integrations" data-action-surface="navigate">연동 설정 열기</a>
-      <button type="button" class="cs-btn" data-gov-retry-panel="azure-devops" data-action-surface="none">연결 상태 다시 확인</button>
-      <button type="button" class="cs-btn" data-jump-panel="knowledge" data-action-surface="navigate">지식 관리로 이동</button>
-    </div>
-  </section>
-</section>
+<section class="panel-view" data-parts data-panel-id="gitlab" data-hub-root="knowledge" data-panel-title="GitLab 연동" data-panel-summary="GitLab 프로젝트의 문서를 근거로 쓰도록 연결합니다" hidden><div class="fp-stack" data-repo-screen></div></section>
+<section class="panel-view" data-parts data-panel-id="azure-devops" data-hub-root="knowledge" data-panel-title="Azure DevOps 연동" data-panel-summary="Azure DevOps의 Wiki와 배포 이력을 근거로 쓰도록 연결합니다" hidden><div class="fp-stack" data-repo-screen></div></section>
 <!-- @include: governance/panels/documents.html -->
 <div class="principle-bar" role="note"><span>측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 정책 위반 허용치 = 0 · 읽기 전용 거버넌스 원장 기반</span><span>도메인: 거버넌스 (15개 메뉴)</span></div>
 
@@ -190,6 +144,7 @@
 /* @include: components/mandatory-monitoring.js */
 /* @include: governance/scripts/02c-governance-list-facts.js */
 /* @include: governance/scripts/03-render-framework-matrix.js */
+/* @include: governance/scripts/04a-knowledge-screens.js */
 /* @include: governance/scripts/04-clear-doc-preview.js */
 /* @include: governance/scripts/05-inspect-cve-item.js */
 /* @include: governance/scripts/05b-ontology-inspector.js */

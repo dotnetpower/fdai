@@ -110,7 +110,7 @@ pub async fn fetch_kv_prefix_list(
     }
     escaped.push('%');
     let q_pat = pg_quote_literal(&escaped);
-    let lim = limit.clamp(1, 50);
+    let lim = limit.clamp(1, 500);
     let sql = format!(
         "SELECT key, value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM state_kv WHERE key LIKE {q_pat} ESCAPE '\\' \

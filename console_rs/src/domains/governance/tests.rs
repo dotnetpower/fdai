@@ -954,8 +954,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "dynamic innerHTML assignments must be 0"
     );
     assert!(
-        html.contains("cs-connector-empty"),
-        "external connectors must use shared .cs-connector-empty"
+        html.contains("data-repo-screen") && html.contains("const REPO_SCREENS"),
+        "the repository screens must share one renderer"
     );
     assert!(
         html.contains("data-float-scrim=\"none\""),

@@ -1,92 +1,98 @@
-          <section class="panel-view" data-panel-id="settings-memory" data-hub-root="settings-diagnostics" data-panel-title="저장된 운영 메모" data-panel-summary="범위별 운영 메모 필터, 만료 카운트다운·연장·삭제 확인 및 압축 이력" hidden>
-              <div class="settings-body sl-body-wide">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">저장된 운영 메모</h3>
-                    <p class="card-desc">범위별 운영 참조 메모를 조회·연장·삭제하고 압축 이력을 확인합니다.</p>
+          <section class="panel-view" data-parts data-panel-id="settings-memory" data-hub-root="settings-diagnostics" data-panel-title="저장된 운영 메모" data-panel-summary="운영하면서 기억해 둘 내용을 남기고, 기한이 지나면 정리합니다" hidden>
+              <div class="settings-body sl-body-wide sl-setup sl-people">
+                <div id="slMemoryFigures" data-i18n-skip></div>
+                <section class="fp-card">
+                  <div class="fp-card-head">
+                    <h3 data-i18n-en="Notes">메모</h3>
+                    <span class="fp-count" id="slMemoryCount" data-i18n-skip></span>
+                    <div class="sl-card-tools">
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMemoryNewBtn" data-action-surface="none" data-i18n-en="Write a note">메모 남기기</button>
+                      <details class="sl-tools">
+                        <summary class="cs-btn is-quiet" data-i18n-en="More">더 보기</summary>
+                        <div class="sl-tools-menu">
+                          <button type="button" class="cs-btn is-quiet" id="slMemoryExportJsonlBtn" data-action-surface="download" data-i18n-en="Save the notes as JSONL">메모를 JSONL로 저장</button>
+                          <button type="button" class="cs-btn is-quiet" id="slMemoryPolicyModalBtn" data-action-surface="modal" data-i18n-en="How notes are kept">메모 보관 안내</button>
+                          <span class="sl-soft sl-tools-note" id="slMemorySizeBadge" data-i18n-skip></span>
+                        </div>
+                      </details>
+                    </div>
                   </div>
-                  <div class="toolbar-inline">
-                    <span class="sl-scope-meta" id="slMemorySizeBadge" aria-live="polite">크기: -</span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slMemoryExportJsonlBtn" data-action-surface="download" aria-label="운영 메모 목록 JSONL 내보내기">메모 JSONL</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slMemoryPolicyModalBtn" data-action-surface="modal">보존·삭제 정책</button>
-                    <span class="sl-scope-meta" id="slMemoryStatusBadge" data-ut-title="권한 비부여 원칙" data-ut-body="저장된 운영 메모는 참조 컨텍스트일 뿐이며 실행·승인·정책 우회 권한을 절대 부여하지 않습니다." data-ut-tone="neutral">참조 전용 · 권한 비부여</span>
+                  <div class="sl-filter-row">
+                    <select class="cs-select" id="slMemoryScope" aria-label="메모 대상">
+                      <option value="all" data-i18n-en="All targets">모든 대상</option>
+                      <option value="subscription" data-i18n-en="Subscription">구독</option>
+                      <option value="resource-group" data-i18n-en="Resource group">리소스 그룹</option>
+                      <option value="resource" data-i18n-en="Resource">리소스</option>
+                    </select>
+                    <select class="cs-select" id="slMemoryExpiryFilter" aria-label="메모 기한">
+                      <option value="all" data-i18n-en="Any time left">남은 기한 전체</option>
+                      <option value="soon" data-i18n-en="7 days or less">7일 이내</option>
+                      <option value="normal" data-i18n-en="More than 7 days">8일 이상</option>
+                    </select>
+                    <div class="search-wrap sl-setup-search">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" id="slMemorySearch" maxlength="200" data-resource-autocomplete="1" autocomplete="off" spellcheck="false" style="width:100%" placeholder="메모 내용이나 대상" aria-label="운영 메모 검색">
+                    </div>
+                    <button type="button" class="cs-btn is-quiet" id="slMemoryResetBtn" data-action-surface="none" data-i18n-en="Clear filters">필터 지우기</button>
                   </div>
-                </div>
-                <div class="sl-venue-strip sl-filter-strip">
-                  <select class="cs-select" id="slMemoryScope" aria-label="메모 범위 필터">
-                    <option value="all">범위: 전체</option>
-                    <option value="subscription">구독 (Subscription)</option>
-                    <option value="resource-group">리소스 그룹 (Resource Group)</option>
-                    <option value="resource">리소스 (Resource)</option>
-                  </select>
-                  <select class="cs-select" id="slMemoryExpiryFilter" aria-label="메모 만료 필터">
-                    <option value="all">만료: 전체</option>
-                    <option value="soon">7일 이내 만료</option>
-                    <option value="normal">8일 이상 남음</option>
-                  </select>
-                  <div class="search-wrap" style="flex:1 1 220px">
-                    <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" id="slMemorySearch" maxlength="200" data-resource-autocomplete="1" autocomplete="off" spellcheck="false" style="width:100%" placeholder="범위 참조 또는 메모 내용 검색..." aria-label="운영 메모 검색">
-                  </div>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slMemoryResetBtn" data-action-surface="none">필터 초기화</button>
-                  <span class="cell-muted sl-count-meta" id="slMemoryCount">미측정</span>
-                </div>
-                <details class="cs-disclosure" id="slMemoryCreateBox">
-                  <summary><span>새 운영 참조 메모 등록</span><span class="disc-meta">참조 전용 · PII/비밀키 차단</span></summary>
-                  <div class="disc-body" style="display:grid;gap:10px;padding-top:10px">
+                  <div id="slMemoryList" data-i18n-skip></div>
+                </section>
+                <details class="fp-card sl-fold" id="slMemoryCreateBox">
+                  <summary class="fp-card-head"><h3 data-i18n-en="Write a note">메모 남기기</h3></summary>
+                  <div class="fp-card-body sl-fold-body">
                     <div class="sl-iam-form-grid">
                       <label class="sl-field-stack" for="slMemCreateScope">
-                        <span>범위 유형</span>
-                        <select class="cs-select" id="slMemCreateScope" aria-label="새 메모 범위 유형">
-                          <option value="subscription" selected>구독 (Subscription)</option>
-                          <option value="resource-group">리소스 그룹 (Resource Group)</option>
-                          <option value="resource">리소스 (Resource)</option>
+                        <span data-i18n-en="What it is about">무엇에 대한 메모인가요</span>
+                        <select class="cs-select" id="slMemCreateScope">
+                          <option value="subscription" selected data-i18n-en="Subscription">구독</option>
+                          <option value="resource-group" data-i18n-en="Resource group">리소스 그룹</option>
+                          <option value="resource" data-i18n-en="Resource">리소스</option>
                         </select>
                       </label>
-                      <label class="sl-field-stack" for="slMemCreateScopeRef">
-                        <span>대상 범위</span>
-                        <select class="cs-select" id="slMemCreateScopeRef" aria-label="새 메모 대상 범위">
-                          <option value="subscription" selected>구독 전체 (subscription)</option>
-                        </select>
+                      <label class="sl-field-stack" for="slMemCreateScopeRef" id="slMemCreateScopeRefField" data-i18n-skip hidden>
+                        <span id="slMemCreateScopeRefLabel"></span>
+                        <select class="cs-select" id="slMemCreateScopeRef"><option value="subscription" selected></option></select>
+                      </label>
+                      <label class="sl-field-stack" for="slMemCreateResource" id="slMemCreateResourceField" hidden>
+                        <span data-i18n-en="Resource name">리소스 이름</span>
+                        <input type="text" class="cs-input" id="slMemCreateResource" maxlength="128" data-resource-autocomplete="1" autocomplete="off" spellcheck="false">
                       </label>
                       <label class="sl-field-stack" for="slMemCreateTtl">
-                        <span>보존 기한</span>
-                        <select class="cs-select" id="slMemCreateTtl" aria-label="새 메모 보존 기한">
-                          <option value="7">7일</option>
-                          <option value="14">14일</option>
-                          <option value="30" selected>30일 (권장)</option>
-                          <option value="90">90일</option>
+                        <span data-i18n-en="Keep it for">보관 기간</span>
+                        <select class="cs-select" id="slMemCreateTtl">
+                          <option value="7" data-i18n-en="7 days">7일</option>
+                          <option value="14" data-i18n-en="14 days">14일</option>
+                          <option value="30" selected data-i18n-en="30 days">30일</option>
+                          <option value="90" data-i18n-en="90 days">90일</option>
                         </select>
                       </label>
                       <label class="sl-field-stack sl-iam-span-full" for="slMemCreateBody">
-                        <span>메모 내용 (10~500자 · 비밀키/PII 입력 금지)</span>
-                        <input type="text" class="cs-input" id="slMemCreateBody" maxlength="500" aria-describedby="slMemCreateFeedback" placeholder="예: 정기 배치 점검 창구 02:00~03:00 KST 동안 CPU 상승은 정상 패턴입니다." aria-label="새 운영 메모 내용">
+                        <span data-i18n-en="Note (10 to 500 characters)">메모 내용 (10~500자)</span>
+                        <input type="text" class="cs-input" id="slMemCreateBody" maxlength="500" aria-describedby="slMemCreateFeedback" placeholder="예: 매일 새벽 2~3시에는 정기 작업 때문에 CPU 사용률이 올라갑니다.">
                       </label>
                     </div>
-                    <div class="card-head" style="align-items:center">
-                      <span class="wb-item-sub" id="slMemCreateFeedback" role="status" aria-live="polite">참조 컨텍스트 전용이며 실행·승인 권한을 부여하지 않습니다.</span>
-                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMemCreateBtn" data-action-risk="write">운영 메모 등록</button>
+                    <div class="sl-form-foot">
+                      <span class="sl-soft" id="slMemCreateFeedback" role="status" aria-live="polite" data-i18n-en="Do not write passwords, keys or personal data. A note gives nobody the right to run or approve anything.">비밀번호나 키, 개인정보는 적지 마세요. 메모가 실행이나 승인 권한을 주지는 않습니다.</span>
+                      <button type="button" class="cs-btn cs-btn-accent" id="slMemCreateBtn" data-action-risk="write" data-i18n-en="Save the note">메모 저장</button>
                     </div>
                   </div>
                 </details>
-                <div class="settings-group" id="slMemoryList"><div class="cell-muted">불러오는 중...</div></div>
-                <div class="settings-group" id="slRetentionPolicyGroup">
-                  <div class="card-head">
-                    <div class="insp-title" id="slRetentionPolicyTitle">운영 데이터 보존 정책</div>
-                    <span class="cs-badge tone-neutral" id="slRetentionPolicyCountBadge"><span class="cs-dot"></span>조회 대기</span>
-                  </div>
+                <details class="fp-card sl-fold" id="slMemoryRefSection">
+                  <summary class="fp-card-head"><h3 data-i18n-en="Resources that changed recently">최근에 바뀐 리소스</h3><span class="fp-count" id="slMemoryRefCount" data-i18n-skip></span></summary>
+                  <div id="slMemoryRefList" data-i18n-skip></div>
+                </details>
+                <details class="fp-card sl-fold" id="slRetentionPolicyGroup">
+                  <summary class="fp-card-head"><h3 id="slRetentionPolicyTitle" data-i18n-en="How long records are kept">운영 기록 보관 규칙</h3><span class="fp-count" id="slRetentionPolicyCountBadge" data-i18n-skip></span></summary>
                   <div class="table-wrap">
-                    <table class="cs-table" id="slRetentionPolicyTable" aria-label="운영 메모 보존 및 삭제 정책 표">
-                      <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">보존 정책</th><th scope="col" data-sortable tabindex="0" aria-sort="none">데이터 패밀리</th><th scope="col" data-sortable tabindex="0" aria-sort="none">목적</th><th scope="col" data-sortable tabindex="0" aria-sort="none">아카이브 등급</th><th scope="col" data-sortable tabindex="0" aria-sort="none">삭제 방식</th></tr></thead>
-                      <tbody id="slRetentionPolicyBody">
-                        <tr><td colspan="5" class="cell-muted">실측 모드에서 데이터 보존 정책을 불러옵니다.</td></tr>
-                      </tbody>
+                    <table class="cs-table" id="slRetentionPolicyTable" aria-label="운영 기록 보관 규칙">
+                      <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none" data-i18n-en="Record">기록 종류</th><th scope="col" data-sortable tabindex="0" aria-sort="none" data-i18n-en="Deletion">삭제 방법</th><th scope="col" data-sortable tabindex="0" aria-sort="none" data-i18n-en="Reason">이유</th><th scope="col" data-sortable tabindex="0" aria-sort="none" data-i18n-en="Storage">보관 위치</th></tr></thead>
+                      <tbody id="slRetentionPolicyBody" data-i18n-skip></tbody>
                     </table>
                   </div>
-                </div>
-                <details class="cs-disclosure">
-                  <summary><span id="slMemoryCompactionSummary">압축 이력</span><span class="disc-meta">원본 근거 출처 보존됨</span></summary>
-                  <div class="disc-body" id="slMemoryCompactionBody" style="display:grid;gap:6px"><div class="cell-muted">불러오는 중...</div></div>
+                </details>
+                <details class="fp-card sl-fold" id="slMemoryCompactionBox">
+                  <summary class="fp-card-head"><h3 data-i18n-en="Notes that were merged">비슷한 메모를 합친 기록</h3><span class="fp-count" id="slMemoryCompactionSummary" data-i18n-skip></span></summary>
+                  <div id="slMemoryCompactionBody" data-i18n-skip></div>
                 </details>
               </div>
           </section>

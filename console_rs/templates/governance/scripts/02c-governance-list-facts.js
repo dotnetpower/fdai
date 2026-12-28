@@ -188,20 +188,6 @@
       return out;
     }
 
-    function govDocSummaryKo(info) {
-      const i = info || {};
-      if (i.user) {
-        const out = [`운영자가 등록한 문서이며 현재 버전은 v${i.version || 1}입니다.`];
-        out.push(i.active === false
-          ? "비활성 상태라 검색과 답변에 쓰이지 않습니다."
-          : "활성 상태라 검색과 답변의 근거로 쓰입니다.");
-        return out;
-      }
-      const out = [`'${i.resource || "Azure 리소스"}' 리소스에 적용하는 운영 규칙 문서입니다.`];
-      if (i.action) out.push(`규칙에 어긋나면 '${String(i.action).replace(/ 조치$/, "")}' 조치를 검토합니다.`);
-      return out;
-    }
-
     function govWfStepSummary(step, en) {
       const s = step || {};
       const kind = String(s.kind || "gate").toLowerCase();

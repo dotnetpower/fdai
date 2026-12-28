@@ -628,15 +628,11 @@
     .svg-graph-scroll > svg.graph-canvas-svg { min-width: 840px; }
     /* Stabilize 2-column governance workbenches at 993px & 1440px so left rails never stack over center cards/SVGs */
     @media (min-width: 900px) {
-      .gov-doc-3pane[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]),
       .panel-view .graph-grid[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]) {
         grid-template-columns: 224px minmax(0, 1fr) !important;
       }
       .panel-view[data-panel-id="ontology"] .graph-grid[data-onto-hide-tree="true"] {
         grid-template-columns: minmax(0, 1fr) !important;
-      }
-      .gov-doc-3pane {
-        grid-template-columns: 224px minmax(0, 1fr) 340px;
       }
     }
     .panel-view[data-panel-id="rules"] {
@@ -671,7 +667,6 @@
     .panel-view[data-panel-id="ontology"] > .stat-strip {
       display: none !important;
     }
-    .panel-view[data-panel-id="documents"] .gov-doc-3pane,
     .panel-view[data-panel-id="blast-radius"] > .graph-wb {
       flex: 0 0 auto !important;
       height: auto !important;
@@ -1217,41 +1212,6 @@
       z-index: 2;
       margin: 14px 16px 24px !important;
     }
-    .panel-view[data-panel-id="documents"] .gov-doc-3pane > *:not(.gov-rail):not([data-float-inspector="panel"]):not(.is-float-open) {
-      max-height: none !important;
-      height: auto !important;
-      min-height: 0 !important;
-      align-self: start !important;
-      overflow-x: hidden !important;
-      padding-bottom: 12px;
-    }
-    .panel-view[data-panel-id="documents"] .gov-doc-3pane > .gov-rail {
-      height: auto !important;
-      min-height: 0 !important;
-      max-height: none !important;
-      align-self: start !important;
-      overflow-x: hidden !important;
-      overflow-y: visible !important;
-      position: static;
-    }
-    @media (min-width: 900px) {
-      .panel-view[data-panel-id="documents"] .gov-doc-3pane[data-float-grid="2col"]:not([data-left-rail-collapsed="true"]) > .gov-rail {
-        position: sticky;
-        top: 8px;
-        max-height: calc(var(--fdai-vh, 100dvh) - 140px) !important;
-        padding-bottom: 72px;
-        overflow-y: auto !important;
-      }
-    }
-    @media (min-width: 1025px) {
-      .panel-view[data-panel-id="documents"] .gov-doc-3pane > .gov-rail {
-        position: sticky;
-        top: 8px;
-        max-height: calc(var(--fdai-vh, 100dvh) - 140px) !important;
-        padding-bottom: 72px;
-        overflow-y: auto !important;
-      }
-    }
     .panel-view[data-panel-id="blast-radius"] .graph-tree {
       max-height: none !important;
       height: 100% !important;
@@ -1481,39 +1441,6 @@
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
       font-size: 13px;
-    }
-    .gov-source-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 12px;
-      align-items: stretch;
-    }
-    .gov-source-card {
-      display: grid;
-      gap: 8px;
-      height: 100%;
-      align-content: space-between;
-      padding: 14px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius);
-      background: var(--cs-card);
-      text-align: left;
-      color: var(--cs-text);
-      font-family: var(--cs-font);
-      cursor: pointer;
-    }
-    .gov-source-card:hover { background: var(--cs-shade); }
-    .gov-source-card.is-unconnected {
-      border-style: solid;
-      border-color: var(--cs-hairline-soft);
-      background: var(--cs-bg);
-    }
-    .gov-doc-3pane {
-      display: grid;
-      grid-template-columns: 230px minmax(0, 1fr) 360px;
-      gap: 14px;
-      align-items: start;
-      min-width: 0;
     }
     .gov-chunk-box {
       padding: 10px 12px;
@@ -1898,8 +1825,7 @@
     .panel-view .card-desc,
     .panel-view .insp-title,
     .panel-view .insp-summary,
-    .panel-view .gov-rule-title,
-    .panel-view .cs-connector-step {
+    .panel-view .gov-rule-title {
       word-break: keep-all;
       overflow-wrap: break-word;
     }
@@ -1924,15 +1850,6 @@
     }
     .panel-view .cs-table td {
       vertical-align: middle;
-    }
-    #tbl-documents th:nth-child(3),
-    #tbl-documents td:nth-child(3),
-    #tbl-documents th:nth-child(4),
-    #tbl-documents td:nth-child(4),
-    #tbl-knowledge th:nth-child(3),
-    #tbl-knowledge td:nth-child(3) {
-      text-align: right;
-      white-space: nowrap;
     }
     .gov-res-cell {
       display: inline-flex;
@@ -1989,13 +1906,6 @@
     }
     .panel-view .cs-disclosure > summary {
       word-break: keep-all;
-    }
-    .panel-view .cs-connector-empty-steps {
-      align-items: stretch;
-    }
-    .panel-view .cs-connector-step {
-      height: 100%;
-      align-content: start;
     }
     .panel-view[data-panel-id="trust-routing"] .split-2to1,
     .panel-view[data-panel-id="scope"] .split-2to1,
@@ -2176,8 +2086,7 @@
     }
     :root[data-theme="dark"] .gov-inline-notice,
     :root[data-theme="dark"] .gov-verdict-strip,
-    :root[data-theme="dark"] .gov-filter-popover-menu,
-    :root[data-theme="dark"] .panel-view .cs-connector-empty {
+    :root[data-theme="dark"] .gov-filter-popover-menu {
       background: var(--cs-card);
       border-color: var(--cs-hairline);
       color: var(--cs-text);
@@ -2208,15 +2117,13 @@
       }
     }
     @media (max-width: 1220px) {
-      .gov-doc-3pane { grid-template-columns: 220px minmax(0, 1fr); }
       .gov-inspector { grid-column: 1 / -1; }
     }
     @media (max-width: 1024px) {
       .panel-view .split-2to1,
       .panel-view .gov-promo-split,
       .panel-view .onto-kg-workbench,
-      .panel-view .lin-workbench,
-      .gov-doc-3pane {
+      .panel-view .lin-workbench {
         grid-template-columns: minmax(0, 1fr) !important;
       }
       .gov-promo-row { grid-template-columns: minmax(0, 1fr) auto; }
@@ -2238,9 +2145,7 @@
       }
     }
     @media (max-width: 760px) {
-      .gov-doc-3pane,
-      .gov-source-grid,
-      .gov-form-grid{ grid-template-columns: minmax(0, 1fr); }
+      .gov-form-grid { grid-template-columns: minmax(0, 1fr); }
     }
     @media (prefers-reduced-motion: reduce) {
       .panel-view *,
@@ -2290,7 +2195,6 @@
         display: none !important;
       }
       .panel-view .split-2to1,
-      .panel-view .gov-doc-3pane,
       .panel-view .gov-promo-split {
         display: block !important;
       }
@@ -2311,27 +2215,6 @@
         padding: 5px 6px !important;
         font-size: 12px !important;
       }
-    }
-
-    /* ── Operational Documents Studio (Notion/Loop Block Editor + Versioning + Causal Ontology) ── */
-    /* Control Plane v3 tokens: 4px/3px angular geometry, zero left/top color accent rails, min 12px font. */
-    .gov-doc-upload-box {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr);
-      align-content: start;
-      width: 100%;
-      box-sizing: border-box;
-      flex: 0 0 auto;
-      gap: 8px;
-      padding: 10px;
-      border: 1px solid var(--cs-edge);
-      border-radius: var(--cs-radius);
-      background: var(--cs-bg);
-      transition: background 0.15s ease, border-color 0.15s ease;
-    }
-    .gov-doc-upload-box.is-dragover {
-      background: var(--cs-hover-tint);
-      border-color: var(--cs-hairline);
     }
     .gov-doc-studio-box {
       display: grid;
@@ -2575,10 +2458,8 @@
     body[data-domain="governance"] .panel-view .gov-rail,
     body[data-domain="governance"] .panel-view .gov-inspector,
     body[data-domain="governance"] .panel-view .gov-blast-list,
-    body[data-domain="governance"] .panel-view .gov-source-card,
     body[data-domain="governance"] .panel-view .gov-note-bar,
     body[data-domain="governance"] .panel-view .cs-guide-strip,
-    body[data-domain="governance"] .panel-view .cs-connector-empty,
     body[data-domain="governance"] .panel-view .adv-inline-confirm,
     body[data-domain="governance"] .panel-view .gov-nav-group {
       border-color: var(--cs-edge);
@@ -2588,10 +2469,6 @@
     body[data-domain="governance"] .panel-view .gov-rail .gov-nav-group {
       box-shadow: none;
       border-radius: var(--cs-radius-sm);
-    }
-    body[data-domain="governance"] .panel-view .gov-source-card:hover {
-      background: var(--cs-hover-tint);
-      border-color: var(--cs-hairline);
     }
 
     /* 2. Remove nested double boxes inside cards/panels/inspectors (hairline dividers + hover tint) */
@@ -2659,16 +2536,6 @@
       border-radius: var(--cs-radius-sm);
       background: var(--cs-bg);
       box-shadow: none;
-    }
-    body[data-domain="governance"] .panel-view .cs-connector-step {
-      border: 0;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-      border-radius: 0;
-      background: transparent;
-      box-shadow: none;
-    }
-    body[data-domain="governance"] .panel-view .cs-connector-step:last-child {
-      border-bottom: 0;
     }
 
     /* 3. Angular geometry (4px / 3px / 2px) - circular dots, switches & graph nodes stay round */
@@ -3809,8 +3676,7 @@
       padding: 4px 0;
       font-size: 12px;
     }
-    .console-app[data-density="compact"] .gov-bp-card,
-    .console-app[data-density="compact"] .gov-source-card {
+    .console-app[data-density="compact"] .gov-bp-card {
       padding: 10px 12px;
       gap: 7px;
     }
@@ -4184,4 +4050,36 @@
       .panel-view[data-panel-id="workflow-builder"] > .graph-wb { grid-template-columns: minmax(0, 1fr); }
       .gov-meter-head,
       body[data-domain="governance"] .insp-kv { flex-wrap: wrap; }
+    }
+    /* Knowledge, operational documents and repositories (04a-knowledge-screens.js) */
+    .gk-tools { margin-bottom: 8px; }
+    .gk-tools .search-wrap { flex: 1 1 220px; max-width: 340px; }
+    .gk-tools .search-input { width: 100%; }
+    .panel-view[data-panel-id="documents"] .fp-chips { margin-bottom: 8px; }
+    .panel-view .fp-stack > .fp-card { container-type: inline-size; }
+    .gk-rows .cs-table { width: 100%; table-layout: auto; }
+    .gk-rows .cs-table :is(td, th) { word-break: keep-all; }
+    .gk-rows td.gk-main { width: 46%; }
+    .gk-rows td.gk-main strong { display: block; font-size: var(--fp-text-row); font-weight: 600; line-height: 1.4; }
+    .gk-rows td.gk-main small { display: block; color: var(--cs-text-soft); font-size: var(--fp-text-meta); line-height: 1.45; }
+    .gk-upload p, .gk-guide > p { margin: 0 0 10px; }
+    .gk-upload.is-dragover { outline: 2px dashed var(--sig-live); outline-offset: -4px; }
+    .gk-upload label { color: var(--cs-text-soft); }
+    .gk-note { padding: 8px 10px; border-radius: 6px; background: var(--cs-shade); }
+    .gk-guide h4 { margin: 14px 0 4px; font-size: var(--fp-text-body); }
+    .gk-steps { display: grid; gap: 4px; margin: 0 0 14px; padding-left: 20px; }
+    .gk-connector, .gk-upload .fp-card-body { max-width: 860px; }
+    .gk-editor > .gov-doc-studio-box { border: 0; box-shadow: none; }
+    .gk-detail { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; }
+    .gk-detail [data-doc-insp-pane] { display: grid; gap: 14px; min-width: 0; }
+    .gk-detail [data-doc-insp-pane][hidden] { display: none !important; }
+    .gk-detail .insp-card { padding: 0; border: 0; background: none; box-shadow: none; }
+    .gk-detail .insp-title { font-size: var(--fp-text-body); font-weight: 600; margin-bottom: 6px; }
+    .gk-text > p { margin: 0 0 8px; line-height: 1.6; overflow-wrap: anywhere; }
+    @container (max-width: 680px) {
+      .gk-rows .cs-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+      .gk-rows .cs-table, .gk-rows .cs-table tbody { display: block; }
+      .gk-rows .cs-table tbody tr { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 2px; border-top: 1px solid var(--cs-hairline-soft); }
+      .gk-rows .cs-table tbody td { display: block; width: auto; min-width: 0; padding: 0; border: 0; }
+      .gk-rows .cs-table tbody td.gk-main { flex: 1 1 100%; width: 100%; }
     }

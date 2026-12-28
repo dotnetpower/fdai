@@ -565,27 +565,6 @@
       if (line) line.textContent = `수신 대상: ${recipientText}`;
     }
 
-    function updateRuntimeRiskSummary() {
-      const el = document.getElementById("slRuntimeRiskSummary");
-      if (!el) return;
-      const parts = [];
-      const profSel = document.getElementById("slAutonomyProfile");
-      if (profSel && String(profSel.value) !== String(profSel.getAttribute("data-initial-value") ?? "")) {
-        const initVal = profSel.getAttribute("data-initial-value") || "";
-        const initLbl = Array.from(profSel.options).find((o) => o.value === initVal)?.textContent || initVal;
-        const curLbl = profSel.selectedOptions?.[0]?.textContent || profSel.value;
-        parts.push(`자율성 프로필: ${initLbl} → ${curLbl}`);
-      }
-      const expSel = document.getElementById("slApprovalExpiry");
-      if (expSel && String(expSel.value) !== String(expSel.getAttribute("data-initial-value") ?? "")) {
-        const initVal = expSel.getAttribute("data-initial-value") || "";
-        parts.push(`승인 만료 시간: ${initVal / 60}시간 → ${expSel.value / 60}시간`);
-      }
-      el.textContent = parts.length > 0
-        ? `변경 요약: ${parts.join(" · ")}`
-        : "현재 자율성 프로필과 승인 만료 시간도 함께 저장합니다. 고영향 설정이 포함되면 명시적인 확인이 필요합니다.";
-    }
-
     function syncNavDirtyIndicator(panelKey, isDirty) {
       if (!panelKey) return;
       document.querySelectorAll(`[data-sl-nav-dirty="${panelKey}"]`).forEach((dot) => {
@@ -632,36 +611,24 @@
       }
       if (panelKey === "settings-runtime") {
         const tb = document.getElementById("slTurnBudget");
-        const tbHint = document.getElementById("slTurnBudgetHint");
         if (tb) {
           const v = Number(tb.value);
           const ok = tb.value !== "" && Number.isInteger(v) && v >= 10 && v <= 300;
           tb.setAttribute("aria-invalid", String(!ok));
           tb.classList.toggle("sl-input-invalid", !ok);
-          if (tbHint) {
-            tbHint.classList.toggle("sl-hint-err", !ok);
-            tbHint.textContent = ok
-              ? "저장하지 않으면 일반 모델 22초, 심층 추론 모델 35초 · 허용 범위 10~300초"
-              : "토론 한 차례의 최대 시간은 10~300 사이 정수여야 저장할 수 있습니다.";
-          }
+          window.fdaiPolicyScreen.hint("slTurnBudget", !ok);
           if (!ok) invalid = true;
         }
         const bc = document.getElementById("slBatchConcurrency");
-        const bcHint = document.getElementById("slBatchConcHint");
         if (bc) {
           const v = Number(bc.value);
           const ok = bc.value !== "" && Number.isInteger(v) && v >= 1 && v <= 4;
           bc.setAttribute("aria-invalid", String(!ok));
           bc.classList.toggle("sl-input-invalid", !ok);
-          if (bcHint) {
-            bcHint.classList.toggle("sl-hint-err", !ok);
-            bcHint.textContent = ok
-              ? "저장하지 않으면 1 · 한도를 넘는 토론은 시작하지 않습니다 (1~4)"
-              : "토론 동시 실행 상한은 1~4 사이 정수여야 저장할 수 있습니다.";
-          }
+          window.fdaiPolicyScreen.hint("slBatchConcurrency", !ok);
           if (!ok) invalid = true;
         }
-        updateRuntimeRiskSummary();
+        window.fdaiPolicyScreen.drawRisk();
       }
       if (panelKey === "settings-integrations") {
         const customChecked = document.querySelector('input[name="slEmailMode"][value="custom"]')?.checked;
@@ -1087,8 +1054,8 @@
           const res = await callSettingsApi("/api/v1/settings/runtime", "PATCH", payload);
           if (meta.seq !== saveSeq) return;
           if (!res.ok) {
-            const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
-            setPanelAutoSaveStatus(panel, "error", "저장 거부 · 확인 필요");
+            const errMsg = res.status === 409 ? tx("다른 사람이 먼저 운영 정책을 바꿨습니다. 화면을 새로 고치고 다시 바꿔 주세요.", "Someone else changed the policy first. Reload the screen and change it again.") : tx("운영 정책을 저장하지 못했습니다. 값을 확인하고 다시 저장해 주세요.", "The policy was not saved. Check the values and save again.");
+            setPanelAutoSaveStatus(panel, "error", tx("저장하지 못함", "Not saved"));
             showPanelRecoveryError(panel, errMsg, triggerRetry);
             toast(errMsg);
             return;
@@ -1099,13 +1066,14 @@
               panel.setAttribute("data-runtime-revision", String(nextRev));
             }
             commitPanelInitials(panel, sentSnapshot);
+            void hydrateRuntimePanel();
             setPanelAutoSaveStatus(panel, "saved", `✓ 저장됨 · ${nowTime()}`);
           } else {
             setPanelAutoSaveStatus(panel, "warn", "읽기 전용 보호 모드");
           }
           const suffix = res.data?.persisted_upstream
-            ? "정책 리비전 반영 완료"
-            : (res.data?.persisted ? "자동 저장 완료" : "불변식·위험확인 검증 통과 (읽기 전용 보호)");
+            ? tx("저장했습니다", "saved")
+            : (res.data?.persisted ? tx("저장했습니다", "saved") : tx("읽기 전용이라 저장하지 않았습니다", "not saved because the console is read-only"));
           toast(`${label} ${suffix} · ${nowTime()}`);
           if (window.fdaiNotifications && typeof window.fdaiNotifications.push === "function") {
             try {
@@ -1113,7 +1081,7 @@
                 level: res.data?.persisted_upstream || res.data?.persisted ? "info" : "warn",
                 domain: "settings",
                 title: "운영 정책 저장",
-                message: `${payload.autonomy_profile} · ${suffix}`,
+                message: suffix,
                 at: new Date().toISOString()
               });
             } catch (_e) {

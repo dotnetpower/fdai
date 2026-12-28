@@ -7,7 +7,7 @@ const vm = require("node:vm");
 
 const dir = path.join(__dirname, "../templates/governance/scripts");
 const names = [
-  "govDocParts", "govDocSummaryKo", "govActionState", "govActionMissing", "govWfStepSummary",
+  "govDocParts", "govActionState", "govActionMissing", "govWfStepSummary",
   "govIsPythonId", "govIsPythonVersion", "govIsPythonFile", "govIsScheduleName", "govIsMachineId", "govIsCron", "govLastRequest",
 ];
 const facts = vm.runInNewContext(
@@ -21,7 +21,6 @@ test("a document excerpt is split into the rule, the action and the signals", ()
   assert.equal(parts.action, "remediate.enable-zone-redundancy");
   assert.equal(parts.actionText, "Move it to a zone.");
   assert.deepEqual(parts.signals, ["resource.configuration.observed", "property.cache.zones"]);
-  assert.equal(facts.govDocSummaryKo({ resource: "캐시" }).length, 1, "no action is claimed when the document names none");
 });
 
 test("an action is ready only when Core says so, and unknown when Core did not report it", () => {

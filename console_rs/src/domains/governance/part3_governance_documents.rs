@@ -31,7 +31,7 @@ pub(super) async fn api_governance_documents(
     let params = parse_query_params(raw_query.as_deref());
     let contract = json!({
         "panel": "documents",
-        "malware_scan_required": "ClamAV",
+        "upload_check": "file_signature",
         "preserves_source_digest": true
     });
     if state.db.is_configured() {
