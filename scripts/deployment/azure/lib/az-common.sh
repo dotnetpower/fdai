@@ -248,7 +248,7 @@ fdai_az_error_is_transient() {
 # ResourceNotProvisioned: a Container App whose first deployment failed has no secrets to read yet.
 fdai_az_error_is_not_found() {
   local err="$1"
-  grep -qiE 'ResourceNotFound|ResourceNotProvisioned|ResourceGroupNotFound|ParentResourceNotFound|SecretNotFound|NotFound\)|Code: NotFound|"code": *"NotFound"|was not found|could not be found|cannot be found|does not exist|not found in|No secret|[Ss]ecret not found|(^|[^0-9])404([^0-9]|$)' <<<"$err"
+  grep -qiE -- 'ResourceNotFound|ResourceNotProvisioned|ResourceGroupNotFound|ParentResourceNotFound|SecretNotFound|NotFound\)|Code: NotFound|"code": *"NotFound"|was not found|could not be found|cannot be found|does not exist|not found in|No secret|[Ss]ecret not found|(^|[^0-9])404([^0-9]|$)' <<<"$err"
 }
 
 fdai_az_retry_after_secs() {

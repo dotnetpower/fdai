@@ -92,6 +92,7 @@ impl Store {
                 Some((raw, _)) => decode(&raw),
                 None => Ok(Document::default()),
             },
+            // fdai-ignore: fdai-ql/rust-path-traversal reason=the path is the state file of the operator plus a fixed name, never request data
             Self::File(path) => match std::fs::read_to_string(path) {
                 Ok(raw) => decode(&raw),
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Document::default()),
@@ -139,6 +140,7 @@ fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
     let mut file = options.open(&temporary)?;
     file.write_all(bytes)?;
     file.sync_all()?;
+    // fdai-ignore: fdai-ql/rust-path-traversal reason=the path is the state file of the operator plus a fixed name, never request data
     std::fs::rename(&temporary, path)
 }
 
