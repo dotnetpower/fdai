@@ -922,6 +922,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                     }
                 };
                 let prompt_trace_base = serde_json::json!({
+                    "version": fdai_domain_core::conversation_grounding::evidence_plan::prompt_version(&sys_prompt),
                     "system_prompt": sys_prompt,
                     "grounding_context": prompt_grounding_preview,
                     "user_prompt": prompt_text,

@@ -665,7 +665,9 @@ pub(super) async fn api_chat_stream(
         };
         let t0_fast_path =
             has_attachment_analysis || is_pure_self_knowledge || t0_fast_answer.is_some();
-        let (mut upstream_res, streamed_deltas) = if let Some(ref att) = attachment_analysis {
+        let since_question = || u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0);
+        let before_answer_ms = since_question();
+        let (mut upstream_res, first_text_ms) = if let Some(ref att) = attachment_analysis {
             let Some(res) = emit_ephemeral_attachment_sse(
                 att,
                 &req.prompt,
@@ -676,7 +678,7 @@ pub(super) async fn api_chat_stream(
             else {
                 return;
             };
-            (res, true)
+            (res, Some(0))
         } else if is_pure_self_knowledge {
             let sk_rev = sk_snap_opt.as_ref().map_or(1, |s| s.revision);
             let sk_fp = sk_snap_opt
@@ -717,7 +719,7 @@ pub(super) async fn api_chat_stream(
                     prompt: None,
                     elapsed_ms: 0,
                 },
-                true,
+                Some(0),
             )
         } else if let Some((t0_md, t0_epistemic)) = t0_fast_answer {
             if tx
@@ -752,7 +754,7 @@ pub(super) async fn api_chat_stream(
                     prompt: None,
                     elapsed_ms: 0,
                 },
-                true,
+                Some(0),
             )
         } else if let Some(payload) = &upstream_payload {
             relay_upstream_chat_stream_live(&state_bg.upstream, payload, &auth, Some(&tx)).await
@@ -774,7 +776,7 @@ pub(super) async fn api_chat_stream(
                     prompt: None,
                     elapsed_ms: 0,
                 },
-                false,
+                None,
             )
         } else {
             (
@@ -789,9 +791,12 @@ pub(super) async fn api_chat_stream(
                     prompt: None,
                     elapsed_ms: 0,
                 },
-                false,
+                None,
             )
         };
+        let streamed_deltas = first_text_ms.is_some();
+        // Text that is not streamed leaves with the last events, so its time is taken there.
+        let mut first_text_ms = first_text_ms.map(|ms| before_answer_ms.saturating_add(ms));
         if tx.is_closed() {
             return;
         }
@@ -834,6 +839,7 @@ pub(super) async fn api_chat_stream(
             let _ = tx
                 .send(make_sse_event("delta", &json!({ "text": hybrid_md })))
                 .await;
+            first_text_ms.get_or_insert_with(since_question);
             upstream_res = UpstreamStreamResult {
                 reachable: true,
                 status: 200,
@@ -1004,6 +1010,7 @@ pub(super) async fn api_chat_stream(
         {
             return;
         }
+        first_text_ms.get_or_insert_with(since_question);
         for ev in sse_events {
             if tx.send(ev).await.is_err() {
                 return;
@@ -1015,6 +1022,8 @@ pub(super) async fn api_chat_stream(
             status: final_v_status,
             answered: upstream_res.answer.is_some() || req.mutation_blocked,
             elapsed_ms: bundle.elapsed_ms,
+            first_text_ms,
+            answer: &upstream_res,
             model_calls: &model_calls,
         };
         record_turn(&state_bg.db, &req, planned.as_ref(), &outcome).await;
@@ -1598,6 +1607,8 @@ pub(super) async fn api_chat_messages(
         status: final_v_status,
         answered: upstream_res.answer.is_some() || req.mutation_blocked,
         elapsed_ms: bundle.elapsed_ms,
+        first_text_ms: None,
+        answer: &upstream_res,
         model_calls: &model_calls,
     };
     record_turn(&state.db, &req, planned.as_ref(), &outcome).await;
