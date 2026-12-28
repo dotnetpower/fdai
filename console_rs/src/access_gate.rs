@@ -208,7 +208,7 @@ async fn resolve_console_identity(
 
     // Standard path: full OperatorAuthenticator (Entra RS256 JWKS / Easy Auth / static bearer).
     let authenticator =
-        OperatorAuthenticator::from_env().map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
+        OperatorAuthenticator::from_env_for_request().await.map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;
     if authenticator.mode_label() == "fail-closed-unconfigured" {
         return Err(StatusCode::UNAUTHORIZED);
     }

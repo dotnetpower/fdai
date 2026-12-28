@@ -1368,7 +1368,7 @@ async fn require_slack_admin_operator(
             }
         }
     }
-    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+    let auth = OperatorAuthenticator::from_env_for_request().await.map_err(|err| {
         fdai_http_runtime::json_no_store(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({

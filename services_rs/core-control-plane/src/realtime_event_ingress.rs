@@ -311,7 +311,7 @@ pub(crate) fn neutral_resource_id(id: &str) -> String {
 }
 
 async fn require_ingress_operator(headers: &HeaderMap) -> Result<(), (StatusCode, Json<Value>)> {
-    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+    let auth = OperatorAuthenticator::from_env_for_request().await.map_err(|err| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),
@@ -336,7 +336,7 @@ async fn require_ingress_operator(headers: &HeaderMap) -> Result<(), (StatusCode
 async fn require_eventgrid_webhook_auth(
     headers: &HeaderMap,
 ) -> Result<(), (StatusCode, Json<Value>)> {
-    let auth = OperatorAuthenticator::from_env().map_err(|err| {
+    let auth = OperatorAuthenticator::from_env_for_request().await.map_err(|err| {
         (
             StatusCode::SERVICE_UNAVAILABLE,
             Json(json!({"status": "auth_unavailable", "execution_authority": false, "error": err})),

@@ -361,7 +361,7 @@ impl SubscriptionShieldProjectionState {
             .get(header::AUTHORIZATION)
             .and_then(|v| v.to_str().ok())
         {
-            let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() else {
+            let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env_for_request().await else {
                 return Err((
                     StatusCode::SERVICE_UNAVAILABLE,
                     "operator authenticator not configured (fail-closed)",
@@ -402,7 +402,7 @@ impl SubscriptionShieldProjectionState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<String>, (StatusCode, &'static str)> {
-        let auth = fdai_http_runtime::OperatorAuthenticator::from_env().ok();
+        let auth = fdai_http_runtime::OperatorAuthenticator::from_env_for_request().await.ok();
         self.verify_mutation_or_sync_auth_with_authenticator(headers, auth.as_ref())
             .await
     }
