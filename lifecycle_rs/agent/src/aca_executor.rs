@@ -28,6 +28,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
+#[path = "aca_migration.rs"]
+mod migration;
+
 const MAX_ARM_BODY_BYTES: usize = 1024 * 1024;
 const MAX_PROBE_BODY_BYTES: usize = 64 * 1024;
 const DEFAULT_ARM_BASE_URL: &str = "https://management.azure.com";
@@ -54,6 +57,8 @@ pub struct AcaTargetConfig {
     pub arm_base_url: String,
     pub api_version: String,
     pub schema_expand_bin: Option<String>,
+    /// The app that runs this agent. Without it the agent keeps its version.
+    pub agent_app: Option<String>,
     pub poll_ready_interval_ms: u64,
 }
 
@@ -134,6 +139,7 @@ impl AcaTargetConfig {
             arm_base_url: String::from(DEFAULT_ARM_BASE_URL),
             api_version: String::from(DEFAULT_ACA_API_VERSION),
             schema_expand_bin: None,
+            agent_app: None,
             poll_ready_interval_ms: 3_000,
         }
     }
@@ -635,6 +641,17 @@ impl AcaWorkloadExecutor {
         Ok(doc)
     }
 
+    async fn patch_app_template(&self, app_name: &str, template: &Value) -> Result<(), String> {
+        let body = serde_json::to_vec(&json!({ "properties": { "template": template } }))
+            .map_err(|e| format!("failed to serialize ACA PATCH body: {e}"))?;
+        let (status, doc) = self.arm_request("PATCH", &self.app_arm_url(app_name), Some(body)).await?;
+        if !(200..300).contains(&status) {
+            let err_msg = doc.pointer("/error/message").and_then(Value::as_str).unwrap_or("ARM PATCH rejected");
+            return Err(format!("ARM PATCH containerApp '{app_name}' failed (HTTP {status}): {err_msg}"));
+        }
+        Ok(())
+    }
+
     async fn patch_app_container_image(
         &self,
         target: &AcaAppTarget,
@@ -666,24 +683,7 @@ impl AcaWorkloadExecutor {
             ));
         }
 
-        let patch_body = serde_json::to_vec(&json!({
-            "properties": {
-                "template": template
-            }
-        }))
-        .map_err(|e| format!("failed to serialize ACA PATCH body: {e}"))?;
-        let url = self.app_arm_url(&target.app_name);
-        let (status, doc) = self.arm_request("PATCH", &url, Some(patch_body)).await?;
-        if !(200..300).contains(&status) {
-            let err_msg = doc
-                .pointer("/error/message")
-                .and_then(Value::as_str)
-                .unwrap_or("ARM PATCH rejected");
-            return Err(format!(
-                "ARM PATCH containerApp '{}' failed (HTTP {status}): {err_msg}",
-                target.app_name
-            ));
-        }
+        self.patch_app_template(&target.app_name, &template).await?;
 
         // Wait until provisioning succeeds and latestReadyRevisionName converges.
         let deadline = Instant::now() + Duration::from_secs(timeout_secs.max(1));
@@ -722,6 +722,10 @@ impl AcaWorkloadExecutor {
             tokio::time::sleep(poll_interval).await;
         }
     }
+}
+
+fn runs_agent_image(container: &Value) -> bool {
+    container.get("image").and_then(Value::as_str).is_some_and(|image| image.contains("/fdai-lifecycle-agent"))
 }
 
 fn find_container_image(app_doc: &Value, container_name: &str) -> Option<String> {
@@ -882,15 +886,20 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
     fn apply_schema_expand<'a>(
         &'a self,
         plan: &'a SignedUpgradePlan,
+        migrator_image: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<u64>, String>> {
         let target_rev = plan.target_schema_revision;
         let bin = self.config.schema_expand_bin.clone();
         Box::pin(async move {
+            let Some(expand_bin) = bin else {
+                let Some(image) = migrator_image else {
+                    return Ok(None);
+                };
+                self.migrate_database(image).await?;
+                return Ok(target_rev);
+            };
             let Some(rev) = target_rev else {
                 return Ok(None);
-            };
-            let Some(expand_bin) = bin else {
-                return Ok(Some(rev));
             };
             let out = Command::new(&expand_bin)
                 .arg("--target-revision")
@@ -903,6 +912,30 @@ impl WorkloadExecutor for AcaWorkloadExecutor {
                 return Err(format!("schema expand failed: {}", stderr.trim()));
             }
             Ok(Some(rev))
+        })
+    }
+
+    fn update_agent<'a>(&'a self, image: &'a str) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async move {
+            let Some(app_name) = self.config.agent_app.as_deref() else {
+                return Ok(None);
+            };
+            let app = self.fetch_app(app_name).await?;
+            let mut template = app
+                .pointer("/properties/template")
+                .cloned()
+                .ok_or_else(|| format!("ACA app '{app_name}' missing properties.template"))?;
+            let container = template
+                .get_mut("containers")
+                .and_then(Value::as_array_mut)
+                .and_then(|all| all.iter_mut().find(|c| runs_agent_image(c)))
+                .ok_or_else(|| format!("ACA app '{app_name}' has no Lifecycle Agent container"))?;
+            if container["image"] == image {
+                return Ok(Some(format!("{app_name} already uses {image}")));
+            }
+            container["image"] = json!(image);
+            self.patch_app_template(app_name, &template).await?;
+            Ok(Some(format!("{app_name} moves to {image}")))
         })
     }
 

@@ -3,7 +3,7 @@
 
 use crate::agent_runtime::{backoff_delay, jitter_unit, touch_heartbeat, AgentLiveness, DEFAULT_MAX_BACKOFF_SECS};
 use crate::azure_auth::{AzureTokenProvider, NoopTokenProvider};
-use crate::executor::WorkloadExecutor;
+use crate::executor::{format_pinned_image_ref, WorkloadExecutor};
 use crate::journal::{
     AgentTransitionJournal, PendingReport, TransitionPhase, TransitionRecord,
     DEFAULT_MAX_TERMINAL_TRANSITIONS,
@@ -35,6 +35,19 @@ const MAX_HTTP_BODY_BYTES: usize = 256 * 1024;
 const MAX_REPORT_SEND_ATTEMPTS: u64 = 1000;
 const HEALTH_OBSERVE_TIMEOUT_SECS: u64 = 30;
 const STANDARD_COMPONENTS: [&str; 3] = ["console-v1", "core-control-plane", "operator-service"];
+
+/// Images of a release that no running app uses: the first migrates the database, the second is this agent.
+const MIGRATOR_COMPONENT: &str = "pg-migrator";
+const AGENT_COMPONENT: &str = "lifecycle-agent";
+
+/// The images of a release that belong to running apps.
+fn app_images(images: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    images
+        .iter()
+        .filter(|(comp, _)| !matches!(comp.as_str(), MIGRATOR_COMPONENT | AGENT_COMPONENT))
+        .map(|(comp, digest)| (comp.clone(), digest.clone()))
+        .collect()
+}
 
 type HubHttpClient = Client<ServiceHttpConnector, Full<Bytes>>;
 
@@ -944,7 +957,7 @@ impl AgentReconciler {
 
         let is_edition_upgrade = plan.plan_type == "edition-upgrade";
         // 1. Snapshot previous images and/or stencil env for tested rollback before any mutation.
-        let components: Vec<String> = plan.target_images.keys().cloned().collect();
+        let components: Vec<String> = app_images(&plan.target_images).into_keys().collect();
         let previous_images = if components.is_empty() {
             BTreeMap::new()
         } else {
@@ -968,7 +981,7 @@ impl AgentReconciler {
             .dry_run_upgrade(
                 &self.config.namespace,
                 &self.config.registry_prefix,
-                &plan.target_images,
+                &app_images(&plan.target_images),
             )
             .await
         {
@@ -1034,6 +1047,11 @@ impl AgentReconciler {
     ) -> Result<ReconcileOutcome, String> {
         let ns = self.config.namespace.as_str();
         let timeout = self.config.rollout_timeout_secs;
+        let apps = app_images(&plan.target_images);
+        let pinned = |comp: &str| {
+            let digest = plan.target_images.get(comp)?;
+            Some(format_pinned_image_ref(&self.config.registry_prefix, comp, digest))
+        };
         let skip_schema = ctx.is_edition && plan.target_images.is_empty();
         let mut new_schema = if skip_schema {
             journal.current_schema_revision
@@ -1063,7 +1081,7 @@ impl AgentReconciler {
                 }
             }
             if !skip_schema {
-                match executor.apply_schema_expand(plan).await {
+                match executor.apply_schema_expand(plan, pinned(MIGRATOR_COMPONENT).as_deref()).await {
                     Ok(sr) => new_schema = sr.unwrap_or(journal.current_schema_revision),
                     Err(err) => {
                         return self.fail_without_mutation(journal, ctx, "schema_expand_failed", &err, "degraded").await;
@@ -1076,7 +1094,7 @@ impl AgentReconciler {
                     .await
             } else {
                 executor
-                    .apply_upgrade(ns, &self.config.registry_prefix, &plan.target_images, timeout)
+                    .apply_upgrade(ns, &self.config.registry_prefix, &apps, timeout)
                     .await
             };
             if let Err(err) = apply_res {
@@ -1090,7 +1108,7 @@ impl AgentReconciler {
             let target_ed = plan.target_edition.as_deref().unwrap_or("");
             executor.observe_stencil_env(ns, target_ed, &plan.target_stencil_env, timeout).await
         } else {
-            executor.observe_health(ns, &plan.target_images, timeout).await
+            executor.observe_health(ns, &apps, timeout).await
         };
         let obs = match observation {
             Ok(obs) if obs.healthy => obs,
@@ -1129,6 +1147,14 @@ impl AgentReconciler {
                 schema,
             )
             .await;
+        // Last, because the new agent replaces this process. The result is already stored and reported.
+        if let Some(image) = pinned(AGENT_COMPONENT) {
+            match executor.update_agent(&image).await {
+                Ok(Some(done)) => eprintln!("[fdai-agent] {done}"),
+                Ok(None) => eprintln!("[fdai-agent] this agent keeps its version; it can't replace itself here"),
+                Err(error) => eprintln!("[fdai-agent] the release is applied, but this agent keeps its version: {error}"),
+            }
+        }
         Ok(ReconcileOutcome::Applied {
             plan_id: ctx.plan_id.clone(),
             target_release_id: ctx.target_release_id.clone(),
@@ -1242,7 +1268,7 @@ impl AgentReconciler {
     ) -> &'static str {
         let mut components: Vec<String> = journal
             .and_then(AgentTransitionJournal::latest_applied)
-            .map(|r| r.target_images.keys().cloned().collect())
+            .map(|r| app_images(&r.target_images).into_keys().collect())
             .unwrap_or_default();
         if components.is_empty() {
             components = STANDARD_COMPONENTS

@@ -44,6 +44,59 @@ struct MockArmState {
     fail_import_later: Arc<AtomicBool>,
     console_healthy: Arc<AtomicBool>,
     console_fail_open_auth: Arc<AtomicBool>,
+    job: Arc<Mutex<Option<Value>>>,
+    /// The states that each execution of the migration job goes through, one per read.
+    executions: Arc<Mutex<Vec<Vec<&'static str>>>>,
+    migration_ends: Arc<Mutex<Vec<&'static str>>>,
+}
+
+fn execution_doc(number: usize, state: &str) -> Value {
+    json!({ "name": format!("run-{number}"), "properties": { "status": state } })
+}
+
+/// The migration job: one address for the job, its start and its executions.
+async fn mock_job(
+    State(st): State<MockArmState>,
+    method: fdai_http_runtime::axum::http::Method,
+    Path((_sub, _rg, path)): Path<(String, String, String)>,
+    body: fdai_http_runtime::axum::body::Bytes,
+) -> (StatusCode, Json<Value>) {
+    let mut job = st.job.lock().unwrap();
+    let mut executions = st.executions.lock().unwrap();
+    let action = path.split_once('/').map_or("", |(_, action)| action);
+    if method == "PUT" {
+        let mut doc: Value = serde_json::from_slice(&body).unwrap();
+        doc["properties"]["provisioningState"] = json!("Succeeded");
+        *job = Some(doc.clone());
+        return (StatusCode::CREATED, Json(doc));
+    }
+    let Some(doc) = job.clone() else { return (StatusCode::NOT_FOUND, Json(json!({}))) };
+    match (method.as_str(), action) {
+        ("GET", "") => (StatusCode::OK, Json(doc)),
+        ("DELETE", "") => {
+            *job = None;
+            (StatusCode::OK, Json(Value::Null))
+        }
+        ("POST", "start") => {
+            let image = doc.pointer("/properties/template/containers/0/image").and_then(Value::as_str).unwrap();
+            st.patch_order.lock().unwrap().push((String::from("migration"), image.to_string()));
+            let end = st.migration_ends.lock().unwrap().pop().unwrap_or("Succeeded");
+            executions.push(vec![end, "Running"]);
+            (StatusCode::OK, Json(execution_doc(executions.len() - 1, "")))
+        }
+        ("GET", "executions") => {
+            let all: Vec<Value> =
+                executions.iter().enumerate().map(|(n, states)| execution_doc(n, states.last().unwrap())).collect();
+            (StatusCode::OK, Json(json!({ "value": all })))
+        }
+        ("GET", one) => {
+            let number: usize = one.trim_start_matches("executions/run-").parse().unwrap();
+            let states = &mut executions[number];
+            let state = if states.len() > 1 { states.pop().unwrap() } else { states[0] };
+            (StatusCode::OK, Json(execution_doc(number, state)))
+        }
+        _ => (StatusCode::METHOD_NOT_ALLOWED, Json(json!({}))),
+    }
 }
 
 async fn mock_import_acr_image(
@@ -202,6 +255,10 @@ async fn spawn_mock_arm_and_console(state: MockArmState) -> (String, String) {
         .route(
             "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.ContainerRegistry/registries/{acr}/importImage",
             post(mock_import_acr_image),
+        )
+        .route(
+            "/subscriptions/{sub}/resourceGroups/{rg}/providers/Microsoft.App/jobs/{*path}",
+            fdai_http_runtime::axum::routing::any(mock_job),
         )
         .route(
             "/operation",
@@ -389,6 +446,7 @@ fn initial_mock_apps() -> MockArmState {
         ("ca-fdai-core", format!("{TEST_REGISTRY}/fdai-core-control-plane:0.5.3")),
         ("ca-fdai-operator-api", format!("{TEST_REGISTRY}/fdai-operator-service:0.5.3")),
         ("ca-fdai-console-v1", format!("{TEST_REGISTRY}/fdai-console-v1:0.5.3")),
+        ("ca-fdai-lifecycle-agent", format!("{TEST_REGISTRY}/fdai-lifecycle-agent:0.5.3")),
     ] {
         apps.insert(
             app.to_string(),
@@ -398,6 +456,7 @@ fn initial_mock_apps() -> MockArmState {
                 provisioning_state: String::from("Succeeded"),
                 registries: vec![TEST_REGISTRY.to_string()],
                 env: vec![
+                    json!({"name": "FDAI_DATABASE_URL", "secretRef": "fdai-database-url"}),
                     json!({"name": "FDAI_STENCIL_EDITION", "value": "lite-observe-alert"}),
                     json!({"name": "FDAI_STENCIL_ID", "value": "lite-observe-alert"}),
                     json!({"name": "FDAI_STENCIL_ENFORCE_INACTIVE_MENUS", "value": "1"}),
@@ -418,6 +477,7 @@ fn initial_mock_apps() -> MockArmState {
         fail_import_later: Arc::default(),
         console_healthy: Arc::new(AtomicBool::new(true)),
         console_fail_open_auth: Arc::new(AtomicBool::new(false)),
+        ..MockArmState::default()
     }
 }
 
@@ -758,13 +818,13 @@ async fn aca_upgrade_imports_digest_pinned_images_across_acr_before_rollout() {
     assert_eq!(data.installations.get("inst-aca-xacr").unwrap().current_release.as_deref(), Some("0.5.7"));
 }
 
-/// One update of one image from the registry `source`.
+/// One update of the `images` from the registry `source`.
 async fn update_from(
     mock_arm: &MockArmState,
     installation: &str,
     release: &str,
     source: &str,
-    (component, digest): (&str, &str),
+    images: &[(&str, &str)],
 ) -> ReconcileOutcome {
     let (arm_url, console_url) = spawn_mock_arm_and_console(mock_arm.clone()).await;
     let (key_file, journal_file, inst_pub_b64) = temp_agent_files(installation);
@@ -773,7 +833,7 @@ async fn update_from(
         installation,
         &inst_pub_b64,
         release,
-        vec![json!({ "component": component, "image_digest": digest })],
+        images.iter().map(|(component, digest)| json!({ "component": component, "image_digest": digest })).collect(),
         Some(source.to_string()),
     )
     .await;
@@ -785,6 +845,7 @@ async fn update_from(
     );
     aca_cfg.arm_base_url = arm_url;
     aca_cfg.poll_ready_interval_ms = 10;
+    aca_cfg.agent_app = Some(String::from("ca-fdai-lifecycle-agent"));
     let executor =
         AcaWorkloadExecutor::new(aca_cfg, Arc::new(StaticTokenProvider::new("mock-arm-token")))
             .unwrap();
@@ -819,7 +880,7 @@ async fn aca_upgrade_fails_closed_with_zero_mutations_when_cross_acr_import_fail
         mock_arm.fail_import.store(!later, Ordering::SeqCst);
         mock_arm.fail_import_later.store(later, Ordering::SeqCst);
         let outcome =
-            update_from(&mock_arm, installation, "0.5.8", "crvendor.azurecr.io", ("console-v1", &digest)).await;
+            update_from(&mock_arm, installation, "0.5.8", "crvendor.azurecr.io", &[("console-v1", &digest)]).await;
         assert!(
             matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "image_sync_failed"),
             "expected image_sync_failed, got {outcome:?}"
@@ -862,7 +923,7 @@ async fn aca_upgrade_checks_the_image_signature_and_copies_it_with_the_image() {
     let registry = spawn_signed_registry().await;
     let mock_arm = initial_mock_apps();
     let image = ("core-control-plane", SIGNED_IMAGE);
-    let outcome = update_from(&mock_arm, "inst-aca-signed", "0.6.94", &registry, image).await;
+    let outcome = update_from(&mock_arm, "inst-aca-signed", "0.6.94", &registry, &[image]).await;
     assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "expected Applied, got {outcome:?}");
     let copied: Vec<String> = mock_arm.imported_images.lock().unwrap().iter().map(|copy| copy.2.clone()).collect();
     assert_eq!(copied, [SIGNED_IMAGE, SIGNATURE].map(|digest| format!("fdai-core-control-plane@{digest}")));
@@ -876,7 +937,7 @@ async fn aca_upgrade_checks_the_image_signature_and_copies_it_with_the_image() {
     let mock_arm = initial_mock_apps();
     let other = format!("sha256:{}", "d".repeat(64));
     let image = ("core-control-plane", other.as_str());
-    let outcome = update_from(&mock_arm, "inst-aca-unsigned", "0.6.94", &registry, image).await;
+    let outcome = update_from(&mock_arm, "inst-aca-unsigned", "0.6.94", &registry, &[image]).await;
     assert!(
         matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "image_signature_refused"),
         "expected image_signature_refused, got {outcome:?}"
@@ -900,4 +961,62 @@ fn aca_config_rejects_local_lookalike_hosts() {
     assert_eq!(config(console, arm), Ok(()));
     assert!(config(console, "http://127.0.0.1.evil.example").is_err());
     assert!(config("http://localhost.evil.example", arm).is_err());
+}
+
+/// Updates all five images of a release and returns the outcome and the changes in their order.
+async fn update_full_release(mock_arm: &MockArmState, installation: &str) -> (ReconcileOutcome, Vec<(String, String)>) {
+    let digests: Vec<String> = (1..=5).map(|n| format!("sha256:{}", n.to_string().repeat(64))).collect();
+    let components = ["core-control-plane", "operator-service", "console-v1", "pg-migrator", "lifecycle-agent"];
+    let images: Vec<(&str, &str)> = components.into_iter().zip(digests.iter().map(String::as_str)).collect();
+    let outcome = update_from(mock_arm, installation, "0.5.8", "crvendor.azurecr.io", &images).await;
+    let changes = mock_arm.patch_order.lock().unwrap().clone();
+    (outcome, changes)
+}
+
+fn migrator_image() -> String {
+    format!("{TEST_REGISTRY}/fdai-pg-migrator@sha256:{}", "4".repeat(64))
+}
+
+#[tokio::test]
+async fn a_full_release_migrates_the_database_first_and_moves_the_agent_last() {
+    let mock_arm = initial_mock_apps();
+    let (outcome, changes) = update_full_release(&mock_arm, "inst-aca-full").await;
+    assert!(matches!(outcome, ReconcileOutcome::Applied { .. }), "{outcome:?}");
+    let order: Vec<&str> = changes.iter().map(|(what, _)| what.as_str()).collect();
+    assert_eq!(
+        order,
+        ["migration", "ca-fdai-core", "ca-fdai-operator-api", "ca-fdai-console-v1", "ca-fdai-lifecycle-agent"]
+    );
+    assert_eq!(changes[0].1, migrator_image());
+    assert_eq!(changes[4].1, format!("{TEST_REGISTRY}/fdai-lifecycle-agent@sha256:{}", "5".repeat(64)));
+    assert_eq!(mock_arm.imported_images.lock().unwrap().len(), 5);
+    assert!(mock_arm.job.lock().unwrap().is_none(), "the finished job must be deleted");
+}
+
+#[tokio::test]
+async fn a_failed_migration_is_tried_twice_and_changes_no_app() {
+    let mock_arm = initial_mock_apps();
+    *mock_arm.migration_ends.lock().unwrap() = vec!["Failed", "Failed"];
+    let (outcome, changes) = update_full_release(&mock_arm, "inst-aca-mig-fail").await;
+    assert!(
+        matches!(outcome, ReconcileOutcome::Failed { ref reason_code, .. } if reason_code == "schema_expand_failed"),
+        "{outcome:?}"
+    );
+    assert_eq!(changes.iter().map(|(what, _)| what.as_str()).collect::<Vec<_>>(), ["migration", "migration"]);
+    assert!(mock_arm.job.lock().unwrap().is_some(), "the failed job must stay for its log");
+}
+
+#[tokio::test]
+async fn a_running_migration_is_awaited_and_never_started_again() {
+    for (image, same) in [(migrator_image(), true), (format!("{TEST_REGISTRY}/fdai-pg-migrator@sha256:0"), false)] {
+        let mock_arm = initial_mock_apps();
+        *mock_arm.job.lock().unwrap() = Some(json!({
+            "properties": { "template": { "containers": [{ "name": "pg-migrator", "image": image }] } }
+        }));
+        *mock_arm.executions.lock().unwrap() = vec![vec!["Succeeded", "Running", "Running"]];
+        let (outcome, changes) = update_full_release(&mock_arm, &format!("inst-aca-mig-run-{same}")).await;
+        assert!(changes.iter().all(|(what, _)| what != "migration"), "{changes:?}");
+        assert_eq!(matches!(outcome, ReconcileOutcome::Applied { .. }), same, "{outcome:?}");
+        assert_eq!(changes.is_empty(), !same, "another migration must block every change: {changes:?}");
+    }
 }

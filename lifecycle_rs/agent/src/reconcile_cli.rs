@@ -245,6 +245,8 @@ pub async fn run_reconcile_cli(args: &[String], daemon_mode: bool) -> i32 {
                 aca_cfg.arm_base_url = base;
             }
             aca_cfg.schema_expand_bin = schema_expand_bin;
+            // Container Apps gives every container the name of its app.
+            aca_cfg.agent_app = env_non_empty("CONTAINER_APP_NAME");
             match AcaWorkloadExecutor::new(aca_cfg, default_arm_token_provider()) {
                 Ok(ex) => Box::new(ex),
                 Err(e) => {
