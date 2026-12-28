@@ -76,8 +76,10 @@
 
       /** The resource a record is about: its own fields, then the trace, then the key of the audit row. */
       function ovPointTarget(pt, extras) {
-        for (const raw of [pt.resource_ref, extras?.trace?.target_resource_ref, extras?.row?.idempotency_key, pt.reason]) {
-          const ref = String(raw || "").match(/scope-[0-9a-f]+(?:\/[^\s|:]+)?/i)?.[0];
+        const refs = [pt.resource_ref, extras?.trace?.target_resource_ref];
+        for (const raw of [...refs, extras?.row?.idempotency_key, pt.reason]) {
+          // An Azure name may hold spaces. Only in free text does a space end the reference.
+          const ref = String(raw || "").match(refs.includes(raw) ? /scope-[0-9a-f]+(?:\/[^|:]+)?/i : /scope-[0-9a-f]+(?:\/[^\s|:]+)?/i)?.[0].trim();
           if (!ref) continue;
           const parts = ref.split("/");
           if (parts.length === 1) return { ref, name: "Azure 구독 전체", type: "subscription", group: "" };
@@ -93,6 +95,11 @@
       }
 
       function ovPointTitle(pt) {
+        // Without a recorded rule or reason nothing follows the colon.
+        return ovPointTitleText(pt).replace(/:\s*$/, "");
+      }
+
+      function ovPointTitleText(pt) {
         const why = ovPointReason(pt);
         const rule = ovPointRule(pt);
         const what = rule || why;
