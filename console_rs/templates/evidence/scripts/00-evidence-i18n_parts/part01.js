@@ -118,16 +118,16 @@
     "AI 채팅으로 현재 화면 질문": "Ask AI Chat About Current View",
     "현재 선택된 감사·추적·보고서 컨텍스트를 채팅 입력창에 자동으로 채웁니다. (읽기 전용 · 상태 변경 없음)":
       "Pre-fills the AI chat input with the currently selected audit, trace, or report context. (Read-only · No state changes)",
-    "누가·언제·어떤 리소스에 무엇을 수행하고 검증했는지 추적 · 실행 추적 · 원인 분석(RCA) · 웹 수집 기록 · 대화 이력 · 운영 보고서":
-      "Track who did what, when, and on which resource with independent verification · Execution Trace · Root Cause Analysis (RCA) · Browser Evidence · Conversation History · Operational Reports",
+    "누가·언제·어떤 리소스에 무엇을 수행하고 검증했는지 추적 · 실행 추적 · 원인 분석(RCA) · 대화 이력 · 운영 보고서":
+      "Track who did what, when, and on which resource with independent verification · Execution Trace · Root Cause Analysis (RCA) · Conversation History · Operational Reports",
     "연동 확인 중": "Checking sync",
     "구독: 전체 연결 범위 (불러오는 중...)": "Subscription: All Connected Scopes (Loading...)",
     "측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 정책 위반 허용치 = 0 · 추가 전용 무결성 원장 기반":
       "Measurement Standard: Uncollected values are never shown as 0 · Policy violation tolerance = 0 · Append-only integrity ledger",
-    "도메인: 감사 · 이력 (6개 화면)": "Domain: Evidence & Audit (6 views)",
+    "도메인: 감사 · 이력 (5개 화면)": "Domain: Evidence & Audit (5 views)",
     "감사 · 이력 메뉴 허브": "Evidence & Audit Menu Hub",
     "trace 하위 탭": "Trace sub-tabs",
-    "하위 메뉴 3개": "3 sub-views",
+    "하위 메뉴 2개": "2 sub-views",
 
     /* ===== audit.html ===== */
     "누가·언제·어떤 리소스에 무엇을 승인·실행·검증했는지 한눈에 추적하는 이벤트 스트림 (암호학적 지문은 감사관용 접이식 제공)":

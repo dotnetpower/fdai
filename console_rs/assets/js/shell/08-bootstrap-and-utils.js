@@ -95,7 +95,7 @@
     return false;
   };
 
-  // Keep controls that lead to a panel this edition turned off out of reach. Links rendered later by
+  // Keep controls that lead to a panel this edition turned off, or to an unlisted one, out of reach. Links rendered later by
   // live hydration are covered by the observer. A link that carries information of its own (KPI card,
   // table row) keeps its content and only stops being a link; a link inside a sentence becomes plain text, so
   // the sentence keeps its words, also while a streamed answer still fades in; a plain action is hidden.
@@ -155,8 +155,8 @@
       const pid = el.getAttribute("data-tab") || el.getAttribute("data-panel") || el.getAttribute("data-target-panel");
       if (pid && !isStencilPanelEnabled(pid)) el.hidden = true;
     });
-    wireEditionAvailability();
   }
+  wireEditionAvailability();
   const initialPanel = panelFromLocation();
   if (initialPanel && isStencilPanelEnabled(initialPanel) && document.querySelector(`.panel-view[data-panel-id="${initialPanel}"]`)) {
     navigatePanel(initialPanel, true);

@@ -140,6 +140,28 @@ async function main() {
       check("web: the drawer explains the hidden instruction", /숨은 지시문/.test(await s.drawer()));
       await s.done("web");
     },
+    async "web pages: no way leads to them, but the address works"() {
+      const s = await open("/evidence/browser-evidence");
+      check("web: the address opens the screen", await s.page.locator('.panel-view[data-panel-id="browser-evidence"]').isVisible());
+      await s.done("web: address");
+      const trace = await open("/evidence/trace");
+await trace.page.locator("[data-toggle-explorer]:visible").first().click();
+      const menu = () => trace.page.evaluate(() => document.querySelector(".explorer-link")?.closest("aside, nav, [class*=explorer]")?.parentElement?.innerText || "");
+      check("web: the menu lists the other screens and not this one", await trace.until(() => [...document.querySelectorAll(".explorer-link")].some((l) => /원인 분석/.test(l.innerText)) && ![...document.querySelectorAll(".explorer-link")].some((l) => /웹 수집/.test(l.innerText))), await menu());
+      check("web: no link", (await trace.page.locator('a[href*="browser-evidence"]:visible').count()) === 0);
+      await trace.page.keyboard.press("Control+k");
+      await trace.page.fill("#fdaiCmdInput", "웹 수집");
+      await trace.page.waitForTimeout(400);
+      const words = () => trace.page.evaluate(() => document.querySelector("#fdaiCmdInput").closest("[role=dialog], .cmd-dialog, #fdaiCmdBackdrop, .cmd-backdrop")?.innerText || document.querySelector("#fdaiCmdInput").parentElement.parentElement.innerText);
+      check("web: the search does not find it", !/웹 수집 기록/.test(await words()), await words());
+      await trace.page.fill("#fdaiCmdInput", "실행 추적");
+      await trace.page.waitForTimeout(400);
+      check("web: the search finds other screens", /실행 추적/.test(await words()), await words());
+      await trace.page.evaluate(() => { const a = document.createElement("a"); a.href = "/evidence/browser-evidence"; a.id = "lateLink"; a.textContent = "x"; document.body.append(a); });
+      await trace.page.waitForTimeout(100);
+      check("web: a link drawn later is hidden too", !(await trace.page.locator("#lateLink").isVisible()));
+      await trace.done("web: no way");
+    },
     async "reports"() {
       const s = await open("/evidence/reports");
       await s.page.locator("#evRepList button", { hasText: "보관 정책" }).click();

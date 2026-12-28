@@ -144,7 +144,6 @@
         { id: "audit", label: "감사 로그" },
         { id: "trace", label: "실행 추적" },
         { id: "rca", label: "원인 분석(RCA)", sub: true },
-        { id: "browser-evidence", label: "웹 수집 기록", sub: true },
         { id: "conversation-search", label: "대화 이력 검색" },
         { id: "reports", label: "운영 보고서" }
       ]
@@ -223,7 +222,11 @@
     }
   }
   // </fdai-edition-link-kit>
-  const STENCIL_DISABLED_SET = new Set(STENCIL_ACTIVE && Array.isArray(STENCIL_CFG.disabledPanels) ? STENCIL_CFG.disabledPanels : []);
+  // Screens that open by their address only. The menu, the search and links do not lead to them.
+  // browser-evidence: nothing collects web pages yet, so it would always be empty. To show it again,
+  // remove it here and list it under "evidence" in NAV_DOMAINS.
+  const UNLISTED_PANELS = new Map([["browser-evidence", "evidence"]]);
+  const STENCIL_DISABLED_SET = new Set([...(STENCIL_ACTIVE && Array.isArray(STENCIL_CFG.disabledPanels) ? STENCIL_CFG.disabledPanels : []), ...UNLISTED_PANELS.keys()]);
   window.fdaiIsPanelDisabled = (panelId) => STENCIL_DISABLED_SET.has(panelId);
   window.fdaiIsHrefDisabled = (href) => isConsoleHrefDisabled(href, location.origin, STENCIL_DISABLED_SET);
 
@@ -266,7 +269,8 @@
     ["automation-blueprints", "workflow-builder"],
     ["provision", "settings-provision"],
     ["onboarding", "settings-scope"],
-    ["conversation-delivery", "settings-integrations"]
+    ["conversation-delivery", "settings-integrations"],
+    ["browser-evidence", "trace"]
   ]);
 
   // <fdai-nav-child-panels>
@@ -372,6 +376,7 @@
       }
     });
     if (!map.has("automation-blueprints")) map.set("automation-blueprints", "governance");
+    UNLISTED_PANELS.forEach((domain, panelId) => map.set(panelId, domain));
     return map;
   })();
 
