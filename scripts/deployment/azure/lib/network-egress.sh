@@ -544,11 +544,17 @@ fdai_net_channels() {
 }
 
 # Script that runs inside the spoke. It prints "FDAI_PROBE|required|host|curl_exit|http|ip" lines.
+# Seconds that a required address may stay unreachable. A new peering and route can need more than a
+# minute before they carry traffic, so an early timeout is not proof of a blocked channel.
+FDAI_PROBE_RETRY_SECS="${FDAI_PROBE_RETRY_SECS:-180}"
 fdai_net_probe_script() {
-  # One lost connection is not a blocked channel, so a failed host gets a second try.
+  local req host
   echo 'c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$1/" 2>/dev/null; }'
-  echo 'p() { o="$(c "$2")"; r=$?; [ "$r" = 0 ] || { sleep 3; o="$(c "$2")"; r=$?; }; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
-  fdai_net_channels "$@" | while IFS='|' read -r req host; do printf 'p %s %s &\n' "$req" "$host"; done
+  echo 'p() { end=$((SECONDS + $3)); while :; do o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
+  # An optional address does not decide the result, so it gets less time.
+  fdai_net_channels "$@" | while IFS='|' read -r req host; do
+    printf 'p %s %s %s &\n' "$req" "$host" "$(( req == 1 ? FDAI_PROBE_RETRY_SECS : FDAI_PROBE_RETRY_SECS / 3 ))"
+  done
   echo 'wait; echo FDAI_PROBE_DONE'
 }
 
@@ -579,7 +585,7 @@ fdai_net_probe_verdict() {
 # Test every channel from inside the spoke with a temporary container that has no public IP.
 #   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL
 fdai_net_probe() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" rc=0 start prefix="${4##*/}" err shown="" line
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" rc=0 start prefix="${4##*/}" err shown="" line deadline
   if (( prefix > 24 )); then
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
     return 1
@@ -600,7 +606,9 @@ fdai_net_probe() {
     --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \
     --command-line "/bin/bash -c 'echo ${script} | base64 -d | bash'" -o none --only-show-errors 2>"$err"; then
     fdai_net_step channels
-    for _ in $(seq 1 12); do
+    # The last try can start just before the limit and take 15 seconds, and the logs arrive late.
+    deadline=$(( SECONDS + FDAI_PROBE_RETRY_SECS + 60 ))
+    while (( SECONDS < deadline )); do
       out="$(az container logs -g "$rg" -n "$name" 2>/dev/null || true)"
       [[ "$out" == *FDAI_PROBE_DONE* ]] && break
       # Show each channel as soon as it answers. The last line can be incomplete, so it waits for the

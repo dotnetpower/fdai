@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 411968914be99060b1d699eee401097bf456e93b
+translation_source_sha: acdd4cf8208ada5f5b40323912df3a7128b0c95d
 translation_revised: 2026-12-27
 ---
 
@@ -473,7 +473,7 @@ PC에서 **`http://127.0.0.1:8021/setup`** 을 엽니다.
 6. **네트워크 준비 및 테스트**를 누릅니다. 리소스 그룹, VNet, 피어링, 라우팅 테이블을 만든 뒤 VNet 안의 임시 컨테이너에서 필요한 모든 주소에 접속해 봅니다. 카드에 현재 단계가 표시되고, 주소별 결과도 나오는 대로 바로 표시됩니다. 실제 배포는 이 네트워크를 그대로 사용합니다.
 7. 모든 채널이 통과하면 **드라이런 검증**을 실행하고, 결과 카드에서 **실제 Azure 배포로 진행**을 누른 뒤 같은 카드에서 확인합니다.
 
-`udr`에서는 같은 입력값으로 네트워크 테스트를 통과해야 드라이런을 실행할 수 있습니다. `nat`에서는 테스트가 선택 사항입니다.
+`udr`에서는 같은 입력값으로 네트워크 테스트를 통과해야 드라이런과 설치를 실행할 수 있습니다. `nat`에서는 테스트가 선택 사항입니다. 새 경로는 적용되기까지 몇 분 걸릴 수 있어, 테스트는 필수 주소마다 최대 3분 동안 다시 시도합니다.
 
 ### 5. 결과 확인 및 Console 접속
 

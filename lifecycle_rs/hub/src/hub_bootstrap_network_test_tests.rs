@@ -278,6 +278,33 @@ async fn failed_and_unproven_tests_are_not_a_pass() {
 }
 
 #[tokio::test]
+async fn a_blocked_address_is_named_in_the_log_and_is_not_azure_throttling() {
+    let blocked = r#"echo 'FDAI_NETWORK_CHECK_JSON={"id":"channel:mcr.microsoft.com","status":"fail","detail":"mcr.microsoft.com: TCP 443 is blocked or timed out from the spoke."}'"#;
+    let setup = Setup::new(&format!("{}{blocked}\nexit 1", line("hub-vnet", "pass")), true);
+    let plan = setup.plan(json!({})).await;
+    let tested = setup.test_network(&plan).await;
+    let diag = &tested["network_test"]["diagnosis"];
+    assert_eq!(diag["category"], "network_channel_blocked");
+    for key in ["remediation", "remediation_ko"] {
+        let text = diag[key].as_str().unwrap();
+        assert!(text.contains("mcr.microsoft.com") && text.contains("TCP 443"), "{text}");
+    }
+    {
+        let s = setup.ctx.session.read().unwrap();
+        let warnings: Vec<&str> = s.logs.iter().filter(|e| e.level == "warn").map(|e| e.message.as_str()).collect();
+        let [address, summary] = warnings.as_slice() else { panic!("{warnings:?}") };
+        assert!(address.contains("mcr.microsoft.com: TCP 443 is blocked"), "{address}");
+        assert!(summary.starts_with("The network test failed"), "{summary}");
+    }
+
+    // A failed check without a channel, and a real Azure error, keep an explanation of their own.
+    let checks = |id: &str| vec![NetworkCheck::new(id, "fail", "d")];
+    assert_eq!(diagnose("", &checks("next-hop")).category, "network_check_problem");
+    let throttled = diagnose("ERROR: HTTP 429 Too Many Requests", &checks("channel:mcr.microsoft.com"));
+    assert_eq!(throttled.category, "transient_network_or_throttling");
+}
+
+#[tokio::test]
 async fn hub_peering_handoff_is_shown_with_the_failed_test() {
     let body = format!(
         "echo '--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_network_admin) ---' >&2\necho 'az network vnet peering create --subscription \"22222222-2222-2222-2222-222222222222\" -g \"rg-hub\" --vnet-name \"vnet-hub\" -n \"p\" --remote-vnet \"{HUB_ID}\"' >&2\necho '--- FDAI_PRIVILEGED_HANDOFF_END ---' >&2\nexit 1"
