@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: e9163a05dec0844f4803301228873f4953a2c87e
+translation_source_sha: 1a9d859960ec1e0fbc4f1dcbcebf6c068470b518
 translation_revised: 2026-12-27
 ---
 
@@ -591,6 +591,21 @@ fdai-hub update-console --resource-group <resource-group> --yes
   생략 가능), `--allow-rollback` 없이는 다운그레이드를 차단하고, Lifecycle Agent가 감지되면
   `--override-lifecycle-agent` 없이는 중단하며, readback 또는 `/healthz`·`/readyz` 검증 실패 시
   업데이트된 컴포넌트를 이전 이미지로 자동 롤백합니다.
+
+### Lifecycle Agent로 업데이트
+
+Lifecycle Agent가 있는 설치는 Lifecycle Hub에서 업데이트를 받습니다. Container Apps에서 에이전트는 승인된 릴리스를
+다음 순서로 적용합니다:
+
+1. 릴리스의 모든 이미지를 확인하고 복사합니다.
+2. 릴리스의 `fdai-pg-migrator` 이미지로 데이터베이스를 마이그레이션합니다. 이때 임시 작업
+   `caj-fdai-update-migrate`를 사용합니다. 마이그레이션이 두 번 실패하면 앱을 바꾸지 않고 Hub에 실패를 보고하며,
+   로그를 읽을 수 있도록 작업을 남겨 둡니다.
+3. Core, Operator API, Console을 업데이트하고 상태를 확인합니다. 확인에 실패하면 이전 이미지로 되돌립니다.
+4. 결과를 Hub에 보고한 뒤 에이전트 자신을 업데이트합니다.
+
+AKS에서는 에이전트가 아직 데이터베이스를 마이그레이션할 수 없습니다. 마이그레이션이 들어 있는 릴리스는 거부하고
+Hub에 보고합니다. AKS에서는 대신 `update-console-azure.sh --override-lifecycle-agent`를 사용하세요.
 
 ### 릴리스 이미지의 서명 확인
 
