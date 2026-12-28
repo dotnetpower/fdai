@@ -68,16 +68,15 @@ fn recent_turns(messages: &[Value]) -> String {
         .join("\n")
 }
 
-async fn fetch_plan(
+/// One request to the operator service, which holds the model access. `None` when no answer came in time.
+pub(super) async fn post_to_operator(
     upstream: &crate::upstream::UpstreamClient,
     auth: &SafeAuthHeaders,
-    question: &str,
-    history: &str,
-    screen: &str,
-    catalog: &EvidencePlanCatalog,
-) -> Option<PlannedEvidence> {
-    let url = format!("{}/chat/evidence-plan", upstream.base_url().trim_end_matches('/'));
-    let payload = json!({"question": question, "history": history, "screen": screen, "catalog": catalog.to_json()});
+    path: &str,
+    payload: &Value,
+    deadline: Duration,
+) -> Option<Value> {
+    let url = format!("{}{path}", upstream.base_url().trim_end_matches('/'));
     let authorization = match &auth.authorization {
         Some(a) => Some(a.clone()),
         None => upstream.resolve_effective_auth(None).await,
@@ -94,8 +93,7 @@ async fn fetch_plan(
         builder = builder.header("x-fdai-local-session", session.as_str());
     }
     let request = builder.body(Full::new(Bytes::from(payload.to_string()))).ok()?;
-    let started = Instant::now();
-    let bytes = tokio::time::timeout(PLAN_DEADLINE, async {
+    let bytes = tokio::time::timeout(deadline, async {
         let response = shared_http_client().request(request).await.ok()?;
         if !response.status().is_success() {
             return None;
@@ -104,7 +102,20 @@ async fn fetch_plan(
     })
     .await
     .ok()??;
-    let v: Value = serde_json::from_slice(&bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+async fn fetch_plan(
+    upstream: &crate::upstream::UpstreamClient,
+    auth: &SafeAuthHeaders,
+    question: &str,
+    history: &str,
+    screen: &str,
+    catalog: &EvidencePlanCatalog,
+) -> Option<PlannedEvidence> {
+    let payload = json!({"question": question, "history": history, "screen": screen, "catalog": catalog.to_json()});
+    let started = Instant::now();
+    let v = post_to_operator(upstream, auth, "/chat/evidence-plan", &payload, PLAN_DEADLINE).await?;
     // The operator service is another process, so its plan is bound to the lists here again.
     let plan = parse_evidence_plan(&v.get("plan")?.to_string(), catalog)?;
     Some(PlannedEvidence {
@@ -381,7 +392,7 @@ pub(super) fn record_rules_version() -> &'static str {
 
 impl PlannedEvidence {
     /// A question to answer, before anything was planned or read.
-    fn unread() -> Self {
+    pub(super) fn unread() -> Self {
         Self {
             plan: EvidencePlan { intent: String::from("answer"), ..EvidencePlan::default() },
             results: Vec::new(),
@@ -432,6 +443,26 @@ fn record_numbers(evidence: &str, req: &ParsedStreamRequest, history: &[Value]) 
     numbers
 }
 
+/// The text of every record, as long as all of them together may be.
+pub(super) fn record_texts(planned: &PlannedEvidence) -> Vec<String> {
+    let records_chars = if planned.has_document() { RECORDS_CHARS_WITH_DOCUMENT } else { RECORDS_CHARS };
+    let budget = records_chars / planned.results.len().max(1);
+    let blocks: Vec<String> = planned.results.iter().map(|r| r.evidence(budget)).collect();
+    // What short records leave free goes to the long ones.
+    let used: usize = blocks.iter().map(|b| b.chars().count()).sum();
+    if used >= records_chars {
+        return blocks;
+    }
+    let spare = records_chars - used;
+    let cut = blocks.iter().filter(|b| b.contains("are left out here")).count().max(1);
+    planned
+        .results
+        .iter()
+        .zip(blocks)
+        .map(|(r, b)| if b.contains("are left out here") { r.evidence(budget + spare / cut) } else { b })
+        .collect()
+}
+
 /// `(evidence text, verification context, verifier input, answer without a model)`.
 pub(super) fn planned_payload(
     req: &ParsedStreamRequest,
@@ -464,21 +495,7 @@ pub(super) fn planned_payload(
         }
     }
     text.push_str("\n[RECORDS READ FOR THIS QUESTION]\n");
-    let records_chars = if planned.has_document() { RECORDS_CHARS_WITH_DOCUMENT } else { RECORDS_CHARS };
-    let budget = records_chars / planned.results.len().max(1);
-    let mut blocks: Vec<String> = planned.results.iter().map(|r| r.evidence(budget)).collect();
-    // What short records leave free goes to the long ones.
-    let used: usize = blocks.iter().map(|b| b.chars().count()).sum();
-    if used < records_chars {
-        let spare = records_chars - used;
-        let cut = blocks.iter().filter(|b| b.contains("are left out here")).count().max(1);
-        blocks = planned
-            .results
-            .iter()
-            .zip(blocks)
-            .map(|(r, b)| if b.contains("are left out here") { r.evidence(budget + spare / cut) } else { b })
-            .collect();
-    }
+    let mut blocks = record_texts(planned);
     for (block, result) in blocks.iter_mut().zip(&planned.results).filter(|(_, r)| r.agent.is_empty()) {
         block.insert_str(0, &other_records_note(&req.asked_agents, &result.source));
     }

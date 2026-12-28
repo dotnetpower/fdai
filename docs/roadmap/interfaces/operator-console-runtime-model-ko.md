@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 6c6bcb804066fa478339a32ebcfb1dfab542b291
+translation_source_sha: 88d1d2afae665b69ce9b06d7399f69b42fc33ba2
 translation_revised: 2026-12-28
 ---
 
@@ -83,9 +83,33 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
   엔드포인트로 보내면, 그 엔드포인트가 역할을 확인하고 변경이면 다른 사람에게 승인을 요청합니다
   (`console_rs/src/domains/chat/planned_orders.rs`).
 - **근거보다 많이 말하는 것.** `crates/core/fdai-domain-core/src/conversation_grounding/`의 확인 코드가 이름,
-  숫자, 주장을 근거와 비교합니다.
+  숫자, 주장을 근거와 비교합니다. 이 코드는 12보다 큰 숫자가 기록 어딘가에 있는지만 봅니다. 그 숫자가 무엇을
+  뜻하는지는 아래의 숫자 대조가 비교합니다.
 - **데이터 안의 지시를 따르는 것.** 이전 차례는 FDAI 자체 표시를 흉내 낸 글을 정리한 뒤에 모델로 보냅니다.
 - **작업이 안전하거나 허용된다고 주장하는 것.** 이는 Forseti와 승인 경로가 결정합니다.
+
+#### 숫자 대조
+
+기록에 있는 숫자라도 문장에서는 틀릴 수 있습니다. 다른 종류를 센 값이거나, 다른 에이전트의 것이거나, 일부를
+전체라고 말한 경우입니다. 숫자 대조가 이런 경우를 찾습니다(`console_rs/src/domains/chat/number_review.rs`).
+
+1. 답을 보낸 뒤에 Console이 답과 기록을 줄 단위로 Operator 서비스의 `POST /chat/number-reading`에 보냅니다. 두
+   번째 모델 호출이 숫자마다 어느 기록 줄에서 왔는지, 문장이 그 줄과 다르게 말한 것이 무엇인지 적습니다. 이
+   호출은 아무것도 판정하지 않습니다.
+2. `number_claims.rs`의 고정된 코드가 그 줄을 찾습니다. 값이 그 줄에 있는지, 합이나 비율이 그 숫자가 되는지,
+   누구의 기록인지, 목록이 전부인지 확인합니다.
+3. 맞지 않는 숫자가 있으면 모델을 한 번 더 불러 답 전체를 다시 봅니다. 답을 읽은 사람이 기록과 어긋나는 것을
+   믿게 될 때만 의심으로 남습니다.
+4. Console이 결과를 `chat:number-review:<요청 ID>`에 저장합니다. 맞는 숫자의 수, 맞지 않는 숫자와 이유, 읽지 못한
+   숫자의 수입니다. 읽지 못한 숫자는 맞음으로도 틀림으로도 세지 않습니다. 대화 보관 기간이 지나면 이 결과도
+   지워집니다.
+
+숫자 대조는 관찰만 하며 이 때문에 바뀌는 답은 없습니다. `FDAI_CHAT_NUMBER_REVIEW`를 `observe`로 정하면 켜집니다.
+질문마다 모델 호출이 한두 번 늘기 때문에 기본값은 꺼짐입니다. 모델이 바쁘면 기다리지 않으므로 답변이 먼저입니다.
+이 호출은 오래 걸릴 수 있어서, FDAI가 답변에 쓸 가장 빠른 모델을 고를 때 그 시간을 세지 않습니다.
+
+날짜와 시간 길이, 글자로 쓴 수, 첨부 문서로 답한 경우, Teams용 답처럼 실시간 스트림을 거치지 않는 답은 대조하지
+않습니다.
 
 ### 4.4 비용과 비율 한도
 
@@ -93,6 +117,8 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
   설정했을 때만 막습니다(`console_rs/src/domains/chat/chat_principal_quota.rs`).
 - Console 프로세스 하나에서 동시에 처리하는 답은 최대 32개입니다.
 - 모델 호출마다 시간, 모델, 계층, 토큰 수를 `llm_invocation`에 저장하고 Console에서 사용량을 보여줍니다.
+- Operator 프로세스 하나는 한 시간에 200만 토큰, 하루에 1,500만 토큰까지 쓸 수 있습니다
+  (`config/llm-guardrails-policy.json`). 이를 넘으면 모델이 답하지 않고 Console이 기록을 보여줍니다.
 - 가격표로 계산한 비용은 추정이며 청구서와 다를 수 있습니다.
 
 ### 4.5 Routed 턴 기한

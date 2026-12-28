@@ -31,7 +31,7 @@ pub fn spawn_conversation_retention(db: DbHandle) {
 /// `updated_at` moves with every question, so a conversation in use stays. `start` is `chat:` except in
 /// tests.
 async fn delete_older_than(db: &DbHandle, days: u32, start: &str) -> Result<i64, String> {
-    let kinds = ["session", "question", "feedback"]
+    let kinds = ["session", "question", "feedback", "number-review"]
         .map(|kind| format!("starts_with(key, {})", pg_quote_literal(&format!("{start}{kind}:"))))
         .join(" OR ");
     let sql = format!(
@@ -71,14 +71,14 @@ mod tests {
         let dsn = std::env::var("FDAI_VALIDATION_DATABASE_URL").expect("database address");
         let db = DbHandle::from_dsn_opt(Some(&dsn), true);
         let start = format!("test-{}:", std::process::id());
-        for (key, age) in [("session:old", 40), ("question:old", 40), ("session:new", 3), ("memory:old", 40)] {
+        for (key, age) in [("session:old", 40), ("question:old", 40), ("number-review:old", 40), ("session:new", 3), ("memory:old", 40)] {
             let sql = format!(
                 "INSERT INTO state_kv (key, value, updated_at) VALUES ({}, '{{}}'::jsonb, now() - interval '{age} days')",
                 pg_quote_literal(&format!("{start}{key}"))
             );
             db.change_shared_chat_state(&sql).await.expect("row");
         }
-        assert_eq!(delete_older_than(&db, 30, &start).await, Ok(2));
+        assert_eq!(delete_older_than(&db, 30, &start).await, Ok(3));
         let left = format!(
             "WITH gone AS (DELETE FROM state_kv WHERE starts_with(key, {}) RETURNING key) SELECT string_agg(key, ',' ORDER BY key) FROM gone",
             pg_quote_literal(&start)

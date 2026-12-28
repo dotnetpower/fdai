@@ -17,6 +17,22 @@ impl Drop for Lease {
     }
 }
 
+/// The model for a kind of work, with the adapter that every request shares.
+pub(super) fn model_for(profile: &str) -> Result<(crate::AzureOpenAiConfig, &'static crate::KeylessAzureAdapter), String> {
+    let config = crate::AzureOpenAiConfig::from_env_for_profile(profile)
+        .or_else(crate::AzureOpenAiConfig::from_env)
+        .ok_or("azure_openai_not_configured")?;
+    static ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> = std::sync::OnceLock::new();
+    let adapter = match ADAPTER.get() {
+        Some(adapter) => adapter,
+        None => {
+            let adapter = crate::KeylessAzureAdapter::try_new(None)?;
+            ADAPTER.get_or_init(|| adapter)
+        }
+    };
+    Ok((config, adapter))
+}
+
 pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     let refuse = |status: StatusCode, message: &str| {
         let err = serde_json::json!({"error": {"status": status.as_u16(), "message": message}});
@@ -41,18 +57,9 @@ pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     if text("question").is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "question is required");
     }
-    let Some(config) = crate::AzureOpenAiConfig::from_env_for_profile("t1.fast")
-        .or_else(crate::AzureOpenAiConfig::from_env)
-    else {
-        return unavailable("azure_openai_not_configured");
-    };
-    static ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> = std::sync::OnceLock::new();
-    let adapter = match ADAPTER.get() {
-        Some(adapter) => adapter,
-        None => match crate::KeylessAzureAdapter::try_new(None) {
-            Ok(adapter) => ADAPTER.get_or_init(|| adapter),
-            Err(e) => return unavailable(&e),
-        },
+    let (config, adapter) = match model_for("t1.fast") {
+        Ok(model) => model,
+        Err(reason) => return unavailable(&reason),
     };
     let catalog = EvidencePlanCatalog::from_json(
         request.get("catalog").unwrap_or(&serde_json::Value::Null),

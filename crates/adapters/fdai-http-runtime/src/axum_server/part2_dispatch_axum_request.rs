@@ -160,6 +160,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         && norm_path != "/chat/stream"
         && norm_path != "/chat/question-form"
         && norm_path != "/chat/evidence-plan"
+        && norm_path != "/chat/number-reading"
         && norm_path != "/ontology/causal/intervene"
         && norm_path != "/ontology/causal/counterfactual"
         && norm_path != "/ontology/causal/simulate-feedback"
@@ -204,6 +205,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             json_api_response(StatusCode::OK, &body, &[], head_only)
         }
         ("POST", "/chat/evidence-plan") => handle_evidence_plan(req.into_body()).await,
+        ("POST", "/chat/number-reading") => handle_number_reading(req.into_body()).await,
         ("POST", "/chat/question-form") => {
             static ACTIVE_QF_REQUESTS: std::sync::atomic::AtomicUsize =
                 std::sync::atomic::AtomicUsize::new(0);
