@@ -252,15 +252,20 @@
          flow: [{ title, text, time, current }],
          next: { text, steps: [], links: [{ label, href | onClick }] }, or null when nothing has to be done,
          refs: [[label, value]], jump: { label, href }, ask,
+         context: { entity_kind, event_type, actor, … } (what the chat is told about the item besides its name and facts),
          load: async (signal) => more of the fields above, pending: ["section title"],
        }, trigger)
        A part without content is left out. While load runs its place shows a skeleton; when it fails the
-       reader sees that and can try again. A late answer for another item is dropped. */
+       reader sees that and can try again. A late answer for another item is dropped.
+       The pin keeps the panel beside the page (same choice and same width limit as the floating panel),
+       so the reader can pick the next row while it stays open. */
     const drawer = (() => {
       let run = 0;
       let abort = null;
       let watching = false;
       let deepLink = null;
+      let docked = false;
+      let dismissed = "";
 
       const backdrop = () => document.getElementById("fdaiDrawerBackdrop");
       const isOpen = () => Boolean(backdrop() && !backdrop().hidden);
@@ -271,15 +276,70 @@
         abort = null;
       }
 
+      const partsRoot = () => document.getElementById("fdaiPartsDrawer");
+
+      function pinButton() {
+        const old = document.getElementById("fdaiDrawerPin");
+        const closeBtn = document.getElementById("fdaiDrawerClose");
+        if (old || !closeBtn) return old;
+        const btn = el("button", "cs-btn cs-btn-sm cs-pin-btn fp-pin", tx("핀 고정", "Pin"));
+        btn.type = "button";
+        btn.id = "fdaiDrawerPin";
+        btn.setAttribute("data-float-pin", "");
+        btn.addEventListener("click", () => {
+          toggleInspectorPin();
+          syncPin();
+        });
+        const copy = document.getElementById("fdaiDrawerCopyLink");
+        closeBtn.parentNode.insertBefore(btn, copy && copy.parentNode === closeBtn.parentNode ? copy : closeBtn);
+        return btn;
+      }
+
+      // Pinned: the panel takes a column of its own and the page stays usable. Otherwise it covers the page.
+      // Only panels drawn here can be pinned; a screen that fills the shared panel itself gets the plain one.
+      function syncPin() {
+        const bd = backdrop();
+        const panel = document.getElementById("fdaiDrawerPanel");
+        const btn = pinButton();
+        if (!bd || !panel) return;
+        const mine = isOpen() && Boolean(partsRoot());
+        if (btn) btn.hidden = !mine;
+        if (mine) syncInspectorPinState(true); // writes the label of every pin button
+        const dock = mine && drawerPinned && canDockInspector();
+        bd.classList.toggle("is-pin-docked", dock);
+        document.body.classList.toggle("has-docked-drawer", dock);
+        panel.setAttribute("aria-modal", String(FdaiDetailPanelKit.isModalMode(applyDetailMode(panel, dock))));
+        if (dock === docked) return;
+        docked = dock;
+        window.requestAnimationFrame(() => window.dispatchEvent(new Event("resize"))); // charts fit the new width
+      }
+
+      function onClosed() {
+        stop();
+        const askBtn = document.getElementById("fdaiDrawerAskChat");
+        delete askBtn?.dataset.askPrompt;
+        delete askBtn?.dataset.askContext;
+        dismissed = getSelectedItemFromUrl() || "";
+        const root = partsRoot();
+        syncPin();
+        if (!root) return;
+        root.remove();
+        // The node or line picked on a diagram is let go together with its panel.
+        const panel = document.querySelector(".panel-view[data-panel-id]:not([hidden])");
+        if (panel) releaseDiagramSelection(panel, true);
+      }
+
       function watchClose() {
         const bd = backdrop();
         if (watching || !bd) return;
         watching = true;
-        new MutationObserver(() => {
-          if (!bd.hidden) return;
-          stop();
-          delete document.getElementById("fdaiDrawerAskChat")?.dataset.askPrompt;
-        }).observe(bd, { attributes: true, attributeFilter: ["hidden"] });
+        new MutationObserver(() => { if (bd.hidden) onClosed(); }).observe(bd, { attributes: true, attributeFilter: ["hidden"] });
+        // Another screen script may refill the shared panel while it stays open.
+        new MutationObserver(syncPin).observe(document.getElementById("fdaiDrawerFacts"), { childList: true });
+        window.addEventListener("resize", () => { if (isOpen()) syncPin(); });
+        // The chat opens in the same place, so a pinned panel makes room for it.
+        const chat = document.getElementById("fdaiChatSidebar");
+        if (chat) new MutationObserver(() => { if (docked && chatOpen) closeDrawer({ viaUi: false }); }).observe(chat, { attributes: true, attributeFilter: ["hidden", "class"] });
       }
 
       function section(title, { count, link: more, block = "facts" } = {}, ...kids) {
@@ -470,10 +530,19 @@
         const bd = backdrop();
         const host = document.getElementById("fdaiDrawerFacts");
         if (!bd || !host || !opts) return false; // the chat page has its own panel
+        const fromUser = Boolean(trigger);
+        // A link or a refresh never takes the place of a chat the reader has open.
+        if (!fromUser && !isRecentUserGesture() && isShellChatOpen()) return false;
         watchClose();
         stop();
         const mine = run;
-        const fromUser = Boolean(trigger);
+        dismissed = "";
+        // The same item drawn again: keep the reading position, the open references and the page's focus.
+        const body = host.closest(".drawer-body");
+        const same = isOpen() && Boolean(opts.id) && activeDrawerItemId === String(opts.id);
+        const keepTop = same && body ? body.scrollTop : 0;
+        const keepRefs = same && partsRoot()?.querySelector("details.drawer-tech-details")?.open === true;
+        const held = docked && !fromUser && !document.getElementById("fdaiDrawerPanel").contains(document.activeElement) ? document.activeElement : null;
         const float = document.getElementById("fdaiFloatDrawer");
         if ((float && !float.hidden) || activeInlineInspector) closeFloatingDrawer(true);
         const seed = document.createElement("span");
@@ -492,12 +561,20 @@
         if (ask) {
           if (clean(opts.ask)) ask.dataset.askPrompt = clean(opts.ask);
           else delete ask.dataset.askPrompt;
+          if (opts.context && typeof opts.context === "object") ask.dataset.askContext = JSON.stringify(opts.context);
+          else delete ask.dataset.askContext;
         }
         const root = el("div", "ov-dr-rich");
         root.id = "fdaiPartsDrawer";
         root.setAttribute("data-parts", "");
         host.replaceChildren(root);
         drawHead(opts);
+        syncPin();
+        const resume = () => {
+          const refs = keepRefs ? root.querySelector("details.drawer-tech-details") : null;
+          if (refs) refs.open = true;
+          if (keepTop && body) body.scrollTop = keepTop;
+        };
 
         const current = () => mine === run && root.isConnected && isOpen();
         const fetchMore = async () => {
@@ -505,19 +582,27 @@
           const ctl = new AbortController();
           abort = ctl;
           draw(root, opts, "loading");
+          resume();
+          const shownAt = body ? body.scrollTop : 0;
           try {
             const more = await opts.load(ctl.signal);
             if (!current() || abort !== ctl) return;
             const view = merge(opts, more);
             drawHead(view);
+            const moved = body && body.scrollTop !== shownAt;
             draw(root, view, "");
+            if (!moved) resume();
           } catch (err) {
             if (!current() || abort !== ctl) return;
             draw(root, opts, "failed", fetchMore, err);
           }
         };
         if (typeof opts.load === "function") fetchMore();
-        else draw(root, opts, "");
+        else {
+          draw(root, opts, "");
+          resume();
+        }
+        if (held && held.isConnected) held.focus({ preventScroll: true });
         return true;
       }
 
@@ -528,12 +613,13 @@
         const pid = panelFromLocation() || currentPanelId;
         const open_ = deepLink[pid];
         const id = open_ ? getSelectedItemFromUrl() : "";
-        if (id && !(isOpen() && activeDrawerItemId === id)) open_(id);
+        if (id !== dismissed) dismissed = "";
+        if (id && id !== dismissed && !(isOpen() && activeDrawerItemId === id)) open_(id);
       }
       function onLink(panelId, openById) {
         if (!deepLink) {
           deepLink = {};
-          window.addEventListener("fdai:selectionchange", (ev) => { if (ev.detail?.source === "popstate") syncLink(); });
+          window.addEventListener("fdai:selectionchange", (ev) => { if (ev.detail?.source === "popstate") { dismissed = ""; syncLink(); } });
           window.addEventListener("fdai:panelchange", syncLink);
         }
         deepLink[panelId] = openById;
