@@ -289,30 +289,10 @@
       const title = document.getElementById("activePanelTitle")?.textContent?.trim() || pid;
       const modeTag = "Live 실측";
       const metrics = [];
-      if (pid === "settings-diagnostics") {
-        const h = document.getElementById("slDiagHealthyCount")?.textContent?.trim();
-        const p = document.getElementById("slDiagLivePulse")?.textContent?.trim();
-        if (h) metrics.push(`핵심 서비스=${h}`);
-        if (p) metrics.push(`실시간 연결=${p}`);
-      } else if (pid === "settings-environment") {
-        const v = document.getElementById("slEnvVenueName")?.textContent?.trim();
-        const c = document.getElementById("slCollectorCountBadge")?.textContent?.trim();
-        if (v) metrics.push(`실행 환경=${v}`);
-        if (c) metrics.push(`수집기=${c}`);
-      } else if (pid === "settings-provision") {
-        const runId = document.getElementById("slProvRunId")?.textContent?.trim();
-        const prog = document.getElementById("slProvProgressSummary")?.textContent?.trim();
-        if (runId && runId !== "-") metrics.push(`실행 ID=${runId}`);
-        if (prog) metrics.push(`배포 진행률=${prog}`);
-      } else if (pid === "settings-scope") {
+      metrics.push(...window.fdaiSetupPanels.promptFacts(pid));
+      if (pid === "settings-scope") {
         const scopeBadge = document.getElementById("slAzScopeBadgeText")?.textContent?.trim();
-        const pct = document.getElementById("slOnbPercentText")?.textContent?.trim();
-        const missRes = document.getElementById("slOnbMissingRes")?.textContent?.trim();
-        const missRole = document.getElementById("slOnbMissingRole")?.textContent?.trim();
-        if (scopeBadge) metrics.push(`Azure 범위=${scopeBadge}`);
-        if (pct) metrics.push(`초기 설정 완료율=${pct}`);
-        if (missRes) metrics.push(`누락 리소스=${missRes}`);
-        if (missRole) metrics.push(`누락 RBAC=${missRole}`);
+        if (scopeBadge) metrics.unshift(`Azure 범위=${scopeBadge}`);
       } else if (pid === "settings-iam") {
         const cov = document.getElementById("slIamStewardCoverageSummary")?.textContent?.trim();
         const pend = document.getElementById("slIamPendingCount")?.textContent?.trim();
@@ -330,7 +310,10 @@
         const rev = document.getElementById("slRuntimeRevBadge")?.textContent?.trim();
         if (rev) metrics.push(`정책=${rev}`);
       }
-      const selected = window.fdaiSettingsChatContext?.selectedTitle;
+      // The item in the shared detail drawer, or the one in the older settings drawer.
+      const selected = window.FdaiParts?.drawer.isOpen()
+        ? document.getElementById("fdaiDrawerTitle")?.textContent?.trim()
+        : window.fdaiSettingsChatContext?.selectedTitle;
       const obsPart = metrics.length ? ` [현재 관측: ${metrics.join(" · ")}]` : "";
       const selPart = selected ? ` 특히 선택된 '${selected}' 항목을 중심으로` : "";
       return `[설정 · ${title} (${modeTag})]${obsPart} 현재 화면의 실측 상태와 우선 점검·개선할 항목을 요약해 줘.${selPart} 설정 변경은 실행하지 말고 조회·안내만 해 줘.`;
@@ -349,11 +332,8 @@
     }, true);
 
     document.getElementById("slOnbAskChatBtn")?.addEventListener("click", () => {
-      const pct = document.getElementById("slOnbPercentText")?.textContent?.trim() || "미측정";
-      const present = document.getElementById("slOnbPresentRes")?.textContent?.trim() || "미측정";
-      const missing = document.getElementById("slOnbMissingRes")?.textContent?.trim() || "미측정";
-      const role = document.getElementById("slOnbMissingRole")?.textContent?.trim() || "미측정";
-      const prompt = `[설정 · 관제 범위] 현재 초기 설정 완료율=${pct}, 확인 리소스=${present}, 누락 리소스=${missing}, 누락 RBAC=${role} 상태입니다. 누락 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`;
+      const facts = window.fdaiSetupPanels.promptFacts("settings-scope").join(", ") || "미측정";
+      const prompt = `[설정 · 관제 범위] 현재 상태: ${facts}. 빠진 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`;
       sendSettingsChatPrompt(prompt, "settings-scope", "onboarding", "settings-scope:onboarding", "관제 범위 · 초기 설정 점검");
     });
 

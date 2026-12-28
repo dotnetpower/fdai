@@ -1533,7 +1533,7 @@ window.__FDAI_I18N_CATALOG__ = {
   "· 최근 11월 25일 19:34:13": "· Latest Nov 25, 19:34:13",
   "· 클릭 시 일시정지/재개": "· Click to pause/resume",
   "· 페이지를 새로고침하거나 다른 메뉴로 이동해도 계속 진행됩니다 · 경과 01:24": "· Continues running even if you refresh or switch menus · Elapsed 01:24",
-  "· 표시 기준 시각: KST (한국 표준시)": "· Display timezone: KST (Korea Standard Time)",
+  "표시 기준 시각: KST (한국 표준시)": "Display timezone: KST (Korea Standard Time)",
   "· 항목 클릭 또는 Enter로 선택": "· Click an item or press Enter to select",
   "· 효과 검증기 · 운영 이력": "· Effect verifier · Audit ledger",
   "× 실패": "× Failed",

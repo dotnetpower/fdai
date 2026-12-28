@@ -1,63 +1,13 @@
-    let slCollectorExpanded = false;
+    // Draws the list for the search word and the state, and keeps both in the address.
     function filterCollectors(opts) {
-      const q = (document.getElementById("slCollectorSearch")?.value || "").trim().toLowerCase();
-      const rawQ = (document.getElementById("slCollectorSearch")?.value || "").trim();
-      const st = document.getElementById("slCollectorFilter")?.value || "all";
-      const rows = Array.from(document.querySelectorAll("[data-collector-row]"));
-      const isFiltering = Boolean(q) || st !== "all";
-      let vis = 0;
-      let liveMatched = 0;
-      let collapsedLive = 0;
-      const LIVE_FOLD_LIMIT = 6;
-      rows.forEach((row) => {
-        const isLive = row.getAttribute("data-collector-status") === "live";
-        const ok = (!q || (row.textContent || "").toLowerCase().includes(q)) && (st === "all" || row.getAttribute("data-collector-status") === st);
-        if (!ok) {
-          row.hidden = true;
-          return;
-        }
-        if (isLive && !isFiltering && !slCollectorExpanded) {
-          liveMatched += 1;
-          if (liveMatched > LIVE_FOLD_LIMIT) {
-            row.hidden = true;
-            collapsedLive += 1;
-            return;
-          }
-        }
-        row.hidden = false;
-        vis += 1;
-      });
-      const moreWrap = document.getElementById("slCollectorMoreWrap");
-      const moreBtn = document.getElementById("slCollectorMoreBtn");
-      if (moreWrap && moreBtn) {
-        const totalLive = rows.filter((r) => r.getAttribute("data-collector-status") === "live").length;
-        const shouldShowToggle = !isFiltering && totalLive > LIVE_FOLD_LIMIT;
-        moreWrap.hidden = !shouldShowToggle;
-        if (shouldShowToggle) {
-          moreBtn.textContent = slCollectorExpanded
-            ? `정상 수집기 접기 (${LIVE_FOLD_LIMIT}건만 표시)`
-            : `나머지 정상 수집기 ${collapsedLive}건 더 보기`;
-        }
-      }
-      const empty = document.getElementById("slCollectorEmpty");
-      if (empty) empty.hidden = rows.length === 0 || vis > 0;
+      window.fdaiSetupPanels.drawCollectors();
       if (!opts?.skipUrlSync && getActivePanelId() === "settings-environment") {
-        syncSettingsQueryParam({ collector: st === "all" ? "" : st, q: rawQ }, { push: false });
+        const st = document.getElementById("slCollectorFilter")?.value || "all";
+        syncSettingsQueryParam({ collector: st === "all" ? "" : st, q: (document.getElementById("slCollectorSearch")?.value || "").trim() }, { push: false });
       }
     }
-    document.getElementById("slCollectorMoreBtn")?.addEventListener("click", () => {
-      slCollectorExpanded = !slCollectorExpanded;
-      filterCollectors({ skipUrlSync: true });
-    });
     document.getElementById("slCollectorSearch")?.addEventListener("input", debounce(() => filterCollectors(), 220));
     document.getElementById("slCollectorFilter")?.addEventListener("change", () => filterCollectors());
-    document.getElementById("slCollectorResetBtn")?.addEventListener("click", () => {
-      const s = document.getElementById("slCollectorSearch");
-      const f = document.getElementById("slCollectorFilter");
-      if (s) s.value = "";
-      if (f) f.value = "all";
-      filterCollectors();
-    });
     let envRefreshSeq = 0;
     const envRefreshBtn = document.getElementById("slEnvRefreshBtn");
     envRefreshBtn?.addEventListener("click", () => runWithSubmitLock(envRefreshBtn, async () => {
@@ -65,17 +15,11 @@
       const origLabel = envRefreshBtn.textContent || "상태 다시 확인 ↻";
       envRefreshBtn.textContent = "확인 중...";
       try {
-        const ts = nowTime();
-        const el = document.getElementById("slEnvCheckedAt");
-        if (el) el.textContent = `${ts} · 방금 확인`;
         const res = await hydrateEnvironmentPanel();
         if (seq !== envRefreshSeq) return;
         const measured = res && (res.measurement_status === "measured" || res.measurement_state === "measured");
         if (measured) shimmerActivePanel("settings-environment", true);
-        const stateText = measured
-          ? "실측 근거 동기화 완료"
-          : "미수집 경계 확인 · 0 대체 없음";
-        toast(`수집기 상태 재확인 완료 · ${ts} (${stateText})`);
+        toast(measured ? window.FdaiParts.tx(`수집기 상태를 다시 확인했습니다 · ${nowTime()}`, `Collectors checked again · ${nowTime()}`) : window.FdaiParts.tx("수집기 상태를 불러오지 못했습니다.", "The collectors could not be loaded."));
       } finally {
         envRefreshBtn.textContent = origLabel;
       }
