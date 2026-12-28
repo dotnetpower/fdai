@@ -332,6 +332,22 @@
       en: "Enter at most 50 resource groups, or choose the installation subscription.",
       ko: "리소스 그룹은 최대 50개까지 입력할 수 있습니다. 더 많으면 설치 구독을 선택하세요.",
     },
+    observe_targets_required: {
+      en: "Select at least one subscription or resource group.",
+      ko: "구독이나 리소스 그룹을 하나 이상 선택하세요.",
+    },
+    invalid_observe_targets: {
+      en: "A selected subscription or resource group is not valid. Select it again from the list.",
+      ko: "선택한 구독이나 리소스 그룹이 올바르지 않습니다. 목록에서 다시 선택하세요.",
+    },
+    observe_targets_require_scope: {
+      en: "Selected subscriptions and resource groups apply only when you select the scope from the list.",
+      ko: "선택한 구독과 리소스 그룹은 범위를 목록에서 선택할 때만 사용합니다.",
+    },
+    too_many_observe_targets: {
+      en: "Select at most 100 subscriptions and resource groups. For more, use whole subscriptions or a management group.",
+      ko: "구독과 리소스 그룹은 모두 합해 100개까지 선택할 수 있습니다. 더 많으면 구독 전체나 관리 그룹을 사용하세요.",
+    },
     observe_scope_immutable_on_resume: {
       en: "Resume cannot change the read access scope. Edit the setup and create a new plan.",
       ko: "재개할 때는 읽기 권한 범위를 바꿀 수 없습니다. 설정을 수정해 새 계획을 만드세요.",
@@ -447,6 +463,10 @@
   function observeInputError(observe) {
     const { observe_scope: scope, observe_management_group: group = "", observe_resource_groups: names = "" } = observe || {};
     if (scope === "management-group" && group && !(/^[A-Za-z0-9][A-Za-z0-9_.()-]{0,89}$/.test(group) && !group.endsWith("."))) return "invalid_observe_management_group";
+    if (scope === "selected") {
+      const count = String(observe.observe_targets || "").split(",").filter(Boolean).length;
+      return count === 0 ? "observe_targets_required" : count > 100 ? "too_many_observe_targets" : "";
+    }
     if (scope !== "rg") return "";
     const list = String(names).split(",").map(v => v.trim()).filter(Boolean);
     if (new Set(list.map(v => v.toLowerCase())).size > 50) return "too_many_observe_resource_groups";
@@ -794,8 +814,29 @@
     aiModelHelp: "If the subscription has no Azure OpenAI account with a chat model, the installation creates both. You pay only for the tokens you use, plus the Private Endpoint in private modes. Azure can process requests outside the installation region. If a model can't be created, the installation continues without AI chat.",
     observeScopeLabel: "Scope to grant read access",
     observeScopeMg: "Management group (default: root)",
+    observeScopeSelected: "Subscriptions and resource groups that I select",
+    observeFilterLabel: "Find a subscription or resource group",
+    observeListLabel: "Subscriptions and resource groups",
+    observeCount: "Selected: {subs} whole subscription(s), {groups} resource group(s)",
+    observeShowGroups: "Resource groups ({count})",
+    observeWholeSub: "Whole subscription, also later resource groups",
+    observeInstallSub: "installation subscription",
+    observeInSub: "Included in the whole subscription",
+    observeOwnGroup: "FDAI resource group of this installation",
+    observeMissing: "Not found. Clear it if the name is wrong.",
+    observeNoGroups: "This subscription shows no resource groups to your account.",
+    observeNoMatch: "Nothing matches the search.",
+    observeSearchBusy: "Reading the resource groups of your subscriptions. This reads Azure and changes nothing.",
+    observeSearchDenied: "Your account has no permission to list resource groups. You can still select whole subscriptions.",
+    observeSearchFailed: "The resource groups could not be read. Search again, or select whole subscriptions.",
+    observeSearchPartial: "Azure returned only part of the list. Use a whole subscription if a group is missing.",
+    observeSelectedHelp: "Expand a subscription to select single resource groups.",
+    observeInstalledSame: "FDAI is already installed here. This is the scope that it uses now.",
+    observeInstalledOther: "FDAI is already installed here with another scope: {scope}. Roles that were already granted stay, also when you narrow the scope. An administrator must remove the ones you no longer need.",
+    observeInstalledUnknown: "Setup could not read whether FDAI is already installed here. If it is, check that this scope is not wider than you want.",
+    observeWhole: "whole subscription",
     observeScopeSub: "Installation subscription only",
-    observeScopeRg: "Selected resource groups",
+    observeScopeRg: "Resource groups by name",
     observeScopeHelp: "This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings > Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.",
     observeMgLabel: "Management group ID (optional)",
     observeMgHelp: "Leave empty for the root management group, which covers every subscription in the tenant.",
@@ -1300,8 +1341,29 @@
     aiModelHelp: "구독에 채팅 모델이 있는 Azure OpenAI 계정이 없으면 설치할 때 계정과 모델을 함께 만듭니다. 비용은 사용한 토큰만큼 나오고, 비공개 방식에서는 Private Endpoint 비용이 더해집니다. 요청은 설치 리전 밖의 Azure에서 처리될 수 있습니다. 모델을 만들지 못해도 설치는 AI 채팅 없이 계속됩니다.",
     observeScopeLabel: "읽기 권한을 부여할 범위",
     observeScopeMg: "관리 그룹 (기본값: 루트)",
+    observeScopeSelected: "구독과 리소스 그룹을 목록에서 선택",
+    observeFilterLabel: "구독 또는 리소스 그룹 찾기",
+    observeListLabel: "구독과 리소스 그룹",
+    observeCount: "선택: 구독 전체 {subs}개, 리소스 그룹 {groups}개",
+    observeShowGroups: "리소스 그룹 ({count})",
+    observeWholeSub: "구독 전체 (나중에 만든 리소스 그룹도 포함)",
+    observeInstallSub: "설치 구독",
+    observeInSub: "구독 전체에 포함됨",
+    observeOwnGroup: "이 설치의 FDAI 리소스 그룹",
+    observeMissing: "찾을 수 없습니다. 이름이 잘못되었으면 선택을 해제하세요.",
+    observeNoGroups: "현재 계정으로 볼 수 있는 리소스 그룹이 이 구독에 없습니다.",
+    observeNoMatch: "검색 결과가 없습니다.",
+    observeSearchBusy: "구독의 리소스 그룹을 읽는 중입니다. Azure를 읽기만 하고 변경하지 않습니다.",
+    observeSearchDenied: "현재 계정에 리소스 그룹을 조회할 권한이 없습니다. 구독 전체는 선택할 수 있습니다.",
+    observeSearchFailed: "리소스 그룹을 읽지 못했습니다. 다시 검색하거나 구독 전체를 선택하세요.",
+    observeSearchPartial: "Azure가 목록의 일부만 반환했습니다. 원하는 그룹이 없으면 구독 전체를 선택하세요.",
+    observeSelectedHelp: "구독을 펼치면 리소스 그룹을 하나씩 선택할 수 있습니다.",
+    observeInstalledSame: "FDAI가 이미 설치되어 있습니다. 지금 사용 중인 범위입니다.",
+    observeInstalledOther: "FDAI가 이미 다른 범위로 설치되어 있습니다: {scope}. 범위를 좁혀도 이미 부여된 역할은 그대로 남습니다. 필요 없는 역할은 관리자가 제거해야 합니다.",
+    observeInstalledUnknown: "FDAI가 이미 설치되어 있는지 확인하지 못했습니다. 설치되어 있다면 선택한 범위가 원하는 것보다 넓지 않은지 확인하세요.",
+    observeWhole: "구독 전체",
     observeScopeSub: "설치 구독만",
-    observeScopeRg: "선택한 리소스 그룹",
+    observeScopeRg: "리소스 그룹 이름 직접 입력",
     observeScopeHelp: "FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관측할 대상은 설치 후 콘솔 설정 > 관제 범위에서 고릅니다. 읽기 역할만 부여하며 리소스를 변경할 권한은 부여하지 않습니다. 계정에 역할을 부여할 권한이 없어도 설치는 계속되고, 관리자가 실행할 명령이 출력됩니다.",
     observeMgLabel: "관리 그룹 ID (선택)",
     observeMgHelp: "비워 두면 테넌트의 모든 구독을 포함하는 루트 관리 그룹을 사용합니다.",
@@ -2081,6 +2143,7 @@
     const readAccess = detail.match(/^Read access: (.+) \(read roles only; the observed scope is chosen in Console Settings\)$/);
     if (readAccess) {
       const scope = readAccess[1].replace(/^root management group$/, "루트 관리 그룹").replace(/^installation subscription$/, "설치 구독")
+        .replace(/^(\d+) selected subscription\(s\), (\d+) selected resource group\(s\)$/, "선택한 구독 전체 $1개, 리소스 그룹 $2개")
         .replace(/^FDAI resource group$/, "FDAI 리소스 그룹").replace(/^management group /, "관리 그룹 ").replace(/^resource groups /, "리소스 그룹 ");
       return `읽기 권한 범위: ${scope} (읽기 역할만 부여, 관측할 대상은 콘솔 설정에서 선택)`;
     }
@@ -2653,24 +2716,241 @@
   }
   // A value that belongs to another scope is not sent, so the plan never shows an unused choice.
   let observeTouched = false;
+  // Selected entries: "<subscription>" for all of it, or "<subscription>/<resource group>".
+  const observeSelected = new Set();
+  const observeOpen = new Set();
+  let observeOptions = { state: "", key: "", groups: [], truncated: false, installedState: "", installed: null };
+  let observeLookup = null;
+  let observeLookupTimer = null;
+  let observeTimerKey = "";
+  function setObserveSelected(targets) {
+    observeSelected.clear();
+    for (const target of targets || []) observeSelected.add(target);
+  }
   function getObserveInputs() {
     const scope = $("observe-scope")?.value || "management-group";
     return {
       observe_scope: scope,
       observe_management_group: scope === "management-group" ? ($("observe-management-group")?.value || "").trim() : "",
       observe_resource_groups: scope === "rg" ? ($("observe-resource-groups")?.value || "").split(",").map(v => v.trim()).filter(Boolean).join(",") : "",
+      observe_targets: scope === "selected" ? [...observeSelected].sort().join(",") : "",
     };
   }
+  function observeOptionsKey() {
+    return JSON.stringify([hubSearchKey(), ownVnetTarget().group.toLowerCase()]);
+  }
+  // The scope of the FDAI that is already installed in the target resource group.
+  function installedObserve() {
+    return observeOptions.state && observeOptions.key === observeOptionsKey() ? observeOptions.installed : null;
+  }
+  function readObserveOptions(force = false) {
+    const key = observeOptionsKey();
+    if (!connected || subscriptionOptions().length === 0 || (!force && observeOptions.key === key)) return observeLookup;
+    observeOptions = { ...observeOptions, state: "searching", key, installedState: "", installed: null };
+    const own = ownVnetTarget().group;
+    const lookup = request(`observe-options?resource_group=${encodeURIComponent(own)}`, undefined, 60000).catch(() => null).then(found => {
+      if (observeOptions.key !== key || observeLookup !== lookup) return;
+      observeOptions = {
+        state: typeof found?.state === "string" ? found.state : "failed", key, truncated: found?.truncated === true,
+        groups: Array.isArray(found?.resource_groups) ? found.resource_groups.filter(g => typeof g?.name === "string" && typeof g.subscription_id === "string") : [],
+        installedState: typeof found?.installed_state === "string" ? found.installed_state : "failed",
+        installed: found?.installed && typeof found.installed.observe_scope === "string" ? found.installed : null,
+      };
+      observeLookup = null;
+      syncObserveUi();
+      renderTelemetryAndArch();
+      controls();
+    });
+    observeLookup = lookup;
+    return lookup;
+  }
+  // A plan must not start with the default scope while the scope of the installation is still being read.
+  async function settleObserveOptions() {
+    clearTimeout(observeLookupTimer);
+    observeTimerKey = "";
+    if (!observeTouched) await readObserveOptions();
+  }
+  function scheduleObserveOptions() {
+    const key = observeOptionsKey();
+    if (observeOptions.key === key || observeTimerKey === key || !$("observe-scope-field")?.getClientRects().length) return;
+    observeTimerKey = key;
+    clearTimeout(observeLookupTimer);
+    // The resource group name can change with every typed letter.
+    observeLookupTimer = setTimeout(() => { observeTimerKey = ""; if (!destroyed) { readObserveOptions(); syncObserveUi(); } }, observeOptions.key ? 700 : 0);
+  }
+  function describeObserveTargets(targets) {
+    const bySub = new Map();
+    for (const target of targets) {
+      const [id, group] = String(target).split("/");
+      if (!bySub.has(id)) bySub.set(id, []);
+      if (group) bySub.get(id).push(group);
+    }
+    return [...bySub].map(([id, groups]) => {
+      const name = subscriptionOptions().find(item => sameText(item.id, id))?.name || id;
+      return `${name}: ${groups.length ? groups.join(", ") : text("observeWhole")}`;
+    }).join(" · ");
+  }
+  function observeCheck(target, label, note, { checked, disabled = false, mixed = false }) {
+    const row = document.createElement("label");
+    row.className = "observe-check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.observeTarget = target;
+    box.checked = checked;
+    box.disabled = disabled;
+    box.indeterminate = mixed;
+    const words = document.createElement("span");
+    words.textContent = label;
+    if (note) {
+      const small = document.createElement("small");
+      small.textContent = note;
+      words.append(small);
+    }
+    row.append(box, words);
+    return row;
+  }
+  function observeRows() {
+    const own = { id: String(targetSubscription()?.id || "").toLowerCase(), group: ownVnetTarget().group };
+    const known = observeOptions.state === "ready";
+    const subs = subscriptionOptions().map(item => ({ id: item.id.toLowerCase(), name: item.name || item.id, listed: true, groups: [] }));
+    const at = id => subs.find(item => item.id === id) || (subs.push({ id, name: id, listed: false, groups: [] }), subs[subs.length - 1]);
+    for (const group of observeOptions.groups) at(group.subscription_id.toLowerCase()).groups.push({ name: group.name, listed: true });
+    const add = (id, name, extra) => {
+      const { groups } = at(id);
+      if (!groups.some(group => sameText(group.name, name))) groups.push({ name, listed: false, ...extra });
+    };
+    if (own.id && own.group) add(own.id, own.group, { own: true });
+    for (const target of observeSelected) {
+      const [id, group] = target.split("/");
+      if (group) add(id, group, {}); else at(id);
+    }
+    for (const sub of subs) {
+      sub.install = sub.id === own.id;
+      for (const group of sub.groups) group.own ||= sub.install && sameText(group.name, own.group);
+      sub.groups.sort((a, b) => Number(Boolean(b.own)) - Number(Boolean(a.own)) || a.name.localeCompare(b.name));
+    }
+    return { known, subs: subs.sort((a, b) => Number(b.install) - Number(a.install) || a.name.localeCompare(b.name)) };
+  }
+  function renderObserveTargets() {
+    const list = $("observe-target-list");
+    if (!list) return;
+    const { known, subs } = observeRows();
+    const filter = ($("observe-target-filter")?.value || "").trim().toLowerCase();
+    const key = JSON.stringify([locale, known, observeOptions.state, subs, filter, [...observeSelected], [...observeOpen]]);
+    const groups = [...observeSelected].filter(target => target.includes("/")).length;
+    setText("observe-target-count", observeSelected.size === 0 ? ""
+      : text("observeCount").replace("{subs}", observeSelected.size - groups).replace("{groups}", groups));
+    const message = { searching: "observeSearchBusy", no_permission: "observeSearchDenied", ready: observeOptions.truncated ? "observeSearchPartial" : "observeSelectedHelp" };
+    setText("observe-target-status", text(observeOptions.state ? message[observeOptions.state] || "observeSearchFailed" : "observeSearchBusy"));
+    $("observe-search-again").setAttribute("aria-disabled", String(observeOptions.state === "searching"));
+    if (list.dataset.key === key) return;
+    list.dataset.key = key;
+    const active = list.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const { scrollTop } = list;
+    const rows = [];
+    for (const sub of subs) {
+      const subHit = !filter || sub.name.toLowerCase().includes(filter) || sub.id.includes(filter);
+      const shown = subHit ? sub.groups : sub.groups.filter(group => group.name.toLowerCase().includes(filter));
+      if (!subHit && shown.length === 0) continue;
+      const whole = observeSelected.has(sub.id);
+      const some = [...observeSelected].some(target => target.startsWith(`${sub.id}/`));
+      const open = observeOpen.has(sub.id) || (Boolean(filter) && !subHit);
+      const box = document.createElement("div");
+      box.className = "observe-sub";
+      const head = document.createElement("div");
+      head.className = "observe-sub-row";
+      const label = sub.install ? `${sub.name} (${text("observeInstallSub")})` : sub.name;
+      head.append(observeCheck(sub.id, label, !sub.listed ? text("observeMissing") : whole ? text("observeWholeSub") : sub.id, { checked: whole, mixed: some && !whole }));
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "link-btn";
+      toggle.dataset.observeOpen = sub.id;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.textContent = `${open ? "▾" : "▸"} ${text("observeShowGroups").replace("{count}", sub.groups.length)}`;
+      head.append(toggle);
+      box.append(head);
+      if (open) {
+        const inner = document.createElement("div");
+        inner.className = "observe-groups";
+        for (const group of shown) {
+          const target = `${sub.id}/${group.name}`;
+          const note = whole ? text("observeInSub") : group.own ? text("observeOwnGroup") : known && !group.listed ? text("observeMissing") : "";
+          const checked = whole || [...observeSelected].some(item => sameText(item, target));
+          inner.append(observeCheck(target, group.name, note, { checked, disabled: whole }));
+        }
+        if (shown.length === 0) {
+          const none = document.createElement("p");
+          none.className = "hint";
+          none.textContent = text(known ? "observeNoGroups" : observeOptions.state === "searching" ? "observeSearchBusy" : "observeSearchFailed");
+          inner.append(none);
+        }
+        box.append(inner);
+      }
+      rows.push(box);
+    }
+    if (rows.length === 0) {
+      const none = document.createElement("p");
+      none.className = "hint observe-sub-row";
+      none.textContent = text("observeNoMatch");
+      rows.push(none);
+    }
+    list.replaceChildren(...rows);
+    list.scrollTop = scrollTop;
+    if (active) {
+      const same = [...list.querySelectorAll("input, button")].find(node => active.observeTarget
+        ? node.dataset.observeTarget === active.observeTarget : node.dataset.observeOpen === active.observeOpen);
+      same?.focus({ preventScroll: true });
+    }
+  }
+  function toggleObserveTarget(target, on) {
+    const [id, group] = target.split("/");
+    for (const item of [...observeSelected]) {
+      // A whole subscription replaces its single groups.
+      if (sameText(item, target) || (!group && item.startsWith(`${id}/`))) observeSelected.delete(item);
+    }
+    if (on) observeSelected.add(target);
+    observeEdited();
+  }
+  function observeEdited() {
+    observeTouched = true;
+    syncObserveUi();
+    renderTelemetryAndArch();
+    controls();
+  }
+  function syncObserveNote(observe) {
+    const note = $("observe-installed-note");
+    if (!note) return;
+    const installed = installedObserve();
+    const failed = observeOptions.key === observeOptionsKey() && !["", "none", "ready"].includes(observeOptions.installedState);
+    const list = value => (Array.isArray(value) ? value : String(value || "").split(",")).map(v => v.trim().toLowerCase()).filter(Boolean).sort().join(",");
+    const same = installed && ["observe_scope", "observe_management_group", "observe_resource_groups", "observe_targets"]
+      .every(field => list(observe[field]) === list(installed[field]));
+    const message = installed
+      ? same ? text("observeInstalledSame") : text("observeInstalledOther").replace("{scope}", () => observeScopeName(installed))
+      : failed ? text("observeInstalledUnknown") : "";
+    note.hidden = !message;
+    if (note.textContent !== message) note.textContent = message;
+  }
   function syncObserveUi() {
-    const saved = status?.guided_profile || {};
+    const profile = status?.guided_profile || {};
+    scheduleObserveOptions();
     if (!observeTouched && $("observe-scope") && !document.activeElement?.closest?.("#observe-scope-field")) {
+      // A new setup starts from the scope of the FDAI that is already installed, so it never widens it.
+      const isDefault = (profile.observe_scope || "management-group") === "management-group" && !profile.observe_management_group;
+      // A plan or run of this session has an approved scope, which stays.
+      const approved = Boolean(status?.review || status?.execution) || status?.phase === "working";
+      const saved = isDefault && !approved ? installedObserve() || profile : profile;
       $("observe-scope").value = saved.observe_scope || "management-group";
       $("observe-management-group").value = saved.observe_management_group || "";
       $("observe-resource-groups").value = (saved.observe_resource_groups || []).join(", ");
+      setObserveSelected(saved.observe_targets);
     }
     const observe = getObserveInputs();
     if ($("observe-management-group-field")) $("observe-management-group-field").hidden = observe.observe_scope !== "management-group";
     if ($("observe-resource-groups-field")) $("observe-resource-groups-field").hidden = observe.observe_scope !== "rg";
+    if ($("observe-targets-field")) $("observe-targets-field").hidden = observe.observe_scope !== "selected";
+    if (observe.observe_scope === "selected") renderObserveTargets();
+    syncObserveNote(observe);
     const error = observeInputError(observe);
     if ($("observe-scope-error")) {
       $("observe-scope-error").hidden = !error;
@@ -2689,13 +2969,16 @@
       $("ai-model").value = status?.guided_profile?.ai_model || "auto";
     }
   }
-  function formatObserveScope(source) {
+  function observeScopeName(source) {
     const names = source.observe_resource_groups || [];
-    const scope = {
+    return {
+      selected: describeObserveTargets(source.observe_targets || []),
       subscription: text("observeSub"),
       rg: names.length ? `${text("observeRgNamed")} ${names.join(", ")}` : text("observeRgOwn"),
     }[source.observe_scope] || (source.observe_management_group ? `${text("observeMgNamed")} ${source.observe_management_group}` : text("observeRootMg"));
-    return `${scope} · ${text("observeReviewNote")}`;
+  }
+  function formatObserveScope(source) {
+    return `${observeScopeName(source)} · ${text("observeReviewNote")}`;
   }
   // The field shows the signed-in person until the operator edits it. That default is not sent,
   // because the deploy script already makes the signed-in user the Owner.
@@ -5714,6 +5997,7 @@
         }
       }
     }
+    scheduleObserveOptions();
     const accountSec = $("account-section");
     if (accountSec) accountSec.dataset.connected = String(hasAccounts);
     updateNavBar(phase, hasAccounts, ready);
@@ -6624,7 +6908,7 @@
       status?.guided_profile?.network_access_mode, status?.guided_profile?.egress_mode,
       status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
       status?.guided_profile?.observe_scope, status?.guided_profile?.observe_management_group,
-      status?.guided_profile?.observe_resource_groups, status?.guided_profile?.ai_model,
+      status?.guided_profile?.observe_resource_groups, status?.guided_profile?.observe_targets, status?.guided_profile?.ai_model,
     ]);
     const queryKey = JSON.stringify([
       // A running job adds log lines all the time. They do not change the checks.
@@ -7220,8 +7504,22 @@
     });
   }
   for (const [id, event] of [["observe-scope", "change"], ["observe-management-group", "input"], ["observe-resource-groups", "input"]]) {
-    $(id)?.addEventListener(event, () => { observeTouched = true; syncObserveUi(); renderTelemetryAndArch(); controls(); }, listenerOpts);
+    $(id)?.addEventListener(event, observeEdited, listenerOpts);
   }
+  $("observe-target-filter")?.addEventListener("input", renderObserveTargets, listenerOpts);
+  $("observe-search-again")?.addEventListener("click", () => {
+    if (observeOptions.state !== "searching") { readObserveOptions(true); syncObserveUi(); }
+  }, listenerOpts);
+  $("observe-target-list")?.addEventListener("change", event => {
+    const target = event.target?.dataset?.observeTarget;
+    if (target) toggleObserveTarget(target, event.target.checked);
+  }, listenerOpts);
+  $("observe-target-list")?.addEventListener("click", event => {
+    const id = event.target?.closest?.("[data-observe-open]")?.dataset.observeOpen;
+    if (!id) return;
+    if (event.target.closest("[aria-expanded]").getAttribute("aria-expanded") === "true") observeOpen.delete(id); else observeOpen.add(id);
+    renderObserveTargets();
+  }, listenerOpts);
   $("ai-model")?.addEventListener("change", () => { aiModelTouched = true; renderTelemetryAndArch(); controls(); }, listenerOpts);
   if ($("stencil-profile-file")) {
     $("stencil-profile-file").addEventListener("change", async (ev) => {
@@ -8017,9 +8315,10 @@
       abortSubmit();
       return;
     }
+    await settleObserveOptions();
     const observeErr = syncObserveUi();
     if (observeErr) {
-      focusField(/resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
+      focusField(/targets/.test(observeErr) ? "observe-target-filter" : /resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
       abortSubmit();
       return;
     }
@@ -8177,6 +8476,8 @@
     // The next status sets the network mode that the Hub was started with.
     if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
     if ($("observe-scope")) $("observe-scope").value = "management-group";
+    if ($("observe-target-filter")) $("observe-target-filter").value = "";
+    setObserveSelected([]);
     if ($("ai-model")) $("ai-model").value = "auto";
   }
   function resetClientFormState({ clearAllowedCidrs = false, clearTargetInputs = false } = {}) {
@@ -8706,6 +9007,7 @@
     destroy() {
       destroyed = true;
       clearTimeout(timer);
+      clearTimeout(observeLookupTimer);
       logResizeObserver?.disconnect();
       if (liveTickerTimer) { clearInterval(liveTickerTimer); liveTickerTimer = null; }
       clearTimeout(serverPreviewTimer);

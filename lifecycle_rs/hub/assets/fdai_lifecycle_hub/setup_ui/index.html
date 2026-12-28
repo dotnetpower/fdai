@@ -555,19 +555,31 @@
                     <label class="field-label" for="observe-scope" data-i18n="observeScopeLabel">Scope to grant read access</label>
                     <select id="observe-scope" name="observe_scope" aria-describedby="observe-scope-help">
                       <option value="management-group" data-i18n="observeScopeMg">Management group (default: root)</option>
+                      <option value="selected" data-i18n="observeScopeSelected">Subscriptions and resource groups that I select</option>
                       <option value="subscription" data-i18n="observeScopeSub">Installation subscription only</option>
-                      <option value="rg" data-i18n="observeScopeRg">Selected resource groups</option>
+                      <option value="rg" data-i18n="observeScopeRg">Resource groups by name</option>
                     </select>
                     <div id="observe-management-group-field" class="observe-scope-detail">
                       <label class="field-label" for="observe-management-group" data-i18n="observeMgLabel">Management group ID (optional)</label>
                       <input id="observe-management-group" name="observe_management_group" type="text" maxlength="90" placeholder="mg-platform" autocomplete="off" spellcheck="false" aria-describedby="observe-management-group-help observe-scope-error">
                       <p id="observe-management-group-help" class="hint" data-i18n="observeMgHelp">Leave empty for the root management group, which covers every subscription in the tenant.</p>
                     </div>
+                    <div id="observe-targets-field" class="observe-scope-detail" hidden>
+                      <label for="observe-target-filter" data-i18n="observeFilterLabel">Find a subscription or resource group</label>
+                      <div class="hub-picker-row">
+                        <input id="observe-target-filter" type="search" maxlength="90" autocomplete="off" spellcheck="false" aria-describedby="observe-target-status observe-scope-error">
+                        <button id="observe-search-again" type="button" class="link-btn" data-i18n="hubSearchAgain">Search again</button>
+                      </div>
+                      <div id="observe-target-list" class="observe-target-list" role="group" data-i18n-aria-label="observeListLabel" aria-label="Subscriptions and resource groups"></div>
+                      <p id="observe-target-count" class="observe-target-count" role="status"></p>
+                      <p id="observe-target-status" class="hint"></p>
+                    </div>
                     <div id="observe-resource-groups-field" class="observe-scope-detail" hidden>
                       <label class="field-label" for="observe-resource-groups" data-i18n="observeRgsLabel">Resource groups (optional)</label>
                       <input id="observe-resource-groups" name="observe_resource_groups" type="text" maxlength="4600" placeholder="rg-app, rg-data" autocomplete="off" spellcheck="false" aria-describedby="observe-resource-groups-help observe-scope-error">
                       <p id="observe-resource-groups-help" class="hint" data-i18n="observeRgsHelp">Names in the installation subscription, separated by commas. Leave empty for the FDAI resource group only.</p>
                     </div>
+                    <p id="observe-installed-note" class="hint observe-installed-note" role="status" hidden></p>
                     <p id="observe-scope-help" class="hint" data-i18n="observeScopeHelp">This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings &gt; Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.</p>
                     <p id="observe-scope-error" class="field-error" role="alert" hidden></p>
                   </div>

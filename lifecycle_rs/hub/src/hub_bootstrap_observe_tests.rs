@@ -6,7 +6,7 @@ fn names(list: &[&str]) -> Vec<String> {
 
 #[test]
 fn default_scope_is_the_root_management_group() {
-    let profile = ObserveProfile::parse(None, Some(" "), &[]).unwrap();
+    let profile = ObserveProfile::parse(None, Some(" "), &[], &[]).unwrap();
     assert_eq!(profile, ObserveProfile::default());
     assert_eq!(profile.cli_args().unwrap(), ["--observe-scope", "management-group"]);
     assert!(profile.plan_summary().starts_with("Read access: root management group"));
@@ -22,7 +22,7 @@ fn each_scope_passes_only_its_own_options() {
         (("rg", None, &["rg-(x)"][..]), " --observe-scope rg --observe-rgs \"rg-(x)\""),
     ];
     for ((scope, group, groups), expected) in cases {
-        let profile = ObserveProfile::parse(Some(scope), group, &names(groups)).unwrap();
+        let profile = ObserveProfile::parse(Some(scope), group, &names(groups), &[]).unwrap();
         assert_eq!(profile.cli_suffix(), expected);
     }
 }
@@ -42,7 +42,7 @@ fn invalid_and_unused_values_are_refused() {
         ("rg", None, (0..51).map(|i| format!("rg-{i}")).collect(), "too_many_observe_resource_groups"),
     ];
     for (scope, group, groups, code) in cases {
-        assert_eq!(ObserveProfile::parse(Some(scope), group, &groups), Err(code));
+        assert_eq!(ObserveProfile::parse(Some(scope), group, &groups, &[]), Err(code));
     }
     // A stored value is checked again before it reaches the command line.
     let tampered = ObserveProfile { observe_scope: String::from("rg --yes"), ..ObserveProfile::default() };
@@ -76,4 +76,34 @@ fn support_log_masks_every_name_of_the_read_scope() {
     };
     let names: Vec<_> = profile.identifiers().collect();
     assert_eq!(names, [("res", "mg-platform"), ("rg", "rg-one"), ("rg", "rg-two")]);
+}
+
+const A: &str = "00000000-0000-0000-0000-00000000000a";
+const B: &str = "00000000-0000-0000-0000-00000000000b";
+
+#[test]
+fn a_selection_has_one_stable_form() {
+    let raw = [format!("{B}/rg-(b)"), format!("{B}/RG-A"), A.to_uppercase(), format!("{A}/rg-x"), format!(" {B}/rg-a "), String::new()];
+    let profile = ObserveProfile::parse(Some("selected"), None, &[], &raw).unwrap();
+    assert_eq!(profile.observe_targets, [A.to_string(), format!("{B}/rg-(b)"), format!("{B}/RG-A")]);
+    assert_eq!(profile.cli_suffix(), format!(" --observe-scope selected --observe-targets \"{A},{B}/rg-(b),{B}/RG-A\""));
+    assert!(profile.plan_summary().starts_with("Read access: 1 selected subscription(s), 2 selected resource group(s) ("));
+    let masked: Vec<_> = profile.identifiers().collect();
+    assert_eq!(masked, [("sub", A), ("sub", B), ("rg", "rg-(b)"), ("sub", B), ("rg", "RG-A")]);
+    let mut target = json!({});
+    profile.insert_into(&mut target);
+    assert_eq!(ObserveProfile::from_review_target(Some(&target), &ObserveProfile::default()), profile);
+}
+
+#[test]
+fn a_selection_that_is_empty_wrong_or_unused_is_refused() {
+    let parse = |scope: &str, targets: &[String]| ObserveProfile::parse(Some(scope), None, &[], targets);
+    assert_eq!(parse("selected", &[]), Err("observe_targets_required"));
+    assert_eq!(parse("subscription", &names(&[A])), Err("observe_targets_require_scope"));
+    for bad in ["rg-a", "$(id)", &format!("{A}/"), &format!("{A}/rg a"), &format!("{A}/rg/x"), &format!("{A}/$(id)"), &A.replace('-', "")] {
+        assert_eq!(parse("selected", &names(&[bad])), Err("invalid_observe_targets"), "{bad}");
+    }
+    let many: Vec<String> = (0..=MAX_OBSERVE_TARGETS).map(|i| format!("{A}/rg-{i}")).collect();
+    assert_eq!(parse("selected", &many), Err("too_many_observe_targets"));
+    assert_eq!(parse("selected", &many[1..]).map(|p| p.observe_targets.len()), Ok(MAX_OBSERVE_TARGETS));
 }

@@ -300,6 +300,23 @@ No write role is granted. To observe only the installation subscription, pass
 **Settings** > **Azure scope** then starts with exactly those resource groups, not with the whole
 subscription.
 
+To select several subscriptions, or resource groups in several subscriptions, choose
+**Subscriptions and resource groups that I select** under **Scope to grant read access** in the setup
+wizard. In the script, pass
+`--observe-scope selected --observe-targets <subscription>,<subscription>/<resource group>`. You can
+select up to 100 entries.
+
+- Core gets its read roles only at the selected subscriptions and resource groups, and no reader
+  identities are created. **Settings** > **Azure scope** starts with the same selection.
+- If a role cannot be granted at one entry, the installation continues and prints the command for
+  your administrator.
+- An update does not widen this scope.
+
+If FDAI is already installed on Azure Container Apps, the wizard and the script start from the scope
+of that installation, so installing again never widens it by itself. On AKS the existing scope is not
+read, so choose the same scope again. Roles that were already granted stay when you narrow the scope.
+An administrator must remove the ones you no longer need.
+
 In **Settings** > **Azure scope**, **Observe all subscriptions automatically** controls whether
 subscriptions you did not select are included. A scope you saved yourself stays as it is until you
 turn this option on.

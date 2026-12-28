@@ -62,6 +62,9 @@ fn merge(lists: [&[String]; 3]) -> Vec<String> {
 #[must_use]
 pub(crate) fn monitored(configured: &[String]) -> Vec<String> {
     let now = snapshot();
+    // The environment list names the installation's own subscription, which the operator may have left
+    // out of the selection.
+    let configured = if installed_targets_from_env().is_some() { &[] } else { configured };
     merge([configured, &now.saved, &now.automatic])
 }
 
@@ -111,6 +114,81 @@ fn installed_resource_groups_from_env() -> Option<Vec<String>> {
     )
 }
 
+/// One subscription that the installation was told to observe. No resource groups means all of it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Target {
+    subscription: String,
+    resource_groups: Vec<String>,
+}
+
+/// The selection of `--observe-scope selected`: `<subscription>` or `<subscription>/<resource group>`,
+/// separated by commas. The installer sends it with a pinned subscription scope. An entry that is not
+/// valid is left out, because it must never widen the scope.
+fn installed_targets(scope: Option<&str>, raw: Option<&str>) -> Option<Vec<Target>> {
+    let raw = raw.map(str::trim).filter(|v| !v.is_empty())?;
+    if !scope.is_some_and(|v| v.trim().eq_ignore_ascii_case("subscription")) {
+        return None;
+    }
+    let mut out: Vec<Target> = Vec::new();
+    let mut whole: Vec<String> = Vec::new();
+    for entry in raw.split(',').map(str::trim) {
+        let (id, group) = entry.split_once('/').map_or((entry, None), |(id, group)| (id, Some(group)));
+        let id = id.to_ascii_lowercase();
+        let valid = id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-');
+        if !valid || group.is_some_and(|g| !crate::azure_inventory_observer::is_valid_rg_name(g)) {
+            continue;
+        }
+        let at = out.iter().position(|t| t.subscription == id).or_else(|| {
+            (out.len() < MAX_OBSERVED).then(|| {
+                out.push(Target { subscription: id.clone(), resource_groups: Vec::new() });
+                out.len() - 1
+            })
+        });
+        let Some(target) = at.and_then(|i| out.get_mut(i)) else { continue };
+        match group {
+            None => whole.push(id),
+            Some(name) => {
+                let known = target.resource_groups.iter().any(|g| g.eq_ignore_ascii_case(name));
+                if !known && target.resource_groups.len() < MAX_RESOURCE_GROUPS {
+                    target.resource_groups.push(name.to_string());
+                }
+            }
+        }
+    }
+    for target in out.iter_mut().filter(|t| whole.contains(&t.subscription)) {
+        target.resource_groups.clear();
+    }
+    Some(out)
+}
+
+fn installed_targets_from_env() -> Option<Vec<Target>> {
+    let var = |key: &str| std::env::var(key).ok();
+    installed_targets(var("FDAI_OBSERVE_SCOPE").as_deref(), var("FDAI_OBSERVE_TARGETS").as_deref())
+}
+
+fn target_scopes(targets: &[Target]) -> Result<Value, String> {
+    if targets.is_empty() {
+        return Err(String::from("the installation observes selected scopes, but none is valid"));
+    }
+    let scopes = targets.iter().map(|t| {
+        let mode = if t.resource_groups.is_empty() { "all" } else { "resourceGroups" };
+        json!({ "subscriptionId": t.subscription, "mode": mode, "resourceGroups": t.resource_groups })
+    });
+    Ok(Value::Array(scopes.collect()))
+}
+
+/// Applies a changed selection of a later installation, unless an operator ever saved or disconnected
+/// the scope in Settings.
+fn reselect_scope_sql(targets: &[Target]) -> Option<String> {
+    let record = json!({ "version": 1, "scopes": target_scopes(targets).ok()? }).to_string();
+    let record = pg_quote_literal(&record);
+    Some(format!(
+        "UPDATE state_kv SET value = {record}::jsonb, updated_at = NOW() \
+         WHERE key = {} AND value <> {record}::jsonb AND NOT (value ? 'disconnected') AND {NO_OPERATOR_SAVE}",
+        pg_quote_literal(AZURE_SCOPE_KV_KEY)
+    ))
+}
+
 /// The scope Core saves at first start: what the installation was told to observe.
 fn initial_scope(subscriptions: &[String], groups: Option<&[String]>, auto_include: bool) -> Result<Value, String> {
     if groups.is_some_and(<[String]>::is_empty) {
@@ -129,6 +207,9 @@ fn initial_scope(subscriptions: &[String], groups: Option<&[String]>, auto_inclu
 }
 
 pub(crate) fn initial_scope_from_env(subscriptions: &[String]) -> Result<Value, String> {
+    if let Some(targets) = installed_targets_from_env() {
+        return Ok(json!({ "version": 1, "scopes": target_scopes(&targets)? }));
+    }
     initial_scope(
         subscriptions,
         installed_resource_groups_from_env().as_deref(),
@@ -182,12 +263,14 @@ fn next_state(record: Option<&Value>, discovered: Option<Vec<String>>, previous:
     Observed { saved, automatic }
 }
 
+/// True as long as no operator saved a scope in Settings.
+const NO_OPERATOR_SAVE: &str = "NOT EXISTS (SELECT 1 FROM state_kv AS audit \
+     WHERE audit.key LIKE 'console-audit:settings.onboarding.azure\\_scope\\_%')";
+
 /// Matches a scope that Core itself wrote at first start: no operator ever saved or disconnected it.
 fn untouched_scope_condition() -> String {
     format!(
-        "key = {} AND NOT (value ? 'autoInclude') AND NOT (value ? 'disconnected') \
-           AND NOT EXISTS (SELECT 1 FROM state_kv AS audit \
-                           WHERE audit.key LIKE 'console-audit:settings.onboarding.azure\\_scope\\_%')",
+        "key = {} AND NOT (value ? 'autoInclude') AND NOT (value ? 'disconnected') AND {NO_OPERATOR_SAVE}",
         pg_quote_literal(AZURE_SCOPE_KV_KEY)
     )
 }
@@ -288,9 +371,12 @@ pub fn spawn_refresh_from_env() {
     tokio::spawn(async move {
         let mut published = None;
         let groups = installed_resource_groups_from_env();
-        let mut upgrade = (groups.is_some() || follows_management_group_from_env())
-            .then(|| upgrade_untouched_scope_sql(groups.as_deref()))
-            .flatten();
+        let mut upgrade = match installed_targets_from_env() {
+            Some(targets) => reselect_scope_sql(&targets),
+            None => (groups.is_some() || follows_management_group_from_env())
+                .then(|| upgrade_untouched_scope_sql(groups.as_deref()))
+                .flatten(),
+        };
         loop {
             if let Some(sql) = &upgrade {
                 if PgWireClient::query_once(&pg, sql).await.is_ok() {
@@ -357,6 +443,34 @@ mod tests {
         for off in [None, Some(""), Some("subscription"), Some("rg")] {
             assert!(!follows_management_group(off), "{off:?}");
         }
+    }
+
+    #[test]
+    fn a_selection_becomes_whole_subscriptions_and_resource_groups() {
+        let raw = format!("{}, {B}/rg-a,{B}/RG-A,{B}/rg-b,{A}/rg-x,not-an-id,{C}/bad name", A.to_uppercase());
+        let targets = installed_targets(Some("subscription"), Some(&raw)).expect("a selection");
+        let record = json!({ "scopes": target_scopes(&targets).expect("scopes") });
+        assert_eq!(
+            record["scopes"],
+            json!([
+                {"subscriptionId": A, "mode": "all", "resourceGroups": []},
+                {"subscriptionId": B, "mode": "resourceGroups", "resourceGroups": ["rg-a", "rg-b"]}
+            ])
+        );
+        assert!(!is_auto_include(&record), "a selection never grows by itself");
+        for (scope, raw) in [(Some("management-group"), Some(A)), (None, Some(A)), (Some("subscription"), Some(" ")), (Some("subscription"), None)] {
+            assert_eq!(installed_targets(scope, raw), None, "{scope:?} {raw:?}");
+        }
+        let nothing_valid = installed_targets(Some("subscription"), Some("x/y")).expect("a selection");
+        assert!(target_scopes(&nothing_valid).is_err() && reselect_scope_sql(&nothing_valid).is_none());
+    }
+
+    #[test]
+    fn a_changed_selection_never_replaces_the_choice_of_an_operator() {
+        let targets = installed_targets(Some("subscription"), Some(A)).expect("a selection");
+        let sql = reselect_scope_sql(&targets).expect("an update");
+        assert!(sql.contains(NO_OPERATOR_SAVE) && sql.contains("NOT (value ? 'disconnected')"));
+        assert!(sql.contains(&format!(r#""subscriptionId":"{A}""#)) && sql.contains("value <> "));
     }
 
     #[test]

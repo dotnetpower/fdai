@@ -31,7 +31,8 @@
 #     [--no-mandatory-monitoring] \
 #     [--no-m365-mail-app] [--no-mail-logic-app] \
 #     [--observer-relay on|off] [--account-photo] [--no-account-org-name | --org-display-name <name>] \
-#     [--observe-scope management-group|subscription|rg] [--observe-management-group <id>] \
+#     [--observe-scope management-group|subscription|rg|selected] [--observe-management-group <id>] \
+#     [--observe-targets <subscription>[/<resource group>],...] \
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--key-vault-name <n> --pe-kv-name <n> --pe-kv-psc-name <n> --dns-link-kv-name <n> --key-vault-purge-protection] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
@@ -91,9 +92,10 @@ VNET_CIDR=""
 VNET_CIDR_EXPLICIT=0
 NETWORK_MODE="public"
 # management-group (default): read-only access to every subscription in the tenant, later ones included.
-OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-management-group}"
+OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-}"
 OBSERVE_MANAGEMENT_GROUP="${FDAI_OBSERVE_MANAGEMENT_GROUP:-}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
+OBSERVE_TARGETS="${FDAI_OBSERVE_TARGETS:-}"
 # auto (default): use an Azure OpenAI account that already exists, otherwise create one with a chat model.
 # existing: never create an account.
 AI_MODEL_MODE="${FDAI_AI_MODEL:-auto}"
@@ -979,6 +981,43 @@ validate_azure_resource_group() {
   fi
 }
 
+# Reads OBSERVE_TARGETS ("<subscription>" or "<subscription>/<resource group>", separated by commas) into
+# OBSERVE_TARGET_LIST. A resource group of a subscription that is selected as a whole is left out.
+OBSERVE_TARGET_LIST=()
+parse_observe_targets() {
+  local raw item sub group items=() whole=" " seen=" "
+  IFS=',' read -r -a items <<<"$OBSERVE_TARGETS"
+  for raw in "${items[@]}"; do
+    item="${raw//[[:space:]]/}"
+    if [[ -n "$item" && "$item" != */* ]]; then whole+="${item,,} "; fi
+  done
+  for raw in "${items[@]}"; do
+    item="${raw//[[:space:]]/}"
+    [[ -n "$item" ]] || continue
+    sub="${item%%/*}"; sub="${sub,,}"
+    if ! fdai_is_guid "$sub"; then
+      echo "ERROR: invalid --observe-targets '${item}' (expected <subscription ID> or <subscription ID>/<resource group>)" >&2
+      exit 2
+    fi
+    if [[ "$item" == */* ]]; then
+      group="${item#*/}"
+      validate_azure_resource_group "--observe-targets" "$group"
+      [[ "$whole" == *" ${sub} "* ]] && continue
+      item="${sub}/${group}"
+    else
+      item="$sub"
+    fi
+    [[ "$seen" == *" ${item,,} "* ]] && continue
+    seen+="${item,,} "
+    OBSERVE_TARGET_LIST+=("$item")
+  done
+  if [[ "${#OBSERVE_TARGET_LIST[@]}" -eq 0 || "${#OBSERVE_TARGET_LIST[@]}" -gt 100 ]]; then
+    echo "ERROR: --observe-scope selected needs 1 to 100 subscriptions or resource groups in --observe-targets." >&2
+    exit 2
+  fi
+  OBSERVE_TARGETS="$(IFS=','; printf '%s' "${OBSERVE_TARGET_LIST[*]}")"
+}
+
 validate_azure_region() {
   local val="$1"
   if [[ ! "$val" =~ ^[a-z0-9]{3,40}$ ]]; then
@@ -1274,6 +1313,7 @@ while [[ $# -gt 0 ]]; do
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
+    --observe-targets) OBSERVE_TARGETS="$2"; shift 2 ;;
     --ai-model) AI_MODEL_MODE="${2,,}"; shift 2 ;;
     --ai-account-name) AI_ACCOUNT_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --pe-ai-name) PE_AI_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -1560,13 +1600,29 @@ case "$NETWORK_MODE" in
     ;;
 esac
 fdai_net_validate_options "$NETWORK_MODE" || exit 2
+# Without a chosen scope, an existing installation keeps its own (step 4), so a rerun never widens it.
+OBSERVE_SCOPE_CHOSEN=1
+if [[ -z "$OBSERVE_SCOPE" ]]; then
+  [[ -n "${OBSERVE_MANAGEMENT_GROUP}${OBSERVE_RGS}${OBSERVE_TARGETS}" ]] || OBSERVE_SCOPE_CHOSEN=0
+  OBSERVE_SCOPE="management-group"
+fi
 case "$OBSERVE_SCOPE" in
   management-group|subscription|rg) ;;
+  selected)
+    parse_observe_targets
+    # Core and every updater, also an older one, treat a pinned subscription scope as a fixed choice.
+    # The list itself travels in FDAI_OBSERVE_TARGETS.
+    OBSERVE_SCOPE="subscription"
+    ;;
   *)
-    echo "ERROR: --observe-scope must be 'management-group', 'subscription' or 'rg', got '${OBSERVE_SCOPE}'" >&2
+    echo "ERROR: --observe-scope must be 'management-group', 'subscription', 'rg' or 'selected', got '${OBSERVE_SCOPE}'" >&2
     exit 2
     ;;
 esac
+if [[ -n "$OBSERVE_TARGETS" && "${#OBSERVE_TARGET_LIST[@]}" -eq 0 ]]; then
+  echo "ERROR: --observe-targets needs --observe-scope selected." >&2
+  exit 2
+fi
 if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
   if [[ "$OBSERVE_SCOPE" != "management-group" || ! "$OBSERVE_MANAGEMENT_GROUP" =~ ^[A-Za-z0-9_.()-]{1,90}$ ]]; then
     echo "ERROR: --observe-management-group needs a management group ID and --observe-scope management-group." >&2
@@ -4256,8 +4312,25 @@ ensure_role_assignment_with_readback() {
 
 # 4. Managed Identities (strict least-privilege separation: console/operator = AcrPull (+ OpenAI User); core = AcrPull + Reader)
 # Compute target observation scopes up front so state verification and assignment use identical targets.
+if [[ "$OBSERVE_SCOPE_CHOSEN" == "0" && "$RUNTIME" == "aca" ]]; then
+  if ! _installed_scope="$(fdai_oa_installed_scope "$RG" "$CA_CORE_NAME" "$SUB_ID")"; then
+    echo "[deploy-console-azure] WARNING: could not read the read access scope of an existing installation. This run uses the default, the management group. Pass --observe-scope to choose another one." >&2
+  elif [[ -n "$_installed_scope" ]]; then
+    IFS='|' read -r OBSERVE_SCOPE OBSERVE_MANAGEMENT_GROUP OBSERVE_RGS OBSERVE_TARGETS <<<"$_installed_scope"
+    if [[ -n "$OBSERVE_TARGETS" ]]; then parse_observe_targets; fi
+    echo "[deploy-console-azure] Read access: keeping the scope of the existing installation (${OBSERVE_SCOPE}${OBSERVE_TARGETS:+: ${OBSERVE_TARGETS}}). Pass --observe-scope to change it."
+  fi
+fi
 _OBSERVE_TARGET_SCOPES=()
-if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
+if [[ "${#OBSERVE_TARGET_LIST[@]}" -gt 0 ]]; then
+  for _obs_target in "${OBSERVE_TARGET_LIST[@]}"; do
+    if [[ "$_obs_target" == */* ]]; then
+      _OBSERVE_TARGET_SCOPES+=("/subscriptions/${_obs_target%%/*}/resourceGroups/${_obs_target#*/}")
+    else
+      _OBSERVE_TARGET_SCOPES+=("/subscriptions/${_obs_target}")
+    fi
+  done
+elif [[ "$OBSERVE_SCOPE" == "rg" ]]; then
   _RAW_RGS="${OBSERVE_RGS:-$RG}"
   IFS=',' read -r -a _RG_ARR <<< "$_RAW_RGS"
   for _rg_item in "${_RG_ARR[@]}"; do
@@ -4772,7 +4845,8 @@ if [[ "$_RG_FRESHLY_CREATED" -eq 0 ]]; then
         _UAMI_OK=0; STAGE_DRIFT_REASON="missing RG-scoped Container Apps Contributor RBAC for ${UAMI_AGENT}"
       fi
     fi
-    if [[ "$_UAMI_OK" -eq 1 ]]; then
+    # Step 4c grants selected scopes on every run, so a missing one does not repeat this stage.
+    if [[ "$_UAMI_OK" -eq 1 && "${#OBSERVE_TARGET_LIST[@]}" -eq 0 ]]; then
       for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
         if ! has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope"; then
           if [[ "$OBSERVE_SCOPE" != "rg" ]] && has_role_assignment_with_rg_fallback "$UAMI_CORE_PRINCIPAL" "Reader" "/subscriptions/${SUB_ID}/resourceGroups/${RG}"; then
@@ -4879,7 +4953,9 @@ fi
 # C2: The installation subscription (or its named resource groups) must be readable. Wider access for
 # `--observe-scope management-group` follows in step 4c and never blocks the installation.
 assign_core_read_access() {
-  if [[ "$OBSERVE_SCOPE" == "rg" ]]; then
+  if [[ "${#OBSERVE_TARGET_LIST[@]}" -gt 0 ]]; then
+    return 0 # step 4c grants the selected scopes, and a missing permission there never stops the installation
+  elif [[ "$OBSERVE_SCOPE" == "rg" ]]; then
     echo "[deploy-console-azure] RG-scoped observation enabled (--observe-scope rg): assigning Reader on ${#_OBSERVE_TARGET_SCOPES[@]} resource group(s)."
     for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
       ensure_role_assignment_with_readback "$UAMI_CORE_PRINCIPAL" "Reader" "$_obs_scope" "$UAMI_CORE" \
@@ -4900,6 +4976,7 @@ assign_core_read_access() {
 }
 # Strictly read-only FinOps, Monitor, Security, and Log Analytics roles so Cost Management, Azure Monitor, Defender, and KQL telemetry populate on fresh subscriptions.
 assign_core_observability_roles() {
+  if [[ "${#OBSERVE_TARGET_LIST[@]}" -gt 0 ]]; then return 0; fi # step 4c
   for _obs_scope in "${_OBSERVE_TARGET_SCOPES[@]}"; do
     for ro_role in "Cost Management Reader" "Monitoring Reader" "Security Reader" "Log Analytics Reader"; do
       az role assignment create \
@@ -4992,6 +5069,11 @@ CORE_EXTRA_UAMI_IDS=()
 if [[ "$OBSERVE_SCOPE" == "subscription" ]]; then
   # Chosen explicitly (it is not the default), so a later update must not widen it.
   CORE_OBSERVER_ENV_ARGS+=("FDAI_OBSERVE_SCOPE_PINNED=1")
+  if [[ "${#OBSERVE_TARGET_LIST[@]}" -gt 0 ]]; then
+    OA_TENANT_ID="$TENANT_ID"; OA_CORE_PRINCIPAL="$UAMI_CORE_PRINCIPAL"; OA_LOG="deploy-console-azure"
+    fdai_oa_grant_targets "${_OBSERVE_TARGET_SCOPES[@]}"
+    CORE_OBSERVER_ENV_ARGS+=("FDAI_OBSERVE_TARGETS=${OBSERVE_TARGETS}")
+  fi
 elif [[ "$OBSERVE_SCOPE" == "management-group" ]]; then
   OA_RG="$RG"; OA_SUB_ID="$SUB_ID"; OA_TENANT_ID="$TENANT_ID"; OA_REGION="$REGION"
   OA_CORE_PRINCIPAL="$UAMI_CORE_PRINCIPAL"; OA_MANAGEMENT_GROUP="$OBSERVE_MANAGEMENT_GROUP"; OA_LOG="deploy-console-azure"
@@ -6884,7 +6966,7 @@ MIG_PRIV_DOCKER_EOF
       _T_OP_IMG="$(application_image operator-service)"
       _T_CON_IMG="$(application_image console-v1)"
       if ! jq -e --arg img "$_T_CORE_IMG" --arg net "$NETWORK_MODE" --arg obs "$OBSERVE_SCOPE" --arg aud "api://${APP_ID}" --arg mm "$MANDATORY_MONITORING_FLAG" --arg logic "$MAIL_LOGIC_URL" \
-        --arg pool "$(printf '%s\n' "${CORE_OBSERVER_ENV_ARGS[@]}" | sed -n 's/^FDAI_ARG_UAMI_CLIENT_IDS=//p')" '
+        --arg pool "$(printf '%s\n' "${CORE_OBSERVER_ENV_ARGS[@]}" | sed -n 's/^FDAI_ARG_UAMI_CLIENT_IDS=//p')" --arg targets "$OBSERVE_TARGETS" '
         .properties.provisioningState == "Succeeded"
         and (.properties.latestReadyRevisionName | type == "string" and length > 0)
         and .properties.latestRevisionName == .properties.latestReadyRevisionName
@@ -6892,6 +6974,7 @@ MIG_PRIV_DOCKER_EOF
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_NETWORK_MODE" and .value == $net))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_OBSERVE_SCOPE" and .value == $obs))
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_ARG_UAMI_CLIENT_IDS") | .value][0] // "") == $pool
+        and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_OBSERVE_TARGETS") | .value][0] // "") == $targets
         and ([(.properties.template.containers[0].env // [])[] | select(.name == "FDAI_MAIL_LOGIC_APP_URL") | .value][0] // "") == $logic
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_MONITORING_ENABLED" and .value == $mm))
         and ((.properties.template.containers[0].env // []) | any(.name == "FDAI_MANDATORY_SCHEDULER_ENABLED" and .value == $mm))
