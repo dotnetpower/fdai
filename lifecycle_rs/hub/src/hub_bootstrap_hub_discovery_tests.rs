@@ -134,6 +134,51 @@ fn hub_lists_its_own_and_its_peers_ranges() {
     assert!(found[1].used_ranges.is_empty(), "a row without address data still loads");
 }
 
+fn peering(name: &str, remote: &str, state: &str) -> Value {
+    json!({"name": name, "properties": {"peeringState": state, "remoteVirtualNetwork": {"id": remote}}})
+}
+
+#[test]
+fn hub_lists_both_sides_of_its_existing_peerings() {
+    let hub_id = vnet_id(HUB_SUB, "rg-hub", "vnet-hub");
+    let mut hub = vnet(HUB_SUB, "rg-hub", "vnet-hub", json!(1));
+    let id = |name: &str| vnet_id(SPOKE_SUB, "rg-a", name);
+    hub["peerings"] = json!([
+        peering("hub_to_a", &id("vnet-a").to_uppercase(), "Connected"),
+        peering("hub_to_b", &id("vnet-b"), "Initiated"),
+        peering("hub_to_unread", &id("vnet-unread"), "Connected"),
+        peering("bad;name", &id("vnet-d"), "Connected"),
+    ]);
+    let spoke = |name: &str, peerings: Value| {
+        let mut row = vnet(SPOKE_SUB, "rg-a", name, json!(0));
+        row["prefixes"] = json!(["10.1.0.0/24"]);
+        row["peerings"] = peerings;
+        row
+    };
+    let rows = [
+        hub,
+        spoke("vnet-a", json!([peering("a_to_hub", &hub_id, "Connected")])),
+        spoke("vnet-b", json!([])),
+        spoke("vnet-c", json!([peering("c_to_hub", &hub_id, "Disconnected")])),
+        spoke("vnet-d", json!(null)),
+    ];
+    let found = hub_candidates(&rows, &subscriptions());
+    let hub = found.iter().find(|v| v.name == "vnet-hub").unwrap();
+    let listed: Vec<_> =
+        hub.peerings.iter().map(|p| (p.vnet.as_str(), p.hub_name.as_deref(), p.fdai_name.as_deref(), p.connected)).collect();
+    assert_eq!(
+        listed,
+        [
+            ("vnet-a", Some("hub_to_a"), Some("a_to_hub"), true),
+            ("vnet-b", Some("hub_to_b"), None, false),
+            ("vnet-c", None, Some("c_to_hub"), false),
+        ]
+    );
+    let first = &hub.peerings[0];
+    assert_eq!((first.vnet_id.as_str(), first.resource_group.as_str(), first.region.as_str()), (id("vnet-a").as_str(), "rg-a", "koreacentral"));
+    assert_eq!((first.subscription_id.as_str(), first.cidr.as_str()), (SPOKE_SUB, "10.1.0.0/24"));
+}
+
 fn session() -> BootstrapSessionState {
     let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
     s.accounts = vec![json!({"id": SPOKE_SUB, "name": "Spoke subscription", "tenant_id": "t"})];
@@ -218,12 +263,15 @@ fn pages_are_joined_until_the_token_ends() {
 fn support_log_masks_found_names() {
     let mut s = session();
     let hub = vnet_id(HUB_SUB, "rg-corp-net", "vnet-corp-core");
-    finish_search(&mut s, Ok((vec![vnet(HUB_SUB, "rg-corp-net", "vnet-corp-core", json!(1)), firewall(HUB_SUB, "afw-corp-edge", "10.9.0.4", &hub)], false)));
-    s.push_log("info", "network", "vnet-corp-core in rg-corp-net uses afw-corp-edge (Hub subscription)");
+    let mut core = vnet(HUB_SUB, "rg-corp-net", "vnet-corp-core", json!(1));
+    core["peerings"] = json!([peering("corp-core_to_corp-app", &vnet_id(SPOKE_SUB, "rg-corp-app", "vnet-corp-app"), "Connected")]);
+    let app = vnet(SPOKE_SUB, "rg-corp-app", "vnet-corp-app", json!(0));
+    finish_search(&mut s, Ok((vec![core, app, firewall(HUB_SUB, "afw-corp-edge", "10.9.0.4", &hub)], false)));
+    s.push_log("info", "network", "vnet-corp-core in rg-corp-net uses afw-corp-edge (Hub subscription) over corp-core_to_corp-app");
     let hub_state = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
     let body = support_log::build_bootstrap_support_log(&s, &hub_state, "all").to_string();
     assert!(body.contains(" uses "), "{body}");
-    for raw in ["vnet-corp-core", "rg-corp-net", "afw-corp-edge", "Hub subscription", HUB_SUB] {
+    for raw in ["vnet-corp-core", "rg-corp-net", "afw-corp-edge", "corp-core_to_corp-app", "Hub subscription", HUB_SUB] {
         assert!(!body.contains(raw), "{raw} must be masked");
     }
 }

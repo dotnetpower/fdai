@@ -85,7 +85,11 @@ the run stops and shows one command for each missing side. The FDAI side also ne
 the hub VNet, so a Network Contributor on both VNets runs them, then the operator tests again.
 
 The operator can name both peerings in Step 2 (`--hub-peering-name` and `--fdai-peering-name` of the
-deploy script). Empty fields keep the automatic names. Every run finds a peering by the VNet it
+deploy script). The form fills in `<FDAI VNet>_to_<hub VNet>` and the reverse, and both follow the VNet
+names until the operator changes them. Without these options the script picks its own names.
+The form also lists the peerings that already connect the hub to a VNet of the target subscription and
+region. Selecting one sets the resource group and the VNet of the installation to that VNet, and its
+names cannot be edited, because Azure allows one peering for each pair of VNets. Every run finds a peering by the VNet it
 points to, never by its name, so a peering that somebody created again under another name is used as
 it is. When its name differs from the entered one, or its settings block forwarded traffic, the check
 shows a warning. If the hub side was deleted, the run creates the FDAI side again. It never deletes a

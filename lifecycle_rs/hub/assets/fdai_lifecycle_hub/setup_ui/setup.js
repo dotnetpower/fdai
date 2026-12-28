@@ -458,6 +458,14 @@
   function isPeeringName(name) {
     return !name || /^[A-Za-z0-9](?:[\w.-]{0,78}\w)?$/.test(name);
   }
+  // "<VNet>_to_<connected VNet>". Azure allows 80 characters and two VNet names can be longer, so the
+  // longer one is cut.
+  function peeringNameFor(from, to) {
+    if (!from || !to) return "";
+    const room = 80 - "_to_".length;
+    const cut = (name, other) => name.slice(0, Math.max(room / 2, room - other.length)).replace(/[.-]+$/, "");
+    return `${cut(from, to)}_to_${cut(to, from)}`;
+  }
   // Mirrors the deploy script rules. Returns the message key of the first problem, or "".
   function egressInputError(networkMode, egress) {
     if (networkMode === "public") return "";
@@ -1027,9 +1035,18 @@
     egressHubVnetRequired: "Select the hub VNet, or enter its resource ID.",
     invalidHubVnetId: "Enter a full VNet resource ID: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.Network/virtualNetworks/<name>.",
     egressNextHopRequired: "Select the next hop, or enter the private IP address of the hub load balancer or firewall.",
-    fdaiPeeringNameLabel: "Peering name on the FDAI VNet (optional)",
-    hubPeeringNameLabel: "Peering name on the hub VNet (optional)",
-    peeringNameHelp: "Leave empty to use an automatic name. Azure cannot rename a peering after it is created.",
+    peeringPickerLabel: "Peering",
+    peeringNew: "Create a new peering",
+    peeringConnected: "Connected",
+    peeringNotConnected: "Not connected",
+    peeringNone: "The hub has no peering with a VNet in the target subscription and the selected region.",
+    peeringChoose: "If you already created the peering, select it. FDAI is then installed into its VNet and resource group.",
+    peeringSelected: "FDAI is installed into VNet {vnet} in resource group {group}, over this peering.",
+    peeringIncomplete: "One side of this peering is missing or not connected. The network test creates a missing side when Azure allows it.",
+    fdaiPeeringNameLabel: "Peering name on the FDAI VNet",
+    hubPeeringNameLabel: "Peering name on the hub VNet",
+    peeringNameHelp: "Both names are filled in from the VNet names. Change them if your organization uses another rule. Azure cannot rename a peering after it is created.",
+    peeringNameFixed: "These are the names of the existing peering. Azure cannot rename them.",
     invalidPeeringName: "Enter a peering name of up to 80 letters, digits, _, . or -. It must start with a letter or digit, and end with a letter, digit or _.",
     reviewPeeringNames: "Peering names",
     invalidEgressNextHop: "Enter one private IPv4 address (10.x, 172.16-31.x or 192.168.x) without a prefix length.",
@@ -1594,9 +1611,18 @@
     egressHubVnetRequired: "허브 VNet을 선택하거나 리소스 ID를 입력하세요.",
     invalidHubVnetId: "전체 VNet 리소스 ID를 입력하세요: /subscriptions/<id>/resourceGroups/<이름>/providers/Microsoft.Network/virtualNetworks/<이름>",
     egressNextHopRequired: "다음 홉을 선택하거나 허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
-    fdaiPeeringNameLabel: "FDAI 쪽 피어링 이름 (선택)",
-    hubPeeringNameLabel: "허브 쪽 피어링 이름 (선택)",
-    peeringNameHelp: "비워 두면 이름을 자동으로 정합니다. 피어링은 만든 뒤에 이름을 바꿀 수 없습니다.",
+    peeringPickerLabel: "피어링",
+    peeringNew: "새 피어링 만들기",
+    peeringConnected: "연결됨",
+    peeringNotConnected: "연결 안 됨",
+    peeringNone: "대상 구독과 선택한 리전에 이 허브와 피어링된 VNet이 없습니다.",
+    peeringChoose: "피어링을 이미 만들었으면 선택하세요. 그 피어링의 VNet과 리소스 그룹에 FDAI를 설치합니다.",
+    peeringSelected: "이 피어링을 사용해 리소스 그룹 {group}의 VNet {vnet}에 FDAI를 설치합니다.",
+    peeringIncomplete: "이 피어링은 한쪽이 없거나 연결되지 않았습니다. Azure에서 가능하면 네트워크 테스트가 빠진 쪽을 만듭니다.",
+    fdaiPeeringNameLabel: "FDAI 쪽 피어링 이름",
+    hubPeeringNameLabel: "허브 쪽 피어링 이름",
+    peeringNameHelp: "두 이름은 VNet 이름으로 자동으로 채워집니다. 조직의 명명 규칙이 다르면 바꾸세요. 피어링은 만든 뒤에 이름을 바꿀 수 없습니다.",
+    peeringNameFixed: "이미 만들어진 피어링의 이름입니다. Azure에서는 이름을 바꿀 수 없습니다.",
     invalidPeeringName: "피어링 이름은 영문자, 숫자, _, ., -로 80자까지 입력하세요. 영문자나 숫자로 시작하고 영문자, 숫자, _로 끝나야 합니다.",
     reviewPeeringNames: "피어링 이름",
     invalidEgressNextHop: "접두사 길이 없이 사설 IPv4 주소 하나를 입력하세요 (10.x, 172.16-31.x, 192.168.x).",
@@ -2943,9 +2969,89 @@
       egress_mode: mode,
       hub_vnet_id: hub,
       egress_next_hop_ip: mode === "udr" ? ($("egress-next-hop-ip")?.value || "").trim() : "",
-      hub_peering_name: hub ? ($("hub-peering-name")?.value || "").trim() : "",
-      fdai_peering_name: hub ? ($("fdai-peering-name")?.value || "").trim() : "",
+      hub_peering_name: hub ? ($("hub-peering-name")?.value || "").trim() || autoPeeringNames.hub : "",
+      fdai_peering_name: hub ? ($("fdai-peering-name")?.value || "").trim() || autoPeeringNames.fdai : "",
     };
+  }
+  // The names that the form fills in. A field that still holds its last automatic name follows the
+  // VNet names; any other value belongs to the operator.
+  let autoPeeringNames = { hub: "", fdai: "" };
+  function autoPeeringNamesFor(vnet, hubId) {
+    const hub = /\/virtualNetworks\/([\w.-]{2,64})$/i.exec(hubId || "")?.[1] || "";
+    return { hub: peeringNameFor(hub, vnet), fdai: peeringNameFor(vnet, hub) };
+  }
+  // The peering between the hub and the VNet that the form names. Azure allows only one, so the
+  // deployment uses it whatever its name is.
+  function existingPeering() {
+    const { group, vnet } = ownVnetTarget();
+    return selectedHub()?.peerings?.find(p => sameText(p.subscription_id, targetSubscription()?.id) &&
+      sameText(p.resource_group, group) && sameText(p.vnet, vnet));
+  }
+  // The form values that a chosen peering replaced.
+  let beforePeering = null;
+  function setFieldAsOperator(id, value) {
+    const input = $(id);
+    if (!input || input.value.trim() === value) return;
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+  }
+  function choosePeering(vnetId) {
+    const chosen = selectedHub()?.peerings?.find(p => p.vnet_id === vnetId);
+    const target = ownVnetTarget();
+    const next = chosen ? { group: chosen.resource_group, vnet: chosen.vnet, cidr: "" } : beforePeering;
+    if (!chosen) beforePeering = null;
+    else if (!beforePeering && !existingPeering()) beforePeering = { ...target, cidr: ($("vnet-cidr")?.value || "").trim() };
+    if (next) {
+      delete namingOverrides.resource_group;
+      delete namingOverrides.vnet;
+      setFieldAsOperator("resource-group", next.group);
+      setFieldAsOperator("vnet-cidr", next.cidr);
+      setFieldAsOperator("vnet-name", next.vnet);
+    } else if ($("vnet-name")) {
+      // The form already named this VNet when the page opened, so a new peering needs another one.
+      $("vnet-name").focus();
+      $("vnet-name").select();
+    }
+    egressEdited();
+  }
+  function syncPeeringPicker(hubId) {
+    const picker = $("peering-picker");
+    if (!picker) return;
+    const settled = Boolean(hubSearch.state) && hubSearch.state !== "searching";
+    const current = existingPeering();
+    // The installation puts everything in the region and subscription of the form.
+    const offered = (selectedHub()?.peerings || []).filter(p => p === current ||
+      (sameText(p.subscription_id, targetSubscription()?.id) && sameText(p.region, resolveActiveRegion())));
+    $("peering-picker-field").hidden = !hubId || !settled || !selectedHub();
+    setPickerOptions(picker, [["", text("peeringNew")], ...offered.map(p => [p.vnet_id, [
+      p.vnet, p.cidr, p.resource_group, [p.fdai_name, p.hub_name].filter(Boolean).join(" ↔ "),
+      text(p.connected ? "peeringConnected" : "peeringNotConnected"),
+    ].filter(Boolean).join(" · ")])], current?.vnet_id || "");
+    setText("peering-picker-help", !current ? text(offered.length ? "peeringChoose" : "peeringNone")
+      : [text("peeringSelected").replace("{group}", current.resource_group).replace("{vnet}", current.vnet),
+        current.connected ? "" : text("peeringIncomplete")].filter(Boolean).join(" "));
+  }
+  function syncPeeringNames() {
+    // A plan or a running installation keeps the names it was made with, also when they are empty.
+    const fixed = ["working", "review"].includes(status?.phase);
+    const vnet = ($("vnet-name")?.value || "").trim();
+    const next = fixed || !isValidVnetName(vnet) ? { hub: "", fdai: "" } : autoPeeringNamesFor(vnet, $("hub-vnet-id")?.value.trim());
+    const existing = existingPeering();
+    for (const side of ["hub", "fdai"]) {
+      const input = $(`${side}-peering-name`);
+      if (!input) continue;
+      const used = existing?.[`${side}_name`] || "";
+      if (used) next[side] = used;
+      input.readOnly = Boolean(used);
+      input.placeholder = next[side];
+      const value = input.value.trim();
+      if (used) input.value = used;
+      else if (document.activeElement !== input && (!value || value === autoPeeringNames[side])) input.value = next[side];
+    }
+    autoPeeringNames = next;
+    const helpKey = existing?.hub_name && existing?.fdai_name ? "peeringNameFixed" : "peeringNameHelp";
+    $("fdai-peering-name-help").dataset.i18n = helpKey;
+    setText("fdai-peering-name-help", text(helpKey));
   }
   // A value that belongs to another scope is not sent, so the plan never shows an unused choice.
   let observeTouched = false;
@@ -3638,8 +3744,18 @@
       if (dnsRgInp && document.activeElement !== dnsRgInp) {
         dnsRgInp.value = status?.guided_profile?.private_dns_resource_group || "";
       }
-      for (const [id, key] of [["egress-mode", "egress_mode"], ["hub-vnet-id", "hub_vnet_id"], ["egress-next-hop-ip", "egress_next_hop_ip"], ["hub-peering-name", "hub_peering_name"], ["fdai-peering-name", "fdai_peering_name"]]) {
+      for (const [id, key] of [["egress-mode", "egress_mode"], ["hub-vnet-id", "hub_vnet_id"], ["egress-next-hop-ip", "egress_next_hop_ip"]]) {
         if ($(id) && document.activeElement !== $(id)) $(id).value = status?.guided_profile?.[key] || "";
+      }
+      // An automatic name that the server returns stays automatic, so it still follows a new VNet name.
+      const srv = status?.guided_profile || {};
+      const srvAuto = autoPeeringNamesFor(srv.effective_vnet_name || srv.vnet_name, srv.hub_vnet_id);
+      for (const side of ["hub", "fdai"]) {
+        const input = $(`${side}-peering-name`);
+        const name = srv[`${side}_peering_name`] || "";
+        if (input && document.activeElement !== input) {
+          input.value = name === srvAuto[side] && !["working", "review"].includes(status?.phase) ? "" : name;
+        }
       }
       const cidrsInp = $("console-allowed-cidrs");
       if (cidrsInp && document.activeElement !== cidrsInp) {
@@ -3672,6 +3788,7 @@
     const dnsMode = $("private-dns-mode")?.value || "auto";
     if ($("private-dns-rg-field")) $("private-dns-rg-field").hidden = !isPrivate || dnsMode !== "existing";
     if ($("console-allowed-cidrs-field")) $("console-allowed-cidrs-field").hidden = !acceptsAllowedCidrs();
+    syncPeeringNames();
     const egress = getEgressInputs();
     const egressMode = egress.egress_mode;
     if ($("hub-vnet-id-field")) $("hub-vnet-id-field").hidden = egressMode !== "udr" && egressMode !== "nat";
@@ -3689,6 +3806,7 @@
       setText(id, text($(id).dataset.i18n));
     }
     syncHubPickers();
+    syncPeeringPicker(egress.hub_vnet_id);
     const egressErr = egressInputError(mode, egress);
     if ($("hub-vnet-id")) $("hub-vnet-id").setAttribute("aria-invalid", String(egressErr === "invalidHubVnetId"));
     if ($("egress-next-hop-ip")) $("egress-next-hop-ip").setAttribute("aria-invalid", String(egressErr === "invalidEgressNextHop"));
@@ -7928,7 +8046,10 @@
     if ($(id)) $(id).addEventListener("input", () => { hubManual[part] = true; egressEdited(); }, listenerOpts);
   }
   for (const id of ["hub-peering-name", "fdai-peering-name"]) {
-    if ($(id)) $(id).addEventListener("input", egressEdited, listenerOpts);
+    if (!$(id)) continue;
+    $(id).addEventListener("input", egressEdited, listenerOpts);
+    // An emptied field gets its automatic name back.
+    $(id).addEventListener("blur", syncNetworkAccessUi, listenerOpts);
   }
   if ($("hub-vnet-picker")) {
     $("hub-vnet-picker").addEventListener("change", () => {
@@ -7950,6 +8071,7 @@
       if (!hubManual.hop) $("egress-next-hop-ip").value = chosen;
       egressEdited();
     }, listenerOpts);
+    $("peering-picker").addEventListener("change", () => choosePeering($("peering-picker").value), listenerOpts);
     $("hub-search-again").addEventListener("click", () => searchHubNetworks(true), listenerOpts);
   }
   if ($("target-subscription")) {

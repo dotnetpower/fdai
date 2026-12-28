@@ -2,10 +2,12 @@
 //!
 //! One Azure Resource Graph query reads the VNets, load balancers and Azure Firewalls of the
 //! subscriptions that the session already lists. A next hop is offered only when the hub check in
-//! `scripts/deployment/azure/lib/network-egress.sh` accepts it.
+//! `scripts/deployment/azure/lib/network-egress.sh` accepts it. The existing peerings of each VNet are
+//! listed too, so an operator can install into a VNet that is already connected.
 
 use super::*;
-use crate::hub_bootstrap_egress::{is_private_ipv4, parse_hub_vnet_id, HubVnetRef};
+use crate::hub_bootstrap_egress::{is_peering_name, is_private_ipv4, parse_hub_vnet_id, HubVnetRef};
+use std::collections::{BTreeSet, HashMap};
 
 const RESOURCE_GRAPH_URL: &str = "/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01";
 pub(super) const SEARCH_TIMEOUT_SECS: u64 = 45;
@@ -36,6 +38,23 @@ pub(super) struct UsedRange {
     pub vnet_id: String,
 }
 
+/// A connection between this VNet and another one that the search read too. Azure allows one for
+/// each pair of VNets, with one resource on each side, and one side can be missing.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub(super) struct Peering {
+    /// The VNet on the other side.
+    pub vnet_id: String,
+    pub vnet: String,
+    pub resource_group: String,
+    pub subscription_id: String,
+    pub region: String,
+    pub cidr: String,
+    /// Peering name on this VNet, and on the other one.
+    pub hub_name: Option<String>,
+    pub fdai_name: Option<String>,
+    pub connected: bool,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub(super) struct HubVnet {
     pub id: String,
@@ -47,6 +66,7 @@ pub(super) struct HubVnet {
     pub has_gateway: bool,
     pub next_hops: Vec<NextHop>,
     pub used_ranges: Vec<UsedRange>,
+    pub peerings: Vec<Peering>,
 }
 
 pub(super) fn text<'a>(row: &'a Value, pointer: &str) -> &'a str {
@@ -151,6 +171,51 @@ fn used_ranges(row: &Value, id: &str) -> Vec<UsedRange> {
     found
 }
 
+type PeeringSide = (String, bool);
+
+/// Both sides of every peering, by the lowercase IDs of the VNet that lists it and of the other one.
+fn peering_sides(rows: &[Value]) -> HashMap<(String, String), PeeringSide> {
+    let mut sides = HashMap::new();
+    for row in rows {
+        for peering in items(row, "peerings") {
+            let name = text(peering, "/name");
+            // The deploy script takes a name back as an option, so it must follow the same rules.
+            if name.is_empty() || !is_peering_name(name) {
+                continue;
+            }
+            let remote = text(peering, "/properties/remoteVirtualNetwork/id");
+            let connected = text(peering, "/properties/peeringState").eq_ignore_ascii_case("Connected");
+            sides.insert((text(row, "/id").to_lowercase(), remote.to_lowercase()), (name.to_string(), connected));
+        }
+    }
+    sides
+}
+
+fn add_peerings(found: &mut [HubVnet], sides: &HashMap<(String, String), PeeringSide>) {
+    let index: HashMap<String, usize> = found.iter().enumerate().map(|(i, v)| (v.id.to_lowercase(), i)).collect();
+    // A peering that only the other VNet still has counts too.
+    let pairs: BTreeSet<(&str, &str)> =
+        sides.keys().flat_map(|(a, b)| [(a.as_str(), b.as_str()), (b.as_str(), a.as_str())]).collect();
+    for (own, other) in pairs {
+        let (Some(&own_index), Some(&other_index)) = (index.get(own), index.get(other)) else { continue };
+        let side = |a: &str, b: &str| sides.get(&(a.to_string(), b.to_string()));
+        let (hub, fdai) = (side(own, other), side(other, own));
+        let vnet = &found[other_index];
+        let peering = Peering {
+            vnet_id: vnet.id.clone(),
+            vnet: vnet.name.clone(),
+            resource_group: vnet.resource_group.clone(),
+            subscription_id: vnet.subscription_id.clone(),
+            region: vnet.region.clone(),
+            cidr: vnet.used_ranges.first().filter(|r| r.vnet_id == vnet.id).map_or_else(String::new, |r| r.cidr.clone()),
+            hub_name: hub.map(|s| s.0.clone()),
+            fdai_name: fdai.map(|s| s.0.clone()),
+            connected: hub.is_some_and(|s| s.1) && fdai.is_some_and(|s| s.1),
+        };
+        found[own_index].peerings.push(peering);
+    }
+}
+
 /// Turns the query rows into hub candidates. VNets with a next hop and a gateway subnet come first.
 pub(super) fn hub_candidates(rows: &[Value], subscriptions: &[Value]) -> Vec<HubVnet> {
     let mut found: Vec<HubVnet> = Vec::new();
@@ -175,6 +240,7 @@ pub(super) fn hub_candidates(rows: &[Value], subscriptions: &[Value]) -> Vec<Hub
             has_gateway: gateway.is_some_and(|v| v.as_bool() == Some(true) || v.as_u64() == Some(1)),
             next_hops: next_hops(rows, &id),
             used_ranges: used_ranges(row, &id),
+            peerings: Vec::new(),
             id,
         });
     }
@@ -183,6 +249,7 @@ pub(super) fn hub_candidates(rows: &[Value], subscriptions: &[Value]) -> Vec<Hub
         (!(hop && gateway), !hop, !gateway, v.name.to_lowercase(), v.id.to_lowercase())
     });
     found.dedup_by(|a, b| a.id.eq_ignore_ascii_case(&b.id));
+    add_peerings(&mut found, &peering_sides(rows));
     found
 }
 
@@ -319,6 +386,9 @@ pub(super) fn register_found_names(s: &BootstrapSessionState, masker: &mut suppo
         }
         for range in &vnet.used_ranges {
             masker.register_identifier("vnet", &range.vnet, "identifiers");
+        }
+        for name in vnet.peerings.iter().flat_map(|p| [&p.hub_name, &p.fdai_name]).flatten() {
+            masker.register_identifier("peering", name, "identifiers");
         }
     }
 }

@@ -411,6 +411,7 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .setup-wizard-root legend { padding: 0; }
 .setup-wizard-root label:where(:not([class])), .setup-wizard-root .field-label, .setup-wizard-root .artifact-options legend { display: block; font-weight: 600; font-size: 13px; }
 .field { display: grid; gap: 6px; margin-bottom: 16px; min-width: 0; }
+.setup-wizard-root .field input[readonly] { background: var(--setup-shade); color: var(--setup-muted); }
 .field-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .field-grid > .field--full { grid-column: 1 / -1; }
 .field-grid .rg-field-head { min-height: 26px; }
@@ -420,7 +421,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 
 /* Segmented Runtime Cards (AKS vs ACA) */
 .segmented-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.seg-card { padding: 12px 14px; border: 1px solid var(--setup-rule-strong); border-radius: 6px; background: var(--setup-surface); cursor: pointer; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* The card holds its invisible radio, so focusing it never scrolls to another place. */
+.seg-card { position: relative; padding: 12px 14px; border: 1px solid var(--setup-rule-strong); border-radius: 6px; background: var(--setup-surface); cursor: pointer; display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .seg-card input[type="radio"] { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 .seg-card:hover { border-color: var(--setup-accent); }
 .seg-card:has(input:focus-visible) { outline: 2px solid var(--setup-focus); outline-offset: 2px; }
@@ -1020,7 +1022,9 @@ button.link-btn.rail-summary-toggle { display: none; }
 .setup-wizard-root.setup-wizard-embedded .wizard-layout { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
 .setup-wizard-root.setup-wizard-embedded .step-rail { position: static; top: auto; padding: 10px 24px; flex: 0 0 auto; z-index: 6; }
 /* An opaque background keeps the text of this scroll area sharp. */
-.setup-wizard-root.setup-wizard-embedded .step-pane { background: var(--setup-surface); padding: 14px 24px 18px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* It also holds every absolutely placed child: one that escapes makes the clipped boxes around the
+   pane scroll, and the wizard slides up and leaves the lower part of the dialog empty. */
+.setup-wizard-root.setup-wizard-embedded .step-pane { position: relative; background: var(--setup-surface); padding: 14px 24px 18px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
 .setup-wizard-root.setup-wizard-embedded .wizard-nav-bar {
   position: static;
   margin: 0;
