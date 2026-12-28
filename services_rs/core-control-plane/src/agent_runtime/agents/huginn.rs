@@ -23,6 +23,8 @@ pub struct IncomingSignal {
     pub source_event_id: Option<String>,
     /// Who caused the change, when the sender knows it.
     pub initiator: Option<String>,
+    /// What the sender measured, in words. Without it the symptom's name is the reason.
+    pub detail: Option<String>,
 }
 
 fn is_security(signal: &IncomingSignal) -> bool {
@@ -63,7 +65,10 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
     .ordered_by(resource_id.clone())];
     // A team hands a scope over to another team, so Forseti reviews what is still open there.
     let handover = change_kind.to_ascii_lowercase().ends_with("ownership_transfer");
-    let symptom = matches!(change_kind.as_str(), "anomaly" | "metric_stress_critical");
+    let symptom = matches!(
+        change_kind.as_str(),
+        "anomaly" | "metric_stress_critical" | super::super::LOG_ERROR_BURST | super::super::METRIC_STRESS
+    );
     if (symptom || handover || is_security(signal)) && resource_id != "*" {
         let mut payload = payload;
         payload["kind"] = json!(if handover {
@@ -74,6 +79,9 @@ pub(crate) fn normalize(signal: &IncomingSignal, now_s: i64) -> Vec<NewEvent> {
             "signal.symptom"
         });
         payload["symptom"] = json!(change_kind);
+        if let Some(detail) = &signal.detail {
+            payload["reason"] = json!(detail);
+        }
         events.push(
             NewEvent::new(topic::EVENT, correlation, format!("signal:{symptom_seed}"), payload)
                 .ordered_by(resource_id.clone()),

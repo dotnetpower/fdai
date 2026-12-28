@@ -14,6 +14,7 @@ pub mod model_provision_executor;
 pub mod operations;
 pub mod overview;
 pub mod private_aks;
+pub(crate) mod recorded_changes;
 mod private_aks_commands;
 mod direct_change;
 pub mod private_aks_executor;

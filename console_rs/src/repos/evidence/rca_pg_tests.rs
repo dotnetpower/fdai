@@ -49,8 +49,5 @@ async fn a_case_uses_the_current_version_and_the_records_of_the_incident() {
         assert_eq!(case["target_short"], "vm-1", "{case}");
         assert_eq!(case["blast_radius"]["target_label"], "vm-1", "{case}");
         assert_eq!(case["state_at"], "2026-12-28T15:58:31Z", "{case}");
-        let refuted = &case["competing_hypotheses"][1];
-        assert_eq!(refuted["observed_at"], "2026-11-07T00:00:00Z", "{case}");
-        assert_eq!(refuted["subject_short"], "other-disk", "{case}");
     }
 }

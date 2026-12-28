@@ -943,16 +943,22 @@
       const stKo = trItem.display_state_type || H.action(trItem.state_type);
       const fromKo = trItem.display_from || H.mode(trItem.from_state);
       const toKo = trItem.display_to || H.mode(trItem.to_state);
+      const change = trItem.change_text || "";
+      const move = change || `${fromKo} → ${toKo}`;
       const tone = trItem.to_state === "available" || trItem.to_state === "ready" || trItem.to_state === "running"
         ? "tone-live"
         : (trItem.to_state === "degraded" || trItem.to_state === "stopped" ? "tone-sre" : "tone-neutral");
       const compTxt = Number.isFinite(trItem.completeness_pct) ? `${trItem.completeness_pct.toFixed(1)}%` : "미측정";
       const subject = trItem.subject || "관측 대상";
       const recordedAt = H.timestamp(trItem.recorded_at);
-      const trSummary = fromKo === toKo
+      const trSummary = change
+        ? `${subject}에서 ${change} 기록을 찾았습니다.`
+        : fromKo === toKo
         ? `'${subject}'의 ${stKo}가 '${toKo}'에서 바뀌지 않은 것을 확인했습니다.`
         : `'${subject}'의 ${stKo}가 '${fromKo}'에서 '${toKo}' 상태로 바뀌었습니다.`;
-      const trAction = tone === "tone-sre"
+      const trAction = change
+        ? "예정된 변경인지 운영 이력에서 확인하세요."
+        : tone === "tone-sre"
         ? "운영 이력에서 원인을 확인하고, 지금은 복구됐는지 실시간 모니터링에서 확인하세요."
         : (tone === "tone-live"
           ? "조치할 일은 없습니다. 정상 상태가 유지되는지만 확인하세요."
@@ -960,26 +966,26 @@
       syncAksInspectorSelection({
         key: `tr:${tid}`,
         title: `${subject} · ${stKo}`,
-        badge: `${fromKo} → ${toKo}`,
+        badge: move,
         tone,
         summary: trSummary,
-        metric: `근거 완전성 ${compTxt}`,
+        metric: change ? `변경한 주체 ${trItem.changed_by || "알 수 없음"}` : `근거 완전성 ${compTxt}`,
         evidence: `기록 시각 ${recordedAt}`,
         action: trAction,
         meta: ""
       });
       openUpgradedDrawer({
         title: `${subject} · ${stKo}`,
-        badge: `${fromKo} → ${toKo}`,
+        badge: move,
         tone,
-        meta: "실험 환경 상태 전환",
+        meta: change ? "리소스 변경 기록" : "실험 환경 상태 전환",
         summary: trSummary,
         primaryFacts: [
           ["기록 시각", recordedAt],
-          ["근거 완전성", compTxt]
+          change ? ["변경한 주체", trItem.changed_by || "알 수 없음"] : ["근거 완전성", compTxt]
         ],
         techFacts: [
-          ["전환 ID", trItem.raw_transition_id || tid],
+          [change ? "변경 기록 ID" : "전환 ID", trItem.raw_transition_id || tid],
           ["상태 유형 키", trItem.state_type || ""]
         ],
         nextStep: trAction,
@@ -1069,7 +1075,7 @@
         tr.append(
           makeCell(item.subject || "-", "cell-strong"),
           makeCell(stKo, ""),
-          makeCell(`${fromKo} → ${toKo}`, ""),
+          makeCell(item.change_text || `${fromKo} → ${toKo}`, ""),
           makeCell(compTxt, "cell-mono"),
           tsCell
         );

@@ -183,3 +183,74 @@ fn window_covers_restarts_and_overlaps_previous_reads() {
     assert_eq!(window_start_ms(T0, Some(0)), T0 - MAX_LOOKBACK_MS);
     assert_eq!(window_start_ms(T0, Some(T0 + 60_000)), T0 - MIN_LOOKBACK_MS);
 }
+
+const OWNER: &str = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635";
+const READER: &str = "acdd72a7-3385-48ef-bd42-f606fba81ae7";
+const GRANT: &str = "Microsoft.Authorization/roleAssignments/write";
+
+/// One lifecycle record as Azure writes it: only the opening record carries the request body.
+fn record(op: &str, status: &str, second: u32, ids: (&str, &str), body: Option<Value>) -> Value {
+    let mut e = event(op, status, json!({}));
+    e["eventTimestamp"] = json!(format!("2026-06-01T00:00:{second:02}.1234567Z"));
+    e["eventDataId"] = json!(format!("{status}-{second}-{}", ids.1));
+    e["correlationId"] = json!(ids.0);
+    e["operationId"] = json!(ids.1);
+    e["properties"] = match body {
+        Some(b) => json!({ "requestbody": b.to_string(), "secretNote": "must-not-survive" }),
+        None => json!({ "statusCode": "Created" }),
+    };
+    e
+}
+
+fn grant(role: &str) -> Option<Value> {
+    Some(json!({ "properties": {
+        "roleDefinitionId": format!("/subscriptions/{SUB}/providers/Microsoft.Authorization/roleDefinitions/{role}"),
+        "principalId": "p-1", "description": "must-not-survive"
+    }}))
+}
+
+#[tokio::test]
+async fn request_details_reach_the_final_record_across_pages_and_operation_ids() {
+    let next = format!("{ARM_BASE_URL}/subscriptions/{SUB}/providers/page2?$skipToken=abc");
+    // Azure returns the newest records first, so the end can come one page before the start.
+    let first = json!({ "value": [
+        record(GRANT, "Succeeded", 9, ("c-1", "o-late"), None),
+        record(GRANT, "Succeeded", 5, ("c-2", "o-2"), None),
+    ], "nextLink": next });
+    let second = json!({ "value": [
+        record(GRANT, "Accepted", 3, ("c-1", "o-1"), None),
+        record(GRANT, "Started", 2, ("c-1", "o-1"), grant(OWNER)),
+        record(GRANT, "Started", 1, ("c-2", "o-2"), grant(READER)),
+    ] });
+    let src = ArmScript::new(vec![("page2", Ok(second)), ("eventtypes", Ok(first))]);
+    let out = read(&src, None).await;
+    assert_eq!(out.rows.len(), 2, "one row per finished operation");
+    assert!(!out.rows.iter().any(|r| r.to_string().contains("must-not-survive")));
+    let roles: Vec<String> =
+        map_activity_rows_to_arm_events(&out.rows, T0).into_iter().map(|e| e.role_definition).collect();
+    assert_eq!(roles, vec![OWNER.to_string(), READER.to_string()]);
+}
+
+#[test]
+fn a_request_is_never_borrowed_from_another_operation() {
+    let build = |events: Vec<Value>| {
+        let mut b = ActivityRowBuilder::new(SUB);
+        events.iter().for_each(|e| b.push(e));
+        map_activity_rows_to_arm_events(&b.finish(), T0).into_iter().map(|e| e.role_definition).collect::<Vec<_>>()
+    };
+    let end = |second, ids| record(GRANT, "Succeeded", second, ids, None);
+    // Another correlation id, another resource, or a request that began after the end.
+    assert_eq!(build(vec![record(GRANT, "Started", 1, ("c-9", "o-9"), grant(OWNER)), end(2, ("c-1", "o-1"))]), vec![""]);
+    let mut other = record(GRANT, "Started", 1, ("c-1", "o-1"), grant(OWNER));
+    other["resourceId"] = json!("/subscriptions/x/other");
+    assert_eq!(build(vec![other, end(2, ("c-1", "o-1"))]), vec![""]);
+    assert_eq!(build(vec![record(GRANT, "Started", 8, ("c-1", "o-8"), grant(OWNER)), end(2, ("c-1", "o-1"))]), vec![""]);
+    // Two writes under one correlation id keep their own request.
+    let two = vec![
+        record(GRANT, "Started", 1, ("c-1", "o-1"), grant(OWNER)),
+        record(GRANT, "Started", 2, ("c-1", "o-2"), grant(READER)),
+        end(3, ("c-1", "o-1")),
+        end(4, ("c-1", "o-2")),
+    ];
+    assert_eq!(build(two), vec![OWNER, READER]);
+}

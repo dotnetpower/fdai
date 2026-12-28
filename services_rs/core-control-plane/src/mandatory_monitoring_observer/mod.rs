@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
-    dispatch_security_alert, AlertSeverity, OperationalAlertEvent,
+    dispatch_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
@@ -54,6 +54,7 @@ use tokio::sync::RwLock;
 pub mod activity_log_direct;
 mod attack_chain;
 mod activity_log_lane;
+pub(crate) use activity_log_lane::controls_judge_subscription;
 pub mod alert_intake;
 pub mod arg_and_kudu;
 pub mod baselines;
@@ -577,6 +578,9 @@ impl MandatoryMonitoringObserverState {
         if !self.config.enabled || !self.config.scheduler_enabled {
             return;
         }
+        if self.collection.activity_log_direct {
+            activity_log_lane::start_judging_activity(current_unix_ms());
+        }
         // Deliveries deferred before a restart are sent even when no new alert arrives.
         crate::operational_alert_dispatcher::ensure_delivery_worker();
         if let Ok(Some(cfg)) = &self.alert_intake_settings.event_hub {
@@ -791,12 +795,22 @@ impl MandatoryMonitoringObserverState {
         if !current_arm_events.is_empty() {
             let ring = self.rolling_arm_events.read().await;
             if !ring.is_empty() {
-                let known: BTreeSet<(i64, String, String, String)> =
-                    ring.iter().map(arm_event_key).collect();
+                // An event first seen without its request details was not judged yet, so the copy
+                // that brings them is evaluated and replaces the empty one.
+                let known: BTreeMap<(i64, String, String, String), bool> =
+                    ring.iter().map(|ev| (arm_event_key(ev), activity_log_lane::has_request_details(ev))).collect();
                 drop(ring);
                 let before = current_arm_events.len();
-                current_arm_events.retain(|ev| !known.contains(&arm_event_key(ev)));
+                current_arm_events.retain(|ev| match known.get(&arm_event_key(ev)) {
+                    None => true,
+                    Some(detailed) => !detailed && activity_log_lane::has_request_details(ev),
+                });
                 let dropped = (before - current_arm_events.len()) as u64;
+                let replaced: BTreeSet<_> =
+                    current_arm_events.iter().map(arm_event_key).filter(|k| known.contains_key(k)).collect();
+                if !replaced.is_empty() {
+                    self.rolling_arm_events.write().await.retain(|ev| !replaced.contains(&arm_event_key(ev)));
+                }
                 if dropped > 0 {
                     let mut m = self.lane_metrics.write().await;
                     m.duplicate_arm_events_dropped =
@@ -1050,6 +1064,18 @@ impl MandatoryMonitoringObserverState {
             self.emit_attack_chains().await;
         }
 
+        if let Some(ended) = webhook_and_enricher::finding_ended_by(payload, now_ms) {
+            if let Some(client) = self.persistence.checkout_client().await.as_mut() {
+                resolve_conditional_alert(
+                    client,
+                    "mandatory_monitoring_observer",
+                    &attack_chain::alert_kind_of(&ended),
+                    &attack_chain::alert_resource_of(&ended),
+                    &ended.actor,
+                )
+                .await;
+            }
+        }
         if result.dispatch_action != "suppressed" {
             self.emit_findings_to_operational_dispatcher(&result.findings)
                 .await;

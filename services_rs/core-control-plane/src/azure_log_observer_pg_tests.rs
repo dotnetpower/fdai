@@ -210,6 +210,7 @@ async fn only_completed_changes_become_a_series() {
                 event("e7", "Administrative", "Microsoft.Compute/virtualMachines/restart/action", "Succeeded"),
             ] }),
             "s",
+            false,
         );
         let outcome = ActivityLogOutcome {
             subscription_id: String::from("s"),
@@ -264,7 +265,14 @@ async fn a_log_error_burst_ends_when_the_errors_stop() {
             persist_scoped_log_errors(&mut client, &read(counts, complete), &slot(minute), &format_utc_rfc3339_now()).await
         };
         let raised = store(&[("a", "AppTraces", 100, 40), ("a", "AppRequests", 50, 50), ("b", "Syslog", 100, 30)], &["ws-a"], 0).await;
-        assert_eq!(raised, ["scope-1/burst/a", "scope-1/burst/b"]);
+        let told: Vec<_> = raised.iter().map(|found| (found.resource_id.as_str(), found.symptom, found.detail.as_str())).collect();
+        assert_eq!(
+            told,
+            [
+                ("scope-1/burst/a", "log_error_burst", "50 of 50 records in AppRequests are errors; 40 of 100 records in AppTraces are errors"),
+                ("scope-1/burst/b", "log_error_burst", "30 of 100 records in Syslog are errors"),
+            ]
+        );
         let (traces, requests, syslog) =
             ("Log error burst on AppTraces (40/100)", "Log error burst on AppRequests (50/50)", "Log error burst on Syslog (30/100)");
         let state = |requests_state: &str, syslog_state: &str, traces_state: &str, old: &str| {
@@ -276,7 +284,9 @@ async fn a_log_error_burst_ends_when_the_errors_stop() {
         assert_eq!(alerts(&db).await, state("open", "open", "open", "open"));
 
         // One table recovers, one is close to the limit, and the workspace of b was not read.
-        store(&[("a", "AppTraces", 100, 12), ("a", "AppRequests", 50, 0)], &["ws-a"], 5).await;
+        // The agents hear only of what is also worth an alert: four errors are not many.
+        let quiet = store(&[("a", "AppTraces", 100, 12), ("a", "AppRequests", 50, 0), ("c", "Few", 4, 4)], &["ws-a"], 5).await;
+        assert!(quiet.is_empty(), "{quiet:?}");
         assert_eq!(alerts(&db).await, state("resolved", "open", "open", "open"));
         // Nothing logs any more.
         store(&[], &both, 10).await;

@@ -1419,7 +1419,7 @@ fn compose_db_grounded_reply(
             };
             format!(
                 "### Last 24h Changes & Snapshot Freshness Summary\n\n\
-                 In the last 24 hours, **{} Azure resources updated**, **{} state transitions**, and **{} audit entries** were recorded [1][3].\n\n\
+                 In the last 24 hours, **{} Azure resources updated**, **{} resource changes**, and **{} audit entries** were recorded [1][3].\n\n\
                  - **Latest resource observation**: {obs_en}\n\
                  - **Active snapshot timestamp**: {snap_en}\n\n\
                  {change_table}",
@@ -1453,12 +1453,12 @@ fn compose_db_grounded_reply(
             };
             format!(
                 "### 최근 24시간 변경 · 데이터 신선도 요약\n\n\
-                 실측 온톨로지 원장 기준 최근 24시간 내 갱신된 Azure 리소스는 **{}건**, 상태 전이 **{}건**, 운영 이력 기록 **{}건**입니다 [1][3].\n\n\
+                 실측 온톨로지 원장 기준 최근 24시간 내 갱신된 Azure 리소스는 **{}건**, 리소스 변경 **{}건**, 운영 이력 기록 **{}건**입니다 [1][3].\n\n\
                  - **최신 리소스 관측 시각**: {obs_kst}\n\
                  - **가장 오래된 리소스 관측 시각**: {oldest_kst}\n\
                  - **활성 스냅샷 시각**: {snap_kst} (출처: `{}`)\n\n\
                  {change_table}\n\n\
-                 - **관측 경계 안내**: 로컬 온톨로지 원장은 인벤토리 갱신·상태 전이·FDAI 감사 이력을 기록하며, Azure Activity Log 기반 호출자별 쓰기 이벤트는 별도 Activity Log 연동이 필요합니다.",
+                 - **관측 경계 안내**: 로컬 온톨로지 원장은 인벤토리 갱신·리소스 변경·FDAI 감사 이력을 기록하며, Azure Activity Log 기반 호출자별 쓰기 이벤트는 별도 Activity Log 연동이 필요합니다.",
                 ev.resources_updated_24h,
                 ev.transitions_24h,
                 ev.audits_24h,

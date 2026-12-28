@@ -1,8 +1,8 @@
 ---
 title: Near-real-time detection paths
 translation_of: near-real-time-detection-paths.md
-translation_source_sha: 1b03e95d4aeb2fa9981fee947a74efd8b17a0d51
-translation_revised: 2026-11-30
+translation_source_sha: e1427a545fd2bc94b4507d59e1a0b8dbda396d2c
+translation_revised: 2026-12-29
 ---
 
 # 근실시간 감지 경로
@@ -14,12 +14,36 @@ translation_revised: 2026-11-30
 프로바이더를 제공하지만, 루트 Terraform 스택에는 이 작업의 실행기가 없어
 `analyzer_tick_cron_expression`은 빈 값만 허용합니다. 더 빠른 push 경로는 Terraform 및 조립 경계를 통해 계속 명시적으로 선택합니다.
 
-> **현재 제공 범위**: 라우팅된 메트릭 프로바이더와 두 Terraform 기본 요소가
-> 구현되어 있으며, 집중 테스트 하나가 `RoutedMetricProvider`를 거쳐 Event 발행까지 한 번의 틱을
-> 구동합니다. Operator Service는 Common Alert Schema 기록을 검증하고 정규화한 뒤 영속 큐에
-> 저장하고 게시합니다. Core는 별도로 구성한 진단 Event Hub를 소비하고 허용 목록의 `AllMetrics`
-> 기록을 정규화해 일반 유입 토픽에 게시합니다. 두 경로는 관리되는 실제 지연 및 전달 근거를
-> 보존하기 전까지 `validated`가 아닌 `implemented`로 유지됩니다.
+> **상태 (2026-12-29):** Rust Core는 [현재 동작하는 경로](#현재-동작하는-경로)로 탐지합니다.
+> `RoutedMetricProvider`, 진단 Event Hub 소비자(`FDAI_DIAGNOSTIC_*`), `detection.resource_availability`
+> 정책, 분석 작업과 증적, `alert_rule_authoring_cli`, `/webhook/azure-monitor` 경로는 Rust에 아직
+> 없습니다. 이 문서가 이것들을 설명하는 부분은 Python 버전이자 다시 만들 설계입니다.
+
+## 현재 동작하는 경로
+
+| 경로 | 주기 또는 속도 | 위치 |
+|------|----------------|------|
+| Azure Resource Graph 변경과 인벤토리 | 기본값은 변경 30초, 인벤토리 60초 (`FDAI_AZURE_FAST_OBSERVE_INTERVAL_SECS`, `FDAI_AZURE_INVENTORY_SYNC_INTERVAL_SECS`) | [`azure_inventory_observer`](../../../services_rs/core-control-plane/src/azure_inventory_observer/mod.rs) |
+| Activity Log와 Log Analytics 신호 | 기본값 60초 (`FDAI_LOG_OBSERVER_INTERVAL_SECS`)에 Azure의 게시 지연이 더해짐 | [`azure_log_observer.rs`](../../../services_rs/core-control-plane/src/azure_log_observer.rs) |
+| 필수 보안 점검 | 세 가지 주기이며 가장 빠른 주기는 5분. Event Hub는 선택 사항 | [필수 보안 모니터링](mandatory-security-monitoring-ko.md) |
+| Event Grid, 액션 그룹, 파이프라인, OTLP 메트릭의 push | 배포에서 보내는 쪽을 연결하면 도착 즉시 | [`realtime_event_ingress.rs`](../../../services_rs/core-control-plane/src/realtime_event_ingress.rs) |
+
+Core는 다음 주소로 push를 받습니다. 모든 호출자는 Entra ID 토큰이 필요합니다. Contributor, Approver,
+Owner이거나, Azure용 두 주소에서는 `FDAI_EVENTGRID_AAD_APP_ID` 또는 `FDAI_EVENTGRID_AAD_OBJECT_ID`에
+지정한 ID여야 합니다.
+
+- `/api/v1/ingress/azure-monitor-alert`는 Common Alert Schema를 받습니다. 경보 규칙과 그 규칙이 나누는
+  차원마다, 경보가 지정한 리소스별로 알림이 따로 있습니다. Azure가 `Resolved`를 보내면 그 알림이
+  끝납니다. 리소스가 없는 경보는 구독에 대한 알림이 됩니다.
+- `/api/v1/ingress/azure-eventgrid`는 리소스 이벤트를 받습니다. 실패하거나 취소된 시도는 바꾼 것이 없어
+  알림을 만들지 않지만, 에이전트는 계속 셉니다. 필수 보안 점검이 판정하는 변경은 여기서 두 번째 알림을
+  만들지 않습니다.
+- `/api/v1/ingress/events`와 `/api/v1/ingress/otlp-metrics`는 직접 만든 송신기의 이벤트와 메트릭을
+  받습니다. 이벤트 256개나 메트릭 512개를 넘는 묶음은 HTTP 413으로 거부하며 아무것도 저장하지 않습니다.
+
+같은 ID로 다시 도착한 이벤트는 한 번만 셉니다. 어떤 push도 작업 실행 권한을 주지 않습니다.
+[`azure-eventgrid-50sub-onboarding.sh`](../../../deploy_rs/azure-eventgrid-50sub-onboarding.sh)로 구독을
+연결하며, `--apply`를 지정할 때만 Azure를 바꿉니다. 실제 Azure에서의 전달은 아직 확인하지 않았습니다.
 
 ## 발견된 문제 수명 주기와 사용자 알림
 
@@ -148,7 +172,7 @@ dispatch 전에 정확한 조회 대상을 수락하는 첫 경로를 선택합�
 - [정규화기](https://github.com/dotnetpower/fdai/blob/000d193ea52fbecc3878015a394f569a2ea1d935/crates/contracts/fdai-contracts/src/migrated/azure_monitor.rs) -
   Common Alert Schema -> `Event`. 서비스 간 공유 계약이며 fired /
   resolved / malformed 페이로드에 대한 단위 테스트.
-- [웹훅 경로](../../../services_rs/operator-service/src/) -
+- 웹훅 경로 (Python 버전이며, 지금은 Core가 `/api/v1/ingress/azure-monitor-alert`를 제공) -
   Starlette `POST /webhook/azure-monitor`. HMAC-SHA256 검증, 256 KiB 본문 상한,
   영속 제안 outbox 및 정규화된 Resource id를 키로 사용하는 유입 토픽 직접 게시를 제공합니다.
 - [Terraform 모듈](../../../infra/modules/observability/metric-alert-rules/main.tf) -
@@ -174,10 +198,8 @@ module "aks_cpu_alert" {
 }
 ```
 
-FDAI 경로는 `Authorization: Bearer <FDAI_AZURE_MONITOR_WEBHOOK_TOKEN>`을 요구합니다.
-Shipped 액션 그룹 웹훅 receiver는 이 헤더를 추가하지 않으므로 포크는 토큰을 주입하는
-trusted proxy 또는 Entra-authenticated secure-webhook 어댑터를 액션 그룹과
-`https://<fdai-endpoint>/webhook/azure-monitor` 사이에 둬야 합니다.
+Rust 주소를 쓰려면 액션 그룹의 웹훅 수신기에서 Entra ID 인증을 켜고, 그때 Azure가 사용하는 ID를
+`FDAI_EVENTGRID_AAD_OBJECT_ID`에 지정합니다. 이 주소는 고정 토큰을 받지 않습니다.
 
 ## Push 경로 #2 - Diagnostic Setting -> Event 허브 -> Kafka (~15~60s)
 
@@ -307,11 +329,9 @@ Forseti는 이후 권한을 낮출 수 있습니다. 누락되거나 오래되�
 필요하고 경로 #1은 인증 브리지도 필요합니다.
 ## 아직 배송 안 됨
 
-- **경로 #1 외부 액션 그룹 수신기.** FDAI 쪽 HMAC 브리지는 구현되어 있지만 shipped
-  액션 그룹 웹훅은 Bearer 헤더를 추가하지 않습니다. 포크는 토큰을 주입하는 trusted
-  proxy 또는 Entra-authenticated secure 웹훅 연결을 제공해야 합니다.
+- **맨 위 상태 설명에서 Rust에 아직 없다고 한 모든 항목.**
 
-관리형 경보 규칙 작성 파이프라인은 이제 push 전송과 별도로 제공됩니다. 배포는 검토된 정적
+관리형 경보 규칙 작성 파이프라인은 Python 버전에서 push 전송과 별도로 제공했습니다. 배포는 검토된 정적
 임계값 경보를
 [`rule-catalog/metric-alerts/`](../../../rule-catalog/metric-alerts/README.md)에 나열하고,
 `alert_rule_authoring_cli` 생성기는 이를 경로 #1 Terraform 모듈의 입력으로 만듭니다. 각
