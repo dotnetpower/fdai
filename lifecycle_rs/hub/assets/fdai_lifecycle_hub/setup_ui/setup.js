@@ -953,9 +953,9 @@
     reviewTargetNetwork: "Network isolation",
     networkAccessLabel: "Network isolation & Private Endpoints",
     networkAccessAria: "Network isolation mode",
-    netModePublicTitle: "Public (default)",
+    netModePublicTitle: "Public",
     netModePublicDesc: "Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.",
-    netModePrivateBackendsTitle: "Private Backends (PE)",
+    netModePrivateBackendsTitle: "Private Backends (PE, recommended)",
     netModePrivateBackendsDesc: "Private Endpoints for ACR, PostgreSQL and Storage, and an internal-only Console. An AKS API server stays public.",
     netModeFullPrivateTitle: "Full Private (Closed Network)",
     netModeFullPrivateDesc: "Private Backends plus a private AKS API server. Requires VPN, Bastion or a peered VNet.",
@@ -1548,8 +1548,8 @@
     reviewTargetNetwork: "네트워크 격리 (Private Endpoint)",
     networkAccessLabel: "네트워크 격리 및 Private Endpoint",
     networkAccessAria: "네트워크 격리 모드",
-    netModePublicTitle: "공개 기본 (Public)",
-    netModePublicDesc: "기존 기본 구성. ACA 자체 호스팅 NFS 스토리지에만 Private Endpoint를 생성합니다.",
+    netModePublicTitle: "공개 (Public)",
+    netModePublicDesc: "가장 간단한 구성입니다. ACA 자체 호스팅 NFS 스토리지에만 Private Endpoint를 생성합니다.",
     netModePrivateBackendsTitle: "백엔드 Private Endpoint (권장)",
     netModePrivateBackendsDesc: "ACR·PostgreSQL·스토리지를 Private Endpoint로 연결하고 콘솔은 내부 전용으로 배포합니다. AKS API 서버는 공개로 유지됩니다.",
     netModeFullPrivateTitle: "완전 폐쇄망 (Full Private)",
@@ -3723,6 +3723,13 @@
   }
   function renderNetworkTestSteps(test) {
     for (const id of ["network-test-live", "network-test-now", "network-test-bar"]) $(id).hidden = !test;
+    const live = $("network-test-live"), run = test ? String(test.job?.started_at || "running") : "";
+    // Each test opens its steps and log once. After that, the operator decides.
+    if (live.dataset.run !== run) {
+      live.dataset.run = run;
+      live.open = Boolean(run);
+      if (run) requestAnimationFrame(() => live.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+    }
     if (!test) return;
     const steps = networkTestSteps(test.progress);
     const at = steps.findIndex(step => step.state === "active");
@@ -3795,10 +3802,10 @@
     const results = $("network-test-results");
     // Before the test, the failed preflight rows above are the whole result.
     results.hidden = checks.length === 0 || blockers.length > 0;
-    // The rows open by themselves only when nothing else on the page explains the result.
+    // The rows open while they arrive, and afterwards only when nothing else on the page explains the result.
     if (results.dataset.state !== net.labelKey) {
       results.dataset.state = net.labelKey;
-      results.open = net.labelKey === "networkTestUnverified";
+      results.open = net.running || net.labelKey === "networkTestUnverified";
     }
     setText("network-test-results-summary", `${text(net.running ? "networkTestResultsLive" : "networkTestResults")} (${tally})`);
     const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
@@ -6158,6 +6165,10 @@
       const privateNetOk = isPrivateNetworkValidNow(runtimeVal);
       $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
         (!isHub && Boolean(observeInputError(getObserveInputs())));
+      // A private network is the default and needs an outbound path, so say why the button waits.
+      const egressErr = fresh && hasAccounts ? egressInputError(getSelectedNetworkMode(), getEgressInputs()) : "";
+      $("install-reason").hidden = $("install").hidden || !egressErr;
+      setText("install-reason", egressErr ? text(egressErr) : "");
     }
     $("refresh").disabled = loading;
     const canLaunch = available && !launchPreparing && !testing && Boolean(reviewCurrent() || isDryRunSuccess(status));
@@ -8401,6 +8412,9 @@
     $("console-owner-id").addEventListener("input", () => { consoleOwnerEdited = true; syncConsoleOwner(); }, listenerOpts);
     $("console-owner-id").addEventListener("change", () => { checkConsoleOwner(); }, listenerOpts);
   }
+  $("install-reason").addEventListener("click", () => {
+    focusEgressProblem(egressInputError(getSelectedNetworkMode(), getEgressInputs()));
+  }, listenerOpts);
   if ($("egress-mode")) $("egress-mode").addEventListener("change", () => { preselectHub(); egressEdited(); }, listenerOpts);
   for (const [id, part] of [["hub-vnet-id", "vnet"], ["egress-next-hop-ip", "hop"]]) {
     if ($(id)) $(id).addEventListener("input", () => { hubManual[part] = true; egressEdited(); }, listenerOpts);
@@ -8777,6 +8791,13 @@
   }
 
   // A collapsed section can hold the field, and a hidden field cannot take the focus.
+  function focusEgressProblem(egressErr) {
+    const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
+      : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"]
+      : egressErr === "invalidPeeringName" ? (isPeeringName(getEgressInputs().fdai_peering_name) ? ["hub-peering-name"] : ["fdai-peering-name"])
+      : ["egress-mode", "egress-mode"];
+    focusField($(input)?.closest("[hidden]") ? picker : input);
+  }
   function focusField(id) {
     const field = $(id);
     for (let box = field?.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
@@ -8891,11 +8912,7 @@
       const egressErr = egressInputError(networkAccessMode, getEgressInputs());
       if (egressErr) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text(egressErr); }
-        const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
-          : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"]
-          : egressErr === "invalidPeeringName" ? (isPeeringName(getEgressInputs().fdai_peering_name) ? ["hub-peering-name"] : ["fdai-peering-name"])
-          : ["egress-mode", "egress-mode"];
-        focusField($(input)?.closest("[hidden]") ? picker : input);
+        focusEgressProblem(egressErr);
         return;
       }
       if (acceptsAllowedCidrs() && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {

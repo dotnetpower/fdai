@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: d3fe9397830baa440a0e24c81989a67462feef0e
+translation_source_sha: e0a5aaae7b5bfaaffe87a901bde7cf2dd4475d3b
 translation_revised: 2026-12-28
 ---
 # Lifecycle Hub Bootstrap
@@ -53,7 +53,7 @@ fdai-hub start \
 하며, 카탈로그 콘텐츠가 이 신뢰 루트를 대체할 수 없습니다.
 
 시작 명령은 `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
-`--network-mode public|private-backends|full-private`, `--mode production|test` 옵션을 지원하며
+`--network-mode public|private-backends|full-private`(기본값: `private-backends`), `--mode production|test` 옵션을 지원하며
 컴퓨팅과 PostgreSQL을 같은 Azure 리전에 배치합니다.
 `/setup` 화면에서도 계획 승인 전에 [네트워크 격리 프로필](#사설-네트워크-프로필)을 선택할 수 있습니다.
 원격 Hub 모드가 활성화되면 `/setup`과 `/setup/api/*`는 기본 차단(fail-closed) 상태를 유지합니다.

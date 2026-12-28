@@ -1773,7 +1773,6 @@ mod tests {
 
     #[tokio::test]
     async fn setup_api_support_log_returns_compact_masked_snapshot() {
-        use crate::hub_routes::build_lifecycle_hub_router_with_state;
         use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
         use fdai_http_runtime::hyper::body::Bytes;
         use fdai_http_runtime::hyper::Request as HyperRequest;
@@ -1781,7 +1780,7 @@ mod tests {
         use fdai_http_runtime::hyper_util::rt::TokioExecutor;
 
         let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        let app = build_lifecycle_hub_router_with_state(hub);
+        let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, crate::hub_bootstrap::BootstrapDefaults::public_network());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let srv = tokio::spawn(async move {

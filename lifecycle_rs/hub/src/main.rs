@@ -340,7 +340,7 @@ async fn main() {
                 std::process::exit(2);
             }
             other => {
-                // An ignored typo in `--network-mode` would start a public installation.
+                // An ignored typo in `--network-mode` would plan another network mode than the operator asked for.
                 if is_bootstrap_start && other.starts_with('-') && !SERVER_OPTIONS.contains(&other) {
                     eprintln!("fdai-hub: unknown option '{other}'. Run 'fdai-hub --help' for the supported options.");
                     std::process::exit(2);

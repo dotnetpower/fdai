@@ -416,14 +416,14 @@ const e=`<!doctype html>
                   <div class="field field--full" id="network-access-field">
                     <label class="field-label" data-i18n="networkAccessLabel">Network isolation &amp; Private Endpoints</label>
                     <div class="net-mode-grid" role="radiogroup" aria-label="Network isolation mode" data-i18n-aria-label="networkAccessAria">
-                      <label class="seg-card net-card is-selected">
-                        <input type="radio" name="network-access-mode" value="public" checked>
-                        <span class="seg-card-head"><strong data-i18n="netModePublicTitle">Public (default)</strong></span>
+                      <label class="seg-card net-card">
+                        <input type="radio" name="network-access-mode" value="public">
+                        <span class="seg-card-head"><strong data-i18n="netModePublicTitle">Public</strong></span>
                         <span class="seg-card-desc" data-i18n="netModePublicDesc">Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.</span>
                       </label>
-                      <label class="seg-card net-card">
-                        <input type="radio" name="network-access-mode" value="private-backends">
-                        <span class="seg-card-head"><strong data-i18n="netModePrivateBackendsTitle">Private Backends (PE)</strong></span>
+                      <label class="seg-card net-card is-selected">
+                        <input type="radio" name="network-access-mode" value="private-backends" checked>
+                        <span class="seg-card-head"><strong data-i18n="netModePrivateBackendsTitle">Private Backends (PE, recommended)</strong></span>
                         <span class="seg-card-desc" data-i18n="netModePrivateBackendsDesc">Private Endpoints for ACR, PostgreSQL and Storage, and an internal-only Console. An AKS API server stays public.</span>
                       </label>
                       <label class="seg-card net-card">
@@ -1377,6 +1377,7 @@ const e=`<!doctype html>
             <span id="wizard-next-label" data-i18n="navNext">Next</span>
             <span aria-hidden="true">→</span>
           </button>
+          <button id="install-reason" type="button" class="link-btn" hidden></button>
           <button id="install" type="submit" form="install-form" aria-describedby="prepare-help" data-i18n="prepare" hidden>Next: Review plan →</button>
         </div>
       </div>

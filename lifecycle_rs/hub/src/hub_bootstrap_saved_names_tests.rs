@@ -100,7 +100,7 @@ fn plan() -> Value {
 async fn names_and_region_of_a_plan_return_after_the_hub_is_installed_again() {
     let dir = TempDir::new();
     {
-        let hub = TestHub::start(&dir.0, BootstrapDefaults::from_env()).await;
+        let hub = TestHub::start(&dir.0, BootstrapDefaults::public_network()).await;
         assert_eq!(hub.profile().await["names_restored"], false);
         let planned = hub.action("install", plan()).await;
         assert_eq!(planned["names_restored"], false);
@@ -112,7 +112,7 @@ async fn names_and_region_of_a_plan_return_after_the_hub_is_installed_again() {
     let saved = std::fs::read_to_string(dir.0.join(FILE_NAME)).unwrap();
     assert!(!saved.contains("subscription") && !saved.contains("tenant"), "{saved}");
 
-    let hub = TestHub::start(&dir.0, BootstrapDefaults::from_env()).await;
+    let hub = TestHub::start(&dir.0, BootstrapDefaults::public_network()).await;
     let profile = hub.profile().await;
     assert_eq!(profile["names_restored"], true);
     assert_eq!(profile["region"], "japaneast");
@@ -137,14 +137,14 @@ async fn names_and_region_of_a_plan_return_after_the_hub_is_installed_again() {
     assert_eq!(defaults["naming"]["org_code"], "");
     assert!(!dir.0.join(FILE_NAME).exists());
     drop(hub);
-    let hub = TestHub::start(&dir.0, BootstrapDefaults::from_env()).await;
+    let hub = TestHub::start(&dir.0, BootstrapDefaults::public_network()).await;
     assert_eq!(hub.profile().await["names_restored"], false);
 }
 
 #[tokio::test]
 async fn a_plan_with_default_names_forgets_the_earlier_ones() {
     let dir = TempDir::new();
-    let hub = TestHub::start(&dir.0, BootstrapDefaults::from_env()).await;
+    let hub = TestHub::start(&dir.0, BootstrapDefaults::public_network()).await;
     hub.action("configure", plan()).await;
     assert!(dir.0.join(FILE_NAME).exists());
     hub.action("configure", json!({"network_access_mode": "public"})).await;
@@ -172,7 +172,7 @@ fn values_from_the_start_command_win_over_saved_names() {
         "naming": {"org_code": "acme", "overrides": {"resource_group": "rg-old", "acr": "acmecr1"}},
     })
     .to_string();
-    let mut defaults = BootstrapDefaults::from_env();
+    let mut defaults = BootstrapDefaults::public_network();
     defaults.region = String::from("westus3");
     defaults.resource_group = Some(String::from("rg-start"));
     let mut s = session_with(&dir.0, &file, defaults);
@@ -182,7 +182,7 @@ fn values_from_the_start_command_win_over_saved_names() {
     assert_eq!(s.naming.org_code, "acme");
 
     // A new installation after a finished one keeps the rules only.
-    let mut s = session_with(&dir.0, &file, BootstrapDefaults::from_env());
+    let mut s = session_with(&dir.0, &file, BootstrapDefaults::public_network());
     restore(&mut s, false);
     assert_eq!((s.region.as_str(), s.naming.org_code.as_str()), ("japaneast", "acme"));
     assert!(s.resource_group.is_none() && s.vnet_name.is_none() && s.naming.overrides.is_empty());
@@ -192,12 +192,12 @@ fn values_from_the_start_command_win_over_saved_names() {
 fn a_damaged_or_unsafe_file_never_stops_setup() {
     let dir = TempDir::new();
     for file in ["", "not json", "[]", &"x".repeat(70_000)] {
-        let mut s = session_with(&dir.0, file, BootstrapDefaults::from_env());
+        let mut s = session_with(&dir.0, file, BootstrapDefaults::public_network());
         restore(&mut s, true);
         assert!(!s.saved_names.restored && is_default(&s), "{:.20}", file);
     }
     let bad = json!({"region": "$(id)", "resource_group": "a b;c", "vnet_name": "../x", "naming": {"org_code": "A;rm"}}).to_string();
-    let mut s = session_with(&dir.0, &bad, BootstrapDefaults::from_env());
+    let mut s = session_with(&dir.0, &bad, BootstrapDefaults::public_network());
     restore(&mut s, true);
     assert!(!s.saved_names.restored && is_default(&s));
 }

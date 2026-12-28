@@ -1859,7 +1859,6 @@ mod tests {
 
     #[tokio::test]
     async fn setup_syncs_entra_session_decline_clears_request_id_and_session_route_ok() {
-        use crate::hub_routes::build_lifecycle_hub_router_with_state;
         use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
         use fdai_http_runtime::hyper::body::Bytes;
         use fdai_http_runtime::hyper::Request as HyperRequest;
@@ -1876,7 +1875,7 @@ mod tests {
                 signed_in_at: String::from("2026-12-06T00:00:00Z"),
             });
         }
-        let app = build_lifecycle_hub_router_with_state(hub);
+        let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, crate::hub_bootstrap::BootstrapDefaults::public_network());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let srv = tokio::spawn(async move {

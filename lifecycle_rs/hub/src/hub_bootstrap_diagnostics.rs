@@ -244,7 +244,7 @@ pub(super) async fn handle_setup_api_preflight(
                 "private-backends" if internal_ingress => String::from("백엔드 Private Endpoint (ACR Premium PE + DB/스토리지 PE · 내부 전용 콘솔, VPN 또는 연결된 네트워크 필요)"),
                 "private-backends" => String::from("백엔드 Private Endpoint (ACR Premium PE + DB/스토리지 PE · 기존 콘솔 HTTPS 진입점 유지 + Easy Auth)"),
                 "full-private" => String::from("완전 폐쇄망 (백엔드 PE + 콘솔 내부 전용 진입점 · VPN/Bastion/VNet 접속 필요)"),
-                _ => String::from("공개 기본 프로필 (하위 호환)"),
+                _ => String::from("공개 프로필"),
             },
         }),
         json!({

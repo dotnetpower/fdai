@@ -1541,7 +1541,6 @@ Target: rg-fdai-prod
 
     #[tokio::test]
     async fn setup_api_validates_persists_and_reviews_azure_resource_tags() {
-        use crate::hub_routes::build_lifecycle_hub_router_with_state;
         use crate::hub_state::LifecycleHubState;
         use fdai_http_runtime::axum::http::StatusCode;
         use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
@@ -1551,7 +1550,7 @@ Target: rg-fdai-prod
         use fdai_http_runtime::hyper_util::rt::TokioExecutor;
 
         let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-        let app = build_lifecycle_hub_router_with_state(hub);
+        let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, crate::hub_bootstrap::BootstrapDefaults::public_network());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let srv = tokio::spawn(async move {

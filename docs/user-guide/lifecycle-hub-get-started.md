@@ -533,7 +533,7 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - Choose the **Target subscription**. The active Azure CLI subscription is the default.
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
-   - Select the network isolation mode. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
+   - Select the network isolation mode. **Private Backends** (Private Endpoints and an internal-only Console) is selected by default; people reach the Console over a VPN, Bastion, or a peered VNet. Select **Public** for a Console that opens from the internet, and for an existing installation that is public, because its mode cannot change. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
    - In the same **Network** group, set the name and range of the FDAI VNet. A private mode always shows both fields; leave the range empty and the installation assigns a free /24 automatically. The hub check shows it as a warning, because Azure does not know the ranges of your on-premises network. Public access shows the defaults in one line that you can open.
    - Select the **Scope to grant read access**: a management group (default: root), the installation subscription only, or selected resource groups. This is the most that FDAI can read. You choose what it monitors later, in the Console under **Settings** > **Monitoring Scope**. If your account cannot grant a role, the installation continues and shows the commands for an administrator.
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. With a custom rule, the same card has fields for the abbreviations of subnets, private endpoints, private service connections, and the storage account, such as `sbn` instead of `snet`; **All abbreviations** opens the rest. If you change an abbreviation in a single name, the wizard offers to use it for all names of that type. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
@@ -909,7 +909,7 @@ az group delete --name "$FDAI_RG"
 | `--region` / `FDAI_BOOTSTRAP_REGION` | `koreacentral` | Default Azure region (for example `koreacentral`, `eastus2`). |
 | `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | Initial UI language (`en` or `ko`). |
 | `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | Initial compute runtime (`aca` or `aks`). |
-| `--network-mode` | `public` | Network isolation: `public`, `private-backends` or `full-private`. |
+| `--network-mode` | `private-backends` | Network isolation: `public`, `private-backends` or `full-private`. |
 | `--egress-mode` | none | Outbound path of a private network: `udr` or `nat`. Required for a new private installation. |
 | `--hub-vnet-id` | none | Hub VNet resource ID. Can be selected in Step 2 instead. A plan needs it with `udr`; it is optional with `nat`. |
 | `--egress-next-hop-ip` | none | Private IP of the hub load balancer or firewall, for `udr`. Can be selected in Step 2 instead. |

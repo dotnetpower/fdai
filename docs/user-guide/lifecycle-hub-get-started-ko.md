@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 5ad71b2210198bbdbfeb96cd871570a4eaa87865
+translation_source_sha: a3e6e97ee7af5d6ab70114a87f8fc404659530eb
 translation_revised: 2026-12-28
 ---
 
@@ -536,7 +536,7 @@ VM의 관리 ID처럼 설치를 실행한 계정에 Microsoft Graph 권한이 �
    - **대상 구독**을 선택합니다. 기본값은 현재 Azure CLI 구독입니다.
    - 배포할 대상(**FDAI 관리 콘솔** 또는 **상시 Lifecycle Hub (ACA)**)을 선택합니다.
    - 런타임(**ACA** 또는 **AKS**)과 동일 리전 저장소(**자체 호스팅 PostgreSQL 16** / **Azure Files 내구성 상태** 또는 **관리형 PostgreSQL Flexible Server**)를 선택합니다.
-   - 네트워크 격리 모드를 선택합니다. 사설 모드에는 아웃바운드 경로도 필요합니다. [공인 IP 없이 사설망에 설치하기](#공인-ip-없이-사설망에-설치하기)를 참고하세요.
+   - 네트워크 격리 모드를 선택합니다. 기본값은 **백엔드 Private Endpoint**이며, 콘솔은 VPN, Bastion 또는 피어링된 VNet에서만 열립니다. 인터넷에서 열리는 콘솔이 필요하거나, 이미 공개로 설치한 환경을 다시 설치한다면 **공개**를 선택하세요. 설치된 환경의 모드는 바꿀 수 없습니다. 사설 모드에는 아웃바운드 경로도 필요합니다. [공인 IP 없이 사설망에 설치하기](#공인-ip-없이-사설망에-설치하기)를 참고하세요.
    - 같은 **네트워크** 그룹에서 FDAI VNet의 이름과 대역을 정합니다. 사설 모드에서는 두 칸이 항상 보이며, 대역을 비워 두면 설치할 때 빈 /24 대역을 자동으로 할당합니다. 사내망에서 쓰는 대역은 Azure에서 알 수 없으므로 허브 연결 확인에는 주의로 표시됩니다. 공개 모드에서는 기본값을 한 줄로 보여 주고 필요할 때 펼칠 수 있습니다.
    - **읽기 권한을 부여할 범위**를 선택합니다. 관리 그룹(기본값: 루트), 설치 구독만, 선택한 리소스 그룹 중 하나입니다. FDAI가 읽을 수 있는 최대 범위이며, 실제로 관제할 대상은 설치 후 콘솔의 **설정** > **관제 범위**에서 고릅니다. 역할을 부여할 수 없는 계정이어도 설치는 계속되고 관리자가 실행할 명령을 보여 줍니다.
    - 콘솔 배포 시 **조직(Prefix) · 리소스 명명 규칙** 카드에서 **기본 CAF**, **조직 표준**, 또는 **커스텀 템플릿**을 선택해 생성 전 리소스 이름을 검증합니다. 조직 규칙을 쓰면 같은 카드에서 서브넷, Private Endpoint, Private Service 연결, 스토리지 계정의 약어를 바로 바꿀 수 있습니다(예: `snet` 대신 `sbn`). 나머지 약어는 **전체 약어 보기**에 있습니다. 이름 하나에서 약어를 바꾸면 같은 종류의 이름에 모두 적용할지 마법사가 묻습니다. 상시 Lifecycle Hub 배포 시에는 필요에 따라 **상시 Hub 세부 설정**을 열어 Container App 이름, 이미지, 또는 인라인 Entra 운영자 인증을 지정할 수 있습니다.
@@ -909,7 +909,7 @@ az group delete --name "$FDAI_RG"
 | `--region` / `FDAI_BOOTSTRAP_REGION` | `koreacentral` | 기본 Azure 리전 (예: `koreacentral`, `eastus2`). |
 | `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | 초기 UI 언어 (`en` 또는 `ko`). |
 | `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | 초기 컴퓨트 런타임 (`aca` 또는 `aks`). |
-| `--network-mode` | `public` | 네트워크 격리: `public`, `private-backends`, `full-private`. |
+| `--network-mode` | `private-backends` | 네트워크 격리: `public`, `private-backends`, `full-private`. |
 | `--egress-mode` | 없음 | 사설망의 아웃바운드 경로: `udr` 또는 `nat`. 새 사설망 설치에 필수입니다. |
 | `--hub-vnet-id` | 없음 | 허브 VNet 리소스 ID. 마법사 2단계에서 선택해도 됩니다. `udr` 계획에는 필요하고 `nat`에서는 선택 사항입니다. |
 | `--egress-next-hop-ip` | 없음 | `udr`에 사용할 허브 로드 밸런서 또는 방화벽의 사설 IP. 마법사 2단계에서 선택해도 됩니다. |

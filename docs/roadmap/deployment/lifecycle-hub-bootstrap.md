@@ -50,7 +50,7 @@ installations, supply your independently trusted Ed25519 Release public key via
 never replaces that trust root.
 
 The launcher accepts `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
-`--network-mode public|private-backends|full-private`, and `--mode production|test`, keeping
+`--network-mode public|private-backends|full-private` (default: `private-backends`), and `--mode production|test`, keeping
 compute and PostgreSQL co-located in the same Azure region.
 In `/setup`, operators can also select the
 [network isolation profile](#private-network-profiles) before plan approval.

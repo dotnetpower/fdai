@@ -2280,6 +2280,33 @@ test("the always-on Hub takes no name of the FDAI plan, and each target keeps it
   await expect(page.locator("#naming-org")).toHaveValue("acme");
 });
 
+test("private endpoints are the default, and the plan button says what it waits for", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends" } });
+  await app.open();
+  await expect(page.locator('input[name="network-access-mode"][value="private-backends"]')).toBeChecked();
+  const reason = page.locator("#install-reason");
+  await expect(page.locator("#install")).toBeDisabled();
+  await expect(reason).toHaveText("Choose an outbound path for the private network.");
+  await reason.click();
+  await expect(page.locator("#egress-mode")).toBeFocused();
+
+  await page.locator("#egress-mode").selectOption("udr");
+  await expect(reason).toHaveText("Select the hub VNet, or enter its resource ID.");
+  await page.locator("#egress-mode").selectOption("nat");
+  await expect(reason).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.payload).toMatchObject({ network_access_mode: "private-backends", egress_mode: "nat" });
+});
+
+test("public access needs no outbound path", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends" } });
+  await app.open();
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(page.locator("#install-reason")).toBeHidden();
+  await expect(page.locator("#install")).toBeEnabled();
+});
+
 test("a global name that Azure refuses stops the plan at its field", async ({ page }) => {
   const app = await fixture(page, idle());
   const answer = (key: string, name: string, state: string, detail = "") => ({ key, name, state, detail, detail_ko: detail });
@@ -3044,9 +3071,13 @@ test("the network test is recommended, creates resources only after confirmation
   await expect(note).toContainText("To deploy now, stop the test.");
   await expect(page.locator("#network-test-stop")).toBeVisible();
   await expect(ask).toBeHidden();
+  // The steps, the log and the arriving results open by themselves, and stay as the operator leaves them.
+  await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
+  await expect(page.locator("#network-test-list li")).toBeVisible();
+  await page.locator("#network-test-live > summary").click();
+  await app.refresh();
   await expect(page.locator("#network-log-slot #live-console")).toBeHidden();
   await page.locator("#network-test-live > summary").click();
-  await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
   await expect(page.locator("#network-test-steps li")).toHaveCount(9);
   await expect(page.locator('#network-test-steps li[data-state="done"]')).toHaveCount(7);
   await expect(page.locator("#network-test-list li")).toHaveText([/ghcr\.io · Pass/]);
@@ -3575,7 +3606,6 @@ test.describe("the screens of a started installation", () => {
     await expect(page.locator("#run-heading")).toHaveText("The installation stopped at stage 6");
     await expect(page.locator("#failure-diag-heading")).toHaveText("The container image could not be downloaded");
     for (const id of ["#resume", "#recovery-edit", "#reset", "#inspect"]) await expect(page.locator(id)).toBeDisabled();
-    await page.locator("#network-test-live > summary").click();
     await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
 
     // The page polls while the test runs, so the blocked address appears without a refresh.

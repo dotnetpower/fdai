@@ -127,7 +127,7 @@ fn resource_group_validation_and_default_naming_work() {
 #[tokio::test]
 async fn bootstrap_router_enforces_sec_fetch_csrf_replay_nonce_and_strict_decision() {
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {
@@ -390,7 +390,7 @@ async fn resource_group_validation_preflight_and_rollback_stay_aligned_with_depl
 
     // Preflight and rollback-plan must surface the configured custom resource group.
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {
@@ -520,7 +520,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
 
     // Verify POST /setup/api/actions rejects malformed subscription_id with 422.
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {
@@ -622,7 +622,7 @@ fn plan_details_include_vnet_and_cli_flags() {
 #[tokio::test]
 async fn setup_api_flows_vnet_name_and_cidr_through_review_preflight_and_rejects_invalid() {
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {
@@ -996,7 +996,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
 
     // 5. POST /setup/api/naming/preview returns all resources + fixed Private DNS zone.
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {
@@ -1127,7 +1127,7 @@ fn release_version_validation_and_newest_semver_ordering_work() {
 #[tokio::test]
 async fn custom_naming_stays_consistent_across_status_review_and_preflight_with_toolchain_meta() {
     let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {
@@ -1304,7 +1304,7 @@ fn always_on_lifecycle_hub_exec_spec_and_validation_enforces_phase1_and_phase2_c
 #[tokio::test]
 async fn setup_api_supports_always_on_lifecycle_hub_plan_and_phase2_entra_handoff() {
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {
@@ -1665,7 +1665,7 @@ async fn setup_api_flows_private_endpoint_mode_through_plan_digest_and_dry_run()
     let (st_code, st_json) = send("GET", "/setup/api/status", vec![], None).await;
     assert_eq!(st_code, StatusCode::OK);
     let csrf = st_json["csrf_token"].as_str().unwrap().to_string();
-    assert_eq!(st_json["guided_profile"]["network_access_mode"], "public");
+    assert_eq!(st_json["guided_profile"]["network_access_mode"], "private-backends");
 
     // 1. Naming preview with private-backends includes ACR + PG PEs and subnet_pe.
     let (prev_code, preview) = send(
@@ -1912,7 +1912,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
 
     // 3. Setup API validates console_entra_app_id and enforces 409 on verify_handoff when idle.
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let app = build_lifecycle_hub_router_with_state(hub);
+    let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, BootstrapDefaults::public_network());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let srv = tokio::spawn(async move {

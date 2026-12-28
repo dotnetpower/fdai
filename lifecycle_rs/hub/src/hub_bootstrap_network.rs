@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// A new installation has no public ingress unless the operator chooses it. Retained plans without
+/// a mode are older and stay `public`.
+pub(super) const DEFAULT_NETWORK_ACCESS_MODE: &str = "private-backends";
+
 pub(super) struct NetworkDefaults {
     pub network_access_mode: String,
     pub private_dns_mode: String,
@@ -16,7 +20,7 @@ pub(super) fn load_network_defaults_from_env() -> NetworkDefaults {
         network_access_mode: std::env::var("FDAI_BOOTSTRAP_NETWORK_MODE")
             .ok()
             .and_then(|s| validate_network_access_mode(&s).ok())
-            .unwrap_or_else(|| String::from("public")),
+            .unwrap_or_else(|| String::from(DEFAULT_NETWORK_ACCESS_MODE)),
         private_dns_mode: std::env::var("FDAI_BOOTSTRAP_PRIVATE_DNS_MODE")
             .ok()
             .and_then(|s| validate_private_dns_mode(&s).ok())
@@ -33,6 +37,14 @@ pub(super) fn load_network_defaults_from_env() -> NetworkDefaults {
     }
 }
 
+#[cfg(test)]
+impl BootstrapDefaults {
+    /// For tests that plan without a network choice. The real default needs an outbound path.
+    pub(crate) fn public_network() -> Self {
+        Self { network_access_mode: String::from("public"), ..Self::from_env() }
+    }
+}
+
 pub(super) fn apply_network_target_fields(
     guard: &mut BootstrapSessionState,
     payload: &Map<String, Value>,
@@ -40,7 +52,7 @@ pub(super) fn apply_network_target_fields(
 ) -> Result<(), &'static str> {
     if let Some(raw_net) = payload.get("network_access_mode") {
         guard.network_access_mode = if raw_net.is_null() {
-            String::from("public")
+            String::from(DEFAULT_NETWORK_ACCESS_MODE)
         } else if let Some(raw) = raw_net.as_str() {
             validate_network_access_mode(raw)?
         } else {
