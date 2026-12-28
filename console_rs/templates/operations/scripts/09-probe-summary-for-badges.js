@@ -283,10 +283,11 @@
           const vrHost = panelId === "vulnerability-risk" ? document.getElementById("vrFilterCollapseHost") : null;
           const blHost = panelId === "configuration-baselines" ? document.getElementById("blFilterCollapseHost") : null;
           const hilHost = panelId === "hil-queue" ? document.getElementById("hilFilterCollapseHost") : null;
-          const popHost = vrHost || blHost || aqHost || hilHost;
+          const csHost = panelId === "code-security" ? document.getElementById("csFilterCollapseHost") : null;
+          const popHost = vrHost || blHost || aqHost || hilHost || csHost;
           if (popHost) {
             popHost.replaceChildren(detailsEl);
-            const conf = vrHost ? document.getElementById("vrConfRow") : null;
+            const conf = vrHost ? document.getElementById("vrConfRow") : csHost ? document.getElementById("csMoreFilters") : null;
             if (conf) bar.append(conf);
             document.addEventListener("click", (ev) => {
               if (detailsEl.open && ev.target instanceof Node && !popHost.contains(ev.target)) {
@@ -310,7 +311,7 @@
       if (isCollapsedDetails) {
         const detailsEl = panel.querySelector("[data-ops-filter-collapse]");
         const summaryEl = panel.querySelector("[data-ops-filter-collapse-summary]");
-        if (detailsEl && collapseActiveCount > 0 && !detailsEl.open && panelId !== "vulnerability-risk" && panelId !== "hil-queue") {
+        if (detailsEl && collapseActiveCount > 0 && !detailsEl.open && panelId !== "vulnerability-risk" && panelId !== "hil-queue" && panelId !== "code-security") {
           detailsEl.open = true;
         }
         if (summaryEl) {
@@ -370,7 +371,7 @@
       if (opsQueryLocations.get(panelId) !== route) {
         opsQueryLocations.set(panelId, route);
         if (panelId === "hil-queue") hilFilter = "all";
-        if (panelId === "code-security") { csSev = csLang = "all"; csPage = 1; }
+        if (panelId === "code-security") { csSev = csLang = csRepo = csExp = "all"; csFocus = ""; csPage = 1; }
         if (panelId === "vulnerability-risk") { vrTier = vrExp = vrConf = "all"; vrPage = 1; }
         if (panelId === "configuration-baselines") { blFilter = "all"; blPage = 1; }
         const scope = opsQueryFilters.get(panelId).scope;
@@ -380,7 +381,7 @@
           if (select) select.value = "all";
         }
         const chipAttrs = { incidents: ["data-inc-filter"], "hil-queue": ["data-hil-filter"],
-          "code-security": ["data-cs-sev", "data-cs-lang"], "vulnerability-risk": ["data-vr-tier", "data-vr-exp", "data-vr-conf"],
+          "code-security": ["data-cs-sev"], "vulnerability-risk": ["data-vr-tier", "data-vr-exp", "data-vr-conf"],
           "configuration-baselines": ["data-bl-filter"] }[panelId] || [];
         for (const attr of chipAttrs) {
           document.querySelectorAll(`[data-panel-id="${panelId}"] [${attr}]`).forEach((chip) => {
@@ -507,32 +508,24 @@
         }
         case "code-security": {
           const urlTab = String(new URLSearchParams(location.search || "").get("tab") || "").trim().toLowerCase();
-          if (urlTab && urlTab !== "issues") {
-            const csInsp = document.getElementById("csInspectorPane");
-            if (csInsp && typeof window.fdaiCloseInlineInspector === "function") {
-              window.fdaiCloseInlineInspector(csInsp);
-            }
-            break;
-          }
-          const hitIdx = CS_ISSUES.findIndex((it) => matchesDeepLinkToken(targetId, [it.id, it.rawAdv, ...(it.advisoryIds || []), it.repo, it.filePath, it.path, it.title]));
-          if (hitIdx >= 0) {
-            const hit = CS_ISSUES[hitIdx];
+          if (urlTab && urlTab !== "issues") break;
+          const hit = CS_ISSUES.find((it) => matchesDeepLinkToken(targetId, [it.id, it.rawAdv, ...(it.advisoryIds || []), it.repo, it.filePath, it.path, it.title]));
+          if (hit) {
             matched = true;
-            prepareOpsDeepLink(panelId, hit);
-            csSev = "all";
-            csLang = "all";
-            csQuery = "";
-            csPage = Math.floor(CS_ISSUES.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / CS_PAGE_SIZE) + 1;
-            const csInp = document.getElementById("csSearchInput");
-            if (csInp) csInp.value = "";
-            document.querySelectorAll("[data-cs-sev]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-sev") === "all"));
-            document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x.getAttribute("data-cs-lang") === "all"));
-            selectedCsId = hit.id;
-            if (typeof window.fdaiSwitchCsEntTab === "function") window.fdaiSwitchCsEntTab("issues");
-            renderCodeSecurity();
-            const sel = `[data-cs-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("csInspectorPane"), document.querySelector(sel));
+            // A new reading keeps the reader's place while the panel of this finding is already open.
+            const reading = selectedCsId === hit.id && Boolean(window.FdaiParts?.drawer.isOpen());
+            if (!reading) {
+              prepareOpsDeepLink(panelId, hit);
+              csSev = csLang = csRepo = csExp = "all";
+              csFocus = csQuery = "";
+              const inp = document.getElementById("csSearchInput");
+              if (inp) inp.value = "";
+              switchCsEntTab("issues", { skipUrl: true, keepDrawer: true });
+              csShowPageOf(hit.id);
+              renderCodeSecurity();
+            }
+            // A reason that is being written must survive a new reading of the same open finding.
+            if (!reading || !csWriting()) openCodeIssue(hit, null);
           }
           break;
         }
@@ -689,7 +682,7 @@
     const opsLastEnvelopes = new Map();
     window.addEventListener("fdai:i18n-ready", () => {
       if (!String(document.documentElement.lang || "").toLowerCase().startsWith("en")) return;
-      ["vulnerability-risk", "configuration-baselines", "alert-quality", "detection-readiness", "hil-queue"].forEach((id) => {
+      ["vulnerability-risk", "configuration-baselines", "alert-quality", "detection-readiness", "hil-queue", "code-security"].forEach((id) => {
         if (opsLastEnvelopes.has(id)) hydrateOperationsPanel(id, opsLastEnvelopes.get(id), { fromPulse: true });
       });
     });

@@ -1031,19 +1031,6 @@
       });
     }
 
-    function bindCsLangButtons() {
-      document.querySelectorAll("[data-cs-lang]").forEach((b) => {
-        b.setAttribute("data-no-float-open", "1");
-        b.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          csLang = b.getAttribute("data-cs-lang") || "all";
-          csPage = 1;
-          document.querySelectorAll("[data-cs-lang]").forEach((x) => x.classList.toggle("is-active", x === b));
-          renderCodeSecurity();
-        });
-      });
-    }
-
     const OPS_LOADING_REASON = "실측 데이터 조회 중...";
     function clearPanelForLive(panelId, reasonMsg) {
       const msg = reasonMsg || "수집된 데이터 없음 (미측정)";
@@ -1093,23 +1080,10 @@
         case "code-security":
         case "vulnerability-risk": {
           replaceArray(CS_ISSUES, []);
-          selectedCsId = "";
-          csLang = "all";
-          const repoSel = document.getElementById("codeSecRepoSelect");
-          if (repoSel) setSelectOptions(repoSel, [], "등록된 저장소 없음 (미수집)");
-          const workerBadge = document.getElementById("codeSecWorkerBadge");
-          if (workerBadge) {
-            workerBadge.className = "cs-badge tone-neutral";
-            workerBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("스캔 이력 미측정"));
-          }
-          const langGrp = document.getElementById("csLangFacetGroup");
-          if (langGrp) {
-            langGrp.replaceChildren(
-              domEl("button", { type: "button", className: "tree-node-btn is-active", attrs: { "data-cs-lang": "all", "data-no-float-open": "1" } }, domEl("span", { text: "모든 언어·도구" }))
-            );
-            bindCsLangButtons();
-          }
+          CS_ENTERPRISE_STATE = null;
+          csUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           renderCodeSecurity();
+          renderCsEntTab();
           VR_BACKEND_SUMMARY = null;
           replaceArray(VR_ITEMS, []);
           selectedVrId = "";
@@ -1263,8 +1237,8 @@
       hilKind = "all";
       hilPage = 1;
       window._opsLiveTilesExpanded = false;
-      csSev = "all";
-      csLang = "all";
+      csSev = csLang = csRepo = csExp = "all";
+      csFocus = "";
       csQuery = "";
       csPage = 1;
       vrTier = "all";

@@ -97,8 +97,11 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
   };
   await load();
   await collect(false);
-  // A tab can bring its own menus, so names found on the way join the queue.
-  const queue = await page.evaluate(findSwitches);
+  // The menus and folds of a tab go before the next tab, because the next tab hides them.
+  const folds = (names) => names.filter((n) => !n.startsWith("BUTTON"));
+  const buttons = (names) => names.filter((n) => n.startsWith("BUTTON"));
+  const first = await page.evaluate(findSwitches);
+  const queue = [...folds(first), ...buttons(first)];
   for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
     await page.evaluate(findSwitches, queue[i]);
     if (!(await page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false))) continue;
@@ -108,7 +111,9 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
       continue;
     }
     await collect(false);
-    for (const name of await page.evaluate(findSwitches)) if (!queue.includes(name)) queue.push(name);
+    const fresh = (await page.evaluate(findSwitches)).filter((name) => !queue.includes(name));
+    queue.splice(i + 1, 0, ...folds(fresh));
+    queue.push(...buttons(fresh));
     await page.keyboard.press("Escape");
   }
   await load();

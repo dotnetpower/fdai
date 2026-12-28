@@ -386,7 +386,7 @@
         gpu: ".ops-gpu-node.is-selected, .ops-gpu-node",
         incidents: "#incListBody .fp-row.is-active, #incListBody .fp-row",
         "hil-queue": "#hilListBody tr",
-        "code-security": "tr.row-active, #csTableBody tr",
+        "code-security": "#csTableBody tr",
         "vulnerability-risk": "tr.row-active, #vrTableBody tr",
         "configuration-baselines": "tr.row-active, #blTableBody tr",
         "alert-quality": "#aqFindingsTableBody tr",

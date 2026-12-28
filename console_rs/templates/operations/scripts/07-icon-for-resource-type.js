@@ -1033,6 +1033,7 @@
           sevLabel: meta.label,
           repo: it.repo || "미확인 저장소",
           commitSha: it.commit_sha || "",
+          imageTarget: it.image_target || "",
           filePath,
           startLine,
           path: locShort,
@@ -1076,41 +1077,11 @@
         };
       });
       replaceArray(CS_ISSUES, csMapped);
-      if (!csMapped.some((c) => c.id === selectedCsId)) selectedCsId = csMapped[0]?.id || "";
+      if (!csMapped.some((c) => c.id === selectedCsId)) selectedCsId = "";
+      csUnreadReason = "";
       window.fdaiRenderCodeSecurityEnterprise?.(d?.enterprise || null);
-
-      const repos = Array.from(new Set(csMapped.map((c) => c.repo).filter((r) => r && r !== "미확인 저장소")));
-      const repoSel = document.getElementById("codeSecRepoSelect");
-      if (repoSel) {
-        setSelectOptions(repoSel, repos.map((r) => ({ value: r, label: r })), "등록된 저장소 없음 (미측정)");
-      }
-      const workerBadge = document.getElementById("codeSecWorkerBadge");
-      if (workerBadge) {
-        const obsAt = d?.latest_observed_at ? shortWhen(d.latest_observed_at) : (csMapped[0]?.time || null);
-        workerBadge.className = `cs-badge tone-${csMapped.length ? "live" : "neutral"}`;
-        workerBadge.replaceChildren(
-          domEl("span", { className: "cs-dot" }),
-          document.createTextNode(obsAt ? `실측 스캔 ${csMapped.length}건 · 최근 관측 ${obsAt}` : "스캔 이력 없음 (미측정)")
-        );
-      }
-      const langGrp = document.getElementById("csLangFacetGroup");
-      if (langGrp) {
-        const langCounts = new Map();
-        csMapped.forEach((c) => {
-          if (!c.lang) return;
-          langCounts.set(c.lang, (langCounts.get(c.lang) || 0) + 1);
-        });
-        const langs = Array.from(langCounts.entries()).sort((a, b) => b[1] - a[1]);
-        if (!langCounts.has(csLang)) csLang = "all";
-        langGrp.replaceChildren(
-          domEl("button", { type: "button", className: `tree-node-btn${csLang === "all" ? " is-active" : ""}`, attrs: { "data-cs-lang": "all", "data-no-float-open": "1" } }, domEl("span", { text: "모든 언어·도구" }), domEl("span", { className: "tab-count", text: String(csMapped.length) })),
-          ...langs.map(([l, cnt]) =>
-            domEl("button", { type: "button", className: `tree-node-btn${csLang === l ? " is-active" : ""}`, attrs: { "data-cs-lang": l, "data-no-float-open": "1" } }, domEl("span", { text: l }), domEl("span", { className: "tab-count", text: String(cnt) }))
-          )
-        );
-        bindCsLangButtons();
-      }
       renderCodeSecurity();
+      renderCsEntTab();
 
       const vrBackend = d?.vulnerability_risk && typeof d.vulnerability_risk === "object" ? d.vulnerability_risk : null;
       VR_BACKEND_SUMMARY = vrBackend;

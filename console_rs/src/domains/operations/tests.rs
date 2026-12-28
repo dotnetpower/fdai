@@ -1882,17 +1882,15 @@ fn hil_queue_expiry_and_plain_korean_invariants() {
 #[test]
 fn security_and_vuln_risk_accuracy_and_plain_korean_invariants() {
     for required in [
-        "보안 이슈 · 도달성",
         "심각도별 현황",
-        "전체 이슈",
-        "코드 보안 · 의존성 점검 목록",
+        "코드 보안 이슈 목록",
         "확인 신뢰도",
         "실행 입증",
         "규칙 검증",
         "교차 확인",
         "스캐너 보고",
-        "사전 검토 수정 팩",
-        "외부 내보내기 차단",
+        "검토용으로 만듦",
+        "외부 전송 막힘",
         "table-layout: fixed; width: 100%;",
         "/^(?:CVE-|GHSA-|CWE-)/i.test(code)",
         "pkgDisplay",
