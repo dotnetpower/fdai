@@ -1000,7 +1000,8 @@
           if (aEl && axis) aEl.value = axis;
           if (vEl && val) vEl.value = val;
           updateAqPreview();
-          showToast(`${hRule(rule)} 항목을 개선 제안 폼에 불러왔습니다.`);
+          showToast(opsTx(`초안에 '${opsRuleText(rule)}' 규칙을 넣었습니다.`, `The rule "${opsRuleText(rule)}" is in the draft.`));
+          document.getElementById("aqDraftCard")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
         });
       });
     }
@@ -1085,13 +1086,7 @@
           VR_BACKEND_SUMMARY = null;
           replaceArray(VR_ITEMS, []);
           selectedVrId = "";
-          const vrUnEl = document.getElementById("vrUnscannedBox");
-          if (vrUnEl) {
-            vrUnEl.replaceChildren(
-              domEl("strong", { text: "커버리지 경계 (미측정)" }),
-              domEl("span", { className: "ops-muted", text: `${msg} (미측정)` })
-            );
-          }
+          vrUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           renderVulnRisk();
           break;
         }
@@ -1099,64 +1094,21 @@
           baselineCoverageFromDb = null;
           replaceArray(BASELINES, []);
           selectedBlId = "";
-          const heading = document.getElementById("blViewHeading");
-          if (heading) heading.textContent = "설정 기준 평가 (실측 조회 중)";
-          const kpiChips = document.getElementById("blKpiChips");
-          if (kpiChips) kpiChips.replaceChildren();
-          const metaCard = document.getElementById("blMetaCard");
-          if (metaCard) {
-            metaCard.replaceChildren(
-              domEl("div", { className: "insp-title", text: "기준선 요약" }),
-              mkKv("활성 세대", "조회 중...", { mono: true }),
-              mkKv("준수 / 이탈", "조회 중..."),
-              mkKv("최근 평가", "조회 중...", { mono: true })
-            );
-          }
+          blUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           renderBaselines();
           break;
         }
         case "alert-quality": {
-          const aqScopeSel = document.getElementById("aqScopeSelect");
-          if (aqScopeSel) setSelectOptions(aqScopeSel, [], "등록된 평가 범위 없음 (미측정)");
-          const aqSupBadge = document.getElementById("aqSuppressionBadge");
-          if (aqSupBadge) {
-            aqSupBadge.className = "cs-badge tone-neutral";
-            aqSupBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`알림 품질: ${msg}`));
-          }
-          const aqAckBadge = document.getElementById("aqAckBadge");
-          if (aqAckBadge) {
-            aqAckBadge.className = "cs-badge tone-neutral";
-            aqAckBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("확인 응답률: 미측정"));
-          }
-          const titleEl = document.getElementById("aqChartTitle");
-          const descEl = document.getElementById("aqChartDesc");
-          const hostEl = document.getElementById("aqChartHost");
-          if (titleEl) titleEl.textContent = "규칙별 실측 알림 전달 · 에피소드 현황";
-          if (descEl) descEl.textContent = "PostgreSQL 알림 품질 평가 리포트 실측 기준입니다. 미수집 일별 시계열은 임의 생성하지 않습니다.";
-          if (hostEl) hostEl.replaceChildren(mkEmptyBox("알림 품질 평가 그래프 미측정", msg));
-          const tbody = document.getElementById("aqFindingsTableBody");
-          if (tbody) {
-            tbody.replaceChildren(
-              domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: msg }))
-            );
-          }
-          const rSel = document.getElementById("aqRuleSelect");
-          if (rSel) setSelectOptions(rSel, [], "선택 가능한 규칙 없음");
-          const vEl = document.getElementById("aqValueInput");
-          if (vEl) vEl.value = "";
-          updateAqPreview();
+          aqUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
+          opsAlertQualityData = null;
+          opsAlertQualityRows = [];
+          replaceArray(AQ_ALERTS, []);
+          hydrateAlertQualityPanel(null);
           break;
         }
         case "detection-readiness": {
-          const sumEl = document.getElementById("detCoverageSummaryItems");
-          if (sumEl) {
-            sumEl.replaceChildren(
-              mkBadge("neutral", `탐지 커버리지: ${msg}`, true),
-              domEl("span", { className: "ops-coverage-item" }, "K8s 커서 ", domEl("strong", { text: "미측정" }))
-            );
-          }
+          detUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           replaceArray(DET_ROWS, []);
-          detSel = { row: 0, col: DET_COLS[0] };
           renderDetectionMatrix();
           break;
         }
@@ -1295,6 +1247,9 @@
       blFilter = "all";
       blPage = 1;
       aqViewMode = "core";
+      aqState = "open";
+      aqAlertPage = 1;
+      aqRulePage = 1;
       syncAqViewChips();
       delivCh = "all";
       wfMode = "all";

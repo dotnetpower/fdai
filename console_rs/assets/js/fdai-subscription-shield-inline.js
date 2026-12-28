@@ -581,21 +581,11 @@
     const badge = document.getElementById("vrViewBadgeShield");
     if (!badge) return;
     const ovData = st.overview?.data || st.overview || {};
-    const cpData = st.chokePoints?.data || st.chokePoints || {};
-    const alData = st.alerts?.data || st.alerts || {};
     if (ovData.measurement_status !== "measured") {
       badge.textContent = tShield("미측정", "N/A");
       return;
     }
-    const cps = entryCount(cpData, "choke_points", "choke_point_count")
-      + entryCount(ovData, "cross_subscription_choke_points", "cross_subscription_choke_point_count");
-    const alerts = entryCount(alData, "alerts", "alert_count");
-    const staleCnt = Number(ovData.stale_subscription_count || 0);
-    const missingCnt = Number(ovData.missing_subscription_count || 0);
-    if (cps > 0) badge.textContent = tShield(`차단점 ${cps}`, `${cps} CP`);
-    else if (alerts > 0) badge.textContent = tShield(`경보 ${alerts}`, `${alerts} alerts`);
-    else if (staleCnt > 0 || missingCnt > 0) badge.textContent = tShield("일부 지연", "Stale");
-    else badge.textContent = tShield("충족", "OK");
+    badge.textContent = count(guardGroups().reduce((n, g) => n + g.items.length, 0));
   }
 
   function openShieldDetailDrawer(detailKey, triggerEl) {
@@ -771,6 +761,360 @@
     );
   }
 
+  /* ---------------- VIEW INSIDE THE VULNERABILITY SCREEN ----------------
+   * Uses the shared parts. The other panels keep the compact card above. */
+
+  /** Plain names of the checks. `path` marks a way in or a live attack; the rest are settings to improve. */
+  const GUARD_KINDS = {
+    "AP-01": { path: true, name: ["인터넷에서 중요 자원까지 닿는 길", "Way from the internet to an important resource"], why: ["밖에서 들어올 수 있는 곳에서 권한을 따라가면 중요한 자원까지 닿습니다.", "From a place that is open to the outside, permissions lead to an important resource."], todo: ["입구의 공용 접근을 끄거나, 중간에 있는 ID의 권한을 줄이세요.", "Turn off public access at the entrance, or reduce the permissions of the identity on the way."] },
+    "AP-02": { name: ["중요 자원의 삭제 보호 없음", "Important resource without delete protection"], why: ["지워지면 되살릴 수 없습니다. Key Vault는 영구 삭제 보호가 꺼져 있습니다.", "Once deleted it cannot be recovered. For Key Vault, purge protection is off."], todo: ["Key Vault의 영구 삭제 보호나 삭제 잠금을 켜세요. 영구 삭제 보호는 켠 뒤에 끌 수 없습니다.", "Turn on Key Vault purge protection or a delete lock. Purge protection cannot be turned off again."] },
+    "AP-03": { path: true, name: ["권한을 스스로 높일 수 있는 길", "Way to raise one's own permissions"], why: ["이 권한이 있으면 자신에게 더 높은 권한을 줄 수 있습니다.", "Whoever holds this permission can grant themselves more."], todo: ["권한을 줄 수 있는 역할을 거두거나 조건을 붙이세요.", "Remove the role that can grant permissions, or add a condition to it."] },
+    "AP-04": { name: ["구독 보호 정책 없음", "Subscription without guard policies"], why: ["위험한 설정을 막는 Azure Policy나 Defender for Cloud가 없습니다.", "Azure Policy deny rules or Defender for Cloud are missing."], todo: ["차단 정책을 할당하고 Defender for Cloud를 켜세요.", "Assign deny policies and turn on Defender for Cloud."] },
+    "AP-05": { name: ["앱 하나에 관리 ID 여러 개", "Several managed identities on one app"], why: ["이 앱이 뚫리면 연결된 관리 ID의 권한을 한꺼번에 잃습니다.", "If this app is taken over, the permissions of every attached identity are lost at once."], todo: ["앱에 꼭 필요한 관리 ID만 남기고 나머지는 떼어 내세요.", "Keep only the identities the app needs and detach the others."] },
+    "AP-06": { name: ["인터넷으로 나가는 통신 제한 없음", "Unrestricted outbound internet"], why: ["민감한 앱이 아무 주소로나 통신할 수 있습니다.", "A sensitive workload can connect to any address."], todo: ["나갈 수 있는 주소를 방화벽이나 네트워크 규칙으로 제한하세요.", "Limit the allowed destinations with a firewall or network rules."] },
+    "AP-07": { name: ["암호나 키로 로그인 허용", "Sign-in with a password or key allowed"], why: ["유출되면 누구나 쓸 수 있는 고정 암호나 키로 접속할 수 있습니다.", "A fixed password or key, which anyone can use once leaked, is accepted."], todo: ["Entra ID 로그인으로 옮긴 뒤 관리자 계정이나 로컬 키를 끄세요.", "Move to Entra ID sign-in, then turn off the admin account or the local keys."] },
+    "AP-08": { name: ["로그 하루 수집량 제한", "Daily cap on log collection"], why: ["한도를 넘으면 그날 남은 감사 로그가 기록되지 않습니다.", "Once the cap is reached, the audit logs of the rest of the day are not kept."], todo: ["한도가 평소 수집량보다 충분히 큰지 확인하고, 한도에 가까워지면 알리게 하세요.", "Check that the cap is well above the normal volume, and add an alert before it is reached."] },
+    "AP-09": { name: ["감사 기록 변경 방지 잠금 없음", "Audit records can be changed"], why: ["감사 기록을 저장한 곳에 변경 불가 정책이 잠겨 있지 않습니다.", "The immutability policy of the audit storage is not locked."], todo: ["변경 불가 정책을 정하고 잠그세요.", "Set an immutability policy and lock it."] },
+    "AP-10": { name: ["확인되지 않은 컨테이너나 서버 실행", "Unverified container or host"], why: ["서명하지 않은 이미지나 보안 부팅이 없는 서버가 높은 권한으로 실행됩니다.", "An unsigned image, or a host without Trusted Launch, runs with high permissions."], todo: ["서명된 이미지만 허용하고 신뢰할 수 있는 시작을 켜세요.", "Allow only signed images and turn on Trusted Launch."] },
+    "AP-11": { name: ["정책 제한 없는 넓은 쓰기 권한", "Broad write access without policy limits"], why: ["보안 설정을 우회해 바꿀 수 있는 넓은 권한이 있습니다.", "The permission is broad enough to change settings around the security controls."], todo: ["권한 범위를 줄이거나 Azure Policy로 막으세요.", "Narrow the scope, or limit it with Azure Policy."] },
+    "AP-12": { path: true, name: ["보안 설정 변경 직후 비정상 데이터 접근", "Unusual data access right after a security change"] },
+    "AP-13": { path: true, name: ["미끼 자격 증명 사용", "Decoy credential used"] },
+    "AP-14": { path: true, name: ["AI에 대한 명령 주입 시도", "Prompt injection attempt"] },
+    "AP-15": { path: true, name: ["승인되지 않은 AI 배포나 과다 호출", "Unapproved AI deployment or excessive calls"] },
+  };
+
+  const pairText = (pair) => (pair ? tShield(pair[0], pair[1]) : "");
+  const shortText = (raw) => String(raw || "").replace(/\s*\((?:DET-[^)]*)\)\s*$/, "").replace(/`/g, "");
+  const count = (n) => Number(n || 0).toLocaleString();
+  const typeOf = (nodeId) => String(nodeId || "").split("/providers/").pop().split("/").slice(0, 2).join("/");
+
+  /** One entry per check, with every resource that has the problem. */
+  function guardGroups() {
+    const cpData = st.chokePoints?.data || st.chokePoints || {};
+    const alData = st.alerts?.data || st.alerts || {};
+    const names = new Map((st.overview?.data?.subscriptions || []).map((s) => [s.subscription_id, s.subscription_name]));
+    const cuts = new Map((Array.isArray(cpData.choke_points) ? cpData.choke_points : []).map((e) => {
+      const cp = e.choke_point || e;
+      return [cp.node_id, { ...cp, subscription_id: e.subscription_id }];
+    }));
+    const groups = new Map();
+    const add = (id, severity, item) => {
+      if (!groups.has(id)) groups.set(id, { id, severity, items: [] });
+      groups.get(id).items.push(item);
+    };
+    const used = new Set();
+    (Array.isArray(alData.alerts) ? alData.alerts : []).forEach((entry) => {
+      const a = entry.alert || entry;
+      if (a.from_id && a.to_id) return; // links between subscriptions have their own list
+      const id = (String(a.title_en || a.title_ko || a.title || "").match(/\[((?:AP|INV)-\d+)\]/) || [])[1] || String(a.rule_id || a.title_en || "other");
+      const node = (a.top_choke_points || [])[0] || "";
+      const cut = cuts.get(node);
+      if (cut) used.add(node);
+      const path = (String(a.body_en || "").match(/\| Path: ([^|]+)/) || [])[1];
+      add(id, a.severity, {
+        node,
+        name: cut?.resource_name || node.split("/").pop() || shortText(alertTitle(a)).split(/[:：]\s*/).pop(),
+        group: cut?.resource_group || (node.match(/\/resource-group\/([^/]+)/) || [])[1] || "",
+        subscription: names.get(entry.subscription_id) || "",
+        cut,
+        alert: a,
+        path: path ? path.split("->").map((s) => s.trim()).filter(Boolean) : [],
+      });
+    });
+    cuts.forEach((cp, node) => {
+      if (used.has(node)) return;
+      add("other", Number(cp.critical_paths_severed) > 0 ? "critical" : "high", { node, name: cp.resource_name || node.split("/").pop(), group: cp.resource_group || "", subscription: names.get(cp.subscription_id) || "", cut: cp, path: [] });
+    });
+    const rank = { critical: 0, high: 1, medium: 2, low: 3 };
+    return Array.from(groups.values()).sort((a, b) => Number(isPath(b)) - Number(isPath(a)) || (rank[a.severity] ?? 4) - (rank[b.severity] ?? 4) || b.items.length - a.items.length);
+  }
+
+  const isPath = (g) => Boolean(GUARD_KINDS[g.id]?.path) || /^INV-/.test(g.id);
+
+  function guardName(g) {
+    if (GUARD_KINDS[g.id]) return pairText(GUARD_KINDS[g.id].name);
+    const sig = (st.catalog?.catalog?.signatures || []).find((s) => s.id === g.id);
+    if (sig) return shortText(tShield(sig.title_ko || sig.title_en, sig.title_en || sig.title_ko));
+    if (g.id === "other") return tShield("막으면 경로가 끊기는 곳", "Places that cut a path when closed");
+    return shortText(g.items[0]?.alert ? alertTitle(g.items[0].alert) : g.id);
+  }
+
+  const guardMark = (g) => (isPath(g)
+    ? { text: { critical: tShield("긴급", "Critical"), high: tShield("높음", "High"), medium: tShield("보통", "Medium") }[g.severity] || tShield("확인 필요", "To check"), tone: { critical: "critical", high: "sre" }[g.severity] || "neutral" }
+    : { text: tShield("설정 보완", "Setting to improve"), tone: "human" });
+
+  function guardDrawer(spec, trigger) {
+    const off = (id) => Boolean(window.fdaiIsPanelDisabled?.(id));
+    const links = [
+      off("rules") ? null : { label: tShield("거버넌스 정책 규칙 보기", "Open governance rules"), href: "/governance/rules" },
+      off("blast-radius") ? null : { label: tShield("영향 범위 분석 보기", "Open impact analysis"), href: "/governance/blast-radius" },
+    ].filter(Boolean);
+    window.FdaiParts.drawer.open({
+      ...spec,
+      next: spec.next === null ? null : { ...spec.next, links },
+      context: { source_domain: "operations", source_panel: "vulnerability-risk", entity_kind: "azure_resource", ...spec.context },
+    }, trigger);
+  }
+
+  function openGuardItem(g, item, trigger) {
+    const kind = GUARD_KINDS[g.id];
+    const cuts = Number(item.cut?.paths_severed || 0);
+    guardDrawer({
+      title: item.name || guardName(g),
+      badge: guardMark(g),
+      meta: guardName(g),
+      summary: kind?.why ? pairText(kind.why) : shortText(item.alert ? alertBody(item.alert).split(" | ")[0] : tShield(item.cut?.rationale_ko, item.cut?.rationale_en)),
+      targets: item.name ? [{ name: item.name, type: typeOf(item.node), sub: [item.group, item.subscription].filter(Boolean).join(" · ") }] : [],
+      facts: [
+        [tShield("리소스 그룹", "Resource group"), item.group],
+        [tShield("구독", "Subscription"), item.subscription],
+        isPath(g) ? [tShield("여기를 막으면", "Closing this"), cuts ? tShield(`길 ${count(cuts)}개가 끊김`, `Cuts ${count(cuts)} ${cuts === 1 ? "way" : "ways"}`) : "", tShield("다른 곳을 막는 편이 더 효과가 큽니다", "Another place on the way cuts more")] : null,
+        [tShield("기록된 심각도", "Recorded severity"), { critical: tShield("긴급", "Critical"), high: tShield("높음", "High"), medium: tShield("보통", "Medium"), low: tShield("낮음", "Low") }[g.severity]],
+      ].filter(Boolean),
+      sections: item.path.length > 1 ? [{ title: isPath(g) ? tShield("닿는 순서", "Order of the way") : tShield("연결된 것", "What is linked"), list: item.path.map((name, i) => ({ name: isPath(g) ? `${i + 1}. ${name}` : name })) }] : [],
+      next: { text: kind?.todo ? pairText(kind.todo) : tShield("대상의 설정과 최근 변경을 확인하세요.", "Check the settings and recent changes of the target.") },
+      refs: [
+        [tShield("점검 항목 ID", "Check ID"), /^(?:AP|INV)-/.test(g.id) ? g.id : ""],
+        [tShield("제안된 조치 이름", "Proposed action"), item.cut?.recommended_action_type || (item.alert?.proposed_action_types || [])[0]],
+        [tShield("대상 리소스 ID", "Target resource ID"), item.node],
+        [tShield("원본 설명", "Original text"), item.alert ? alertBody(item.alert) : ""],
+      ],
+      context: { raw_reason: item.alert ? alertBody(item.alert) : "" },
+      ask: tShield(`구독 보안 점검에서 '${item.name}'에 '${guardName(g)}' 문제가 나왔어. 근거와 안전하게 고치는 순서를 설명해 줘.`, `The subscription security check found "${guardName(g)}" on "${item.name}". Explain the evidence and a safe order to fix it.`),
+    }, trigger);
+  }
+
+  function openGuardGroup(g, trigger) {
+    if (g.items.length === 1) return openGuardItem(g, g.items[0], trigger);
+    const kind = GUARD_KINDS[g.id];
+    const n = g.items.length;
+    guardDrawer({
+      title: guardName(g),
+      badge: guardMark(g),
+      meta: tShield(`${count(n)}건`, `${count(n)} items`),
+      summary: [kind?.why ? pairText(kind.why) : "", tShield(`같은 문제가 ${count(n)}곳에 있습니다.`, `The same problem is in ${count(n)} places.`)].filter(Boolean),
+      sections: [{
+        title: tShield("문제가 있는 곳", "Where it is"),
+        count: tShield(`${count(n)}곳`, count(n)),
+        list: g.items.map((item) => ({ name: item.path.length > 2 && isPath(g) ? `${item.path[0]} → ${item.path[item.path.length - 1]}` : item.name, type: typeOf(item.node), sub: [item.group, item.subscription].filter(Boolean).join(" · "), onOpen: () => openGuardItem(g, item, true) })),
+      }],
+      next: { text: kind?.todo ? pairText(kind.todo) : "" },
+      refs: [[tShield("점검 항목 ID", "Check ID"), /^(?:AP|INV)-/.test(g.id) ? g.id : ""]],
+      context: { entity_kind: "policy_evaluation", raw_reason: g.id },
+      ask: tShield(`구독 보안 점검의 '${guardName(g)}' 문제가 ${n}곳에 있어. 무엇부터 고치면 되는지 알려 줘.`, `The subscription security check found "${guardName(g)}" in ${n} places. What should be fixed first?`),
+    }, trigger);
+  }
+
+  function openGuardLinks(ovData, trigger) {
+    const links = Array.isArray(ovData.cross_subscription_links) ? ovData.cross_subscription_links : [];
+    const total = Math.max(links.length, Number(ovData.cross_subscription_link_count || 0));
+    const line = (l) => ({ name: `${l.from_name || "-"} → ${l.to_name || "-"}`, sub: `${l.from_subscription_name || tShield("구독 미확인", "Unknown subscription")} → ${l.to_subscription_name || tShield("구독 미확인", "Unknown subscription")}` });
+    const roles = links.filter((l) => l.link_type === "attached_to");
+    const rest = links.filter((l) => l.link_type !== "attached_to");
+    const num = (n) => tShield(`${count(n)}개`, count(n));
+    const paths = crossPathCount(ovData);
+    guardDrawer({
+      title: tShield("구독 사이의 연결", "Links between subscriptions"),
+      badge: paths ? { text: tShield(`공격에 쓰일 길 ${count(paths)}개`, `${count(paths)} ways in`), tone: "sre" } : { text: tShield("공격에 쓰일 길 없음", "No way in"), tone: "live" },
+      summary: [
+        tShield(`한 구독의 권한이나 네트워크가 다른 구독의 리소스와 이어진 곳이 ${count(total)}개 있습니다.`, `${count(total)} permissions or networks of one subscription lead to a resource in another.`),
+        paths ? "" : tShield("그중 중요한 자원까지 닿는 길은 찾지 못했습니다.", "None of them reaches an important resource."),
+      ].filter(Boolean),
+      sections: [
+        roles.length ? { title: tShield("다른 구독의 ID가 가진 역할", "Roles held by an identity of another subscription"), count: num(roles.length), list: roles.map(line) } : null,
+        rest.length ? { title: tShield("네트워크와 그 밖의 연결", "Network and other links"), count: num(rest.length), list: rest.map(line) } : null,
+      ].filter(Boolean),
+      next: { text: tShield("모르는 연결이 있으면 역할 할당이나 네트워크 연결을 지우세요.", "If a link is unknown to you, remove the role assignment or the network link.") },
+      context: { raw_reason: "links between subscriptions" },
+      ask: tShield("구독 사이의 역할과 네트워크 연결 가운데 확인이 필요한 것을 알려 줘.", "Which roles and network links between subscriptions need a check?"),
+    }, trigger);
+  }
+
+  function openGuardScope(ovData, trigger) {
+    const fresh = Array.isArray(ovData.subscription_freshness) ? ovData.subscription_freshness : [];
+    const late = Number(ovData.stale_subscription_count || 0);
+    const missing = Number(ovData.missing_subscription_count || 0);
+    const notes = coverageNotes(ovData);
+    guardDrawer({
+      title: tShield("점검한 구독", "Subscriptions checked"),
+      badge: late || missing || notes.length ? { text: tShield("일부만 점검", "Partly checked"), tone: "human" } : { text: tShield("모두 점검함", "All checked"), tone: "live" },
+      summary: [tShield(`구독 ${count(fresh.length)}개의 리소스와 권한을 읽어 점검했습니다.`, `The resources and permissions of ${count(fresh.length)} subscriptions were checked.`), ...notes],
+      facts: [
+        [tShield("점검한 리소스", "Resources checked"), Number.isFinite(Number(ovData.total_resources)) ? count(ovData.total_resources) : ""],
+        [tShield("수집이 늦은 구독", "Late subscriptions"), tShield(`${count(late)}개`, count(late))],
+        [tShield("읽지 못한 구독", "Unread subscriptions"), tShield(`${count(missing)}개`, count(missing))],
+      ],
+      sections: [{ title: tShield("구독", "Subscriptions"), count: tShield(`${count(fresh.length)}개`, count(fresh.length)), list: fresh.map((s) => ({
+        name: s.subscription_name || s.subscription_id || tShield("이름 미확인", "Unknown name"),
+        sub: tShield(`리소스 ${count(s.resource_count)}개`, `${count(s.resource_count)} resources`),
+        badge: s.status === "fresh" ? { text: tShield("최신", "Up to date"), tone: "live" } : s.status === "stale" ? { text: formatLagDuration(s.freshness_seconds), tone: "human" } : { text: tShield("읽지 못함", "Not read"), tone: "sre" },
+      })) }],
+      next: late || missing ? { text: tShield("읽지 못한 구독의 읽기 권한과 수집 상태를 확인하세요.", "Check the read permission and the collection of the subscriptions that were not read.") } : null,
+      context: { entity_kind: "observer_source" },
+      ask: tShield("구독 보안 점검의 수집 상태와 빠진 범위를 알려 줘.", "Tell me the collection state of the subscription security check and what is missing."),
+    }, trigger);
+  }
+
+  /** The three analyses that run beside the checks. Each says plainly when it has not run. */
+  function guardExtras(ovData) {
+    const hc = st.hotCausal?.data || st.hotCausal || {};
+    const dr = st.dynamicRules?.data || st.dynamicRules || {};
+    const hcOn = hc.measurement_status === "measured";
+    const drOn = dr.measurement_status === "measured";
+    const rules = Array.isArray(dr.rules) ? dr.rules : [];
+    const cves = dr.active_hot_cves && typeof dr.active_hot_cves === "object" ? Object.keys(dr.active_hot_cves) : [];
+    const ruleState = (r) => ({ active: [tShield("사용 중", "In use"), "live"], shadow: [tShield("지켜보는 중", "Watching"), "human"], auto_demoted: [tShield("오탐으로 내림", "Demoted"), "neutral"], rejected: [tShield("중지", "Stopped"), "neutral"] }[String(r.status || "shadow").toLowerCase()] || [tShield("지켜보는 중", "Watching"), "human"]);
+    const onto = (ovData.subscriptions || []).map((s) => s.ontology_causal_hot).filter((o) => o && typeof o === "object");
+    const waiting = tShield("아직 실행된 결과가 없습니다", "No result yet");
+    const pii = Number(hc.total_pii_exfiltration_findings || 0);
+    const none = { text: tShield("미측정", "Not measured"), tone: "neutral" };
+    return [
+      {
+        name: tShield("앞으로 위험해질 수 있는 곳 · 개인정보 유출 점검", "Possible future risks and personal data leaks"),
+        sub: hcOn ? tShield(`미리 본 신호 ${count(hc.total_predictions)}건 · 확인 ${count(hc.total_probe_confirmed)}건 · 개인정보 노출 ${count(pii)}건`, `${count(hc.total_predictions)} early signals · ${count(hc.total_probe_confirmed)} confirmed · ${count(pii)} personal data findings`) : waiting,
+        mark: hcOn ? { text: pii ? tShield("확인 필요", "To check") : tShield("이상 없음", "Clear"), tone: pii ? "sre" : "live" } : none,
+        attr: "hot-causal",
+        open: (t, self) => guardDrawer({
+          title: self.name,
+          badge: self.mark,
+          summary: hcOn ? tShield(`구독 ${count(hc.subscription_count)}개에서 개인정보 유출 방식 ${count(hc.pii_exfiltration_patterns_total)}가지를 점검했습니다.`, `${count(hc.pii_exfiltration_patterns_total)} ways to leak personal data were checked in ${count(hc.subscription_count)} subscriptions.`) : [waiting + ".", tShield("문제가 없다는 뜻이 아닙니다.", "This does not mean that nothing is wrong.")],
+          facts: hcOn ? [
+            [tShield("미리 본 신호", "Early signals"), count(hc.total_predictions)],
+            [tShield("확인된 신호", "Confirmed"), count(hc.total_probe_confirmed)],
+            [tShield("아닌 것으로 확인", "Dismissed"), count(hc.total_probe_falsified)],
+            [tShield("개인정보 노출", "Personal data findings"), count(pii)],
+            [tShield("남은 확인 계획", "Checks planned"), count(hc.total_probes_planned)],
+          ] : [],
+          next: hcOn && !pii && !Number(hc.total_probe_confirmed) ? null : { text: hcOn ? tShield("확인된 신호의 대상부터 접근 권한을 확인하세요.", "Start with the access permissions of the confirmed targets.") : tShield("구독 수집이 끝나면 자동으로 실행됩니다.", "It runs by itself after the subscriptions are collected.") },
+          context: { entity_kind: "capability" },
+          ask: tShield("구독 보안의 사전 위험 분석과 개인정보 유출 점검 상태를 요약해 줘.", "Summarize the early risk analysis and the personal data leak check."),
+        }, t),
+      },
+      {
+        name: tShield("새 위협에 맞춰 만든 규칙", "Rules made for new threats"),
+        sub: drOn ? tShield(`규칙 ${count(rules.length)}개 · 72시간 안에 살펴볼 CVE ${count(cves.length)}개`, `${count(rules.length)} rules · ${count(cves.length)} CVEs to look at within 72 hours`) : waiting,
+        mark: drOn ? { text: tShield("동작 중", "Running"), tone: "live" } : none,
+        attr: "dynamic-rules",
+        open: (t, self) => guardDrawer({
+          title: self.name,
+          badge: self.mark,
+          summary: drOn ? tShield("새 규칙은 먼저 지켜보기만 하고, 담당자가 승인한 뒤에 사용합니다.", "A new rule only watches first. It is used after a person approves it.") : [waiting + ".", tShield("위협 정보를 받으면 새 규칙과 살펴볼 CVE가 여기에 나옵니다.", "New rules and CVEs appear here once threat information is received.")],
+          sections: drOn ? [
+            { title: tShield("규칙", "Rules"), count: count(rules.length), list: rules.map((r) => ({ name: tShield(r.title_ko || r.title_en || r.pattern_id, r.title_en || r.pattern_id), badge: { text: ruleState(r)[0], tone: ruleState(r)[1] } })), empty: tShield("새로 만든 규칙이 없습니다.", "No new rules.") },
+            { title: tShield("72시간 안에 살펴볼 CVE", "CVEs to look at within 72 hours"), count: count(cves.length), list: cves.map((c) => ({ name: c })), empty: tShield("없습니다.", "None.") },
+          ] : [],
+          next: drOn && !cves.length ? null : { text: drOn ? tShield("쓰고 있는 제품의 CVE인지 확인하세요.", "Check whether the CVEs affect the products you use.") : tShield("위협 정보 수집이 켜져 있는지 확인하세요.", "Check that threat information is collected.") },
+          context: { entity_kind: "rule" },
+          ask: tShield("위협 정보로 만든 보안 규칙의 상태와 사용 절차를 설명해 줘.", "Explain the rules made from threat information and how they are put to use."),
+        }, t),
+      },
+      onto.length ? {
+        name: tShield("리소스 관계로 찾은 우선 조치", "First actions from the resource map"),
+        sub: tShield(`리소스 ${count(ovData.total_distilled_ontology_entities ?? onto.reduce((n, o) => n + Number(o.entities_count || 0), 0))}개의 관계를 살펴봄`, `Relations of ${count(ovData.total_distilled_ontology_entities ?? onto.reduce((n, o) => n + Number(o.entities_count || 0), 0))} resources checked`),
+        mark: onto.some((o) => o.hot_awareness_ignited) ? { text: tShield("확인 필요", "To check"), tone: "sre" } : { text: tShield("이상 없음", "Clear"), tone: "live" },
+        attr: "ontology",
+        open: (t, self) => guardDrawer({
+          title: self.name,
+          badge: self.mark,
+          summary: tShield("리소스의 연결 관계를 따라가며, 하나를 고쳤을 때 위험이 가장 많이 줄어드는 곳을 찾습니다. 직접 바꾸지는 않습니다.", "It follows the links between resources and looks for the single change that lowers the risk most. It changes nothing by itself."),
+          facts: [[tShield("살펴본 구독", "Subscriptions"), count(onto.length)]],
+          refs: onto.flatMap((o) => (o.rung3_top_interventions || []).slice(0, 3).map((x) => [tShield("제안된 조치 이름", "Proposed action"), x.action_kind])),
+          next: { text: tShield("위 목록의 항목부터 처리하세요.", "Start with the items in the list above.") },
+          context: { entity_kind: "capability" },
+          ask: tShield("구독 보안에서 리소스 관계로 찾은 우선 조치를 설명해 줘.", "Explain the first actions found from the resource map."),
+        }, t),
+      } : null,
+    ].filter(Boolean);
+  }
+
+  function openGuardCheck(sig, trigger) {
+    const kind = GUARD_KINDS[sig.id];
+    const found = guardGroups().find((g) => g.id === sig.id);
+    guardDrawer({
+      title: kind ? pairText(kind.name) : shortText(tShield(sig.title_ko || sig.title_en, sig.title_en || sig.title_ko)),
+      badge: found ? { text: tShield(`찾은 곳 ${count(found.items.length)}개`, `Found in ${count(found.items.length)} places`), tone: "sre" } : { text: tShield("찾은 것 없음", "Nothing found"), tone: "neutral" },
+      summary: [kind?.why ? pairText(kind.why) : shortText(tShield(sig.title_ko || sig.title_en, sig.title_en || sig.title_ko)), tShield("FDAI가 점검하는 공격 방식의 설명입니다.", "This describes one kind of attack that FDAI checks for.")],
+      sections: found ? [{ title: tShield("문제가 있는 곳", "Where it is"), list: found.items.map((item) => ({ name: item.name, type: typeOf(item.node), sub: item.group, onOpen: () => openGuardItem(found, item, true) })) }] : [],
+      next: found ? { text: pairText(kind?.todo) } : null,
+      refs: [[tShield("점검 항목 ID", "Check ID"), sig.id], [tShield("제안된 조치 이름", "Proposed action"), sig.recommended_action_type], [tShield("공격 기법 (MITRE ATT&CK)", "Attack technique (MITRE ATT&CK)"), (sig.mitre_techniques || []).join(", ")]],
+      context: { entity_kind: "rule", raw_reason: sig.id },
+      ask: tShield(`구독 보안 점검 항목 ${sig.id}의 탐지 조건과 막는 방법을 설명해 줘.`, `Explain what the subscription security check ${sig.id} looks for and how to block it.`),
+    }, trigger);
+  }
+
+  function mountGuardView(host) {
+    const parts = window.FdaiParts;
+    const make = (tag, cls, ...kids) => {
+      const node = document.createElement(tag);
+      if (cls) node.className = cls;
+      node.append(...kids.filter((k) => k !== null && k !== undefined && k !== ""));
+      return node;
+    };
+    const ovData = st.overview?.data || st.overview || {};
+    const measured = ovData.measurement_status === "measured";
+    const refresh = parts.button({ label: tShield("새로고침", "Refresh"), onClick: refreshAll });
+    refresh.classList.add("is-end");
+    refresh.setAttribute("data-shield-refresh", "");
+    const body = (node) => make("div", "fp-card-body", node);
+    if (!measured) {
+      const waiting = !st.loaded;
+      host.replaceChildren(parts.card({
+        title: tShield("먼저 막을 곳", "What to close first"),
+        body: body(waiting
+          ? parts.loading(5, tShield("구독 보안 점검 결과를 읽는 중", "Reading the subscription security check"))
+          : parts.state("unavailable", {
+            title: tShield("아직 점검한 결과가 없습니다", "No check result yet"),
+            text: tShield("문제가 없다는 뜻이 아닙니다. 구독의 리소스와 권한을 읽으면 결과가 나옵니다.", "This does not mean that nothing is wrong. Results appear after the resources and permissions are read."),
+            onRetry: refreshAll,
+          })),
+      }));
+      return;
+    }
+    const groups = guardGroups();
+    const paths = groups.filter(isPath).reduce((n, g) => n + g.items.length, 0);
+    const settings = groups.filter((g) => !isPath(g)).reduce((n, g) => n + g.items.length, 0);
+    const links = Number(ovData.cross_subscription_link_count || 0);
+    const fresh = Array.isArray(ovData.subscription_freshness) ? ovData.subscription_freshness : [];
+    const gaps = Number(ovData.stale_subscription_count || 0) + Number(ovData.missing_subscription_count || 0) + coverageNotes(ovData).length;
+    const toList = () => document.getElementById("vrGuardList")?.scrollIntoView({ block: "start", behavior: "smooth" });
+    const figures = parts.figures([
+      { label: tShield("중요 자원까지 닿는 길", "Ways to an important resource"), value: paths, note: paths ? tShield("먼저 막으세요", "Close these first") : tShield("찾은 것 없음", "None found"), alert: paths > 0, onOpen: paths ? toList : undefined },
+      { label: tShield("보완할 보호 설정", "Settings to improve"), value: settings, note: settings ? tShield("바로 뚫린다는 뜻은 아님", "Not an open door by itself") : tShield("찾은 것 없음", "None found"), onOpen: settings ? toList : undefined },
+      { label: tShield("구독 사이의 연결", "Links between subscriptions"), value: links, note: links ? tShield("모르는 연결인지 확인", "Check for unknown links") : tShield("없음", "None"), onOpen: links ? (t) => openGuardLinks(ovData, t) : undefined },
+      { label: tShield("점검한 구독", "Subscriptions checked"), value: Math.max(fresh.length, Number(ovData.subscription_count || 0)), note: gaps ? tShield("일부는 다 읽지 못함", "Some were not read completely") : tShield(`리소스 ${count(ovData.total_resources)}개`, `${count(ovData.total_resources)} resources`), alert: gaps > 0, onOpen: (t) => openGuardScope(ovData, t) },
+    ]);
+    const mark = (box, attr, keys) => {
+      box.querySelectorAll(".fp-row").forEach((row, i) => row.setAttribute(attr, keys[i]));
+      return box;
+    };
+    const list = groups.length
+      ? mark(parts.list(groups.map((g) => {
+        const m = guardMark(g);
+        const kind = GUARD_KINDS[g.id];
+        return { badge: parts.badge(m.text, m.tone), title: guardName(g), sub: kind?.why ? pairText(kind.why) : "", end: tShield(`${count(g.items.length)}곳`, `${count(g.items.length)} ${g.items.length === 1 ? "place" : "places"}`), onOpen: (t) => openGuardGroup(g, t) };
+      })), "data-shield-group", groups.map((g) => g.id))
+      : parts.state("empty", { title: gaps ? tShield("읽은 범위에서는 막을 곳이 없습니다", "Nothing to close in the part that was read") : tShield("막을 곳이 없습니다", "Nothing to close") });
+    const card = parts.card({
+      title: tShield("먼저 막을 곳", "What to close first"),
+      count: groups.length ? tShield(`${count(paths + settings)}곳 · ${count(groups.length)}가지`, `${count(paths + settings)} places · ${count(groups.length)} kinds`) : "",
+      body: body(list),
+    });
+    card.id = "vrGuardList";
+    card.querySelector(".fp-card-head").append(refresh);
+    const extras = guardExtras(ovData);
+    const extraCard = parts.card({
+      title: tShield("함께 하는 분석", "Other analyses"),
+      body: body(mark(parts.list(extras.map((x) => ({ badge: parts.badge(x.mark.text, x.mark.tone), title: x.name, sub: x.sub, onOpen: (t) => x.open(t, x) }))), "data-shield-extra", extras.map((x) => x.attr))),
+    });
+    const sigs = st.catalog?.catalog?.signatures || [];
+    const fold = make("details", "ops-fold", make("summary", "", tShield(`점검하는 공격 방식 ${count(sigs.length)}가지`, `${count(sigs.length)} kinds of attack that are checked`)),
+      make("p", "ops-note", tShield("찾은 문제의 수가 아니라, FDAI가 살펴보는 항목의 목록입니다.", "This is the list of what FDAI looks for, not the number of problems.")),
+      parts.list(sigs.map((s) => ({ title: GUARD_KINDS[s.id] ? pairText(GUARD_KINDS[s.id].name) : shortText(tShield(s.title_ko || s.title_en, s.title_en || s.title_ko)), onOpen: (t) => openGuardCheck(s, t) }))));
+    fold.open = st.catalogExpanded;
+    fold.addEventListener("toggle", () => { st.catalogExpanded = fold.open; });
+    host.replaceChildren(figures, card, extraCard, ...(sigs.length ? [fold] : []), make("p", "ops-note", tShield("FDAI는 결과를 알려 주기만 하며, 담당자가 승인하기 전에는 리소스를 바꾸지 않습니다.", "FDAI only reports. It changes no resource before a person approves.")));
+  }
+
   function mountIntoVisiblePanels() {
     ensureStyles();
     const panels = document.querySelectorAll(".panel-view[data-panel-id]");
@@ -780,7 +1124,7 @@
       const mountTarget = pid === "vulnerability-risk"
         ? (panel.querySelector("#vrViewPaneShield") || panel)
         : panel;
-      let host = panel.querySelector(".fdai-shield-card[data-fdai-subscription-shield]");
+      let host = panel.querySelector("[data-fdai-subscription-shield]");
       if (!host) {
         host = document.createElement("section");
         host.className = "fdai-shield-card";
@@ -790,7 +1134,13 @@
       } else if (host.parentElement !== mountTarget) {
         mountTarget.appendChild(host);
       }
-      host.innerHTML = renderCardHtml();
+      if (pid === "vulnerability-risk" && window.FdaiParts) {
+        host.className = "fp-stack";
+        host.setAttribute("aria-label", tShield("구독 보안 점검", "Subscription security check"));
+        mountGuardView(host);
+      } else {
+        host.innerHTML = renderCardHtml();
+      }
     });
     syncShieldTabBadge();
   }
@@ -905,6 +1255,8 @@
       }
     });
   }
+
+  document.addEventListener("fdai:i18n-ready", () => { if (st.loaded) mountIntoVisiblePanels(); });
 
   if (document.readyState === "loading") {
     document.addEventListener("DOMContentLoaded", init, { once: true });

@@ -1238,42 +1238,50 @@
     const panel = document.querySelector('.panel-view[data-panel-id="vulnerability-risk"]');
     if (!panel || panel.hidden) return;
     const data = await fetchJson("/api/v1/advisor/recommendations?pillar=security&viewing=active", null, "adv_ops_sec");
-    if (!data) return;
     const mountTarget = panel.querySelector("#vrViewPaneAdvisor") || panel;
+    if (!data) {
+      // A read that was replaced by a newer one also ends here, so an earlier list stays.
+      if (window.FdaiParts && !panel.querySelector("#advOpsSecMount") && !st.inFlight.has("adv_ops_sec")) mountTarget.replaceChildren(window.FdaiParts.state("error", { onRetry: enhanceOpsSecurity }));
+      return;
+    }
     let box = panel.querySelector("#advOpsSecMount");
     if (!box) {
-      box = document.createElement("details");
+      box = document.createElement("div");
       box.id = "advOpsSecMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
-      mountTarget.appendChild(box);
+      mountTarget.replaceChildren(box);
     } else if (box.parentElement !== mountTarget) {
       mountTarget.appendChild(box);
     }
-    const items = data.items || [];
+    const items = (data.items || []).filter((r) => Number(r.active_count) > 0 || !Number(r.total_evaluated));
     const tabBadge = document.getElementById("vrViewBadgeAdvisor");
     if (tabBadge) tabBadge.textContent = String(items.length);
-    box.innerHTML = `
-      <summary><span>Advisor 보안 하드닝 권장사항 (${items.length}건 · 활성 ${esc(data.kpi?.active_resources ?? 0)}/${esc(data.kpi?.evaluated_resources ?? 0)})</span><span class="adv-pill is-human">Forseti · Fix PR</span></summary>
-      <div class="adv-inline-body">
-        <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>보안 권장사항</th><th>영향도</th><th>활성 리소스</th><th>준수율</th></tr></thead><tbody>
-          ${items.map((r) => `<tr class="adv-click-row" data-adv-open="${esc(r.id)}" tabindex="0"><td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td><td>${impactPill(r.impact)}</td><td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td><td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td></tr>`).join("")}
-        </tbody></table></div>
-      </div>
-    `;
-    bindOpenTriggers(box);
-    box.querySelectorAll("tr.adv-click-row[data-adv-open]").forEach((row) => {
-      row.addEventListener("click", () => {
-        box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
-      });
-      row.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
-          openRuleDrawer(row.getAttribute("data-adv-open"));
-        }
-      });
-    });
+    const parts = window.FdaiParts;
+    if (!parts) return;
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const num = (n) => Number(n || 0).toLocaleString();
+    const impact = { high: [tx("높음", "High"), "sre"], medium: [tx("보통", "Medium"), "neutral"], low: [tx("낮음", "Low"), "neutral"] };
+    const rank = { high: 0, medium: 1, low: 2 };
+    const rows = items.slice().sort((x, y) => (rank[x.impact] ?? 3) - (rank[y.impact] ?? 3) || Number(y.active_count) - Number(x.active_count));
+    const list = parts.list(rows.map((r) => ({
+      badge: parts.badge(...(impact[r.impact] || impact.low)),
+      title: tx(r.title_ko, r.title_en || r.title_ko),
+      sub: tx(`평가한 ${num(r.total_evaluated)}개 중 ${num(r.active_count)}개를 고쳐야 함`, `${num(r.active_count)} of ${num(r.total_evaluated)} resources need a change`),
+      end: tx(`${num(r.active_count)}개`, num(r.active_count)),
+      onOpen: (node) => {
+        box.querySelectorAll(".fp-row").forEach((row) => row.classList.toggle("row-active", row === node));
+        openRuleDrawer(r.id);
+      },
+    })), { empty: tx("고칠 보안 권장 사항이 없습니다", "No security recommendation to apply") });
+    list.querySelectorAll(".fp-row").forEach((row, i) => row.setAttribute("data-adv-rec", rows[i].id));
+    const body = document.createElement("div");
+    body.className = "fp-card-body";
+    body.append(list);
+    const evaluated = Number(data.kpi?.evaluated_resources || 0);
+    box.replaceChildren(parts.card({
+      title: tx("고칠 보안 권장 사항", "Security recommendations to apply"),
+      count: tx(`${num(items.length)}가지 · 리소스 ${num(data.kpi?.active_resources)}개${evaluated ? ` (평가 ${num(evaluated)}개)` : ""}`, `${num(items.length)} kinds · ${num(data.kpi?.active_resources)} resources${evaluated ? ` (${num(evaluated)} checked)` : ""}`),
+      body,
+    }));
   }
 
   async function enhanceOpsAlerts() {
@@ -1281,32 +1289,50 @@
     if (!panel || panel.hidden) return;
     const data = await fetchJson("/api/v1/advisor/alerts", null, "adv_ops_alerts");
     if (!data) return;
+    const parts = window.FdaiParts;
+    if (!parts) return;
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const signals = { new_recommendation: tx("새 권장 사항", "New recommendation"), score_regression: tx("점수 하락", "Score drop"), retirement_approaching: tx("서비스 종료 임박", "Service retirement ahead"), postpone_expired: tx("연기 기간 만료", "Postponement ended") };
+    const categories = { all: tx("모든 분야", "Every area"), cost: tx("비용", "Cost"), security: tx("보안", "Security"), reliability: tx("안정성", "Reliability"), operational_excellence: tx("운영", "Operations"), performance: tx("성능", "Performance") };
     let box = panel.querySelector("#advOpsAlertsMount");
+    // A refresh must not empty a form that someone is filling in.
+    if (box?.contains(document.activeElement)) return;
+    const wasOpen = Boolean(box?.querySelector("details")?.open);
     if (!box) {
-      box = document.createElement("details");
+      box = document.createElement("div");
       box.id = "advOpsAlertsMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
       panel.appendChild(box);
     }
     const sp = new URLSearchParams(location.search || "");
     const preRule = sp.get("adv_alert_rule") || "";
     const preCat = sp.get("adv_alert_cat") || "all";
-    box.innerHTML = `
-      <summary><span>Advisor 권장사항 · 점수 회귀 · 은퇴 알림 규칙 (${(data.items || []).length}건)</span><span class="adv-pill">Action Group · Steward</span></summary>
-      <div class="adv-inline-body">
-        <form id="advOpsAlertForm" class="adv-form-inline">
-          <label class="adv-field-inline">알림 이름<input type="text" name="name" value="${preRule ? esc(`[Advisor] ${preRule}`) : ""}" placeholder="예: High 신뢰성·은퇴 알림" required></label>
-          <label class="adv-field-inline">시그널<select name="signal"><option value="new_recommendation">신규 권장사항</option><option value="score_regression">점수 회귀</option><option value="retirement_approaching">은퇴 임박</option><option value="postpone_expired">연기 만료</option></select></label>
-          <label class="adv-field-inline">카테고리<select name="category"><option value="all" ${preCat === "all" ? "selected" : ""}>전체</option><option value="cost" ${preCat === "cost" ? "selected" : ""}>비용</option><option value="security" ${preCat === "security" ? "selected" : ""}>보안</option><option value="reliability" ${preCat === "reliability" ? "selected" : ""}>신뢰성</option><option value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}>운영 우수성</option><option value="performance" ${preCat === "performance" ? "selected" : ""}>성능</option></select></label>
-          <label class="adv-field-inline">Action Group<input type="text" name="action_group" value="ag-fdai-sre-stewards" required></label>
-          <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">알림 생성</button>
-        </form>
-        <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>알림 이름</th><th>시그널</th><th>카테고리</th><th>Action Group</th><th>상태</th></tr></thead><tbody>
-          ${(data.items || []).length ? data.items.map((a) => `<tr><td><strong>${esc(a.name)}</strong></td><td><code>${esc(a.signal)}</code></td><td>${esc(a.category)}</td><td>${esc(a.action_group)}</td><td><span class="adv-pill ${a.enabled ? "is-low" : ""}">${a.enabled ? "활성" : "비활성"}</span></td></tr>`).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">등록된 Advisor 알림 규칙이 없습니다.</td></tr>`}
-        </tbody></table></div>
-      </div>
-    `;
+    const items = data.items || [];
+    const options = (map, chosen) => Object.entries(map).map(([value, label]) => `<option value="${value}" ${value === chosen ? "selected" : ""}>${esc(label)}</option>`).join("");
+    const body = document.createElement("div");
+    body.className = "fp-card-body";
+    body.append(parts.list(items.map((a) => ({
+      badge: parts.badge(a.enabled ? tx("사용", "On") : tx("꺼짐", "Off"), a.enabled ? "live" : "neutral"),
+      title: String(a.name || ""),
+      sub: [signals[a.signal] || a.signal, categories[a.category] || a.category, a.action_group].filter(Boolean).join(" · "),
+    })), { empty: tx("만든 알림이 없습니다", "No alert has been created"), page: 10 }));
+    const fold = document.createElement("details");
+    fold.className = "ops-fold";
+    fold.open = wasOpen || Boolean(preRule);
+    fold.innerHTML = `
+      <summary>${tx("새 알림 만들기", "Create an alert")}</summary>
+      <form id="advOpsAlertForm" class="adv-form-inline">
+        <label class="adv-field-inline">${tx("알림 이름", "Alert name")}<input type="text" name="name" value="${preRule ? esc(`[Advisor] ${preRule}`) : ""}" placeholder="${tx("예: 안정성 권장 사항 알림", "Example: reliability recommendations")}" required></label>
+        <label class="adv-field-inline">${tx("알릴 때", "When")}<select name="signal">${options(signals, "new_recommendation")}</select></label>
+        <label class="adv-field-inline">${tx("분야", "Area")}<select name="category">${options(categories, preCat)}</select></label>
+        <label class="adv-field-inline">${tx("받을 곳 (Action Group)", "Action Group")}<input type="text" name="action_group" value="ag-fdai-sre-stewards" required></label>
+        <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">${tx("알림 만들기", "Create alert")}</button>
+      </form>`;
+    body.append(fold);
+    box.replaceChildren(parts.card({
+      title: tx("Azure Advisor 권장 사항 알림", "Azure Advisor recommendation alerts"),
+      count: tx(`${items.length}건`, String(items.length)),
+      body,
+    }));
     box.querySelector("#advOpsAlertForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -1326,7 +1352,9 @@
           enabled: true,
         }),
       }, "adv_create_alert");
-      if (ok) enhanceOpsAlerts();
+      if (!ok) return;
+      document.activeElement?.blur?.();
+      enhanceOpsAlerts();
     });
   }
 
@@ -1505,6 +1533,7 @@
     refresh: () => enhanceActivePanel(true),
   };
 
+  document.addEventListener("fdai:i18n-ready", () => { if (document.getElementById("advOpsSecMount")) enhanceOpsSecurity(); if (document.getElementById("advOpsAlertsMount")) enhanceOpsAlerts(); });
   window.addEventListener("fdai:panelchange", () => setTimeout(() => {
     enhanceActivePanel(false);
   }, 60));

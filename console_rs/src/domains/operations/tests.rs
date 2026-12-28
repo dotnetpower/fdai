@@ -1001,7 +1001,7 @@ fn operations_template_hardening_invariants() {
         "data-sortable",
         "buildActiveOpsChatContextPrompt",
         "opsDrawerDismissedAt",
-        "cs-sticky-inspector",
+        "FdaiParts.drawer.open(",
         "data-no-float-open",
         "ops-sg-progress-bar",
         "ops-prov-progress",
@@ -1123,7 +1123,8 @@ fn operations_actions_require_confirmation_before_writes() {
         TEMPLATE.contains("cb.highlightElement(node, hint")
             && TEMPLATE.contains("cb.paint(code, source, hint")
     );
-    assert!(TEMPLATE.contains("createOpsCodeBlock(cur.before"));
+    // The checks keep only a result, so the drawer must say that instead of showing made-up values.
+    assert!(TEMPLATE.contains("값은 수집하지 않고 판정만 남깁니다"));
 }
 
 #[test]
@@ -1895,7 +1896,7 @@ fn security_and_vuln_risk_accuracy_and_plain_korean_invariants() {
         "사전 검토 수정 팩",
         "외부 내보내기 차단",
         "table-layout: fixed; width: 100%;",
-        "baseVrId",
+        "/^(?:CVE-|GHSA-|CWE-)/i.test(code)",
         "pkgDisplay",
     ] {
         assert!(
@@ -1930,7 +1931,7 @@ fn vulnerability_risk_cve_tier_and_inspector_invariants() {
         "opsTx(\"지금 할 일\", \"What to do now\")",
         "opsTx(\"확인 수준\", \"Confidence\")",
         "점검 범위 요약",
-        "vrTargetLabel",
+        "function vrItemView(it)",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -1958,10 +1959,8 @@ fn baselines_classification_and_plain_korean_invariants() {
         "isSecurityBaselineRule",
         "보안 기준 이탈",
         "운영 기준 이탈",
-        "준수 리소스",
-        "비교 내용 복사",
-        "기준 설정",
-        "현재 상태",
+        "지키는 리소스",
+        "평가 내용 복사",
         "#blTable { table-layout: fixed; width: 100%; }",
     ] {
         assert!(

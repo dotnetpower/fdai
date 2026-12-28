@@ -51,7 +51,7 @@ function loadOps(lang) {
     formatEventClockWithDate: (ms) => new Date(ms).toISOString().slice(0, 16), opsFormatTime: (v) => String(v || "-"),
     opsFormatDurationMs: (ms) => `${ms}ms`, Intl, Date, Number, String, Math,
   };
-  const names = ["opsReadScheduledRun", "opsApprovalBody", "opsBaselineBody", "opsReadCloudFinding", "opsIncidentView", "opsIncidentActs"];
+  const names = ["opsReadScheduledRun", "opsApprovalBody", "opsBaselineView", "opsReadCloudFinding", "opsIncidentView", "opsIncidentActs"];
   const readable = ["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(OPS_READABLE, n)).join("\n");
   return vm.runInNewContext(`(() => {${SHARED}\n${readable}\n${OPS_DETAIL}\nreturn { ${names.join(", ")} };})()`, sandbox);
 }
@@ -105,7 +105,7 @@ test("an approval does not invent the way back or the number of approvals", () =
 
 test("a rule over many resources counts the ones it could not judge apart", () => {
   const member = (outcome, name) => ({ outcome, resourceLeaf: name, id: name, rawReasonCode: "https_only_disabled" });
-  const group = (members) => textOf(KO.opsBaselineBody({ id: "r", isRuleGroup: true, members, rawRuleRef: "rule:object-storage.https-only.required", tone: "sre", label: "위반" }, []));
+  const group = (members) => JSON.stringify(KO.opsBaselineView({ id: "r", isRuleGroup: true, members, rawRuleRef: "rule:object-storage.https-only.required", tone: "sre", label: "위반" }));
   const mixed = group([member("violated", "a"), member("compliant", "b"), member("abstain", "c")]);
   assert.match(mixed, /판정한 리소스 2개 중 1개가 이 기준을 지키지 않습니다/);
   assert.match(mixed, /1개는 평가에 필요한 정보가 없어 판정을 보류/);

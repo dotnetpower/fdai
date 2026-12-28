@@ -162,7 +162,8 @@
       for (const key of ["severity", "status"]) {
         const select = panel.querySelector(`select[data-ops-query-key="${key}"]`);
         if (!select) continue;
-        const present = opsPresentFilterOptions(rows.map((r) => normalizeOpsFilter(r.filterFacts?.[key], key)), OPS_ROW_FILTER_LABELS[key]);
+        const source = panelId === "alert-quality" && key === "severity" ? rows.concat(AQ_ALERTS) : rows;
+        const present = opsPresentFilterOptions(source.map((r) => normalizeOpsFilter(r.filterFacts?.[key], key)), OPS_ROW_FILTER_LABELS[key]);
         const options = [["", OPS_FILTER_SELECT_OPTIONS[key][0][1]], ...present.map(([v, label]) => [v, label === v ? hRes(v) : label])];
         if (select.dataset.opsOptions !== JSON.stringify(options)) {
           select.dataset.opsOptions = JSON.stringify(options);
@@ -280,23 +281,24 @@
           });
           const aqHost = panelId === "alert-quality" ? document.getElementById("aqFilterCollapseHost") : null;
           const vrHost = panelId === "vulnerability-risk" ? document.getElementById("vrFilterCollapseHost") : null;
-          const inlineHost = aqHost || vrHost;
-          if (inlineHost) {
-            inlineHost.replaceChildren(detailsEl);
-            if (vrHost) {
-              document.addEventListener("click", (ev) => {
-                if (detailsEl.open && ev.target instanceof Node && !vrHost.contains(ev.target)) {
-                  detailsEl.open = false;
-                }
-              });
-              detailsEl.addEventListener("keydown", (ev) => {
-                if (ev.key === "Escape" && detailsEl.open) {
-                  ev.stopPropagation();
-                  detailsEl.open = false;
-                  summaryEl.focus();
-                }
-              });
-            }
+          const blHost = panelId === "configuration-baselines" ? document.getElementById("blFilterCollapseHost") : null;
+          const popHost = vrHost || blHost || aqHost;
+          if (popHost) {
+            popHost.replaceChildren(detailsEl);
+            const conf = vrHost ? document.getElementById("vrConfRow") : null;
+            if (conf) bar.append(conf);
+            document.addEventListener("click", (ev) => {
+              if (detailsEl.open && ev.target instanceof Node && !popHost.contains(ev.target)) {
+                detailsEl.open = false;
+              }
+            });
+            detailsEl.addEventListener("keydown", (ev) => {
+              if (ev.key === "Escape" && detailsEl.open) {
+                ev.stopPropagation();
+                detailsEl.open = false;
+                summaryEl.focus();
+              }
+            });
           } else {
             host.prepend(detailsEl);
           }
@@ -383,7 +385,7 @@
           document.querySelectorAll(`[data-panel-id="${panelId}"] [${attr}]`).forEach((chip) => {
             const active = chip.getAttribute(attr) === "all";
             chip.classList.toggle("is-active", active);
-            chip.setAttribute("aria-pressed", String(active));
+            chip.setAttribute(chip.getAttribute("role") === "tab" ? "aria-selected" : "aria-pressed", String(active));
           });
         }
       }
@@ -543,70 +545,45 @@
             vrExp = "all";
             vrConf = "all";
             vrQuery = "";
-            vrPage = Math.floor(VR_ITEMS.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / VR_PAGE_SIZE) + 1;
+            vrPage = 1;
             const vrInp = document.getElementById("vrSearchInput");
             if (vrInp) vrInp.value = "";
-            selectedVrId = hit.id;
+            setVrActiveView("risk", { skipUrl: true, keepDrawer: true });
             renderVulnRisk();
-            const sel = `[data-vr-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("vrInspectorPane"), document.querySelector(sel));
+            openVulnRiskItem(hit, null);
           }
           break;
         }
         case "configuration-baselines": {
-          const hitIdx = BASELINES.findIndex((b) => matchesDeepLinkToken(targetId, [b.id, b.rawRuleRef, b.rawResourceRef, b.humanTitle]));
-          if (hitIdx >= 0) {
-            const hit = BASELINES[hitIdx];
+          const rule = /^rule:/.test(targetId) ? groupBaselinesByRule(BASELINES).find((g) => g.id === targetId) : null;
+          const hit = rule || BASELINES.find((b) => b.id === targetId) || BASELINES.find((b) => matchesDeepLinkToken(targetId, [b.id, b.rawRuleRef, b.rawResourceRef, b.humanTitle]));
+          if (hit) {
             matched = true;
-            prepareOpsDeepLink(panelId, hit);
-            blFilter = "all";
-            if (blView === "baseline") document.querySelector('[data-bl-view="drift"]')?.click();
-            blPage = Math.floor(Math.max(0, baselineVisibleRows().indexOf(hit)) / BL_PAGE_SIZE) + 1;
-            selectedBlId = hit.id;
+            if (!rule) prepareOpsDeepLink(panelId, hit);
             renderBaselines();
-            const sel = `[data-bl-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("blInspectorPane"), document.querySelector(sel));
+            openBaselineItem(hit, null);
           }
           break;
         }
         case "alert-quality": {
-          const alertRow = document.querySelector(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
-          if (alertRow) {
+          const alert = AQ_ALERTS.find((row) => row.id === targetId);
+          if (alert) {
             matched = true;
-            alertRow.click();
-            focusAfter(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
+            openOpsAlert(alert, null);
             break;
           }
-          const target = opsAlertQualityRows.find((row) => matchesDeepLinkToken(targetId, [row.rule, row.pick]));
-          if (target) {
-            prepareOpsDeepLink(panelId, target);
-            renderOpsQueryPanel(panelId);
-          }
-          const rows = Array.from(document.querySelectorAll("#aqFindingsTableBody tr"));
-          const hit = rows.find((tr) => matchesDeepLinkToken(targetId, [tr.getAttribute("data-aq-rule"), tr.querySelector("[data-aq-pick]")?.getAttribute("data-aq-pick"), tr.textContent]));
-          if (hit) {
-            if (hit.hidden) {
-              prepareOpsDeepLink(panelId, { rule: hit.getAttribute("data-aq-rule"), title: hit.textContent });
-              renderOpsQueryPanel(panelId);
-            }
+          const entry = aqRuleEntries(opsAlertQualityRows).find((e) => matchesDeepLinkToken(targetId, [e.items[0].rule, e.items[0].pick]));
+          if (entry) {
             matched = true;
-            highlightItemEl(hit);
-            hit.click();
-            focusAfter(`#aqFindingsTableBody tr[data-aq-rule="${CSS.escape(hit.getAttribute("data-aq-rule"))}"]`);
+            openAlertRuleEntry(entry, null);
           }
           break;
         }
         case "detection-readiness": {
-          const idx = DET_ROWS.findIndex((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
-          if (idx >= 0) {
+          const hit = DET_ROWS.find((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
+          if (hit) {
             matched = true;
-            detSel = { row: idx, col: DET_COLS[0] };
-            renderDetectionMatrix();
-            const sel = `#detMatrixBody tr:nth-child(${idx + 1})`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("detDetailPane"), document.querySelector(sel));
+            openDetectionItem(hit, null);
           }
           break;
         }
@@ -707,6 +684,14 @@
 
     const opsAppliedDeepLinkKeys = new Set();
     const opsPanelDataSig = new Map();
+    // The English word list arrives after the page. Names built from it have to be written once more.
+    const opsLastEnvelopes = new Map();
+    window.addEventListener("fdai:i18n-ready", () => {
+      if (!String(document.documentElement.lang || "").toLowerCase().startsWith("en")) return;
+      ["vulnerability-risk", "configuration-baselines", "alert-quality", "detection-readiness"].forEach((id) => {
+        if (opsLastEnvelopes.has(id)) hydrateOperationsPanel(id, opsLastEnvelopes.get(id), { fromPulse: true });
+      });
+    });
     function hydrateOperationsPanel(panelId, envelope) {
       const opts = (arguments.length > 2 && arguments[2] && typeof arguments[2] === "object") ? arguments[2] : {};
       if (!envelope || typeof envelope !== "object") {
@@ -721,6 +706,7 @@
         }
         return;
       }
+      opsLastEnvelopes.set(panelId, envelope);
       const d = (panelId === "change-requests" || panelId === "change-calendar")
         ? (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope)
         : envelope.data;
@@ -1104,21 +1090,6 @@
       probeActivePanelApi(activePanelId(), { force: true });
       if (activePanelId() === "live") startLiveSse();
     });
-    document.querySelectorAll('[data-panel-id="alert-quality"] svg rect[data-ut-title]').forEach((rect) => {
-      rect.addEventListener("focus", () => {
-        if (!window.fdaiTip) return;
-        const box = rect.getBoundingClientRect();
-        window.fdaiTip.show({
-          title: rect.getAttribute("data-ut-title") || "",
-          val: rect.getAttribute("data-ut-val") || "",
-          meta: rect.getAttribute("data-ut-meta") || "",
-          tone: rect.getAttribute("data-ut-tone") || "auto",
-          x: box.left + box.width / 2,
-          y: box.top,
-        });
-      });
-      rect.addEventListener("blur", () => window.fdaiTip?.hide?.());
-    });
 
     const onOpsPanelChange = (ev) => {
       if (typeof window.fdaiCloseFloatingDrawer === "function") window.fdaiCloseFloatingDrawer();
@@ -1344,17 +1315,10 @@
         };
       }
       if (pid === "configuration-baselines" && selectedBlId) {
-        const it = BASELINES.find((x) => x.id === selectedBlId);
+        const it = BASELINES.find((x) => x.id === selectedBlId) || groupBaselinesByRule(BASELINES).find((x) => x.id === selectedBlId);
         if (it) return {
           prompt: explicitPrompt || `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`,
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.id },
-        };
-      }
-      if (pid === "detection-readiness" && Array.isArray(DET_ROWS) && DET_ROWS[detSel?.row ?? 0]) {
-        const it = DET_ROWS[detSel.row] || DET_ROWS[0];
-        return {
-          prompt: explicitPrompt || `[탐지 커버리지 · ${it.type}] (${detSel?.col || DET_COLS[0]}) 항목의 평가율(${typeof it.pct === "number" ? `${it.pct}%` : (it.count || "미측정")})과 공백 보완 방안을 설명해 줘.`,
-          focusContext: { ...baseCtx, entity_id: it.rawId || it.type, display_title: `${it.type} · ${detSel?.col || DET_COLS[0]}` },
         };
       }
       if (pid === "gpu" && selectedGpuId) {

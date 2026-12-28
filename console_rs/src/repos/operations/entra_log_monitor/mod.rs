@@ -1187,7 +1187,7 @@ fn analyze_entra_payloads_with_key(
             .cmp(&severity_rank(a.severity))
             .then_with(|| b.timestamp_ms.cmp(&a.timestamp_ms))
     });
-    signals.truncate(120);
+    keep_every_category(&mut signals, 120, 10);
 
     // Build daily summary with deterministic spike detection
     let avg_total = if daily_map.is_empty() {
@@ -1322,6 +1322,32 @@ fn analyze_entra_payloads_with_key(
         "remediation_checklist": remediation_checklist,
         "setup_guidance": setup_guidance_value()
     })
+}
+
+/// Cuts the severity-sorted list to `limit`, but keeps the newest `per_category` of every category,
+/// so that a hundred routine credential changes cannot push a few risky sign-ins out of the list.
+fn keep_every_category(signals: &mut Vec<NormalizedEntraSignal>, limit: usize, per_category: usize) {
+    if signals.len() <= limit {
+        return;
+    }
+    let mut seen: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let first: Vec<bool> = signals
+        .iter()
+        .map(|s| {
+            let n = seen.entry(s.category).or_insert(0);
+            *n += 1;
+            *n <= per_category
+        })
+        .collect();
+    let mut room = limit.saturating_sub(first.iter().filter(|keep| **keep).count());
+    let mut keep = first.into_iter();
+    signals.retain(|_| {
+        keep.next().unwrap_or(false) || {
+            let fits = room > 0;
+            room = room.saturating_sub(1);
+            fits
+        }
+    });
 }
 
 fn build_remediation_checklist(counts: &AnalysisCounts) -> Vec<Value> {

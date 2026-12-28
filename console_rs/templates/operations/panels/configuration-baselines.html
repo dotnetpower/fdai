@@ -1,55 +1,50 @@
-          <section class="panel-view" data-panel-id="configuration-baselines" data-hub-root="vulnerability-risk" data-panel-title="설정 기준선" data-panel-summary="리소스별 설정 기준 판정과 사유, 규칙별 평가 결과" hidden>
-            <div class="ops-inline-bar">
-              <div class="seg-group" role="tablist" aria-label="설정 기준 보기 전환" id="baselineModeTabs">
-                <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-bl-view="drift">설정 변경 감지</button>
-                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="baseline">활성 기준선</button>
-                <button type="button" role="tab" class="seg-btn" aria-selected="false" data-bl-view="review">운영 기준 검토</button>
+          <section class="panel-view" data-parts data-panel-id="configuration-baselines" data-hub-root="vulnerability-risk" data-panel-title="설정 기준선" data-panel-summary="리소스별 설정 기준 판정과 사유, 규칙별 평가 결과" hidden>
+            <div id="blKpiChips" class="fp-figures" role="group" aria-label="설정 점검 요약"></div>
+
+            <section class="fp-card" id="blListCard" aria-label="설정 점검 결과 목록">
+              <div class="ops-tabs" role="tablist" aria-label="설정 기준 보기 전환" id="baselineModeTabs">
+                <button type="button" role="tab" class="ops-tab is-active" aria-selected="true" data-bl-view="drift">점검 결과</button>
+                <button type="button" role="tab" class="ops-tab" aria-selected="false" data-bl-view="baseline">규칙별 현황</button>
+                <button type="button" role="tab" class="ops-tab" aria-selected="false" data-bl-view="review">운영 기준 검토</button>
               </div>
-              <span class="ops-muted">조회 전용: 규칙별 판정과 사유를 보여 주며 클라우드 설정을 자동 덮어쓰지 않습니다.</span>
-            </div>
-
-            <section class="ops-facet-3col" aria-label="설정 기준 변경 목록 및 상세 비교">
-              <aside class="facet-rail wb-col-rail" data-no-float-open="1" aria-label="기준선 상태 필터">
-                <div class="tree-group-lbl">판정별 필터</div>
-                <button type="button" class="tree-node-btn is-active" data-bl-filter="all" data-no-float-open="1"><span>전체 항목</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="sec" data-no-float-open="1"><span>보안 기준 이탈</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="sre" data-no-float-open="1"><span>운영 기준 이탈</span><span class="tab-count">-</span></button>
-                <button type="button" class="tree-node-btn" data-bl-filter="live" data-no-float-open="1"><span>기준 일치</span><span class="tab-count">-</span></button>
-                <div class="insp-card" id="blMetaCard" style="margin-top:auto">
-                  <div class="insp-title">기준선 요약</div>
-                  <div class="insp-kv"><span>기준 버전</span><strong>조회 중...</strong></div>
-                  <div class="insp-kv"><span>준수 / 이탈</span><strong>조회 중...</strong></div>
-                  <div class="insp-kv"><span>최근 확인</span><strong>조회 중...</strong></div>
-                </div>
-              </aside>
-
-              <div class="facet-main">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title" id="blViewHeading">설정 변경 감지 목록</h3>
-                    <div class="ops-bl-chips" id="blKpiChips" aria-label="기준선 평가 요약 지표"></div>
-                    <p class="card-desc">항목을 선택하면 우측에 적용 규칙과 판정 사유를 표시합니다.</p>
-                  </div>
-                  <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
-                    <div class="search-wrap" style="min-width:165px">
+              <div class="fp-card-head"><h3 id="blViewHeading">점검 결과</h3><span class="fp-count" id="blResultSummary" role="status"></span></div>
+              <div class="fp-card-body">
+                <div class="ops-list-tools">
+                  <div class="fp-toolbar">
+                    <div class="search-wrap">
                       <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                      <input type="search" class="cs-input search-input" id="blSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·기준 규칙 검색" aria-label="설정 기준 변경 검색" data-resource-autocomplete="1">
+                      <input type="search" class="cs-input search-input" id="blSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스 · 기준 규칙 검색" aria-label="설정 기준 변경 검색" data-resource-autocomplete="1">
+                      <button type="button" class="search-clear" id="blSearchClear" aria-label="검색어 지우기" hidden>×</button>
                     </div>
-                    <span class="cs-badge tone-neutral" id="blActiveFilterSummary" aria-live="polite">필터: 전체</span>
+                    <div class="vr-filter-host" id="blFilterCollapseHost"></div>
+                    <button type="button" class="cs-btn is-quiet" id="blResetFiltersBtn" data-no-float-open="true" data-action-surface="none" hidden>필터 초기화</button>
+                    <button type="button" class="fp-chip is-end" id="blGroupBtn" aria-pressed="true" title="같은 문제를 한 줄로 모아 보기" data-no-float-open="true">묶어 보기</button>
                     <span id="blColPickerHost"></span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="blExportCsvBtn" title="CSV 파일로 내보내기" data-no-float-open="true" data-action-surface="download">CSV</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="blExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL</button>
+                    <details class="ops-inc-more-menu" id="blMoreMenu">
+                      <summary class="cs-btn" aria-label="점검 결과 추가 작업" title="CSV, JSONL 내보내기">⋯</summary>
+                      <div class="ops-inc-more-pop" role="menu">
+                        <button type="button" class="ops-inc-more-item" id="blExportCsvBtn" role="menuitem" title="CSV 파일로 내보내기" data-no-float-open="true" data-action-surface="download">CSV</button>
+                        <button type="button" class="ops-inc-more-item" id="blExportJsonlBtn" role="menuitem" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL</button>
+                      </div>
+                    </details>
+                  </div>
+                  <div class="fp-chips" role="tablist" aria-label="판정" id="blFilterTabs">
+                    <button type="button" role="tab" class="fp-chip is-active" aria-selected="true" data-bl-filter="all">전체</button>
+                    <button type="button" role="tab" class="fp-chip" aria-selected="false" data-bl-filter="sec">보안 기준 이탈</button>
+                    <button type="button" role="tab" class="fp-chip" aria-selected="false" data-bl-filter="sre">운영 기준 이탈</button>
+                    <button type="button" role="tab" class="fp-chip" aria-selected="false" data-bl-filter="neutral">판정 보류</button>
+                    <button type="button" role="tab" class="fp-chip" aria-selected="false" data-bl-filter="live">기준 일치</button>
                   </div>
                 </div>
-                <div class="table-wrap">
-                  <table class="cs-table" id="blTable" data-sortable aria-label="설정 기준 변경 목록">
-                    <thead><tr><th scope="col" data-sort-key="id">리소스 · 기준 규칙</th><th scope="col" data-sort-key="ver">기준 버전</th><th scope="col" data-sort-key="status">판정</th><th scope="col" data-sort-key="count">변경 건수</th><th scope="col" data-sort-key="time">확인 시각</th></tr></thead>
+                <div id="blState"></div>
+                <div class="ops-rows" id="blTableWrap" hidden>
+                  <table class="cs-table" id="blTable" data-sortable aria-label="설정 점검 결과">
+                    <thead><tr><th scope="col" data-sort-key="id">기준 규칙 · 리소스</th><th scope="col" data-sort-key="ver">기준 버전</th><th scope="col" data-sort-key="status">판정</th><th scope="col" data-sort-key="count">이탈</th><th scope="col" data-sort-key="time">확인 시각</th></tr></thead>
                     <tbody id="blTableBody"></tbody>
                   </table>
                 </div>
                 <div id="blTablePager"></div>
               </div>
-
-              <aside class="wb-col-inspector" id="blInspectorPane" aria-label="설정 기준 평가 상세"></aside>
             </section>
+            <p class="ops-note" id="blMetaCard"></p>
           </section>

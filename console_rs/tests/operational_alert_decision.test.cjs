@@ -13,7 +13,6 @@ function open(lang) {
   const sent = [];
   const made = [];
   const context = {
-    document: { getElementById: () => ({ appendChild() {} }) },
     window: {},
     opsPanelFetchedAt: new Map(),
     opsTx: (ko, en) => (lang === "en" ? en : ko),
