@@ -2675,4 +2675,14 @@
     .ov-llm-bar > small { position: relative; height: 22px; font-size: 12px; line-height: 22px; white-space: nowrap; }
     .ov-llm-bar > .cs-act-ico { display: none; }
     .ov-llm-bar > small { align-self: center; width: 0; display: flex; justify-content: center; }
+    .ov-llm-plot.is-short { height: 150px; }
+    .ov-llm-plot.is-short .ov-llm-stack { height: 127px; }
+    .ov-out-ask { flex: 0 0 auto; width: 7px; height: 7px; margin-bottom: 3px; border-radius: 50%; background: var(--sig-human); }
+    .ov-llm-legend .ov-out-ask { margin: 0; }
+    .panel-view[data-parts] > .fp-toolbar > .search-wrap { flex: 0 1 260px; width: auto; min-width: 180px; }
+    #ovOutcomeRuleTable td:last-child { white-space: nowrap; }
+    :is(#ovOutcomeRuleTable, #tbl-llm-models) td:first-child { min-width: 160px; }
+    .ov-link-list { display: grid; justify-items: start; gap: 10px; }
+    .ov-link-list > button { padding: 0; border: 0; background: none; font: inherit; cursor: pointer; }
+    #ovOutEffect > .fp-link { display: inline-block; margin-top: 8px; }
     /* </ov-lists> */

@@ -91,86 +91,6 @@
             }
             journeyActs.push({ label: "온톨로지 관계도에서 의존성 확인", href: ovBuildItemUrl("ontology", itemId) });
             journeyActs.push({ label: "감사 기록에서 리소스 이력 조회", href: ovBuildItemUrl("audit", itemId) });
-          } else if (panelId === "operating-outcomes") {
-            const od = liveOutData || {};
-            const rules = Array.isArray(od.rule_outcomes) ? od.rule_outcomes : [];
-            if (itemId.startsWith("outcome-kpi:")) {
-              const auto = od.autonomy || {};
-              const totals = ovRuleTotals(lastOutcomeRows);
-              if (itemId.startsWith("outcome-kpi:detected:")) {
-                const byDom = { sre: 0, sec: 0, cfg: 0, cost: 0 };
-                rules.forEach((r) => { byDom[r.domain] = (byDom[r.domain] || 0) + ovEffectiveDetected(r); });
-                const sDom = drSection("영역별 규칙 평가 분포", `${rules.length}개 실측 규칙`);
-                sDom.appendChild(drStatGrid([
-                  ["SRE 안정성", `${fmtNum(byDom.sre)}건`],
-                  ["보안 점검", `${fmtNum(byDom.sec)}건`],
-                  ["설정 · 변경", `${fmtNum(byDom.cfg)}건`],
-                  ["비용 거버넌스", `${fmtNum(byDom.cost)}건`],
-                ]));
-                rich.appendChild(sDom);
-              } else if (itemId.startsWith("outcome-kpi:alerts:")) {
-                const sAl = drSection("확인·승인 필요 현황", `정상·억제율 ${totals.passPct !== null ? `${totals.passPct.toFixed(1)}%` : "미측정"}`);
-                sAl.appendChild(drStatGrid([
-                  ["규칙 위반", `${fmtNum(totals.violated)}건 / 점검 ${fmtNum(totals.checked)}건`],
-                  ["담당자 승인 요청", `${fmtNum(od.hil_requested)}건 (만료 ${fmtNum(od.hil_timeout)}건)`],
-                  ["위험 관문 평가", `${fmtNum(od.risk_gate_evaluations)}건`],
-                  ["100건당 사람 개입", typeof auto.human_touchpoints_per_100 === "number" ? `${auto.human_touchpoints_per_100.toFixed(1)}건` : "미측정"],
-                ]));
-                rich.appendChild(sAl);
-              } else {
-                const den = Math.max(1, totals.checked);
-                const sPr = drSection("규칙 점검 판정 분포", totals.checked ? `총 ${fmtNum(totals.checked)}건` : "미측정");
-                sPr.appendChild(drBar([
-                  { pct: (totals.compliant / den) * 100, color: "var(--sig-live)", label: `준수 ${fmtNum(totals.compliant)}건` },
-                  { pct: (totals.violated / den) * 100, color: "var(--sig-sre)", label: `확인·승인 필요 ${fmtNum(totals.violated)}건` },
-                  { pct: (totals.abstained / den) * 100, color: "var(--sig-auto)", label: `판정 보류 ${fmtNum(totals.abstained)}건` },
-                ]));
-                rich.appendChild(sPr);
-              }
-              const topViol = lastOutcomeRows.filter((r) => Number(r.violated || 0) > 0).slice(0, 3);
-              if (topViol.length) {
-                const sTopR = drSection("위반 · 승인 요청 상위 규칙", `${topViol.length}건`);
-                const rList = createEl("div", "ov-dr-list");
-                topViol.forEach((r) => {
-                  const ruleTitle = r.name && !/^[a-z0-9_.:/-]+$/i.test(String(r.name).trim())
-                    ? humanizeDrawerText(r.name)
-                    : ovHumanize.ruleId(String(r.name || r.id || "").replace(/^rule:/i, ""));
-                  rList.appendChild(drItemLink({
-                    icon: r.domain === "sec" ? "/azure-icons/key-vault.svg" : "/azure-icons/monitor.svg",
-                    title: ruleTitle || humanizeDrawerText(r.id),
-                    sub: `평가 ${fmtNum(r.evaluated)}건 · 준수 ${fmtNum(r.compliant)}건 · 보류 ${fmtNum(r.abstained)}건`,
-                    badge: `위반 ${fmtNum(r.violated)}건`,
-                    tone: r.domain === "sec" ? "sec" : "sre",
-                    href: r.href || ovBuildItemUrl("rules", r.id || ""),
-                  }));
-                });
-                sTopR.appendChild(rList);
-                rich.appendChild(sTopR);
-              }
-              journeyActs.push({ label: "승인 대기열 검토", href: "/operations/hil-queue" });
-              journeyActs.push({ label: "운영 규칙 권한 조정", href: "/governance/rules" });
-            } else {
-              const rawRuleId = itemId.replace(/^(?:top-rule|rule):/, "");
-              const matchedRule = rules.find((r) => String(r.id || r.name || "") === rawRuleId);
-              if (matchedRule) {
-                const evN = Math.max(1, Number(matchedRule.evaluated || 0));
-                const sRule = drSection("규칙 평가 결과 상세", `준수율 ${((Number(matchedRule.compliant || 0) / evN) * 100).toFixed(1)}%`);
-                sRule.appendChild(drBar([
-                  { pct: (Number(matchedRule.compliant || 0) / evN) * 100, color: "var(--sig-live)", label: `준수 ${fmtNum(matchedRule.compliant)}` },
-                  { pct: (Number(matchedRule.violated || 0) / evN) * 100, color: "var(--sig-sre)", label: `위반·승인 ${fmtNum(matchedRule.violated)}` },
-                  { pct: (Number(matchedRule.abstained || 0) / evN) * 100, color: "var(--sig-auto)", label: `보류 ${fmtNum(matchedRule.abstained)}` },
-                ]));
-                sRule.appendChild(drStatGrid([
-                  ["대상 유형", ovHumanize.resourceType(matchedRule.resource || matchedRule.name || "-")],
-                  ["평가 건수", `${fmtNum(matchedRule.evaluated)}건`],
-                  ["위반 · 승인 요청", `${fmtNum(matchedRule.violated)}건`],
-                  ["준수 · 보류", `준수 ${fmtNum(matchedRule.compliant)}건 · 보류 ${fmtNum(matchedRule.abstained)}건`],
-                ]));
-                rich.appendChild(sRule);
-              }
-              journeyActs.push({ label: "감사 기록에서 규칙 실행 이력 확인", href: ovBuildItemUrl("audit", "", { q: rawRuleId.replace(/^rule:/, "") }) });
-              journeyActs.push({ label: "승인 대기열 확인", href: "/operations/hil-queue" });
-            }
           } else if (panelId === "control-assurance") {
             const cd = liveCtrlData || {};
             const cSig = cd.intervention_signals || {};
@@ -1113,7 +1033,7 @@
           }
         }
         if (panelId === "operating-outcomes") {
-          return `[${panelTitle} · ${ovPeriodLabelKo(outPeriod)} · ${scopeLabel}] 기간별 규칙 탐지, 사람 핵심 알림 정밀도, 조치 권한별 자율 해결 성과를 요약하고 개선 포인트를 알려 줘.`;
+          return `[${panelTitle} · ${ovPeriodLabelKo(outPeriod)} · ${scopeLabel}] 규칙 위반이 많은 항목과 승인 요청을 요약하고, 무엇부터 고치면 좋을지 알려 줘.`;
         }
         if (panelId === "control-assurance") {
           return `[${panelTitle} · ${scopeLabel}] 현재 6대 결정론적 안전 가드 평가 결과와 사람 개입이 필요한 최우선 항목을 설명해 줘.`;
@@ -1367,7 +1287,7 @@
       /* R085: Sync SVG & WebGL chart styles immediately on light <-> dark theme changes */
       (() => {
         const refreshThemeSvgs = () => {
-          ["ovScatterSvg", "ovOutcomeTrendSvg", "ovCostTrendSvg"].forEach((id) => {
+          ["ovScatterSvg", "ovCostTrendSvg"].forEach((id) => {
             clearSvgRenderSig(document.getElementById(id));
           });
           ovScatterGl.refreshPalette();

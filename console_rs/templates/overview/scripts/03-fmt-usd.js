@@ -906,63 +906,7 @@
           renderResourceViews(msg);
           updateResViewChrome();
         } else if (panelId === "operating-outcomes") {
-          const sec = document.querySelector('.panel-view[data-panel-id="operating-outcomes"]');
-          if (!sec) return;
-          liveOutData = null;
-          const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-          set("ovOutKpiDetected", stateLabel);
-          set("ovOutKpiBreakdown", msg);
-          set("ovOutKpiAlerts", stateLabel);
-          set("ovOutKpiSuppress", stateLabel);
-          set("ovOutKpiAlertSplit", "실측 대기");
-          set("ovOutKpiPrecision", stateLabel);
-          set("ovOutKpiPrecMeta", msg);
-          set("ovOutKpiAuto", stateLabel);
-          set("ovOutKpiAutoMeta", "실측 수집 대기");
-          set("ovOutRuleCountBadge", `점검 규칙 ${stateLabel}`);
-          set("ovOutcomeTrendTitle", `규칙 점검 추이 vs 담당자 승인 요청 (${stateLabel})`);
-          set("ovOutAlertSub", msg);
-          set("ovOutTopAlertCount", "-");
-          set("ovOutChChat", stateLabel);
-          set("ovOutChHil", stateLabel);
-          set("ovOutChPager", stateLabel);
-          set("ovOutChShadow", stateLabel);
-          set("ovOutAutoTierMeta", stateLabel);
-          const metaEl = document.getElementById("ovOutcomeEvidenceMeta");
-          if (metaEl) metaEl.textContent = msg;
-          ["ovOutKpiDetectCard", "ovOutKpiAlertCard", "ovOutKpiPrecCard", "ovOutKpiAutoCard"].forEach((id) => {
-            setDrawerAttrs(document.getElementById(id), {
-              meta: `운영 성과 · Live ${stateLabel}`,
-              facts: `상태|${stateLabel};안내|${msg}`,
-              body: "실측 데이터가 연결되지 않아 예제 수치나 0으로 대체하지 않았습니다.",
-            });
-          });
-          buildEmptySvgMessage(document.getElementById("ovOutcomeTrendSvg"), 880, 198, msg, "Live 모드에서는 예제 추이를 표시하지 않습니다.");
-          const tbody = document.getElementById("ovOutcomeRuleTbody");
-          if (tbody) {
-            const tr = createEl("tr", "empty-row");
-            const td = createEl("td", "", msg);
-            td.colSpan = 8;
-            tr.appendChild(td);
-            tbody.replaceChildren(tr);
-          }
-          const topBox = document.getElementById("ovOutcomeTopAlerts");
-          if (topBox) {
-            const d = createEl("div", "cell-muted", msg);
-            d.style.fontSize = "12.5px";
-            d.style.padding = "8px 0";
-            topBox.replaceChildren(d);
-          }
-          sec.querySelectorAll("#ovOutcomeAutoTier .ov-compare-item").forEach((item) => {
-            const badge = item.querySelector(".ov-compare-head .cs-badge");
-            if (badge) { badge.className = "cs-badge"; badge.textContent = stateLabel; }
-            item.querySelectorAll(".ov-bar-row").forEach((row) => {
-              const fill = row.querySelector(".ov-bar-fill");
-              if (fill) fill.style.width = "0%";
-              const val = row.querySelector(".ov-bar-val");
-              if (val) val.textContent = stateLabel;
-            });
-          });
+          resetOutcomes(msg, isWait);
         } else if (panelId === "control-assurance") {
           const sec = document.querySelector('.panel-view[data-panel-id="control-assurance"]');
           if (!sec) return;

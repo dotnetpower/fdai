@@ -24,7 +24,7 @@ function load(rel, tag, names, globals = {}) {
 const SCRIPTS = "templates/overview/scripts";
 
 test("outcome headline uses the same totals as the rule table", () => {
-  const { ovRuleTotals, ovBarWidth } = load(`${SCRIPTS}/06-apply-live-dashboard.js`, "ov-rule-totals", ["ovRuleTotals", "ovBarWidth"]);
+  const { ovRuleTotals, ovPctText, ovRuleResult, ovViolatedResources } = load(`${SCRIPTS}/15-operating-outcomes.js`, "ov-rule-totals", ["ovRuleTotals", "ovPctText", "ovRuleResult", "ovViolatedResources"]);
   const t = ovRuleTotals([
     { id: "rule:a", detected: 30, violated: 30, compliant: 0, abstained: 0 },
     { id: "rule:b", detected: 0, violated: 0, compliant: 9, abstained: 32 },
@@ -35,13 +35,27 @@ test("outcome headline uses the same totals as the rule table", () => {
   assert.equal(t.violated, 30);
   assert.equal(t.checked, 73);
   assert.equal(t.passPct, 25);
-  assert.ok(t.compliantPct < 14, "open violations never read as full compliance");
+  assert.deepEqual([t.rules, t.violatedRules], [3, 1], "a record of finished work is not a rule");
 
   const undecided = ovRuleTotals([{ id: "rule:c", violated: 0, compliant: 0, abstained: 6 }]);
   assert.equal(undecided.passPct, null);
-  assert.equal(ovRuleTotals([]).compliantPct, null);
-  assert.equal(ovBarWidth(0), "0%");
-  assert.equal(ovBarWidth(0.5), "4%");
+  assert.equal(ovRuleTotals([]).passPct, null);
+  assert.deepEqual([0, 0.02, 25, 99.97, 100, null].map(ovPctText), ["0%", "0.1%", "25%", "99.9%", "100%", ""]);
+  assert.deepEqual([{ violated: 1, compliant: 9 }, { compliant: 1, abstained: 5 }, { abstained: 5 }, { id: "llm-cost:t0-deterministic-bypass", compliant: 5 }].map(ovRuleResult),
+    ["violated", "passed", "undecided", "record"]);
+  const both = [{ violated: 2, violated_resources: ["resource:a/x", "a/y"] }, { violated: 1, violated_resources: ["A/X"] }];
+  assert.equal(ovViolatedResources(both), 2, "one resource counts once");
+  assert.equal(ovViolatedResources([{ violated: 300, violated_resources: ["a/x"] }]), null, "a cut list gives no total");
+});
+
+test("the check chart shows the days without a record", () => {
+  const { ovFillDays: fill } = load(`${SCRIPTS}/15-operating-outcomes.js`, "ov-rule-totals", ["ovFillDays"], { Date, Map });
+  const day = (label) => ({ label, detected: 3, alerts: 1 });
+  const out = fill([day("12/30"), day("01/02")], Date.parse("2027-01-02T09:00:00Z"));
+  assert.equal(out.map((s) => s.label).join(), "12/30,12/31,01/01,01/02");
+  assert.equal(out[1].detected, 0);
+  const hours = [day("12/30 09:00"), day("12/30 11:00")];
+  assert.equal(fill(hours, 0), hours);
 });
 
 test("agent profile without call telemetry is not measured and not cleared", () => {

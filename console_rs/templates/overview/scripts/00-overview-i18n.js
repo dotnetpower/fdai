@@ -19,6 +19,17 @@
   }
 
   const OVERVIEW_CATALOG = {
+    // Operating outcomes
+    "규칙별 결과": "Results by rule",
+    "점검 추이": "Checks over time",
+    "기록 상태": "State records",
+    "자동 처리 효과": "Effect of automation",
+    "연관 화면": "Related screens",
+    "규칙, 리소스 검색": "Search rules or resources",
+    "점검 대상": "Checked",
+    "충족률": "Met (%)",
+    "위반을 체크리스트에 등록": "Add the violations to the checklist",
+    "규칙별 점검 결과": "Check results by rule",
     // AI model cost
     "토큰 사용 추이": "Token use over time",
     "처리 방식": "How it was handled",

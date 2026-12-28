@@ -87,3 +87,15 @@
         if (window.FdaiParts) draw();
         else document.addEventListener("DOMContentLoaded", draw, { once: true });
       }
+
+      /** Saves rows as a CSV file and returns its text. */
+      function ovSaveCsv(rows, filename) {
+        const csv = `\uFEFF${rows.map((row) => row.map(csvSafeCell).join(",")).join("\n")}`;
+        const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        return csv;
+      }

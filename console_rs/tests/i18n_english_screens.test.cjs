@@ -495,7 +495,7 @@ test("every fixed sentence of the dashboard and of a chart point has an English 
 });
 
 test("the list screens of the overview write each Korean text next to its English text", () => {
-  for (const file of ["13-paged-table.js", "14-llm-cost.js"]) {
+  for (const file of ["13-paged-table.js", "14-llm-cost.js", "15-operating-outcomes.js"]) {
     const source = fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
     // A text ends where its quote closes; a template may hold ${...} with quotes of its own.
     const literal = /"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.|\$(?!\{)|\$\{(?:[^{}`]|`[^`]*`|\{[^{}]*\})*\})*`/g;

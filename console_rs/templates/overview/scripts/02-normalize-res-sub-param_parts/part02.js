@@ -193,25 +193,6 @@
         }, ovLlmTx("AI 모델 비용 요약", "AI model cost summary"));
       });
 
-      /* W3-025: Operating Outcomes Markdown summary copy */
-      document.getElementById("ovOutCopyMdBtn")?.addEventListener("click", () => {
-        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
-        const md = [
-          `## FDAI 운영 성과 요약 (${getTxt("ovOutKpiPeriodTag")})`,
-          `- ${getTxt("ovOutKpiDetectLabel")}: **${getTxt("ovOutKpiDetected")}** (${getTxt("ovOutKpiBreakdown")})`,
-          `- ${getTxt("ovOutKpiAlertLabel")}: **${getTxt("ovOutKpiAlerts")}** (${getTxt("ovOutKpiSuppress")})`,
-          `- ${getTxt("ovOutKpiPrecLabel")}: **${getTxt("ovOutKpiPrecision")}** (${getTxt("ovOutKpiPrecMeta")})`,
-          `- ${getTxt("ovOutKpiAutoLabel")}: **${getTxt("ovOutKpiAuto")}** (${getTxt("ovOutKpiAutoMeta")})`,
-        ].join("\n");
-        if (typeof window.fdaiCopyText === "function") {
-          window.fdaiCopyText(md, "운영 성과 마크다운 요약");
-        } else if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-          navigator.clipboard.writeText(md).then(() => {
-            if (window.fdaiShowToast) window.fdaiShowToast("운영 성과 마크다운 요약 복사 완료");
-          }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
-        }
-      });
-
       /* W3-026: Control-Assurance guard search + Esc reset */
       const ctrlSearchInp = document.getElementById("ovCtrlGuardSearch");
       const ctrlSearchClr = document.getElementById("ovCtrlGuardSearchClear");
@@ -402,7 +383,7 @@
       /* W5-024: Operating Outcomes print view + activity log */
       document.getElementById("ovOutPrintBtn")?.addEventListener("click", () => {
         if (typeof window.fdaiPushActivity === "function") {
-          window.fdaiPushActivity("운영 성과 인쇄", (document.getElementById("ovOutKpiPeriodTag")?.textContent || "30일").trim(), location.pathname + location.search);
+          window.fdaiPushActivity("운영 성과 인쇄", ovOutPeriodText(), location.pathname + location.search);
         }
         if (typeof window.fdaiPrintView === "function") {
           window.fdaiPrintView();
@@ -475,14 +456,6 @@
         const anomaly = activeResourceList().find((r) => r.status === "sre" || r.status === "sec" || r.status === "delayed");
         const target = inspName || (anomaly && (anomaly.name || anomaly.id)) || "이상 리소스 점검";
         ovAddChecklistItem(`[리소스] ${target}${inspBadge ? " (" + inspBadge + ")" : ""}`, "/overview/resources");
-      });
-
-      /* W7-024: operating-outcomes under-target metric checklist add */
-      document.getElementById("ovOutChecklistBtn")?.addEventListener("click", () => {
-        const period = (document.getElementById("ovOutKpiPeriodTag")?.textContent || "30일").trim();
-        const prec = (document.getElementById("ovOutKpiPrecision")?.textContent || "미측정").trim();
-        const alerts = (document.getElementById("ovOutKpiAlerts")?.textContent || "미측정").trim();
-        ovAddChecklistItem(`[운영 성과] ${period} 핵심 알림 ${alerts} · 정밀도 ${prec} 점검`, "/overview/operating-outcomes");
       });
 
       /* W7-025: control-assurance unmet guard one-click checklist add */
@@ -614,25 +587,7 @@
             "internal_unit_prices_omitted",
           ]),
         ];
-        const csv = "\uFEFF" + rows.map((row) => row.map(csvSafeCell).join(",")).join("\n");
-        const filename = `fdai-llm-invocations-${activeLlmRange}.csv`;
-        if (typeof Blob === "function" && window.URL && typeof window.URL.createObjectURL === "function") {
-          try {
-            const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
-            const objUrl = window.URL.createObjectURL(blob);
-            const a = document.createElement("a");
-            a.href = objUrl;
-            a.download = filename;
-            a.rel = "noopener noreferrer";
-            a.style.display = "none";
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            window.URL.revokeObjectURL(objUrl);
-          } catch (_err) {
-            /* Headless fallback: status notice still updated safely */
-          }
-        }
+        const csv = ovSaveCsv(rows, `fdai-llm-invocations-${activeLlmRange}.csv`);
         const notice = document.getElementById("ovLlmCsvNotice");
         if (notice) {
           notice.textContent = ovLlmTx(`CSV로 ${rows.length - 1}행을 내보냈습니다.`, `Exported ${rows.length - 1} rows as CSV.`);

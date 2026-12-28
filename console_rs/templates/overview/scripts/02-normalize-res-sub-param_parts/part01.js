@@ -700,43 +700,7 @@
         }, "리소스 현황 요약 JSON");
       });
 
-      /* W2-024: operating-outcomes snapshot JSON copy & period comparison badge */
-      document.getElementById("ovOutCopyJsonBtn")?.addEventListener("click", () => {
-        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
-        ovCopyJsonSafe({
-          panel: "operating-outcomes",
-          mode: "live",
-          period: getTxt("ovOutKpiPeriodTag"),
-          detected: getTxt("ovOutKpiDetected"),
-          key_alerts: getTxt("ovOutKpiAlerts"),
-          noise_suppression: getTxt("ovOutKpiSuppress"),
-          precision: getTxt("ovOutKpiPrecision"),
-          autonomous_resolved: getTxt("ovOutKpiAuto"),
-        }, "운영 성과 스냅샷 JSON");
-      });
-      document.querySelectorAll("#ovOutcomePeriodGroup [data-out-period]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          const p = btn.getAttribute("data-out-period") || "30d";
-          const b = document.getElementById("ovOutPeriodCompareBadge");
-          if (b) {
-            const pKo = p === "1d" ? "1일" : p === "7d" ? "7일" : p === "90d" ? "90일" : "30일";
-            setBadgeWithDot(b, "cs-badge tone-neutral", `${pKo} 기준 · 실제 데이터 조회 중...`);
-          }
-        });
-      });
-
       /* 3. Operating Outcomes: Detection & Core-Alert-First (1d / 7d / 30d / 90d) */
-      const OUTCOME_AUTH_META = {
-        observe: { label: "감시 전용", tone: "neutral", tip: "변경 권한 없음: 문제 탐지·기록·핵심 알림만 수행 (Shadow)" },
-        approval: { label: "승인 후 조치", tone: "human", tip: "운영자의 명시적 승인 이후에만 조치 실행" },
-        auto: { label: "자동 조치", tone: "live", tip: "7대 안전장치 검증 통과 범위에서 자동 복구·조치 (Enforce)" },
-      };
-      const OUTCOME_DOMAIN_META = {
-        sre: { label: "SRE", tone: "sre" },
-        sec: { label: "보안", tone: "sec" },
-        cfg: { label: "설정·변경", tone: "neutral" },
-        cost: { label: "비용", tone: "live" },
-      };
       let outPeriod = "30d";
       let outDomain = "all";
       let outSearch = "";
@@ -865,22 +829,6 @@
         }
         hydrateActivePanel("operating-outcomes", { force: true });
       });
-      document.getElementById("ovOutcomeRuleTbody")?.addEventListener("click", (e) => {
-        if (!(e.target instanceof Element)) return;
-        if (e.target.closest("button")) return;
-        const tr = e.target.closest("tr[data-rule-id]");
-        tr?.querySelector("button[data-drawer-title]")?.click();
-      });
-      document.getElementById("ovOutcomeRuleTbody")?.addEventListener("keydown", (e) => {
-        if (e.key !== "Enter" && e.key !== " ") return;
-        if (!(e.target instanceof Element)) return;
-        if (e.target.closest("button, a")) return;
-        const tr = e.target.closest("tr[data-rule-id]");
-        if (!tr) return;
-        e.preventDefault();
-        tr.querySelector("button[data-drawer-title]")?.click();
-      });
-
       let activeVerticalKey = "resilience";
       let vertSelectSeq = 0;
       const VERT_SHORT_LABELS = {
