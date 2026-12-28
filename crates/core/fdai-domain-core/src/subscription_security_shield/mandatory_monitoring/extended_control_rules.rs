@@ -573,7 +573,7 @@ pub(super) fn extended_failed_recon_control_id(op: &str) -> Option<&'static str>
         .map(|r| r.control_id)
 }
 
-fn is_canceled_status(status: &str) -> bool {
+pub(super) fn is_canceled_status(status: &str) -> bool {
     let s = status.trim();
     s.eq_ignore_ascii_case("canceled") || s.eq_ignore_ascii_case("cancelled")
 }

@@ -339,3 +339,26 @@ async fn ai_writes_without_a_request_are_judged_from_the_resource() {
         assert_eq!(got, expected, "{:?}", report.findings);
     }
 }
+
+#[test]
+fn signatures_yield_only_while_the_controls_really_read() {
+    let now = 100 * 60_000;
+    let minutes = |m: i64| Some(now - m * 60_000);
+    assert!(is_judged_at(minutes(5), minutes(90), now));
+    assert!(!is_judged_at(minutes(21), minutes(90), now), "the reads stopped");
+    assert!(is_judged_at(None, minutes(2), now), "the first read is still to come");
+    assert!(!is_judged_at(None, minutes(11), now), "it never came");
+    assert!(!is_judged_at(None, None, now), "the controls are off");
+
+    let read = BTreeMap::from([
+        (String::from("judged-complete"), DirectReadState::Complete),
+        (String::from("judged-scoped"), DirectReadState::Scoped),
+        (String::from("judged-failed"), DirectReadState::Failed(String::from("http_403"))),
+        (String::from("judged-truncated"), DirectReadState::Truncated),
+    ]);
+    remember_judged_subscriptions(&read, current_unix_ms());
+    let judged = JUDGED_SUBSCRIPTIONS.lock().unwrap().clone();
+    assert!(judged.contains_key("judged-complete") && judged.contains_key("judged-scoped"));
+    assert!(!judged.contains_key("judged-failed") && !judged.contains_key("judged-truncated"));
+    assert!(controls_judge_subscription("JUDGED-Complete"));
+}

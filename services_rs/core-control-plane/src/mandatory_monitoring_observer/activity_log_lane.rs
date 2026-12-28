@@ -4,6 +4,7 @@
 #![deny(clippy::all)]
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Mutex, OnceLock, PoisonError};
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     ActivityLogCoverageReport, ActivityLogCoverageState, ActivityLogDirectReadStatus,
@@ -169,6 +170,7 @@ impl MandatoryMonitoringObserverState {
     }
 
     pub(crate) async fn record_direct_read(&self, read: &DirectActivityRead, now_ms: i64) {
+        remember_judged_subscriptions(&read.subscriptions, current_unix_ms());
         let mut guard = self.activity_log_direct.write().await;
         let prev_success = guard.as_ref().and_then(|r| r.status.last_success_ms);
         *guard = Some(DirectReadRecord {
@@ -247,6 +249,48 @@ impl MandatoryMonitoringObserverState {
 #[cfg(test)]
 #[path = "activity_log_lane_tests.rs"]
 mod tests;
+
+/// A read this recent covers every event the log observer still sees (it looks back 30 minutes).
+const JUDGED_MAX_AGE_MS: i64 = 20 * 60 * 1_000;
+/// After a start the first direct read needs a moment. The log observer sees the same events again later.
+const JUDGED_START_GRACE_MS: i64 = 10 * 60 * 1_000;
+
+/// Subscription -> wall-clock time of the last direct read whose events the controls judged.
+static JUDGED_SUBSCRIPTIONS: Mutex<BTreeMap<String, i64>> = Mutex::new(BTreeMap::new());
+static JUDGING_SINCE_MS: OnceLock<i64> = OnceLock::new();
+
+fn remember_judged_subscriptions(read: &BTreeMap<String, DirectReadState>, wall_ms: i64) {
+    let mut judged = JUDGED_SUBSCRIPTIONS.lock().unwrap_or_else(PoisonError::into_inner);
+    for (sub, state) in read {
+        if matches!(state, DirectReadState::Complete | DirectReadState::Scoped) {
+            judged.insert(sub.trim().to_ascii_lowercase(), wall_ms);
+        }
+    }
+}
+
+/// Starts the grace period; called when the lanes of this process start.
+pub(crate) fn start_judging_activity(wall_ms: i64) {
+    let _ = JUDGING_SINCE_MS.set(wall_ms);
+}
+
+/// `true` while the mandatory controls judge the Activity Log of `subscription_id`. When their reads
+/// stop, the answer turns `false` and the operation signatures raise alerts again.
+#[must_use]
+pub(crate) fn controls_judge_subscription(subscription_id: &str) -> bool {
+    let judged_at = JUDGED_SUBSCRIPTIONS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(&subscription_id.trim().to_ascii_lowercase())
+        .copied();
+    is_judged_at(judged_at, JUDGING_SINCE_MS.get().copied(), current_unix_ms())
+}
+
+fn is_judged_at(judged_at_ms: Option<i64>, since_ms: Option<i64>, now_ms: i64) -> bool {
+    match judged_at_ms {
+        Some(at) => now_ms.saturating_sub(at) <= JUDGED_MAX_AGE_MS,
+        None => since_ms.is_some_and(|since| now_ms.saturating_sub(since) <= JUDGED_START_GRACE_MS),
+    }
+}
 
 /// `true` when the event carries any value of the request, so a rule could judge it.
 pub(crate) fn has_request_details(ev: &MandatoryArmEvent) -> bool {

@@ -54,6 +54,7 @@ use tokio::sync::RwLock;
 pub mod activity_log_direct;
 mod attack_chain;
 mod activity_log_lane;
+pub(crate) use activity_log_lane::controls_judge_subscription;
 pub mod alert_intake;
 pub mod arg_and_kudu;
 pub mod baselines;
@@ -576,6 +577,9 @@ impl MandatoryMonitoringObserverState {
         }
         if !self.config.enabled || !self.config.scheduler_enabled {
             return;
+        }
+        if self.collection.activity_log_direct {
+            activity_log_lane::start_judging_activity(current_unix_ms());
         }
         // Deliveries deferred before a restart are sent even when no new alert arrives.
         crate::operational_alert_dispatcher::ensure_delivery_worker();

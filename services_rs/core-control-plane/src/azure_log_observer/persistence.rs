@@ -284,10 +284,7 @@ pub(super) async fn persist_activity_outcome(
                     &ev.operation_status.to_ascii_lowercase(), Some(&ev.event_id),
                 ).await;
             }
-            let threat_hits = fdai_domain_core::subscription_security_shield::evaluate_threat_text(
-                fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
-                &format!("{} {} {} {}", ev.operation, ev.resource_type, ev.operation_status, ev.level),
-            );
+            let threat_hits = ev.threat_hits();
             if let Some(top_hit) = threat_hits.first() {
                 let clean_eid: String = ev
                     .event_id

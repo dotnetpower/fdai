@@ -14,7 +14,7 @@ use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
 use super::extended_control_rules::{
-    extended_failed_recon_control_id, push_unproven_abstention, request_scalar, UnprovenWrites,
+    extended_failed_recon_control_id, is_canceled_status, push_unproven_abstention, request_scalar, UnprovenWrites,
     REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_READ_FROM_RESOURCE,
 };
 use super::{
@@ -221,6 +221,25 @@ pub fn is_mandatory_activity_log_operation(operation: &str) -> bool {
             || MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES
                 .iter()
                 .any(|s| op.ends_with(s)))
+}
+
+/// Operations that the rules read only to name the caller of a drift finding, without judging them.
+const ATTRIBUTION_ONLY_OPERATIONS: &[&str] =
+    &["microsoft.network/virtualnetworks/write", "microsoft.network/virtualnetworks/subnets/write"];
+
+/// `true` when a control judges `operation` itself, from its request, caller and time. A detector that
+/// knows only the operation name must not raise a second alert for the same act.
+#[must_use]
+pub fn is_judged_activity_operation(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    MANDATORY_ACTIVITY_LOG_OPERATIONS.contains(&op.as_str()) && !ATTRIBUTION_ONLY_OPERATIONS.contains(&op.as_str())
+}
+
+/// `true` when an Activity Log record says that something happened. Azure writes several records for
+/// one operation; the ones that open it, and a refused or cancelled request, changed nothing.
+#[must_use]
+pub fn activity_took_effect(status: &str) -> bool {
+    !(is_non_terminal_status(status) || is_failed_status(status) || is_canceled_status(status))
 }
 
 /// Why a network write abstains: the Activity Log record came without its request body.

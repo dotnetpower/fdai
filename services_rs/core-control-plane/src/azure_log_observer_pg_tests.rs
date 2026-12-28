@@ -210,6 +210,7 @@ async fn only_completed_changes_become_a_series() {
                 event("e7", "Administrative", "Microsoft.Compute/virtualMachines/restart/action", "Succeeded"),
             ] }),
             "s",
+            false,
         );
         let outcome = ActivityLogOutcome {
             subscription_id: String::from("s"),
