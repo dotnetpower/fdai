@@ -127,8 +127,8 @@ async function fixture(
     });
   });
   return {
-    posts, requests, set: (value: Record<string, unknown>) => { state = value; stateAfterPost = null; },
-    // The answer to the next action. With `set`, a status poll before the click could already remove its button.
+    posts, requests, set: (value: Record<string, unknown>) => { state = value; },
+    /** The answer to the next command. Before it arrives, a background refresh still sees the current state. */
     setAfterPost: (value: Record<string, unknown>) => { stateAfterPost = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
