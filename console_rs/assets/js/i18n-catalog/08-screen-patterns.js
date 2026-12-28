@@ -484,6 +484,7 @@
     [/^((?:·\s*)?)만료 ([A-Z][a-z]{2} \d{1,2} [\d:]+|[\d.:\- ]+)$/, (_, dot, t) => `${dot}Expires ${t}`],
     [/^(?:승인 완료|Approved) · 실행 대기 · (.+)$/, (_, risk) => `Approved, waiting to run · ${tr(risk)}`],
     [/^([\d,]+\.\d+)개$/, (_, n) => n],
+    [/^(CVE-[\d-]+) 취약점$/, (_, cve) => `${cve} vulnerability`],
   ].map(([pattern, fn]) => [pattern, (...m) => fn(...m) || m[0]]);
 
   // The engine loads this catalog, so it is always there.

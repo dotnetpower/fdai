@@ -54,6 +54,9 @@
       if (kind === "agent.issue" && /^audit-chain:/.test(correlation)) {
         return ["저장된 운영 이력 한 건의 내용이 저장 당시의 확인 값과 다릅니다. 나중에 내용이 바뀌었을 수 있습니다.", "One stored audit record no longer matches the check value from when it was written. Its content may have been changed later."];
       }
+      if (kind === "control_loop.t0_evaluate" && opsCveOfRule(ruleId)) {
+        return ["Defender for Cloud가 이 리소스에서 알려진 취약점을 찾았습니다. 공격을 받았다는 뜻은 아닙니다.", "Defender for Cloud found a known vulnerability on this resource. This does not mean an attack."];
+      }
       if (kind === "control_loop.t0_evaluate" && isAzureRule(ruleId)) {
         return ["Azure가 이 리소스를 권장 기준에 맞지 않는다고 보고했습니다. 장애가 났다는 뜻은 아닙니다.", "Azure reported that this resource does not meet a recommended setting. This does not mean an outage."];
       }
@@ -281,6 +284,7 @@
       }
       if (/ cost [\d.]+ USD, usually /.test(reason)) return ["새로 만들거나 크기를 바꾼 리소스 때문인지 비용 화면에서 확인하세요.", "Check on the cost screen whether a new or resized resource explains it."];
       if (/ is -?[\d.]+, usually /.test(reason) && hasTarget) return ["같은 시간대의 변경과 오류 로그를 확인하세요.", "Check the changes and the error logs of the same time."];
+      if (opsCveOfRule(raw?.rule_id)) return ["아래의 열린 문제에서 고칠 패키지를 확인하고, 수정된 버전으로 업데이트하세요.", "See in the open problems below which package it is, and update it to a fixed version."];
       if (isAzureRule(raw?.rule_id)) return ["아래의 열린 문제에서 맞지 않는 기준을 확인하고, 의도한 설정인지 판단하세요.", "See in the open problems below which setting it is, and decide whether it is intended."];
       if (/configuration changes/.test(reason)) return ["의도한 변경인지 아래의 최근 변경에서 확인하세요.", "Check in the recent changes below that this was intended."];
       if (kind === "agent.event" && hasTarget) {
@@ -360,6 +364,7 @@
       const rows = about.findings.map((f) => ({
         // Azure sends some of its policies without a name. The id alone says nothing to a reader.
         name: /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(f.observation.replace(/^Azure Policy NonCompliant:\s*/i, "").trim()) ? opsTx("이름을 받지 못한 Azure Policy 기준", "Azure Policy rule without a name")
+          : opsCveOfRule(f.rule_id) ? opsTx(`${opsCveOfRule(f.rule_id)} 취약점${f.observation ? ` · ${f.observation.replace(/^Update (\S+)$/, "$1 업데이트")}` : ""}`, [opsCveOfRule(f.rule_id), f.observation].filter(Boolean).join(" · "))
           : isAzureRule(f.rule_id) && f.observation ? opsTx(humanizeIncidentText(f.observation), f.observation.replace(/^Azure Policy NonCompliant:\s*/i, "")) : liveSay(hRule(f.rule_id)),
         by: `${opsTx("심각도", "Severity")} ${liveSay(hSev(f.severity))}` }));
       const rest = total - rows.length;

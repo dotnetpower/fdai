@@ -57,6 +57,7 @@
       "subscription.role-assignment.no-standing-privileged-access": ["구독 상시 고권한 금지 기준", "No standing privileged subscription access"],
     };
     const OPS_REASON_TEXT = {
+      reported_by_the_cloud_provider: ["Azure가 알려 준 문제", "Reported by Azure"],
       no_diagnostic_settings: ["진단 설정 없음", "No diagnostic settings"],
       no_private_endpoint: ["프라이빗 엔드포인트 없음", "No private endpoint"],
       https_only_disabled: ["HTTPS 전용 전송이 꺼져 있음", "HTTPS-only transfer is off"],
@@ -211,7 +212,14 @@
     /** Name of a catalog rule, or "" when the id is not a known rule. */
     function opsRuleNameKo(raw) {
       const id = String(raw || "").trim().toLowerCase().replace(/^(?:rule:|analyzer:)/, "");
-      return opsKo(OPS_RULE_TEXT, id);
+      const cve = opsCveOfRule(id);
+      return cve ? `${cve} 취약점` : opsKo(OPS_RULE_TEXT, id);
+    }
+
+    /** CVE number of a vulnerability that Defender for Cloud reported, or "" for a rule. */
+    function opsCveOfRule(raw) {
+      const cve = String(raw || "").trim().match(/^(?:rule:)?defender\.cve\.(cve-\d{4}-\d+)$/i);
+      return cve ? cve[1].toUpperCase() : "";
     }
 
     /** What the check found, or "" when the stored code is unknown. */
@@ -224,8 +232,9 @@
       return opsKo(OPS_REASON_TEXT, code.toLowerCase());
     }
 
-    /** Headline of a breached policy: "... 준수 미준수" would say both. */
+    /** Headline of a breached policy: "... 준수 미준수" would say both. A vulnerability is not a policy. */
     function opsUnmetPolicyKo(name) {
+      if (/^CVE-[\d-]+ 취약점$/.test(String(name || ""))) return String(name);
       return `${String(name || "").replace(/\s*준수$/, "")} 미준수`;
     }
 

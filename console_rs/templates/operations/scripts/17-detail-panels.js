@@ -1112,12 +1112,15 @@
       if (kind === "audit_event" && raw.rule_id && !liveSignalRule(raw.rule_id) && raw.resource_name && /t0_evaluate/.test(raw.action_kind || "")) {
         const rule = hRule(raw.rule_id);
         const ruleKo = /기준$/.test(rule) ? `'${rule}'` : `'${rule}' 기준`;
+        const cve = opsCveOfRule(raw.rule_id);
         const reason = opsReasonText(raw.reason);
         return {
           title: opsTx(t.humanTitle, `${raw.resource_name} · ${opsEnOf(rule)}`),
-          facts: [reason ? ["위반 내용", reason] : null, ["대상 리소스", raw.resource_type ? opsTx(`${raw.resource_name} · ${hRes(raw.resource_type)}`, `${raw.resource_name} · ${opsEnOf(hRes(raw.resource_type))}`) : raw.resource_name],
+          facts: [reason ? [cve ? "찾은 방법" : "위반 내용", reason] : null, ["대상 리소스", raw.resource_type ? opsTx(`${raw.resource_name} · ${hRes(raw.resource_type)}`, `${raw.resource_name} · ${opsEnOf(hRes(raw.resource_type))}`) : raw.resource_name],
             raw.severity ? ["심각도", hSev(raw.severity)] : null, time],
-          summary: opsTx(`${raw.resource_name} 리소스가 ${ruleKo}을 지키지 않습니다.`, `The resource ${raw.resource_name} does not meet the rule "${opsEnOf(rule)}".`),
+          summary: cve
+            ? opsTx(`${raw.resource_name} 리소스에서 ${cve} 취약점이 발견되었습니다.`, `The vulnerability ${cve} was found on the resource ${raw.resource_name}.`)
+            : opsTx(`${raw.resource_name} 리소스가 ${ruleKo}을 지키지 않습니다.`, `The resource ${raw.resource_name} does not meet the rule "${opsEnOf(rule)}".`),
         };
       }
       if (kind === "hil_approval") {

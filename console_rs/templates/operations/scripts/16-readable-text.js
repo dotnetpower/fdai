@@ -149,7 +149,7 @@
       }
       const rule = s.replace(/^Policy violation:\s*/i, "").match(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=$|[\s:(])/i);
       const name = rule ? opsRuleNameKo(rule[1]) : "";
-      return name ? `${name} 미준수${leaf}` : "";
+      return name ? `${opsUnmetPolicyKo(name)}${leaf}` : "";
     }
     /** The reason that a person wrote for an approval request, or "" when an agent made the request. */
     function opsPersonReason(context) {

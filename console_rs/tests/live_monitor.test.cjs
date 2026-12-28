@@ -331,7 +331,8 @@ test("a resource type is translated by its full name before the part in brackets
 const detailLogic = between(read("20-live-detail.js"), "// <fdai-ops-live-detail-logic>", "// </fdai-ops-live-detail-logic>");
 const DETAIL_NAMES = ["LIVE_LEAD_TEXT", "LIVE_ROUTE_TEXT", "liveLeadText", "liveOperationText", "liveCallerText", "liveAttackChain", "liveIncidentLead",
   "liveIncidentTodo", "liveIncidentSteps", "liveFlowSteps", "liveManualReasons", "liveFlowSolved", "liveIsGone", "liveAgentHealth", "liveAgentTodo", "liveRecordTodo", "liveResourceTodo"];
-const detail = vm.runInNewContext(`(() => {${detailLogic}\nreturn { ${DETAIL_NAMES.join(", ")} };})()`);
+const cveLogic = between(read("../../shared/rule-text.js"), "    function opsCveOfRule(", "    /** What the check found");
+const detail = vm.runInNewContext(`(() => {${cveLogic}\n${detailLogic}\nreturn { ${DETAIL_NAMES.join(", ")} };})()`);
 const REF = "/subscriptions/11111111-2222-3333-4444-555555555555/resourceGroups/rg-example/providers";
 const CHAIN = `[actor=person@example.com; privilege_gain: Microsoft.Authorization/roleAssignments/write on ${REF}/Microsoft.Authorization/roleAssignments/66666666-7777-8888-9999-aaaaaaaaaaaa; `
   + `credential_read: Microsoft.ContainerService/managedClusters/listClusterAdminCredential/action on ${REF}/Microsoft.ContainerService/managedClusters/aks-example; `
@@ -456,7 +457,9 @@ test("the next step follows the record and never sends a person after a solved o
   assert.match(todo({ severity: "", action_kind: "agent.event" }, { alone: true }), /not judged as an anomaly/);
   assert.match(todo({ severity: "", action_kind: "agent.event" }), /latest error logs/);
   assert.match(todo({ rule_id: "azure-policy.example" }), /open problems below/);
+  assert.match(todo({ rule_id: "defender.cve.cve-2026-1" }), /update it to a fixed version/);
   assert.match(detail.liveLeadText("control_loop.t0_evaluate", "azure-policy.example")[1], /recommended setting/);
+  assert.match(detail.liveLeadText("control_loop.t0_evaluate", "defender.cve.cve-2026-1")[1], /known vulnerability/);
   assert.match(detail.liveLeadText("control_loop.t0_evaluate", "signal.drift")[1], /not a rule violation/);
   assert.match(detail.liveLeadText("control_loop.t0_evaluate", "object-storage.versioning-enabled")[1], /does not meet an operating rule/);
   assert.equal(todo({}, { fix: ["ㄱ", "Turn it on."] }), "Turn it on.");

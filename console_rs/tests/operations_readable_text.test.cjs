@@ -101,6 +101,8 @@ test("a catalog rule has its own name, so two tag rules do not look the same", (
   const owner = ops.opsRuleNameKo("rule:object-storage.owner-tag.required");
   assert.ok(cost && owner && cost !== owner);
   assert.equal(ops.opsRuleNameKo("unknown.rule"), "");
+  assert.equal(ops.opsRuleNameKo("defender.cve.cve-2026-124851"), "CVE-2026-124851 취약점");
+  assert.equal(ops.opsRuleTitleKo("Policy violation: defender.cve.cve-2026-124851"), "CVE-2026-124851 취약점");
 });
 
 test("an open incident is in progress, not a circuit breaker state", () => {
