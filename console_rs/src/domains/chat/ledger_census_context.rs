@@ -366,8 +366,9 @@ fn alert_quality_lines(quality: &Value) -> Vec<String> {
         |share| format!("{share}% of {} judged", total["judged"]),
     );
     let mut lines = vec![format!(
-        "- Alert quality, last {} days: raised={}, the same alert again={}, ended without a person={}, open for more than a day={}, answered by a person={}, expected work={expected}",
-        quality["window_days"], total["raised"], total["repeated"], total["ended_alone"], total["open_over_a_day"], total["answered"]
+        "- Alert quality, last {} days: raised={}, the same alert again={}, ended without a person={}, open for more than a day={}, answered by a person={}, closed together without a look at each one={}, expected work={expected}",
+        quality["window_days"], total["raised"], total["repeated"], total["ended_alone"], total["open_over_a_day"], total["answered"],
+        total["closed_together"].as_i64().unwrap_or(0)
     )];
     let mut kinds: Vec<&Value> = quality["kinds"].as_array().into_iter().flatten().collect();
     kinds.sort_by_key(|kind| std::cmp::Reverse(kind["repeated"].as_i64().unwrap_or(0)));

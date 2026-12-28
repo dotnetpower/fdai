@@ -144,6 +144,7 @@
       const source = al.source ? opsAlertSourceKo(al.source) || hRes(al.source) : "";
       const reason = a.reasonCode ? opsReasonText(a.reasonCode) : "";
       const decided = { promoted: ["인시던트로 승격함", "Promoted to an incident"], expected_work: ["정상 작업으로 확인함", "Marked as planned work"] }[al.disposition];
+      const tidied = a.state === "resolved" && !al.disposition && Boolean(al.disposition_reason);
       const auditQuery = leafResourceName(al.resource) || a.target;
       const nowhere = opsTx("대상 기록 없음", "no recorded target");
       clearDeepLinkNotFound("alert-quality");
@@ -159,7 +160,8 @@
           source ? [opsTx("감지한 곳", "Detected by"), opsTx(source, opsEnOf(source))] : null,
           [opsTx("종류", "Kind"), a.kindName],
           ...reading.facts.map(([label, value]) => [opsPair(label), opsPair(value)]),
-          al.acknowledged_by ? [opsTx("확인한 사람", "Acknowledged by"), al.acknowledged_by] : null,
+          al.acknowledged_by ? [tidied ? opsTx("정리를 결정한 사람", "Closing decided by") : opsTx("확인한 사람", "Acknowledged by"), al.acknowledged_by] : null,
+          tidied ? [opsTx("일괄 정리", "Closed together"), al.disposition_reason] : null,
           decided ? [opsTx("사람의 판단", "Decision"), [opsPair(decided), al.disposition_reason].filter(Boolean).join(" · ")] : null,
         ].filter(Boolean),
         sections: a.state === "open" && !al.incident_is_open ? [{ title: opsTx("판단하기", "Decide"), node: mountAlertDecision(a.id, a.title, aqAckButton(a.id)) }] : [],
@@ -551,6 +553,7 @@
         ] : window.FdaiParts.figures([
           { label: opsTx("반복된 알림", "Repeated alerts"), value: aqPct(t.repeated, t.repeated_pct), note: opsTx(`최근 ${m.days}일 ${Number(t.raised).toLocaleString()}건 중 ${Number(t.repeated).toLocaleString()}건`, `${Number(t.repeated).toLocaleString()} of ${Number(t.raised).toLocaleString()} in ${m.days} days`) },
           { label: opsTx("사람이 확인한 알림", "Checked by a person"), value: aqPct(t.answered, t.answered_pct), note: aqItems(t.answered) },
+          ...(Number(t.closed_together) ? [{ label: opsTx("일괄 정리", "Closed together"), value: Number(t.closed_together).toLocaleString(), note: opsTx("하나씩 확인하지 않음", "Not checked one by one") }] : []),
           { label: opsTx("저절로 끝난 알림", "Ended by themselves"), value: Number(t.raised) ? Number(t.ended_alone).toLocaleString() : undefined, note: opsTx(`${m.minutes}분 안에 ${Number(t.ended_alone_shortly).toLocaleString()}건`, `${Number(t.ended_alone_shortly).toLocaleString()} within ${m.minutes} minutes`) },
           { label: opsTx("오탐 비율", "False alerts"), value: aqPct(t.judged_expected, t.expected_pct), note: Number(t.judged) ? opsTx(`판단한 ${Number(t.judged).toLocaleString()}건 중 정상 작업`, `Expected work, of ${Number(t.judged).toLocaleString()} judged`) : opsTx("판단한 알림이 아직 없음", "No alert judged yet") },
         ]).childNodes));

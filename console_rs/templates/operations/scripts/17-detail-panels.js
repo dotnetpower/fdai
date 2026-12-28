@@ -206,10 +206,11 @@
           [opsTx("반복된 알림", "Repeated alerts"), aqShare(k.repeated, k.repeated_pct)],
           [opsTx("확인할 알림", "Alerts to check"), aqItems(k.open)],
           [opsTx("사람이 확인한 알림", "Checked by a person"), aqShare(k.answered, k.answered_pct)],
+          Number(k.closed_together) ? [opsTx("일괄 정리", "Closed together"), aqItems(k.closed_together)] : null,
           [opsTx("저절로 끝난 알림", "Ended by themselves"), !Number(k.ended_alone) ? aqItems(0) : opsTx(`${aqItems(k.ended_alone)}, ${m.minutes}분 안에 ${aqItems(k.ended_alone_shortly)}`, `${aqItems(k.ended_alone)}, ${aqItems(k.ended_alone_shortly)} within ${m.minutes} minutes`)],
           [opsTx("오탐 비율", "False alerts"), Number.isFinite(k.expected_pct) ? opsTx(`${aqPct(k.judged_expected, k.expected_pct)} (판단한 ${aqItems(k.judged)} 중 정상 작업)`, `${aqPct(k.judged_expected, k.expected_pct)} (expected work, of ${aqItems(k.judged)} judged)`) : opsTx("미측정 (판단한 알림이 아직 없음)", "Not measured (no alert judged yet)")],
           [opsTx("검토할 조건", "Condition to review"), row.rec],
-        ],
+        ].filter(Boolean),
         sections: [{
           title: opsTx("최근 알림", "Latest alerts"),
           count: aqItems(listed.length),
