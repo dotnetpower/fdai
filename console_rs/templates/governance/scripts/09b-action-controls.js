@@ -858,6 +858,9 @@
         $("govPromoResetBtn").textContent = tr("필터 초기화", "Reset filters");
         $("promoExportJsonlBtn").textContent = tr("목록 내려받기", "Download the list");
         $("promoPrintBtn").textContent = tr("인쇄", "Print");
+        const menu = $("promoMore").querySelector("summary");
+        menu.setAttribute("aria-label", tr("추가 작업", "More actions"));
+        menu.title = tr("내려받기, 인쇄", "Download, print");
         $("actHistoryTitle").textContent = tr("바뀐 기록", "Changes");
         renderStop();
         renderFailed();
@@ -910,6 +913,7 @@
         setFilter("all", false);
         window.FdaiUrlState?.set({ q: null, gate_state: null }, { push: true });
       });
+      $("promoMore").addEventListener("click", (ev) => { if (ev.target.closest("button")) $("promoMore").open = false; });
       $("promoExportJsonlBtn").addEventListener("click", (ev) => {
         govExportJsonlSafe(actionRows().map(({ id, name, state, action }) => ({ name, state, action_type: id, ...action })), "governance-action-controls.jsonl", ev.currentTarget);
       });

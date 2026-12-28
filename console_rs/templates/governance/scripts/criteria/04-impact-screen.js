@@ -467,8 +467,8 @@
       const risk = imRisk(data);
       const subs = (data.affected_subscription_breakdown || []).length;
       head.append(
-        gcButton(gcTx("분석 결과 복사", "Copy the result"), (btn) => govCopyJsonSafe(imSummary(data), gcTx("변경 영향 분석", "Change impact"), btn), { id: "blastCopyJsonBtn", ...gcCopyAttr }),
         gcMore([
+          { id: "blastCopyJsonBtn", label: gcTx("분석 결과 복사", "Copy the result"), surface: "copy", run: (btn) => govCopyJsonSafe(imSummary(data), gcTx("변경 영향 분석", "Change impact"), btn) },
           { id: "blastExportCsvBtn", label: gcTx("목록 CSV", "List as CSV"), surface: "download", run: async (btn) => { await imLoadWhole(); govExportRowsCsv(imCsv(), "governance-blast-radius.csv", btn); } },
           { id: "blastExportJsonlBtn", label: gcTx("목록 JSONL", "List as JSONL"), surface: "download", run: async (btn) => { await imLoadWhole(); govExportJsonlSafe(imRows().map((r) => ({ target_id: data.target_id, id: r.id, name: imName(r), hop: r.hop, link_type: r.link_type, resource_type: r.resource_type, parent_id: r.parent_id })), `governance-blast-radius-hop${im.hop}.jsonl`, btn); } },
           { id: "blastChecklistBtn", label: gcTx("체크리스트 추가", "Add to checklist"), run: (btn) => govAddChecklistItem(gcTx(`변경 전 영향 확인: ${data.target} (리소스 ${gcNum(total)}개)`, `Check the impact before changing ${data.target} (${gcNum(total)} resources)`), { target: data.target_id, risk_class: data.risk_class, total_affected: total }, btn) },

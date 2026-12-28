@@ -116,8 +116,8 @@
       const rows = plRows();
       const counts = Object.keys(PL_MODES).map((key) => all.filter((tpl) => plMode(tpl) === PL_MODES[key]).length);
       const modes = parts.chips({ label: gcTx("적용 상태 필터", "Filter by state"), active: pl.mode, onChange: plChoose, items: [{ key: "all", label: gcTx("전체", "All"), count: all.length }, ...Object.entries(PL_MODES).map(([key, def], i) => ({ key, label: gcT(def.name), count: counts[i] }))] });
-      const copy = gcButton(gcTx("요약 복사", "Copy summary"), (btn) => govCopyMarkdownSafe(plSummaryLines(data).join("\n"), gcTx("변경 정책 요약", "Summary of the change policies"), btn), { id: "govChgCopyMdBtn", ...gcCopyAttr });
       const more = gcMore([
+        { id: "govChgCopyMdBtn", label: gcTx("요약 복사", "Copy summary"), surface: "copy", run: (btn) => govCopyMarkdownSafe(plSummaryLines(data).join("\n"), gcTx("변경 정책 요약", "Summary of the change policies"), btn) },
         { id: "govChgExportJsonlBtn", label: gcTx("목록 내려받기", "Download the list"), surface: "download", run: (btn) => govExportJsonlSafe(rows, "governance-change-policies.jsonl", btn) },
         { id: "govChgCopySummaryBtn", label: gcTx("요약 데이터 복사", "Copy summary data"), surface: "copy", run: (btn) => govCopyJsonSafe({ mode_filter: pl.mode, safeguards_required: data.seven_safeguards, standard_templates: rows }, gcTx("변경 정책 요약", "Summary of the change policies"), btn) },
         { id: "govChgChecklistBtn", label: gcTx("체크리스트 추가", "Add to checklist"), run: (btn) => govAddChecklistItem(gcTx(`표준 변경 ${rows.length}건의 안전장치 확인`, `Check the safeguards of ${rows.length} standard changes`), { mode: pl.mode, visible_templates: rows.length }, btn) },
@@ -128,7 +128,7 @@
       const guards = gcCard(gcTx("모든 변경에 필요한 안전장치", "Safeguards that every change needs"), { count: gcTx(`${(data.seven_safeguards || []).length}가지`, String((data.seven_safeguards || []).length)) },
         gcEl("ul", { className: "fp-list gc-guards" }, (data.seven_safeguards || []).filter((id) => PL_GUARDS[id]).map((id) => gcEl("li", null, parts.row({ title: gcT(PL_GUARDS[id].name), sub: gcT(PL_GUARDS[id].short), onOpen: (node) => plOpenGuard(id, node) })))));
       const examples = gcCard(gcTx("표준 변경 예시", "Examples of standard changes"), { count: rows.length === all.length ? gcTx(`${all.length}건`, String(all.length)) : gcTx(`${all.length}건 중 ${rows.length}건`, `${rows.length} of ${all.length}`) },
-        gcEl("div", { className: "gc-tools" }, gcEl("div", { className: "fp-toolbar" }, modes, copy, more)),
+        gcEl("div", { className: "gc-tools" }, gcEl("div", { className: "fp-toolbar" }, modes, more)),
         rows.length ? gcEl("ul", { className: "fp-list", id: "govStdTemplateList" }, rows.map((tpl) => gcEl("li", null, parts.row({
           title: plName(tpl),
           sub: gcT(plKnown(tpl).say) || (tpl.action_type_id ? gcNamed(hAction(tpl.action_type_id), tpl.action_type_id) : ""),

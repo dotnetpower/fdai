@@ -54,7 +54,7 @@
     /** The menu with the rarely used functions of a list: gcMore([{ id, label, run, surface }]). */
     function gcMore(items) {
       return gcEl("details", { className: "gc-more" },
-        gcEl("summary", { className: "cs-btn", "aria-label": gcTx("추가 작업", "More actions"), title: gcTx("내보내기, 체크리스트", "Export, checklist") }, "⋯"),
+        gcEl("summary", { className: "cs-btn", "aria-label": gcTx("추가 작업", "More actions"), title: gcTx("복사, 내려받기, 체크리스트", "Copy, download, checklist") }, "⋯"),
         gcEl("div", { className: "gc-more-pop" }, items.map((it) => gcButton(it.label, (btn) => {
           it.run(btn);
           btn.closest("details").open = false;

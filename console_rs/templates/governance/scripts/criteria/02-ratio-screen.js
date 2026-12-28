@@ -300,8 +300,8 @@
           ev.currentTarget.remove();
           rest[0]?.querySelector("button").focus();
         } } }, gcTx(`${domains.length - 4}종 더 보기`, `Show ${domains.length - 4} more`)) : null);
-      const copy = gcButton(gcTx("요약 복사", "Copy summary"), (btn) => govCopyMarkdownSafe(rtSummaryLines(data).join("\n"), gcTx("처리 비율 요약", "Summary of the shares"), btn), { id: "trustCopyMdBtn", ...gcCopyAttr });
       const more = gcMore([
+        { id: "trustCopyMdBtn", label: gcTx("요약 복사", "Copy summary"), surface: "copy", run: (btn) => govCopyMarkdownSafe(rtSummaryLines(data).join("\n"), gcTx("처리 비율 요약", "Summary of the shares"), btn) },
         { id: "trustListCsvBtn", label: gcTx("판단 기록 CSV", "Judgments as CSV"), surface: "download", run: (btn) => govExportRowsCsv(rtRowsCsv(), "governance-trust-routing.csv", btn) },
         { id: "trustMetricsCsvBtn", label: gcTx("비율 CSV", "Shares as CSV"), surface: "download", run: (btn) => govExportRowsCsv(rtMetricsCsv(data), `governance-trust-routing-metrics-${rt.period}.csv`, btn) },
         { id: "trustExportJsonlBtn", label: gcTx("전체 JSONL", "All as JSONL"), surface: "download", run: (btn) => govExportJsonlSafe(rtJsonl(data), `governance-trust-routing-${rt.period}.jsonl`, btn) },
@@ -309,7 +309,7 @@
       ]);
       const list = gcCard(gcTx("판단 기록", "Judgments"), {},
         gcEl("div", { className: "gc-tools" },
-          gcEl("div", { className: "fp-toolbar" }, gcSearch({ id: "trustEventSearch", label: gcTx("판단 기록 검색", "Search the judgments"), placeholder: gcTx("문제, 대상 검색", "Search problem or target"), value: rt.q, onInput: (q) => { rt.q = q; rt.page = 1; rtDrawList(); } }), copy, more),
+          gcEl("div", { className: "fp-toolbar" }, gcSearch({ id: "trustEventSearch", label: gcTx("판단 기록 검색", "Search the judgments"), placeholder: gcTx("문제, 대상 검색", "Search problem or target"), value: rt.q, onInput: (q) => { rt.q = q; rt.page = 1; rtDrawList(); } }), more),
           gcEl("div", { id: "trustChips", className: "gc-chip-rows" })),
         gcEl("div", { id: "trustList" }),
         gcEl("p", { className: "gc-note" }, gcTx("드문 판단도 보이도록 방식과 결과마다 최근 40건까지 표시합니다.", "Up to 40 of the latest are listed for each way and result, so that rare ones show too.")));
