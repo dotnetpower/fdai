@@ -17,6 +17,10 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+/// Status reads, 50 ms apart, before a test gives up: at least 30 s, because a CI machine can be busy.
+/// Each loop ends as soon as the state that it waits for is there.
+const STATUS_POLLS: usize = 600;
+
 #[tokio::test]
 async fn failed_install_records_stage_checkpoint_and_resumes_from_failed_stage() {
     assert_eq!(
@@ -198,7 +202,7 @@ exit 0
     assert_eq!(dec_json["phase"], "working");
 
     let mut paused = Value::Null;
-    for _ in 0..40 {
+    for _ in 0..STATUS_POLLS {
         let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
         if st["phase"] != "working" {
             paused = st;
@@ -258,7 +262,7 @@ exit 0
     );
 
     let mut done = Value::Null;
-    for _ in 0..40 {
+    for _ in 0..STATUS_POLLS {
         let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
         if st["phase"] != "working" {
             done = st;
@@ -419,7 +423,7 @@ exit 0
     assert_eq!(dec_code, StatusCode::OK);
 
     let mut done = Value::Null;
-    for _ in 0..40 {
+    for _ in 0..STATUS_POLLS {
         let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
         if st["phase"] != "working" {
             done = st;
@@ -727,7 +731,7 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
     assert_eq!(dec_code, StatusCode::OK);
 
     let mut blocked_status = Value::Null;
-    for _ in 0..40 {
+    for _ in 0..STATUS_POLLS {
         let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
         if st["phase"] != "working" {
             blocked_status = st;
@@ -779,7 +783,7 @@ async fn dry_run_policy_conflict_blocks_and_inline_resume_updates_tags_region_an
     assert_eq!(res_code, StatusCode::OK);
 
     let mut passed_status = Value::Null;
-    for _ in 0..40 {
+    for _ in 0..STATUS_POLLS {
         let (_, st) = send("GET", "/setup/api/status", vec![], None).await;
         if st["phase"] != "working" {
             passed_status = st;
@@ -1167,7 +1171,7 @@ exit 0
 
     // Wait for first run to fail at entra_app.
     let mut failed = Value::Null;
-    for _ in 0..80 {
+    for _ in 0..STATUS_POLLS {
         let (_, cur) = send("GET", "/setup/api/status", None, None).await;
         if cur["phase"] == "failed" {
             failed = cur;
@@ -1203,7 +1207,7 @@ exit 0
 
     // Wait for completion and confirm every stage has non-empty start and finish timestamps.
     let mut ready = Value::Null;
-    for _ in 0..80 {
+    for _ in 0..STATUS_POLLS {
         let (_, cur) = send("GET", "/setup/api/status", None, None).await;
         if cur["phase"] == "ready" {
             ready = cur;

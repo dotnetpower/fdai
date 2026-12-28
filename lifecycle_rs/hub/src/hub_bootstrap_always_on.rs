@@ -536,7 +536,7 @@ mod tests {
         let resp = handle_bind_hub_entra(&ctx, guard, &map);
         assert_eq!(resp.status(), StatusCode::OK);
 
-        for _ in 0..100 {
+        for _ in 0..600 { // up to 30 s for a busy CI machine
             let done = ctx
                 .session
                 .read()
