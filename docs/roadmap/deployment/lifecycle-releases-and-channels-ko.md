@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Release와 채널
 translation_of: lifecycle-releases-and-channels.md
-translation_source_sha: c2f941ac18c5cb07f55b5d58e7bae0e069752d01
-translation_revised: 2026-12-25
+translation_source_sha: 0636752b043150c2026c16aca1aa8efecad00bc9
+translation_revised: 2026-12-28
 ---
 # Lifecycle Release와 채널
 
@@ -34,7 +34,10 @@ translation_revised: 2026-12-25
 애플리케이션이며 이름을 유지합니다.
 
 로컬 Release Hub는 API 작업 흐름과 좌우(`LR`) 버전 계통도, `0.5.0` 기준 및 `0.5.x` 하위 패치 기본 증가,
-Stencil 에디션 트랙을 포함한 웹 UI를 제공합니다. 기존 서명된 번들과 로컬 `shadow` 전용 검증기만 있다고 해서 프로덕션 Release Hub 서비스가 구현된 것은 아닙니다.
+Stencil 에디션 트랙을 포함한 웹 UI를 제공합니다. 계통 개요는 릴리스 수와 관계없이 화면 너비 안에
+표시됩니다. 채널은 줄로, 릴리스는 발행 날짜별로 묶은 점으로 표시하며 이전 날짜는 개수로 접습니다.
+Console 릴리스에는 직전 릴리스 이후의 커밋 제목을 담은 서명된 `changes` 기록이 선택적으로
+포함됩니다. 이 기록이 없는 릴리스는 변경이 없는 것이 아니라 기록이 없는 것으로 표시합니다. 기존 서명된 번들과 로컬 `shadow` 전용 검증기만 있다고 해서 프로덕션 Release Hub 서비스가 구현된 것은 아닙니다.
 카탈로그 디렉터리, API, 스키마, 식별자는 기존 기술 명칭을 유지합니다.
 각 Stencil 패널 서술자는 안정적인 기계 ID, Console 정규 경로, 영문/한글 표시 이름도 함께
 제공합니다. Release Hub는 서명된 기능 플래그에 기계 ID를 유지하면서 Console과 같은 표시

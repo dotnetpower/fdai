@@ -1420,7 +1420,7 @@ export function App() {
           : releaseId ? <><h1>{t("Release unavailable", "릴리스를 찾을 수 없음")}</h1><p>{t(`No release matches ${releaseId}.`, `${releaseId} 버전의 릴리스가 존재하지 않습니다.`)}</p><a href="#/releases">{t("Back to releases", "릴리스 목록으로 돌아가기")}</a></>
           : editionSelectionId !== null && !catalog.releases.some((r) => r.id === editionSelectionId)
             ? <><h1>{t("Release unavailable", "릴리스를 찾을 수 없음")}</h1><a href="#/edition">{t("Back to Edition", "릴리스 계통으로 돌아가기")}</a></>
-          : route === "/edition" || editionSelectionId !== null ? <OperationalEdition catalog={catalog} locale={locale} selectedReleaseId={editionSelectionId} />
+          : route === "/edition" || editionSelectionId !== null ? <OperationalEdition key={editionSelectionId ?? ""} catalog={catalog} locale={locale} selectedReleaseId={editionSelectionId} />
           : route === "/edition/new" ? <div class="rh-edition-builder-page">
               <a href="#/edition">{t("← Release lineage", "← 릴리스 계통")}</a>
               {builder}

@@ -32,7 +32,11 @@ provides, not the application name. **FDAI Lifecycle Hub** remains the separate 
 manages deployments for individual installations.
 
 The local Release Hub exposes API workflows and a web UI with left-to-right (`LR`) version lineage,
-`0.5.0` baseline and `0.5.x` patch-default progression, and Stencil edition tracks. Existing signed bundles and
+`0.5.0` baseline and `0.5.x` patch-default progression, and Stencil edition tracks. The lineage
+overview stays within the page width at any release count: channels are lanes, releases are dots grouped by
+publication day, and earlier days fold into counts. Console releases carry an optional signed `changes`
+record with the commit titles since the preceding release. A release without that record is shown as
+unrecorded, never as unchanged. Existing signed bundles and
 local shadow-only validators alone don't constitute an implemented production Release Hub service. Catalog
 directories, APIs, schemas, and identifiers keep their technical names.
 Each Stencil panel descriptor also carries the stable machine id, canonical Console path, and

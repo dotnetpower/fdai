@@ -124,10 +124,15 @@ authorization remain unchanged.
 
 The authenticated operating UI defaults to `/#/edition`. Unlike
 the design preview, it reads the existing catalog through the same authenticated
-app and uses the operational lineage graph for its connected version canvas.
-Node or list version links go directly to `/#/edition/releases/<version>`; there
-is no intermediate drawer. Its back link and browser Back return to the same
-highlighted release on the canvas. The sidebar has three destinations:
+app. The lineage graph fits the page width without horizontal scrolling: it has one
+lane per channel and one dot per release, grouped by publication day. The newest days
+show every release, and earlier days fold into a count when they do not fit. A
+promoted release carries its version on the highest lane it reached, and the shaded
+area after the live release holds the releases that are not promoted yet.
+Selecting a dot or a list row shows that release beside the list, with its recorded
+changes and a comparison with the live release. A version in the list or
+**Open details** goes to `/#/edition/releases/<version>`. The detail back link and
+browser Back return to the same selected release on the graph. The sidebar has three destinations:
 **Release lineage** (`/#/edition`), **Deployment management** (`/#/channels`
 and `/#/deployment-requests`), and **Trust & activity** (`/#/trust` and
 `/#/activity`). Each combined destination has two scoped tabs rather than
@@ -173,6 +178,14 @@ quiet layered shadows, deliberate spacing and plain stage labels instead of
 internal rule lines or colored fills. The detailed canvas shares the Edition
 overview's rounded frame and dotted warm background; status meaning gets only
 restrained text-color accents.
+
+Change titles come from the optional `changes` object in the release manifest, which
+`publish-console-release.sh` writes when the preceding `X.Y.Z` release was built from
+an ancestor commit: `since_release`, `since_commit`, `total`, and up to 40 commit
+`titles` of at most 200 characters. Publication adds the object only to new releases,
+because an existing manifest is signed and immutable. The page shows a release without
+it as having no change record, and it never counts a missing record as zero changes.
+The titles are signed release notes, not evidence of a gate result.
 Status text and guarded action buttons retain their meaning. Stencil composition, channel
 review, deployment request filtering/pagination, activity,
 trust and explicit catalog renewal retain their existing authenticated routes

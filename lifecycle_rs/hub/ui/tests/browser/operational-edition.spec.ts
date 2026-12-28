@@ -119,34 +119,42 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
     active: "color(srgb 0.924706 0.95702 0.95451)", top: "color(srgb 1 1 1 / 0.92)",
   });
   await expect(page.locator(".rh-edition-nav")).toHaveCount(0);
-  const canvas = page.getByRole("region", { name: "릴리스 계통 캔버스, 가로 스크롤 가능" });
-  await expect(canvas.locator(".rh-edition-node")).toHaveCount(3);
-  await expect(canvas.locator("svg g")).toHaveCount(2);
-  await expect(canvas.locator(".rh-edition-node").first()).toHaveAttribute("href", "#/edition/releases/0.5.1");
-  await expect(page.getByRole("region", { name: "릴리스 목록 표" }).locator("tbody tr")).toHaveCount(3);
-  const draft = canvas.getByRole("link", { name: /릴리스 0\.5\.3, DRAFT/ });
-  await draft.focus();
+  const graph = page.getByRole("group", { name: "릴리스 계통 그래프 (화살표 키로 릴리스 이동)" });
+  const list = page.getByRole("region", { name: "릴리스 목록" });
+  const selected = page.getByRole("region", { name: "선택한 릴리스" });
+  const build = (id: string) => graph.getByRole("button", { name: new RegExp(`^릴리스 ${id.replaceAll(".", "\\.")},`) });
+  await expect(graph.locator(".rh-map-build")).toHaveCount(3);
+  await expect(graph.getByRole("button", { name: "RELEASE v0.5.1" })).toBeVisible();
+  await expect(graph.getByRole("button", { name: "RC v0.5.2" })).toBeVisible();
+  await expect(build("0.5.3")).toHaveAttribute("aria-pressed", "true");
+  await expect(build("0.5.3")).toHaveAccessibleName(/DRAFT, 미발행/);
+  await expect(selected).toContainText("운영 버전 v0.5.1과 비교");
+  await build("0.5.3").focus();
   await page.keyboard.press("Home");
-  await expect(canvas.getByRole("link", { name: /릴리스 0\.5\.1, RELEASE/ })).toBeFocused();
+  await expect(build("0.5.1")).toBeFocused();
+  await expect(selected).toContainText("지금 운영 중인 버전입니다.");
+  await page.keyboard.press("ArrowRight");
+  await expect(build("0.5.2")).toBeFocused();
   await page.keyboard.press("End");
-  await expect(draft).toBeFocused();
-  await page.keyboard.press("Enter");
+  await expect(build("0.5.3")).toBeFocused();
+  await selected.getByRole("link", { name: "상세 열기" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/releases/0.5.3`);
   await expect(page.locator(".rh-edition-workspace .rh-lineage-card")).toHaveCount(5);
   await page.goBack();
   await expect(page).toHaveURL(`${origin}/#/edition/selected/0.5.3`);
-  await expect(draft).toBeFocused();
-  await draft.press("Enter");
-  await expect(page).toHaveURL(`${origin}/#/edition/releases/0.5.3`);
+  await expect(build("0.5.3")).toBeFocused();
+  await build("0.5.2").click();
+  await selected.getByRole("link", { name: "상세 열기" }).click();
+  await expect(page).toHaveURL(`${origin}/#/edition/releases/0.5.2`);
   await page.getByRole("link", { name: "← Edition" }).click();
-  await expect(page).toHaveURL(`${origin}/#/edition/selected/0.5.3`);
-  await expect(draft).toBeFocused();
-  await expect(draft).toHaveAttribute("aria-current", "true");
+  await expect(page).toHaveURL(`${origin}/#/edition/selected/0.5.2`);
+  await expect(build("0.5.2")).toBeFocused();
+  await expect(build("0.5.2")).toHaveAttribute("aria-pressed", "true");
   await sidebar.getByRole("link", { name: "릴리스 계통" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition`);
-  await expect(canvas.locator('.rh-edition-node[aria-current="true"]')).toHaveCount(0);
-  const releaseLink = page.getByRole("region", { name: "릴리스 목록 표" }).getByRole("link", { name: "v0.5.2" });
-  await releaseLink.click();
+  await expect(build("0.5.3")).toHaveAttribute("aria-pressed", "true");
+  await list.locator("summary").filter({ hasText: "11월 1일" }).click();
+  await list.getByRole("link", { name: "v0.5.2" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/releases/0.5.2`);
   await expect(page.getByRole("heading", { name: /FDAI 0\.5\.2/ })).toBeVisible();
   await expect(page.locator(".rh-edition-workspace .rh-workspace-pipeline-section")).toBeVisible();
@@ -238,8 +246,7 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   await expect(sidebar.getByRole("link", { name: "릴리스 계통" })).toHaveAttribute("aria-current", "page");
   await page.getByRole("link", { name: "← Edition" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/selected/0.5.2`);
-  await expect(canvas.getByRole("link", { name: /릴리스 0\.5\.2, RC/ })).toBeFocused();
-  expect(await canvas.evaluate((element) => getComputedStyle(element).backgroundImage)).toContain("radial-gradient");
+  await expect(build("0.5.2")).toBeFocused();
   await page.goto(`${origin}/#/releases/0.5.1`);
   await expect(page.getByText("RELEASE 채널 소속", { exact: true })).toBeVisible();
   await expect(page.getByText("운영 RELEASE 배포 완료")).toHaveCount(0);
@@ -250,24 +257,27 @@ test("authenticated Edition reads live catalog and keeps original workspaces int
   await expect(page.locator(".rh-lineage-section")).toBeVisible();
   await page.getByRole("link", { name: "← 릴리스 계통" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition`);
-  await page.getByRole("searchbox", { name: "검색" }).fill("0.5.2");
-  await expect(page.getByRole("region", { name: "릴리스 목록 표" }).locator("tbody tr")).toHaveCount(1);
-  await page.getByRole("searchbox", { name: "검색" }).fill("");
-  await page.getByRole("combobox", { name: "채널" }).selectOption("RELEASE");
-  await expect(page.getByRole("region", { name: "릴리스 목록 표" }).locator("tbody tr")).toHaveCount(1);
+  const search = page.getByRole("searchbox", { name: "릴리스 검색" });
+  await search.fill("0.5.2");
+  await expect(list.locator("li")).toHaveCount(1);
+  await expect(graph.locator(".rh-map-build.is-dimmed")).toHaveCount(2);
+  await search.fill("RELEASE_CANDIDATE");
+  await expect(list.locator("li")).toHaveText(/v0\.5\.2/);
+  await search.fill("no such release");
+  await expect(list).toContainText("일치하는 릴리스가 없습니다.");
+  await search.fill("");
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   }
-  const mobileNode = page.getByRole("region", { name: "릴리스 계통 캔버스, 가로 스크롤 가능" })
-    .getByRole("link", { name: /릴리스 0\.5\.2, RC/ });
-  await mobileNode.focus();
-  await page.keyboard.press("Enter");
+  await graph.getByRole("button", { name: "RC v0.5.2" }).click();
+  await expect(build("0.5.2")).toBeFocused();
+  await selected.getByRole("link", { name: "상세 열기" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/releases/0.5.2`);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await page.getByRole("link", { name: "← Edition" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/selected/0.5.2`);
-  await expect(mobileNode).toBeFocused();
+  await expect(build("0.5.2")).toBeFocused();
   await expect(page.getByRole("heading", { name: "릴리스 계통" })).toBeVisible();
   await expect(sidebar.locator("a.nav-link")).toHaveCount(4);
   await sidebar.getByRole("link", { name: "배포 관리" }).click();
@@ -292,9 +302,9 @@ test("authenticated Edition handles an empty catalog without fabricating nodes",
     ...catalog, revision: 0, releases: [], channels: { DEV: [], RELEASE_CANDIDATE: [], RELEASE: [] },
   });
   await page.goto(`${origin}/#/edition`);
-  await expect(page.locator(".rh-edition-node")).toHaveCount(0);
+  await expect(page.locator(".rh-map-build")).toHaveCount(0);
   await expect(page.locator(".rh-edition-empty").first()).toBeVisible();
-  await expect(page.getByRole("link", { name: /Stencil builder.*Create release/ })).toHaveAttribute("href", "#/edition/new");
+  await expect(page.getByRole("link", { name: "Create release" })).toHaveAttribute("href", "#/edition/new");
   expect(unexpected).toEqual([]);
 });
 
@@ -304,9 +314,10 @@ test("Edition single-release navigation returns to the selected node", async ({ 
     ...catalog, releases: [oneRelease], channels: { DEV: [oneRelease.id], RELEASE: [oneRelease.id] },
   });
   await page.goto(`${origin}/#/edition`);
-  const node = page.getByRole("link", { name: /Release 0\.5\.1, RELEASE/ });
-  await node.focus();
-  await page.keyboard.press("Enter");
+  const node = page.getByRole("button", { name: /^Release 0\.5\.1, RELEASE/ });
+  await node.click();
+  await expect(page.getByRole("region", { name: "Selected release" })).toContainText("This is the live version.");
+  await page.getByRole("link", { name: "Open details" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/releases/0.5.1`);
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("link", { name: "<- Edition" }).click();
@@ -315,28 +326,76 @@ test("Edition single-release navigation returns to the selected node", async ({ 
   expect(unexpected).toEqual([]);
 });
 
-test("Edition restores the selected release in a long scrolling lineage", async ({ page }) => {
-  const releases = Array.from({ length: 8 }, (_, index) =>
-    release(`0.6.${index}`, "published", ["DEV"], `Release ${index}`));
-  const unexpected = await serveAuthenticatedBuild(page, {
-    ...catalog, releases, channels: { DEV: releases.map((item) => item.id) },
-  });
-  await page.setViewportSize({ width: 390, height: 844 });
+function longCatalog(perDay: number[]) {
+  let index = 0;
+  const releases = perDay.flatMap((count, day) => Array.from({ length: count }, () => {
+    const position = index++;
+    const channels = position === 5 || position === 60 ? ["DEV", "RELEASE_CANDIDATE", "RELEASE"] : ["DEV"];
+    const titles = position % 5 === 0 ? [`feat(hub): change ${position}`, "docs: note"] : position % 5 === 1 ? [] : [`fix: change ${position}`];
+    return {
+      ...release(`0.6.${position}`, "published" as const, channels, `Stack 0.6.${position}`),
+      published_at: `2026-11-${String(day + 1).padStart(2, "0")}T12:00:00Z`,
+      manifest: JSON.stringify({
+        product: "FDAI", source_commit: position.toString(16).padStart(40, "0"),
+        // The first releases predate change records.
+        ...(position < 10 ? {} : { changes: { since_release: "", since_commit: "", total: titles.length, titles } }),
+      }),
+    };
+  }));
+  return { ...catalog, releases, channels: { DEV: releases.map((item) => item.id), RELEASE: ["0.6.5", "0.6.60"] } };
+}
+
+test("a long lineage fits the page, folds older days, and restores a release from a folded day", async ({ page }) => {
+  const data = longCatalog([...Array.from({ length: 14 }, () => 16), 30, 7]);
+  const unexpected = await serveAuthenticatedBuild(page, data);
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${origin}/#/edition`);
+    const graph = page.locator(".rh-map-plot");
+    await expect(graph.locator(".rh-map-build").last()).toHaveAttribute("aria-pressed", "true");
+    expect(await graph.evaluate((plot) => {
+      const box = plot.getBoundingClientRect();
+      const counted = [...plot.querySelectorAll(".rh-map-fold")].reduce((sum, item) => sum + Number(item.textContent), 0);
+      return {
+        fits: [...plot.querySelectorAll("button")].every((item) => {
+          const rect = item.getBoundingClientRect();
+          return rect.left >= box.left - 6 && rect.right <= box.right + 6;
+        }),
+        page: document.documentElement.scrollWidth <= window.innerWidth,
+        releases: counted + plot.querySelectorAll(".rh-map-build").length,
+      };
+    })).toEqual({ fits: true, page: true, releases: 261 });
+    await expect(graph.locator(".rh-map-fold").first()).toBeVisible();
+  }
+  await page.goto(`${origin}/#/edition/selected/0.6.61`);
+  const restored = page.getByRole("button", { name: /^Release 0\.6\.61, DEV/ });
+  await expect(restored).toBeFocused();
+  await expect(restored).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("region", { name: "Release list" }).locator('li[data-selected="true"]')).toContainText("v0.6.61");
+  expect(unexpected).toEqual([]);
+});
+
+test("the lineage compares a release with the live version and filters by kind", async ({ page }) => {
+  const unexpected = await serveAuthenticatedBuild(page, longCatalog([30, 40]));
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(`${origin}/#/edition`);
-  const canvas = page.getByRole("region", { name: "Scrollable release lineage" });
-  const last = canvas.getByRole("link", { name: /Release 0\.6\.7, DEV/ });
-  await last.focus();
+  const selected = page.getByRole("region", { name: "Selected release" });
+  await expect(selected).toContainText("Compared with live v0.6.60");
+  // 0.6.61 to 0.6.69: one feature release (0.6.65), two rebuilds, six fixes.
+  await expect(selected.locator("dl")).toHaveText("Releases9New1Fixes6Other1");
+  await selected.getByText("Show the 8 recorded changes").click();
+  await expect(selected.locator("details li").first()).toContainText("hub: change 65");
+  const kinds = page.getByRole("group", { name: "Filter by release kind" });
+  await expect(kinds.getByRole("button", { name: /No change record/ })).toContainText("10");
+  await kinds.getByRole("button", { name: /With a new feature/ }).click();
+  await expect(page.locator(".rh-map-build.is-feature:not(.is-dimmed)")).toHaveCount(0);
+  await page.getByRole("button", { name: /^Fold Nov 1, 30 releases/ }).click();
+  await expect(page.getByRole("button", { name: /^Show \d+ releases from Nov 1/ })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(`${origin}/#/edition/releases/0.6.7`);
-  await page.getByRole("link", { name: "<- Edition" }).click();
-  await expect(page).toHaveURL(`${origin}/#/edition/selected/0.6.7`);
-  await expect(last).toBeFocused();
-  expect(await canvas.evaluate((element) => {
-    const current = element.querySelector<HTMLElement>('.rh-edition-node[aria-current="true"]')!;
-    const viewport = element.getBoundingClientRect();
-    const node = current.getBoundingClientRect();
-    return element.scrollLeft > 0 && node.left >= viewport.left && node.right <= viewport.right;
-  })).toBe(true);
+  await expect(page.getByRole("button", { name: /^Fold Nov 1/ })).toBeFocused();
+  await page.getByRole("button", { name: /^Release 0\.6\.3,/ }).click();
+  await expect(selected).toContainText("Older than the live version.");
+  await expect(selected).toContainText("registered without a change record");
   expect(unexpected).toEqual([]);
 });
 
@@ -344,7 +403,7 @@ test("Edition rejects an unknown return selection without showing another releas
   const unexpected = await serveAuthenticatedBuild(page);
   await page.goto(`${origin}/#/edition/selected/does-not-exist`);
   await expect(page.getByRole("heading", { name: "Release unavailable" })).toBeVisible();
-  await expect(page.locator(".rh-edition-node")).toHaveCount(0);
+  await expect(page.locator(".rh-map-build")).toHaveCount(0);
   await expect(page.getByRole("link", { name: "Back to Edition" })).toHaveAttribute("href", "#/edition");
   expect(unexpected).toEqual([]);
 });
@@ -364,7 +423,7 @@ test("three-group navigation opens the real builder and retains legacy bookmarks
   const sidebar = page.getByRole("navigation", { name: "Release Hub" });
   await expect(sidebar.locator("a.nav-link")).toHaveCount(4);
   await expect(sidebar.getByRole("link", { name: "Release lineage" })).toHaveAttribute("aria-current", "page");
-  await page.getByRole("link", { name: /Stencil builder.*Create release/ }).click();
+  await page.getByRole("link", { name: "Create release" }).click();
   await expect(page).toHaveURL(`${origin}/#/edition/new`);
   await expect(page.getByRole("heading", { name: "Stencils & Custom Build" })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Builder language" })).toHaveCount(0);

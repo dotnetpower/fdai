@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Release } from "./api";
-import { editionOverviewPath, editionReleasePath, editionStage, filterEditionReleases } from "./operational-edition";
+import { editionOverviewPath, editionReleasePath } from "./operational-edition";
+import { editionStage } from "./release-map.model";
 
 function release(id: string, state: Release["state"], channels: string[], label = ""): Release {
   return {
@@ -17,17 +18,6 @@ describe("operational Edition catalog projection", () => {
     release("0.5.2", "draft", [], "Standard SRE"),
     release("0.5.4", "recalled", [], "Full Enterprise"),
   ];
-  it("uses only supplied live catalog releases and sorts by semantic version", () => {
-    expect(filterEditionReleases(releases, "", "all").map((item) => item.id)).toEqual([
-      "0.5.4", "0.5.3", "0.5.2", "0.5.1",
-    ]);
-    expect(filterEditionReleases(releases, "", "RELEASE").map((item) => item.id)).toEqual(["0.5.1"]);
-    expect(filterEditionReleases(releases, "", "draft").map((item) => item.id)).toEqual(["0.5.2"]);
-    expect(filterEditionReleases(releases, "  full  ", "all").map((item) => item.id)).toEqual(["0.5.4"]);
-    expect(filterEditionReleases(releases, "missing", "all")).toEqual([]);
-    expect(releases.map((item) => item.id)).toEqual(["0.5.1", "0.5.3", "0.5.2", "0.5.4"]);
-  });
-
   it("labels channel eligibility, not deployment success, and distinguishes blocked releases", () => {
     expect(releases.map((item) => editionStage(item))).toEqual(["RELEASE", "RC", "DRAFT", "RECALLED"]);
     expect(editionStage(releases[0]!, true)).toBe("BLOCKED");
