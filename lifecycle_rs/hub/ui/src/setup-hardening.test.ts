@@ -405,6 +405,13 @@ describe("private network setup", () => {
     expect(egressInputError("full-private", { ...udr, hub_vnet_id: "" })).toBe("egressHubVnetRequired");
     expect(egressInputError("full-private", { ...udr, hub_vnet_id: `${hub}/subnets/a` })).toBe("invalidHubVnetId");
     expect(egressInputError("full-private", { ...udr, egress_next_hop_ip: "" })).toBe("egressNextHopRequired");
+    for (const name of ["fdai-vnet_to_hub-vnet", "", "a", "a_", "a".repeat(80)]) {
+      expect(egressInputError("full-private", { ...udr, fdai_peering_name: name, hub_peering_name: name }), name).toBe("");
+    }
+    for (const name of ["_a", "a-", "a.", "a b", "a;b", "a".repeat(81), "피어링"]) {
+      expect(egressInputError("full-private", { ...udr, fdai_peering_name: name }), name).toBe("invalidPeeringName");
+      expect(egressInputError("full-private", { egress_mode: "nat", hub_vnet_id: hub, hub_peering_name: name }), name).toBe("invalidPeeringName");
+    }
     for (const ip of ["20.1.2.3", "172.32.0.4", "10.9.0.0/24", "10.9.0.256", "010.9.0.4"]) {
       expect(egressInputError("full-private", { ...udr, egress_next_hop_ip: ip })).toBe("invalidEgressNextHop");
     }

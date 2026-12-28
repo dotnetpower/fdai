@@ -4,6 +4,7 @@
 #
 #   check-network-egress.sh --subscription <spoke-sub> --network-mode private-backends \
 #     --egress-mode udr --hub-vnet-id <vnet-id> --egress-next-hop-ip <ip> [--vnet-cidr <cidr>] [--vnet-id <FDAI VNet ID>] \
+#     [--hub-peering-name <name>] [--fdai-peering-name <name>] \
 #     [--resource-group <name>] [--region <region>] [--entra-app-id <App ID>]
 #
 # Prints FDAI_NETWORK_CHECK_JSON={id,status,detail} lines (pass, warn, fail, unverified).
@@ -26,6 +27,8 @@ while [[ $# -gt 0 ]]; do
     --egress-mode) EGRESS_MODE="${2,,}" ;;
     --hub-vnet-id) NET_HUB_VNET_ID="$2" ;;
     --egress-next-hop-ip) EGRESS_NEXT_HOP_IP="$2" ;;
+    --hub-peering-name) NET_HUB_PEERING_NAME="$2" ;;
+    --fdai-peering-name) NET_FDAI_PEERING_NAME="$2" ;;
     --vnet-cidr) SPOKE_CIDR="$2" ;;
     --vnet-id) SPOKE_ID="$2" ;;
     --resource-group) SPOKE_RG="$2" ;;

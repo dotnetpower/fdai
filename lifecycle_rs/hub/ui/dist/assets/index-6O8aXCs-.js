@@ -468,6 +468,15 @@ const e=`<!doctype html>
                           </div>
                           <p id="hub-vnet-id-help" class="hint" data-i18n="hubVnetIdHelp">The hub can be in another subscription. Setup creates the peering on both sides if your account may; otherwise it shows the command for the hub administrator.</p>
                         </div>
+                        <div class="field" id="fdai-peering-name-field" hidden>
+                          <label class="field-label" for="fdai-peering-name" data-i18n="fdaiPeeringNameLabel">Peering name on the FDAI VNet (optional)</label>
+                          <input id="fdai-peering-name" name="fdai_peering_name" type="text" maxlength="80" placeholder="vnet-fdai_to_vnet-hub" autocomplete="off" spellcheck="false" aria-describedby="fdai-peering-name-help">
+                          <p id="fdai-peering-name-help" class="hint" data-i18n="peeringNameHelp">Leave empty to use an automatic name. Azure cannot rename a peering after it is created.</p>
+                        </div>
+                        <div class="field" id="hub-peering-name-field" hidden>
+                          <label class="field-label" for="hub-peering-name" data-i18n="hubPeeringNameLabel">Peering name on the hub VNet (optional)</label>
+                          <input id="hub-peering-name" name="hub_peering_name" type="text" maxlength="80" placeholder="vnet-hub_to_vnet-fdai" autocomplete="off" spellcheck="false" aria-describedby="fdai-peering-name-help">
+                        </div>
                         <div class="field field--full" id="egress-next-hop-field" hidden>
                           <label class="field-label" for="next-hop-picker" data-i18n="nextHopLabel">Next hop</label>
                           <select id="next-hop-picker" aria-describedby="next-hop-status egress-next-hop-help"></select>

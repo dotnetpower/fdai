@@ -383,6 +383,14 @@
       en: "The next hop must be one private IPv4 address.",
       ko: "다음 홉은 사설 IPv4 주소 하나여야 합니다.",
     },
+    invalid_hub_peering_name: {
+      en: "The peering name on the hub VNet is not valid.",
+      ko: "허브 쪽 피어링 이름이 올바르지 않습니다.",
+    },
+    invalid_fdai_peering_name: {
+      en: "The peering name on the FDAI VNet is not valid.",
+      ko: "FDAI 쪽 피어링 이름이 올바르지 않습니다.",
+    },
     egress_next_hop_requires_udr: {
       en: "A next hop IP applies only to the hub route (UDR).",
       ko: "다음 홉 IP는 허브 경유(UDR)에서만 사용합니다.",
@@ -446,6 +454,10 @@
     const fits = vnets.filter(v => nextHopIp ? v.next_hops.some(h => h.ip === nextHopIp) : v.next_hops.length > 0);
     return fits.length === 1 ? fits[0] : null;
   }
+  // An empty name is valid: the deployment then builds one.
+  function isPeeringName(name) {
+    return !name || /^[A-Za-z0-9](?:[\w.-]{0,78}\w)?$/.test(name);
+  }
   // Mirrors the deploy script rules. Returns the message key of the first problem, or "".
   function egressInputError(networkMode, egress) {
     if (networkMode === "public") return "";
@@ -454,6 +466,7 @@
     if (mode === "existing") return "";
     if (mode === "udr" && !hub) return "egressHubVnetRequired";
     if (hub && !/^\/subscriptions\/[0-9a-f-]{36}\/resourceGroups\/[\w.()-]{1,90}\/providers\/Microsoft\.Network\/virtualNetworks\/[\w.-]{2,64}$/i.test(hub)) return "invalidHubVnetId";
+    if (!isPeeringName(egress.hub_peering_name) || !isPeeringName(egress.fdai_peering_name)) return "invalidPeeringName";
     if (mode === "nat") return "";
     if (!hop) return "egressNextHopRequired";
     const octets = /^(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})\.(0|[1-9]\d{0,2})$/.exec(hop)?.slice(1).map(Number);
@@ -929,6 +942,11 @@
     egressHubVnetRequired: "Select the hub VNet, or enter its resource ID.",
     invalidHubVnetId: "Enter a full VNet resource ID: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.Network/virtualNetworks/<name>.",
     egressNextHopRequired: "Select the next hop, or enter the private IP address of the hub load balancer or firewall.",
+    fdaiPeeringNameLabel: "Peering name on the FDAI VNet (optional)",
+    hubPeeringNameLabel: "Peering name on the hub VNet (optional)",
+    peeringNameHelp: "Leave empty to use an automatic name. Azure cannot rename a peering after it is created.",
+    invalidPeeringName: "Enter a peering name of up to 80 letters, digits, _, . or -. It must start with a letter or digit, and end with a letter, digit or _.",
+    reviewPeeringNames: "Peering names",
     invalidEgressNextHop: "Enter one private IPv4 address (10.x, 172.16-31.x or 192.168.x) without a prefix length.",
     checkNetwork: "Check hub connection",
     checkNetworkBusy: "Checking...",
@@ -973,7 +991,7 @@
     prereqReviewHelp: "An administrator handles each item once. You can run the commands that are shown now. For an item without a command, the deployment pauses at that stage and shows the command.",
     networkTestRunning: (at, all) => `Testing · step ${at} of ${all}`,
     networkTestPassed: (ok, other) => other ? `Passed · ${ok} working · ${other} to note` : `Passed · all ${ok} working`,
-    networkTestFailed: n => n ? `The firewall blocks ${n} ${n === 1 ? "address" : "addresses"}` : "Failed",
+    networkTestFailed: n => n ? `Cannot reach ${n} ${n === 1 ? "address" : "addresses"}` : "Failed",
     networkTestFixFirst: "Correct the setup first", networkTestLive: "Steps and log",
     networkTestApprove: "Confirm and start the test",
     networkTestAsk: (rg, sub) => `This creates network resources and a temporary container in the resource group ${rg} under the subscription ${sub}. It can incur cost.`,
@@ -1491,6 +1509,11 @@
     egressHubVnetRequired: "허브 VNet을 선택하거나 리소스 ID를 입력하세요.",
     invalidHubVnetId: "전체 VNet 리소스 ID를 입력하세요: /subscriptions/<id>/resourceGroups/<이름>/providers/Microsoft.Network/virtualNetworks/<이름>",
     egressNextHopRequired: "다음 홉을 선택하거나 허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
+    fdaiPeeringNameLabel: "FDAI 쪽 피어링 이름 (선택)",
+    hubPeeringNameLabel: "허브 쪽 피어링 이름 (선택)",
+    peeringNameHelp: "비워 두면 이름을 자동으로 정합니다. 피어링은 만든 뒤에 이름을 바꿀 수 없습니다.",
+    invalidPeeringName: "피어링 이름은 영문자, 숫자, _, ., -로 80자까지 입력하세요. 영문자나 숫자로 시작하고 영문자, 숫자, _로 끝나야 합니다.",
+    reviewPeeringNames: "피어링 이름",
     invalidEgressNextHop: "접두사 길이 없이 사설 IPv4 주소 하나를 입력하세요 (10.x, 172.16-31.x, 192.168.x).",
     checkNetwork: "허브 연결 확인",
     checkNetworkBusy: "확인 중...",
@@ -1535,7 +1558,7 @@
     prereqReviewHelp: "관리자가 항목마다 한 번만 처리하면 됩니다. 명령이 보이는 항목은 지금 미리 실행할 수 있습니다. 명령이 없는 항목은 배포가 그 단계에서 멈추고 명령을 보여 줍니다.",
     networkTestRunning: (at, all) => `테스트 중 · ${all}단계 중 ${at}단계`,
     networkTestPassed: (ok, other) => other ? `통과 · ${ok}건 정상 · 참고 ${other}건` : `통과 · ${ok}건 모두 정상`,
-    networkTestFailed: n => n ? `방화벽이 주소 ${n}개를 막고 있습니다` : "실패",
+    networkTestFailed: n => n ? `주소 ${n}개에 연결하지 못했습니다` : "실패",
     networkTestFixFirst: "설정을 먼저 고치세요", networkTestLive: "진행 단계와 로그",
     networkTestApprove: "확인하고 테스트 시작",
     networkTestAsk: (rg, sub) => `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만듭니다. 비용이 발생할 수 있습니다.`,
@@ -2830,10 +2853,13 @@
   function getEgressInputs() {
     const isPrivate = getSelectedNetworkMode() !== "public";
     const mode = isPrivate ? ($("egress-mode")?.value || "") : "";
+    const hub = mode === "udr" || mode === "nat" ? ($("hub-vnet-id")?.value || "").trim() : "";
     return {
       egress_mode: mode,
-      hub_vnet_id: mode === "udr" || mode === "nat" ? ($("hub-vnet-id")?.value || "").trim() : "",
+      hub_vnet_id: hub,
       egress_next_hop_ip: mode === "udr" ? ($("egress-next-hop-ip")?.value || "").trim() : "",
+      hub_peering_name: hub ? ($("hub-peering-name")?.value || "").trim() : "",
+      fdai_peering_name: hub ? ($("fdai-peering-name")?.value || "").trim() : "",
     };
   }
   // A value that belongs to another scope is not sent, so the plan never shows an unused choice.
@@ -3521,7 +3547,7 @@
       if (dnsRgInp && document.activeElement !== dnsRgInp) {
         dnsRgInp.value = status?.guided_profile?.private_dns_resource_group || "";
       }
-      for (const [id, key] of [["egress-mode", "egress_mode"], ["hub-vnet-id", "hub_vnet_id"], ["egress-next-hop-ip", "egress_next_hop_ip"]]) {
+      for (const [id, key] of [["egress-mode", "egress_mode"], ["hub-vnet-id", "hub_vnet_id"], ["egress-next-hop-ip", "egress_next_hop_ip"], ["hub-peering-name", "hub_peering_name"], ["fdai-peering-name", "fdai_peering_name"]]) {
         if ($(id) && document.activeElement !== $(id)) $(id).value = status?.guided_profile?.[key] || "";
       }
       const cidrsInp = $("console-allowed-cidrs");
@@ -3559,6 +3585,11 @@
     const egressMode = egress.egress_mode;
     if ($("hub-vnet-id-field")) $("hub-vnet-id-field").hidden = egressMode !== "udr" && egressMode !== "nat";
     if ($("egress-next-hop-field")) $("egress-next-hop-field").hidden = egressMode !== "udr";
+    for (const side of ["hub", "fdai"]) {
+      if (!$(`${side}-peering-name`)) continue;
+      $(`${side}-peering-name-field`).hidden = !egress.hub_vnet_id;
+      $(`${side}-peering-name`).setAttribute("aria-invalid", String(!isPeeringName(egress[`${side}_peering_name`])));
+    }
     const helpKey = { udr: "egressHelpUdr", nat: "egressHelpNat", existing: "egressHelpExisting" }[egressMode] || "egressHelpNone";
     setText("egress-mode-help", text(helpKey));
     for (const [id, key] of [["hub-vnet-id-label", "hubVnetIdLabel"], ["hub-vnet-picker-label", "hubVnetLabel"]]) {
@@ -5943,7 +5974,9 @@
       ? `${formatNetworkModeLabel(reviewNetMode)} · ${locale === "ko" ? "IP 허용" : "IP allowlist"}: ${reviewCidrs}`
       : formatNetworkModeLabel(reviewNetMode);
     const reviewEgress = { udr: `${text("egressUdr")} (${target.egress_next_hop_ip || "-"})`, nat: text("egressNat"), existing: text("egressExisting") }[target.egress_mode];
-    setText("review-target-network", reviewNetMode !== "public" && reviewEgress ? `${reviewNetSummary} · ${reviewEgress}` : reviewNetSummary);
+    const reviewPeerings = [target.fdai_peering_name, target.hub_peering_name].filter(Boolean).join(", ");
+    setText("review-target-network", reviewNetMode !== "public" && reviewEgress
+      ? `${reviewNetSummary} · ${reviewEgress}${reviewPeerings ? ` · ${text("reviewPeeringNames")}: ${reviewPeerings}` : ""}` : reviewNetSummary);
     setText("review-target-region", regionVal);
     setText("review-target-runtime", `${formatRuntimeShort(runtimeVal)} · ${formatDbShort(dbVal, locale)}`);
     const revVer = target.release_version || profile.release_version || getSelectedReleaseInfo().version || "";
@@ -6940,6 +6973,7 @@
       status?.guided_profile?.naming || null, status?.target_subscription_id || "",
       status?.guided_profile?.network_access_mode, status?.guided_profile?.egress_mode,
       status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
+      status?.guided_profile?.hub_peering_name, status?.guided_profile?.fdai_peering_name,
       status?.guided_profile?.observe_scope, status?.guided_profile?.observe_management_group,
       status?.guided_profile?.observe_resource_groups, status?.guided_profile?.observe_targets, status?.guided_profile?.ai_model,
     ]);
@@ -7802,6 +7836,9 @@
   for (const [id, part] of [["hub-vnet-id", "vnet"], ["egress-next-hop-ip", "hop"]]) {
     if ($(id)) $(id).addEventListener("input", () => { hubManual[part] = true; egressEdited(); }, listenerOpts);
   }
+  for (const id of ["hub-peering-name", "fdai-peering-name"]) {
+    if ($(id)) $(id).addEventListener("input", egressEdited, listenerOpts);
+  }
   if ($("hub-vnet-picker")) {
     $("hub-vnet-picker").addEventListener("change", () => {
       const chosen = $("hub-vnet-picker").value;
@@ -8205,7 +8242,9 @@
       if (egressErr) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text(egressErr); }
         const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
-          : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"] : ["egress-mode", "egress-mode"];
+          : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"]
+          : egressErr === "invalidPeeringName" ? (isPeeringName(getEgressInputs().fdai_peering_name) ? ["hub-peering-name"] : ["fdai-peering-name"])
+          : ["egress-mode", "egress-mode"];
         focusField($(input)?.closest("[hidden]") ? picker : input);
         return;
       }
@@ -8402,6 +8441,7 @@
     }
     for (const id of [
       "resource-group", "vnet-name", "vnet-cidr", "private-dns-rg", "egress-mode", "hub-vnet-id", "egress-next-hop-ip",
+      "hub-peering-name", "fdai-peering-name",
       "observe-management-group", "observe-resource-groups",
       "console-entra-app-id", "console-owner-id",
       "hub-app-name", "hub-image", "hub-entra-tenant-id", "hub-entra-client-id", "hub-entra-operator-ids",

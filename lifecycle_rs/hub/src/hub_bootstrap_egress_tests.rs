@@ -79,6 +79,41 @@ fn launcher_may_leave_udr_values_out_but_scripts_get_none_of_it() {
 }
 
 #[test]
+fn peering_names_follow_the_azure_rules_and_reach_the_script() {
+    let lib = repo_file(NETWORK_EGRESS_LIB_REL);
+    let long = "a".repeat(80);
+    let too_long = "a".repeat(81);
+    for (name, valid) in [
+        ("fdai-vnet_to_hub-vnet", true), ("a", true), ("a_", true), ("a.b-c", true), (long.as_str(), true),
+        (too_long.as_str(), false), ("_a", false), ("-a", false), ("a-", false), ("a.", false), ("a b", false), ("a;b", false), ("a\"b", false), ("피어링", false),
+    ] {
+        assert_eq!(udr().with_peering_names(Some(name), None).is_ok(), valid, "{name}");
+        assert_eq!(udr().with_peering_names(None, Some(name)).is_ok(), valid, "{name}");
+        let script = std::process::Command::new("bash")
+            .args(["-c", "source \"$1\"; fdai_net_is_peering_name \"$2\"", "_"])
+            .arg(&lib)
+            .arg(name)
+            .status()
+            .unwrap();
+        assert_eq!(script.success(), valid, "script: {name}");
+    }
+    assert_eq!(udr().with_peering_names(Some("a b"), None), Err("invalid_hub_peering_name"));
+    assert_eq!(udr().with_peering_names(None, Some("a b")), Err("invalid_fdai_peering_name"));
+    assert_eq!(nat().with_peering_names(Some("a"), None), Err("hub_vnet_id_required"));
+    assert_eq!(udr().with_peering_names(Some(" "), Some("")).unwrap(), udr());
+
+    let payload = json!({"egress_mode": "udr", "hub_vnet_id": HUB_ID, "egress_next_hop_ip": "10.9.0.4", "hub_peering_name": "hub_to_fdai", "fdai_peering_name": "fdai_to_hub"});
+    let named = EgressProfile::from_payload(payload.as_object().unwrap()).unwrap().unwrap();
+    assert!(named.cli_suffix("private-backends").ends_with(" --hub-peering-name hub_to_fdai --fdai-peering-name fdai_to_hub"));
+    let mut target = json!({});
+    named.insert_into(&mut target);
+    assert_eq!(EgressProfile::from_review_target(Some(&target), &EgressProfile::default()), named);
+    // A checkpoint from before this field still loads.
+    let old: EgressProfile = serde_json::from_value(json!({"egress_mode": "udr", "hub_vnet_id": HUB_ID, "egress_next_hop_ip": "10.9.0.4"})).unwrap();
+    assert_eq!(old, udr());
+}
+
+#[test]
 fn arguments_ingress_and_allowed_cidrs_follow_the_mode() {
     let existing = EgressProfile::parse(Some("existing"), None, None).unwrap();
     assert_eq!(
@@ -136,7 +171,9 @@ fn gate_accepts_only_a_result_for_the_same_inputs() {
     };
     let print = base.fingerprint();
     let other_hop = EgressProfile::parse(Some("udr"), Some(HUB_ID), Some("10.9.0.5")).unwrap();
+    let named = udr().with_peering_names(None, Some("fdai_to_hub")).unwrap();
     let changed = [
+        NetworkTestScope { egress: &named, ..base },
         NetworkTestScope { subscription_id: Some("33333333-3333-3333-3333-333333333333"), ..base },
         NetworkTestScope { resource_group: "rg-other", ..base },
         NetworkTestScope { region: "westus3", ..base },
@@ -324,6 +361,15 @@ fn peering_handoff_is_read_from_the_script_output_and_checked() {
     assert!(!ok(peering("Disconnected", SPOKE_ID)));
     assert!(!ok(peering("Connected", HUB_ID)));
     assert!(!peering_verification(&[(target.clone(), None)]).verified);
+    // The administrator used another name than the command. The target VNet decides, not the name.
+    let renamed = json!([
+        {"name": "peer-spoke", "peeringState": "Connected", "remoteVirtualNetwork": {"id": HUB_ID}},
+        {"name": "hub_to_fdai", "peeringState": "Connected", "remoteVirtualNetwork": {"id": SPOKE_ID.to_uppercase()}},
+    ]);
+    let found = peering_to(&renamed, &target.remote_vnet_id).unwrap();
+    assert_eq!(found["name"], "hub_to_fdai");
+    assert!(ok(found));
+    assert!(peering_to(&json!([]), SPOKE_ID).is_none());
     // One side alone does not finish the handoff.
     let hub_side = (target.clone(), Some(peering("Initiated", SPOKE_ID)));
     let half = peering_verification(&[hub_side.clone(), (spoke.clone(), None)]);

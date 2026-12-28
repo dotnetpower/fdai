@@ -84,6 +84,15 @@ The hub VNet can be in another subscription. If the signed-in account cannot cre
 the run stops and shows one command for each missing side. The FDAI side also needs `peer/action` on
 the hub VNet, so a Network Contributor on both VNets runs them, then the operator tests again.
 
+The operator can name both peerings in Step 2 (`--hub-peering-name` and `--fdai-peering-name` of the
+deploy script). Empty fields keep the automatic names. Every run finds a peering by the VNet it
+points to, never by its name, so a peering that somebody created again under another name is used as
+it is. When its name differs from the entered one, or its settings block forwarded traffic, the check
+shows a warning. If the hub side was deleted, the run creates the FDAI side again. It never deletes a
+peering on the hub: if the FDAI side was deleted, it stops and prints the command for the hub
+administrator. A name that belongs to a peering with another VNet also stops the run before it creates
+or changes a peering.
+
 Step 2 finds both `udr` values. With a private mode and `udr` or `nat`, the server runs one read-only
 Azure Resource Graph search over the subscriptions of the signed-in account. **Hub VNet** lists the
 VNets, those with a next hop and a gateway subnet first, without the VNet that this setup creates.

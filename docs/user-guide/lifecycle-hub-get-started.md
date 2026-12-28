@@ -465,11 +465,12 @@ Open **`http://127.0.0.1:8021/setup`** on your PC.
 1. In Step 2, select the **Target subscription**. It can differ from the hub subscription.
 2. Under **Network isolation & Private Endpoints**, confirm the isolation mode and the outbound path.
 3. Select the **Hub VNet** and the **Next hop**. The wizard searches the subscriptions of your account and preselects a value when only one fits. If your hub is missing, get `Reader` access to it and select **Search again**, or select **Enter manually**.
-4. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. Fix every failed row before you continue.
-5. In Step 3, give the firewall address list to your network team.
-6. Under **Network test**, select **Start the test** (recommended). It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. The deployment reuses this network.
-7. Optionally, select **Start the dry run** to check the plan, permissions and policies without a change in Azure.
-8. Select **Deploy** and confirm.
+4. If your network team has a naming rule for peerings, enter the **Peering name on the FDAI VNet** and the **Peering name on the hub VNet**, for example `vnet-fdai_to_vnet-hub` and `vnet-hub_to_vnet-fdai`. Empty fields get an automatic name. Azure cannot rename a peering: to change a name later, delete both sides and create them again, either yourself or with the new names and another network test. The FDAI VNet has no connection to the hub in between, so do this before FDAI is in use. A later run finds the peering by the VNet it connects, so it uses your peering under any name. If you create it yourself, turn on **Allow forwarded traffic** on both sides.
+5. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. Fix every failed row before you continue.
+6. In Step 3, give the firewall address list to your network team.
+7. Under **Network test**, select **Start the test** (recommended). It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. The deployment reuses this network.
+8. Optionally, select **Start the dry run** to check the plan, permissions and policies without a change in Azure.
+9. Select **Deploy** and confirm.
 
 You can skip the network test and the dry run. With `udr`, test the network first if you can: if the firewall blocks a required address, the installation can stop halfway. If you deploy without a passed test, the wizard asks you to confirm that. The 15-minute plan can expire while you wait for a firewall change; select **Create the same plan again** to continue with the same values. A new route can need a few minutes before it carries traffic, so the test tries each required address again for up to three minutes.
 
@@ -500,7 +501,8 @@ If the account that ran the installation has no Microsoft Graph permission, as w
 | `hub-vnet` fails | The signed-in account cannot read the hub VNet, or the resource ID is wrong. Request `Reader` on the hub VNet. |
 | `next-hop` fails | The IP does not belong to an Azure Firewall or a Standard internal load balancer with an HA ports rule. |
 | `address-overlap` fails | The FDAI VNet range overlaps the hub, one of its peers or the VPN client range. Enter another **FDAI VNet range** in the **Network** group of Step 2. Step 2 already refuses a range that the selected hub or its peers use, and suggests a free one. |
-| A `channel:` row fails | The hub firewall blocks the address in the row name. Add the rule, then test again. |
+| A `channel:` row fails with `TCP 443` | The hub firewall blocks the address in the row name, or it does not translate (SNAT) the new VNet range or send the answers back. Correct the firewall, then test again. |
+| A `channel:` row fails with `DNS` | The new VNet cannot look up the name. If the VNet uses its own DNS servers, check that they answer the VNet range and that port `53` (UDP and TCP) to them is open. |
 | The Console name does not resolve on your PC | The VPN client does not use the DNS server in the hub, or the private DNS zone is not linked to the hub VNet. Step 4 shows the command for the link; run it with an account that can change the private DNS zone and join the hub VNet. |
 | Sign-in to the Console fails, or it opens without a role | The app registration is not finished. Run the command under **Finish the Console sign-in setup** in Step 4, then sign in again. |
 | The name resolves but the page times out | Reconnect the VPN so that your PC receives the route to the new VNet. |

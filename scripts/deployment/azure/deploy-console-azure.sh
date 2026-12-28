@@ -25,6 +25,7 @@
 #     [--vnet-name <name> --vnet-cidr <cidr, /16-/25; default: first free /24 from the reviewed pool>] \
 #     [--network-mode public|private-backends|full-private] \
 #     [--egress-mode udr|nat] [--hub-vnet-id <vnet-id>] [--egress-next-hop-ip <ip>] [--prepare-network] \
+#     [--hub-peering-name <name on the hub VNet>] [--fdai-peering-name <name on the FDAI VNet>] \
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
 #     [--ai-model auto|existing --ai-account-name <n> --pe-ai-name <n>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
@@ -1275,6 +1276,8 @@ while [[ $# -gt 0 ]]; do
     --egress-mode) EGRESS_MODE="${2,,}"; shift 2 ;;
     --hub-vnet-id) NET_HUB_VNET_ID="$2"; shift 2 ;;
     --egress-next-hop-ip) EGRESS_NEXT_HOP_IP="$2"; shift 2 ;;
+    --hub-peering-name) NET_HUB_PEERING_NAME="$2"; shift 2 ;;
+    --fdai-peering-name) NET_FDAI_PEERING_NAME="$2"; shift 2 ;;
     --prepare-network) PREPARE_NETWORK=1; shift ;;
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;

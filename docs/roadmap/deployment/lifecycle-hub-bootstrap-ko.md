@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: d1f09b3370141b1edadb441d85de21d412075a55
+translation_source_sha: 8717fcc94ba31cf1cb5e71fc8d60433e0557dd2e
 translation_revised: 2026-12-28
 ---
 # Lifecycle Hub Bootstrap
@@ -85,6 +85,14 @@ Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 �
 허브 VNet은 다른 구독에 있어도 됩니다. 로그인한 계정이 피어링을 만들 수 없으면 실행을 멈추고
 빠진 쪽마다 명령을 하나씩 보여 줍니다. FDAI 쪽 피어링에도 허브 VNet의 `peer/action` 권한이 필요하므로
 두 VNet의 Network Contributor가 명령을 실행하고, 운영자는 다시 테스트합니다.
+
+양쪽 피어링 이름은 2단계에서 직접 정할 수 있습니다(배포 스크립트의 `--hub-peering-name`,
+`--fdai-peering-name`). 비워 두면 이름을 자동으로 정합니다. 실행할 때마다 이름이 아니라
+연결 대상 VNet으로 피어링을 찾으므로, 누군가 다른 이름으로 다시 만든 피어링도 그대로 사용합니다. 입력한
+이름과 다르거나 전달된 트래픽을 막는 설정이면 허브 확인에 주의로 표시합니다. 허브 쪽이 삭제되었으면 FDAI
+쪽 피어링을 다시 만듭니다. 허브의 피어링은 삭제하지 않습니다. FDAI 쪽이 삭제되었으면 실행을 멈추고 허브
+관리자가 실행할 명령을 보여 줍니다. 다른 VNet과의 피어링이 사용하는 이름일 때도 피어링을 만들거나 변경하기
+전에 실행을 멈춥니다.
 
 두 `udr` 값은 2단계에서 찾을 수 있습니다. 사설 모드에서 `udr` 또는 `nat`를 선택하면 서버가 로그인한 계정의
 구독을 대상으로 Azure Resource Graph 검색을 한 번 실행하며, 조회만 합니다. **허브 VNet** 목록에는 다음

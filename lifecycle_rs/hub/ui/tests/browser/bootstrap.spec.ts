@@ -40,7 +40,7 @@ const defaultInstallPayload = {
   resource_tags: "env=prd, service=fdai",
   network_access_mode: "public", vnet_name: "", vnet_cidr: "",
   private_dns_mode: "auto", private_dns_resource_group: "",
-  egress_mode: "", egress_next_hop_ip: "", hub_vnet_id: "",
+  egress_mode: "", egress_next_hop_ip: "", hub_vnet_id: "", hub_peering_name: "", fdai_peering_name: "",
   observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "", observe_targets: "", ai_model: "auto",
   console_allowed_cidrs: "", console_entra_app_id: "", console_owner_id: "",
 };
@@ -2000,6 +2000,28 @@ test("the hub connection check is sent with the names that the operator entered"
   });
 });
 
+test("the operator can name both sides of the peering", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await expect(page.locator("#fdai-peering-name")).toBeHidden();
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  await page.locator("#fdai-peering-name").fill("vnet fdai");
+  await expect(page.locator("#fdai-peering-name")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#hub-peering-name")).toHaveAttribute("aria-invalid", "false");
+  await expect(page.locator("#private-net-error")).toContainText("Enter a peering name");
+  await expect(page.locator("#install")).toBeDisabled();
+  const names = { fdai_peering_name: "fdai-vnet_to_hub-vnet", hub_peering_name: "hub-vnet_to_fdai-vnet" };
+  await page.locator("#fdai-peering-name").fill(names.fdai_peering_name);
+  await page.locator("#hub-peering-name").fill(names.hub_peering_name);
+  await expect(page.locator("#private-net-error")).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { ...udr, ...names } });
+});
+
 test("read access scope defaults to the root management group and is checked before it is sent", async ({ page }) => {
   const app = await fixture(page, idle());
   await app.open();
@@ -2535,7 +2557,7 @@ test("the network test is recommended, creates resources only after confirmation
     job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed, reached, denied] },
     diagnosis: { category: "azure_network_handoff_required", error_detail: "(LinkedAuthorizationFailed) denied", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
   }));
-  await expect(stat).toHaveText("The firewall blocks 1 address");
+  await expect(stat).toHaveText("Cannot reach 1 address");
   await expect(page.locator("#network-test-help")).toHaveText("The hub side is missing.");
   await expect(page.locator("#network-test-blocked li")).toHaveText(["mcr.microsoft.comtimeout"]);
   await expect(page.locator("#network-test-results-summary")).toHaveText("Test results (Passed 1 · Warning 1 · Failed 1)");
@@ -2954,7 +2976,7 @@ test.describe("the screens of a started installation", () => {
 
     // The page polls while the test runs, so the blocked address appears without a refresh.
     app.set(blocked);
-    await expect(stat).toHaveText("The firewall blocks 1 address");
+    await expect(stat).toHaveText("Cannot reach 1 address");
     await expect(page.locator("#network-test-help")).toContainText("the installation can stop at the same stage again");
     await expect(page.locator("#network-test-blocked li")).toHaveText(["mcr.microsoft.comTCP 443 timed out."]);
     await expect(page.locator("#network-copy-blocked")).toBeVisible();
@@ -3006,7 +3028,7 @@ test.describe("the screens of a started installation", () => {
       const app = await fixture(page, blocked);
       await app.open();
       await page.locator("#locale").selectOption("ko");
-      await expect(page.locator("#network-test-badge")).toHaveText("방화벽이 주소 1개를 막고 있습니다");
+      await expect(page.locator("#network-test-badge")).toHaveText("주소 1개에 연결하지 못했습니다");
       await expect(page.locator("#network-test-help")).toContainText("또 멈출 수 있습니다");
       await expect(page.locator("#network-test-run")).toHaveText("다시 테스트");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
