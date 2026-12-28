@@ -149,42 +149,6 @@
       safeCopyJson(payload, `서비스 진단 리포트 JSON(${rows.length}건)을 클립보드에 복사했습니다.`);
     });
 
-    // W3-101: Collector field column picker (00e-setup-panels.js marks the search word)
-    const colPickerBtn = document.getElementById("slCollectorColPickerBtn");
-    const colPickerMenu = document.getElementById("slCollectorColPickerMenu");
-    if (colPickerBtn && colPickerMenu) {
-      const fields = [
-        { key: "sub", label: "세부 설명" },
-        { key: "status", label: "상태 배지" },
-        { key: "reason", label: "차단 사유" },
-      ];
-      const frag = document.createDocumentFragment();
-      fields.forEach((f) => {
-        const lbl = document.createElement("label");
-        lbl.className = "sl-col-picker-item";
-        const cb = document.createElement("input");
-        cb.type = "checkbox";
-        cb.checked = true;
-        cb.addEventListener("change", () => window.fdaiSetupPanels.toggleField(f.key, cb.checked));
-        lbl.appendChild(cb);
-        lbl.appendChild(el("span", "", f.label));
-        frag.appendChild(lbl);
-      });
-      colPickerMenu.replaceChildren(frag);
-      colPickerBtn.addEventListener("click", (ev) => {
-        ev.stopPropagation();
-        const nextHidden = !colPickerMenu.hidden;
-        colPickerMenu.hidden = nextHidden;
-        colPickerBtn.setAttribute("aria-expanded", String(!nextHidden));
-      });
-      document.addEventListener("click", (ev) => {
-        if (!colPickerMenu.hidden && !colPickerMenu.contains(ev.target) && ev.target !== colPickerBtn) {
-          colPickerMenu.hidden = true;
-          colPickerBtn.setAttribute("aria-expanded", "false");
-        }
-      });
-    }
-
     // W3-102: Onboarding checklist Markdown summary copy
     document.getElementById("slOnbCopyMdBtn")?.addEventListener("click", () => {
       const items = setup().onboarding?.rows || [];
@@ -313,31 +277,6 @@
       });
     });
 
-    // W4-100: Collector status list JSONL export
-    document.getElementById("slCollectorExportJsonlBtn")?.addEventListener("click", () => {
-      const items = window.fdaiSetupPanels.visibleCollectors().map((r) => ({
-        id: r.id,
-        status: r.raw.state,
-        name: r.title,
-        summary: r.raw.about,
-        block_reason: r.raw.reason,
-        latency: r.raw.latency,
-        observed_at: r.raw.at,
-      }));
-      safeExportJsonl("fdai-collectors.jsonl", items, `수집기 상태 ${items.length}건을 JSONL로 내보냈습니다.`);
-    });
-
-    // W4-101: Provision / Onboarding checklist JSONL export
-    document.getElementById("slProvExportJsonlBtn")?.addEventListener("click", () => {
-      const { tab, provision, onboarding } = setup();
-      const stageRows = (provision?.[tab] || [])
-        .map((r) => ({ kind: `provision:${tab}`, id: r.id, label: r.title, tone: r.badge.tone, badge: r.badge.text, detail: r.sub || "" }));
-      const onbRows = (onboarding?.rows || [])
-        .map((it) => ({ kind: "onboarding", id: it.id, done: it.state === "ok", title: it.title, detail: it.sub || "" }));
-      const items = [...stageRows, ...onbRows];
-      safeExportJsonl("fdai-provision-onboarding.jsonl", items, `배포·초기설정 항목 ${items.length}건을 JSONL로 내보냈습니다.`);
-    });
-
     // W4-104: IAM 3-Tier permission group list JSONL export
     document.getElementById("slIamAzureExportJsonlBtn")?.addEventListener("click", () => {
       const items = Array.from(document.querySelectorAll("#slIamAzureGroupsTbody tr"))
@@ -360,24 +299,7 @@
       safeExportJsonl(`fdai-delivery-history-${delivChannelFilter.toLowerCase()}.jsonl`, items, dt(`보낸 알림 ${items.length}건을 JSONL로 내보냈습니다.`, `Exported ${items.length} alerts as JSONL.`));
     });
 
-    // W4-106: Diagnostics & Memory JSONL export
-    document.getElementById("slDiagExportJsonlBtn")?.addEventListener("click", () => {
-      const items = Array.from(document.querySelectorAll("#slDiagServiceTbody tr[data-diag-service]")).map((tr) => {
-        const cells = Array.from(tr.children).map((td) => td.textContent?.trim() || "");
-        return {
-          service_id: tr.getAttribute("data-diag-service") || "",
-          name: cells[0] || "",
-          port: cells[1] || "",
-          http_status: cells[2] || "",
-          p95_latency: cells[3] || "",
-          memory_rss: cells[4] || "",
-          uptime: cells[5] || "",
-          status: cells[6] || "",
-        };
-      });
-      safeExportJsonl("fdai-diagnostics-services.jsonl", items, `서비스 진단 ${items.length}건을 JSONL로 내보냈습니다.`);
-    });
-
+    // W4-106: Memory JSONL export
     document.getElementById("slMemoryExportJsonlBtn")?.addEventListener("click", () => {
       const memRows = Array.from(document.querySelectorAll("#slMemoryList [data-mem-row], #slMemoryList [data-mem-ref-row]"))
         .filter((row) => !row.hidden);

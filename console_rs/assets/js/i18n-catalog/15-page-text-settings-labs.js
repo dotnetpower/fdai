@@ -40,7 +40,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "저장소와 설정": "Stores and settings",
   "서비스 상태 진단 표": "Service state table",
   "서비스 진단 리포트 JSON 복사": "Copy the service report as JSON",
-  "서비스 진단 결과 JSONL 내보내기": "Export the service results as JSONL",
   "수집기 목록 펼치기": "Show more collectors",
   "추가 정상 수집기 목록의 표시만 전환합니다. 저장된 설정은 변경하지 않습니다.": "Only shows or hides more healthy collectors. Saved settings do not change.",
   "비밀값, 데이터베이스 주소, 테넌트 ID는 넣지 않습니다.": "Leaves out secrets, the database address and the tenant ID.",
