@@ -4,7 +4,7 @@
 use super::*;
 use super::report_risks::{
     analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
-    resources_where,
+    resources_where, DEFENDER_CVE_COUNT_SQL,
 };
 use crate::repos::overview::INCIDENT_STATE_SQL;
 
@@ -1012,8 +1012,6 @@ pub async fn fetch_reports(
         COALESCE(canonical_opened_at, '') \
         FROM operator_incident_projection WHERE {incident_where} ORDER BY last_seq DESC LIMIT 5"
     );
-    let defender_cve_sql = "SELECT value::text FROM state_kv \
-        WHERE key = 'runtime:cloud-defender-cves:v1' LIMIT 1";
     let open_ont_sql = format!("SELECT \
         count(*), \
         count(*) FILTER (WHERE LOWER(COALESCE(severity, '')) IN ('critical', 'high', 'error')), \
@@ -1040,7 +1038,7 @@ pub async fn fetch_reports(
         crate::repos::operations::fetch_code_issue_counts(db),
         async {
             tokio::join!(
-                db.query_single_readonly(defender_cve_sql),
+                db.query_single_readonly(DEFENDER_CVE_COUNT_SQL),
                 db.query_single_readonly(&open_ont_sql),
             )
         },
@@ -1170,20 +1168,11 @@ pub async fn fetch_reports(
         .unwrap_or((0, 0, 0));
     let mut defender_cve_measured = open_ont_cve > 0;
     let mut defender_cve_count: i64 = open_ont_cve;
-    // The Defender for Cloud summary does not say which subscription a CVE belongs to.
+    // This count covers every subscription.
     if let Some(df) = defender_cve_res.ok().filter(|_| is_all_scope) {
         if let Some(row) = df.rows.first() {
             defender_cve_measured = true;
-            let raw_txt = cell_str(row, 0);
-            if let Ok(parsed) = serde_json::from_str::<Value>(&raw_txt) {
-                let arr_cnt = parsed
-                    .get("cves")
-                    .and_then(Value::as_array)
-                    .map(|a| a.len() as i64)
-                    .unwrap_or(0);
-                let field_cnt = parsed.get("count").and_then(Value::as_i64).unwrap_or(0);
-                defender_cve_count = defender_cve_count.max(arr_cnt).max(field_cnt);
-            }
+            defender_cve_count = cell_i64(row, 0).unwrap_or(0);
         }
     }
     let vuln_measured = cs_measured || defender_cve_measured;

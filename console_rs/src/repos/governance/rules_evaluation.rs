@@ -519,7 +519,7 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .filter(|r| r.severity.eq_ignore_ascii_case("high"))
         .count() as u64;
     let sub_shield_locked = sub_shield_all.iter().filter(|r| r.locked_mandatory).count() as u64;
-    let sub_shield_matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
+    let mut sub_shield_matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
         .iter()
         .filter(|r| {
             matches_sub_shield_filters(
@@ -533,9 +533,14 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             )
         })
         .collect();
-    let sub_shield_matched_cnt = sub_shield_matched.len() as u64;
 
     let shield_outcomes = resolve_shield_outcomes(db, injected_shield_outcomes).await;
+    let detected_only = finding_facts::wants_detected(activation_state);
+    if detected_only {
+        sub_shield_matched
+            .retain(|r| finding_facts::shield_rule_detected(shield_outcomes.get(&r.signature_id)));
+    }
+    let sub_shield_matched_cnt = sub_shield_matched.len() as u64;
 
     let Ok(snap) = snap_res else {
         // If PostgreSQL is offline, still allow inspecting subscription-security catalog rules
@@ -699,6 +704,15 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                         "optional" if mandatory => return false,
                         "enabled" if !effective_enabled => return false,
                         "disabled" if effective_enabled => return false,
+                        "detected"
+                            if !finding_facts::catalog_rule_detected(
+                                entry,
+                                effective_enabled,
+                                &outcomes_map,
+                            ) =>
+                        {
+                            return false
+                        }
                         "mode:enforce" if mode != "Enforce" => return false,
                         "mode:shadow" if mode != "Shadow" => return false,
                         "mode:advise" if mode != "Advise" => return false,
@@ -730,7 +744,9 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
     });
     let db_filtered_total = matched_details.len() as u64;
     let cand_list: Vec<Value> =
-        if clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate")) {
+        if !detected_only
+            && clean_opt(origin_filter).is_none_or(|o| o.eq_ignore_ascii_case("candidate"))
+        {
             let cand_doc = list_candidate_rules(db).await;
             cand_doc
                 .get("candidates")
@@ -746,6 +762,10 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .saturating_add(candidate_matched_cnt);
 
     let res_cap = if summary_only { 6 } else { 25 };
+    // Detected rules of both catalogs share one order, so they are cut into pages after sorting.
+    // Only rules that FDAI evaluates can be among them, which keeps this list short.
+    let (page_limit, page_offset) = (lim, off);
+    let (lim, off) = if detected_only { (filtered_total as usize, 0) } else { (lim, off) };
     let mut rules = Vec::with_capacity(lim);
     if off < sub_shield_matched.len() {
         for r in sub_shield_matched.iter().skip(off).take(lim) {
@@ -1029,6 +1049,12 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         }
     }
 
+    let (lim, off) = (page_limit, page_offset);
+    if detected_only {
+        finding_facts::sort_by_severity_and_violations(&mut rules);
+        rules = rules.into_iter().skip(off).take(lim).collect();
+    }
+
     let security_category_total = snap
         .details
         .iter()
@@ -1049,6 +1075,34 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
         .filter(is_on)
         .filter(|rule| !rule.input_not_collected() && outcomes_map.contains_key(&rule.rule_id))
         .count() as u64;
+    let mut detected_by_severity = std::collections::BTreeMap::<String, u64>::new();
+    let detected_shield = sub_shield_all
+        .iter()
+        .filter(|r| finding_facts::shield_rule_detected(shield_outcomes.get(&r.signature_id)))
+        .map(|r| r.severity.to_ascii_lowercase());
+    let detected_catalog = snap
+        .details
+        .iter()
+        .filter(is_on)
+        .filter(|rule| finding_facts::catalog_rule_detected(rule, true, &outcomes_map))
+        .map(|rule| rule.severity_lower.clone());
+    for severity in detected_shield.chain(detected_catalog) {
+        *detected_by_severity.entry(severity).or_default() += 1;
+    }
+    let detected_total: u64 = detected_by_severity.values().sum();
+    // Azure Policy and Defender report findings of rules that this list does not hold.
+    let detected_outside_total = {
+        let listed: std::collections::HashSet<&str> = snap
+            .details
+            .iter()
+            .map(|rule| rule.rule_id.as_str())
+            .chain(sub_shield_all.iter().map(|rule| rule.id.as_str()))
+            .collect();
+        outcomes_map
+            .iter()
+            .filter(|(rule_id, o)| o.violated > 0 && !listed.contains(rule_id.as_str()))
+            .count()
+    };
     let has_more = off.saturating_add(rules.len()) < (filtered_total as usize);
     let mut payload = json!({
         "measurement_status": "measured",
@@ -1077,7 +1131,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
                 "high": high_count,
                 "medium": medium_count,
                 "low": low_count
-            }
+            },
+            "detected_by_severity": detected_by_severity
         },
         "summary": {
             "total": total_all,
@@ -1090,6 +1145,8 @@ pub async fn fetch_rules_filtered_view_with_outcomes(
             // Rules that are on and whose input is collected, and how many of them have a result.
             "evaluated_count": enabled_total.saturating_sub(input_not_collected_total),
             "with_result_count": catalog_result_total + shield_result_total,
+            "detected_count": detected_total,
+            "detected_outside_catalog_count": detected_outside_total,
             "input_not_collected_count": input_not_collected_total,
             "no_evaluator_count": no_evaluator_total
         },
@@ -1556,3 +1613,75 @@ pub async fn enforce_mandatory_rules(
 }
 
 pub(super) const MAX_EXEMPTION_TTL_MS: i64 = 90 * 24 * 60 * 60 * 1000;
+
+#[cfg(test)]
+mod detected_pg_tests {
+    use super::*;
+    use crate::repos::test_graph::TestGraph;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_detected_filter_pages_the_violated_rules_of_both_catalogs() {
+        let graph = TestGraph::create("detected_rules", &[], &[]).await;
+        let rule = |id: &str, severity: &str, kind: &str| {
+            json!({ "id": id, "severity": severity, "origin": "active", "category": "security",
+                    "check_logic": { "kind": kind } })
+        };
+        let rules = json!({ "rules": [], "details": {
+            "bad-low": rule("bad-low", "low", "rego"),
+            "bad-high": rule("bad-high", "high", "rego"),
+            "fine": rule("fine", "high", "rego"),
+            "no-result": rule("no-result", "high", "rego"),
+            "reference": rule("reference", "high", "text"),
+            "off": { "id": "off", "severity": "low", "origin": "collected", "check_logic": { "kind": "rego" } }
+        }});
+        graph
+            .run(&format!(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 INSERT INTO state_kv VALUES ('{RULE_LIST_KV_KEY}', '{rules}'); \
+                 INSERT INTO state_kv SELECT 'baseline-evaluation:outcomes:fine', \
+                   '{{\"rule_ref\": \"fine\", \"resource_ref\": \"a\", \"outcome\": \"compliant\"}}'; \
+                 INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at) \
+                   SELECT rule, 'a', 'high', 'open', now() FROM unnest(ARRAY['bad-low', 'bad-high', \
+                     'reference', 'off', 'azure-policy.outside']) AS t(rule)"
+            ))
+            .await;
+        let shield = load_subscription_security_operational_rules();
+        let critical = shield.iter().find(|r| r.severity == "critical").expect("a critical guard rule");
+        let outcomes = std::collections::HashMap::from([(
+            critical.signature_id.clone(),
+            SubscriptionShieldLiveRuleOutcome { evaluated: true, violated: 2, ..Default::default() },
+        )]);
+        let page = async |filter: &str, search: Option<&str>, limit: usize, offset: usize| {
+            fetch_rules_filtered_view_with_outcomes(
+                &graph.db, Some(filter), search, None, None, None, None,
+                Some(limit), Some(offset), true, Some(&outcomes),
+            )
+            .await
+        };
+        let ids = |answer: &Value| -> Vec<String> {
+            let rules = answer["rules"].as_array().expect("rules");
+            rules.iter().map(|r| r["id"].as_str().expect("id").to_string()).collect()
+        };
+        let first = page("detected", None, 2, 0).await;
+        let second = page("detected", None, 2, 2).await;
+        let found = page("detected", Some("bad-low"), 20, 0).await;
+        let enforced = page("detected|mode:enforce", None, 20, 0).await;
+        let all = page("all", None, 1, 0).await;
+        graph.remove().await;
+
+        assert_eq!(ids(&first), [critical.id.as_str(), "bad-high"]);
+        assert_eq!((&first["filtered_total"], &first["has_more"]), (&json!(3), &json!(true)));
+        assert_eq!(ids(&second), ["bad-low"]);
+        assert_eq!((&second["offset"], &second["has_more"]), (&json!(2), &json!(false)));
+        assert_eq!(ids(&found), ["bad-low"]);
+        assert!(ids(&enforced).contains(&"bad-high".to_string()));
+        // The counts describe the whole list, whatever page or filter was asked for.
+        for answer in [&first, &found, &all] {
+            assert_eq!(answer["summary"]["detected_count"], 3);
+            assert_eq!(answer["facets"]["detected_by_severity"], json!({ "critical": 1, "high": 1, "low": 1 }));
+        }
+        assert_eq!(all["filtered_total"], json!(shield.len() + 6));
+        assert_eq!(all["summary"]["detected_outside_catalog_count"], 1);
+    }
+}

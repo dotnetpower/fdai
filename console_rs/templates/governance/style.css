@@ -4725,7 +4725,6 @@
       background: var(--cs-bg);
       border: 1px solid var(--cs-hairline-soft);
     }
-    .gov-rules-seg-tabs .seg-btn.is-active .gov-tab-count,
     .cs-quick-chip.is-active .gov-chip-cnt {
       color: var(--cs-text);
       border-color: var(--cs-hairline);

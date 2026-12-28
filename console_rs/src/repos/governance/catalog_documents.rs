@@ -680,9 +680,17 @@ pub async fn fetch_subscription_shield_rules_fast(
     let locked_only = clean_opt(activation_state)
         .is_some_and(|s| s.eq_ignore_ascii_case("locked_constitutional_floor"));
 
+    let shield_outcomes = resolve_shield_outcomes(db, injected_shield_outcomes).await;
+    let detected_only = finding_facts::wants_detected(activation_state);
+
     let matched: Vec<&SubscriptionShieldOperationalRule> = sub_shield_all
         .iter()
         .filter(|r| {
+            if detected_only
+                && !finding_facts::shield_rule_detected(shield_outcomes.get(&r.signature_id))
+            {
+                return false;
+            }
             if locked_only && !r.locked_mandatory {
                 return false;
             }
@@ -704,8 +712,6 @@ pub async fn fetch_subscription_shield_rules_fast(
             true
         })
         .collect();
-
-    let shield_outcomes = resolve_shield_outcomes(db, injected_shield_outcomes).await;
 
     let filtered_total = matched.len() as u64;
     let rules: Vec<Value> = matched

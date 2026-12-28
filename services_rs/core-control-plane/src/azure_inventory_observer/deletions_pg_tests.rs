@@ -335,6 +335,48 @@ async fn a_scan_ends_findings_only_in_the_subscriptions_that_it_read() {
 
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_cve_counts_only_on_a_resource_of_the_inventory() {
+    with_temp_database(|db| async move {
+        let registry = "/subscriptions/sub-a/resourceGroups/rg/providers/Microsoft.ContainerRegistry/registries/acr";
+        let deleted = "/subscriptions/sub-a/resourceGroups/gone/providers/Microsoft.Compute/virtualMachines/vm";
+        let sql = format!(
+            "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{}', 'Resource', '{{}}')",
+            super::super::to_neutral_id(registry)
+        );
+        query(&db.config, &sql).await;
+        let row = |id: String, cves: &[&str]| {
+            json!({ "properties": { "status": { "code": "Unhealthy" }, "displayName": "Update dpkg",
+                                    "resourceDetails": { "Id": id }, "additionalData": { "cves": cves } } })
+        };
+        let scan = async |on_registry: &[&str]| {
+            let rows = [
+                row(format!("{registry}/securityEntityData/image"), on_registry),
+                row(deleted.to_string(), &["CVE-2026-1001", "CVE-2026-9001"]),
+            ];
+            super::super::delta_changes::persist_cloud_security_posture_findings(
+                &db.config, &rows, true, &[], true, &Default::default(), "2026-12-29T00:00:00Z",
+            )
+            .await;
+            cell(&db, "SELECT (SELECT value->>'cves' || ' not ' || (value->>'unconfirmed_cves') FROM state_kv \
+                         WHERE key = 'runtime:cloud-defender-cves:v1') || ' open ' || \
+                         (SELECT string_agg(details->>'cve_ids', '|') FROM ontology_finding WHERE state = 'open')").await
+        };
+        assert_eq!(
+            scan(&["CVE-2026-1001"]).await,
+            r#"["CVE-2026-1001"] not ["CVE-2026-9001"] open ["CVE-2026-1001"]"#
+        );
+        // The open finding follows the list that Defender reports now.
+        assert_eq!(
+            scan(&["CVE-2026-1001", "CVE-2026-1002"]).await,
+            r#"["CVE-2026-1001", "CVE-2026-1002"] not ["CVE-2026-9001"] open ["CVE-2026-1001", "CVE-2026-1002"]"#
+        );
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn the_details_of_a_new_resource_are_no_second_change() {
     with_temp_database(|db| async move {
         let azure = Azure::default();

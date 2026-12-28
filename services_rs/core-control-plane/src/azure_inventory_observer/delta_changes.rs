@@ -5,6 +5,9 @@
 //! `changeTime` valid_at, and normalized changed resource IDs for Huginn ingress relay.
 use std::collections::BTreeMap;
 
+use super::defender_cves::{
+    confirmed_cves, correct_cve_ids, extract_cve_ids_from_text, owning_arm_id, severity_rank,
+};
 #[allow(unused_imports)]
 use super::*;
 
@@ -756,36 +759,6 @@ fn sanitize_rule_slug(raw: &str) -> String {
     }
 }
 
-fn extract_cve_ids_from_text(raw: &str) -> Vec<String> {
-    let upper = raw.to_ascii_uppercase();
-    let bytes = upper.as_bytes();
-    let mut out: BTreeSet<String> = BTreeSet::new();
-    let mut i = 0usize;
-    while i + 9 <= bytes.len() {
-        if &bytes[i..i + 4] == b"CVE-" {
-            let mut j = i + 4;
-            let year_start = j;
-            while j < bytes.len() && bytes[j].is_ascii_digit() && j - year_start < 4 {
-                j += 1;
-            }
-            if j - year_start == 4 && j < bytes.len() && bytes[j] == b'-' {
-                j += 1;
-                let num_start = j;
-                while j < bytes.len() && bytes[j].is_ascii_digit() && j - num_start < 7 {
-                    j += 1;
-                }
-                if j - num_start >= 4 {
-                    out.insert(upper[i..j].to_string());
-                    i = j;
-                    continue;
-                }
-            }
-        }
-        i += 1;
-    }
-    out.into_iter().collect()
-}
-
 fn is_guid(text: &str) -> bool {
     text.len() == 36
         && text.char_indices().all(|(i, c)| {
@@ -930,7 +903,7 @@ pub(super) fn parse_defender_and_policy_findings(
     policy_rows: &[Value],
 ) -> (Vec<CloudPostureFindingRecord>, Vec<String>) {
     let mut findings = Vec::new();
-    let mut seen_pairs: BTreeSet<(String, String)> = BTreeSet::new();
+    let mut seen_pairs: BTreeMap<(String, String), usize> = BTreeMap::new();
     let mut live_cves: BTreeSet<String> = BTreeSet::new();
 
     for row in defender_rows {
@@ -948,6 +921,7 @@ pub(super) fn parse_defender_and_policy_findings(
             .or_else(|| props.pointer("/resourceDetails/ResourceId"))
             .and_then(Value::as_str)
             .or_else(|| row.get("id").and_then(Value::as_str))
+            .map(owning_arm_id)
             .unwrap_or("")
             .trim();
         let resource_ref = if target_raw.to_ascii_lowercase().starts_with("/subscriptions/") {
@@ -983,17 +957,27 @@ pub(super) fn parse_defender_and_policy_findings(
             .pointer("/additionalData")
             .map(Value::to_string)
             .unwrap_or_default();
-        let mut cve_ids = extract_cve_ids_from_text(&format!("{display} {sub_id_hint} {cve_blob}"));
+        let cve_ids = extract_cve_ids_from_text(&format!("{display} {sub_id_hint} {cve_blob}"));
         for c in &cve_ids {
             live_cves.insert(c.clone());
         }
-        cve_ids.truncate(8);
         let rule_id = if let Some(primary_cve) = cve_ids.first() {
             format!("defender.cve.{}", primary_cve.to_ascii_lowercase())
         } else {
             format!("defender.assessment.{}", sanitize_rule_slug(display))
         };
-        if seen_pairs.insert((rule_id.clone(), resource_ref.clone())) {
+        // Two images of one registry can report the same CVE next to different ones.
+        let key = (rule_id.clone(), resource_ref.clone());
+        if let Some(index) = seen_pairs.get(&key) {
+            let finding: &mut CloudPostureFindingRecord = &mut findings[*index];
+            finding.cve_ids.extend(cve_ids);
+            finding.cve_ids.sort();
+            finding.cve_ids.dedup();
+            if severity_rank(&sev_norm) < severity_rank(&finding.severity) {
+                finding.severity = sev_norm;
+            }
+        } else {
+            seen_pairs.insert(key, findings.len());
             findings.push(CloudPostureFindingRecord {
                 rule_id,
                 resource_ref,
@@ -1036,7 +1020,7 @@ pub(super) fn parse_defender_and_policy_findings(
             .unwrap_or("policy-noncompliant")
             .trim();
         let rule_id = format!("azure-policy.{}", sanitize_rule_slug(policy_name));
-        if seen_pairs.insert((rule_id.clone(), resource_ref.clone())) {
+        if seen_pairs.insert((rule_id.clone(), resource_ref.clone()), findings.len()).is_none() {
             findings.push(CloudPostureFindingRecord {
                 rule_id,
                 resource_ref,
@@ -1068,7 +1052,7 @@ pub(super) fn read_scopes(subscriptions: &[String], rows: &[Value]) -> BTreeSet<
 }
 
 /// Persists live Defender for Cloud & Azure Policy findings into `ontology_finding` (deduplicated
-/// against open findings) and publishes observed cloud CVEs into `state_kv`
+/// against open findings) and publishes the CVEs of known resources into `state_kv`
 /// (`runtime:cloud-defender-cves:v1`) for Operations & Governance console posture parity.
 /// Only a finding of a subscription in `read_scopes` can end, because the rows say nothing about the
 /// others.
@@ -1121,6 +1105,8 @@ pub(super) async fn persist_cloud_security_posture_findings(
         apply_policy_rules(&mut findings, &rules);
         correct_policy_severities(&mut client, &findings).await;
     }
+
+    correct_cve_ids(&mut client, &findings).await;
 
     let mut inserted = 0usize;
     for f in &findings {
@@ -1267,12 +1253,17 @@ pub(super) async fn persist_cloud_security_posture_findings(
         }
     }
 
-    if !live_cves.is_empty() || defender_complete {
+    let confirmed = confirmed_cves(&mut client, &findings).await;
+    let confirmed_count = confirmed.as_ref().map_or(0, BTreeSet::len);
+    if let Some(confirmed) = confirmed.filter(|_| !live_cves.is_empty() || defender_complete) {
+        let unconfirmed: Vec<&String> =
+            live_cves.iter().filter(|cve| !confirmed.contains(*cve)).collect();
         let kv_payload = json!({
             "source": "defender_for_cloud_securityresources",
             "observed_at": now_iso,
-            "count": live_cves.len(),
-            "cves": live_cves,
+            "count": confirmed.len(),
+            "cves": confirmed,
+            "unconfirmed_cves": unconfirmed,
         });
         let kv_sql = format!(
             "INSERT INTO state_kv (key, value, updated_at) \
@@ -1290,7 +1281,7 @@ pub(super) async fn persist_cloud_security_posture_findings(
     .await;
 
     PgWireClient::checkin_pooled(pg_cfg, client).await;
-    (inserted, live_cves.len())
+    (inserted, confirmed_count)
 }
 
 #[cfg(test)]

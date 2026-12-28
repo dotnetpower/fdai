@@ -516,6 +516,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "2. 런타임 탐지 현황 · 패치 조치": "2. Runtime findings and patching",
   "런타임 실측 탐지 현황": "Measured runtime findings",
   "공식 패치 · 권장 조치": "Official patch and recommended action",
+  "코드 저장소 또는 컨테이너 이미지에서 탐지 (연결된 Azure 리소스 없음)": "Found in a code repository or container image (no linked Azure resource)",
   "현재 저장소/인프라 코드 보안 스캔에서 동일 CVE가 실측 탐지되었습니다. 운영 코드 보안 화면에서 즉시 트리아지할 수 있습니다.":
     "The security scan of the current repositories and infrastructure code found the same CVE. You can triage it on the code security screen.",
   "카탈로그 동기화": "Catalog sync",
