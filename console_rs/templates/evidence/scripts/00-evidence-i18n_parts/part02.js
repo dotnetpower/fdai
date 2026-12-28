@@ -743,6 +743,7 @@
     [/^전체 (\d[\d,]*)건 중 (\d+(?:\.\d+)?)%$/, function (_m, n, p) { return p + "% of " + n + " total"; }],
     [/^전체 (\d[\d,]*)건 중 \(전체 저장소 기준\)$/, function (_m, n) { return "Of " + n + " total (All repositories)"; }],
     [/^전체 (\d[\d,]*)건 중 대응 진행 중 \(전체 범위\)$/, function (_m, n) { return "Active out of " + n + " total (All scopes)"; }],
+    [/^FDAI가 조치한 방식 \((.+)\)$/, function (_m, win) { return "How FDAI acted (" + subTr(win) + ")"; }],
     [/^전체 (\d[\d,]*)건 중$/, function (_m, n) { return "Of " + n + " total"; }],
     [/^보관 (\d[\d,]*)건 · 보류 미수집$/, function (_m, n) { return n + " stored · Withheld uncollected"; }],
     [/^진행 중 장애 (\d[\d,]*)건$/, function (_m, n) { return n + " Active Incidents"; }],

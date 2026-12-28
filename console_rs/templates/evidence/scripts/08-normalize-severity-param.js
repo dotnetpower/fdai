@@ -18,12 +18,9 @@
       var modeParam = (sp.get("mode") || "").trim();
       var catParam = (sp.get("category") || "").trim();
       var roleParam = (sp.get("role") || "").trim();
-      var retParam = (sp.get("retention") || "").trim();
-      var findParam = (sp.get("finding") || "").trim();
       var corrParam = (sp.get("corr") || sp.get("correlation_id") || "").trim();
       var rcaFilterParam = (sp.get("filter") || "").trim().toLowerCase();
       var excludedParam = (sp.get("excluded") || "").trim();
-      var ctxParam = (sp.get("ctx") || "").trim();
       var limitParam = (sp.get("limit") || "").trim();
       var langParam = (sp.get("lang") || "").trim().toLowerCase();
       var changed = false;
@@ -183,158 +180,6 @@
           if (rcaState.showExcluded !== true) changed = true;
           rcaState.showExcluded = true;
         }
-      } else if (panelId === "browser-evidence") {
-        if (sp.has("q") || sp.has("search")) {
-          if (beState.q !== qParam) changed = true;
-          beState.q = qParam;
-          var bq = document.getElementById("evBeSearch");
-          if (bq) bq.value = qParam;
-        } else if (beState.q) {
-          beState.q = "";
-          var bqReset = document.getElementById("evBeSearch");
-          if (bqReset) bqReset.value = "";
-          changed = true;
-        }
-        if (retParam && ["all", "retained", "held", "expiring"].indexOf(retParam) !== -1) {
-          if (beState.retention !== retParam) changed = true;
-          beState.retention = retParam;
-          var br = document.getElementById("evBeRetention");
-          if (br) br.value = retParam;
-        } else if (!statusParam && beState.retention !== "all") {
-          beState.retention = "all";
-          var brReset = document.getElementById("evBeRetention");
-          if (brReset) brReset.value = "all";
-          changed = true;
-        }
-        if (findParam && ["all", "present", "clear"].indexOf(findParam) !== -1) {
-          if (beState.finding !== findParam) changed = true;
-          beState.finding = findParam;
-          var bf = document.getElementById("evBeFinding");
-          if (bf) bf.value = findParam;
-        } else if (!statusParam && !sevParam && beState.finding !== "all") {
-          beState.finding = "all";
-          var bfReset = document.getElementById("evBeFinding");
-          if (bfReset) bfReset.value = "all";
-          changed = true;
-        }
-        if (statusParam) {
-          var bsLow = statusParam.toLowerCase();
-          if (bsLow === "held" || bsLow === "legal_hold" || bsLow === "보류") {
-            if (beState.retention !== "held") changed = true;
-            beState.retention = "held";
-            var br2 = document.getElementById("evBeRetention");
-            if (br2) br2.value = "held";
-          } else if (bsLow === "retained" || bsLow === "expiring") {
-            if (beState.retention !== bsLow) changed = true;
-            beState.retention = bsLow;
-            var br3 = document.getElementById("evBeRetention");
-            if (br3) br3.value = bsLow;
-          } else if (bsLow === "blocked" || bsLow === "injection" || bsLow === "present" || bsLow === "차단") {
-            if (beState.finding !== "present") changed = true;
-            beState.finding = "present";
-            var bf2 = document.getElementById("evBeFinding");
-            if (bf2) bf2.value = "present";
-          } else if (bsLow === "verified" || bsLow === "clear" || bsLow === "clean" || bsLow === "정상") {
-            if (beState.finding !== "clear") changed = true;
-            beState.finding = "clear";
-            var bf3 = document.getElementById("evBeFinding");
-            if (bf3) bf3.value = "clear";
-          }
-        }
-        if (sevParam) {
-          var bSev = normalizeSeverityParam(sevParam);
-          var mappedFinding = bSev === "critical" || bSev === "attention" ? "present" : (bSev === "normal" ? "clear" : "all");
-          if (beState.finding !== mappedFinding) changed = true;
-          beState.finding = mappedFinding;
-          var bf4 = document.getElementById("evBeFinding");
-          if (bf4) bf4.value = mappedFinding;
-        }
-        if (actorParam) {
-          if (beState.actor !== actorParam) changed = true;
-          beState.actor = actorParam;
-        } else if (beState.actor) {
-          beState.actor = "";
-          changed = true;
-        }
-      } else if (panelId === "conversation-search") {
-        if (sp.has("q") || sp.has("search")) {
-          if (convState.q !== qParam) changed = true;
-          convState.q = qParam;
-          var cq = document.getElementById("evConvSearch");
-          if (cq) cq.value = qParam;
-        } else if (convState.q) {
-          convState.q = "";
-          var cqReset = document.getElementById("evConvSearch");
-          if (cqReset) cqReset.value = "";
-          changed = true;
-        }
-        if (modeParam && ["terms", "phrase"].indexOf(modeParam) !== -1) {
-          if (convState.mode !== modeParam) changed = true;
-          convState.mode = modeParam;
-          var cm = document.getElementById("evConvMode");
-          if (cm) cm.value = modeParam;
-        } else if (convState.mode !== "terms") {
-          convState.mode = "terms";
-          var cmReset = document.getElementById("evConvMode");
-          if (cmReset) cmReset.value = "terms";
-          changed = true;
-        }
-        var effectiveRole = roleParam || actorParam;
-        if (effectiveRole) {
-          var rLow = effectiveRole.toLowerCase();
-          if (rLow === "operator" || rLow === "user" || rLow === "운영자") {
-            if (convState.role !== "operator") changed = true;
-            convState.role = "operator";
-            var cr1 = document.getElementById("evConvRole");
-            if (cr1) cr1.value = "operator";
-          } else if (rLow === "assistant" || rLow === "agent" || rLow === "에이전트") {
-            if (convState.role !== "assistant") changed = true;
-            convState.role = "assistant";
-            var cr2 = document.getElementById("evConvRole");
-            if (cr2) cr2.value = "assistant";
-          } else if (rLow === "all") {
-            if (convState.role !== "all") changed = true;
-            convState.role = "all";
-            convState.actor = "";
-            var cr3 = document.getElementById("evConvRole");
-            if (cr3) cr3.value = "all";
-          } else {
-            if (convState.actor !== effectiveRole) changed = true;
-            convState.actor = effectiveRole;
-          }
-        } else if (convState.role !== "all" || convState.actor) {
-          convState.role = "all";
-          convState.actor = "";
-          var crReset = document.getElementById("evConvRole");
-          if (crReset) crReset.value = "all";
-          changed = true;
-        }
-        if (statusParam) {
-          var nextCStatus = statusParam.toLowerCase() === "all" ? "" : statusParam;
-          if (convState.status !== nextCStatus) changed = true;
-          convState.status = nextCStatus;
-        } else if (convState.status) {
-          convState.status = "";
-          changed = true;
-        }
-        if (sevParam) {
-          var nextCSev = normalizeSeverityParam(sevParam);
-          if (convState.severity !== nextCSev) changed = true;
-          convState.severity = nextCSev;
-        } else if (convState.severity && convState.severity !== "all") {
-          convState.severity = "all";
-          changed = true;
-        }
-        if (ctxParam === "1" || ctxParam === "true") {
-          if (convState.showCtx !== true) changed = true;
-          convState.showCtx = true;
-        } else if (ctxParam === "0" || ctxParam === "false") {
-          if (convState.showCtx !== false) changed = true;
-          convState.showCtx = false;
-        } else if (convState.showCtx) {
-          convState.showCtx = false;
-          changed = true;
-        }
       } else if (panelId === "reports") {
         if (sp.has("q") || sp.has("search")) {
           if (repState.q !== qParam) changed = true;
@@ -468,6 +313,7 @@
     }
 
     function applyDeepLinkForPanel(panelId, explicitRaw, opts) {
+      if (gcScreens.has(panelId)) return;
       opts = opts || {};
       var sp = getEvidenceUrlParams();
       var filtersChanged = applyUrlQueryFiltersForPanel(panelId);
@@ -528,10 +374,6 @@
             renderRca();
             if (urlNode && urlNode !== rcaNode && !evJustClosed("node")) openRcaItem(urlNode, true);
           }
-        } else if (panelId === "browser-evidence") {
-          if (filtersChanged || urlQ || urlStatus || urlSev || urlActor) renderBrowserEvidence();
-        } else if (panelId === "conversation-search") {
-          if (filtersChanged || urlQ || urlStatus || urlSev || urlActor) renderConversations();
         } else if (panelId === "reports") {
           if (filtersChanged || urlQ || urlStatus || urlSev || urlActor) renderReports();
         }
@@ -551,10 +393,6 @@
           var rb = document.getElementById("evTraceLookupReset");
           if (rb && !rb.hidden) rb.click();
           else hydrateEvidencePanel("trace");
-        } else if (pid === "browser-evidence") resetBrowserFilters();
-        else if (pid === "conversation-search") {
-          var cb = document.getElementById("evConvClear");
-          if (cb) cb.click();
         } else if (pid === "reports") {
           repState.q = "";
           repState.status = "";
@@ -783,120 +621,6 @@
             onAction: function () { clearAndReloadPanel("rca"); }
           });
         }
-      } else if (panelId === "browser-evidence") {
-        var beValLow = value.toLowerCase();
-        var beMatch = ARTIFACTS.find(function (a) {
-          return a.id === value ||
-            String(a.id || "").toLowerCase() === beValLow ||
-            String(a.hash || "").toLowerCase() === beValLow ||
-            String(a.host || "").toLowerCase() === beValLow;
-        });
-        if (beMatch) {
-          var relaxedBe = false;
-          if (
-            (beState.retention !== "all" && beMatch.retention !== beState.retention) ||
-            (beState.finding !== "all" && beMatch.finding !== beState.finding) ||
-            (beState.q.trim() && (beMatch.id + " " + beMatch.host + " " + beMatch.finalHost + " " + beMatch.policy + " " + beMatch.hash).toLowerCase().indexOf(beState.q.trim().toLowerCase()) === -1) ||
-            (beState.actor && (String(beMatch.policy || "") + " " + String(beMatch.runtime || "") + " " + String(beMatch.host || "")).toLowerCase().indexOf(beState.actor.toLowerCase()) === -1)
-          ) {
-            beState.q = "";
-            beState.retention = "all";
-            beState.finding = "all";
-            beState.actor = "";
-            var bElQ = document.getElementById("evBeSearch");
-            var bElR = document.getElementById("evBeRetention");
-            var bElF = document.getElementById("evBeFinding");
-            if (bElQ) bElQ.value = "";
-            if (bElR) bElR.value = "all";
-            if (bElF) bElF.value = "all";
-            relaxedBe = true;
-          }
-          beState.selectedId = beMatch.id;
-          renderBrowserEvidence();
-          setPanelDeepLinkNotice("browser-evidence", relaxedBe ? {
-            tone: "neutral",
-            text: "요청한 웹 수집 아티팩트(" + beMatch.id + ")를 표시하기 위해 현재 필터 조건을 자동 완화했습니다."
-          } : null);
-          var card = Array.prototype.find.call(document.querySelectorAll("#evBeGallery [data-be-id]"), function (el) {
-            return el.getAttribute("data-be-id") === beMatch.id;
-          });
-          if (card && dlKey !== lastAppliedDeepLinkKey) {
-            lastAppliedDeepLinkKey = dlKey;
-            focusDeepLinkElement(card);
-          }
-        } else if (!deepLinkFallbackTried[dlKey] && (beState.q || beState.retention !== "all" || beState.finding !== "all")) {
-          deepLinkFallbackTried[dlKey] = true;
-          beState.q = "";
-          beState.retention = "all";
-          beState.finding = "all";
-          beState.actor = "";
-          hydrateEvidencePanel("browser-evidence");
-        } else if (livePanelStatus["browser-evidence"] === "measured") {
-          setPanelDeepLinkNotice("browser-evidence", {
-            tone: "human",
-            text: "요청한 웹 수집 아티팩트(" + value + ")를 현재 보관 범위에서 찾을 수 없습니다.",
-            actionLabel: "전체 목록 보기",
-            onAction: function () { clearAndReloadPanel("browser-evidence"); }
-          });
-        }
-      } else if (panelId === "conversation-search") {
-        var cvValLow = value.toLowerCase();
-        var cvMatch = CONVERSATIONS.find(function (c) {
-          return c.id === value ||
-            String(c.id || "").toLowerCase() === cvValLow ||
-            String(c.corr || "").toLowerCase() === cvValLow ||
-            (c.incident && String(c.incident.id || "").toLowerCase() === cvValLow);
-        });
-        if (cvMatch) {
-          var relaxedCv = false;
-          var cvQ = convState.q.trim().toLowerCase();
-          var cvHay = (cvMatch.id + " " + cvMatch.title + " " + (cvMatch.incident ? cvMatch.incident.id : "") + " " + (cvMatch.turns || []).map(function (t) { return t.text; }).join(" ")).toLowerCase();
-          var hiddenByConvQ = cvQ && (convState.mode === "phrase" ? cvHay.indexOf(cvQ) === -1 : !cvQ.split(/\s+/).every(function (w) { return cvHay.indexOf(w) !== -1; }));
-          if (
-            hiddenByConvQ ||
-            (convState.role !== "all" && cvMatch.roles.indexOf(convState.role) === -1) ||
-            convState.actor || convState.status || (convState.severity && convState.severity !== "all")
-          ) {
-            convState.q = "";
-            convState.role = "all";
-            convState.actor = "";
-            convState.status = "";
-            convState.severity = "";
-            var cElQ = document.getElementById("evConvSearch");
-            var cElR = document.getElementById("evConvRole");
-            if (cElQ) cElQ.value = "";
-            if (cElR) cElR.value = "all";
-            relaxedCv = true;
-          }
-          convState.selectedId = cvMatch.id;
-          renderConversations();
-          setPanelDeepLinkNotice("conversation-search", relaxedCv ? {
-            tone: "neutral",
-            text: "요청한 대화 이력(" + cvMatch.id + ")을 표시하기 위해 현재 검색·필터 조건을 자동 완화했습니다."
-          } : null);
-          var cvBtn = Array.prototype.find.call(document.querySelectorAll("#evConvList [data-conv-id]"), function (el) {
-            return el.getAttribute("data-conv-id") === cvMatch.id;
-          });
-          if (cvBtn && dlKey !== lastAppliedDeepLinkKey) {
-            lastAppliedDeepLinkKey = dlKey;
-            focusDeepLinkElement(cvBtn);
-          }
-        } else if (!deepLinkFallbackTried[dlKey] && (convState.q || convState.role !== "all")) {
-          deepLinkFallbackTried[dlKey] = true;
-          convState.q = "";
-          convState.role = "all";
-          convState.actor = "";
-          convState.status = "";
-          convState.severity = "";
-          hydrateEvidencePanel("conversation-search");
-        } else if (livePanelStatus["conversation-search"] === "measured") {
-          setPanelDeepLinkNotice("conversation-search", {
-            tone: "human",
-            text: "요청한 대화 이력(" + value + ")을 현재 조회 범위에서 찾을 수 없습니다.",
-            actionLabel: "전체 목록 보기",
-            onAction: function () { clearAndReloadPanel("conversation-search"); }
-          });
-        }
       } else if (panelId === "reports") {
         var rpValLow = value.toLowerCase();
         var rpMatch = REPORTS.find(function (r) {
@@ -950,20 +674,6 @@
         return effectiveCid ? ("/api/v1/evidence/trace?correlation_id=" + encodeURIComponent(effectiveCid)) : "/api/v1/evidence/trace";
       }
       if (panelId === "rca") return "/api/v1/evidence/rca";
-      if (panelId === "browser-evidence") {
-        var beParams = [];
-        if (beState.retention && beState.retention !== "all") beParams.push("retention=" + encodeURIComponent(beState.retention));
-        if (beState.finding && beState.finding !== "all") beParams.push("finding=" + encodeURIComponent(beState.finding));
-        if (beState.q && beState.q.trim()) beParams.push("q=" + encodeURIComponent(beState.q.trim()));
-        return beParams.length ? ("/api/v1/evidence/browser-evidence?" + beParams.join("&")) : "/api/v1/evidence/browser-evidence";
-      }
-      if (panelId === "conversation-search") {
-        var cvParams = [];
-        if (convState.q && convState.q.trim()) cvParams.push("q=" + encodeURIComponent(convState.q.trim()));
-        if (convState.mode && convState.mode !== "terms") cvParams.push("mode=" + encodeURIComponent(convState.mode));
-        if (convState.role && convState.role !== "all") cvParams.push("role=" + encodeURIComponent(convState.role));
-        return cvParams.length ? ("/api/v1/evidence/conversations?" + cvParams.join("&")) : "/api/v1/evidence/conversations";
-      }
       if (panelId === "reports") return "/api/v1/evidence/reports?window=" + encodeURIComponent(repState.win) + "&scope=" + encodeURIComponent(repState.scope);
       return "/api/v1/evidence/summary";
     }
@@ -1005,19 +715,6 @@
             return String(c.id || c.case_id || c.correlation_id || "") + ":" + String(c.status || c.verdict || "") + ":" + String(c.history_count || 0);
           }).join(",");
         }
-        if (panelId === "browser-evidence") {
-          var bItems = Array.isArray(data.items) ? data.items : [];
-          var bSum = data.summary || {};
-          return String(bSum.total || bItems.length) + "|" + String(bSum.injection_blocked || 0) + "|" + bItems.map(function (it) {
-            return String(it.id || it.artifact_id || "") + ":" + String(it.retention || "");
-          }).join(",");
-        }
-        if (panelId === "conversation-search") {
-          var cItems = Array.isArray(data.items) ? data.items : (Array.isArray(data.conversations) ? data.conversations : []);
-          return cItems.length + "|" + cItems.map(function (it) {
-            return String(it.id || it.conversation_id || "") + ":" + String(it.state || it.status_ko || "") + ":" + String(it.attempt_count || 0);
-          }).join(",");
-        }
         if (panelId === "reports") {
           var rpItems = Array.isArray(data.items) ? data.items : [];
           return rpItems.map(function (r) {
@@ -1031,6 +728,10 @@
 
     function hydrateEvidencePanel(panelId, corrId, opts) {
       opts = opts || {};
+      if (gcScreens.has(panelId)) {
+        gcRefresh(panelId, Boolean(opts.fromPulse || opts.force), { fromPulse: Boolean(opts.fromPulse) });
+        return;
+      }
       var badge = document.getElementById("evLiveBridgeBadge");
       if (!badge) return;
       var targetPanel = panelId || "audit";
@@ -1068,6 +769,7 @@
         liveBridgeState.measurement_state = d.measurement_state || "not-measured";
         if (d.audit_integrity && typeof d.audit_integrity.status === "string" && d.audit_integrity.status) {
           liveBridgeState.integrity = d.audit_integrity.status;
+          liveBridgeState.integrityBlock = d.audit_integrity;
           liveBridgeState.integrityAlert = !!d.integrity_alert;
         } else if (typeof d.integrity_alert === "boolean" && d.integrity_alert) {
           liveBridgeState.integrityAlert = true;
@@ -1083,6 +785,7 @@
               var ai = intRes && intRes.ok && intRes.data && intRes.data.audit_integrity;
               if (ai && typeof ai.status === "string" && ai.status) {
                 liveBridgeState.integrity = ai.status;
+                liveBridgeState.integrityBlock = ai;
                 liveBridgeState.integrityAlert = !!(intRes.data && intRes.data.integrity_alert);
                 renderLiveBridgeBadge();
               }
@@ -1090,7 +793,7 @@
           }
           stalePanels[targetPanel] = false;
           if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel[targetPanel] = lastPulseAuditSeq;
-          badge.setAttribute("data-ut-body", "실시간 운영 이력과 정상 연결되어 있으며 원장 무결성이 유지되고 있습니다.");
+          badge.setAttribute("data-ut-body", "실시간 운영 이력과 정상 연결되어 있습니다.");
           var nextSig = computeEvidencePayloadSig(targetPanel, d);
           if (opts.fromPulse && nextSig && lastPulsePayloadSig[targetPanel] === nextSig) {
             return;
@@ -1105,8 +808,6 @@
           if (targetPanel === "audit") hydrateAuditFromLive(d, false, !!opts.fromPulse);
           else if (targetPanel === "trace") { lastTraceRenderSig = ""; hydrateTraceFromLive(d, !!opts.fromPulse); }
           else if (targetPanel === "rca") { hydrateRcaFromLive(d, !!opts.fromPulse); }
-          else if (targetPanel === "browser-evidence") hydrateBrowserFromLive(d, !!opts.fromPulse);
-          else if (targetPanel === "conversation-search") hydrateConversationsFromLive(d, !!opts.fromPulse);
           else if (targetPanel === "reports") { lastReportChartsSig = ""; hydrateReportsFromLive(d, !!opts.fromPulse); }
         } else if (!opts.fromPulse) {
           setBadge(badge, "neutral", "실측 대기 · 미측정");
@@ -1138,17 +839,9 @@
         if (activeSpanBtn) shimmerBg(activeSpanBtn, 950);
       } else if (activePanel === "rca") {
         shimmerBg(document.getElementById("evRcaFigureCases"), 950);
-      } else if (activePanel === "browser-evidence") {
-        shimmerBorder(document.getElementById("evBeBadge"), 950);
-        var bePill = document.getElementById("evBeStatTotal") && document.getElementById("evBeStatTotal").closest(".stat-pill");
-        if (bePill) shimmerBg(bePill, 950);
-      } else if (activePanel === "conversation-search") {
-        shimmerBorder(document.getElementById("evConvBadge"), 950);
-        var topConv = document.querySelector("#evConvList .wb-item.is-active") || document.querySelector("#evConvList .wb-item");
-        if (topConv) shimmerBg(topConv, 950);
       } else if (activePanel === "reports") {
         shimmerBorder(document.getElementById("evRepAvailBadge"), 950);
-        var topRepCard = document.querySelector("#evRepScorecards .ev-scorecard") || document.querySelector("#evRepMetrics .ev-report-kpi");
+        var topRepCard = document.querySelector("#evRepScorecards .fp-figure") || document.querySelector("#evRepMetrics .fp-figure");
         if (topRepCard) shimmerBg(topRepCard, 950);
       }
     }
@@ -1242,7 +935,10 @@
             return;
           }
         }
-        if (activePanel === "audit" && liveHydrationFlags.audit && !auditLiveMeta.loading) {
+        if (gcScreens.has(activePanel)) {
+          lastPulseFetchAtByPanel[activePanel] = nowMs;
+          hydrateEvidencePanel(activePanel, undefined, { fromPulse: true });
+        } else if (activePanel === "audit" && liveHydrationFlags.audit && !auditLiveMeta.loading) {
           lastPulseFetchAtByPanel.audit = nowMs;
           fetchLiveAudit({ append: false, fromPulse: true });
           var moreInfo = document.getElementById("evAuditMoreInfo");
@@ -1255,12 +951,6 @@
         } else if (activePanel === "rca" && liveHydrationFlags.rca) {
           lastPulseFetchAtByPanel.rca = nowMs;
           hydrateEvidencePanel("rca", undefined, { fromPulse: true });
-        } else if (activePanel === "browser-evidence" && liveHydrationFlags.browser) {
-          lastPulseFetchAtByPanel["browser-evidence"] = nowMs;
-          hydrateEvidencePanel("browser-evidence", undefined, { fromPulse: true });
-        } else if (activePanel === "conversation-search" && liveHydrationFlags.conv) {
-          lastPulseFetchAtByPanel["conversation-search"] = nowMs;
-          hydrateEvidencePanel("conversation-search", undefined, { fromPulse: true });
         } else if (activePanel === "reports" && liveHydrationFlags.reports) {
           lastPulseFetchAtByPanel.reports = nowMs;
           hydrateEvidencePanel("reports", undefined, { fromPulse: true });
@@ -1441,47 +1131,8 @@
           focusContext: { source_domain: "evidence", source_panel: "rca", entity_kind: "rca_case", entity_id: "", display_title: "원인 분석(RCA)", raw_reason: "" }
         };
       }
-      if (panel === "browser-evidence") {
-        var art = ARTIFACTS.find(function (a) { return a.id === beState.selectedId; }) || ARTIFACTS[0];
-        if (art) {
-          var artTime = art.capturedAt ? safeFormatTimezone(art.capturedAt, "full") : "";
-          return {
-            prompt: "웹 수집 기록 '" + art.host + "' (ID: " + art.id + " · 상태: " + art.status + " · 정책: " + art.policy + (artTime ? (" · 수집 시각: " + artTime) : "") + ")의 보안 검증 결과와 주의할 점을 알려 줘.",
-            focusContext: {
-              source_domain: "evidence",
-              source_panel: "browser-evidence",
-              entity_kind: "browser_artifact",
-              entity_id: "artifact:" + art.id,
-              display_title: art.host,
-              raw_reason: art.status || ""
-            }
-          };
-        }
-        return {
-          prompt: "격리 브라우저 웹 수집 보관소의 현재 보안 경계 및 3종 지문 검증 상태를 요약해 줘.",
-          focusContext: { source_domain: "evidence", source_panel: "browser-evidence", entity_kind: "browser_artifact", entity_id: "", display_title: "웹 수집 기록", raw_reason: "" }
-        };
-      }
-      if (panel === "conversation-search") {
-        var cv = CONVERSATIONS.find(function (c) { return c.id === convState.selectedId; }) || CONVERSATIONS[0];
-        if (cv) {
-          var cvTime = cv.time ? safeFormatTimezone(cv.time, "full") : "";
-          return {
-            prompt: "대화 기록 '" + cv.title + "' (세션 ID: " + cv.id + " · 채널: " + cv.channel + " · 상태: " + cv.status + (cvTime ? (" · 시각: " + cvTime) : "") + ")과 연결된 운영 근거 및 후속 확인 사항을 요약해 줘.",
-            focusContext: {
-              source_domain: "evidence",
-              source_panel: "conversation-search",
-              entity_kind: "conversation_record",
-              entity_id: "conv:" + cv.id,
-              display_title: cv.title,
-              raw_reason: cv.status || ""
-            }
-          };
-        }
-        return {
-          prompt: "최근 운영자-에이전트 대화 전달 이력 요약과 주요 근거를 알려 줘.",
-          focusContext: { source_domain: "evidence", source_panel: "conversation-search", entity_kind: "conversation_record", entity_id: "", display_title: "대화 이력 검색", raw_reason: "" }
-        };
+      if (gcScreens.has(panel)) {
+        return { prompt: gcScreens.get(panel).ask(), focusContext: { source_domain: "evidence", source_panel: panel, entity_kind: "panel", entity_id: panel, display_title: "", raw_reason: "" } };
       }
       if (panel === "reports") {
         var rep = REPORTS.find(function (r) { return r.id === repState.selectedId; }) || REPORTS[0];
@@ -1491,7 +1142,7 @@
             focusContext: {
               source_domain: "evidence",
               source_panel: "reports",
-              entity_kind: "operations_report",
+              entity_kind: "report",
               entity_id: "report:" + rep.id,
               display_title: rep.title,
               raw_reason: rep.sub || ""
@@ -1554,101 +1205,6 @@
       }, 60);
     }
 
-    /* Round 2: Rich, live-data-backed right-side drawer drilldown for Trace / RCA / Browser-Evidence KPI pills (pure DOM API) */
-    function closeSharedEvidenceDrawer() {
-      var closeBtn = document.getElementById("fdaiDrawerClose");
-      if (closeBtn) closeBtn.click();
-    }
-
-    function buildEvDrawerSection(titleText, metaText) {
-      var head = mk("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", marginBottom: "6px" } }, [
-        mk("strong", { style: { fontSize: "12.5px", color: "var(--cs-text)" }, text: titleText })
-      ]);
-      if (metaText) {
-        head.appendChild(mk("span", { style: { fontSize: "12px", color: "var(--cs-text-soft)" }, text: metaText }));
-      }
-      return mk("section", {
-        className: "cs-subpanel",
-        style: { marginTop: "10px", display: "grid", gap: "6px" }
-      }, [head]);
-    }
-
-    function enhanceEvidenceStatDrawer(triggerEl) {
-      if (!triggerEl) return;
-      var bd = document.getElementById("fdaiDrawerBackdrop");
-      if (!bd || bd.hidden) return;
-      var panelEl = triggerEl.closest ? triggerEl.closest(".panel-view[data-panel-id]") : null;
-      var panelId = panelEl ? panelEl.getAttribute("data-panel-id") : "";
-      if (panelId !== "browser-evidence") return;
-      var factsHost = document.getElementById("fdaiDrawerFacts");
-      if (!factsHost) return;
-      var oldSlot = factsHost.querySelector(".ev-dr-rich");
-      if (oldSlot && oldSlot.parentNode) oldSlot.parentNode.removeChild(oldSlot);
-
-      var rich = mk("div", { className: "ev-dr-rich", style: { display: "grid", gap: "8px", marginTop: "8px" } });
-      var askBtn = document.getElementById("fdaiDrawerAskChat");
-      var drawerTitle = (triggerEl.getAttribute("data-drawer-title") || "").trim();
-
-      if (panelId === "browser-evidence") {
-        var beSec = buildEvDrawerSection("보관된 수집 자료", fmtNum(ARTIFACTS.length) + "건");
-        if (ARTIFACTS.length === 0) {
-          beSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: "보관된 수집 자료가 없습니다. 웹 수집이 실행되면 접속한 주소와 검증 결과가 여기에 표시됩니다." }));
-        } else {
-          ARTIFACTS.slice(0, 6).forEach(function (art) {
-            beSec.appendChild(mk("button", {
-              type: "button",
-              className: "insp-action-item",
-              style: { display: "grid", gap: "3px", textAlign: "left", width: "100%" },
-              "data-action-surface": "none",
-              onClick: function () {
-                beState.selectedId = art.id;
-                renderBrowserEvidence();
-                closeSharedEvidenceDrawer();
-              }
-            }, [
-              mk("strong", { style: { fontSize: "12.5px" }, text: art.host || art.id }),
-              mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: (art.status || "검증됨") + " · " + (art.retentionLabel || "") })
-            ]));
-          });
-        }
-        if (/보관 수집 자료/.test(drawerTitle)) rich.appendChild(beSec);
-
-        var beActSec = buildEvDrawerSection("지금 할 일", "");
-        beActSec.appendChild(mk("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, [
-          mk("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm cs-btn-accent",
-            "data-action-surface": "navigate",
-            onClick: function () {
-              closeSharedEvidenceDrawer();
-              jumpToTab("audit");
-            },
-            text: "관련 운영 이력 보기"
-          })
-        ]));
-        rich.appendChild(beActSec);
-      }
-
-      if (rich.childNodes.length > 0) {
-        // Raw reference IDs stay last, below the readable sections.
-        factsHost.insertBefore(rich, factsHost.querySelector(":scope > details.drawer-tech-details"));
-      }
-    }
-
-    document.addEventListener("click", function (ev) {
-      if (!(ev.target instanceof Element)) return;
-      var trigger = ev.target.closest(".panel-view[data-panel-id] [data-drawer-title]");
-      if (!trigger) return;
-      window.requestAnimationFrame(function () { enhanceEvidenceStatDrawer(trigger); });
-    });
-    document.addEventListener("keydown", function (ev) {
-      if (ev.key !== "Enter" && ev.key !== " ") return;
-      if (!(ev.target instanceof Element)) return;
-      var trigger = ev.target.closest(".panel-view[data-panel-id] [data-drawer-title]");
-      if (!trigger || trigger.tagName === "BUTTON" || trigger.tagName === "A") return;
-      window.requestAnimationFrame(function () { enhanceEvidenceStatDrawer(trigger); });
-    });
-
     var lastObservedPanel = null;
     window.addEventListener("DOMContentLoaded", function () {
       var initialPanel = activeEvidencePanelId();
@@ -1698,10 +1254,10 @@
         var dlTrace = active === "trace"
           ? (parseDeepLinkItem("trace", getUrlSelectedItem()) || (spNow.get("corr") || spNow.get("correlation_id") || "").trim())
           : "";
-        var flagKey = active === "browser-evidence" ? "browser" : (active === "conversation-search" ? "conv" : active);
-        var needsServerReload = !liveHydrationFlags[flagKey] ||
+        if (gcScreens.has(active)) return; // these screens follow the address themselves
+        var needsServerReload = !liveHydrationFlags[active] ||
           (active === "trace" && dlTrace && dlTrace !== traceState.id) ||
-          (filtersChanged && (active === "audit" || active === "browser-evidence" || active === "conversation-search" || active === "reports"));
+          (filtersChanged && (active === "audit" || active === "reports"));
         if (needsServerReload) {
           hydrateEvidencePanel(active, dlTrace || undefined);
         } else {
@@ -1741,9 +1297,6 @@
           if (!dt) return;
           var rel = formatRelTimeKo(iso);
           el.title = safeFormatTimezone(iso, "full") + " (" + rel + ")";
-          if (el.id === "evBeRelTime") {
-            el.textContent = rel === "미측정" ? evTr("신선도 미측정") : (evTr("수집 신선도: ") + evTr(rel));
-          }
         });
       }
       var evRelTimeInterval = setInterval(refreshEvidenceRelTimes, 60000);

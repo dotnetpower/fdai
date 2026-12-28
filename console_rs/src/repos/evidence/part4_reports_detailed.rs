@@ -60,7 +60,7 @@ pub async fn fetch_reports_detailed(
          (SELECT count(*) FROM audit_log WHERE mode = 'shadow' AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM audit_log WHERE mode IN ('enforce', 'enforced', 'approval') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM audit_log WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
-         (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
+         (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND COALESCE(mode, 'shadow') <> 'shadow' AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
          (SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), \
          (SELECT count(*) FROM state_kv kv WHERE {hil_where}), \

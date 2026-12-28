@@ -192,8 +192,6 @@
         audit: "evAuditTable",
         trace: "evTraceWb",
         rca: "evRcaWb",
-        "browser-evidence": "evBrowserWb",
-        "conversation-search": "evConvWb",
         reports: "evRepCenterHead"
       };
       var el = document.getElementById(map[panelId] || "");
@@ -1415,7 +1413,7 @@
     function syncStreamingIndicators(active) {
       var on = !!active && !liveBridgeState.integrityAlert;
       markStreamingEl(document.getElementById("evLiveBridgeBadge"), on);
-      ["evTraceWb", "evRcaWb", "evBrowserWb", "evConvWb", "evReportsWb"].forEach(function (id) {
+      ["evTraceWb", "evRcaWb", "evReportsWb"].forEach(function (id) {
         markStreamingEl(document.getElementById(id), on);
       });
       var auditCard = document.querySelector(".aud-stream-card");

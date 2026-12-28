@@ -37,8 +37,13 @@
               <input type="search" class="cs-input search-input" id="govPromoSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="조치 이름 검색" aria-label="조치 이름 검색">
             </div>
             <button type="button" class="cs-btn" id="govPromoResetBtn" data-action-surface="none">필터 초기화</button>
-            <button type="button" class="cs-btn" id="promoExportJsonlBtn" data-action-surface="download">목록 내려받기</button>
-            <button type="button" class="cs-btn" id="promoPrintBtn" data-gov-print-view="자동화 적용 심사" data-action-surface="none">인쇄</button>
+            <details class="gc-more" id="promoMore">
+              <summary class="cs-btn" aria-label="추가 작업" title="내려받기, 인쇄">⋯</summary>
+              <div class="gc-more-pop">
+                <button type="button" class="gc-more-item" id="promoExportJsonlBtn" data-action-surface="download">목록 내려받기</button>
+                <button type="button" class="gc-more-item" id="promoPrintBtn" data-gov-print-view="자동화 적용 심사" data-action-surface="none">인쇄</button>
+              </div>
+            </details>
           </div>
           <div id="govPromoFilters"></div>
         </div>

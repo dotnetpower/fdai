@@ -55,7 +55,7 @@ async function main() {
     page.on("pageerror", (err) => seen.errors.push(err.message));
     await page.goto(`${origin}${address}${lang === "en" ? `${address.includes("?") ? "&" : "?"}lang=en` : ""}`);
     const panel = `.panel-view[data-panel-id="${address.split("?")[0].split("/").pop()}"]`;
-    await page.waitForFunction((sel) => { const p = document.querySelector(sel); return p && !p.hidden && p.querySelector("[data-gc-host]").childElementCount && p.getAttribute("aria-busy") !== "true"; }, panel, { timeout: 15000 });
+    await page.waitForFunction((sel) => { const p = document.querySelector(sel); return p && !p.hidden && (!p.querySelector("[data-gc-host]") || p.querySelector("[data-gc-host]").childElementCount) && p.getAttribute("aria-busy") !== "true"; }, panel, { timeout: 15000 });
     const text = (sel) => page.locator(sel).first().innerText({ timeout: 4000 });
     const until = (fn, arg) => page.waitForFunction(fn, arg, { timeout: 8000 }).then(() => true, () => false);
     const drawer = () => page.locator("[role=dialog]:visible").first().innerText({ timeout: 6000 }).catch(() => "");
@@ -150,6 +150,36 @@ async function main() {
       const part = await open("/governance/blast-radius?q=nic-far", impactAnswer({ fail: true }));
       check("impact: a rest that could not be read is not hidden", await part.until(() => /571개를 불러오지 못했습니다[\s\S]*다시 시도/.test(document.querySelector("#blastListNote").innerText)));
       await part.done("impact: part");
+    },
+    async "one menu for copying and downloading"() {
+      const menus = {
+        "/governance/promotion-gates": { promoExportJsonlBtn: "file", promoPrintBtn: "" },
+        "/governance/change-policies": { govChgCopyMdBtn: "copy", govChgExportJsonlBtn: "file", govChgCopySummaryBtn: "copy", govChgPrintBtn: "" },
+        "/governance/trust-routing": { trustCopyMdBtn: "copy", trustListCsvBtn: "file", trustMetricsCsvBtn: "file", trustExportJsonlBtn: "file" },
+        "/governance/blast-radius": { blastCopyJsonBtn: "copy", blastExportCsvBtn: "file", blastExportJsonlBtn: "file" },
+      };
+      for (const [address, items] of Object.entries(menus)) {
+        const s = await open(address, impactAnswer());
+        await s.page.evaluate(() => { window.copied = []; Object.defineProperty(navigator, "clipboard", { value: { writeText: async (text) => { window.copied.push(text); } } }); });
+        const menu = s.page.locator(`${s.panel} details.gc-more`);
+        check(`${address}: there is one menu`, (await menu.count()) === 1, await menu.count());
+        const loose = await s.page.locator(`${s.panel} [data-action-surface=copy]:visible, ${s.panel} [data-action-surface=download]:visible`).count();
+        check(`${address}: no copy or download button outside it`, loose === 0, loose);
+        for (const [id, kind] of Object.entries(items)) {
+          await menu.locator("summary").click();
+          check(`${address}: ${id} is in the menu`, await menu.locator(`#${id}`).isVisible());
+          if (kind === "file") {
+            const [file] = await Promise.all([s.page.waitForEvent("download", { timeout: 6000 }).catch(() => null), s.page.click(`#${id}`)]);
+            check(`${address}: ${id} gives a file`, Boolean(file));
+          } else if (kind === "copy") {
+            const before = await s.page.evaluate(() => window.copied.length);
+            await s.page.click(`#${id}`);
+            check(`${address}: ${id} copies text`, await s.until((n) => window.copied.length > n && window.copied.at(-1).length > 20, before));
+          } else await s.page.keyboard.press("Escape");
+          check(`${address}: the menu closes after ${id}`, await s.until((sel) => !document.querySelector(sel).open, `${s.panel} details.gc-more`));
+        }
+        await s.done(address);
+      }
     },
     async "small window and English"() {
       for (const address of ["/governance/blast-radius", "/governance/trust-routing", "/governance/change-policies"]) {

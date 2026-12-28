@@ -5,7 +5,7 @@
       "resources", "gpu", "code-security", "vulnerability-risk", "configuration-baselines", "detection-readiness", "processes", "scheduler-runs",
       "agents", "pantheon", "agent-activity", "skills", "capabilities", "conversation-assurance", "rca"
     ]);
-    const GROUP_B = new Set(["hil-queue", "incidents", "conversation-search"]);
+    const GROUP_B = new Set(["hil-queue", "incidents"]);
     const LEFT_COL_BY_CLASS = {
       "wb-3pane": "296px",
       "ag-act-3pane": "268px",

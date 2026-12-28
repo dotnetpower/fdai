@@ -25,6 +25,8 @@
 
       var schedBusy = false;
       var acsBusy = false;
+      var lastRuns = [];
+      var lastItems = null;
 
       function tr(ko, en) {
         if (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function") {
@@ -38,6 +40,24 @@
         feedbackEl.hidden = !msg;
         feedbackEl.className = "ev-pdf-status-bar " + (tone ? "is-" + tone : "");
         feedbackEl.textContent = msg || "";
+      }
+
+      /** Why a schedule was not saved, sent or deleted, in words a person can act on. */
+      function whyNot(status, body) {
+        var code = String((body && body.error) || "");
+        if (status === 401) return tr("로그인한 사람을 확인할 수 없습니다. 다시 로그인하세요.", "Your sign-in could not be confirmed. Sign in again.");
+        if (status === 403) return tr("승인 권한이 있어야 합니다. 소유자에게 요청하세요.", "This needs approval rights. Ask an owner of the Console.");
+        if (code === "invalid_recipient_email" || code === "invalid_recipient") return tr("수신자 이메일 주소를 확인하세요.", "Check the recipient email addresses.");
+        if (code === "too_many_recipients") return tr("수신자는 20명까지 넣을 수 있습니다.", "At most 20 recipients are possible.");
+        if (code === "schedule_limit_reached") return tr("일정을 더 만들 수 없습니다. 쓰지 않는 일정을 지우세요.", "No more schedules are possible. Delete one you do not use.");
+        if (code === "schedule_not_found") return tr("이미 지워진 일정입니다. 새로고침하세요.", "This schedule is already gone. Refresh the list.");
+        return tr("잠시 후 다시 시도하세요.", "Try again shortly.");
+      }
+      /** Answers like fetch, but a refusal carries its reason. */
+      function asked(resp) {
+        return resp.json().catch(function () { return null; }).then(function (body) {
+          return { ok: resp.ok && !(body && body.ok === false), status: resp.status, body: body || {} };
+        });
       }
 
       function computeAutoScheduleName() {
@@ -169,7 +189,6 @@
         var configured = Boolean(t && t.configured);
         transportBadge.className = "cs-badge " + (configured ? "tone-live" : "tone-human");
         transportBadge.textContent = "";
-        transportBadge.appendChild(mkEl("span", { className: "cs-dot" }));
         var microsoft365 = active === "graph_mail" || active === "mail_sign_in";
         var broken = microsoft365 && !configured;
         var m365Label = broken ? tr("Microsoft 365 메일 설정 오류", "Microsoft 365 mail settings error") : tr("Microsoft 365 메일로 발송", "Sending through Microsoft 365");
@@ -279,8 +298,8 @@
                 colspan: "6",
                 className: "ops-muted",
                 text: tr(
-                  "등록된 정기 이메일 발송 일정이 없습니다. 위 양식에서 보고서·첨부파일(Excel/PDF)·주기·수신자를 입력해 등록하세요.",
-                  "No scheduled report emails yet. Use the form above to register a report, Excel/PDF attachments, cadence, and recipients."
+                  "등록된 일정이 없습니다. 아래에서 새 일정을 추가하세요.",
+                  "No schedule yet. Add one below."
                 )
               })
             ])
@@ -307,7 +326,7 @@
 
           var runBtn = mkEl("button", {
             type: "button",
-            className: "cs-btn cs-btn-sm cs-btn-accent",
+            className: "cs-btn cs-btn-sm",
             text: tr("지금 발송", "Send Now")
           });
           runBtn.addEventListener("click", function () {
@@ -329,6 +348,13 @@
             text: tr("삭제", "Delete")
           });
           delBtn.addEventListener("click", function () {
+            // A deleted schedule cannot be brought back, so the button asks once more.
+            if (!delBtn.dataset.sure) {
+              delBtn.dataset.sure = "1";
+              delBtn.textContent = tr("정말 삭제", "Really delete");
+              window.setTimeout(function () { delete delBtn.dataset.sure; delBtn.textContent = tr("삭제", "Delete"); }, 4000);
+              return;
+            }
             deleteSchedule(item.id);
           });
 
@@ -338,16 +364,12 @@
             delBtn
           ]);
 
-          var stateBadge = mkEl("span", { className: "cs-badge " + st.tone }, [
-            mkEl("span", { className: "cs-dot" }),
-            st.text
-          ]);
+          var stateBadge = mkEl("span", { className: "cs-badge " + st.tone }, [st.text]);
           var pauseNote = item.enabled
             ? null
             : mkEl("div", { className: "ops-muted", style: "font-size:12px;margin-top:2px", text: tr("일시정지됨", "Paused") });
 
-          listBody.appendChild(
-            mkEl("tr", null, [
+          var row = mkEl("tr", null, [
               mkEl("td", null, [
                 mkEl("strong", { text: item.name || "-" }),
                 mkEl("div", { className: "ops-muted", style: "font-size:12px", text: reportLabel(item.report_id) + " · " + (item.window || "7d") + " · " + String(item.lang || "ko").toUpperCase() })
@@ -355,13 +377,15 @@
               mkEl("td", null, [attWrap]),
               mkEl("td", null, [
                 mkEl("div", { text: cadenceLabel(item) }),
-                mkEl("div", { className: "ops-muted", style: "font-size:12px", text: tr("다음: ", "Next: ") + (item.next_run_at_utc || "-") })
+                mkEl("div", { className: "ops-muted", style: "font-size:12px", text: tr("다음: ", "Next: ") + window.fdaiReportUi.when(item.next_run_at_utc) })
               ]),
               mkEl("td", { text: recText || "-" }),
               mkEl("td", null, pauseNote ? [stateBadge, pauseNote] : [stateBadge]),
               mkEl("td", null, [actions])
-            ])
-          );
+            ]);
+          listBody.appendChild(window.FdaiParts.drawer.bindRow(row, function (node) {
+            window.fdaiReportUi.openSchedule(item, { state: statusMeta, report: reportLabel, cadence: cadenceLabel, runs: lastRuns }, node);
+          }));
         });
       }
 
@@ -390,13 +414,10 @@
             .join(", ");
           runsBody.appendChild(
             mkEl("tr", null, [
-              mkEl("td", { className: "ops-mono", style: "font-size:12px", text: r.executed_at_utc || "-" }),
+              mkEl("td", { text: window.fdaiReportUi.when(r.executed_at_utc) }),
               mkEl("td", { text: r.schedule_name || "-" }),
               mkEl("td", null, [
-                mkEl("span", { className: "cs-badge " + st.tone }, [
-                  mkEl("span", { className: "cs-dot" }),
-                  st.text
-                ])
+                mkEl("span", { className: "cs-badge " + st.tone }, [st.text])
               ]),
               mkEl("td", { text: (r.transport || "-") + " · " + String(r.recipient_count || 0) + tr("명", " recips") }),
               mkEl("td", { style: "font-size:12px", text: attSummary || (r.detail || "-") })
@@ -418,12 +439,15 @@
           })
           .then(function (data) {
             renderTransport(data.mail_transport || {});
+            lastRuns = data.recent_runs || [];
+            lastItems = data;
             renderSchedules(data.items || []);
-            renderRuns(data.recent_runs || []);
+            renderRuns(lastRuns);
           })
           .catch(function (err) {
             window.__fdaiReportDiag?.("evidence-schedules", err);
             setFeedback("error", tr("발송 일정 목록을 불러오지 못했습니다.", "Failed to load report schedules."));
+            if (!lastItems) listBody.replaceChildren(mkEl("tr", null, [mkEl("td", { colspan: "6", className: "ops-muted", text: tr("일정을 읽지 못했습니다. 일정이 없다는 뜻이 아닙니다.", "The schedules could not be read. This does not mean that there are none.") })]));
           });
       }
 
@@ -441,15 +465,10 @@
           credentials: "same-origin",
           headers: { Accept: "application/json" }
         })
-          .then(function (resp) {
-            return resp.json().then(function (body) {
-              return { ok: resp.ok, body: body };
-            });
-          })
+          .then(asked)
           .then(function (res) {
-            if (!res.ok || !res.body || !res.body.ok) {
-              var code = (res.body && (res.body.detail || res.body.error)) || "delivery_failed";
-              setFeedback("error", tr("발송 실행에 실패했습니다: ", "Delivery failed: ") + code);
+            if (!res.ok) {
+              setFeedback("error", tr("메일을 보내지 못했습니다. ", "The mail was not sent. ") + whyNot(res.status, res.body));
             } else {
               var rec = res.body.receipt || {};
               var msg = rec.status === "sent"
@@ -486,8 +505,9 @@
           headers: { "Content-Type": "application/json", Accept: "application/json" },
           body: JSON.stringify({ enabled: enabled })
         })
-          .then(function (resp) {
-            if (!resp.ok) throw new Error("http_" + resp.status);
+          .then(asked)
+          .then(function (res) {
+            if (!res.ok) { setFeedback("error", tr("일정 상태를 바꾸지 못했습니다. ", "The schedule was not changed. ") + whyNot(res.status, res.body)); return; }
             setFeedback("done", enabled ? tr("발송 일정을 재개했습니다.", "Schedule resumed.") : tr("발송 일정을 일시정지했습니다.", "Schedule paused."));
             loadSchedules();
           })
@@ -502,8 +522,9 @@
           credentials: "same-origin",
           headers: { Accept: "application/json" }
         })
-          .then(function (resp) {
-            if (!resp.ok) throw new Error("http_" + resp.status);
+          .then(asked)
+          .then(function (res) {
+            if (!res.ok) { setFeedback("error", tr("일정을 지우지 못했습니다. ", "The schedule was not deleted. ") + whyNot(res.status, res.body)); return; }
             setFeedback("done", tr("정기 발송 일정을 삭제했습니다.", "Schedule deleted."));
             loadSchedules();
           })
@@ -548,13 +569,13 @@
 
       if (toggleBtn) {
         toggleBtn.addEventListener("click", function () {
-          section.hidden = false;
-          if (reportSel && typeof repState === "object" && repState && repState.selectedId) {
+          window.fdaiReportUi.show("mail", true);
+          var repState = window.fdaiReportUi.state();
+          if (reportSel && repState.selectedId) {
             var opt = reportSel.querySelector('option[value="' + repState.selectedId + '"]');
             if (opt) reportSel.value = repState.selectedId;
           }
           updateAutoNamePreview();
-          section.scrollIntoView({ behavior: "smooth", block: "start" });
           loadSchedules();
         });
       }
@@ -614,7 +635,7 @@
               enabled: true,
               report_id: repIdVal,
               window: winVal,
-              scope: (typeof repState === "object" && repState && repState.scope) || "all",
+              scope: window.fdaiReportUi.state().scope || "all",
               lang: langVal,
               pdf_variant: pdfVarVal,
               attachments: attachments,
@@ -627,15 +648,10 @@
               timezone: tzVal
             })
           })
-            .then(function (resp) {
-              return resp.json().then(function (body) {
-                return { ok: resp.ok, body: body };
-              });
-            })
+            .then(asked)
             .then(function (res) {
-              if (!res.ok || !res.body || !res.body.ok) {
-                var code = (res.body && res.body.error) || "create_failed";
-                setFeedback("error", tr("일정 등록에 실패했습니다: ", "Failed to save schedule: ") + code);
+              if (!res.ok) {
+                setFeedback("error", tr("일정을 저장하지 못했습니다. ", "The schedule was not saved. ") + whyNot(res.status, res.body));
               } else {
                 var createdName = (res.body.schedule && res.body.schedule.name) || computeAutoScheduleName();
                 setFeedback("done", tr("정기 발송 일정이 자동 명명되어 등록되었습니다: ", "Scheduled report registered automatically: ") + createdName);
@@ -653,5 +669,14 @@
         });
       }
 
-      loadSchedules();
+      /* Text made here follows the language of the page. */
+      window.addEventListener("fdai:i18n-ready", function () {
+        if (!lastItems) return;
+        renderTransport(lastItems.mail_transport || {});
+        renderSchedules(lastItems.items || []);
+        renderRuns(lastRuns);
+      });
+      // The shared parts load after this script, and a fast answer must not come before them.
+      if (window.FdaiParts) loadSchedules();
+      else document.addEventListener("DOMContentLoaded", loadSchedules, { once: true });
     })();

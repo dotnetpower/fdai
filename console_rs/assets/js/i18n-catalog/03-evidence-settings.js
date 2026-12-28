@@ -211,7 +211,6 @@
   "실시간 동기화 일시정지 · 14초 전 마지막 갱신": "Live sync paused · Last updated 14s ago",
   "실시간 동기화 중 · Heimdall · 컨테이너 앱 작업: 운영 제어 루프 관측 완료": "Live syncing · Heimdall · Container App Job: Operations control loop observation completed",
   "실시간 동기화 중 · Huginn · azure-inventory (arm-fast): Azure 인벤토리 고속 동기화": "Live syncing · Huginn · azure-inventory (arm-fast): Fast Azure inventory sync",
-  "실시간 동기화 중 · 무결성 검증됨": "Live syncing · Integrity verified",
   "실시간 로그": "Live logs",
   "실시간 모니터링 열기 →": "Open live monitoring →",
   "실시간 모니터링 하위 탭": "Live monitoring subtabs",
