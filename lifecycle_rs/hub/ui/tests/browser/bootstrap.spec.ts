@@ -86,7 +86,7 @@ async function fixture(
       if (actionFails) return route.abort("connectionfailed");
       if (url.pathname === "/setup/api/console-owner") return route.fulfill({ json: ownerLookup });
       if (rejection) return route.fulfill({ status: 409, json: { error: rejection } });
-      if (stateAfterPost && /\/(actions|decisions|abort)$/.test(url.pathname)) [state, stateAfterPost] = [stateAfterPost, null];
+      if (stateAfterPost) [state, stateAfterPost] = [stateAfterPost, null];
       return route.fulfill({ json: { authenticated: true } });
     }
     if (url.pathname === "/setup/api/status") {
@@ -835,7 +835,7 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   expect(typographyAndLayout.overflow).toBeLessThanOrEqual(0);
 
   // Clicking Previous in Step 3 review cancels review cleanly and returns to Step 2 with custom RG preserved.
-  app.set({
+  app.setAfterPost({
     ...idle(),
     phase: "idle",
     request_id: null,
@@ -1458,7 +1458,7 @@ test("failed installation surfaces stage checkpoint and resumes in place without
   await expect(page.locator("#resume")).toHaveText("3단계부터 다시 시작");
 
   // Simulate in-place resume response keeping phase="working" on Step 3
-  app.set({
+  app.setAfterPost({
     ...failedState,
     phase: "working",
     action: "resume",
@@ -1516,7 +1516,7 @@ test("an Entra handoff takes the App ID on the paused card and keeps the checkpo
   // A failed check keeps the installation waiting and offers to continue without it.
   const checked = (verified: boolean) => ({ ...paused, handoff_verification: { verified, summary: verified ? "Ready." : "Not found yet.", summary_ko: "x",
     items: [{ label: "Entra app", verified, required: true }] } });
-  app.set(checked(false));
+  app.setAfterPost(checked(false));
   await field.fill(APP_ID);
   await page.locator("#verify-handoff-btn").click();
   await expect.poll(() => app.posts.length).toBe(1);
@@ -1769,7 +1769,7 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   // 3. Clicking #ready-new-install sends reset with clear_target: true and transitions to Step 2.
   await page.locator('#step-4 .step-trigger').click();
   await expect(page.locator("#ready-new-install")).toBeVisible();
-  app.set({
+  app.setAfterPost({
     ...idle(),
     guided_profile: { ...guidedProfile, install_target: "console", region: "koreacentral" },
   });
@@ -1788,7 +1788,7 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await page.locator("#recovery-section > summary").click();
   await expect(page.locator("#reset")).toBeVisible();
   await expect(page.locator("#reset")).toBeEnabled();
-  app.set({
+  app.setAfterPost({
     ...idle(),
     guided_profile: { ...guidedProfile, install_target: "console", region: "koreacentral" },
   });
@@ -1960,7 +1960,7 @@ test("private network setup needs an outbound path and sends only the fields of 
   await expect(page.locator("#install")).toBeEnabled();
   await expect(page.locator("#network-check-list li")).toHaveCount(0);
 
-  app.set({ ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
+  app.setAfterPost({ ...idle(), guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
   await page.locator("#check-network").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({ action: "configure", payload: { network_access_mode: "private-backends", ...udr } });
@@ -2350,7 +2350,7 @@ test("operator selects another subscription before planning and a retained plan 
     ...listed, target_subscription_id: second.id,
     guided_profile: { ...guidedProfile, runtime_platform: "container-apps", default_resource_group: "rg-fdai-aca-westus3-abc123" },
   };
-  app.set(selected);
+  app.setAfterPost(selected);
   await picker.selectOption(second.id);
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "configure", payload: { subscription_id: second.id } });
@@ -2675,7 +2675,7 @@ test("after a dry run every button plans the same values again and continues on 
   await expect(page.locator("#dryrun-help")).toContainText("Azure Policy");
   await expect(page.locator("#deploy-open")).not.toHaveClass(/secondary/);
   await expect(page.locator("#launch-edit")).toBeVisible();
-  app.set(live());
+  app.setAfterPost(live());
   await page.locator("#deploy-open").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "install", payload: {} });
@@ -2695,7 +2695,7 @@ test("after a dry run every button plans the same values again and continues on 
   // Running it again needs a new plan too, and starts without another question.
   app.set(dryRun);
   await app.refresh();
-  app.set(live());
+  app.setAfterPost(live());
   await page.locator("#dryrun-start").click();
   await expect.poll(() => app.posts.length).toBe(4);
   expect(app.posts[2].body).toEqual({ action: "install", payload: {} });
