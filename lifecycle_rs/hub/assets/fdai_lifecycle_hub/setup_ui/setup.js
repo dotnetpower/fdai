@@ -6678,7 +6678,8 @@
     const words = kind === "stopped" ? [text(dry ? "runStopTextDry" : "stoppedCost"), !dry && wait && text("stoppedWait")(wait)]
       : command ? [text("handoffWaits")(at), done > 0 && text("handoffKeeps")(done)]
       : diag ? [guidance.startsWith(`${title}. `) ? guidance.slice(title.length + 2) : guidance]
-      : [localizeMessage(status.message), bootstrapErrorMessage(status.error_code, locale)];
+      // After a restart the message already says what to do.
+      : [localizeMessage(status.message), status.error_code !== "hub_restarted_during_execution" && bootstrapErrorMessage(status.error_code, locale)];
     setText("failure-diag-text", words.filter(Boolean).join(" "));
     const hint = failureCategoryHint(diag?.category, locale);
     $("failure-diag-category-hint").hidden = !hint;

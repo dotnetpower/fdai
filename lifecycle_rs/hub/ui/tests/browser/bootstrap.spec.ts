@@ -3143,9 +3143,11 @@ test.describe("the screens of a started installation", () => {
     const detail = page.locator("#resume-checkpoint-detail");
     await expect(detail).toHaveText("완료된 5단계는 확인만 하고 건너뜁니다.");
     const checkpoint = { can_resume_in_place: true, resume_from_stage: "runtime_infra", completed_count: 5, total_stages: 8, persisted_across_restart: true };
-    app.set(run("failed", "failed", { error_code: "hub_restarted_during_execution", telemetry: { resume_checkpoint: checkpoint } }));
+    app.set(run("failed", "failed", { error_code: "hub_restarted_during_execution", telemetry: { resume_checkpoint: checkpoint },
+      message: "Lifecycle Hub restarted while deployment was in progress. Resume from the retained stage checkpoint below." }));
     await app.refresh();
     await expect(page.locator("#failure-diag-heading")).toHaveText("설치 중에 Lifecycle Hub가 다시 시작되었습니다");
+    await expect(page.locator("#failure-diag-text")).toHaveText("배포 중에 Lifecycle Hub가 다시 시작되었습니다. 아래에서 멈춘 단계부터 다시 시작하세요.");
     await expect(detail).toContainText("Hub를 다시 시작한 뒤에도");
   });
 
