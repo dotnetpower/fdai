@@ -24,6 +24,9 @@
         const coverageEl = document.getElementById("govRulesCoverage");
         if (coverageEl) coverageEl.hidden = true;
         rulesLiveStatusText = isNotMeasured ? "미측정 · 운영 규칙 원장 연결 대기" : "실측 운영 규칙 불러오는 중...";
+        rulesLiveSettled = isNotMeasured;
+        // Without the API client no request can answer, so nothing may stay on its skeleton.
+        if (isNotMeasured && !window.fdaiV1Live) secPostureSettled = true;
         selectedRuleId = "";
         const tabSecEl = document.getElementById("govTabCountSecurity");
         if (tabSecEl) { tabSecEl.textContent = "-"; tabSecEl.hidden = true; }
@@ -32,7 +35,9 @@
           if (el) el.textContent = "-";
         });
         renderRulesTable();
-        if (activeRail.startsWith("fw-")) {
+        window.__refreshGovRulesOverview?.();
+        // A framework has its own request, so a failed rule list says nothing about it.
+        if (!isNotMeasured && activeRail.startsWith("fw-")) {
           loadedLiveFrameworks.delete(activeRail);
           renderFrameworkMatrix(activeRail);
         }

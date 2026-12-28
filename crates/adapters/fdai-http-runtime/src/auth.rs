@@ -19,20 +19,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fmt::Write as _;
 use std::net::IpAddr;
-use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq as _;
 use tokio::sync::{Mutex, RwLock};
+
+mod local_cli;
 
 const BEARER_PREFIX: &str = "Bearer ";
 const MAX_AUTH_HEADER_BYTES: usize = 16_384;
 const JWT_LEEWAY_SECS: i64 = 60;
 const JWKS_CACHE_TTL: Duration = Duration::from_secs(3_600);
 const JWKS_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
-const AZ_CLI_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_JWKS_BYTES: usize = 512 * 1024;
-const ARM_RESOURCE: &str = "https://management.azure.com";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -253,6 +252,14 @@ impl OperatorAuthenticator {
         Self::from_env_map(&env_map, None)
     }
 
+    /// [`Self::from_env`] for request handlers. The local `az login` mode can start the Azure CLI,
+    /// which must not hold up the other requests on this thread.
+    pub async fn from_env_for_request() -> Result<Self, String> {
+        tokio::task::spawn_blocking(Self::from_env)
+            .await
+            .unwrap_or_else(|_| Err(String::from("the sign-in check stopped unexpectedly")))
+    }
+
     pub fn from_env_map(
         env_map: &BTreeMap<String, String>,
         az_override: Option<(&str, &str)>,
@@ -282,7 +289,7 @@ impl OperatorAuthenticator {
                     "FDAI_OPERATOR_API_LOCAL_AZURE_CLI MUST NOT be combined with DEV_MODE or LOCAL_ENTRA",
                 ));
             }
-            let (profile, principal) = resolve_local_azure_cli_identity(az_override)?;
+            let (profile, principal) = local_cli::identity(az_override)?;
             // One token for the whole process: a route that builds its own checker must accept the
             // same local session as the main server.
             static LOCAL_SESSION_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -1223,134 +1230,6 @@ fn parse_authorized_party(claims: &Value) -> Result<Option<String>, AuthError> {
         )));
     }
     Ok(Some(trimmed.to_string()))
-}
-
-fn resolve_local_azure_cli_identity(
-    az_override: Option<(&str, &str)>,
-) -> Result<(LocalAzureCliProfile, OperatorPrincipal), String> {
-    let (acct_raw, tok_raw) = if let Some((a, t)) = az_override {
-        (a.to_string(), t.to_string())
-    } else {
-        let a = run_az_cli(&["account", "show", "--output", "json"])?;
-        let t = run_az_cli(&[
-            "account",
-            "get-access-token",
-            "--resource",
-            ARM_RESOURCE,
-            "--output",
-            "json",
-        ])?;
-        (a, t)
-    };
-    let acct: Value = serde_json::from_str(&acct_raw)
-        .map_err(|_| String::from("Azure CLI returned invalid account JSON"))?;
-    if acct.get("state").and_then(Value::as_str) != Some("Enabled") {
-        return Err(String::from("the active Azure subscription is not enabled"));
-    }
-    let user = acct
-        .get("user")
-        .and_then(Value::as_object)
-        .ok_or_else(|| String::from("local Azure CLI auth requires an interactive user login"))?;
-    if user.get("type").and_then(Value::as_str) != Some("user") {
-        return Err(String::from("local Azure CLI auth requires an interactive user login"));
-    }
-
-    let tok_doc: Value = serde_json::from_str(&tok_raw)
-        .map_err(|_| String::from("Azure CLI returned invalid access token JSON"))?;
-    let access_token = tok_doc
-        .get("accessToken")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| String::from("Azure CLI returned no access token; run 'az login'"))?;
-    let payload_b64 = access_token
-        .split('.')
-        .nth(1)
-        .ok_or_else(|| String::from("Azure CLI returned a malformed access token"))?;
-    let payload_bytes = URL_SAFE_NO_PAD
-        .decode(payload_b64)
-        .map_err(|_| String::from("Azure CLI returned a malformed access token"))?;
-    let claims: Value = serde_json::from_slice(&payload_bytes)
-        .map_err(|_| String::from("Azure CLI returned a malformed access token"))?;
-
-    let acct_tid = acct.get("tenantId").and_then(Value::as_str).unwrap_or("");
-    let tok_tid = claims.get("tid").and_then(Value::as_str).unwrap_or("");
-    if acct_tid.is_empty() || acct_tid != tok_tid {
-        return Err(String::from(
-            "Azure CLI account and access-token tenants do not match",
-        ));
-    }
-    let oid = claims
-        .get("oid")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| String::from("Azure CLI user token has no stable Entra object id"))?;
-    let username = claims
-        .get("preferred_username")
-        .or_else(|| claims.get("upn"))
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .or_else(|| user.get("name").and_then(Value::as_str).filter(|s| !s.is_empty()))
-        .ok_or_else(|| String::from("Azure CLI user has no displayable username"))?;
-    let name = claims
-        .get("name")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-
-    let mut roles = BTreeSet::new();
-    roles.insert(OperatorRole::Contributor);
-    let profile = LocalAzureCliProfile {
-        oid: oid.to_string(),
-        username: username.to_string(),
-        name,
-        roles: vec![String::from("contributor")],
-        source: String::from("azure-cli"),
-    };
-    let principal = OperatorPrincipal {
-        subject_id: oid.to_string(),
-        roles,
-        principal_kind: OperatorPrincipalKind::Human,
-        groups: BTreeSet::new(),
-    };
-    Ok((profile, principal))
-}
-
-fn run_az_cli(args: &[&str]) -> Result<String, String> {
-    let mut child = Command::new("az")
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|_| String::from("could not read the local Azure CLI session; install Azure CLI and run 'az login'"))?;
-    let started = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) => {
-                if started.elapsed() >= AZ_CLI_TIMEOUT {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(String::from("Azure CLI session lookup timed out after 20s"));
-                }
-                std::thread::sleep(Duration::from_millis(25));
-            }
-            Err(_) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(String::from("could not wait on Azure CLI process"));
-            }
-        }
-    }
-    let out = child
-        .wait_with_output()
-        .map_err(|_| String::from("could not read Azure CLI output"))?;
-    if !out.status.success() {
-        return Err(String::from(
-            "could not read the local Azure CLI session; run 'az login'",
-        ));
-    }
-    String::from_utf8(out.stdout).map_err(|_| String::from("Azure CLI returned non-UTF-8 output"))
 }
 
 pub fn validate_jwks_uri_scheme(jwks_uri: &str) -> Result<(), AuthError> {

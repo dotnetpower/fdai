@@ -11,14 +11,14 @@
         set("govFwDesc", "프레임워크 통제 기준을 조회하고 있습니다.");
         set("govFwCount", "조회 중...");
         if (sumEl) sumEl.textContent = "실측 프레임워크 기준 불러오는 중...";
+        window.__renderGovFrameworkVisualSummary?.(fwKey, null, true);
         if (tbody) {
-          clearEl(tbody);
-          const tr = mkEl("tr");
-          tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:20px" }, "프레임워크 통제 항목을 불러오는 중..."));
-          tbody.appendChild(tr);
+          govFillSkeletonRows(tbody, 5);
+          tbody.setAttribute("aria-busy", "true");
         }
         return;
       }
+      tbody?.setAttribute("aria-busy", "false");
       const fw = FRAMEWORKS[fwKey];
       if (!fw) return;
       set("govFwTitle", fw.title);

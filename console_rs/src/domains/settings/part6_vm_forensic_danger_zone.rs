@@ -218,7 +218,7 @@ async fn verify_danger_zone_owner_auth(
         || std::env::var("FDAI_OPERATOR_API_LOCAL_AZURE_CLI").is_ok_and(|s| matches!(s.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on"));
 
     if has_env_auth {
-        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env() {
+        if let Ok(auth) = fdai_http_runtime::OperatorAuthenticator::from_env_for_request().await {
             let auth_hdr = headers
                 .get(axum::http::header::AUTHORIZATION)
                 .and_then(|v| v.to_str().ok());

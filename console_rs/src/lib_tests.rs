@@ -840,7 +840,10 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
     assert!(adv_js.contains("fdaiActivateGovernanceRulesRail"));
     assert!(adv_js.contains("advisor_view"));
     assert!(adv_js.contains("advSharedOpenInRulesBtn"));
-    assert!(adv_js.contains("if (!recs || host.hidden) return;"));
+    assert!(adv_js.contains("if (!recs) {"));
+    assert!(
+        adv_js.contains("if (host.hidden) return;\n    if (ovResp) st.overview = ovResp;")
+    );
     assert!(adv_js.contains(r#"st.pillar = pillar || "all";"#));
     assert!(adv_js.contains(r#"window.addEventListener("fdai:urlstatechange""#));
     assert!(adv_js.contains("closeDrawer: closeAdvisorDrawer"));

@@ -1356,8 +1356,21 @@
       fetchJson("/api/v1/advisor/assessments", null, "adv_gov_assess"),
       st.overview ? Promise.resolve(st.overview) : fetchJson(`/api/v1/advisor/overview?${ovQs}`, null, "adv_gov_ov"),
     ]);
+    // A newer request has taken over the pane and will draw it.
+    if (!recs && st.inFlight.has("adv_gov_rules")) return;
     host.setAttribute("aria-busy", "false");
-    if (!recs || host.hidden) return;
+    if (!recs) {
+      const skeleton = host.querySelector("[data-adv-rules-skeleton]");
+      if (skeleton) {
+        host.querySelector(".cs-badge")?.remove();
+        const note = document.createElement("p");
+        note.className = "cell-muted";
+        note.textContent = "권장 사항을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.";
+        skeleton.replaceWith(note);
+      }
+      return;
+    }
+    if (host.hidden) return;
     if (ovResp) st.overview = ovResp;
     const ov = st.overview || {};
     const ovSum = ov.summary || {};

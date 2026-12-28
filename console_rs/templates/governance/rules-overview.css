@@ -29,6 +29,129 @@
   padding: 2px 9px;
 }
 
+/* Loading placeholders. The shape follows the loaded content, so nothing jumps when it arrives. */
+.gov-skel-line {
+  display: inline-block;
+  height: 0.8em;
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+/* The shared shade almost disappears on the grey rows and cards of this screen. */
+#govRulesWorkbench .cs-skeleton {
+  background-image: linear-gradient(
+    90deg,
+    var(--cs-hairline) 25%,
+    color-mix(in srgb, var(--cs-hairline) 45%, var(--cs-card)) 50%,
+    var(--cs-hairline) 75%
+  );
+}
+
+/* The placeholders already say that it is loading; dimming them as well hides them. */
+.panel-view[data-panel-id="rules"][aria-busy="true"] {
+  opacity: 1;
+}
+
+.cs-subrail-pill > .gov-skel-line {
+  margin: 3px 0;
+}
+
+.gov-skel-row td > .gov-skel-line {
+  display: block;
+  height: 11px;
+}
+
+.gov-skel-row td > .gov-skel-line + .gov-skel-line {
+  height: 9px;
+  margin-top: 8px;
+}
+
+#tbl-rules .gov-skel-row > td {
+  height: 82px;
+}
+
+.gov-fw-dist-row.is-pending {
+  min-height: 37px;
+  cursor: default;
+}
+
+.gov-fw-dist-row.is-pending > .gov-skel-line {
+  height: 11px;
+}
+
+.gov-fw-dist-row.is-pending > :last-child {
+  justify-self: end;
+}
+
+.gov-insight-item.is-pending {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  min-height: 56px;
+}
+
+.gov-insight-item.is-pending > .gov-skel-line {
+  height: 10px;
+}
+
+.gov-visual-summary-head.is-pending {
+  min-height: 30px;
+}
+
+.gov-visual-summary-grid.is-pending > .gov-skel-line {
+  height: 174px;
+}
+
+#govFwVisualSummary .is-pending > .gov-skel-line {
+  height: 240px;
+}
+
+#govFwVisualSummary .gov-visual-summary-head > .gov-skel-line {
+  height: 0.8em;
+}
+
+/* Until the first script run the page shows this shape instead of an empty rule list. */
+.gov-boot-skeleton,
+.gov-boot-rail,
+.gov-boot-rows {
+  display: grid;
+  gap: 12px;
+}
+
+.gov-boot-rail {
+  padding: 14px 12px;
+  gap: 22px;
+}
+
+.gov-boot-rail > .gov-skel-line,
+#govRulesBootSkeleton > .gov-skel-line {
+  height: 14px;
+}
+
+.gov-boot-tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 10px;
+}
+
+.gov-boot-tiles > .cs-skeleton {
+  height: 116px;
+}
+
+.gov-boot-rows > .cs-skeleton {
+  height: 37px;
+}
+
+#govRulesWorkbench:has(> #govRulesShell:not([data-rules-ready])) {
+  display: block;
+}
+
+#govRulesShell:not([data-rules-ready]) ~ #govRuleInspector,
+#govRulesShell:not([data-rules-ready]) > .gov-center-card > :not(#govRulesBootSkeleton),
+#govRulesShell[data-rules-ready] > .gov-center-card > #govRulesBootSkeleton {
+  display: none;
+}
+
 /* Overview Pane (B-Layout) */
 .gov-overview-pane {
   display: grid;

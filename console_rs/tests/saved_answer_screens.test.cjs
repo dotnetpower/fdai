@@ -45,7 +45,7 @@ test("the list and the confirmation name the state in words", () => {
 
 // The framework list with just enough of a page to draw rows.
 function frameworkList(count) {
-  const el = () => ({ children: [], value: "", appendChild(c) { this.children.push(...(c.isFragment ? c.children : [c])); } });
+  const el = () => ({ children: [], value: "", setAttribute() {}, appendChild(c) { this.children.push(...(c.isFragment ? c.children : [c])); } });
   const nodes = { govFwTbody: el() };
   const shown = [];
   const sandbox = {
