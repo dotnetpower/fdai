@@ -98,26 +98,28 @@ An installation that predates this choice keeps its ingress and outbound path. S
 **Keep an existing installation unchanged** to update it. Only such a `private-backends`
 installation still accepts Console allowlist CIDRs, because the others have no public ingress.
 
-### Prove the network before the Dry Run
+### Test the network before the deployment
 
 1. **Check hub connection** in Step 2 reads the hub VNet, peering, address ranges and next hop. It
    creates nothing. The same results appear in the preflight list, where a failed check means that
    the setup is not ready for a plan.
-2. **Prepare and test network** in Step 3 creates the resource group, VNet, peering and route or NAT
+2. **Network test** in Step 3 creates the resource group, VNet, peering and route or NAT
    gateway, then reaches every required address from a temporary container inside the VNet. It needs
    live execution and an explicit confirmation that it creates resources. While it runs, the card
    shows the current step and each address result that is already known. The deployment reuses the
    network. When the test ends, the 15-minute review window starts again.
-3. The Dry Run and the live deployment of a `udr` plan require a passing test for the same
-   subscription, resource group, region, VNet and outbound inputs. A changed input needs a new test.
+3. The test is recommended for `udr`, but the operator can skip it. The Dry Run is optional, changes
+   nothing in Azure and never needs the test.
+4. A live deployment of a `udr` plan without a passing test needs an explicit acknowledgment. The
+   server rejects the request without it, and records the acceptance in the audit log.
 
-A result is `pass`, `warn`, `fail` or `unverified`, and only `pass` is proof. An `unverified` result,
-or a server without live execution, needs an explicit acknowledgment before the Dry Run. A failed
-test cannot be acknowledged. The test is optional for `nat`, because the temporary container cannot
-prove the NAT path. The firewall whitelist in the review lists every address that the test contacts.
+A result is `pass`, `warn`, `fail` or `unverified`, and only `pass` is proof. It counts for the same
+subscription, resource group, region, VNet and outbound inputs only. The test is not recommended for
+`nat`, because the temporary container cannot prove the NAT path. The firewall whitelist in the review
+lists every address that the test contacts.
 
 Example: a spoke deployment with `udr` fails on `mcr.microsoft.com`. The operator adds the firewall
-rule from the whitelist, tests again, gets `pass` for every channel, and starts the Dry Run.
+rule from the whitelist, tests again, gets `pass` for every channel, and starts the deployment.
 
 ## Application secrets and read scope
 
@@ -164,8 +166,9 @@ selects two of its subscriptions in the Console.
    before approval. Both runtimes use signed Release Hub images and the independently supplied
    Ed25519 public key. Explicit source installation remains available through the existing
    deployment CLI and is not a browser option.
-   A successful Dry Run keeps its result on screen: **Proceed to live Azure deploy** requests a new
-   review and asks for its confirmation in the same card. Entra app registration is a reference
+   Step 3 shows the network test, the Dry Run and the deployment on one screen, and the result of a
+   finished check stays there. When a review has expired, **Create the same plan again** makes a new
+   one from the same values. Entra app registration is a reference
    item, because a missing permission pauses the installation later instead of blocking its start.
 4. One stage list, grouped by phase, and a progress bar track real-time checkpoint and sub-phase
    progress from the customer executor.

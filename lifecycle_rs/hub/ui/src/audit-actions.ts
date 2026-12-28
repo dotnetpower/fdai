@@ -1,6 +1,7 @@
 export const AUDIT_ACTION_LABELS: Readonly<Record<string, readonly [string, string]>> = {
   bootstrap_plan_created: ["Bootstrap plan created", "부트스트랩 계획 생성"],
   bootstrap_plan_approved: ["Bootstrap plan approved", "부트스트랩 계획 승인"],
+  bootstrap_unproven_network_accepted: ["Deployment started without a passed network test", "네트워크 테스트 통과 없이 배포 시작"],
   bootstrap_plan_declined: ["Bootstrap plan declined", "부트스트랩 계획 취소"],
   bootstrap_plan_applied: ["Bootstrap plan applied", "부트스트랩 계획 적용"],
   bootstrap_plan_aborted: ["Bootstrap plan aborted", "부트스트랩 계획 중단"],

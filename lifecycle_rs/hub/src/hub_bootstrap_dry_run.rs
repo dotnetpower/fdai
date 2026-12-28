@@ -1,0 +1,56 @@
+//! Result of the last successful Dry Run.
+//!
+//! A Dry Run uses up its review, and the live plan that follows is a new review. The record tells
+//! the operator whether the plan on screen is the one that the Dry Run checked.
+
+use super::resume::{plan_from_review, RetainedExecutionPlan};
+use super::*;
+
+#[derive(Clone, Debug)]
+pub(super) struct DryRunRecord {
+    fingerprint: String,
+    finished_at: String,
+    /// What the run could not measure, such as Azure Policy without the permission to read it.
+    notes: Vec<String>,
+}
+
+/// Identifies the deployed result of a plan. The review, the Hub language and the run mode do not change it.
+fn fingerprint(plan: &RetainedExecutionPlan) -> Option<String> {
+    let same = RetainedExecutionPlan {
+        request_id: String::new(),
+        review_id: String::new(),
+        default_lang: String::new(),
+        live_apply_requested: false,
+        ..plan.clone()
+    };
+    serde_json::to_string(&same).ok()
+}
+
+impl DryRunRecord {
+    pub(super) fn of(plan: &RetainedExecutionPlan, notes: Vec<String>) -> Option<Self> {
+        Some(Self {
+            fingerprint: fingerprint(plan)?,
+            finished_at: format_unix_rfc3339(now_unix_secs()),
+            notes,
+        })
+    }
+}
+
+/// Plan on screen: the open review, or the plan of the Dry Run that just finished.
+pub(super) fn plan_on_screen(s: &BootstrapSessionState, hub: &LifecycleHubState) -> Option<RetainedExecutionPlan> {
+    s.review.as_ref().map(|r| plan_from_review(s, hub, r, false)).or_else(|| {
+        let dry_run = s.execution.as_ref().is_some_and(|e| e.dry_run && e.status == "succeeded");
+        s.retained_plan.clone().filter(|_| dry_run)
+    })
+}
+
+/// `dry_run` object of the status payload.
+pub(super) fn status_json(s: &BootstrapSessionState, plan: Option<&RetainedExecutionPlan>) -> Value {
+    s.dry_run.as_ref().map_or(Value::Null, |record| {
+        json!({
+            "finished_at": record.finished_at,
+            "matches_plan": plan.and_then(fingerprint).as_ref() == Some(&record.fingerprint),
+            "notes": record.notes,
+        })
+    })
+}

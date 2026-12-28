@@ -1,9 +1,10 @@
 //! Network checks before Dry Run for Lifecycle Hub `/setup`.
 //!
 //! - Preflight runs the read-only hub check and shows each line as a setup check.
-//! - "Prepare and test network" runs the reviewed deploy command with `--prepare-network`. It
+//! - The network test runs the reviewed deploy command with `--prepare-network`. It
 //!   creates the resource group, VNet, peering and route, then tests each channel from inside.
-//! - The decision gate needs that proof for a `udr` plan before a Dry Run or live run starts.
+//! - The test is recommended for a `udr` plan. A live run without that proof needs the operator's
+//!   explicit word. A Dry Run changes nothing in Azure, so it never needs the test.
 
 use super::resume::RetainedExecutionPlan;
 use super::*;
@@ -158,12 +159,11 @@ fn can_run_test(ctx: &BootstrapContext) -> bool {
     is_live_bootstrap_execute_enabled()
 }
 
-/// Refuses an approved plan whose network is not proven. Resume never reaches this gate.
+/// Reports a live plan whose network is not proven. Resume never reaches this gate.
 pub(super) fn check_decision_gate(
     ctx: &BootstrapContext,
     guard: &BootstrapSessionState,
     review: &Value,
-    acknowledged: bool,
 ) -> Result<(), &'static str> {
     let plan = resume::plan_from_review(guard, &ctx.hub, review, false);
     network_gate(
@@ -171,15 +171,12 @@ pub(super) fn check_decision_gate(
         &plan.egress,
         &plan_fingerprint(&plan),
         guard.network_test.record.as_ref(),
-        can_run_test(ctx),
-        acknowledged,
     )
 }
 
 /// `network_test` object of the status payload.
-pub(super) fn status_json(s: &BootstrapSessionState, hub: &LifecycleHubState) -> Value {
-    let plan = s.review.as_ref().map(|r| resume::plan_from_review(s, hub, r, false));
-    let current = plan.as_ref().map(plan_fingerprint);
+pub(super) fn status_json(s: &BootstrapSessionState, plan: Option<&RetainedExecutionPlan>) -> Value {
+    let current = plan.map(plan_fingerprint);
     let result = s.network_test.record.as_ref().map(|r| {
         json!({
             "status": r.status,
@@ -190,10 +187,10 @@ pub(super) fn status_json(s: &BootstrapSessionState, hub: &LifecycleHubState) ->
         })
     });
     json!({
-        "applies": plan.as_ref().is_some_and(|p| {
+        "applies": plan.is_some_and(|p| {
             p.network_access_mode != "public" && p.egress.configured_mode().is_some()
         }),
-        "required": plan.as_ref().is_some_and(|p| p.network_access_mode != "public" && p.egress.is_udr()),
+        "recommended": plan.is_some_and(|p| p.network_access_mode != "public" && p.egress.is_udr()),
         "can_run": is_live_bootstrap_execute_enabled(),
         "job": s.network_test.job,
         "result": result,
@@ -316,7 +313,7 @@ pub(super) fn cancel_running(ctx: &BootstrapContext, guard: &mut BootstrapSessio
     true
 }
 
-/// Starts "Prepare and test network" for the plan under review.
+/// Starts the network test for the plan under review.
 pub(super) fn handle_prepare_network(
     ctx: &Arc<BootstrapContext>,
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
@@ -455,7 +452,7 @@ pub(super) fn handle_prepare_network(
                     vnet_cidr,
                 });
                 s.message = String::from(match status {
-                    "pass" => "The network is ready and every required channel works. Continue with the Dry Run.",
+                    "pass" => "The network is ready and every required channel works. You can start the installation.",
                     "unverified" => "The network is ready, but the test could not prove every channel.",
                     _ => "The network test failed. Fix the failed checks and run the test again.",
                 });

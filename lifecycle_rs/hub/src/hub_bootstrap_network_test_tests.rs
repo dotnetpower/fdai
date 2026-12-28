@@ -101,7 +101,25 @@ impl Setup {
         panic!("network test did not finish");
     }
 
-    async fn dry_run(&self, plan: &Value, acknowledged: bool) -> (StatusCode, Value) {
+    async fn dry_run(&self, plan: &Value) -> (StatusCode, Value) {
+        self.decide(plan, false, false).await
+    }
+
+    /// Waits for the approved run and returns the status that the page shows then.
+    async fn finished(&self) -> Value {
+        for _ in 0..400 {
+            {
+                let s = self.ctx.session.read().unwrap();
+                if !s.is_busy() {
+                    return render_status_payload(&s, &self.ctx.hub);
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        panic!("the run did not finish");
+    }
+
+    async fn decide(&self, plan: &Value, live: bool, acknowledged: bool) -> (StatusCode, Value) {
         self.post(
             "/setup/api/decisions",
             json!({
@@ -110,11 +128,15 @@ impl Setup {
                 "review_id": plan["review"]["id"],
                 "digest": plan["review"]["digest"],
                 "confirmation": plan["review"]["confirmation_required"],
-                "execute_live": false,
+                "execute_live": live,
                 "acknowledge_unverified_network": acknowledged,
             }),
         )
         .await
+    }
+
+    fn logged(&self, text: &str) -> bool {
+        self.ctx.session.read().unwrap().logs.iter().any(|e| e.message.contains(text))
     }
 
     fn argv(&self) -> String {
@@ -148,15 +170,15 @@ fn line(id: &str, status: &str) -> String {
 }
 
 #[tokio::test]
-async fn udr_dry_run_needs_a_passing_test_for_the_same_plan() {
+async fn udr_deployment_needs_a_passing_test_or_the_word_of_the_operator() {
     let setup = Setup::new(&(line("hub-vnet", "pass") + &line("channel:mcr.microsoft.com", "pass")), true);
     let plan = setup.plan(json!({"console_allowed_cidrs": "203.0.113.0/24"})).await;
     assert_eq!(plan["review"]["target"]["hub_vnet_id"], HUB_ID);
     assert!(plan["review"]["target"]["console_allowed_cidrs"].is_null());
-    assert!(plan["network_test"]["required"].as_bool().unwrap());
+    assert!(plan["network_test"]["recommended"].as_bool().unwrap());
 
-    let (code, refused) = setup.dry_run(&plan, true).await;
-    assert_eq!((code, &refused["error"]), (StatusCode::CONFLICT, &json!("network_test_required")));
+    let (code, refused) = setup.decide(&plan, true, false).await;
+    assert_eq!((code, &refused["error"]), (StatusCode::CONFLICT, &json!("network_unverified_ack_required")));
 
     // It creates resources, so it needs the exact review and an explicit confirmation.
     let (code, refused) = setup.action("prepare_network", json!({"review_id": plan["review"]["id"]})).await;
@@ -180,12 +202,77 @@ async fn udr_dry_run_needs_a_passing_test_for_the_same_plan() {
     // A new plan with another region does not inherit the result; the first inputs still match it.
     let moved = setup.plan(json!({"region": "westus3"})).await;
     assert_eq!(moved["network_test"]["result"]["matches_plan"], false);
-    let (_, refused) = setup.dry_run(&moved, true).await;
-    assert_eq!(refused["error"], "network_test_required");
+    let (_, refused) = setup.decide(&moved, true, false).await;
+    assert_eq!(refused["error"], "network_unverified_ack_required");
     let again = setup.plan(json!({})).await;
-    let (code, started) = setup.dry_run(&again, false).await;
+    let (code, started) = setup.decide(&again, true, false).await;
     assert_eq!(code, StatusCode::OK, "{started}");
     assert_eq!(started["last_decision"]["egress_mode"], "udr");
+    assert!(!setup.logged("without a passed network test"));
+}
+
+#[tokio::test]
+async fn an_untested_network_can_be_deployed_and_the_log_says_so() {
+    let setup = Setup::new("", true);
+    let plan = setup.plan(json!({})).await;
+    let (code, started) = setup.decide(&plan, true, true).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    assert_eq!(started["execution"]["dry_run"], false);
+    assert!(setup.logged("without a passed network test"));
+    assert!(!setup.argv().contains("--prepare-network"));
+}
+
+#[tokio::test]
+async fn a_dry_run_needs_no_test_and_stays_valid_for_the_same_values() {
+    let setup = Setup::new(&line("channel:mcr.microsoft.com", "pass"), true);
+    let plan = setup.plan(json!({"observe_scope": "rg", "resource_tags": "team=ops", "vnet_cidr": "10.20.0.0/24"})).await;
+    assert_eq!(plan["review"]["target"]["observe_scope"], "rg");
+    assert!(plan["dry_run"].is_null());
+    let (code, started) = setup.dry_run(&plan).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    let done = setup.finished().await;
+    assert_eq!((&done["phase"], &done["dry_run"]["matches_plan"]), (&json!("unverified"), &json!(true)));
+    // The result page still knows that this plan has a network to test.
+    assert_eq!((&done["network_test"]["applies"], &done["network_test"]["recommended"]), (&json!(true), &json!(true)));
+
+    // An empty request plans the saved values again.
+    let (code, again) = setup.action("install", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{again}");
+    assert_eq!(again["review"]["target"], plan["review"]["target"]);
+    assert!(again["execution"].is_null());
+    assert_eq!(again["dry_run"]["matches_plan"], true);
+    let tested = setup.test_network(&again).await;
+    assert_eq!(tested["dry_run"]["matches_plan"], true);
+
+    let moved = setup.plan(json!({"region": "westus3"})).await;
+    assert_eq!(moved["dry_run"]["matches_plan"], false);
+    let (code, reset) = setup.action("reset", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{reset}");
+    assert!(reset["dry_run"].is_null());
+}
+
+#[tokio::test]
+async fn an_expired_plan_can_be_made_again_with_the_saved_values() {
+    let setup = Setup::new(&line("channel:mcr.microsoft.com", "pass"), true);
+    let plan = setup.plan(json!({"vnet_cidr": "10.20.0.0/24"})).await;
+    setup.test_network(&plan).await;
+    let (_, busy) = setup.action("install", json!({})).await;
+    assert_eq!(busy["error"], "review_already_pending");
+    let (_, busy) = setup.action("install", json!({"replaces_review_id": "review-other"})).await;
+    assert_eq!(busy["error"], "review_already_pending");
+    let (code, plan) = setup.action("install", json!({"replaces_review_id": plan["review"]["id"]})).await;
+    assert_eq!(code, StatusCode::OK, "{plan}");
+    setup.ctx.session.write().unwrap().review_expires_at_unix = Some(now_unix_secs() - 1);
+    let (code, again) = setup.action("install", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{again}");
+    assert_eq!(again["review"]["target"], plan["review"]["target"]);
+    assert_eq!(again["network_test"]["result"]["matches_plan"], true);
+    assert_ne!(again["review"]["id"], plan["review"]["id"]);
+
+    // An expired plan can also be declined to edit the values. The test result stays.
+    setup.ctx.session.write().unwrap().review_expires_at_unix = Some(now_unix_secs() - 1);
+    let edited = setup.plan(json!({"vnet_cidr": "10.20.0.0/24"})).await;
+    assert_eq!(edited["network_test"]["result"]["matches_plan"], true);
 }
 
 #[tokio::test]
@@ -220,7 +307,7 @@ async fn read_scope_is_validated_reviewed_and_part_of_the_digest() {
     let cli = picked["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap();
     assert!(cli.contains(&format!(" --observe-scope selected --observe-targets {id}/rg-app")), "{cli}");
 
-    let (code, started) = setup.dry_run(&picked, true).await;
+    let (code, started) = setup.dry_run(&picked).await;
     assert_eq!(code, StatusCode::OK, "{started}");
     assert_eq!(started["last_decision"]["observe_scope"], "selected");
 }
@@ -265,15 +352,17 @@ async fn failed_and_unproven_tests_are_not_a_pass() {
     let tested = setup.test_network(&plan).await;
     assert_eq!(tested["network_test"]["result"]["status"], "fail");
     assert_eq!(tested["phase"], "review");
-    let (_, refused) = setup.dry_run(&plan, true).await;
+    let (_, refused) = setup.decide(&plan, true, false).await;
     assert_eq!(refused["error"], "network_test_failed");
+    let (code, _) = setup.decide(&plan, true, true).await;
+    assert_eq!(code, StatusCode::OK);
 
     let setup = Setup::new(&(line("channel-probe", "unverified") + "exit 1"), true);
     let plan = setup.plan(json!({})).await;
     setup.test_network(&plan).await;
-    let (_, refused) = setup.dry_run(&plan, false).await;
+    let (_, refused) = setup.decide(&plan, true, false).await;
     assert_eq!(refused["error"], "network_unverified_ack_required");
-    let (code, _) = setup.dry_run(&plan, true).await;
+    let (code, _) = setup.decide(&plan, true, true).await;
     assert_eq!(code, StatusCode::OK);
 }
 
@@ -320,14 +409,12 @@ async fn hub_peering_handoff_is_shown_with_the_failed_test() {
 }
 
 #[tokio::test]
-async fn without_live_execution_the_operator_must_accept_an_untested_network() {
+async fn without_live_execution_only_the_dry_run_is_left() {
     let setup = Setup::new("", false);
     let plan = setup.plan(json!({})).await;
     let (code, refused) = setup.action("prepare_network", confirmed(&plan)).await;
     assert_eq!((code, &refused["error"]), (StatusCode::CONFLICT, &json!("network_test_needs_live_execution")));
-    let (_, refused) = setup.dry_run(&plan, false).await;
-    assert_eq!(refused["error"], "network_unverified_ack_required");
-    let (code, _) = setup.dry_run(&plan, true).await;
+    let (code, _) = setup.dry_run(&plan).await;
     assert_eq!(code, StatusCode::OK);
 }
 
@@ -337,7 +424,7 @@ async fn cancel_stops_the_test_and_keeps_the_review() {
     let plan = setup.plan(json!({})).await;
     let (code, _) = setup.action("prepare_network", confirmed(&plan)).await;
     assert_eq!(code, StatusCode::OK);
-    let (_, busy) = setup.dry_run(&plan, true).await;
+    let (_, busy) = setup.dry_run(&plan).await;
     assert_eq!(busy["error"], "execution_already_running");
     let (code, stopped) = setup.action("cancel", json!({})).await;
     assert_eq!(code, StatusCode::OK);
@@ -373,7 +460,7 @@ async fn install_rules_for_public_existing_and_nat() {
     let details = nat["review"]["details"].to_string();
     assert!(details.contains("--network-mode private-backends --egress-mode nat"), "{details}");
     assert!(details.contains("(internal HTTPS") && details.contains("one egress public IP"), "{details}");
-    let (code, _) = setup.dry_run(&nat, false).await;
+    let (code, _) = setup.dry_run(&nat).await;
     assert_eq!(code, StatusCode::OK);
 }
 
@@ -475,7 +562,7 @@ async fn selected_subscription_reaches_every_plan_value_and_voids_the_previous_c
 
     setup.test_network(&second).await;
     assert!(setup.argv().lines().last().unwrap().contains(&format!("--subscription {TARGET}")), "{}", setup.argv());
-    let (code, started) = setup.dry_run(&second, false).await;
+    let (code, started) = setup.dry_run(&second).await;
     assert_eq!(code, StatusCode::OK, "{started}");
     assert_eq!(started["subscription_locked"], true);
     for _ in 0..200 {

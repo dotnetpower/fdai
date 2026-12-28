@@ -293,6 +293,7 @@ pub(super) fn void_checks_if_target_changed(s: &mut BootstrapSessionState, previ
     s.review_expires_at_unix = None;
     s.permissions_probe = None;
     s.network_test = network_test::NetworkTestState::default();
+    s.dry_run = None;
     if s.phase == "review" {
         s.phase = String::from("idle");
         s.request_id = None;

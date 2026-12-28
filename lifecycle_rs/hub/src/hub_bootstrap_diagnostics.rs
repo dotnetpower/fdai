@@ -1585,6 +1585,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     let console_dns_link_cli = ready_actuals.as_ref().and_then(|a| a.hub_dns_link_cli.clone());
     let console_owner_handoff = ready_actuals.and_then(|a| a.owner_role_handoff);
     let build = crate::hub_build_info();
+    let plan_on_screen = dry_run::plan_on_screen(s, st);
     json!({
         "phase": s.phase,
         "csrf_token": s.csrf_token,
@@ -1629,7 +1630,8 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         "console_dns_link_cli": console_dns_link_cli,
         "execution": s.execution,
         "bind_execution": s.bind_execution,
-        "network_test": network_test::status_json(s, st),
+        "network_test": network_test::status_json(s, plan_on_screen.as_ref()),
+        "dry_run": dry_run::status_json(s, plan_on_screen.as_ref()),
         "target_subscription_id": s.target_subscription().0,
         "subscriptions": accounts::known_subscriptions(s),
         "subscription_locked": s.retained_plan.is_some(),

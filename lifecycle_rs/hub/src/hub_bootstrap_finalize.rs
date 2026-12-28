@@ -250,6 +250,7 @@ pub(super) fn merge_result_fields(live: &mut BootstrapSessionState, next: Bootst
     live.last_failure_diagnosis = next.last_failure_diagnosis;
     live.restored_checkpoint = next.restored_checkpoint;
     live.hub_entra_bound = next.hub_entra_bound;
+    live.dry_run = next.dry_run;
     for entry in next.logs.into_iter().filter(|e| e.seq > base_log_seq) {
         live.push_log(&entry.level, &entry.stage, &entry.message);
     }
@@ -332,6 +333,10 @@ pub(super) fn apply_job_outcome(
             exec.failed_stage = failed_st;
         }
     }
+    if dry_run {
+        // A Dry Run that finds a problem takes the place of an earlier clean one.
+        s.dry_run = None;
+    }
     for note in &result_notes {
         s.push_log("warn", "execute", note);
     }
@@ -386,6 +391,7 @@ pub(super) fn apply_job_outcome(
         s.console_url = parsed_url;
         s.error_code = None;
         if dry_run {
+            s.dry_run = super::dry_run::DryRunRecord::of(plan, result_notes);
             s.message = format!(
                 "Dry-run plan verified ({} + {} in {region}). No Azure resources were modified. Set FDAI_BOOTSTRAP_EXECUTE=1 with execute_live=true to apply.",
                 plan.runtime_platform, plan.database_placement

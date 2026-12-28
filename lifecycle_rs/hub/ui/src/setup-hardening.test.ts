@@ -47,8 +47,8 @@ interface SetupHelpers {
   observeInputError(observe: Record<string, string>): string;
   shortenResourceName(name: string, maxLen: number, hyphens: boolean): string;
   onlyHubCandidate(vnets: unknown[], nextHopIp: string, truncated: boolean): { id: string } | null;
-  networkTestView(test: unknown, acknowledged?: boolean): {
-    visible: boolean; running: boolean; canRun: boolean; canAck: boolean; blocked: boolean; labelKey: string; phase: string; checks: unknown[]; vnetCidr: string;
+  networkTestView(test: unknown): {
+    visible: boolean; running: boolean; passed: boolean; canRun: boolean; recommended: boolean; needsAck: boolean; labelKey: string; phase: string; checks: unknown[]; vnetCidr: string;
   };
   withTestedVnetRange(wl: unknown, vnetCidr: string): { subnet_plan: { vnet_cidr: string } };
   privateAccess(message: unknown, url: unknown): { isPrivate: boolean; zone: string };
@@ -312,13 +312,13 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
     expect(SETUP_JS).toContain('} else {\n      payload.database_placement = "postgres-flex";');
   });
 
-  it("hydrates Step 2 controls from guided_profile and locks dryrun-proceed-live to verified dry-run state (P0-16)", () => {
+  it("hydrates Step 2 controls from guided_profile and leaves the values after a dry run to the server (P0-16)", () => {
     expect(SETUP_JS).toContain("installTargetManuallyEdited");
     expect(SETUP_JS).toContain("runtimeManuallyEdited");
     expect(SETUP_JS).toContain("dbManuallyEdited");
     expect(SETUP_JS).toContain("editionManuallyEdited");
     expect(SETUP_JS).toContain("syncGuidedProfileControls()");
-    expect(SETUP_JS).toContain("hydrateControlsFromVerifiedDryRun()");
+    expect(SETUP_JS).toContain('await action("install", old ? { replaces_review_id: old } : {});');
   });
 
   it("allows 300 KiB POST body for setup actions (Stencil JSON) while keeping 16 KiB cap elsewhere (P1-10)", () => {
@@ -457,21 +457,17 @@ describe("private network setup", () => {
     expect(stageGroups(8, states).map((g: { state: string }) => g.state)).toEqual(["completed", "active", "pending", "pending"]);
   });
 
-  it("opens the Dry Run only for a pass or an acknowledged unverified result", () => {
-    const base = { applies: true, required: true, can_run: true, job: null, result: null };
+  it("recommends the network test and asks for a word only without its proof", () => {
+    const base = { applies: true, recommended: true, can_run: true, job: null, result: null };
     const result = (status: string, matches = true) => ({ ...base, result: { status, matches_plan: matches, checks: [{ id: "x" }] } });
-    expect(networkTestView(undefined)).toMatchObject({ visible: false, blocked: false });
-    expect(networkTestView(base, true)).toMatchObject({ blocked: true, canAck: false, labelKey: "networkTestNone" });
-    expect(networkTestView({ ...base, can_run: false })).toMatchObject({ blocked: true, canAck: true });
-    expect(networkTestView({ ...base, can_run: false }, true).blocked).toBe(false);
-    expect(networkTestView(result("pass"))).toMatchObject({ blocked: false, phase: "ready" });
-    expect(networkTestView(result("fail"), true)).toMatchObject({ blocked: true, canAck: false, phase: "failed" });
-    expect(networkTestView(result("unverified")).blocked).toBe(true);
-    expect(networkTestView(result("unverified"), true).blocked).toBe(false);
-    expect(networkTestView(result("someday-new"))).toMatchObject({ blocked: true, labelKey: "networkTestUnverified" });
-    expect(networkTestView(result("pass", false), true)).toMatchObject({ blocked: true, checks: [], labelKey: "networkTestStale" });
-    expect(networkTestView({ ...result("pass"), job: { status: "running" } }).blocked).toBe(true);
-    expect(networkTestView({ ...base, required: false }).blocked).toBe(false);
+    expect(networkTestView(undefined)).toMatchObject({ visible: false, needsAck: false });
+    expect(networkTestView(base)).toMatchObject({ needsAck: true, labelKey: "networkTestNone" });
+    expect(networkTestView(result("pass"))).toMatchObject({ needsAck: false, passed: true, phase: "ready" });
+    expect(networkTestView(result("fail"))).toMatchObject({ needsAck: true, phase: "failed" });
+    expect(networkTestView(result("someday-new"))).toMatchObject({ needsAck: true, labelKey: "networkTestUnverified" });
+    expect(networkTestView(result("pass", false))).toMatchObject({ needsAck: true, passed: false, checks: [], labelKey: "networkTestStale" });
+    expect(networkTestView({ ...result("pass"), job: { status: "running" } })).toMatchObject({ running: true, passed: false });
+    expect(networkTestView({ ...base, recommended: false }).needsAck).toBe(false);
     const withRange = (matches: boolean) => ({ ...base, result: { ...result("pass", matches).result, vnet_cidr: "172.27.0.0/24" } });
     expect(networkTestView(withRange(true)).vnetCidr).toBe("172.27.0.0/24");
     expect(networkTestView(withRange(false)).vnetCidr).toBe("");

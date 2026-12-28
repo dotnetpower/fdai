@@ -281,11 +281,11 @@ test("exact plan remains inert text and binds exact digest and confirmation inte
   await page.locator("#review-tech-details > summary").click();
   await expect(page.locator("#review-details")).toContainText("<img src=x onerror=alert(1)>");
   await expect(page.locator("#review-details img")).toHaveCount(0);
-  await expect(page.locator("#approve")).toBeEnabled();
+  await expect(page.locator("#dryrun-start")).toBeEnabled();
   const firstDetail = await page.locator("#review-details li").first().elementHandle();
   await app.refresh();
   expect(await firstDetail!.evaluate(node => node === document.querySelector("#review-details li"))).toBe(true);
-  await page.locator("#approve").click();
+  await page.locator("#dryrun-start").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({
     request_id: "request-1", review_id: review.id, digest: review.digest,
@@ -293,25 +293,47 @@ test("exact plan remains inert text and binds exact digest and confirmation inte
   });
 });
 
-test("a revised digest clears live confirmation and expired reviews fail closed", async ({ page }) => {
+test("a revised plan closes the open question, and an expired plan can be made again or edited", async ({ page }) => {
   const review = exactReview();
   const liveState = { ...idle(), telemetry: { execute_live_enabled: true }, phase: "review", request_id: "request-1", review };
   const app = await fixture(page, liveState);
   await app.open();
-  await page.locator("#exec-mode-live-card").click();
-  await expect(page.locator("#live-confirm-row")).toBeVisible();
-  await expect(page.locator("#approve")).toBeDisabled();
-  await page.locator("#live-confirm-check").check();
+  await expect(page.locator("#decision-form")).toBeHidden();
+  await page.locator("#deploy-open").click();
+  await expect(page.locator("#deploy-ask-title")).toBeFocused();
   await expect(page.locator("#approve")).toBeEnabled();
+  await app.refresh();
+  await expect(page.locator("#decision-form")).toBeVisible();
   app.set({ ...liveState, review: { ...review, digest: "sha256:changed" } });
   await app.refresh();
-  await expect(page.locator("#live-confirm-check")).not.toBeChecked();
-  await expect(page.locator("#approve")).toBeDisabled();
+  await expect(page.locator("#decision-form")).toBeHidden();
+  expect(app.posts).toHaveLength(0);
+
+  // The plan runs out while the page is open: the question closes without a request to the server.
+  app.set({ ...liveState, review: { ...review, digest: "sha256:short", expires_at: new Date(Date.now() + 4000).toISOString() } });
+  await app.refresh();
+  await page.locator("#deploy-open").click();
+  await expect(page.locator("#expired")).toBeVisible({ timeout: 10_000 });
+  await expect(page.locator("#decision-form")).toBeHidden();
+  await expect(page.locator("#review-heading")).toHaveText("The installation plan has expired");
+  for (const id of ["#deploy-open", "#dryrun-start"]) await expect(page.locator(id)).toBeDisabled();
+  await expect(page.locator("#deploy-note")).toHaveText("You can deploy after you create the plan again.");
+
+  app.set({ ...liveState, review: { ...review, id: "review-again" } });
+  await page.locator("#replan").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toEqual({ action: "install", payload: { replaces_review_id: review.id } });
+  await expect(page.locator("#expired")).toBeHidden();
+  await expect(page.locator("#review-heading")).toBeFocused();
+  await expect(page.locator("#deploy-open")).toBeEnabled();
+
   app.set({ ...liveState, review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
   await app.refresh();
-  await expect(page.locator("#expired")).toBeVisible();
-  await expect(page.locator("#approve")).toBeDisabled();
-  expect(app.posts).toHaveLength(0);
+  app.set(idle());
+  await page.locator("#expired-edit").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({ approved: false, review_id: review.id });
+  await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
 });
 
 test("decline has no confirmation requirement and is bound to the exact review", async ({ page }) => {
@@ -393,17 +415,17 @@ test("lost status disables approval and invalid status cannot become readiness",
   const review = exactReview();
   const app = await fixture(page, { ...idle(), phase: "review", request_id: "request-1", review });
   await app.open();
-  await expect(page.locator("#approve")).toBeEnabled();
+  await expect(page.locator("#dryrun-start")).toBeEnabled();
   app.set({ phase: "ready", deployment_ready: true, console_url: "https://console.example.invalid/" });
   await app.refresh();
   await expect(page.getByRole("alert")).toContainText("invalid status");
-  await expect(page.locator("#approve")).toBeDisabled();
+  await expect(page.locator("#dryrun-start")).toBeDisabled();
   await expect(page.locator("#console-link")).not.toHaveAttribute("href");
   app.set({ ...idle(), phase: "review", request_id: "request-1", review });
   await app.refresh();
   app.failStatus();
   await app.refresh();
-  await expect(page.locator("#approve")).toBeDisabled();
+  await expect(page.locator("#dryrun-start")).toBeDisabled();
   await expect(page.locator("#phase")).toHaveText("Status unavailable");
   expect(app.posts).toHaveLength(0);
 });
@@ -497,8 +519,8 @@ test("constrained and mobile viewports retain controls, Korean scope and no over
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
     await expect(page.locator("#review-section")).toBeVisible();
     await expect(page.locator(".scope-notes")).toBeVisible();
-    await expect(page.locator("#approve")).toBeEnabled();
-    for (const selector of ["#approve", "#decline", "#refresh", "#locale"]) {
+    await expect(page.locator("#dryrun-start")).toBeEnabled();
+    for (const selector of ["#dryrun-start", "#decline", "#refresh", "#locale"]) {
       const box = await page.locator(selector).boundingBox();
       expect(box!.height).toBeGreaterThanOrEqual(44);
     }
@@ -759,7 +781,7 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   await app.refresh();
   await expect(page.locator("#step-panel-3")).toBeVisible();
   await expect(page.locator("#provision-progress")).toBeHidden();
-  await expect(page.locator("#dryrun-mode-banner")).toBeVisible();
+  await expect(page.locator("#dryrun-live-hint")).toBeVisible();
   await expect(page.locator("#review-target-rg")).toHaveText("rg-fdai-custom-prod");
 
   // Korean mode fully localizes review heading/details, hides redundant status/perm chrome, and keeps digest collapsed.
@@ -854,7 +876,7 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   await expect(page.locator("#install")).toBeEnabled();
 });
 
-test("dry-run completion renders dedicated summary card instead of crash-recovery UI", async ({ page }) => {
+test("a finished dry run keeps the plan on screen instead of crash-recovery UI", async ({ page }) => {
   const dryRunState = {
     ...idle(),
     phase: "unverified",
@@ -881,14 +903,14 @@ test("dry-run completion renders dedicated summary card instead of crash-recover
   const app = await fixture(page, dryRunState);
   await app.open();
   await page.locator("#locale").selectOption("ko");
-  await expect(page.locator("#dry-run-section")).toBeVisible();
-  await expect(page.locator("#dryrun-heading")).toHaveText("드라이런 검증 완료");
-  await expect(page.locator("#dryrun-rg")).toHaveText("rg-fdai-aca-westus3-demo");
+  await expect(page.locator("#review-section")).toBeVisible();
+  await expect(page.locator("#dryrun-row")).toHaveAttribute("data-state", "done");
+  await expect(page.locator("#dryrun-stat")).toHaveText("문제 없음 · Azure 변경 0건");
   await expect(page.locator("#recovery-section")).toBeHidden();
   await expect(page.locator("#status-section")).toBeHidden();
   await expect(page.locator("#perm-strip")).toBeHidden();
   await expect(page.locator("#dryrun-live-hint")).toBeVisible();
-  await expect(page.locator("#dryrun-proceed-live")).toBeHidden();
+  await expect(page.locator("#deploy-open")).toBeHidden();
 
   // "Inspect verification logs" opens the masked support log, which says when no log is available.
   await page.locator("#dryrun-view-logs").click();
@@ -918,10 +940,10 @@ test("dry-run completion renders dedicated summary card instead of crash-recover
   expect(diagLayout.scopeCard && diagLayout.scopePara).toBeTruthy();
   expect(diagLayout.scopePara!.width).toBeGreaterThanOrEqual(diagLayout.scopeCard!.width - 48);
 
-  // When server live execution is enabled, Proceed to live deploy CTA replaces the CLI restart hint.
+  // When server live execution is enabled, the deploy button replaces the CLI restart hint.
   app.set({ ...dryRunState, telemetry: { ...dryRunState.telemetry, execute_live_enabled: true } });
   await app.refresh();
-  await expect(page.locator("#dryrun-proceed-live")).toBeVisible();
+  await expect(page.locator("#deploy-open")).toBeVisible();
   await expect(page.locator("#dryrun-live-hint")).toBeHidden();
 });
 
@@ -1305,6 +1327,9 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
     },
   });
   await app.refresh();
+  await expect(page.locator("#launch-network")).toHaveText("10.20.0.0/24 · Hub route, no public IP");
+  await expect(page.locator("#review-target-grid")).toBeHidden();
+  await page.locator("#review-target-details > summary").click();
   await expect(page.locator("#review-target-grid")).toBeVisible();
   const geometry = await page.evaluate(() => {
     const rg = document.querySelector("#review-target-grid .rt-rg")?.getBoundingClientRect();
@@ -1742,7 +1767,7 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   expect(strippedSearch).toContain("region=japaneast");
 
   // 5. Verified dry-run (`phase: "unverified"`, `execution.dry_run: true`):
-  //    (a) clicking #dryrun-proceed-live must preserve a custom RG instead of sending ""
+  //    (a) deploying after it asks for the same plan again and never sends an empty RG
   //    (b) opening /setup?fresh=1 also resets a finished dry-run cleanly into Step 2.
   const dryRunCustomRgState = {
     ...idle(),
@@ -1810,11 +1835,10 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
     });
   });
   await page.goto(`${origin}/setup`);
-  await expect(page.locator("#dryrun-proceed-live")).toBeVisible();
-  await page.locator("#dryrun-proceed-live").click();
+  await expect(page.locator("#deploy-open")).toBeVisible();
+  await page.locator("#deploy-open").click();
   await expect.poll(() => dryRunActions.length).toBe(1);
-  expect(dryRunActions[0].action).toBe("install");
-  expect((dryRunActions[0].payload as Record<string, unknown>).resource_group).not.toBe("");
+  expect(dryRunActions[0]).toEqual({ action: "install", payload: {} });
 
   await page.goto(`${origin}/setup?fresh=1&region=eastus`);
   await expect.poll(() => dryRunFreshResetSeen).toBe(true);
@@ -1993,10 +2017,10 @@ test("the live run keeps the scope of its dry run when the page was opened again
   });
   app.setObserveOptions({ ...noObserveOptions, installed_state: "ready", installed });
   await app.open();
-  await page.locator("#dryrun-proceed-live").click();
+  await page.locator("#deploy-open").click();
   await expect.poll(() => app.posts.length).toBe(1);
-  // The live run uses the scope of the dry run, not the one of the existing installation.
-  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { observe_scope: "management-group" } });
+  // The server keeps the scope of the dry run. The page must not send the one of the existing installation.
+  expect(app.posts[0].body).toEqual({ action: "install", payload: {} });
 });
 
 test("a scope that could not be read is said, and the default stays usable", async ({ page }) => {
@@ -2106,9 +2130,10 @@ test("installing again over an installation with generated names reaches the liv
     execution: { job_id: "job-dry", status: "succeeded", dry_run: true, exit_code: 0, install_target: "console", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "westus3", resource_group: "demo9-fdai-rg-prod", completed_stages: [], skipped_stages: [], stage_timings: [] },
   });
   await app.refresh();
-  await page.locator("#dryrun-proceed-live").click();
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { vnet_cidr: "10.157.204.0/24", naming: { org_code: "demo9" } } });
+  await page.locator("#deploy-open").click();
   await expect.poll(() => app.posts.length).toBe(2);
-  expect(app.posts[1].body).toMatchObject({ action: "install", payload: { vnet_cidr: "10.157.204.0/24", naming: { org_code: "demo9" } } });
+  expect(app.posts[1].body).toEqual({ action: "install", payload: {} });
 });
 
 test("operator picks the hub VNet and next hop that the search found", async ({ page }) => {
@@ -2299,7 +2324,7 @@ test("a failed range check stops the network test, and checks of the previous ta
     { id: "network:address-overlap", label: "Address ranges", status: "fail", detail: "10.1.0.0/24 overlaps 10.1.0.0/24." },
   ];
   const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
-  const network_test = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null };
+  const network_test = { applies: true, recommended: true, can_run: true, job: null, result: null, diagnosis: null };
   const state = (cidr: string) => ({
     ...idle(), phase: "review", request_id: "req-net", review, network_test,
     guided_profile: { ...guidedProfile, network_access_mode: "private-backends", vnet_cidr: cidr, ...udr },
@@ -2307,8 +2332,9 @@ test("a failed range check stops the network test, and checks of the previous ta
   const app = await fixture(page, state("10.1.0.0/24"), { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks });
   await app.open();
   await expect(page.locator("#network-test-help")).toContainText("Fix the failed checks below in Step 2");
-  await expect(page.locator("#network-test-list")).toContainText("10.1.0.0/24 overlaps");
+  await expect(page.locator("#network-test-blocked")).toContainText("10.1.0.0/24 overlaps");
   await expect(page.locator("#network-test-run")).toBeHidden();
+  await expect(page.locator("#network-test-edit")).toBeVisible();
   await expect(page.locator("#preflight-list")).toContainText("rg-old");
 
   // The next check takes a while. Until it ends, no command names the previous target.
@@ -2329,7 +2355,7 @@ test("a failed range check stops the network test, and checks of the previous ta
 test("a connection error that disappears again stays in the log", async ({ page }) => {
   const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
   const network_test = {
-    applies: true, required: true, can_run: true, result: null, diagnosis: null,
+    applies: true, recommended: true, can_run: true, result: null, diagnosis: null,
     job: { job_id: "job-net", status: "running", started_at: new Date().toISOString() },
     progress: { step: "probe", steps: ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"], checks: [] },
   };
@@ -2356,87 +2382,112 @@ test("a connection error that disappears again stays in the log", async ({ page 
   await expect(rows).toHaveText([/Cannot contact the local Hub/, /is back after/, /Hub started again/], { timeout: 10_000 });
 });
 
-test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
-  const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
-  const network = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;
+test("the network test is recommended, creates resources only after confirmation and can be skipped", async ({ page }) => {
+  const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", region: "westus3", network_access_mode: "private-backends", ...udr } };
+  const network = { applies: true, recommended: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;
   const state = (networkTest: Record<string, unknown>) => ({
-    ...idle(), phase: "review", request_id: "req-net", review, network_test: { ...network, ...networkTest },
+    ...idle(), phase: "review", request_id: "req-net", review, network_test: { ...network, ...networkTest }, telemetry: { execute_live_enabled: true },
     guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr },
   });
   const app = await fixture(page, state({}));
   await app.open();
-  const approve = page.locator("#approve");
-  const badge = page.locator("#network-test-badge");
+  const deploy = page.locator("#deploy-open");
+  const stat = page.locator("#network-test-badge");
   const run = page.locator("#network-test-run");
+  const note = page.locator("#deploy-note");
+  const ask = page.locator("#network-test-ask");
   await expect(page.locator("#review-target-network")).toContainText("10.9.0.4");
-  await expect(badge).toHaveText("Not tested");
-  await expect(approve).toBeDisabled();
-  await expect(run).toBeDisabled();
+  await expect(page.locator("#network-test-tag")).toHaveText("Recommended");
+  await expect(page.locator("#dryrun-tag")).toHaveText("Optional");
+  await expect(page.locator("#checks-note")).toHaveText("You can skip these and deploy now");
+  await expect(note).toContainText("The network has not been tested.");
+  // The recommended action is the filled button, and nothing is locked.
+  await expect(run).not.toHaveClass(/secondary/);
+  await expect(deploy).toHaveClass(/secondary/);
+  for (const button of [run, deploy, page.locator("#dryrun-start")]) await expect(button).toBeEnabled();
+
+  // Deploying without the test asks once more and offers the test first.
+  await deploy.click();
+  await expect(page.locator("#deploy-ask-title")).toHaveText("Deploy without the network test?");
+  await expect(page.locator("#deploy-ask-text")).toContainText("rg-spoke (westus3) under the subscription Spoke");
+  await page.locator("#deploy-dismiss").click();
+  await expect(deploy).toBeFocused();
+  await deploy.click();
+  await page.locator("#deploy-test-first").click();
+  await expect(page.locator("#decision-form")).toBeHidden();
+  await expect(page.locator("#network-test-confirm-text")).toBeFocused();
   await expect(page.locator("#network-test-confirm-text")).toContainText("rg-spoke");
-  await page.locator("#network-test-confirm").check();
+  expect(app.posts).toHaveLength(0);
+
   const reached = { id: "network:channel:ghcr.io", label: "Outbound channel: ghcr.io", label_ko: "아웃바운드 채널: ghcr.io", status: "pass", detail: "ok" };
   const steps = ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"];
   app.set(state({ job: { status: "running", started_at: new Date().toISOString() }, progress: { steps, step: "channels", checks: [reached] } }));
-  await run.click();
+  await page.locator("#network-test-approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "prepare_network", payload: { review_id: "review-foundation", confirm_create_resources: true } });
-  await expect(badge).toHaveText("Testing");
-  await expect(approve).toBeDisabled();
-  await expect(page.locator("#decline")).toBeDisabled();
+  await expect(stat).toHaveText("Testing · step 8 of 9");
+  await expect(page.locator("#network-test-now")).toContainText("Reach every required address from inside (up to 3 minutes)");
+  for (const id of ["#deploy-open", "#dryrun-start", "#decline"]) await expect(page.locator(id)).toBeDisabled();
+  await expect(note).toContainText("To deploy now, stop the test.");
   await expect(page.locator("#network-test-stop")).toBeVisible();
+  await expect(ask).toBeHidden();
+  await expect(page.locator("#network-log-slot #live-console")).toBeHidden();
+  await page.locator("#network-test-live > summary").click();
+  await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
   await expect(page.locator("#network-test-steps li")).toHaveCount(9);
   await expect(page.locator('#network-test-steps li[data-state="done"]')).toHaveCount(7);
-  await expect(page.locator('#network-test-steps li[aria-current="step"]')).toHaveText("Reach every required address from inside (up to 3 minutes)");
-  // The live log sits beside the running step while the test works.
-  await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
-  await expect(page.locator("#live-console-now")).toContainText("Reach every required address from inside");
   await expect(page.locator("#network-test-list li")).toHaveText([/ghcr\.io · Pass/]);
-  await expect(page.locator("#network-test-confirm-row")).toBeHidden();
 
   // The page polls while the test runs, so the result appears without a refresh.
   const failed = { id: "network:channel:mcr.microsoft.com", label: "Outbound channel: mcr.microsoft.com", label_ko: "아웃바운드 채널: mcr.microsoft.com", status: "fail", detail: "timeout" };
   const denied = { id: "network:hub-peering-permission", label: "Peering permission on the hub", label_ko: "허브 피어링 권한", status: "warn", detail: "This account cannot run Microsoft.Network/virtualNetworks/virtualNetworkPeerings/write on the hub." };
   app.set(state({
-    job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed, failed, denied] },
+    job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed, reached, denied] },
     diagnosis: { category: "azure_network_handoff_required", error_detail: "(LinkedAuthorizationFailed) denied", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
   }));
-  await expect(badge).toHaveText("Failed");
-  await expect(page.locator("#network-test-list li")).toHaveText([/mcr\.microsoft\.com · Failed/, /mcr\.microsoft\.com · Failed/, /hub · Warning/]);
-  // A long permission name wraps inside its column instead of leaving the card.
-  expect(await page.locator("#network-test-list").evaluate(list => list.scrollWidth <= list.clientWidth)).toBe(true);
-  await expect(page.locator("#network-test-error-code")).toHaveText("(LinkedAuthorizationFailed) denied");
+  await expect(stat).toHaveText("The firewall blocks 1 address");
+  await expect(page.locator("#network-test-help")).toHaveText("The hub side is missing.");
+  await expect(page.locator("#network-test-blocked li")).toHaveText(["mcr.microsoft.comtimeout"]);
+  await expect(page.locator("#network-test-results-summary")).toHaveText("Test results (Passed 1 · Warning 1 · Failed 1)");
+  await expect(page.locator("#network-copy-blocked")).toBeVisible();
   await expect(page.locator("#network-test-handoff-code")).toHaveText("az network vnet peering create");
-  await expect(page.locator("#network-ack-row")).toBeHidden();
-  await expect(approve).toBeDisabled();
+  await expect(note).toContainText("will probably fail");
+  // A long permission name wraps inside its column instead of leaving the card.
+  await page.locator("#network-test-results > summary").click();
+  expect(await page.locator("#network-test-list").evaluate(list => list.scrollWidth <= list.clientWidth)).toBe(true);
+  // A failure without a blocked address shows the error of Azure instead.
+  app.set(state({ job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [{ ...denied, status: "fail" }] }, diagnosis: { error_detail: "(LinkedAuthorizationFailed) denied", remediation: "Ask an administrator." } }));
+  await app.refresh();
+  await expect(stat).toHaveText("Failed");
+  await expect(page.locator("#network-test-error-code")).toHaveText("(LinkedAuthorizationFailed) denied");
+  // The operator can still deploy, with a word that says what they accept.
+  await expect(deploy).toHaveText("Deploy anyway");
+  await deploy.click();
+  await expect(page.locator("#deploy-ask-title")).toHaveText("Deploy with a known problem?");
+  await page.locator("#approve").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({ approved: true, execute_live: true, acknowledge_unverified_network: true });
 
   // After the operator changes an input, the error of the earlier test leaves the page.
   app.set(state({ job: { status: "failed" }, result: { status: "fail", matches_plan: false, checks: [failed] }, diagnosis: { error_detail: "hub network checks failed", remediation: "Retry." } }));
   await app.refresh();
-  await expect(badge).toHaveText("Test again: inputs changed");
+  await expect(stat).toHaveText("Inputs changed: test again");
   await expect(page.locator("#network-test-diagnosis")).toBeHidden();
   await expect(run).toBeVisible();
 
   app.set(state({ result: { status: "unverified", matches_plan: true, checks: [{ ...failed, status: "unverified" }] } }));
   await app.refresh();
-  await expect(badge).toHaveText("Not verified");
-  await expect(approve).toBeDisabled();
-  await page.locator("#network-ack").check();
-  await expect(approve).toBeEnabled();
+  await expect(stat).toHaveText("Not proven");
+  await expect(note).toContainText("could not prove the network");
   await page.locator("#locale").selectOption("ko");
-  await expect(page.locator("#network-test-heading")).toHaveText("네트워크 준비 및 테스트");
+  await expect(page.locator("#network-test-heading")).toHaveText("네트워크 테스트");
   await expect(page.locator("#network-test-list li")).toHaveText([/아웃바운드 채널: mcr\.microsoft\.com · 미검증/]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
-  await page.locator("#network-ack").check();
-  await approve.click();
-  await expect.poll(() => app.posts.length).toBe(2);
-  expect(app.posts[1].body).toMatchObject({ approved: true, acknowledge_unverified_network: true });
 
-  app.set(state({ result: { status: "pass", matches_plan: true, checks: [] } }));
-  await app.refresh();
-  await expect(approve).toBeEnabled();
-  await approve.click();
+  // A dry run changes nothing in Azure, so it asks nothing and needs no test.
+  await page.locator("#dryrun-start").click();
   await expect.poll(() => app.posts.length).toBe(3);
-  expect(app.posts[2].body.acknowledge_unverified_network).toBeUndefined();
+  expect(app.posts[2].body).toEqual({ request_id: "req-net", review_id: "review-foundation", digest: review.digest, approved: true, confirmation: review.confirmation_required });
 });
 
 test("policy recovery to a private network opens setup for a new plan instead of resuming", async ({ page }) => {
@@ -2459,60 +2510,85 @@ test("policy recovery to a private network opens setup for a new plan instead of
   await expect(page.locator("#install")).toBeDisabled();
 });
 
-test("a passed network test shows the result without asking for the confirmation again", async ({ page }) => {
+test("a passed network test makes the deployment the next step", async ({ page }) => {
   const passed = { id: "network:channel:ghcr.io", label: "Outbound channel: ghcr.io", status: "pass", detail: "ok" };
   const app = await fixture(page, {
-    ...idle(), phase: "review", request_id: "req-net-pass",
+    ...idle(), phase: "review", request_id: "req-net-pass", telemetry: { execute_live_enabled: true },
     review: { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends" } },
-    network_test: { applies: true, required: true, can_run: true, job: { status: "succeeded" }, result: { status: "pass", matches_plan: true, checks: [passed] }, diagnosis: null },
+    network_test: { applies: true, recommended: true, can_run: true, job: { status: "succeeded" }, result: { status: "pass", matches_plan: true, checks: [passed] }, diagnosis: null },
   });
   await app.open();
-  const confirm = page.locator("#network-test-confirm-row");
   const run = page.locator("#network-test-run");
-  await expect(page.locator("#network-test-badge")).toHaveText("Passed");
-  await expect(page.locator("#network-test-passed")).toBeVisible();
-  await expect(confirm).toBeHidden();
+  await expect(page.locator("#network-test-badge")).toHaveText("Passed · all 1 working");
   await expect(page.locator("#network-test-list li")).toBeHidden();
   await expect(page.locator("#network-test-results > summary")).toContainText("Passed 1");
-  await expect(page.locator("#approve")).toBeEnabled();
+  await expect(page.locator("#checks-note")).toHaveText("You can skip the dry run");
+  await expect(page.locator("#deploy-note")).toBeHidden();
+  await expect(page.locator("#deploy-open")).not.toHaveClass(/secondary/);
+  await expect(run).toHaveClass(/secondary/);
 
   // A new test creates resources again, so it still needs the confirmation.
   await run.click();
-  await expect(confirm).toBeVisible();
-  await expect(run).toBeDisabled();
-  expect(app.posts.length).toBe(0);
-  await page.locator("#network-test-confirm").check();
-  await run.click();
+  await expect(page.locator("#network-test-ask")).toBeVisible();
+  await page.locator("#network-test-dismiss").click();
+  await expect(run).toBeFocused();
+  expect(app.posts).toHaveLength(0);
+
+  // The proven network needs no extra word. The serial goes only with this deployment.
+  await page.locator("#deploy-open").click();
+  await expect(page.locator("#deploy-ask-title")).toHaveText("Start the deployment?");
+  await expect(page.locator("#deploy-ask-risk")).toBeHidden();
+  await expect(page.locator("#deploy-test-first")).toBeHidden();
+  await page.locator("#decision-form summary").click();
+  await page.locator("#installation-serial").fill("AAAA-BBBB-CCCC-DDDD");
+  await app.refresh();
+  await expect(page.locator("#installation-serial")).toHaveValue("AAAA-BBBB-CCCC-DDDD");
+  await page.locator("#approve").click();
   await expect.poll(() => app.posts.length).toBe(1);
-  expect(app.posts[0].body).toMatchObject({ action: "prepare_network" });
+  expect(app.posts[0].body).toMatchObject({ approved: true, execute_live: true, installation_serial: "AAAA-BBBB-CCCC-DDDD" });
+  expect(app.posts[0].body.acknowledge_unverified_network).toBeUndefined();
 });
 
-test("proceeding from the Dry Run confirms the live plan inside the same card", async ({ page }) => {
+test("after a dry run every button plans the same values again and continues on the same screen", async ({ page }) => {
+  const telemetry = { execute_live_enabled: true };
+  const dry_run = { finished_at: new Date().toISOString(), matches_plan: true, notes: ["policy_inspection: not_measured"] };
   const dryRun = {
-    ...idle(), phase: "unverified", action: "install", request_id: "req-dry",
+    ...idle(), phase: "unverified", action: "install", request_id: "req-dry", telemetry, dry_run,
     execution: { job_id: "job-dry", status: "succeeded", dry_run: true, exit_code: 0, install_target: "console", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "westus3", resource_group: "rg-demo", completed_stages: [], skipped_stages: [], stage_timings: [] },
-    telemetry: { execute_live_enabled: true },
   };
+  const live = (over = {}) => ({ ...idle(), phase: "review", request_id: "req-live", review: { ...exactReview(), id: "review-live" }, telemetry, dry_run, ...over });
   const app = await fixture(page, dryRun);
   await app.open();
-  await expect(page.locator("#dry-run-section")).toBeVisible();
-  const heading = await page.locator("#dryrun-heading").textContent();
-  app.set({ ...idle(), phase: "review", request_id: "req-live", review: { ...exactReview(), id: "review-live" }, telemetry: { execute_live_enabled: true } });
-  await page.locator("#dryrun-proceed-live").click();
+  await expect(page.locator("#dryrun-stat")).toHaveText("No problem · 0 Azure changes");
+  await expect(page.locator("#dryrun-help")).toContainText("Azure Policy");
+  await expect(page.locator("#deploy-open")).not.toHaveClass(/secondary/);
+  await expect(page.locator("#launch-edit")).toBeVisible();
+  app.set(live());
+  await page.locator("#deploy-open").click();
   await expect.poll(() => app.posts.length).toBe(1);
-  expect(app.posts[0].body).toMatchObject({ action: "install" });
-
-  await expect(page.locator("#dryrun-live-slot #live-confirm-check")).toBeVisible();
-  await expect(page.locator("#dryrun-heading")).toHaveText(heading!);
-  await expect(page.locator("#review-section")).toBeHidden();
+  expect(app.posts[0].body).toEqual({ action: "install", payload: {} });
+  await expect(page.locator("#deploy-ask-title")).toBeFocused();
+  await expect(page.locator("#dryrun-stat")).toHaveText("No problem · 0 Azure changes");
   await expect(page.locator("#status-section")).toBeHidden();
-  await expect(page.locator("#approve")).toBeDisabled();
-  await page.locator("#live-confirm-check").check();
-  await app.refresh();
-  await expect(page.locator("#live-confirm-check")).toBeChecked();
   await page.locator("#approve").click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].body).toMatchObject({ approved: true, review_id: "review-live", execute_live: true });
+
+  // The result belongs to its own values only.
+  app.set(live({ dry_run: { ...dry_run, matches_plan: false } }));
+  await app.refresh();
+  await expect(page.locator("#dryrun-stat")).toHaveText("Inputs changed since the last run");
+  await expect(page.locator("#dryrun-row")).toHaveAttribute("data-state", "");
+
+  // Running it again needs a new plan too, and starts without another question.
+  app.set(dryRun);
+  await app.refresh();
+  app.set(live());
+  await page.locator("#dryrun-start").click();
+  await expect.poll(() => app.posts.length).toBe(4);
+  expect(app.posts[2].body).toEqual({ action: "install", payload: {} });
+  expect(app.posts[3].body).toMatchObject({ approved: true, review_id: "review-live" });
+  expect(app.posts[3].body.execute_live).toBeUndefined();
 });
 
 test("estimated times come from measured stages only and count down while a stage runs", async ({ page }) => {
@@ -2634,7 +2710,7 @@ test("the running stage and its log stay on screen while the installation works"
   }
 });
 
-test("a dry run with a wrong value says that the installation would stop", async ({ page }) => {
+test("a wrong value is shown before the deployment, with or without a dry run", async ({ page }) => {
   const state = {
     ...idle(), phase: "unverified", request_id: "req-dryrun-fix", action: "install", message: "Dry-run plan verified.",
     execution: { job_id: "job-dry-fix", status: "succeeded", dry_run: true, runtime_platform: "container-apps", database_placement: "postgres-aca", region: "koreacentral", resource_group: "rg-fdai" },
@@ -2645,13 +2721,14 @@ test("a dry run with a wrong value says that the installation would stop", async
   ];
   const app = await fixture(page, state, { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks });
   await app.open();
-  await expect(page.locator("#dryrun-heading")).toHaveText("Dry run finished: correct the setup before you install");
-  await expect(page.locator("#dryrun-summary-copy")).toContainText("stop a real installation");
-  await expect(page.locator("#dry-run-section")).toHaveAttribute("data-must-fix", "true");
+  await expect(page.locator("#prereq-stat")).toHaveText("1 to correct");
+  await expect(page.locator("#prereq-help")).toContainText("The installation stops until you correct the values");
+  app.set({ ...idle(), phase: "review", request_id: "req-live", review: exactReview(), telemetry: { execute_live_enabled: true } });
+  await app.refresh();
+  await expect(page.locator("#deploy-open")).toHaveText("Deploy anyway");
   await page.locator("#locale").selectOption("ko");
-  await expect(page.locator("#dryrun-heading")).toHaveText("드라이런 완료: 설치 전에 고쳐야 할 항목이 있습니다");
-  await expect(page.locator("#dry-run-section")).toContainText("Entra 테넌트에 앱이 없습니다.");
-  await expect(page.locator("#dry-run-section")).toContainText("고쳐야 할 항목 1건");
+  await expect(page.locator("#prereq-stat")).toHaveText("고쳐야 할 항목 1건");
+  await expect(page.locator("#prereq-list li").first()).toContainText("Entra 테넌트에 앱이 없습니다.");
 });
 
 test("a release in the address that is not a version does not enter the list", async ({ page }) => {

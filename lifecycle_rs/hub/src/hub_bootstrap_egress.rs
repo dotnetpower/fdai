@@ -372,7 +372,7 @@ pub fn parse_network_checks(output: &str) -> Vec<NetworkCheck> {
     out
 }
 
-/// Result of a "Prepare and test network" run.
+/// Result of a network test run.
 ///
 /// `pass` needs exit code 0, a proven channel and a `udr` route. A NAT probe can leave through the
 /// platform, so it never counts as proof. An unfinished probe is `unverified`; every other
@@ -447,29 +447,23 @@ pub struct NetworkTestRecord {
     pub vnet_cidr: Option<String>,
 }
 
-/// Decides whether a Dry Run or live run may use this egress profile.
+/// Tells whether a live run may use this egress profile without a word from the operator.
 ///
-/// Only `udr` is gated: a wrong route blocks every later resource, and the probe is conclusive for
-/// it. `can_test` is false when live execution is off, so no test can exist.
+/// Only `udr` is checked: a wrong route stops the installation halfway, and the probe is conclusive
+/// for it. The test is recommended, not mandatory, so the caller lets the operator accept the error.
 pub fn network_gate(
     net_mode: &str,
     profile: &EgressProfile,
     fingerprint: &str,
     record: Option<&NetworkTestRecord>,
-    can_test: bool,
-    acknowledged: bool,
 ) -> Result<(), &'static str> {
     if net_mode == "public" || !profile.is_udr() {
         return Ok(());
     }
     match record.filter(|r| r.fingerprint == fingerprint).map(|r| r.status.as_str()) {
         Some("pass") => Ok(()),
-        Some("unverified") if acknowledged => Ok(()),
-        Some("unverified") => Err("network_unverified_ack_required"),
+        Some("unverified") | None => Err("network_unverified_ack_required"),
         Some(_) => Err("network_test_failed"),
-        None if can_test => Err("network_test_required"),
-        None if acknowledged => Ok(()),
-        None => Err("network_unverified_ack_required"),
     }
 }
 

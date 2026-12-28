@@ -419,17 +419,13 @@
       en: "A switch to a private network needs a new plan. Edit the setup, choose an outbound path and create the plan again.",
       ko: "사설 네트워크로 바꾸려면 새 계획이 필요합니다. 설정에서 아웃바운드 경로를 선택하고 계획을 다시 만드세요.",
     },
-    network_test_required: {
-      en: "Prepare and test the network for this plan first.",
-      ko: "먼저 이 계획의 네트워크를 준비하고 테스트하세요.",
-    },
     network_test_failed: {
-      en: "The network test failed. Fix the failed checks and test again.",
-      ko: "네트워크 테스트에 실패했습니다. 실패한 항목을 해결한 뒤 다시 테스트하세요.",
+      en: "The network test failed. Fix the failed checks and test again, or confirm that you want to deploy anyway.",
+      ko: "네트워크 테스트에 실패했습니다. 실패한 항목을 해결한 뒤 다시 테스트하거나, 그대로 배포할지 확인하세요.",
     },
     network_unverified_ack_required: {
-      en: "The outbound network is not proven. Confirm that you want to continue without proof.",
-      ko: "아웃바운드 네트워크가 검증되지 않았습니다. 검증 없이 계속하려면 확인란을 선택하세요.",
+      en: "The outbound network is not proven. Test it first, or confirm that you want to deploy without the test.",
+      ko: "아웃바운드 네트워크가 검증되지 않았습니다. 먼저 테스트하거나, 테스트 없이 배포할지 확인하세요.",
     },
     network_confirmation_required: {
       en: "Confirm that the network test creates Azure resources.",
@@ -538,13 +534,14 @@
       row && typeof row.principal === "string" && row.principal && typeof row.tenant_id === "string" && row.tenant_id &&
       !(active && same(active.user, row.principal) && same(active.tenant_id, row.tenant_id)));
   }
-  // View of the `network_test` status object. The server enforces the same gate.
-  function networkTestView(test, acknowledged) {
+  // View of the `network_test` status object. The test is recommended, never mandatory: `needsAck` tells
+  // that a deployment without its proof needs the operator's word. The server applies the same rule.
+  function networkTestView(test) {
     const t = test && typeof test === "object" ? test : {};
     const running = t.job?.status === "running";
     const result = t.result?.matches_plan === true ? t.result : null;
     const outcome = !result ? "" : ["pass", "fail"].includes(result.status) ? result.status : "unverified";
-    const canAck = t.required === true && !running && (outcome === "unverified" || (!result && t.can_run !== true));
+    const recommended = t.applies === true && t.recommended === true;
     const [labelKey, phase] = running ? ["networkTestRunning", "working"]
       : outcome === "pass" ? ["networkTestPassed", "ready"]
       : outcome === "fail" ? ["networkTestFailed", "failed"]
@@ -553,10 +550,15 @@
       : t.job?.status === "cancelled" ? ["networkTestCancelled", "interrupted"]
       : ["networkTestNone", "idle"];
     return {
-      visible: t.applies === true, running, passed: !running && outcome === "pass", canRun: t.can_run === true, required: t.required === true, canAck, labelKey, phase,
-      blocked: running || (t.required === true && outcome !== "pass" && !(canAck && acknowledged === true)),
+      visible: t.applies === true, running, passed: !running && outcome === "pass", canRun: t.can_run === true, recommended, labelKey, phase,
+      needsAck: recommended && outcome !== "pass", testedAt: result?.tested_at || "",
       checks: result && Array.isArray(result.checks) ? result.checks : [], vnetCidr: String(result?.vnet_cidr || ""),
     };
+  }
+  // Addresses that the test could not reach, without the prefix of the check.
+  function blockedHosts(checks) {
+    const at = "network:channel:";
+    return [...new Set(checks.filter(c => c.status === "fail" && String(c.id).startsWith(at)).map(c => String(c.id).slice(at.length)))];
   }
   // The network list of a reviewed plan, with the address range that the passed test already created.
   function withTestedVnetRange(wl, vnetCidr) {
@@ -795,8 +797,7 @@
     baselineTitle: "Existing AKS resource baseline",
     baseline: "The read-only-console runtime profile still deploys the existing AKS infrastructure and its supporting resources. It is not a reduced-cost runtime. Review the actual resources and cost evidence in each plan.",
     prepareHelp: "The launcher fixes these defaults outside the browser. Review the target subscription, runtime, and target resource group, then continue to plan review.",
-    prepare: "Next: Review plan →", decision: "YOUR DECISION", review: "Review & run deployment",
-    reviewHelp: "Confirm the target subscription, resource group, and Azure resources below before running.",
+    prepare: "Next: Review plan →", decision: "YOUR DECISION", 
     reviewPreapplyNote: "No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.",
     reviewTargetSubscription: "Azure subscription", reviewTargetRg: "Target resource group", reviewTargetRegion: "Azure region",
     reviewTargetRuntime: "Runtime & database", reviewTargetEdition: "Edition & artifacts", reviewTargetResources: "Azure resources",
@@ -903,26 +904,59 @@
     checkNetworkBusy: "Checking...",
     checkNetworkHelp: "Reads the hub, peering, address ranges and next hop. It creates nothing. Step 3 tests the live channels.",
     checkFail: "Failed", checkWarn: "Warning", checkUnverified: "Not verified", checkPass: "Passed",
-    networkTestHeading: "Prepare and test the network",
-    networkTestHelpRequired: "The hub route must pass this test before the Dry Run. It creates the VNet, peering and route, then reaches every required address from a temporary container inside the VNet.",
-    networkTestHelpOptional: "Optional for a NAT gateway. It creates the VNet and NAT gateway, then tests from a temporary container. The result cannot prove the NAT path itself.",
+    planReady: "The installation plan is ready", planExpired: "The installation plan has expired",
+    planTimeLeft: n => n < 1 ? "Plan valid for less than 1 min" : `Plan valid for ${n} min`, planExpiredAt: at => at ? `Expired at ${at}` : "",
+    planExpiredLead: "Create the plan again to continue right away.",
+    planExpiredKeep: "Your values stay the same.", planExpiredKeepTest: "Your values and the network test result stay the same.",
+    replan: "Create the same plan again",
+    sumPlace: "Location", sumNetwork: "Network", sumVersion: "Version", sumSubscription: "Subscription",
+    sumRange: { none: "Address range is chosen automatically", udr: "Hub route, no public IP", nat: "NAT gateway", existing: "Existing network", public: "Public access" },
+    checksHeading: "Before you deploy", checksSkipAll: "You can skip these and deploy now", checksSkipDry: "You can skip the dry run",
+    tagRecommended: "Recommended", tagOptional: "Optional",
+    prereqHeading: "Prerequisites", prereqMore: "Show the items",
+    prereqFix: n => `${n} to correct`, prereqReview: n => `${n} for an administrator to check`,
+    prereqFixHelp: "The installation stops until you correct the values in Step 2.",
+    prereqReviewHelp: "An administrator handles each item once. You can run the commands that are shown now. For an item without a command, the deployment pauses at that stage and shows the command.",
+    networkTestRunning: (at, all) => `Testing · step ${at} of ${all}`,
+    networkTestPassed: (ok, other) => other ? `Passed · ${ok} working · ${other} to note` : `Passed · all ${ok} working`,
+    networkTestFailed: n => n ? `The firewall blocks ${n} ${n === 1 ? "address" : "addresses"}` : "Failed",
+    networkTestFixFirst: "Correct the setup first", networkTestLive: "Steps and log",
+    networkTestApprove: "Confirm and start the test",
+    networkTestAsk: (rg, sub) => `This creates network resources and a temporary container in the resource group ${rg} under the subscription ${sub}. It can incur cost.`,
+    copyFirewall: "Copy firewall addresses", copyBlocked: "Copy blocked addresses", copyForNetworkTeam: "Copy for the network team", downloadExcel: "Download Excel",
+    dryRunHelp: "Checks the deployment plan, permissions and policies without a change in Azure.",
+    dryRunStart: "Start the dry run", dryRunAgain: "Run again", dryRunClean: "No problem · 0 Azure changes", dryRunStale: "Inputs changed since the last run",
+    deployHeading: "Deployment", deployOpen: "Deploy", deployAnyway: "Deploy anyway",
+    deployDesc: (n, time) => [n ? `Creates ${n} Azure resources.` : "Creates the Azure resources.", time ? `Takes ${time}.` : "", "You can stop it and continue later."].filter(Boolean).join(" "),
+    deployWaitTest: "You can deploy when the test ends. To deploy now, stop the test.", deployWaitPlan: "You can deploy after you create the plan again.",
+    deployUntested: "The network has not been tested. If the firewall blocks a required address, the deployment can stop halfway.",
+    deployUnproven: "The test could not prove the network. If the firewall blocks a required address, the deployment can stop halfway.",
+    deployLikelyFails: "This deployment will probably fail. Correct the problem above first.",
+    deployAsk: "Start the deployment?", deployAskUntested: "Deploy without the network test?", deployAskUnproven: "Deploy with an unproven network?", deployAskFails: "Deploy with a known problem?",
+    deployAskUntestedRisk: "If the firewall blocks a required address, the deployment can stop halfway. The test takes about 2 minutes, and the deployment uses the network that it creates.",
+    deployAskText: (rg, region, sub, n) => `This creates ${n ? `${n} real resources` : "real resources"} in the resource group ${rg} (${region}) under the subscription ${sub}. It incurs cost.`,
+    deployTestFirst: "Test first", approveUntested: "Deploy without the test",
+    installationSerialOpen: "Enter a customer installation serial (optional)",
+    refSettings: "All settings", refSettingsNote: "Subscription, region, tags, read access, AI model",
+    refNetwork: "Network diagram and firewall list", refRules: n => `${n} rules`, refNames: n => `${n} resources`,
+    networkTestHeading: "Network test",
+    networkTestHelpRecommended: "Finds the addresses that your firewall blocks, before you deploy. The deployment uses the network that the test creates.",
+    networkTestHelpOptional: "Creates the VNet and NAT gateway, then reaches the required addresses from a temporary container. The result cannot prove the NAT path itself.",
     networkTestBlocked: "Fix the failed checks below in Step 2 before you test the network. Nothing was created.",
     preflightChecking: "Checking the values that you entered. This can take up to a minute.",
     preflightCheckingPill: "Checking",
     namingTokenInvalid: fields => `${fields}: use only English letters and digits.`,
     networkTestNeedsLive: "This server cannot create resources, so the network cannot be tested here. Restart it with FDAI_BOOTSTRAP_EXECUTE=1 to run the test.",
-    networkTestRun: "Prepare and test network",
+    networkTestRun: "Start the test",
     networkTestAgain: "Test again",
-    networkTestPassedText: "The network is ready. Continue below.",
     networkTestResults: "Test results", networkTestResultsLive: "Results so far",
     connectionRestored: seconds => `The connection to the Hub is back after ${seconds} seconds.`,
     networkTestStep: { prepare: "Check sign-in and the resource group", hub: "Check the hub, peering permission and next hop", vnet: "Create the VNet", peering: "Connect the VNet to the hub", route: "Set the outbound route", subnets: "Create the subnets", probe: "Start a temporary container inside the VNet", channels: "Reach every required address from inside (up to 3 minutes)", cleanup: "Remove the temporary container" },
-    referenceTitle: "For reference: not needed to start", referenceMark: "For reference",
-    dryRunLiveHeading: "Start the live deployment", dryRunLivePreparing: "Preparing the live plan…",
+    referenceMark: "For reference",
+    dryRunLivePreparing: "Preparing the plan…",
     networkTestStop: "Stop the test",
-    networkTestNone: "Not tested", networkTestStale: "Test again: inputs changed", networkTestRunning: "Testing", networkTestPassed: "Passed",
-    networkTestFailed: "Failed", networkTestUnverified: "Not verified", networkTestCancelled: "Stopped",
-    networkAckText: "I understand that the outbound network is not proven, and I want to continue.",
+    networkTestNone: "about 2 min", networkTestStale: "Inputs changed: test again", 
+    networkTestUnverified: "Not proven", networkTestCancelled: "Stopped",
     applyNewNetworkPlan: "Open setup with this network mode",
     privatePlanNeeded: "Choose an outbound path, then create a new plan.",
     consoleAllowedCidrsLabel: "Console HTTPS allowlist CIDRs (optional)",
@@ -936,7 +970,7 @@
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
     reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetSectionTitle: "FDAI VNet", vnetNameLabel: "FDAI VNet name", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "FDAI VNet range (CIDR, optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override.", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
-    namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
+    namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Names of the resources to create", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
     resourceGroupHelp: "Auto-generated by default and created automatically if absent. Edit anytime to use a custom or existing resource group name.",
     rgModeAuto: "Auto-created if absent", rgModeCustom: "Custom · created if absent", rgResetAuto: "Reset default",
@@ -945,16 +979,9 @@
     navPrevInspect: "Previous: View deployment", navNextTarget: "Next: Choose target", navNextReady: "Next: Installation ready",
     navLockedWorking: "Step navigation is locked while deployment is running.",
     reviewId: "Review", digest: "Plan digest", expires: "Expires",
-    dryRunModePill: "Dry-run verification", liveModePill: "Live Azure deploy",
-    execModeAria: "Execution mode",
-    execModeLiveTitle: "Deploy to Azure now", execModeLiveDesc: "Creates or updates the Azure resources shown above.",
-    execModeDryRunTitle: "Run dry-run check first", execModeDryRunDesc: "Validates the plan and preflight checks with 0 Azure changes.",
-    dryRunServerNote: "This server is running in safe dry-run mode. Running this step validates the plan without changing any Azure resources.",
-    expired: "This review has expired or its expiry cannot be verified. Refresh status and request a current plan before approving.",
-    approveDryRun: "Run dry-run verification",
     installationSerial: "Customer installation serial (optional)",
     installationSerialNote: "Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.",
-    reviewTargetTenant: "Azure tenant", approveLive: "Start live Azure deploy", decline: "Cancel plan", recovery: "Inspect before resuming",
+    reviewTargetTenant: "Azure tenant", approveLive: "Confirm and deploy", decline: "Cancel plan", recovery: "Inspect before resuming",
     recoveryHelp: "The job is not verified ready. Inspect retained state and explicitly resume after resolving the blocker. To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
     inspect: "Inspect retained state", resume: "Resume explicitly", reset: "Reset setup", readyTitle: "Installation verified ready",
     readyHelp: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC. Open FDAI Console anytime via the verified HTTPS destination below.",
@@ -986,13 +1013,11 @@
     offline: "Offline installation is not supported in this screen. The existing signed offline CLI workflow remains unchanged.",
     footer: "Local session. Explicit approvals. Verified outcomes.",
     idle: "Not started", working: "Working", reviewPhase: "Approval required", ready: "Verified ready", unverified: "Readiness not verified", dryRunVerified: "Dry-run verified",
-    dryRunHeading: "Dry-run verification passed", dryRunZeroChanges: "0 Azure changes",
+    dryRunHeading: "Dry run", 
     dryRunPolicyUnknown: "Azure did not let this account test the resource group against Azure Policy, so a policy can still stop the installation. If that happens, this page shows the reason and you can continue from the same stage.",
-    dryRunSummaryCopy: "The deployment plan and preflight checks passed without creating or modifying any Azure resources.",
-    dryRunPlannedLabel: "Planned resources",
     wlDisclosureTitle: "Network, Private Endpoint & Firewall Whitelist Preview",
     dryRunEnableLiveHint: "To deploy live Azure resources from this Hub, restart the server with live execution enabled:",
-    dryRunProceedLive: "Proceed to live Azure deploy →", dryRunViewLogs: "Inspect verification logs", dryRunEditTarget: "Edit deployment target",
+    dryRunViewLogs: "Show the log", dryRunEditTarget: "Edit deployment target",
     copyCmd: "Copy", copiedCmd: "Copied!",
     blocked: "Blocked", failed: "Failed", interrupted: "Interrupted", disconnected: "Status unavailable",
     observed: "Last checked", network: "Cannot contact the local Hub. No request was automatically retried. Refresh status before taking another action.",
@@ -1100,8 +1125,6 @@
     dryRunStoppedPhase: "Dry run stopped: correct the setup",
     dryRunStoppedDiagTitle: "Problem found by the dry run (0 Azure changes)",
     dryRunStoppedHelp: "The dry run found this problem with 0 Azure changes. Correct the value in Step 2, then run the dry run again.",
-    dryRunFixHeading: "Dry run finished: correct the setup before you install",
-    dryRunFixSummary: "No Azure resources were created or modified. The items below stop a real installation until you correct them.",
     dryRunPolicyDiagTitle: "Dry-run Azure Policy check (0 Azure changes)",
     inlineAdjustHeading: "Adjust settings & continue",
     inlineAdjustHelp: "No reset needed — adjust the policy-flagged setting(s) above and continue from the paused step.",
@@ -1431,26 +1454,59 @@
     checkNetworkBusy: "확인 중...",
     checkNetworkHelp: "허브, 피어링, 주소 대역, 다음 홉을 조회만 합니다. 리소스를 만들지 않습니다. 실제 통신 채널은 3단계에서 테스트합니다.",
     checkFail: "실패", checkWarn: "주의", checkUnverified: "미검증", checkPass: "통과",
-    networkTestHeading: "네트워크 준비 및 테스트",
-    networkTestHelpRequired: "허브 경유 구성은 드라이런 전에 이 테스트를 통과해야 합니다. VNet, 피어링, 경로를 만든 뒤 VNet 안의 임시 컨테이너에서 필요한 모든 주소에 접속해 봅니다.",
-    networkTestHelpOptional: "NAT 게이트웨이에서는 선택 사항입니다. VNet과 NAT 게이트웨이를 만든 뒤 임시 컨테이너에서 테스트합니다. NAT 경로 자체는 이 결과로 입증되지 않습니다.",
+    planReady: "설치 계획이 준비되었습니다", planExpired: "설치 계획이 만료되었습니다",
+    planTimeLeft: n => n < 1 ? "계획 유효 시간 1분 미만" : `계획 유효 시간 ${n}분 남음`, planExpiredAt: at => at ? `${at}에 만료됨` : "",
+    planExpiredLead: "계획을 다시 만들면 바로 이어서 할 수 있습니다.",
+    planExpiredKeep: "입력값은 그대로 유지됩니다.", planExpiredKeepTest: "입력값과 네트워크 테스트 결과는 그대로 유지됩니다.",
+    replan: "같은 값으로 계획 다시 만들기",
+    sumPlace: "설치 위치", sumNetwork: "네트워크", sumVersion: "버전", sumSubscription: "구독",
+    sumRange: { none: "주소 대역 자동 선택", udr: "허브 경유, 공인 IP 없음", nat: "NAT 게이트웨이", existing: "기존 네트워크", public: "공개 접속" },
+    checksHeading: "배포 전 확인", checksSkipAll: "건너뛰고 바로 배포할 수 있습니다", checksSkipDry: "드라이런은 건너뛰어도 됩니다",
+    tagRecommended: "권장", tagOptional: "선택",
+    prereqHeading: "사전 준비", prereqMore: "항목 보기",
+    prereqFix: n => `고쳐야 할 항목 ${n}건`, prereqReview: n => `관리자가 확인할 항목 ${n}건`,
+    prereqFixHelp: "2단계에서 값을 고치지 않으면 설치가 멈춥니다.",
+    prereqReviewHelp: "관리자가 항목마다 한 번만 처리하면 됩니다. 명령이 보이는 항목은 지금 미리 실행할 수 있습니다. 명령이 없는 항목은 배포가 그 단계에서 멈추고 명령을 보여 줍니다.",
+    networkTestRunning: (at, all) => `테스트 중 · ${all}단계 중 ${at}단계`,
+    networkTestPassed: (ok, other) => other ? `통과 · ${ok}건 정상 · 참고 ${other}건` : `통과 · ${ok}건 모두 정상`,
+    networkTestFailed: n => n ? `방화벽이 주소 ${n}개를 막고 있습니다` : "실패",
+    networkTestFixFirst: "설정을 먼저 고치세요", networkTestLive: "진행 단계와 로그",
+    networkTestApprove: "확인하고 테스트 시작",
+    networkTestAsk: (rg, sub) => `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만듭니다. 비용이 발생할 수 있습니다.`,
+    copyFirewall: "방화벽 주소 복사", copyBlocked: "막힌 주소 복사", copyForNetworkTeam: "담당자용 복사", downloadExcel: "엑셀 다운로드",
+    dryRunHelp: "Azure를 바꾸지 않고 배포 계획, 권한, 정책을 미리 확인합니다.",
+    dryRunStart: "드라이런 시작", dryRunAgain: "다시 실행", dryRunClean: "문제 없음 · Azure 변경 0건", dryRunStale: "마지막 실행 뒤에 입력이 바뀌었습니다",
+    deployHeading: "실제 배포", deployOpen: "배포 시작", deployAnyway: "그래도 배포",
+    deployDesc: (n, time) => [n ? `Azure 리소스 ${n}개를 만듭니다.` : "Azure 리소스를 만듭니다.", time ? `${time} 걸립니다.` : "", "중단한 뒤 이어서 할 수 있습니다."].filter(Boolean).join(" "),
+    deployWaitTest: "테스트가 끝나면 시작할 수 있습니다. 바로 배포하려면 테스트를 중단하세요.", deployWaitPlan: "계획을 다시 만들면 시작할 수 있습니다.",
+    deployUntested: "네트워크 테스트를 아직 하지 않았습니다. 방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다.",
+    deployUnproven: "테스트로 네트워크를 확인하지 못했습니다. 방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다.",
+    deployLikelyFails: "이대로 배포하면 실패할 가능성이 높습니다. 위의 문제를 먼저 해결하는 것이 좋습니다.",
+    deployAsk: "배포를 시작할까요?", deployAskUntested: "네트워크 테스트 없이 배포할까요?", deployAskUnproven: "네트워크를 확인하지 못한 채로 배포할까요?", deployAskFails: "문제가 있는 채로 배포할까요?",
+    deployAskUntestedRisk: "방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다. 테스트는 약 2분 걸리고, 만든 네트워크는 배포에서 다시 사용합니다.",
+    deployAskText: (rg, region, sub, n) => `구독 ${sub}의 리소스 그룹 ${rg}(${region})에 실제 리소스${n ? ` ${n}개` : ""}를 만듭니다. 비용이 발생합니다.`,
+    deployTestFirst: "테스트 먼저 하기", approveUntested: "테스트 없이 배포 시작",
+    installationSerialOpen: "고객 설치 시리얼 입력 (선택)",
+    refSettings: "전체 설정 보기", refSettingsNote: "구독, 리전, 태그, 읽기 권한, AI 모델",
+    refNetwork: "네트워크 구성도와 방화벽 목록", refRules: n => `규칙 ${n}건`, refNames: n => `${n}개`,
+    networkTestHeading: "네트워크 테스트",
+    networkTestHelpRecommended: "방화벽이 필요한 주소를 막는지 배포 전에 찾습니다. 여기서 만든 네트워크는 배포에서 다시 사용합니다.",
+    networkTestHelpOptional: "VNet과 NAT 게이트웨이를 만든 뒤 임시 컨테이너에서 필요한 주소에 접속해 봅니다. NAT 경로 자체는 이 결과로 입증되지 않습니다.",
     networkTestBlocked: "네트워크를 테스트하기 전에 2단계에서 아래 실패 항목을 고치세요. 아직 아무것도 만들지 않았습니다.",
     preflightChecking: "입력한 값을 점검하고 있습니다. 최대 1분 정도 걸립니다.",
     preflightCheckingPill: "점검 중",
     namingTokenInvalid: fields => `${fields}: 영문자와 숫자만 쓸 수 있습니다.`,
     networkTestNeedsLive: "이 서버는 리소스를 만들 수 없어 여기서 네트워크를 테스트할 수 없습니다. 테스트하려면 FDAI_BOOTSTRAP_EXECUTE=1로 다시 시작하세요.",
-    networkTestRun: "네트워크 준비 및 테스트",
+    networkTestRun: "테스트 시작",
     networkTestAgain: "다시 테스트",
-    networkTestPassedText: "네트워크 준비가 끝났습니다. 아래에서 계속 진행하세요.",
     networkTestResults: "테스트 결과", networkTestResultsLive: "지금까지의 결과",
     connectionRestored: seconds => `Hub 연결이 ${seconds}초 만에 복구되었습니다.`,
     networkTestStep: { prepare: "로그인과 리소스 그룹 확인", hub: "허브, 피어링 권한, 다음 홉 확인", vnet: "VNet 만들기", peering: "VNet을 허브에 연결", route: "아웃바운드 경로 설정", subnets: "서브넷 만들기", probe: "VNet 안에 임시 컨테이너 시작", channels: "VNet 안에서 필요한 모든 주소에 접속 (최대 3분)", cleanup: "임시 컨테이너 삭제" },
-    referenceTitle: "참고사항: 지금 하지 않아도 설치를 시작할 수 있습니다", referenceMark: "참고사항",
-    dryRunLiveHeading: "실제 배포 시작", dryRunLivePreparing: "실제 배포 계획 준비 중…",
-    networkTestStop: "테스트 중지",
-    networkTestNone: "테스트 전", networkTestStale: "입력 변경됨: 다시 테스트 필요", networkTestRunning: "테스트 중", networkTestPassed: "통과",
-    networkTestFailed: "실패", networkTestUnverified: "미검증", networkTestCancelled: "중지됨",
-    networkAckText: "아웃바운드 네트워크가 검증되지 않았음을 이해했으며 계속 진행합니다.",
+    referenceMark: "참고사항",
+    dryRunLivePreparing: "계획 준비 중…",
+    networkTestStop: "테스트 중단",
+    networkTestNone: "약 2분", networkTestStale: "입력이 바뀜: 다시 테스트하세요", 
+    networkTestUnverified: "확인하지 못함", networkTestCancelled: "중지됨",
     applyNewNetworkPlan: "이 네트워크 모드로 설정 화면 열기",
     privatePlanNeeded: "아웃바운드 경로를 선택한 뒤 새 계획을 만드세요.",
     consoleAllowedCidrsLabel: "콘솔 HTTPS 허용 IP CIDR (선택)",
@@ -1510,7 +1566,7 @@
     namingColName: "생성될 이름",
     namingColStatus: "검증",
     namingColSource: "출처",
-    reviewPlannedHeading: "생성 직전 Azure 리소스 이름 최종 확인",
+    reviewPlannedHeading: "만들 리소스 이름",
     reviewPlannedHelp: "아래에 표시된 정확한 리소스 이름으로 생성됩니다. 승인 시 이 이름 목록이 계획 다이제스트에 잠금됩니다.",
     invalidNamingToken: "소문자 영문과 숫자만 입력하세요 (접두사/접미사는 '-' 허용).",
     invalidPlannedNames: "Azure 명명 규칙에 맞지 않는 리소스 이름이 있습니다.",
@@ -1529,17 +1585,9 @@
     navPrev: "이전 단계", navNext: "다음 단계", navPrevConnect: "이전: Azure 연결", navPrevEditTarget: "이전: 설치 대상 수정",
     navPrevInspect: "이전: 배포 내역 보기", navNextTarget: "다음: 설치 대상 선택", navNextReady: "다음: 설치 완료",
     navLockedWorking: "배포가 진행 중에는 이전 단계로 이동할 수 없습니다.",
-    review: "계획 검토 및 실행",
-    reviewHelp: "아래 대상 구독, 리소스 그룹, 생성 리소스를 확인한 뒤 실행하세요.",
     reviewTechSummary: "기술 세부 정보 · 검증 다이제스트 보기",
     reviewId: "검토 항목", digest: "계획 다이제스트", expires: "만료 시각",
-    dryRunModePill: "드라이런 검증 모드", liveModePill: "실제 Azure 배포",
-    execModeAria: "실행 방식 선택",
-    execModeLiveTitle: "실제 Azure에 배포", execModeLiveDesc: "위 대상 리소스 그룹에 실제 Azure 리소스를 생성·배포합니다.",
-    execModeDryRunTitle: "드라이런 검증 먼저 실행", execModeDryRunDesc: "Azure 리소스를 변경하지 않고 배포 계획과 사전 점검만 검증합니다.",
-    dryRunServerNote: "현재 서버는 안전 드라이런 모드로 실행 중입니다. 실행 시 Azure 리소스를 변경하지 않고 배포 계획만 검증합니다.",
-    expired: "검토 항목이 만료되었거나 만료 시각을 검증할 수 없습니다. 상태를 새로 고치고 유효한 계획을 요청한 후 진행하세요.",
-    approveDryRun: "드라이런 검증 실행", approveLive: "실제 Azure에 배포 시작", decline: "계획 취소", recovery: "재개 또는 다시 설정",
+    approveLive: "확인하고 배포 시작", decline: "계획 취소", recovery: "재개 또는 다시 설정",
     installationSerial: "고객 설치 시리얼 (선택)",
     installationSerialNote: "등록을 위해 승인한 테넌트와 구독을 Release Hub에 보냅니다. 사용권을 활성화하지는 않습니다.",
     reviewTargetTenant: "Azure 테넌트",
@@ -1563,8 +1611,6 @@
     dryRunStoppedPhase: "드라이런 중단: 설정 수정 필요",
     dryRunStoppedDiagTitle: "드라이런에서 찾은 문제 (Azure 변경 없음)",
     dryRunStoppedHelp: "드라이런에서 Azure 변경 없이 이 문제를 찾았습니다. 2단계에서 값을 고친 뒤 드라이런을 다시 실행하세요.",
-    dryRunFixHeading: "드라이런 완료: 설치 전에 고쳐야 할 항목이 있습니다",
-    dryRunFixSummary: "Azure 리소스는 생성·변경되지 않았습니다. 아래 항목을 고치지 않으면 실제 설치가 멈춥니다.",
     dryRunPolicyDiagTitle: "드라이런 Azure Policy 사전 검증 (Azure 변경 없음)",
     inlineAdjustHeading: "설정 변경 후 이어서 진행",
     inlineAdjustHelp: "초기화(Reset)할 필요 없이 위에서 정책 충돌 항목을 수정한 뒤 바로 이어서 진행할 수 있습니다.",
@@ -1597,13 +1643,11 @@
     offline: "이 화면은 오프라인 설치를 지원하지 않습니다. 기존의 서명된 오프라인 CLI 설치 절차는 그대로 유지됩니다.",
     footer: "로컬 세션. 명시적 승인. 결과 검증.",
     idle: "시작 전", working: "진행 중", reviewPhase: "승인 대기", ready: "준비 완료 검증됨", unverified: "준비 완료 미검증", dryRunVerified: "드라이런 완료",
-    dryRunHeading: "드라이런 검증 완료", dryRunZeroChanges: "Azure 변경 0건",
+    dryRunHeading: "드라이런", 
     dryRunPolicyUnknown: "이 계정의 권한으로는 리소스 그룹이 Azure Policy에 맞는지 시험하지 못했습니다. 정책 때문에 설치가 멈출 수 있으며, 그때는 이 화면에 이유가 나오고 같은 단계부터 이어서 진행할 수 있습니다.",
-    dryRunSummaryCopy: "배포 계획과 사전 점검을 통과했으며 실제 Azure 리소스는 생성·변경되지 않았습니다.",
-    dryRunPlannedLabel: "예정 Azure 리소스",
     wlDisclosureTitle: "네트워크 · Private Endpoint · 방화벽 화이트리스트 미리보기",
     dryRunEnableLiveHint: "이 Hub에서 실제 Azure 리소스를 배포하려면 아래 명령으로 서버를 다시 시작하세요:",
-    dryRunProceedLive: "실제 Azure 배포로 진행 →", dryRunViewLogs: "검증 로그 확인", dryRunEditTarget: "설치 대상 수정",
+    dryRunViewLogs: "로그 보기", dryRunEditTarget: "설치 대상 수정",
     copyCmd: "복사", copiedCmd: "복사됨!",
     blocked: "차단됨", failed: "실패", interrupted: "중단됨", disconnected: "상태 조회 불가",
     observed: "마지막 조회", network: "로컬 Hub에 연결할 수 없습니다. 요청을 자동으로 재시도하지 않았습니다. 다른 작업을 실행하기 전에 상태를 새로 고치세요.",
@@ -1939,6 +1983,7 @@
     const orphanRunning = connected && status?.execution?.status === "still_running";
     const liveTicking = working || orphanRunning;
     renderNetworkTestNow();
+    renderPlanTime();
     renderLiveTail();
     const hb = $("live-heartbeat");
     if (hb) {
@@ -2019,7 +2064,7 @@
     setText("live-console-now", `${title}${elapsed ? ` · ${elapsed}` : ""}`);
   }
   function syncLiveTicker() {
-    const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running" || networkTestRunning()) && !isDocumentHidden();
+    const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running" || status?.phase === "review") && !isDocumentHidden();
     if (shouldRun && !liveTickerTimer) {
       liveTickerTimer = setInterval(updateLiveIndicators, 1000);
     } else if (!shouldRun && liveTickerTimer) {
@@ -2046,7 +2091,7 @@
     "Lifecycle Hub local bootstrap session initialized.": "Lifecycle Hub 로컬 부트스트랩 세션을 초기화했습니다.",
     "Sign in to Azure to begin first installation.": "1단계에서 'Azure 로그인' 또는 '구독 목록 조회'를 눌러 시작하세요.",
     "Signed in. Review the active subscription and choose AKS or ACA.": "Azure 연결이 완료되었습니다. 현재 구독을 검토하고 AKS 또는 ACA를 선택하세요.",
-    "The network is ready and every required channel works. Continue with the Dry Run.": "네트워크가 준비되었고 필요한 모든 채널이 동작합니다. 드라이런을 진행하세요.",
+    "The network is ready and every required channel works. You can start the installation.": "네트워크가 준비되었고 필요한 모든 채널이 동작합니다. 설치를 시작할 수 있습니다.",
     "The network is ready, but the test could not prove every channel.": "네트워크는 준비되었지만 일부 채널은 테스트로 검증하지 못했습니다.",
     "The network test failed. Fix the failed checks and run the test again.": "네트워크 테스트에 실패했습니다. 실패한 항목을 해결한 뒤 다시 테스트하세요.",
     "Active Azure subscription refreshed.": "현재 Azure 기본 구독을 새로 고쳤습니다.",
@@ -3247,8 +3292,6 @@
     const rows = checkable && !checkingNetwork && sameEgressAsServer() && sameRange ? networkPreflightRows() : [];
     renderNetworkChecks($("network-check-list"), rows);
   }
-  // A passed test asks for the confirmation again only after "Test again" for the same review.
-  let networkRetestFor = "";
   function renderNetworkTestNow() {
     if (!networkTestRunning()) return;
     const test = status.network_test;
@@ -3256,10 +3299,12 @@
     const at = steps.findIndex(step => step.state === "active");
     if (at < 0) return;
     const elapsed = formatElapsedBetween(test.job.started_at, null);
-    setText("network-test-now", `${at + 1}/${steps.length} · ${text("networkTestStep")[steps[at].id] || steps[at].id}${elapsed ? ` · ${elapsed}` : ""}`);
+    setText("network-test-now", `${text("networkTestStep")[steps[at].id] || steps[at].id}${elapsed ? ` · ${elapsed}` : ""}`);
+    setText("network-test-badge", text("networkTestRunning")(at + 1, steps.length));
+    $("network-test-bar").firstElementChild.style.width = `${Math.round((at + 1) / steps.length * 100)}%`;
   }
   function renderNetworkTestSteps(test) {
-    $("network-test-live").hidden = !test;
+    for (const id of ["network-test-live", "network-test-now", "network-test-bar"]) $(id).hidden = !test;
     if (!test) return;
     const steps = networkTestSteps(test.progress);
     const at = steps.findIndex(step => step.state === "active");
@@ -3278,66 +3323,73 @@
       return li;
     }));
   }
-  function renderNetworkTest(review) {
+  function renderNetworkTest({ net, blockers, failed, testFirst, expired, target }) {
     const card = $("network-test-card");
-    if (!card) return;
-    const test = status?.network_test;
-    const view = networkTestView(test, $("network-ack")?.checked);
-    card.hidden = !review || !view.visible;
+    card.hidden = !net.visible;
     if (card.hidden) return;
-    $("network-test-badge").dataset.phase = view.phase;
-    setText("network-test-badge", text(view.labelKey));
-    const blockers = view.canRun && !view.running && !view.passed ? networkPreflightRows().filter(chk => chk.status === "fail") : [];
-    setText("network-test-help", text(!view.canRun ? "networkTestNeedsLive" : blockers.length ? "networkTestBlocked" : view.required ? "networkTestHelpRequired" : "networkTestHelpOptional"));
-    $("network-test-help").hidden = view.running || view.passed;
-    if (!view.passed || networkRetestFor !== review.id) networkRetestFor = "";
-    const checks = view.running ? (Array.isArray(test.progress?.checks) ? test.progress.checks : []) : blockers.length ? blockers : view.checks;
-    renderNetworkTestSteps(view.running ? test : null);
-    const viewKey = JSON.stringify([locale, view.labelKey, checks]);
+    const test = status.network_test;
+    card.dataset.state = net.running ? "now" : net.passed ? "done" : failed ? "fail" : "";
+    const checks = net.running ? (Array.isArray(test.progress?.checks) ? test.progress.checks : []) : blockers.length ? blockers : net.checks;
+    const count = value => checks.filter(chk => chk.status === value).length;
+    const hosts = blockers.length ? [] : blockedHosts(checks);
+    $("network-test-tag").hidden = net.running || net.passed || failed;
+    $("network-test-tag").dataset.kind = net.recommended ? "recommended" : "optional";
+    setText("network-test-tag", text(net.recommended ? "tagRecommended" : "tagOptional"));
+    if (!net.running) {
+      setText("network-test-badge", blockers.length ? text("networkTestFixFirst")
+        : net.passed ? text("networkTestPassed")(count("pass"), checks.length - count("pass"))
+        : net.phase === "failed" ? text("networkTestFailed")(hosts.length) : text(net.labelKey));
+    }
+    setText("network-test-when", net.running ? "" : formatClock(net.testedAt));
+    // A failure of the earlier inputs does not describe the plan that is on the page now.
+    const diag = net.running || net.passed || blockers.length || net.labelKey === "networkTestStale" ? null : test.diagnosis;
+    const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
+    setText("network-test-help", !net.canRun ? text("networkTestNeedsLive") : blockers.length ? text("networkTestBlocked") : diagText || text(net.recommended ? "networkTestHelpRecommended" : "networkTestHelpOptional"));
+    $("network-test-help").hidden = net.running || net.passed;
+    renderNetworkTestSteps(net.running ? test : null);
+    const viewKey = JSON.stringify([locale, net.labelKey, checks]);
     if ($("network-test-list").dataset.key !== viewKey) {
       $("network-test-list").dataset.key = viewKey;
       renderNetworkChecks($("network-test-list"), checks);
+      $("network-test-blocked").replaceChildren(...checks.filter(chk => !net.running && chk.status === "fail").map(chk => {
+        const li = document.createElement("li"), name = document.createElement("strong"), detail = document.createElement("span");
+        name.textContent = blockedHosts([chk])[0] || (locale === "ko" && chk.label_ko) || chk.label || chk.id;
+        detail.textContent = (locale === "ko" && chk.detail_ko) || chk.detail || "";
+        li.append(name, detail);
+        return li;
+      }));
     }
-    const count = status => checks.filter(chk => chk.status === status).length;
+    $("network-test-blocked").hidden = !$("network-test-blocked").childElementCount;
     const tally = [["pass", "checkPass"], ["warn", "checkWarn"], ["fail", "checkFail"], ["unverified", "checkUnverified"]]
-      .filter(([status]) => count(status) > 0).map(([status, key]) => `${text(key)} ${count(status)}`).join(" · ");
+      .filter(([value]) => count(value) > 0).map(([value, name]) => `${text(name)} ${count(value)}`).join(" · ");
     const results = $("network-test-results");
-    results.hidden = checks.length === 0;
-    // A pass needs no reading, so its rows start closed. The operator's own choice stays until the state changes.
-    if (results.dataset.state !== view.labelKey) {
-      results.dataset.state = view.labelKey;
-      results.open = !view.passed;
+    // Before the test, the failed preflight rows above are the whole result.
+    results.hidden = checks.length === 0 || blockers.length > 0;
+    // The rows open by themselves only when nothing else on the page explains the result.
+    if (results.dataset.state !== net.labelKey) {
+      results.dataset.state = net.labelKey;
+      results.open = net.labelKey === "networkTestUnverified";
     }
-    setText("network-test-results-summary", `${text(view.running ? "networkTestResultsLive" : "networkTestResults")} (${tally})`);
-    $("network-test-passed").hidden = !view.passed;
-    setText("network-test-passed", text("networkTestPassedText"));
-    // A failure of the earlier inputs does not describe the plan that is on the page now.
-    const diag = view.running || view.labelKey === "networkTestStale" ? null : test.diagnosis;
-    const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
+    setText("network-test-results-summary", `${text(net.running ? "networkTestResultsLive" : "networkTestResults")} (${tally})`);
     const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
-    const errorDetail = typeof diag?.error_detail === "string" ? diag.error_detail.trim() : "";
-    $("network-test-diagnosis").hidden = !diagText && !commands && !errorDetail;
+    const errorDetail = typeof diag?.error_detail === "string" && !hosts.length ? diag.error_detail.trim() : "";
+    $("network-test-diagnosis").hidden = !commands && !errorDetail;
     $("network-test-error").hidden = !errorDetail;
     setText("network-test-error-code", errorDetail);
-    setText("network-test-diagnosis-text", diagText);
     $("network-test-handoff").hidden = !commands;
     setText("network-test-handoff-role", (locale === "ko" && diag?.handoff_role_ko) || diag?.handoff_role || text("failureHandoffTitle"));
     setText("network-test-handoff-code", commands);
-    const idlePass = view.passed && !networkRetestFor;
-    $("network-test-confirm-row").hidden = !view.canRun || view.running || idlePass || blockers.length > 0;
-    const rg = review.target?.resource_group || "-";
-    const sub = review.target?.subscription_name || review.target?.subscription_id || "-";
-    setText("network-test-confirm-text", locale === "ko"
-      ? `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만들고 비용이 발생할 수 있음을 확인했습니다. 네트워크는 배포에서 다시 사용합니다.`
-      : `I confirm that this creates network resources and a temporary container in ${rg} under ${sub}, which can incur cost. The deployment reuses the network.`);
-    $("network-test-run").hidden = !view.canRun || view.running || blockers.length > 0;
-    $("network-test-run").classList.toggle("quiet", idlePass);
-    $("network-test-run").classList.toggle("secondary", !idlePass);
-    const runKey = test.result || test.job ? "networkTestAgain" : "networkTestRun";
-    $("network-test-run").dataset.i18n = runKey;
-    setText("network-test-run", text(runKey));
-    $("network-test-stop").hidden = !view.running;
-    $("network-ack-row").hidden = !view.canAck;
+    const asking = launchAsk === "test";
+    $("network-test-ask").hidden = !asking;
+    setText("network-test-confirm-text", text("networkTestAsk")(target.rg, target.sub));
+    $("network-test-run").hidden = !net.canRun || net.running || blockers.length > 0 || asking;
+    setText("network-test-run", launchPreparing === "test" ? text("dryRunLivePreparing") : text(test.result || test.job ? "networkTestAgain" : "networkTestRun"));
+    // One filled button at a time: the open question has its own.
+    $("network-test-run").classList.toggle("secondary", !testFirst || expired || Boolean(launchAsk));
+    $("network-test-stop").hidden = !net.running;
+    $("network-test-edit").hidden = blockers.length === 0;
+    $("network-copy-blocked").hidden = hosts.length === 0;
+    $("network-copy-firewall").hidden = !launchWhitelist || net.running || net.passed || hosts.length > 0 || blockers.length > 0 || asking;
   }
   function isValidCidrListClient(raw) {
     const t = String(raw || "").trim();
@@ -4751,37 +4803,6 @@
       syncInstallTargetUi();
     }
   }
-  function hydrateControlsFromVerifiedDryRun() {
-    const profile = status?.guided_profile || {};
-    const decision = status?.last_decision || {};
-    const exec = status?.execution || {};
-    const verifiedTarget = decision.install_target || profile.install_target;
-    if (verifiedTarget === "lifecycle-hub" || verifiedTarget === "console") {
-      const targetRadio = qs(`input[name="install-target"][value="${escapeAttrValue(verifiedTarget)}"]`);
-      if (targetRadio) targetRadio.checked = true;
-      installTargetManuallyEdited = false;
-    }
-    const verifiedRuntime = exec.runtime_platform || decision.runtime_platform || profile.runtime_platform;
-    if (verifiedRuntime === "aks" || verifiedRuntime === "container-apps") {
-      applyRuntimePlatform(verifiedRuntime);
-      runtimeManuallyEdited = false;
-    }
-    const verifiedDbMode = dbModeFromPlacement(exec.database_placement || decision.database_placement || profile.database_placement);
-    if (verifiedDbMode) {
-      applyDatabaseMode(verifiedDbMode);
-      dbManuallyEdited = false;
-    }
-    const verifiedEdition = decision.edition || profile.edition;
-    if (typeof verifiedEdition === "string" && verifiedEdition && $("edition-select")) {
-      const sel = $("edition-select");
-      if (Array.from(sel.options).some(opt => opt.value === verifiedEdition)) {
-        sel.value = verifiedEdition;
-        editionManuallyEdited = false;
-      }
-    }
-    syncInstallTargetUi();
-    syncNetworkAccessUi();
-  }
   function getSelectedInstallTarget() {
     return qs('input[name="install-target"]:checked')?.value || "console";
   }
@@ -5111,7 +5132,6 @@
         setText("operator-avatar", initials);
       }
     }
-    syncExecutionModeUi();
     const perms = tel?.permissions || null;
     const progNow = resolveStageProgress();
     const runActiveOrReady = progNow.currentIdx >= 0 || (status?.phase === "ready" && status?.deployment_ready);
@@ -5608,15 +5628,13 @@
         (!isHub && Boolean(observeInputError(getObserveInputs())));
     }
     $("refresh").disabled = loading;
-    const netTest = networkTestView(status?.network_test, $("network-ack")?.checked);
-    $("approve").disabled = !available || !reviewCurrent() || netTest.blocked ||
-      (isLiveModeSelected() && !Boolean($("live-confirm-check")?.checked));
-    $("decline").disabled = !available || !reviewCurrent() || netTest.running;
-    if ($("network-test-run")) {
-      $("network-test-run").disabled = !available || !reviewCurrent() || netTest.running ||
-        (!$("network-test-confirm").checked && !(netTest.passed && !networkRetestFor));
-      $("network-test-stop").disabled = !available;
-    }
+    const testing = networkTestRunning();
+    const canLaunch = available && !launchPreparing && !testing && Boolean(reviewCurrent() || isDryRunSuccess(status));
+    for (const id of ["network-test-run", "dryrun-start", "deploy-open"]) $(id).disabled = !canLaunch;
+    for (const id of ["approve", "network-test-approve", "deploy-test-first"]) $(id).disabled = !available || testing || !reviewCurrent();
+    $("network-test-stop").disabled = !available;
+    $("decline").disabled = !available || testing || status?.phase !== "review";
+    for (const id of ["replan", "expired-edit", "launch-edit", "network-test-edit", "prereq-edit"]) $(id).disabled = !available || testing;
     syncNetworkCheckUi();
     const orphan = orphanDeploymentState(status);
     $("resume").disabled = !available || active || status?.phase === "ready" || orphan.stillRunning;
@@ -5629,27 +5647,14 @@
       $("kill-orphan-confirm-submit").disabled = !available || !orphan.canKill ||
         ($("kill-orphan-confirm-input")?.value.trim() || "") !== "STOP";
     }
-    if ($("dryrun-proceed-live")) {
-      $("dryrun-proceed-live").disabled = !available || active;
-      setText("dryrun-proceed-live", text(liveInDryRunCard && pending ? "dryRunLivePreparing" : "dryRunProceedLive"));
-    }
     if ($("abort-bootstrap")) $("abort-bootstrap").disabled = !available || !abortable;
   }
   let lastStopSummary = null;
   let activeStep = 1;
   let userNavStep = null;
   let pendingBackTarget = null;
-  let pendingLiveIntent = false;
-  // True from "Proceed to live" until the deployment starts. The Dry Run result stays on screen and
-  // the confirmation of the new plan opens inside it, so the page does not change under the operator.
-  let liveInDryRunCard = false;
-  function placeDecisionForm(inDryRunCard) {
-    const form = $("decision-form"), slot = $("dryrun-live-slot"), anchor = $("review-tech-details");
-    if (!form || !slot || !anchor) return;
-    if (inDryRunCard && form.parentNode !== slot) slot.append(form);
-    else if (!inDryRunCard && form.parentNode === slot) anchor.before(form);
-    slot.hidden = !inDryRunCard;
-  }
+  // Step 3 before an installation: which question is open, and which button waits for a new plan.
+  let launchAsk = "", launchPreparing = "", launchWasExpired = false, launchWhitelist = null;
   let afterResetNotice = "";
   let lastRenderedPhase = "";
   function isDryRunSuccess(st) {
@@ -5657,44 +5662,169 @@
     if (st.execution && st.execution.dry_run === true && st.execution.status === "succeeded") return true;
     return typeof st.message === "string" && st.message.startsWith("Dry-run plan verified");
   }
-  function isLiveModeSelected() {
-    return status?.telemetry?.execute_live_enabled === true &&
-      qs('input[name="exec-mode"]:checked')?.value === "live";
+  const liveExecutionEnabled = () => status?.telemetry?.execute_live_enabled === true;
+  function formatClock(iso) {
+    const at = new Date(iso || "");
+    return Number.isNaN(at.getTime()) ? "" : `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
   }
-  function syncExecutionModeUi() {
-    const liveEnabled = status?.telemetry?.execute_live_enabled === true;
-    const picker = $("exec-mode-picker");
-    if (picker) picker.hidden = !liveEnabled;
-    const banner = $("dryrun-mode-banner");
-    if (banner) banner.hidden = liveEnabled;
-    if (!liveEnabled && $("exec-mode-dryrun")) $("exec-mode-dryrun").checked = true;
-    const liveSelected = isLiveModeSelected();
-    if ($("exec-mode-live-card")) $("exec-mode-live-card").classList.toggle("is-selected", liveSelected);
-    if ($("exec-mode-dryrun-card")) $("exec-mode-dryrun-card").classList.toggle("is-selected", !liveSelected);
-    const confirmRow = $("live-confirm-row");
-    if (confirmRow) confirmRow.hidden = !liveSelected;
-    if (liveSelected && $("live-confirm-text")) {
-      const sub = $("review-target-sub")?.textContent || "-";
-      const rg = $("review-target-rg")?.textContent || "-";
-      const reg = $("review-target-region")?.textContent || "-";
-      $("live-confirm-text").textContent = locale === "ko"
-        ? `구독 ${sub}의 리소스 그룹 ${rg} (${reg})에 실제 Azure 리소스를 생성·배포하는 것을 확인했습니다.`
-        : `I confirm creating and deploying live Azure resources into ${rg} (${reg}) under subscription ${sub}.`;
+  // A lost connection is not an expiry, so this does not use `connected`. A running test renews the plan.
+  function reviewExpired() {
+    return status?.phase === "review" && Boolean(status.review) && !networkTestRunning() &&
+      !(Date.parse(status.review.expires_at) > Date.now());
+  }
+  function renderPlanTime() {
+    if (status?.phase !== "review" || !status.review) return;
+    const expired = reviewExpired(), end = status.review.expires_at;
+    setText("plan-time", networkTestRunning() ? "" : expired ? text("planExpiredAt")(formatClock(end)) : text("planTimeLeft")(Math.floor((Date.parse(end) - Date.now()) / 60000)));
+    if (expired === launchWasExpired) return;
+    renderLaunch();
+    controls();
+  }
+  // Checks that an administrator or the operator must act on. A failed check without an administrator
+  // command is a wrong value, and only the operator can correct it.
+  function prerequisites(net) {
+    const command = chk => typeof chk.action_commands === "string" && chk.action_commands.trim().length > 0;
+    const open = (Array.isArray(lastPreflight?.checks) ? lastPreflight.checks : []).filter(chk =>
+      chk && chk.status !== "pass" && chk.reference !== true && !(net.visible && String(chk.id).startsWith("network:")) &&
+      (chk.status === "fail" || command(chk) || ["azure-rbac-delegation", "azure-resource-providers", "azure-readonly-policy-inspection"].includes(chk.id)));
+    const mustFix = open.filter(chk => chk.status === "fail" && !command(chk));
+    return { mustFix, items: [...mustFix, ...open.filter(chk => !mustFix.includes(chk))] };
+  }
+  function renderPrerequisites({ mustFix, items }) {
+    const row = $("prereq-row"), fix = mustFix.length > 0;
+    row.hidden = items.length === 0;
+    row.dataset.state = fix ? "fail" : "note";
+    setText("prereq-stat", text(fix ? "prereqFix" : "prereqReview")(fix ? mustFix.length : items.length));
+    setText("prereq-help", [fix && text("prereqFixHelp"), items.length > mustFix.length && text("prereqReviewHelp")].filter(Boolean).join(" "));
+    $("prereq-edit").hidden = !fix;
+    const key = JSON.stringify([locale, items]);
+    if ($("prereq-list").dataset.key === key) return;
+    $("prereq-list").dataset.key = key;
+    $("prereq-list").replaceChildren(...items.map(dryRunCheckRow));
+    $("prereq-details").open = fix;
+  }
+  function renderDryRunRow({ net, expired, dryRunDone }) {
+    $("dryrun-row").dataset.state = dryRunDone ? "done" : "";
+    $("dryrun-tag").hidden = dryRunDone;
+    setText("dryrun-stat", dryRunDone ? text("dryRunClean") : status.dry_run ? text("dryRunStale") : "");
+    setText("dryrun-when", dryRunDone ? formatClock(status.dry_run?.finished_at || status.execution?.finished_at) : "");
+    const notes = status.dry_run?.notes || status.execution?.notes;
+    // A check that could not run is not a passed check, so say that the policies are unknown.
+    const policyUnknown = dryRunDone && (Array.isArray(notes) ? notes : []).some(note => /^(arm_policy_validation|policy_inspection): not_measured/.test(String(note)));
+    setText("dryrun-help", text(policyUnknown ? "dryRunPolicyUnknown" : "dryRunHelp"));
+    $("dryrun-help").hidden = dryRunDone && !policyUnknown;
+    $("dryrun-view-logs").hidden = !dryRunDone;
+    setText("dryrun-start", text(launchPreparing === "dry-run" ? "dryRunLivePreparing" : dryRunDone ? "dryRunAgain" : "dryRunStart"));
+    // Without live execution the dry run is the only thing to start here.
+    $("dryrun-start").classList.toggle("secondary", liveExecutionEnabled() || dryRunDone || expired || net.running);
+  }
+  function renderDeployCard({ net, failed, fails, testFirst, expired, target }) {
+    const live = liveExecutionEnabled(), asking = launchAsk === "deploy", ready = live && !testFirst && !fails && !expired && !net.running;
+    $("deploy-card").dataset.ready = String(ready);
+    $("dryrun-live-hint").hidden = live;
+    $("deploy-desc").hidden = !live;
+    setText("deploy-desc", text("deployDesc")(target.count, target.time));
+    $("deploy-open").hidden = !live || asking;
+    $("deploy-open").classList.toggle("secondary", !ready || launchAsk === "test");
+    setText("deploy-open", text(launchPreparing === "deploy" ? "dryRunLivePreparing" : fails ? "deployAnyway" : "deployOpen"));
+    const unproven = net.labelKey === "networkTestUnverified";
+    const note = !live || asking ? "" : net.running ? "deployWaitTest" : expired ? "deployWaitPlan" : fails ? "deployLikelyFails"
+      : !net.needsAck ? "" : unproven ? "deployUnproven" : "deployUntested";
+    $("deploy-note").hidden = !note;
+    $("deploy-note").dataset.kind = fails ? "bad" : net.running || expired ? "plain" : "warn";
+    setText("deploy-note", note ? text(note) : "");
+    $("decision-form").hidden = !asking;
+    setText("deploy-ask-title", text(fails ? "deployAskFails" : !net.needsAck ? "deployAsk" : unproven ? "deployAskUnproven" : "deployAskUntested"));
+    $("deploy-ask-risk").hidden = !fails && !net.needsAck;
+    setText("deploy-ask-risk", text(fails ? "deployLikelyFails" : "deployAskUntestedRisk"));
+    setText("deploy-ask-text", text("deployAskText")(target.rg, target.region, target.sub, target.count));
+    $("deploy-test-first").hidden = !testFirst;
+    setText("deploy-test-first", text(failed || unproven ? "networkTestAgain" : "deployTestFirst"));
+    $("approve").classList.toggle("secondary", testFirst);
+    setText("approve", text(fails ? "deployAnyway" : net.needsAck ? "approveUntested" : "approveLive"));
+  }
+  // The open plan and the result of its Dry Run are one screen, so nothing moves after a Dry Run.
+  function renderLaunch() {
+    const review = status?.phase === "review" ? status.review : null;
+    const afterDryRun = isDryRunSuccess(status);
+    $("review-section").hidden = !review && !afterDryRun;
+    launchWasExpired = reviewExpired();
+    if (!review && !afterDryRun) { launchAsk = ""; return; }
+    const profile = status.guided_profile || {}, source = review?.target || profile;
+    const net = networkTestView(status.network_test);
+    if (!review || launchWasExpired || net.running) launchAsk = "";
+    const blockers = net.visible && net.canRun && !net.running && !net.passed ? networkPreflightRows().filter(chk => chk.status === "fail") : [];
+    const failed = net.visible && (net.phase === "failed" || blockers.length > 0);
+    const needs = prerequisites(net);
+    const count = (review?.planned_resources || profile.planned_resources || []).length;
+    const time = formatTotalEstimate(source).value;
+    const state = {
+      net, blockers, failed, expired: launchWasExpired, fails: failed || needs.mustFix.length > 0,
+      testFirst: net.needsAck && net.canRun && !net.running && blockers.length === 0,
+      dryRunDone: status.dry_run ? status.dry_run.matches_plan === true : afterDryRun,
+      target: {
+        rg: $("review-target-rg").textContent, region: $("review-target-region").textContent,
+        sub: source.subscription_name || source.subscription_id || targetSubscription()?.name || "-", count, time: time === "-" ? "" : time,
+      },
+    };
+    setText("review-heading", text(launchWasExpired ? "planExpired" : "planReady"));
+    if (!review) setText("plan-time", "");
+    $("decline").hidden = !review || launchWasExpired;
+    $("launch-edit").hidden = Boolean(review);
+    $("expired").hidden = !launchWasExpired;
+    setText("expired-keep", text(net.passed || net.checks.length ? "planExpiredKeepTest" : "planExpiredKeep"));
+    setText("replan", text(launchPreparing === "replan" ? "dryRunLivePreparing" : "replan"));
+    const range = source.vnet_cidr || net.vnetCidr, names = text("sumRange");
+    const mode = source.network_access_mode || "public";
+    setText("launch-place", `${state.target.rg} · ${state.target.region}`);
+    setText("launch-network", mode === "public" ? names.public : [range || names.none, names[source.egress_mode]].filter(Boolean).join(" · "));
+    setText("launch-version", $("review-target-edition").textContent);
+    setText("launch-subscription", state.target.sub);
+    setText("checks-note", launchWasExpired || net.running || state.fails || !liveExecutionEnabled() || state.dryRunDone ? "" : text(net.passed || !net.visible ? "checksSkipDry" : "checksSkipAll"));
+    renderPrerequisites(needs);
+    renderNetworkTest(state);
+    renderDryRunRow(state);
+    renderDeployCard(state);
+    const rules = Array.isArray(launchWhitelist?.rules) ? launchWhitelist.rules.length : 0;
+    $("review-whitelist-row").hidden = rules === 0;
+    setText("review-whitelist-count", text("refRules")(rules));
+    renderPlanTime();
+  }
+  // Starts a test, a Dry Run or a deployment. A finished Dry Run used up its plan, so the same values
+  // are planned again first. The two actions that create resources ask in place before they start.
+  async function launch(kind) {
+    if (!connected || pending || launchPreparing) return;
+    if (!status.review && !(await replan(kind))) return;
+    if (!reviewCurrent()) return;
+    if (kind === "dry-run") return decide(true);
+    launchAsk = kind;
+    renderLaunch();
+    controls();
+    $(kind === "test" ? "network-test-confirm-text" : "deploy-ask-title").focus({ preventScroll: true });
+    $(kind === "test" ? "network-test-ask" : "decision-form").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+  function closeLaunchAsk(focusId) {
+    launchAsk = "";
+    $("installation-serial").value = "";
+    renderLaunch();
+    controls();
+    $(focusId).focus();
+  }
+  // The server keeps the values of the plan, so an empty request plans the same thing again.
+  async function replan(kind) {
+    const old = status.review?.id;
+    launchPreparing = kind;
+    renderLaunch();
+    try {
+      await action("install", old ? { replaces_review_id: old } : {});
+      // A status poll that started before the request can still show the page without the new plan.
+      if (!status.review || status.review.id === old) await loadStatus(false);
+    } finally {
+      launchPreparing = "";
+      renderLaunch();
+      controls();
     }
-    const modePill = $("review-mode-pill");
-    if (modePill) {
-      const key = liveSelected ? "liveModePill" : "dryRunModePill";
-      modePill.dataset.i18n = key;
-      modePill.dataset.phase = liveSelected ? "review" : "ready";
-      modePill.textContent = text(key);
-    }
-    const approveBtn = $("approve");
-    $("installation-serial-field").hidden = !isLiveModeSelected();
-    if (approveBtn) {
-      const key = liveSelected ? "approveLive" : "approveDryRun";
-      approveBtn.dataset.i18n = key;
-      approveBtn.textContent = text(key);
-    }
+    return Boolean(reviewCurrent());
   }
   function resolveNaturalStep(phase, hasAccounts) {
     const ready = connected && phase === "ready" && status?.deployment_ready === true;
@@ -5750,7 +5880,6 @@
     if (["unverified", "blocked", "failed", "interrupted"].includes(phase) && targetStep === 2 && status.request_id) {
       if (!confirmDestructiveReset()) return false;
       capturePreservedAllowedCidrs();
-      pendingLiveIntent = false;
       pendingBackTarget = 2;
       action("reset");
       return true;
@@ -5764,8 +5893,8 @@
     return true;
   }
   function renderReviewTargetBlueprint(review) {
-    const target = review?.target || {};
     const profile = status?.guided_profile || {};
+    const target = review?.target || profile;
     const subscription = targetSubscription();
     const runtimeVal = target.runtime_platform || profile.runtime_platform || "container-apps";
     const dbVal = target.database_placement || profile.database_placement || (runtimeVal === "container-apps" ? "postgres-aca" : "postgres-flex");
@@ -5841,7 +5970,7 @@
     }
     const resEl = $("review-target-resources");
     if (resEl) { resEl.replaceChildren(...resourceItems.map(item => { const chip = document.createElement("span"); chip.className = "resource-chip"; chip.textContent = item; return chip; })); }
-    const planned = Array.isArray(review?.planned_resources) ? review.planned_resources : [];
+    const planned = [review?.planned_resources, profile.planned_resources].find(Array.isArray) || [];
     const mismatchEl = $("review-version-mismatch");
     if (mismatchEl) {
       const uiCfg = readNamingConfigFromUi();
@@ -5867,7 +5996,7 @@
     if (plannedCard && plannedBody) {
       plannedCard.hidden = planned.length === 0;
       if ($("review-planned-count")) {
-        $("review-planned-count").textContent = locale === "ko" ? `${planned.length}개 리소스` : `${planned.length} resources`;
+        setText("review-planned-count", text("refNames")(planned.length));
       }
       plannedBody.replaceChildren(...planned.map(r => {
         const tr = document.createElement("tr");
@@ -5895,8 +6024,8 @@
         }
       }
     }
-    renderNetworkWhitelistCard("review-whitelist-card",
-      withTestedVnetRange(review?.network_whitelist || profile?.network_whitelist || null, networkTestView(status?.network_test).vnetCidr));
+    launchWhitelist = withTestedVnetRange(review?.network_whitelist || profile?.network_whitelist || null, networkTestView(status?.network_test).vnetCidr);
+    renderNetworkWhitelistCard("review-whitelist-card", launchWhitelist);
   }
   function updateNavBar(phase, hasAccounts, ready) {
     const prevBtn = $("wizard-prev-btn");
@@ -6145,45 +6274,27 @@
       accountKey = accounts;
     }
     const review = phase === "review" ? status.review : null;
-    if (phase !== "review" && !isDryRunResult) liveInDryRunCard = false;
-    const reviewInCard = Boolean(review) && liveInDryRunCard && status?.telemetry?.execute_live_enabled === true &&
-      Boolean(reviewCurrent()) && !networkTestView(status.network_test, false).blocked;
-    if (review && !reviewInCard) liveInDryRunCard = false;
-    placeDecisionForm(reviewInCard);
-    if (reviewInCard && $("wizard-layout")) $("wizard-layout").dataset.dryRun = "true";
-    $("review-section").hidden = !review || reviewInCard;
-    const nextKey = review ? JSON.stringify([status.request_id, review, locale]) : "";
-    if (review && reviewKey !== nextKey) {
-      $("review-title").textContent = localizeReviewTitle(review.title);
-      $("review-id").textContent = review.id;
-      $("review-digest").textContent = review.digest;
-      $("review-expires").textContent = review.expires_at;
-      $("review-details").replaceChildren(...review.details.map(detail => {
-        const item = document.createElement("li");
-        item.textContent = localizeReviewDetail(detail);
-        return item;
-      }));
-      renderReviewTargetBlueprint(review);
-      if (!reviewKey.startsWith(JSON.stringify([status.request_id, review]).slice(0, -1))) {
-        for (const id of ["live-confirm-check", "network-test-confirm", "network-ack"]) if ($(id)) $(id).checked = false;
-        if (pendingLiveIntent && status?.telemetry?.execute_live_enabled === true && $("exec-mode-live")) {
-          $("exec-mode-live").checked = true;
-        }
-        pendingLiveIntent = false;
-        if (reviewInCard) {
-          syncExecutionModeUi();
-          $("live-confirm-check").focus({ preventScroll: true });
-          $("dryrun-live-slot").scrollIntoView({ behavior: "smooth", block: "nearest" });
-        } else {
-          $("review-heading").focus();
-        }
+    const nextKey = review ? JSON.stringify([status.request_id, review, locale])
+      : isDryRunResult ? JSON.stringify([status.request_id, status.guided_profile, locale]) : "";
+    if (nextKey && reviewKey !== nextKey) {
+      if (review) {
+        $("review-title").textContent = localizeReviewTitle(review.title);
+        $("review-id").textContent = review.id;
+        $("review-digest").textContent = review.digest;
+        $("review-expires").textContent = review.expires_at;
+        $("review-details").replaceChildren(...review.details.map(detail => {
+          const item = document.createElement("li");
+          item.textContent = localizeReviewDetail(detail);
+          return item;
+        }));
       }
+      renderReviewTargetBlueprint(review);
     }
-    if (review) {
-      $("expired").hidden = Boolean(reviewCurrent());
-      syncExecutionModeUi();
-    }
-    renderNetworkTest(review);
+    $("review-tech-details").hidden = !review;
+    const newReview = Boolean(review) && !reviewKey.startsWith(JSON.stringify([status.request_id, review]).slice(0, -1));
+    if (newReview) launchAsk = "";
+    renderLaunch();
+    if (newReview && !launchPreparing) $("review-heading").focus();
     placeLiveConsole();
     reviewKey = nextKey;
     const recovery = ["failed", "blocked", "interrupted"].includes(phase) || (phase === "unverified" && !isDryRunResult);
@@ -6191,40 +6302,6 @@
     $("ready-section").hidden = !ready;
     $("next-section").hidden = Boolean(review) || recovery || isDryRunResult || ready;
     const url = ready ? safeConsole(status.console_url) : null;
-    if ($("dry-run-section")) {
-      $("dry-run-section").hidden = !isDryRunResult && !reviewInCard;
-      if (reviewInCard) $("dryrun-proceed-live").hidden = true;
-      if (isDryRunResult) {
-        const exec = status.execution || {};
-        const acc = targetSubscription();
-        const rt = exec.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps";
-        const db = exec.database_placement || status?.guided_profile?.database_placement || "postgres-aca";
-        const reg = exec.region || status?.guided_profile?.region || status?.telemetry?.region || "koreacentral";
-        const rg = exec.resource_group || status?.last_decision?.resource_group || status?.guided_profile?.resource_group || computeDefaultResourceGroup(rt, reg);
-        const vnetName = status?.last_decision?.vnet_name ?? status?.guided_profile?.effective_vnet_name ?? status?.guided_profile?.vnet_name;
-        const vnetCidr = (status?.last_decision?.vnet_cidr ?? status?.guided_profile?.vnet_cidr) || networkTestView(status?.network_test).vnetCidr;
-        const plannedList = Array.isArray(status?.guided_profile?.planned_resources) ? status.guided_profile.planned_resources : [];
-        const srvNaming = status?.guided_profile?.naming || {};
-        const customNamingActive = srvNaming.mode === "custom" || Boolean(srvNaming.org_code || srvNaming.env_code || (srvNaming.overrides && Object.keys(srvNaming.overrides).length));
-        setText("dryrun-sub", acc?.name || acc?.id || "-");
-        setText("dryrun-rg", rg);
-        if ($("dryrun-vnet")) setText("dryrun-vnet", formatVnetSummary(vnetName, vnetCidr));
-        setText("dryrun-region", reg);
-        setText("dryrun-runtime", `${formatRuntimeShort(rt)} · ${formatDbShort(db)}`);
-        if ($("dryrun-planned")) {
-          const modeTxt = customNamingActive
-            ? (locale === "ko" ? "사용자 지정 규칙" : "Custom naming")
-            : (locale === "ko" ? "Microsoft CAF 기본" : "Microsoft CAF default");
-          setText("dryrun-planned", plannedList.length > 0
-            ? (locale === "ko" ? `${plannedList.length}개 · ${modeTxt}` : `${plannedList.length} resources · ${modeTxt}`)
-            : modeTxt);
-        }
-        const liveEnabled = status?.telemetry?.execute_live_enabled === true;
-        if ($("dryrun-proceed-live")) $("dryrun-proceed-live").hidden = !liveEnabled;
-        if ($("dryrun-live-hint")) $("dryrun-live-hint").hidden = liveEnabled;
-        renderDryRunPreflightAlerts();
-      }
-    }
     const completionNotes = ready ? describeExecutionNotes(status.execution?.notes, locale) : [];
     const notesInsteadOfUrl = ready && !url && completionNotes.length > 0;
     if ($("execution-notes-box")) {
@@ -6859,8 +6936,6 @@
     }
     catch (error) {
       pendingBackTarget = null;
-      pendingLiveIntent = false;
-      if (path === "actions") liveInDryRunCard = false;
       const isTimeout = error instanceof TypeError || error.name === "TimeoutError";
       if (isReadOnlyRefresh && isTimeout) {
         timedOutReadOnly = true;
@@ -6914,7 +6989,7 @@
       $("preflight-summary-pill").textContent = text("preflightCheckingPill");
     }
     syncNetworkCheckUi();
-    renderDryRunPreflightAlerts();
+    renderLaunch();
   }
 
   async function refreshPreflightAndLogs(force = false) {
@@ -6948,7 +7023,7 @@
       if (destroyed || reqSeq !== preflightRequestSeq) return;
       lastPreflight = pf;
       syncNetworkCheckUi();
-      renderNetworkTest(status?.review);
+      renderLaunch();
       const pfKey = JSON.stringify([locale, pf.toolchain, pf.toolchain_meta || null, pf.checks]);
       if (pfKey !== lastPfRenderKey) {
         lastPfRenderKey = pfKey;
@@ -7192,7 +7267,7 @@
           }));
         }
       }
-      renderDryRunPreflightAlerts();
+      renderLaunch();
     } catch {
       // Ask again on the next refresh, because the old rows may be gone.
       if (reqSeq === preflightRequestSeq) lastPfLogQueryKey = "";
@@ -7330,72 +7405,6 @@
     li.append(dot, body);
     return li;
   }
-  function renderDryRunPreflightAlerts() {
-    const box = $("dryrun-preflight-alerts");
-    const list = $("dryrun-preflight-list");
-    if (!box || !list) return;
-    const checks = Array.isArray(lastPreflight?.checks) ? lastPreflight.checks : [];
-    // A check that could not run is not a passed check, so say that the policies are unknown.
-    const policyUnknown = (Array.isArray(status?.execution?.notes) ? status.execution.notes : [])
-      .some(note => /^(arm_policy_validation|policy_inspection): not_measured/.test(String(note)));
-    // A failed check without an administrator command is a wrong value, and only the operator can correct it.
-    const mustFix = checks.filter(chk => chk && chk.status === "fail" && chk.reference !== true && !(typeof chk.action_commands === "string" && chk.action_commands.trim()));
-    const heading = $("dryrun-heading");
-    if (heading) {
-      heading.dataset.i18n = mustFix.length > 0 ? "dryRunFixHeading" : "dryRunHeading";
-      heading.textContent = text(heading.dataset.i18n);
-    }
-    if ($("dry-run-section")) $("dry-run-section").dataset.mustFix = String(mustFix.length > 0);
-    setText("dryrun-summary-copy", text(mustFix.length > 0 ? "dryRunFixSummary" : "dryRunSummaryCopy") + (policyUnknown ? ` ${text("dryRunPolicyUnknown")}` : ""));
-    const references = checks.filter(chk => chk && chk.status !== "pass" && chk.reference === true);
-    if ($("dryrun-reference")) {
-      $("dryrun-reference").hidden = references.length === 0;
-      setText("dryrun-reference-count", locale === "ko" ? `${references.length}건` : String(references.length));
-      $("dryrun-reference-list").replaceChildren(...references.map(dryRunCheckRow));
-    }
-    const actionable = checks.filter(chk => (
-      chk && chk.status !== "pass" && chk.reference !== true && (
-        chk.status === "fail"
-        || (typeof chk.action_commands === "string" && chk.action_commands.trim().length > 0)
-        || ["azure-rbac-delegation", "azure-resource-providers", "azure-readonly-policy-inspection"].includes(chk.id)
-      )
-    )).sort((a, b) => Number(mustFix.includes(b)) - Number(mustFix.includes(a)));
-    if (actionable.length === 0) {
-      box.hidden = true;
-      list.replaceChildren();
-      return;
-    }
-    box.hidden = false;
-    setText(
-      "dryrun-preflight-title",
-      mustFix.length > 0
-        ? (locale === "ko" ? `고쳐야 할 항목 ${mustFix.length}건` : `${mustFix.length} to correct`)
-        : (locale === "ko" ? "실제 배포 전 확인 · 관리자 1회 CLI 안내" : "Pre-deploy checks & expected 1-time Admin CLI"),
-    );
-    const pill = $("dryrun-preflight-count");
-    if (pill) {
-      const hasFail = actionable.some(chk => chk.status === "fail");
-      pill.dataset.status = hasFail ? "fail" : "warn";
-      pill.textContent = locale === "ko"
-        ? `사전 확인 ${actionable.length}건`
-        : `${actionable.length} to review`;
-    }
-    setText(
-      "dryrun-preflight-note",
-      mustFix.length > 0
-        ? [
-          locale === "ko" ? "2단계에서 값을 고친 뒤 드라이런을 다시 실행하세요." : "Correct the values in Step 2, then run the dry run again.",
-          mustFix.length < actionable.length
-            ? (locale === "ko" ? "관리자의 작업이나 확인이 필요한 항목은 그 아래에 있습니다." : "Items that need an administrator or a review follow below them.")
-            : "",
-        ].filter(Boolean).join(" ")
-        : locale === "ko"
-        ? "드라이런은 Azure 변경 없이 통과했습니다. 아래 항목은 관리자가 한 번 처리해야 합니다. 명령이 보이는 항목은 지금 미리 실행할 수 있습니다. 명령이 없는 항목은 배포가 그 단계에서 멈추고 실행할 명령을 보여 줍니다."
-        : "The dry run passed without Azure changes. An administrator must handle each item below once. You can run the commands that are shown now. For an item without a command, the deployment pauses at that stage and shows the command to run.",
-    );
-    list.replaceChildren(...actionable.map(dryRunCheckRow));
-  }
-
   function updateEditionHint() {
     const ed = $("edition-select")?.value || status?.guided_profile?.edition || "lite-observe-alert";
     if ($("rail-edition-val")) $("rail-edition-val").textContent = ed;
@@ -7937,28 +7946,27 @@
       }
     }, listenerOpts);
   }
-  if ($("network-test-run")) {
-    for (const id of ["network-test-confirm", "network-ack"]) $(id).addEventListener("change", controls, listenerOpts);
-    $("network-test-run").addEventListener("click", () => {
-      if (!reviewCurrent()) return;
-      if (networkTestView(status.network_test).passed && !networkRetestFor) {
-        networkRetestFor = status.review.id;
-        renderNetworkTest(status.review);
-        controls();
-        $("network-test-confirm").focus();
-        return;
-      }
-      if (!$("network-test-confirm").checked) return;
-      networkRetestFor = "";
-      $("network-test-confirm").checked = false;
-      $("network-ack").checked = false;
-      action("prepare_network", { review_id: status.review.id, confirm_create_resources: true });
-    }, listenerOpts);
-    $("network-test-stop").addEventListener("click", () => action("cancel"), listenerOpts);
-    $("copy-network-handoff").addEventListener("click", () => {
-      copyWithFeedback("copy-network-handoff", $("network-test-handoff-code").textContent);
-    }, listenerOpts);
+  const onClick = (id, run) => $(id).addEventListener("click", run, listenerOpts);
+  onClick("network-test-run", () => launch("test"));
+  onClick("deploy-test-first", () => launch("test"));
+  onClick("deploy-open", () => launch("deploy"));
+  onClick("dryrun-start", () => launch("dry-run"));
+  onClick("network-test-dismiss", () => closeLaunchAsk("network-test-run"));
+  onClick("deploy-dismiss", () => closeLaunchAsk("deploy-open"));
+  onClick("network-test-approve", () => {
+    if (!reviewCurrent()) return;
+    launchAsk = "";
+    action("prepare_network", { review_id: status.review.id, confirm_create_resources: true });
+  });
+  onClick("network-test-stop", () => action("cancel"));
+  onClick("replan", async () => { if (await replan("replan")) $("review-heading").focus(); });
+  for (const id of ["expired-edit", "launch-edit", "network-test-edit", "prereq-edit"]) onClick(id, () => navigateToStep(2));
+  onClick("copy-network-handoff", () => copyWithFeedback("copy-network-handoff", $("network-test-handoff-code").textContent));
+  onClick("network-copy-blocked", () => copyWithFeedback("network-copy-blocked", blockedHosts(networkTestView(status.network_test).checks).join("\n"), "copiedCmd"));
+  for (const id of ["network-copy-firewall", "network-copy-handoff"]) {
+    onClick(id, () => copyWithFeedback(id, launchWhitelist ? buildWhitelistHandoffText(launchWhitelist, locale === "ko") : "", "copiedCmd"));
   }
+  onClick("network-download-xlsx", () => qs('#review-whitelist-card [data-wl-action="download-xlsx"]')?.click());
   if ($("console-allowed-cidrs")) {
     $("console-allowed-cidrs").addEventListener("input", () => {
       networkModeTouched = true;
@@ -8208,14 +8216,13 @@
     return inputs;
   }
   async function submitTargetPlan() {
-    const abortSubmit = () => { pendingLiveIntent = liveInDryRunCard = false; };
     const installTarget = getSelectedInstallTarget();
     const isHubTarget = installTarget === "lifecycle-hub";
     const runtimePlatform = isHubTarget ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
     const dbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(runtimePlatform);
     const edition = $("edition-select")?.value || "lite-observe-alert";
     const subscriptionId = targetSubscription()?.id;
-    if (typeof subscriptionId !== "string") { abortSubmit(); return notice("signInFirst"); }
+    if (typeof subscriptionId !== "string") return notice("signInFirst");
     const regionVal = resolveActiveRegion();
     const rgInputVal = $("resource-group") ? $("resource-group").value.trim() : "";
     if (!isValidResourceGroup(rgInputVal)) {
@@ -8224,7 +8231,6 @@
         $("rg-error").textContent = text("invalidResourceGroup");
       }
       focusField("resource-group");
-      abortSubmit();
       return;
     }
     const tagsInputVal = $("resource-tags") ? $("resource-tags").value.trim() : "";
@@ -8234,7 +8240,6 @@
         $("resource-tags-error").textContent = text("invalidResourceTags");
       }
       focusField("resource-tags");
-      abortSubmit();
       return;
     }
     if ($("resource-tags-error")) $("resource-tags-error").hidden = true;
@@ -8251,7 +8256,6 @@
       }
       if (!nameOk && $("vnet-name")) focusField("vnet-name");
       else focusField("vnet-cidr");
-      abortSubmit();
       return;
     }
     if (vnetErr) vnetErr.hidden = true;
@@ -8268,14 +8272,12 @@
         if (prefixLen > 24) {
           if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("aksPrivateCidrTooSmall"); }
           focusField("vnet-cidr");
-          abortSubmit();
           return;
         }
       }
       if (privateDnsMode === "existing" && !isValidResourceGroup(privateDnsRg)) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidPrivateDnsRg"); }
         focusField("private-dns-rg");
-        abortSubmit();
         return;
       }
       const egressErr = egressInputError(networkAccessMode, getEgressInputs());
@@ -8284,13 +8286,11 @@
         const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
           : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"] : ["egress-mode", "egress-mode"];
         focusField($(input)?.closest("[hidden]") ? picker : input);
-        abortSubmit();
         return;
       }
       if (acceptsAllowedCidrs() && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text("invalidAllowedCidrs"); }
         focusField("console-allowed-cidrs");
-        abortSubmit();
         return;
       }
     }
@@ -8344,14 +8344,12 @@
         $("naming-error").textContent = text("invalidPlannedNames");
       }
       focusField("naming-disclosure");
-      abortSubmit();
       return;
     }
     await settleObserveOptions();
     const observeErr = syncObserveUi();
     if (observeErr) {
       focusField(/targets/.test(observeErr) ? "observe-target-filter" : /resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
-      abortSubmit();
       return;
     }
     const consoleEntraAppId = ($("console-entra-app-id")?.value || "").trim();
@@ -8362,7 +8360,6 @@
         consoleEntraErr.hidden = false;
       }
       focusField("console-entra-app-id");
-      abortSubmit();
       return;
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
@@ -8370,7 +8367,6 @@
     if (consoleOwnerId && !(await checkConsoleOwner())) {
       focusField("console-owner-id");
       syncConsoleOwner();
-      abortSubmit();
       return;
     }
     const relChoice = getSelectedReleaseInfo();
@@ -8523,7 +8519,6 @@
     } else {
       capturePreservedAllowedCidrs();
     }
-    pendingLiveIntent = false;
     installTargetManuallyEdited = false;
     runtimeManuallyEdited = false;
     dbManuallyEdited = false;
@@ -8645,45 +8640,34 @@
       $("toggle-completed-stages").textContent = text(!hidden ? "showCompletedStages" : "hideCompletedStages");
     });
   }
-  function decide(approved) {
-    if (!reviewCurrent()) return;
-    const review = status.review;
+  function decide(approved, live = false) {
+    const review = status?.phase === "review" ? status.review : null;
+    // An expired plan can still be declined, so the operator can go back and edit it.
+    if (!connected || !review || (approved && !reviewCurrent())) return;
     const body = {
       request_id: status.request_id, review_id: review.id, digest: review.digest,
       approved, confirmation: approved ? (review.confirmation_required || "") : "",
     };
-    if (approved && isLiveModeSelected()) body.execute_live = true;
-    if (approved && networkTestView(status.network_test, false).canAck && $("network-ack")?.checked) {
-      body.acknowledge_unverified_network = true;
-    }
     const serial = $("installation-serial");
-    if (body.execute_live && serial.value.trim()) body.installation_serial = serial.value.trim();
+    if (approved && live) {
+      body.execute_live = true;
+      if (networkTestView(status.network_test).needsAck) body.acknowledge_unverified_network = true;
+      if (serial.value.trim()) body.installation_serial = serial.value.trim();
+    }
     serial.value = "";
     mutate("decisions", body);
   }
-  $("decision-form").addEventListener("submit", event => { event.preventDefault(); if (!$("approve").disabled) decide(true); });
-  $("decline").addEventListener("click", () => decide(false));
-  qsa('input[name="exec-mode"]').forEach(node => {
-    node.addEventListener("change", () => {
-      if ($("live-confirm-check")) $("live-confirm-check").checked = false;
-      syncExecutionModeUi();
-      controls();
-    });
+  $("decision-form").addEventListener("submit", event => { event.preventDefault();
+    if (launchAsk !== "deploy" || $("approve").disabled) return;
+    launchAsk = "";
+    decide(true, true);
   });
-  if ($("live-confirm-check")) $("live-confirm-check").addEventListener("change", controls);
-  if ($("dryrun-proceed-live")) {
-    $("dryrun-proceed-live").addEventListener("click", () => {
-      hydrateControlsFromVerifiedDryRun();
-      pendingLiveIntent = liveInDryRunCard = true;
-      submitTargetPlan();
-    });
-  }
+  $("decline").addEventListener("click", () => decide(false));
   if ($("dryrun-view-logs")) {
     $("dryrun-view-logs").addEventListener("click", () => {
       openSupportLogDrawer();
     });
   }
-  if ($("dryrun-edit-target")) $("dryrun-edit-target").addEventListener("click", () => navigateToStep(2));
   if ($("copy-live-cmd")) $("copy-live-cmd").addEventListener("click", () => copyWithFeedback("copy-live-cmd", $("dryrun-live-cmd")?.textContent?.trim(), "copiedCmd", "copyCmd"));
   if ($("working-return-btn")) $("working-return-btn").addEventListener("click", () => navigateToStep(3));
   qsa('input[name="auth-mode"]').forEach((radio) => {
