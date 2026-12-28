@@ -1,7 +1,5 @@
 {
   "/operations/live | no-items": "The invented answers hold no event this screen lists.",
   "/overview/dashboard | raw-code | button.kpi-card": "The resource panel shows an id in its main text.",
-  "/overview/dashboard | wrong-language | button.ov-todo-row": "An Azure policy title is shown in English.",
-  "/overview/llm-cost | other-row-value | tr": "Every row of one model shows the numbers of its first row.",
-  "/overview/llm-cost | raw-code | tr": "Uses of a model are named by their code, such as chat.intent."
+  "/overview/dashboard | wrong-language | button.ov-todo-row": "An Azure policy title is shown in English."
 }

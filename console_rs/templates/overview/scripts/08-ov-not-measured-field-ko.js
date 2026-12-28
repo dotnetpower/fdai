@@ -144,8 +144,6 @@
 
       function isOverviewOverlayOrInputActive() {
         if (typeof isOverviewChatActive === "function" && isOverviewChatActive()) return true;
-        const resInsp = document.getElementById("ovResInspector");
-        if (resInsp && resInsp.classList.contains("is-float-open")) return true;
         const drawerBd = document.getElementById("fdaiDrawerBackdrop");
         if (drawerBd && !drawerBd.hidden) return true;
         const floatDr = document.getElementById("fdaiFloatDrawer");
@@ -313,12 +311,12 @@
           tsSpan.setAttribute("data-ov-ts-prefix", prefix);
           tsSpan.textContent = `${prefix}${fmtNow}`;
         };
-        if (panelId === "resources") stampPanelTs("ovResViewBadge", "· ");
+        if (panelId === "resources") stampPanelTs("ovResViewBadge", "갱신 ");
         else if (panelId === "control-assurance") stampPanelTs("ovCtrlGuardMeta", "· 평가 ");
         else if (panelId === "cost-governance") stampPanelTs("ovCostSourceMeta", " · 집계 ");
         else if (panelId === "llm-cost") stampPanelTs("ovLlmWindowText", " · 집계 ");
         const mState = env.measurement_status || env.measurement_state || "not-measured";
-        const srcName = env.source === "postgres-direct" ? "실시간 운영 기록" : (env.source || "운영 서비스");
+        const srcName = String(env.source || "").includes("postgres") ? "실시간 운영 기록" : "운영 서비스";
         const nextSig = (mState === "measured" || mState === "partial") ? computeOverviewDataSig(panelId, mState, env) : "";
         const unchangedSilent = Boolean((silent || fromPulse) && nextSig && lastPanelDataSig.get(panelId) === nextSig);
         if (mState === "measured") {
@@ -459,12 +457,10 @@
         [
           document.getElementById("ovLiveHydrationBanner"),
           document.querySelector('.panel-view[data-panel-id="dashboard"] .chart-panel'),
-          document.querySelector('#ovResourceWorkbench .surface-card'),
-          document.querySelector('.panel-view[data-panel-id="operating-outcomes"] .surface-card'),
+          document.getElementById("ovResourceWorkbench"),
           document.querySelector('.panel-view[data-panel-id="control-assurance"] .ov-banner'),
           document.querySelector('.panel-view[data-panel-id="verticals"] .ov-evidence-bar'),
           document.querySelector('.panel-view[data-panel-id="cost-governance"] .ov-evidence-bar'),
-          document.querySelector('.panel-view[data-panel-id="llm-cost"] .ov-evidence-bar'),
         ].forEach((el) => ovShimmer.markStreaming(el, on));
       }
 
@@ -477,7 +473,7 @@
           if (now - lastIdleBadgePulseAt < 20000) return;
           lastIdleBadgePulseAt = now;
           const activeSec = document.querySelector(`.panel-view[data-panel-id="${panelId || resolveActivePanelId()}"]`);
-          const quietBadge = activeSec?.querySelector("[data-stream-badge], #ovResViewBadge, #ovOutRuleCountBadge, #ovLlmTotalBadge");
+          const quietBadge = activeSec?.querySelector("[data-stream-badge], #ovResViewBadge");
           if (quietBadge) ovShimmer.pulse(quietBadge, 900);
           return;
         }
@@ -508,15 +504,9 @@
         } else if (activeId === "resources") {
           ovShimmer.border(document.getElementById("ovResStatStrip"), 1100);
           ovShimmer.pulse(document.getElementById("ovResViewBadge"), 1050);
-          ovShimmer.border(document.getElementById("ovResInspector"), 1100);
           const firstChip = sec.querySelector(".ov-res-chip, .ov-hex-tile, #ovResListPane tbody tr");
           if (firstChip && isDataChange) ovShimmer.bg(firstChip, 1100);
         } else if (activeId === "operating-outcomes") {
-          ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
-          ovShimmer.pulse(document.getElementById("ovOutRuleCountBadge"), 1050);
-          const kpis = sec.querySelectorAll(".kpi-grid > .kpi-card");
-          if (isDataChange) kpis.forEach((c) => ovShimmer.border(c, 1100));
-          else if (kpis[0]) ovShimmer.border(kpis[0], 1050);
           const firstRule = document.querySelector("#ovOutcomeRuleTbody tr:not(.empty-row)");
           if (firstRule && isDataChange) ovShimmer.bg(firstRule, 1100);
         } else if (activeId === "control-assurance") {
@@ -536,9 +526,7 @@
           const firstCard = sec.querySelector('[data-cost-pane="overview"] .kanban-card, #tbl-cost-eff tbody tr:not(.empty-row)');
           if (firstCard) ovShimmer.bg(firstCard, 1050);
         } else if (activeId === "llm-cost") {
-          ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
-          ovShimmer.pulse(document.getElementById("ovLlmTotalBadge"), 1100);
-          ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"], section[aria-label*="토큰 추이"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"]'), 1100);
           const firstRow = sec.querySelector("#tbl-llm-models tbody tr:not(.empty-row)");
           if (firstRow && isDataChange) ovShimmer.bg(firstRow, 1100);
         }
@@ -1092,7 +1080,7 @@
       });
 
       // Full-row click & keyboard (Enter/Space) responsiveness for all dynamic overview tables
-      ["#tbl-dashboard tbody", "#tbl-llm-models tbody", "#tbl-ov-verticals tbody", "#ovOutcomeRuleTable tbody", "#tbl-cost-eff tbody"].forEach((sel) => {
+      ["#tbl-dashboard tbody", "#tbl-ov-verticals tbody", "#tbl-cost-eff tbody"].forEach((sel) => {
         const tbody = document.querySelector(sel);
         if (!tbody) return;
         const triggerRow = (tr) => {

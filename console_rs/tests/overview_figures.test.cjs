@@ -24,7 +24,7 @@ function load(rel, tag, names, globals = {}) {
 const SCRIPTS = "templates/overview/scripts";
 
 test("outcome headline uses the same totals as the rule table", () => {
-  const { ovRuleTotals, ovBarWidth } = load(`${SCRIPTS}/06-apply-live-dashboard.js`, "ov-rule-totals", ["ovRuleTotals", "ovBarWidth"]);
+  const { ovRuleTotals, ovPctText, ovRuleResult, ovViolatedResources } = load(`${SCRIPTS}/15-operating-outcomes.js`, "ov-rule-totals", ["ovRuleTotals", "ovPctText", "ovRuleResult", "ovViolatedResources"]);
   const t = ovRuleTotals([
     { id: "rule:a", detected: 30, violated: 30, compliant: 0, abstained: 0 },
     { id: "rule:b", detected: 0, violated: 0, compliant: 9, abstained: 32 },
@@ -35,17 +35,31 @@ test("outcome headline uses the same totals as the rule table", () => {
   assert.equal(t.violated, 30);
   assert.equal(t.checked, 73);
   assert.equal(t.passPct, 25);
-  assert.ok(t.compliantPct < 14, "open violations never read as full compliance");
+  assert.deepEqual([t.rules, t.violatedRules], [3, 1], "a record of finished work is not a rule");
 
   const undecided = ovRuleTotals([{ id: "rule:c", violated: 0, compliant: 0, abstained: 6 }]);
   assert.equal(undecided.passPct, null);
-  assert.equal(ovRuleTotals([]).compliantPct, null);
-  assert.equal(ovBarWidth(0), "0%");
-  assert.equal(ovBarWidth(0.5), "4%");
+  assert.equal(ovRuleTotals([]).passPct, null);
+  assert.deepEqual([0, 0.02, 25, 99.97, 100, null].map(ovPctText), ["0%", "0.1%", "25%", "99.9%", "100%", ""]);
+  assert.deepEqual([{ violated: 1, compliant: 9 }, { compliant: 1, abstained: 5 }, { abstained: 5 }, { id: "llm-cost:t0-deterministic-bypass", compliant: 5 }].map(ovRuleResult),
+    ["violated", "passed", "undecided", "record"]);
+  const both = [{ violated: 2, violated_resources: ["resource:a/x", "a/y"] }, { violated: 1, violated_resources: ["A/X"] }];
+  assert.equal(ovViolatedResources(both), 2, "one resource counts once");
+  assert.equal(ovViolatedResources([{ violated: 300, violated_resources: ["a/x"] }]), null, "a cut list gives no total");
+});
+
+test("the check chart shows the days without a record", () => {
+  const { ovFillDays: fill } = load(`${SCRIPTS}/15-operating-outcomes.js`, "ov-rule-totals", ["ovFillDays"], { Date, Map });
+  const day = (label) => ({ label, detected: 3, alerts: 1 });
+  const out = fill([day("12/30"), day("01/02")], Date.parse("2027-01-02T09:00:00Z"));
+  assert.equal(out.map((s) => s.label).join(), "12/30,12/31,01/01,01/02");
+  assert.equal(out[1].detected, 0);
+  const hours = [day("12/30 09:00"), day("12/30 11:00")];
+  assert.equal(fill(hours, 0), hours);
 });
 
 test("agent profile without call telemetry is not measured and not cleared", () => {
-  const fns = load(`${SCRIPTS}/01-escape-html.js`, "ov-agent-profile",
+  const fns = load(`${SCRIPTS}/01b-resources.js`, "ov-agent-profile",
     ["ovAgentBehaviorText", "ovAgentNoFindingText", "ovAgentConfidenceLabel", "ovAgentRolloutLabel"]);
   const inventoryOnly = {
     confidence: "abstain",
@@ -144,16 +158,54 @@ test("scoped dashboards and edition gates keep their guards", () => {
   assert.doesNotMatch(drawer, /ovBuildItemUrl\("audit", rawRuleId/);
 });
 
-test("a resource without a state has its own status and Back reopens the previous one", () => {
+test("a resource without a state has its own status and a link opens its panel", () => {
   const panel = source("templates/overview/panels/resources.html");
   assert.match(panel, /data-res-quick="stateless"/);
   assert.match(source(`${SCRIPTS}/06-apply-live-dashboard.js`), /\["all", "live", "stateless", "sre"/);
   assert.match(source(`${SCRIPTS}/01-escape-html.js`), /\["live", "stateless", "sre", "sec", "delayed", "stopped"\]\.includes\(low\)/);
-  assert.match(source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`), /pendingJumpResource = \{ id: item, ts: Date\.now\(\) \}/);
+  assert.match(source(`${SCRIPTS}/06-apply-live-dashboard.js`), /drawer\.onLink\("resources"/);
+});
+
+test("the state of a resource is read from its own record and never guessed as healthy", () => {
+  const { ovResState } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResState"]);
+  const key = (status, provisioning) => ovResState({ status, axes: { provisioning } }).key;
+  assert.equal(key("sre", "배포 실패"), "failed");
+  assert.equal(key("sre", "정상 완료"), "sre");
+  assert.equal(key("sec", "정상 완료"), "sec");
+  assert.equal(key("live", "정상 완료"), "live");
+  assert.equal(key("live", "실행 중"), "live");
+  assert.equal(key("live", "Updating"), "moving");
+  assert.equal(key("live", "Suspended"), "other");
+  assert.equal(key("stopped", "정상 완료"), "stopped");
+  for (const status of ["", "uncollected", "unknown"]) assert.equal(key(status, "미수집"), "uncollected");
+  assert.equal(ovResState(null).key, "uncollected");
+  assert.deepEqual(["sre", "sec", "live", "stopped", "uncollected", "stateless"].filter((s) => ovResState({ status: s }).problem), ["sre", "sec"]);
+});
+
+test("the Azure portal link is built only when the record names the subscription", () => {
+  const { ovResPortalUrl: url } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResPortalUrl"]);
+  const id = "scope-1/resource-group/rg-app/providers/microsoft.network/privateendpoints/pe-1";
+  const sub = "00000000-0000-0000-0000-000000000001";
+  assert.equal(url({ id, subscription_id: sub }), `https://portal.azure.com/#@/resource/subscriptions/${sub}/resourceGroups/rg-app/providers/microsoft.network/privateendpoints/pe-1/overview`);
+  assert.equal(url({ id: "scope-1/resource-group/rg-app", subscription_id: sub }), `https://portal.azure.com/#@/resource/subscriptions/${sub}/resourceGroups/rg-app/overview`);
+  assert.equal(url({ id }), "");
+  assert.equal(url({ id: "scope-1/providers/role-1", subscription_id: sub }), "");
+});
+
+test("the detail panel lists only the rules that name this resource", () => {
+  const { ovResBrokenRules: broken } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResBrokenRules"]);
+  const rules = [
+    { id: "a", violated_resources: ["resource:Scope-1/x/vm-1"] },
+    { id: "b", violated_resources: ["resource:scope-1/x/vm-10"] },
+    { id: "c" },
+  ];
+  assert.deepEqual([...broken(rules, "scope-1/x/vm-1")].map((r) => r.id), ["a"]);
+  assert.equal(broken(rules, "").length, 0);
+  assert.equal(broken(null, "x").length, 0);
 });
 
 test("rows that share one model each open their own usage", () => {
-  const { ovLlmRowId, ovLlmRowOf } = load(`${SCRIPTS}/07-apply-live-control-assurance.js`, "fdai-ov-llm-row", ["ovLlmRowId", "ovLlmRowOf"]);
+  const { ovLlmRowId, ovLlmRowOf } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmRowId", "ovLlmRowOf"]);
   const models = [
     { tier: "auto", model_key: "m", capability_id: "chat.intent", calls: 58, prompt_tokens: 188083 },
     { tier: "auto", model_key: "m", capability_id: "chat.generation", calls: 51, prompt_tokens: 174914 },
@@ -167,10 +219,41 @@ test("rows that share one model each open their own usage", () => {
 });
 
 test("a call without a recorded tier is never called T1, and its tokens stay in the trend", () => {
-  const { ovLlmTier, ovLlmBucket } = load(`${SCRIPTS}/07-apply-live-control-assurance.js`, "fdai-ov-llm-row", ["ovLlmTier", "ovLlmBucket"]);
+  const { ovLlmTier, ovLlmBucket } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmTier", "ovLlmBucket"]);
   assert.deepEqual(["T1", "t2", "auto", "", null].map((tier) => ovLlmTier({ tier }).key), ["T1", "T2", "NONE", "NONE", "NONE"]);
   const b = ovLlmBucket({ t1_tokens: 10, t1_invocations: 1, t2_tokens: 5, t2_invocations: 1, untiered_tokens: 379411, untiered_invocations: 110 });
   assert.equal(b.tokens, 379426);
   assert.equal(b.calls, 112);
   assert.equal(ovLlmBucket({}).tokens, 0);
+});
+
+test("a call without a price record never costs zero dollars", () => {
+  const { ovLlmCostState: state, ovLlmMoney: money } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmCostState", "ovLlmMoney"]);
+  assert.equal(state(null, 0, 110), "unknown");
+  assert.equal(state(0, undefined, 110), "unknown", "an older server sends 0 for calls without a price");
+  assert.equal(state(0.4, 58, 110), "partial");
+  assert.equal(state(0.4, 110, 110), "known");
+  assert.equal(state(0, 0, 0), "known", "no call at all costs nothing");
+  assert.equal(money(0, false), "$0");
+  assert.equal(money(0.0003, false), "$0.01 미만");
+  assert.equal(money(0.0003, false, true), "$0.0003");
+  assert.equal(money(1234.5, true), "$1,234.50");
+});
+
+test("the token chart covers the whole period and puts a call on its day in Seoul", () => {
+  const { ovLlmSlots: slots } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmSlots"], { Date });
+  const now = Date.parse("2026-11-04T03:00:00Z");
+  const days = slots([{ bucket_at: "2026-11-03T15:00:00Z", untiered_tokens: 7, untiered_invocations: 2, cost_usd: null, priced_invocations: 0 }], "7d", now);
+  assert.equal(days.length, 8);
+  assert.equal(days.at(-1).tokens, 7);
+  assert.equal(days.at(-1).cost, null, "an unknown cost stays unknown");
+  assert.equal(days.slice(0, -1).reduce((n, s) => n + s.calls, 0), 0);
+  assert.equal(slots([], "24h", now).length, 25);
+});
+
+test("unknown cells come last in both sort directions", () => {
+  const { ovCompareCells: cmp } = load(`${SCRIPTS}/13-paged-table.js`, "ov-paged-table", ["ovCompareCells"]);
+  const sorted = (dir) => [3, null, 20, 1].sort((a, b) => cmp(a, b, dir));
+  assert.deepEqual(sorted("ascending"), [1, 3, 20, null]);
+  assert.deepEqual(sorted("descending"), [20, 3, 1, null]);
 });
