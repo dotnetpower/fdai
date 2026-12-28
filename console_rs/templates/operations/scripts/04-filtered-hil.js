@@ -1581,7 +1581,7 @@
         else if (expLbl === "deployed_internet_waf_mitigated") titleChips.push(domEl("span", { className: "cs-mini-tag", text: "WAF보호" }));
         else if (expLbl === "deployed_internal_only") titleChips.push(domEl("span", { className: "cs-mini-tag", text: "내부배포" }));
         if (it.triageState && it.triageState !== "open") {
-          titleChips.push(domEl("span", { className: "cs-mini-tag", text: it.triageState }));
+          titleChips.push(domEl("span", { className: "cs-mini-tag", text: csEntTriageLabel(it.triageState) }));
         }
         const sevCellNodes = [mkStatusInline(it.tone, it.sevLabel, true)];
         if (typeof it.cvssScore === "number") {

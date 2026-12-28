@@ -420,6 +420,10 @@
         if (btn) btn.hidden = !inspectorRuleId;
       });
     }
+    // The rule list also reloads behind other tabs. Then the detail pane belongs to the open tab.
+    function ruleListOwnsInspector() {
+      return !document.getElementById("govRulesCatalogPane")?.hidden;
+    }
     /* </fdai-inspector-rule> */
 
     // Action IDs inside a sentence become the action's name; the ID stays in the tracking section.
@@ -763,6 +767,7 @@
 
     function renderInspectorControl(fwKey, ctrl) {
       setInspectorRule("");
+      govFwShownKey = `${fwKey}:${ctrl.id}`;
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const isEn = isGovEnglishLocale();
       const dispTitle = isEn ? (ctrl.titleEn || ctrl.title || ctrl.id) : (ctrl.titleKo || ctrl.title || ctrl.id);
@@ -950,8 +955,7 @@
                     assessment_key: ctrl.assessmentKey || fwKey.replace(/^fw-/, ""),
                     control_id: ctrl.id,
                     selected_choices: selected,
-                    note: noteVal,
-                    responder: "console-operator"
+                    note: noteVal
                   })
                 });
                 const body = await resp.json().catch(() => ({}));
@@ -965,13 +969,15 @@
                     if (ctrl.satisfaction === "not_applicable") ctrl.inScope = false;
                     Object.assign(ctrl, govInterviewVerdict(ctrl.satisfaction, ctrl.assessmentKey === "msrc"));
                   }
+                  // The answer can move the control out of the filtered list, so show it again.
+                  renderFrameworkMatrix(fwKey);
+                  renderInspectorControl(fwKey, ctrl);
                   setBadgeEl(ivBadge, "live", "인터뷰 응답 저장됨", true);
                   if (ivFb) {
                     ivFb.style.color = "var(--sig-live-text)";
                     ivFb.textContent = `운영 이력에 저장되었습니다 (선택 ${selected.length}건 · 실행 권한 부여 없음).`;
                     ivFb.hidden = false;
                   }
-                  if (typeof renderFrameworkMatrix === "function") renderFrameworkMatrix(fwKey);
                 } else {
                   if (ivFb) {
                     ivFb.style.color = "var(--sig-sec-text)";
@@ -1291,7 +1297,7 @@
         };
         tr.appendChild(mkFilterEmptyTd(7, msg, resetRules, "필터 초기화"));
         tbody.appendChild(tr);
-        if (!RULES.length) {
+        if (!RULES.length && ruleListOwnsInspector()) {
           clearRuleInspector("선택된 규칙 없음", msg);
         }
         return;
@@ -1420,6 +1426,6 @@
       });
       tbody.appendChild(frag);
       const currentRule = filtered.find((r) => r.id === selectedRuleId) || filtered[0];
-      renderInspectorRule(currentRule);
+      if (ruleListOwnsInspector()) renderInspectorRule(currentRule);
     }
 

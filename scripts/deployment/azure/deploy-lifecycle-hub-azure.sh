@@ -1863,6 +1863,7 @@ else
         log_info "Reusing existing image ${ACR_LOGIN}/fdai-lifecycle-hub:${IMAGE_TAG} in ACR '${ACR_NAME}' (idempotent rerun)."
       else
         HUB_BUILD_SHA="${FDAI_BUILD_SHA:-$(git -C "$ROOT" rev-parse --short=8 HEAD 2>/dev/null || true)}"
+        HUB_BUILD_VERSION="${FDAI_HUB_BUILD_VERSION:-$("$ROOT/scripts/build/hub-version.sh" 2>/dev/null || true)}"
         HUB_BUILD_TIME="${FDAI_BUILD_TIME:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
         HUB_BASE_BUILD_ARGS=()
         if az acr repository show-tags -n "$ACR_NAME" --repository "docker-hub/library/node" --query "[?@=='22-bookworm-slim']" -o tsv 2>/dev/null | grep -q '^22-bookworm-slim$'; then
@@ -1878,6 +1879,7 @@ else
           -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" \
           --target lifecycle-hub \
           "${HUB_BASE_BUILD_ARGS[@]}" \
+          --build-arg "FDAI_HUB_BUILD_VERSION=${HUB_BUILD_VERSION}" \
           --build-arg "FDAI_BUILD_SHA=${HUB_BUILD_SHA}" \
           --build-arg "FDAI_BUILD_TIME=${HUB_BUILD_TIME}" \
           -t "fdai-lifecycle-hub:${IMAGE_TAG}" \

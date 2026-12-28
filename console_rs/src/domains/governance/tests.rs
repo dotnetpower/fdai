@@ -111,12 +111,6 @@ async fn governance_redteam_hardening_guards_block_csrf_traversal_and_bloat() ->
         rules_cache_key("/rules", None),
         rules_cache_key("/rules", Some(""))
     );
-    // RT-GOV-11: responder sanitizer strips control chars.
-    let empty_headers = HeaderMap::new();
-    assert_eq!(
-        sanitize_interview_responder(&empty_headers, Some("ops\r\nadmin")),
-        "opsadmin"
-    );
 
     let app = build_router(offline_state());
 

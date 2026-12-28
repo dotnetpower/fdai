@@ -29,3 +29,17 @@ test("every other detail view clears the rule first", () => {
     assert.match(source, new RegExp(`function ${name}\\([^)]*\\) \\{\\n\\s+setInspectorRule\\(""\\);`), name);
   }
 });
+
+test("a rule list that reloads behind another tab leaves the detail pane alone", () => {
+  const pane = { hidden: true };
+  const owns = vm.runInNewContext(`(() => {${block}\nreturn ruleListOwnsInspector;})()`, {
+    document: { getElementById: (id) => (id === "govRulesCatalogPane" ? pane : null) },
+  });
+  assert.equal(owns(), false);
+  pane.hidden = false;
+  assert.equal(owns(), true);
+  assert.match(rules, /if \(ruleListOwnsInspector\(\)\) renderInspectorRule\(currentRule\);/);
+  // A rule whose details arrive late is drawn only while the pane still shows that rule.
+  const lazy = fs.readFileSync(path.join(dir, "04-clear-doc-preview.js"), "utf8");
+  assert.equal(lazy.match(/if \(inspectorRuleId === rule\.id\) renderInspectorRule\(rule\);/g).length, 2);
+});

@@ -1229,10 +1229,9 @@ pub fn probe_workstation_azure_accounts(
     preferred_principal: Option<&str>,
     preferred_tenant: Option<&str>,
 ) -> Vec<Value> {
-    let Some(home) = std::env::var_os("HOME") else {
+    let Some(target) = crate::hub_security_helpers::azure_profile_path() else {
         return Vec::new();
     };
-    let target = PathBuf::from(home).join(".azure/azureProfile.json");
     let Ok(meta) = fs::metadata(&target) else {
         return Vec::new();
     };

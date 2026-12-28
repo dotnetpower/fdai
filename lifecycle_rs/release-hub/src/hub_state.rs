@@ -1532,8 +1532,10 @@ fn load_or_generate_ed25519(path: Option<&Path>) -> Result<Ed25519KeyPair, Strin
 
 #[must_use]
 pub fn detect_workstation_entra_accounts() -> Vec<EntraAccountCandidate> {
-    let Some(home) = std::env::var_os("HOME") else { return Vec::new(); };
-    let target = PathBuf::from(home).join(".azure/azureProfile.json");
+    // Like Azure CLI, a non-empty AZURE_CONFIG_DIR wins over ~/.azure.
+    let set = |key: &str| std::env::var_os(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let Some(dir) = set("AZURE_CONFIG_DIR").or_else(|| set("HOME").map(|h| h.join(".azure"))) else { return Vec::new(); };
+    let target = dir.join("azureProfile.json");
     let Ok(meta) = fs::metadata(&target) else { return Vec::new(); };
     if !meta.is_file() || meta.len() > 2 * 1024 * 1024 { return Vec::new(); }
     let Ok(raw) = fs::read(&target) else { return Vec::new(); };

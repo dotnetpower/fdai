@@ -547,10 +547,12 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
     headers: HeaderMap,
     Json(req): Json<TeamsSendTestRequest>,
 ) -> Response {
-    if let Err((status, code)) = verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("settings-integrations", status, code);
-    }
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+        Ok(actor) => actor,
+        Err((status, code)) => {
+            return settings_auth_error_response("settings-integrations", status, code);
+        }
+    };
     let Some(webhook_url) =
         lookup_teams_env_var(Some(state.workspace_root.as_path()), "FDAI_TEAMS_OPS_ENDPOINT")
             .filter(|u| is_safe_webhook_url(u))
@@ -732,7 +734,7 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
                     .execute_audited_kv_mutation(
                         &format!("runtime:alert-delivery:{dlv_id}"),
                         &dlv_payload.to_string(),
-                        "console-operator",
+                        &actor,
                         "settings.integrations.teams_test_delivery",
                         &format!("teams-test-dlv:{now_unix}"),
                     )
@@ -755,7 +757,7 @@ pub(super) async fn api_settings_a1_teams_send_test_post(
                     .execute_audited_kv_mutation(
                         "runtime:alert-channel-breaker:teams",
                         &breaker_payload.to_string(),
-                        "console-operator",
+                        &actor,
                         "settings.integrations.teams_breaker_update",
                         &format!("teams-test-brk:{now_unix}"),
                     )

@@ -146,10 +146,12 @@ jobs:
           [[ -n "$ACR_LOGIN" ]] || { echo "ERROR: cannot resolve ACR login server for ${ACR_NAME}" >&2; exit 1; }
           az acr login -n "$ACR_NAME" >/dev/null
           image="${ACR_LOGIN}/fdai-lifecycle-hub:sha-${TARGET_COMMIT_SHA}"
+          hub_version="$(scripts/build/hub-version.sh --fetch-history)"
           cache_ref="${ACR_LOGIN}/buildcache:release-lifecycle-hub"
           build_args=(
             --file deploy_rs/Dockerfile.hubs.rust
             --target lifecycle-hub
+            --build-arg "FDAI_HUB_BUILD_VERSION=${hub_version}"
             --build-arg "FDAI_BUILD_SHA=${TARGET_COMMIT_SHA}"
             --build-arg "FDAI_BUILD_TIME=$(git show -s --format=%cI HEAD)"
             --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=16"
