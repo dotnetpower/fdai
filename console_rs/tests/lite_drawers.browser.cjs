@@ -12,16 +12,17 @@ function findItems(perKind) {
     if (!visible(e) || e.closest(OUTSIDE) || e.tagName === "TH" || e.disabled || e.getAttribute("aria-disabled") === "true") continue;
     const cls = String(e.className.baseVal ?? e.className);
     if (e.tagName === "A" && !/[?&]item=/.test(e.getAttribute("href") || "")) continue;
-    if (e.tagName === "BUTTON" && !(e.dataset.item || e.dataset.itemId || e.dataset.id || /row|card|item|kpi|tile|chip|node/i.test(cls))) continue;
-    if (e.hasAttribute("aria-expanded") || /copy|filter/i.test(cls) || /^(복사|copy)$/i.test(e.innerText?.trim().split("\n").pop() || "") && e.tagName === "BUTTON") continue;
+    if (e.tagName === "BUTTON" && !(e.dataset.open || e.dataset.item || e.dataset.itemId || e.dataset.id || /row|card|item|kpi|tile|chip|node/i.test(cls))) continue;
+    // A row that opens a panel also says whether it is open; a fold or a menu has no data-open.
+    if ((e.hasAttribute("aria-expanded") && !e.dataset.open) || /copy|filter/i.test(cls) || /^(복사|copy)$/i.test(e.innerText?.trim().split("\n").pop() || "") && e.tagName === "BUTTON") continue;
     if (!["A", "BUTTON"].includes(e.tagName) && getComputedStyle(e).cursor !== "pointer") continue;
     if (taken.some((o) => o.contains(e))) continue;
     taken.push(e);
     const kind = [e.tagName.toLowerCase(), ...cls.split(/\s+/).filter((c) => c && !/^(is-|has-|active|selected|crit|high|med|low|ok|warn|danger|tone|sev)/i.test(c)).slice(0, 2)].join(".");
     kinds.set(kind, [...(kinds.get(kind) || []), e]);
   }
-  // A group that starts with "all" chooses what the list shows. It opens no panel.
-  for (const [kind, list] of kinds) if (/^(전체|모두|all)\s*\(?[\d,]*\)?\s*[건개]?$/i.test(list[0].innerText?.trim() || "") || /(만 보기|만|only)( \(\d+\))?$/i.test(list[0].innerText?.trim() || "")) kinds.delete(kind);
+  // A group with an "all" chooses what the list shows. It opens no panel.
+  for (const [kind, list] of kinds) if (list.some((e) => /^(전체|모두|all)\s*\(?[\d,]*\)?\s*[건개]?$/i.test(e.innerText?.trim() || "")) || /(만 보기|만|only)( \(\d+\))?$/i.test(list[0].innerText?.trim() || "")) kinds.delete(kind);
   const text = (e) => (e.innerText || e.textContent || e.getAttribute("aria-label") || "").trim();
   // How much of its height an item keeps inside the boxes around it that cut their content off.
   const shown = (e) => {

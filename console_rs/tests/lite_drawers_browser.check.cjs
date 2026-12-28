@@ -25,6 +25,8 @@ const KNOWN = path.join(__dirname, "lite_drawers.known.json");
 const PARALLEL = 7;
 const MAX_ITEMS = 24;
 const WITHOUT_ITEMS = new Set(["/settings/general", "/chat"]);
+// Tabs with lists of their own. Each is opened and clicked like a screen.
+const TABS = { "/governance/rules": ["ask", "rules", "watch", "std&view=mcsb", "vuln", "vuln&view=lens", "vuln&view=policy", "adv"] };
 const STREAM = /\/stream|\/pulse$/;
 
 const MAIN_TEXT = () => (document.querySelector("main") || document.body).innerText;
@@ -44,7 +46,7 @@ function options(argv) {
   return {
     data: read("--data", ""), console: read("--console", ""), lang: read("--lang", "ko"), out: read("--out", ""),
     width: Number(read("--width", 1440)), perKind: Number(read("--per-kind", 3)),
-    screens: liteScreens().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`))),
+    screens: liteScreens().flatMap((p) => [p, ...(TABS[p] || []).map((tab) => `${p}?tab=${tab}`)]).filter((p) => !only.length || only.some((o) => o === p || o === p.split("?")[0] || p.endsWith(`/${o}`))),
   };
 }
 

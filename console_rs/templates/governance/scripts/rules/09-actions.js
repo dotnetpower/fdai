@@ -71,7 +71,7 @@
         if (st.tab === "std" && item) st.rq = view === "exempt" ? "" : item;
       } else if (/^lens:/.test(item) || standard === "sec-unknown") { go("vuln"); st.vv = "lens"; }
       else if (/^sec-policy:/.test(item) || standard === "sec-policies") { go("vuln", item.replace(/^sec-policy:/, "")); st.vv = "policy"; }
-      else if (/^CVE-/i.test(item) || ["sec-cves", "msrc"].includes(standard)) { item = item.toUpperCase(); go("vuln"); openRef("cves", { all: get("sec_rt") === "0" }); }
+      else if (/^CVE-/i.test(item) || ["sec-cves", "msrc"].includes(standard) || get("view") === "security") { item = item.toUpperCase(); go("vuln"); openRef("cves", { all: get("sec_rt") === "0" || Boolean(words) }); st.rq = words; }
       else if (standard === "mandatory-monitoring" || get("view") === "mandatory" || /^fdai\.mon\./.test(item)) go("watch", get("control") || item);
       else if (/^adv-/.test(standard) || get("advisor_view") || /^adv\./.test(item)) { go("adv", get("adv_rule") || item); if (get("adv_pillar") in PILLAR) st.f.p = get("adv_pillar"); if (get("advisor_view") === "retirements") st.f.end = "1"; }
       else if (/^fw-[^:]+:/.test(item)) { const [fw, ...id] = item.split(":"); go("std", id.join(":")); openRef(fw.slice(3).replace(/_/g, "-")); st.rq = st.open; }

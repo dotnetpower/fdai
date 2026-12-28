@@ -177,7 +177,7 @@ const SCENARIOS = {
     for (const [query, name, part] of [
       ["?framework=mandatory-monitoring&control=fdai.mon.al-24", "watch", "백업을 끄면 알립니다."],
       ["?view=mandatory&control=fdai.mon.al-24", "watch", "백업을 끄면 알립니다."],
-      ["?framework=mcsb", "std", "C-1 통제"], ["?framework=rules-all", "rules", "탐지 규칙"], ["?framework=sec-cves", "vuln", "CVE"],
+      ["?framework=mcsb", "std", "C-1 통제"], ["?framework=rules-all", "rules", "탐지 규칙"], ["?framework=sec-cves", "vuln", "CVE"], ["?view=security&search=NVIDIA", "vuln", "CVE"],
       ["?framework=adv-waf", "adv", "Azure 권장 조치"], ["?item=secret-store.fine", "rules", "secret-store.fine"], ["?tab=rules&view=log", "rules", "변경 기록"],
     ]) {
       const page = await open(browser, origin, { query, world });
