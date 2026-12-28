@@ -61,7 +61,7 @@
           [gcTx("연 주소", "Opened address"), row.from, gcTx("기록이 없습니다", "Not recorded")],
           [gcTx("도착한 주소", "Final address"), moved ? row.to : gcTx("같은 주소", "The same address")],
           [gcTx("수집한 때", "Collected at"), gcWhen(a.captured_at), gcTx("기록이 없습니다", "Not recorded")],
-          [gcTx("보관", "Kept until"), a.legal_hold ? gcTx("해제할 때까지", "Until the hold is released") : gcWhen(a.expires_at), gcTx("기록이 없습니다", "Not recorded")],
+          [gcTx("보관 기한", "Kept until"), a.legal_hold ? gcTx("해제할 때까지", "Until the hold is released") : gcWhen(a.expires_at), gcTx("기록이 없습니다", "Not recorded")],
           [gcTx("가린 민감정보", "Masked sensitive values"), gcTx(`${gcNum(a.redaction_count)}건`, gcNum(a.redaction_count))],
           row.failed ? [gcTx("실패한 이유", "Reason"), row.failed] : [gcTx("숨은 지시문", "Hidden instructions"), row.hits ? gcTx(`${gcNum(row.hits)}건`, gcNum(row.hits)) : gcT(WB_FOUND.clear)],
         ],
