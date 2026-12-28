@@ -1602,7 +1602,6 @@
     true: ["예", "Yes"],
     false: ["아니요", "No"],
   };
-  const DETAIL_GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 
   function detailIsEmpty(value) {
     return /^(?:|-|—|null|undefined|NaN|N\/A|\[object Object\])$/i.test(String(value ?? "").trim());
@@ -1611,7 +1610,7 @@
   // True when the whole value is an identifier for machines: GUID, hash, ARM path or tracking number.
   function detailIsRawId(value) {
     const s = String(value ?? "").trim();
-    return new RegExp(`^${DETAIL_GUID}$`, "i").test(s)
+    return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)
       || /^(?:sha\d+:)?[0-9a-f]{16,}$/i.test(s)
       || /^(?:inc-)?corr-[\w.-]{6,}$/i.test(s)
       || /^(?:\/subscriptions\/|scope-[0-9a-f]{6,})\S*$/i.test(s)
@@ -1629,7 +1628,7 @@
     return String(value ?? "")
       .replace(/``/g, "")
       .replace(/\s*\[(?:shadow|enforce)\]/gi, "")
-      .replace(new RegExp(`\\b([0-9a-f]{8})${DETAIL_GUID.slice(11)}\\b`, "gi"), "$1…")
+      .replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "$1…")
       .replace(/[ \t]{2,}/g, " ")
       .trim();
   }
