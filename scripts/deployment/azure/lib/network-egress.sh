@@ -660,10 +660,12 @@ fdai_net_probe_script() {
 c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}" "https://$1/" 2>/dev/null; }
 t() {
   s="$(curl -s -o /dev/null --connect-timeout 8 -m 9 -w "%{time_connect}" "http://$1:443/" 2>/dev/null)"; k=$?; s="${s/[.,]/}"
-  if [ "$((10#${s:-0}))" -gt 0 ]; then echo "$(((10#$s + 999) / 1000))"; elif [ "$k" = 28 ]; then echo timeout; else echo failed; fi
+  while [ "${s#0}" != "$s" ]; do s="${s#0}"; done
+  if [ -n "$s" ]; then echo "$(((s + 999) / 1000))"; elif [ "$k" = 28 ]; then echo timeout; else echo failed; fi
 }
 p() {
-  end=$((SECONDS + $3)); n=0; tcp=""; addr=""
+  l="$3"; [ "$1" = 1 ] || l=$((l / 3))
+  end=$((SECONDS + l)); n=0; tcp=""; addr=""
   while :; do n=$((n + 1)); o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done
   case "$r" in 7|28) tcp="$(t "$2")"; addr="$(timeout 5 getent ahostsv4 "$2" 2>/dev/null | head -n 1)"; addr="${addr%% *}" ;; esac
   e="${o#*|*|*|*|*|}"
@@ -674,9 +676,9 @@ while read -r a b x; do case "$a" in '|--') ip="$b" ;; /32) [ "$b $x" = "host LO
 while read -r a b x; do [ "$a" = nameserver ] && dns="${dns:+$dns,}$b"; done 2>/dev/null </etc/resolv.conf
 echo "FDAI_PROBE_SELF|$self|$dns"
 PROBE
-  # An optional address does not decide the result, so it gets less time.
+  # An optional address does not decide the result, so p gives it a third of the time.
   fdai_net_channels "$@" | while IFS='|' read -r req host; do
-    printf 'p %q %q %s &\n' "$req" "$host" "$(( req == 1 ? FDAI_PROBE_RETRY_SECS : FDAI_PROBE_RETRY_SECS / 3 ))"
+    printf 'p %q %q %q &\n' "$req" "$host" "$FDAI_PROBE_RETRY_SECS"
   done
   echo 'wait; echo FDAI_PROBE_DONE'
 }

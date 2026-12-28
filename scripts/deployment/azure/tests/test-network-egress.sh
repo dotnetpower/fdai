@@ -113,12 +113,14 @@ echo "PASS probe host names"
 mkdir -p "$T/bin"
 cat >"$T/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
-host="${*: -1}"; host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
+host="${*: -1}"
+# The TCP test uses plain HTTP to port 443: one address never opens, the other opens and stays silent.
+case "$host" in http://blocked.example:443/) printf 0.000000; exit 28 ;; http://silent.example:443/) printf 0.012345; exit 28 ;; esac
+host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
 echo x >>"$count"
-if [[ "$host" == blocked.example ]] || (( $(wc -l <"$count") < 4 )); then printf '000||0.004|0|0|timed out | after 8001 ms'; exit 28; fi
+if [[ "$host" == @(blocked|silent).example ]] || (( $(wc -l <"$count") < 4 )); then printf '000||0.004|0|0|timed out | after 8001 ms'; exit 28; fi
 printf '200|1.2.3.4|0.004|0.010|0.030|'
 MOCK
-printf '#!/usr/bin/env bash\n[[ "$1" == 8 ]] && exit 124\nshift; exec "$@"\n' >"$T/bin/timeout"
 printf '#!/usr/bin/env bash\necho "1.2.3.9 STREAM blocked.example"\necho "1.2.3.9 DGRAM"\n' >"$T/bin/getent"
 printf '#!/usr/bin/env bash\nexec /bin/sleep 0.1\n' >"$T/bin/sleep"
 chmod +x "$T"/bin/*
@@ -131,8 +133,9 @@ probe() { # probe SECONDS CHANNEL...
 }
 probe 20 '1|late.example' >"$T/p"
 grep -qx 'FDAI_PROBE|1|late.example|0|200|1.2.3.4|0.004|0.010|0.030|4|||' "$T/p" || fail "an address that answers later must pass: $(cat "$T/p")"
-probe 3 '1|blocked.example' '0|late.example' >"$T/p"
+probe 3 '1|blocked.example' '1|silent.example' '0|late.example' >"$T/p"
 grep -qE '^FDAI_PROBE\|1\|blocked.example\|28\|000\|\|0.004\|0\|0\|[0-9]+\|timeout\|1.2.3.9\|timed out \| after 8001 ms$' "$T/p" || fail "a blocked address must fail: $(cat "$T/p")"
+grep -qE '^FDAI_PROBE\|1\|silent.example\|28\|.*\|13\|1.2.3.9\|' "$T/p" || fail "an open port must show its time: $(cat "$T/p")"
 [[ "$(tail -1 "$T/p")" == FDAI_PROBE_DONE ]] || fail "the probe must end after its limit"
 grep -q -- '-w "%{http_code}|%{remote_ip}|%{time_namelookup}|' "$T/probe.sh" || fail "the probe must report the lookup time"
 grep -qE '^FDAI_PROBE_SELF\|[^|]*\|' "$T/p" || fail "the probe must name its own address: $(cat "$T/p")"
