@@ -1116,7 +1116,10 @@ fn extract_explicit_resource_token(prompt: &str) -> Option<String> {
                 || low.starts_with("nsg-")
                 || low.starts_with("vnet-")
                 || low.starts_with("cg-")
-                || low.starts_with("avatar-")
+                // Names like `example-worker-02` follow the naming of each environment.
+                || (low.matches('-').count() >= 2
+                    && low.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && low.ends_with(|c: char| c.is_ascii_digit()))
                 || low.starts_with("inc-")
                 || low.starts_with("hil-"));
         if is_named_resource {

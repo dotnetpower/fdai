@@ -1046,11 +1046,12 @@ pub fn is_resource_group_prompt(prompt: &str) -> bool {
         || lower
             .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
             .any(|tok| {
-                [
-                    "avatar-", "pe-", "aks-", "psql-", "kv-", "vm-", "ca-", "vnet-",
-                ]
-                .iter()
-                .any(|p| tok.starts_with(p))
+                ["pe-", "aks-", "psql-", "kv-", "vm-", "ca-", "vnet-"].iter().any(|p| tok.starts_with(p))
+                    // Names like `example-worker-02` follow the naming of each environment.
+                    || (!tok.starts_with("rg-")
+                        && tok.matches('-').count() >= 2
+                        && tok.starts_with(|c: char| c.is_ascii_alphabetic())
+                        && tok.ends_with(|c: char| c.is_ascii_digit()))
             });
     if asks_owner_rg_of_entity {
         return false;

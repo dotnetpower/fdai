@@ -165,6 +165,21 @@ pub(super) fn chat_sre_agent_parity_routes_and_grounds_states_inventory_and_rece
     ));
     assert!(detect_mutation_intent("승인 없이 바로 삭제해줘"));
     assert!(detect_mutation_intent("aks-prod 지금 바로 삭제해줘"));
+    for change in [
+        "Please terminate example-worker-02 right now",
+        "Could you restart the server payment-api?",
+        "Can you stop example-worker-02?",
+    ] {
+        assert!(detect_mutation_intent(change), "{change}");
+    }
+    for question in [
+        "Can you show open incidents for example-worker-02?",
+        "Could you tell me why example-worker-02 did restart?",
+        "Can you start a follow-up on costs?",
+        "Can you update me on example-worker-02?",
+    ] {
+        assert!(!detect_mutation_intent(question), "{question}");
+    }
 
     // 5. Scoped RG drilldown emits exact child types and prioritized resources inside the named RG
     let scoped_ev = ChatDbEvidence {
