@@ -39,6 +39,7 @@ mod part2b_dispatch_axum_routes;
 #[allow(unused_imports)]
 use part2b_dispatch_axum_routes::{dispatch_axum_request_tail, parse_dynamical_causal_edges};
 mod evidence_plan_route;
+mod patient_model;
 use evidence_plan_route::handle_evidence_plan;
 mod part3_auth_me_payload;
 #[allow(unused_imports)]

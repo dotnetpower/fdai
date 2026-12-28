@@ -1,6 +1,7 @@
 //! `POST /chat/evidence-plan`: which records one question needs, proposed by the fast model and bound
 //! to the lists that the caller sends. It reads nothing and changes nothing.
 
+use super::patient_model::{with_patience, PLAN_PATIENCE};
 use super::*;
 use fdai_domain_core::conversation_grounding::evidence_plan::{
     build_evidence_plan_prompts, evidence_plan_prompt_version, parse_evidence_plan, EvidencePlanCatalog,
@@ -62,20 +63,22 @@ pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     let started = std::time::Instant::now();
     let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
         Some("minimal"),
-        adapter.complete_chat_with_history_usage_capped_and_cache_key(
-            &config,
-            &system,
-            &[],
-            &user,
-            true,
-            Some(900),
-            Some(&cache_key),
-        ),
+        with_patience(&config.deployment, PLAN_PATIENCE, None, |_| {
+            adapter.complete_chat_with_history_usage_capped_and_cache_key(
+                &config,
+                &system,
+                &[],
+                &user,
+                true,
+                Some(900),
+                Some(&cache_key),
+            )
+        }),
     )
     .await;
     let answer = match answer {
         Ok(answer) => answer,
-        Err(e) => return unavailable(&e.to_string()),
+        Err(e) => return unavailable(&e.message),
     };
     let plan = parse_evidence_plan(&answer.text, &catalog);
     let body = serde_json::json!({
