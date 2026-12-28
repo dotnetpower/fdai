@@ -369,7 +369,12 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
         "runtime_version",
         "version",
     ]) {
-        push_kv(&mut out, "런타임 버전", "Runtime Version", kver, "live");
+        // Container apps store the image under "version".
+        if kver.contains('/') {
+            push_kv(&mut out, "컨테이너 이미지", "Container image", kver, "live");
+        } else {
+            push_kv(&mut out, "런타임 버전", "Runtime Version", kver, "live");
+        }
     }
     if let Some(min_tls) = find_str(&["minimum_tls_version", "minimumTlsVersion", "minimalTlsVersion"]) {
         let is_weak = min_tls.contains("1.0") || min_tls.contains("1.1") || min_tls.eq_ignore_ascii_case("none");
@@ -868,6 +873,50 @@ pub(super) fn sql_ontology_resource_priority_case(
     )
 }
 
+/// Links that describe collection, cost or classification records. They say nothing about how
+/// two resources depend on each other, so they never make a resource a hub.
+const ONTO_RECORD_LINK_TYPES: &str = "'change_targets_resource', 'cost_observation_targets_resource', \
+     'resource_classified_as', 'affects_scope', 'authorization_targets'";
+
+/// The resources offered as a starting point: one of each important type first, then the rest by
+/// the number of real links. Permission records and collection records are never offered.
+/// With `as_root` the columns match the root query (id, object type, name, type, revision).
+pub(super) fn ontology_hubs_sql(workloads: usize, containers: usize, as_root: bool) -> String {
+    let type_expr = "COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, '')";
+    let prio = sql_ontology_resource_priority_case(type_expr, false);
+    let columns = if as_root {
+        "id, object_type, name, rtype, revision"
+    } else {
+        "id, name, rtype, rg, link_cnt, is_container"
+    };
+    let limit = if as_root { "LIMIT 1" } else { "" };
+    format!(
+        "WITH rel AS ( \
+            SELECT id, count(*) AS cnt FROM ( \
+                SELECT from_id AS id FROM ontology_link WHERE link_type NOT IN ({ONTO_RECORD_LINK_TYPES}) \
+                UNION ALL \
+                SELECT to_id FROM ontology_link WHERE link_type NOT IN ({ONTO_RECORD_LINK_TYPES}) \
+            ) x GROUP BY id \
+         ), base AS ( \
+            SELECT r.id, r.object_type, COALESCE(r.properties->>'name', r.id) AS name, {type_expr} AS rtype, r.revision, \
+                   COALESCE(NULLIF(r.properties->>'resourceGroup',''), NULLIF(r.properties->>'resource_group',''), NULLIF(r.properties->'properties'->>'resource_group',''), '') AS rg, \
+                   COALESCE(rel.cnt, 0) AS link_cnt, \
+                   CASE WHEN lower({type_expr}) ~ '(resourcegroup|resource-group|subscription)' THEN 1 ELSE 0 END AS is_container, \
+                   {prio} AS prio \
+            FROM ontology_resource r LEFT JOIN rel ON rel.id = r.id \
+            WHERE r.object_type = 'Resource' \
+              AND lower({type_expr}) !~ '(roleassignment|role-assignment|roledefinition|role-definition|inventory[.]delta)' \
+         ), typed AS ( \
+            SELECT base.*, row_number() OVER (PARTITION BY rtype ORDER BY link_cnt DESC, name, id) AS type_rank FROM base \
+         ), ranked AS ( \
+            SELECT typed.*, row_number() OVER (PARTITION BY is_container ORDER BY prio, CASE WHEN is_container = 1 THEN 1 ELSE type_rank END, link_cnt DESC, name, id) AS pos FROM typed \
+         ) \
+         SELECT {columns} FROM ranked \
+         WHERE pos <= CASE WHEN is_container = 1 THEN {containers} ELSE {workloads} END \
+         ORDER BY is_container, pos {limit}"
+    )
+}
+
 pub async fn fetch_ontology_instances_explore(
     db: &DbHandle,
     root: Option<&str>,
@@ -877,20 +926,7 @@ pub async fn fetch_ontology_instances_explore(
     let max_depth = depth.unwrap_or(2).clamp(1, 3);
     let lim = clamp_limit(limit, 80, 200);
 
-    let default_hub_prio_sql = sql_ontology_resource_priority_case(
-        "COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type, '')",
-        false,
-    );
-    let default_hub_root_sql = format!(
-        "SELECT r.id, r.object_type, COALESCE(r.properties->>'name', r.id), \
-         COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type), r.revision \
-         FROM ontology_resource r \
-         LEFT JOIN ontology_link l ON l.from_id = r.id OR l.to_id = r.id \
-         WHERE r.object_type = 'Resource' \
-         GROUP BY r.id, r.object_type, r.properties, r.revision, r.updated_at \
-         ORDER BY {default_hub_prio_sql} ASC, count(l.id) DESC, r.updated_at DESC \
-         LIMIT 1"
-    );
+    let default_hub_root_sql = ontology_hubs_sql(1, 1, true);
 
     let cleaned_root = clean_opt(root);
     let is_explicit_root = cleaned_root.is_some();
@@ -911,25 +947,11 @@ pub async fn fetch_ontology_instances_explore(
         None => default_hub_root_sql.to_string(),
     };
 
-    let hubs_sql = "SELECT r.id, COALESCE(r.properties->>'name', r.id), \
-                    COALESCE(r.properties->>'type', r.properties->>'resource_type', r.object_type), \
-                    COALESCE(NULLIF(r.properties->>'resourceGroup',''), NULLIF(r.properties->>'resource_group',''), NULLIF(r.properties->'properties'->>'resource_group',''), ''), \
-                    count(l.id) AS link_cnt, \
-                    CASE \
-                      WHEN lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) ~ '(resourcegroup|resource-group|subscription)' THEN 1 \
-                      ELSE 0 \
-                    END AS is_container \
-                    FROM ontology_resource r \
-                    LEFT JOIN ontology_link l ON l.from_id = r.id OR l.to_id = r.id \
-                    WHERE r.object_type = 'Resource' \
-                      AND lower(COALESCE(r.properties->>'type', r.properties->>'resource_type', '')) !~ '(roleassignment|role-assignment)' \
-                    GROUP BY r.id, r.object_type, r.properties, r.updated_at \
-                    ORDER BY is_container ASC, count(l.id) DESC, r.updated_at DESC \
-                    LIMIT 24";
+    let hubs_sql = ontology_hubs_sql(10, 8, false);
 
     let (root_res, hubs_res) = tokio::join!(
         db.query_single_readonly(&root_sql),
-        db.query_single_readonly(hubs_sql),
+        db.query_single_readonly(&hubs_sql),
     );
     let Ok(mut root_res) = root_res else {
         return db.not_measured(
@@ -1043,6 +1065,7 @@ pub async fn fetch_ontology_instances_explore(
                     'type', r.properties->>'type', \
                     'resource_type', COALESCE(r.properties->>'type', r.properties->>'resource_type'), \
                     'provider_type', COALESCE(r.properties->>'provider_type', r.properties->'properties'->>'providerType'), \
+                    'role_name', COALESCE(r.properties->>'roleName', r.properties->'properties'->>'roleName', r.properties->'properties'->'properties'->>'roleName'), \
                     'resource_group', COALESCE(NULLIF(r.properties->>'resource_group',''), NULLIF(r.properties->'properties'->>'resource_group',''), NULLIF(r.properties->'properties'->>'resourceGroup','')), \
                     'subscription', COALESCE(NULLIF(r.properties->>'subscription',''), NULLIF(r.properties->'properties'->>'subscriptionId','')), \
                     'location', COALESCE(NULLIF(r.properties->>'location',''), NULLIF(r.properties->'properties'->>'location','')), \
@@ -1156,7 +1179,7 @@ pub async fn fetch_ontology_instances_explore(
                         serde_json::from_str(&cell_str(row, 6)).unwrap_or_else(|_| json!({}));
                     let dname = resolve_ontology_display_name(&nid, &ot, &props);
                     let (sub, rg) = extract_sub_and_rg(&nid, &props);
-                    let rt_ko = resource_type_label_ko(&rt);
+                    let rt_ko = ontology_resource_type_label_ko(&rt);
                     let op_st = props.get("operational_state").and_then(Value::as_str).unwrap_or("");
                     let av_st = props.get("availability_state").and_then(Value::as_str).unwrap_or("");
                     let pr_st = props.get("provisioning_state").and_then(Value::as_str).unwrap_or("");
@@ -1176,7 +1199,7 @@ pub async fn fetch_ontology_instances_explore(
                         "name": dname,
                         "display_name": dname,
                         "resource_type": rt,
-                        "resource_type_ko": if rt_ko.is_empty() { ontology_type_label_ko(&ot) } else { rt_ko },
+                        "resource_type_ko": if rt_ko.is_empty() { ontology_type_label_ko(&ot).to_string() } else { rt_ko },
                         "subscription": sub,
                         "resource_group": rg,
                         "location": cell_str(row, 5),
@@ -1225,8 +1248,7 @@ pub async fn fetch_ontology_instances_explore(
 
     let suggested_hubs: Vec<Value> = hubs_res
         .map(|r| {
-            let mut workloads: Vec<Value> = Vec::new();
-            let mut containers: Vec<Value> = Vec::new();
+            let mut hubs: Vec<Value> = Vec::new();
             for row in &r.rows {
                 let hid = cell_str(row, 0);
                 let hname = cell_str(row, 1);
@@ -1234,26 +1256,19 @@ pub async fn fetch_ontology_instances_explore(
                 let hrg = cell_str(row, 3);
                 let lcnt = cell_i64(row, 4).unwrap_or(0);
                 let is_cont = cell_i64(row, 5).unwrap_or(0) != 0;
-                let rt_ko = resource_type_label_ko(&hrt);
+                let rt_ko = ontology_resource_type_label_ko(&hrt);
                 let item = json!({
                     "id": hid,
                     "name": hname,
                     "resource_type": hrt,
-                    "resource_type_ko": if rt_ko.is_empty() { hrt.clone() } else { rt_ko.to_string() },
+                    "resource_type_ko": if rt_ko.is_empty() { hrt.clone() } else { rt_ko },
                     "resource_group": if hrg.is_empty() { extract_resource_group_from_id(&hid, &json!({})) } else { hrg },
                     "link_count": lcnt,
                     "is_container": is_cont
                 });
-                if is_cont {
-                    if containers.len() < 8 {
-                        containers.push(item);
-                    }
-                } else if workloads.len() < 10 {
-                    workloads.push(item);
-                }
+                hubs.push(item);
             }
-            workloads.extend(containers);
-            workloads
+            hubs
         })
         .unwrap_or_default();
 
@@ -1411,7 +1426,11 @@ pub async fn fetch_ontology_instances_explore(
         "root": {
             "id": root_id,
             "object_type": cell_str(root_row, 1),
-            "name": cell_str(root_row, 2),
+            "name": resolve_ontology_display_name(&root_id, &cell_str(root_row, 1), &json!({
+                "name": cell_str(root_row, 2),
+                "resource_type": root_rt_str,
+                "role_name": root_props_val.pointer("/properties/properties/roleName"),
+            })),
             "resource_type": root_rt_str,
             "location": root_loc,
             "resource_group": root_rg,
@@ -1421,6 +1440,8 @@ pub async fn fetch_ontology_instances_explore(
             "provisioning_state": root_pr,
             "revision": cell_i64(root_row, 4),
         },
+        "complete": nodes.len() < lim,
+        "truncation_reason": if nodes.len() < lim { Value::Null } else { json!("node_limit") },
         "total_nodes": nodes.len(),
         "total_edges": edges.len(),
         "nodes": nodes,

@@ -1513,7 +1513,7 @@ pub async fn fetch_workflows_and_processes(db: &DbHandle) -> Value {
                   COALESCE(confidence::text, ''), COALESCE(proposer, ''), \
                   COALESCE(resource_scope, ''), COALESCE(estimated_cost_microusd, 0), \
                   COALESCE(required_tools::text, '[]'), COALESCE(isolation_profile::text, '{}') \
-                  FROM automation_blueprint_candidate ORDER BY created_at DESC LIMIT 50";
+                  FROM automation_blueprint_candidate ORDER BY created_at DESC LIMIT 500";
     let app_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:process.apps' LIMIT 1";
 
     let (Ok(wf), Ok(pr), Ok(ev), Ok(bp), Ok(apps)) = tokio::join!(

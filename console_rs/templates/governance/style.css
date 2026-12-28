@@ -778,7 +778,7 @@
       min-height: 48px;
       padding: 5px 14px !important;
       display: flex !important;
-      flex-wrap: nowrap !important;
+      flex-wrap: wrap !important;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
@@ -791,8 +791,7 @@
       gap: 8px;
       min-width: 0;
       flex: 1 1 auto;
-      overflow-x: auto;
-      scrollbar-width: none;
+      flex-wrap: wrap;
     }
     .panel-view[data-panel-id="ontology"] .onto-inst-compact-right {
       display: inline-flex;
@@ -2068,6 +2067,47 @@
       width: 100%;
       justify-content: flex-start;
     }
+    /* A long scope name must not make the page wider than a phone. */
+    @media (max-width: 720px) {
+      .panel-view[data-panel-id="architecture"] [data-graph-wb],
+      .panel-view[data-panel-id="architecture"] .graph-toolbar,
+      .panel-view[data-panel-id="architecture"] .graph-grid,
+      .panel-view[data-panel-id="architecture"] .graph-toolbar .toolbar-inline {
+        grid-template-columns: minmax(0, 1fr);
+        min-width: 0;
+        max-width: 100%;
+      }
+      .panel-view[data-panel-id="architecture"] .graph-toolbar .cs-select {
+        min-width: 0;
+        max-width: 100%;
+      }
+    }
+    .arch-link-row { list-style: none; }
+    .arch-link-btn {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      width: 100%;
+      min-height: 44px;
+      padding: 6px 4px;
+      border: 0;
+      border-bottom: 1px solid var(--cs-hairline-soft);
+      background: transparent;
+      color: var(--cs-text);
+      font: inherit;
+      text-align: left;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .arch-link-btn:hover { background: var(--cs-hover-tint); }
+    .arch-link-text { display: grid; gap: 2px; min-width: 0; }
+    .arch-link-text > strong { overflow-wrap: anywhere; }
+    .gov-scope-name { display: grid; gap: 2px; min-width: 0; }
+    .gov-scope-name > strong { overflow-wrap: anywhere; }
+    .gov-scope-tools { padding: 0 18px 12px; }
+    .gov-scope-tools > .search-wrap { flex: 1 1 220px; }
+    .gov-scope-note { margin: 0 0 10px; font-size: 12.5px; }
+    .gov-scope-draft-actions, .gov-scope-json { margin-top: 10px; }
     .panel-view[data-panel-id="ontology"] .inst-coverage {
       padding: 6px 14px;
       font-size: 12px;
@@ -2897,7 +2937,7 @@
       border-radius: 4px;
       cursor: pointer;
       min-width: 0;
-      white-space: nowrap;
+      white-space: normal;
       overflow: hidden;
       text-align: center;
       transition: background-color 0.14s ease, color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
@@ -3555,194 +3595,6 @@
     }
 
     /* ── Automation Blueprints Panel (Governance > Workflow Builder Subtab) ── */
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-toolbar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px 14px;
-      padding: 10px 0 12px;
-      margin-bottom: 12px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-filter-controls {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-      flex: 1 1 360px;
-      min-width: 0;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-filter-controls .cs-select {
-      height: 32px;
-      min-height: 32px;
-      font-size: 12.5px;
-      border-radius: var(--cs-radius-sm);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-meta {
-      font-size: 12px;
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-      gap: 12px;
-      min-width: 0;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-      padding: 14px 16px;
-      border: 1px solid var(--cs-edge);
-      border-radius: var(--cs-radius);
-      background: var(--cs-bg);
-      cursor: pointer;
-      min-width: 0;
-      transition: background-color 0.14s ease, border-color 0.14s ease, box-shadow 0.14s ease;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card:hover {
-      background: var(--cs-hover-tint);
-      border-color: var(--cs-hairline);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card.is-selected {
-      background: var(--cs-card);
-      border-color: var(--cs-hairline);
-      box-shadow: 0 0 0 2px var(--cs-focus-ring);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card:focus-visible {
-      outline: none;
-      box-shadow: 0 0 0 2px var(--cs-focus-ring);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-head {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      min-width: 0;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-mode {
-      font-size: 12px;
-      font-weight: 500;
-      color: var(--cs-text-soft);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-title {
-      margin: 0;
-      font-size: 14px;
-      font-weight: 600;
-      line-height: 1.4;
-      color: var(--cs-text);
-      word-break: keep-all;
-      overflow-wrap: break-word;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv-list {
-      display: flex;
-      flex-direction: column;
-      gap: 0;
-      border-top: 1px solid var(--cs-hairline-soft);
-      padding-top: 4px;
-      flex: 1 1 auto;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv {
-      display: flex;
-      align-items: baseline;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 6px 0;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-      font-size: 12.5px;
-      line-height: 1.4;
-      font-variant-numeric: tabular-nums;
-      min-width: 0;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv:last-child {
-      border-bottom: 0;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv > .cell-muted {
-      flex: 0 0 auto;
-      white-space: nowrap;
-      color: var(--cs-text-soft);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-kv > strong {
-      min-width: 0;
-      text-align: right;
-      font-weight: 600;
-      color: var(--cs-text);
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-inline-code {
-      font-family: var(--cs-font-mono);
-      font-size: max(12px, 0.88em);
-      line-height: 1.35;
-      color: var(--cs-code-inline-text, var(--cs-text));
-      background: var(--cs-code-inline-bg, var(--cs-shade));
-      border: 1px solid var(--cs-code-inline-border, var(--cs-hairline-soft));
-      border-radius: 3px;
-      padding: 1px 6px;
-      text-align: right;
-      overflow-wrap: anywhere;
-      word-break: break-word;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding-top: 6px;
-      border-top: 1px solid var(--cs-hairline-soft);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-empty {
-      grid-column: 1 / -1;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 18px 16px;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius);
-      background: var(--cs-bg);
-      font-size: 13px;
-      color: var(--cs-text-soft);
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-empty-row {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      min-width: 0;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-empty-row .cs-dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 999px;
-      flex: 0 0 auto;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-state-counts {
-      display: inline-flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 3px 8px;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      font-variant-numeric: tabular-nums;
-      white-space: nowrap;
-    }
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-pill strong {
-      color: var(--cs-text);
-      font-weight: 600;
-    }
     body[data-domain="governance"] .panel-view .gov-safeguard-strip {
       display: flex;
       flex-wrap: wrap;
@@ -3809,14 +3661,9 @@
       padding: 4px 0;
       font-size: 12px;
     }
-    .console-app[data-density="compact"] .gov-bp-card,
     .console-app[data-density="compact"] .gov-source-card {
       padding: 10px 12px;
       gap: 7px;
-    }
-    .console-app[data-density="compact"] .gov-bp-kv {
-      padding: 4px 0;
-      font-size: 12px;
     }
 
     /* ── Wave 3 Search Highlight, Dark Theme Contrast & Mobile (<640px) Toolbar Polish ── */
@@ -3834,9 +3681,7 @@
     :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-tabs,
     :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-gov-strip,
     :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-rule-list,
-    :root[data-theme="dark"] body[data-domain="governance"] .gov-safeguard-strip,
-    :root[data-theme="dark"] body[data-domain="governance"] .gov-bp-card,
-    :root[data-theme="dark"] body[data-domain="governance"] .gov-bp-count-pill {
+    :root[data-theme="dark"] body[data-domain="governance"] .gov-safeguard-strip {
       border-color: var(--cs-edge);
     }
     :root[data-theme="dark"] body[data-domain="governance"] .onto-insp-tab-btn.is-active {
@@ -3880,7 +3725,6 @@
     :root[data-contrast="high"] body[data-domain="governance"] .panel-view .surface-card,
     :root[data-contrast="high"] body[data-domain="governance"] .panel-view .graph-wb,
     :root[data-contrast="high"] body[data-domain="governance"] .panel-view .insp-card,
-    :root[data-contrast="high"] body[data-domain="governance"] .panel-view .gov-bp-card,
     :root[data-contrast="high"] body[data-domain="governance"] .onto-insp-tabs,
     :root[data-contrast="high"] body[data-domain="governance"] .onto-insp-gov-strip,
     :root[data-contrast="high"] body[data-domain="governance"] .onto-insp-rule-list,
@@ -3923,9 +3767,7 @@
       top: calc(var(--topbar-h, 50px) + var(--war-room-h, 42px)) !important;
     }
     @media (max-width: 640px) {
-      body[data-domain="governance"] .panel-view .toolbar-inline,
-      body[data-domain="governance"] .panel-view .gov-bp-toolbar,
-      body[data-domain="governance"] .panel-view .gov-bp-filter-controls {
+      body[data-domain="governance"] .panel-view .toolbar-inline {
         flex-wrap: wrap;
         gap: 6px;
       }
@@ -3933,11 +3775,6 @@
         min-width: 0 !important;
         flex: 1 1 100% !important;
         max-width: 100% !important;
-      }
-      body[data-domain="governance"] .panel-view .gov-bp-state-counts {
-        width: 100%;
-        justify-content: flex-start;
-        flex-wrap: wrap;
       }
       body[data-domain="governance"] .panel-view .cs-btn,
       body[data-domain="governance"] .panel-view .cs-select {
@@ -4055,15 +3892,12 @@
     /* W8-076: Workflow-Builder & Automation-Blueprints Solid Hairlines (0 dashed) & Badge Alignment */
     body[data-domain="governance"] .panel-view[data-panel-id="workflow-builder"] .surface-card,
     body[data-domain="governance"] .panel-view[data-panel-id="workflow-builder"] .wf-node-card,
-    body[data-domain="governance"] .panel-view[data-panel-id="workflow-builder"] .wf-canvas-wrap,
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-card,
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-pill {
+    body[data-domain="governance"] .panel-view[data-panel-id="workflow-builder"] .wf-canvas-wrap {
       border-style: solid;
       border-color: var(--cs-hairline);
     }
     body[data-domain="governance"] .panel-view[data-panel-id="workflow-builder"] .cs-badge,
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .cs-badge,
-    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-count-pill {
+    body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .cs-badge {
       min-height: 28px;
       display: inline-flex;
       align-items: center;
@@ -4180,7 +4014,6 @@
     }
 
     @media (max-width: 640px) {
-      body[data-domain="governance"] .panel-view[data-panel-id="automation-blueprints"] .gov-bp-grid { grid-template-columns: minmax(0, 1fr); }
       .panel-view[data-panel-id="workflow-builder"] > .graph-wb { grid-template-columns: minmax(0, 1fr); }
       .gov-meter-head,
       body[data-domain="governance"] .insp-kv { flex-wrap: wrap; }

@@ -65,302 +65,117 @@
       return "";
     }
 
-    function syncGovBlueprintFilterCounts() {
-      const sel = document.getElementById("govBpStateFilter");
-      const allEl = document.getElementById("govBpCountAll");
-      const proEl = document.getElementById("govBpCountPromoted");
-      const drfEl = document.getElementById("govBpCountDraft");
-      const isEn = govBpIsEn();
-      if (govBpSourceState === "loading" || govBpSourceState === "not-measured") {
-        if (allEl) allEl.textContent = "-";
-        if (proEl) proEl.textContent = "-";
-        if (drfEl) drfEl.textContent = "-";
-        if (sel && sel.options.length >= 3) {
-          sel.options[0].textContent = isEn ? "Status: All" : "상태: 전체";
-          sel.options[1].textContent = isEn ? "Promoted" : "승격 완료";
-          sel.options[2].textContent = isEn ? "Draft · Shadow" : "초안 · 관찰 전용";
-        }
-        return;
-      }
-      const total = GOV_BLUEPRINTS.length;
-      const matCnt = GOV_BLUEPRINTS.filter((x) => x.state === "materialized").length;
-      const draftCnt = GOV_BLUEPRINTS.filter((x) => x.state === "draft").length;
-      const fmtN = (n) => (typeof govFormatNumber === "function" ? govFormatNumber(n) : String(n));
-      if (allEl) allEl.textContent = isEn ? fmtN(total) : `${fmtN(total)}건`;
-      if (proEl) proEl.textContent = isEn ? fmtN(matCnt) : `${fmtN(matCnt)}건`;
-      if (drfEl) drfEl.textContent = isEn ? fmtN(draftCnt) : `${fmtN(draftCnt)}건`;
-      if (sel && sel.options.length >= 3) {
-        sel.options[0].textContent = isEn ? `Status: All (${fmtN(total)})` : `상태: 전체 (${fmtN(total)})`;
-        sel.options[1].textContent = isEn ? `Promoted (${fmtN(matCnt)})` : `승격 완료 (${fmtN(matCnt)})`;
-        sel.options[2].textContent = isEn ? `Draft · Shadow (${fmtN(draftCnt)})` : `초안 · 관찰 전용 (${fmtN(draftCnt)})`;
-      }
+    let govBpWorkflows = [];
+    const govBpTx = (ko, en) => window.FdaiParts.tx(ko, en);
+    const govBpCount = (n) => govBpTx(`${Number(n).toLocaleString()}개`, Number(n).toLocaleString());
+    /** The value in the reader's language. */
+    const govBpPick = (bp, key) => (govBpIsEn() ? bp[`${key}En`] || bp[`${key}Ko`] : bp[`${key}Ko`] || bp[`${key}En`]) || "";
+    const govBpScope = (bp) => bp.scopeRaw.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (id) => window.fdaiV1Humanize?.shortSubscription?.(id) || id);
+    const govBpWorkflowName = (w) => (govBpIsEn() ? hWorkflowNameEn(w.name) : hWorkflowName(w.name));
+
+    /** Runs `draw` once the shared parts are there. They load after this script. */
+    function govBpWithParts(draw) {
+      if (window.FdaiParts) draw();
+      else document.addEventListener("DOMContentLoaded", draw, { once: true });
     }
 
-    function openGovBlueprintDrawer(bp, triggerEl, opts) {
-      if (!bp) return;
-      const isEn = govBpIsEn();
+    function openGovBlueprintInEditor(bp) {
+      window.FdaiParts.drawer.close();
+      window.__wfStudioLoadBlueprintDraft?.(bp);
+      if (typeof window.fdaiNavigatePanel === "function") window.fdaiNavigatePanel("workflow-builder");
+      else document.querySelector('[data-panel-tab="workflow-builder"]')?.click();
+    }
+
+    function openGovBlueprintDrawer(bp, trigger) {
       selectedGovBpId = bp.id;
-      document.querySelectorAll("#govBpCardGrid .gov-bp-card").forEach((el) => {
-        el.classList.toggle("is-selected", el.getAttribute("data-bp-id") === bp.id);
-      });
-      if (!applyingGovernanceUrlState && activeGovernancePanelId() === "automation-blueprints") {
-        selSetItem(bp.id);
-      }
-      const title = isEn ? (bp.titleEn || bp.titleKo) : (bp.titleKo || bp.titleEn);
-      const stateLabel = isEn ? (bp.stateLabelEn || bp.stateLabelKo) : (bp.stateLabelKo || bp.stateLabelEn);
-      const mode = isEn ? (bp.modeEn || bp.modeKo) : (bp.modeKo || bp.modeEn);
-      const iso = isEn ? (bp.isoEn || bp.isoKo) : (bp.isoKo || bp.isoEn);
-      const tools = isEn ? (bp.toolsEn || bp.toolsKo) : (bp.toolsKo || bp.toolsEn);
-      const cost = isEn ? (bp.costEn || bp.costKo) : (bp.costKo || bp.costEn);
-      const fmtBpScope = (rawScope) => {
-        const s = String(rawScope || "").trim();
-        if (!s) return isEn ? "Not measured" : "미측정";
-        return s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (uuid) =>
-          (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function")
-            ? window.fdaiV1Humanize.shortSubscription(uuid)
-            : `${uuid.slice(0, 8)}…`
-        );
-      };
-      if (typeof window.fdaiOpenFloatingDrawer === "function") {
-        govPushActivity({ domain: "governance", panel: "automation-blueprints", action: "inspect_blueprint", id: bp.id, title });
-        window.fdaiOpenFloatingDrawer({
-          title,
-          subtitle: isEn ? "Automation proposal" : "자동화 제안",
-          badgeText: isEn ? (bp.badgeEn || stateLabel) : (bp.badgeKo || stateLabel),
-          badgeTone: bp.tone || "neutral",
-          facts: [
-            [isEn ? "What it does" : "하는 일", isEn ? bp.descEn : bp.descKo],
-            [isEn ? "Schedule" : "실행 주기", isEn ? bp.scheduleEn : bp.scheduleKo],
-            [isEn ? "Applies to" : "적용 범위", fmtBpScope(bp.scopeRaw || bp.scope)],
-            [isEn ? "Reads with" : "사용하는 도구", tools],
-            [isEn ? "Limits" : "실행 한도", isEn ? bp.limitEn : bp.limitKo],
-            [isEn ? "Estimated cost" : "예상 비용", cost],
-            [isEn ? "Proposed by" : "제안한 에이전트", bp.proposer],
-            [isEn ? "Confidence" : "제안 신뢰도", bp.confidence],
-            [isEn ? "Last updated" : "마지막 갱신", bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : ""]
-          ].filter(([, v]) => v && v !== "-"),
-          body: govBlueprintSummary({ state: bp.rawState || bp.state, shadowOnly: bp.shadowOnly !== false }, isEn),
-          itemId: bp.id,
-          triggerEl: triggerEl || null,
-          userGesture: opts && Object.prototype.hasOwnProperty.call(opts, "userGesture") ? opts.userGesture : true,
-          techFacts: [
-            [isEn ? "Proposal ID" : "제안 ID", bp.id],
-            [isEn ? "Schedule expression" : "주기 표현식", bp.scheduleRaw],
-            [isEn ? "Tool IDs" : "도구 ID", bp.rawTools],
-            [isEn ? "Isolation profile" : "격리 프로필", bp.profileId]
-          ].filter(([, v]) => v),
-          footerLinks: [
-            { label: isEn ? "Open automation runs" : "자동화 실행 현황 보기", href: "/operations/workflow-apps" },
-            { label: isEn ? "Open promotion review" : "자동화 적용 심사 보기", href: "/governance/promotion-gates" }
-          ]
-        });
-      }
+      const title = govBpPick(bp, "title");
+      const approved = bp.state === "materialized";
+      return window.FdaiParts.drawer.open({
+        id: bp.id,
+        title,
+        badge: { text: govBpPick(bp, "badge"), tone: approved ? "live" : "neutral" },
+        summary: [govBpPick(bp, "desc"), govBlueprintSummary({ state: bp.rawState || bp.state, shadowOnly: bp.shadowOnly !== false }, govBpIsEn())].filter(Boolean).join(" "),
+        facts: [
+          [govBpTx("실행 주기", "Schedule"), govBpPick(bp, "schedule")],
+          [govBpTx("적용 범위", "Applies to"), govBpScope(bp) || null, govBpTx("범위를 정하지 않았습니다", "No scope is set")],
+          [govBpTx("사용하는 도구", "Tools"), govBpPick(bp, "tools")],
+          [govBpTx("실행 한도", "Limits"), govBpPick(bp, "limit") || null, govBpTx("정한 한도가 없습니다", "No limit is set")],
+          [govBpTx("예상 비용", "Estimated cost"), bp.hasCost ? govBpPick(bp, "cost") : null, govBpTx("아직 계산하지 않았습니다", "Not calculated yet")],
+          [govBpTx("제안 신뢰도", "Confidence"), bp.confidence === "-" ? null : bp.confidence, govBpTx("기록이 없습니다", "No record")],
+          [govBpTx("제안한 에이전트", "Proposed by"), bp.proposer],
+          [govBpTx("마지막 갱신", "Last updated"), bp.updatedAtRaw ? hTimestamp(bp.updatedAtRaw) : null, govBpTx("기록이 없습니다", "No record")],
+        ],
+        next: {
+          text: bp.rawState === "expired" ? govBpTx("다시 쓰려면 편집기에서 새 초안으로 만드세요.", "To use it again, make a new draft in the editor.")
+            : approved ? govBpTx("실행 현황에서 결과를 확인하세요.", "Check its results among the automation runs.")
+              : govBpTx("편집기에서 단계를 확인한 뒤 적용 심사를 요청하세요.", "Check the steps in the editor, then ask for the review."),
+          links: [
+            { label: govBpTx("편집기에서 초안 열기", "Open the draft in the editor"), onClick: () => openGovBlueprintInEditor(bp) },
+            { label: govBpTx("자동화 적용 심사 보기", "Open the automation review"), href: "/governance/promotion-gates" },
+            { label: govBpTx("자동화 실행 현황 보기", "Open the automation runs"), href: "/operations/workflow-apps" },
+            { label: govBpTx("JSON 복사", "Copy JSON"), onClick: (ev) => govCopyJsonSafe(govBpExport(bp), govBpTx("자동화 템플릿 명세 JSON", "Automation template JSON"), ev?.currentTarget || null) },
+          ],
+        },
+        refs: [[govBpTx("제안 ID", "Proposal ID"), bp.id], [govBpTx("주기 표현식", "Schedule expression"), bp.scheduleRaw], [govBpTx("도구 ID", "Tool IDs"), bp.rawTools], [govBpTx("격리 프로필", "Isolation profile"), bp.profileId]],
+        context: { entity_kind: "workflow" },
+      }, trigger);
+    }
+
+    /** One proposal as data, for the copy and the export. */
+    const govBpExport = (bp) => ({
+      id: bp.id, state: bp.rawState, title: govBpPick(bp, "title"), scope: bp.scopeRaw, schedule: bp.scheduleRaw, allowed_tools: bp.rawTools,
+      isolation_profile: bp.profileId, observe_only: bp.shadowOnly, estimated_cost: bp.hasCost ? govBpPick(bp, "cost") : null, confidence: bp.confidence === "-" ? null : bp.confidence,
+    });
+
+    function clearGovBlueprintFilters() {
+      document.getElementById("govBpSearchInput").value = "";
+      document.getElementById("govBpStateFilter").value = "all";
+      if (activeGovernancePanelId() === "automation-blueprints") window.FdaiUrlState?.set({ q: null, state: null });
+      renderGovBlueprints();
     }
 
     function renderGovBlueprints() {
-      const grid = document.getElementById("govBpCardGrid");
-      if (!grid) return;
-      const isEn = govBpIsEn();
-      const q = (document.getElementById("govBpSearchInput")?.value || "").trim().toLowerCase();
-      const st = document.getElementById("govBpStateFilter")?.value || "all";
-      const metaEl = document.getElementById("govBpCountMeta");
-
-      syncGovBlueprintFilterCounts();
-
-      const rows = GOV_BLUEPRINTS.filter((bp) => {
-        if (st !== "all" && bp.state !== st) return false;
-        if (!q) return true;
-        const hay = [
-          bp.id, bp.titleKo, bp.titleEn, bp.scope,
-          bp.isoKo, bp.isoEn, bp.toolsKo, bp.toolsEn, bp.rawTools
-        ].join(" ").toLowerCase();
-        return hay.includes(q);
-      });
-
-      if (metaEl) {
-        if (govBpSourceState === "loading") {
-          metaEl.textContent = isEn ? "Loading measured templates..." : "실측 자동화 템플릿 불러오는 중...";
-        } else if (govBpSourceState === "not-measured") {
-          metaEl.textContent = isEn ? "Not measured · awaiting connection" : "미측정 · 연결 대기";
+      govBpWithParts(() => {
+        const grid = document.getElementById("govBpCardGrid");
+        if (!grid) return;
+        const parts = window.FdaiParts;
+        const q = (document.getElementById("govBpSearchInput")?.value || "").trim().toLowerCase();
+        const state = document.getElementById("govBpStateFilter")?.value || "all";
+        const meta = document.getElementById("govBpCountMeta");
+        const builtIn = document.getElementById("govBpBuiltIn");
+        const builtInCount = document.getElementById("govBpBuiltInCount");
+        if (govBpSourceState !== "measured") {
+          const waiting = govBpSourceState === "loading";
+          const put = (host) => host.replaceChildren(waiting ? parts.loading(4) : parts.state("unavailable", { text: govBpTx("자동화 템플릿을 읽지 못했습니다.", "The automation templates could not be read."), onRetry: () => probeGovernanceApi("automation-blueprints", true) }));
+          put(grid);
+          put(builtIn);
+          meta.textContent = "";
+          builtInCount.textContent = "";
+          return;
+        }
+        const rows = GOV_BLUEPRINTS.filter((bp) => (state === "all" || bp.state === state)
+          && (!q || [bp.id, bp.titleKo, bp.titleEn, bp.scopeRaw, bp.toolsKo, bp.toolsEn, bp.rawTools].join(" ").toLowerCase().includes(q)));
+        meta.textContent = rows.length === GOV_BLUEPRINTS.length ? govBpCount(rows.length) : govBpTx(`${GOV_BLUEPRINTS.length}개 중 ${rows.length}개`, `${rows.length} of ${GOV_BLUEPRINTS.length}`);
+        if (rows.length) {
+          grid.replaceChildren(parts.list(rows.map((bp) => ({
+            badge: { text: govBpPick(bp, "badge"), tone: bp.state === "materialized" ? "live" : "neutral" },
+            title: govBpPick(bp, "title"),
+            sub: [govBpPick(bp, "schedule"), govBpScope(bp)].filter(Boolean).join(" · "),
+            onOpen: (el) => openGovBlueprintDrawer(bp, el instanceof Element ? el : null),
+          }))));
+        } else if (GOV_BLUEPRINTS.length) {
+          grid.replaceChildren(parts.state("empty", { title: govBpTx("조건에 맞는 자동화가 없습니다", "No automation matches") }), parts.button({ label: govBpTx("필터 초기화", "Clear the filters"), onClick: clearGovBlueprintFilters }));
         } else {
-          metaEl.textContent = isEn
-            ? `Showing ${rows.length} of ${GOV_BLUEPRINTS.length} measured templates`
-            : `실측 ${rows.length} / ${GOV_BLUEPRINTS.length}건 표시`;
+          grid.replaceChildren(parts.state("empty", { title: govBpTx("제안된 자동화가 없습니다", "Nothing is proposed yet"), text: govBpTx("같은 운영 작업이 반복되면 FDAI가 자동화를 제안합니다.", "FDAI proposes an automation when the same work repeats.") }));
         }
-      }
-
-      clearEl(grid);
-
-      if (!rows.length) {
-        const emptyBox = mkEl("div", { className: "gov-bp-empty" });
-        let msg = isEn
-          ? "No automation templates match the current search or status filter."
-          : "검색 또는 상태 필터 조건에 일치하는 자동화 템플릿이 없습니다.";
-        let dotColor = "var(--cs-text-soft)";
-        if (govBpSourceState === "loading") {
-          msg = isEn
-            ? "Loading live automation blueprints from the governance ledger..."
-            : "실측 자동화 템플릿 카탈로그를 불러오는 중입니다...";
-        } else if (govBpSourceState === "not-measured") {
-          msg = isEn
-            ? "Automation blueprint ledger is unavailable; displayed as Not Measured (never substituted with 0 or sample items)."
-            : "자동화 템플릿 원장에 연결할 수 없어 미측정 상태로 표시합니다 (0 또는 표본 데이터로 대체하지 않음).";
-          dotColor = "var(--sig-sre)";
-        } else if (!GOV_BLUEPRINTS.length) {
-          msg = isEn
-            ? "No automation blueprint candidates are registered yet in the live ledger."
-            : "현재 실측 원장에 등록된 자동화 템플릿 후보가 아직 없습니다.";
-          dotColor = "var(--sig-live)";
-        }
-        const msgRow = mkEl("div", { className: "gov-bp-empty-row" });
-        msgRow.appendChild(mkEl("span", { className: "cs-dot", style: `background:${dotColor}` }));
-        msgRow.appendChild(mkEl("span", null, msg));
-        emptyBox.appendChild(msgRow);
-
-        if (GOV_BLUEPRINTS.length > 0 && (q || st !== "all")) {
-          const resetBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, isEn ? "Reset Filters" : "필터 초기화");
-          resetBtn.addEventListener("click", () => {
-            const inp = document.getElementById("govBpSearchInput");
-            const sel = document.getElementById("govBpStateFilter");
-            if (inp) inp.value = "";
-            if (sel) sel.value = "all";
-            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "automation-blueprints") {
-              window.FdaiUrlState.set({ q: null, state: null }, { push: true });
-            }
-            renderGovBlueprints();
-          });
-          emptyBox.appendChild(resetBtn);
-        }
-        grid.appendChild(emptyBox);
-        return;
-      }
-
-      const frag = document.createDocumentFragment();
-      rows.forEach((bp) => {
-        const title = isEn ? (bp.titleEn || bp.titleKo) : (bp.titleKo || bp.titleEn);
-        const stateLabel = isEn ? (bp.stateLabelEn || bp.stateLabelKo) : (bp.stateLabelKo || bp.stateLabelEn);
-        const mode = isEn ? (bp.modeEn || bp.modeKo) : (bp.modeKo || bp.modeEn);
-        const iso = isEn ? (bp.isoEn || bp.isoKo) : (bp.isoKo || bp.isoEn);
-        const tools = isEn ? (bp.toolsEn || bp.toolsKo) : (bp.toolsKo || bp.toolsEn);
-        const cost = isEn ? (bp.costEn || bp.costKo) : (bp.costKo || bp.costEn);
-
-        const card = mkEl("article", {
-          className: `gov-bp-card${selectedGovBpId === bp.id ? " is-selected" : ""}`,
-          "data-bp-id": bp.id,
-          tabindex: "0"
-        });
-
-        const head = mkEl("div", { className: "gov-bp-head" });
-        head.appendChild(mkEl("span", { className: "gov-bp-mode cell-muted" }, mode));
-        head.appendChild(mkStatusInline(bp.tone || "neutral", stateLabel));
-        card.appendChild(head);
-
-        const titleEl = mkEl("h4", { className: "gov-bp-title" });
-        govHighlightInto(titleEl, title, q);
-        card.appendChild(titleEl);
-
-        const kvList = mkEl("div", { className: "gov-bp-kv-list" });
-        const fmtCardScope = (rawScope) => {
-          const s = String(rawScope || "").trim();
-          if (!s) return isEn ? "Not measured" : "미측정";
-          return s.replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, (uuid) =>
-            (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function")
-              ? window.fdaiV1Humanize.shortSubscription(uuid)
-              : `${uuid.slice(0, 8)}…`
-          );
-        };
-        const mkBpKv = (label, value, isCode, tipText) => {
-          const row = mkEl("div", { className: "gov-bp-kv" });
-          row.appendChild(mkEl("span", { className: "cell-muted" }, label));
-          if (isCode) {
-            const codeAttrs = { className: "gov-bp-inline-code" };
-            if (tipText && tipText !== String(value)) {
-              codeAttrs.title = tipText;
-              codeAttrs["data-ut-tip"] = tipText;
-            }
-            row.appendChild(mkEl("code", codeAttrs, String(value)));
-          } else {
-            row.appendChild(mkEl("strong", null, String(value)));
-          }
-          return row;
-        };
-        kvList.appendChild(mkBpKv(isEn ? "Scope" : "적용 범위", fmtCardScope(bp.scope), true, bp.scope || ""));
-        kvList.appendChild(mkBpKv(isEn ? "Isolation" : "격리 프로필", iso, false));
-        kvList.appendChild(mkBpKv(isEn ? "Allowed Tools" : "허용 도구", tools, false));
-        kvList.appendChild(mkBpKv(isEn ? "Est. Cost" : "추정 비용", cost, false));
-        card.appendChild(kvList);
-
-        const actions = mkEl("div", { className: "gov-bp-actions" });
-        const detailBtn = mkEl("button", {
-          type: "button",
-          className: "cs-btn cs-btn-sm",
-          "data-action-surface": "sidebar"
-        }, isEn ? "Details & Isolation" : "상세 · 격리 정책 확인");
-        detailBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          openGovBlueprintDrawer(bp, detailBtn, { userGesture: true });
-        });
-        actions.appendChild(detailBtn);
-
-        const editBtn = mkEl("button", {
-          type: "button",
-          className: "cs-btn cs-btn-sm",
-          "data-action-surface": "navigate",
-          "aria-label": isEn ? `Open ${title} draft in Workflow Builder` : `${title} 초안을 자동화 편집기에서 열기`
-        }, isEn ? "Open Draft in Editor" : "편집기에서 초안 열기");
-        editBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          if (typeof window.__wfStudioLoadBlueprintDraft === "function") {
-            window.__wfStudioLoadBlueprintDraft(bp);
-          }
-          if (typeof window.fdaiNavigatePanel === "function") {
-            window.fdaiNavigatePanel("workflow-builder");
-          } else {
-            document.querySelector('[data-panel-tab="workflow-builder"]')?.click();
-          }
-        });
-        actions.appendChild(editBtn);
-
-        const copyJsonBtn = mkEl("button", {
-          type: "button",
-          className: "cs-btn cs-btn-sm",
-          "data-action-surface": "copy",
-          "aria-label": isEn ? `Copy ${title} specification JSON` : `${title} 명세 JSON 안전 복사`
-        }, isEn ? "Copy JSON" : "JSON 복사");
-        copyJsonBtn.addEventListener("click", (ev) => {
-          ev.stopPropagation();
-          govCopyJsonSafe({
-            id: bp.id,
-            title,
-            state: bp.state,
-            status_label: stateLabel,
-            mode,
-            scope: bp.scope,
-            isolation_profile: iso,
-            allowed_tools: bp.rawTools || tools,
-            estimated_cost: cost,
-            confidence: bp.confidence
-          }, isEn ? "Blueprint Specification JSON" : "자동화 템플릿 명세 JSON", copyJsonBtn);
-        });
-        actions.appendChild(copyJsonBtn);
-
-        card.appendChild(actions);
-
-        card.addEventListener("click", (ev) => {
-          if (ev.target instanceof Element && ev.target.closest("button, a")) return;
-          openGovBlueprintDrawer(bp, card, { userGesture: true });
-        });
-        card.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            if (ev.target instanceof Element && ev.target.closest("button, a")) return;
-            ev.preventDefault();
-            openGovBlueprintDrawer(bp, card, { userGesture: true });
-          }
-        });
-
-        frag.appendChild(card);
+        const flows = govBpWorkflows.filter((w) => !q || `${w.name} ${govBpWorkflowName(w)}`.toLowerCase().includes(q));
+        builtInCount.textContent = govBpCount(flows.length);
+        builtIn.replaceChildren(parts.list(flows.map((w) => ({
+          title: govBpWorkflowName(w),
+          sub: w.lifecycle === "shadow" ? govBpTx("결과만 관찰함", "Observes only") : hMode(w.lifecycle),
+          href: `/governance/workflow-builder?item=${encodeURIComponent(`wf:${w.name}`)}`,
+        })), { empty: { title: q ? govBpTx("조건에 맞는 자동화가 없습니다", "No automation matches") : govBpTx("기본 제공 자동화가 없습니다", "There is no built-in automation") } }));
       });
-      grid.appendChild(frag);
     }
 
     function hydrateLiveBlueprints(d) {
@@ -371,11 +186,11 @@
         const stRaw = String(b.state || "draft").toLowerCase();
         const isMat = stRaw === "accepted" || stRaw === "materialized" || Boolean(b.enabled);
         const stKo = stRaw === "accepted"
-          ? "승인 완료"
-          : (stRaw === "materialized" ? "승격 완료" : (stRaw === "draft" ? "초안" : hMode(b.state)));
+          ? "승인됨"
+          : (stRaw === "materialized" ? "적용됨" : (stRaw === "draft" ? "승인 전" : stRaw === "expired" ? "기한 지남" : hMode(b.state)));
         const stEn = stRaw === "accepted"
           ? "Approved"
-          : (stRaw === "materialized" ? "Promoted" : (stRaw === "draft" ? "Draft" : String(b.state || "Draft")));
+          : (stRaw === "materialized" ? "In use" : (stRaw === "draft" ? "Not approved" : String(b.state || "Draft")));
         const rawTools = Array.isArray(b.required_tools) && b.required_tools.length
           ? b.required_tools
           : ["read-only"];
@@ -409,8 +224,6 @@
           id: String(b.candidate_id || b.id || `bp-${idx + 1}`),
           state: isMat ? "materialized" : "draft",
           tone: isMat ? "live" : "sre",
-          stateLabelKo: `${stKo} · 신뢰도 ${confPart}`,
-          stateLabelEn: `${stEn} · Confidence ${confPart}`,
           badgeKo: stKo,
           badgeEn: stRaw === "expired" ? "Expired" : stEn,
           rawState: stRaw,
@@ -426,15 +239,12 @@
           profileId: String(b.isolation_profile?.profile_id || ""),
           scheduleRaw: String(b.schedule_expression || ""),
           scope: `${scopeBase} · ${schedKo}`,
-          isoKo: b.shadow_only !== false ? "관찰 전용 (격리)" : "샌드박스 거버넌스 격리",
-          isoEn: b.shadow_only !== false ? "Shadow-Only Isolation" : "Governed Sandbox Isolation",
           toolsKo,
           toolsEn,
           rawTools: rawTools.join(", "),
+          hasCost,
           costKo,
           costEn,
-          modeKo: b.shadow_only !== false ? "관찰 전용 (Shadow)" : "승인 실행",
-          modeEn: b.shadow_only !== false ? "Shadow" : "Approved Execution",
           confidence: confPart,
           scheduleKo: schedKo,
           scheduleEn: schedEn,
@@ -443,8 +253,10 @@
       });
       GOV_BLUEPRINTS.length = 0;
       mapped.forEach((item) => GOV_BLUEPRINTS.push(item));
+      govBpWorkflows = Array.isArray(d?.workflows) ? d.workflows : [];
       govBpSourceState = "measured";
       renderGovBlueprints();
+      govBpWithParts(() => window.FdaiParts.drawer.syncLink());
     }
 
     function applyGovBlueprintsNeutralState(isNotMeasured) {
@@ -492,17 +304,7 @@
       if (jsonlBtn && !jsonlBtn.dataset.govBpJsonlWired) {
         jsonlBtn.dataset.govBpJsonlWired = "1";
         jsonlBtn.addEventListener("click", () => {
-          const recs = GOV_BLUEPRINTS.map((bp) => ({
-            id: bp.id,
-            state: bp.state,
-            title: govBpIsEn() ? (bp.titleEn || bp.titleKo) : (bp.titleKo || bp.titleEn),
-            scope: bp.scope,
-            isolation_profile: govBpIsEn() ? (bp.isoEn || bp.isoKo) : (bp.isoKo || bp.isoEn),
-            allowed_tools: bp.rawTools || bp.toolsKo,
-            estimated_cost: govBpIsEn() ? (bp.costEn || bp.costKo) : (bp.costKo || bp.costEn),
-            mode: govBpIsEn() ? (bp.modeEn || bp.modeKo) : (bp.modeKo || bp.modeEn),
-            source_mode: govBpSourceState
-          }));
+          const recs = GOV_BLUEPRINTS.map(govBpExport);
           govExportJsonlSafe(recs, "governance-automation-blueprints.jsonl", jsonlBtn);
         });
       }
@@ -521,3 +323,10 @@
     }
 
     wireGovBlueprintsControls();
+    govBpWithParts(() => {
+      window.addEventListener("fdai:i18n-ready", renderGovBlueprints);
+      window.FdaiParts.drawer.onLink("automation-blueprints", (raw) => {
+        const hit = GOV_BLUEPRINTS.find((bp) => bp.id.toLowerCase() === String(raw).toLowerCase());
+        return hit ? openGovBlueprintDrawer(hit) : false;
+      });
+    });

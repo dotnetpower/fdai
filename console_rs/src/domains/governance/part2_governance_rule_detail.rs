@@ -769,6 +769,24 @@ pub(super) async fn api_governance_ontology_instances_explore(
         "mutation_authority": false
     });
     let auth = extract_auth(&headers);
+    // The console's own answer keeps every real relationship ahead of collection records and
+    // names each resource, so it goes first; Core answers only without a database.
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_ontology_instances_explore(
+            &state.db,
+            params.get("root").map(String::as_str),
+            query_usize(&params, "depth"),
+            query_usize(&params, "limit"),
+        )
+        .await;
+        if is_repo_measured(&db_payload) && ontology_explore_payload_has_data(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v1/governance/ontology/instances/explore",
+                db_payload,
+                contract,
+            );
+        }
+    }
     let primary_out = state.upstream.get_json(&primary, auth).await;
     if primary_out.reachable && primary_out.status == 200 {
         if let Some(mut payload) = primary_out.payload.clone() {

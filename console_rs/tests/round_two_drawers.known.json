@@ -3,8 +3,6 @@
   "/evidence/reports | raw-code | button.wb-item": "A report shows an internal code in its main text.",
   "/governance/change-policies | no-items": "The policy rows open no details.",
   "/governance/knowledge | link | tr.gov-rule-row": "The address of an item does not open it again.",
-  "/governance/ontology | link | g.graph-node": "The address of an item does not open it again.",
-  "/governance/ontology | same-panel | g.graph-node": "The invented graph has nodes without details of their own, so two panels read the same.",
   "/governance/promotion-gates | link | button.gov-promo-row": "The address of an item does not open it again.",
   "/governance/trust-routing | cut-off | div.gov-stack-seg.gov-stack-t0": "The bars are cut off in a small window.",
   "/governance/trust-routing | row-value-missing | div.gov-stack-seg.gov-stack-t1": "The panel shows only the sum of the three numbers of the bar.",

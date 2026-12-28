@@ -1203,6 +1203,7 @@ pub(super) fn normalize_ontology_graph_payload(payload: &mut Value) {
                     if let Some(src) = eobj
                         .get("from_type")
                         .or_else(|| eobj.get("from_id"))
+                        .or_else(|| eobj.get("from"))
                         .and_then(Value::as_str)
                         .map(ToOwned::to_owned)
                     {
@@ -1213,6 +1214,7 @@ pub(super) fn normalize_ontology_graph_payload(payload: &mut Value) {
                     if let Some(dst) = eobj
                         .get("to_type")
                         .or_else(|| eobj.get("to_id"))
+                        .or_else(|| eobj.get("to"))
                         .and_then(Value::as_str)
                         .map(ToOwned::to_owned)
                     {
