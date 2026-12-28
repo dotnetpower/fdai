@@ -100,12 +100,11 @@
         ? btn("incPrimaryCtaBtn", opsTx("승인 요청 열기", "Open the approval request"), { kind: "main", onClick: () => openApprovalOf(linkedApproval) })
         : done ? null : btn("incPrimaryCtaBtn", plan.inspectOnly ? opsTx("확인 방법 보기", "How to check") : opsTx("조치 방법 보기", "How to fix it"), { kind: "main", onClick: () => { incActionTab = "dryrun"; incFolds.set("plan", true); renderIncidents(); showFold("plan", ""); } });
       if (linkedApproval) primary.setAttribute("data-jump-hil", linkedApproval);
-      const reprobeBtn = btn("incReprobeBtn", opsTx("상태 다시 확인", "Check the state again"), { hint: opsTx("이 장애의 최신 기록을 다시 읽습니다. 리소스를 바꾸지 않습니다.", "Reads the newest records of this incident. It changes no resource."), onClick: () => readAgain("reprobe") });
-      const reanalyzeBtn = btn("incReanalyzeBtn", opsTx("원인 다시 확인", "Check the cause again"), { hint: opsTx("새로 들어온 원인 기록이 있는지 다시 읽습니다. 리소스를 바꾸지 않습니다.", "Looks for a new cause record. It changes no resource."), onClick: () => readAgain("reanalyze") });
+      const reprobeBtn = btn("incReprobeBtn", opsTx("상태 다시 확인", "Check the state again"), { hint: opsTx("이 장애의 상태와 원인 기록을 다시 읽습니다. 리소스를 바꾸지 않습니다.", "Reads the state and the cause records of this incident again. It changes no resource."), onClick: readAgain });
       const next = domEl("section", { className: "inc-next" },
         domEl("h4", { text: opsTx("지금 할 일", "What to do now") }),
         domEl("ul", null, ...incidentSteps(cur, ctx).map((text) => domEl("li", { text }))),
-        domEl("div", { className: "inc-actions" }, primary, reprobeBtn, reanalyzeBtn,
+        domEl("div", { className: "inc-actions" }, primary, reprobeBtn,
           btn("incQuickInterveneToggle", opsTx("메모 남기기", "Write a note"), { onClick: () => showFold("memo", "incInterveneReason") }),
           btn("incTriageToggleBtn", opsTx("상태, 담당자, 예외", "State, owner, exception"), { onClick: () => showFold("triage", "incTriageStatusSel") }),
           detailBtn));
@@ -250,9 +249,9 @@
         ? opsTx("권한이 없어 저장하지 못했습니다. 운영자 권한이 있는 계정으로 다시 시도하세요.", "Nothing was saved, because you do not have access. Try again with an operator account.")
         : opsTx("저장하지 못했습니다. 운영 서비스 연결을 확인한 뒤 다시 시도하세요.", "Nothing was saved. Check the connection to the operations service and try again."));
 
-      async function readAgain(mode) {
+      async function readAgain() {
         try {
-          const res = await post("reprobe", JSON.stringify({ correlation_id: cur.correlationId || cur.id, mode }));
+          const res = await post("reprobe", JSON.stringify({ correlation_id: cur.correlationId || cur.id }));
           if (!res.ok || res.data?.measurement_state !== "measured") {
             showToast(opsTx("최신 기록을 읽지 못했습니다. 연결을 확인하세요.", "The newest records could not be read. Check the connection."));
             return;
@@ -260,9 +259,9 @@
           const state = incidentStateWords(res.data.observed_state);
           const found = res.data.item?.hypothesis || res.data.item?.root_cause;
           await reload();
-          showToast(mode === "reanalyze"
-            ? (found ? opsTx("원인 기록이 있습니다. 화면에 반영했습니다.", "A cause is on record. The screen shows it now.") : opsTx("새로 확인된 원인이 없습니다.", "No new cause is on record."))
-            : opsTx(`최신 기록의 상태는 '${state[0]}'입니다.`, `The newest record says: ${state[1]}.`));
+          showToast(found
+            ? opsTx(`지금 상태는 '${state[0]}'입니다. 원인 기록이 있어 화면에 반영했습니다.`, `The state is: ${state[1]}. A cause is on record, and the screen shows it now.`)
+            : opsTx(`지금 상태는 '${state[0]}'입니다. 확인된 원인은 아직 없습니다.`, `The state is: ${state[1]}. No cause is on record yet.`));
         } catch (_err) {
           showToast(opsTx("최신 기록을 읽지 못했습니다. 연결을 확인하세요.", "The newest records could not be read. Check the connection."));
         }

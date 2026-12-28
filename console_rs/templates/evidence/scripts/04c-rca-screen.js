@@ -312,9 +312,8 @@
         var n = all.filter(function (x) { return x.known; }).length;
         setTraceFigure("evRcaStatDone", evTx(fmtNum(all.length) + "건", fmtNum(all.length)), evTx("장애 " + fmtNum(all.filter(function (x) { return !x.byRule; }).length) + "건, 규칙 위반 " + fmtNum(all.filter(function (x) { return x.byRule; }).length) + "건", evCount(all.filter(function (x) { return !x.byRule; }).length, "incident") + ", " + evCount(all.filter(function (x) { return x.byRule; }).length, "rule finding")));
         setTraceFigure("evRcaStatRate", evTx(fmtNum(n) + "건", fmtNum(n)), all.length ? evTx("전체의 " + Math.round((n / all.length) * 100) + "%", Math.round((n / all.length) * 100) + "% of all") : "");
-        setTraceFigure("evRcaStatTime", evTx("미측정", "Not measured"), evTx("분석을 시작하고 끝낸 시각이 기록되지 않음", "The start and end of an analysis are not recorded"));
       } else {
-        ["evRcaStatDone", "evRcaStatRate", "evRcaStatTime"].forEach(function (id) {
+        ["evRcaStatDone", "evRcaStatRate"].forEach(function (id) {
           setTraceFigure(id, status === "not-measured" ? evTx("확인 안 됨", "Unknown") : "-", status === "not-measured" ? evTx("서버에 연결할 수 없음", "The server cannot be reached") : evTx("불러오는 중", "Loading"));
         });
       }
@@ -572,12 +571,11 @@
       ];
       evOpenDrawer("rca", {
         id: "rca-" + kind,
-        title: kind === "cases" ? evTx("분석한 일", "Cases") : kind === "rate" ? evTx("원인 확인 비율", "Share with a known cause") : evTx("평균 분석 시간", "Average analysis time"),
+        title: kind === "cases" ? evTx("분석한 일", "Cases") : evTx("원인 확인 비율", "Share with a known cause"),
         summary: kind === "cases" ? evTx("장애가 나면 앞뒤로 바뀐 것을 비교해 원인을 찾습니다.", "When an incident opens, FDAI compares what changed around it to find the cause.")
-          : kind === "rate" ? evTx("장애와 직접 이어진 기록이 있을 때만 원인을 확인한 것으로 셉니다. 같은 때 일어났다는 것만으로는 세지 않습니다.", "A cause counts only when a record is tied to the incident. Happening at the same time is not enough.")
-          : evTx("분석을 시작하고 끝낸 시각을 기록하지 않아 시간을 셀 수 없습니다.", "The start and end of an analysis are not recorded, so no time can be shown."),
+          : evTx("장애와 직접 이어진 기록이 있을 때만 원인을 확인한 것으로 셉니다. 같은 때 일어났다는 것만으로는 세지 않습니다.", "A cause counts only when a record is tied to the incident. Happening at the same time is not enough."),
         facts: facts,
-        sections: kind === "time" ? [] : [{ title: kind === "cases" ? evTx("분석한 일 목록", "Cases") : evTx("원인을 확인한 일", "Cases with a known cause"), list: rows(kind === "cases" ? all : known), empty: evTx("원인을 확인한 일이 없습니다.", "No case has a known cause.") }],
+        sections: [{ title: kind === "cases" ? evTx("분석한 일 목록", "Cases") : evTx("원인을 확인한 일", "Cases with a known cause"), list: rows(kind === "cases" ? all : known), empty: evTx("원인을 확인한 일이 없습니다.", "No case has a known cause.") }],
         next: { text: all.some(function (c) { return !c.known && c.stale; }) ? evTx("리소스 변경 기록이 멈춰 있습니다. 기록이 다시 들어와야 새 장애의 원인을 찾을 수 있습니다.", "Resource changes have stopped arriving. FDAI needs them to find the cause of new incidents.") : evTx("할 일은 없습니다.", "Nothing needs to be done.") }
       }, trigger);
     }
@@ -632,7 +630,6 @@
 
     document.getElementById("evRcaFigureCases").addEventListener("click", function () { openRcaFigure("cases", this); });
     document.getElementById("evRcaFigureRate").addEventListener("click", function () { openRcaFigure("rate", this); });
-    document.getElementById("evRcaFigureTime").addEventListener("click", function () { openRcaFigure("time", this); });
     (function () {
       var search = document.getElementById("evRcaCaseSearch");
       var apply = function () { syncEvidenceUrlParams({ q: rcaState.q.trim() || null }); renderRcaCases(); };
