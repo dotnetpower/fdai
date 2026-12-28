@@ -183,6 +183,7 @@ case "$*" in
   "account get-access-token "*) exit 0 ;;
   "account show"*) echo "11111111-2222-3333-4444-555555555555" ;;
   "group exists "*) echo "true" ;;
+  "group show "*"--query tags "*) echo "${MOCK_GROUP_TAGS:-null}" ;;
   "group show "*)
     if [[ "${MOCK_GROUP_SHOW_FAIL:-0}" == "1" ]]; then
       echo "ERROR: (TooManyRequests) Rate limit exceeded. Retry-After: 0" >&2

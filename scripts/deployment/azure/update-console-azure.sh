@@ -1884,20 +1884,23 @@ inspect_openai_access
 WORKLOAD_SUBNET_ID=""
 RESTORE_PENDING=0
 inspect_manual_changes() {
-  local _i targets=() record='{}' core="${APP_NAMES[core-control-plane]:-}" kept=() row code
+  local _i targets=() record='{}' core="${APP_NAMES[core-control-plane]:-}" kept=() row code group_tags=""
   for _i in "${!T_COMP[@]}"; do targets+=("${T_NAME[$_i]}"); done
   if [[ "$RUNTIME" == "aca" ]]; then
     fdai_mc_inspect_aca "$RG" "$ACA_APPS_JSON" "${targets[*]}"
     WORKLOAD_SUBNET_ID="$(az_read containerapp env show --ids "$ACA_ENV_ID" --query properties.vnetConfiguration.infrastructureSubnetId -o tsv 2>/dev/null || true)"
     record="$(jq -c --arg n "$core" '.[] | select(.name == $n)' <<<"$ACA_APPS_JSON" | fdai_mc_recorded_network_aca)"
+    group_tags="$(jq -r --arg n "$core" --arg t "$FDAI_BASELINE_GROUP_TAGS_TAG" '.[] | select(.name == $n) | .tags[$t] // ""' <<<"$ACA_APPS_JSON")"
   else
     fdai_mc_inspect_aks "$K8S_NAMESPACE" "${targets[*]}"
     WORKLOAD_SUBNET_ID="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query 'agentPoolProfiles[0].vnetSubnetId' -o tsv 2>/dev/null || true)"
-    record="$(kubectl -n "$K8S_NAMESPACE" get configmap "$FDAI_BASELINE_CONFIGMAP" -o json 2>/dev/null | jq -c '.data["baseline.json"] | fromjson | .network // {}' 2>/dev/null || true)"
+    record="$(kubectl -n "$K8S_NAMESPACE" get configmap "$FDAI_BASELINE_CONFIGMAP" -o json 2>/dev/null | jq -c '.data["baseline.json"] | fromjson | {network, group_tags}' 2>/dev/null || true)"
+    group_tags="$(jq -r '.group_tags // ""' <<<"${record:-"{}"}")"
+    record="$(jq -c '.network // {}' <<<"${record:-"{}"}")"
   fi
   [[ "$WORKLOAD_SUBNET_ID" == /subscriptions/*/subnets/* ]] || WORKLOAD_SUBNET_ID=""
   fdai_mc_inspect_network "$WORKLOAD_SUBNET_ID" "${record:-"{}"}"
-  fdai_mc_inspect_group "$SUB_ID" "$RG"
+  fdai_mc_inspect_group "$SUB_ID" "$RG" "$group_tags"
   if [[ "$ACCEPT_NETWORK_CHANGES" -eq 1 ]]; then
     for row in "${FDAI_MANUAL_CHANGES[@]}"; do
       code="$(jq -r .code <<<"$row")"

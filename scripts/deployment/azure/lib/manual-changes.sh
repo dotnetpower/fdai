@@ -13,6 +13,7 @@
 
 FDAI_BASELINE_TAG="fdai:baseline"
 FDAI_BASELINE_TAG_KEYS="fdai:baseline-tags"
+FDAI_BASELINE_GROUP_TAGS_TAG="fdai:baseline-group-tags"
 FDAI_BASELINE_ROUTE_TABLE_TAG="fdai:baseline-route-table"
 FDAI_BASELINE_ROUTE_TAG="fdai:baseline-route"
 FDAI_BASELINE_PEERING_TAG="fdai:baseline-peering"
@@ -52,7 +53,8 @@ fdai_mc_text() {
 _fdai_mc_doc() {
   jq -c '
     def env: map({key: .name, value: (if (.secretRef // "") != "" then "secret:" + .secretRef elif .valueFrom != null then "ref:" + (.valueFrom | tojson) else (.value // "") end)}) | from_entries;
-    def bare: walk(if type == "object" then with_entries(select(.value != null and .value != "" and .value != [])) else . end);
+    # Azure adds its defaults to the app but not to the older revision, so empty and derived fields do not count.
+    def bare: walk(if type == "object" then with_entries(select(.value != null and .value != "" and .value != [] and (.key | IN("imageType", "ephemeralStorage") | not))) else . end);
     (.spec.template.spec // .) as $t
     | { min: (if .spec.replicas != null then .spec.replicas else (.scale.minReplicas // 0) end),
         max: (if .spec.replicas != null then .spec.replicas else (.scale.maxReplicas // 10) end),
@@ -60,7 +62,7 @@ _fdai_mc_doc() {
         volumes: ($t.volumes // [] | bare), init: ($t.initContainers // [] | bare),
         containers: ([$t.containers[]? | {key: .name, value: {image: (.image // ""), env: (.env // [] | env),
           cpu: "\(.resources.cpu // .resources.limits.cpu // "")", memory: "\(.resources.memory // .resources.limits.memory // "")",
-          command: ((.command // []) + (.args // [])), probes: ([.probes, .livenessProbe, .readinessProbe, .startupProbe] | bare), mounts: (.volumeMounts // [] | bare)}}] | from_entries) }'
+          command: ((.command // []) + (.args // [])), probes: ([.probes, .livenessProbe, .readinessProbe, .startupProbe] | map(select(. != null and . != [])) | bare), mounts: (.volumeMounts // [] | bare)}}] | from_entries) }'
 }
 
 # fdai_mc_compare <name> <before document> <now document> <1 when this update sets the image> [settings that the update writes itself]
@@ -263,9 +265,23 @@ fdai_mc_inspect_network() {
   fi
 }
 
-# fdai_mc_inspect_group <subscription> <resource group>: private endpoints and locks that make every change fail.
+# The names of the tags of a resource group, separated by commas, or "-" for none. Fails when they cannot be read.
+_fdai_mc_group_tags() {
+  local tags
+  tags="$(az_read group show -n "$1" --query tags -o json 2>/dev/null)" || return 1
+  jq -r '(. // {}) | keys | join(",") | if . == "" then "-" else . end' <<<"${tags:-null}" 2>/dev/null
+}
+
+# fdai_mc_inspect_group <subscription> <resource group> [recorded tag names of the group]: private endpoints and
+# locks that make every change fail, and tags of the group.
 fdai_mc_inspect_group() {
-  local rows name state lock
+  local rows name state lock tags code
+  if [[ -n "${3:-}" ]] && tags="$(_fdai_mc_group_tags "$2")"; then
+    while IFS=$'\t' read -r code name; do
+      [[ -z "$name" ]] || fdai_mc_add keep "$code" "$2" "$name"
+    done < <(jq -rn --arg b "$3" --arg n "$tags" '($b | split(",") - ["-"]) as $b | ($n | split(",") - ["-"]) as $n
+      | ["tags_added", ($n - $b | join(", "))], ["tags_removed", ($b - $n | join(", "))] | @tsv')
+  fi
   rows="$(az_read network private-endpoint list -g "$2" -o json 2>/dev/null)" || rows="[]"
   while IFS=$'\t' read -r name state; do
     [[ -n "$name" ]] || continue
@@ -313,14 +329,15 @@ _fdai_mc_network_record() {
 # fdai_baseline_record <log tag> <subscription> <resource group> <version> [subnet ID] [AKS namespace]
 # Call it as the last step of a successful installation or update. It never fails the caller.
 fdai_baseline_record() {
-  local tag="$1" rg="$3" version="$4" subnet="${5:-}" ns="${6:-}" at net apps app id key value keys pairs failed=() name doc
+  local tag="$1" rg="$3" version="$4" subnet="${5:-}" ns="${6:-}" at net apps app id key value keys pairs failed=() name doc group_tags
   [[ -n "${FDAI_AZ_SUBSCRIPTION_ID:-}" ]] || fdai_install_az_subscription_wrapper "$2"
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   net="$(_fdai_mc_network_record "$subnet")"
+  group_tags="$(_fdai_mc_group_tags "$rg")" || group_tags=""
   if [[ -n "$ns" ]]; then
     doc="$(_fdai_mc_aks_docs "$ns")" || doc='{}'
-    jq -cn --arg v "$version" --arg at "$at" --argjson net "$net" --argjson apps "$doc" --arg n "$FDAI_BASELINE_CONFIGMAP" \
-      '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {"baseline.json": ({version: $v, at: $at, network: $net, apps: $apps} | tojson)}}' \
+    jq -cn --arg v "$version" --arg at "$at" --argjson net "$net" --argjson apps "$doc" --arg n "$FDAI_BASELINE_CONFIGMAP" --arg g "$group_tags" \
+      '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {"baseline.json": ({version: $v, at: $at, network: $net, group_tags: $g, apps: $apps} | tojson)}}' \
       | kubectl -n "$ns" apply --server-side --force-conflicts -f - >/dev/null 2>&1 || failed+=("$FDAI_BASELINE_CONFIGMAP")
   else
     apps="$(az_read containerapp list -g "$rg" -o json 2>/dev/null)" || apps="[]"
@@ -333,6 +350,7 @@ fdai_baseline_record() {
       # Azure allows 256 characters in a tag. A longer list is left out, and tags are then not compared.
       if [[ "${#keys}" -le 256 ]]; then pairs+=("${FDAI_BASELINE_TAG_KEYS}=${keys:--}"); fi
       if [[ "$name" == *core* || "$(jq -r '.properties.template.containers[0].image // ""' <<<"$app")" == *core-control-plane* ]]; then
+        [[ -z "$group_tags" || "${#group_tags}" -gt 256 ]] || pairs+=("${FDAI_BASELINE_GROUP_TAGS_TAG}=${group_tags}")
         while IFS=$'\t' read -r key value; do
           [[ -z "$key" || "${#value}" -gt 256 ]] || pairs+=("${key}=${value:--}")
         # A network that no longer uses a firewall clears what an earlier run recorded.
