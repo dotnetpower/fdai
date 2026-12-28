@@ -21,6 +21,7 @@ pub mod perf_http;
 pub mod repos;
 pub mod request_guard;
 pub mod resource_index;
+pub mod serve;
 pub mod shell;
 pub mod stencil;
 pub mod template_loader;
