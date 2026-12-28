@@ -205,3 +205,29 @@ fn both_key_vault_tables_and_risky_token_sign_ins_are_read() {
     let fired: Vec<_> = report.findings.iter().map(|f| f.control_id.as_str()).collect();
     assert!(fired.contains(&"fdai.mon.ex-01") && !fired.contains(&"fdai.mon.ex-02"), "{fired:?}");
 }
+
+#[test]
+fn a_metric_alert_ends_when_azure_says_so_and_a_query_alert_does_not() {
+    let alert = |rule: &str, condition: &str, signal: &str| {
+        json!({ "schemaId": "azureMonitorCommonAlertSchema", "data": { "alertContext": {}, "essentials": {
+            "alertRule": rule, "monitoringService": "Platform", "severity": "Sev2", "signalType": signal,
+            "monitorCondition": condition, "alertTargetIDs": [format!("{PROVIDERS}/Microsoft.Compute/virtualMachines/vm")]
+        }}})
+    };
+    let raised = |rule: &str| {
+        let policy = MandatoryMonitoringPolicy::default();
+        let found = webhook_and_enricher::evaluate_azure_alert_webhook(
+            &alert(rule, "Fired", "Metric"), &policy, &Default::default(), T0,
+        );
+        found.findings[0].clone()
+    };
+    let key = |f: &MandatoryControlFinding| (f.control_id.clone(), f.target_resource.clone(), f.actor.clone());
+    let ended = webhook_and_enricher::finding_ended_by(&alert("cpu", "Resolved", "Metric"), T0).expect("ends");
+    assert_eq!(key(&ended), key(&raised("cpu")));
+    assert_ne!(key(&ended), key(&raised("disk")), "the alert of another rule stays");
+    for (condition, signal) in [("Fired", "Metric"), ("Resolved", "Log")] {
+        assert!(webhook_and_enricher::finding_ended_by(&alert("cpu", condition, signal), T0).is_none());
+    }
+    // A rule of a control stays open until a person or the control itself ends it.
+    assert!(webhook_and_enricher::finding_ended_by(&alert("fdai-aoai-gen-surge", "Resolved", "Metric"), T0).is_none());
+}

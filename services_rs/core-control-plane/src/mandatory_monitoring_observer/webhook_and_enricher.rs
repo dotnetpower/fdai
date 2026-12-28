@@ -389,6 +389,27 @@ fn alert_dimension<'a>(payload: &'a Value, name: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// An alert of a rule that belongs to no mandatory control.
+const UNMAPPED_ALERT_CONTROL: &str = "fdai.mon.unmapped_azure_alert";
+
+/// The alert that a `Resolved` metric alert ends. A resolved query alert ends nothing: it says only that
+/// no new row came, not that somebody dealt with what the row reported.
+pub(super) fn finding_ended_by(payload: &Value, now_ms: i64) -> Option<MandatoryControlFinding> {
+    let essentials = payload.pointer("/data/essentials")?;
+    if !str_at(essentials, "/monitorCondition").eq_ignore_ascii_case("Resolved")
+        || !str_at(essentials, "/signalType").eq_ignore_ascii_case("Metric")
+    {
+        return None;
+    }
+    let mut fired = payload.clone();
+    *fired.pointer_mut("/data/essentials/monitorCondition")? = Value::from("Fired");
+    let rule = str_at(essentials, "/alertRule").to_string();
+    evaluate_non_activity_log_alert(&fired, true, rule, now_ms)?
+        .findings
+        .into_iter()
+        .find(|finding| finding.control_id == UNMAPPED_ALERT_CONTROL)
+}
+
 /// Evaluates pre-filtered Scheduled Query (`Log Alerts V2`) or Metric (`Platform`) webhooks so
 /// they forward into `operational_alert_dispatcher` instead of being silently suppressed (P3-10).
 fn evaluate_non_activity_log_alert(
@@ -438,7 +459,7 @@ fn evaluate_non_activity_log_alert(
         } else if is_cost_or_budget {
             "fdai.mon.ex-06"
         } else {
-            "fdai.mon.unmapped_azure_alert"
+            UNMAPPED_ALERT_CONTROL
         }
     });
     // Azure sends every Activity Log alert as `Sev4`. A Defender alert carries its own severity.
@@ -472,7 +493,12 @@ fn evaluate_non_activity_log_alert(
     ]);
     let actor = first_non_empty(&[
         alert_dimension(payload, "FdaiActor"),
-        &format!("azure-monitor:{}", str_at(essentials, "/monitoringService")),
+        // Only its rule tells apart two alerts of other rules on one resource.
+        &if cid == UNMAPPED_ALERT_CONTROL {
+            format!("azure-monitor:{alert_rule}")
+        } else {
+            format!("azure-monitor:{}", str_at(essentials, "/monitoringService"))
+        },
     ]);
     let fired_ts = parse_iso8601_utc_ms(str_at(essentials, "/firedDateTime")).unwrap_or(now_ms);
     let desc = str_at(essentials, "/description");

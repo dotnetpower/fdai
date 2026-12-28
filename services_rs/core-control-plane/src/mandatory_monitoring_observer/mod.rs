@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
-    dispatch_security_alert, AlertSeverity, OperationalAlertEvent,
+    dispatch_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
@@ -1064,6 +1064,18 @@ impl MandatoryMonitoringObserverState {
             self.emit_attack_chains().await;
         }
 
+        if let Some(ended) = webhook_and_enricher::finding_ended_by(payload, now_ms) {
+            if let Some(client) = self.persistence.checkout_client().await.as_mut() {
+                resolve_conditional_alert(
+                    client,
+                    "mandatory_monitoring_observer",
+                    &attack_chain::alert_kind_of(&ended),
+                    &attack_chain::alert_resource_of(&ended),
+                    &ended.actor,
+                )
+                .await;
+            }
+        }
         if result.dispatch_action != "suppressed" {
             self.emit_findings_to_operational_dispatcher(&result.findings)
                 .await;

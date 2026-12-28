@@ -1,8 +1,8 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 0545a3f8e499cd66b0521a8897d8dc5ddbc3e577
-translation_revised: 2026-12-25
+translation_source_sha: f2a403176628c35caeca814a788b94d21d9c7d39
+translation_revised: 2026-12-29
 ---
 # 필수 보안 관제 기준
 
@@ -426,7 +426,9 @@ Query API는 30초에 200건 허용). 주간 커버리지 결과로 Activity Log
 - **과탐(노이즈) 방지:** 모든 Scheduled Query Rule의 상태 기반 `auto_mitigation_enabled = true`,
   문맥 필터 상 이벤트의 전용 웹훅 필터 Action Group(`fdai_webhook_only`) 사전 필터링, 비종결 ARM
   상태(`Started`/`Accepted`) 중복 집계 제거, `dedup_window_ms`(기본 10분) 내 동일
-  `(control_id, status, target_resource, actor)` 결정론적 병합 및 중복 건수 기록.
+  `(control_id, status, target_resource, actor)` 결정론적 병합 및 중복 건수 기록. 어떤 통제에도
+  속하지 않는 Azure Monitor 메트릭 경보는 규칙과 리소스마다 알림이 따로 있고, Azure가 `Resolved`를
+  보내면 끝납니다. 쿼리 경보와 통제 알림은 열린 상태로 남습니다.
 - **알림 유실 방지:** 모든 Scheduled Query Rule은 상태 기반 알림을 `FdaiActor`, `FdaiTarget`,
   `FdaiDetail` 열로 나누므로, 열려 있는 알림은 같은 조합의 반복만 막습니다. 디스패처는 행위자별로
   반복을 병합합니다. 웹훅 발송 한도를 넘거나, 채널 차단기가 열려 있거나, HTTP 429를 받은 High 또는
@@ -451,7 +453,7 @@ Console BFF(`/api/v1/operations/mandatory-monitoring-readiness`, 운영 콘솔 `
 활성화 후 주기 번들이 아직 도착하지 않은 경우 `collector_feed_unobserved` 경고를 명시합니다. 주기 ARG 쿼리는
 하위 `basicPublishingCredentialsPolicies` 리소스(`ARG_BASIC_AUTH_POLICIES_KQL`)를 직접 조회해 SCM/FTP
 Basic Auth 상태를 정확히 반영하며, `/evaluate`는 주기 간 롤링 ARM 이력을 상관 분석하고 `al-05` Stopped 상태를
-보강하며, 웹훅은 `Resolved` 알람을 최상단에서 차단하고 Defender(`Security` -> `ex-11`) 및 예산
+보강하며, 웹훅은 `Resolved`로 알림을 만들지 않으며 Defender(`Security` -> `ex-11`) 및 예산
 (`Cost Management` -> `ex-06`) 알람을 누락 없이 라우팅합니다. 루트 Terraform 출력
 `mandatory_35_monitoring_readiness_warnings`는 `terraform plan`/`apply` 시점에 미설정 항목을 즉시 경고하고,
 `mandatory_monitoring_core_service_config` 출력이 모든 정책 허용 목록을 포함해 독립 HTTP `core-control-plane`

@@ -464,6 +464,8 @@ landing-zone policy; FDAI does not create the setting.
   contextual High alerts before Teams/SMS, non-terminal ARM lifecycle (`Started`/`Accepted`)
   deduplication, and deterministic `(control_id, status, target_resource, actor)` consolidation
   within `dedup_window_ms` (default 10 minutes) preserving highest priority and duplicate counts.
+  An Azure Monitor metric alert that belongs to no control has its own alert for each rule and
+  resource, and that alert ends when Azure sends `Resolved`. Query alerts and control alerts stay open.
 - **Lost-alert prevention:** Every Scheduled Query Rule splits its stateful alert by the
   `FdaiActor`, `FdaiTarget`, and `FdaiDetail` columns, so an open alert silences only a repeat of
   the same combination. The dispatcher coalesces repeats per actor. A High or Critical alert that
@@ -492,7 +494,7 @@ silence from 30-minute snapshots) and surfaces `collector_feed_unobserved` whene
 is active before periodic bundles arrive. Periodic ARG queries inspect child
 `basicPublishingCredentialsPolicies` resources (`ARG_BASIC_AUTH_POLICIES_KQL`) for accurate
 SCM/FTP Basic Auth state, `/evaluate` correlates cross-cycle rolling ARM history and enriches
-`al-05` Stopped-app state, and webhooks short-circuit `Resolved` alerts while routing Defender
+`al-05` Stopped-app state, and webhooks never raise an alert for `Resolved` while routing Defender
 (`Security` -> `ex-11`) and Budget (`Cost Management` -> `ex-06`) notifications. Root Terraform
 output `mandatory_35_monitoring_readiness_warnings` surfaces deployment-time gaps directly during
 `terraform plan` and `terraform apply`, while `mandatory_monitoring_core_service_config` feeds
