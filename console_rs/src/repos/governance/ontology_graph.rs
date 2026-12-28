@@ -360,8 +360,9 @@ pub(super) fn extract_key_ontology_properties(props: &Value, rt: &str) -> Vec<Va
     if let Some(who) = find_str(&["actor_name", "actor_ref"]).filter(|who| who != "unknown") {
         push_kv(&mut out, "변경한 주체", "Changed by", who, "neutral");
     }
-    if let Some(operation) = find_str(&["actor_operation"]) {
-        push_kv(&mut out, "활동 로그에서 확인한 작업", "Operation in the activity log", operation, "neutral");
+    if let Some(who) = find_str(&["probable_actor_name", "probable_actor_ref"]) {
+        let at = crate::repos::chat::format_iso_utc_to_kst_en(&find_str(&["probable_actor_at"]).unwrap_or_default());
+        push_kv(&mut out, "변경한 주체 (활동 로그로 추정)", "Probably changed by (from the activity log)", format!("{who} · {at}"), "neutral");
     }
     if let Some(kver) = find_str(&[
         "currentKubernetesVersion",

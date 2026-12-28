@@ -1,4 +1,7 @@
-//! Names who made a change that Azure Resource Graph reports without a person or app.
+//! Suggests who made a change that Azure Resource Graph reports without a person or app.
+//!
+//! The suggestion comes from the time and the resource alone. It is stored as `probable_actor_*` and
+//! never as `actor_ref`, so that no rule can take it for the account that Azure reports.
 //!
 //! The Activity Log is read anyway, so this needs no permission or request of its own.
 
@@ -36,7 +39,7 @@ fn requests(events: &[ActivityLogEventItem]) -> Vec<String> {
         .collect()
 }
 
-/// Fills in the actor of recent changes. A change keeps "unknown" when nobody or more than one
+/// Adds the probable actor to recent changes. A change gets none when nobody or more than one
 /// account worked on that resource in the ten minutes before it.
 fn name_actors_sql(rows: &[String]) -> String {
     format!(
@@ -49,35 +52,38 @@ fn name_actors_sql(rows: &[String]) -> String {
              WHERE object_type = 'Change' AND updated_at > NOW() - INTERVAL '2 hours' \
                AND properties->>'change_kind' LIKE 'arm.%' \
                AND lower(COALESCE(properties->>'actor_ref', '')) IN ({NOBODY}) \
+               AND NOT properties ? 'probable_actor_ref' \
          ), found AS ( \
              SELECT change.id, (array_agg(request.caller ORDER BY request.at DESC))[1] AS caller, \
                     max(request.caller_name) AS caller_name, \
                     (array_agg(request.operation ORDER BY request.at DESC))[1] AS operation, \
-                    (array_agg(request.event_id ORDER BY request.at DESC))[1] AS event_id \
+                    (array_agg(request.event_id ORDER BY request.at DESC))[1] AS event_id, max(request.at) AS at \
              FROM change JOIN request ON request.target = change.target \
               AND request.at BETWEEN change.at - INTERVAL '10 minutes' AND change.at + INTERVAL '2 minutes' \
              GROUP BY change.id HAVING count(DISTINCT lower(request.caller)) = 1 \
          ) \
          UPDATE ontology_resource node SET properties = node.properties || jsonb_strip_nulls(jsonb_build_object( \
-             'actor_ref', found.caller, 'actor_name', NULLIF(found.caller_name, ''), \
-             'actor_operation', found.operation, 'actor_evidence_ref', 'azure-activity-log:' || found.event_id)) \
+             'probable_actor_ref', found.caller, 'probable_actor_name', NULLIF(found.caller_name, ''), \
+             'probable_actor_at', to_char(found.at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+             'probable_actor_operation', found.operation, \
+             'probable_actor_evidence_ref', 'azure-activity-log:' || found.event_id)) \
          FROM found WHERE node.id = found.id",
         rows.join(", ")
     )
 }
 
-/// Adds the name of a managed identity that the inventory knows to the changes it made.
-fn name_identities_sql() -> String {
-    String::from(
+/// Adds the name of a managed identity that the inventory knows to the account in `{prefix}_ref`.
+fn name_identities_sql(prefix: &str) -> String {
+    format!(
         "UPDATE ontology_resource node \
-         SET properties = node.properties || jsonb_build_object('actor_name', identity.properties->>'name') \
+         SET properties = node.properties || jsonb_build_object('{prefix}_name', identity.properties->>'name') \
          FROM ontology_resource identity \
          WHERE node.object_type = 'Change' AND node.updated_at > NOW() - INTERVAL '2 hours' \
-           AND NOT node.properties ? 'actor_name' \
+           AND NOT node.properties ? '{prefix}_name' \
            AND identity.object_type = 'Resource' AND identity.properties->>'type' = 'managed-identity' \
            AND COALESCE(identity.properties->>'name', '') <> '' \
-           AND node.properties->>'actor_ref' IN (identity.properties #>> '{properties,properties,principalId}', \
-               identity.properties #>> '{properties,properties,clientId}')",
+           AND node.properties->>'{prefix}_ref' IN (identity.properties #>> '{{properties,properties,principalId}}', \
+               identity.properties #>> '{{properties,properties,clientId}}')"
     )
 }
 
@@ -86,6 +92,9 @@ pub(super) async fn name_change_actors(client: &mut PgWireClient, events: &[Acti
     if !rows.is_empty() {
         client.simple_query(&name_actors_sql(&rows)).await.map_err(|e| format!("change actors not stored: {e}"))?;
     }
-    client.simple_query(&name_identities_sql()).await.map_err(|e| format!("identity names not stored: {e}"))?;
+    for prefix in ["actor", "probable_actor"] {
+        let sql = name_identities_sql(prefix);
+        client.simple_query(&sql).await.map_err(|e| format!("identity names not stored: {e}"))?;
+    }
     Ok(())
 }

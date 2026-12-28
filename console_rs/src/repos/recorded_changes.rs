@@ -13,6 +13,22 @@ macro_rules! recorded_change_where_sql {
 }
 pub(crate) use recorded_change_where_sql;
 
+/// Who made a change, for reading only. The first argument is the column with the properties. An account
+/// that the Core only inferred from the activity log says so, with the time of the log entry.
+macro_rules! change_actor_sql {
+    ($p:literal) => {
+        concat!(
+            "CASE WHEN COALESCE(", $p, "->>'probable_actor_ref', '') <> '' \
+             THEN COALESCE(", $p, "->>'probable_actor_name', ", $p, "->>'probable_actor_ref') \
+               || ' (활동 로그로 추정, ' || to_char((", $p, "->>'probable_actor_at')::timestamptz \
+                  AT TIME ZONE 'Asia/Seoul', 'YYYY-MM-DD HH24:MI:SS') || ' KST)' \
+             ELSE COALESCE(", $p, "->>'actor_name', NULLIF(", $p, "->>'actor_ref', 'unknown'), ",
+            $p, "->>'changed_by', '') END"
+        )
+    };
+}
+pub(crate) use change_actor_sql;
+
 /// Every recorded change.
 pub(crate) const COUNT_SQL: &str =
     concat!("SELECT count(*) FROM ontology_resource WHERE ", recorded_change_where_sql!());
@@ -27,7 +43,9 @@ pub(crate) const LATEST_AT_SQL: &str = concat!(
 pub(crate) const LATEST_SQL: &str = concat!(
     "SELECT id, COALESCE(properties->>'target_resource_id', ''), properties->>'change_type', \
      left(COALESCE(properties->>'effective_at', ''), 19) || 'Z', \
-     COALESCE(properties->>'actor_name', NULLIF(properties->>'actor_ref', 'unknown'), properties->>'changed_by', ''), \
+     ",
+    change_actor_sql!("properties"),
+    ", \
      COALESCE((properties->'changed_properties')::text, '[]') \
      FROM ontology_resource WHERE ",
     recorded_change_where_sql!(),
@@ -41,7 +59,7 @@ pub(crate) struct RecordedChange {
     /// What changed, in Korean.
     pub(crate) what: &'static str,
     pub(crate) at: String,
-    /// Empty when Azure names nobody.
+    /// Empty when nobody is known. An inferred account carries "활동 로그로 추정" and the log time.
     pub(crate) who: String,
 }
 
@@ -103,7 +121,9 @@ mod tests {
                 "target_resource_id": "vm-1", "changed_by": "maker-id", "actor_ref": "maker-id", "actor_name": "maker"})),
             ("new", json!({"change_type": "update", "change_kind": "arm.resourcechange.update",
                 "effective_at": "2026-12-28T01:00:00.123Z", "target_resource_id": "vm-1",
-                "actor_ref": "unknown", "changed_properties": ["sku.name"]})),
+                "actor_ref": "System", "changed_by": "System", "changed_properties": ["sku.name"],
+                "probable_actor_ref": "a-1", "probable_actor_name": "id-deploy",
+                "probable_actor_at": "2026-12-28T00:58:00Z"})),
             ("report", json!({"change_type": "update", "effective_at": "2026-12-28T02:00:00Z",
                 "target_resource_id": "vm-1", "changed_properties": ["properties.provisioningState"]})),
             // The inventory notes the same change a second time, without its type.
@@ -127,7 +147,7 @@ mod tests {
         let shown: Vec<_> = list.iter().map(|c| (c.id.as_str(), c.what, c.at.as_str(), c.who.as_str())).collect();
         assert_eq!(
             shown,
-            [("new", "설정 변경", "2026-12-28T01:00:00Z", ""), ("old", "생성", "2026-12-20T01:00:00Z", "maker")]
+            [("new", "설정 변경", "2026-12-28T01:00:00Z", "id-deploy (활동 로그로 추정, 2026-12-28 09:58:00 KST)"), ("old", "생성", "2026-12-20T01:00:00Z", "maker")]
         );
     }
 }
