@@ -215,6 +215,7 @@
         `- 승인 요청 만료 시간: ${expiry / 60}시간`,
         `- 조사 턴 최대 예산: ${turnBudget}초`,
         `- 배치 동시 실행 상한: ${batchConc}`,
+        `- 비용 증가 알림 최소 금액: 하루 ${document.getElementById("slCostAlertMin")?.value || "10"}`,
         "- 고정 보호: Shadow 시작 · 7대 안전장치 · 승인자≠실행자 · 침묵 자동 거부",
       ].join("\n");
       safeCopyText(md, "운영 정책 마크다운 요약을 복사했습니다.");

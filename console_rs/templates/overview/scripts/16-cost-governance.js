@@ -320,6 +320,9 @@
               [ovCostTx("평소 하루 비용", "Usual cost of a day"), usualText],
               [ovCostTx("늘어난 날", "Days above usual"), ovCostTx(`최근 30일 중 ${fmtNum(days)}일`, `${fmtNum(days)} of the last 30 days`)],
               [ovCostTx("찾은 시각", "Found"), ovHumanize.timestamp(a.last.recorded_at)],
+              ...(a.last.alert_min == null ? [] : [[ovCostTx("알림", "Alert"), a.last.below_alert_min
+                ? ovCostTx(`기록만 함 (하루 ${ovCostText(a.last.alert_min)}보다 적은 증가)`, `Record only (the rise is below ${ovCostText(a.last.alert_min)} a day)`)
+                : ovCostTx("보냄", "Sent")]]),
             ],
           sections: [
             ...(a.budget ? [] : [{ title: ovCostTx("늘어난 날", "Days above usual"), count: ovCostTx(`${fmtNum(days)}일`, fmtNum(days)), facts: a.days.map((d) => [ovCostDate(d.day), ovCostTx(`${ovCostText(d.amount)} (평소 ${ovCostText(d.expected_amount)})`, `${ovCostText(d.amount)} (usually ${ovCostText(d.expected_amount)})`)]) }]),

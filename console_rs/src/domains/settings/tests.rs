@@ -197,6 +197,7 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
                 "approval_expiry_min": 480,
                 "turn_budget_sec": 60,
                 "batch_concurrency": 2,
+                "cost_alert_min": 25,
                 "availability_policy": { "enabled": true },
                 "risk_acknowledged": true
             })

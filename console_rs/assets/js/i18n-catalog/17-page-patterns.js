@@ -344,6 +344,7 @@
     [re("실측 · 보안 탐지 · 활성 신호: 누적 탐지 # · 활성 # \\(읽기 전용 격리\\)"), (_, a, b) => `Live, security detections and signals: ${a} detected in total, ${b} active (read-only, isolated)`],
     [/^(보존 정책 · MCP 카탈로그 표 읽기 점검|운영 이력 표 읽기 점검) \((.+)\)$/, (_, what, st) => whole([what, st], (w, s) => `${w} (${s})`)],
     [re("현재 화면 \\((\\d+)px → (\\d+)px\\)"), (_, a, b) => `This screen (${a}px → ${b}px)`],
+    [/^하루 (\S+) \((저장됨|기본값)\)$/, (_, amount, kind) => `${amount} a day (${kind === "저장됨" ? "saved" : "default"})`],
     [/^(\S+) · 연결 차수 (\d+)$/, (_, name, n) => `${name}, ${count(n, "link")}`],
   ];
 

@@ -251,7 +251,7 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
                 let mut item = json!({"scope_name": name_of(&scope)});
                 for key in [
                     "event_id", "kind", "state", "day", "month", "scope", "service", "amount",
-                    "expected_amount", "budget", "currency", "direction", "severity", "reason",
+                    "expected_amount", "budget", "currency", "direction", "severity", "reason", "alert_min", "below_alert_min",
                     "recorded_at", "correlation_id",
                 ] {
                     item[key] = entry[key].clone();

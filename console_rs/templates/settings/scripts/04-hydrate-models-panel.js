@@ -145,6 +145,11 @@
       } else if (concHint && d.batch_concurrency_measured === false) {
         concHint.textContent = "저장하지 않으면 1 · 한도를 넘는 토론은 시작하지 않습니다 (1~4)";
       }
+      const costMin = d.cost_alert_min ?? d.cost_alert_min_default;
+      if (costMin != null) setControlInitial(document.getElementById("slCostAlertMin"), costMin);
+      const costUnit = document.getElementById("slCostAlertUnit");
+      if (costUnit && d.cost_currency) costUnit.textContent = d.cost_currency;
+      const costMinText = costMin == null ? "기록 없음" : new Intl.NumberFormat("ko-KR", { style: "currency", currency: d.cost_currency || "USD", currencyDisplay: "narrowSymbol", maximumFractionDigits: 0 }).format(costMin);
       setSwitchInitial(document.getElementById("slOutageAlertSwitch"), d.availability_policy?.enabled !== false);
       const panel = document.querySelector('[data-sl-form-panel="settings-runtime"]');
       if (panel) {
@@ -218,6 +223,15 @@
           body: "동시에 진행할 수 있는 에이전트 토론 수입니다 (허용 1~4).",
           val: d.batch_concurrency_measured ? `동시 ${d.batch_concurrency}건 (저장됨)` : "저장하지 않음 · 1건",
           guide: "부하가 높을 때는 1~2로 낮추고, 변경 시 즉시 자동 저장됩니다."
+        },
+        {
+          id: "policy:cost-alert-min",
+          title: "비용 증가 알림 최소 금액",
+          badgeText: costMinText,
+          badgeTone: d.cost_alert_min != null ? "live" : "neutral",
+          body: "하루 비용이 평소보다 이 금액 이상 늘 때만 알립니다. 더 작은 증가는 비용 거버넌스에 기록만 남깁니다.",
+          val: costMin == null ? "기록 없음" : d.cost_alert_min != null ? `하루 ${costMinText} (저장됨)` : `하루 ${costMinText} (기본값)`,
+          guide: "작은 비용도 알림으로 받으려면 0으로 낮추세요."
         },
         {
           id: "policy:availability-policy",

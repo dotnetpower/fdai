@@ -68,6 +68,10 @@
                     <div><strong>에이전트 토론 동시 실행 상한</strong><div class="wb-item-sub" id="slBatchConcHint">저장하지 않으면 1 · 한도를 넘는 토론은 시작하지 않습니다 (1~4)</div></div>
                     <input type="number" class="cs-input" id="slBatchConcurrency" maxlength="2" min="1" max="4" value="1" style="min-width:100px;width:100px" aria-label="에이전트 토론 동시 실행 상한" aria-describedby="slBatchConcHint" aria-invalid="false" data-sl-control data-initial-value="1">
                   </div>
+                  <div class="settings-row" data-sl-item-id="policy:cost-alert-min">
+                    <div><strong>비용 증가 알림 최소 금액 (하루)</strong><div class="wb-item-sub" id="slCostAlertMinHint">하루 비용이 이 금액보다 적게 늘면 알림 없이 기록만 남깁니다. 0이면 모두 알립니다.</div></div>
+                    <div class="toolbar-inline"><span class="wb-item-sub" id="slCostAlertUnit">USD</span><input type="number" class="cs-input" id="slCostAlertMin" maxlength="9" min="0" max="100000000" step="1" value="10" style="min-width:100px;width:100px" aria-label="비용 증가 알림 최소 금액 (하루)" aria-describedby="slCostAlertMinHint" aria-invalid="false" data-sl-control data-initial-value="10"></div>
+                  </div>
                   <div class="settings-row" data-sl-item-id="policy:availability-policy">
                     <div><strong>리소스 장애 알림 (고영향 변경)</strong><div class="wb-item-sub">Azure Resource Health가 장애를 보고하면 긴급 알림을 보냅니다. 끄면 이 장애 알림을 받지 못합니다.</div></div>
                     <button type="button" class="cs-switch" role="switch" aria-checked="true" aria-label="리소스 장애 알림" id="slOutageAlertSwitch" data-sl-switch data-initial-checked="true"><span class="cs-switch-thumb" aria-hidden="true"></span></button>
