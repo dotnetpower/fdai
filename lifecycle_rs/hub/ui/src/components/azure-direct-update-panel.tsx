@@ -6,6 +6,7 @@ import {
   type AzureDirectInstallationsResponse,
   type AzureDirectUpdateJob,
   type AzureDirectUpdateRequest,
+  type AzureUpdateLastRun,
   type BootstrapStatus,
 } from "../api";
 import { installationsOf, runAzureSearch, searchedRecently, type AzureSearchState } from "../azure-search";
@@ -14,8 +15,10 @@ import { tr } from "../locale";
 import { startSequentialPoller } from "../polling";
 import { compareSemver } from "../release-order";
 import { catalogPath } from "../router";
+import { restoreReviewed, storeReviewed, type ReviewedDryRun } from "./azure-update-reviewed";
 import { formatTimestamp } from "../format";
 import { Link } from "./link";
+import { jobMessage, UpdateManualChanges, UpdateReportLinks, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
 import { Badge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
@@ -164,6 +167,7 @@ export function buildDirectUpdateCliFallback(params: {
   skipMigrations?: boolean;
   allowRollback?: boolean;
   overrideAgent?: boolean;
+  acceptNetworkChanges?: boolean;
   dryRun?: boolean;
 }): string {
   const cmdParts = [
@@ -182,6 +186,7 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.skipMigrations ? ["--skip-migrations"] : []),
     ...(params.allowRollback ? ["--allow-rollback"] : []),
     ...(params.overrideAgent ? ["--override-lifecycle-agent"] : []),
+    ...(params.acceptNetworkChanges ? ["--accept-network-changes"] : []),
     ...(params.dryRun ? ["--dry-run"] : []),
   ];
   return cmdParts.join(" ");
@@ -197,6 +202,7 @@ export interface DirectUpdateForm {
   skipMigrations: boolean;
   allowRollback: boolean;
   overrideAgent: boolean;
+  acceptNetworkChanges?: boolean;
 }
 
 function canonicalComponents(components: readonly string[]): string[] {
@@ -219,6 +225,7 @@ export function buildDirectUpdateRequest(form: DirectUpdateForm, dryRun: boolean
     skip_migrations: form.skipMigrations,
     allow_rollback: form.allowRollback,
     override_lifecycle_agent: form.overrideAgent,
+    ...(form.acceptNetworkChanges ? { accept_network_changes: true } : {}),
   };
 }
 
@@ -235,13 +242,9 @@ export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpd
       Boolean(r.skip_migrations),
       Boolean(r.allow_rollback),
       Boolean(r.override_lifecycle_agent),
+      Boolean(r.accept_network_changes),
     ]);
   return norm(a) === norm(b);
-}
-
-export interface ReviewedDryRun {
-  jobId: string;
-  request: AzureDirectUpdateRequest;
 }
 
 /** A dry-run is reviewable for a live run only when it finished successfully and is not a no-op. */
@@ -280,6 +283,7 @@ export function buildLiveRequestFromDryRun(
     skip_migrations: Boolean(sent.skip_migrations),
     allow_rollback: Boolean(sent.allow_rollback),
     override_lifecycle_agent: Boolean(sent.override_lifecycle_agent),
+    ...(sent.accept_network_changes ? { accept_network_changes: true } : {}),
   };
 }
 
@@ -295,6 +299,7 @@ export function riskyLiveOptions(req: AzureDirectUpdateRequest | null): string[]
     ...(req.skip_migrations ? ["--skip-migrations"] : []),
     ...(req.allow_rollback ? ["--allow-rollback"] : []),
     ...(req.override_lifecycle_agent ? ["--override-lifecycle-agent"] : []),
+    ...(req.accept_network_changes ? ["--accept-network-changes"] : []),
   ];
 }
 
@@ -403,6 +408,8 @@ export function AzureDirectUpdatePanel({
   const [skipMigrations, setSkipMigrations] = useState(false);
   const [allowRollback, setAllowRollback] = useState(false);
   const [overrideAgent, setOverrideAgent] = useState(false);
+  const [acceptNetworkChanges, setAcceptNetworkChanges] = useState(false);
+  const [lastRun, setLastRun] = useState<AzureUpdateLastRun | null>(null);
 
   // Merge live completed `/setup` session if it hasn't been persisted into azure_direct_installations yet.
   const combinedInstallations = useMemo<readonly AzureDirectInstallation[]>(
@@ -550,6 +557,36 @@ export function AzureDirectUpdatePanel({
     if (listed.length === 1) selectInstallation(listed[0]!);
   }, [search, listed, resourceGroup, installationsPending]);
 
+  // After the Hub started again there is no job, but the report of the last run is still stored.
+  useEffect(() => {
+    void hubApi
+      .getAzureDirectUpdateStatus()
+      .then((res) => {
+        if (mountedRef.current) setLastRun(res.last_run ?? null);
+      })
+      .catch(() => {});
+  }, []);
+
+  // After a reload the Hub still holds the Dry-Run, so the reviewed plan and its form come back too.
+  useEffect(() => {
+    if (!job || reviewed) return;
+    const saved = restoreReviewed(job.job_id);
+    if (!saved) return;
+    const { request } = saved;
+    autoSelectedRef.current = true;
+    setReviewed(saved);
+    setResourceGroup(request.resource_group);
+    setSubscriptionId(request.subscription_id ?? "");
+    setRuntime(request.runtime === "aca" || request.runtime === "aks" ? request.runtime : "auto");
+    if (request.channel) setChannel(request.channel);
+    setTargetVersion(request.target_version ?? "");
+    if (request.components?.length) setSelectedComponents([...request.components]);
+    setSkipMigrations(Boolean(request.skip_migrations));
+    setAllowRollback(Boolean(request.allow_rollback));
+    setOverrideAgent(Boolean(request.override_lifecycle_agent));
+    setAcceptNetworkChanges(Boolean(request.accept_network_changes));
+  }, [job?.job_id]);
+
   // Poll the running job sequentially: backoff after failures, pause while the tab is hidden,
   // and surface "status unavailable since ..." instead of a card that silently looks live.
   useEffect(() => {
@@ -677,6 +714,7 @@ export function AzureDirectUpdatePanel({
       skipMigrations,
       allowRollback,
       overrideAgent,
+      acceptNetworkChanges,
     },
     true,
   );
@@ -700,6 +738,7 @@ export function AzureDirectUpdatePanel({
       skipMigrations: Boolean(attempted.skip_migrations),
       allowRollback: Boolean(attempted.allow_rollback),
       overrideAgent: Boolean(attempted.override_lifecycle_agent),
+      acceptNetworkChanges: Boolean(attempted.accept_network_changes),
       dryRun: attempted.dry_run,
     });
     if (kind === "live-disabled") {
@@ -716,8 +755,8 @@ export function AzureDirectUpdatePanel({
       setErrorMsg(
         tr(
           locale,
-          "Catalog trust is not configured on this Hub, so signed Release Hub images cannot be verified. Register the Release Hub signing public key in Release Hub connection & trust, or run the CLI below with --hub-public-key.",
-          "이 Hub에 카탈로그 신뢰가 구성되지 않아 Release Hub 서명 이미지를 검증할 수 없습니다. Release Hub 연결·신뢰 설정에서 서명 공개 키를 등록하거나 아래 CLI를 --hub-public-key와 함께 실행하세요.",
+          "This Hub does not know the signing key of the Release Hub yet, so it cannot check that the images are genuine. Register the key once, then run the Dry-Run again. The CLI below takes the key with --hub-public-key.",
+          "이 Hub에 Release Hub 서명 키가 아직 없어 이미지가 진짜인지 확인할 수 없습니다. 키를 한 번만 등록한 뒤 사전 점검을 다시 실행하세요. 아래 CLI에서는 --hub-public-key로 키를 지정합니다.",
         ),
       );
       setCliFallback(fallback);
@@ -750,9 +789,12 @@ export function AzureDirectUpdatePanel({
       const started = await hubApi.startAzureDirectUpdate(body);
       setJob(started);
       if (body.dry_run) {
-        setReviewed({ jobId: started.job_id, request: body });
+        const next = { jobId: started.job_id, request: body };
+        setReviewed(next);
+        storeReviewed(next);
       } else {
         setReviewed(null);
+        storeReviewed(null);
       }
       setLiveConfirmText("");
       setAbortConfirmOpen(false);
@@ -1047,6 +1089,21 @@ export function AzureDirectUpdatePanel({
               />
               <span>{tr(locale, "Override Lifecycle Agent guard", "Lifecycle Agent 감지 시 강제 진행")}</span>
             </label>
+            <label class="lc-check-inline">
+              <input
+                type="checkbox"
+                checked={acceptNetworkChanges}
+                disabled={isRunning}
+                onChange={(e) => setAcceptNetworkChanges(e.currentTarget.checked)}
+              />
+              <span>
+                {tr(
+                  locale,
+                  "Continue although the network was changed (--accept-network-changes)",
+                  "네트워크가 바뀌었어도 계속 (--accept-network-changes)",
+                )}
+              </span>
+            </label>
           </div>
         </details>
       </div>
@@ -1180,7 +1237,7 @@ export function AzureDirectUpdatePanel({
             <>
               {" "}
               <Link href={catalogPath()}>
-                {tr(locale, "Open catalog trust setup", "카탈로그 신뢰 설정 열기")}
+                {tr(locale, "Register the signing key", "서명 키 등록하기")}
               </Link>
             </>
           )}
@@ -1196,6 +1253,19 @@ export function AzureDirectUpdatePanel({
             </button>
           </div>
           <pre class="lc-code-block">{cliFallback}</pre>
+        </div>
+      )}
+
+      {!job && lastRun && (
+        <div class="lc-last-run stack-xs">
+          <p class="note">
+            {tr(locale, "Last run", "마지막 실행")}: <span class="mono">{lastRun.resource_group}</span> ·{" "}
+            {lastRun.dry_run ? tr(locale, "Dry-Run", "사전 점검") : tr(locale, "Update", "업데이트")} ·{" "}
+            {formatTimestamp(lastRun.started_at, undefined, locale)}
+          </p>
+          <div class="acts acts-gap-sm">
+            <UpdateReportLinks jobId={lastRun.job_id} locale={locale} />
+          </div>
         </div>
       )}
 
@@ -1245,7 +1315,9 @@ export function AzureDirectUpdatePanel({
                       : tr(locale, "Update Complete", "업데이트 완료")
                     : job.phase === "aborted"
                       ? tr(locale, "Cancelled", "취소됨")
-                      : tr(locale, "Failed", "실패")}
+                      : job.error_code === "update_guard_blocked"
+                        ? tr(locale, "Stopped", "멈춤")
+                        : tr(locale, "Failed", "실패")}
               </Badge>
               {job.resolved_version && <Badge variant="mute">{`v${job.resolved_version}`}</Badge>}
               {job.signature_verified && (
@@ -1281,8 +1353,11 @@ export function AzureDirectUpdatePanel({
           </ol>
 
           <p class={job.phase === "failed" ? "banner fail" : job.phase === "ready" ? "banner" : "note"}>
-            {job.message}
+            {jobMessage(job, abortInfo.stage.ko, locale)}
           </p>
+
+          <UpdateManualChanges job={job} locale={locale} />
+          <UpdateWarnings job={job} locale={locale} />
 
           {job.delivery_mode && (
             <p class="soft">
@@ -1379,6 +1454,7 @@ export function AzureDirectUpdatePanel({
                 ? tr(locale, "Copied CLI ✓", "CLI 복사됨 ✓")
                 : tr(locale, "Copy equivalent CLI", "동일 CLI 명령 복사")}
             </button>
+            {job.log_file && !isRunning && <UpdateReportLinks jobId={job.job_id} locale={locale} />}
           </div>
 
           {job.logs.length > 0 && (

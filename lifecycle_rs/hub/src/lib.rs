@@ -9,6 +9,7 @@ pub mod hub_bootstrap_assets;
 pub mod hub_bootstrap_cloud;
 pub mod hub_bootstrap_egress;
 pub mod hub_azure_update;
+pub mod hub_azure_update_report;
 pub mod hub_bootstrap_exec;
 pub mod hub_update_exec;
 pub mod hub_bootstrap_identity;

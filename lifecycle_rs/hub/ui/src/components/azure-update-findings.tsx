@@ -1,0 +1,217 @@
+import type { AzureDirectUpdateJob, AzureManualChange } from "../api";
+import { tr } from "../locale";
+import { Badge } from "./badge";
+
+type Locale = "en" | "ko";
+type Text = readonly [en: string, ko: string];
+
+const CHANGE_TEXT: Readonly<Record<string, Text>> = {
+  env_added: ["Settings were added", "설정이 추가됨"],
+  env_removed: ["Settings were removed", "설정이 삭제됨"],
+  env_changed: ["Settings have another value", "설정 값이 바뀜"],
+  scale_changed: ["The number of replicas was changed", "실행 개수(replica)가 바뀜"],
+  scale_rules_changed: ["The scale rules were changed", "자동 확장 규칙이 바뀜"],
+  resources_changed: ["CPU or memory was changed", "CPU나 메모리가 바뀜"],
+  command_changed: ["The start command was changed", "시작 명령이 바뀜"],
+  template_changed: ["Volumes, probes or containers were changed", "볼륨, 상태 확인 또는 컨테이너 구성이 바뀜"],
+  image_changed: ["Another image was set", "다른 이미지로 바뀜"],
+  tags_added: ["Tags were added", "태그가 추가됨"],
+  tags_removed: ["Tags were removed", "태그가 삭제됨"],
+  config_changed: [
+    "Ingress, allowed addresses, domains or the revision mode were changed",
+    "접속 경로, 허용 주소, 도메인 또는 리비전 방식이 바뀜",
+  ],
+  app_stopped: ["The app was stopped", "앱이 중지됨"],
+  revision_stopped: ["The running revision was stopped", "실행하던 리비전이 중지됨"],
+  traffic_pinned: ["Traffic is fixed to an older revision", "트래픽이 이전 리비전에 고정됨"],
+  peering_missing: ["The peering with the hub network was removed", "허브 네트워크와의 피어링이 삭제됨"],
+  peering_disconnected: ["The peering with the hub network is not connected", "허브 네트워크와의 피어링이 끊어짐"],
+  route_missing: ["The default route to the firewall was removed", "방화벽으로 가는 기본 경로가 삭제됨"],
+  route_detached: ["The route table was removed from the subnet", "서브넷에서 라우팅 테이블이 분리됨"],
+  route_changed: ["The default route has another next hop", "기본 경로의 다음 홉이 바뀜"],
+  endpoint_disconnected: ["The private endpoint is not connected", "프라이빗 엔드포인트가 연결되지 않음"],
+  lock_readonly: ["A read-only lock blocks every change", "읽기 전용 잠금이 모든 변경을 막음"],
+  no_baseline: [
+    "No record of the last installation or update exists. Changed settings cannot be found this time; this update writes the record for the next one.",
+    "마지막 설치나 업데이트의 기록이 없어 이번에는 바뀐 설정을 찾을 수 없습니다. 이번 업데이트가 끝나면 다음 비교에 쓸 기록을 남깁니다.",
+  ],
+  not_readable: ["Could not be read, so it was not compared", "읽을 수 없어 비교하지 못함"],
+};
+
+const DECISION_TEXT: Readonly<Record<string, { label: Text; result: Text; variant: "ok" | "info" | "warn" | "fail" | "mute" }>> = {
+  stop: { label: ["Stop", "멈춤"], result: ["Repair it first", "먼저 고쳐야 합니다"], variant: "fail" },
+  restore: { label: ["Start again", "다시 시작"], result: ["The update starts it again", "업데이트가 다시 시작합니다"], variant: "warn" },
+  replace: {
+    label: ["Replace", "교체"],
+    result: ["Gets the value of the new version", "새 버전의 값으로 바뀝니다"],
+    variant: "warn",
+  },
+  keep: { label: ["Keep", "유지"], result: ["Stays as it is", "바꾼 그대로 둡니다"], variant: "ok" },
+  info: { label: ["Note", "참고"], result: ["", ""], variant: "mute" },
+};
+const DECISION_ORDER = Object.keys(DECISION_TEXT);
+
+function pick(locale: Locale, text: Text): string {
+  return tr(locale, text[0], text[1]);
+}
+
+/** What blocks comes first, what needs no action last. */
+export function sortedChanges(changes: readonly AzureManualChange[]): AzureManualChange[] {
+  const rank = (c: AzureManualChange) => (DECISION_ORDER.includes(c.decision) ? DECISION_ORDER.indexOf(c.decision) : DECISION_ORDER.length);
+  return [...changes].sort((a, b) => rank(a) - rank(b));
+}
+
+export function changeText(change: AzureManualChange, locale: Locale): string {
+  const text = CHANGE_TEXT[change.code];
+  return text ? pick(locale, text) : change.code;
+}
+
+/** Warnings of the script, once each, without the name of the script. */
+export function updateWarnings(job: AzureDirectUpdateJob): string[] {
+  const fromLog = job.logs
+    .map((l) => /^(?:\[[a-z0-9-]+\] )?WARNING: (.+)$/.exec(l.message.trim())?.[1] ?? "")
+    .filter(Boolean);
+  return [...new Set([...(job.auth_warnings ?? []), ...fromLog])];
+}
+
+const WARNING_KO: readonly (readonly [RegExp, string])[] = [
+  [
+    /^mandatory monitoring does not run on this installation/,
+    "이 설치에서는 필수 모니터링이 실행되지 않으며, 이번 업데이트도 이를 바꾸지 않습니다. 켜려면 --enable-mandatory-monitoring 옵션으로 업데이트를 다시 실행하세요.",
+  ],
+  [
+    /^the database '[^']+' has no automatic backup\. Make one before the update: /,
+    "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: ",
+  ],
+  [/^Observer Access: UPDATE REQUIRED/, "관찰용 읽기 권한을 새 버전에 맞게 추가합니다: "],
+  [/^Ingress IP Rules: /, "Console에 접속할 수 있는 주소가 제한되어 있습니다: "],
+];
+
+/** Known warnings in Korean. Others stay as the script wrote them. */
+export function warningText(warning: string, locale: Locale): string {
+  if (locale === "en") return warning;
+  const [pattern, ko] = WARNING_KO.find(([re]) => re.test(warning)) ?? [];
+  if (!pattern || !ko) return warning;
+  return ko.endsWith(": ") ? ko + warning.replace(pattern, "").replace(/^[\s(:-]+/, "") : ko;
+}
+
+/** A digest of 64 characters hides the version beside it. */
+function shortValue(value: string): string {
+  return value.replace(/(sha256:[0-9a-f]{12})[0-9a-f]{52}/g, "$1…");
+}
+
+function stopCount(job: AzureDirectUpdateJob): number {
+  return (job.manual_changes ?? []).filter((c) => c.decision === "stop").length;
+}
+
+/** The state of a job in one sentence. The Hub reports it in English only. */
+export function jobMessage(job: AzureDirectUpdateJob, stageKo: string, locale: Locale): string {
+  const stops = job.error_code === "update_guard_blocked" ? stopCount(job) : 0;
+  if (stops > 0) {
+    return tr(
+      locale,
+      `Stopped before the first change: ${stops} change(s) made by hand would make the update fail. Repair them, then run the Dry-Run again.`,
+      `직접 바꾼 항목 ${stops}건 때문에 업데이트가 실패할 수 있어, 아무것도 바꾸지 않고 멈췄습니다. 고친 뒤 사전 점검을 다시 실행하세요.`,
+    );
+  }
+  if (locale === "en") return job.message;
+  const rg = job.resource_group;
+  const version = job.resolved_version ? `v${job.resolved_version}` : "대상 버전";
+  if (job.phase === "running") {
+    return job.dry_run ? `${rg}을(를) 점검하고 있습니다: ${stageKo}. 아무것도 바꾸지 않습니다.` : `${rg}을(를) 업데이트하고 있습니다: ${stageKo}.`;
+  }
+  if (job.phase === "ready") {
+    if (job.already_current) return `${rg}에서 선택한 컴포넌트가 이미 모두 ${version}입니다.`;
+    return job.dry_run
+      ? `${rg}을(를) ${version}(으)로 업데이트할 준비가 됐습니다. 아직 아무것도 바꾸지 않았습니다.`
+      : `${rg}을(를) ${version}(으)로 업데이트했습니다.`;
+  }
+  if (job.phase === "aborted") {
+    return "업데이트를 중단했습니다. 이미 바뀐 컴포넌트는 새 버전으로 남아 있습니다. 사전 점검을 다시 실행해 이어서 진행하세요.";
+  }
+  const cause: Record<string, string> = {
+    update_guard_blocked: "아무것도 바꾸기 전에 멈췄습니다.",
+    update_rolled_back: "업데이트에 실패해 이전 버전으로 되돌렸습니다.",
+    update_timeout: "제한 시간 안에 끝나지 않아 멈췄습니다. 보고서에서 지금 실행 중인 버전을 확인하세요.",
+  };
+  return `${cause[job.error_code ?? ""] ?? "업데이트에 실패했습니다."} 원인: ${job.message}`;
+}
+
+export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob; locale: Locale }) {
+  const changes = sortedChanges(job.manual_changes ?? []);
+  if (changes.length === 0) return null;
+  const title = tr(locale, "Changed by hand since the last update", "마지막 업데이트 뒤 직접 바꾼 항목");
+  return (
+    <section class="lc-manual-changes" aria-label={title}>
+      <h4>{title}</h4>
+      <ul>
+        {changes.map((c) => {
+          const decision = DECISION_TEXT[c.decision] ?? DECISION_TEXT.info!;
+          const result = pick(locale, decision.result);
+          return (
+            <li key={`${c.code}|${c.name}|${c.subject}`}>
+              <Badge variant={decision.variant}>{pick(locale, decision.label)}</Badge>
+              <div>
+                <p>
+                  <strong class="mono">{c.name}</strong> {changeText(c, locale)}
+                  {result && <span class="soft"> · {result}</span>}
+                </p>
+                {c.subject && <p class="mono soft">{c.subject}</p>}
+                {(c.before || c.after) && (
+                  <p class="mono soft">
+                    {shortValue(c.before) || tr(locale, "none", "없음")} → {shortValue(c.after) || tr(locale, "none", "없음")}
+                  </p>
+                )}
+                {c.command && (
+                  <details class="lc-disclosure lc-disclosure--inline" open={c.decision === "stop"}>
+                    <summary>{tr(locale, "Command that repairs it", "고치는 명령")}</summary>
+                    <pre class="lc-code-block">{c.command}</pre>
+                  </details>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+      {changes.some((c) => c.decision === "stop" && /^(route|peering|endpoint)_/.test(c.code)) && (
+        <p class="note">
+          {tr(
+            locale,
+            'If the network was changed on purpose, turn on "Continue although the network was changed" in Advanced update options.',
+            "네트워크를 일부러 바꿨다면 고급 업데이트 옵션에서 '네트워크가 바뀌었어도 계속'을 켜세요.",
+          )}
+        </p>
+      )}
+    </section>
+  );
+}
+
+export function UpdateWarnings({ job, locale }: { job: AzureDirectUpdateJob; locale: Locale }) {
+  const warnings = updateWarnings(job);
+  if (warnings.length === 0) return null;
+  return (
+    <details class="lc-disclosure lc-disclosure--inline" open={job.phase !== "running" && warnings.length <= 3}>
+      <summary>{tr(locale, `Warnings (${warnings.length})`, `경고 ${warnings.length}건`)}</summary>
+      <ul class="lc-update-warnings">
+        {warnings.map((w) => (
+          <li key={w}>{warningText(w, locale)}</li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
+/** Links to the stored report and the complete output of one run. */
+export function UpdateReportLinks({ jobId, locale }: { jobId: string; locale: Locale }) {
+  const href = (part: "report" | "log") => `/v1/azure-installations/update/log?part=${part}&job=${encodeURIComponent(jobId)}`;
+  return (
+    <>
+      <a class="btn" href={href("report")} download>
+        {tr(locale, "Download report", "보고서 내려받기")}
+      </a>
+      <a class="btn" href={href("log")} download>
+        {tr(locale, "Download full log", "전체 로그 내려받기")}
+      </a>
+    </>
+  );
+}

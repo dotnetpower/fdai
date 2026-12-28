@@ -4,6 +4,7 @@
 //! in the operator's Azure subscription) with the embedded `update-console-azure.sh` engine,
 //! without forging Ed25519 Lifecycle Agent enrollments or weakening TUF trust boundaries.
 
+use crate::hub_azure_update_report::{collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
 use crate::hub_bootstrap_validation::{
     validate_azure_resource_group, validate_azure_subscription_id, validate_release_channel,
@@ -34,7 +35,8 @@ const DEFAULT_PUBLIC_RELEASE_HUB_URL: &str = "https://hub.msfdai.com";
 const MAX_UPDATE_REQ_BYTES: usize = 16 * 1024;
 const MAX_UPDATE_LOG_LINES: usize = 400;
 const MAX_CATALOG_LOOKUP_BYTES: usize = 4 * 1024 * 1024;
-const UPDATE_TIMEOUT_SECS: u64 = 1_800;
+/// A migration of a large database and three rollouts, each with its own wait, need more than half an hour.
+const UPDATE_TIMEOUT_SECS: u64 = 3_600;
 /// Persisted run locks outlive the process; they expire after the update timeout plus slack.
 const UPDATE_LOCK_TTL_SECS: u64 = UPDATE_TIMEOUT_SECS + 600;
 
@@ -143,6 +145,12 @@ pub struct AzureDirectUpdateJob {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auth_warnings: Vec<String>,
     pub plan_items: Vec<AzureUpdatePlanItem>,
+    /// Differences from the end of the last run, each with what this update does about it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub manual_changes: Vec<AzureManualChange>,
+    /// Complete output on the Hub computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_file: Option<String>,
     pub started_at: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub finished_at: Option<String>,
@@ -155,6 +163,9 @@ pub struct AzureDirectUpdateJob {
     pub logs: Vec<AzureUpdateLogLine>,
     #[serde(skip)]
     pub next_log_seq: u64,
+    /// First error of the current stage: the lines after it often only describe the rollback.
+    #[serde(skip)]
+    pub first_error: Option<String>,
 }
 
 #[derive(Default)]
@@ -184,6 +195,8 @@ pub struct AzureDirectUpdateRequest {
     pub allow_rollback: bool,
     #[serde(default)]
     pub override_lifecycle_agent: bool,
+    #[serde(default)]
+    pub accept_network_changes: bool,
 }
 
 fn default_true() -> bool {
@@ -668,6 +681,9 @@ pub fn build_update_console_argv(
     if req.override_lifecycle_agent {
         argv.push(String::from("--override-lifecycle-agent"));
     }
+    if req.accept_network_changes {
+        argv.push(String::from("--accept-network-changes"));
+    }
     if req.dry_run {
         argv.push(String::from("--dry-run"));
     }
@@ -681,6 +697,16 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
     let trimmed = cleaned.trim();
     if trimmed.is_empty() {
         return;
+    }
+    if is_machine_line(trimmed) {
+        collect_manual_change(&mut job.manual_changes, trimmed);
+        if trimmed.starts_with("FDAI_STAGE_START=") {
+            job.first_error = None;
+        }
+        return;
+    }
+    if job.first_error.is_none() && trimmed.starts_with("ERROR:") {
+        job.first_error = Some(trimmed.to_string());
     }
     job.next_log_seq += 1;
     job.logs.push(AzureUpdateLogLine {
@@ -1218,7 +1244,7 @@ async fn terminate_update_child_gracefully(child: &mut tokio::process::Child) ->
         if let Some(pid) = child.id() {
             send_signal_to_process_group(pid, "TERM").await;
             if let Ok(Ok(status)) = tokio::time::timeout(
-                std::time::Duration::from_secs(15),
+                std::time::Duration::from_secs(40),
                 child.wait(),
             )
             .await
@@ -1464,7 +1490,7 @@ async fn start_azure_update_inner(
         .filter(|s| !s.is_empty())
         .map(|s| s.trim_start_matches(['v', 'V']).to_string());
 
-    let initial_job = AzureDirectUpdateJob {
+    let mut initial_job = AzureDirectUpdateJob {
         job_id: job_id.clone(),
         phase: String::from("running"),
         stage: String::from("discover"),
@@ -1486,6 +1512,8 @@ async fn start_azure_update_inner(
         auth_status: None,
         auth_warnings: Vec::new(),
         plan_items: Vec::new(),
+        manual_changes: Vec::new(),
+        log_file: None,
         started_at,
         finished_at: None,
         exit_code: None,
@@ -1498,6 +1526,7 @@ async fn start_azure_update_inner(
         cli_command: cli_command.clone(),
         logs: Vec::new(),
         next_log_seq: 0,
+        first_error: None,
     };
 
     let (abort_tx, mut abort_rx) = oneshot::channel::<()>();
@@ -1546,6 +1575,7 @@ async fn start_azure_update_inner(
         "override_lifecycle_agent": parsed_req.override_lifecycle_agent,
         "allow_rollback": parsed_req.allow_rollback,
         "skip_migrations": parsed_req.skip_migrations,
+        "accept_network_changes": parsed_req.accept_network_changes,
     });
     let lock_key = match acquire_update_lock(&st, lock, lock_detail) {
         Ok(k) => k,
@@ -1565,6 +1595,14 @@ async fn start_azure_update_inner(
             return err_resp(&HubError::unavailable(code));
         }
     };
+
+    let mut run_log = UpdateRunLog::create(st.state_path.as_deref(), &initial_job);
+    initial_job.log_file = run_log.as_ref().map(UpdateRunLog::path);
+    if let Ok(mut rt) = st.azure_update_runtime.write() {
+        if let Some(job) = rt.current_job.as_mut().filter(|j| j.job_id == job_id) {
+            job.log_file.clone_from(&initial_job.log_file);
+        }
+    }
 
     let st_bg = Arc::clone(&st);
     let job_id_bg = job_id.clone();
@@ -1598,6 +1636,9 @@ async fn start_azure_update_inner(
         let mut child = match spawn_res {
             Ok(c) => c,
             Err(err) => {
+                if let Some(log) = run_log.as_mut() {
+                    log.finish("failed: the update script did not start", 1, Some(&err.to_string()));
+                }
                 if let Ok(mut rt) = st_bg.azure_update_runtime.write() {
                     if let Some(job) = rt.current_job.as_mut().filter(|j| j.job_id == job_id_bg) {
                         job.phase = String::from("failed");
@@ -1653,6 +1694,9 @@ async fn start_azure_update_inner(
                 maybe_line = rx_line.recv() => {
                     match maybe_line {
                         Some((stream, line)) => {
+                            if let Some(log) = run_log.as_mut() {
+                                log.line(&line);
+                            }
                             if let Ok(mut rt) = st_bg.azure_update_runtime.write() {
                                 if let Some(job) = rt.current_job.as_mut().filter(|j| j.job_id == job_id_bg) {
                                     apply_update_output_line(job, stream, &line);
@@ -1682,6 +1726,17 @@ async fn start_azure_update_inner(
                 Err(_) => terminate_update_child_gracefully(&mut child).await,
             }
         };
+        // A stopped script still says what runs now.
+        while let Ok(Some((stream, line))) = tokio::time::timeout(std::time::Duration::from_secs(2), rx_line.recv()).await {
+            if let Some(log) = run_log.as_mut() {
+                log.line(&line);
+            }
+            if let Ok(mut rt) = st_bg.azure_update_runtime.write() {
+                if let Some(job) = rt.current_job.as_mut().filter(|j| j.job_id == job_id_bg) {
+                    apply_update_output_line(job, stream, &line);
+                }
+            }
+        }
         drop(script_holder);
 
         let finished_at = format_utc_rfc3339_now();
@@ -1766,11 +1821,9 @@ async fn start_azure_update_inner(
                 } else {
                     job.phase = String::from("failed");
                     let err_line = job
-                        .logs
-                        .iter()
-                        .rev()
-                        .find(|l| l.message.contains("ERROR:"))
-                        .map(|l| l.message.clone())
+                        .first_error
+                        .clone()
+                        .or_else(|| job.logs.iter().rev().find(|l| l.message.contains("ERROR:")).map(|l| l.message.clone()))
                         .unwrap_or_else(|| format!("Update script exited with code {exit_code}."));
                     job.error_code = Some(if exit_code == 3 {
                         String::from("update_guard_blocked")
@@ -1801,6 +1854,22 @@ async fn start_azure_update_inner(
             }
             Err(_) => ("azure_direct_update_failed", Some(String::from("runtime_unavailable"))),
         };
+        if let Some(log) = run_log.as_mut() {
+            let message = st_bg
+                .azure_update_runtime
+                .read()
+                .ok()
+                .and_then(|rt| rt.current_job.as_ref().filter(|j| j.job_id == job_id_bg).map(|j| j.message.clone()));
+            let result = match error_code.as_deref() {
+                _ if exit_code == 0 && !aborted && !timed_out => "succeeded",
+                Some("update_guard_blocked") => "stopped before the first change",
+                Some("update_rolled_back") => "failed, the earlier version was restored",
+                Some("update_aborted") => "stopped by a person",
+                Some("update_timeout") => "failed: the time limit was reached",
+                _ => "failed",
+            };
+            log.finish(result, exit_code, message.as_deref().filter(|_| result != "succeeded"));
+        }
         let detail = json!({
             "exit_code": exit_code,
             "dry_run": dry_run_bg,
@@ -1835,6 +1904,7 @@ pub async fn handle_get_azure_update_status(State(st): State<Arc<LifecycleHubSta
         &json!({
             "remote_mode": remote_mode,
             "local_execute_enabled": local_execute_enabled,
+            "last_run": last_run(st.state_path.as_deref()),
             "job": job,
         }),
     )

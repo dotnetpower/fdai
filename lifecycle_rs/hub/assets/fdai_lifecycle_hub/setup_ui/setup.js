@@ -5810,16 +5810,15 @@
   async function loadLiveReleasesOnce() {
     if (liveReleasesFetched || destroyed || !connected) return;
     liveReleasesFetched = true;
-    try {
-      const res = await request("releases");
-      if (destroyed) return;
-      if (res && Array.isArray(res.available_releases) && res.available_releases.length > 0) {
-        liveReleasesList = res.available_releases;
-        syncReleaseVersionSelect();
-      }
-    } catch {
-      // Keep local catalog releases if offline
+    const res = await request("releases").catch(() => null);
+    if (destroyed) return;
+    if (Array.isArray(res?.available_releases) && res.available_releases.length > 0) {
+      liveReleasesList = res.available_releases;
+      syncReleaseVersionSelect();
+      return;
     }
+    // The page keeps the releases that it knows, and asks again while it is open.
+    window.setTimeout(() => { liveReleasesFetched = false; loadLiveReleasesOnce(); }, 30000);
   }
   function renderTelemetryAndArch() {
     const tel = status?.telemetry || null;

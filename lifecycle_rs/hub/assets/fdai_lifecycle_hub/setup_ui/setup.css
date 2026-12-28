@@ -713,7 +713,7 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .setup-wizard-root .org-prefix-title-wrap { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .setup-wizard-root .org-prefix-title { font-size: 13px; font-weight: 650; color: var(--setup-text); }
 .setup-wizard-root .naming-preset-group { display: inline-flex; align-items: center; gap: 4px; padding: 2px; border: 1px solid var(--setup-rule); border-radius: 999px; background: var(--setup-surface); }
-.setup-wizard-root button.naming-preset-pill { min-height: 26px; padding: 3px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--setup-muted); font-size: 12px; font-weight: 600; cursor: pointer; }
+.setup-wizard-root button.naming-preset-pill { min-height: 26px; padding: 3px 10px; border: 0; border-radius: 999px; background: transparent; color: var(--setup-muted); font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
 .setup-wizard-root button.naming-preset-pill:hover:not(:disabled) { color: var(--setup-text); background: var(--setup-shade); }
 .setup-wizard-root button.naming-preset-pill.is-active { background: var(--setup-active); color: var(--setup-accent); }
 .setup-wizard-root .org-prefix-inputs { align-items: end; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
@@ -1697,6 +1697,10 @@ button.link-btn.rail-summary-toggle { display: none; }
 .bind-exec-box .badge { margin-left: 6px; vertical-align: middle; }
 #review-policy-overrides-row .hint { display: block; margin-top: 4px; }
 
+@media screen and (max-width: 420px) {
+  .setup-wizard-root .naming-preset-group { gap: 0; }
+  .setup-wizard-root button.naming-preset-pill { padding: 3px 8px; }
+}
 /* Touch layout: compact controls grow to the 44px touch height at the widths where the step rail
  * folds. Last in the file, because each compact size above is set next to its own component. */
 @media screen and (max-width: 1050px) {

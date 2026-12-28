@@ -117,6 +117,7 @@ pub const HUB_ROUTE_POLICY: &[RoutePolicyEntry] = &[
     e(Post, "/v1/azure-installations/update/dry-run", C),
     e(Post, "/v1/azure-installations/update", A),
     e(Get, "/v1/azure-installations/update/status", R),
+    e(Get, "/v1/azure-installations/update/log", R),
     e(Post, "/v1/azure-installations/update/abort", A),
     e(Get, "/v1/installations/{installation_id}", R),
     // Enrollment.

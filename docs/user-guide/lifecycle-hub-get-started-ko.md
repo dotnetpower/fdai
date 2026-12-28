@@ -2,8 +2,8 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 18800cfe7d5f08444172e466e1ef9cb31fb04c13
-translation_revised: 2026-12-28
+translation_source_sha: eaf4ac5cf016140554344e80ff3d8365fbcd9519
+translation_revised: 2026-12-29
 ---
 
 # Lifecycle Hub 시작하기
@@ -696,7 +696,8 @@ az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
 }
 ```
 
-백업은 데이터베이스 볼륨에 `fdai-pre-update.dump`로 남고, 다음 백업이 이 파일을 덮어씁니다. 볼륨 자체가
+업데이트 사전 점검도 이 명령을 실제 이름으로 채워 보여 줍니다. 백업은 데이터베이스 볼륨에
+`fdai-pre-update.dump`로 남고, 다음 백업이 이 파일을 덮어씁니다. 볼륨 자체가
 삭제되면 백업도 함께 사라집니다. `--pre-migration-dump`는 백업을 실행한 PC에 저장하지만, 그 PC에서
 데이터베이스에 접속할 수 있을 때만 동작합니다.
 
@@ -758,14 +759,15 @@ fdai-hub update-console --resource-group "$FDAI_RG" \
 | `--no-verify-live` | 꺼짐 | 배포 후 ACA 콘솔의 외부 HTTPS `/healthz`, `/readyz` 확인을 건너뜁니다. ARM 재조회 검증은 계속 수행합니다. |
 | `--allow-rollback` | 꺼짐 | 현재보다 오래된 대상 릴리스(다운그레이드)를 허용합니다. |
 | `--override-lifecycle-agent` | 꺼짐 | Lifecycle Agent가 관리하는 리소스 그룹이어도 계속 진행합니다. |
+| `--accept-network-changes` | 꺼짐 | 마지막 실행이 기록한 피어링, 경로 또는 프라이빗 엔드포인트가 없어도 계속합니다. 네트워크를 일부러 바꿨을 때만 사용하세요. |
 | `--dry-run` | 꺼짐 | 업데이트 계획만 출력하고 Azure를 변경하지 않은 채 종료합니다. |
 | `--yes`, `-y` | 꺼짐 | 확인 질문을 생략합니다. 비대화형 셸에서는 필수입니다(없으면 종료 코드 `2`). |
 
 기타 플래그: `--allow-dev`, `--ca-console-name`, `--ca-operator-name`, `--ca-core-name`,
 `--aks-cluster`, `--k8s-namespace`(기본값 `fdai`). 전체 사용법은 `fdai-hub update-console --help`로
 확인하세요. 종료 코드: `0` 성공, 변경 없음 또는 dry-run, `1` 업데이트 실패(자동 롤백 후), `2` 잘못된
-입력, 공개 키 누락 또는 `--yes` 없는 비대화형 실행, `3` `--allow-rollback` 없는 다운그레이드 또는
-Lifecycle Agent 감지.
+입력, 공개 키 누락 또는 `--yes` 없는 비대화형 실행, `3` `--allow-rollback` 없는 다운그레이드,
+Lifecycle Agent 감지 또는 업데이트를 실패하게 만들 직접 변경.
 
 ### 웹에서 업데이트: 직접 업데이트 패널
 
@@ -788,9 +790,34 @@ Lifecycle Agent 감지.
   DB 마이그레이션 단계에서는 취소할 수 없습니다.
 - **상태 조회:** Hub에 연결할 수 없으면 조회 간격을 점차 늘리고, 연결이 복구될 때까지 패널에
   "status unavailable since ..."(상태 확인 불가 시작 시각)를 표시합니다.
-- **409 `catalog_trust_not_configured`:** Hub에 신뢰하는 Release Hub 공개 키가 없습니다.
-  **Release Hub 연결** / **Release Hub · 신뢰** 화면에서 카탈로그 신뢰를 설정하거나, CLI에서
-  `--hub-public-key`를 사용하세요.
+- **409 `catalog_trust_not_configured`:** Hub에 신뢰하는 Release Hub 공개 키가 없습니다. 한 번만
+  등록하면 됩니다. **Release Hub · 신뢰**를 열어 표시된 키 ID를 Release Hub의 신뢰 화면과 대조하고,
+  **검토용으로 입력란 채우기**를 누른 뒤 사유를 적고 **서명 공개 키 승인 및 등록**을 누르세요. CLI에서는
+  `--hub-public-key`로 지정합니다.
+
+### 직접 바꾼 항목
+
+업데이트가 성공하면 이미지, 설정 이름, 실행 개수, 앱과 리소스 그룹의 태그, 네트워크 상태를 기록해 둡니다. 기록에는 이름과
+지문만 들어가며 설정값은 들어가지 않습니다. 다음 업데이트는 설치 환경을 이 기록과 비교하고, 무엇이든
+바꾸기 전에 차이를 계획에 보여 줍니다.
+
+| 판단 | 의미 | 예 |
+|------|------|----|
+| 유지 | 바꾼 그대로 둡니다. | 추가한 설정, 바꾼 실행 개수, 태그 |
+| 교체 | 새 버전이 이 값을 다시 정합니다. | 직접 바꾼 이미지 |
+| 다시 시작 | 중지된 것을 업데이트가 다시 시작합니다. | 중지된 앱 또는 리비전 |
+| 멈춤 | 업데이트가 실패할 상황이므로 아무것도 바꾸기 전에 끝내고 고치는 명령을 보여 줍니다. | 삭제된 피어링, 경로 또는 프라이빗 엔드포인트 |
+
+기록이 없는 설치 환경은 첫 업데이트에서 기록이 없다고 알려 줍니다. 그 업데이트가 기록을 남기므로 다음
+업데이트부터 찾을 수 있습니다. 네트워크를 일부러 바꿨다면 **고급 업데이트 옵션**에서 **네트워크가 바뀌었어도
+계속**을 켜거나 `--accept-network-changes`를 지정하세요.
+
+### 업데이트 보고서 읽기
+
+웹에서 시작한 사전 점검과 실제 업데이트는 매번 Hub 상태 파일 옆의 `update-logs/`에 보고서와 전체 로그를
+저장합니다. 보고서에는 버전, 선택한 옵션, 단계별 시간, 경고, 직접 바꾼 항목, 앱별 최종 상태, 실패 원인이
+있습니다. **보고서 내려받기**와 **전체 로그 내려받기**로 받을 수 있으며, Hub를 다시 시작한 뒤에도 받을 수
+있습니다. Hub를 실행하는 사용자만 파일을 읽을 수 있고, 비밀은 지워지며, 최근 40번의 실행을 보관합니다.
 
 ### 업데이트 롤백
 
@@ -831,6 +858,7 @@ dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합�
 | `live_execute_not_enabled` (HTTP 403) | 웹 UI 실제 업데이트에는 `FDAI_BOOTSTRAP_EXECUTE=1`로 시작한 `fdai-hub`가 필요합니다. 다시 시작하거나 반환된 CLI 명령을 실행하세요. |
 | `catalog_trust_not_configured` (HTTP 409) | Hub에 카탈로그 신뢰/공개 키가 설정되지 않았습니다. Release Hub 연결 / 카탈로그 신뢰에서 설정하거나 CLI에서 `--hub-public-key`를 사용하세요. |
 | `Lifecycle Agent detected` (종료 코드 `3`) | Lifecycle Agent가 이 리소스 그룹을 조정(reconcile)하고 있어 수동 업데이트를 덮어쓸 수 있습니다. Lifecycle Hub로 릴리스를 승격하거나, 수동 업데이트가 의도된 경우 `--override-lifecycle-agent`를 지정하세요. |
+| `update_guard_blocked` (종료 코드 `3`): 직접 바꾼 항목 때문에 업데이트가 실패할 상황 | 아무것도 바꾸지 않았습니다. 계획에 나온 고치는 명령을 실행한 뒤 사전 점검을 다시 시작하세요. [직접 바꾼 항목](#직접-바꾼-항목)을 참고하세요. |
 | `transient_in_progress`, `update_already_running` 또는 "another operation in progress" | 다른 업데이트나 Azure 작업이 아직 실행 중입니다. 해당 작업이 끝날 때까지 기다린 뒤(패널의 실행 중 작업 또는 `az containerapp revision list`로 확인) 업데이트를 재개하거나 다시 시도하세요. |
 
 ## `fdai-hub` 자체 업그레이드

@@ -78,6 +78,8 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/plan-check.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/run-report.sh"
 # shellcheck source=lib/drift-check.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/drift-check.sh"
+# shellcheck source=lib/manual-changes.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/manual-changes.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
@@ -424,6 +426,18 @@ shell_escape_single_quotes() {
 report_stage_drift() {
   echo "[deploy-console-azure] Stage $1 drift detected (${STAGE_DRIFT_REASON}); repairing..."
   fdai_run_fact "Corrected at the start of this run" "stage $1" attention "$STAGE_DRIFT_REASON"
+}
+
+# The next update compares the installation with this record, so it finds what was changed by hand.
+record_installed_state() {
+  local ns="" subnet="${SUBNET_ACA_ID:-}"
+  if [[ "$RUNTIME" == "aks" ]]; then
+    ns="$K8S_NAMESPACE" subnet="${AKS_SUBNET_ID:-${_EXISTING_AKS_SUBNET_ID:-}}"
+  elif [[ -z "$subnet" ]]; then
+    subnet="$(az containerapp env show -g "$RG" -n "$ENV_NAME" --query properties.vnetConfiguration.infrastructureSubnetId -o tsv 2>/dev/null || true)"
+  fi
+  [[ "$subnet" == /subscriptions/*/subnets/* ]] || subnet=""
+  fdai_baseline_record deploy-console-azure "$SUB_ID" "$RG" "${RH_LATEST_ID:-$IMAGE_TAG}" "$subnet" "$ns"
 }
 
 report_run_state() {
@@ -7188,6 +7202,7 @@ MIG_PRIV_DOCKER_EOF
         echo "FDAI_NETWORK_ACTUALS_JSON=${_act_json}"
         emit_stage_skipped workloads_verify
         echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+        record_installed_state
         report_run_state
         print_openai_warnings
         emit_deploy_complete "$(_fdai_console_url_aca)" aca
@@ -7862,6 +7877,7 @@ AUTH_EOF
     emit_stage_done workloads_verify
   fi
   echo "[deploy-console-azure] READY (ACA, db=${DATABASE_MODE}, network=${NETWORK_MODE}): https://${CUSTOM_DOMAIN:-$CONSOLE_FQDN} (default=https://${CONSOLE_FQDN}, region=${REGION}, rg=${RG}, entra_app_id=${APP_ID})"
+  record_installed_state
   report_run_state
   print_openai_warnings
   emit_deploy_complete "$(_fdai_console_url_aca)" aca
@@ -8903,6 +8919,7 @@ else
 fi
 echo "[deploy-console-azure] READY (AKS, db=${DATABASE_MODE}, network=${NETWORK_MODE}, service_type=${AKS_SERVICE_TYPE}): cluster=${AKS_CLUSTER} namespace=${K8S_NAMESPACE} region=${REGION}"
 echo "[deploy-console-azure] NOTE: Expose fdai-console-v1 only through an HTTPS Ingress/Gateway with Entra OIDC/Easy Auth before public browser access."
+record_installed_state
 report_run_state
 print_openai_warnings
 emit_deploy_complete "$([[ -n "${CUSTOM_DOMAIN:-}" ]] && printf 'https://%s' "$CUSTOM_DOMAIN")" aks
