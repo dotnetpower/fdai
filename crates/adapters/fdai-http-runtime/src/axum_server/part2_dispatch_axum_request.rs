@@ -176,6 +176,8 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         && norm_path.ends_with("/interventions")
     {
         CONTRIBUTOR_ROLES.as_slice()
+    } else if eff_method != "GET" && norm_path == "/runtime/settings" {
+        OWNER_ROLES.as_slice()
     } else if eff_method != "GET"
         && norm_path != "/chat/stream"
         && norm_path != "/chat/question-form"

@@ -1,8 +1,8 @@
     :root,
     html[data-theme="dark"] {
-      --ar-sky-0: #040712;
-      --ar-sky-1: #091026;
-      --ar-sky-2: #120d28;
+      --ar-sky-0: #0b1018;
+      --ar-sky-1: #0e1722;
+      --ar-glow: rgba(45, 212, 191, 0.13);
       --ar-glass: rgba(20, 26, 36, 0.93);
       --ar-glass-elevated: rgba(16, 23, 42, 0.60);
       --ar-glass-inset: rgba(255, 255, 255, 0.035);
@@ -23,22 +23,15 @@
       --ar-neutral-dot: #94a3b8;
       --ar-shadow: 0 32px 84px rgba(2, 4, 14, 0.68), 0 8px 24px rgba(2, 4, 14, 0.42);
       --ar-btn-primary-text: #ffffff;
-      --ar-nebula-opacity: 0.7;
-      --ar-nebula-teal: rgba(45, 212, 191, 0.30);
-      --ar-nebula-sapphire: rgba(56, 139, 253, 0.32);
-      --ar-nebula-amethyst: rgba(139, 92, 246, 0.34);
-      --ar-nebula-rose: rgba(217, 119, 206, 0.18);
-      --ar-nebula-band: rgba(125, 178, 255, 0.14);
-      --ar-vignette: rgba(3, 5, 14, 0.62);
       --ar-step-line: rgba(226, 232, 255, 0.14);
       --ar-step-active-ring: rgba(45, 212, 191, 0.22);
       --ar-focus: rgba(45, 212, 191, 0.60);
     }
 
     html[data-theme="light"] {
-      --ar-sky-0: #ecf2fb;
-      --ar-sky-1: #f4f1fb;
-      --ar-sky-2: #eaf5f6;
+      --ar-sky-0: #eef2f6;
+      --ar-sky-1: #f8fafb;
+      --ar-glow: rgba(20, 184, 166, 0.14);
       --ar-glass: rgba(255, 255, 255, 0.95);
       --ar-glass-elevated: rgba(255, 255, 255, 0.68);
       --ar-glass-inset: rgba(15, 23, 42, 0.028);
@@ -59,13 +52,6 @@
       --ar-neutral-dot: #64748b;
       --ar-shadow: 0 28px 72px rgba(20, 32, 64, 0.11), 0 4px 18px rgba(20, 32, 64, 0.05);
       --ar-btn-primary-text: #ffffff;
-      --ar-nebula-opacity: 0.6;
-      --ar-nebula-teal: rgba(45, 212, 191, 0.26);
-      --ar-nebula-sapphire: rgba(59, 130, 246, 0.24);
-      --ar-nebula-amethyst: rgba(139, 92, 246, 0.25);
-      --ar-nebula-rose: rgba(236, 121, 196, 0.19);
-      --ar-nebula-band: rgba(99, 149, 242, 0.14);
-      --ar-vignette: rgba(226, 234, 248, 0.36);
       --ar-step-line: rgba(30, 41, 66, 0.13);
       --ar-step-active-ring: rgba(15, 118, 110, 0.18);
       --ar-focus: rgba(15, 118, 110, 0.50);
@@ -88,159 +74,23 @@
       -moz-osx-font-smoothing: grayscale;
     }
 
-    /* ========================================================================
-       Celestial Nebula Backdrop (decorative only, aria-hidden)
-       ======================================================================== */
-    .ar-nebula {
+    /* The background is only decoration, so it is hidden from screen readers. */
+    .ar-backdrop {
       position: fixed;
       inset: 0;
       z-index: 0;
-      overflow: hidden;
       pointer-events: none;
-      user-select: none;
       background:
-        radial-gradient(110% 85% at 14% 12%, var(--ar-sky-1) 0%, transparent 62%),
-        radial-gradient(100% 90% at 88% 84%, var(--ar-sky-2) 0%, transparent 64%),
-        linear-gradient(155deg, var(--ar-sky-0) 0%, var(--ar-sky-1) 48%, var(--ar-sky-2) 100%);
+        radial-gradient(70% 55% at 50% 0%, var(--ar-glow), transparent 75%),
+        linear-gradient(180deg, var(--ar-sky-1), var(--ar-sky-0) 70%);
     }
 
-    .ar-nebula-band {
-      position: absolute;
-      inset: -25%;
-      opacity: var(--ar-nebula-opacity);
-      background:
-        radial-gradient(65% 24% at 50% 48%, var(--ar-nebula-band), transparent 72%),
-        conic-gradient(
-          from 215deg at 52% 48%,
-          transparent 0deg,
-          var(--ar-nebula-sapphire) 52deg,
-          transparent 128deg,
-          var(--ar-nebula-amethyst) 208deg,
-          var(--ar-nebula-rose) 256deg,
-          transparent 312deg,
-          var(--ar-nebula-teal) 348deg,
-          transparent 360deg
-        );
-      filter: blur(78px);
-      transform: rotate(-16deg) scale(1.08);
-      animation: arNebulaSweep 56s ease-in-out infinite alternate;
-      will-change: transform;
-    }
-
-    .ar-cloud {
-      position: absolute;
-      border-radius: 50%;
-      filter: blur(88px);
-      opacity: var(--ar-nebula-opacity);
-      mix-blend-mode: screen;
-      will-change: transform;
-    }
-
-    html[data-theme="light"] .ar-cloud {
-      mix-blend-mode: multiply;
-      filter: blur(92px);
-    }
-
-    .ar-cloud-a {
-      width: min(62vw, 820px);
-      height: min(56vw, 720px);
-      left: -14%;
-      top: -18%;
-      background: radial-gradient(
-        ellipse at 44% 48%,
-        var(--ar-nebula-teal) 0%,
-        var(--ar-nebula-sapphire) 42%,
-        transparent 72%
-      );
-      animation: arCloudDriftA 34s ease-in-out infinite alternate;
-    }
-
-    .ar-cloud-b {
-      width: min(66vw, 880px);
-      height: min(58vw, 760px);
-      right: -16%;
-      bottom: -22%;
-      background: radial-gradient(
-        ellipse at 56% 52%,
-        var(--ar-nebula-amethyst) 0%,
-        var(--ar-nebula-sapphire) 46%,
-        transparent 74%
-      );
-      animation: arCloudDriftB 40s ease-in-out infinite alternate;
-    }
-
-    .ar-cloud-c {
-      width: min(46vw, 620px);
-      height: min(40vw, 520px);
-      right: 8%;
-      top: -10%;
-      background: radial-gradient(
-        ellipse at 50% 50%,
-        var(--ar-nebula-rose) 0%,
-        var(--ar-nebula-amethyst) 44%,
-        transparent 74%
-      );
-      animation: arCloudDriftC 29s ease-in-out infinite alternate;
-    }
-
-    .ar-cloud-d {
-      width: min(42vw, 560px);
-      height: min(36vw, 480px);
-      left: 16%;
-      bottom: -16%;
-      background: radial-gradient(
-        ellipse at 48% 52%,
-        var(--ar-nebula-teal) 0%,
-        transparent 70%
-      );
-      opacity: 0.65;
-      animation: arCloudDriftB 46s ease-in-out infinite alternate-reverse;
-    }
-
-    #arStarCanvas {
-      position: absolute;
-      inset: 0;
+    #arMapCanvas {
+      display: block;
       width: 100%;
       height: 100%;
-      display: block;
-    }
-
-    .ar-nebula-grain {
-      position: absolute;
-      inset: 0;
-      opacity: 0.036;
-      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
-      background-size: 180px 180px;
-    }
-
-    .ar-nebula-vignette {
-      position: absolute;
-      inset: 0;
-      background: radial-gradient(
-        82% 76% at 50% 48%,
-        transparent 46%,
-        var(--ar-vignette) 100%
-      );
-    }
-
-    @keyframes arNebulaSweep {
-      0% { transform: rotate(-16deg) scale(1.06) translate3d(-1.5%, -1%, 0); }
-      100% { transform: rotate(-11deg) scale(1.13) translate3d(1.8%, 1.4%, 0); }
-    }
-
-    @keyframes arCloudDriftA {
-      0% { transform: translate3d(0, 0, 0) scale(1); }
-      100% { transform: translate3d(4.5%, 5%, 0) scale(1.08); }
-    }
-
-    @keyframes arCloudDriftB {
-      0% { transform: translate3d(0, 0, 0) scale(1.02); }
-      100% { transform: translate3d(-4%, -4.5%, 0) scale(1.10); }
-    }
-
-    @keyframes arCloudDriftC {
-      0% { transform: translate3d(0, 0, 0) scale(0.96); }
-      100% { transform: translate3d(-3.5%, 4%, 0) scale(1.07); }
+      -webkit-mask-image: radial-gradient(75% 75% at 50% 50%, #000 45%, transparent 100%);
+      mask-image: radial-gradient(75% 75% at 50% 50%, #000 45%, transparent 100%);
     }
 
     @keyframes arCardReveal {
@@ -249,8 +99,6 @@
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .ar-nebula-band,
-      .ar-cloud,
       .ar-monolith {
         animation: none !important;
       }
@@ -626,18 +474,23 @@
        Right Action Column: Identity Grid, Status Box, Form & Actions
        ======================================================================== */
     .ar-unauth-box {
-      padding: 24px;
-      border-radius: 8px;
-      border: 1px solid var(--ar-hairline);
-      background: var(--ar-glass-inset);
       display: flex;
       flex-direction: column;
-      gap: 18px;
+      gap: 14px;
+      width: 100%;
+      max-width: 380px;
+      margin-inline: auto;
+    }
+
+    .ar-unauth-box .ar-btn-primary {
+      width: 100%;
+      min-height: 46px;
+      margin-top: 8px;
     }
 
     .ar-unauth-heading {
       margin: 0;
-      font-size: 15px;
+      font-size: 18px;
       font-weight: 650;
       color: var(--ar-text);
     }
