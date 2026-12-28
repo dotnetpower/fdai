@@ -45,6 +45,40 @@ const closeDrawer = async (page) => {
 const figure = (page, box, n) => page.locator(`${box} .fp-figure`).nth(n).innerText();
 
 const SCENARIOS = {
+  async "the chat is told which item is open and in what state, also from the page button beside a pinned detail"(browser, origin) {
+    const page = await open(browser, origin, "/settings/environment");
+    const row = page.locator("#slCollectorList [data-collector-row]").first();
+    await row.waitFor();
+    await page.waitForFunction(() => window.FdaiParts && window.fdaiSetupPanels);
+    await page.evaluate(() => {
+      window.asked = [];
+      window.fdaiAskChatWithContext = (prompt, about) => { window.asked.push({ prompt, ...about }); };
+      window.fdaiOpenChatWithPrompt = (prompt, o) => { window.asked.push({ prompt, ...o.focusContext }); };
+    });
+    await row.click();
+    await drawerText(page);
+    const shown = await page.evaluate(() => ({ title: document.getElementById("fdaiDrawerTitle").textContent.trim(), id: new URL(location.href).searchParams.get("item") }));
+    await page.locator("#fdaiDrawerPin").click();
+    // The pinned detail narrows the page, and every entry of the settings menu stays in reach.
+    await page.setViewportSize({ width: 1120, height: 900 });
+    const cut = await page.waitForFunction(() => {
+      const nav = document.getElementById("slUnifiedNav");
+      return nav.scrollWidth <= nav.clientWidth + 1 && nav.clientWidth > 500;
+    }, null, { timeout: 5000 }).then(() => "", () => "the settings menu is cut off");
+    assert.equal(cut, "");
+    await page.locator(".sl-sticky-head [data-open-chat-context]").click();
+    await page.locator("#fdaiDrawerAskChat").click();
+    const [screen, item] = await page.evaluate(() => window.asked);
+    assert.ok(screen.prompt.includes(`'${shown.title}'`), screen.prompt);
+    assert.equal(item.source_domain, "settings_labs");
+    assert.equal(item.source_panel, "settings-environment");
+    assert.equal(item.entity_id, shown.id);
+    assert.equal(item.entity_kind, shown.id.split(":")[0]);
+    assert.equal(item.display_title, shown.title);
+    assert.ok(item.raw_reason.length > 10, item.raw_reason);
+    assert.deepEqual(page.errors, []);
+    await page.context().close();
+  },
   async "every deployment step opens its own detail, and the method changes the image step"(browser, origin) {
     const page = await open(browser, origin, "/settings/provision");
     const rows = page.locator("#slProvTabBody [data-prov-row-id]");

@@ -310,7 +310,10 @@
         const rev = document.getElementById("slRuntimeRevBadge")?.textContent?.trim();
         if (rev) metrics.push(`정책=${rev}`);
       }
-      const selected = window.fdaiSettingsChatContext?.selectedTitle;
+      // The item in the shared detail drawer, or the one in the older settings drawer.
+      const selected = window.FdaiParts?.drawer.isOpen()
+        ? document.getElementById("fdaiDrawerTitle")?.textContent?.trim()
+        : window.fdaiSettingsChatContext?.selectedTitle;
       const obsPart = metrics.length ? ` [현재 관측: ${metrics.join(" · ")}]` : "";
       const selPart = selected ? ` 특히 선택된 '${selected}' 항목을 중심으로` : "";
       return `[설정 · ${title} (${modeTag})]${obsPart} 현재 화면의 실측 상태와 우선 점검·개선할 항목을 요약해 줘.${selPart} 설정 변경은 실행하지 말고 조회·안내만 해 줘.`;

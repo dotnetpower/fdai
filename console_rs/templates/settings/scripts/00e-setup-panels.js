@@ -110,6 +110,13 @@
     return view().links(...names);
   }
 
+  // What the chat is told about an item. "raw_reason" is the state and the explanation the reader sees.
+  const chatContext = (id, d) => ({
+    source_domain: "settings_labs",
+    entity_kind: id.includes(":") ? id.split(":")[0] : "setting",
+    raw_reason: [d.badge && d.badge.text].concat(d.summary).filter((part) => typeof part === "string" && part).join(" · "),
+  });
+
   function openRow(row, trigger) {
     const d = row.drawer;
     const sections = (d.sections || []).map((s) => ({
@@ -143,7 +150,7 @@
         }]),
       };
     }
-    parts().drawer.open({ ...d, sections, next, ask: t(`${panelTitle()} 화면의 "${d.title}" 상태(${d.badge.text})가 무슨 뜻인지, 내가 할 일이 있는지 알려 줘.`, `On the ${panelTitle()} screen, explain the state "${d.badge.text}" of "${d.title}" and whether I have to do something.`) }, trigger);
+    parts().drawer.open({ ...d, sections, next, context: chatContext(row.id, d), ask: t(`${panelTitle()} 화면의 "${d.title}" 상태(${d.badge.text})가 무슨 뜻인지, 내가 할 일이 있는지 알려 줘.`, `On the ${panelTitle()} screen, explain the state "${d.badge.text}" of "${d.title}" and whether I have to do something.`) }, trigger);
   }
 
   const panelTitle = () => (byId("activePanelTitle") ? byId("activePanelTitle").textContent.trim() : t("설정", "Settings"));
@@ -537,7 +544,7 @@
   }
 
   window.fdaiSetupPanels = {
-    ready, set, fail: setFailed, promptFacts, drawCollectors,
+    ready, set, fail: setFailed, promptFacts, chatContext, drawCollectors,
     // True when this file opens the item itself, so the older settings drawer leaves it alone.
     owns: (panelId, id) => Boolean(PANELS[panelId] && (findRow(panelId, id) || (panelId === "settings-scope" && /^subscription:/i.test(id)))),
     toggleField: (key, visible) => { if (visible) ui.hiddenFields.delete(key); else ui.hiddenFields.add(key); drawCollectors(); },
