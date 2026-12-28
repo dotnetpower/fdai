@@ -443,23 +443,13 @@
           }
           break;
         }
-        case "gpu": {
-          const hit = GPU_NODES.find((n) => matchesDeepLinkToken(targetId, [n.id, n.rawResourceRef, n.rawKey, n.model, n.sub]));
-          if (hit) {
-            matched = true;
-            if (!matchesSub(hit.sub)) {
-              currentSub = "all";
-              const subSel = document.getElementById("opsSubFilter");
-              if (subSel) subSel.value = "all";
-            }
-            selectedGpuId = hit.id;
-            renderGpu();
-            const sel = `[data-gpu-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("gpuDetailPane"), document.querySelector(sel));
-          }
+        case "gpu":
+        case "workflow-apps":
+        case "processes":
+        case "scheduler-runs":
+        case "background-tasks":
+          matched = Boolean(openTaskLink(panelId, targetId));
           break;
-        }
         case "incidents": {
           const hit = INCIDENTS.find((it) => {
             const histSeqs = (it.timeline || []).map((t) => t.seq).filter(Boolean);
@@ -581,75 +571,6 @@
           }
           break;
         }
-        case "workflow-apps": {
-          const hitIdx = WF_CARDS.findIndex((c) => matchesDeepLinkToken(targetId, [c.id, c.rawSlug, c.title, c.meta]));
-          if (hitIdx >= 0) {
-            const hit = WF_CARDS[hitIdx];
-            matched = true;
-            wfMode = "all";
-            wfStageFilter = "all";
-            wfQuery = "";
-            wfPage = Math.floor(hitIdx / WF_PAGE_SIZE) + 1;
-            const wfInp = document.getElementById("wfSearchInput");
-            if (wfInp) wfInp.value = "";
-            renderWfKanban();
-            const wfId = hit.id || hit.title;
-            window.requestAnimationFrame(() => {
-              const el = document.querySelector(`[data-wf-id="${CSS.escape(wfId)}"]`);
-              if (el) { highlightItemEl(el); el.click(); }
-            });
-          }
-          break;
-        }
-        case "processes": {
-          const hitId = Object.keys(PROCESSES).find((pid) => {
-            const p = PROCESSES[pid];
-            return matchesDeepLinkToken(targetId, [pid, p.correlationId, p.target, p.workflow, p.title]);
-          });
-          if (hitId) {
-            matched = true;
-            selectedProcId = hitId;
-            renderProcesses();
-            const sel = `[data-proc-id="${CSS.escape(hitId)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("procMetaPane"), document.querySelector(sel));
-          }
-          break;
-        }
-        case "scheduler-runs": {
-          let found = null;
-          for (const lane of SCHED_LANES) {
-            for (const slot of (lane.allSlots || lane.slots || [])) {
-              if (matchesDeepLinkToken(targetId, [slot.id, slot.rawId, lane.task])) {
-                found = { task: lane.task, slot };
-                break;
-              }
-            }
-            if (found) break;
-          }
-          if (found) {
-            matched = true;
-            const fEl = document.getElementById("schedTaskFilter");
-            if (fEl) fEl.value = "all";
-            selectedSched = found;
-            renderScheduler();
-            const sel = `[data-sched-id="${CSS.escape(found.slot.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("schedInspectorPane"), document.querySelector(sel));
-          }
-          break;
-        }
-        case "background-tasks": {
-          const hit = BG_TASKS.find((t) => matchesDeepLinkToken(targetId, [t.id, t.summary]));
-          if (hit) {
-            matched = true;
-            window.requestAnimationFrame(() => {
-              const el = document.querySelector(`[data-bg-id="${CSS.escape(hit.id)}"]`);
-              if (el) { highlightItemEl(el); el.click(); }
-            });
-          }
-          break;
-        }
         default:
           break;
       }
@@ -717,7 +638,6 @@
       }
       switch (panelId) {
         case "live": hydrateLivePanel(d); break;
-        case "gpu": hydrateGpuPanel(d); break;
         case "incidents": hydrateIncidentsPanel(d); break;
         case "hil-queue": hydrateHilPanel(d); break;
         case "code-security":
@@ -725,11 +645,7 @@
         case "configuration-baselines": hydrateBaselinesPanel(d); break;
         case "alert-quality": hydrateAlertQualityPanel(d); break;
         case "detection-readiness": hydrateDetectionReadinessPanel(d); break;
-        case "workflow-apps": hydrateWorkflowAppsPanel(d); break;
-        case "processes": hydrateProcessesPanel(d); break;
-        case "scheduler-runs": hydrateSchedulerPanel(d); break;
-        case "background-tasks": hydrateBgTasksPanel(d); break;
-        default: break;
+        default: if (TASK_SCREENS[panelId]) hydrateTaskScreen(panelId, d); break;
       }
       const deepItem = getUrlSelectedItem();
       const deepKey = deepItem ? `${panelId}::${deepItem}` : "";
@@ -1160,8 +1076,6 @@
     });
     window.addEventListener("fdai:locale-change", () => {
       lastAqChartSig = "";
-      lastProcDagSig = "";
-      lastSchedSig = "";
       const pid = activePanelId();
       if (hydratedPanels.has(pid)) {
         renderOpsQueryPanel(pid);
@@ -1171,8 +1085,6 @@
     });
     window.addEventListener("fdai:timezone-change", () => {
       lastAqChartSig = "";
-      lastProcDagSig = "";
-      lastSchedSig = "";
       const pid = activePanelId();
       renderLiveConnection();
       if (hydratedPanels.has(pid)) {
@@ -1313,26 +1225,6 @@
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.id },
         };
       }
-      if (pid === "gpu" && selectedGpuId) {
-        const it = GPU_NODES.find((x) => x.id === selectedGpuId);
-        if (it) return {
-          prompt: explicitPrompt || `[GPU 현황 · ${it.displayName || it.id}] ${it.model} (${it.status})의 현재 메모리·온도 추세와 점검 포인트를 요약해 줘.`,
-          focusContext: { ...baseCtx, entity_id: it.id, display_title: it.displayName || it.id },
-        };
-      }
-      if (pid === "processes" && selectedProcId && PROCESSES[selectedProcId]) {
-        const it = PROCESSES[selectedProcId];
-        return {
-          prompt: explicitPrompt || `[실행 중인 작업 · ${selectedProcId}] ${it.humanTitle || it.title}의 현재 게이트 상태와 다음 단계를 설명해 줘.`,
-          focusContext: { ...baseCtx, entity_id: selectedProcId, display_title: it.humanTitle || it.title },
-        };
-      }
-      if (pid === "scheduler-runs" && selectedSched?.slot) {
-        return {
-          prompt: explicitPrompt || `[정기 작업 이력 · ${selectedSched.humanTask || selectedSched.task}] ${selectedSched.slot.t} 실행 (${selectedSched.slot.st}) 결과를 요약해 줘.`,
-          focusContext: { ...baseCtx, entity_id: selectedSched.slot.rawId || selectedSched.slot.id || selectedSched.task, display_title: selectedSched.humanTask || selectedSched.task },
-        };
-      }
       if (pid === "live") {
         return {
           prompt: explicitPrompt || `[운영 · ${panelTitle}] 현재 화면의 핵심 이상 징후와 우선 확인해야 할 조치를 요약해 줘.`,
@@ -1375,17 +1267,13 @@
 
     /* Wave 4 R040: Register lazy panel renderers & defer inactive panels until visited */
     registerPanelRenderer("live", renderLiveBoard);
-    registerPanelRenderer("gpu", renderGpu);
+    Object.keys(TASK_SCREENS).forEach((id) => registerPanelRenderer(id, () => renderTaskScreen(id)));
     registerPanelRenderer("incidents", renderIncidents);
     registerPanelRenderer("hil-queue", renderHilQueue);
     registerPanelRenderer("code-security", renderCodeSecurity);
     registerPanelRenderer("vulnerability-risk", renderVulnRisk);
     registerPanelRenderer("configuration-baselines", renderBaselines);
     registerPanelRenderer("detection-readiness", renderDetectionMatrix);
-    registerPanelRenderer("workflow-apps", renderWfKanban);
-    registerPanelRenderer("processes", renderProcesses);
-    registerPanelRenderer("scheduler-runs", renderScheduler);
-    registerPanelRenderer("background-tasks", renderBgTasks);
 
     /* Render a neutral loading state before the first response */
     applyOpsUrlFilters(activePanelId());
@@ -1412,7 +1300,7 @@
       const canRender = (pid) => opsRenderedPanels.has(pid) && (hydratedPanels.has(pid));
       ensurePanelRendered(curPanel);
       if (canRender("live")) renderLiveScope();
-      if (canRender("gpu")) renderGpu();
+      if (canRender("gpu")) renderTaskScreen("gpu");
       if (canRender("incidents")) renderIncidents();
       if (canRender("hil-queue")) renderHilQueue();
       if (canRender("code-security")) renderCodeSecurity();

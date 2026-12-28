@@ -98,9 +98,9 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
     );
     assert!(html.contains("지금 동기화"));
     assert!(html.contains("위험 항목 상세"));
-    assert!(html.contains("보관된 동기화 이력 전체"));
-    assert!(html.contains("cve_sync: cd"));
-    assert!(html.contains("allSlots"));
+    // The CVE runs stay readable one by one, and old records say that nothing is running.
+    assert!(html.contains("readCveRun"));
+    assert!(html.contains("지금 실행 중인 작업이 아닙니다."));
     Ok(())
 }
 
@@ -990,8 +990,8 @@ fn operations_template_hardening_invariants() {
         "registerPanelRenderer",
         "ensurePanelRendered",
         "lastAqChartSig",
-        "lastProcDagSig",
-        "lastSchedSig",
+        "hydrateTaskScreen",
+        "taskOldSay",
         "lastLiveSseFrameSig",
         "flashBtnFeedback",
         "csExportCsvBtn",
@@ -1006,7 +1006,6 @@ fn operations_template_hardening_invariants() {
         "data-no-float-open",
         "ops-sg-progress-bar",
         "ops-prov-progress",
-        "cs-track-unmeasured",
         "ops-responsive-svg",
         "ops-aq-bar",
         "cs-empty-state",
@@ -1045,7 +1044,6 @@ fn operations_template_hardening_invariants() {
         "humanizeProbeName",
         "humanizeIncidentText",
         "cs-subpanel",
-        "ops-sched-axis",
         "blKpiChips",
         "liveStreamStatusBadge",
         "humanizeAuditAction",

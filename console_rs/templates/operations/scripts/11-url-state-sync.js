@@ -140,31 +140,12 @@
             if (params.rule) opsSelectIfPresent("aqRuleSelect", params.rule);
             break;
           }
-          case "workflow-apps": {
-            if (params.mode) opsClickIfPresent(panelEl, `[data-wf-mode="${CSS.escape(params.mode)}"]`);
-            if (params.view) opsClickIfPresent(panelEl, `[data-mode-switch-btn="${CSS.escape(params.view)}"]`);
+          case "workflow-apps":
+          case "processes":
+          case "scheduler-runs":
+          case "background-tasks":
+            restoreTaskScreen(panelId, params);
             break;
-          }
-          case "processes": {
-            const procTarget = params.proc || params.item;
-            if (procTarget) opsClickIfPresent(panelEl, `[data-proc-id="${CSS.escape(procTarget)}"]`);
-            break;
-          }
-          case "scheduler-runs": {
-            if (params.task) opsSelectIfPresent("schedTaskFilter", params.task);
-            break;
-          }
-          case "background-tasks": {
-            if (params.filter) opsClickIfPresent(panelEl, `[data-bg-filter="${CSS.escape(params.filter)}"]`);
-            if (typeof params.q === "string") {
-              const bgIn = document.getElementById("bgSearchInput");
-              if (bgIn && bgIn.value !== params.q) {
-                bgIn.value = params.q;
-                bgIn.dispatchEvent(new Event("input", { bubbles: true }));
-              }
-            }
-            break;
-          }
           case "change-requests": {
             if (params.type) opsClickIfPresent(panelEl, `[data-chg-type="${CSS.escape(params.type)}"]`);
             if (params.stage) opsClickIfPresent(panelEl, `[data-chg-stage="${CSS.escape(params.stage)}"]`);
@@ -224,20 +205,6 @@
       const aqView = target.closest("[data-aq-view]");
       if (aqView && pid === "alert-quality") { opsUrlSet({ view: opsUrlNorm(aqView.getAttribute("data-aq-view"), "core") }); return; }
 
-      const wfMode = target.closest("[data-wf-mode]");
-      if (wfMode && pid === "workflow-apps") { opsUrlSet({ mode: opsUrlNorm(wfMode.getAttribute("data-wf-mode"), "all") }); return; }
-
-      const modeSw = target.closest("[data-mode-switch-btn]");
-      if (modeSw && pid === "workflow-apps") { opsUrlSet({ view: opsUrlNorm(modeSw.getAttribute("data-mode-switch-btn"), "") }); return; }
-
-      const procBtn = target.closest("[data-proc-id]");
-      if (procBtn && pid === "processes") { opsUrlSet({ proc: opsUrlNorm(procBtn.getAttribute("data-proc-id"), "") }); return; }
-
-      const bgFilterBtn = target.closest("[data-bg-filter]");
-      if (bgFilterBtn && pid === "background-tasks") { opsUrlSet({ filter: opsUrlNorm(bgFilterBtn.getAttribute("data-bg-filter"), "all") }); return; }
-
-      if (target.closest("#bgSearchClear") && pid === "background-tasks") { opsUrlSet({ q: null }); return; }
-
       // Item row/card selection sync (?item=)
       const incRow = target.closest("#incListBody [data-inc-id]");
       if (incRow && pid === "incidents") { opsUrlSet({ item: opsUrlNorm(incRow.getAttribute("data-inc-id"), "") }); return; }
@@ -251,8 +218,6 @@
       const blRow = target.closest("#blTableBody tr[data-bl-id]");
       if (blRow && pid === "configuration-baselines") { opsUrlSet({ item: opsUrlNorm(blRow.getAttribute("data-bl-id"), "") }); return; }
 
-      const bgRow = target.closest("#bgTaskTableBody tr[data-bg-id]");
-      if (bgRow && pid === "background-tasks" && !target.closest("button, a, input")) { opsUrlSet({ item: opsUrlNorm(bgRow.getAttribute("data-bg-id"), "") }); return; }
     }, true);
 
     // Delegated change listener: sync select filters across panels into URL
@@ -265,7 +230,6 @@
         case "aqScopeSelect": opsUrlSet({ aq_scope: opsUrlNorm(el.value, "all") }); break;
         case "aqAxisSelect": opsUrlSet({ axis: opsUrlNorm(el.value, "evaluation") }); break;
         case "aqRuleSelect": opsUrlSet({ rule: opsUrlNorm(el.value, "") }); break;
-        case "schedTaskFilter": opsUrlSet({ task: opsUrlNorm(el.value, "all") }); break;
         default: break;
       }
     });

@@ -1,22 +1,17 @@
-          <section class="panel-view" data-panel-id="gpu" data-hub-root="live" data-panel-title="GPU 현황" data-panel-summary="GPU 노드 랙 매트릭스, VRAM·온도·전력·사용률 미터 및 미연결 수집기 안내" hidden>
-            <div class="ops-coverage-strip" aria-label="GPU 현황 요약">
-              <div class="ops-coverage-items" id="gpuCoverageItems">
-                <span class="cs-badge tone-neutral"><span class="cs-dot"></span>GPU 관측 상태 조회 중...</span>
-              </div>
-              <span class="ops-muted">Zero-Touch 읽기 전용 기본: 자동 패치·재부팅·무단 VM 명령 실행 없음</span>
-            </div>
-
-            <section class="split-2to1" aria-label="GPU 노드 랙 매트릭스 및 선택 노드 상세">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">GPU 노드 현황 (VRAM · 사용률 · 온도 · 전력)</h3>
-                    <p class="card-desc">노드를 선택하면 우측에 추론 대기열·점검 경로·조치 이력이 표시됩니다.</p>
-                  </div>
+          <section class="panel-view" data-parts data-panel-id="gpu" data-hub-root="live" data-panel-title="GPU 현황" data-panel-summary="GPU의 메모리, 사용률, 온도와 드라이버 취약점을 확인합니다" hidden>
+            <div id="gpuFigures" class="fp-figures" role="group" aria-label="GPU 현황 요약"></div>
+            <section class="fp-card" aria-label="GPU 목록">
+              <div class="fp-card-head"><h3>GPU 목록</h3><span class="fp-count" id="gpuCount" role="status"></span></div>
+              <div class="fp-card-body">
+                <p class="chg-note" id="gpuSay" hidden></p>
+                <div id="gpuState"></div>
+                <div class="ops-rows" id="gpuWrap" hidden>
+                  <table class="cs-table" id="gpuTable" aria-label="GPU 목록">
+                    <thead><tr><th scope="col">GPU · 위치</th><th scope="col">상태</th><th scope="col">메모리</th><th scope="col">사용률 · 온도</th><th scope="col">마지막 측정</th></tr></thead>
+                    <tbody id="gpuBody"></tbody>
+                  </table>
                 </div>
-                <div class="ops-gpu-grid" id="gpuRackGrid"></div>
+                <div id="gpuPager"></div>
               </div>
-
-              <aside class="surface-card" id="gpuDetailPane" aria-label="GPU 노드 상세"></aside>
             </section>
           </section>
