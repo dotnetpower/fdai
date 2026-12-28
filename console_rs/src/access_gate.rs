@@ -898,7 +898,7 @@ mod tests {
     #[tokio::test]
     async fn roleless_user_can_load_access_required_page_and_self_status() {
         let app = test_app(true);
-        let hdr = easy_auth_header("oid-guest-2", "moonchoi@contoso.com", &[]);
+        let hdr = easy_auth_header("oid-guest-2", "operator@example.com", &[]);
 
         let html_resp = app
             .clone()
@@ -923,7 +923,7 @@ mod tests {
         )
         .unwrap();
         assert!(body.contains("window.__FDAI_ACCESS_SELF__="));
-        assert!(body.contains("moonchoi@contoso.com"));
+        assert!(body.contains("operator@example.com"));
         assert!(body.contains("arRequestForm"));
 
         let self_resp = app
@@ -943,7 +943,7 @@ mod tests {
         assert_eq!(v["authenticated"], true);
         assert_eq!(v["can_access_console"], false);
         assert_eq!(v["principal"]["subject_id"], "oid-guest-2");
-        assert_eq!(v["principal"]["username"], "moonchoi@contoso.com");
+        assert_eq!(v["principal"]["username"], "operator@example.com");
     }
 
     /// Every route here once accepted a write from any signed-in reader. A wrong control token is

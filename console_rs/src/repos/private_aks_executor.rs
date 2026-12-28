@@ -1929,16 +1929,16 @@ mod tests {
     #[test]
     fn detects_placeholder_digests_extracts_acr_and_diagnoses_pod_failures() {
         assert!(is_placeholder_observer_image(
-            "ca7451281141acr.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+            "ca0000000000acr.azurecr.io/fdai/aks-observer@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
         ));
         assert!(!is_placeholder_observer_image(
-            "ca7451281141acr.azurecr.io/fdai/aks-observer@sha256:111dc7285fd59e95286293e8507c72a8b5873dc55957a630e30e2c1ca1548071"
+            "ca0000000000acr.azurecr.io/fdai/aks-observer@sha256:111dc7285fd59e95286293e8507c72a8b5873dc55957a630e30e2c1ca1548071"
         ));
         assert_eq!(
-            extract_acr_name("ca7451281141acr.azurecr.io/fdai/aks-observer@sha256:111dc7285fd59e95286293e8507c72a8b5873dc55957a630e30e2c1ca1548071"),
+            extract_acr_name("ca0000000000acr.azurecr.io/fdai/aks-observer@sha256:111dc7285fd59e95286293e8507c72a8b5873dc55957a630e30e2c1ca1548071"),
             Some((
-                String::from("ca7451281141acr"),
-                String::from("ca7451281141acr.azurecr.io")
+                String::from("ca0000000000acr"),
+                String::from("ca0000000000acr.azurecr.io")
             ))
         );
 
