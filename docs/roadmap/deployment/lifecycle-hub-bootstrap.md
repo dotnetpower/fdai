@@ -170,8 +170,10 @@ selects two of its subscriptions in the Console.
    finished check stays there. When a review has expired, **Create the same plan again** makes a new
    one from the same values. Entra app registration is a reference
    item, because a missing permission pauses the installation later instead of blocking its start.
-4. One stage list, grouped by phase, and a progress bar track real-time checkpoint and sub-phase
-   progress from the customer executor.
+4. One stage list and a progress bar track real-time checkpoint and sub-phase progress from the
+   customer executor, next to the live log. Each state of the installation has one screen with one
+   next action: stop, continue from the stopped stage, or hand a command to an administrator and
+   then check and continue. The guidance of the Hub names the button that the page shows.
 5. Review required checkpoints. In default `continuous` mode, non-destructive checkpoints advance
    automatically once preparation is authorized, while any plan that deletes or replaces resources
    pauses for explicit confirmation. Before any Azure resource mutation occurs, `Reset setup` can

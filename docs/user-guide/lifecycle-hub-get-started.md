@@ -528,7 +528,10 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
    - Other settings, such as resource tags or the release version, have working defaults. Open **Optional settings** only to change them.
 3. **Step 3 - Review & apply:** Inspect the locked resource-name manifest and plan digest. Two checks are available before the deployment: the **Network test** for a private network (recommended) and the **Dry run** (optional, 0 Azure changes). If the dry run detects Azure Policy conflicts (required tags, allowed tag values, allowed regions, or Public Network Access restrictions), adjust them inline and re-run dry-run without resetting. Then select **Deploy**, which is available when the Hub runs with `FDAI_BOOTSTRAP_EXECUTE=1`. A **For reference** row, such as the Entra app for Console sign-in, does not block the start: if your account cannot register the app, the installation pauses once and shows the command for an Entra administrator.
-4. **Step 4 - Ready:** Copy or open the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
+   - While the installation runs, the screen shows the current stage, the time left, every stage with its duration, and the live log. You can close the browser window, but keep the Hub program running. **Stop the installation** asks once and then stops; the Azure resources created so far stay and cost money.
+   - If a stage fails, one card shows the cause, the error message from Azure, and **Resume from stage N**. Completed stages are only checked, then skipped. **Other ways** contains the saved-state check, **Reset setup**, and the diagnostics.
+   - If an administrator must act, the card shows the command to hand over. After the administrator runs it, select **Check and continue**.
+4. **Step 4 - Ready:** The screen lists what is left to do, such as giving the Owner role to the first administrator, and then opens the verified HTTPS destination (FDAI Console or Always-on Lifecycle Hub). **Installation record** keeps the stage times and the log. For an Always-on Lifecycle Hub deployed without inline Entra auth, complete **Phase 2: Entra Operator Auth Handoff** directly from this screen.
 
 > **Important (Console allowlist):** New private installations have no public ingress and do not use an allowlist. For a Console with public ingress, leave **Console HTTPS allowlist CIDRs** empty in Step 2 unless strict IP allowlisting is required (Console is already protected by Microsoft Entra ID Easy Auth). If you enter CIDRs, supply your **operator browser / corporate NAT public IP** (e.g. `203.0.113.10/32`) - never enter the Azure Jumpbox VM IP or a private VNet CIDR (`10.x`, `172.16-31.x`, `192.168.x`), or browsers outside that allowlist will see HTTP 403 `RBAC: access denied`.
 
@@ -578,17 +581,17 @@ az containerapp ingress access-restriction set -g "$FDAI_RG" -n "$CONSOLE_APP" \
 
 ### Setup shows "A previous deployment is still running" after a Hub restart
 
-If `fdai-hub` restarts while a deploy script is running, the script keeps running and the Setup Wizard marks the run `still_running`. **Resume** and **Reset setup** stay disabled until that process ends, because two deploy scripts against the same resource group would race.
+If `fdai-hub` restarts while a deploy script is running, the script keeps running and the Setup Wizard marks the run `still_running`. You cannot continue or reset the setup until that process ends, because two deploy scripts against the same resource group would race.
 
-1. Wait for the script to finish (the status changes to interrupted and Resume becomes available after **Refresh**), or
+1. Wait for the script to finish (after **Refresh status**, the page offers to continue), or
 2. Click **Stop orphaned deployment**, type `STOP`, and confirm. The Hub sends `SIGTERM`, waits a short grace period, then sends `SIGKILL`.
-3. Read the **Deployment stopped** summary: it names the in-flight stage, the Azure resources that stage was likely creating, and the resource group. Wait about a minute, check the resource group **Deployments / Activity log**, then **Resume**.
+3. Open **Resources in progress when it stopped**: it names the in-flight stage, the Azure resources that stage was likely creating, and the resource group. Wait about a minute, check the resource group **Deployments / Activity log**, then select **Continue the installation**.
 
 If the banner says another Lifecycle Hub process owns the checkpoint (`bootstrap_checkpoint_locked`), use that Hub or stop it first; it cannot be stopped from here.
 
 ### Failure category `transient_in_progress`
 
-Azure is still processing a previous operation (`AnotherOperationInProgress`, `DeploymentActive`, `ServerBusy`, or throttling). The plan itself is fine: wait 2-5 minutes, then click **Resume**. Do not start a second deployment in parallel.
+Azure is still processing a previous operation (`AnotherOperationInProgress`, `DeploymentActive`, `ServerBusy`, or throttling). The plan itself is fine: wait 2-5 minutes, then click **Resume from stage N**. Do not start a second deployment in parallel.
 
 ### Rotate or decommission an installation (Approver)
 

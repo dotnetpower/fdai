@@ -53,7 +53,8 @@ interface SetupHelpers {
   withTestedVnetRange(wl: unknown, vnetCidr: string): { subnet_plan: { vnet_cidr: string } };
   privateAccess(message: unknown, url: unknown): { isPrivate: boolean; zone: string };
   networkTestSteps(progress: unknown): { id: string; state: string }[];
-  stageGroups(total: number, states: string[]): { count: number; state: string }[];
+  failureTitle(category: unknown, lang: string): string;
+  withButtonName(value: unknown, button: string, lang: string): string;
   formatDurationSeconds(totalSecs: number): string;
   formatIsoHms(iso: unknown): string;
   formatElapsedBetween(startedIso: unknown, finishedIso: unknown, nowMs?: number): string;
@@ -254,7 +255,7 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     const keys = [...SETUP_HTML.matchAll(/data-i18n="([A-Za-z0-9]+)"/g)].map(m => m[1]);
     for (const key of [
       "orphanRunningTitle", "orphanRunningHelp", "killOrphanBtn", "killOrphanPrompt", "killOrphanConfirmBtn",
-      "stopSummaryTitle", "stopSummaryResources", "reviewPolicyOverrides", "reviewPolicyOverridesHelp",
+      "stopSummaryResources", "reviewPolicyOverrides", "reviewPolicyOverridesHelp",
       "executionNotesTitle", "targetSubscription", "bindExecTitle",
     ]) {
       expect(keys, key).toContain(key);
@@ -383,11 +384,9 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
     // #ready-new-install sits in the shared ready footer outside #console-ready-handoff so
     // Always-on Lifecycle Hub completions also expose "Install Another Environment".
     const consoleHandoffIdx = SETUP_HTML.indexOf('id="console-ready-handoff"');
-    const hubHandoffIdx = SETUP_HTML.indexOf('id="hub-entra-handoff-section"');
     const readyNewInstallIdx = SETUP_HTML.indexOf('id="ready-new-install"');
     expect(consoleHandoffIdx).toBeGreaterThan(-1);
-    expect(hubHandoffIdx).toBeGreaterThan(consoleHandoffIdx);
-    expect(readyNewInstallIdx).toBeGreaterThan(hubHandoffIdx);
+    expect(readyNewInstallIdx).toBeGreaterThan(SETUP_HTML.indexOf("</span>", consoleHandoffIdx));
   });
 });
 
@@ -445,16 +444,20 @@ describe("private network setup", () => {
     expect(networkTestSteps(undefined)).toEqual([{ id: "prepare", state: "active" }]);
   });
 
-  it("groups every stage exactly once for both targets", () => {
-    const { stageGroups } = loadSetupHelpers();
-    for (const total of [6, 8, 9]) {
-      const groups = stageGroups(total, Array(total).fill("completed"));
-      expect(groups).toHaveLength(4);
-      expect(groups.reduce((sum: number, g: { count: number }) => sum + g.count, 0)).toBe(total);
-      expect(groups.every((g: { state: string }) => g.state === "completed")).toBe(true);
-    }
-    const states = ["completed", "skipped", "completed", "active", "pending", "pending", "pending", "pending"];
-    expect(stageGroups(8, states).map((g: { state: string }) => g.state)).toEqual(["completed", "active", "pending", "pending"]);
+  it("uses the button names of the page in the guidance of the Hub", () => {
+    const { withButtonName } = loadSetupHelpers();
+    expect(withButtonName("명령을 실행한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요.", "확인하고 이어서 설치", "ko")).toBe("명령을 실행한 뒤 '확인하고 이어서 설치'를 누르세요.");
+    expect(withButtonName("'작업 재개'를 누르세요.", "6단계부터 다시 시작", "ko")).toBe("'6단계부터 다시 시작'을 누르세요.");
+    expect(withButtonName("Run it once, click Verify Handoff, then click Resume.", "Check and continue", "en")).toBe('Run it once, click "Check and continue".');
+    expect(withButtonName("Click Resume to retry.", "Resume from stage 6", "en")).toBe('Click "Resume from stage 6" to retry.');
+    expect(withButtonName(null, "Resume", "en")).toBe("");
+  });
+
+  it("names the cause of a stopped installation in both languages", () => {
+    const { failureTitle } = loadSetupHelpers();
+    expect(failureTitle("azure_quota", "en")).toBe("The Azure quota is too low");
+    expect(failureTitle("azure_quota", "ko")).toBe("Azure 할당량이 부족합니다");
+    for (const unknown of ["deployment_error", "toString", "", null, undefined]) expect(failureTitle(unknown, "en")).toBe("");
   });
 
   it("recommends the network test and asks for a word only without its proof", () => {

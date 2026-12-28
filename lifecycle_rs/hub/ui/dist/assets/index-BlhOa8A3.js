@@ -101,10 +101,6 @@ const e=`<!doctype html>
             <div class="status-heading-left">
               <h2 id="status-heading" data-i18n="status">Installation status</h2>
               <span id="phase" class="badge" data-i18n="connecting">Connecting</span>
-              <span id="live-heartbeat" class="live-heartbeat" hidden>
-                <span class="live-heartbeat-dot" aria-hidden="true"></span>
-                <span id="live-heartbeat-text"></span>
-              </span>
             </div>
             <span id="observed" class="muted"></span>
           </div>
@@ -113,39 +109,14 @@ const e=`<!doctype html>
             <p id="review-preapply-note" class="preapply-note" hidden data-i18n="reviewPreapplyNote">No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.</p>
             <div id="skeleton" class="skeleton" aria-hidden="true"><span></span><span></span></div>
           </div>
-          <div id="provision-progress" class="provision-progress" hidden>
-            <div class="deploy-summary-strip">
-              <div class="deploy-summary-left">
-                <div class="stage-progress-head">
-                  <span id="stage-live-spinner" class="dots6 dots6--large" aria-hidden="true" hidden><i></i><i></i><i></i><i></i><i></i><i></i></span>
-                  <div class="stage-progress-title">
-                    <span id="stage-progress-step"></span>
-                    <strong id="stage-progress-label"></strong>
-                  </div>
-                </div>
-                <span id="deploy-sub-meta" class="deploy-summary-meta"></span>
-              </div>
-              <div class="deploy-summary-right">
-                <strong id="stage-progress-percent">0.0%</strong>
-                <span id="fact-remaining" class="deploy-time-left"></span>
-                <span id="fact-elapsed" class="deploy-time-sub"></span>
-              </div>
-            </div>
-            <div id="provision-meter" class="provision-meter" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
-              <div id="stage-progress-fill" class="provision-meter-fill"></div>
-            </div>
-            <div class="provision-progress-facts">
-              <span id="fact-complete"></span>
-              <span id="fact-active"></span>
-              <span id="fact-queued"></span>
-            </div>
+          <div id="request-meta-home" class="slot">
+            <dl id="request-meta" class="metadata" hidden>
+              <div><dt data-i18n="request">Request</dt><dd id="request-id" class="mono-id"></dd></div>
+              <div><dt data-i18n="action">Action</dt><dd id="action-name" class="mono-id"></dd></div>
+              <div id="error-row" hidden><dt data-i18n="errorCode">Error code</dt><dd id="error-code" class="mono-id"></dd></div>
+              <div id="target-sub-row" hidden><dt data-i18n="targetSubscription">Target subscription</dt><dd id="target-sub-id" class="mono-id"></dd></div>
+            </dl>
           </div>
-          <dl id="request-meta" class="metadata" hidden>
-            <div><dt data-i18n="request">Request</dt><dd id="request-id" class="mono-id"></dd></div>
-            <div><dt data-i18n="action">Action</dt><dd id="action-name" class="mono-id"></dd></div>
-            <div id="error-row" hidden><dt data-i18n="errorCode">Error code</dt><dd id="error-code" class="mono-id"></dd></div>
-            <div id="target-sub-row" hidden><dt data-i18n="targetSubscription">Target subscription</dt><dd id="target-sub-id" class="mono-id"></dd></div>
-          </dl>
           <p id="error-code-message" class="warning" role="note" hidden></p>
           <div id="bind-exec-box" class="resume-checkpoint-box bind-exec-box" hidden>
             <strong><span data-i18n="bindExecTitle">Phase-2 Entra bind (separate job)</span> <span id="bind-exec-badge" class="badge"></span></strong>
@@ -828,12 +799,14 @@ const e=`<!doctype html>
                   <button id="expired-edit" type="button" class="secondary" data-i18n="dryRunEditTarget">Edit deployment target</button>
                 </div>
               </div>
-              <dl class="launch-summary">
-                <div><dt data-i18n="sumPlace">Location</dt><dd id="launch-place">-</dd></div>
-                <div><dt data-i18n="sumNetwork">Network</dt><dd id="launch-network">-</dd></div>
-                <div><dt data-i18n="sumVersion">Version</dt><dd id="launch-version">-</dd></div>
-                <div><dt data-i18n="sumSubscription">Subscription</dt><dd id="launch-subscription">-</dd></div>
-              </dl>
+              <div id="review-summary-slot" class="slot">
+                <dl id="launch-summary" class="launch-summary">
+                  <div><dt data-i18n="sumPlace">Location</dt><dd id="launch-place">-</dd></div>
+                  <div><dt data-i18n="sumNetwork">Network</dt><dd id="launch-network">-</dd></div>
+                  <div><dt data-i18n="sumVersion">Version</dt><dd id="launch-version">-</dd></div>
+                  <div><dt data-i18n="sumSubscription">Subscription</dt><dd id="launch-subscription">-</dd></div>
+                </dl>
+              </div>
               <div id="checks-card" class="launch-card" role="region" aria-labelledby="checks-heading">
                 <div class="launch-card-head">
                   <h3 id="checks-heading" data-i18n="checksHeading">Before you deploy</h3>
@@ -956,7 +929,20 @@ const e=`<!doctype html>
                   </div>
                 </form>
               </div>
-              <div class="launch-refs">
+              <div id="review-refs-slot" class="slot">
+              <div id="launch-refs" class="launch-refs">
+              <details id="recovery-section" class="launch-ref" hidden>
+                <summary><span data-i18n="recovery">Other ways</span><span class="launch-ref-note" data-i18n="recoveryNote">Inspect the saved state, reset the setup</span></summary>
+                <div class="launch-ref-body">
+                  <p data-i18n="recoveryHelp">Inspect the saved state or reset the setup.</p>
+                  <div class="launch-buttons">
+                    <button id="inspect" type="button" class="secondary" disabled data-i18n="inspect">Inspect the saved state</button>
+                    <button id="reset" type="button" class="secondary" disabled data-i18n="reset">Reset setup</button>
+                  </div>
+                  <div id="recovery-request-slot" class="slot"></div>
+                  <div id="recovery-diag-slot" class="slot"></div>
+                </div>
+              </details>
               <details id="review-target-details" class="launch-ref">
                 <summary><span data-i18n="refSettings">All settings</span><span class="launch-ref-note" data-i18n="refSettingsNote">Subscription, region, tags, read access, AI model</span></summary>
                 <div class="launch-ref-body">
@@ -979,9 +965,9 @@ const e=`<!doctype html>
                 </div>
               </details>
               <details id="review-planned-card" class="launch-ref" hidden>
-                <summary><span data-i18n="reviewPlannedHeading">Names of the resources to create</span><span id="review-planned-count" class="launch-ref-note"></span></summary>
+                <summary><span id="review-planned-heading">Names of the resources to create</span><span id="review-planned-count" class="launch-ref-note"></span></summary>
                 <div class="launch-ref-body">
-                  <p class="hint" data-i18n="reviewPlannedHelp">Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.</p>
+                  <p id="review-planned-help" class="hint" data-i18n="reviewPlannedHelp">Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.</p>
                   <table class="naming-table naming-table--readonly" aria-label="Confirmed Azure resource names">
                     <thead>
                       <tr>
@@ -1017,19 +1003,66 @@ const e=`<!doctype html>
                   <ul id="review-details" class="review-details"></ul>
                 </div>
               </details>
+              <details id="console-ip-allowlist-notice-section" class="launch-ref" hidden>
+                <summary><span data-i18n="consoleIpAllowlistTitle">Addresses that can open Console</span><span id="console-ip-allowlist-count" class="launch-ref-note"></span></summary>
+                <div class="launch-ref-body">
+                  <p id="console-ip-allowlist-desc" data-i18n="consoleIpAllowlistDesc">Only browsers from the allowed public addresses can open Console.</p>
+                  <pre id="console-ip-allowlist-cli" class="run-code"></pre>
+                  <button id="copy-console-ip-allowlist-cli" type="button" class="secondary" data-i18n="copyConsoleIpAllowlistCli">Copy IP allowlist CLI</button>
+                </div>
+              </details>
+              <details id="ready-record" class="launch-ref" hidden>
+                <summary><span data-i18n="readyRecord">Installation record</span><span id="ready-record-note" class="launch-ref-note"></span></summary>
+                <div class="launch-ref-body"><div id="ready-board-slot" class="slot"></div></div>
+              </details>
+              </div>
               </div>
             </section>
-            <section id="failure-diagnosis-card" class="preflight-card" aria-labelledby="failure-diag-heading" hidden>
-              <div class="section-heading">
-                <h2 id="failure-diag-heading" data-i18n="failureDiagTitle">Failure root-cause diagnosis</h2>
-                <span id="failure-diag-badge" class="badge"></span>
+            <div id="run-head" class="launch-head" hidden>
+              <div role="status" class="run-title"><h2 id="run-heading"></h2></div>
+              <div><span id="run-meta"></span></div>
+            </div>
+            <div id="run-summary-slot" class="slot"></div>
+            <div id="run-now" class="launch-card run-card" role="region" aria-labelledby="stage-progress-label" hidden>
+              <div class="run-row">
+                <div><span id="stage-progress-step"></span><h3 id="stage-progress-label"></h3></div>
+                <div class="run-time-left"><strong id="fact-remaining"></strong><span id="fact-elapsed"></span></div>
               </div>
-              <p id="failure-diag-category-hint" class="warning" role="note" hidden></p>
-              <p id="failure-diag-text" class="muted"></p>
-              <div id="failure-error-detail-box" class="failure-error-detail-box" hidden>
-                <strong id="failure-error-detail-title" data-i18n="failureErrorDetailTitle">Azure error detail (redacted)</strong>
-                <pre id="failure-error-detail-code" class="failure-error-detail-pre"></pre>
+              <div id="provision-meter" class="run-bar" role="progressbar" aria-labelledby="stage-progress-label" aria-valuemin="0" aria-valuemax="8" aria-valuenow="0"></div>
+              <div class="run-row run-row--middle">
+                <p id="run-line"><strong data-i18n="runNow">Now:</strong> <span id="run-line-text"></span> <span id="live-heartbeat"></span></p>
+                <div class="launch-buttons"><button id="abort-bootstrap" type="button" class="secondary"></button></div>
               </div>
+              <div id="abort-confirm-panel" class="launch-ask" role="group" aria-labelledby="abort-ask-title" hidden>
+                <strong id="abort-ask-title" tabindex="-1"></strong>
+                <p id="abort-ask-text"></p>
+                <div class="launch-buttons">
+                  <button id="abort-confirm-submit" type="button" class="secondary"></button>
+                  <button id="abort-confirm-cancel" type="button" class="link-btn"></button>
+                </div>
+              </div>
+            </div>
+              <div id="orphan-running-banner" class="launch-card run-card orphan-running-banner" data-kind="note" role="alert" hidden>
+                <strong data-i18n="orphanRunningTitle">A previous deployment is still running</strong>
+                <p id="orphan-running-detail" data-i18n="orphanRunningHelp">A deploy script started before this Lifecycle Hub restarted is still running. Resume is disabled until it finishes or you stop it.</p>
+                <div class="button-row">
+                  <button id="kill-orphan" type="button" class="quiet danger-quiet" hidden data-i18n="killOrphanBtn">Stop orphaned deployment</button>
+                </div>
+                <div id="kill-orphan-confirm-panel" class="abort-confirm-panel" hidden>
+                  <label for="kill-orphan-confirm-input" data-i18n="killOrphanPrompt">Type STOP to terminate the orphaned deploy script (SIGTERM, then SIGKILL after a grace period):</label>
+                  <div class="abort-confirm-row">
+                    <input id="kill-orphan-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="STOP">
+                    <button id="kill-orphan-confirm-submit" type="button" class="secondary" disabled data-i18n="killOrphanConfirmBtn">Confirm stop</button>
+                    <button id="kill-orphan-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
+                  </div>
+                </div>
+              </div>
+            <div id="failure-diagnosis-card" class="launch-card run-card" role="region" aria-labelledby="failure-diag-heading" hidden>
+              <h3 id="failure-diag-heading"></h3>
+              <p id="failure-diag-category-hint" hidden></p>
+              <p id="failure-diag-text"></p>
+              <p id="resume-checkpoint-detail" hidden></p>
+              <p id="failure-wrong-role-note" class="failure-wrong-role-note" hidden></p>
               <div id="failure-tag-recovery-box" class="failure-tag-recovery-box" hidden>
                 <label class="field-label" for="recovery-resource-tags" data-i18n="recoveryTagsLabel">Required Azure tags (key=value, comma-separated)</label>
                 <input id="recovery-resource-tags" type="text" maxlength="1024" placeholder="env=prd, service=fdai" autocomplete="off" spellcheck="false">
@@ -1051,82 +1084,51 @@ const e=`<!doctype html>
                 </select>
                 <p id="recovery-network-help" class="hint" data-i18n="recoveryNetworkHelp">A private network needs an outbound path, so choosing one opens the setup form for a new plan.</p>
               </div>
-              <div id="failure-entra-recovery-box" class="failure-tag-recovery-box" hidden>
-                <label class="field-label" for="recovery-entra-app-id" data-i18n="recoveryEntraAppIdLabel">Entra App ID</label>
-                <input id="recovery-entra-app-id" type="text" maxlength="64" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="recovery-entra-app-id-help recovery-entra-app-id-error">
-                <p id="recovery-entra-app-id-help" class="hint" data-i18n="recoveryEntraAppIdHelp">Enter the ENTRA_APP_ID that the commands below print, then resume. You do not need to go back to Step 2.</p>
-                <p id="recovery-entra-app-id-error" class="field-error" role="alert" hidden></p>
-              </div>
-              <div id="failure-inline-actions" class="failure-inline-actions" hidden>
-                <button id="apply-recovery-continue" type="button" data-i18n="applyContinueResume">Apply changes &amp; continue</button>
-              </div>
-              <p id="failure-wrong-role-note" class="failure-wrong-role-note" hidden></p>
-              <div id="failure-handoff-box" class="failure-handoff-box" hidden>
-                <div class="failure-handoff-head">
-                  <strong id="failure-handoff-role-title" data-i18n="failureHandoffTitle">Privileged handoff commands</strong>
-                  <div class="failure-handoff-actions">
-                    <button id="verify-handoff-btn" type="button" class="secondary" data-i18n="verifyHandoff">Verify handoff</button>
-                    <button id="copy-failure-handoff" type="button" class="secondary" data-i18n="copyFailureHandoff">Copy privileged CLI commands</button>
-                  </div>
-                </div>
-                <pre id="failure-handoff-code" class="failure-handoff-pre"></pre>
-                <div id="handoff-verify-panel" class="handoff-verify-panel" hidden>
-                  <p id="handoff-verify-summary" class="handoff-verify-summary"></p>
-                  <ul id="handoff-verify-list" class="handoff-verify-list"></ul>
+              <div id="failure-handoff-box" class="run-step" hidden>
+                <span class="run-step-num" aria-hidden="true">1</span>
+                <div>
+                  <strong data-i18n="handoffStepCommand">Give this command to an administrator</strong>
+                  <p id="failure-handoff-role-title" class="run-sub"></p>
+                  <pre id="failure-handoff-code" class="run-code"></pre>
+                  <button id="copy-failure-handoff" type="button" class="secondary" data-i18n="copyCommand">Copy the command</button>
                 </div>
               </div>
-            </section>
-            <section id="recovery-section" aria-labelledby="recovery-heading" hidden>
-              <h2 id="recovery-heading" data-i18n="recovery">Inspect before resuming</h2>
-              <p data-i18n="recoveryHelp">The job is not verified ready. Inspect the retained state, resolve the reported problem, then explicitly resume. Requests are never automatically replayed.</p>
-              <div id="orphan-running-banner" class="resume-checkpoint-box orphan-running-banner" role="alert" hidden>
-                <strong data-i18n="orphanRunningTitle">A previous deployment is still running</strong>
-                <p id="orphan-running-detail" data-i18n="orphanRunningHelp">A deploy script started before this Lifecycle Hub restarted is still running. Resume is disabled until it finishes or you stop it.</p>
-                <div class="button-row">
-                  <button id="kill-orphan" type="button" class="quiet danger-quiet" hidden data-i18n="killOrphanBtn">Stop orphaned deployment</button>
-                </div>
-                <div id="kill-orphan-confirm-panel" class="abort-confirm-panel" hidden>
-                  <label for="kill-orphan-confirm-input" data-i18n="killOrphanPrompt">Type STOP to terminate the orphaned deploy script (SIGTERM, then SIGKILL after a grace period):</label>
-                  <div class="abort-confirm-row">
-                    <input id="kill-orphan-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="STOP">
-                    <button id="kill-orphan-confirm-submit" type="button" class="secondary" disabled data-i18n="killOrphanConfirmBtn">Confirm stop</button>
-                    <button id="kill-orphan-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
-                  </div>
+              <div id="failure-entra-recovery-box" class="run-step" hidden>
+                <span class="run-step-num" aria-hidden="true">2</span>
+                <div>
+                  <label class="field-label" for="recovery-entra-app-id" data-i18n="recoveryEntraAppIdLabel">Enter the app ID that the command prints</label>
+                  <input id="recovery-entra-app-id" type="text" maxlength="64" placeholder="00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="recovery-entra-app-id-error">
+                  <p id="recovery-entra-app-id-error" class="field-error" role="alert" hidden></p>
                 </div>
               </div>
-              <div id="stop-summary-box" class="resume-checkpoint-box stop-summary-box" role="status" hidden>
-                <strong data-i18n="stopSummaryTitle">Deployment stopped</strong>
+              <div id="handoff-verify-panel" class="handoff-verify-panel" role="status" hidden>
+                <p id="handoff-verify-summary" class="handoff-verify-summary"></p>
+                <ul id="handoff-verify-list" class="handoff-verify-list"></ul>
+              </div>
+              <div class="launch-buttons run-buttons">
+                <button id="verify-handoff-btn" type="button" hidden data-i18n="verifyHandoff">Check and continue</button>
+                <button id="apply-recovery-continue" type="button" hidden data-i18n="applyContinueResume">Apply changes &amp; continue</button>
+                <button id="resume" type="button" disabled data-i18n="resume">Resume</button>
+                <button id="recovery-edit" type="button" class="secondary" disabled data-i18n="dryRunEditTarget">Edit deployment target</button>
+              </div>
+              <details id="stop-summary-box" class="launch-more" hidden>
+                <summary data-i18n="stopSummaryResources">Resources in progress when it stopped</summary>
                 <p id="stop-summary-stage"></p>
-                <p id="stop-summary-resources-label" data-i18n="stopSummaryResources" hidden>Resources that stage was likely creating:</p>
                 <ul id="stop-summary-resources" class="review-details" hidden></ul>
                 <p id="stop-summary-guidance"></p>
-              </div>
-              <div id="resume-checkpoint-box" class="resume-checkpoint-box" hidden>
-                <strong id="resume-checkpoint-title"></strong>
-                <p id="resume-checkpoint-detail" class="muted"></p>
-              </div>
-              <div class="button-row">
-                <button id="inspect" type="button" class="secondary" disabled data-i18n="inspect">Inspect retained state</button>
-                <button id="resume" type="button" disabled data-i18n="resume">Resume explicitly</button>
-                <button id="reset" type="button" class="secondary" disabled data-i18n="reset">Reset setup</button>
-              </div>
-            </section>
+              </details>
+              <details id="failure-more" class="launch-more" hidden>
+                <summary id="failure-more-title"></summary>
+                <p id="failure-more-text" hidden></p>
+                <pre id="failure-error-detail-code" class="run-code" hidden></pre>
+              </details>
+            </div>
+            <div id="run-board-slot" class="slot">
             <div id="run-board" class="run-board">
-            <section id="stages-section" class="provision-panel" aria-labelledby="stages-heading" hidden>
-              <div class="provision-section-head">
-                <div>
-                  <h2 id="stages-heading" data-i18n="stagesTitle">Setup progress</h2>
-                  <p id="stages-summary" class="muted"></p>
-                </div>
-              </div>
-              <div class="stages-details-toolbar">
-                <div class="stage-list-head">
-                  <span data-i18n="stageColTitle">STAGE</span>
-                  <span data-i18n="stageColTiming">START ~ END · DURATION</span>
-                </div>
-                <button id="toggle-completed-stages" type="button" class="quiet" aria-expanded="true" data-i18n="hideCompletedStages">Hide completed</button>
-              </div>
-              <div id="provision-stages" class="provision-stages"></div>
+            <section id="stages-section" class="launch-card" aria-labelledby="stages-heading" hidden>
+              <h3 id="stages-heading" class="sr-only" data-i18n="stagesTitle">Setup progress</h3>
+              <p id="stages-summary" class="sr-only"></p>
+              <ol id="provision-stages" class="provision-stages"></ol>
             </section>
             <section id="live-console" class="live-console" data-live="false" aria-labelledby="live-console-heading" hidden>
               <div class="live-console-head">
@@ -1151,9 +1153,11 @@ const e=`<!doctype html>
               <button id="live-console-follow" type="button" class="live-console-follow" hidden data-i18n="liveLogFollow">Jump to the newest line</button>
             </section>
             </div>
+            </div>
+            <div id="run-refs-slot" class="slot"></div>
             <details id="advanced-diag-details" class="setup-disclosure setup-disclosure--card">
               <summary>
-                <span data-i18n="advancedDiagToggle">Preflight checks, stop &amp; scope details</span>
+                <span data-i18n="advancedDiagToggle">Preflight checks, diagnostics &amp; scope</span>
                 <span id="preflight-summary-pill" class="disclosure-pill"></span>
               </summary>
               <div class="advanced-diag-stack">
@@ -1174,21 +1178,13 @@ const e=`<!doctype html>
                   <div id="toolchain-chips" class="toolchain-chips" aria-label="Local CLI toolchain" data-i18n-aria-label="toolchainAria"></div>
                   <ul id="preflight-list" class="preflight-list" aria-live="polite"></ul>
                 </section>
+                <div id="diagnostics-home" class="slot">
                 <section id="diagnostics-section" class="diagnostics-card" aria-labelledby="diagnostics-heading">
                   <div class="section-heading">
                     <h2 id="diagnostics-heading" data-i18n="diagnosticsTitle">Live diagnostics &amp; rollback guard</h2>
                     <div class="diag-toolbar">
                       <button id="copy-diagnostics" type="button" class="quiet" data-i18n="copyDiagnostics">Copy diagnostic JSON</button>
                       <button id="show-rollback-plan" type="button" class="quiet" data-i18n="rollbackGuide">Rollback checklist</button>
-                      <button id="abort-bootstrap" type="button" class="quiet danger-quiet" data-i18n="abortRun">Safe abort</button>
-                    </div>
-                  </div>
-                  <div id="abort-confirm-panel" class="rollback-drawer abort-confirm-panel" hidden>
-                    <label for="abort-confirm-input" data-i18n="abortPrompt">Type ABORT to safely interrupt the bootstrap session:</label>
-                    <div class="abort-confirm-row">
-                      <input id="abort-confirm-input" type="text" autocomplete="off" spellcheck="false" placeholder="ABORT">
-                      <button id="abort-confirm-submit" type="button" class="secondary" disabled data-i18n="abortConfirmBtn">Confirm abort</button>
-                      <button id="abort-confirm-cancel" type="button" class="quiet" data-i18n="abortCancelBtn">Cancel</button>
                     </div>
                   </div>
                   <div id="rollback-plan-drawer" class="rollback-drawer" hidden>
@@ -1196,6 +1192,7 @@ const e=`<!doctype html>
                     <ol id="rollback-steps" class="rollback-steps"></ol>
                   </div>
                 </section>
+                </div>
                 <section class="scope-notes" aria-labelledby="scope-heading">
                   <h3 id="scope-heading" data-i18n="scope">Installation scope</h3>
                   <p data-i18n="enrollment">Installation does not enroll this target in managed lifecycle or prove managed-lifecycle readiness.</p>
@@ -1206,54 +1203,52 @@ const e=`<!doctype html>
           </div>
           <div id="step-panel-4" class="step-panel" data-panel-step="4" hidden>
             <section id="ready-section" aria-labelledby="ready-heading" hidden>
-              <h2 id="ready-heading" data-i18n="readyTitle">Installation verified ready</h2>
-              <p id="ready-help" data-i18n="readyHelp">The backend reports deployment readiness. Open Console only through the verified HTTPS destination below.</p>
-              <p id="ready-deploy-meta" class="muted" hidden></p>
+              <div class="launch-head">
+                <h2 id="ready-heading" data-i18n="readyTitle">The installation is complete</h2>
+                <div><span id="ready-meta"></span></div>
+              </div>
+              <div id="ready-summary-slot" class="slot"></div>
+              <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
               <div id="execution-notes-box" class="resume-checkpoint-box" role="note" hidden>
                 <strong data-i18n="executionNotesTitle">Completion notes</strong>
                 <ul id="execution-notes-list" class="review-details"></ul>
               </div>
-              <p id="console-origin-text" class="exact-value" hidden></p>
-              <div id="console-private-dns" class="private-dns-note" hidden>
-                <p><span class="badge" data-i18n="privateDnsBadge">Private DNS zone</span> <code id="console-private-zone"></code></p>
-                <p class="muted" data-i18n="privateDnsHelp">Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.</p>
-                <div id="console-dns-link" hidden>
-                  <p data-i18n="consoleDnsLinkHelp">The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.</p>
-                  <pre id="console-dns-link-cli" class="failure-error-detail-pre"></pre>
-                  <button id="copy-console-dns-link" type="button" class="secondary" data-i18n="copyConsoleDnsLink">Copy DNS link command</button>
+              <div id="ready-card" class="launch-card run-card" data-kind="ok" role="region" aria-labelledby="ready-title">
+                <h3 id="ready-title"></h3>
+                <div id="console-owner-handoff-section" class="run-step" hidden>
+                  <span class="run-step-num" aria-hidden="true">1</span>
+                  <div>
+                    <strong id="console-owner-handoff-heading"></strong>
+                    <p id="console-owner-handoff-desc" class="run-sub"></p>
+                    <pre id="console-owner-handoff-cli" class="run-code"></pre>
+                    <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyCommand">Copy the command</button>
+                  </div>
                 </div>
-              </div>
-              <div class="button-row">
-                <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
-                <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy Console URL</button>
-              </div>
-              <div class="ready-handoff" id="console-ready-handoff">
-                <section id="console-owner-handoff-section" class="hub-handoff-card" hidden aria-labelledby="console-owner-handoff-heading">
-                  <div class="hub-handoff-head">
-                    <h3 id="console-owner-handoff-heading" data-i18n="consoleOwnerHandoffTitle">Grant initial Console Owner role</h3>
-                    <span id="console-owner-handoff-badge" class="badge" data-phase="review" data-i18n="consoleOwnerHandoffBadge">1-time role assignment</span>
+                <div id="console-dns-link" class="run-step" hidden>
+                  <span class="run-step-num" aria-hidden="true">2</span>
+                  <div>
+                    <strong data-i18n="consoleDnsLinkTitle">Connect the private address to the hub network</strong>
+                    <p class="run-sub" data-i18n="consoleDnsLinkHelp">An administrator of the hub VNet runs this command once.</p>
+                    <pre id="console-dns-link-cli" class="run-code"></pre>
+                    <button id="copy-console-dns-link" type="button" class="secondary" data-i18n="copyCommand">Copy the command</button>
                   </div>
-                  <p class="muted" id="console-owner-handoff-desc" data-i18n="consoleOwnerHandoffDesc">Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra administrator, then click Refresh sign-in on Console.</p>
-                  <pre id="console-owner-handoff-cli" class="failure-error-detail-pre"></pre>
-                  <div class="button-row">
-                    <button id="copy-console-owner-cli" type="button" class="secondary" data-i18n="copyConsoleOwnerCli">Copy Owner grant CLI</button>
+                </div>
+                <div id="ready-open" class="run-step">
+                  <span class="run-step-num" aria-hidden="true">3</span>
+                  <div>
+                    <strong id="ready-open-title" data-i18n="readyOpenTitle">Open Console</strong>
+                    <p id="console-origin-text" class="run-address" hidden></p>
+                    <p id="ready-help" class="run-sub"></p>
+                    <div class="launch-buttons run-buttons">
+                      <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
+                      <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy the address</button>
+                    </div>
+                    <details id="console-private-dns" class="launch-more" hidden>
+                      <summary data-i18n="privateDnsMore">If the address does not open</summary>
+                      <p data-i18n="privateDnsHelp">Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.</p>
+                      <p><span data-i18n="privateDnsBadge">Private DNS zone</span> <code id="console-private-zone"></code></p>
+                    </details>
                   </div>
-                </section>
-                <section id="console-ip-allowlist-notice-section" class="hub-handoff-card" hidden aria-labelledby="console-ip-allowlist-heading">
-                  <div class="hub-handoff-head">
-                    <h3 id="console-ip-allowlist-heading" data-i18n="consoleIpAllowlistTitle">Console HTTPS IP allowlist active</h3>
-                    <span class="badge" data-phase="review" data-i18n="consoleIpAllowlistBadge">IP restricted</span>
-                  </div>
-                  <p class="muted" id="console-ip-allowlist-desc" data-i18n="consoleIpAllowlistDesc">Only browsers from the allowed public CIDR(s) below can open Console. Browsers from other IPs receive HTTP 403 "RBAC: access denied" from Azure Container Apps Envoy (this is an IP filter, not an Entra/Azure RBAC error). Run the CLI below to inspect, add your browser's public IP, or remove the IP restriction:</p>
-                  <pre id="console-ip-allowlist-cli" class="failure-error-detail-pre"></pre>
-                  <div class="button-row">
-                    <button id="copy-console-ip-allowlist-cli" type="button" class="secondary" data-i18n="copyConsoleIpAllowlistCli">Copy IP allowlist CLI</button>
-                  </div>
-                </section>
-                <p id="next-step-note" class="muted" data-i18n="nextStepNote">Optional next step: enroll your AKS installation in Lifecycle Hub to enable signed channel upgrades.</p>
-                <div class="button-row">
-                  <a id="next-direct-update" href="/deploy?mode=upgrade" target="_top" class="button-link secondary-link" data-i18n="nextDirectUpdate">Update This Environment (/deploy)</a>
-                  <a id="next-enroll-agent" href="/deploy?mode=enroll" target="_top" class="button-link secondary-link" data-i18n="nextEnrollAgent">Connect AKS Agent (/deploy)</a>
                 </div>
               </div>
               <section id="hub-entra-handoff-section" class="hub-handoff-card" hidden aria-labelledby="hub-handoff-heading">
@@ -1290,12 +1285,15 @@ const e=`<!doctype html>
                   </div>
                 </form>
               </section>
-              <div class="button-row ready-shared-actions">
-                <a href="/installations" target="_top" class="button-link secondary-link" data-i18n="nextInstallations">View Installations</a>
-                <button id="ready-new-install" type="button" class="secondary" data-i18n="readyNewInstall">Install Another Environment</button>
+              <div id="ready-refs-slot" class="slot"></div>
+              <div class="run-links">
+                <a href="/installations" target="_top" data-i18n="nextInstallations">View installations</a>
+                <span id="console-ready-handoff" class="slot">
+                  <a id="next-direct-update" href="/deploy?mode=upgrade" target="_top" data-i18n="nextDirectUpdate">Update the version</a>
+                  <a id="next-enroll-agent" href="/deploy?mode=enroll" target="_top" data-i18n="nextEnrollAgent">Connect the AKS agent</a>
+                </span>
+                <button id="ready-new-install" type="button" class="link-btn" data-i18n="readyNewInstall">Install another environment</button>
               </div>
-              <section id="ready-whitelist-card" class="wl-host wl-host--ready" hidden aria-label="Confirmed network & firewall whitelist"></section>
-              <p id="console-unavailable" class="warning" hidden data-i18n="consoleUnavailable">A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.</p>
             </section>
           </div>
         </div>

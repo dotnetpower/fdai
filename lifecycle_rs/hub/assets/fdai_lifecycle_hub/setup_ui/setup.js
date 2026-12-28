@@ -572,21 +572,51 @@
     const at = Math.max(0, ids.indexOf(progress?.step || "prepare"));
     return ids.map((id, i) => ({ id, state: i < at ? "done" : i === at ? "active" : "pending" }));
   }
-  // Every phase with its stages. The installation shows them as one list.
-  function stageGroups(total, states) {
-    const names = total === 6
-      ? [["RG & Image", "리소스 그룹 · 이미지", 0, 1], ["ACA & State", "ACA 환경 · 저장소", 2, 3], ["Hub Deploy", "Hub 앱 배포", 4, 4], ["Readiness", "정상 동작 확인", 5, 5]]
-      : [["Providers & ACR", "공급자 · ACR 이미지", 0, 1], ["Identity, DB & Entra", "권한 · DB · Entra", 2, 4], ["Infra & Migrations", "인프라 · 마이그레이션", 5, 6], ["Workloads & Verify", "앱 배포 · 검증", 7, Math.max(7, total - 1)]];
-    const isDone = s => ["completed", "skipped", "repaired"].includes(s);
-    return names.map(([en, ko, from, to]) => {
-      const slice = states.slice(from, to + 1);
-      const done = slice.filter(isDone).length;
-      const state = slice.some(s => s === "failed" || s === "blocked") ? "failed"
-        : slice.includes("waiting") ? "waiting"
-        : slice.includes("active") ? "active"
-        : slice.length > 0 && done === slice.length ? "completed" : "pending";
-      return { en, ko, from, to, state, done, count: slice.length };
-    });
+  // The plain cause of a stopped installation, as the title of its card.
+  const FAILURE_TITLES = {
+    executor_timeout: ["The installation took too long", "설치 제한 시간을 넘겼습니다"],
+    quota_or_sku_unavailable: ["The Azure quota or VM size is not available", "Azure 할당량이 부족하거나 VM 크기를 쓸 수 없습니다"],
+    azure_quota: ["The Azure quota is too low", "Azure 할당량이 부족합니다"],
+    azure_policy_denied: ["An Azure Policy blocked the installation", "Azure Policy가 설치를 막았습니다"],
+    policy_read_denied: ["An Azure Policy blocked the installation", "Azure Policy가 설치를 막았습니다"],
+    rbac_denied: ["This account lacks a required Azure role", "이 계정에 필요한 Azure 권한이 없습니다"],
+    rbac_role_assignment_denied: ["This account cannot assign Azure roles", "이 계정은 Azure 역할을 할당할 수 없습니다"],
+    entra_app_permission_denied: ["This account cannot register an Entra app", "이 계정은 Entra 앱을 등록할 수 없습니다"],
+    azure_provider_registration_denied: ["This account cannot register Azure resource providers", "이 계정은 Azure 리소스 공급자를 등록할 수 없습니다"],
+    azure_rg_creation_denied: ["This account cannot create the resource group", "이 계정은 리소스 그룹을 만들 수 없습니다"],
+    azure_network_handoff_required: ["The hub network needs an administrator", "허브 네트워크에 관리자 작업이 필요합니다"],
+    azure_private_dns_handoff_required: ["The private DNS zone needs an administrator", "프라이빗 DNS 영역에 관리자 작업이 필요합니다"],
+    acr_pull_rbac_propagation: ["The container image could not be downloaded", "컨테이너 이미지를 가져오지 못했습니다"],
+    azure_auth_expired: ["The Azure sign-in expired", "Azure 로그인이 만료되었습니다"],
+    database_migration_or_auth: ["The database could not be prepared", "데이터베이스를 준비하지 못했습니다"],
+    database_readiness_or_migration: ["The database could not be prepared", "데이터베이스를 준비하지 못했습니다"],
+    immutable_resource_drift: ["An existing Azure resource has other settings", "기존 Azure 리소스의 설정이 서로 다릅니다"],
+    azure_cli_argument_error: ["This Azure CLI version is not supported", "이 Azure CLI 버전으로는 설치할 수 없습니다"],
+    private_networking_error: ["The private network could not be configured", "사설 네트워크를 구성하지 못했습니다"],
+    aca_managed_environment_network_error: ["The Container Apps network could not be created", "Container Apps 네트워크를 만들지 못했습니다"],
+    network_mode_differs: ["The installed FDAI uses another network mode", "설치된 FDAI와 네트워크 모드가 다릅니다"],
+    older_release_version: ["The selected version is older than the installed one", "설치된 버전보다 낮은 버전을 선택했습니다"],
+    release_not_installable: ["The selected version cannot be installed", "선택한 버전은 설치할 수 없습니다"],
+    console_ingress_ip_restricted: ["This computer cannot open Console", "이 컴퓨터에서는 Console에 접속할 수 없습니다"],
+    entra_client_secret_invalid: ["Entra rejected the client secret", "Entra가 클라이언트 시크릿을 거부했습니다"],
+    entra_redirect_not_ready: ["The sign-in address is not ready yet", "로그인 주소가 아직 준비되지 않았습니다"],
+    transient_in_progress: ["Azure is still working on an earlier request", "Azure가 이전 작업을 아직 처리하고 있습니다"],
+    transient_resource_pending_delete: ["Azure is still deleting an earlier resource", "Azure가 이전 리소스를 아직 삭제하고 있습니다"],
+    transient_dns_propagation: ["A private address does not resolve yet", "사설 주소를 아직 찾을 수 없습니다"],
+    transient_network_or_throttling: ["Azure did not answer in time", "Azure가 제때 응답하지 않았습니다"],
+    hub_restarted_during_execution: ["Lifecycle Hub restarted during the installation", "설치 중에 Lifecycle Hub가 다시 시작되었습니다"],
+  };
+  // The Hub texts tell the reader to click "Resume". The button on the page has a more exact name.
+  function withButtonName(value, button, lang) {
+    const last = button.charCodeAt(button.length - 1) - 0xac00;
+    const particle = last >= 0 && last < 11172 && last % 28 > 0 ? "을" : "를";
+    return lang === "ko"
+      ? String(value || "").replace(/(?:'권한 반영 확인' → )?'작업 재개'(를)?/g, (_, object) => `'${button}'${object ? particle : ""}`)
+      : String(value || "").replace(/click (?:Verify Handoff(?:, then click| and) )?Resume\b/gi, word => `${word.slice(0, 5)} "${button}"`);
+  }
+  function failureTitle(category, lang) {
+    const titles = typeof category === "string" && Object.prototype.hasOwnProperty.call(FAILURE_TITLES, category) ? FAILURE_TITLES[category] : null;
+    return titles ? titles[lang === "ko" ? 1 : 0] : "";
   }
   function bootstrapErrorMessage(code, lang) {
     const entry = typeof code === "string" && Object.prototype.hasOwnProperty.call(BOOTSTRAP_ERROR_MESSAGES, code)
@@ -599,7 +629,7 @@
   function failureCategoryHint(category, lang) {
     if (typeof category !== "string" || !category.endsWith("transient_in_progress")) return null;
     return lang === "ko"
-      ? "Azure가 이전 작업을 아직 처리 중입니다. 2~5분 기다린 뒤 '작업 재개'를 누르세요."
+      ? "Azure가 이전 작업을 아직 처리 중입니다. 2~5분 기다린 뒤 이어서 진행하세요."
       : "Azure is still processing a previous operation — wait 2-5 minutes and Resume.";
   }
   // Operator-facing view of a cancel/abort/kill_orphan `stop_summary`.
@@ -909,6 +939,30 @@
     planExpiredLead: "Create the plan again to continue right away.",
     planExpiredKeep: "Your values stay the same.", planExpiredKeepTest: "Your values and the network test result stay the same.",
     replan: "Create the same plan again",
+    runHead: { working: "Installing", workingDry: "The dry run is in progress", failed: n => `The installation stopped at stage ${n}`, failedDry: n => `The dry run stopped at stage ${n}`, failedPlain: "The work did not finish", unverified: "The result could not be verified", handoff: "One administrator task is needed", stopped: "You stopped the installation", stoppedDry: "You stopped the dry run", orphan: "An earlier installation is still running", done: "The installation is complete" },
+    runKeeps: "You can close this window. Keep the Hub program running.", runKeepsDry: "The dry run does not change Azure.",
+    runDone: (n, total) => `${n} of ${total} stages complete`, runNoChange: "0 Azure changes", runNow: "Now:", runElapsed: time => `${time} elapsed`,
+    runUpdated: sec => sec <= 1 ? "just updated" : `updated ${sec}s ago`,
+    runStop: "Stop the installation", runStopDry: "Stop the dry run", runKeep: "Continue the installation", runKeepDry: "Continue the dry run",
+    runStopAsk: "Stop the installation?", runStopAskDry: "Stop the dry run?",
+    runStopText: n => `The Azure resources created so far stay, and they continue to cost money. ${n ? `You can continue from stage ${n} later.` : "You can continue later."}`, runStopTextDry: "The dry run did not create anything in Azure.",
+    runWord: { failed: "Stopped", handoff: "Waiting for admin", stopped: "Stopped" },
+    failPlain: "The installation did not finish", failUnverified: "The last check did not finish",
+    runSkips: n => n === 1 ? "The completed stage is only checked, then skipped." : `The ${n} completed stages are only checked, then skipped.`,
+    runRestored: "The Hub kept this progress after a restart.",
+    runUpgraded: (from, to) => `Hub version ${from} saved this progress. The current version ${to} continues it.`,
+    resumeFrom: n => `Resume from stage ${n}`, resumeStopped: "Continue the installation", resumeDry: "Run the dry run again", resumeUnchecked: "Continue without the check",
+    stoppedTitle: n => n ? `You can continue from stage ${n}` : "You can continue the installation", stoppedTitleDry: "You can run the dry run again",
+    stoppedCost: "The Azure resources created so far remain and cost money.", stoppedWait: sec => `If you stopped just now, wait about ${Math.max(1, Math.round(sec / 60))} min first.`,
+    handoffWaits: n => n ? `The installation waits at stage ${n}.` : "The installation waits.", handoffKeeps: n => n === 1 ? "The completed stage stays as it is." : `The ${n} completed stages stay as they are.`,
+    handoffStepCommand: "Give this command to an administrator", handoffRole: role => `Required role: ${role}`, moreGuidance: "More information",
+    copyCommand: "Copy the command", recoveryNote: "Inspect the saved state, reset the setup", refCreated: "Created resources",
+    readyFinished: (at, took) => [at && `Finished at ${at}`, took && `took ${took}`].filter(Boolean).join(" · "),
+    readyStart: "Open Console to get started", readyStartHub: "Your Lifecycle Hub is ready", readyTasks: n => n === 1 ? "One task is left" : `Do ${["", "", "two", "three"][n] || n} things to get started`,
+    readyOpenTitle: "Open Console", readyOpenPrivate: "This is a private installation, so the address opens only from your internal network or VPN.", readyOpenPublic: "Sign in with your company account.",
+    readyOpenAllowed: list => `The address opens only from the allowed addresses (${list}). Other addresses get error 403.`,
+    readyRecord: "Installation record", readyRecordNote: n => `${n} stages complete · times and log`, privateDnsMore: "If the address does not open", consoleDnsLinkTitle: "Connect the private address to the hub network",
+    wlUsed: "Plan used for this installation",
     sumPlace: "Location", sumNetwork: "Network", sumVersion: "Version", sumSubscription: "Subscription",
     sumRange: { none: "Address range is chosen automatically", udr: "Hub route, no public IP", nat: "NAT gateway", existing: "Existing network", public: "Public access" },
     checksHeading: "Before you deploy", checksSkipAll: "You can skip these and deploy now", checksSkipDry: "You can skip the dry run",
@@ -962,7 +1016,6 @@
     consoleAllowedCidrsLabel: "Console HTTPS allowlist CIDRs (optional)",
     consoleAllowedCidrsHelp: "Leave empty unless strict IP allowlisting is required (Console is already protected by Entra ID). If set, enter your browser/office public egress IP — never a Jumpbox VM IP or private VNet CIDR, or outside browsers will see HTTP 403 RBAC: access denied.",
     consoleIpAllowlistTitle: "Console HTTPS IP allowlist active",
-    consoleIpAllowlistBadge: "IP restricted",
     consoleIpAllowlistDesc: "Only browsers from the allowed public CIDR(s) below can open Console. Browsers from other IPs receive HTTP 403 'RBAC: access denied' from Azure Container Apps Envoy (an IP filter, not an Entra/Azure RBAC error). Use the CLI below to inspect, add your browser's public IP, or remove the restriction:",
     copyConsoleIpAllowlistCli: "Copy IP allowlist CLI",
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
@@ -981,15 +1034,13 @@
     reviewId: "Review", digest: "Plan digest", expires: "Expires",
     installationSerial: "Customer installation serial (optional)",
     installationSerialNote: "Sends the approved tenant and subscription to the Release Hub for enrollment, not license activation.",
-    reviewTargetTenant: "Azure tenant", approveLive: "Confirm and deploy", decline: "Cancel plan", recovery: "Inspect before resuming",
-    recoveryHelp: "The job is not verified ready. Inspect retained state and explicitly resume after resolving the blocker. To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
-    inspect: "Inspect retained state", resume: "Resume explicitly", reset: "Reset setup", readyTitle: "Installation verified ready",
-    readyHelp: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC. Open FDAI Console anytime via the verified HTTPS destination below.",
-    readyHelpPrivate: "Your FDAI Console is now running 24x7 in Azure. You can safely close this local Hub window and turn off your local PC. The address below opens only from your internal network.",
+    reviewTargetTenant: "Azure tenant", approveLive: "Confirm and deploy", decline: "Cancel plan", recovery: "Other ways",
+    recoveryHelp: "To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
+    inspect: "Inspect the saved state", resume: "Resume", reset: "Reset setup", readyTitle: "The installation is complete",
+    
     privateDnsBadge: "Private DNS zone", privateDnsHelp: "Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.",
     openConsole: "Open FDAI Console",
-    copyConsoleUrl: "Copy Console URL", copiedConsoleUrl: "Copied!",
-    hideCompletedStages: "Hide completed", showCompletedStages: "Show all",
+    copyConsoleUrl: "Copy the address", copiedConsoleUrl: "Copied!",
     consoleUnavailable: "A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.",
     targetSubscription: "Target subscription", bindExecTitle: "Phase-2 Entra bind (separate job)",
     orphanRunningTitle: "A previous deployment is still running",
@@ -998,7 +1049,7 @@
     killOrphanBtn: "Stop orphaned deployment",
     killOrphanPrompt: "Type STOP to terminate the orphaned deploy script (SIGTERM, then SIGKILL after a grace period):",
     killOrphanConfirmBtn: "Confirm stop",
-    stopSummaryTitle: "Deployment stopped", stopSummaryResources: "Resources that stage was likely creating:",
+    stopSummaryResources: "Resources in progress when it stopped",
     stopSummaryStage: "In-flight stage", stopSummaryNoStage: "No stage was in flight.",
     reviewPolicyOverrides: "Azure Policy-derived deploy options",
     reviewPolicyOverridesHelp: "These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.",
@@ -1061,7 +1112,7 @@
     groupAccess: "Edition and access", groupAccessHelp: "What the Console offers, what it can read, and who owns it.",
     groupDetails: "Details", groupDetailsHelp: "Defaults work as they are. Open a row only when you need it.",
     liveLogTitle: "Live log", liveLogOn: "Live", liveLogOff: "Ended", liveLogFollow: "Jump to the newest line ↓",
-    liveLogLast: ago => `last line ${ago} ago`, stageNow: "In progress", stageStopped: "Stopped", stageDone: "Finished",
+    liveLogLast: ago => `last line ${ago} ago`, 
     reviewTargetTime: "Estimated time",
     estAbout: n => n < 1 ? "under 1 min" : `about ${n} min`, estAtLeast: n => `at least ${n} min`,
     estLeft: n => n < 1 ? "under 1 min left" : `about ${n} min left`, estLeftAtLeast: n => `at least ${n} min left`,
@@ -1075,14 +1126,12 @@
       install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup", browser: "This page",
     },
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
-    rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
-    rollbackPlanTitle: "Non-destructive rollback checklist", failureDiagTitle: "Failure root-cause diagnosis",
-    failureErrorDetailTitle: "Azure error detail (redacted)",
-    handoffDiagTitle: "Admin handoff checkpoint (split-privilege)",
+    rollbackGuide: "Rollback checklist", 
+    rollbackPlanTitle: "Non-destructive rollback checklist", 
+    failureErrorDetailTitle: "Azure error message",
     handoffPhase: "Waiting for admin handoff",
-    verifyHandoff: "Verify handoff", verifyingHandoff: "Verifying...",
-    recoveryHandoffTitle: "Complete admin handoff, then resume",
-    recoveryHandoffHelp: "Deployment paused cleanly at a split-privilege checkpoint. Have the required administrator run the CLI commands below, click 'Verify handoff', and then click 'Resume'.",
+    verifyHandoff: "Check and continue", verifyingHandoff: "Verifying...",
+    
     consoleEntraAppIdLabel: "Pre-provisioned Entra App ID (optional · for split-privilege customers)",
     consoleEntraAppIdHelp: "Leave empty to create/reuse the Entra Easy Auth app automatically. If your Entra administrator pre-created an app and added you as owner, paste its Application (client) ID here to avoid an Entra handoff pause.",
     invalidConsoleEntraAppId: "Enter a valid UUID for the pre-provisioned Entra Application (client) ID.",
@@ -1095,16 +1144,13 @@
     consoleOwnerAmbiguous: "More than one account uses this email. Enter the Entra Object ID.",
     consoleOwnerUnknown: "Your account cannot look up this user. The deployment checks it again.",
     invalidConsoleOwnerId: "Enter a valid Entra user Object ID (UUID) or email address (e.g. admin@contoso.com).",
-    consoleOwnerHandoffTitle: "Grant initial Console Owner role",
-    consoleOwnerHandoffBadge: "1-time role assignment",
-    consoleOwnerHandoffDesc: "Deployed via Managed Identity without an initial human Owner. Run the command below once as an Entra administrator, then click Refresh sign-in on Console.",
-    consoleOwnerPlaceholderHint: "Replace <USER_OBJECT_ID> with the object ID of the administrator first.",
+    consoleOwnerHandoffTitle: "Give the Owner role to the first administrator",
+    consoleOwnerHandoffDesc: "A VM managed identity installed FDAI, so there is no administrator yet. An Entra administrator runs this command once.",
+    consoleOwnerPlaceholderHint: "Replace <USER_OBJECT_ID> with the object ID of the person who becomes the administrator.",
     consoleSignInSetupTitle: "Finish the Console sign-in setup",
-    consoleSignInSetupBadge: "Administrator action required",
     consoleSignInSetupDesc: "The identity that installed FDAI cannot read or change the Entra app. Nobody can sign in to Console until an Entra administrator runs the command below once: it sets the sign-in address, the app roles, and the first Owner. If the command already ran for this installation, no further action is needed.",
     consoleDnsLinkHelp: "The installer could not link this zone to the hub VNet, so the address does not open from networks behind the hub yet. An administrator of the hub VNet runs this command once.",
-    copyConsoleDnsLink: "Copy DNS link command",
-    copyConsoleOwnerCli: "Copy Owner grant CLI",
+    
     resourceTagsLabel: "Azure resource tags (optional)",
     resourceTagsHelp: "Comma-separated key=value tags applied to the resource group and created Azure resources (required when Azure Policy enforces tags).",
     invalidResourceTags: "Enter tags as comma-separated key=value pairs with non-empty keys and values (e.g. env=prd, service=fdai).",
@@ -1113,8 +1159,7 @@
     recoveryTagsLabel: "Required Azure tags (key=value, comma-separated)",
     recoveryTagsHelp: "Adjust the tags below and click Apply changes & continue to retry without resetting.",
     recoveryTagsIncomplete: "Enter non-empty values for every required tag (e.g. env=prd, service=fdai) before continuing.",
-    recoveryEntraAppIdLabel: "Entra App ID",
-    recoveryEntraAppIdHelp: "Enter the ENTRA_APP_ID that the commands below print, then resume. You do not need to go back to Step 2.",
+    recoveryEntraAppIdLabel: "Enter the app ID that the command prints",
     recoveryRegionLabel: "Allowed Azure region",
     recoveryRegionHelp: "Choose an Azure region permitted by policy, then continue without resetting your setup.",
     recoveryNetworkLabel: "Network isolation mode",
@@ -1123,15 +1168,13 @@
     applyContinueDryRun: "Apply changes & re-run dry-run",
     dryRunPolicyPhase: "Dry-run policy adjustment needed",
     dryRunStoppedPhase: "Dry run stopped: correct the setup",
-    dryRunStoppedDiagTitle: "Problem found by the dry run (0 Azure changes)",
-    dryRunStoppedHelp: "The dry run found this problem with 0 Azure changes. Correct the value in Step 2, then run the dry run again.",
-    dryRunPolicyDiagTitle: "Dry-run Azure Policy check (0 Azure changes)",
-    inlineAdjustHeading: "Adjust settings & continue",
-    inlineAdjustHelp: "No reset needed — adjust the policy-flagged setting(s) above and continue from the paused step.",
-    dryRunAdjustHelp: "Dry-run caught this policy conflict with 0 Azure changes. Adjust the setting(s) above and re-run dry-run verification.",
-    failureHandoffTitle: "Run with privileged account, then click Resume", copyFailureHandoff: "Copy privileged CLI commands",
-    abortPrompt: "Type ABORT to safely interrupt the bootstrap session:",
-    abortConfirmBtn: "Confirm abort", abortCancelBtn: "Cancel",
+    
+    
+    
+    
+    
+    failureHandoffTitle: "Run this command with a privileged account", copyFailureHandoff: "Copy privileged CLI commands",
+    abortCancelBtn: "Cancel",
     tooLarge: "The request exceeds 16 KiB. Shorten the supplied input.",
     tooLargeAction: "The request exceeds 300 KiB. Shorten the supplied input or use a smaller Stencil JSON file.",
     invalidKey: "Provide only a public PEM key, no larger than 4 KiB. Private keys and credentials are not accepted.",
@@ -1167,15 +1210,14 @@
     dbSelfHostedDesc: "AKS StatefulSet with Managed Disk PVC or ACA internal TCP container when Managed PG SKUs are restricted.",
     dbPostgresFlex: "PostgreSQL Flexible Server (recommended)", dbPostgresAks: "In-cluster AKS PostgreSQL (non-production)",
     dbHelp: "Managed PostgreSQL Flexible Server with pgvector and per-service roles.",
-    stageColTitle: "STAGE", stageColTiming: "START ~ END · DURATION", configSummaryTitle: "✓ Target & connection summary",
+    configSummaryTitle: "✓ Target & connection summary",
     showConfigForm: "Show settings", hideConfigForm: "Hide settings", backToDeploy: "← Deploy & Connect",
-    nextStepNote: "Next step: update this environment directly from Lifecycle Hub anytime, or enroll an AKS Lifecycle Agent for central fleet sync.",
-    nextStepNoteAca: "Next step: this ACA installation is recorded in Installations. When a new FDAI release is published, click 'Update This Environment' to upgrade directly without AKS agent enrollment.",
-    nextDirectUpdate: "Update This Environment (/deploy)",
-    readyNewInstall: "Install Another Environment",
-    nextEnrollAgent: "Connect AKS Agent (/deploy)", nextInstallations: "View Installations",
+    
+    nextDirectUpdate: "Update the version",
+    readyNewInstall: "Install another environment",
+    nextEnrollAgent: "Connect the AKS agent", nextInstallations: "View Installations",
     guidedSummaryToggle: "View fixed target defaults & limits",
-    advancedDiagToggle: "Preflight checks, stop & scope details",
+    advancedDiagToggle: "Preflight checks, diagnostics & scope",
     setupStepsAria: "Setup steps", reviewTargetBlueprintAria: "Deployment target blueprint",
     toolchainAria: "Local CLI toolchain", logLevelFilterAria: "Log level filter", wizardNavAria: "Wizard step navigation", modalSafeCloseNote: "Closing this window never cancels an active Azure deployment.",
   };
@@ -1240,7 +1282,7 @@
     groupAccess: "에디션과 권한", groupAccessHelp: "콘솔 기능, 읽을 수 있는 범위, 첫 관리자를 정합니다.",
     groupDetails: "세부 설정", groupDetailsHelp: "기본값 그대로 설치할 수 있습니다. 필요한 항목만 펼쳐서 바꾸세요.",
     liveLogTitle: "실시간 로그", liveLogOn: "실시간", liveLogOff: "종료됨", liveLogFollow: "최신 로그로 이동 ↓",
-    liveLogLast: ago => `마지막 기록 ${ago} 전`, stageNow: "지금 진행 중", stageStopped: "멈춘 단계", stageDone: "완료",
+    liveLogLast: ago => `마지막 기록 ${ago} 전`, 
     reviewTargetTime: "예상 시간",
     estAbout: n => n < 1 ? "1분 이내" : `약 ${n}분`, estAtLeast: n => `${n}분 이상`,
     estLeft: n => n < 1 ? "1분 이내 남음" : `약 ${n}분 남음`, estLeftAtLeast: n => `${n}분 이상 남음`,
@@ -1254,14 +1296,12 @@
       install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정", browser: "이 화면",
     },
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
-    rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
-    rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", failureDiagTitle: "실패 원인 진단 및 복구 가이드",
-    failureErrorDetailTitle: "Azure 오류 원문 (시크릿 마스킹됨)",
-    handoffDiagTitle: "외부 관리자 권한 위임 체크포인트 (분리 권한)",
+    rollbackGuide: "롤백 체크리스트", 
+    rollbackPlanTitle: "무파괴 롤백 · 점검 체크리스트", 
+    failureErrorDetailTitle: "Azure 오류 원문",
     handoffPhase: "관리자 작업 대기",
-    verifyHandoff: "권한 반영 확인", verifyingHandoff: "확인 중...",
-    recoveryHandoffTitle: "관리자 작업 완료 후 재개",
-    recoveryHandoffHelp: "분리 권한 설치가 정상 체크포인트에서 일시 중지되었습니다. 해당 권한 관리자가 아래 CLI를 실행한 뒤 '권한 반영 확인' → '작업 재개'를 누르세요.",
+    verifyHandoff: "확인하고 이어서 설치", verifyingHandoff: "확인 중...",
+    
     consoleEntraAppIdLabel: "사전 등록된 Entra App ID (선택 · 권한 분리 고객사용)",
     consoleEntraAppIdHelp: "비워 두면 Entra Easy Auth 앱을 자동으로 생성/재사용합니다. 고객사 Entra 관리자가 미리 앱을 등록하고 소유자로 지정해 준 경우 Application (client) ID를 입력하면 Entra 핸드오프 없이 진행됩니다.",
     invalidConsoleEntraAppId: "유효한 UUID 형식의 Entra Application (client) ID를 입력하세요.",
@@ -1274,19 +1314,15 @@
     consoleOwnerAmbiguous: "이 이메일을 쓰는 계정이 둘 이상입니다. Entra Object ID를 입력하세요.",
     consoleOwnerUnknown: "현재 계정으로는 이 사용자를 조회할 수 없습니다. 배포할 때 다시 확인합니다.",
     invalidConsoleOwnerId: "유효한 Entra 사용자 Object ID(UUID) 또는 이메일(예: admin@contoso.com)을 입력하세요.",
-    consoleOwnerHandoffTitle: "초기 Console 관리자(Owner) 역할 부여 안내",
-    consoleOwnerHandoffBadge: "1회 권한 부여 필요",
-    consoleOwnerHandoffDesc: "VM Managed Identity로 배포되어 사람 계정에 Owner 역할이 자동 할당되지 않았습니다. Entra 관리자가 아래 명령을 한 번 실행한 뒤 콘솔에서 '권한 갱신 (재로그인)'을 누르세요.",
-    consoleOwnerPlaceholderHint: "먼저 <USER_OBJECT_ID>를 관리자의 개체 ID로 바꾸세요.",
+    consoleOwnerHandoffTitle: "관리자가 될 계정에 Owner 역할 부여",
+    consoleOwnerHandoffDesc: "VM의 관리 ID로 설치해서 아직 관리자가 없습니다. Entra 관리자가 이 명령을 한 번 실행합니다.",
+    consoleOwnerPlaceholderHint: "<USER_OBJECT_ID>는 관리자가 될 사람의 개체 ID로 바꾸세요.",
     consoleSignInSetupTitle: "콘솔 로그인 설정 마치기",
-    consoleSignInSetupBadge: "관리자 작업 필요",
     consoleSignInSetupDesc: "FDAI를 설치한 관리 ID는 Entra 앱을 확인하거나 바꿀 수 없습니다. Entra 관리자가 아래 명령을 한 번 실행해야 콘솔에 로그인할 수 있습니다. 이 명령은 로그인 주소, 앱 역할, 첫 Owner를 설정합니다. 이 설치본에서 이미 실행했다면 더 할 일이 없습니다.",
     consoleDnsLinkHelp: "설치 프로그램이 이 영역을 허브 VNet에 연결하지 못해, 허브를 거치는 사내망에서는 아직 주소가 열리지 않습니다. 허브 VNet 관리자가 아래 명령을 한 번 실행하세요.",
-    copyConsoleDnsLink: "DNS 연결 명령 복사",
-    copyConsoleOwnerCli: "Owner 권한 부여 CLI 복사",
-    failureHandoffTitle: "권한이 있는 계정으로 아래 명령을 실행한 뒤 '작업 재개'를 누르세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
-    abortPrompt: "진행 중인 부트스트랩을 안전하게 중단하려면 정확히 ABORT 를 입력하세요:",
-    abortConfirmBtn: "중단 확인", abortCancelBtn: "취소",
+    
+    failureHandoffTitle: "권한이 있는 계정으로 이 명령을 실행하세요", copyFailureHandoff: "권한 계정용 CLI 명령 복사",
+    abortCancelBtn: "취소",
     status: "설치 상태", refresh: "상태 새로 고침", connecting: "연결 중",
     initializing: "인증된 로컬 설정 세션을 여는 중입니다...", request: "요청", action: "작업",
     errorCode: "오류 코드", account: "Azure 연결", accountConnectedBadge: "연결됨", switchAccount: "다른 계정으로 로그인",
@@ -1459,6 +1495,30 @@
     planExpiredLead: "계획을 다시 만들면 바로 이어서 할 수 있습니다.",
     planExpiredKeep: "입력값은 그대로 유지됩니다.", planExpiredKeepTest: "입력값과 네트워크 테스트 결과는 그대로 유지됩니다.",
     replan: "같은 값으로 계획 다시 만들기",
+    runHead: { working: "설치하고 있습니다", workingDry: "드라이런을 실행하고 있습니다", failed: n => `설치가 ${n}단계에서 멈췄습니다`, failedDry: n => `드라이런이 ${n}단계에서 멈췄습니다`, failedPlain: "작업을 끝내지 못했습니다", unverified: "설치 결과를 확인하지 못했습니다", handoff: "관리자 작업이 한 번 필요합니다", stopped: "설치를 중단했습니다", stoppedDry: "드라이런을 중단했습니다", orphan: "이전에 시작한 설치가 아직 실행 중입니다", done: "설치가 끝났습니다" },
+    runKeeps: "이 창을 닫아도 계속됩니다. Hub 프로그램은 켜 두세요.", runKeepsDry: "드라이런은 Azure를 바꾸지 않습니다.",
+    runDone: (n, total) => `${total}단계 중 ${n}단계 완료`, runNoChange: "Azure 변경 없음", runNow: "지금:", runElapsed: time => `${time} 지남`,
+    runUpdated: sec => sec <= 1 ? "방금 갱신" : `${sec}초 전 갱신`,
+    runStop: "설치 중단", runStopDry: "드라이런 중단", runKeep: "계속 설치", runKeepDry: "계속 실행",
+    runStopAsk: "설치를 중단할까요?", runStopAskDry: "드라이런을 중단할까요?",
+    runStopText: n => `지금까지 만든 Azure 리소스는 남고 비용도 계속 발생합니다. ${n ? `나중에 ${n}단계부터 이어서 할 수 있습니다.` : "나중에 이어서 할 수 있습니다."}`, runStopTextDry: "드라이런은 Azure에 아무것도 만들지 않았습니다.",
+    runWord: { failed: "멈춤", handoff: "관리자 대기", stopped: "중단함" },
+    failPlain: "설치를 끝내지 못했습니다", failUnverified: "마지막 확인을 끝내지 못했습니다",
+    runSkips: n => `완료된 ${n}단계는 확인만 하고 건너뜁니다.`,
+    runRestored: "Hub를 다시 시작한 뒤에도 진행 상태가 그대로 남아 있습니다.",
+    runUpgraded: (from, to) => `이전 Hub 버전(${from})이 저장한 진행 상태를 현재 버전(${to})에서 이어 갑니다.`,
+    resumeFrom: n => `${n}단계부터 다시 시작`, resumeStopped: "이어서 설치", resumeDry: "드라이런 다시 시작", resumeUnchecked: "확인 없이 이어서 설치",
+    stoppedTitle: n => n ? `${n}단계부터 이어서 할 수 있습니다` : "이어서 설치할 수 있습니다", stoppedTitleDry: "드라이런을 다시 시작할 수 있습니다",
+    stoppedCost: "지금까지 만든 Azure 리소스는 남아 있고 비용이 발생합니다.", stoppedWait: sec => `방금 중단했다면 약 ${Math.max(1, Math.round(sec / 60))}분 뒤에 이어서 설치하세요.`,
+    handoffWaits: n => n ? `설치는 ${n}단계에서 기다리고 있습니다.` : "설치가 기다리고 있습니다.", handoffKeeps: n => `완료된 ${n}단계는 그대로 유지됩니다.`,
+    handoffStepCommand: "관리자에게 이 명령을 전달하세요", handoffRole: role => `필요한 역할: ${role}`, moreGuidance: "자세한 안내",
+    copyCommand: "명령 복사", recoveryNote: "저장된 상태 점검, 설정 초기화", refCreated: "만든 리소스",
+    readyFinished: (at, took) => [at && `${at} 완료`, took && `${took} 걸림`].filter(Boolean).join(" · "),
+    readyStart: "Console을 열어 시작하세요", readyStartHub: "상시 Lifecycle Hub가 준비되었습니다", readyTasks: n => n === 1 ? "할 일이 한 가지 남았습니다" : `${["", "", "두", "세"][n] || n} 가지만 하면 시작할 수 있습니다`,
+    readyOpenTitle: "Console 열기", readyOpenPrivate: "사설망 설치라서 사내망이나 VPN에 연결된 상태에서만 열립니다.", readyOpenPublic: "회사 계정으로 로그인하세요.",
+    readyOpenAllowed: list => `허용한 주소(${list})에서만 열립니다. 다른 주소에서는 403 오류가 나옵니다.`,
+    readyRecord: "설치 기록", readyRecordNote: n => `${n}단계 완료 · 단계별 시간과 로그`, privateDnsMore: "주소가 열리지 않는다면", consoleDnsLinkTitle: "사설 주소를 허브 네트워크에 연결",
+    wlUsed: "이 설치에 사용한 계획",
     sumPlace: "설치 위치", sumNetwork: "네트워크", sumVersion: "버전", sumSubscription: "구독",
     sumRange: { none: "주소 대역 자동 선택", udr: "허브 경유, 공인 IP 없음", nat: "NAT 게이트웨이", existing: "기존 네트워크", public: "공개 접속" },
     checksHeading: "배포 전 확인", checksSkipAll: "건너뛰고 바로 배포할 수 있습니다", checksSkipDry: "드라이런은 건너뛰어도 됩니다",
@@ -1512,7 +1572,6 @@
     consoleAllowedCidrsLabel: "콘솔 HTTPS 허용 IP CIDR (선택)",
     consoleAllowedCidrsHelp: "엄격한 IP 제한이 필요하지 않으면 비워 두세요 (콘솔은 이미 Entra ID 로그인으로 보호됩니다). 입력 시 반드시 브라우저/사내 공인 출구 IP를 입력하고, Jumpbox VM IP나 사설 VNet CIDR은 넣지 마세요 (허용 외 브라우저는 HTTP 403 RBAC: access denied 발생).",
     consoleIpAllowlistTitle: "콘솔 HTTPS IP 허용 목록 적용됨",
-    consoleIpAllowlistBadge: "IP 제한 활성",
     consoleIpAllowlistDesc: "아래 허용된 공인 CIDR의 브라우저만 콘솔에 접속할 수 있습니다. 다른 IP의 브라우저에서 접속하면 Azure Container Apps Envoy가 HTTP 403 'RBAC: access denied'를 반환합니다(Entra/Azure RBAC 권한 오류가 아니라 IP 필터입니다). 아래 CLI로 현재 규칙 조회, 내 PC 공인 IP 추가 또는 제한 해제를 수행하세요:",
     copyConsoleIpAllowlistCli: "IP 허용 규칙 CLI 복사",
     invalidPrivateDnsRg: "기존 Private DNS 영역이 있는 유효한 Azure 리소스 그룹 이름을 입력하세요.",
@@ -1587,7 +1646,7 @@
     navLockedWorking: "배포가 진행 중에는 이전 단계로 이동할 수 없습니다.",
     reviewTechSummary: "기술 세부 정보 · 검증 다이제스트 보기",
     reviewId: "검토 항목", digest: "계획 다이제스트", expires: "만료 시각",
-    approveLive: "확인하고 배포 시작", decline: "계획 취소", recovery: "재개 또는 다시 설정",
+    approveLive: "확인하고 배포 시작", decline: "계획 취소", recovery: "다른 방법",
     installationSerial: "고객 설치 시리얼 (선택)",
     installationSerialNote: "등록을 위해 승인한 테넌트와 구독을 Release Hub에 보냅니다. 사용권을 활성화하지는 않습니다.",
     reviewTargetTenant: "Azure 테넌트",
@@ -1599,8 +1658,7 @@
     recoveryTagsLabel: "필수 Azure 태그 입력 (key=value, 쉼표 구분)",
     recoveryTagsHelp: "아래 태그를 수정한 뒤 '변경 적용 후 이어서 진행'을 누르면 초기화 없이 바로 다시 진행합니다.",
     recoveryTagsIncomplete: "계속 진행하기 전에 모든 필수 태그 값을 비우지 말고 입력하세요 (예: env=prd, service=fdai).",
-    recoveryEntraAppIdLabel: "Entra App ID",
-    recoveryEntraAppIdHelp: "아래 명령이 출력한 ENTRA_APP_ID를 입력한 뒤 작업을 재개하세요. 2단계로 돌아갈 필요가 없습니다.",
+    recoveryEntraAppIdLabel: "출력된 앱 ID를 입력하세요",
     recoveryRegionLabel: "허용 Azure 리전 선택",
     recoveryRegionHelp: "정책이 허용하는 Azure 리전을 선택한 뒤 초기화 없이 바로 이어서 진행합니다.",
     recoveryNetworkLabel: "네트워크 격리 모드 선택",
@@ -1609,28 +1667,25 @@
     applyContinueDryRun: "변경 적용 후 드라이런 재검증",
     dryRunPolicyPhase: "드라이런 정책 확인 필요",
     dryRunStoppedPhase: "드라이런 중단: 설정 수정 필요",
-    dryRunStoppedDiagTitle: "드라이런에서 찾은 문제 (Azure 변경 없음)",
-    dryRunStoppedHelp: "드라이런에서 Azure 변경 없이 이 문제를 찾았습니다. 2단계에서 값을 고친 뒤 드라이런을 다시 실행하세요.",
-    dryRunPolicyDiagTitle: "드라이런 Azure Policy 사전 검증 (Azure 변경 없음)",
-    inlineAdjustHeading: "설정 변경 후 이어서 진행",
-    inlineAdjustHelp: "초기화(Reset)할 필요 없이 위에서 정책 충돌 항목을 수정한 뒤 바로 이어서 진행할 수 있습니다.",
-    dryRunAdjustHelp: "드라이런에서 Azure 리소스 변경 없이 정책 충돌을 사전 감지했습니다. 위 항목을 수정한 뒤 드라이런 재검증을 진행하세요.",
-    recoveryHelp: "작업이 중단되었거나 준비 완료가 검증되지 않았습니다. 차단 원인을 해결한 뒤 저장된 상태를 점검하고 명시적으로 재개하세요. 대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
-    inspect: "저장된 상태 점검", resume: "작업 재개", reset: "설정 초기화 (다시 선택)", readyTitle: "설치 준비 완료 검증됨",
-    readyHelp: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작하며, 아래의 검증된 HTTPS 주소로 언제든 Console에 접속하세요.",
-    readyHelpPrivate: "FDAI Console이 Azure에서 24시간 상시 실행 중입니다. 이제 이 로컬 창을 닫거나 PC를 꺼도 정상 동작합니다. 아래 주소는 사내망에서만 열립니다.",
+    
+    
+    
+    
+    
+    recoveryHelp: "대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
+    inspect: "저장된 상태 점검", resume: "다시 시작", reset: "설정 초기화", readyTitle: "설치가 끝났습니다",
+    
     privateDnsBadge: "프라이빗 DNS 영역", privateDnsHelp: "공인 DNS에서는 조회되지 않는 주소입니다. 이 VNet에 연결되고 이 영역을 조회할 수 있는 사내망에서 접속하세요.",
-    openConsole: "FDAI Console 열기", copyConsoleUrl: "콘솔 주소 복사", copiedConsoleUrl: "복사됨!",
-    hideCompletedStages: "완료 단계 접기", showCompletedStages: "전체 단계 보기",
+    openConsole: "FDAI Console 열기", copyConsoleUrl: "주소 복사", copiedConsoleUrl: "복사됨!",
     consoleUnavailable: "안전한 HTTPS Console 주소가 없습니다. 진행하기 전에 배포 상태를 점검하세요.",
     targetSubscription: "대상 구독", bindExecTitle: "Phase-2 Entra 바인딩 (별도 작업)",
     orphanRunningTitle: "이전 배포가 아직 실행 중입니다",
-    orphanRunningHelp: "이 Lifecycle Hub가 재시작되기 전에 시작된 배포 스크립트가 아직 실행 중입니다. 완료되거나 중지할 때까지 '작업 재개'가 비활성화됩니다.",
-    orphanLockedHelp: "다른 Lifecycle Hub 프로세스가 이 배포 체크포인트를 아직 보유하고 있습니다. 여기서 재개하기 전에 해당 Hub를 사용하거나 종료하세요. '작업 재개'가 비활성화됩니다.",
+    orphanRunningHelp: "이 Lifecycle Hub가 재시작되기 전에 시작된 배포 스크립트가 아직 실행 중입니다. 완료되거나 중지할 때까지 이어서 설치할 수 없습니다.",
+    orphanLockedHelp: "다른 Lifecycle Hub 프로세스가 이 배포 체크포인트를 아직 보유하고 있습니다. 여기서 재개하기 전에 해당 Hub를 사용하거나 종료하세요. 그때까지 이어서 설치할 수 없습니다.",
     killOrphanBtn: "남은 배포 중지",
     killOrphanPrompt: "남은 배포 스크립트를 종료하려면 STOP 을 입력하세요 (SIGTERM 후 유예 시간이 지나면 SIGKILL):",
     killOrphanConfirmBtn: "중지 확인",
-    stopSummaryTitle: "배포가 중지되었습니다", stopSummaryResources: "해당 단계에서 생성 중이었을 가능성이 있는 리소스:",
+    stopSummaryResources: "중단할 때 만들던 리소스",
     stopSummaryStage: "진행 중이던 단계", stopSummaryNoStage: "진행 중이던 단계가 없습니다.",
     reviewPolicyOverrides: "Azure Policy 기반 배포 옵션",
     reviewPolicyOverridesHelp: "Azure Policy 할당 때문에 배포 명령에 아래 옵션이 추가됩니다. 계획을 승인하면 이 옵션도 함께 승인됩니다.",
@@ -1690,15 +1745,14 @@
     dbSelfHostedDesc: "Managed PG SKU가 제한된 리전에서도 사용할 수 있는 ACA 내부 TCP 컨테이너 또는 AKS StatefulSet(Managed Disk PVC)입니다.",
     dbPostgresFlex: "PostgreSQL Flexible Server (권장)", dbPostgresAks: "AKS 클러스터 내부 PostgreSQL (비프로덕션)",
     dbHelp: "pgvector 및 서비스별 최소 권한 역할이 분리된 관리형 PostgreSQL Flexible Server입니다.",
-    stageColTitle: "단계 (STAGE)", stageColTiming: "시작 ~ 완료 · 소요 시간", configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
+    configSummaryTitle: "✓ Azure 연결 및 설치 대상 요약",
     showConfigForm: "설정 상세 보기", hideConfigForm: "설정 상세 접기", backToDeploy: "← 설치 · 연결",
-    nextStepNote: "다음 단계: 언제든 Lifecycle Hub에서 바로 버전을 업데이트하거나, 중앙 자동 관리를 위해 AKS 에이전트를 연결할 수 있습니다.",
-    nextStepNoteAca: "다음 단계: 이 ACA 설치본은 설치 현황에 자동 기록되었습니다. 새 버전이 나오면 별도 AKS 에이전트 연결 없이 '이 환경 버전 업데이트'에서 바로 업데이트할 수 있습니다.",
-    nextDirectUpdate: "이 환경 버전 업데이트 (/deploy)",
-    readyNewInstall: "다른 환경 새로 설치",
-    nextEnrollAgent: "AKS 에이전트 연결 (/deploy)", nextInstallations: "설치 현황 보기",
+    
+    nextDirectUpdate: "버전 업데이트",
+    readyNewInstall: "다른 환경 설치",
+    nextEnrollAgent: "AKS 에이전트 연결", nextInstallations: "설치 현황 보기",
     guidedSummaryToggle: "고정 배포 세부 설정 · 비용 한도 보기",
-    advancedDiagToggle: "사전 점검 · 설치 중단 · 상세 안내",
+    advancedDiagToggle: "사전 점검 · 진단 · 상세 안내",
     setupStepsAria: "설치 단계", reviewTargetBlueprintAria: "배포 대상 요약",
     toolchainAria: "로컬 CLI 도구", logLevelFilterAria: "로그 수준 필터", wizardNavAria: "설치 마법사 단계 이동", modalSafeCloseNote: "창을 닫아도 진행 중인 Azure 배포는 유지됩니다.",
   };
@@ -1985,26 +2039,17 @@
     renderNetworkTestNow();
     renderPlanTime();
     renderLiveTail();
-    const hb = $("live-heartbeat");
-    if (hb) {
-      hb.hidden = !working;
-      if (working) {
-        const agoSec = observedAt ? Math.max(0, Math.floor((Date.now() - observedAt.getTime()) / 1000)) : 0;
-        const hbText = locale === "ko"
-          ? (agoSec <= 1 ? "실시간 진행 중 · 방금 갱신" : `실시간 진행 중 · ${agoSec}초 전 갱신`)
-          : (agoSec <= 1 ? "Live · just updated" : `Live · updated ${agoSec}s ago`);
-        setText("live-heartbeat-text", hbText);
-      }
-    }
+    if (working) setText("live-heartbeat", `· ${text("runUpdated")(observedAt ? Math.max(0, Math.floor((Date.now() - observedAt.getTime()) / 1000)) : 0)}`);
+    else if (status?.phase === "working") setText("live-heartbeat", `· ${text("disconnected")}`);
     if (liveTicking) {
       const execStarted = status?.execution?.started_at;
       if (typeof execStarted === "string" && execStarted && !status?.execution?.finished_at) {
         const liveStr = formatElapsedBetween(execStarted, null);
-        if (liveStr) setText("fact-elapsed", locale === "ko" ? `총 소요 ${liveStr}` : `elapsed ${liveStr}`);
+        if (liveStr) setText("fact-elapsed", text("runElapsed")(spoken(liveStr)));
       } else if (baseElapsedSeconds !== null && baseElapsedObservedMs > 0) {
         const delta = Math.max(0, Math.floor((Date.now() - baseElapsedObservedMs) / 1000));
         const liveStr = formatDurationSeconds(baseElapsedSeconds + delta);
-        setText("fact-elapsed", locale === "ko" ? `총 소요 ${liveStr}` : `elapsed ${liveStr}`);
+        setText("fact-elapsed", text("runElapsed")(spoken(liveStr)));
       }
       const stageList = $("provision-stages");
       if (stageList) {
@@ -2012,7 +2057,7 @@
         for (const dEl of liveDurs) {
           const iso = dEl.dataset.startedAt;
           if (!iso) continue;
-          const nextDur = formatElapsedBetween(iso, null);
+          const nextDur = spoken(formatElapsedBetween(iso, null));
           if (nextDur && dEl.textContent !== nextDur) {
             dEl.textContent = nextDur;
           }
@@ -2021,6 +2066,12 @@
       updateEstimates();
     }
   }
+  // "1m 42s" is read as "1분 42초" in Korean.
+  const spoken = time => locale === "ko" ? String(time || "").replace("h", "시간").replace("m", "분").replace("s", "초") : String(time || "");
+  // One element serves several screens, so it moves to the one that is open.
+  function place(id, slot) {
+    if ($(id).parentElement !== $(slot)) $(slot).append($(id));
+  }
   const networkTestRunning = () => status?.network_test?.job?.status === "running";
   // The console sits next to the stages, or inside the network test card while that test runs.
   function placeLiveConsole() {
@@ -2028,8 +2079,7 @@
     if (!box) return;
     const phase = status?.phase;
     const inTest = phase === "review" && networkTestRunning();
-    const stopped = Boolean(status?.execution) && ["failed", "blocked", "interrupted"].includes(phase);
-    box.hidden = !inTest && (!(phase === "working" || stopped) || $("stages-section").hidden);
+    box.hidden = !inTest && (!(phase === "working" || (status?.execution && runKind())) || $("stages-section").hidden);
     const home = $(inTest ? "network-log-slot" : "run-board");
     if (box.parentElement !== home) {
       home.append(box);
@@ -2047,7 +2097,7 @@
     $("live-console-tail").hidden = !live;
     const newest = hubLogs[hubLogs.length - 1];
     const ago = live && newest ? formatElapsedBetween(newest.timestamp, null) : "";
-    setText("live-console-age", ago ? text("liveLogLast")(ago) : "");
+    setText("live-console-age", ago ? text("liveLogLast")(spoken(ago)) : "");
     if (!live) return;
     let title = "", since = "";
     if (inTest) {
@@ -2061,7 +2111,8 @@
       since = prog.timings?.[prog.currentIdx]?.live_started_at || status?.execution?.started_at;
     }
     const elapsed = formatElapsedBetween(since, null);
-    setText("live-console-now", `${title}${elapsed ? ` · ${elapsed}` : ""}`);
+    setText("live-console-now", `${title}${elapsed ? ` · ${spoken(elapsed)}` : ""}`);
+    if (!inTest) setText("run-line-text", newest?.message || title);
   }
   function syncLiveTicker() {
     const shouldRun = !destroyed && connected && (status?.phase === "working" || status?.execution?.status === "still_running" || status?.phase === "review") && !isDocumentHidden();
@@ -2100,8 +2151,8 @@
     "Review this exact checkpoint before continuing.": "계획 생성이 완료되었습니다. 아래 '실제 계획 검토' 카드에서 확인 후 승인하세요.",
     "Setup configuration reset. Review the active target and choose AKS or ACA.": "설정이 초기화되었습니다. 현재 대상을 검토하고 AKS 또는 ACA를 선택하세요.",
     "No first-install configuration has been retained.": "저장된 설치 구성이 없습니다. 현재 구독을 검토하고 런타임을 선택해 시작하세요.",
-    "Retained installation exists. Explicitly resume to refresh plans and health.": "저장된 설치 구성이 있습니다. '작업 재개'를 눌러 진행하거나 '설정 초기화'로 다시 선택하세요.",
-    "Retained installation preserved. Resume to refresh its exact target, plans and health.": "저장된 설치 구성이 유지되고 있습니다. '작업 재개' 또는 '설정 초기화'를 선택하세요.",
+    "Retained installation exists. Explicitly resume to refresh plans and health.": "저장된 설치 구성이 있습니다. 이어서 진행하거나 설정을 초기화하세요.",
+    "Retained installation preserved. Resume to refresh its exact target, plans and health.": "저장된 설치 구성이 있습니다. 이어서 진행하거나 설정을 초기화하세요.",
     "Executor stopped. Inspect private traces and retained evidence before resuming.": "실행기가 중단되었습니다. 상태를 점검한 뒤 재개하거나 '설정 초기화'로 다시 시작하세요.",
     "Independent health and zero-change acceptance completed.": "독립 상태 점검 및 Terraform 무변경 검증이 모두 완료되었습니다. 아래 '콘솔 열기' 버튼을 눌러 배포된 FDAI 웹 콘솔에 접속하세요.",
     "Installation is not accepted. Inspect retained private evidence before resuming.": "설치 준비 완료를 검증하지 못했습니다. 저장된 상태를 점검한 뒤 명시적으로 재개하세요. 대상 또는 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 검토된 시작 옵션으로 다시 실행하세요.",
@@ -2296,7 +2347,7 @@
     const occupied = value.match(/^Existing FDAI resource groups already occupy region '([^']+)'/);
     if (occupied) return `선택한 '${occupied[1]}' 지역에서 사용할 수 있는 FDAI 워크로드 이름을 찾지 못했습니다. 사용하지 않는 테스트 리소스 그룹을 정리하거나, 설정을 초기화하고 Bootstrap을 다른 --region 옵션으로 다시 시작하세요.`;
     const stopped = value.match(/^Stage '([^']+)' stopped \(([^)]+)\)/);
-    if (stopped) return `'${stopped[1]}' 단계에서 일시 중단되었습니다 (사유: ${stopped[2]}). 아래 '작업 재개' 또는 '설정 초기화 (다시 선택)'를 선택하세요.`;
+    if (stopped) return `'${stopped[1]}' 단계에서 일시 중단되었습니다 (사유: ${stopped[2]}).`;
     for (const [enPrefix, koPrefix] of Object.entries(koStageDetails)) {
       if (value === enPrefix) return `${koPrefix}...`;
       if (value.startsWith(`${enPrefix} - elapsed `)) {
@@ -4105,7 +4156,7 @@
     stagePill.dataset.stage = isFinal ? "post-deploy" : "pre-deploy";
     stagePill.textContent = isFinal
       ? (isKo ? "최종 확정본 · 실측 IP/FQDN" : "Final · Observed IPs/FQDNs")
-      : (isKo ? "사전 협의용 · 배포 전 계획" : "Pre-deploy · Review Plan");
+      : runKind() ? text("wlUsed") : (isKo ? "사전 협의용 · 배포 전 계획" : "Pre-deploy · Review Plan");
     titleRow.append(titleEl, stagePill);
     const subEl = document.createElement("p");
     subEl.className = "wl-subtitle";
@@ -5340,77 +5391,26 @@
       runEstimateScope(status?.execution),
       runStartIso,
       runEndIso,
-      status?.last_failure_diagnosis?.is_handoff,
-      status?.last_failure_diagnosis?.category,
+      runKind(),
     ]);
     if (stageRenderKey === nextStageKey) return;
     stageRenderKey = nextStageKey;
-    const bar = $("provision-progress");
-    if (bar) {
-      bar.hidden = !hasRun;
-      if (hasRun) {
-        const curNum = Math.min(total, Math.max(1, prog.currentIdx + 1));
-        const curStage = catalog[Math.max(0, prog.currentIdx)] || catalog[0];
-        const curTitle = locale === "ko" ? curStage.koTitle : curStage.enTitle;
-        const pct = total > 0 ? Math.min(100, Math.round((prog.completedCount / total) * 1000) / 10) : 0;
-        const stepKey = status?.phase === "working" ? "stageNow" : prog.failedCount > 0 ? "stageStopped" : pct >= 100 ? "stageDone" : "";
-        setText("stage-progress-step", [stepKey && text(stepKey), text("stageOf")(curNum, total)].filter(Boolean).join(" · "));
-        setText("stage-progress-label", curTitle);
-        setText("stage-progress-percent", `${pct.toFixed(1)}%`);
-        if ($("deploy-sub-meta")) {
-          const runtimeLabel = effectiveRuntime === "aks" ? "AKS" : "ACA";
-          const metaParts = [];
-          if (effectiveRegion) metaParts.push(effectiveRegion);
-          if (tel?.ops_rg && tel?.dev_rg) metaParts.push(`${tel.ops_rg} / ${tel.dev_rg}`);
-          else if (status?.execution?.resource_group) metaParts.push(status.execution.resource_group);
-          if (effectiveRuntime) metaParts.push(runtimeLabel);
-          if (typeof status?.target_subscription_id === "string" && status.target_subscription_id) {
-            metaParts.push(`${text("targetSubscription")}: ${status.target_subscription_id}`);
-          }
-          if (runStartIso && runEndIso) metaParts.push(`${formatIsoHms(runStartIso)} ~ ${formatIsoHms(runEndIso)}`);
-          setText("deploy-sub-meta", metaParts.join(" · "));
-        }
-        const meter = $("provision-meter");
-        const isWorkingMeter = status?.phase === "working";
-        if (meter) {
-          const isHandoffMeter = Boolean(status?.last_failure_diagnosis?.is_handoff || ["rbac_role_assignment_denied", "entra_app_permission_denied", "azure_provider_registration_denied", "azure_rg_creation_denied"].includes(status?.last_failure_diagnosis?.category));
-          meter.className = `provision-meter${isWorkingMeter ? " is-working" : ""}${isHandoffMeter ? " is-handoff" : (["failed", "blocked"].includes(status?.phase) ? " is-failed" : "")}${status?.phase === "ready" && status?.deployment_ready ? " is-done" : ""}`;
-          meter.style.setProperty("--stages", String(total));
-          meter.style.setProperty("--current", String(Math.min(total - 1, prog.completedCount)));
-          meter.setAttribute("aria-valuenow", String(pct));
-        }
-        if ($("stage-live-spinner")) $("stage-live-spinner").hidden = !isWorkingMeter;
-        const fill = $("stage-progress-fill");
-        if (fill) {
-          fill.dataset.completed = String(total > 0 ? Math.round((prog.completedCount / total) * 15) : 0);
-          fill.style.width = `${pct}%`;
-        }
-        $("fact-complete").replaceChildren();
-        const cStrong = document.createElement("strong"); cStrong.textContent = String(prog.completedCount);
-        $("fact-complete").append(cStrong, locale === "ko" ? " 완료" : " complete");
-        $("fact-active").replaceChildren();
-        const isBlockedPhase = status?.phase === "blocked";
-        if (prog.failedCount > 0 && prog.activeCount === 0) {
-          const fStrong = document.createElement("strong"); fStrong.textContent = String(prog.failedCount);
-          $("fact-active").append(
-            fStrong,
-            locale === "ko"
-              ? (isBlockedPhase ? " 조치 필요" : status?.phase === "interrupted" ? " 중단" : " 실패")
-              : (isBlockedPhase ? " blocked" : status?.phase === "interrupted" ? " interrupted" : " failed"),
-          );
-        } else {
-          const aStrong = document.createElement("strong"); aStrong.textContent = String(prog.activeCount);
-          $("fact-active").append(aStrong, locale === "ko" ? (status?.phase === "review" ? " 승인 대기" : " 진행 중") : " active");
-        }
-        $("fact-queued").replaceChildren();
-        const qStrong = document.createElement("strong"); qStrong.textContent = String(prog.queuedCount);
-        $("fact-queued").append(qStrong, locale === "ko" ? " 남은 단계" : " remaining");
-        const elapsedStr = isLiveElapsed ? prog.elapsed : (tel?.total_duration || prog.elapsed);
-        baseElapsedSeconds = parseDurationToSeconds(elapsedStr);
-        baseElapsedObservedMs = observedAt ? observedAt.getTime() : Date.now();
-        setText("fact-elapsed", elapsedStr ? (locale === "ko" ? `총 소요 ${elapsedStr}` : `elapsed ${elapsedStr}`) : "");
-      }
-    }
+    const at = Math.min(total, Math.max(1, prog.currentIdx + 1));
+    const current = catalog[Math.max(0, prog.currentIdx)] || catalog[0];
+    setText("stage-progress-step", text("stageOf")(at, total));
+    setText("stage-progress-label", locale === "ko" ? current.koTitle : current.enTitle);
+    const elapsedStr = isLiveElapsed ? prog.elapsed : (tel?.total_duration || prog.elapsed);
+    baseElapsedSeconds = parseDurationToSeconds(elapsedStr);
+    baseElapsedObservedMs = observedAt ? observedAt.getTime() : Date.now();
+    setText("fact-elapsed", elapsedStr ? text("runElapsed")(spoken(elapsedStr)) : "");
+    const meter = $("provision-meter");
+    meter.setAttribute("aria-valuemax", String(total));
+    meter.setAttribute("aria-valuenow", String(prog.completedCount));
+    meter.replaceChildren(...prog.states.map(state => {
+      const cell = document.createElement("i");
+      cell.dataset.state = ["completed", "skipped", "repaired"].includes(state) ? "done" : ["active", "waiting"].includes(state) ? "now" : "";
+      return cell;
+    }));
     const summaryText = prog.failedCount > 0
       ? (locale === "ko"
           ? `전체 ${total}단계 중 ${prog.completedCount}단계 완료 · ${prog.failedCount}단계 ${status?.phase === "blocked" ? "조치 필요" : status?.phase === "interrupted" ? "중단" : "실패"} · ${prog.queuedCount}단계 남음`
@@ -5428,90 +5428,41 @@
     const labels = stageStateLabels[locale === "ko" ? "ko" : "en"];
     const liveInstall = status?.execution?.dry_run === false;
     const estimateScope = runEstimateScope(status?.execution);
-    const rows = catalog.map((stage, idx) => {
-      const st = prog.states[idx];
-      const timing = timings[idx] || null;
+    const stopWord = text("runWord")[runKind()] || "";
+    list.replaceChildren(...catalog.map((stage, idx) => {
+      const st = prog.states[idx], timing = timings[idx] || null;
       const estimate = liveInstall && ["active", "pending"].includes(st) ? stageEstimateSeconds(stage.id, estimateScope) : null;
-      const li = document.createElement("li");
-      li.className = `provision-stage provision-stage--${st}`;
+      const part = (tag, name, value) => {
+        const el = document.createElement(tag);
+        el.className = name;
+        el.textContent = value;
+        return el;
+      };
+      const li = part("li", `provision-stage provision-stage--${st}`, "");
       if (idx === prog.currentIdx) li.setAttribute("aria-current", "step");
-      const num = document.createElement("span");
-      num.className = "provision-stage-index";
-      num.textContent = String(idx + 1).padStart(2, "0");
-      const body = document.createElement("div");
-      body.className = "provision-stage-body";
-      const title = document.createElement("strong");
-      title.className = "provision-stage-title";
-      title.textContent = locale === "ko" ? stage.koTitle : stage.enTitle;
-      const desc = document.createElement("span");
-      desc.className = "provision-stage-desc";
-      desc.textContent = locale === "ko" ? stage.koDesc : stage.enDesc;
-      body.append(title, desc);
-      const right = document.createElement("div");
-      right.className = "stage-right";
-      if (timing && (timing.start_time || timing.end_time)) {
-        const tSpan = document.createElement("span");
-        tSpan.className = "stage-timing";
-        if (timing.start_time && timing.end_time) {
-          tSpan.textContent = timing.start_time === timing.end_time
-            ? timing.end_time
-            : `${timing.start_time} ~ ${timing.end_time}`;
-        } else if (timing.end_time) {
-          tSpan.textContent = timing.end_time;
-        } else {
-          tSpan.textContent = st === "active" ? text("startedAt")(timing.start_time) : `${timing.start_time} ~ --:--:--`;
-        }
-        right.append(tSpan);
-      }
-      if (timing && (timing.duration || timing.live_started_at)) {
-        const dSpan = document.createElement("span");
-        dSpan.className = "stage-dur";
-        dSpan.textContent = timing.duration || "0s";
-        if (timing.live_started_at) {
-          dSpan.dataset.startedAt = timing.live_started_at;
-        }
-        right.append(dSpan);
+      const mark = part("span", "launch-mark", "");
+      mark.setAttribute("aria-hidden", "true");
+      const time = part("span", "stage-time", "");
+      if (timing?.start_time) time.title = `${timing.start_time} ~ ${timing.end_time || "--:--:--"}`;
+      const stopped = ["failed", "blocked", "interrupted"].includes(st);
+      const dur = stopped || st === "skipped" ? null : timing?.live_started_at ? (timing.duration || "0s") : timing?.duration;
+      // A time says that a stage ran. Without one, or for a screen reader, the state is a word.
+      time.append(part("span", dur || (estimate !== null && !stopped) ? "sr-only" : "provision-stage-state", (stopped && stopWord) || labels[st] || st));
+      if (dur) {
+        const dSpan = part("span", "stage-dur", spoken(dur));
+        if (timing.live_started_at) dSpan.dataset.startedAt = timing.live_started_at;
+        time.append(" ", dSpan);
       }
       if (estimate !== null) {
-        const eSpan = document.createElement("span");
-        eSpan.className = "stage-est";
-        eSpan.textContent = text("estAbout")(roundMinutes(estimate));
+        const eSpan = part("span", "stage-est", text("estAbout")(roundMinutes(estimate)));
         if (st === "active" && timing?.live_started_at) {
           eSpan.dataset.startedAt = timing.live_started_at;
           eSpan.dataset.seconds = String(estimate);
         }
-        right.append(eSpan);
+        time.append(" ", eSpan);
       }
-      const pill = document.createElement("span");
-      pill.className = "provision-stage-state";
-      pill.textContent = labels[st] || st;
-      if (st === "active" && status?.phase === "working") pill.prepend(activityDots());
-      right.append(pill);
-      li.append(num, body, right);
+      li.append(mark, part("span", "provision-stage-title", locale === "ko" ? stage.koTitle : stage.enTitle), time);
       return li;
-    });
-    list.replaceChildren(...stageGroups(total, prog.states).map((group, i) => {
-      const box = document.createElement("div");
-      box.className = `stage-group stage-group--${group.state}`;
-      const head = document.createElement("div");
-      head.className = "stage-group-head";
-      const badge = document.createElement("span");
-      badge.className = "stage-group-num";
-      badge.setAttribute("aria-hidden", "true");
-      badge.textContent = group.state === "completed" ? "✓" : String(i + 1);
-      const title = document.createElement("strong");
-      title.id = `stage-group-${i + 1}`;
-      title.textContent = locale === "ko" ? group.ko : group.en;
-      const meta = document.createElement("span");
-      meta.className = "stage-group-meta";
-      meta.textContent = `${group.done}/${group.count}`;
-      head.append(badge, title, meta);
-      const stages = document.createElement("ol");
-      stages.className = "stage-group-list";
-      stages.setAttribute("aria-labelledby", title.id);
-      stages.append(...rows.slice(group.from, group.to + 1));
-      box.append(head, stages);
-      return box;
     }));
     updateEstimates();
   }
@@ -5565,7 +5516,6 @@
     const active = status?.phase === "working" || status?.phase === "review";
     const fresh = available && !active && (!status?.request_id || status?.phase === "ready");
     const recovery = ["failed", "blocked", "interrupted", "unverified"].includes(status?.phase);
-    const abortable = ["working", "review", "unverified", "failed", "blocked"].includes(status?.phase);
     const hasAccounts = Array.isArray(status?.accounts) && status.accounts.length > 0;
     const activeAccount = hasAccounts ? status.accounts[0] : null;
     const activeIsMi = isManagedIdentityAccount(activeAccount);
@@ -5647,7 +5597,8 @@
       $("kill-orphan-confirm-submit").disabled = !available || !orphan.canKill ||
         ($("kill-orphan-confirm-input")?.value.trim() || "") !== "STOP";
     }
-    if ($("abort-bootstrap")) $("abort-bootstrap").disabled = !available || !abortable;
+    for (const id of ["abort-bootstrap", "abort-confirm-submit"]) $(id).disabled = !available || runKind() !== "running";
+    $("recovery-edit").disabled = !available || active || orphan.stillRunning;
   }
   let lastStopSummary = null;
   let activeStep = 1;
@@ -5744,6 +5695,17 @@
     setText("approve", text(fails ? "deployAnyway" : net.needsAck ? "approveUntested" : "approveLive"));
   }
   // The open plan and the result of its Dry Run are one screen, so nothing moves after a Dry Run.
+  function renderTargetSummary(source, net) {
+    const range = source.vnet_cidr || net.vnetCidr, names = text("sumRange");
+    const mode = source.network_access_mode || "public";
+    setText("launch-place", `${$("review-target-rg").textContent} · ${$("review-target-region").textContent}`);
+    setText("launch-network", mode === "public" ? names.public : [range || names.none, names[source.egress_mode]].filter(Boolean).join(" · "));
+    setText("launch-version", $("review-target-edition").textContent);
+    setText("launch-subscription", source.subscription_name || source.subscription_id || targetSubscription()?.name || "-");
+    const rules = Array.isArray(launchWhitelist?.rules) ? launchWhitelist.rules.length : 0;
+    $("review-whitelist-row").hidden = rules === 0;
+    setText("review-whitelist-count", text("refRules")(rules));
+  }
   function renderLaunch() {
     const review = status?.phase === "review" ? status.review : null;
     const afterDryRun = isDryRunSuccess(status);
@@ -5774,20 +5736,12 @@
     $("expired").hidden = !launchWasExpired;
     setText("expired-keep", text(net.passed || net.checks.length ? "planExpiredKeepTest" : "planExpiredKeep"));
     setText("replan", text(launchPreparing === "replan" ? "dryRunLivePreparing" : "replan"));
-    const range = source.vnet_cidr || net.vnetCidr, names = text("sumRange");
-    const mode = source.network_access_mode || "public";
-    setText("launch-place", `${state.target.rg} · ${state.target.region}`);
-    setText("launch-network", mode === "public" ? names.public : [range || names.none, names[source.egress_mode]].filter(Boolean).join(" · "));
-    setText("launch-version", $("review-target-edition").textContent);
-    setText("launch-subscription", state.target.sub);
+    renderTargetSummary(source, net);
     setText("checks-note", launchWasExpired || net.running || state.fails || !liveExecutionEnabled() || state.dryRunDone ? "" : text(net.passed || !net.visible ? "checksSkipDry" : "checksSkipAll"));
     renderPrerequisites(needs);
     renderNetworkTest(state);
     renderDryRunRow(state);
     renderDeployCard(state);
-    const rules = Array.isArray(launchWhitelist?.rules) ? launchWhitelist.rules.length : 0;
-    $("review-whitelist-row").hidden = rules === 0;
-    setText("review-whitelist-count", text("refRules")(rules));
     renderPlanTime();
   }
   // Starts a test, a Dry Run or a deployment. A finished Dry Run used up its plan, so the same values
@@ -5889,6 +5843,8 @@
     userNavStep = targetStep;
     activeStep = targetStep;
     updateStepper(phase);
+    renderRun(runKind());
+    placeLiveConsole();
     controls();
     return true;
   }
@@ -6189,25 +6145,170 @@
       if (!orphan.canKill && $("kill-orphan-confirm-panel")) $("kill-orphan-confirm-panel").hidden = true;
     }
     if (lastStopSummary && ["working", "ready", "idle", "review"].includes(status?.phase)) lastStopSummary = null;
-    const box = $("stop-summary-box");
-    if (!box) return;
     const view = recoveryVisible ? describeStopSummary(lastStopSummary, locale) : null;
-    box.hidden = !view;
+    $("stop-summary-box").hidden = !view;
     if (!view) return;
     setText("stop-summary-stage", view.stage
       ? `${text("stopSummaryStage")}: ${view.stage}${view.resourceGroup ? ` · RG ${view.resourceGroup}` : ""}`
       : text("stopSummaryNoStage"));
-    const list = $("stop-summary-resources");
-    if (list) {
-      list.hidden = view.resources.length === 0;
-      list.replaceChildren(...view.resources.map(r => {
-        const li = document.createElement("li");
-        li.textContent = r;
+    $("stop-summary-resources").hidden = view.resources.length === 0;
+    $("stop-summary-resources").replaceChildren(...view.resources.map(r => {
+      const li = document.createElement("li");
+      li.textContent = r;
+      return li;
+    }));
+    setText("stop-summary-guidance", view.guidance);
+  }
+  let handoffTried = false, lastRunKind = null;
+  function closeAbortPanel() {
+    $("abort-confirm-panel").hidden = true;
+    $("abort-bootstrap").hidden = false;
+  }
+  const isHandoffDiagnosis = diag => Boolean(diag && typeof diag === "object" && (diag.is_handoff === true ||
+    ["rbac_role_assignment_denied", "entra_app_permission_denied", "azure_provider_registration_denied", "azure_rg_creation_denied"].includes(diag.category)));
+  // What the screen shows after an installation started. "" means that there is no installation to show.
+  function runKind() {
+    const phase = status?.phase, exec = status?.execution;
+    if (isDryRunSuccess(status)) return "";
+    if (phase === "working") return exec && status.action !== "bind_hub_entra" && (exec.status === "running" || ["install", "resume"].includes(status.action)) ? "running" : "";
+    if (phase === "ready") return status.deployment_ready === true ? "done" : "";
+    if (!["failed", "blocked", "interrupted", "unverified"].includes(phase)) return "";
+    if (exec?.status === "still_running") return "orphan";
+    if (["blocked", "failed"].includes(phase) && isHandoffDiagnosis(status.last_failure_diagnosis)) return "handoff";
+    const byOperator = ["operator_aborted", "operator_cancelled", "orphan_process_terminated"];
+    return byOperator.includes(status.error_code) || byOperator.includes(exec?.error_code) ? "stopped" : "failed";
+  }
+  // `at` is the stage that runs or stopped, `from` is the stage that a resume starts with. 0 means unknown.
+  function runPosition() {
+    const prog = resolveStageProgress(), saved = status?.telemetry?.resume_checkpoint;
+    const ckpt = saved?.can_resume_in_place ? saved : null;
+    const from = prog.catalog.findIndex(stage => stage.id === ckpt?.resume_from_stage) + 1;
+    const started = prog.currentIdx >= 0;
+    return { ckpt, from, total: prog.catalog.length, at: started ? prog.currentIdx + 1 : from, done: started ? prog.completedCount : Number(ckpt?.completed_count || 0) };
+  }
+  // An installation keeps its own target, also after the form changed.
+  function runTarget() {
+    const exec = status?.execution || {}, profile = status?.guided_profile || {}, decision = status?.last_decision || {};
+    const own = {};
+    for (const key of ["resource_group", "region", "runtime_platform", "database_placement"]) {
+      const value = exec[key] || (status?.phase === "ready" ? decision[key] : "");
+      if (value) own[key] = value;
+    }
+    return { ...profile, ...own };
+  }
+  function runFacts() {
+    const exec = status?.execution, tel = status?.telemetry;
+    const finished = exec?.finished_at || "";
+    return { at: formatClock(finished), took: spoken(finished ? formatElapsedBetween(exec.started_at, finished) : tel?.total_duration || "") };
+  }
+  function renderRun(kind) {
+    const exec = status?.execution || null, dry = exec?.dry_run === true, unverified = status?.phase === "unverified";
+    const { at, done, total, from } = runPosition(), facts = runFacts(), heads = text("runHead");
+    const onStep4 = kind === "done" && activeStep === 4;
+    const layout = $("wizard-layout");
+    layout.dataset.run = kind;
+    layout.dataset.statusHidden = String(Boolean(kind) && !status?.bind_execution);
+    const home = !kind ? "review" : onStep4 ? "ready" : "run";
+    place("launch-summary", `${home}-summary-slot`);
+    place("launch-refs", `${home}-refs-slot`);
+    place("run-board", onStep4 ? "ready-board-slot" : "run-board-slot");
+    $("launch-summary").hidden = ["failed", "handoff", "orphan"].includes(kind);
+    $("advanced-diag-details").hidden = Boolean(kind);
+    $("run-head").hidden = !kind;
+    const failed = unverified ? heads.unverified : at ? heads[dry ? "failedDry" : "failed"](at) : heads.failedPlain;
+    setText("run-heading", { running: heads[dry ? "workingDry" : "working"], stopped: heads[dry ? "stoppedDry" : "stopped"], failed }[kind] || heads[kind] || "");
+    if (kind && lastRunKind !== null && kind !== lastRunKind) {
+      const top = $(onStep4 ? "ready-heading" : "run-head").getBoundingClientRect().top;
+      if (top < 0 || top > window.innerHeight * 0.6) $(onStep4 ? "ready-heading" : "run-head").scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+    lastRunKind = kind;
+    setText("run-meta", kind === "running" ? text(dry ? "runKeepsDry" : "runKeeps") : kind === "done" ? text("readyFinished")(facts.at, facts.took)
+      : [at > 0 && text("runDone")(done, total), kind !== "orphan" && facts.took, dry && text("runNoChange")].filter(Boolean).join(" · "));
+    $("run-now").hidden = kind !== "running";
+    if (kind !== "running") closeAbortPanel();
+    setText("abort-bootstrap", text(dry ? "runStopDry" : "runStop"));
+    setText("abort-ask-title", text(dry ? "runStopAskDry" : "runStopAsk"));
+    setText("abort-ask-text", dry ? text("runStopTextDry") : text("runStopText")(at));
+    setText("abort-confirm-submit", text(dry ? "runStopDry" : "runStop"));
+    setText("abort-confirm-cancel", text(dry ? "runKeepDry" : "runKeep"));
+    $("ready-record").hidden = !onStep4;
+    setText("ready-record-note", text("readyRecordNote")(done));
+    setText("ready-meta", text("readyFinished")(facts.at, facts.took));
+    $("review-planned-help").hidden = Boolean(kind);
+    setText("review-planned-heading", text(kind === "done" ? "refCreated" : "reviewPlannedHeading"));
+  }
+  // One card says why the installation stopped and how to continue. Everything else is below it.
+  function renderStopCard(kind, adjustable) {
+    const card = $("failure-diagnosis-card"), exec = status?.execution || null, dry = exec?.dry_run === true;
+    const diag = ["failed", "handoff"].includes(kind) && status.last_failure_diagnosis?.category ? status.last_failure_diagnosis : null;
+    const { ckpt, from, done, at, total } = runPosition();
+    card.hidden = !["failed", "handoff", "stopped"].includes(kind);
+    if (kind !== "handoff") handoffTried = false;
+    if (card.hidden) return;
+    card.dataset.kind = kind === "handoff" || (kind === "failed" && dry) ? "note" : kind === "stopped" ? "ok" : "fail";
+    const command = kind === "handoff" && typeof diag.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
+    const verified = status.handoff_verification;
+    const resume = kind === "stopped" ? text(dry ? "resumeDry" : "resumeStopped") : command ? text("resumeUnchecked")
+      : dry ? text("resumeDry") : from ? text("resumeFrom")(from) : text("resume");
+    setText("resume", resume);
+    $("resume").hidden = adjustable || Boolean(command && !handoffTried && !verified);
+    $("resume").classList.toggle("secondary", Boolean(command));
+    $("verify-handoff-btn").hidden = !command;
+    $("verify-handoff-btn").disabled = pending;
+    setText("verify-handoff-btn", text(pending && pendingAction === "verify_handoff" ? "verifyingHandoff" : "verifyHandoff"));
+    $("recovery-edit").hidden = kind !== "failed";
+    // The guidance of the Hub names the button that continues.
+    const localized = key => (locale === "ko" && diag?.[`${key}_ko`]) || diag?.[key] || "";
+    const guidance = withButtonName(localized("remediation"), command ? text("verifyHandoff") : adjustable ? $("apply-recovery-continue").textContent : resume, locale);
+    const title = kind === "stopped" ? (dry ? text("stoppedTitleDry") : text("stoppedTitle")(from))
+      : failureTitle(diag?.category || exec?.error_code || status.error_code, locale) || text(status.phase === "unverified" ? "failUnverified" : "failPlain");
+    setText("failure-diag-heading", title);
+    const wait = describeStopSummary(lastStopSummary, locale)?.waitSecs;
+    const words = kind === "stopped" ? [text(dry ? "runStopTextDry" : "stoppedCost"), !dry && wait && text("stoppedWait")(wait)]
+      : command ? [text("handoffWaits")(at), done > 0 && text("handoffKeeps")(done)]
+      : diag ? [guidance.startsWith(`${title}. `) ? guidance.slice(title.length + 2) : guidance]
+      : [localizeMessage(status.message), bootstrapErrorMessage(status.error_code, locale)];
+    setText("failure-diag-text", words.filter(Boolean).join(" "));
+    const hint = failureCategoryHint(diag?.category, locale);
+    $("failure-diag-category-hint").hidden = !hint;
+    setText("failure-diag-category-hint", hint || "");
+    const upgraded = ckpt?.hub_upgraded_since_checkpoint && ckpt.saved_hub_build_sha && ckpt.current_hub_build_sha;
+    const restored = upgraded ? text("runUpgraded")(ckpt.saved_hub_build_sha, ckpt.current_hub_build_sha) : ckpt?.persisted_across_restart && text("runRestored");
+    const detail = [!command && !dry && ckpt && done > 0 && done < total && text("runSkips")(done), restored].filter(Boolean).join(" ");
+    $("resume-checkpoint-detail").hidden = !detail;
+    setText("resume-checkpoint-detail", detail);
+    $("failure-wrong-role-note").hidden = !localized("handoff_wrong_role_note");
+    setText("failure-wrong-role-note", localized("handoff_wrong_role_note"));
+    $("failure-handoff-box").hidden = !command;
+    setText("failure-handoff-code", command);
+    setText("failure-handoff-role-title", localized("handoff_role") ? text("handoffRole")(localized("handoff_role")) : "");
+    $("failure-entra-recovery-box").hidden = diag?.category !== "entra_app_permission_denied";
+    if (document.activeElement !== $("recovery-entra-app-id")) $("recovery-entra-app-id").value = ($("console-entra-app-id")?.value || "").trim();
+    const checked = kind === "handoff" && Array.isArray(verified?.items);
+    $("handoff-verify-panel").hidden = !checked;
+    if (checked) {
+      $("handoff-verify-panel").dataset.verified = String(Boolean(verified.verified));
+      setText("handoff-verify-summary", withButtonName((locale === "ko" && verified.summary_ko) || verified.summary, resume, locale));
+      $("handoff-verify-list").replaceChildren(...verified.items.map(item => {
+        const li = document.createElement("li"), name = document.createElement("span"), tag = document.createElement("span");
+        li.className = "handoff-verify-item";
+        li.dataset.verified = String(Boolean(item.verified));
+        name.textContent = `${item.verified ? "✓" : "○"} ${item.label || ""}`;
+        tag.className = "handoff-tag";
+        tag.textContent = item.required ? (locale === "ko" ? "필수" : "required") : (locale === "ko" ? "선택" : "optional");
+        li.append(name, tag);
         return li;
       }));
     }
-    if ($("stop-summary-resources-label")) $("stop-summary-resources-label").hidden = view.resources.length === 0;
-    setText("stop-summary-guidance", view.guidance);
+    const error = typeof diag?.error_detail === "string" ? diag.error_detail.trim() : "";
+    const more = $("failure-more"), moreKey = JSON.stringify([kind, error, command]);
+    more.hidden = !error && !command;
+    if (more.dataset.key !== moreKey) { more.dataset.key = moreKey; more.open = Boolean(error) && !command; }
+    setText("failure-more-title", text(command ? "moreGuidance" : "failureErrorDetailTitle"));
+    $("failure-more-text").hidden = !command;
+    setText("failure-more-text", command ? guidance : "");
+    $("failure-error-detail-code").hidden = !error;
+    setText("failure-error-detail-code", error);
   }
   function render() {
     const phase = status.phase;
@@ -6226,15 +6327,7 @@
       status?.execution?.status === "failed" &&
       ["blocked", "failed"].includes(phase)
     );
-    const isHandoffPause = Boolean(
-      diagInfo && typeof diagInfo === "object" && (
-        diagInfo.is_handoff === true ||
-        diagInfo.category === "rbac_role_assignment_denied" ||
-        diagInfo.category === "entra_app_permission_denied" ||
-        diagInfo.category === "azure_provider_registration_denied" ||
-        diagInfo.category === "azure_rg_creation_denied"
-      ) && ["blocked", "failed"].includes(phase)
-    );
+    const kind = runKind(), isHandoffPause = kind === "handoff";
     // A dry run also stops for other reasons than a policy, such as an older version or another network mode.
     const dryRunKey = (policyKey, otherKey) => diagInfo?.category === "azure_policy_denied" ? policyKey : otherKey;
     const phaseKey = phase === "review" ? "reviewPhase" :
@@ -6252,7 +6345,7 @@
     $("request-id").textContent = status.request_id || "-";
     $("action-name").textContent = status.action || "-";
     $("error-row").hidden = !status.error_code;
-    $("error-code").textContent = status.error_code || "";
+    $("error-code").textContent = [status.error_code, diagInfo?.category].filter(Boolean).filter((code, i, all) => all.indexOf(code) === i).join(" · ");
     const targetSubId = typeof status.target_subscription_id === "string" ? status.target_subscription_id : "";
     if ($("target-sub-row")) {
       $("target-sub-row").hidden = !targetSubId;
@@ -6275,7 +6368,8 @@
     }
     const review = phase === "review" ? status.review : null;
     const nextKey = review ? JSON.stringify([status.request_id, review, locale])
-      : isDryRunResult ? JSON.stringify([status.request_id, status.guided_profile, locale]) : "";
+      : isDryRunResult ? JSON.stringify([status.request_id, status.guided_profile, locale])
+      : kind ? JSON.stringify([status.request_id, runTarget(), locale]) : "";
     if (nextKey && reviewKey !== nextKey) {
       if (review) {
         $("review-title").textContent = localizeReviewTitle(review.title);
@@ -6288,12 +6382,14 @@
           return item;
         }));
       }
-      renderReviewTargetBlueprint(review);
+      renderReviewTargetBlueprint(review || (kind ? { target: runTarget() } : null));
     }
     $("review-tech-details").hidden = !review;
     const newReview = Boolean(review) && !reviewKey.startsWith(JSON.stringify([status.request_id, review]).slice(0, -1));
     if (newReview) launchAsk = "";
     renderLaunch();
+    if (kind) renderTargetSummary(runTarget(), networkTestView(status.network_test));
+    renderRun(kind);
     if (newReview && !launchPreparing) $("review-heading").focus();
     placeLiveConsole();
     reviewKey = nextKey;
@@ -6318,6 +6414,9 @@
       }
     }
     $("recovery-section").hidden = !recovery && !(ready && !url && !notesInsteadOfUrl);
+    const aside = Boolean(kind) && !$("recovery-section").hidden;
+    place("request-meta", aside ? "recovery-request-slot" : "request-meta-home");
+    place("diagnostics-section", aside ? "recovery-diag-slot" : "diagnostics-home");
     renderOrphanAndStopSummary(recovery);
     $("console-link").removeAttribute("href");
     $("console-link").hidden = !url;
@@ -6326,13 +6425,16 @@
       $("console-origin-text").textContent = url || "";
     }
     const access = privateAccess(ready ? status.message : "", url);
-    setText("ready-help", text(access.isPrivate ? "readyHelpPrivate" : "readyHelp"));
+    const mode = status?.guided_profile?.network_access_mode || "public";
+    const cidrs = String(status?.guided_profile?.console_allowed_cidrs || "").trim();
+    const isHubReady = status?.guided_profile?.install_target === "lifecycle-hub";
+    const limited = Boolean(ready && !isHubReady && mode === "private-backends" && cidrs);
+    setText("ready-help", access.isPrivate || mode === "full-private" ? text("readyOpenPrivate") : limited ? text("readyOpenAllowed")(cidrs) : text("readyOpenPublic"));
     $("console-private-dns").hidden = !url || !access.isPrivate;
     setText("console-private-zone", access.zone);
     $("console-private-zone").hidden = !access.zone;
     if ($("copy-console-url")) $("copy-console-url").hidden = !url;
     if (url) $("console-link").href = url;
-    const isHubReady = status?.guided_profile?.install_target === "lifecycle-hub";
     if ($("console-link")) {
       $("console-link").textContent = text(isHubReady ? "openLifecycleHub" : "openConsole");
     }
@@ -6346,19 +6448,7 @@
       const readyRg = status?.last_decision?.resource_group || status?.guided_profile?.effective_resource_group || status?.guided_profile?.resource_group || "";
       const readyRtRaw = (status?.last_decision?.runtime_platform || status?.guided_profile?.runtime_platform || "container-apps").toLowerCase();
       const readyIsAks = readyRtRaw === "aks";
-      const readyRegion = status?.last_decision?.region || status?.guided_profile?.region || "";
-      const readyVersion = status?.last_decision?.release_version || status?.guided_profile?.release_version || "";
       const readyChannel = status?.last_decision?.release_channel || status?.guided_profile?.release_channel || "RELEASE";
-      if ($("ready-deploy-meta")) {
-        const parts = [
-          readyRg ? `RG: ${readyRg}` : "",
-          readyIsAks ? "AKS" : "ACA",
-          readyRegion,
-          readyVersion ? `v${String(readyVersion).replace(/^v/i, "")}` : "",
-        ].filter(Boolean);
-        $("ready-deploy-meta").textContent = parts.join(" · ");
-        $("ready-deploy-meta").hidden = parts.length === 0;
-      }
       if ($("next-direct-update")) {
         const qs = new URLSearchParams({ mode: "upgrade" });
         if (readyRg) qs.set("rg", readyRg);
@@ -6368,11 +6458,6 @@
       if ($("next-enroll-agent")) {
         $("next-enroll-agent").hidden = !readyIsAks;
       }
-      if ($("next-step-note")) {
-        $("next-step-note").textContent = text(readyIsAks ? "nextStepNote" : "nextStepNoteAca");
-      }
-    } else if ($("ready-deploy-meta")) {
-      $("ready-deploy-meta").hidden = true;
     }
     if ($("console-dns-link")) {
       const dnsLinkCli = ready && !isHubReady ? status?.console_dns_link_cli || "" : "";
@@ -6388,28 +6473,30 @@
         const signInSetup = ownerHandoff.app_setup_required === true;
         const hint = ownerHandoff.grant_cli.includes("<USER_OBJECT_ID>") ? ` ${text("consoleOwnerPlaceholderHint")}` : "";
         $("console-owner-handoff-heading").textContent = text(signInSetup ? "consoleSignInSetupTitle" : "consoleOwnerHandoffTitle");
-        $("console-owner-handoff-badge").textContent = text(signInSetup ? "consoleSignInSetupBadge" : "consoleOwnerHandoffBadge");
         $("console-owner-handoff-desc").textContent = text(signInSetup ? "consoleSignInSetupDesc" : "consoleOwnerHandoffDesc") + hint;
       }
     }
     if ($("console-ip-allowlist-notice-section")) {
-      const activeNetMode = status?.guided_profile?.network_access_mode || "public";
-      const activeCidrs = String(status?.guided_profile?.console_allowed_cidrs || "").trim();
-      const showIpAllowlist = Boolean(ready && !isHubReady && activeNetMode === "private-backends" && activeCidrs);
-      $("console-ip-allowlist-notice-section").hidden = !showIpAllowlist;
-      if (showIpAllowlist && $("console-ip-allowlist-cli")) {
+      $("console-ip-allowlist-notice-section").hidden = !limited;
+      setText("console-ip-allowlist-count", cidrs);
+      if (limited) {
         const rgName = status?.guided_profile?.effective_resource_group || status?.guided_profile?.resource_group || "<RESOURCE_GROUP>";
         const planned = Array.isArray(status?.guided_profile?.planned_resources) ? status.guided_profile.planned_resources : [];
         const caConsole = planned.find(r => r && r.key === "ca_console")?.name || "<CONSOLE_CONTAINER_APP>";
         const isAks = status?.guided_profile?.runtime_platform === "aks";
         const subFlag = targetSubscription() ? ` --subscription "${targetSubscription().id}"` : "";
         const cliSnippet = isAks
-          ? `# Active Console allowlist CIDRs: ${activeCidrs}\n# Inspect or update AKS LoadBalancer loadBalancerSourceRanges:\nkubectl -n fdai get svc fdai-console-v1 -o jsonpath='{.spec.loadBalancerSourceRanges}'\n`
-          : `# Active Console allowlist CIDRs: ${activeCidrs}\n# 1) Inspect current IP rules:\naz containerapp ingress access-restriction list -g "${rgName}" -n "${caConsole}"${subFlag} -o table\n# 2) Add your PC/office browser public IP (check https://ifconfig.me on your browser):\naz containerapp ingress access-restriction set -g "${rgName}" -n "${caConsole}"${subFlag} --rule-name allow-office --ip-address "<YOUR_BROWSER_PUBLIC_IP>/32" --action Allow\n# 3) Or remove IP restriction (Console remains protected by Entra ID Easy Auth):\naz containerapp ingress access-restriction remove -g "${rgName}" -n "${caConsole}"${subFlag} --rule-name allow-cidr-1`;
+          ? `# Active Console allowlist CIDRs: ${cidrs}\n# Inspect or update AKS LoadBalancer loadBalancerSourceRanges:\nkubectl -n fdai get svc fdai-console-v1 -o jsonpath='{.spec.loadBalancerSourceRanges}'\n`
+          : `# Active Console allowlist CIDRs: ${cidrs}\n# 1) Inspect current IP rules:\naz containerapp ingress access-restriction list -g "${rgName}" -n "${caConsole}"${subFlag} -o table\n# 2) Add your PC/office browser public IP (check https://ifconfig.me on your browser):\naz containerapp ingress access-restriction set -g "${rgName}" -n "${caConsole}"${subFlag} --rule-name allow-office --ip-address "<YOUR_BROWSER_PUBLIC_IP>/32" --action Allow\n# 3) Or remove IP restriction (Console remains protected by Entra ID Easy Auth):\naz containerapp ingress access-restriction remove -g "${rgName}" -n "${caConsole}"${subFlag} --rule-name allow-cidr-1`;
         $("console-ip-allowlist-cli").textContent = cliSnippet;
       }
     }
-    renderNetworkWhitelistCard("ready-whitelist-card", ready ? (status?.guided_profile?.network_whitelist || null) : null);
+    const steps = ["console-owner-handoff-section", "console-dns-link", "ready-open"].filter(id => id === "ready-open" ? url : !$(id).hidden);
+    $("ready-open").hidden = !url;
+    $("ready-card").hidden = !ready || steps.length === 0;
+    $("ready-card").dataset.single = String(steps.length === 1 && Boolean(url));
+    steps.forEach((id, i) => { $(id).querySelector(".run-step-num").textContent = String(i + 1); });
+    setText("ready-title", steps.length > 1 || !url ? text("readyTasks")(steps.length) : text(isHubReady ? "readyStartHub" : "readyStart"));
     const hubHandoff = status?.hub_entra_handoff;
     if ($("hub-entra-handoff-section")) {
       $("hub-entra-handoff-section").hidden = !(ready && isHubReady && hubHandoff);
@@ -6442,8 +6529,7 @@
     controls();
     renderTelemetryAndArch();
     updateEditionHint();
-    const diagCard = $("failure-diagnosis-card");
-    const diag = status?.last_failure_diagnosis;
+    const diag = ["failed", "handoff"].includes(kind) ? status?.last_failure_diagnosis : null;
     const diagMissingTags = Array.isArray(diag?.missing_tags) ? diag.missing_tags.filter(t => typeof t === "string" && t.trim()) : [];
     const diagAllowedTagValues = (diag?.allowed_tag_values && typeof diag.allowed_tag_values === "object" && !Array.isArray(diag.allowed_tag_values))
       ? diag.allowed_tag_values
@@ -6456,8 +6542,7 @@
     const diagRecNetworkMode = typeof diag?.recommended_network_mode === "string" && diag.recommended_network_mode.trim()
       ? diag.recommended_network_mode.trim()
       : "";
-    const ckpt = status?.telemetry?.resume_checkpoint || null;
-    const doneCount = Number(ckpt?.completed_count || 0);
+    const doneCount = Number(status?.telemetry?.resume_checkpoint?.completed_count || 0);
     const canAdjustRegionInline = isDryRunPolicyPause || doneCount === 0;
     const completedList = Array.isArray(status?.execution?.completed_stages) ? status.execution.completed_stages : [];
     const canAdjustNetworkInline = isDryRunPolicyPause || !completedList.some(s => ["acr_images", "database", "runtime_infra"].includes(s));
@@ -6465,318 +6550,121 @@
     const showRegionRecovery = Boolean(diag && diag.category === "azure_policy_denied" && diagAllowedLocations.length > 0 && canAdjustRegionInline);
     const showNetworkRecovery = Boolean(diag && diag.category === "azure_policy_denied" && diagRecNetworkMode && canAdjustNetworkInline);
     const hasInlineAdjustable = showTagRecovery || showRegionRecovery || showNetworkRecovery;
-    const recoverySec = $("recovery-section");
-    if (recoverySec) {
-      recoverySec.dataset.handoff = String(isHandoffPause);
-      recoverySec.dataset.inlineAdjustable = String(hasInlineAdjustable || isDryRunPolicyPause);
-      const recHeading = $("recovery-heading");
-      if (recHeading) {
-        const hk = isHandoffPause
-          ? "recoveryHandoffTitle"
-          : (hasInlineAdjustable || isDryRunPolicyPause)
-            ? "inlineAdjustHeading"
-            : "recovery";
-        recHeading.dataset.i18n = hk;
-        recHeading.textContent = text(hk);
-      }
-      const recHelp = recoverySec.querySelector("p");
-      if (recHelp) {
-        const pk = isHandoffPause
-          ? "recoveryHandoffHelp"
-          : isDryRunPolicyPause
-            ? dryRunKey("dryRunAdjustHelp", "dryRunStoppedHelp")
-            : hasInlineAdjustable
-              ? "inlineAdjustHelp"
-              : "recoveryHelp";
-        recHelp.dataset.i18n = pk;
-        recHelp.textContent = text(pk);
-      }
-      const ckptBox = $("resume-checkpoint-box");
-      const resumeBtn = $("resume");
-      if (ckpt && ckpt.can_resume_in_place && !isDryRunPolicyPause) {
-        const stageLabel = (locale === "ko" ? ckpt.resume_from_stage_title_ko : ckpt.resume_from_stage_title)
-          || ckpt.resume_from_stage || "";
-        const doneN = Number(ckpt.completed_count || 0);
-        const totalN = Number(ckpt.total_stages || 0);
-        if (ckptBox) {
-          ckptBox.hidden = false;
-          setText("resume-checkpoint-title", locale === "ko"
-            ? `중단 체크포인트 저장됨 (${doneN}/${totalN}단계 완료)`
-            : `Checkpoint retained (${doneN}/${totalN} stages completed)`);
-          let detailText = stageLabel
-            ? (locale === "ko"
-                ? `'${stageLabel}' 단계부터 이어서 재개합니다. 정상 생성된 앞 단계는 실제 리소스 검증 후 자동으로 건너뛰며, 불일치가 있으면 보정합니다.`
-                : `Resuming from '${stageLabel}'. Verified healthy resources are skipped automatically, and drifted resources are repaired in place.`)
-            : (locale === "ko"
-                ? "저장된 동일 배포 계획으로 중단 지점부터 이어서 재개합니다."
-                : "Resuming the retained deployment plan from the interruption point.");
-          if (ckpt.persisted_across_restart) {
-            const rgNote = ckpt.resource_group ? ` (RG: ${ckpt.resource_group})` : "";
-            if (ckpt.hub_upgraded_since_checkpoint && ckpt.saved_hub_build_sha && ckpt.current_hub_build_sha) {
-              detailText += locale === "ko"
-                ? ` 재시작 후 디스크에서 복원됨${rgNote} — 이전 버전(${ckpt.saved_hub_build_sha}) 체크포인트를 현재 버전(${ckpt.current_hub_build_sha})으로 이어서 실행합니다.`
-                : ` Restored from disk after restart${rgNote} — continuing checkpoint saved by ${ckpt.saved_hub_build_sha} on current build ${ckpt.current_hub_build_sha}.`;
-            } else {
-              detailText += locale === "ko"
-                ? ` 프로세스 재시작 후 디스크에서 자동 복원되었습니다${rgNote}.`
-                : ` Automatically restored from disk after hub restart${rgNote}.`;
-            }
-          }
-          setText("resume-checkpoint-detail", detailText);
-        }
-        if (resumeBtn) {
-          resumeBtn.textContent = stageLabel
-            ? (locale === "ko" ? `작업 재개 · '${stageLabel}'부터` : `Resume from '${stageLabel}'`)
-            : text("resume");
-        }
-      } else {
-        if (ckptBox) ckptBox.hidden = true;
-        if (resumeBtn) resumeBtn.textContent = isDryRunPolicyPause ? text("applyContinueDryRun") : text("resume");
-      }
-      if (resumeBtn) {
-        resumeBtn.hidden = Boolean(hasInlineAdjustable);
-      }
-    }
-    if (diagCard) {
-      const showDiagCard = Boolean(recovery && !isDryRunResult && diag && typeof diag === "object" && diag.category);
-      if (showDiagCard) {
-        diagCard.hidden = false;
-        const cardHandoff = Boolean(diag.is_handoff || diag.category === "rbac_role_assignment_denied" || diag.category === "entra_app_permission_denied" || diag.category === "azure_provider_registration_denied" || diag.category === "azure_rg_creation_denied");
-        diagCard.dataset.handoff = String(cardHandoff);
-        diagCard.dataset.inlineAdjustable = String(hasInlineAdjustable || isDryRunPolicyPause);
-        if ($("failure-diag-heading")) {
-          const headingKey = isDryRunPolicyPause
-            ? dryRunKey("dryRunPolicyDiagTitle", "dryRunStoppedDiagTitle")
-            : cardHandoff
-              ? "handoffDiagTitle"
-              : "failureDiagTitle";
-          $("failure-diag-heading").dataset.i18n = headingKey;
-          $("failure-diag-heading").textContent = text(headingKey);
-        }
-        if ($("failure-diag-badge")) {
-          const suffix = isDryRunPolicyPause
-            ? (locale === "ko" ? " · 0 Azure 변경" : " · 0 Azure changes")
-            : (diag.retryable || hasInlineAdjustable)
-              ? (locale === "ko" ? " · 수정 후 계속 가능" : " · adjust & continue")
-              : "";
-          $("failure-diag-badge").textContent = `${diag.category}${suffix}`;
-        }
-        if ($("failure-diag-text")) {
-          $("failure-diag-text").textContent = (locale === "ko" && diag.remediation_ko) ? diag.remediation_ko : (diag.remediation || "");
-        }
-        if ($("failure-diag-category-hint")) {
-          const catHint = failureCategoryHint(diag.category, locale);
-          $("failure-diag-category-hint").hidden = !catHint;
-          setText("failure-diag-category-hint", catHint || "");
-        }
-        const detailBox = $("failure-error-detail-box");
-        const errorDetail = typeof diag.error_detail === "string" ? diag.error_detail.trim() : "";
-        if (detailBox) {
-          detailBox.hidden = !errorDetail;
-          if (errorDetail && $("failure-error-detail-code")) {
-            $("failure-error-detail-code").textContent = errorDetail;
-          }
-        }
-        const tagRecBox = $("failure-tag-recovery-box");
-        if (tagRecBox) {
-          tagRecBox.hidden = !showTagRecovery;
-          if (showTagRecovery && $("recovery-resource-tags")) {
-            const allowedSig = allowedTagEntries.map(([k, vals]) => `${k}:${vals.join("/")}`).join(";");
-            const diagKey = `${status?.execution?.job_id || ""}|${diagMissingTags.join(",")}|${allowedSig}`;
-            if (diagKey !== lastRecoveryTagDiagKey) {
-              lastRecoveryTagDiagKey = diagKey;
-              recoveryTagsManuallyEdited = false;
-              if ($("recovery-tags-error")) {
-                $("recovery-tags-error").hidden = true;
-                $("recovery-tags-error").textContent = "";
-              }
-            }
-            if (!recoveryTagsManuallyEdited && document.activeElement !== $("recovery-resource-tags")) {
-              const baseTags = (status?.guided_profile?.resource_tags_text || $("resource-tags")?.value || "").trim();
-              $("recovery-resource-tags").value = mergeTagKeysIntoTemplate(baseTags, diagMissingTags);
-            }
-            const allowedBox = $("recovery-tags-allowed");
-            if (allowedBox) {
-              allowedBox.hidden = allowedTagEntries.length === 0;
-              allowedBox.textContent = "";
-              if (allowedTagEntries.length > 0) {
-                const currentMap = new Map();
-                String($("recovery-resource-tags").value || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
-                  const eq = part.indexOf("=");
-                  if (eq > 0) currentMap.set(part.slice(0, eq).trim().toLowerCase(), part.slice(eq + 1).trim());
-                });
-                allowedTagEntries.forEach(([tagKey, vals]) => {
-                  const group = document.createElement("div");
-                  group.className = "recovery-tag-group";
-                  const lbl = document.createElement("span");
-                  lbl.className = "recovery-tag-group-label";
-                  lbl.textContent = locale === "ko" ? `${tagKey} 허용 값:` : `${tagKey} allowed:`;
-                  group.append(lbl);
-                  vals.forEach(rawVal => {
-                    const val = String(rawVal || "").trim();
-                    if (!val) return;
-                    const chip = document.createElement("button");
-                    chip.type = "button";
-                    chip.className = "recovery-tag-chip";
-                    if (currentMap.get(tagKey.toLowerCase()) === val) chip.classList.add("is-selected");
-                    chip.textContent = val;
-                    chip.addEventListener("click", () => {
-                      const inp = $("recovery-resource-tags");
-                      if (!inp) return;
-                      recoveryTagsManuallyEdited = true;
-                      inp.value = setTagKeyValueInTemplate(inp.value, tagKey, val);
-                      group.querySelectorAll(".recovery-tag-chip").forEach(btn => {
-                        btn.classList.toggle("is-selected", btn === chip);
-                      });
-                      const errEl = $("recovery-tags-error");
-                      if (errEl) {
-                        const ok = isValidResourceTagsClient(inp.value, true);
-                        errEl.hidden = ok;
-                        errEl.textContent = ok ? "" : text("recoveryTagsIncomplete");
-                      }
-                      inp.focus();
-                    });
-                    group.append(chip);
-                  });
-                  allowedBox.append(group);
-                });
-              }
-            }
-          }
-          if (!showTagRecovery && $("recovery-tags-error")) {
+    const tagRecBox = $("failure-tag-recovery-box");
+    if (tagRecBox) {
+      tagRecBox.hidden = !showTagRecovery;
+      if (showTagRecovery && $("recovery-resource-tags")) {
+        const allowedSig = allowedTagEntries.map(([k, vals]) => `${k}:${vals.join("/")}`).join(";");
+        const diagKey = `${status?.execution?.job_id || ""}|${diagMissingTags.join(",")}|${allowedSig}`;
+        if (diagKey !== lastRecoveryTagDiagKey) {
+          lastRecoveryTagDiagKey = diagKey;
+          recoveryTagsManuallyEdited = false;
+          if ($("recovery-tags-error")) {
             $("recovery-tags-error").hidden = true;
             $("recovery-tags-error").textContent = "";
           }
         }
-        const extraDiagKey = `${status?.execution?.job_id || ""}|${diagAllowedLocations.join(",")}|${diagRecNetworkMode}`;
-        if (extraDiagKey !== lastRecoveryExtraDiagKey) {
-          lastRecoveryExtraDiagKey = extraDiagKey;
-          recoveryRegionManuallyEdited = false;
-          recoveryNetworkManuallyEdited = false;
+        if (!recoveryTagsManuallyEdited && document.activeElement !== $("recovery-resource-tags")) {
+          const baseTags = (status?.guided_profile?.resource_tags_text || $("resource-tags")?.value || "").trim();
+          $("recovery-resource-tags").value = mergeTagKeysIntoTemplate(baseTags, diagMissingTags);
         }
-        const regRecBox = $("failure-region-recovery-box");
-        if (regRecBox) {
-          regRecBox.hidden = !showRegionRecovery;
-          if (showRegionRecovery && $("recovery-region")) {
-            const sel = $("recovery-region");
-            const supportedRegions = Array.isArray(status?.supported_matrix?.regions)
-              ? status.supported_matrix.regions.map(r => String(r || "").toLowerCase())
-              : [];
-            const filteredLocs = supportedRegions.length > 0
-              ? diagAllowedLocations.filter(loc => supportedRegions.includes(String(loc || "").toLowerCase()))
-              : diagAllowedLocations;
-            const choices = filteredLocs.length > 0 ? filteredLocs : diagAllowedLocations;
-            const prevVal = recoveryRegionManuallyEdited ? sel.value : (choices[0] || status?.guided_profile?.region || "");
-            sel.textContent = "";
-            choices.forEach(loc => {
-              const opt = document.createElement("option");
-              opt.value = loc;
-              opt.textContent = loc;
-              sel.append(opt);
+        const allowedBox = $("recovery-tags-allowed");
+        if (allowedBox) {
+          allowedBox.hidden = allowedTagEntries.length === 0;
+          allowedBox.textContent = "";
+          if (allowedTagEntries.length > 0) {
+            const currentMap = new Map();
+            String($("recovery-resource-tags").value || "").split(/[,;\r\n]+/).map(s => s.trim()).filter(Boolean).forEach(part => {
+              const eq = part.indexOf("=");
+              if (eq > 0) currentMap.set(part.slice(0, eq).trim().toLowerCase(), part.slice(eq + 1).trim());
             });
-            if (prevVal && choices.includes(prevVal)) {
-              sel.value = prevVal;
-            }
+            allowedTagEntries.forEach(([tagKey, vals]) => {
+              const group = document.createElement("div");
+              group.className = "recovery-tag-group";
+              const lbl = document.createElement("span");
+              lbl.className = "recovery-tag-group-label";
+              lbl.textContent = locale === "ko" ? `${tagKey} 허용 값:` : `${tagKey} allowed:`;
+              group.append(lbl);
+              vals.forEach(rawVal => {
+                const val = String(rawVal || "").trim();
+                if (!val) return;
+                const chip = document.createElement("button");
+                chip.type = "button";
+                chip.className = "recovery-tag-chip";
+                if (currentMap.get(tagKey.toLowerCase()) === val) chip.classList.add("is-selected");
+                chip.textContent = val;
+                chip.addEventListener("click", () => {
+                  const inp = $("recovery-resource-tags");
+                  if (!inp) return;
+                  recoveryTagsManuallyEdited = true;
+                  inp.value = setTagKeyValueInTemplate(inp.value, tagKey, val);
+                  group.querySelectorAll(".recovery-tag-chip").forEach(btn => {
+                    btn.classList.toggle("is-selected", btn === chip);
+                  });
+                  const errEl = $("recovery-tags-error");
+                  if (errEl) {
+                    const ok = isValidResourceTagsClient(inp.value, true);
+                    errEl.hidden = ok;
+                    errEl.textContent = ok ? "" : text("recoveryTagsIncomplete");
+                  }
+                  inp.focus();
+                });
+                group.append(chip);
+              });
+              allowedBox.append(group);
+            });
           }
         }
-        const netRecBox = $("failure-network-recovery-box");
-        if (netRecBox) {
-          netRecBox.hidden = !showNetworkRecovery;
-          if (showNetworkRecovery && $("recovery-network-mode") && !recoveryNetworkManuallyEdited) {
-            $("recovery-network-mode").value = diagRecNetworkMode || "private-backends";
-          }
-        }
-        const entraRecBox = $("failure-entra-recovery-box");
-        if (entraRecBox) {
-          entraRecBox.hidden = diag.category !== "entra_app_permission_denied";
-          const entraInput = $("recovery-entra-app-id");
-          if (entraInput && document.activeElement !== entraInput) {
-            entraInput.value = ($("console-entra-app-id")?.value || "").trim();
-          }
-        }
-        const inlineActions = $("failure-inline-actions");
-        if (inlineActions) {
-          inlineActions.hidden = !hasInlineAdjustable;
-          const btn = $("apply-recovery-continue");
-          if (btn) {
-            if (recoveryNeedsNewPlan()) {
-              btn.textContent = text("applyNewNetworkPlan");
-            } else if (isDryRunPolicyPause) {
-              btn.textContent = text("applyContinueDryRun");
-            } else {
-              const stageLabel = (locale === "ko" ? ckpt?.resume_from_stage_title_ko : ckpt?.resume_from_stage_title)
-                || ckpt?.resume_from_stage || "";
-              btn.textContent = stageLabel
-                ? (locale === "ko" ? `변경 적용 후 '${stageLabel}'부터 이어서 진행` : `Apply changes & continue from '${stageLabel}'`)
-                : text("applyContinueResume");
-            }
-          }
-        }
-        const wrongRoleEl = $("failure-wrong-role-note");
-        if (wrongRoleEl) {
-          const noteTxt = (locale === "ko" && diag.handoff_wrong_role_note_ko)
-            ? diag.handoff_wrong_role_note_ko
-            : (diag.handoff_wrong_role_note || "");
-          wrongRoleEl.hidden = !noteTxt;
-          wrongRoleEl.textContent = noteTxt;
-        }
-        const handoffBox = $("failure-handoff-box");
-        const handoffCmds = typeof diag.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
-        if (handoffBox) {
-          handoffBox.hidden = !handoffCmds;
-          if (handoffCmds) {
-            const roleLabel = (locale === "ko" && diag.handoff_role_ko) ? diag.handoff_role_ko : (diag.handoff_role || "");
-            if ($("failure-handoff-role-title")) {
-              $("failure-handoff-role-title").textContent = roleLabel
-                ? (locale === "ko" ? `권한 계정 실행 명령 (${roleLabel})` : `Privileged account commands (${roleLabel})`)
-                : text("failureHandoffTitle");
-            }
-            if ($("failure-handoff-code")) {
-              $("failure-handoff-code").textContent = handoffCmds;
-            }
-          }
-        }
-        const verifyBtn = $("verify-handoff-btn");
-        if (verifyBtn) {
-          verifyBtn.hidden = !cardHandoff || !handoffCmds;
-          verifyBtn.disabled = pending;
-          verifyBtn.textContent = pending && pendingAction === "verify_handoff" ? text("verifyingHandoff") : text("verifyHandoff");
-        }
-        const hvPanel = $("handoff-verify-panel");
-        const hv = status?.handoff_verification;
-        if (hvPanel) {
-          if (hv && typeof hv === "object" && Array.isArray(hv.items)) {
-            hvPanel.hidden = false;
-            hvPanel.dataset.verified = String(Boolean(hv.verified));
-            if ($("handoff-verify-summary")) {
-              $("handoff-verify-summary").textContent = (locale === "ko" && hv.summary_ko) ? hv.summary_ko : (hv.summary || "");
-            }
-            const listEl = $("handoff-verify-list");
-            if (listEl) {
-              listEl.replaceChildren();
-              for (const item of hv.items) {
-                const li = document.createElement("li");
-                li.className = "handoff-verify-item";
-                li.dataset.verified = String(Boolean(item.verified));
-                const left = document.createElement("span");
-                left.textContent = `${item.verified ? "✓" : "○"} ${item.label || ""}`;
-                const right = document.createElement("span");
-                right.className = "handoff-tag";
-                right.textContent = item.required
-                  ? (locale === "ko" ? "필수" : "required")
-                  : (locale === "ko" ? "선택" : "optional");
-                li.append(left, right);
-                listEl.append(li);
-              }
-            }
-          } else {
-            hvPanel.hidden = true;
-          }
-        }
-      } else {
-        diagCard.hidden = true;
+      }
+      if (!showTagRecovery && $("recovery-tags-error")) {
+        $("recovery-tags-error").hidden = true;
+        $("recovery-tags-error").textContent = "";
       }
     }
+    const extraDiagKey = `${status?.execution?.job_id || ""}|${diagAllowedLocations.join(",")}|${diagRecNetworkMode}`;
+    if (extraDiagKey !== lastRecoveryExtraDiagKey) {
+      lastRecoveryExtraDiagKey = extraDiagKey;
+      recoveryRegionManuallyEdited = false;
+      recoveryNetworkManuallyEdited = false;
+    }
+    const regRecBox = $("failure-region-recovery-box");
+    if (regRecBox) {
+      regRecBox.hidden = !showRegionRecovery;
+      if (showRegionRecovery && $("recovery-region")) {
+        const sel = $("recovery-region");
+        const supportedRegions = Array.isArray(status?.supported_matrix?.regions)
+          ? status.supported_matrix.regions.map(r => String(r || "").toLowerCase())
+          : [];
+        const filteredLocs = supportedRegions.length > 0
+          ? diagAllowedLocations.filter(loc => supportedRegions.includes(String(loc || "").toLowerCase()))
+          : diagAllowedLocations;
+        const choices = filteredLocs.length > 0 ? filteredLocs : diagAllowedLocations;
+        const prevVal = recoveryRegionManuallyEdited ? sel.value : (choices[0] || status?.guided_profile?.region || "");
+        sel.textContent = "";
+        choices.forEach(loc => {
+          const opt = document.createElement("option");
+          opt.value = loc;
+          opt.textContent = loc;
+          sel.append(opt);
+        });
+        if (prevVal && choices.includes(prevVal)) {
+          sel.value = prevVal;
+        }
+      }
+    }
+    const netRecBox = $("failure-network-recovery-box");
+    if (netRecBox) {
+      netRecBox.hidden = !showNetworkRecovery;
+      if (showNetworkRecovery && $("recovery-network-mode") && !recoveryNetworkManuallyEdited) {
+        $("recovery-network-mode").value = diagRecNetworkMode || "private-backends";
+      }
+    }
+    const applyBtn = $("apply-recovery-continue");
+    applyBtn.hidden = !hasInlineAdjustable;
+    if (recoveryNeedsNewPlan()) applyBtn.textContent = text("applyNewNetworkPlan");
+    else if (isDryRunPolicyPause) applyBtn.textContent = text("applyContinueDryRun");
+    else applyBtn.textContent = text("applyContinueResume");
+    renderStopCard(kind, hasInlineAdjustable);
     if (onStatusChange) onStatusChange(status);
     refreshPreflightAndLogs();
   }
@@ -6914,13 +6802,6 @@
   async function mutate(path, body) {
     if (pending || !connected) return;
     pending = true; pendingAction = body?.action || ""; clearTimeout(timer); notice(""); controls();
-    const statusSec = qs(".status-section");
-    if (statusSec && typeof statusSec.getBoundingClientRect === "function") {
-      const rect = statusSec.getBoundingClientRect();
-      if (rect.top < 0 || rect.top > window.innerHeight * 0.6) {
-        statusSec.scrollIntoView({ behavior: "smooth", block: "start" });
-      }
-    }
     const isReadOnlyRefresh = path === "actions" && (body?.action === "refresh" || body?.action === "accounts");
     let timedOutReadOnly = false;
     const stopAction = path === "abort" || (path === "actions" && ["cancel", "kill_orphan"].includes(body?.action));
@@ -7634,37 +7515,20 @@
       }
     });
   }
-  const closeAbortPanel = () => {
-    if ($("abort-confirm-panel")) $("abort-confirm-panel").hidden = true;
-    if ($("abort-confirm-input")) $("abort-confirm-input").value = "";
-    if ($("abort-confirm-submit")) $("abort-confirm-submit").disabled = true;
-  };
-  if ($("abort-bootstrap")) {
-    $("abort-bootstrap").addEventListener("click", () => {
-      const panel = $("abort-confirm-panel");
-      if (!panel) return;
-      if (!panel.hidden) { closeAbortPanel(); return; }
-      panel.hidden = false;
-      if ($("abort-confirm-input")) { $("abort-confirm-input").value = ""; $("abort-confirm-input").focus(); }
-      if ($("abort-confirm-submit")) $("abort-confirm-submit").disabled = true;
-    });
-  }
-  if ($("abort-confirm-input")) {
-    $("abort-confirm-input").addEventListener("input", () => {
-      if ($("abort-confirm-submit")) $("abort-confirm-submit").disabled = $("abort-confirm-input").value.trim() !== "ABORT";
-    });
-  }
-  if ($("abort-confirm-cancel")) {
-    $("abort-confirm-cancel").addEventListener("click", closeAbortPanel);
-  }
-  if ($("abort-confirm-submit")) {
-    $("abort-confirm-submit").addEventListener("click", async () => {
-      if ($("abort-confirm-input")?.value.trim() !== "ABORT") return;
-      closeAbortPanel();
-      await mutate("abort", { confirmation: "ABORT" });
-      refreshPreflightAndLogs(true);
-    });
-  }
+  const onClick = (id, run) => $(id).addEventListener("click", run, listenerOpts);
+  onClick("abort-bootstrap", () => {
+    if (runKind() !== "running") return;
+    $("abort-confirm-panel").hidden = false;
+    $("abort-bootstrap").hidden = true;
+    $("abort-ask-title").focus();
+  });
+  const keepRunning = () => { closeAbortPanel(); $("abort-bootstrap").focus(); };
+  onClick("abort-confirm-cancel", keepRunning);
+  onClick("abort-confirm-submit", async () => {
+    closeAbortPanel();
+    await mutate("abort", { confirmation: "ABORT" });
+    refreshPreflightAndLogs(true);
+  });
   function closeKillOrphanPanel() {
     if ($("kill-orphan-confirm-panel")) $("kill-orphan-confirm-panel").hidden = true;
     if ($("kill-orphan-confirm-input")) $("kill-orphan-confirm-input").value = "";
@@ -7703,6 +7567,7 @@
       let handled = false;
       const kp = $("kill-orphan-confirm-panel");
       if (kp && !kp.hidden) { closeKillOrphanPanel(); handled = true; }
+      if (!$("abort-confirm-panel").hidden) { keepRunning(); handled = true; }
       const rb = $("rollback-plan-drawer");
       if (rb && !rb.hidden) { rb.hidden = true; handled = true; }
       const pd = $("perm-drawer");
@@ -7946,7 +7811,6 @@
       }
     }, listenerOpts);
   }
-  const onClick = (id, run) => $(id).addEventListener("click", run, listenerOpts);
   onClick("network-test-run", () => launch("test"));
   onClick("deploy-test-first", () => launch("test"));
   onClick("deploy-open", () => launch("deploy"));
@@ -7960,7 +7824,7 @@
   });
   onClick("network-test-stop", () => action("cancel"));
   onClick("replan", async () => { if (await replan("replan")) $("review-heading").focus(); });
-  for (const id of ["expired-edit", "launch-edit", "network-test-edit", "prereq-edit"]) onClick(id, () => navigateToStep(2));
+  for (const id of ["expired-edit", "launch-edit", "network-test-edit", "prereq-edit", "recovery-edit"]) onClick(id, () => navigateToStep(2));
   onClick("copy-network-handoff", () => copyWithFeedback("copy-network-handoff", $("network-test-handoff-code").textContent));
   onClick("network-copy-blocked", () => copyWithFeedback("network-copy-blocked", blockedHosts(networkTestView(status.network_test).checks).join("\n"), "copiedCmd"));
   for (const id of ["network-copy-firewall", "network-copy-handoff"]) {
@@ -8423,10 +8287,12 @@
     }, listenerOpts);
   }
   if ($("verify-handoff-btn")) {
-    $("verify-handoff-btn").addEventListener("click", () => {
+    $("verify-handoff-btn").addEventListener("click", async () => {
       const entraAppId = readEntraAppIdForResume();
       if (entraAppId === null) return;
-      action("verify_handoff", entraAppId ? { console_entra_app_id: entraAppId } : {});
+      handoffTried = true;
+      await action("verify_handoff", entraAppId ? { console_entra_app_id: entraAppId } : {});
+      if (connected && runKind() === "handoff" && status.handoff_verification?.verified === true) submitResumeWithInlineAdjustments();
     }, listenerOpts);
   }
   if ($("copy-failure-handoff")) {
@@ -8630,16 +8496,6 @@
       renderTelemetryAndArch();
     });
   });
-  if ($("toggle-completed-stages")) {
-    $("toggle-completed-stages").addEventListener("click", () => {
-      const list = $("provision-stages");
-      const hidden = list.dataset.hideCompleted === "true";
-      list.dataset.hideCompleted = String(!hidden);
-      $("toggle-completed-stages").setAttribute("aria-expanded", String(hidden));
-      $("toggle-completed-stages").dataset.i18n = !hidden ? "showCompletedStages" : "hideCompletedStages";
-      $("toggle-completed-stages").textContent = text(!hidden ? "showCompletedStages" : "hideCompletedStages");
-    });
-  }
   function decide(approved, live = false) {
     const review = status?.phase === "review" ? status.review : null;
     // An expired plan can still be declined, so the operator can go back and edit it.
@@ -9050,7 +8906,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, failureTitle, withButtonName, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;
