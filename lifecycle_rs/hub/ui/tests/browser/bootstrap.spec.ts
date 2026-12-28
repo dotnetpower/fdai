@@ -41,7 +41,7 @@ const defaultInstallPayload = {
   network_access_mode: "public", vnet_name: "", vnet_cidr: "",
   private_dns_mode: "auto", private_dns_resource_group: "",
   egress_mode: "", egress_next_hop_ip: "", hub_vnet_id: "",
-  observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "",
+  observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "", ai_model: "auto",
   console_allowed_cidrs: "", console_entra_app_id: "", console_owner_id: "",
 };
 
@@ -1891,8 +1891,19 @@ test("read access scope defaults to the root management group and is checked bef
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({
     action: "install",
-    payload: { observe_scope: "rg", observe_management_group: "", observe_resource_groups: "rg-app,rg-data" },
+    payload: { observe_scope: "rg", observe_management_group: "", observe_resource_groups: "rg-app,rg-data", ai_model: "auto" },
   });
+});
+
+test("the installation creates an AI model by default, and the operator can turn that off", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await expect(page.locator("#ai-model")).toHaveValue("auto");
+  await expect(page.locator("#ai-model-help")).toContainText("pay only for the tokens");
+  await page.locator("#ai-model").selectOption("existing");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { ai_model: "existing" } });
 });
 
 const foundHub = {
@@ -1960,6 +1971,31 @@ test("step 2 refuses a range that a peer of the hub already uses", async ({ page
   await cidr.fill("10.157.202.0/24");
   await expect(page.locator("#vnet-error")).toBeHidden();
   await expect(page.locator("#install")).toBeEnabled();
+});
+
+test("installing again over an installation with generated names reaches the live plan", async ({ page }) => {
+  const own = `/subscriptions/${account.id}/resourceGroups/demo9-fdai-rg-prod/providers/Microsoft.Network/virtualNetworks/demo9-fdai-vnet-prod`;
+  const app = await fixture(page, idle());
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, used_ranges: [{ cidr: "10.157.204.0/24", vnet: "demo9-fdai-vnet-prod", vnet_id: own }] }] });
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("demo9");
+  await page.locator("#naming-env").fill("prod");
+  await page.locator("#optional-fields-disclosure > summary").click();
+  await page.locator("#vnet-cidr").fill("10.157.204.0/24");
+  await expect(page.locator("#vnet-error")).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  app.set({
+    ...idle(), phase: "unverified", action: "install", request_id: "req-dry", telemetry: { execute_live_enabled: true },
+    execution: { job_id: "job-dry", status: "succeeded", dry_run: true, exit_code: 0, install_target: "console", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "westus3", resource_group: "demo9-fdai-rg-prod", completed_stages: [], skipped_stages: [], stage_timings: [] },
+  });
+  await app.refresh();
+  await page.locator("#dryrun-proceed-live").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({ action: "install", payload: { vnet_cidr: "10.157.204.0/24", naming: { org_code: "demo9" } } });
 });
 
 test("operator picks the hub VNet and next hop that the search found", async ({ page }) => {

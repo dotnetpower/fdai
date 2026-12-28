@@ -842,6 +842,7 @@ impl SupportLogMasker {
             ("pe_key_vault", "res"),
             ("pe_key_vault_psc", "res"),
             ("dns_link_key_vault", "res"),
+            ("ai_account", "res"), ("pe_ai", "res"),
             ("log_analytics", "res"),
             ("aca_env", "res"),
             ("ca_console", "res"),
@@ -1502,7 +1503,7 @@ pub(super) fn build_bootstrap_support_log(
         "scope: sub={masked_sub} | tenant={masked_tenant} | rg={masked_rg} ({rg_mode})\n"
     ));
     let masked_observe = masker.mask_line(guard.observe.cli_suffix().trim());
-    text.push_str(&format!("read access: {masked_observe}\n"));
+    text.push_str(&format!("read access: {masked_observe}\nai model: {}\n", guard.ai_model.as_str()));
     text.push_str(&format!("permissions: {perm_line}\n"));
     let tc_str = toolchain_summary
         .iter()

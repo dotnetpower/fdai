@@ -26,6 +26,7 @@
 #     [--network-mode public|private-backends|full-private] \
 #     [--egress-mode udr|nat] [--hub-vnet-id <vnet-id>] [--egress-next-hop-ip <ip>] [--prepare-network] \
 #     [--private-dns-mode auto|existing --private-dns-rg <rg>] \
+#     [--ai-model auto|existing --ai-account-name <n> --pe-ai-name <n>] \
 #     [--console-allowed-cidrs <cidr1,cidr2,...>] \
 #     [--no-mandatory-monitoring] \
 #     [--no-m365-mail-app] [--no-mail-logic-app] \
@@ -93,6 +94,11 @@ NETWORK_MODE="public"
 OBSERVE_SCOPE="${FDAI_OBSERVE_SCOPE:-management-group}"
 OBSERVE_MANAGEMENT_GROUP="${FDAI_OBSERVE_MANAGEMENT_GROUP:-}"
 OBSERVE_RGS="${FDAI_OBSERVE_RGS:-}"
+# auto (default): use an Azure OpenAI account that already exists, otherwise create one with a chat model.
+# existing: never create an account.
+AI_MODEL_MODE="${FDAI_AI_MODEL:-auto}"
+AI_ACCOUNT_OVERRIDE=""
+PE_AI_OVERRIDE=""
 # Read-only mandatory monitoring in Core (on by default): 0 or --no-mandatory-monitoring turns it off.
 MANDATORY_MONITORING="${FDAI_MANDATORY_MONITORING:-1}"
 # Account menu extras: profile photo through Microsoft Graph (off by default) and organization name through
@@ -956,6 +962,15 @@ validate_vnet_name() {
   fi
 }
 
+# The account name is also the start of a public DNS name, so it is stricter than Azure itself.
+validate_ai_account_name() {
+  local label="$1" val="$2"
+  if [[ ! "$val" =~ ^[a-z0-9][a-z0-9-]{1,54}[a-z0-9]$ ]]; then
+    echo "ERROR: invalid ${label} '${val}' (3..56 lowercase letters, digits and hyphens; start and end with a letter or digit)" >&2
+    exit 2
+  fi
+}
+
 validate_azure_resource_group() {
   local label="$1" val="$2"
   if [[ ! "$val" =~ ^[A-Za-z0-9][A-Za-z0-9._()-]{0,89}$ || "$val" == *. || "$val" == *..* ]]; then
@@ -1259,6 +1274,9 @@ while [[ $# -gt 0 ]]; do
     --observe-scope) OBSERVE_SCOPE="${2,,}"; shift 2 ;;
     --observe-management-group) OBSERVE_MANAGEMENT_GROUP="$2"; shift 2 ;;
     --observe-rgs) OBSERVE_RGS="$2"; shift 2 ;;
+    --ai-model) AI_MODEL_MODE="${2,,}"; shift 2 ;;
+    --ai-account-name) AI_ACCOUNT_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --pe-ai-name) PE_AI_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --no-mandatory-monitoring) MANDATORY_MONITORING=0; shift ;;
     --no-m365-mail-app) M365_MAIL_APP=0; shift ;;
     --no-mail-logic-app) MAIL_LOGIC_APP=0; shift ;;
@@ -1555,6 +1573,10 @@ if [[ -n "$OBSERVE_MANAGEMENT_GROUP" ]]; then
     exit 2
   fi
 fi
+if [[ ! "$AI_MODEL_MODE" =~ ^(auto|existing)$ ]]; then
+  echo "ERROR: --ai-model must be 'auto' or 'existing', got '${AI_MODEL_MODE}'" >&2
+  exit 2
+fi
 if [[ ! "$OBSERVER_RELAY" =~ ^(on|off)?$ ]]; then
   echo "ERROR: --observer-relay must be 'on' or 'off'." >&2
   exit 2
@@ -1720,6 +1742,8 @@ esac
 [[ -n "$PE_PG_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-pg-psc-name" "$PE_PG_PSC_OVERRIDE"
 [[ -n "$DNS_LINK_PG_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-pg-name" "$DNS_LINK_PG_OVERRIDE"
 [[ -n "$KEY_VAULT_OVERRIDE" ]] && validate_arm_key_vault_name "--key-vault-name" "$KEY_VAULT_OVERRIDE"
+[[ -n "$AI_ACCOUNT_OVERRIDE" ]] && validate_ai_account_name "--ai-account-name" "$AI_ACCOUNT_OVERRIDE"
+[[ -n "$PE_AI_OVERRIDE" ]] && validate_vnet_name "--pe-ai-name" "$PE_AI_OVERRIDE"
 [[ -n "$PE_KV_OVERRIDE" ]] && validate_vnet_name "--pe-kv-name" "$PE_KV_OVERRIDE"
 [[ -n "$PE_KV_PSC_OVERRIDE" ]] && validate_arm_psc_name "--pe-kv-psc-name" "$PE_KV_PSC_OVERRIDE"
 [[ -n "$DNS_LINK_KV_OVERRIDE" ]] && validate_arm_subnet_name "--dns-link-kv-name" "$DNS_LINK_KV_OVERRIDE"
@@ -1730,7 +1754,7 @@ declare -A NAMING_TC=(
   [rg]="rg" [vnet]="vnet" [subnet]="snet" [acr]="cr" [storage]="st"
   [postgres]="psql" [aks]="aks" [aksnode]="rg" [cae]="cae" [ca]="ca" [caj]="caj"
   [law]="log" [appi]="appi" [uami]="id" [entra]="app" [pe]="pep" [psc]="psc" [dnslink]="link"
-  [share]="share" [kv]="kv" [eh]="evhns" [cdn]="cdn"
+  [share]="share" [kv]="kv" [oai]="oai" [eh]="evhns" [cdn]="cdn"
 )
 if [[ -n "$NAMING_TYPE_CODES" ]]; then
   IFS=',' read -ra _tc_pairs <<<"$NAMING_TYPE_CODES"
@@ -2050,6 +2074,22 @@ resolve_all_resource_names() {
   else
     DNS_LINK_KV_NAME="link-${RESOLVED_VNET_NAME}-kv"
   fi
+  if [[ -n "$AI_ACCOUNT_OVERRIDE" ]]; then
+    AI_ACCOUNT_NAME="$AI_ACCOUNT_OVERRIDE"
+  elif (( use_pat )); then
+    AI_ACCOUNT_NAME="$(naming_build_hyphen oai "" "" 56)"
+  else
+    AI_ACCOUNT_NAME="oai-fdai-${rshort}${shash_dash}"
+  fi
+  if (( use_pat )); then
+    PE_AI_NAME="${PE_AI_OVERRIDE:-$(naming_build_hyphen pe ai "" 64)}"
+    PE_AI_PSC_NAME="$(naming_build_hyphen psc ai "" 80)"
+    DNS_LINK_AI_NAME="$(naming_build_hyphen dnslink ai "" 80)"
+  else
+    PE_AI_NAME="${PE_AI_OVERRIDE:-pep-${AI_ACCOUNT_NAME}-ai}"
+    PE_AI_PSC_NAME="psc-${AI_ACCOUNT_NAME}-ai"
+    DNS_LINK_AI_NAME="link-${RESOLVED_VNET_NAME}-ai"
+  fi
   if [[ -n "$PE_FILE_PSC_OVERRIDE" ]]; then
     PE_FILE_PSC_NAME="$PE_FILE_PSC_OVERRIDE"
   elif (( use_pat )); then
@@ -2173,7 +2213,9 @@ resolve_all_resource_names() {
     validate_vnet_name "--pe-kv-name" "$PE_KV_NAME"
     validate_arm_psc_name "--pe-kv-psc-name" "$PE_KV_PSC_NAME"
     validate_arm_subnet_name "--dns-link-kv-name" "$DNS_LINK_KV_NAME"
+    validate_vnet_name "--pe-ai-name" "$PE_AI_NAME"
   fi
+  if [[ "$AI_MODEL_MODE" == "auto" ]]; then validate_ai_account_name "--ai-account-name" "$AI_ACCOUNT_NAME"; fi
   validate_arm_key_vault_name "--key-vault-name" "$KEY_VAULT_NAME"
 }
 
@@ -2209,6 +2251,14 @@ print_planned_resource_names() {
     printf '  %-28s : %s\n' "pe_key_vault" "$PE_KV_NAME"
     printf '  %-28s : %s\n' "pe_key_vault_psc" "$PE_KV_PSC_NAME"
     printf '  %-28s : %s\n' "dns_link_key_vault" "$DNS_LINK_KV_NAME"
+  fi
+  if [[ "$AI_MODEL_MODE" == "auto" ]]; then
+    printf '  %-28s : %s\n' "ai_account" "$AI_ACCOUNT_NAME"
+    if [[ "$NETWORK_MODE" != "public" ]]; then
+      printf '  %-28s : %s\n' "pe_ai" "$PE_AI_NAME"
+      printf '  %-28s : %s\n' "pe_ai_psc" "$PE_AI_PSC_NAME"
+      printf '  %-28s : %s\n' "dns_link_ai" "$DNS_LINK_AI_NAME"
+    fi
   fi
   printf '  %-28s : %s\n' "log_analytics" "$LAW_NAME"
   printf '  %-28s : %s\n' "app_insights" "$APPI_NAME"
@@ -2440,6 +2490,11 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   [[ -n "$SOURCE_ACR" ]] && echo "  source_acr       : ${SOURCE_ACR}"
   echo "  stencil_envs     : ${STENCIL_ENV_ARGS[*]}"
   echo "  key_vault        : ${KEY_VAULT_NAME} (application secrets; $([[ "$NETWORK_MODE" != "public" ]] && echo "Private Endpoint=${PE_KV_NAME}, public access=Disabled" || echo "public endpoint, Azure RBAC only"), soft_delete=7d, purge_protection=$([[ "$KEY_VAULT_PURGE_PROTECTION" == "1" ]] && echo on || echo off))"
+  if [[ "$AI_MODEL_MODE" == "auto" ]]; then
+    echo "  ai_model         : auto (use an existing Azure OpenAI account, otherwise create ${AI_ACCOUNT_NAME} with one chat model; usage is billed per token)"
+  else
+    echo "  ai_model         : existing (never create an Azure OpenAI account)"
+  fi
   if [[ -n "${ENTRA_APP_ID:-}" ]]; then
     echo "  entra_app_auth   : pre-provisioned appId=${ENTRA_APP_ID} (display=${ENTRA_APP_NAME})"
   else
@@ -2851,6 +2906,8 @@ else
       fi
     fi
   fi
+  # Optional, so it never blocks: registering now saves a wait when the AI account is created later.
+  if [[ "$AI_MODEL_MODE" == "auto" ]]; then az provider register -n Microsoft.CognitiveServices -o none >/dev/null 2>&1 || true; fi
   MISSING_PROVIDERS=()
   for p in "${UNIQUE_PROVIDERS[@]}"; do
     reg_state="$(az provider show -n "$p" --query registrationState -o tsv 2>/dev/null || true)"
@@ -3400,6 +3457,7 @@ start_private_endpoint_steps() {
     fdai_step_start postgres-endpoint bind_postgres_private_endpoint "$1" "$2"
   fi
   fdai_step_start key-vault-endpoint bind_key_vault_private_endpoint "$1" "$2"
+  if openai_endpoint_needed; then fdai_step_start openai-endpoint bind_openai_private_endpoint "$1" "$2"; fi
 }
 # finish_private_endpoint_steps <vnet> <subnet> : call it after fdai_step_wait.
 finish_private_endpoint_steps() {
@@ -3409,6 +3467,7 @@ finish_private_endpoint_steps() {
   fi
   if ! fdai_step_ok postgres-endpoint; then bind_postgres_private_endpoint "$1" "$2"; fi
   if ! fdai_step_ok key-vault-endpoint; then bind_key_vault_private_endpoint "$1" "$2"; fi
+  if openai_endpoint_needed && ! fdai_step_ok openai-endpoint; then retry_openai_private_endpoint "$1" "$2"; fi
 }
 
 # Which identity may read which secret. Core never gets the Easy Auth assertion key.
@@ -4385,16 +4444,21 @@ discover_openai_account() {
       OAI_DEPLOYMENT="${OAI_DEPLOYMENT:-$cand_dep}"
       break
     fi
-  done < <(printf '%s' "$OAI_ACCOUNTS_JSON" | jq -r --arg reg "$REGION" '
+  done < <(printf '%s' "$OAI_ACCOUNTS_JSON" | jq -r --arg reg "$REGION" --arg rg "$RG" '
     [ .[]
       | select(.kind == "OpenAI" or .kind == "AIServices")
+      # An account that another FDAI installation created belongs to that installation only.
+      | ((.tags["fdai:component"] // "") == "ai-model") as $fdai
+      | ((.resourceGroup | ascii_downcase) == ($rg | ascii_downcase)) as $here
+      | select(($fdai | not) or $here)
       | {
           rg: .resourceGroup,
           name: .name,
           id: .id,
           ep: (.properties.endpoint // ""),
           prio: (
-            (if .kind == "OpenAI" then 100 else 50 end)
+            (if $fdai then 1000 else 0 end)
+            + (if .kind == "OpenAI" then 100 else 50 end)
             + (if ((.location // "") | ascii_downcase) == ($reg | ascii_downcase) then 30 else 0 end)
           )
         }
@@ -4407,6 +4471,153 @@ discover_openai_account() {
     else
       OAI_UNBOUND_REASON="subscription ${SUB_ID} has no Azure OpenAI or AI Services account"
     fi
+    if [[ "$AI_MODEL_MODE" == "auto" ]]; then create_openai_account; fi
+  fi
+}
+
+# The same order as the OpenAI models of t1.judge in rule-catalog/llm-registry.yaml (checked by a test).
+OAI_MODEL_PREFERENCE=(gpt-6-luna gpt-5.6-luna gpt-5.4-mini gpt-5.4-nano gpt-5-mini gpt-5-nano)
+
+openai_own_account_id() {
+  printf '/subscriptions/%s/resourceGroups/%s/providers/Microsoft.CognitiveServices/accounts/%s' "$SUB_ID" "$RG" "$AI_ACCOUNT_NAME"
+}
+
+openai_account_is_ours() {
+  local own
+  own="$(openai_own_account_id)"
+  [[ -n "$OAI_ID" && "${OAI_ID,,}" == "${own,,}" ]]
+}
+
+openai_private_dns_zone() {
+  case "${FDAI_ARM_ENDPOINT:-}" in
+    *usgovcloudapi*) echo "privatelink.openai.azure.us" ;;
+    *chinacloudapi*) echo "privatelink.openai.azure.cn" ;;
+    *) echo "privatelink.openai.azure.com" ;;
+  esac
+}
+
+# Prints "<model> <version> <capacity>" (tab separated) for each preferred model that this region offers
+# with free quota. One capacity unit is 1,000 tokens per minute; it limits the speed and costs nothing.
+openai_model_candidates() {
+  local models usage
+  models="$(az cognitiveservices model list -l "$REGION" -o json 2>/dev/null)" || return 1
+  usage="$(az cognitiveservices usage list -l "$REGION" -o json 2>/dev/null)" || usage='[]'
+  jq -rs '
+    (.[0] // []) as $models
+    | ((.[1] // []) | map({key: .name.value, value: ((.limit // 0) - (.currentValue // 0))}) | from_entries) as $free
+    | $ARGS.positional[] as $want
+    | [ $models[]
+        | select(.kind == "OpenAI" and .model.name == $want and .model.lifecycleStatus == "GenerallyAvailable")
+        | .model as $m | ($m.skus // [])[] | select(.name == "GlobalStandard")
+        | { default: ($m.isDefaultVersion // false), version: $m.version,
+            free: (if ($free | length) == 0 then 100 else ($free[.usageName] // 0) end) } ]
+    | sort_by([.default, .version]) | last // empty
+    | select(.free >= 10)
+    | [$want, .version, ([.free, 200] | min | floor)] | @tsv
+  ' --args "${OAI_MODEL_PREFERENCE[@]}" <<<"${models:-[]}"$'\n'"${usage:-[]}"
+}
+
+# put_openai_account <json body> : creates or changes the account and waits until Azure finished it.
+# Prints the error of Azure and returns 1 when that failed.
+put_openai_account() {
+  local err state=""
+  err="$(az rest --method put --url "${FDAI_ARM_ENDPOINT:-https://management.azure.com}$(openai_own_account_id)?api-version=2024-10-01" \
+    --headers "Content-Type=application/json" --body "$1" -o none 2>&1)" || { printf '%s\n' "$err"; return 1; }
+  for _ in $(seq 1 60); do
+    state="$(az cognitiveservices account show -g "$RG" -n "$AI_ACCOUNT_NAME" --query properties.provisioningState -o tsv 2>/dev/null || true)"
+    case "$state" in
+      Succeeded) return 0 ;;
+      Failed|Canceled) break ;;
+    esac
+    sleep "${FDAI_OPENAI_POLL_SECS:-5}"
+  done
+  echo "the account is in state '${state:-unknown}'"
+  return 1
+}
+
+# Creates the account and one chat model for this installation. It never stops the installation: a
+# failure only changes OAI_UNBOUND_REASON, and a rerun continues with what is missing.
+create_openai_account() {
+  local access="Enabled" zone domain body err candidates model version capacity
+  zone="$(openai_private_dns_zone)"
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    access="Disabled"
+    if [[ "$PRIVATE_DNS_MODE" == "existing" ]] && ! az network private-dns zone show -g "$PRIVATE_DNS_RG" -n "$zone" >/dev/null 2>&1; then
+      OAI_UNBOUND_REASON="no AI account was created, because the private DNS zone '${zone}' does not exist in resource group '${PRIVATE_DNS_RG}'. Create the zone, then rerun this script"
+      return 0
+    fi
+  fi
+  echo "[deploy-console-azure] No usable AI model exists (${OAI_UNBOUND_REASON}); creating account '${AI_ACCOUNT_NAME}' with one chat model. Turn this off with --ai-model existing."
+  if [[ "$(az provider show -n Microsoft.CognitiveServices --query registrationState -o tsv 2>/dev/null || true)" != "Registered" ]] \
+    && ! err="$(az provider register -n Microsoft.CognitiveServices --wait 2>&1)"; then
+    OAI_UNBOUND_REASON="no AI account was created, because the resource provider could not be registered ($(first_error_line "$err")). A subscription Contributor can run: az provider register -n Microsoft.CognitiveServices --subscription ${SUB_ID}"
+    return 0
+  fi
+  if ! az cognitiveservices account show -g "$RG" -n "$AI_ACCOUNT_NAME" --query id -o tsv >/dev/null 2>&1; then
+    # The DNS name is global, so it carries a hash of the subscription and the resource group.
+    domain="${AI_ACCOUNT_NAME}-$(printf '%s/%s' "${SUB_ID,,}" "${RG,,}" | sha256sum | cut -c1-6)"
+    body="$(jq -cn --arg location "$REGION" --arg domain "$domain" --arg access "$access" --argjson tags "$(az_tags_json_for_component ai-model)" '
+      { kind: "OpenAI", sku: {name: "S0"}, location: $location, tags: $tags,
+        properties: { customSubDomainName: $domain, publicNetworkAccess: $access, disableLocalAuth: true,
+          networkAcls: {defaultAction: (if $access == "Disabled" then "Deny" else "Allow" end)} } }')"
+    if ! err="$(put_openai_account "$body")"; then
+      # A deleted account keeps its name for 48 hours. Restore it, then apply the settings of this run.
+      if ! grep -qiE 'FlagMustBeSetForRestore|soft-?deleted' <<<"$err" \
+        || ! err="$(put_openai_account "$(jq -cn --arg location "$REGION" '{location: $location, properties: {restore: true}}')")" \
+        || ! err="$(put_openai_account "$body")"; then
+        OAI_UNBOUND_REASON="the AI account '${AI_ACCOUNT_NAME}' could not be created ($(first_error_line "$err"))"
+        return 0
+      fi
+      echo "[deploy-console-azure] Restored the deleted AI account '${AI_ACCOUNT_NAME}'."
+    fi
+  fi
+  candidates="$(openai_model_candidates)" || candidates=""
+  if [[ -z "$candidates" ]]; then
+    OAI_UNBOUND_REASON="the AI account '${AI_ACCOUNT_NAME}' has no chat model, because region ${REGION} offers none of ${OAI_MODEL_PREFERENCE[*]} with free quota in this subscription. Request quota, then rerun this script"
+    return 0
+  fi
+  while IFS=$'\t' read -r model version capacity; do
+    if err="$(az cognitiveservices account deployment create -g "$RG" -n "$AI_ACCOUNT_NAME" --deployment-name "fdai-t1-${model}" \
+      --model-name "$model" --model-version "$version" --model-format OpenAI \
+      --sku-name GlobalStandard --sku-capacity "$capacity" -o none 2>&1 </dev/null)"; then
+      OAI_RG="$RG"
+      OAI_NAME="$AI_ACCOUNT_NAME"
+      OAI_ID="$(openai_own_account_id)"
+      OAI_ENDPOINT="$(az cognitiveservices account show -g "$RG" -n "$AI_ACCOUNT_NAME" --query properties.endpoint -o tsv </dev/null)"
+      OAI_ENDPOINT="${OAI_ENDPOINT%/}"
+      OAI_DEPLOYMENT="fdai-t1-${model}"
+      OAI_UNBOUND_REASON=""
+      echo "[deploy-console-azure] Created AI model '${OAI_DEPLOYMENT}' (${model} ${version}, up to ${capacity}K tokens per minute) in '${AI_ACCOUNT_NAME}'."
+      return 0
+    fi
+    echo "[deploy-console-azure] NOTE: model ${model} could not be created ($(first_error_line "$err")); trying the next one." >&2
+  done <<<"$candidates"
+  OAI_UNBOUND_REASON="no chat model could be created in the AI account '${AI_ACCOUNT_NAME}' ($(first_error_line "$err"))"
+}
+
+first_error_line() {
+  local line
+  line="$(grep -vE '^(WARNING|[[:space:]]*$)' <<<"$1" | head -n 1 | cut -c1-300 || true)"
+  printf '%s' "${line#ERROR: }"
+}
+
+# Only the account that this installation created gets a private endpoint in its network.
+openai_endpoint_needed() {
+  [[ "$NETWORK_MODE" != "public" && -n "$OAI_ENDPOINT" ]] && openai_account_is_ours
+}
+
+bind_openai_private_endpoint() {
+  echo "[deploy-console-azure] Binding Azure OpenAI Private Endpoint (${PE_AI_NAME}) on ${OAI_NAME}..."
+  ensure_private_endpoint_and_dns "$(openai_private_dns_zone)" "account" "$OAI_ID" \
+    "$PE_AI_NAME" "$PE_AI_PSC_NAME" "$DNS_LINK_AI_NAME" "$1" "$2"
+}
+
+# AI is optional, so a private endpoint that fails twice is a warning. A step contains the `exit` of the helper.
+retry_openai_private_endpoint() {
+  FDAI_PARALLEL_STEPS=1 fdai_step_start openai-endpoint bind_openai_private_endpoint "$1" "$2"
+  fdai_step_wait
+  if ! fdai_step_ok openai-endpoint; then
+    record_openai_warning "AI chat will fail, because the private endpoint '${PE_AI_NAME}' of '${OAI_NAME}' could not be set up. See the error above, then rerun this script."
   fi
 }
 
@@ -4454,11 +4665,20 @@ bind_openai_rbac() {
     fi
   else
     OAI_UNBOUND_REASON="the deployer cannot grant access to the auto-discovered account ${OAI_RG}/${OAI_NAME}; have an Azure RBAC Admin assign '${FDAI_OPENAI_ROLE}' to ${UAMI_CONSOLE}, ${UAMI_OPERATOR} and ${UAMI_CORE} on ${OAI_ID}"
-    warn_openai_unbound
     OAI_ENDPOINT=""
     OAI_DEPLOYMENT=""
+    # The deployer may be allowed to grant roles on an account in its own resource group.
+    if [[ "$AI_MODEL_MODE" == "auto" ]] && ! openai_account_is_ours; then
+      OAI_ID=""
+      create_openai_account
+      if [[ -n "$OAI_ENDPOINT" ]]; then
+        bind_openai_rbac
+        return 0
+      fi
+    fi
+    warn_openai_unbound
   fi
-  if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]]; then
+  if [[ -n "$OAI_ENDPOINT" && "$NETWORK_MODE" != "public" ]] && ! openai_account_is_ours; then
     OAI_PUB_ACCESS="$(az cognitiveservices account show -g "$OAI_RG" -n "$OAI_NAME" --subscription "$(cut -d/ -f3 <<<"$OAI_ID")" --query properties.publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)"
     OAI_DISABLE_LOCAL_AUTH="$(az cognitiveservices account show -g "$OAI_RG" -n "$OAI_NAME" --subscription "$(cut -d/ -f3 <<<"$OAI_ID")" --query properties.disableLocalAuth -o tsv 2>/dev/null || echo false)"
     if [[ "${OAI_DISABLE_LOCAL_AUTH,,}" == "true" ]]; then
@@ -4490,6 +4710,9 @@ resolve_deferred_openai_settings() {
   OAI_DEFERRED=0
   resolve_openai_settings final
   bind_openai_rbac
+  if openai_endpoint_needed && ! verify_private_endpoint_and_dns "$(openai_private_dns_zone)" "account" "$OAI_ID" "$PE_AI_NAME" "$AKS_VNET_NAME"; then
+    retry_openai_private_endpoint "$AKS_VNET_NAME" "$SUBNET_PE"
+  fi
 }
 
 _UAMI_STAGE_SKIPPED=0
@@ -5718,6 +5941,8 @@ if [[ "$RUNTIME" == "aca" ]]; then
     if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_MODE" != "public" ]]; then
       if ! verify_private_endpoint_and_dns "$(fdai_kv_private_dns_zone)" "vault" "$FDAI_KV_ID" "$PE_KV_NAME" "$VNET_NAME"; then
         _ACA_INFRA_OK=0
+      elif openai_endpoint_needed && ! verify_private_endpoint_and_dns "$(openai_private_dns_zone)" "account" "$OAI_ID" "$PE_AI_NAME" "$VNET_NAME"; then
+        _ACA_INFRA_OK=0
       fi
     fi
     if [[ "$_ACA_INFRA_OK" -eq 1 && "$NETWORK_INTERNAL" == "1" && -n "$ENV_DEFAULT_DOMAIN" && -n "$ENV_STATIC_IP" ]]; then
@@ -6783,7 +7008,7 @@ MIG_PRIV_DOCKER_EOF
         echo "[deploy-console-azure] Skipping stage workloads_verify (verified: Core/Operator/Console Succeeded on '${IMAGE_TAG}', env/CIDRs aligned, Easy Auth bound to ${APP_ID}, and readiness healthy)."
         if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
         _pe_json="{}"
-        for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}"; do
+        for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}" "pe_ai:${PE_AI_NAME:-}"; do
           _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
           [[ -n "$_pn" ]] || continue
           if _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
@@ -7456,7 +7681,7 @@ AUTH_EOF
   deploy_lifecycle_agent
   if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
   _pe_json="{}"
-  for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}"; do
+  for _pe_pair in "pe_file:${PE_FILE_NAME:-}" "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}" "pe_ai:${PE_AI_NAME:-}"; do
     _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
     if [[ -n "$_pn" ]] && _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
       _pe_json="$(jq -cn --argjson base "$_pe_json" --arg k "$_pk" --argjson v "$_pe_cfg" '$base + {($k): $v}')"
@@ -7545,6 +7770,8 @@ if [[ -n "$_AKS_INFO_JSON" ]]; then
         || [[ "$(az acr show -g "$ACR_RG" -n "$ACR_NAME" --query publicNetworkAccess -o tsv 2>/dev/null || echo Enabled)" != "Disabled" ]]; then
         _AKS_OK=0; STAGE_DRIFT_REASON="${STAGE_DRIFT_REASON:-ACR Private Endpoint/DNS or publicNetworkAccess=Disabled drift}"
       elif ! verify_private_endpoint_and_dns "$(fdai_kv_private_dns_zone)" "vault" "$FDAI_KV_ID" "$PE_KV_NAME" "$AKS_VNET_NAME"; then
+        _AKS_OK=0
+      elif openai_endpoint_needed && ! verify_private_endpoint_and_dns "$(openai_private_dns_zone)" "account" "$OAI_ID" "$PE_AI_NAME" "$AKS_VNET_NAME"; then
         _AKS_OK=0
       elif [[ "$DATABASE_MODE" == "managed" && -n "$PRIVATE_PG_ID" ]]; then
         if ! verify_private_endpoint_and_dns "privatelink.${PG_DNS_SUFFIX}" "postgresqlServer" "$PRIVATE_PG_ID" "$PE_PG_NAME" "$AKS_VNET_NAME"; then
@@ -8498,7 +8725,7 @@ fi
 deploy_lifecycle_agent
 if ! report_install_readback; then echo "[deploy-console-azure] WARNING: Release Hub has not confirmed the installed version." >&2; fi
 _aks_pe_json="{}"
-for _pe_pair in "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}"; do
+for _pe_pair in "pe_acr:${PE_ACR_NAME:-}" "pe_postgres:${PE_PG_NAME:-}" "pe_key_vault:${PE_KV_NAME:-}" "pe_ai:${PE_AI_NAME:-}"; do
   _pk="${_pe_pair%%:*}"; _pn="${_pe_pair#*:}"
   if [[ -n "$_pn" ]] && _pe_cfg="$(az network private-endpoint show -g "$RG" -n "$_pn" --query '{ips:customDnsConfigs[].ipAddresses[],fqdns:customDnsConfigs[].fqdn}' -o json 2>/dev/null)"; then
     _aks_pe_json="$(jq -cn --argjson base "$_aks_pe_json" --arg k "$_pk" --argjson v "$_pe_cfg" '$base + {($k): $v}')"

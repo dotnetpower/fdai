@@ -480,7 +480,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None, observe: None,
+        console_allowed_cidrs: None, egress: None, observe: None, ai_model: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -771,7 +771,7 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None, observe: None,
+        console_allowed_cidrs: None, egress: None, observe: None, ai_model: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: Some(&naming),
@@ -946,7 +946,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None, observe: None,
+        console_allowed_cidrs: None, egress: None, observe: None, ai_model: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: Some(&naming_aca),
@@ -1046,7 +1046,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
         .get("planned_resources")
         .and_then(Value::as_array)
         .expect("planned_resources array");
-    assert_eq!(preview_rows.len(), 23);
+    assert_eq!(preview_rows.len(), 24);
     let fixed_rows = body
         .get("fixed_resources")
         .and_then(Value::as_array)
@@ -1528,6 +1528,8 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         "pe_key_vault",
         "pe_key_vault_psc",
         "dns_link_key_vault",
+        "ai_account",
+        "pe_ai",
         "caj_pg_migrate",
         "pe_postgres",
         "pe_postgres_psc",
@@ -1545,6 +1547,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         .collect();
     assert!(fixed_names.contains(&"privatelink.azurecr.io"));
     assert!(fixed_names.contains(&"privatelink.vaultcore.azure.net"));
+    assert!(fixed_names.contains(&"privatelink.openai.azure.com"));
     assert!(fixed_names.contains(&"privatelink.postgres.database.azure.com"));
     assert!(fixed_names.contains(&"privatelink.koreacentral.azurecontainerapps.io"));
 
@@ -1561,7 +1564,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         network_access_mode: Some("private-backends"),
         private_dns_mode: Some("existing"),
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None, observe: None,
+        console_allowed_cidrs: None, egress: None, observe: None, ai_model: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -1589,7 +1592,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
         network_access_mode: Some("private-backends"),
         private_dns_mode: Some("existing"),
         private_dns_resource_group: Some("rg-hub-dns"),
-        console_allowed_cidrs: Some("203.0.113.0/24"), egress: None, observe: None,
+        console_allowed_cidrs: Some("203.0.113.0/24"), egress: None, observe: None, ai_model: None,
         console_entra_app_id: None,
         console_owner_id: None,
         naming: None,
@@ -1851,7 +1854,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None, observe: None,
+        console_allowed_cidrs: None, egress: None, observe: None, ai_model: None,
         console_entra_app_id: Some("not-a-uuid"),
         console_owner_id: None,
         naming: None,
@@ -1879,7 +1882,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         network_access_mode: None,
         private_dns_mode: None,
         private_dns_resource_group: None,
-        console_allowed_cidrs: None, egress: None, observe: None,
+        console_allowed_cidrs: None, egress: None, observe: None, ai_model: None,
         console_entra_app_id: Some(valid_app_id),
         console_owner_id: None,
         naming: None,

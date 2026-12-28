@@ -476,10 +476,24 @@ Operator, and Core Managed Identities, and set `AZURE_OPENAI_ENDPOINT`,
 `AZURE_OPENAI_DEPLOYMENT_NAME`, and `AZURE_OPENAI_API_VERSION`. No API keys are stored in
 environment variables or secrets.
 
-`deploy-console-azure.sh` does this automatically when the target subscription has an Azure OpenAI
-account with a chat model. Otherwise the installation still completes, and the script prints a
-`WARNING` with the cause next to the final `READY` line. Until Azure OpenAI is connected, chat
-returns only a fixed status message. After you fix the cause, rerun the script.
+`deploy-console-azure.sh` does this automatically. It uses an Azure OpenAI account in the target
+subscription that has a chat model. If there is none, it creates an account and one chat model:
+
+- The model is one that the region offers and that has free quota. You pay for the tokens you use.
+- The deployment type is Global Standard, so Azure can process requests outside the installation
+  region. If your data must stay in the region, use `--ai-model existing` with your own account.
+- API keys are turned off. In a private network mode, public access is off too, and the account gets
+  a Private Endpoint and the `privatelink.openai.azure.com` zone.
+- The new account has a tag (`fdai:component=ai-model`) and is in the FDAI resource group. Another
+  installation in the same subscription doesn't use it.
+
+To never create an account, set `--ai-model existing`, or select **Use an existing model only** in
+the setup wizard. `--ai-account-name` sets the account name.
+
+If the script can't create or connect a model, for example because no quota is free, the installation
+still completes and prints a `WARNING` with the cause next to the final `READY` line. Until Azure
+OpenAI is connected, chat returns only a fixed status message. After you fix the cause, rerun the
+script. A rerun on an older installation without a model also creates one.
 
 To use an account in another subscription, set `AZURE_OPENAI_ENDPOINT` (and optionally
 `AZURE_OPENAI_DEPLOYMENT_NAME`) before you run the script. The script finds the account across the
