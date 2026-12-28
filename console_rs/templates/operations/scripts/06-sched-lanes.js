@@ -953,6 +953,30 @@
     let liveEventSource = null;
     let sseErrorCount = 0;
 
+    /* The shared page code writes the names of the subscriptions into the filter. Drawing the filter again keeps them. */
+    const opsSubNames = new Map();
+    function opsKeepSubNames(select) {
+      for (const o of select?.options || []) {
+        if (o.value && !/[0-9a-f]{8}(?:-[0-9a-f]{4}|…)/i.test(o.text)) opsSubNames.set(o.value.toLowerCase(), o.text);
+      }
+    }
+    {
+      // The names can arrive after the form for a new incident was filled.
+      const filter = document.getElementById("opsSubFilter");
+      if (filter) new MutationObserver(() => {
+        opsKeepSubNames(filter);
+        for (const o of document.getElementById("incNewSub")?.options || []) {
+          const text = opsNamedOption({ value: o.value, label: o.text }, false).label;
+          if (text !== o.text) o.text = text;
+        }
+      }).observe(filter, { childList: true });
+    }
+    function opsNamedOption({ value, label, title }, withPrefix) {
+      const name = opsSubNames.get(String(value).toLowerCase());
+      if (!name) return { value, label, title };
+      return { value, label: withPrefix ? name : name.replace(/^(?:구독|Subscription): /, ""), title };
+    }
+
     function syncLiveScopeSelects(effectiveScope) {
       const entries = effectiveScope?.monitoring?.entries;
       const subs = Array.isArray(entries)
@@ -966,8 +990,9 @@
           ? window.fdaiV1Humanize.shortSubscription(s)
           : s;
         const label = withPrefix ? (/^구독\b/.test(shortLbl) ? shortLbl : `구독: ${shortLbl}`) : shortLbl;
-        return { value: s, label, title: s };
+        return opsNamedOption({ value: s, label, title: s }, withPrefix);
       };
+      opsKeepSubNames(document.getElementById("opsSubFilter"));
       const incSel = document.getElementById("incNewSub");
       if (incSel) {
         setSelectOptions(
@@ -980,7 +1005,7 @@
       if (opsSel) {
         const prev = opsSel.value || "all";
         const opts = effectiveSubs.length
-          ? [{ value: "all", label: `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => fmtSubOpt(s, true))]
+          ? [{ value: "all", label: opsSubNames.get("all") && effectiveSubs.every((x) => opsSubNames.has(x.toLowerCase())) ? opsSubNames.get("all") : `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => fmtSubOpt(s, true))]
           : [{ value: "all", label: "구독: 연결된 구독 없음 (미등록)" }];
         setSelectOptions(opsSel, opts);
         if (opts.some((o) => o.value === prev)) opsSel.value = prev;
@@ -1275,9 +1300,10 @@
           ? window.fdaiV1Humanize.shortSubscription(s)
           : s;
         const label = withPrefix ? (/^구독\b/.test(shortLbl) ? shortLbl : `구독: ${shortLbl}`) : shortLbl;
-        return { value: s, label, title: s };
+        return opsNamedOption({ value: s, label, title: s }, withPrefix);
       };
       const opsSel = document.getElementById("opsSubFilter");
+      opsKeepSubNames(opsSel);
       if (opsSel) {
         const opts = liveKnownSubs.length
           ? [{ value: "all", label: `구독: 전체 연결 구독 (${liveKnownSubs.length})` }, ...liveKnownSubs.map((s) => fmtSubShort(s, true))]
