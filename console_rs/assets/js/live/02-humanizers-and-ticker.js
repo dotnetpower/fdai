@@ -875,7 +875,7 @@
           priority: "highlight",
           badge: "안전 유지",
           tone: "live",
-          text: `감사 원장 ${posture.event_count.toLocaleString()}건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.`,
+          text: `감사 원장 ${posture.event_count.toLocaleString()}건을 모두 확인했고, 안전 정책 위반은 0건입니다.`,
           href: "/overview/control-assurance",
           linkText: "안전 통제",
         });

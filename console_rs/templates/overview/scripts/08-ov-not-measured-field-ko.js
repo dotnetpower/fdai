@@ -886,6 +886,8 @@
               tMono.textContent = ovHumanize.timestamp(latestEv.created_at);
             }
             const evSum = ovHumanize.eventSummary(latestEv);
+            // The same words as the point of this record in the chart above.
+            evSum.title = OV_POINT_KIND[latestEv.action_kind]?.[1] || evSum.title;
             const actorClean = evSum.actorKo.replace(/\s*\(([^)]+)\)/g, " · $1");
             const rawKind = String(latestEv.action_kind || "").toLowerCase();
             const badgeTone = rawKind.startsWith("hil.")

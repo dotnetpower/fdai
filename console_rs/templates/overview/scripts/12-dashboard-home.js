@@ -117,7 +117,7 @@
             title: "사람 확인 · 승인 대기 현황",
             badge: `대기 ${approvals.toLocaleString()}건`,
             tone: "human",
-            meta: `누적 요청 ${fmtNum(sig.hil_requested_total)}건 · 만료 ${fmtNum(sig.hil_timeout_total)}건`,
+            meta: "기한 안에 승인하거나 거절하세요.",
             facts: "",
             itemId: "kpi:human",
             href: ovBuildItemUrl("hil-queue", ""),

@@ -2482,7 +2482,7 @@
       white-space: nowrap;
     }
     .ov-gl-stage { height: 340px; }
-    .ov-gl-zoom-hud { top: -4px; right: 22px; border: 0; background: none; backdrop-filter: none; }
+    .ov-gl-zoom-hud { top: 0; right: 22px; padding: 0; border: 0; background: none; backdrop-filter: none; }
     #ovGlZoomReset { order: -1; }
     .ov-gl-jump-pill { top: 44px; transform: none; }
     .ov-gl-stage:not(:has(#ovScatterWebglCanvas.is-zoomed)) > .ov-gl-minimap { visibility: hidden; }
@@ -2594,6 +2594,19 @@
       .ov-todo-row > i { grid-column: 3; grid-row: 1; }
       .ov-wa-rec,
       .ov-wa-bars > a { min-height: 44px; }
+      /* Fingers need 44 px. The zoom buttons get their own row above the plot. */
+      .panel-view[data-panel-id="dashboard"] :is(.seg-btn, .cs-btn-sm, .legend-chip, .ov-gl-zoom-btn, .ov-kind-guide > summary, .ov-dash-card-head > a, .ov-wa-export a, #ovDashboardAuditDisclosure > summary) { min-height: 44px; }
+      .panel-view[data-panel-id="dashboard"] :is(.ov-kind-guide > summary, .ov-dash-card-head > a, .ov-wa-export a) { display: inline-flex; align-items: center; }
+      .panel-view[data-panel-id="dashboard"] .chart-panel .seg-group { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; height: auto; }
+      .panel-view[data-panel-id="dashboard"] .chart-panel .seg-btn { padding-inline: 2px; white-space: nowrap; }
+      .panel-view[data-panel-id="dashboard"] .chart-panel .legend-strip { gap: 0 8px; }
+      .panel-view[data-panel-id="dashboard"] .chart-panel .decision-ticker .cs-badge { white-space: nowrap; }
+      .panel-view[data-panel-id="dashboard"] .ov-gl-stage.cs-zoom-host { overflow: visible !important; margin-top: 44px; }
+      .ov-gl-zoom-hud { top: -44px; right: 0; }
+      .ov-gl-zoom-btn { min-width: 44px; }
+      .ov-strip-head { gap: 8px; padding-left: 10px; white-space: nowrap; }
+      .ov-wa > .ov-dash-card-head { flex-wrap: nowrap; }
+      .ov-wa > .ov-dash-card-head > :first-child { font-size: 15px; white-space: nowrap; }
     }
     @media (max-width: 720px) {
       body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) #ovGlobalSubFilter { flex: 1 1 100%; width: 100%; }
