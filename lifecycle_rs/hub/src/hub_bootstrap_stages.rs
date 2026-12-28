@@ -1335,6 +1335,15 @@ pub(crate) fn classify_named_cause(lower: &str) -> Option<(&'static str, bool, &
             "Entra에 콘솔 로그인 주소가 아직 등록되지 않았습니다. 새 주소는 반영에 몇 분이 걸릴 수 있습니다. 잠시 뒤 '작업 재개'를 누르세요. 계속되면 아래 오류 원문의 주소를 앱의 리디렉션 URI에 추가하세요.",
         ));
     }
+    // Azure starts no container in an environment whose outbound traffic is blocked.
+    if lower.contains("webhookvalidationtimeout") {
+        return Some((
+            "outbound_blocked",
+            true,
+            "Azure could not start a container because outbound traffic from the FDAI VNet is blocked. Return to the network test: it shows each blocked address and the details for your network team. After they allow the addresses, click Resume. Finished stages and created resources are kept.",
+            "FDAI VNet의 아웃바운드가 막혀 있어 Azure가 컨테이너를 시작하지 못했습니다. 네트워크 테스트를 다시 실행하면 막힌 주소와 네트워크 담당자에게 전달할 상세 내용이 나옵니다. 방화벽에서 주소를 허용한 뒤 '작업 재개'를 누르세요. 끝난 단계와 만들어진 자원은 그대로 유지됩니다.",
+        ));
+    }
     if lower.contains("policydefinitions/read") || lower.contains("policysetdefinitions/read") {
         return Some((
             "policy_read_denied",

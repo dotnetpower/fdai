@@ -1347,3 +1347,22 @@ fn a_policy_that_the_setup_meets_needs_no_action_and_a_conflict_names_the_value(
     pol.local_auth_disabled_mandated = true;
     assert!(!pol.is_met_when_plan_has_no_conflict(), "the plan check does not cover this rule");
 }
+
+#[test]
+fn classify_bootstrap_failure_names_blocked_outbound_traffic() {
+    // Azure CLI adds a crash of its own telemetry after the real error.
+    let log = "\
+FDAI_STAGE_DONE=runtime_infra\n\
+FDAI_STAGE_START=db_migrations\n\
+[deploy-console-azure] Running VNet-internal ACA migration job (caj-fdai-pg-migrate) against private PostgreSQL (psql.example:5432)...\n\
+ERROR: Bad Request({\"error\":{\"code\":\"WebhookValidationTimeout\",\"message\":\"Validation of container app creation/update timed out, which might be caused by required network access being blocked. Please check network configuration.\"}})\n\
+Traceback (most recent call last):\n\
+  File \"/opt/az/lib/python3.14/json/encoder.py\", line 182, in default\n\
+    raise TypeError(f'Object of type {o.__class__.__name__} '\n\
+TypeError: Object of type HTTPError is not JSON serializable\n\
+when serializing dict item 'properties'";
+    let diag = classify_bootstrap_failure(log);
+    assert_eq!((diag.category.as_str(), diag.retryable, diag.is_handoff), ("outbound_blocked", true, false));
+    assert!(diag.remediation.contains("network test") && diag.remediation_ko.contains("네트워크 테스트"));
+    assert!(diag.error_detail.unwrap().contains("WebhookValidationTimeout"));
+}
