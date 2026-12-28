@@ -1351,19 +1351,6 @@ fn a_policy_that_the_setup_meets_needs_no_action_and_a_conflict_names_the_value(
 }
 
 #[test]
-fn classify_bootstrap_failure_names_an_unreadable_image_signature() {
-    let log = "FDAI_STAGE_START=acr_images\n\
-ERROR: the image signatures of release '1.2.3' could not be read, so nothing was copied. Could not read the signature of registry.example.com/fdai-console-v1@sha256:00: 'registry.example.com' did not answer (curl: (28) Connection timed out). Allow HTTPS to this address from this machine, and start again.\n\
-To accept the images without this check, set FDAI_ALLOW_UNSIGNED_IMAGES=1.\n";
-    let diag = classify_bootstrap_failure(log);
-    assert_eq!((diag.category.as_str(), diag.retryable, diag.is_handoff), ("image_signature_unreachable", true, false));
-    assert!(diag.error_detail.unwrap().contains("'registry.example.com' did not answer (curl"));
-    // A refused signature is not a network problem.
-    let refused = classify_bootstrap_failure("ERROR: the image signatures of release '1.2.3' were not accepted. Nothing was copied. x was refused: the image has no signature.\n");
-    assert_ne!(refused.category, "image_signature_unreachable");
-}
-
-#[test]
 fn classify_bootstrap_failure_names_the_missing_public_ip_feature() {
     let azure = "ERROR: (SubscriptionNotRegisteredForFeature) Subscription /subscriptions/11111111-1111-1111-1111-111111111111/resourceGroups//providers/Microsoft.Network/subscriptions/ is not registered for feature Microsoft.Network/AllowBringYourOwnPublicIpAddress required to carry out the requested operation.\n";
     let block = "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---\naz feature register --from-script\n--- FDAI_PRIVILEGED_HANDOFF_END ---\n";

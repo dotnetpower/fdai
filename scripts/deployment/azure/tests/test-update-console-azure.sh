@@ -733,9 +733,12 @@ grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-console-v1@${
 [[ "$(grep -nE 'verify-image-signatures 1|acr import' "$MOCK_LOG" | head -1)" == *verify-image-signatures* ]] \
   || { echo "FAIL: the signature must be checked before the copy" >&2; exit 1; }
 grep -q "HELPER_HUB: https://" "$MOCK_LOG" || { echo "FAIL: the check needs the Release Hub address" >&2; exit 1; }
-! signed_update MOCK_UNREADABLE_SIGNATURE=1 || { echo "FAIL: an unreadable signature must stop the update" >&2; exit 1; }
-grep -q "^ERROR: .* could not be read, so nothing was copied. .*'registry.example.com' did not answer (timeout)" "$TMPDIR_TEST/signed.out" \
-  || { cat "$TMPDIR_TEST/signed.out" >&2; echo "FAIL: the error must name the address and the reason" >&2; exit 1; }
+signed_update MOCK_UNREADABLE_SIGNATURE=1 \
+  || { cat "$TMPDIR_TEST/signed.out" >&2; echo "FAIL: an unreadable signature must not stop the update" >&2; exit 1; }
+grep -q "acr import .*fdai-console-v1@${DG_WEB}" "$MOCK_LOG" || { echo "FAIL: the image must be copied by its digest" >&2; exit 1; }
+! grep -q -- "--repository" "$MOCK_LOG" || { echo "FAIL: an unread signature must not be copied" >&2; exit 1; }
+grep -q "WARNING: .* they could not be read. .*'registry.example.com' did not answer (timeout)" "$TMPDIR_TEST/signed.out" \
+  || { cat "$TMPDIR_TEST/signed.out" >&2; echo "FAIL: the warning must name the address and the reason" >&2; exit 1; }
 for refused in MOCK_BAD_SIGNATURE=1 MOCK_HELPER_VERBS=; do
   ! signed_update "$refused" || { echo "FAIL: ${refused}: the update must stop" >&2; exit 1; }
   ! grep -qE "acr import|containerapp update" "$MOCK_LOG" || { echo "FAIL: ${refused}: something was changed" >&2; exit 1; }

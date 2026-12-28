@@ -690,7 +690,6 @@
     entra_app_permission_denied: ["This account cannot register an Entra app", "이 계정은 Entra 앱을 등록할 수 없습니다"],
     azure_provider_registration_denied: ["This account cannot register Azure resource providers", "이 계정은 Azure 리소스 공급자를 등록할 수 없습니다"],
     public_ip_feature_missing: ["This subscription cannot create a public IP yet", "이 구독은 아직 공인 IP를 만들 수 없습니다"],
-    image_signature_unreachable: ["The image signatures could not be read", "이미지 서명을 읽지 못했습니다"],
     azure_rg_creation_denied: ["This account cannot create the resource group", "이 계정은 리소스 그룹을 만들 수 없습니다"],
     azure_network_handoff_required: ["The hub network needs an administrator", "허브 네트워크에 관리자 작업이 필요합니다"],
     azure_private_dns_handoff_required: ["The private DNS zone needs an administrator", "프라이빗 DNS 영역에 관리자 작업이 필요합니다"],

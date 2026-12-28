@@ -373,8 +373,10 @@ impl Registry {
             let target = answer.headers.get("location").and_then(|value| value.to_str().ok()).unwrap_or_default().to_owned();
             answer = self.get(&target, accept, None).await?;
         }
-        if answer.status != 200 {
-            return Err(invalid(format!("the registry answered HTTP {} for it", answer.status)));
+        match answer.status {
+            200 => {}
+            404 => return Err(invalid("the registry doesn't have the signature that it lists")),
+            status => return Err(SignatureError::Unreachable(host_of(url).to_owned(), format!("HTTP {status}"))),
         }
         if digest.strip_prefix("sha256:") != Some(sha256_hex(&answer.body).as_str()) {
             return Err(invalid("the registry returned another document"));
@@ -403,9 +405,11 @@ impl Registry {
         match answer.status {
             200 => {}
             404 => return Err(SignatureError::Missing),
-            status => return Err(invalid(format!("the registry answered HTTP {status} when asked for it"))),
+            status => return Err(SignatureError::Unreachable(self.host.clone(), format!("HTTP {status}"))),
         }
-        let index: Value = serde_json::from_slice(&answer.body).map_err(|_| invalid("the registry's list is not JSON"))?;
+        // A proxy that blocks the registry may answer with a page of its own.
+        let index: Value = serde_json::from_slice(&answer.body)
+            .map_err(|_| SignatureError::Unreachable(self.host.clone(), String::from("the answer is not from a registry")))?;
         let attached = index.get("manifests").and_then(Value::as_array).cloned().unwrap_or_default();
         Ok(attached
             .iter()
@@ -460,7 +464,12 @@ pub async fn relay_signatures(registry: &str, repository: &str, image: &str) -> 
     let token = source.token(repository).await?;
     let token = token.as_deref();
     let mut signatures = Vec::new();
-    for digest in source.attached(repository, image, token).await? {
+    // "No signature" is an answer that the caller must see, not a failed read.
+    let attached = match source.attached(repository, image, token).await {
+        Err(SignatureError::Missing) => Vec::new(),
+        attached => attached?,
+    };
+    for digest in attached {
         let found = source.documents(repository, token, &digest).await?;
         signatures.push(serde_json::json!({
             "manifest": STANDARD.encode(found.manifest),
@@ -478,7 +487,8 @@ async fn check_through_hub(hub: &str, repository: &str, image: &str, signer: &st
     if answer.status != 200 {
         return Err(SignatureError::Unreachable(host_of(hub).to_owned(), format!("HTTP {}", answer.status)));
     }
-    let document: Value = serde_json::from_slice(&answer.body).map_err(|_| invalid("the Release Hub's answer is not JSON"))?;
+    let document: Value = serde_json::from_slice(&answer.body)
+        .map_err(|_| SignatureError::Unreachable(host_of(hub).to_owned(), String::from("the answer is not JSON")))?;
     let mut result = SignatureError::Missing;
     for item in document.get("signatures").and_then(Value::as_array).into_iter().flatten().take(MAX_SIGNATURES) {
         let checked = decoded(item, "/manifest").and_then(|manifest| {
@@ -517,6 +527,9 @@ fn is_plain_name(value: &str, extra: &[u8]) -> bool {
 
 /// Checks every image (`repository`, `sha256:...`) in `registry`, and returns the digest of each image's
 /// signature by image digest. The caller copies these signatures with the images.
+///
+/// An image that was refused comes before one whose signature could not be read, because a caller may go on
+/// after the second.
 pub async fn verify_images(
     registry: &str,
     images: &[(String, String)],
@@ -552,7 +565,13 @@ async fn verify_images_with(
             result.map(|signature| (digest.clone(), signature)).map_err(|error| (format!("{registry}/{repository}@{digest}"), error))
         }
     });
-    crate::futures_util::future::join_all(checks).await.into_iter().collect()
+    let mut results = crate::futures_util::future::join_all(checks).await;
+    if let Some(refused) =
+        results.iter().position(|result| matches!(result, Err((_, SignatureError::Missing | SignatureError::Invalid(_)))))
+    {
+        results.swap(0, refused);
+    }
+    results.into_iter().collect()
 }
 
 /// Checks the signatures of release images (`repository@sha256:...`) at the registry that they come from.
@@ -569,7 +588,7 @@ pub async fn check_release_images(release: &str, registry: &str, images: &[Strin
     match verify_images(registry, &images, &expected_signer()).await {
         Ok(signatures) => Ok(serde_json::json!({"status": "verified", "signatures": signatures})),
         Err((image, SignatureError::Unreachable(host, reason))) => Err(format!(
-            "Could not read the signature of {image}: '{host}' did not answer ({reason}). Allow HTTPS to this address from this machine, and start again."
+            "Could not read the signature of {image}: '{host}' did not answer ({reason}). To have it checked, allow HTTPS to this address from this machine."
         )),
         Err((image, error)) => Err(format!("{image} was refused: {error}.")),
     }

@@ -1428,14 +1428,6 @@ pub(crate) fn classify_named_cause(lower: &str) -> Option<(&'static str, bool, &
             "FDAI VNet의 아웃바운드가 막혀 있어 Azure가 컨테이너를 시작하지 못했습니다. 네트워크 테스트를 다시 실행하면 막힌 주소와 네트워크 담당자에게 전달할 상세 내용이 나옵니다. 방화벽에서 주소를 허용한 뒤 '작업 재개'를 누르세요. 끝난 단계와 만들어진 자원은 그대로 유지됩니다.",
         ));
     }
-    if lower.contains("could not read the signature") {
-        return Some((
-            "image_signature_unreachable",
-            true,
-            "This computer could not read the image signatures, so nothing was copied. The error detail names the address and the reason. Allow HTTPS (TCP 443) from this computer to that address. If your network needs a proxy, set HTTPS_PROXY in the terminal and start the Hub again. Then click Resume.",
-            "이 컴퓨터에서 이미지 서명을 읽지 못해 아무것도 복사하지 않았습니다. 아래 오류 원문에 막힌 주소와 이유가 있습니다. 이 컴퓨터에서 그 주소로 나가는 HTTPS(TCP 443)를 허용하세요. 프록시를 쓰는 네트워크라면 터미널에서 HTTPS_PROXY를 설정하고 Hub를 다시 시작하세요. 그런 다음 '작업 재개'를 누르세요.",
-        ));
-    }
     if lower.contains("policydefinitions/read") || lower.contains("policysetdefinitions/read") {
         return Some((
             "policy_read_denied",
