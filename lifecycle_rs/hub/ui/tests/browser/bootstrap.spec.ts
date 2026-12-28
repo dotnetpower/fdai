@@ -58,6 +58,7 @@ async function fixture(
   preflightData: Record<string, unknown> = { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] },
 ) {
   let state = initial;
+  let stateAfterPost: Record<string, unknown> | null = null;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
   let observeOptions: Record<string, unknown> | null = noObserveOptions;
   let ownerLookup: Record<string, unknown> = { state: "unknown" };
@@ -85,6 +86,7 @@ async function fixture(
       if (actionFails) return route.abort("connectionfailed");
       if (url.pathname === "/setup/api/console-owner") return route.fulfill({ json: ownerLookup });
       if (rejection) return route.fulfill({ status: 409, json: { error: rejection } });
+      if (stateAfterPost && /\/(actions|decisions)$/.test(url.pathname)) [state, stateAfterPost] = [stateAfterPost, null];
       return route.fulfill({ json: { authenticated: true } });
     }
     if (url.pathname === "/setup/api/status") {
@@ -126,6 +128,8 @@ async function fixture(
   });
   return {
     posts, requests, set: (value: Record<string, unknown>) => { state = value; },
+    /** The answer to the next command. Before it arrives, a background refresh still sees the current state. */
+    setAfterPost: (value: Record<string, unknown>) => { stateAfterPost = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
@@ -319,7 +323,7 @@ test("a revised plan closes the open question, and an expired plan can be made a
   for (const id of ["#deploy-open", "#dryrun-start"]) await expect(page.locator(id)).toBeDisabled();
   await expect(page.locator("#deploy-note")).toHaveText("You can deploy after you create the plan again.");
 
-  app.set({ ...liveState, review: { ...review, id: "review-again" } });
+  app.setAfterPost({ ...liveState, review: { ...review, id: "review-again" } });
   await page.locator("#replan").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "install", payload: { replaces_review_id: review.id } });
@@ -329,7 +333,7 @@ test("a revised plan closes the open question, and an expired plan can be made a
 
   app.set({ ...liveState, review: { ...review, expires_at: "2000-01-01T00:00:00Z" } });
   await app.refresh();
-  app.set(idle());
+  app.setAfterPost(idle());
   await page.locator("#expired-edit").click();
   await expect.poll(() => app.posts.length).toBe(2);
   expect(app.posts[1].body).toMatchObject({ approved: false, review_id: review.id });
