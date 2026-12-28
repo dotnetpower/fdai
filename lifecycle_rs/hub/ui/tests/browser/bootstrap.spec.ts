@@ -2228,6 +2228,58 @@ test("names of the last plan are shown, sent again, and can be forgotten", async
   await expect(page.locator("#naming-org")).toHaveValue("");
 });
 
+test("the always-on Hub takes no name of the FDAI plan, and each target keeps its own", async ({ page }) => {
+  const base = idle();
+  const naming = { mode: "custom", org_code: "acme", system_code: "ops", type_codes: {}, templates: {}, overrides: {} };
+  const app = await fixture(page, {
+    ...base,
+    guided_profile: {
+      ...base.guided_profile, install_target: "console", region: "koreacentral", naming,
+      resource_group: "rg-acme-fdai", resource_group_mode: "custom", vnet_name: "vnet-acme-fdai", vnet_name_mode: "custom",
+      other_target_names: { resource_group: null, vnet_name: null, naming: { mode: "caf" } },
+    },
+  });
+  await app.open();
+  const group = page.locator("#resource-group");
+  const vnet = page.locator("#vnet-name");
+  await expect(group).toHaveValue("rg-acme-fdai");
+  await expect(vnet).toHaveValue("vnet-acme-fdai");
+
+  await page.locator("#card-target-hub").click();
+  await expect(group).toHaveValue(/^rg-fdai-hub-krc/);
+  await expect(vnet).toHaveValue("vnet-fdai-hub-krc");
+  await group.fill("rg-ops-hub");
+
+  await page.locator("#card-target-console").click();
+  await expect(group).toHaveValue("rg-acme-fdai");
+  await expect(vnet).toHaveValue("vnet-acme-fdai");
+  await expect(page.locator("#naming-org")).toHaveValue("acme");
+
+  await page.locator("#card-target-hub").click();
+  await expect(group).toHaveValue("rg-ops-hub");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.payload).toMatchObject({ install_target: "lifecycle-hub", resource_group: "rg-ops-hub", vnet_name: "" });
+  expect(app.posts[0].body.payload).not.toHaveProperty("naming");
+
+  // After the Hub plan, the names of FDAI are the ones of the other target.
+  app.set({
+    ...base,
+    guided_profile: {
+      ...base.guided_profile, install_target: "lifecycle-hub", region: "koreacentral", naming: { mode: "caf" },
+      resource_group: "rg-ops-hub", resource_group_mode: "custom", vnet_name: null, vnet_name_mode: "auto",
+      other_target_names: { resource_group: "rg-acme-fdai", vnet_name: "vnet-acme-fdai", naming },
+    },
+  });
+  await page.reload();
+  await expect(group).toHaveValue("rg-ops-hub");
+  await expect(vnet).toHaveValue("vnet-fdai-hub-krc");
+  await page.locator("#card-target-console").click();
+  await expect(group).toHaveValue("rg-acme-fdai");
+  await expect(vnet).toHaveValue("vnet-acme-fdai");
+  await expect(page.locator("#naming-org")).toHaveValue("acme");
+});
+
 test("a global name that Azure refuses stops the plan at its field", async ({ page }) => {
   const app = await fixture(page, idle());
   const answer = (key: string, name: string, state: string, detail = "") => ({ key, name, state, detail, detail_ko: detail });

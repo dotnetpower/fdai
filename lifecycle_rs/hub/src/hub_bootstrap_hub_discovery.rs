@@ -260,7 +260,7 @@ pub(super) fn target_vnet_id(s: &BootstrapSessionState) -> Option<String> {
         let (group, _, _) = s.effective_resource_group_for(&s.runtime_platform, &s.region, Some(&subscription));
         let name = s.vnet_name.as_deref().map(str::trim).filter(|n| !n.is_empty()).map_or_else(
             // The Hub deploy script names its VNet from the region.
-            || format!("vnet-fdai-hub-{}", crate::hub_bootstrap_naming::region_short_token(&s.region)),
+            || super::target_names::hub_vnet_name(&crate::hub_bootstrap_naming::region_short_token(&s.region)),
             str::to_string,
         );
         (group, name)

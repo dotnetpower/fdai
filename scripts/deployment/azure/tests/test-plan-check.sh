@@ -34,6 +34,7 @@ case "$*" in
   *"Microsoft.App/locations"*) echo '{"value":[]}' ;;
   *"extension show"*) [[ -z "${M_NOEXT:-}" ]] ;;
   *"vnet show"*|*"group show"*) exit 3 ;;
+  *"flexible-server show"*) echo "${M_PGADMIN:-}" ;;
   *"containerapp show"*) [[ -n "${M_HUB:-}" ]] && echo "$M_HUB" ;;
   *"get-access-token"*) [[ -z "${M_NOTOKEN:-}" ]] && echo secret-token ;;
   *"account show"*) echo 22222222-2222-2222-2222-222222222222 ;;
@@ -192,6 +193,16 @@ hub 1 policy pass "all 14 planned" -- --hub-image "$IMAGE" --dry-run --network-m
 hub 0 database pass "can create" -- --hub-image "$IMAGE" --dry-run --database managed
 hub 1 database fail "does not let this subscription" M_PG=Enabled -- --hub-image "$IMAGE" --dry-run --database managed
 hub 1 policy fail "-> kv-fdai-hub-krc-" M_DENY=KeyVault/vaults -- --hub-image "$IMAGE" --yes
+# The names of the Hub never lead to resources of FDAI. FDAI marks its resources with a tag.
+HASH="$(printf '%s' "$SUB" | sha256sum | cut -c1-6)"
+VAULT="Microsoft.KeyVault/vaults=kv-fdai-hub-krc-$HASH" PG="Microsoft.DBforPostgreSQL/flexibleServers=psql-fdai-hub-krc-$HASH"
+hub 0 owner pass "uses no resource of FDAI" -- --hub-image "$IMAGE" --dry-run
+hub 0 owner pass "uses no resource of FDAI" "M_TYPES=$VAULT=ops-bootstrap $PG=" M_PGADMIN=fdaihubadmin -- --hub-image "$IMAGE" --dry-run --database managed
+hub 1 owner fail "resources of FDAI: kv-fdai-hub-krc-$HASH. Enter" "M_TYPES=$VAULT=control-plane" -- --hub-image "$IMAGE" --dry-run
+hub 1 owner fail "resources of FDAI: kv-fdai-hub-krc-$HASH, psql-fdai-hub-krc-$HASH. Enter" "M_TYPES=$VAULT=control-plane ${PG^^}=control-plane" -- --hub-image "$IMAGE" --yes --database managed
+hub 1 owner fail "resources of FDAI: psql-fdai-hub-krc-$HASH. Enter" "M_TYPES=$PG=" M_PGADMIN=fdaiadmin -- --hub-image "$IMAGE" --yes --database managed
+hub 1 owner fail "resources of FDAI: ca-fdai-hub-krc-$HASH. Enter" $'M_HUB=/subscriptions/x\ncontrol-plane' -- --hub-image "$IMAGE" --yes
+hub 1 owner fail "The resource group rg-shared holds FDAI" "M_TYPES=Microsoft.KeyVault/vaults=kv-other=control-plane" -- --hub-image "$IMAGE" --yes --resource-group rg-shared
 hub 0 image pass "without a sign-in" -- --hub-image "$IMAGE" --dry-run
 hub 1 image fail "has no image" M_IMAGE=404 -- --hub-image "$IMAGE" --dry-run
 hub 1 image fail "only after a sign-in" M_IMAGE=401 -- --hub-image "$IMAGE" --yes
@@ -224,7 +235,7 @@ hub_line() { grep -nF -- "$1" "$SD/deploy-lifecycle-hub-azure.sh" | tail -n 1 | 
 [[ "$(hub_line 'hub_plan_check install')" -lt "$(hub_line 'az provider register -n')" ]] || fail "the check must run before the first change of the Hub installation"
 echo "PASS Lifecycle Hub installer"
 
-! grep -vE '^(containerapp show|group show|provider|version|resource|network|extension|account|rest -o json --only-show-errors --method (get|post)|rest --method (get|GET)) ?' "$CALLS" || fail "unexpected command"
+! grep -vE '^(containerapp show|postgres flexible-server show|group show|provider|version|resource|network|extension|account|rest -o json --only-show-errors --method (get|post)|rest --method (get|GET)) ?' "$CALLS" || fail "unexpected command"
 ! grep -E ' (create|update|delete|set|add|put|patch) ' "$CALLS" || fail "the check changes Azure"
 ! grep -q "shows the token" "$CALLS" || fail "a command line shows the token"
 echo "PASS only reads"

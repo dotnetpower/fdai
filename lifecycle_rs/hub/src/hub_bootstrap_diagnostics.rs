@@ -99,15 +99,7 @@ pub(super) async fn handle_setup_api_preflight(
         deployment_mode: guard.deployment_mode.clone(),
         region: guard.region.clone(),
     };
-    let pf_planned = resolve_planned_resources_with_network(
-        &sel_pf,
-        active_sub_id.as_deref(),
-        guard.resource_group.as_deref(),
-        guard.vnet_name.as_deref(),
-        guard.vnet_cidr.as_deref(),
-        &guard.network_access_mode,
-        &guard.naming,
-    );
+    let pf_planned = guard.planned_resources(&sel_pf, active_sub_id.as_deref());
     let net_mode_ok = validate_network_access_mode(&guard.network_access_mode).is_ok()
         && validate_vnet_cidr_for_network_mode(
             guard.vnet_cidr.as_deref(),
@@ -965,11 +957,18 @@ pub(super) async fn handle_setup_api_naming_preview(
         Ok(s) => s,
         Err(code) => return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
     };
+    let install_target = payload
+        .get("install_target")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&guard.install_target);
     let naming = match payload.get("naming") {
         Some(v) if !v.is_null() => match parse_and_validate_naming_convention(v) {
             Ok(n) => n,
             Err(code) => return json_resp(StatusCode::UNPROCESSABLE_ENTITY, &json!({"error": code})),
         },
+        _ if install_target == "lifecycle-hub" => NamingConvention::default(),
         _ => guard.naming.clone(),
     };
     let explicit_rg = payload
@@ -995,12 +994,6 @@ pub(super) async fn handle_setup_api_naming_preview(
         _ => guard.network_access_mode.clone(),
     };
     let (active_sub_id, _) = guard.target_subscription();
-    let install_target = payload
-        .get("install_target")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&guard.install_target);
     let private_dns_mode = payload
         .get("private_dns_mode")
         .and_then(Value::as_str)
@@ -1044,7 +1037,8 @@ pub(super) async fn handle_setup_api_naming_preview(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| guard.effective_hub_app_name(&sel.region, active_sub_id.as_deref()));
-    let mut planned = resolve_planned_resources_with_network(
+    let mut planned = super::target_names::planned_resources_for(
+        install_target,
         &sel,
         active_sub_id.as_deref(),
         explicit_rg,
@@ -1052,6 +1046,7 @@ pub(super) async fn handle_setup_api_naming_preview(
         explicit_cidr,
         &network_mode,
         &naming,
+        Some(&hub_app_name),
     );
     ai_model.filter_planned(&mut planned);
     let effective_rg = planned
@@ -1370,15 +1365,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         deployment_mode: s.deployment_mode.clone(),
         region: s.region.clone(),
     };
-    let mut planned_resources = resolve_planned_resources_with_network(
-        &sel_for_plan,
-        effective_sub_id.as_deref(),
-        s.resource_group.as_deref(),
-        s.vnet_name.as_deref(),
-        s.vnet_cidr.as_deref(),
-        &s.network_access_mode,
-        &s.naming,
-    );
+    let mut planned_resources = s.planned_resources(&sel_for_plan, effective_sub_id.as_deref());
     s.ai_model.filter_planned(&mut planned_resources);
     let effective_rg = if s.naming.is_custom_active() {
         planned_resources
@@ -1399,8 +1386,12 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         .find(|r| r.key == "vnet")
         .map(|r| r.name.clone())
         .unwrap_or_else(|| {
-            let rt_slug = if s.runtime_platform == "container-apps" { "aca" } else { "aks" };
-            format!("vnet-fdai-{rt_slug}-{}", crate::hub_bootstrap_naming::region_short_token(&s.region))
+            let region = crate::hub_bootstrap_naming::region_short_token(&s.region);
+            match s.runtime_platform.as_str() {
+                _ if s.install_target == "lifecycle-hub" => super::target_names::hub_vnet_name(&region),
+                "container-apps" => format!("vnet-fdai-aca-{region}"),
+                _ => format!("vnet-fdai-aks-{region}"),
+            }
         });
     let effective_vnet_name = s
         .vnet_name
@@ -1561,6 +1552,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
     // False only when the operator entered the name, so the wizard knows what may follow the naming rules.
     guided_profile["resource_group_generated"] =
         json!(s.resource_group.as_deref().is_none_or(|v| v.trim().is_empty()));
+    guided_profile["other_target_names"] = s.other_target_names.to_json();
     guided_profile["names_restored"] = json!(s.saved_names.restored);
     s.egress.insert_into(&mut guided_profile);
     s.observe.insert_into(&mut guided_profile);

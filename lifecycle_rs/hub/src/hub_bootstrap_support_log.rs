@@ -1196,15 +1196,7 @@ pub(super) fn build_bootstrap_support_log(
         deployment_mode: guard.deployment_mode.clone(),
         region: guard.region.clone(),
     };
-    let planned_log = resolve_planned_resources_with_network(
-        &sel_log,
-        sub_id.as_deref(),
-        guard.resource_group.as_deref(),
-        guard.vnet_name.as_deref(),
-        guard.vnet_cidr.as_deref(),
-        &guard.network_access_mode,
-        &guard.naming,
-    );
+    let planned_log = guard.planned_resources(&sel_log, sub_id.as_deref());
     if guard.naming.is_custom_active() {
         if let Some(rg_row) = planned_log.iter().find(|r| r.key == "resource_group") {
             eff_rg = rg_row.name.clone();

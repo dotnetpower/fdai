@@ -634,6 +634,26 @@ async fn only_a_live_private_installation_with_a_possible_network_cause_offers_t
 }
 
 #[tokio::test]
+async fn the_hub_plan_takes_no_name_of_the_fdai_plan() {
+    let setup = Setup::new("", true);
+    let rules = json!({"mode": "custom", "org_code": "acme"});
+    let fdai = setup.plan(json!({"naming": rules, "vnet_name": "vnet-acme-fdai"})).await;
+    let hub = setup.plan(json!({"install_target": "lifecycle-hub", "resource_group": null, "vnet_name": null})).await;
+    let names = |plan: &Value| -> Vec<String> {
+        plan["review"]["planned_resources"].as_array().unwrap().iter().map(|r| r["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert!(names(&hub).iter().all(|n| !names(&fdai).contains(n)), "{:?}", names(&hub));
+    let profile = &hub["guided_profile"];
+    assert!(profile["resource_group"].as_str().unwrap().starts_with("rg-fdai-hub-krc-"), "{profile}");
+    assert!(names(&hub).contains(&String::from("vnet-fdai-hub-krc")));
+    // The page still knows the names of FDAI, and they come back with the target.
+    assert_eq!(profile["other_target_names"]["naming"]["org_code"], "acme");
+    assert_eq!(profile["other_target_names"]["resource_group"], "rg-spoke");
+    let again = setup.plan(json!({"install_target": "console", "vnet_name": "vnet-acme-fdai"})).await;
+    assert_eq!(names(&again), names(&fdai));
+}
+
+#[tokio::test]
 async fn install_rules_for_public_existing_and_nat() {
     let setup = Setup::new("", true);
     let (code, refused) = setup

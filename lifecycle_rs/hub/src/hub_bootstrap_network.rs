@@ -406,15 +406,7 @@ pub(super) fn build_rollback_plan_json(guard: &BootstrapSessionState) -> Value {
         deployment_mode: guard.deployment_mode.clone(),
         region: guard.region.clone(),
     };
-    let planned = resolve_planned_resources_with_network(
-        &sel,
-        effective_sub_id.as_deref(),
-        guard.resource_group.as_deref(),
-        guard.vnet_name.as_deref(),
-        guard.vnet_cidr.as_deref(),
-        &guard.network_access_mode,
-        &guard.naming,
-    );
+    let planned = guard.planned_resources(&sel, effective_sub_id.as_deref());
     if guard.naming.is_custom_active() {
         if let Some(rg_row) = planned.iter().find(|r| r.key == "resource_group") {
             effective_rg = rg_row.name.clone();

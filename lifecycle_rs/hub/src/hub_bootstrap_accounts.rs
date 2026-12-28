@@ -41,15 +41,7 @@ pub(super) fn probe_target_for(s: &BootstrapSessionState, sub_override: Option<&
         deployment_mode: s.deployment_mode.clone(),
         region: s.region.clone(),
     };
-    let planned = resolve_planned_resources_with_network(
-        &sel,
-        sub_id.as_deref(),
-        s.resource_group.as_deref(),
-        s.vnet_name.as_deref(),
-        s.vnet_cidr.as_deref(),
-        &s.network_access_mode,
-        &s.naming,
-    );
+    let planned = s.planned_resources(&sel, sub_id.as_deref());
     let (eff_rg_base, _, _) =
         s.effective_resource_group_for(&s.runtime_platform, &s.region, sub_id.as_deref());
     let resource_group = planned
