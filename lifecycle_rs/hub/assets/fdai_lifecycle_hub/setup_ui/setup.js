@@ -706,7 +706,7 @@
     permStagesPassedHeading: "✓ Identity & Entra stages completed",
     loginHelp: "Microsoft browser sign-in opens on this machine. You can choose the target subscription in Step 2.",
     loginHelpOneClick: "Connect an account that is already signed in with one click. No browser opens. You can choose the target subscription in Step 2.",
-    optionalFieldsTitle: "Optional settings", optionalFieldsHelp: "Tags, release version, VNet and Entra app. Every value has a default, so you can leave this section closed.",
+    optionalFieldsTitle: "Optional settings", optionalFieldsHelp: "Tags, release version and Entra app. Every value has a default, so you can leave this section closed.",
     optionalFieldsDefault: "Default values", optionalFieldsCheck: "Check needed",
     workstationAccounts: "Accounts already signed in on this workstation", oneClickLogin: "1-click connect",
     loginHelpConnected: "Signed in with your Azure CLI account. Choose the target subscription in Step 2, or switch to another account or tenant.",
@@ -876,7 +876,7 @@
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
     invalidAllowedCidrs: "Enter comma-separated public IPv4 CIDRs (e.g. 203.0.113.0/24). Private/VNet CIDRs (10.x, 172.16-31.x, 192.168.x) are not allowed.",
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
-    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
+    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetSectionTitle: "FDAI VNet", vnetNameLabel: "FDAI VNet name", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "FDAI VNet range (CIDR, optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override.", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
     namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
@@ -974,7 +974,7 @@
     noDiagnosticLogs: "No log lines yet.",
     groupTarget: "What to deploy", groupTargetHelp: "The subscription, runtime and database.",
     groupNaming: "Names and region", groupNamingHelp: "Where the resources go and how they are named.",
-    groupNetwork: "Network", groupNetworkHelp: "Who can reach the Console and how outbound traffic leaves.",
+    groupNetwork: "Network", groupNetworkHelp: "The FDAI VNet, who can reach the Console and how outbound traffic leaves.",
     groupAccess: "Edition and access", groupAccessHelp: "What the Console offers, what it can read, and who owns it.",
     groupDetails: "Details", groupDetailsHelp: "Defaults work as they are. Open a row only when you need it.",
     liveLogTitle: "Live log", liveLogOn: "Live", liveLogOff: "Ended", liveLogFollow: "Jump to the newest line ↓",
@@ -1155,7 +1155,7 @@
     noDiagnosticLogs: "아직 기록된 로그가 없습니다.",
     groupTarget: "배포 대상", groupTargetHelp: "설치할 구독과 런타임, 데이터베이스를 고릅니다.",
     groupNaming: "이름과 위치", groupNamingHelp: "리소스를 만들 지역과 이름 규칙입니다.",
-    groupNetwork: "네트워크", groupNetworkHelp: "콘솔에 접속할 수 있는 범위와 아웃바운드 경로입니다.",
+    groupNetwork: "네트워크", groupNetworkHelp: "FDAI VNet, 콘솔에 접속할 수 있는 범위, 아웃바운드 경로입니다.",
     groupAccess: "에디션과 권한", groupAccessHelp: "콘솔 기능, 읽을 수 있는 범위, 첫 관리자를 정합니다.",
     groupDetails: "세부 설정", groupDetailsHelp: "기본값 그대로 설치할 수 있습니다. 필요한 항목만 펼쳐서 바꾸세요.",
     liveLogTitle: "실시간 로그", liveLogOn: "실시간", liveLogOff: "종료됨", liveLogFollow: "최신 로그로 이동 ↓",
@@ -1211,7 +1211,7 @@
     errorCode: "오류 코드", account: "Azure 연결", accountConnectedBadge: "연결됨", switchAccount: "다른 계정으로 로그인",
     loginHelp: "이 컴퓨터에서 Microsoft 로그인 창이 열립니다. 배포할 구독은 2단계에서 선택할 수 있습니다.",
     loginHelpOneClick: "이미 로그인된 계정은 브라우저 없이 한 번의 클릭으로 연결됩니다. 배포할 구독은 2단계에서 선택할 수 있습니다.",
-    optionalFieldsTitle: "선택 항목", optionalFieldsHelp: "VNet, 태그, 릴리스 버전, Entra 앱을 바꿀 때만 여세요. 모두 기본값이 있어 닫아 두어도 설치할 수 있습니다.",
+    optionalFieldsTitle: "선택 항목", optionalFieldsHelp: "태그, 릴리스 버전, Entra 앱을 바꿀 때만 여세요. 모두 기본값이 있어 닫아 두어도 설치할 수 있습니다.",
     optionalFieldsDefault: "기본값 사용", optionalFieldsCheck: "확인 필요",
     workstationAccounts: "이 컴퓨터에 이미 로그인된 계정", oneClickLogin: "원클릭 연결",
     loginHelpConnected: "현재 Azure CLI 계정이 연결되었습니다. 아래 2단계에서 대상 구독과 런타임을 선택해 배포하거나, 필요 시 다른 계정으로 전환하세요.",
@@ -1381,7 +1381,8 @@
     reviewTargetVnet: "가상 네트워크 (VNet)",
     vnetAutoName: "자동 생성",
     vnetAutoCidr: "빈 /24 자동 선택",
-    vnetNameLabel: "대상 가상 네트워크 (VNet)",
+    vnetSectionTitle: "FDAI VNet",
+    vnetNameLabel: "FDAI VNet 이름",
     vnetModeAuto: "기본 자동 생성",
     vnetModeCustom: "사용자 지정 VNet",
     orgPrefixCardTitle: "조직(Prefix) · 리소스 명명 규칙",
@@ -1428,9 +1429,9 @@
     reviewPlannedHelp: "아래에 표시된 정확한 리소스 이름으로 생성됩니다. 승인 시 이 이름 목록이 계획 다이제스트에 잠금됩니다.",
     invalidNamingToken: "소문자 영문과 숫자만 입력하세요 (접두사/접미사는 '-' 허용).",
     invalidPlannedNames: "Azure 명명 규칙에 맞지 않는 리소스 이름이 있습니다.",
-    vnetCidrLabel: "VNet CIDR (선택)",
-    vnetCidrHelp: "비워 두면 빈 /24를 자동 선택하며, 필요 시 사설 IPv4 CIDR(/16~/25)을 지정합니다.",
-    vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 직접 수정하거나 사설 IPv4 CIDR(/16~/25)을 지정할 수 있습니다.",
+    vnetCidrLabel: "FDAI VNet 대역 (CIDR, 선택)",
+    vnetCidrHelp: "비워 두면 빈 /24를 자동 선택하며, 필요 시 사설 IPv4 CIDR(/16~/25)을 지정합니다. 설치한 뒤에는 바꾸기 어렵습니다.",
+    vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 필요하면 직접 수정하세요.",
     invalidVnetCidr: "/16~/25 사설 IPv4 CIDR을 입력하세요 (예: 10.42.0.0/24).",
     reservedVnetCidr: "172.30.0.0/16과 172.31.0.0/16은 Azure 예약 대역입니다. 다른 대역을 입력하세요 (예: 10.42.0.0/24).",
     vnetCidrInUse: "선택한 허브에 연결된 VNet {vnet}에서 이미 {cidr} 대역을 사용합니다. 다른 대역을 입력하세요{example}.",
@@ -2476,6 +2477,22 @@
     const regShort = regionShortClient(regionVal);
     return `vnet-fdai-${rtSlug}-${regShort}`;
   }
+  // A private network needs a range that fits the company network, so the fields stay open there.
+  // Public access works with the defaults and shows them in one line.
+  function syncVnetDisclosure() {
+    const box = $("vnet-disclosure");
+    if (!box) return;
+    const invalid = Boolean(box.querySelector('[aria-invalid="true"]'));
+    const wasPrivate = box.dataset.network === "private";
+    const isPrivate = getSelectedNetworkMode() !== "public";
+    if (isPrivate) box.open = true;
+    else if (wasPrivate) box.open = invalid;
+    else if (invalid && box.dataset.attention !== "true") box.open = true;
+    box.dataset.network = isPrivate ? "private" : "public";
+    box.dataset.attention = String(invalid);
+    setText("vnet-summary-value", invalid ? text("optionalFieldsCheck") : formatVnetSummary($("vnet-name")?.value, $("vnet-cidr")?.value));
+    $("vnet-summary-value").dataset.status = invalid ? "warn" : "";
+  }
   function syncVnetFields(runtimeVal, regionVal, plannedVnetName) {
     const nameEl = $("vnet-name");
     const cidrEl = $("vnet-cidr");
@@ -3076,6 +3093,7 @@
     const isPrivate = mode !== "public";
     const panel = $("private-network-options");
     if (panel) panel.hidden = !isPrivate;
+    syncVnetDisclosure();
     const notice = $("private-network-notice");
     if (notice) {
       const key = mode === "full-private" ? "privateNetFullNotice" : "privateNetBackendsNotice";
@@ -7783,7 +7801,6 @@
     if (attention && box.dataset.attention !== "true") box.open = true;
     box.dataset.attention = String(Boolean(attention));
     const custom = [
-      $("vnet-mode-badge")?.dataset.mode === "custom" ? "vnet-name-field" : "",
       userPickedReleaseVersion && $("release-version-select")?.value ? "release-version-field" : "",
       $("resource-tags") && $("resource-tags").value.trim() !== $("resource-tags").defaultValue.trim() ? "resource-tags-field" : "",
       $("console-entra-app-id")?.value.trim() ? "console-entra-app-id-field" : "",

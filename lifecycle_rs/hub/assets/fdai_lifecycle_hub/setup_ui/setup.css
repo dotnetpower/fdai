@@ -859,6 +859,13 @@ fieldset#configuration-fields:disabled .seg-card { cursor: not-allowed; }
 .wizard-layout[data-phase="working"] .perm-strip { order: 9; }
 .wizard-layout[data-active-step="2"][data-phase="idle"] #status-section { display: none; }
 #network-test-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 280px), 1fr)); }
+#vnet-disclosure { margin-top: 10px; }
+#vnet-disclosure[data-network="private"] { padding-top: 12px; }
+#vnet-disclosure[data-network="private"] > summary { display: none; }
+#vnet-disclosure > summary { flex-wrap: wrap; }
+#vnet-disclosure > summary > span:first-child { white-space: nowrap; }
+#vnet-summary-value { overflow-wrap: anywhere; }
+#vnet-disclosure .field { margin-bottom: 0; }
 .private-net-panel > .private-net-notice { margin-bottom: 14px; }
 .private-net-grid > #hub-vnet-id-field, .private-net-grid > #egress-next-hop-field { padding-top: 12px; border-top: 1px solid var(--setup-rule); }
 #network-check-box { margin-top: 4px; padding-top: 12px; border-top: 1px solid var(--setup-rule); }
