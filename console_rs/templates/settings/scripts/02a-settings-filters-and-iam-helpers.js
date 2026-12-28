@@ -33,10 +33,10 @@
       const secondary = (secondaryEl?.value || "").trim();
       const statusEl = document.getElementById("slT2PairStatus");
       if (!primary || !secondary || !primary.includes(":") || !secondary.includes(":")) {
-        const msg = "심층 추론 주 모델(T2)과 독립 교차 검증 모델을 모두 선택한 뒤 검증을 실행하세요.";
+        const msg = tx("분석 모델과 검증 모델을 모두 고르세요.", "Choose both the analysis model and the checking model.");
         if (statusEl) {
           statusEl.classList.add("sl-hint-err");
-          statusEl.textContent = window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(msg) : msg;
+          statusEl.textContent = msg;
         }
         toast(msg);
         (!primary ? primaryEl : secondaryEl)?.focus();
@@ -46,16 +46,16 @@
       if (!res.ok) {
         if (statusEl) {
           statusEl.classList.add("sl-hint-err");
-          statusEl.textContent = `검증 차단 (${res.status}): ${res.data?.message || "서로 다른 공급자를 선택해야 합니다."}`;
+          statusEl.textContent = res.status === 422 || res.status === 400 || res.status === 409 ? tx("이 조합은 쓸 수 없습니다. 공급사가 다른 두 모델을 고르세요.", "This pair cannot be used. Choose models of two different providers.") : tx(`확인하지 못했습니다 (오류 ${res.status}).`, `The check did not run (error ${res.status}).`);
         }
-        toast(`T2 교차 검증 차단 (${res.status}): 동일 공급자 금지`);
+        toast(statusEl?.textContent || "");
         return;
       }
       if (statusEl) {
         statusEl.classList.remove("sl-hint-err");
-        statusEl.textContent = `서버 검증 통과: ${primary} / ${secondary} · PR 초안 전용 (실행 권한 없음)`;
+        statusEl.textContent = tx("쓸 수 있는 조합입니다. 쓰는 모델은 승인 뒤에 바뀝니다.", "This pair can be used. The model in use changes after approval.");
       }
-      toast(`T2 공급자 분리 검증 통과 (${primary} ≠ ${secondary}) · ${nowTime()}`);
+      toast(tx("쓸 수 있는 조합입니다.", "This pair can be used."));
     }));
 
     document.getElementById("slT2Primary")?.addEventListener("change", () => {
@@ -73,9 +73,10 @@
         distinct_publisher_required: true,
         enforcement: "pr_artifact_only"
       }, null, 2);
-      copyTextWithFeedback(ev.currentTarget, draft, "T2 혼합 모델 정책 PR 초안을 클립보드에 복사했습니다.");
+      copyTextWithFeedback(ev.currentTarget, draft, tx("변경 요청을 복사했습니다.", "Copied the change request."));
     });
 
+    // The search finds people and agents; the role applies to people.
     function applyIamRoleFilter(opts) {
       const sel = document.getElementById("slIamRoleFilter");
       const searchEl = document.getElementById("slIamUserSearch");
@@ -87,49 +88,29 @@
       if (!opts?.skipUrlSync && getActivePanelId() === "settings-iam") {
         syncSettingsQueryParam({ role: val === "all" ? "" : val, q: rawQ }, { push: false });
       }
-      const tbody = document.getElementById("slIamUserTbody") || document.querySelector("#slIamUserTable tbody");
-      if (!tbody) return;
-      const existingEmpty = document.getElementById("slIamRoleEmptyRow");
-      if (existingEmpty) existingEmpty.remove();
-      const rows = Array.from(tbody.querySelectorAll("tr[data-iam-role]"));
-      let vis = 0;
-      rows.forEach((tr) => {
-        const roleOk = val === "all" || tr.getAttribute("data-iam-role") === val;
-        const textOk = !q || (tr.textContent || "").toLowerCase().includes(q);
-        const ok = roleOk && textOk;
-        tr.hidden = !ok;
-        if (ok) vis += 1;
-      });
-      if (rows.length > 0 && vis === 0) {
+      [["slIamUserTbody", "slIamRoleEmptyRow"], ["slIamActorTbody", "slIamActorEmptyRow"]].forEach(([bodyId, emptyId]) => {
+        const tbody = document.getElementById(bodyId);
+        if (!tbody) return;
+        document.getElementById(emptyId)?.remove();
+        const rows = Array.from(tbody.querySelectorAll("tr[data-sl-item-id]"));
+        rows.forEach((tr) => {
+          const roleOk = val === "all" || !tr.hasAttribute("data-iam-role") || tr.getAttribute("data-iam-role") === val;
+          tr.hidden = !(roleOk && (!q || (tr.textContent || "").toLowerCase().includes(q)));
+        });
+        if (!rows.length || rows.some((tr) => !tr.hidden)) return;
         const tr = document.createElement("tr");
-        tr.id = "slIamRoleEmptyRow";
+        tr.id = emptyId;
         const td = document.createElement("td");
         td.colSpan = 5;
-        td.className = "cell-muted";
-        td.style.textAlign = "center";
-        td.style.padding = "14px";
-        const wrap = document.createElement("div");
-        wrap.className = "toolbar-inline";
-        wrap.style.justifyContent = "center";
-        const msg = document.createElement("span");
-        msg.textContent = q
-          ? `검색어("${q}")와 역할 조건에 일치하는 관측 주체가 없습니다.`
-          : `선택한 역할(${slHumanize.role(val)})에 해당하는 관측 주체가 없습니다.`;
-        const emptyResetBtn = document.createElement("button");
-        emptyResetBtn.type = "button";
-        emptyResetBtn.className = "cs-btn cs-btn-sm";
-        emptyResetBtn.textContent = "필터 초기화";
-        emptyResetBtn.addEventListener("click", () => {
-          if (sel) sel.value = "all";
-          if (searchEl) searchEl.value = "";
-          applyIamRoleFilter();
-        });
-        wrap.append(msg, emptyResetBtn);
-        td.appendChild(wrap);
-        tr.appendChild(td);
-        tbody.appendChild(tr);
-      }
+        td.append(window.FdaiParts.state("empty", { title: tx("조건에 맞는 항목이 없습니다", "Nothing matches") }));
+        tr.append(td);
+        tbody.append(tr);
+      });
     }
+    window.addEventListener("fdai:iam-drawn", () => {
+      applyIamRoleFilter({ skipUrlSync: true });
+      applyIamRequestFilter();
+    });
     document.getElementById("slIamRoleFilter")?.addEventListener("change", () => applyIamRoleFilter());
     document.getElementById("slIamUserSearch")?.addEventListener("input", debounce(() => applyIamRoleFilter(), 220));
     document.getElementById("slIamUserResetBtn")?.addEventListener("click", () => {
@@ -162,21 +143,8 @@
         if (ok) vis += 1;
       });
       if (cards.length > 0 && vis === 0) {
-        const empty = document.createElement("div");
+        const empty = window.FdaiParts.state("empty", { title: tx("조건에 맞는 요청이 없습니다", "No request matches") });
         empty.id = "slIamReqFilterEmpty";
-        empty.className = "sl-empty-notice";
-        const msg = document.createElement("span");
-        msg.textContent = "선택한 검색어 또는 역할 조건에 일치하는 대기 권한 요청이 없습니다.";
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "cs-btn cs-btn-sm";
-        btn.textContent = "필터 초기화";
-        btn.addEventListener("click", () => {
-          if (searchEl) searchEl.value = "";
-          if (roleEl) roleEl.value = "all";
-          applyIamRequestFilter();
-        });
-        empty.append(msg, btn);
         inbox.appendChild(empty);
       }
     }
@@ -199,9 +167,7 @@
       const ready = len >= 20;
       if (cnt) {
         cnt.classList.toggle("is-ready", ready);
-        cnt.textContent = ready
-          ? `✓ 검토 사유 충족 (${len}자 · 승인·반려 가능)`
-          : `${len} / 20자 · 빠른 사유 선택 또는 직접 입력`;
+        cnt.textContent = tx(`${len} / 20자`, `${len} / 20`);
       }
       box?.querySelectorAll(`[data-iam-id="${reqId}"]`).forEach((btn) => {
         btn.disabled = !ready || btn.hasAttribute("data-sl-action-complete");
@@ -224,16 +190,16 @@
         ev.stopPropagation();
         const oid = copyBtn.getAttribute("data-iam-copy-oid") || "";
         if (!oid) return;
-        const orig = copyBtn.textContent || "OID 복사";
+        const orig = copyBtn.textContent || tx("ID 복사", "Copy ID");
         const done = () => {
           copyBtn.textContent = "복사됨 ✓";
-          toast("대상 계정 OID를 클립보드에 복사했습니다.");
+          toast(tx("ID를 복사했습니다.", "Copied the ID."));
           window.setTimeout(() => { copyBtn.textContent = orig; }, 1600);
         };
         if (navigator.clipboard?.writeText) {
           navigator.clipboard.writeText(oid).then(done).catch(() => toast("클립보드 복사에 실패했습니다."));
         } else {
-          toast(`OID: ${oid}`);
+          toast(oid);
         }
         return true;
       }
@@ -290,17 +256,17 @@
           self_owned: false
         });
         if (!res.ok) {
-          toast(`권한 결정 차단 (${res.status}): ${res.data?.message || "정책 위반"}`);
+          toast(res.data?.message || tx("처리하지 못했습니다. 권한이 있는지 확인하고 다시 시도하세요.", "This could not be done. Check your permission and try again."));
           return;
         }
         if (!res.data?.persisted) {
-          toast("권한 결정 검증만 통과했습니다. 읽기 전용 모드에서는 결정 기록을 저장하지 않습니다.");
+          toast(tx("읽기 전용이라 결정을 저장하지 않았습니다.", "This Console is read-only, so the decision was not saved."));
           return;
         }
         const badge = box?.querySelector("[data-iam-req-badge]");
         if (badge) {
-          badge.className = decision === "approve" ? "cs-badge tone-live" : "cs-badge tone-sec";
-          badge.textContent = decision === "approve" ? "승인 완료 (Entra 반영 확인)" : "반려됨";
+          badge.className = `fp-badge tone-${decision === "approve" ? "live" : "neutral"}`;
+          badge.textContent = decision === "approve" ? tx("승인", "Approved") : tx("반려", "Declined");
         }
         box?.querySelectorAll("[data-iam-decide]").forEach((b) => {
           b.setAttribute("data-sl-action-complete", "true");
@@ -308,7 +274,7 @@
         });
         panelHydratedAt.delete("settings-iam");
         await hydrateIamPanel();
-        toast(`${reqId} ${decision === "approve" ? "권한 승인이 기록" : "반려 처리"}되었습니다.`);
+        toast(decision === "approve" ? tx("요청을 승인했습니다.", "The request was approved.") : tx("요청을 반려했습니다.", "The request was declined."));
       });
     });
 
@@ -321,7 +287,7 @@
         const code = codeId ? document.getElementById(codeId) : null;
         const shown = toggleBtn.getAttribute("aria-pressed") === "true";
         toggleBtn.setAttribute("aria-pressed", String(!shown));
-        toggleBtn.textContent = shown ? "표시" : "숨김";
+        toggleBtn.textContent = shown ? tx("보기", "Show") : tx("가리기", "Hide");
         if (code) {
           code.textContent = shown
             ? (code.getAttribute("data-masked") || "")
@@ -337,10 +303,10 @@
           if (!whId) return;
           const delRes = await callSettingsApi("/api/v1/settings/integrations/webhooks/delete", "POST", { id: whId });
           if (!delRes.ok) {
-            toast(`채널 연결 해제 실패 (${delRes.status || "연결 오류"})`);
+            toast(tx(`연결을 해제하지 못했습니다 (${delRes.status || "연결 오류"})`, `Not disconnected (${delRes.status || "connection error"})`));
             return;
           }
-          toast(delRes.data?.persisted ? `${whId} 채널 연결을 해제했습니다.` : `${whId} 연결 해제 검증 완료 (읽기 전용 보호 모드)`);
+          toast(delRes.data?.persisted ? tx(`웹훅 연결을 해제했습니다.`, `The webhook is disconnected.`) : tx(`읽기 전용 모드라 해제하지 않았습니다.`, `Nothing changed, because the console is read-only.`));
           if (typeof hydrateIntegrationsPanel === "function") await hydrateIntegrationsPanel();
         });
         return;
@@ -377,26 +343,26 @@
           boundary: "notification_only"
         });
         if (!apiRes.ok) {
-          const errMsg = apiRes.data?.message || "HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.";
-          renderWebhookFeedback(`최근 웹훅 테스트 차단 (${apiRes.status}): ${ch} · ${errMsg} · `, "", true);
-          toast(`${ch} 차단됨 (${apiRes.status}): ${errMsg}`);
+          const errMsg = apiRes.data?.message || tx("https로 시작하는 공개 주소만 쓸 수 있습니다.", "Only a public address that starts with https can be used.");
+          renderWebhookFeedback(tx(`쓸 수 없는 주소입니다. ${errMsg} `, `The address cannot be used. ${errMsg} `), "", true);
+          toast(tx(`쓸 수 없는 주소입니다: ${errMsg}`, `The address cannot be used: ${errMsg}`));
           return;
         }
         const verifiedRemote = apiRes.data?.delivery_status === "verified_boundary";
         const maskedLabel = apiRes.data?.url_masked ? ` · ${apiRes.data.url_masked}` : "";
         const stateLabel = verifiedRemote
-          ? "원격 경계 검증 완료"
-          : "SSRF·마스킹 경계 통과 (원격 전송 미측정)";
-        renderWebhookFeedback(`최근 웹훅 테스트: ${ch} → ${stateLabel}${maskedLabel} · `, " (단방향 알림 경계)", false);
-        toast(`${ch} 점검 완료 (${stateLabel})`);
+          ? tx("주소와 권한이 맞습니다", "The address and the permissions are right")
+          : tx("쓸 수 있는 주소입니다. 메시지는 보내지 않았습니다", "The address can be used. No message was sent");
+        renderWebhookFeedback(tx(`${stateLabel}${maskedLabel}. `, `${stateLabel}${maskedLabel}. `), "", false);
+        toast(tx(`${stateLabel}.`, `${stateLabel}.`));
       });
     });
     document.getElementById("slA1PlanBtn")?.addEventListener("click", () => {
       if (typeof window.fdaiOpenChatWithPrompt !== "function") {
-        toast("채팅을 사용할 수 없습니다. 승인 연결 상태는 변경하지 않았습니다.");
+        toast(tx("채팅을 쓸 수 없습니다.", "The chat is not available."));
         return;
       }
-      window.fdaiOpenChatWithPrompt("현재 설정의 Teams A1 양방향 승인 연결을 위한 보호 계획 초안을 작성해 주세요. 승인과 실행을 분리하고, 서명 검증과 영향 범위를 명시하세요. 설정 변경은 실행하지 마세요.");
+      window.fdaiOpenChatWithPrompt(tx("지금 설정을 보고 Teams 연결을 안전하게 바꾸는 계획 초안을 써 줘. 영향 범위와 확인할 것을 적고, 설정은 바꾸지 마.", "Look at the current settings and draft a safe plan to change the Teams connection. List what it affects and what to check, and change no settings."));
     });
     const a1TestBtn = document.getElementById("slA1TestBtn");
     a1TestBtn?.addEventListener("click", () => runWithSubmitLock(a1TestBtn, async () => {
@@ -405,13 +371,13 @@
         boundary: "a1_approval_callback"
       });
       if (!res.ok) {
-        toast(`Teams A1 승인 경계 점검 실패 (${res.status || "연결 오류"})`);
+        toast(tx(`Teams 연결을 확인하지 못했습니다 (${res.status || "연결 오류"})`, `The Teams connection could not be checked (${res.status || "connection error"})`));
         return;
       }
       const detail = res.data?.delivery_status === "verified_boundary"
-        ? "원격 경계 검증 완료"
-        : "SSRF·권한 경계 확인 완료 (원격 전송 미측정)";
-      const a1Msg = `Teams A1 승인 콜백 경계 점검 완료 (${detail})`;
+        ? tx("주소와 권한이 맞습니다", "The address and the permissions are right")
+        : tx("설정은 맞습니다. 메시지는 보내지 않았습니다", "The settings are right. No message was sent");
+      const a1Msg = tx(`Teams 연결 확인: ${detail}.`, `Teams connection: ${detail}.`);
       window.fdaiAnnounce?.(a1Msg);
       toast(a1Msg);
     }));
@@ -429,7 +395,7 @@
       if (!rawUrl) {
         if (resEl) {
           resEl.classList.add("sl-hint-err");
-          resEl.textContent = "점검할 HTTPS 웹훅 URL을 입력하세요.";
+          resEl.textContent = tx("확인할 웹훅 주소를 입력하세요.", "Enter a webhook address to check.");
         }
         return;
       }
@@ -439,19 +405,19 @@
         boundary: "notification_only"
       });
       if (!apiRes.ok) {
-        const errMsg = apiRes.data?.message || "HTTPS 공용 주소가 아니거나 내부망 우회(SSRF) 차단 규칙에 위배됩니다.";
+        const errMsg = apiRes.data?.message || tx("https로 시작하는 공개 주소만 쓸 수 있습니다.", "Only a public address that starts with https can be used.");
         if (resEl) {
           resEl.classList.add("sl-hint-err");
-          resEl.textContent = `웹훅 사전 점검 차단 (${apiRes.status}): ${errMsg} · ${ts}`;
+          resEl.textContent = tx(`쓸 수 없는 주소입니다. ${errMsg} (${ts})`, `The address cannot be used. ${errMsg} (${ts})`);
         }
-        toast(`웹훅 사전 점검 차단 (${apiRes.status}): ${errMsg}`);
+        toast(tx(`쓸 수 없는 주소입니다: ${errMsg}`, `The address cannot be used: ${errMsg}`));
         return;
       }
       const maskedLabel = apiRes.data?.url_masked ? ` · ${apiRes.data.url_masked}` : "";
       if (resEl) {
         resEl.classList.remove("sl-hint-err");
         resEl.setAttribute("data-sl-tested", "true");
-        resEl.textContent = `웹훅 사전 점검 통과${maskedLabel} · ${ts} (SSRF·마스킹 경계 통과 · 실제 전송 없음)`;
+        resEl.textContent = tx(`쓸 수 있는 주소입니다${maskedLabel}. 메시지는 보내지 않았습니다. (${ts})`, `The address can be used${maskedLabel}. No message was sent. (${ts})`);
       }
-      toast("웹훅 주소 안전성(내부망 우회 차단·마스킹) 사전 점검을 통과했습니다.");
+      toast(tx("쓸 수 있는 주소입니다.", "The address can be used."));
     }));

@@ -223,6 +223,7 @@
         $("slAzureAlertIntakeStatus").replaceChildren(...statusView());
         renderCheck();
         renderSetup();
+        if (payload) window.fdaiPeoplePanels.set("intake", { status: status(), badge: badgeMeta() });
       }
 
       async function hydrate() {
