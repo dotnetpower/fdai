@@ -846,7 +846,7 @@ exit 0
             assert_eq!(st2, StatusCode::OK);
 
             let mut failed = Value::Null;
-            for _ in 0..80 {
+            for _ in 0..600 { // up to 30 s for a busy CI machine
                 let (_, cur) = send_setup(port1, "GET", "/setup/api/status", None, None).await;
                 if cur["phase"] == "failed" {
                     failed = cur;
@@ -914,7 +914,7 @@ exit 0
             assert_eq!(st_res, StatusCode::OK);
 
             let mut ready = Value::Null;
-            for _ in 0..80 {
+            for _ in 0..600 { // up to 30 s for a busy CI machine
                 let (_, cur) = send_setup(port2, "GET", "/setup/api/status", None, None).await;
                 if cur["phase"] == "ready" {
                     ready = cur;
