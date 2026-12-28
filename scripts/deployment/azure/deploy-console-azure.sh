@@ -72,6 +72,8 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/install-readiness.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/entra-app.sh"
 # shellcheck source=lib/key-vault.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
+# shellcheck source=lib/plan-check.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/plan-check.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/console-installation-licensing.sh"
 RUNTIME="aca"
 DATABASE_MODE="managed"
@@ -1541,7 +1543,7 @@ resolve_vnet_cidr() {
     return 0
   fi
   picked="$(fdai_net_pick_range "$RG" "$SUBSCRIPTION_ID" || true)"
-  [[ -n "$picked" ]] || { echo "ERROR: no non-overlapping /24 left in the reviewed pool; pass --vnet-cidr." >&2; exit 2; }
+  [[ -n "$picked" ]] || { echo "ERROR: no free /24 was found for the VNet; pass --vnet-cidr." >&2; exit 2; }
   VNET_CIDR="$picked"; set_vnet_subnets "$VNET_CIDR"
   echo "[deploy-console-azure] Selected VNet range ${VNET_CIDR} for ${name}."
 }
@@ -2457,6 +2459,172 @@ if [[ "$DRY_RUN" == "1" && ( "$UPGRADE_EDITION_IN_PLACE" -eq 1 || "$ATTACH_UPGRA
   exit 0
 fi
 
+# The programs that the installation needs on this computer.
+require_local_tools() {
+  local req_bin
+  for req_bin in az jq openssl sha1sum sha256sum awk; do
+    if ! command -v "$req_bin" >/dev/null 2>&1; then
+      echo "ERROR: required tool '${req_bin}' not found on PATH" >&2
+      exit 1
+    fi
+  done
+  local -a _req_versions=(az jq)
+  [[ "$RUNTIME" == "aks" ]] && _req_versions+=(kubectl)
+  fdai_require_tool_versions "${_req_versions[@]}" || exit 1
+  if [[ "$DATABASE_MODE" == "managed" && "$NETWORK_MODE" == "public" && "$UPGRADE_EDITION_IN_PLACE" -eq 0 && "$ATTACH_UPGRADE_PROFILE" -eq 0 && "$ACTIVATE_EXISTING" -eq 0 ]]; then
+    if ! command -v psql >/dev/null 2>&1; then
+      echo "ERROR: 'psql' (postgresql-client) is required for public Managed PostgreSQL migrations (or use --network-mode private-backends to run migrations via a VNet job)." >&2
+      exit 1
+    fi
+  fi
+  if [[ "$RUNTIME" == "aks" && "${AKS_DISABLE_LOCAL_ACCOUNTS:-0}" == "1" ]]; then
+    if ! command -v kubelogin >/dev/null 2>&1; then
+      echo "ERROR: 'kubelogin' is required on PATH when --aks-disable-local-accounts / FDAI_AKS_DISABLE_LOCAL_ACCOUNTS=1 is enabled." >&2
+      exit 1
+    fi
+  fi
+}
+
+# Reads the Release Hub catalog, and sets RH_SELECTED_JSON, SOURCE_REGISTRY and IMAGE_TAG. It ends the
+# script when the release cannot be installed. The plan check calls it in a subshell.
+resolve_release_source() {
+  if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
+    echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
+    RH_EXPORT_TMP="$(mktemp /tmp/.fdai-rh-export-XXXXXX.json)"
+    TEMP_FILES+=("$RH_EXPORT_TMP")
+    if ! curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 4 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v1/catalog/export" -o "$RH_EXPORT_TMP"; then
+      echo "ERROR: failed to fetch Release Hub catalog export from ${RELEASE_HUB_URL}/v1/catalog/export (refusing silent fallback)" >&2
+      exit 1
+    fi
+    RH_REL_COUNT="$(jq -r '(.releases // []) | length' "$RH_EXPORT_TMP" 2>/dev/null || echo 0)"
+    if [[ "${RH_REL_COUNT:-0}" -lt 1 ]]; then
+      echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} contains 0 published releases" >&2
+      exit 1
+    fi
+    RH_EXPORT_EXPIRES="$(jq -r '.expires_at // empty' "$RH_EXPORT_TMP" 2>/dev/null || true)"
+    if [[ -n "$RH_EXPORT_EXPIRES" ]]; then
+      NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      if [[ "$RH_EXPORT_EXPIRES" < "$NOW_UTC" || "$RH_EXPORT_EXPIRES" == "$NOW_UTC" ]]; then
+        echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} has expired (expires_at=${RH_EXPORT_EXPIRES}, now=${NOW_UTC})" >&2
+        exit 1
+      fi
+    fi
+    if [[ -n "${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}" ]] && command -v "${FDAI_ENROLLMENT_HELPER:-fdai-hub}" >/dev/null 2>&1; then
+      VERIFIED_INSTALL_RELEASE="$("${FDAI_ENROLLMENT_HELPER:-fdai-hub}" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")" || exit 1
+      SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+      IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
+      RH_LATEST_ID="$IMAGE_TAG"
+      echo "[deploy-console-azure] Cryptographically verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
+    else
+      _RH_SEMVER_SORT='sort_by((.id // "") | ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))'
+      _RH_HAS_OCI_REG='(((.manifest | fromjson?) // {}) | ((.distributions.oci.registry // .distributions.oci.source_acr // "") | length > 0) or (([.images[]? | select(type == "object") | (.image_ref // "") | select(contains("/"))] | length) > 0))'
+      if [[ -n "$RELEASE_VERSION" ]]; then
+        RH_SELECTED_JSON="$(jq -c --arg ver "$RELEASE_VERSION" '[.releases[] | select(.id == $ver and (.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
+      elif [[ -n "$RELEASE_CHANNEL" ]]; then
+        if [[ "$BUILD_FROM_SOURCE" -eq 0 ]]; then
+          RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null) and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+        fi
+        if [[ -z "${RH_SELECTED_JSON:-}" ]]; then
+          RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+        fi
+      else
+        if [[ "$BUILD_FROM_SOURCE" -eq 0 ]]; then
+          RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+        fi
+        if [[ -z "${RH_SELECTED_JSON:-}" ]]; then
+          RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null)] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
+        fi
+      fi
+      RH_LATEST_ID="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
+      if [[ -z "$RH_LATEST_ID" ]]; then
+        echo "ERROR: no published, non-recalled release matched version='${RELEASE_VERSION:-latest}' channel='${RELEASE_CHANNEL:-any}' on ${RELEASE_HUB_URL} (refusing recalled release fallback)" >&2
+        exit 1
+      fi
+      echo "[deploy-console-azure] Read the Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
+      echo "[deploy-console-azure] WARNING: the Release signature was not checked, because no trusted public key is set. Deploy with fdai-up.sh --hub-public-key <trusted-public.pem> to check it." >&2
+    fi
+
+    if [[ -z "$VERIFIED_INSTALL_RELEASE" && "$PUBLISH_RELEASE_HUB" -eq 0 && "$BUILD_FROM_SOURCE" -eq 0 && -z "$SOURCE_ACR" && -n "$RH_LATEST_ID" ]]; then
+      RH_MANIFEST_REG="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '((.manifest | fromjson?) // {}) | (.distributions.oci.registry // .distributions.oci.source_acr // empty)' 2>/dev/null || true)"
+      if [[ -z "$RH_MANIFEST_REG" ]]; then
+        RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v1/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
+        if [[ -n "$RH_OCI_REF" && "$RH_OCI_REF" == */* ]]; then
+          RH_MANIFEST_REG="${RH_OCI_REF%%/*}"
+        fi
+      fi
+      if [[ -n "$RH_MANIFEST_REG" ]]; then
+        SOURCE_REGISTRY="${RH_MANIFEST_REG#https://}"
+        SOURCE_REGISTRY="${SOURCE_REGISTRY#http://}"
+        SOURCE_REGISTRY="${SOURCE_REGISTRY%%/*}"
+        if [[ "$IMAGE_TAG_EXPLICIT" -eq 0 ]]; then
+          IMAGE_TAG="$RH_LATEST_ID"
+        fi
+        echo "[deploy-console-azure] Resolved Release Hub prebuilt registry '${SOURCE_REGISTRY}' for release '${IMAGE_TAG}' (cross-subscription import mode)"
+      else
+        echo "ERROR: Release '${RH_LATEST_ID}' on ${RELEASE_HUB_URL} has no prebuilt OCI container registry (distributions.oci.registry) and cannot be installed without --build-from-source. Select a release with published container images (e.g. from the RELEASE channel) or publish images for '${RH_LATEST_ID}' first." >&2
+        exit 1
+      fi
+    fi
+  fi
+
+  if [[ -n "$SOURCE_ACR" && -z "$SOURCE_REGISTRY" ]]; then
+    if [[ "$SOURCE_ACR" == *.* ]]; then
+      SOURCE_REGISTRY="$SOURCE_ACR"
+    else
+      SOURCE_REGISTRY="${SOURCE_ACR}.azurecr.io"
+    fi
+  fi
+}
+
+# release_image_digest <component>: the digest that the selected release names, or nothing.
+release_image_digest() {
+  local digest=""
+  if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
+    digest="$(jq -r --arg comp "$1" '.images[$comp] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
+  elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
+    digest="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$1" '
+      ((.manifest | fromjson?) // {}) as $m
+      | (
+          (if ($m.images | type) == "array" then
+             ($m.images[]? | select(type == "object" and .component == $comp) | (.image_digest // .digest // empty))
+           elif ($m.images | type) == "object" then
+             ($m.images[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+           else empty end)
+          // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+          // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
+        ) // empty
+    ' 2>/dev/null | head -n 1 || true)"
+  fi
+  [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || printf '%s\n' "$digest"
+}
+
+# Before anything is copied: who signed the images of this release?
+check_release_images() {
+  local component component_dg
+  signed_images=()
+  signed_components=(console-v1 operator-service core-control-plane)
+  [[ "$WITH_LIFECYCLE_AGENT" -eq 0 ]] || signed_components+=(lifecycle-agent)
+  [[ "$DATABASE_MODE" != "self-hosted" && "$NETWORK_MODE" == "public" ]] || signed_components+=(pg-migrator)
+  for component in "${signed_components[@]}"; do
+    component_dg="$(release_image_digest "$component")"
+    [[ -z "$component_dg" ]] || signed_images+=("fdai-${component}@${component_dg}")
+  done
+  if [[ "${#signed_images[@]}" -gt 0 ]]; then
+    fdai_check_image_signatures deploy-console-azure "${RH_LATEST_ID:-$IMAGE_TAG}" "$SOURCE_REGISTRY" "${signed_images[@]}" || return 1
+  else
+    echo "[deploy-console-azure] WARNING: the image signatures were not checked, because no release names the image digests." >&2
+  fi
+}
+
+# The part of the plan check that reads the release. It runs in a subshell, which keeps its values and its
+# temporary file away from the installation.
+check_planned_release() {
+  trap 'rm -f "${RH_EXPORT_TMP:-}"' EXIT
+  RH_EXPORT_TMP=""
+  resolve_release_source
+  if [[ -n "$SOURCE_REGISTRY" ]]; then check_release_images; fi
+}
+
 if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
   REGION_DISPLAY="${REGION:-auto-same-region}"
   REGION_SHORT_DISPLAY="$( [[ -n "$REGION" ]] && azure_region_short "$REGION" || echo "auto" )"
@@ -2561,36 +2729,20 @@ if [[ "$DRY_RUN" == "1" || "$PREVIEW_NAMES" == "1" ]]; then
     fi
   fi
   print_planned_resource_names
-  # An old tool stops the real installation, so the dry run must say it too.
-  fdai_require_tool_versions az jq || exit 1
+  # A missing or old tool stops the real installation, so the dry run must say it too.
+  if [[ "${FDAI_SKIP_PLAN_CHECK:-0}" == "1" ]]; then fdai_require_tool_versions az jq || exit 1; else require_local_tools; fi
   if [[ "$RUNTIME" == "aca" && -n "$DRY_SUB_ID" ]]; then
     fdai_ready_version "$DRY_SUB_ID" "$RG" "$IMAGE_TAG" || exit 1
     fdai_ready_network_mode "$DRY_SUB_ID" "$RG" "$ENV_NAME" "$NETWORK_INTERNAL" "$NETWORK_MODE" || exit 1
   fi
+  if [[ -n "$SUBSCRIPTION_ID" && "$ACTIVATE_EXISTING" -eq 0 ]]; then
+    resolve_vnet_cidr "$RESOLVED_VNET_NAME"
+    fdai_plan_check dry-run "$SUBSCRIPTION_ID" "$([[ "$BUILD_FROM_SOURCE" -eq 1 ]] || echo check_planned_release)" || exit 1
+  fi
   exit 0
 fi
 
-for req_bin in az jq openssl sha1sum sha256sum awk; do
-  if ! command -v "$req_bin" >/dev/null 2>&1; then
-    echo "ERROR: required tool '${req_bin}' not found on PATH" >&2
-    exit 1
-  fi
-done
-_req_versions=(az jq)
-[[ "$RUNTIME" == "aks" ]] && _req_versions+=(kubectl)
-fdai_require_tool_versions "${_req_versions[@]}" || exit 1
-if [[ "$DATABASE_MODE" == "managed" && "$NETWORK_MODE" == "public" && "$UPGRADE_EDITION_IN_PLACE" -eq 0 && "$ATTACH_UPGRADE_PROFILE" -eq 0 && "$ACTIVATE_EXISTING" -eq 0 ]]; then
-  if ! command -v psql >/dev/null 2>&1; then
-    echo "ERROR: 'psql' (postgresql-client) is required for public Managed PostgreSQL migrations (or use --network-mode private-backends to run migrations via a VNet job)." >&2
-    exit 1
-  fi
-fi
-if [[ "$RUNTIME" == "aks" && "${AKS_DISABLE_LOCAL_ACCOUNTS:-0}" == "1" ]]; then
-  if ! command -v kubelogin >/dev/null 2>&1; then
-    echo "ERROR: 'kubelogin' is required on PATH when --aks-disable-local-accounts / FDAI_AKS_DISABLE_LOCAL_ACCOUNTS=1 is enabled." >&2
-    exit 1
-  fi
-fi
+require_local_tools
 
 account_args=()
 if [[ -n "$SUBSCRIPTION_ID" ]]; then account_args=(--subscription "$SUBSCRIPTION_ID"); fi
@@ -2917,6 +3069,14 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
   fi
   fdai_net_gate "$_NET_EXISTING" "$_NET_EXISTING_INTERNAL" "${VNET_CIDR:-}" \
     "/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/${RESOLVED_VNET_NAME}" || exit $?
+fi
+
+# The last look before the first change. A finding that is certain stops here, not many minutes later.
+if [[ "$ACTIVATE_EXISTING" -eq 0 ]]; then
+  (
+    [[ -n "${VNET_ACA_PREFIX:-}${VNET_AKS_PREFIX:-}" ]] || set_vnet_subnets "${VNET_CIDR:-${VNET_POOL_DEFAULT%% *}}"
+    fdai_plan_check install "$SUB_ID" "$([[ "$BUILD_FROM_SOURCE" -eq 1 ]] || echo check_planned_release)"
+  ) || exit 1
 fi
 
 if [[ "$_PROVIDERS_RG_HEALTHY" -eq 1 ]]; then
@@ -3702,28 +3862,6 @@ ensure_key_vault_grants() {
 # 3. Verify Release Hub catalog (when requested) and either import prebuilt ACR images or build from source.
 PGVECTOR_PINNED_IMAGE="$FDAI_PGVECTOR_PINNED_IMAGE"
 
-# release_image_digest <component>: the digest that the selected release names, or nothing.
-release_image_digest() {
-  local digest=""
-  if [[ -n "$VERIFIED_INSTALL_RELEASE" ]]; then
-    digest="$(jq -r --arg comp "$1" '.images[$comp] // empty' <<<"$VERIFIED_INSTALL_RELEASE" 2>/dev/null || true)"
-  elif [[ -n "${RH_SELECTED_JSON:-}" ]]; then
-    digest="$(printf '%s' "$RH_SELECTED_JSON" | jq -r --arg comp "$1" '
-      ((.manifest | fromjson?) // {}) as $m
-      | (
-          (if ($m.images | type) == "array" then
-             ($m.images[]? | select(type == "object" and .component == $comp) | (.image_digest // .digest // empty))
-           elif ($m.images | type) == "object" then
-             ($m.images[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
-           else empty end)
-          // ($m.workloads[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
-          // ($m.components[$comp] | if type == "string" then . else (.image_digest // .digest // empty) end)
-        ) // empty
-    ' 2>/dev/null | head -n 1 || true)"
-  fi
-  [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || printf '%s\n' "$digest"
-}
-
 import_pgvector_image() {
   local pg_src pg_dg="${PGVECTOR_PINNED_IMAGE##*@}"
   if acr_has_tag "fdai-pgvector" "pg16"; then
@@ -3743,109 +3881,12 @@ import_pgvector_image() {
 }
 
 if [[ "$_ACR_STAGE_SKIPPED" -eq 0 ]]; then
-if [[ -n "$RELEASE_HUB_URL" && -z "$VERIFIED_INSTALL_RELEASE" ]]; then
-  echo "[deploy-console-azure] Verifying published catalog from Release Hub (${RELEASE_HUB_URL}/v1/catalog/export)..."
-  RH_EXPORT_TMP="$(mktemp /tmp/.fdai-rh-export-XXXXXX.json)"
-  TEMP_FILES+=("$RH_EXPORT_TMP")
-  if ! curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 4 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v1/catalog/export" -o "$RH_EXPORT_TMP"; then
-    echo "ERROR: failed to fetch Release Hub catalog export from ${RELEASE_HUB_URL}/v1/catalog/export (refusing silent fallback)" >&2
-    exit 1
-  fi
-  RH_REL_COUNT="$(jq -r '(.releases // []) | length' "$RH_EXPORT_TMP" 2>/dev/null || echo 0)"
-  if [[ "${RH_REL_COUNT:-0}" -lt 1 ]]; then
-    echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} contains 0 published releases" >&2
-    exit 1
-  fi
-  RH_EXPORT_EXPIRES="$(jq -r '.expires_at // empty' "$RH_EXPORT_TMP" 2>/dev/null || true)"
-  if [[ -n "$RH_EXPORT_EXPIRES" ]]; then
-    NOW_UTC="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-    if [[ "$RH_EXPORT_EXPIRES" < "$NOW_UTC" || "$RH_EXPORT_EXPIRES" == "$NOW_UTC" ]]; then
-      echo "ERROR: Release Hub catalog export at ${RELEASE_HUB_URL} has expired (expires_at=${RH_EXPORT_EXPIRES}, now=${NOW_UTC})" >&2
-      exit 1
-    fi
-  fi
-  if [[ -n "${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}" ]] && command -v "${FDAI_ENROLLMENT_HELPER:-fdai-hub}" >/dev/null 2>&1; then
-    VERIFIED_INSTALL_RELEASE="$("${FDAI_ENROLLMENT_HELPER:-fdai-hub}" verify-installation-release "$RELEASE_HUB_URL" "${RELEASE_CHANNEL:-RELEASE}" "$RELEASE_VERSION")"
-    SOURCE_REGISTRY="$(jq -er '.registry | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
-    IMAGE_TAG="$(jq -er '.release_version | strings | select(length > 0)' <<<"$VERIFIED_INSTALL_RELEASE")"
-    RH_LATEST_ID="$IMAGE_TAG"
-    echo "[deploy-console-azure] Cryptographically verified Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
-  else
-    _RH_SEMVER_SORT='sort_by((.id // "") | ltrimstr("v") | ltrimstr("V") | split("-")[0] | split(".") | map(tonumber? // 0))'
-    _RH_HAS_OCI_REG='(((.manifest | fromjson?) // {}) | ((.distributions.oci.registry // .distributions.oci.source_acr // "") | length > 0) or (([.images[]? | select(type == "object") | (.image_ref // "") | select(contains("/"))] | length) > 0))'
-    if [[ -n "$RELEASE_VERSION" ]]; then
-      RH_SELECTED_JSON="$(jq -c --arg ver "$RELEASE_VERSION" '[.releases[] | select(.id == $ver and (.recalled_at // null) == null)] | last // empty' "$RH_EXPORT_TMP")"
-    elif [[ -n "$RELEASE_CHANNEL" ]]; then
-      if [[ "$BUILD_FROM_SOURCE" -eq 0 ]]; then
-        RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null) and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
-      fi
-      if [[ -z "${RH_SELECTED_JSON:-}" ]]; then
-        RH_SELECTED_JSON="$(jq -c --arg ch "$RELEASE_CHANNEL" "[.releases[] | select((.recalled_at // null) == null and ((.channels // []) | index(\$ch) != null))] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
-      fi
-    else
-      if [[ "$BUILD_FROM_SOURCE" -eq 0 ]]; then
-        RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null and ${_RH_HAS_OCI_REG})] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
-      fi
-      if [[ -z "${RH_SELECTED_JSON:-}" ]]; then
-        RH_SELECTED_JSON="$(jq -c "[.releases[] | select((.recalled_at // null) == null)] | ${_RH_SEMVER_SORT} | last // empty" "$RH_EXPORT_TMP")"
-      fi
-    fi
-    RH_LATEST_ID="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '.id // empty' 2>/dev/null || true)"
-    if [[ -z "$RH_LATEST_ID" ]]; then
-      echo "ERROR: no published, non-recalled release matched version='${RELEASE_VERSION:-latest}' channel='${RELEASE_CHANNEL:-any}' on ${RELEASE_HUB_URL} (refusing recalled release fallback)" >&2
-      exit 1
-    fi
-    echo "[deploy-console-azure] Read the Release Hub catalog (${RH_REL_COUNT} published releases; selected=${RH_LATEST_ID})"
-    echo "[deploy-console-azure] WARNING: the Release signature was not checked, because no trusted public key is set. Deploy with fdai-up.sh --hub-public-key <trusted-public.pem> to check it." >&2
-  fi
-
-  if [[ -z "$VERIFIED_INSTALL_RELEASE" && "$PUBLISH_RELEASE_HUB" -eq 0 && "$BUILD_FROM_SOURCE" -eq 0 && -z "$SOURCE_ACR" && -n "$RH_LATEST_ID" ]]; then
-    RH_MANIFEST_REG="$(printf '%s' "$RH_SELECTED_JSON" | jq -r '((.manifest | fromjson?) // {}) | (.distributions.oci.registry // .distributions.oci.source_acr // empty)' 2>/dev/null || true)"
-    if [[ -z "$RH_MANIFEST_REG" ]]; then
-      RH_OCI_REF="$(curl --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 --retry-all-errors "${RELEASE_HUB_URL}/v2/fdai/console-v1/manifests/${RH_LATEST_ID}" 2>/dev/null | jq -r '.annotations["org.opencontainers.image.ref.name"] // empty' 2>/dev/null || true)"
-      if [[ -n "$RH_OCI_REF" && "$RH_OCI_REF" == */* ]]; then
-        RH_MANIFEST_REG="${RH_OCI_REF%%/*}"
-      fi
-    fi
-    if [[ -n "$RH_MANIFEST_REG" ]]; then
-      SOURCE_REGISTRY="${RH_MANIFEST_REG#https://}"
-      SOURCE_REGISTRY="${SOURCE_REGISTRY#http://}"
-      SOURCE_REGISTRY="${SOURCE_REGISTRY%%/*}"
-      if [[ "$IMAGE_TAG_EXPLICIT" -eq 0 ]]; then
-        IMAGE_TAG="$RH_LATEST_ID"
-      fi
-      echo "[deploy-console-azure] Resolved Release Hub prebuilt registry '${SOURCE_REGISTRY}' for release '${IMAGE_TAG}' (cross-subscription import mode)"
-    else
-      echo "ERROR: Release '${RH_LATEST_ID}' on ${RELEASE_HUB_URL} has no prebuilt OCI container registry (distributions.oci.registry) and cannot be installed without --build-from-source. Select a release with published container images (e.g. from the RELEASE channel) or publish images for '${RH_LATEST_ID}' first." >&2
-      exit 1
-    fi
-  fi
-fi
-
-if [[ -n "$SOURCE_ACR" && -z "$SOURCE_REGISTRY" ]]; then
-  if [[ "$SOURCE_ACR" == *.* ]]; then
-    SOURCE_REGISTRY="$SOURCE_ACR"
-  else
-    SOURCE_REGISTRY="${SOURCE_ACR}.azurecr.io"
-  fi
-fi
+resolve_release_source
 
 if [[ -n "$SOURCE_REGISTRY" ]]; then
   echo "[deploy-console-azure] Importing prebuilt images from registry '${SOURCE_REGISTRY}' into '${ACR_NAME}' (no silent source fallback)..."
   # Before anything is copied: who signed the images of this release?
-  signed_images=()
-  signed_components=(console-v1 operator-service core-control-plane)
-  [[ "$WITH_LIFECYCLE_AGENT" -eq 0 ]] || signed_components+=(lifecycle-agent)
-  [[ "$DATABASE_MODE" != "self-hosted" && "$NETWORK_MODE" == "public" ]] || signed_components+=(pg-migrator)
-  for component in "${signed_components[@]}"; do
-    component_dg="$(release_image_digest "$component")"
-    [[ -z "$component_dg" ]] || signed_images+=("fdai-${component}@${component_dg}")
-  done
-  if [[ "${#signed_images[@]}" -gt 0 ]]; then
-    fdai_check_image_signatures deploy-console-azure "${RH_LATEST_ID:-$IMAGE_TAG}" "$SOURCE_REGISTRY" "${signed_images[@]}" || exit 1
-  else
-    echo "[deploy-console-azure] WARNING: the image signatures were not checked, because no release names the image digests." >&2
-  fi
+  check_release_images || exit 1
   # Keep these copies in order. The images share layers, and Azure makes copies of the same layer wait for each
   # other: a new registry took 7 minutes at the same time (2026-12-27) and under 2 minutes in order.
   for pair in "fdai-console-v1:console-v1" "fdai-operator-service:operator-service" "fdai-core-control-plane:core-control-plane"; do
@@ -7937,15 +7978,7 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
 fi
 if ! az aks show -g "$RG" -n "$AKS_CLUSTER" >/dev/null 2>&1; then
   if [[ -z "$AKS_VM_SIZE" ]]; then
-    # A subscription can lack a whole generation in a region, so the list spans several.
-    _OFFERED_VM_SIZES="$(az vm list-skus -l "$REGION" --resource-type virtualMachines \
-      --query '[?length(restrictions)==`0`].name' -o tsv 2>/dev/null || true)"
-    for sku in Standard_D2ds_v5 Standard_D2ads_v5 Standard_D2s_v5 Standard_D2ds_v4 Standard_D2s_v4 Standard_D2ds_v7 Standard_D2s_v7 Standard_D2als_v7 Standard_B2ms; do
-      if grep -qx "$sku" <<<"$_OFFERED_VM_SIZES"; then
-        AKS_VM_SIZE="$sku"
-        break
-      fi
-    done
+    AKS_VM_SIZE="$(fdai_plan_aks_vm_size "$SUB_ID" "$REGION")" || AKS_VM_SIZE=""
     if [[ -z "$AKS_VM_SIZE" ]]; then
       AKS_VM_SIZE="Standard_D2ds_v5"
       echo "[deploy-console-azure] NOTE: none of the usual node sizes could be confirmed for this subscription in ${REGION}. Listing sizes needs Reader on the subscription. Trying ${AKS_VM_SIZE}; if Azure rejects it, rerun with --aks-vm-size and a size that Azure lists as available." >&2

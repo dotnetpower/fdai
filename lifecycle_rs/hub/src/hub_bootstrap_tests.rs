@@ -504,7 +504,7 @@ async fn exec_target_and_api_validate_subscription_and_forward_release_hub() {
     assert!(spec.argv.windows(2).any(|w| w == ["--channel", "RELEASE"]));
 
     let out = std::process::Command::new(&spec.script_path)
-        .args(&spec.argv)
+        .args(&spec.argv).env("FDAI_SKIP_PLAN_CHECK", "1")
         .output()
         .expect("deploy-console-azure.sh dry-run with full target flags");
     assert!(
@@ -792,7 +792,7 @@ async fn custom_naming_convention_builds_manifest_rejects_invalid_and_executes_d
     assert!(spec.argv.windows(2).any(|w| w == ["--subnet-pe-name", "acme-fdai-snet-db-pri"]));
 
     let out = std::process::Command::new(&spec.script_path)
-        .args(&spec.argv)
+        .args(&spec.argv).env("FDAI_SKIP_PLAN_CHECK", "1")
         .output()
         .expect("deploy-console-azure.sh dry-run with custom naming");
     assert!(
@@ -965,7 +965,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
     assert!(aks_spec.argv.windows(2).any(|w| w == ["--entra-app-name", "acme-fdai-app-console"]));
 
     let aks_out = std::process::Command::new(&aks_spec.script_path)
-        .args(&aks_spec.argv)
+        .args(&aks_spec.argv).env("FDAI_SKIP_PLAN_CHECK", "1")
         .output()
         .expect("deploy-console-azure.sh AKS dry-run with custom naming");
     assert!(
@@ -1614,7 +1614,7 @@ fn private_endpoint_validators_and_planned_resources_work_fail_closed() {
     assert!(spec.argv.windows(2).any(|w| w == ["--console-allowed-cidrs", "203.0.113.0/24"]));
 
     let out = std::process::Command::new(&spec.script_path)
-        .args(&spec.argv)
+        .args(&spec.argv).env("FDAI_SKIP_PLAN_CHECK", "1")
         .output()
         .expect("deploy-console-azure.sh private-backends dry-run");
     assert!(
@@ -1901,7 +1901,7 @@ async fn split_privilege_console_entra_app_id_and_handoff_classification_and_ver
         .windows(2)
         .any(|w| w == ["--entra-app-id", valid_app_id]));
     let out = std::process::Command::new(&good_spec.script_path)
-        .args(&good_spec.argv)
+        .args(&good_spec.argv).env("FDAI_SKIP_PLAN_CHECK", "1")
         .output()
         .expect("deploy-console-azure.sh --entra-app-id dry-run");
     assert!(

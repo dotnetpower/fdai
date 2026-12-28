@@ -204,7 +204,7 @@ function readAuthLocale(): "en" | "ko" {
   } catch {
     // Ignore storage access errors
   }
-  return "en";
+  return typeof document !== "undefined" && document.documentElement?.lang === "ko" ? "ko" : "en";
 }
 
 function writeAuthLocale(next: "en" | "ko"): void {

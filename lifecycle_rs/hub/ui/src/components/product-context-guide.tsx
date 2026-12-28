@@ -7,18 +7,19 @@ import { tr, type HubLocale } from "../locale";
 export interface ProductContextGuideProps {
   locale: HubLocale;
   remoteMode: boolean;
+  /** For a page with its own heading. Leaves out the sign-in roles, which the sign-in dialog explains. */
   compact?: boolean;
 }
 
 export function ProductContextGuide({ locale, remoteMode, compact = false }: ProductContextGuideProps) {
   return (
     <section
-      class={`lc-context-guide ${compact ? "is-compact" : ""}`}
+      class="lc-context-guide"
       aria-label={tr(locale, "How FDAI Lifecycle Hub works", "FDAI Lifecycle Hub 역할 안내")}
     >
       <div class="lc-context-head">
         <div>
-          <p class="lc-kicker">{tr(locale, "FDAI ARCHITECTURE · WHERE YOU ARE", "FDAI 구조 · 현재 위치")}</p>
+          {!compact && <p class="lc-kicker">{tr(locale, "FDAI ARCHITECTURE · WHERE YOU ARE", "FDAI 구조 · 현재 위치")}</p>}
           <h2>
             {tr(
               locale,
@@ -136,38 +137,40 @@ export function ProductContextGuide({ locale, remoteMode, compact = false }: Pro
         </div>
       </div>
 
-      <div class="lc-auth-compare" aria-label={tr(locale, "Authentication roles", "인증 역할 구분")}>
-        <div class="lc-auth-role">
-          <strong>
-            {tr(locale, "Hub Operator Identity (Entra ID)", "Hub 운영자 신원 (Microsoft Entra ID)")}
-          </strong>
-          <p>
-            {remoteMode
-              ? tr(
-                  locale,
-                  "Required in remote Hub mode so every approval and plan change is bound to a verified operator.",
-                  "원격 공유 허브에서는 모든 승인과 변경의 책임 추적을 위해 필수입니다.",
-                )
-              : tr(
-                  locale,
-                  "Optional in local mode — you can explore, accept catalogs, and deploy right away. Sign in anytime from the top bar to attribute audit records to your account.",
-                  "로컬 모드에서는 필수 아님 — 로그인 없이도 탐색·카탈로그 승인·Azure 설치가 가능하며, 상단에서 연결하면 감사 이력에 내 계정이 기록됩니다.",
-                )}
-          </p>
+      {!compact && (
+        <div class="lc-auth-compare" aria-label={tr(locale, "Authentication roles", "인증 역할 구분")}>
+          <div class="lc-auth-role">
+            <strong>
+              {tr(locale, "Hub Operator Identity (Entra ID)", "Hub 운영자 신원 (Microsoft Entra ID)")}
+            </strong>
+            <p>
+              {remoteMode
+                ? tr(
+                    locale,
+                    "Required in remote Hub mode so every approval and plan change is bound to a verified operator.",
+                    "원격 공유 허브에서는 모든 승인과 변경의 책임 추적을 위해 필수입니다.",
+                  )
+                : tr(
+                    locale,
+                    "Optional in local mode — you can explore, accept catalogs, and deploy right away. Sign in anytime from the top bar to attribute audit records to your account.",
+                    "로컬 모드에서는 필수 아님 — 로그인 없이도 탐색·카탈로그 승인·Azure 설치가 가능하며, 상단에서 연결하면 감사 이력에 내 계정이 기록됩니다.",
+                  )}
+            </p>
+          </div>
+          <div class="lc-auth-role">
+            <strong>
+              {tr(locale, "Azure Provisioning Identity (az login / VM UAMI)", "Azure 배포 신원 (az login · VM UAMI)")}
+            </strong>
+            <p>
+              {tr(
+                locale,
+                "Needed only inside the FDAI Setup Wizard to provision Azure resources. Use User Entra ID on workstations or VM UAMI on restricted Azure VMs — credentials stay local.",
+                "FDAI 설치 마법사에서 실제 Azure 리소스를 생성할 때만 필요합니다. PC에서는 사용자 Entra ID(az login), 대화형 로그인이 차단된 Azure VM에서는 VM UAMI를 선택할 수 있으며 자격증명은 로컬에만 머뭅니다.",
+              )}
+            </p>
+          </div>
         </div>
-        <div class="lc-auth-role">
-          <strong>
-            {tr(locale, "Azure Provisioning Identity (az login / VM UAMI)", "Azure 배포 신원 (az login · VM UAMI)")}
-          </strong>
-          <p>
-            {tr(
-              locale,
-              "Needed only inside the FDAI Setup Wizard to provision Azure resources. Use User Entra ID on workstations or VM UAMI on restricted Azure VMs — credentials stay local.",
-              "FDAI 설치 마법사에서 실제 Azure 리소스를 생성할 때만 필요합니다. PC에서는 사용자 Entra ID(az login), 대화형 로그인이 차단된 Azure VM에서는 VM UAMI를 선택할 수 있으며 자격증명은 로컬에만 머뭅니다.",
-            )}
-          </p>
-        </div>
-      </div>
+      )}
     </section>
   );
 }

@@ -491,6 +491,9 @@ where
     let mut cmd = Command::new(&spec.script_path);
     cmd.env("AZURE_EXTENSION_USE_DYNAMIC_INSTALL", "yes_without_prompt");
     cmd.env("AZURE_CORE_NO_COLOR", "true");
+    // Tests use the real script without Azure.
+    #[cfg(test)]
+    cmd.env("FDAI_SKIP_PLAN_CHECK", "1");
     // The script checks the image signatures with this program. It is often not on PATH.
     if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
         if let Ok(helper) = std::env::current_exe() {

@@ -145,7 +145,12 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
     let job_stage = job_id.clone();
     let job_spawn = job_id.clone();
     let on_line = live_log::script_line_observer(&ctx, &job_id, serial.clone());
-    let (code, log_tail, err_code) = run_exec_spec_observed(
+    let mut notes = Vec::new();
+    // A dry run reads the policies while the script asks Azure about the plan.
+    let early_policy = async {
+        if spec.dry_run { Some(run_dry_run_policy_checks(&ctx, &plan, cached_policy.clone(), skip_live_az_probe, &mut notes).await) } else { None }
+    };
+    let run = run_exec_spec_observed(
         &spec,
         ExecTimeouts::from_env(),
         serial,
@@ -173,13 +178,18 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
             checkpoint::spawn_persist_checkpoint(snap, Arc::clone(&ctx_spawn.checkpoint_io_lock));
         },
         Some(on_line),
-    )
-    .await;
+    );
+    let ((code, log_tail, err_code), early_policy) = tokio::join!(run, early_policy);
     drop(stencil_guard);
-    let mut notes = Vec::new();
     let mut log_tail = log_tail;
-    let dry_run_policy_conflict = if spec.dry_run && code == 0 {
-        let conflict = run_dry_run_policy_checks(&ctx, &plan, cached_policy, skip_live_az_probe, &mut notes).await;
+    // A refused policy gets the detailed read too: it names the missing tags and the allowed regions.
+    let policy_refused = code != 0
+        && crate::hub_bootstrap_egress::parse_plan_checks(&log_tail).iter().any(|c| c.id == "policy" && c.status == "fail");
+    let dry_run_policy_conflict = if (spec.dry_run && code == 0) || policy_refused {
+        let conflict = match early_policy {
+            Some(conflict) => conflict,
+            None => run_dry_run_policy_checks(&ctx, &plan, cached_policy, skip_live_az_probe, &mut notes).await,
+        };
         if let Some(ref diag) = conflict {
             if !log_tail.is_empty() && !log_tail.ends_with('\n') {
                 log_tail.push('\n');
@@ -193,6 +203,7 @@ pub(super) async fn run_execution_job(ctx: Arc<BootstrapContext>, inp: JobInputs
         }
         conflict
     } else {
+        notes.clear();
         None
     };
     let outcome = JobOutcome {
@@ -268,7 +279,7 @@ pub(super) fn apply_job_outcome(
     let JobOutcome { code, log_tail, err_code, completion, dry_run_policy_conflict, notes } = outcome;
     let had_dryrun_policy_conflict = dry_run_policy_conflict.is_some();
     let effective_code = if had_dryrun_policy_conflict { 1 } else { code };
-    let effective_err_code = if had_dryrun_policy_conflict {
+    let effective_err_code = if had_dryrun_policy_conflict && dry_run {
         Some(String::from("dry_run_policy_conflict"))
     } else {
         err_code
@@ -391,7 +402,7 @@ pub(super) fn apply_job_outcome(
         s.console_url = parsed_url;
         s.error_code = None;
         if dry_run {
-            s.dry_run = super::dry_run::DryRunRecord::of(plan, result_notes);
+            s.dry_run = super::dry_run::DryRunRecord::of(plan, result_notes, &log_tail);
             s.message = format!(
                 "Dry-run plan verified ({} + {} in {region}). No Azure resources were modified. Set FDAI_BOOTSTRAP_EXECUTE=1 with execute_live=true to apply.",
                 plan.runtime_platform, plan.database_placement

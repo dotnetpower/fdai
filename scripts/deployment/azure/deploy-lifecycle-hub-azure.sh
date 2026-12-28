@@ -22,7 +22,7 @@
 #     [--hub-app-name <container-app-name>] \
 #     [--env-name <cae-name>] \
 #     [--acr-name <acr-name>] \
-#     [--hub-image <registry/repo@sha256:digest>] \
+#     [--hub-image <registry/repo@sha256:digest>] (default: the newest published image) \
 #     [--build-from-source [--image-tag <immutable-tag>] [--allow-dirty]] \
 #     [--key-vault-name <kv-name>] \
 #     [--allow-pg-downgrade] \
@@ -45,6 +45,14 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "${SCRIPT_DIR}/../../.." 2>/dev/null && pwd || pwd)"
 # shellcheck source=lib/network-egress.sh
 source "${SCRIPT_DIR}/lib/network-egress.sh"
+# shellcheck source=lib/install-readiness.sh
+source "${SCRIPT_DIR}/lib/install-readiness.sh"
+# shellcheck source=lib/key-vault.sh
+source "${SCRIPT_DIR}/lib/key-vault.sh"
+# shellcheck source=lib/plan-check.sh
+source "${SCRIPT_DIR}/lib/plan-check.sh"
+# shellcheck source=lib/hub-image.sh
+source "${SCRIPT_DIR}/lib/hub-image.sh"
 
 REGION="${FDAI_BOOTSTRAP_REGION:-koreacentral}"
 SUBSCRIPTION_ID=""
@@ -80,6 +88,7 @@ PG_SERVER=""
 PG_DB="fdai_hub"
 ACR_NAME=""
 HUB_IMAGE="${FDAI_LIFECYCLE_HUB_IMAGE:-}"
+HUB_IMAGE_PROBLEM=""
 # Never default to a mutable `latest` tag: an empty value resolves to the git short SHA of
 # the checkout (see resolve_hub_image_tag); dirty trees are refused unless --allow-dirty.
 IMAGE_TAG="${FDAI_RELEASE_VERSION:-}"
@@ -932,6 +941,63 @@ resolve_hub_image_tag() {
   fi
 }
 
+# Without --hub-image and --build-from-source: a Hub that runs keeps its image, and a new one gets the newest
+# published image. HUB_IMAGE_PROBLEM says why no image was found.
+choose_hub_image() {
+  local current rc=0
+  [[ -z "$HUB_IMAGE" && "$BUILD_FROM_SOURCE" -eq 0 ]] || return 0
+  current="$(az containerapp show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$HUB_APP_NAME" \
+    --query 'properties.template.containers[0].image' -o tsv --only-show-errors 2>/dev/null </dev/null || true)"
+  if [[ "$current" == "${ACR_NAME}."*/* ]]; then
+    # This image was built from source, and only that path signs the app in to its registry.
+    HUB_IMAGE_PROBLEM=built
+    return 0
+  elif [[ -n "$current" ]]; then
+    HUB_IMAGE="$current"
+    log_info "Lifecycle Hub image: ${HUB_IMAGE} (the running Hub keeps it; pass --hub-image to change it)"
+    return 0
+  fi
+  # shellcheck source=lib/az-common.sh
+  HUB_IMAGE="$(source "${SCRIPT_DIR}/lib/az-common.sh" && fdai_newest_hub_image)" || rc=$?
+  case "$rc" in
+    0) log_info "Lifecycle Hub image: ${HUB_IMAGE} (the newest published image)" ;;
+    2) HUB_IMAGE="" HUB_IMAGE_PROBLEM=unsigned ;;
+    *) HUB_IMAGE="" HUB_IMAGE_PROBLEM=unreadable ;;
+  esac
+}
+
+# The part of the plan check that reads the source of the image.
+check_planned_hub_source() {
+  [[ -f "${ROOT}/deploy_rs/Dockerfile.hubs.rust" ]] || \
+    die "--build-from-source needs a complete checkout, and deploy_rs/Dockerfile.hubs.rust is missing. Pass a digest-pinned --hub-image instead."
+  resolve_hub_image_tag
+}
+
+# hub_plan_check <dry-run|install>: ask Azure about the resources that this script creates, before the first
+# one. The body is a subshell: it names them like deploy-console-azure.sh, and this script keeps its own values.
+hub_plan_check() (
+  release=""
+  RUNTIME=aca EPHEMERAL_DB=0 EXISTING_PG_SERVER="" AI_MODEL_MODE="" STORAGE_TYPE=AzureFile
+  FDAI_PLAN_APP="$HUB_APP_NAME" FDAI_PLAN_VNET=0
+  UAMI_CONSOLE="$UAMI_HUB_NAME" RESOLVED_VNET_NAME="$VNET_NAME" KEY_VAULT_PURGE_PROTECTION=1 KEY_VAULT_RETENTION_DAYS=90
+  PE_ACR_NAME="pep-${ACR_NAME}-acr" PE_KV_NAME="pep-${KEY_VAULT_NAME}-kv" PE_PG_NAME="pep-${PG_SERVER}-pg" PE_FILE_NAME="pep-${STORAGE_ACCOUNT}-file"
+  if [[ "$NETWORK_MODE" != "public" ]]; then
+    FDAI_PLAN_VNET=1
+    VNET_CIDR="${VNET_CIDR:-10.220.0.0/24}"
+    set_hub_vnet_subnets "$VNET_CIDR"
+  fi
+  [[ "$DATABASE_MODE" == "managed" ]] || DATABASE_MODE=self-hosted
+  if [[ -z "$HUB_IMAGE" && "$BUILD_FROM_SOURCE" -eq 1 ]]; then
+    release=check_planned_hub_source
+    ACR_SKU=Basic
+    if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then ACR_SKU=Premium; fi
+  else
+    ACR_NAME=""
+    FDAI_PLAN_IMAGE="$HUB_IMAGE" FDAI_PLAN_IMAGE_PROBLEM="$HUB_IMAGE_PROBLEM"
+  fi
+  fdai_plan_check "$1" "$SUBSCRIPTION_ID" "$release"
+)
+
 # Prints "<login>/<repo>@sha256:..." for a tag in the Hub ACR (deploy by digest).
 resolve_hub_image_digest_ref() {
   local login="$1" repo="$2" tag="$3" dg="" attempt
@@ -1546,7 +1612,11 @@ if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
 else
   log_info "  PostgreSQL Flex : ${PG_SERVER} (database: ${PG_DB}, same region ${REGION})"
 fi
-log_info "  Container Image : ${HUB_IMAGE:-auto (build fdai-lifecycle-hub:${IMAGE_TAG:-<git-short-sha>} in ${ACR_NAME}, deployed by digest)}"
+if [[ -n "$HUB_IMAGE" || "$BUILD_FROM_SOURCE" -eq 1 ]]; then
+  log_info "  Container Image : ${HUB_IMAGE:-auto (build fdai-lifecycle-hub:${IMAGE_TAG:-<git-short-sha>} in ${ACR_NAME}, deployed by digest)}"
+else
+  log_info "  Container Image : auto (the newest published image, or the image of the running Hub)"
+fi
 log_info "  Key Vault       : ${KEY_VAULT_NAME} (Hub signing key + metrics bearer via UAMI secret references)"
 log_info "  Release Hub URL : ${RELEASE_HUB_URL}"
 if [[ -n "$ENTRA_TENANT_ID" && -n "$ENTRA_CLIENT_ID" ]]; then
@@ -1559,6 +1629,14 @@ if [[ -n "$RESUME_FROM" ]]; then
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
+  if [[ -z "$SUBSCRIPTION_ID" ]]; then
+    log_info "Pass --subscription to let the dry run ask Azure whether it accepts these resources."
+  elif ! { command -v az && command -v jq && command -v curl; } >/dev/null 2>&1; then
+    log_warn "The dry run did not ask Azure, because az, jq or curl is not installed. The installation needs all three."
+  else
+    choose_hub_image
+    hub_plan_check dry-run || exit 1
+  fi
   print_phase2_handoff "https://${HUB_APP_NAME}.<cae-domain>.${REGION}.azurecontainerapps.io"
   log_info "DRY-RUN VERIFIED (0 Azure resources modified)."
   exit 0
@@ -1630,6 +1708,8 @@ if [[ "$AUTO_APPROVE" -ne 1 ]]; then
   [[ "${REPLY,,}" == "y" || "${REPLY,,}" == "yes" ]] || die "Deployment cancelled by operator."
 fi
 
+choose_hub_image
+
 HUB_PROVIDERS=(Microsoft.App Microsoft.OperationalInsights Microsoft.ManagedIdentity Microsoft.KeyVault)
 if [[ "$NETWORK_MODE" != "public" ]]; then
   HUB_PROVIDERS+=(Microsoft.Network)
@@ -1690,6 +1770,11 @@ if [[ "$NETWORK_MODE" != "public" ]]; then
   fdai_net_gate "$_net_existing" "$_net_internal" "$VNET_CIDR" \
     "/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}/providers/Microsoft.Network/virtualNetworks/${VNET_NAME}" || exit $?
 fi
+
+# The last look before the first change. A finding that is certain stops here, not many minutes later.
+hub_plan_check install || exit 1
+[[ -n "$HUB_IMAGE" || "$BUILD_FROM_SOURCE" -eq 1 ]] || \
+  die "No container image for the Lifecycle Hub (${HUB_IMAGE_PROBLEM}). Pass a digest-pinned --hub-image <registry/fdai-lifecycle-hub@sha256:...>, or --build-from-source from a complete checkout."
 
 if [[ "$_HUB_RG_HEALTHY" -eq 1 ]]; then
   log_info "[1/6] Skipping resource group '${RG}' (verified: RG, ${#HUB_PROVIDERS[@]} providers, CLI extension, and tags healthy)."

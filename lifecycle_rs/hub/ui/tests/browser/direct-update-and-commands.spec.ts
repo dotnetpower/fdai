@@ -218,6 +218,202 @@ test("a Dry-Run waits for the recorded installations and targets the resource gr
   await expect(page.getByText("The form no longer matches the reviewed Dry-Run.")).toHaveCount(0);
 });
 
+const SUB_A = "11111111-1111-1111-1111-111111111111";
+const SUB_B = "22222222-2222-2222-2222-222222222222";
+
+function fdai(resource_group: string, overrides: Record<string, unknown> = {}) {
+  return { ...azureInstallations.installations[0]!, resource_group, subscription_id: SUB_A, ...overrides };
+}
+
+/** Serves the update page: `recorded` is known before the search, `search` answers the search. */
+async function serveUpdatePage(page: Page, options: {
+  recorded?: readonly unknown[];
+  search: (body: Record<string, unknown>) => Reply | Promise<Reply>;
+  bodies?: Record<string, unknown>[];
+}) {
+  const searches: Record<string, unknown>[] = [];
+  await serveHub(page, async (route, path, method) => {
+    if (path === "/v1/azure-installations" && method === "GET") {
+      return ({ json: { ...azureInstallations, installations: options.recorded ?? [] } });
+    }
+    if (path === "/v1/azure-installations/discover") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      searches.push(body);
+      return options.search(body);
+    }
+    if (path === "/setup/api/status") {
+      return ({ json: {
+        phase: "ready", deployment_ready: false, console_url: null, message: "",
+        target_subscription_id: SUB_A,
+        subscriptions: [{ id: SUB_A, name: "Production" }, { id: SUB_B, name: "Test" }],
+      } });
+    }
+    if (path === "/v1/release-hub/catalog") {
+      return ({ json: { endpoint: "https://hub.msfdai.com", releases: [
+        { id: "0.5.8", state: "published", channels: ["RELEASE"] },
+      ], release_details: { "0.5.8": { channels: ["RELEASE"], prebuilt_ready: true } }, channels: { RELEASE: "0.5.8" } } });
+    }
+    if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
+      const body = route.request().postDataJSON() as Record<string, unknown>;
+      options.bodies?.push(body);
+      return ({ json: job({ resource_group: body.resource_group, subscription_id: body.subscription_id }) });
+    }
+    return undefined;
+  });
+  return searches;
+}
+
+function found(installations: readonly unknown[], extra: Record<string, unknown> = {}): Reply {
+  return { json: { subscription_id: SUB_A, discovered_count: installations.length, warnings: [], installations, ...extra } };
+}
+
+test("the update page finds the installed FDAI by itself and the operator picks one", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const bodies: Record<string, unknown>[] = [];
+  const names = ["rg-a", "rg-b", "rg-c", "rg-d", "rg-e", "rg-f", "rg-g"];
+  const searches = await serveUpdatePage(page, {
+    bodies,
+    search: () => found([
+      fdai("rg-newest", { current_release: "0.5.8" }),
+      ...names.map((name) => fdai(name)),
+      fdai("rg-kube", { runtime: "aks", current_release: null }),
+    ]),
+  });
+  await page.goto("https://hub.test/deploy?mode=upgrade");
+  const list = page.getByRole("group", { name: "Choose the FDAI to update" });
+  const options = list.getByRole("radio");
+  await expect(options).toHaveCount(9);
+  expect(searches).toEqual([{ subscription_id: SUB_A }]);
+  await expect(list.getByRole("status")).toHaveText("9 found, 7 can be updated.");
+  // Several candidates: none is chosen for the operator, and nothing has to be typed.
+  await expect(list.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(page.getByLabel("Target Resource Group")).toHaveCount(0);
+  const preview = page.getByRole("button", { name: "Preview Plan (Dry-Run)" });
+  await expect(preview).toBeDisabled();
+  await expect(page.getByText("Choose the FDAI to update first.")).toBeVisible();
+  // What can be updated comes first, what is already on the newest version last.
+  await expect(list.getByRole("listitem").first()).toContainText("rg-a");
+  await expect(list.getByRole("listitem").last()).toContainText("rg-newest");
+
+  await list.getByRole("searchbox", { name: "Filter the list" }).fill("kube");
+  await expect(options).toHaveCount(1);
+  await list.getByRole("radio", { name: /rg-kube/ }).check();
+  await list.getByRole("searchbox", { name: "Filter the list" }).fill("");
+  await expect(list.getByRole("radio", { name: /rg-kube/ })).toBeChecked();
+  await preview.click();
+  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  expect(bodies[0]).toMatchObject({ resource_group: "rg-kube", subscription_id: SUB_A, runtime: "aks" });
+});
+
+test("a single FDAI is chosen by itself and another subscription can be searched", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const searches = await serveUpdatePage(page, {
+    search: (body) => body.subscription_id === SUB_B
+      ? found([fdai("rg-only"), fdai("rg-other", { subscription_id: SUB_B })], { subscription_id: SUB_B, discovered_count: 1 })
+      : found([fdai("rg-only")]),
+  });
+  await page.goto("https://hub.test/deploy?mode=upgrade");
+  await expect(page.getByRole("radio", { name: /rg-only/ })).toBeChecked();
+  await expect(page.getByRole("button", { name: "Preview Plan (Dry-Run)" })).toBeEnabled();
+  await page.getByLabel("Subscription to search").selectOption({ label: "Test" });
+  await expect(page.getByRole("radio", { name: /rg-other/ })).toBeVisible();
+  await expect(page.getByRole("radio", { name: /rg-only/ })).toHaveCount(0);
+  expect(searches).toEqual([{ subscription_id: SUB_A }, { subscription_id: SUB_B }]);
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("a recorded FDAI that Azure no longer has stops being the target", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let answer = () => {};
+  const answered = new Promise<void>(done => { answer = done; });
+  await serveUpdatePage(page, {
+    recorded: [fdai("rg-gone"), fdai("rg-stays")],
+    search: async () => { await answered; return found([fdai("rg-stays"), fdai("rg-new")]); },
+  });
+  await page.goto("https://hub.test/deploy?mode=upgrade");
+  await expect(page.getByText("Checking Azure again. You can already use this list.")).toBeVisible();
+  await page.getByRole("radio", { name: /rg-gone/ }).check();
+  answer();
+  await expect(page.getByText("rg-gone is no longer in Azure. Choose another FDAI.")).toBeVisible();
+  await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Preview Plan (Dry-Run)" })).toBeDisabled();
+});
+
+test("an existing FDAI is connected by finding it in Azure", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const all = [fdai("rg-b", { current_release: "0.5.8" }), fdai("rg-a", { console_url: "https://a.example.com" })];
+  const searches = await serveUpdatePage(page, { search: () => found(all) });
+  await page.goto("https://hub.test/deploy?mode=enroll");
+  const list = page.getByRole("list", { name: "FDAI installed in Azure" });
+  await expect(list.locator(":scope > li")).toHaveCount(2);
+  await expect(list.locator(":scope > li").first()).toContainText("rg-a");
+  await expect(list.getByRole("link", { name: "Open Console", exact: true })).toHaveAttribute("href", "https://a.example.com/");
+  await expect(page.getByText("Everything in this list is connected.")).toBeVisible();
+  // Nothing to name and nothing to run: the agent is an option that stays closed.
+  await expect(page.getByRole("textbox")).toHaveCount(0);
+  await expect(page.locator(".lc-code-block")).toBeHidden();
+  expect(searches).toEqual([{ subscription_id: SUB_A }]);
+  // The update page shows the same list without another search.
+  await page.getByRole("button", { name: /Update existing FDAI/ }).click();
+  await expect(page.getByRole("radio")).toHaveCount(2);
+  expect(searches).toHaveLength(1);
+});
+
+test("an FDAI that the search does not see is connected by its resource group", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const searches = await serveUpdatePage(page, {
+    search: (body) => body.resource_group === "rg-hidden" ? found([fdai("rg-hidden", { runtime: "aks" })]) : found([]),
+  });
+  await page.goto("https://hub.test/deploy?mode=enroll");
+  const input = page.getByLabel("Resource group", { exact: true });
+  await input.fill("rg-typo");
+  await page.getByRole("button", { name: "Connect this one" }).click();
+  await expect(page.getByText("No FDAI was found in rg-typo.")).toBeVisible();
+  await input.fill("rg-hidden");
+  await input.press("Enter");
+  await expect(page.getByRole("list", { name: "FDAI installed in Azure" })).toContainText("rg-hidden");
+  await expect(input).toHaveCount(0);
+  expect(searches.at(-1)).toEqual({ resource_group: "rg-hidden", subscription_id: SUB_A });
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(0);
+});
+
+test("the agent request is sent from the installed agent, and only where there is one", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await serveUpdatePage(page, {
+    search: () => found([fdai("rg-kube", { runtime: "aks" }), fdai("rg-agent", { lifecycle_agent_detected: true }), fdai("rg-plain")]),
+  });
+  await page.goto("https://hub.test/deploy?mode=enroll&installation=rg-kube");
+  const command = page.locator(".lc-code-block");
+  await expect(command).toContainText("kubectl -n fdai exec");
+  const choice = page.getByRole("combobox", { name: /^Installation/ });
+  await choice.selectOption({ label: "rg-agent · ACA · has an agent" });
+  await expect(command).toContainText("AT=(-g 'rg-agent'");
+  await expect(command).toContainText("--key-file /state/agent-ed25519.pkcs8");
+  await choice.selectOption({ label: "rg-plain · ACA" });
+  await expect(page.getByText("This FDAI has no agent")).toBeVisible();
+  await expect(command).toHaveCount(0);
+});
+
+for (const [name, reply, text] of [
+  ["nothing is found", found([]), "No FDAI was found in this subscription."],
+  ["the Azure CLI is signed out", { status: 502, json: { error: "azure_cli_unavailable" } }, "the Azure CLI is not signed in here"],
+  ["Azure refuses the list", found([], { warnings: ["ACA discovery warning: AuthorizationFailed"] }), "AuthorizationFailed"],
+] as const) {
+  test(`the resource group can be typed when ${name}`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const bodies: Record<string, unknown>[] = [];
+    await serveUpdatePage(page, { bodies, search: () => reply });
+    await page.goto("https://hub.test/deploy?mode=upgrade");
+    await expect(page.getByText(text)).toBeVisible();
+    await page.getByLabel("Target Resource Group").fill("rg-typed");
+    await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
+    await expect(page.getByText("Preflight Ready")).toBeVisible();
+    expect(bodies[0]).toMatchObject({ resource_group: "rg-typed", subscription_id: SUB_A, runtime: "auto" });
+  });
+}
+
 test("a Dry-Run stays available when the recorded installations cannot be read", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const bodies: Record<string, unknown>[] = [];

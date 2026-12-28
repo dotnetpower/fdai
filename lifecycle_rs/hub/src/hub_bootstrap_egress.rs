@@ -10,16 +10,21 @@ use serde_json::{json, Value};
 use std::path::Path;
 use std::process::Stdio;
 use std::time::Duration;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 
 pub const NETWORK_CHECK_SCRIPT_REL: &str = "scripts/deployment/azure/check-network-egress.sh";
 pub const NETWORK_EGRESS_LIB_REL: &str = "scripts/deployment/azure/lib/network-egress.sh";
 pub const NETWORK_CHECK_PREFIX: &str = "FDAI_NETWORK_CHECK_JSON=";
+/// Result lines of `lib/plan-check.sh`: would Azure accept the planned resources?
+pub const PLAN_CHECK_PREFIX: &str = "FDAI_PLAN_CHECK_JSON=";
+/// An Azure read that the check runs now. Printed only on request.
+pub const NETWORK_COMMAND_PREFIX: &str = "FDAI_NETWORK_COMMAND=";
 /// Facts about a failed test for the network team. They are not checks and never change the result.
 pub const NETWORK_EVIDENCE_PREFIX: &str = "FDAI_NETWORK_EVIDENCE_JSON=";
 /// Budget for the read-only hub check. It makes at most a few dozen Azure reads.
 pub const NETWORK_CHECK_TIMEOUT_SECS: u64 = 120;
 const MAX_NETWORK_CHECKS: usize = 64;
-const MAX_CHECK_DETAIL_CHARS: usize = 600;
+const MAX_CHECK_DETAIL_CHARS: usize = 1500;
 const MAX_EVIDENCE_FACTS: usize = 32;
 const MAX_EVIDENCE_ITEMS: usize = 8;
 const MAX_EVIDENCE_CHARS: usize = 240;
@@ -402,6 +407,15 @@ fn check_label(id: &str) -> (String, String) {
         "existing-installation" => ("FDAI already installed", "이미 설치된 FDAI"),
         "azure-limits" => ("Azure limits of the region", "리전 할당량"),
         "entra-secret" => ("Entra app and client secret", "Entra 앱과 클라이언트 시크릿"),
+        "policy" => ("Azure Policy", "Azure Policy"),
+        "plan" => ("Deployment validation by Azure", "Azure의 배포 검증"),
+        "database" => ("PostgreSQL in the region", "리전의 PostgreSQL"),
+        "node-size" => ("AKS node size", "AKS 노드 크기"),
+        "release" => ("Release and images", "릴리스와 이미지"),
+        "image" => ("Container image", "컨테이너 이미지"),
+        "locks" => ("Resource locks", "리소스 잠금"),
+        "tools" => ("Tools on this computer", "이 컴퓨터의 도구"),
+        "dns-zones" => ("Existing private DNS zones", "기존 프라이빗 DNS 영역"),
         "nat-path" => ("NAT gateway path", "NAT 게이트웨이 경로"),
         _ => ("Network check", "네트워크 확인"),
     };
@@ -412,9 +426,19 @@ fn check_label(id: &str) -> (String, String) {
 /// An unknown status becomes `unverified`, so new script output never reads as a pass.
 #[must_use]
 pub fn parse_network_checks(output: &str) -> Vec<NetworkCheck> {
+    parse_checks(output, NETWORK_CHECK_PREFIX)
+}
+
+/// Parses `FDAI_PLAN_CHECK_JSON=` lines of a dry run or an installation.
+#[must_use]
+pub fn parse_plan_checks(output: &str) -> Vec<NetworkCheck> {
+    parse_checks(output, PLAN_CHECK_PREFIX)
+}
+
+fn parse_checks(output: &str, prefix: &str) -> Vec<NetworkCheck> {
     let mut out: Vec<NetworkCheck> = Vec::new();
     for line in output.lines() {
-        let Some((_, raw)) = line.split_once(NETWORK_CHECK_PREFIX) else {
+        let Some((_, raw)) = line.split_once(prefix) else {
             continue;
         };
         let Ok(mut check) = serde_json::from_str::<NetworkCheck>(raw.trim()) else {
@@ -864,29 +888,55 @@ pub fn peering_verification(
     }
 }
 
-/// Runs the read-only check script. Every way it can end without check lines is `unverified`.
-pub async fn run_network_check(script: &Path, args: &[String], timeout_secs: u64) -> Vec<NetworkCheck> {
+/// Runs the read-only check script and passes each output line to `observe` while it runs. Every way it
+/// can end without check lines is `unverified`.
+pub async fn run_network_check(script: &Path, args: &[String], timeout_secs: u64, mut observe: impl FnMut(&str) + Send) -> Vec<NetworkCheck> {
     let mut cmd = tokio::process::Command::new("bash");
     cmd.arg(script)
         .args(args)
         .env("AZURE_CORE_NO_COLOR", "true")
+        .env("FDAI_NETWORK_TRACE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     let unverified = |detail: String| vec![NetworkCheck::new("network-check", "unverified", detail)];
-    let out = match tokio::time::timeout(Duration::from_secs(timeout_secs), cmd.output()).await {
+    let run = async {
+        let mut child = cmd.spawn()?;
+        let (Some(stdout), Some(mut stderr)) = (child.stdout.take(), child.stderr.take()) else {
+            return Err(std::io::Error::other("no output"));
+        };
+        let read_lines = async {
+            let mut lines = BufReader::new(stdout).split(b'\n');
+            let mut all = String::new();
+            while let Some(line) = lines.next_segment().await? {
+                let line = String::from_utf8_lossy(&line);
+                observe(&line);
+                // The commands are for the screen only.
+                if !line.starts_with(NETWORK_COMMAND_PREFIX) {
+                    all.push_str(&line);
+                    all.push('\n');
+                }
+            }
+            Ok::<_, std::io::Error>(all)
+        };
+        let mut errors = Vec::new();
+        let (output, read) = tokio::join!(read_lines, stderr.read_to_end(&mut errors));
+        read?;
+        Ok((output?, errors, child.wait().await?))
+    };
+    let (stdout, stderr, status) = match tokio::time::timeout(Duration::from_secs(timeout_secs), run).await {
         Err(_) => return unverified(format!("The network check did not finish within {timeout_secs} seconds.")),
         Ok(Err(_)) => return unverified(String::from("The network check could not start.")),
         Ok(Ok(out)) => out,
     };
-    let mut checks = parse_network_checks(&String::from_utf8_lossy(&out.stdout));
+    let mut checks = parse_network_checks(&stdout);
     let failed = checks.iter().any(|c| c.status == "fail");
-    match out.status.code() {
+    match status.code() {
         Some(0) if !checks.is_empty() => {}
         Some(1) if failed => {}
         Some(2) => {
-            let stderr = crate::hub_bootstrap_exec::redact_log_secrets(&String::from_utf8_lossy(&out.stderr));
+            let stderr = crate::hub_bootstrap_exec::redact_log_secrets(&String::from_utf8_lossy(&stderr));
             let line = stderr.lines().next().unwrap_or("The network options were rejected.");
             checks.push(NetworkCheck::new("network-check", "fail", line.chars().take(MAX_CHECK_DETAIL_CHARS).collect::<String>()));
         }

@@ -8,6 +8,8 @@
 #     [--resource-group <name>] [--region <region>] [--entra-app-id <App ID>]
 #
 # Prints FDAI_NETWORK_CHECK_JSON={id,status,detail} lines (pass, warn, fail, unverified).
+# With FDAI_NETWORK_TRACE=1 it also prints each Azure read as FDAI_NETWORK_COMMAND=<command>, so that
+# the Lifecycle Hub can show what runs now.
 # Exit 0: no check failed. Exit 1: at least one failed. Exit 2: invalid options.
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -39,6 +41,15 @@ while [[ $# -gt 0 ]]; do
   shift 2
 done
 fdai_net_validate_options "$NETWORK_MODE" || exit 2
+if [[ "${FDAI_NETWORK_TRACE:-}" == "1" ]]; then
+  # Functions capture stdout, so the commands go to a copy of it.
+  exec 3>&1
+  az() {
+    local shown="$*"
+    printf 'FDAI_NETWORK_COMMAND=az %s\n' "${shown//$'\n'/ }" >&3
+    command az "$@"
+  }
+fi
 [[ "$NETWORK_MODE" == "public" ]] && exit 0
 
 failed=0
@@ -48,30 +59,34 @@ emit() {
     if [[ "$(jq -r .status <<<"$line")" == "fail" ]]; then failed=1; fi
   done
 }
-emit < <(fdai_net_static_checks "$SPOKE_CIDR" "$SPOKE_ID")
-if [[ -n "$NET_HUB_SUB" && -n "$SPOKE_SUB" ]]; then
+# These reads do not depend on the hub checks, so they run at the same time as them.
+readiness() {
+  local state public_ips=0
+  state="$(fdai_ready_state "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID")"
+  [[ "$EGRESS_MODE" != "nat" ]] || public_ips=1
+  fdai_ready_range "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID" "$SPOKE_CIDR" >"$out/2" &
+  [[ "$state" != "installed" ]] || fdai_net_check existing-installation warn "The resource group ${SPOKE_RG} already runs FDAI. This installation keeps its data and applies the values that you entered. To only change the version, use the update function of the Console." >"$out/1"
+  [[ "$state" == "installed" ]] || fdai_ready_limits "$SPOKE_SUB" "$REGION" "$public_ips" >"$out/3" &
+  [[ -z "$ENTRA_APP" ]] || fdai_ready_entra "$SPOKE_SUB" "$ENTRA_APP" "$state" >"$out/4" &
+  wait
+}
+tenants() {
+  local spoke_tenant hub_tenant
   spoke_tenant="$(az account show --subscription "$SPOKE_SUB" --query tenantId -o tsv 2>/dev/null || true)"
   hub_tenant="$(az account show --subscription "$NET_HUB_SUB" --query tenantId -o tsv 2>/dev/null || true)"
   if [[ -z "$spoke_tenant" || -z "$hub_tenant" ]]; then
-    emit < <(fdai_net_check hub-tenant unverified "The tenant of the hub or spoke subscription cannot be read.")
+    fdai_net_check hub-tenant unverified "The tenant of the hub or spoke subscription cannot be read."
   elif [[ "$spoke_tenant" == "$hub_tenant" ]]; then
-    emit < <(fdai_net_check hub-tenant pass "Hub and spoke use the same Entra tenant.")
+    fdai_net_check hub-tenant pass "Hub and spoke use the same Entra tenant."
   else
-    emit < <(fdai_net_check hub-tenant fail "Hub and spoke are in different Entra tenants. This deployment does not support that peering.")
+    fdai_net_check hub-tenant fail "Hub and spoke are in different Entra tenants. This deployment does not support that peering."
   fi
-fi
-if [[ -n "$SPOKE_SUB" && -n "$REGION" ]]; then
-  # The checks are independent and read Azure, so they run at the same time.
-  out="$(mktemp -d)"
-  trap 'rm -rf "$out"' EXIT
-  state="$(fdai_ready_state "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID")"
-  public_ips=0
-  [[ "$EGRESS_MODE" != "nat" ]] || public_ips=1
-  fdai_ready_range "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID" "$SPOKE_CIDR" >"$out/1" &
-  [[ "$state" != "installed" ]] || fdai_net_check existing-installation warn "The resource group ${SPOKE_RG} already runs FDAI. This installation keeps its data and applies the values that you entered. To only change the version, use the update function of the Console." >"$out/0"
-  [[ "$state" == "installed" ]] || fdai_ready_limits "$SPOKE_SUB" "$REGION" "$public_ips" >"$out/2" &
-  [[ -z "$ENTRA_APP" ]] || fdai_ready_entra "$SPOKE_SUB" "$ENTRA_APP" "$state" >"$out/3" &
-  wait
-  emit < <(cat "$out"/* 2>/dev/null)
-fi
+}
+out="$(mktemp -d)"
+trap 'rm -rf "$out"' EXIT
+if [[ -n "$NET_HUB_SUB" && -n "$SPOKE_SUB" ]]; then tenants >"$out/0" & fi
+if [[ -n "$SPOKE_SUB" && -n "$REGION" ]]; then readiness & fi
+emit < <(fdai_net_static_checks "$SPOKE_CIDR" "$SPOKE_ID")
+wait
+emit < <(cat "$out"/* 2>/dev/null)
 exit "$failed"

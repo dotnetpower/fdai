@@ -47,7 +47,7 @@ test("the skip link is the first tab stop and moves focus to the main region", a
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await page.goto("https://hub.test/");
-  await expect(page.getByRole("heading", { name: "Installations", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Install FDAI in Azure", exact: true })).toBeVisible();
   await expect(page).toHaveTitle("Installations - FDAI Lifecycle Hub");
   await page.keyboard.press("Tab");
   const skip = page.getByRole("link", { name: "Skip to main content", exact: true });
@@ -66,7 +66,7 @@ for (const theme of ["light", "dark"] as const) {
     await page.setViewportSize({ width: 1440, height: 900 });
     await stub(page, theme);
     await page.goto("https://hub.test/");
-    await expect(page.getByRole("region", { name: "Prerequisite readiness", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Install FDAI in Azure", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.dataset.theme ?? "light")).toBe(theme);
 
     // Keyboard focus draws a solid 2px outline that contrasts with the surface behind it.
@@ -125,7 +125,7 @@ test("an unknown path explains itself and offers the way back", async ({ page })
   await page.getByRole("button", { name: "한국어", exact: true }).click();
   await expect(page.getByRole("heading", { name: "화면을 찾을 수 없습니다", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "설치 현황으로 이동", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "설치 현황", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Azure에 FDAI 설치", exact: true })).toBeVisible();
   expect(new URL(page.url()).pathname).toBe("/installations");
 });
 
@@ -133,27 +133,19 @@ test("the empty installations list states the reason and stays inside a phone vi
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page);
   await page.goto("https://hub.test/");
-  // An empty fleet shows the guided onboarding launchpad: readiness strip, then three start paths.
-  const readiness = page.getByRole("region", { name: "Prerequisite readiness", exact: true });
-  await expect(readiness.locator(".lc-readiness-item")).toHaveCount(3);
-  await expect(readiness.getByText("0 enrolled · 0 pending", { exact: true })).toBeVisible();
-  const paths = page.getByRole("region", { name: "Get started paths", exact: true });
-  await expect(paths.getByRole("heading", { level: 2 })).toHaveText([
-    "Install a new FDAI environment in Azure", "Update or connect an existing FDAI installation",
-    "Import a signed offline bundle",
-  ]);
-  // Without a setup status the Hub cannot promise a local wizard, so the first path shows the command.
-  await expect(paths.getByRole("article").nth(0).locator("code")).toContainText("fdai-hub");
-  await expect(paths.getByRole("link", { name: "Update Existing Azure Install", exact: true }))
-    .toHaveAttribute("href", "/deploy?mode=upgrade");
-  await expect(paths.getByRole("link", { name: "Review enrollments", exact: true }))
-    .toHaveAttribute("href", "/enrollments");
-  await expect(paths.getByRole("link", { name: "Open Offline Bundle Import", exact: true }))
-    .toHaveAttribute("href", "/bundle-import");
+  // Without a setup status the Hub cannot promise a local wizard, so the page shows the command.
+  await expect(page.getByRole("heading", { name: "Install FDAI in Azure", exact: true })).toBeVisible();
+  await expect(page.locator(".lc-cli-box code")).toContainText("fdai-hub");
+  await expect(page.getByRole("link", { name: "Start installation", exact: true })).toHaveCount(0);
+  const others = page.getByRole("navigation", { name: "Other ways", exact: true });
+  await expect(others.getByRole("link", { name: "Choose an FDAI to update", exact: true })).toHaveAttribute("href", "/deploy?mode=upgrade");
+  await expect(others.getByRole("link", { name: "Import a bundle", exact: true })).toHaveAttribute("href", "/bundle-import");
+  await expect(others.getByRole("link", { name: "Find and connect", exact: true })).toHaveAttribute("href", "/deploy?mode=enroll");
+  await expect(page.getByRole("region", { name: "How FDAI Lifecycle Hub works", exact: true })).toBeVisible();
   await expectNoOverflow(page);
   for (const width of [993, 390, 320]) {
     await page.setViewportSize({ width, height: 844 });
-    await expect(page.getByRole("heading", { name: "Installations", exact: true })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Install FDAI in Azure", exact: true })).toBeVisible();
     await expectNoOverflow(page);
   }
 });

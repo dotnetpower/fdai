@@ -212,28 +212,47 @@ export function computeVersionDistribution(
     }));
 }
 
-export function buildAgentEnrollCommand(params: {
-  hubOrigin: string;
-  installationId: string;
-  channel: string;
+/** Key of an installed agent. A request with any other key can be approved, but connects nothing. */
+const AGENT_KEY_FILE = "/state/agent-ed25519.pkcs8";
+
+/**
+ * Sends the enrollment request from inside the installed agent, so that it carries the key and the
+ * ID that the agent uses from then on. The agent image has no shell, hence the lookup outside it.
+ */
+export function buildAgentConnectCommand(params: {
+  runtime: "aks" | "aca";
+  resourceGroup: string;
+  subscriptionId: string;
   region: string;
-  fromSource?: boolean;
-  dryRun?: boolean;
+  channel: string;
 }): string {
-  const id = params.installationId.trim() || "<installation-id>";
-  const channel = params.channel.trim() || "RELEASE_CANDIDATE";
-  const region = params.region.trim() || "koreacentral";
-  const hub = params.hubOrigin.trim().replace(/\/+$/, "") || "http://127.0.0.1:8021";
-  const bin = params.fromSource ? "cargo run -p fdai-agent -- enroll" : "fdai-agent enroll";
-  const parts = [
-    bin,
-    `--hub-url ${hub}`,
-    `--installation-id ${id}`,
-    `--channel ${channel}`,
-    `--region ${region}`,
-  ];
-  if (params.dryRun) parts.push("--dry-run");
-  return parts.join(" \\\n  ");
+  const quoted = (value: string) => `'${value.trim().replace(/'/g, "'\\''")}'`;
+  const options = [
+    `--channel ${params.channel.trim() || "RELEASE"}`,
+    ...(params.region.trim() ? [`--region ${params.region.trim()}`] : []),
+    `--key-file ${AGENT_KEY_FILE}`,
+  ].join(" ");
+  if (params.runtime === "aks") {
+    return [
+      "AGENT=deploy/fdai-lifecycle-agent",
+      `setting() { kubectl -n fdai get "$AGENT" -o jsonpath="{.spec.template.spec.containers[0].env[?(@.name=='$1')].value}"; }`,
+      `kubectl -n fdai exec "$AGENT" -- /usr/local/bin/fdai-agent enroll \\`,
+      `  --hub-url "$(setting FDAI_AGENT_HUB_URL)" --installation-id "$(setting FDAI_AGENT_INSTALLATION_ID)" \\`,
+      `  ${options}`,
+    ].join("\n");
+  }
+  const at = [
+    `-g ${quoted(params.resourceGroup || "<resource-group>")}`,
+    ...(params.subscriptionId.trim() ? [`--subscription ${quoted(params.subscriptionId)}`] : []),
+  ].join(" ");
+  return [
+    `AT=(${at})`,
+    `AGENT=$(az containerapp list "\${AT[@]}" --query "[?contains(name,'lifecycle-agent')].name | [0]" -o tsv)`,
+    `setting() { az containerapp show "\${AT[@]}" -n "$AGENT" --query "properties.template.containers[0].env[?name=='$1'].value | [0]" -o tsv; }`,
+    `az containerapp exec "\${AT[@]}" -n "$AGENT" --command "/usr/local/bin/fdai-agent enroll \\`,
+    `  --hub-url $(setting FDAI_AGENT_HUB_URL) --installation-id $(setting FDAI_AGENT_INSTALLATION_ID) \\`,
+    `  ${options}"`,
+  ].join("\n");
 }
 
 export function buildAzureDeployCommand(params: {

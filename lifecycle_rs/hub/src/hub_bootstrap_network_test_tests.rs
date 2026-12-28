@@ -24,7 +24,7 @@ impl Setup {
         let log = dir.join("argv.log");
         std::fs::write(
             &script,
-            format!("#!/usr/bin/env bash\necho \"$*\" >> '{}'\nif [[ \" $* \" == *' --prepare-network '* ]]; then\n:\n{body}\nelif [[ -e '{}' ]]; then\ncat '{}' >&2\nexit 1\nfi\nexit 0\n", log.display(), dir.join("fail-install").display(), dir.join("fail-install").display()),
+            format!("#!/usr/bin/env bash\necho \"$*\" >> '{}'\nif [[ \" $* \" == *' --prepare-network '* ]]; then\n:\n{body}\nelif [[ -e '{}' ]]; then\ncat '{}' >&2\nexit 1\nfi\ncat '{}' 2>/dev/null\nexit 0\n", log.display(), dir.join("fail-install").display(), dir.join("fail-install").display(), dir.join("run-output").display()),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -266,6 +266,36 @@ async fn a_dry_run_needs_no_test_and_stays_valid_for_the_same_values() {
     let (code, reset) = setup.action("reset", json!({})).await;
     assert_eq!(code, StatusCode::OK, "{reset}");
     assert!(reset["dry_run"].is_null());
+}
+
+#[tokio::test]
+async fn the_plan_check_is_shown_after_a_dry_run_and_after_a_refusal() {
+    let row = |id: &str, status: &str, detail: &str| format!("FDAI_PLAN_CHECK_JSON={}\n", json!({"id": id, "status": status, "detail": detail}));
+    let setup = Setup::new("", true);
+    let noext = "The Azure CLI extension containerapp is missing. The installation downloads it.";
+    std::fs::write(setup.dir.join("run-output"), row("policy", "pass", "Azure Policy accepts all 9 planned resources.") + &row("tools", "warn", noext)).unwrap();
+    let plan = setup.plan(json!({})).await;
+    setup.dry_run(&plan).await;
+    let done = setup.finished().await;
+    let checks = done["dry_run"]["checks"].as_array().unwrap();
+    assert_eq!((checks.len(), &checks[0]["detail_ko"]), (2, &json!("만들 리소스 9개를 Azure Policy가 모두 허용합니다.")));
+    assert_eq!((&checks[1]["status"], &checks[1]["label"]), (&json!("warn"), &json!("Tools on this computer")));
+    assert_eq!(done["plan_findings"], json!([]));
+
+    // The words of a finding, such as quota or AuthorizationFailed, do not select another cause.
+    let log = row("plan", "fail", "Azure would refuse this deployment: Quota exceeded, AuthorizationFailed.") + &row("locks", "pass", "No read-only lock stops the installation.")
+        + &row("database", "unverified", "d") + "[plan-check] ERROR: Azure would refuse this deployment: Quota exceeded, AuthorizationFailed.\n"
+        + "ERROR: Azure would stop this installation (plan check). Nothing was changed. Correct the items above, and start again.\n";
+    let failed = setup.failed_install(json!({}), &log).await;
+    assert_eq!(failed["last_failure_diagnosis"]["category"], "plan_check_failed");
+    let findings = failed["plan_findings"].as_array().unwrap();
+    assert_eq!(findings.iter().map(|f| f["id"].as_str().unwrap()).collect::<Vec<_>>(), ["network:plan", "network:database"]);
+    assert!(findings[0]["detail_ko"].as_str().unwrap().starts_with("이대로 배포하면 Azure가 거부합니다: Quota"));
+    assert!(failed["network_test"]["after_failure"] != true, "a refused plan is not a network problem");
+
+    // A later failure is about something else.
+    let later = setup.failed_install(json!({}), &(row("tools", "warn", noext) + IMAGE_ERROR)).await;
+    assert_eq!(later["plan_findings"], json!([]));
 }
 
 #[tokio::test]

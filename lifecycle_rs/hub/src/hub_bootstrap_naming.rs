@@ -504,12 +504,13 @@ pub fn max_len_for_key(key: &str) -> usize {
     }
 }
 
-/// Whether `key` requires a globally unique Azure DNS name.
+/// Whether `key` requires a globally unique Azure DNS name. The installer adds a hash to the DNS name of
+/// the Azure OpenAI account, so its name only has to be unique in the resource group.
 #[must_use]
 pub fn is_global_unique_key(key: &str) -> bool {
     matches!(
         key,
-        "acr" | "storage_account" | "postgres" | "key_vault" | "ai_account" | "eventhub_namespace" | "frontdoor_profile"
+        "acr" | "storage_account" | "postgres" | "key_vault" | "eventhub_namespace" | "frontdoor_profile"
     )
 }
 

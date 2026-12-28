@@ -13,11 +13,14 @@ function readInitialLocale(): HubLocale {
   } catch {
     // Ignore storage access errors in restricted contexts.
   }
+  // Without a saved choice, the page follows the language that the Hub was started with: the Hub
+  // writes it into the lang attribute of the document that it serves.
+  if (typeof document !== "undefined" && document.documentElement?.lang === "ko") return "ko";
   return "en";
 }
 
 let currentLocale: HubLocale = readInitialLocale();
-// Announce a restored language on first paint: the static document ships lang="en", and the
+// Announce a restored language on first paint: the document carries the Hub's own language, and the
 // saved choice may come from a previous visit or from the /setup wizard's shared key.
 if (typeof document !== "undefined") {
   document.documentElement.lang = currentLocale;

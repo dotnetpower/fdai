@@ -149,11 +149,230 @@ a.btn.primary:hover {
   font-size: 12px;
 }
 
-/* Guided onboarding launchpad */
-.lc-onboarding {
+/* First page: one way to start, or the environments with one row each */
+.lc-start {
   display: grid;
-  gap: 18px;
-  max-width: 1120px;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 20px 32px;
+  margin-bottom: 28px;
+}
+.lc-start.is-open {
+  grid-template-columns: minmax(0, 1fr);
+}
+.lc-start-main {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.lc-start-main > h1 {
+  margin: 0;
+  font-size: clamp(24px, 1.4vw + 12px, 32px);
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+}
+.lc-start-lead {
+  margin: -6px 0 0;
+  color: var(--cs-text-soft);
+  line-height: 1.6;
+}
+.lc-start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.lc-start-primary {
+  min-width: 160px;
+}
+.lc-start-check {
+  min-width: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--lc-radius);
+  background: var(--cs-card);
+}
+.lc-start-check h2 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  font-weight: 700;
+}
+.lc-start-check ul {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lc-start-check li {
+  display: grid;
+  grid-template-columns: 14px 96px minmax(0, 1fr);
+  gap: 8px;
+  font-size: var(--cs-type-compact-size);
+}
+.lc-fact-label {
+  color: var(--cs-text-soft);
+}
+.lc-fact-value {
+  overflow-wrap: anywhere;
+}
+.lc-fact-mark {
+  color: var(--cs-text-soft);
+}
+.lc-fact-mark.is-ok {
+  color: var(--lc-info-text);
+  font-weight: 700;
+}
+.lc-session {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  margin-bottom: 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--lc-info-border, var(--lc-control-border));
+  border-radius: var(--lc-radius);
+  background: var(--lc-info-bg, var(--cs-shade));
+}
+.lc-session.is-stopped {
+  border-color: var(--lc-warn-border);
+  background: var(--lc-warn-bg);
+}
+.lc-start .lc-session {
+  margin-bottom: 0;
+}
+.lc-session-copy {
+  display: grid;
+  flex: 1 1 240px;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lc-env-list {
+  margin: 0 0 18px;
+  padding: 0;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--lc-radius);
+  background: var(--cs-card);
+  list-style: none;
+}
+.lc-env-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px 16px;
+  padding: 14px 16px;
+}
+.lc-env-row + .lc-env-row {
+  border-top: 1px solid var(--cs-hairline);
+}
+.lc-env-name {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lc-env-row .lc-row-actions {
+  justify-content: flex-end;
+}
+.lc-more {
+  position: relative;
+}
+.lc-more-btn {
+  min-width: 40px;
+  padding: 0 10px;
+}
+.lc-more-panel {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 5;
+  display: grid;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid var(--lc-control-border);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  box-shadow: var(--lc-shadow-raised-hover);
+}
+.lc-more-panel a {
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 12px;
+  border-radius: 4px;
+  color: var(--cs-text);
+  text-decoration: none;
+}
+.lc-more-panel a:hover {
+  background: var(--cs-shade);
+}
+.lc-paths {
+  margin: 0 0 20px;
+}
+.lc-paths h2,
+.lc-guide-head h2 {
+  margin: 0 0 10px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.lc-paths ul {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lc-path-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--lc-radius);
+  background: var(--cs-card);
+}
+.lc-path-card h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.lc-path-card p {
+  margin: 0;
+  color: var(--cs-text-soft);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.lc-path-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
+  margin-top: auto;
+}
+.lc-path-links :is(a, button),
+.lc-guide-head button {
+  display: inline-flex;
+  align-items: center;
+  min-height: 32px;
+  padding: 0;
+  color: var(--lc-info-text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lc-guide-head {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 8px;
+}
+.lc-guide-head h2 {
+  margin: 0;
 }
 .lc-pending-banner {
   display: flex;
@@ -169,91 +388,10 @@ a.btn.primary:hover {
 .lc-pending-banner .note {
   margin: 4px 0 0;
 }
-.lc-readiness-strip {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  border: 1px solid var(--cs-hairline);
-  border-radius: var(--lc-radius);
-  background: var(--cs-card);
-}
-.lc-readiness-item {
-  display: grid;
-  align-content: start;
-  gap: 6px;
-  min-width: 0;
-  padding: 14px 16px;
-}
-.lc-readiness-item + .lc-readiness-item {
-  border-left: 1px solid var(--cs-hairline);
-}
-.lc-readiness-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.lc-readiness-title {
-  color: var(--cs-text-soft);
-  font-size: var(--cs-type-label-size);
-  font-weight: 600;
-}
-.lc-readiness-val {
-  font-size: 15px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-.lc-readiness-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px 12px;
-  min-width: 0;
-  font-size: var(--cs-type-label-size);
-}
 .lc-text-link {
   color: var(--lc-info-text);
   font-weight: 600;
   text-underline-offset: 3px;
-}
-.lc-action-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-}
-.lc-action-card {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  min-width: 0;
-  padding: 22px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: var(--lc-radius);
-  background: var(--cs-card);
-  box-shadow: var(--lc-shadow-sm);
-}
-.lc-action-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.lc-action-card h2 {
-  margin: 0;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.35;
-}
-.lc-action-desc {
-  margin: 0;
-  max-width: var(--lc-measure);
-  color: var(--cs-text-soft);
-}
-.lc-boundary-note {
-  margin: 0;
-  padding: 8px 12px;
-  border-left: 2px solid var(--lc-control-border);
-  background: var(--cs-shade);
-  color: var(--cs-text-soft);
-  font-size: var(--cs-type-label-size);
 }
 .lc-step-list {
   display: grid;
@@ -261,13 +399,6 @@ a.btn.primary:hover {
   margin: 0;
   padding-left: 20px;
   color: var(--cs-text-soft);
-}
-.lc-action-cta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-top: auto;
-  padding-top: 6px;
 }
 .lc-cli-box {
   display: flex;
@@ -285,24 +416,17 @@ a.btn.primary:hover {
   font-size: 12px;
   overflow-wrap: anywhere;
 }
-.lc-onboarding-foot {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 18px;
-  color: var(--cs-text-soft);
-  font-size: var(--cs-type-compact-size);
-}
-.lc-onboarding-foot a {
-  color: var(--lc-info-text);
-  text-underline-offset: 3px;
-}
-
 /* Section links take the 44px touch height with the other page controls, from the compact-shell
  * width down (see the touch-target step in hub-responsive.css). */
 @media screen and (max-width: 1024px) {
   .lc-subnav a {
     min-height: 44px;
+  }
+}
+
+@media (max-width: 960px) {
+  .lc-start {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -314,11 +438,27 @@ a.btn.primary:hover {
     min-width: 48px;
     height: 44px;
   }
-  .lc-action-card {
-    padding: 16px;
-  }
   .lc-cli-box {
     flex-wrap: wrap;
+  }
+  .lc-start-actions > .btn {
+    flex: 1 1 100%;
+  }
+  .lc-env-row {
+    grid-template-columns: minmax(0, 1fr);
+    justify-items: start;
+  }
+  .lc-env-row .lc-row-actions {
+    justify-content: flex-start;
+  }
+  .lc-more-panel {
+    right: auto;
+    left: 0;
+  }
+  .lc-path-links :is(a, button),
+  .lc-guide-head button,
+  .lc-more-panel a {
+    min-height: 44px;
   }
 }
 

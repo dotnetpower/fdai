@@ -86,7 +86,10 @@ fdai_net_used_ranges() {
   fi
 }
 
-# Print the first pool range that nothing uses. The setup check and the deployment both call it, so
+# When every pool range is in use, the other /24 ranges of these reviewed /16 blocks follow.
+VNET_POOL_BLOCKS="10.42.0.0/16 10.237.0.0/16 10.238.0.0/16 172.29.0.0/16 172.27.0.0/16 172.28.0.0/16 172.26.0.0/16"
+
+# Print the first range of the pool, then of the blocks, that nothing uses. The setup check and the deployment both call it, so
 # the range that the operator sees is the one that the deployment takes.
 fdai_net_pick_range() {
   local c range s e cand cs ce overlap idx
@@ -105,6 +108,19 @@ fdai_net_pick_range() {
       if (( cs <= used_e[idx] && used_s[idx] <= ce )); then overlap=1; break; fi
     done
     if (( overlap == 0 )); then echo "$cand"; return 0; fi
+  done
+  for cand in $VNET_POOL_BLOCKS; do
+    read -r s e <<<"$(fdai_net_range "$cand")"
+    for (( cs=s; cs<e; cs+=256 )); do
+      overlap=0
+      for (( idx=0; idx<${#used_s[@]}; idx++ )); do
+        if (( cs <= used_e[idx] && used_s[idx] <= cs + 255 )); then overlap=1; break; fi
+      done
+      if (( overlap == 0 )); then
+        echo "$(( cs >> 24 )).$(( (cs >> 16) & 255 )).$(( (cs >> 8) & 255 )).0/24"
+        return 0
+      fi
+    done
   done
   return 1
 }

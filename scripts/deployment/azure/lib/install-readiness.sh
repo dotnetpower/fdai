@@ -25,9 +25,9 @@ fdai_ready_range() {
   fi
   if [[ -z "$cidr" ]]; then
     if picked="$(fdai_net_pick_range "$rg" "$sub" 2>/dev/null)"; then
-      fdai_net_check address-range pass "No range was entered, so the installation takes ${picked}, the first range that is free now."
+      fdai_net_check address-range warn "No range was entered, so the installation assigns a free /24 automatically: now ${picked}. Azure does not know your on-premises ranges. Enter a range yourself if this one is in use there."
     else
-      fdai_net_check address-range fail "No range was entered, and every range in the built-in list is in use. Enter a free /24 range."
+      fdai_net_check address-range fail "No range was entered, and no free /24 was found for the automatic assignment. Enter a free /24 range."
     fi
     return 0
   fi

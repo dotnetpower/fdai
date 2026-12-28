@@ -272,6 +272,43 @@ fn sample_record(sub: &str, rg: &str) -> AzureDirectInstallationRecord {
 }
 
 #[test]
+fn a_subscription_search_keeps_only_the_clusters_that_fdai_installed() {
+    let raw = json!([
+        {"name": "aks-1", "resourceGroup": "rg-fdai", "location": "Korea Central", "tags": {"fdai:component": "aks-runtime"}},
+        {"name": "aks-2", "resourceGroup": "RG-FDAI", "location": "koreacentral", "tags": {"fdai:component": "aks-runtime"}},
+        {"name": "shop", "resourceGroup": "rg-shop", "location": "koreacentral", "tags": null},
+    ])
+    .to_string();
+    let whole = parse_aks_discovery_json(&raw, "sub-1", true);
+    assert_eq!(whole.iter().map(|r| r.resource_group.as_str()).collect::<Vec<_>>(), vec!["rg-fdai"]);
+    assert_eq!((whole[0].runtime.as_str(), whole[0].region.as_str()), ("aks", "koreacentral"));
+    // The operator named the resource group, so an untagged cluster counts too.
+    assert_eq!(parse_aks_discovery_json(&raw, "sub-1", false).len(), 2);
+    assert!(parse_aks_discovery_json("not json", "sub-1", false).is_empty());
+}
+
+#[test]
+fn a_complete_search_drops_only_the_discovered_records_it_no_longer_sees() {
+    let mut draft = PersistedLifecycleHubData::fresh(String::from("https://hub.msfdai.com"), String::from("test"));
+    let aks = |rg: &str| AzureDirectInstallationRecord { runtime: String::from("aks"), ..sample_record("sub-1", rg) };
+    let from_setup = AzureDirectInstallationRecord { source: String::from("setup"), ..sample_record("sub-1", "rg-setup") };
+    for record in [
+        sample_record("sub-1", "rg-kept"),
+        sample_record("sub-1", "rg-deleted"),
+        sample_record("sub-2", "rg-elsewhere"),
+        aks("rg-aks"),
+        from_setup,
+    ] {
+        upsert_direct_record_in(&mut draft, record, None);
+    }
+    // The AKS list could not be read, so nothing is concluded about AKS.
+    let dropped = drop_missing_discovered_in(&mut draft, "SUB-1", &["aca"], &[sample_record("sub-1", "RG-KEPT")]);
+    assert_eq!(dropped, 1);
+    let keys: Vec<&str> = draft.azure_direct_installations.keys().map(String::as_str).collect();
+    assert_eq!(keys, vec!["sub-1/rg-aks", "sub-1/rg-kept", "sub-1/rg-setup", "sub-2/rg-elsewhere"]);
+}
+
+#[test]
 fn direct_installations_are_keyed_by_subscription_and_rg_and_adopt_legacy_keys() -> Result<(), String> {
     let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
     hub.mutate_and_persist(|d| {

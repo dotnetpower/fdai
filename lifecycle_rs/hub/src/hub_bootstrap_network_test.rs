@@ -12,7 +12,7 @@ use super::resume::RetainedExecutionPlan;
 use super::*;
 use crate::hub_bootstrap_egress::{
     evidence_line, network_gate, network_test_status, parse_network_checks, parse_network_evidence, run_network_check,
-    NetworkCheck, NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_PREFIX, NETWORK_CHECK_TIMEOUT_SECS, NETWORK_EVIDENCE_PREFIX,
+    NETWORK_COMMAND_PREFIX, NetworkCheck, NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_PREFIX, NETWORK_CHECK_TIMEOUT_SECS, NETWORK_EVIDENCE_PREFIX,
 };
 use crate::hub_bootstrap_exec::{
     redact_log_secrets, run_exec_spec_observed, ExecTimeouts, FailureClassification, LineObserver,
@@ -25,12 +25,35 @@ pub(super) const NETWORK_TEST_JOB_KIND: &str = "prepare_network";
 pub(super) struct NetworkTestState {
     /// Read-only check results and the inputs they belong to.
     pub preflight: Option<(String, Vec<NetworkCheck>)>,
+    pub live: Option<LiveCheck>,
     pub job: Option<BootstrapExecutionRecord>,
     pub record: Option<NetworkTestRecord>,
     pub diagnosis: Option<Value>,
     pub progress: NetworkTestProgress,
     /// Job of the failed installation that this test examines. `None` for a test of an open plan.
     pub after_run: Option<String>,
+}
+
+/// The read-only check on screen: what it runs now, or what it ran for the current values.
+#[derive(Clone, Debug, Default)]
+pub(super) struct LiveCheck {
+    key: String,
+    running: bool,
+    commands: Vec<String>,
+    checks: Vec<NetworkCheck>,
+}
+
+impl LiveCheck {
+    fn observe(&mut self, line: &str) {
+        if let Some(command) = line.strip_prefix(NETWORK_COMMAND_PREFIX) {
+            if self.commands.len() < 100 {
+                self.commands.push(redact_log_secrets(command).chars().take(400).collect());
+            }
+        } else if let Some(check) = parse_network_checks(line).pop() {
+            self.checks.retain(|c| c.id != check.id);
+            self.checks.push(check);
+        }
+    }
 }
 
 /// What the running test does now. It is information only: the result comes from the finished run.
@@ -269,6 +292,11 @@ pub(super) fn status_json(s: &BootstrapSessionState, plan: Option<&RetainedExecu
             "checks": s.network_test.progress.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
         })),
         "diagnosis": s.network_test.diagnosis.as_ref().filter(|_| shown),
+        "check": s.network_test.live.as_ref().filter(|l| preflight_args(s).is_some_and(|args| args.join(" ") == l.key)).map(|l| json!({
+            "running": l.running,
+            "commands": l.commands,
+            "checks": l.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
+        })),
     })
 }
 
@@ -307,18 +335,30 @@ pub(super) async fn refresh_preflight_checks(ctx: &Arc<BootstrapContext>, force_
         return;
     }
     let args = {
-        let Ok(guard) = ctx.session.read() else { return };
+        let Ok(mut guard) = ctx.session.write() else { return };
         let Some(args) = preflight_args(&guard) else { return };
         let cached = guard.network_test.preflight.as_ref().is_some_and(|(key, _)| *key == args.join(" "));
         if cached && !force_refresh {
             return;
         }
+        guard.network_test.live = Some(LiveCheck { key: args.join(" "), running: true, ..LiveCheck::default() });
         args
     };
+    let key = args.join(" ");
+    let on_live = |change: &dyn Fn(&mut LiveCheck)| {
+        if let Ok(mut guard) = ctx.session.write() {
+            if let Some(live) = guard.network_test.live.as_mut().filter(|l| l.key == key) {
+                change(live);
+            }
+        }
+    };
     let checks = match crate::hub_bootstrap_assets::resolve_network_check_script() {
-        Ok(script) => run_network_check(&script.path, &args, NETWORK_CHECK_TIMEOUT_SECS).await,
+        Ok(script) => {
+            run_network_check(&script.path, &args, NETWORK_CHECK_TIMEOUT_SECS, |line| on_live(&|live| live.observe(line))).await
+        }
         Err(code) => vec![NetworkCheck::new("network-check", "unverified", format!("The network check is unavailable ({code})."))],
     };
+    on_live(&|live| live.running = false);
     if let Ok(mut guard) = ctx.session.write() {
         // The operator may have changed the inputs meanwhile. Keep a result only for its own inputs.
         if preflight_args(&guard).as_ref() == Some(&args) {

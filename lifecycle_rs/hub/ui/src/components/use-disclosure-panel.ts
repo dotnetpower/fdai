@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { RefObject } from "preact";
 
 export interface DisclosurePanel {
@@ -28,7 +28,8 @@ export function useDisclosurePanel(
     setOpen(false);
   }, [resetKey]);
 
-  useEffect(() => {
+  // A layout effect, so that Escape already works at the moment the panel appears.
+  useLayoutEffect(() => {
     if (!open) return;
     const inside = (target: EventTarget | null) =>
       target instanceof Node && (

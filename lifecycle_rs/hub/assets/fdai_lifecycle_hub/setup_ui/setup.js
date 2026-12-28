@@ -295,6 +295,10 @@
       en: "This account is no longer signed in with Azure CLI on this workstation. Use the Azure sign-in button.",
       ko: "이 계정은 더 이상 이 컴퓨터의 Azure CLI에 로그인되어 있지 않습니다. Azure 로그인 버튼을 사용하세요.",
     },
+    workstation_sign_in_expired: {
+      en: "The Azure CLI sign-in on this computer has expired or cannot reach Azure. Sign in to Azure again.",
+      ko: "이 컴퓨터의 Azure 로그인이 만료되었거나 Azure에 연결할 수 없습니다. Azure에 다시 로그인하세요.",
+    },
     invalid_workstation_account: {
       en: "The selected account is not valid. Refresh the page and select it again.",
       ko: "선택한 계정이 유효하지 않습니다. 화면을 새로 고친 뒤 다시 선택하세요.",
@@ -549,6 +553,12 @@
     const zone = isPrivate ? /^https:\/\/[^./]+\.([a-z0-9.-]+\.azurecontainerapps\.io)(?:[:/]|$)/i.exec(String(url || "")) : null;
     return { isPrivate, zone: zone ? zone[1] : "" };
   }
+  // The account to connect without asking. With several accounts, or when Azure CLI itself uses another
+  // identity, the operator chooses: the wrong tenant would be an expensive guess.
+  function onlySignedInAccount(detected) {
+    const rows = Array.isArray(detected) ? detected : [];
+    return rows.length === 1 && rows[0]?.is_default === true ? oneClickAccounts(rows, null)[0] || null : null;
+  }
   function oneClickAccounts(detected, active) {
     const same = (a, b) => String(a || "").toLowerCase() === String(b || "").toLowerCase();
     return (Array.isArray(detected) ? detected : []).filter(row =>
@@ -703,6 +713,7 @@
     aca_managed_environment_network_error: ["The Container Apps network could not be created", "Container Apps 네트워크를 만들지 못했습니다"],
     network_mode_differs: ["The installed FDAI uses another network mode", "설치된 FDAI와 네트워크 모드가 다릅니다"],
     older_release_version: ["The selected version is older than the installed one", "설치된 버전보다 낮은 버전을 선택했습니다"],
+    plan_check_failed: ["Azure would refuse this deployment", "이대로는 Azure가 배포를 거부합니다"],
     release_not_installable: ["The selected version cannot be installed", "선택한 버전은 설치할 수 없습니다"],
     console_ingress_ip_restricted: ["This computer cannot open Console", "이 컴퓨터에서는 Console에 접속할 수 없습니다"],
     entra_client_secret_invalid: ["Entra rejected the client secret", "Entra가 클라이언트 시크릿을 거부했습니다"],
@@ -879,6 +890,7 @@
     optionalFieldsTitle: "Optional settings", optionalFieldsHelp: "Tags, release version and Entra app. Every value has a default, so you can leave this section closed.",
     optionalFieldsDefault: "Default values", optionalFieldsCheck: "Check needed",
     workstationAccounts: "Accounts already signed in on this workstation", oneClickLogin: "1-click connect",
+    autoConnecting: "Checking the Azure sign-in on this computer...",
     loginHelpConnected: "Signed in with your Azure CLI account. Choose the target subscription in Step 2, or switch to another account or tenant.",
     signInOptions: "Sign-in options",
     tenant: "Azure tenant ID or domain (optional)",
@@ -896,7 +908,7 @@
     targetHubTitle: "Always-on Lifecycle Hub (ACA)", targetHubTag: "24/7 Fleet Hub", targetHubDesc: "Deploy fdai-hub as a managed Container App. Supports 2-phase Contributor + Entra Admin handoff.",
     hubOptionsSummary: "Always-on Hub options & optional Entra Operator Auth (Phase 2)",
     hubEntraDeferHint: "Leave Entra fields blank if your Azure Contributor account cannot register Entra apps. Phase 1 deploys safely in fail-closed standby, and Step 4 generates the exact Redirect URI & CLI handoff for your Entra admin.",
-    hubAppNameLabel: "Container App name (optional)", hubImageLabel: "Hub container image (optional)",
+    hubAppNameLabel: "Container App name (optional)", hubImageLabel: "Hub container image (empty: newest published image)",
     hubEntraTenantLabel: "Entra Tenant ID (optional)", hubEntraClientLabel: "Entra App Client ID (optional)",
     hubEntraOperatorIdsLabel: "Operator Entra Object IDs (optional, comma-separated)",
     hubHandoffTitle: "Phase 2: Entra Operator Auth Handoff", hubHandoffPending: "Pending Entra binding", hubHandoffBound: "Entra Auth Active",
@@ -1052,7 +1064,9 @@
     reviewPeeringNames: "Peering names",
     invalidEgressNextHop: "Enter one private IPv4 address (10.x, 172.16-31.x or 192.168.x) without a prefix length.",
     checkNetwork: "Check hub connection",
-    checkNetworkBusy: "Checking...",
+    checkNetworkBusy: "Checking...", checkNetworkAgain: "Check again",
+    checkNetworkNow: (seconds, done) => `Reading the hub and Azure · ${seconds}s${done ? ` · ${done} ${done === 1 ? "result" : "results"}` : ""}`,
+    checkNetworkCommands: n => `Commands that the Hub ran (${n}, read-only)`,
     checkNetworkHelp: "Reads the hub, peering, address ranges and next hop. It creates nothing. Step 3 tests the live channels.",
     checkFail: "Failed", checkWarn: "Warning", checkUnverified: "Not verified", checkPass: "Passed",
     planReady: "The installation plan is ready", planExpired: "The installation plan has expired",
@@ -1099,8 +1113,8 @@
     networkTestApprove: "Confirm and start the test",
     networkTestAsk: (rg, sub) => `This creates network resources and a temporary container in the resource group ${rg} under the subscription ${sub}. It can incur cost.`,
     copyFirewall: "Copy firewall addresses", copyBlocked: "Copy blocked addresses", networkDetailTitle: "Details for the network team", copyNetworkDetail: "Copy the details", copyForNetworkTeam: "Copy for the network team", downloadExcel: "Download Excel",
-    dryRunHelp: "Checks the deployment plan, permissions and policies without a change in Azure.",
-    dryRunStart: "Start the dry run", dryRunAgain: "Run again", dryRunClean: "No problem · 0 Azure changes", dryRunStale: "Inputs changed since the last run",
+    dryRunHelp: "Asks Azure whether it accepts the planned resources: policies, names, region, sizes, quota, database and release. Nothing changes. The deployment starts with the same check.",
+    dryRunStart: "Start the dry run", dryRunAgain: "Run again", dryRunClean: "No problem · 0 Azure changes", dryRunNotes: count => `${count} to look at · 0 Azure changes`, dryRunResults: count => `What was checked (${count})`, dryRunStale: "Inputs changed since the last run",
     deployHeading: "Deployment", deployOpen: "Deploy", deployAnyway: "Deploy anyway",
     deployDesc: (n, time) => [n ? `Creates ${n} Azure resources.` : "Creates the Azure resources.", time ? `Takes ${time}.` : "", "You can stop it and continue later."].filter(Boolean).join(" "),
     deployWaitTest: "You can deploy when the test ends. To deploy now, stop the test.", deployWaitPlan: "You can deploy after you create the plan again.",
@@ -1150,7 +1164,7 @@
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
     invalidAllowedCidrs: "Enter comma-separated public IPv4 CIDRs (e.g. 203.0.113.0/24). Private/VNet CIDRs (10.x, 172.16-31.x, 192.168.x) are not allowed.",
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
-    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetSectionTitle: "FDAI VNet", vnetNameLabel: "FDAI VNet name", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "FDAI VNet range (CIDR, optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override.", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
+    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetSectionTitle: "FDAI VNet", vnetNameLabel: "FDAI VNet name", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "FDAI VNet range (CIDR, optional)", vnetCidrHelp: "Leave empty and the installation assigns a free /24 automatically, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override.", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
     namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "All other resource abbreviations (rg, vnet, cr, psql, cae, ca, caj, log, ...)", namingAbbrTitle: "Resource abbreviations", namingAbbrAll: "All abbreviations ▾", namingAbbrHelp: "The short word for the resource type in every name. A change here updates all names of that type.", namingAbbrSubnet: "Subnet", namingAbbrPsc: "Private Service connection", namingAbbrStorage: "Storage account", namingAbbrOffer: (from, to, count) => `You changed the abbreviation "${from}" to "${to}". Use "${to}" for the other ${count} ${count === 1 ? "name" : "names"} of this type too?`, namingAbbrApply: "Use for all", namingAbbrKeep: "Only this name", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Names of the resources to create", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
@@ -1236,6 +1250,13 @@
     supportLogUnavailable: "Unable to load diagnostic logs right now. Refresh status and try again.",
     noDiagnosticLogs: "No log lines yet.",
     groupTarget: "What to deploy", groupTargetHelp: "The subscription, runtime and database.",
+    globalNamesChecking: "Checking in Azure whether the global names are free...",
+    globalNamesFree: n => `${n} names that must be unique in Azure can be used.`,
+    globalNamesBlocked: "Azure cannot create these names. Change them before you create the plan.",
+    globalNamesUnknown: "Azure did not answer whether the global names are free. The plan can continue.",
+    globalNamesEdit: "Change the name", globalNameInUse: "✕ In use", globalTag: "Global", globalTagOk: "Global · usable", globalTagBlocked: "Global · in use",
+    namesRestored: "These are the names and region of your last plan.", namesForget: "Use the defaults",
+    namesSavedHint: "The Hub saves the names and region when you create the plan, and fills them in again after you reinstall the Hub.",
     groupNaming: "Names and region", groupNamingHelp: "Where the resources go and how they are named.",
     groupNetwork: "Network", groupNetworkHelp: "The FDAI VNet, who can reach the Console and how outbound traffic leaves.",
     groupAccess: "Edition and access", groupAccessHelp: "What the Console offers, what it can read, and who owns it.",
@@ -1312,7 +1333,7 @@
     themeToggle: "Dark / Light",
     railRuntime: "Runtime", railSubscription: "Subscription", railRegion: "Region", railArtifacts: "Artifacts",
     notConnected: "Not connected", signInFirst: "Sign in first", signedImages: "Release images", unavailable: "Unavailable",
-    permRequired: "Required Azure permissions", permConnected: "Azure account connected", permVerified: "✓ Account & required permissions verified",
+    permRequired: "Required Azure permissions", permConnected: "Azure account connected", permAutoConnected: "Connected with the Azure sign-in on this computer", permVerified: "✓ Account & required permissions verified",
     permSplitBadge: "Split-privilege mode (handoff supported)",
     permSummaryDefault: "Subscription provisioning (Contributor/Owner), UAMI RBAC delegation, and required Azure Resource Providers are checked before deployment.",
     showPermDetails: "Permission details", hidePermDetails: "Hide details",
@@ -1406,6 +1427,13 @@
     supportLogUnavailable: "지금 진단 로그를 불러올 수 없습니다. 상태를 새로 고친 뒤 다시 시도해 주세요.",
     noDiagnosticLogs: "아직 기록된 로그가 없습니다.",
     groupTarget: "배포 대상", groupTargetHelp: "설치할 구독과 런타임, 데이터베이스를 고릅니다.",
+    globalNamesChecking: "전역 고유 이름을 쓸 수 있는지 Azure에서 확인하는 중...",
+    globalNamesFree: n => `전역 고유 이름 ${n}개를 모두 쓸 수 있습니다.`,
+    globalNamesBlocked: "Azure에서 만들 수 없는 이름이 있습니다. 계획을 만들기 전에 바꾸세요.",
+    globalNamesUnknown: "전역 고유 이름을 쓸 수 있는지 Azure에서 확인하지 못했습니다. 계획은 계속 만들 수 있습니다.",
+    globalNamesEdit: "이름 바꾸기", globalNameInUse: "✕ 사용 불가", globalTag: "전역 고유", globalTagOk: "전역 고유 · 사용 가능", globalTagBlocked: "전역 고유 · 사용 불가",
+    namesRestored: "지난번 계획에 쓴 이름과 지역을 채웠습니다.", namesForget: "기본값으로 되돌리기",
+    namesSavedHint: "계획을 만들면 이름과 지역이 저장되고, Hub를 다시 설치해도 그대로 채워집니다.",
     groupNaming: "이름과 위치", groupNamingHelp: "리소스를 만들 지역과 이름 규칙입니다.",
     groupNetwork: "네트워크", groupNetworkHelp: "FDAI VNet, 콘솔에 접속할 수 있는 범위, 아웃바운드 경로입니다.",
     groupAccess: "에디션과 권한", groupAccessHelp: "콘솔 기능, 읽을 수 있는 범위, 첫 관리자를 정합니다.",
@@ -1460,6 +1488,7 @@
     optionalFieldsTitle: "선택 항목", optionalFieldsHelp: "태그, 릴리스 버전, Entra 앱을 바꿀 때만 여세요. 모두 기본값이 있어 닫아 두어도 설치할 수 있습니다.",
     optionalFieldsDefault: "기본값 사용", optionalFieldsCheck: "확인 필요",
     workstationAccounts: "이 컴퓨터에 이미 로그인된 계정", oneClickLogin: "원클릭 연결",
+    autoConnecting: "이 컴퓨터의 Azure 로그인을 확인하는 중입니다...",
     loginHelpConnected: "현재 Azure CLI 계정이 연결되었습니다. 아래 2단계에서 대상 구독과 런타임을 선택해 배포하거나, 필요 시 다른 계정으로 전환하세요.",
     signInOptions: "로그인 옵션", tenant: "Azure 테넌트 ID 또는 도메인 (선택 사항)",
     tenantHelp: "비워 두면 현재 활성화된 Azure CLI 테넌트를 사용하며, 다른 테넌트로 로그인하려면 테넌트 ID 또는 도메인을 입력하세요.",
@@ -1476,7 +1505,7 @@
     targetHubTitle: "상시 Lifecycle Hub (ACA)", targetHubTag: "24시간 상시 Hub", targetHubDesc: "fdai-hub를 Azure Container Apps 상시 서비스로 배포합니다. Contributor + Entra 담당자 2단계 핸드오프를 지원합니다.",
     hubOptionsSummary: "상시 Hub 세부 설정 및 선택 Entra 운영자 인증 (2단계)",
     hubEntraDeferHint: "Azure Contributor 계정에 Entra 앱 등록 권한이 없다면 Entra 항목을 비워 두세요. 1단계는 안전 잠금(fail-closed) 상태로 먼저 배포되며, 4단계에서 Entra 담당자용 Redirect URI와 CLI 명령을 바로 생성해 드립니다.",
-    hubAppNameLabel: "Container App 이름 (선택)", hubImageLabel: "Hub 컨테이너 이미지 (선택)",
+    hubAppNameLabel: "Container App 이름 (선택)", hubImageLabel: "Hub 컨테이너 이미지 (비우면 최신 공개 이미지)",
     hubEntraTenantLabel: "Entra 테넌트 ID (선택)", hubEntraClientLabel: "Entra 앱 Client ID (선택)",
     hubEntraOperatorIdsLabel: "운영자 Entra Object ID (선택, 쉼표 구분)",
     hubHandoffTitle: "2단계: Entra 운영자 인증 핸드오프", hubHandoffPending: "Entra 연결 대기", hubHandoffBound: "Entra 인증 활성",
@@ -1630,7 +1659,9 @@
     reviewPeeringNames: "피어링 이름",
     invalidEgressNextHop: "접두사 길이 없이 사설 IPv4 주소 하나를 입력하세요 (10.x, 172.16-31.x, 192.168.x).",
     checkNetwork: "허브 연결 확인",
-    checkNetworkBusy: "확인 중...",
+    checkNetworkBusy: "확인 중...", checkNetworkAgain: "다시 확인",
+    checkNetworkNow: (seconds, done) => `허브와 Azure를 조회하는 중 · ${seconds}초${done ? ` · ${done}개 확인됨` : ""}`,
+    checkNetworkCommands: n => `Hub가 실행한 명령 ${n}개 (조회 전용)`,
     checkNetworkHelp: "허브, 피어링, 주소 대역, 다음 홉을 조회만 합니다. 리소스를 만들지 않습니다. 실제 통신 채널은 3단계에서 테스트합니다.",
     checkFail: "실패", checkWarn: "주의", checkUnverified: "미검증", checkPass: "통과",
     planReady: "설치 계획이 준비되었습니다", planExpired: "설치 계획이 만료되었습니다",
@@ -1677,8 +1708,8 @@
     networkTestApprove: "확인하고 테스트 시작",
     networkTestAsk: (rg, sub) => `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만듭니다. 비용이 발생할 수 있습니다.`,
     copyFirewall: "방화벽 주소 복사", copyBlocked: "막힌 주소 복사", networkDetailTitle: "네트워크 담당자에게 전달할 상세 내용", copyNetworkDetail: "상세 내용 복사", copyForNetworkTeam: "담당자용 복사", downloadExcel: "엑셀 다운로드",
-    dryRunHelp: "Azure를 바꾸지 않고 배포 계획, 권한, 정책을 미리 확인합니다.",
-    dryRunStart: "드라이런 시작", dryRunAgain: "다시 실행", dryRunClean: "문제 없음 · Azure 변경 0건", dryRunStale: "마지막 실행 뒤에 입력이 바뀌었습니다",
+    dryRunHelp: "만들 리소스를 Azure가 허용하는지 미리 물어봅니다. 정책, 이름, 리전, 크기, 할당량, 데이터베이스, 릴리스를 확인하며 아무것도 바꾸지 않습니다. 배포도 같은 확인부터 시작합니다.",
+    dryRunStart: "드라이런 시작", dryRunAgain: "다시 실행", dryRunClean: "문제 없음 · Azure 변경 0건", dryRunNotes: count => `확인할 내용 ${count}건 · Azure 변경 0건`, dryRunResults: count => `확인한 항목 ${count}개`, dryRunStale: "마지막 실행 뒤에 입력이 바뀌었습니다",
     deployHeading: "실제 배포", deployOpen: "배포 시작", deployAnyway: "그래도 배포",
     deployDesc: (n, time) => [n ? `Azure 리소스 ${n}개를 만듭니다.` : "Azure 리소스를 만듭니다.", time ? `${time} 걸립니다.` : "", "중단한 뒤 이어서 할 수 있습니다."].filter(Boolean).join(" "),
     deployWaitTest: "테스트가 끝나면 시작할 수 있습니다. 바로 배포하려면 테스트를 중단하세요.", deployWaitPlan: "계획을 다시 만들면 시작할 수 있습니다.",
@@ -1790,7 +1821,7 @@
     invalidNamingToken: "소문자 영문과 숫자만 입력하세요 (접두사/접미사는 '-' 허용).",
     invalidPlannedNames: "Azure 명명 규칙에 맞지 않는 리소스 이름이 있습니다.",
     vnetCidrLabel: "FDAI VNet 대역 (CIDR, 선택)",
-    vnetCidrHelp: "비워 두면 빈 /24를 자동 선택하며, 필요 시 사설 IPv4 CIDR(/16~/25)을 지정합니다. 설치한 뒤에는 바꾸기 어렵습니다.",
+    vnetCidrHelp: "비워 두면 설치할 때 빈 /24 대역을 자동으로 할당합니다. 직접 정하려면 사설 IPv4 CIDR(/16~/25)을 입력하세요. 설치한 뒤에는 바꾸기 어렵습니다.",
     vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 필요하면 직접 수정하세요.",
     invalidVnetCidr: "/16~/25 사설 IPv4 CIDR을 입력하세요 (예: 10.42.0.0/24).",
     reservedVnetCidr: "172.30.0.0/16과 172.31.0.0/16은 Azure 예약 대역입니다. 다른 대역을 입력하세요 (예: 10.42.0.0/24).",
@@ -1878,7 +1909,7 @@
     themeToggle: "다크 / 라이트",
     railRuntime: "배포 런타임", railSubscription: "구독", railRegion: "대상 리전", railArtifacts: "아티팩트",
     notConnected: "연결되지 않음", signInFirst: "먼저 로그인하세요", signedImages: "릴리스 이미지", unavailable: "사용할 수 없음",
-    permRequired: "필요한 Azure 권한 안내", permConnected: "Azure 계정 연결됨", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
+    permRequired: "필요한 Azure 권한 안내", permConnected: "Azure 계정 연결됨", permAutoConnected: "이 컴퓨터의 Azure 로그인으로 자동 연결됨", permVerified: "✓ 로그인 계정 및 필요 권한 검증 완료",
     permSplitBadge: "분리 권한(협업 설치) 모드",
     permSummaryDefault: "구독 리소스 배포(Contributor/Owner) · UAMI RBAC 위임 · 필수 리소스 공급자를 배포 전 사전 점검에서 확인합니다.",
     showPermDetails: "권한 상세 보기", hidePermDetails: "상세 접기",
@@ -2845,6 +2876,15 @@
     setText("vnet-summary-value", invalid ? text("optionalFieldsCheck") : formatVnetSummary($("vnet-name")?.value, $("vnet-cidr")?.value));
     $("vnet-summary-value").dataset.status = invalid ? "warn" : "";
   }
+  // A VNet name that the Hub already holds. It must be sent again, because an empty name means the default.
+  function serverCustomVnetName() {
+    const profile = status?.guided_profile;
+    if (vnetResetToAuto || profile?.vnet_name_mode !== "custom") return "";
+    return String(profile.vnet_name || "").trim();
+  }
+  function submittedVnetName() {
+    return vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : serverCustomVnetName();
+  }
   function syncVnetFields(runtimeVal, regionVal, plannedVnetName) {
     const nameEl = $("vnet-name");
     const cidrEl = $("vnet-cidr");
@@ -2863,8 +2903,7 @@
     if (nameEl) {
       nameEl.placeholder = autoVnet;
       if (!vnetManuallyEdited && !vnetInputFocused && document.activeElement !== nameEl) {
-        const srvCustom = !vnetResetToAuto && profile.vnet_name_mode === "custom" && profile.vnet_name;
-        nameEl.value = srvCustom ? profile.vnet_name : autoVnet;
+        nameEl.value = serverCustomVnetName() || autoVnet;
       }
     }
     if (cidrEl && !vnetCidrManuallyEdited && !vnetCidrInputFocused && document.activeElement !== cidrEl) {
@@ -2878,7 +2917,7 @@
     const aksPrivateTooSmall = runtimeVal === "aks" && getSelectedNetworkMode() !== "public" && cidrOk && Boolean(cidrVal) && Number(cidrVal.split("/")[1]) > 24;
     if (nameEl) nameEl.setAttribute("aria-invalid", nameOk ? "false" : "true");
     if (cidrEl) cidrEl.setAttribute("aria-invalid", (cidrOk && !aksPrivateTooSmall) ? "false" : "true");
-    const isCustom = Boolean((vnetManuallyEdited && nameVal && nameVal !== autoVnet) || cidrVal);
+    const isCustom = Boolean(((vnetManuallyEdited || serverCustomVnetName()) && nameVal && nameVal !== autoVnet) || cidrVal);
     if (badge) {
       badge.dataset.mode = isCustom ? "custom" : "auto";
       const key = isCustom ? "vnetModeCustom" : "vnetModeAuto";
@@ -2982,6 +3021,7 @@
   }
   let networkModeTouched = false;
   let checkingNetwork = false;
+  let networkCheckRun = { startedAt: 0, commands: [], checks: [] };
   let preservedConsoleAllowedCidrs = "";
   // Set while the status still names an environment that the operator already cleared from the form.
   let allowedCidrsDiscarded = false;
@@ -3605,12 +3645,56 @@
     const btn = $("check-network");
     if (btn) {
       btn.disabled = checkingNetwork || !connected || pending || Boolean(egressInputError(getSelectedNetworkMode(), egress));
-      btn.textContent = text(checkingNetwork ? "checkNetworkBusy" : "checkNetwork");
     }
     // A result for another range would say that the new one failed too.
     const sameRange = ($("vnet-cidr")?.value || "").trim() === (status?.guided_profile?.vnet_cidr || "");
-    const rows = checkable && !checkingNetwork && sameEgressAsServer() && sameRange ? networkPreflightRows() : [];
-    renderNetworkChecks($("network-check-list"), rows);
+    const current = checkable && !checkingNetwork && sameEgressAsServer() && sameRange;
+    const rows = checkingNetwork ? networkCheckRun.checks : current ? networkPreflightRows() : [];
+    if (btn) {
+      const label = text(checkingNetwork ? "checkNetworkBusy" : rows.length ? "checkNetworkAgain" : "checkNetwork");
+      if (btn.textContent !== label) btn.replaceChildren(...(checkingNetwork ? [activityDots()] : []), label);
+      // Until there is a result, the check is the next thing to do here.
+      btn.classList.toggle("secondary", !checkingNetwork && rows.length > 0);
+    }
+    const key = `${locale}:${JSON.stringify(rows)}`;
+    const list = $("network-check-list");
+    if (list.dataset.key !== key) {
+      list.dataset.key = key;
+      renderNetworkChecks(list, rows);
+    }
+    renderNetworkCheckRun(checkingNetwork || (current && rows.length > 0));
+  }
+  function renderNetworkCheckRun(shown) {
+    $("network-check-live").hidden = !checkingNetwork;
+    if (checkingNetwork) setText("network-check-now", text("checkNetworkNow")(Math.floor((Date.now() - networkCheckRun.startedAt) / 1000), networkCheckRun.checks.length));
+    const commands = networkCheckRun.commands;
+    $("network-check-commands").hidden = !shown || commands.length === 0;
+    setText("network-check-commands-title", text("checkNetworkCommands")(commands.length));
+    const box = $("network-check-commands-text");
+    const lines = commands.map(command => `$ ${command}`).join("\n");
+    if (box.textContent !== lines) {
+      const atEnd = box.scrollHeight - box.scrollTop - box.clientHeight < 24;
+      box.textContent = lines;
+      if (atEnd) box.scrollTop = box.scrollHeight;
+    }
+  }
+  /** Shows the results and commands of the running check. It never changes the wizard's own state. */
+  async function readNetworkCheckRun() {
+    const found = await request("status", undefined, 10000).then(s => s?.network_test?.check, () => null);
+    if (!found || !Array.isArray(found.commands) || !Array.isArray(found.checks)) return;
+    // Before the new check starts, the Hub still holds the last one.
+    if (checkingNetwork && found.running !== true) return;
+    networkCheckRun.commands = found.commands.map(String);
+    networkCheckRun.checks = found.checks;
+    syncNetworkCheckUi();
+  }
+  async function watchNetworkCheck() {
+    const clock = setInterval(() => { if (checkingNetwork && !destroyed) renderNetworkCheckRun(true); }, 1000);
+    while (checkingNetwork && !destroyed) {
+      await readNetworkCheckRun();
+      await new Promise(done => { setTimeout(done, 600); });
+    }
+    clearInterval(clock);
   }
   function renderNetworkTestNow() {
     if (!networkTestRunning()) return;
@@ -3872,13 +3956,13 @@
     }
   }
   const UNHYPHENATED_KEYS = new Set(["acr", "storage_account", "aks_nodepool"]);
-  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "ai_account", "postgres"]);
+  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "postgres"]);
   function syncNamingFromServer() {
     const srv = status?.guided_profile?.naming;
     if (!srv || namingTouched || namingSyncedFromServer) return;
     const hasTemplates = Boolean(srv.templates && Object.keys(srv.templates).length);
     const active = srv.mode === "custom" || hasTemplates || Boolean(
-      srv.org_code || srv.system_short || srv.env_code || srv.prefix || srv.postfix ||
+      srv.org_code || (srv.system_code && srv.system_code !== "fdai") || srv.system_short || srv.env_code || srv.prefix || srv.postfix ||
       srv.workload_code || srv.mgmt_code || srv.zone_code ||
       (srv.type_codes && Object.keys(srv.type_codes).length) ||
       (srv.overrides && Object.keys(srv.overrides).length)
@@ -3915,7 +3999,7 @@
         if (v) namingOverrides[k] = String(v);
       }
     }
-    if ($("naming-disclosure")) $("naming-disclosure").open = true;
+    if ($("naming-disclosure") && status.guided_profile.names_restored !== true) $("naming-disclosure").open = true;
   }
   function isValidNamingToken(raw, maxLen, allowHyphen) {
     const t = String(raw || "").trim().toLowerCase();
@@ -4198,6 +4282,107 @@
     const reg = resolveActiveRegion();
     return computeClientPlannedResources(rt, dbPlacement, reg).every(r => r.valid);
   }
+  // Names that must be unique in all of Azure. Azure is asked after the operator stops typing.
+  let globalNames = { key: "", state: "", rows: [] };
+  let globalNamesTimer = null;
+  let globalNamesTimerKey = "";
+  let globalNamesLookup = null;
+  const isBlockedName = row => row?.state === "taken" || row?.state === "refused";
+  function globalNamesInput(rows) {
+    const group = rows.find(r => r.key === "resource_group")?.name || "";
+    const names = Object.fromEntries(rows.filter(r => GLOBAL_UNIQUE_KEYS.has(r.key) && r.valid).map(r => [r.key, r.name]));
+    const body = { resource_group: group, region: resolveActiveRegion(), names };
+    return { key: JSON.stringify([targetSubscription()?.id || "", body]), body };
+  }
+  function plannedRowsNow() {
+    const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+    const dbMode = qs('input[name="database-mode"]:checked')?.value || defaultDbModeForRuntime(rt);
+    const dbPlacement = dbMode === "self-hosted" ? (rt === "container-apps" ? "postgres-aca" : "postgres-aks") : "postgres-flex";
+    return computeClientPlannedResources(rt, dbPlacement, resolveActiveRegion());
+  }
+  function readGlobalNames(input) {
+    if (globalNames.key === input.key) return globalNamesLookup;
+    globalNames = { key: input.key, state: "checking", rows: [] };
+    const lookup = request("naming/availability", input.body, 90000).catch(() => null).then(found => {
+      if (globalNames.key !== input.key) return;
+      const rows = Array.isArray(found?.names) ? found.names.filter(r => typeof r?.key === "string") : [];
+      globalNames = { key: input.key, state: rows.length ? "done" : "failed", rows };
+      globalNamesLookup = null;
+      syncGlobalNamesUi();
+    });
+    globalNamesLookup = lookup;
+    syncGlobalNamesUi();
+    return lookup;
+  }
+  function scheduleGlobalNames(rows) {
+    if (!connected || destroyed || !targetSubscription()?.id || !$("global-names")) return;
+    const input = globalNamesInput(rows);
+    if (globalNames.key === input.key || globalNamesTimerKey === input.key || !$("org-prefix-card").getClientRects().length) return;
+    globalNamesTimerKey = input.key;
+    clearTimeout(globalNamesTimer);
+    globalNamesTimer = setTimeout(() => {
+      globalNamesTimerKey = "";
+      if (!destroyed) readGlobalNames(globalNamesInput(plannedRowsNow()));
+    }, globalNames.key ? 900 : 200);
+  }
+  /** Names that Azure refuses for the current input. An answer that does not arrive in time stops nothing. */
+  async function settleGlobalNames() {
+    clearTimeout(globalNamesTimer);
+    globalNamesTimerKey = "";
+    const input = globalNamesInput(plannedRowsNow());
+    const wait = new Promise(done => { setTimeout(done, 15000); });
+    await Promise.race([readGlobalNames(input), wait]);
+    return globalNames.key === input.key ? globalNames.rows.filter(isBlockedName) : [];
+  }
+  function syncGlobalNamesUi() {
+    const box = $("global-names");
+    if (!box) return;
+    const rows = plannedRowsNow();
+    const current = targetSubscription()?.id && globalNames.key === globalNamesInput(rows).key ? globalNames : { state: "", rows: [] };
+    const blocked = current.rows.filter(isBlockedName);
+    const unknown = current.rows.some(r => r.state === "unknown");
+    // A name that is used again or shared is not an error, but the operator must know it.
+    const listed = blocked.length ? blocked : current.rows.filter(r => r.state === "reused" || r.state === "shared");
+    box.hidden = current.state === "";
+    box.dataset.state = blocked.length ? "blocked" : current.state === "done" && !unknown ? "ok" : "";
+    setText("global-names-text", blocked.length ? text("globalNamesBlocked")
+      : current.state === "checking" ? text("globalNamesChecking")
+      : current.state === "failed" || unknown ? text("globalNamesUnknown")
+      : text("globalNamesFree")(current.rows.length));
+    const list = $("global-names-list");
+    list.hidden = listed.length === 0;
+    list.replaceChildren(...listed.map(r => {
+      const item = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "mono-id";
+      name.textContent = r.name;
+      item.append(name, ` — ${(locale === "ko" && r.detail_ko) || r.detail || ""}`);
+      return item;
+    }));
+    $("global-names-edit").hidden = blocked.length === 0;
+    for (const input of qsa("#naming-preview-body input[data-resource-key]")) {
+      const tag = input.closest("tr")?.querySelector(".naming-global-tag");
+      if (!tag) continue;
+      const row = current.rows.find(r => r.key === input.dataset.resourceKey && r.name === input.value.trim());
+      const state = isBlockedName(row) ? "blocked" : row && row.state !== "unknown" ? "ok" : "";
+      tag.dataset.state = state;
+      tag.textContent = text(state === "blocked" ? "globalTagBlocked" : state === "ok" ? "globalTagOk" : "globalTag");
+      tag.title = row ? ((locale === "ko" && row.detail_ko) || row.detail || "") : "";
+      // The name follows the rules, but Azure cannot create it.
+      const check = input.closest("tr").querySelector(".naming-status-ok, .naming-status-err");
+      if (!check) continue;
+      const shownInUse = check.textContent === text("globalNameInUse");
+      if ((state === "blocked") === shownInUse) continue;
+      check.className = shownInUse ? "naming-status-ok" : "naming-status-err";
+      check.textContent = shownInUse ? "✓ OK" : text("globalNameInUse");
+    }
+  }
+  function focusBlockedName(row) {
+    if ($("naming-disclosure")) $("naming-disclosure").open = true;
+    const input = qs(`#naming-preview-body input[data-resource-key="${escapeAttrValue(row.key)}"]`);
+    input?.scrollIntoView({ block: "center" });
+    input?.focus();
+  }
   function scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal) {
     if (!connected || destroyed) return;
     const cfg = readNamingConfigFromUi();
@@ -4233,7 +4418,7 @@
       try {
         const res = await request("naming/preview", body);
         if (destroyed || seq !== serverPreviewSeq) return;
-        if (res && Array.isArray(res.planned_resources)) {
+        if (Array.isArray(res?.planned_resources) && res.planned_resources.length > 0) {
           lastServerPreview = {
             key,
             rows: res.planned_resources,
@@ -4241,6 +4426,7 @@
             whitelist: res.network_whitelist || null,
           };
           renderNamingTableRows(res.planned_resources, res.fixed_resources || [], runtimeVal, dbPlacement, regionVal, true, res.network_whitelist || null);
+          syncGlobalNamesUi();
           renderNetworkWhitelistCard("step2-whitelist-card", res.network_whitelist || status?.guided_profile?.network_whitelist || null, "step2-wl-summary-pills");
         }
       } catch {
@@ -4942,7 +5128,7 @@
       if (r.global_unique) {
         const gTag = document.createElement("span");
         gTag.className = "naming-global-tag";
-        gTag.textContent = locale === "ko" ? "전역 고유" : "Global";
+        gTag.textContent = text("globalTag");
         meta.appendChild(gTag);
       }
       cell.append(mainLbl, meta);
@@ -4999,6 +5185,8 @@
         }
         if ($("naming-reset-overrides")) $("naming-reset-overrides").hidden = Object.keys(namingOverrides).length === 0;
         scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
+        scheduleGlobalNames(nextRows);
+        syncGlobalNamesUi();
         controls();
       });
       tdInp.appendChild(inp);
@@ -5051,6 +5239,7 @@
       return;
     }
     syncNamingFromServer();
+    if ($("names-restored")) $("names-restored").hidden = status?.guided_profile?.names_restored !== true;
     const cfg = readNamingConfigFromUi();
     const isCustomMode = hasCustomPatternInputs(cfg);
     updatePresetButtonsUi(cfg);
@@ -5096,6 +5285,8 @@
     renderNamingTableRows(rows, defaultFixed, runtimeVal, dbPlacement, regionVal, false);
     renderNetworkWhitelistCard("step2-whitelist-card", lastServerPreview?.whitelist || status?.guided_profile?.network_whitelist || null, "step2-wl-summary-pills");
     scheduleServerNamingPreview(runtimeVal, dbPlacement, regionVal);
+    scheduleGlobalNames(rows);
+    syncGlobalNamesUi();
     const tokenError = $("naming-token-error");
     if (tokenError) {
       // Say it beside the field that is wrong. The other names only repeat the wrong part.
@@ -5611,7 +5802,7 @@
         ? "permStagesPassedHeading"
         : (allPermissionsVerified
           ? "permVerified"
-          : (isSplitMode ? "permSplitBadge" : (accountConnected ? "permConnected" : "permRequired")));
+          : (isSplitMode ? "permSplitBadge" : (accountConnected ? (autoConnect ? "permAutoConnected" : "permConnected") : "permRequired")));
       $("perm-heading").dataset.i18n = headingKey;
       setText("perm-heading", text(headingKey));
     }
@@ -5927,8 +6118,9 @@
     }
     const oneClick = useMiSelected ? [] : oneClickAccounts(status?.detected_accounts, activeAccount);
     if ($("account-help")) {
-      $("account-help").textContent = text(hasAccounts ? "loginHelpConnected" : (oneClick.length > 0 ? "loginHelpOneClick" : "loginHelp"));
+      $("account-help").textContent = text(autoConnect === "running" ? "autoConnecting" : hasAccounts ? "loginHelpConnected" : (oneClick.length > 0 ? "loginHelpOneClick" : "loginHelp"));
     }
+    $("perm-switch-account").hidden = !hasAccounts || !fresh || activeStep !== 2;
     $("login").classList.toggle("secondary", hasAccounts || oneClick.length > 0);
     $("login").textContent = text(useMiSelected && !hasAccounts ? "loginUami" : (hasAccounts || oneClick.length > 0 ? "switchAccount" : "login"));
     $("login").disabled = !fresh && !(available && recovery);
@@ -5978,6 +6170,8 @@
     for (const id of ["abort-bootstrap", "abort-confirm-submit"]) $(id).disabled = !available || runKind() !== "running";
     $("recovery-edit").disabled = !available || active || orphan.stillRunning;
   }
+  // "running" while the page checks the sign-in of this computer, "done" once it connected by itself.
+  let autoConnect = "";
   let lastStopSummary = null;
   let activeStep = 1;
   let userNavStep = null;
@@ -6035,7 +6229,16 @@
   function renderDryRunRow({ net, expired, dryRunDone }) {
     $("dryrun-row").dataset.state = dryRunDone ? "done" : "";
     $("dryrun-tag").hidden = dryRunDone;
-    setText("dryrun-stat", dryRunDone ? text("dryRunClean") : status.dry_run ? text("dryRunStale") : "");
+    const checks = (dryRunDone && status.dry_run?.checks) || [], open = checks.filter(chk => chk.status !== "pass").length;
+    const results = $("dryrun-results"), resultsKey = JSON.stringify([locale, checks]);
+    results.hidden = !checks.length;
+    if (results.dataset.key !== resultsKey) {
+      results.dataset.key = resultsKey;
+      results.open = open > 0;
+      setText("dryrun-results-summary", text("dryRunResults")(checks.length));
+      $("dryrun-check-list").replaceChildren(...checks.map(dryRunCheckRow));
+    }
+    setText("dryrun-stat", dryRunDone ? (open ? text("dryRunNotes")(open) : text("dryRunClean")) : status.dry_run ? text("dryRunStale") : "");
     setText("dryrun-when", dryRunDone ? formatClock(status.dry_run?.finished_at || status.execution?.finished_at) : "");
     const notes = status.dry_run?.notes || status.execution?.notes;
     // A check that could not run is not a passed check, so say that the policies are unknown.
@@ -6681,6 +6884,9 @@
       // After a restart the message already says what to do.
       : [localizeMessage(status.message), status.error_code !== "hub_restarted_during_execution" && bootstrapErrorMessage(status.error_code, locale)];
     setText("failure-diag-text", words.filter(Boolean).join(" "));
+    const findings = kind === "failed" && Array.isArray(status.plan_findings) ? status.plan_findings : [];
+    $("failure-plan-list").hidden = !findings.length;
+    $("failure-plan-list").replaceChildren(...findings.map(dryRunCheckRow));
     const hint = failureCategoryHint(diag?.category, locale);
     $("failure-diag-category-hint").hidden = !hint;
     setText("failure-diag-category-hint", hint || "");
@@ -7257,6 +7463,16 @@
     }
   }
   const action = (name, payload = {}) => mutate("actions", { action: name, payload });
+  // `az login` already happened on this computer, so asking for it again would only be a detour.
+  async function connectSignedInAccount() {
+    const row = onlySignedInAccount(status?.detected_accounts);
+    if (destroyed || !connected || !row || status.phase !== "idle" || status.request_id ||
+        status.accounts?.length || $("managed-identity")?.checked) return;
+    autoConnect = "running";
+    await action("login", { workstation_account: { principal: row.principal, tenant_id: row.tenant_id }, check_sign_in: true });
+    autoConnect = status?.accounts?.length ? "done" : "";
+    controls();
+  }
   let loadedStencilProfileJson = null;
   let lastPreflight = null;
   let lastLogs = [];
@@ -7541,8 +7757,9 @@
   }
 
   async function refreshPreflightAndLogs(force = false) {
-    if (destroyed || !connected) return;
-    refreshLogs(force);
+    // The hub check asks for the rows itself, so the same reads do not run twice.
+    if (destroyed || !connected || (checkingNetwork && !force)) return;
+    refreshLogs(Boolean(force));
     const targetKey = JSON.stringify([
       status?.guided_profile?.region, status?.guided_profile?.runtime_platform,
       status?.guided_profile?.database_placement, status?.guided_profile?.edition,
@@ -7568,7 +7785,7 @@
     lastPfLogQueryKey = queryKey;
     const reqSeq = ++preflightRequestSeq;
     try {
-      const pf = await request(force ? "preflight?refresh=1" : "preflight");
+      const pf = await request(force ? `preflight?refresh=${force === "network" ? "network" : "1"}` : "preflight");
       if (destroyed || reqSeq !== preflightRequestSeq) return;
       lastPreflight = pf;
       syncNetworkCheckUi();
@@ -8228,20 +8445,28 @@
       const patch = {
         runtime_platform: runtimePlatform,
         ...getTargetNameInputs(runtimePlatform),
-        vnet_name: vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "",
+        vnet_name: submittedVnetName(),
         vnet_cidr: ($("vnet-cidr")?.value || "").trim(),
         network_access_mode: getSelectedNetworkMode(),
         ...getEgressInputs(),
       };
       checkingNetwork = true;
+      networkCheckRun = { startedAt: Date.now(), commands: [], checks: [] };
+      $("network-check-commands").open = true;
       syncNetworkCheckUi();
       try {
         await action("configure", patch);
-        if (sameEgressAsServer()) await refreshPreflightAndLogs(true);
+        if (sameEgressAsServer()) {
+          watchNetworkCheck();
+          await refreshPreflightAndLogs("network");
+        }
       } finally {
         checkingNetwork = false;
+        $("network-check-commands").open = false;
         syncNetworkCheckUi();
       }
+      refreshPreflightAndLogs();
+      readNetworkCheckRun();
     }, listenerOpts);
   }
   onClick("network-test-run", () => launch("test"));
@@ -8295,8 +8520,52 @@
       $("naming-typecodes-disclosure")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }, listenerOpts);
   }
+  // The values of the custom rules, kept while another preset is selected.
+  let namingDraft = null;
+  let namingTemplatesDraft = null;
+  const NAMING_RULE_IDS = [
+    "naming-org", "naming-system", "naming-system-short", "naming-env", "naming-workload", "naming-mgmt",
+    "naming-zone", "naming-prefix", "naming-postfix", "naming-delimiter",
+  ];
+  const readInputs = attr => Object.fromEntries([...qsa(`input[${attr}]`)].map(el => [el.getAttribute(attr), el.value]));
+  const writeInputs = (attr, values) => qsa(`input[${attr}]`).forEach(el => { el.value = values[el.getAttribute(attr)] ?? el.value; });
+  function keepNamingTemplates() {
+    const templates = readInputs("data-tpl");
+    if (Object.values(templates).some(v => v.trim())) namingTemplatesDraft = templates;
+  }
+  function keepNamingDraft() {
+    if (namingPresetState === "caf") return;
+    keepNamingTemplates();
+    namingDraft = {
+      preset: namingPresetState,
+      rules: Object.fromEntries(NAMING_RULE_IDS.map(id => [id, $(id)?.value || ""])),
+      typeCodes: readInputs("data-tc"),
+      overrides: { ...namingOverrides },
+      resourceGroup: rgManuallyEdited ? $("resource-group").value : "",
+      vnetName: vnetManuallyEdited ? $("vnet-name").value : "",
+    };
+  }
+  function restoreNamingDraft() {
+    if (namingPresetState !== "caf" || !namingDraft) return;
+    for (const id of NAMING_RULE_IDS) if ($(id)) $(id).value = namingDraft.rules[id];
+    writeInputs("data-tc", namingDraft.typeCodes);
+    // A name that was edited in the meantime stays.
+    Object.assign(namingOverrides, { ...namingDraft.overrides, ...namingOverrides });
+    if (namingDraft.resourceGroup && !rgManuallyEdited) {
+      $("resource-group").value = namingDraft.resourceGroup;
+      rgManuallyEdited = true;
+      rgResetToAuto = false;
+    }
+    if (namingDraft.vnetName && !vnetManuallyEdited) {
+      $("vnet-name").value = namingDraft.vnetName;
+      vnetManuallyEdited = true;
+      vnetResetToAuto = false;
+    }
+  }
   function applyNamingPreset(preset) {
     namingTouched = true;
+    if (preset === "caf") keepNamingDraft();
+    else restoreNamingDraft();
     namingPresetState = preset;
     if (preset === "caf") {
       const rCaf = qs('input[name="naming-mode"][value="caf"]');
@@ -8317,6 +8586,7 @@
     } else if (preset === "org") {
       const rCust = qs('input[name="naming-mode"][value="custom"]');
       if (rCust) rCust.checked = true;
+      keepNamingTemplates();
       qsa("input[data-tpl]").forEach(el => { el.value = ""; });
       if ($("naming-org") && !$("naming-org").value.trim()) $("naming-org").focus();
     } else if (preset === "template") {
@@ -8327,6 +8597,7 @@
         $("naming-templates-disclosure").hidden = false;
         $("naming-templates-disclosure").open = true;
       }
+      if (namingTemplatesDraft && !Object.values(readInputs("data-tpl")).some(v => v.trim())) writeInputs("data-tpl", namingTemplatesDraft);
       if ($("tpl-default") && !$("tpl-default").value.trim()) {
         $("tpl-default").value = "{org}-{system}-{type}-{role}-{env}-{mgmt}-{zone}";
       }
@@ -8372,6 +8643,7 @@
       namingTouched = true;
       const hasAnyCustom = Boolean(
         ($("naming-org")?.value || "").trim() ||
+        !["", "fdai"].includes(($("naming-system")?.value || "").trim().toLowerCase()) ||
         ($("naming-env")?.value || "").trim() ||
         ($("naming-system-short")?.value || "").trim() ||
         ($("naming-workload")?.value || "").trim() ||
@@ -8400,7 +8672,8 @@
     el.addEventListener("change", () => {
       namingTouched = true;
       if (el.name === "naming-mode") {
-        namingPresetState = el.value === "custom" ? "org" : "caf";
+        applyNamingPreset(el.value !== "custom" ? "caf" : namingDraft?.preset || "org");
+        return;
       }
       renderTelemetryAndArch();
       controls();
@@ -8415,6 +8688,14 @@
       controls();
     }, listenerOpts);
   }
+  onClick("global-names-edit", () => { const row = globalNames.rows.find(isBlockedName); if (row) focusBlockedName(row); });
+  onClick("names-forget", async () => {
+    applyNamingPreset("caf");
+    namingDraft = namingTemplatesDraft = null;
+    regionManuallyEdited = false;
+    await action("forget_names");
+    $("naming-org")?.focus();
+  });
   if ($("naming-export-btn")) {
     $("naming-export-btn").addEventListener("click", () => {
       const cfg = readNamingConfigFromUi();
@@ -8468,6 +8749,7 @@
         }
         rgManuallyEdited = false;
         vnetManuallyEdited = false;
+        namingDraft = namingTemplatesDraft = null;
         renderTelemetryAndArch();
         controls();
       } catch {
@@ -8566,7 +8848,7 @@
     }
     if (vnetErr) vnetErr.hidden = true;
     const autoDefaultRg = computeDefaultResourceGroup(runtimePlatform, regionVal);
-    const submitVnetName = vnetManuallyEdited ? vnetNameVal : "";
+    const submitVnetName = submittedVnetName();
     const networkAccessMode = getSelectedNetworkMode();
     const privateDnsMode = $("private-dns-mode")?.value || "auto";
     const privateDnsRg = ($("private-dns-rg")?.value || "").trim();
@@ -8654,7 +8936,11 @@
       focusField("naming-disclosure");
       return;
     }
-    await settleObserveOptions();
+    const [blockedNames] = await Promise.all([settleGlobalNames(), settleObserveOptions()]);
+    if (blockedNames.length > 0) {
+      focusBlockedName(blockedNames[0]);
+      return;
+    }
     const observeErr = syncObserveUi();
     if (observeErr) {
       focusField(/targets/.test(observeErr) ? "observe-target-filter" : /resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
@@ -8813,6 +9099,7 @@
       if (k && DEFAULT_TYPE_CODES[k]) el.value = DEFAULT_TYPE_CODES[k];
     });
     for (const k of Object.keys(namingOverrides)) delete namingOverrides[k];
+    namingDraft = namingTemplatesDraft = null;
     // The next status sets the network mode that the Hub was started with.
     if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
     if ($("observe-scope")) $("observe-scope").value = "management-group";
@@ -9027,6 +9314,7 @@
           if (status?.phase === "ready" || status?.deployment_ready === true) {
             resetClientFormState({ clearAllowedCidrs: true, clearTargetInputs: true });
           }
+          autoConnect = "";
           action("login", { workstation_account: { principal: row.principal, tenant_id: row.tenant_id } });
         });
         li.append(body, button);
@@ -9035,7 +9323,11 @@
     }
     list.querySelectorAll("button").forEach(button => { button.disabled = disabled; });
   }
+  $("perm-switch-account").addEventListener("click", () => {
+    if (navigateToStep(1)) $("login").focus();
+  });
   $("login").addEventListener("click", () => {
+    autoConnect = "";
     const tenant = $("tenant").value.trim();
     const useDeviceCode = Boolean($("device-code")?.checked);
     const useManagedIdentity = Boolean($("managed-identity")?.checked);
@@ -9315,6 +9607,7 @@
         await action("reset", { clear_target: true });
       }
     }
+    await connectSignedInAccount();
   }
   if (!embedded) {
     window.addEventListener("hashchange", () => {

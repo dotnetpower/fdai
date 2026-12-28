@@ -20,7 +20,13 @@ impl Drop for TempSpaDirGuard {
     }
 }
 
-fn materialize_embedded_spa_dir() -> Option<TempSpaDirGuard> {
+/// The first page opens in the language that the Hub was started with (`--lang`), until the
+/// operator picks another one in the browser.
+fn index_html_in_language(html: &str, lang: &str) -> String {
+    html.replacen("<html lang=\"en\"", &format!("<html lang=\"{lang}\""), 1)
+}
+
+fn materialize_embedded_spa_dir(lang: &str) -> Option<TempSpaDirGuard> {
     if EMBEDDED_SPA_FILES.is_empty() {
         return None;
     }
@@ -34,7 +40,12 @@ fn materialize_embedded_spa_dir() -> Option<TempSpaDirGuard> {
         if let Some(parent) = target.parent() {
             std::fs::create_dir_all(parent).ok()?;
         }
-        std::fs::write(&target, bytes).ok()?;
+        match std::str::from_utf8(bytes) {
+            Ok(html) if *rel == "index.html" => {
+                std::fs::write(&target, index_html_in_language(html, lang)).ok()?;
+            }
+            _ => std::fs::write(&target, bytes).ok()?,
+        }
     }
     if root.join("index.html").is_file() {
         Some(guard)
@@ -416,7 +427,7 @@ async fn main() {
             .is_some_and(|v| !v.trim().is_empty());
     let mut _spa_guard: Option<TempSpaDirGuard> = None;
     if !explicit_static_dir || cfg.static_dir.is_none() {
-        if let Some(embedded_guard) = materialize_embedded_spa_dir() {
+        if let Some(embedded_guard) = materialize_embedded_spa_dir(&defaults.default_lang) {
             cfg.static_dir = Some(embedded_guard.path.clone());
             _spa_guard = Some(embedded_guard);
         }
@@ -447,5 +458,19 @@ async fn main() {
     if let Err(err) = serve_res {
         eprintln!("axum server error ({}): {err}", desc.service_id);
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn embedded_first_page_opens_in_the_start_language() {
+        let guard = materialize_embedded_spa_dir("ko").expect("embedded UI");
+        let html = std::fs::read_to_string(guard.path.join("index.html")).expect("index.html");
+        assert!(html.contains("<html lang=\"ko\""));
+        assert_eq!(index_html_in_language("<html lang=\"en\"><p>", "en"), "<html lang=\"en\"><p>");
     }
 }

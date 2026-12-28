@@ -222,7 +222,7 @@ res="$(bash -c "source '$HELPERS'; $(tag_env 1 1 ''); resolve_hub_image_tag; ech
 [[ "$res" == "${sha}-dirty-"*" 0" ]] || fail "--allow-dirty must yield a unique non-reusable tag (got '$res')"
 ok "IMAGE_TAG defaults to git SHA; latest and unapproved dirty builds refused"
 
-out="$(bash "$HUB_SH" --region koreacentral --database managed --dry-run 2>&1)" || fail "hub dry-run failed: $out"
+out="$(bash "$HUB_SH" --region koreacentral --database managed --build-from-source --dry-run 2>&1)" || fail "hub dry-run failed: $out"
 grep -q 'Key Vault       : kv-fdai-hub-krc-' <<<"$out" || fail "dry-run must show Key Vault plan"
 grep -q 'fdai-lifecycle-hub:<git-short-sha>' <<<"$out" || fail "dry-run must show git-SHA tag default"
 set +e

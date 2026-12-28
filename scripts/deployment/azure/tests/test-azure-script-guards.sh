@@ -171,7 +171,7 @@ sed -n '/^emit_deploy_complete() {/,/^}/p;/^_fdai_console_url_aca() {/,/^}/p' "$
 [[ "$(grep -c '^ *emit_deploy_complete ' "$SD/deploy-console-azure.sh")" -eq 3 ]] || fail "marker must follow both ACA READY lines and the AKS READY line"
 ! grep -q 'get-shared-keys.*2>&1' "$SD/deploy-console-azure.sh" || fail "LAW shared key must be read from stdout only"
 sed -n '/^release_image_digest() {/,/^}/p' "$SD/deploy-console-azure.sh" > "$T/digest-fn.sh"
-sed -n '/^  # Before anything is copied: who signed/,/^  # Keep these copies in order/p' "$SD/deploy-console-azure.sh" > "$T/signature-gate.sh"
+sed -n '/^check_release_images() {/,/^}/p' "$SD/deploy-console-azure.sh" > "$T/signature-gate.sh"
 (
   # shellcheck source=/dev/null
   source "$T/digest-fn.sh"
@@ -189,12 +189,14 @@ sed -n '/^  # Before anything is copied: who signed/,/^  # Keep these copies in 
   VERIFIED_INSTALL_RELEASE="$(jq -cn --arg d "$(dg c)" '{images:{"console-v1":$d,"operator-service":$d,"core-control-plane":$d,"pg-migrator":$d,"lifecycle-agent":$d}}')"
   IMAGE_TAG=1.2.3 SOURCE_REGISTRY=src.example.io WITH_LIFECYCLE_AGENT=0 DATABASE_MODE=managed NETWORK_MODE=public
   fdai_check_image_signatures() { echo "$2 $3 ${*:4}" | sed 's/@sha256:c*//g'; }
-  gate() { source "$T/signature-gate.sh"; }
+  source "$T/signature-gate.sh"
+  gate() { check_release_images; }
   [[ "$(gate)" == "1.2.3 src.example.io fdai-console-v1 fdai-operator-service fdai-core-control-plane" ]] || fail "signature check: application images"
   WITH_LIFECYCLE_AGENT=1 NETWORK_MODE=private-backends
   [[ "$(gate)" == *" fdai-lifecycle-agent fdai-pg-migrator" ]] || fail "signature check: agent and migrator"
   fdai_check_image_signatures() { return 1; }
-  ! (gate; true) || fail "a refused signature must stop the installation"
+  ! (gate) || fail "a refused signature must stop the installation"
+  grep -q "^  check_release_images || exit 1" "$SD/deploy-console-azure.sh" || fail "the installation must stop for a refused signature"
 ) || exit 1
 grep -q -- '--allow-unpinned-agent' "$SD/deploy-console-azure.sh" || fail "unpinned agent opt-in flag missing"
 ! grep -q 'for mig_tag in "${IMAGE_TAG}" "latest"' "$SD/deploy-console-azure.sh" || fail "migrator must not fall back to :latest"

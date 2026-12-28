@@ -48,14 +48,24 @@ want() {
   [[ "$(jq -r .status <<<"$row")" == "$status" && "$(jq -r .detail <<<"$row")" == *"$part"* ]] || fail "$id: want $status '$part', got: $row"
 }
 
-want address-range pass "takes 10.42.0.0/24"
-M_ROUTES=$'0.0.0.0/0\n10.42.0.0/20\nAzureCloud' want address-range pass "takes 172.29.0.0/24"
-M_USED='[{"l":["10.42.0.0/16"],"p":[["172.29.0.0/20"]]}]' want address-range pass "takes 172.27.0.0/24"
+want address-range warn "automatically: now 10.42.0.0/24."
+M_ROUTES=$'0.0.0.0/0\n10.42.0.0/20\nAzureCloud' want address-range warn "now 172.29.0.0/24."
+M_USED='[{"l":["10.42.0.0/16"],"p":[["172.29.0.0/20"]]}]' want address-range warn "now 172.27.0.0/24."
+# Every range of the short pool is in use, so the next free /24 of the same blocks is assigned.
+POOL='"10.42.0.0/24","172.29.0.0/24","172.27.0.0/24","172.28.0.0/24","10.237.0.0/24","10.238.0.0/24","192.168.240.0/24","172.26.0.0/24"'
+M_USED="[{\"l\":[$POOL]}]" want address-range warn "now 10.42.1.0/24."
+M_USED="[{\"l\":[$POOL,\"10.42.0.0/16\",\"10.237.1.0/25\"]}]" want address-range warn "now 10.237.2.0/24."
 M_USED='[{"l":["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16"]}]' want address-range fail "Enter a free /24"
 M_VNETS='[{"n":"vnet-other","l":["10.157.201.0/24"]}]' want address-range warn "VNet vnet-other" --vnet-cidr 10.157.201.0/24
 M_VNET=10.1.0.0/24 want address-range fail "already exists with 10.1.0.0/24" --vnet-cidr 10.2.0.0/24
 M_VNET=10.1.0.0/24 want address-range pass "already exists with 10.1.0.0/24"
 echo "PASS address range"
+
+[[ "$(check)" != *FDAI_NETWORK_COMMAND=* ]] || fail "the commands are printed without a request"
+traced="$(FDAI_NETWORK_TRACE=1 check)"
+[[ "$traced" == *"FDAI_NETWORK_COMMAND=az network vnet list --subscription $SUB"* ]] || fail "the running commands are not printed"
+[[ "$(grep -v '^FDAI_NETWORK_COMMAND=' <<<"$traced")" == "$(check)" ]] || fail "printing the commands changes the result"
+echo "PASS running commands"
 
 want azure-limits pass "have room"
 M_IPS=20 want azure-limits fail "PublicIPAddresses 20/20"

@@ -767,8 +767,41 @@ export interface BootstrapAvailableRelease {
   image_count: number;
 }
 
+export interface BootstrapExecution {
+  status: string;
+  dry_run: boolean;
+  resource_group?: string | null;
+  started_at?: string;
+  current_stage?: string | null;
+  failed_stage?: string | null;
+  stage_timings?: readonly { id: string; status: string }[];
+}
+
+export interface BootstrapAccount {
+  user?: string;
+  is_managed_identity?: boolean;
+}
+
+/** An account that Azure CLI remembers on the computer that runs the Hub. */
+export interface DetectedAzureAccount {
+  principal: string;
+  is_default?: boolean;
+}
+
+/** A subscription that the signed-in Azure account can use. */
+export interface AzureSubscriptionChoice {
+  id: string;
+  name: string;
+}
+
 export interface BootstrapStatus {
   phase: string;
+  subscriptions?: readonly AzureSubscriptionChoice[];
+  target_subscription_id?: string | null;
+  request_id?: string | null;
+  execution?: BootstrapExecution | null;
+  accounts?: readonly BootstrapAccount[];
+  detected_accounts?: readonly DetectedAzureAccount[];
   deployment_ready: boolean;
   console_url: string | null;
   message: string;

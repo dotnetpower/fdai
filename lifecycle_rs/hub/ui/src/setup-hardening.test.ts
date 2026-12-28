@@ -19,6 +19,7 @@ const SETUP_CSS = readFileSync(
   "utf8",
 );
 const DEPLOY_TSX = readFileSync(resolve(import.meta.dirname, "routes/deploy.tsx"), "utf8");
+const WIZARD_LINK_TSX = readFileSync(resolve(import.meta.dirname, "components/setup-wizard-link.tsx"), "utf8");
 const INSTALLATIONS_TSX = readFileSync(resolve(import.meta.dirname, "routes/installations.tsx"), "utf8");
 const MODAL_TSX = readFileSync(resolve(import.meta.dirname, "components/setup-wizard-modal.tsx"), "utf8");
 
@@ -375,7 +376,8 @@ describe("Setup wizard & Hub UI deep-audit hardening regressions", () => {
     expect(MODAL_TSX).toContain('if (opts.fresh) qs.set("fresh", "1");');
     expect(MODAL_TSX).toContain("const { fresh: _discardFresh, ...standaloneLaunchOptions } = launchOptions;");
     expect(DEPLOY_TSX).toContain("fresh: true");
-    expect(INSTALLATIONS_TSX).toContain("fresh: true");
+    expect(INSTALLATIONS_TSX).toContain("<SetupWizardLink locale={locale} fresh ");
+    expect(WIZARD_LINK_TSX).toContain("fresh ? { lang: locale, fresh: true }");
     expect(SETUP_JS).toContain("loadedStencilProfileJson = null;");
     expect(SETUP_JS).toContain('"hub-bind-tenant-id", "hub-bind-client-id", "hub-bind-operator-ids"');
     expect(SETUP_JS).toContain('urlParams.delete("fresh")');

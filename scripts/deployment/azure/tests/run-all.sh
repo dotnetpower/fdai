@@ -46,6 +46,9 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
+# The suites test the installer without Azure. test-plan-check.sh turns this check on for itself.
+export FDAI_SKIP_PLAN_CHECK=1
+
 names=()
 for suite in "$TESTS_DIR"/test-*.sh; do
   [[ -f "$suite" ]] || continue
