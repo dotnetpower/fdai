@@ -35,6 +35,12 @@ function readFeatures(inPanel) {
   const PANEL = "[role=dialog],dialog[open],aside,[class*=drawer],[class*=inspector],[id*=nspector],[id*=rawer]";
   const SHELL = "nav,[class*=breadcrumb],[class*=ticker],.sidebar,.topbar,[class*=topbar],[class*=side-nav],[class*=watermark]";
   const text = (e) => (e.getAttribute("aria-label") || e.innerText || e.getAttribute("title") || "").split("\n").map((s) => s.trim()).filter(Boolean)[0] || "";
+  // A label can hold its own select. Its name is its own words, without the choices.
+  const labelOf = (e) => {
+    const label = e.labels?.[0]?.cloneNode(true);
+    label?.querySelectorAll("select,input,textarea").forEach((n) => n.remove());
+    return label?.textContent.trim();
+  };
   const found = [];
   const add = (kind, label) => {
     const name = label.replace(/\s+/g, " ").replace(/\s*[(\[]?\d[\d,.]*\s*(건|개|회|%)?[)\]]?/g, "").replace(/[→›▸▾↕↓↑×✓]/g, "").trim();
@@ -44,7 +50,7 @@ function readFeatures(inPanel) {
     if (!visible(e) || e.closest(SHELL) || Boolean(e.closest(PANEL)) !== inPanel) continue;
     const tag = e.tagName;
     if (tag === "SELECT") {
-      const label = text(e).length && e.getAttribute("aria-label") ? e.getAttribute("aria-label") : e.labels?.[0]?.innerText || e.id;
+      const label = text(e).length && e.getAttribute("aria-label") ? e.getAttribute("aria-label") : labelOf(e) || e.id;
       add("filter", label);
       for (const option of e.options) add("choice", `${label}: ${option.text}`);
     } else if (/^(INPUT|TEXTAREA)$/.test(tag)) add("input", e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.placeholder || e.id);
