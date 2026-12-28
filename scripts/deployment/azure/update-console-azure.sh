@@ -735,7 +735,7 @@ run_rollback_mode() {
   # The older images are now what FDAI left behind, not a change made by hand.
   local ns=""
   [[ "$RUNTIME" != "aks" ]] || ns="$K8S_NAMESPACE"
-  fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "rollback" "" "$ns"
+  fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "rollback" "" "$ns" "${T_NAME[*]}"
   echo "[update-console-azure] READY: rolled back ${RG} (${RUNTIME^^}) from snapshot ${snap}."
   exit 0
 }
@@ -2005,6 +2005,10 @@ for _i in "${!T_COMP[@]}"; do
       | last // empty
     ' "$EXPORT_TMP" 2>/dev/null || true)"
   fi
+  # The catalog no longer lists every older release, but the last run recorded what it installed.
+  if [[ -z "$cur_ver" ]]; then
+    if [[ "$RUNTIME" == "aca" ]]; then cur_ver="$(fdai_mc_recorded_version "$app" "$ACA_APPS_JSON")"; else cur_ver="$(fdai_mc_recorded_version "$app")"; fi
+  fi
 
   status="UPDATE"
   if [[ "$cur_img" == "$tgt_img" || ( -n "$cur_dg" && "$cur_dg" == "$dg" ) ]]; then
@@ -2155,7 +2159,7 @@ print_final_state() {
 record_baseline() {
   local ns=""
   [[ "$RUNTIME" != "aks" ]] || ns="$K8S_NAMESPACE"
-  fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "$RESOLVED_VERSION" "$WORKLOAD_SUBNET_ID" "$ns"
+  fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "$RESOLVED_VERSION" "$WORKLOAD_SUBNET_ID" "$ns" "${T_NAME[*]}"
 }
 
 AUTH_REPAIR_PENDING=0

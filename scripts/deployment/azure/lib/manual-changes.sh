@@ -21,6 +21,7 @@ FDAI_BASELINE_HUB_TAG="fdai:baseline-hub"
 FDAI_BASELINE_CONFIGMAP="fdai-baseline"
 FDAI_MANUAL_CHANGE_PREFIX="FDAI_MANUAL_CHANGE_JSON="
 FDAI_MANUAL_CHANGES=()
+FDAI_MC_AKS_RECORD=""
 
 # fdai_mc_add <decision> <code> <name> [subject] [before] [after] [command]
 fdai_mc_add() {
@@ -182,6 +183,7 @@ fdai_mc_inspect_aks() {
   now="$(_fdai_mc_aks_docs "$ns")" || { fdai_mc_add info not_readable "$ns" "deployments"; return 0; }
   stored="$(kubectl -n "$ns" get configmap "$FDAI_BASELINE_CONFIGMAP" -o json 2>/dev/null | jq -c '.data["baseline.json"] | fromjson' 2>/dev/null || true)"
   [[ -n "$stored" && "$stored" != "null" ]] || fdai_mc_add info no_baseline "$ns"
+  FDAI_MC_AKS_RECORD="$stored"
   while IFS= read -r name; do
     [[ -n "$name" ]] || continue
     if [[ "$(jq -r --arg n "$name" '.[$n].min' <<<"$now")" == "0" ]]; then
@@ -192,6 +194,20 @@ fdai_mc_inspect_aks() {
       fdai_mc_compare "$name" "$(jq -c --arg n "$name" '.apps[$n]' <<<"$stored")" "$(jq -c --arg n "$name" '.[$n]' <<<"$now")" "$target" "FDAI_CORE_IMAGE"
     fi
   done < <(jq -r 'keys[]' <<<"$now")
+}
+
+# fdai_mc_recorded_version <app> [JSON of az containerapp list]: the version that FDAI installed last, for an image
+# that is only known by its digest. Empty when the image was changed since then. Call it after the inspection.
+fdai_mc_recorded_version() {
+  local version
+  if [[ "${#FDAI_MANUAL_CHANGES[@]}" -gt 0 ]] && printf '%s\n' "${FDAI_MANUAL_CHANGES[@]}" \
+    | jq -se --arg n "$1" 'any(.[]; .name == $n and (.code == "image_changed" or .code == "not_readable"))' >/dev/null; then return 0; fi
+  if [[ -n "${2:-}" ]]; then
+    version="$(jq -r --arg n "$1" --arg t "$FDAI_BASELINE_TAG" 'first(.[] | select(.name == $n) | .tags[$t] // "" | split(";")[2]) // ""' <<<"$2" 2>/dev/null || true)"
+  else
+    version="$(jq -r --arg n "$1" '.apps[$n].version // ""' <<<"${FDAI_MC_AKS_RECORD:-null}" 2>/dev/null || true)"
+  fi
+  [[ ! "$version" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+ ]] || echo "$version"
 }
 
 _fdai_mc_in_range() {
@@ -347,24 +363,25 @@ _fdai_mc_network_record() {
       | {table: $table, route: "\($hop)|\($route)"} + (if $c == null then {} else {peering: "\($c.name)|\($c.useRemoteGateways // false)", hub: ($c.remoteVirtualNetwork.id // "")} end) end'
 }
 
-# fdai_baseline_record <log tag> <subscription> <resource group> <version> [subnet ID] [AKS namespace]
+# fdai_baseline_record <log tag> <subscription> <resource group> <version> [subnet ID] [AKS namespace] [apps]
+# Apps: the names that run this version, separated by spaces. The others keep the version of their older record.
+# Without the names, every app runs this version.
 # Call it as the last step of a successful installation or update. It never fails the caller.
 fdai_baseline_record() {
-  local tag="$1" rg="$3" version="$4" subnet="${5:-}" ns="${6:-}" at net apps app id key value keys pairs failed=() name doc group_tags stored net_known=1
+  local tag="$1" rg="$3" version="$4" subnet="${5:-}" ns="${6:-}" at net apps app id key value keys pairs failed=() name doc group_tags stored net_known=1 only="${7:-}"
   [[ -n "${FDAI_AZ_SUBSCRIPTION_ID:-}" ]] || fdai_install_az_subscription_wrapper "$2"
   at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   net="$(_fdai_mc_network_record "$subnet")" || net_known=0 net='{}'
   group_tags="$(_fdai_mc_group_tags "$rg")" || group_tags=""
   if [[ -n "$ns" ]]; then
-    if [[ "$net_known" -eq 0 ]]; then
-      stored="$(kubectl -n "$ns" get configmap "$FDAI_BASELINE_CONFIGMAP" -o json 2>/dev/null | jq -c '.data["baseline.json"] | fromjson | .network // {}' 2>/dev/null || true)"
-      net="${stored:-"{}"}"
-    fi
+    stored="$(kubectl -n "$ns" get configmap "$FDAI_BASELINE_CONFIGMAP" -o json 2>/dev/null | jq -c '.data["baseline.json"] | fromjson' 2>/dev/null || true)"
+    [[ "$net_known" -eq 1 ]] || net="$(jq -c '.network // {}' <<<"${stored:-"{}"}")"
     if ! doc="$(_fdai_mc_aks_docs "$ns")" || [[ -z "$doc" || "$doc" == "{}" ]]; then
       failed+=("$ns")
     else
-      jq -cn --arg v "$version" --arg at "$at" --argjson net "$net" --argjson apps "$doc" --arg n "$FDAI_BASELINE_CONFIGMAP" --arg g "$group_tags" \
-      '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {"baseline.json": ({version: $v, at: $at, network: $net, group_tags: $g, apps: $apps} | tojson)}}' \
+      jq -cn --arg v "$version" --arg at "$at" --argjson net "$net" --argjson apps "$doc" --arg n "$FDAI_BASELINE_CONFIGMAP" --arg g "$group_tags" --arg only "$only" --argjson old "${stored:-"{}"}" \
+      '{apiVersion: "v1", kind: "ConfigMap", metadata: {name: $n}, data: {"baseline.json": ({version: $v, at: $at, network: $net, group_tags: $g,
+        apps: ($apps | with_entries(.key as $k | .value.version = (if $only == "" or ($only | split(" ") | index($k)) != null then $v else ($old.apps[$k].version // "-") end)))} | tojson)}}' \
       | kubectl -n "$ns" apply --server-side --force-conflicts -f - >/dev/null 2>&1 || failed+=("$FDAI_BASELINE_CONFIGMAP")
     fi
   else
@@ -373,7 +390,8 @@ fdai_baseline_record() {
     while IFS= read -r app; do
       [[ -n "$app" ]] || continue
       name="$(jq -r .name <<<"$app")" id="$(jq -r .id <<<"$app")"
-      value="v1;$(jq -r '.properties.latestRevisionName // ""' <<<"$app");${version};${at};$(_fdai_mc_aca_config <<<"$app")"
+      if [[ -z "$only" || " ${only} " == *" ${name} "* ]]; then stored="$version"; else stored="$(jq -r --arg t "$FDAI_BASELINE_TAG" '.tags[$t] // "" | split(";")[2] // "-"' <<<"$app")"; fi
+      value="v1;$(jq -r '.properties.latestRevisionName // ""' <<<"$app");${stored};${at};$(_fdai_mc_aca_config <<<"$app")"
       keys="$(jq -r '[(.tags // {}) | keys[] | select(startswith("fdai:baseline") | not)] | join(",")' <<<"$app")"
       pairs=("${FDAI_BASELINE_TAG}=${value}")
       # Azure allows 256 characters in a tag. A longer list is left out, and tags are then not compared.

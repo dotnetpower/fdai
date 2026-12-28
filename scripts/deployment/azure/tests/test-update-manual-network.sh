@@ -76,4 +76,12 @@ has "WARNING: the database 'ca-pg' has no automatic backup. Make one before the 
 hasnt "pg-password"
 has "    version  : 1.2.0 -> "
 
+echo "[test] 10. An image that is known only by its digest has the recorded version, so a downgrade is noticed"
+installed
+edit 'map(if .name == "ca-custom-core" then .properties.template.containers[0].image = "custacr123.azurecr.io/fdai-core-control-plane@sha256:'"$(printf 'e%.0s' {1..64})"'" | .tags["fdai:baseline"] |= sub(";1.2.0;"; ";99.0.0;") else . end)'
+run_any() { bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run > "$OUT" 2>&1 || true; }
+run_any
+has "    version  : 99.0.0 -> "
+grep -A1 -F "core-control-plane" "$OUT" | grep -q "DOWNGRADE" || fail "the downgrade must be noticed"
+
 echo "[test] PASS: network changes, locks, records and the final state are handled."
