@@ -48,4 +48,11 @@ for path in lifecycle_rs/hub/src/main.rs docs/user-guide/azure-console-deploymen
   ! starts_release "$path" || fail "a change of $path starts a release without a new image"
 done
 echo "  ok: Hub and document changes start no release"
+# CI has to run this test when one of the two files that it compares changes.
+ci_filter="$(sed -n "s/^.*grep -Eq '\(\^(scripts\/deployment\/azure\/|.*\)'; then\$/\1/p" "$ROOT/.github/workflows/ci.yml")"
+[[ -n "$ci_filter" ]] || fail "the change filter of the script tests was not found in ci.yml"
+for path in deploy_rs/Dockerfile.distroless .github/workflows/release-hub-publish.yml; do
+  grep -Eq "$ci_filter" <<<"$path" || fail "CI does not run this test when $path changes"
+done
+echo "  ok: CI runs this test when the image or the list changes"
 echo "PASS: release inputs"
