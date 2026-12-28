@@ -39,6 +39,7 @@ const DETAILS: &[(&str, &str)] = &[
     ("Every firewall behind {} fails its health probe.", "{0}: 뒤에 있는 모든 방화벽이 상태 프로브에 실패했습니다."),
     ("{}: DNS, TCP 443 and TLS work (HTTP {}, {}).", "{0}: DNS, TCP 443, TLS 정상 (HTTP {1}, {2})"),
     ("{}: DNS name does not resolve from the spoke.", "{0}: 스포크에서 DNS 이름을 확인할 수 없습니다."),
+    ("{}: DNS lookup timed out from the spoke.", "{0}: 스포크에서 DNS 조회 시간이 초과되었습니다."),
     ("{}: TCP 443 is blocked or timed out from the spoke.", "{0}: 스포크에서 TCP 443이 차단되었거나 시간이 초과되었습니다."),
     ("{}: TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection.", "{0}: TLS 연결에 실패했습니다. 방화벽이 트래픽을 검사하고 있을 수 있으니 이 호스트를 TLS 검사에서 제외하세요."),
     ("{}: HTTPS failed (curl exit {}).", "{0}: HTTPS 연결에 실패했습니다 (curl 종료 코드 {1})."),

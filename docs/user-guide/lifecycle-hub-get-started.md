@@ -500,7 +500,8 @@ If the account that ran the installation has no Microsoft Graph permission, as w
 | `hub-vnet` fails | The signed-in account cannot read the hub VNet, or the resource ID is wrong. Request `Reader` on the hub VNet. |
 | `next-hop` fails | The IP does not belong to an Azure Firewall or a Standard internal load balancer with an HA ports rule. |
 | `address-overlap` fails | The FDAI VNet range overlaps the hub, one of its peers or the VPN client range. Enter another **FDAI VNet range** in the **Network** group of Step 2. Step 2 already refuses a range that the selected hub or its peers use, and suggests a free one. |
-| A `channel:` row fails | The hub firewall blocks the address in the row name. Add the rule, then test again. |
+| A `channel:` row fails with `TCP 443` | The hub firewall blocks the address in the row name, or it does not translate (SNAT) the new VNet range or send the answers back. Correct the firewall, then test again. |
+| A `channel:` row fails with `DNS` | The new VNet cannot look up the name. If the VNet uses its own DNS servers, check that they answer the VNet range and that port `53` (UDP and TCP) to them is open. |
 | The Console name does not resolve on your PC | The VPN client does not use the DNS server in the hub, or the private DNS zone is not linked to the hub VNet. Step 4 shows the command for the link; run it with an account that can change the private DNS zone and join the hub VNet. |
 | Sign-in to the Console fails, or it opens without a role | The app registration is not finished. Run the command under **Finish the Console sign-in setup** in Step 4, then sign in again. |
 | The name resolves but the page times out | Reconnect the VPN so that your PC receives the route to the new VNet. |

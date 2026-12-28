@@ -79,6 +79,11 @@ fn finding_lines(checks: &[NetworkCheck]) -> Vec<String> {
         .collect()
 }
 
+/// True when the address failed at the name lookup, so no firewall rule for the address can fix it.
+fn failed_at_dns(check: &NetworkCheck) -> bool {
+    ["DNS name does not resolve", "DNS lookup timed out"].iter().any(|text| check.detail.contains(text))
+}
+
 /// Explains a failed run. The check lines are results, not errors: the "timed out" of a blocked
 /// address must not read as Azure throttling. A handoff or a real Azure error keeps its own text.
 fn diagnose(log_tail: &str, checks: &[NetworkCheck]) -> FailureClassification {
@@ -88,20 +93,31 @@ fn diagnose(log_tail: &str, checks: &[NetworkCheck]) -> FailureClassification {
     if base.category != "deployment_error" || failed.is_empty() {
         return base;
     }
-    let hosts: Vec<&str> = failed.iter().filter_map(|c| c.id.strip_prefix("channel:")).collect();
-    let (category, remediation, remediation_ko) = if hosts.is_empty() {
+    let (dns, blocked): (Vec<&NetworkCheck>, Vec<&NetworkCheck>) =
+        failed.into_iter().filter(|c| c.id.starts_with("channel:")).partition(|c| failed_at_dns(c));
+    let names = |checks: &[&NetworkCheck]| checks.iter().filter_map(|c| c.id.strip_prefix("channel:")).collect::<Vec<_>>().join(", ");
+    let (category, remediation, remediation_ko) = if dns.is_empty() && blocked.is_empty() {
         (
             "network_check_problem",
             String::from("Fix the failed checks in the test results, then test again."),
             String::from("테스트 결과의 실패 항목을 고친 뒤 다시 테스트하세요."),
         )
     } else {
-        let hosts = hosts.join(", ");
-        (
-            "network_channel_blocked",
-            format!("The new VNet cannot reach these required addresses: {hosts}. Allow outbound TCP 443 from the VNet range on the hub firewall, and check that the firewall translates (SNAT) this range and sends the answers back. Then test again."),
-            format!("새 VNet에서 필수 주소에 연결하지 못했습니다: {hosts}. 허브 방화벽에서 이 VNet 대역의 아웃바운드 TCP 443을 허용하고, 방화벽이 이 대역의 주소를 변환(SNAT)하고 응답을 되돌려 보내는지 확인한 뒤 다시 테스트하세요."),
-        )
+        let (mut en, mut ko) = (Vec::new(), Vec::new());
+        if !dns.is_empty() {
+            let hosts = names(&dns);
+            en.push(format!("The new VNet cannot look up the names of these required addresses: {hosts}. If the VNet uses its own DNS servers, check that they answer the VNet range and that port 53 (UDP and TCP) to them is open."));
+            ko.push(format!("새 VNet에서 필수 주소의 이름을 DNS로 조회하지 못했습니다: {hosts}. VNet에 사용자 지정 DNS 서버를 쓰고 있다면, 그 서버가 이 VNet 대역에 응답하는지와 서버로 가는 53번 포트(UDP, TCP)가 열려 있는지 확인하세요."));
+        }
+        if !blocked.is_empty() {
+            let hosts = names(&blocked);
+            en.push(format!("The new VNet cannot reach these required addresses: {hosts}. Allow outbound TCP 443 from the VNet range on the hub firewall, and check that the firewall translates (SNAT) this range and sends the answers back."));
+            ko.push(format!("새 VNet에서 필수 주소에 연결하지 못했습니다: {hosts}. 허브 방화벽에서 이 VNet 대역의 아웃바운드 TCP 443을 허용하고, 방화벽이 이 대역의 주소를 변환(SNAT)하고 응답을 되돌려 보내는지 확인하세요."));
+        }
+        en.push(String::from("Then test again."));
+        ko.push(String::from("그런 다음 다시 테스트하세요."));
+        let category = if blocked.is_empty() { "network_dns_problem" } else { "network_channel_blocked" };
+        (category, en.join(" "), ko.join(" "))
     };
     FailureClassification {
         category: String::from(category),

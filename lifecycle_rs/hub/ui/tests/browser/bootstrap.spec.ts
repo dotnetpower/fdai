@@ -2465,7 +2465,7 @@ test("the network test is recommended, creates resources only after confirmation
     job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [failed, reached, denied] },
     diagnosis: { category: "azure_network_handoff_required", error_detail: "(LinkedAuthorizationFailed) denied", remediation: "The hub side is missing.", remediation_ko: "허브 쪽이 없습니다.", handoff_role: "Network Contributor (hub VNet)", handoff_commands: "az network vnet peering create" },
   }));
-  await expect(stat).toHaveText("The firewall blocks 1 address");
+  await expect(stat).toHaveText("Cannot reach 1 address");
   await expect(page.locator("#network-test-help")).toHaveText("The hub side is missing.");
   await expect(page.locator("#network-test-blocked li")).toHaveText(["mcr.microsoft.comtimeout"]);
   await expect(page.locator("#network-test-results-summary")).toHaveText("Test results (Passed 1 · Warning 1 · Failed 1)");
@@ -2884,7 +2884,7 @@ test.describe("the screens of a started installation", () => {
 
     // The page polls while the test runs, so the blocked address appears without a refresh.
     app.set(blocked);
-    await expect(stat).toHaveText("The firewall blocks 1 address");
+    await expect(stat).toHaveText("Cannot reach 1 address");
     await expect(page.locator("#network-test-help")).toContainText("the installation can stop at the same stage again");
     await expect(page.locator("#network-test-blocked li")).toHaveText(["mcr.microsoft.comTCP 443 timed out."]);
     await expect(page.locator("#network-copy-blocked")).toBeVisible();
@@ -2936,7 +2936,7 @@ test.describe("the screens of a started installation", () => {
       const app = await fixture(page, blocked);
       await app.open();
       await page.locator("#locale").selectOption("ko");
-      await expect(page.locator("#network-test-badge")).toHaveText("방화벽이 주소 1개를 막고 있습니다");
+      await expect(page.locator("#network-test-badge")).toHaveText("주소 1개에 연결하지 못했습니다");
       await expect(page.locator("#network-test-help")).toContainText("또 멈출 수 있습니다");
       await expect(page.locator("#network-test-run")).toHaveText("다시 테스트");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

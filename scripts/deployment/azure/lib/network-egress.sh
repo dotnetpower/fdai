@@ -543,13 +543,14 @@ fdai_net_channels() {
   fi
 }
 
-# Script that runs inside the spoke. It prints "FDAI_PROBE|required|host|curl_exit|http|ip" lines.
+# Script that runs inside the spoke. It prints "FDAI_PROBE|required|host|curl_exit|http|ip|dns_secs"
+# lines. curl ends with 28 for a DNS timeout and for a blocked port; only dns_secs = 0 tells them apart.
 # Seconds that a required address may stay unreachable. A new peering and route can need more than a
 # minute before they carry traffic, so an early timeout is not proof of a blocked channel.
 FDAI_PROBE_RETRY_SECS="${FDAI_PROBE_RETRY_SECS:-180}"
 fdai_net_probe_script() {
   local req host
-  echo 'c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}" "https://$1/" 2>/dev/null; }'
+  echo 'c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}" "https://$1/" 2>/dev/null; }'
   echo 'p() { end=$((SECONDS + $3)); while :; do o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
   # An optional address does not decide the result, so it gets less time.
   fdai_net_channels "$@" | while IFS='|' read -r req host; do
@@ -560,13 +561,15 @@ fdai_net_probe_script() {
 
 # Turn probe output on stdin into check lines. Returns 1 when a required channel is not proven.
 fdai_net_probe_verdict() {
-  local out tag req host rc http ip status detail failed=0
+  local out tag req host rc http ip dns status detail failed=0
   out="$(cat)"
-  while IFS='|' read -r tag req host rc http ip; do
+  while IFS='|' read -r tag req host rc http ip dns; do
     [[ "$tag" == "FDAI_PROBE" ]] || continue
+    [[ "$rc" == 28 && "$dns" =~ ^0([.,]0+)?$ ]] && rc=dns-timeout
     case "$rc" in
       0) status=pass detail="${host}: DNS, TCP 443 and TLS work (HTTP ${http}, ${ip})." ;;
       6) status=fail detail="${host}: DNS name does not resolve from the spoke." ;;
+      dns-timeout) status=fail detail="${host}: DNS lookup timed out from the spoke." ;;
       7|28) status=fail detail="${host}: TCP 443 is blocked or timed out from the spoke." ;;
       35|51|58|60) status=fail detail="${host}: TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection." ;;
       *) status=fail detail="${host}: HTTPS failed (curl exit ${rc})." ;;

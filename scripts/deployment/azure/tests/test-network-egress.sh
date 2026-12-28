@@ -83,6 +83,11 @@ fdai_net_probe_verdict <<<"$good" >"$T/v" || fail "an optional channel must not 
 for rc in 6 28 60; do
   fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|${rc}|000|"$'\nFDAI_PROBE_DONE' >/dev/null && fail "curl exit ${rc} must fail"
 done
+# curl ends with 28 in both cases. A finished lookup, or no lookup time at all, is not a DNS problem.
+for case in "0.000000|DNS lookup timed out" "0.006568|TCP 443 is blocked" "|TCP 443 is blocked"; do
+  fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|28|000||${case%%|*}"$'\nFDAI_PROBE_DONE' >"$T/v" && fail "a timeout must fail"
+  grep -q "a.example: ${case#*|}" "$T/v" || fail "lookup time '${case%%|*}' must read '${case#*|}': $(cat "$T/v")"
+done
 fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|0|200|1.2.3.4" >/dev/null && fail "an unfinished probe must not pass"
 fdai_net_probe_verdict <<<"" >/dev/null && fail "an empty probe must not pass"
 echo "PASS probe verdicts"
@@ -100,8 +105,8 @@ cat >"$T/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
 host="${*: -1}"; host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
 echo x >>"$count"
-if [[ "$host" == blocked.example ]] || (( $(wc -l <"$count") < 4 )); then printf '000|'; exit 28; fi
-printf '200|1.2.3.4'
+if [[ "$host" == blocked.example ]] || (( $(wc -l <"$count") < 4 )); then printf '000||0.004'; exit 28; fi
+printf '200|1.2.3.4|0.004'
 MOCK
 printf '#!/usr/bin/env bash\nexec /bin/sleep 0.1\n' >"$T/bin/sleep"
 chmod +x "$T/bin/curl" "$T/bin/sleep"
@@ -113,10 +118,11 @@ probe() { # probe SECONDS CHANNEL...
   PROBE_STATE="$state" PATH="$T/bin:$PATH" bash "$T/probe.sh"
 }
 probe 20 '1|late.example' >"$T/p"
-grep -qx 'FDAI_PROBE|1|late.example|0|200|1.2.3.4' "$T/p" || fail "an address that answers later must pass: $(cat "$T/p")"
+grep -qx 'FDAI_PROBE|1|late.example|0|200|1.2.3.4|0.004' "$T/p" || fail "an address that answers later must pass: $(cat "$T/p")"
 probe 3 '1|blocked.example' '0|late.example' >"$T/p"
 grep -q '^FDAI_PROBE|1|blocked.example|28|' "$T/p" || fail "a blocked address must fail: $(cat "$T/p")"
 [[ "$(tail -1 "$T/p")" == FDAI_PROBE_DONE ]] || fail "the probe must end after its limit"
+grep -q -- '-w "%{http_code}|%{remote_ip}|%{time_namelookup}"' "$T/probe.sh" || fail "the probe must report the lookup time"
 echo "PASS probe waits for a new route"
 
 # A helper used before its definition fails only at run time, so compare line numbers.
