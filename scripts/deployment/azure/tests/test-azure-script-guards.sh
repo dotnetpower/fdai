@@ -570,4 +570,37 @@ _pg="$(bash -c 'source "$1"; az() { [[ "$*" == *"db create"* ]] && { echo "unrec
 [[ "$_pg" == *"did not create the database 'fdai'"*"unrecognized arguments"* && "$_pg" != *created* ]] || fail "missing database: ${_pg}"
 bash -c 'source "$1"; az() { [[ "$*" != *"db create"* ]]; }; fdai_pg_ensure_db rg srv fdai' _ "$SD/lib/az-common.sh" || fail "a database that exists must pass"
 
+echo "[test] database settings wait for the standby, and missing extensions stop the installation"
+# MODE=ha refuses the first two changes, MODE=denied refuses every one.
+_pg_settings() { # <mode> <current settings json>
+  local d; d="$(mktemp -d)"
+  MODE="$1" LIST="$2" D="$d" FDAI_PG_SETTING_INTERVAL=0 FDAI_PG_SETTING_POLLS=4 bash -c '
+    set -euo pipefail
+    source "$1"
+    az() {
+      if [[ "$*" == *"parameter list"* ]]; then printf "%s" "$LIST"; return 0; fi
+      echo "$*" >>"$D/calls"
+      if [[ "$MODE" == denied ]]; then echo "(AuthorizationFailed) no write access" >&2; return 1; fi
+      if [[ "$MODE" == ha && "$(wc -l <"$D/calls")" -le 2 ]]; then
+        echo "(ServerParameterValueUpdateUnAllowedDuringHA) Update of the value of a server parameter is not allowed" >&2; return 1
+      fi
+    }
+    fdai_pg_apply_settings rg srv && echo applied' _ "$SD/lib/az-common.sh" 2>&1 || true
+  sed "s/^.*--name \([^ ]*\) --value \([^ ]*\).*/set \1=\2/" "$d/calls" 2>/dev/null || true
+  rm -rf "$d"
+}
+_new='[{"name":"azure.extensions","value":"","source":"system-default"},{"name":"ssl_min_protocol_version","value":"TLSv1.2","source":"system-default"},{"name":"log_connections","value":"off","source":"user-override"}]'
+_pg="$(_pg_settings ha "$_new")"
+[[ "$_pg" == *"Waiting until Azure finishes the standby"*applied* && "$(grep -c 'set azure.extensions=VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT' <<<"$_pg")" -eq 3 ]] || fail "settings must be tried again until the standby exists: ${_pg}"
+[[ "$_pg" == *"set pgaudit.log=DDL,ROLE,WRITE"* && "$_pg" != *"set log_connections"* && "$_pg" != *"set ssl_min"* ]] || fail "only settings that nobody chose may change: ${_pg}"
+_pg="$(_pg_settings denied "$_new")"
+[[ "$_pg" == *"did not allow the database extensions"*"no write access"* && "$_pg" != *applied* ]] || fail "missing extensions must stop with the reason: ${_pg}"
+_pg="$(_pg_settings denied '[{"name":"azure.extensions","value":"vector,pg_trgm,pgcrypto,uuid-ossp,pgaudit","source":"user-override"}]')"
+[[ "$_pg" == *"WARNING: The setting 'pgaudit.log'"*applied* ]] || fail "an audit setting must not stop the installation: ${_pg}"
+_pg="$(_pg_settings ok '[{"name":"azure.extensions","value":"HSTORE,VECTOR","source":"user-override"}]')"
+[[ "$_pg" == *"set azure.extensions=HSTORE,VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT"* ]] || fail "extensions of the operator must stay: ${_pg}"
+[[ "$(grep -c 'apply_managed_pg_settings || exit 1' "$SD/deploy-console-azure.sh")" -eq 2 ]] || fail "both runtimes must apply the settings before the migrations"
+_hidden="$(grep -rnE 'parameter set.*\|\| true' "$SD" --include='*.sh' --exclude-dir=tests || true)"
+[[ -z "$_hidden" ]] || fail "a refused database setting must not be hidden: ${_hidden}"
+
 echo "[test] PASS: all lib/az-common, deploy hardening, verify-azure-context, and infra-down checks passed."
