@@ -539,9 +539,17 @@ describe("read access scope and Key Vault name", () => {
     for (const id of ["-a", "a.", "a b", "a;b", "$(id)", "a".repeat(91)]) expect(mg(id)).toBe("invalid_observe_management_group");
     for (const names of ["rg a", "rg;b", "rg.", "$(id)"]) expect(rg(names)).toBe("invalid_observe_resource_groups");
     expect(rg(Array.from({ length: 51 }, (_, i) => `rg-${i}`).join(","))).toBe("too_many_observe_resource_groups");
-    for (const code of ["invalid_observe_management_group", "invalid_observe_resource_groups", "too_many_observe_resource_groups"]) {
+    const selected = (count: number) => observeInputError({ observe_scope: "selected", observe_targets: Array.from({ length: count }, (_, i) => `id/rg-${i}`).join(",") });
+    expect([0, 1, 100, 101].map(selected)).toEqual(["observe_targets_required", "", "", "too_many_observe_targets"]);
+    for (const code of ["invalid_observe_management_group", "invalid_observe_resource_groups", "too_many_observe_resource_groups", "observe_targets_required", "invalid_observe_targets", "observe_targets_require_scope", "too_many_observe_targets"]) {
       expect(bootstrapErrorMessage(code, "en")).not.toBe(bootstrapErrorMessage(code, "ko"));
     }
+  });
+
+  it("has English and Korean text for every key of the list", () => {
+    const keys = new Set([...(SETUP_HTML + SETUP_JS).matchAll(/"(observe[A-Z][A-Za-z]*)"/g)].map(match => match[1]));
+    expect(keys.size).toBeGreaterThan(20);
+    for (const name of keys) expect(SETUP_JS.match(new RegExp(`\\b${name}: "`, "g")), name).toHaveLength(2);
   });
 
   it("asks for the read access scope, not for an observation scope", () => {

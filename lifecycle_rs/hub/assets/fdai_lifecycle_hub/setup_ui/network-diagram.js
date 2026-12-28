@@ -126,6 +126,15 @@
   /** The scope that receives the read roles. It bounds what FDAI can read, not what it observes. */
   function readScopeText(read, t) {
     const names = list(read.observe_resource_groups);
+    if (read.observe_scope === "selected") {
+      const targets = list(read.observe_targets);
+      const groups = targets.filter(target => target.includes("/")).length;
+      const subs = targets.length - groups;
+      return [
+        subs ? t(`선택한 구독 ${subs}개 전체`, `${subs} selected subscription${subs > 1 ? "s" : ""}`) : "",
+        groups ? t(`리소스 그룹 ${groups}개`, `${groups} resource group${groups > 1 ? "s" : ""}`) : "",
+      ].filter(Boolean).join(" · ");
+    }
     if (read.observe_scope === "subscription") return t("설치 구독만", "Installation subscription only");
     if (read.observe_scope === "rg") {
       return names.length ? `${t(`그룹 ${names.length}개`, `${names.length} RG${names.length > 1 ? "s" : ""}`)}: ${names.join(", ")}` : t("FDAI 리소스 그룹만", "FDAI resource group only");

@@ -1823,6 +1823,8 @@ mod always_on;
 mod console_owner;
 #[path = "hub_bootstrap_diagnostics.rs"]
 mod diagnostics;
+#[path = "hub_bootstrap_observe_options.rs"]
+mod observe_options;
 #[path = "hub_bootstrap_hub_discovery.rs"]
 mod hub_discovery;
 #[path = "hub_bootstrap_network.rs"]
@@ -1911,6 +1913,7 @@ fn build_bootstrap_routes_inner(
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
         .route("/setup/api/console-owner", post(console_owner::handle_setup_api_console_owner))
         .route("/setup/api/hub-networks", get(hub_discovery::handle_setup_api_hub_networks))
+        .route("/setup/api/observe-options", get(observe_options::handle_setup_api_observe_options))
         .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))
         .route("/setup/api/support-log", get(support_log::handle_setup_api_support_log))
         .route("/setup/api/rollback-plan", get(diagnostics::handle_setup_api_rollback_plan))

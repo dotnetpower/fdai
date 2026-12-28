@@ -96,6 +96,7 @@ describe("Network architecture diagram", () => {
       [scope("subscription"), "Installation subscription only"],
       [scope("rg"), "FDAI resource group only"],
       [scope("rg", { observe_resource_groups: ["rg-a", "rg-b"] }), "2 RGs: rg-a, rg-b"],
+      [scope("selected", { observe_targets: ["id-a", "id-b", "id-c/rg-a"] }), "2 selected subscriptions · 1 resource group"],
     ]) {
       expect(svg).toContain(`>${value}<`);
       expect(svg).toMatch(/① Read access.*② Monitoring scope.*③ Action scope: none/);

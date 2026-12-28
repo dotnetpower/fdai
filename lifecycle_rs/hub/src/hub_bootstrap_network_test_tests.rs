@@ -214,9 +214,15 @@ async fn read_scope_is_validated_reviewed_and_part_of_the_digest() {
     let cli = narrow["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap();
     assert!(cli.starts_with("Equivalent CLI:") && cli.contains(" --observe-scope rg --observe-rgs rg-app,rg-data"), "{cli}");
 
-    let (code, started) = setup.dry_run(&narrow, true).await;
+    let id = "00000000-0000-0000-0000-00000000000a";
+    let picked = setup.plan(with(json!({"observe_scope": "selected", "observe_targets": format!("{id}/rg-app")}))).await;
+    assert_eq!(picked["review"]["target"]["observe_targets"], json!([format!("{id}/rg-app")]));
+    let cli = picked["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap();
+    assert!(cli.contains(&format!(" --observe-scope selected --observe-targets {id}/rg-app")), "{cli}");
+
+    let (code, started) = setup.dry_run(&picked, true).await;
     assert_eq!(code, StatusCode::OK, "{started}");
-    assert_eq!(started["last_decision"]["observe_scope"], "rg");
+    assert_eq!(started["last_decision"]["observe_scope"], "selected");
 }
 
 #[tokio::test]
