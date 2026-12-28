@@ -94,6 +94,8 @@
     dynamicRules: null,
     inFlight: new Map(),
     loaded: false,
+    loading: 0,
+    shared: null,
     catalogExpanded: false,
   };
 
@@ -794,18 +796,46 @@
     syncShieldTabBadge();
   }
 
+  // For a screen that draws the same data itself, so that it does not read it a second time.
+  // Waits for the read in progress. `null` when nothing was read, or an answer is missing or not
+  // measured; the screen then asks on its own.
+  async function readAnswers() {
+    let shared = null;
+    let answers = null;
+    while (shared !== st.shared) {
+      shared = st.shared;
+      answers = await shared;
+    }
+    if (!answers) return null;
+    const [ov, cp, al] = answers.map((answer) => answer?.data || answer || {});
+    if (ov.measurement_status !== "measured" || !Array.isArray(cp.choke_points) || !Array.isArray(al.alerts)) return null;
+    return {
+      ...ov,
+      choke_points: cp.choke_points,
+      choke_point_count: cp.choke_point_count ?? ov.choke_point_count,
+      alerts: al.alerts,
+      alert_count: al.alert_count ?? ov.alert_count,
+    };
+  }
+  window.fdaiSubscriptionShieldAnswers = readAnswers;
+
   async function refreshAll() {
     // These reads belong to the vulnerability panel; an edition without it answers 403 every time.
     const shieldOff = Boolean(window.fdaiIsPanelDisabled?.("vulnerability-risk"));
     const readShield = (url, key) => (shieldOff ? Promise.resolve(null) : fetchJson(url, key));
-    const [cat, ov, cp, al, hc, dr] = await Promise.all([
-      st.catalog ? Promise.resolve(st.catalog) : readShield("/api/v1/subscription-shield/catalog", "cat"),
+    st.loading += 1;
+    st.shared = Promise.all([
       readShield("/api/v1/subscription-shield/overview", "ov"),
       readShield("/api/v1/subscription-shield/choke-points", "cp"),
       fetchJson("/api/v1/subscription-shield/inbox-alerts", "al"),
+    ]);
+    const [cat, [ov, cp, al], hc, dr] = await Promise.all([
+      st.catalog ? Promise.resolve(st.catalog) : readShield("/api/v1/subscription-shield/catalog", "cat"),
+      st.shared,
       readShield("/api/v1/subscription-shield/hot-causal", "hc"),
       fetchJson("/api/v1/subscription-shield/threat-intel/dynamic-rules", "ti"),
     ]);
+    st.loading -= 1;
     if (cat) st.catalog = cat;
     if (ov) st.overview = ov;
     if (cp) st.chokePoints = cp;
@@ -857,7 +887,7 @@
   function ensureLoadedWhenVisible() {
     if (!activeTargetPanelVisible()) return;
     mountIntoVisiblePanels();
-    if (!st.loaded) {
+    if (!st.loaded && !st.loading) {
       refreshAll();
     }
   }
