@@ -91,6 +91,13 @@ for case in "0.000000|DNS lookup timed out" "0.006568|TCP 443 is blocked" "|TCP 
   fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|28|000||${case%%|*}"$'\nFDAI_PROBE_DONE' >"$T/v" && fail "a timeout must fail"
   grep -q "a.example: ${case#*|}" "$T/v" || fail "lookup time '${case%%|*}' must read '${case#*|}': $(cat "$T/v")"
 done
+# TCP opened and TLS stalled: curl reports tcp_secs = 0 here, so only the extra TCP test shows it. A
+# port rule is not the cause then. "timeout" and "failed" of that test stay a blocked port.
+for case in "0.01|0|0|9|12|The TCP connection opens, but no TLS answer" "0.01|0|0|9|timeout|TCP 443 is blocked" \
+  "0.01|0|0|9|failed|TCP 443 is blocked" "0.01|0.02|0.05|9||TLS works, but no HTTPS answer" "0.000000|0|0|9|timeout|DNS lookup timed out"; do
+  fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|28|000||${case%|*}|1.2.3.4|Connection timed out"$'\nFDAI_PROBE_DONE' >"$T/v" && fail "a timeout must fail"
+  grep -q "a.example: ${case##*|}" "$T/v" || fail "'${case%|*}' must read '${case##*|}': $(cat "$T/v")"
+done
 fdai_net_probe_verdict <<<"FDAI_PROBE|1|a.example|0|200|1.2.3.4" >/dev/null && fail "an unfinished probe must not pass"
 fdai_net_probe_verdict <<<"" >/dev/null && fail "an empty probe must not pass"
 echo "PASS probe verdicts"
@@ -106,13 +113,17 @@ echo "PASS probe host names"
 mkdir -p "$T/bin"
 cat >"$T/bin/curl" <<'MOCK'
 #!/usr/bin/env bash
-host="${*: -1}"; host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
+host="${*: -1}"
+# The TCP test uses plain HTTP to port 443: one address never opens, the other opens and stays silent.
+case "$host" in http://blocked.example:443/) printf 0.000000; exit 28 ;; http://silent.example:443/) printf 0.012345; exit 28 ;; esac
+host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
 echo x >>"$count"
-if [[ "$host" == blocked.example ]] || (( $(wc -l <"$count") < 4 )); then printf '000||0.004'; exit 28; fi
-printf '200|1.2.3.4|0.004'
+if [[ "$host" == @(blocked|silent).example ]] || (( $(wc -l <"$count") < 4 )); then printf '000||0.004|0|0|timed out | after 8001 ms'; exit 28; fi
+printf '200|1.2.3.4|0.004|0.010|0.030|'
 MOCK
+printf '#!/usr/bin/env bash\necho "1.2.3.9 STREAM blocked.example"\necho "1.2.3.9 DGRAM"\n' >"$T/bin/getent"
 printf '#!/usr/bin/env bash\nexec /bin/sleep 0.1\n' >"$T/bin/sleep"
-chmod +x "$T/bin/curl" "$T/bin/sleep"
+chmod +x "$T"/bin/*
 probe() { # probe SECONDS CHANNEL...
   local secs="$1" state; shift; state="$(mktemp -d -p "$T")"
   ( CHANNELS=("$@"); FDAI_PROBE_RETRY_SECS="$secs"
@@ -121,12 +132,57 @@ probe() { # probe SECONDS CHANNEL...
   PROBE_STATE="$state" PATH="$T/bin:$PATH" bash "$T/probe.sh"
 }
 probe 20 '1|late.example' >"$T/p"
-grep -qx 'FDAI_PROBE|1|late.example|0|200|1.2.3.4|0.004' "$T/p" || fail "an address that answers later must pass: $(cat "$T/p")"
-probe 3 '1|blocked.example' '0|late.example' >"$T/p"
-grep -q '^FDAI_PROBE|1|blocked.example|28|' "$T/p" || fail "a blocked address must fail: $(cat "$T/p")"
+grep -qx 'FDAI_PROBE|1|late.example|0|200|1.2.3.4|0.004|0.010|0.030|4|||' "$T/p" || fail "an address that answers later must pass: $(cat "$T/p")"
+probe 3 '1|blocked.example' '1|silent.example' '0|late.example' >"$T/p"
+grep -qE '^FDAI_PROBE\|1\|blocked.example\|28\|000\|\|0.004\|0\|0\|[0-9]+\|timeout\|1.2.3.9\|timed out \| after 8001 ms$' "$T/p" || fail "a blocked address must fail: $(cat "$T/p")"
+grep -qE '^FDAI_PROBE\|1\|silent.example\|28\|.*\|13\|1.2.3.9\|' "$T/p" || fail "an open port must show its time: $(cat "$T/p")"
 [[ "$(tail -1 "$T/p")" == FDAI_PROBE_DONE ]] || fail "the probe must end after its limit"
-grep -q -- '-w "%{http_code}|%{remote_ip}|%{time_namelookup}"' "$T/probe.sh" || fail "the probe must report the lookup time"
+grep -q -- '-w "%{http_code}|%{remote_ip}|%{time_namelookup}|' "$T/probe.sh" || fail "the probe must report the lookup time"
+grep -qE '^FDAI_PROBE_SELF\|[^|]*\|' "$T/p" || fail "the probe must name its own address: $(cat "$T/p")"
 echo "PASS probe waits for a new route"
+
+# A failed test leaves facts for the network team. They are read before the cleanup, they never change
+# the checks, and a fact that cannot be read says so.
+SPOKE_JSON="$(jq -cn --arg h "$HUB" '{id:"/subscriptions/s/resourceGroups/rg-spoke/providers/Microsoft.Network/virtualNetworks/vnet-spoke",name:"vnet-spoke",
+  addressSpace:{addressPrefixes:["10.20.0.0/24"]},dhcpOptions:{dnsServers:["10.9.0.53"]},subnets:[{name:"snet-fdai-probe",routeTable:{id:"/rt"}}],
+  virtualNetworkPeerings:[{name:"fdai-to-hub",remoteVirtualNetwork:{id:($h|ascii_upcase)},peeringState:"Connected",allowVirtualNetworkAccess:true,allowForwardedTraffic:false}]}')"
+run_probe() { # run_probe PROBE_OUTPUT [ENV=VALUE...]
+  : >"$T/calls"
+  ( PROBE_OUT="$1" LOGS_RC=0 VNET_RC=0 CREATE_RC=0; shift; for kv in "$@"; do declare "$kv"; done
+    NET_HUB_VNET_ID="$HUB" EGRESS_MODE=udr FDAI_PROBE_RETRY_SECS=-59
+    fdai_net_hub_json() { echo "(AuthorizationFailed) no read" >&2; return 1; }
+    sleep() { :; }
+    az() { echo "$*" >>"$T/calls"; case "$*" in
+      "container create"*) [[ "$CREATE_RC" == 0 ]] || { echo "(ServiceUnavailable) no capacity" >&2; return 1; } ;;
+      "container logs"*) [[ "$LOGS_RC" == 0 ]] || { echo "(ContainerNotReady) wait" >&2; return 1; }; printf '%s' "$PROBE_OUT" ;;
+      "container show"*) echo '{"ipAddress":{"ip":"10.20.0.196"},"containers":[{"instanceView":{"currentState":{"state":"Terminated","exitCode":0},"events":[{"name":"Pulled","message":"ok\nline"}]}}]}' ;;
+      "network vnet show"*) [[ "$VNET_RC" == 0 ]] || { echo "(Denied) read" >&2; return 1; }; echo "$SPOKE_JSON" ;;
+      "network route-table show"*) echo '{"name":"rt-spoke","routes":[{"addressPrefix":"0.0.0.0/0","nextHopType":"VirtualAppliance","nextHopIpAddress":"10.9.0.4"}]}' ;;
+    esac; }
+    fdai_net_probe rg-spoke vnet-spoke koreacentral 10.20.0.0/24 aca https://hub.example.com ) >"$T/out" 2>"$T/err"
+}
+fact() { sed -n 's/^FDAI_NETWORK_EVIDENCE_JSON=//p' "$T/out" | jq -r "select(.kind == \"$1\") | $2"; }
+is() { [[ "$2" == "$3" ]] || fail "$1: want '$3', got '$2'"; }
+self=$'FDAI_PROBE_SELF|10.20.0.196|10.9.0.53\n'
+run_probe "${self}"$'FDAI_PROBE|1|a.example|28|000||0.0121|0|0|21|timeout|1.2.3.4|timed out | after \x1b[1m8001 ms\nFDAI_PROBE|1|b.example|0|200|1.2.3.5|0.004|0.010|0.030|1|||\nFDAI_PROBE_DONE' && fail "a blocked address must fail"
+is channel "$(fact channel '[.host,.stage,.ip,.attempts,.dns_ms,.tcp_ms,.tls_ms,.error]|@csv')" $'"a.example","tcp","1.2.3.4",21,13,,,"timed out after [1m8001 ms"\n"b.example","ok","1.2.3.5",1,4,10,30,""'
+is self "$(fact probe '.addresses[0]+" "+.dns_servers[0]')" "10.20.0.196 10.9.0.53"
+is "FDAI peering" "$(fact peering 'select(.side=="fdai")|"\(.name) \(.state) \(.vnet_access) \(.forwarded_traffic)"')" "fdai-to-hub Connected true false"
+is "hub peering" "$(fact peering 'select(.side=="hub")|"\(.unread) \(.error)"')" "true (AuthorizationFailed) no read"
+is route "$(fact route '.table+" "+.routes[0].prefix+" "+.routes[0].next_hop')" "rt-spoke 0.0.0.0/0 10.9.0.4"
+is vnet "$(fact vnet '.ranges[0]+" "+.dns_servers[0]')" "10.20.0.0/24 10.9.0.53"
+is container "$(fact container '"\(.address) \(.state) \(.exit_code) \(.events[0])"')" "10.20.0.196 Terminated 0 Pulled: ok line"
+is "failed checks" "$(sed -n 's/^FDAI_NETWORK_CHECK_JSON=//p' "$T/out" | jq -r 'select(.status=="fail").id' | sort -u)" channel:a.example
+(( $(grep -n 'container show' "$T/calls" | cut -d: -f1) < $(grep -n 'container delete' "$T/calls" | cut -d: -f1) )) || fail "the facts must be read before the cleanup"
+run_probe "${self}"$'FDAI_PROBE|1|a.example|0|200|1.2.3.4|0.01|0.02|0.03|1|||\nFDAI_PROBE_DONE' || fail "a working network must pass"
+grep -q EVIDENCE "$T/out" && fail "a passed test needs no facts"
+run_probe "" LOGS_RC=1 VNET_RC=1 && fail "a container without output must fail"
+is "logs error" "$(fact container .logs_error)" "(ContainerNotReady) wait"
+is "unread VNet" "$(fact vnet '"\(.unread) \(.error)"')" "true (Denied) read"
+run_probe "" CREATE_RC=1 && fail "a container that cannot start must fail"
+grep -q 'could not start: (ServiceUnavailable)' "$T/err" || fail "the start error is hidden: $(cat "$T/err")"
+[[ -n "$(fact peering .side)" ]] || fail "a container that cannot start needs the facts too"
+echo "PASS facts of a failed test"
 
 # A helper used before its definition fails only at run time, so compare line numbers.
 for pair in "deploy-console-azure.sh ensure_subnet_nsg_id" "deploy-lifecycle-hub-azure.sh ensure_hub_subnet_nsg_id"; do

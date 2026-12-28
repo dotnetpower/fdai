@@ -492,6 +492,8 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .launch-blocked li { display: flex; flex-wrap: wrap; gap: 2px 12px; padding: 8px 0; border-top: 1px solid var(--setup-rule); font-size: 13px; line-height: 1.5; }
 .launch-blocked strong { flex: 0 1 220px; min-width: 0; font-family: var(--setup-mono); overflow-wrap: anywhere; }
 .launch-blocked span { flex: 1 1 220px; min-width: 0; color: var(--setup-muted); overflow-wrap: anywhere; }
+#network-test-evidence .failure-handoff-head { margin-bottom: 8px; }
+#network-test-evidence-text { max-height: 320px; word-break: keep-all; overflow-wrap: anywhere; }
 .launch-ask { padding: 12px 14px; border: 1px solid var(--setup-rule-strong); border-radius: 8px; background: var(--setup-bg); }
 .launch-ask p { color: var(--setup-text); }
 .launch-ask > .launch-buttons { margin-top: 12px; }

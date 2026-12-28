@@ -57,6 +57,8 @@ const DETAILS: &[(&str, &str)] = &[
     ("The network check is unavailable ({}).", "네트워크 점검을 사용할 수 없습니다 ({0})."),
     ("The VNet of this installation already exists with {}, not {}. Enter {}, or choose another VNet name.", "이 설치의 VNet이 이미 {0} 대역으로 있어 {1} 대역을 사용할 수 없습니다. {2}을(를) 입력하거나 다른 VNet 이름을 사용하세요."),
     ("The VNet of this installation already exists with {}.", "이 설치의 VNet이 이미 {0} 대역으로 있습니다."),
+    ("{}: The TCP connection opens, but no TLS answer comes back.", "{0}: TCP 연결은 되지만 TLS 응답이 돌아오지 않습니다."),
+    ("{}: TLS works, but no HTTPS answer comes back.", "{0}: TLS는 정상이지만 HTTPS 응답이 돌아오지 않습니다."),
     ("No range was entered, so the installation takes {}, the first range that is free now.", "대역을 입력하지 않아 지금 비어 있는 첫 대역 {0}을(를) 사용합니다."),
     ("No range was entered, and every range in the built-in list is in use. Enter a free /24 range.", "대역을 입력하지 않았고 기본 목록의 대역이 모두 사용 중입니다. 비어 있는 /24 대역을 입력하세요."),
     ("The VNets of the subscription cannot be read, so {} was not compared with them.", "구독의 VNet을 조회할 수 없어 {0} 대역이 겹치는지 확인하지 못했습니다."),

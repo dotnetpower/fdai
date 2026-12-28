@@ -645,35 +645,76 @@ fdai_net_channels() {
   fi
 }
 
-# Script that runs inside the spoke. It prints "FDAI_PROBE|required|host|curl_exit|http|ip|dns_secs"
-# lines. curl ends with 28 for a DNS timeout and for a blocked port; only dns_secs = 0 tells them apart.
+# Script that runs inside the spoke. It prints one "FDAI_PROBE_SELF|addresses|dns_servers" line, then
+# "FDAI_PROBE|required|host|curl_exit|http|ip|dns_secs|tcp_secs|tls_secs|attempts|tcp|address|error".
+# curl ends with 28 when DNS, the TCP connection or the TLS answer never came. Only dns_secs = 0 shows
+# the first. curl also reports tcp_secs = 0 when TCP connects and TLS stalls, so a failed address gets
+# its own TCP test with plain HTTP: "tcp" is the time in ms, "timeout", "failed", or empty when it was
+# not tested.
 # Seconds that a required address may stay unreachable. A new peering and route can need more than a
 # minute before they carry traffic, so an early timeout is not proof of a blocked channel.
 FDAI_PROBE_RETRY_SECS="${FDAI_PROBE_RETRY_SECS:-180}"
 fdai_net_probe_script() {
   local req host
-  echo 'c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}" "https://$1/" 2>/dev/null; }'
-  echo 'p() { end=$((SECONDS + $3)); while :; do o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
-  # An optional address does not decide the result, so it gets less time.
+  cat <<'PROBE'
+c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}" "https://$1/" 2>/dev/null; }
+t() {
+  s="$(curl -s -o /dev/null --connect-timeout 8 -m 9 -w "%{time_connect}" "http://$1:443/" 2>/dev/null)"; k=$?; s="${s/[.,]/}"
+  while [ "${s#0}" != "$s" ]; do s="${s#0}"; done
+  if [ -n "$s" ]; then echo "$(((s + 999) / 1000))"; elif [ "$k" = 28 ]; then echo timeout; else echo failed; fi
+}
+p() {
+  l="$3"; [ "$1" = 1 ] || l=$((l / 3))
+  end=$((SECONDS + l)); n=0; tcp=""; addr=""
+  while :; do n=$((n + 1)); o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done
+  case "$r" in 7|28) tcp="$(t "$2")"; addr="$(timeout 5 getent ahostsv4 "$2" 2>/dev/null | head -n 1)"; addr="${addr%% *}" ;; esac
+  e="${o#*|*|*|*|*|}"
+  echo "FDAI_PROBE|$1|$2|$r|${o%"|$e"}|$n|$tcp|$addr|${e//$'\n'/ }"
+}
+self="" dns="" ip=""
+while read -r a b x; do case "$a" in '|--') ip="$b" ;; /32) [ "$b $x" = "host LOCAL" ] && case ",$self,127.0.0.1," in *",$ip,"*) ;; *) self="${self:+$self,}$ip" ;; esac ;; esac; done 2>/dev/null </proc/net/fib_trie
+while read -r a b x; do [ "$a" = nameserver ] && dns="${dns:+$dns,}$b"; done 2>/dev/null </etc/resolv.conf
+echo "FDAI_PROBE_SELF|$self|$dns"
+PROBE
+  # An optional address does not decide the result, so p gives it a third of the time.
   fdai_net_channels "$@" | while IFS='|' read -r req host; do
-    printf 'p %q %q %s &\n' "$req" "$host" "$(( req == 1 ? FDAI_PROBE_RETRY_SECS : FDAI_PROBE_RETRY_SECS / 3 ))"
+    printf 'p %q %q %q &\n' "$req" "$host" "$FDAI_PROBE_RETRY_SECS"
   done
   echo 'wait; echo FDAI_PROBE_DONE'
 }
 
+# Name the step where a probe stopped: ok, dns-name, dns-timeout, tcp, tls-silent, http-silent, tls or other.
+#   fdai_net_probe_stage CURL_EXIT DNS_SECS TLS_SECS TCP
+fdai_net_probe_stage() {
+  local zero='^0*([.,]0*)?$'
+  case "$1" in
+    0) echo ok ;;
+    6) echo dns-name ;;
+    7) echo tcp ;;
+    28)
+      if [[ -n "$2" && "$2" =~ $zero ]]; then echo dns-timeout
+      elif [[ ! "$3" =~ $zero ]]; then echo http-silent
+      elif [[ "$4" =~ ^[0-9]+$ ]]; then echo tls-silent
+      else echo tcp; fi ;;
+    35|51|58|60) echo tls ;;
+    *) echo other ;;
+  esac
+}
+
 # Turn probe output on stdin into check lines. Returns 1 when a required channel is not proven.
 fdai_net_probe_verdict() {
-  local out tag req host rc http ip dns status detail failed=0
+  local out tag req host rc http ip dns tls tcp status detail failed=0
   out="$(cat)"
-  while IFS='|' read -r tag req host rc http ip dns; do
+  while IFS='|' read -r tag req host rc http ip dns _ tls _ tcp _; do
     [[ "$tag" == "FDAI_PROBE" ]] || continue
-    [[ "$rc" == 28 && "$dns" =~ ^0([.,]0+)?$ ]] && rc=dns-timeout
-    case "$rc" in
-      0) status=pass detail="${host}: DNS, TCP 443 and TLS work (HTTP ${http}, ${ip})." ;;
-      6) status=fail detail="${host}: DNS name does not resolve from the spoke." ;;
+    case "$(fdai_net_probe_stage "$rc" "$dns" "$tls" "$tcp")" in
+      ok) status=pass detail="${host}: DNS, TCP 443 and TLS work (HTTP ${http}, ${ip})." ;;
+      dns-name) status=fail detail="${host}: DNS name does not resolve from the spoke." ;;
       dns-timeout) status=fail detail="${host}: DNS lookup timed out from the spoke." ;;
-      7|28) status=fail detail="${host}: TCP 443 is blocked or timed out from the spoke." ;;
-      35|51|58|60) status=fail detail="${host}: TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection." ;;
+      tcp) status=fail detail="${host}: TCP 443 is blocked or timed out from the spoke." ;;
+      tls-silent) status=fail detail="${host}: The TCP connection opens, but no TLS answer comes back." ;;
+      http-silent) status=fail detail="${host}: TLS works, but no HTTPS answer comes back." ;;
+      tls) status=fail detail="${host}: TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection." ;;
       *) status=fail detail="${host}: HTTPS failed (curl exit ${rc})." ;;
     esac
     [[ "$status" == "fail" && "$req" != "1" ]] && { status=warn; detail+=" This channel is optional."; }
@@ -687,10 +728,80 @@ fdai_net_probe_verdict() {
   return "$failed"
 }
 
+# Print one fact about a failed test for the network team. A fact is not a check: it never changes the
+# result or the number of failed checks. Takes jq arguments; the last one builds the object.
+fdai_net_fact() {
+  local fact
+  fact="$(jq -cn "$@" 2>/dev/null)" && [[ -n "$fact" ]] && echo "FDAI_NETWORK_EVIDENCE_JSON=${fact}"
+  return 0
+}
+
+# One short printable line of a command message.
+fdai_net_one_line() { tr '\n\r\t|' '    ' | LC_ALL=C tr -cd '[:print:]' | sed 's/  */ /g; s/^ //; s/ $//' | cut -c1-200; }
+
+# Facts from the output of the probe: the container's own addresses, and how each address ended.
+fdai_net_probe_facts() {
+  local tag req host rc http ip dns connect tls tries tcp addr error
+  while IFS='|' read -r tag req host rc http ip dns connect tls tries tcp addr error; do
+    case "$tag" in
+      FDAI_PROBE_SELF) fdai_net_fact --arg ip "$req" --arg dns "$host" '{kind:"probe", addresses:($ip | split(",")), dns_servers:($dns | split(","))}' ;;
+      FDAI_PROBE)
+        [[ "$tcp" =~ ^[0-9]+$ ]] && connect="" || tcp="${tcp//[^a-z]/}"
+        fdai_net_fact --arg host "$host" --arg req "$req" --arg rc "$rc" --arg http "$http" --arg ip "${ip:-$addr}" --arg tries "$tries" \
+          --arg dns "$dns" --arg connect "$connect" --arg tls "$tls" --arg tcp "$tcp" --arg error "$(fdai_net_one_line <<<"$error")" \
+          --arg stage "$(fdai_net_probe_stage "$rc" "$dns" "$tls" "$tcp")" '
+          def ms: (sub(","; ".") | tonumber? // 0) as $s | if $s > 0 then ($s * 1000 | ceil) else null end;
+          {kind:"channel", host:$host, required:($req == "1"), stage:$stage, curl_exit:$rc, http:$http, ip:$ip,
+            attempts:($tries | tonumber? // null), dns_ms:($dns | ms), tcp_ms:($tcp | tonumber? // ($connect | ms)), tls_ms:($tls | ms), error:$error}' ;;
+    esac
+  done
+}
+
+# Facts from Azure that explain a failed probe. Reads only. A fact that cannot be read says so.
+#   fdai_net_azure_facts RG VNET SUBNET CONTAINER [LOGS_ERROR]
+fdai_net_azure_facts() {
+  local rg="$1" vnet="$2" subnet="$3" name="$4" logs_error="${5:-}" err json hub table
+  local peer='def to($id): select((.remoteVirtualNetwork.id // "" | ascii_downcase) == ($id | ascii_downcase));
+    [$v.virtualNetworkPeerings[]? | to($id)][0] as $p | if $p == null then {kind:"peering", side:$side, missing:true}
+    else {kind:"peering", side:$side, name:$p.name, state:$p.peeringState, vnet_access:$p.allowVirtualNetworkAccess, forwarded_traffic:$p.allowForwardedTraffic} end'
+  local unread='{kind:$kind, side:$side, unread:true, error:$error}'
+  err="$(mktemp)"
+  if json="$(az network vnet show -g "$rg" -n "$vnet" -o json --only-show-errors 2>"$err")" && jq -e .id >/dev/null 2>&1 <<<"$json"; then
+    fdai_net_fact --argjson v "$json" '{kind:"vnet", name:$v.name, ranges:$v.addressSpace.addressPrefixes, dns_servers:($v.dhcpOptions.dnsServers // [])}'
+    if [[ -n "$NET_HUB_VNET_ID" ]]; then
+      fdai_net_fact --argjson v "$json" --arg id "$NET_HUB_VNET_ID" --arg side fdai "$peer"
+      if hub="$(fdai_net_hub_json 2>"$err")" && jq -e . >/dev/null 2>&1 <<<"$hub"; then
+        fdai_net_fact --argjson v "$hub" --arg id "$(jq -r .id <<<"$json")" --arg side hub "$peer"
+      else
+        fdai_net_fact --arg kind peering --arg side hub --arg error "$(fdai_net_one_line <"$err")" "$unread"
+      fi
+    fi
+    table="$(jq -r --arg s "$subnet" 'first(.subnets[]? | select(.name == $s) | .routeTable.id) // empty' <<<"$json")"
+    if [[ -z "$table" ]]; then
+      [[ "$EGRESS_MODE" != "udr" ]] || fdai_net_fact --arg s "$subnet" '{kind:"route", subnet:$s, missing:true}'
+    elif json="$(az network route-table show --ids "$table" -o json --only-show-errors 2>"$err")" && jq -e . >/dev/null 2>&1 <<<"$json"; then
+      fdai_net_fact --argjson t "$json" --arg s "$subnet" '{kind:"route", subnet:$s, table:$t.name,
+        routes:[$t.routes[]? | {prefix:.addressPrefix, type:.nextHopType, next_hop:(.nextHopIpAddress // "")}][:5]}'
+    else
+      fdai_net_fact --arg kind route --arg side "" --arg error "$(fdai_net_one_line <"$err")" "$unread"
+    fi
+  else
+    fdai_net_fact --arg kind vnet --arg side "" --arg error "$(fdai_net_one_line <"$err")" "$unread"
+  fi
+  if json="$(az container show -g "$rg" -n "$name" -o json --only-show-errors 2>"$err")" && jq -e . >/dev/null 2>&1 <<<"$json"; then
+    fdai_net_fact --argjson c "$json" --arg logs "$(fdai_net_one_line <<<"$logs_error")" '$c.containers[0].instanceView as $i
+      | {kind:"container", address:($c.ipAddress.ip // ""), state:($i.currentState.state // $c.instanceView.state // ""), exit_code:$i.currentState.exitCode,
+        events:[($c.instanceView.events[]?, $i.events[]?) | "\(.name // ""): \(.message // "")" | gsub("[[:cntrl:]]+"; " ") | .[:160]][-5:], logs_error:$logs}'
+  else
+    fdai_net_fact --arg kind container --arg side "" --arg error "$(fdai_net_one_line <"$err")" "$unread"
+  fi
+  rm -f "$err"
+}
+
 # Test every channel from inside the spoke with a temporary container that has no public IP.
 #   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL
 fdai_net_probe() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" rc=0 start prefix="${4##*/}" err shown="" line deadline
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" read_now logs_error="" rc=0 start prefix="${4##*/}" err shown="" line deadline
   if (( prefix > 24 )); then
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
     return 1
@@ -714,7 +825,12 @@ fdai_net_probe() {
     # The last try can start just before the limit and take 15 seconds, and the logs arrive late.
     deadline=$(( SECONDS + FDAI_PROBE_RETRY_SECS + 60 ))
     while (( SECONDS < deadline )); do
-      out="$(az container logs -g "$rg" -n "$name" 2>/dev/null || true)"
+      # A failed read keeps the output that already arrived, and its reason if no later read works.
+      if read_now="$(az container logs -g "$rg" -n "$name" --only-show-errors 2>"$err")"; then
+        out="$read_now" logs_error=""
+      else
+        logs_error="$(<"$err")"
+      fi
       [[ "$out" == *FDAI_PROBE_DONE* ]] && break
       # Show each channel as soon as it answers. The last line can be incomplete, so it waits for the
       # next read. The verdict below prints every channel again and decides the result.
@@ -730,6 +846,11 @@ fdai_net_probe() {
   fi
   rm -f "$err"
   fdai_net_probe_verdict <<<"$out" || rc=1
+  if (( rc )); then
+    # The container and its subnet are deleted below, so the facts are read first.
+    fdai_net_probe_facts <<<"${out//$'\r'/}" || true
+    fdai_net_azure_facts "$rg" "$vnet" "$subnet" "$name" "$logs_error" || true
+  fi
   if [[ "$EGRESS_MODE" == "nat" ]]; then
     # Measured: a container in a subnet without any outbound path still reached the Internet
     # through the platform, so only a udr route makes this probe conclusive.

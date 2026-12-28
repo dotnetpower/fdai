@@ -2945,6 +2945,52 @@ test.describe("the screens of a started installation", () => {
   const blocked = failedNetwork({ job: { status: "failed" }, result: { status: "fail", matches_plan: true, checks: [blockedCheck] },
     diagnosis: { category: "network_channel_blocked", remediation: "Allow it.", remediation_ko: "허용하세요." } });
 
+  test("a failed network test shows the details for the network team and copies them", async ({ page, context }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    const host = "a-long-registry-name.koreacentral.data.registry.example.com";
+    const evidence = [
+      { kind: "probe", addresses: ["10.20.0.196"], dns_servers: ["10.9.0.53"] },
+      { kind: "channel", host: "mcr.microsoft.com", required: true, stage: "tcp", curl_exit: "28", ip: "198.51.100.7", attempts: 21, dns_ms: 13, tcp_ms: null, tls_ms: null, error: "Connection timed out after 8001 milliseconds" },
+      { kind: "channel", host, required: true, stage: "tls-silent", curl_exit: "28", ip: "198.51.100.8", attempts: 21, dns_ms: 9, tcp_ms: 12, tls_ms: null, error: "Connection timed out after 8002 milliseconds" },
+      { kind: "channel", host: "ghcr.io", required: true, stage: "ok", curl_exit: "0", ip: "198.51.100.9", attempts: 1, dns_ms: 8, tcp_ms: 13, tls_ms: 37, error: "" },
+      { kind: "vnet", name: "vnet-spoke", ranges: ["10.20.0.0/24"], dns_servers: ["10.9.0.53"] },
+      { kind: "peering", side: "fdai", name: "vnet-spoke_to_vnet-hub", state: "Connected", vnet_access: true, forwarded_traffic: true },
+      { kind: "peering", side: "hub", unread: true, error: "(AuthorizationFailed) The client does not have authorization" },
+      { kind: "route", subnet: "snet-fdai-probe", table: "rt-spoke", routes: [{ prefix: "0.0.0.0/0", type: "VirtualAppliance", next_hop: "10.9.0.4" }] },
+      { kind: "container", address: "10.20.0.196", state: "Terminated", exit_code: 0, events: [], logs_error: "" },
+    ];
+    const silent = { ...blockedCheck, id: `network:channel:${host}`, detail: `${host}: The TCP connection opens, but no TLS answer comes back.`, detail_ko: `${host}: TCP 연결은 되지만 TLS 응답이 돌아오지 않습니다.` };
+    const result = { status: "fail", matches_plan: true, tested_at: "2026-12-28T05:11:09Z", checks: [blockedCheck, silent], evidence };
+    const failed = failedNetwork({ job: { status: "failed" }, result, diagnosis: { category: "network_channel_blocked", remediation: "Allow it.", remediation_ko: "허용하세요." } });
+    const app = await fixture(page, failed);
+    const box = page.locator("#network-test-evidence"), report = page.locator("#network-test-evidence-text");
+    for (const width of [390, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      await app.open();
+      await page.locator("#locale").selectOption("ko");
+      await expect(box).toBeVisible();
+      await expect(box.locator("strong")).toHaveText("네트워크 담당자에게 전달할 상세 내용");
+      await expect(report).toContainText("출발지 대역(FDAI VNet): 10.20.0.0/24");
+      // The block follows the failed addresses, and nothing leaves the page or the block.
+      expect(await box.evaluate(node => node.previousElementSibling?.id)).toBe("network-test-blocked");
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      expect(await report.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+      // The short advice about port 443 would be wrong for the address that already connects.
+      await expect(page.locator("#network-test-help")).toHaveText("허용하세요.");
+    }
+    await page.locator("#network-copy-evidence").click();
+    await expect(page.locator("#network-copy-evidence")).toHaveText("복사됨!");
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toBe(await report.textContent());
+    await page.locator("#locale").selectOption("en");
+    await expect(report).toContainText("Search the firewall log for source 10.20.0.0/24, destination port 443");
+
+    // Without facts, or with a passed test, there is no block.
+    app.set(blocked);
+    await app.refresh();
+    await expect(box).toBeHidden();
+  });
+
   test("a failed installation can test the network again and keeps its record and its resume point", async ({ page }) => {
     const app = await fixture(page, failedNetwork());
     await app.open();

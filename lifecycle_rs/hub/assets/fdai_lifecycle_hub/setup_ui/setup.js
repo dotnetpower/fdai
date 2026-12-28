@@ -566,12 +566,97 @@
       visible: t.applies === true, running, passed: !running && outcome === "pass", canRun: t.can_run === true, recommended, labelKey, phase,
       needsAck: recommended && outcome !== "pass", testedAt: result?.tested_at || "",
       checks: result && Array.isArray(result.checks) ? result.checks : [], vnetCidr: String(result?.vnet_cidr || ""),
+      evidence: !running && outcome !== "pass" && Array.isArray(result?.evidence) ? result.evidence : [],
     };
   }
   // Addresses that the test could not reach, without the prefix of the check.
   function blockedHosts(checks) {
     const at = "network:channel:";
     return [...new Set(checks.filter(c => c.status === "fail" && String(c.id).startsWith(at)).map(c => String(c.id).slice(at.length)))];
+  }
+  // Text about a failed test that a network team can use without this page. Empty when the test left no facts.
+  function networkTestReport(net, lang) {
+    const facts = net?.evidence || [];
+    if (!facts.length) return "";
+    const L = (en, ko) => (lang === "ko" ? ko : en);
+    const all = kind => facts.filter(fact => fact.kind === kind), one = kind => all(kind)[0] || {};
+    const list = value => (Array.isArray(value) ? value.filter(Boolean).join(", ") : "");
+    const unread = fact => `${L("could not be read", "읽지 못했습니다")}${fact.error ? `: ${fact.error}` : ""}`;
+    const at = new Date(net.testedAt || NaN), clock = date => date.toISOString().slice(0, 19).replace("T", " ");
+    const time = () => {
+      const offset = -at.getTimezoneOffset(), pad = n => String(n).padStart(2, "0"), size = Math.abs(offset);
+      const local = `${clock(new Date(at.getTime() + offset * 60_000))} UTC${offset < 0 ? "-" : "+"}${pad(Math.floor(size / 60))}:${pad(size % 60)}`;
+      return offset ? `${local} (${clock(at)} UTC)` : `${clock(at)} UTC`;
+    };
+    const vnet = one("vnet"), probe = one("probe"), container = one("container"), channels = all("channel");
+    const range = list(vnet.ranges) || net.vnetCidr, address = list(probe.addresses) || container.address || "";
+    const failed = channels.filter(fact => fact.stage !== "ok"), reached = channels.filter(fact => fact.stage === "ok");
+    const stages = {
+      "dns-name": L("DNS: the name does not exist for this VNet", "DNS: 이 VNet에서 이름을 찾을 수 없음"),
+      "dns-timeout": L("DNS: no answer", "DNS: 응답 없음"),
+      tcp: L("TCP 443: the connection was not established", "TCP 443: 연결되지 않음"),
+      "tls-silent": L("TLS: TCP 443 connects, but no TLS answer comes back", "TLS: TCP 443은 연결되지만 TLS 응답이 없음"),
+      "http-silent": L("HTTPS: TLS works, but no answer comes back", "HTTPS: TLS는 정상이지만 응답이 없음"),
+      tls: L("TLS: TCP 443 connects, but TLS fails", "TLS: TCP 443은 연결되지만 TLS가 실패함"),
+    };
+    const name = fact => `${fact.host}${fact.ip ? ` (${fact.ip})` : ""}`;
+    const ms = value => (Number.isFinite(value) ? `${value} ms` : "-");
+    const onOff = value => (value === true ? L("on", "켜짐") : value === false ? L("off <- turn it on", "꺼짐 <- 켜야 합니다") : "-");
+    const lines = [L("FDAI network test: details for the network team", "FDAI 네트워크 테스트: 네트워크 담당자용 상세 내용")];
+    const add = (label, value) => { if (value) lines.push(`${label}: ${value}`); };
+    const head = title => lines.push("", `[${title}]`);
+    add(L("Test finished", "테스트 종료 시각"), Number.isNaN(at.getTime()) ? "" : time());
+    add(L("Source range (FDAI VNet)", "출발지 대역(FDAI VNet)"), range || (vnet.unread ? unread(vnet) : ""));
+    add(L("Source address (test container)", "출발지 주소(테스트 컨테이너)"), address);
+    for (const route of all("route")) {
+      const to = (route.routes || []).map(r => `${r.prefix} -> ${[r.type, r.next_hop].filter(Boolean).join(" ")}`).join(", ") || L("no routes", "경로 없음");
+      add(L("Route and next hop", "경로와 다음 홉"), route.unread ? unread(route)
+        : route.missing ? L(`the subnet ${route.subnet} has no route table`, `서브넷 ${route.subnet}에 라우팅 테이블이 없습니다`) : `${to} (${route.table})`);
+    }
+    const dns = list(probe.dns_servers) || list(vnet.dns_servers);
+    add(L("DNS servers", "DNS 서버"), dns && `${dns}${vnet.dns_servers && !vnet.dns_servers.length ? L(" (Azure default)", " (Azure 기본값)") : ""}`);
+
+    const other = net.checks.filter(check => ["fail", "unverified"].includes(check.status) && !blockedHosts([check]).length);
+    if (failed.length) head(L("Failed addresses, destination port 443", "연결하지 못한 주소, 목적지 포트 443"));
+    failed.forEach((fact, i) => {
+      lines.push(`${i + 1}. ${name(fact)}${fact.required ? "" : L(", optional", ", 선택")}`,
+        `   ${stages[fact.stage] || L(`HTTPS: failed (curl exit ${fact.curl_exit})`, `HTTPS: 실패(curl 종료 코드 ${fact.curl_exit})`)}`,
+        `   ${L("Attempts", "시도")} ${fact.attempts ?? "-"} | DNS ${ms(fact.dns_ms)} | TCP ${ms(fact.tcp_ms)} | TLS ${ms(fact.tls_ms)}`);
+      if (fact.error) lines.push(`   ${L("Error", "오류")}: ${fact.error}`);
+    });
+    if (reached.length) lines.push(`${L("Reached", "연결된 주소")}: ${reached.map(name).join(", ")}`);
+    if (other.length) {
+      head(L("Other failed checks", "그 밖에 실패한 검사"));
+      for (const check of other) lines.push(`- ${(lang === "ko" && check.detail_ko) || check.detail || check.label || check.id}`);
+    }
+    if (all("peering").length) head(L("VNet peering", "VNet 피어링"));
+    for (const peer of all("peering")) {
+      const side = peer.side === "hub" ? L("Hub side", "허브 쪽") : L("FDAI side", "FDAI 쪽");
+      lines.push(`- ${side}: ${peer.unread ? unread(peer) : peer.missing ? L("no peering to the other VNet", "상대 VNet으로 가는 피어링이 없습니다")
+        : `${peer.name}, ${peer.state}, ${L("VNet access", "VNet 액세스")} ${onOff(peer.vnet_access)}, ${L("forwarded traffic", "전달된 트래픽 허용")} ${onOff(peer.forwarded_traffic)}`}`);
+    }
+    if (all("container").length && (container.unread || container.logs_error || !channels.length)) {
+      head(L("Test container", "테스트 컨테이너"));
+      lines.push(container.unread ? unread(container) : `${container.state || "-"}${container.exit_code == null ? "" : `, ${L("exit code", "종료 코드")} ${container.exit_code}`}`);
+      for (const event of container.events || []) lines.push(`- ${event}`);
+      if (container.logs_error) lines.push(`${L("Log error", "로그 오류")}: ${container.logs_error}`);
+    }
+
+    const has = (...names) => failed.some(fact => names.includes(fact.stage));
+    head(L("What to check", "확인할 내용"));
+    if (!channels.length) lines.push(L("- No address was tested, because the test container gave no result. This does not show a blocked firewall. See the errors above.",
+      "- 테스트 컨테이너가 결과를 내지 못해 주소를 테스트하지 못했습니다. 방화벽이 막았다는 뜻은 아닙니다. 위의 오류를 확인하세요."));
+    if (has("tcp", "tls-silent", "http-silent", "tls", "other")) lines.push(L(`- Search the firewall log for source ${range || address}, destination port 443, in the 15 minutes before the test finished.`,
+      `- 방화벽 로그에서 출발지 ${range || address}, 목적지 포트 443을 테스트 종료 전 15분 범위로 검색하세요.`));
+    if (has("tcp")) lines.push(
+      L("- No record: the traffic probably does not reach the firewall. Check the peering, the next hop and the security groups on the path. A default deny rule of the firewall may not write a log, so check that too.", "- 기록이 없으면 트래픽이 방화벽까지 가지 못했을 가능성이 큽니다. 피어링, 다음 홉, 경로의 보안 그룹(NSG)을 확인하세요. 방화벽의 기본 차단 규칙은 기록을 남기지 않을 수 있으니 함께 확인하세요."),
+      L("- Denied: allow the whole source range, not only one subnet of it, to the failed addresses on TCP 443.", "- 차단 기록이 있으면 실패한 주소로 가는 TCP 443을 허용하세요. 서브넷 하나가 아니라 출발지 대역 전체를 허용해야 합니다."),
+      L("- Allowed, but no connection: check the address translation (SNAT) for this source range and the return route to it.", "- 허용 기록이 있는데도 연결되지 않으면 이 출발지 대역의 주소 변환(SNAT)과 돌아오는 경로를 확인하세요."));
+    if (has("tls-silent", "http-silent", "tls")) lines.push(L("- TCP 443 connects, so a port rule alone does not fix these addresses. Check the URL or application filter, exclude the addresses from TLS inspection, and check the packet size (MTU) on the path.",
+      "- TCP 443이 연결된 주소는 포트 규칙만으로 해결되지 않습니다. URL 필터나 애플리케이션 필터를 확인하고, 주소를 TLS 검사 대상에서 제외하고, 경로의 패킷 크기(MTU)를 확인하세요."));
+    if (has("dns-name", "dns-timeout")) lines.push(L("- DNS: check that the DNS servers above answer this source range and that port 53 (UDP and TCP) to them is open.",
+      "- DNS: 위의 DNS 서버가 이 출발지 대역에 응답하는지, 서버로 가는 53번 포트(UDP, TCP)가 열려 있는지 확인하세요."));
+    return lines.join("\n");
   }
   // The network list of a reviewed plan, with the address range that the passed test already created.
   function withTestedVnetRange(wl, vnetCidr) {
@@ -995,7 +1080,7 @@
     networkTestFixFirst: "Correct the setup first", networkTestLive: "Steps and log",
     networkTestApprove: "Confirm and start the test",
     networkTestAsk: (rg, sub) => `This creates network resources and a temporary container in the resource group ${rg} under the subscription ${sub}. It can incur cost.`,
-    copyFirewall: "Copy firewall addresses", copyBlocked: "Copy blocked addresses", copyForNetworkTeam: "Copy for the network team", downloadExcel: "Download Excel",
+    copyFirewall: "Copy firewall addresses", copyBlocked: "Copy blocked addresses", networkDetailTitle: "Details for the network team", copyNetworkDetail: "Copy the details", copyForNetworkTeam: "Copy for the network team", downloadExcel: "Download Excel",
     dryRunHelp: "Checks the deployment plan, permissions and policies without a change in Azure.",
     dryRunStart: "Start the dry run", dryRunAgain: "Run again", dryRunClean: "No problem · 0 Azure changes", dryRunStale: "Inputs changed since the last run",
     deployHeading: "Deployment", deployOpen: "Deploy", deployAnyway: "Deploy anyway",
@@ -1564,7 +1649,7 @@
     networkTestFixFirst: "설정을 먼저 고치세요", networkTestLive: "진행 단계와 로그",
     networkTestApprove: "확인하고 테스트 시작",
     networkTestAsk: (rg, sub) => `구독 ${sub}의 리소스 그룹 ${rg}에 네트워크 리소스와 임시 컨테이너를 만듭니다. 비용이 발생할 수 있습니다.`,
-    copyFirewall: "방화벽 주소 복사", copyBlocked: "막힌 주소 복사", copyForNetworkTeam: "담당자용 복사", downloadExcel: "엑셀 다운로드",
+    copyFirewall: "방화벽 주소 복사", copyBlocked: "막힌 주소 복사", networkDetailTitle: "네트워크 담당자에게 전달할 상세 내용", copyNetworkDetail: "상세 내용 복사", copyForNetworkTeam: "담당자용 복사", downloadExcel: "엑셀 다운로드",
     dryRunHelp: "Azure를 바꾸지 않고 배포 계획, 권한, 정책을 미리 확인합니다.",
     dryRunStart: "드라이런 시작", dryRunAgain: "다시 실행", dryRunClean: "문제 없음 · Azure 변경 0건", dryRunStale: "마지막 실행 뒤에 입력이 바뀌었습니다",
     deployHeading: "실제 배포", deployOpen: "배포 시작", deployAnyway: "그래도 배포",
@@ -3445,10 +3530,12 @@
     // A failure of the earlier inputs does not describe the plan that is on the page now.
     const diag = net.running || net.passed || blockers.length || net.labelKey === "networkTestStale" ? null : test.diagnosis;
     const diagText = diag ? ((locale === "ko" && diag.remediation_ko) || diag.remediation || "") : "";
+    // A port rule is not enough for an address that already accepts the TCP connection.
+    const pastPort = net.evidence.some(fact => fact.required && ["tls-silent", "http-silent", "tls"].includes(fact.stage));
     const help = !resume ? text(net.recommended ? "networkTestHelpRecommended" : "networkTestHelpOptional")
       : net.passed ? after.passed(resume) : after.help(resume);
     setText("network-test-help", !net.canRun ? text("networkTestNeedsLive") : blockers.length ? text("networkTestBlocked")
-      : resume && diag?.category === "network_channel_blocked" ? after.blocked : diagText || help);
+      : resume && diag?.category === "network_channel_blocked" && !pastPort ? after.blocked : diagText || help);
     $("network-test-help").hidden = net.running || (net.passed && !resume);
     renderNetworkTestSteps(net.running ? test : null);
     const viewKey = JSON.stringify([locale, net.labelKey, checks]);
@@ -3464,6 +3551,10 @@
       }));
     }
     $("network-test-blocked").hidden = !$("network-test-blocked").childElementCount;
+    const report = blockers.length ? "" : networkTestReport(net, locale);
+    $("network-test-evidence").hidden = !report;
+    // An unchanged text is left alone, so that a refresh keeps the scroll position and the selection.
+    if ($("network-test-evidence-text").textContent !== report) $("network-test-evidence-text").textContent = report;
     const tally = [["pass", "checkPass"], ["warn", "checkWarn"], ["fail", "checkFail"], ["unverified", "checkUnverified"]]
       .filter(([value]) => count(value) > 0).map(([value, name]) => `${text(name)} ${count(value)}`).join(" · ");
     const results = $("network-test-results");
@@ -7929,6 +8020,7 @@
   onClick("replan", async () => { if (await replan("replan")) $("review-heading").focus(); });
   for (const id of ["expired-edit", "launch-edit", "network-test-edit", "prereq-edit", "recovery-edit"]) onClick(id, () => navigateToStep(2));
   onClick("copy-network-handoff", () => copyWithFeedback("copy-network-handoff", $("network-test-handoff-code").textContent));
+  onClick("network-copy-evidence", () => copyWithFeedback("network-copy-evidence", $("network-test-evidence-text").textContent, "copiedCmd"));
   onClick("network-copy-blocked", () => copyWithFeedback("network-copy-blocked", blockedHosts(networkTestView(status.network_test).checks).join("\n"), "copiedCmd"));
   for (const id of ["network-copy-firewall", "network-copy-handoff"]) {
     onClick(id, () => copyWithFeedback(id, launchWhitelist ? buildWhitelistHandoffText(launchWhitelist, locale === "ko") : "", "copiedCmd"));
@@ -9015,7 +9107,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, failureTitle, withButtonName, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestReport, withTestedVnetRange, networkTestSteps, failureTitle, withButtonName, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;
