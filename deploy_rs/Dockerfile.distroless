@@ -219,7 +219,9 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
 FROM ${RUST_BASE_IMAGE} AS code-analyzer-builder
 WORKDIR /src/tools/fdai-code-analyzer
 COPY tools/fdai-code-analyzer ./
-RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
+# Its own registry cache: this stage runs at the same time as the service build, and Cargo's lock does
+# not reach another build container.
+RUN --mount=type=cache,id=fdai-cargo-registry-code-analyzer,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-code-analyzer-target,target=/analyzer-target,sharing=locked \
     set -eu; \
     CARGO_TARGET_DIR=/analyzer-target cargo build --release --locked -p analyzer-cli --bin fdai-code-analyzer; \
