@@ -1563,7 +1563,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
     crate::hub_bootstrap_ai_model::push_network_rows(
         input,
         (subnet_pe, &subnets.pe_subnet_cidr),
-        &dns_rg,
+        dns_rg,
         (&app_source_en, &app_source_ko),
         &mut private_endpoints,
         &mut rules,
