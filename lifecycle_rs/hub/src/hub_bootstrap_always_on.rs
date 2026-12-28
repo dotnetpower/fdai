@@ -196,7 +196,7 @@ pub(super) fn handle_bind_hub_entra(
             }
         },
         _ => {
-            next.install_target = String::from("lifecycle-hub");
+            next.select_install_target("lifecycle-hub");
             next
                 .effective_resource_group_for("container-apps", &next.region, active_sub_id.as_deref())
                 .0
@@ -215,7 +215,7 @@ pub(super) fn handle_bind_hub_entra(
         .get("execute_live")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    next.install_target = String::from("lifecycle-hub");
+    next.select_install_target("lifecycle-hub");
     next.hub_app_name = Some(app_name.clone());
     next.hub_entra_tenant_id = Some(tid.clone());
     next.hub_entra_client_id = Some(cid.clone());

@@ -413,6 +413,7 @@ fn check_label(id: &str) -> (String, String) {
         "node-size" => ("AKS node size", "AKS 노드 크기"),
         "release" => ("Release and images", "릴리스와 이미지"),
         "image" => ("Container image", "컨테이너 이미지"),
+        "owner" => ("Resources of FDAI", "FDAI 리소스와 겹침"),
         "locks" => ("Resource locks", "리소스 잠금"),
         "tools" => ("Tools on this computer", "이 컴퓨터의 도구"),
         "dns-zones" => ("Existing private DNS zones", "기존 프라이빗 DNS 영역"),

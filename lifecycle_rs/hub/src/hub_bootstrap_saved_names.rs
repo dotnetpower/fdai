@@ -66,6 +66,13 @@ pub(super) fn attach(s: &mut BootstrapSessionState, hub: &LifecycleHubState, che
     };
     if s.restored_checkpoint.is_none() {
         restore(s, true);
+    } else if s.install_target == "lifecycle-hub" {
+        // The names in the file belong to FDAI, so a retained Hub plan keeps its own names and region.
+        let region = s.region.clone();
+        s.select_install_target("console");
+        restore(s, true);
+        s.select_install_target("lifecycle-hub");
+        s.region = region;
     }
 }
 
