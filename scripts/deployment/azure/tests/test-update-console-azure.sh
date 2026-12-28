@@ -708,6 +708,8 @@ case "$1" in
     jq -n --arg core "$DG_CORE" --arg ops "$DG_OP" --arg web "$DG_WEB" '{release_version:"1.10.0", registry:"pubfdai.azurecr.io",
       images:{"core-control-plane":$core, "operator-service":$ops, "console-v1":$web}}' ;;
   verify-image-signatures)
+    echo "HELPER_HUB: ${FDAI_RELEASE_HUB_URL:-none}" >> "$MOCK_LOG"
+    [[ "${MOCK_UNREADABLE_SIGNATURE:-0}" == "0" ]] || { echo "Could not read the signature of x: 'registry.example.com' did not answer (timeout)." >&2; exit 1; }
     [[ "${MOCK_BAD_SIGNATURE:-0}" == "0" ]] || { echo "the image has no signature" >&2; exit 1; }
     case "$4" in
       fdai-pgvector@*) [[ "${MOCK_DB_SIGNED:-1}" == "1" ]] || exit 1
@@ -730,6 +732,10 @@ grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-console-v1@${
   || { echo "FAIL: the signature must be copied without a tag" >&2; exit 1; }
 [[ "$(grep -nE 'verify-image-signatures 1|acr import' "$MOCK_LOG" | head -1)" == *verify-image-signatures* ]] \
   || { echo "FAIL: the signature must be checked before the copy" >&2; exit 1; }
+grep -q "HELPER_HUB: https://" "$MOCK_LOG" || { echo "FAIL: the check needs the Release Hub address" >&2; exit 1; }
+! signed_update MOCK_UNREADABLE_SIGNATURE=1 || { echo "FAIL: an unreadable signature must stop the update" >&2; exit 1; }
+grep -q "^ERROR: .* could not be read, so nothing was copied. .*'registry.example.com' did not answer (timeout)" "$TMPDIR_TEST/signed.out" \
+  || { cat "$TMPDIR_TEST/signed.out" >&2; echo "FAIL: the error must name the address and the reason" >&2; exit 1; }
 for refused in MOCK_BAD_SIGNATURE=1 MOCK_HELPER_VERBS=; do
   ! signed_update "$refused" || { echo "FAIL: ${refused}: the update must stop" >&2; exit 1; }
   ! grep -qE "acr import|containerapp update" "$MOCK_LOG" || { echo "FAIL: ${refused}: something was changed" >&2; exit 1; }

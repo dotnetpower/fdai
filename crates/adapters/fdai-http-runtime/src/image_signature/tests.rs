@@ -132,7 +132,60 @@ async fn the_signature_is_read_from_the_registry() -> Result<(), String> {
     // A firewall that opens the registry but not its storage host: the message names the closed one.
     let host = registry(true, false).await?;
     let closed = verify_images(&host, &image(IMAGE), RELEASE_SIGNER).await;
-    assert!(matches!(&closed, Err((_, SignatureError::Unreachable(host))) if host == "127.0.0.1:1"), "{closed:?}");
+    assert!(matches!(&closed, Err((_, SignatureError::Unreachable(host, reason))) if host == "127.0.0.1:1" && !reason.is_empty()), "{closed:?}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_blocked_registry_is_read_through_the_release_hub() -> Result<(), String> {
+    let image = |digest: &str| [(String::from("fdai-core-control-plane"), String::from(digest))];
+    let source = registry(true, true).await?;
+    // The Hub hands over what the registry has, and a broken Hub hands over something else.
+    let hub = |changed: bool| {
+        let source = source.clone();
+        async move {
+            let listener = crate::tokio::net::TcpListener::bind("127.0.0.1:0").await.map_err(|e| e.to_string())?;
+            let address = format!("http://{}", listener.local_addr().map_err(|e| e.to_string())?);
+            let path = format!("{RELAY_PATH}{{repository}}/{{digest}}");
+            let app = Router::new().route(&path, get(move |Path((repository, digest)): Path<(String, String)>| async move {
+                let mut answer = relay_signatures(&source, &repository, &digest).await.unwrap_or_default();
+                if changed {
+                    answer["signatures"][0]["bundle"] = Value::from(STANDARD.encode(b"{}"));
+                }
+                answer.to_string()
+            }));
+            crate::tokio::spawn(async move { crate::axum::serve(listener, app).await });
+            Ok::<_, String>(address)
+        }
+    };
+    let good = hub(false).await?;
+    let found = verify_images_with("127.0.0.1:1", Some(&good), &image(IMAGE), RELEASE_SIGNER).await;
+    assert_eq!(found, Ok(BTreeMap::from([(String::from(IMAGE), String::from(SIGNATURE))])));
+    // The Hub is only a messenger: the signature must still belong to the image and to the signer.
+    for (digest, signer) in [(OTHER_IMAGE, RELEASE_SIGNER), (IMAGE, "https://example.com/other")] {
+        let refused = verify_images_with("127.0.0.1:1", Some(&good), &image(digest), signer).await;
+        assert!(matches!(refused, Err((_, SignatureError::Invalid(_)))), "{refused:?}");
+    }
+    let bad = hub(true).await?;
+    let refused = verify_images_with("127.0.0.1:1", Some(&bad), &image(IMAGE), RELEASE_SIGNER).await;
+    assert!(matches!(refused, Err((_, SignatureError::Invalid(_)))), "{refused:?}");
+    // Without a Hub, and with one that doesn't answer, the message names the registry.
+    for hub in [None, Some("http://127.0.0.1:2")] {
+        let closed = verify_images_with("127.0.0.1:1", hub, &image(IMAGE), RELEASE_SIGNER).await;
+        assert!(matches!(&closed, Err((_, SignatureError::Unreachable(host, _))) if host == "127.0.0.1:1"), "{closed:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn curl_reads_what_the_built_in_client_reads() -> Result<(), String> {
+    let host = registry(true, true).await?;
+    let source = Registry::new(&host);
+    source.through_curl.store(true, Ordering::Relaxed);
+    let found = source.check("fdai-core-control-plane", IMAGE, RELEASE_SIGNER).await;
+    assert_eq!(found, Ok(String::from(SIGNATURE)));
+    let refused = get_with_curl("http://127.0.0.1:1/", "*/*", Some("t")).await;
+    assert!(matches!(&refused, Some(Err(reason)) if reason.starts_with("curl: (")), "{:?}", refused.map(|r| r.map(|a| a.status)));
     Ok(())
 }
 

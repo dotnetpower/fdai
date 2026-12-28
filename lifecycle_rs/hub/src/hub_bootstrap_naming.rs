@@ -1140,7 +1140,7 @@ pub fn resolve_planned_resources_with_network(
                     "Private Endpoint subnet",
                     "Private Endpoint 서브넷",
                     String::from("snet-fdai-pe"),
-                    build_for("subnet_pe", "subnet", "subnet", "db", "pri", "", false),
+                    build_for("subnet_pe", "subnet", "subnet", "pe", "pri", "", false),
                     None,
                 ));
             }

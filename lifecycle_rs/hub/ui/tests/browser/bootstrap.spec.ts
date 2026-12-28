@@ -2005,6 +2005,67 @@ test("the hub connection check is sent with the names that the operator entered"
   });
 });
 
+test("abbreviations in the naming card produce an organization's names without manual edits", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await expect(page.locator("#naming-abbr")).toBeHidden();
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("acme");
+  await expect(page.locator("#naming-abbr")).toBeVisible();
+  for (const [id, code] of [["#tc-subnet", "sbn"], ["#tc-pe", "pe"], ["#tc-psc", "ps"], ["#tc-storage", "sa"]]) await page.locator(id).fill(code);
+  await page.locator("#naming-disclosure > summary").click();
+  const name = (key: string) => page.locator(`#naming-preview-body input[data-resource-key="${key}"]`);
+  for (const [key, value] of [
+    ["subnet_aca", "acme-fdai-sbn-app-pri"], ["subnet_pe", "acme-fdai-sbn-pe-pri"], ["pe_acr", "acme-fdai-pe-acr"], ["pe_key_vault", "acme-fdai-pe-kv"],
+    ["pe_file", "acme-fdai-pe-file"], ["pe_acr_psc", "acme-fdai-ps-acr"], ["pe_key_vault_psc", "acme-fdai-ps-kv"], ["pe_file_psc", "acme-fdai-ps-file"],
+    ["storage_account", "acmefdaisa"],
+  ]) await expect(name(key)).toHaveValue(value);
+  await expect(page.locator("#naming-reset-overrides")).toBeHidden();
+  await page.locator("#open-naming-abbr-btn").click();
+  await expect(page.locator("#tc-acr")).toBeVisible();
+});
+
+test("a changed abbreviation in one name can be used for all names of that type", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("acme");
+  await page.locator("#naming-disclosure > summary").click();
+  const name = (key: string) => page.locator(`#naming-preview-body input[data-resource-key="${key}"]`);
+  const offer = page.locator(".naming-abbr-offer");
+
+  // Another change than the abbreviation gives no offer.
+  await name("pe_key_vault").fill("acme-fdai-pep-vault");
+  await name("pe_key_vault").blur();
+  await expect(offer).toHaveCount(0);
+
+  await name("pe_acr").fill("acme-fdai-pe-acr");
+  await name("pe_acr").blur();
+  await expect(offer).toContainText('"pep" to "pe"');
+  await offer.getByRole("button", { name: "Only this name" }).click();
+  await expect(offer).toHaveCount(0);
+  await expect(name("pe_file")).toHaveValue("acme-fdai-pep-file");
+
+  await name("pe_file").fill("acme-fdai-pe-file");
+  await name("pe_file").blur();
+  await offer.getByRole("button", { name: "Use for all" }).click();
+  await expect(offer).toHaveCount(0);
+  await expect(page.locator("#tc-pe")).toHaveValue("pe");
+  await name("pe_file").blur();
+  await expect(name("pe_ai")).toHaveValue("acme-fdai-pe-ai");
+  await expect(name("pe_key_vault")).toHaveValue("acme-fdai-pep-vault");
+  // Only the name that no rule makes stays a manual edit.
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#hub-vnet-id").fill(hubVnetId);
+  await page.locator("#egress-next-hop-ip").fill("10.9.0.4");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.payload.naming).toMatchObject({ type_codes: { pe: "pe" }, overrides: { pe_key_vault: "acme-fdai-pep-vault" } });
+  expect(Object.keys(app.posts[0].body.payload.naming.overrides)).toEqual(["pe_key_vault"]);
+});
+
 test("the operator can name both sides of the peering", async ({ page }) => {
   const app = await fixture(page, idle());
   await app.open();

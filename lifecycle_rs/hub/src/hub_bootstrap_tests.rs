@@ -898,7 +898,7 @@ async fn enterprise_naming_covers_all_aca_aks_resources_custom_templates_and_pre
     assert_eq!(aca_map.get("resource_group"), Some(&"acme-fdai-rg"));
     assert_eq!(aca_map.get("vnet"), Some(&"acme-fdai-vnet"));
     assert_eq!(aca_map.get("subnet_aca"), Some(&"acme-fdai-snet-app-pri"));
-    assert_eq!(aca_map.get("subnet_pe"), Some(&"acme-fdai-snet-db-pri"));
+    assert_eq!(aca_map.get("subnet_pe"), Some(&"acme-fdai-snet-pe-pri"));
     assert_eq!(aca_map.get("log_analytics"), Some(&"acme-fdai-log"));
     assert_eq!(aca_map.get("aca_env"), Some(&"acme-fdai-cae"));
     assert_eq!(aca_map.get("ca_console"), Some(&"acme-fdai-ca-web"));

@@ -291,6 +291,30 @@ names '[]' '(ResourceNotFound) no VNet' || true; expect fdai-peering-name pass
 names '[]' '(AuthorizationFailed) denied' || true; expect fdai-peering-name unverified
 echo "PASS peering names"
 
+# Hub v0.2.29 and older named the endpoint subnet after the database. A rerun must keep it.
+old_subnet() { # <subnets json>
+  SUBNETS="$1" bash -c 'source "$1"; az() { printf "%s" "$SUBNETS"; }; fdai_net_database_named_subnet rg vnet acme-fdai-snet-pe-pri 10.1.0.64/26 || echo none' _ "$SD/lib/network-egress.sh"
+}
+db='{"name":"acme-fdai-snet-db-pri","addressPrefix":"10.1.0.64/26","delegations":[]}'
+[[ "$(old_subnet "[$db]")" == "acme-fdai-snet-db-pri" ]] || { echo "FAIL old endpoint subnet is kept"; exit 1; }
+[[ "$(old_subnet "[${db/\"addressPrefix\":\"10.1.0.64\/26\"/\"addressPrefixes\":[\"10.1.0.64\/26\"]}]")" == "acme-fdai-snet-db-pri" ]] || { echo "FAIL old endpoint subnet with a range list"; exit 1; }
+[[ "$(old_subnet "[$db,{\"name\":\"acme-fdai-snet-pe-pri\"}]")" == none ]] || { echo "FAIL the named subnet wins"; exit 1; }
+[[ "$(old_subnet "[${db/10.1.0.64/10.1.0.128}]")" == none && "$(old_subnet "[${db/snet-db/snet-app}]")" == none && "$(old_subnet "")" == none ]] || { echo "FAIL a subnet of another use is not taken"; exit 1; }
+echo "PASS old endpoint subnet"
+
+# Some subscriptions refuse every public IP until a feature is registered.
+nat() { # <what public-ip create prints>
+  ANSWER="$1" SUB_ID=sub-1 EGRESS_MODE=nat bash -ec 'source "$1"; EGRESS_MODE=nat
+    az() { case "$*" in *"nat gateway show"*) return 1 ;; *"public-ip create"*) [[ -z "$ANSWER" ]] || { echo "$ANSWER" >&2; return 1; } ;; *"nat gateway create"*) echo CREATED ;; esac; }
+    fdai_net_ensure_egress rg vnet region; echo "ARGS ${EGRESS_SUBNET_ARGS[*]}"' _ "$SD/lib/network-egress.sh" 2>&1
+}
+[[ "$(nat "")" == $'CREATED\nARGS --nat-gateway ng-vnet' ]] || fail "nat gateway: $(nat "")"
+out="$(nat "ERROR: not registered for feature Microsoft.Network/AllowBringYourOwnPublicIpAddress required")" && fail "a refused public IP must stop"
+[[ "$out" == *"ERROR: not registered"*"HANDOFF_BEGIN (azure_provider_admin)"*'--name AllowBringYourOwnPublicIpAddress --subscription "sub-1"'* && "$out" != *CREATED* ]] || fail "public IP handoff: $out"
+out="$(nat "ERROR: PublicIPCountLimitReached")" && fail "a public IP error must stop"
+[[ "$out" == *PublicIPCountLimitReached* && "$out" != *HANDOFF* && "$out" != *CREATED* ]] || fail "other public IP error: $out"
+echo "PASS public IP feature"
+
 # Without rights on the hub, the zone link command must reach the operator, also on a later run.
 SUB_ID=sub-spoke LINKS=""
 az() { case "$*" in *"link vnet list"*) printf '%s\n' "$LINKS" ;; *"link vnet create"*) return 1 ;; esac; }

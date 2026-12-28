@@ -515,9 +515,23 @@ fdai_net_ensure_peering() {
   return 1
 }
 
+# Some subscriptions, mostly Microsoft-internal ones, may create a public IP only after this feature is
+# registered. The registration changes the subscription, so its owner decides.
+fdai_net_public_ip_handoff() {
+  local sub="${SUB_ID:-${SUBSCRIPTION_ID:-}}"
+  {
+    echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---"
+    echo "# Run as Azure Subscription Contributor or Owner. Repeat the second command until it prints Registered:"
+    echo "az feature register --namespace Microsoft.Network --name AllowBringYourOwnPublicIpAddress --subscription \"${sub}\""
+    echo "az feature show --namespace Microsoft.Network --name AllowBringYourOwnPublicIpAddress --subscription \"${sub}\" --query properties.state -o tsv"
+    echo "az provider register --namespace Microsoft.Network --subscription \"${sub}\" --wait"
+    echo "--- FDAI_PRIVILEGED_HANDOFF_END ---"
+  } >&2
+}
+
 # Create the egress path for VNet $2 and set EGRESS_SUBNET_ARGS for its workload subnets.
 fdai_net_ensure_egress() {
-  local rg="$1" vnet="$2" region="$3" rt="rt-$2" nat="ng-$2" pip="pip-ng-$2" current
+  local rg="$1" vnet="$2" region="$3" rt="rt-$2" nat="ng-$2" pip="pip-ng-$2" current err
   EGRESS_SUBNET_ARGS=()
   declare -F az_tag_args_for_component >/dev/null && az_tag_args_for_component "network"
   case "$EGRESS_MODE" in
@@ -534,12 +548,27 @@ fdai_net_ensure_egress() {
       ;;
     nat)
       if ! az network nat gateway show -g "$rg" -n "$nat" >/dev/null 2>&1; then
-        az network public-ip create -g "$rg" -n "$pip" -l "$region" --sku Standard --allocation-method Static ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+        if ! err="$(az network public-ip create -g "$rg" -n "$pip" -l "$region" --sku Standard --allocation-method Static ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none --only-show-errors 2>&1)"; then
+          printf '%s\n' "$err" >&2
+          [[ "$err" == *AllowBringYourOwnPublicIpAddress* ]] && fdai_net_public_ip_handoff
+          return 1
+        fi
         az network nat gateway create -g "$rg" -n "$nat" -l "$region" --public-ip-addresses "$pip" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
       fi
       EGRESS_SUBNET_ARGS=(--nat-gateway "$nat")
       ;;
   esac
+}
+
+# fdai_net_database_named_subnet <resource group> <vnet> <endpoint subnet> <its range>
+# Until Hub v0.2.29 the naming rule for Container Apps put "db" into the name of the Private Endpoint subnet.
+# Print that subnet when it exists and the new one does not: two subnets cannot share the range.
+fdai_net_database_named_subnet() {
+  local names
+  names="$(az network vnet subnet list -g "$1" --vnet-name "$2" -o json 2>/dev/null | jq -r --arg want "$3" --arg range "$4" '
+    if any(.[]; .name == $want) then empty
+    else first(.[] | select((.addressPrefix == $range or ((.addressPrefixes // []) | index($range))) and (.name | test("db"; "i")) and ((.delegations // []) | length) == 0) | .name) end' 2>/dev/null || true)"
+  [[ -n "$names" ]] && printf '%s' "$names"
 }
 
 # Build the spoke before any workload exists. Order matters: a workload created before its route

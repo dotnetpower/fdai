@@ -549,6 +549,18 @@ fn classify_lifecycle_agent_route<'a>(method: &Method, path: &'a str) -> Option<
     }
 }
 
+/// `/v1/catalog/image-signatures/<repository>/sha256:<64 hex digits>`: signatures of published images.
+fn is_image_signature_path(path: &str) -> bool {
+    path.strip_prefix(crate::image_signature::RELAY_PATH).and_then(|rest| rest.split_once('/')).is_some_and(
+        |(repository, digest)| {
+            is_valid_download_segment(repository)
+                && digest.strip_prefix("sha256:").is_some_and(|hex| {
+                    hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+                })
+        },
+    )
+}
+
 fn is_release_hub_service_read_route(method: &Method, path: &str) -> bool {
     matches!(*method, Method::GET | Method::HEAD)
         && (path.starts_with("/v1/catalog/") || path == "/v2/" || path.starts_with("/v2/"))
@@ -810,7 +822,8 @@ pub async fn enforce_hub_remote_auth_principal(
                     | "/v1/downloads/manifest"
                     | "/v1/downloads/manifest.sig"
                     | "/v1/downloads/checksums.txt"
-            ) || is_safe_download_path);
+            ) || is_safe_download_path
+                || is_image_signature_path(path));
         // Installations report themselves without an account, so the Hub never treats a report as proof.
         let is_public_intake = *method == Method::POST
             && matches!(path, "/v1/deployment-requests" | "/v1/installation-reports");
@@ -1502,6 +1515,11 @@ mod tests {
 
         assert_eq!(check(&policy, viewer(), Method::GET, "/v1/catalog", true), None);
         assert_eq!(check(&policy, viewer(), Method::HEAD, "/v1/catalog/export", true), None);
+        let digest = format!("sha256:{}", "a".repeat(64));
+        assert!(is_image_signature_path(&format!("/v1/catalog/image-signatures/fdai-console-v1/{digest}")));
+        for path in ["fdai-console-v1", "../fdai-console-v1/sha256:aa", "a/b/c", &format!("a%2fb/{digest}"), &format!("a/{digest}/x")] {
+            assert!(!is_image_signature_path(&format!("/v1/catalog/image-signatures/{path}")), "{path}");
+        }
         assert_eq!(check(&policy, person("other", "Named@Example.com"), Method::GET, "/v1/catalog", true), None);
         for (method, path) in [
             (Method::POST, "/v1/releases/1.0.0/publish"),

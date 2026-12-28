@@ -690,8 +690,10 @@ without this check.
   its signature. An update copies the signature for an earlier installation. If there is no signature, they show a
   note and continue, because the digest already names the exact image.
 - **Network:** The machine that runs `fdai-hub` reads the signatures over HTTPS from
-  `crfdairh2610release.azurecr.io` and `crfdairh2610release.koreacentral.data.azurecr.io`. If your firewall
-  blocks one of them, the installation stops, and the message names the address to allow.
+  `crfdairh2610release.azurecr.io` and `crfdairh2610release.koreacentral.data.azurecr.io`. If it can't reach them,
+  it tries again with `curl`, which uses the proxy and the certificates of the machine, and then reads the
+  signatures through the Release Hub. It checks them the same way in each case. Only when nothing answers does the
+  installation stop, and the message names the address to allow and the reason.
 - **Lifecycle Agent:** The agent does the same check and copy before an update. The signed upgrade plan already
   names each image by its digest. For this reason, an agent that can't reach these addresses writes a warning to
   its log and continues, but it refuses a missing or wrong signature.
