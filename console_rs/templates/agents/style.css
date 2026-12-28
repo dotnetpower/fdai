@@ -2883,7 +2883,7 @@
       background: color-mix(in srgb, var(--cs-accent) 65%, var(--cs-hairline));
     }
     .ag-obs-spark-bar.is-delta {
-      background: var(--sig-sre);
+      background: var(--sig-live);
     }
     .ag-obs-toggle-hint {
       font-size: 12px;
@@ -4590,4 +4590,56 @@
       .ag-org-svg { min-width: 1000px; }
       .ag-obs-lane { min-width: 0; max-width: 100%; white-space: normal; }
       .ag-org-svg-wrap.cs-zoom-host { overflow-x: auto !important; }
+    }
+
+    /* Agent screens on the shared parts: numbers, one toolbar, content. Details open in the shared drawer. */
+    /* The page scrolls as one, so the numbers on top never squeeze the content. The debate view keeps its own panes. */
+    .main-canvas[data-layout-tier] .panel-view[data-parts]:is([data-panel-id="agents"], [data-panel-id="pantheon"], [data-panel-id="agent-activity"]:not(:has(#actPaneDeliberations:not([hidden])))):not([hidden]) { display: block; overflow-y: auto; padding: 14px 20px 84px; }
+    .main-canvas[data-layout-tier] .panel-view[data-parts]:is([data-panel-id="agents"], [data-panel-id="pantheon"], [data-panel-id="agent-activity"]:not(:has(#actPaneDeliberations:not([hidden])))) > * { display: block; height: auto; overflow: visible; border: 0; background: none; box-shadow: none; }
+    .main-canvas[data-layout-tier] .panel-view[data-parts] .ag-org-split { display: grid; }
+    .panel-view[data-parts] .ag-act-shell:has(#actPaneDeliberations:not([hidden])) > .ag-toolbar { padding: 8px 14px; margin: 0; }
+    .panel-view[data-parts] .ag-const-grid:not([hidden]), .panel-view[data-parts] .ag-org-canvas-col > .ag-org-svg-wrap, .panel-view[data-parts] .ag-table-pane:not([hidden]) { border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius); background: var(--cs-card); overflow: hidden; }
+    .panel-view[data-parts] .ag-obs-strip { margin-bottom: 10px; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius); background: var(--cs-card); }
+    .panel-view[data-parts] .ag-act-3pane:not([hidden]) { height: auto; min-height: 0; border: 1px solid var(--cs-hairline); border-radius: var(--cs-radius); overflow: clip; }
+    @media (min-width: 761px) {
+      .panel-view[data-parts] .ag-act-3pane .wb-col-list { position: sticky; top: 0; align-self: start; height: auto; max-height: calc(100vh - 170px); }
+    }
+    .panel-view[data-parts] .ag-act-3pane .ag-swim-wrap { height: auto; overflow: visible; padding-bottom: 20px; }
+    .panel-view[data-parts] .ag-obs-details, .panel-view[data-parts] .ag-tj-source-bar { margin-top: 10px; }
+    .panel-view[data-parts] .ag-obs-details > .ag-obs-strip { margin: 0; }
+    .panel-view[data-parts] .ag-tj-source-bar { border: 0; background: none; padding: 4px 2px; }
+    .panel-view[data-parts] .fp-chips { display: flex; flex-wrap: wrap; align-items: center; }
+    .panel-view[data-parts] .ag-figures { margin-bottom: var(--fp-gap); }
+    .panel-view[data-parts] .ag-figures[hidden] { display: none; }
+    .panel-view[data-parts] .ag-toolbar { margin-bottom: 10px; }
+    .panel-view[data-parts] .ag-toolbar > .is-end { margin-left: auto; }
+    .panel-view[data-parts] .ag-toolbar .search-wrap { flex: 0 1 220px; min-width: 180px; }
+    .panel-view[data-parts] .ag-const-grid { grid-template-columns: 262px minmax(0, 1fr); }
+    .panel-view[data-parts] .ag-org-split { grid-template-columns: minmax(0, 1fr); gap: var(--fp-gap); border: 0; background: none; box-shadow: none; overflow: visible; }
+    .panel-view[data-parts] .ag-org-canvas-col { min-width: 0; }
+    .panel-view[data-parts] #actGuideStrip { margin: 0 0 10px; }
+    .ag-soft-meta { font-size: 12px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+    .ag-owns-row { display: grid; grid-template-columns: 28px minmax(200px, 1fr) minmax(0, 1.6fr); align-items: center; gap: 12px; cursor: pointer; }
+    .ag-owns-main { display: grid; gap: 2px; min-width: 0; font-size: 14px; }
+    .ag-owns-does { font-size: 12px; color: var(--cs-text-soft); }
+    .ag-owns-areas { display: flex; flex-wrap: wrap; gap: 5px; }
+    .ag-tag-chip.is-hit { border-color: var(--cs-accent); color: var(--cs-accent); }
+    .ag-tj-metrics:empty, .ag-tj-facts:empty, .ag-tj-phases[hidden] { display: none; }
+    .ag-tj-phases { grid-template-columns: repeat(auto-fit, minmax(80px, 1fr)); }
+    .ag-tj-step-say, .ag-tj-step-todo { margin: 0; font-size: 13px; color: var(--cs-text); }
+    .ag-tj-step-todo strong { color: var(--cs-text-soft); font-weight: 600; margin-right: 4px; }
+    .ag-obs-cycle-row { grid-template-columns: 96px 100px minmax(0, 1fr) 82px; cursor: pointer; }
+    .ag-dr-hash { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0; }
+    @media (max-width: 760px) {
+      .ag-owns-row { grid-template-columns: 28px minmax(0, 1fr); }
+      .ag-owns-areas { grid-column: 2; }
+      .ag-obs-cycle-row { grid-template-columns: 70px 70px minmax(0, 1fr); }
+      .panel-view[data-parts] .ag-const-grid { grid-template-columns: minmax(0, 1fr); }
+      .panel-view[data-parts] .ag-toolbar > .is-end { margin-left: 0; }
+    }
+    /* Phone: the order of work keeps readable bars and scrolls sideways; the agent names stay in view. */
+    @media (max-width: 700px) {
+      [data-parts] .ag-tj-map-stage { overflow-x: auto; overscroll-behavior: contain; }
+      [data-parts] .ag-tj-plot { min-width: 520px; }
+      [data-parts] .ag-tj-lane-labels { position: sticky; left: 0; z-index: 2; background: var(--cs-card); }
     }

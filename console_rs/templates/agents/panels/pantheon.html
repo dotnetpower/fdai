@@ -1,7 +1,7 @@
-<section class="panel-view" data-panel-id="pantheon" data-hub-root="pantheon" data-panel-title="역할 · 담당 영역" data-panel-summary="15개 에이전트의 협력 구조, 담당 리소스 유형 및 승인·실행 권한 분리 현황" hidden>
+<section class="panel-view" data-panel-id="pantheon" data-parts data-hub-root="pantheon" data-panel-title="역할 · 담당 영역" data-panel-summary="15개 에이전트의 협력 구조, 담당 리소스 유형 및 승인·실행 권한 분리 현황" hidden>
   <section class="ag-org-split" aria-label="15개 에이전트 3개 운영 분기 협력 구조도 및 역할 상세">
     <div class="ag-org-canvas-col">
-      <div class="ag-unified-bar">
+      <div class="fp-toolbar ag-toolbar">
         <div class="ag-status-chips" role="group" aria-label="협력 분기 필터">
           <button type="button" class="ag-status-chip is-active" data-org-branch="all" aria-pressed="true"><span>전체</span><span class="stat-pill-v">15</span></button>
           <button type="button" class="ag-status-chip" data-org-branch="root" aria-pressed="false"><span>Odin 총괄</span><span class="stat-pill-v">1</span></button>
@@ -9,13 +9,12 @@
           <button type="button" class="ag-status-chip" data-org-branch="thor" aria-pressed="false"><span>Thor 관할</span><span class="stat-pill-v">4</span></button>
           <button type="button" class="ag-status-chip" data-org-branch="staff" aria-pressed="false"><span>Odin 직속 지원</span><span class="stat-pill-v">4</span></button>
         </div>
-        <div class="ag-filter-row">
           <div class="search-wrap">
             <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-            <input type="search" class="cs-input search-input" id="orgResourceSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="영역·에이전트 찾기..." aria-label="담당 영역 및 에이전트 검색">
+            <input type="search" class="cs-input search-input" id="orgResourceSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="맡은 일·에이전트 찾기..." aria-label="담당 영역 및 에이전트 검색">
             <button type="button" class="search-clear" id="orgResourceClear" aria-label="검색어 지우기" hidden>×</button>
           </div>
-          <span class="cs-status-inline" id="orgInvariantBadge" data-ut-title="15개 에이전트 38종 담당 영역 단일 소유 원칙"><span class="cs-dot" style="background:var(--sig-live)"></span>승인(Var) ≠ 실행(Thor) · 38종 전담</span>
+          <div class="ag-filter-row is-end">
           <span id="orgColPickerSlot" class="ag-col-picker-slot"></span>
           <button type="button" class="cs-btn cs-btn-sm" id="orgExportCsvBtn" data-action-surface="download" aria-label="15개 에이전트 역할 표 CSV 다운로드">역할 표 다운로드</button>
           <button type="button" class="cs-btn cs-btn-sm" id="orgExportJsonlBtn" data-action-surface="download" aria-label="15개 에이전트 담당 영역 목록 다운로드">담당 영역 다운로드</button>
@@ -166,10 +165,13 @@
       </div>
       <div class="ag-canvas-summary" id="orgCanvasSummaryCard" aria-label="선택된 에이전트 역할 요약"></div>
       <div class="ag-org-boundary-bar">
-        <span>권한 분리 원칙: 승인자(Var) ≠ 실행자(Thor) · 모든 에이전트는 중앙 이벤트 통로로만 협력합니다.</span>
-        <span id="orgSearchHint">노드를 클릭하거나 담당 영역 이름으로 검색해 담당 에이전트를 찾으세요.</span>
+        <span class="cs-status-inline" id="orgInvariantBadge"><span class="cs-dot" style="background:var(--sig-live)"></span>승인(Var) ≠ 실행(Thor)</span>
+        <span id="orgSearchHint" role="status"></span>
       </div>
     </div>
-    <aside class="wb-col-inspector" id="agOrgInspector" data-float-scrim="none" aria-label="에이전트 상세"></aside>
+    <section class="fp-card" aria-label="에이전트별 맡은 일">
+      <div class="fp-card-head"><h3>맡은 일</h3><span class="fp-count" id="orgOwnsCount">15</span></div>
+      <div class="fp-list" id="orgOwnsList"></div>
+    </section>
   </section>
 </section>
