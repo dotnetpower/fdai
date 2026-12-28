@@ -49,7 +49,12 @@ identities of the running services.
 
 ## Models
 
-The installation can use an Azure OpenAI account. Models are managed later in the Console
+The installation uses an Azure OpenAI account that already has a chat model. If the subscription has none, it creates an
+account and one chat model by default (`--ai-model auto`). `--ai-model existing` never creates one. The installer picks a
+model that the region offers and that has free quota. In a private mode the new account has a Private Endpoint and no
+public access. A failure here doesn't stop the installation. AI chat stays off until a rerun succeeds.
+
+Models are managed later in the Console
 ([Model Capability Lifecycle](../architecture/model-capability-lifecycle.md)). FDAI doesn't measure whether the quota is
 enough for your load.
 

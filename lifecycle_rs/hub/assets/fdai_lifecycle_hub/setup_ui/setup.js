@@ -304,6 +304,10 @@
       en: "This action requires the Approver role.",
       ko: "이 작업에는 Approver 역할이 필요합니다.",
     },
+    invalid_ai_model: {
+      en: "Choose whether the installation may create an AI model.",
+      ko: "설치할 때 AI 모델을 만들지 여부를 선택하세요.",
+    },
     invalid_observe_scope: {
       en: "Choose a management group, the installation subscription, or resource groups for read access.",
       ko: "읽기 권한 범위는 관리 그룹, 설치 구독, 리소스 그룹 중에서 선택하세요.",
@@ -784,6 +788,10 @@
     privateDnsAuto: "Auto-create in target resource group",
     privateDnsExisting: "Reuse existing central Private DNS RG",
     privateDnsRgLabel: "Existing Private DNS resource group",
+    aiModelLabel: "AI model for chat",
+    aiModelAuto: "Use an existing model, or create one (default)",
+    aiModelExisting: "Use an existing model only",
+    aiModelHelp: "If the subscription has no Azure OpenAI account with a chat model, the installation creates both. You pay only for the tokens you use, plus the Private Endpoint in private modes. Azure can process requests outside the installation region. If a model can't be created, the installation continues without AI chat.",
     observeScopeLabel: "Scope to grant read access",
     observeScopeMg: "Management group (default: root)",
     observeScopeSub: "Installation subscription only",
@@ -794,6 +802,7 @@
     observeRgsLabel: "Resource groups (optional)",
     observeRgsHelp: "Names in the installation subscription, separated by commas. Leave empty for the FDAI resource group only.",
     reviewTargetObserve: "Read access",
+    reviewTargetAi: "AI model for chat",
     observeReviewNote: "read roles only",
     observeRootMg: "Root management group",
     observeMgNamed: "Management group",
@@ -1285,6 +1294,10 @@
     privateDnsAuto: "대상 리소스 그룹에 자동 생성",
     privateDnsExisting: "기존 중앙 Private DNS 리소스 그룹 재사용",
     privateDnsRgLabel: "기존 Private DNS 리소스 그룹",
+    aiModelLabel: "채팅에 쓸 AI 모델",
+    aiModelAuto: "기존 모델 사용, 없으면 새로 만들기 (기본값)",
+    aiModelExisting: "기존 모델만 사용",
+    aiModelHelp: "구독에 채팅 모델이 있는 Azure OpenAI 계정이 없으면 설치할 때 계정과 모델을 함께 만듭니다. 비용은 사용한 토큰만큼 나오고, 비공개 방식에서는 Private Endpoint 비용이 더해집니다. 요청은 설치 리전 밖의 Azure에서 처리될 수 있습니다. 모델을 만들지 못해도 설치는 AI 채팅 없이 계속됩니다.",
     observeScopeLabel: "읽기 권한을 부여할 범위",
     observeScopeMg: "관리 그룹 (기본값: 루트)",
     observeScopeSub: "설치 구독만",
@@ -1295,6 +1308,7 @@
     observeRgsLabel: "리소스 그룹 (선택)",
     observeRgsHelp: "설치 구독에 있는 이름을 쉼표로 구분해 입력하세요. 비워 두면 FDAI 리소스 그룹만 사용합니다.",
     reviewTargetObserve: "읽기 권한 범위",
+    reviewTargetAi: "채팅에 쓸 AI 모델",
     observeReviewNote: "읽기 역할만",
     observeRootMg: "루트 관리 그룹",
     observeMgNamed: "관리 그룹",
@@ -2563,11 +2577,11 @@
   const DEFAULT_TYPE_CODES = {
     rg: "rg", vnet: "vnet", subnet: "snet", acr: "cr", storage: "st", share: "share",
     postgres: "psql", aks: "aks", aksnode: "rg", cae: "cae", ca: "ca", caj: "caj",
-    law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link", kv: "kv",
+    law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link", kv: "kv", oai: "oai",
   };
   const MAX_LEN_BY_KEY = {
     resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
-    key_vault: 24, pe_key_vault: 64, pe_key_vault_psc: 80, dns_link_key_vault: 80,
+    key_vault: 24, pe_key_vault: 64, pe_key_vault_psc: 80, dns_link_key_vault: 80, ai_account: 56, pe_ai: 64,
     vnet: 64, pe_file: 64, pe_file_psc: 80, pe_acr: 64, pe_acr_psc: 80, pe_postgres: 64, pe_postgres_psc: 80,
     subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
     private_dns_link: 80, dns_link_acr: 80, dns_link_postgres: 80,
@@ -2666,6 +2680,15 @@
     $("observe-resource-groups")?.setAttribute("aria-invalid", String(/resource_groups/.test(error)));
     return error;
   }
+  let aiModelTouched = false;
+  function getAiModelInput() {
+    return $("ai-model")?.value === "existing" ? "existing" : "auto";
+  }
+  function syncAiModelUi() {
+    if ($("ai-model") && !aiModelTouched && document.activeElement !== $("ai-model")) {
+      $("ai-model").value = status?.guided_profile?.ai_model || "auto";
+    }
+  }
   function formatObserveScope(source) {
     const names = source.observe_resource_groups || [];
     const scope = {
@@ -2736,11 +2759,22 @@
     const accounts = Array.isArray(status?.accounts) ? status.accounts : [];
     return JSON.stringify([targetSubscription()?.id, accounts[0]?.tenant_id, accounts[0]?.user, subscriptionOptions().map(item => item.id)]);
   }
+  // The VNet of this installation. The resource group field shows the default name for a moment while the
+  // page changes to the live plan, so a name that the naming rules generate comes from the planned names.
+  function ownVnetTarget() {
+    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
+    let group = shown("resource-group");
+    if (!rgManuallyEdited && !serverCustomResourceGroup() && getSelectedInstallTarget() !== "lifecycle-hub") {
+      const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+      group = computeClientPlannedResources(rt, "", resolveActiveRegion()).find(row => row.key === "resource_group")?.name || group;
+    }
+    return { group, vnet: shown("vnet-name") };
+  }
   // The server leaves out the saved target VNet. This also covers names that are not saved yet.
   function hubCandidates() {
-    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
+    const own = ownVnetTarget();
     return hubSearch.vnets.filter(v => !(sameText(v.subscription_id, targetSubscription()?.id) &&
-      sameText(v.resource_group, shown("resource-group")) && sameText(v.name, shown("vnet-name"))));
+      sameText(v.resource_group, own.group) && sameText(v.name, own.vnet)));
   }
   function selectedHub() {
     const id = ($("hub-vnet-id")?.value || "").trim();
@@ -2752,8 +2786,8 @@
     const key = vnetCidrErrorKey(raw);
     const hub = key || !getEgressInputs().hub_vnet_id ? undefined : selectedHub();
     if (!hub) return key ? text(key) : "";
-    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
-    const own = `/subscriptions/${targetSubscription()?.id}/resourceGroups/${shown("resource-group")}/providers/Microsoft.Network/virtualNetworks/${shown("vnet-name")}`;
+    const target = ownVnetTarget();
+    const own = `/subscriptions/${targetSubscription()?.id}/resourceGroups/${target.group}/providers/Microsoft.Network/virtualNetworks/${target.vnet}`;
     const inUse = (hub.used_ranges || []).filter(range => !sameText(range.vnet_id, own));
     const hit = overlappingRange(raw, inUse);
     if (!hit) return "";
@@ -3145,7 +3179,7 @@
     }
   }
   const UNHYPHENATED_KEYS = new Set(["acr", "storage_account", "aks_nodepool"]);
-  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "postgres"]);
+  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "ai_account", "postgres"]);
   function syncNamingFromServer() {
     const srv = status?.guided_profile?.naming;
     if (!srv || namingTouched || namingSyncedFromServer) return;
@@ -3217,7 +3251,9 @@
         return /^[a-z][a-z0-9]{0,11}$/.test(t);
       case "key_vault":
         return /^[A-Za-z](?!.*--)[A-Za-z0-9-]{1,22}[A-Za-z0-9]$/.test(t);
-      case "vnet": case "pe_file": case "pe_acr": case "pe_key_vault": case "pe_postgres":
+      case "ai_account":
+        return /^[a-z0-9][a-z0-9-]{1,54}[a-z0-9]$/.test(t);
+      case "vnet": case "pe_file": case "pe_acr": case "pe_key_vault": case "pe_ai": case "pe_postgres":
         return t.length >= (key === "vnet" ? 1 : 2) && t.length <= 64 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/.test(t);
       case "subnet_aca": case "subnet_pe": case "subnet_aks": case "pe_file_psc": case "pe_acr_psc": case "pe_key_vault_psc": case "pe_postgres_psc": case "private_dns_link": case "dns_link_acr": case "dns_link_key_vault": case "dns_link_postgres":
         return t.length >= 1 && t.length <= 80 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$/.test(t);
@@ -3394,6 +3430,11 @@
       out.push(row("pe_key_vault_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "Key Vault Private Service Connection", "Key Vault Private Service 연결", `psc-${kvRow.name}-kv`, buildFor("pe_key_vault_psc", "default", "psc", "kv", "", "", false)));
       out.push(row("dns_link_key_vault", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "Key Vault Private DNS VNet Link", "Key Vault Private DNS VNet 링크", `link-${resolvedVnet}-kv`, buildFor("dns_link_key_vault", "default", "dnslink", "kv", "", "", false)));
     }
+    if (getAiModelInput() === "auto") {
+      const aiRow = row("ai_account", "foundation", "Microsoft.CognitiveServices/accounts", "Azure OpenAI account (only if no usable one exists)", "Azure OpenAI 계정 (쓸 수 있는 계정이 없을 때만)", `oai-fdai-${regShort}${subHash ? `-${subHash}` : ""}`, buildFor("ai_account", "default", "oai", "", "", "", false));
+      out.push(aiRow);
+      if (isPrivate) out.push(row("pe_ai", "network", "Microsoft.Network/privateEndpoints", "Azure OpenAI Private Endpoint", "Azure OpenAI Private Endpoint", `pep-${aiRow.name}-ai`, buildFor("pe_ai", "default", "pe", "ai", "", "", false)));
+    }
     out.push(row("log_analytics", "observability", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `log-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
     out.push(row("app_insights", "observability", "Microsoft.Insights/components", "Application Insights", "Application Insights", `appi-fdai-console-${regShort}`, buildFor("app_insights", "default", "appi", "", "", "", false)));
     if (isAca) {
@@ -3484,6 +3525,7 @@
       console_allowed_cidrs: acceptsAllowedCidrs() ? (($("console-allowed-cidrs")?.value || "").trim() || null) : null,
       ...(egressInputError(getSelectedNetworkMode(), getEgressInputs()) ? {} : getEgressInputs()),
       ...(observeInputError(getObserveInputs()) ? {} : getObserveInputs()),
+      ai_model: getAiModelInput(),
       edition: $("edition-select")?.value || "lite-observe-alert",
       hub_app_name: ($("hub-app-name")?.value || "").trim() || null,
       naming: cfg,
@@ -4276,6 +4318,7 @@
     syncVnetFields(runtimeVal, regionVal, plannedVnetName);
     syncNetworkAccessUi();
     syncObserveUi();
+    syncAiModelUi();
     const isAca = runtimeVal === "container-apps";
     const isSelfPg = dbPlacement !== "postgres-flex";
     const defaultFixed = (isAca && isSelfPg)
@@ -4459,6 +4502,7 @@
     if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
     if ($("console-entra-app-id-field")) $("console-entra-app-id-field").hidden = isHub;
     if ($("observe-scope-field")) $("observe-scope-field").hidden = isHub;
+    if ($("ai-model-field")) $("ai-model-field").hidden = isHub;
     if ($("vnet-name-field")) $("vnet-name-field").hidden = false;
     if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = false;
     if ($("network-access-field")) $("network-access-field").hidden = false;
@@ -5475,6 +5519,10 @@
     if ($("review-observe-row")) {
       $("review-observe-row").hidden = !target.observe_scope;
       setText("review-target-observe", target.observe_scope ? formatObserveScope(target) : "-");
+    }
+    if ($("review-ai-row")) {
+      $("review-ai-row").hidden = !target.ai_model || target.install_target === "lifecycle-hub";
+      setText("review-target-ai", text(target.ai_model === "existing" ? "aiModelExisting" : "aiModelAuto"));
     }
     const estimate = formatTotalEstimate(target);
     setText("review-target-time", estimate.value);
@@ -6576,7 +6624,7 @@
       status?.guided_profile?.network_access_mode, status?.guided_profile?.egress_mode,
       status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
       status?.guided_profile?.observe_scope, status?.guided_profile?.observe_management_group,
-      status?.guided_profile?.observe_resource_groups,
+      status?.guided_profile?.observe_resource_groups, status?.guided_profile?.ai_model,
     ]);
     const queryKey = JSON.stringify([
       // A running job adds log lines all the time. They do not change the checks.
@@ -7174,6 +7222,7 @@
   for (const [id, event] of [["observe-scope", "change"], ["observe-management-group", "input"], ["observe-resource-groups", "input"]]) {
     $(id)?.addEventListener(event, () => { observeTouched = true; syncObserveUi(); renderTelemetryAndArch(); controls(); }, listenerOpts);
   }
+  $("ai-model")?.addEventListener("change", () => { aiModelTouched = true; renderTelemetryAndArch(); controls(); }, listenerOpts);
   if ($("stencil-profile-file")) {
     $("stencil-profile-file").addEventListener("change", async (ev) => {
       const file = ev.target?.files?.[0], stEl = $("stencil-file-status");
@@ -8001,6 +8050,7 @@
       default_lang: locale,
       ...commonNetworkPayload,
       ...getObserveInputs(),
+      ai_model: getAiModelInput(),
       console_entra_app_id: consoleEntraAppId || "",
       console_owner_id: consoleOwnerId || "",
       resource_tags: tagsInputVal,
@@ -8127,6 +8177,7 @@
     // The next status sets the network mode that the Hub was started with.
     if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
     if ($("observe-scope")) $("observe-scope").value = "management-group";
+    if ($("ai-model")) $("ai-model").value = "auto";
   }
   function resetClientFormState({ clearAllowedCidrs = false, clearTargetInputs = false } = {}) {
     if (clearTargetInputs) {
@@ -8147,6 +8198,7 @@
     regionManuallyEdited = false;
     networkModeTouched = false;
     observeTouched = false;
+    aiModelTouched = false;
     hubManual.vnet = hubManual.hop = false;
     consoleOwnerEdited = false;
     tagsManuallyEdited = false;

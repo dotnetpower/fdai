@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: e9163a05dec0844f4803301228873f4953a2c87e
+translation_source_sha: 09bb7ceacdae74ec3b917ae4a1d0cc7eb757d2ad
 translation_revised: 2026-12-27
 ---
 
@@ -464,10 +464,24 @@ FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을
 `AZURE_OPENAI_API_VERSION`을 설정하면, API 키를 환경 변수나 시크릿에 저장하지 않고도 스트리밍
 채팅을 사용할 수 있습니다.
 
-대상 구독에 채팅 모델이 배포된 Azure OpenAI 계정이 있으면 `deploy-console-azure.sh`가 이 작업을
-자동으로 수행합니다. 없으면 설치는 그대로 완료되고, 스크립트가 마지막 `READY` 줄 옆에 원인을 담은
-`WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만 반환합니다.
-원인을 해결한 뒤 스크립트를 다시 실행하세요.
+`deploy-console-azure.sh`가 이 작업을 자동으로 수행합니다. 대상 구독에 채팅 모델이 배포된 Azure OpenAI
+계정이 있으면 그 계정을 사용하고, 없으면 계정과 채팅 모델 하나를 만듭니다.
+
+- 모델은 리전에서 제공되고 할당량이 남은 것 중에서 고릅니다. 비용은 사용한 토큰만큼 나옵니다.
+- 배포 유형은 Global Standard이므로 설치 리전 밖의 Azure에서 요청을 처리할 수 있습니다. 데이터가
+  리전 안에 있어야 하면 `--ai-model existing`과 직접 만든 계정을 사용하세요.
+- API 키는 꺼져 있습니다. 비공개 네트워크 방식에서는 공용 접근도 끄고 Private Endpoint와
+  `privatelink.openai.azure.com` 영역을 만듭니다.
+- 새 계정은 FDAI 리소스 그룹에 만들고 태그(`fdai:component=ai-model`)를 붙입니다. 같은 구독의 다른
+  설치 환경은 이 계정을 사용하지 않습니다.
+
+계정을 만들지 않으려면 `--ai-model existing`을 지정하거나 설치 마법사에서 **기존 모델만 사용**을
+선택하세요. 계정 이름은 `--ai-account-name`으로 정할 수 있습니다.
+
+할당량이 없는 경우처럼 모델을 만들거나 연결하지 못해도 설치는 그대로 완료되고, 마지막 `READY` 줄
+옆에 원인을 담은 `WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만
+반환합니다. 원인을 해결한 뒤 스크립트를 다시 실행하세요. 모델 없이 설치한 기존 환경에서 다시
+실행해도 모델을 만듭니다.
 
 다른 구독의 계정을 쓰려면 스크립트를 실행하기 전에 `AZURE_OPENAI_ENDPOINT`를 설정하세요(필요하면
 `AZURE_OPENAI_DEPLOYMENT_NAME`도 설정합니다). 스크립트는 읽을 수 있는 모든 구독에서 해당 계정을

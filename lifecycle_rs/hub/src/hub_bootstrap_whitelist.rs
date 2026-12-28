@@ -226,7 +226,7 @@ fn derive_subnets(
     }
 }
 
-fn find_planned<'a>(rows: &'a [PlannedResourceName], key: &str) -> Option<&'a str> {
+pub(crate) fn find_planned<'a>(rows: &'a [PlannedResourceName], key: &str) -> Option<&'a str> {
     rows.iter()
         .find(|r| r.key == key)
         .map(|r| r.name.as_str())
@@ -1560,15 +1560,23 @@ pub fn build_network_whitelist_manifest_for_cloud(
             "Release Hub ACR에 fdai-pgvector:pg16이 미러링되어 있으면 오픈하지 않아도 됩니다.",
         ));
     }
+    crate::hub_bootstrap_ai_model::push_network_rows(
+        input,
+        (subnet_pe, &subnets.pe_subnet_cidr),
+        dns_rg,
+        (&app_source_en, &app_source_ko),
+        &mut private_endpoints,
+        &mut rules,
+    );
     rules.push(rule_row(
         "optional-ai-provider",
         "outbound",
         "runtime-outbound",
         &app_source_en,
         &app_source_ko,
-        "Azure OpenAI / AI Foundry (Optional T2)",
-        "Optional LLM reasoning for residual ambiguity (not needed for T0/T1)",
-        "선택 AI/LLM 추론 연동 (결정론적 T0/T1 모드만 사용 시 불필요)",
+        "Azure OpenAI / AI Foundry",
+        "AI chat and model calls to an account with a public endpoint",
+        "공용 엔드포인트가 있는 계정으로 AI 채팅과 모델 호출",
         vec![
             String::from("<account>.openai.azure.com"),
             String::from("<project>.services.ai.azure.com"),
@@ -1578,8 +1586,8 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "TCP 443",
         "optional",
         "dynamic-at-deploy",
-        "Leave blocked unless Azure OpenAI / Foundry T2 endpoints are configured.",
-        "Azure OpenAI / Foundry를 연동하지 않는다면 차단 상태를 유지하세요.",
+        "Not needed in private modes for the account that the installation creates. Open it only for another account.",
+        "비공개 방식에서 설치하면서 만든 계정에는 필요 없습니다. 다른 계정을 쓸 때만 여세요.",
     ));
     rules.push(rule_row(
         "runtime-app-insights-ingestion",

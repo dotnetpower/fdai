@@ -571,6 +571,14 @@
                     <p id="observe-scope-help" class="hint" data-i18n="observeScopeHelp">This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings &gt; Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.</p>
                     <p id="observe-scope-error" class="field-error" role="alert" hidden></p>
                   </div>
+                  <div class="field field--full" id="ai-model-field">
+                    <label class="field-label" for="ai-model" data-i18n="aiModelLabel">AI model for chat</label>
+                    <select id="ai-model" name="ai_model" aria-describedby="ai-model-help">
+                      <option value="auto" data-i18n="aiModelAuto">Use an existing model, or create one (default)</option>
+                      <option value="existing" data-i18n="aiModelExisting">Use an existing model only</option>
+                    </select>
+                    <p id="ai-model-help" class="hint" data-i18n="aiModelHelp">If the subscription has no Azure OpenAI account with a chat model, the installation creates both. You pay only for the tokens you use, plus the Private Endpoint in private modes. Azure can process requests outside the installation region. If a model can't be created, the installation continues without AI chat.</p>
+                  </div>
                   <div class="field field--full" id="console-owner-id-field">
                     <label class="field-label" for="console-owner-id" data-i18n="consoleOwnerIdLabel">Initial Console Owner</label>
                     <input id="console-owner-id" name="console_owner_id" type="text" maxlength="128" placeholder="admin@contoso.com or 00000000-0000-0000-0000-000000000000" autocomplete="off" spellcheck="false" aria-describedby="console-owner-id-help console-owner-id-status console-owner-id-error">
@@ -712,6 +720,7 @@
                         <label><span>PE Conn</span><input id="tc-psc" data-tc="psc" type="text" maxlength="10" value="psc" spellcheck="false"></label>
                         <label><span>DNS Link</span><input id="tc-dnslink" data-tc="dnslink" type="text" maxlength="10" value="link" spellcheck="false"></label>
                         <label><span>Key Vault</span><input id="tc-kv" data-tc="kv" type="text" maxlength="10" value="kv" spellcheck="false"></label>
+                        <label><span>Azure OpenAI</span><input id="tc-oai" data-tc="oai" type="text" maxlength="10" value="oai" spellcheck="false"></label>
                       </div>
                     </details>
                     <p id="naming-error" class="field-error" role="alert" hidden></p>
@@ -812,6 +821,7 @@
                 <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
                 <div class="rt-time"><dt data-i18n="reviewTargetTime">Estimated time</dt><dd><span id="review-target-time">-</span><span id="review-target-time-note" class="hint"></span></dd></div>
                 <div id="review-observe-row" class="rt-observe" hidden><dt data-i18n="reviewTargetObserve">Read access</dt><dd id="review-target-observe">-</dd></div>
+                <div id="review-ai-row" class="rt-observe" hidden><dt data-i18n="reviewTargetAi">AI model for chat</dt><dd id="review-target-ai">-</dd></div>
                 <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
                 <div id="review-policy-overrides-row" hidden><dt data-i18n="reviewPolicyOverrides">Azure Policy-derived deploy options</dt><dd><code id="review-policy-overrides" class="mono-id"></code><span class="hint" data-i18n="reviewPolicyOverridesHelp">These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.</span></dd></div>
               </dl>

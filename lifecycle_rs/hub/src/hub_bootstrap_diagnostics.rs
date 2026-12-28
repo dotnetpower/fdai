@@ -1021,6 +1021,7 @@ pub(super) async fn handle_setup_api_naming_preview(
         },
     };
     let observe = ObserveProfile::from_payload(&payload).ok().flatten().unwrap_or_else(|| guard.observe.clone());
+    let ai_model = AiModelMode::from_payload(&payload).ok().flatten().unwrap_or(guard.ai_model);
     let edition = payload
         .get("edition")
         .and_then(Value::as_str)
@@ -1034,7 +1035,7 @@ pub(super) async fn handle_setup_api_naming_preview(
         .filter(|s| !s.is_empty())
         .map(str::to_string)
         .unwrap_or_else(|| guard.effective_hub_app_name(&sel.region, active_sub_id.as_deref()));
-    let planned = resolve_planned_resources_with_network(
+    let mut planned = resolve_planned_resources_with_network(
         &sel,
         active_sub_id.as_deref(),
         explicit_rg,
@@ -1043,6 +1044,7 @@ pub(super) async fn handle_setup_api_naming_preview(
         &network_mode,
         &naming,
     );
+    ai_model.filter_planned(&mut planned);
     let effective_rg = planned
         .iter()
         .find(|r| r.key == "resource_group")
@@ -1359,7 +1361,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         deployment_mode: s.deployment_mode.clone(),
         region: s.region.clone(),
     };
-    let planned_resources = resolve_planned_resources_with_network(
+    let mut planned_resources = resolve_planned_resources_with_network(
         &sel_for_plan,
         effective_sub_id.as_deref(),
         s.resource_group.as_deref(),
@@ -1368,6 +1370,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         &s.network_access_mode,
         &s.naming,
     );
+    s.ai_model.filter_planned(&mut planned_resources);
     let effective_rg = if s.naming.is_custom_active() {
         planned_resources
             .iter()
@@ -1551,6 +1554,7 @@ pub(super) fn render_status_payload_impl(s: &BootstrapSessionState, st: &Lifecyc
         json!(s.resource_group.as_deref().is_none_or(|v| v.trim().is_empty()));
     s.egress.insert_into(&mut guided_profile);
     s.observe.insert_into(&mut guided_profile);
+    guided_profile["ai_model"] = json!(s.ai_model);
     let supported_matrix = json!({
         "install_targets": ["console", "lifecycle-hub"],
         "runtimes": ["container-apps", "aks"],

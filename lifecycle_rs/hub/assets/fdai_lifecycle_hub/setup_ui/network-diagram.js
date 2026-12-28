@@ -191,6 +191,7 @@
       pe_file: { iconName: "storage-account", title: "Azure Files", note: hubOnly ? t("Hub 상태", "Hub state") : t("PostgreSQL 데이터", "PostgreSQL data") },
       pe_acr: { iconName: "container-registry", title: "Container Registry", note: "Premium" },
       pe_key_vault: { iconName: "key-vault", title: "Key Vault", note: t("비밀값 보관", "App secrets") },
+      pe_ai: { iconName: "azure-openai", title: "Azure OpenAI", note: t("AI 채팅 모델", "AI chat model") },
       pe_postgres: { iconName: "postgresql", title: "PostgreSQL Flexible Server", note: "pgvector" },
     };
     const services = pes.map(pe => ({
