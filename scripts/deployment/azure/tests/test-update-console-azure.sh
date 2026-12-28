@@ -432,8 +432,20 @@ case "$*" in
     echo "ERROR: (ResourceNotFound) The Resource 'Microsoft.App/jobs/caj-fdai-update-migrate' was not found." >&2
     exit 1
     ;;
-  "containerapp job start "*) echo "exec-001" ;;
-  "containerapp job execution show "*) echo "Succeeded" ;;
+  "containerapp job start "*) echo x >> "$STATE_DIR/job_starts"; echo "exec-00$(wc -l < "$STATE_DIR/job_starts" | tr -d ' ')" ;;
+  "containerapp job execution show "*)
+    if [[ -n "${MOCK_JOB_IMAGE_AT_START:-}" && "$(wc -l < "$STATE_DIR/job_starts")" -lt "$MOCK_JOB_IMAGE_AT_START" ]]; then echo "Running"; else echo "Succeeded"; fi ;;
+  "rest --method GET "*"/executions/"*"/replicas"*)
+    echo '{"value":[{"properties":{"containers":[{"runningState":"Waiting","started":false,"restartCount":0}]}}]}' ;;
+  "rest --method PUT "*"/jobs/"*)
+    cat > "$STATE_DIR/last_job.json"
+    if [[ -n "${MOCK_JOB_PUT_ERROR:-}" ]]; then
+      echo x >> "$STATE_DIR/job_puts"
+      if [[ "$(wc -l < "$STATE_DIR/job_puts")" -lt 3 ]]; then echo "ERROR: ${MOCK_JOB_PUT_ERROR}" >&2; exit 1; fi
+    fi
+    touch "$STATE_DIR/job_exists"
+    [[ "$*" == *"--body @/dev/stdin"* ]] || echo "BODY_FILE_USED" >> "$MOCK_LOG"
+    ;;
   "rest --method PUT "*)
     touch "$STATE_DIR/job_exists"
     # Capture body (stdin or file) for UAMI/job inspection
@@ -1042,6 +1054,25 @@ grep -q "Rollback snapshot saved: ${snap}" <<<"$upd_out"
 ! grep -q "BODY_FILE_USED" "$MOCK_LOG"
 jq -e '.properties.configuration.secrets[0].value == "postgresql://user:pass@pg:5432/fdai"' "$STATE_DIR/last_job.json" >/dev/null
 grep -q "fdai-ledger-migrate" "$STATE_DIR/last_job.json"
+
+echo "[test] 26b. A migration job whose image pull was refused is sent and started again, any other refusal stops at once"
+: > "$MOCK_LOG"; rm -f "$STATE_DIR"/job_{puts,starts}
+MOCK_JOB_PUT_ERROR="Field 'image' is invalid with details: unable to pull image using Managed identity id" \
+  MOCK_JOB_IMAGE_AT_START=3 FDAI_ACA_JOB_START_POLLS=1 FDAI_ACA_RETRY_DELAY=0 MOCK_HEALTH_CODE=200 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes >/dev/null 2>&1 \
+  || { echo "FAIL: a refused image pull must be repeated" >&2; exit 1; }
+[[ "$(wc -l < "$STATE_DIR/job_puts")" -eq 3 && "$(wc -l < "$STATE_DIR/job_starts")" -eq 3 ]]
+[[ "$(grep -c "containerapp job stop " "$MOCK_LOG")" -eq 2 ]]
+! grep -q "BODY_FILE_USED" "$MOCK_LOG"
+: > "$MOCK_LOG"; rm -f "$STATE_DIR"/job_{puts,starts}
+if put_out="$(MOCK_JOB_PUT_ERROR="(AuthorizationFailed) the client does not have authorization" FDAI_ACA_RETRY_DELAY=0 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --yes 2>&1)"; then
+  echo "FAIL: a migration job that Azure refuses must stop the update" >&2
+  exit 1
+fi
+grep -q "AuthorizationFailed" <<<"$put_out" && grep -q "Aborting before workload rollout" <<<"$put_out"
+[[ "$(wc -l < "$STATE_DIR/job_puts")" -eq 1 && ! -f "$STATE_DIR/job_starts" ]]
+! grep -q "containerapp update" "$MOCK_LOG"
 
 # --- Test 27: --rollback <snapshot> restores previous images and verifies them ---
 echo "[test] 27. --rollback restores snapshot images with readback verification"

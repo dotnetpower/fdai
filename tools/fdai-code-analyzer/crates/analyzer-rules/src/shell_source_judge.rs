@@ -7,7 +7,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::web_handler_source_oracle::snippet_references_untrusted_bash_env;
 
@@ -24,6 +24,23 @@ pub struct ShellText<'s> {
     /// The line belongs to a here-document or to a quoted program that spans lines.
     data: Vec<bool>,
     functions: Vec<Function>,
+    /// The innermost function around each line; `None` at the top level.
+    owner: Vec<Option<usize>>,
+    /// Lines of code at the top level and in each function, without comments and data.
+    code: Vec<Vec<usize>>,
+    /// Lines that call each function.
+    called_on: Vec<Vec<usize>>,
+}
+
+/// A function whose closing brace has not been seen yet.
+struct OpenFunction {
+    indent: usize,
+    id: usize,
+    /// `foo() ( .. )` closes with a parenthesis.
+    is_subshell: bool,
+    depth: usize,
+    /// The last line that starts with a brace no deeper than the header.
+    likely_end: Option<usize>,
 }
 
 fn is_word(b: u8) -> bool {
@@ -125,6 +142,30 @@ fn expansions(text: &str) -> Vec<&str> {
     out
 }
 
+/// `text` without `${#name}` and `${#name[@]}`, which are numbers whatever the name holds.
+fn without_lengths(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(i) = rest.find("${#") {
+        let after = &rest[i + 3..];
+        let n = after.bytes().take_while(|&c| is_word(c)).count();
+        let end = after[n..].strip_prefix("[@]").or_else(|| after[n..].strip_prefix("[*]")).unwrap_or(&after[n..]);
+        match end.strip_prefix('}').filter(|_| n > 0) {
+            Some(next) => {
+                out.push_str(&rest[..i]);
+                out.push('0');
+                rest = next;
+            }
+            None => {
+                out.push_str(&rest[..i + 3]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The delimiter of a here-document that starts on this line.
 fn heredoc_delimiter(line: &str) -> Option<&str> {
     let at = line.find("<<").filter(|&i| !line[i..].starts_with("<<<"))?;
@@ -139,12 +180,17 @@ fn is_function_header(line: &str) -> bool {
     n > 0 && line[n..].starts_with("()") && line[n + 2..].trim_start().starts_with('{')
 }
 
-/// Updates the open quotes and command substitutions by one line.
-fn follow_quotes(line: &str, open: &mut Vec<u8>) {
+/// Updates the open quotes and command substitutions by one line. Returns the braces on it that
+/// open (`true`) or close (`false`) a group of commands.
+fn follow_quotes(line: &str, open: &mut Vec<u8>) -> Vec<bool> {
     let b = line.as_bytes();
+    let mut braces = Vec::new();
+    // The last byte that is not a space, while it is shell and not text.
+    let mut before = None;
     let mut i = 0usize;
     while i < b.len() {
         let top = open.last().copied();
+        let ends_word = b.get(i + 1).is_none_or(|c| c.is_ascii_whitespace() || matches!(c, b';' | b'|' | b'&' | b')' | b'>' | b'<'));
         match (b[i], top) {
             (b'\'', Some(b'\'')) | (b'"', Some(b'"')) | (b')', Some(b'(')) => {
                 open.pop();
@@ -155,11 +201,66 @@ fn follow_quotes(line: &str, open: &mut Vec<u8>) {
             (_, Some(b'"')) if b[i] != b'"' => {}
             (b'"' | b'\'', _) => open.push(b[i]),
             (b'(', Some(b'(')) => open.push(b'('),
-            (b'#', _) if i == 0 || b[i - 1].is_ascii_whitespace() => return,
+            (b'#', _) if i == 0 || b[i - 1].is_ascii_whitespace() => return braces,
+            (b'{', _) if ends_word && (i == 0 || b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b')' | b'(' | b';' | b'|' | b'&')) => braces.push(true),
+            (b'}', _)
+                if ends_word
+                    && (i == 0 || b[i - 1].is_ascii_whitespace() || matches!(b[i - 1], b';' | b'&' | b')'))
+                    && (matches!(before, None | Some(b';' | b'&' | b'}' | b')'))
+                        || ["fi", "done", "esac", "]]"].iter().any(|k| line[..i].trim_end().ends_with(k))) =>
+            {
+                braces.push(false);
+            }
             _ => {}
+        }
+        if !b.get(i).is_some_and(u8::is_ascii_whitespace) {
+            before = b.get(i).copied();
         }
         i += 1;
     }
+    braces
+}
+
+/// The name in `name() {`, `name()` or `function name {`, and what stands after it.
+fn function_header(code: &str) -> Option<(&str, &str)> {
+    let header = code.strip_prefix("function ").map(str::trim_start);
+    let text = header.unwrap_or(code);
+    let n = text.bytes().take_while(|&c| is_word(c) || matches!(c, b'-' | b':' | b'.')).count();
+    let rest = text[n..].trim_start();
+    let body = rest.strip_prefix("()").map(str::trim_start);
+    let is_header = n > 0 && (body.is_some() || header.is_some()) && {
+        let body = body.unwrap_or(rest);
+        body.is_empty() || body.starts_with(['{', '(', '#'])
+    };
+    is_header.then(|| (&text[..n], body.unwrap_or(rest)))
+}
+
+/// True when a command starts after `before`, the part of a line in front of it.
+fn is_command_position(before: &str) -> bool {
+    let mut before = before.trim_end();
+    // `LANG=C name`
+    while let Some(at) = before.rfind(char::is_whitespace).map(|i| i + 1).or((!before.is_empty()).then_some(0)) {
+        let word = &before[at..];
+        let n = word.bytes().take_while(|&c| is_word(c)).count();
+        if n == 0 || !word[n..].starts_with('=') || word[n..].starts_with("=(") || word.contains("$(") {
+            break;
+        }
+        before = before[..at].trim_end();
+    }
+    before.is_empty()
+        || before.ends_with(['(', ')', ';', '|', '&', '!', '{', '`']) && !["${", "((", "=("].iter().any(|k| before.ends_with(k))
+        || ["if", "then", "else", "do", "while", "until", "elif"].iter().any(|k| {
+            before.strip_suffix(k).is_some_and(|b| !b.bytes().last().is_some_and(|c| is_word(c) || matches!(c, b'-' | b'$')))
+        })
+}
+
+/// Offsets in `line` where the function `name` is called.
+fn calls<'t>(line: &'t str, name: &'t str) -> impl Iterator<Item = usize> + 't {
+    word_positions(line, name).filter(move |&at| {
+        let next = line.as_bytes().get(at + name.len()).copied();
+        let is_whole = next.is_none_or(|c| c.is_ascii_whitespace() || matches!(c, b';' | b'|' | b'&' | b')' | b'`' | b'<' | b'>' | b'"'));
+        is_whole && is_command_position(&line[..at])
+    })
 }
 
 /// Names looked at so far while a value is followed to where it comes from.
@@ -168,6 +269,58 @@ struct Trace {
     seen: BTreeSet<(String, Option<usize>)>,
     /// The environment and files found at run time count as outside, too.
     strict: bool,
+    /// What the person who runs the script typed does not count as outside.
+    trusts_command_line: bool,
+}
+
+impl Trace {
+    /// So many names were followed that the rest was left out.
+    fn is_cut_short(&self) -> bool {
+        self.seen.len() > 96
+    }
+}
+
+/// The tests against lists found so far, for each scope they are visible in.
+#[derive(Default)]
+struct Comparisons<'s> {
+    by_scope: BTreeMap<Option<usize>, Vec<(usize, &'s str)>>,
+    steps: usize,
+}
+
+/// Options of `curl` whose next word is their value.
+const CURL_VALUES: [&str; 40] = [
+    "--request", "--header", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--json", "--form",
+    "--form-string", "--output", "--output-dir", "--write-out", "--max-time", "--connect-timeout", "--retry", "--retry-delay",
+    "--retry-max-time", "--user", "--user-agent", "--referer", "--cookie", "--cookie-jar", "--cacert", "--capath", "--cert",
+    "--key", "--range", "--upload-file", "--dump-header", "--proto", "--proto-redir", "--proto-default", "--max-redirs", "--max-filesize",
+    "--limit-rate", "--speed-limit", "--speed-time", "--stderr", "--oauth2-bearer",
+];
+
+/// Short options of `curl` whose value is the rest of the word or the next word.
+const CURL_SHORT_VALUES: &[u8] = b"XHdFowmuAebcErTDyYCtzQP";
+
+/// Words of a request that can say where it goes. An option nobody knows is taken for a switch, so
+/// that its value counts as an address.
+fn address_words<'w>(words: &[&'w str]) -> Vec<&'w str> {
+    let is_curl = words.first() == Some(&"curl");
+    let mut out = Vec::new();
+    let mut skip = false;
+    for (i, &w) in words.iter().enumerate() {
+        if std::mem::take(&mut skip) || (i == 0 && !w.contains('$')) {
+            continue;
+        }
+        let redirect = w.trim_start_matches(|c: char| c.is_ascii_digit());
+        if redirect.starts_with(['<', '>']) {
+            skip = redirect.trim_start_matches(['<', '>']).is_empty();
+        } else if is_curl && w.starts_with("--") {
+            skip = CURL_VALUES.contains(&w);
+        } else if is_curl && w.starts_with('-') && !w.contains(['$', '"']) {
+            skip = w[1..].bytes().position(|c| CURL_SHORT_VALUES.contains(&c)) == Some(w.len() - 2);
+        } else if !is_curl || !w.starts_with('-') {
+            out.push(w);
+        }
+    }
+    out
 }
 
 impl<'s> ShellText<'s> {
@@ -176,8 +329,11 @@ impl<'s> ShellText<'s> {
         let lines: Vec<&str> = src.lines().collect();
         let mut data = vec![false; lines.len()];
         let mut functions: Vec<Function> = Vec::new();
-        let mut open_functions: Vec<(usize, usize)> = Vec::new();
+        let mut open_functions: Vec<OpenFunction> = Vec::new();
         let mut heredoc: Option<(&str, bool)> = None;
+        // Where a line that holds only one word stands last: text such as `"cat <<EOF"` has no end.
+        let ends: BTreeMap<&str, usize> =
+            lines.iter().enumerate().map(|(i, l)| (l.trim(), i)).filter(|(l, _)| !l.is_empty() && l.bytes().all(is_word)).collect();
         // Open quotes and `$(`, which go on over the end of a line.
         let mut open: Vec<u8> = Vec::new();
         for (i, &line) in lines.iter().enumerate() {
@@ -192,11 +348,9 @@ impl<'s> ShellText<'s> {
                 open.clear();
             }
             data[i] = open.last() == Some(&b'\'');
-            follow_quotes(line, &mut open);
-            if data[i] {
-                continue;
-            }
-            if let Some(end) = heredoc_delimiter(line).filter(|_| !line.trim_start().starts_with('#')) {
+            let in_text = open.last() == Some(&b'"');
+            let braces = follow_quotes(line, &mut open);
+            if let Some(end) = heredoc_delimiter(line).filter(|end| !data[i] && !line.trim_start().starts_with('#') && ends.get(end).is_some_and(|&at| at > i)) {
                 // The body runs as shell when it is fed to one or written to a script.
                 let is_shell = line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '_'))
                     .any(|w| matches!(w, "bash" | "sh" | "ssh" | "eval") || w.ends_with(".sh"));
@@ -205,68 +359,176 @@ impl<'s> ShellText<'s> {
             }
             let code = line.trim();
             let indent = line.len() - line.trim_start().len();
-            let header = code.strip_prefix("function ").unwrap_or(code);
-            let name = &header[..header.bytes().take_while(|&c| is_word(c) || matches!(c, b'-' | b':' | b'.')).count()];
-            let is_header = !name.is_empty()
-                && (header[name.len()..].trim_start().starts_with("()") || code.starts_with("function "));
-            if is_header {
-                functions.push(Function { name: name.to_owned(), from: i, to: i });
-                if !code.ends_with('}') {
-                    open_functions.push((indent, functions.len() - 1));
+            if let Some((name, body)) = function_header(code).filter(|_| !in_text && !data[i]) {
+                // An earlier function next to this one has ended, whatever the count of braces says.
+                while let Some(f) = open_functions.pop_if(|f| f.indent >= indent && f.likely_end.is_some()) {
+                    functions[f.id].to = f.likely_end.unwrap_or(i - 1);
                 }
-            } else if code.starts_with('}') || code.starts_with(')') {
-                while let Some(&(at, f)) = open_functions.last().filter(|o| o.0 >= indent) {
-                    functions[f].to = i;
+                functions.push(Function { name: name.to_owned(), from: i, to: i });
+                let is_subshell = body.starts_with('(');
+                if !(is_subshell && code.ends_with(')')) {
+                    open_functions.push(OpenFunction { indent, id: functions.len() - 1, is_subshell, depth: 0, likely_end: None });
+                }
+            }
+            if let Some(f) = open_functions.last_mut().filter(|f| functions[f.id].from + 1 == i && f.depth == 0) {
+                f.is_subshell |= code.starts_with('(');
+            }
+            for opens in braces {
+                let Some(f) = open_functions.last_mut() else { break };
+                f.depth = if opens { f.depth + 1 } else { f.depth.saturating_sub(1) };
+                if f.depth == 0 && !f.is_subshell {
+                    functions[f.id].to = i;
                     open_functions.pop();
-                    if at == indent {
-                        break;
+                }
+            }
+            if let Some(f) = open_functions.last_mut().filter(|f| !in_text && !data[i] && indent <= f.indent) {
+                if f.is_subshell && code.starts_with(')') {
+                    functions[f.id].to = i;
+                    open_functions.pop();
+                } else if code.starts_with('}') {
+                    f.likely_end = Some(i);
+                }
+            }
+        }
+        for f in open_functions {
+            functions[f.id].to = f.likely_end.unwrap_or(lines.len());
+        }
+        let mut owner = vec![None; lines.len()];
+        let (mut around, mut next): (Vec<usize>, usize) = (Vec::new(), 0);
+        for (i, of) in owner.iter_mut().enumerate() {
+            while functions.get(next).is_some_and(|f| f.from == i) {
+                around.push(next);
+                next += 1;
+            }
+            while around.pop_if(|&mut f| functions[f].to < i).is_some() {}
+            *of = around.last().copied();
+        }
+        let mut by_name: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+        for (f, function) in functions.iter().enumerate() {
+            by_name.entry(&function.name).or_default().push(f);
+        }
+        let mut code = vec![Vec::new(); functions.len() + 1];
+        let mut called_on = vec![Vec::new(); functions.len()];
+        for (i, &line) in lines.iter().enumerate() {
+            let text = line.trim_start();
+            if data[i] || text.starts_with('#') {
+                continue;
+            }
+            code[owner[i].map_or(0, |f| f + 1)].push(i);
+            let mut seen = BTreeSet::new();
+            for word in text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | ':' | '.'))) {
+                let Some(targets) = by_name.get(word) else { continue };
+                if seen.insert(word) && (text.starts_with("trap ") || calls(line, word).next().is_some()) {
+                    for &f in targets {
+                        called_on[f].push(i);
                     }
                 }
             }
         }
-        for (_, f) in open_functions {
-            functions[f].to = lines.len();
-        }
-        Self { lines, data, functions }
+        Self { lines, data, functions, owner, code, called_on }
     }
 
     fn function_at(&self, line: usize) -> Option<usize> {
-        self.functions.iter().rposition(|f| f.from <= line && line <= f.to)
+        self.owner.get(line).copied().flatten()
+    }
+
+    /// 0-based lines of the top level and of each function, without the functions defined inside.
+    #[must_use]
+    pub fn scopes(&self) -> Vec<Vec<usize>> {
+        let mut out = vec![Vec::new(); self.functions.len() + 1];
+        for (i, of) in self.owner.iter().enumerate() {
+            out[of.map_or(0, |f| f + 1)].push(i);
+        }
+        out
+    }
+
+    /// The scope that 1-based `line_no` is in, as an index into [`Self::scopes`].
+    #[must_use]
+    pub fn scope_of(&self, line_no: u32) -> usize {
+        self.function_at((line_no as usize).saturating_sub(1)).map_or(0, |f| f + 1)
+    }
+
+    #[must_use]
+    pub fn line(&self, at: usize) -> &'s str {
+        self.lines.get(at).copied().unwrap_or("")
+    }
+
+    /// Scopes that run together, as indexes into [`Self::scopes`]: the top level with every function
+    /// it reaches, then each function that nothing in the script calls with those that one reaches.
+    #[must_use]
+    pub fn runs(&self) -> Vec<BTreeSet<usize>> {
+        let n = self.functions.len() + 1;
+        let mut callees = vec![BTreeSet::new(); n];
+        for (f, lines) in self.called_on.iter().enumerate() {
+            for &i in lines {
+                let from = self.owner[i].map_or(0, |f| f + 1);
+                if from != f + 1 {
+                    callees[from].insert(f + 1);
+                }
+            }
+        }
+        let reach = |root: usize| {
+            let (mut members, mut queue) = (BTreeSet::from([root]), vec![root]);
+            while let Some(at) = queue.pop() {
+                queue.extend(callees[at].iter().copied().filter(|&c| members.insert(c)));
+            }
+            members
+        };
+        let mut out = vec![reach(0)];
+        let mut covered = out[0].clone();
+        let called: BTreeSet<usize> = (0..n).filter(|f| !covered.contains(f)).flat_map(|f| callees[f].iter().copied()).collect();
+        // Functions that only call each other have no first one; the second pass picks them up.
+        for with_callers in [false, true] {
+            for f in 1..n {
+                if !covered.contains(&f) && (with_callers || !called.contains(&f)) {
+                    let run = reach(f);
+                    if with_callers {
+                        covered.extend(&run);
+                    }
+                    out.push(run);
+                }
+            }
+            for run in &out[1..] {
+                covered.extend(run);
+            }
+        }
+        out
     }
 
     /// Lines a value set in `scope` can come from: the function itself and the top level.
     fn visible(&self, scope: Option<usize>) -> impl Iterator<Item = (usize, &'s str)> + '_ {
-        self.lines.iter().copied().enumerate().filter(move |&(i, line)| {
-            !self.data[i] && !line.trim_start().starts_with('#') && {
-                let f = self.function_at(i);
-                f.is_none() || f == scope
-            }
-        })
+        let own = scope.map_or(&[][..], |f| &self.code[f + 1]);
+        self.code[0].iter().chain(own).map(|&i| (i, self.lines[i]))
     }
 
-    /// Texts assigned to `name`; `None` for a value typed in or piped in.
-    fn values_of(&self, name: &str, scope: Option<usize>) -> Vec<Option<&'s str>> {
+    /// Texts assigned to `name` and the function that does it: `$1` in one means the argument of that
+    /// function. `None` for a value typed in or piped in.
+    fn assignments_of(&self, name: &str, scope: Option<usize>) -> Vec<(Option<usize>, Option<&'s str>)> {
         let mut out = Vec::new();
-        for (_, line) in self.visible(scope) {
+        for (i, line) in self.visible(scope) {
             for at in word_positions(line, name) {
                 let before = &line[..at];
                 let after = &line[at + name.len()..];
                 if let Some(v) = after.strip_prefix('=').or_else(|| after.strip_prefix("+=")) {
                     if before.is_empty() || before.ends_with([' ', '\t', ';', '(']) {
-                        out.push(Some(&v[..word_end(v.as_bytes(), 0)]));
+                        out.push((self.function_at(i), Some(&v[..word_end(v.as_bytes(), 0)])));
                     }
                 } else if before.trim_end().ends_with("for") && after.starts_with(" in") {
-                    out.push(Some(after));
+                    out.push((self.function_at(i), Some(after)));
                 } else if let Some(read) = word_positions(before, "read").last() {
                     if !before[read..].contains(['|', ';', '$']) {
                         // `read x <<< "$y"` and `cmd | while read x` say where the value is from.
                         let source = after.find('<').map(|i| &after[i..]);
-                        out.push(source.or_else(|| before[..read].contains('|').then_some(before)));
+                        out.push((self.function_at(i), source.or_else(|| before[..read].contains('|').then_some(before))));
                     }
                 }
             }
         }
         out
+    }
+
+    fn values_of(&self, name: &str, scope: Option<usize>) -> Vec<Option<&'s str>> {
+        self.assignments_of(name, scope).into_iter().map(|(_, v)| v).collect()
     }
 
     /// True when `text` holds a value from outside the script: a request, standard input, or an
@@ -300,36 +562,27 @@ impl<'s> ShellText<'s> {
             return false;
         }
         if let Ok(n) = name.parse::<usize>() {
-            return n > 0 && self.argument_is_external(n, scope, seen);
+            return n > 0 && !(scope.is_none() && seen.trusts_command_line) && self.argument_is_external(n, scope, seen);
         }
         if matches!(name, "@" | "*") {
-            return self.argument_is_external(1, scope, seen);
+            return !(scope.is_none() && seen.trusts_command_line) && self.argument_is_external(1, scope, seen);
         }
-        let values = self.values_of(name, scope);
+        let values = self.assignments_of(name, scope);
         if values.is_empty() {
             let is_own = matches!(name, "HOME" | "PWD" | "0" | "TMPDIR" | "OSTYPE" | "HOSTNAME" | "UID" | "EUID" | "RANDOM")
                 || name.starts_with("BASH");
             return seen.strict && !is_own;
         }
-        values.into_iter().any(|v| v.is_none_or(|v| self.is_external(v, scope, seen)))
+        values.into_iter().any(|(of, v)| v.is_none_or(|v| self.is_external(v, of, seen)))
     }
 
     fn argument_is_external(&self, n: usize, scope: Option<usize>, seen: &mut Trace) -> bool {
         let Some(f) = scope else { return true };
         let name = &self.functions[f].name;
         let mut called = false;
-        for (i, &line) in self.lines.iter().enumerate() {
-            if self.data[i] || i == self.functions[f].from || line.trim_start().starts_with('#') {
-                continue;
-            }
-            for at in word_positions(line, name) {
-                let before = line[..at].trim_end();
-                let is_command = before.is_empty()
-                    || before.ends_with(['(', ';', '|', '&', '!', '{', '`'])
-                    || ["if", "then", "else", "do", "while", "until", "elif"].iter().any(|k| before.ends_with(k));
-                if !is_command {
-                    continue;
-                }
+        for &i in self.called_on[f].iter().filter(|&&i| i != self.functions[f].from) {
+            let line = self.lines[i];
+            for at in calls(line, name) {
                 called = true;
                 let arg = shell_words(&line[at + name.len()..]).get(n - 1).copied().unwrap_or("");
                 if self.is_external(arg, self.function_at(i), seen) {
@@ -371,7 +624,9 @@ impl<'s> ShellText<'s> {
             "shell-code-injection" => self.runs_external_code(line, at),
             "shell-weak-crypto" => runs_weak_crypto(line) && !self.names_or_checks(line, at),
             "shell-privesc" => !gives_up_rights(line),
-            "shell-ssrf" => !self.requests_fixed_address(at),
+            "shell-ssrf" => {
+                !self.requests_fixed_address(at) && !self.asks_operator_over_https(at) && !self.looks_address_up(at)
+            }
             "shell-hardcoded-creds" => !reads_secret_at_run_time(line),
             "shell-arg-injection" => !self.passes_fixed_arguments(line, at),
             "shell-insecure-perms" => !sets_sticky_only(line),
@@ -553,6 +808,7 @@ impl<'s> ShellText<'s> {
         let trimmed = code.trim();
         if let Some(open) = code.find("$((").filter(|_| !code.contains('`')) {
             let inner = &code[open + 3..code.rfind("))").filter(|&e| e > open + 3).unwrap_or(code.len())];
+            let inner = &without_lengths(inner);
             let names: Vec<&str> = inner.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
                 .filter(|w| w.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_'))
                 .chain(expansions(inner))
@@ -776,6 +1032,257 @@ impl<'s> ShellText<'s> {
             }
         }
         found
+    }
+
+    /// The names in `text` that hold a value from outside, looked at one by one.
+    fn external_names<'t>(&self, text: &'t str, scope: Option<usize>, trusts_command_line: bool) -> Vec<&'t str> {
+        let mut names = expansions(text);
+        names.retain(|n| {
+            let mut seen = Trace { trusts_command_line, ..Trace::default() };
+            let listed = self.list_text(n, scope).is_some_and(|t| self.is_external(&t, scope, &mut seen));
+            snippet_references_untrusted_bash_env(&format!("${n}"))
+                || listed
+                || self.name_is_external(n, scope, &mut seen)
+                || seen.is_cut_short()
+        });
+        names
+    }
+
+    /// The text between the parentheses of `name=( .. )`, for every assignment of that kind.
+    fn list_text(&self, name: &str, scope: Option<usize>) -> Option<String> {
+        let mut out = None;
+        for (i, line) in self.visible(scope) {
+            for at in word_positions(line, name) {
+                let after = &line[at + name.len()..];
+                if let Some((key, _)) = after.strip_prefix('[').and_then(|r| r.split_once("]=")) {
+                    let text: &mut String = out.get_or_insert_default();
+                    text.push_str(key);
+                    text.push('\n');
+                    continue;
+                }
+                let Some(first) = after.strip_prefix("=(").or_else(|| after.strip_prefix("+=(")) else { continue };
+                let text: &mut String = out.get_or_insert_default();
+                let mut part = first;
+                for next in self.lines[i + 1..].iter().take(200) {
+                    text.push_str(part.split_once(')').filter(|(b, _)| !b.contains("$(")).map_or(part, |(b, _)| b));
+                    text.push('\n');
+                    if part.contains(')') && !part.contains("$(") {
+                        break;
+                    }
+                    part = next;
+                }
+            }
+        }
+        out
+    }
+
+    /// `curl --proto '=https' "$HUB_URL/v1/catalog"` to an address from the command line.
+    ///
+    /// Whoever runs the script chose that address and could call it without the script. The limit
+    /// leaves out what makes such a request dangerous when the script runs for someone else: the
+    /// metadata service and other plain HTTP on the inside, `file://`, and a redirect to them.
+    fn asks_operator_over_https(&self, at: usize) -> bool {
+        let command = self.whole_command(at);
+        let words = shell_words(command.trim());
+        if words.first() != Some(&"curl") {
+            return false;
+        }
+        let limits: Vec<&str> = words
+            .windows(2)
+            .filter(|p| matches!(p[0], "--proto" | "--proto-redir"))
+            .map(|p| p[1].trim_matches(['"', '\'']))
+            .collect();
+        let is_limited = words.contains(&"--proto") && limits.iter().all(|&l| l == "=https");
+        // A certificate nobody checks, a proxy, or a file with more options undoes the limit.
+        let is_undone = words[1..].iter().any(|w| match w.strip_prefix("--") {
+            Some(long) => {
+                ["insecure", "config", "proxy", "preproxy", "socks", "connect-to", "resolve", "unix-socket", "abstract-unix-socket", "doh-url"]
+                    .iter()
+                    .any(|k| long.starts_with(k))
+            }
+            None => {
+                w.starts_with('-')
+                    && w[1..].bytes().take_while(|c| !CURL_SHORT_VALUES.contains(c)).any(|c| matches!(c, b'k' | b'K' | b'x'))
+            }
+        });
+        let scope = self.function_at(at);
+        is_limited
+            && !is_undone
+            && address_words(&words).iter().all(|w| self.external_names(&expanded_part(w), scope, true).is_empty())
+    }
+
+    /// Every outside part of the address was compared with a list in the script, or taken from one.
+    fn looks_address_up(&self, at: usize) -> bool {
+        let command = self.whole_command(at);
+        let words = shell_words(command.trim());
+        let scope = self.function_at(at);
+        let mut found = false;
+        let mut known = Comparisons::default();
+        for w in address_words(&words) {
+            let text = expanded_part(w);
+            let (rest, looked_up) = self.without_lookups(&text, scope);
+            let names = self.external_names(&rest, scope, false);
+            found |= looked_up || !names.is_empty();
+            if !names.iter().all(|n| self.is_looked_up(n, scope, at, 6, &mut known)) {
+                return false;
+            }
+        }
+        found
+    }
+
+    /// A list with values that the script itself writes.
+    fn is_own_list(&self, name: &str, scope: Option<usize>) -> bool {
+        let has_text = |t: &str| t.bytes().any(|c| c.is_ascii_alphanumeric());
+        match self.list_text(name, scope) {
+            Some(text) => has_text(&text) && !self.is_external(&text, scope, &mut Trace::default()),
+            None => {
+                let values = self.values_of(name, scope);
+                // One plain word is a setting, not a list.
+                !values.is_empty()
+                    && values.iter().all(|v| v.is_some_and(|v| has_text(v) && v.contains([' ', ',', '|', '\n']) && !v.contains("$(")))
+                    && !self.name_is_external(name, scope, &mut Trace::default())
+            }
+        }
+    }
+
+    /// `text` without `${LIST[$key]}`, and whether there was one.
+    fn without_lookups(&self, text: &str, scope: Option<usize>) -> (String, bool) {
+        let (mut out, mut rest, mut found) = (String::new(), text, false);
+        while let Some(i) = rest.find("${") {
+            let name = &rest[i + 2..];
+            let n = name.bytes().take_while(|&c| is_word(c)).count();
+            let end = name[n..].starts_with('[').then(|| name.find(']')).flatten().filter(|&e| name[..e].contains('$') && name[e + 1..].starts_with(['}', ':']));
+            match end.filter(|_| self.list_text(&name[..n], scope).is_some() && self.is_own_list(&name[..n], scope)) {
+                Some(e) => {
+                    found = true;
+                    out.push_str(&rest[..i]);
+                    rest = &name[e + 1..];
+                }
+                None => {
+                    out.push_str(&rest[..i + 2]);
+                    rest = name;
+                }
+            }
+        }
+        out.push_str(rest);
+        (out, found)
+    }
+
+    /// `name` is compared with a list before line `at`, or made only of parts that are.
+    fn is_looked_up(&self, name: &str, scope: Option<usize>, at: usize, depth: u8, known: &mut Comparisons<'s>) -> bool {
+        known.steps += 1;
+        if depth == 0 || known.steps > 200 {
+            return false;
+        }
+        let compared = known.by_scope.entry(scope).or_insert_with(|| {
+            self.visible(scope).flat_map(|(i, line)| self.compared_names(line, i, true).into_iter().map(move |n| (i, n))).collect()
+        });
+        // A test at the top level counts for a function wherever it stands: the call comes after it.
+        let is_before = |i: usize| i < at || self.function_at(i) != scope;
+        if compared.iter().any(|&(i, c)| is_before(i) && (c == name || self.comes_from(c, name, scope, depth))) {
+            return true;
+        }
+        if let (Ok(n), Some(f)) = (name.parse::<usize>(), scope) {
+            let function = &self.functions[f];
+            let mut called = false;
+            for &i in self.called_on[f].iter().filter(|&&i| i != function.from) {
+                let line = self.lines[i];
+                for from in calls(line, &function.name) {
+                    called = true;
+                    let args = shell_words(&line[from + function.name.len()..]);
+                    let arg = expanded_part(args.get(n.wrapping_sub(1)).copied().unwrap_or(""));
+                    let caller = self.function_at(i);
+                    for a in self.external_names(&arg, caller, false) {
+                        if !self.is_looked_up(a, caller, i, depth - 1, known) {
+                            return false;
+                        }
+                    }
+                }
+            }
+            return called;
+        }
+        let values = self.assignments_of(name, scope);
+        !values.is_empty()
+            && values.into_iter().all(|(of, v)| {
+                v.is_some_and(|v| {
+                    let (rest, _) = self.without_lookups(&expanded_part(v), of);
+                    self.external_names(&rest, of, false).iter().all(|n| *n != name && self.is_looked_up(n, of, at, depth - 1, known))
+                })
+            })
+    }
+
+    /// `host="$(cut -d/ -f3 <<<"$url")"`: `part` is made from `whole`.
+    fn comes_from(&self, part: &str, whole: &str, scope: Option<usize>, depth: u8) -> bool {
+        depth > 0
+            && self.assignments_of(part, scope).into_iter().any(|(of, v)| {
+                let v = expanded_part(v.unwrap_or(""));
+                let is_argument = whole.parse::<usize>().is_ok();
+                expansions(&v).iter().any(|n| {
+                    *n == whole && (of == scope || !is_argument) || *n != part && self.comes_from(n, whole, scope, depth - 1)
+                })
+            })
+    }
+
+    /// Names that line `at` tests against a list of the script, itself or in a function it calls.
+    fn compared_names(&self, line: &'s str, at: usize, follows_calls: bool) -> Vec<&'s str> {
+        let scope = self.function_at(at);
+        let code = line.trim_start();
+        let is_test = ["[[ ", "[ ", "test ", "if ", "||", "&&", "grep "].iter().any(|k| code.contains(k));
+        if code.starts_with('#') || !is_test {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        let names = expansions(line);
+        for &list in &names {
+            if self.is_own_list(list, scope) {
+                // `${LIST[$host]}`, or `$host` next to the whole list.
+                let key = line.split_once(&format!("{list}[")).map(|(_, k)| k.split(']').next().unwrap_or(""));
+                match key.filter(|k| k.contains('$')) {
+                    Some(k) => out.extend(expansions(k)),
+                    None => out.extend(names.iter().filter(|n| **n != list && (line.contains("==") || line.contains("=~") || line.contains("grep ")))),
+                }
+            } else if line.contains('=') && self.is_list_item(list, scope) {
+                // `for h in $LIST; do [[ $h == "$host" ]]`
+                out.extend(names.iter().filter(|n| **n != list));
+            }
+        }
+        // `[[ -v LIST[$host] ]]`
+        if let Some((list, key)) = line.split_once("-v ").and_then(|(_, r)| r.trim_start_matches(['"', '\'']).split_once('[')) {
+            if list.bytes().all(is_word) && self.is_own_list(list, scope) {
+                out.extend(expansions(key.split(']').next().unwrap_or("")));
+            }
+        }
+        if !follows_calls {
+            return out;
+        }
+        // `is_allowed "$host" || exit 1`
+        for (f, function) in self.functions.iter().enumerate() {
+            if Some(f) == scope || self.called_on[f].binary_search(&at).is_err() {
+                continue;
+            }
+            for from in calls(line, &function.name) {
+                let args = shell_words(&line[from + function.name.len()..]);
+                for (n, arg) in args.iter().enumerate() {
+                    let position = (n + 1).to_string();
+                    let tests = self.code[f + 1].iter().map(|&i| (i, self.lines[i])).any(|(i, l)| {
+                        self.compared_names(l, i, false).iter().any(|c| *c == position || self.comes_from(c, &position, Some(f), 4))
+                    });
+                    if tests {
+                        out.extend(expansions(arg));
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// `for item in "${LIST[@]}"`
+    fn is_list_item(&self, name: &str, scope: Option<usize>) -> bool {
+        self.visible(scope).any(|(_, line)| {
+            line.split_once("for ").and_then(|(_, r)| r.split_once(" in ")).is_some_and(|(item, list)| {
+                item.trim() == name && expansions(list).iter().any(|l| self.is_own_list(l, scope))
+            })
+        })
     }
 
     /// `grep -Fx "$name" <<<"$list"` with a name that the script sets itself.

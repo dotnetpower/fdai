@@ -5,6 +5,8 @@
 //!   creates the resource group, VNet, peering and route, then tests each channel from inside.
 //! - The test is recommended for a `udr` plan. A live run without that proof needs the operator's
 //!   explicit word. A Dry Run changes nothing in Azure, so it never needs the test.
+//! - A failed installation that a blocked address can explain offers the test again. That test acts on
+//!   the retained plan and never changes the record of the failed run or its resume point.
 
 use super::resume::RetainedExecutionPlan;
 use super::*;
@@ -27,6 +29,8 @@ pub(super) struct NetworkTestState {
     pub record: Option<NetworkTestRecord>,
     pub diagnosis: Option<Value>,
     pub progress: NetworkTestProgress,
+    /// Job of the failed installation that this test examines. `None` for a test of an open plan.
+    pub after_run: Option<String>,
 }
 
 /// What the running test does now. It is information only: the result comes from the finished run.
@@ -174,10 +178,42 @@ pub(super) fn check_decision_gate(
     )
 }
 
+/// Failure causes that a blocked address can explain. A quota, a policy or a missing permission
+/// cannot, so a test after such a failure would only cost time and money.
+const NETWORK_FAILURES: [&str; 6] = [
+    "acr_pull_rbac_propagation",
+    "transient_dns_propagation",
+    "executor_timeout",
+    "aca_managed_environment_network_error",
+    "private_networking_error",
+    "deployment_error",
+];
+
+/// The failed installation that a network test can examine, with the plan that it used.
+fn failed_run(s: &BootstrapSessionState) -> Option<(&RetainedExecutionPlan, &BootstrapExecutionRecord)> {
+    let (plan, exec) = (s.retained_plan.as_ref()?, s.execution.as_ref()?);
+    // A failure without a diagnosis has an unknown cause, the same as the default category.
+    let category = s
+        .last_failure_diagnosis
+        .as_ref()
+        .and_then(|d| d["category"].as_str())
+        .unwrap_or("deployment_error");
+    let failed = s.phase == "failed" && !exec.dry_run && exec.status == "failed";
+    (failed && has_network_to_test(plan) && NETWORK_FAILURES.contains(&category)).then_some((plan, exec))
+}
+
+fn has_network_to_test(plan: &RetainedExecutionPlan) -> bool {
+    plan.network_access_mode != "public" && plan.egress.configured_mode().is_some()
+}
+
 /// `network_test` object of the status payload.
 pub(super) fn status_json(s: &BootstrapSessionState, plan: Option<&RetainedExecutionPlan>) -> Value {
+    let failed = if plan.is_none() { failed_run(s) } else { None };
+    let plan = plan.or(failed.map(|(plan, _)| plan));
+    // A test from before the installation says nothing about the failure, so the page does not show it.
+    let shown = failed.is_none_or(|(_, exec)| s.network_test.after_run.as_deref() == Some(exec.job_id.as_str()));
     let current = plan.map(plan_fingerprint);
-    let result = s.network_test.record.as_ref().map(|r| {
+    let result = s.network_test.record.as_ref().filter(|_| shown).map(|r| {
         json!({
             "status": r.status,
             "tested_at": r.tested_at,
@@ -187,19 +223,18 @@ pub(super) fn status_json(s: &BootstrapSessionState, plan: Option<&RetainedExecu
         })
     });
     json!({
-        "applies": plan.is_some_and(|p| {
-            p.network_access_mode != "public" && p.egress.configured_mode().is_some()
-        }),
+        "applies": plan.is_some_and(has_network_to_test),
+        "after_failure": failed.is_some(),
         "recommended": plan.is_some_and(|p| p.network_access_mode != "public" && p.egress.is_udr()),
         "can_run": is_live_bootstrap_execute_enabled(),
-        "job": s.network_test.job,
+        "job": s.network_test.job.as_ref().filter(|_| shown),
         "result": result,
         "progress": s.network_test.is_running().then(|| json!({
             "steps": NETWORK_STEPS,
             "step": s.network_test.progress.step,
             "checks": s.network_test.progress.checks.iter().map(NetworkCheck::to_check_row).collect::<Vec<_>>(),
         })),
-        "diagnosis": s.network_test.diagnosis,
+        "diagnosis": s.network_test.diagnosis.as_ref().filter(|_| shown),
     })
 }
 
@@ -295,7 +330,7 @@ pub(super) fn preflight_rows(s: &BootstrapSessionState) -> (Vec<Value>, bool) {
     (checks.iter().map(NetworkCheck::to_check_row).collect(), ok)
 }
 
-/// Stops a running network test and keeps the pending review. Returns false when none runs.
+/// Stops a running network test and keeps the pending review or the failed run. Returns false when none runs.
 pub(super) fn cancel_running(ctx: &BootstrapContext, guard: &mut BootstrapSessionState) -> bool {
     if !guard.network_test.is_running() {
         return false;
@@ -306,14 +341,17 @@ pub(super) fn cancel_running(ctx: &BootstrapContext, guard: &mut BootstrapSessio
         job.finished_at = Some(format_unix_rfc3339(now_unix_secs()));
         job.error_code = Some(String::from("operator_cancelled"));
     }
-    guard.message = String::from("Network test stopped. The network that it created stays, and a temporary container named ci-fdai-probe-* may remain in the resource group. Run the test again to finish it.");
-    let msg = guard.message.clone();
-    guard.push_log("warn", NETWORK_TEST_JOB_KIND, &msg);
+    let msg = "Network test stopped. The network that it created stays, and a temporary container named ci-fdai-probe-* may remain in the resource group. Run the test again to finish it.";
+    // The message on a failed run explains that run, so only the log gets this line then.
+    if guard.network_test.after_run.is_none() {
+        guard.message = String::from(msg);
+    }
+    guard.push_log("warn", NETWORK_TEST_JOB_KIND, msg);
     record_bootstrap_audit(&ctx.hub, "bootstrap_network_test_cancelled", "operator_cancelled");
     true
 }
 
-/// Starts the network test for the plan under review.
+/// Starts the network test for the plan under review, or for the plan of a failed installation.
 pub(super) fn handle_prepare_network(
     ctx: &Arc<BootstrapContext>,
     mut guard: std::sync::RwLockWriteGuard<'_, BootstrapSessionState>,
@@ -323,22 +361,29 @@ pub(super) fn handle_prepare_network(
     if guard.is_busy() {
         return refuse(StatusCode::CONFLICT, "execution_already_running");
     }
-    let Some(review) = guard.review.clone() else {
+    // The operator confirms the names and region on screen, so the request names that exact plan.
+    let supplied = payload.get("review_id").and_then(Value::as_str).unwrap_or("").trim();
+    let confirmed = payload.get("confirm_create_resources").and_then(Value::as_bool) == Some(true);
+    let (plan, after_run) = if let Some(review) = guard.review.clone() {
+        if guard.review_expires_at_unix.is_some_and(|exp| now_unix_secs() > exp) {
+            return refuse(StatusCode::CONFLICT, "review_expired");
+        }
+        if !constant_time_eq_str(supplied, guard.review_id.as_deref().unwrap_or("")) {
+            return refuse(StatusCode::CONFLICT, "review_id_mismatch");
+        }
+        (resume::plan_from_review(&guard, &ctx.hub, &review, true), None)
+    } else if let Some((plan, exec)) = failed_run(&guard) {
+        if !constant_time_eq_str(supplied, &exec.review_id) {
+            return refuse(StatusCode::CONFLICT, "review_id_mismatch");
+        }
+        (plan.clone(), Some(exec.job_id.clone()))
+    } else {
         return refuse(StatusCode::CONFLICT, "no_pending_review");
     };
-    if guard.review_expires_at_unix.is_some_and(|exp| now_unix_secs() > exp) {
-        return refuse(StatusCode::CONFLICT, "review_expired");
-    }
-    // The operator confirms the names and region on screen, so the request names that exact review.
-    let supplied = payload.get("review_id").and_then(Value::as_str).unwrap_or("").trim();
-    if !constant_time_eq_str(supplied, guard.review_id.as_deref().unwrap_or("")) {
-        return refuse(StatusCode::CONFLICT, "review_id_mismatch");
-    }
-    if payload.get("confirm_create_resources").and_then(Value::as_bool) != Some(true) {
+    if !confirmed {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, "network_confirmation_required");
     }
-    let plan = resume::plan_from_review(&guard, &ctx.hub, &review, true);
-    if plan.network_access_mode == "public" || plan.egress.configured_mode().is_none() {
+    if !has_network_to_test(&plan) {
         return refuse(StatusCode::UNPROCESSABLE_ENTITY, "network_test_not_applicable");
     }
     if !can_run_test(ctx) {
@@ -368,10 +413,13 @@ pub(super) fn handle_prepare_network(
         None => None,
     };
     let fingerprint = plan_fingerprint(&plan);
-    guard.action = Some(String::from(NETWORK_TEST_JOB_KIND));
-    guard.message = format!("Preparing and testing the network in {} ({job_id}).", plan.resource_group);
-    let start_log = guard.message.clone();
+    let start_log = format!("Preparing and testing the network in {} ({job_id}).", plan.resource_group);
     guard.push_log("info", NETWORK_TEST_JOB_KIND, &start_log);
+    if after_run.is_none() {
+        guard.action = Some(String::from(NETWORK_TEST_JOB_KIND));
+        guard.message = start_log;
+    }
+    guard.network_test.after_run = after_run.clone();
     guard.network_test.record = None;
     guard.network_test.diagnosis = None;
     guard.network_test.progress = NetworkTestProgress::default();
@@ -435,7 +483,7 @@ pub(super) fn handle_prepare_network(
                 }
                 s.network_test.diagnosis = diagnosis;
                 // The test can outlast the review window, so the operator gets a full window to decide.
-                if s.review_id.as_deref() == Some(review_id.as_str()) {
+                if after_run.is_none() && s.review_id.as_deref() == Some(review_id.as_str()) {
                     let expires = now_unix_secs().saturating_add(REVIEW_TTL_SECS);
                     s.review_expires_at_unix = Some(expires);
                     if let Some(review) = s.review.as_mut() {
@@ -451,16 +499,20 @@ pub(super) fn handle_prepare_network(
                     tested_at: finished_at,
                     vnet_cidr,
                 });
-                s.message = String::from(match status {
-                    "pass" => "The network is ready and every required channel works. You can start the installation.",
-                    "unverified" => "The network is ready, but the test could not prove every channel.",
+                let line = match (status, after_run.is_some()) {
+                    ("pass", false) => "The network is ready and every required channel works. You can start the installation.",
+                    ("pass", true) => "The network reaches every required address. You can resume the installation.",
+                    ("unverified", _) => "The network is ready, but the test could not prove every channel.",
                     _ => "The network test failed. Fix the failed checks and run the test again.",
-                });
-                let (level, line) = (if status == "pass" { "info" } else { "warn" }, s.message.clone());
+                };
+                if after_run.is_none() {
+                    s.message = String::from(line);
+                }
+                let level = if status == "pass" { "info" } else { "warn" };
                 for finding in findings {
                     s.push_log("warn", NETWORK_TEST_JOB_KIND, &finding);
                 }
-                s.push_log(level, NETWORK_TEST_JOB_KIND, &line);
+                s.push_log(level, NETWORK_TEST_JOB_KIND, line);
                 record_bootstrap_audit(&ctx_bg.hub, &format!("bootstrap_network_test_{status}"), &job_id);
             }
         }

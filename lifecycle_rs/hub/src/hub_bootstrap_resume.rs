@@ -143,7 +143,9 @@ pub(super) fn handle_reset_or_cancel_action_with_options(
     clear_target: bool,
 ) -> (Response, CheckpointIoOp) {
     if action == "cancel" {
-        if !guard.is_busy() && matches!(guard.phase.as_str(), "ready" | "idle" | "review") {
+        // A stop can arrive just after a network test ended. It must not turn a failed run into a stopped one.
+        let ended_test = guard.phase == "failed" && guard.network_test.after_run.is_some();
+        if !guard.is_busy() && (ended_test || matches!(guard.phase.as_str(), "ready" | "idle" | "review")) {
             return (
                 json_resp(
                     StatusCode::CONFLICT,

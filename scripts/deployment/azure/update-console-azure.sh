@@ -591,7 +591,7 @@ rollback_entry() {
   fi
   if [[ "$kind" == "app" && "${mode,,}" == "multiple" && -n "$prev_rev" ]]; then
     # Multiple-revision mode: re-activate the previous revision and shift traffic back to it.
-    az containerapp revision activate -g "$RG" -n "$name" --revision "$prev_rev" -o none >&2 || return 1
+    az_retry containerapp revision activate -g "$RG" -n "$name" --revision "$prev_rev" -o none >&2 || return 1
     local ingress_json
     ingress_json="$(az_read containerapp show -g "$RG" -n "$name" --query properties.configuration.ingress -o json)" || return 1
     if [[ -n "${ingress_json// /}" && "$ingress_json" != "null" ]]; then
@@ -2315,7 +2315,8 @@ run_aca_migration_job() {
 
   local job_loc="${ACA_REGION:-$RG_LOCATION}"
   # The DB URL reaches jq via stdin (--rawfile /dev/stdin) and ARM via stdin: never argv or a temp file.
-  printf '%s' "$db_url" | jq -n \
+  local job_body
+  job_body="$(printf '%s' "$db_url" | jq -n \
     --arg loc "$job_loc" \
     --arg envId "$ACA_ENV_ID" \
     --arg img "$mig_img" \
@@ -2346,17 +2347,33 @@ run_aca_migration_job() {
           }]
         }
       }
-    }' | fdai_pg_tls_aca_mount "$pg_ca" | az rest --method PUT \
-    --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
-    --headers "Content-Type=application/json" --body @/dev/stdin -o none
+    }' | fdai_pg_tls_aca_mount "$pg_ca")"
   unset db_url
 
-  local job_prov="InProgress"
-  for _ in $(seq 1 20); do
-    job_prov="$(az containerapp job show -g "$RG" -n "$job_name" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
-    [[ "$job_prov" == "Succeeded" || "$job_prov" == "Failed" || "$job_prov" == "Canceled" ]] && break
-    sleep 3
+  # Azure checks the image when it creates the job, and a closed registry can refuse single pulls while its
+  # private address is not known everywhere. The job has not started yet, so sending it again is safe.
+  local job_prov="" put_err="" attempt
+  for attempt in 1 2 3 4 5; do
+    job_prov="Failed"
+    if put_err="$(printf '%s' "$job_body" | az rest --method PUT \
+      --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/${job_name}?api-version=2024-03-01" \
+      --headers "Content-Type=application/json" --body @/dev/stdin -o none 2>&1)"; then
+      put_err=""
+      for _ in $(seq 1 20); do
+        job_prov="$(az containerapp job show -g "$RG" -n "$job_name" --query properties.provisioningState -o tsv 2>/dev/null || echo InProgress)"
+        [[ "$job_prov" == "Succeeded" || "$job_prov" == "Failed" || "$job_prov" == "Canceled" ]] && break
+        sleep 3
+      done
+      [[ "$job_prov" == "Failed" ]] || break
+    elif ! fdai_az_error_is_transient "$put_err"; then
+      break
+    fi
+    [[ "$attempt" -lt 5 ]] || break
+    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; the private registry address may still be spreading) - sending it again..." >&2
+    sleep "${FDAI_ACA_RETRY_DELAY:-15}"
   done
+  unset job_body
+  [[ -z "$put_err" ]] || printf '%s\n' "${put_err:0:900}" >&2
   if [[ "$job_prov" != "Succeeded" ]]; then
     echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
     az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
@@ -2364,13 +2381,13 @@ run_aca_migration_job() {
     exit 1
   fi
 
-  local exec_name status="Running"
-  exec_name="$(az containerapp job start -g "$RG" -n "$job_name" --query name -o tsv)"
-  for _ in $(seq 1 "${FDAI_MIGRATION_POLLS:-360}"); do
-    status="$(az containerapp job execution show -g "$RG" -n "$job_name" --job-execution-name "$exec_name" --query properties.status -o tsv 2>/dev/null || echo Running)"
-    [[ "$status" == "Succeeded" || "$status" == "Failed" || "$status" == "Stopped" || "$status" == "Degraded" ]] && break
-    sleep "${FDAI_MIGRATION_POLL_INTERVAL:-5}"
-  done
+  local exec_name status
+  FDAI_ACA_POLL_DELAY="${FDAI_MIGRATION_POLL_INTERVAL:-5}" run_aca_job_execution "$job_name" "${FDAI_MIGRATION_POLLS:-360}" || {
+    echo "ERROR: could not start the ACA DB migration job '${job_name}'. Aborting before workload rollout." >&2
+    exit 1
+  }
+  exec_name="$ACA_JOB_EXEC"
+  status="$ACA_JOB_STATUS"
   if [[ "$status" == "Succeeded" ]]; then
     az containerapp job delete -g "$RG" -n "$job_name" --yes >/dev/null 2>&1 \
       || echo "[update-console-azure] WARN: could not delete completed migration job '${job_name}'." >&2

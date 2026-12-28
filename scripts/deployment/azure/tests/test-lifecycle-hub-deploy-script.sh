@@ -280,14 +280,18 @@ case "$*" in
   "storage account show "*"--query id"*) echo "/subs/x/sa" ;;
   "storage account show "*"allowSharedKeyAccess"*) echo "false" ;;
   "identity show "*) echo "principal-1" ;;
-  "rest --method put "*)
+  "rest --verbose --method PUT "*)
+    echo x >>"$FAKE_ACA_BODY.puts"
+    if [[ "$(wc -l <"$FAKE_ACA_BODY.puts")" -lt 2 ]]; then echo "ERROR: unable to pull image using Managed identity id" >&2; exit 1; fi
     for a in "$@"; do [[ "$a" == @* ]] && cp "${a#@}" "$FAKE_ACA_BODY"; done ;;
 esac
 exit 0
 AZ2
 chmod +x "$BIN/az"
 export FAKE_ACA_BODY="$WORK/aca.json"
-bash -c "set -euo pipefail; source '$LIC_SH'; $agent_common; RUNTIME=aca; deploy_lifecycle_agent" >/dev/null 2>&1 \
+bash -c "set -euo pipefail; source '$AZ_DIR/lib/az-common.sh'; source '$AZ_DIR/lib/key-vault.sh'; source '$LIC_SH'
+  $(extract_fn "$AZ_DIR/deploy-console-azure.sh" put_aca_resource_with_acr_retry); sleep() { :; }
+  $agent_common; RUNTIME=aca; deploy_lifecycle_agent" >/dev/null 2>&1 \
   || fail "ACA agent deploy failed"
 jq -e '
   .properties.template.scale.maxReplicas == 1 and
@@ -296,6 +300,7 @@ jq -e '
   ([.properties.template.containers[0].probes[].type] | sort) == ["Liveness","Readiness","Startup"] and
   any(.properties.template.containers[0].env[]; .name=="FDAI_AGENT_HEALTH_ADDR" and .value=="0.0.0.0:8086")' \
   "$FAKE_ACA_BODY" >/dev/null || fail "ACA agent body invalid: $(cat "$FAKE_ACA_BODY")"
+[[ "$(wc -l <"$FAKE_ACA_BODY.puts")" -eq 2 ]] || fail "a refused image pull of the Agent must be repeated"
 grep -q 'containerapp env storage set .*--storage-name agentstate' "$FAKE_AZ_LOG" || fail "ACA env storage not registered"
 grep -q 'enable-delete-retention true' "$FAKE_AZ_LOG" || fail "agent share soft delete missing"
 ok "ACA agent: Azure Files /state, probes, single replica"

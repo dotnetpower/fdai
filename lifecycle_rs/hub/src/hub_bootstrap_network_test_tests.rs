@@ -15,7 +15,8 @@ impl Drop for Setup {
 }
 
 impl Setup {
-    /// The fake deploy script logs its arguments, then runs `body` for a network test only.
+    /// The fake deploy script logs its arguments, then runs `body` for a network test only. An
+    /// installation fails with the text of the file `fail-install` when that file exists.
     fn new(body: &str, live: bool) -> Self {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-net-test").unwrap();
@@ -23,7 +24,7 @@ impl Setup {
         let log = dir.join("argv.log");
         std::fs::write(
             &script,
-            format!("#!/usr/bin/env bash\necho \"$*\" >> '{}'\nif [[ \" $* \" == *' --prepare-network '* ]]; then\n{body}\nfi\nexit 0\n", log.display()),
+            format!("#!/usr/bin/env bash\necho \"$*\" >> '{}'\nif [[ \" $* \" == *' --prepare-network '* ]]; then\n:\n{body}\nelif [[ -e '{}' ]]; then\ncat '{}' >&2\nexit 1\nfi\nexit 0\n", log.display(), dir.join("fail-install").display(), dir.join("fail-install").display()),
         )
         .unwrap();
         std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -89,6 +90,22 @@ impl Setup {
         let (code, started) = self.action("prepare_network", confirmed(plan)).await;
         assert_eq!(code, StatusCode::OK, "{started}");
         assert_eq!(started["phase"], "review");
+        self.tested().await
+    }
+
+    /// Starts an installation that fails with `error`, and returns the status of the failed run.
+    async fn failed_install(&self, extra: Value, error: &str) -> Value {
+        let plan = self.plan(extra).await;
+        std::fs::write(self.dir.join("fail-install"), error).unwrap();
+        let (code, started) = self.decide(&plan, true, true).await;
+        assert_eq!(code, StatusCode::OK, "{started}");
+        let failed = self.finished().await;
+        assert_eq!(failed["execution"]["status"], "failed", "{failed}");
+        assert!(failed["review"].is_null());
+        failed
+    }
+
+    async fn tested(&self) -> Value {
         for _ in 0..200 {
             {
                 let s = self.ctx.session.read().unwrap();
@@ -432,6 +449,118 @@ async fn cancel_stops_the_test_and_keeps_the_review() {
     assert_eq!(stopped["network_test"]["job"]["status"], "cancelled");
     assert!(stopped["network_test"]["result"].is_null());
     assert_eq!(stopped["review"]["id"], plan["review"]["id"]);
+}
+
+const IMAGE_ERROR: &str = "ERROR: Failed to pull image mcr.microsoft.com/fdai: i/o timeout\n";
+
+fn confirmed_run(status: &Value) -> Value {
+    json!({"review_id": status["execution"]["review_id"], "confirm_create_resources": true})
+}
+
+/// Everything that the failed run says about itself and that Resume needs.
+fn failed_record(status: &Value) -> Vec<Value> {
+    ["phase", "action", "message", "error_code", "request_id", "execution", "last_failure_diagnosis", "dry_run", "subscription_locked"]
+        .iter()
+        .map(|key| status[*key].clone())
+        .collect()
+}
+
+#[tokio::test]
+async fn a_failed_installation_can_test_its_network_and_keeps_its_record() {
+    let setup = Setup::new(&(line("channel:mcr.microsoft.com", "fail") + "exit 1"), true);
+    // The earlier test passed or failed for the plan, not for the installation that failed later.
+    let plan = setup.plan(json!({})).await;
+    setup.test_network(&plan).await;
+    let failed = setup.failed_install(json!({}), IMAGE_ERROR).await;
+    assert_eq!(failed["last_failure_diagnosis"]["category"], "acr_pull_rbac_propagation");
+    let net = &failed["network_test"];
+    assert_eq!((&net["applies"], &net["after_failure"]), (&json!(true), &json!(true)));
+    assert!(net["result"].is_null() && net["job"].is_null() && net["diagnosis"].is_null(), "{net}");
+
+    let (_, refused) = setup.action("prepare_network", json!({"review_id": "review-other", "confirm_create_resources": true})).await;
+    assert_eq!(refused["error"], "review_id_mismatch");
+    let (_, refused) = setup.action("prepare_network", json!({"review_id": failed["execution"]["review_id"]})).await;
+    assert_eq!(refused["error"], "network_confirmation_required");
+    assert_eq!(setup.argv().lines().count(), 2, "a refused request starts nothing: {}", setup.argv());
+
+    let (code, started) = setup.action("prepare_network", confirmed_run(&failed)).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    assert_eq!(started["network_test"]["job"]["status"], "running");
+    assert_eq!(failed_record(&started), failed_record(&failed));
+    let (_, busy) = setup.action("resume", json!({})).await;
+    assert_eq!(busy["error"], "execution_already_running");
+
+    let tested = setup.tested().await;
+    assert_eq!(failed_record(&tested), failed_record(&failed));
+    let net = &tested["network_test"];
+    assert_eq!((&net["result"]["status"], &net["result"]["matches_plan"]), (&json!("fail"), &json!(true)));
+    assert_eq!(net["diagnosis"]["category"], "network_channel_blocked");
+    let argv = setup.argv();
+    let (install, test) = (argv.lines().nth(1).unwrap(), argv.lines().nth(2).unwrap());
+    assert!(test.ends_with("--prepare-network") && test.contains("--resource-group rg-spoke"), "{argv}");
+    assert!(!install.contains("--prepare-network"), "{argv}");
+
+    // Resume still works. A new failure asks for a new test.
+    let (code, resumed) = setup.action("resume", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{resumed}");
+    let again = setup.finished().await;
+    assert_ne!(again["execution"]["job_id"], failed["execution"]["job_id"]);
+    assert_eq!(again["network_test"]["after_failure"], true);
+    assert!(again["network_test"]["result"].is_null(), "{again}");
+}
+
+#[tokio::test]
+async fn stopping_the_test_of_a_failed_installation_keeps_the_failure() {
+    let setup = Setup::new("exec sleep 30", true);
+    let failed = setup.failed_install(json!({}), IMAGE_ERROR).await;
+    let (code, started) = setup.action("prepare_network", confirmed_run(&failed)).await;
+    assert_eq!(code, StatusCode::OK, "{started}");
+    let (code, stopped) = setup.action("cancel", json!({})).await;
+    assert_eq!(code, StatusCode::OK, "{stopped}");
+    assert_eq!(stopped["network_test"]["job"]["status"], "cancelled");
+    assert_eq!(failed_record(&stopped), failed_record(&failed));
+    // The second click of a double click finds nothing to stop, and the failed run stays failed.
+    let (code, refused) = setup.action("cancel", json!({})).await;
+    assert_eq!((code, &refused["error"]), (StatusCode::CONFLICT, &json!("no_active_execution")));
+    assert_eq!(setup.ctx.session.read().unwrap().phase, "failed");
+}
+
+#[tokio::test]
+async fn only_a_live_private_installation_with_a_possible_network_cause_offers_the_test() {
+    let nat = json!({"egress_mode": "nat", "hub_vnet_id": null, "egress_next_hop_ip": null});
+    let existing = json!({"egress_mode": "existing", "hub_vnet_id": null, "egress_next_hop_ip": null});
+    for (name, extra, error, offered) in [
+        ("unknown cause", json!({}), "ERROR: something else\n", true),
+        ("NAT gateway", nat, IMAGE_ERROR, true),
+        ("quota", json!({}), "ERROR: QuotaExceeded: 4 cores\n", false),
+        ("policy", json!({}), "ERROR: RequestDisallowedByPolicy\n", false),
+        ("permission", json!({}), "ERROR: AuthorizationFailed\n", false),
+        ("public network", json!({"network_access_mode": "public"}), IMAGE_ERROR, false),
+        ("existing network", existing, IMAGE_ERROR, false),
+    ] {
+        let setup = Setup::new("", true);
+        let failed = setup.failed_install(extra, error).await;
+        assert_eq!(failed["network_test"]["after_failure"], offered, "{name}: {} {}", failed["last_failure_diagnosis"], failed["execution"]["log_tail"]);
+        assert_eq!(failed["network_test"]["applies"], offered, "{name}");
+        let (code, answer) = setup.action("prepare_network", confirmed_run(&failed)).await;
+        if offered {
+            assert_eq!(code, StatusCode::OK, "{name}: {answer}");
+        } else {
+            assert_eq!((code, &answer["error"]), (StatusCode::CONFLICT, &json!("no_pending_review")), "{name}");
+        }
+        setup.tested().await;
+    }
+
+    // A Dry Run changes nothing, and a run that the operator stopped has no failure to explain.
+    let setup = Setup::new("", true);
+    setup.failed_install(json!({}), IMAGE_ERROR).await;
+    let offered = |setup: &Setup| failed_run(&setup.ctx.session.read().unwrap()).is_some();
+    assert!(offered(&setup));
+    setup.ctx.session.write().unwrap().phase = String::from("interrupted");
+    assert!(!offered(&setup));
+    setup.ctx.session.write().unwrap().phase = String::from("failed");
+    setup.ctx.session.write().unwrap().execution.as_mut().unwrap().dry_run = true;
+    assert!(!offered(&setup));
 }
 
 #[tokio::test]

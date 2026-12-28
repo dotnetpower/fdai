@@ -296,7 +296,7 @@ async fn bootstrap_router_enforces_sec_fetch_csrf_replay_nonce_and_strict_decisi
     let mut final_status: Value = serde_json::from_slice(&exec_bytes).unwrap();
     assert_eq!(final_status["execution"]["dry_run"], true);
     assert_eq!(final_status["execution"]["resource_group"], "rg-fdai-aca-koreacentral");
-    for _ in 0..60 {
+    for _ in 0..600 { // up to 30 s for a busy CI machine; ends with the dry run
         if final_status["execution"]["status"] != "running" {
             break;
         }

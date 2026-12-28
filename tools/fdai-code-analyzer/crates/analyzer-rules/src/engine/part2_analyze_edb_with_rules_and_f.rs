@@ -762,15 +762,21 @@ pub fn analyze_edb_with_rules_and_fdql(
             crate::polyglot_script_sast_security::evaluate_polyglot_script_security(edb, &mut coverage_limits)
         {
             if let Some(node) = edb.nodes.get(nid as usize) {
-                if node.language == Language::IaCWorkflow
-                    && crate::bash_realworld_oracle::bash_line_is_barrier_safe(
-                        edb,
-                        node.span.file_id,
-                        node.span.start_line,
-                        cwe_id,
-                    )
-                {
-                    continue;
+                if node.language == Language::IaCWorkflow {
+                    if let Some(src) = edb.file_sources.get(&node.span.file_id) {
+                        let script = scripts
+                            .entry(node.span.file_id)
+                            .or_insert_with(|| crate::shell_source_judge::ShellText::new(src));
+                        if crate::bash_realworld_oracle::bash_line_is_barrier_safe(
+                            edb,
+                            node.span.file_id,
+                            script,
+                            node.span.start_line,
+                            cwe_id,
+                        ) {
+                            continue;
+                        }
+                    }
                 }
                 if rule_id.starts_with("fdai-ql/shell-") {
                     if let Some(src) = edb.file_sources.get(&node.span.file_id) {

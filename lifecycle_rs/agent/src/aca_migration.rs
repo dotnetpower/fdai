@@ -14,6 +14,9 @@ const DATABASE_CA_VOLUME: &str = "fdai-postgres-ca";
 const JOB_READY_TIMEOUT: Duration = Duration::from_secs(300);
 pub(crate) const MIGRATION_TIMEOUT: Duration = Duration::from_secs(1800);
 
+/// How the error ends when Azure accepted the job and could not create it.
+const FAILED_STATE: &str = "is in state Failed";
+
 fn items<'a>(doc: &'a Value, pointer: &str) -> &'a [Value] {
     doc.pointer(pointer).and_then(Value::as_array).map_or(&[], Vec::as_slice)
 }
@@ -155,7 +158,22 @@ impl AcaWorkloadExecutor {
         let app = self.fetch_app(&core.app_name).await?;
         let secrets = self.list_app_secrets(&core.app_name).await?;
         let job = migration_job(&app, &core.container_name, &secrets, image)?;
-        self.migration_call("PUT", "", Some(&job)).await?;
+        let mut attempt = 1;
+        loop {
+            match self.send_migration_job(&job).await {
+                // The job has not started yet, so sending it again is safe.
+                Err(error) if attempt < CHANGE_ATTEMPTS && (is_refused_pull(&error) || error.ends_with(FAILED_STATE)) => {
+                    eprintln!("[fdai-agent] {error} (attempt {attempt}/{CHANGE_ATTEMPTS}); sending the job again");
+                    attempt += 1;
+                    tokio::time::sleep(self.change_retry_delay()).await;
+                }
+                sent => return sent,
+            }
+        }
+    }
+
+    async fn send_migration_job(&self, job: &Value) -> Result<(), String> {
+        self.migration_call("PUT", "", Some(job)).await?;
         let deadline = Instant::now() + JOB_READY_TIMEOUT;
         loop {
             let live = self.migration_call("GET", "", None).await?;
