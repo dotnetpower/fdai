@@ -26,14 +26,15 @@ const turn = (q, cites) => ({
   user_message: q, recorded_at: iso(HOUR), measurement_status: "measured", citations: cites,
   assistant_answer: Array.from({ length: 24 }, (_, i) => `확인한 내용 ${i + 1}번째 문단입니다.`).join("\n\n"),
 });
+const LINK_ANSWER = "변경은 승인 대기열(`/operations/hil-queue`)을 통해서만 실행됩니다.";
 const TURNS = {
   "conv-two": [turn("/risks 첫 번째 질문", [cite(1), cite(2)]), turn("두 번째 질문", [2, 3, 4, 5, 6, 7].map(cite))],
   "conv-long": [turn(LONG, [])],
-  "conv-link": [{ ...turn("변경은 어디서 하나요", []), assistant_answer: "변경은 승인 대기열(`/operations/hil-queue`)을 통해서만 실행됩니다." }],
+  "conv-link": [{ ...turn("변경은 어디서 하나요", []), assistant_answer: LINK_ANSWER }],
 };
 const PULSE = { measurement_status: "measured", azure_resources_total: 1234, open_incidents: 0, hil_pending: null };
 
-async function open(browser, origin, { width = 1440, height = 900, lang = "ko", dark = false, sessions = SESSIONS, id = "conv-two", off = [] } = {}) {
+async function open(browser, origin, { width = 1440, height = 900, lang = "ko", dark = false, sessions = SESSIONS, id = "conv-two", off = [], answer = "새 답변입니다 [1]." } = {}) {
   const page = await browser.newPage({ viewport: { width, height } });
   page.setDefaultTimeout(7500);
   const state = { sessions, writes: [], errors: [] };
@@ -50,7 +51,6 @@ async function open(browser, origin, { width = 1440, height = 900, lang = "ko", 
     if (r.request().method() !== "GET") {
       state.writes.push(url.pathname);
       const send = (event, data) => `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
-      const answer = "새 답변입니다 [1].";
       state.sessions = [chat("conv-new", "새로 보낸 질문", 0, 1), ...state.sessions];
       return r.fulfill({
         contentType: "text/event-stream",
@@ -201,12 +201,17 @@ const CHECKS = {
   "a link to a screen this edition does not have keeps its words in the answer": async (browser, origin) => {
     const sessions = [chat("conv-link", "변경은 어디서 하나요", 0, 1)];
     for (const off of [[], ["hil-queue"]]) {
-      const { page } = await open(browser, origin, { sessions, id: "conv-link", off });
+      const { page } = await open(browser, origin, { sessions, id: "conv-link", off, answer: LINK_ANSWER });
       // The path becomes a link a moment after the answer is drawn.
-      const settled = await page.waitForFunction((links) => [...document.querySelectorAll("p")].some((p) =>
-        /변경은 승인 대기열 ?을 통해서만 실행됩니다/.test(p.innerText.replace(/\s+/g, " ")) && p.querySelectorAll("a").length === links), off.length ? 0 : 1)
+      const settled = (count) => page.waitForFunction(([links, n]) => [...document.querySelectorAll("p")].filter((p) =>
+        /변경은 승인 대기열 ?을 통해서만 실행됩니다/.test(p.innerText.replace(/\s+/g, " ")) && p.querySelectorAll("a").length === links).length === n, [off.length ? 0 : 1, count])
         .then(() => true, () => false);
-      assert.ok(settled, `off=${off}: ${JSON.stringify(await texts(page, "p:has-text('통해서만')"))}`);
+      const seen = async () => JSON.stringify(await page.locator("p", { hasText: "통해서만" }).evaluateAll((els) => els.map((e) => e.innerText)));
+      assert.ok(await settled(1), `stored answer, off=${off}: ${await seen()}`);
+      // A streamed answer fades in, so its text is wrapped when the link appears.
+      await page.fill("#chatInput", "다시 알려 줘");
+      await page.press("#chatInput", "Enter");
+      assert.ok(await settled(2), `streamed answer, off=${off}: ${await seen()}`);
     }
   },
   "text contrast is readable in both themes": async (browser, origin) => {
