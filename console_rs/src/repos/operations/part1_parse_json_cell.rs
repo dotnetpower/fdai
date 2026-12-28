@@ -225,7 +225,6 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                            UNION ALL SELECT MAX(observed_at) FROM (SELECT observed_at FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 1) r \
                            UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM inventory_observation_journal ORDER BY recorded_at DESC LIMIT 1) j \
                            UNION ALL SELECT MAX(occurred_at) FROM (SELECT occurred_at FROM llm_invocation ORDER BY occurred_at DESC LIMIT 1) l \
-                           UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 1) t \
                            UNION ALL SELECT MAX(created_at) FROM (SELECT created_at FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 1) d \
                            UNION ALL SELECT MAX(updated_at) FROM (SELECT updated_at FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 1) h \
                          ), recent_7d AS ( \
@@ -233,7 +232,6 @@ pub async fn fetch_live_inventory(db: &DbHandle) -> Value {
                            UNION ALL SELECT observed_at FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '7 days' \
                            UNION ALL SELECT recorded_at FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '7 days' \
                            UNION ALL SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '7 days' \
-                           UNION ALL SELECT recorded_at FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '7 days' \
                            UNION ALL SELECT created_at FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '7 days' \
                          ) \
                          SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -579,7 +577,6 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                        UNION ALL SELECT MAX(observed_at) FROM (SELECT observed_at FROM inventory_realtime_resource ORDER BY observed_at DESC LIMIT 1) r \
                        UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM inventory_observation_journal ORDER BY recorded_at DESC LIMIT 1) j \
                        UNION ALL SELECT MAX(occurred_at) FROM (SELECT occurred_at FROM llm_invocation ORDER BY occurred_at DESC LIMIT 1) l \
-                       UNION ALL SELECT MAX(recorded_at) FROM (SELECT recorded_at FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 1) t \
                        UNION ALL SELECT MAX(created_at) FROM (SELECT created_at FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 1) d \
                        UNION ALL SELECT MAX(updated_at) FROM (SELECT updated_at FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 1) h \
                      ), recent_24h AS ( \
@@ -587,7 +584,6 @@ pub async fn fetch_live_stream_snapshot(db: &DbHandle) -> Value {
                        UNION ALL SELECT observed_at FROM inventory_realtime_resource WHERE observed_at >= NOW() - INTERVAL '24 hours' \
                        UNION ALL SELECT recorded_at FROM inventory_observation_journal WHERE recorded_at >= NOW() - INTERVAL '24 hours' \
                        UNION ALL SELECT occurred_at FROM llm_invocation WHERE occurred_at >= NOW() - INTERVAL '24 hours' \
-                       UNION ALL SELECT recorded_at FROM operational_state_transition WHERE recorded_at >= NOW() - INTERVAL '24 hours' \
                        UNION ALL SELECT created_at FROM conversation_outbound_delivery WHERE created_at >= NOW() - INTERVAL '24 hours' \
                      ) \
                      SELECT to_char(NOW() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
