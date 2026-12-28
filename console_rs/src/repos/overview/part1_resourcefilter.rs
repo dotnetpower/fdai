@@ -475,7 +475,7 @@ pub(super) fn vertical_label_ko(raw: &str) -> &'static str {
 
 pub(super) fn severity_label_ko(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "critical" => "치명",
+        "critical" => "긴급",
         "high" => "높음",
         "medium" => "보통",
         "low" => "낮음",

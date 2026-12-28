@@ -437,10 +437,10 @@ test("sentences that only live data produces are fully English, before and after
   const cases = {
     "변경 불가 운영 이력 1,451건이 연속 해시 체인으로 기록되어 사후 변조 없이 검증 가능합니다.":
       "1,451 records in the immutable operations history are linked in a hash chain, so later changes can be detected.",
-    "감사 원장 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
-      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
-    "운영 이력 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
-      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
+    "감사 원장 1,451건을 모두 확인했고, 안전 정책 위반은 0건입니다.":
+      "All 1,451 audit records were checked. There are no safety policy violations.",
+    "운영 이력 1,451건을 모두 확인했고, 안전 정책 위반은 0건입니다.":
+      "All 1,451 audit records were checked. There are no safety policy violations.",
     "활성 운영 규칙 53개가 상시 평가 중이며, 위험 관문 평가 0건이 기록되었습니다.":
       "53 active rules are always evaluated, and 0 risk gate evaluations are recorded.",
     "(상위 500)": "(top 500)",
