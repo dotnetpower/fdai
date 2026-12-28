@@ -65,7 +65,10 @@ fdai_net_gate 0 false >/dev/null || fail "nat gate failed"
 echo "PASS deployment gate"
 
 PIPS="" EGRESS_MODE=udr; fdai_net_assert_public_ips rg-a rg-b >/dev/null || fail "0 IPs with udr must pass"
-PIPS="/ip/1" ; fdai_net_assert_public_ips rg-a 2>/dev/null && fail "1 IP with udr must fail"
+PIPS=$'/ip/1\ttrue' ; fdai_net_assert_public_ips rg-a >/dev/null 2>&1 && fail "1 IP with udr must fail"
+PIPS=$'/ip/own\tNone'; [[ "$(fdai_net_assert_public_ips rg-a)" == *"Public IP own: It is in the resource group"* ]] || fail "an address of somebody else is only reported"
+fdai_net_assert_public_ips rg-a rg-managed >/dev/null 2>&1 && fail "every address of the managed group counts"
+PIPS=$'/ip/1\ttrue'
 EGRESS_MODE=nat; fdai_net_assert_public_ips rg-a >/dev/null || fail "1 IP with nat must pass"
 fdai_net_assert_public_ips rg-a rg-b 2>/dev/null && fail "2 IPs with nat must fail"
 PIPS="" ; fdai_net_assert_public_ips rg-a "" 2>/dev/null && fail "an unknown managed group must not pass"
@@ -282,6 +285,10 @@ hub_with "$(gone hub-renamed "$SPOKE")"; SPOKE_PEERINGS='[]'
 plain && fail "a hub side without its FDAI side cannot connect"
 [[ ! -s "$T/created" ]] || fail "the hub must not be changed: $(cat "$T/created")"
 grep -q 'peering delete --subscription .*--vnet-name "vnet-hub" -n "hub-renamed"' "$T/out" || fail "the command for the hub is missing: $(cat "$T/out")"
+names "$(gone hub-renamed "$SPOKE")" '[]' && fail "a dead peering with another name must stop"; expect hub-peering-dead fail
+names "$(gone hub_to_fdai "$SPOKE")" '[]' || fail "a dead peering of this installation is replaced: $(cat "$T/out")"
+expect hub-peering-dead warn
+[[ "$(head -1 "$T/created")" == "DELETE "*"--vnet-name vnet-hub -n hub_to_fdai "* && "$(grep -c "peering create" "$T/created")" == 2 ]] || fail "both sides must be created again: $(cat "$T/created")"
 open="$(peerings hub-renamed "$SPOKE" | jq -c '.[0] += {allowVirtualNetworkAccess:true,allowForwardedTraffic:true}')"
 closed="$(peerings fdai-renamed "$HUB" | jq -c '.[0] += {allowVirtualNetworkAccess:true,allowForwardedTraffic:false}')"
 names "$open" "$closed" || fail "settings are a warning only"
@@ -326,3 +333,61 @@ LINKS="$HUB"
 [[ -z "$(fdai_net_hub_link_command rg-spoke zone.example)" ]] || fail "a linked zone needs no command"
 LINKS="" && [[ -z "$(PRIVATE_DNS_MODE=existing; fdai_net_hub_link_command rg-spoke zone.example)" ]] || fail "a central zone needs no command"
 echo "PASS hub DNS link"
+
+# A VNet that a customer prepared: its subnets, route tables and free ranges.
+[[ "$(fdai_net_free_block 10.1.0.0/24 "" 10.1.0.0/26 26)" == 10.1.0.0/26 ]] || fail "the usual range is free"
+[[ "$(fdai_net_free_block 10.1.0.0/24 $'10.1.0.0/28\n10.1.0.64/26' 10.1.0.0/26 26)" == 10.1.0.128/26 ]] || fail "the first free range"
+[[ "$(fdai_net_free_block 10.1.0.0/24 "" 10.9.0.0/26 26)" == 10.1.0.0/26 ]] || fail "a range outside the VNet is not used"
+fdai_net_free_block 10.1.0.0/25 $'10.1.0.0/26\n10.1.0.65/32' 10.1.0.0/26 26 && fail "a full VNet has no range"
+prepared() { # <subnets json> <route table json> [runtime exists]
+  ( EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4
+    az() { case "$*" in *"route-table show"*) [[ -n "$TABLE" ]] && echo "$TABLE" ;; *"nsg show"*) echo '{"securityRules":[{"name":"no-out","direction":"Outbound","access":"Deny"}]}' ;; esac; }
+    TABLE="$2"
+    fdai_net_existing_vnet_checks "$(jq -cn --argjson s "$1" '{name:"corp",addressSpace:{addressPrefixes:["10.1.0.0/24"]},subnets:$s}')" aca apps 10.1.0.0/26 pe 10.1.0.64/26 "${3:-0}" ) >"$T/v" 2>&1
+}
+state_of() { jq -r --arg i "$1" 'select(.id == $i) | .status' "$T/v"; }
+app='{"name":"apps","addressPrefix":"10.1.0.64/26","routeTable":{"id":"/s/routeTables/corp-rt"}}'
+rt() { printf '{"routes":[{"addressPrefix":"0.0.0.0/0","nextHopType":"VirtualAppliance","nextHopIpAddress":"%s"}]}' "$1"; }
+prepared "[$app]" "$(rt 10.0.0.4)"
+[[ "$(state_of app-subnet) $(state_of app-route) $(state_of pe-subnet)" == "pass pass pass" ]] || fail "a prepared network is used: $(cat "$T/v")"
+grep -q '10.1.0.0/26' "$T/v" || fail "the endpoint subnet goes to a free range: $(cat "$T/v")"
+prepared "[$app]" "$(rt 10.0.0.9)"; [[ "$(state_of app-route)" == fail ]] && grep -q 'goes to 10.0.0.9 and not to 10.0.0.4' "$T/v" || fail "another next hop: $(cat "$T/v")"
+prepared "[$app]" '{"routes":[]}'; [[ "$(state_of app-route)" == fail ]] || fail "a route table without a default route"
+prepared "[$app]" ""; [[ "$(state_of app-route)" == unverified ]] || fail "an unreadable route table"
+prepared '[{"name":"apps","addressPrefix":"10.1.0.0/28"}]' ""; [[ "$(state_of app-subnet)" == fail ]] || fail "a small subnet"
+prepared '[{"name":"apps","addressPrefix":"10.1.0.0/26","delegations":[{"serviceName":"Microsoft.Web/serverFarms"}]}]' ""; [[ "$(state_of app-subnet)" == fail ]] || fail "a subnet of another service"
+busy='[{"name":"apps","addressPrefix":"10.1.0.0/26","ipConfigurations":[{"id":"/subscriptions/s/resourceGroups/g/providers/Microsoft.Network/networkInterfaces/vm1"}]}]'
+prepared "$busy" ""; [[ "$(state_of app-subnet)" == fail ]] || fail "a subnet in use"
+prepared "$busy" "" 1; [[ "$(state_of app-subnet)" == pass ]] || fail "the subnet of this installation"
+prepared '[{"name":"all","addressPrefix":"10.1.0.0/24"}]' ""; [[ "$(state_of app-subnet) $(state_of pe-subnet)" == "fail fail" ]] || fail "a full VNet: $(cat "$T/v")"
+prepared '[{"name":"apps","addressPrefix":"10.1.0.0/26","networkSecurityGroup":{"id":"/s/corp-nsg"}}]' ""; [[ "$(state_of app-nsg)" == warn ]] || fail "a rule that denies outbound traffic"
+echo "PASS prepared network"
+
+# An installation without the network test: it names blocked addresses and waits only for the essential ones.
+during() { # <results of the probes, separated by |> -> output, rc in $T/rc
+  ( EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4 FDAI_PROBE_POLL_SECS=0 FDAI_NET_WAIT_SECS="${LIMIT:-60}" TEMP_FILES=() EGRESS_SUBNET_ARGS=() _CURRENT_STAGE=db_migrations
+    az() { [[ "$*" != *"subnet show"* ]]; }
+    : >"$T/n"
+    fdai_net_probe() { local n; echo x >>"$T/n"; n="$(grep -c x "$T/n")"; for h in $(cut -d'|' -f"$n" <<<"$RESULTS"); do echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check "channel:${h#*=}" "${h%%=*}" d)"; done; }
+    RESULTS="$1"
+    fdai_net_probe_start rg vnet region 10.1.0.0/24 aca https://hub.example; fdai_net_probe_finish ${MODE:-}; echo "rc=$?" ) 2>&1
+}
+out="$(during 'pass=mcr.microsoft.com fail=hub.example fail=graph.microsoft.com')"
+[[ "$out" == *"hub.example is blocked"*"cannot see or install new versions"* && "$out" == *"graph.microsoft.com is blocked"* && "$out" == *"rc=0"* && "$out" != *"installation waits"* ]] || fail "an optional address must not stop: $out"
+out="$(during 'fail=login.microsoftonline.com|fail=login.microsoftonline.com|pass=login.microsoftonline.com')"
+[[ "$out" == *"installation waits"*"10.1.0.0/24"*"The essential addresses answer now"*"rc=0"* && "$out" == *"FDAI_STAGE_START=db_migrations"* ]] || fail "it must wait and continue: $out"
+out="$(during 'fail=mcr.microsoft.com fail=hub.example fail=graph.microsoft.com|pass=mcr.microsoft.com pass=hub.example fail=graph.microsoft.com')"
+[[ "$out" == *"hub.example answers now"*"rc=0"* && "$out" != *"graph.microsoft.com answers now"* ]] || fail "an address that somebody opened during the wait: $out"
+out="$(LIMIT=0 during 'fail=mcr.microsoft.com')"; [[ "$out" == *"ERROR: the new network still cannot reach mcr.microsoft.com"*"rc=1"* ]] || fail "it must end with the cause: $out"
+out="$(MODE=report during 'fail=mcr.microsoft.com')"; [[ "$out" == *"rc=0"* && "$out" != *"installation waits"* ]] || fail "a finished installation must not wait: $out"
+abort() { # a run that stops: <results> <seconds of the test>
+  ( EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4 TEMP_FILES=() EGRESS_SUBNET_ARGS=()
+    az() { :; }; _fdai_stop_tree() { kill "$1" 2>/dev/null; }
+    fdai_net_probe() { sleep "$SLOW"; for h in $RESULTS; do echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check "channel:${h#*=}" "${h%%=*}" d)"; done; }
+    RESULTS="$1" SLOW="$2"
+    fdai_net_probe_start rg vnet region 10.1.0.0/24 aca https://hub.example; sleep 0.5; fdai_net_probe_abort; echo "rc=$?" ) 2>&1
+}
+out="$(abort 'fail=login.microsoftonline.com fail=hub.example' 0)"
+[[ "$out" == *"login.microsoftonline.com is blocked from the new network. Azure cannot start the apps or read their secrets. Allow TCP 443 to it for 10.1.0.0/24"*"hub.example is blocked"*"rc=0"* && "$out" != *"installation continues"* ]] || fail "a run that stops names the blocked addresses: $out"
+out="$(abort 'fail=hub.example' 30)"; [[ "$out" == *"rc=0"* && "$out" != *"hub.example is blocked"* ]] || fail "a running test is stopped: $out"
+echo "PASS test during an installation"

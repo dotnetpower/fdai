@@ -181,6 +181,40 @@ test("direct update requires a reviewed dry-run, replays its parameters, and con
   await expect.poll(() => aborts).toBe(1);
 });
 
+test("a reload keeps the reviewed Dry-Run with its options, and only for the job that the Hub still holds", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const live: Record<string, unknown>[] = [];
+  let held: ReturnType<typeof job> | null = null;
+  await serveHub(page, async (route, path, method) => {
+    if (path === "/v1/azure-installations" && method === "GET") return ({ json: { ...azureInstallations, active_job: held } });
+    if (path === "/v1/azure-installations/update/dry-run") {
+      held = job({});
+      return ({ json: held });
+    }
+    if (path === "/v1/azure-installations/update" && method === "POST") {
+      live.push(route.request().postDataJSON() as Record<string, unknown>);
+      return ({ json: job({ job_id: "azupd-live", dry_run: false, phase: "running", stage: "migrate", stage_index: 5 }) });
+    }
+    return undefined;
+  });
+  await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
+  await page.getByText("Advanced update options").click();
+  await page.getByLabel("Skip DB migrations (--skip-migrations)").check();
+  await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
+  await expect(page.getByText("Preflight Ready")).toBeVisible();
+
+  await page.goto("https://hub.test/deploy?mode=upgrade");
+  await page.getByLabel(/Type the resource group name \(rg-prod\)/).fill("rg-prod");
+  await page.getByRole("button", { name: "Proceed with Live Update" }).click();
+  await expect.poll(() => live.length).toBe(1);
+  expect(live[0]).toMatchObject({ resource_group: "rg-prod", target_version: "0.5.8", dry_run: false, skip_migrations: true });
+
+  held = job({ job_id: "azupd-of-somebody-else" });
+  await page.goto("https://hub.test/deploy?mode=upgrade");
+  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Proceed with Live Update" })).toHaveCount(0);
+});
+
 test("a Dry-Run waits for the recorded installations and targets the resource group in the form", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const bodies: Record<string, unknown>[] = [];
@@ -443,9 +477,9 @@ test("catalog trust rejection is localized and the CLI fallback carries the sign
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
   await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
-  const alert = page.getByRole("alert").filter({ hasText: "Catalog trust is not configured" });
+  const alert = page.getByRole("alert").filter({ hasText: "does not know the signing key of the Release Hub yet" });
   await expect(alert).toBeVisible();
-  await expect(alert.getByRole("link", { name: "Open catalog trust setup" })).toHaveAttribute("href", "/catalog");
+  await expect(alert.getByRole("link", { name: "Register the signing key" })).toHaveAttribute("href", "/catalog");
   const cli = page.locator(".lc-cli-panel pre");
   await expect(cli).toContainText("--hub-public-key <RELEASE_HUB_PUBLIC_KEY_B64>");
   await expect(cli).toContainText("--subscription sub-1");

@@ -1110,3 +1110,67 @@
     gap: 4px;
   }
 }
+
+.lc-manual-changes {
+  margin: 14px 0;
+}
+
+.lc-manual-changes h4 {
+  margin: 0 0 8px;
+  font-size: 14px;
+}
+
+.lc-manual-changes ul,
+.lc-update-warnings {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.lc-manual-changes li {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+  padding: 10px 0;
+  border-top: 1px solid var(--cs-hairline);
+}
+
+.lc-manual-changes li p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.lc-manual-changes li pre {
+  margin: 6px 0 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.lc-update-warnings li {
+  padding: 6px 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 560px) {
+  .lc-manual-changes li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 6px;
+  }
+}
+
+.lc-update-job-card .lc-azure-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.lc-update-job-card > p,
+.lc-update-job-card > .lc-manual-changes {
+  margin: 0;
+}
+
+.lc-update-job-card table.t td:first-child {
+  white-space: nowrap;
+}

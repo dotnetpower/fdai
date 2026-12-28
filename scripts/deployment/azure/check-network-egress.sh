@@ -5,7 +5,7 @@
 #   check-network-egress.sh --subscription <spoke-sub> --network-mode private-backends \
 #     --egress-mode udr --hub-vnet-id <vnet-id> --egress-next-hop-ip <ip> [--vnet-cidr <cidr>] [--vnet-id <FDAI VNet ID>] \
 #     [--hub-peering-name <name>] [--fdai-peering-name <name>] \
-#     [--resource-group <name>] [--region <region>] [--entra-app-id <App ID>]
+#     [--resource-group <name>] [--region <region>] [--runtime aca|aks] [--entra-app-id <App ID>]
 #
 # Prints FDAI_NETWORK_CHECK_JSON={id,status,detail} lines (pass, warn, fail, unverified).
 # With FDAI_NETWORK_TRACE=1 it also prints each Azure read as FDAI_NETWORK_COMMAND=<command>, so that
@@ -20,7 +20,7 @@ source "${SCRIPT_DIR}/lib/network-egress.sh"
 # shellcheck source=lib/install-readiness.sh
 source "${SCRIPT_DIR}/lib/install-readiness.sh"
 
-NETWORK_MODE="" SPOKE_SUB="" SPOKE_CIDR="" SPOKE_ID="" SPOKE_RG="" REGION="" ENTRA_APP=""
+NETWORK_MODE="" SPOKE_SUB="" SPOKE_CIDR="" SPOKE_ID="" SPOKE_RG="" REGION="" RUNTIME=aca ENTRA_APP=""
 while [[ $# -gt 0 ]]; do
   [[ $# -ge 2 ]] || { echo "ERROR: $1 needs a value." >&2; exit 2; }
   case "$1" in
@@ -35,6 +35,7 @@ while [[ $# -gt 0 ]]; do
     --vnet-id) SPOKE_ID="$2" ;;
     --resource-group) SPOKE_RG="$2" ;;
     --region) REGION="$2" ;;
+    --runtime) RUNTIME="$2" ;;
     --entra-app-id) ENTRA_APP="$2" ;;
     *) echo "ERROR: unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -61,12 +62,13 @@ emit() {
 }
 # These reads do not depend on the hub checks, so they run at the same time as them.
 readiness() {
-  local state public_ips=0
+  local state public_ips=0 environments=1
   state="$(fdai_ready_state "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID")"
   [[ "$EGRESS_MODE" != "nat" ]] || public_ips=1
+  [[ "$RUNTIME" != "aks" ]] || environments=0
   fdai_ready_range "$SPOKE_SUB" "$SPOKE_RG" "$SPOKE_ID" "$SPOKE_CIDR" >"$out/2" &
   [[ "$state" != "installed" ]] || fdai_net_check existing-installation warn "The resource group ${SPOKE_RG} already runs FDAI. This installation keeps its data and applies the values that you entered. To only change the version, use the update function of the Console." >"$out/1"
-  [[ "$state" == "installed" ]] || fdai_ready_limits "$SPOKE_SUB" "$REGION" "$public_ips" >"$out/3" &
+  [[ "$state" == "installed" ]] || fdai_ready_limits "$SPOKE_SUB" "$REGION" "$public_ips" 1 "$environments" >"$out/3" &
   [[ -z "$ENTRA_APP" ]] || fdai_ready_entra "$SPOKE_SUB" "$ENTRA_APP" "$state" >"$out/4" &
   wait
 }

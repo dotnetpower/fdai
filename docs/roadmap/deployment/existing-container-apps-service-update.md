@@ -19,6 +19,12 @@ Two ways exist:
 | Update from the Hub | The Hub can reach the Azure subscription | `lifecycle_rs/hub/src/hub_azure_update.rs` finds the installation, locks it, and runs `update-console-azure.sh`. A dry run is available. |
 | Lifecycle Agent | The installation asks the Hub for work | `lifecycle_rs/agent/src/reconciler.rs` gets a signed plan and checks it before it does anything. |
 
+An update from the Hub records the state it leaves (`scripts/deployment/azure/lib/manual-changes.sh`): tags on the
+resource group for Container Apps, a ConfigMap for AKS. The next update compares the installation with this record,
+shows each change made by hand with its decision (keep, replace, restore, or stop), and ends before the first change
+when a missing network part would make it fail. Each run from the web page leaves a report and a full log beside the
+Hub state (`lifecycle_rs/hub/src/hub_azure_update_report.rs`).
+
 The Lifecycle Agent changes a Container App in this order (`lifecycle_rs/agent/src/aca_executor.rs`):
 
 1. It accepts only the apps on its own list and only images named by digest.

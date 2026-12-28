@@ -90,6 +90,39 @@ pub(super) struct DecisionHubFields {
     pub entra_inline: bool,
 }
 
+/// Network, name and operator options of the shown command. They come from the code that builds the executed command,
+/// so both use the same VNet and DNS zones.
+pub(super) fn cli_suffix(s: &BootstrapSessionState, vnet_name: Option<&str>, planned: &[PlannedResourceName]) -> String {
+    let mut argv = Vec::new();
+    let target = LifecycleHubExecTarget {
+        database_placement: &s.database_placement,
+        vnet_name,
+        vnet_cidr: s.vnet_cidr.as_deref(),
+        network_access_mode: Some(&s.network_access_mode),
+        private_dns_mode: Some(&s.private_dns_mode),
+        private_dns_resource_group: s.private_dns_resource_group.as_deref(),
+        allowed_cidrs: s.console_allowed_cidrs.as_deref(),
+        egress: Some(&s.egress),
+        naming: Some(&s.naming),
+        planned_resources: Some(planned),
+        ..LifecycleHubExecTarget::default()
+    };
+    // A value that is not valid stops the executed command with its own message.
+    let _ = crate::hub_bootstrap_naming::append_lifecycle_hub_network_and_naming_args(&mut argv, &target);
+    if s.hub_entra_tenant_id.is_some() && s.hub_entra_client_id.is_some() {
+        for (flag, value) in [
+            ("--entra-operator-scope", &s.hub_entra_operator_scope),
+            ("--entra-operator-ids", &s.hub_entra_operator_ids),
+        ] {
+            if let Some(value) = value.as_deref().filter(|v| !v.is_empty()) {
+                argv.extend([flag.to_string(), value.to_string()]);
+            }
+        }
+    }
+    let plain = |a: &str| !a.starts_with('/') && a.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.,:/@=".contains(&b));
+    argv.iter().map(|a| if plain(a) { format!(" {a}") } else { format!(" \"{a}\"") }).collect()
+}
+
 pub(super) fn extract_decision_hub_fields(
     review: &Value,
     guard: &BootstrapSessionState,

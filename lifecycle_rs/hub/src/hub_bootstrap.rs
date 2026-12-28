@@ -1498,9 +1498,7 @@ async fn handle_setup_api_actions(State(ctx): State<Arc<BootstrapContext>>, req:
                         if last.starts_with("Equivalent CLI:") {
                             if let Some(ref id) = effective_sub_id { last.push_str(&format!(" --subscription {id}")); }
                             last.push_str(&format!(" --mode {}", sel.deployment_mode));
-                            if is_hub_target && next.network_access_mode != "public" {
-                                last.push_str(&format!(" --network-mode {}{}", next.network_access_mode, next.egress.cli_suffix(&next.network_access_mode)));
-                            }
+                            if is_hub_target { last.push_str(&always_on::cli_suffix(&next, effective_vnet_name.as_deref(), &planned_resources)); }
                             last.push_str(&tags_cli);
                         }
                     }
@@ -1878,6 +1876,8 @@ mod global_names;
 mod resume;
 #[path = "hub_bootstrap_support_log.rs"]
 mod support_log;
+#[path = "hub_bootstrap_run_log.rs"]
+mod run_log;
 #[path = "hub_bootstrap_accounts.rs"]
 mod accounts;
 #[path = "hub_bootstrap_azure_facts.rs"]
@@ -1954,9 +1954,11 @@ fn build_bootstrap_routes_inner(
         .route("/setup/api/preflight", get(diagnostics::handle_setup_api_preflight))
         .route("/setup/api/console-owner", post(console_owner::handle_setup_api_console_owner))
         .route("/setup/api/hub-networks", get(hub_discovery::handle_setup_api_hub_networks))
+        .route("/setup/api/vnet-subnets", get(hub_discovery::handle_setup_api_vnet_subnets))
         .route("/setup/api/observe-options", get(observe_options::handle_setup_api_observe_options))
         .route("/setup/api/logs", get(diagnostics::handle_setup_api_logs))
         .route("/setup/api/support-log", get(support_log::handle_setup_api_support_log))
+        .route("/setup/api/install-log", get(run_log::handle_install_log))
         .route("/setup/api/rollback-plan", get(diagnostics::handle_setup_api_rollback_plan))
         .route("/setup/api/abort", post(diagnostics::handle_setup_api_abort))
         .route("/setup/api/actions", post(handle_setup_api_actions))

@@ -61,6 +61,7 @@ async function fixture(
   let state = initial;
   let stateAfterPost: Record<string, unknown> | null = null;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
+  const vnetSubnets: Record<string, unknown> = {};
   let observeOptions: Record<string, unknown> | null = noObserveOptions;
   let ownerLookup: Record<string, unknown> = { state: "unknown" };
   let logs: Record<string, unknown>[] = [];
@@ -105,6 +106,9 @@ async function fixture(
       if (statusFails) return route.abort("connectionfailed");
       return route.fulfill({ json: hubNetworks });
     }
+    if (url.pathname === "/setup/api/vnet-subnets") {
+      return route.fulfill({ json: vnetSubnets[url.searchParams.get("vnet_id")?.split("/").pop() || ""] || { state: "not_found", subnets: [] } });
+    }
     if (url.pathname === "/setup/api/observe-options") {
       if (statusFails || !observeOptions) return route.abort("connectionfailed");
       return route.fulfill({ json: observeOptions });
@@ -140,6 +144,7 @@ async function fixture(
     setAfterPost: (value: Record<string, unknown>) => { stateAfterPost = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
+    setVnetSubnets: (vnet: string, subnets: unknown[]) => { vnetSubnets[vnet] = { state: "ready", subnets }; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
     setGlobalNames: (value: Record<string, unknown>[]) => { globalNames = value; },
     setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
@@ -1837,6 +1842,9 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
   await expect(page.locator("#configuration-fields")).toBeEnabled();
   await expect(page.locator("#console-allowed-cidrs")).toHaveValue("");
+  await expect(page.locator("#card-target-console")).toHaveClass(/is-selected/);
+  await expect(page.locator("#console-runtime-field")).toBeVisible();
+  await expect(page.locator("#hub-entra-config-card")).toBeHidden();
 
   // 3b. Clicking #reset while `phase === "ready"` (Step 3 recovery box when console_url is absent)
   //     also sends `clear_target: true` and clears stale target inputs.
@@ -2206,6 +2214,7 @@ test("names of the last plan are shown, sent again, and can be forgotten", async
   await expect(page.locator("#tc-subnet")).toHaveValue("sbn");
   await expect(page.locator("#region")).toHaveValue("japaneast");
   await expect(page.locator("#vnet-name")).toHaveValue("vnet-acme-shared");
+  await expect(page.locator('#naming-preview-body input[data-resource-key="vnet"]')).toHaveValue("vnet-acme-shared");
   await expect(page.locator("#naming-disclosure")).not.toHaveAttribute("open", "");
   await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
@@ -2280,6 +2289,86 @@ test("the always-on Hub takes no name of the FDAI plan, and each target keeps it
   await expect(page.locator("#naming-org")).toHaveValue("acme");
 });
 
+test("a name that is reset stays reset for its own target", async ({ page }) => {
+  const base = idle();
+  const app = await fixture(page, {
+    ...base,
+    guided_profile: {
+      ...base.guided_profile, install_target: "lifecycle-hub", region: "koreacentral",
+      resource_group: null, resource_group_mode: "auto", vnet_name: null, vnet_name_mode: "auto",
+      other_target_names: { resource_group: "rg-acme-fdai", vnet_name: "vnet-acme-fdai", naming: { mode: "caf" } },
+    },
+  });
+  await app.open();
+  await page.locator("#card-target-console").click();
+  await page.locator("#vnet-disclosure > summary").click();
+  await page.locator("#rg-reset-btn").click();
+  await page.locator("#vnet-reset-btn").click();
+  const names = async () => {
+    await expect(page.locator("#resource-group")).toHaveValue("rg-fdai-aca-koreacentral");
+    await expect(page.locator("#vnet-name")).not.toHaveValue("vnet-acme-fdai");
+  };
+  await names();
+  await app.refresh();
+  await names();
+  await page.locator("#card-target-hub").click();
+  await page.locator("#card-target-console").click();
+  await names();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.payload).toMatchObject({ install_target: "console", resource_group: "", vnet_name: "" });
+});
+
+test("the always-on Hub shows its image, and no edition, owner or release of the Console", async ({ page }) => {
+  const app = await fixture(page);
+  await app.open();
+  const consoleOnly = ["#group-access", "#release-version-field", "#rail-edition-val"];
+  await page.locator("#optional-fields-disclosure > summary").click();
+  for (const id of consoleOnly) await expect(page.locator(id)).toBeVisible();
+  await page.locator("#card-target-hub").click();
+  for (const id of consoleOnly) await expect(page.locator(id)).toBeHidden();
+
+  const target = { install_target: "lifecycle-hub", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "koreacentral", resource_group: "rg-fdai-hub-krc" };
+  const review = (hubImage: string | null) => ({
+    ...idle(), phase: "review", request_id: "req-hub", guided_profile: { ...guidedProfile, install_target: "lifecycle-hub" },
+    review: { ...exactReview(), target: { ...target, hub_image: hubImage }, planned_resources: [{ key: "key_vault", name: "kv-fdai-hub-krc", label: "Hub Key Vault", valid: true }] },
+  });
+  app.set(review(null));
+  await app.open();
+  await expect(page.locator("#launch-version")).toHaveText("Newest signed Hub image");
+  await expect(page.locator("#review-target-resources")).toHaveText("Hub Key Vault");
+  app.set(review(`reg.example.com/fdai-lifecycle-hub@sha256:${"a".repeat(64)}`));
+  await app.open();
+  await expect(page.locator("#launch-version")).toHaveText("fdai-lifecycle-hub@sha256:aaaaaaaaaaaa");
+});
+
+test("private endpoints are the default, and the plan button says what it waits for", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends" } });
+  await app.open();
+  await expect(page.locator('input[name="network-access-mode"][value="private-backends"]')).toBeChecked();
+  const reason = page.locator("#install-reason");
+  await expect(page.locator("#install")).toBeDisabled();
+  await expect(reason).toHaveText("Choose an outbound path for the private network.");
+  await reason.click();
+  await expect(page.locator("#egress-mode")).toBeFocused();
+
+  await page.locator("#egress-mode").selectOption("udr");
+  await expect(reason).toHaveText("Select the hub VNet, or enter its resource ID.");
+  await page.locator("#egress-mode").selectOption("nat");
+  await expect(reason).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body.payload).toMatchObject({ network_access_mode: "private-backends", egress_mode: "nat" });
+});
+
+test("public access needs no outbound path", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), guided_profile: { ...idle().guided_profile, network_access_mode: "private-backends" } });
+  await app.open();
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(page.locator("#install-reason")).toBeHidden();
+  await expect(page.locator("#install")).toBeEnabled();
+});
+
 test("a global name that Azure refuses stops the plan at its field", async ({ page }) => {
   const app = await fixture(page, idle());
   const answer = (key: string, name: string, state: string, detail = "") => ({ key, name, state, detail, detail_ko: detail });
@@ -2312,6 +2401,31 @@ test("a global name that Azure refuses stops the plan at its field", async ({ pa
   await page.locator("#install").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({ action: "install", payload: { naming: { overrides: { key_vault: "acme-fdai-kv2" } } } });
+});
+
+test("a name that was freed in Azure is asked again, and one plan is sent while Azure answers", async ({ page }) => {
+  const app = await fixture(page, idle());
+  const vault = (state: string) => [{ key: "key_vault", name: "kv", state, detail: "In use.", detail_ko: "In use." }];
+  app.setGlobalNames(vault("taken"));
+  await app.open();
+  await expect(page.locator("#global-names")).toContainText("Azure cannot create these names");
+  expect(app.availabilityAsks.at(-1)).not.toHaveProperty("renew");
+
+  const asks: Record<string, unknown>[] = [];
+  const answer = await hold(page, "**/setup/api/naming/availability", () => ({ names: vault("available") }));
+  page.on("request", request => { if (request.url().endsWith("/naming/availability")) asks.push(request.postDataJSON()); });
+  await page.locator("#install").click();
+  await answer.waiting;
+  await expect(page.locator("#install")).toBeDisabled();
+  await expect(page.locator("#install")).toHaveText("Checking with Azure...");
+  await expect(page.locator("#configuration-fields")).toHaveAttribute("disabled", "");
+  await page.locator("#install-form").evaluate((form: HTMLFormElement) => form.requestSubmit());
+  answer.release();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(asks).toHaveLength(1);
+  expect(asks[0]).toMatchObject({ renew: true });
+  await expect(page.locator("#install")).toHaveText("Next: Review plan →");
+  expect(app.posts).toHaveLength(1);
 });
 
 test("a plan continues when Azure cannot answer about global names", async ({ page }) => {
@@ -2456,6 +2570,66 @@ test("two long VNet names give peering names of 80 characters", async ({ page })
     await expect(page.locator(`#${side}-peering-name`)).toHaveValue(name);
     await expect(page.locator(`#${side}-peering-name`)).toHaveAttribute("aria-invalid", "false");
   }
+});
+
+test("the operator can use the subnets of an existing VNet", async ({ page }) => {
+  const app = await fixture(page);
+  const vnetId = `/subscriptions/${account.id}/resourceGroups/rg-made/providers/Microsoft.Network/virtualNetworks/vnet-made`;
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, peerings: [{
+    vnet_id: vnetId, vnet: "vnet-made", resource_group: "rg-made", subscription_id: account.id, region: "westus3",
+    cidr: "10.42.5.0/24", fdai_name: "a1", hub_name: "b1", connected: true,
+  }] }] });
+  const subnet = (name: string, cidr: string, more = {}) => ({ name, cidr, used: false, service: "", route_table: "", ...more });
+  app.setVnetSubnets("vnet-made", [
+    subnet("corp-apps", "10.42.5.64/26", { route_table: "corp-rt" }), subnet("corp-vms", "10.42.5.0/27", { used: true }),
+    subnet("corp-web", "10.42.5.128/27", { service: "Microsoft.Web/serverFarms" }), subnet("corp-tiny", "10.42.5.160/28"),
+  ]);
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  const apps = page.locator("#app-subnet-picker");
+  await expect(apps).toBeHidden();
+  await page.locator("#peering-picker").selectOption(vnetId);
+  await expect(apps.locator("option")).toHaveText([
+    "Create a new subnet", "corp-apps · 10.42.5.64/26 · corp-rt", "corp-vms · 10.42.5.0/27 · In use",
+    "corp-web · 10.42.5.128/27 · Used by another service", "corp-tiny · 10.42.5.160/28 · Too small, /27 is needed",
+  ]);
+  await expect(apps.locator("option:disabled")).toHaveCount(3);
+  await apps.selectOption("corp-apps");
+  // One subnet cannot serve both uses, but an endpoint subnet can hold other endpoints too.
+  await expect(page.locator("#endpoint-subnet-picker option:disabled").first()).toHaveText("corp-apps · 10.42.5.64/26 · corp-rt · Selected for the other use");
+  await page.locator("#endpoint-subnet-picker").selectOption("corp-vms");
+  await expect(apps).toHaveValue("corp-apps");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ payload: { vnet_name: "vnet-made", naming: { overrides: { subnet_aca: "corp-apps", subnet_pe: "corp-vms" } } } });
+});
+
+test("a chosen subnet does not follow to another VNet", async ({ page }) => {
+  const app = await fixture(page);
+  const made = (vnet: string) => ({
+    vnet_id: `/subscriptions/${account.id}/resourceGroups/rg-made/providers/Microsoft.Network/virtualNetworks/${vnet}`, vnet,
+    resource_group: "rg-made", subscription_id: account.id, region: "westus3", cidr: "10.42.5.0/24",
+    fdai_name: `${vnet}-a`, hub_name: `${vnet}-b`, connected: true,
+  });
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, peerings: [made("vnet-one"), made("vnet-two")] }] });
+  for (const vnet of ["vnet-one", "vnet-two"]) {
+    app.setVnetSubnets(vnet, [{ name: `${vnet}-apps`, cidr: "10.42.5.0/26", used: false, service: "", route_table: "" }]);
+  }
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  const apps = page.locator("#app-subnet-picker");
+  await page.locator("#peering-picker").selectOption({ index: 1 });
+  await apps.selectOption("vnet-one-apps");
+  await page.locator("#peering-picker").selectOption({ index: 2 });
+  await expect(apps.locator("option")).toHaveText(["Create a new subnet", "vnet-two-apps · 10.42.5.0/26"]);
+  await expect(apps).toHaveValue("");
+  await page.locator("#peering-picker").selectOption("");
+  await expect(apps).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(JSON.stringify(app.posts[0].body)).not.toMatch(/vnet-(one|two)-apps/);
 });
 
 test("the operator can install over a peering that already exists", async ({ page }) => {
@@ -3044,9 +3218,13 @@ test("the network test is recommended, creates resources only after confirmation
   await expect(note).toContainText("To deploy now, stop the test.");
   await expect(page.locator("#network-test-stop")).toBeVisible();
   await expect(ask).toBeHidden();
+  // The steps, the log and the arriving results open by themselves, and stay as the operator leaves them.
+  await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
+  await expect(page.locator("#network-test-list li")).toBeVisible();
+  await page.locator("#network-test-live > summary").click();
+  await app.refresh();
   await expect(page.locator("#network-log-slot #live-console")).toBeHidden();
   await page.locator("#network-test-live > summary").click();
-  await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
   await expect(page.locator("#network-test-steps li")).toHaveCount(9);
   await expect(page.locator('#network-test-steps li[data-state="done"]')).toHaveCount(7);
   await expect(page.locator("#network-test-list li")).toHaveText([/ghcr\.io · Pass/]);
@@ -3341,6 +3519,22 @@ test("the running stage and its log stay on screen while the installation works"
   await expect.poll(async () => (await page.locator("#run-line-text").innerText()).length).toBe(160);
   expect(await stopHeight()).toBe(oneLine);
 
+  // A blocked firewall stops the progress, so the card says what to allow, and the notice leaves afterwards.
+  const notice = page.locator("#run-wait");
+  await expect(notice).toBeHidden();
+  app.setLogs([...lines, entry(4, "acr_images", "the installation waits, because Azure cannot start containers while mcr.example is blocked. Allow TCP 443 to it for 10.1.0.0/24 on the firewall at 10.0.0.4. The installation then continues by itself (4 of 60 minutes).", "warn")]);
+  app.set(working(4));
+  await app.refresh();
+  await expect(notice).toContainText("The firewall at 10.0.0.4 blocks mcr.example. Allow TCP 443 from 10.1.0.0/24");
+  await expect(notice).toContainText("56 more minutes");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  app.setLogs([...lines, entry(5, "acr_images", "The essential addresses answer now. The installation continues.")]);
+  app.set(working(5));
+  await app.refresh();
+  await expect(notice).toBeHidden();
+
   // Reading older lines is not interrupted; a button leads back to the newest line.
   app.setLogs([...lines, ...Array.from({ length: 60 }, (_, i) => entry(i + 4, "acr_images", `Layer ${i + 1} copied`))]);
   app.set(working(63));
@@ -3575,7 +3769,6 @@ test.describe("the screens of a started installation", () => {
     await expect(page.locator("#run-heading")).toHaveText("The installation stopped at stage 6");
     await expect(page.locator("#failure-diag-heading")).toHaveText("The container image could not be downloaded");
     for (const id of ["#resume", "#recovery-edit", "#reset", "#inspect"]) await expect(page.locator(id)).toBeDisabled();
-    await page.locator("#network-test-live > summary").click();
     await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
 
     // The page polls while the test runs, so the blocked address appears without a refresh.

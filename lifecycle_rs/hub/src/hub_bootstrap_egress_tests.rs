@@ -272,9 +272,10 @@ fn every_script_channel_is_in_the_whitelist_manifest() {
         ("lifecycle-hub", "container-apps", "aca"),
     ] {
         let out = std::process::Command::new("bash")
-            .args(["-c", "source \"$1\"; fdai_net_channels \"$2\" \"$3\"", "_"])
+            .args(["-c", "source \"$1\"; source \"$2\"; t=\"$5\"; shift 2; mapfile -t h < <([[ \"$t\" != lifecycle-hub ]] || fdai_hub_image_hosts \"\"); fdai_net_channels \"$1\" \"$2\" \"${h[@]}\"", "_"])
             .arg(&lib)
-            .args([script_runtime, "https://hub.example.com:8443/x"])
+            .arg(lib.with_file_name("hub-image.sh"))
+            .args([script_runtime, "https://hub.example.com:8443/x", target])
             .env_remove("FDAI_AAD_ENDPOINT")
             .env_remove("FDAI_ARM_ENDPOINT")
             .env_remove("FDAI_GRAPH_ENDPOINT")
@@ -294,6 +295,7 @@ fn every_script_channel_is_in_the_whitelist_manifest() {
             "management.azure.com",
             "graph.microsoft.com",
             "hub.example.com",
+            if target == "lifecycle-hub" { &HUB_IMAGE_HOSTS } else { &[] },
         );
         assert_eq!(rust, script);
         for mode in ["private-backends", "full-private"] {

@@ -124,11 +124,11 @@ has "$MOCK_DIR/log" "--enable-purge-protection true" "opt-in"
 
 # 3. Reinstall with the same name: the deleted vault of this group is recovered, any other is left alone.
 reset
-jq -cn --arg id "$VID" '{id:$id, location:"koreacentral"}' > "$MOCK_DIR/deleted.json"
+jq -cn --arg id "$VID" '{vaultId:$id, location:"koreacentral"}' > "$MOCK_DIR/deleted.json"
 eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 0 "recover"
 has "$MOCK_DIR/log" "keyvault recover" "recover"; hasnt "$MOCK_DIR/log" "keyvault create" "recover"
 reset
-jq -cn --arg id "${VID/rg-mock/rg-other}" '{id:$id, location:"koreacentral"}' > "$MOCK_DIR/deleted.json"
+jq -cn --arg id "${VID/rg-mock/rg-other}" '{vaultId:$id, location:"koreacentral"}' > "$MOCK_DIR/deleted.json"
 eq "$(rc_of fdai_kv_ensure_vault "$V" koreacentral private)" 1 "other group"
 has "$T/out" "--key-vault-name" "other group"; has "$T/out" "az keyvault purge" "other group"
 hasnt "$MOCK_DIR/log" "keyvault purge" "FDAI must not purge"

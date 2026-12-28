@@ -53,3 +53,18 @@ fn lines_belong_to_the_running_job_and_its_stage() {
     s.push_script_line("job-1", None, "[deploy-console-azure] too late");
     assert_eq!(s.logs.len(), before + 1);
 }
+
+#[test]
+fn a_blocked_address_stays_as_a_note_until_it_answers() {
+    let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
+    let mut exec = crate::hub_bootstrap::remediation_tests::sample_exec("running", &[]);
+    exec.job_id = String::from("job-1");
+    s.execution = Some(exec);
+    for host in ["hub.example", "graph.example"] {
+        let line = format!("[network-egress] WARN: {host} is blocked from the new network. The installation continues. A part does not work. Allow it on the firewall at any time; nothing must be installed again.");
+        s.push_script_line("job-1", None, &line);
+        s.push_script_line("job-1", None, &line);
+    }
+    s.push_script_line("job-1", None, "[network-egress] graph.example answers now from the new network.");
+    assert_eq!(s.execution.unwrap().notes, ["address_blocked: hub.example: A part does not work."]);
+}

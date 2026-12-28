@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: a03744df878a78b0dc40cf0d7423f946681e1394
+translation_source_sha: c7da0c5d0ac3f8b574bc5ba6456e21050b0b7a47
 translation_revised: 2026-12-28
 ---
 
@@ -249,7 +249,7 @@ Release Hub에서 설치하거나 업데이트하면 마지막에 보고를 한 
 
 **같은 이름으로 재설치:** Azure는 삭제된 볼트를 7일 동안 보관합니다. 리소스 그룹, 리전, 볼트 이름이
 같으면 스크립트가 그 볼트를 복구해 그대로 사용합니다. 삭제된 볼트가 다른 리소스 그룹이나 리전에
-있었다면 스크립트가 멈추고 `az keyvault purge` 명령을 출력합니다. 영구 삭제하면 비밀을 되살릴 수 없으므로
+있었다면 스크립트가 멈추고 `az keyvault purge` 명령을 출력합니다. 드라이런에서도 아무것도 바꾸기 전에 알려 줍니다. 영구 삭제하면 비밀을 되살릴 수 없으므로
 스크립트가 직접 실행하지는 않습니다.
 
 제거 보호를 켜면 7일이 지날 때까지 같은 이름을 쓸 수 없으므로 기본값은 꺼짐입니다. 그래서 FDAI 규칙

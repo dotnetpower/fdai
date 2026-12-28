@@ -394,6 +394,7 @@ fn check_label(id: &str) -> (String, String) {
         "address-overlap" => ("Address ranges", "주소 대역 중복"),
         "reserved-range" => ("Reserved address range", "Azure 예약 대역"),
         "hub-peering-permission" => ("Peering permission on the hub", "허브 피어링 권한"),
+        "hub-peering-dead" => ("Broken peering on the hub VNet", "허브에 남은 끊긴 피어링"),
         "hub-peering-name" => ("Peering name on the hub VNet", "허브 쪽 피어링 이름"),
         "peering-settings" => ("Peering settings", "피어링 설정"),
         "fdai-peering-name" => ("Peering name on the FDAI VNet", "FDAI 쪽 피어링 이름"),
@@ -413,10 +414,26 @@ fn check_label(id: &str) -> (String, String) {
         "node-size" => ("AKS node size", "AKS 노드 크기"),
         "release" => ("Release and images", "릴리스와 이미지"),
         "image" => ("Container image", "컨테이너 이미지"),
+        "names" => ("Names that must be unique in Azure", "Azure 전역 고유 이름"),
         "owner" => ("Resources of FDAI", "FDAI 리소스와 겹침"),
         "locks" => ("Resource locks", "리소스 잠금"),
         "tools" => ("Tools on this computer", "이 컴퓨터의 도구"),
         "dns-zones" => ("Existing private DNS zones", "기존 프라이빗 DNS 영역"),
+        "vnet-dns" => ("DNS of the VNet", "VNet의 DNS"),
+        "app-subnet" => ("Subnet for the applications", "애플리케이션 서브넷"),
+        "pe-subnet" => ("Subnet for the private endpoints", "Private Endpoint 서브넷"),
+        "app-route" => ("Route table of the subnet", "서브넷의 라우팅 테이블"),
+        "app-nsg" => ("Security group of the subnet", "서브넷의 네트워크 보안 그룹"),
+        "drift" => ("Changes since the last run", "지난 실행 이후 변경"),
+        "drift-missing" => ("Missing resources", "없어진 리소스"),
+        "drift-public" => ("Public network access", "공용 네트워크 접속"),
+        "drift-endpoint" => ("Private endpoint connection", "Private Endpoint 연결"),
+        "drift-address" => ("Public IP addresses", "공인 IP"),
+        "drift-route" => ("Changed route", "바뀐 경로"),
+        "drift-peering" => ("Peering with the hub", "허브 피어링"),
+        "drift-stopped" => ("Stopped apps", "중지된 앱"),
+        "drift-apps" => ("Apps that do not run", "실행되지 않는 앱"),
+        "drift-image" => ("Changed app image", "바뀐 앱 이미지"),
         "nat-path" => ("NAT gateway path", "NAT 게이트웨이 경로"),
         _ => ("Network check", "네트워크 확인"),
     };
@@ -612,6 +629,10 @@ pub fn network_gate(
     }
 }
 
+/// The always-on Hub pulls its image from this registry at every start. Same hosts as `fdai_hub_image_hosts`
+/// in `hub-image.sh` for a published image.
+pub const HUB_IMAGE_HOSTS: [&str; 2] = ["crfdairh2610release.azurecr.io", "crfdairh2610release.koreacentral.data.azurecr.io"];
+
 /// Hosts the live probe tests from inside the spoke. Same list as `fdai_net_channels` in
 /// `network-egress.sh`; a test compares both. Returns `(required, host)`.
 #[must_use]
@@ -621,9 +642,11 @@ pub fn egress_channels(
     arm_host: &str,
     graph_host: &str,
     release_hub_host: &str,
+    image_hosts: &[&str],
 ) -> Vec<(bool, String)> {
     let mut out: Vec<(bool, String)> = [aad_host, arm_host, graph_host, "mcr.microsoft.com", release_hub_host]
         .into_iter()
+        .chain(image_hosts.iter().copied())
         .filter(|h| !h.is_empty())
         .map(|h| (true, h.to_string()))
         .collect();
@@ -668,6 +691,7 @@ pub fn egress_rules(
         cloud.arm_host(),
         cloud.graph_host(),
         release_hub_host,
+        if input.install_target == "lifecycle-hub" { &HUB_IMAGE_HOSTS } else { &[] },
     );
     let hosts = |required: bool| -> Vec<String> {
         channels.iter().filter(|(r, _)| *r == required).map(|(_, h)| h.clone()).collect()

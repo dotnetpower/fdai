@@ -230,7 +230,7 @@ fdai_net_gateway_state() {
 
 # Read-only hub checks. $1 = planned or existing spoke CIDR (optional), $2 = spoke VNet ID (optional).
 fdai_net_static_checks() {
-  local spoke_cidr="${1:-}" spoke_id="${2:-}" hub hub_err lb lbs ranges c hit="" action missing="" perms reserved peerings closed
+  local spoke_cidr="${1:-}" spoke_id="${2:-}" hub hub_err lb lbs ranges c hit="" action missing="" perms reserved peerings closed dead
   # A running environment proves that Azure accepted its range, so only a new one is checked.
   if [[ -n "$spoke_cidr" && "${net_runtime_exists:-0}" != "1" ]] && reserved="$(fdai_net_reserved "$spoke_cidr")"; then
     fdai_net_check reserved-range fail "${spoke_cidr} is inside ${reserved}, which Azure Container Apps and AKS reserve. Choose another range such as 10.42.0.0/24. If the VNet already exists with this range, delete it or choose another VNet name."
@@ -289,6 +289,13 @@ fdai_net_static_checks() {
       fdai_net_check fdai-peering-name unverified "The peerings of the FDAI VNet cannot be read."
     fi
     peerings="[]"
+  fi
+  if [[ -n "$spoke_id" ]] && dead="$(fdai_net_dead_hub_peering "$hub" "$spoke_id")" && [[ -n "$dead" ]]; then
+    if [[ "${dead,,}" == "$(fdai_net_hub_peering_name "${spoke_id##*/}" "$spoke_id" | tr '[:upper:]' '[:lower:]')" ]]; then
+      fdai_net_check hub-peering-dead warn "The peering ${dead} on the hub lost its FDAI side and carries no traffic. The deployment deletes it and creates both sides again."
+    else
+      fdai_net_check hub-peering-dead fail "The peering ${dead} on the hub lost its FDAI side, and Azure cannot connect it again. An administrator of the hub must delete it first: $(fdai_net_hub_peering_delete_command "$dead")"
+    fi
   fi
   closed="$(fdai_net_closed_peerings "$hub" "$peerings" "$spoke_id")"
   if [[ -n "$closed" ]]; then
@@ -408,6 +415,94 @@ fdai_net_lb_checks() {
   fi
 }
 
+# First /$4 block inside VNet range $1 that overlaps no range in $2 (one per line). $3 is tried first.
+fdai_net_free_block() {
+  local start end size cur cand used first last
+  hit() { while IFS= read -r used; do [[ -n "$used" ]] && fdai_net_overlap "$1" "$used" && return 0; done <<<"$2"; return 1; }
+  [[ "$4" =~ ^([12]?[0-9]|3[0-2])$ ]] || return 1
+  read -r start end <<<"$(fdai_net_range "$1")"
+  if [[ -n "$3" ]]; then
+    read -r first last <<<"$(fdai_net_range "$3")"
+    if (( first >= start && last <= end )) && ! hit "$3" "$2"; then echo "$3"; return 0; fi
+  fi
+  # fdai-ignore: fdai-ql/shell-cmdi reason=the first line of this function accepts only a number from 0 to 32
+  size=$(( 1 << (32 - $4) ))
+  # A large VNet has thousands of blocks. The first 512 are enough.
+  # fdai-ignore: fdai-ql/shell-unbounded-loop reason=the loop ends after 512 blocks
+  for (( cur = start; cur + size - 1 <= end && cur < start + 512 * size; cur += size )); do
+    cand="$(( cur >> 24 & 255 )).$(( cur >> 16 & 255 )).$(( cur >> 8 & 255 )).$(( cur & 255 ))/$4"
+    hit "$cand" "$2" || { echo "$cand"; return 0; }
+  done
+  return 1
+}
+
+fdai_net_subnet_ranges() { jq -r '.subnets[]? | .addressPrefix // empty, (.addressPrefixes // [])[]' <<<"$1" | sort -u; }
+
+# Compare an existing FDAI VNet ($1, JSON) with what this installation needs, before anything changes. A VNet or
+# subnet that somebody prepared is used as it is. Only what cannot work is a failure.
+#   fdai_net_existing_vnet_checks VNET_JSON RUNTIME APP_SUBNET APP_PREFIX PE_SUBNET PE_PREFIX RUNTIME_EXISTS
+fdai_net_existing_vnet_checks() {
+  local vnet="$1" runtime="$2" app="$3" pe="$5" runtime_exists="${7:-0}" name json dns used table route ranges block cidr min=27 size
+  [[ "$runtime" != "aks" ]] || min=25
+  name="$(jq -r .name <<<"$vnet")"
+  cidr="$(jq -r '.addressSpace.addressPrefixes[0]' <<<"$vnet")"
+  dns="$(jq -r '(.dhcpOptions.dnsServers // []) | join(", ")' <<<"$vnet")"
+  if [[ -n "$dns" ]]; then
+    fdai_net_check vnet-dns warn "The VNet ${name} uses its own DNS servers (${dns}). They must forward the privatelink zones to Azure DNS (168.63.129.16), or the apps cannot find the registry, the database and Key Vault."
+  fi
+  json="$(jq -c --arg n "$app" 'first(.subnets[]? | select(.name == $n)) // empty' <<<"$vnet")"
+  if [[ -n "$json" ]]; then
+    size="$(jq -r '.addressPrefix // .addressPrefixes[0] | split("/")[1]' <<<"$json")"
+    used="$(jq -r '[(.ipConfigurations // [])[].id, (.serviceAssociationLinks // [])[].linkedResourceType] | first // empty' <<<"$json")"
+    if (( size > min )); then
+      fdai_net_check app-subnet fail "The existing subnet ${app} is a /${size}. The apps need /${min} or larger. Enlarge the subnet, or enter another subnet name."
+    elif jq -e --arg r "$runtime" '(.delegations // []) | any(.serviceName != "Microsoft.App/environments" or $r == "aks")' <<<"$json" >/dev/null; then
+      fdai_net_check app-subnet fail "The existing subnet ${app} is delegated to $(jq -r '[.delegations[].serviceName] | join(", ")' <<<"$json"), so the apps cannot use it. Enter another subnet name."
+    elif [[ -n "$used" && "$runtime_exists" != "1" ]]; then
+      fdai_net_check app-subnet fail "The existing subnet ${app} is already used by another resource (${used##*/subscriptions/*/providers/}). The apps need a subnet of their own. Enter another subnet name."
+    else
+      fdai_net_check app-subnet pass "The existing subnet ${app} is used as it is."
+    fi
+    table="$(jq -r '.routeTable.id // empty' <<<"$json")"
+    if [[ "$EGRESS_MODE" == "udr" && -n "$table" && "${table##*/}" != "rt-${name}" ]]; then
+      if ! route="$(az network route-table show --ids "$table" -o json --only-show-errors 2>/dev/null)"; then
+        fdai_net_check app-route unverified "The route table ${table##*/} of subnet ${app} cannot be read."
+      else
+        route="$(jq -r 'first(.routes[]? | select(.addressPrefix == "0.0.0.0/0") | .nextHopIpAddress // .nextHopType) // "nowhere"' <<<"$route")"
+        if [[ "$route" == "$EGRESS_NEXT_HOP_IP" ]]; then
+          fdai_net_check app-route pass "The route table ${table##*/} already sends the default route to ${route} and is kept."
+        else
+          fdai_net_check app-route fail "Subnet ${app} uses the route table ${table##*/}, whose default route (0.0.0.0/0) goes to ${route} and not to ${EGRESS_NEXT_HOP_IP}. Correct the route, or enter the next hop that the route table uses."
+        fi
+      fi
+    fi
+    used="$(jq -r '.networkSecurityGroup.id // empty' <<<"$json")"
+    if [[ -n "$used" && "${used##*/}" != "nsg-${name}" ]] && used="$(az network nsg show --ids "$used" -o json --only-show-errors 2>/dev/null \
+      | jq -r '[.securityRules[]? | select(.direction == "Outbound" and .access == "Deny") | .name] | join(", ")')" && [[ -n "$used" ]]; then
+      fdai_net_check app-nsg warn "The security group of subnet ${app} denies outbound traffic (${used}). Allow TCP 443 to the addresses in the firewall list, and TCP 445, 2049, 5432 inside the VNet."
+    fi
+  fi
+  ranges="$(fdai_net_subnet_ranges "$vnet")"
+  if [[ -z "$json" ]]; then
+    size=26; [[ "$runtime" != "aks" ]] || size=25
+    if block="$(fdai_net_free_block "$cidr" "$ranges" "$4" "$size")"; then
+      fdai_net_check app-subnet pass "The VNet ${name} has room for the subnet ${app} (${block})."
+      ranges+=$'\n'"$block"
+    else
+      fdai_net_check app-subnet fail "The VNet ${name} (${cidr}) has no free /${size} for the subnet ${app}. Add an address range, or enter the name of a prepared subnet."
+    fi
+  fi
+  if ! jq -e --arg n "$pe" 'any(.subnets[]?; .name == $n)' <<<"$vnet" >/dev/null; then
+    if block="$(fdai_net_free_block "$cidr" "$ranges" "$6" 26)"; then
+      fdai_net_check pe-subnet pass "The VNet ${name} has room for the subnet ${pe} (${block})."
+    else
+      fdai_net_check pe-subnet fail "The VNet ${name} (${cidr}) has no free /26 for the subnet ${pe}. Add an address range, or enter the name of a prepared subnet."
+    fi
+  elif jq -e --arg n "$pe" 'any(.subnets[]?; .name == $n and ((.delegations // []) | length) > 0)' <<<"$vnet" >/dev/null; then
+    fdai_net_check pe-subnet fail "The existing subnet ${pe} is delegated to a service, so it cannot hold private endpoints. Enter another subnet name."
+  fi
+}
+
 # Decide whether this run may proceed, before anything is created.
 #   $1 = 1 when the ACA environment or AKS cluster already exists
 #   $2 = true when that existing workload is internal
@@ -464,6 +559,22 @@ fdai_net_can_join_hub() {
   fdai_net_has_action "$perms" Microsoft.Network/virtualNetworks/peer/action
 }
 
+# Name of the hub peering that this installation uses for FDAI VNet $1 (name) $2 (resource ID).
+fdai_net_hub_peering_name() {
+  local name
+  name="peer-${1}-$(printf '%s' "${2,,}" | sha256sum | cut -c1-6)"
+  printf '%s' "${NET_HUB_PEERING_NAME:-${name:0:80}}"
+}
+
+# Name of the hub peering (hub VNet JSON $1) to FDAI VNet $2 that lost its other side. It carries no traffic.
+fdai_net_dead_hub_peering() {
+  jq -r --arg id "${2,,}" 'first(.virtualNetworkPeerings[]? | select((.remoteVirtualNetwork.id // "" | ascii_downcase) == $id and .peeringState == "Disconnected") | .name) // empty' <<<"$1"
+}
+
+fdai_net_hub_peering_delete_command() {
+  echo "az network vnet peering delete --subscription \"${NET_HUB_SUB}\" -g \"${NET_HUB_RG}\" --vnet-name \"${NET_HUB_VNET}\" -n \"$1\""
+}
+
 # Peer spoke $1/$2 with the hub in both directions. A peering is found by the VNet it points to, never
 # by its name, so one that somebody deleted and created again under another name is used as it is.
 fdai_net_ensure_peering() {
@@ -481,10 +592,15 @@ fdai_net_ensure_peering() {
   spoke_side="$(jq -r --arg id "${NET_HUB_VNET_ID,,}" 'first(.[] | select((.remoteVirtualNetwork.id | ascii_downcase) == $id) | .name) // empty' <<<"$spoke_peerings")"
   spoke_name="${spoke_side:-${NET_FDAI_PEERING_NAME:-peer-hub}}"
   # One deleted side leaves the other side Disconnected for good: Azure needs both created again.
-  if [[ -n "$hub_side" && "$(jq -r --arg n "$hub_side" '.virtualNetworkPeerings[] | select(.name == $n) | .peeringState' <<<"$hub")" == Disconnected ]]; then
-    # This deployment never deletes a peering of the hub, which belongs to another team.
-    echo "ERROR: the hub peering '${hub_side}' lost its FDAI side, and Azure cannot connect it again. An administrator of the hub must delete it, then test again: az network vnet peering delete --subscription \"${NET_HUB_SUB}\" -g \"${NET_HUB_RG}\" --vnet-name \"${NET_HUB_VNET}\" -n \"${hub_side}\"" >&2
-    return 1
+  name="$(fdai_net_hub_peering_name "$vnet" "$spoke_id")"
+  if [[ -n "$hub_side" && "$(fdai_net_dead_hub_peering "$hub" "$spoke_id")" == "$hub_side" ]]; then
+    # The hub belongs to another team. Only the dead peering with the name of this installation is replaced.
+    if [[ "${hub_side,,}" != "${name,,}" ]] || ! az network vnet peering delete --subscription "$NET_HUB_SUB" -g "$NET_HUB_RG" --vnet-name "$NET_HUB_VNET" -n "$hub_side" -o none; then
+      echo "ERROR: the hub peering '${hub_side}' lost its FDAI side, and Azure cannot connect it again. An administrator of the hub must delete it, then test again: $(fdai_net_hub_peering_delete_command "$hub_side")" >&2
+      return 1
+    fi
+    fdai_net_changed "Peering ${hub_side}" "Its FDAI side was deleted, so it carried no traffic. This run creates both sides again."
+    hub="$(jq -c --arg n "$hub_side" '.virtualNetworkPeerings |= map(select(.name != $n))' <<<"$hub")" hub_side=""
   fi
   if [[ -n "$spoke_side" && "$(jq -r --arg n "$spoke_side" '.[] | select(.name == $n) | .peeringState' <<<"$spoke_peerings")" == Disconnected ]]; then
     fdai_net_log "The hub side of peering ${spoke_side} was deleted. Creating the FDAI side again..."
@@ -492,8 +608,6 @@ fdai_net_ensure_peering() {
     spoke_peerings="$(jq -c --arg n "$spoke_side" 'map(select(.name != $n))' <<<"$spoke_peerings")"
     spoke_name="${NET_FDAI_PEERING_NAME:-$spoke_side}" spoke_side=""
   fi
-  name="peer-${vnet}-$(printf '%s' "${spoke_id,,}" | sha256sum | cut -c1-6)"
-  name="${NET_HUB_PEERING_NAME:-${name:0:80}}"
   # A create call with a name in use would change the peering of another VNet. Check both sides first.
   if [[ -z "$hub_side" && "$(fdai_net_peering_name_state "$(jq -c '.virtualNetworkPeerings // []' <<<"$hub")" "$name" "$spoke_id")" == taken ]]; then
     echo "ERROR: the hub already has a peering named '${name}' with another VNet. Choose another peering name." >&2
@@ -547,20 +661,36 @@ fdai_net_public_ip_handoff() {
   } >&2
 }
 
+# Record a setting that somebody changed after the last run, and what this run did about it.
+fdai_net_changed() {
+  fdai_net_log "WARN: $1: $2"
+  ! declare -F fdai_run_fact >/dev/null || fdai_run_fact "Changed outside the installer" "$1" attention "$2"
+}
+
 # Create the egress path for VNet $2 and set EGRESS_SUBNET_ARGS for its workload subnets.
 fdai_net_ensure_egress() {
-  local rg="$1" vnet="$2" region="$3" rt="rt-$2" nat="ng-$2" pip="pip-ng-$2" current err
+  local rg="$1" vnet="$2" region="$3" app="${4:-}" rt="rt-$2" nat="ng-$2" pip="pip-ng-$2" current err
   EGRESS_SUBNET_ARGS=()
+  # Keep the route table that somebody attached to the prepared subnet. The checks proved its default route.
+  if [[ "$EGRESS_MODE" == "udr" && -n "$app" ]]; then
+    current="$(az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$app" --query routeTable.id -o tsv 2>/dev/null || true)"
+    if [[ -n "$current" && "${current##*/}" != "$rt" ]]; then
+      EGRESS_SUBNET_ARGS=(--route-table "$current")
+      fdai_net_log "Keeping the route table ${current##*/} of subnet ${app}."
+      return 0
+    fi
+  fi
   declare -F az_tag_args_for_component >/dev/null && az_tag_args_for_component "network"
   case "$EGRESS_MODE" in
     udr)
       if ! az network route-table show -g "$rg" -n "$rt" >/dev/null 2>&1; then
-        az network route-table create -g "$rg" -n "$rt" -l "$region" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+        az network route-table create -g "$rg" -n "$rt" -l "$region" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none || return 1
       fi
       current="$(az network route-table route show -g "$rg" --route-table-name "$rt" -n default-via-hub --query nextHopIpAddress -o tsv 2>/dev/null || true)"
       if [[ "$current" != "$EGRESS_NEXT_HOP_IP" ]]; then
+        [[ -z "$current" ]] || fdai_net_changed "Route table ${rt}" "The default route went to ${current}. This run changed it to ${EGRESS_NEXT_HOP_IP}, the address in the plan."
         az network route-table route create -g "$rg" --route-table-name "$rt" -n default-via-hub \
-          --address-prefix 0.0.0.0/0 --next-hop-type VirtualAppliance --next-hop-ip-address "$EGRESS_NEXT_HOP_IP" -o none
+          --address-prefix 0.0.0.0/0 --next-hop-type VirtualAppliance --next-hop-ip-address "$EGRESS_NEXT_HOP_IP" -o none || return 1
       fi
       EGRESS_SUBNET_ARGS=(--route-table "$rt")
       ;;
@@ -571,11 +701,18 @@ fdai_net_ensure_egress() {
           [[ "$err" == *AllowBringYourOwnPublicIpAddress* ]] && fdai_net_public_ip_handoff
           return 1
         fi
-        az network nat gateway create -g "$rg" -n "$nat" -l "$region" --public-ip-addresses "$pip" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none
+        az network nat gateway create -g "$rg" -n "$nat" -l "$region" --public-ip-addresses "$pip" ${AZ_COMP_AAZ_TAG_CLI_ARGS[@]+"${AZ_COMP_AAZ_TAG_CLI_ARGS[@]}"} -o none || return 1
       fi
       EGRESS_SUBNET_ARGS=(--nat-gateway "$nat")
       ;;
   esac
+}
+
+# Print the range of subnet $3, or $4 when Azure does not name it.
+fdai_net_subnet_range() {
+  local range
+  range="$(az network vnet subnet show -g "$1" --vnet-name "$2" -n "$3" -o json --only-show-errors 2>/dev/null | jq -r '.addressPrefix // .addressPrefixes[0] // empty' 2>/dev/null || true)"
+  printf '%s' "${range:-$4}"
 }
 
 # fdai_net_database_named_subnet <resource group> <vnet> <endpoint subnet> <its range>
@@ -593,7 +730,7 @@ fdai_net_database_named_subnet() {
 # cannot reach the registry or Entra.
 #   fdai_net_prepare_spoke RG VNET REGION CIDR APP_SUBNET APP_PREFIX PE_SUBNET PE_PREFIX NSG_ID
 fdai_net_prepare_spoke() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" app="$5" app_prefix="$6" pe="$7" pe_prefix="$8" nsg="$9" nsg_args=()
+  local rg="$1" vnet="$2" region="$3" cidr="$4" app="$5" app_prefix="$6" pe="$7" pe_prefix="$8" nsg="$9" nsg_args=() vnet_json ranges attached_table
   [[ -n "$EGRESS_MODE" ]] || return 0
   [[ -n "$nsg" ]] && nsg_args=(--nsg "$nsg")
   fdai_net_step vnet
@@ -604,15 +741,30 @@ fdai_net_prepare_spoke() {
   fdai_net_step peering
   fdai_net_ensure_peering "$rg" "$vnet" || return 1
   fdai_net_step route
-  fdai_net_ensure_egress "$rg" "$vnet" "$region"
+  fdai_net_ensure_egress "$rg" "$vnet" "$region" "$app" || return 1
   fdai_net_step subnets
-  if az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$app" >/dev/null 2>&1; then
+  vnet_json="$(az network vnet show -g "$rg" -n "$vnet" -o json --only-show-errors)" || return 1
+  ranges="$(fdai_net_subnet_ranges "$vnet_json")"
+  if jq -e --arg n "$app" 'any(.subnets[]?; .name == $n)' <<<"$vnet_json" >/dev/null; then
+    attached_table="$(jq -r --arg n "$app" '.subnets[] | select(.name == $n) | .routeTable.id // empty' <<<"$vnet_json")"
+    if [[ "$EGRESS_MODE" == "udr" && -z "$attached_table" ]] && jq -e --arg n "$app" '.subnets[] | select(.name == $n) | (.serviceAssociationLinks // []) + (.ipConfigurations // []) | length > 0' <<<"$vnet_json" >/dev/null; then
+      fdai_net_changed "Subnet ${app}" "It had no route table, so the apps did not use the firewall. This run attached the route table again."
+    fi
     az network vnet subnet update -g "$rg" --vnet-name "$vnet" -n "$app" "${EGRESS_SUBNET_ARGS[@]}" -o none
   else
+    if ! app_prefix="$(fdai_net_free_block "$cidr" "$ranges" "$app_prefix" "${app_prefix##*/}")"; then
+      echo "ERROR: the VNet ${vnet} (${cidr}) has no free range for the subnet ${app}. Add an address range, or enter the name of a prepared subnet." >&2
+      return 1
+    fi
+    ranges+=$'\n'"$app_prefix"
     az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$app" --address-prefixes "$app_prefix" \
       --default-outbound-access false "${EGRESS_SUBNET_ARGS[@]}" ${nsg_args[@]+"${nsg_args[@]}"} -o none
   fi
-  if ! az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$pe" >/dev/null 2>&1; then
+  if ! jq -e --arg n "$pe" 'any(.subnets[]?; .name == $n)' <<<"$vnet_json" >/dev/null; then
+    if ! pe_prefix="$(fdai_net_free_block "$cidr" "$ranges" "$pe_prefix" 26)"; then
+      echo "ERROR: the VNet ${vnet} (${cidr}) has no free range for the subnet ${pe}. Add an address range, or enter the name of a prepared subnet." >&2
+      return 1
+    fi
     az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$pe" --address-prefixes "$pe_prefix" \
       --private-endpoint-network-policies Disabled --default-outbound-access false ${nsg_args[@]+"${nsg_args[@]}"} -o none
   fi
@@ -653,20 +805,29 @@ fdai_net_link_zone_to_hub() {
   fi
 }
 
-# Fail when the deployment owns an unexpected public IP. Arguments: resource groups to inspect.
+# Fail when the deployment owns an unexpected public IP. Arguments: the resource group of the installation,
+# then the group that Azure manages for it. Somebody can keep an address of their own in the first group. It has
+# no tag of FDAI, so it is only reported.
 fdai_net_assert_public_ips() {
-  local rg ids="" out count allowed=0
+  local rg ids="" out count allowed=0 id managed own="$1"
   [[ "$EGRESS_MODE" == "nat" ]] && allowed=1
   for rg in "$@"; do
     if [[ -z "$rg" ]]; then
       echo "ERROR: the managed resource group name is unknown, so the no-public-IP result is unverified." >&2
       return 1
     fi
-    if ! out="$(az network public-ip list -g "$rg" --query '[].id' -o tsv --only-show-errors 2>&1)"; then
+    if ! out="$(az network public-ip list -g "$rg" --query '[].[id, tags."fdai:managed"]' -o tsv --only-show-errors 2>&1)"; then
       echo "ERROR: public IPs in '${rg}' cannot be listed, so the no-public-IP result is unverified: ${out%%$'\n'*}" >&2
       return 1
     fi
-    [[ -n "$out" ]] && ids+="${out}"$'\n'
+    while IFS=$'\t' read -r id managed; do
+      [[ -n "$id" ]] || continue
+      if [[ "$rg" == "$own" && "$managed" != "true" ]]; then
+        fdai_net_changed "Public IP ${id##*/}" "It is in the resource group, but the installation did not create it. It stays, and FDAI does not use it."
+      else
+        ids+="${id}"$'\n'
+      fi
+    done <<<"$out"
   done
   count="$(grep -c . <<<"$ids" || true)"
   if (( count > allowed )); then
@@ -678,7 +839,8 @@ fdai_net_assert_public_ips() {
 }
 
 # Outbound channels a spoke needs, one "required|host" per line. The Hub whitelist manifest lists
-# the same hosts for firewall requests (hub_bootstrap_whitelist.rs).
+# the same hosts for firewall requests (hub_bootstrap_whitelist.rs). Arguments after the second one are more
+# required hosts, such as the registry that the workload pulls its image from.
 fdai_net_channels() {
   local runtime="$1" release_hub="${2:-}" host
   for host in "${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}" "${FDAI_ARM_ENDPOINT:-https://management.azure.com}" \
@@ -686,6 +848,7 @@ fdai_net_channels() {
     host="${host#*://}"; host="${host%%/*}"; host="${host%%:*}"
     [[ -n "$host" ]] && echo "1|${host}"
   done
+  for host in "${@:3}"; do echo "1|${host}"; done
   echo "0|global.handler.control.monitor.azure.com"
   if [[ "$runtime" == "aks" ]]; then
     printf '1|%s\n' packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com
@@ -761,7 +924,7 @@ fdai_net_probe_verdict() {
       tcp) status=fail detail="${host}: TCP 443 is blocked or timed out from the spoke." ;;
       tls-silent) status=fail detail="${host}: The TCP connection opens, but no TLS answer comes back." ;;
       http-silent) status=fail detail="${host}: TLS works, but no HTTPS answer comes back." ;;
-      tls) status=fail detail="${host}: TLS failed. A firewall may be inspecting this traffic; exclude the host from TLS inspection." ;;
+      tls) status=fail detail="${host}: TLS failed. The firewall closed the connection, because it blocks this name or inspects the traffic. Allow the host, without TLS inspection." ;;
       *) status=fail detail="${host}: HTTPS failed (curl exit ${rc})." ;;
     esac
     [[ "$status" == "fail" && "$req" != "1" ]] && { status=warn; detail+=" This channel is optional."; }
@@ -845,25 +1008,32 @@ fdai_net_azure_facts() {
   rm -f "$err"
 }
 
+# Range of the test subnet: the usual place at .192, or the first free one in a VNet that has other subnets.
+fdai_net_probe_range() {
+  local start ranges
+  read -r start _ <<<"$(fdai_net_range "$3")"
+  start=$(( start + 192 ))
+  ranges="$(fdai_net_subnet_ranges "$(az network vnet show -g "$1" -n "$2" -o json --only-show-errors 2>/dev/null || echo '{}')")"
+  # fdai-ignore: fdai-ql/shell-cmdi reason=start is a number that fdai_net_range calculated from a checked address
+  fdai_net_free_block "$3" "$ranges" "$(( start >> 24 & 255 )).$(( start >> 16 & 255 )).$(( start >> 8 & 255 )).$(( start & 255 ))/28" 28
+}
+
 # Test every channel from inside the spoke with a temporary container that has no public IP.
-#   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL
+#   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL [MORE HOSTS...]
 fdai_net_probe() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" read_now logs_error="" rc=0 start prefix="${4##*/}" err shown="" line deadline
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" read_now logs_error="" rc=0 prefix="${4##*/}" err shown="" line deadline
   if (( prefix > 24 )); then
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
     return 1
   fi
-  read -r start _ <<<"$(fdai_net_range "$cidr")"
-  start=$(( start + 192 ))
-  name="ci-fdai-probe-$(date +%s)"
+  name="${FDAI_PROBE_NAME:-ci-fdai-probe-$(date +%s)}"
   fdai_net_step probe
   fdai_net_log "Testing outbound channels from inside ${vnet} (temporary container ${name}, no public IP)..."
   if ! az network vnet subnet show -g "$rg" --vnet-name "$vnet" -n "$subnet" >/dev/null 2>&1; then
-    az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$subnet" \
-      --address-prefixes "$(( start >> 24 & 255 )).$(( start >> 16 & 255 )).$(( start >> 8 & 255 )).$(( start & 255 ))/28" \
+    az network vnet subnet create -g "$rg" --vnet-name "$vnet" -n "$subnet" --address-prefixes "$(fdai_net_probe_range "$rg" "$vnet" "$cidr")" \
       --default-outbound-access false --delegations Microsoft.ContainerInstance/containerGroups "${EGRESS_SUBNET_ARGS[@]}" -o none
   fi
-  script="$(fdai_net_probe_script "$runtime" "$release_hub" | base64 | tr -d '\n')"
+  script="$(fdai_net_probe_script "$runtime" "$release_hub" "${@:7}" | base64 | tr -d '\n')"
   err="$(mktemp)"
   if az container create -g "$rg" -n "$name" -l "$region" --image "${FDAI_PROBE_IMAGE:-mcr.microsoft.com/azurelinux/base/core:3.0}" \
     --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \
@@ -905,9 +1075,141 @@ fdai_net_probe() {
   fi
   fdai_net_step cleanup
   az container delete -g "$rg" -n "$name" --yes -o none 2>/dev/null || true
-  for _ in 1 2 3 4 5 6; do
-    az network vnet subnet delete -g "$rg" --vnet-name "$vnet" -n "$subnet" -o none 2>/dev/null && break
-    sleep 10
-  done
+  [[ "${FDAI_PROBE_KEEP_SUBNET:-0}" == "1" ]] || fdai_net_probe_delete_subnet "$rg" "$vnet"
   return "$rc"
+}
+
+fdai_net_probe_delete_subnet() {
+  local _
+  for _ in 1 2 3 4 5 6; do
+    az network vnet subnet delete -g "$1" --vnet-name "$2" -n snet-fdai-probe -o none 2>/dev/null && return 0
+    sleep "${FDAI_PROBE_POLL_SECS:-10}"
+  done
+}
+
+# An installation can start without the network test. These functions then test the outbound path beside the
+# first stages, say what each blocked address means, and wait only for the addresses without which Azure
+# cannot start a container.
+FDAI_PROBE_PID=""
+FDAI_PROBE_OUT=""
+FDAI_PROBE_BG_NAME=""
+FDAI_PROBE_ARGS=()
+FDAI_NET_WAIT_SECS="${FDAI_NET_WAIT_SECS:-3600}"
+
+#   fdai_net_probe_start RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL
+fdai_net_probe_start() {
+  local prefix="${4##*/}"
+  [[ "${EGRESS_MODE:-}" == "udr" && "${FDAI_NET_PROBE_DURING_INSTALL:-1}" == "1" ]] || return 0
+  if (( prefix > 24 )); then
+    fdai_net_log "NOTE: ${4} has no free range for the outbound test, so blocked addresses are not listed in this run."
+    return 0
+  fi
+  FDAI_PROBE_ARGS=("$@")
+  # The subnet is made here and deleted later in the foreground: Azure refuses two changes of one VNet at once.
+  if ! az network vnet subnet show -g "$1" --vnet-name "$2" -n snet-fdai-probe >/dev/null 2>&1 \
+    && ! az network vnet subnet create -g "$1" --vnet-name "$2" -n snet-fdai-probe --address-prefixes "$(fdai_net_probe_range "$1" "$2" "$4")" \
+      --default-outbound-access false --delegations Microsoft.ContainerInstance/containerGroups "${EGRESS_SUBNET_ARGS[@]}" -o none 2>/dev/null; then
+    fdai_net_log "NOTE: the subnet for the outbound test could not be created, so blocked addresses are not listed in this run."
+    FDAI_PROBE_ARGS=()
+    return 0
+  fi
+  FDAI_PROBE_OUT="$(mktemp "${TMPDIR:-/tmp}/.fdai-probe-XXXXXX")"
+  TEMP_FILES+=("$FDAI_PROBE_OUT")
+  fdai_net_log "Testing the outbound path beside the installation. The installation does not wait for it now."
+  FDAI_PROBE_BG_NAME="ci-fdai-probe-$(date +%s)"
+  ( trap - EXIT INT TERM; FDAI_PROBE_NAME="$FDAI_PROBE_BG_NAME" FDAI_PROBE_KEEP_SUBNET=1 fdai_net_probe "$@" ) </dev/null >"$FDAI_PROBE_OUT" 2>&1 &
+  FDAI_PROBE_PID=$!
+}
+
+# Stop the test when the installation ends early. Azure deletes the container after the command returns.
+# A result that is ready is shown first, because a blocked address is a frequent cause of the failure.
+# $1 is the exit code. A run that somebody stopped (128 and more) has only a few seconds, so it shows nothing.
+fdai_net_probe_abort() {
+  [[ -n "$FDAI_PROBE_PID" ]] || return 0
+  if (( ${1:-1} < 128 )) && ! kill -0 "$FDAI_PROBE_PID" 2>/dev/null; then
+    fdai_net_probe_finish failed || true
+    return 0
+  fi
+  _fdai_stop_tree "$FDAI_PROBE_PID"
+  FDAI_PROBE_PID=""
+  az container delete -g "${FDAI_PROBE_ARGS[0]}" -n "$FDAI_PROBE_BG_NAME" --yes -o none >/dev/null 2>&1 </dev/null || true
+}
+
+# Addresses without which Azure starts no container in the new network. AKS nodes also load their packages.
+fdai_net_is_essential() {
+  local host hosts=("${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}" https://mcr.microsoft.com)
+  [[ "${FDAI_PROBE_ARGS[4]:-}" != "aks" ]] \
+    || hosts+=("${FDAI_ARM_ENDPOINT:-https://management.azure.com}" packages.microsoft.com acs-mirror.azureedge.net packages.aks.azure.com)
+  for host in "${hosts[@]}"; do
+    host="${host#*://}"
+    [[ "$1" != "${host%%/*}" ]] || return 0
+  done
+  return 1
+}
+
+# What does not work while an address is blocked.
+fdai_net_blocked_effect() {
+  local graph="${FDAI_GRAPH_ENDPOINT:-https://graph.microsoft.com}" arm="${FDAI_ARM_ENDPOINT:-https://management.azure.com}" hub="${FDAI_PROBE_ARGS[5]:-}"
+  hub="${hub#*://}"
+  if fdai_net_is_essential "$1"; then
+    echo "Azure cannot start the apps or read their secrets."
+    return 0
+  fi
+  case "$1" in
+    "${graph#*://}") echo "The Console cannot read names, groups and photos of people, and cannot send approval mail." ;;
+    "${arm#*://}") echo "FDAI cannot read or change Azure resources, so the Console stays empty." ;;
+    "${hub%%/*}") echo "The Console cannot see or install new versions." ;;
+    global.handler.control.monitor.azure.com) echo "FDAI cannot send its own metrics to Azure Monitor." ;;
+    *) echo "A part of FDAI that needs this address does not work." ;;
+  esac
+}
+
+# Hosts with a failed or optional blocked channel in probe output on stdin.
+fdai_net_blocked_hosts() {
+  sed -n 's/.*FDAI_NETWORK_CHECK_JSON=//p' | jq -r 'select((.id | startswith("channel:")) and (.status == "fail" or .status == "warn")) | .id[8:]' 2>/dev/null
+}
+
+# Show the result of the test, and wait while an essential address is blocked. With "report" (the installation is
+# finished) or "failed" (it stops) it never waits.
+fdai_net_probe_finish() {
+  local host essential=() optional=() began="$SECONDS" out blocked
+  [[ -n "$FDAI_PROBE_PID" ]] || return 0
+  if kill -0 "$FDAI_PROBE_PID" 2>/dev/null; then fdai_net_log "Waiting for the result of the outbound test..."; fi
+  wait "$FDAI_PROBE_PID" || true
+  FDAI_PROBE_PID=""
+  out="$(<"$FDAI_PROBE_OUT")"
+  printf '%s\n' "$out"
+  while IFS= read -r host; do
+    if [[ "${1:-}" == "failed" ]]; then
+      echo "[network-egress] WARN: ${host} is blocked from the new network. $(fdai_net_blocked_effect "$host") Allow TCP 443 to it for ${FDAI_PROBE_ARGS[3]} on the firewall at ${EGRESS_NEXT_HOP_IP:-the next hop}, then resume." >&2
+    elif [[ "${1:-}" != "report" ]] && fdai_net_is_essential "$host"; then
+      essential+=("$host")
+    else
+      optional+=("$host")
+      echo "[network-egress] WARN: ${host} is blocked from the new network. The installation continues. $(fdai_net_blocked_effect "$host") Allow it on the firewall at any time; nothing must be installed again." >&2
+    fi
+  done < <(fdai_net_blocked_hosts <<<"$out")
+  while (( ${#essential[@]} > 0 )); do
+    if (( SECONDS - began >= FDAI_NET_WAIT_SECS )); then
+      echo "ERROR: the new network still cannot reach ${essential[*]} over TCP 443, so Azure cannot start containers there. Allow these addresses on the firewall at ${EGRESS_NEXT_HOP_IP:-the next hop}, then resume." >&2
+      fdai_net_probe_delete_subnet "${FDAI_PROBE_ARGS[0]}" "${FDAI_PROBE_ARGS[1]}"
+      return 1
+    fi
+    echo "[network-egress] WARN: the installation waits, because Azure cannot start containers while ${essential[*]} is blocked. Allow TCP 443 to it for ${FDAI_PROBE_ARGS[3]} on the firewall at ${EGRESS_NEXT_HOP_IP:-the next hop}. The installation then continues by itself ($(( (SECONDS - began) / 60 )) of $(( FDAI_NET_WAIT_SECS / 60 )) minutes)." >&2
+    # The Hub ends a stage that shows no progress marker for 30 minutes.
+    [[ -z "${_CURRENT_STAGE:-}" ]] || echo "FDAI_STAGE_START=${_CURRENT_STAGE}"
+    sleep "${FDAI_PROBE_POLL_SECS:-10}"
+    out="$(FDAI_PROBE_KEEP_SUBNET=1 FDAI_PROBE_RETRY_SECS=45 fdai_net_probe "${FDAI_PROBE_ARGS[@]}" 2>&1 || true)"
+    grep 'FDAI_NETWORK_CHECK_JSON=' <<<"$out" || true
+    if [[ "$out" == *'"channel-probe"'* ]]; then continue; fi
+    essential=()
+    blocked="$(fdai_net_blocked_hosts <<<"$out")"
+    while IFS= read -r host; do if fdai_net_is_essential "$host"; then essential+=("$host"); fi; done <<<"$blocked"
+    for host in "${optional[@]}"; do
+      grep -qxF "$host" <<<"$blocked" || fdai_net_log "${host} answers now from the new network."
+    done
+    mapfile -t optional < <(for host in "${optional[@]}"; do if grep -qxF "$host" <<<"$blocked"; then echo "$host"; fi; done)
+    (( ${#essential[@]} > 0 )) || fdai_net_log "The essential addresses answer now. The installation continues."
+  done
+  fdai_net_probe_delete_subnet "${FDAI_PROBE_ARGS[0]}" "${FDAI_PROBE_ARGS[1]}"
 }

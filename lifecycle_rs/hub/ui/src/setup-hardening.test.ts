@@ -42,6 +42,7 @@ interface SetupHelpers {
     stage: string; resources: string[]; resourceGroup: string; guidance: string; waitSecs: number;
   } | null;
   describeExecutionNotes(notes: unknown, lang: string): string[];
+  firewallWait(logs: { stage: string; message: string }[]): { hosts: string[]; range: string; hop: string; left: number } | null;
   orphanDeploymentState(status: unknown): { stillRunning: boolean; locked: boolean; canKill: boolean };
   bindExecutionView(bind: unknown, lang: string): { status: string; phase: string; label: string; meta: string; errorCode: string } | null;
   egressInputError(networkMode: string, egress: Record<string, string>): string;
@@ -236,7 +237,10 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     const notes = helpers.describeExecutionNotes([
       "deploy_complete_without_url: runtime=aks; Console is not exposed",
       "arm_policy_validation: not_measured (x)",
+      "address_blocked: hub.example: The Console cannot see or install new versions.",
     ], "en");
+    expect(notes[2]).toBe("The firewall blocks hub.example. The Console cannot see or install new versions. It works as soon as you allow TCP 443; nothing must be installed again.");
+    expect(helpers.describeExecutionNotes(["address_blocked: hub.example: The Console cannot see or install new versions."], "ko")[0]).toContain("새 버전을 확인하거나");
     expect(notes[0]).toContain("kubectl port-forward");
     expect(notes[1]).toBe("arm_policy_validation: not_measured (x)");
     expect(helpers.orphanDeploymentState({ execution: { status: "still_running" }, error_code: "deployment_process_still_running" }))
@@ -247,6 +251,17 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     expect(helpers.bindExecutionView({ status: "failed", job_id: "bind-1", error_code: "x" }, "en"))
       .toMatchObject({ phase: "failed", label: "Entra bind failed", meta: "bind-1", errorCode: "x" });
     expect(helpers.bindExecutionView(null, "en")).toBeNull();
+  });
+
+  it("reads the wait for the firewall from the newest line of the installation", () => {
+    const script = readFileSync(resolve(REPO_ROOT, "scripts/deployment/azure/lib/network-egress.sh"), "utf8");
+    expect(script).toContain("the installation waits, because Azure cannot start containers while ${essential[*]} is blocked. Allow TCP 443 to it for ");
+    const wait = { stage: "runtime_infra", message: "the installation waits, because Azure cannot start containers while mcr.example login.example is blocked. Allow TCP 443 to it for 10.1.0.0/24 on the firewall at 10.0.0.4. The installation then continues by itself (4 of 60 minutes)." };
+    const marker = { stage: "stage", message: "Stage started: runtime_infra" };
+    expect(helpers.firewallWait([wait, marker])).toEqual({ hosts: ["login.example", "mcr.example"], range: "10.1.0.0/24", hop: "10.0.0.4", left: 56 });
+    expect(helpers.firewallWait([{ ...wait, message: `${wait.message.slice(0, 190)}...` }])?.left).toBe(60);
+    expect(helpers.firewallWait([wait, { stage: "runtime_infra", message: "The essential addresses answer now. The installation continues." }])).toBeNull();
+    expect(helpers.firewallWait([])).toBeNull();
   });
 
   it("wires kill_orphan, policy overrides and new i18n keys in both EN and KO dictionaries", () => {

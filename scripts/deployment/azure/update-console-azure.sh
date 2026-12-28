@@ -37,6 +37,7 @@
 #     [--allow-rollback] \
 #     [--override-lifecycle-agent] \
 #     [--allow-skew] \
+#     [--accept-network-changes] \
 #     [--pre-migration-dump] \
 #     [--installation-report on|off] \
 #     [--dry-run] \
@@ -69,6 +70,12 @@
 # an update, and a hash of the subscription and resource group name. It also does so when everything is already current.
 # --installation-report off sends nothing and is remembered in the resource group tag fdai-installation-report.
 #
+# Changes made by hand: the plan lists what is different from the end of the last installation or update, and
+# what this update does with it: KEEP (settings, replicas, tags), REPLACE (another image), RESTORE (a stopped
+# app or revision starts again) or STOP. STOP means that the update cannot work, for example without the route
+# or peering to the firewall, so it ends before the first change with exit code 3 and prints the commands that
+# repair it. --accept-network-changes goes on although the network was changed.
+#
 # A stopped AKS cluster ends the run with exit code 2 and prints the command that starts it.
 #
 # Exit codes: 0 ok, 1 failure (auto-rolled back), 2 usage/precondition, 3 guard (downgrade /
@@ -91,6 +98,8 @@ source "$_FDAI_AZ_COMMON_LIB"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
 # shellcheck source=lib/key-vault.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
+# shellcheck source=lib/manual-changes.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/manual-changes.sh"
 
 RG=""
 SUBSCRIPTION_ID=""
@@ -120,6 +129,7 @@ VERIFY_LIVE=1
 ALLOW_ROLLBACK=0
 OVERRIDE_LIFECYCLE_AGENT=0
 ALLOW_SKEW=0
+ACCEPT_NETWORK_CHANGES=0
 PRE_MIGRATION_DUMP=0
 ROLLBACK_SNAPSHOT=""
 DRY_RUN=0
@@ -127,8 +137,16 @@ AUTO_YES=0
 EXIT_ROLLBACK_UNVERIFIED=4
 
 TEMP_FILES=()
-ROLLBACK_NEEDED=0
 _CLEANUP_DONE=0
+UPDATE_STAGE=""
+REPORT_STATE_ON_EXIT=0
+
+# update_stage <name>: ends the current stage and starts the next. The Hub measures the time of each stage.
+update_stage() {
+  [[ -z "$UPDATE_STAGE" ]] || echo "FDAI_STAGE_DONE=${UPDATE_STAGE}"
+  UPDATE_STAGE="$1"
+  [[ -z "$1" ]] || echo "FDAI_STAGE_START=$1"
+}
 
 cleanup() {
   local rc="${1:-$?}"
@@ -136,6 +154,8 @@ cleanup() {
     exit "$rc"
   fi
   _CLEANUP_DONE=1
+  # A run that failed after its first change still says what runs now.
+  if [[ "$REPORT_STATE_ON_EXIT" -eq 1 ]]; then print_final_state || true; fi
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
@@ -187,6 +207,7 @@ while [[ $# -gt 0 ]]; do
     --allow-rollback) ALLOW_ROLLBACK=1; shift ;;
     --override-lifecycle-agent) OVERRIDE_LIFECYCLE_AGENT=1; shift ;;
     --allow-skew) ALLOW_SKEW=1; shift ;;
+    --accept-network-changes) ACCEPT_NETWORK_CHANGES=1; shift ;;
     --pre-migration-dump) PRE_MIGRATION_DUMP=1; shift ;;
     --installation-report) require_opt_arg "$1" "$#"; fdai_installation_report_option "$2" || exit 2; shift 2 ;;
     --rollback) require_opt_arg "$1" "$#"; ROLLBACK_SNAPSHOT="$2"; shift 2 ;;
@@ -606,8 +627,18 @@ rollback_entry() {
     verify_revision_traffic "$name" "$prev_rev" || return 1
     return 0
   fi
+  # The Console offers the Core image for new AKS observers, so it goes back together with the Core.
+  local -a prev_env=()
+  local k
+  if [[ "$comp" == "console-v1" ]]; then
+    for k in "${!T_COMP[@]}"; do
+      [[ "${T_COMP[$k]}" == "core-control-plane" ]] || continue
+      [[ "${T_CUR_IMG[$k]}" != *@sha256:* ]] || prev_env=("FDAI_CORE_IMAGE=${T_CUR_IMG[$k]}")
+      break # the main workload of a component comes first
+    done
+  fi
   # Single-revision mode / AKS / jobs: pin the previous image back and verify readback.
-  set_workload_image "$kind" "$name" "$c" "$prev_img" >&2 || return 1
+  set_workload_image "$kind" "$name" "$c" "$prev_img" "${prev_env[@]}" >&2 || return 1
   verify_workload_readback "$kind" "$name" "$prev_img" "$comp" || return 1
 }
 
@@ -701,6 +732,10 @@ run_rollback_mode() {
   if ! perform_rollback "${all[@]}"; then
     exit "$EXIT_ROLLBACK_UNVERIFIED"
   fi
+  # The older images are now what FDAI left behind, not a change made by hand.
+  local ns=""
+  [[ "$RUNTIME" != "aks" ]] || ns="$K8S_NAMESPACE"
+  fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "rollback" "" "$ns" "${T_NAME[*]}"
   echo "[update-console-azure] READY: rolled back ${RG} (${RUNTIME^^}) from snapshot ${snap}."
   exit 0
 }
@@ -709,6 +744,7 @@ if [[ -n "$ROLLBACK_SNAPSHOT" ]]; then
   run_rollback_mode
 fi
 
+update_stage inspect
 echo "[update-console-azure] Inspecting existing installation in resource group '${RG}' (subscription=${SUB_ID})..."
 
 declare -A APP_NAMES=()
@@ -1050,6 +1086,7 @@ fi
 # ---------------------------------------------------------------------------
 # Step 2: Query Release Hub (https://hub.msfdai.com) for latest eligible release
 # ---------------------------------------------------------------------------
+update_stage release
 echo "[update-console-azure] Querying Release Hub catalog (${HUB_URL}, channel=${CHANNEL}, version=${TARGET_VERSION:-latest})..."
 
 SOURCE_REGISTRY=""
@@ -1483,6 +1520,7 @@ inspect_auth_and_config_preflight() {
   fi
 }
 
+update_stage plan
 inspect_auth_and_config_preflight
 
 # ---------------------------------------------------------------------------
@@ -1844,6 +1882,43 @@ print_openai_warnings() {
 
 inspect_openai_access
 
+# ---------------------------------------------------------------------------
+# Step 2.8: Read-only comparison with the end of the last installation or update
+# ---------------------------------------------------------------------------
+WORKLOAD_SUBNET_ID=""
+RESTORE_PENDING=0
+inspect_manual_changes() {
+  local _i targets=() record='{}' core="${APP_NAMES[core-control-plane]:-}" kept=() row code group_tags=""
+  for _i in "${!T_COMP[@]}"; do targets+=("${T_NAME[$_i]}"); done
+  if [[ "$RUNTIME" == "aca" ]]; then
+    fdai_mc_inspect_aca "$RG" "$ACA_APPS_JSON" "${targets[*]}"
+    WORKLOAD_SUBNET_ID="$(az_read containerapp env show --ids "$ACA_ENV_ID" --query properties.vnetConfiguration.infrastructureSubnetId -o tsv 2>/dev/null || true)"
+    record="$(jq -c --arg n "$core" '.[] | select(.name == $n)' <<<"$ACA_APPS_JSON" | fdai_mc_recorded_network_aca)"
+    group_tags="$(jq -r --arg n "$core" --arg t "$FDAI_BASELINE_GROUP_TAGS_TAG" '.[] | select(.name == $n) | .tags[$t] // ""' <<<"$ACA_APPS_JSON")"
+  else
+    fdai_mc_inspect_aks "$K8S_NAMESPACE" "${targets[*]}"
+    WORKLOAD_SUBNET_ID="$(az aks show -g "$RG" -n "$AKS_CLUSTER" --query 'agentPoolProfiles[0].vnetSubnetId' -o tsv 2>/dev/null || true)"
+    record="$(kubectl -n "$K8S_NAMESPACE" get configmap "$FDAI_BASELINE_CONFIGMAP" -o json 2>/dev/null | jq -c '.data["baseline.json"] | fromjson | {network, group_tags}' 2>/dev/null || true)"
+    group_tags="$(jq -r '.group_tags // ""' <<<"${record:-"{}"}")"
+    record="$(jq -c '.network // {}' <<<"${record:-"{}"}")"
+  fi
+  [[ "$WORKLOAD_SUBNET_ID" == /subscriptions/*/subnets/* ]] || WORKLOAD_SUBNET_ID=""
+  fdai_mc_inspect_network "$WORKLOAD_SUBNET_ID" "${record:-"{}"}"
+  fdai_mc_inspect_group "$SUB_ID" "$RG" "$group_tags"
+  if [[ "$ACCEPT_NETWORK_CHANGES" -eq 1 ]]; then
+    for row in "${FDAI_MANUAL_CHANGES[@]}"; do
+      code="$(jq -r .code <<<"$row")"
+      case "$code" in
+        route_*|peering_*|endpoint_*) row="$(jq -c '.decision = "keep"' <<<"$row")" ;;
+      esac
+      kept+=("$row")
+    done
+    FDAI_MANUAL_CHANGES=("${kept[@]}")
+  fi
+  [[ "$(fdai_mc_count restore)" == "0" ]] || RESTORE_PENDING=1
+}
+inspect_manual_changes
+
 echo ""
 echo "=========================================================================="
 echo " FDAI Console Update Plan"
@@ -1930,6 +2005,10 @@ for _i in "${!T_COMP[@]}"; do
       | last // empty
     ' "$EXPORT_TMP" 2>/dev/null || true)"
   fi
+  # The catalog no longer lists every older release, but the last run recorded what it installed.
+  if [[ -z "$cur_ver" ]]; then
+    if [[ "$RUNTIME" == "aca" ]]; then cur_ver="$(fdai_mc_recorded_version "$app" "$ACA_APPS_JSON")"; else cur_ver="$(fdai_mc_recorded_version "$app")"; fi
+  fi
 
   status="UPDATE"
   if [[ "$cur_img" == "$tgt_img" || ( -n "$cur_dg" && "$cur_dg" == "$dg" ) ]]; then
@@ -1948,6 +2027,7 @@ for _i in "${!T_COMP[@]}"; do
 
   printf '  %-20s [%s]\n' "$comp" "$status"
   printf '    workload : %s%s\n' "$app" "$([[ "${T_KIND[$_i]}" != "app" && "${T_KIND[$_i]}" != "deploy" ]] && printf ' (%s)' "${T_KIND[$_i]}")"
+  printf '    version  : %s -> %s\n' "${cur_ver:-unknown}" "$RESOLVED_VERSION"
   printf '    current  : %s\n' "$cur_img"
   printf '    target   : %s\n' "$tgt_img"
 done
@@ -1980,6 +2060,13 @@ if [[ "$SKIP_OPENAI_ACCESS" -eq 0 ]]; then
     echo "    - ${_ow}"
   done
 fi
+echo "--------------------------------------------------------------------------"
+if [[ "${#FDAI_MANUAL_CHANGES[@]}" -gt 0 ]]; then
+  echo "  Changes made by hand since the last installation or update:"
+  fdai_mc_print
+else
+  echo "  Changes made by hand since the last installation or update: none found"
+fi
 if [[ "${#SKEW_ITEMS[@]}" -gt 0 ]]; then
   echo "--------------------------------------------------------------------------"
   echo "  Version skew after update:"
@@ -1992,6 +2079,15 @@ echo "==========================================================================
 if [[ "$DOWNGRADE_DETECTED" -eq 1 && "$ALLOW_ROLLBACK" -ne 1 ]]; then
   echo "ERROR: target release '${RESOLVED_VERSION}' is older than the currently running version." >&2
   echo "       Re-run with --allow-rollback if a downgrade is intentional." >&2
+  exit 3
+fi
+
+_stops="$(fdai_mc_count stop)"
+if [[ "$_stops" != "0" ]]; then
+  echo "ERROR: ${_stops} change(s) made by hand would make this update fail, so nothing was changed. Repair what the plan marks with STOP, then start the update again." >&2
+  if [[ "$(printf '%s\n' "${FDAI_MANUAL_CHANGES[@]}" | jq -s 'any(.[]; .decision == "stop" and (.code | test("^(route|peering|endpoint)_")))')" == "true" ]]; then
+    echo "       If the network was changed on purpose, run the update with --accept-network-changes." >&2
+  fi
   exit 3
 fi
 
@@ -2011,15 +2107,72 @@ report_installation() {
 }
 fdai_installation_report_resolve update-console-azure "$HUB_URL" "$RG"
 
+self_hosted_backup_command() {
+  # self_hosted_backup_command <dsn> <host>
+  local dsn="$1" host="$2" rest user db dump
+  rest="${dsn#*://}"; user="${rest%%:*}"
+  db="${rest#*@}"; db="${db#*/}"; db="${db%%\?*}"
+  [[ "$user" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
+  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  if [[ "$RUNTIME" == "aca" && ( "$host" != *.* || "$host" == *.azurecontainerapps.io ) ]]; then
+    echo "  az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
+  elif [[ "$RUNTIME" == "aks" && "${host%%.*}" == "fdai-postgres" ]]; then
+    echo "  kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
+  fi
+}
+
+# suggest_backup: a preview is the moment to make a backup. Reads the user and the name of the database, no password.
+suggest_backup() {
+  local spec name user db cmd
+  [[ "$SKIP_MIGRATIONS" -eq 0 ]] || return 0
+  if [[ "$RUNTIME" == "aca" ]]; then
+    spec="$(jq -c 'first(.[]? | {n: .name, e: (.properties.template.containers[0].env // [])} | select(any(.e[]; .name == "POSTGRES_DB"))) // empty' <<<"$ACA_APPS_JSON" 2>/dev/null)" || return 0
+  else
+    spec="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o json 2>/dev/null \
+      | jq -c '{n: .metadata.name, e: (.spec.template.spec.containers[0].env // [])}' 2>/dev/null)" || return 0
+  fi
+  [[ -n "$spec" ]] || return 0
+  IFS=$'\t' read -r name user db < <(jq -r '(.e | map({key: .name, value: (.value // "")}) | from_entries) as $e | [.n, $e.POSTGRES_USER // "", $e.POSTGRES_DB // ""] | @tsv' <<<"$spec")
+  cmd="$(self_hosted_backup_command "postgres://${user}:-@${name}/${db}" "$name")"
+  [[ -z "$cmd" ]] || echo "[update-console-azure] WARNING: the database '${name}' has no automatic backup. Make one before the update:${cmd# }"
+}
+
+# print_final_state: what runs now, one line per app and job. The Hub puts it into the report of the run.
+print_final_state() {
+  local rows='[]'
+  REPORT_STATE_ON_EXIT=0
+  if [[ "$RUNTIME" == "aca" ]]; then
+    rows="$(timeout 25 az containerapp list -g "$RG" --subscription "$SUB_ID" -o json 2>/dev/null | jq -c '[.[]? | . as $a | .properties as $p | {name: .name,
+        ok: (($p.runningStatus // "Running") == "Running" and $p.provisioningState == "Succeeded" and $p.latestRevisionName == $p.latestReadyRevisionName),
+        image: ($p.template.containers[0].image // ""), extra: "revision \($p.latestRevisionName // "none")\(if $p.latestRevisionName != $p.latestReadyRevisionName then ", which is not ready (ready: \($p.latestReadyRevisionName // "none"))" else "" end), \($p.runningStatus // "state unknown"), replicas \($p.template.scale.minReplicas // 0)-\($p.template.scale.maxReplicas // 10)"}]' 2>/dev/null)" || rows='[]'
+  else
+    rows="$(kubectl -n "$K8S_NAMESPACE" get deployments --request-timeout=30s -o json 2>/dev/null | jq -c '[.items[]? | {name: .metadata.name,
+        ok: ((.status.availableReplicas // 0) == (.spec.replicas // 1)), image: (.spec.template.spec.containers[0].image // ""),
+        extra: "replicas \(.status.availableReplicas // 0) of \(.spec.replicas // 1) ready"}]' 2>/dev/null)" || rows='[]'
+  fi
+  jq -cr --arg v "$RESOLVED_VERSION" --arg targets "$(printf '%s ' "${T_TGT_IMG[@]}")" '.[] | .image as $i
+    | {group: "apps", name, state: (if .ok then "ok" else "not ready" end),
+       detail: "\(if ($targets | split(" ") | index($i)) != null then "version \($v)" else "other image" end), \($i | split("/") | last | .[0:90]), \(.extra)"}
+    | "FDAI_RUN_FACT_JSON=" + tojson' <<<"${rows:-[]}" 2>/dev/null || true
+}
+
+record_baseline() {
+  local ns=""
+  [[ "$RUNTIME" != "aks" ]] || ns="$K8S_NAMESPACE"
+  fdai_baseline_record update-console-azure "$SUB_ID" "$RG" "$RESOLVED_VERSION" "$WORKLOAD_SUBNET_ID" "$ns" "${T_NAME[*]}"
+}
+
 AUTH_REPAIR_PENDING=0
 if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH_APP_NEEDS_PATCH" -eq 1 ) ]]; then
   AUTH_REPAIR_PENDING=1
 fi
 
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   print_monitoring_warning
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   if [[ "$DRY_RUN" -ne 1 ]]; then
+    record_baseline
+    print_final_state
     fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
     report_installation
   fi
@@ -2027,12 +2180,14 @@ if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER
 fi
 
 if [[ "$DRY_RUN" -eq 1 ]]; then
+  update_stage ""
   print_monitoring_warning
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
-    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
+    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
+    suggest_backup
     echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
   fi
   exit 0
@@ -2055,9 +2210,11 @@ fi
 fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
 # Role grants are independent of the rollout, so they come first and are kept if the rollout rolls back.
 grant_openai_access
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 ]]; then
   print_monitoring_warning
   print_openai_warnings
+  record_baseline
+  print_final_state
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. Only Azure OpenAI access was processed."
   report_installation
   exit 0
@@ -2104,6 +2261,39 @@ for _i in "${!T_COMP[@]}"; do
     IMPORT_COMPONENTS+=("${T_COMP[$_i]}")
   fi
 done
+
+# Starts what a person stopped: a database must run before the migrations, and an app that already has the
+# new image gets no new revision that would start it.
+restore_stopped_workloads() {
+  local row code name rev attempt state
+  [[ "$RESTORE_PENDING" -eq 1 ]] || return 0
+  for row in "${FDAI_MANUAL_CHANGES[@]}"; do
+    [[ "$(jq -r .decision <<<"$row")" == "restore" ]] || continue
+    code="$(jq -r .code <<<"$row")" name="$(jq -r .name <<<"$row")" rev="$(jq -r .subject <<<"$row")"
+    if [[ "$code" == "app_stopped" ]]; then
+      echo "[update-console-azure] Starting ${name}, which was stopped..."
+      az_retry rest --method POST --uri "${ARM}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${name}/start?api-version=2025-01-01" -o none || return 1
+      state=""
+      for attempt in $(seq 1 "${FDAI_ACA_READBACK_MAX_ATTEMPTS:-36}"); do
+        state="$(az containerapp show -g "$RG" -n "$name" --query '[properties.runningStatus, properties.provisioningState]' -o json 2>/dev/null | jq -r 'join(" ")' 2>/dev/null || true)"
+        [[ "$state" != "Running Succeeded" ]] || break
+        sleep "${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
+      done
+      [[ "$state" == "Running Succeeded" ]] || { echo "ERROR: ${name} did not start again (state: ${state:-unknown})." >&2; return 1; }
+    else
+      echo "[update-console-azure] Starting revision ${rev} of ${name}, which was stopped..."
+      az_retry containerapp revision activate -g "$RG" -n "$name" --revision "$rev" -o none || return 1
+    fi
+    echo "[update-console-azure] Verified: ${name} was started again."
+  done
+}
+
+REPORT_STATE_ON_EXIT=1
+update_stage images
+if ! restore_stopped_workloads; then
+  echo "ERROR: a stopped app could not be started. No image and no database was changed." >&2
+  exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # Step 4: Digest-pinned ACR import (anonymous-pull compatible across tenants)
@@ -2226,20 +2416,6 @@ pg_dump_from_dsn() {
 
 # Prints the command that backs up a database that runs in the installation itself. It accepts
 # connections only from inside, so pg_dump on this machine usually cannot reach it.
-self_hosted_backup_command() {
-  # self_hosted_backup_command <dsn> <host>
-  local dsn="$1" host="$2" rest user db dump
-  rest="${dsn#*://}"; user="${rest%%:*}"
-  db="${rest#*@}"; db="${db#*/}"; db="${db%%\?*}"
-  [[ "$user" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
-  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
-  if [[ "$RUNTIME" == "aca" && ( "$host" != *.* || "$host" == *.azurecontainerapps.io ) ]]; then
-    echo "  az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
-  elif [[ "$RUNTIME" == "aks" && "${host%%.*}" == "fdai-postgres" ]]; then
-    echo "  kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
-  fi
-}
-
 record_db_restore_point() {
   local db_url host pitr dump_file backup_cmd=""
   if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then
@@ -2538,6 +2714,7 @@ EOF
   exit 1
 }
 
+update_stage database
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
   echo "[update-console-azure] Skipping DB migrations (workload images already on release '${RESOLVED_VERSION}')."
 elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
@@ -2968,6 +3145,7 @@ for _i in "${!T_COMP[@]}"; do
     && "${T_TGT_IMG[$_i]}" == *@sha256:* ]] && _core_image_env=("FDAI_CORE_IMAGE=${T_TGT_IMG[$_i]}")
 done
 
+update_stage rollout
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
   app="${T_NAME[$_i]}"
@@ -2994,6 +3172,7 @@ for _i in "${!T_COMP[@]}"; do
   echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img}."
 done
 
+update_stage settings
 if ! repair_aca_auth_if_needed; then
   rollback_updated_components
   exit 1
@@ -3019,10 +3198,14 @@ if ! apply_mail_logic_app_if_needed; then
   exit 1
 fi
 
+update_stage verify
 if ! verify_live_health; then
   rollback_updated_components
   exit 1
 fi
+record_baseline
+print_final_state
+update_stage ""
 
 echo ""
 print_monitoring_warning

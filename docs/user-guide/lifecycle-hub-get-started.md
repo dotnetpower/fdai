@@ -466,23 +466,29 @@ Open **`http://127.0.0.1:8021/setup`** on your PC.
 2. Under **Network isolation & Private Endpoints**, confirm the isolation mode and the outbound path.
 3. Select the **Hub VNet** and the **Next hop**. The wizard searches the subscriptions of your account and preselects a value when only one fits. If your hub is missing, get `Reader` access to it and select **Search again**, or select **Enter manually**.
 4. If you already created the peering, select it under **Peering**. The list shows the VNets of the target subscription and region that are connected to the hub, and FDAI is installed into the VNet and resource group of your choice. Otherwise keep **Create a new peering** and check the **Peering name on the FDAI VNet** and the **Peering name on the hub VNet**. Both are filled in from the VNet names, for example `vnet-fdai_to_vnet-hub` and `vnet-hub_to_vnet-fdai`, and follow a new VNet name until you change them. Enter other names if your network team has another rule. Azure cannot rename a peering: to change a name later, delete both sides and create them again, either yourself or with the new names and another network test. The FDAI VNet has no connection to the hub in between, so do this before FDAI is in use. A later run finds the peering by the VNet it connects, so it uses your peering under any name. If you create it yourself, turn on **Allow forwarded traffic** on both sides.
+   To install into a VNet that you prepared, create it in the target resource group. Then choose **Subnet for the applications** and **Subnet for the private endpoints**, or keep **Create a new subnet** to use a free range of the VNet. The application subnet needs `/27` or larger for Container Apps, or `/25` or larger for AKS, and nothing else may use it. Its own route table stays as it is and must send `0.0.0.0/0` to the next hop. The dry run and the deployment check all of this before the first change.
 5. Select **Check hub connection**. It reads the hub, peering, address ranges and next hop, and creates nothing. While it runs, the results and the running commands appear one after another. Fix every failed row before you continue.
 6. In Step 3, give the firewall address list to your network team.
 7. Under **Network test**, select **Start the test** (recommended). It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. If an address fails, **Details for the network team** appears below it. Select **Copy the details** and send the text to your network team: it holds the time, source range, next hop, the step where each address failed, the peering state, and what to look for in the firewall log. The deployment reuses this network.
 8. Optionally, select **Start the dry run**. It asks Azure whether it accepts the planned resources, changes nothing, and shows every problem at once. It usually takes less than a minute and checks these items:
    - Azure Policy, for each planned resource
-   - Names, region, sizes and quota, through the deployment validation of Azure
+   - Region, sizes and quota, through the deployment validation of Azure
+   - Names that must be unique in Azure (container registry, Key Vault, storage account, PostgreSQL server)
    - PostgreSQL in the region, and the AKS node size
    - Read-only locks, existing private DNS zones, the release and its image signatures, and the tools on this computer
 
    The deployment starts with the same check, and stops before the first change if Azure would refuse it. The check cannot foresee an Azure outage, or a delay while Azure creates the resources. If a finding is wrong, start the Hub with `FDAI_SKIP_PLAN_CHECK=1` to deploy without the check.
 9. Select **Deploy** and confirm. To keep the subscription ID, version, and region of this installation from the Release Hub, clear **Report this installation to the Release Hub** first.
 
-You can skip the network test and the dry run. With `udr`, test the network first if you can: if the firewall blocks a required address, the installation can stop halfway. If you deploy without a passed test, the wizard asks you to confirm that. The 15-minute plan can expire while you wait for a firewall change; select **Create the same plan again** to continue with the same values. A new route can need a few minutes before it carries traffic, so the test tries each required address again for up to three minutes.
+You can skip the network test and the dry run. If you deploy without a passed test, the wizard asks you to confirm that, and the deployment tests the addresses while it installs. It waits up to one hour if the firewall blocks an address that Azure needs to start the apps (`login.microsoftonline.com` and `mcr.microsoft.com`, and for AKS also `management.azure.com` and the package addresses), and continues by itself after you allow the address. Every other blocked address does not stop the installation: the log says which function does not work until you allow it, and nothing must be installed again. The 15-minute plan can expire while you wait for a firewall change; select **Create the same plan again** to continue with the same values. A new route can need a few minutes before it carries traffic, so the test tries each required address again for up to three minutes.
 
 ### 5. Confirm the result and open the Console
 
-The deployment fails if it finds an unexpected public IP. To check it yourself, list the public IPs in every subscription that you can use:
+The Hub stores the complete output of each run in `.fdai/install-logs` of its home directory, and keeps the newest 40 runs. Beside each log is a report (`.report.md`): the result and its cause, the time of each step, blocked addresses, warnings and errors, what this run corrected, and the state of every resource at the end. Passwords, tokens and keys are removed. To download both, select **View logs**, and then **Download report** or **Download complete log**.
+
+To repair an installation, run the same installation again. It first compares the running installation with its plan, and names what somebody changed by hand: missing resources, public access, routes, peerings, private endpoints, stopped apps, and public IP addresses. For each change it says whether it corrects it, leaves it, or stops because the decision is yours.
+
+The deployment fails if FDAI owns an unexpected public IP. A public IP that you created in the same resource group stays, and the log names it. To check it yourself, list the public IPs in every subscription that you can use:
 
 ```bash
 for SUBSCRIPTION in $(az account list --query "[?state=='Enabled'].id" -o tsv); do
@@ -522,6 +528,7 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
   1. **Phase 1 (Azure Contributor, zero Entra permissions needed):** Leave Entra fields blank to deploy the Container App safely in fail-closed remote standby and obtain its exact HTTPS URL.
      A new Hub gets the newest published Hub image whose signature is accepted. A running Hub keeps its image. To use another image, enter it with its digest under **Always-on Hub options**. The dry run and the start of the deployment ask Azure the same questions as an FDAI installation, and check that Container Apps can pull the image without a sign-in. If something would be refused, the deployment stops before the first change.
      The Hub has its own names, such as `rg-fdai-hub-<region>-<hash>`, and does not use the naming rules that you enter for FDAI. You can enter its resource group, VNet, and Container App names. If one of its names already belongs to FDAI, or its resource group holds FDAI, the dry run and the deployment stop before the first change. A Hub that already runs is not affected.
+     Azure keeps the Key Vault of a deleted Hub for up to 90 days. A new Hub with the same resource group, region, and vault name recovers that vault. With another resource group or region, the dry run says until when the name is taken.
   2. **Phase 2 (Entra Operator Auth handoff):** In Step 4, copy the generated **SPA Redirect URI** or **Entra Admin CLI** snippet for your Entra administrator, then enter the returned Tenant ID and App Client ID and click **Bind Entra Operator Auth** (or run `scripts/deployment/azure/deploy-lifecycle-hub-azure.sh --bind-entra-only`).
 - **Enterprise Terraform IaC deployment:** Use the Terraform root in [infra/lifecycle-hub/README.md](../../infra/lifecycle-hub/README.md) when organizational standards require reviewed Terraform state, custom domains, or signed TUF catalog adoption policies.
 - **Dedicated customer Linux VM (`systemd`):** Run `fdai-hub` under `systemd` bound to `127.0.0.1:8021` behind an internal HTTPS reverse proxy (Nginx or Caddy) with remote Entra ID operator authentication configured via `FDAI_ENTRA_TENANT_ID`, `FDAI_HUB_REMOTE_ORIGIN` (or `FDAI_LIFECYCLE_HUB_REMOTE_ORIGIN`), `FDAI_HUB_SPA_CLIENT_ID` (or `FDAI_API_AUDIENCE`), `FDAI_HUB_OPERATOR_SCOPE`, and `FDAI_HUB_OPERATOR_IDS`.
@@ -533,7 +540,7 @@ When you manage multiple FDAI installations over time (signed channel upgrades, 
    - Choose the **Target subscription**. The active Azure CLI subscription is the default.
    - Choose what to deploy: **FDAI Management Console** (ACA or AKS) or **Always-on Lifecycle Hub (ACA)**.
    - Select runtime (**ACA** or **AKS**) and same-region database (**Self-hosted PostgreSQL 16** / **Azure Files durable state** or **Managed PostgreSQL Flexible Server**).
-   - Select the network isolation mode. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
+   - Select the network isolation mode. **Private Backends** (Private Endpoints and an internal-only Console) is selected by default; people reach the Console over a VPN, Bastion, or a peered VNet. Select **Public** for a Console that opens from the internet, and for an existing installation that is public, because its mode cannot change. A private mode also needs an outbound path; see [Install on a private network without a public IP](#install-on-a-private-network-without-a-public-ip).
    - In the same **Network** group, set the name and range of the FDAI VNet. A private mode always shows both fields; leave the range empty and the installation assigns a free /24 automatically. The hub check shows it as a warning, because Azure does not know the ranges of your on-premises network. Public access shows the defaults in one line that you can open.
    - Select the **Scope to grant read access**: a management group (default: root), the installation subscription only, or selected resource groups. This is the most that FDAI can read. You choose what it monitors later, in the Console under **Settings** > **Monitoring Scope**. If your account cannot grant a role, the installation continues and shows the commands for an administrator.
    - For Console deployments, pick **CAF Default**, **Org Standard**, or **Custom Template** in the **Organization (Prefix) & Resource Naming** card and verify every planned Azure resource name before creation. With a custom rule, the same card has fields for the abbreviations of subnets, private endpoints, private service connections, and the storage account, such as `sbn` instead of `snet`; **All abbreviations** opens the rest. If you change an abbreviation in a single name, the wizard offers to use it for all names of that type. For Always-on Lifecycle Hub deployments, optionally expand **Always-on Hub options** to customize the Container App name, container image, or inline Entra ID operator auth.
@@ -686,8 +693,9 @@ az containerapp exec --resource-group "$FDAI_RG" --name "$DB_APP" \
 }
 ```
 
-The backup stays on the database volume as `fdai-pre-update.dump`, and the next backup replaces it. It
-does not protect you if the volume itself is deleted. `--pre-migration-dump` saves the backup on your
+The preview of an update prints this command with your names filled in. The backup stays on the
+database volume as `fdai-pre-update.dump`, and the next backup replaces it. It does not protect you if
+the volume itself is deleted. `--pre-migration-dump` saves the backup on your
 machine instead, but only when that machine can connect to the database.
 
 ### Update from the CLI (`fdai-hub update-console`)
@@ -747,6 +755,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--no-verify-live` | off | Skip the post-rollout external HTTPS `/healthz` and `/readyz` probe of the ACA console. ARM readback verification still runs. |
 | `--allow-rollback` | off | Permit a target release older than the running one (downgrade). |
 | `--override-lifecycle-agent` | off | Proceed even when a Lifecycle Agent manages the resource group. |
+| `--accept-network-changes` | off | Continue although a peering, route, or private endpoint that the last run recorded is gone. Use it only when you changed the network on purpose. |
 | `--dry-run` | off | Print the update plan and exit without modifying Azure. |
 | `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |
 
@@ -754,7 +763,8 @@ Other flags: `--allow-dev`, `--ca-console-name`, `--ca-operator-name`, `--ca-cor
 `--aks-cluster`, `--k8s-namespace` (default `fdai`). Run `fdai-hub update-console --help` for the
 full usage. Exit codes: `0` success, no-op, or dry-run; `1` update failure (after automatic
 rollback); `2` invalid input, missing public key, or non-interactive run without `--yes`; `3`
-downgrade without `--allow-rollback` or Lifecycle Agent detected.
+downgrade without `--allow-rollback`, Lifecycle Agent detected, or a change made by hand that would
+make the update fail.
 
 ### Update from the web: Direct Update panel
 
@@ -780,9 +790,37 @@ the Hub returns `live_execute_not_enabled` together with the equivalent CLI comm
   during the DB migration stage so a migration is never interrupted midway.
 - **Status polling:** If the Hub cannot be reached, polling backs off and the panel shows
   "status unavailable since ..." until the connection returns.
-- **409 `catalog_trust_not_configured`:** The Hub has no trusted Release Hub public key. Configure
-  catalog trust on the **Release Hub connection** / **Release Hub & Trust** pages, or use the CLI
-  with `--hub-public-key`.
+- **409 `catalog_trust_not_configured`:** The Hub has no trusted Release Hub public key. Register
+  it once: open **Release Hub & Trust**, compare the shown key ID with the Release Hub Trust page,
+  select **Fill form for review**, enter a reason, and select **Approve signing public key**. The CLI
+  takes the key with `--hub-public-key`.
+
+### Changes made by hand
+
+A successful update records what it left behind: images, setting names, replica counts, the tags of the
+apps and the resource group, and the network. The record holds names and fingerprints, never the values of settings. The next update
+compares the installation with that record and shows each difference in the plan, before it changes
+anything:
+
+| Decision | Meaning | Examples |
+|----------|---------|----------|
+| Keep | The update leaves your change in place. | A setting you added, another replica count, a tag |
+| Replace | The new version sets this value again. | An image you set by hand |
+| Restart | The update starts what you stopped. | A stopped app or revision |
+| Stop | The update would fail, so it ends before the first change and prints the repair command. | A deleted peering, route, or private endpoint |
+
+An installation without a record says so in its first update. That update writes the record, so
+detection starts with the update after it. If you changed the network on purpose, select **Continue
+although the network was changed** under **Advanced update options**, or pass `--accept-network-changes`.
+
+### Read the report of an update
+
+Every preview and every live update that starts from the web page stores two files in
+`update-logs/` beside the Hub state: a report and the full log. The report lists the versions, the
+options, the time of each stage, warnings, changes made by hand, the final state of each app, and the
+cause of a failure. Download both with **Download report** and **Download full log**, also after a
+Hub restart. The files are readable only by the user who runs the Hub, secrets are removed, and the
+Hub keeps the last 40 runs.
 
 ### Roll back an update
 
@@ -823,6 +861,7 @@ Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
 | `live_execute_not_enabled` (HTTP 403) | The web UI live update needs `fdai-hub` started with `FDAI_BOOTSTRAP_EXECUTE=1`. Restart it, or run the returned CLI command. |
 | `catalog_trust_not_configured` (HTTP 409) | Catalog trust / public key not configured in the Hub. Configure it under Release Hub connection / catalog trust, or use the CLI with `--hub-public-key`. |
 | `Lifecycle Agent detected` (exit code `3`) | A Lifecycle Agent reconciles this resource group and may overwrite manual updates. Promote the release through Lifecycle Hub, or pass `--override-lifecycle-agent` if you intend to update manually. |
+| `update_guard_blocked` (exit code `3`): a change made by hand would make the update fail | Nothing was changed. Run the repair command that the plan shows, then start the dry-run again. See [Changes made by hand](#changes-made-by-hand). |
 | `transient_in_progress`, `update_already_running`, or "another operation in progress" | Another update or Azure operation is still running. Wait for it to finish (watch the running job in the panel or `az containerapp revision list`), then resume or retry the update. |
 
 ## Upgrading `fdai-hub` itself
@@ -909,7 +948,7 @@ az group delete --name "$FDAI_RG"
 | `--region` / `FDAI_BOOTSTRAP_REGION` | `koreacentral` | Default Azure region (for example `koreacentral`, `eastus2`). |
 | `--lang` / `FDAI_BOOTSTRAP_LANG` | `en` | Initial UI language (`en` or `ko`). |
 | `--runtime` / `FDAI_BOOTSTRAP_RUNTIME` | `aca` | Initial compute runtime (`aca` or `aks`). |
-| `--network-mode` | `public` | Network isolation: `public`, `private-backends` or `full-private`. |
+| `--network-mode` | `private-backends` | Network isolation: `public`, `private-backends` or `full-private`. |
 | `--egress-mode` | none | Outbound path of a private network: `udr` or `nat`. Required for a new private installation. |
 | `--hub-vnet-id` | none | Hub VNet resource ID. Can be selected in Step 2 instead. A plan needs it with `udr`; it is optional with `nat`. |
 | `--egress-next-hop-ip` | none | Private IP of the hub load balancer or firewall, for `udr`. Can be selected in Step 2 instead. |

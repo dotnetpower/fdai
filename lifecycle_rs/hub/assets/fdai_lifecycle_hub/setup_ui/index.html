@@ -416,14 +416,14 @@
                   <div class="field field--full" id="network-access-field">
                     <label class="field-label" data-i18n="networkAccessLabel">Network isolation &amp; Private Endpoints</label>
                     <div class="net-mode-grid" role="radiogroup" aria-label="Network isolation mode" data-i18n-aria-label="networkAccessAria">
-                      <label class="seg-card net-card is-selected">
-                        <input type="radio" name="network-access-mode" value="public" checked>
-                        <span class="seg-card-head"><strong data-i18n="netModePublicTitle">Public (default)</strong></span>
+                      <label class="seg-card net-card">
+                        <input type="radio" name="network-access-mode" value="public">
+                        <span class="seg-card-head"><strong data-i18n="netModePublicTitle">Public</strong></span>
                         <span class="seg-card-desc" data-i18n="netModePublicDesc">Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.</span>
                       </label>
-                      <label class="seg-card net-card">
-                        <input type="radio" name="network-access-mode" value="private-backends">
-                        <span class="seg-card-head"><strong data-i18n="netModePrivateBackendsTitle">Private Backends (PE)</strong></span>
+                      <label class="seg-card net-card is-selected">
+                        <input type="radio" name="network-access-mode" value="private-backends" checked>
+                        <span class="seg-card-head"><strong data-i18n="netModePrivateBackendsTitle">Private Backends (PE, recommended)</strong></span>
                         <span class="seg-card-desc" data-i18n="netModePrivateBackendsDesc">Private Endpoints for ACR, PostgreSQL and Storage, and an internal-only Console. An AKS API server stays public.</span>
                       </label>
                       <label class="seg-card net-card">
@@ -499,6 +499,15 @@
                           <select id="peering-picker" aria-describedby="peering-picker-help"></select>
                           <p id="peering-picker-help" class="hint" role="status"></p>
                         </div>
+                        <div class="field" id="app-subnet-field" hidden>
+                          <label class="field-label" for="app-subnet-picker" data-i18n="appSubnetLabel">Subnet for the applications</label>
+                          <select id="app-subnet-picker" aria-describedby="subnet-picker-help"></select>
+                        </div>
+                        <div class="field" id="endpoint-subnet-field" hidden>
+                          <label class="field-label" for="endpoint-subnet-picker" data-i18n="endpointSubnetLabel">Subnet for the private endpoints</label>
+                          <select id="endpoint-subnet-picker" aria-describedby="subnet-picker-help"></select>
+                        </div>
+                        <p id="subnet-picker-help" class="hint field--full" role="status" hidden></p>
                         <div class="field" id="fdai-peering-name-field" hidden>
                           <label class="field-label" for="fdai-peering-name" data-i18n="fdaiPeeringNameLabel">Peering name on the FDAI VNet</label>
                           <input id="fdai-peering-name" name="fdai_peering_name" type="text" maxlength="80" autocomplete="off" spellcheck="false" aria-describedby="fdai-peering-name-help">
@@ -1094,6 +1103,10 @@
                 <p id="run-line"><strong data-i18n="runNow">Now:</strong> <span id="run-line-text"></span> <span id="live-heartbeat"></span></p>
                 <div class="launch-buttons"><button id="abort-bootstrap" type="button" class="secondary"></button></div>
               </div>
+              <div id="run-wait" class="launch-note" role="status" hidden>
+                <strong id="run-wait-title"></strong>
+                <p id="run-wait-text"></p>
+              </div>
               <div id="abort-confirm-panel" class="launch-ask" role="group" aria-labelledby="abort-ask-title" hidden>
                 <strong id="abort-ask-title" tabindex="-1"></strong>
                 <p id="abort-ask-text"></p>
@@ -1377,6 +1390,7 @@
             <span id="wizard-next-label" data-i18n="navNext">Next</span>
             <span aria-hidden="true">→</span>
           </button>
+          <button id="install-reason" type="button" class="link-btn" hidden></button>
           <button id="install" type="submit" form="install-form" aria-describedby="prepare-help" data-i18n="prepare" hidden>Next: Review plan →</button>
         </div>
       </div>
@@ -1407,6 +1421,13 @@
         </div>
         <pre id="support-log-preview" class="support-log-pre" role="log" aria-live="polite" tabindex="0"></pre>
         <footer class="support-log-footer">
+          <div class="support-log-files">
+            <strong data-i18n="installLogTitle">Stored log of the newest run</strong>
+            <button id="install-log-report" type="button" class="quiet" data-i18n="installLogReport">Download report</button>
+            <button id="install-log-full" type="button" class="quiet" data-i18n="installLogFull">Download complete log</button>
+            <p class="muted" data-i18n="installLogNote">These files have no secrets, but they contain the real names and addresses. Give them only to people who may see your environment.</p>
+            <p id="install-log-missing" role="status" hidden data-i18n="installLogMissing">No installation has run on this Hub yet.</p>
+          </div>
           <p class="muted" data-i18n="supportLogMaskNote">Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.</p>
         </footer>
       </div>

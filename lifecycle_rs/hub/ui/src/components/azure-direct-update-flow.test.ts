@@ -10,8 +10,8 @@ import {
   riskyLiveOptions,
   sameUpdateRequest,
   type DirectUpdateForm,
-  type ReviewedDryRun,
 } from "./azure-direct-update-panel";
+import type { ReviewedDryRun } from "./azure-update-reviewed";
 
 const form: DirectUpdateForm = {
   resourceGroup: " hictest2-fdai-rg-poc ",

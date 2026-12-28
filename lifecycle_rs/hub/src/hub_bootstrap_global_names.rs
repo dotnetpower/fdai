@@ -330,7 +330,7 @@ pub(super) fn preflight_row(s: &BootstrapSessionState) -> (Option<Value>, bool) 
 }
 
 /// `POST /setup/api/naming/availability` with `{"resource_group", "region", "names": {"acr": "..."}}`.
-/// It reads Azure only and changes nothing.
+/// `"renew": true` asks again for names with an answer. It reads Azure only and changes nothing.
 pub(super) async fn handle_setup_api_naming_availability(
     State(ctx): State<Arc<BootstrapContext>>,
     req: Request,
@@ -359,7 +359,8 @@ pub(super) async fn handle_setup_api_naming_availability(
     let rows = match subscription {
         Some(subscription) if can_ask_azure() => {
             let target = Target { subscription, resource_group, region: region.to_string(), names };
-            ask(&ctx, &target, Duration::from_secs(AZ_TIMEOUT_SECS + 5), false).await
+            let renew = payload.get("renew").and_then(Value::as_bool) == Some(true);
+            ask(&ctx, &target, Duration::from_secs(AZ_TIMEOUT_SECS + 5), renew).await
         }
         _ => Vec::new(),
     };

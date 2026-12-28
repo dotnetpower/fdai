@@ -254,7 +254,8 @@ installation credential. The apps keep only a reference:
 **Reinstall with the same name.** Azure keeps a deleted vault for 7 days. If you install again with the
 same resource group, region, and vault name, the script recovers that vault and uses it. If the
 deleted vault belongs to another resource group or region, the script stops and prints the
-`az keyvault purge` command. It never purges a vault itself, because that destroys the secrets.
+`az keyvault purge` command. The dry run reports this before anything changes. The script never purges a
+vault itself, because that destroys the secrets.
 
 Purge protection is off by default, because it would block the name until the 7 days end. The FDAI
 rule `secret-store.purge-protection.enabled` therefore reports this vault. Turn it on for an

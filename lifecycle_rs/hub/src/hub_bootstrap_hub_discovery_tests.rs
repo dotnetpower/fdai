@@ -305,3 +305,21 @@ async fn endpoint_checks_the_origin_and_reports_a_missing_sign_in() {
     ctx.session.write().unwrap().accounts = session().accounts;
     assert_eq!(call("http://127.0.0.1:8021").await.1["state"], "failed");
 }
+
+#[test]
+fn subnets_tell_what_decides_their_use() {
+    let vnet = json!({"subnets": [
+        {"name": "apps", "addressPrefix": "10.1.0.64/26", "routeTable": {"id": "/s/routeTables/corp-rt"}},
+        {"name": "vms", "addressPrefixes": ["10.1.0.0/28"], "ipConfigurations": [{"id": "nic"}],
+         "delegations": [{"serviceName": "Microsoft.Web/serverFarms"}]},
+        {"addressPrefix": "10.1.0.128/28"},
+    ]});
+    assert_eq!(
+        subnet_choices(&vnet),
+        [
+            json!({"name": "apps", "cidr": "10.1.0.64/26", "used": false, "service": "", "route_table": "corp-rt"}),
+            json!({"name": "vms", "cidr": "10.1.0.0/28", "used": true, "service": "Microsoft.Web/serverFarms", "route_table": ""}),
+        ]
+    );
+    assert!(subnet_choices(&json!({})).is_empty());
+}

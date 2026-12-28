@@ -19,6 +19,10 @@ pub const EMBEDDED_OBSERVER_ACCESS_LIB: &str =
 pub const EMBEDDED_KEY_VAULT_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/key-vault.sh");
 
+/// Finds changes made by hand since the last run; sourced as `lib/manual-changes.sh`.
+pub const EMBEDDED_MANUAL_CHANGES_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/manual-changes.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -81,6 +85,7 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("az-common.sh", EMBEDDED_AZ_COMMON_LIB),
             ("observer-access.sh", EMBEDDED_OBSERVER_ACCESS_LIB),
             ("key-vault.sh", EMBEDDED_KEY_VAULT_LIB),
+            ("manual-changes.sh", EMBEDDED_MANUAL_CHANGES_LIB),
         ] {
             let mut lib_opts = fs::OpenOptions::new();
             lib_opts.write(true).create_new(true);
@@ -273,6 +278,12 @@ mod tests {
         assert!(EMBEDDED_UPDATE_SCRIPT.contains("/observer-access.sh"));
         let vault = resolved.path().parent().expect("dir").join("lib/key-vault.sh");
         assert_eq!(fs::read_to_string(&vault).ok().as_deref(), Some(EMBEDDED_KEY_VAULT_LIB));
+        // Every library that the script sources must be in the private copy, or the update cannot start.
+        let sourced: Vec<&str> = EMBEDDED_UPDATE_SCRIPT.lines().filter_map(|l| l.strip_prefix("# shellcheck source=")).collect();
+        assert!(sourced.contains(&"lib/manual-changes.sh"), "{sourced:?}");
+        for lib in sourced {
+            assert!(resolved.path().parent().expect("dir").join(lib).is_file(), "{lib} is not materialized");
+        }
         let status = std::process::Command::new("bash")
             .arg("-n")
             .arg(resolved.path())

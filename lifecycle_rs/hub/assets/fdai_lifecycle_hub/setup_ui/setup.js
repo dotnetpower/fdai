@@ -771,6 +771,12 @@
       waitSecs: Number.isFinite(wait) && wait > 0 ? wait : 0,
     };
   }
+  // The deployment waits while the firewall blocks an address that Azure needs to start the apps.
+  function firewallWait(logs) {
+    const newest = (logs || []).findLast(entry => entry.stage !== "stage");
+    const wait = String(newest?.message || "").match(/^the installation waits, because Azure cannot start containers while (.+) is blocked\. Allow TCP 443 to it for (\S+) on the firewall at (\S+)\.(?: .*\((\d+) of (\d+) minutes\))?/);
+    return wait ? { hosts: wait[1].split(" ").sort(), range: wait[2], hop: wait[3], left: Math.max(1, Number(wait[5] || 60) - Number(wait[4] || 0)) } : null;
+  }
   // Localized lines for `execution.notes` (e.g. AKS completed without a public Console URL).
   function describeExecutionNotes(notes, lang) {
     if (!Array.isArray(notes)) return [];
@@ -780,6 +786,19 @@
         return lang === "ko"
           ? `배포가 완료되었습니다(런타임 ${rt}). Console은 공개 HTTPS 인그레스로 노출되지 않습니다. 클러스터 인그레스 또는 kubectl port-forward로 접속하세요.`
           : `Deployment completed (runtime ${rt}). Console is not exposed on a public HTTPS ingress; reach it through the cluster ingress or kubectl port-forward.`;
+      }
+      const blocked = note.match(/^address_blocked: (\S+): (.*)$/);
+      if (blocked) {
+        const [, host, effect] = blocked;
+        const ko = {
+          "Azure cannot start the apps or read their secrets.": "Azure가 앱을 시작하거나 앱의 시크릿을 읽을 수 없습니다.",
+          "The Console cannot read names, groups and photos of people, and cannot send approval mail.": "Console에서 사람 이름, 그룹, 사진을 읽거나 승인 메일을 보낼 수 없습니다.",
+          "FDAI cannot read or change Azure resources, so the Console stays empty.": "FDAI가 Azure 리소스를 읽거나 바꿀 수 없어 Console이 비어 있습니다.",
+          "The Console cannot see or install new versions.": "Console에서 새 버전을 확인하거나 설치할 수 없습니다.",
+          "FDAI cannot send its own metrics to Azure Monitor.": "FDAI가 자체 지표를 Azure Monitor로 보낼 수 없습니다.",
+        }[effect] || "이 주소가 필요한 기능이 동작하지 않습니다.";
+        return lang === "ko" ? `방화벽이 ${host}을(를) 막고 있습니다. ${ko} TCP 443을 허용하면 바로 동작하며, 다시 설치할 필요는 없습니다.`
+          : `The firewall blocks ${host}. ${effect} It works as soon as you allow TCP 443; nothing must be installed again.`;
       }
       return note;
     });
@@ -946,16 +965,16 @@
     baselineTitle: "Existing AKS resource baseline",
     baseline: "The read-only-console runtime profile still deploys the existing AKS infrastructure and its supporting resources. It is not a reduced-cost runtime. Review the actual resources and cost evidence in each plan.",
     prepareHelp: "The launcher fixes these defaults outside the browser. Review the target subscription, runtime, and target resource group, then continue to plan review.",
-    prepare: "Next: Review plan →", decision: "YOUR DECISION", 
+    prepare: "Next: Review plan →", preparePlanning: "Checking with Azure...", hubImageNewest: "Newest signed Hub image", decision: "YOUR DECISION",
     reviewPreapplyNote: "No Azure resources have been created or modified yet. Deployment starts only after you approve the plan below.",
     reviewTargetSubscription: "Azure subscription", reviewTargetRg: "Target resource group", reviewTargetRegion: "Azure region",
     reviewTargetRuntime: "Runtime & database", reviewTargetEdition: "Edition & artifacts", reviewTargetResources: "Azure resources",
     reviewTargetNetwork: "Network isolation",
     networkAccessLabel: "Network isolation & Private Endpoints",
     networkAccessAria: "Network isolation mode",
-    netModePublicTitle: "Public (default)",
+    netModePublicTitle: "Public",
     netModePublicDesc: "Standard quick setup. Only ACA self-hosted NFS storage uses a Private Endpoint.",
-    netModePrivateBackendsTitle: "Private Backends (PE)",
+    netModePrivateBackendsTitle: "Private Backends (PE, recommended)",
     netModePrivateBackendsDesc: "Private Endpoints for ACR, PostgreSQL and Storage, and an internal-only Console. An AKS API server stays public.",
     netModeFullPrivateTitle: "Full Private (Closed Network)",
     netModeFullPrivateDesc: "Private Backends plus a private AKS API server. Requires VPN, Bastion or a peered VNet.",
@@ -1049,6 +1068,15 @@
     invalidHubVnetId: "Enter a full VNet resource ID: /subscriptions/<id>/resourceGroups/<name>/providers/Microsoft.Network/virtualNetworks/<name>.",
     egressNextHopRequired: "Select the next hop, or enter the private IP address of the hub load balancer or firewall.",
     peeringPickerLabel: "Peering",
+    appSubnetLabel: "Subnet for the applications",
+    endpointSubnetLabel: "Subnet for the private endpoints",
+    subnetNew: "Create a new subnet",
+    subnetPickerHelp: "Select a subnet if one was prepared for FDAI. The route table of that subnet stays as it is. A new subnet gets a free range of the VNet.",
+    subnetUsed: "In use",
+    subnetTaken: "Selected for the other use",
+    subnetOtherService: "Used by another service",
+    subnetReserved: "Reserved by Azure",
+    subnetSmall: "Too small, /{size} is needed",
     peeringNew: "Create a new peering",
     peeringConnected: "Connected",
     peeringNotConnected: "Not connected",
@@ -1118,11 +1146,11 @@
     deployHeading: "Deployment", deployOpen: "Deploy", deployAnyway: "Deploy anyway",
     deployDesc: (n, time) => [n ? `Creates ${n} Azure resources.` : "Creates the Azure resources.", time ? `Takes ${time}.` : "", "You can stop it and continue later."].filter(Boolean).join(" "),
     deployWaitTest: "You can deploy when the test ends. To deploy now, stop the test.", deployWaitPlan: "You can deploy after you create the plan again.",
-    deployUntested: "The network has not been tested. If the firewall blocks a required address, the deployment can stop halfway.",
-    deployUnproven: "The test could not prove the network. If the firewall blocks a required address, the deployment can stop halfway.",
+    deployUntested: "The network has not been tested. The deployment tests it while it installs, and waits up to 1 hour if the firewall blocks an address that Azure needs to start the apps.",
+    deployUnproven: "The test could not prove the network. The deployment tests it again, and waits up to 1 hour if the firewall blocks an address that Azure needs to start the apps.",
     deployLikelyFails: "This deployment will probably fail. Correct the problem above first.",
     deployAsk: "Start the deployment?", deployAskUntested: "Deploy without the network test?", deployAskUnproven: "Deploy with an unproven network?", deployAskFails: "Deploy with a known problem?",
-    deployAskUntestedRisk: "If the firewall blocks a required address, the deployment can stop halfway. The test takes about 2 minutes, and the deployment uses the network that it creates.",
+    deployAskUntestedRisk: "The deployment tests the network while it installs. If the firewall blocks an address that Azure needs to start the apps, it waits up to 1 hour and continues by itself after you allow it. The test takes about 2 minutes and finds this now.",
     deployAskText: (rg, region, sub, n) => `This creates ${n ? `${n} real resources` : "real resources"} in the resource group ${rg} (${region}) under the subscription ${sub}. It incurs cost.`,
     deployTestFirst: "Test first", approveUntested: "Deploy without the test",
     installationReport: "Report this installation to the Release Hub",
@@ -1197,6 +1225,8 @@
     reviewPolicyOverrides: "Azure Policy-derived deploy options",
     reviewPolicyOverridesHelp: "These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.",
     executionNotesTitle: "Completion notes",
+    runWaitTitle: "Waiting for your firewall",
+    runWaitText: (hosts, range, hop, left) => `The firewall at ${hop} blocks ${hosts}. Allow TCP 443 from ${range} to these addresses. The installation then continues by itself, usually within 2 minutes. It waits ${left} more minutes.`,
     next: "Review, apply, verify",
     nextReview: "Review the actual plan, immutable digest, scope, and confirmation.",
     nextApply: "Approve each stage separately and follow its reported progress.",
@@ -1247,6 +1277,9 @@
     supportLogCopied: "Copied!",
     supportLogCopyFailed: "Copy failed — select text manually",
     supportLogLoading: "Loading masked install logs...",
+    installLogTitle: "Stored log of the newest run", installLogReport: "Download report", installLogFull: "Download complete log",
+    installLogNote: "These files have no secrets, but they contain the real names and addresses. Give them only to people who may see your environment.",
+    installLogMissing: "No installation has run on this Hub yet.",
     supportLogUnavailable: "Unable to load diagnostic logs right now. Refresh status and try again.",
     noDiagnosticLogs: "No log lines yet.",
     groupTarget: "What to deploy", groupTargetHelp: "The subscription, runtime and database.",
@@ -1271,6 +1304,7 @@
     estOpen: names => `No measured time yet for: ${names}.`,
     stageOf: (n, total) => `stage ${n} of ${total}`, startedAt: time => `started ${time}`,
     logSource: {
+      finalize: "Installation log",
       execute: "Installation", stage: "Installation", resume: "Resume", abort: "Stop", cancel: "Stop", kill_orphan: "Stop",
       prepare_network: "Network test", network: "Network", login: "Azure sign-in", accounts: "Azure account", providers: "Resource providers",
       install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup", browser: "This page",
@@ -1424,6 +1458,9 @@
     supportLogCopied: "복사됨!",
     supportLogCopyFailed: "복사 실패 — 본문을 직접 선택해 복사하세요",
     supportLogLoading: "마스킹된 설치 로그를 불러오는 중입니다...",
+    installLogTitle: "저장된 최근 실행 로그", installLogReport: "보고서 받기", installLogFull: "전체 로그 받기",
+    installLogNote: "이 파일에 시크릿은 없지만 실제 이름과 주소가 들어 있습니다. 환경 정보를 봐도 되는 사람에게만 전달하세요.",
+    installLogMissing: "이 Hub에서 실행한 설치가 아직 없습니다.",
     supportLogUnavailable: "지금 진단 로그를 불러올 수 없습니다. 상태를 새로 고친 뒤 다시 시도해 주세요.",
     noDiagnosticLogs: "아직 기록된 로그가 없습니다.",
     groupTarget: "배포 대상", groupTargetHelp: "설치할 구독과 런타임, 데이터베이스를 고릅니다.",
@@ -1448,6 +1485,7 @@
     estOpen: names => `아직 측정한 시간이 없는 단계: ${names}`,
     stageOf: (n, total) => `${total}단계 중 ${n}단계`, startedAt: time => `${time} 시작`,
     logSource: {
+      finalize: "설치 로그",
       execute: "설치", stage: "설치", resume: "이어서 설치", abort: "중단", cancel: "중단", kill_orphan: "중단",
       prepare_network: "네트워크 테스트", network: "네트워크", login: "Azure 로그인", accounts: "Azure 계정", providers: "리소스 공급자",
       install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정", browser: "이 화면",
@@ -1541,15 +1579,15 @@
     baselineTitle: "기존 AKS 리소스 구성",
     baseline: "read-only-console 런타임 프로파일도 기존 AKS 인프라와 지원 리소스를 배포합니다. 비용을 줄인 런타임이 아닙니다. 각 계획에서 실제 리소스와 비용 근거를 검토하세요.",
     prepareHelp: "기본값은 런처에서 안전하게 고정되며, 아래 대상 구독·런타임·DB·설치 리소스 그룹을 확인한 뒤 다음 단계에서 실제 배포 계획을 검토합니다.",
-    prepare: "다음: 계획 검토 →", decision: "승인 검토",
+    prepare: "다음: 계획 검토 →", preparePlanning: "Azure에서 확인하는 중...", hubImageNewest: "서명된 최신 Hub 이미지", decision: "승인 검토",
     reviewPreapplyNote: "아직 Azure 리소스가 생성되거나 변경되지 않았습니다. 아래 계획을 승인해야 배포가 시작됩니다.",
     reviewTargetSubscription: "Azure 구독", reviewTargetRg: "설치 리소스 그룹", reviewTargetRegion: "대상 리전",
     reviewTargetRuntime: "런타임 · 데이터베이스", reviewTargetEdition: "에디션 · 아티팩트", reviewTargetResources: "생성 · 구성될 Azure 리소스",
     reviewTargetNetwork: "네트워크 격리 (Private Endpoint)",
     networkAccessLabel: "네트워크 격리 및 Private Endpoint",
     networkAccessAria: "네트워크 격리 모드",
-    netModePublicTitle: "공개 기본 (Public)",
-    netModePublicDesc: "기존 기본 구성. ACA 자체 호스팅 NFS 스토리지에만 Private Endpoint를 생성합니다.",
+    netModePublicTitle: "공개 (Public)",
+    netModePublicDesc: "가장 간단한 구성입니다. ACA 자체 호스팅 NFS 스토리지에만 Private Endpoint를 생성합니다.",
     netModePrivateBackendsTitle: "백엔드 Private Endpoint (권장)",
     netModePrivateBackendsDesc: "ACR·PostgreSQL·스토리지를 Private Endpoint로 연결하고 콘솔은 내부 전용으로 배포합니다. AKS API 서버는 공개로 유지됩니다.",
     netModeFullPrivateTitle: "완전 폐쇄망 (Full Private)",
@@ -1644,6 +1682,15 @@
     invalidHubVnetId: "전체 VNet 리소스 ID를 입력하세요: /subscriptions/<id>/resourceGroups/<이름>/providers/Microsoft.Network/virtualNetworks/<이름>",
     egressNextHopRequired: "다음 홉을 선택하거나 허브 로드 밸런서 또는 방화벽의 사설 IP 주소를 입력하세요.",
     peeringPickerLabel: "피어링",
+    appSubnetLabel: "애플리케이션 서브넷",
+    endpointSubnetLabel: "Private Endpoint 서브넷",
+    subnetNew: "새 서브넷 만들기",
+    subnetPickerHelp: "FDAI용으로 준비한 서브넷이 있으면 선택하세요. 그 서브넷의 라우팅 테이블은 그대로 둡니다. 새 서브넷은 VNet의 빈 대역에 만듭니다.",
+    subnetUsed: "사용 중",
+    subnetTaken: "다른 용도로 선택됨",
+    subnetOtherService: "다른 서비스가 사용 중",
+    subnetReserved: "Azure 예약",
+    subnetSmall: "너무 작음, /{size} 필요",
     peeringNew: "새 피어링 만들기",
     peeringConnected: "연결됨",
     peeringNotConnected: "연결 안 됨",
@@ -1713,11 +1760,11 @@
     deployHeading: "실제 배포", deployOpen: "배포 시작", deployAnyway: "그래도 배포",
     deployDesc: (n, time) => [n ? `Azure 리소스 ${n}개를 만듭니다.` : "Azure 리소스를 만듭니다.", time ? `${time} 걸립니다.` : "", "중단한 뒤 이어서 할 수 있습니다."].filter(Boolean).join(" "),
     deployWaitTest: "테스트가 끝나면 시작할 수 있습니다. 바로 배포하려면 테스트를 중단하세요.", deployWaitPlan: "계획을 다시 만들면 시작할 수 있습니다.",
-    deployUntested: "네트워크 테스트를 아직 하지 않았습니다. 방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다.",
-    deployUnproven: "테스트로 네트워크를 확인하지 못했습니다. 방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다.",
+    deployUntested: "네트워크 테스트를 아직 하지 않았습니다. 배포가 설치하면서 테스트하고, 앱 시작에 필요한 주소를 방화벽이 막고 있으면 최대 1시간 기다립니다.",
+    deployUnproven: "테스트로 네트워크를 확인하지 못했습니다. 배포가 다시 테스트하고, 앱 시작에 필요한 주소를 방화벽이 막고 있으면 최대 1시간 기다립니다.",
     deployLikelyFails: "이대로 배포하면 실패할 가능성이 높습니다. 위의 문제를 먼저 해결하는 것이 좋습니다.",
     deployAsk: "배포를 시작할까요?", deployAskUntested: "네트워크 테스트 없이 배포할까요?", deployAskUnproven: "네트워크를 확인하지 못한 채로 배포할까요?", deployAskFails: "문제가 있는 채로 배포할까요?",
-    deployAskUntestedRisk: "방화벽이 필요한 주소를 막고 있으면 배포가 중간에 멈출 수 있습니다. 테스트는 약 2분 걸리고, 만든 네트워크는 배포에서 다시 사용합니다.",
+    deployAskUntestedRisk: "배포가 설치하면서 네트워크를 테스트합니다. 앱 시작에 필요한 주소를 방화벽이 막고 있으면 최대 1시간 기다리고, 주소를 허용하면 스스로 이어서 진행합니다. 테스트를 먼저 하면 약 2분 만에 미리 알 수 있습니다.",
     deployAskText: (rg, region, sub, n) => `구독 ${sub}의 리소스 그룹 ${rg}(${region})에 실제 리소스${n ? ` ${n}개` : ""}를 만듭니다. 비용이 발생합니다.`,
     deployTestFirst: "테스트 먼저 하기", approveUntested: "테스트 없이 배포 시작",
     installationReport: "이 설치를 Release Hub에 알리기",
@@ -1881,6 +1928,8 @@
     reviewPolicyOverrides: "Azure Policy 기반 배포 옵션",
     reviewPolicyOverridesHelp: "Azure Policy 할당 때문에 배포 명령에 아래 옵션이 추가됩니다. 계획을 승인하면 이 옵션도 함께 승인됩니다.",
     executionNotesTitle: "완료 참고 사항",
+    runWaitTitle: "방화벽이 열리기를 기다리고 있습니다",
+    runWaitText: (hosts, range, hop, left) => `방화벽(${hop})이 ${hosts} 주소를 막고 있습니다. ${range}에서 이 주소로 가는 TCP 443을 허용하세요. 허용하면 보통 2분 안에 스스로 이어집니다. 앞으로 ${left}분 더 기다립니다.`,
     next: "검토, 적용, 검증", nextReview: "실제 계획, 변경 불가능한 다이제스트, 범위, 확인 문구를 검토합니다.",
     nextApply: "각 단계를 별도로 승인하고 보고된 진행 상황을 확인합니다.",
     nextVerify: "권위 있는 관측으로 준비 완료를 검증한 후에만 Console을 엽니다.",
@@ -2280,7 +2329,15 @@
     }
     renderLiveTail();
   }
+  function renderFirewallWait() {
+    const wait = status?.phase === "working" ? firewallWait(hubLogs) : null;
+    $("run-wait").hidden = !wait;
+    if (!wait) return;
+    setText("run-wait-title", text("runWaitTitle"));
+    setText("run-wait-text", text("runWaitText")(wait.hosts.join(", "), wait.range, wait.hop, wait.left));
+  }
   function renderLiveTail() {
+    renderFirewallWait();
     const box = $("live-console");
     if (!box || box.hidden) return;
     const inTest = networkTestRunning();
@@ -2911,7 +2968,7 @@
       vnetManuallyEdited = false;
       vnetCidrManuallyEdited = false;
     }
-    if (profile.vnet_name_mode !== "custom") {
+    if (!selectedTargetNames()?.vnet_name) {
       vnetResetToAuto = false;
     }
     if (nameEl) {
@@ -3117,6 +3174,73 @@
     setText("peering-picker-help", !current ? text(offered.length ? "peeringChoose" : "peeringNone")
       : [text("peeringSelected").replace("{group}", current.resource_group).replace("{vnet}", current.vnet),
         current.connected ? "" : text("peeringIncomplete")].filter(Boolean).join(" "));
+  }
+  // The subnets of the VNet that exists already, so the operator can use the ones that were prepared.
+  let vnetSubnets = { id: "", state: "", subnets: [] };
+  const pickedSubnets = {};
+  let pickedSubnetsVnet = "";
+  function appSubnetKey() {
+    return qs('input[name="runtime-platform"]:checked')?.value === "aks" ? "subnet_aks" : "subnet_aca";
+  }
+  async function readVnetSubnets(id) {
+    vnetSubnets = { id, state: "searching", subnets: [] };
+    const found = await request(`vnet-subnets?vnet_id=${encodeURIComponent(id)}`, undefined, 60000).catch(() => null);
+    if (vnetSubnets.id !== id || destroyed) return;
+    vnetSubnets = { id, state: found?.state || "failed", subnets: Array.isArray(found?.subnets) ? found.subnets : [] };
+    renderTelemetryAndArch();
+    controls();
+  }
+  // Why the installation cannot use a subnet, or an empty text.
+  function subnetProblem(key, subnet) {
+    const size = Number(subnet.cidr.split("/")[1]);
+    const limit = { subnet_aca: 27, subnet_aks: 25 }[key] || 27;
+    if (["gatewaysubnet", "azurefirewallsubnet", "azurebastionsubnet"].includes(subnet.name.toLowerCase())) return text("subnetReserved");
+    if (subnet.service && !(key === "subnet_aca" && sameText(subnet.service, "Microsoft.App/environments"))) return text("subnetOtherService");
+    if (key === "subnet_aca" && subnet.used) return text("subnetUsed");
+    return size > limit ? text("subnetSmall").replace("{size}", limit) : "";
+  }
+  function syncSubnetPickers() {
+    // The server answers only for a VNet that the search found.
+    const { group, vnet } = ownVnetTarget();
+    const id = hubSearch.state === "ready" && targetSubscription()?.id && group && vnet
+      ? `/subscriptions/${targetSubscription().id}/resourceGroups/${group}/providers/Microsoft.Network/virtualNetworks/${vnet}` : "";
+    if (id !== vnetSubnets.id && !["working", "review"].includes(status?.phase)) {
+      // A subnet belongs to its VNet, so another VNet starts without a choice. A new search keeps the choice.
+      if (id && id !== pickedSubnetsVnet) {
+        for (const key of Object.keys(pickedSubnets)) {
+          if (namingOverrides[key] === pickedSubnets[key]) delete namingOverrides[key];
+          delete pickedSubnets[key];
+        }
+        pickedSubnetsVnet = id;
+      }
+      if (id) readVnetSubnets(id);
+      else vnetSubnets = { id: "", state: "", subnets: [] };
+    }
+    const ready = Boolean(id) && vnetSubnets.id === id && vnetSubnets.state === "ready" && vnetSubnets.subnets.length > 0;
+    const rows = ready ? plannedRowsNow() : [];
+    let shown = false;
+    for (const [side, key] of [["app", appSubnetKey()], ["endpoint", "subnet_pe"]]) {
+      const planned = rows.find(row => row.key === key);
+      $(`${side}-subnet-field`).hidden = !planned;
+      if (!planned) continue;
+      shown = true;
+      const picker = $(`${side}-subnet-picker`);
+      const taken = rows.find(row => row.key === (side === "app" ? "subnet_pe" : appSubnetKey()))?.name;
+      const current = vnetSubnets.subnets.find(subnet => sameText(subnet.name, planned.name));
+      const problems = new Map(vnetSubnets.subnets.map(subnet => [subnet.name, subnet === current ? "" : sameText(subnet.name, taken) ? text("subnetTaken") : subnetProblem(key, subnet)]));
+      setPickerOptions(picker, [["", text("subnetNew")], ...vnetSubnets.subnets.map(subnet => [subnet.name, [
+        subnet.name, subnet.cidr, subnet.route_table, problems.get(subnet.name),
+      ].filter(Boolean).join(" · ")])], current?.name || "");
+      for (const option of picker.options) option.disabled = Boolean(option.value && problems.get(option.value));
+    }
+    $("subnet-picker-help").hidden = !shown;
+    if (shown) setText("subnet-picker-help", text("subnetPickerHelp"));
+  }
+  function chooseSubnet(key, name) {
+    if (name) namingOverrides[key] = pickedSubnets[key] = name;
+    else { delete namingOverrides[key]; delete pickedSubnets[key]; }
+    namingTouched = true;
+    egressEdited();
   }
   function syncPeeringNames() {
     // A plan or a running installation keeps the names it was made with, also when they are empty.
@@ -3723,6 +3847,13 @@
   }
   function renderNetworkTestSteps(test) {
     for (const id of ["network-test-live", "network-test-now", "network-test-bar"]) $(id).hidden = !test;
+    const live = $("network-test-live"), run = test ? String(test.job?.started_at || "running") : "";
+    // Each test opens its steps and log once. After that, the operator decides.
+    if (live.dataset.run !== run) {
+      live.dataset.run = run;
+      live.open = Boolean(run);
+      if (run) requestAnimationFrame(() => live.scrollIntoView({ behavior: "smooth", block: "nearest" }));
+    }
     if (!test) return;
     const steps = networkTestSteps(test.progress);
     const at = steps.findIndex(step => step.state === "active");
@@ -3795,10 +3926,10 @@
     const results = $("network-test-results");
     // Before the test, the failed preflight rows above are the whole result.
     results.hidden = checks.length === 0 || blockers.length > 0;
-    // The rows open by themselves only when nothing else on the page explains the result.
+    // The rows open while they arrive, and afterwards only when nothing else on the page explains the result.
     if (results.dataset.state !== net.labelKey) {
       results.dataset.state = net.labelKey;
-      results.open = net.labelKey === "networkTestUnverified";
+      results.open = net.running || net.labelKey === "networkTestUnverified";
     }
     setText("network-test-results-summary", `${text(net.running ? "networkTestResultsLive" : "networkTestResults")} (${tally})`);
     const commands = typeof diag?.handoff_commands === "string" ? diag.handoff_commands.trim() : "";
@@ -3940,6 +4071,7 @@
     }
     syncHubPickers();
     syncPeeringPicker(egress.hub_vnet_id);
+    syncSubnetPickers();
     const egressErr = egressInputError(mode, egress);
     if ($("hub-vnet-id")) $("hub-vnet-id").setAttribute("aria-invalid", String(egressErr === "invalidHubVnetId"));
     if ($("egress-next-hop-ip")) $("egress-next-hop-ip").setAttribute("aria-invalid", String(egressErr === "invalidEgressNextHop"));
@@ -4176,7 +4308,7 @@
     };
     const srvCustomRg = serverCustomResourceGroup();
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
-    const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
+    const explicitVnet = submittedVnetName();
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const netMode = getSelectedNetworkMode();
     const isPrivate = netMode !== "public";
@@ -4344,6 +4476,11 @@
     clearTimeout(globalNamesTimer);
     globalNamesTimerKey = "";
     const input = globalNamesInput(plannedRowsNow());
+    // The operator may have freed a name in Azure since the last answer.
+    if (globalNames.key === input.key && globalNames.rows.some(isBlockedName)) {
+      globalNames = { key: "", state: "", rows: [] };
+      input.body.renew = true;
+    }
     const wait = new Promise(done => { setTimeout(done, 15000); });
     await Promise.race([readGlobalNames(input), wait]);
     return globalNames.key === input.key ? globalNames.rows.filter(isBlockedName) : [];
@@ -4402,7 +4539,7 @@
     const cfg = readNamingConfigFromUi();
     const srvCustomRg = serverCustomResourceGroup();
     const explicitRg = rgManuallyEdited ? ($("resource-group")?.value || "").trim() : srvCustomRg;
-    const explicitVnet = vnetManuallyEdited ? ($("vnet-name")?.value || "").trim() : "";
+    const explicitVnet = submittedVnetName();
     const explicitCidr = ($("vnet-cidr")?.value || "").trim();
     const body = {
       install_target: getSelectedInstallTarget(),
@@ -5255,7 +5392,7 @@
       return;
     }
     syncNamingFromServer();
-    if ($("names-restored")) $("names-restored").hidden = status?.guided_profile?.names_restored !== true;
+    syncNamesRestored();
     const cfg = readNamingConfigFromUi();
     const isCustomMode = hasCustomPatternInputs(cfg);
     updatePresetButtonsUi(cfg);
@@ -5284,8 +5421,9 @@
       }
     }
     const vnetRow = rows.find(r => r.key === "vnet");
+    // The name of the VNet field is not its own default.
     const plannedVnetName = vnetRow
-      ? vnetRow.name
+      ? (submittedVnetName() ? vnetRow.rule_name : vnetRow.name)
       : (isCustomMode
         ? composeDelimited([cfg.prefix, cfg.org_code, cfg.system_code || "fdai", cfg.type_codes.vnet || "vnet", cfg.env_code, cfg.workload_code, cfg.mgmt_code, cfg.zone_code, cfg.postfix], cfg.delimiter || "-")
         : computeDefaultVnetName(runtimeVal, regionVal));
@@ -5435,6 +5573,10 @@
       syncInstallTargetUi();
     }
   }
+  // The restored names are the names of FDAI.
+  function syncNamesRestored() {
+    if ($("names-restored")) $("names-restored").hidden = status?.guided_profile?.names_restored !== true || getSelectedInstallTarget() === "lifecycle-hub";
+  }
   function getSelectedInstallTarget() {
     return qs('input[name="install-target"]:checked')?.value || "console";
   }
@@ -5453,6 +5595,11 @@
     if ($("network-access-field")) $("network-access-field").hidden = false;
     if ($("org-prefix-card")) $("org-prefix-card").hidden = isHub;
     if ($("hub-entra-config-card")) $("hub-entra-config-card").hidden = !isHub;
+    // The Console edition, its owner and its release do not apply to the always-on Hub.
+    if ($("group-access")) $("group-access").closest("section").hidden = isHub;
+    if ($("release-version-field")) $("release-version-field").hidden = isHub;
+    if ($("rail-edition-val")) $("rail-edition-val").parentElement.hidden = isHub;
+    syncNamesRestored();
     if (isHub) {
       const acaRadio = qs('input[name="runtime-platform"][value="container-apps"]');
       if (acaRadio && !acaRadio.checked) acaRadio.checked = true;
@@ -5517,7 +5664,7 @@
     const resetBtn = $("rg-reset-btn");
     const errEl = $("rg-error");
     const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
-    if (status?.guided_profile?.resource_group_mode !== "custom") {
+    if (!selectedTargetNames()?.resource_group) {
       rgResetToAuto = false;
     }
     if (input) {
@@ -5663,16 +5810,15 @@
   async function loadLiveReleasesOnce() {
     if (liveReleasesFetched || destroyed || !connected) return;
     liveReleasesFetched = true;
-    try {
-      const res = await request("releases");
-      if (destroyed) return;
-      if (res && Array.isArray(res.available_releases) && res.available_releases.length > 0) {
-        liveReleasesList = res.available_releases;
-        syncReleaseVersionSelect();
-      }
-    } catch {
-      // Keep local catalog releases if offline
+    const res = await request("releases").catch(() => null);
+    if (destroyed) return;
+    if (Array.isArray(res?.available_releases) && res.available_releases.length > 0) {
+      liveReleasesList = res.available_releases;
+      syncReleaseVersionSelect();
+      return;
     }
+    // The page keeps the releases that it knows, and asks again while it is open.
+    window.setTimeout(() => { liveReleasesFetched = false; loadLiveReleasesOnce(); }, 30000);
   }
   function renderTelemetryAndArch() {
     const tel = status?.telemetry || null;
@@ -6148,7 +6294,7 @@
     if ($("managed-identity-id")) $("managed-identity-id").disabled = $("login").disabled || !Boolean($("managed-identity")?.checked);
     if ($("managed-identity-id-field")) $("managed-identity-id-field").hidden = !Boolean($("managed-identity")?.checked);
     $("accounts").disabled = !fresh;
-    $("configuration-fields").disabled = !fresh || !hasAccounts;
+    $("configuration-fields").disabled = !fresh || !hasAccounts || planning;
     if ($("install")) {
       const isHub = getSelectedInstallTarget() === "lifecycle-hub";
       const runtimeVal = isHub ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
@@ -6156,8 +6302,14 @@
       const vnetOk = isValidVnetName($("vnet-name")?.value || "") && !vnetCidrErrorText($("vnet-cidr")?.value || "");
       const namingOk = isHub || isNamingValidNow();
       const privateNetOk = isPrivateNetworkValidNow(runtimeVal);
-      $("install").disabled = !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
+      $("install").dataset.i18n = planning ? "preparePlanning" : "prepare";
+      setText("install", text($("install").dataset.i18n));
+      $("install").disabled = planning || !fresh || !hasAccounts || !rgOk || !vnetOk || !namingOk || !privateNetOk ||
         (!isHub && Boolean(observeInputError(getObserveInputs())));
+      // A private network is the default and needs an outbound path, so say why the button waits.
+      const egressErr = fresh && hasAccounts ? egressInputError(getSelectedNetworkMode(), getEgressInputs()) : "";
+      $("install-reason").hidden = $("install").hidden || !egressErr;
+      setText("install-reason", egressErr ? text(egressErr) : "");
     }
     $("refresh").disabled = loading;
     const canLaunch = available && !launchPreparing && !testing && Boolean(reviewCurrent() || isDryRunSuccess(status));
@@ -6296,7 +6448,9 @@
   }
   // The open plan and the result of its Dry Run are one screen, so nothing moves after a Dry Run.
   function renderTargetSummary(source, net) {
-    const range = source.vnet_cidr || net.vnetCidr, names = text("sumRange");
+    const names = text("sumRange");
+    // An existing VNet keeps its own range.
+    const range = source.vnet_cidr || net.vnetCidr || existingPeering()?.cidr;
     const mode = source.network_access_mode || "public";
     setText("launch-place", `${$("review-target-rg").textContent} · ${$("review-target-region").textContent}`);
     setText("launch-network", mode === "public" ? names.public : [range || names.none, names[source.egress_mode]].filter(Boolean).join(" · "));
@@ -6536,15 +6690,17 @@
     const estimate = formatTotalEstimate(target);
     setText("review-target-time", estimate.value);
     setText("review-target-time-note", estimate.note);
-    setText("review-target-edition", `${formatEditionShort(editionVal, locale)} · ${verSummary}`);
-    const resourceItems = runtimeVal === "container-apps"
+    const consoleTarget = (target.install_target || profile.install_target) !== "lifecycle-hub";
+    const hubImage = String(target.hub_image || "").split("/").pop().replace(/(@sha256:[0-9a-f]{12})[0-9a-f]+$/, "$1");
+    setText("review-target-edition", consoleTarget ? `${formatEditionShort(editionVal, locale)} · ${verSummary}` : hubImage || text("hubImageNewest"));
+    const planned = [review?.planned_resources, profile.planned_resources].find(Array.isArray) || [];
+    const resourceItems = !consoleTarget ? planned.map(r => (locale === "ko" && r.label_ko) || r.label || r.key) : runtimeVal === "container-apps"
       ? (dbVal === "postgres-flex"
         ? (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core 앱", "ACR", "관리 ID", "PostgreSQL Flexible Server"] : ["Resource group", "ACA Environment", "Console/Operator/Core apps", "ACR", "Managed identities", "PostgreSQL Flexible Server"])
         : (locale === "ko" ? ["리소스 그룹", "ACA 환경", "Console/Operator/Core/PG 내부 앱", "ACR", "관리 ID", "Log Analytics"] : ["Resource group", "ACA Environment", "Console/Operator/Core/PG internal app", "ACR", "Managed identities", "Log Analytics"]))
       : (dbVal === "postgres-flex"
         ? (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID", "PostgreSQL Flexible Server", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "Managed identities", "PostgreSQL Flexible Server", "Workloads"])
         : (locale === "ko" ? ["리소스 그룹", "AKS 클러스터", "ACR", "관리 ID", "PostgreSQL StatefulSet(PVC)", "워크로드 배포"] : ["Resource group", "AKS Cluster", "ACR", "Managed identities", "PostgreSQL StatefulSet (PVC)", "Workloads"]));
-    const consoleTarget = (target.install_target || profile.install_target) !== "lifecycle-hub";
     if (consoleTarget) resourceItems.push("Key Vault");
     if (consoleTarget && reviewNetMode !== "public") {
       const egressMode = target.egress_mode || profile.egress_mode;
@@ -6554,7 +6710,6 @@
     }
     const resEl = $("review-target-resources");
     if (resEl) { resEl.replaceChildren(...resourceItems.map(item => { const chip = document.createElement("span"); chip.className = "resource-chip"; chip.textContent = item; return chip; })); }
-    const planned = [review?.planned_resources, profile.planned_resources].find(Array.isArray) || [];
     const mismatchEl = $("review-version-mismatch");
     if (mismatchEl && (target.install_target || profile.install_target) === "lifecycle-hub") {
       mismatchEl.hidden = true;
@@ -8062,6 +8217,18 @@
   }
   if ($("support-log-level")) $("support-log-level").addEventListener("change", () => loadSupportLog());
   if ($("support-log-format")) $("support-log-format").addEventListener("change", () => renderSupportLogPreview());
+  async function downloadInstallLog(part) {
+    const missing = $("install-log-missing");
+    missing.hidden = true;
+    try {
+      const response = await fetchImpl(`/setup/api/install-log?part=${part}`, { credentials: "same-origin", cache: "no-store", redirect: "error", signal: AbortSignal.timeout(30000) });
+      if (!response.ok) throw new Error(String(response.status));
+      const name = /filename="([^"]+)"/.exec(response.headers.get("content-disposition") || "")?.[1] || `fdai-install-${part}.txt`;
+      downloadFile(name, await response.text(), "text/plain;charset=utf-8");
+    } catch { missing.hidden = false; }
+  }
+  $("install-log-report")?.addEventListener("click", () => downloadInstallLog("report"));
+  $("install-log-full")?.addEventListener("click", () => downloadInstallLog("log"));
   if ($("support-log-refresh")) $("support-log-refresh").addEventListener("click", () => loadSupportLog());
   if ($("support-log-copy")) {
     $("support-log-copy").addEventListener("click", () => {
@@ -8401,6 +8568,9 @@
     $("console-owner-id").addEventListener("input", () => { consoleOwnerEdited = true; syncConsoleOwner(); }, listenerOpts);
     $("console-owner-id").addEventListener("change", () => { checkConsoleOwner(); }, listenerOpts);
   }
+  $("install-reason").addEventListener("click", () => {
+    focusEgressProblem(egressInputError(getSelectedNetworkMode(), getEgressInputs()));
+  }, listenerOpts);
   if ($("egress-mode")) $("egress-mode").addEventListener("change", () => { preselectHub(); egressEdited(); }, listenerOpts);
   for (const [id, part] of [["hub-vnet-id", "vnet"], ["egress-next-hop-ip", "hop"]]) {
     if ($(id)) $(id).addEventListener("input", () => { hubManual[part] = true; egressEdited(); }, listenerOpts);
@@ -8432,7 +8602,9 @@
       egressEdited();
     }, listenerOpts);
     $("peering-picker").addEventListener("change", () => choosePeering($("peering-picker").value), listenerOpts);
-    $("hub-search-again").addEventListener("click", () => searchHubNetworks(true), listenerOpts);
+    $("app-subnet-picker").addEventListener("change", () => chooseSubnet(appSubnetKey(), $("app-subnet-picker").value), listenerOpts);
+    $("endpoint-subnet-picker").addEventListener("change", () => chooseSubnet("subnet_pe", $("endpoint-subnet-picker").value), listenerOpts);
+    $("hub-search-again").addEventListener("click", () => { vnetSubnets.id = "-"; searchHubNetworks(true); }, listenerOpts);
   }
   if ($("target-subscription")) {
     $("target-subscription").addEventListener("change", async () => {
@@ -8709,6 +8881,9 @@
     applyNamingPreset("caf");
     namingDraft = namingTemplatesDraft = null;
     regionManuallyEdited = false;
+    // Typed or reset names of FDAI are forgotten too, not only the ones that the Hub saved.
+    delete targetNameDrafts.console;
+    rgResetToAuto = vnetResetToAuto = false;
     await action("forget_names");
     $("naming-org")?.focus();
   });
@@ -8777,6 +8952,13 @@
   }
 
   // A collapsed section can hold the field, and a hidden field cannot take the focus.
+  function focusEgressProblem(egressErr) {
+    const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
+      : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"]
+      : egressErr === "invalidPeeringName" ? (isPeeringName(getEgressInputs().fdai_peering_name) ? ["hub-peering-name"] : ["fdai-peering-name"])
+      : ["egress-mode", "egress-mode"];
+    focusField($(input)?.closest("[hidden]") ? picker : input);
+  }
   function focusField(id) {
     const field = $(id);
     for (let box = field?.closest("details"); box; box = box.parentElement?.closest("details")) box.open = true;
@@ -8823,7 +9005,20 @@
     }
     return inputs;
   }
+  // Azure can take some seconds to answer. Step 2 waits for it, so that nothing changes below the plan.
+  let planning = false;
+  async function whilePlanning(answer) {
+    planning = true;
+    controls();
+    try {
+      return await answer;
+    } finally {
+      planning = false;
+      controls();
+    }
+  }
   async function submitTargetPlan() {
+    if (planning) return;
     const installTarget = getSelectedInstallTarget();
     const isHubTarget = installTarget === "lifecycle-hub";
     const runtimePlatform = isHubTarget ? "container-apps" : (qs('input[name="runtime-platform"]:checked')?.value || "container-apps");
@@ -8891,11 +9086,7 @@
       const egressErr = egressInputError(networkAccessMode, getEgressInputs());
       if (egressErr) {
         if (privateNetErr) { privateNetErr.hidden = false; privateNetErr.textContent = text(egressErr); }
-        const [input, picker] = /HubVnet/.test(egressErr) ? ["hub-vnet-id", "hub-vnet-picker"]
-          : /NextHop/.test(egressErr) ? ["egress-next-hop-ip", "next-hop-picker"]
-          : egressErr === "invalidPeeringName" ? (isPeeringName(getEgressInputs().fdai_peering_name) ? ["hub-peering-name"] : ["fdai-peering-name"])
-          : ["egress-mode", "egress-mode"];
-        focusField($(input)?.closest("[hidden]") ? picker : input);
+        focusEgressProblem(egressErr);
         return;
       }
       if (acceptsAllowedCidrs() && consoleAllowedCidrs && !isValidCidrListClient(consoleAllowedCidrs)) {
@@ -8935,8 +9126,7 @@
       const hubTid = $("hub-entra-tenant-id")?.value?.trim() || "";
       const hubCid = $("hub-entra-client-id")?.value?.trim() || "";
       const hubOids = $("hub-entra-operator-ids")?.value?.trim() || "";
-      if (appName) hubPayload.hub_app_name = appName;
-      else if (status?.guided_profile?.install_target === "lifecycle-hub") hubPayload.hub_app_name = "";
+      hubPayload.hub_app_name = appName;
       if (hubImg) hubPayload.hub_image = hubImg;
       else if (status?.guided_profile?.hub_image) hubPayload.hub_image = "";
       if (hubTid) hubPayload.hub_entra_tenant_id = hubTid;
@@ -8956,7 +9146,9 @@
       focusField("naming-disclosure");
       return;
     }
-    const [blockedNames] = await Promise.all([settleGlobalNames(), settleObserveOptions()]);
+    // Read before the wait, so the plan holds one state of the page.
+    const targetNames = getTargetNameInputs(runtimePlatform);
+    const [blockedNames] = await whilePlanning(Promise.all([settleGlobalNames(), settleObserveOptions()]));
     if (blockedNames.length > 0) {
       focusBlockedName(blockedNames[0]);
       return;
@@ -8978,7 +9170,7 @@
     }
     if (consoleEntraErr) consoleEntraErr.hidden = true;
     const consoleOwnerId = consoleOwnerValue();
-    if (consoleOwnerId && !(await checkConsoleOwner())) {
+    if (consoleOwnerId && !(await whilePlanning(checkConsoleOwner()))) {
       focusField("console-owner-id");
       syncConsoleOwner();
       return;
@@ -9001,7 +9193,7 @@
     }
     if (relChoice.version) payload.release_version = relChoice.version;
     if (relChoice.channel) payload.release_channel = relChoice.channel;
-    Object.assign(payload, getTargetNameInputs(runtimePlatform));
+    Object.assign(payload, targetNames);
     if (loadedStencilProfileJson) {
       payload.stencil_profile_json = loadedStencilProfileJson;
     } else if (status?.guided_profile?.stencil_profile_loaded && (status?.phase === "ready" || editionManuallyEdited)) {
@@ -9024,13 +9216,15 @@
       // Each target keeps the names that were entered for it.
       targetNameDrafts[getSelectedInstallTarget() === "lifecycle-hub" ? "console" : "lifecycle-hub"] = {
         group: rgManuallyEdited ? $("resource-group").value : "", vnet: vnetManuallyEdited ? $("vnet-name").value : "",
+        groupReset: rgResetToAuto, vnetReset: vnetResetToAuto,
       };
       const draft = targetNameDrafts[getSelectedInstallTarget()];
       rgManuallyEdited = Boolean(draft?.group);
       vnetManuallyEdited = Boolean(draft?.vnet);
       if (rgManuallyEdited) $("resource-group").value = draft.group;
       if (vnetManuallyEdited) $("vnet-name").value = draft.vnet;
-      rgResetToAuto = vnetResetToAuto = false;
+      rgResetToAuto = Boolean(draft?.groupReset);
+      vnetResetToAuto = Boolean(draft?.vnetReset);
       syncInstallTargetUi();
       renderTelemetryAndArch();
       controls();
@@ -9161,6 +9355,7 @@
     vnetCidrManuallyEdited = false;
     vnetResetToAuto = false;
     targetNameDrafts = {};
+    syncInstallTargetUi();
     namingTouched = false;
     namingSyncedFromServer = false;
     userPickedReleaseVersion = false;
@@ -9672,7 +9867,7 @@
   }
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
-    describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
+    describeStopSummary, describeExecutionNotes, firewallWait, orphanDeploymentState, bindExecutionView,
     egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestReport, withTestedVnetRange, networkTestSteps, failureTitle, withButtonName, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {

@@ -8,6 +8,19 @@ use crate::hub_bootstrap_exec::{redact_log_secrets, LineObserver};
 
 const MAX_LIVE_LINE_CHARS: usize = 400;
 
+/// Keeps the optional addresses that the network blocks as notes of the run, so the finished screen names them.
+fn note_blocked_address(notes: &mut Vec<String>, message: &str) {
+    if let Some((host, rest)) = message.split_once(" is blocked from the new network. The installation continues. ") {
+        let effect = rest.split(" Allow it on the firewall").next().unwrap_or(rest);
+        let note = format!("address_blocked: {host}: {effect}");
+        if !notes.contains(&note) {
+            notes.push(note);
+        }
+    } else if let Some(host) = message.strip_suffix(" answers now from the new network.") {
+        notes.retain(|note| !note.starts_with(&format!("address_blocked: {host}: ")));
+    }
+}
+
 /// Splits one raw output line into its log level and message, or returns `None` when it is not
 /// a progress line of the script.
 pub(super) fn parse_script_line(raw: &str) -> Option<(&'static str, String)> {
@@ -47,6 +60,9 @@ impl BootstrapSessionState {
             job.as_ref().filter(|j| j.job_id == job_id && j.status == "running").cloned()
         };
         let stage = if let Some(exec) = running(&self.execution) {
+            if let Some(live) = &mut self.execution {
+                note_blocked_address(&mut live.notes, &message);
+            }
             exec.current_stage.unwrap_or_else(|| String::from("execute"))
         } else if running(&self.network_test.job).is_some() {
             String::from(network_test::NETWORK_TEST_JOB_KIND)

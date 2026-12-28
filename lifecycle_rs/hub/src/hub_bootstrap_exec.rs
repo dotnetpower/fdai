@@ -577,8 +577,8 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     simple_failure(
         "deployment_error",
         false,
-        "Inspect the redacted execution log tail and rollback checklist before retrying.",
-        "마스킹된 실행 로그와 롤백 체크리스트를 점검한 뒤 재시도하세요.",
+        "Read the original error below, and correct its cause. Then start again: finished stages are only checked. The report of this run, under View logs, lists every step, warning and resource.",
+        "아래 오류 원문을 확인하고 원인을 조치한 뒤 다시 시작하세요. 끝난 단계는 확인만 합니다. '로그 보기'의 보고서에 모든 단계, 경고, 리소스 상태가 들어 있습니다.",
         error_detail,
         handoff_cmds,
     )
@@ -929,6 +929,7 @@ pub fn prepare_exec_spec_with_target(
     })
 }
 
+#[derive(Default)]
 pub struct LifecycleHubExecTarget<'a> {
     pub region: &'a str,
     pub database_placement: &'a str,
@@ -1859,7 +1860,6 @@ mod tests {
 
     #[tokio::test]
     async fn setup_syncs_entra_session_decline_clears_request_id_and_session_route_ok() {
-        use crate::hub_routes::build_lifecycle_hub_router_with_state;
         use fdai_http_runtime::http_body_util::{BodyExt as _, Full};
         use fdai_http_runtime::hyper::body::Bytes;
         use fdai_http_runtime::hyper::Request as HyperRequest;
@@ -1876,7 +1876,7 @@ mod tests {
                 signed_in_at: String::from("2026-12-06T00:00:00Z"),
             });
         }
-        let app = build_lifecycle_hub_router_with_state(hub);
+        let app = crate::hub_routes::build_lifecycle_hub_router_with_state_and_bootstrap(hub, crate::hub_bootstrap::BootstrapDefaults::public_network());
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let srv = tokio::spawn(async move {

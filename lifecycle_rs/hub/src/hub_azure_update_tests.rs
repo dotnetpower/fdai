@@ -76,6 +76,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         skip_migrations: true,
         allow_rollback: false,
         override_lifecycle_agent: false,
+        accept_network_changes: false,
     };
     let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     let (argv, comps, runtime, channel) =
@@ -131,6 +132,7 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         skip_migrations: false,
         allow_rollback: false,
         override_lifecycle_agent: false,
+        accept_network_changes: false,
     };
     assert!(needs_dry_run_subscription(&req));
     req.subscription_id = Some(String::from("  "));
@@ -178,6 +180,8 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         auth_status: None,
         auth_warnings: Vec::new(),
         plan_items: Vec::new(),
+        manual_changes: Vec::new(),
+        log_file: None,
         started_at: String::from("2026-12-23T00:00:00Z"),
         finished_at: None,
         exit_code: None,
@@ -186,6 +190,7 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         cli_command: String::new(),
         logs: Vec::new(),
         next_log_seq: 0,
+        first_error: None,
     };
 
     for line in [
@@ -429,6 +434,8 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
         auth_status: None,
         auth_warnings: Vec::new(),
         plan_items: Vec::new(),
+        manual_changes: Vec::new(),
+        log_file: None,
         started_at: String::from("2026-12-24T00:00:00Z"),
         finished_at: None,
         exit_code: None,
@@ -437,6 +444,7 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
         cli_command: String::new(),
         logs: Vec::new(),
         next_log_seq: 0,
+        first_error: None,
     };
 
     apply_update_output_line(&mut job, "stdout", "[update-console-azure] Running auth & configuration preflight...");

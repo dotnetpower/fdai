@@ -1,7 +1,7 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: d3fe9397830baa440a0e24c81989a67462feef0e
+translation_source_sha: 60b799b148ac2b111762feeedb961e0fc59e7a70
 translation_revised: 2026-12-28
 ---
 # Lifecycle Hub Bootstrap
@@ -53,7 +53,7 @@ fdai-hub start \
 하며, 카탈로그 콘텐츠가 이 신뢰 루트를 대체할 수 없습니다.
 
 시작 명령은 `--runtime aks|aca`, `--database managed|self-hosted`, `--region <region>`,
-`--network-mode public|private-backends|full-private`, `--mode production|test` 옵션을 지원하며
+`--network-mode public|private-backends|full-private`(기본값: `private-backends`), `--mode production|test` 옵션을 지원하며
 컴퓨팅과 PostgreSQL을 같은 Azure 리전에 배치합니다.
 `/setup` 화면에서도 계획 승인 전에 [네트워크 격리 프로필](#사설-네트워크-프로필)을 선택할 수 있습니다.
 원격 Hub 모드가 활성화되면 `/setup`과 `/setup/api/*`는 기본 차단(fail-closed) 상태를 유지합니다.
@@ -93,8 +93,10 @@ Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 �
 VNet이 그 VNet으로 바뀝니다. Azure는 두 VNet 사이에 피어링을 하나만 허용하므로 이때 이름은 바꿀 수 없습니다. 실행할 때마다 이름이 아니라
 연결 대상 VNet으로 피어링을 찾으므로, 누군가 다른 이름으로 다시 만든 피어링도 그대로 사용합니다. 입력한
 이름과 다르거나 전달된 트래픽을 막는 설정이면 허브 확인에 주의로 표시합니다. 허브 쪽이 삭제되었으면 FDAI
-쪽 피어링을 다시 만듭니다. 허브의 피어링은 삭제하지 않습니다. FDAI 쪽이 삭제되었으면 실행을 멈추고 허브
-관리자가 실행할 명령을 보여 줍니다. 다른 VNet과의 피어링이 사용하는 이름일 때도 피어링을 만들거나 변경하기
+쪽 피어링을 다시 만듭니다. FDAI 쪽이 삭제되었으면 허브 쪽 피어링은 통신에 쓰이지 않고 Azure가 다시
+연결할 수도 없습니다. 이 설치의 이름을 가진 피어링일 때만 지우고 양쪽을 다시 만듭니다. 허브의 다른 피어링은
+삭제하지 않으며, 이때는 실행을 멈추고 허브 관리자가 실행할 명령을 보여 줍니다. 두 경우 모두 첫 변경 전에 허브
+확인에서 알려 줍니다. 다른 VNet과의 피어링이 사용하는 이름일 때도 피어링을 만들거나 변경하기
 전에 실행을 멈춥니다.
 
 두 `udr` 값은 2단계에서 찾을 수 있습니다. 사설 모드에서 `udr` 또는 `nat`를 선택하면 서버가 로그인한 계정의

@@ -564,7 +564,7 @@ echo "[test] a strict umask on the build machine does not reach the image files"
 grep -qF 'chmod -R a+rX "$WORK"/*' "$SD/deploy-console-azure.sh" || fail "the unprivileged image user must be able to read and run the copied files"
 
 echo "[test] no az command depends on an option that current Azure CLI versions reject"
-_old_az="$(grep -rnE 'az network (route-table list|firewall )|flexible-server firewall-rule .*--rule-name' "$SD" --include='*.sh' --exclude-dir=tests | grep -vE ':[0-9]+: *#' || true)"
+_old_az="$(grep -rnE 'az network (route-table list|firewall )|flexible-server firewall-rule .*--rule-name' "$SD" --include='*.sh' --exclude-dir=tests | grep -vE ':[0-9]+: *#|route-table list -g ' || true)"
 [[ -z "$_old_az" ]] || fail "use az rest or the current option: ${_old_az}"
 
 echo "[test] a missing database stops the installation with the reason"

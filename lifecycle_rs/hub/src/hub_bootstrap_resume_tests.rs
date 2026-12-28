@@ -120,7 +120,7 @@ exit 0
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
     let app = build_bootstrap_routes_with_test_executor(
         Arc::clone(&hub),
-        BootstrapDefaults::from_env(),
+        BootstrapDefaults::public_network(),
         mock_script.clone(),
         true,
     )
@@ -343,7 +343,7 @@ exit 0
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
     let app = build_bootstrap_routes_with_test_executor(
         Arc::clone(&hub),
-        BootstrapDefaults::from_env(),
+        BootstrapDefaults::public_network(),
         mock_script.clone(),
         true,
     )
@@ -1011,6 +1011,9 @@ fn stage_started_keeps_monotonic_order_and_clears_unverified_completed_below_act
         "job-monotonic",
         StageProgressEvent::Started(String::from("acr_images")),
     );
+    // A stage that waits repeats its marker. The operator sees its start once.
+    apply_stage_progress_event(&mut sess, "job-monotonic", StageProgressEvent::Started(String::from("acr_images")));
+    assert_eq!(sess.logs.iter().filter(|l| l.message.starts_with("Stage started: acr_images")).count(), 1);
     let exec = sess.execution.as_ref().unwrap();
     assert_eq!(exec.current_stage.as_deref(), Some("acr_images"));
     let status_of = |id: &str| {
@@ -1094,7 +1097,7 @@ exit 0
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
     let app = build_bootstrap_routes_with_test_executor(
         Arc::clone(&hub),
-        BootstrapDefaults::from_env(),
+        BootstrapDefaults::public_network(),
         script,
         true,
     )
@@ -1293,7 +1296,7 @@ async fn ready_session_allows_fresh_reset_and_direct_reinstall_without_stale_sta
     use fdai_http_runtime::axum::http::Request;
 
     let hub = LifecycleHubState::open_ephemeral("http://127.0.0.1:8022");
-    let mut initial = new_bootstrap_session(BootstrapDefaults::from_env());
+    let mut initial = new_bootstrap_session(BootstrapDefaults::public_network());
     initial.phase = String::from("ready");
     initial.deployment_ready = true;
     initial.request_id = Some(String::from("req-finished-001"));

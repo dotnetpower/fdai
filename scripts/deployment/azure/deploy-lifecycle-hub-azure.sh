@@ -945,9 +945,17 @@ resolve_hub_image_tag() {
 # published image. HUB_IMAGE_PROBLEM says why no image was found.
 choose_hub_image() {
   local current rc=0
-  [[ -z "$HUB_IMAGE" && "$BUILD_FROM_SOURCE" -eq 0 ]] || return 0
-  current="$(az containerapp show --subscription "$SUBSCRIPTION_ID" -g "$RG" -n "$HUB_APP_NAME" \
-    --query 'properties.template.containers[0].image' -o tsv --only-show-errors 2>/dev/null </dev/null || true)"
+  # The network test creates no container app.
+  [[ -z "$HUB_IMAGE" && "$BUILD_FROM_SOURCE" -eq 0 && "$PREPARE_NETWORK" != "1" ]] || return 0
+  current="$(az resource show --ids "/subscriptions/${SUBSCRIPTION_ID}/resourceGroups/${RG}/providers/Microsoft.App/containerApps/${HUB_APP_NAME}" \
+    --query 'properties.template.containers[0].image' -o tsv --only-show-errors 2>/dev/null </dev/null)" || rc=$?
+  # The Azure CLI ends with 3 when the app does not exist. After any other failure a Hub can run there, and a
+  # new image would replace its image.
+  if [[ "$rc" -ne 0 && "$rc" -ne 3 ]]; then
+    HUB_IMAGE_PROBLEM=unknown
+    return 0
+  fi
+  rc=0
   if [[ "$current" == "${ACR_NAME}."*/* ]]; then
     # This image was built from source, and only that path signs the app in to its registry.
     HUB_IMAGE_PROBLEM=built
@@ -993,7 +1001,7 @@ hub_plan_check() (
     if [[ "$NETWORK_MODE" != "public" || "$DEPLOYMENT_MODE" == "production" ]]; then ACR_SKU=Premium; fi
   else
     ACR_NAME=""
-    FDAI_PLAN_IMAGE="$HUB_IMAGE" FDAI_PLAN_IMAGE_PROBLEM="$HUB_IMAGE_PROBLEM"
+    if [[ "$PREPARE_NETWORK" != "1" ]]; then FDAI_PLAN_IMAGE="$HUB_IMAGE" FDAI_PLAN_IMAGE_PROBLEM="$HUB_IMAGE_PROBLEM"; fi
   fi
   fdai_plan_check "$1" "$SUBSCRIPTION_ID" "$release"
 )
@@ -1720,7 +1728,7 @@ if [[ "$DATABASE_MODE" == "embedded-files" ]]; then
 else
   HUB_PROVIDERS+=(Microsoft.DBforPostgreSQL)
 fi
-if [[ -z "$HUB_IMAGE" ]]; then
+if [[ -z "$HUB_IMAGE" && "$BUILD_FROM_SOURCE" -eq 1 ]]; then
   HUB_PROVIDERS+=(Microsoft.ContainerRegistry)
 fi
 
@@ -1774,7 +1782,7 @@ fi
 
 # The last look before the first change. A finding that is certain stops here, not many minutes later.
 hub_plan_check install || exit 1
-[[ -n "$HUB_IMAGE" || "$BUILD_FROM_SOURCE" -eq 1 ]] || \
+[[ -n "$HUB_IMAGE" || "$BUILD_FROM_SOURCE" -eq 1 || "$PREPARE_NETWORK" == "1" ]] || \
   die "No container image for the Lifecycle Hub (${HUB_IMAGE_PROBLEM}). Pass a digest-pinned --hub-image <registry/fdai-lifecycle-hub@sha256:...>, or --build-from-source from a complete checkout."
 
 if [[ "$_HUB_RG_HEALTHY" -eq 1 ]]; then
@@ -1857,7 +1865,9 @@ if [[ -n "$EGRESS_MODE" ]]; then
   _net_nsg="$(ensure_hub_subnet_nsg_id "$VNET_NAME")"
   fdai_net_prepare_spoke "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" "$_net_nsg"
   if [[ "$PREPARE_NETWORK" == "1" ]]; then
-    fdai_net_probe "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" aca "$RELEASE_HUB_URL" || exit $?
+    _net_image_hosts=()
+    [[ "$BUILD_FROM_SOURCE" -eq 1 ]] || mapfile -t _net_image_hosts < <(fdai_hub_image_hosts "$HUB_IMAGE")
+    fdai_net_probe "$RG" "$VNET_NAME" "$REGION" "$VNET_CIDR" aca "$RELEASE_HUB_URL" "${_net_image_hosts[@]}" || exit $?
     log_info "NETWORK READY (${VNET_NAME}); no workload was created. Rerun without --prepare-network to deploy."
     exit 0
   fi
@@ -2604,6 +2614,16 @@ fi
 # ------------------------------------------------------------------------------
 log_info "Ensuring Key Vault '${KEY_VAULT_NAME}' (RBAC, purge protection) for Hub secrets..."
 _HUB_KV_JSON="$(az keyvault show -g "$RG" -n "$KEY_VAULT_NAME" -o json 2>/dev/null || true)"
+if [[ -z "$_HUB_KV_JSON" ]]; then
+  # The vault of a removed Hub keeps its name for 90 days. The new Hub gets it back with its signing key.
+  _HUB_KV_DELETED="$(fdai_kv_deleted "$SUBSCRIPTION_ID" "$KEY_VAULT_NAME" || true)"
+  if [[ "$(fdai_kv_deleted_use "$_HUB_KV_DELETED" "$RG" "$REGION")" == "recover" ]]; then
+    log_info "Recovering the deleted Key Vault '${KEY_VAULT_NAME}' of this resource group..."
+    _kv_err="$(az keyvault recover -g "$RG" -n "$KEY_VAULT_NAME" -o none </dev/null 2>&1)" || \
+      die "Could not recover the deleted Key Vault '${KEY_VAULT_NAME}': ${_kv_err%%$'\n'*} Ask an administrator to recover it, or pass --key-vault-name <unique-name>."
+    _HUB_KV_JSON="$(az keyvault show -g "$RG" -n "$KEY_VAULT_NAME" -o json)"
+  fi
+fi
 if [[ -z "$_HUB_KV_JSON" ]]; then
   az_tag_args_for_component "secrets"
   HUB_KV_NET_ARGS=(--public-network-access Enabled)

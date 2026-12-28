@@ -98,6 +98,8 @@ pub const HUB_ROUTE_POLICY: &[RoutePolicyEntry] = &[
     e(Get, "/setup/api/preflight", R),
     e(Post, "/setup/api/console-owner", C),
     e(Get, "/setup/api/hub-networks", R),
+    e(Get, "/setup/api/vnet-subnets", R),
+    e(Get, "/setup/api/install-log", R),
     e(Get, "/setup/api/observe-options", R),
     e(Get, "/setup/api/logs", R),
     e(Get, "/setup/api/support-log", R),
@@ -115,6 +117,7 @@ pub const HUB_ROUTE_POLICY: &[RoutePolicyEntry] = &[
     e(Post, "/v1/azure-installations/update/dry-run", C),
     e(Post, "/v1/azure-installations/update", A),
     e(Get, "/v1/azure-installations/update/status", R),
+    e(Get, "/v1/azure-installations/update/log", R),
     e(Post, "/v1/azure-installations/update/abort", A),
     e(Get, "/v1/installations/{installation_id}", R),
     // Enrollment.
