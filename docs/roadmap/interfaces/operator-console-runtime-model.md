@@ -58,8 +58,22 @@ Chat can't search the public web. The Operator service reports web search as not
 
 ### 4.1.1 Cross-process agent introspection
 
-**Not built in the Rust version.** The chat doesn't ask an agent a question. When somebody asks about an
-agent, the answer comes from the records that agent saved in PostgreSQL.
+**Not built in the Rust version.** No agent runs for a question of the chat. An agent handles events without a
+model, so it has no words of its own.
+
+A person can still name up to three agents with `@`, for example `@Thor what happened today?`:
+
+- **Choice:** Typing `@` lists the 15 agents with their role. The English name, the Korean name, and words of the
+  role find them. The chosen agents stand above the question until it is sent. The part is
+  `console_rs/assets/js/shell/02b-agent-mentions.js`, and the discussions between the agents use the same list.
+- **Records:** The browser sends the names as `asked_agents`. The Console then reads the events that these agents
+  wrote and received (`console_rs/src/repos/chat/evidence_lookup/agent_log.rs`), before the other records of the
+  plan. Without a period in the question, it reads the last seven days. A resource counts only when its whole
+  name stands in the event, and resources with a longer name are listed apart. The counts cover every kind of
+  event and action. For a time before the first event, the answer says "unknown" and not zero.
+- **Answer:** Bragi writes it, in the third person, and the answer shows whose records it used. If the question
+  belongs to another agent, the answer names that agent. If the agent recorded nothing, the answer says so.
+- **Orders:** `@Thor restart vm-a` prepares the same form as the order without a name. It starts nothing.
 
 ### 4.2 Escalation triggers (T1 -> T2)
 

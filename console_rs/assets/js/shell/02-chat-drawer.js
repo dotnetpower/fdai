@@ -45,11 +45,12 @@
               <div class="chat-pill-box">
                 <input type="file" id="chatFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
                 <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
-                <textarea class="chat-pill-textarea" id="chatInput" rows="1" aria-label="AI 에이전트에게 질문 입력" placeholder="운영 상태, 인시던트, 온톨로지 리소스를 질문하세요... (/ 명령어)"></textarea>
+                <textarea class="chat-pill-textarea" id="chatInput" data-agent-mentions="chips" rows="1" aria-label="AI 에이전트에게 질문 입력" placeholder="운영 상태, 인시던트, 온톨로지 리소스를 질문하세요... (/ 명령어, @ 에이전트)"></textarea>
                 <div class="chat-pill-bar">
                   <div class="chat-pill-left">
                     <button type="button" class="chat-pill-icon-btn" id="chatAttachBtn" title="자료 첨부" aria-label="자료 첨부">${ICONS.clip}</button>
                     <button type="button" class="chat-pill-icon-btn" id="chatSlashTriggerBtn" title="슬래시 명령어" aria-label="슬래시 명령어">/</button>
+                    <button type="button" class="chat-pill-icon-btn" data-agent-mention-for="chatInput" title="에이전트에게 질문" aria-label="에이전트에게 질문">@</button>
                     <select class="chat-ghost-select" id="chatModeSelect" aria-label="대화 모드">
                       <option value="operator">운영자</option>
                       <option value="discussion">토론</option>
@@ -555,6 +556,7 @@
           : "active-scope",
         context: chatScreenContext(),
         focus_context: focusContext || undefined,
+        asked_agents: window.fdaiAgentMentions.inText(text),
         mode: chatMode,
         tier: chatTier,
       }),

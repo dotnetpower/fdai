@@ -1,8 +1,8 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: e5106d4362a65e885f52bfb7c4c9baff54df5173
-translation_revised: 2026-12-26
+translation_source_sha: 2a86a9971406fbb98d92c20f57d8b74959cee5ba
+translation_revised: 2026-12-28
 ---
 # 에이전트 판테온
 
@@ -383,7 +383,9 @@ Forseti는 신호에만 이 순서로 시도합니다. 발견 사항은 항상 �
 ### 6.3 NL 조회 오케스트레이션
 
 채팅은 질문에 맞는 도구를 고릅니다. 답에 나오는 에이전트 이름은 그 사실의 소유자입니다. 예를 들어 감사 로그의 소유자는
-Saga입니다. 이름이 나온다고 그 에이전트가 시작되지는 않습니다.
+Saga입니다. 이름이 나온다고 그 에이전트가 시작되지는 않습니다. 사람이 `@`로 에이전트를 지정해도 같습니다. 채팅은 그
+에이전트의 이벤트를 읽고 답은 Bragi가 씁니다
+([동작 방식](../interfaces/operator-console-runtime-model-ko.md#411-프로세스-간-에이전트-introspection)).
 
 #### 6.3.1 Shadow 답변 계획 수립
 

@@ -2875,6 +2875,29 @@ a:hover > :is(code, .cs-inline-code, .chat-inline-code, .inline-code) {
   gap: 4px;
   margin-bottom: 6px;
 }
+/* @agent: the list while typing, the chips above the question, and the note on the answer */
+.agent-mention-menu {
+  position: fixed;
+  z-index: 2400;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 6px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: var(--cs-radius-sm);
+  background: var(--cs-card);
+  box-shadow: var(--cs-card-lift, var(--cs-shadow));
+}
+.agent-mention-menu[hidden], .agent-ask-chips[hidden], .ed-asked[hidden] { display: none; }
+.cmd-row.agent-mention-row { justify-content: flex-start; padding: 7px 10px; }
+.agent-mention-row > strong, .agent-mention-role { flex: 0 0 auto; white-space: nowrap; }
+.agent-mention-role { color: var(--cs-text-soft); }
+.agent-mention-duty { min-width: 0; flex: 1 1 auto; overflow: hidden; text-align: right; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--cs-text-soft); }
+.agent-ask-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.agent-ask-chip, .ed-asked { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: var(--cs-text); }
+.agent-ask-chip { padding: 2px 4px 2px 8px; border: 1px solid var(--cs-hairline); border-radius: 999px; background: var(--cs-shade); }
+.agent-ask-chip img { width: 14px; height: 14px; }
+.agent-ask-chip button { width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--cs-text-soft); font-size: 14px; line-height: 1; cursor: pointer; }
+.agent-ask-chip button:hover, .agent-ask-chip button:focus-visible { background: var(--cs-hairline); color: var(--cs-text); }
 .agent-ico { width: 20px; height: 20px; border-radius: 50%; object-fit: contain; flex-shrink: 0; }
 .hm-cell { cursor: pointer; }
 .hm-readout { font-size: 12px; color: var(--cs-text-soft); padding: 6px 10px; border: 1px solid var(--cs-hairline-soft); border-radius: var(--cs-radius-sm); background: var(--cs-bg); margin-top: 8px; }

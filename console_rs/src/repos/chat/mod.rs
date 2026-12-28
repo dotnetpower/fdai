@@ -25,7 +25,7 @@ use tokio::sync::RwLock;
 
 mod empirical_causal_enrichment;
 mod evidence_lookup;
-pub use evidence_lookup::{evidence_plan_catalog, log_line_period, run_evidence_lookups, LookupResult, LookupSeries};
+pub use evidence_lookup::{agent_named, evidence_plan_catalog, log_line_period, run_evidence_lookups, LookupResult, LookupSeries, AGENT_DUTIES};
 mod ledger_breakdowns;
 use ledger_breakdowns::query_ledger_breakdowns;
 pub use ledger_breakdowns::{
