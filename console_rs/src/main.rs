@@ -145,6 +145,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "WARNING: fdai-console-v1 listens on {addr} without a sign-in check, so anyone who can reach the address can read its data. Set FDAI_ENTRA_TENANT_ID and FDAI_API_AUDIENCE, or bind to 127.0.0.1."
         );
     }
+    state.db.start_self_observation();
     let db_configured = state.db.is_configured();
     let settings_writes_allowed = state.db.settings_mutations_allowed();
     if db_configured {
@@ -184,6 +185,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fdai-console-v1 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");
     serve_until(listener, app, shutdown_signal(), OPEN_REQUEST_GRACE).await?;
+    fdai_http_runtime::service_log::finish().await;
     Ok(())
 }
 

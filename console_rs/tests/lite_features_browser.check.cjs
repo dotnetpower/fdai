@@ -100,7 +100,11 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
   // A tab can bring its own menus, so names found on the way join the queue.
   const queue = await page.evaluate(findSwitches);
   for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
-    await page.evaluate(findSwitches, queue[i]);
+    // A menu of the first tab is hidden after another tab was opened, so it is looked for on a fresh page.
+    if (!(await page.evaluate(findSwitches, queue[i])).includes(queue[i])) {
+      await load();
+      await page.evaluate(findSwitches, queue[i]);
+    }
     if (!(await page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false))) continue;
     await page.waitForTimeout(200);
     if (new URL(page.url()).pathname !== screen) {

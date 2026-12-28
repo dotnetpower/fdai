@@ -341,6 +341,7 @@
   renderTopbar();
   initAccountMenu();
   initFirstDiscovery();
+  initOutboundPaths();
   initGlobalAsyncJobMonitor();
   renderRailAndExplorer();
   renderChatSidebar();

@@ -17,6 +17,7 @@ pub mod vuln_proof_contract;
 pub mod digest;
 pub mod xlsx_workbook;
 pub mod loopback;
+pub mod outbound_addresses;
 pub mod runtime_settings;
 pub mod sse_guard;
 pub use sse_guard::{MAX_CONCURRENT_SSE_LEASES, SseLeaseDropGuard};

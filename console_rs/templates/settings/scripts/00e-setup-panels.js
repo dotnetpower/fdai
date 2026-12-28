@@ -158,6 +158,8 @@
   function openById(panelId, id) {
     const subscription = panelId === "settings-scope" && /^subscription:(.+)$/i.exec(String(id || ""));
     if (subscription) return answered("scope") && window.fdaiSettingsAzureScope.openScope(subscription[1]);
+    const own = panelId === "settings-diagnostics" ? window.fdaiSelfObservation?.openById(String(id || "")) : null;
+    if (typeof own === "boolean") return own;
     const row = findRow(panelId, id);
     if (!row) return false;
     openRow(row);
@@ -544,7 +546,7 @@
   window.fdaiSetupPanels = {
     ready, set, fail: setFailed, promptFacts, chatContext, drawCollectors,
     // True when this file opens the item itself, so the older settings drawer leaves it alone.
-    owns: (panelId, id) => Boolean(PANELS[panelId] && (findRow(panelId, id) || (panelId === "settings-scope" && /^subscription:/i.test(id)))),
+    owns: (panelId, id) => Boolean(PANELS[panelId] && (findRow(panelId, id) || (panelId === "settings-diagnostics" && /^(path|log):/.test(id)) || (panelId === "settings-scope" && /^subscription:/i.test(id)))),
     visibleCollectors: matching,
     state: () => ({ path: ui.path, tab: ui.tab, ...shown }),
     checkedAt: (name) => (answered(name) ? view().when(src[name].at) : ""),

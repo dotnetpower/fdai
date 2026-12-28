@@ -34,13 +34,19 @@ const BUNDLE_WRITE_ATTEMPTS: usize = 3;
 /// configuration. A service without a database, or with one that does not answer, starts with the
 /// values of its deployment and picks up the saved ones when the database answers.
 pub async fn load_and_watch_from_env() {
-    let dsn = ["FDAI_DATABASE_URL", "FDAI_STATE_STORE_DSN"]
-        .into_iter()
-        .filter_map(|key| std::env::var(key).ok())
-        .find(|dsn| !dsn.trim().is_empty());
-    if let Some(config) = dsn.and_then(|dsn| PgConnectionConfig::from_dsn(dsn.trim()).ok()) {
+    if let Some(config) = database_from_env() {
         load_and_watch(config).await;
     }
+}
+
+/// The database of the installation that this service belongs to.
+#[must_use]
+pub fn database_from_env() -> Option<PgConnectionConfig> {
+    ["FDAI_DATABASE_URL", "FDAI_STATE_STORE_DSN"]
+        .into_iter()
+        .filter_map(|key| std::env::var(key).ok())
+        .find(|dsn| !dsn.trim().is_empty())
+        .and_then(|dsn| PgConnectionConfig::from_dsn(dsn.trim()).ok())
 }
 
 pub async fn load_and_watch(config: PgConnectionConfig) {

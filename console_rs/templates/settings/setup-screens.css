@@ -71,3 +71,13 @@
   .sl-tools > summary { min-height: 44px; }
   .sl-setup .sl-setup-search { flex-basis: 100%; max-width: none; }
 }
+
+/* Outside connections and the operation log */
+.sl-setup > .cs-subtabs { width: fit-content; max-width: 100%; overflow-x: auto; }
+.sl-setup .cs-subtabs button { font-family: inherit; }
+.sl-setup [data-diag-panel][hidden] { display: none; }
+.sl-diag-tab-badge { margin-left: 6px; padding: 0 6px; border-radius: 4px; background: var(--sig-sec-soft); color: var(--sig-sec-text); font-size: var(--fp-text-meta); }
+.sl-diag-tab-badge[hidden] { display: none; }
+.sl-log-note { margin: 0; padding: 0 var(--fp-pad-x) 12px; }
+#slLogList > .cs-btn { margin: 0 var(--fp-pad-x) 12px; }
+#slLogList .fp-row-text > strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }

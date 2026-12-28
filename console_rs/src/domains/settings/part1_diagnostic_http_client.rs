@@ -328,6 +328,7 @@ pub fn router() -> Router<AppState> {
             get(api_settings_discovery_readiness),
         )
         .merge(super::part12_first_discovery::router())
+        .merge(super::part13_self_observation::router())
         .route(
             "/api/v1/settings/telemetry-governance",
             get(api_settings_telemetry_governance_get),
