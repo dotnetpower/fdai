@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
+mod lines;
 mod metrics;
 mod persistence;
 
@@ -821,6 +822,7 @@ pub fn build_log_observer_routes(state: AzureLogObserverState) -> Router {
     Router::new()
         .route("/internal/log/observer/status", get(handle_log_status))
         .route("/internal/log/observer/sync", post(handle_log_sync))
+        .route("/internal/log/lines", post(lines::handle_log_lines))
         .with_state(state)
 }
 

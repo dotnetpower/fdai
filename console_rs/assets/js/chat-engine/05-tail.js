@@ -932,7 +932,7 @@
       const e = new Error(`attachment_http_${resp.status}`);
       e.publicMessage =
         (data && data.error && data.error.message) ||
-        tUi("첨부 파일 분석에 실패했습니다 (.csv, .xlsx, .json, .jsonl 지원).", "Attachment analysis failed (.csv, .xlsx, .json, .jsonl supported).");
+        tUi("첨부 파일을 읽지 못했습니다 (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl 지원).", "The attached file could not be read (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl supported).");
       throw e;
     }
     return data;

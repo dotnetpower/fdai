@@ -159,10 +159,22 @@ correction.
 ## 12. Failure modes
 
 - **No model:** the Console answers from the records it has and says that the model didn't answer.
+- **The model has too many requests:** the Operator service waits up to eight seconds, for the time that Azure
+  names, and the person sees that it waits. When the wait is longer, the Console shows the records and says
+  why. Other questions don't call the model until the time is over.
+- **The answer breaks off:** text without an end mark is never shown as a complete answer.
+- **Log lines can't be read:** `POST /internal/log/lines` on Core reads the error lines of applications from
+  Log Analytics with one fixed query, within about five seconds. Workspaces that didn't answer are counted,
+  and the answer never presents them as zero.
 - **The answer fails the check twice:** a fixed text with the verified facts replaces it.
 - **The database doesn't answer:** the value is reported as not measured.
 - **Too many answers at once:** the next request gets `429`.
 - **The page closes:** the answer is still finished and saved.
+
+Several Consoles can share one database. The item that a conversation is about, the request limit, and the
+result of an attached file then pass through it with an end time (`console_rs/src/repos/chat/shared_state.rs`).
+Saved conversations stay until a person deletes them, unless `FDAI_CHAT_RETENTION_DAYS` is set on the settings
+page. It has no default.
 
 ## 13. Data + wire contracts
 

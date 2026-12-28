@@ -479,10 +479,20 @@ pub(super) async fn logs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult
             cell_i64(r, 1).unwrap_or(0), format_iso_utc_to_kst(&cell_str(r, 4))));
         result.identifier(&cell_str(r, 0));
     }
-    result.lines.push(String::from(
-        "Single log lines of applications are not stored here. Say that the application's own log lines must be opened in Log Analytics.",
-    ));
     result
+}
+
+/// Start and end of the period in UTC for reading log lines: the last day unless the plan says
+/// otherwise, and at most seven days, because the query has to answer within seconds.
+pub async fn log_line_period(db: &DbHandle, lookup: &EvidenceLookup) -> Option<(String, String)> {
+    let (from, to) = period(lookup);
+    let to = format!("LEAST(now(), {})", to.unwrap_or_else(|| String::from("now()")));
+    let from = from.unwrap_or_else(|| format!("{to} - interval '1 day'"));
+    let utc = |at: &str| format!("to_char({at} AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')");
+    let sql = format!("SELECT {}, {}", utc(&format!("GREATEST({from}, {to} - interval '7 days')")), utc(&to));
+    let read = db.query_single_readonly(&sql).await.ok()?;
+    let row = read.rows.first()?;
+    Some((cell_str(row, 0), cell_str(row, 1)))
 }
 
 pub(super) async fn health(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {

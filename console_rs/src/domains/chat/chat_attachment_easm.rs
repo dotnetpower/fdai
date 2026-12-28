@@ -219,6 +219,7 @@ pub(super) fn summarize_easm_csv_attachment(
         entra_signals_emitted: critical_and_high,
         entra_max_score_x100: max_roi,
         general_summary: None,
+        document: None,
     }
 }
 

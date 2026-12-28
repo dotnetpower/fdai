@@ -5,14 +5,20 @@ use crate::repos::chat::{evidence_plan_catalog, run_evidence_lookups, LookupResu
 use fdai_domain_core::conversation_grounding::evidence_plan::{
     parse_evidence_plan, prompt_version, EvidenceLookup, EvidencePlan, EvidencePlanCatalog,
 };
+use super::application_log_lines::application_log_lines;
+use super::chat_attachment_analyzer::ChatAttachmentAnalysis;
+use super::chat_attachment_document::{with_document, AttachedDocument};
 use super::planned_orders::{planned_order, PlannedOrder};
 use fdai_domain_core::conversation_grounding::number_support::{dates_in, numbers_in};
 use fdai_domain_core::conversation_grounding::{candidate_identifiers, V_CLAIM_RULES};
 
 /// The answer waits for the plan, so a slow model must not hold the first text longer than this.
 const PLAN_DEADLINE: Duration = Duration::from_millis(7000);
-/// Text of all records together. The operator service cuts the evidence at 20,000 characters.
+/// Text of all records together. The operator service cuts the evidence at 40,000 characters.
 const RECORDS_CHARS: usize = 16_000;
+/// The same with an attached document, and what the document can take of it.
+const RECORDS_CHARS_WITH_DOCUMENT: usize = 34_000;
+pub(super) const DOCUMENT_CHARS: usize = 28_000;
 
 /// The plan of one question with what was read for it.
 pub(super) struct PlannedEvidence {
@@ -135,22 +141,10 @@ fn plan_of_names(question: &str) -> Option<PlannedEvidence> {
     if lookups.is_empty() {
         return None;
     }
-    Some(PlannedEvidence {
-        plan: EvidencePlan {
-            intent: String::from("answer"),
-            reading: String::from("질문에 적힌 이름으로 기록을 찾았습니다"),
-            lookups,
-            ..EvidencePlan::default()
-        },
-        results: Vec::new(),
-        model: None,
-        usage: None,
-        prompt: None,
-        plan_ms: 0,
-        read_ms: 0,
-        order: PlannedOrder::default(),
-        notes: Vec::new(),
-    })
+    let mut planned = PlannedEvidence::unread();
+    planned.plan.reading = String::from("질문에 적힌 이름으로 기록을 찾았습니다");
+    planned.plan.lookups = lookups;
+    Some(planned)
 }
 
 /// Plan the question and read its records. `None` when no plan could be made.
@@ -176,10 +170,16 @@ pub(super) async fn plan_and_read(
         let _ = tx.send(make_sse_event("status", &json!({ "label": "필요한 기록을 조회하는 중…" }))).await;
     }
     let started = Instant::now();
-    (planned.results, planned.notes) = tokio::join!(
+    let written = futures_util::future::join_all(
+        planned.plan.lookups.iter().filter(|l| l.source == "log").map(|l| application_log_lines(state, auth, l)),
+    );
+    let (results, notes, written) = tokio::join!(
         run_evidence_lookups(&state.db, &planned.plan.lookups),
         notes_of(&state.db, &req.viewer),
+        written,
     );
+    (planned.results, planned.notes) = (results, notes);
+    planned.results.extend(written);
     for lookup in &planned.plan.lookups {
         match lookup.source.as_str() {
             "product" => {
@@ -218,6 +218,26 @@ pub(super) async fn plan_and_read(
     planned.order = planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog);
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)
+}
+
+/// The records for a question with an attached document. No model plans it, because the planner does not
+/// see the document. Azure records come from the names in the question.
+pub(super) async fn read_with_document(
+    state: &AppState,
+    req: &ParsedStreamRequest,
+    attached: &ChatAttachmentAnalysis,
+    document: &AttachedDocument,
+) -> PlannedEvidence {
+    let mut planned = plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread);
+    planned.plan.reading = String::from("첨부한 문서를 읽고 답합니다");
+    let started = Instant::now();
+    planned.results = run_evidence_lookups(&state.db, &planned.plan.lookups).await;
+    // A name in the question can stand only in the document.
+    planned.results.retain(|r| r.total != Some(0));
+    let mut planned = with_document(planned, &attached.filename, document, &req.raw_prompt);
+    planned.results.iter_mut().for_each(make_safe);
+    planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
+    planned
 }
 
 /// The open screen with its filters, and the item that the operator selected there.
@@ -356,9 +376,28 @@ pub(super) fn record_rules_version() -> &'static str {
 }
 
 impl PlannedEvidence {
+    /// A question to answer, before anything was planned or read.
+    fn unread() -> Self {
+        Self {
+            plan: EvidencePlan { intent: String::from("answer"), ..EvidencePlan::default() },
+            results: Vec::new(),
+            model: None,
+            usage: None,
+            prompt: None,
+            plan_ms: 0,
+            read_ms: 0,
+            order: PlannedOrder::default(),
+            notes: Vec::new(),
+        }
+    }
+
     /// An order gets a fixed sentence and a form. No model writes about it, so nothing is claimed.
     pub(super) fn is_order(&self) -> bool {
         !self.order.statement_ko.is_empty()
+    }
+
+    pub(super) fn has_document(&self) -> bool {
+        self.results.iter().any(|r| r.source == "attachment")
     }
 
     /// Whether an answer can be written from what was read: records, a prepared order, or the notes of
@@ -420,12 +459,13 @@ pub(super) fn planned_payload(
         }
     }
     text.push_str("\n[RECORDS READ FOR THIS QUESTION]\n");
-    let budget = RECORDS_CHARS / planned.results.len().max(1);
+    let records_chars = if planned.has_document() { RECORDS_CHARS_WITH_DOCUMENT } else { RECORDS_CHARS };
+    let budget = records_chars / planned.results.len().max(1);
     let mut blocks: Vec<String> = planned.results.iter().map(|r| r.evidence(budget)).collect();
     // What short records leave free goes to the long ones.
     let used: usize = blocks.iter().map(|b| b.chars().count()).sum();
-    if used < RECORDS_CHARS {
-        let spare = RECORDS_CHARS - used;
+    if used < records_chars {
+        let spare = records_chars - used;
         let cut = blocks.iter().filter(|b| b.contains("are left out here")).count().max(1);
         blocks = planned
             .results
@@ -591,6 +631,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "deliberation" => "에이전트 토론",
         "agent" => "에이전트 상태",
         "document" => "올린 문서",
+        "attachment" => "첨부 문서",
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
         _ => "기록",
@@ -647,7 +688,7 @@ pub(super) fn apply_plan_to_bundle(
     bundle.citations = planned
         .results
         .iter()
-        .filter(|r| r.total.is_some_and(|t| t > 0) && r.source != "me")
+        .filter(|r| r.total.is_some_and(|t| t > 0) && r.source != "me" && r.source != "attachment")
         .enumerate()
         .map(|(i, r)| {
             let (panel, path) = source_screen(&r.source);

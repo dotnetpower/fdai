@@ -51,13 +51,15 @@ use fdai_domain_core::subscription_security_shield::m365_audit_detector::{
     M365AuditRecord,
 };
 use flate2::read::DeflateDecoder;
+use super::chat_attachment_document::{read_document, AttachedDocument};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::{enforce_chat_principal_quota, sanitize_attachment_name, secure_json_response};
 
 pub(super) const MAX_CHAT_ATTACHMENT_BYTES: usize = 160 * 1024 * 1024;
-const MAX_XLSX_ZIP_ENTRIES: usize = 256;
+/// A presentation has several files for each slide and picture.
+const MAX_XLSX_ZIP_ENTRIES: usize = 4096;
 const MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES: usize = 64 * 1024 * 1024;
 const MAX_XLSX_TOTAL_UNCOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 const MAX_XLSX_CELL_BYTES: usize = 256 * 1024 * 1024;
@@ -87,6 +89,7 @@ pub(super) enum AttachmentDetectedKind {
     EasmInventoryCsv,
     GeneralTable,
     JsonRecords,
+    Document,
 }
 
 impl AttachmentDetectedKind {
@@ -99,6 +102,7 @@ impl AttachmentDetectedKind {
             Self::EasmInventoryCsv => "easm_inventory_csv",
             Self::GeneralTable => "general_table",
             Self::JsonRecords => "json_records",
+            Self::Document => "document",
         }
     }
 }
@@ -155,6 +159,7 @@ pub(super) struct ChatAttachmentAnalysis {
     pub(super) entra_signals_emitted: usize,
     pub(super) entra_max_score_x100: u32,
     pub(super) general_summary: Option<GeneralTableSummary>,
+    pub(super) document: Option<AttachedDocument>,
 }
 
 fn unix_secs_now() -> u64 {
@@ -340,7 +345,8 @@ fn read_le_u32(buf: &[u8], off: usize) -> Option<u32> {
     Some(u32::from_le_bytes([slice[0], slice[1], slice[2], slice[3]]))
 }
 
-fn extract_zip_entries_bounded(
+/// A wanted name that ends with `*` stands for every name with that start.
+pub(super) fn extract_zip_entries_bounded(
     zip_bytes: &[u8],
     wanted: &[&str],
 ) -> Result<BTreeMap<String, Vec<u8>>, String> {
@@ -434,7 +440,8 @@ fn extract_zip_entries_bounded(
                 held != XLSX_FIRST_SHEET
                     && (lower == XLSX_FIRST_SHEET || lower.as_str() < held)
             });
-        if !is_better_sheet && !wanted.iter().any(|w| lower == *w) {
+        let is_wanted = |w: &&str| w.strip_suffix('*').map_or(lower == **w, |start| lower.starts_with(start));
+        if !is_better_sheet && !wanted.iter().any(is_wanted) {
             continue;
         }
         if uncomp_size > MAX_XLSX_ENTRY_UNCOMPRESSED_BYTES {
@@ -504,7 +511,7 @@ fn extract_zip_entries_bounded(
     Ok(out)
 }
 
-fn decode_xml_entities(raw: &str) -> String {
+pub(super) fn decode_xml_entities(raw: &str) -> String {
     if !raw.contains('&') {
         return raw.to_string();
     }
@@ -1020,6 +1027,7 @@ fn summarize_entra_report(
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
         general_summary: None,
+        document: None,
     }
 }
 
@@ -1173,6 +1181,28 @@ pub(super) fn analyze_ephemeral_attachment(
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
 
+    if let Some(read) = read_document(&ext, bytes) {
+        let document = read?;
+        return Ok(ChatAttachmentAnalysis {
+            filename: safe_name,
+            format: ext,
+            detected_kind: AttachmentDetectedKind::Document,
+            records_evaluated: document.total_parts,
+            column_names: Vec::new(),
+            elapsed_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+            entra_summary: None,
+            m365_summary: None,
+            arm_summary: None,
+            cli_summary: None,
+            easm_summary: None,
+            entra_category_counts: BTreeMap::new(),
+            entra_signals_emitted: 0,
+            entra_max_score_x100: 0,
+            general_summary: None,
+            document: Some(document),
+        });
+    }
+
     if ext == "xlsx" || bytes.starts_with(b"PK\x03\x04") {
         let rows = extract_xlsx_first_sheet_rows(bytes)?;
         if rows.is_empty() {
@@ -1229,6 +1259,7 @@ pub(super) fn analyze_ephemeral_attachment(
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
             general_summary: Some(gen),
+            document: None,
         });
     }
 
@@ -1433,6 +1464,7 @@ pub(super) fn analyze_ephemeral_attachment(
                 entra_signals_emitted: corr.signals.len() + ext_signals.len(),
                 entra_max_score_x100: max_score,
                 general_summary: None,
+                document: None,
             });
         }
         let table_rows: Vec<Vec<String>> = json_rows
@@ -1474,6 +1506,7 @@ pub(super) fn analyze_ephemeral_attachment(
             entra_signals_emitted: 0,
             entra_max_score_x100: 0,
             general_summary: Some(gen),
+            document: None,
         });
     }
 
@@ -1581,6 +1614,7 @@ pub(super) fn analyze_ephemeral_attachment(
         entra_signals_emitted: 0,
         entra_max_score_x100: 0,
         general_summary: Some(gen),
+        document: None,
     })
 }
 
@@ -1922,8 +1956,10 @@ pub(super) async fn api_chat_analyze_attachment(
                 "xlsx_export_url": xlsx_export_url,
                 "easm_export_urls": easm_export_urls,
             });
-            crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &token, &analysis, EPHEMERAL_CACHE_TTL_SECS).await;
-            store_ephemeral_analysis_with_token(now_s, &token, analysis);
+            // One copy only: a second one here could be used again after another console used the first.
+            if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &token, &analysis, EPHEMERAL_CACHE_TTL_SECS).await {
+                store_ephemeral_analysis_with_token(now_s, &token, analysis);
+            }
             let mut resp_obj = meta;
             if let Some(map) = resp_obj.as_object_mut() {
                 map.insert(String::from("analysis_token"), Value::String(token));

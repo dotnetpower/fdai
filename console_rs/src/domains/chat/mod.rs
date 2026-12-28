@@ -179,7 +179,7 @@ mod planned_orders;
 mod turn_record;
 mod planned_surfaces;
 use planned_evidence::{
-    apply_plan_intent, apply_plan_to_bundle, needs_plan, plan_and_read, planned_payload, PriorTurns,
+    apply_plan_intent, apply_plan_to_bundle, needs_plan, plan_and_read, planned_payload, read_with_document, PriorTurns,
     records_without_model, PlannedEvidence,
 };
 use planned_surfaces::{planned_insight, planned_surfaces};
@@ -203,7 +203,9 @@ mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
 use part7_grounded_citations_and_follo::build_grounded_citations_and_followups;
 mod chat_attachment_analyzer;
+mod application_log_lines;
 mod chat_attachment_cli_summary;
+mod chat_attachment_document;
 pub mod chat_attachment_easm;
 mod chat_attachment_m365;
 #[allow(unused_imports)]

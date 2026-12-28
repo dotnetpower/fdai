@@ -91,19 +91,21 @@ async fn get(db: &DbHandle, row: &str) -> Option<Value> {
     content_of(db.query_single_readonly(&sql).await)
 }
 
-/// Keeps the result of an uploaded file, readable only with `token`.
-pub async fn share_sealed<T: Serialize>(db: &DbHandle, kind: &str, token: &str, content: &T, ttl_secs: u64) {
+/// Keeps the result of an uploaded file, readable only with `token`. Says whether the database has it now.
+pub async fn share_sealed<T: Serialize>(db: &DbHandle, kind: &str, token: &str, content: &T, ttl_secs: u64) -> bool {
     if !db.is_configured() || !db.mutations_allowed() {
-        return;
+        return false;
     }
     let row = row_key(kind, token);
     let Some(sealed) = seal(&row, token, content) else {
         eprintln!("[fdai-console] the {kind} result of an upload is too large to share between consoles");
-        return;
+        return false;
     };
-    if let Err(reason) = put(db, &row, &json!(sealed), ttl_secs).await {
+    let stored = put(db, &row, &json!(sealed), ttl_secs).await;
+    if let Err(reason) = &stored {
         eprintln!("[fdai-console] the {kind} result of an upload was not shared: {reason}");
     }
+    stored.is_ok()
 }
 
 pub async fn read_sealed<T: DeserializeOwned>(db: &DbHandle, kind: &str, token: &str) -> Option<T> {
@@ -114,7 +116,7 @@ pub async fn read_sealed<T: DeserializeOwned>(db: &DbHandle, kind: &str, token: 
     open(&row, token, get(db, &row).await?.as_str()?)
 }
 
-/// Reads and removes in one step, so that a result is used once, no matter which console asks.
+/// Reads and removes in one step, so that the row is gone as soon as one console used it.
 pub async fn take_sealed<T: DeserializeOwned>(db: &DbHandle, kind: &str, token: &str) -> Option<T> {
     if !db.is_configured() || !db.mutations_allowed() {
         return None;
@@ -214,7 +216,8 @@ mod tests {
         let run = format!("{}-{}", std::process::id(), now_unix_secs());
         let token = format!("att-{run}");
 
-        share_sealed(&one, "analysis", &token, &json!({"rows": 7}), 60).await;
+        assert!(share_sealed(&one, "analysis", &token, &json!({"rows": 7}), 60).await);
+        assert!(!share_sealed(&DbHandle::from_dsn_opt(None, true), "analysis", &token, &json!({}), 60).await);
         let stored = two
             .query_single_readonly(&format!(
                 "SELECT value::text FROM state_kv WHERE key = {}",

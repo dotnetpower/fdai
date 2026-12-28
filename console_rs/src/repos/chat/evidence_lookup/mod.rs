@@ -11,6 +11,8 @@ mod history;
 mod operations;
 mod properties;
 
+pub use history::log_line_period;
+
 use super::*;
 use fdai_domain_core::ag_ui_surface::{ChangeBucket, GraphEdgeInput};
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlanCatalog};

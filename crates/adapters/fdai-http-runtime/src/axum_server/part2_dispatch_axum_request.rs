@@ -676,7 +676,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         turn_context_block.push('\n');
                     }
                 }
-                const MAX_EVIDENCE_CTX_CHARS: usize = 20_000;
+                const MAX_EVIDENCE_CTX_CHARS: usize = 40_000;
                 let evidence_ctx_truncated = evidence_ctx.chars().count() > MAX_EVIDENCE_CTX_CHARS;
                 if !evidence_ctx.is_empty() {
                     turn_context_block.push_str("--- FDAI Measured Evidence (Read-Only Local DB) ---\n");

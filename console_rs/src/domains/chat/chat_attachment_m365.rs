@@ -79,6 +79,7 @@ pub(super) fn summarize_m365_audit_report(
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
         general_summary: None,
+        document: None,
     }
 }
 
