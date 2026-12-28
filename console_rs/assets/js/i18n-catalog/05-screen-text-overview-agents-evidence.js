@@ -350,8 +350,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "역할 표 다운로드": "Download roles",
   "15개 에이전트 담당 영역 목록 다운로드": "Download the areas owned by the 15 agents",
   "담당 영역 다운로드": "Download owned areas",
-  "15개 에이전트 뷰 집중 모드 전환": "Toggle focus mode for the 15-agent view",
-  "선택된 에이전트 역할 요약": "Role of the selected agent",
   "역할 상세": "Role details",
   "권한 · 역할 질문": "Ask about permissions and role",
   "이상 징후": "Anomalies",

@@ -342,7 +342,6 @@
       if (Array.isArray(la.modes)) a.liveModes = la.modes;
       const tsMs = parseEventEpochMs(la);
       if (tsMs != null) a.since = H.timestamp(tsMs);
-      if (agState.selected === agentName) renderCanvasSummaryCard(agentName);
       if (typeof hoState === "object" && hoState && hoState.target === agentName && hoState.measured && typeof renderHandoverChecklist === "function") {
         renderHandoverChecklist();
       }
@@ -714,44 +713,6 @@
         edge.setAttribute("data-ut-body", "고정된 역할 정의를 지키며 중앙 이벤트 통로로만 협력합니다.");
         edge.setAttribute("data-ut-tone", "auto");
       });
-    }
-
-    function renderCanvasSummaryCard(name) {
-      const host = document.getElementById("agCanvasSummaryCard");
-      if (!host) return;
-      const a = AGENT_MAP[name] || AGENTS[0];
-      const left = createEl("div", { className: "ag-canvas-summary-left" },
-        createEl("span", { className: "ag-avatar" }, createIconEl(a.name)),
-        createEl("div", { className: "ag-canvas-summary-copy" },
-          createEl("div", { className: "ag-canvas-summary-top" },
-            createEl("strong", { text: `${a.name} · ${a.shortRole}` }),
-            createBadgeEl(a.tone, a.statusLabel),
-            createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: a.observed && a.since ? `최근 ${a.since}` : "미측정" })
-          ),
-          createEl("span", { className: "ag-canvas-summary-line", attrs: { title: a.work }, text: a.work })
-        )
-      );
-      const actions = createEl("div", { className: "ag-canvas-summary-actions" },
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "navigate" }, text: "작업 이력 보기",
-          onClick: () => {
-            actState.agent = a.name;
-            const sel = document.getElementById("actAgentSelect");
-            if (sel) sel.value = a.name;
-            renderActivityPanel();
-            if (typeof probeActivityWithFilters === "function") {
-              probeActivityWithFilters();
-            }
-            jumpToTab("agent-activity");
-            Sel.set(a.id);
-          }
-        }),
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", attrs: { "data-action-surface": "sidebar" }, text: "상세 보기",
-          onClick: (ev) => openSafeAgentDrawer(a, { triggerEl: ev.currentTarget })
-        })
-      );
-      host.replaceChildren(left, actions);
     }
 
     let lastConstellationSig = "";

@@ -1039,7 +1039,7 @@
 
     function renderActiveAgentPanel(panel) {
       if (panel === "agents") renderAgentsPanel();
-      else if (panel === "pantheon") { highlightOrgNode(orgState.selected); renderOrgInspector(orgState.selected); }
+      else if (panel === "pantheon") highlightOrgNode(orgState.selected);
       else if (panel === "handover") { renderHandoverTable(); renderHandoverChecklist(); }
       else if (panel === "agent-activity") renderActivityPanel();
       else if (panel === "skills") renderSkillsPanel();
