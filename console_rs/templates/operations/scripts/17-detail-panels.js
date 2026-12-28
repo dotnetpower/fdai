@@ -466,7 +466,7 @@
       }
       const runtime = /restart|anomaly|spike/.test(sig);
       const nameKo = hRes(signal || "이상 감지 신호");
-      const name = opsTx(nameKo, opsEnOf(nameKo));
+      const name = OPS_RULE_TEXT[signal] ? opsRuleText(signal) : opsTx(nameKo, opsEnOf(nameKo));
       return base({
         tier: "predictive",
         tierLabel: runtime ? ["점검 · 런타임 이상", "Check · Runtime"] : ["점검 · 사전 신호", "Check · Early signal"],

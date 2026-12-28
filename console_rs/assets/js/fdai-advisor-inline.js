@@ -1701,42 +1701,50 @@
     const panel = document.querySelector('.panel-view[data-panel-id="vulnerability-risk"]');
     if (!panel || panel.hidden) return;
     const data = await fetchJson("/api/v1/advisor/recommendations?pillar=security&viewing=active", null, "adv_ops_sec");
-    if (!data) return;
     const mountTarget = panel.querySelector("#vrViewPaneAdvisor") || panel;
+    if (!data) {
+      // A read that was replaced by a newer one also ends here, so an earlier list stays.
+      if (window.FdaiParts && !panel.querySelector("#advOpsSecMount") && !st.inFlight.has("adv_ops_sec")) mountTarget.replaceChildren(window.FdaiParts.state("error", { onRetry: enhanceOpsSecurity }));
+      return;
+    }
     let box = panel.querySelector("#advOpsSecMount");
     if (!box) {
-      box = document.createElement("details");
+      box = document.createElement("div");
       box.id = "advOpsSecMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
-      mountTarget.appendChild(box);
+      mountTarget.replaceChildren(box);
     } else if (box.parentElement !== mountTarget) {
       mountTarget.appendChild(box);
     }
-    const items = data.items || [];
+    const items = (data.items || []).filter((r) => Number(r.active_count) > 0 || !Number(r.total_evaluated));
     const tabBadge = document.getElementById("vrViewBadgeAdvisor");
     if (tabBadge) tabBadge.textContent = String(items.length);
-    box.innerHTML = `
-      <summary><span>Advisor 보안 하드닝 권장사항 (${items.length}건 · 활성 ${esc(data.kpi?.active_resources ?? 0)}/${esc(data.kpi?.evaluated_resources ?? 0)})</span><span class="adv-pill is-human">Forseti · Fix PR</span></summary>
-      <div class="adv-inline-body">
-        <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>보안 권장사항</th><th>영향도</th><th>활성 리소스</th><th>준수율</th></tr></thead><tbody>
-          ${items.map((r) => `<tr class="adv-click-row" data-adv-open="${esc(r.id)}" tabindex="0"><td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td><td>${impactPill(r.impact)}</td><td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td><td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td></tr>`).join("")}
-        </tbody></table></div>
-      </div>
-    `;
-    bindOpenTriggers(box);
-    box.querySelectorAll("tr.adv-click-row[data-adv-open]").forEach((row) => {
-      row.addEventListener("click", () => {
-        box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
-      });
-      row.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
-          openRuleDrawer(row.getAttribute("data-adv-open"));
-        }
-      });
-    });
+    const parts = window.FdaiParts;
+    if (!parts) return;
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const num = (n) => Number(n || 0).toLocaleString();
+    const impact = { high: [tx("높음", "High"), "sre"], medium: [tx("보통", "Medium"), "neutral"], low: [tx("낮음", "Low"), "neutral"] };
+    const rank = { high: 0, medium: 1, low: 2 };
+    const rows = items.slice().sort((x, y) => (rank[x.impact] ?? 3) - (rank[y.impact] ?? 3) || Number(y.active_count) - Number(x.active_count));
+    const list = parts.list(rows.map((r) => ({
+      badge: parts.badge(...(impact[r.impact] || impact.low)),
+      title: tx(r.title_ko, r.title_en || r.title_ko),
+      sub: tx(`평가한 ${num(r.total_evaluated)}개 중 ${num(r.active_count)}개를 고쳐야 함`, `${num(r.active_count)} of ${num(r.total_evaluated)} resources need a change`),
+      end: tx(`${num(r.active_count)}개`, num(r.active_count)),
+      onOpen: (node) => {
+        box.querySelectorAll(".fp-row").forEach((row) => row.classList.toggle("row-active", row === node));
+        openRuleDrawer(r.id);
+      },
+    })), { empty: tx("고칠 보안 권장 사항이 없습니다", "No security recommendation to apply") });
+    list.querySelectorAll(".fp-row").forEach((row, i) => row.setAttribute("data-adv-rec", rows[i].id));
+    const body = document.createElement("div");
+    body.className = "fp-card-body";
+    body.append(list);
+    const evaluated = Number(data.kpi?.evaluated_resources || 0);
+    box.replaceChildren(parts.card({
+      title: tx("고칠 보안 권장 사항", "Security recommendations to apply"),
+      count: tx(`${num(items.length)}가지 · 리소스 ${num(data.kpi?.active_resources)}개${evaluated ? ` (평가 ${num(evaluated)}개)` : ""}`, `${num(items.length)} kinds · ${num(data.kpi?.active_resources)} resources${evaluated ? ` (${num(evaluated)} checked)` : ""}`),
+      body,
+    }));
   }
 
   async function enhanceOpsAlerts() {
@@ -1992,6 +2000,7 @@
     refresh: () => enhanceActivePanel(true),
   };
 
+  document.addEventListener("fdai:i18n-ready", () => { if (document.getElementById("advOpsSecMount")) enhanceOpsSecurity(); });
   window.addEventListener("fdai:urlstatechange", () => {
     hydrateFromUrl();
   });

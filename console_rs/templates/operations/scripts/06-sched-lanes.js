@@ -1085,13 +1085,7 @@
           VR_BACKEND_SUMMARY = null;
           replaceArray(VR_ITEMS, []);
           selectedVrId = "";
-          const vrUnEl = document.getElementById("vrUnscannedBox");
-          if (vrUnEl) {
-            vrUnEl.replaceChildren(
-              domEl("strong", { text: "커버리지 경계 (미측정)" }),
-              domEl("span", { className: "ops-muted", text: `${msg} (미측정)` })
-            );
-          }
+          vrUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           renderVulnRisk();
           break;
         }

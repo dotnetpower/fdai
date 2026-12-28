@@ -283,6 +283,8 @@
           const inlineHost = aqHost || vrHost;
           if (inlineHost) {
             inlineHost.replaceChildren(detailsEl);
+            const conf = vrHost ? document.getElementById("vrConfRow") : null;
+            if (conf) bar.append(conf);
             if (vrHost) {
               document.addEventListener("click", (ev) => {
                 if (detailsEl.open && ev.target instanceof Node && !vrHost.contains(ev.target)) {
@@ -383,7 +385,7 @@
           document.querySelectorAll(`[data-panel-id="${panelId}"] [${attr}]`).forEach((chip) => {
             const active = chip.getAttribute(attr) === "all";
             chip.classList.toggle("is-active", active);
-            chip.setAttribute("aria-pressed", String(active));
+            chip.setAttribute(chip.getAttribute("role") === "tab" ? "aria-selected" : "aria-pressed", String(active));
           });
         }
       }
@@ -543,14 +545,12 @@
             vrExp = "all";
             vrConf = "all";
             vrQuery = "";
-            vrPage = Math.floor(VR_ITEMS.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / VR_PAGE_SIZE) + 1;
+            vrPage = 1;
             const vrInp = document.getElementById("vrSearchInput");
             if (vrInp) vrInp.value = "";
-            selectedVrId = hit.id;
+            setVrActiveView("risk", { skipUrl: true, keepDrawer: true });
             renderVulnRisk();
-            const sel = `[data-vr-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("vrInspectorPane"), document.querySelector(sel));
+            openVulnRiskItem(hit, null);
           }
           break;
         }
@@ -707,6 +707,14 @@
 
     const opsAppliedDeepLinkKeys = new Set();
     const opsPanelDataSig = new Map();
+    // The English word list arrives after the page. Names built from it have to be written once more.
+    const opsLastEnvelopes = new Map();
+    window.addEventListener("fdai:i18n-ready", () => {
+      if (!String(document.documentElement.lang || "").toLowerCase().startsWith("en")) return;
+      ["vulnerability-risk", "configuration-baselines", "alert-quality", "detection-readiness"].forEach((id) => {
+        if (opsLastEnvelopes.has(id)) hydrateOperationsPanel(id, opsLastEnvelopes.get(id), { fromPulse: true });
+      });
+    });
     function hydrateOperationsPanel(panelId, envelope) {
       const opts = (arguments.length > 2 && arguments[2] && typeof arguments[2] === "object") ? arguments[2] : {};
       if (!envelope || typeof envelope !== "object") {
@@ -721,6 +729,7 @@
         }
         return;
       }
+      opsLastEnvelopes.set(panelId, envelope);
       const d = (panelId === "change-requests" || panelId === "change-calendar")
         ? (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope)
         : envelope.data;

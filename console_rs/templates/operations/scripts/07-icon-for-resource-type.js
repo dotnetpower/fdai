@@ -1199,8 +1199,10 @@
           ? String(f.confidence).toLowerCase()
           : (tier === "latent" ? "verified" : "hypothesis");
         const confLabel = humanConfidenceLabel(conf);
-        const exposure = f.public_network_exposed ? "exposed" : desc.exposure;
-        const expLabel = f.public_network_exposed ? "외부 노출 (공용망)" : desc.expLabel;
+        // On a disk the flag only means that an export link may be used from outside.
+        const isOpen = Boolean(f.public_network_exposed) && !/\/disks\//i.test(f.resource_ref || "");
+        const exposure = isOpen ? "exposed" : desc.exposure === "exposed" ? "exposed" : "unknown";
+        const expLabel = isOpen ? "외부 노출 (공용망)" : desc.expLabel;
         const entry = {
           id: allocVrId(String(f.finding_id || "").slice(0, 14), "FIND", idx),
           rawTargetId: f.resource_ref || f.finding_id || "",
@@ -1215,7 +1217,7 @@
           listHint: desc.listHint,
           resource: desc.place,
           typeLabel: String(f.resource_ref || "").includes("/") ? hRes(f.resource_ref) : "",
-          icon: iconForResourceType(f.resource_ref || "", f.signal || ""),
+          icon: iconForResourceType(String(f.resource_ref || "").match(/providers\/([^/]+\/[^/]+)/i)?.[1] || f.resource_ref || "", ""),
           exposure,
           expLabel,
           conf,
@@ -1310,7 +1312,7 @@
           rawObservation: `${prods} · ${repoLabel}/${loc}${cvssTxt ? ` · ${cvssTxt}` : ""}`,
           filterFacts: { severity: it.severity, status: it.status || it.state, scope: it.subscription || it.scope_ref },
           tier,
-          tierLabel: it.known_exploited ? "확인됨 · KEV" : (isConfirmed ? `확인됨 · ${meta.prio}` : `노출 · ${cat.label || "구성 결함"}`),
+          tierLabel: it.known_exploited ? "확인됨 · KEV" : (isConfirmed ? opsTx(`확인됨 · ${opsPair(OPS_SEVERITY_TEXT[sev] || OPS_SEVERITY_TEXT.unknown)}`, `Confirmed · ${opsPair(OPS_SEVERITY_TEXT[sev] || OPS_SEVERITY_TEXT.unknown)}`) : `노출 · ${cat.label || "구성 결함"}`),
           tone: meta.tone,
           knownExploited: Boolean(it.known_exploited),
           title: humanTitle,
@@ -1344,48 +1346,26 @@
 
       vrMapped.push(...codeConfirmedItems, ...cloudLatentItems, ...codeLatentItems, ...cloudPredictiveItems);
       replaceArray(VR_ITEMS, vrMapped);
-      if (!vrMapped.some((v) => v.id === selectedVrId)) selectedVrId = vrMapped[0]?.id || "";
+      if (!vrMapped.some((v) => v.id === selectedVrId)) selectedVrId = "";
+      vrUnreadReason = "";
       renderVulnRisk();
       const vrUnEl = document.getElementById("vrUnscannedBox");
       if (vrUnEl) {
         const cb = vrBackend?.coverage_boundaries || null;
         const abstained = d?.baseline_coverage?.abstained_count;
-        const covParts = [];
-        if (typeof abstained === "number") {
-          covParts.push(`기준선 미확인 ${abstained.toLocaleString()}건`);
-        } else if (cb && cb.baseline_coverage_measured === false) {
-          covParts.push("기준선 요약 미수집");
-        }
+        const each = (n) => opsTx(`${Number(n || 0).toLocaleString()}건`, Number(n || 0).toLocaleString());
         // Without the code security menu nothing scans repositories, so a zero would read as "clean".
         const noCodeScan = !issues.length && window.fdaiIsPanelDisabled?.("code-security");
-        covParts.push(noCodeScan ? "코드 점검 미수집 (이 에디션에 코드 보안 없음)" : `코드 점검 ${issues.length.toLocaleString()}건`);
-        covParts.push(`클라우드 점검 ${cloudSourceList.length.toLocaleString()}건`);
-        if (cb && typeof cb.ontology_public_network_resources === "number") {
-          covParts.push(`공용망 리소스 ${cb.ontology_public_network_resources.toLocaleString()}개 (연결 ${(cb.ontology_topology_edges_loaded || 0).toLocaleString()}건)`);
-        }
-        if (cb && Number(cb.ontology_tag_drift_grouped_count) > 0) {
-          covParts.push(`태그 기준선 ${Number(cb.ontology_tag_drift_grouped_count).toLocaleString()}건 별도 집계`);
-        }
-        const easmProj = vrBackend?.easm_outside_in_projection && typeof vrBackend.easm_outside_in_projection === "object"
-          ? vrBackend.easm_outside_in_projection
-          : null;
-        if (easmProj) {
-          const et = Number(easmProj?.tier_counts?.total || 0);
-          const sh = Number(easmProj?.reconciliation_counts?.unmanaged_shadow_it || 0);
-          const dr = Number(easmProj?.reconciliation_counts?.managed_drift || 0);
-          const _easmCovEn = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
-          covParts.push(
-            et > 0
-              ? (_easmCovEn
-                  ? `External Exposure (EASM) ${et.toLocaleString()} · Shadow IT ${sh.toLocaleString()} · Drift ${dr.toLocaleString()}`
-                  : `외부 노출(EASM) ${et.toLocaleString()}건 · Shadow IT ${sh.toLocaleString()} · Drift ${dr.toLocaleString()}`)
-              : (_easmCovEn ? "External Exposure (EASM) not collected" : "외부 노출(EASM) 관측 미수집")
-          );
-        }
-        vrUnEl.replaceChildren(
-          domEl("strong", { text: "점검 범위 요약" }),
-          domEl("span", { className: "ops-muted", text: covParts.join(" · ") })
-        );
+        const outside = vrOutsideHosts();
+        const rows = [
+          [opsTx("코드 점검 결과", "Code findings"), noCodeScan ? opsTx("점검하지 않음 (이 에디션에 코드 보안 없음)", "Not scanned (no code security in this edition)") : each(issues.length)],
+          [opsTx("클라우드 설정 점검 결과", "Cloud settings findings"), each(cloudSourceList.length)],
+          [opsTx("인터넷에서 보이는 주소", "Addresses visible from the internet"), outside.measured ? opsTx(`${outside.total.toLocaleString()}개 (관리 목록에 없는 주소 ${outside.unknown.toLocaleString()}개)`, `${outside.total.toLocaleString()} (${outside.unknown.toLocaleString()} not in the inventory)`) : opsTx("점검 기록 없음", "No check on record")],
+          cb && typeof cb.ontology_public_network_resources === "number" ? [opsTx("공용 네트워크를 쓰는 리소스", "Resources on a public network"), opsTx(`${cb.ontology_public_network_resources.toLocaleString()}개`, cb.ontology_public_network_resources.toLocaleString())] : null,
+          cb && Number(cb.ontology_tag_drift_grouped_count) > 0 ? [opsTx("설정 기준선에서 따로 보는 태그 누락", "Missing tags, listed under configuration baselines"), each(cb.ontology_tag_drift_grouped_count)] : null,
+          typeof abstained === "number" ? [opsTx("판정하지 못한 기준선 점검", "Baseline checks without a verdict"), each(abstained)] : cb && cb.baseline_coverage_measured === false ? [opsTx("기준선 점검", "Baseline checks"), opsTx("점검 기록 없음", "No check on record")] : null,
+        ].filter(Boolean);
+        vrUnEl.replaceChildren(domEl("dl", { className: "ops-scope" }, ...rows.map(([k, v]) => domEl("div", null, domEl("dt", { text: k }), domEl("dd", { text: v })))));
       }
     }
 
