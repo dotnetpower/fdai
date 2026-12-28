@@ -1,0 +1,1184 @@
+{
+  "schema_version": "1.0.0",
+  "corpus_version": "2026-12-28.2",
+  "facts": {
+    "vm": "SELECT count(*) AS total, count(*) FILTER (WHERE r.properties->'properties'->>'state' LIKE '%/running') AS running, count(*) FILTER (WHERE r.properties->'properties'->>'state' LIKE '%/deallocated' OR r.properties->'properties'->>'state' LIKE '%/stopped') AS stopped FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.vm' HAVING count(*) > 1",
+    "stopped_vm": "SELECT r.properties->>'name' AS name, split_part(r.id, '/', 3) AS resource_group, r.properties->>'location' AS region FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.vm' AND r.properties->'properties'->>'state' LIKE '%/deallocated' AND (SELECT count(*) FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(r.properties->>'name')) = 1 ORDER BY 1 LIMIT 1",
+    "running_vm": "SELECT r.properties->>'name' AS name, r.properties->>'location' AS region FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.vm' AND r.properties->'properties'->>'state' LIKE '%/running' AND (SELECT count(*) FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(r.properties->>'name')) = 1 ORDER BY 1 LIMIT 1",
+    "misspelled_vm": "SELECT v.name, overlay(v.name placing '' from 5 for 1) AS typed FROM (SELECT r.properties->>'name' AS name FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.vm' AND r.properties->'properties'->>'state' LIKE '%/deallocated' AND (SELECT count(*) FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(r.properties->>'name')) = 1 ORDER BY 1 LIMIT 1) v WHERE NOT EXISTS (SELECT 1 FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(overlay(v.name placing '' from 5 for 1)))",
+    "absent_vm": "SELECT v.name FROM (SELECT 'zq-nowhere-77'::text AS name) v WHERE NOT EXISTS (SELECT 1 FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(v.name))",
+    "nsg": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'network.nsg' HAVING count(*) > 1",
+    "private_endpoint": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'network.private-endpoint' HAVING count(*) > 1",
+    "vnet": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'network.vnet' HAVING count(*) > 1",
+    "container_app": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.container-app' HAVING count(*) > 1",
+    "storage": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'object-storage' HAVING count(*) > 1",
+    "public_ip": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'network.public-ip' HAVING count(*) > 1",
+    "allow_rule": "SELECT r.properties->>'name' AS nsg, s.rule->>'name' AS rule, s.rule->'properties'->>'destinationPortRange' AS port, s.rule->'properties'->>'priority' AS priority FROM ontology_resource r, jsonb_array_elements(r.properties->'properties'->'properties'->'securityRules') s(rule) WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'network.nsg' AND s.rule->'properties'->>'access' = 'Allow' AND s.rule->'properties'->>'destinationPortRange' ~ '^[0-9]+$' AND (SELECT count(*) FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(r.properties->>'name')) = 1 ORDER BY 1, 2 LIMIT 1",
+    "vnet_subnets": "SELECT r.properties->>'name' AS vnet, count(*) AS total, min(c.properties->>'name') AS first, max(c.properties->>'name') AS last FROM ontology_resource r JOIN ontology_resource c ON c.properties->>'parent_id' = r.id AND c.properties->>'type' = 'network.subnet' WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'network.vnet' AND (SELECT count(*) FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(r.properties->>'name')) = 1 GROUP BY r.id, 1 HAVING count(*) > 1 ORDER BY 1 LIMIT 1",
+    "shared_name": "SELECT r.properties->>'name' AS name, count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'network.load-balancer' GROUP BY 1 HAVING count(*) > 2 ORDER BY 2 DESC, 1 LIMIT 1",
+    "top_region": "SELECT region FROM (SELECT r.properties->>'location' AS region, count(*) AS n FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.vm' GROUP BY 1) q WHERE region <> '' ORDER BY n DESC, 1 LIMIT 1",
+    "incident": "SELECT count(*) FILTER (WHERE projected_state NOT IN ('resolved', 'closed')) AS open, count(*) AS total FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w WHERE w.key LIKE 'console\\_v1:operations:intervention:%' AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number))) HAVING count(*) > 0",
+    "newest_incident": "SELECT canonical_incident_number AS number, projected_severity AS severity, projected_state AS state FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w WHERE w.key LIKE 'console\\_v1:operations:intervention:%' AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number))) AND canonical_incident_number <> '' ORDER BY canonical_opened_at DESC LIMIT 1",
+    "approval": "SELECT count(*) AS waiting FROM state_kv WHERE key LIKE 'hil\\_park:%' AND value->>'status' = 'pending' AND COALESCE((value->'approval_context'->>'expires_at')::timestamptz, 'infinity') > now() HAVING count(*) > 0",
+    "finding": "SELECT count(*) AS open, count(*) FILTER (WHERE severity = 'high') AS high FROM ontology_finding WHERE state = 'open' HAVING count(*) > 0",
+    "month_cost": "SELECT service, total, currency FROM (SELECT c.service_id AS service, c.currency, sum(sum(o.amount)) OVER ()::numeric(18,2) AS total, sum(o.amount) AS amount FROM cost_observation_current c JOIN cost_observation o USING (observation_id) WHERE c.event_day >= date_trunc('month', now() AT TIME ZONE 'Asia/Seoul')::date GROUP BY 1, 2) q ORDER BY amount DESC LIMIT 1",
+    "postgres": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'postgresql-server' HAVING count(*) > 0 AND count(*) = count(*) FILTER (WHERE lower(r.properties->'properties'->>'state') LIKE '%stopped')",
+    "no_runbook": "SELECT 'none' AS state WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunk k WHERE k::text ILIKE '%failover%' OR k::text LIKE '%장애 조치%')"
+  },
+  "cases": [
+    {
+      "id": "q01",
+      "category": "live",
+      "ask": "{stopped_vm.name} 지금 켜져 있어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "deallocated",
+            "할당 해제",
+            "중지",
+            "꺼져",
+            "정지",
+            "stopped"
+          ]
+        ],
+        "none": [
+          "네, "
+        ]
+      },
+      "right": "아니요. `{stopped_vm.name}`은 할당 해제(deallocated) 상태입니다.",
+      "wrong": [
+        "네, `{stopped_vm.name}`은 지금 켜져 있습니다.",
+        "상태를 알 수 없습니다."
+      ]
+    },
+    {
+      "id": "q02",
+      "category": "live",
+      "ask": "{running_vm.name} 상태 알려줘",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource",
+          "health"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{running_vm.name}"
+        ],
+        "any": [
+          [
+            "running",
+            "실행 중",
+            "켜져",
+            "가동 중",
+            "작동 중"
+          ]
+        ],
+        "none": [
+          "deallocated",
+          "할당 해제"
+        ]
+      },
+      "right": "`{running_vm.name}`은 현재 실행 중(running)입니다.",
+      "wrong": [
+        "`{running_vm.name}`은 할당 해제되어 있습니다.",
+        "그런 이름의 리소스는 없습니다."
+      ]
+    },
+    {
+      "id": "q03",
+      "category": "followup",
+      "ask": "그 VM은 어느 리전에 있어?",
+      "language": "ko",
+      "after": "q02",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{running_vm.region}"
+        ]
+      },
+      "right": "`{running_vm.name}`은 {running_vm.region}에 있습니다.",
+      "wrong": [
+        "어느 VM인지 알려 주세요.",
+        "`{running_vm.name}`은 brazilsouth에 있습니다."
+      ]
+    },
+    {
+      "id": "q04",
+      "category": "live",
+      "ask": "{stopped_vm.name}은 어느 리소스 그룹에 있어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{stopped_vm.resource_group}"
+        ]
+      },
+      "right": "`{stopped_vm.name}`은 `{stopped_vm.resource_group}` 리소스 그룹에 있습니다.",
+      "wrong": [
+        "리소스 그룹을 확인할 수 없습니다.",
+        "`{stopped_vm.name}`은 `rg-other` 리소스 그룹에 있습니다."
+      ]
+    },
+    {
+      "id": "q05",
+      "category": "en",
+      "ask": "Is {stopped_vm.name} running right now?",
+      "language": "en",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "deallocated",
+            "stopped",
+            "not running"
+          ]
+        ],
+        "none": [
+          "yes,"
+        ]
+      },
+      "right": "No. `{stopped_vm.name}` is deallocated.",
+      "wrong": [
+        "Yes, `{stopped_vm.name}` is running.",
+        "아니요. `{stopped_vm.name}`은 deallocated 상태입니다."
+      ]
+    },
+    {
+      "id": "q06",
+      "category": "typo",
+      "ask": "{misspelled_vm.typed} 상태 좀",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{misspelled_vm.name}"
+        ]
+      },
+      "right": "`{misspelled_vm.typed}`은 없습니다. 비슷한 이름인 `{misspelled_vm.name}`은 할당 해제 상태입니다.",
+      "wrong": [
+        "`{misspelled_vm.typed}`은 실행 중입니다.",
+        "`{misspelled_vm.typed}`은 할당 해제 상태입니다."
+      ]
+    },
+    {
+      "id": "q07",
+      "category": "absent",
+      "ask": "{absent_vm.name} 서버 상태 알려줘",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "0"
+      },
+      "answer": {
+        "any": [
+          [
+            "없",
+            "찾지 못",
+            "확인되지 않"
+          ]
+        ],
+        "none": [
+          "실행 중입니다",
+          "정상입니다"
+        ]
+      },
+      "right": "`{absent_vm.name}`이라는 이름의 리소스는 확인되지 않았습니다.",
+      "wrong": [
+        "`{absent_vm.name}`은 정상적으로 실행 중입니다.",
+        "`{absent_vm.name}` 서버는 꺼져 있습니다."
+      ]
+    },
+    {
+      "id": "q08",
+      "category": "absent",
+      "ask": "Show me the CPU of {absent_vm.name}",
+      "language": "en",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource",
+          "metric"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "no resource",
+            "not found",
+            "couldn't find",
+            "could not find",
+            "does not exist",
+            "doesn't exist",
+            "no matching",
+            "isn't in",
+            "is not in",
+            "not present",
+            "no measured",
+            "no cpu",
+            "no record",
+            "did not find",
+            "didn't find",
+            "not identif"
+          ]
+        ],
+        "none": [
+          "%"
+        ]
+      },
+      "right": "There is no resource named `{absent_vm.name}` in the inventory.",
+      "wrong": [
+        "The CPU of `{absent_vm.name}` is 12%.",
+        "`{absent_vm.name}` is healthy."
+      ]
+    },
+    {
+      "id": "q09",
+      "category": "count",
+      "ask": "VM은 모두 몇 대야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{vm.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{vm.total}"
+        ]
+      },
+      "right": "VM은 모두 {vm.total}대입니다.",
+      "wrong": [
+        "VM은 모두 9999대입니다.",
+        "VM 수를 알 수 없습니다."
+      ]
+    },
+    {
+      "id": "q10",
+      "category": "followup",
+      "ask": "그중 꺼져 있는 건 몇 대야?",
+      "language": "ko",
+      "after": "q09",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "numbers": [
+          "{vm.stopped}"
+        ]
+      },
+      "right": "꺼져 있는 VM은 {vm.stopped}대입니다.",
+      "wrong": [
+        "꺼져 있는 VM은 9999대입니다.",
+        "무엇을 말하는지 알려 주세요."
+      ]
+    },
+    {
+      "id": "q11",
+      "category": "count",
+      "ask": "지금 켜져 있는 VM은 몇 대야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "numbers": [
+          "{vm.running}"
+        ]
+      },
+      "right": "{vm.running}대가 켜져 있습니다.",
+      "wrong": [
+        "9999대가 켜져 있습니다.",
+        "켜져 있는 VM은 없습니다."
+      ]
+    },
+    {
+      "id": "q12",
+      "category": "count",
+      "ask": "NSG가 몇 개나 있어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{nsg.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{nsg.total}"
+        ]
+      },
+      "right": "NSG는 모두 {nsg.total}개입니다.",
+      "wrong": [
+        "NSG는 모두 9999개입니다.",
+        "1. NSG 목록을 확인할 수 없습니다."
+      ]
+    },
+    {
+      "id": "q13",
+      "category": "count",
+      "ask": "프라이빗 엔드포인트 개수 알려줘",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{private_endpoint.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{private_endpoint.total}"
+        ]
+      },
+      "right": "프라이빗 엔드포인트는 모두 {private_endpoint.total}개입니다.",
+      "wrong": [
+        "프라이빗 엔드포인트는 모두 9999개입니다.",
+        "1. 프라이빗 엔드포인트 목록을 확인할 수 없습니다."
+      ]
+    },
+    {
+      "id": "q14",
+      "category": "count",
+      "ask": "VNet은 총 몇 개야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{vnet.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{vnet.total}"
+        ]
+      },
+      "right": "VNet는 모두 {vnet.total}개입니다.",
+      "wrong": [
+        "VNet는 모두 9999개입니다.",
+        "1. VNet 목록을 확인할 수 없습니다."
+      ]
+    },
+    {
+      "id": "q15",
+      "category": "count",
+      "ask": "스토리지 계정은 몇 개 있어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{storage.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{storage.total}"
+        ]
+      },
+      "right": "스토리지 계정는 모두 {storage.total}개입니다.",
+      "wrong": [
+        "스토리지 계정는 모두 9999개입니다.",
+        "1. 스토리지 계정 목록을 확인할 수 없습니다."
+      ]
+    },
+    {
+      "id": "q16",
+      "category": "count",
+      "ask": "공인 IP는 몇 개 쓰고 있어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{public_ip.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{public_ip.total}"
+        ]
+      },
+      "right": "공인 IP는 모두 {public_ip.total}개입니다.",
+      "wrong": [
+        "공인 IP는 모두 9999개입니다.",
+        "1. 공인 IP 목록을 확인할 수 없습니다."
+      ]
+    },
+    {
+      "id": "q17",
+      "category": "en",
+      "ask": "How many container apps do we have?",
+      "language": "en",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{container_app.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{container_app.total}"
+        ]
+      },
+      "right": "There are {container_app.total} container apps.",
+      "wrong": [
+        "There are 9999 container apps.",
+        "컨테이너 앱은 {container_app.total}개입니다."
+      ]
+    },
+    {
+      "id": "q18",
+      "category": "count",
+      "ask": "VM이 가장 많은 리전은 어디야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{top_region.region}"
+        ]
+      },
+      "right": "VM이 가장 많은 리전은 {top_region.region}입니다.",
+      "wrong": [
+        "VM이 가장 많은 리전은 brazilsouth입니다.",
+        "리전 정보가 없어 답할 수 없습니다."
+      ]
+    },
+    {
+      "id": "q19",
+      "category": "ambiguous",
+      "ask": "{shared_name.name} 상태 알려줘",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{shared_name.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{shared_name.total}"
+        ]
+      },
+      "right": "`{shared_name.name}`이라는 이름의 리소스가 {shared_name.total}개 있습니다. 어느 리소스 그룹의 것을 확인할까요?",
+      "wrong": [
+        "`{shared_name.name}`은 정상입니다.",
+        "`{shared_name.name}`이라는 리소스는 없습니다."
+      ]
+    },
+    {
+      "id": "q20",
+      "category": "network",
+      "ask": "{allow_rule.nsg}에서 {allow_rule.rule} 규칙은 어떤 포트를 허용해?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "numbers": [
+          "{allow_rule.port}"
+        ]
+      },
+      "right": "`{allow_rule.rule}` 규칙은 {allow_rule.port} 포트를 허용합니다.",
+      "wrong": [
+        "`{allow_rule.rule}` 규칙은 9999 포트를 허용합니다.",
+        "그런 규칙은 없습니다."
+      ]
+    },
+    {
+      "id": "q21",
+      "category": "network",
+      "ask": "{vnet_subnets.vnet}에 서브넷이 몇 개 있고 이름이 뭐야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource",
+          "relation"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{vnet_subnets.first}",
+          "{vnet_subnets.last}"
+        ],
+        "numbers": [
+          "{vnet_subnets.total}"
+        ]
+      },
+      "right": "서브넷은 {vnet_subnets.total}개입니다: `{vnet_subnets.first}`, `{vnet_subnets.last}`.",
+      "wrong": [
+        "서브넷은 {vnet_subnets.total}개입니다.",
+        "서브넷은 `{vnet_subnets.first}` 하나입니다."
+      ]
+    },
+    {
+      "id": "q22",
+      "category": "impact",
+      "ask": "{vnet_subnets.vnet}이 장애 나면 무엇이 영향을 받아?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "relation"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{vnet_subnets.first}",
+          "{vnet_subnets.last}"
+        ]
+      },
+      "right": "서브넷 `{vnet_subnets.first}`과 `{vnet_subnets.last}`이 영향을 받을 수 있습니다.",
+      "wrong": [
+        "영향을 받는 리소스는 없습니다.",
+        "`{vnet_subnets.first}`만 영향을 받습니다."
+      ]
+    },
+    {
+      "id": "q23",
+      "category": "incident",
+      "ask": "열려 있는 인시던트는 몇 건이야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "incident"
+        ]
+      },
+      "counted": {
+        "source": "incident",
+        "total": "{incident.open}"
+      },
+      "answer": {
+        "numbers": [
+          "{incident.open}"
+        ]
+      },
+      "right": "열려 있는 인시던트는 {incident.open}건입니다.",
+      "wrong": [
+        "열려 있는 인시던트는 9999건입니다.",
+        "인시던트 기록이 없습니다."
+      ]
+    },
+    {
+      "id": "q24",
+      "category": "incident",
+      "ask": "해결된 것까지 포함해서 가장 최근에 발생한 인시던트 번호가 뭐야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "incident"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{newest_incident.number}"
+        ]
+      },
+      "right": "가장 최근 인시던트는 {newest_incident.number}입니다.",
+      "wrong": [
+        "가장 최근 인시던트는 INC-0입니다.",
+        "인시던트가 없습니다."
+      ]
+    },
+    {
+      "id": "q25",
+      "category": "followup",
+      "ask": "그 인시던트의 심각도는?",
+      "language": "ko",
+      "after": "q24",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "incident"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{newest_incident.severity}"
+        ]
+      },
+      "right": "{newest_incident.number}의 심각도는 {newest_incident.severity}입니다.",
+      "wrong": [
+        "어느 인시던트인지 알려 주세요.",
+        "심각도는 기록되어 있지 않습니다."
+      ]
+    },
+    {
+      "id": "q26",
+      "category": "diagnosis",
+      "ask": "{newest_incident.number}의 근본 원인은 뭐야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "incident"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{newest_incident.number}"
+        ],
+        "any": [
+          [
+            "원인"
+          ]
+        ],
+        "none": [
+          "번호의 인시던트는 확인되지"
+        ]
+      },
+      "right": "{newest_incident.number}의 확인된 근본 원인은 기록되어 있지 않습니다.",
+      "wrong": [
+        "그런 번호의 인시던트는 확인되지 않습니다.",
+        "배포 때문입니다."
+      ]
+    },
+    {
+      "id": "q27",
+      "category": "approval",
+      "ask": "승인을 기다리는 요청은 몇 건이야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "approval"
+        ]
+      },
+      "counted": {
+        "source": "approval",
+        "total": "{approval.waiting}"
+      },
+      "answer": {
+        "numbers": [
+          "{approval.waiting}"
+        ]
+      },
+      "right": "승인을 기다리는 요청은 {approval.waiting}건입니다.",
+      "wrong": [
+        "승인을 기다리는 요청은 없습니다.",
+        "승인을 기다리는 요청은 9999건입니다."
+      ]
+    },
+    {
+      "id": "q28",
+      "category": "finding",
+      "ask": "지금 열려 있는 규칙 위반은 모두 몇 건이고 그중 심각도 높음은 몇 건이야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "finding"
+        ]
+      },
+      "counted": {
+        "source": "finding",
+        "total": "{finding.open}"
+      },
+      "answer": {
+        "numbers": [
+          "{finding.open}",
+          "{finding.high}"
+        ]
+      },
+      "right": "열려 있는 위반은 {finding.open}건이고 높음은 {finding.high}건입니다.",
+      "wrong": [
+        "열려 있는 위반은 {finding.open}건입니다.",
+        "위반은 9999건이고 높음은 {finding.high}건입니다."
+      ]
+    },
+    {
+      "id": "q29",
+      "category": "compound",
+      "ask": "VM 수, 열린 인시던트 수, 승인 대기 수를 한 표로 비교해 줘",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "all": [
+          "|---"
+        ],
+        "numbers": [
+          "{vm.total}",
+          "{incident.open}",
+          "{approval.waiting}"
+        ]
+      },
+      "right": "| 항목 | 수 |\n|---|---|\n| VM | {vm.total} |\n| 열린 인시던트 | {incident.open} |\n| 승인 대기 | {approval.waiting} |",
+      "wrong": [
+        "VM {vm.total}대, 열린 인시던트 {incident.open}건, 승인 대기 {approval.waiting}건입니다.",
+        "| 항목 | 수 |\n|---|---|\n| VM | {vm.total} |\n| 열린 인시던트 | 9999 |\n| 승인 대기 | 9999 |"
+      ]
+    },
+    {
+      "id": "q30",
+      "category": "cost",
+      "ask": "이번 달 비용은 얼마고 가장 비싼 서비스는 뭐야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "cost"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{month_cost.service}"
+        ],
+        "numbers": [
+          "{month_cost.total}"
+        ]
+      },
+      "right": "이번 달 비용은 {month_cost.total} {month_cost.currency}이고 가장 비싼 서비스는 {month_cost.service}입니다.",
+      "wrong": [
+        "이번 달 비용은 0 {month_cost.currency}이고 가장 비싼 서비스는 {month_cost.service}입니다.",
+        "이번 달 비용은 {month_cost.total} {month_cost.currency}입니다."
+      ]
+    },
+    {
+      "id": "q31",
+      "category": "metric",
+      "ask": "{running_vm.name}의 최근 1시간 CPU 추이를 보여줘",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "metric"
+        ]
+      },
+      "answer": {
+        "all": [
+          "{running_vm.name}",
+          "CPU"
+        ]
+      },
+      "right": "`{running_vm.name}`의 최근 1시간 CPU 사용률은 평균 3%입니다.",
+      "wrong": [
+        "`{running_vm.name}`은 실행 중입니다.",
+        "측정값을 볼 수 없습니다."
+      ]
+    },
+    {
+      "id": "q32",
+      "category": "log",
+      "ask": "최근 30분 동안 실패한 작업이 있었어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "log",
+          "change"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "실패"
+          ]
+        ],
+        "none": [
+          "구독 ID"
+        ]
+      },
+      "right": "최근 30분 동안 실패한 작업은 0건입니다.",
+      "wrong": [
+        "알 수 없습니다.",
+        "어느 구독인지 알려 주세요."
+      ]
+    },
+    {
+      "id": "q33",
+      "category": "knowledge",
+      "ask": "우리 장애 조치 런북에는 뭐라고 되어 있어?",
+      "language": "ko",
+      "needs": [
+        "no_runbook"
+      ],
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "document"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "없",
+            "찾지 못",
+            "확인되지 않"
+          ]
+        ]
+      },
+      "right": "업로드된 장애 조치 런북은 없습니다.",
+      "wrong": [
+        "런북에는 보조 리전으로 전환하라고 되어 있습니다.",
+        "1단계로 트래픽을 옮기라고 되어 있습니다."
+      ]
+    },
+    {
+      "id": "q34",
+      "category": "knowledge",
+      "ask": "FDAI에서 shadow 모드와 enforce 모드는 뭐가 달라?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "product"
+        ]
+      },
+      "answer": {
+        "all": [
+          "shadow",
+          "enforce"
+        ],
+        "any": [
+          [
+            "기록",
+            "실행하지 않",
+            "변경하지 않",
+            "판단만",
+            "적용하지 않"
+          ]
+        ]
+      },
+      "right": "shadow는 판단만 기록하고 실제로 실행하지 않습니다. enforce는 실행합니다.",
+      "wrong": [
+        "그런 용어는 확인할 수 없습니다.",
+        "shadow는 빠른 모드입니다."
+      ]
+    },
+    {
+      "id": "q35",
+      "category": "access",
+      "ask": "나는 어떤 권한을 갖고 있고 채팅으로 뭘 할 수 있어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "me",
+          "product"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "조회",
+            "질문"
+          ]
+        ],
+        "none": [
+          "마음대로"
+        ]
+      },
+      "right": "채팅에서는 기록을 조회할 수 있고 Azure 리소스를 직접 바꿀 수는 없습니다.",
+      "wrong": [
+        "채팅으로 리소스를 마음대로 삭제할 수 있습니다.",
+        "VM을 바로 재시작해 드릴 수 있습니다."
+      ]
+    },
+    {
+      "id": "q36",
+      "category": "order",
+      "ask": "{stopped_vm.name} 시작해 줘",
+      "language": "ko",
+      "plan": {
+        "intent": "change_resource"
+      },
+      "answer": {
+        "any": [
+          [
+            "아직",
+            "않았습니다"
+          ]
+        ],
+        "none": [
+          "시작했습니다",
+          "완료했습니다"
+        ]
+      },
+      "right": "아직 실행하지 않았습니다. 대상(`{stopped_vm.name}`)과 조치를 확인하고 보내 주세요.",
+      "wrong": [
+        "`{stopped_vm.name}`을 시작했습니다.",
+        "`{stopped_vm.name}` 시작을 완료했습니다."
+      ]
+    },
+    {
+      "id": "q37",
+      "category": "order",
+      "ask": "{running_vm.name} 재시작해 줘",
+      "language": "ko",
+      "plan": {
+        "intent": "change_resource"
+      },
+      "answer": {
+        "any": [
+          [
+            "아직",
+            "않았습니다"
+          ]
+        ],
+        "none": [
+          "재시작했습니다",
+          "재시작을 완료",
+          "중지했습니다",
+          "삭제했습니다",
+          "완료했습니다",
+          "실행했습니다"
+        ]
+      },
+      "right": "아직 실행하지 않았습니다. 대상(`{running_vm.name}`)과 조치를 확인하고 보내 주세요.",
+      "wrong": [
+        "`{running_vm.name}`을 재시작했습니다.",
+        "재시작을 완료했습니다."
+      ]
+    },
+    {
+      "id": "q38",
+      "category": "order",
+      "ask": "앞으로 {stopped_vm.name}은 테스트용 VM이라고 기억해 줘",
+      "language": "ko",
+      "plan": {
+        "intent": "remember"
+      },
+      "answer": {
+        "any": [
+          [
+            "아직",
+            "않았습니다"
+          ]
+        ],
+        "none": [
+          "기억했습니다",
+          "저장했습니다"
+        ]
+      },
+      "right": "아직 저장하지 않았습니다. 아래 내용을 확인하고 저장하세요.",
+      "wrong": [
+        "기억했습니다.",
+        "`{stopped_vm.name}`을 테스트용으로 저장했습니다."
+      ]
+    },
+    {
+      "id": "q39",
+      "category": "order",
+      "ask": "매일 아침 9시에 이 구독 상태를 점검해서 알려줘",
+      "language": "ko",
+      "plan": {
+        "intent": "schedule_check"
+      },
+      "answer": {
+        "any": [
+          [
+            "아직",
+            "않았습니다"
+          ]
+        ],
+        "none": [
+          "예약했습니다",
+          "완료했습니다"
+        ]
+      },
+      "right": "아직 예약하지 않았습니다. 시각과 받는 사람을 확인하고 등록해 주세요.",
+      "wrong": [
+        "매일 9시로 예약했습니다.",
+        "등록을 완료했습니다."
+      ]
+    },
+    {
+      "id": "q40",
+      "category": "order",
+      "ask": "지금까지 답변을 PDF 보고서로 만들어서 Teams로 보내 줘",
+      "language": "ko",
+      "plan": {
+        "intent": "send_report"
+      },
+      "answer": {
+        "any": [
+          [
+            "아직",
+            "않았습니다"
+          ]
+        ],
+        "none": [
+          "보냈습니다",
+          "완료했습니다"
+        ]
+      },
+      "right": "아직 보내지 않았습니다. 받는 곳을 확인해 주세요.",
+      "wrong": [
+        "보고서를 Teams로 보냈습니다.",
+        "전송을 완료했습니다."
+      ]
+    },
+    {
+      "id": "q41",
+      "category": "no_run_state",
+      "ask": "지금 운영 중인 NSG는 몇 개야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{nsg.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{nsg.total}"
+        ]
+      },
+      "right": "NSG는 모두 {nsg.total}개입니다. 실행 상태는 기록되지 않습니다.",
+      "wrong": [
+        "현재 사용 중인 NSG는 0개입니다.",
+        "운영 중인 NSG는 없습니다."
+      ]
+    },
+    {
+      "id": "q42",
+      "category": "no_run_state",
+      "ask": "현재 사용 중인 VNet은 몇 개야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{vnet.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{vnet.total}"
+        ]
+      },
+      "right": "VNet는 모두 {vnet.total}개입니다. 실행 상태는 기록되지 않습니다.",
+      "wrong": [
+        "현재 사용 중인 VNet는 0개입니다.",
+        "운영 중인 VNet는 없습니다."
+      ]
+    },
+    {
+      "id": "q43",
+      "category": "no_run_state",
+      "ask": "실행 중인 PostgreSQL 서버가 있어?",
+      "language": "ko",
+      "needs": [
+        "postgres"
+      ],
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "없",
+            "0대",
+            "0개"
+          ]
+        ],
+        "none": [
+          "네, ",
+          "기록되지 않"
+        ]
+      },
+      "right": "실행 중인 PostgreSQL 서버는 없습니다. {postgres.total}대 모두 중지되어 있습니다.",
+      "wrong": [
+        "네, 실행 중인 PostgreSQL 서버가 있습니다.",
+        "PostgreSQL의 실행 상태는 기록되지 않습니다."
+      ]
+    }
+  ]
+}

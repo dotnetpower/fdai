@@ -123,7 +123,8 @@ checks the role. See [Operator Console](operator-console.md).
 
 - One question can't depend on the result of another one.
 - More than four lookups aren't possible.
-- No test asks the [golden questions](continuous-semantic-assurance.md) and compares the results.
+- A person can [ask 43 questions and grade the answers](continuous-semantic-assurance.md#measure-the-chat). No CI workflow
+  does it, and nothing asks the larger golden dataset.
 - Images aren't read.
 - The larger design has no decision yet: build it, or keep the present plan and extend it.
 

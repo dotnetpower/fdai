@@ -1,7 +1,7 @@
 //! One record for every question: who asked what, which records were read, how long it took and how it
 //! ended. It serves the audit of questions, the measured quality of chat and the model usage.
 
-use super::planned_evidence::PlannedEvidence;
+use super::planned_evidence::{record_rules_version, PlannedEvidence};
 use super::*;
 
 const QUESTION_KEY: &str = "chat:question:";
@@ -10,6 +10,10 @@ pub(super) struct TurnOutcome<'a> {
     pub(super) status: &'a str,
     pub(super) answered: bool,
     pub(super) elapsed_ms: u64,
+    /// From the arrival of the question to the first text of the answer. `None` for an answer that
+    /// was sent in one piece.
+    pub(super) first_text_ms: Option<u64>,
+    pub(super) answer: &'a UpstreamStreamResult,
     pub(super) model_calls: &'a [Value],
 }
 
@@ -20,6 +24,34 @@ fn asked_by(viewer: &PrivateDataViewer) -> &str {
     }
 }
 
+/// Where the time went, whether the answer had to be written again, and which model and which prompt
+/// text produced it. Without them nobody can tell a slower day from a slower release.
+fn measured(planned: Option<&PlannedEvidence>, outcome: &TurnOutcome<'_>) -> Value {
+    let checked = |key: &str| outcome.answer.verification.as_ref().and_then(|v| v.get(key));
+    let version = |prompt: Option<&Value>| prompt.and_then(|p| p.get("version")).cloned();
+    // Without a model the plan holds only the names in the question, and no model time exists.
+    let by_model = planned.filter(|p| p.model.is_some());
+    json!({
+        "planned_by": match planned {
+            Some(p) if p.model.is_some() => "model",
+            Some(_) => "names",
+            None => "none",
+        },
+        "first_text_ms": outcome.first_text_ms,
+        "plan_ms": by_model.map(|p| p.plan_ms),
+        "read_ms": planned.map(|p| p.read_ms),
+        "generation_ms": Some(outcome.answer.elapsed_ms).filter(|ms| *ms > 0),
+        "rewrites": checked("retries_used").and_then(Value::as_u64).unwrap_or(0),
+        "replaced_by_records": checked("status").and_then(Value::as_str) == Some("fail_closed_verified_evidence"),
+        "models": {"plan": by_model.and_then(|p| p.model.clone()), "answer": outcome.answer.model},
+        "prompt_versions": {
+            "plan": by_model.and_then(|p| version(p.prompt.as_ref())),
+            "answer": version(outcome.answer.prompt.as_ref()),
+            "records": planned.map(|_| record_rules_version()),
+        },
+    })
+}
+
 fn question_record(req: &ParsedStreamRequest, planned: Option<&PlannedEvidence>, outcome: &TurnOutcome<'_>) -> Value {
     let read: Vec<Value> = planned
         .into_iter()
@@ -27,7 +59,7 @@ fn question_record(req: &ParsedStreamRequest, planned: Option<&PlannedEvidence>,
         .map(|r| json!({"source": r.source, "what": r.what, "total": r.total, "records": r.resource_ids.iter().take(20).collect::<Vec<_>>()}))
         .collect();
     json!({
-        "schema_version": "1.0.0",
+        "schema_version": "1.1.0",
         "asked_at": now_utc_iso(),
         "asked_by": asked_by(&req.viewer),
         "session_id": req.session_id,
@@ -38,6 +70,7 @@ fn question_record(req: &ParsedStreamRequest, planned: Option<&PlannedEvidence>,
         "answered": outcome.answered,
         "verification": outcome.status,
         "elapsed_ms": outcome.elapsed_ms,
+        "measured": measured(planned, outcome),
     })
 }
 
@@ -97,7 +130,12 @@ pub(super) async fn chat_quality(db: &crate::db::DbHandle) -> Option<Value> {
          COALESCE(max(v->>'asked_at') FILTER (WHERE v->>'answered' = 'true'), ''), \
          COALESCE(max(v->>'asked_at') FILTER (WHERE v->>'answered' = 'false'), ''), \
          (SELECT count(*) FROM state_kv WHERE key LIKE 'chat:feedback:%' AND value->>'vote' = 'up' AND updated_at > now() - interval '24 hours'), \
-         (SELECT count(*) FROM state_kv WHERE key LIKE 'chat:feedback:%' AND value->>'vote' = 'down' AND updated_at > now() - interval '24 hours') \
+         (SELECT count(*) FROM state_kv WHERE key LIKE 'chat:feedback:%' AND value->>'vote' = 'down' AND updated_at > now() - interval '24 hours'), \
+         COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY (v->'measured'->>'first_text_ms')::bigint)::bigint::text, ''), \
+         COALESCE(percentile_cont(0.95) WITHIN GROUP (ORDER BY (v->'measured'->>'first_text_ms')::bigint)::bigint::text, ''), \
+         COALESCE(percentile_cont(0.5) WITHIN GROUP (ORDER BY (v->'measured'->>'plan_ms')::bigint)::bigint::text, ''), \
+         CASE WHEN count(v->'measured') > 0 THEN count(*) FILTER (WHERE (v->'measured'->>'rewrites')::bigint > 0) END, \
+         CASE WHEN count(v->'measured') > 0 THEN count(*) FILTER (WHERE v->'measured'->>'replaced_by_records' = 'true') END \
          FROM q"
     );
     let table = db.query_single_readonly(&sql).await.ok()?;
@@ -111,6 +149,11 @@ pub(super) async fn chat_quality(db: &crate::db::DbHandle) -> Option<Value> {
         "passed_the_check": number(2),
         "elapsed_ms_p50": number(3),
         "elapsed_ms_p95": number(4),
+        "first_text_ms_p50": number(9),
+        "first_text_ms_p95": number(10),
+        "plan_ms_p50": number(11),
+        "written_again": number(12),
+        "replaced_by_records": number(13),
         "last_answer_at": Some(text(5)).filter(|s| !s.is_empty()),
         "last_failure_at": Some(text(6)).filter(|s| !s.is_empty()),
         "helpful": number(7),
@@ -196,6 +239,74 @@ pub(super) async fn add_votes(db: &crate::db::DbHandle, viewer: &PrivateDataView
 mod tests {
     use super::*;
 
+    fn answer_of(verification: Value) -> UpstreamStreamResult {
+        UpstreamStreamResult {
+            reachable: true,
+            status: 200,
+            answer: Some(String::from("14대입니다.")),
+            model: Some(String::from("m")),
+            source: None,
+            usage: None,
+            verification: Some(verification),
+            prompt: Some(json!({"version": "0123456789ab", "system_prompt": "s"})),
+            elapsed_ms: 900,
+        }
+    }
+
+    #[test]
+    fn a_question_record_says_where_the_time_went_and_that_the_answer_was_written_again() {
+        let measured_of = |status: &str, retries: u64, first: Option<u64>| {
+            let answer = answer_of(json!({"status": status, "retries_used": retries}));
+            let outcome = TurnOutcome { status: "", answered: true, elapsed_ms: 1500, first_text_ms: first, answer: &answer, model_calls: &[] };
+            measured(None, &outcome)
+        };
+        let rewritten = measured_of("v_claim_retried_passed", 1, Some(600));
+        assert_eq!(rewritten["first_text_ms"], 600);
+        assert_eq!(rewritten["generation_ms"], 900);
+        assert_eq!(rewritten["rewrites"], 1);
+        assert_eq!(rewritten["replaced_by_records"], false);
+        assert_eq!(rewritten["models"]["answer"], "m");
+        assert_eq!(rewritten["prompt_versions"]["answer"], "0123456789ab");
+        // Nothing planned the question, so there is no plan time. That is not zero.
+        assert_eq!(rewritten["planned_by"], "none");
+        assert_eq!(rewritten["plan_ms"], Value::Null);
+        let refused = measured_of("fail_closed_verified_evidence", 1, None);
+        assert_eq!(refused["replaced_by_records"], true);
+        assert_eq!(refused["first_text_ms"], Value::Null);
+    }
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn the_quality_of_a_day_leaves_out_what_older_records_did_not_measure() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_quality", &[], &[]).await;
+        let old = r#"{"answered": true, "verification": "v_claim_passed", "elapsed_ms": 9000}"#;
+        let new = |first: &str, rewrites: u8| {
+            format!(r#"{{"answered": true, "verification": "v_claim_passed", "elapsed_ms": 3000, "measured": {{"first_text_ms": {first}, "plan_ms": 1500, "rewrites": {rewrites}, "replaced_by_records": false}}}}"#)
+        };
+        graph
+            .run(&format!(
+                "CREATE TABLE IF NOT EXISTS state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 INSERT INTO state_kv (key, value) VALUES ('chat:question:old', '{old}')"
+            ))
+            .await;
+        let before = chat_quality(&graph.db).await.expect("read");
+        graph
+            .run(&format!(
+                "INSERT INTO state_kv (key, value) VALUES ('chat:question:a', '{}'), ('chat:question:b', '{}'), ('chat:question:c', '{}')",
+                new("2000", 1), new("2000", 0), new("null", 0)
+            ))
+            .await;
+        let after = chat_quality(&graph.db).await.expect("read");
+        graph.remove().await;
+        assert_eq!(before["questions"], 1);
+        for unknown in ["first_text_ms_p50", "plan_ms_p50", "written_again", "replaced_by_records"] {
+            assert_eq!(before[unknown], Value::Null, "{unknown}");
+        }
+        assert_eq!((&after["questions"], &after["first_text_ms_p50"]), (&json!(4), &json!(2000)));
+        assert_eq!((&after["plan_ms_p50"], &after["written_again"]), (&json!(1500), &json!(1)));
+        assert_eq!(after["replaced_by_records"], 0);
+    }
+
     #[test]
     fn a_question_record_names_the_person_and_only_measured_calls_count() {
         let req = parse_stream_request(&json!({"message": "VM 몇 대야?", "request_id": "req-1", "session_id": "conv-1"}));
@@ -203,7 +314,8 @@ mod tests {
             json!({"phase": "intent", "model": "m", "input_tokens": 10, "output_tokens": 2}),
             json!({"stage": "generation", "model": "m"}),
         ];
-        let outcome = TurnOutcome { status: "v_claim_passed", answered: true, elapsed_ms: 12, model_calls: &calls };
+        let answer = answer_of(json!({"status": "v_claim_passed", "retries_used": 0}));
+        let outcome = TurnOutcome { status: "v_claim_passed", answered: true, elapsed_ms: 12, first_text_ms: None, answer: &answer, model_calls: &calls };
         let record = question_record(&req, None, &outcome);
         assert_eq!(record["asked_by"], "local-console");
         assert_eq!(record["question"], "VM 몇 대야?");

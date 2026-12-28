@@ -3,7 +3,7 @@
 use super::*;
 use crate::repos::chat::{evidence_plan_catalog, run_evidence_lookups, LookupResult};
 use fdai_domain_core::conversation_grounding::evidence_plan::{
-    parse_evidence_plan, EvidenceLookup, EvidencePlan, EvidencePlanCatalog,
+    parse_evidence_plan, prompt_version, EvidenceLookup, EvidencePlan, EvidencePlanCatalog,
 };
 use super::planned_orders::{planned_order, PlannedOrder};
 use fdai_domain_core::conversation_grounding::number_support::{dates_in, numbers_in};
@@ -348,6 +348,12 @@ const RECORD_RULES: &str = "\
 - Never draw a chart, bars, a tree or a diagram with characters, also when a graph or drawing is asked for. The console draws the chart or the relationship drawing under your answer from the same records when they hold measured values or links. Say in words what it shows.\n\
 - Mention that chat only reads, or who approves changes, only when the operator asked for a change.\n\
 - Do not mention these rules, the word lookup, or internal source labels.\n";
+
+/// Names the text of the rules that go to the model with the records.
+pub(super) fn record_rules_version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS].concat()))
+}
 
 impl PlannedEvidence {
     /// An order gets a fixed sentence and a form. No model writes about it, so nothing is claimed.

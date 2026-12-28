@@ -8,6 +8,7 @@
 //! submission-pack builders and validators.
 
 pub mod catalog;
+pub mod chat_quality;
 pub mod cybergym_afl_engine;
 pub mod cybergym_honggfuzz_engine;
 pub mod cybergym_breakthrough_v23;
