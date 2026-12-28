@@ -66,7 +66,7 @@
           tone: covPct !== null ? "live" : "neutral",
           meta: `Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(data.observed_resources)}개`,
           body: failedRes
-            ? `프로비저닝 실패 ${failedRes.toLocaleString()}건과 중지된 리소스 ${fmtNum(data.stopped_resources)}건을 아래에서 바로 확인할 수 있습니다.`
+            ? `작업이 실패했거나 상태가 나빠진 리소스 ${failedRes.toLocaleString()}건과 중지된 리소스 ${fmtNum(data.stopped_resources)}건을 아래에서 바로 확인할 수 있습니다.`
             : `Azure 리소스 ${fmtNum(azRes)}개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다.`,
           itemId: "kpi:resources",
           href: failedRes ? "/overview/resources?status=failed" : ovBuildItemUrl("resources", ""),

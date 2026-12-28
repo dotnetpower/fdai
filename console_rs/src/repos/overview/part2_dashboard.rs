@@ -1685,7 +1685,8 @@ pub async fn fetch_resources(
                 "" => "미수집".to_string(),
                 "succeeded" => "정상 완료".to_string(),
                 "running" | "active" | "enabled" | "ready" => "실행 중".to_string(),
-                "failed" => "배포 실패".to_string(),
+                // Azure sets this after any failed operation, a deletion too, and does not say which.
+                "failed" => "마지막 작업 실패".to_string(),
                 "degraded" | "unhealthy" => "상태 저하".to_string(),
                 s if is_stopped_state(s) => "중지됨".to_string(),
                 "noncompliant" | "violated" | "exposed" | "quarantined" | "alert" => {

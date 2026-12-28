@@ -186,7 +186,7 @@
                   frag.appendChild(drItemLink({
                     icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name),
                     title: `${fr.name || fr.id}${fr.resource_group ? ` (${fr.resource_group})` : ""}`,
-                    sub: `${ovHumanize.resourceType(fr.resource_type || "")} · 프로비저닝 실패`,
+                    sub: `${ovHumanize.resourceType(fr.resource_type || "")} · 작업 실패, 저하`,
                     badge: "실패",
                     tone: "sre",
                     href: ovBuildItemUrl("resources", fr.id || "", { status: "failed" }),
@@ -478,7 +478,7 @@
 
           if (failedCnt > 0 || failedSamples.length > 0) {
             const totalFail = failedCnt || failedSamples.length;
-            const sFail = drSection("프로비저닝 실패", "", {
+            const sFail = drSection("작업 실패, 저하", "", {
               id: "ovDrSecFailed",
               dotColor: "var(--sig-sec)",
               countText: `${fmtNum(totalFail)}건`,
