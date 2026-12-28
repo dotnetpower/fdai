@@ -16,6 +16,8 @@
     const OW_NOTES_KEY = "fdai:agents:handover:live:v1";
     const ow = { q: "", filter: "all", people: null, openOnly: false, notes: null };
 
+    // Nothing in FDAI reads the rule to contact anyone, so every place that shows it says so.
+    const OW_BY_HAND = ["사람이 따르는 기준, 자동 연락 없음", "a rule for people, nothing is sent"];
     const owContact = (text) => (OW_CONTACT[text] ? gcT(OW_CONTACT[text]) : String(text || ""));
     const owReal = (steward) => {
       const id = String(steward?.id || "").trim();
@@ -269,7 +271,7 @@
         facts: [
           [gcTx("주 담당자", "Owner"), row.primary, row.state === "auto" ? gcT(OW_STATES.auto.name) : gcTx("정해지지 않았습니다", "Not assigned")],
           [gcTx("백업 담당자", "Backup"), row.backup, row.state === "auto" ? gcT(OW_STATES.auto.name) : gcTx("정해지지 않았습니다", "Not assigned")],
-          [gcTx("답이 없을 때", "Without an answer"), owContact(row.contact), gcTx("정해지지 않았습니다", "Not set")],
+          [gcTx("답이 없을 때", "Without an answer"), row.contact ? gcTx(`${owContact(row.contact)} · ${OW_BY_HAND[0]}`, `${owContact(row.contact)} · ${OW_BY_HAND[1]}`) : "", gcTx("정해지지 않았습니다", "Not set")],
           row.saved ? [gcTx("저장한 사람", "Saved by"), owSavedBy(row)] : null,
           row.saved ? [gcTx("저장한 때", "Saved at"), gcWhen(row.saved.updated_at)] : null,
         ].filter(Boolean),
@@ -398,7 +400,7 @@
           const rows = owShown();
           return { count: rcCount(rows.length, all.length), body: [rows.length ? withPicker(tableOf(rows)) : rcNothing(gcTx("조건에 맞는 에이전트가 없습니다", "No agent matches"), () => { ow.q = ""; window.FdaiUrlState?.set({ q: null }); owChoose("all"); })] };
         },
-        note: gcTx("담당자는 책임자를 적어 두는 기록입니다. 여기에 이름을 적어도 알림이 가거나 권한이 생기지 않습니다.", "This is a record of who is responsible. A name here sends no notification and grants no permission."),
+        note: gcTx("담당자는 책임자를 적어 두는 기록입니다. 여기에 이름을 적어도 알림이 가거나 권한이 생기지 않습니다. \"답이 없을 때\"는 사람이 따르는 기준이며, FDAI가 대신 연락하지 않습니다.", "This is a record of who is responsible. A name here sends no notification and grants no permission. \"Without an answer\" is a rule for people; FDAI contacts nobody."),
       });
 
       const people = st.data.map.maintainers;
