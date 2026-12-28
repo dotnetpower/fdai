@@ -1703,7 +1703,11 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a database and an Azure sign-in"]
     async fn a_real_azure_answers() {
-        let asked: Asked = serde_json::from_str(&std::env::var("FDAI_AZURE_READ_ASK").expect("FDAI_AZURE_READ_ASK")).expect("json");
+        let Ok(ask) = std::env::var("FDAI_AZURE_READ_ASK") else {
+            println!("skipped: FDAI_AZURE_READ_ASK is not set");
+            return;
+        };
+        let asked: Asked = serde_json::from_str(&ask).expect("json");
         let found = read_all(&AzureInventoryObserverState::from_env(), &asked).await;
         println!("{}", serde_json::to_string_pretty(&found.expect("read")).expect("json"));
     }

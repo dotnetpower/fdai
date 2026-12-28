@@ -362,6 +362,10 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs Azure: set FDAI_DATABASE_URL, FDAI_LOG_LINES_FROM, FDAI_LOG_LINES_TO and FDAI_LOG_LINES_FILE"]
     async fn real_workspaces_answer_in_time() {
+        if std::env::var("FDAI_LOG_LINES_FROM").is_err() {
+            println!("skipped: FDAI_LOG_LINES_FROM is not set");
+            return;
+        }
         let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
         let mut request = asked(&[], &var("FDAI_LOG_LINES_FROM"), &var("FDAI_LOG_LINES_TO"));
         request.what = std::env::var("FDAI_LOG_LINES_WHAT").unwrap_or_default();
