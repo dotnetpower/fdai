@@ -172,6 +172,7 @@ async function modes(browser, origin) {
   check("turning on says that each change needs approval", (await p.innerText(FORM)).includes("한 건마다 승인이 필요합니다"));
   await p.keyboard.press("Escape");
   check("Escape closes only the form", await p.isVisible("#promoModeBtn"));
+  check("details that hold an action are not called read-only", !/읽기 전용|조회 전용/.test(await p.innerText("#fdaiDrawerPanel")), await p.innerText("#fdaiDrawerPanel"));
   await p.click("#promoModeBtn");
   await answer(p, "충분함");
   await says(p, "#promoModeMessage", "실제 변경을 켰습니다");
