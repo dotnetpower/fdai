@@ -1540,7 +1540,7 @@ FDAI_PG_REQUIRE_EOF
 # signature. Releases before 0.6.94 have no image signatures.
 FDAI_IMAGE_SIGNATURES='{}'
 fdai_check_image_signatures() {
-  local tag="$1" release="$2" registry="$3" helper="${FDAI_ENROLLMENT_HELPER:-fdai-hub}" result allowed=0
+  local tag="$1" release="$2" registry="$3" helper="${FDAI_ENROLLMENT_HELPER:-fdai-hub}" result allowed=0 errors reason
   shift 3
   FDAI_IMAGE_SIGNATURES='{}'
   [[ $# -gt 0 ]] || return 0
@@ -1549,9 +1549,12 @@ fdai_check_image_signatures() {
     echo "[${tag}] WARNING: the image signatures were not checked, because '${helper}' was not found." >&2
     return 0
   fi
+  errors="$(mktemp)"
   if [[ "$("$helper" --help 2>/dev/null </dev/null || true)" != *verify-image-signatures* ]]; then
     echo "ERROR: '${helper}' is too old to check the image signatures. Update fdai-hub, and start again." >&2
-  elif result="$("$helper" verify-image-signatures "$release" "$registry" "$@" </dev/null)" &&
+  # The helper reads the signatures through the Release Hub when this computer can't reach the registry.
+  elif result="$(FDAI_RELEASE_HUB_URL="${RELEASE_HUB_URL:-${HUB_URL:-${FDAI_RELEASE_HUB_URL:-}}}" \
+    "$helper" verify-image-signatures "$release" "$registry" "$@" 2>"$errors" </dev/null)" &&
     jq -e '.signatures | type == "object"' >/dev/null 2>&1 <<<"$result"; then
     FDAI_IMAGE_SIGNATURES="$(jq -c '.signatures' <<<"$result")"
     if [[ "$(jq -r '.status' <<<"$result")" == "verified" ]]; then
@@ -1559,10 +1562,14 @@ fdai_check_image_signatures() {
     else
       echo "[${tag}] Release ${release} is older than the first release with signed images, so there is no image signature to check."
     fi
+    rm -f "$errors"
     return 0
+  elif reason="$(tr '\n' ' ' <"$errors")" && [[ "$reason" == *"Could not read the signature"* ]]; then
+    echo "ERROR: the image signatures of release '${release}' could not be read, so nothing was copied. ${reason}" >&2
   else
-    echo "ERROR: the image signatures of release '${release}' were not accepted. Nothing was copied." >&2
+    echo "ERROR: the image signatures of release '${release}' were not accepted. Nothing was copied. ${reason}" >&2
   fi
+  rm -f "$errors"
   if [[ "$allowed" -eq 1 ]]; then
     echo "[${tag}] WARNING: continuing without checked image signatures (FDAI_ALLOW_UNSIGNED_IMAGES=1)." >&2
     return 0
@@ -1608,7 +1615,8 @@ fdai_copy_database_image_signature() {
   local tag="$1" release="$2" target="$3" source="$4" helper="${FDAI_ENROLLMENT_HELPER:-fdai-hub}" result
   local image="fdai-pgvector@${FDAI_PGVECTOR_PINNED_IMAGE##*@}" FDAI_IMAGE_SIGNATURES='{}'
   if [[ "$("$helper" --help 2>/dev/null </dev/null || true)" == *verify-image-signatures* ]] &&
-    result="$("$helper" verify-image-signatures "$release" "$source" "$image" 2>/dev/null </dev/null)"; then
+    result="$(FDAI_RELEASE_HUB_URL="${RELEASE_HUB_URL:-${HUB_URL:-${FDAI_RELEASE_HUB_URL:-}}}" \
+      "$helper" verify-image-signatures "$release" "$source" "$image" 2>/dev/null </dev/null)"; then
     FDAI_IMAGE_SIGNATURES="$(jq -c '.signatures // {}' <<<"$result" 2>/dev/null || echo '{}')"
   fi
   if [[ "$(jq -r 'length' <<<"$FDAI_IMAGE_SIGNATURES")" == "0" ]]; then

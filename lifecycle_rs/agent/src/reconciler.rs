@@ -196,7 +196,7 @@ async fn checked_signatures(
     let images: Vec<_> = images.iter().map(|(comp, digest)| (format!("fdai-{comp}"), digest.clone())).collect();
     match verify_images(&registry, &images, &expected_signer()).await {
         Ok(signatures) => Ok(signatures),
-        Err((image, error)) if unsigned_images_allowed() || matches!(error, SignatureError::Unreachable(_)) => {
+        Err((image, error)) if unsigned_images_allowed() || matches!(error, SignatureError::Unreachable(..)) => {
             eprintln!("[fdai-agent] WARNING: the image signature was not checked for {image}: {error}");
             Ok(BTreeMap::new())
         }

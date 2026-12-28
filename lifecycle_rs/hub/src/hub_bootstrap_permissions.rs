@@ -1742,6 +1742,10 @@ pub async fn verify_privileged_handoff_with_context(
         return evaluate_rbac_handoff_verification(&parsed, &by_assignee);
     }
 
+    if category == "public_ip_feature_missing" {
+        return crate::hub_bootstrap_exec::verify_public_ip_feature(subscription_id.filter(|s| is_valid_uuid_like(s))).await;
+    }
+
     if category == "azure_network_handoff_required" {
         if let Some(result) = crate::hub_bootstrap_egress::verify_peering_handoff(handoff_commands).await {
             return result;

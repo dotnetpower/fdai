@@ -3,8 +3,9 @@
 //! The release pipeline signs each image without a stored key: GitHub proves which workflow runs, the
 //! Sigstore certificate authority (Fulcio) issues a certificate for ten minutes, and the public log (Rekor)
 //! records the signature. This module repeats these checks with the pinned Sigstore keys in
-//! `image_signature/sigstore_trust.json`, so an installer needs no other program and no other host than the
-//! registry. It doesn't check the certificate transparency timestamp or the log's inclusion proof.
+//! `image_signature/sigstore_trust.json`, so it doesn't matter who hands over the signature. When this
+//! computer can't reach the registry, `curl` tries with the certificates and the proxy of the computer, and
+//! then the Release Hub passes the signature on. It doesn't check the certificate transparency timestamp or the log's inclusion proof.
 //!
 //! When Sigstore changes these keys or the signature format, the release pipeline fails first: it runs this
 //! same check before it publishes a release.
@@ -16,6 +17,7 @@ use crate::ring::{digest, signature};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 use rustls::pki_types::{CertificateDer, UnixTime};
 
@@ -41,8 +43,8 @@ const RETRY_PAUSE: Duration = Duration::from_millis(if cfg!(test) { 10 } else { 
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SignatureError {
-    /// The registry host, or the storage host that it names, did not answer.
-    Unreachable(String),
+    /// The registry host, or the storage host that it names, did not answer, and why.
+    Unreachable(String, String),
     Missing,
     Invalid(String),
 }
@@ -50,7 +52,9 @@ pub enum SignatureError {
 impl fmt::Display for SignatureError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Unreachable(host) => write!(f, "'{host}' did not answer, so the signature could not be read"),
+            Self::Unreachable(host, reason) => {
+                write!(f, "'{host}' did not answer, so the signature could not be read ({reason})")
+            }
             Self::Missing => f.write_str("the image has no signature"),
             Self::Invalid(reason) => write!(f, "the signature is not valid: {reason}"),
         }
@@ -233,11 +237,62 @@ struct Answer {
 struct Registry {
     client: crate::hyper_util::client::legacy::Client<crate::ServiceHttpConnector, Full<Bytes>>,
     host: String,
+    /// `curl` got an answer where the built-in client got none, so the next reads start with it.
+    through_curl: AtomicBool,
+}
+
+/// The innermost reason of an error, such as a refused connection or an unknown certificate.
+fn root_cause(error: &dyn std::error::Error) -> String {
+    let mut cause = error;
+    while let Some(inner) = cause.source() {
+        cause = inner;
+    }
+    cause.to_string()
+}
+
+/// Reads one address with `curl`. It trusts the certificates that the computer trusts and uses its proxy, as
+/// the Azure CLI does. The built-in client does neither. `None` means that there is no usable `curl`.
+async fn get_with_curl(url: &str, accept: &str, token: Option<&str>) -> Option<Result<Answer, String>> {
+    use crate::tokio::io::AsyncWriteExt as _;
+    use std::process::Stdio;
+    if [url, accept, token.unwrap_or_default()].iter().any(|value| value.contains(['"', '\\', '\n', '\r'])) {
+        return None;
+    }
+    let mut child = crate::tokio::process::Command::new("curl")
+        .args(["-q", "-sS", "--proto", "=http,https", "--max-time", "20"])
+        .args(["--connect-timeout", &CONNECT_TIMEOUT.as_secs_f32().to_string()])
+        .args(["--max-filesize", &MAX_DOCUMENT_BYTES.to_string(), "-w", "\n%{http_code} %{redirect_url}", "-K", "-"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .spawn()
+        .ok()?;
+    // The address and the token go through standard input, so other users can't read them from the process list.
+    let mut config = format!("url = \"{url}\"\nheader = \"accept: {accept}\"\nuser-agent = \"fdai\"\n");
+    if let Some(token) = token {
+        config.push_str(&format!("header = \"authorization: Bearer {token}\"\n"));
+    }
+    child.stdin.take()?.write_all(config.as_bytes()).await.ok()?;
+    let output = child.wait_with_output().await.ok()?;
+    if !output.status.success() {
+        let message = String::from_utf8_lossy(&output.stderr);
+        return Some(Err(message.lines().next().unwrap_or("curl failed").trim().to_owned()));
+    }
+    let end = output.stdout.iter().rposition(|byte| *byte == b'\n')?;
+    let summary = String::from_utf8_lossy(output.stdout.get(end + 1..)?).into_owned();
+    let (status, location) = summary.split_once(' ')?;
+    let mut headers = crate::hyper::HeaderMap::new();
+    if let Ok(location) = location.trim().parse() {
+        headers.insert("location", location);
+    }
+    let body = output.stdout.get(..end)?.to_vec();
+    Some(Ok(Answer { status: status.parse().ok()?, headers, body }))
 }
 
 impl Registry {
     fn new(host: &str) -> Self {
-        Self { client: crate::build_service_http_client(CONNECT_TIMEOUT, 4, Duration::from_secs(30)), host: host.to_owned() }
+        Self { client: crate::build_service_http_client(CONNECT_TIMEOUT, 4, Duration::from_secs(30)), host: host.to_owned(), through_curl: AtomicBool::new(false) }
     }
 
     fn base(&self) -> String {
@@ -247,8 +302,27 @@ impl Registry {
     }
 
     async fn get_once(&self, url: &str, accept: &str, token: Option<&str>) -> Result<Answer, SignatureError> {
-        let host = url.split("://").nth(1).and_then(|rest| rest.split(['/', '?']).next()).unwrap_or_default();
-        let unreachable = || SignatureError::Unreachable(host.to_owned());
+        let direct = if self.through_curl.load(Ordering::Relaxed) {
+            None
+        } else {
+            match self.get_direct(url, accept, token).await {
+                Err(SignatureError::Unreachable(host, reason)) => Some((host, reason)),
+                answer => return answer,
+            }
+        };
+        match (get_with_curl(url, accept, token).await, direct) {
+            (Some(Ok(answer)), _) => {
+                self.through_curl.store(true, Ordering::Relaxed);
+                Ok(answer)
+            }
+            (Some(Err(reason)), _) => Err(SignatureError::Unreachable(host_of(url).to_owned(), reason)),
+            (None, Some((host, reason))) => Err(SignatureError::Unreachable(host, reason)),
+            (None, None) => self.get_direct(url, accept, token).await,
+        }
+    }
+
+    async fn get_direct(&self, url: &str, accept: &str, token: Option<&str>) -> Result<Answer, SignatureError> {
+        let unreachable = |reason: String| SignatureError::Unreachable(host_of(url).to_owned(), reason);
         if !url.starts_with("https://") && !fdai_contracts::loopback::is_loopback_http_url(url) {
             return Err(invalid("the registry names an address without HTTPS"));
         }
@@ -258,22 +332,24 @@ impl Registry {
         }
         let request = request.body(Full::new(Bytes::new())).map_err(|_| invalid("the registry address is not valid"))?;
         let read = async {
-            let response = self.client.request(request).await.map_err(|_| unreachable())?;
+            let response = self.client.request(request).await.map_err(|error| unreachable(root_cause(&error)))?;
             let (status, headers) = (response.status().as_u16(), response.headers().clone());
             let body = Limited::new(response.into_body(), MAX_DOCUMENT_BYTES).collect().await;
-            let body = body.map_err(|_| unreachable())?.to_bytes().to_vec();
+            let body = body.map_err(|error| unreachable(error.to_string()))?.to_bytes().to_vec();
             Ok(Answer { status, headers, body })
         };
-        crate::tokio::time::timeout(Duration::from_secs(20), read).await.unwrap_or_else(|_| Err(unreachable()))
+        crate::tokio::time::timeout(Duration::from_secs(20), read).await.unwrap_or_else(|_| Err(unreachable(String::from("no answer in 20 seconds"))))
     }
 
     async fn get(&self, url: &str, accept: &str, token: Option<&str>) -> Result<Answer, SignatureError> {
         let mut attempt = 1;
         loop {
+            let started = std::time::Instant::now();
             let answer = self.get_once(url, accept, token).await;
             let again = match &answer {
                 Ok(answer) => answer.status == 429 || answer.status >= 500,
-                Err(error) => matches!(error, SignatureError::Unreachable(_)),
+                // A firewall that drops everything stays silent the next time as well.
+                Err(error) => matches!(error, SignatureError::Unreachable(..)) && started.elapsed() < CONNECT_TIMEOUT,
             };
             if !again || attempt == ATTEMPTS {
                 return answer;
@@ -307,9 +383,22 @@ impl Registry {
     }
 
     async fn check(&self, repository: &str, image: &str, signer: &str) -> Result<String, SignatureError> {
-        let base = format!("{}/v2/{repository}", self.base());
         let token = self.token(repository).await?;
         let token = token.as_deref();
+        let mut result = SignatureError::Missing;
+        for digest in self.attached(repository, image, token).await? {
+            let documents = self.documents(repository, token, &digest).await;
+            match documents.and_then(|found| verify_bundle(&found.bundle, image, signer)) {
+                Ok(()) => return Ok(digest),
+                Err(error) => result = error,
+            }
+        }
+        Err(result)
+    }
+
+    /// The digests of the signatures that are attached to the image.
+    async fn attached(&self, repository: &str, image: &str, token: Option<&str>) -> Result<Vec<String>, SignatureError> {
+        let base = format!("{}/v2/{repository}", self.base());
         let answer = self.get(&format!("{base}/referrers/{image}"), "application/vnd.oci.image.index.v1+json", token).await?;
         match answer.status {
             200 => {}
@@ -318,33 +407,100 @@ impl Registry {
         }
         let index: Value = serde_json::from_slice(&answer.body).map_err(|_| invalid("the registry's list is not JSON"))?;
         let attached = index.get("manifests").and_then(Value::as_array).cloned().unwrap_or_default();
-        let signatures = attached
+        Ok(attached
             .iter()
             .filter(|item| item.get("artifactType").and_then(Value::as_str).is_some_and(|kind| kind.starts_with(BUNDLE_TYPE)))
             .filter_map(|item| item.get("digest").and_then(Value::as_str))
-            .filter(|digest| is_digest(digest));
-        let mut result = SignatureError::Missing;
-        for digest in signatures.take(MAX_SIGNATURES) {
-            match self.check_one(&base, token, digest, image, signer).await {
-                Ok(()) => return Ok(digest.to_owned()),
-                Err(error) => result = error,
-            }
-        }
-        Err(result)
+            .filter(|digest| is_digest(digest))
+            .take(MAX_SIGNATURES)
+            .map(str::to_owned)
+            .collect())
     }
 
-    async fn check_one(&self, base: &str, token: Option<&str>, digest: &str, image: &str, signer: &str) -> Result<(), SignatureError> {
+    async fn documents(&self, repository: &str, token: Option<&str>, digest: &str) -> Result<SignatureDocuments, SignatureError> {
+        let base = format!("{}/v2/{repository}", self.base());
         let accept = "application/vnd.oci.image.manifest.v1+json";
         let manifest = self.document(&format!("{base}/manifests/{digest}"), accept, token, digest).await?;
-        let manifest: Value = serde_json::from_slice(&manifest).map_err(|_| invalid("its manifest is not JSON"))?;
-        let layer = only(&manifest, "/layers")?;
-        let blob = text(layer, "/digest")?;
-        if !is_digest(blob) {
-            return Err(invalid("its content has no SHA-256 digest"));
-        }
-        let bundle = self.document(&format!("{base}/blobs/{blob}"), "*/*", token, blob).await?;
-        verify_bundle(&bundle, image, signer)
+        let blob = content_digest(&manifest)?;
+        let bundle = self.document(&format!("{base}/blobs/{blob}"), "*/*", token, &blob).await?;
+        Ok(SignatureDocuments { manifest, bundle })
     }
+}
+
+/// One signature as the registry stores it: the manifest that gives it its digest, and its content.
+struct SignatureDocuments {
+    manifest: Vec<u8>,
+    bundle: Vec<u8>,
+}
+
+/// The digest of the one document that a signature manifest names.
+fn content_digest(manifest: &[u8]) -> Result<String, SignatureError> {
+    let manifest: Value = serde_json::from_slice(manifest).map_err(|_| invalid("its manifest is not JSON"))?;
+    let blob = text(only(&manifest, "/layers")?, "/digest")?;
+    if !is_digest(blob) {
+        return Err(invalid("its content has no SHA-256 digest"));
+    }
+    Ok(blob.to_owned())
+}
+
+fn host_of(url: &str) -> &str {
+    url.split("://").nth(1).and_then(|rest| rest.split(['/', '?']).next()).unwrap_or_default()
+}
+
+/// Where a Release Hub passes on the signatures of the images that it publishes.
+pub const RELAY_PATH: &str = "/v1/catalog/image-signatures/";
+
+/// The signatures of one image, as a Release Hub passes them on. The Hub doesn't judge them: the computer
+/// that asked checks each one with the pinned keys.
+pub async fn relay_signatures(registry: &str, repository: &str, image: &str) -> Result<Value, SignatureError> {
+    if !is_plain_name(registry, b":") || !is_plain_name(repository, b"/_") || !is_digest(image) {
+        return Err(invalid("the image reference is not valid"));
+    }
+    let source = Registry::new(registry);
+    let token = source.token(repository).await?;
+    let token = token.as_deref();
+    let mut signatures = Vec::new();
+    for digest in source.attached(repository, image, token).await? {
+        let found = source.documents(repository, token, &digest).await?;
+        signatures.push(serde_json::json!({
+            "manifest": STANDARD.encode(found.manifest),
+            "bundle": STANDARD.encode(found.bundle),
+        }));
+    }
+    Ok(serde_json::json!({"signatures": signatures}))
+}
+
+/// Checks the image with the signatures that the Release Hub `hub` passes on. The answer proves itself: the
+/// digests must match, and the content must have the signature of `signer` for this image.
+async fn check_through_hub(hub: &str, repository: &str, image: &str, signer: &str) -> Result<String, SignatureError> {
+    let source = Registry::new(host_of(hub));
+    let answer = source.get(&format!("{hub}{RELAY_PATH}{repository}/{image}"), "application/json", None).await?;
+    if answer.status != 200 {
+        return Err(SignatureError::Unreachable(host_of(hub).to_owned(), format!("HTTP {}", answer.status)));
+    }
+    let document: Value = serde_json::from_slice(&answer.body).map_err(|_| invalid("the Release Hub's answer is not JSON"))?;
+    let mut result = SignatureError::Missing;
+    for item in document.get("signatures").and_then(Value::as_array).into_iter().flatten().take(MAX_SIGNATURES) {
+        let checked = decoded(item, "/manifest").and_then(|manifest| {
+            let bundle = decoded(item, "/bundle")?;
+            if content_digest(&manifest)?.strip_prefix("sha256:") != Some(sha256_hex(&bundle).as_str()) {
+                return Err(invalid("the Release Hub returned another document"));
+            }
+            verify_bundle(&bundle, image, signer)?;
+            Ok(format!("sha256:{}", sha256_hex(&manifest)))
+        });
+        match checked {
+            Ok(digest) => return Ok(digest),
+            Err(error) => result = error,
+        }
+    }
+    Err(result)
+}
+
+/// The Release Hub of this installation, when it can be asked.
+fn release_hub() -> Option<String> {
+    let hub = std::env::var("FDAI_RELEASE_HUB_URL").ok()?.trim().trim_end_matches('/').to_owned();
+    fdai_contracts::loopback::is_https_or_loopback_http_url(&hub).then_some(hub)
 }
 
 fn is_digest(value: &str) -> bool {
@@ -366,6 +522,15 @@ pub async fn verify_images(
     images: &[(String, String)],
     signer: &str,
 ) -> Result<BTreeMap<String, String>, (String, SignatureError)> {
+    verify_images_with(registry, release_hub().as_deref(), images, signer).await
+}
+
+async fn verify_images_with(
+    registry: &str,
+    hub: Option<&str>,
+    images: &[(String, String)],
+    signer: &str,
+) -> Result<BTreeMap<String, String>, (String, SignatureError)> {
     let source = Registry::new(registry);
     let checks = images.iter().map(|(repository, digest)| {
         let source = &source;
@@ -373,7 +538,16 @@ pub async fn verify_images(
             let result = if !is_plain_name(registry, b":") || !is_plain_name(repository, b"/_") || !is_digest(digest) {
                 Err(invalid("the image reference is not valid"))
             } else {
-                source.check(repository, digest, signer).await
+                match (source.check(repository, digest, signer).await, hub) {
+                    (Err(SignatureError::Unreachable(host, reason)), Some(hub)) => {
+                        match check_through_hub(hub, repository, digest, signer).await {
+                            // Name the registry: an older Release Hub doesn't pass signatures on.
+                            Err(SignatureError::Unreachable(..)) => Err(SignatureError::Unreachable(host, reason)),
+                            result => result,
+                        }
+                    }
+                    (result, _) => result,
+                }
             };
             result.map(|signature| (digest.clone(), signature)).map_err(|error| (format!("{registry}/{repository}@{digest}"), error))
         }
@@ -394,8 +568,8 @@ pub async fn check_release_images(release: &str, registry: &str, images: &[Strin
         .ok_or("Each image must be written as repository@sha256:digest.")?;
     match verify_images(registry, &images, &expected_signer()).await {
         Ok(signatures) => Ok(serde_json::json!({"status": "verified", "signatures": signatures})),
-        Err((image, SignatureError::Unreachable(host))) => Err(format!(
-            "Could not read the signature of {image}: '{host}' did not answer. Allow HTTPS to this address from this machine, and start again."
+        Err((image, SignatureError::Unreachable(host, reason))) => Err(format!(
+            "Could not read the signature of {image}: '{host}' did not answer ({reason}). Allow HTTPS to this address from this machine, and start again."
         )),
         Err((image, error)) => Err(format!("{image} was refused: {error}.")),
     }

@@ -339,6 +339,19 @@
                     </div>
                   </div>
                   <p id="naming-token-error" class="field-error" role="alert" hidden></p>
+                  <div id="naming-abbr" class="naming-abbr" role="group" aria-labelledby="naming-abbr-title" aria-describedby="naming-abbr-help" hidden>
+                    <div class="naming-abbr-head">
+                      <strong id="naming-abbr-title" data-i18n="namingAbbrTitle">Resource abbreviations</strong>
+                      <button id="open-naming-abbr-btn" type="button" class="link-btn" data-i18n="namingAbbrAll">All abbreviations ▾</button>
+                    </div>
+                    <p id="naming-abbr-help" class="hint" data-i18n="namingAbbrHelp">The short word for the resource type in every name. A change here updates all names of that type.</p>
+                    <div class="naming-abbr-grid">
+                      <div class="field compact-field" data-abbr-field="subnet"><label class="field-label" for="tc-subnet" data-i18n="namingAbbrSubnet">Subnet</label><input id="tc-subnet" data-tc="subnet" type="text" maxlength="10" value="snet" autocomplete="off" spellcheck="false"></div>
+                      <div class="field compact-field" data-abbr-field="pe"><label class="field-label" for="tc-pe">Private Endpoint</label><input id="tc-pe" data-tc="pe" type="text" maxlength="10" value="pep" autocomplete="off" spellcheck="false"></div>
+                      <div class="field compact-field" data-abbr-field="psc"><label class="field-label" for="tc-psc" data-i18n="namingAbbrPsc">Private Service connection</label><input id="tc-psc" data-tc="psc" type="text" maxlength="10" value="psc" autocomplete="off" spellcheck="false"></div>
+                      <div class="field compact-field" data-abbr-field="storage"><label class="field-label" for="tc-storage" data-i18n="namingAbbrStorage">Storage account</label><input id="tc-storage" data-tc="storage" type="text" maxlength="10" value="st" autocomplete="off" spellcheck="false"></div>
+                    </div>
+                  </div>
                   <div class="org-prefix-summary">
                     <span id="org-prefix-live-summary" class="org-prefix-live-text mono-id"></span>
                     <button id="open-naming-details-btn" type="button" class="link-btn" data-i18n="openNamingDetails">Templates &amp; all resource names ▾</button>
@@ -696,14 +709,12 @@
                       </div>
                     </details>
                     <details id="naming-typecodes-disclosure" class="setup-disclosure" hidden>
-                      <summary data-i18n="namingTypeCodesTitle">Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)</summary>
+                      <summary data-i18n="namingTypeCodesTitle">All other resource abbreviations (rg, vnet, cr, psql, cae, ca, caj, log, ...)</summary>
                       <div class="naming-tc-grid">
                         <label><span>RG</span><input id="tc-rg" data-tc="rg" type="text" maxlength="10" value="rg" spellcheck="false"></label>
                         <label><span>VNet</span><input id="tc-vnet" data-tc="vnet" type="text" maxlength="10" value="vnet" spellcheck="false"></label>
-                        <label><span>Subnet</span><input id="tc-subnet" data-tc="subnet" type="text" maxlength="10" value="snet" spellcheck="false"></label>
                         <label><span>ACR</span><input id="tc-acr" data-tc="acr" type="text" maxlength="10" value="cr" spellcheck="false"></label>
                         <label><span>PostgreSQL</span><input id="tc-postgres" data-tc="postgres" type="text" maxlength="10" value="psql" spellcheck="false"></label>
-                        <label><span>Storage</span><input id="tc-storage" data-tc="storage" type="text" maxlength="10" value="st" spellcheck="false"></label>
                         <label><span>File Share</span><input id="tc-share" data-tc="share" type="text" maxlength="10" value="share" spellcheck="false"></label>
                         <label><span>AKS</span><input id="tc-aks" data-tc="aks" type="text" maxlength="10" value="aks" spellcheck="false"></label>
                         <label><span>AKS Node RG</span><input id="tc-aksnode" data-tc="aksnode" type="text" maxlength="10" value="rg" spellcheck="false"></label>
@@ -713,8 +724,6 @@
                         <label><span>Log Analytics</span><input id="tc-law" data-tc="law" type="text" maxlength="10" value="log" spellcheck="false"></label>
                         <label><span>Identity</span><input id="tc-uami" data-tc="uami" type="text" maxlength="10" value="id" spellcheck="false"></label>
                         <label><span>Entra App</span><input id="tc-entra" data-tc="entra" type="text" maxlength="10" value="app" spellcheck="false"></label>
-                        <label><span>Private EP</span><input id="tc-pe" data-tc="pe" type="text" maxlength="10" value="pep" spellcheck="false"></label>
-                        <label><span>PE Conn</span><input id="tc-psc" data-tc="psc" type="text" maxlength="10" value="psc" spellcheck="false"></label>
                         <label><span>DNS Link</span><input id="tc-dnslink" data-tc="dnslink" type="text" maxlength="10" value="link" spellcheck="false"></label>
                         <label><span>Key Vault</span><input id="tc-kv" data-tc="kv" type="text" maxlength="10" value="kv" spellcheck="false"></label>
                         <label><span>Azure OpenAI</span><input id="tc-oai" data-tc="oai" type="text" maxlength="10" value="oai" spellcheck="false"></label>

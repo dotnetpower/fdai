@@ -1970,11 +1970,7 @@ resolve_all_resource_names() {
   if [[ -n "$SUBNET_PE_OVERRIDE" ]]; then
     SUBNET_PE="$SUBNET_PE_OVERRIDE"
   elif (( use_pat )); then
-    if [[ "$RUNTIME" == "aks" ]]; then
-      SUBNET_PE="$(naming_build_hyphen subnet pe pri 80)"
-    else
-      SUBNET_PE="$(naming_build_hyphen subnet db pri 80)"
-    fi
+    SUBNET_PE="$(naming_build_hyphen subnet pe pri 80)"
   else
     SUBNET_PE="snet-fdai-pe"
   fi
@@ -3069,6 +3065,10 @@ if [[ -n "$EGRESS_MODE" ]]; then
   if [[ "$RUNTIME" == "aks" ]]; then
     fdai_net_prepare_spoke "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$AKS_SUBNET_NAME" "$VNET_AKS_PREFIX" "$SUBNET_PE" "$VNET_AKS_PE_PREFIX" "$_net_nsg"
   else
+    if _old_pe_subnet="$(fdai_net_database_named_subnet "$RG" "$RESOLVED_VNET_NAME" "$SUBNET_PE" "$VNET_PE_PREFIX")"; then
+      echo "[deploy-console-azure] Keeping the existing Private Endpoint subnet '${_old_pe_subnet}' in '${RESOLVED_VNET_NAME}'."
+      SUBNET_PE="$_old_pe_subnet"
+    fi
     fdai_net_prepare_spoke "$RG" "$RESOLVED_VNET_NAME" "$REGION" "$VNET_CIDR" "$SUBNET_ACA" "$VNET_ACA_PREFIX" "$SUBNET_PE" "$VNET_PE_PREFIX" "$_net_nsg"
   fi
   if [[ "$PREPARE_NETWORK" == "1" ]]; then

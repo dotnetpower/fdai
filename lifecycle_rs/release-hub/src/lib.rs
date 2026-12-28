@@ -6,6 +6,7 @@ pub mod hub_downloads_index;
 pub mod hub_routes;
 pub mod hub_state;
 pub mod hub_stencil_routes;
+mod image_signatures;
 mod installation_reports;
 mod key_serial;
 mod storage_http;

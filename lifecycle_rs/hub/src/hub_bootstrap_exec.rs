@@ -319,6 +319,11 @@ pub fn classify_bootstrap_failure(log_text: &str) -> FailureClassification {
     ) {
         return net_diag;
     }
+    if (handoff_tag.is_empty() || handoff_tag == "azure_provider_admin")
+        && err_lower.contains("allowbringyourownpublicipaddress")
+    {
+        return stages::public_ip_feature_failure(log_text, error_detail, handoff_cmds);
+    }
     if handoff_tag == "azure_provider_admin"
         || (handoff_tag.is_empty()
             && (lower.contains("missingsubscriptionregistration")

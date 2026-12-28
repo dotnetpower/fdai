@@ -689,6 +689,8 @@
     rbac_role_assignment_denied: ["This account cannot assign Azure roles", "이 계정은 Azure 역할을 할당할 수 없습니다"],
     entra_app_permission_denied: ["This account cannot register an Entra app", "이 계정은 Entra 앱을 등록할 수 없습니다"],
     azure_provider_registration_denied: ["This account cannot register Azure resource providers", "이 계정은 Azure 리소스 공급자를 등록할 수 없습니다"],
+    public_ip_feature_missing: ["This subscription cannot create a public IP yet", "이 구독은 아직 공인 IP를 만들 수 없습니다"],
+    image_signature_unreachable: ["The image signatures could not be read", "이미지 서명을 읽지 못했습니다"],
     azure_rg_creation_denied: ["This account cannot create the resource group", "이 계정은 리소스 그룹을 만들 수 없습니다"],
     azure_network_handoff_required: ["The hub network needs an administrator", "허브 네트워크에 관리자 작업이 필요합니다"],
     azure_private_dns_handoff_required: ["The private DNS zone needs an administrator", "프라이빗 DNS 영역에 관리자 작업이 필요합니다"],
@@ -1151,7 +1153,7 @@
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
     reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetSectionTitle: "FDAI VNet", vnetNameLabel: "FDAI VNet name", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "FDAI VNet range (CIDR, optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override.", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
-    namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Names of the resources to create", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
+    namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "All other resource abbreviations (rg, vnet, cr, psql, cae, ca, caj, log, ...)", namingAbbrTitle: "Resource abbreviations", namingAbbrAll: "All abbreviations ▾", namingAbbrHelp: "The short word for the resource type in every name. A change here updates all names of that type.", namingAbbrSubnet: "Subnet", namingAbbrPsc: "Private Service connection", namingAbbrStorage: "Storage account", namingAbbrOffer: (from, to, count) => `You changed the abbreviation "${from}" to "${to}". Use "${to}" for the other ${count} ${count === 1 ? "name" : "names"} of this type too?`, namingAbbrApply: "Use for all", namingAbbrKeep: "Only this name", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Names of the resources to create", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
     resourceGroupHelp: "Auto-generated by default and created automatically if absent. Edit anytime to use a custom or existing resource group name.",
     rgModeAuto: "Auto-created if absent", rgModeCustom: "Custom · created if absent", rgResetAuto: "Reset default",
@@ -1769,7 +1771,16 @@
     namingZoneLabel: "망 구분 코드 (선택)",
     namingPrefixLabel: "추가 접두사 (선택)",
     namingPostfixLabel: "접미사 Postfix (선택)",
-    namingTypeCodesTitle: "자원타입 코드 변경 (vnet, snet, cr, psql, st, cae, ca, caj, log 등)",
+    namingTypeCodesTitle: "그 밖의 리소스 약어 (rg, vnet, cr, psql, cae, ca, caj, log 등)",
+    namingAbbrTitle: "리소스 약어",
+    namingAbbrAll: "전체 약어 보기 ▾",
+    namingAbbrHelp: "이름에서 리소스 종류를 나타내는 짧은 단어입니다. 여기서 바꾸면 같은 종류의 이름이 모두 바뀝니다.",
+    namingAbbrSubnet: "서브넷",
+    namingAbbrPsc: "Private Service 연결",
+    namingAbbrStorage: "스토리지 계정",
+    namingAbbrOffer: (from, to, count) => `약어 "${from}"을(를) "${to}"(으)로 바꿨습니다. 같은 종류의 나머지 이름 ${count}개에도 적용할까요?`,
+    namingAbbrApply: "모두 적용",
+    namingAbbrKeep: "이 이름만",
     namingPreviewHeading: "생성될 전체 Azure 리소스 이름 미리보기 (생성 전 개별 수정 가능)",
     namingColResource: "리소스",
     namingColName: "생성될 이름",
@@ -2900,6 +2911,18 @@
     postgres: "psql", aks: "aks", aksnode: "rg", cae: "cae", ca: "ca", caj: "caj",
     law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link", kv: "kv", oai: "oai",
   };
+  // The resource names that share one abbreviation.
+  const TYPE_CODE_KEYS = {
+    subnet: ["subnet_aca", "subnet_pe", "subnet_aks"],
+    pe: ["pe_acr", "pe_key_vault", "pe_ai", "pe_file", "pe_postgres"],
+    psc: ["pe_acr_psc", "pe_key_vault_psc", "pe_file_psc", "pe_postgres_psc"],
+    dnslink: ["dns_link_acr", "dns_link_key_vault", "private_dns_link", "dns_link_postgres"],
+    storage: ["storage_account"],
+    ca: ["ca_console", "ca_operator", "ca_core", "ca_postgres"],
+    uami: ["uami_console", "uami_operator", "uami_core"],
+  };
+  let abbreviationOffer = null;
+  const keptAbbreviations = new Set();
   const MAX_LEN_BY_KEY = {
     resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
     key_vault: 24, pe_key_vault: 64, pe_key_vault_psc: 80, dns_link_key_vault: 80, ai_account: 56, pe_ai: 64,
@@ -4054,10 +4077,11 @@
     const hasVnet = isPrivate || !isAca || isSelfPg || Boolean(explicitVnet || explicitCidr || cfg.overrides.vnet);
     const row = (key, category, resource_type, label, label_ko, cafName, patName, extraOv) => {
       const ov = (extraOv && extraOv.trim()) || cfg.overrides[key] || "";
-      const name = ov || shortenResourceName(isCustom ? patName : cafName, MAX_LEN_BY_KEY[key] || 64, !UNHYPHENATED_KEYS.has(key));
+      const ruleName = shortenResourceName(isCustom ? patName : cafName, MAX_LEN_BY_KEY[key] || 64, !UNHYPHENATED_KEYS.has(key));
+      const name = ov || ruleName;
       const source = ov ? "override" : (isCustom ? "pattern" : "caf");
       return {
-        key, category, resource_type, label, label_ko, name, source,
+        key, category, resource_type, label, label_ko, name, source, rule_name: ruleName,
         max_len: MAX_LEN_BY_KEY[key] || 64,
         global_unique: GLOBAL_UNIQUE_KEYS.has(key),
         valid: validateArmNameForKey(key, name),
@@ -4074,7 +4098,7 @@
       out.push(vr);
       if (isAca) {
         out.push(row("subnet_aca", "subnet", "Microsoft.Network/virtualNetworks/subnets", "ACA infrastructure subnet", "ACA 인프라 서브넷", "snet-fdai-aca", buildFor("subnet_aca", "subnet", "subnet", "app", "pri", "", false)));
-        if (isSelfPg || isPrivate) out.push(row("subnet_pe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", buildFor("subnet_pe", "subnet", "subnet", "db", "pri", "", false)));
+        if (isSelfPg || isPrivate) out.push(row("subnet_pe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", buildFor("subnet_pe", "subnet", "subnet", "pe", "pri", "", false)));
       } else {
         out.push(row("subnet_aks", "subnet", "Microsoft.Network/virtualNetworks/subnets", "AKS node subnet", "AKS 노드 서브넷", "snet-fdai-aks", buildFor("subnet_aks", "subnet", "subnet", "aks", "pri", "", false)));
         if (isPrivate) out.push(row("subnet_pe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Private Endpoint subnet", "Private Endpoint 서브넷", "snet-fdai-pe", buildFor("subnet_pe", "subnet", "subnet", "pe", "pri", "", false)));
@@ -4796,6 +4820,71 @@
 
     host.replaceChildren(panel);
   }
+  // The new abbreviation when a manual edit changed only the abbreviation of the rule's name, else "".
+  function editedAbbreviation(ruleName, edited, code, hyphenated) {
+    if (!code) return "";
+    for (let at = ruleName.indexOf(code); at >= 0; at = ruleName.indexOf(code, at + 1)) {
+      const before = ruleName.slice(0, at);
+      const after = ruleName.slice(at + code.length);
+      if (hyphenated && (/[^-_]$/.test(before) || /^[^-_]/.test(after))) continue;
+      if (edited.length <= before.length + after.length || !edited.startsWith(before) || !edited.endsWith(after)) continue;
+      const next = edited.slice(before.length, edited.length - after.length);
+      if (next !== code && /^[a-z0-9]{1,10}$/.test(next)) return next;
+    }
+    return "";
+  }
+  function findAbbreviationOffer(key, runtimeVal, dbPlacement, regionVal) {
+    const cfg = readNamingConfigFromUi();
+    const edited = String(namingOverrides[key] || "").toLowerCase();
+    const kind = Object.keys(TYPE_CODE_KEYS).find(k => TYPE_CODE_KEYS[k].includes(key));
+    if (!kind || !edited || !hasCustomPatternInputs(cfg)) return null;
+    const rows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
+    const from = cfg.type_codes[kind] || DEFAULT_TYPE_CODES[kind];
+    const to = editedAbbreviation(rows.find(r => r.key === key)?.rule_name || "", edited, from, !UNHYPHENATED_KEYS.has(key));
+    const count = rows.filter(r => r.key !== key && TYPE_CODE_KEYS[kind].includes(r.key) && r.source !== "override").length;
+    if (!to || count === 0 || keptAbbreviations.has(`${key}:${to}`)) return null;
+    return { key, kind, from, to, count };
+  }
+  function buildAbbreviationOffer(offer, runtimeVal, dbPlacement, regionVal) {
+    const box = document.createElement("div");
+    box.className = "naming-abbr-offer";
+    box.setAttribute("role", "status");
+    const msg = document.createElement("span");
+    msg.textContent = text("namingAbbrOffer")(offer.from, offer.to, offer.count);
+    const button = (label, action) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "link-btn";
+      btn.textContent = text(label);
+      btn.addEventListener("click", () => {
+        abbreviationOffer = null;
+        action();
+        btn.blur();
+        renderTelemetryAndArch();
+        controls();
+        $("naming-preview-body")?.querySelector(`input[data-resource-key="${escapeAttrValue(offer.key)}"]`)?.focus();
+      });
+      return btn;
+    };
+    box.append(msg, button("namingAbbrApply", () => {
+      const input = $(`tc-${offer.kind}`);
+      if (input) input.value = offer.to;
+      // Names that the rule now makes are no longer manual edits.
+      for (const r of computeClientPlannedResources(runtimeVal, dbPlacement, regionVal)) {
+        if (TYPE_CODE_KEYS[offer.kind].includes(r.key) && namingOverrides[r.key] === r.rule_name) delete namingOverrides[r.key];
+      }
+    }), button("namingAbbrKeep", () => { keptAbbreviations.add(`${offer.key}:${offer.to}`); }));
+    return box;
+  }
+  function syncAbbreviationFields(rows, isCustomMode) {
+    const card = $("naming-abbr");
+    if (!card) return;
+    card.hidden = !isCustomMode;
+    qsa("[data-abbr-field]").forEach(field => {
+      const kind = field.getAttribute("data-abbr-field");
+      field.hidden = !rows.some(r => TYPE_CODE_KEYS[kind]?.includes(r.key));
+    });
+  }
   function renderNamingTableRows(rows, fixedResources, runtimeVal, dbPlacement, regionVal, fromServer, whitelistManifest) {
     const wl = whitelistManifest || lastServerPreview?.whitelist || status?.guided_profile?.network_whitelist || null;
     const epMap = (wl && wl.resource_endpoints && typeof wl.resource_endpoints === "object") ? wl.resource_endpoints : {};
@@ -4905,6 +4994,15 @@
         controls();
       });
       tdInp.appendChild(inp);
+      inp.addEventListener("change", () => {
+        tbody.querySelectorAll(".naming-abbr-offer").forEach(el => el.remove());
+        abbreviationOffer = findAbbreviationOffer(r.key, runtimeVal, dbPlacement, regionVal);
+        if (abbreviationOffer) tdInp.appendChild(buildAbbreviationOffer(abbreviationOffer, runtimeVal, dbPlacement, regionVal));
+      });
+      if (abbreviationOffer?.key === r.key) {
+        abbreviationOffer = findAbbreviationOffer(r.key, runtimeVal, dbPlacement, regionVal);
+        if (abbreviationOffer) tdInp.appendChild(buildAbbreviationOffer(abbreviationOffer, runtimeVal, dbPlacement, regionVal));
+      }
 
       const tdStat = document.createElement("td");
       tdStat.className = r.valid ? "naming-status-ok" : "naming-status-err";
@@ -4953,6 +5051,7 @@
     if ($("naming-typecodes-disclosure")) $("naming-typecodes-disclosure").hidden = !isCustomMode;
     if ($("naming-reset-overrides")) $("naming-reset-overrides").hidden = Object.keys(cfg.overrides).length === 0;
     const rows = computeClientPlannedResources(runtimeVal, dbPlacement, regionVal);
+    syncAbbreviationFields(rows, isCustomMode);
     const rgRow = rows.find(r => r.key === "resource_group");
     if (rgRow && $("resource-group")) {
       const autoDefault = computeDefaultResourceGroup(runtimeVal, regionVal);
@@ -8171,6 +8270,12 @@
       }
     }, listenerOpts);
   }
+  if ($("open-naming-abbr-btn")) {
+    $("open-naming-abbr-btn").addEventListener("click", () => {
+      for (const id of ["naming-disclosure", "naming-typecodes-disclosure"]) if ($(id)) $(id).open = true;
+      $("naming-typecodes-disclosure")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }, listenerOpts);
+  }
   function applyNamingPreset(preset) {
     namingTouched = true;
     namingPresetState = preset;
@@ -8255,7 +8360,8 @@
         ($("naming-zone")?.value || "").trim() ||
         ($("naming-prefix")?.value || "").trim() ||
         ($("naming-postfix")?.value || "").trim() ||
-        Array.from(qsa("input[data-tpl]")).some(i => i.value.trim())
+        Array.from(qsa("input[data-tpl]")).some(i => i.value.trim()) ||
+        Object.keys(readNamingConfigFromUi().type_codes).length
       );
       if (hasAnyCustom) {
         const rCust = qs('input[name="naming-mode"][value="custom"]');
