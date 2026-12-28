@@ -9,9 +9,11 @@ use super::resume::RetainedExecutionPlan;
 use super::*;
 use crate::hub_bootstrap_egress::{
     network_gate, network_test_status, parse_network_checks, run_network_check, NetworkCheck,
-    NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_TIMEOUT_SECS,
+    NetworkTestRecord, NetworkTestScope, NETWORK_CHECK_PREFIX, NETWORK_CHECK_TIMEOUT_SECS,
 };
-use crate::hub_bootstrap_exec::{redact_log_secrets, run_exec_spec_observed, ExecTimeouts, LineObserver};
+use crate::hub_bootstrap_exec::{
+    redact_log_secrets, run_exec_spec_observed, ExecTimeouts, FailureClassification, LineObserver,
+};
 
 pub(super) const NETWORK_TEST_JOB_KIND: &str = "prepare_network";
 
@@ -60,6 +62,48 @@ impl NetworkTestProgress {
             None => return false,
         }
         true
+    }
+}
+
+/// Log lines for the checks that need attention, so the log still names them after the page moves on.
+fn finding_lines(checks: &[NetworkCheck]) -> Vec<String> {
+    checks
+        .iter()
+        .filter(|c| c.status != "pass")
+        .map(|c| format!("Network check {} ({}): {}", c.id, c.status, c.detail))
+        .collect()
+}
+
+/// Explains a failed run. The check lines are results, not errors: the "timed out" of a blocked
+/// address must not read as Azure throttling. A handoff or a real Azure error keeps its own text.
+fn diagnose(log_tail: &str, checks: &[NetworkCheck]) -> FailureClassification {
+    let errors: Vec<&str> = log_tail.lines().filter(|l| !l.contains(NETWORK_CHECK_PREFIX)).collect();
+    let base = classify_bootstrap_failure(&errors.join("\n"));
+    let failed: Vec<&NetworkCheck> = checks.iter().filter(|c| c.status == "fail").collect();
+    if base.category != "deployment_error" || failed.is_empty() {
+        return base;
+    }
+    let hosts: Vec<&str> = failed.iter().filter_map(|c| c.id.strip_prefix("channel:")).collect();
+    let (category, remediation, remediation_ko) = if hosts.is_empty() {
+        (
+            "network_check_problem",
+            String::from("Fix the failed checks in the test results, then test again."),
+            String::from("테스트 결과의 실패 항목을 고친 뒤 다시 테스트하세요."),
+        )
+    } else {
+        let hosts = hosts.join(", ");
+        (
+            "network_channel_blocked",
+            format!("The new VNet cannot reach these required addresses: {hosts}. Allow outbound TCP 443 from the VNet range on the hub firewall, and check that the firewall translates (SNAT) this range and sends the answers back. Then test again."),
+            format!("새 VNet에서 필수 주소에 연결하지 못했습니다: {hosts}. 허브 방화벽에서 이 VNet 대역의 아웃바운드 TCP 443을 허용하고, 방화벽이 이 대역의 주소를 변환(SNAT)하고 응답을 되돌려 보내는지 확인한 뒤 다시 테스트하세요."),
+        )
+    };
+    FailureClassification {
+        category: String::from(category),
+        retryable: true,
+        remediation,
+        remediation_ko,
+        ..base
     }
 }
 
@@ -380,7 +424,7 @@ pub(super) fn handle_prepare_network(
         let checks = parse_network_checks(&log_tail);
         let status = network_test_status(code, &egress, &checks);
         let diagnosis = (code != 0)
-            .then(|| serde_json::to_value(classify_bootstrap_failure(&log_tail)).unwrap_or(Value::Null));
+            .then(|| serde_json::to_value(diagnose(&log_tail, &checks)).unwrap_or(Value::Null));
         if let Ok(mut s) = ctx_bg.session.write() {
             let is_same_job = s.network_test.job.as_ref().is_some_and(|e| e.job_id == job_id && e.status == "running");
             if is_same_job {
@@ -402,6 +446,7 @@ pub(super) fn handle_prepare_network(
                     }
                 }
                 let vnet_cidr = s.network_test.progress.vnet_cidr.clone();
+                let findings = finding_lines(&checks);
                 s.network_test.record = Some(NetworkTestRecord {
                     fingerprint,
                     status: status.to_string(),
@@ -415,6 +460,9 @@ pub(super) fn handle_prepare_network(
                     _ => "The network test failed. Fix the failed checks and run the test again.",
                 });
                 let (level, line) = (if status == "pass" { "info" } else { "warn" }, s.message.clone());
+                for finding in findings {
+                    s.push_log("warn", NETWORK_TEST_JOB_KIND, &finding);
+                }
                 s.push_log(level, NETWORK_TEST_JOB_KIND, &line);
                 record_bootstrap_audit(&ctx_bg.hub, &format!("bootstrap_network_test_{status}"), &job_id);
             }

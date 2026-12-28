@@ -470,7 +470,7 @@ Open **`http://127.0.0.1:8021/setup`** on your PC.
 6. Select **Prepare and test network**. It creates the resource group, VNet, peering and route table, then connects to every required address from a temporary container inside the VNet. The card shows the current step and each address as soon as its result is known. The deployment reuses this network.
 7. When every channel passes, run the **Dry-run verification**, then select **Proceed to live Azure deploy** in the result card and confirm there.
 
-With `udr`, the dry run stays locked until the network test passes for the same inputs. With `nat`, the test is optional.
+With `udr`, the dry run and the installation stay locked until the network test passes for the same inputs. With `nat`, the test is optional. A new route can need a few minutes before it carries traffic, so the test tries each required address again for up to three minutes.
 
 ### 5. Confirm the result and open the Console
 

@@ -34,6 +34,7 @@ interface SetupHelpers {
   sheetHtml(sheet: unknown): string;
   buildXlsx(sheets: unknown[]): Uint8Array;
   logRowChange(shown: number[], entries: { seq: number }[]): { drop: number; add: { seq: number }[] };
+  withPageLogs(entries: { seq: number; level: string }[], pageLogs: { seq: number; level: string }[], level: string): { seq: number }[];
   bootstrapErrorMessage(code: unknown, lang: string): string | null;
   failureCategoryHint(category: unknown, lang: string): string | null;
   describeStopSummary(summary: unknown, lang: string): {
@@ -176,6 +177,17 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     expect(change([5, 6], 1, 2)).toEqual({ drop: 2, add: [1, 2] });
     expect(change([1, 2], 7, 8)).toEqual({ drop: 2, add: [7, 8] });
     expect(change([1, 2])).toEqual({ drop: 2, add: [] });
+    // A Hub line that arrives after a later message of the page redraws the log in the right order.
+    expect(change([1, 2.000001], 1, 2, 2.000001)).toEqual({ drop: 2, add: [1, 2, 2.000001] });
+    expect(change([1, 2, 2.000001], 1, 2, 2.000001, 3)).toEqual({ drop: 0, add: [3] });
+  });
+
+  it("puts the messages of the page after the Hub line that they followed", () => {
+    const hub = [{ seq: 1, level: "info" }, { seq: 2, level: "warn" }, { seq: 3, level: "info" }];
+    const own = [{ seq: 2.000001, level: "warn" }, { seq: 2.000002, level: "info" }];
+    const order = (level: string, entries = hub) => Array.from(helpers.withPageLogs(entries, own, level), e => e.seq);
+    expect(order("all")).toEqual([1, 2, 2.000001, 2.000002, 3]);
+    expect(order("warn", [hub[1]!])).toEqual([2, 2.000001]);
   });
 
   it("localizes new Bootstrap error codes and the transient_in_progress category (EN/KO)", () => {

@@ -130,7 +130,7 @@ async function fixture(
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
     setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
     setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
-    failStatus: () => { statusFails = true; }, failAction: () => { actionFails = true; },
+    failStatus: (fails = true) => { statusFails = fails; }, failAction: () => { actionFails = true; },
     reject: (message: string) => { rejection = message; },
     open: async (fragment = "") => {
       await page.goto(`${origin}/setup${fragment}`);
@@ -2326,6 +2326,36 @@ test("a failed range check stops the network test, and checks of the previous ta
   await expect(page.locator("#network-test-run")).toBeVisible();
 });
 
+test("a connection error that disappears again stays in the log", async ({ page }) => {
+  const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
+  const network_test = {
+    applies: true, required: true, can_run: true, result: null, diagnosis: null,
+    job: { job_id: "job-net", status: "running", started_at: new Date().toISOString() },
+    progress: { step: "probe", steps: ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"], checks: [] },
+  };
+  const testing = (logSeq: number) => ({ ...idle(), phase: "review", request_id: "req-net", review, network_test, log_seq: logSeq, log_count: logSeq,
+    guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
+  const line = (seq: number, message: string) => ({ seq, timestamp: new Date().toISOString(), level: "info", stage: "prepare_network", message });
+  const app = await fixture(page, testing(1));
+  app.setLogs([line(1, "Preparing the network")]);
+  await app.open();
+  const rows = page.locator("#live-console .log-row");
+  await expect(rows).toHaveCount(1);
+
+  app.failStatus();
+  await expect(page.locator("#notice")).toContainText("Cannot contact the local Hub", { timeout: 10_000 });
+  app.setLogs([line(1, "Preparing the network"), line(2, "Peering is Connected")]);
+  app.set(testing(2));
+  app.failStatus(false);
+  await expect(page.locator("#notice")).toBeHidden({ timeout: 10_000 });
+  await expect(rows).toHaveText([/Preparing the network/, /This page.*WARN Cannot contact the local Hub/, /Peering is Connected/, /This page.*connection to the Hub is back after \d+ seconds/]);
+
+  // A restarted Hub counts from 1 again. Its new lines and the messages of the page both stay readable.
+  app.setLogs([line(1, "Hub started again")]);
+  app.set(testing(1));
+  await expect(rows).toHaveText([/Cannot contact the local Hub/, /is back after/, /Hub started again/], { timeout: 10_000 });
+});
+
 test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
   const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
   const network = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;
@@ -2356,7 +2386,7 @@ test("network test creates resources only after confirmation and gates the Dry R
   await expect(page.locator("#network-test-stop")).toBeVisible();
   await expect(page.locator("#network-test-steps li")).toHaveCount(9);
   await expect(page.locator('#network-test-steps li[data-state="done"]')).toHaveCount(7);
-  await expect(page.locator('#network-test-steps li[aria-current="step"]')).toHaveText("Reach every required address from inside");
+  await expect(page.locator('#network-test-steps li[aria-current="step"]')).toHaveText("Reach every required address from inside (up to 3 minutes)");
   // The live log sits beside the running step while the test works.
   await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
   await expect(page.locator("#live-console-now")).toContainText("Reach every required address from inside");

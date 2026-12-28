@@ -196,7 +196,14 @@
     const drop = shown.findIndex(seq => seq >= entries[0].seq);
     const last = shown[shown.length - 1];
     if (drop < 0 || shown[drop] !== entries[0].seq || last > entries[entries.length - 1].seq) return all;
-    return { drop, add: entries.filter(entry => entry.seq > last) };
+    // A Hub line can arrive after a later message of this page. Only a full redraw puts it in its place.
+    const kept = shown.length - drop;
+    if (entries[kept - 1]?.seq !== last) return all;
+    return { drop, add: entries.slice(kept) };
+  }
+  // Messages of this page have a fraction as their number, so they stay after the Hub line that they followed.
+  function withPageLogs(entries, pageLogs, level) {
+    return [...entries, ...pageLogs.filter(entry => level === "all" || entry.level === level)].sort((a, b) => a.seq - b.seq);
   }
 
   function isValidVnetCidr(raw) {
@@ -908,7 +915,8 @@
     networkTestAgain: "Test again",
     networkTestPassedText: "The network is ready. Continue below.",
     networkTestResults: "Test results", networkTestResultsLive: "Results so far",
-    networkTestStep: { prepare: "Check sign-in and the resource group", hub: "Check the hub, peering permission and next hop", vnet: "Create the VNet", peering: "Connect the VNet to the hub", route: "Set the outbound route", subnets: "Create the subnets", probe: "Start a temporary container inside the VNet", channels: "Reach every required address from inside", cleanup: "Remove the temporary container" },
+    connectionRestored: seconds => `The connection to the Hub is back after ${seconds} seconds.`,
+    networkTestStep: { prepare: "Check sign-in and the resource group", hub: "Check the hub, peering permission and next hop", vnet: "Create the VNet", peering: "Connect the VNet to the hub", route: "Set the outbound route", subnets: "Create the subnets", probe: "Start a temporary container inside the VNet", channels: "Reach every required address from inside (up to 3 minutes)", cleanup: "Remove the temporary container" },
     referenceTitle: "For reference: not needed to start", referenceMark: "For reference",
     dryRunLiveHeading: "Start the live deployment", dryRunLivePreparing: "Preparing the live plan…",
     networkTestStop: "Stop the test",
@@ -1039,7 +1047,7 @@
     logSource: {
       execute: "Installation", stage: "Installation", resume: "Resume", abort: "Stop", cancel: "Stop", kill_orphan: "Stop",
       prepare_network: "Network test", network: "Network", login: "Azure sign-in", accounts: "Azure account", providers: "Resource providers",
-      install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup",
+      install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup", browser: "This page",
     },
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
@@ -1220,7 +1228,7 @@
     logSource: {
       execute: "설치", stage: "설치", resume: "이어서 설치", abort: "중단", cancel: "중단", kill_orphan: "중단",
       prepare_network: "네트워크 테스트", network: "네트워크", login: "Azure 로그인", accounts: "Azure 계정", providers: "리소스 공급자",
-      install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정",
+      install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정", browser: "이 화면",
     },
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
@@ -1435,7 +1443,8 @@
     networkTestAgain: "다시 테스트",
     networkTestPassedText: "네트워크 준비가 끝났습니다. 아래에서 계속 진행하세요.",
     networkTestResults: "테스트 결과", networkTestResultsLive: "지금까지의 결과",
-    networkTestStep: { prepare: "로그인과 리소스 그룹 확인", hub: "허브, 피어링 권한, 다음 홉 확인", vnet: "VNet 만들기", peering: "VNet을 허브에 연결", route: "아웃바운드 경로 설정", subnets: "서브넷 만들기", probe: "VNet 안에 임시 컨테이너 시작", channels: "VNet 안에서 필요한 모든 주소에 접속", cleanup: "임시 컨테이너 삭제" },
+    connectionRestored: seconds => `Hub 연결이 ${seconds}초 만에 복구되었습니다.`,
+    networkTestStep: { prepare: "로그인과 리소스 그룹 확인", hub: "허브, 피어링 권한, 다음 홉 확인", vnet: "VNet 만들기", peering: "VNet을 허브에 연결", route: "아웃바운드 경로 설정", subnets: "서브넷 만들기", probe: "VNet 안에 임시 컨테이너 시작", channels: "VNet 안에서 필요한 모든 주소에 접속 (최대 3분)", cleanup: "임시 컨테이너 삭제" },
     referenceTitle: "참고사항: 지금 하지 않아도 설치를 시작할 수 있습니다", referenceMark: "참고사항",
     dryRunLiveHeading: "실제 배포 시작", dryRunLivePreparing: "실제 배포 계획 준비 중…",
     networkTestStop: "테스트 중지",
@@ -1991,7 +2000,7 @@
     box.dataset.live = String(live);
     setText("live-console-state", text(live ? "liveLogOn" : "liveLogOff"));
     $("live-console-tail").hidden = !live;
-    const newest = lastLogs[lastLogs.length - 1];
+    const newest = hubLogs[hubLogs.length - 1];
     const ago = live && newest ? formatElapsedBetween(newest.timestamp, null) : "";
     setText("live-console-age", ago ? text("liveLogLast")(ago) : "");
     if (!live) return;
@@ -5491,10 +5500,14 @@
     if (el && el.textContent !== value) el.textContent = value;
   }
   function notice(key, detail = "") {
+    const isNew = key !== noticeKey || detail !== noticeDetail;
     noticeKey = key;
     noticeDetail = detail;
-    $("notice").textContent = detail || (key ? text(key) : "");
+    const shown = detail || (key ? text(key) : "");
+    $("notice").textContent = shown;
     $("notice").hidden = !key && !detail;
+    // The box disappears when the problem is over, and the Hub does not know about a lost connection.
+    if (isNew && shown) addPageLog("warn", shown);
   }
   function localize() {
     if (!embedded) {
@@ -6791,8 +6804,14 @@
         const data = await request("status");
         if (destroyed || version !== sessionVersion) return;
         if (!validStatus(data)) throw new Error(text("invalid"));
+        // A restarted Hub counts from 1 again, so the messages of this page move before its first line.
+        if (data.log_seq < hubLogSeq()) { hubLogs = []; pageLogs.forEach(entry => { entry.seq %= 1; }); }
         status = data; csrf = data.csrf_token; connected = true; observedAt = new Date();
         if (noticeKey === "network") notice("");
+        if (connectionLostAt) {
+          addPageLog("info", text("connectionRestored")(Math.max(1, Math.round((Date.now() - connectionLostAt) / 1000))));
+          connectionLostAt = 0;
+        }
         const serverLang = data?.guided_profile?.default_lang;
         if (!userPickedLocale && (serverLang === "en" || serverLang === "ko") && locale !== serverLang) {
           locale = serverLang;
@@ -6802,6 +6821,7 @@
         loadLiveReleasesOnce();
       } catch (error) {
         if (version !== sessionVersion) return;
+        if (connected) connectionLostAt = Date.now();
         connected = false;
         notice("network", error instanceof TypeError || error.name === "TimeoutError" ? "" : error.message);
         if (status) render();
@@ -6868,6 +6888,7 @@
   let loadedStencilProfileJson = null;
   let lastPreflight = null;
   let lastLogs = [];
+  let hubLogs = [], pageLogs = [], pageLogCount = 0, connectionLostAt = 0;
   let lastPfLogQueryKey = "";
   let lastPfRenderKey = "";
   let lastPfTargetKey = "";
@@ -7178,6 +7199,17 @@
     }
   }
 
+  const hubLogSeq = () => Math.max(Number(status?.log_seq) || 0, hubLogs[hubLogs.length - 1]?.seq || 0);
+  function addPageLog(level, message) {
+    pageLogCount += 1;
+    pageLogs = [...pageLogs, { seq: hubLogSeq() + pageLogCount / 1e6, level, stage: "browser", message, timestamp: new Date().toISOString() }].slice(-50);
+    showLogs();
+  }
+  function showLogs() {
+    const level = $("log-level-filter")?.value || "all";
+    lastLogs = withPageLogs(hubLogs, pageLogs, level);
+    renderLogRows(`${level}:${locale}`);
+  }
   async function refreshLogs(force = false) {
     const lvl = $("log-level-filter")?.value || "all";
     const queryKey = JSON.stringify([status?.phase, status?.log_seq ?? status?.log_count, lvl, locale]);
@@ -7187,8 +7219,8 @@
     try {
       const data = await request(`logs?level=${encodeURIComponent(lvl)}`);
       if (destroyed || reqSeq !== logRequestSeq) return;
-      lastLogs = (Array.isArray(data.entries) ? data.entries : []).map((e, i) => (Number.isFinite(e.seq) ? e : { ...e, seq: i + 1 }));
-      renderLogRows(`${lvl}:${locale}`);
+      hubLogs = (Array.isArray(data.entries) ? data.entries : []).map((e, i) => (Number.isFinite(e.seq) ? e : { ...e, seq: i + 1 }));
+      showLogs();
     } catch { /* ignore transient log errors */ }
   }
   function renderLogRows(viewKey) {
@@ -9034,7 +9066,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;
