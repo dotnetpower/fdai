@@ -1,10 +1,46 @@
-//! Turning a rule on or off, and the list of who did it.
+//! The rules of the operating rules screen: the list, turning one on or off, and who did it.
 
 use super::*;
 use crate::mutation_auth::{verify_mutation_actor, MutationAuthPolicy};
 use fdai_http_runtime::rule_switch::SwitchedBy;
 
-const CHANGES: &str = "/api/v1/governance/rules/changes";
+/// Every rule that can be switched, what it found, and the resources, for one subscription or all.
+pub(super) async fn api_governance_rules_index(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    RawQuery(query): RawQuery,
+) -> Response {
+    if let Err(message) = validate_auth_header_strict(&headers) {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_authorization_header", message);
+    }
+    let params = parse_query_params(query.as_deref());
+    let outcomes = fetch_live_shield_outcomes(&state, &headers).await;
+    let subscription = params.get("subscription").map(String::as_str);
+    let mut data = gov_repo::fetch_rules_index(&state.db, subscription, outcomes.as_ref()).await;
+    if state.stencil.is_watermark_free_lite() {
+        for rule in data["rules"].as_array_mut().into_iter().flatten() {
+            rule["detect_only"] = json!(true);
+        }
+    }
+    answer("/api/v1/governance/rules/index", data)
+}
+
+pub(super) async fn api_governance_reference_rules(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    if let Err(message) = validate_auth_header_strict(&headers) {
+        return refusal(StatusCode::BAD_REQUEST, "invalid_authorization_header", message);
+    }
+    answer("/api/v1/governance/rules/reference", gov_repo::fetch_reference_rules(&state.db).await)
+}
+
+fn answer(endpoint: &str, data: Value) -> Response {
+    json_no_store_response(json!({
+        "domain": "governance", "endpoint": endpoint,
+        "measurement_status": data["measurement_status"], "data": data
+    }))
+}
 
 pub(super) async fn api_governance_rule_changes(
     State(state): State<AppState>,
@@ -26,10 +62,7 @@ pub(super) async fn api_governance_rule_changes(
         param("before"),
     )
     .await;
-    json_no_store_response(json!({
-        "domain": "governance", "endpoint": CHANGES,
-        "measurement_status": data["measurement_status"], "data": data
-    }))
+    answer("/api/v1/governance/rules/changes", data)
 }
 
 pub(super) async fn api_governance_rule_activation_toggle(

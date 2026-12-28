@@ -106,6 +106,8 @@ use rules_evaluation::{
     MAX_RULE_VERIFY_REQUESTS, RULE_VERIFY_REQUESTS_KV_KEY, RULE_VERIFY_WRITE_LOCK,
     SUB_SHIELD_RULES_CACHE,
 };
+mod rules_index;
+pub use rules_index::{fetch_reference_rules, fetch_rules_index};
 mod rule_changes;
 pub use rule_changes::fetch_rule_changes;
 mod exemptions_and_gates_p1;

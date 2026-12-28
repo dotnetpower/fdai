@@ -68,7 +68,10 @@ use part2_governance_rule_detail::{
     ontology_states_payload_has_data, sync_exemption_to_core_gateway, validate_workflows_query,
 };
 mod rule_switch_routes;
-use rule_switch_routes::{api_governance_rule_activation_toggle, api_governance_rule_changes};
+use rule_switch_routes::{
+    api_governance_reference_rules, api_governance_rule_activation_toggle,
+    api_governance_rule_changes, api_governance_rules_index,
+};
 mod part3_governance_documents;
 #[allow(unused_imports)]
 use part3_governance_documents::{

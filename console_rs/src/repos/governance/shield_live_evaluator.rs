@@ -13,7 +13,7 @@ use std::collections::HashMap;
 
 pub(super) type ShieldOutcomes = HashMap<String, SubscriptionShieldLiveRuleOutcome>;
 
-const MAX_VIOLATED_SAMPLES: usize = 5;
+const MAX_VIOLATED_SAMPLES: usize = 200;
 
 /// Workload types that can carry user-assigned identities, all collected with their links.
 const IDENTITY_WORKLOAD_TYPES: &[&str] = &[

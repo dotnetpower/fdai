@@ -1809,7 +1809,7 @@ pub(super) fn build_rule_guidance_ko(
 /// Only the evaluation says that a resource complies. A resolved finding does not: it may have been
 /// closed because the resource or the rule is gone, and the same resource can have an open finding
 /// again. An open finding wins over an older evaluation result.
-const BASELINE_OUTCOMES_SQL: &str = "\
+pub(super) const BASELINE_PAIRS_SQL: &str = "\
     WITH results AS ( \
       SELECT regexp_replace(COALESCE(value->>'rule_ref', ''), '^rule:', '') AS rule_id, \
              regexp_replace(COALESCE(value->>'resource_ref', ''), '^resource:', '') AS resource_ref, \
@@ -1828,7 +1828,8 @@ const BASELINE_OUTCOMES_SQL: &str = "\
       FROM results WHERE rule_id <> '' AND resource_ref <> '' \
         AND outcome IN ('violated', 'compliant', 'abstained') \
       GROUP BY 1, 2 \
-    ) \
+    )";
+const BASELINE_OUTCOMES_SQL: &str = "\
     SELECT rule_id, \
            count(*) FILTER (WHERE outcome = 'violated'), \
            count(*) FILTER (WHERE outcome = 'compliant'), \
@@ -1861,7 +1862,7 @@ pub(super) async fn load_baseline_outcomes(
         }
     }
     let mut map: HashMap<String, BaselineRuleOutcome> = HashMap::new();
-    if let Ok(res) = db.query_single_readonly(BASELINE_OUTCOMES_SQL).await {
+    if let Ok(res) = db.query_single_readonly(&format!("{BASELINE_PAIRS_SQL} {BASELINE_OUTCOMES_SQL}")).await {
         let samples = |raw: String| -> Vec<String> {
             raw.split(',').filter(|s| !s.is_empty()).map(String::from).collect()
         };

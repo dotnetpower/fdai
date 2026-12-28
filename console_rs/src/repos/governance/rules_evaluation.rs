@@ -323,7 +323,7 @@ pub(super) fn render_subscription_shield_rule_json(
                 "compliant": o.compliant,
                 "abstained": o.abstained,
                 "total_evaluated": o.total_evaluated,
-                "sample_violated_resources": o.sample_violated_resources,
+                "sample_violated_resources": o.sample_violated_resources.iter().take(12).collect::<Vec<_>>(),
                 "observed_at_ms": o.observed_at_ms.max(0)
             }),
             finding_facts::decided_violations(

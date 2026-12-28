@@ -104,7 +104,7 @@ pub fn apply_observe_only_modes(payload: &mut Value) {
     }
 }
 
-fn provider_label(rule_id: &str, provider: &str) -> &'static str {
+pub(super) fn provider_label(rule_id: &str, provider: &str) -> &'static str {
     match provider {
         "azure_policy" => "Azure Policy",
         "defender_for_cloud" => "Defender for Cloud",

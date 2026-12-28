@@ -633,6 +633,8 @@ pub fn router() -> Router<AppState> {
             ),
         )
         .route("/api/v1/governance/rules/changes", get(api_governance_rule_changes))
+        .route("/api/v1/governance/rules/index", get(api_governance_rules_index))
+        .route("/api/v1/governance/rules/reference", get(api_governance_reference_rules))
         .route(
             "/api/v1/governance/rules/findings-summary",
             get(api_governance_rules_findings_summary),
