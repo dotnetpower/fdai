@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   buildsSince,
+  chipText,
   laneMarkers,
   layoutReleaseMap,
   mapLanes,
@@ -84,7 +85,13 @@ export function ReleaseMap({ builds, days, live, selected, focusOnOpen, visible,
     return layoutReleaseMap(days, width, [key, ...opened.filter((item) => item !== key)], closed);
   }, [days, width, opened, closed, selected]);
   const lanes = useMemo(() => mapLanes(builds), [builds]);
-  const markers = useMemo(() => laneMarkers(builds, lanes, layout), [builds, lanes, layout]);
+  const markers = useMemo(() => {
+    const context = document.createElement("canvas").getContext("2d");
+    if (!context || !plot.current) return laneMarkers(builds, lanes, layout);
+    context.font = `650 12px ${getComputedStyle(plot.current).fontFamily}`;
+    // Chips use tabular digits, which are as wide as the widest digit.
+    return laneMarkers(builds, lanes, layout, (text) => context.measureText(text.replace(/\d/g, "0")).width);
+  }, [builds, lanes, layout]);
 
   const dayOf = (build: Build) => days.find((day) => day.builds.includes(build))!.key;
   function open(key: string) {
@@ -133,6 +140,10 @@ export function ReleaseMap({ builds, days, live, selected, focusOnOpen, visible,
   const liveColumn = live ? layout.columns.find((column) => column.builds.includes(live)) : undefined;
   const boundary = live && liveColumn
     ? liveColumn.open ? layout.x[live.index]! + layout.pitch / 2 : liveColumn.x + liveColumn.width + 5 : null;
+  const liveChip = markers.find((marker) => marker.lane === 0 && marker.mark === "chip");
+  // The note on waiting releases starts after the chip of the live release, wherever that chip had room.
+  const noteLeft = boundary === null || !liveChip ? 48 : Math.max(48, liveChip.chipX + liveChip.chipWidth / 2 - boundary + 12);
+  const selectedColumn = layout.columns.find((column) => column.open && column.builds.includes(selected));
   const hover = hovered === null ? null : builds[hovered] ?? null;
   const hoverHalf = Math.min(165, width / 2);
 
@@ -146,7 +157,7 @@ export function ReleaseMap({ builds, days, live, selected, focusOnOpen, visible,
       onMouseLeave={() => setHovered(null)}>
       {width > 0 && <>
         {boundary !== null && pending > 0 && <div class="rh-map-pending" style={{ left: boundary, height: buildTop + BUILD_LANE_HEIGHT }}>
-          {width - boundary > 260 && <span>{t(`${pending} releases not promoted yet`, `아직 승격하지 않은 빌드 ${pending}개`)}</span>}
+          {width - boundary > noteLeft + 210 && <span style={{ left: noteLeft }}>{t(`${pending} releases not promoted yet`, `아직 승격하지 않은 빌드 ${pending}개`)}</span>}
         </div>}
         <svg width={width} height={height} aria-hidden="true">
           {lanes.map((channel, lane) => {
@@ -163,11 +174,11 @@ export function ReleaseMap({ builds, days, live, selected, focusOnOpen, visible,
             </g>;
           })}
         </svg>
-        {markers.map(({ build, lane, labelled, hidden, chipX }) => <button key={build.release.id} type="button" tabIndex={-1}
-          class={`rh-map-chip ${stageTone(laneName(lanes[lane]!))}${labelled ? "" : " is-mini"}`}
-          style={{ left: chipX, top: laneY(lane) }} title={`v${build.release.id}`}
+        {markers.filter(({ mark }) => mark !== "covered").map(({ build, lane, mark, hidden, chipX, chipWidth }) => <button key={build.release.id} type="button" tabIndex={-1}
+          class={`rh-map-chip ${stageTone(laneName(lanes[lane]!))}${mark === "dot" ? " is-mini" : ""}`}
+          style={{ left: chipX, top: laneY(lane), ...(mark === "chip" ? { width: chipWidth } : {}) }} title={chipText(build.release.id, hidden)}
           aria-label={`${laneName(lanes[lane]!)} v${build.release.id}${hidden ? t(`, ${hidden} more on these days`, `, 같은 기간에 ${hidden}개 더`) : ""}`}
-          onClick={() => select(build)}>{labelled ? `v${build.release.id}${hidden ? ` +${hidden}` : ""}` : ""}</button>)}
+          onClick={() => select(build)}>{mark === "chip" ? chipText(build.release.id, hidden) : ""}</button>)}
         {layout.columns.map((column) => {
           const [first, last] = [column.days[0]!, column.days[column.days.length - 1]!];
           const keys = column.days.map((day) => day.key).join(" ");
@@ -198,8 +209,8 @@ export function ReleaseMap({ builds, days, live, selected, focusOnOpen, visible,
             </button>
           </div>;
         })}
-        {layout.columns.some((column) => column.open && column.builds.includes(selected)) && <span class="rh-map-selected" aria-hidden="true"
-          style={{ left: Math.max(26, Math.min(width - 26, layout.x[selected.index]!)), top: buildTop + 3 }}>v{selected.release.id}</span>}
+        {selectedColumn && <span class="rh-map-selected" aria-hidden="true"
+          style={{ left: Math.max(selectedColumn.x + 26, Math.min(selectedColumn.x + selectedColumn.width - 26, layout.x[selected.index]!)), top: dotY + 12 }}>v{selected.release.id}</span>}
         {hover && <div class="rh-map-tip" aria-hidden="true"
           style={{ left: Math.max(hoverHalf, Math.min(width - hoverHalf, layout.x[hover.index]!)), bottom: height - buildTop + 2 }}>
           <strong>v{hover.release.id}</strong> · {formatDay(hover.publishedAt, locale)} {formatTime(hover.publishedAt, locale)}<br />
