@@ -2,7 +2,7 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: 02798054570dd9d8487281e22f434160e2e83ff2
+translation_source_sha: f651acdff9d6216460b2b308df3800cfdb0dea67
 translation_revised: 2026-12-27
 ---
 
@@ -290,6 +290,20 @@ FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관제할 대상은 
 추가하면 같은 구독의 다른 리소스 그룹을 관측합니다. 이때 **설정** > **Azure 범위**는 구독 전체가 아니라
 그 리소스 그룹만 선택된 상태로 시작합니다.
 
+여러 구독이나 여러 구독의 리소스 그룹을 고르려면 설치 마법사의 **읽기 권한을 부여할 범위**에서
+**구독과 리소스 그룹을 목록에서 선택**을 고르세요. 스크립트에서는
+`--observe-scope selected --observe-targets <구독>,<구독>/<리소스 그룹>`을 지정합니다. 최대 100개까지
+고를 수 있습니다.
+
+- 선택한 구독과 리소스 그룹에만 Core의 읽기 역할을 부여하고 읽기 전용 신원은 만들지 않습니다.
+  **설정** > **Azure 범위**도 선택한 항목으로 시작합니다.
+- 역할을 부여할 수 없는 항목이 있어도 설치는 계속되고 관리자가 실행할 명령을 출력합니다.
+- 업데이트는 이 범위를 넓히지 않습니다.
+
+Azure Container Apps에 FDAI가 이미 설치되어 있으면 마법사와 스크립트는 그 설치의 범위를 기본값으로
+사용하므로, 다시 설치해도 범위가 저절로 넓어지지 않습니다. AKS 설치에서는 기존 범위를 읽지 않으니 같은 범위를
+다시 지정하세요. 범위를 좁혀도 이미 부여된 역할은 그대로 남습니다. 필요 없는 역할은 관리자가 제거해야 합니다.
+
 **설정** > **Azure 범위**의 **모든 구독을 자동으로 관제** 옵션은 선택하지 않은 구독까지 포함할지
 정합니다. 직접 저장한 범위는 이 옵션을 켜기 전까지 그대로 유지됩니다.
 
@@ -464,10 +478,24 @@ FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을
 `AZURE_OPENAI_API_VERSION`을 설정하면, API 키를 환경 변수나 시크릿에 저장하지 않고도 스트리밍
 채팅을 사용할 수 있습니다.
 
-대상 구독에 채팅 모델이 배포된 Azure OpenAI 계정이 있으면 `deploy-console-azure.sh`가 이 작업을
-자동으로 수행합니다. 없으면 설치는 그대로 완료되고, 스크립트가 마지막 `READY` 줄 옆에 원인을 담은
-`WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만 반환합니다.
-원인을 해결한 뒤 스크립트를 다시 실행하세요.
+`deploy-console-azure.sh`가 이 작업을 자동으로 수행합니다. 대상 구독에 채팅 모델이 배포된 Azure OpenAI
+계정이 있으면 그 계정을 사용하고, 없으면 계정과 채팅 모델 하나를 만듭니다.
+
+- 모델은 리전에서 제공되고 할당량이 남은 것 중에서 고릅니다. 비용은 사용한 토큰만큼 나옵니다.
+- 배포 유형은 Global Standard이므로 설치 리전 밖의 Azure에서 요청을 처리할 수 있습니다. 데이터가
+  리전 안에 있어야 하면 `--ai-model existing`과 직접 만든 계정을 사용하세요.
+- API 키는 꺼져 있습니다. 비공개 네트워크 방식에서는 공용 접근도 끄고 Private Endpoint와
+  `privatelink.openai.azure.com` 영역을 만듭니다.
+- 새 계정은 FDAI 리소스 그룹에 만들고 태그(`fdai:component=ai-model`)를 붙입니다. 같은 구독의 다른
+  설치 환경은 이 계정을 사용하지 않습니다.
+
+계정을 만들지 않으려면 `--ai-model existing`을 지정하거나 설치 마법사에서 **기존 모델만 사용**을
+선택하세요. 계정 이름은 `--ai-account-name`으로 정할 수 있습니다.
+
+할당량이 없는 경우처럼 모델을 만들거나 연결하지 못해도 설치는 그대로 완료되고, 마지막 `READY` 줄
+옆에 원인을 담은 `WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만
+반환합니다. 원인을 해결한 뒤 스크립트를 다시 실행하세요. 모델 없이 설치한 기존 환경에서 다시
+실행해도 모델을 만듭니다.
 
 다른 구독의 계정을 쓰려면 스크립트를 실행하기 전에 `AZURE_OPENAI_ENDPOINT`를 설정하세요(필요하면
 `AZURE_OPENAI_DEPLOYMENT_NAME`도 설정합니다). 스크립트는 읽을 수 있는 모든 구독에서 해당 계정을
@@ -592,6 +620,25 @@ fdai-hub update-console --resource-group <resource-group> --yes
   `--override-lifecycle-agent` 없이는 중단하며, readback 또는 `/healthz`·`/readyz` 검증 실패 시
   업데이트된 컴포넌트를 이전 이미지로 자동 롤백합니다.
 
+### Lifecycle Agent로 업데이트
+
+Lifecycle Agent가 있는 설치는 Lifecycle Hub에서 업데이트를 받습니다. Container Apps에서 에이전트는 승인된 릴리스를
+다음 순서로 적용합니다:
+
+1. 릴리스의 모든 이미지를 확인하고 복사합니다.
+2. 릴리스의 `fdai-pg-migrator` 이미지로 데이터베이스를 마이그레이션합니다. 이때 임시 작업
+   `caj-fdai-update-migrate`를 사용합니다. 마이그레이션이 두 번 실패하면 앱을 바꾸지 않고 Hub에 실패를 보고하며,
+   로그를 읽을 수 있도록 작업을 남겨 둡니다.
+3. Core, Operator API, Console을 업데이트하고 상태를 확인합니다. 확인에 실패하면 이전 이미지로 되돌립니다.
+4. 결과를 Hub에 보고한 뒤 에이전트 자신을 업데이트합니다.
+
+AKS에서는 에이전트가 아직 데이터베이스를 마이그레이션할 수 없습니다. 마이그레이션이 들어 있는 릴리스는 거부하고
+Hub에 보고합니다. AKS에서는 대신 `update-console-azure.sh --override-lifecycle-agent`를 사용하세요.
+
+릴리스 0.6.99까지의 에이전트는 비공개 네트워크를 쓰는 Container Apps 설치에서 시작하지 못합니다. 로그에
+`health_url must use https:// or loopback`이 보이면 `update-console-azure.sh --override-lifecycle-agent`로 이후
+릴리스로 한 번 업데이트하세요. 그다음부터는 에이전트가 스스로 업데이트합니다.
+
 ### 릴리스 이미지의 서명 확인
 
 릴리스 작업 흐름은 릴리스를 게시하기 전에 각 이미지를 [Cosign](https://docs.sigstore.dev/cosign/)으로
@@ -603,6 +650,9 @@ fdai-hub update-console --resource-group <resource-group> --yes
   들어 있으므로 Cosign을 설치하지 않아도 됩니다. `fdai-hub`가 없으면 경고를 표시하고 계속합니다.
 - **복사:** 고객 레지스트리에 이미지를 복사할 때 서명도 함께 복사합니다. 그래서 고객 레지스트리를 스캔해도 서명을
   찾을 수 있습니다. 서명을 복사하지 못하면 경고를 표시하고 계속합니다.
+- **데이터베이스 이미지:** PostgreSQL을 직접 실행하는 설치는 `fdai-pgvector`를 고정된 다이제스트로 복사하고 서명도
+  함께 복사합니다. 이전에 설치한 환경에는 업데이트할 때 서명을 복사합니다. 서명이 없으면 안내를 표시하고
+  계속합니다. 다이제스트가 이미 정확한 이미지를 가리키기 때문입니다.
 - **네트워크:** `fdai-hub`를 실행하는 컴퓨터가 `crfdairh2610release.azurecr.io`와
   `crfdairh2610release.koreacentral.data.azurecr.io`에서 HTTPS로 서명을 읽습니다. 방화벽이 둘 중 하나를 막으면
   설치가 멈추고, 허용해야 하는 주소를 메시지로 알려 줍니다.
@@ -622,6 +672,10 @@ cosign verify \
 ```
 
 FDAI 릴리스 작업 흐름의 서명이 없는 이미지면 명령이 실패합니다.
+
+데이터베이스 이미지 `fdai-pgvector`도 같은 작업 흐름이 서명합니다. 허브 이미지 `fdai-release-hub`와
+`fdai-lifecycle-hub`는 다른 작업 흐름이 서명하므로, `release-hub-publish.yml` 대신 `hub-image-publish.yml`을
+사용하세요. 직접 빌드한 허브 이미지에는 서명이 없습니다.
 
 ## 배포 방식별 시작, 재시작 및 필수 보안 관제
 

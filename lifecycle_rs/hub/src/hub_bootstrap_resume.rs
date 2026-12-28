@@ -29,6 +29,9 @@ pub(super) struct RetainedExecutionPlan {
     /// Absent in checkpoints saved before the read scope was selectable; the default is unchanged.
     #[serde(default)]
     pub observe: ObserveProfile,
+    /// Absent in checkpoints saved before the installer could create an AI account.
+    #[serde(default)]
+    pub ai_model: AiModelMode,
     pub console_entra_app_id: Option<String>,
     pub console_owner_id: Option<String>,
     pub naming: NamingConvention,
@@ -75,6 +78,7 @@ impl Default for RetainedExecutionPlan {
             console_allowed_cidrs: None,
             egress: EgressProfile::default(),
             observe: ObserveProfile::default(),
+            ai_model: AiModelMode::default(),
             console_entra_app_id: None,
             console_owner_id: None,
             naming: NamingConvention::default(),
@@ -621,6 +625,7 @@ pub(super) fn handle_resume_action(
                     &plan.network_access_mode,
                     &plan.naming,
                 );
+                plan.ai_model.filter_planned(&mut plan.planned_resources);
                 if plan.naming.is_custom_active() {
                     if let Some(rg_row) = plan
                         .planned_resources
@@ -965,6 +970,7 @@ pub(super) fn plan_from_review(
         console_allowed_cidrs: net.console_allowed_cidrs,
         egress: net.egress,
         observe: ObserveProfile::from_review_target(review.get("target"), &guard.observe),
+        ai_model: AiModelMode::from_review_target(review.get("target"), guard.ai_model),
         console_entra_app_id: rev_str("console_entra_app_id").or_else(|| guard.console_entra_app_id.clone()),
         console_owner_id: rev_str("console_owner_id").or_else(|| guard.console_owner_id.clone()),
         naming: review
@@ -1049,6 +1055,7 @@ pub(super) fn exec_spec_for_plan(
             console_allowed_cidrs: plan.console_allowed_cidrs.as_deref(),
             egress: Some(&plan.egress),
             observe: Some(&plan.observe),
+            ai_model: Some(plan.ai_model),
             console_entra_app_id: plan.console_entra_app_id.as_deref(),
             console_owner_id: plan.console_owner_id.as_deref(),
             naming: Some(&plan.naming),

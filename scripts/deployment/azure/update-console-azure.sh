@@ -883,6 +883,15 @@ discover_aks() {
   return 0
 }
 
+# The image of a PostgreSQL that runs next to the Console, or nothing.
+installed_database_image() {
+  if [[ "$RUNTIME" == "aca" ]]; then
+    jq -r '[.[].properties.template.containers[]?.image // "" | select(test("/fdai-pgvector[:@]"))][0] // empty' <<<"$ACA_APPS_JSON"
+  else
+    kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null || true
+  fi
+}
+
 if [[ "$RUNTIME" == "auto" ]]; then
   if discover_aca; then
     RUNTIME="aca"
@@ -1801,7 +1810,7 @@ inspect_openai_access() {
     esac
   done
   if [[ "${#unbound[@]}" -gt 0 ]]; then
-    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Set AZURE_OPENAI_ENDPOINT and AZURE_OPENAI_DEPLOYMENT_NAME, then rerun deploy-console-azure.sh.")
+    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Rerun the installation (deploy-console-azure.sh) with its original options: it uses an existing model or creates one. To use a specific account, set AZURE_OPENAI_ENDPOINT first.")
   fi
 }
 
@@ -2132,6 +2141,10 @@ elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
     fi
   fi
   fdai_copy_image_signatures update-console-azure "$TARGET_ACR_NAME" "$SOURCE_REGISTRY" "${SIGNED_IMAGES[@]}"
+  # An update keeps the database image. An earlier installation can have copied it without its signature.
+  if [[ "$(installed_database_image)" == "${TARGET_ACR_LOGIN}/fdai-pgvector"[:@]* ]]; then
+    fdai_copy_database_image_signature update-console-azure "$RESOLVED_VERSION" "$TARGET_ACR_NAME" "$SOURCE_REGISTRY"
+  fi
 else
   # Direct anonymous pull mode
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then

@@ -412,7 +412,7 @@
                 <section class="form-group" aria-labelledby="group-network">
                   <div class="form-group-head">
                     <h3 id="group-network" data-i18n="groupNetwork">Network</h3>
-                    <p class="hint" data-i18n="groupNetworkHelp">Who can reach the Console and how outbound traffic leaves.</p>
+                    <p class="hint" data-i18n="groupNetworkHelp">The FDAI VNet, who can reach the Console and how outbound traffic leaves.</p>
                   </div>
                   <div class="form-group-body">
                 <div class="field-grid">
@@ -435,6 +435,31 @@
                         <span class="seg-card-desc" data-i18n="netModeFullPrivateDesc">Private Backends plus a private AKS API server. Requires VPN, Bastion or a peered VNet.</span>
                       </label>
                     </div>
+                    <details id="vnet-disclosure" class="setup-disclosure setup-disclosure--card">
+                      <summary>
+                        <span data-i18n="vnetSectionTitle">FDAI VNet</span>
+                        <span id="vnet-summary-value" class="disclosure-pill"></span>
+                      </summary>
+                      <div class="field-grid">
+                      <div class="field rg-field" id="vnet-name-field">
+                        <div class="rg-field-head">
+                          <label class="field-label" for="vnet-name" data-i18n="vnetNameLabel">FDAI VNet name</label>
+                          <span id="vnet-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="vnetModeAuto">Auto-created</span>
+                          <button id="vnet-reset-btn" type="button" class="link-btn rg-reset-btn" hidden data-i18n="rgResetAuto">Reset default</button>
+                        </div>
+                        <input id="vnet-name" name="vnet_name" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="vnet-help">
+                        <p id="vnet-help" class="hint" data-i18n="vnetHelp">Auto-named from your organization prefix or Microsoft CAF. Edit to override.</p>
+                      </div>
+                      <div class="field" id="vnet-cidr-field">
+                        <div class="rg-field-head">
+                          <label class="field-label" for="vnet-cidr" data-i18n="vnetCidrLabel">FDAI VNet range (CIDR, optional)</label>
+                        </div>
+                        <input id="vnet-cidr" name="vnet_cidr" type="text" maxlength="18" placeholder="10.42.0.0/24" autocomplete="off" spellcheck="false" aria-describedby="vnet-cidr-help">
+                        <p id="vnet-cidr-help" class="hint" data-i18n="vnetCidrHelp">Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.</p>
+                        <p id="vnet-error" class="field-error" role="alert" hidden></p>
+                      </div>
+                      </div>
+                    </details>
                     <div id="private-network-options" class="private-net-panel" hidden>
                       <p id="private-network-notice" class="hint private-net-notice" data-i18n="privateNetBackendsNotice">Enables ACR Premium SKU + Private Endpoints (ACR, PostgreSQL/Storage) and runs DB migrations inside the VNet.</p>
                       <div class="private-net-grid">
@@ -530,21 +555,41 @@
                     <label class="field-label" for="observe-scope" data-i18n="observeScopeLabel">Scope to grant read access</label>
                     <select id="observe-scope" name="observe_scope" aria-describedby="observe-scope-help">
                       <option value="management-group" data-i18n="observeScopeMg">Management group (default: root)</option>
+                      <option value="selected" data-i18n="observeScopeSelected">Subscriptions and resource groups that I select</option>
                       <option value="subscription" data-i18n="observeScopeSub">Installation subscription only</option>
-                      <option value="rg" data-i18n="observeScopeRg">Selected resource groups</option>
+                      <option value="rg" data-i18n="observeScopeRg">Resource groups by name</option>
                     </select>
                     <div id="observe-management-group-field" class="observe-scope-detail">
                       <label class="field-label" for="observe-management-group" data-i18n="observeMgLabel">Management group ID (optional)</label>
                       <input id="observe-management-group" name="observe_management_group" type="text" maxlength="90" placeholder="mg-platform" autocomplete="off" spellcheck="false" aria-describedby="observe-management-group-help observe-scope-error">
                       <p id="observe-management-group-help" class="hint" data-i18n="observeMgHelp">Leave empty for the root management group, which covers every subscription in the tenant.</p>
                     </div>
+                    <div id="observe-targets-field" class="observe-scope-detail" hidden>
+                      <label for="observe-target-filter" data-i18n="observeFilterLabel">Find a subscription or resource group</label>
+                      <div class="hub-picker-row">
+                        <input id="observe-target-filter" type="search" maxlength="90" autocomplete="off" spellcheck="false" aria-describedby="observe-target-status observe-scope-error">
+                        <button id="observe-search-again" type="button" class="link-btn" data-i18n="hubSearchAgain">Search again</button>
+                      </div>
+                      <div id="observe-target-list" class="observe-target-list" role="group" data-i18n-aria-label="observeListLabel" aria-label="Subscriptions and resource groups"></div>
+                      <p id="observe-target-count" class="observe-target-count" role="status"></p>
+                      <p id="observe-target-status" class="hint"></p>
+                    </div>
                     <div id="observe-resource-groups-field" class="observe-scope-detail" hidden>
                       <label class="field-label" for="observe-resource-groups" data-i18n="observeRgsLabel">Resource groups (optional)</label>
                       <input id="observe-resource-groups" name="observe_resource_groups" type="text" maxlength="4600" placeholder="rg-app, rg-data" autocomplete="off" spellcheck="false" aria-describedby="observe-resource-groups-help observe-scope-error">
                       <p id="observe-resource-groups-help" class="hint" data-i18n="observeRgsHelp">Names in the installation subscription, separated by commas. Leave empty for the FDAI resource group only.</p>
                     </div>
+                    <p id="observe-installed-note" class="hint observe-installed-note" role="status" hidden></p>
                     <p id="observe-scope-help" class="hint" data-i18n="observeScopeHelp">This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings &gt; Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.</p>
                     <p id="observe-scope-error" class="field-error" role="alert" hidden></p>
+                  </div>
+                  <div class="field field--full" id="ai-model-field">
+                    <label class="field-label" for="ai-model" data-i18n="aiModelLabel">AI model for chat</label>
+                    <select id="ai-model" name="ai_model" aria-describedby="ai-model-help">
+                      <option value="auto" data-i18n="aiModelAuto">Use an existing model, or create one (default)</option>
+                      <option value="existing" data-i18n="aiModelExisting">Use an existing model only</option>
+                    </select>
+                    <p id="ai-model-help" class="hint" data-i18n="aiModelHelp">If the subscription has no Azure OpenAI account with a chat model, the installation creates both. You pay only for the tokens you use, plus the Private Endpoint in private modes. Azure can process requests outside the installation region. If a model can't be created, the installation continues without AI chat.</p>
                   </div>
                   <div class="field field--full" id="console-owner-id-field">
                     <label class="field-label" for="console-owner-id" data-i18n="consoleOwnerIdLabel">Initial Console Owner</label>
@@ -567,25 +612,8 @@
                     <span data-i18n="optionalFieldsTitle">Optional settings</span>
                     <span id="optional-fields-pill" class="disclosure-pill"></span>
                   </summary>
-                  <p class="hint" data-i18n="optionalFieldsHelp">Tags, release version, VNet and Entra app. Every value has a default, so you can leave this section closed.</p>
+                  <p class="hint" data-i18n="optionalFieldsHelp">Tags, release version and Entra app. Every value has a default, so you can leave this section closed.</p>
                   <div class="field-grid">
-                  <div class="field rg-field" id="vnet-name-field">
-                    <div class="rg-field-head">
-                      <label class="field-label" for="vnet-name" data-i18n="vnetNameLabel">Target Virtual Network (VNet)</label>
-                      <span id="vnet-mode-badge" class="rg-mode-badge" data-mode="auto" data-i18n="vnetModeAuto">Auto-created</span>
-                      <button id="vnet-reset-btn" type="button" class="link-btn rg-reset-btn" hidden data-i18n="rgResetAuto">Reset default</button>
-                    </div>
-                    <input id="vnet-name" name="vnet_name" type="text" maxlength="64" autocomplete="off" spellcheck="false" aria-describedby="vnet-help">
-                    <p id="vnet-help" class="hint" data-i18n="vnetHelp">Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).</p>
-                  </div>
-                  <div class="field" id="vnet-cidr-field">
-                    <div class="rg-field-head">
-                      <label class="field-label" for="vnet-cidr" data-i18n="vnetCidrLabel">VNet CIDR (optional)</label>
-                    </div>
-                    <input id="vnet-cidr" name="vnet_cidr" type="text" maxlength="18" placeholder="10.42.0.0/24" autocomplete="off" spellcheck="false" aria-describedby="vnet-cidr-help">
-                    <p id="vnet-cidr-help" class="hint" data-i18n="vnetCidrHelp">Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).</p>
-                    <p id="vnet-error" class="field-error" role="alert" hidden></p>
-                  </div>
                   <div class="field" id="resource-tags-field">
                     <label class="field-label" for="resource-tags" data-i18n="resourceTagsLabel">Azure resource tags (optional)</label>
                     <input id="resource-tags" name="resource_tags" type="text" maxlength="1024" value="env=prd, service=fdai" placeholder="env=prd, service=fdai" autocomplete="off" spellcheck="false" aria-describedby="resource-tags-help">
@@ -704,6 +732,7 @@
                         <label><span>PE Conn</span><input id="tc-psc" data-tc="psc" type="text" maxlength="10" value="psc" spellcheck="false"></label>
                         <label><span>DNS Link</span><input id="tc-dnslink" data-tc="dnslink" type="text" maxlength="10" value="link" spellcheck="false"></label>
                         <label><span>Key Vault</span><input id="tc-kv" data-tc="kv" type="text" maxlength="10" value="kv" spellcheck="false"></label>
+                        <label><span>Azure OpenAI</span><input id="tc-oai" data-tc="oai" type="text" maxlength="10" value="oai" spellcheck="false"></label>
                       </div>
                     </details>
                     <p id="naming-error" class="field-error" role="alert" hidden></p>
@@ -804,6 +833,7 @@
                 <div class="rt-edition"><dt data-i18n="reviewTargetEdition">Edition &amp; artifacts</dt><dd id="review-target-edition">-</dd></div>
                 <div class="rt-time"><dt data-i18n="reviewTargetTime">Estimated time</dt><dd><span id="review-target-time">-</span><span id="review-target-time-note" class="hint"></span></dd></div>
                 <div id="review-observe-row" class="rt-observe" hidden><dt data-i18n="reviewTargetObserve">Read access</dt><dd id="review-target-observe">-</dd></div>
+                <div id="review-ai-row" class="rt-observe" hidden><dt data-i18n="reviewTargetAi">AI model for chat</dt><dd id="review-target-ai">-</dd></div>
                 <div class="rt-resources"><dt data-i18n="reviewTargetResources">Azure resources</dt><dd id="review-target-resources" class="resource-chip-list">-</dd></div>
                 <div id="review-policy-overrides-row" hidden><dt data-i18n="reviewPolicyOverrides">Azure Policy-derived deploy options</dt><dd><code id="review-policy-overrides" class="mono-id"></code><span class="hint" data-i18n="reviewPolicyOverridesHelp">These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.</span></dd></div>
               </dl>

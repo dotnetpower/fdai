@@ -1561,3 +1561,24 @@ fdai_copy_image_signatures() {
     echo "[${tag}] WARNING: ${failed} image signatures were not copied to ${target}. The images were checked before, but a scan of ${target} reports them as unsigned." >&2
   fi
 }
+
+# The database image of an installation with its own PostgreSQL. deploy_rs/k8s-postgres-statefulset.yaml, the
+# release workflow and CI use the same image.
+FDAI_PGVECTOR_PINNED_IMAGE="pgvector/pgvector:pg16@sha256:e838cd233b5941791bc946b55c6bfc7daa2eaab344941e33345e734908a940d5"
+
+# fdai_copy_database_image_signature <log tag> <release> <target registry name> <source registry>
+# Copies FDAI's signature of the database image next to that image. Its digest is pinned above, so a missing
+# signature doesn't stop anything. It only means that a scan reports the image as unsigned.
+fdai_copy_database_image_signature() {
+  local tag="$1" release="$2" target="$3" source="$4" helper="${FDAI_ENROLLMENT_HELPER:-fdai-hub}" result
+  local image="fdai-pgvector@${FDAI_PGVECTOR_PINNED_IMAGE##*@}" FDAI_IMAGE_SIGNATURES='{}'
+  if [[ "$("$helper" --help 2>/dev/null </dev/null || true)" == *verify-image-signatures* ]] &&
+    result="$("$helper" verify-image-signatures "$release" "$source" "$image" 2>/dev/null </dev/null)"; then
+    FDAI_IMAGE_SIGNATURES="$(jq -c '.signatures // {}' <<<"$result" 2>/dev/null || echo '{}')"
+  fi
+  if [[ "$(jq -r 'length' <<<"$FDAI_IMAGE_SIGNATURES")" == "0" ]]; then
+    echo "[${tag}] NOTE: no signature of the database image was copied, so a scan of ${target} reports it as unsigned."
+    return 0
+  fi
+  fdai_copy_image_signatures "$tag" "$target" "$source" "$image"
+}

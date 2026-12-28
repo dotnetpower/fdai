@@ -17,6 +17,7 @@ if [[ "${1:-}" == "--stage" ]]; then
   az_tag_args_for_component() { :; }
   fdai_kv_private_dns_zone() { echo privatelink.vaultcore.azure.net; }
   fdai_net_link_zone_to_hub() { :; }
+  openai_endpoint_needed() { return 1; }
   AZ_COMP_TAG_CLI_ARGS=() AZ_COMP_AAZ_TAG_CLI_ARGS=()
   RG=rg REGION=koreacentral SUB_ID=s SUB_HASH=abcd NETWORK_MODE=private-backends NETWORK_INTERNAL=1
   PRIVATE_DNS_MODE=auto PRIVATE_DNS_RG="" DATABASE_MODE=self-hosted PRIVATE_PG_ID=""

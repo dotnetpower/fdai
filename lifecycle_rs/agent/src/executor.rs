@@ -65,10 +65,19 @@ pub trait WorkloadExecutor: Send + Sync {
         target_images: &'a BTreeMap<String, String>,
     ) -> BoxFuture<'a, Result<String, String>>;
 
+    /// Brings the database to the schema of the release. `migrator_image` is the release's own migration
+    /// image. `None` in the result means that nothing was migrated, so no new schema revision is recorded.
     fn apply_schema_expand<'a>(
         &'a self,
         plan: &'a SignedUpgradePlan,
+        migrator_image: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<u64>, String>>;
+
+    /// Moves the agent itself to `image` after a finished update. The new agent ends this process, so nobody
+    /// waits for it. `None` means that this agent can't replace itself and keeps its version.
+    fn update_agent<'a>(&'a self, _image: &'a str) -> BoxFuture<'a, Result<Option<String>, String>> {
+        Box::pin(async { Ok(None) })
+    }
 
     /// Synchronize digest-pinned images from the signed Release source registry into the
     /// installation's local registry (e.g., customer ACR) before mutating live workloads.
@@ -343,8 +352,9 @@ impl WorkloadExecutor for KubectlExecutor {
     fn apply_schema_expand<'a>(
         &'a self,
         plan: &'a SignedUpgradePlan,
+        migrator_image: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<u64>, String>> {
-        Box::pin(run_schema_expand(self.schema_expand_bin.as_deref(), plan))
+        Box::pin(run_schema_expand(self.schema_expand_bin.as_deref(), plan, migrator_image))
     }
 
     fn apply_upgrade<'a>(
@@ -740,9 +750,19 @@ impl WorkloadExecutor for KubectlExecutor {
 }
 
 /// Runs the optional out-of-process schema-expand migrator (shared by k8s executors).
-pub(crate) async fn run_schema_expand(bin: Option<&str>, plan: &SignedUpgradePlan) -> Result<Option<u64>, String> {
+/// Without that program a release that brings a migration is refused, because new apps on an old database break.
+pub(crate) async fn run_schema_expand(
+    bin: Option<&str>,
+    plan: &SignedUpgradePlan,
+    migrator_image: Option<&str>,
+) -> Result<Option<u64>, String> {
     let Some(bin) = bin else {
-        return Ok(plan.target_schema_revision);
+        return match migrator_image {
+            Some(_) => Err(String::from(
+                "this agent can't migrate the database on Kubernetes; update this installation with update-console-azure.sh",
+            )),
+            None => Ok(None),
+        };
     };
     let mut cmd = Command::new(bin);
     cmd.arg("--target-release").arg(&plan.target_release_id);
@@ -1015,6 +1035,7 @@ impl WorkloadExecutor for InMemoryWorkloadExecutor {
     fn apply_schema_expand<'a>(
         &'a self,
         plan: &'a SignedUpgradePlan,
+        _migrator_image: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Option<u64>, String>> {
         Box::pin(async move {
             let mut g = self

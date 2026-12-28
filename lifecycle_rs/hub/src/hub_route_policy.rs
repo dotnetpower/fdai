@@ -97,6 +97,7 @@ pub const HUB_ROUTE_POLICY: &[RoutePolicyEntry] = &[
     e(Get, "/setup/api/preflight", R),
     e(Post, "/setup/api/console-owner", C),
     e(Get, "/setup/api/hub-networks", R),
+    e(Get, "/setup/api/observe-options", R),
     e(Get, "/setup/api/logs", R),
     e(Get, "/setup/api/support-log", R),
     e(Get, "/setup/api/rollback-plan", R),

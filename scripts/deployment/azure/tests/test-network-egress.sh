@@ -94,6 +94,31 @@ grep -qx 'host=hub.example.com;echo${IFS}INJECTED' <<<"$ran" || fail "the probe 
 grep -qx INJECTED <<<"$ran" && fail "the probe ran a command from the release hub address"
 echo "PASS probe host names"
 
+# A new route can need more than a minute, so the probe keeps trying. A blocked address still ends.
+mkdir -p "$T/bin"
+cat >"$T/bin/curl" <<'MOCK'
+#!/usr/bin/env bash
+host="${*: -1}"; host="${host#https://}"; host="${host%/}"; count="$PROBE_STATE/$host"
+echo x >>"$count"
+if [[ "$host" == blocked.example ]] || (( $(wc -l <"$count") < 4 )); then printf '000|'; exit 28; fi
+printf '200|1.2.3.4'
+MOCK
+printf '#!/usr/bin/env bash\nexec /bin/sleep 0.1\n' >"$T/bin/sleep"
+chmod +x "$T/bin/curl" "$T/bin/sleep"
+probe() { # probe SECONDS CHANNEL...
+  local secs="$1" state; shift; state="$(mktemp -d -p "$T")"
+  ( CHANNELS=("$@"); FDAI_PROBE_RETRY_SECS="$secs"
+    fdai_net_channels() { printf '%s\n' "${CHANNELS[@]}"; }
+    fdai_net_probe_script ) >"$T/probe.sh"
+  PROBE_STATE="$state" PATH="$T/bin:$PATH" bash "$T/probe.sh"
+}
+probe 20 '1|late.example' >"$T/p"
+grep -qx 'FDAI_PROBE|1|late.example|0|200|1.2.3.4' "$T/p" || fail "an address that answers later must pass: $(cat "$T/p")"
+probe 3 '1|blocked.example' '0|late.example' >"$T/p"
+grep -q '^FDAI_PROBE|1|blocked.example|28|' "$T/p" || fail "a blocked address must fail: $(cat "$T/p")"
+[[ "$(tail -1 "$T/p")" == FDAI_PROBE_DONE ]] || fail "the probe must end after its limit"
+echo "PASS probe waits for a new route"
+
 # A helper used before its definition fails only at run time, so compare line numbers.
 for pair in "deploy-console-azure.sh ensure_subnet_nsg_id" "deploy-lifecycle-hub-azure.sh ensure_hub_subnet_nsg_id"; do
   read -r script helper <<<"$pair"

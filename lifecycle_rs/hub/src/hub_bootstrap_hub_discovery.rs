@@ -8,7 +8,7 @@ use super::*;
 use crate::hub_bootstrap_egress::{is_private_ipv4, parse_hub_vnet_id, HubVnetRef};
 
 const RESOURCE_GRAPH_URL: &str = "/providers/Microsoft.ResourceGraph/resources?api-version=2022-10-01";
-const SEARCH_TIMEOUT_SECS: u64 = 45;
+pub(super) const SEARCH_TIMEOUT_SECS: u64 = 45;
 /// Azure returns at most 1,000 rows for each page.
 const PAGE_ROWS: usize = 1000;
 const MAX_PAGES: usize = 5;
@@ -49,7 +49,7 @@ pub(super) struct HubVnet {
     pub used_ranges: Vec<UsedRange>,
 }
 
-fn text<'a>(row: &'a Value, pointer: &str) -> &'a str {
+pub(super) fn text<'a>(row: &'a Value, pointer: &str) -> &'a str {
     row.pointer(pointer).and_then(Value::as_str).unwrap_or("").trim()
 }
 
@@ -238,12 +238,12 @@ fn failure_state(stderr: &str) -> &'static str {
     }
 }
 
-async fn query_page(subscriptions: &[String], skip_token: Option<&str>) -> Result<Value, &'static str> {
+async fn query_page(query: &str, subscriptions: &[String], skip_token: Option<&str>) -> Result<Value, &'static str> {
     let mut options = json!({"resultFormat": "objectArray", "$top": PAGE_ROWS});
     if let Some(token) = skip_token {
         options["$skipToken"] = json!(token);
     }
-    let body = json!({"subscriptions": subscriptions, "query": QUERY, "options": options}).to_string();
+    let body = json!({"subscriptions": subscriptions, "query": query, "options": options}).to_string();
     let out = tokio::process::Command::new("az")
         .args(["rest", "--method", "post", "--url", RESOURCE_GRAPH_URL, "--body", &body, "-o", "json"])
         .stdin(std::process::Stdio::null())
@@ -269,7 +269,7 @@ fn take_page(page: &Value, rows: &mut Vec<Value>) -> Result<(Option<String>, boo
 }
 
 /// Reads every page up to the bound. The flag tells that some resources are missing.
-async fn search_rows(subscriptions: &[String]) -> Result<(Vec<Value>, bool), &'static str> {
+pub(super) async fn search_rows(query: &str, subscriptions: &[String]) -> Result<(Vec<Value>, bool), &'static str> {
     if cfg!(test) || std::env::var("FDAI_DISABLE_LIVE_AZURE_PROBE").ok().as_deref() == Some("1") {
         return Err("failed");
     }
@@ -278,7 +278,7 @@ async fn search_rows(subscriptions: &[String]) -> Result<(Vec<Value>, bool), &'s
     let subscriptions = &subscriptions[..subscriptions.len().min(MAX_SUBSCRIPTIONS)];
     let mut token: Option<String> = None;
     for _ in 0..MAX_PAGES {
-        let page = query_page(subscriptions, token.as_deref()).await?;
+        let page = query_page(query, subscriptions, token.as_deref()).await?;
         let (next, cut) = take_page(&page, &mut rows)?;
         truncated |= cut;
         token = next;
@@ -289,7 +289,7 @@ async fn search_rows(subscriptions: &[String]) -> Result<(Vec<Value>, bool), &'s
     Ok((rows, true))
 }
 
-fn subscription_ids(s: &BootstrapSessionState) -> Vec<String> {
+pub(super) fn subscription_ids(s: &BootstrapSessionState) -> Vec<String> {
     accounts::known_subscriptions(s).iter().map(|r| text(r, "/id").to_string()).filter(|id| !id.is_empty()).collect()
 }
 
@@ -340,7 +340,7 @@ pub(super) async fn handle_setup_api_hub_networks(
     let result = if subscriptions.is_empty() {
         Err("not_signed_in")
     } else {
-        tokio::time::timeout(std::time::Duration::from_secs(SEARCH_TIMEOUT_SECS), search_rows(&subscriptions))
+        tokio::time::timeout(std::time::Duration::from_secs(SEARCH_TIMEOUT_SECS), search_rows(QUERY, &subscriptions))
             .await
             .unwrap_or(Err("failed"))
     };

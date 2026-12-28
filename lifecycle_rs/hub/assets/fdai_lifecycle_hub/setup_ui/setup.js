@@ -196,7 +196,14 @@
     const drop = shown.findIndex(seq => seq >= entries[0].seq);
     const last = shown[shown.length - 1];
     if (drop < 0 || shown[drop] !== entries[0].seq || last > entries[entries.length - 1].seq) return all;
-    return { drop, add: entries.filter(entry => entry.seq > last) };
+    // A Hub line can arrive after a later message of this page. Only a full redraw puts it in its place.
+    const kept = shown.length - drop;
+    if (entries[kept - 1]?.seq !== last) return all;
+    return { drop, add: entries.slice(kept) };
+  }
+  // Messages of this page have a fraction as their number, so they stay after the Hub line that they followed.
+  function withPageLogs(entries, pageLogs, level) {
+    return [...entries, ...pageLogs.filter(entry => level === "all" || entry.level === level)].sort((a, b) => a.seq - b.seq);
   }
 
   function isValidVnetCidr(raw) {
@@ -304,6 +311,10 @@
       en: "This action requires the Approver role.",
       ko: "이 작업에는 Approver 역할이 필요합니다.",
     },
+    invalid_ai_model: {
+      en: "Choose whether the installation may create an AI model.",
+      ko: "설치할 때 AI 모델을 만들지 여부를 선택하세요.",
+    },
     invalid_observe_scope: {
       en: "Choose a management group, the installation subscription, or resource groups for read access.",
       ko: "읽기 권한 범위는 관리 그룹, 설치 구독, 리소스 그룹 중에서 선택하세요.",
@@ -327,6 +338,22 @@
     too_many_observe_resource_groups: {
       en: "Enter at most 50 resource groups, or choose the installation subscription.",
       ko: "리소스 그룹은 최대 50개까지 입력할 수 있습니다. 더 많으면 설치 구독을 선택하세요.",
+    },
+    observe_targets_required: {
+      en: "Select at least one subscription or resource group.",
+      ko: "구독이나 리소스 그룹을 하나 이상 선택하세요.",
+    },
+    invalid_observe_targets: {
+      en: "A selected subscription or resource group is not valid. Select it again from the list.",
+      ko: "선택한 구독이나 리소스 그룹이 올바르지 않습니다. 목록에서 다시 선택하세요.",
+    },
+    observe_targets_require_scope: {
+      en: "Selected subscriptions and resource groups apply only when you select the scope from the list.",
+      ko: "선택한 구독과 리소스 그룹은 범위를 목록에서 선택할 때만 사용합니다.",
+    },
+    too_many_observe_targets: {
+      en: "Select at most 100 subscriptions and resource groups. For more, use whole subscriptions or a management group.",
+      ko: "구독과 리소스 그룹은 모두 합해 100개까지 선택할 수 있습니다. 더 많으면 구독 전체나 관리 그룹을 사용하세요.",
     },
     observe_scope_immutable_on_resume: {
       en: "Resume cannot change the read access scope. Edit the setup and create a new plan.",
@@ -443,6 +470,10 @@
   function observeInputError(observe) {
     const { observe_scope: scope, observe_management_group: group = "", observe_resource_groups: names = "" } = observe || {};
     if (scope === "management-group" && group && !(/^[A-Za-z0-9][A-Za-z0-9_.()-]{0,89}$/.test(group) && !group.endsWith("."))) return "invalid_observe_management_group";
+    if (scope === "selected") {
+      const count = String(observe.observe_targets || "").split(",").filter(Boolean).length;
+      return count === 0 ? "observe_targets_required" : count > 100 ? "too_many_observe_targets" : "";
+    }
     if (scope !== "rg") return "";
     const list = String(names).split(",").map(v => v.trim()).filter(Boolean);
     if (new Set(list.map(v => v.toLowerCase())).size > 50) return "too_many_observe_resource_groups";
@@ -706,7 +737,7 @@
     permStagesPassedHeading: "✓ Identity & Entra stages completed",
     loginHelp: "Microsoft browser sign-in opens on this machine. You can choose the target subscription in Step 2.",
     loginHelpOneClick: "Connect an account that is already signed in with one click. No browser opens. You can choose the target subscription in Step 2.",
-    optionalFieldsTitle: "Optional settings", optionalFieldsHelp: "Tags, release version, VNet and Entra app. Every value has a default, so you can leave this section closed.",
+    optionalFieldsTitle: "Optional settings", optionalFieldsHelp: "Tags, release version and Entra app. Every value has a default, so you can leave this section closed.",
     optionalFieldsDefault: "Default values", optionalFieldsCheck: "Check needed",
     workstationAccounts: "Accounts already signed in on this workstation", oneClickLogin: "1-click connect",
     loginHelpConnected: "Signed in with your Azure CLI account. Choose the target subscription in Step 2, or switch to another account or tenant.",
@@ -784,16 +815,42 @@
     privateDnsAuto: "Auto-create in target resource group",
     privateDnsExisting: "Reuse existing central Private DNS RG",
     privateDnsRgLabel: "Existing Private DNS resource group",
+    aiModelLabel: "AI model for chat",
+    aiModelAuto: "Use an existing model, or create one (default)",
+    aiModelExisting: "Use an existing model only",
+    aiModelHelp: "If the subscription has no Azure OpenAI account with a chat model, the installation creates both. You pay only for the tokens you use, plus the Private Endpoint in private modes. Azure can process requests outside the installation region. If a model can't be created, the installation continues without AI chat.",
     observeScopeLabel: "Scope to grant read access",
     observeScopeMg: "Management group (default: root)",
+    observeScopeSelected: "Subscriptions and resource groups that I select",
+    observeFilterLabel: "Find a subscription or resource group",
+    observeListLabel: "Subscriptions and resource groups",
+    observeCount: "Selected: {subs} whole subscription(s), {groups} resource group(s)",
+    observeShowGroups: "Resource groups ({count})",
+    observeWholeSub: "Whole subscription, also later resource groups",
+    observeInstallSub: "installation subscription",
+    observeInSub: "Included in the whole subscription",
+    observeOwnGroup: "FDAI resource group of this installation",
+    observeMissing: "Not found. Clear it if the name is wrong.",
+    observeNoGroups: "This subscription shows no resource groups to your account.",
+    observeNoMatch: "Nothing matches the search.",
+    observeSearchBusy: "Reading the resource groups of your subscriptions. This reads Azure and changes nothing.",
+    observeSearchDenied: "Your account has no permission to list resource groups. You can still select whole subscriptions.",
+    observeSearchFailed: "The resource groups could not be read. Search again, or select whole subscriptions.",
+    observeSearchPartial: "Azure returned only part of the list. Use a whole subscription if a group is missing.",
+    observeSelectedHelp: "Expand a subscription to select single resource groups.",
+    observeInstalledSame: "FDAI is already installed here. This is the scope that it uses now.",
+    observeInstalledOther: "FDAI is already installed here with another scope: {scope}. Roles that were already granted stay, also when you narrow the scope. An administrator must remove the ones you no longer need.",
+    observeInstalledUnknown: "Setup could not read whether FDAI is already installed here. If it is, check that this scope is not wider than you want.",
+    observeWhole: "whole subscription",
     observeScopeSub: "Installation subscription only",
-    observeScopeRg: "Selected resource groups",
+    observeScopeRg: "Resource groups by name",
     observeScopeHelp: "This is the most that FDAI can read. What it monitors is chosen after setup in Console Settings > Monitoring Scope. Only read roles are granted, never permission to change resources. If your account cannot grant a role, setup continues and prints the commands for your administrator.",
     observeMgLabel: "Management group ID (optional)",
     observeMgHelp: "Leave empty for the root management group, which covers every subscription in the tenant.",
     observeRgsLabel: "Resource groups (optional)",
     observeRgsHelp: "Names in the installation subscription, separated by commas. Leave empty for the FDAI resource group only.",
     reviewTargetObserve: "Read access",
+    reviewTargetAi: "AI model for chat",
     observeReviewNote: "read roles only",
     observeRootMg: "Root management group",
     observeMgNamed: "Management group",
@@ -858,7 +915,8 @@
     networkTestAgain: "Test again",
     networkTestPassedText: "The network is ready. Continue below.",
     networkTestResults: "Test results", networkTestResultsLive: "Results so far",
-    networkTestStep: { prepare: "Check sign-in and the resource group", hub: "Check the hub, peering permission and next hop", vnet: "Create the VNet", peering: "Connect the VNet to the hub", route: "Set the outbound route", subnets: "Create the subnets", probe: "Start a temporary container inside the VNet", channels: "Reach every required address from inside", cleanup: "Remove the temporary container" },
+    connectionRestored: seconds => `The connection to the Hub is back after ${seconds} seconds.`,
+    networkTestStep: { prepare: "Check sign-in and the resource group", hub: "Check the hub, peering permission and next hop", vnet: "Create the VNet", peering: "Connect the VNet to the hub", route: "Set the outbound route", subnets: "Create the subnets", probe: "Start a temporary container inside the VNet", channels: "Reach every required address from inside (up to 3 minutes)", cleanup: "Remove the temporary container" },
     referenceTitle: "For reference: not needed to start", referenceMark: "For reference",
     dryRunLiveHeading: "Start the live deployment", dryRunLivePreparing: "Preparing the live plan…",
     networkTestStop: "Stop the test",
@@ -876,7 +934,7 @@
     invalidPrivateDnsRg: "Enter a valid existing Azure resource group name for Private DNS Zones.",
     invalidAllowedCidrs: "Enter comma-separated public IPv4 CIDRs (e.g. 203.0.113.0/24). Private/VNet CIDRs (10.x, 172.16-31.x, 192.168.x) are not allowed.",
     aksPrivateCidrTooSmall: "AKS Private Endpoint mode requires a VNet CIDR of /24 or larger (e.g. 10.42.0.0/24).",
-    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetNameLabel: "Target Virtual Network (VNet)", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "VNet CIDR (optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25).", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override, or set a custom private IPv4 CIDR (/16 to /25).", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
+    reviewTechSummary: "Technical details & verification digest", railResourceGroup: "Resource group", reviewTargetVnet: "Virtual Network (VNet)", vnetAutoName: "Auto-generated", vnetAutoCidr: "Auto free /24", vnetSectionTitle: "FDAI VNet", vnetNameLabel: "FDAI VNet name", vnetModeAuto: "Auto-created", vnetModeCustom: "Custom VNet", vnetCidrLabel: "FDAI VNet range (CIDR, optional)", vnetCidrHelp: "Leave empty to auto-select a free /24, or enter a private IPv4 CIDR (/16 to /25). It is hard to change after the installation.", vnetHelp: "Auto-named from your organization prefix or Microsoft CAF. Edit to override.", invalidVnetCidr: "Enter a private IPv4 CIDR from /16 to /25 (e.g. 10.42.0.0/24).", reservedVnetCidr: "Azure reserves 172.30.0.0/16 and 172.31.0.0/16. Enter another range (e.g. 10.42.0.0/24).", vnetCidrInUse: "{cidr} is already used by VNet {vnet}, which is connected to the selected hub. Enter another range{example}.", vnetCidrInUseExample: ", for example {free}", invalidVnetName: "Use letters, digits, - _ . only (max 64).",
     orgPrefixCardTitle: "Organization (Prefix) & Resource Naming", namingBadgeCaf: "CAF Default", namingPresetsAria: "Naming convention presets", namingPresetCaf: "CAF Default", namingPresetOrg: "Org Standard", namingPresetTemplate: "Custom Template", namingEnvLabel: "Environment (optional)", openNamingDetails: "Templates & all resource names ▾", namingExportBtn: "Export JSON", namingImportBtn: "Import JSON", namingSystemShortLabel: "System short (optional)", namingDelimiterLabel: "Delimiter", delimHyphen: "Hyphen (-)", delimUnderscore: "Underscore (_)", delimNone: "None", namingTemplatesTitle: "Custom pattern templates (token order per resource category)", namingTokensLabel: "Insert token:", tplDefaultLabel: "Default resources (RG, VNet, DB, AKS, UAMI, LAW)", tplSubnetLabel: "Subnets (ACA, PE, AKS)", tplContainerAppLabel: "Container Apps & Jobs (max 32 chars)", tplAlphanumericLabel: "Alphanumeric only (ACR, Storage)", namingColLen: "Len",
     namingSectionTitle: "Resource naming convention & pre-creation name preview", namingModeCaf: "Standard CAF (default)", namingModeCustom: "Custom organization pattern", namingResetOverrides: "Reset manual edits", namingPatternHint: "Default enterprise pattern: [org]-[system]-[type]-[role]-[env]-[workload]-[mgmt]-[zone] (empty tokens omitted; hyphens stripped automatically for ACR, Storage Account, and AKS Node Pool).", namingOrgLabel: "Organization / Prefix", namingSystemLabel: "System code", namingWorkloadLabel: "Workload code", namingMgmtLabel: "Management code", namingZoneLabel: "Network zone (optional)", namingPrefixLabel: "Extra prefix (optional)", namingPostfixLabel: "Postfix (optional)", namingTypeCodesTitle: "Customize resource type codes (vnet, snet, cr, psql, st, cae, ca, caj, log, ...)", namingPreviewHeading: "Planned Azure resource names (editable before creation)", namingColResource: "Resource", namingColName: "Planned name", namingColStatus: "Check", namingColSource: "Source", reviewPlannedHeading: "Pre-creation Azure resource name confirmation", reviewPlannedHelp: "Verify every exact Azure resource name below before approving creation. These names are locked into the plan digest.", invalidNamingToken: "Use lowercase letters and digits only (prefix/postfix may include '-').", invalidPlannedNames: "One or more planned resource names violate Azure naming rules.",
     resourceGroupLabel: "Target resource group",
@@ -974,7 +1032,7 @@
     noDiagnosticLogs: "No log lines yet.",
     groupTarget: "What to deploy", groupTargetHelp: "The subscription, runtime and database.",
     groupNaming: "Names and region", groupNamingHelp: "Where the resources go and how they are named.",
-    groupNetwork: "Network", groupNetworkHelp: "Who can reach the Console and how outbound traffic leaves.",
+    groupNetwork: "Network", groupNetworkHelp: "The FDAI VNet, who can reach the Console and how outbound traffic leaves.",
     groupAccess: "Edition and access", groupAccessHelp: "What the Console offers, what it can read, and who owns it.",
     groupDetails: "Details", groupDetailsHelp: "Defaults work as they are. Open a row only when you need it.",
     liveLogTitle: "Live log", liveLogOn: "Live", liveLogOff: "Ended", liveLogFollow: "Jump to the newest line ↓",
@@ -989,7 +1047,7 @@
     logSource: {
       execute: "Installation", stage: "Installation", resume: "Resume", abort: "Stop", cancel: "Stop", kill_orphan: "Stop",
       prepare_network: "Network test", network: "Network", login: "Azure sign-in", accounts: "Azure account", providers: "Resource providers",
-      install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup",
+      install: "Installation target", checkpoint: "Saved progress", configure: "Settings", plan: "Plan", decision: "Approval", inspect: "Check", reset: "Reset", bind_hub_entra: "Entra setup", browser: "This page",
     },
     supportLogMaskNote: "Secrets are redacted and customer identifiers (subscription/tenant IDs, emails, IPs, resource names) are pseudonymized per session (e.g. sub#a1b2) so you can safely review and copy this log for troubleshooting.",
     rollbackGuide: "Rollback checklist", abortRun: "Safe abort",
@@ -1155,7 +1213,7 @@
     noDiagnosticLogs: "아직 기록된 로그가 없습니다.",
     groupTarget: "배포 대상", groupTargetHelp: "설치할 구독과 런타임, 데이터베이스를 고릅니다.",
     groupNaming: "이름과 위치", groupNamingHelp: "리소스를 만들 지역과 이름 규칙입니다.",
-    groupNetwork: "네트워크", groupNetworkHelp: "콘솔에 접속할 수 있는 범위와 아웃바운드 경로입니다.",
+    groupNetwork: "네트워크", groupNetworkHelp: "FDAI VNet, 콘솔에 접속할 수 있는 범위, 아웃바운드 경로입니다.",
     groupAccess: "에디션과 권한", groupAccessHelp: "콘솔 기능, 읽을 수 있는 범위, 첫 관리자를 정합니다.",
     groupDetails: "세부 설정", groupDetailsHelp: "기본값 그대로 설치할 수 있습니다. 필요한 항목만 펼쳐서 바꾸세요.",
     liveLogTitle: "실시간 로그", liveLogOn: "실시간", liveLogOff: "종료됨", liveLogFollow: "최신 로그로 이동 ↓",
@@ -1170,7 +1228,7 @@
     logSource: {
       execute: "설치", stage: "설치", resume: "이어서 설치", abort: "중단", cancel: "중단", kill_orphan: "중단",
       prepare_network: "네트워크 테스트", network: "네트워크", login: "Azure 로그인", accounts: "Azure 계정", providers: "리소스 공급자",
-      install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정",
+      install: "설치 대상", checkpoint: "진행 기록", configure: "설정", plan: "계획", decision: "승인", inspect: "상태 확인", reset: "초기화", bind_hub_entra: "Entra 설정", browser: "이 화면",
     },
     supportLogMaskNote: "시크릿은 제거되고 고객 식별자(구독·테넌트 ID, 이메일, IP, 리소스명)는 세션별 가명(예: sub#a1b2)으로 자동 치환됩니다. 내용을 직접 확인한 뒤 안심하고 복사해 전달할 수 있습니다.",
     rollbackGuide: "롤백 체크리스트", abortRun: "안전 중단",
@@ -1211,7 +1269,7 @@
     errorCode: "오류 코드", account: "Azure 연결", accountConnectedBadge: "연결됨", switchAccount: "다른 계정으로 로그인",
     loginHelp: "이 컴퓨터에서 Microsoft 로그인 창이 열립니다. 배포할 구독은 2단계에서 선택할 수 있습니다.",
     loginHelpOneClick: "이미 로그인된 계정은 브라우저 없이 한 번의 클릭으로 연결됩니다. 배포할 구독은 2단계에서 선택할 수 있습니다.",
-    optionalFieldsTitle: "선택 항목", optionalFieldsHelp: "VNet, 태그, 릴리스 버전, Entra 앱을 바꿀 때만 여세요. 모두 기본값이 있어 닫아 두어도 설치할 수 있습니다.",
+    optionalFieldsTitle: "선택 항목", optionalFieldsHelp: "태그, 릴리스 버전, Entra 앱을 바꿀 때만 여세요. 모두 기본값이 있어 닫아 두어도 설치할 수 있습니다.",
     optionalFieldsDefault: "기본값 사용", optionalFieldsCheck: "확인 필요",
     workstationAccounts: "이 컴퓨터에 이미 로그인된 계정", oneClickLogin: "원클릭 연결",
     loginHelpConnected: "현재 Azure CLI 계정이 연결되었습니다. 아래 2단계에서 대상 구독과 런타임을 선택해 배포하거나, 필요 시 다른 계정으로 전환하세요.",
@@ -1285,16 +1343,42 @@
     privateDnsAuto: "대상 리소스 그룹에 자동 생성",
     privateDnsExisting: "기존 중앙 Private DNS 리소스 그룹 재사용",
     privateDnsRgLabel: "기존 Private DNS 리소스 그룹",
+    aiModelLabel: "채팅에 쓸 AI 모델",
+    aiModelAuto: "기존 모델 사용, 없으면 새로 만들기 (기본값)",
+    aiModelExisting: "기존 모델만 사용",
+    aiModelHelp: "구독에 채팅 모델이 있는 Azure OpenAI 계정이 없으면 설치할 때 계정과 모델을 함께 만듭니다. 비용은 사용한 토큰만큼 나오고, 비공개 방식에서는 Private Endpoint 비용이 더해집니다. 요청은 설치 리전 밖의 Azure에서 처리될 수 있습니다. 모델을 만들지 못해도 설치는 AI 채팅 없이 계속됩니다.",
     observeScopeLabel: "읽기 권한을 부여할 범위",
     observeScopeMg: "관리 그룹 (기본값: 루트)",
+    observeScopeSelected: "구독과 리소스 그룹을 목록에서 선택",
+    observeFilterLabel: "구독 또는 리소스 그룹 찾기",
+    observeListLabel: "구독과 리소스 그룹",
+    observeCount: "선택: 구독 전체 {subs}개, 리소스 그룹 {groups}개",
+    observeShowGroups: "리소스 그룹 ({count})",
+    observeWholeSub: "구독 전체 (나중에 만든 리소스 그룹도 포함)",
+    observeInstallSub: "설치 구독",
+    observeInSub: "구독 전체에 포함됨",
+    observeOwnGroup: "이 설치의 FDAI 리소스 그룹",
+    observeMissing: "찾을 수 없습니다. 이름이 잘못되었으면 선택을 해제하세요.",
+    observeNoGroups: "현재 계정으로 볼 수 있는 리소스 그룹이 이 구독에 없습니다.",
+    observeNoMatch: "검색 결과가 없습니다.",
+    observeSearchBusy: "구독의 리소스 그룹을 읽는 중입니다. Azure를 읽기만 하고 변경하지 않습니다.",
+    observeSearchDenied: "현재 계정에 리소스 그룹을 조회할 권한이 없습니다. 구독 전체는 선택할 수 있습니다.",
+    observeSearchFailed: "리소스 그룹을 읽지 못했습니다. 다시 검색하거나 구독 전체를 선택하세요.",
+    observeSearchPartial: "Azure가 목록의 일부만 반환했습니다. 원하는 그룹이 없으면 구독 전체를 선택하세요.",
+    observeSelectedHelp: "구독을 펼치면 리소스 그룹을 하나씩 선택할 수 있습니다.",
+    observeInstalledSame: "FDAI가 이미 설치되어 있습니다. 지금 사용 중인 범위입니다.",
+    observeInstalledOther: "FDAI가 이미 다른 범위로 설치되어 있습니다: {scope}. 범위를 좁혀도 이미 부여된 역할은 그대로 남습니다. 필요 없는 역할은 관리자가 제거해야 합니다.",
+    observeInstalledUnknown: "FDAI가 이미 설치되어 있는지 확인하지 못했습니다. 설치되어 있다면 선택한 범위가 원하는 것보다 넓지 않은지 확인하세요.",
+    observeWhole: "구독 전체",
     observeScopeSub: "설치 구독만",
-    observeScopeRg: "선택한 리소스 그룹",
+    observeScopeRg: "리소스 그룹 이름 직접 입력",
     observeScopeHelp: "FDAI가 읽을 수 있는 최대 범위입니다. 실제로 관측할 대상은 설치 후 콘솔 설정 > 관제 범위에서 고릅니다. 읽기 역할만 부여하며 리소스를 변경할 권한은 부여하지 않습니다. 계정에 역할을 부여할 권한이 없어도 설치는 계속되고, 관리자가 실행할 명령이 출력됩니다.",
     observeMgLabel: "관리 그룹 ID (선택)",
     observeMgHelp: "비워 두면 테넌트의 모든 구독을 포함하는 루트 관리 그룹을 사용합니다.",
     observeRgsLabel: "리소스 그룹 (선택)",
     observeRgsHelp: "설치 구독에 있는 이름을 쉼표로 구분해 입력하세요. 비워 두면 FDAI 리소스 그룹만 사용합니다.",
     reviewTargetObserve: "읽기 권한 범위",
+    reviewTargetAi: "채팅에 쓸 AI 모델",
     observeReviewNote: "읽기 역할만",
     observeRootMg: "루트 관리 그룹",
     observeMgNamed: "관리 그룹",
@@ -1359,7 +1443,8 @@
     networkTestAgain: "다시 테스트",
     networkTestPassedText: "네트워크 준비가 끝났습니다. 아래에서 계속 진행하세요.",
     networkTestResults: "테스트 결과", networkTestResultsLive: "지금까지의 결과",
-    networkTestStep: { prepare: "로그인과 리소스 그룹 확인", hub: "허브, 피어링 권한, 다음 홉 확인", vnet: "VNet 만들기", peering: "VNet을 허브에 연결", route: "아웃바운드 경로 설정", subnets: "서브넷 만들기", probe: "VNet 안에 임시 컨테이너 시작", channels: "VNet 안에서 필요한 모든 주소에 접속", cleanup: "임시 컨테이너 삭제" },
+    connectionRestored: seconds => `Hub 연결이 ${seconds}초 만에 복구되었습니다.`,
+    networkTestStep: { prepare: "로그인과 리소스 그룹 확인", hub: "허브, 피어링 권한, 다음 홉 확인", vnet: "VNet 만들기", peering: "VNet을 허브에 연결", route: "아웃바운드 경로 설정", subnets: "서브넷 만들기", probe: "VNet 안에 임시 컨테이너 시작", channels: "VNet 안에서 필요한 모든 주소에 접속 (최대 3분)", cleanup: "임시 컨테이너 삭제" },
     referenceTitle: "참고사항: 지금 하지 않아도 설치를 시작할 수 있습니다", referenceMark: "참고사항",
     dryRunLiveHeading: "실제 배포 시작", dryRunLivePreparing: "실제 배포 계획 준비 중…",
     networkTestStop: "테스트 중지",
@@ -1381,7 +1466,8 @@
     reviewTargetVnet: "가상 네트워크 (VNet)",
     vnetAutoName: "자동 생성",
     vnetAutoCidr: "빈 /24 자동 선택",
-    vnetNameLabel: "대상 가상 네트워크 (VNet)",
+    vnetSectionTitle: "FDAI VNet",
+    vnetNameLabel: "FDAI VNet 이름",
     vnetModeAuto: "기본 자동 생성",
     vnetModeCustom: "사용자 지정 VNet",
     orgPrefixCardTitle: "조직(Prefix) · 리소스 명명 규칙",
@@ -1428,9 +1514,9 @@
     reviewPlannedHelp: "아래에 표시된 정확한 리소스 이름으로 생성됩니다. 승인 시 이 이름 목록이 계획 다이제스트에 잠금됩니다.",
     invalidNamingToken: "소문자 영문과 숫자만 입력하세요 (접두사/접미사는 '-' 허용).",
     invalidPlannedNames: "Azure 명명 규칙에 맞지 않는 리소스 이름이 있습니다.",
-    vnetCidrLabel: "VNet CIDR (선택)",
-    vnetCidrHelp: "비워 두면 빈 /24를 자동 선택하며, 필요 시 사설 IPv4 CIDR(/16~/25)을 지정합니다.",
-    vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 직접 수정하거나 사설 IPv4 CIDR(/16~/25)을 지정할 수 있습니다.",
+    vnetCidrLabel: "FDAI VNet 대역 (CIDR, 선택)",
+    vnetCidrHelp: "비워 두면 빈 /24를 자동 선택하며, 필요 시 사설 IPv4 CIDR(/16~/25)을 지정합니다. 설치한 뒤에는 바꾸기 어렵습니다.",
+    vnetHelp: "조직 Prefix 또는 Microsoft CAF 규칙으로 자동 생성됩니다. 필요하면 직접 수정하세요.",
     invalidVnetCidr: "/16~/25 사설 IPv4 CIDR을 입력하세요 (예: 10.42.0.0/24).",
     reservedVnetCidr: "172.30.0.0/16과 172.31.0.0/16은 Azure 예약 대역입니다. 다른 대역을 입력하세요 (예: 10.42.0.0/24).",
     vnetCidrInUse: "선택한 허브에 연결된 VNet {vnet}에서 이미 {cidr} 대역을 사용합니다. 다른 대역을 입력하세요{example}.",
@@ -1914,7 +2000,7 @@
     box.dataset.live = String(live);
     setText("live-console-state", text(live ? "liveLogOn" : "liveLogOff"));
     $("live-console-tail").hidden = !live;
-    const newest = lastLogs[lastLogs.length - 1];
+    const newest = hubLogs[hubLogs.length - 1];
     const ago = live && newest ? formatElapsedBetween(newest.timestamp, null) : "";
     setText("live-console-age", ago ? text("liveLogLast")(ago) : "");
     if (!live) return;
@@ -2066,6 +2152,7 @@
     const readAccess = detail.match(/^Read access: (.+) \(read roles only; the observed scope is chosen in Console Settings\)$/);
     if (readAccess) {
       const scope = readAccess[1].replace(/^root management group$/, "루트 관리 그룹").replace(/^installation subscription$/, "설치 구독")
+        .replace(/^(\d+) selected subscription\(s\), (\d+) selected resource group\(s\)$/, "선택한 구독 전체 $1개, 리소스 그룹 $2개")
         .replace(/^FDAI resource group$/, "FDAI 리소스 그룹").replace(/^management group /, "관리 그룹 ").replace(/^resource groups /, "리소스 그룹 ");
       return `읽기 권한 범위: ${scope} (읽기 역할만 부여, 관측할 대상은 콘솔 설정에서 선택)`;
     }
@@ -2476,6 +2563,22 @@
     const regShort = regionShortClient(regionVal);
     return `vnet-fdai-${rtSlug}-${regShort}`;
   }
+  // A private network needs a range that fits the company network, so the fields stay open there.
+  // Public access works with the defaults and shows them in one line.
+  function syncVnetDisclosure() {
+    const box = $("vnet-disclosure");
+    if (!box) return;
+    const invalid = Boolean(box.querySelector('[aria-invalid="true"]'));
+    const wasPrivate = box.dataset.network === "private";
+    const isPrivate = getSelectedNetworkMode() !== "public";
+    if (isPrivate) box.open = true;
+    else if (wasPrivate) box.open = invalid;
+    else if (invalid && box.dataset.attention !== "true") box.open = true;
+    box.dataset.network = isPrivate ? "private" : "public";
+    box.dataset.attention = String(invalid);
+    setText("vnet-summary-value", invalid ? text("optionalFieldsCheck") : formatVnetSummary($("vnet-name")?.value, $("vnet-cidr")?.value));
+    $("vnet-summary-value").dataset.status = invalid ? "warn" : "";
+  }
   function syncVnetFields(runtimeVal, regionVal, plannedVnetName) {
     const nameEl = $("vnet-name");
     const cidrEl = $("vnet-cidr");
@@ -2546,11 +2649,11 @@
   const DEFAULT_TYPE_CODES = {
     rg: "rg", vnet: "vnet", subnet: "snet", acr: "cr", storage: "st", share: "share",
     postgres: "psql", aks: "aks", aksnode: "rg", cae: "cae", ca: "ca", caj: "caj",
-    law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link", kv: "kv",
+    law: "log", appi: "appi", uami: "id", entra: "app", pe: "pep", psc: "psc", dnslink: "link", kv: "kv", oai: "oai",
   };
   const MAX_LEN_BY_KEY = {
     resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
-    key_vault: 24, pe_key_vault: 64, pe_key_vault_psc: 80, dns_link_key_vault: 80,
+    key_vault: 24, pe_key_vault: 64, pe_key_vault_psc: 80, dns_link_key_vault: 80, ai_account: 56, pe_ai: 64,
     vnet: 64, pe_file: 64, pe_file_psc: 80, pe_acr: 64, pe_acr_psc: 80, pe_postgres: 64, pe_postgres_psc: 80,
     subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
     private_dns_link: 80, dns_link_acr: 80, dns_link_postgres: 80,
@@ -2622,24 +2725,241 @@
   }
   // A value that belongs to another scope is not sent, so the plan never shows an unused choice.
   let observeTouched = false;
+  // Selected entries: "<subscription>" for all of it, or "<subscription>/<resource group>".
+  const observeSelected = new Set();
+  const observeOpen = new Set();
+  let observeOptions = { state: "", key: "", groups: [], truncated: false, installedState: "", installed: null };
+  let observeLookup = null;
+  let observeLookupTimer = null;
+  let observeTimerKey = "";
+  function setObserveSelected(targets) {
+    observeSelected.clear();
+    for (const target of targets || []) observeSelected.add(target);
+  }
   function getObserveInputs() {
     const scope = $("observe-scope")?.value || "management-group";
     return {
       observe_scope: scope,
       observe_management_group: scope === "management-group" ? ($("observe-management-group")?.value || "").trim() : "",
       observe_resource_groups: scope === "rg" ? ($("observe-resource-groups")?.value || "").split(",").map(v => v.trim()).filter(Boolean).join(",") : "",
+      observe_targets: scope === "selected" ? [...observeSelected].sort().join(",") : "",
     };
   }
+  function observeOptionsKey() {
+    return JSON.stringify([hubSearchKey(), ownVnetTarget().group.toLowerCase()]);
+  }
+  // The scope of the FDAI that is already installed in the target resource group.
+  function installedObserve() {
+    return observeOptions.state && observeOptions.key === observeOptionsKey() ? observeOptions.installed : null;
+  }
+  function readObserveOptions(force = false) {
+    const key = observeOptionsKey();
+    if (!connected || subscriptionOptions().length === 0 || (!force && observeOptions.key === key)) return observeLookup;
+    observeOptions = { ...observeOptions, state: "searching", key, installedState: "", installed: null };
+    const own = ownVnetTarget().group;
+    const lookup = request(`observe-options?resource_group=${encodeURIComponent(own)}`, undefined, 60000).catch(() => null).then(found => {
+      if (observeOptions.key !== key || observeLookup !== lookup) return;
+      observeOptions = {
+        state: typeof found?.state === "string" ? found.state : "failed", key, truncated: found?.truncated === true,
+        groups: Array.isArray(found?.resource_groups) ? found.resource_groups.filter(g => typeof g?.name === "string" && typeof g.subscription_id === "string") : [],
+        installedState: typeof found?.installed_state === "string" ? found.installed_state : "failed",
+        installed: found?.installed && typeof found.installed.observe_scope === "string" ? found.installed : null,
+      };
+      observeLookup = null;
+      syncObserveUi();
+      renderTelemetryAndArch();
+      controls();
+    });
+    observeLookup = lookup;
+    return lookup;
+  }
+  // A plan must not start with the default scope while the scope of the installation is still being read.
+  async function settleObserveOptions() {
+    clearTimeout(observeLookupTimer);
+    observeTimerKey = "";
+    if (!observeTouched) await readObserveOptions();
+  }
+  function scheduleObserveOptions() {
+    const key = observeOptionsKey();
+    if (observeOptions.key === key || observeTimerKey === key || !$("observe-scope-field")?.getClientRects().length) return;
+    observeTimerKey = key;
+    clearTimeout(observeLookupTimer);
+    // The resource group name can change with every typed letter.
+    observeLookupTimer = setTimeout(() => { observeTimerKey = ""; if (!destroyed) { readObserveOptions(); syncObserveUi(); } }, observeOptions.key ? 700 : 0);
+  }
+  function describeObserveTargets(targets) {
+    const bySub = new Map();
+    for (const target of targets) {
+      const [id, group] = String(target).split("/");
+      if (!bySub.has(id)) bySub.set(id, []);
+      if (group) bySub.get(id).push(group);
+    }
+    return [...bySub].map(([id, groups]) => {
+      const name = subscriptionOptions().find(item => sameText(item.id, id))?.name || id;
+      return `${name}: ${groups.length ? groups.join(", ") : text("observeWhole")}`;
+    }).join(" · ");
+  }
+  function observeCheck(target, label, note, { checked, disabled = false, mixed = false }) {
+    const row = document.createElement("label");
+    row.className = "observe-check";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.dataset.observeTarget = target;
+    box.checked = checked;
+    box.disabled = disabled;
+    box.indeterminate = mixed;
+    const words = document.createElement("span");
+    words.textContent = label;
+    if (note) {
+      const small = document.createElement("small");
+      small.textContent = note;
+      words.append(small);
+    }
+    row.append(box, words);
+    return row;
+  }
+  function observeRows() {
+    const own = { id: String(targetSubscription()?.id || "").toLowerCase(), group: ownVnetTarget().group };
+    const known = observeOptions.state === "ready";
+    const subs = subscriptionOptions().map(item => ({ id: item.id.toLowerCase(), name: item.name || item.id, listed: true, groups: [] }));
+    const at = id => subs.find(item => item.id === id) || (subs.push({ id, name: id, listed: false, groups: [] }), subs[subs.length - 1]);
+    for (const group of observeOptions.groups) at(group.subscription_id.toLowerCase()).groups.push({ name: group.name, listed: true });
+    const add = (id, name, extra) => {
+      const { groups } = at(id);
+      if (!groups.some(group => sameText(group.name, name))) groups.push({ name, listed: false, ...extra });
+    };
+    if (own.id && own.group) add(own.id, own.group, { own: true });
+    for (const target of observeSelected) {
+      const [id, group] = target.split("/");
+      if (group) add(id, group, {}); else at(id);
+    }
+    for (const sub of subs) {
+      sub.install = sub.id === own.id;
+      for (const group of sub.groups) group.own ||= sub.install && sameText(group.name, own.group);
+      sub.groups.sort((a, b) => Number(Boolean(b.own)) - Number(Boolean(a.own)) || a.name.localeCompare(b.name));
+    }
+    return { known, subs: subs.sort((a, b) => Number(b.install) - Number(a.install) || a.name.localeCompare(b.name)) };
+  }
+  function renderObserveTargets() {
+    const list = $("observe-target-list");
+    if (!list) return;
+    const { known, subs } = observeRows();
+    const filter = ($("observe-target-filter")?.value || "").trim().toLowerCase();
+    const key = JSON.stringify([locale, known, observeOptions.state, subs, filter, [...observeSelected], [...observeOpen]]);
+    const groups = [...observeSelected].filter(target => target.includes("/")).length;
+    setText("observe-target-count", observeSelected.size === 0 ? ""
+      : text("observeCount").replace("{subs}", observeSelected.size - groups).replace("{groups}", groups));
+    const message = { searching: "observeSearchBusy", no_permission: "observeSearchDenied", ready: observeOptions.truncated ? "observeSearchPartial" : "observeSelectedHelp" };
+    setText("observe-target-status", text(observeOptions.state ? message[observeOptions.state] || "observeSearchFailed" : "observeSearchBusy"));
+    $("observe-search-again").setAttribute("aria-disabled", String(observeOptions.state === "searching"));
+    if (list.dataset.key === key) return;
+    list.dataset.key = key;
+    const active = list.contains(document.activeElement) ? document.activeElement.dataset : null;
+    const { scrollTop } = list;
+    const rows = [];
+    for (const sub of subs) {
+      const subHit = !filter || sub.name.toLowerCase().includes(filter) || sub.id.includes(filter);
+      const shown = subHit ? sub.groups : sub.groups.filter(group => group.name.toLowerCase().includes(filter));
+      if (!subHit && shown.length === 0) continue;
+      const whole = observeSelected.has(sub.id);
+      const some = [...observeSelected].some(target => target.startsWith(`${sub.id}/`));
+      const open = observeOpen.has(sub.id) || (Boolean(filter) && !subHit);
+      const box = document.createElement("div");
+      box.className = "observe-sub";
+      const head = document.createElement("div");
+      head.className = "observe-sub-row";
+      const label = sub.install ? `${sub.name} (${text("observeInstallSub")})` : sub.name;
+      head.append(observeCheck(sub.id, label, !sub.listed ? text("observeMissing") : whole ? text("observeWholeSub") : sub.id, { checked: whole, mixed: some && !whole }));
+      const toggle = document.createElement("button");
+      toggle.type = "button";
+      toggle.className = "link-btn";
+      toggle.dataset.observeOpen = sub.id;
+      toggle.setAttribute("aria-expanded", String(open));
+      toggle.textContent = `${open ? "▾" : "▸"} ${text("observeShowGroups").replace("{count}", sub.groups.length)}`;
+      head.append(toggle);
+      box.append(head);
+      if (open) {
+        const inner = document.createElement("div");
+        inner.className = "observe-groups";
+        for (const group of shown) {
+          const target = `${sub.id}/${group.name}`;
+          const note = whole ? text("observeInSub") : group.own ? text("observeOwnGroup") : known && !group.listed ? text("observeMissing") : "";
+          const checked = whole || [...observeSelected].some(item => sameText(item, target));
+          inner.append(observeCheck(target, group.name, note, { checked, disabled: whole }));
+        }
+        if (shown.length === 0) {
+          const none = document.createElement("p");
+          none.className = "hint";
+          none.textContent = text(known ? "observeNoGroups" : observeOptions.state === "searching" ? "observeSearchBusy" : "observeSearchFailed");
+          inner.append(none);
+        }
+        box.append(inner);
+      }
+      rows.push(box);
+    }
+    if (rows.length === 0) {
+      const none = document.createElement("p");
+      none.className = "hint observe-sub-row";
+      none.textContent = text("observeNoMatch");
+      rows.push(none);
+    }
+    list.replaceChildren(...rows);
+    list.scrollTop = scrollTop;
+    if (active) {
+      const same = [...list.querySelectorAll("input, button")].find(node => active.observeTarget
+        ? node.dataset.observeTarget === active.observeTarget : node.dataset.observeOpen === active.observeOpen);
+      same?.focus({ preventScroll: true });
+    }
+  }
+  function toggleObserveTarget(target, on) {
+    const [id, group] = target.split("/");
+    for (const item of [...observeSelected]) {
+      // A whole subscription replaces its single groups.
+      if (sameText(item, target) || (!group && item.startsWith(`${id}/`))) observeSelected.delete(item);
+    }
+    if (on) observeSelected.add(target);
+    observeEdited();
+  }
+  function observeEdited() {
+    observeTouched = true;
+    syncObserveUi();
+    renderTelemetryAndArch();
+    controls();
+  }
+  function syncObserveNote(observe) {
+    const note = $("observe-installed-note");
+    if (!note) return;
+    const installed = installedObserve();
+    const failed = observeOptions.key === observeOptionsKey() && !["", "none", "ready"].includes(observeOptions.installedState);
+    const list = value => (Array.isArray(value) ? value : String(value || "").split(",")).map(v => v.trim().toLowerCase()).filter(Boolean).sort().join(",");
+    const same = installed && ["observe_scope", "observe_management_group", "observe_resource_groups", "observe_targets"]
+      .every(field => list(observe[field]) === list(installed[field]));
+    const message = installed
+      ? same ? text("observeInstalledSame") : text("observeInstalledOther").replace("{scope}", () => observeScopeName(installed))
+      : failed ? text("observeInstalledUnknown") : "";
+    note.hidden = !message;
+    if (note.textContent !== message) note.textContent = message;
+  }
   function syncObserveUi() {
-    const saved = status?.guided_profile || {};
+    const profile = status?.guided_profile || {};
+    scheduleObserveOptions();
     if (!observeTouched && $("observe-scope") && !document.activeElement?.closest?.("#observe-scope-field")) {
+      // A new setup starts from the scope of the FDAI that is already installed, so it never widens it.
+      const isDefault = (profile.observe_scope || "management-group") === "management-group" && !profile.observe_management_group;
+      // A plan or run of this session has an approved scope, which stays.
+      const approved = Boolean(status?.review || status?.execution) || status?.phase === "working";
+      const saved = isDefault && !approved ? installedObserve() || profile : profile;
       $("observe-scope").value = saved.observe_scope || "management-group";
       $("observe-management-group").value = saved.observe_management_group || "";
       $("observe-resource-groups").value = (saved.observe_resource_groups || []).join(", ");
+      setObserveSelected(saved.observe_targets);
     }
     const observe = getObserveInputs();
     if ($("observe-management-group-field")) $("observe-management-group-field").hidden = observe.observe_scope !== "management-group";
     if ($("observe-resource-groups-field")) $("observe-resource-groups-field").hidden = observe.observe_scope !== "rg";
+    if ($("observe-targets-field")) $("observe-targets-field").hidden = observe.observe_scope !== "selected";
+    if (observe.observe_scope === "selected") renderObserveTargets();
+    syncObserveNote(observe);
     const error = observeInputError(observe);
     if ($("observe-scope-error")) {
       $("observe-scope-error").hidden = !error;
@@ -2649,13 +2969,25 @@
     $("observe-resource-groups")?.setAttribute("aria-invalid", String(/resource_groups/.test(error)));
     return error;
   }
-  function formatObserveScope(source) {
+  let aiModelTouched = false;
+  function getAiModelInput() {
+    return $("ai-model")?.value === "existing" ? "existing" : "auto";
+  }
+  function syncAiModelUi() {
+    if ($("ai-model") && !aiModelTouched && document.activeElement !== $("ai-model")) {
+      $("ai-model").value = status?.guided_profile?.ai_model || "auto";
+    }
+  }
+  function observeScopeName(source) {
     const names = source.observe_resource_groups || [];
-    const scope = {
+    return {
+      selected: describeObserveTargets(source.observe_targets || []),
       subscription: text("observeSub"),
       rg: names.length ? `${text("observeRgNamed")} ${names.join(", ")}` : text("observeRgOwn"),
     }[source.observe_scope] || (source.observe_management_group ? `${text("observeMgNamed")} ${source.observe_management_group}` : text("observeRootMg"));
-    return `${scope} · ${text("observeReviewNote")}`;
+  }
+  function formatObserveScope(source) {
+    return `${observeScopeName(source)} · ${text("observeReviewNote")}`;
   }
   // The field shows the signed-in person until the operator edits it. That default is not sent,
   // because the deploy script already makes the signed-in user the Owner.
@@ -2719,11 +3051,22 @@
     const accounts = Array.isArray(status?.accounts) ? status.accounts : [];
     return JSON.stringify([targetSubscription()?.id, accounts[0]?.tenant_id, accounts[0]?.user, subscriptionOptions().map(item => item.id)]);
   }
+  // The VNet of this installation. The resource group field shows the default name for a moment while the
+  // page changes to the live plan, so a name that the naming rules generate comes from the planned names.
+  function ownVnetTarget() {
+    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
+    let group = shown("resource-group");
+    if (!rgManuallyEdited && !serverCustomResourceGroup() && getSelectedInstallTarget() !== "lifecycle-hub") {
+      const rt = qs('input[name="runtime-platform"]:checked')?.value || "container-apps";
+      group = computeClientPlannedResources(rt, "", resolveActiveRegion()).find(row => row.key === "resource_group")?.name || group;
+    }
+    return { group, vnet: shown("vnet-name") };
+  }
   // The server leaves out the saved target VNet. This also covers names that are not saved yet.
   function hubCandidates() {
-    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
+    const own = ownVnetTarget();
     return hubSearch.vnets.filter(v => !(sameText(v.subscription_id, targetSubscription()?.id) &&
-      sameText(v.resource_group, shown("resource-group")) && sameText(v.name, shown("vnet-name"))));
+      sameText(v.resource_group, own.group) && sameText(v.name, own.vnet)));
   }
   function selectedHub() {
     const id = ($("hub-vnet-id")?.value || "").trim();
@@ -2735,8 +3078,8 @@
     const key = vnetCidrErrorKey(raw);
     const hub = key || !getEgressInputs().hub_vnet_id ? undefined : selectedHub();
     if (!hub) return key ? text(key) : "";
-    const shown = id => ($(id)?.value || $(id)?.placeholder || "").trim();
-    const own = `/subscriptions/${targetSubscription()?.id}/resourceGroups/${shown("resource-group")}/providers/Microsoft.Network/virtualNetworks/${shown("vnet-name")}`;
+    const target = ownVnetTarget();
+    const own = `/subscriptions/${targetSubscription()?.id}/resourceGroups/${target.group}/providers/Microsoft.Network/virtualNetworks/${target.vnet}`;
     const inUse = (hub.used_ranges || []).filter(range => !sameText(range.vnet_id, own));
     const hit = overlappingRange(raw, inUse);
     if (!hit) return "";
@@ -3076,6 +3419,7 @@
     const isPrivate = mode !== "public";
     const panel = $("private-network-options");
     if (panel) panel.hidden = !isPrivate;
+    syncVnetDisclosure();
     const notice = $("private-network-notice");
     if (notice) {
       const key = mode === "full-private" ? "privateNetFullNotice" : "privateNetBackendsNotice";
@@ -3127,7 +3471,7 @@
     }
   }
   const UNHYPHENATED_KEYS = new Set(["acr", "storage_account", "aks_nodepool"]);
-  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "postgres"]);
+  const GLOBAL_UNIQUE_KEYS = new Set(["acr", "storage_account", "key_vault", "ai_account", "postgres"]);
   function syncNamingFromServer() {
     const srv = status?.guided_profile?.naming;
     if (!srv || namingTouched || namingSyncedFromServer) return;
@@ -3199,7 +3543,9 @@
         return /^[a-z][a-z0-9]{0,11}$/.test(t);
       case "key_vault":
         return /^[A-Za-z](?!.*--)[A-Za-z0-9-]{1,22}[A-Za-z0-9]$/.test(t);
-      case "vnet": case "pe_file": case "pe_acr": case "pe_key_vault": case "pe_postgres":
+      case "ai_account":
+        return /^[a-z0-9][a-z0-9-]{1,54}[a-z0-9]$/.test(t);
+      case "vnet": case "pe_file": case "pe_acr": case "pe_key_vault": case "pe_ai": case "pe_postgres":
         return t.length >= (key === "vnet" ? 1 : 2) && t.length <= 64 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/.test(t);
       case "subnet_aca": case "subnet_pe": case "subnet_aks": case "pe_file_psc": case "pe_acr_psc": case "pe_key_vault_psc": case "pe_postgres_psc": case "private_dns_link": case "dns_link_acr": case "dns_link_key_vault": case "dns_link_postgres":
         return t.length >= 1 && t.length <= 80 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$/.test(t);
@@ -3376,6 +3722,11 @@
       out.push(row("pe_key_vault_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "Key Vault Private Service Connection", "Key Vault Private Service 연결", `psc-${kvRow.name}-kv`, buildFor("pe_key_vault_psc", "default", "psc", "kv", "", "", false)));
       out.push(row("dns_link_key_vault", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "Key Vault Private DNS VNet Link", "Key Vault Private DNS VNet 링크", `link-${resolvedVnet}-kv`, buildFor("dns_link_key_vault", "default", "dnslink", "kv", "", "", false)));
     }
+    if (getAiModelInput() === "auto") {
+      const aiRow = row("ai_account", "foundation", "Microsoft.CognitiveServices/accounts", "Azure OpenAI account (only if no usable one exists)", "Azure OpenAI 계정 (쓸 수 있는 계정이 없을 때만)", `oai-fdai-${regShort}${subHash ? `-${subHash}` : ""}`, buildFor("ai_account", "default", "oai", "", "", "", false));
+      out.push(aiRow);
+      if (isPrivate) out.push(row("pe_ai", "network", "Microsoft.Network/privateEndpoints", "Azure OpenAI Private Endpoint", "Azure OpenAI Private Endpoint", `pep-${aiRow.name}-ai`, buildFor("pe_ai", "default", "pe", "ai", "", "", false)));
+    }
     out.push(row("log_analytics", "observability", "Microsoft.OperationalInsights/workspaces", "Log Analytics Workspace", "Log Analytics 작업 영역", `log-fdai-console-${regShort}`, buildFor("log_analytics", "default", "law", "", "", "", false)));
     out.push(row("app_insights", "observability", "Microsoft.Insights/components", "Application Insights", "Application Insights", `appi-fdai-console-${regShort}`, buildFor("app_insights", "default", "appi", "", "", "", false)));
     if (isAca) {
@@ -3466,6 +3817,7 @@
       console_allowed_cidrs: acceptsAllowedCidrs() ? (($("console-allowed-cidrs")?.value || "").trim() || null) : null,
       ...(egressInputError(getSelectedNetworkMode(), getEgressInputs()) ? {} : getEgressInputs()),
       ...(observeInputError(getObserveInputs()) ? {} : getObserveInputs()),
+      ai_model: getAiModelInput(),
       edition: $("edition-select")?.value || "lite-observe-alert",
       hub_app_name: ($("hub-app-name")?.value || "").trim() || null,
       naming: cfg,
@@ -4258,6 +4610,7 @@
     syncVnetFields(runtimeVal, regionVal, plannedVnetName);
     syncNetworkAccessUi();
     syncObserveUi();
+    syncAiModelUi();
     const isAca = runtimeVal === "container-apps";
     const isSelfPg = dbPlacement !== "postgres-flex";
     const defaultFixed = (isAca && isSelfPg)
@@ -4441,6 +4794,7 @@
     if ($("console-edition-field")) $("console-edition-field").hidden = isHub;
     if ($("console-entra-app-id-field")) $("console-entra-app-id-field").hidden = isHub;
     if ($("observe-scope-field")) $("observe-scope-field").hidden = isHub;
+    if ($("ai-model-field")) $("ai-model-field").hidden = isHub;
     if ($("vnet-name-field")) $("vnet-name-field").hidden = false;
     if ($("vnet-cidr-field")) $("vnet-cidr-field").hidden = false;
     if ($("network-access-field")) $("network-access-field").hidden = false;
@@ -5146,10 +5500,14 @@
     if (el && el.textContent !== value) el.textContent = value;
   }
   function notice(key, detail = "") {
+    const isNew = key !== noticeKey || detail !== noticeDetail;
     noticeKey = key;
     noticeDetail = detail;
-    $("notice").textContent = detail || (key ? text(key) : "");
+    const shown = detail || (key ? text(key) : "");
+    $("notice").textContent = shown;
     $("notice").hidden = !key && !detail;
+    // The box disappears when the problem is over, and the Hub does not know about a lost connection.
+    if (isNew && shown) addPageLog("warn", shown);
   }
   function localize() {
     if (!embedded) {
@@ -5458,6 +5816,10 @@
       $("review-observe-row").hidden = !target.observe_scope;
       setText("review-target-observe", target.observe_scope ? formatObserveScope(target) : "-");
     }
+    if ($("review-ai-row")) {
+      $("review-ai-row").hidden = !target.ai_model || target.install_target === "lifecycle-hub";
+      setText("review-target-ai", text(target.ai_model === "existing" ? "aiModelExisting" : "aiModelAuto"));
+    }
     const estimate = formatTotalEstimate(target);
     setText("review-target-time", estimate.value);
     setText("review-target-time-note", estimate.note);
@@ -5648,6 +6010,7 @@
         }
       }
     }
+    scheduleObserveOptions();
     const accountSec = $("account-section");
     if (accountSec) accountSec.dataset.connected = String(hasAccounts);
     updateNavBar(phase, hasAccounts, ready);
@@ -6441,8 +6804,14 @@
         const data = await request("status");
         if (destroyed || version !== sessionVersion) return;
         if (!validStatus(data)) throw new Error(text("invalid"));
+        // A restarted Hub counts from 1 again, so the messages of this page move before its first line.
+        if (data.log_seq < hubLogSeq()) { hubLogs = []; pageLogs.forEach(entry => { entry.seq %= 1; }); }
         status = data; csrf = data.csrf_token; connected = true; observedAt = new Date();
         if (noticeKey === "network") notice("");
+        if (connectionLostAt) {
+          addPageLog("info", text("connectionRestored")(Math.max(1, Math.round((Date.now() - connectionLostAt) / 1000))));
+          connectionLostAt = 0;
+        }
         const serverLang = data?.guided_profile?.default_lang;
         if (!userPickedLocale && (serverLang === "en" || serverLang === "ko") && locale !== serverLang) {
           locale = serverLang;
@@ -6452,6 +6821,7 @@
         loadLiveReleasesOnce();
       } catch (error) {
         if (version !== sessionVersion) return;
+        if (connected) connectionLostAt = Date.now();
         connected = false;
         notice("network", error instanceof TypeError || error.name === "TimeoutError" ? "" : error.message);
         if (status) render();
@@ -6518,6 +6888,7 @@
   let loadedStencilProfileJson = null;
   let lastPreflight = null;
   let lastLogs = [];
+  let hubLogs = [], pageLogs = [], pageLogCount = 0, connectionLostAt = 0;
   let lastPfLogQueryKey = "";
   let lastPfRenderKey = "";
   let lastPfTargetKey = "";
@@ -6558,7 +6929,7 @@
       status?.guided_profile?.network_access_mode, status?.guided_profile?.egress_mode,
       status?.guided_profile?.hub_vnet_id, status?.guided_profile?.egress_next_hop_ip,
       status?.guided_profile?.observe_scope, status?.guided_profile?.observe_management_group,
-      status?.guided_profile?.observe_resource_groups,
+      status?.guided_profile?.observe_resource_groups, status?.guided_profile?.observe_targets, status?.guided_profile?.ai_model,
     ]);
     const queryKey = JSON.stringify([
       // A running job adds log lines all the time. They do not change the checks.
@@ -6828,6 +7199,17 @@
     }
   }
 
+  const hubLogSeq = () => Math.max(Number(status?.log_seq) || 0, hubLogs[hubLogs.length - 1]?.seq || 0);
+  function addPageLog(level, message) {
+    pageLogCount += 1;
+    pageLogs = [...pageLogs, { seq: hubLogSeq() + pageLogCount / 1e6, level, stage: "browser", message, timestamp: new Date().toISOString() }].slice(-50);
+    showLogs();
+  }
+  function showLogs() {
+    const level = $("log-level-filter")?.value || "all";
+    lastLogs = withPageLogs(hubLogs, pageLogs, level);
+    renderLogRows(`${level}:${locale}`);
+  }
   async function refreshLogs(force = false) {
     const lvl = $("log-level-filter")?.value || "all";
     const queryKey = JSON.stringify([status?.phase, status?.log_seq ?? status?.log_count, lvl, locale]);
@@ -6837,8 +7219,8 @@
     try {
       const data = await request(`logs?level=${encodeURIComponent(lvl)}`);
       if (destroyed || reqSeq !== logRequestSeq) return;
-      lastLogs = (Array.isArray(data.entries) ? data.entries : []).map((e, i) => (Number.isFinite(e.seq) ? e : { ...e, seq: i + 1 }));
-      renderLogRows(`${lvl}:${locale}`);
+      hubLogs = (Array.isArray(data.entries) ? data.entries : []).map((e, i) => (Number.isFinite(e.seq) ? e : { ...e, seq: i + 1 }));
+      showLogs();
     } catch { /* ignore transient log errors */ }
   }
   function renderLogRows(viewKey) {
@@ -7154,8 +7536,23 @@
     });
   }
   for (const [id, event] of [["observe-scope", "change"], ["observe-management-group", "input"], ["observe-resource-groups", "input"]]) {
-    $(id)?.addEventListener(event, () => { observeTouched = true; syncObserveUi(); renderTelemetryAndArch(); controls(); }, listenerOpts);
+    $(id)?.addEventListener(event, observeEdited, listenerOpts);
   }
+  $("observe-target-filter")?.addEventListener("input", renderObserveTargets, listenerOpts);
+  $("observe-search-again")?.addEventListener("click", () => {
+    if (observeOptions.state !== "searching") { readObserveOptions(true); syncObserveUi(); }
+  }, listenerOpts);
+  $("observe-target-list")?.addEventListener("change", event => {
+    const target = event.target?.dataset?.observeTarget;
+    if (target) toggleObserveTarget(target, event.target.checked);
+  }, listenerOpts);
+  $("observe-target-list")?.addEventListener("click", event => {
+    const id = event.target?.closest?.("[data-observe-open]")?.dataset.observeOpen;
+    if (!id) return;
+    if (event.target.closest("[aria-expanded]").getAttribute("aria-expanded") === "true") observeOpen.delete(id); else observeOpen.add(id);
+    renderObserveTargets();
+  }, listenerOpts);
+  $("ai-model")?.addEventListener("change", () => { aiModelTouched = true; renderTelemetryAndArch(); controls(); }, listenerOpts);
   if ($("stencil-profile-file")) {
     $("stencil-profile-file").addEventListener("change", async (ev) => {
       const file = ev.target?.files?.[0], stEl = $("stencil-file-status");
@@ -7783,7 +8180,6 @@
     if (attention && box.dataset.attention !== "true") box.open = true;
     box.dataset.attention = String(Boolean(attention));
     const custom = [
-      $("vnet-mode-badge")?.dataset.mode === "custom" ? "vnet-name-field" : "",
       userPickedReleaseVersion && $("release-version-select")?.value ? "release-version-field" : "",
       $("resource-tags") && $("resource-tags").value.trim() !== $("resource-tags").defaultValue.trim() ? "resource-tags-field" : "",
       $("console-entra-app-id")?.value.trim() ? "console-entra-app-id-field" : "",
@@ -7951,9 +8347,10 @@
       abortSubmit();
       return;
     }
+    await settleObserveOptions();
     const observeErr = syncObserveUi();
     if (observeErr) {
-      focusField(/resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
+      focusField(/targets/.test(observeErr) ? "observe-target-filter" : /resource_groups/.test(observeErr) ? "observe-resource-groups" : "observe-management-group");
       abortSubmit();
       return;
     }
@@ -7984,6 +8381,7 @@
       default_lang: locale,
       ...commonNetworkPayload,
       ...getObserveInputs(),
+      ai_model: getAiModelInput(),
       console_entra_app_id: consoleEntraAppId || "",
       console_owner_id: consoleOwnerId || "",
       resource_tags: tagsInputVal,
@@ -8110,6 +8508,9 @@
     // The next status sets the network mode that the Hub was started with.
     if ($("private-dns-mode")) $("private-dns-mode").value = "auto";
     if ($("observe-scope")) $("observe-scope").value = "management-group";
+    if ($("observe-target-filter")) $("observe-target-filter").value = "";
+    setObserveSelected([]);
+    if ($("ai-model")) $("ai-model").value = "auto";
   }
   function resetClientFormState({ clearAllowedCidrs = false, clearTargetInputs = false } = {}) {
     if (clearTargetInputs) {
@@ -8130,6 +8531,7 @@
     regionManuallyEdited = false;
     networkModeTouched = false;
     observeTouched = false;
+    aiModelTouched = false;
     hubManual.vnet = hubManual.hop = false;
     consoleOwnerEdited = false;
     tagsManuallyEdited = false;
@@ -8637,6 +9039,7 @@
     destroy() {
       destroyed = true;
       clearTimeout(timer);
+      clearTimeout(observeLookupTimer);
       logResizeObserver?.disconnect();
       if (liveTickerTimer) { clearInterval(liveTickerTimer); liveTickerTimer = null; }
       clearTimeout(serverPreviewTimer);
@@ -8663,7 +9066,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, withTestedVnetRange, networkTestSteps, stageGroups, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

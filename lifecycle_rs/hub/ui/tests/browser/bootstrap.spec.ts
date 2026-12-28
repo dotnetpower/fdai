@@ -41,7 +41,7 @@ const defaultInstallPayload = {
   network_access_mode: "public", vnet_name: "", vnet_cidr: "",
   private_dns_mode: "auto", private_dns_resource_group: "",
   egress_mode: "", egress_next_hop_ip: "", hub_vnet_id: "",
-  observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "",
+  observe_scope: "management-group", observe_management_group: "", observe_resource_groups: "", observe_targets: "", ai_model: "auto",
   console_allowed_cidrs: "", console_entra_app_id: "", console_owner_id: "",
 };
 
@@ -50,6 +50,8 @@ const defaultInstallPayload = {
 const runtimePlatform = (page: Page) =>
   page.locator('[role="radiogroup"][data-i18n-aria-label="runtimePlatformAria"]');
 
+const noObserveOptions = { state: "ready", truncated: false, resource_groups: [], installed_state: "none", installed: null };
+
 async function fixture(
   page: Page,
   initial: Record<string, unknown> = idle(),
@@ -57,6 +59,7 @@ async function fixture(
 ) {
   let state = initial;
   let hubNetworks: Record<string, unknown> = { state: "empty", truncated: false, hub_vnets: [] };
+  let observeOptions: Record<string, unknown> | null = noObserveOptions;
   let ownerLookup: Record<string, unknown> = { state: "unknown" };
   let logs: Record<string, unknown>[] = [];
   let statusFails = false;
@@ -92,6 +95,10 @@ async function fixture(
       if (statusFails) return route.abort("connectionfailed");
       return route.fulfill({ json: hubNetworks });
     }
+    if (url.pathname === "/setup/api/observe-options") {
+      if (statusFails || !observeOptions) return route.abort("connectionfailed");
+      return route.fulfill({ json: observeOptions });
+    }
     // Read-only diagnostics the wizard reads beside status: preflight checklist, masked support log,
     // and bounded logs. A Hub without a support log answers 404, and the wizard says so.
     if (url.pathname === "/setup/api/support-log") {
@@ -121,8 +128,9 @@ async function fixture(
     posts, requests, set: (value: Record<string, unknown>) => { state = value; },
     setLogs: (value: Record<string, unknown>[]) => { logs = value; },
     setHubNetworks: (value: Record<string, unknown>) => { hubNetworks = value; },
+    setObserveOptions: (value: Record<string, unknown> | null) => { observeOptions = value; },
     setOwnerLookup: (value: Record<string, unknown>) => { ownerLookup = value; },
-    failStatus: () => { statusFails = true; }, failAction: () => { actionFails = true; },
+    failStatus: (fails = true) => { statusFails = fails; }, failAction: () => { actionFails = true; },
     reject: (message: string) => { rejection = message; },
     open: async (fragment = "") => {
       await page.goto(`${origin}/setup${fragment}`);
@@ -1211,7 +1219,7 @@ test("vnet cidr persists on blur and setup UI layout/validation stay consistent"
   // 1. VNet CIDR must survive blur and subsequent status refreshes
   const cidrInput = page.locator("#vnet-cidr");
   await expect(cidrInput).toBeHidden();
-  await page.locator("#optional-fields-disclosure > summary").click();
+  await page.locator("#vnet-disclosure > summary").click();
   await cidrInput.fill("10.20.0.0/24");
   await cidrInput.blur();
   await page.locator("#resource-group").click();
@@ -1688,6 +1696,9 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
     if (url.pathname === "/setup/api/releases") {
       return route.fulfill({ json: { releases: [] } });
     }
+    if (url.pathname === "/setup/api/observe-options") {
+      return route.fulfill({ json: noObserveOptions });
+    }
     if (url.pathname === "/setup/api/preflight") {
       return route.fulfill({ json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] } });
     }
@@ -1768,6 +1779,9 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
     }
     if (url.pathname === "/setup/api/releases") {
       return route.fulfill({ json: { releases: [] } });
+    }
+    if (url.pathname === "/setup/api/observe-options") {
+      return route.fulfill({ json: noObserveOptions });
     }
     if (url.pathname === "/setup/api/preflight") {
       return route.fulfill({ json: { schema_version: "fdai.bootstrap-preflight.v1", toolchain: {}, checks: [] } });
@@ -1891,8 +1905,118 @@ test("read access scope defaults to the root management group and is checked bef
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toMatchObject({
     action: "install",
-    payload: { observe_scope: "rg", observe_management_group: "", observe_resource_groups: "rg-app,rg-data" },
+    payload: { observe_scope: "rg", observe_management_group: "", observe_resource_groups: "rg-app,rg-data", ai_model: "auto" },
   });
+});
+
+const secondAccount = { id: "00000000-0000-0000-0000-000000000002", name: "Data subscription", tenant_id: "test-tenant" };
+const observeGroups = [
+  { subscription_id: account.id, name: "rg-app" }, { subscription_id: account.id, name: "rg-web" },
+  { subscription_id: secondAccount.id, name: "rg-data" }, { subscription_id: secondAccount.id, name: "rg-<b>" },
+];
+
+test("operator selects whole subscriptions and single resource groups from lists", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), accounts: [account, secondAccount] });
+  app.setObserveOptions({ ...noObserveOptions, resource_groups: observeGroups });
+  await app.open();
+  await page.locator("#observe-scope").selectOption("selected");
+  await expect(page.locator("#observe-scope-error")).toContainText("Select at least one");
+  await expect(page.locator("#install")).toBeDisabled();
+  const first = page.getByRole("checkbox", { name: /^Test subscription \(installation subscription\)/ });
+  const second = page.getByRole("checkbox", { name: /^Data subscription/ });
+  const rows = page.locator(".observe-sub");
+  await expect(rows).toHaveCount(2);
+
+  // Single groups keep the subscription itself partly selected.
+  await rows.nth(1).getByRole("button", { name: /Resource groups \(2\)/ }).click();
+  await expect(rows.nth(1).getByText("rg-<b>")).toBeVisible();
+  await page.getByRole("checkbox", { name: "rg-data" }).check();
+  await expect(second).not.toBeChecked();
+  expect(await second.evaluate((node: HTMLInputElement) => node.indeterminate)).toBe(true);
+  await expect(page.locator("#observe-target-count")).toHaveText("Selected: 0 whole subscription(s), 1 resource group(s)");
+
+  // A whole subscription covers its groups, and the focus stays on the box that was used.
+  await second.check();
+  await expect(second).toBeFocused();
+  await expect(page.getByRole("checkbox", { name: "rg-data" })).toBeDisabled();
+  await expect(page.locator("#observe-target-count")).toHaveText("Selected: 1 whole subscription(s), 0 resource group(s)");
+
+  // The search finds a group in a closed subscription.
+  await page.locator("#observe-target-filter").fill("web");
+  await expect(rows).toHaveCount(1);
+  await page.getByRole("checkbox", { name: "rg-web" }).check();
+  await page.locator("#observe-target-filter").fill("");
+  await expect(rows).toHaveCount(2);
+  expect(await first.evaluate((node: HTMLInputElement) => node.indeterminate)).toBe(true);
+
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({
+    action: "install", payload: { observe_scope: "selected", observe_targets: `${account.id}/rg-web,${secondAccount.id}`, observe_resource_groups: "" },
+  });
+});
+
+test("whole subscriptions can be selected when Azure does not list the resource groups", async ({ page }) => {
+  const app = await fixture(page, { ...idle(), accounts: [account, secondAccount] });
+  app.setObserveOptions({ ...noObserveOptions, state: "no_permission" });
+  await app.open();
+  await page.locator("#observe-scope").selectOption("selected");
+  await expect(page.locator("#observe-target-status")).toContainText("no permission to list resource groups");
+  await page.getByRole("checkbox", { name: /^Data subscription/ }).check();
+  await expect(page.locator("#install")).toBeEnabled();
+  app.setObserveOptions({ ...noObserveOptions, resource_groups: observeGroups });
+  await page.locator("#observe-targets-field").getByRole("button", { name: "Search again" }).click();
+  await expect(page.locator(".observe-sub").nth(1).getByRole("button", { name: /\(2\)/ })).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: /^Data subscription/ })).toBeChecked();
+});
+
+test("installing again starts from the read access of the existing installation", async ({ page }) => {
+  const installed = { observe_scope: "selected", observe_management_group: null, observe_resource_groups: [], observe_targets: [`${secondAccount.id}/rg-data`] };
+  const app = await fixture(page, { ...idle(), accounts: [account, secondAccount] });
+  app.setObserveOptions({ ...noObserveOptions, resource_groups: observeGroups, installed_state: "ready", installed });
+  await app.open();
+  await expect(page.locator("#observe-scope")).toHaveValue("selected");
+  await expect(page.locator("#observe-installed-note")).toContainText("the scope that it uses now");
+  await page.locator("#observe-scope").selectOption("management-group");
+  await expect(page.locator("#observe-installed-note")).toContainText("another scope: Data subscription: rg-data");
+  await page.locator("#observe-scope").selectOption("selected");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ payload: { observe_scope: "selected", observe_targets: `${secondAccount.id}/rg-data` } });
+});
+
+test("the live run keeps the scope of its dry run when the page was opened again", async ({ page }) => {
+  const installed = { observe_scope: "rg", observe_management_group: null, observe_resource_groups: [], observe_targets: [] };
+  const app = await fixture(page, {
+    ...idle(), phase: "unverified", action: "install", request_id: "req-dry", telemetry: { execute_live_enabled: true },
+    execution: { job_id: "job-dry", status: "succeeded", dry_run: true, exit_code: 0, install_target: "console", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "westus3", resource_group: "rg-own", completed_stages: [], skipped_stages: [], stage_timings: [] },
+  });
+  app.setObserveOptions({ ...noObserveOptions, installed_state: "ready", installed });
+  await app.open();
+  await page.locator("#dryrun-proceed-live").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  // The live run uses the scope of the dry run, not the one of the existing installation.
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { observe_scope: "management-group" } });
+});
+
+test("a scope that could not be read is said, and the default stays usable", async ({ page }) => {
+  const app = await fixture(page, idle());
+  app.setObserveOptions(null);
+  await app.open();
+  await expect(page.locator("#observe-installed-note")).toContainText("could not read whether FDAI is already installed");
+  await expect(page.locator("#observe-scope")).toHaveValue("management-group");
+  await expect(page.locator("#install")).toBeEnabled();
+});
+
+test("the installation creates an AI model by default, and the operator can turn that off", async ({ page }) => {
+  const app = await fixture(page, idle());
+  await app.open();
+  await expect(page.locator("#ai-model")).toHaveValue("auto");
+  await expect(page.locator("#ai-model-help")).toContainText("pay only for the tokens");
+  await page.locator("#ai-model").selectOption("existing");
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  expect(app.posts[0].body).toMatchObject({ action: "install", payload: { ai_model: "existing" } });
 });
 
 const foundHub = {
@@ -1906,6 +2030,44 @@ const twoHopHub = {
 };
 const plainVnet = { ...foundHub, id: hubVnetId.replace("vnet-hub", "vnet-plain"), name: "vnet-plain", has_gateway: false, next_hops: [] };
 
+test("step 2 asks for the FDAI VNet in the network group, before the hub", async ({ page }) => {
+  const app = await fixture(page);
+  await app.open();
+  const box = page.locator("#vnet-disclosure");
+  const summary = box.locator("> summary");
+  const cidr = page.locator("#vnet-cidr");
+  await expect(page.locator('section[aria-labelledby="group-network"] #vnet-disclosure')).toHaveCount(1);
+  await expect(page.locator("#optional-fields-disclosure #vnet-cidr")).toHaveCount(0);
+
+  // Public access shows the defaults in one line.
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(summary).toBeVisible();
+  await expect(cidr).toBeHidden();
+  await expect(page.locator("#vnet-summary-value")).toHaveText(/^\S+ · Auto free \/24$/);
+  await summary.click();
+  await cidr.fill("10.20.0.0/24");
+  await expect(page.locator("#vnet-summary-value")).toHaveText(/ · 10\.20\.0\.0\/24$/);
+  await cidr.fill("");
+
+  // A private network always shows the fields, between the access mode and the outbound path.
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await expect(summary).toBeHidden();
+  await expect(cidr).toBeVisible();
+  await page.locator("#egress-mode").selectOption("udr");
+  const top = async (selector: string) => (await page.locator(selector).boundingBox())!.y;
+  const order = [await top(".net-mode-grid"), await top("#vnet-name"), await top("#egress-mode"), await top("#hub-vnet-id-field")];
+  expect(order).toEqual([...order].sort((a, b) => a - b));
+
+  // Back to public access: the line closes again, but it opens for a wrong value.
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(cidr).toBeHidden();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await cidr.fill("10.20.0.0/8");
+  await page.locator('.net-card:has(input[value="public"])').click();
+  await expect(cidr).toBeVisible();
+  await expect(page.locator("#vnet-summary-value")).toHaveText("Check needed");
+});
+
 test("step 2 refuses a range that a peer of the hub already uses", async ({ page }) => {
   const app = await fixture(page);
   const peer = { cidr: "10.157.201.0/24", vnet: "vnet-demo1", vnet_id: "/subscriptions/x/resourceGroups/rg-demo1/providers/Microsoft.Network/virtualNetworks/vnet-demo1" };
@@ -1914,7 +2076,6 @@ test("step 2 refuses a range that a peer of the hub already uses", async ({ page
   await page.locator('.net-card:has(input[value="private-backends"])').click();
   await page.locator("#egress-mode").selectOption("udr");
   await expect(page.locator("#install")).toBeEnabled();
-  await page.locator("#optional-fields-disclosure > summary").click();
   const cidr = page.locator("#vnet-cidr");
   await cidr.fill("10.157.201.0/24");
   await expect(page.locator("#vnet-error")).toHaveText("10.157.201.0/24 is already used by VNet vnet-demo1, which is connected to the selected hub. Enter another range, for example 10.157.202.0/24.");
@@ -1923,6 +2084,31 @@ test("step 2 refuses a range that a peer of the hub already uses", async ({ page
   await cidr.fill("10.157.202.0/24");
   await expect(page.locator("#vnet-error")).toBeHidden();
   await expect(page.locator("#install")).toBeEnabled();
+});
+
+test("installing again over an installation with generated names reaches the live plan", async ({ page }) => {
+  const own = `/subscriptions/${account.id}/resourceGroups/demo9-fdai-rg-prod/providers/Microsoft.Network/virtualNetworks/demo9-fdai-vnet-prod`;
+  const app = await fixture(page, idle());
+  app.setHubNetworks({ state: "ready", truncated: false, hub_vnets: [{ ...foundHub, used_ranges: [{ cidr: "10.157.204.0/24", vnet: "demo9-fdai-vnet-prod", vnet_id: own }] }] });
+  await app.open();
+  await page.locator('.net-card:has(input[value="private-backends"])').click();
+  await page.locator("#egress-mode").selectOption("udr");
+  await page.locator("#preset-org").click();
+  await page.locator("#naming-org").fill("demo9");
+  await page.locator("#naming-env").fill("prod");
+  await page.locator("#optional-fields-disclosure > summary").click();
+  await page.locator("#vnet-cidr").fill("10.157.204.0/24");
+  await expect(page.locator("#vnet-error")).toBeHidden();
+  await page.locator("#install").click();
+  await expect.poll(() => app.posts.length).toBe(1);
+  app.set({
+    ...idle(), phase: "unverified", action: "install", request_id: "req-dry", telemetry: { execute_live_enabled: true },
+    execution: { job_id: "job-dry", status: "succeeded", dry_run: true, exit_code: 0, install_target: "console", runtime_platform: "container-apps", database_placement: "postgres-aca", region: "westus3", resource_group: "demo9-fdai-rg-prod", completed_stages: [], skipped_stages: [], stage_timings: [] },
+  });
+  await app.refresh();
+  await page.locator("#dryrun-proceed-live").click();
+  await expect.poll(() => app.posts.length).toBe(2);
+  expect(app.posts[1].body).toMatchObject({ action: "install", payload: { vnet_cidr: "10.157.204.0/24", naming: { org_code: "demo9" } } });
 });
 
 test("operator picks the hub VNet and next hop that the search found", async ({ page }) => {
@@ -2140,6 +2326,36 @@ test("a failed range check stops the network test, and checks of the previous ta
   await expect(page.locator("#network-test-run")).toBeVisible();
 });
 
+test("a connection error that disappears again stays in the log", async ({ page }) => {
+  const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
+  const network_test = {
+    applies: true, required: true, can_run: true, result: null, diagnosis: null,
+    job: { job_id: "job-net", status: "running", started_at: new Date().toISOString() },
+    progress: { step: "probe", steps: ["hub", "vnet", "peering", "route", "subnets", "probe", "channels", "cleanup"], checks: [] },
+  };
+  const testing = (logSeq: number) => ({ ...idle(), phase: "review", request_id: "req-net", review, network_test, log_seq: logSeq, log_count: logSeq,
+    guided_profile: { ...guidedProfile, network_access_mode: "private-backends", ...udr } });
+  const line = (seq: number, message: string) => ({ seq, timestamp: new Date().toISOString(), level: "info", stage: "prepare_network", message });
+  const app = await fixture(page, testing(1));
+  app.setLogs([line(1, "Preparing the network")]);
+  await app.open();
+  const rows = page.locator("#live-console .log-row");
+  await expect(rows).toHaveCount(1);
+
+  app.failStatus();
+  await expect(page.locator("#notice")).toContainText("Cannot contact the local Hub", { timeout: 10_000 });
+  app.setLogs([line(1, "Preparing the network"), line(2, "Peering is Connected")]);
+  app.set(testing(2));
+  app.failStatus(false);
+  await expect(page.locator("#notice")).toBeHidden({ timeout: 10_000 });
+  await expect(rows).toHaveText([/Preparing the network/, /This page.*WARN Cannot contact the local Hub/, /Peering is Connected/, /This page.*connection to the Hub is back after \d+ seconds/]);
+
+  // A restarted Hub counts from 1 again. Its new lines and the messages of the page both stay readable.
+  app.setLogs([line(1, "Hub started again")]);
+  app.set(testing(1));
+  await expect(rows).toHaveText([/Cannot contact the local Hub/, /is back after/, /Hub started again/], { timeout: 10_000 });
+});
+
 test("network test creates resources only after confirmation and gates the Dry Run", async ({ page }) => {
   const review = { ...exactReview(), target: { resource_group: "rg-spoke", subscription_name: "Spoke", network_access_mode: "private-backends", ...udr } };
   const network = { applies: true, required: true, can_run: true, job: null, result: null, diagnosis: null } as Record<string, unknown>;
@@ -2170,7 +2386,7 @@ test("network test creates resources only after confirmation and gates the Dry R
   await expect(page.locator("#network-test-stop")).toBeVisible();
   await expect(page.locator("#network-test-steps li")).toHaveCount(9);
   await expect(page.locator('#network-test-steps li[data-state="done"]')).toHaveCount(7);
-  await expect(page.locator('#network-test-steps li[aria-current="step"]')).toHaveText("Reach every required address from inside");
+  await expect(page.locator('#network-test-steps li[aria-current="step"]')).toHaveText("Reach every required address from inside (up to 3 minutes)");
   // The live log sits beside the running step while the test works.
   await expect(page.locator("#network-log-slot #live-console")).toBeVisible();
   await expect(page.locator("#live-console-now")).toContainText("Reach every required address from inside");

@@ -214,9 +214,15 @@ async fn read_scope_is_validated_reviewed_and_part_of_the_digest() {
     let cli = narrow["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap();
     assert!(cli.starts_with("Equivalent CLI:") && cli.contains(" --observe-scope rg --observe-rgs rg-app,rg-data"), "{cli}");
 
-    let (code, started) = setup.dry_run(&narrow, true).await;
+    let id = "00000000-0000-0000-0000-00000000000a";
+    let picked = setup.plan(with(json!({"observe_scope": "selected", "observe_targets": format!("{id}/rg-app")}))).await;
+    assert_eq!(picked["review"]["target"]["observe_targets"], json!([format!("{id}/rg-app")]));
+    let cli = picked["review"]["details"].as_array().unwrap().last().unwrap().as_str().unwrap();
+    assert!(cli.contains(&format!(" --observe-scope selected --observe-targets {id}/rg-app")), "{cli}");
+
+    let (code, started) = setup.dry_run(&picked, true).await;
     assert_eq!(code, StatusCode::OK, "{started}");
-    assert_eq!(started["last_decision"]["observe_scope"], "rg");
+    assert_eq!(started["last_decision"]["observe_scope"], "selected");
 }
 
 #[tokio::test]
@@ -269,6 +275,33 @@ async fn failed_and_unproven_tests_are_not_a_pass() {
     assert_eq!(refused["error"], "network_unverified_ack_required");
     let (code, _) = setup.dry_run(&plan, true).await;
     assert_eq!(code, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_blocked_address_is_named_in_the_log_and_is_not_azure_throttling() {
+    let blocked = r#"echo 'FDAI_NETWORK_CHECK_JSON={"id":"channel:mcr.microsoft.com","status":"fail","detail":"mcr.microsoft.com: TCP 443 is blocked or timed out from the spoke."}'"#;
+    let setup = Setup::new(&format!("{}{blocked}\nexit 1", line("hub-vnet", "pass")), true);
+    let plan = setup.plan(json!({})).await;
+    let tested = setup.test_network(&plan).await;
+    let diag = &tested["network_test"]["diagnosis"];
+    assert_eq!(diag["category"], "network_channel_blocked");
+    for key in ["remediation", "remediation_ko"] {
+        let text = diag[key].as_str().unwrap();
+        assert!(text.contains("mcr.microsoft.com") && text.contains("TCP 443"), "{text}");
+    }
+    {
+        let s = setup.ctx.session.read().unwrap();
+        let warnings: Vec<&str> = s.logs.iter().filter(|e| e.level == "warn").map(|e| e.message.as_str()).collect();
+        let [address, summary] = warnings.as_slice() else { panic!("{warnings:?}") };
+        assert!(address.contains("mcr.microsoft.com: TCP 443 is blocked"), "{address}");
+        assert!(summary.starts_with("The network test failed"), "{summary}");
+    }
+
+    // A failed check without a channel, and a real Azure error, keep an explanation of their own.
+    let checks = |id: &str| vec![NetworkCheck::new(id, "fail", "d")];
+    assert_eq!(diagnose("", &checks("next-hop")).category, "network_check_problem");
+    let throttled = diagnose("ERROR: HTTP 429 Too Many Requests", &checks("channel:mcr.microsoft.com"));
+    assert_eq!(throttled.category, "transient_network_or_throttling");
 }
 
 #[tokio::test]

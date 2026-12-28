@@ -509,3 +509,12 @@ fn hub_url_rejects_local_lookalike_hosts() {
         assert!(validate_hub_url(url).is_err(), "{url}");
     }
 }
+
+#[tokio::test]
+async fn kubernetes_refuses_a_migration_that_it_cannot_run_and_claims_no_schema() -> Result<(), String> {
+    let plan = signed_plan(&hub_keypair()?, 'b');
+    let refused = crate::executor::run_schema_expand(None, &plan, Some("acr.io/fdai-pg-migrator@sha256:1")).await;
+    assert!(refused.is_err_and(|error| error.contains("update-console-azure.sh")));
+    assert_eq!(crate::executor::run_schema_expand(None, &plan, None).await?, None);
+    Ok(())
+}

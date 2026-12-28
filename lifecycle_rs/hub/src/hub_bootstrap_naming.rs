@@ -57,6 +57,8 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
     "pe_key_vault",
     "pe_key_vault_psc",
     "dns_link_key_vault",
+    "ai_account",
+    "pe_ai",
     "pe_postgres",
     "pe_postgres_psc",
     "dns_link_postgres",
@@ -72,7 +74,7 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
 
 pub const KNOWN_TYPE_CODE_KEYS: &[&str] = &[
     "rg", "vnet", "subnet", "acr", "storage", "share", "postgres", "aks", "aksnode", "cae", "ca",
-    "caj", "uami", "pe", "psc", "dnslink", "law", "appi", "entra", "kv", "eh", "cdn", "vm",
+    "caj", "uami", "pe", "psc", "dnslink", "law", "appi", "entra", "kv", "oai", "eh", "cdn", "vm",
 ];
 
 pub const KNOWN_TEMPLATE_CATEGORIES: &[&str] = &[
@@ -233,6 +235,7 @@ impl NamingConvention {
             "appi" => "appi",
             "entra" => "app",
             "kv" => "kv",
+            "oai" => "oai",
             "eh" => "evhns",
             "cdn" => "cdn",
             "vm" => "vm",
@@ -484,11 +487,12 @@ pub fn max_len_for_key(key: &str) -> usize {
     match key {
         "aks_nodepool" => 12,
         "storage_account" | "key_vault" => 24,
+        "ai_account" => 56,
         "aca_env" | "ca_console" | "ca_operator" | "ca_core" | "ca_postgres"
         | "caj_pg_migrate" => 32,
         "acr" | "eventhub_namespace" => 50,
         "postgres" | "aks_cluster" | "log_analytics" | "storage_share" => 63,
-        "vnet" | "pe_file" | "pe_acr" | "pe_key_vault" | "pe_postgres" | "vm" => 64,
+        "vnet" | "pe_file" | "pe_acr" | "pe_key_vault" | "pe_ai" | "pe_postgres" | "vm" => 64,
         "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "pe_acr_psc"
         | "pe_key_vault_psc" | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr"
         | "dns_link_key_vault" | "dns_link_postgres" => 80,
@@ -505,7 +509,7 @@ pub fn max_len_for_key(key: &str) -> usize {
 pub fn is_global_unique_key(key: &str) -> bool {
     matches!(
         key,
-        "acr" | "storage_account" | "postgres" | "key_vault" | "eventhub_namespace" | "frontdoor_profile"
+        "acr" | "storage_account" | "postgres" | "key_vault" | "ai_account" | "eventhub_namespace" | "frontdoor_profile"
     )
 }
 
@@ -574,7 +578,15 @@ pub fn validate_arm_name_for_key(key: &str, raw: &str) -> Result<String, &'stati
                 && t.as_bytes()[0].is_ascii_lowercase()
                 && t.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         }
-        "vnet" | "pe_file" | "pe_acr" | "pe_key_vault" | "pe_postgres" => {
+        // The name also starts a public DNS name.
+        "ai_account" => {
+            let edge = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+            (3..=56).contains(&t.len())
+                && edge(t.as_bytes()[0])
+                && edge(t.as_bytes()[t.len() - 1])
+                && t.bytes().all(|b| edge(b) || b == b'-')
+        }
+        "vnet" | "pe_file" | "pe_acr" | "pe_key_vault" | "pe_ai" | "pe_postgres" => {
             let min_len = if key == "vnet" { 1 } else { 2 };
             (min_len..=64).contains(&t.len())
                 && t.as_bytes()[0].is_ascii_alphanumeric()
@@ -825,6 +837,12 @@ pub fn fixed_azure_resources_with_network(
             "name": "privatelink.vaultcore.azure.net",
             "reason": "Azure-reserved Key Vault Private Link DNS zone (cannot be customized)",
             "reason_ko": "Azure 예약 Key Vault Private Link DNS 영역 (변경 불가)",
+        }));
+        items.push(json!({
+            "resource_type": "Microsoft.Network/privateDnsZones",
+            "name": "privatelink.openai.azure.com",
+            "reason": "Azure-reserved Azure OpenAI Private Link DNS zone, only when the installation creates an AI account (cannot be customized)",
+            "reason_ko": "Azure 예약 Azure OpenAI Private Link DNS 영역. 설치하면서 AI 계정을 만들 때만 사용 (변경 불가)",
         }));
         if !is_self_hosted_pg {
             items.push(json!({
@@ -1230,6 +1248,36 @@ pub fn resolve_planned_resources_with_network(
             "Key Vault Private DNS VNet 링크",
             format!("link-{resolved_vnet_for_links}-kv"),
             build_for("dns_link_key_vault", "default", "dnslink", "kv", "", "", false),
+            None,
+        ));
+    }
+
+    let caf_ai = if sub_hash.is_empty() {
+        format!("oai-fdai-{region_short}")
+    } else {
+        format!("oai-fdai-{region_short}-{sub_hash}")
+    };
+    let ai_row = make_row(
+        "ai_account",
+        "foundation",
+        "Microsoft.CognitiveServices/accounts",
+        "Azure OpenAI account (only if no usable one exists)",
+        "Azure OpenAI 계정 (쓸 수 있는 계정이 없을 때만)",
+        caf_ai,
+        build_for("ai_account", "default", "oai", "", "", "", false),
+        None,
+    );
+    let resolved_ai_name = ai_row.name.clone();
+    rows.push(ai_row);
+    if is_private {
+        rows.push(make_row(
+            "pe_ai",
+            "network",
+            "Microsoft.Network/privateEndpoints",
+            "Azure OpenAI Private Endpoint",
+            "Azure OpenAI Private Endpoint",
+            format!("pep-{resolved_ai_name}-ai"),
+            build_for("pe_ai", "default", "pe", "ai", "", "", false),
             None,
         ));
     }
@@ -1662,6 +1710,8 @@ pub fn append_naming_cli_args(
             "pe_key_vault" => "--pe-kv-name",
             "pe_key_vault_psc" => "--pe-kv-psc-name",
             "dns_link_key_vault" => "--dns-link-kv-name",
+            "ai_account" => "--ai-account-name",
+            "pe_ai" => "--pe-ai-name",
             "pe_postgres" => "--pe-pg-name",
             "pe_postgres_psc" => "--pe-pg-psc-name",
             "dns_link_postgres" => "--dns-link-pg-name",

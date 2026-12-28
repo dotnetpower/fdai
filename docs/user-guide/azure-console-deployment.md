@@ -300,6 +300,23 @@ No write role is granted. To observe only the installation subscription, pass
 **Settings** > **Azure scope** then starts with exactly those resource groups, not with the whole
 subscription.
 
+To select several subscriptions, or resource groups in several subscriptions, choose
+**Subscriptions and resource groups that I select** under **Scope to grant read access** in the setup
+wizard. In the script, pass
+`--observe-scope selected --observe-targets <subscription>,<subscription>/<resource group>`. You can
+select up to 100 entries.
+
+- Core gets its read roles only at the selected subscriptions and resource groups, and no reader
+  identities are created. **Settings** > **Azure scope** starts with the same selection.
+- If a role cannot be granted at one entry, the installation continues and prints the command for
+  your administrator.
+- An update does not widen this scope.
+
+If FDAI is already installed on Azure Container Apps, the wizard and the script start from the scope
+of that installation, so installing again never widens it by itself. On AKS the existing scope is not
+read, so choose the same scope again. Roles that were already granted stay when you narrow the scope.
+An administrator must remove the ones you no longer need.
+
 In **Settings** > **Azure scope**, **Observe all subscriptions automatically** controls whether
 subscriptions you did not select are included. A scope you saved yourself stays as it is until you
 turn this option on.
@@ -476,10 +493,24 @@ Operator, and Core Managed Identities, and set `AZURE_OPENAI_ENDPOINT`,
 `AZURE_OPENAI_DEPLOYMENT_NAME`, and `AZURE_OPENAI_API_VERSION`. No API keys are stored in
 environment variables or secrets.
 
-`deploy-console-azure.sh` does this automatically when the target subscription has an Azure OpenAI
-account with a chat model. Otherwise the installation still completes, and the script prints a
-`WARNING` with the cause next to the final `READY` line. Until Azure OpenAI is connected, chat
-returns only a fixed status message. After you fix the cause, rerun the script.
+`deploy-console-azure.sh` does this automatically. It uses an Azure OpenAI account in the target
+subscription that has a chat model. If there is none, it creates an account and one chat model:
+
+- The model is one that the region offers and that has free quota. You pay for the tokens you use.
+- The deployment type is Global Standard, so Azure can process requests outside the installation
+  region. If your data must stay in the region, use `--ai-model existing` with your own account.
+- API keys are turned off. In a private network mode, public access is off too, and the account gets
+  a Private Endpoint and the `privatelink.openai.azure.com` zone.
+- The new account has a tag (`fdai:component=ai-model`) and is in the FDAI resource group. Another
+  installation in the same subscription doesn't use it.
+
+To never create an account, set `--ai-model existing`, or select **Use an existing model only** in
+the setup wizard. `--ai-account-name` sets the account name.
+
+If the script can't create or connect a model, for example because no quota is free, the installation
+still completes and prints a `WARNING` with the cause next to the final `READY` line. Until Azure
+OpenAI is connected, chat returns only a fixed status message. After you fix the cause, rerun the
+script. A rerun on an older installation without a model also creates one.
 
 To use an account in another subscription, set `AZURE_OPENAI_ENDPOINT` (and optionally
 `AZURE_OPENAI_DEPLOYMENT_NAME`) before you run the script. The script finds the account across the
@@ -607,6 +638,26 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
   automatically rolls back updated components if readback or live `/healthz` + `/readyz` checks
   fail.
 
+### Update through the Lifecycle Agent
+
+An installation with a Lifecycle Agent gets its updates from a Lifecycle Hub. On Container Apps the agent does
+these steps for an approved release:
+
+1. It checks and copies all images of the release.
+2. It migrates the database with the `fdai-pg-migrator` image of the release, in the temporary job
+   `caj-fdai-update-migrate`. If the migration fails twice, the agent changes no app, reports the failure to the
+   Hub, and keeps the job, so that you can read its log.
+3. It updates Core, the Operator API, and the Console, and checks their health. If a check fails, it restores the
+   previous images.
+4. It reports the result to the Hub, and then updates itself.
+
+On AKS the agent can't migrate the database yet. It refuses a release that contains a migration, and reports this
+to the Hub. Use `update-console-azure.sh --override-lifecycle-agent` there instead.
+
+Agents up to release 0.6.99 don't start in a Container Apps installation with a private network. If the log shows
+`health_url must use https:// or loopback`, update once to a later release with
+`update-console-azure.sh --override-lifecycle-agent`. After that, the agent updates itself.
+
 ### Check the signature of a release image
 
 The release workflow signs each release image with [Cosign](https://docs.sigstore.dev/cosign/) before it publishes
@@ -618,6 +669,9 @@ without this check.
   `fdai-hub`, so you don't install Cosign. Without `fdai-hub`, they show a warning and continue.
 - **Copy:** They copy the signatures into your registry with the images, so that a scan of your registry finds
   them. When a signature can't be copied, they show a warning and continue.
+- **Database image:** An installation with its own PostgreSQL copies `fdai-pgvector` by a fixed digest, and copies
+  its signature. An update copies the signature for an earlier installation. If there is no signature, they show a
+  note and continue, because the digest already names the exact image.
 - **Network:** The machine that runs `fdai-hub` reads the signatures over HTTPS from
   `crfdairh2610release.azurecr.io` and `crfdairh2610release.koreacentral.data.azurecr.io`. If your firewall
   blocks one of them, the installation stops, and the message names the address to allow.
@@ -637,6 +691,10 @@ cosign verify \
 ```
 
 The command fails when the image has no signature from the FDAI release workflow.
+
+The database image `fdai-pgvector` has a signature from the same workflow. The Hub images `fdai-release-hub` and
+`fdai-lifecycle-hub` come from another workflow, so use `hub-image-publish.yml` in place of
+`release-hub-publish.yml` for them. Hub images that were built by hand have no signature.
 
 ## Start, restart and mandatory monitoring by deployment path
 
