@@ -89,10 +89,10 @@ installation code or an entitlement.
 ## Enable the customer installation registry preview
 
 The workspace header identifies the current data source. From a loopback Release Hub, select
-**Open production Hub** to visit `https://hub.msfdai.com`. From that Hub, select **Open local Hub**
-to return to `http://127.0.0.1:8022`. This opens the other Hub at its own address. Catalogs,
-customer records, and sign-in sessions remain separate. Switching doesn't copy data or send
-credentials to another origin, and the local Hub must already be running to open it.
+**Open production Hub** to visit `https://hub.msfdai.com`. The production Hub has no link back to
+a local Hub, because most people who sign in there don't run one. Catalogs, customer records, and
+sign-in sessions remain separate. Opening the other Hub doesn't copy data or send credentials to
+another origin.
 
 The **Deployment management > Customer installations** screen separates installation enrollment
 and reported-version history from self-reported deployment requests. Apply the schema with

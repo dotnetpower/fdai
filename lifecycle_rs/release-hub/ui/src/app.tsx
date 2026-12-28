@@ -82,13 +82,12 @@ type ConfirmationState = {
 const time = (value: string) => new Date(value).toISOString().replace("T", " ").replace(".000Z", " UTC");
 const locationRoute = () => decodeURI(location.hash.slice(1) || "/edition");
 
-const LOCAL_RELEASE_HUB = "http://127.0.0.1:8022";
 const PRODUCTION_RELEASE_HUB = "https://hub.msfdai.com";
 
 export function releaseHubSource(origin: string) {
   const url = new URL(origin);
   if (url.origin === PRODUCTION_RELEASE_HUB) {
-    return { mode: "production", alternate: `${LOCAL_RELEASE_HUB}/` } as const;
+    return { mode: "production", alternate: null } as const;
   }
   if (["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)) {
     return { mode: "local", alternate: `${PRODUCTION_RELEASE_HUB}/` } as const;
@@ -1340,8 +1339,7 @@ export function App() {
         <div class="actions workspace-bar-actions">
           {source.alternate && (
             <a class="top-action-btn" href={source.alternate} referrerPolicy="no-referrer">
-              {source.mode === "local" ? t("Open production Hub", "운영 허브 열기")
-                : t("Open local Hub", "로컬 허브 열기")}
+              {t("Open production Hub", "운영 허브 열기")}
             </a>
           )}
           {entraStatus?.authenticated && entraStatus.session ? (
