@@ -39,6 +39,8 @@ async fn only_a_transition_shortly_before_the_incident_is_ruled_out() {
     graph
         .run(&format!(
             "{TABLES} INSERT INTO operational_state_transition VALUES {}; \
+             INSERT INTO ontology_resource (id, object_type, properties) VALUES ('c-1', 'Change', \
+               '{{\"change_type\": \"create\", \"effective_at\": \"2026-12-29T01:00:00Z\"}}'); \
              INSERT INTO operator_incident_projection VALUES \
                ('corr-1', NULL, 1, 'open', 'resilience', 'high', '', 1, true, 'id-1', 'INC-1', \
                 '2026-12-28T15:52:17.553200+00:00', '[{{\"entry\": {{\"title\": \"Outage\"}}}}]'), \
@@ -63,7 +65,9 @@ async fn only_a_transition_shortly_before_the_incident_is_ruled_out() {
             .and_then(|cases| cases.iter().find(|c| c["canonical_incident_number"] == number))
             .unwrap_or_else(|| panic!("{number} is missing: {answer}"))
     };
+    assert_eq!(answer["summary"]["latest_change_at"], "2026-12-29T01:00:00Z");
     let first = case("INC-1");
+    assert_eq!(first["changes_before"], json!([]));
     assert_eq!(ids(&first["matched_transitions"]), ["linked", "linked-old"]);
     assert_eq!(ids(&first["excluded_transitions"]), ["minutes-before"]);
     let refuted = |c: &Value| c["competing_hypotheses"].as_array().expect("list").iter().filter(|h| h["verdict"] == "refuted").count();

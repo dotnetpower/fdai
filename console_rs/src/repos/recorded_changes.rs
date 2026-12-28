@@ -17,6 +17,12 @@ pub(crate) use recorded_change_where_sql;
 pub(crate) const COUNT_SQL: &str =
     concat!("SELECT count(*) FROM ontology_resource WHERE ", recorded_change_where_sql!());
 
+/// The time of the latest recorded change, empty when there is none.
+pub(crate) const LATEST_AT_SQL: &str = concat!(
+    "SELECT COALESCE(left(max(properties->>'effective_at'), 19) || 'Z', '') FROM ontology_resource WHERE ",
+    recorded_change_where_sql!()
+);
+
 /// The latest changes, newest first, with the reports that [`latest`] leaves out.
 pub(crate) const LATEST_SQL: &str = concat!(
     "SELECT id, COALESCE(properties->>'target_resource_id', ''), properties->>'change_type', \
@@ -113,8 +119,10 @@ mod tests {
         }
         let total = graph.db.query_single_readonly(COUNT_SQL).await;
         let rows = graph.db.query_single_readonly(LATEST_SQL).await;
+        let at = graph.db.query_single_readonly(LATEST_AT_SQL).await;
         graph.remove().await;
         assert_eq!(cell_str(&total.expect("count").rows[0], 0), "3");
+        assert_eq!(cell_str(&at.expect("time").rows[0], 0), "2026-12-28T02:00:00Z");
         let list = latest(&rows.expect("list").rows, 10);
         let shown: Vec<_> = list.iter().map(|c| (c.id.as_str(), c.what, c.at.as_str(), c.who.as_str())).collect();
         assert_eq!(

@@ -81,14 +81,16 @@ pub async fn fetch_rca(
         COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
         COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0))";
 
-    let (inc_res, trans_res, hyp_res, hil_res, audit_res, snap_res) = tokio::join!(
+    let (inc_res, trans_res, hyp_res, hil_res, audit_res, snap_res, latest_change) = tokio::join!(
         db.query_single_readonly(&inc_sql),
         db.query_single_readonly(trans_sql),
         db.query_single_readonly(hyp_sql),
         db.query_single_readonly(hil_sql),
         db.query_single_readonly(recent_audit_sql),
         db.query_single_readonly(snap_link_sql),
+        db.query_single_readonly(crate::repos::recorded_changes::LATEST_AT_SQL),
     );
+    let latest_change_at = latest_change.ok().and_then(|r| r.rows.first().map(|row| cell_str(row, 0)));
     let (Ok(ir), Ok(tr)) = (inc_res, trans_res) else {
         return db.not_measured("evidence", "/api/v1/evidence/rca", "postgres_unreachable");
     };
@@ -490,6 +492,7 @@ pub async fn fetch_rca(
             "matched_transitions": matched_transitions,
             "matched_hypotheses": matched_hypotheses,
             "excluded_transitions": excluded_transitions,
+            "changes_before": candidates.iter().map(|change| change.facts()).collect::<Vec<_>>(),
             "timeline_transitions": transitions.iter().take(6).cloned().collect::<Vec<_>>(),
             "causal_gates": causal_gates,
             "timeline_events": timeline_events,
@@ -693,6 +696,7 @@ pub async fn fetch_rca(
             "grounded_count": grounded_count,
             "abstained_count": abstained_count,
             "transition_count": transitions.len(),
+            "latest_change_at": latest_change_at,
             "hypothesis_count": hypotheses.len()
         },
         "cases": cases,

@@ -13,6 +13,8 @@ const SHOWN: usize = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct ChangeBefore {
+    target_ref: String,
+    what: &'static str,
     title: String,
     at: String,
     who: String,
@@ -64,6 +66,8 @@ pub(super) async fn changes_before(
         let properties: Vec<String> = serde_json::from_str(&cell_str(row, 5)).unwrap_or_default();
         let Some(what) = what_changed(&cell_str(row, 2), &properties) else { continue };
         let change = ChangeBefore {
+            target_ref: cell_str(row, 1),
+            what,
             title: format!("{} {what}", short_resource_name(&cell_str(row, 1))),
             at: cell_str(row, 3),
             who: Some(cell_str(row, 4)).filter(|who| who != "unknown").unwrap_or_default(),
@@ -80,6 +84,14 @@ pub(super) async fn changes_before(
 }
 
 impl ChangeBefore {
+    /// The plain facts, for a screen that words them itself.
+    pub(super) fn facts(&self) -> Value {
+        json!({
+            "target_ref": self.target_ref, "target_short": short_resource_name(&self.target_ref),
+            "change": self.what, "changed_by": self.who, "at": self.at, "source": self.source
+        })
+    }
+
     pub(super) fn timeline_event(&self) -> Value {
         json!({
             "offset": "사건 전 변경", "kind": "change", "title": self.title,
@@ -149,6 +161,8 @@ mod tests {
         let change = &found["inc-1"];
         assert_eq!((change.len(), change[0].who.as_str()), (1, "stopper"));
         assert_eq!(change[0].at, "2026-12-28T15:49:58Z");
+        let facts = change[0].facts();
+        assert_eq!((&facts["target_ref"], &facts["change"]), (&json!("vm-1"), &json!("전원 상태 변경")));
         assert_eq!(change[0].candidate("x")["verdict"], "abstained");
         assert_eq!(change[0].timeline_event()["is_causal"], false);
     }
