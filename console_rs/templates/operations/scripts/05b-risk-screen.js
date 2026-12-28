@@ -106,7 +106,6 @@
     const VR_EXP_TEXT = {
       all: ["전체", "All"],
       exposed: ["외부 노출", "Exposed"],
-      internal: ["내부망", "Internal"],
       not_deployed: ["미배포", "Not deployed"],
       unknown: ["노출 미확인", "Not checked"],
     };

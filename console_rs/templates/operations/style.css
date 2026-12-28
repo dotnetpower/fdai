@@ -146,10 +146,9 @@
     .ops-nowrap-code { white-space: nowrap; font-variant-numeric: tabular-nums; }
     #blTable { table-layout: fixed; width: 100%; }
     #blTable th:nth-child(1), #blTable td:nth-child(1) { overflow-wrap: anywhere; word-break: break-word; }
-    #blTable th:nth-child(2), #blTable td:nth-child(2) { width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #blTable th:nth-child(3), #blTable td:nth-child(3) { width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #blTable th:nth-child(4), #blTable td:nth-child(4) { width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #blTable th:nth-child(5), #blTable td:nth-child(5) { width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
+    #blTable th:nth-child(2), #blTable td:nth-child(2) { width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #blTable th:nth-child(3), #blTable td:nth-child(3) { width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #blTable th:nth-child(4), #blTable td:nth-child(4) { width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
     .ops-inline-flex { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
     .ops-inline-flex > img, .ops-inline-flex > .cs-badge, .ops-inline-flex > .cs-dot { flex-shrink: 0; }
     .ops-tile-head, .wb-item-top, .wb-item-meta, .insp-kv { min-width: 0; align-items: center; }
