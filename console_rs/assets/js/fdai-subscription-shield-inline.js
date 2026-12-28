@@ -824,14 +824,15 @@
     const shieldOff = Boolean(window.fdaiIsPanelDisabled?.("vulnerability-risk"));
     const readShield = (url, key) => (shieldOff ? Promise.resolve(null) : fetchJson(url, key));
     st.loading += 1;
-    st.shared = Promise.all([
+    const reads = [
       readShield("/api/v1/subscription-shield/overview", "ov"),
       readShield("/api/v1/subscription-shield/choke-points", "cp"),
       fetchJson("/api/v1/subscription-shield/inbox-alerts", "al"),
-    ]);
-    const [cat, [ov, cp, al], hc, dr] = await Promise.all([
+    ];
+    st.shared = Promise.all(reads);
+    const [cat, ov, cp, al, hc, dr] = await Promise.all([
       st.catalog ? Promise.resolve(st.catalog) : readShield("/api/v1/subscription-shield/catalog", "cat"),
-      st.shared,
+      ...reads,
       readShield("/api/v1/subscription-shield/hot-causal", "hc"),
       fetchJson("/api/v1/subscription-shield/threat-intel/dynamic-rules", "ti"),
     ]);
