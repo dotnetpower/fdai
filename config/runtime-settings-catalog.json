@@ -233,6 +233,8 @@
     {"name": "FDAI_LICENSE_TOKEN", "class": "deployment", "reason": "installer_managed"},
     {"name": "FDAI_LICENSE_DEPLOYMENT_BINDING", "class": "deployment", "reason": "installer_managed"},
     {"name": "FDAI_CUSTOMER_RELEASE_HUB_ORIGIN", "class": "deployment", "reason": "installer_managed"},
+    {"name": "FDAI_ALLOW_UNSIGNED_IMAGES", "class": "deployment", "reason": "installer_managed"},
+    {"name": "FDAI_IMAGE_SIGNER_IDENTITY", "class": "deployment", "reason": "installer_managed"},
     {"name": "FDAI_CUSTOMER_ENTITLEMENT_RECIPIENT_KEY_FILE", "class": "deployment", "reason": "installer_managed"},
     {"name": "FDAI_CUSTOMER_INSTALLATION_CREDENTIAL_FILE", "class": "deployment", "reason": "installer_managed"},
     {"name": "FDAI_CUSTOMER_INSTALLATION_REPORT_SCOPE_FILE", "class": "deployment", "reason": "installer_managed"},

@@ -702,7 +702,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 |------|---------|---------|
 | `--resource-group`, `-g` | required | Existing resource group that holds the FDAI Console installation. |
 | `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 key (base64, raw-key file, or PEM file). Required unless `--allow-unsigned`. |
-| `--allow-unsigned` | off | Lab-only: skip catalog signature verification. |
+| `--allow-unsigned` | off | Lab-only: skip catalog signature verification, and accept images without a valid signature. |
 | `--subscription`, `-s` | active `az` subscription | Subscription to scope all ARM reads and writes to, without changing your global Azure CLI default. |
 | `--runtime`, `-r` | `auto` | `auto`, `aca`, or `aks`; `auto` discovers the installed runtime. |
 | `--hub-url` | `FDAI_RELEASE_HUB_URL` or `https://hub.msfdai.com` | Release Hub HTTPS origin. |

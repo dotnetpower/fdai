@@ -610,8 +610,24 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
 ### Check the signature of a release image
 
 The release workflow signs each release image with [Cosign](https://docs.sigstore.dev/cosign/) before it publishes
-the release. Releases from before this change have no image signature. To check an image, install Cosign and use
-the `image_ref` that the release manifest names:
+the release. Release 0.6.94 is the first one with image signatures. Earlier releases have none, and are installed
+without this check.
+
+- **Check:** The installer and the updater check who signed the images before they copy or start one. They stop,
+  and change nothing, when an image has no signature from the FDAI release workflow. The check is part of
+  `fdai-hub`, so you don't install Cosign. Without `fdai-hub`, they show a warning and continue.
+- **Copy:** They copy the signatures into your registry with the images, so that a scan of your registry finds
+  them. When a signature can't be copied, they show a warning and continue.
+- **Network:** The machine that runs `fdai-hub` reads the signatures over HTTPS from
+  `crfdairh2610release.azurecr.io` and `crfdairh2610release.koreacentral.data.azurecr.io`. If your firewall
+  blocks one of them, the installation stops, and the message names the address to allow.
+- **Lifecycle Agent:** The agent does the same check and copy before an update. The signed upgrade plan already
+  names each image by its digest. For this reason, an agent that can't reach these addresses writes a warning to
+  its log and continues, but it refuses a missing or wrong signature.
+- **Exceptions:** `FDAI_ALLOW_UNSIGNED_IMAGES=1` accepts images without a valid signature. If you publish your
+  own releases, set `FDAI_IMAGE_SIGNER_IDENTITY` to the address of your release workflow instead.
+
+To check an image yourself, install Cosign and use the `image_ref` that the release manifest names:
 
 ```bash
 cosign verify \
@@ -620,8 +636,7 @@ cosign verify \
   <image_ref>
 ```
 
-The command fails when the image has no signature from the FDAI release workflow. The installer and the updater
-don't run this check.
+The command fails when the image has no signature from the FDAI release workflow.
 
 ## Start, restart and mandatory monitoring by deployment path
 

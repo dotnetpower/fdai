@@ -85,6 +85,7 @@ subtle = "2.6"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "macros", "sync", "time", "signal", "process", "io-util", "fs"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tower-http = { version = "0.6", features = ["cors"] }
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["ring", "std"] }
 webpki-roots = "1"
 
 [profile.dev]

@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 45487b208b47ab44d8a1a2c79fcaf0ba4a386ec6
+translation_source_sha: 80df2e329f8c157dc531a63616fdd8d34364d366
 translation_revised: 2026-12-27
 ---
 
@@ -707,7 +707,7 @@ fdai-hub update-console --resource-group "$FDAI_RG" \
 |--------|--------|------|
 | `--resource-group`, `-g` | 필수 | FDAI Console 설치가 있는 기존 리소스 그룹. |
 | `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 키(base64, 원시 키 파일 또는 PEM 파일). `--allow-unsigned`가 아니면 필수. |
-| `--allow-unsigned` | 꺼짐 | 실습 전용: 카탈로그 서명 검증 건너뛰기. |
+| `--allow-unsigned` | 꺼짐 | 실습 전용: 카탈로그 서명 검증을 건너뛰고, 올바른 서명이 없는 이미지도 허용. |
 | `--subscription`, `-s` | 현재 `az` 구독 | 모든 ARM 조회/변경을 이 구독으로 한정합니다. Azure CLI 전역 기본 구독은 바꾸지 않습니다. |
 | `--runtime`, `-r` | `auto` | `auto`, `aca`, `aks` 중 하나. `auto`는 설치된 런타임을 자동 감지합니다. |
 | `--hub-url` | `FDAI_RELEASE_HUB_URL` 또는 `https://hub.msfdai.com` | Release Hub HTTPS 원본. |

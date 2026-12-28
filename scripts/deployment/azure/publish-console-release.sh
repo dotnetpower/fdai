@@ -445,6 +445,28 @@ sign_image() {
   return 1
 }
 
+# Installations check the signatures with FDAI's own code and the Sigstore keys that it contains. The Lifecycle
+# Agent image has that code, so a new Sigstore key or format stops the release here and not at a customer.
+check_signatures_as_customers_do() {
+  local agent="${COMP_DIGESTS[lifecycle-agent]:-}" comp
+  local -a images=() run=(timeout 180 docker run --rm)
+  [[ -n "$agent" ]] || return 0
+  # A publisher with its own workflow tells its installations the same name.
+  if [[ "${GITHUB_REPOSITORY:-dotnetpower/fdai}" != "dotnetpower/fdai" ]]; then
+    run+=(-e "FDAI_IMAGE_SIGNER_IDENTITY=${GITHUB_SERVER_URL:-https://github.com}/${GITHUB_WORKFLOW_REF}")
+  fi
+  run+=(--entrypoint /usr/local/bin/fdai-agent "${ACR_LOGIN}/${COMP_REPOS[lifecycle-agent]}@${agent}")
+  if [[ "$("${run[@]}" --help 2>/dev/null)" != *verify-image-signatures* ]]; then
+    echo "[publish-console-release] The Lifecycle Agent of this release is too old to check image signatures; skipping that check."
+    return 0
+  fi
+  for comp in "${!COMP_DIGESTS[@]}"; do
+    [[ -z "${COMP_DIGESTS[$comp]}" ]] || images+=("${COMP_REPOS[$comp]}@${COMP_DIGESTS[$comp]}")
+  done
+  "${run[@]}" verify-image-signatures "$VERSION" "$ACR_LOGIN" "${images[@]}" >/dev/null || return 1
+  echo "[publish-console-release] The installation check accepts the signatures of ${#images[@]} images."
+}
+
 mirror_single_image() {
   local repo="$1" dg="$2" tag="${3:-$IMAGE_TAG}"
   [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" && -n "$dg" ]] || return 0
@@ -1108,6 +1130,10 @@ if [[ "$SIGN_IMAGES" -eq 1 ]]; then
     echo "ERROR: release ${VERSION} is not published, because an image has no valid signature" >&2
     exit 1
   fi
+  check_signatures_as_customers_do || {
+    echo "ERROR: release ${VERSION} is not published, because installations would refuse its signatures" >&2
+    exit 1
+  }
 fi
 
 # 1. Upload OCI manifest pointers for each component (skip when promoting an already-registered release).

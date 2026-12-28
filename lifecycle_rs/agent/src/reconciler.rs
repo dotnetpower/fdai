@@ -161,6 +161,36 @@ fn build_hub_http_client() -> HubHttpClient {
     fdai_http_runtime::build_service_http_client(Duration::from_secs(10), 2, Duration::from_secs(90))
 }
 
+/// Checks the images of a plan at the registry that they come from, and returns the digest of each image's
+/// signature by image digest. The plan already pins every image by digest under the Hub's own signature.
+/// Therefore a registry that this network can't reach doesn't stop the update, but a missing or wrong
+/// signature does.
+async fn checked_signatures(
+    release_id: &str,
+    source_registry: Option<&str>,
+    images: &BTreeMap<String, String>,
+) -> Result<BTreeMap<String, String>, String> {
+    use fdai_http_runtime::image_signature::{
+        expected_signer, release_must_be_signed, unsigned_images_allowed, verify_images, SignatureError,
+    };
+    let Some(registry) = source_registry.map(|host| host.trim().to_ascii_lowercase()).filter(|host| !host.is_empty())
+    else {
+        return Ok(BTreeMap::new());
+    };
+    if !release_must_be_signed(release_id) {
+        return Ok(BTreeMap::new());
+    }
+    let images: Vec<_> = images.iter().map(|(comp, digest)| (format!("fdai-{comp}"), digest.clone())).collect();
+    match verify_images(&registry, &images, &expected_signer()).await {
+        Ok(signatures) => Ok(signatures),
+        Err((image, error)) if unsigned_images_allowed() || matches!(error, SignatureError::Unreachable(_)) => {
+            eprintln!("[fdai-agent] WARNING: the image signature was not checked for {image}: {error}");
+            Ok(BTreeMap::new())
+        }
+        Err((image, error)) => Err(format!("{image}: {error}")),
+    }
+}
+
 fn validate_hub_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() {
@@ -1012,8 +1042,21 @@ impl AgentReconciler {
         };
         if !observe_only {
             if !plan.target_images.is_empty() {
+                let source = plan.target_source_registry.as_deref();
+                let signatures = match checked_signatures(&plan.target_release_id, source, &plan.target_images).await {
+                    Ok(signatures) => signatures,
+                    Err(refusal) => {
+                        return self.fail_without_mutation(journal, ctx, "image_signature_refused", &refusal, "healthy").await;
+                    }
+                };
                 if let Err(sync_err) = executor
-                    .sync_target_images(&self.config.registry_prefix, plan.target_source_registry.as_deref(), &plan.target_images)
+                    .sync_target_images(
+                        &self.config.registry_prefix,
+                        source,
+                        &plan.target_release_id,
+                        &plan.target_images,
+                        &signatures,
+                    )
                     .await
                 {
                     return self.fail_without_mutation(journal, ctx, "image_sync_failed", &sync_err, "healthy").await;

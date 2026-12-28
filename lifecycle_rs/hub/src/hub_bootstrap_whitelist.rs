@@ -1525,6 +1525,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         vec![
             release_hub_host.clone(),
             String::from("crfdairh2610release.azurecr.io"),
+            String::from("crfdairh2610release.koreacentral.data.azurecr.io"),
             String::from("*.blob.core.windows.net"),
         ],
         "Release Hub HTTPS + Source ACR",

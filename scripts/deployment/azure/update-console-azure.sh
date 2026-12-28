@@ -1216,6 +1216,15 @@ for comp in "${SELECTED_COMPONENTS[@]}"; do
   fi
 done
 
+# The images of this update, and who signed them.
+SIGNED_IMAGES=()
+for comp in "${SELECTED_COMPONENTS[@]}" pg-migrator; do
+  [[ "$comp" != "pg-migrator" || "$SKIP_MIGRATIONS" -eq 0 ]] || continue
+  [[ -z "${TARGET_DIGESTS[$comp]:-}" ]] || SIGNED_IMAGES+=("${TARGET_REPOS[$comp]}@${TARGET_DIGESTS[$comp]}")
+done
+[[ "$ALLOW_UNSIGNED" != "1" ]] || export FDAI_ALLOW_UNSIGNED_IMAGES=1
+fdai_check_image_signatures update-console-azure "$RESOLVED_VERSION" "$SOURCE_REGISTRY" "${SIGNED_IMAGES[@]}" || exit 1
+
 # Determine pull mode:
 # - If --direct-pull is set, OR no customer ACR exists, OR apps already pull directly from SOURCE_REGISTRY -> direct anonymous pull
 USE_DIRECT_PULL=0
@@ -2122,6 +2131,7 @@ elif [[ "$SKIP_MIGRATIONS" -eq 0 ]]; then
       exit 1
     fi
   fi
+  fdai_copy_image_signatures update-console-azure "$TARGET_ACR_NAME" "$SOURCE_REGISTRY" "${SIGNED_IMAGES[@]}"
 else
   # Direct anonymous pull mode
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then

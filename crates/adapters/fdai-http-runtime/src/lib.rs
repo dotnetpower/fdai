@@ -7,6 +7,7 @@ pub mod hub_jobs;
 pub mod hub_pg_auth;
 pub mod hub_security;
 pub mod hybrid_ocr;
+pub mod image_signature;
 pub mod incident_interventions;
 pub mod installation_entitlement_transport;
 pub mod live_infra;

@@ -170,7 +170,32 @@ sed -n '/^emit_deploy_complete() {/,/^}/p;/^_fdai_console_url_aca() {/,/^}/p' "$
 )
 [[ "$(grep -c '^ *emit_deploy_complete ' "$SD/deploy-console-azure.sh")" -eq 3 ]] || fail "marker must follow both ACA READY lines and the AKS READY line"
 ! grep -q 'get-shared-keys.*2>&1' "$SD/deploy-console-azure.sh" || fail "LAW shared key must be read from stdout only"
-grep -q 'images\["lifecycle-agent"\]' "$SD/deploy-console-azure.sh" || fail "agent digest must come from the signed manifest"
+sed -n '/^release_image_digest() {/,/^}/p' "$SD/deploy-console-azure.sh" > "$T/digest-fn.sh"
+sed -n '/^  # Before anything is copied: who signed/,/^  # Keep these copies in order/p' "$SD/deploy-console-azure.sh" > "$T/signature-gate.sh"
+(
+  # shellcheck source=/dev/null
+  source "$T/digest-fn.sh"
+  dg() { printf 'sha256:%s' "$(printf "$1%.0s" {1..64})"; }
+  VERIFIED_INSTALL_RELEASE="{\"images\":{\"lifecycle-agent\":\"$(dg a)\"}}" RH_SELECTED_JSON=""
+  [[ "$(release_image_digest lifecycle-agent)" == "$(dg a)" ]] || fail "agent digest must come from the signed manifest"
+  [[ -z "$(release_image_digest pg-migrator)" ]] || fail "an unnamed image has no digest"
+  VERIFIED_INSTALL_RELEASE=""
+  for manifest in "{\"images\":[{\"component\":\"console-v1\",\"image_digest\":\"$(dg b)\"}]}" \
+    "{\"images\":{\"console-v1\":\"$(dg b)\"}}" "{\"workloads\":{\"console-v1\":{\"digest\":\"$(dg b)\"}}}"; do
+    RH_SELECTED_JSON="$(jq -cn --arg manifest "$manifest" '{manifest:$manifest}')"
+    [[ "$(release_image_digest console-v1)" == "$(dg b)" ]] || fail "console digest from ${manifest}"
+  done
+  # The signatures of every image that this installation copies are checked first, and a refusal stops it.
+  VERIFIED_INSTALL_RELEASE="$(jq -cn --arg d "$(dg c)" '{images:{"console-v1":$d,"operator-service":$d,"core-control-plane":$d,"pg-migrator":$d,"lifecycle-agent":$d}}')"
+  IMAGE_TAG=1.2.3 SOURCE_REGISTRY=src.example.io WITH_LIFECYCLE_AGENT=0 DATABASE_MODE=managed NETWORK_MODE=public
+  fdai_check_image_signatures() { echo "$2 $3 ${*:4}" | sed 's/@sha256:c*//g'; }
+  gate() { source "$T/signature-gate.sh"; }
+  [[ "$(gate)" == "1.2.3 src.example.io fdai-console-v1 fdai-operator-service fdai-core-control-plane" ]] || fail "signature check: application images"
+  WITH_LIFECYCLE_AGENT=1 NETWORK_MODE=private-backends
+  [[ "$(gate)" == *" fdai-lifecycle-agent fdai-pg-migrator" ]] || fail "signature check: agent and migrator"
+  fdai_check_image_signatures() { return 1; }
+  ! (gate; true) || fail "a refused signature must stop the installation"
+) || exit 1
 grep -q -- '--allow-unpinned-agent' "$SD/deploy-console-azure.sh" || fail "unpinned agent opt-in flag missing"
 ! grep -q 'for mig_tag in "${IMAGE_TAG}" "latest"' "$SD/deploy-console-azure.sh" || fail "migrator must not fall back to :latest"
 ! grep -q 'show-tags -n "$src_acr_short" --repository fdai-pg-migrator' "$SD/deploy-console-azure.sh" || fail "migrator newest-tag fallback removed"

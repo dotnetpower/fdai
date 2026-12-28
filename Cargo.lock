@@ -1061,6 +1061,8 @@ dependencies = [
  "indexmap",
  "log",
  "ring",
+ "rustls",
+ "rustls-webpki",
  "serde",
  "serde_json",
  "slab",

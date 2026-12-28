@@ -1498,3 +1498,66 @@ fi
 echo "FDAI_PG_TLS=required"
 FDAI_PG_REQUIRE_EOF
 }
+
+# fdai_check_image_signatures <log tag> <release> <registry> <repository@sha256:digest>...
+# Checks who signed the images before one is copied or started, and sets FDAI_IMAGE_SIGNATURES to
+# {image digest: signature digest}. Returns 1 when a release that FDAI signs has an image without a valid
+# signature. Releases before 0.6.94 have no image signatures.
+FDAI_IMAGE_SIGNATURES='{}'
+fdai_check_image_signatures() {
+  local tag="$1" release="$2" registry="$3" helper="${FDAI_ENROLLMENT_HELPER:-fdai-hub}" result allowed=0
+  shift 3
+  FDAI_IMAGE_SIGNATURES='{}'
+  [[ $# -gt 0 ]] || return 0
+  [[ "${FDAI_ALLOW_UNSIGNED_IMAGES:-0}" != "1" ]] || allowed=1
+  if ! command -v "$helper" >/dev/null 2>&1; then
+    echo "[${tag}] WARNING: the image signatures were not checked, because '${helper}' was not found." >&2
+    return 0
+  fi
+  if [[ "$("$helper" --help 2>/dev/null </dev/null || true)" != *verify-image-signatures* ]]; then
+    echo "ERROR: '${helper}' is too old to check the image signatures. Update fdai-hub, and start again." >&2
+  elif result="$("$helper" verify-image-signatures "$release" "$registry" "$@" </dev/null)" &&
+    jq -e '.signatures | type == "object"' >/dev/null 2>&1 <<<"$result"; then
+    FDAI_IMAGE_SIGNATURES="$(jq -c '.signatures' <<<"$result")"
+    if [[ "$(jq -r '.status' <<<"$result")" == "verified" ]]; then
+      echo "[${tag}] Checked the signatures of $# images of release ${release}."
+    else
+      echo "[${tag}] Release ${release} is older than the first release with signed images, so there is no image signature to check."
+    fi
+    return 0
+  else
+    echo "ERROR: the image signatures of release '${release}' were not accepted. Nothing was copied." >&2
+  fi
+  if [[ "$allowed" -eq 1 ]]; then
+    echo "[${tag}] WARNING: continuing without checked image signatures (FDAI_ALLOW_UNSIGNED_IMAGES=1)." >&2
+    return 0
+  fi
+  echo "To accept the images without this check, set FDAI_ALLOW_UNSIGNED_IMAGES=1." >&2
+  return 1
+}
+
+# fdai_copy_image_signatures <log tag> <target registry name> <source registry> <repository@sha256:digest>...
+# Copies the checked signatures next to the copied images, because `az acr import` leaves them behind. A
+# signature gets no tag: a tag would look like another version of the image. A failed copy doesn't stop the
+# installation, because the images were already checked.
+fdai_copy_image_signatures() {
+  local tag="$1" target="$2" source="$3" image repo signature pid failed=0 copied=0
+  local -a pids=()
+  shift 3
+  for image in "$@"; do
+    repo="${image%%@*}"
+    signature="$(jq -r --arg image "${image#*@}" '.[$image] // empty' <<<"$FDAI_IMAGE_SIGNATURES")"
+    [[ "$signature" =~ ^sha256:[0-9a-f]{64}$ ]] || continue
+    az acr import -n "$target" --source "${source}/${repo}@${signature}" --repository "$repo" --force -o none \
+      </dev/null >/dev/null 2>&1 &
+    pids+=("$!")
+  done
+  [[ "${#pids[@]}" -gt 0 ]] || return 0
+  for pid in "${pids[@]}"; do
+    if wait "$pid"; then copied=$((copied + 1)); else failed=$((failed + 1)); fi
+  done
+  echo "[${tag}] Copied ${copied} image signatures to ${target}."
+  if [[ "$failed" -gt 0 ]]; then
+    echo "[${tag}] WARNING: ${failed} image signatures were not copied to ${target}. The images were checked before, but a scan of ${target} reports them as unsigned." >&2
+  fi
+}
