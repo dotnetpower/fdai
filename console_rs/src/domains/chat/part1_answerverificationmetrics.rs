@@ -3,7 +3,8 @@
 #[allow(unused_imports)]
 use super::*;
 
-pub(super) const MAX_VCLAIM_ALLOWED_IDENTIFIERS: usize = 768;
+/// A look into Azure reads hundreds of names, and a name that is cut off here counts as invented.
+pub(super) const MAX_VCLAIM_ALLOWED_IDENTIFIERS: usize = 4096;
 pub(super) const VCLAIM_SLOT1_PRIMARY_CAP: usize = 384;
 pub(super) const VCLAIM_SLOT2_DOMAIN_CAP: usize = 192;
 

@@ -4,11 +4,17 @@
 use super::*;
 use fdai_adapter_cloud::{AzureOpenAiConfig, ChatCompletionResult, ChatHistoryMessage, KeylessAzureAdapter};
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The longest wait before the answer. After it the console shows the records that it has read.
 const ANSWER_PATIENCE: Duration = Duration::from_secs(8);
+/// The longest wait before an answer that follows a long look: a weaker model would waste the look.
+const LONG_ANSWER_PATIENCE: Duration = Duration::from_secs(30);
+/// How long a long answer may stay without its first word. A normal one is complete before that, so the
+/// request hangs and a new one is faster.
+const SILENCE: Duration = Duration::from_secs(60);
 /// The longest wait before the plan. The console gives the whole plan seven seconds.
 pub(super) const PLAN_PATIENCE: Duration = Duration::from_secs(2);
 /// The wait when Azure refuses without naming a time.
@@ -146,12 +152,14 @@ where
 /// after the sender is dropped, so that later events cannot overtake the text.
 fn spawn_delta_forwarder(
     sse_tx: &tokio::sync::mpsc::Sender<Event>,
+    wrote: &Arc<AtomicBool>,
 ) -> (tokio::sync::mpsc::UnboundedSender<String>, tokio::task::JoinHandle<()>) {
     // fdai-ignore: fdai-ql/conc-unbounded-channel-oom reason=holds one model answer, whose length the model call limits
     let (delta_tx, mut delta_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-    let sse_tx = sse_tx.clone();
+    let (sse_tx, wrote) = (sse_tx.clone(), wrote.clone());
     let handle = tokio::spawn(async move {
         while let Some(chunk) = delta_rx.recv().await {
+            wrote.store(true, Ordering::Relaxed);
             let data = serde_json::json!({ "text": chunk }).to_string();
             if sse_tx.send(Event::default().event("delta").data(data)).await.is_err() {
                 break;
@@ -161,6 +169,25 @@ fn spawn_delta_forwarder(
     (delta_tx, handle)
 }
 
+/// Runs `call`, and starts it anew once when it wrote nothing in `silence`.
+async fn anew_when_silent<T, F, R>(silence: Duration, wrote: &AtomicBool, mut call: F) -> T
+where
+    F: FnMut() -> R,
+    R: std::future::Future<Output = T>,
+{
+    {
+        let first = call();
+        tokio::pin!(first);
+        if let Ok(answer) = tokio::time::timeout(silence, &mut first).await {
+            return answer;
+        }
+        if wrote.load(Ordering::Relaxed) {
+            return first.await;
+        }
+    }
+    call().await
+}
+
 /// The unchanging part of one chat turn: which model, and what it reads before the question.
 pub(super) struct ChatModel<'a> {
     pub(super) adapter: &'a KeylessAzureAdapter,
@@ -168,6 +195,8 @@ pub(super) struct ChatModel<'a> {
     pub(super) system: &'a str,
     pub(super) history: &'a [ChatHistoryMessage],
     pub(super) cache_key: &'a str,
+    /// The answer judges a look into Azure or holds a plan, so it may take its time.
+    pub(super) long: bool,
 }
 
 impl ChatModel<'_> {
@@ -178,7 +207,8 @@ impl ChatModel<'_> {
         client: &tokio::sync::mpsc::Sender<Event>,
         live: bool,
     ) -> Result<ChatCompletionResult, ModelFailure> {
-        with_patience(&self.config.deployment, ANSWER_PATIENCE, Some(client), |in_one_piece| async move {
+        let patience = if self.long { LONG_ANSWER_PATIENCE } else { ANSWER_PATIENCE };
+        let answer = with_patience(&self.config.deployment, patience, Some(client), |in_one_piece| async move {
             if in_one_piece {
                 return self
                     .adapter
@@ -187,17 +217,26 @@ impl ChatModel<'_> {
                     )
                     .await;
             }
-            let (text, sent) = spawn_delta_forwarder(client);
-            let answer = self
-                .adapter
-                .stream_chat_with_history_usage_and_cache_key(
-                    self.config, self.system, self.history, question, Some(self.cache_key), live.then_some(text),
-                )
-                .await;
-            let _ = sent.await;
-            answer
-        })
-        .await
+            let wrote = Arc::new(AtomicBool::new(false));
+            let stream = || async {
+                let (text, sent) = spawn_delta_forwarder(client, &wrote);
+                let answer = self
+                    .adapter
+                    .stream_chat_with_history_usage_and_cache_key(
+                        self.config, self.system, self.history, question, Some(self.cache_key), live.then_some(text),
+                    )
+                    .await;
+                let _ = sent.await;
+                answer
+            };
+            // Without live text nobody can tell silence from writing.
+            if self.long && live { anew_when_silent(SILENCE, &wrote, stream).await } else { stream().await }
+        });
+        if self.long {
+            // Its time says nothing about the speed of the model.
+            return fdai_adapter_cloud::model_routing_policy::untimed(answer).await;
+        }
+        answer.await
     }
 }
 

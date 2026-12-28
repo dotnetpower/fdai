@@ -2,10 +2,12 @@
 //! because Core knows the workspaces that may be read and holds the access to them.
 
 use super::*;
-use crate::domains::service_bridge::{forward_json, resolve_backend_service_url};
+use crate::domains::service_bridge::{forward_json_within, resolve_backend_service_url};
 use crate::repos::chat::{log_line_period, LookupResult};
 use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
 
+/// Core gives a single read of Azure 22 seconds.
+const CORE_DEADLINE: Duration = Duration::from_secs(30);
 const NOT_READ: &str = "The error lines of applications could not be read now. This is not zero: say so, and that the operator can open the log tables in Log Analytics.";
 
 pub(super) async fn application_log_lines(
@@ -51,7 +53,7 @@ pub(super) async fn ask_core(state: &AppState, auth: &SafeAuthHeaders, path: &st
         headers.insert(axum::http::header::AUTHORIZATION, value);
     }
     let url = format!("{}{path}", resolve_backend_service_url("FDAI_CORE_URL", "http://127.0.0.1:8014"));
-    let (status, Json(answer)) = forward_json(axum::http::Method::POST, &url, &headers, Some(body)).await;
+    let (status, Json(answer)) = forward_json_within(CORE_DEADLINE, axum::http::Method::POST, &url, &headers, Some(body)).await;
     if !status.is_success() {
         eprintln!("chat evidence: Core did not answer {path}: HTTP {}", status.as_u16());
     }

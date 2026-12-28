@@ -6,6 +6,7 @@ use fdai_domain_core::conversation_grounding::evidence_plan::{
     parse_evidence_plan, prompt_version, EvidenceLookup, EvidencePlan, EvidencePlanCatalog,
 };
 use super::application_log_lines::application_log_lines;
+use super::azure_investigation;
 use super::change_judgment;
 use super::asked_agents::{asked_agents_rules, asked_agents_voice, other_records_note, read_asked_agents};
 use super::chat_attachment_analyzer::ChatAttachmentAnalysis;
@@ -16,8 +17,10 @@ use fdai_domain_core::conversation_grounding::{candidate_identifiers, V_CLAIM_RU
 
 /// The answer waits for the plan, so a slow model must not hold the first text longer than this.
 const PLAN_DEADLINE: Duration = Duration::from_millis(7000);
-/// Text of all records together. The operator service cuts the evidence at 40,000 characters.
+/// Text of all records together. The operator service cuts the evidence at 80,000 characters.
 const RECORDS_CHARS: usize = 16_000;
+/// The same after a look into the live Azure. The operator service takes 80,000 characters of evidence.
+const RECORDS_CHARS_WITH_AZURE: usize = 60_000;
 /// The same with an attached document, and what the document can take of it.
 const RECORDS_CHARS_WITH_DOCUMENT: usize = 34_000;
 pub(super) const DOCUMENT_CHARS: usize = 28_000;
@@ -34,6 +37,11 @@ pub(super) struct PlannedEvidence {
     pub(super) order: PlannedOrder,
     /// What this person asked chat to remember earlier.
     pub(super) notes: Vec<(String, String)>,
+    /// What a look into Azure left open, and the reads that Azure refused.
+    pub(super) gaps: Vec<String>,
+    pub(super) failed_reads: Vec<String>,
+    /// What the answer has to say, worked out when the look ended.
+    pub(super) points: Vec<String>,
 }
 
 /// A greeting, thanks or a test needs no record. Everything else is for the model to read.
@@ -129,6 +137,9 @@ async fn fetch_plan(
         read_ms: 0,
         order: PlannedOrder::default(),
         notes: Vec::new(),
+        gaps: Vec::new(),
+        failed_reads: Vec::new(),
+        points: Vec::new(),
     })
 }
 
@@ -170,8 +181,15 @@ pub(super) async fn plan_and_read(
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) -> Option<PlannedEvidence> {
     let catalog = evidence_plan_catalog(&state.db).await?;
+    let (turns, screen) = (recent_turns(history), screen_of(req));
+    let plan = || fetch_plan(&state.upstream, auth, &req.raw_prompt, &turns, &screen, &catalog);
+    let mut found = plan().await;
+    if found.is_none() {
+        // Without a plan the question gets a general overview, so one more try is worth its seconds.
+        found = plan().await;
+    }
     let mut planned =
-        match fetch_plan(&state.upstream, auth, &req.raw_prompt, &recent_turns(history), &screen_of(req), &catalog).await {
+        match found {
             Some(planned) => planned,
             // An order without a plan keeps its refusal.
             None if req.mutation_blocked => return None,
@@ -237,6 +255,13 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
+    if azure_investigation::is_stale(&planned.results) {
+        planned.plan.live = true;
+    }
+    if planned.plan.live {
+        azure_investigation::look(state, auth, req, &turns, &mut planned, progress).await;
+        planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
+    }
     planned.results.iter_mut().for_each(make_safe);
     planned.order = planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog, judged.as_ref());
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
@@ -283,11 +308,14 @@ fn screen_of(req: &ParsedStreamRequest) -> String {
 
 /// Names, tags and log lines are written by anyone. A secret never leaves, and no line can end the
 /// records or look like a rule.
+fn clean_line(text: &str) -> String {
+    sanitize_prompt_contract_markers(&redact_sensitive_text(text)).split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 fn make_safe(result: &mut LookupResult) {
     let one_line = result.source != "product";
     let clean = |text: &str| {
-        let text = sanitize_prompt_contract_markers(&redact_sensitive_text(text));
-        if one_line { text.split_whitespace().collect::<Vec<_>>().join(" ") } else { text }
+        if one_line { clean_line(text) } else { sanitize_prompt_contract_markers(&redact_sensitive_text(text)) }
     };
     result.what = clean(&result.what);
     for line in &mut result.lines {
@@ -364,7 +392,7 @@ fn iso_dates(text: &str) -> String {
 }
 
 /// Whether the question was asked in English. Any Hangul makes it a Korean question.
-fn asked_in_english(req: &ParsedStreamRequest) -> bool {
+pub(super) fn asked_in_english(req: &ParsedStreamRequest) -> bool {
     is_english_dominant_prompt(&req.raw_prompt)
 }
 
@@ -396,10 +424,15 @@ const RECORD_RULES: &str = "\
 /// Names the text of the rules that go to the model with the records.
 pub(super) fn record_rules_version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS].concat()))
+    VERSION.get_or_init(|| prompt_version(&[RECORD_RULES, SCREENS, azure_investigation::RULES].concat()))
 }
 
 impl PlannedEvidence {
+    /// Whether the live Azure was read for this question.
+    pub(super) fn has_azure(&self) -> bool {
+        self.results.iter().any(|r| r.source == azure_investigation::SOURCE)
+    }
+
     /// A question to answer, before anything was planned or read.
     pub(super) fn unread() -> Self {
         Self {
@@ -412,6 +445,9 @@ impl PlannedEvidence {
             read_ms: 0,
             order: PlannedOrder::default(),
             notes: Vec::new(),
+            gaps: Vec::new(),
+            failed_reads: Vec::new(),
+            points: Vec::new(),
         }
     }
 
@@ -454,7 +490,13 @@ fn record_numbers(evidence: &str, req: &ParsedStreamRequest, history: &[Value]) 
 
 /// The text of every record, as long as all of them together may be.
 pub(super) fn record_texts(planned: &PlannedEvidence) -> Vec<String> {
-    let records_chars = if planned.has_document() { RECORDS_CHARS_WITH_DOCUMENT } else { RECORDS_CHARS };
+    let records_chars = if planned.has_azure() {
+        RECORDS_CHARS_WITH_AZURE
+    } else if planned.has_document() {
+        RECORDS_CHARS_WITH_DOCUMENT
+    } else {
+        RECORDS_CHARS
+    };
     let budget = records_chars / planned.results.len().max(1);
     let blocks: Vec<String> = planned.results.iter().map(|r| r.evidence(budget)).collect();
     // What short records leave free goes to the long ones.
@@ -496,7 +538,7 @@ pub(super) fn planned_payload(
     }
     if !planned.plan.clarify.is_empty() {
         text.push_str(&format!(
-            "[ASK BACK] The question leaves open what is meant. Say what the records show, if anything, and ask exactly one question: {}\n",
+            "[ASK BACK] The question leaves open what is meant. Ask exactly one question: {}\nBelow it, list two to four things that may be meant, each in one line with its name and what the records show about it (failing, open or changed lately first), so that the person can pick one. Name only what stands in the records.\n",
             planned.plan.clarify
         ));
     }
@@ -518,9 +560,15 @@ pub(super) fn planned_payload(
         text.push_str(open_item);
     }
     text.push_str("\n[END OF RECORDS]\n");
+    if planned.plan.live {
+        // Before the records these rules stood tens of thousands of characters away from the answer, and it came out short.
+        text.push_str(azure_investigation::RULES);
+        text.push_str(&azure_investigation::gaps_text(planned));
+    }
     text.push_str(&asked_agents_voice(&req.asked_agents));
 
     let mut allowed: Vec<String> = Vec::new();
+    let mut known = std::collections::BTreeSet::new();
     // Whatever stands in the records or was named by the operator is no invented name.
     let shown = candidate_identifiers(&format!(
         "{}\n{}\n{}",
@@ -537,8 +585,7 @@ pub(super) fn planned_payload(
         .chain(prior.identifiers)
     {
         let id: String = id.chars().take(120).collect();
-        if allowed.len() < MAX_VCLAIM_ALLOWED_IDENTIFIERS
-            && !allowed.iter().any(|x| x.eq_ignore_ascii_case(&id))
+        if allowed.len() < MAX_VCLAIM_ALLOWED_IDENTIFIERS && known.insert(id.to_ascii_lowercase())
         {
             allowed.push(id);
         }
@@ -582,7 +629,8 @@ pub(super) fn apply_plan_intent(
     kind: ConversationalKind,
 ) -> ConversationalKind {
     // The plan can lift a wrong "this is an order", but never the refusal to show secrets.
-    req.mutation_blocked = planned.plan.intent == "change_resource"
+    // A change without a prepared order is answered from what was read. No answer can carry it out.
+    req.mutation_blocked = planned.plan.intent == "change_resource" && planned.is_order()
         || detect_sensitive_exfiltration_intent(&req.prompt)
         || detect_sensitive_exfiltration_intent(&req.raw_prompt);
     if planned.plan.intent == "chat" && planned.results.is_empty() {
@@ -620,7 +668,7 @@ pub(super) fn plan_step(planned: &PlannedEvidence) -> Value {
     step
 }
 
-fn records_step(planned: &PlannedEvidence, english: bool) -> Value {
+pub(super) fn records_step(planned: &PlannedEvidence, english: bool) -> Value {
     let queries: Vec<Value> = planned
         .results
         .iter()
@@ -673,6 +721,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
         "permission" => "FDAI가 할 수 있는 일",
+        "azure" => "Azure 실시간 조회",
         _ => "기록",
     }
 }
@@ -698,6 +747,7 @@ fn source_label_en(source: &str) -> &'static str {
         "product" => "FDAI guide",
         "me" => "Signed-in person",
         "permission" => "What FDAI can do",
+        "azure" => "Live look into Azure",
         _ => "Records",
     }
 }
@@ -901,7 +951,13 @@ fn records_as_answer(planned: &PlannedEvidence, english: bool, unanswered: Optio
             }),
             |t| t.to_string(),
         );
-        out.push_str(&format!("\n**{}: {total}**\n", result_label(r, english)));
+        let live = r.source == super::azure_investigation::SOURCE;
+        let label = if live && !r.what.is_empty() { r.what.clone() } else { result_label(r, english) };
+        out.push_str(&format!("\n**{label}: {total}**\n"));
+        if live {
+            r.lines.iter().take(5).for_each(|line| out.push_str(&format!("- {}\n", dated(line.chars().take(300).collect::<String>().trim()))));
+            continue;
+        }
         for line in r.lines.iter().map(|l| l.trim_start()) {
             let entry = line.strip_prefix("- ").or_else(|| {
                 line.split_once(". ").filter(|(n, _)| n.parse::<u32>().is_ok()).map(|(_, rest)| rest)
@@ -934,6 +990,9 @@ mod tests {
             read_ms: 1,
             order: PlannedOrder::default(),
             notes: Vec::new(),
+            gaps: Vec::new(),
+            failed_reads: Vec::new(),
+            points: Vec::new(),
         }
     }
 

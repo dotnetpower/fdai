@@ -1073,6 +1073,11 @@ pub(super) const MODEL_TOO_SLOW: u16 = 504;
 /// The status of an answer that the model refused because it has too many requests.
 pub(super) const MODEL_BUSY: u16 = 429;
 
+/// How long an answer may take, and one that judges a look into Azure or writes a plan.
+const ANSWER_DEADLINE: Duration = Duration::from_secs(35);
+// The operator service asks anew after 60 s without a word, and the new answer needs its time too.
+const LONG_ANSWER_DEADLINE: Duration = Duration::from_secs(150);
+
 /// Passes the answer on as it is written. The second value is the time until its first text left.
 pub(super) async fn relay_upstream_chat_stream_live(
     upstream: &crate::upstream::UpstreamClient,
@@ -1081,6 +1086,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
     live_tx: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) -> (UpstreamStreamResult, Option<u64>) {
     let started = Instant::now();
+    let deadline = if payload["long_answer"] == true { LONG_ANSWER_DEADLINE } else { ANSWER_DEADLINE };
     let elapsed_now = |s: &Instant| u64::try_from(s.elapsed().as_millis()).unwrap_or(0);
     let empty_res = |reachable: bool, status: u16, s: &Instant| UpstreamStreamResult {
         reachable,
@@ -1130,12 +1136,11 @@ pub(super) async fn relay_upstream_chat_stream_live(
         return (empty_res(false, 0, &started), None);
     };
 
-    const TOTAL_UPSTREAM_TIMEOUT: Duration = Duration::from_secs(35);
     let mut ticker = tokio::time::interval(Duration::from_millis(850));
     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     ticker.tick().await;
 
-    let req_fut = tokio::time::timeout(TOTAL_UPSTREAM_TIMEOUT, http.request(req));
+    let req_fut = tokio::time::timeout(deadline, http.request(req));
     tokio::pin!(req_fut);
     let resp = loop {
         if let Some(tx) = live_tx {
@@ -1171,7 +1176,7 @@ pub(super) async fn relay_upstream_chat_stream_live(
     let mut waiting_for_model = false;
 
     loop {
-        let remaining = TOTAL_UPSTREAM_TIMEOUT.saturating_sub(started.elapsed());
+        let remaining = deadline.saturating_sub(started.elapsed());
         if remaining.is_zero() {
             return (empty_res(true, MODEL_TOO_SLOW, &started), first_text_ms);
         }

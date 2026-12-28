@@ -2,6 +2,8 @@
     const chartSvgs = new Set();
     const bindSvg = (svg) => {
       if (!(svg instanceof SVGSVGElement)) return;
+      // A drawing in a chat answer keeps its size and scrolls.
+      if (svg.closest(".chat-diagram")) return;
       if (svg.classList.contains("kpi-spark")) {
         svg.querySelectorAll("path, polyline, line").forEach((el) => el.setAttribute("vector-effect", "non-scaling-stroke"));
         return;
@@ -566,7 +568,7 @@
 
     function enhanceSvgChartsAndGraphs(root) {
       root.querySelectorAll("svg").forEach((svg) => {
-        if (svg.closest(".topbar, .icon-rail, .rail-btn, .icon-btn, button.cs-btn, .fdai-heartbeat-indicator, .fdai-live-pulse-pill")) return;
+        if (svg.closest(".chat-diagram, .topbar, .icon-rail, .rail-btn, .icon-btn, button.cs-btn, .fdai-heartbeat-indicator, .fdai-live-pulse-pill")) return;
         const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
         const vbW = vb[2] || 0;
         const vbH = vb[3] || 0;

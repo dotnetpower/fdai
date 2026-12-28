@@ -770,6 +770,9 @@ impl KeylessAzureAdapter {
         let token_cap: u32 = if omit_temp {
             if high_effort {
                 12_288
+            } else if configured_effort == Some("medium") {
+                // The thinking counts too: with 4,096 an answer was cut in the middle of its table.
+                8_192
             } else if low_latency_effort {
                 3_072
             } else {
@@ -1063,7 +1066,7 @@ impl KeylessAzureAdapter {
         };
         let high_effort = matches!(configured_effort, Some("high" | "xhigh"));
         let default_cap: u32 = if omit_temp {
-            if high_effort { 12_288 } else { 4096 }
+            if high_effort { 12_288 } else if configured_effort == Some("medium") { 8_192 } else { 4096 }
         } else if json_mode {
             1024
         } else {

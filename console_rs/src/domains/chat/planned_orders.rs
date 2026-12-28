@@ -369,6 +369,10 @@ fn order_form(
     judged: Option<&Value>,
 ) -> PlannedOrder {
     match plan.intent.as_str() {
+        // A look into Azure says more than a fixed sentence, so the answer comes from it.
+        "change_resource" if results.iter().any(|r| r.source == super::azure_investigation::SOURCE) && targets(results).is_empty() => {
+            PlannedOrder::default()
+        }
         "change_resource" => change_order(req, plan, results, &catalog.action_types, judged),
         "open_incident" => incident_order(req, plan, results),
         "schedule_check" => schedule_order(req, plan),
@@ -416,6 +420,16 @@ mod tests {
     const VM_A: &str = "scope-1/resource-group/g/providers/microsoft.compute/virtualmachines/vm-a";
     const VM_B: &str = "scope-1/resource-group/h/providers/microsoft.compute/virtualmachines/vm-a";
     const VNET: &str = "scope-1/resource-group/g/providers/microsoft.network/virtualnetworks/vnet-a";
+
+    #[test]
+    fn a_change_with_a_look_into_azure_but_no_known_target_is_answered_from_the_look() {
+        let req = parse_stream_request(&json!({"message": "vm-a 켜 줘", "request_id": "req-1", "session_id": "conv-1"}));
+        let plan = EvidencePlan { intent: String::from("change_resource"), order: start_vm(), ..EvidencePlan::default() };
+        let of = |source: &str| LookupResult { source: source.to_string(), ..LookupResult::default() };
+        let order = |source: &str| planned_order(&req, &plan, &[of(source)], &[], &[], &EvidencePlanCatalog::default(), None);
+        assert!(order("azure").statement_ko.is_empty());
+        assert!(order("resource").statement_ko.contains("찾지 못했습니다"));
+    }
 
     fn start_vm() -> PlanOrder {
         PlanOrder { action: String::from("ops.start-vm"), ..PlanOrder::default() }
