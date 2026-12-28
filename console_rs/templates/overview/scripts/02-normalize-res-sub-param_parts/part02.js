@@ -312,24 +312,6 @@
         if (window.fdaiShowToast) window.fdaiShowToast(`${filename} (${list.length}건) 내보내기 완료`);
       }
 
-      /* W4-024: resources JSONL export */
-      document.getElementById("ovResJsonlBtn")?.addEventListener("click", () => {
-        const items = activeResourceList().map((r) => ({
-          id: r.id || r.name || "",
-          name: r.name || r.id || "",
-          type: r.resource_type || r.type || "",
-          category: r.category || "other",
-          subscription: r.sub || "",
-          resource_group: r.rg || "",
-          location: r.location || "",
-          tags: r.tags && typeof r.tags === "object" ? r.tags : {},
-          lens: resState.lens || "resource",
-          axis_state: humanizeResourceAxis(resState.lens, r),
-          status: r.statusLabel || r.status || "미측정",
-        }));
-        ovExportJsonlSafe(items, `fdai-resources-${resState.lens || "resource"}.jsonl`);
-      });
-
       /* W4-027: control-assurance unmet-only quick filter chip */
       let ctrlUnmetOnly = false;
       document.getElementById("ovCtrlUnmetChip")?.addEventListener("click", (ev) => {
@@ -448,15 +430,6 @@
           window.fdaiPushActivity("체크리스트 등록", title, targetHref);
         }
       }
-
-      /* W7-023: resources anomalous resource one-click checklist add */
-      document.getElementById("ovResChecklistBtn")?.addEventListener("click", () => {
-        const inspName = (document.getElementById("ovInspName")?.textContent || "").trim();
-        const inspBadge = (document.getElementById("ovInspBadge")?.textContent || "").trim();
-        const anomaly = activeResourceList().find((r) => r.status === "sre" || r.status === "sec" || r.status === "delayed");
-        const target = inspName || (anomaly && (anomaly.name || anomaly.id)) || "이상 리소스 점검";
-        ovAddChecklistItem(`[리소스] ${target}${inspBadge ? " (" + inspBadge + ")" : ""}`, "/overview/resources");
-      });
 
       /* W7-025: control-assurance unmet guard one-click checklist add */
       document.getElementById("ovCtrlChecklistBtn")?.addEventListener("click", () => {

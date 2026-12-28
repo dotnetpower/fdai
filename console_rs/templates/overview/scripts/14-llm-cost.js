@@ -111,7 +111,7 @@
         const data = liveLlmData || {};
         const period = ovLlmRangeText();
         const tier = ovLlmTier(m);
-        const common = { id: ovLlmRowId(m), title: ovLlmUse(m), badge: { text: ovLlmTx(tier.ko, tier.en), tone: tier.tone } };
+        const common = { context: { entity_kind: "metric" }, id: ovLlmRowId(m), title: ovLlmUse(m), badge: { text: ovLlmTx(tier.ko, tier.en), tone: tier.tone } };
         if (tier.key === "T0") {
           return window.FdaiParts.drawer.open({
             ...common,

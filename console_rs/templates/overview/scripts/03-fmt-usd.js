@@ -386,7 +386,6 @@
       const liveHydratedPanels = new Set();
       const dismissedOverviewDeepLinks = new Set();
       let currentHydrationFromPulse = false;
-      let pendingJumpResource = null;
 
       function isOverviewChatActive() {
         if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
@@ -433,27 +432,28 @@
         box.hidden = !text;
       }
 
-      /* The linked resource is not in the loaded page or the current filter: fetch it by id. */
-      async function openLinkedResource(targetId, dedupKey, byUser) {
-        if (linkedResourceLookup === targetId) return;
+      /** Opens a resource by its id. It is fetched when the current page and filters do not hold it. */
+      async function ovResOpenById(targetId, trigger) {
+        const held = ovFindLinkedResource([...activeResourceList(), ...(resProblems.items || []), ...[...resBands.values()].flatMap((b) => b.items)], targetId);
+        if (held) {
+          setResLinkNotice("");
+          return ovResOpen(held, trigger);
+        }
+        if (linkedResourceLookup === targetId) return false;
         linkedResourceLookup = targetId;
         const res = await fetchOverviewJson(ovLinkedResourceSearchUrl(targetId));
         linkedResourceLookup = "";
-        if (resolveActivePanelId() !== "resources" || ovGetSelectedItem() !== targetId) return;
+        if (resolveActivePanelId() !== "resources" || ovGetSelectedItem() !== targetId) return false;
         const payload = res.ok && res.data ? (res.data.data || res.data) : null;
         const found = ovFindLinkedResource(payload && (payload.items || payload.resources), targetId);
-        // A failed request leaves the key unset, so the next refresh tries again.
-        if (payload) lastAppliedDeepLinkKey = dedupKey;
         if (!found) {
           setResLinkNotice(payload
-            ? `링크한 리소스를 찾을 수 없습니다: ${targetId}. 삭제되었거나 관측 범위에 없습니다.`
-            : `링크한 리소스를 불러오지 못했습니다: ${targetId}. 새로고침하면 다시 시도합니다.`);
-          return;
+            ? ovResTx(`링크한 리소스를 찾을 수 없습니다: ${targetId}. 삭제되었거나 관측 범위에 없습니다.`, `The linked resource was not found: ${targetId}. It was deleted or is outside the observed scope.`)
+            : ovResTx(`링크한 리소스를 불러오지 못했습니다: ${targetId}. 새로고침하면 다시 시도합니다.`, `The linked resource could not be loaded: ${targetId}. Refresh to try again.`));
+          return false;
         }
         setResLinkNotice("");
-        liveResState.linkedItem = found;
-        updateResourceInspector(found, false);
-        openResourceInspectorFloat(null, byUser ? { userGesture: true } : { auto: true, source: "deeplink" });
+        return ovResOpen(found, trigger);
       }
 
       function applyDeepLinkSelection(panelId, opts) {
@@ -470,89 +470,14 @@
         if (!fromHydration && !liveHydratedPanels.has(activePanel)) {
           return false;
         }
-        const jumpIntent = pendingJumpResource && (Date.now() - pendingJumpResource.ts < 15000)
-          ? pendingJumpResource
-          : null;
-        const explicitJump = activePanel === "resources" && (
-          Boolean(opts && opts.fromJump)
-          || Boolean(jumpIntent && (
-            !jumpIntent.id
-            || jumpIntent.id === targetId
-            || jumpIntent.id.toLowerCase() === targetId.toLowerCase()
-          ))
-        );
-        const keepPending = Boolean(opts && opts.keepPending);
         const dedupKey = `${activePanel}::${targetId}`;
-        if (!explicitJump && lastAppliedDeepLinkKey === dedupKey) return true;
-
-        if (explicitJump) {
-          dismissedOverviewDeepLinks.delete(`${activePanel}::${targetId}`);
-        }
-        const suppressOverlay = !explicitJump && (
+        if (lastAppliedDeepLinkKey === dedupKey) return true;
+        const suppressOverlay = (
           isOverviewChatActive()
           || dismissedOverviewDeepLinks.has(`${activePanel}::${targetId}`)
           || (typeof window.fdaiIsDeepLinkInspectorSuppressed === "function"
             && window.fdaiIsDeepLinkInspectorSuppressed(activePanel, targetId))
         );
-
-        if (activePanel === "resources") {
-          const list = activeResourceList();
-          const lowTarget = targetId.toLowerCase();
-          const trimmedTarget = targetId.replace(/^\/+/, "").toLowerCase();
-          const lowJumpQ = jumpIntent && jumpIntent.query ? jumpIntent.query.toLowerCase() : "";
-          let matched = list.find((r) => {
-            const rid = String(r.id || "");
-            const rname = String(r.name || "");
-            return rid === targetId
-              || rname === targetId
-              || rid.toLowerCase() === lowTarget
-              || rname.toLowerCase() === lowTarget
-              || rid.replace(/^\/+/, "").toLowerCase() === trimmedTarget;
-          });
-          if (!matched && explicitJump && lowJumpQ) {
-            matched = list.find((r) => String(r.name || "").toLowerCase() === lowJumpQ)
-              || (list.length === 1 ? list[0] : null);
-          }
-          if (!matched) {
-            if (fromHydration && explicitJump && !keepPending) pendingJumpResource = null;
-            if (liveResState.active && !suppressOverlay) openLinkedResource(targetId, dedupKey, explicitJump);
-            return false;
-          }
-          liveResState.linkedItem = null;
-          setResLinkNotice("");
-          const grpKey = matched.sub || matched.rg || "default";
-          resBandOpenState.set(grpKey, true);
-          resBandLimitState.set(grpKey, Number.MAX_SAFE_INTEGER);
-          if (explicitJump && matched.id && matched.id !== targetId && typeof ovSetSelectedItem === "function") {
-            ovSetSelectedItem(matched.id, false);
-          }
-          updateResourceInspector(matched, false);
-          renderResourceViews();
-          const bandEl = document.querySelector(`#ovResourceWorkbench details[data-res-band="${CSS.escape ? CSS.escape(grpKey) : grpKey}"]`);
-          if (bandEl) bandEl.open = true;
-          const el = Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select], #ovResourceWorkbench [data-res-row-id]"))
-            .find((n) => (n.getAttribute("data-res-select") || n.getAttribute("data-res-row-id")) === matched.id);
-          if (!suppressOverlay) {
-            if (el) {
-              if (window.fdaiV1Selection?.focusItemElement) {
-                window.fdaiV1Selection.focusItemElement(el);
-              } else if (typeof el.scrollIntoView === "function") {
-                el.scrollIntoView({ block: "nearest" });
-              }
-            }
-            if (typeof openResourceInspectorFloat === "function") {
-              openResourceInspectorFloat(
-                el,
-                explicitJump
-                  ? { userGesture: true, source: "jump-resource" }
-                  : { auto: true, source: "deeplink" }
-              );
-            }
-          }
-          if (explicitJump && !keepPending) pendingJumpResource = null;
-          lastAppliedDeepLinkKey = `${activePanel}::${matched.id || targetId}`;
-          return true;
-        }
 
         if (activePanel === "verticals") {
           const vKey = targetId.startsWith("vertical:") ? targetId.slice("vertical:".length) : targetId;
@@ -900,11 +825,8 @@
           liveResState.totalCount = 0;
           liveResState.filteredCount = 0;
           liveResState.coveragePct = null;
-          sec.querySelectorAll("#ovResStatStrip [data-res-quick] strong").forEach((s) => { s.textContent = "-"; });
-          const unbox = sec.querySelector(".ov-uncollected-copy strong");
-          if (unbox) unbox.textContent = `상태 미수집 리소스 안내 (${stateLabel})`;
-          renderResourceViews(msg);
-          updateResViewChrome();
+          sec.querySelectorAll("#ovResStatStrip [data-res-quick] > span").forEach((s) => { s.textContent = ""; });
+          renderResourceViews(msg, isWait);
         } else if (panelId === "operating-outcomes") {
           resetOutcomes(msg, isWait);
         } else if (panelId === "control-assurance") {

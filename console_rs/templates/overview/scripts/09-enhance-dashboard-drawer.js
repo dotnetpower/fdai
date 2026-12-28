@@ -71,27 +71,7 @@
           const rawHref = (triggerEl.getAttribute("data-drawer-href") || "").trim();
           const journeyActs = [];
 
-          if (panelId === "resources" && itemId) {
-            const pool = typeof activeResourceList === "function" ? activeResourceList() : [];
-            const res = pool.find((r) => r && String(r.id || "") === itemId);
-            if (res) {
-              const axes = res.axes || {};
-              const sRes = drSection("6축 핵심 상태 요약", res.statusLabel || "관측");
-              const resRows = [
-                ["리소스 그룹", res.rg || res.resource_group || "미지정"],
-                ["운영 · 프로비저닝", `${axes.operation || "-"} · ${axes.provisioning || "-"}`],
-                ["서빙 · 가용성", `${axes.serving || "-"} · ${axes.availability || "-"}`],
-                ["관측 신선도", humanizeResourceAxis("observation", res)],
-              ];
-              if (res.lineage) resRows.push(["연결 워크로드", res.lineage]);
-              const tagTxt = typeof resourceTagsText === "function" ? resourceTagsText(res) : "";
-              if (tagTxt && tagTxt !== "-") resRows.push(["주요 태그", tagTxt]);
-              sRes.appendChild(drStatGrid(resRows));
-              rich.appendChild(sRes);
-            }
-            journeyActs.push({ label: "온톨로지 관계도에서 의존성 확인", href: ovBuildItemUrl("ontology", itemId) });
-            journeyActs.push({ label: "감사 기록에서 리소스 이력 조회", href: ovBuildItemUrl("audit", itemId) });
-          } else if (panelId === "control-assurance") {
+          if (panelId === "control-assurance") {
             const cd = liveCtrlData || {};
             const cSig = cd.intervention_signals || {};
             const cCat = cd.catalog_counts || {};
@@ -964,31 +944,8 @@
         window.requestAnimationFrame(() => enhanceDashboardDrawer(trigger));
       });
 
-      /* R056: When inline inspector (#ovResInspector) closes via close button or Escape, mark dismissed and restore trigger focus */
-      function handleResInspectorClosed() {
-        const aside = document.getElementById("ovResInspector");
-        if (!aside) return;
-        const curItem = ovGetSelectedItem();
-        if (curItem && typeof markOverviewDeepLinkDismissed === "function") {
-          markOverviewDeepLinkDismissed("resources", curItem);
-          // The address follows the panel, so a reload does not reopen what was closed.
-          ovClearSelectedItem();
-        }
-        window.requestAnimationFrame(() => {
-          if (aside.classList.contains("is-float-open") || resolveActivePanelId() !== "resources") return;
-          // The list may have been redrawn since the panel opened, so look the opener up again.
-          const opener = lastResTriggerEl && document.contains(lastResTriggerEl)
-            ? lastResTriggerEl
-            : Array.from(document.querySelectorAll("#ovResourceWorkbench [data-res-select]"))
-              .find((el) => el.getAttribute("data-res-select") === resState.selectedId);
-          opener?.focus?.();
-        });
-      }
       document.addEventListener("click", (ev) => {
         if (!(ev.target instanceof Element)) return;
-        if (ev.target.closest("#ovResInspector [data-float-close]")) {
-          handleResInspectorClosed();
-        }
         if (ev.target.closest("#fdaiDrawerClose, #fdaiDrawerDismiss") || ev.target.id === "fdaiDrawerBackdrop") {
           if (typeof markOverviewDeepLinkDismissed === "function") {
             markOverviewDeepLinkDismissed(resolveActivePanelId(), ovGetSelectedItem());
@@ -1004,15 +961,6 @@
         }
         highlightDashboardItem("");
       });
-      /* The shell closes the panel on Escape before a bubbling listener here can see it open. */
-      document.addEventListener("keydown", (ev) => {
-        const aside = document.getElementById("ovResInspector");
-        if (ev.key !== "Escape" || !aside || !aside.classList.contains("is-float-open")) return;
-        window.requestAnimationFrame(() => {
-          if (!aside.classList.contains("is-float-open")) handleResInspectorClosed();
-        });
-      }, true);
-
       /* R057: Precision AI chat context injection when clicking any [data-open-chat-context] button */
       function buildOverviewChatContextPrompt(triggerBtn) {
         const panelId = resolveActivePanelId();
@@ -1025,12 +973,7 @@
         const selItem = ovGetSelectedItem();
 
         if (panelId === "resources") {
-          const rName = document.getElementById("ovInspName")?.textContent?.trim();
-          const rBadge = document.getElementById("ovInspBadge")?.textContent?.trim();
-          const rAxisOp = document.getElementById("ovInspAxisOp")?.textContent?.trim();
-          if (rName && rName !== "선택된 실측 리소스 없음") {
-            return `[${panelTitle} · ${scopeLabel} · ${modeLabel}] 선택 리소스 '${rName}' (상태: ${rBadge || "관측"}, 운영: ${rAxisOp || "-"})의 6축 기록 상태 근거와 권장 점검 항목을 요약해 줘.`;
-          }
+          return `[${panelTitle} · ${scopeLabel}] 문제가 있는 리소스와 그 원인을 요약하고, 무엇부터 확인하면 좋을지 알려 줘.`;
         }
         if (panelId === "operating-outcomes") {
           return `[${panelTitle} · ${ovPeriodLabelKo(outPeriod)} · ${scopeLabel}] 규칙 위반이 많은 항목과 승인 요청을 요약하고, 무엇부터 고치면 좋을지 알려 줘.`;
@@ -1078,11 +1021,9 @@
         ".ov-res-chip-name",
         ".ov-res-chip-meta",
         ".ov-hex-tile-name",
-        ".ov-res-band > summary.ov-res-band-head .ov-icon-row > span:not(.ov-res-band-chev)",
+        ".ov-res-band > summary.ov-res-band-head .ov-icon-row > span",
         ".decision-ticker .ticker-text",
         "#tbl-dashboard td.cell-strong .ov-icon-row > span",
-        "#ovInspName",
-        "#ovInspType",
       ].join(", ");
 
       // Ellipsis-capable labels never get a blanket tooltip. They only carry the [data-ut-trunc] marker:
@@ -1112,11 +1053,10 @@
             ovTipRaf = 0;
             syncOverviewEllipsisTooltips(document.getElementById("ovDashAdvisorSlot") || document);
             syncOverviewEllipsisTooltips(document.getElementById("fdaiDrawerBackdrop") || document);
-            syncOverviewEllipsisTooltips(document.getElementById("ovResInspector") || document);
           });
         };
         const ovTipObserver = new MutationObserver(scheduleTipSync);
-        ["ovDashAdvisorSlot", "fdaiDrawerBackdrop", "ovResInspector"].forEach((id) => {
+        ["ovDashAdvisorSlot", "fdaiDrawerBackdrop"].forEach((id) => {
           const target = document.getElementById(id);
           if (target) ovTipObserver.observe(target, { childList: true, subtree: true, characterData: true });
         });
@@ -1394,13 +1334,7 @@
             resState.lens = nextLens;
             changed = true;
           }
-          document.querySelectorAll("[data-res-lens]").forEach((b) => {
-            const on = b.getAttribute("data-res-lens") === resState.lens;
-            b.classList.toggle("is-active", on);
-            b.setAttribute("aria-pressed", String(on));
-          });
           renderResourceViews();
-          updateResViewChrome();
         }
 
         // 3. Operating Outcomes: ?period=, ?domain=, ?q=
@@ -1516,7 +1450,7 @@
         hydrateActivePanel(undefined, { force: syncAll.changed });
       }));
       /* R060: Restore panel, URL query filters & ?item= selection cleanly on popstate and fdai:selectionchange */
-      function syncSelectionOnHistoryChange(fromHistory) {
+      function syncSelectionOnHistoryChange() {
         lastAppliedDeepLinkKey = "";
         const activePanel = resolveActivePanelId();
         const item = ovGetSelectedItem();
@@ -1525,25 +1459,19 @@
           if (bd && !bd.hidden) {
             document.getElementById("fdaiDrawerClose")?.click();
           }
-          if (document.getElementById("ovResInspector")?.classList.contains("is-float-open")) {
-            window.fdaiCloseFloatingDrawer?.(true);
-          }
           return;
         }
-        const fromJump = Boolean(fromHistory) && !isOverviewChatActive();
-        // Back/Forward may reload the list first. Keep the target so the panel opens after the reload.
-        if (fromJump && activePanel === "resources") pendingJumpResource = { id: item, ts: Date.now() };
-        applyDeepLinkSelection(activePanel, { fromJump });
+        applyDeepLinkSelection(activePanel);
       }
       window.addEventListener("fdai:selectionchange", () => {
-        window.requestAnimationFrame(() => syncSelectionOnHistoryChange(false));
+        window.requestAnimationFrame(() => syncSelectionOnHistoryChange());
       });
       window.addEventListener("popstate", () => {
         lastAppliedDeepLinkKey = "";
         window.requestAnimationFrame(() => {
           const syncAll = syncOverviewViewStateFromUrl({ resetMissing: true });
           hydrateActivePanel(undefined, { force: syncAll.changed });
-          syncSelectionOnHistoryChange(true);
+          syncSelectionOnHistoryChange();
         });
       });
 

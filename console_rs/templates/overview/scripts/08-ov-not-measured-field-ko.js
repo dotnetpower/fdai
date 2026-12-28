@@ -144,8 +144,6 @@
 
       function isOverviewOverlayOrInputActive() {
         if (typeof isOverviewChatActive === "function" && isOverviewChatActive()) return true;
-        const resInsp = document.getElementById("ovResInspector");
-        if (resInsp && resInsp.classList.contains("is-float-open")) return true;
         const drawerBd = document.getElementById("fdaiDrawerBackdrop");
         if (drawerBd && !drawerBd.hidden) return true;
         const floatDr = document.getElementById("fdaiFloatDrawer");
@@ -313,7 +311,7 @@
           tsSpan.setAttribute("data-ov-ts-prefix", prefix);
           tsSpan.textContent = `${prefix}${fmtNow}`;
         };
-        if (panelId === "resources") stampPanelTs("ovResViewBadge", "· ");
+        if (panelId === "resources") stampPanelTs("ovResViewBadge", "갱신 ");
         else if (panelId === "control-assurance") stampPanelTs("ovCtrlGuardMeta", "· 평가 ");
         else if (panelId === "cost-governance") stampPanelTs("ovCostSourceMeta", " · 집계 ");
         else if (panelId === "llm-cost") stampPanelTs("ovLlmWindowText", " · 집계 ");
@@ -459,7 +457,7 @@
         [
           document.getElementById("ovLiveHydrationBanner"),
           document.querySelector('.panel-view[data-panel-id="dashboard"] .chart-panel'),
-          document.querySelector('#ovResourceWorkbench .surface-card'),
+          document.getElementById("ovResourceWorkbench"),
           document.querySelector('.panel-view[data-panel-id="control-assurance"] .ov-banner'),
           document.querySelector('.panel-view[data-panel-id="verticals"] .ov-evidence-bar'),
           document.querySelector('.panel-view[data-panel-id="cost-governance"] .ov-evidence-bar'),
@@ -506,7 +504,6 @@
         } else if (activeId === "resources") {
           ovShimmer.border(document.getElementById("ovResStatStrip"), 1100);
           ovShimmer.pulse(document.getElementById("ovResViewBadge"), 1050);
-          ovShimmer.border(document.getElementById("ovResInspector"), 1100);
           const firstChip = sec.querySelector(".ov-res-chip, .ov-hex-tile, #ovResListPane tbody tr");
           if (firstChip && isDataChange) ovShimmer.bg(firstChip, 1100);
         } else if (activeId === "operating-outcomes") {

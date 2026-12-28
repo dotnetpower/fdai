@@ -12,6 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 mod resource_state;
 pub use resource_state::{effective_resource_state_sql, is_stopped_state};
 pub(crate) use resource_state::{resource_state_sql, STOPPED_STATES_SQL};
+use resource_state::PROBLEM_STATES_SQL;
 mod part1_resourcefilter;
 pub use part1_resourcefilter::{
     build_resource_where_sql, resource_order_sql, classify_audit_series, classify_resource_status,
@@ -46,7 +47,7 @@ pub(crate) use observation_classes::security_alert_sql;
 use incident_facts::incident_facts;
 mod scope_sql;
 use scope_sql::{
-    dashboard_bucket_step_sql, resource_category_key, resource_category_sql,
+    dashboard_bucket_step_sql, resource_bands_sql, resource_category_key, resource_category_sql,
     resource_group_counts_sql, resource_group_match_sql, resource_scope_match_sql,
     RESOURCE_GROUP_EXPR_SQL,
 };
@@ -66,3 +67,5 @@ pub use part3_outcomes::{
 mod llm_cost_pg_tests;
 #[cfg(test)]
 mod outcomes_pg_tests;
+#[cfg(test)]
+mod resources_pg_tests;

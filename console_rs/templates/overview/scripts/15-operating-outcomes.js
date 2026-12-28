@@ -152,6 +152,7 @@
           badge: result === "violated" ? { text: ovOutTx(`위반 ${fmtNum(bad)}건`, `${fmtNum(bad)} violated`), tone: dom.tone === "sec" ? "sec" : "sre" }
             : { text: ovOutTx(OV_OUT_RESULTS[result].ko, OV_OUT_RESULTS[result].en), tone: result === "passed" ? "live" : "neutral" },
           refs: [[ovOutTx("규칙 ID", "Rule ID"), id]],
+          context: result === "record" ? { entity_kind: "metric" } : { entity_kind: "rule", rule_id: id },
         };
         if (result === "record") {
           const isAi = id.startsWith("llm-cost:");
@@ -531,6 +532,9 @@
       }
 
       /** Figures of the screen as they are shown, for the copies and the checklist. */
+      // Rule names come from the word list, which can load after the first drawing.
+      window.addEventListener("fdai:i18n-ready", () => { if (liveOutData) applyLiveOutcomes(liveOutData); });
+
       function ovOutSummary() {
         if (!liveOutData) return null;
         const rows = ovOutRows(liveOutData);

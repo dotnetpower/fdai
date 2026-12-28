@@ -339,9 +339,11 @@
         if (data.filters && typeof data.filters.offset === "number") liveResState.offset = data.filters.offset;
 
         const sc = data.status_counts && typeof data.status_counts === "object" ? data.status_counts : {};
+        liveResState.statusCounts = sc;
         ["all", "live", "stateless", "sre", "sec", "stopped", "delayed", "uncollected"].forEach((k) => {
-          const strong = document.querySelector(`#ovResStatStrip [data-res-quick="${k}"] strong`);
-          if (strong) strong.textContent = typeof sc[k] === "number" ? sc[k].toLocaleString() : "-";
+          const chip = document.querySelector(`#ovResStatStrip [data-res-quick="${k}"]`);
+          chip.querySelector("span").textContent = typeof sc[k] === "number" ? sc[k].toLocaleString() : "-";
+          chip.disabled = typeof sc[k] !== "number" && resState.status !== k;
         });
 
         const byCat = data.facets && data.facets.by_category && typeof data.facets.by_category === "object"
@@ -350,10 +352,7 @@
         if (byCat) {
           document.querySelectorAll("#ovResTypeChips [data-res-type-chip]").forEach((btn) => {
             const key = btn.getAttribute("data-res-type-chip") || "all";
-            if (!btn.dataset.baseLabel) btn.dataset.baseLabel = btn.textContent.trim();
-            if (typeof byCat[key] === "number") {
-              btn.textContent = `${btn.dataset.baseLabel} (${byCat[key].toLocaleString()})`;
-            }
+            btn.querySelector("span").textContent = typeof byCat[key] === "number" ? byCat[key].toLocaleString() : "";
           });
         }
 
@@ -376,7 +375,7 @@
         }
         const rgSel = document.getElementById("ovResRgFilter");
         if (rgSel) {
-          const rgPairs = [["all", `리소스 그룹: 전체 (${rgs.length})`]];
+          const rgPairs = [["all", ovResTx(`리소스 그룹: 전체 (${rgs.length})`, `Resource group: all (${rgs.length})`)]];
           rgs.forEach((g) => {
             if (g && g.name) rgPairs.push([g.name, `${g.name} (${fmtNum(g.count)})`]);
           });
@@ -384,7 +383,7 @@
             const rgLow = String(resState.rg).toLowerCase();
             const hit = rgPairs.find(([val]) => String(val).toLowerCase() === rgLow);
             if (hit) resState.rg = hit[0];
-            else rgPairs.push([resState.rg, `RG: ${resState.rg}`]);
+            else rgPairs.push([resState.rg, resState.rg === "none." ? ovResTx("그룹 없음", "No group") : resState.rg]);
           }
           restoreSelectOptions(rgSel, rgPairs, resState.rg || "all");
         }
@@ -414,92 +413,10 @@
           }
         }
 
-        const unBanner = document.getElementById("ovResUncollectedBanner");
-        const unbox = document.querySelector("#ovResUncollectedBanner .ov-uncollected-copy strong");
-        if (typeof data.unobserved_count === "number") {
-          if (unBanner) unBanner.hidden = data.unobserved_count === 0;
-          if (unbox) unbox.textContent = `상태 미수집 리소스 안내 (${data.unobserved_count.toLocaleString()}개)`;
-        } else {
-          if (unBanner) unBanner.hidden = false;
-          if (unbox) unbox.textContent = "상태 미수집 리소스 안내 (확인 중)";
-        }
-
         liveResState.agentDiscoveryCoverage = data.agent_discovery_coverage && typeof data.agent_discovery_coverage === "object"
           ? data.agent_discovery_coverage
           : null;
-        const agentCovBanner = document.getElementById("ovResAgentCoverageBanner");
-        if (agentCovBanner) {
-          const tx = (ko, en) => (typeof tUi === "function" ? tUi(ko, en) : ko);
-          const covWrap = liveResState.agentDiscoveryCoverage;
-          const cov = covWrap && covWrap.coverage && typeof covWrap.coverage === "object" ? covWrap.coverage : null;
-          const titleEl = document.getElementById("ovResAgentCovTitle");
-          const sumEl = document.getElementById("ovResAgentCovSummary");
-          const modeDot = document.getElementById("ovResAgentCovModeDot");
-          const modeText = document.getElementById("ovResAgentCovModeText");
-          const isAgentFilter = String(resState.type || "all").toLowerCase() === "agent";
-          if (cov) {
-            const confirmed = Number(cov.agents_confirmed || 0);
-            const high = Number(cov.agents_high || 0);
-            const suspected = Number(cov.agents_suspected || 0);
-            const gpuCnt = Number(cov.self_hosted_gpu_endpoints_found || covWrap.self_hosted_gpu_endpoints_count || 0);
-            const l3Cnt = Number(cov.l3_privacy_excluded_count || 0);
-            const blindSpots = Array.isArray(cov.blind_spots) ? cov.blind_spots.filter(Boolean) : [];
-            const modeRaw = String(cov.rollout_mode || "shadow");
-            const modeLabel = modeRaw.toLowerCase() === "promoted"
-              ? tx("운영 적용 (Promoted)", "Promoted")
-              : tx("섀도우 관측 (Shadow)", "Shadow");
-            agentCovBanner.hidden = !(isAgentFilter || confirmed > 0 || high > 0 || suspected > 0 || gpuCnt > 0 || blindSpots.length > 0);
-            if (titleEl) {
-              titleEl.textContent = tx(
-                `AI 에이전트 · 자체 호스팅 GPU 탐지 커버리지 (확정 ${confirmed} · 높음 ${high} · 의심 ${suspected} · GPU ${gpuCnt})`,
-                `AI Agent & Self-Hosted GPU Discovery Coverage (Confirmed ${confirmed} · High ${high} · Suspected ${suspected} · GPU ${gpuCnt})`,
-              );
-            }
-            if (sumEl) {
-              const humanizeBlindSpot = (code) => {
-                const k = String(code || "").trim().toLowerCase();
-                if (k === "inventory_only_awaiting_log_analytics_delta") {
-                  return tx("인벤토리 기준 관측 중 (로그 분석 델타 수집 대기)", "Inventory only (awaiting Log Analytics delta)");
-                }
-                if (k === "no_log_analytics_workspace") {
-                  return tx("Log Analytics 작업 영역 미연결", "Log Analytics workspace not connected");
-                }
-                if (k === "telemetry_stale") {
-                  return tx("텔레메트리 수집 지연", "Telemetry freshness delayed");
-                }
-                return String(code || "").replace(/_/g, " ");
-              };
-              const blindLabels = blindSpots.slice(0, 3).map(humanizeBlindSpot);
-              const blindText = blindSpots.length > 0
-                ? tx(`미관측 구간 ${blindSpots.length}건: ${blindLabels.join(", ")}`, `${blindSpots.length} blind spot(s): ${blindLabels.join(", ")}`)
-                : tx("미관측 구간 없음", "No blind spots reported");
-              sumEl.textContent = tx(
-                `L3 프라이버시 제외 ${l3Cnt}건 · ${blindText}`,
-                `L3 privacy excluded: ${l3Cnt} · ${blindText}`,
-              );
-              if (blindSpots.length > 0) sumEl.title = blindSpots.join(", ");
-            }
-            if (modeDot) modeDot.style.background = blindSpots.length > 0 ? "var(--sig-human)" : "var(--sig-live)";
-            if (modeText) modeText.textContent = modeLabel;
-          } else if (isAgentFilter) {
-            agentCovBanner.hidden = false;
-            if (titleEl) {
-              titleEl.textContent = tx("AI 에이전트 · 자체 호스팅 GPU 탐지 커버리지 (미관측)", "AI Agent & Self-Hosted GPU Discovery Coverage (Not Measured)");
-            }
-            if (sumEl) {
-              sumEl.textContent = tx(
-                "아직 AI 에이전트 탐지 스윕 영수증이 기록되지 않았습니다. 미관측 상태는 0으로 간주하지 않고 별도로 표시합니다.",
-                "No AI agent discovery sweep receipt has been persisted yet. Unmeasured state is shown explicitly rather than coerced to zero.",
-              );
-            }
-            if (modeDot) modeDot.style.background = "var(--sig-auto)";
-            if (modeText) modeText.textContent = tx("미관측", "Not Measured");
-          } else {
-            agentCovBanner.hidden = true;
-          }
-        }
-
+        resEpoch += 1;
         renderResourceViews();
-        updateResViewChrome();
-        applyDeepLinkSelection("resources", { fromHydration: true });
+        ovWithParts(() => window.FdaiParts.drawer.onLink("resources", (id) => { ovResOpenById(id); }));
       }

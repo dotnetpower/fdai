@@ -384,16 +384,9 @@
           autoSwitchedToList = true;
           setResViewUi("list");
         }
-        if (typeof updateResViewChrome === "function") updateResViewChrome();
 
         const isStaticMock = /\.html$/i.test(location.pathname || "");
         if (targetItem) {
-          lastAppliedDeepLinkKey = "";
-          if (typeof dismissedOverviewDeepLinks !== "undefined") {
-            dismissedOverviewDeepLinks.delete(`resources::${targetItem}`);
-          }
-          pendingJumpResource = { id: targetItem, query: targetQuery, forceOpen: true, ts: Date.now() };
-          resState.selectedId = targetItem;
           if (typeof ovSetSelectedItem === "function") {
             ovSetSelectedItem(targetItem, true);
           }
@@ -407,7 +400,6 @@
             try { history.pushState({ panelId: "resources", itemId: targetItem }, "", fallbackUrl); } catch (_e) {}
           }
         } else {
-          pendingJumpResource = null;
           if (!isStaticMock && !String(location.pathname || "").startsWith("/overview/resources")) {
             try {
               history.pushState(
@@ -422,17 +414,8 @@
         updateResActiveFilterChip();
         syncResFiltersToUrl();
 
-        if (targetItem) {
-          const appliedImmediately = applyDeepLinkSelection("resources", {
-            fromJump: true,
-            keepPending: true,
-          });
-          if (!appliedImmediately && typeof clearResourceInspector === "function") {
-            clearResourceInspector("선택한 리소스의 6축 상태를 불러오는 중입니다...");
-            resState.selectedId = targetItem;
-          }
-        }
         triggerLiveResourceRefresh(true);
+        if (targetItem) ovResOpenById(targetItem, document.getElementById("ovResSearch"));
         if (typeof ev.preventDefault === "function") ev.preventDefault();
       });
       let prevResFilterSnap = null;
@@ -451,7 +434,7 @@
         if (resState.env && resState.env !== "all") cnt += 1;
         if (String(resState.query || "").trim()) cnt += 1;
         chip.hidden = cnt === 0;
-        if (cnt > 0) chip.textContent = `필터 ${cnt}개 적용 중 · 초기화 ×`;
+        if (cnt > 0) ovWithParts(() => { chip.textContent = ovResTx(`필터 ${cnt}개 초기화`, `Clear ${cnt} ${cnt === 1 ? "filter" : "filters"}`); });
       }
 
       function resetResourceFiltersWithUndo() {
@@ -597,78 +580,6 @@
         syncResFiltersToUrl();
         try { await hydrateActivePanel("resources", { force: true }); } finally { resPagingBusy = false; }
       });
-      document.getElementById("ovInspCopyLinkBtn")?.addEventListener("click", async (ev) => {
-        if (!resState.selectedId) return;
-        const btn = ev.currentTarget;
-        const url = new URL(ovBuildItemUrl("resources", resState.selectedId), window.location.origin).toString();
-        try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(url);
-          }
-          flashBtnFeedback(btn, "복사됨 ✓", 1800);
-          if (window.fdaiShowToast) window.fdaiShowToast("선택 리소스 고유 링크를 복사했습니다.");
-        } catch (_e) {
-          flashBtnFeedback(btn, "링크 준비됨 ✓", 1800);
-          if (window.fdaiShowToast) window.fdaiShowToast(`고유 링크: ${url}`);
-        }
-      });
-      document.getElementById("ovResExpandAllBtn")?.addEventListener("click", () => {
-        activeResourceList().forEach((r) => {
-          const k = r.sub || r.rg || "default";
-          resBandOpenState.set(k, true);
-        });
-        renderResourceViews();
-        if (window.fdaiShowToast) window.fdaiShowToast("모든 리소스 그룹을 펼쳤습니다.");
-      });
-      document.getElementById("ovResCollapseAllBtn")?.addEventListener("click", () => {
-        activeResourceList().forEach((r) => {
-          const k = r.sub || r.rg || "default";
-          resBandOpenState.set(k, false);
-        });
-        renderResourceViews();
-        if (window.fdaiShowToast) window.fdaiShowToast("모든 리소스 그룹을 접었습니다.");
-      });
-      function exportOverviewResourcesCsv() {
-        const filename = `fdai-resources-${resState.lens || "resource"}.csv`;
-        const tbl = document.getElementById("tbl-ov-resources");
-        if (tbl && typeof window.fdaiExportTableCsv === "function") {
-          window.fdaiExportTableCsv(tbl, filename);
-          if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
-          return;
-        }
-        if (tbl && window.fdaiV1Table?.exportCsv) {
-          window.fdaiV1Table.exportCsv(tbl, filename);
-          if (window.fdaiShowToast) window.fdaiShowToast("현재 리소스 목록을 CSV로 저장했습니다.");
-          return;
-        }
-        const items = activeResourceList();
-        const safe = window.fdaiV1Table?.csvSafeCell || csvSafeCell;
-        const lines = [["리소스", "유형", "스코프", "리소스 그룹", LENS_NAMES[resState.lens] || "리소스 종합 상태", "상태"].map(safe).join(",")];
-        items.forEach((r) => {
-          lines.push([
-            r.name || r.id || "",
-            ovHumanize.resourceType(r.resource_type || r.type || ""),
-            r.sub || "",
-            r.rg || "",
-            humanizeResourceAxis(resState.lens, r),
-            r.statusLabel || "",
-          ].map(safe).join(","));
-        });
-        const blob = new Blob(["\uFEFF" + lines.join("\n")], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = filename;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-        if (window.fdaiShowToast) window.fdaiShowToast(`리소스 ${items.length}건을 CSV로 내보냈습니다.`);
-      }
-      document.getElementById("ovResCsvBtn")?.addEventListener("click", exportOverviewResourcesCsv);
-      document.getElementById("ovResCsvQuickBtn")?.addEventListener("click", exportOverviewResourcesCsv);
-      document.getElementById("ovResEmptyResetBtn")?.addEventListener("click", resetResourceFiltersWithUndo);
-
       /* Wave 2: Shared safe JSON copy helper (fdaiCopyJson preferred, clipboard fallback) */
       function ovCopyJsonSafe(payload, label) {
         if (typeof window.fdaiCopyJson === "function") {
@@ -686,19 +597,6 @@
           }).catch((_e) => { window.__fdaiReportDiag?.("overview", _e); });
         }
       }
-
-      /* W2-023: resources summary JSON safe copy */
-      document.getElementById("ovResCopyJsonBtn")?.addEventListener("click", () => {
-        const items = activeResourceList();
-        ovCopyJsonSafe({
-          panel: "resources",
-          mode: "live",
-          filters: { sub: resState.sub, type: resState.type, status: resState.status, lens: resState.lens, query: resState.query || "" },
-          shown_count: items.length,
-          total_count: liveResState.totalCount || 0,
-          sample_resources: items.slice(0, 10).map((r) => ({ name: r.name || r.id, type: r.resource_type || r.type, sub: r.sub, status: r.statusLabel })),
-        }, "리소스 현황 요약 JSON");
-      });
 
       /* 3. Operating Outcomes: Detection & Core-Alert-First (1d / 7d / 30d / 90d) */
       let outPeriod = "30d";
