@@ -404,7 +404,7 @@ async fn a_blocked_address_is_named_in_the_log_and_is_not_azure_throttling() {
     }
 
     // A name that cannot be looked up is not a firewall rule, and a mixed result explains both.
-    let channel = |host: &str, detail: &str| NetworkCheck::new(&format!("channel:{host}"), "fail", &format!("{host}: {detail}"));
+    let channel = |host: &str, detail: &str| NetworkCheck::new(&format!("channel:{host}"), "fail", format!("{host}: {detail}"));
     let slow_dns = channel("a.example", "DNS lookup timed out from the spoke.");
     let no_name = channel("b.example", "DNS name does not resolve from the spoke.");
     let port = channel("c.example", "TCP 443 is blocked or timed out from the spoke.");
