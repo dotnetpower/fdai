@@ -510,3 +510,16 @@ test("the list screens of the overview write each Korean text next to its Englis
     assert.deepEqual(alone.map((m) => m[0]), [], file);
   }
 });
+
+test("the lab screens have no Korean left in English", () => {
+  const i18n = loadEngine("labs");
+  i18n.run(read(path.join(ROOT, "templates"), "labs/scripts/00b-labs-i18n-screens.js"));
+  const dir = path.join(ROOT, "templates/labs/panels");
+  const left = new Set();
+  for (const file of fs.readdirSync(dir).filter((name) => !name.startsWith("components"))) {
+    const html = fs.readFileSync(path.join(dir, file), "utf8").replace(/<!--[\s\S]*?-->|<(script|style)[\s\S]*?<\/\1>/g, "");
+    const words = [...html.matchAll(/>([^<>]+)</g), ...html.matchAll(/\b(?:aria-label|title|placeholder|data-tip)="([^"]+)"/g)];
+    words.map((m) => m[1].replace(/\s+/g, " ").trim()).filter((ko) => HANGUL.test(ko) && HANGUL.test(i18n.translate(ko))).forEach((ko) => left.add(`${file}: ${ko}`));
+  }
+  assert.deepEqual([...left], []);
+});

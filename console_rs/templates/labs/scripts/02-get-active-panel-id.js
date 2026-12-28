@@ -90,7 +90,7 @@
         banner.hidden = true;
         return;
       }
-      setTxt("slApiErrorTitle", title || "실측 데이터를 불러오지 못했습니다");
+      setTxt("slApiErrorTitle", title || "기록을 불러오지 못했습니다");
       setTxt("slApiErrorDesc", desc || "로컬 관측 저장소 연결을 확인한 뒤 다시 시도하세요.");
       banner.hidden = false;
     }
@@ -315,13 +315,13 @@
           if (pid === "threat-map" && window.fdaiThreatMapEngine && typeof window.fdaiThreatMapEngine.refreshAll === "function") {
             window.fdaiThreatMapEngine.refreshAll();
           }
-          const srcLabel = src === "postgres-direct" ? "로컬 실측 연결" : "실측 연결";
+          const srcLabel = "기록 저장소";
           const scopeLabel = scope === "lab-sandbox" ? "읽기 전용" : scope;
           setBadge(badge, "tone-live", `Live · ${srcLabel} (${scopeLabel})`);
           badge.setAttribute("data-sandbox-scope", scope);
           badge.setAttribute("data-ut-val", `${srcLabel} (${scopeLabel})`);
-          badge.setAttribute("data-ut-body", `실제 관측 데이터 소스에서 최신 실험실 상태를 수신했습니다.`);
-          badge.setAttribute("data-ut-meta", `연결 상태: ${srcLabel} · 격리 범위: 읽기 전용`);
+          badge.setAttribute("data-ut-body", "기록 저장소에서 새 기록을 읽었습니다.");
+          badge.setAttribute("data-ut-meta", "읽기 전용");
           badge.setAttribute("data-ut-tone", "live");
           lastHydratedAt[digestKey] = Date.now();
           pendingPanelRender.delete(pid);
@@ -372,7 +372,7 @@
                   ? "운영 API 인증 필요"
                   : (/timeout|timed out/i.test(rawReason)
                     ? "운영 API 응답 시간 초과"
-                    : (rawReason && !/[A-Za-z]{4,}/.test(rawReason) ? rawReason : "아직 수집된 실측 데이터가 없습니다")))));
+                    : (rawReason && !/[A-Za-z]{4,}/.test(rawReason) ? rawReason : "아직 모은 기록이 없습니다")))));
           if (isDbDown) {
             setApiErrorBanner(true, "로컬 관측 데이터베이스 연결 끊김", "로컬 관측 저장소 연결이 복구되면 [다시 시도]를 누르세요.");
             updateLastProbeReltime(new Date().toISOString(), false);
@@ -383,7 +383,7 @@
           const nmScopeLabel = scope === "lab-sandbox" ? "읽기 전용" : scope;
           setBadge(badge, "tone-neutral", `Live · 데이터 없음 (${nmScopeLabel})`);
           badge.setAttribute("data-ut-val", "미측정");
-          badge.setAttribute("data-ut-body", `${reasonMsg} · 실측 데이터 수신 대기`);
+          badge.setAttribute("data-ut-body", reasonMsg);
           badge.setAttribute("data-ut-meta", `사유 코드: ${reasonCode}`);
           badge.setAttribute("data-ut-tone", "neutral");
           delete lastHydratedDigest[`${pid}::${querySuffix || ""}`];
@@ -399,17 +399,17 @@
         updateLastProbeReltime(new Date().toISOString(), false);
         setApiErrorBanner(
           true,
-          res && res.timedOut ? "실험실 실측 조회 시간이 초과되었습니다 (8초)" : "실험실 실측 API 응답을 받지 못했습니다",
-          "예제 데이터나 0으로 대체하지 않고 미측정 상태를 유지합니다. [다시 시도]로 다시 조회하세요."
+          res && res.timedOut ? "기록을 불러오는 데 8초가 넘게 걸려 멈췄습니다" : "기록을 불러오지 못했습니다",
+          "값을 모르는 항목은 미측정으로 표시합니다. [다시 시도]를 누르세요."
         );
         setBadge(badge, "tone-neutral", "Live: 미측정");
         badge.setAttribute("data-ut-val", "미측정");
-        badge.setAttribute("data-ut-body", "실측 API 응답을 받을 수 없어 예제 대신 미측정으로 표시합니다.");
+        badge.setAttribute("data-ut-body", "기록을 받지 못해 미측정으로 표시합니다.");
         badge.setAttribute("data-ut-meta", `요청 경로: ${url}`);
         badge.setAttribute("data-ut-tone", "neutral");
         delete lastHydratedDigest[`${pid}::${querySuffix || ""}`];
         if (typeof LIVE_EMPTY_RENDERERS[pid] === "function") {
-          LIVE_EMPTY_RENDERERS[pid]("아직 수집된 실측 기록이 없습니다");
+          LIVE_EMPTY_RENDERERS[pid]("기록을 불러오지 못했습니다");
         }
         if (activeSection) activeSection.setAttribute("data-live-hydrated", "not-measured");
         badge.setAttribute("data-hydrated-panel", pid);
@@ -443,7 +443,7 @@
       const ctxText = `개발 전용 실험실 / ${title}`;
       setTxt("chatCtxBadge", ctxText);
       setTxt("chatInspContext", ctxText);
-      if (summary) setTxt("chatInspSummary", `${title} 컨텍스트 요약: ${summary} (격리 범위: lab-sandbox · 부작용 0건)`);
+      if (summary) setTxt("chatInspSummary", `${title} 컨텍스트 요약: ${summary}`);
       syncLabTabsChrome();
       window.requestAnimationFrame(() => {
         window.dispatchEvent(new Event("resize"));
@@ -452,7 +452,7 @@
       if (pendingPanelRender.has(resolvedId)) {
         pendingPanelRender.delete(resolvedId);
         if (typeof LIVE_EMPTY_RENDERERS[resolvedId] === "function") {
-          LIVE_EMPTY_RENDERERS[resolvedId]("Live 실측 데이터 조회 중...");
+          LIVE_EMPTY_RENDERERS[resolvedId]("불러오는 중입니다.");
         }
       }
       probePanelApi(resolvedId, buildActiveLabQuery(resolvedId), { force: true });
@@ -525,8 +525,8 @@
         const result = await probePanelApi(pid, query.toString(), { force: true });
         if (pid !== getActivePanelId() || result?.aborted) return;
         const measured = result?.ok && (result.data?.measurement_status || result.data?.measurement_state) === "measured";
-        toast(measured ? "실측 기록을 다시 조회했습니다. 운영 변경은 하지 않았습니다."
-          : result?.ok ? "조회했지만 실측 기록이 없습니다."
+        toast(measured ? "기록을 다시 불러왔습니다."
+          : result?.ok ? "불러왔지만 기록이 없습니다."
             : "기록을 조회하지 못했습니다. 연결 상태와 오류 안내를 확인하세요.");
       } finally {
         btn.disabled = btn.id === "slTwinReloadBtn" && !activeTwinPrKey;
@@ -577,7 +577,7 @@
       if (pid === "forecast-learning") {
         const period = document.getElementById("slForecastPeriodFilter")?.value || labUrlParam("period");
         const model = document.getElementById("slForecastModelFilter")?.value || labUrlParam("model");
-        if (period && period !== "14d") parts.push(`period=${encodeURIComponent(period)}`);
+        if (period) parts.push(`period=${encodeURIComponent(period)}`);
         if (model && model !== "all") parts.push(`model=${encodeURIComponent(model)}`);
       }
       return parts.length ? parts.join("&") : undefined;
@@ -629,10 +629,10 @@
 
       bar.setAttribute("data-pulse-status", status);
       bar.setAttribute("data-pulse-tick", tickNum !== null ? String(tickNum) : "0");
-      bar.setAttribute("data-ut-title", "실시간 관측 상태 (읽기 전용 격리)");
+      bar.setAttribute("data-ut-title", "실시간 관측 상태");
       bar.setAttribute("data-ut-val", status === "measured" ? `응답 ${dbLat}` : "미측정");
       bar.setAttribute("data-ut-body", status === "measured"
-        ? `${scopeSummaryTxt} 기준으로 실험실 데이터가 자동 동기화됩니다. 운영 환경과는 완전히 격리되어 있습니다.`
+        ? `${scopeSummaryTxt} 기준으로 실험 화면의 기록이 자동으로 바뀝니다. 운영 리소스는 바꾸지 않습니다.`
         : "로컬 관측 기록 연결을 기다리는 중입니다.");
       if (techMeta) bar.setAttribute("data-ut-meta", techMeta);
       bar.setAttribute("data-ut-tone", status === "measured" ? "live" : "neutral");
@@ -656,8 +656,8 @@
           );
         }
         const rightMeta = hasDelta
-          ? `변경 +${deltaAudit + deltaWm}건 반영 · ${scopeSummaryTxt} · 읽기 전용 격리`
-          : `${scopeSummaryTxt} · 읽기 전용 격리 · 운영 변경 없음`;
+          ? `변경 +${deltaAudit + deltaWm}건 반영 · ${scopeSummaryTxt}`
+          : `${scopeSummaryTxt} · 운영 변경 없음`;
         setTxt("slLivePulseMeta", rightMeta);
         syncStreamingIndicators(true);
         const busySurface = isLabInteractiveSurfaceBusy();
@@ -684,7 +684,7 @@
           "slLivePulseText",
           "실시간 관측 미측정 · 로컬 관측 기록 연결 대기 중"
         );
-        setTxt("slLivePulseMeta", "읽기 전용 격리 · 운영 변경 없음");
+        setTxt("slLivePulseMeta", "운영 변경 없음");
         syncStreamingIndicators(false);
       }
     }
@@ -768,13 +768,13 @@
     window.addEventListener("fdai:urlstatechange", syncLabFromUrl);
 
     const LIVE_DEFAULT_LAUNCHER_SUBS = {
-      "aks-commerce": "커머스 서비스 흐름과 상태 변경을 관측합니다.",
-      "assurance-twin": "변경 적용 전후 보안·정책 차이와 영향 리소스를 사전 점검합니다.",
-      "forecast-learning": "예측 정확도 검증 곡선과 요일·시간대별 관측 밀도를 분석합니다.",
-      "conversation-assurance": "에이전트 응답의 사실 일치도·환각 여부·안전 경계 준수를 심사합니다.",
-      "context-selection-comparisons": "기준 정책(A)과 후보 정책(B)의 정확도·토큰 절감·핵심 정보 보존을 비교합니다.",
-      "agent-gateway": "외부 에이전트 연동 카탈로그와 개발 도구용 구현·테스트 프롬프트를 검증합니다.",
-      "threat-map": "글로벌 공격 궤적과 Azure 리전 보안 노출 현황을 2D·3D 지도로 관측합니다."
+      "aks-commerce": "주문 서비스의 단계별 리소스 수와 상태 변경 기록을 봅니다.",
+      "assurance-twin": "변경하기 전에 비용과 영향 범위를 모형으로 계산해 봅니다.",
+      "forecast-learning": "진단 시험 통과율과 요일·시간대별 관측 건수를 봅니다.",
+      "conversation-assurance": "모델 호출 기록을 봅니다. 답의 품질은 아직 평가하지 않습니다.",
+      "context-selection-comparisons": "두 방식의 호출 수와 토큰 사용량을 나란히 봅니다.",
+      "agent-gateway": "외부 에이전트에 열어 둔 도구를 켜고 끄고 시험 호출을 합니다.",
+      "threat-map": "열린 보안 발견 항목을 리전 지도에서 봅니다."
     };
 
     /* --- Panel 2: AKS Commerce (read-only observation) --- */
@@ -789,40 +789,27 @@
         title: document.querySelector(`[data-topo-node="${nodeKey}"] strong`)?.textContent?.trim() || nodeKey,
         badge: "미측정",
         tone: "tone-neutral",
-        meta: "실험 환경 관측",
+        meta: "실험 · 구독 전체에서 센 값",
         facts: [],
         techFacts: [["노드 키", nodeKey], ["서비스 시나리오", activeAksService]],
-        body: "이 구성요소의 실측 데이터가 아직 수집되지 않았습니다."
+        body: "이 단계의 값이 아직 수집되지 않았습니다."
       };
       if (!info) return;
-      const nodeFactsTxt = Array.isArray(info.facts)
-        ? info.facts.slice(0, 2).map(([k, v]) => `${k}: ${v}`).join(" · ")
-        : (info.badge || "관측됨");
       const nodeAction = info.tone === "tone-sre" || info.tone === "tone-sec"
-        ? "상태 이상이 있습니다. 연관 신호와 상태 전환 기록을 먼저 확인하세요."
+        ? "아래 상태 변경 기록에서 언제 무엇이 바뀌었는지 먼저 확인하세요."
         : (info.tone === "tone-neutral"
-          ? "실측 값이 없습니다. 수집기가 연결되어 있는지 확인하세요."
+          ? "값이 없습니다. 수집기가 연결되어 있는지 확인하세요."
           : "아키텍처 맵에서 앞뒤로 연결된 구성요소를 함께 확인하세요.");
-      syncAksInspectorSelection({
-        key: `node:${nodeKey}`,
-        title: info.title,
-        badge: info.badge || "관측됨",
-        tone: info.tone || "tone-live",
-        summary: info.body,
-        metric: nodeFactsTxt || "미측정",
-        evidence: info.meta || "실험 환경 관측",
-        action: nodeAction,
-        meta: ""
-      });
       openUpgradedDrawer({
         title: info.title,
-        badge: info.badge || "관측됨",
+        badge: info.badge || "기록 있음",
         tone: info.tone || "tone-live",
         meta: info.meta,
         summary: info.body,
         primaryFacts: info.facts,
         techFacts: info.techFacts,
         nextStep: nodeAction,
+        nextLinks: [{ label: "리소스 관계 보기", href: Sel.buildUrl("ontology", "") }],
         itemId: nodeKey,
         skipUrl: !!(opts && opts.skipUrl),
         href: Sel.buildUrl("architecture", nodeKey),
@@ -831,49 +818,6 @@
       });
     }
 
-    let lastAksSelection = null;
-
-    function syncAksInspectorSelection(sel) {
-      if (!sel) return;
-      lastAksSelection = sel;
-      setTxt("slAksSelectedTitle", sel.title || "선택된 관측 항목");
-      setBadge(document.getElementById("slAksSelectedBadge"), sel.tone || "tone-neutral", sel.badge || "관측됨");
-      setTxt("slAksSelectedSummary", sel.summary || "");
-      setTxt("slAksSelectedMetric", sel.metric || sel.badge || "미측정");
-      setTxt("slAksSelectedEvidence", sel.evidence || sel.meta || "실측 관측 출처 확인");
-      setTxt("slAksSelectedAction", sel.action || "근거 원장과 연관 리소스 상태를 함께 확인하세요.");
-      setTxt("slAksSelectedMeta", sel.meta || "");
-      const metaLine = document.getElementById("slAksSelectedMeta");
-      if (metaLine) metaLine.hidden = !sel.meta;
-      const insp = document.getElementById("slAksInspector");
-      if (insp) {
-        insp.dataset.selectedItem = String(sel.key || sel.title || "");
-        if (!isReducedMotionActive()) Shim.border(insp);
-      }
-    }
-
-    document.getElementById("slAksAskChatBtn")?.addEventListener("click", () => {
-      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
-        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
-        return;
-      }
-      const sel = lastAksSelection;
-      const title = sel?.title || document.getElementById("slAksSelectedTitle")?.textContent?.trim() || "AKS 데모 환경";
-      const metric = sel?.metric || document.getElementById("slAksSelectedMetric")?.textContent?.trim() || "미측정";
-      const evidence = sel?.evidence || document.getElementById("slAksSelectedEvidence")?.textContent?.trim() || "";
-      const summary = sel?.summary || document.getElementById("slAksSelectedSummary")?.textContent?.trim() || "";
-      const prompt = `[실험실 · AKS 데모 환경] '${title}' [실측 지표: ${metric}${evidence ? ` · 근거: ${evidence}` : ""}] · ${summary} 원장 근거와 권장 조치를 분석해 줘. (실험 환경 읽기 전용)`;
-      window.fdaiOpenChatWithPrompt(prompt, {
-        autoSend: true,
-        focusContext: {
-          source_domain: "labs",
-          source_panel: "aks-commerce",
-          entity_id: sel?.key || "",
-          display_title: title,
-          raw_reason: evidence
-        }
-      });
-    });
 
     document.querySelectorAll("[data-topo-node]").forEach((node) => {
       node.addEventListener("click", () => {
@@ -897,37 +841,26 @@
       // Live rows carry a related count or a note in this field; only a bare value is a baseline.
       const refTxt = String(sig.baseline || "").trim();
       const isBaseline = /^[\d<>≤≥~.+-]/.test(refTxt);
-      const refLabel = isBaseline ? "직전 기준선" : "참고";
+      const refLabel = isBaseline ? "직전 값" : "참고";
       const curTxt = sig.current || "미측정";
       const sigSummary = isGap
         ? `'${label}' 수집기가 응답하지 않아 값을 알 수 없습니다. 0이라는 뜻이 아닙니다.`
         : (isBaseline
-          ? `'${label}' 현재 값은 ${curTxt}, 직전 기준선은 ${refTxt}입니다.`
+          ? `'${label}' 현재 값은 ${curTxt}, 직전 값은 ${refTxt}입니다.`
           : `'${label}' 현재 값은 ${curTxt}입니다.`);
       const sigAction = isGap
         ? "수집기 연결을 복구한 뒤 다시 측정하세요."
         : "실시간 모니터링에서 값이 어떻게 변하는지 확인하세요.";
-      syncAksInspectorSelection({
-        key: itemId,
-        title: label,
-        badge: isGap ? "미수집" : (sig.current || "관측됨"),
-        tone: isGap ? "tone-neutral" : "tone-live",
-        summary: sigSummary,
-        metric: isGap ? "미수집" : `현재 ${curTxt}${refTxt ? ` / ${refLabel} ${refTxt}` : ""}`,
-        evidence: `출처 ${srcLabel}`,
-        action: sigAction,
-        meta: ""
-      });
       openUpgradedDrawer({
         title: label,
-        badge: isGap ? "미수집" : "관측됨",
+        badge: isGap ? "미수집" : "기록 있음",
         tone: isGap ? "tone-neutral" : "tone-live",
-        meta: "실험 환경 관측 신호",
+        meta: "실험 · 구독 전체에서 센 값",
         summary: sigSummary,
         primaryFacts: isGap
           ? [["수집 출처", srcLabel]]
           : [["현재 값", curTxt], [refLabel, refTxt], ["수집 출처", srcLabel]],
-        techFacts: [["지표 키", sig.name || ""]],
+        techFacts: [["신호 이름", sig.name || ""]],
         nextStep: sigAction,
         itemId,
         skipUrl: !!(opts && opts.skipUrl),
@@ -963,17 +896,6 @@
         : (tone === "tone-live"
           ? "조치할 일은 없습니다. 정상 상태가 유지되는지만 확인하세요."
           : "상태를 읽지 못한 것일 수 있습니다. 리소스가 실제로 동작하는지 먼저 확인하세요.");
-      syncAksInspectorSelection({
-        key: `tr:${tid}`,
-        title: `${subject} · ${stKo}`,
-        badge: move,
-        tone,
-        summary: trSummary,
-        metric: change ? `변경한 주체 ${trItem.changed_by || "알 수 없음"}` : `근거 완전성 ${compTxt}`,
-        evidence: `기록 시각 ${recordedAt}`,
-        action: trAction,
-        meta: ""
-      });
       openUpgradedDrawer({
         title: `${subject} · ${stKo}`,
         badge: move,
@@ -982,7 +904,7 @@
         summary: trSummary,
         primaryFacts: [
           ["기록 시각", recordedAt],
-          change ? ["변경한 주체", trItem.changed_by || "알 수 없음"] : ["근거 완전성", compTxt]
+          change ? ["변경한 주체", trItem.changed_by || "알 수 없음"] : ["기록 완전성", compTxt, "이 기록에 남은 항목의 비율이 없습니다."]
         ],
         techFacts: [
           [change ? "변경 기록 ID" : "전환 ID", trItem.raw_transition_id || tid],
@@ -1002,7 +924,7 @@
       if (!sigTbody) return;
       activeAksSignalsMap = {};
       if (!Array.isArray(rows) || rows.length === 0) {
-        renderEmptyTableRow(sigTbody, 4, "수집된 관측 신호 데이터가 없습니다 (미측정).");
+        renderEmptyTableRow(sigTbody, 4, "관측한 신호가 없습니다.");
         return;
       }
       const frag = document.createDocumentFragment();
@@ -1020,7 +942,7 @@
         if (s.name) {
           nameCell.setAttribute("data-ut-title", label);
           nameCell.setAttribute("data-ut-val", s.current || "미측정");
-          nameCell.setAttribute("data-ut-body", `기준선: ${s.baseline || "미측정"} · 출처: ${srcLabel}`);
+          nameCell.setAttribute("data-ut-body", `참고: ${s.baseline || "기록 없음"} · 출처: ${srcLabel}`);
           nameCell.setAttribute("data-ut-meta", `원본 지표 키: ${s.name} · 원본 출처: ${s.source || "-"}`);
           nameCell.setAttribute("data-ut-tone", isGap ? "neutral" : "live");
         }
@@ -1053,11 +975,11 @@
       if (!tbody) return;
       activeAksTransitionsMap = {};
       if (!Array.isArray(transitions) || transitions.length === 0) {
-        setPlainBadge(badgeEl, "tone-neutral", "미측정 (0건)");
-        renderEmptyTableRow(tbody, 5, emptyMsg || "수집된 상태 전환 기록이 없습니다 (미측정).");
+        setPlainBadge(badgeEl, "tone-neutral", "0건");
+        renderEmptyTableRow(tbody, 5, emptyMsg || "상태 변경 기록이 없습니다.");
         return;
       }
-      setPlainBadge(badgeEl, "tone-live", `실측 ${transitions.length}건`);
+      setPlainBadge(badgeEl, "tone-neutral", `${transitions.length}건`);
       const frag = document.createDocumentFragment();
       transitions.forEach((item, idx) => {
         const tid = item.transition_id || `tr-${idx}`;
@@ -1096,6 +1018,6 @@
 
     function setSloDisplay(primaryId, subId, primaryVal, subVal) {
       setTxt(primaryId, primaryVal || "미측정");
-      setTxt(subId, subVal || "데이터 없음 (미수집)");
+      setTxt(subId, subVal || "기록 없음");
     }
 

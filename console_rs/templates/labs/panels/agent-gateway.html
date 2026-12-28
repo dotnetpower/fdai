@@ -1,114 +1,99 @@
-          <section class="panel-view ag-fullwidth-panel" data-panel-id="agent-gateway" data-panel-title="MCP · A2A 에이전트 연동" data-panel-summary="구독 내 외부 에이전트가 FDAI를 MCP 및 A2A로 안전하게 활용하고 개발 도구용 연동·테스트 프롬프트를 복사하는 격리 실험실" hidden>
-            <!-- 1. Gateway Status, Switches & Click-to-Copy Endpoints (Full-Width Command Strip) -->
-            <section class="surface-card ag-hero-card">
+          <section class="panel-view ag-fullwidth-panel" data-parts data-panel-id="agent-gateway" data-panel-title="MCP · A2A 에이전트 연동" data-panel-summary="외부 에이전트가 이 콘솔의 정보를 읽도록 연결하고 시험해 봅니다." hidden>
+            <section class="sl-prov" role="note" aria-label="실험 안내">
+              <div class="sl-prov-head"><span class="cs-badge tone-human">실험</span><span class="cs-badge tone-neutral">설정값</span><span class="cs-badge tone-neutral">측정값</span><strong>운영에 쓰지 않는 실험 화면입니다.</strong></div>
+              <dl><div><dt>설정값</dt><dd>연동 도구 목록과 켜고 끄는 상태입니다.</dd></div><div><dt>측정한 값</dt><dd>호출 수입니다. 이 서버가 켜진 뒤부터 센 값입니다.</dd></div><div><dt>예시 값</dt><dd>시험 호출에 미리 채워진 입력입니다.</dd></div></dl>
+            </section>
+                        <section class="surface-card ag-hero-card">
               <div class="card-head ag-hero-head">
                 <div>
-                  <h3 class="card-title">MCP · A2A 통합 에이전트 게이트웨이</h3>
-                  <p class="card-desc">동일 구독 내 외부 에이전트에 조회 기능과 초안 형식 확인만 제공합니다. 초안은 저장하지 않습니다.</p>
+                  <h3 class="card-title">외부 에이전트 연결</h3>
+                  <p class="card-desc">외부 에이전트는 정보를 읽고 초안의 형식을 확인할 수만 있습니다. 초안은 저장하지 않습니다.</p>
                 </div>
                 <div class="toolbar-inline">
-                  <span class="cs-status-inline tone-live" id="agGatewayStatusBadge"><span class="cs-dot"></span>MCP+A2A 읽기 전용 활성</span>
+                  <span class="cs-status-inline tone-live" id="agGatewayStatusBadge"><span class="cs-dot"></span>확인 중</span>
                   <time class="cell-muted ag-meta-chip" id="agProbeLatencyMeta" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">확인 대기</time>
-                  <button type="button" class="cs-btn cs-btn-sm" id="agProbeConnBtn" data-action-surface="none" data-ut-title="게이트웨이 연결 상태 점검" data-ut-body="MCP 요약과 A2A Agent Card 엔드포인트 응답 시간 및 정상 연결 여부를 즉시 점검합니다.">연결 상태 점검</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="agChecklistBtn" data-action-surface="none">미연결 도구 점검 등록</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="agProbeConnBtn" data-action-surface="none" data-ut-title="연결 상태 점검" data-ut-body="MCP와 A2A 주소가 응답하는지, 얼마나 걸리는지 확인합니다.">연결 상태 점검</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="agChecklistBtn" data-action-surface="none">점검 항목에 추가</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="agRefreshBtn" data-action-surface="none">새로고침</button>
                 </div>
               </div>
 
-              <div class="ag-kpi-grid" id="agKpiGrid">
-                <div class="ag-kpi-cell">
-                  <span class="ag-kpi-label">활성 MCP 도구</span>
-                  <strong class="ag-kpi-value" id="agKpiMcpTools">-</strong>
-                  <span class="ag-kpi-sub" id="agKpiMcpSub">리소스 6 · 프롬프트 3</span>
-                </div>
-                <div class="ag-kpi-cell">
-                  <span class="ag-kpi-label">활성 A2A 스킬</span>
-                  <strong class="ag-kpi-value" id="agKpiA2aSkills">-</strong>
-                  <span class="ag-kpi-sub">단일 Facade Card · 최대 홉 1</span>
-                </div>
-                <div class="ag-kpi-cell">
-                  <span class="ag-kpi-label">헌법 영구 차단 (Tier 3)</span>
-                  <strong class="ag-kpi-value" id="agKpiTier3Blocked">-</strong>
-                  <span class="ag-kpi-sub">담당자 승인 · IAM · 정책 · 실행</span>
-                </div>
-                <div class="ag-kpi-cell">
-                  <span class="ag-kpi-label">누적 호출 · 방어 차단</span>
-                  <strong class="ag-kpi-value" id="agKpiCalls">-</strong>
-                  <span class="ag-kpi-sub" id="agKpiTaintSub">오염 탐지 0건 · 운영 영향 없음</span>
-                </div>
-              </div>
+              <div class="fp-figures" id="agKpiGrid" aria-label="외부 에이전트 연결 요약">
+        <div class="fp-figure"><span class="fp-figure-label">받은 호출</span><strong class="fp-figure-value" id="agKpiCalls">-</strong><span class="fp-figure-note" id="agKpiTaintSub"></span></div>
+        <div class="fp-figure"><span class="fp-figure-label">열어 둔 MCP 도구</span><strong class="fp-figure-value" id="agKpiMcpTools">-</strong><span class="fp-figure-note" id="agKpiMcpSub"></span></div>
+        <div class="fp-figure"><span class="fp-figure-label">열어 둔 A2A 스킬</span><strong class="fp-figure-value" id="agKpiA2aSkills">-</strong><span class="fp-figure-note">다른 에이전트로 다시 넘기지 않습니다.</span></div>
+        <div class="fp-figure"><span class="fp-figure-label">열 수 없는 도구</span><strong class="fp-figure-value" id="agKpiTier3Blocked">-</strong><span class="fp-figure-note">승인, 권한, 정책, 실행은 외부에 열지 않습니다.</span></div>
+      </div>
 
-              <div class="ag-control-dock">
+      <div class="ag-control-dock">
                 <div class="ag-dock-zone">
-                  <span class="ag-dock-label">프로토콜 · 보안 스위치</span>
-                  <div class="ag-toggle-row" role="group" aria-label="프로토콜 및 보안 스위치">
+                  <span class="ag-dock-label">연결 방식과 제한</span>
+                  <div class="ag-toggle-row" role="group" aria-label="연결 방식과 제한">
                     <label class="ag-toggle-pill">
                       <span class="cs-switch-inline">
-                        <input type="checkbox" id="agToggleMcp" aria-label="MCP Streamable HTTP 활성화" checked>
-                        <span>MCP Streamable HTTP</span>
+                        <input type="checkbox" id="agToggleMcp" aria-label="MCP 연결 받기" checked>
+                        <span>MCP 연결 받기</span>
                       </span>
-                      <span class="ag-toggle-meta">도구 · 리소스 조회</span>
+                      <span class="ag-toggle-meta">도구와 자료 읽기</span>
                     </label>
                     <label class="ag-toggle-pill">
                       <span class="cs-switch-inline">
-                        <input type="checkbox" id="agToggleA2a" aria-label="A2A Agent Protocol 활성화" checked>
-                        <span>A2A Agent Protocol</span>
+                        <input type="checkbox" id="agToggleA2a" aria-label="A2A 연결 받기" checked>
+                        <span>A2A 연결 받기</span>
                       </span>
-                      <span class="ag-toggle-meta">비동기 과제 · SSE</span>
+                      <span class="ag-toggle-meta">작업 맡기고 결과 받기</span>
                     </label>
                     <label class="ag-toggle-pill">
                       <span class="cs-switch-inline">
-                        <input type="checkbox" id="agToggleAllowlist" aria-label="호출자 허용 목록 강제">
-                        <span>호출자 허용 목록 강제</span>
+                        <input type="checkbox" id="agToggleAllowlist" aria-label="허용한 호출자만 받기">
+                        <span>허용한 호출자만 받기</span>
                       </span>
-                      <span class="ag-toggle-meta">미등록 신원 차단</span>
+                      <span class="ag-toggle-meta">목록에 없으면 거부</span>
                     </label>
                   </div>
                 </div>
 
                 <div class="ag-dock-zone">
-                  <span class="ag-dock-label">프로토콜 엔드포인트</span>
-                  <div class="ag-endpoint-grid" id="agEndpointRow" aria-label="프로토콜 엔드포인트">
+                  <span class="ag-dock-label">연결 주소</span>
+                  <div class="ag-endpoint-grid" id="agEndpointRow" aria-label="연결 주소">
                     <div class="cs-endpoint-pill ag-endpoint-pill">
                       <span class="cs-endpoint-pill-method">POST</span>
                       <span class="cs-endpoint-pill-url" id="agEpMcp">/mcp/v1</span>
-                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="mcp" data-copy-value="/mcp/v1" data-action-surface="copy" aria-label="MCP 엔드포인트 복사">복사</button>
+                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="mcp" data-copy-value="/mcp/v1" data-action-surface="copy" aria-label="MCP 주소 복사">복사</button>
                     </div>
                     <div class="cs-endpoint-pill ag-endpoint-pill">
                       <span class="cs-endpoint-pill-method">GET</span>
                       <span class="cs-endpoint-pill-url" id="agEpCard">/.well-known/agent.json</span>
-                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="a2a_card" data-copy-value="/.well-known/agent.json" data-action-surface="copy" aria-label="Agent Card URL 복사">복사</button>
+                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="a2a_card" data-copy-value="/.well-known/agent.json" data-action-surface="copy" aria-label="Agent Card 주소 복사">복사</button>
                     </div>
                     <div class="cs-endpoint-pill ag-endpoint-pill">
                       <span class="cs-endpoint-pill-method">POST</span>
                       <span class="cs-endpoint-pill-url" id="agEpA2a">/a2a/v1</span>
-                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="a2a_rpc" data-copy-value="/a2a/v1" data-action-surface="copy" aria-label="A2A RPC 엔드포인트 복사">복사</button>
+                      <button type="button" class="cs-btn cs-btn-sm ag-ep-copy-btn fdai-copy-chip" data-ag-copy-ep="a2a_rpc" data-copy-value="/a2a/v1" data-action-surface="copy" aria-label="A2A 주소 복사">복사</button>
                     </div>
                   </div>
                 </div>
               </div>
             </section>
 
-            <!-- 2. Agent Developer Handoff Prompt Studio (Full-Width 2-Column Studio) -->
-            <section class="cs-prompt-copy ag-prompt-studio" id="agHandoffPromptBox" aria-label="에이전트 개발 도구 연동 프롬프트">
+            <section class="cs-prompt-copy ag-prompt-studio" id="agHandoffPromptBox" aria-label="연결 안내문">
               <div class="cs-prompt-copy-head">
                 <div class="cs-prompt-copy-meta">
-                  <h3 class="cs-prompt-copy-title">에이전트 개발 도구 연동 · 테스트 프롬프트</h3>
-                  <span class="cs-status-inline tone-neutral" id="agPromptPinBadge"><span class="cs-dot"></span>SHA-256 고정 포함</span>
+                  <h3 class="cs-prompt-copy-title">개발 도구에 붙여 넣을 안내문</h3>
+                  <span class="cs-status-inline tone-neutral" id="agPromptPinBadge"><span class="cs-dot"></span>확인 중</span>
                 </div>
                 <div class="cs-prompt-copy-actions">
-                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="agCopyPromptBtn" data-action-surface="copy">프롬프트 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="agCopyPromptBtn" data-action-surface="copy">안내문 복사</button>
                   <button type="button" class="cs-btn cs-btn-sm" id="agCopyMcpJsonBtn" data-action-surface="copy">mcp.json 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="agCopyCurlBtn" data-action-surface="copy">curl 검증 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm" id="agCopyCurlBtn" data-action-surface="copy">curl 명령 복사</button>
                 </div>
               </div>
 
               <div class="ag-prompt-studio-grid">
-                <!-- Left: Target Tool & Scope Controls -->
                 <div class="ag-studio-config">
                   <div class="ag-studio-field">
-                    <span class="ag-dock-label">대상 에이전트 개발 도구</span>
-                    <div class="ag-target-grid" id="agTargetChips" role="group" aria-label="대상 에이전트 개발 도구 선택">
+                    <span class="ag-dock-label">쓰는 개발 도구</span>
+                    <div class="ag-target-grid" id="agTargetChips" role="group" aria-label="쓰는 개발 도구 선택">
                       <button type="button" class="ag-target-card is-active" data-ag-target="universal" aria-pressed="true">
                         <span class="ag-target-head">
                           <span class="ag-target-ico" aria-hidden="true">
@@ -116,7 +101,7 @@
                           </span>
                           <strong>표준 공용</strong>
                         </span>
-                        <span class="ag-target-desc">언어·프레임워크 무관 표준 MCP · A2A 연동</span>
+                        <span class="ag-target-desc">표준 MCP와 A2A를 쓰는 모든 도구</span>
                       </button>
                       <button type="button" class="ag-target-card" data-ag-target="github-copilot" aria-pressed="false">
                         <span class="ag-target-head">
@@ -125,7 +110,7 @@
                           </span>
                           <strong>GitHub Copilot</strong>
                         </span>
-                        <span class="ag-target-desc">.vscode/mcp.json · Agent Mode · SDK</span>
+                        <span class="ag-target-desc">.vscode/mcp.json 설정</span>
                       </button>
                       <button type="button" class="ag-target-card" data-ag-target="azure-ai-foundry" aria-pressed="false">
                         <span class="ag-target-head">
@@ -134,7 +119,7 @@
                           </span>
                           <strong>Azure AI Foundry</strong>
                         </span>
-                        <span class="ag-target-desc">Managed Identity · Private Ingress 연동</span>
+                        <span class="ag-target-desc">관리 ID와 비공개 주소</span>
                       </button>
                       <button type="button" class="ag-target-card" data-ag-target="claude-code" aria-pressed="false">
                         <span class="ag-target-head">
@@ -143,80 +128,77 @@
                           </span>
                           <strong>Claude Code</strong>
                         </span>
-                        <span class="ag-target-desc">claude mcp add · .mcp.json · CLI 테스트</span>
+                        <span class="ag-target-desc">.mcp.json 설정</span>
                       </button>
                     </div>
                   </div>
 
                   <div class="ag-studio-field">
-                    <span class="ag-dock-label">연동 프로토콜 범위</span>
-                    <div class="seg-group ag-seg-stretch" id="agProtoChips" role="group" aria-label="연동 프로토콜 범위 선택">
-                      <button type="button" class="seg-btn is-active" data-ag-proto="both" aria-pressed="true">MCP + A2A 통합</button>
-                      <button type="button" class="seg-btn" data-ag-proto="mcp" aria-pressed="false">MCP 전용</button>
-                      <button type="button" class="seg-btn" data-ag-proto="a2a" aria-pressed="false">A2A 전용</button>
+                    <span class="ag-dock-label">연결 방식</span>
+                    <div class="seg-group ag-seg-stretch" id="agProtoChips" role="group" aria-label="연결 방식 선택">
+                      <button type="button" class="seg-btn is-active" data-ag-proto="both" aria-pressed="true">둘 다</button>
+                      <button type="button" class="seg-btn" data-ag-proto="mcp" aria-pressed="false">MCP만</button>
+                      <button type="button" class="seg-btn" data-ag-proto="a2a" aria-pressed="false">A2A만</button>
                     </div>
                   </div>
 
                   <div class="ag-studio-field">
-                    <label class="ag-dock-label" for="agBaseUrlInput">배포 URL</label>
+                    <label class="ag-dock-label" for="agBaseUrlInput">콘솔 주소</label>
                     <div class="ag-baseurl-wrap">
-                      <input type="url" id="agBaseUrlInput" class="cs-input ag-baseurl-input" maxlength="200" placeholder="https://fdai-console.internal" aria-label="FDAI 배포 기본 URL">
+                      <input type="url" id="agBaseUrlInput" class="cs-input ag-baseurl-input" maxlength="200" placeholder="https://fdai-console.internal" aria-label="콘솔 주소">
                       <button type="button" class="cs-btn cs-btn-sm" id="agApplyBaseUrlBtn" data-action-surface="none">반영</button>
                     </div>
                   </div>
                 </div>
 
-                <!-- Right: Live Syntax-Highlighted Preview -->
                 <div class="ag-studio-preview">
                   <div class="ag-studio-preview-bar">
                     <div class="seg-group" id="agPromptViewChips" role="group" aria-label="미리보기 형식 선택">
-                      <button type="button" class="seg-btn is-active" data-ag-pview="prompt" aria-pressed="true">프롬프트</button>
+                      <button type="button" class="seg-btn is-active" data-ag-pview="prompt" aria-pressed="true">안내문</button>
                       <button type="button" class="seg-btn" data-ag-pview="mcp_json" aria-pressed="false">mcp.json</button>
-                      <button type="button" class="seg-btn" data-ag-pview="curl" aria-pressed="false">curl 스모크</button>
+                      <button type="button" class="seg-btn" data-ag-pview="curl" aria-pressed="false">curl</button>
                     </div>
                     <div class="toolbar-inline">
                       <span class="cell-muted ag-meta-chip" id="agPromptMetaCount">도구 - · 스킬 -</span>
                       <button type="button" class="cs-btn cs-btn-sm" id="agTogglePromptExpandBtn" data-action-surface="none" aria-expanded="false">펼치기</button>
                     </div>
                   </div>
-                  <pre class="cs-prompt-copy-body cs-code-pre ed-hl is-wrapped ag-studio-code" data-i18n-notes id="agPromptPreview" data-lang="prompt"><code id="agPromptPreviewCode">연동 프롬프트를 생성하는 중입니다...</code></pre>
+                  <pre class="cs-prompt-copy-body cs-code-pre ed-hl is-wrapped ag-studio-code" data-i18n-notes id="agPromptPreview" data-lang="prompt"><code id="agPromptPreviewCode">안내문을 만드는 중입니다...</code></pre>
                 </div>
               </div>
 
               <div class="cs-prompt-copy-foot">
-                <span>복사 후 개발 도구 채팅창에 붙여넣으면 클라이언트 구현, SHA-256 고정 검증, 5종 자동 테스트까지 이어서 수행합니다.</span>
+                <span>개발 도구의 채팅창에 붙여 넣으면 연결 코드를 만들고 시험까지 이어서 진행합니다.</span>
               </div>
             </section>
 
-            <!-- 3. Catalog & Governance Explorer (Category-Tabbed MCP Catalog, A2A Card/Skills, Audit) -->
-            <section class="surface-card ag-catalog-card" id="agCatalogSection" aria-label="게이트웨이 카탈로그 및 이력">
+            <section class="surface-card ag-catalog-card" id="agCatalogSection" aria-label="외부에 여는 기능과 기록">
               <div class="ag-catalog-top">
-                <div class="cs-subtabs" id="agSubtabs" role="tablist" aria-label="게이트웨이 카탈로그 및 이력">
-                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" data-ag-subtab="mcp" data-ut-title="MCP 카탈로그" data-ut-body="분류별 탭 메뉴로 MCP 도구·리소스·프롬프트를 탐색하고 노출 상태를 제어합니다.">
-                    <span>MCP 카탈로그</span>
+                <div class="cs-subtabs" id="agSubtabs" role="tablist" aria-label="외부에 여는 기능과 기록">
+                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" data-ag-subtab="mcp" data-ut-title="MCP 도구" data-ut-body="외부에 여는 MCP 도구, 자료, 안내문을 보고 켜거나 끕니다.">
+                    <span>MCP 도구</span>
                     <span class="ag-tab-count" id="agSubtabCountMcp">-</span>
                   </button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-ag-subtab="a2a" data-ut-title="A2A Agent Card · 스킬" data-ut-body="외부 노출 A2A 스킬과 단일 Facade Agent Card JSON을 확인합니다.">
-                    <span>A2A Agent Card · 스킬</span>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-ag-subtab="a2a" data-ut-title="A2A 스킬" data-ut-body="외부에 여는 A2A 스킬과 소개 파일(Agent Card)을 봅니다.">
+                    <span>A2A 스킬</span>
                     <span class="ag-tab-count" id="agSubtabCountA2a">-</span>
                   </button>
-                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-ag-subtab="audit" data-ut-title="최근 작업 · 운영 이력" data-ut-body="최근 A2A 비동기 작업 상태 변경과 SHA-256 해시 체인 운영 이력을 조회합니다.">
-                    <span>최근 작업 · 운영 이력</span>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" data-ag-subtab="audit" data-ut-title="받은 요청" data-ut-body="외부 에이전트가 맡긴 작업과 호출 기록을 봅니다.">
+                    <span>받은 요청</span>
                     <span class="ag-tab-count" id="agSubtabCountAudit">-</span>
                   </button>
                 </div>
                 <div class="ag-catalog-top-meta">
-                  <span class="cell-muted ag-sync-hint">도구 토글 변경 시 SHA-256 매니페스트와 연동 프롬프트가 즉시 동기화됩니다.</span>
-                  <button type="button" class="ag-manifest-btn cell-mono" id="agManifestDigestHint" data-action-surface="copy" title="클릭해 전체 Manifest SHA-256 복사">Manifest SHA-256: -</button>
+                  <span class="cell-muted ag-sync-hint">도구를 켜거나 끄면 위 안내문도 바뀝니다.</span>
+                  <button type="button" class="ag-manifest-btn cell-mono" id="agManifestDigestHint" data-action-surface="copy" title="도구 목록 확인값 복사">도구 목록 확인값 -</button>
                 </div>
               </div>
 
-              <!-- Subtab 1: MCP Catalog (Category Tab Menu + Focused Detail Stage) -->
               <div class="ag-subpanel" data-ag-subpanel="mcp">
                 <div class="ag-catalog-shell">
-                  <aside class="ag-cat-rail" aria-label="MCP 카탈로그 분류 메뉴">
-                    <input type="search" id="agCatRailSearch" class="cs-input" maxlength="120" autocomplete="off" spellcheck="false" placeholder="분류 검색..." aria-label="MCP 카탈로그 분류 검색" style="width:100%;margin-bottom:8px">
-                    <div class="ag-cat-tablist" id="agMcpCategoryTabs" role="tablist" aria-label="MCP 카탈로그 분류 탭 메뉴" aria-orientation="vertical">
+                  <aside class="ag-cat-rail" aria-label="MCP 도구 분류">
+                    <input type="search" id="agCatRailSearch" class="cs-input" maxlength="120" autocomplete="off" spellcheck="false" placeholder="분류 검색..." aria-label="MCP 도구 분류 검색" style="width:100%;margin-bottom:8px">
+                    <div class="ag-cat-tablist" id="agMcpCategoryTabs" role="tablist" aria-label="MCP 도구 분류 목록" aria-orientation="vertical">
                       <div class="cell-muted ag-cat-loading">분류 목록을 불러오는 중입니다...</div>
                     </div>
                   </aside>
@@ -225,15 +207,15 @@
                     <div class="ag-cat-stage-head">
                       <div class="ag-cat-stage-copy">
                         <div class="ag-cat-stage-title-row">
-                          <h4 class="ag-cat-stage-title" id="agCatStageTitle">MCP 카탈로그</h4>
+                          <h4 class="ag-cat-stage-title" id="agCatStageTitle">MCP 도구</h4>
                           <span class="cs-status-inline tone-neutral" id="agCatStageBadge"><span class="cs-dot"></span>분류 선택</span>
                           <span class="ag-cat-stage-stat" id="agCatStageStat">-</span>
                         </div>
-                        <p class="ag-cat-stage-desc" id="agCatStageDesc">좌측 분류 탭을 선택해 해당 영역의 MCP 도구·리소스·프롬프트를 확인하고 제어합니다.</p>
+                        <p class="ag-cat-stage-desc" id="agCatStageDesc">분류를 고르면 도구와 상태가 나옵니다.</p>
                       </div>
                       <div class="ag-cat-stage-tools">
                         <div class="ag-cat-search-wrap">
-                          <input type="search" id="agMcpSearchInput" class="cs-input ag-cat-search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="MCP 도구 검색" aria-label="전체 MCP 카탈로그 검색">
+                          <input type="search" id="agMcpSearchInput" class="cs-input ag-cat-search" maxlength="200" autocomplete="off" spellcheck="false" placeholder="MCP 도구 검색" aria-label="MCP 도구 검색">
                           <button type="button" class="cs-btn cs-btn-sm" id="agMcpSearchClearBtn" data-action-surface="none" hidden>초기화</button>
                         </div>
                         <button type="button" class="cs-btn cs-btn-sm" id="agCatBulkToggleBtn" data-action-surface="none" hidden>분류 전체 전환</button>
@@ -242,18 +224,17 @@
 
                     <div class="ag-cat-view" id="agMcpToolsView">
                       <div class="table-wrap ag-table-clean">
-                        <table class="cs-table ag-catalog-table" id="agMcpToolsTable" aria-label="MCP 도구 카탈로그 목록">
+                        <table class="cs-table ag-catalog-table" id="agMcpToolsTable" aria-label="MCP 도구 목록">
                           <thead>
                             <tr>
-                              <th scope="col">MCP 도구</th>
-                              <th scope="col">설명 · 매핑 API</th>
-                              <th scope="col" class="ag-col-nowrap">SHA-256 고정</th>
-                              <th scope="col" class="ag-col-nowrap">빠른 시험 · 스키마</th>
-                              <th scope="col" class="ag-col-nowrap">노출 상태</th>
-                            </tr>
+                              <th scope="col">도구</th>
+                      <th scope="col">하는 일</th>
+                      <th scope="col" class="ag-col-nowrap">시험</th>
+                      <th scope="col" class="ag-col-nowrap">상태</th>
+                    </tr>
                           </thead>
                           <tbody>
-                            <tr><td colspan="5" class="cell-muted">MCP 카탈로그를 불러오는 중입니다...</td></tr>
+                            <tr><td colspan="4" class="cell-muted">도구 목록을 불러오는 중입니다...</td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -261,17 +242,16 @@
 
                     <div class="ag-cat-view" id="agMcpResourcesView" hidden>
                       <div class="table-wrap ag-table-clean">
-                        <table class="cs-table ag-catalog-table" id="agMcpResourcesTable" aria-label="MCP 컨텍스트 리소스 URI 목록">
+                        <table class="cs-table ag-catalog-table" id="agMcpResourcesTable" aria-label="MCP 자료 목록">
                           <thead>
                             <tr>
-                              <th scope="col">리소스 URI</th>
-                              <th scope="col">제목 · 설명</th>
-                              <th scope="col" class="ag-col-nowrap">MIME 타입</th>
-                              <th scope="col" class="ag-col-nowrap">빠른 시험</th>
-                            </tr>
+                              <th scope="col">자료</th>
+                      <th scope="col">담긴 내용</th>
+                      <th scope="col" class="ag-col-nowrap">시험</th>
+                    </tr>
                           </thead>
                           <tbody>
-                            <tr><td colspan="4" class="cell-muted">MCP 리소스를 불러오는 중입니다...</td></tr>
+                            <tr><td colspan="3" class="cell-muted">MCP 자료를 불러오는 중입니다...</td></tr>
                           </tbody>
                         </table>
                       </div>
@@ -279,55 +259,53 @@
 
                     <div class="ag-cat-view" id="agMcpPromptsView" hidden>
                       <div class="table-wrap ag-table-clean">
-                        <table class="cs-table ag-catalog-table" id="agMcpPromptsTable" aria-label="MCP 표준 작업 프롬프트 목록">
+                        <table class="cs-table ag-catalog-table" id="agMcpPromptsTable" aria-label="MCP 작업 안내문 목록">
                           <thead>
                             <tr>
-                              <th scope="col">프롬프트 이름</th>
-                              <th scope="col">제목 · 설명 · 입력 인자</th>
-                              <th scope="col" class="ag-col-nowrap">빠른 시험</th>
-                            </tr>
+                              <th scope="col">안내문</th>
+                      <th scope="col">하는 일</th>
+                      <th scope="col" class="ag-col-nowrap">시험</th>
+                    </tr>
                           </thead>
                           <tbody>
-                            <tr><td colspan="3" class="cell-muted">MCP 작업 프롬프트를 불러오는 중입니다...</td></tr>
+                            <tr><td colspan="3" class="cell-muted">안내문을 불러오는 중입니다...</td></tr>
                           </tbody>
                         </table>
                       </div>
                     </div>
 
                     <div class="ag-cat-stage-foot" id="agCatStageFoot">
-                      <span id="agCatFootNote">격리 경계: 읽기 전용 · 운영 변경 없음 · 모든 호출은 SHA-256 운영 이력에 기록됩니다.</span>
+                      <span id="agCatFootNote">어떤 도구도 운영 환경을 바꾸지 않습니다. 호출은 모두 기록합니다.</span>
                       <div class="ag-cat-foot-actions">
-                        <button type="button" class="cs-btn cs-btn-sm ag-try-btn" id="agJumpPlaygroundBtn" data-action-surface="none">Playground로 이동 ↓</button>
+                        <button type="button" class="cs-btn cs-btn-sm ag-try-btn" id="agJumpPlaygroundBtn" data-action-surface="none">시험하기로 이동</button>
                       </div>
                     </div>
                   </div>
                 </div>
               </div>
 
-              <!-- Subtab 2: A2A Card & Skills (Wide 2-Column Split) -->
               <div class="ag-subpanel" data-ag-subpanel="a2a" hidden>
                 <div class="ag-a2a-split">
                   <div class="ag-a2a-skills-pane">
                     <div class="ag-pane-subhead">
                       <div>
-                        <h4 class="ag-mini-title" style="margin:0;">A2A 외부 노출 스킬</h4>
-                        <p class="card-desc" style="margin:2px 0 0;">내부 15개 에이전트 직접 호출 없이 단일 Facade로 안전하게 위임합니다.</p>
+                        <h4 class="ag-mini-title" style="margin:0;">외부 에이전트에 맡길 수 있는 일</h4>
+                        <p class="card-desc" style="margin:2px 0 0;">외부 에이전트는 FDAI의 에이전트를 직접 부르지 못하고 이 목록으로만 요청합니다.</p>
                       </div>
                     </div>
                     <div class="table-wrap ag-table-clean">
-                      <table class="cs-table ag-catalog-table" id="agA2aSkillsTable" aria-label="A2A 외부 노출 스킬 목록">
+                      <table class="cs-table ag-catalog-table" id="agA2aSkillsTable" aria-label="A2A 스킬 목록">
                         <thead>
                           <tr>
-                            <th scope="col">A2A 스킬 ID</th>
-                            <th scope="col">티어 · 승인 요건</th>
-                            <th scope="col">내부 에이전트 읽기 범위</th>
-                            <th scope="col">설명</th>
-                            <th scope="col" class="ag-col-nowrap">빠른 시험</th>
-                            <th scope="col" class="ag-col-nowrap">노출 상태</th>
-                          </tr>
+                            <th scope="col">스킬</th>
+                    <th scope="col">하는 일</th>
+                    <th scope="col">권한</th>
+                    <th scope="col" class="ag-col-nowrap">시험</th>
+                    <th scope="col" class="ag-col-nowrap">상태</th>
+                  </tr>
                         </thead>
                         <tbody>
-                          <tr><td colspan="6" class="cell-muted">A2A 스킬 목록을 불러오는 중입니다...</td></tr>
+                          <tr><td colspan="5" class="cell-muted">스킬 목록을 불러오는 중입니다...</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -335,8 +313,8 @@
                   <div class="ag-a2a-card-pane">
                     <div class="ag-pane-subhead">
                       <div>
-                        <h4 class="ag-mini-title" style="margin:0;">단일 Facade Agent Card (<code class="cs-inline-code">/.well-known/agent.json</code>)</h4>
-                        <p class="card-desc" style="margin:2px 0 0;">최대 홉 1 · 시스템 프롬프트 비노출(해시만 귀속)</p>
+                        <h4 class="ag-mini-title" style="margin:0;">소개 파일 (Agent Card)</h4>
+                        <p class="card-desc" style="margin:2px 0 0;">외부 에이전트가 처음 읽는 파일입니다. 내부 지시문은 들어 있지 않습니다.</p>
                       </div>
                       <button type="button" class="cs-btn cs-btn-sm" id="agCopyCardBtn" data-action-surface="copy">Agent Card 복사</button>
                     </div>
@@ -345,51 +323,46 @@
                 </div>
               </div>
 
-              <!-- Subtab 3: Recent A2A Tasks & Hash-chained Audit Log -->
               <div class="ag-subpanel" data-ag-subpanel="audit" hidden>
                 <div class="ag-audit-stack">
                   <div class="ag-audit-block">
                     <div class="ag-pane-subhead">
-                      <h4 class="ag-mini-title" style="margin:0;">최근 A2A 작업 상태 변경 이력</h4>
+                      <h4 class="ag-mini-title" style="margin:0;">맡긴 작업</h4>
                       <span class="ag-tab-count" id="agTasksCountPill">0</span>
                     </div>
                     <div class="table-wrap ag-table-clean">
-                      <table class="cs-table" id="agTasksTable" aria-label="최근 A2A 비동기 작업 상태 변경 이력">
+                      <table class="cs-table" id="agTasksTable" aria-label="맡긴 작업 목록">
                         <thead>
                           <tr>
-                            <th scope="col">작업 ID</th>
-                            <th scope="col">스킬 ID</th>
-                            <th scope="col">호출자</th>
-                            <th scope="col">현재 상태</th>
-                            <th scope="col">담당자 승인 전용</th>
-                            <th scope="col">요약</th>
-                          </tr>
+                            <th scope="col">맡긴 일</th>
+                    <th scope="col">호출자</th>
+                    <th scope="col">상태</th>
+                    <th scope="col">결과</th>
+                  </tr>
                         </thead>
                         <tbody>
-                          <tr><td colspan="6" class="cell-muted">수집된 A2A 작업 이력이 없습니다.</td></tr>
+                          <tr><td colspan="4" class="cell-muted">서버가 켜진 뒤 맡긴 작업이 없습니다.</td></tr>
                         </tbody>
                       </table>
                     </div>
                   </div>
                   <div class="ag-audit-block">
                     <div class="ag-pane-subhead">
-                      <h4 class="ag-mini-title" style="margin:0;">게이트웨이 운영 이력 (SHA-256 해시 체인)</h4>
+                      <h4 class="ag-mini-title" style="margin:0;">호출 기록</h4>
                       <span class="ag-tab-count" id="agAuditCountPill">0</span>
                     </div>
                     <div class="table-wrap ag-table-clean">
-                      <table class="cs-table" id="agAuditTable" aria-label="게이트웨이 SHA-256 운영 이력">
+                      <table class="cs-table" id="agAuditTable" aria-label="호출 기록 목록">
                         <thead>
                           <tr>
-                            <th scope="col" class="sl-table-num">순번</th>
-                            <th scope="col">시각 (UTC)</th>
-                            <th scope="col">프로토콜 · 메서드</th>
-                            <th scope="col">대상</th>
-                            <th scope="col">결과 · 사유</th>
-                            <th scope="col">해시</th>
-                          </tr>
+                            <th scope="col">시각</th>
+                    <th scope="col">부른 기능</th>
+                    <th scope="col">결과</th>
+                    <th scope="col">이유</th>
+                  </tr>
                         </thead>
                         <tbody>
-                          <tr><td colspan="6" class="cell-muted">기록된 게이트웨이 운영 이력이 없습니다.</td></tr>
+                          <tr><td colspan="4" class="cell-muted">서버가 켜진 뒤 받은 호출이 없습니다.</td></tr>
                         </tbody>
                       </table>
                     </div>
@@ -398,34 +371,32 @@
               </div>
             </section>
 
-            <!-- 4. Featured Interactive MCP & A2A Playground (Full-Width Live Tester) -->
-            <section class="surface-card ag-playground-card" id="agPlaygroundSection" aria-label="MCP · A2A 인터랙티브 Playground">
+            <section class="surface-card ag-playground-card" id="agPlaygroundSection" aria-label="시험하기">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title">MCP · A2A 인터랙티브 Playground</h3>
-                  <p class="card-desc">도구·스킬을 선택하거나 시나리오를 클릭해 실제 <code class="cs-inline-code">/mcp/v1</code> · <code class="cs-inline-code">/a2a/v1</code> JSON-RPC 요청, SSE 스트림, 보안 차단을 즉시 시험합니다.</p>
+                  <h3 class="card-title">시험하기</h3>
+                  <p class="card-desc">예시를 누르거나 도구를 골라 실제 요청을 보내 봅니다. 미리 채워진 입력은 지어낸 예시입니다.</p>
                 </div>
                 <div class="toolbar-inline">
-                  <span class="cs-status-inline tone-neutral" id="agPgStatusPill"><span class="cs-dot"></span>실행 대기 중 · 운영 변경 없음</span>
+                  <span class="cs-status-inline tone-neutral" id="agPgStatusPill"><span class="cs-dot"></span>아직 실행하지 않음</span>
                 </div>
               </div>
 
-              <div class="ag-scenario-strip" id="agPresetChips" role="group" aria-label="Playground 빠른 시나리오">
-                <button type="button" class="ag-scenario-btn" data-ag-preset="mcp-change"><span class="ag-scenario-tag">MCP</span> 변경 안전성 사전 검증 (Dry-Run)</button>
-                <button type="button" class="ag-scenario-btn" data-ag-preset="mcp-audit"><span class="ag-scenario-tag">MCP</span> 외부 MCP Rug-Pull 감사</button>
-                <button type="button" class="ag-scenario-btn" data-ag-preset="mcp-taint"><span class="ag-scenario-tag">MCP</span> 프롬프트 오염 탐지</button>
-                <button type="button" class="ag-scenario-btn" data-ag-preset="a2a-change"><span class="ag-scenario-tag">A2A</span> 변경 안전성 사전 심사</button>
-                <button type="button" class="ag-scenario-btn" data-ag-preset="a2a-sse"><span class="ag-scenario-tag">SSE</span> A2A 실시간 스트리밍</button>
-                <button type="button" class="ag-scenario-btn is-guard" data-ag-preset="sec-tier3"><span class="ag-scenario-tag">차단</span> Tier 3 헌법 차단 (-32003)</button>
-                <button type="button" class="ag-scenario-btn is-guard" data-ag-preset="sec-hop2"><span class="ag-scenario-tag">차단</span> 중첩 A2A Hop=2 (-32004)</button>
+              <div class="ag-scenario-strip" id="agPresetChips" role="group" aria-label="시험 예시">
+                <button type="button" class="ag-scenario-btn" data-ag-preset="mcp-change"><span class="ag-scenario-tag">MCP</span> 변경해도 안전한지 확인</button>
+                <button type="button" class="ag-scenario-btn" data-ag-preset="mcp-audit"><span class="ag-scenario-tag">MCP</span> 외부 도구가 바뀌었는지 확인</button>
+                <button type="button" class="ag-scenario-btn" data-ag-preset="mcp-taint"><span class="ag-scenario-tag">MCP</span> 숨은 명령이 든 글 찾기</button>
+                <button type="button" class="ag-scenario-btn" data-ag-preset="a2a-change"><span class="ag-scenario-tag">A2A</span> 변경 검토 맡기기</button>
+                <button type="button" class="ag-scenario-btn" data-ag-preset="a2a-sse"><span class="ag-scenario-tag">SSE</span> 진행 상황 이어서 받기</button>
+                <button type="button" class="ag-scenario-btn is-guard" data-ag-preset="sec-tier3"><span class="ag-scenario-tag">차단</span> 승인을 대신하려는 요청</button>
+                <button type="button" class="ag-scenario-btn is-guard" data-ag-preset="sec-hop2"><span class="ag-scenario-tag">차단</span> 다른 에이전트로 다시 넘긴 요청</button>
               </div>
 
               <div class="ag-playground-grid">
-                <!-- Left: Request Composer -->
                 <div class="ag-pg-pane">
                   <div class="ag-pg-pane-head">
-                    <span class="ag-pg-pane-title">요청 구성 (Request)</span>
-                    <div class="seg-group" id="agPgProtoSeg" role="group" aria-label="Playground 프로토콜 선택">
+                    <span class="ag-pg-pane-title">보낼 요청</span>
+                    <div class="seg-group" id="agPgProtoSeg" role="group" aria-label="시험할 연결 방식">
                       <button type="button" class="seg-btn is-active" data-ag-pg-proto="mcp" aria-pressed="true">MCP</button>
                       <button type="button" class="seg-btn" data-ag-pg-proto="a2a" aria-pressed="false">A2A</button>
                     </div>
@@ -433,14 +404,14 @@
                   <div class="ag-pg-pane-body">
                     <div class="ag-pg-controls-row">
                       <div>
-                        <label class="cs-label" for="agInspQuickPick">도구 · 스킬 빠른 선택</label>
-                        <select id="agInspQuickPick" class="cs-select" aria-label="도구 또는 스킬 빠른 선택">
-                          <option value="">카탈로그 불러오는 중...</option>
+                        <label class="cs-label" for="agInspQuickPick">도구나 스킬</label>
+                        <select id="agInspQuickPick" class="cs-select" aria-label="도구나 스킬 선택">
+                          <option value="">불러오는 중...</option>
                         </select>
                       </div>
                       <div>
-                        <label class="cs-label" for="agInspMethod">JSON-RPC 메서드</label>
-                        <select id="agInspMethod" class="cs-select" aria-label="JSON-RPC 메서드 선택">
+                        <label class="cs-label" for="agInspMethod">요청 종류</label>
+                        <select id="agInspMethod" class="cs-select" aria-label="요청 종류 선택">
                           <option value="tools/call">tools/call</option>
                           <option value="tools/list">tools/list</option>
                           <option value="initialize">initialize</option>
@@ -458,21 +429,21 @@
 
                     <div class="ag-pg-meta-inputs">
                       <div>
-                        <label class="cs-label" for="agInspCaller">호출자 신원 (Caller ID)</label>
-                        <input type="text" id="agInspCaller" class="cs-input" maxlength="200" aria-label="호출자 신원 입력" value="local-lab-inspector">
+                        <label class="cs-label" for="agInspCaller">호출자 이름</label>
+                        <input type="text" id="agInspCaller" class="cs-input" maxlength="200" aria-label="호출자 이름" value="local-lab-inspector">
                       </div>
                       <div>
-                        <label class="cs-label" for="agInspHop">A2A 호출 깊이 (Hop)</label>
-                        <input type="number" id="agInspHop" class="cs-input" maxlength="2" aria-label="A2A 호출 깊이 입력" value="0" min="0" max="5">
+                        <label class="cs-label" for="agInspHop">몇 번 넘겨진 요청인지</label>
+                        <input type="number" id="agInspHop" class="cs-input" maxlength="2" aria-label="몇 번 넘겨진 요청인지" value="0" min="0" max="5">
                       </div>
                     </div>
 
                     <div class="ag-pg-editor-wrap">
                       <div class="ag-pg-editor-head">
-                        <label class="cs-label" for="agInspParams" style="margin:0;">요청 파라미터 (JSON)</label>
+                        <label class="cs-label" for="agInspParams" style="margin:0;">보낼 값 (JSON)</label>
                         <div class="toolbar-inline">
-                          <button type="button" class="cs-btn cs-btn-sm" id="agCopySelectedSchemaBtn" data-action-surface="copy">선택 도구 스키마 복사</button>
-                          <button type="button" class="cs-btn cs-btn-sm" id="agFormatJsonBtn" data-action-surface="none">JSON 정리</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="agCopySelectedSchemaBtn" data-action-surface="copy">입력 형식 복사</button>
+                          <button type="button" class="cs-btn cs-btn-sm" id="agFormatJsonBtn" data-action-surface="none">줄 맞추기</button>
                         </div>
                       </div>
                       <textarea id="agInspParams" class="cs-input ag-json-textarea" rows="8">{
@@ -487,43 +458,42 @@
                     </div>
 
                     <div class="ag-pg-run-bar">
-                      <button type="button" class="cs-btn cs-btn-accent" id="agRunInspectorBtn" data-action-surface="none">Playground 실행 ▶</button>
-                      <span class="cell-muted" id="agInspStatusText" style="font-size:12px;">시나리오를 클릭하거나 파라미터를 수정해 실행하세요.</span>
+                      <button type="button" class="cs-btn cs-btn-accent" id="agRunInspectorBtn" data-action-surface="none">실행</button>
+                      <span class="cell-muted" id="agInspStatusText" style="font-size:12px;">예시를 누르거나 값을 고친 뒤 실행하세요.</span>
                     </div>
                   </div>
                 </div>
 
-                <!-- Right: Live Pipeline Stepper + SSE Timeline + Syntax-Colored Response -->
                 <div class="ag-pg-pane">
                   <div class="ag-pg-pane-head">
-                    <span class="ag-pg-pane-title">실행 결과 (Response)</span>
+                    <span class="ag-pg-pane-title">받은 응답</span>
                     <div class="toolbar-inline">
                       <span class="cs-status-inline tone-neutral" id="agInspHttpBadge"><span class="cs-dot"></span>대기</span>
-                      <span class="cell-mono cell-muted" id="agInspLatency" style="font-size:12px;">- ms</span>
+                      <span class="cell-muted" id="agInspLatency" style="font-size:12px;"></span>
                       <button type="button" class="cs-btn cs-btn-sm" id="agCopyRespBtn" data-action-surface="copy">응답 복사</button>
-                      <a class="cs-btn cs-btn-sm cs-btn-accent" id="agAuditLink" href="/evidence/audit" data-action-surface="navigate">감사 기록 보기 →</a>
+                      <a class="cs-btn cs-btn-sm cs-btn-accent" id="agAuditLink" href="/evidence/audit" data-action-surface="navigate">감사 기록 보기</a>
                     </div>
                   </div>
                   <div class="ag-pg-pane-body">
-                    <div class="cs-stepper ag-pg-stepper" id="agPgStepper" aria-label="실행 파이프라인 단계">
-                      <span class="cs-step" data-pg-step="1">① 요청 접수</span>
-                      <span class="cs-step-sep">→</span>
-                      <span class="cs-step" data-pg-step="2">② 보안 · 홉 검사</span>
-                      <span class="cs-step-sep">→</span>
-                      <span class="cs-step" data-pg-step="3">③ 규칙 · 근거 판정</span>
-                      <span class="cs-step-sep">→</span>
-                      <span class="cs-step" data-pg-step="4">④ SHA-256 이력</span>
+                    <div class="cs-stepper ag-pg-stepper" id="agPgStepper" aria-label="처리 단계">
+                      <span class="cs-step" data-pg-step="1">요청 받음</span>
+                      <span class="cs-step-sep" aria-hidden="true">›</span>
+                      <span class="cs-step" data-pg-step="2">보안 검사</span>
+                      <span class="cs-step-sep" aria-hidden="true">›</span>
+                      <span class="cs-step" data-pg-step="3">답 만들기</span>
+                      <span class="cs-step-sep" aria-hidden="true">›</span>
+                      <span class="cs-step" data-pg-step="4">기록</span>
                     </div>
 
                     <div class="ag-sse-timeline" id="agSseTimeline" hidden>
                       <div class="ag-sse-head">
-                        <span class="cs-status-inline tone-live"><span class="cs-dot"></span>A2A SSE 실시간 이벤트 스트림</span>
-                        <span class="cell-mono cell-muted" id="agSseCount">0 events</span>
+                        <span class="cs-status-inline tone-live"><span class="cs-dot"></span>이어서 받은 응답</span>
+                        <span class="cell-muted" id="agSseCount">0건</span>
                       </div>
                       <ol class="ag-sse-list" id="agSseEventsList"></ol>
                     </div>
 
-                    <pre class="ag-pg-output cs-code-pre ed-hl is-wrapped" id="agInspResponse" data-lang="json"><code id="agInspResponseCode">상단 시나리오 버튼 또는 [Playground 실행 ▶]을 누르면 실제 JSON-RPC 2.0 응답과 SHA-256 운영 이력 순번이 표시됩니다.</code></pre>
+                    <pre class="ag-pg-output cs-code-pre ed-hl is-wrapped" id="agInspResponse" data-lang="json"><code id="agInspResponseCode">예시를 누르거나 실행하면 응답이 여기에 나옵니다.</code></pre>
                   </div>
                 </div>
               </div>
