@@ -1361,6 +1361,8 @@ fn classify_bootstrap_failure_names_the_missing_public_ip_feature() {
         let diag = classify_bootstrap_failure(&log);
         assert_eq!((diag.category.as_str(), diag.is_handoff), ("public_ip_feature_missing", true));
         assert!(diag.handoff_commands.unwrap().contains(command));
+        // The way without a public IP comes before the commands.
+        assert!(diag.remediation.find("Hub route (UDR)") < diag.remediation.find("keep the NAT gateway"));
         assert!(diag.error_detail.unwrap().contains("SubscriptionNotRegisteredForFeature"));
     }
 }

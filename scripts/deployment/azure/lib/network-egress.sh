@@ -516,11 +516,13 @@ fdai_net_ensure_peering() {
 }
 
 # Some subscriptions, mostly Microsoft-internal ones, may create a public IP only after this feature is
-# registered. The registration changes the subscription, so its owner decides.
+# registered. The registration changes the subscription, so its owner decides. An outbound path through a hub
+# (udr) needs no public IP and no registration.
 fdai_net_public_ip_handoff() {
   local sub="${SUB_ID:-${SUBSCRIPTION_ID:-}}"
   {
     echo "--- FDAI_PRIVILEGED_HANDOFF_BEGIN (azure_provider_admin) ---"
+    echo "# Only for --egress-mode nat. With --egress-mode udr no public IP is created, and these commands are not needed."
     echo "# Run as Azure Subscription Contributor or Owner. Repeat the second command until it prints Registered:"
     echo "az feature register --namespace Microsoft.Network --name AllowBringYourOwnPublicIpAddress --subscription \"${sub}\""
     echo "az feature show --namespace Microsoft.Network --name AllowBringYourOwnPublicIpAddress --subscription \"${sub}\" --query properties.state -o tsv"
