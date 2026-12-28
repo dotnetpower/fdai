@@ -145,6 +145,20 @@
       blob_soft_delete_retention_too_short: ["삭제한 Blob의 보관 기간을 기준 일수 이상으로 늘리세요.", "Keep deleted blobs for at least the required number of days."],
       infrastructure_encryption_disabled: ["인프라 암호화는 계정을 만들 때만 켤 수 있습니다. 꼭 필요하면 새 계정으로 데이터를 옮기세요.", "Infrastructure encryption can only be turned on when an account is created. If you need it, move the data to a new account."],
       blob_versioning_disabled: ["Blob 버전 관리를 켜세요.", "Turn on blob versioning."],
+      no_ddos_plan: ["인터넷에 공개하는 서비스가 있으면 DDoS 보호 요금제를 연결하세요. 비용이 크니 먼저 필요한지 확인하세요.", "If a service here is open to the internet, attach a DDoS protection plan. It is costly, so check first whether you need it."],
+      no_snapshot_policy: ["지켜야 할 데이터가 있는 디스크면 정기 스냅샷이나 백업을 설정하세요.", "If this disk holds data you must keep, set up regular snapshots or a backup."],
+      single_zone_scale_set: ["운영용이면 확장 집합이 여러 영역을 쓰도록 하세요.", "For production, let the scale set span several zones."],
+      single_zone_node_pool: ["운영용이면 여러 영역에 걸친 노드 풀을 새로 만들고 작업을 옮기세요. 기존 노드 풀의 영역은 바꿀 수 없습니다.", "For production, create a node pool that spans several zones and move the workload. The zones of an existing pool cannot be changed."],
+      sql_not_zone_redundant: ["운영용이면 데이터베이스의 영역 중복을 켜세요. 요금제에 따라 추가 비용이 듭니다.", "For production, turn on zone redundancy for the database. Depending on the tier, this costs extra."],
+      geo_redundant_backup_disabled: ["다른 지역에서도 복구해야 하면 백업 저장소를 지역 중복으로 바꾸세요.", "If you must be able to restore in another region, change the backup storage to geo-redundant."],
+      workload_identity_privileged_at_subscription_scope: ["이 관리 ID에 구독 전체 권한이 필요한지 확인하고, 필요한 리소스 그룹으로 범위를 줄이세요.", "Check whether this identity needs rights on the whole subscription, and limit them to the resource groups it uses."],
+      workload_identity_role_grants_wildcard_action: ["모든 작업을 허용하는 역할 대신 필요한 작업만 허용하는 역할을 주세요.", "Replace the role that allows every action with one that allows only what is needed."],
+      standing_privileged_subscription_access: ["항상 켜진 관리자 권한이 필요한지 확인하고, 필요할 때만 켜는 권한(PIM)으로 바꾸세요.", "Check whether this always-on admin access is needed, and change it to access on request (PIM)."],
+      inbound_ssh_internet: ["인터넷에서 들어오는 SSH(22번 포트)를 막고, Azure Bastion이나 정해진 IP만 허용하세요.", "Block SSH (port 22) from the internet and allow only Azure Bastion or fixed IP addresses."],
+      tde_disabled: ["데이터베이스의 투명한 데이터 암호화(TDE)를 켜세요.", "Turn on transparent data encryption (TDE) for the database."],
+      audit_disabled: ["감사를 켜고 기록을 Log Analytics나 스토리지 계정에 저장하세요.", "Turn on auditing and keep the records in Log Analytics or a storage account."],
+      rbac_authorization_disabled: ["Key Vault의 권한 방식을 Azure 역할 기반(RBAC)으로 바꾸세요. 먼저 지금 쓰는 계정에 역할을 주어야 접근이 끊기지 않습니다.", "Change the Key Vault to Azure role-based access (RBAC). Give the accounts in use a role first, so that they keep their access."],
+      ssl_enforcement_disabled: ["암호화된 연결만 받도록 'require_secure_transport' 설정을 켜세요.", "Turn on the \"require_secure_transport\" setting so that only encrypted connections are accepted."],
     };
 
     function opsFixStep(reasonCode) {
@@ -978,15 +992,15 @@
       const sub = t.sub && t.sub !== "-" && t.sub !== "미지정" ? ["구독 범위", hSub(t.sub)] : null;
       if (kind === "incident") {
         const name = String(t.humanTitle || "").replace(/^INC-\d+ · /, "");
-        const step = opsFixStep(opsIncidentReason(raw.title));
-        const wholeSub = /^scope-[0-9a-f]+$/i.test(String(raw.resource || ""));
-        const place = wholeSub ? opsTx("Azure 구독 전체", "Whole Azure subscription") : opsTx(t.targetHuman, opsEnOf(t.targetHuman));
+        const wholeSub = /^(?:scope-[0-9a-f]+|\/subscriptions\/[0-9a-f-]+)$/i.test(String(raw.resource || ""));
+        const scope = wholeSub && t.sub ? ` · ${hSub(t.sub)}` : "";
+        const place = wholeSub ? opsTx(`Azure 구독 전체${scope}`, `Whole Azure subscription${opsEnOf(scope)}`) : opsTx(t.targetHuman, opsEnOf(t.targetHuman));
         const done = t.stage === 5;
+        const lead = liveIncidentLead(raw, done);
         return {
           title: name,
-          facts: [["영향 대상", place], ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null,
-            !done && step ? ["지금 할 일", step] : null],
-          summary: done
+          facts: [["영향 대상", place], ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null],
+          summary: lead ? opsTx(lead[0], lead[1]) : done
             ? opsTx("이 장애는 해결되어 종료되었습니다.", "This incident is resolved and closed.")
             : opsTx("아직 해결되지 않은 장애입니다. 장애 대응 화면에서 원인과 조치를 확인하세요.", "This incident is still open. See its cause and fix on the Incidents screen."),
         };
@@ -1023,12 +1037,12 @@
             title: isGuid ? opsTx(t.targetHuman, typeEn) : opsTx(`${leaf} · ${t.targetHuman}`, `${leaf} · ${typeEn}`),
             facts: [[source ? "데이터 원본" : "대상 리소스", isGuid ? opsTx(t.targetHuman, typeEn) : pair ? opsTx(pair[0], pair[1]) : leaf], sub, time],
             summary: gone
-              ? opsTx("이 리소스가 Azure에서 삭제된 것을 확인했습니다. 의도한 삭제인지 확인하세요.", "This resource was deleted from Azure. Check that the deletion was intended.")
+              ? opsTx("이 리소스가 Azure에서 삭제된 것을 확인했습니다.", "This resource was deleted from Azure.")
               : deployment
                 ? opsTx("Azure 배포 작업의 기록입니다. 배포로 바뀐 리소스는 따로 표시됩니다. 지금 할 일은 없습니다.", "This is the record of an Azure deployment. The resources that it changed are listed on their own. Nothing to do now.")
               : source
                 ? opsTx("이 데이터 원본에서 최신 상태를 가져왔습니다.", "The latest data was collected from this source.")
-                : opsTx("이 리소스의 최신 상태를 Azure에서 가져와 목록에 반영했습니다. 지금 할 일은 없습니다.", "The latest state of this resource was read from Azure and saved to the inventory. Nothing to do now."),
+                : opsTx("이 리소스의 최신 상태를 Azure에서 가져와 목록에 반영했습니다. 문제가 생겼다는 뜻이 아닙니다.", "The latest state of this resource was read from Azure and saved to the inventory. This does not mean that something is wrong."),
           };
         }
       }
@@ -1036,17 +1050,31 @@
         const rule = hRule(raw.rule_id);
         const ruleKo = /기준$/.test(rule) ? `'${rule}'` : `'${rule}' 기준`;
         const reason = opsReasonText(raw.reason);
-        const step = opsFixStep(raw.reason);
         return {
           title: opsTx(t.humanTitle, `${raw.resource_name} · ${opsEnOf(rule)}`),
           facts: [reason ? ["위반 내용", reason] : null, ["대상 리소스", raw.resource_type ? opsTx(`${raw.resource_name} · ${hRes(raw.resource_type)}`, `${raw.resource_name} · ${opsEnOf(hRes(raw.resource_type))}`) : raw.resource_name],
-            raw.severity ? ["심각도", hSev(raw.severity)] : null, time, step ? ["지금 할 일", step] : null],
+            raw.severity ? ["심각도", hSev(raw.severity)] : null, time],
           summary: opsTx(`${raw.resource_name} 리소스가 ${ruleKo}을 지키지 않습니다.`, `The resource ${raw.resource_name} does not meet the rule "${opsEnOf(rule)}".`),
         };
       }
+      if (kind === "hil_approval") {
+        const watchOnly = String(raw.mode || "").toLowerCase() === "shadow";
+        const act = hAct(raw.action_type || raw.rule_id);
+        return {
+          title: t.humanTitle || t.title,
+          facts: [["대상 리소스", t.targetHuman || t.target], [opsTx("제안한 조치", "Proposed action"), opsTx(act, opsEnOf(act))],
+            raw.severity ? ["심각도", hSev(raw.severity)] : null, sub, time],
+          summary: opsTx("조치하기 전에 사람의 승인을 기다리고 있습니다.", "This action waits for a person's approval.")
+            + (watchOnly ? opsTx(" 관찰 모드라서 승인해도 리소스는 바뀌지 않습니다.", " In observation mode an approval does not change the resource.") : ""),
+        };
+      }
+      const known = liveLeadText(raw.action_kind, raw.rule_id, raw.correlation_id);
+      const lead = known ? opsTx(known[0], known[1]) : "";
+      const incidentRecord = /^incident\./.test(raw.action_kind);
+      const cause = raw.action_kind === "incident.open" && raw.rule_id ? (liveSignalRule(raw.rule_id) ? opsTx(...liveSignalRule(raw.rule_id)) : hRule(raw.rule_id)) : "";
       return {
         title: t.humanTitle || t.title,
-        facts: [["대상 리소스", t.targetHuman || t.target], sub, time],
-        summary: t.reason || "",
+        facts: [cause ? [opsTx("내용", "What was seen"), cause] : lead && t.reason && (incidentRecord || !isAzureRule(raw.rule_id)) && !/^(?:에이전트가 남긴 기록입니다|A record that an agent made)/.test(t.reason) && !/deliberation/.test(raw.action_kind) ? [opsTx("내용", "What was seen"), t.reason] : null, ["대상 리소스", t.targetHuman || t.target], raw.severity ? ["심각도", hSev(raw.severity)] : null, sub, time],
+        summary: lead || t.reason || "",
       };
     }

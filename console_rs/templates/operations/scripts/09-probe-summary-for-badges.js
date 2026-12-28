@@ -1008,6 +1008,8 @@
         if (res && res.aborted) return;
         if (res && res.ok && res.data) {
           opsPanelFetchedAt.set(panelId, Date.now());
+          // An update that replaces the first reading is the first reading: it must open a linked item.
+          const update = Boolean(opts.fromPulse) && hydratedPanels.has(panelId);
           const st = res.data.measurement_status || res.data.measurement_state || "not-measured";
           const src = res.data.source || "";
           if (opts.fromPulse && hydratedPanels.has(panelId) && (st === "measured" || st === "partial")) {
@@ -1035,13 +1037,13 @@
             const msgTip = src === "postgres-direct"
               ? "실제 운영 데이터 조회가 완료되었습니다. 수집되지 않은 값은 0으로 대체하지 않고 미수집으로 구분 표시합니다."
               : "실제 운영 데이터 소스에 정상 연결되었습니다.";
-            hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
-            if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
+            hydrateOperationsPanel(panelId, res.data, { fromPulse: update });
+            if (!update && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             updateLiveMeasurementBar("measured", url, msg, "live", src, panelId, msgTip);
             return res.data;
           } else if (st === "partial") {
-            hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
-            if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
+            hydrateOperationsPanel(panelId, res.data, { fromPulse: update });
+            if (!update && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             const sh = Array.isArray(res.data.source_health) ? res.data.source_health : [];
             const okSrc = sh.filter((x) => /ok|healthy|ready|measured|정상|완료/i.test(String(x?.status || x?.state || ""))).length;
             const unmSrc = Math.max(0, sh.length - okSrc);
@@ -1235,7 +1237,7 @@
       const lin = payload.latest_lineage && typeof payload.latest_lineage === "object" ? payload.latest_lineage : null;
       const evSum = ev ? hEvent(ev) : null;
       const linTargetKo = lin && lin.subject_ref ? `${hRes(lin.subject_ref)} (${shortRef(lin.subject_ref)})` : "";
-      const agentRecord = ev ? liveAgentRecord(ev.action_kind || ev.action, ev.resource_type) : null;
+      const agentRecord = ev ? liveAgentRecord(ev.action_kind || ev.action, ev.resource_type, ev.correlation_id) : null;
       const latestLabel = agentRecord ? opsTx(...agentRecord.badge) : evSum ? evSum.title : (linTargetKo ? `${linTargetKo} 상태 갱신` : "운영 원장 정상 감시 중");
 
       if (feed) {

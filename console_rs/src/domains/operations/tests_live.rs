@@ -34,3 +34,17 @@ fn a_live_stream_announces_its_planned_end() {
     assert_eq!(live_stream_event_kind(MAX_LIVE_SSE_TICKS), Some("rotate"));
     assert_eq!(live_stream_event_kind(MAX_LIVE_SSE_TICKS + 1), None);
 }
+
+#[tokio::test]
+async fn a_live_item_read_refuses_what_is_no_reference() {
+    let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let state = || AppState::from_repo_root(root.clone(), "http://127.0.0.1:1".to_string());
+    let read = |resource: &str, flow: &str| {
+        let query = live_item_api::LiveItemQuery { resource: resource.to_string(), flow: flow.to_string() };
+        live_item_api::api_operations_live_item(State(state()), Query(query))
+    };
+    assert_eq!(read("", "").await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read("scope-aaaa/x' OR 1=1", "").await.status(), StatusCode::BAD_REQUEST);
+    // Without a database the read says so instead of showing empty facts.
+    assert_eq!(read("scope-aaaa/resource-group/rg-example", "").await.status(), StatusCode::OK);
+}

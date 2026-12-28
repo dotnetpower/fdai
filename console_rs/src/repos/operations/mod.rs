@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 
 mod part1_parse_json_cell;
 mod hil_queue;
+mod live_item;
+pub use live_item::{fetch_live_item, is_live_reference};
 mod live_monitor;
 mod requested_actions;
 use requested_actions::executable_actions;

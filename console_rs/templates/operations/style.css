@@ -345,6 +345,26 @@
     .live-plot > .live-note { padding: 14px 0; }
     .live-text { min-width: 0; }
     .live-text strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--cs-text); word-break: keep-all; overflow-wrap: anywhere; text-wrap: pretty; }
+    .live-detail { display: grid; gap: 16px; min-width: 0; }
+    .live-detail-block { display: grid; gap: 6px; min-width: 0; }
+    .live-detail-text { margin: 0; font-size: 13px; line-height: 1.55; color: var(--cs-text); word-break: keep-all; overflow-wrap: anywhere; }
+    .live-detail-text.is-soft { color: var(--cs-text-soft); }
+    .live-detail-failed { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+    .live-todo-steps { margin: 0; padding-left: 20px; display: grid; gap: 4px; font-size: 13px; line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+    .live-steps { list-style: none; margin: 0; padding: 0; }
+    .live-steps > li { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 0 0 8px 20px; }
+    .live-steps > li::before { content: ""; position: absolute; top: 6px; left: 4px; z-index: 1; box-sizing: border-box; width: 8px; height: 8px; border: 2px solid var(--cs-hairline-strong); border-radius: 50%; background: var(--cs-surface); }
+    .live-steps > li:not(:last-child)::after { content: ""; position: absolute; top: 14px; bottom: -6px; left: 7.5px; width: 1px; background: var(--cs-hairline-strong); }
+    .live-steps.is-plain > li { padding-left: 0; border-bottom: 1px solid var(--cs-hairline-soft); }
+    .live-steps.is-plain > li:not(:first-child) { padding-top: 8px; }
+    .live-steps.is-plain > li:last-child { border-bottom: 0; }
+    .live-steps.is-plain > li::before, .live-steps.is-plain > li::after { content: none; }
+    .live-steps > .is-current::before { border-color: var(--sig-live); background: var(--sig-live); }
+    .live-step-main { flex: 1; min-width: 0; }
+    .live-step-main > strong { display: block; font-size: 13px; font-weight: 500; line-height: 1.5; word-break: keep-all; overflow-wrap: anywhere; }
+    .live-steps > .is-current strong { font-weight: 700; }
+    .live-step-main > small { display: block; font-size: 12px; line-height: 1.5; color: var(--cs-text-soft); overflow-wrap: anywhere; }
+    .live-steps time { flex-shrink: 0; padding-top: 1px; font-size: 12px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; white-space: nowrap; }
     .live-meta { display: block; margin-top: 2px; font-size: 12px; color: var(--cs-text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .live-meta .is-new { color: var(--sig-sec-text); font-weight: 600; }
     .live-tag { justify-self: start; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; background: var(--cs-shade); color: var(--cs-text-soft); }

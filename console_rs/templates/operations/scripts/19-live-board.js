@@ -579,10 +579,10 @@
       const detail = opsLiveTileDetail(t, kind);
       const audit = buildSafeAuditLink(t.rawId || t.id, t.target || t.title || t.id);
       const links = t.filter === "hil"
-        ? [{ label: "승인 요청에서 보기 →", href: buildPanelItemUrl("hil-queue", t.rawId || t.id) }]
+        ? [{ label: opsTx("승인 요청에서 보기 →", "View in Approval Queue →"), href: buildPanelItemUrl("hil-queue", t.rawId || t.id) }]
         : kind === "policy_evaluation"
-          ? [{ label: "운영 규칙에서 보기 →", href: buildPanelItemUrl("rules", "") }, audit]
-          : incident ? [{ label: "장애 대응에서 보기 →", href: buildPanelItemUrl("incidents", t.rawId || t.id) }] : [audit];
+          ? [{ label: opsTx("운영 규칙에서 보기 →", "View in Operating Rules →"), href: buildPanelItemUrl("rules", "") }, audit]
+          : incident ? [{ label: opsTx("장애 대응에서 보기 →", "View in Incidents →"), href: buildPanelItemUrl("incidents", t.rawId || t.id) }] : [audit];
       const ask = kind === "policy_evaluation"
         ? `${t.title} 결과에서 어떤 기준을 어겼는지와 권장 조치를 쉽게 설명해 줘.`
         : kind === "deleted_resource"
@@ -591,7 +591,7 @@
       const seq = Number.isFinite(t.auditSeq) ? t.auditSeq : null;
       const ids = [
         seq != null ? ["이력 번호", `#${seq}`] : null,
-        t.rawTarget && t.rawTarget !== (t.targetHuman || t.target) ? ["리소스 ID", t.rawTarget] : (t.rawId && t.rawId !== t.id ? ["추적 ID", t.rawId] : null),
+        incident ? ["추적 ID", t.rawTarget] : t.rawTarget && t.rawTarget !== (t.targetHuman || t.target) ? ["리소스 ID", t.rawTarget] : (t.rawId && t.rawId !== t.id ? ["추적 ID", t.rawId] : null),
       ].filter(Boolean);
       openDetailDrawer(detail.title, [...new Set([t.tier, hCleanParens(t.mode)].filter(Boolean))].join(" · "), detail.facts.filter(Boolean), detail.summary, {
         itemId: t.id,
@@ -606,6 +606,7 @@
         techFacts: kind === "observer_source" ? [] : ids,
         footerLinks: links,
       });
+      fillLiveDetail(t, kind);
       return true;
     }
 
