@@ -10,6 +10,7 @@ use fdai_http_runtime::base64::Engine as _;
 use fdai_http_runtime::ring::rand::{SecureRandom as _, SystemRandom};
 use fdai_http_runtime::{HubRemotePolicy, VerifiedHubPrincipal};
 use serde_json::{Map, Value};
+use std::ffi::OsString;
 use std::fs::{self, OpenOptions};
 use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
@@ -627,10 +628,20 @@ pub(crate) fn verify_offline_bundle_payload(
     Ok((clean_export_sha.to_string(), verified_count))
 }
 
+/// The Azure CLI profile file. Like Azure CLI, a non-empty `AZURE_CONFIG_DIR` wins over `~/.azure`.
+fn azure_profile_path_from(config_dir: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
+    let set = |v: Option<OsString>| v.filter(|v| !v.is_empty()).map(PathBuf::from);
+    let dir = set(config_dir).or_else(|| set(home).map(|h| h.join(".azure")))?;
+    Some(dir.join("azureProfile.json"))
+}
+
+pub(crate) fn azure_profile_path() -> Option<PathBuf> {
+    azure_profile_path_from(std::env::var_os("AZURE_CONFIG_DIR"), std::env::var_os("HOME"))
+}
+
 #[must_use]
 pub fn detect_workstation_accounts() -> Vec<Value> {
-    let Some(home) = std::env::var_os("HOME") else { return Vec::new(); };
-    let target = PathBuf::from(home).join(".azure/azureProfile.json");
+    let Some(target) = azure_profile_path() else { return Vec::new(); };
     let Ok(meta) = fs::metadata(&target) else { return Vec::new(); };
     if !meta.is_file() || meta.len() > 2 * 1024 * 1024 { return Vec::new(); }
     let Ok(raw) = fs::read(&target) else { return Vec::new(); };
@@ -688,4 +699,22 @@ pub fn detect_workstation_accounts() -> Vec<Value> {
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod azure_profile_tests {
+    use super::*;
+
+    #[test]
+    fn azure_profile_follows_azure_config_dir_like_azure_cli() {
+        let path = |dir: Option<&str>, home: Option<&str>| {
+            azure_profile_path_from(dir.map(OsString::from), home.map(OsString::from))
+        };
+        let home = Some(PathBuf::from("/home/ops/.azure/azureProfile.json"));
+        assert_eq!(path(Some("/srv/az"), Some("/home/ops")), Some(PathBuf::from("/srv/az/azureProfile.json")));
+        assert_eq!(path(Some("/srv/az"), None), Some(PathBuf::from("/srv/az/azureProfile.json")));
+        assert_eq!(path(None, Some("/home/ops")), home);
+        assert_eq!(path(Some(""), Some("/home/ops")), home);
+        assert_eq!(path(None, None), None);
+    }
 }
