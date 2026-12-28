@@ -286,6 +286,8 @@ test("a sign says that nothing is confirmed, and every evidence kind has its own
   assert.equal(new Set(titles).size, kinds.length);
 });
 
+const incidentText = new Function(`${fs.readFileSync(path.join(__dirname, "../templates/shared/incident-text.js"), "utf8")}\nreturn { incidentWords, incidentStateWords };`)();
+
 /** Runs the shipped mapping of the incident list; helpers of other fragments return plain text. */
 function mapIncidents(items, lite = false) {
   const file = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/07-icon-for-resource-type.js"), "utf8");
@@ -304,6 +306,12 @@ function mapIncidents(items, lite = false) {
     get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : (v) => String(v ?? "")),
     set: (t, k, v) => { t[k] = v; return true; },
   });
+  const cut = (name) => { const at = file.indexOf(`function ${name}(`); return file.slice(at, file.indexOf("\n    }\n", at) + 6); };
+  Object.assign(known, incidentText, { opsTx: (ko) => ko, opsEnOf: (ko) => ko });
+  const screen = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/03b-incident-screen.js"), "utf8");
+  known.INC_STATES = new Function(`return (${screen.match(/const INC_STATES = (\{[\s\S]*?\n    \});/)[1]})`)();
+  known.shortIncidentTime = new Function(`return (${cut("shortIncidentTime")})`)();
+  known.opsIncidentEvent = new Function("scope", `with (scope) { return (${cut("opsIncidentEvent")}); }`)(scope);
   known.payload = { items };
   new Function("scope", `with (scope) { (${file.slice(start, end)})(payload); }`)(scope);
   return out;

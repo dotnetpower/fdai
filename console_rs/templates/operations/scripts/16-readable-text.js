@@ -388,7 +388,7 @@
         limitation: lite
           ? "Lite 관찰 전용 모드입니다. 이 장애에는 조치 명령이 없고 조회 명령만 제공합니다."
           : "이 장애에는 조치 명령이 없고 조회 명령만 제공합니다.",
-        recommendedAction: "조회 명령으로 현재 설정을 확인하고 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요.",
+        recommendedAction: "조회 명령으로 현재 설정을 확인하고 직접 조치한 뒤 '상태 다시 확인'으로 해소를 확인하세요.",
       };
     }
 
@@ -415,10 +415,10 @@
         next: ["추가로 할 일이 없습니다.", "Nothing more to do."] },
       person: { verified: false, check: ["담당자가 해결로 기록", "Marked as resolved by a person"], by: "운영자",
         say: ["담당자가 해결됨으로 기록해 종결되었습니다. 실제로 해결되었는지 확인한 기록은 없습니다.", "A person marked this incident as resolved. No check of the result is recorded."],
-        next: ["'상태 재검증'으로 실제로 해결되었는지 확인하세요.", "Check the state again to confirm that it is really resolved."] },
+        next: ["'상태 다시 확인'으로 실제로 해결되었는지 확인하세요.", "Check the state again to confirm that it is really resolved."] },
       unknown: { verified: false, check: ["해결됨으로 기록", "Recorded as resolved"], by: "운영 이력",
         say: ["해결됨으로 기록되어 있습니다. 어떻게 해결되었는지는 기록되지 않았습니다.", "It is recorded as resolved. How it was resolved is not recorded."],
-        next: ["'상태 재검증'으로 실제로 해결되었는지 확인하세요.", "Check the state again to confirm that it is really resolved."] },
+        next: ["'상태 다시 확인'으로 실제로 해결되었는지 확인하세요.", "Check the state again to confirm that it is really resolved."] },
     };
 
     /** Whether the present state comes from a person: their newest state record is later than the last incident event. */
@@ -448,7 +448,7 @@
       const none = "기록 없음";
       const verifier = "효과 검증기 · 운영 이력";
       const guide = "운영자 · CLI/Terraform";
-      const recheck = "상태 재검증 · 자동 수집";
+      const recheck = "상태 다시 확인 · 자동 수집";
       const checked = (n) => (end.verified
         ? step(n, "done", end.check[0], "live", end.by)
         : step(n, "wait", "검증 기록 없음", "neutral", end.by));
@@ -490,7 +490,12 @@
       });
       Object.values(OPS_INCIDENT_ENDINGS).forEach((end) => [end.check, end.say, end.next].forEach(([ko, en]) => { catalog[ko] = en; }));
       Object.assign(catalog, {
+        "장애 요약": "Incident summary", "장애, 리소스 검색": "Search incident or resource",
+        "키보드로 옮기기: j/k, ↑/↓, Enter": "Move with the keyboard: j/k, ↑/↓, Enter",
+        "브리핑, JSONL 내보내기": "Briefing, JSONL export", "고른 장애 한꺼번에 처리": "Work on the chosen incidents together",
         "기록 없음": "No record", "검증 기록 없음": "No check recorded", "해결 여부 재확인": "Confirm that it is resolved", "운영자": "Operator",
+        "모두 선택": "Select all", "미해결 먼저": "Open first", "조치·승인": "Fix and approval", "권장안 준비": "Proposal ready",
+        "긴급 (바로 대응)": "Critical (respond now)", "높음 (먼저 조사)": "High (investigate first)", "보통 (업무 시간에 처리)": "Medium (during working hours)", "낮음 (지켜보기)": "Low (keep an eye on it)",
         "해결 확인": "How it was resolved", "후속 조치": "Follow-up", "■ 3. 해결 확인 및 후속 조치": "■ 3. How It Was Resolved & Follow-Up",
       });
       const rules = [

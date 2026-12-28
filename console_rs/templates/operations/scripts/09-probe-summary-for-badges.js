@@ -322,7 +322,7 @@
         if (foldLabel) {
           foldLabel.textContent = activeExtraCount > 0 ? `세부 필터 (${activeExtraCount}개 적용)` : "세부 필터 (심각도 · 상태 · 범위)";
         }
-        if (activeExtraCount > 0 && bar.hidden) {
+        if (activeExtraCount > 0 && bar.hidden && panelId !== "incidents") {
           bar.hidden = false;
           if (foldBtn) foldBtn.setAttribute("aria-expanded", "true");
           if (foldCaret) foldCaret.textContent = "▴";
@@ -355,10 +355,17 @@
         scope: params.get("scope") || params.get("sub") || params.get("subscription") || "",
         q: params.get("q") || "",
       });
+      if (panelId === "incidents") {
+        // Older links carry the state chip as "status", which the detail filter also reads for its own values.
+        const facets = opsQueryFilters.get(panelId);
+        const chip = params.get("filter") || facets.status;
+        incFilter = INC_FILTERS[chip] ? chip : "all";
+        if (INC_FILTERS[facets.status]) facets.status = "";
+        incSevFilter = INC_SEVERITY[facets.severity] ? facets.severity : "all";
+      }
       const route = `${location.pathname}${location.search}`;
       if (opsQueryLocations.get(panelId) !== route) {
         opsQueryLocations.set(panelId, route);
-        if (panelId === "incidents") incFilter = "all";
         if (panelId === "hil-queue") hilFilter = "all";
         if (panelId === "code-security") { csSev = csLang = "all"; csPage = 1; }
         if (panelId === "vulnerability-risk") { vrTier = vrExp = vrConf = "all"; vrPage = 1; }
@@ -459,19 +466,14 @@
             prepareOpsDeepLink(panelId, hit);
             if (!matchesSub(hit.sub)) currentSub = "all";
             incFilter = "all";
+            incSevFilter = "all";
             incQuery = "";
             const inp = document.getElementById("incSearchInput");
             if (inp) inp.value = "";
-            document.querySelectorAll("[data-inc-filter]").forEach((c) => {
-              const on = c.getAttribute("data-inc-filter") === "all";
-              c.classList.toggle("is-active", on);
-              c.setAttribute("aria-pressed", String(on));
-            });
             selectedIncId = hit.id;
             renderIncidents();
             const sel = `[data-inc-id="${CSS.escape(hit.id)}"]`;
             focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("incInspectorPane"), document.querySelector(sel));
           }
           break;
         }
@@ -1123,7 +1125,7 @@
       const nextPanelId = ev && ev.detail && ev.detail.panelId ? ev.detail.panelId : activePanelId();
       applyOpsUrlFilters(nextPanelId);
       if (!hydratedPanels.has(nextPanelId)) {
-        clearPanelForLive(nextPanelId, "실측 데이터 조회 중...");
+        clearPanelForLive(nextPanelId, OPS_LOADING_REASON);
       } else {
         ensurePanelRendered(nextPanelId);
         renderOpsQueryPanel(nextPanelId);

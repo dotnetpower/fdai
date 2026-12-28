@@ -210,6 +210,21 @@
     (() => {
       const catalog = {
         "VM 관리 포트 차단": "VM management ports closed",
+        "스토리지 계정 보안 전송(HTTPS) 필수": "Storage account requires secure transfer (HTTPS)",
+        "스토리지 계정 공용 네트워크 접근 차단": "Storage account blocks public network access",
+        "Linux VM 컴퓨팅 보안 기준선 준수": "Linux VM compute security baseline",
+        "VM·VMSS 호스트 기반 암호화(EncryptionAtHost)": "Encryption at host for VMs and scale sets",
+        "Azure Firewall 보호 구성": "Traffic protected by Azure Firewall",
+        "VM Azure Backup 백업 활성화": "Azure Backup for the VM",
+        "컨테이너 레지스트리(ACR) 취약점 평가": "Container registry (ACR) vulnerability assessment",
+        "Linux VM 신뢰할 수 있는 부팅(Trusted Boot)": "Linux VM trusted boot",
+        "서버 시크릿 노출 점검": "No exposed secrets on servers",
+        "서버 취약점 평가 적용": "Vulnerability assessment for servers",
+        "Linux VM SSH 키 인증 강제": "SSH keys required on Linux VM",
+        "VM 내 SQL Server 취약점 평가 조치": "SQL Server on VM vulnerabilities resolved",
+        "VM 게스트 구성(Guest Config) 확장 설치": "Guest Configuration extension installed on the VM",
+        "Linux 디스크 암호화 구성": "Linux disk encryption",
+        "VM 시스템 보안 업데이트 적용": "System security updates installed on the VM",
         "Linux VM 게스트 증명 확장 설치": "Linux VM Guest Attestation extension installed",
         "컨테이너 레지스트리(ACR) 네트워크 접근 제한": "Container registry (ACR) network access restricted",
         "서브넷 NSG 연결": "Subnet associated with an NSG",
@@ -247,6 +262,7 @@
         Object.values(table).forEach(([ko, en]) => { catalog[ko] = en; });
       });
       Object.values(OPS_RULE_TEXT).forEach(([ko, en]) => { catalog[`${ko} 미준수`] = `${en} not met`; });
+      Object.values(AZURE_POLICY_DEF_KO).forEach((ko) => { if (catalog[ko]) catalog[opsUnmetPolicyKo(ko)] ??= `${catalog[ko]} not met`; });
       const rules = [
         [/^필수 태그 (.+) 없음$/, (_, tag) => `Required tag ${tag} is missing`],
         [/^최소 TLS 버전이 (.+)보다 낮음$/, (_, ver) => `Minimum TLS version is below ${ver}`],

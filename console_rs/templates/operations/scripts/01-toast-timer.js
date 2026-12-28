@@ -384,7 +384,7 @@
       const focusSelectors = {
         live: ".live-row, .live-line",
         gpu: ".ops-gpu-node.is-selected, .ops-gpu-node",
-        incidents: ".wb-item.is-active, .wb-item",
+        incidents: "#incListBody .fp-row.is-active, #incListBody .fp-row",
         "hil-queue": ".wb-item.is-active, .wb-item",
         "code-security": "tr.row-active, #csTableBody tr",
         "vulnerability-risk": "tr.row-active, #vrTableBody tr",

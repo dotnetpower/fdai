@@ -555,9 +555,39 @@
     /** The incident that a link names although the list leaves it out, and the last list. */
     const opsLinkedIncident = { asked: "", item: null, list: null };
 
+    /** "12/29 00:52" */
+    function shortIncidentTime(iso) {
+      const at = new Date(iso || NaN);
+      return Number.isNaN(at.getTime()) ? "" : `${String(at.getMonth() + 1).padStart(2, "0")}/${String(at.getDate()).padStart(2, "0")} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+    }
+
+    /** One record of an incident in plain words, as [Korean, English] pairs. `again` marks a later record. */
+    function opsIncidentEvent(h, it, again) {
+      const e = h.entry || {};
+      const title = String(e.title || "");
+      const over = e.outcome === "resolved" || /^(?:resolved|closed)$/i.test(e.state || "") || /^Resolved:/i.test(title);
+      if (e.reason === "reclassified_as_finding") return { over: true, title: ["발견 사항으로 옮김", "Moved to findings"], detail: ["서비스 장애가 아니라 규칙 위반이어서 발견 사항으로 옮겼습니다.", "It is a rule violation, not a service incident, so it became a finding."] };
+      if (over && (again || /^Resolved:/i.test(title))) {
+        const how = title.replace(/^Resolved:\s*/i, "");
+        if (/provider reports recovery/i.test(how)) return { over, title: ["Azure가 복구를 확인함", "Azure confirmed the recovery"], detail: ["Azure가 더는 이 장애를 알리지 않아 종결했습니다.", "Azure no longer reports this outage, so the incident was closed."] };
+        if (/a change worked/i.test(how)) return { over, title: ["조치 효과를 확인함", "The change worked"], detail: ["적용한 조치로 정상이 되어 종결했습니다.", "The applied change fixed it, so the incident was closed."] };
+        return { over, title: ["규칙 위반이 해소됨", "The rule is met again"], detail: ["규칙을 다시 검사했더니 위반이 없어 종결했습니다.", "A new check found no violation, so the incident was closed."] };
+      }
+      const words = incidentWords(title);
+      const ko = hCleanParens(humanizeIncidentText(e.title || it.title || ""));
+      const detail = words ? words.what : [ko, opsEnOf(ko)];
+      if (over) return { over, title: ["해결된 것으로 등록됨", "Registered as resolved"], detail };
+      if (h.action_kind === "incident.transition") {
+        const state = incidentStateWords(e.state);
+        return { over, title: [`상태가 '${state[0]}'으로 바뀜`, `The state changed to "${state[1]}"`], detail };
+      }
+      return { over, title: again ? ["같은 문제를 다시 찾음", "Found the same problem again"] : ["문제를 찾아 장애로 등록함", "Found the problem and opened the incident"], detail };
+    }
+
     function hydrateIncidentsPanel(d) {
       syncLiveScopeSelects(d?.effective_scope);
       opsLinkedIncident.list = d;
+      incUnreadReason = "";
       const listed = Array.isArray(d?.items) ? d.items : [];
       const linked = opsLinkedIncident.item;
       const items = linked && !listed.some((it) => it.correlation_id === linked.correlation_id) ? [...listed, linked] : listed;
@@ -583,64 +613,65 @@
         const historyArr = Array.isArray(it.history) ? it.history : [];
         const timeline = historyArr.map((h, idx) => {
           const e = h.entry || {};
-          const rawTlTitle = e.title || it.title || `${hRes(it.vertical || "sre")} 운영 장애`;
-          const rawTlDetail = e.summary || it.summary || "운영 장애 프로젝션에 기록된 관측 단계입니다.";
+          const said = opsIncidentEvent(h, it, idx > 0);
           return {
             seq: h.seq || null,
+            kind: h.action_kind || "",
             time: formatEventClockWithDate(h.created_at || it.opened_at),
-            delta: `단계 ${idx + 1}`,
+            shortTime: shortIncidentTime(h.created_at || it.opened_at),
             actor: hActor(h.actor || it.lead_agent || "Heimdall"),
             actorIcon: `/agent-icons/${String(h.actor || "heimdall").toLowerCase()}.svg`,
-            category: e.outcome === "resolved" ? "verify" : "observe",
-            catLabel: hAct(e.kind || h.mode || "관측"),
-            tone: e.outcome === "resolved" ? "live" : sevMeta.tone,
-            title: hCleanParens(humanizeIncidentText(rawTlTitle)),
-            detail: hCleanParens(humanizeIncidentText(rawTlDetail)),
-            chips: [`운영 모드: ${String(h.mode || "shadow").toLowerCase() === "shadow" ? "관찰 모드" : hCleanParens(hMode(h.mode))}`, `상태: ${opsIncidentStateKo(e.state || st)}`],
+            category: said.over ? "verify" : "observe",
+            catLabel: opsTx(...(said.over ? ["종결", "Closed"] : ["탐지", "Detected"])),
+            tone: said.over ? "live" : sevMeta.tone,
+            title: opsTx(...said.title),
+            detail: opsTx(...said.detail),
+            state: e.state ? opsTx(...incidentStateWords(e.state)) : "",
+            mode: String(h.mode || "shadow").toLowerCase() === "shadow" ? opsTx("관찰 (리소스를 바꾸지 않음)", "Observe (changes no resource)") : hCleanParens(hMode(h.mode)),
             artifact: `correlation_id=${it.correlation_id || id} | canonical=${it.canonical_incident_id || id}${h.seq ? ` | seq=${h.seq}` : ""}`,
           };
         });
         (it.interventions || []).forEach((iv) => {
           const ivAct = String(iv.action || "guidance");
-          const ivTitleMap = {
-            guidance: "운영 가이드 메모 기록",
-            dev_exception: "개발 예외 생성 요청",
-            close: "운영자 종결 요청",
-            triage_status: `상태 전환 (${iv.target_status === "resolved" ? "해결됨" : iv.target_status === "verifying" ? "효과 확인 중" : iv.target_status === "responding" ? "대응 진행 중" : iv.target_status === "review" ? "조치 검토" : "조사 중"})`,
-            assign_owner: `담당자 지정 (${iv.owner || "미지정"})`,
-            exempt_ttl: `기한부 예외 적용 (${iv.ttl_days || 30}일)`,
-            escalate: `채널 에스컬레이션 (${iv.channel || "ops-channel"})`,
-            hil_request: `승인 요청 상정 (${iv.linked_hil_id || "HIL"})`,
-          };
+          const ivWord = {
+            guidance: ["메모를 남김", "Wrote a note"],
+            dev_exception: ["개발 환경 예외를 요청함", "Asked for a development exception"],
+            close: ["종결을 요청함", "Asked to close it"],
+            triage_status: [`상태를 '${(INC_STATES[iv.target_status] || INC_STATES.investigating)[0]}'으로 바꿈`, `Changed the state to "${(INC_STATES[iv.target_status] || INC_STATES.investigating)[1]}"`],
+            assign_owner: [`담당자를 ${iv.owner || "미지정"}(으)로 정함`, `Named ${iv.owner || "nobody"} as the owner`],
+            exempt_ttl: [`${iv.ttl_days || 30}일 예외를 적용함`, `Applied an exception for ${iv.ttl_days || 30} days`],
+            escalate: [`${{ slack: "Slack", teams: "Teams" }[iv.channel] || "운영 채널"}에 공유했다고 기록함`, `Recorded sharing it with ${{ slack: "Slack", teams: "Teams" }[iv.channel] || "the operations channel"}`],
+            hil_request: ["승인을 요청함", "Asked for approval"],
+          }[ivAct] || [`사람이 처리함 (${hAct(ivAct)})`, `Handled by a person (${ivAct})`];
+          // The reason of a button press repeats the title; a note holds what the person wrote.
+          const ivOwn = /^(?:guidance|dev_exception|close)$/.test(ivAct) || !/^(?:운영자|장애 대응 담당자|\[)/.test(iv.reason || "");
           timeline.push({
+            kind: ivAct,
             time: formatEventClockWithDate(iv.recorded_at),
-            delta: ivAct === "hil_request" ? "승인 상정" : "개입",
-            actor: iv.actor || "운영자",
+            shortTime: shortIncidentTime(iv.recorded_at),
+            actor: String(iv.actor || "").replace(/^local-azure-cli:/, "") || opsTx("운영자", "Operator"),
             actorIcon: "",
             category: ivAct === "triage_status" && iv.target_status === "resolved" ? "verify" : "approval",
-            catLabel: ivAct === "hil_request" ? "승인 요청" : hAct(ivAct),
+            catLabel: opsTx(...(ivAct === "hil_request" ? ["승인 요청", "Approval request"] : ["사람이 한 일", "By a person"])),
             tone: ivAct === "triage_status" && iv.target_status === "resolved" ? "live" : "human",
-            title: ivTitleMap[ivAct] || `운영자 개입 (${hAct(ivAct)})`,
-            detail: iv.reason || "",
-            chips: [
-              iv.linked_hil_id ? `연결 승인: ${iv.linked_hil_id}` : `조치: ${ivTitleMap[ivAct] || hAct(ivAct)}`,
-              "운영 이력 저장",
-            ],
+            title: opsTx(...ivWord),
+            detail: ivOwn && iv.reason ? iv.reason : opsTx("화면에서 눌러 남긴 기록입니다. Azure 리소스는 바뀌지 않았습니다.", "A person did this on the screen. No Azure resource was changed."),
+            state: iv.target_status ? opsTx(...(INC_STATES[iv.target_status] || INC_STATES.investigating)) : "",
+            at: Date.parse(iv.recorded_at || "") || 0,
             artifact: `key=${iv.key || ""}`,
           });
         });
+        // Records of agents and of people come from two lists. Together they read in order of time.
+        timeline.forEach((ev, idx) => { if (!ev.at) ev.at = Date.parse(historyArr[idx]?.created_at || it.opened_at || "") || 0; });
+        timeline.sort((a, b) => a.at - b.at);
         if (!timeline.length) {
           timeline.push({
             time: formatEventClockWithDate(it.opened_at),
-            delta: "시작",
-            actor: hActor(it.lead_agent || "Heimdall"),
-            actorIcon: "/agent-icons/heimdall.svg",
-            category: "observe",
-            catLabel: "원장 기록",
-            tone: isResolved ? "live" : sevMeta.tone,
-            title: hCleanParens(humanizeIncidentText(it.title || `${hRes(it.vertical || "sre")} 운영 장애`)),
-            detail: hCleanParens(humanizeIncidentText(it.summary || "실시간 장애 프로젝션에서 확인된 항목입니다.")),
-            chips: [`상태: ${opsIncidentStateKo(st)}`, `영역: ${hRes(it.vertical || "sre")}`],
+            shortTime: shortIncidentTime(it.opened_at),
+            actor: it.origin === "human-manual" ? opsTx("운영자", "Operator") : hActor(it.lead_agent || "Heimdall"),
+            category: "observe", catLabel: opsTx("탐지", "Detected"), tone: isResolved ? "live" : sevMeta.tone,
+            title: opsTx("장애를 등록함", "Registered the incident"),
+            detail: hCleanParens(humanizeIncidentText(it.summary || "")),
             artifact: `correlation_id=${it.correlation_id || id}`,
           });
         }
@@ -654,12 +685,17 @@
           : (resLeaf && resKindKo && !resKindKo.toLowerCase().includes(resLeaf.toLowerCase())
             ? `${resLeaf} (${resKindKo})`
             : (resKindKo || resLeaf || "대상 미지정"));
-        const rawTitle = it.title || "";
+        // A closed incident carries the title of its last record, which says how it ended. The first says what happened.
+        const opening = [...historyArr].reverse().find((h) => h.entry?.title && !/^Resolved:/i.test(h.entry.title))?.entry || {};
+        const openedTitle = /^Resolved:/i.test(it.title || "") ? opening.title || it.title : it.title || "";
+        const openedSummary = opening.summary || it.summary || "";
+        const words = incidentWords(openedTitle);
+        const rawTitle = openedTitle;
         const resCntMatch = String(rawTitle || it.summary || "").match(/\((\d+)\s+resources?\)/i);
         const resourceCount = Number(it.affected_resource_count || (resCntMatch ? resCntMatch[1] : 1)) || 1;
-        const titleKo = hCleanParens(humanizeIncidentText(rawTitle, it.policy_definition_id) || `${vertKo} · ${resKo} 장애`);
-        const parsedSum = parseIncidentSummaryParts(it.summary || "", titleKo, resKo, resourceCount);
-        const summaryKo = hCleanParens(parsedSum.summaryKo);
+        const titleKo = words ? opsTx(...words.title) : hCleanParens(humanizeIncidentText(rawTitle, it.policy_definition_id) || `${vertKo} · ${resKo} 장애`);
+        const parsedSum = parseIncidentSummaryParts(openedSummary, titleKo, resKo, resourceCount);
+        const summaryKo = words ? opsTx(...words.what) : hCleanParens(parsedSum.summaryKo);
         const rawRuleId = String(parsedSum.ruleId || it.rule_id || "").trim();
         const isRuleConfirmed = !isResolved && (
           /^azure-policy\./i.test(rawRuleId)
@@ -671,6 +707,7 @@
         const isReclassified = isResolved && historyArr.some((h) => h.entry?.reason === "reclassified_as_finding");
         // A reclassified record is closed, but its violation is still open.
         const isRecovered = isResolved && !isReclassified;
+        const closedAt = isRecovered ? Math.max(0, ...timeline.filter((ev) => ev.tone === "live").map((ev) => ev.at || 0)) : 0;
         const rawHyp = String(it.hypothesis || it.root_cause || "").trim();
         const ruleConfirmedCause = `${parsedSum.ruleLabelKo || "정책·보안 기준 점검"}에서 기준 미준수가 확인되었습니다 (${parsedSum.affectedText || `${resourceCount.toLocaleString()}개 대상`}). 이 상태가 된 원인은 분석되지 않았습니다.`;
         const causeAnalyzed = Boolean(rawHyp && rawHyp !== it.summary);
@@ -683,16 +720,7 @@
         const elapsedText = Number.isFinite(openedMs)
           ? (isRecovered ? "종결됨" : `발생 ${formatEventFreshnessKo(openedMs)}`)
           : (isRecovered ? "종결됨" : "경과 미확인");
-        const shortTimeText = Number.isFinite(openedMs)
-          ? (() => {
-              const dt = new Date(openedMs);
-              const mm = String(dt.getMonth() + 1).padStart(2, "0");
-              const dd = String(dt.getDate()).padStart(2, "0");
-              const hh = String(dt.getHours()).padStart(2, "0");
-              const mi = String(dt.getMinutes()).padStart(2, "0");
-              return `${mm}/${dd} ${hh}:${mi}`;
-            })()
-          : formatEventClockWithDate(it.opened_at);
+        const shortTimeText = shortIncidentTime(it.opened_at);
         const slaText = `확인 이력 ${it.history_count || timeline.length}건`;
         const rawSub = String(it.subscription || "").trim();
         const realAgents = Array.isArray(it.involved_agents) && it.involved_agents.length
@@ -714,13 +742,6 @@
           byPerson: opsStateSetByPerson(it), approver: hActor("Var"), executor: hActor("Thor"),
         });
         const sevRank = sev === "critical" ? 1 : (sev === "high" ? 2 : (sev === "medium" ? 3 : 4));
-        const cleanTimeline = timeline.map((ev, tIdx) => ({
-          ...ev,
-          title: tIdx === 0 && !isResolved
-            ? (ev.catLabel && ev.catLabel !== "기록" ? `${ev.catLabel} · 장애 탐지 및 등록` : "보안·정책 기준 이탈 최초 탐지")
-            : hCleanParens(humanizeIncidentText(ev.title)),
-          detail: parseIncidentSummaryParts(ev.detail, titleKo, resKo, resourceCount).summaryKo,
-        }));
         const statusLabel = isResolved
           ? (isReclassified ? "발견 사항으로 재분류" : "해결됨")
           : (needsApproval
@@ -736,11 +757,11 @@
           ? [
               { done: true, label: "장애 탐지 및 규칙 미준수 확인", owner: leadActorKo },
               { done: true, label: "권장 조치안(Dry-Run · az CLI · Terraform) 준비", owner: "조치 가이드" },
-              { done: false, label: liteMode ? "조치 적용 및 상태 재검증" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "조치 적용 및 독립 효과 검증", owner: liteMode ? "운영자 · 상태 다시 확인" : "효과 검증기 · 운영 이력" },
             ]
           : [
               { done: true, label: "장애 목록 반영 확인", owner: leadActorKo },
-              { done: false, label: liteMode ? "조치 적용 및 상태 재검증" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 재검증" : "효과 검증기 · 운영 이력" },
+              { done: false, label: liteMode ? "조치 적용 및 상태 다시 확인" : "독립 효과 확인 및 종결", owner: liteMode ? "운영자 · 상태 다시 확인" : "효과 검증기 · 운영 이력" },
             ];
         return {
           id,
@@ -749,13 +770,17 @@
           openedMs: Number.isFinite(openedMs) ? openedMs : 0,
           resourceCount,
           sevRank,
+          sevKey: ["critical", "high", "medium", "low"].includes(sev) ? sev : "",
+          openedTitle,
+          openedSummary,
+          closedMs: closedAt,
           isRuleConfirmed,
           isReclassified,
           ending,
           liteMode,
           ruleId: rawRuleId,
           policyDefinitionId: it.policy_definition_id || "",
-          ruleLabelKo: parsedSum.ruleLabelKo,
+          ruleLabelKo: opsKo(OPS_ALERT_KIND_TEXT, String(rawRuleId).replace(/^fdai\.alert\./, "")) || (rawRuleId ? parsedSum.ruleLabelKo : ""),
           affectedText: parsedSum.affectedText,
           owner: it.owner || "",
           exemption: it.exemption || null,
@@ -793,7 +818,7 @@
           recommendedAction: isRecovered
             ? OPS_INCIDENT_ENDINGS[ending].next[0]
             : (liteMode
-              ? "아래 권장 조치안(az CLI · Terraform)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요."
+              ? "아래 권장 조치안(az CLI · Terraform)을 검토·적용한 뒤 '상태 다시 확인'으로 해소를 확인하세요."
               : (isRuleConfirmed
                 ? "아래 권장 조치안(Dry-Run · az CLI · Terraform)을 검토한 뒤 승인 요청을 상정하거나 직접 조치하세요."
                 : "대응 타임라인 확인 후 필요 시 운영 개입 또는 승인 요청 진행")),
@@ -805,12 +830,11 @@
           checklist: checklistItems,
           aiSummary: `${vertKo} 영역의 ${resKo}에서 ${sevMeta.label}(${sevMeta.code}) 등급 장애가 확인되었습니다. ${summaryKo}`,
           phases,
-          timeline: cleanTimeline,
+          timeline,
         };
       });
       incidentListIsPartial = Number(d?.total_count) > items.length;
       replaceArray(INCIDENTS, mapped);
-      if (!mapped.some((it) => it.id === selectedIncId)) selectedIncId = mapped[0].id;
       renderIncidents();
     }
 
