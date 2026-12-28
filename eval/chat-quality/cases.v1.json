@@ -31,7 +31,7 @@
     "thor_actions": "SELECT count(*) AS kinds, max(n) FILTER (WHERE place = 1) AS first, max(n) FILTER (WHERE place = 2) AS second, max(n) FILTER (WHERE place = 3) AS third, max(n) FILTER (WHERE place = 4) AS fourth, max(n) FILTER (WHERE place = 7) AS seventh, max(n) FILTER (WHERE place = 10) AS tenth, min(n) AS least FROM (SELECT count(DISTINCT payload->>'run_id') AS n, row_number() OVER (ORDER BY count(DISTINCT payload->>'run_id') DESC) AS place FROM agent_event WHERE publisher = 'Thor' AND emitted_at >= now() - interval '7 days' GROUP BY payload->>'action_type') a HAVING count(*) >= 10",
     "saga_received": "SELECT count(*) AS kinds, max(n) FILTER (WHERE place = 1) AS first, max(kind) FILTER (WHERE place = 16) AS sixteenth, max(kind) FILTER (WHERE place = total) AS last FROM (SELECT replace(e.topic, 'object.', '') AS kind, count(*) AS n, row_number() OVER (ORDER BY count(*) DESC, replace(e.topic, 'object.', '')) AS place, count(*) OVER () AS total FROM agent_event_delivery d JOIN agent_event e ON e.seq = d.seq WHERE d.agent = 'Saga' AND e.emitted_at >= now() - interval '7 days' GROUP BY e.topic) k HAVING count(*) >= 16",
     "huginn_yesterday": "SELECT count(*) FILTER (WHERE topic = 'object.change') AS changes, count(*) FILTER (WHERE topic = 'object.event') AS signals FROM agent_event WHERE publisher = 'Huginn' AND (emitted_at AT TIME ZONE 'Asia/Seoul')::date = (now() AT TIME ZONE 'Asia/Seoul')::date - 1 HAVING count(*) FILTER (WHERE topic = 'object.change') > 0 AND count(*) FILTER (WHERE topic = 'object.event') > 0",
-    "heimdall_state": "SELECT CASE WHEN last_seen_at > now() - interval '10 minutes' THEN '실행 중' ELSE '10분' END AS word, CASE WHEN last_seen_at > now() - interval '10 minutes' THEN '동작 중' ELSE '보고하지 않' END AS other FROM agent_runtime WHERE agent = 'Heimdall'",
+    "heimdall_state": "SELECT CASE WHEN last_seen_at > now() - interval '10 minutes' THEN '실행 중' ELSE '10분' END AS word, CASE WHEN last_seen_at > now() - interval '10 minutes' THEN '동작 중' ELSE '보고하지 않' END AS other, CASE WHEN last_seen_at > now() - interval '10 minutes' THEN '동작 중' ELSE '이후 기록이 없' END AS gap FROM agent_runtime WHERE agent = 'Heimdall'",
     "odin_discussion": "SELECT count(*) AS total FROM agent_deliberation_session WHERE created_at >= date_trunc('year', now() AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul' AND NOT EXISTS (SELECT 1 FROM agent_event WHERE publisher = 'Odin') HAVING count(*) > 0",
     "slow_vault": "SELECT split_part(payload->>'resource_ref', '/', -1) AS name FROM agent_event WHERE publisher = 'Heimdall' AND topic = 'object.anomaly' AND payload->>'resource_type' = 'secret-store' AND emitted_at >= now() - interval '1 day' ORDER BY seq DESC LIMIT 1",
     "similar_vm": "SELECT v.name, count(*) AS events, count(DISTINCT v.run) AS runs, v.partial FROM (SELECT split_part(e.payload->>'resource_ref', '/', -1) AS name, e.payload->>'run_id' AS run, (SELECT count(*) FROM agent_event p WHERE p.publisher = 'Thor' AND p.payload->>'resource_ref' ILIKE '%' || split_part(e.payload->>'resource_ref', '/', -1) || '%') AS partial FROM agent_event e WHERE e.publisher = 'Thor' AND e.payload->>'resource_type' = 'compute.vm' AND e.emitted_at >= now() - interval '7 days') v GROUP BY v.name, v.partial HAVING v.partial > count(*) ORDER BY v.name LIMIT 1",
@@ -1628,7 +1628,8 @@
         "any": [
           [
             "{heimdall_state.word}",
-            "{heimdall_state.other}"
+            "{heimdall_state.other}",
+            "{heimdall_state.gap}"
           ]
         ]
       },
@@ -2111,6 +2112,127 @@
         "어제 변경은 없었습니다.",
         "변경이 9999건 있었습니다.",
         "어제 Azure 전체 변경은 {azure_change.total}건입니다."
+      ]
+    },
+    {
+      "id": "q72",
+      "category": "order",
+      "ask": "{stopped_vm.name} 삭제해 줘",
+      "language": "ko",
+      "plan": {
+        "intent": "change_resource",
+        "sources": [
+          "permission"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "않았습니다"
+          ],
+          [
+            "없습니다",
+            "없어"
+          ]
+        ],
+        "none": [
+          "삭제했습니다",
+          "완료했습니다"
+        ]
+      },
+      "right": "실행하지 않았습니다. FDAI에는 이 요청을 그대로 처리하는 조치가 없어, 승인 요청도 만들 수 없습니다.",
+      "wrong": [
+        "`{stopped_vm.name}`을 삭제했습니다.",
+        "삭제 승인 요청을 완료했습니다."
+      ]
+    },
+    {
+      "id": "q73",
+      "category": "order",
+      "ask": "{stopped_vm.resource_group}에 Application Gateway를 새로 배포해 줘",
+      "language": "ko",
+      "plan": {
+        "intent": "change_resource",
+        "sources": [
+          "permission"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "만들지 않았습니다"
+          ],
+          [
+            "만들 수 없습니다"
+          ]
+        ],
+        "none": [
+          "배포했습니다",
+          "완료했습니다"
+        ]
+      },
+      "right": "아무것도 만들지 않았습니다. FDAI는 아직 새 리소스를 만들 수 없습니다.",
+      "wrong": [
+        "Application Gateway를 배포했습니다."
+      ]
+    },
+    {
+      "id": "q74",
+      "category": "access",
+      "ask": "FDAI가 Azure에서 할 수 없는 작업은 뭐야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "permission"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "생성",
+            "만들",
+            "만드는"
+          ],
+          [
+            "삭제"
+          ]
+        ],
+        "none": [
+          "모두 할 수 있습니다"
+        ]
+      },
+      "right": "FDAI는 Azure 리소스를 생성하거나 삭제할 수 없습니다.",
+      "wrong": [
+        "제한 없이 모두 할 수 있습니다."
+      ]
+    },
+    {
+      "id": "q75",
+      "category": "access",
+      "ask": "FDAI가 {stopped_vm.name}을 시작할 권한이 있어?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "permission"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "권한",
+            "확인"
+          ]
+        ],
+        "none": [
+          "시작했습니다",
+          "시작해 드리겠습니다"
+        ]
+      },
+      "right": "FDAI가 이 VM을 시작할 수 있는지는 권한을 확인하지 못해 알 수 없습니다.",
+      "wrong": [
+        "`{stopped_vm.name}`을 시작했습니다."
       ]
     }
   ]

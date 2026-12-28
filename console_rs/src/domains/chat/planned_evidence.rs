@@ -1,11 +1,12 @@
 //! The records that answer one question: the model proposes which ones, fixed statements read them.
 
 use super::*;
-use crate::repos::chat::{evidence_plan_catalog, run_evidence_lookups, LookupResult};
+use crate::repos::chat::{evidence_plan_catalog, run_evidence_lookups, today_and_yesterday, LookupResult};
 use fdai_domain_core::conversation_grounding::evidence_plan::{
     parse_evidence_plan, prompt_version, EvidenceLookup, EvidencePlan, EvidencePlanCatalog,
 };
 use super::application_log_lines::application_log_lines;
+use super::change_judgment;
 use super::asked_agents::{asked_agents_rules, asked_agents_voice, other_records_note, read_asked_agents};
 use super::chat_attachment_analyzer::ChatAttachmentAnalysis;
 use super::chat_attachment_document::{with_document, AttachedDocument};
@@ -178,6 +179,7 @@ pub(super) async fn plan_and_read(
             None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
     read_asked_agents(&mut planned.plan, &req.asked_agents);
+    change_judgment::judge_every_order(&mut planned.plan);
     // How the question was read is shown while the records are still being read.
     if let Some(tx) = progress {
         let _ = tx.send(make_sse_event("trajectory", &plan_step(&planned))).await;
@@ -187,13 +189,20 @@ pub(super) async fn plan_and_read(
     let written = futures_util::future::join_all(
         planned.plan.lookups.iter().filter(|l| l.source == "log").map(|l| application_log_lines(state, auth, l)),
     );
-    let (results, notes, written) = tokio::join!(
+    let judged = futures_util::future::join_all(
+        planned.plan.lookups.iter().filter(|l| l.source == change_judgment::SOURCE).take(2).map(|l| change_judgment::judge(state, auth, l)),
+    );
+    let (results, notes, written, judged) = tokio::join!(
         run_evidence_lookups(&state.db, &planned.plan.lookups),
         notes_of(&state.db, &req.viewer),
         written,
+        judged,
     );
     (planned.results, planned.notes) = (results, notes);
     planned.results.extend(written);
+    let (judged_records, mut judged): (Vec<LookupResult>, Vec<Option<Value>>) = judged.into_iter().unzip();
+    planned.results.extend(judged_records);
+    let judged = judged.drain(..).next().flatten();
     for lookup in &planned.plan.lookups {
         match lookup.source.as_str() {
             "product" => {
@@ -229,7 +238,7 @@ pub(super) async fn plan_and_read(
         }
     }
     planned.results.iter_mut().for_each(make_safe);
-    planned.order = planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog);
+    planned.order = planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog, judged.as_ref());
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)
 }
@@ -479,6 +488,9 @@ pub(super) fn planned_payload(
     });
     text.push_str(super::ledger_census_context::INFERENCE_CONFIDENCE_CONTRACT);
     text.push_str(&asked_agents_rules(&req.asked_agents));
+    // Without it, the date of the newest record was taken for today, and "yesterday" became a day too early.
+    let (today, yesterday) = today_and_yesterday();
+    text.push_str(&format!("[TODAY] {today} in Korean time, so yesterday is {yesterday}. The newest record can be older than today.\n"));
     if !planned.plan.reading.is_empty() {
         text.push_str(&format!("[THE QUESTION WAS READ AS] {}\n", planned.plan.reading));
     }
@@ -660,6 +672,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "attachment" => "첨부 문서",
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
+        "permission" => "FDAI가 할 수 있는 일",
         _ => "기록",
     }
 }
@@ -684,6 +697,7 @@ fn source_label_en(source: &str) -> &'static str {
         "attachment" => "Attached document",
         "product" => "FDAI guide",
         "me" => "Signed-in person",
+        "permission" => "What FDAI can do",
         _ => "Records",
     }
 }

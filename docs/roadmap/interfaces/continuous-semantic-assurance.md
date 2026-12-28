@@ -6,7 +6,7 @@ title: Continuous Semantic Assurance
 This document describes how FDAI should keep checking that it understands operator questions correctly, in English and
 in Korean.
 
-> **Current state (checked 2026-12-28):** **Partly built.** One command asks 71 questions from
+> **Current state (checked 2026-12-28):** **Partly built.** One command asks 75 questions from
 > [`eval/chat-quality`](../../../eval/chat-quality/cases.v1.json) and grades the answers. A person starts it. No CI
 > workflow and no schedule does. Nothing reads the larger [`eval/golden-dataset`](../../../eval/golden-dataset/README.md).
 > Its Python generators, its live runner, and the scheduled campaigns were removed. The earlier design, with its receipt format, is in
@@ -22,7 +22,7 @@ small set of questions.
 
 | Input | What is there | Who reads it |
 |-------|---------------|--------------|
-| [Chat quality cases](../../../eval/chat-quality/cases.v1.json) | 71 questions, 4 of them in English and 26 to agents named with `@`, with the query that reads each expected value | `fdai-leaderboard-kit chat-quality` |
+| [Chat quality cases](../../../eval/chat-quality/cases.v1.json) | 75 questions, 4 of them in English and 26 to agents named with `@`, with the query that reads each expected value | `fdai-leaderboard-kit chat-quality` |
 | Golden dataset | 35 expectations, each written as 8 questions in English and 8 in Korean, 560 questions in total | Nobody |
 | [Question bank](../../../eval/golden-dataset/question-bank) | 600 questions and 500 candidates | Nobody |
 | [Corpus manifest](../../../eval/golden-dataset/corpus-manifest.json) | Counts and digests that the Python builder wrote | Nobody. Nothing can write it again |

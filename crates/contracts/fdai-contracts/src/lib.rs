@@ -4,6 +4,7 @@ pub mod invariant_defense;
 pub mod code_security_hot;
 pub mod higher_order_monitor;
 pub mod aks_outbound_connector;
+pub mod arm_scope;
 pub mod change_management;
 pub mod azure_iam_groups;
 pub mod azure_identity_manifest;

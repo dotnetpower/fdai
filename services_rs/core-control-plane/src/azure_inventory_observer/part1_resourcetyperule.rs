@@ -816,6 +816,7 @@ pub fn build_inventory_observer_routes(state: AzureInventoryObserverState) -> Ro
             "/internal/inventory/observer/azure-scope/resource-groups",
             get(super::scope_proxy::handle_azure_scope_resource_groups),
         )
+        .route("/internal/change/judge", post(super::change_judgment::handle_judge))
         .with_state(state)
 }
 

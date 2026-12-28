@@ -3,13 +3,13 @@
 //! Every action here is reversible: the value before the change is read first, and a rollback
 //! restores it only while the resource still holds the value that this executor wrote.
 
+use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fdai_agents::change::{
     find_tag, network_access, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
     TASK_SUCCEEDED,
 };
 use fdai_agents::open_port;
 use fdai_agents::python_task::machine_is_ready;
-use fdai_contracts::digest::sha256_hex_raw;
 use fdai_http_runtime::{model_provisioning::AzureAuthMode, KeylessAzureAdapter};
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
@@ -81,33 +81,11 @@ fn put_at(document: &mut Value, pointer: &str, value: &Value) {
     *slot = value.clone();
 }
 
-/// Builds the Azure path of a resource from its inventory row. The neutral id contains a digest of
-/// the subscription, so an id and a subscription that do not belong together are refused.
-pub(crate) fn arm_scope(neutral_id: &str, subscription_id: &str) -> Option<String> {
-    let subscription = subscription_id.trim().to_ascii_lowercase();
-    if subscription.len() != 36 || !subscription.chars().all(|c| c.is_ascii_hexdigit() || c == '-') {
-        return None;
-    }
-    let (scope, path) = neutral_id.split_once("/resource-group/")?;
-    let digest = sha256_hex_raw(subscription.as_bytes());
-    if scope.strip_prefix("scope-")? != digest.get(..16)? {
-        return None;
-    }
-    let mut encoded = String::new();
-    for segment in path.split('/') {
-        if matches!(segment, "" | "." | "..") {
-            return None;
-        }
-        encoded.push('/');
-        for byte in segment.bytes() {
-            if byte.is_ascii_alphanumeric() || b"-_.()~".contains(&byte) {
-                encoded.push(char::from(byte));
-            } else {
-                encoded.push_str(&format!("%{byte:02X}"));
-            }
-        }
-    }
-    Some(format!("/subscriptions/{subscription}/resourceGroups{encoded}"))
+/// The object id of the identity that a token stands for.
+fn principal_of(token: &str) -> Option<String> {
+    let claims = URL_SAFE_NO_PAD.decode(token.split('.').nth(1)?.trim_end_matches('=')).ok()?;
+    let claims: Value = serde_json::from_slice(&claims).ok()?;
+    claims["oid"].as_str().map(str::to_ascii_lowercase)
 }
 
 enum Token {
@@ -235,6 +213,24 @@ impl Azure {
 
     async fn get(&self, path: &str) -> Result<Value, ProviderError> {
         self.call(Method::GET, path, &Value::Null).await
+    }
+
+    /// The roles and the deny assignments that hold for this service at one place.
+    pub(crate) async fn own_permissions(&self, scope: &str) -> Result<Value, ProviderError> {
+        let token = self.bearer().await?;
+        let at = |list: &str| format!("{scope}/providers/Microsoft.Authorization/{list}?api-version=2022-04-01");
+        let roles = self.get(&at("permissions")).await?;
+        let denies = self.get(&format!("{}&$filter=atScope()", at("denyAssignments"))).await.ok();
+        // More pages than one would leave something out, and nobody may take that for "not allowed".
+        let whole = |answer: &Value| answer["value"].is_array() && answer["nextLink"].as_str().is_none_or(str::is_empty);
+        if !whole(&roles) {
+            return Err(ProviderError::Unknown(String::from("permissions_incomplete")));
+        }
+        Ok(json!({
+            "principal_id": principal_of(&token),
+            "permissions": roles["value"],
+            "deny_assignments": denies.filter(whole).map(|answer| answer["value"].clone()),
+        }))
     }
 
     /// How far Azure is with a request that it accepted earlier.
@@ -438,37 +434,5 @@ impl Azure {
             Write::Put => (Method::PUT, json!({})),
             Write::Parameter => (Method::PUT, json!({"properties": {"source": "user-override"}})),
         })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    #![allow(clippy::expect_used)]
-    use super::*;
-
-    const SUBSCRIPTION: &str = "00000000-0000-0000-0000-000000000001";
-
-    fn neutral(path: &str) -> String {
-        let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
-        format!("scope-{}/resource-group/{path}", &digest[..16])
-    }
-
-    #[test]
-    fn a_target_must_belong_to_its_subscription_and_stay_inside_it() {
-        let vm = neutral("rg-app/providers/microsoft.compute/virtualmachines/vm-1");
-        assert_eq!(
-            arm_scope(&vm, SUBSCRIPTION).expect("scope"),
-            format!(
-                "/subscriptions/{SUBSCRIPTION}/resourceGroups/rg-app/providers/\
-                 microsoft.compute/virtualmachines/vm-1"
-            )
-        );
-        assert_eq!(arm_scope(&vm, "00000000-0000-0000-0000-000000000002"), None);
-        assert_eq!(arm_scope(&vm, "../../x"), None);
-        for path in ["", "rg/../other", "rg//x"] {
-            assert_eq!(arm_scope(&neutral(path), SUBSCRIPTION), None);
-        }
-        let odd = arm_scope(&neutral("rg?api=1#x"), SUBSCRIPTION).expect("scope");
-        assert!(odd.ends_with("/rg%3Fapi%3D1%23x"));
     }
 }
