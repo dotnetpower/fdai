@@ -802,16 +802,33 @@ impl IdentityHistory {
     /// on record without an alert; after a suspicious sign-in they still are a step of the attack.
     fn lower_own_new_apps(&self, signals: &mut [SecurityActivitySignal]) {
         for s in signals.iter_mut().filter(|s| ["entra-app-cred-", "ual-entra-cred-", "cloud-iam-sig-"].iter().any(|p| s.signal_id.starts_with(p))) {
-            let actor = low(&s.actor_id);
-            let mine = |from: i64, to: i64| self.audits.range((from, String::new())..(to, String::new())).map(|(_, a)| &a.rec).filter(|r| low(&r.actor) == actor);
-            let mut changes = mine(s.event_time_ms, s.event_time_ms + 1).filter(|r| !low(&r.operation).starts_with("add application")).peekable();
-            let own_new = changes.peek().is_some()
-                && changes.all(|c| !c.target_hint.trim().is_empty() && mine(s.event_time_ms - DAY, s.event_time_ms)
-                    .any(|r| matches!(low(&r.operation).trim(), "add application" | "add service principal") && low(&r.target_hint) == low(&c.target_hint)));
-            if own_new {
+            if self.is_own_new_app(&s.actor_id, s.event_time_ms) {
                 s.anomaly_score_x100 = s.anomaly_score_x100.min(450);
             }
         }
+    }
+
+    /// Whether all that the actor changed at this moment belongs to an application they had made
+    /// themselves within a day before: part of setting it up.
+    #[must_use]
+    pub fn is_own_new_app(&self, actor: &str, at_ms: i64) -> bool {
+        let actor = low(actor);
+        let mine = |from: i64, to: i64| self.audits.range((from, String::new())..(to, String::new())).map(|(_, a)| &a.rec).filter(|r| low(&r.actor) == actor);
+        let mut changes = mine(at_ms, at_ms + 1).filter(|r| !low(&r.operation).starts_with("add application")).peekable();
+        changes.peek().is_some()
+            && changes.all(|c| !c.target_hint.trim().is_empty() && mine(at_ms - DAY, at_ms)
+                .any(|r| matches!(low(&r.operation).trim(), "add application" | "add service principal") && low(&r.target_hint) == low(&c.target_hint)))
+    }
+
+    /// Why a sign-in is daily work, or `None` when it is not known as such: it is the directory
+    /// synchronisation, which Microsoft lets sign in with a password, or the same address as on earlier days.
+    #[must_use]
+    pub fn daily_work(&self, rec: &EntraSignInRecord) -> Option<DailyWork> {
+        if is_directory_sync_signin(rec) {
+            return Some(DailyWork::DirectorySync);
+        }
+        let ip = rec.ip_address.trim();
+        signin_names(rec).first().is_some_and(|n| self.is_routine(n, ip, rec.timestamp_ms)).then_some(DailyWork::SameAddress)
     }
 
     pub fn drop_routine(&self, signals: &mut Vec<SecurityActivitySignal>, now_ms: i64) {
@@ -831,6 +848,13 @@ impl IdentityHistory {
             mine.peek().is_none() || mine.any(|(_, _, routine)| !routine)
         });
     }
+}
+
+/// Why a sign-in is daily work.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DailyWork {
+    DirectorySync,
+    SameAddress,
 }
 
 /// Points every finding about a member of a joined attack to that attack, so that they become one case.
@@ -1058,6 +1082,54 @@ fn attempts_before(c: &mut Chains, n: usize, s: &SignIn<'_>, signins: &[SignIn<'
     for o in stopped {
         c.step(n, o.ts, Phase::Attempt, "right password, stopped by MFA or policy", o.who(), o.hot);
     }
+}
+
+/// The Korean text of a joined attack, made from the English one. Its words come from a fixed list.
+#[must_use]
+pub fn identity_story_ko(detail: &str) -> String {
+    const WORDS: [(&str, &str); 48] = [
+        ("[response]", "[대응]"), ("[attempt]", "[시도]"), ("[entry]", "[침입]"), ("[persistence]", "[거점 확보]"),
+        ("[privilege]", "[권한 상승]"), ("[covering up]", "[흔적 숨김]"), ("[damage]", "[피해]"), ("[return]", "[재침입]"),
+        ("account confirmed as compromised", "계정 침해 확정"),
+        ("domain federation changed", "도메인 연합 설정 변경"),
+        ("administrator role given", "관리자 역할 부여"),
+        ("secret added to an application", "앱에 비밀값 추가"),
+        ("owner added to an application", "앱에 소유자 추가"),
+        ("application given access", "앱에 권한 동의"),
+        ("temporary access pass created", "임시 액세스 패스 발급"),
+        ("sign-in method added", "인증 수단 추가"),
+        ("device registered", "기기 등록"),
+        ("guest invited", "게스트 초대"),
+        ("account created", "계정 생성"),
+        ("account switched on", "계정 다시 켜기"),
+        ("mailbox rule or access changed", "메일함 규칙이나 권한 변경"),
+        ("user risk dismissed", "사용자 위험 표시 해제"),
+        ("cross-tenant access changed", "다른 조직과의 접근 설정 변경"),
+        ("sign-in policy changed", "로그인 정책 변경"),
+        ("access policy changed", "액세스 정책 변경"),
+        ("sign-in method removed", "인증 수단 삭제"),
+        ("accounts or applications deleted", "계정이나 앱 삭제"),
+        ("account disabled", "계정 사용 중지"),
+        ("password reset or sessions ended", "암호 재설정이나 세션 종료"),
+        ("password of an account reset", "계정 암호 재설정"),
+        ("application signed in from a new address", "앱이 처음 보는 주소에서 로그인"),
+        ("signed in again after the response", "대응 뒤 다시 로그인"),
+        ("signed in from the attacker's address", "공격자 주소에서 로그인"),
+        ("sign-in rated as risky by Entra ID", "Entra ID가 위험하다고 판정한 로그인"),
+        ("password-only sign-in into another tenant", "암호만으로 다른 조직에 로그인"),
+        ("password-only sign-in without MFA", "MFA 없이 암호만으로 로그인"),
+        ("password-only sign-in through an old mail protocol", "오래된 메일 방식으로 암호만 써서 로그인"),
+        ("sign-in by a script", "스크립트 로그인"),
+        ("right password, stopped by MFA or policy", "맞는 암호를 넣었지만 MFA나 정책이 막음"),
+        ("sign-in from an address the policies block", "정책이 막는 주소에서 로그인"),
+        ("sign-in with a device code", "기기 코드로 로그인"),
+        ("suspicious sign-in", "의심스러운 로그인"),
+        ("wrong passwords for ", "잘못된 암호를 넣은 계정 수 "),
+        (" accounts (", " ("),
+        (" steps of one attack on ", "단계로 이어진 공격, 대상 "),
+        (" x2 ", " 2회 "), (" x3 ", " 3회 "), (" x4 ", " 4회 "),
+    ];
+    WORDS.iter().fold(detail.to_string(), |text, (en, ko)| text.replace(en, ko))
 }
 
 /// `MM-DD HH:MM` in UTC.

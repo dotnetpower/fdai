@@ -70,7 +70,7 @@ pub(super) fn findings(snapshot: &SubscriptionSecuritySnapshot, out: &mut Vec<At
                     snapshot, s, AttackPathSeverity::Critical, s.target_node_id.clone(),
                     match steps { 0..=3 => 96, 4..=7 => 97, 8..=15 => 98, _ => 99 },
                     format!("ACCOUNT ATTACK IN PROGRESS: {}.", s.detail),
-                    format!("[계정 침해 진행 중] 이어진 단계를 시간순으로 묶었습니다. {}", s.detail),
+                    format!("[계정 침해 진행 중] {}", super::identity_story_ko(&s.detail)),
                 ));
             }
             continue;

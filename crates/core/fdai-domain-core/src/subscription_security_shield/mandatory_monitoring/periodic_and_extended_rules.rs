@@ -1592,7 +1592,7 @@ mod sign_in_severity_tests {
         let now_ms = 1_773_132_000_000;
         let refused = |i: i64| EntraSignInRecord {
             timestamp_ms: now_ms - 600_000 + i * 10_000,
-            user_principal_name: String::from("ada@contoso.example"),
+            user_principal_name: format!("user{i}@contoso.example"),
             ip_address: String::from("203.0.113.7"),
             error_code: Some(50126),
             ..EntraSignInRecord::default()

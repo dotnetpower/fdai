@@ -1290,7 +1290,10 @@ pub(super) fn localize_category(raw: &str, is_en: bool) -> String {
         ("app_credential_addition", false) => String::from("앱 자격증명 / 시크릿 추가"),
         ("ca_policy_change", true) => String::from("Conditional Access Policy Change"),
         ("ca_policy_change", false) => String::from("조건부 액세스(CA) 정책 변경"),
-        _ => raw.to_string(),
+        (other, _) => match crate::repos::operations::entra_log_monitor::history_category_name(other) {
+            Some((ko, en, _)) => String::from(if is_en { en } else { ko }),
+            None => raw.to_string(),
+        },
     }
 }
 
@@ -1317,6 +1320,9 @@ pub(super) fn infer_plane(cat: &str) -> String {
 
 pub(super) fn infer_severity(cat: &str) -> String {
     let l = cat.to_ascii_lowercase();
+    if let Some((_, _, severity)) = crate::repos::operations::entra_log_monitor::history_category_name(&l) {
+        return String::from(severity);
+    }
     if l.contains("privileged") || l.contains("critical") || l.contains("ca_policy") {
         String::from("critical")
     } else if l.contains("spray")

@@ -58,7 +58,7 @@ pub mod account_alerts;
 pub use account_alerts::{beyond_accounts, is_account_signal, ACCOUNT_ALERT_KEY_PREFIX};
 pub mod identity_attack_chain;
 pub use identity_attack_chain::{
-    attach_to_incidents, IdentityContext, IdentityHistory, IdentityIncident, IdentityReport,
+    attach_to_incidents, identity_story_ko, DailyWork, IdentityContext, IdentityHistory, IdentityIncident, IdentityReport,
     IDENTITY_INCIDENT_NODE_PREFIX,
 };
 pub mod cross_plane_correlator;

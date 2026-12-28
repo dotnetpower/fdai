@@ -222,6 +222,7 @@ pub fn to_log_analytics(ev: &Event) -> Value {
     put("targetRole", json!(if is_audit { get("targetResources").to_string() } else { String::new() }));
     put("AdditionalDetails", if is_audit { dynamic(get("additionalDetails")) } else { Value::Null });
     put("result", json!(if is_audit { text("result") } else { String::new() }));
+    put("Result", json!(if is_audit { text("result") } else { String::new() }));
     put("ResultType", if is_audit { json!("") } else { json!(code.unwrap_or(0).to_string()) });
     put("LocationDetails", if ev.table == Table::SignIn { dynamic(get("location")) } else { Value::Null });
     put("DeviceDetail", if ev.table == Table::SignIn { dynamic(get("deviceDetail")) } else { Value::Null });
