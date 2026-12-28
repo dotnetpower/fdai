@@ -138,6 +138,105 @@ async function main() {
       check("a complete panel", problems.length === 0, problems);
       check("the panel fills the width", await drawer(page).evaluate((p) => Math.round(p.getBoundingClientRect().width) === innerWidth));
     }),
+    ...["ko", "en"].map((lang) => scene(`pin ${lang}`, SAMPLES, { lang }, async (page, check) => {
+      const pin = drawer(page).locator("[data-float-pin]");
+      const look = () => page.evaluate(() => {
+        const box = document.getElementById("fdaiDrawerPanel").getBoundingClientRect();
+        const main = document.querySelector(".main-canvas");
+        const shade = getComputedStyle(document.getElementById("fdaiDrawerBackdrop")).backgroundColor;
+        return { left: box.left, top: box.top, right: innerWidth - box.right, room: innerWidth - parseFloat(getComputedStyle(main).paddingRight), modal: document.getElementById("fdaiDrawerPanel").getAttribute("aria-modal"), clear: shade === "rgba(0, 0, 0, 0)", saved: localStorage.getItem("fdai-drawer-pinned") };
+      });
+      const row = page.locator(ROWS);
+      await row.first().click();
+      check("starts over the page", (await look()).modal === "true" && !(await look()).clear, await look());
+      check("the button says what it does", (await pin.innerText()) === (lang === "en" ? "Pin" : "핀 고정") && (await pin.getAttribute("aria-pressed")) === "false", await pin.innerText());
+      await pin.click();
+      const at = await look();
+      check("stands beside the page", at.modal === "false" && at.clear && at.right === 0 && at.top >= 40 && Math.abs(at.left - at.room) <= 1 && at.saved === "1", at);
+      check("offers to undo it", (await pin.innerText()) === (lang === "en" ? "Unpin" : "핀 해제") && (await pin.getAttribute("aria-pressed")) === "true", await pin.innerText());
+      const problems = await drawerProblems(page, { lang, needsNext: true });
+      check("a complete panel", problems.length === 0, problems);
+      await row.nth(3).click();
+      check("the next row opens in it", (await open(page)) && (await page.locator("#fdaiDrawerTitle").innerText()).includes(lang === "en" ? "without records" : "기록이 없는 항목") && (await look()).modal === "false");
+      await row.first().focus();
+      await page.keyboard.press("Tab");
+      check("the keyboard can use the page", await page.evaluate(() => !document.getElementById("fdaiDrawerPanel").contains(document.activeElement)));
+      await page.setViewportSize({ width: 1000, height: 900 });
+      await page.waitForTimeout(100);
+      check("a narrow window puts it over the page", (await look()).modal === "true" && !(await look()).clear, await look());
+      await pin.click();
+      check("and says why it cannot be pinned", (await page.locator("body").innerText()).includes("1100"));
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.waitForTimeout(100);
+      check("a wide window pins it again", (await look()).modal === "false", await look());
+      await page.keyboard.press("Escape");
+      await page.waitForTimeout(150);
+      check("Escape closes it and gives the room back", !(await open(page)) && (await page.evaluate(() => !document.body.classList.contains("has-docked-drawer"))));
+      await page.reload({ waitUntil: "load" });
+      await row.first().click();
+      check("the choice is remembered", (await look()).modal === "false", await look());
+      await pin.click();
+      const off = await look();
+      check("unpinning goes back over the page", off.modal === "true" && !off.clear && off.saved === "0", off);
+    })),
+    scene("pinned panel and chat", SAMPLES, {}, async (page, check) => {
+      await page.evaluate(() => localStorage.setItem("fdai-drawer-pinned", "1"));
+      await page.reload({ waitUntil: "load" });
+      await page.locator(ROWS).first().click();
+      await page.locator("#fdaiChatTrigger").click();
+      await page.waitForTimeout(200);
+      check("the chat takes its place", !(await open(page)) && (await page.locator("#fdaiChatSidebar").isVisible()));
+      await page.waitForTimeout(900);
+      check("a refresh does not cover the chat", await page.evaluate(() => window.FdaiParts.drawer.open({ id: "x", title: "x" }) === false && document.getElementById("fdaiDrawerBackdrop").hidden));
+    }),
+    scene("the same item again", SAMPLES, { height: 500 }, async (page, check) => {
+      const top = () => page.evaluate(() => document.querySelector("#fdaiDrawerPanel .drawer-body").scrollTop);
+      const draw = (id) => page.evaluate((i) => window.FdaiParts.drawer.open({
+        id: i, title: `항목 ${i}`, summary: "요약", refs: [["기록 번호", "r-1"]], context: { entity_kind: "finding", actor: "Huginn" },
+        facts: [["발견한 규칙", "공용 접속 금지"]], sections: Array.from({ length: 12 }, (_, n) => ({ title: `근거 ${n}`, text: "내용" })),
+      }), id);
+      await draw("a");
+      await drawer(page).locator("details").evaluate((d) => { d.open = true; document.querySelector("#fdaiDrawerPanel .drawer-body").scrollTop = 300; });
+      await draw("a");
+      check("keeps the reading position", (await top()) === 300, await top());
+      check("keeps the references open", await drawer(page).locator("details").evaluate((d) => d.open));
+      await draw("b");
+      check("another item starts at the top", (await top()) === 0, await top());
+      const told = await page.evaluate(() => {
+        let got = null;
+        window.fdaiOpenChatWithPrompt = (_p, o) => { got = o.focusContext; };
+        document.getElementById("fdaiDrawerAskChat").click();
+        return got;
+      });
+      check("the chat is told about the item", told && told.entity_id === "b" && told.entity_kind === "finding" && told.actor === "Huginn" && told.raw_reason.includes("발견한 규칙: 공용 접속 금지"), told);
+    }),
+    scene("pinned refresh", SAMPLES, {}, async (page, check) => {
+      await page.evaluate(() => localStorage.setItem("fdai-drawer-pinned", "1"));
+      await page.reload({ waitUntil: "load" });
+      await page.locator(ROWS).nth(3).click();
+      const chip = page.locator("#sharedPartsSamples .fp-chip").first();
+      await chip.focus();
+      await page.evaluate(() => window.FdaiParts.drawer.open({ title: "새 기록", summary: "요약" }));
+      check("leaves the focus on the page", await chip.evaluate((c) => document.activeElement === c));
+    }),
+    scene("pinned beside an older panel", SAMPLES, {}, async (page, check) => {
+      await page.evaluate(() => localStorage.setItem("fdai-drawer-pinned", "1"));
+      await page.reload({ waitUntil: "load" });
+      const shown = () => page.evaluate(() => [!document.getElementById("fdaiDrawerBackdrop").hidden, Boolean(document.querySelector("#fdaiFloatDrawer:not([hidden])")), new URL(location.href).searchParams.get("item")].join());
+      await page.evaluate(() => window.FdaiParts.drawer.open({ id: "new", title: "새 창" }, document.body));
+      check("the shared panel is open", (await shown()) === "true,false,new", await shown());
+      await page.evaluate(() => window.fdaiOpenFloatingDrawer({ itemId: "old", title: "예전 창", userGesture: true }));
+      check("the older panel takes its place", (await shown()) === "false,true,old", await shown());
+      await page.evaluate(() => window.FdaiParts.drawer.open({ id: "new", title: "새 창" }, document.body));
+      check("and gives it back", (await shown()) === "true,false,new", await shown());
+    }),
+    scene("a closed item stays closed", `${COVERAGE}?item=T02`, {}, async (page, check) => {
+      await page.waitForFunction(() => !document.getElementById("fdaiDrawerBackdrop").hidden);
+      await page.keyboard.press("Escape");
+      await page.evaluate(() => window.FdaiParts.drawer.syncLink());
+      await page.waitForTimeout(200);
+      check("a refresh does not open it again", !(await open(page)));
+    }),
     ...["ko", "en"].map((lang) => scene(`coverage rows ${lang}`, COVERAGE, { lang }, async (page, check) => {
       const rows = page.locator("#threatCoverageMatrixBody tr");
       await rows.first().waitFor();
