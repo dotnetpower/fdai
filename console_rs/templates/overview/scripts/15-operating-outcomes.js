@@ -210,12 +210,16 @@
       };
       const ovOutWorst = (rows) => rows.filter((r) => ovRuleResult(r) === "violated").sort((a, b) => Number(b.violated) - Number(a.violated));
 
+      /* An edition without the approval queue has no page to send the reader to. */
+      const ovOutAskNext = () => (ovPanelOff("hil-queue")
+        ? { text: ovOutTx("승인 요청이 처리된 과정은 운영 이력에서 확인하세요.", "See in the audit record how the requests were handled."), links: [{ label: ovOutTx("운영 이력 보기", "View the audit record"), href: "/evidence/audit" }] }
+        : { text: ovOutTx("답을 기다리는 요청이 있는지 승인 대기열에서 확인하세요.", "Check the approval queue for requests that still wait."), links: [{ label: ovOutTx("승인 대기열 열기", "Open the approval queue"), href: "/operations/hil-queue" }] });
+
       function ovOutOpenFigure(kind, trigger) {
         const data = liveOutData || {};
         const rows = ovOutRows(data);
         const t = ovRuleTotals(rows);
         const rules = { label: ovOutTx("운영 규칙 카탈로그 열기", "Open the rule catalog"), href: "/governance/rules" };
-        const queue = { label: ovOutTx("승인 대기열 열기", "Open the approval queue"), href: "/operations/hil-queue" };
         const worst = ovOutWorst(rows);
         const worstSection = worst.length ? [{ title: ovOutTx("위반이 많은 규칙", "Rules with the most violations"), count: ovOutCount(worst.length, "개", ""), list: worst.map(ovOutRuleRow) }] : [];
         const id = `outcome-kpi:${kind}:${ovOutPeriodName()}`;
@@ -248,7 +252,7 @@
               [ovOutTx("이벤트 100건당 요청", "Requests per 100 events"), ovOutPer100(data)],
               [ovOutTx("실행 전 안전 심사", "Safety checks before acting"), typeof data.risk_gate_evaluations === "number" ? ovOutCount(data.risk_gate_evaluations, "건", "") : null],
             ],
-            next: { text: ovOutTx("답을 기다리는 요청이 있는지 승인 대기열에서 확인하세요.", "Check the approval queue for requests that still wait."), links: [queue] },
+            next: ovOutAskNext(),
           }, trigger);
         }
         if (kind === "precision") {
@@ -379,7 +383,7 @@
             summary: ovOutTx(`규칙으로 ${fmtNum(s.detected)}건을 점검했고, 승인을 ${fmtNum(s.alerts)}번 요청했습니다.`, `Rules ran ${fmtNum(s.detected)} checks, and FDAI asked for approval ${fmtNum(s.alerts)} times.`),
             facts: [[ovOutTx("규칙 점검", "Rule checks"), ovOutCount(s.detected, "건", "")], [ovOutTx("승인 요청", "Approval requests"), ovOutCount(s.alerts, "건", "")]],
             next: s.alerts
-              ? { text: ovOutTx("답을 기다리는 요청이 있는지 승인 대기열에서 확인하세요.", "Check the approval queue for requests that still wait."), links: [{ label: ovOutTx("승인 대기열 열기", "Open the approval queue"), href: "/operations/hil-queue" }] }
+              ? ovOutAskNext()
               : { text: ovOutTx("할 일은 없습니다.", "Nothing needs to be done."), links: [{ label: ovOutTx("운영 이력 보기", "View the audit record"), href: "/evidence/audit" }] },
           }, bar));
           plot.append(bar);

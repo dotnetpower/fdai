@@ -357,7 +357,7 @@
         const isCatalogRule = Boolean(ruleId) && !isEvent && !/^(?:azure-policy|defender)\./i.test(ruleId);
         const closed = ovIsClosedIncident(finding);
         const isFinding = finding.observation_class === "finding";
-        const needsApproval = !closed && (String(finding.gate_route || "").toLowerCase() === "hil" || (isFinding && isCatalogRule && !ovPanelOff("hil-queue")));
+        const needsApproval = !closed && !ovPanelOff("hil-queue") && (String(finding.gate_route || "").toLowerCase() === "hil" || (isFinding && isCatalogRule));
 
         const bodyEl = document.getElementById("fdaiDrawerBody");
         if (bodyEl) bodyEl.hidden = true;
