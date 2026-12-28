@@ -89,7 +89,10 @@ impl AcaTargetConfig {
             }
             if let Some(ref url) = app.health_url {
                 let u = url.trim();
-                if !fdai_contracts::loopback::is_https_or_loopback_http_url(u) {
+                // An installation with a private network reaches its Console by app name. That name exists only
+                // inside the Container Apps environment.
+                let own_app = self.component_apps.values().any(|a| u == format!("http://{}", a.app_name));
+                if !own_app && !fdai_contracts::loopback::is_https_or_loopback_http_url(u) {
                     return Err(format!("health_url must use https:// or loopback (got '{u}')"));
                 }
             }
@@ -544,6 +547,9 @@ impl AcaWorkloadExecutor {
             .header("authorization", format!("Bearer {bearer}"));
         if body.is_some() {
             builder = builder.header("content-type", "application/json");
+        } else if method == "POST" {
+            // Azure answers 411 to an empty POST without a length, and hyper doesn't add one by itself.
+            builder = builder.header("content-length", "0");
         }
         let req = builder
             .body(Full::new(Bytes::from(body.unwrap_or_default())))

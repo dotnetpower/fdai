@@ -59,8 +59,12 @@ async fn mock_job(
     State(st): State<MockArmState>,
     method: fdai_http_runtime::axum::http::Method,
     Path((_sub, _rg, path)): Path<(String, String, String)>,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
     body: fdai_http_runtime::axum::body::Bytes,
 ) -> (StatusCode, Json<Value>) {
+    if method == "POST" && !headers.contains_key("content-length") {
+        return (StatusCode::LENGTH_REQUIRED, Json(Value::Null));
+    }
     let mut job = st.job.lock().unwrap();
     let mut executions = st.executions.lock().unwrap();
     let action = path.split_once('/').map_or("", |(_, action)| action);
@@ -184,7 +188,11 @@ async fn mock_get_app(
 async fn mock_list_secrets(
     State(st): State<MockArmState>,
     Path((_sub, _rg, app_name)): Path<(String, String, String)>,
+    headers: fdai_http_runtime::axum::http::HeaderMap,
 ) -> (StatusCode, Json<Value>) {
+    if !headers.contains_key("content-length") {
+        return (StatusCode::LENGTH_REQUIRED, Json(Value::Null));
+    }
     let guard = st.apps.lock().unwrap();
     let Some(app) = guard.get(&app_name) else {
         return (
@@ -1018,5 +1026,19 @@ async fn a_running_migration_is_awaited_and_never_started_again() {
         assert!(changes.iter().all(|(what, _)| what != "migration"), "{changes:?}");
         assert_eq!(matches!(outcome, ReconcileOutcome::Applied { .. }), same, "{outcome:?}");
         assert_eq!(changes.is_empty(), !same, "another migration must block every change: {changes:?}");
+    }
+}
+
+#[test]
+fn the_console_can_be_checked_by_app_name_but_no_other_plain_http_host() {
+    for (url, accepted) in [
+        ("http://ca-fdai-console-v1", true),
+        ("http://ca-fdai-console-v1.example.com", false),
+        ("http://ca-fdai-console-v1@example.com", false),
+        ("http://another-app", false),
+    ] {
+        let config =
+            AcaTargetConfig::default_console_stack(TEST_SUB.into(), TEST_RG.into(), Some(url.to_string()));
+        assert_eq!(config.validate().is_ok(), accepted, "{url}");
     }
 }
