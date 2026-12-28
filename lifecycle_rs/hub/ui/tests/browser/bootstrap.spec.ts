@@ -356,6 +356,7 @@ for (const phase of ["blocked", "failed", "interrupted"]) {
     await expect(page.locator("#login")).toBeEnabled();
     await expect(page.locator("#accounts")).toBeDisabled();
     await expect(page.locator("#console-link")).not.toHaveAttribute("href");
+    await page.locator("#recovery-section > summary").click();
     await page.locator("#inspect").click();
     await expect.poll(() => app.posts.length).toBe(1);
     await expect(page.locator("#resume")).toBeEnabled();
@@ -406,9 +407,16 @@ test("the completion page shows the commands that are still missing for sign-in 
 
   app.set({ ...ready, console_owner_handoff: { assigned: false, app_setup_required: false, grant_cli: "az rest <USER_OBJECT_ID>" } });
   await app.refresh();
-  await expect(page.locator("#console-owner-handoff-heading")).toHaveText("초기 Console 관리자(Owner) 역할 부여 안내");
+  await expect(page.locator("#console-owner-handoff-heading")).toHaveText("관리자가 될 계정에 Owner 역할 부여");
   await expect(page.locator("#console-owner-handoff-desc")).toContainText("<USER_OBJECT_ID>");
   await expect(page.locator("#console-dns-link")).toBeHidden();
+  // The tasks are numbered without a gap, and a single task needs no number.
+  await expect(page.locator("#ready-title")).toHaveText("두 가지만 하면 시작할 수 있습니다");
+  await expect(page.locator("#ready-card .run-step-num:visible")).toHaveText(["1", "2"]);
+  app.set(ready);
+  await app.refresh();
+  await expect(page.locator("#ready-title")).toHaveText("Console을 열어 시작하세요");
+  await expect(page.locator("#ready-card .run-step-num:visible")).toHaveCount(0);
 });
 
 test("lost status disables approval and invalid status cannot become readiness", async ({ page }) => {
@@ -566,7 +574,7 @@ test("minimal wizard displays operator permissions, read-only defaults, runtime 
   await expect(page.locator("#perm-drawer")).toBeHidden();
   await page.locator("#toggle-perm-btn").click();
   await expect(page.locator("#perm-drawer")).toBeVisible();
-  await expect(page.locator("#provision-stages")).toContainText("03:54:04 ~ 03:54:05");
+  await expect(page.locator('#provision-stages [title^="03:54:04 ~ 03:54:05"]')).toHaveCount(1);
   await expect(page.locator("#provision-stages")).toContainText("2m 10s");
 
   await page.locator("#card-runtime-aca").click();
@@ -780,7 +788,7 @@ test("LR stepper, previous/next navigation, editable auto resource group, and re
   });
   await app.refresh();
   await expect(page.locator("#step-panel-3")).toBeVisible();
-  await expect(page.locator("#provision-progress")).toBeHidden();
+  await expect(page.locator("#run-now")).toBeHidden();
   await expect(page.locator("#dryrun-live-hint")).toBeVisible();
   await expect(page.locator("#review-target-rg")).toHaveText("rg-fdai-custom-prod");
 
@@ -926,16 +934,14 @@ test("a finished dry run keeps the plan on screen instead of crash-recovery UI",
   const diagLayout = await page.evaluate(() => {
     const heading = document.getElementById("diagnostics-heading")?.getBoundingClientRect();
     const filter = document.getElementById("log-level-filter")?.getBoundingClientRect();
-    const abort = document.getElementById("abort-bootstrap")?.getBoundingClientRect();
     const copy = document.getElementById("copy-diagnostics")?.getBoundingClientRect();
     const scopeCard = document.querySelector(".scope-notes")?.getBoundingClientRect();
     const scopePara = document.querySelector(".scope-notes p")?.getBoundingClientRect();
-    return { heading, filter, abort, copy, scopeCard, scopePara };
+    return { heading, filter, copy, scopeCard, scopePara };
   });
-  expect(diagLayout.heading && diagLayout.filter && diagLayout.abort && diagLayout.copy).toBeTruthy();
+  expect(diagLayout.heading && diagLayout.filter && diagLayout.copy).toBeTruthy();
   expect(diagLayout.filter!.width).toBeLessThan(160);
   expect(diagLayout.filter!.height).toBeLessThanOrEqual(36);
-  expect(Math.abs(diagLayout.copy!.y - diagLayout.abort!.y)).toBeLessThanOrEqual(6);
   expect(Math.abs(diagLayout.heading!.y - diagLayout.copy!.y)).toBeLessThanOrEqual(16);
   expect(diagLayout.scopeCard && diagLayout.scopePara).toBeTruthy();
   expect(diagLayout.scopePara!.width).toBeGreaterThanOrEqual(diagLayout.scopeCard!.width - 48);
@@ -1154,7 +1160,7 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
   ]);
   expect(picture.suggestedFilename()).toMatch(/^fdai-architecture-.*\.png$/);
 
-  // Step 4: post-deploy observed IPs rendered in #ready-whitelist-card
+  // Step 4: the plan details move to the finished installation and show the observed IPs
   app.set({
     ...baseState,
     phase: "ready",
@@ -1166,9 +1172,10 @@ test("network whitelist UI renders PE table, subnet/overlay tiles, filters, and 
     },
   });
   await app.refresh();
-  await expect(page.locator("#ready-whitelist-card")).toBeVisible();
-  await expect(page.locator("#ready-whitelist-card")).toContainText("최종 확정본");
-  await expect(page.locator("#ready-whitelist-card .wl-mono-chip--observed").first()).toContainText("10.20.0.68");
+  if (!(await page.locator("#review-whitelist-card").isVisible())) await page.locator("#review-whitelist-details > summary").click();
+  await expect(page.locator("#ready-section #review-whitelist-card")).toBeVisible();
+  await expect(page.locator("#review-whitelist-card")).toContainText("최종 확정본");
+  await expect(page.locator("#review-whitelist-card .wl-mono-chip--observed").first()).toContainText("10.20.0.68");
 });
 
 test("the initial Console Owner shows the signed-in account, stays editable, and is checked before a plan", async ({ page }) => {
@@ -1431,19 +1438,20 @@ test("failed installation surfaces stage checkpoint and resumes in place without
 
   // English checkpoint summary and button label
   await expect(page.locator("#recovery-section")).toBeVisible();
-  await expect(page.locator("#resume-checkpoint-box")).toBeVisible();
-  await expect(page.locator("#resume-checkpoint-title")).toContainText("2/8 stages completed");
-  await expect(page.locator("#resume-checkpoint-detail")).toContainText("Managed Identities & RBAC");
-  await expect(page.locator("#resume")).toHaveText("Resume from 'Managed Identities & RBAC'");
+  await expect(page.locator("#run-heading")).toHaveText("The installation stopped at stage 3");
+  await expect(page.locator("#run-meta")).toHaveText("2 of 8 stages complete · 50s");
+  await expect(page.locator("#resume-checkpoint-detail")).toHaveText("The 2 completed stages are only checked, then skipped.");
+  await expect(page.locator("#resume")).toHaveText("Resume from stage 3");
+  await expect(page.locator("#status-section")).toBeHidden();
   await expect(page.locator("#provision-stages li")).toHaveCount(8);
   await expect(page.locator("#provision-stages li").nth(0)).toHaveClass(/provision-stage--completed/);
   await expect(page.locator("#provision-stages li").nth(2)).toHaveClass(/provision-stage--failed/);
 
   // Korean localization
   await page.locator("#locale").selectOption("ko");
-  await expect(page.locator("#resume-checkpoint-title")).toContainText("2/8단계 완료");
-  await expect(page.locator("#resume-checkpoint-detail")).toContainText("관리 ID 및 RBAC 권한 부여");
-  await expect(page.locator("#resume")).toHaveText("작업 재개 · '관리 ID 및 RBAC 권한 부여'부터");
+  await expect(page.locator("#run-heading")).toHaveText("설치가 3단계에서 멈췄습니다");
+  await expect(page.locator("#run-meta")).toHaveText("8단계 중 2단계 완료 · 50초");
+  await expect(page.locator("#resume")).toHaveText("3단계부터 다시 시작");
 
   // Simulate in-place resume response keeping phase="working" on Step 3
   app.set({
@@ -1473,7 +1481,7 @@ test("failed installation surfaces stage checkpoint and resumes in place without
 
 test("an Entra handoff takes the App ID on the paused card and keeps the checkpoint", async ({ page }) => {
   const APP_ID = "44444444-4444-4444-4444-444444444444";
-  const app = await fixture(page, {
+  const paused = {
     ...idle(),
     phase: "failed",
     request_id: "req-entra-1",
@@ -1488,25 +1496,36 @@ test("an Entra handoff takes the App ID on the paused card and keeps the checkpo
       remediation: "Run the commands.",
       handoff_commands: "az ad app create --display-name console",
     },
-  });
+  };
+  const app = await fixture(page, paused);
   await app.open();
   const field = page.locator("#recovery-entra-app-id");
   await expect(field).toBeVisible();
 
   await field.fill("not-an-id");
-  await page.locator("#resume").click();
+  await expect(page.locator("#resume")).toBeHidden();
+  await page.locator("#verify-handoff-btn").click();
   await expect(page.locator("#recovery-entra-app-id-error")).toBeVisible();
   await expect(field).toBeFocused();
   expect(app.posts).toHaveLength(0);
 
+  // A failed check keeps the installation waiting and offers to continue without it.
+  const checked = (verified: boolean) => ({ ...paused, handoff_verification: { verified, summary: verified ? "Ready." : "Not found yet.", summary_ko: "x",
+    items: [{ label: "Entra app", verified, required: true }] } });
+  app.set(checked(false));
   await field.fill(APP_ID);
   await page.locator("#verify-handoff-btn").click();
   await expect.poll(() => app.posts.length).toBe(1);
   expect(app.posts[0].body).toEqual({ action: "verify_handoff", payload: { console_entra_app_id: APP_ID } });
   await expect(page.locator("#recovery-entra-app-id-error")).toBeHidden();
-  await page.locator("#resume").click();
-  await expect.poll(() => app.posts.length).toBe(2);
-  expect(app.posts[1].body).toEqual({ action: "resume", payload: { console_entra_app_id: APP_ID } });
+  await expect(page.locator("#handoff-verify-list li")).toHaveText(["○ Entra apprequired"]);
+  await expect(page.locator("#resume")).toHaveText("Continue without the check");
+
+  // A passed check continues the installation without another click.
+  app.set(checked(true));
+  await page.locator("#verify-handoff-btn").click();
+  await expect.poll(() => app.posts.length).toBe(3);
+  expect(app.posts[2].body).toEqual({ action: "resume", payload: { console_entra_app_id: APP_ID } });
 });
 
 test("UAMI vs User Entra ID cards, live progress indicators, and read-only step inspection while working", async ({ page }) => {
@@ -1609,18 +1628,18 @@ test("UAMI vs User Entra ID cards, live progress indicators, and read-only step 
   await expect(page.locator("#operator-user")).toHaveText("VM 관리 ID (UAMI)");
   await expect(page.locator("#operator-avatar")).toHaveText("MI");
 
-  // Live in-progress cues: no leftover skeleton, active spinner + heartbeat + animated meter
+  // Live in-progress cues: no leftover skeleton, heartbeat and one meter cell per stage
   await expect(page.locator("#skeleton")).toBeHidden();
-  await expect(page.locator("#stage-live-spinner")).toBeVisible();
-  await expect(page.locator("#live-heartbeat")).toBeVisible();
-  await expect(page.locator("#provision-meter")).toHaveClass(/is-working/);
-  await expect(page.locator("#status-section")).toHaveAttribute("data-phase", "working");
+  await expect(page.locator("#live-heartbeat")).toHaveText(/방금 갱신|초 전 갱신/);
+  await expect(page.locator("#provision-meter")).toHaveAttribute("aria-valuenow", "5");
+  await expect(page.locator("#provision-meter i[data-state=done]")).toHaveCount(5);
+  await expect(page.locator("#provision-meter i[data-state=now]")).toHaveCount(1);
+  await expect(page.locator("#status-section")).toBeHidden();
 
-  // Step count arithmetic matches total (5 + 1 + 2 = 8) & active group shows current stage name
+  // Step count arithmetic matches total (5 + 1 + 2 = 8), and the list has every stage once
   await expect(page.locator("#stages-summary")).toHaveText("전체 8단계 중 5단계 완료 · 1단계 진행 중 · 2단계 남음");
-  await expect(page.locator(".stage-group")).toHaveCount(4);
-  await expect(page.locator(".stage-group--active .stage-group-meta")).toHaveText("0/2");
-  await expect(page.locator(".stage-group--active .provision-stage--active")).toContainText("네트워크 및 런타임 인프라");
+  await expect(page.locator("#provision-stages > li")).toHaveCount(8);
+  await expect(page.locator(".provision-stage--active")).toContainText("네트워크 및 런타임 인프라");
 
   // Permission banner updates dynamically once Identity/DB/Entra stages completed
   await expect(page.locator("#perm-heading")).toContainText("권한 · Entra 단계 완료됨");
@@ -1696,6 +1715,7 @@ test("reinstalling after a completed deployment works from Step 2, ready CTA (co
   app.set({ ...readyState, console_url: null });
   await page.locator("#refresh").click();
   await page.locator('#step-3 .step-trigger').click();
+  await page.locator("#recovery-section > summary").click();
   await expect(page.locator("#reset")).toBeVisible();
   await expect(page.locator("#reset")).toBeEnabled();
   app.set({
@@ -2278,7 +2298,7 @@ test("a resumed installation keeps the stages that ended before, and a returning
   };
   const app = await fixture(page, { ...idle(), phase: "working", request_id: "req-r", execution });
   await app.open();
-  await expect(page.locator("#fact-complete")).toContainText("4");
+  await expect(page.locator("#provision-meter")).toHaveAttribute("aria-valuenow", "4");
   await page.route("**/setup/api/status**", route => route.abort("connectionfailed"));
   await expect(page.locator("#notice")).toBeVisible();
   await page.unroute("**/setup/api/status**");
@@ -2615,11 +2635,11 @@ test("estimated times come from measured stages only and count down while a stag
   await expect(page.locator(".provision-stage--pending .stage-est")).toHaveText(["about 4 min", "about 3 min"]);
   await expect(page.locator(".provision-stage--completed .stage-est")).toHaveCount(0);
 
-  // The border moves only when motion is allowed.
-  const ring = () => running.evaluate(el => getComputedStyle(el).animationName);
-  expect(await ring()).toBe("setupRing");
+  // The mark of the running stage moves only when motion is allowed.
+  const motion = () => running.locator(".launch-mark").evaluate(el => getComputedStyle(el).animationName);
+  expect(await motion()).toBe("setupLivePulse");
   await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await ring()).toBe("none");
+  expect(await motion()).toBe("none");
 
   app.set(working(1500));
   await app.refresh();
@@ -2670,8 +2690,8 @@ test("the running stage and its log stay on screen while the installation works"
   await expect(box.locator(".live-console-tail .dots6 i")).toHaveCount(6);
   // Exactly one stage is marked as running, and the summary names it.
   await expect(page.locator(".provision-stage--active")).toHaveCount(1);
-  await expect(page.locator(".provision-stage--active .dots6")).toBeVisible();
   await expect(page.locator("#stage-progress-step")).toContainText("stage 2 of 4");
+  await expect(page.locator("#run-line-text")).toHaveText("Waiting for RBAC");
 
   // Reading older lines is not interrupted; a button leads back to the newest line.
   app.setLogs([...lines, ...Array.from({ length: 60 }, (_, i) => entry(i + 4, "acr_images", `Layer ${i + 1} copied`))]);
@@ -2736,4 +2756,87 @@ test("a release in the address that is not a version does not enter the list", a
   await app.open("?release=not-a-version");
   await expect(page.locator("#release-version-select")).toBeAttached();
   await expect(page.locator("#release-version-select")).not.toContainText("not-a-version");
+});
+
+test.describe("the screens of a started installation", () => {
+  const stageIds = ["providers_rg", "acr_images", "identities_rbac", "database", "entra_app", "runtime_infra", "db_migrations", "workloads_verify"];
+  const run = (phase: string, status: string, over: Record<string, unknown> = {}) => ({
+    ...idle(), phase, action: "install", request_id: "req-run", message: "Working",
+    telemetry: { resume_checkpoint: { can_resume_in_place: true, resume_from_stage: "runtime_infra", completed_count: 5, total_stages: 8 } },
+    execution: {
+      job_id: "job-run", status, dry_run: false, runtime_platform: "container-apps", database_placement: "postgres-aca", region: "koreacentral", resource_group: "rg-run",
+      started_at: "2026-12-22T06:00:00Z", finished_at: status === "running" ? null : "2026-12-22T06:05:05Z",
+      current_stage: status === "succeeded" ? null : "runtime_infra", failed_stage: status === "failed" ? "runtime_infra" : null,
+      completed_stages: status === "succeeded" ? stageIds : stageIds.slice(0, 5),
+      stage_timings: stageIds.map((id, i) => ({ id, index: i + 1, title: id, title_ko: id,
+        status: i < 5 || status === "succeeded" ? "completed" : i === 5 ? ({ running: "active", failed: "failed" }[status] || "blocked") : "pending" })),
+    },
+    ...over,
+  });
+
+  test("a running installation asks once before it stops, and a stopped one can continue", async ({ page }) => {
+    const app = await fixture(page, run("working", "running"));
+    await app.open();
+    await expect(page.locator("#run-heading")).toHaveText("Installing");
+    await expect(page.locator("#launch-place")).toHaveText("rg-run · koreacentral");
+    await expect(page.locator("#failure-diagnosis-card")).toBeHidden();
+
+    const ask = page.locator("#abort-confirm-panel");
+    await page.locator("#abort-bootstrap").click();
+    await expect(ask).toContainText("You can continue from stage 6 later.");
+    await expect(page.locator("#abort-ask-title")).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(ask).toBeHidden();
+    await expect(page.locator("#abort-bootstrap")).toBeFocused();
+    expect(app.posts).toHaveLength(0);
+
+    app.set(run("interrupted", "cancelled", { error_code: "operator_aborted" }));
+    await page.locator("#abort-bootstrap").click();
+    await page.locator("#abort-confirm-submit").click();
+    await expect.poll(() => app.posts.length).toBe(1);
+    expect(app.posts[0].body).toMatchObject({ confirmation: "ABORT" });
+    await expect(page.locator("#run-heading")).toHaveText("You stopped the installation");
+    await expect(page.locator("#failure-diag-heading")).toHaveText("You can continue from stage 6");
+    await expect(page.locator("#failure-diag-text")).toContainText("cost money");
+    await expect(page.locator("#recovery-edit")).toBeHidden();
+    await page.locator("#resume").click();
+    await expect.poll(() => app.posts.length).toBe(2);
+    expect(app.posts[1].body).toEqual({ action: "resume", payload: {} });
+  });
+
+  test("a failed installation says why it stopped, how to continue and what Azure answered", async ({ page }) => {
+    const app = await fixture(page, run("failed", "failed", { error_code: "executor_exit_1", last_failure_diagnosis: {
+      category: "azure_quota", remediation: "Raise the quota.", remediation_ko: "Azure 할당량이 부족합니다. 할당량을 늘린 뒤 다시 시도하세요.", error_detail: "(QuotaExceeded) Current Limit: 10" } }));
+    await app.open();
+    await page.locator("#locale").selectOption("ko");
+    await expect(page.locator("#run-heading")).toHaveText("설치가 6단계에서 멈췄습니다");
+    await expect(page.locator("#failure-diag-heading")).toHaveText("Azure 할당량이 부족합니다");
+    // The title is not repeated in the text below it.
+    await expect(page.locator("#failure-diag-text")).toHaveText("할당량을 늘린 뒤 다시 시도하세요.");
+    await expect(page.locator("#failure-error-detail-code")).toBeVisible();
+    await expect(page.locator("#failure-error-detail-code")).toContainText("Current Limit: 10");
+    await expect(page.locator("#resume")).toHaveText("6단계부터 다시 시작");
+    await page.locator("#recovery-section > summary").click();
+    await expect(page.locator("#error-code")).toHaveText("executor_exit_1 · azure_quota");
+    await expect(page.locator(".provision-stage--failed")).toContainText("멈춤");
+    const detail = page.locator("#resume-checkpoint-detail");
+    await expect(detail).toHaveText("완료된 5단계는 확인만 하고 건너뜁니다.");
+    const checkpoint = { can_resume_in_place: true, resume_from_stage: "runtime_infra", completed_count: 5, total_stages: 8, persisted_across_restart: true };
+    app.set(run("failed", "failed", { error_code: "hub_restarted_during_execution", telemetry: { resume_checkpoint: checkpoint } }));
+    await app.refresh();
+    await expect(page.locator("#failure-diag-heading")).toHaveText("설치 중에 Lifecycle Hub가 다시 시작되었습니다");
+    await expect(detail).toContainText("Hub를 다시 시작한 뒤에도");
+  });
+
+  test("a finished installation keeps its record in the last step and in Step 3", async ({ page }) => {
+    const app = await fixture(page, run("ready", "succeeded", { deployment_ready: true, console_url: "https://console.example.invalid/" }));
+    await app.open();
+    await expect(page.locator("#ready-heading")).toHaveText("The installation is complete");
+    await expect(page.locator("#ready-meta")).toContainText("took 5m 5s");
+    await page.locator("#ready-record > summary").click();
+    await expect(page.locator("#ready-section #provision-stages > li")).toHaveCount(8);
+    await page.locator("#step-3 .step-trigger").click();
+    await expect(page.locator("#run-heading")).toHaveText("The installation is complete");
+    await expect(page.locator("#step-panel-3 #provision-stages > li")).toHaveCount(8);
+  });
 });
