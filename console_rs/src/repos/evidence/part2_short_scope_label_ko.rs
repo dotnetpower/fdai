@@ -415,8 +415,18 @@ pub(super) fn build_honest_lifecycle_summary(
         st.contains("대기")
             || st.contains("요청")
             || kd.contains("waiting")
+            || kd.contains("awaiting_approval")
             || kd.contains("hil.requested")
     });
+    // A way back that was only prepared, or a change recorded in monitor-only mode, did not run.
+    let only_prepared = exe_cnt > 0
+        && spans
+            .iter()
+            .filter(|s| s.get("lifecycle_stage").and_then(Value::as_str) == Some("execute"))
+            .all(|s| {
+                s.pointer("/entry/state").and_then(Value::as_str) == Some("prepared")
+                    || s.get("mode_label_ko").and_then(Value::as_str) == Some("감시 전용")
+            });
     let has_blocked = spans.iter().any(|s| {
         let st = s.get("status").and_then(Value::as_str).unwrap_or("");
         let kd = s.get("kind").and_then(Value::as_str).unwrap_or("");
@@ -477,7 +487,9 @@ pub(super) fn build_honest_lifecycle_summary(
             "step": "4. 안전 실행",
             "owner": "Thor",
             "span_count": exe_cnt,
-            "state": if exe_cnt > 0 {
+            "state": if only_prepared {
+                "준비만 함 (실행 안 함)"
+            } else if exe_cnt > 0 {
                 "실행 기록됨"
             } else if all_shadow {
                 "해당 없음 (감시 전용)"
@@ -493,12 +505,12 @@ pub(super) fn build_honest_lifecycle_summary(
             "span_count": ver_cnt,
             "state": if ver_cnt > 0 {
                 "검증 완료"
-            } else if exe_cnt > 0 {
+            } else if exe_cnt > 0 && !only_prepared {
                 "검증 대기"
             } else {
                 "미수행"
             },
-            "current": exe_cnt > 0 && ver_cnt == 0
+            "current": exe_cnt > 0 && !only_prepared && ver_cnt == 0
         }),
         json!({
             "key": "audit",
@@ -740,15 +752,19 @@ pub async fn fetch_trace(
         ORDER BY max(recorded_at) DESC, max(seq) DESC LIMIT {TRACE_LIST_LIMIT}");
     let audit_list_sql = format!("WITH recent AS (SELECT correlation_id, max(seq) AS last_seq FROM audit_log \
         WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
-        GROUP BY correlation_id ORDER BY 2 DESC LIMIT {TRACE_LIST_LIMIT}) \
+        GROUP BY correlation_id ORDER BY 2 DESC LIMIT {TRACE_LIST_LIMIT}), \
+        opened AS (SELECT DISTINCT ON (correlation_id) correlation_id, action_kind AS opened_kind, \
+        actor AS opened_actor, {detail} AS opened_entry FROM audit_log JOIN recent USING (correlation_id) \
+        ORDER BY correlation_id, seq ASC) \
         SELECT correlation_id, count(*), \
         to_char(min(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.MS\"Z\"'), \
         max(action_kind), \
-        COALESCE(max(NULLIF(COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', ''), '')), '') \
-        FROM audit_log JOIN recent USING (correlation_id) \
+        COALESCE(max(NULLIF(COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'resource_ref', entry->>'subject_ref', ''), '')), ''), \
+        max(opened_kind), max(opened_actor), max(opened_entry) \
+        FROM audit_log JOIN recent USING (correlation_id) JOIN opened USING (correlation_id) \
         GROUP BY correlation_id \
-        ORDER BY max(last_seq) DESC");
+        ORDER BY max(last_seq) DESC", detail = entry_detail_sql());
     // The list is bounded; these are the numbers behind it.
     let span_total_sql = correlation_id.map(str::trim).filter(|s| !s.is_empty()).map_or_else(
         || String::from("NULL::bigint"),
@@ -913,6 +929,10 @@ pub async fn fetch_trace(
                 "ended_at": ended_at,
                 "target_label_ko": if target_ko.is_empty() { Value::Null } else { json!(target_ko) },
                 "label": label,
+                "target_resource_ref": raw_target,
+                "opened_kind": cell_str(r, 6),
+                "opened_actor": cell_str(r, 7),
+                "opened_entry": serde_json::from_str::<Value>(&cell_str(r, 8)).unwrap_or(Value::Null),
                 "origin": "audit_log"
             }),
         );
@@ -965,9 +985,11 @@ pub async fn fetch_trace(
              COALESCE(entry->>'rule_id', entry->>'stage', ''), \
              COALESCE(entry->>'rca_cause', entry->>'reason', entry->>'t1_reason', ''), \
              (EXTRACT(EPOCH FROM created_at) * 1000)::bigint, \
-             COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', ''), \
-             COALESCE(entry->>'resource_type', '') \
-             FROM audit_log WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}"
+             COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', NULLIF(entry->>'resource_ref', ''), entry->>'subject_ref', ''), \
+             COALESCE(entry->>'resource_type', ''), \
+             {detail} \
+             FROM audit_log WHERE correlation_id = {q_cid} ORDER BY seq ASC LIMIT {lim}",
+            detail = entry_detail_sql()
         );
         let (p_res, a_res) = tokio::join!(
             db.query_single_readonly(&p_sql),
@@ -1054,8 +1076,9 @@ pub async fn fetch_trace(
                 let epoch_s = epoch_ms / 1000;
                 let a_target = cell_str(r, 9);
                 let a_rtype = cell_str(r, 10);
+                let entry = serde_json::from_str::<Value>(&cell_str(r, 11)).unwrap_or(Value::Null);
                 if trace_target_ref.is_empty() && !a_target.is_empty() {
-                    trace_target_ref = a_target;
+                    trace_target_ref = a_target.clone();
                 }
                 if trace_resource_type.is_empty() && !a_rtype.is_empty() {
                     trace_resource_type = a_rtype;
@@ -1111,6 +1134,8 @@ pub async fn fetch_trace(
                         "timestamp": recorded_at,
                         "epoch_ms": epoch_ms,
                         "epoch_s": epoch_s,
+                        "target_resource_ref": a_target,
+                        "entry": entry,
                         "summary": summary
                     }),
                 ));
