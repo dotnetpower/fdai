@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 88d1d2afae665b69ce9b06d7399f69b42fc33ba2
-translation_revised: 2026-12-28
+translation_source_sha: 0f7d96c444ba559a67e0ce3dfe67312e02ef7cdc
+translation_revised: 2026-12-29
 ---
 
 # Operator Console - Narrator, DI Seams, and 세션 모델
@@ -87,6 +87,49 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
   뜻하는지는 아래의 숫자 대조가 비교합니다.
 - **데이터 안의 지시를 따르는 것.** 이전 차례는 FDAI 자체 표시를 흉내 낸 글을 정리한 뒤에 모델로 보냅니다.
 - **작업이 안전하거나 허용된다고 주장하는 것.** 이는 Forseti와 승인 경로가 결정합니다.
+
+#### 질문 하나를 위해 Azure를 직접 조회하기
+
+저장된 기록은 몇 개인지, 어떤 것인지, 어떤 상태인지에 답합니다. 왜 실패하는지, 포트에 연결되는지, 어떻게 되돌리는지에는
+답하지 못합니다. 이런 질문이면 근거 계획이 `live`를 표시하고, Console이 Azure를 단계별로 조회합니다
+(`console_rs/src/domains/chat/azure_investigation.rs`). 저장된 상태가 30분, 저장된 측정값이 두 시간 넘게 지났거나
+저장된 기록을 읽지 못했을 때도 조회합니다.
+
+1. Operator 서비스의 `POST /chat/next-reads`가 다음에 읽을 것을 모델에 묻습니다. 모델은 질문, 기록, 지금까지의 결과를
+   봅니다. 이 단계에서는 답을 쓰지 않습니다.
+2. Core가 고정된 코드(`fdai-domain-core`의 `azure_reads.rs`)로 조회를 하나씩 다시 검사하고, 자기 읽기 ID로 실행합니다
+   (`POST /internal/azure/read`). 관찰 중인 구독과 리소스 그룹만, 읽기 요청으로만 조회하며, 비밀의 내용은 읽지 않습니다.
+3. 결과는 1번으로 돌아갑니다. 질문이 풀렸거나, 여섯 단계를 마쳤거나, 75초가 지나 새 단계를 시작할 수 없으면 끝납니다.
+   운영자는 진행 중인 단계를 봅니다.
+4. 같은 경로를 `judge`로 한 번 더 불러 결과 전체를 종합해 판단합니다. 이때는 조회를 제안하지 않고, 답이 꼭 말해야 할
+   요점을 적습니다. 판정, 판단을 붙인 발견 항목, 유력한 원인, 할 일입니다.
+5. 답변 모델은 결과를 기록으로 받습니다. 이 요점과 실패한 것, 빠진 것도 함께 받습니다. 그다음에는 다른 답변과 같은 검사를
+   거칩니다. 모델이 60초 동안 아무것도 쓰지 않으면 한 번 더 요청합니다.
+
+바꾸라고 한 대상이 저장된 목록에 없을 때도 이 조회 결과로 답합니다. 조회를 하지 않았으면 Console은 대상을 찾지 못했다고
+말합니다.
+
+| 조회 | 얻는 것 |
+|------|---------|
+| `graph` | Azure Resource Graph 쿼리 하나 |
+| `get` | 리비전이나 할당량 같은 Azure Resource Manager 읽기 하나 |
+| `metrics`, `activity`, `cost`, `logs` | 순위를 매긴 측정값, 누가 무엇을 했는지, 비용 합계, 묶은 로그 줄 |
+| `health`, `access`, `expiry`, `unused`, `networks`, `group` | 자유 쿼리로는 답이 틀리거나 일부만 나온 곳을 위한 고정 조회 |
+
+`metrics`는 관찰 중인 한 유형의 리소스를 모두 읽어 순위를 매길 수 있습니다. `cost`는 이번 달을 지난달 같은 기간과 비교할
+수 있습니다. `activity`는 작업자마다 한 줄로 묶을 수 있고, 꺼진 장비 중 네트워크가 의존하는 것을 알려 줍니다.
+
+`networks`는 각 네트워크의 기본 경로를 그 뒤의 장비까지 따라가고, 장비가 꺼져 있으면 그렇다고 알려 줍니다. `group`은
+리소스 그룹에 새 리소스를 만들 수 있는지를 정하는 것, 즉 위치, 잠금, 정책, 리소스를 줍니다.
+
+Azure는 한 ID의 로그 쿼리를 동시에 다섯 개만 실행하고, 작업 영역이 많은 쿼리는 늦게 시작합니다. 그래서 로그 조회는 작업
+영역을 여덟 개씩 나눠 동시에 최대 네 묶음만 묻고, 정기 로그 수집은 최대 세 개만 씁니다. 로그 서비스가 바빠서 실패한 조회는
+다음 단계에서 다시 할 수 있습니다.
+
+합계, 순위, 주소 겹침, 빈 주소 범위는 모델이 아니라 코드가 계산합니다. 자유 로그 쿼리는 할 수 없습니다. 조회가 실패하면
+오류 중 고칠 곳을 알려 주는 부분이 돌아오므로 다음 단계에서 고칠 수 있습니다. 이런 질문 하나에 약 15~120초와 모델 토큰
+1만 4천~13만 5천 개가 듭니다. 이 토큰은 모두 [`llm-guardrails-policy.json`](../../../config/llm-guardrails-policy.json)의
+`hourly_token_cap`에 포함됩니다.
 
 #### 숫자 대조
 

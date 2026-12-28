@@ -12874,6 +12874,19 @@ ol.cs-md-sublist { list-style-type: lower-alpha; }
 
 .ed-prose .chat-code-head { padding: 5px 8px 5px 10px; }
 
+/* A drawing of an answer keeps its size and scrolls, so that its text stays readable. */
+.chat-diagram { overflow: auto; max-height: 640px; padding: 6px; background: var(--cs-code-surface); }
+.chat-diagram:focus-visible { outline: 2px solid var(--ed-ink-2); outline-offset: -2px; }
+.chat-diagram svg { display: block; margin: 0 auto; max-width: none; }
+.chat-diagram-node rect { fill: var(--cs-code-chrome); stroke: var(--ed-ink-3); stroke-width: 1; }
+.chat-diagram-node text { fill: var(--ed-ink-2); font-size: 12px; }
+.chat-diagram-node .is-strong { fill: var(--ed-ink); font-weight: 600; }
+.chat-diagram-node .chat-diagram-group { fill: var(--ed-ink-3); font-size: 11px; font-weight: 400; }
+.chat-diagram-link { fill: none; stroke: var(--ed-ink-3); stroke-width: 1.4; }
+.chat-diagram-link.is-dashed { stroke-dasharray: 5 4; }
+.chat-diagram-arrow { fill: var(--ed-ink-3); }
+.chat-diagram-label { fill: var(--ed-ink-2); font-size: 11px; paint-order: stroke; stroke: var(--cs-code-surface); stroke-width: 4px; }
+
 .ed-prose .chat-code-block pre.ed-hl {
   max-height: 420px;
   color: var(--hl-ink);

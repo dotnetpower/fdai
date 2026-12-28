@@ -161,6 +161,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
         && norm_path != "/chat/question-form"
         && norm_path != "/chat/evidence-plan"
         && norm_path != "/chat/number-reading"
+        && norm_path != "/chat/next-reads"
         && norm_path != "/ontology/causal/intervene"
         && norm_path != "/ontology/causal/counterfactual"
         && norm_path != "/ontology/causal/simulate-feedback"
@@ -205,6 +206,7 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
             json_api_response(StatusCode::OK, &body, &[], head_only)
         }
         ("POST", "/chat/evidence-plan") => handle_evidence_plan(req.into_body()).await,
+        ("POST", "/chat/next-reads") => handle_next_reads(req.into_body()).await,
         ("POST", "/chat/number-reading") => handle_number_reading(req.into_body()).await,
         ("POST", "/chat/question-form") => {
             static ACTIVE_QF_REQUESTS: std::sync::atomic::AtomicUsize =
@@ -492,12 +494,14 @@ pub(super) async fn dispatch_axum_request(State(state): State<AppState>, req: Re
                 .get("busy_mode")
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(false);
+            let long_answer = parsed_req["long_answer"] == true;
             let chat_reasoning_effort: Option<&'static str> =
                 fdai_contracts::runtime_settings::var("FDAI_AZURE_REASONING_EFFORT")
                     .ok()
                     .and_then(|raw| fdai_adapter_cloud::llm_governor::normalize_reasoning_effort(&raw))
                     .or_else(|| {
-                        if !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
+                        // With "low" the model used no thinking at all for an answer after a look into Azure.
+                        if long_answer || !req_busy_mode && (req_tier == "deep" || req_mode == "discussion") {
                             Some("medium")
                         } else if req_tier == "precise" {
                             Some("low")
@@ -678,7 +682,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         turn_context_block.push('\n');
                     }
                 }
-                const MAX_EVIDENCE_CTX_CHARS: usize = 40_000;
+                const MAX_EVIDENCE_CTX_CHARS: usize = 80_000;
                 let evidence_ctx_truncated = evidence_ctx.chars().count() > MAX_EVIDENCE_CTX_CHARS;
                 if !evidence_ctx.is_empty() {
                     turn_context_block.push_str("--- FDAI Measured Evidence (Read-Only Local DB) ---\n");
@@ -751,7 +755,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                             .and_then(serde_json::Value::as_bool)
                             .unwrap_or(false),
                         requested_concepts: str_vec("requested_concepts", 12),
-                        allowed_identifiers: str_vec("allowed_identifiers", 768),
+                        allowed_identifiers: str_vec("allowed_identifiers", 4096),
                         authoritative_total_resources: vc
                             .get("authoritative_total_resources")
                             .and_then(serde_json::Value::as_i64),
@@ -920,6 +924,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                         system: &sys_prompt,
                         history: &conv_history,
                         cache_key: &bragi_cache_key,
+                        long: long_answer,
                     };
                     let t_call1 = std::time::Instant::now();
                     let first_res = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
@@ -957,6 +962,7 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
 
                             if let Some(vin) = v_input.as_ref() {
                                 v_claim_epistemic = vin.epistemic_mode.clone();
+                                final_text = fdai_domain_core::conversation_grounding::correct_miscopied_guids(vin, &final_text);
                                 let verdict = fdai_domain_core::conversation_grounding::verify_answer_claims_full(
                                     vin,
                                     &final_text,
@@ -989,7 +995,8 @@ You are Bragi, FDAI's autonomous cloud-operations, resilience (SRE/SLO), change-
                                     )
                                     .await;
                                     match repair_res {
-                                        Ok(comp2) => {
+                                        Ok(mut comp2) => {
+                                            comp2.text = fdai_domain_core::conversation_grounding::correct_miscopied_guids(vin, &comp2.text);
                                             let call2_ms = u64::try_from(t_call2.elapsed().as_millis()).unwrap_or(0);
                                             if let Some(p) = comp2.prompt_tokens {
                                                 total_in = total_in.saturating_add(p);

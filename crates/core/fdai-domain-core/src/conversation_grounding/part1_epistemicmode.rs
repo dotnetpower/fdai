@@ -1,7 +1,7 @@
 //! Layer: L6 | Domain: auto_healed
 //! SRP submodule `part1_epistemicmode` split from `conversation_grounding`.
 pub mod part3_vclaim_verifier;
-pub use part3_vclaim_verifier::{verify_answer_claims, verify_answer_claims_full, is_soft_disclosure_violation, apply_soft_disclosure_annotation, humanize_grounding_violation, build_fail_closed_evidence_answer, build_fail_closed_evidence_answer_localized, detect_epistemic_request_fallback};
+pub use part3_vclaim_verifier::{verify_answer_claims, verify_answer_claims_full, is_soft_disclosure_violation, apply_soft_disclosure_annotation, correct_miscopied_guids, humanize_grounding_violation, build_fail_closed_evidence_answer, build_fail_closed_evidence_answer_localized, detect_epistemic_request_fallback};
 
 #[allow(unused_imports)]
 use super::*;
@@ -1031,6 +1031,11 @@ pub(super) fn extract_candidate_identifiers(text: &str) -> Vec<String> {
     for word in text.split(|c: char| {
         !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/'))
     }) {
+        // `<vm-of-the-team>` in a command is a blank to fill in, no name.
+        let at = word.as_ptr() as usize - text.as_ptr() as usize;
+        if text[..at].ends_with('<') && text[at + word.len()..].starts_with('>') {
+            continue;
+        }
         if word.len() >= 4
             && (word.contains('-')
                 || (word.contains('_') && word.bytes().any(|b| b.is_ascii_digit()))

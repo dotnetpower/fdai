@@ -52,7 +52,7 @@ async fn model_server(deployment: &str, replies: Vec<String>) -> (AzureOpenAiCon
 
 async fn ask(config: &AzureOpenAiConfig) -> (Result<String, ModelFailure>, String) {
     let adapter = KeylessAzureAdapter::try_new(None).expect("adapter");
-    let model = ChatModel { adapter: &adapter, config, system: "s", history: &[], cache_key: &config.deployment };
+    let model = ChatModel { adapter: &adapter, config, system: "s", history: &[], cache_key: &config.deployment, long: false };
     let (tx, rx) = tokio::sync::mpsc::channel(64);
     let answer = model.answer("how many?", &tx, true).await.map(|a| a.text);
     drop(tx);
@@ -125,4 +125,21 @@ fn a_failure_is_read_from_the_status_and_not_from_the_body() {
     assert_eq!(read("Azure OpenAI returned HTTP 429: x"), (429, "model_rate_limited", Some(UNNAMED_WAIT)));
     assert_eq!(read("Azure OpenAI returned HTTP 503: returned HTTP 429"), (502, "azure_openai_upstream_error", None));
     assert_eq!(read("Azure OpenAI stream timed out"), (504, "model_timeout", None));
+}
+
+#[tokio::test]
+async fn a_silent_request_is_started_anew_once_and_a_writing_one_is_kept() {
+    for (writes, expected) in [(false, 2), (true, 1)] {
+        let (calls, wrote) = (AtomicUsize::new(0), AtomicBool::new(false));
+        let answer = anew_when_silent(Duration::from_millis(20), &wrote, || async {
+            let call = calls.fetch_add(1, Ordering::Relaxed) + 1;
+            wrote.store(writes, Ordering::Relaxed);
+            if call == 1 {
+                tokio::time::sleep(Duration::from_millis(80)).await;
+            }
+            call
+        })
+        .await;
+        assert_eq!((answer, calls.into_inner()), (expected, expected));
+    }
 }

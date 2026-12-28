@@ -255,6 +255,7 @@ pub(super) fn try_serve_static_spa(
             | "/chat/question-form"
             | "/chat/evidence-plan"
             | "/chat/number-reading"
+            | "/chat/next-reads"
             | "/ontology/instances/stream"
             | "/ontology/causal/intervene"
             | "/ontology/causal/counterfactual"

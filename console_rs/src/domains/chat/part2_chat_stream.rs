@@ -516,6 +516,7 @@ pub(super) async fn api_chat_stream(
                 "busy_mode": req.busy_mode,
                 "attachments": req.attachments,
                 "read_only": true,
+                "long_answer": planned.as_ref().is_some_and(|p| p.plan.live),
                 "stream_repair": true
             });
             if let (Some(obj), Some(vc)) = (body.as_object_mut(), verification_context) {

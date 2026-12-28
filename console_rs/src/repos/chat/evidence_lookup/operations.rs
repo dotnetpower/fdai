@@ -30,6 +30,16 @@ fn open_and_ended(states: &[(String, i64)]) -> String {
     )
 }
 
+/// What is open now, next to a list that holds only what was opened in one period.
+fn open_whenever(open: &[String]) -> String {
+    format!(
+        "OPEN RIGHT NOW: {}, whenever they were opened{}{}. This is the number for how many incidents are open. All other counts here are only about incidents that were opened in this period.",
+        open.len(),
+        if open.is_empty() { "" } else { ": " },
+        open.iter().take(10).cloned().collect::<Vec<_>>().join("; "),
+    )
+}
+
 pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let named = !lookup.names.is_empty();
     let mut what = if named { format!("incident {}", lookup.names.join(", ")) } else { String::from("incidents") };
@@ -82,11 +92,19 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          AND NOT ({CURRENT_INCIDENT_PREDICATE_SQL}){}",
         period_sql(lookup, OPENED_SQL)
     );
-    let Ok(read) = db.query_many_readonly(&[&sql, &groups, &moved]).await else {
+    // "0 open" of the last day was read as "nothing is open", although older incidents still were.
+    let open_now = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=the text is constant
+        "SELECT canonical_incident_number, COALESCE(NULLIF(projected_severity, ''), 'not set'), COALESCE(canonical_opened_at, '') \
+         FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} \
+         AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed') ORDER BY 3 DESC, 1 LIMIT 1000"
+    );
+    let Ok(read) = db.query_many_readonly(&[&sql, &groups, &moved, &open_now]).await else {
         return result.failed();
     };
     let rows = &read[0].rows;
     result.total = Some(rows_total(rows, 7));
+    let of_a_period = !named && !period_sql(lookup, OPENED_SQL).is_empty();
     result.listed = rows.len();
     if !named {
         note_record_start(db, lookup, &mut result, FIRST_RECORD_SQL, "FDAI").await;
@@ -100,6 +118,14 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
             "Not counted here: {moved} earlier incidents of this period that were moved to rule findings, because they are rule violations without a service impact. Name this number when the question asks how many incidents there were."
         ));
     }
+    if of_a_period {
+        for row in read[3].rows.iter().take(10) {
+            result.identifier(&cell_str(row, 0));
+        }
+        let open: Vec<String> =
+            read[3].rows.iter().map(|r| format!("{} severity {} opened {}", cell_str(r, 0), cell_str(r, 1), format_iso_utc_to_kst(&cell_str(r, 2)))).collect();
+        result.lines.push(open_whenever(&open));
+    }
     if rows.is_empty() {
         result.lines.push(String::from(if named {
             "No incident has this number and no incident names this resource."
@@ -111,7 +137,9 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     // An incident that was found by its number needs no word about names.
     let numbered = rows.iter().any(|r| lookup.names.iter().any(|n| [0, 5].iter().any(|i| cell_str(r, *i).eq_ignore_ascii_case(n))));
     result.lines.extend(name_note.filter(|_| !numbered));
-    result.lines.push(open_and_ended(&read[1].rows.iter().map(|r| (cell_str(r, 0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>()));
+    // Of a period, "open: 0" stood next to the older ones that are open, and won.
+    let of_this_period = if of_a_period { "Of those that were opened in this period: " } else { "" };
+    result.lines.push(of_this_period.to_string() + &open_and_ended(&read[1].rows.iter().map(|r| (cell_str(r, 0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>()));
     result.lines.push(format!(
         "Complete count by state and severity: {}",
         read[1].rows.iter().map(|r| format!("{} {} {}", cell_str(r, 0), cell_str(r, 1), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
@@ -489,12 +517,19 @@ pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
 
 #[cfg(test)]
 mod tests {
-    use super::open_and_ended;
+    use super::{open_and_ended, open_whenever};
 
     #[test]
     fn an_incident_in_progress_counts_as_open() {
         let states = [("open", 3), ("in_progress", 1), ("resolved", 2), ("closed", 5)].map(|(s, n)| (String::from(s), n));
         let line = open_and_ended(&states);
         assert!(line.contains("in progress): 4.") && line.ends_with("closed: 7."), "{line}");
+    }
+
+    #[test]
+    fn a_period_never_hides_what_is_still_open() {
+        let line = open_whenever(&[String::from("INC-1 severity high opened x"), String::from("INC-2 severity low opened y")]);
+        assert!(line.starts_with("OPEN RIGHT NOW: 2, whenever they were opened: INC-1 severity high") && line.contains("only about incidents"), "{line}");
+        assert!(open_whenever(&[]).starts_with("OPEN RIGHT NOW: 0, whenever they were opened."));
     }
 }

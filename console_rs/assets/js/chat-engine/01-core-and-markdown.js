@@ -905,7 +905,8 @@
           codeLines.push(lines[i]);
           i += 1;
         }
-        if (i < lines.length) i += 1;
+        const closed = i < lines.length;
+        if (closed) i += 1;
         const codeText = codeLines.join("\n");
         const key = `code:${lines.slice(startIdx, i).join("\n")}`;
         blocks.push({
@@ -920,6 +921,13 @@
             copyBtn.addEventListener("click", () => copyWithFeedback(codeText, copyBtn, tUi("복사", "Copy")));
             const codeEl = el("code", null, codeText);
             paintHighlight(codeEl, codeText, langInfo.key);
+            const drawing = closed && /^mermaid$/i.test(lang) ? drawFlowchart(codeText) : null;
+            if (drawing) {
+              return el("div", { className: "chat-code-block", "data-lang": "mermaid" }, [
+                el("div", { className: "chat-code-head" }, [el("span", { className: "cell-mono ed-lang" }, tUi("구성도", "Diagram")), copyBtn]),
+                drawing,
+              ]);
+            }
             return el("div", { className: "chat-code-block", "data-lang": langInfo.key }, [
               el("div", { className: "chat-code-head" }, [
                 el("span", { className: "cell-mono ed-lang", "data-lang": langInfo.key }, langInfo.label),

@@ -78,6 +78,7 @@ pub const I18N_JS: &str = concat!(
 pub const CHAT_ENGINE_JS: &str = concat!(
     include_str!("../assets/js/chat-engine/01-core-and-markdown.js"),
     include_str!("../assets/js/chat-engine/01b-smooth-stream.js"),
+    include_str!("../assets/js/chat-engine/01c-flowchart.js"),
     include_str!("../assets/js/chat-engine/02-trajectory-and-telemetry.js"),
     include_str!("../assets/js/chat-engine/03-support-and-insights.js"),
     include_str!("../assets/js/chat-engine/03b-support-case-opening.js"),

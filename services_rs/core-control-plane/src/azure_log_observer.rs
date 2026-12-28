@@ -36,7 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
-mod lines;
+pub(crate) mod lines;
 mod metrics;
 mod persistence;
 
@@ -491,7 +491,8 @@ impl AzureLogObserverState {
         }
         let now_secs = crate::azure_log_observer_telemetry::current_unix_secs_now();
         let mut isolated_count = 0usize;
-        let ws_sem = Arc::new(tokio::sync::Semaphore::new(8));
+        // Azure runs five queries of one identity at a time. With all five taken, the question of an operator waited until it gave up.
+        let ws_sem = Arc::new(tokio::sync::Semaphore::new(3));
         let ws_futs = workspaces.iter().cloned().map(|ws_id| {
             let sem_c = Arc::clone(&ws_sem);
             let tok = token.clone();
@@ -972,6 +973,10 @@ pub(crate) async fn http_json_request(
             .header(header::ACCEPT, "application/json");
         if has_body {
             req_builder = req_builder.header(header::CONTENT_TYPE, "application/json");
+        }
+        if url.starts_with(LOG_ANALYTICS_BASE_URL) {
+            // Without it Azure keeps a query that nobody waits for any more, and it blocks the next ones.
+            req_builder = req_builder.header("Prefer", format!("wait={HTTP_TIMEOUT_SECS}"));
         }
         let req = req_builder
             .body(Full::new(payload.clone()))
