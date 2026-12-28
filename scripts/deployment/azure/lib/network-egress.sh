@@ -419,13 +419,16 @@ fdai_net_lb_checks() {
 fdai_net_free_block() {
   local start end size cur cand used first last
   hit() { while IFS= read -r used; do [[ -n "$used" ]] && fdai_net_overlap "$1" "$used" && return 0; done <<<"$2"; return 1; }
+  [[ "$4" =~ ^([12]?[0-9]|3[0-2])$ ]] || return 1
   read -r start end <<<"$(fdai_net_range "$1")"
   if [[ -n "$3" ]]; then
     read -r first last <<<"$(fdai_net_range "$3")"
     if (( first >= start && last <= end )) && ! hit "$3" "$2"; then echo "$3"; return 0; fi
   fi
+  # fdai-ignore: fdai-ql/shell-cmdi reason=the first line of this function accepts only a number from 0 to 32
   size=$(( 1 << (32 - $4) ))
   # A large VNet has thousands of blocks. The first 512 are enough.
+  # fdai-ignore: fdai-ql/shell-unbounded-loop reason=the loop ends after 512 blocks
   for (( cur = start; cur + size - 1 <= end && cur < start + 512 * size; cur += size )); do
     cand="$(( cur >> 24 & 255 )).$(( cur >> 16 & 255 )).$(( cur >> 8 & 255 )).$(( cur & 255 ))/$4"
     hit "$cand" "$2" || { echo "$cand"; return 0; }
@@ -1011,6 +1014,7 @@ fdai_net_probe_range() {
   read -r start _ <<<"$(fdai_net_range "$3")"
   start=$(( start + 192 ))
   ranges="$(fdai_net_subnet_ranges "$(az network vnet show -g "$1" -n "$2" -o json --only-show-errors 2>/dev/null || echo '{}')")"
+  # fdai-ignore: fdai-ql/shell-cmdi reason=start is a number that fdai_net_range calculated from a checked address
   fdai_net_free_block "$3" "$ranges" "$(( start >> 24 & 255 )).$(( start >> 16 & 255 )).$(( start >> 8 & 255 )).$(( start & 255 ))/28" 28
 }
 

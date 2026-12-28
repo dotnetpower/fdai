@@ -39,6 +39,7 @@ fn directory(checkpoint_path: Option<&Path>) -> Option<PathBuf> {
 
 /// Log files, oldest first. Their names start with the time.
 fn log_files(dir: &Path) -> Vec<PathBuf> {
+    // fdai-ignore: fdai-ql/rust-path-traversal reason=the folder is beside the state file of the operator, never request data
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -146,7 +147,9 @@ impl RunLog {
         if clean.trim().is_empty() || inner.written > MAX_LOG_BYTES {
             return;
         }
-        if let Some(stage) = clean.trim().strip_prefix("FDAI_STAGE_START=") {
+        // A rerun skips the stages that are complete. Without them, every later line would carry the name of an old stage.
+        let marker = clean.trim();
+        if let Some(stage) = marker.strip_prefix("FDAI_STAGE_START=").or_else(|| marker.strip_prefix("FDAI_STAGE_SKIPPED=")) {
             inner.stage = stage.to_string();
         }
         let row = format!("{} {:>5}s {} | {clean}\n", format_unix_rfc3339(now_unix_secs()), self.started.elapsed().as_secs(), inner.stage);
@@ -185,7 +188,8 @@ impl Drop for RunLog {
 
 /// Makes the report from the log file and stores it beside the log. Returns the report.
 fn write_report(log: &Path) -> Option<String> {
-    let report = render_report(&std::fs::read_to_string(log).ok()?);
+    // fdai-ignore: fdai-ql/rust-path-traversal reason=the path is a file that the Hub made or listed in its own log folder; the request only selects one of them by its name
+    let report = render_report(&std::fs::read_to_string(log).ok()?); // fdai-ignore: fdai-ql/path-traversal reason=the request only picks one of the files that the Hub listed in its own log folder
     let target = report_path(log);
     let _ = checkpoint::write_private_atomic(&target, report.as_bytes());
     Some(report)
@@ -217,7 +221,8 @@ pub(super) async fn handle_install_log(
         let name = path.file_stem()?.to_string_lossy().into_owned();
         // A run that still works, or whose Hub was stopped, has no stored report yet.
         let report = write_report(&path)?;
-        let body = if whole { format!("{report}\n\n---- Complete output ----\n\n{}", std::fs::read_to_string(&path).ok()?) } else { report };
+        // fdai-ignore: fdai-ql/rust-path-traversal reason=the path is a file that the Hub made or listed in its own log folder; the request only selects one of them by its name
+        let body = if whole { format!("{report}\n\n---- Complete output ----\n\n{}", std::fs::read_to_string(&path).ok()?) } else { report }; // fdai-ignore: fdai-ql/path-traversal reason=the request only picks one of the files that the Hub listed in its own log folder
         Some((name, body))
     });
     let Ok(Some((name, body))) = found.await else {
@@ -254,6 +259,8 @@ mod tests {
         log.line("c2VjcmV0\n");
         log.line("-----END PRIVATE KEY-----\n");
         log.line("[deploy-console-azure] after the key\n");
+        log.line("FDAI_STAGE_SKIPPED=workloads_verify\n");
+        log.line("[deploy-console-azure] READY\n");
         let path = PathBuf::from(log.path());
         log.finish("succeeded", 0, None);
         log.finish("failed", 1, None);
@@ -263,6 +270,7 @@ mod tests {
             assert!(!text.contains(secret), "{secret} in {text}");
         }
         assert!(text.contains("database | [deploy-console-azure] after the key") && text.contains("# result: succeeded (exit code 0)"), "{text}");
+        assert!(text.contains(" workloads_verify | [deploy-console-azure] READY"), "{text}");
         assert!(!text.contains("# result: failed"));
         assert!(std::fs::read_to_string(report_path(&path)).unwrap().contains("- Result: succeeded"));
         #[cfg(unix)]

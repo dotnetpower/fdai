@@ -67,6 +67,7 @@ fn directory(state_path: Option<&Path>) -> Option<PathBuf> {
 
 /// Log files, oldest first. Their names start with the time.
 fn log_files(dir: &Path) -> Vec<PathBuf> {
+    // fdai-ignore: fdai-ql/rust-path-traversal reason=the folder is beside the state file of the operator, never request data
     let mut out: Vec<PathBuf> = std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -319,7 +320,9 @@ pub async fn handle_get_azure_update_log(
             .find(|p| job.is_empty() || p.file_stem().is_some_and(|n| n.to_string_lossy().ends_with(&format!("-{job}"))))?;
         let name = path.file_stem()?.to_string_lossy().into_owned();
         // A run that still works, or whose Hub was stopped, has no complete stored report yet.
-        let text = std::fs::read_to_string(&path).ok()?;
+        // fdai-ignore: fdai-ql/rust-path-traversal reason=the path is a file that the Hub listed in its own log folder; the request only selects one of them by its name
+        let text = std::fs::read_to_string(&path).ok()?; // fdai-ignore: fdai-ql/path-traversal reason=the request only picks one of the files that the Hub listed in its own log folder
+        // fdai-ignore: fdai-ql/rust-csrf-missing-or-weak reason=this GET only reads a log and makes text of it; it changes nothing
         let report = update_report(&text);
         Some((name, if whole { format!("{report}\n\n---- Complete output ----\n\n{text}") } else { report }))
     });

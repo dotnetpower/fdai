@@ -90,6 +90,7 @@ fdai_run_facts() {
   az group show -n "$rg" -o none >/dev/null 2>&1 </dev/null || return 0
   dir="$(mktemp -d "${TMPDIR:-/tmp}/.fdai-facts-XXXXXX")" || return 0
   for part in apps network data; do
+    # fdai-ignore: fdai-ql/shell-unbounded-loop reason=a fixed list of three parts, and the wait below collects them
     ( trap - EXIT INT TERM; set +e; "fdai_run_facts_${part}" "$rg" "${dir}/${part}" ) >"${dir}/${part}.out" 2>/dev/null &
   done
   wait
