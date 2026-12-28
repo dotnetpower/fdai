@@ -289,7 +289,7 @@
 
     /** Order of two baseline rows for a table column, over the whole list and not one page. */
     function compareBaselineRows(a, b, sort) {
-      const text = (r) => ({ id: `${r.ruleLabel || r.humanTitle || r.id} ${r.resourceLeaf || ""}`, ver: r.ver, status: r.label }[sort.key]);
+      const text = (r) => ({ id: `${r.ruleLabel || r.humanTitle || r.id} ${r.resourceLeaf || ""}`, status: r.label }[sort.key]);
       const number = (r) => ({ count: Number.isFinite(r.countNum) ? r.countNum : parseInt(String(r.count).replace(/\D+/g, ""), 10) || 0, time: r.timeMs || 0 }[sort.key]);
       const cmp = sort.key === "count" || sort.key === "time"
         ? number(a) - number(b) || String(a.time || "").localeCompare(String(b.time || ""))

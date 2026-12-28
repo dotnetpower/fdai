@@ -1855,7 +1855,6 @@
     "점검 범위 요약": "Coverage Summary",
     "탐지 출처": "Detection Source",
     "설정 변경 감지": "Configuration Drift",
-    "운영 기준 검토": "Operational Baseline Review",
     "보안 기준 이탈": "Security Baseline Drift",
     "운영 기준 이탈": "Operational Baseline Drift",
     "기준선 요약": "Baseline Summary",
