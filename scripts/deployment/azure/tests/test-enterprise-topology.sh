@@ -47,7 +47,15 @@ case "$*" in
     jq -r --arg u "$(arg --uri "$@")" '"\(.properties.principalId) \($u | capture("/secrets/(?<n>[^/]+)/").n)"' <<<"$(arg --body "$@")" >> "$MOCK_DIR/grants" ;;
   "rest "*"Microsoft.App/"*)
     uri="$(arg --uri "$@")"; n="${uri##*/}"; body="$(arg --body "$@")"
-    if [[ "$body" == "@/dev/stdin" ]]; then cat > "$MOCK_DIR/put-${n%%\?*}.json"; else cp "${body#@}" "$MOCK_DIR/put-${n%%\?*}.json"; fi ;;
+    if [[ "$body" == "@/dev/stdin" ]]; then cat > "$MOCK_DIR/put-${n%%\?*}.json"; else cp "${body#@}" "$MOCK_DIR/put-${n%%\?*}.json"; fi
+    # Azure accepts the definition, and the image pull fails later in the operation.
+    if [[ "${n%%\?*}" == "${MOCK_REFUSED_PULL:-}" ]]; then
+      echo x >> "$MOCK_DIR/sent"
+      op=done; [[ "$(wc -l < "$MOCK_DIR/sent")" -gt "${MOCK_REFUSALS:-1}" ]] || op=refused
+      echo "INFO:     'Azure-AsyncOperation': 'https://management.azure.com/operations/${op}'" >&2
+    fi ;;
+  "rest "*"/operations/refused"*) echo '{"status":"Failed","error":{"code":"ContainerAppOperationError","message":"unable to pull image: client with IP 192.0.2.10 is not allowed access"}}' ;;
+  "rest "*"/operations/done"*) echo '{"status":"Succeeded"}' ;;
   *) echo "unexpected az $*" >&2; exit 1 ;;
 esac
 MOCK
@@ -125,6 +133,14 @@ echo "[test] 2. ACA without Key Vault: values are copied as before, and nobody g
 run --runtime aca
 [[ "$RC" -eq 0 && ! -f "$MOCK_DIR/grants" ]] || fail "exit $RC"
 jq -e '.properties.configuration.secrets | length == 3 and all(.[]; (.value | length > 0) and (has("keyVaultUrl") | not))' "$MOCK_DIR/put-ca-fdai-executor.json" >/dev/null || fail "copied secrets"
+
+echo "[test] 2a. ACA without Key Vault: an image pull that the registry refuses once is sent again"
+for n in ca-fdai-ingestion caj-fdai-canary; do
+  MOCK_REFUSED_PULL="$n" run --runtime aca
+  [[ "$RC" -eq 0 && "$(wc -l < "$MOCK_DIR/sent")" -eq 2 ]] || fail "${n}: the refused pull was not sent again (exit $RC)"
+done
+MOCK_REFUSED_PULL=ca-fdai-ingestion MOCK_REFUSALS=99 run --runtime aca
+[[ "$RC" -ne 0 ]] && grep -q "'ca-fdai-ingestion' was not updated: .*unable to pull image" "$T/out" || fail "a lasting refusal must stop with its reason (exit $RC)"
 
 echo "[test] 3. An account that may not grant roles stops before any workload and gets the commands"
 MOCK_KV=1 MOCK_DENY=1 run --runtime aca
