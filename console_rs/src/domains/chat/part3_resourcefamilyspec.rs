@@ -52,7 +52,7 @@ pub(super) struct ResourceFamilySpec {
     pub(super) match_tokens: &'static [&'static str],
     /// Compact (whitespace/punct-stripped, lowercase) Korean & English aliases
     pub(super) compact_aliases: &'static [&'static str],
-    /// Exact ASCII word tokens (preventing hyphenated RG false positives like `rg-vm-wus2`)
+    /// Exact ASCII word tokens (preventing hyphenated RG false positives like `rg-vm-example`)
     pub(super) exact_ascii_tokens: &'static [&'static str],
 }
 
