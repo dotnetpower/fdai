@@ -982,11 +982,26 @@
       // <fdai-ov-llm-row>
       /** Identity of one usage row. One model has a row for each tier and each use, so its name alone names several. */
       function ovLlmRowId(m) {
-        return `llm:${m.tier || "T1"}:${m.model_key || "model"}${m.capability_id ? `:${m.capability_id}` : ""}`;
+        return `llm:${m.tier || "none"}:${m.model_key || "model"}${m.capability_id ? `:${m.capability_id}` : ""}`;
       }
       /** The usage row that a drawer was opened for, or null. It never falls back to another row. */
       function ovLlmRowOf(models, itemId) {
         return (models || []).find((m) => m && ovLlmRowId(m) === itemId) || null;
+      }
+
+      /** Tier of a usage row as it was recorded. A model that the chat picked by itself has no tier. */
+      function ovLlmTier(m) {
+        const tier = String(m?.tier || "").toUpperCase();
+        if (tier === "T1") return { key: "T1", badge: "T1 경량", label: "T1 경량 분류", tone: "live" };
+        if (tier === "T2") return { key: "T2", badge: "T2 심층", label: "T2 심층 추론", tone: "human" };
+        return { key: "NONE", badge: "등급 미지정", label: "등급 미지정", tone: "neutral" };
+      }
+
+      /** Calls and tokens of one period. Calls without a tier are named only when there are some. */
+      function ovLlmBucket(b) {
+        const [t1, t2, none] = [b.t1_tokens, b.t2_tokens, b.untiered_tokens].map((v) => Number(v || 0));
+        const [c1, c2, cn] = [b.t1_invocations, b.t2_invocations, b.untiered_invocations].map((v) => Number(v || 0));
+        return { t1, t2, none, c1, c2, cn, tokens: t1 + t2 + none, calls: c1 + c2 + cn };
       }
       // </fdai-ov-llm-row>
 
@@ -1076,8 +1091,9 @@
         set("ovLlmTierT0", `${fmtPct(data.t0_share_pct)} · ${fmtNum(data.t0_invocations)}회`);
         set("ovLlmTierT1", `${fmtPct(data.t1_share_pct)} · ${fmtNum(data.t1_invocations)}회`);
         set("ovLlmTierT2", `${fmtPct(data.t2_share_pct)} · ${fmtNum(data.t2_invocations)}회`);
+        set("ovLlmTierNone", `${fmtPct(data.untiered_share_pct)} · ${fmtNum(data.untiered_invocations)}회`);
         const tierBars = sec.querySelectorAll("aside .ov-inspector-card:first-child .ov-bar-fill");
-        const tierRaw = [data.t0_share_pct, data.t1_share_pct, data.t2_share_pct];
+        const tierRaw = [data.t0_share_pct, data.t1_share_pct, data.t2_share_pct, data.untiered_share_pct];
         tierBars.forEach((bar, i) => {
           const v = tierRaw[i];
           const isMeasured = typeof v === "number" && Number.isFinite(v);
@@ -1086,7 +1102,7 @@
           if (rail) rail.classList.toggle("cs-track-unmeasured", !isMeasured);
           const distBlock = bar.closest(".ov-dist-block");
           if (distBlock) {
-            const tierTag = i === 0 ? "T0" : i === 1 ? "T1" : "T2";
+            const tierTag = ["T0", "T1", "T2", "등급 미지정"][i];
             distBlock.setAttribute("data-ut-val", isMeasured ? `${v.toFixed(1)}%` : "미측정");
             distBlock.setAttribute("data-ut-body", isMeasured
               ? `${tierTag} 계층이 전체 AI 호출의 ${v.toFixed(1)}%를 차지합니다 (${ovPeriodLabelKo(activeLlmRange)}).`
@@ -1130,7 +1146,7 @@
           setSvgViewBox(svg, 680, 210);
           if (buckets.length) {
             const nBk = buckets.length;
-            const maxSum = Math.max(...buckets.map((b) => Number(b.t1_tokens || 0) + Number(b.t2_tokens || 0)), 1) * 1.18;
+            const maxSum = Math.max(...buckets.map((b) => ovLlmBucket(b).tokens), 1) * 1.18;
             const availW = 556;
             const gap = nBk <= 2 ? 48 : Math.max(6, Math.min(24, Math.floor((availW * 0.24) / Math.max(nBk - 1, 1))));
             const barW = Math.min(56, Math.max(10, Math.floor((availW - Math.max(0, nBk - 1) * gap) / Math.max(nBk, 1))));
@@ -1141,7 +1157,7 @@
             let peakIdx = -1;
             let peakTok = 0;
             buckets.forEach((b, i) => {
-              const s = Number(b.t1_tokens || 0) + Number(b.t2_tokens || 0);
+              const s = ovLlmBucket(b).tokens;
               if (s > peakTok) { peakTok = s; peakIdx = i; }
             });
             const llmTickStep = nBk > 7 ? Math.ceil(nBk / 6) : 1;
@@ -1151,20 +1167,24 @@
             frag.appendChild(createSvgEl("line", { x1: 48, y1: 104, x2: 652, y2: 104, stroke: "var(--cs-hairline-soft)" }));
             frag.appendChild(createSvgEl("line", { x1: 48, y1: 36, x2: 652, y2: 36, stroke: "var(--cs-hairline-soft)" }));
             const legend = createSvgEl("text", { x: 648, y: 26, "text-anchor": "end", fill: "var(--cs-text-soft)", "font-size": 12 });
-            legend.textContent = "● T1 경량 (하단) · ■ T2 심층 추론 (상단) · 실측 토큰";
+            legend.textContent = buckets.some((b) => ovLlmBucket(b).none > 0)
+              ? "아래부터 T1 경량 · T2 심층 추론 · 등급 미지정(회색) · 실측 토큰"
+              : "● T1 경량 (하단) · ■ T2 심층 추론 (상단) · 실측 토큰";
             frag.appendChild(legend);
 
             buckets.forEach((b, i) => {
               const x = startX + i * (barW + gap);
-              const t1 = Number(b.t1_tokens || 0);
-              const t2 = Number(b.t2_tokens || 0);
+              const { t1, t2, none, cn, tokens } = ovLlmBucket(b);
               const h1 = t1 > 0 ? Math.max(6, (t1 / maxSum) * scaleH) : 0;
               const h2 = t2 > 0 ? Math.max(6, (t2 / maxSum) * scaleH) : 0;
+              const h3 = none > 0 ? Math.max(6, (none / maxSum) * scaleH) : 0;
               const y1 = baseY - h1;
               const y2 = y1 - h2 - (h1 > 0 && h2 > 0 ? 2 : 0);
-              const topY = h2 > 0 ? y2 : y1;
+              const y3 = y2 - h3 - (h3 > 0 && h1 + h2 > 0 ? 2 : 0);
+              const topY = h3 > 0 ? y3 : h2 > 0 ? y2 : y1;
+              const noneMsg = none > 0 || cn > 0 ? ` · 등급 미지정 ${none.toLocaleString()}토큰 (${cn}회)` : "";
               const bLbl = b.bucket_at ? ovHumanize.localClock(b.bucket_at) : String(b.label || "");
-              const msg = `${bLbl} (로컬) · T1 ${t1.toLocaleString()}토큰 (${b.t1_invocations}회) · T2 ${t2.toLocaleString()}토큰 (${b.t2_invocations}회) · 비용 ${fmtUsd(b.cost_usd)}`;
+              const msg = `${bLbl} (로컬) · T1 ${t1.toLocaleString()}토큰 (${b.t1_invocations}회) · T2 ${t2.toLocaleString()}토큰 (${b.t2_invocations}회)${noneMsg} · 비용 ${fmtUsd(b.cost_usd)}`;
               const isLast = i === nBk - 1;
               const isPeak = i === peakIdx && peakTok > 0;
 
@@ -1175,8 +1195,8 @@
                 "aria-label": msg,
                 "data-llm-msg": msg,
                 "data-ut-title": `${bLbl} · AI 모델 토큰 소비`,
-                "data-ut-val": `${(t1 + t2).toLocaleString()} 토큰`,
-                "data-ut-body": `T1 경량 ${t1.toLocaleString()}토큰 (${b.t1_invocations}회) · T2 심층 ${t2.toLocaleString()}토큰 (${b.t2_invocations}회) · 추정 비용 ${fmtUsd(b.cost_usd)}`,
+                "data-ut-val": `${tokens.toLocaleString()} 토큰`,
+                "data-ut-body": `T1 경량 ${t1.toLocaleString()}토큰 (${b.t1_invocations}회) · T2 심층 ${t2.toLocaleString()}토큰 (${b.t2_invocations}회)${noneMsg} · 추정 비용 ${fmtUsd(b.cost_usd)}`,
                 "data-ut-tone": t2 > 0 ? "human" : "live",
                 style: "cursor:pointer",
               });
@@ -1199,6 +1219,9 @@
                   rx: 3,
                   fill: "var(--sig-human)",
                 }));
+              }
+              if (h3 > 0) {
+                g.appendChild(createSvgEl("rect", { x: x.toFixed(1), y: y3.toFixed(1), width: barW, height: h3.toFixed(1), rx: 3, fill: "var(--cs-text-soft)" }));
               }
               if (isPeak && nBk > 1) {
                 const pk = createSvgEl("text", { x: (x + barW / 2).toFixed(1), y: Math.max(18, topY - 5).toFixed(1), "text-anchor": "middle", fill: "var(--cs-text)", "font-size": 12, "font-weight": "600" });
@@ -1279,13 +1302,13 @@
           frag.appendChild(t0Tr);
 
           models.forEach((m) => {
-            const isT2 = String(m.tier || "").toUpperCase() === "T2";
-            const tierLabel = isT2 ? "T2 심층 추론" : "T1 경량 분류";
+            const tier = ovLlmTier(m);
+            const isT2 = tier.key === "T2";
             const mItemId = ovLlmRowId(m);
             const tr = document.createElement("tr");
             tr.tabIndex = 0;
-            tr.setAttribute("data-row-tone", isT2 ? "human" : "live");
-            tr.setAttribute("data-llm-tier", isT2 ? "T2" : "T1");
+            tr.setAttribute("data-row-tone", tier.tone);
+            tr.setAttribute("data-llm-tier", tier.key);
             tr.setAttribute("data-fdai-nav-row", "1");
             const tdName = createEl("td", "cell-strong");
             const span = createEl("span", "ov-icon-row");
@@ -1297,7 +1320,7 @@
             tdName.appendChild(span);
 
             const tdTier = document.createElement("td");
-            tdTier.appendChild(createEl("span", `cs-badge ${isT2 ? "tone-human" : "tone-live"}`, isT2 ? "T2 심층" : "T1 경량"));
+            tdTier.appendChild(createEl("span", `cs-badge tone-${tier.tone}`, tier.badge));
 
             const tdAct = document.createElement("td");
             const actWrap = createEl("span", "ov-row-act-wrap");
@@ -1307,9 +1330,9 @@
                 ? "심층 추론"
                 : (m.capability_id ? String(m.capability_id).replace(/_/g, " ") : "제어 플레인");
             actWrap.appendChild(makeDrawerButton("사용 내역", {
-              title: `${m.model_key}: ${tierLabel}`,
-              badge: isT2 ? "T2 심층" : "T1 경량",
-              tone: isT2 ? "human" : "live",
+              title: `${m.model_key}: ${tier.label}`,
+              badge: tier.badge,
+              tone: tier.tone,
               meta: `${ovPeriodLabelKo(activeLlmRange)} · ${capKo}`,
               facts: "",
               tech: "",

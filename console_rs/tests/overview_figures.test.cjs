@@ -165,3 +165,12 @@ test("rows that share one model each open their own usage", () => {
   assert.equal(ovLlmRowOf(models, "llm:auto:m:gone"), null, "a missing row never shows another one");
   assert.equal(ovLlmRowOf(null, "llm:T0:deterministic-rules"), null);
 });
+
+test("a call without a recorded tier is never called T1, and its tokens stay in the trend", () => {
+  const { ovLlmTier, ovLlmBucket } = load(`${SCRIPTS}/07-apply-live-control-assurance.js`, "fdai-ov-llm-row", ["ovLlmTier", "ovLlmBucket"]);
+  assert.deepEqual(["T1", "t2", "auto", "", null].map((tier) => ovLlmTier({ tier }).key), ["T1", "T2", "NONE", "NONE", "NONE"]);
+  const b = ovLlmBucket({ t1_tokens: 10, t1_invocations: 1, t2_tokens: 5, t2_invocations: 1, untiered_tokens: 379411, untiered_invocations: 110 });
+  assert.equal(b.tokens, 379426);
+  assert.equal(b.calls, 112);
+  assert.equal(ovLlmBucket({}).tokens, 0);
+});

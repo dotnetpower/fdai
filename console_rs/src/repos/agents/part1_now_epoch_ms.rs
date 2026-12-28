@@ -582,7 +582,7 @@ pub(super) async fn fetch_correlation_enrichment_for(
          COALESCE(projected_severity, ''), \
          COALESCE({}, '') \
          FROM operator_incident_projection \
-         WHERE correlation_id IN ({in_list}) \
+         WHERE valid_to_seq IS NULL AND correlation_id IN ({in_list}) \
          ORDER BY last_seq DESC LIMIT 40",
         crate::repos::overview::INCIDENT_STATE_SQL
     );

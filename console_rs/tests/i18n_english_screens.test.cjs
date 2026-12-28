@@ -54,6 +54,8 @@ const CASES = {
   ],
   overview: [
     ["캐시 적중률 (모든 모델 합계)", "Cache hit rate (all models together)"],
+    ["gpt-x: 등급 미지정", "gpt-x: No tier set"],
+    ["16:35:00 (로컬) · T1 0토큰 (0회) · T2 0토큰 (0회) · 등급 미지정 379,411토큰 (110회) · 비용 $0.00", "16:35:00 (local), T1 0 tokens (0 calls), T2 0 tokens (0 calls), no tier set 379,411 tokens (110 calls), estimated cost $0.00"],
     ["운영 서비스 응답 일시 오류 (503) (미측정)", "The operations service did not answer (503), not measured"],
     ["현재 관측된 0개 리소스(0개 리소스 그룹 · 마지막 수집 Dec 27 16:40:33) 중 일치 항목이 없습니다. 찾는 리소스가 보이지 않으면 관측 범위에서 구독·리소스 그룹 수집 여부를 확인하세요.", /^No match among 0 observed resources \(0 resource groups, last collected Dec 27 16:40:33\)\./],
     ["750건 (취약점 1건 포함)", "750 (1 vulnerability included)"],

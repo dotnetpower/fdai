@@ -185,6 +185,7 @@
             T0: getTxt("ovLlmTierT0"),
             T1: getTxt("ovLlmTierT1"),
             T2: getTxt("ovLlmTierT2"),
+            untiered: getTxt("ovLlmTierNone"),
           },
         }, "AI 모델 비용 요약 JSON");
       });
