@@ -1,8 +1,8 @@
 ---
 title: Lifecycle Hub Bootstrap
 translation_of: lifecycle-hub-bootstrap.md
-translation_source_sha: b4ff77ffbe9554fcb3162c4b3c173c325808ae99
-translation_revised: 2026-12-27
+translation_source_sha: d1f09b3370141b1edadb441d85de21d412075a55
+translation_revised: 2026-12-28
 ---
 # Lifecycle Hub Bootstrap
 
@@ -113,6 +113,11 @@ Console과 상시 실행 Hub에는 내부 인그레스만 제공합니다. 두 �
    않으며 네트워크 테스트 없이도 실행할 수 있습니다.
 4. 테스트를 통과하지 않은 `udr` 계획을 실제로 배포하려면 이를 명시적으로 확인해야 합니다. 확인이 없으면
    서버가 요청을 거부하고, 확인하고 시작하면 감사 로그에 기록합니다.
+5. 실제 설치가 실패했고 막힌 주소가 원인일 수 있으면 테스트를 다시 제공합니다. 이미지 다운로드, DNS,
+   시간 초과, 사설 네트워크, 알 수 없는 원인이 여기에 해당합니다. 테스트는 보존된 계획을 사용하고 같은
+   확인을 거치며, 실패한 실행의 기록과 재개 지점을 바꾸지 않습니다. 테스트하는 동안에는 재개할 수 없지만,
+   재개에 테스트 결과가 필요하지는 않습니다. 설치 전에 얻은 결과는 실패 원인을 설명하지 못하므로
+   표시하지 않습니다.
 
 결과는 `pass`, `warn`, `fail`, `unverified` 중 하나이며 `pass`만 검증된 것으로 봅니다. 이 결과는 구독,
 리소스 그룹, 리전, VNet, 아웃바운드 입력이 모두 같을 때만 유효합니다. 임시 컨테이너로는 NAT 경로를
