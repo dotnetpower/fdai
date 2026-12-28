@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 mod audit_scope;
 pub(crate) use audit_scope::adopt_upstream_audit_paging;
+mod incident_changes;
 mod part1_auditchainfilter;
 #[allow(unused_imports)]
 use part1_auditchainfilter::{

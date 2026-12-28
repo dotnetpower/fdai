@@ -437,6 +437,16 @@
     [/^([^\s가-힣]+) (\d[\d,]*)개$/, function (_m, name, n) { return name + " " + n; }],
     // Cause analysis page body
     [/^((?:INC|HYP)-\d+) · (.+) \((근거 확인|보류)\)$/, function (_m, id, title, st) { return id + " · " + subTr(title) + " (" + subTr(st) + ")"; }],
+    // A change before an incident, from repos/evidence/incident_changes.rs
+    [/^사건 전 변경$/, function () { return "Change before the incident"; }],
+    [/^이 변경이 원인이라는 증거는 아직 없습니다\.$/, function () { return "Nothing proves yet that this change was the cause."; }],
+    [/^사건 전 1시간 안에 같은 리소스의 변경 (\d+)건$/, function (_m, n) { return "Changes of the same resource in the hour before the incident: " + n; }],
+    [/^사건 전 1시간 안에 같은 리소스에서 (.+) · 시각 (.+) · 변경한 주체 (.+)$/, function (_m, what, at, who) {
+      return "In the hour before the incident, on the same resource: " + subTr(what) + " · at " + subTr(at) + " · changed by " + (who === "알 수 없음" ? "unknown" : who);
+    }],
+    [/^([^\s가-힣]+) (전원 상태 변경|설정 변경|생성|삭제)$/, function (_m, name, what) {
+      return name + ": " + { "전원 상태 변경": "power state changed", "설정 변경": "settings changed", "생성": "created", "삭제": "deleted" }[what];
+    }],
     [/^활성 스냅샷 기준 연결 관계 (\d[\d,]*)건 대조(?: 대상)?$/, function (_m, n) { return n + " links in the active snapshot were compared"; }],
     [/^연관 전이 (\d[\d,]*)건 · RCA 가설 (\d[\d,]*)건 · 감사 기록 (\d[\d,]*)건$/, function (_m, a, b, c) { return a + " related state changes · " + b + " cause hypotheses · " + c + " audit records"; }],
     [/^동시 관측 무관 전이 (\d[\d,]*)건 원인에서 분리$/, function (_m, n) { return n + " unrelated state changes at the same time were ruled out"; }],

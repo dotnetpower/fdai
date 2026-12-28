@@ -94,6 +94,9 @@ pub async fn fetch_rca(
         return db.not_measured("evidence", "/api/v1/evidence/rca", "postgres_unreachable");
     };
 
+    let incident_ids: Vec<String> = ir.rows.iter().map(|r| cell_str(r, 0)).collect();
+    let changes = super::incident_changes::changes_before(db, &incident_ids).await;
+
     let (snap_res_cnt, snap_link_cnt) = snap_res
         .ok()
         .and_then(|qr| qr.rows.first().cloned())
@@ -254,6 +257,8 @@ pub async fn fetch_rca(
             })
             .collect();
 
+        let candidates = changes.get(&corr).map(Vec::as_slice).unwrap_or_default();
+
         // Honest grounded verdict: requires direct correlated transition or RCA hypothesis (never resolved alone).
         let has_direct_evidence = !matched_transitions.is_empty() || !matched_hypotheses.is_empty();
         let status_code = if has_direct_evidence {
@@ -321,9 +326,11 @@ pub async fn fetch_rca(
             json!({
                 "key": "temporal",
                 "label": "시간 선행성 (Δt)",
-                "status": if !matched_transitions.is_empty() { "met" } else { "not-measured" },
+                "status": if matched_transitions.is_empty() && candidates.is_empty() { "not-measured" } else { "met" },
                 "detail": if !matched_transitions.is_empty() {
                     format!("직접 연관 상태 전이 {}건 시간 선행 확인", matched_transitions.len())
+                } else if !candidates.is_empty() {
+                    format!("사건 전 1시간 안에 같은 리소스의 변경 {}건", candidates.len())
                 } else {
                     String::from("사건 발생 전후 직접 연결 전이 미확인")
                 }
@@ -382,6 +389,7 @@ pub async fn fetch_rca(
                 "is_causal": true
             }));
         }
+        timeline_events.extend(candidates.iter().map(|change| change.timeline_event()));
         for ma in matched_audits.iter().take(4) {
             timeline_events.push(json!({
                 "offset": format!("#{}", ma.get("seq").and_then(Value::as_i64).unwrap_or(0)),
@@ -402,6 +410,8 @@ pub async fn fetch_rca(
                 "supporting": mh.get("rca_cause").and_then(Value::as_str).unwrap_or(&summary_ko),
                 "missing_or_refuting": "독립 관측 및 운영 이력 대조 완료"
             }));
+        } else if let Some(change) = candidates.first() {
+            competing_hypotheses.push(change.candidate(&title_ko));
         } else {
             competing_hypotheses.push(json!({
                 "verdict": "abstained",
@@ -437,6 +447,7 @@ pub async fn fetch_rca(
                 "audit_seq": ma.get("seq").and_then(Value::as_i64)
             }));
         }
+        evidence_citations.extend(candidates.iter().take(2).map(|change| change.citation()));
         for mt in matched_transitions.iter().take(2) {
             evidence_citations.push(json!({
                 "source_tag": "상태 전이",
