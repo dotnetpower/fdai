@@ -170,24 +170,27 @@
         });
       });
 
-      /* W2-028: LLM Cost summary JSON copy */
+      /* AI cost summary: the figures of the screen, or null when they were not measured */
       document.getElementById("ovLlmCopyJsonBtn")?.addEventListener("click", () => {
-        const getTxt = (id) => (document.getElementById(id)?.textContent || "").trim() || "미측정";
+        const d = liveLlmData || {};
+        const calls = Number(d.model_invocations ?? (Number(d.t1_invocations || 0) + Number(d.t2_invocations || 0) + Number(d.untiered_invocations || 0)));
+        const cost = (total, priced, n) => (ovLlmCostState(total, priced, n) === "unknown" ? null : total);
         ovCopyJsonSafe({
           panel: "llm-cost",
           mode: "live",
           range: activeLlmRange,
-          t0_share: getTxt("ovLlmKpiT0"),
-          daily_estimated_cost: getTxt("ovLlmKpiCost"),
-          cache_hit_rate: getTxt("ovLlmKpiCache"),
-          budget_status: getTxt("ovLlmBudgetWarnBadge"),
-          tiers: {
-            T0: getTxt("ovLlmTierT0"),
-            T1: getTxt("ovLlmTierT1"),
-            T2: getTxt("ovLlmTierT2"),
-            untiered: getTxt("ovLlmTierNone"),
-          },
-        }, "AI 모델 비용 요약 JSON");
+          measured: Boolean(liveLlmData),
+          ai_calls: liveLlmData ? calls : null,
+          tokens: d.total_tokens ?? null,
+          estimated_cost_usd: cost(d.total_cost_usd, d.priced_invocations, calls),
+          daily_estimated_cost_usd: cost(d.daily_estimated_cost_usd, d.priced_invocations, calls),
+          calls_without_price: typeof d.priced_invocations === "number" ? calls - d.priced_invocations : null,
+          events_without_ai: d.t0_invocations ?? null,
+          share_without_ai_pct: d.t0_share_pct ?? null,
+          cache_hit_rate_pct: d.prompt_cache_hit_rate ?? null,
+          daily_budget_usd: d.daily_budget_usd ?? null,
+          tiers: { T0: d.t0_invocations ?? null, T1: d.t1_invocations ?? null, T2: d.t2_invocations ?? null, untiered: d.untiered_invocations ?? null },
+        }, ovLlmTx("AI 모델 비용 요약", "AI model cost summary"));
       });
 
       /* W3-025: Operating Outcomes Markdown summary copy */
@@ -308,19 +311,6 @@
         });
       });
 
-      /* W3-029: LLM Cost table column picker + search highlight */
-      const llmTblInit = document.getElementById("tbl-llm-models");
-      if (llmTblInit && typeof window.fdaiAttachColumnPicker === "function") {
-        window.fdaiAttachColumnPicker(llmTblInit, "overview:llm-models");
-      }
-      document.querySelector('[data-table-search="tbl-llm-models"]')?.addEventListener("input", (ev) => {
-        const q = String(ev.target.value || "").trim();
-        const tbody = document.querySelector("#tbl-llm-models tbody");
-        if (tbody && q && typeof window.fdaiHighlightText === "function") {
-          window.requestAnimationFrame(() => window.fdaiHighlightText(tbody, q));
-        }
-      });
-
       /* Wave 4: Shared JSONL export helper (fdaiExportJsonl preferred, Blob fallback) */
       function ovExportJsonlSafe(rows, filename) {
         const list = Array.isArray(rows) ? rows : [];
@@ -407,18 +397,6 @@
           mode: "live",
         }));
         ovExportJsonlSafe(rows.length ? rows : [{ subscription: subScope, service_group: "미수집", amount: "미측정" }], `fdai-cost-spend-${subScope}.jsonl`);
-      });
-
-      /* W4-030: llm-cost table row keyboard accessibility */
-      document.getElementById("tbl-llm-models")?.addEventListener("keydown", (ev) => {
-        if (ev.key !== "Enter" && ev.key !== " ") return;
-        const tr = ev.target && ev.target.closest ? ev.target.closest("tbody tr:not(.empty-row)") : null;
-        if (!tr || ev.target.tagName === "BUTTON") return;
-        const btn = tr.querySelector("button[data-drawer-title]");
-        if (btn) {
-          ev.preventDefault();
-          btn.click();
-        }
       });
 
       /* W5-024: Operating Outcomes print view + activity log */
@@ -564,32 +542,6 @@
         if (window.fdaiShowToast) window.fdaiShowToast("구독별 비용 내역을 CSV로 내보냈습니다.");
       });
 
-      /* C100-033: LLM Cost T0/T1/T2 quick tier filter chips */
-      function applyLlmTierFilter(tier) {
-        const target = String(tier || "all").toUpperCase();
-        document.querySelectorAll("#ovLlmTierFilterGroup [data-llm-tier]").forEach((b) => {
-          const on = String(b.getAttribute("data-llm-tier") || "all").toUpperCase() === target;
-          b.classList.toggle("is-active", on);
-          b.setAttribute("aria-pressed", String(on));
-        });
-        const tbody = document.querySelector("#tbl-llm-models tbody");
-        if (!tbody) return;
-        let visible = 0;
-        tbody.querySelectorAll("tr:not(.empty-row)").forEach((tr) => {
-          const rowTier = String(tr.getAttribute("data-llm-tier") || "").toUpperCase();
-          const show = target === "ALL" || rowTier === target;
-          tr.hidden = !show;
-          if (show) visible += 1;
-        });
-        const emptyRow = tbody.querySelector('[data-empty-row="tbl-llm-models"]');
-        if (emptyRow) emptyRow.hidden = visible > 0;
-      }
-      document.querySelectorAll("#ovLlmTierFilterGroup [data-llm-tier]").forEach((btn) => {
-        btn.addEventListener("click", () => {
-          applyLlmTierFilter(btn.getAttribute("data-llm-tier") || "all");
-        });
-      });
-
       document.querySelectorAll("[data-cost-surface]").forEach((btn) => {
         btn.addEventListener("click", () => {
           const target = btn.getAttribute("data-cost-surface") || "overview";
@@ -642,7 +594,7 @@
         if (!useLive) {
           const notice = document.getElementById("ovLlmCsvNotice");
           if (notice) {
-            notice.textContent = "실측 LLM 계량 데이터가 없어 CSV를 생성할 수 없습니다 (예제 대체 금지).";
+            notice.textContent = ovLlmTx("내보낼 AI 호출 기록이 없습니다.", "There is no AI call record to export.");
             notice.hidden = false;
           }
           return;
@@ -658,7 +610,7 @@
             m.invocations != null ? m.invocations : 0,
             m.prompt_tokens != null ? m.prompt_tokens : 0,
             m.completion_tokens != null ? m.completion_tokens : 0,
-            m.cost_total_usd != null ? m.cost_total_usd : "",
+            ovLlmCostState(m.cost_total_usd, m.priced_invocations, m.invocations) === "unknown" ? "" : m.cost_total_usd,
             "internal_unit_prices_omitted",
           ]),
         ];
@@ -683,7 +635,7 @@
         }
         const notice = document.getElementById("ovLlmCsvNotice");
         if (notice) {
-          notice.textContent = `수식 주입 방어 CSV(${filename} · ${Math.max(0, rows.length - 1)}행 · 내부 단가 비노출) 준비 완료`;
+          notice.textContent = ovLlmTx(`CSV로 ${rows.length - 1}행을 내보냈습니다.`, `Exported ${rows.length - 1} rows as CSV.`);
           notice.setAttribute("data-csv-bytes", String(csv.length));
           notice.hidden = false;
         }

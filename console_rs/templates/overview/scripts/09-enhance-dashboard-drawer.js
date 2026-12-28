@@ -385,92 +385,6 @@
               }
               journeyActs.push({ label: "AI 모델 비용 상세 보기", href: "/overview/llm-cost" });
             }
-          } else if (panelId === "llm-cost") {
-            const ld = liveLlmData || {};
-            const models = Array.isArray(ld.models) ? ld.models : [];
-            const buckets = Array.isArray(ld.buckets) ? ld.buckets : [];
-            const cacheHit = typeof ld.prompt_cache_hit_rate === "number" ? `${ld.prompt_cache_hit_rate.toFixed(1)}%` : "미측정";
-            const t0Pct = typeof ld.t0_share_pct === "number" ? ld.t0_share_pct : 0;
-            const t1Pct = typeof ld.t1_share_pct === "number" ? ld.t1_share_pct : 0;
-            const t2Pct = typeof ld.t2_share_pct === "number" ? ld.t2_share_pct : 0;
-            const nonePct = typeof ld.untiered_share_pct === "number" ? ld.untiered_share_pct : 0;
-
-            const sTier = drSection("T0 · T1 · T2 호출 비중 및 캐시 효율", `총 ${fmtNum(ld.total_invocations)}회`);
-            sTier.appendChild(drBar([
-              { pct: t0Pct, color: "var(--sig-live)", label: `T0 무토큰 ${t0Pct.toFixed(1)}%` },
-              { pct: t1Pct, color: "var(--sig-auto)", label: `T1 경량 ${t1Pct.toFixed(1)}%` },
-              { pct: t2Pct, color: "var(--sig-human)", label: `T2 심층 ${t2Pct.toFixed(1)}%` },
-              ...(ld.untiered_invocations > 0 ? [{ pct: nonePct, color: "var(--cs-text-soft)", label: `등급 미지정 ${nonePct.toFixed(1)}%` }] : []),
-            ]));
-            const curMod = ovLlmRowOf(models, itemId);
-            const totCost = Number(ld.total_cost_usd || 0);
-            const shareCost = curMod && totCost > 0 ? `${((Number(curMod.cost_total_usd || 0) / totCost) * 100).toFixed(1)}%` : "-";
-            const llmRows = curMod
-              ? [
-                  ["입력 / 출력 토큰", `${fmtNum(curMod.prompt_tokens)} / ${fmtNum(curMod.completion_tokens)}`],
-                  ["호출당 평균 토큰", curMod.invocations > 0 ? `${Math.round(Number(curMod.total_tokens || 0) / curMod.invocations).toLocaleString()} tok` : "-"],
-                  ["전체 AI 비용 비중", `${fmtUsd(curMod.cost_total_usd)} (${shareCost})`],
-                  ["캐시 적중률 (모든 모델 합계)", cacheHit],
-                ]
-              : [
-                  ["T0 무토큰 처리", `${fmtNum(ld.t0_invocations)}회 (${fmtPct(ld.t0_share_pct)})`],
-                  ["T1 / T2 LLM 호출", `T1 ${fmtNum(ld.t1_invocations)}회 · T2 ${fmtNum(ld.t2_invocations)}회`],
-                  ...(ld.untiered_invocations > 0 ? [["등급 미지정 호출", `${fmtNum(ld.untiered_invocations)}회`]] : []),
-                  ["기간 총 AI 비용", `${fmtUsd(ld.total_cost_usd)} (${fmtNum(ld.total_tokens)} 토큰)`],
-                  ["프롬프트 캐시 적중률", cacheHit],
-                ];
-            sTier.appendChild(drStatGrid(llmRows));
-            rich.appendChild(sTier);
-
-            if (models.length) {
-              const sModList = drSection("활성 모델별 토큰 · 비용 분포", `${models.length}개 모델`);
-              const mList = createEl("div", "ov-dr-list");
-              models.slice(0, 4).forEach((m) => {
-                const tier = ovLlmTier(m);
-                const isT2 = tier.key === "T2";
-                const mCap = humanizeDrawerText(m.capability_id || "control_plane");
-                mList.appendChild(drItemLink({
-                  icon: isT2 ? "/azure-icons/ai-foundry.svg" : "/azure-icons/azure-openai.svg",
-                  title: `${m.model_key} (${tier.key === "NONE" ? tier.badge : tier.key})`,
-                  sub: `${mCap} · ${fmtNum(m.invocations)}회 · 입력 ${fmtNum(m.prompt_tokens)} / 출력 ${fmtNum(m.completion_tokens)} tok`,
-                  badge: fmtUsd(m.cost_total_usd),
-                  tone: tier.tone,
-                  href: "/settings/models",
-                }));
-              });
-              sModList.appendChild(mList);
-              rich.appendChild(sModList);
-            }
-
-            const peakBuckets = [...buckets]
-              .map((b) => ({
-                b,
-                tok: ovLlmBucket(b).tokens,
-                calls: ovLlmBucket(b).calls,
-              }))
-              .filter((x) => x.tok > 0 || x.calls > 0)
-              .sort((a, b) => b.tok - a.tok)
-              .slice(0, 3);
-            if (peakBuckets.length) {
-              const sPeak = drSection("토큰 소비 상위 구간 (Top 3)", `전체 ${buckets.length}구간`);
-              const pList = createEl("div", "ov-dr-list");
-              peakBuckets.forEach(({ b, tok, calls }) => {
-                const lbl = b.bucket_at ? ovHumanize.localClock(b.bucket_at) : String(b.label || "-");
-                pList.appendChild(drItemLink({
-                  icon: "/azure-icons/monitor.svg",
-                  title: `${lbl} · ${tok.toLocaleString()} 토큰`,
-                  sub: `T1 ${fmtNum(b.t1_invocations)}회 (${fmtNum(b.t1_tokens)} tok) · T2 ${fmtNum(b.t2_invocations)}회 (${fmtNum(b.t2_tokens)} tok)${b.untiered_invocations > 0 ? ` · 등급 미지정 ${fmtNum(b.untiered_invocations)}회 (${fmtNum(b.untiered_tokens)} tok)` : ""}`,
-                  badge: `${calls}회`,
-                  tone: Number(b.t2_invocations || 0) > 0 ? "human" : "live",
-                  href: ovBuildItemUrl("audit", itemId || ""),
-                }));
-              });
-              sPeak.appendChild(pList);
-              rich.appendChild(sPeak);
-            }
-
-            journeyActs.push({ label: "AI 모델 라우팅 · 예산 설정", href: "/settings/models" });
-            journeyActs.push({ label: "호출 감사 이력 확인", href: ovBuildItemUrl("audit", itemId || "") });
           }
 
           const dedupActs = [];
@@ -1212,7 +1126,7 @@
           return `[${panelTitle} · ${scopeLabel} · 보기: ${activeCostSurface}] 현재 관측 비용·예산 가드·유휴 절감 후보와 미수집 비용 원천 복구 우선순위를 정리해 줘.`;
         }
         if (panelId === "llm-cost") {
-          return `[${panelTitle} · ${ovPeriodLabelKo(activeLlmRange)} · ${scopeLabel}] T0/T1/T2 호출 비중과 모델 배포별 토큰 소비·비용 최적화 포인트를 분석해 줘.`;
+          return `[${panelTitle} · ${ovPeriodLabelKo(activeLlmRange)} · ${scopeLabel}] AI를 어디에 얼마나 썼는지, 비용을 줄일 방법이 있는지 설명해 줘.`;
         }
         if (selItem) {
           return `[${panelTitle} · ${scopeLabel} · 선택 항목: ${selItem}] 해당 항목의 발생 근거, 영향 범위, 권장 다음 조치를 설명해 줘.`;
@@ -1438,7 +1352,7 @@
         }
       });
       if (window.fdaiTableNav && typeof window.fdaiTableNav.attach === "function") {
-        ["tbl-cost-eff", "tbl-llm-models"].forEach((tid) => {
+        ["tbl-cost-eff"].forEach((tid) => {
           const el = document.getElementById(tid);
           if (el) window.fdaiTableNav.attach(el);
         });
@@ -1453,7 +1367,7 @@
       /* R085: Sync SVG & WebGL chart styles immediately on light <-> dark theme changes */
       (() => {
         const refreshThemeSvgs = () => {
-          ["ovScatterSvg", "ovOutcomeTrendSvg", "ovCostTrendSvg", "ovLlmTrendSvg"].forEach((id) => {
+          ["ovScatterSvg", "ovOutcomeTrendSvg", "ovCostTrendSvg"].forEach((id) => {
             clearSvgRenderSig(document.getElementById(id));
           });
           ovScatterGl.refreshPalette();

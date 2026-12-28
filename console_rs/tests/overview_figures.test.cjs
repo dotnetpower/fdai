@@ -153,7 +153,7 @@ test("a resource without a state has its own status and Back reopens the previou
 });
 
 test("rows that share one model each open their own usage", () => {
-  const { ovLlmRowId, ovLlmRowOf } = load(`${SCRIPTS}/07-apply-live-control-assurance.js`, "fdai-ov-llm-row", ["ovLlmRowId", "ovLlmRowOf"]);
+  const { ovLlmRowId, ovLlmRowOf } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmRowId", "ovLlmRowOf"]);
   const models = [
     { tier: "auto", model_key: "m", capability_id: "chat.intent", calls: 58, prompt_tokens: 188083 },
     { tier: "auto", model_key: "m", capability_id: "chat.generation", calls: 51, prompt_tokens: 174914 },
@@ -167,10 +167,41 @@ test("rows that share one model each open their own usage", () => {
 });
 
 test("a call without a recorded tier is never called T1, and its tokens stay in the trend", () => {
-  const { ovLlmTier, ovLlmBucket } = load(`${SCRIPTS}/07-apply-live-control-assurance.js`, "fdai-ov-llm-row", ["ovLlmTier", "ovLlmBucket"]);
+  const { ovLlmTier, ovLlmBucket } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmTier", "ovLlmBucket"]);
   assert.deepEqual(["T1", "t2", "auto", "", null].map((tier) => ovLlmTier({ tier }).key), ["T1", "T2", "NONE", "NONE", "NONE"]);
   const b = ovLlmBucket({ t1_tokens: 10, t1_invocations: 1, t2_tokens: 5, t2_invocations: 1, untiered_tokens: 379411, untiered_invocations: 110 });
   assert.equal(b.tokens, 379426);
   assert.equal(b.calls, 112);
   assert.equal(ovLlmBucket({}).tokens, 0);
+});
+
+test("a call without a price record never costs zero dollars", () => {
+  const { ovLlmCostState: state, ovLlmMoney: money } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmCostState", "ovLlmMoney"]);
+  assert.equal(state(null, 0, 110), "unknown");
+  assert.equal(state(0, undefined, 110), "unknown", "an older server sends 0 for calls without a price");
+  assert.equal(state(0.4, 58, 110), "partial");
+  assert.equal(state(0.4, 110, 110), "known");
+  assert.equal(state(0, 0, 0), "known", "no call at all costs nothing");
+  assert.equal(money(0, false), "$0");
+  assert.equal(money(0.0003, false), "$0.01 미만");
+  assert.equal(money(0.0003, false, true), "$0.0003");
+  assert.equal(money(1234.5, true), "$1,234.50");
+});
+
+test("the token chart covers the whole period and puts a call on its day in Seoul", () => {
+  const { ovLlmSlots: slots } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmSlots"], { Date });
+  const now = Date.parse("2026-11-04T03:00:00Z");
+  const days = slots([{ bucket_at: "2026-11-03T15:00:00Z", untiered_tokens: 7, untiered_invocations: 2, cost_usd: null, priced_invocations: 0 }], "7d", now);
+  assert.equal(days.length, 8);
+  assert.equal(days.at(-1).tokens, 7);
+  assert.equal(days.at(-1).cost, null, "an unknown cost stays unknown");
+  assert.equal(days.slice(0, -1).reduce((n, s) => n + s.calls, 0), 0);
+  assert.equal(slots([], "24h", now).length, 25);
+});
+
+test("unknown cells come last in both sort directions", () => {
+  const { ovCompareCells: cmp } = load(`${SCRIPTS}/13-paged-table.js`, "ov-paged-table", ["ovCompareCells"]);
+  const sorted = (dir) => [3, null, 20, 1].sort((a, b) => cmp(a, b, dir));
+  assert.deepEqual(sorted("ascending"), [1, 3, 20, null]);
+  assert.deepEqual(sorted("descending"), [20, 3, 1, null]);
 });

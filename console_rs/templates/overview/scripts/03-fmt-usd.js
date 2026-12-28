@@ -1084,38 +1084,7 @@
           setBadgeWithDot(sec.querySelector('[data-cost-pane="outcomes"] .card-head .cs-badge'), "cs-badge", stateLabel);
           sec.querySelectorAll('[data-cost-pane="outcomes"] .ov-fin-metric strong').forEach((s) => { s.textContent = stateLabel; });
         } else if (panelId === "llm-cost") {
-          const sec = document.querySelector('.panel-view[data-panel-id="llm-cost"]');
-          if (!sec) return;
-          liveLlmData = null;
-          const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
-          setInlineStatus(document.getElementById("ovLlmSourceBadge"), "auto", `출처: ${stateLabel}`);
-          const winEl = document.getElementById("ovLlmWindowText");
-          if (winEl) winEl.replaceChildren(document.createTextNode("기간: "), createEl("strong", "", `${activeLlmRange} (${stateLabel})`));
-          set("ovLlmChartTitle", `${activeLlmRange} T0/T1/T2 호출 절감 & 모델 토큰 추이 (${stateLabel})`);
-          setBadgeWithDot(document.getElementById("ovLlmTotalBadge"), "cs-badge", stateLabel);
-          set("ovLlmKpiT0", stateLabel);
-          set("ovLlmKpiCost", stateLabel);
-          set("ovLlmKpiCache", stateLabel);
-          const fb = sec.querySelector(".ov-fin-metrics .ov-fin-metric:nth-child(4) strong");
-          if (fb) fb.textContent = stateLabel;
-          set("ovLlmTierT0", stateLabel);
-          set("ovLlmTierT1", stateLabel);
-          set("ovLlmTierT2", stateLabel);
-          set("ovLlmTierNone", stateLabel);
-          sec.querySelectorAll("aside .ov-inspector-card:first-child .ov-bar-fill").forEach((b) => { b.style.width = "0%"; });
-          sec.querySelectorAll("aside .ov-inspector-card:nth-child(2) .insp-kv strong").forEach((s, idx) => {
-            if (idx < 3) s.textContent = stateLabel;
-          });
-          buildEmptySvgMessage(document.getElementById("ovLlmTrendSvg"), 680, 210, msg, "Live 모드에서는 예제 토큰 막대를 표시하지 않습니다.");
-          set("ovLlmTip", msg);
-          const tbody = sec.querySelector("#tbl-llm-models tbody");
-          if (tbody) {
-            const tr = createEl("tr", "empty-row");
-            const td = createEl("td", "", msg);
-            td.colSpan = 7;
-            tr.appendChild(td);
-            tbody.replaceChildren(tr);
-          }
+          resetLlmCost(msg, isWait);
         }
       }
 

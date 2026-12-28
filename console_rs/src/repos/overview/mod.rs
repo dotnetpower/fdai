@@ -64,3 +64,5 @@ pub use part3_outcomes::{
 
 #[cfg(test)]
 mod llm_cost_pg_tests;
+#[cfg(test)]
+mod outcomes_pg_tests;

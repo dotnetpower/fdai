@@ -493,3 +493,20 @@ test("every fixed sentence of the dashboard and of a chart point has an English 
   assert.ok(texts.length > 150);
   assert.deepEqual([...new Set(texts)].filter((text) => HANGUL.test(i18n.translate(text))), []);
 });
+
+test("the list screens of the overview write each Korean text next to its English text", () => {
+  for (const file of ["13-paged-table.js", "14-llm-cost.js"]) {
+    const source = fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+    // A text ends where its quote closes; a template may hold ${...} with quotes of its own.
+    const literal = /"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.|\$(?!\{)|\$\{(?:[^{}`]|`[^`]*`|\{[^{}]*\})*\})*`/g;
+    const all = [...source.matchAll(literal)];
+    const alone = all.filter((m, i) => {
+      // A template that calls a helper holds its own pairs, and `isEn ? "..." : "..."` names the English one first.
+      if (!HANGUL.test(m[0]) || /(?:Tx|Count)\(/.test(m[0]) || /isEn \? "[^"]*" : $/.test(source.slice(0, m.index))) return false;
+      const next = all[i + 1];
+      const between = next ? source.slice(m.index + m[0].length, next.index) : "";
+      return !next || HANGUL.test(next[0]) || !/^\s*(?:,|:|, en:)\s*$/.test(between);
+    });
+    assert.deepEqual(alone.map((m) => m[0]), [], file);
+  }
+});

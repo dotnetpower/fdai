@@ -19,6 +19,21 @@
   }
 
   const OVERVIEW_CATALOG = {
+    // AI model cost
+    "토큰 사용 추이": "Token use over time",
+    "처리 방식": "How it was handled",
+    "사용처와 예산": "Uses and budget",
+    "AI 모델 설정": "AI model settings",
+    "모델별 사용량": "Use by model",
+    "용도 · 모델": "Use · Model",
+    "호출 · 이벤트": "Calls · Events",
+    "입력 / 출력 토큰": "Input / output tokens",
+    "캐시 재사용": "Reused from cache",
+    "추정 비용": "Estimated cost",
+    "용도, 모델 검색": "Search use or model",
+    "AI 사용량 요약": "AI use summary",
+    "AI 비용을 줄이는 방법": "How AI cost is kept low",
+    "규칙으로 판정할 수 있는 이벤트는 AI 없이 처리합니다. 규칙으로 정하기 어려운 것만 가벼운 모델에 묻고, 그래도 모호하면 심층 분석 모델을 부릅니다.": "Events that rules can settle need no AI. Only unclear ones go to a light model, and to a deep analysis model when they stay unclear.",
     // Dashboard: work list, figures, bars, recommendations and the drawer of a chart point
     "지금 처리할 일": "Needs attention now",
     "장애 모두 보기": "All incidents",

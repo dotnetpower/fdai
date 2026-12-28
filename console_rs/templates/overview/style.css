@@ -2646,3 +2646,33 @@
     .ov-flow-step > small { font-size: 12px; color: var(--cs-text-soft); }
     .ov-flow time { padding-top: 5px; font-size: 12px; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
     /* </ov-dash-home> */
+
+    /* <ov-lists> Lists, bars and tables of the screens built on the shared parts */
+    .ov-share { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; gap: 4px 12px; padding: 7px 0; border-top: 1px solid var(--cs-hairline-soft); font-size: 13px; }
+    .ov-share:first-child { border-top: 0; }
+    .ov-share > span:first-child { min-width: 0; color: var(--cs-text-soft); overflow-wrap: anywhere; }
+    .ov-share > strong { font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+    .ov-share > .is-sec { color: var(--sig-sec-text); }
+    .ov-share > .is-sre { color: var(--sig-sre-text); }
+    .ov-share-rail { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: var(--cs-shade); overflow: hidden; }
+    .ov-share-rail > i { display: block; height: 100%; border-radius: 2px; }
+    .ov-table-tools { padding: 0 18px 10px; }
+    .ov-table-tools .fdai-col-picker-wrap { position: relative; }
+    .panel-view[data-parts] .fdai-copy-chip { white-space: nowrap; }
+    .ov-cell-sub { display: block; margin-top: 1px; padding-left: 24px; color: var(--cs-text-soft); font-size: 12px; font-weight: 400; }
+
+    .ov-llm-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 8px; color: var(--cs-text-soft); font-size: 12px; }
+    .ov-llm-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+    .ov-llm-legend i { width: 8px; height: 8px; border-radius: 2px; }
+    .ov-llm-legend > .is-end { margin-left: auto; font-variant-numeric: tabular-nums; }
+    .ov-llm-plot { display: flex; align-items: stretch; gap: 2px; height: 210px; border-top: 1px dashed var(--cs-hairline-soft); }
+    .ov-llm-bar { position: relative; display: flex; flex: 1 1 0; flex-direction: column; align-items: stretch; min-width: 0; padding: 0; border: 0; border-radius: 4px; background: none; color: var(--cs-text-soft); font: inherit; cursor: pointer; }
+    .ov-llm-bar:disabled { cursor: default; }
+    .ov-llm-bar:not(:disabled):hover { background: var(--cs-hover-tint); }
+    .ov-llm-bar:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -1px; }
+    .ov-llm-stack { display: flex; align-self: stretch; width: auto; flex: none; height: 187px; flex-direction: column; align-items: center; justify-content: flex-end; border-bottom: 1px solid var(--cs-hairline); }
+    .ov-llm-stack > i { flex: 0 0 auto; width: min(70%, 34px); border-radius: 2px; }
+    .ov-llm-bar > small { position: relative; height: 22px; font-size: 12px; line-height: 22px; white-space: nowrap; }
+    .ov-llm-bar > .cs-act-ico { display: none; }
+    .ov-llm-bar > small { align-self: center; width: 0; display: flex; justify-content: center; }
+    /* </ov-lists> */

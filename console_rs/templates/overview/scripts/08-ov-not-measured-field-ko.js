@@ -464,7 +464,6 @@
           document.querySelector('.panel-view[data-panel-id="control-assurance"] .ov-banner'),
           document.querySelector('.panel-view[data-panel-id="verticals"] .ov-evidence-bar'),
           document.querySelector('.panel-view[data-panel-id="cost-governance"] .ov-evidence-bar'),
-          document.querySelector('.panel-view[data-panel-id="llm-cost"] .ov-evidence-bar'),
         ].forEach((el) => ovShimmer.markStreaming(el, on));
       }
 
@@ -477,7 +476,7 @@
           if (now - lastIdleBadgePulseAt < 20000) return;
           lastIdleBadgePulseAt = now;
           const activeSec = document.querySelector(`.panel-view[data-panel-id="${panelId || resolveActivePanelId()}"]`);
-          const quietBadge = activeSec?.querySelector("[data-stream-badge], #ovResViewBadge, #ovOutRuleCountBadge, #ovLlmTotalBadge");
+          const quietBadge = activeSec?.querySelector("[data-stream-badge], #ovResViewBadge, #ovOutRuleCountBadge");
           if (quietBadge) ovShimmer.pulse(quietBadge, 900);
           return;
         }
@@ -536,9 +535,7 @@
           const firstCard = sec.querySelector('[data-cost-pane="overview"] .kanban-card, #tbl-cost-eff tbody tr:not(.empty-row)');
           if (firstCard) ovShimmer.bg(firstCard, 1050);
         } else if (activeId === "llm-cost") {
-          ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
-          ovShimmer.pulse(document.getElementById("ovLlmTotalBadge"), 1100);
-          ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"], section[aria-label*="토큰 추이"]'), 1100);
+          ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"]'), 1100);
           const firstRow = sec.querySelector("#tbl-llm-models tbody tr:not(.empty-row)");
           if (firstRow && isDataChange) ovShimmer.bg(firstRow, 1100);
         }

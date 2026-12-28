@@ -3437,8 +3437,7 @@ html.has-ut-engine .ov-tip:focus-within .ov-tip-pop {
   visibility: hidden !important;
   pointer-events: none !important;
 }
-html.has-ut-engine #scatterTip,
-html.has-ut-engine #ovLlmTip {
+html.has-ut-engine #scatterTip {
   display: none !important;
 }
 
