@@ -1323,6 +1323,19 @@ pub async fn handle_start_azure_update_dry_run(
     start_azure_update_inner(st, req, true).await
 }
 
+/// A preview without a subscription runs in the signed-in one. The job must name it, because the
+/// live update repeats the parameters of the job and is refused without a subscription. A live
+/// request never gets one here: it must say itself where it applies.
+fn needs_dry_run_subscription(req: &AzureDirectUpdateRequest) -> bool {
+    req.dry_run && req.subscription_id.as_deref().is_none_or(|s| s.trim().is_empty())
+}
+
+/// `None` when Azure CLI gives no usable answer: the update script then reports the sign-in problem.
+fn signed_in_subscription(az_answer: Result<String, String>) -> Option<String> {
+    let id = az_answer.ok()?;
+    validate_azure_subscription_id(id.trim()).ok().filter(|id| !id.is_empty())
+}
+
 async fn start_azure_update_inner(
     st: Arc<LifecycleHubState>,
     req: Request,
@@ -1343,6 +1356,10 @@ async fn start_azure_update_inner(
     // regardless of the client-supplied `dry_run` boolean.
     if force_dry_run {
         parsed_req.dry_run = true;
+    }
+    if needs_dry_run_subscription(&parsed_req) {
+        let signed_in = run_az_stdout(&["account", "show", "--query", "id", "-o", "tsv"], 15).await;
+        parsed_req.subscription_id = signed_in_subscription(signed_in);
     }
     let hub_url = resolve_https_release_hub_url(&st);
     let trusted_pk = st
