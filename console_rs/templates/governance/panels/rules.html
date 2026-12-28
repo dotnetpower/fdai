@@ -136,8 +136,38 @@
   </nav>
   <section class="gov-rules-wb" id="govRulesWorkbench" aria-label="운영 규칙 및 표준 기준 평가 관리 화면">
     <div class="cs-subrail-shell gov-rules-shell" id="govRulesShell" data-subrail-collapsed="false">
-      <aside class="cs-subrail" id="govRulesSideRail" aria-label="운영 규칙 세부 탐색 메뉴"></aside>
+      <aside class="cs-subrail" id="govRulesSideRail" aria-label="운영 규칙 세부 탐색 메뉴">
+        <div class="gov-boot-rail" aria-hidden="true">
+          <span class="cs-skeleton gov-skel-line" style="width:62%"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+          <span class="cs-skeleton gov-skel-line"></span>
+        </div>
+      </aside>
       <div class="gov-center-card">
+        <div class="gov-boot-skeleton" id="govRulesBootSkeleton">
+          <span class="cs-sr-only" role="status">불러오는 중</span>
+          <span class="cs-skeleton gov-skel-line" style="width:28%" aria-hidden="true"></span>
+          <div class="gov-boot-tiles" aria-hidden="true">
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+          </div>
+          <div class="gov-boot-rows" aria-hidden="true">
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+          </div>
+        </div>
         <div id="govRulesOverviewPane" class="gov-overview-pane" hidden>
           <div class="gov-overview-head">
             <div>
@@ -473,6 +503,22 @@
             <p class="card-desc">탭 선택 시 최신 Azure Advisor 권장사항과 워크로드 평가를 불러옵니다.</p>
           </div>
           <span class="cs-badge tone-neutral">불러오는 중...</span>
+        </div>
+        <div class="gov-boot-skeleton" data-adv-rules-skeleton aria-hidden="true">
+          <div class="gov-boot-tiles">
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+          </div>
+          <div class="gov-boot-rows">
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+            <span class="cs-skeleton"></span>
+          </div>
         </div>
       </div>
       </div>

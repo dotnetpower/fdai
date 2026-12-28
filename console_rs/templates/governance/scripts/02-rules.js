@@ -21,6 +21,9 @@
     let rulesRequestedQuery = "";
     let rulesLoadedQuery = "";
     let rulesLiveStatusText = "";
+    // True once the rule list has answered or failed. Until then nothing may read as "not measured".
+    let rulesLiveSettled = false;
+    const rulesListPending = () => rulesInfLoading || !rulesLiveSettled;
 
     function clearRuleInspector(titleText, summaryText) {
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
@@ -156,6 +159,7 @@
         if (cntDis) cntDis.textContent = "-";
         if (railSec) railSec.textContent = "-";
         if (railSubShield) railSubShield.textContent = subShieldLoadedCnt > 0 ? String(subShieldLoadedCnt) : "-";
+        window.__renderGovRulesVisualSummary?.();
         return;
       }
       const useLiveCounts = rulesLiveTotal != null && rulesLiveMandatoryTotal != null;
@@ -1284,6 +1288,15 @@
         renderActiveFilterBar("govRuleActiveFilters", chips, () => document.getElementById("govRuleReset")?.click());
       }
 
+      const listPending = !filtered.length && rulesListPending();
+      tbody.setAttribute("aria-busy", String(listPending));
+      if (listPending) {
+        govFillSkeletonRows(tbody, 7);
+        if (!RULES.length && ruleListOwnsInspector()) {
+          clearRuleInspector("선택된 규칙 없음", rulesLiveStatusText);
+        }
+        return;
+      }
       if (!filtered.length) {
         clearEl(tbody);
         const tr = mkEl("tr");

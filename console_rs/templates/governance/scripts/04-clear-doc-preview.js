@@ -622,6 +622,7 @@
       window.__govMandatoryMonitoring?.loadCount();
       const list = Array.isArray(payload?.rules) ? payload.rules : (Array.isArray(payload?.items) ? payload.items : []);
       rulesLiveStatusText = "";
+      rulesLiveSettled = true;
       const mapped = list.map((raw) => {
         const id = String(raw.id || raw.rule_id || "RULE-UNKNOWN");
         const sev = normalizeSeverityLabel(raw.severity || "medium");
@@ -815,7 +816,8 @@
         bar.hidden = true;
         return;
       }
-      bar.hidden = false;
+      // The first page has its own placeholder rows, so there is nothing to add to yet.
+      bar.hidden = rulesInfLoading && !RULES.length;
       if (info) {
         info.textContent = rulesInfLoading
           ? `규칙 추가 불러오는 중… (현재 ${RULES.length.toLocaleString("ko-KR")} / ${rulesLiveFilteredTotal.toLocaleString("ko-KR")}건)`
@@ -916,6 +918,7 @@
         if (seq === rulesReqSeq) {
           rulesInfLoading = false;
           updateRulesInfiniteBar();
+          renderRulesTable();
         }
         return;
       }
@@ -934,6 +937,7 @@
         if (activeGovernancePanelId() === "rules") await applyUrlStateToActivePanel(window.FdaiUrlState?.get() || {}, true, { fromRulesPage: true });
       } else {
         updateRulesInfiniteBar();
+        renderRulesTable();
       }
     }
 
