@@ -30,7 +30,8 @@ use fdai_domain_core::higher_order_monitor::{
 };
 use fdai_domain_core::temporal_causal::{MetricTimeSeries, TelemetryPoint};
 use fdai_domain_core::subscription_security_shield::{
-    evaluate_security_invariants, evaluate_subscription_defense, simulate_counterfactual_compromise,
+    beyond_accounts, evaluate_security_invariants, evaluate_subscription_defense, simulate_counterfactual_compromise,
+    ACCOUNT_ALERT_KEY_PREFIX,
     SecurityInvariantDsl, ROUTE_ATTACK_PATH_ALERT, ROUTE_POSTURE_DIGEST_DAILY,
     SHADOW_AUTONOMY_MODE, TRUST_TIER_A2_OPERATIONAL_ALERT, TRUST_TIER_A4_DIGEST,
 };
@@ -189,6 +190,35 @@ impl SubscriptionShieldGatewayState {
             );
         }
     }
+}
+
+/// The alerts people would receive for the findings of a series of polls, first delivery only.
+#[cfg(test)]
+pub(crate) fn alerts_of_signals_for_test(
+    polls: Vec<(i64, Vec<fdai_contracts::subscription_security::SecurityActivitySignal>)>,
+) -> Vec<(fdai_contracts::subscription_security::AttackPathSeverity, String)> {
+    let state = SubscriptionShieldGatewayState::new(None);
+    let mut out = Vec::new();
+    for (now, signals) in polls {
+        let mut snapshot = SubscriptionSecuritySnapshot::new("00000000-0000-4000-8000-000000000001", now);
+        snapshot.activity_signals = signals;
+        // Without any resource nothing is judged.
+        snapshot.nodes.push(fdai_contracts::subscription_security::SecurityNode::hardened_default(
+            "vm-app-01",
+            fdai_contracts::subscription_security::SecurityNodeKind::ComputeWorkload,
+            "Microsoft.Compute/virtualMachines",
+            "rg-app",
+            "vm-app-01",
+        ));
+        let answer = evaluate_and_record(&state, snapshot, None).expect("evaluation");
+        out.extend(
+            answer.assessment.notifications.into_iter()
+                // The invented polls are hours apart; the silence between them is not part of the test.
+                .filter(|n| n.should_deliver_now && !n.title_en.contains("[SILENT-LOSS]"))
+                .map(|n| (n.severity, format!("{} | {}", n.title_en, n.body_en))),
+        );
+    }
+    out
 }
 
 #[cfg(test)]

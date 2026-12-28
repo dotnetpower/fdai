@@ -6,7 +6,7 @@
 
 use fdai_http_runtime::serde_json::Value;
 
-use super::{AZURE_GRAPH_BASE_URL, AZURE_LOG_ANALYTICS_BASE_URL, MAX_MULTI_SURFACE_SIGNALS};
+use super::{AZURE_GRAPH_BASE_URL, AZURE_LOG_ANALYTICS_BASE_URL, MAX_TELEMETRY_ROWS};
 
 /// Fail-closed Microsoft Graph base URL allowlist (SSRF defense).
 pub fn validate_graph_base_url(
@@ -298,7 +298,7 @@ pub fn normalize_telemetry_rows(payload: &Value) -> Vec<Value> {
                     }
                 }
                 out.push(Value::Object(obj));
-                if out.len() >= MAX_MULTI_SURFACE_SIGNALS {
+                if out.len() >= MAX_TELEMETRY_ROWS {
                     return out;
                 }
             }
@@ -308,11 +308,11 @@ pub fn normalize_telemetry_rows(payload: &Value) -> Vec<Value> {
 
     for key in ["value", "data", "rows", "signInLogs", "auditLogs", "alerts", "events"] {
         if let Some(arr) = payload.get(key).and_then(Value::as_array) {
-            return arr.iter().take(MAX_MULTI_SURFACE_SIGNALS).cloned().collect();
+            return arr.iter().take(MAX_TELEMETRY_ROWS).cloned().collect();
         }
     }
     if let Some(arr) = payload.as_array() {
-        return arr.iter().take(MAX_MULTI_SURFACE_SIGNALS).cloned().collect();
+        return arr.iter().take(MAX_TELEMETRY_ROWS).cloned().collect();
     }
     Vec::new()
 }

@@ -1287,6 +1287,11 @@ pub(super) fn evaluate_and_record(
     let switched_off = crate::rule_switches::switched_off();
     snapshot.switched_off_signatures.extend(switched_off.iter().cloned());
 
+    // Findings about accounts have alerts of their own; the general rules see them only when the same
+    // account also acted outside the directory.
+    let judged_in_general = beyond_accounts(&snapshot.activity_signals);
+    let all_signals = std::mem::replace(&mut snapshot.activity_signals, judged_in_general);
+
     let mut novelty_obs = Vec::new();
     let mut sensor_hbs = Vec::new();
     if let Ok(mut guard) = state.ledger.write() {
@@ -1329,7 +1334,9 @@ pub(super) fn evaluate_and_record(
         }
     }
 
+    let judged_in_general = std::mem::replace(&mut snapshot.activity_signals, all_signals);
     let mut assessment = evaluate_subscription_defense(&snapshot);
+    let all_signals = std::mem::replace(&mut snapshot.activity_signals, judged_in_general);
     let invariant_dsl = SecurityInvariantDsl::default();
     let mut invariant_records = evaluate_security_invariants(&invariant_dsl, &snapshot);
     invariant_records.retain(|record| !switched_off.contains(&record.invariant_id));
@@ -1351,6 +1358,7 @@ pub(super) fn evaluate_and_record(
         let dyn_alerts = guard.dynamic_rules.evaluate_against_snapshot(&snapshot);
         assessment.notifications.extend(dyn_alerts);
     }
+    snapshot.activity_signals = all_signals;
     assessment.notifications.retain(|alert| {
         !crate::rule_switches::raised_by_switched_off_rule(&alert.title_en, &switched_off)
     });
@@ -1498,7 +1506,12 @@ pub(super) fn evaluate_and_record(
                 AttackPathSeverity::Low => "low",
             };
             crate::realtime_admin_alert_bridge::AdminAlertSignal {
-                dedup_key: format!("{}:{}", snapshot.subscription_id, n.dedup_key),
+                // Every subscription reports the same tenant; its account alerts share one key.
+                dedup_key: if n.dedup_key.starts_with(ACCOUNT_ALERT_KEY_PREFIX) {
+                    n.dedup_key.clone()
+                } else {
+                    format!("{}:{}", snapshot.subscription_id, n.dedup_key)
+                },
                 source: String::from("subscription_shield"),
                 severity: String::from(sev),
                 scope: snapshot.subscription_id.clone(),

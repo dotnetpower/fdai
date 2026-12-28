@@ -51,7 +51,15 @@ pub mod m365_audit_detector;
 pub use m365_audit_detector::{
     evaluate_m365_audit_csv, evaluate_m365_audit_records, evaluate_m365_audit_rows,
     is_m365_audit_headers, is_suspicious_temp_secret_name, parse_m365_audit_record_from_json,
+    quiet_directory_rows,
     EphemeralSecretWindow, M365AuditDetectionReport, M365AuditDetectionSummary, M365AuditRecord,
+};
+pub mod account_alerts;
+pub use account_alerts::{beyond_accounts, is_account_signal, ACCOUNT_ALERT_KEY_PREFIX};
+pub mod identity_attack_chain;
+pub use identity_attack_chain::{
+    attach_to_incidents, IdentityContext, IdentityHistory, IdentityIncident, IdentityReport,
+    IDENTITY_INCIDENT_NODE_PREFIX,
 };
 pub mod cross_plane_correlator;
 pub use cross_plane_correlator::{

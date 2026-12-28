@@ -406,10 +406,14 @@ async fn graph_signin_pagination_correlates_cross_page_spray_and_blocks_ssrf_nex
         )
         .route(
             "/v1.0/auditLogs/signIns",
-            get(move || {
+            get(move |fdai_http_runtime::axum::extract::RawQuery(query): fdai_http_runtime::axum::extract::RawQuery| {
                 let hits = Arc::clone(&hits_clone);
                 let b = base_for_route.clone();
                 async move {
+                    // The separate read for events that came late asks for larger pages.
+                    if query.is_some_and(|q| q.contains("$top=999") || q.contains("%24top=999")) {
+                        return Json(json!({ "value": [] }));
+                    }
                     let n = hits.fetch_add(1, Ordering::SeqCst);
                     if n == 0 {
                         Json(json!({
