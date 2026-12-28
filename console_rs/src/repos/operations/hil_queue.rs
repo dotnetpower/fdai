@@ -29,7 +29,8 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                   AND (value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
                  THEN 'true' ELSE 'false' \
                END \
-               FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 60";
+               FROM state_kv WHERE key LIKE 'hil_park:%' \
+               ORDER BY (COALESCE(value->>'status', 'pending') = 'pending') DESC, updated_at DESC LIMIT 80";
     let dec_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM state_kv WHERE key LIKE 'console_v1:operations:hil_decision:%' \
@@ -39,11 +40,16 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                      COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', '') \
                      FROM audit_log WHERE action_kind LIKE 'hil.%' OR action_kind LIKE 'approval%' \
                      ORDER BY seq DESC LIMIT 120";
-    let (Ok(cnt_res), Ok(res), dec_res, audit_res) = tokio::join!(
+    // Var opens a limited number of questions. The rest wait in its memory until there is room.
+    let waiting_sql = "SELECT count(*), \
+                       count(*) FILTER (WHERE value->'request'->>'mode' = 'enforce') \
+                       FROM agent_state WHERE agent = 'Var' AND starts_with(key, 'ask:')";
+    let (Ok(cnt_res), Ok(res), dec_res, audit_res, waiting_res) = tokio::join!(
         db.query_single_readonly(cnt_sql),
         db.query_single_readonly(sql),
         db.query_single_readonly(dec_sql),
         db.query_single_readonly(audit_sql),
+        db.query_single_readonly(waiting_sql),
     ) else {
         return db.not_measured(
             "operations",
@@ -180,6 +186,12 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         })
         .collect();
 
+    // An unreadable count stays null, because zero would say that nothing waits.
+    let waiting = waiting_res.ok().and_then(|found| {
+        let row = found.rows.first()?;
+        Some(json!({"total": cell_i64(row, 0)?, "real": cell_i64(row, 1)?}))
+    });
+
     let private_aks = crate::repos::private_aks::fetch_private_aks_proposals(db).await;
 
     json!({
@@ -188,6 +200,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         "total_count": total_count,
         "pending_count": pending_count,
         "count": items.len(),
+        "waiting_questions": waiting,
         "items": items,
         "private_aks_proposals": private_aks,
     })

@@ -1,33 +1,39 @@
-          <section class="panel-view" data-panel-id="change-calendar" data-hub-root="change-requests" data-panel-title="변경 캘린더 · 동결 일정" data-panel-summary="유지보수·동결·차단 일정, 리소스 충돌 및 미승인 외부 변경 탐지" hidden>
-            <section class="split-2to1" aria-label="변경 캘린더 및 미승인 변경 탐지">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">변경 캘린더 · 동결 · 차단 일정</h3>
-                    <p class="card-sub">예정된 변경 일정, 동결·차단 기간, 진행 중인 주요 장애(SEV-1/2)를 한 타임라인에서 교차 확인합니다.</p>
-                  </div>
-                  <div class="toolbar-inline">
-                    <span class="cs-badge tone-neutral" id="chgConflictSummaryBadge" aria-live="polite"><span class="cs-dot"></span>충돌 미수집</span>
-                    <span class="cs-badge tone-neutral" id="chgCalStatusBadge"><span class="cs-dot"></span>데이터 대기 중</span>
-                  </div>
-                </div>
-                <div id="chgCalWindowsBody" style="display:grid;gap:8px;margin-top:8px;">
-                  <div class="insp-card">
-                    <div class="insp-title">변경 허용 일정 상태</div>
-                    <p class="card-sub">변경 캘린더 데이터가 수집되면 유지보수·동결·차단 일정 목록이 자동으로 표시됩니다.</p>
-                  </div>
+          <section class="panel-view" data-parts data-panel-id="change-calendar" data-hub-root="change-requests" data-panel-title="변경 캘린더" data-panel-summary="변경할 수 있는 때와 없는 때, 요청 없이 바뀐 리소스를 확인합니다" hidden>
+            <div id="chgCalFigures" class="fp-figures" role="group" aria-label="변경 일정 요약"></div>
+            <section class="fp-card" aria-label="변경 캘린더">
+              <div class="fp-card-head"><h3>변경 캘린더 · 동결 · 차단 일정</h3>
+                <div class="chg-month-nav" role="group" aria-label="달 이동">
+                  <button type="button" class="cs-btn" data-chg-month="-1" aria-label="이전 달" data-action-surface="none">‹</button>
+                  <strong id="chgMonthName" aria-live="polite"></strong>
+                  <button type="button" class="cs-btn" data-chg-month="1" aria-label="다음 달" data-action-surface="none">›</button>
+                  <button type="button" class="cs-btn" data-chg-month="0" data-action-surface="none">이번 달</button>
                 </div>
               </div>
-              <aside class="surface-card" aria-label="미승인 외부 변경 탐지">
-                <div class="card-head"><h3 class="card-title">미승인 변경 탐지 (외부 직접 변경)</h3></div>
-                <p class="card-sub">클라우드 리소스 변경 이력과 승인된 변경 요청을 대조해 포털·CLI 직접 변경을 자동 식별합니다.</p>
-                <div id="chgUnauthBody" style="display:grid;gap:6px;margin-top:8px;">
-                  <div class="insp-kv"><span>탐지 상태</span><span class="cs-badge tone-neutral" id="chgUnauthBadge">데이터 대기 중</span></div>
+              <div class="fp-card-body">
+                <div class="chg-month" id="chgMonth"></div>
+                <p class="chg-legend" id="chgLegend"><span class="tone-live">점검 기간</span><span class="tone-sre">동결</span><span class="tone-sec">차단</span><span class="tone-human">변경 요청</span></p>
+                <div class="fp-chips" role="group" aria-label="일정 보기">
+                  <button type="button" class="fp-chip" aria-pressed="true" data-chg-window="open">지금 · 예정</button>
+                  <button type="button" class="fp-chip" aria-pressed="false" data-chg-window="past">지난 일정</button>
+                  <button type="button" class="fp-chip" aria-pressed="false" data-chg-window="all">전체</button>
                 </div>
-                <div style="display:grid;gap:6px;margin-top:8px;">
-                  <a class="insp-action-item" href="/operations/configuration-baselines" data-action-surface="navigate"><span>설정 기준선 · 이탈 점검</span></a>
-                  <a class="insp-action-item" href="/operations/incidents" data-action-surface="navigate"><span>진행 장애 · 변경 연관 확인</span></a>
+                <div id="chgCalState"></div>
+                <div class="ops-rows" id="chgCalTableWrap" hidden>
+                  <table class="cs-table" id="chgCalTable" aria-label="점검 · 동결 일정 목록">
+                    <thead><tr><th scope="col">일정 · 대상</th><th scope="col">종류</th><th scope="col">시작</th><th scope="col">끝</th><th scope="col">상태</th></tr></thead>
+                    <tbody id="chgCalWindowsBody"></tbody>
+                  </table>
                 </div>
-              </aside>
+              </div>
+            </section>
+            <section class="fp-card" id="chgUnauthCard" aria-label="요청 없이 바뀐 리소스">
+              <div class="fp-card-head"><h3>요청 없이 바뀐 리소스</h3><span class="fp-count" id="chgUnauthCount" role="status"></span></div>
+              <div class="fp-card-body">
+                <div id="chgUnauthBody"></div>
+                <div class="fp-toolbar">
+                  <a class="cs-btn" href="/operations/configuration-baselines" data-action-surface="navigate">설정 기준</a>
+                  <a class="cs-btn" href="/operations/incidents" data-action-surface="navigate">장애</a>
+                </div>
+              </div>
             </section>
           </section>

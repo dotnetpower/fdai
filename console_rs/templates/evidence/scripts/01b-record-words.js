@@ -147,6 +147,7 @@
       scripted: ["정해진 절차로 되돌리기", "Undo by a prepared procedure"],
       pr_revert: ["변경 요청(PR) 되돌리기", "Revert the pull request"],
       snapshot_restore: ["저장해 둔 상태로 복원", "Restore a snapshot"],
+      pitr: ["지정한 시점으로 복원", "Restore to a point in time"],
       state_forward_only: ["되돌릴 수 없음, 새 변경으로만 고침", "Cannot be undone, only fixed by a new change"]
     };
 

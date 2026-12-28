@@ -1,51 +1,62 @@
-          <section class="panel-view" data-panel-id="change-requests" data-hub-root="change-requests" data-panel-title="변경 요청 관리" data-panel-summary="표준·일반·긴급 변경 생애주기, 규칙 기반 5대 안전 게이트, 배포 검증 및 자동 롤백" hidden>
-            <section class="split-2to1" aria-label="변경 요청 목록 및 5대 게이트 검증">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">변경 요청 관리</h3>
-                    <p class="card-sub">규칙 기반 5대 안전 게이트(정책 사전 검증 · 설정 이탈 · 영향 범위 · 변경 동결 충돌 · 진행 장애 보류) 확인 결과와 7대 안전장치를 확인합니다.</p>
+          <section class="panel-view" data-parts data-panel-id="change-requests" data-hub-root="change-requests" data-panel-title="변경 관리" data-panel-summary="언제 무엇이 바뀌는지와 변경 전 안전 점검을 확인합니다" hidden>
+            <div id="chgFigures" class="fp-figures" role="group" aria-label="변경 요청 요약"></div>
+            <section class="fp-card" aria-label="변경 요청 목록">
+              <div class="fp-card-head"><h3>변경 요청 관리</h3><span class="fp-count" id="chgReqCount" role="status"></span></div>
+              <div class="fp-card-body">
+                <div class="ops-list-tools">
+                  <div class="fp-toolbar">
+                    <div class="search-wrap">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" maxlength="200" autocomplete="off" spellcheck="false" placeholder="변경 내용, 대상 검색" aria-label="변경 요청 검색" id="chgSearchInput">
+                    </div>
+                    <button type="button" class="cs-btn is-end" id="chgCopyMdBtn" data-no-float-open="true" data-action-surface="copy">요약 복사</button>
+                    <details class="ops-inc-more-menu">
+                      <summary class="cs-btn" aria-label="변경 요청 추가 작업" title="내보내기, 인쇄, 체크리스트">⋯</summary>
+                      <div class="ops-inc-more-pop" role="menu">
+                        <button type="button" class="ops-inc-more-item" role="menuitem" id="chgExportCsvBtn" title="CSV 파일로 내보내기" data-no-float-open="true" data-action-surface="download">CSV</button>
+                        <button type="button" class="ops-inc-more-item" role="menuitem" id="chgExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL</button>
+                        <button type="button" class="ops-inc-more-item" role="menuitem" id="chgPrintViewBtn" data-no-float-open="true" data-action-surface="none">인쇄</button>
+                        <button type="button" class="ops-inc-more-item" role="menuitem" id="chgChecklistBtn" data-no-float-open="true" data-action-surface="none">체크리스트 추가</button>
+                      </div>
+                    </details>
                   </div>
-                  <div class="toolbar-inline" style="flex-wrap:wrap;gap:6px">
-                    <span class="cs-badge tone-neutral" id="chgReqStatusBadge"><span class="cs-dot"></span>데이터 대기 중</span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgCopyMdBtn" data-no-float-open="true" data-action-surface="copy">요약 복사</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgExportCsvBtn" title="CSV 파일로 내보내기" data-no-float-open="true" data-action-surface="download">CSV</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">JSONL</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgPrintViewBtn" data-no-float-open="true" data-action-surface="none">인쇄</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgChecklistBtn" data-no-float-open="true" data-action-surface="none">체크리스트 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="chgDryRunBtn" data-action-surface="none">5대 안전 게이트 사전 검증</button>
+                  <div class="fp-chips" id="chgTypeFilterChips" role="group" aria-label="변경 유형 필터">
+                    <button type="button" class="fp-chip" aria-pressed="true" data-chg-type="all">전체</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-chg-type="standard">표준</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-chg-type="normal">일반</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-chg-type="emergency">긴급</button>
+                  </div>
+                  <div class="fp-chips" role="group" aria-label="진행 단계 필터">
+                    <button type="button" class="fp-chip" aria-pressed="true" data-chg-stage="all">모든 단계</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-chg-stage="open">진행 전</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-chg-stage="run">진행 중</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-chg-stage="done">끝남</button>
                   </div>
                 </div>
-                <div class="wb-filter-chips" id="chgTypeFilterChips" role="group" aria-label="변경 유형 필터" style="margin-top:8px;">
-                  <button type="button" class="wb-chip is-active" aria-pressed="true" data-chg-type="all">전체</button>
-                  <button type="button" class="wb-chip" aria-pressed="false" data-chg-type="standard">표준</button>
-                  <button type="button" class="wb-chip" aria-pressed="false" data-chg-type="normal">일반</button>
-                  <button type="button" class="wb-chip" aria-pressed="false" data-chg-type="emergency">긴급</button>
+                <div id="chgReqState"></div>
+                <div class="ops-rows" id="chgReqTableWrap" hidden>
+                  <table class="cs-table" id="chgReqTable" aria-label="변경 요청 목록">
+                    <thead><tr><th scope="col">변경 · 대상</th><th scope="col">유형</th><th scope="col">단계</th><th scope="col">예정 시각</th><th scope="col">위험도</th></tr></thead>
+                    <tbody id="chgReqListBody"></tbody>
+                  </table>
                 </div>
-                <div id="chgReqListBody" style="display:grid;gap:8px;margin-top:8px;">
-                  <div class="insp-card">
-                    <div class="insp-title">운영 데이터 연결 상태</div>
-                    <p class="card-sub">변경 요청 이력이 연결되면 등록된 변경 요청이 자동 표시됩니다. 수집되지 않은 상태는 0으로 대체하지 않고 대기 상태로 유지합니다.</p>
-                  </div>
+                <div id="chgReqPager"></div>
+              </div>
+            </section>
+            <section class="fp-card" aria-label="변경 전 안전 점검">
+              <div class="fp-card-head"><h3>변경 전 안전 점검 5가지</h3><button type="button" class="cs-btn" id="chgDryRunBtn" title="예시 값으로만 점검합니다. 저장하거나 바꾸는 것은 없습니다." data-no-float-open="true" data-action-surface="none">예시로 점검해 보기</button></div>
+              <div class="fp-card-body">
+                <div class="ops-notice" id="chgDryRunResultBox" role="status" hidden>
+                  <strong id="chgDryRunSaid"></strong>
+                  <p><button type="button" class="cs-btn is-quiet" id="chgDryRunCopyBtn" data-no-float-open="true" data-action-surface="copy">결과 복사</button></p>
+                </div>
+                <ol class="chg-gates" id="chgGateList"></ol>
+                <p class="chg-note">가장 위험한 A4 등급 변경은 항상 거부합니다. 변경한 뒤에는 Heimdall이 상태를 확인하고, 나빠지면 Vidar가 되돌립니다.</p>
+                <div class="fp-toolbar">
+                  <a class="cs-btn" href="/operations/hil-queue" data-action-surface="navigate">승인 요청</a>
+                  <a class="cs-btn" href="/governance/change-policies" data-action-surface="navigate">변경 정책</a>
+                  <a class="cs-btn" href="/governance/blast-radius" data-action-surface="navigate">변경 영향</a>
                 </div>
               </div>
-              <aside class="surface-card" aria-label="변경 안전 요약 및 5대 게이트">
-                <div class="card-head"><h3 class="card-title">변경 안전 게이트 · 관련 화면</h3></div>
-                <div class="insp-kv"><span>연결 상태</span><span class="cs-badge tone-neutral" id="chgReqSideStatus"><span class="cs-dot"></span>데이터 대기 중</span></div>
-                <div class="insp-kv"><span>승인 · 위험 정책</span><strong>A4 등급은 자동 거부</strong></div>
-                <div class="insp-kv"><span>효과 확인 · 이력</span><strong>Heimdall → Vidar · 운영 이력 (Saga)</strong></div>
-                <div id="chgDryRunResultBox" class="insp-card" hidden>
-                  <div class="ops-tile-head" style="align-items:center;gap:8px;">
-                    <div class="insp-title" style="margin:0;">최근 5대 안전 게이트 사전 검증 결과</div>
-                    <button type="button" class="cs-btn cs-btn-sm" id="chgDryRunCopyBtn" data-no-float-open="true" data-action-surface="copy">결과 복사</button>
-                  </div>
-                  <pre id="chgDryRunResultPre" class="cs-code-pre ed-hl" data-code-lang="json" data-code-title="사전 검증 결과" style="margin:6px 0 0;"></pre>
-                </div>
-                <div style="display:grid;gap:6px;margin-top:8px;">
-                  <a class="insp-action-item" href="/operations/hil-queue" data-action-surface="navigate"><span>승인 대기함 (담당자 승인)</span></a>
-                  <a class="insp-action-item" href="/governance/change-policies" data-action-surface="navigate"><span>변경 정책 · 동결 일정 · 표준 목록</span></a>
-                  <a class="insp-action-item" href="/governance/blast-radius" data-action-surface="navigate"><span>변경 영향 범위 분석</span></a>
-                </div>
-              </aside>
             </section>
           </section>

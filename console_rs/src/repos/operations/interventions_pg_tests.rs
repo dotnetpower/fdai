@@ -90,3 +90,38 @@ async fn a_recorded_intervention_changes_what_the_incident_list_shows() {
     assert_eq!(open["approval_id"], asked["approval_id"], "{queue}");
     assert_eq!(open["submitter_oid"], "person-1", "{queue}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_queue_counts_the_questions_that_still_wait_behind_it() {
+    let graph = TestGraph::create("hil_waiting", &[], &[]).await;
+    graph
+        .run(
+            "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, \
+               updated_at timestamptz NOT NULL DEFAULT now()); \
+             CREATE TABLE audit_log (seq bigint, correlation_id text, action_kind text, entry jsonb); \
+             INSERT INTO state_kv SELECT 'hil_park:done-' || n, '{\"status\": \"resolved\"}', now() \
+               FROM generate_series(1, 90) n; \
+             INSERT INTO state_kv VALUES ('hil_park:old', \
+               '{\"approval_id\": \"old\", \"status\": \"pending\"}', now() - interval '20 hours')",
+        )
+        .await;
+    let unread = fetch_hil_queue(&graph.db).await;
+    graph
+        .run(
+            "CREATE TABLE agent_state (agent text, key text, value jsonb); \
+             INSERT INTO agent_state VALUES \
+               ('Var', 'ask:1', '{\"rank\": 0, \"request\": {\"mode\": \"enforce\"}}'), \
+               ('Var', 'ask:2', '{\"rank\": 4, \"request\": {\"mode\": \"shadow\"}}'), \
+               ('Var', 'open:3', '{\"mode\": \"enforce\"}'), \
+               ('Thor', 'ask:4', '{}')",
+        )
+        .await;
+    let queue = fetch_hil_queue(&graph.db).await;
+    graph.remove().await;
+
+    assert_eq!(unread["measurement_status"], "measured", "{unread}");
+    assert!(unread["waiting_questions"].is_null(), "an unread count is not zero: {unread}");
+    assert_eq!(queue["waiting_questions"], json!({"total": 2, "real": 1}));
+    assert_eq!(queue["items"][0]["approval_id"], "old", "finished requests hide no open one");
+}

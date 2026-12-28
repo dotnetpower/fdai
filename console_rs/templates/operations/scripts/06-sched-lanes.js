@@ -1084,7 +1084,9 @@
           hilTotalCountFromDb = null;
           replaceArray(HIL_ITEMS, []);
           selectedHilId = "";
-          hilUnreadReason = msg;
+          hilWaiting = null;
+          // Waiting for the first answer is not a failure.
+          hilUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg || "unread";
           renderHilQueue();
           break;
         }
@@ -1258,7 +1260,8 @@
       if (incCreateOfflineNotice) incCreateOfflineNotice.hidden = true;
       hilFilter = "all";
       hilQuery = "";
-      window._opsHilExpanded = false;
+      hilKind = "all";
+      hilPage = 1;
       window._opsLiveTilesExpanded = false;
       csSev = "all";
       csLang = "all";
