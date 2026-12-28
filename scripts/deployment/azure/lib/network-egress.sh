@@ -649,7 +649,8 @@ fdai_net_channels() {
 # "FDAI_PROBE|required|host|curl_exit|http|ip|dns_secs|tcp_secs|tls_secs|attempts|tcp|address|error".
 # curl ends with 28 when DNS, the TCP connection or the TLS answer never came. Only dns_secs = 0 shows
 # the first. curl also reports tcp_secs = 0 when TCP connects and TLS stalls, so a failed address gets
-# its own TCP test: "tcp" is the time in ms, "timeout", "failed", or empty when it was not tested.
+# its own TCP test with plain HTTP: "tcp" is the time in ms, "timeout", "failed", or empty when it was
+# not tested.
 # Seconds that a required address may stay unreachable. A new peering and route can need more than a
 # minute before they carry traffic, so an early timeout is not proof of a blocked channel.
 FDAI_PROBE_RETRY_SECS="${FDAI_PROBE_RETRY_SECS:-180}"
@@ -658,9 +659,8 @@ fdai_net_probe_script() {
   cat <<'PROBE'
 c() { curl -sS -o /dev/null --connect-timeout 8 -m 15 -w "%{http_code}|%{remote_ip}|%{time_namelookup}|%{time_connect}|%{time_appconnect}|%{errormsg}" "https://$1/" 2>/dev/null; }
 t() {
-  s="${EPOCHREALTIME/[.,]/}"
-  timeout 8 bash -c 'exec 3<>"/dev/tcp/$0/443"' "$1" 2>/dev/null
-  case $? in 0) echo "$(( (${EPOCHREALTIME/[.,]/} - s) / 1000 ))" ;; 124) echo timeout ;; *) echo failed ;; esac
+  s="$(curl -s -o /dev/null --connect-timeout 8 -m 9 -w "%{time_connect}" "http://$1:443/" 2>/dev/null)"; k=$?; s="${s/[.,]/}"
+  if [ "$((10#${s:-0}))" -gt 0 ]; then echo "$(((10#$s + 999) / 1000))"; elif [ "$k" = 28 ]; then echo timeout; else echo failed; fi
 }
 p() {
   end=$((SECONDS + $3)); n=0; tcp=""; addr=""
