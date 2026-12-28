@@ -39,7 +39,7 @@ use part1_ruleslistcacheentry::{
     page_governance, parse_query_params, percent_decode_component, postgres_measured_envelope,
     proxy_governance_get_or_db, query_usize,
     reason_for_outcome, require_governance_approver, require_governance_mutation_auth, rules_cache_key, rules_list_cache,
-    sanitize_interview_responder, sanitize_query_string, should_fetch_live_shield_outcomes,
+    sanitize_query_string, should_fetch_live_shield_outcomes,
     validate_auth_header_strict, validate_same_origin_mutation, validate_security_cves_query,
     validate_security_filter_enums, verify_governance_mutation_auth_with_config,
     RulesListCacheEntry, API_ENDPOINTS, HEADER_OPERATOR_TOKEN, MAX_AUTH_HEADER_BYTES,

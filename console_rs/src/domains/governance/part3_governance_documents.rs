@@ -1138,17 +1138,21 @@ pub(super) async fn api_governance_assessment_interviews_save(
             }),
         );
     }
-    if let Err((status, err_val)) = require_governance_mutation_auth(&headers, state.db.is_configured()).await {
-        return json_no_store_status(
-            status,
-            json!({
-                "domain": "governance",
-                "endpoint": "/api/v1/governance/assessments/interviews",
-                "persisted": false,
-                "error": err_val
-            }),
-        );
-    }
+    // The answer is recorded under the verified sign-in. A name in the request never counts.
+    let responder = match require_governance_mutation_auth(&headers, state.db.is_configured()).await {
+        Ok(actor) => actor,
+        Err((status, err_val)) => {
+            return json_no_store_status(
+                status,
+                json!({
+                    "domain": "governance",
+                    "endpoint": "/api/v1/governance/assessments/interviews",
+                    "persisted": false,
+                    "error": err_val
+                }),
+            );
+        }
+    };
     let assessment_key = body
         .get("assessment_key")
         .or_else(|| body.get("framework"))
@@ -1170,8 +1174,6 @@ pub(super) async fn api_governance_assessment_interviews_save(
         .get("evidence_ref")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let responder =
-        sanitize_interview_responder(&headers, body.get("responder").and_then(Value::as_str));
     let idem = mutation_idempotency_key(&headers, &format!("csa-iv-{assessment_key}-{control_id}"));
     match gov_repo::save_assessment_interview(
         &state.db,

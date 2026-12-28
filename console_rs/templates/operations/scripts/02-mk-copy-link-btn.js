@@ -101,7 +101,9 @@
       const wasDisabled = button.disabled;
       const bar = domEl("div", { className: "adv-inline-confirm", attrs: { role: "group", "aria-label": "작업 요청 최종 확인", "data-no-float-open": "true" } });
       const title = domEl("strong", { text: `대상 확인: ${target}` });
-      const description = domEl("p", { className: "ops-muted", text: `${impact}${reason ? ` 사유: ${reason}` : ""}` });
+      const description = domEl("p", { className: "ops-muted", text: impact });
+      // Its own element, so that the English page can translate the word before the reason.
+      if (reason) description.append(" ", domEl("span", { text: `사유: ${reason}` }));
       const proceed = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", attrs: { "data-action-surface": "modal", "data-action-risk": "write" }, text: "확인 후 요청" });
       const cancel = domEl("button", { type: "button", className: "cs-btn", attrs: { "data-action-surface": "none" }, text: "취소" });
       setOpsActionHint(proceed, "write", impact);

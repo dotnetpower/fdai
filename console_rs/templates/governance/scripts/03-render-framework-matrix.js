@@ -1,4 +1,8 @@
-    function renderFrameworkMatrix(fwKey) {
+    // The control that the detail panel shows. A redraw keeps it while it is still on the page.
+    let govFwShownKey = "";
+
+    // `focusId` opens the page of the list that holds this control.
+    function renderFrameworkMatrix(fwKey, focusId) {
       const set = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
       const tbody = document.getElementById("govFwTbody");
       const sumEl = document.getElementById("govFwSummaryText");
@@ -119,6 +123,8 @@
       }
       const fwPageSize = Number(window.__govFwPageSize || 25);
       const fwTotalPages = Math.max(1, Math.ceil(rows.length / fwPageSize));
+      const focusAt = focusId ? rows.findIndex((it) => it.id === focusId) : -1;
+      if (focusAt >= 0) window.__govFwPage = Math.floor(focusAt / fwPageSize) + 1;
       const fwPage = Math.max(1, Math.min(fwTotalPages, Number(window.__govFwPage || 1)));
       window.__govFwPage = fwPage;
       clearEl(tbody);
@@ -133,12 +139,13 @@
       }
       const fwStart = (fwPage - 1) * fwPageSize;
       const fwSlice = rows.slice(fwStart, fwStart + fwPageSize);
+      const shown = fwSlice.find((it) => `${fwKey}:${it.id}` === govFwShownKey) || fwSlice[0];
       const frag = document.createDocumentFragment();
-      fwSlice.forEach((it, idx) => {
+      fwSlice.forEach((it) => {
         const dispTitle = fwDisplayTitle(it);
         const dispDomain = fwDisplayDomain(it);
         const tr = mkEl("tr", {
-          className: `gov-rule-row${idx === 0 ? " is-selected" : ""}`,
+          className: `gov-rule-row${it === shown ? " is-selected" : ""}`,
           "data-select-fw-ctrl": it.id,
           "data-fdai-nav-row": "1",
           tabindex: "0"
@@ -194,7 +201,7 @@
           }
         });
       }
-      renderInspectorControl(fwKey, fwSlice[0]);
+      renderInspectorControl(fwKey, shown);
     }
 
     function governanceRulesRailKey(rawKey) {
@@ -340,7 +347,6 @@
         if (fq) fq.value = "";
         if (fd) fd.value = "all";
         if (ft) ft.value = "all";
-        window.__govFwLimit = 15;
       } else if (section === "rules") {
         const rq = document.getElementById("govRuleSearch");
         if (rq) rq.value = "";

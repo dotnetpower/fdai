@@ -1191,15 +1191,6 @@
       parentEl.appendChild(det);
     }
 
-    function openStructuredDrawer(triggerEl) {
-      if (!triggerEl) return;
-      if (typeof window.fdaiOpenFloatingDrawer === "function") {
-        window.fdaiOpenFloatingDrawer(triggerEl);
-      } else {
-        triggerEl.dispatchEvent(new MouseEvent("click", { bubbles: true }));
-      }
-    }
-
     function sanitizeGovJsonValue(val, depth) {
       const d = Number(depth || 0);
       if (d > 6 || val == null) return val;

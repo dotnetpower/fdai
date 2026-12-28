@@ -452,7 +452,7 @@
       /* === Panel 7: Agent Gateway (MCP + A2A) === */
       "구독 내 외부 에이전트가 FDAI를 MCP 및 A2A로 안전하게 활용하고 개발 도구용 연동·테스트 프롬프트를 복사하는 격리 실험실": "Isolated lab for external in-subscription agents to safely use FDAI via MCP & A2A and copy developer integration/test prompts",
       "MCP · A2A 통합 에이전트 게이트웨이": "MCP · A2A Unified Agent Gateway",
-      "동일 구독 내 외부 에이전트에 조회 전용 역량과 승인 대기 초안 경로만 안전하게 노출합니다.": "Safely exposes only read-only capabilities and approval-pending draft paths to external agents in the same subscription.",
+      "동일 구독 내 외부 에이전트에 조회 기능과 초안 형식 확인만 제공합니다. 초안은 저장하지 않습니다.": "Gives external agents in the same subscription read-only capabilities and a check of a draft's form. Drafts are not stored.",
       "MCP+A2A 읽기 전용 활성": "MCP+A2A Read-Only Active",
       "활성 MCP 도구": "Active MCP Tools",
       "리소스 6 · 프롬프트 3": "6 resources · 3 prompts",
