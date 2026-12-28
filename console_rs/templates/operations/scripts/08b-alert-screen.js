@@ -10,7 +10,7 @@
     };
     const AQ_LIST_TEXT = { alerts: ["알림 목록", "Alerts"], kinds: ["종류별 건수", "By kind"] };
     const AQ_VIEW_TEXT = {
-      core: ["핵심 알림 규칙만", "Core alert rules"],
+      core: ["반복된 알림", "Repeated alerts"],
       signals: ["분석기 세부 신호", "Analyzer signals"],
       all: ["전체 보기", "Everything"],
     };
@@ -326,17 +326,16 @@
       pager?.replaceChildren(...(groups.length > AQ_ALERT_PAGE_SIZE ? [buildTablePager(groups.length, AQ_ALERT_PAGE_SIZE, aqAlertPage, (next) => { aqAlertPage = next; renderOpsAlerts(); })] : []));
     }
 
-    /** When the rule measurement was made, and whether it is still valid. */
-    function aqMeasurement() {
-      const a = aqList(opsAlertQualityData?.reports)[0]?.payload?.assessment;
-      if (!a) return null;
-      const end = Date.parse(a.window_end || a.observed_at || "");
-      const valid = Date.parse(a.valid_until || "");
-      const day = (ms) => formatEventClockWithDate(ms).replace(/,?\s*\d{1,2}:\d{2}.*$/, "").replace(/[.,\s]+$/, "");
-      return { a, day: end ? day(end) : "", old: Boolean(valid) && valid < Date.now() };
-    }
+    /** The figures counted from the real alerts of the last days, or null when they could not be read. */
+    const aqMeasurement = () => {
+      const q = opsAlertQualityData?.measured_quality;
+      return q?.total ? { days: Number(q.window_days) || 7, minutes: Number(q.short_minutes) || 10, total: q.total, kinds: aqList(q.kinds) } : null;
+    };
+    /** "1,416건 (64.4%)". A share without a basis stays "not measured", never 0%. */
+    const aqPct = (n, pct) => (!Number.isFinite(pct) ? undefined : Number(n) > 0 && pct === 0 ? opsTx("0.1% 미만", "Under 0.1%") : `${pct}%`);
+    const aqShare = (n, pct) => `${aqItems(Number(n) || 0)}${Number.isFinite(pct) ? ` (${aqPct(n, pct)})` : ""}`;
 
-    const aqNotMeasuredText = () => opsTx("잦은 알림이 없다는 뜻이 아닙니다. 되풀이된 실제 알림은 운영 알림 목록에서 묶어 볼 수 있습니다.", "This does not mean that no rule repeats alerts. The list of operational alerts groups the real alerts that repeat.");
+    const aqNotMeasuredText = () => opsTx("잦은 알림이 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean that no alert repeats. Check the connection and try again.");
 
     function aqShow(id, prepare) {
       prepare();
@@ -354,7 +353,7 @@
       const total = ack ? Number(ack.total || 0) : AQ_ALERTS.length;
       const critical = ack?.open_by_severity ? Number(ack.open_by_severity.critical || 0) : AQ_ALERTS.filter((a) => a.state === "open" && a.severity === "critical").length;
       const kinds = aqOpenKinds().length;
-      const noisy = core.filter((r) => !r.isProtected).length;
+      const noisy = core.length;
       const figure = (label, value, note, onOpen, alert, measured = true) => ({
         label,
         value: !ready && !aqUnreadReason ? "…" : ready && measured ? value : undefined,
@@ -367,64 +366,58 @@
       host.replaceChildren(...window.FdaiParts.figures([
         figure(opsTx("확인할 알림", "Alerts to check"), open, open ? [critical ? opsTx(`긴급 ${critical.toLocaleString()}건`, `${critical.toLocaleString()} critical`) : "", kinds ? opsTx(`${kinds.toLocaleString()}가지 종류`, `${kinds.toLocaleString()} kinds`) : ""].filter(Boolean).join(" · ") : opsTx("모두 확인함", "All checked"), () => showState("open"), open > 0),
         figure(opsTx("처리한 알림", "Handled alerts"), handled, total ? opsTx(`전체 ${total.toLocaleString()}건의 ${((handled / total) * 100).toFixed(1)}%`, `${((handled / total) * 100).toFixed(1)}% of ${total.toLocaleString()}`) : opsTx("받은 알림 없음", "No alerts yet"), () => showState("all"), false),
-        figure(opsTx("같은 알림이 잦은 규칙", "Rules that repeat alerts"), noisy, m ? opsTx(`${m.day} 측정${m.old ? " · 오래된 결과" : ""}`, `Measured ${m.day}${m.old ? " · outdated" : ""}`) : opsTx("아직 측정하지 않음", "Not measured yet"), () => showRules("core"), false, Boolean(m)),
+        figure(opsTx("반복된 알림 종류", "Kinds with repeated alerts"), noisy, !m ? opsTx("측정 결과를 읽지 못함", "Measurement not read") : Number.isFinite(m.total.repeated_pct) ? opsTx(`최근 ${m.days}일 알림의 ${m.total.repeated_pct}%가 반복`, `${m.total.repeated_pct}% of alerts in ${m.days} days repeat`) : opsTx(`최근 ${m.days}일 동안 알림 없음`, `No alerts in ${m.days} days`), () => showRules("core"), false, Boolean(m)),
         figure(opsTx("분석기 신호", "Analyzer signals"), signals.length, signals.length ? opsTx("설정 점검에서 나온 신호", "From the configuration checks") : opsTx("찾은 것 없음", "None found"), () => showRules("signals"), false),
       ]).childNodes);
     }
 
-    /** Two bars for each rule: the alerts it sent, and the events that caused them. */
+    /** Two bars for each kind: the alerts it raised, and how many of them were different alerts. */
     function renderLiveAlertQualityChart(core) {
       const host = document.getElementById("aqChartHost");
       if (!host) return;
-      const rows = core.filter((r) => Number.isFinite(r.deliveries) || Number.isFinite(r.episodes));
-      const sig = JSON.stringify([document.documentElement.lang, rows.map((r) => [r.rule, r.deliveries, r.episodes])]);
+      const rows = core.slice(0, 5);
+      const sig = JSON.stringify([document.documentElement.lang, rows.map((r) => [r.rule, r.figures.raised, r.figures.repeated])]);
       if (sig === lastAqChartSig && host.childElementCount) return;
       lastAqChartSig = sig;
-      const max = Math.max(1, ...rows.flatMap((r) => [r.deliveries || 0, r.episodes || 0]));
+      const max = Math.max(1, ...rows.map((r) => r.figures.raised));
       const bar = (tone, value, name) => domEl("span", { className: `aq-bar is-${tone}` },
         domEl("i", { style: `width:${Math.max(1, Math.round(((value || 0) / max) * 100))}%` }), domEl("b", { text: `${name} ${Number.isFinite(value) ? value.toLocaleString() : "-"}` }));
-      host.replaceChildren(...rows.slice(0, 8).map((r) => domEl("button", {
+      host.replaceChildren(...rows.map((r) => domEl("button", {
         type: "button",
         className: "aq-bars",
         attrs: { "data-aq-bar-rule": r.rule, "data-no-float-open": "true" },
         on: { click: (ev) => openAlertRuleDetail(r, ev.currentTarget) },
-      }, domEl("strong", { text: opsRuleText(r.rule) }), bar("sent", r.deliveries, opsTx("보낸 알림", "Alerts sent")), bar("events", r.episodes, opsTx("실제 사건", "Actual events")))));
+      }, domEl("strong", { text: opsRuleText(r.rule) }), bar("sent", r.figures.raised, opsTx("받은 알림", "Alerts")), bar("events", r.figures.raised - r.figures.repeated, opsTx("서로 다른 알림", "Different alerts")))));
     }
 
-    /** Rows of the rule table: measured alert rules first, then analyzer signals. */
+    /** One alert kind that repeats, with what the figures say about it. */
+    function aqKindRow(k) {
+      const m = aqMeasurement();
+      const most = (n) => Number(n) * 2 >= Number(k.raised);
+      const short = most(k.ended_alone_shortly);
+      const seldom = !(Number(k.repeated_pct) >= 10);
+      return {
+        kind: "core",
+        rule: `alert:${k.category || ""}`,
+        filterFacts: { severity: aqList(opsAlertQualityData?.ack_summary?.open_by_category).find((x) => x.category === k.category)?.severity },
+        rawObservation: "",
+        rawResourceRef: "",
+        category: String(k.category || ""),
+        figures: k,
+        reason: short ? opsTx(`${m.minutes}분 안에 저절로 끝남`, `Ends by itself within ${m.minutes} minutes`)
+          : seldom ? opsTx("가끔 반복", "Repeats now and then")
+          : most(k.open_over_a_day) ? opsTx("반복되고 하루 넘게 확인하지 않음", "Repeats, and unchecked for over a day") : opsTx("같은 대상에서 반복", "Repeats on the same resource"),
+        count: opsTx(`${Number(k.raised).toLocaleString()}건 중 ${Number(k.repeated).toLocaleString()}건 반복`, `${Number(k.repeated).toLocaleString()} of ${Number(k.raised).toLocaleString()} repeat`),
+        countNum: Number(k.repeated) || 0,
+        rec: short ? opsTx("조금 더 지켜본 뒤 알릴지 검토", "Consider waiting longer before alerting")
+          : seldom ? opsTx("지금 조건을 유지해도 됨", "The current condition can stay") : opsTx("같은 알림을 하나로 묶을지 검토", "Consider merging the same alerts"),
+        pick: `alert:${k.category || ""}|evaluation|`,
+      };
+    }
+
+    /** Rows of the rule table: alert kinds that repeat first, then analyzer signals. */
     function aqRuleRows(d) {
-      const plans = aqList(d?.plans).map((p) => p?.payload?.plan).filter(Boolean);
-      const bare = (v) => String(v || "").toLowerCase().replace(/^rule:/, "");
-      const rows = [];
-      aqList(d?.reports).slice(0, 3).forEach((rep) => {
-        const a = rep?.payload?.assessment;
-        aqList(a?.findings).forEach((f) => {
-          const plan = plans.find((p) => [p.target_rule_ref, p.rule_ref, p.rule_id, p.treatment?.rule_ref, p.treatment?.target_ref].some((v) => v && bare(v) === bare(f.rule_ref)));
-          const ev = plan?.treatment?.evaluation || null;
-          const threshold = ev && ev.threshold != null ? String(ev.threshold) : "";
-          const minutes = ev?.window_seconds ? Math.round(ev.window_seconds / 60) : 0;
-          const guard = Boolean(f.protected);
-          const metric = ev ? hMetric(ev.metric_ref) : "";
-          rows.push({
-            kind: "core",
-            rule: f.rule_ref || "rule:unknown",
-            filterFacts: { severity: f.severity, status: f.status || f.reason, scope: a?.scope_ref },
-            reason: guard ? opsTx("중요한 규칙이라 줄이지 않음", "Important rule, never reduced") : opsReasonText(f.reason || "flapping"),
-            rawObservation: "",
-            rawResourceRef: a?.scope_ref || "",
-            deliveries: Number(f.observed_deliveries ?? NaN),
-            episodes: Number(f.source_episodes ?? NaN),
-            reasonCode: String(f.reason || ""),
-            isProtected: guard,
-            count: typeof f.observed_deliveries === "number" ? opsTx(`알림 ${f.observed_deliveries}건 · 사건 ${f.source_episodes ?? "-"}건`, `${f.observed_deliveries} alerts · ${f.source_episodes ?? "-"} events`) : opsTx("미측정", "Not measured"),
-            countNum: Number(f.observed_deliveries) || 0,
-            rec: guard ? opsTx("그대로 유지", "Keep as it is") : ev
-              ? opsTx(`${metric} > ${threshold || "-"}${minutes ? ` (${minutes}분 동안)` : ""}`, `${opsEnOf(metric)} > ${threshold || "-"}${minutes ? ` (over ${minutes} min)` : ""}`)
-              : opsTx("임계치와 평가 시간 검토", "Review the threshold and the window"),
-            pick: `${f.rule_ref || "rule:unknown"}|${plan?.treatment?.kind || "evaluation"}|${threshold}`,
-          });
-        });
-      });
+      const rows = (aqMeasurement()?.kinds || []).filter((k) => Number(k.repeated) > 0).sort((x, y) => y.repeated - x.repeated).map(aqKindRow);
       aqList(d?.analyzer_findings).forEach((f) => {
         const code = (String(f.observation || "").match(/\(([a-z_]+(?::[\w-]+)?)\)\s*$/i) || [])[1] || "";
         const target = opsAlertTarget(f.resource_ref);
@@ -456,12 +449,11 @@
     function aqRuleEntries(rows) {
       const groups = new Map();
       rows.forEach((r) => {
-        const key = r.kind === "core" ? `${r.rule}|${r.rawResourceRef}` : r.rule;
-        if (!groups.has(key)) groups.set(key, { items: [] });
-        groups.get(key).items.push(r);
+        if (!groups.has(r.rule)) groups.set(r.rule, { items: [] });
+        groups.get(r.rule).items.push(r);
       });
       const all = Array.from(groups.values());
-      if (!aqRuleSort) return all.sort((x, y) => (x.items[0].kind === "core" ? 0 : 1) - (y.items[0].kind === "core" ? 0 : 1) || aqSevRank(x.items[0].severity) - aqSevRank(y.items[0].severity) || y.items.length - x.items.length);
+      if (!aqRuleSort) return all.sort((x, y) => (x.items[0].kind === "core" ? 0 : 1) - (y.items[0].kind === "core" ? 0 : 1) || y.items[0].countNum - x.items[0].countNum || aqSevRank(x.items[0].severity) - aqSevRank(y.items[0].severity) || y.items.length - x.items.length);
       const of = (e) => ({ rule: opsRuleText(e.items[0].rule), reason: e.items[0].reason, rec: e.items[0].rec, count: e.items.reduce((n, r) => n + r.countNum, 0) }[aqRuleSort.key]);
       return all.sort((x, y) => (typeof of(x) === "number" ? of(x) - of(y) : String(of(x) || "").localeCompare(String(of(y) || ""), "ko")) * (aqRuleSort.dir === "descending" ? -1 : 1));
     }
@@ -484,10 +476,12 @@
         domEl("td", { ...label("이유", "Reason"), text: r.reason }),
         domEl("td", { ...label("건수", "Count"), text: r.kind === "core" ? r.count : opsTx(`신호 ${n}건`, `${n} ${n === 1 ? "signal" : "signals"}`) }),
         domEl("td", { ...label("검토할 조건", "To review"), text: r.rec }),
-        domEl("td", label("선택", "Choose"), r.isProtected ? null : domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: opsTx("제안에 반영", "Use in draft"), attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } })));
+        domEl("td", label("선택", "Choose"), domEl("button", { type: "button", className: "cs-btn cs-btn-sm", text: opsTx("제안에 반영", "Use in draft"), attrs: { "data-aq-pick": r.pick, "data-no-float-open": "true" } })));
       return window.FdaiParts.drawer.bindRow(row, (node) => openAlertRuleEntry(entry, node));
     }
 
+    const aqScopeChosen = () => (document.getElementById("aqScopeSelect")?.value || "all") !== "all";
+    // The measurement covers every subscription together, so one subscription shows signals only.
     function aqInScope(r) {
       const scope = document.getElementById("aqScopeSelect")?.value || "all";
       return scope === "all" || r.rawResourceRef === scope || r.scopeKey === scope;
@@ -497,15 +491,10 @@
       const select = document.getElementById("aqScopeSelect");
       if (!select) return;
       const scopes = new Set();
-      aqList(d?.reports).forEach((r) => scopes.add(r?.payload?.assessment?.scope_ref));
-      aqList(d?.plans).forEach((p) => scopes.add(p?.payload?.plan?.scope_ref));
       aqList(d?.effective_scope?.monitoring?.entries).forEach((e) => scopes.add(e.subscription || e.address ? `scope:${e.subscription || e.address}` : ""));
       scopes.delete("");
       scopes.delete(undefined);
-      const name = (scope) => {
-        const clean = String(scope).replace(/^scope:/i, "");
-        return clean.toLowerCase() === "azure-monitor-default" ? opsTx("Azure Monitor 기본 범위", "Azure Monitor default scope") : hSub(clean);
-      };
+      const name = (scope) => hSub(String(scope).replace(/^scope:/i, ""));
       const chosen = select.value;
       setSelectOptions(select, [{ value: "all", label: opsTx("모든 평가 범위", "Every scope") }, ...Array.from(scopes, (s) => ({ value: s, label: name(s) }))]);
       if (scopes.has(chosen)) select.value = chosen;
@@ -532,9 +521,9 @@
       if (!aqViewChosen && aqViewMode === "core" && !core.length && signals.length) aqViewMode = "all";
       renderAlertFigures(opsAlertQualityRows.filter((r) => r.kind === "core"), opsAlertQualityRows.filter((r) => r.kind === "signal"));
       renderOpsAlerts();
-      syncAqViewChips(aqIsRead() ? core.length : undefined, signals.length);
+      syncAqViewChips(aqIsRead() ? core.length : undefined, signals.length, Boolean(aqMeasurement()) && !aqScopeChosen());
       renderAlertRules(matched, core, signals);
-      syncAqRuleOptions(matched, aqList(d?.plans)[0]?.payload?.plan);
+      syncAqRuleOptions(matched);
     }
 
     function renderAlertRules(matched, core, signals) {
@@ -547,24 +536,24 @@
       if (!tbody || !state || !wrap) return;
       const ready = aqIsRead();
       const title = document.getElementById("aqChartTitle");
-      if (title) title.textContent = ready && !aqMeasurement() ? opsTx("알림 규칙과 분석기 신호", "Alert rules and analyzer signals") : opsTx("같은 알림이 잦은 규칙", "Rules that repeat alerts");
+      if (title) title.textContent = aqViewMode === "signals" ? opsTx("분석기 신호", "Analyzer signals") : opsTx("알림 품질", "Alert quality");
       const chart = document.getElementById("aqChartHost");
       if (chart) chart.hidden = !ready || aqViewMode === "signals" || !core.length;
       renderLiveAlertQualityChart(ready ? core : []);
       const m = ready ? aqMeasurement() : null;
       if (note) {
-        const sent = Number(m?.a.confirmed_deliveries);
-        const seen = Number(m?.a.acknowledgements);
         note.hidden = !ready || aqViewMode === "signals" || (!m && !opsAlertQualityRows.length);
-        note.className = m?.old ? "ops-notice" : "ops-note";
+        const t = m?.total;
+        note.className = m ? "fp-figures" : "ops-note";
         note.replaceChildren(...(!m ? [
-          domEl("strong", { text: opsTx("알림 규칙은 아직 측정하지 않았습니다. ", "The alert rules have not been measured yet. ") }),
+          domEl("strong", { text: opsTx("알림 품질 측정 결과를 읽지 못했습니다. ", "The alert quality measurement could not be read. ") }),
           aqNotMeasuredText(),
-        ] : [
-          m.old ? domEl("strong", { text: opsTx("오래된 측정 결과입니다. ", "This measurement is outdated. ") }) : "",
-          opsTx(`${m.day}에 끝난 하루 동안의 기록입니다.`, `It covers the day that ended on ${m.day}.`),
-          Number.isFinite(sent) && sent > 0 && Number.isFinite(seen) ? opsTx(` 보낸 알림 ${sent.toLocaleString()}건 중 ${seen.toLocaleString()}건(${((seen / sent) * 100).toFixed(1)}%)을 사람이 확인했습니다.`, ` People acknowledged ${seen.toLocaleString()} of ${sent.toLocaleString()} alerts (${((seen / sent) * 100).toFixed(1)}%).`) : "",
-        ]));
+        ] : window.FdaiParts.figures([
+          { label: opsTx("반복된 알림", "Repeated alerts"), value: aqPct(t.repeated, t.repeated_pct), note: opsTx(`최근 ${m.days}일 ${Number(t.raised).toLocaleString()}건 중 ${Number(t.repeated).toLocaleString()}건`, `${Number(t.repeated).toLocaleString()} of ${Number(t.raised).toLocaleString()} in ${m.days} days`) },
+          { label: opsTx("사람이 확인한 알림", "Checked by a person"), value: aqPct(t.answered, t.answered_pct), note: aqItems(t.answered) },
+          { label: opsTx("저절로 끝난 알림", "Ended by themselves"), value: Number(t.raised) ? Number(t.ended_alone).toLocaleString() : undefined, note: opsTx(`${m.minutes}분 안에 ${Number(t.ended_alone_shortly).toLocaleString()}건`, `${Number(t.ended_alone_shortly).toLocaleString()} within ${m.minutes} minutes`) },
+          { label: opsTx("오탐 비율", "False alerts"), value: aqPct(t.judged_expected, t.expected_pct), note: Number(t.judged) ? opsTx(`판단한 ${Number(t.judged).toLocaleString()}건 중 정상 작업`, `Expected work, of ${Number(t.judged).toLocaleString()} judged`) : opsTx("판단한 알림이 아직 없음", "No alert judged yet") },
+        ]).childNodes));
       }
       const blank = (node) => {
         wrap.hidden = true;
@@ -573,14 +562,14 @@
         state.replaceChildren(node);
         if (sum) sum.textContent = "";
       };
-      if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림 규칙 측정 결과를 읽지 못했습니다", "The rule measurement could not be read")));
-      if (!ready) return blank(window.FdaiParts.loading(3, opsTx("알림 규칙을 읽는 중", "Reading the alert rules")));
+      if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림 품질을 읽지 못했습니다", "Alert quality could not be read")));
+      if (!ready) return blank(window.FdaiParts.loading(3, opsTx("알림 품질을 읽는 중", "Reading alert quality")));
       const rows = aqViewMode === "core" ? core : aqViewMode === "signals" ? signals : matched;
       if (!rows.length) {
-        return blank(window.FdaiParts.state("empty", !opsAlertQualityRows.length
-          ? { title: opsTx("아직 측정한 결과가 없습니다", "Nothing has been measured yet"), text: aqNotMeasuredText() }
-          : aqViewMode === "core" && signals.length ? { title: opsTx("측정한 알림 규칙이 없습니다", "No alert rule was measured"), text: opsTx(`분석기 신호 ${signals.length}건은 '분석기 세부 신호'에 있습니다.`, `${signals.length} analyzer signals are under "Analyzer signals".`) }
-          : { title: opsTx("조건에 맞는 항목이 없습니다", "Nothing matches") }));
+        const m0 = aqMeasurement();
+        if (aqViewMode === "core" && !m0) return blank(window.FdaiParts.state("unavailable", { title: opsTx("알림 품질 측정 결과를 읽지 못했습니다", "The alert quality measurement could not be read"), text: aqNotMeasuredText(), onRetry: () => opsReadAgain("alert-quality") }));
+        if (aqViewMode === "core" && aqScopeChosen()) return blank(window.FdaiParts.state("empty", { title: opsTx("알림 품질은 전체 범위로만 측정합니다", "Alert quality is measured for every scope together"), text: opsTx("'모든 평가 범위'를 고르면 결과가 나옵니다.", "Choose \"Every scope\" to see the result.") }));
+        return blank(window.FdaiParts.state("empty", { title: aqViewMode === "core" && !opsAlertQualityRows.some((r) => r.kind === "core") ? opsTx("반복된 알림이 없습니다", "No alert repeats") : opsTx("조건에 맞는 항목이 없습니다", "Nothing matches") }));
       }
       state.replaceChildren();
       wrap.hidden = false;
@@ -593,19 +582,16 @@
       pager?.replaceChildren(...(entries.length > AQ_RULE_PAGE_SIZE ? [buildTablePager(entries.length, AQ_RULE_PAGE_SIZE, aqRulePage, (next) => { aqRulePage = next; hydrateAlertQualityPanel(opsAlertQualityData); })] : []));
     }
 
-    /** Rules the draft form can change. The plan's value belongs to its own rule only. */
-    function syncAqRuleOptions(rows, plan) {
+    /** What the draft form can change. */
+    function syncAqRuleOptions(rows) {
       const select = document.getElementById("aqRuleSelect");
       if (!select) return;
       const byRule = new Map();
-      rows.forEach((r) => { if (!r.isProtected && !byRule.has(r.rule)) byRule.set(r.rule, opsRuleText(r.rule)); });
+      rows.forEach((r) => { if (!byRule.has(r.rule)) byRule.set(r.rule, opsRuleText(r.rule)); });
       const twice = (label) => Array.from(byRule.values()).filter((x) => x === label).length > 1;
       const chosen = select.value;
-      setSelectOptions(select, Array.from(byRule, ([value, label]) => ({ value, label: twice(label) ? opsTx(`${label} (${value.startsWith("analyzer:") ? "분석기 신호" : "알림 규칙"})`, `${label} (${value.startsWith("analyzer:") ? "analyzer" : "alert rule"})`) : label })), opsTx("선택할 규칙 없음", "No rule to choose"));
+      setSelectOptions(select, Array.from(byRule, ([value, label]) => ({ value, label: twice(label) ? opsTx(`${label} (${value.startsWith("analyzer:") ? "분석기 신호" : "알림 종류"})`, `${label} (${value.startsWith("analyzer:") ? "analyzer" : "alerts"})`) : label })), opsTx("선택할 규칙 없음", "No rule to choose"));
       if (byRule.has(chosen)) select.value = chosen;
-      const input = document.getElementById("aqValueInput");
-      const threshold = plan?.treatment?.evaluation?.threshold;
-      if (input && !input.value && threshold != null && select.value === plan?.treatment?.target_ref) input.value = String(threshold);
       updateAqPreview();
     }
 

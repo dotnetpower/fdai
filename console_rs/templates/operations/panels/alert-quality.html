@@ -1,4 +1,4 @@
-          <section class="panel-view" data-parts data-panel-id="alert-quality" data-hub-root="alert-quality" data-panel-title="알림 품질" data-panel-summary="확인할 운영 알림, 같은 알림이 잦은 규칙과 개선 초안" hidden>
+          <section class="panel-view" data-parts data-panel-id="alert-quality" data-hub-root="alert-quality" data-panel-title="알림 품질" data-panel-summary="확인할 운영 알림, 같은 알림이 잦은 종류와 개선 초안" hidden>
             <div id="aqFigures" class="fp-figures" role="group" aria-label="알림 요약"></div>
 
             <section class="fp-card" id="aqLiveAlertsCard" aria-label="운영 알림 목록">
@@ -33,13 +33,13 @@
             </section>
 
             <div class="fp-split">
-              <section class="fp-card" id="aqRulesCard" aria-label="같은 알림이 잦은 규칙">
-                <div class="fp-card-head"><h3 id="aqChartTitle">같은 알림이 잦은 규칙</h3><span class="fp-count" id="aqSuppressionBadge" role="status"></span></div>
+              <section class="fp-card" id="aqRulesCard" aria-label="알림 품질">
+                <div class="fp-card-head"><h3 id="aqChartTitle">알림 품질</h3><span class="fp-count" id="aqSuppressionBadge" role="status"></span></div>
                 <div class="fp-card-body">
                   <div class="ops-list-tools">
                     <div class="fp-toolbar">
                       <div class="fp-chips" role="group" aria-label="알림 항목 보기 전환" id="aqViewChips">
-                        <button type="button" class="fp-chip is-active" aria-pressed="true" data-aq-view="core">핵심 알림 규칙만</button>
+                        <button type="button" class="fp-chip is-active" aria-pressed="true" data-aq-view="core">반복된 알림</button>
                         <button type="button" class="fp-chip" aria-pressed="false" data-aq-view="signals">분석기 세부 신호</button>
                         <button type="button" class="fp-chip" aria-pressed="false" data-aq-view="all">전체 보기</button>
                       </div>
@@ -48,12 +48,12 @@
                       </select>
                     </div>
                   </div>
-                  <p id="aqAckBadge" class="ops-note" hidden></p>
-                  <div id="aqChartHost" class="aq-chart" role="group" aria-label="규칙별 보낸 알림과 실제 사건" hidden></div>
+                  <div id="aqAckBadge" class="ops-note" hidden></div>
+                  <div id="aqChartHost" class="aq-chart" role="group" aria-label="종류별 받은 알림과 서로 다른 알림" hidden></div>
                   <div id="aqRuleState"></div>
                   <div class="ops-rows" id="aqRuleTableWrap" hidden>
-                    <table class="cs-table" id="aqFindingsTable" data-sortable aria-label="같은 알림이 잦은 규칙과 분석기 신호">
-                      <thead><tr><th scope="col" data-sort-key="rule">알림 규칙</th><th scope="col" data-sort-key="reason">이유</th><th scope="col" data-sort-key="count">건수</th><th scope="col" data-sort-key="rec">검토할 조건</th><th scope="col">선택</th></tr></thead>
+                    <table class="cs-table" id="aqFindingsTable" data-sortable aria-label="같은 알림이 잦은 종류와 분석기 신호">
+                      <thead><tr><th scope="col" data-sort-key="rule">종류 · 규칙</th><th scope="col" data-sort-key="reason">이유</th><th scope="col" data-sort-key="count">건수</th><th scope="col" data-sort-key="rec">검토할 조건</th><th scope="col">선택</th></tr></thead>
                       <tbody id="aqFindingsTableBody"></tbody>
                     </table>
                   </div>
