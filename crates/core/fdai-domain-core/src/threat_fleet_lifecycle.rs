@@ -364,8 +364,24 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             max_lag,
             &source_label(base_src, "entra_ca_mfa_graph", input.entra_graph_observed),
         ),
+        // The numbers follow `CANONICAL_THREAT_TRENDS`: each threat reads the records that can show it.
         build_trend_coverage_entry(
             "T10",
+            sub,
+            svc,
+            input.entra_graph_observed && input.entra_la_observed,
+            identity_assets,
+            identity_assets,
+            lag,
+            max_lag,
+            &source_label(
+                base_src,
+                "entra_graph+la",
+                input.entra_graph_observed && input.entra_la_observed,
+            ),
+        ),
+        build_trend_coverage_entry(
+            "T11",
             sub,
             svc,
             input.defender_xdr_observed && input.expected_sensor_count > 0,
@@ -380,7 +396,7 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             ),
         ),
         build_trend_coverage_entry(
-            "T11",
+            "T12",
             sub,
             svc,
             input.cicd_perimeter_observed && input.defender_xdr_observed,
@@ -399,18 +415,18 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             ),
         ),
         build_trend_coverage_entry(
-            "T12",
+            "T13",
             sub,
             svc,
-            input.dataplane_pii_observed,
-            pii_assets,
-            total_resources.max(pii_assets),
+            input.ai_mlbom_verified,
+            if input.ai_mlbom_verified { 1 } else { 0 },
+            if input.ai_mlbom_verified { 1 } else { 0 },
             lag,
             max_lag,
-            &source_label(base_src, "dataplane_dlp_purview", input.dataplane_pii_observed),
+            &source_label(base_src, "ai_mlbom_redteam_gate", input.ai_mlbom_verified),
         ),
         build_trend_coverage_entry(
-            "T13",
+            "T14",
             sub,
             svc,
             input.edge_gateway_observed && (input.l7_waf_observed || input.ddos_observed),
@@ -425,30 +441,15 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             ),
         ),
         build_trend_coverage_entry(
-            "T14",
-            sub,
-            svc,
-            input.ai_mlbom_verified,
-            if input.ai_mlbom_verified { 1 } else { 0 },
-            if input.ai_mlbom_verified { 1 } else { 0 },
-            lag,
-            max_lag,
-            &source_label(base_src, "ai_mlbom_redteam_gate", input.ai_mlbom_verified),
-        ),
-        build_trend_coverage_entry(
             "T15",
             sub,
             svc,
-            input.active_dynamic_rule_count > 0 && input.activity_signal_count > 0,
-            input.active_dynamic_rule_count,
-            input.active_dynamic_rule_count,
+            input.dataplane_pii_observed,
+            pii_assets,
+            total_resources.max(pii_assets),
             lag,
             max_lag,
-            &source_label(
-                base_src,
-                "living_dynamic_rules",
-                input.active_dynamic_rule_count > 0 && input.activity_signal_count > 0,
-            ),
+            &source_label(base_src, "dataplane_dlp_purview", input.dataplane_pii_observed),
         ),
     ];
 
@@ -902,12 +903,40 @@ mod tests {
 
         let t01 = matrix.entries.iter().find(|e| e.trend_id == "T01").unwrap();
         let t08 = matrix.entries.iter().find(|e| e.trend_id == "T08").unwrap();
-        let t12 = matrix.entries.iter().find(|e| e.trend_id == "T12").unwrap();
+        let t15 = matrix.entries.iter().find(|e| e.trend_id == "T15").unwrap();
         let t02 = matrix.entries.iter().find(|e| e.trend_id == "T02").unwrap();
         assert_eq!(t01.coverage_state, EpistemicCoverageState::BlindspotUnknown);
         assert_eq!(t08.coverage_state, EpistemicCoverageState::BlindspotUnknown);
-        assert_eq!(t12.coverage_state, EpistemicCoverageState::BlindspotUnknown);
+        assert_eq!(t15.coverage_state, EpistemicCoverageState::BlindspotUnknown);
         assert_eq!(t02.coverage_state, EpistemicCoverageState::VerifiedCovered);
+    }
+
+    #[test]
+    fn each_threat_is_judged_by_the_records_that_can_show_it() {
+        let source_of = |slug: &str| {
+            let matrix = aggregate_fleet_15_trend_matrix(&[fully_observed_sub("sub")], "sub", 300);
+            let id = CANONICAL_THREAT_TRENDS.iter().find(|t| t.slug == slug).unwrap().trend_id;
+            matrix.entries.into_iter().find(|e| e.trend_id == id).unwrap().evidence_source
+        };
+        for (slug, surface) in [
+            ("helpdesk_social_engineering_reset", "entra_graph+la"),
+            ("edr_tamper_byovd_defense_evasion", "defender_edr_heartbeat"),
+            ("supply_chain_updater_egress_tamper", "updater_supply_chain"),
+            ("ai_mcp_agent_governance_mlbom", "ai_mlbom_redteam_gate"),
+            ("onprem_edge_persistence_bootkit_boundary", "edge_waf_ddos_federation"),
+            ("cloud_data_exfiltration_dlp_gap", "dataplane_dlp_purview"),
+        ] {
+            assert_eq!(source_of(slug), format!("live_shield_ledger:{surface}"), "{slug}");
+        }
+    }
+
+    #[test]
+    fn active_detection_rules_alone_do_not_cover_data_leaks() {
+        let mut sub = fully_observed_sub("sub");
+        sub.dataplane_pii_observed = false;
+        let matrix = aggregate_fleet_15_trend_matrix(&[sub], "sub", 300);
+        let t15 = matrix.entries.iter().find(|e| e.trend_id == "T15").unwrap();
+        assert_eq!(t15.coverage_state, EpistemicCoverageState::BlindspotUnknown);
     }
 
     #[test]
