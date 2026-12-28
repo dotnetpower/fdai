@@ -82,3 +82,29 @@ fn a_change_made_by_hand_is_read_once_and_is_not_shown_as_output() {
     assert_eq!(job.first_error.as_deref(), Some("ERROR: the cause"));
     assert!(job.logs.iter().all(|l| !l.message.contains("FDAI_")), "{:?}", job.logs);
 }
+
+#[test]
+fn the_report_of_an_update_names_versions_and_changes_made_by_hand() {
+    let log = "# run: update preview\n# resource group: rg-demo\n# version: 1.2.3 (channel RELEASE)\n# result: succeeded (exit code 0)\n\
+2026-01-01T00:00:01Z     1s plan | FDAI_STAGE_START=plan\n\
+2026-01-01T00:00:02Z     2s plan |   Resource Group   : rg-demo (ACA)\n\
+2026-01-01T00:00:02Z     2s plan |   core-control-plane   [UPDATE]\n\
+2026-01-01T00:00:02Z     2s plan |     workload : ca-core\n\
+2026-01-01T00:00:02Z     2s plan |     version  : 1.2.2 -> 1.2.3\n\
+2026-01-01T00:00:02Z     2s plan |     current  : reg.example/core:1.2.2\n\
+2026-01-01T00:00:02Z     2s plan |     target   : reg.example/core@sha256:ab\n\
+2026-01-01T00:00:03Z     3s plan |     - [STOP] rt: a route is gone\n\
+2026-01-01T00:00:03Z     3s plan | FDAI_MANUAL_CHANGE_JSON={\"decision\":\"stop\",\"code\":\"route_missing\",\"name\":\"rt\",\"subject\":\"0.0.0.0/0\",\"before\":\"10.0.0.4\",\"command\":\"az one\\naz two\"}\n";
+    let report = update_report(log);
+    for part in [
+        "## Planned changes: 1",
+        "- UPDATE core-control-plane (ca-core): version 1.2.2 -> 1.2.3\n  - from reg.example/core:1.2.2\n  - to reg.example/core@sha256:ab",
+        "## Changed by hand since the last run: 1",
+        "- STOP rt route_missing 0.0.0.0/0: 10.0.0.4 -> none\n  - repair: `az one`\n  - repair: `az two`",
+        "A preview changes nothing",
+    ] {
+        assert!(report.contains(part), "{part} in {report}");
+    }
+    assert!(!report.contains(": -\n"), "{report}");
+    assert!(!update_report("# run: update\n").contains("A preview"));
+}

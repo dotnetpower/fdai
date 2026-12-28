@@ -192,9 +192,76 @@ impl Drop for UpdateRunLog {
     }
 }
 
+/// The planned change of each app and the changes made by hand, from the output of the script.
+fn plan_sections(log: &str) -> String {
+    let mut parts: Vec<BTreeMap<&str, &str>> = Vec::new();
+    let mut changes = Vec::new();
+    for text in log.lines().filter(|l| !l.starts_with("# ")).filter_map(|l| l.split_once(" | ").map(|(_, t)| t.trim())) {
+        collect_manual_change(&mut changes, text);
+        if let Some((name, state)) = text.strip_suffix(']').and_then(|t| t.split_once(" [")).filter(|(n, _)| !n.contains(':')) {
+            parts.push(BTreeMap::from([("name", name.trim()), ("state", state)]));
+        } else if let (Some(part), Some((key, value))) = (parts.last_mut(), text.split_once(" : ")) {
+            if matches!(key.trim(), "workload" | "version" | "current" | "target") {
+                part.entry(key.trim()).or_insert(value.trim());
+            }
+        }
+    }
+    parts.retain(|p| p.contains_key("target"));
+    let mut out = format!("## Planned changes: {}\n\n", parts.len());
+    for part in &parts {
+        let get = |key: &str| part.get(key).copied().unwrap_or("-");
+        out += &format!(
+            "- {} {} ({}): version {}\n  - from {}\n  - to {}\n",
+            get("state"), get("name"), get("workload"), get("version"), get("current"), get("target")
+        );
+    }
+    out += &format!("\n## Changed by hand since the last run: {}\n\n", changes.iter().filter(|c| c.decision != "info").count());
+    for c in &changes {
+        if c.code == "no_baseline" {
+            out += "- No record of an earlier run exists, so changed settings could not be found this time.\n";
+            continue;
+        }
+        let values = if c.before.is_empty() && c.after.is_empty() {
+            String::new()
+        } else {
+            format!(": {} -> {}", if c.before.is_empty() { "none" } else { &c.before }, if c.after.is_empty() { "none" } else { &c.after })
+        };
+        out += &format!("- {} {} {} {}{values}\n", c.decision.to_uppercase(), c.name, c.code, c.subject);
+        for command in c.command.lines() {
+            out += &format!("  - repair: `{command}`\n");
+        }
+    }
+    out + "\n"
+}
+
+/// The shared report with the parts that only an update has, and without inputs that it does not have.
+fn update_report(log: &str) -> String {
+    let preview = log.lines().any(|l| l == "# run: update preview");
+    let mut inputs = false;
+    let mut out = String::new();
+    for line in render_report(log).lines() {
+        if line.starts_with("## ") {
+            inputs = line == "## Inputs";
+            if line == "## Stages" {
+                out += &plan_sections(log);
+            }
+        }
+        if inputs && line.starts_with("- ") && line.ends_with(": -") {
+            continue;
+        }
+        if preview && line.starts_with("The run ended before the script read") {
+            out += "A preview changes nothing, so there is no new state.\n";
+            continue;
+        }
+        out += line;
+        out.push('\n');
+    }
+    out
+}
+
 /// Makes the report from the log file and stores it beside the log. Returns the report.
 fn write_report(log: &Path) -> Option<String> {
-    let report = render_report(&std::fs::read_to_string(log).ok()?);
+    let report = update_report(&std::fs::read_to_string(log).ok()?);
     let target = report_path(log);
     let _ = std::fs::remove_file(&target);
     if let Ok(mut file) = create_private(&target) {
@@ -236,7 +303,7 @@ pub async fn handle_get_azure_update_log(
         let name = path.file_stem()?.to_string_lossy().into_owned();
         // A run that still works, or whose Hub was stopped, has no complete stored report yet.
         let text = std::fs::read_to_string(&path).ok()?;
-        let report = render_report(&text);
+        let report = update_report(&text);
         Some((name, if whole { format!("{report}\n\n---- Complete output ----\n\n{text}") } else { report }))
     });
     let Ok(Some((name, body))) = found.await else {

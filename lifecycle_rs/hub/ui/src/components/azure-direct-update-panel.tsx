@@ -15,6 +15,7 @@ import { tr } from "../locale";
 import { startSequentialPoller } from "../polling";
 import { compareSemver } from "../release-order";
 import { catalogPath } from "../router";
+import { restoreReviewed, storeReviewed, type ReviewedDryRun } from "./azure-update-reviewed";
 import { formatTimestamp } from "../format";
 import { Link } from "./link";
 import { jobMessage, UpdateManualChanges, UpdateReportLinks, UpdateWarnings } from "./azure-update-findings";
@@ -244,11 +245,6 @@ export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpd
       Boolean(r.accept_network_changes),
     ]);
   return norm(a) === norm(b);
-}
-
-export interface ReviewedDryRun {
-  jobId: string;
-  request: AzureDirectUpdateRequest;
 }
 
 /** A dry-run is reviewable for a live run only when it finished successfully and is not a no-op. */
@@ -571,6 +567,26 @@ export function AzureDirectUpdatePanel({
       .catch(() => {});
   }, []);
 
+  // After a reload the Hub still holds the Dry-Run, so the reviewed plan and its form come back too.
+  useEffect(() => {
+    if (!job || reviewed) return;
+    const saved = restoreReviewed(job.job_id);
+    if (!saved) return;
+    const { request } = saved;
+    autoSelectedRef.current = true;
+    setReviewed(saved);
+    setResourceGroup(request.resource_group);
+    setSubscriptionId(request.subscription_id ?? "");
+    setRuntime(request.runtime === "aca" || request.runtime === "aks" ? request.runtime : "auto");
+    if (request.channel) setChannel(request.channel);
+    setTargetVersion(request.target_version ?? "");
+    if (request.components?.length) setSelectedComponents([...request.components]);
+    setSkipMigrations(Boolean(request.skip_migrations));
+    setAllowRollback(Boolean(request.allow_rollback));
+    setOverrideAgent(Boolean(request.override_lifecycle_agent));
+    setAcceptNetworkChanges(Boolean(request.accept_network_changes));
+  }, [job?.job_id]);
+
   // Poll the running job sequentially: backoff after failures, pause while the tab is hidden,
   // and surface "status unavailable since ..." instead of a card that silently looks live.
   useEffect(() => {
@@ -739,8 +755,8 @@ export function AzureDirectUpdatePanel({
       setErrorMsg(
         tr(
           locale,
-          "Catalog trust is not configured on this Hub, so signed Release Hub images cannot be verified. Register the Release Hub signing public key in Release Hub connection & trust, or run the CLI below with --hub-public-key.",
-          "이 Hub에 카탈로그 신뢰가 구성되지 않아 Release Hub 서명 이미지를 검증할 수 없습니다. Release Hub 연결·신뢰 설정에서 서명 공개 키를 등록하거나 아래 CLI를 --hub-public-key와 함께 실행하세요.",
+          "This Hub does not know the signing key of the Release Hub yet, so it cannot check that the images are genuine. Register the key once, then run the Dry-Run again. The CLI below takes the key with --hub-public-key.",
+          "이 Hub에 Release Hub 서명 키가 아직 없어 이미지가 진짜인지 확인할 수 없습니다. 키를 한 번만 등록한 뒤 사전 점검을 다시 실행하세요. 아래 CLI에서는 --hub-public-key로 키를 지정합니다.",
         ),
       );
       setCliFallback(fallback);
@@ -773,9 +789,12 @@ export function AzureDirectUpdatePanel({
       const started = await hubApi.startAzureDirectUpdate(body);
       setJob(started);
       if (body.dry_run) {
-        setReviewed({ jobId: started.job_id, request: body });
+        const next = { jobId: started.job_id, request: body };
+        setReviewed(next);
+        storeReviewed(next);
       } else {
         setReviewed(null);
+        storeReviewed(null);
       }
       setLiveConfirmText("");
       setAbortConfirmOpen(false);
@@ -1218,7 +1237,7 @@ export function AzureDirectUpdatePanel({
             <>
               {" "}
               <Link href={catalogPath()}>
-                {tr(locale, "Open catalog trust setup", "카탈로그 신뢰 설정 열기")}
+                {tr(locale, "Register the signing key", "서명 키 등록하기")}
               </Link>
             </>
           )}

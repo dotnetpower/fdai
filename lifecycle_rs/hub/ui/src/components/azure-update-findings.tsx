@@ -79,6 +79,10 @@ const WARNING_KO: readonly (readonly [RegExp, string])[] = [
     /^mandatory monitoring does not run on this installation/,
     "이 설치에서는 필수 모니터링이 실행되지 않으며, 이번 업데이트도 이를 바꾸지 않습니다. 켜려면 --enable-mandatory-monitoring 옵션으로 업데이트를 다시 실행하세요.",
   ],
+  [
+    /^the database '[^']+' has no automatic backup\. Make one before the update: /,
+    "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: ",
+  ],
   [/^Observer Access: UPDATE REQUIRED/, "관찰용 읽기 권한을 새 버전에 맞게 추가합니다: "],
   [/^Ingress IP Rules: /, "Console에 접속할 수 있는 주소가 제한되어 있습니다: "],
 ];

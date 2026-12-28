@@ -2016,6 +2016,7 @@ for _i in "${!T_COMP[@]}"; do
 
   printf '  %-20s [%s]\n' "$comp" "$status"
   printf '    workload : %s%s\n' "$app" "$([[ "${T_KIND[$_i]}" != "app" && "${T_KIND[$_i]}" != "deploy" ]] && printf ' (%s)' "${T_KIND[$_i]}")"
+  printf '    version  : %s -> %s\n' "${cur_ver:-unknown}" "$RESOLVED_VERSION"
   printf '    current  : %s\n' "$cur_img"
   printf '    target   : %s\n' "$tgt_img"
 done
@@ -2095,6 +2096,36 @@ report_installation() {
 }
 fdai_installation_report_resolve update-console-azure "$HUB_URL" "$RG"
 
+self_hosted_backup_command() {
+  # self_hosted_backup_command <dsn> <host>
+  local dsn="$1" host="$2" rest user db dump
+  rest="${dsn#*://}"; user="${rest%%:*}"
+  db="${rest#*@}"; db="${db#*/}"; db="${db%%\?*}"
+  [[ "$user" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
+  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
+  if [[ "$RUNTIME" == "aca" && ( "$host" != *.* || "$host" == *.azurecontainerapps.io ) ]]; then
+    echo "  az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
+  elif [[ "$RUNTIME" == "aks" && "${host%%.*}" == "fdai-postgres" ]]; then
+    echo "  kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
+  fi
+}
+
+# suggest_backup: a preview is the moment to make a backup. Reads the user and the name of the database, no password.
+suggest_backup() {
+  local spec name user db cmd
+  [[ "$SKIP_MIGRATIONS" -eq 0 ]] || return 0
+  if [[ "$RUNTIME" == "aca" ]]; then
+    spec="$(jq -c 'first(.[]? | {n: .name, e: (.properties.template.containers[0].env // [])} | select(any(.e[]; .name == "POSTGRES_DB"))) // empty' <<<"$ACA_APPS_JSON" 2>/dev/null)" || return 0
+  else
+    spec="$(kubectl -n "$K8S_NAMESPACE" get statefulset fdai-postgres -o json 2>/dev/null \
+      | jq -c '{n: .metadata.name, e: (.spec.template.spec.containers[0].env // [])}' 2>/dev/null)" || return 0
+  fi
+  [[ -n "$spec" ]] || return 0
+  IFS=$'\t' read -r name user db < <(jq -r '(.e | map({key: .name, value: (.value // "")}) | from_entries) as $e | [.n, $e.POSTGRES_USER // "", $e.POSTGRES_DB // ""] | @tsv' <<<"$spec")
+  cmd="$(self_hosted_backup_command "postgres://${user}:-@${name}/${db}" "$name")"
+  [[ -z "$cmd" ]] || echo "[update-console-azure] WARNING: the database '${name}' has no automatic backup. Make one before the update:${cmd# }"
+}
+
 # print_final_state: what runs now, one line per app and job. The Hub puts it into the report of the run.
 print_final_state() {
   local rows='[]'
@@ -2112,11 +2143,6 @@ print_final_state() {
     | {group: "apps", name, state: (if .ok then "ok" else "not ready" end),
        detail: "\(if ($targets | split(" ") | index($i)) != null then "version \($v)" else "other image" end), \($i | split("/") | last | .[0:90]), \(.extra)"}
     | "FDAI_RUN_FACT_JSON=" + tojson' <<<"${rows:-[]}" 2>/dev/null || true
-  [[ "${#FDAI_MANUAL_CHANGES[@]}" -gt 0 ]] || return 0
-  local row
-  for row in "${FDAI_MANUAL_CHANGES[@]}"; do
-    jq -cr --arg t "$(fdai_mc_text <<<"$row")" '"FDAI_RUN_FACT_JSON=" + ({group: "changed by hand", name: "\(.name) \(.code)", state: .decision, detail: $t} | tojson)' <<<"$row" || true
-  done
 }
 
 record_baseline() {
@@ -2150,6 +2176,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
+    suggest_backup
     echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
   fi
   exit 0
@@ -2378,20 +2405,6 @@ pg_dump_from_dsn() {
 
 # Prints the command that backs up a database that runs in the installation itself. It accepts
 # connections only from inside, so pg_dump on this machine usually cannot reach it.
-self_hosted_backup_command() {
-  # self_hosted_backup_command <dsn> <host>
-  local dsn="$1" host="$2" rest user db dump
-  rest="${dsn#*://}"; user="${rest%%:*}"
-  db="${rest#*@}"; db="${db#*/}"; db="${db%%\?*}"
-  [[ "$user" =~ ^[A-Za-z0-9_-]+$ && "$db" =~ ^[A-Za-z0-9_-]+$ ]] || return 0
-  dump="pg_dump -U ${user} -d ${db} -Fc -f /var/lib/postgresql/data/fdai-pre-update.dump"
-  if [[ "$RUNTIME" == "aca" && ( "$host" != *.* || "$host" == *.azurecontainerapps.io ) ]]; then
-    echo "  az containerapp exec -g ${RG} -n ${host%%.*} --command \"${dump}\""
-  elif [[ "$RUNTIME" == "aks" && "${host%%.*}" == "fdai-postgres" ]]; then
-    echo "  kubectl -n ${K8S_NAMESPACE} exec fdai-postgres-0 -- ${dump}"
-  fi
-}
-
 record_db_restore_point() {
   local db_url host pitr dump_file backup_cmd=""
   if ! db_url="$(read_db_url)" || [[ -z "$db_url" ]]; then

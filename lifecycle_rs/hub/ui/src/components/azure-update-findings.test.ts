@@ -53,5 +53,8 @@ describe("update findings", () => {
     expect(warnings).toEqual(["Ingress IP Rules: none", "slow"]);
     expect(warningText("Ingress IP Rules: 1 rule", "ko")).toBe("Console에 접속할 수 있는 주소가 제한되어 있습니다: 1 rule");
     expect(warningText("slow", "ko")).toBe("slow");
+    expect(warningText("the database 'ca-pg' has no automatic backup. Make one before the update: az containerapp exec -n ca-pg", "ko")).toBe(
+      "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: az containerapp exec -n ca-pg",
+    );
   });
 });
