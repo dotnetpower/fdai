@@ -189,6 +189,82 @@ fn detect_secret_in_line(line: &str) -> Option<(&'static str, String)> {
     None
 }
 
+/// A line of a public library that only names a password, such as `password=config["password"]`, or
+/// a sample password in the documentation of the language itself.
+/// It is left out of the findings and reported as a count.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct LibraryNameMatch {
+    pub path: String,
+    pub line: i64,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LibrarySource {
+    /// Part of the language itself, such as `usr/lib/python3.12/urllib/request.py`.
+    Standard,
+    /// Installed by a package manager. A private package can lie here too.
+    Package,
+}
+
+/// Program code in the folders where a language and its package managers keep published libraries.
+fn library_source(path: &str) -> Option<LibrarySource> {
+    let low = format!("/{}", path.trim_start_matches('/').to_ascii_lowercase());
+    let source = [".py", ".pyi", ".js", ".mjs", ".cjs", ".ts", ".rb", ".php", ".go"];
+    if !source.iter().any(|ending| low.ends_with(ending)) {
+        return None;
+    }
+    if ["/site-packages/", "/dist-packages/", "/node_modules/", "/usr/share/nodejs/", "/gems/"]
+        .iter()
+        .any(|folder| low.contains(folder))
+    {
+        return Some(LibrarySource::Package);
+    }
+    ["/usr/lib/python3", "/usr/lib64/python3", "/usr/local/lib/python3"]
+        .iter()
+        .any(|folder| low.starts_with(folder))
+        .then_some(LibrarySource::Standard)
+}
+
+/// Whether the value after a password-like name is program code that reads the value from somewhere
+/// else. A value that is written out, also as the default of a call, is no such line: a private
+/// package lies in the same folders, and its secrets must stay findings. The documentation of the
+/// language itself writes sample passwords of plain words, such as `passwd='geheim$parole'`; there
+/// only a written value with a digit stays a finding.
+fn only_names_a_secret(line: &str, library: LibrarySource) -> bool {
+    let standard = library == LibrarySource::Standard;
+    let Some((_, value)) = line.split_once('=').or_else(|| line.split_once(':')) else {
+        return false;
+    };
+    let value = value.trim();
+    if !value.starts_with(|c: char| c.is_ascii_alphabetic() || matches!(c, '_' | '(' | '[' | '{') || (standard && matches!(c, '"' | '\''))) {
+        return false;
+    }
+    let mut quote: Option<char> = None;
+    let mut written = String::new();
+    let mut code = String::new();
+    for c in value.chars() {
+        match quote {
+            Some(open) if c == open => {
+                let sample = standard && !written.contains(|c: char| c.is_ascii_digit());
+                if written.len() >= 12 && !written.contains(' ') && !sample {
+                    return false;
+                }
+                written.clear();
+                quote = None;
+            }
+            Some(_) => written.push(c),
+            None if matches!(c, '"' | '\'' | '`') => quote = Some(c),
+            None => code.push(c),
+        }
+    }
+    // A token without quotes, as in a comment or a sample configuration, is no name of a variable.
+    let token = code
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+        .any(|word| word.len() >= 12 && word.contains(|c: char| c.is_ascii_digit()) && shannon_entropy(word) >= 3.0);
+    // An open quote goes on in the next line, so nobody has seen the whole value.
+    !token && quote.is_none()
+}
+
 /// Masks any secret literal that may appear inside a Dockerfile `created_by` command string.
 #[must_use]
 pub fn sanitize_created_by(raw: &str) -> String {
@@ -295,10 +371,14 @@ fn climbs_above_root(path: &str, target: &str) -> bool {
     })
 }
 
-/// Runs full multi-layer forensic auditing across every layer, config, and history entry.
+/// Runs full multi-layer forensic auditing across every layer, config, and history entry. The second
+/// list holds the lines of public libraries that were left out.
 #[must_use]
-pub fn audit_image_forensics(manifest: &LoadedImageManifest) -> Vec<ImageForensicFinding> {
+pub fn audit_image_forensics(
+    manifest: &LoadedImageManifest,
+) -> (Vec<ImageForensicFinding>, Vec<LibraryNameMatch>) {
     let mut findings: Vec<ImageForensicFinding> = Vec::new();
+    let mut left_out: Vec<LibraryNameMatch> = Vec::new();
     let mut seen_keys: BTreeMap<String, ()> = BTreeMap::new();
     let wh_index = WhiteoutIndex::build(manifest);
 
@@ -499,8 +579,13 @@ pub fn audit_image_forensics(manifest: &LoadedImageManifest) -> Vec<ImageForensi
                 }
             }
             let ghost_deleted = wh_index.is_deleted_after(&entry.path, layer.index);
+            let library = library_source(&entry.path);
             for (idx, line) in text.lines().enumerate() {
                 if let Some((kind, masked)) = detect_secret_in_line(line) {
+                    if kind == "high-entropy-secret" && library.is_some_and(|l| only_names_a_secret(line, l)) {
+                        left_out.push(LibraryNameMatch { path: entry.path.clone(), line: (idx + 1) as i64 });
+                        continue;
+                    }
                     let dedup = format!("sec|{}|{}|{}|{}", manifest.platform, layer.index, entry.path, kind);
                     if seen_keys.insert(dedup, ()).is_some() {
                         continue;
@@ -706,7 +791,7 @@ pub fn audit_image_forensics(manifest: &LoadedImageManifest) -> Vec<ImageForensi
         });
     }
 
-    findings
+    (findings, left_out)
 }
 
 #[cfg(test)]
@@ -775,5 +860,82 @@ mod tests {
         assert!(detect_secret_in_line("AWS_KEY=ASIA1234567890ABCDEF").is_some());
         assert!(detect_secret_in_line("TOKEN=glpat-abcdefghijklmnopqrstuvwx").is_some());
         assert!(detect_secret_in_line("SAS=SharedAccessSignature=sr=https%3A%2F%2Fx&sig=abc").is_some());
+    }
+}
+
+#[cfg(test)]
+mod library_tests {
+    use super::*;
+    use crate::loader::{ExtractedLayer, TarEntry};
+
+    fn audit(files: &[(&str, &str)]) -> (Vec<ImageForensicFinding>, Vec<LibraryNameMatch>) {
+        let entries = files
+            .iter()
+            .map(|(path, text)| TarEntry { path: (*path).to_string(), data: text.as_bytes().to_vec(), ..TarEntry::default() })
+            .collect();
+        let layer = ExtractedLayer {
+            index: 0,
+            digest: String::new(),
+            created_by: String::new(),
+            entries,
+            whiteouts: Vec::new(),
+            opaque_dirs: Vec::new(),
+        };
+        let (mut found, left_out) = audit_image_forensics(&LoadedImageManifest { layers: vec![layer], ..LoadedImageManifest::default() });
+        found.retain(|f| f.category == "secret");
+        (found, left_out)
+    }
+
+    const LIBRARY: &str = "usr/lib/python3.12/site-packages/pip/_vendor/urllib3/connection.py";
+
+    #[test]
+    fn a_library_that_only_names_a_password_is_counted_and_not_reported() {
+        let code = "key_password=self.key_password,\n\
+                    proxy_password=self._socks_options[\"password\"],\n\
+                    password = password.encode(\"utf-8\")  # type: ignore[assignment]\n\
+                    self.password = config['password']\n\
+                    self.password == getattr(other, \"password\", None),\n";
+        let (found, left_out) = audit(&[(LIBRARY, code)]);
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!(left_out.len(), 3, "{left_out:?}");
+        assert_eq!(left_out[0], LibraryNameMatch { path: LIBRARY.to_string(), line: 1 });
+    }
+
+    /// A private package is installed in the same folder as the public ones.
+    #[test]
+    fn a_written_secret_stays_a_finding_wherever_it_lies() {
+        for line in [
+            "password = \"xK9vQ2mZ7pLw4RtB\"",
+            "password = os.getenv(\"DB_PASSWORD\",\"xK9vQ2mZ7pLw4RtB\")",
+            "api_key: xK9vQ2mZ7pLw4RtB",
+            "auth_token = eyJhbGciOiJI9.eyJzdWIiOiIx4.SflKxwRJSMeKKF2",
+            "client_secret = \"xK9vQ2mZ7pLw4RtB",
+        ] {
+            let after_names = format!("password = self._options[\"password\"]\n{line}\n");
+            for path in [LIBRARY, "app/settings.py", "app/node_modules/shop/index.js"] {
+                let (found, _) = audit(&[(path, &after_names)]);
+                assert!(!found.is_empty(), "{path}: {line}");
+                if path != "app/settings.py" {
+                    assert_eq!(found[0].line, 2, "{path}: {line}");
+                }
+            }
+        }
+        // A known kind of key, and a file that is no program code, are never left out.
+        let key = format!("password = load(AKIA{})", "Q7ZK2M4P9RTW3XVB");
+        assert_eq!(audit(&[(LIBRARY, &key)]).0.len(), 1);
+        let settings = "db_password=config.password.value.of.shop\n";
+        assert_eq!(audit(&[("usr/lib/python3.12/site-packages/shop/settings.ini", settings)]).0.len(), 1);
+        // The language documents itself with sample passwords. A package does not get that benefit.
+        let sample = "    passwd='geheim$parole')\n";
+        let (found, left_out) = audit(&[("usr/lib/python3.12/urllib/request.py", sample)]);
+        assert_eq!((found.len(), left_out.len()), (0, 1));
+        assert_eq!(audit(&[(LIBRARY, sample)]).0.len(), 1);
+        assert_eq!(audit(&[("app/usr/lib/python3.12/shop.py", sample)]).0.len(), 1);
+        for line in ["password = \"xK9vQ2mZ7pLw4RtB\"\n", "password = \"xK9vQ2mZ7pLw4RtB\n"] {
+            assert_eq!(audit(&[("usr/local/lib/python3.12/shop.py", line)]).0.len(), 1);
+        }
+        // Own code is judged as before.
+        let (found, left_out) = audit(&[("app/main.py", "proxy_password=self._socks_options[\"password\"]\n")]);
+        assert_eq!((found.len(), left_out.len()), (1, 0));
     }
 }

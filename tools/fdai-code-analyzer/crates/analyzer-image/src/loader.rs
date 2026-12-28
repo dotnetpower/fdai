@@ -83,7 +83,7 @@ pub struct ReferrerArtifact {
     pub payload_json: Option<Value>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct LoadedImageManifest {
     pub image_ref: String,
     pub digest: String,
