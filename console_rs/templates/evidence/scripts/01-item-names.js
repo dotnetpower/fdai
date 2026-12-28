@@ -67,37 +67,12 @@
         .replace(/^시각 (.+) 관측$/, "$1에 관측");
     }
 
-    /** When an item was recorded. An item without `evidenceAt` belongs to the incident itself and has its time. */
-    function evItemTimeText(item, caseTime, format) {
-      if (!item || item.evidenceAt === undefined) return caseTime;
-      return item.evidenceAt ? format(item.evidenceAt) : "기록되지 않음";
-    }
-
-    function evVerdictKo(verdict, recorded) {
-      if (verdict === "refuted") return "원인 아님";
-      if (verdict === "abstained") return "판단 보류";
-      return recorded || "근거 확인";
-    }
-
     /** Names an inline side panel after the selected item, in the panel head and for screen readers. */
     function evNameInspector(aside, label) {
       if (!aside) return;
       aside.setAttribute("aria-label", label);
       var head = aside.querySelector(":scope > .cs-float-inline-head .cs-float-inline-title");
       if (head) head.textContent = label;
-    }
-
-    /** Collapsed identifiers at the end of a side panel. Rows without a value are left out. */
-    function evTrackingDetails(rows) {
-      var shown = rows.filter(function (r) { return r[1] && r[1] !== "-"; });
-      if (shown.length === 0) return null;
-      return mk("details", { className: "drawer-tech-details" }, [
-        mk("summary", null, [
-          mk("span", { text: "추적 정보" }),
-          mk("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
-        ]),
-        mk("div", { className: "drawer-tech-list" }, shown.map(function (r) { return makeTechRow(r[0], r[1]); }))
-      ]);
     }
 
     /** Plain wording of one operations-history record for its side panel. The recorded text stays in the export. */

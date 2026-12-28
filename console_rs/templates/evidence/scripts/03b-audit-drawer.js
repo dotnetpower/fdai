@@ -1,5 +1,15 @@
     /* ---------------- AUDIT RECORD DRAWER (shared detail drawer) ---------------- */
     var evDrawerOwner = "";
+    var evDrawerClosedAt = 0;
+
+    /** Closing a panel that a link opened goes one step back to that link. It must not open again. */
+    function evJustClosed(param) {
+      if (Date.now() - evDrawerClosedAt > 500) return false;
+      var patch = {};
+      patch[param] = null;
+      syncEvidenceUrlParams(patch);
+      return true;
+    }
     var auditDrawerSeq = null;
 
     /* The shared drawer belongs to the shell and closes there, by its button, Esc or a click beside it. */
@@ -11,8 +21,10 @@
         if (!bd.hidden) return;
         var owner = evDrawerOwner;
         evDrawerOwner = "";
+        evDrawerClosedAt = Date.now();
         if (owner === "audit") onAuditDrawerClosed();
         else if (owner === "trace") onTraceDrawerClosed();
+        else if (owner === "rca") onRcaDrawerClosed();
       }).observe(bd, { attributes: true, attributeFilter: ["hidden"] });
     }
 

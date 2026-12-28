@@ -196,7 +196,7 @@
       var many = traceCases.filter(function (c) { return c.steps > 1; });
       document.getElementById("evTraceCaseChips").replaceChildren(parts.chips({
         label: evTx("작업 거르기", "Filter work"),
-        items: [{ id: "all", label: evTx("전체", "All"), count: traceCases.length }, { id: "many", label: evTx("여러 단계", "Several steps"), count: many.length }],
+        items: [{ key: "all", label: evTx("전체", "All"), count: traceCases.length }, { key: "many", label: evTx("여러 단계", "Several steps"), count: many.length }],
         active: traceView.chip,
         onChange: function (id) { traceView.chip = id; host.replaceChildren(); renderTraceCases(); }
       }));

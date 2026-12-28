@@ -94,6 +94,12 @@
       return /[가-힣]/.test(plain) || /^[0-9a-f-]{8,36}$/i.test(plain) ? evTx("", "Azure Policy is not met") : plain;
     }
 
+    /** Title of an incident in the reader's language, or "" when nothing readable is recorded. */
+    function evIncidentTitle(raw) {
+      var known = incidentWords(raw);
+      return known ? evTx(known.title[0], known.title[1]) : evFindingText(raw);
+    }
+
     /** Name of the problem a rule looks for, or "" when neither the title nor the rule id is known. */
     function evRecordProblem(ruleTitle, ruleId) {
       var id = String(ruleId || "").trim().toLowerCase();
@@ -270,7 +276,7 @@
       case "hil.timeout":
         return words(evTx("승인 기한 지남", "Approval time ran out"), evTx("정해진 시간 안에 결정이 없어 조치하지 않고 끝냈습니다.", "Nobody decided in time, so it ended without a change."), evTx("기한 지남", "Expired"), "sre");
       case "incident.open": {
-        var opened = /unplanned outage$/i.test(e.title) ? evTx("Azure 쪽 문제로 멈춤", "Unplanned outage on the Azure side") : (evFindingText(e.title) || problem || evTx("확인할 문제", "a problem"));
+        var opened = evIncidentTitle(e.title) || problem || evTx("확인할 문제", "a problem");
         return words(evTx("장애 등록: ", "Incident opened: ") + opened, on ? evTx(on + "의 문제를 장애로 등록했습니다.", "The problem on " + on + " was opened as an incident.") : evTx("문제를 장애로 등록했습니다.", "The problem was opened as an incident."), evTx("열림", "Open"), "sre");
       }
       case "incident.transition":

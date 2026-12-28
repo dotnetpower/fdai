@@ -1524,7 +1524,6 @@
       CONVERSATIONS = [];
       REPORTS = [];
       lastTraceRenderSig = "";
-      lastRcaSvgSig = "";
       lastReportChartsSig = "";
       stalePanels = {};
       lastSyncedSeqByPanel = {};
@@ -1563,17 +1562,7 @@
       traceAnswer = null;
 
       rcaState.caseId = "";
-      rcaState.selectedId = "root";
-      setSelectOptions(document.getElementById("evRcaCaseSelect"), [{ value: "", label: "원인 분석 사건 불러오는 중..." }], "");
-      var rcaDone = document.getElementById("evRcaStatDone");
-      var rcaRate = document.getElementById("evRcaStatRate");
-      var rcaTime = document.getElementById("evRcaStatTime");
-      if (rcaDone) rcaDone.textContent = "-";
-      if (rcaRate) rcaRate.textContent = "-";
-      if (rcaTime) rcaTime.textContent = "-";
-      setPillDrawerAttrs("evRcaStatDone", "PostgreSQL 실측 조회", "상태|실측 조회 중");
-      setPillDrawerAttrs("evRcaStatRate", "PostgreSQL 실측 조회", "상태|실측 조회 중");
-      setPillDrawerAttrs("evRcaStatTime", "PostgreSQL 실측 조회", "상태|실측 조회 중");
+      rcaAnswer = null;
 
       beState.selectedId = "";
       ["evBeStatTotal", "evBeStatInj", "evBeStatMask", "evBeStatHold"].forEach(function (id) {

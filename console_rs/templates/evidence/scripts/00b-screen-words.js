@@ -49,7 +49,22 @@
     "시작 뒤 (간격)": "After start (gap)",
     "결과": "Result",
     "하나의 일이 감지부터 판정, 승인, 실행, 결과 확인까지 거친 단계를 시간순으로 봅니다": "The steps one piece of work went through, from detection to the result check",
-    "준비만 함 (실행 안 함)": "Prepared only (not run)"
+    "준비만 함 (실행 안 함)": "Prepared only (not run)",
+    "장애 앞뒤로 무엇이 바뀌었는지 비교해, 기록으로 확인된 원인만 보여 줍니다": "FDAI compares what changed around an incident and shows only causes that the records confirm",
+    "분석한 일": "Cases",
+    "원인 확인": "Cause found",
+    "평균 분석 시간": "Average analysis time",
+    "장애, 리소스 검색": "Search incident or resource",
+    "지금 할 일": "What to do now",
+    "확인 기준": "Criteria",
+    "원인 후보": "Possible causes",
+    "시간순 기록": "Timeline",
+    "영향 범위": "Impact",
+    "근거 기록": "Evidence",
+    "원인에서 뺀 신호": "Signals left out",
+    "추적 정보": "References",
+    "요약 복사": "Copy summary",
+    "장애 보고서 (MD)": "Incident report (MD)"
   };
   if (window.fdaiV1I18n && typeof window.fdaiV1I18n.registerCatalog === "function") window.fdaiV1I18n.registerCatalog(WORDS);
   else (window.__FDAI_I18N_DOMAIN_CATALOGS__ = window.__FDAI_I18N_DOMAIN_CATALOGS__ || []).push(WORDS);

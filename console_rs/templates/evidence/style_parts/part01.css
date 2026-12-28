@@ -417,7 +417,6 @@
     }
     /* R041/R045/R046: Unified interactive hover/focus polish, inline validation hint & micro-feedback */
     .ev-art-card,
-    .ev-excluded-card,
     .ev-lineage-btn,
     .ev-wf-row,
     #evConvList .wb-item,
@@ -425,7 +424,6 @@
       transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
     }
     .ev-art-card:focus-visible,
-    .ev-excluded-card:focus-visible,
     .ev-lineage-btn:focus-visible,
     .ev-wf-row:focus-visible,
     .aud-corr-btn:focus-visible,
@@ -447,15 +445,17 @@
     :root[data-theme="dark"] .ev-conv-mark {
       background: color-mix(in srgb, var(--sig-sre) 38%, transparent);
     }
-    :root[data-theme="dark"] .ev-rca-svg .svg-edge-lbl-bg {
-      fill: var(--cs-card);
-      stroke: var(--cs-hairline);
-    }
     /* R089: Honor both OS prefers-reduced-motion and Console data-reduced-motion="true" */
     @media (prefers-reduced-motion: reduce) {
-      .ev-toast, .ev-art-card, .ev-excluded-card, .ev-lineage-btn, .ev-wf-row,
-      .ev-scorecard-fill, .ev-audit-ratio-seg, .ev-busy-surface,
-      #evConvList .wb-item, #evRepList .wb-item {
+      .ev-toast,
+    .ev-art-card,
+    .ev-lineage-btn,
+    .ev-wf-row,
+    .ev-scorecard-fill,
+    .ev-audit-ratio-seg,
+    .ev-busy-surface,
+    #evConvList .wb-item,
+    #evRepList .wb-item {
         transition: none !important;
         animation: none !important;
       }
@@ -463,7 +463,6 @@
     }
     :root[data-reduced-motion="true"] .ev-toast,
     :root[data-reduced-motion="true"] .ev-art-card,
-    :root[data-reduced-motion="true"] .ev-excluded-card,
     :root[data-reduced-motion="true"] .ev-lineage-btn,
     :root[data-reduced-motion="true"] .ev-wf-row,
     :root[data-reduced-motion="true"] .ev-scorecard-fill,
@@ -474,9 +473,6 @@
       transition: none !important;
       animation: none !important;
       transform: none !important;
-    }
-    .ev-rca-svg .ev-rca-node:hover rect:first-of-type {
-      stroke: var(--cs-text-soft);
     }
     .ev-inline-hint {
       font-size: 12px;
@@ -496,8 +492,7 @@
     }
     /* R059: Scroll containment ONLY on true bounded overlay/drawer scroll containers (never on page-scrolling reports/browser-evidence bodies) */
     .aud-drawer-body,
-    #evConvWb .wb-col-inspector,
-    #evRcaWb .cs-sticky-inspector {
+    #evConvWb .wb-col-inspector {
       overscroll-behavior: contain;
     }
     .ev-cross-links-row {
@@ -513,15 +508,11 @@
       white-space: normal;
       min-width: 0;
     }
-    .ev-rca-svg,
     .ev-chart-svg {
       shape-rendering: geometricPrecision;
       max-width: 100%;
       height: auto;
       display: block;
-    }
-    .ev-rca-svg .ev-rca-node > rect:first-of-type {
-      fill-opacity: 1;
     }
     .ev-wf-legend {
       display: flex;
@@ -576,10 +567,6 @@
       align-items: center;
       gap: 6px;
       flex-shrink: 0;
-    }
-    .ev-rca-svg .svg-edge-group:hover path.ev-rca-edge-vis {
-      stroke: var(--sig-live);
-      stroke-width: 2.4;
     }
     .ev-digest-dot-item.is-present {
       color: var(--cs-text);
@@ -857,105 +844,6 @@
       align-items: center;
       justify-content: space-between;
       gap: 8px;
-    }
-    .ev-rca-head {
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 10px;
-      min-width: 0;
-    }
-    .ev-rca-head > :first-child {
-      width: 100%;
-      min-width: 0;
-    }
-    .ev-rca-head > .toolbar-inline {
-      width: 100%;
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: flex-start;
-      gap: 8px;
-    }
-    .ev-rca-head .cs-select {
-      max-width: 100%;
-      min-width: 220px;
-      flex: 1 1 240px;
-    }
-    #evRcaWb > *,
-    #evRcaWb .surface-card,
-    #evRcaWb .toolbar-inline {
-      min-width: 0;
-      max-width: 100%;
-    }
-    #evRcaSvgWrap {
-      width: 100%;
-      min-width: 0;
-      overflow-x: auto;
-    }
-    .ev-rca-svg {
-      width: 100%;
-      min-width: 580px;
-      height: auto;
-      display: block;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius);
-      background: var(--cs-bg);
-    }
-    .ev-rca-svg .svg-edge-group {
-      cursor: pointer;
-    }
-    .ev-rca-svg .svg-edge-group:hover line.ev-rca-edge-vis {
-      stroke: var(--sig-live);
-      stroke-width: 2.6;
-    }
-    .ev-rca-node {
-      cursor: pointer;
-    }
-    .ev-rca-node:focus-visible {
-      outline: 2px solid var(--sig-live);
-      outline-offset: 2px;
-    }
-    .ev-rca-node-detail {
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-      padding: 11px 13px;
-      display: grid;
-      gap: 6px;
-      font-size: 12.5px;
-    }
-    .ev-excluded-panel {
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius);
-      background: var(--cs-bg);
-      padding: 12px 14px;
-      display: grid;
-      gap: 8px;
-    }
-    .ev-excluded-grid {
-      display: grid;
-      grid-template-columns: repeat(2, minmax(0, 1fr));
-      gap: 10px;
-    }
-    .ev-excluded-card {
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-card);
-      padding: 10px 12px;
-      display: grid;
-      gap: 4px;
-      font-size: 12.5px;
-      text-align: left;
-      cursor: pointer;
-      font-family: var(--cs-font);
-      color: var(--cs-text);
-    }
-    .ev-excluded-card:hover,
-    .ev-excluded-card.is-active,
-    .ev-excluded-card.is-selected {
-      background: var(--cs-shade);
-      border-color: var(--cs-text-soft);
     }
     .ev-unavail-box {
       border: 1px solid var(--cs-hairline);
@@ -1336,20 +1224,15 @@
     }
     @media (max-width: 1024px) {
       .ev-wb-browser,
-      .ev-wb-reports,
-      #evConvWb,
-      #evRcaWb {
+    .ev-wb-reports,
+    #evConvWb {
         grid-template-columns: minmax(0, 1fr);
         height: auto !important;
         overflow: visible !important;
       }
       .ev-exec-scorecards,
-      .ev-exec-charts,
-      .ev-excluded-grid {
+    .ev-exec-charts {
         grid-template-columns: minmax(0, 1fr);
-      }
-      .ev-rca-svg {
-        min-width: 0;
       }
       #evConvWb > * {
         max-height: none;
@@ -1378,7 +1261,6 @@
       .ev-wf-scale { display: none; }
       .ev-wf-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
       .ev-wf-time { text-align: left; }
-      .ev-excluded-grid { grid-template-columns: minmax(0, 1fr); }
       .ev-lifecycle-bar { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     }
     /* Executive Report Briefing UI: Premium Editorial Typography & Rich Visuals (zero colored left/top rails) */

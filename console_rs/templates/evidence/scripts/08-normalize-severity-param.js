@@ -23,7 +23,6 @@
       var corrParam = (sp.get("corr") || sp.get("correlation_id") || "").trim();
       var rcaFilterParam = (sp.get("filter") || "").trim().toLowerCase();
       var excludedParam = (sp.get("excluded") || "").trim();
-      var nodeParam = (sp.get("node") || "").trim();
       var ctxParam = (sp.get("ctx") || "").trim();
       var limitParam = (sp.get("limit") || "").trim();
       var langParam = (sp.get("lang") || "").trim().toLowerCase();
@@ -183,10 +182,6 @@
         } else if (excludedParam === "1" || excludedParam === "true") {
           if (rcaState.showExcluded !== true) changed = true;
           rcaState.showExcluded = true;
-        }
-        if (nodeParam) {
-          if (rcaState.selectedId !== nodeParam) changed = true;
-          rcaState.selectedId = nodeParam;
         }
       } else if (panelId === "browser-evidence") {
         if (sp.has("q") || sp.has("search")) {
@@ -516,46 +511,22 @@
             traceState.spanIdx = resolveTraceSpanIndex(TRACES[pickTraceKey], sp);
             lastTraceRenderSig = "";
             renderTrace();
-            if (urlSpan) openTraceStep(traceState.spanIdx, true);
+            if (urlSpan && !evJustClosed("span")) openTraceStep(traceState.spanIdx, true);
             var spEl0 = document.querySelector('#evTraceRows [data-trace-span="' + traceState.spanIdx + '"]');
             if (spEl0 && (urlSpan || urlActor || urlStatus || urlSev)) focusDeepLinkElement(spEl0);
           }
         } else if (panelId === "rca") {
-          var rcaKeys0 = Object.keys(RCA_CASES);
-          if (rcaKeys0.length > 0 && (urlNode || urlQ || urlStatus || urlSev || urlActor)) {
-            var pickRcaKey = rcaState.caseId && RCA_CASES[rcaState.caseId] ? rcaState.caseId : rcaKeys0[0];
-            if (urlQ || urlStatus || urlSev || urlActor) {
-              var rMatched = rcaKeys0.find(function (k) {
-                var rc = RCA_CASES[k];
-                if (!rc) return false;
-                var hay = (k + " " + (rc.corr || "") + " " + (rc.title || "") + " " + (rc.sub || "") + " " + (rc.badgeLabel || "") + " " + (rc.statusRaw || "") + " " + (rc.severityRaw || "") + " " + (rc.actorRaw || "")).toLowerCase();
-                if (urlQ && hay.indexOf(urlQ.toLowerCase()) === -1) return false;
-                if (urlStatus && hay.indexOf(urlStatus.toLowerCase()) === -1) return false;
-                if (urlActor && hay.indexOf(urlActor.toLowerCase()) === -1) return false;
-                if (urlSev) {
-                  var ns = normalizeSeverityParam(urlSev);
-                  if (ns === "critical" && rc.badgeTone !== "sec" && String(rc.severityRaw || "").toLowerCase() !== "high" && String(rc.severityRaw || "").toLowerCase() !== "critical") return false;
-                  if (ns === "attention" && rc.badgeTone !== "human") return false;
-                }
-                return true;
-              });
-              if (rMatched) pickRcaKey = rMatched;
-            }
-            rcaState.caseId = pickRcaKey;
-            var rObj0 = RCA_CASES[pickRcaKey];
-            if (urlNode && rObj0) {
-              var inEx0 = (rObj0.excluded || []).some(function (ex) { return ex.id === urlNode; });
-              if (inEx0) rcaState.showExcluded = true;
-              rcaState.selectedId = urlNode;
-            }
-            var rSel0 = document.getElementById("evRcaCaseSelect");
-            if (rSel0 && Array.prototype.some.call(rSel0.options, function (o) { return o.value === pickRcaKey; })) rSel0.value = pickRcaKey;
-            lastRcaSvgSig = "";
+          if (rcaList().length && (urlNode || urlQ || urlStatus || urlSev || urlActor)) {
+            var rHit = (urlQ || urlStatus || urlSev || urlActor) ? rcaList().find(function (rc) {
+              var hay = (rcaHay(rc) + " " + rc.statusRaw + " " + rc.severityRaw + " " + rc.actorRaw).toLowerCase();
+              if ([urlQ, urlStatus, urlActor].some(function (v) { return v && hay.indexOf(v.toLowerCase()) === -1; })) return false;
+              var ns = urlSev ? normalizeSeverityParam(urlSev) : "";
+              if (ns === "critical") return /^(?:high|critical)$/i.test(rc.severityRaw);
+              return ns !== "attention" || !rc.known;
+            }) : null;
+            if (rHit) rcaState.caseId = rHit.id;
             renderRca();
-            if (urlNode) {
-              var nEl0 = document.querySelector('[data-rca-node="' + urlNode + '"]') || document.querySelector('[data-rca-ex="' + urlNode + '"]');
-              if (nEl0) focusDeepLinkElement(nEl0);
-            }
+            if (urlNode && urlNode !== rcaNode && !evJustClosed("node")) openRcaItem(urlNode, true);
           }
         } else if (panelId === "browser-evidence") {
           if (filtersChanged || urlQ || urlStatus || urlSev || urlActor) renderBrowserEvidence();
@@ -654,7 +625,7 @@
           } else if (relaxedAudit) {
             setPanelDeepLinkNotice("audit", {
               tone: "neutral",
-              text: "요청한 감사 기록(#" + existing.seq + ")을 표시하기 위해 기존 필터 조건을 자동 완화했습니다."
+              text: evTx("감사 기록 #" + existing.seq + "을 보여 주려고 걸러 보기를 풀었습니다.", "Filters were cleared to show audit record #" + existing.seq + ".")
             });
           } else {
             setPanelDeepLinkNotice("audit", null);
@@ -756,7 +727,7 @@
           if (dlKey !== lastAppliedDeepLinkKey) {
             lastAppliedDeepLinkKey = dlKey;
             var spanTarget = document.querySelector('#evTraceRows [data-trace-span="' + traceState.spanIdx + '"]');
-            if (urlSpan) openTraceStep(traceState.spanIdx, true);
+            if (urlSpan && !evJustClosed("span")) openTraceStep(traceState.spanIdx, true);
             else if (traceState.spanIdx > 0) focusDeepLinkElement(spanTarget);
           }
         } else if (!deepLinkFallbackTried[dlKey]) {
@@ -765,8 +736,8 @@
         } else if (livePanelStatus.trace === "measured") {
           setPanelDeepLinkNotice("trace", {
             tone: "human",
-            text: "요청한 실행 추적 사건(" + value + ")을 현재 조회 범위에서 찾을 수 없습니다.",
-            actionLabel: "최근 목록으로 복귀",
+            text: evTx("추적 번호 " + value + "을 찾지 못했습니다. 목록에서 골라 보세요.", "No record has the tracking ID " + value + ". Choose one from the list."),
+            actionLabel: evTx("최근 목록 보기", "Show the newest list"),
             onAction: function () { clearAndReloadPanel("trace"); }
           });
         }
@@ -779,64 +750,13 @@
           embeddedNode = value.slice(rcaColonIdx + 1).trim();
         }
         var targetNode = urlNode || embeddedNode;
-        var rcaKeys = Object.keys(RCA_CASES);
-        var rcaValLow = rcaCaseTarget.toLowerCase();
-        var matchKey = rcaKeys.find(function (k) {
-          var rc = RCA_CASES[k];
-          return k === rcaCaseTarget ||
-            k.toLowerCase() === rcaValLow ||
-            (rc && rc.corr && String(rc.corr).toLowerCase() === rcaValLow) ||
-            (rc && rc.incidentId && String(rc.incidentId).toLowerCase() === rcaValLow);
-        });
-        function relaxRcaFiltersForDeepLink(targetKey) {
-          var targetCaseObj = RCA_CASES[targetKey];
-          if (!targetCaseObj) return;
-          var matchesFilter = rcaState.filter === "all" ||
-            (rcaState.filter === "grounded" && targetCaseObj.statusRaw === "grounded") ||
-            (rcaState.filter === "abstained" && targetCaseObj.statusRaw !== "grounded") ||
-            (rcaState.filter === "hypothesis" && targetCaseObj.caseKind === "hypothesis");
-          var qLow = String(rcaState.q || "").trim().toLowerCase();
-          var hay = (targetKey + " " + (targetCaseObj.title || "") + " " + (targetCaseObj.corr || "")).toLowerCase();
-          var matchesQ = !qLow || hay.indexOf(qLow) !== -1;
-          if (!matchesFilter) rcaState.filter = "all";
-          if (!matchesQ) {
-            rcaState.q = "";
-            var rsInput = document.getElementById("evRcaCaseSearch");
-            if (rsInput) rsInput.value = "";
-          }
-        }
-        if (matchKey) {
-          relaxRcaFiltersForDeepLink(matchKey);
-          rcaState.caseId = matchKey;
-          var rcObj = RCA_CASES[matchKey];
-          var resolvedNodeId = "root";
-          if (targetNode && rcObj) {
-            var tnLow = targetNode.toLowerCase();
-            var nMatch = (rcObj.nodes || []).find(function (n) {
-              return n.id === targetNode || String(n.id || "").toLowerCase() === tnLow || String(n.role || "").toLowerCase() === tnLow;
-            });
-            var exMatch = !nMatch && (rcObj.excluded || []).find(function (ex) {
-              return ex.id === targetNode || String(ex.id || "").toLowerCase() === tnLow;
-            });
-            if (nMatch) {
-              resolvedNodeId = nMatch.id;
-            } else if (exMatch) {
-              rcaState.showExcluded = true;
-              resolvedNodeId = exMatch.id;
-            } else {
-              resolvedNodeId = targetNode;
-            }
-          }
-          rcaState.selectedId = resolvedNodeId;
-          var rcaSel = document.getElementById("evRcaCaseSelect");
-          if (rcaSel) ensureSelectHasOption(rcaSel, matchKey, matchKey);
+        var rcaHit = rcaFindCase(rcaCaseTarget);
+        if (rcaHit) {
           setPanelDeepLinkNotice("rca", null);
-          lastRcaSvgSig = "";
-          renderRca();
+          rcaShow(rcaHit.id);
           if (dlKey !== lastAppliedDeepLinkKey) {
             lastAppliedDeepLinkKey = dlKey;
-            var nodeEl = document.querySelector('[data-rca-node="' + resolvedNodeId + '"]') || document.querySelector('[data-rca-ex="' + resolvedNodeId + '"]');
-            focusDeepLinkElement(nodeEl || document.getElementById("evRcaWb"));
+            if (!targetNode || evJustClosed("node") || !openRcaItem(targetNode, true)) focusDeepLinkElement(document.getElementById("evRcaBody"));
           }
         } else if (!deepLinkFallbackTried[dlKey]) {
           deepLinkFallbackTried[dlKey] = true;
@@ -847,8 +767,8 @@
             if (foundCases.length === 0) {
               setPanelDeepLinkNotice("rca", {
                 tone: "human",
-                text: "요청한 원인 분석 사건(" + rcaCaseTarget + ")을 현재 조회 범위에서 찾을 수 없습니다.",
-                actionLabel: "기본 목록 보기",
+                text: evTx("원인 분석 기록 " + rcaCaseTarget + "을 찾지 못했습니다. 목록에서 골라 보세요.", "No analysis has the number " + rcaCaseTarget + ". Choose one from the list."),
+                actionLabel: evTx("전체 목록 보기", "Show the full list"),
                 onAction: function () { clearAndReloadPanel("rca"); }
               });
               return;
@@ -858,8 +778,8 @@
         } else if (livePanelStatus.rca === "measured") {
           setPanelDeepLinkNotice("rca", {
             tone: "human",
-            text: "요청한 원인 분석 사건(" + rcaCaseTarget + ")을 현재 조회 범위에서 찾을 수 없습니다.",
-            actionLabel: "기본 목록 보기",
+            text: evTx("원인 분석 기록 " + rcaCaseTarget + "을 찾지 못했습니다. 목록에서 골라 보세요.", "No analysis has the number " + rcaCaseTarget + ". Choose one from the list."),
+            actionLabel: evTx("전체 목록 보기", "Show the full list"),
             onAction: function () { clearAndReloadPanel("rca"); }
           });
         }
@@ -1184,7 +1104,7 @@
           }
           if (targetPanel === "audit") hydrateAuditFromLive(d, false, !!opts.fromPulse);
           else if (targetPanel === "trace") { lastTraceRenderSig = ""; hydrateTraceFromLive(d, !!opts.fromPulse); }
-          else if (targetPanel === "rca") { lastRcaSvgSig = ""; hydrateRcaFromLive(d, !!opts.fromPulse); }
+          else if (targetPanel === "rca") { hydrateRcaFromLive(d, !!opts.fromPulse); }
           else if (targetPanel === "browser-evidence") hydrateBrowserFromLive(d, !!opts.fromPulse);
           else if (targetPanel === "conversation-search") hydrateConversationsFromLive(d, !!opts.fromPulse);
           else if (targetPanel === "reports") { lastReportChartsSig = ""; hydrateReportsFromLive(d, !!opts.fromPulse); }
@@ -1217,9 +1137,7 @@
         var activeSpanBtn = document.querySelector("#evTraceRows .ev-wf-row.is-selected") || document.querySelector("#evTraceRows .ev-wf-row");
         if (activeSpanBtn) shimmerBg(activeSpanBtn, 950);
       } else if (activePanel === "rca") {
-        shimmerBorder(document.getElementById("evRcaStatusBadge"), 950);
-        var rcaDonePill = document.getElementById("evRcaStatDone") && document.getElementById("evRcaStatDone").closest(".stat-pill");
-        if (rcaDonePill) shimmerBg(rcaDonePill, 950);
+        shimmerBg(document.getElementById("evRcaFigureCases"), 950);
       } else if (activePanel === "browser-evidence") {
         shimmerBorder(document.getElementById("evBeBadge"), 950);
         var bePill = document.getElementById("evBeStatTotal") && document.getElementById("evBeStatTotal").closest(".stat-pill");
@@ -1511,37 +1429,11 @@
         };
       }
       if (panel === "rca") {
-        var rc = RCA_CASES[rcaState.caseId] || RCA_CASES[Object.keys(RCA_CASES)[0]];
-        var hypList = rc && Array.isArray(rc.competingHypotheses) ? rc.competingHypotheses : [];
-        var selHyp = (typeof rcaState.selectedHypIdx === "number" && hypList[rcaState.selectedHypIdx]) ? hypList[rcaState.selectedHypIdx] : null;
-        var rn = rc && rc.nodes ? (rc.nodes.find(function (n) { return n.id === rcaState.selectedId; }) || rc.nodes[0]) : null;
-        var brTarget = (rc && rc.blastRadius && rc.blastRadius.targetLabel) ? rc.blastRadius.targetLabel : (rn ? rn.title : "미지정");
-        if (rc && selHyp) {
-          var hypLbl = selHyp.verdictLabel || selHyp.verdict_label || selHyp.verdict || "보류";
+        var rc = RCA_CASES[rcaState.caseId];
+        if (rc) {
           return {
-            prompt: "원인 분석 '" + rc.title + "' (사건 ID: " + (rcaState.caseId || "-") + " · 대상: " + brTarget + ")에서 선택된 가설 #" + (rcaState.selectedHypIdx + 1) + " '" + (selHyp.title || "-") + "' (판정: " + hypLbl + ")의 지지 근거와 결여·반증 사유, 권장 추가 관측 순서를 정리해 줘.",
-            focusContext: {
-              source_domain: "evidence",
-              source_panel: "rca",
-              entity_kind: "rca_hypothesis",
-              entity_id: "rca:" + (rcaState.caseId || "") + ":hyp:" + rcaState.selectedHypIdx,
-              display_title: selHyp.title || rc.title,
-              raw_reason: selHyp.missingOrRefuting || selHyp.supporting || ""
-            }
-          };
-        }
-        if (rc && rn) {
-          var rcWhen = rc.openedAt ? safeFormatTimezone(rc.openedAt, "full") : "";
-          return {
-            prompt: "원인 분석 '" + rc.title + "' (사건 ID: " + (rcaState.caseId || "-") + " · 대상: " + brTarget + (rcWhen ? (" · 시각: " + rcWhen) : "") + ")에서 '" + rn.title + "'(" + rn.role + ")의 실측 인과 근거와 권장 대응 순서를 정리해 줘.",
-            focusContext: {
-              source_domain: "evidence",
-              source_panel: "rca",
-              entity_kind: "rca_case",
-              entity_id: rcaState.caseId ? ("rca:" + rcaState.caseId) : "",
-              display_title: rc.title,
-              raw_reason: rn.detail || rc.sub || ""
-            }
+            prompt: evTx("원인 분석 " + rc.id + " (" + rc.title + ")을 쉽게 설명해 줘. 지금 판단은 '" + rc.badge.text + "'이야. 원인을 확인하려면 무엇을 더 봐야 하는지 순서대로 알려 줘.", "Explain root cause analysis " + rc.id + " (" + rc.title + ") in simple words. The present judgement is '" + rc.badge.text + "'. Say step by step what else to check to find the cause."),
+            focusContext: { source_domain: "evidence", source_panel: "rca", entity_kind: "rca_case", entity_id: "rca:" + rc.id, display_title: rc.title, raw_reason: rc.why || rc.what }
           };
         }
         return {
@@ -1687,7 +1579,7 @@
       if (!bd || bd.hidden) return;
       var panelEl = triggerEl.closest ? triggerEl.closest(".panel-view[data-panel-id]") : null;
       var panelId = panelEl ? panelEl.getAttribute("data-panel-id") : "";
-      if (panelId !== "rca" && panelId !== "browser-evidence") return;
+      if (panelId !== "browser-evidence") return;
       var factsHost = document.getElementById("fdaiDrawerFacts");
       if (!factsHost) return;
       var oldSlot = factsHost.querySelector(".ev-dr-rich");
@@ -1697,88 +1589,7 @@
       var askBtn = document.getElementById("fdaiDrawerAskChat");
       var drawerTitle = (triggerEl.getAttribute("data-drawer-title") || "").trim();
 
-      if (panelId === "rca") {
-        var rcaKeys = Object.keys(RCA_CASES || {});
-        var groundedList = [];
-        var abstainedList = [];
-        rcaKeys.forEach(function (k) {
-          var cObj = RCA_CASES[k];
-          if (!cObj) return;
-          if (cObj.statusRaw === "grounded" || cObj.badgeTone === "live") groundedList.push({ key: k, item: cObj });
-          else abstainedList.push({ key: k, item: cObj });
-        });
-
-        var isRcaRatePill = /근거 충족률/.test(drawerTitle);
-        var isRcaTimePill = /분석 시간/.test(drawerTitle);
-        var shownKeys = isRcaRatePill ? groundedList.map(function (g) { return g.key; }) : rcaKeys;
-        var listSec = buildEvDrawerSection(
-          isRcaRatePill ? "근거가 확인된 사건" : "원인 분석 사건",
-          shownKeys.length > 8 ? (fmtNum(shownKeys.length) + "건 중 8건") : (fmtNum(shownKeys.length) + "건")
-        );
-        if (shownKeys.length === 0) {
-          listSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: isRcaRatePill ? "직접 근거가 확인된 사건이 아직 없습니다." : "현재 로드된 원인 분석 사건이 없습니다." }));
-        } else {
-          shownKeys.slice(0, 8).forEach(function (k) {
-            var cObj = RCA_CASES[k];
-            var isCur = k === rcaState.caseId;
-            var isGnd = cObj.statusRaw === "grounded" || cObj.badgeTone === "live";
-            listSec.appendChild(mk("button", {
-              type: "button",
-              className: "insp-action-item",
-              style: { display: "grid", gap: "3px", textAlign: "left", width: "100%" },
-              "data-action-surface": "none",
-              onClick: function () {
-                rcaState.caseId = k;
-                rcaState.selectedId = "root";
-                rcaState.selectedHypIdx = null;
-                var selEl = document.getElementById("evRcaCaseSelect");
-                if (selEl) selEl.value = k;
-                renderRca();
-                closeSharedEvidenceDrawer();
-              }
-            }, [
-              mk("div", { style: { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" } }, [
-                mk("strong", { style: { fontSize: "12.5px" } }, [isCur ? mk("span", { text: "● " }) : null, mk("span", { text: cObj.name || cObj.title || k })]),
-                mk("span", { style: { fontSize: "12px", color: isGnd ? "var(--sig-live-text)" : "var(--sig-human-text)", flexShrink: "0" }, text: isGnd ? "근거 확인" : "판단 보류" })
-              ]),
-              mk("span", { className: "cell-muted", style: { fontSize: "12px" }, text: k + (cObj.targetName ? (" · " + cObj.targetName) : "") })
-            ]));
-          });
-        }
-        if (!isRcaTimePill) rich.appendChild(listSec);
-
-        var curCase = RCA_CASES[rcaState.caseId] || (rcaKeys[0] ? RCA_CASES[rcaKeys[0]] : null);
-        var rcaActSec = buildEvDrawerSection("지금 할 일", "");
-        rcaActSec.appendChild(mk("div", { style: { display: "flex", flexWrap: "wrap", gap: "6px" } }, [
-          mk("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm cs-btn-accent",
-            "data-action-surface": "navigate",
-            onClick: function () {
-              closeSharedEvidenceDrawer();
-              jumpFromRcaToAudit(curCase ? curCase.corr : "", null);
-            },
-            text: "선택한 사건의 운영 이력 보기"
-          }),
-          mk("button", {
-            type: "button",
-            className: "cs-btn cs-btn-sm",
-            "data-action-surface": "navigate",
-            onClick: function () {
-              closeSharedEvidenceDrawer();
-              var cid = curCase ? curCase.corr : "";
-              jumpToTab("trace", cid ? { itemId: "trace:" + cid } : {});
-              if (cid) hydrateEvidencePanel("trace", cid);
-            },
-            text: "실행 추적 열기"
-          })
-        ]));
-        rich.appendChild(rcaActSec);
-
-        if (askBtn) {
-          askBtn.dataset.askPrompt = "[감사·이력 · 원인 분석(RCA)] 전체 " + fmtNum(rcaKeys.length) + "건(근거 확인 " + fmtNum(groundedList.length) + "건, 판단 보류 " + fmtNum(abstainedList.length) + "건) 중 현재 사건('" + (curCase ? curCase.title : drawerTitle) + "')의 핵심 가설과 추가 확인 포인트를 정리해 줘.";
-        }
-      } else if (panelId === "browser-evidence") {
+      if (panelId === "browser-evidence") {
         var beSec = buildEvDrawerSection("보관된 수집 자료", fmtNum(ARTIFACTS.length) + "건");
         if (ARTIFACTS.length === 0) {
           beSec.appendChild(mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: "보관된 수집 자료가 없습니다. 웹 수집이 실행되면 접속한 주소와 검증 결과가 여기에 표시됩니다." }));
@@ -1867,7 +1678,6 @@
         /* R085: Immediately sync SVG charts/nodes when light <-> dark theme toggles */
         var themeObs = new MutationObserver(function () {
           lastTraceRenderSig = "";
-          lastRcaSvgSig = "";
           lastReportChartsSig = "";
           var active = activeEvidencePanelId();
           if (active === "rca" || active === "reports" || active === "trace") {
@@ -1882,7 +1692,6 @@
         lastAppliedDeepLinkKey = "";
         deepLinkFallbackTried = {};
         lastTraceRenderSig = "";
-        lastRcaSvgSig = "";
         lastReportChartsSig = "";
         var filtersChanged = applyUrlQueryFiltersForPanel(active);
         var spNow = getEvidenceUrlParams();
@@ -1912,7 +1721,6 @@
       });
       window.addEventListener("fdai:locale-change", function () {
         lastTraceRenderSig = "";
-        lastRcaSvgSig = "";
         lastReportChartsSig = "";
         var curLang = (window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn()) ? "en" : "ko";
         repState.lang = curLang;
@@ -1953,7 +1761,6 @@
           evidenceTzOverride = norm;
         }
         lastTraceRenderSig = "";
-        lastRcaSvgSig = "";
         lastReportChartsSig = "";
         lastAuditVerifiedAt = hzLocalClock(new Date().toISOString());
         var active = activeEvidencePanelId();
