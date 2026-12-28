@@ -30,6 +30,18 @@ pub(super) async fn application_log_lines(
     if period.is_none() {
         return record;
     }
+    let body = json!({ "names": names, "from": from, "to": to });
+    if let Some(answer) = ask_core(state, auth, "/internal/log/lines", &body).await {
+        describe(&mut record, &answer);
+    }
+    if !lookup.resource_groups.is_empty() || !lookup.types.is_empty() {
+        record.lines.push(String::from("Log lines cannot be restricted by resource group or type. Say that these lines are not restricted by it."));
+    }
+    record
+}
+
+/// Asks Core for something that only its identity can read. `None` when it gave no answer.
+pub(super) async fn ask_core(state: &AppState, auth: &SafeAuthHeaders, path: &str, body: &Value) -> Option<Value> {
     let mut headers = HeaderMap::new();
     let authorization = match &auth.authorization {
         Some(own) => Some(own.clone()),
@@ -38,18 +50,12 @@ pub(super) async fn application_log_lines(
     if let Some(value) = authorization.and_then(|value| HeaderValue::from_str(&value).ok()) {
         headers.insert(axum::http::header::AUTHORIZATION, value);
     }
-    let url = format!("{}/internal/log/lines", resolve_backend_service_url("FDAI_CORE_URL", "http://127.0.0.1:8014"));
-    let body = json!({ "names": names, "from": from, "to": to });
-    let (status, Json(answer)) = forward_json(axum::http::Method::POST, &url, &headers, Some(&body)).await;
-    if status.is_success() {
-        describe(&mut record, &answer);
-    } else {
-        eprintln!("chat evidence: the application log lines could not be read: HTTP {}", status.as_u16());
+    let url = format!("{}{path}", resolve_backend_service_url("FDAI_CORE_URL", "http://127.0.0.1:8014"));
+    let (status, Json(answer)) = forward_json(axum::http::Method::POST, &url, &headers, Some(body)).await;
+    if !status.is_success() {
+        eprintln!("chat evidence: Core did not answer {path}: HTTP {}", status.as_u16());
     }
-    if !lookup.resource_groups.is_empty() || !lookup.types.is_empty() {
-        record.lines.push(String::from("Log lines cannot be restricted by resource group or type. Say that these lines are not restricted by it."));
-    }
-    record
+    status.is_success().then_some(answer)
 }
 
 fn describe(record: &mut LookupResult, answer: &Value) {

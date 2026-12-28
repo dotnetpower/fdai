@@ -333,10 +333,29 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
         resource_types: column(0),
         resource_groups: column(1),
         metrics: column(2),
-        action_types: column(3),
+        // The catalog also names changes that nobody can carry out. Offering one would end in a refusal.
+        action_types: column(3)
+            .into_iter()
+            .filter(|action| fdai_agents::change::EXECUTABLE_ACTIONS.contains(&action.as_str()))
+            .collect(),
     };
     *cache = Some((std::time::Instant::now(), catalog.clone()));
     Some(EvidencePlanCatalog { now_kst: now_kst(), ..catalog })
+}
+
+/// Today and yesterday in Korean time, for the text that an answer is written from.
+#[must_use]
+pub fn today_and_yesterday() -> (String, String) {
+    let days = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| i64::try_from(d.as_secs()).unwrap_or(0))
+        .saturating_add(9 * 3600)
+        .div_euclid(86_400);
+    let day = |days: i64| {
+        let (y, m, d) = civil_date(days);
+        format!("{y:04}-{m:02}-{d:02}")
+    };
+    (day(days), day(days - 1))
 }
 
 fn now_kst() -> String {
