@@ -123,6 +123,8 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "개념 연결 확대": "Zoom in the concept links",
   "Azure 로그 수집": "Azure log collection",
   "Azure 리소스 목록 수집": "Azure resource list collection",
+  "연결된 리소스에 있었던 변경의 기록입니다.": "This records a change of the connected resource.",
+  "기록한 때": "Recorded",
   "규칙 평가 결과": "Rule results",
   "리소스 목록 대조": "Resource list check",
   "리소스 목록 동기화": "Resource list sync",

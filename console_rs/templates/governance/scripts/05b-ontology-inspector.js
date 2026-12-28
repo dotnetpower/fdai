@@ -1,4 +1,6 @@
     /* ── 9b. Ontology 5-View Engine (Instance, Knowledge, Lineage, Schema, Semantic) */
+    function isGovChangeRecord(node) { return /^(arm\.resourcechange\.|inventory\.delta$)/i.test(String(node?.resource_type || "")); }
+
     function getOntologyInspectorAside() {
       const byId = document.getElementById("ontoDetailInspector");
       if (byId) return byId;
@@ -173,7 +175,9 @@
 
       const setF = (sel, v) => { const el = inspScope.querySelector(sel); if (el) el.textContent = String(v); };
       setGovInspectorTitle(inspScope, nm);
-      setGovInspectorSummary(inspScope, govOntoSummaryKo({
+      // A change is a fact of the past: it has no current state and does not go out of date.
+      const isChange = isGovChangeRecord(nodeObj);
+      setGovInspectorSummary(inspScope, isChange ? "연결된 리소스에 있었던 변경의 기록입니다." : govOntoSummaryKo({
         state: govStateKo(recNow?.operational?.value || nodeObj.operational_state) || govStateKo(recNow?.provisioning?.value || nodeObj.provisioning_state || nodeObj.status),
         incoming: zoneNow ? zoneNow.incoming.length : null,
         outgoing: zoneNow ? zoneNow.outgoing.length : null,
@@ -317,6 +321,7 @@
         const opVal = rec?.operational?.value || nodeObj?.operational_state || null;
         const avVal = rec?.availability?.value || nodeObj?.availability_state || null;
         const prVal = rec?.provisioning?.value || nodeObj?.provisioning_state || nodeObj?.status || null;
+        const isChange = isGovChangeRecord(nodeObj);
         const stateTone = (v) => {
           if (!v) return "neutral";
           const low = String(v).toLowerCase();
@@ -325,12 +330,13 @@
           if (low === "unknown") return "neutral";
           return "live";
         };
-        [["실행 상태", opVal], ["가용성", avVal], ["배포 상태", prVal]].forEach(([label, val]) => {
+        (isChange ? [] : [["실행 상태", opVal], ["가용성", avVal], ["배포 상태", prVal]]).forEach(([label, val]) => {
           const word = govStateKo(val);
           if (word) stBody.appendChild(mkRow(label, word, stateTone(val)));
         });
         if (rec) {
-          stBody.appendChild(mkRow("마지막 확인", `${govAgoKo(rec.freshness_seconds) || "미측정"}${rec.stale ? " · 오래된 값" : ""}`, rec.stale ? "sre" : "live"));
+          const old = rec.stale && !isChange;
+          stBody.appendChild(mkRow(isChange ? "기록한 때" : "마지막 확인", `${govAgoKo(rec.freshness_seconds) || "미측정"}${old ? " · 오래된 값" : ""}`, isChange ? null : old ? "sre" : "live"));
           stBody.appendChild(mkRow("수집한 곳", hActor(rec.source_identity || "fdai.pantheon.huginn")));
         }
         if (keyProps.length) {
