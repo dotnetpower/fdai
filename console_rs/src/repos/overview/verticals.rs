@@ -53,19 +53,26 @@ impl Area {
     }
 }
 
-pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
+pub async fn fetch_verticals(db: &DbHandle, period: &str, scope: &str) -> Value {
+    let in_scope = if scope == "all" { String::new() } else { format!(" AND {}", incident_scope_sql(scope)) };
     let q_iv = pg_quote_literal(period_interval_sql(period));
     let incidents_sql = format!(
         "SELECT COALESCE(projected_vertical, ''), count(*), \
            count(*) FILTER (WHERE {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
            count(*) FILTER (WHERE NULLIF(canonical_opened_at, '')::timestamptz >= now() - CAST({q_iv} AS interval)) \
-         FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} \
+         FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}{in_scope} \
          GROUP BY 1 LIMIT 50"
     );
-    let (outcomes, incidents, cost) = tokio::join!(
-        fetch_outcomes(db, period, "auto-resolution"),
+    // The incidents themselves come from the Operator, which does not know the scope.
+    let incident_ids_sql = format!(
+        "SELECT canonical_incident_id FROM operator_incident_projection \
+         WHERE {CURRENT_INCIDENT_PREDICATE_SQL}{in_scope} AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed') LIMIT 5000"
+    );
+    let (outcomes, incidents, incident_ids, cost) = tokio::join!(
+        fetch_outcomes(db, period, "auto-resolution", scope),
         db.query_single_readonly(&incidents_sql),
-        fetch_cost_governance(db, "overview", "all"),
+        db.query_single_readonly(&incident_ids_sql),
+        fetch_cost_governance(db, "overview", scope),
     );
     if outcomes["measurement_status"] != "measured" {
         return db.not_measured("overview", "/api/v1/overview/verticals", "postgres_unreachable");
@@ -131,7 +138,8 @@ pub async fn fetch_verticals(db: &DbHandle, period: &str) -> Value {
     });
 
     let data = json!({
-        "filters": { "period": period },
+        "filters": { "period": period, "subscription": scope },
+        "open_incident_ids": incident_ids.map(|read| read.rows.iter().map(|row| cell_str(row, 0)).collect::<Vec<_>>()).ok(),
         "axes": ["resilience", "change-safety", "cost-governance"],
         "event_count": outcomes["data"]["event_count"],
         "baseline_evaluations_total": attributed,

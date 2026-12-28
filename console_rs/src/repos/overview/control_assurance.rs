@@ -10,6 +10,9 @@ const RUN_STEPS_SQL: &str = "action_kind LIKE 'agent.action\\_run.%' \
 const SENT_STATES_SQL: &str = "('executing', 'executed', 'succeeded', 'unverified', 'effect_missing', \
      'drill_observed', 'stopped', 'rolling_back', 'rolled_back')";
 
+/// Resource that an approval request targets.
+const HIL_TARGET_SQL: &str = "COALESCE(value->'action'->>'target_resource_ref', value->>'target_resource_ref', '')";
+
 /// One safety rule. `share` counts the cases that kept to it.
 struct Guard {
     code: &'static str,
@@ -54,20 +57,25 @@ impl Guard {
     }
 }
 
-pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
-    let audit_sql = "SELECT count(*), \
+/// The changes and checks of `scope`: `all`, a subscription or a resource group. The catalog and the
+/// comparison with the bill have no subscription and always cover all of them.
+pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
+    let in_scope = and_in_scope_sql("COALESCE(entry->>'resource_ref', '')", scope);
+    let audit_sql = format!(
+        "SELECT count(*), \
            count(*) FILTER (WHERE mode = 'shadow'), \
            count(*) FILTER (WHERE mode = 'enforce'), \
            count(*) FILTER (WHERE action_kind = 'hil.requested'), \
            count(*) FILTER (WHERE action_kind = 'hil.timeout'), \
            count(*) FILTER (WHERE action_kind IN ('hil.approved', 'hil.rejected', 'hil.resolved', 'hil.completed')) \
-         FROM audit_log WHERE created_at >= now() - interval '30 days'";
+         FROM audit_log WHERE created_at >= now() - interval '30 days'{in_scope}"
+    );
     let run_cte = format!(
         "step AS (SELECT entry->>'run_id' AS id, substring(action_kind from 18) AS state, seq, \
              entry->>'route' AS route, COALESCE(entry->>'approver', '') AS approver, \
              entry->>'drill' = 'true' AS drill, entry->>'action_type' AS action_type, \
              jsonb_typeof(entry->'impact') = 'object' AS limited \
-           FROM audit_log WHERE {RUN_STEPS_SQL}), \
+           FROM audit_log WHERE {RUN_STEPS_SQL}{in_scope}), \
          run AS (SELECT id, (array_agg(state ORDER BY seq DESC))[1] AS state, \
              (array_agg(route ORDER BY seq DESC))[1] AS route, \
              max(action_type) AS action_type, \
@@ -92,11 +100,13 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
     let states_sql = format!(
         "WITH {run_cte} SELECT state, count(*) FROM run GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 30"
     );
-    let undo_cte = "undo AS (SELECT entry->>'run_id' AS id, max(entry->>'action_type') AS action_type, \
+    let undo_cte = format!(
+        "undo AS (SELECT entry->>'run_id' AS id, max(entry->>'action_type') AS action_type, \
            bool_or(entry->>'state' = 'prepared') AS prepared, \
            COALESCE(bool_or(entry->>'drill' = 'true'), false) AS drill \
-         FROM audit_log WHERE action_kind = 'agent.rollback' AND created_at >= now() - interval '30 days' \
-         GROUP BY 1)";
+         FROM audit_log WHERE action_kind = 'agent.rollback' AND created_at >= now() - interval '30 days'{in_scope} \
+         GROUP BY 1)"
+    );
     let undo_sql = format!(
         "WITH {undo_cte} SELECT count(*) FILTER (WHERE NOT drill), \
            count(*) FILTER (WHERE NOT drill AND prepared), \
@@ -120,7 +130,9 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
            count(*) FILTER (WHERE object_type = 'BenchmarkValidation' AND properties->>'passed' = 'true') \
          FROM ontology_resource";
     let settled_sql = "SELECT count(*), count(*) FILTER (WHERE terminal) FROM cost_governance_settlement";
-    let baseline_sql = "SELECT violated, checked_at FROM ( \
+    // The stored totals cover every subscription, so one subscription is counted from its results.
+    let baseline_sql = if scope == "all" {
+        String::from("SELECT violated, checked_at FROM ( \
            SELECT (value->>'violated_count')::bigint AS violated, value->>'completed_at' AS checked_at, \
                   CASE WHEN key = 'baseline-evaluation:latest' THEN 0 ELSE 1 END AS prio, updated_at AS ts \
            FROM state_kv WHERE key = 'baseline-evaluation:latest' OR key LIKE 'baseline-evaluation:coverage:%' \
@@ -128,15 +140,22 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
            SELECT count(*) FILTER (WHERE state = 'open'), \
                   to_char(max(detected_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), 2, now() \
            FROM ontology_finding HAVING count(*) > 0 \
-         ) AS source WHERE violated IS NOT NULL ORDER BY prio, ts DESC LIMIT 1";
-    let waiting_sql = concat!(
-        "SELECT count(*), COUNT(*) FILTER (WHERE ",
+         ) AS source WHERE violated IS NOT NULL ORDER BY prio, ts DESC LIMIT 1")
+    } else {
+        format!(
+            "SELECT count(*) FILTER (WHERE value->>'outcome' = 'violated'), COALESCE(max(value->>'evaluated_at'), '') \
+             FROM state_kv WHERE key LIKE 'baseline-evaluation:outcomes:%'{}",
+            and_in_scope_sql("COALESCE(value->>'resource_ref', '')", scope)
+        )
+    };
+    let waiting_sql = format!(
+        "SELECT count(*), count(*) FILTER (WHERE {}) FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'{}",
         hil_park_pending_predicate_sql!(),
-        ") FROM state_kv kv WHERE kv.key LIKE 'hil_park:%'"
+        and_in_scope_sql(HIL_TARGET_SQL, scope)
     );
 
     let (audit, runs, states, undo, undo_missing, actions, catalog, settled, baseline, waiting) = tokio::join!(
-        db.query_single_readonly(audit_sql),
+        db.query_single_readonly(&audit_sql),
         db.query_single_readonly(&runs_sql),
         db.query_single_readonly(&states_sql),
         db.query_single_readonly(&undo_sql),
@@ -144,8 +163,8 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
         db.query_single_readonly(&actions_sql),
         db.query_single_readonly(catalog_sql),
         db.query_single_readonly(settled_sql),
-        db.query_single_readonly(baseline_sql),
-        db.query_single_readonly(waiting_sql),
+        db.query_single_readonly(&baseline_sql),
+        db.query_single_readonly(&waiting_sql),
     );
     let (Ok(audit), Ok(catalog)) = (audit, catalog) else {
         return db.not_measured(
@@ -313,6 +332,7 @@ pub async fn fetch_control_assurance(db: &DbHandle) -> Value {
 
     let data = json!({
         "window_days": 30,
+        "filters": { "subscription": scope },
         "policy_escape_tolerance": 0,
         "policy_escape_observed": sent.zip(allowed).filter(|(sent, _)| *sent > 0).map(|(sent, allowed)| sent - allowed),
         "maturity": {

@@ -240,7 +240,7 @@
           const sig = data.intervention_signals || {};
           const wait = ovCtrlWaits(data);
           const undoPct = undo?.total ? (undo.prepared / undo.total) * 100 : null;
-          document.getElementById("ovCtrlPeriod").textContent = `${ovCtrlWindow()} · ${ovCtrlTx("모든 구독", "all subscriptions")}`;
+          document.getElementById("ovCtrlPeriod").textContent = `${ovCtrlWindow()} · ${ovScopeText(data)}`;
           document.getElementById("ovCtrlFigures").replaceChildren(...[
             { label: ovCtrlTx("실행한 변경", "Changes that ran"), value: p?.sent, unit: ovCtrlTx("건", ""), note: p ? ovCtrlTx(`제안 ${fmtNum(p.total)}건`, `${fmtNum(p.total)} proposed`) : "", onOpen: (n) => ovCtrlOpenFigure("ran", n) },
             { label: ovCtrlTx("승인 대기", "Waiting for approval"), value: wait.queued, unit: ovCtrlTx("건", ""), note: wait.all !== null && wait.queued !== null ? ovCtrlTx(`차례를 기다리는 조치 ${fmtNum(Math.max(0, wait.all - wait.queued))}건`, `${fmtNum(Math.max(0, wait.all - wait.queued))} wait for their turn`) : "", onOpen: (n) => ovCtrlOpenFigure("waiting", n) },
@@ -283,6 +283,7 @@
             ovKvRow(ovCtrlTx("운영 규칙", "Rules"), ovCtrlCount(c.rules, "개")), ovKvRow(ovCtrlTx("정책 파일", "Policy files"), ovCtrlCount(c.policy_artifacts, "개")),
             ovKvRow(ovCtrlTx("할 수 있는 조치", "Kinds of change"), ovCtrlCount(c.action_types, "개")), ovKvRow(ovCtrlTx("외부 보안 기준 항목", "Items of security frameworks"), ovCtrlCount(c.framework_controls, "개")),
             ovKvRow(ovCtrlTx("코드로 확인한 시험 시나리오", "Test scenarios confirmed in the code"), ovCtrlTx(`${fmtNum(c.benchmark_validations)}개 중 ${fmtNum(c.benchmark_passed)}개`, `${fmtNum(c.benchmark_passed)} of ${fmtNum(c.benchmark_validations)}`)),
+            ...(ovScopePicked(data) ? [createEl("p", "fp-figure-note", ovCtrlTx("이 기준과 절감액 청구서 대조는 모든 구독에 똑같이 적용됩니다.", "These rules and the comparison of savings with the bill cover all subscriptions."))] : []),
           ] : [ovKvRow(ovCtrlTx("상태", "State"), none)]));
 
           parts.drawer.onLink("control-assurance", (raw) => {

@@ -94,7 +94,7 @@ async fn a_proposal_is_counted_once_and_a_rule_without_a_case_has_no_share() {
     graph
         .run(&format!("INSERT INTO audit_log (entry, action_kind, mode) VALUES {}", waiting.join(", ")))
         .await;
-    let before = fetch_control_assurance(&graph.db).await;
+    let before = fetch_control_assurance(&graph.db, "all").await;
     // One of two changes ran with an approval and had its effect confirmed.
     let ran = [
         step("run-3", "executing", ",\"approver\":\"sample-user\",\"impact\":{\"resources\":1}"),
@@ -104,7 +104,18 @@ async fn a_proposal_is_counted_once_and_a_rule_without_a_case_has_no_share() {
     graph
         .run(&format!("INSERT INTO audit_log (entry, action_kind, mode) VALUES {}", ran.join(", ")))
         .await;
-    let after = fetch_control_assurance(&graph.db).await;
+    let after = fetch_control_assurance(&graph.db, "all").await;
+    // One more change waits in another subscription, and one rule is broken there.
+    let other = subscription_scope_hash("sample-subscription-b");
+    graph
+        .run(&format!(
+            "INSERT INTO audit_log (entry, action_kind, mode) VALUES {}; \
+             INSERT INTO state_kv VALUES ('baseline-evaluation:outcomes:1', \
+               '{{\"resource_ref\":\"resource:{other}/vm-9\",\"outcome\":\"violated\"}}')",
+            step("run-5", "awaiting_approval", &format!(",\"resource_ref\":\"{other}/vm-9\""))
+        ))
+        .await;
+    let one = fetch_control_assurance(&graph.db, "sample-subscription-b").await;
     graph.remove().await;
 
     let guard = |answer: &Value, code: &str| {
@@ -114,6 +125,12 @@ async fn a_proposal_is_counted_once_and_a_rule_without_a_case_has_no_share() {
             .unwrap_or_else(|| panic!("{answer}"))
             .clone()
     };
+    let picked = &one["data"];
+    assert_eq!((&picked["control_path"]["total"], &picked["control_path"]["sent"]), (&json!(1), &json!(0)), "{one}");
+    assert_eq!(picked["maturity"]["total_events"], 1, "{one}");
+    assert_eq!(picked["intervention_signals"]["baseline_violated"], 1, "{one}");
+    assert_eq!(picked["undo"]["total"], 0, "{one}");
+
     let path = &before["data"]["control_path"];
     assert_eq!((&path["total"], &path["approval"], &path["sent"]), (&json!(2), &json!(2), &json!(0)), "{path}");
     assert_eq!(path["states"], json!([{"state": "awaiting_approval", "count": 2}]), "{path}");

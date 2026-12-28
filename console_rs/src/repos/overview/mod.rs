@@ -47,7 +47,7 @@ pub(crate) use observation_classes::security_alert_sql;
 use incident_facts::incident_facts;
 mod scope_sql;
 use scope_sql::{
-    dashboard_bucket_step_sql, resource_bands_sql, resource_category_key, resource_category_sql,
+    and_in_scope_sql, dashboard_bucket_step_sql, resource_bands_sql, resource_category_key, resource_category_sql,
     resource_group_counts_sql, resource_group_match_sql, resource_scope_match_sql,
     RESOURCE_GROUP_EXPR_SQL,
 };

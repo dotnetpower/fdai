@@ -221,6 +221,7 @@
           ovKvRow(ovVertTx("마지막 점검", "Last check"), ovHumanize.timestamp(d.checked_at) || ovVertTx("기록 없음", "No record")),
           ovKvRow(ovVertTx("영역을 정하지 못한 장애", "Incidents without an area"), ovVertCount(d.unattributed_events)),
           ovKvRow(ovVertTx("절감액", "Savings"), ovVertTx("청구서로 확인한 금액만", "Only what the bill confirms")),
+          ...(ovScopePicked(d) ? [createEl("p", "fp-figure-note", ovVertTx("코드 보안 점검은 구독에 속하지 않아 뺐습니다.", "Code security checks belong to no subscription, so they are left out."))] : []),
         );
       }
 
@@ -231,7 +232,7 @@
           const areas = OV_VERT_KEYS.map(ovVertArea).filter(Boolean);
           const sum = (key) => areas.reduce((n, v) => n + Number(v[key] || 0), 0);
           document.getElementById("ovVertTotals").textContent = ovVertTx(`점검 ${fmtNum(sum("observed_events"))}건 · 위반 ${fmtNum(sum("violated_rules"))}건`, `${fmtNum(sum("observed_events"))} checks · ${fmtNum(sum("violated_rules"))} violations`);
-          document.getElementById("ovVertPeriodNote").textContent = `${ovOutPeriodText()} · ${ovVertTx("모든 구독", "all subscriptions")}`;
+          document.getElementById("ovVertPeriodNote").textContent = `${ovOutPeriodText()} · ${ovScopeText(data)}`;
           ovVertDrawChrome();
           ovVertDrawCards();
           ovVertDrawDetail();
@@ -315,7 +316,7 @@
       document.getElementById("ovVertCopyMdBtn")?.addEventListener("click", () => {
         if (!liveVertData) return ovVertNothing();
         window.fdaiCopyText?.([
-          `## ${ovVertTx("영역별 성과", "Results by area")} (${ovOutPeriodText()})`,
+          `## ${ovVertTx("영역별 성과", "Results by area")} (${ovOutPeriodText()} · ${ovScopeText(liveVertData)})`,
           ...ovVertRows().map((v) => `- **${ovVertName(v)}**: ${ovVertSummary(v)}${v.key === "cost-governance" ? ` ${ovVertTx("이상 비용", "Unusual costs")}: ${ovVertCount(ovVertUnusual(v))}` : ""}`),
         ].join("\n"), ovVertTx("영역별 성과 요약", "Summary of the areas"));
       });
@@ -341,4 +342,10 @@
         ovAddChecklistItem(ovVertTx(`[${ovVertName(v)}] ${what} 확인`, `[${ovVertName(v)}] Check ${what}`), `/overview/verticals${v.key !== "resilience" ? `?vertical=${v.key}` : ""}`);
       });
       window.addEventListener("fdai:i18n-ready", () => { if (liveVertData) applyLiveVerticals(liveVertData); });
+      // The picker gets the names of the subscriptions after the figures of the first screen.
+      if (globalSub) {
+        new MutationObserver(() => {
+          [[liveOutData, applyLiveOutcomes], [liveCtrlData, applyLiveControlAssurance], [liveVertData, applyLiveVerticals]].forEach(([data, draw]) => { if (ovScopePicked(data)) draw(data); });
+        }).observe(globalSub, { childList: true });
+      }
 

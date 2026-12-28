@@ -188,9 +188,8 @@
         ensureSelectValue(document.getElementById("ovResSubFilter"), resState.sub, "스코프");
         ensureSelectValue(document.getElementById("ovResRgFilter"), resState.rg, "RG");
         const gSub = document.getElementById("ovGlobalSubFilter");
-        if (gSub && Array.from(gSub.options).some((opt) => opt.value === resState.sub)) {
-          gSub.value = resState.sub;
-        }
+        // The names of the subscriptions come later. The picker keeps the one of the address until then.
+        ensureSelectValue(gSub, resState.sub, "스코프");
         ensureSelectValue(document.getElementById("ovResTypeFilter"), resState.type, "유형", { strictExisting: true });
         ensureSelectValue(document.getElementById("ovResEnvFilter"), resState.env, "환경", { strictExisting: true });
         const sInp = document.getElementById("ovResSearch");

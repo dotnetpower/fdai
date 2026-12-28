@@ -215,8 +215,13 @@ pub fn disambiguate_duplicate_outcome_names(items: &mut [Value]) {
 /// Resources sent with a rule, so its detail panel can name them. The count beside them is complete.
 const RULE_TARGETS_SENT: usize = 200;
 
-pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value {
+/// Outcomes of `scope`: `all`, a subscription or a resource group. With a scope, only records that name
+/// a resource in it count. Code repositories and AI calls belong to no subscription, so their rows are
+/// left out then. How complete the state records are is known only for all subscriptions together.
+pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str, scope: &str) -> Value {
     let q_iv = pg_quote_literal(period_interval_sql(period));
+    let audit_in_scope = and_in_scope_sql("COALESCE(entry->>'resource_ref', '')", scope);
+    let rule_in_scope = and_in_scope_sql("COALESCE(value->>'resource_ref', '')", scope);
 
     let audit_win_sql = format!(
         "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
@@ -231,7 +236,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
          to_char((SELECT ts FROM anchor) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
          count(*) FILTER (WHERE action_kind LIKE '%violation%' OR action_kind LIKE '%denied%' OR action_kind LIKE '%policy_escape%') \
          FROM audit_log, anchor \
-         WHERE created_at >= anchor.ts - CAST({q_iv} AS interval)"
+         WHERE created_at >= anchor.ts - CAST({q_iv} AS interval){audit_in_scope}"
     );
 
     let trend_sql = format!(
@@ -252,7 +257,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
            END AS bkt, \
            action_kind \
            FROM audit_log, anchor \
-           WHERE created_at >= anchor.ts - CAST({q_iv} AS interval) \
+           WHERE created_at >= anchor.ts - CAST({q_iv} AS interval){audit_in_scope} \
          ) \
          SELECT bkt, \
          count(*) FILTER (WHERE action_kind IN ('risk_gate.unified', 'control_loop.abstain', 'rca.hypothesis', 'control_loop.compliant', 'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'control_loop.t2_evaluate', 'analyzer.finding.detected')), \
@@ -273,7 +278,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
            FILTER (WHERE value->>'outcome' = 'violated'))[1:{RULE_TARGETS_SENT}])::text, '[]'), \
          COALESCE(max(value->>'evaluated_at'), '') \
          FROM state_kv, anchor WHERE key LIKE 'baseline-evaluation:outcomes:%' \
-         AND updated_at >= anchor.ts - CAST({q_iv} AS interval) \
+         AND updated_at >= anchor.ts - CAST({q_iv} AS interval){rule_in_scope} \
          GROUP BY 1 ORDER BY count(*) FILTER (WHERE value->>'outcome' = 'violated') DESC, count(*) DESC LIMIT 2000"
     );
 
@@ -506,7 +511,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
     }
     // When >7d baseline-evaluation:outcomes:* rows are pruned, surface live 7-day
     // measurement:control-loop evaluations grouped by resource_type (plus active Rule catalog).
-    if rule_outcomes.is_empty() {
+    if rule_outcomes.is_empty() && scope == "all" {
         if let Ok(clq) = cl_rules_res {
             for row in &clq.rows {
                 let rtype = cell_str(row, 0);
@@ -584,7 +589,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
     }
 
     // Append measured Code Security (`sec`) rule outcomes grouped by rule/severity from state_kv
-    if let Ok(csq) = code_sec_res {
+    if let (Ok(csq), "all") = (code_sec_res, scope) {
         let mut sec_groups: BTreeMap<(String, String), (i64, i64, String)> = BTreeMap::new();
         for row in &csq.rows {
             let key = cell_str(row, 0);
@@ -651,7 +656,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
     }
 
     // Append measured Cost Governance & LLM FinOps (`cost`) rule outcomes
-    if let Ok(crq) = cost_rule_res {
+    if let (Ok(crq), "all") = (cost_rule_res, scope) {
         if let Some(row) = crq.rows.first() {
             let cost_runs = cell_i64(row, 0).unwrap_or(0);
             let cost_ok = cell_i64(row, 1).unwrap_or(0);
@@ -703,6 +708,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
         "filters": {
             "period": period,
             "metric": metric,
+            "subscription": scope,
             "window_end_at": window_end_at
         },
         "metric_states": {
