@@ -1422,7 +1422,7 @@
   "panel button | 추적 정보": "",
   "panel button | 현재 항목 링크 복사": "",
   "panel link | Azure 구독 전체": "",
-  "panel link | 규칙 보기": "",
+  "panel link | 규칙 보기": "moved: the violations panel links each rule, and the panel of a chart point keeps the link when its record names a rule",
   "panel link | 기준선 규칙 위반 전체 보기": "",
   "panel link | 장애 대응 화면 열기": "",
   "panel link | 장애 상세 열기": "",
