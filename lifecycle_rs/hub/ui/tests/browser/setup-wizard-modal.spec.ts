@@ -37,9 +37,17 @@ async function openWizard(page: Page) {
     });
   });
   await page.goto("https://hub.test/");
-  await expect(page.locator("main")).toBeVisible();
+  // The app names the tab right after it starts to listen for the request to open the wizard.
+  await expect(page).toHaveTitle(/ - FDAI Lifecycle Hub$/);
   await page.evaluate(() => window.dispatchEvent(new CustomEvent("fdai:open-setup-wizard", { detail: {} })));
   await expect(page.locator("#wizard-layout")).toHaveAttribute("data-active-step", "2");
+  await expect(page.locator(".net-card").first()).toBeVisible();
+  // The dialog and the step slide in. Until they rest, their boxes overflow for a moment.
+  await page.locator("dialog.lc-setup-modal").evaluate(async dialog => {
+    const entering = dialog.getAnimations({ subtree: true })
+      .filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime));
+    await Promise.allSettled(entering.map(animation => animation.finished));
+  });
 }
 
 // Everything between the dialog and the pane clips its content and must never scroll itself.
@@ -62,7 +70,9 @@ for (const viewport of [{ width: 1660, height: 1200 }, { width: 1280, height: 72
       const card = page.locator(`.net-card:has(input[value="${value}"])`);
       await card.scrollIntoViewIfNeeded();
       const before = await layout(page);
-      await card.click();
+      // A real pointer press. `card.click()` scrolls the pane itself when it has to try again.
+      const box = (await card.boundingBox())!;
+      await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
       await expect(card.locator("input")).toBeChecked();
       await page.waitForTimeout(150);
       expect(await layout(page), value).toEqual({ shifted: [], gap: true, paneTop: before.paneTop });
