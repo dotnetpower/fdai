@@ -1,4 +1,4 @@
-// Rules of the live monitoring screen (18-live-monitor.js), its feed (07) and its stream (09), run as shipped.
+// Rules of the live monitoring screen (18-live-monitor.js), its feed (07), its stream (09) and its cards (19), run as shipped.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -14,6 +14,7 @@ const between = (text, from, to) => {
 };
 const monitor = read("18-live-monitor.js");
 const logic = between(monitor, "// <fdai-ops-live-logic>", "// </fdai-ops-live-logic>");
+const boardLogic = between(read("19-live-board.js"), "// <fdai-ops-live-board-logic>", "// </fdai-ops-live-board-logic>");
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 const NAMES = [
@@ -77,6 +78,7 @@ test("a log error burst and other agent records get their own text", () => {
 });
 
 test("a reason that an agent wrote reads in both languages", () => {
+  assert.deepEqual(plain(live.liveSignalRule("azure-policy.00000000-1111-2222-3333-444444444444")), ["Azure Policy 점검", "Azure Policy check"]);
   assert.deepEqual(plain(live.liveSignalReason("10 configuration changes within one hour")), ["1시간 안에 설정이 10번 바뀜", "10 configuration changes within one hour"]);
   assert.equal(live.liveSignalReason("delay is 95.2 s, usually 40.0 s")[0], "지연 시간 95.2초, 평소 40.0초");
   assert.doesNotMatch(live.liveSignalReason("anomaly on scope-aaaa/resource-group/rg-example/providers/x/y/z").join(" "), /scope-/);
@@ -123,7 +125,7 @@ const feed = (payload) => {
     hSub: same, isOpenLiveIncidentTile: (t) => t.id.startsWith("inc:") && t.tone !== "live",
     humanizeAuditEventForTicker: (ev) => ({ badge: ev.action_kind, title: ev.target, tone: "live", id: `audit-${ev.seq}`, eventMs: 0 }),
   };
-  return vm.runInNewContext(`(() => {${logic}\n${feedSource}\nreturn buildLiveTilesFromPayload;})()`, context)(payload);
+  return vm.runInNewContext(`(() => {${logic}\n${boardLogic}\n${feedSource}\nreturn buildLiveTilesFromPayload;})()`, context)(payload);
 };
 
 test("every open incident is in the feed, before newer records", () => {
@@ -176,19 +178,18 @@ function openScreen() {
     } } },
   };
   const stubs = ["opsTx", "setStreamingVisual", "renderLiveConnection", "tickLiveRelativeAges", "shimmerPulse", "updateLiveActivity",
-    "renderLiveCoverage", "redrawLiveHeatmap", "renderLiveSourceHealth", "showToast", "notifyLiveRises", "syncLiveTileFilterLabels", "renderLiveTiles",
-    "updateLiveHealthSummary", "updateLiveTileSyncNotice", "buildLiveTilesFromPayload"].map((n) => `function ${n}() { return []; }`).join("\n");
+    "setLiveSources", "showToast", "notifyLiveRises", "replaceArray", "liveKeepTiles", "buildLiveTilesFromPayload"].map((n) => `function ${n}() { return []; }`).join("\n");
   vm.runInNewContext(`${logic}\n${stubs}
     let liveEventSource = null, sseErrorCount = 0, liveRetryTimer = null, liveAgeTimer = null, liveStreamDown = false;
-    let liveSseDroppedCount = 0, liveSseTickCount = 0, lastLiveSseRxAt = 0, lastLiveSseLatencyMs = null, lastLiveSseFrameSig = "", liveSseFirstFrameApplied = false;
-    let liveDataAtMs = 0, liveHeatmapRange = "week", liveHeatmapLastNowSlotMs = 0, liveLastSeenEventAtMs = 0, liveLastSeenAuditSeq = 0;
+    let draws = 0, liveDataAtMs = 0, lastLiveSseRxAt = 0, lastLiveSseLatencyMs = null, lastLiveSseFrameSig = "";
     const liveLastFrame = {}, liveTotals = {}, liveHeatmapState = { isLive: true }, liveLastDataFreshness = {}, LIVE_TILES = [], opsPanelFetchedAt = new Map();
     function normalizeLiveSourceHealth() { return []; }
     function normalizeLiveIncidents(raw) { return Array.isArray(raw) ? raw : []; }
+    function renderLiveBoard() { draws += 1; }
     function showLiveStreamDown(wait) { seen.down.push(wait); }
     function probeActivePanelApi() { seen.reloads += 1; }
     ${streamSource}
-    seen.start = startLiveSse; seen.stop = stopLiveSse; seen.state = () => ({ down: liveStreamDown, ticks: liveSseTickCount, dropped: liveSseDroppedCount });`, context);
+    seen.start = startLiveSse; seen.stop = stopLiveSse; seen.state = () => ({ down: liveStreamDown, draws, failures: sseErrorCount });`, context);
   seen.last = () => seen.streams.at(-1);
   seen.frame = (state) => seen.last().on.tick({ data: JSON.stringify({ measurement_status: state, incidents: null }) });
   return seen;
@@ -220,12 +221,99 @@ test("a planned end opens the next stream and is not a lost connection", () => {
   first.on.rotate({ data: "{}" });
   assert.equal(first.closed, true);
   assert.equal(screen.streams.length, 2);
-  assert.deepEqual(plain(screen.state()), { down: false, ticks: 1, dropped: 0 });
+  assert.deepEqual(plain(screen.state()), { down: false, draws: 1, failures: 0 });
 });
 
 test("a partial update still refreshes the screen", () => {
   const screen = openScreen();
   screen.start();
   screen.frame("partial");
-  assert.equal(screen.state().ticks, 1);
+  assert.equal(screen.state().draws, 1);
+  screen.frame("partial");
+  assert.equal(screen.state().draws, 1, "an update without news does not draw again");
+});
+
+// ---- the cards ----
+const board = vm.runInNewContext(`(() => {${logic}\n${boardLogic}\nreturn { ${["LIVE_TYPES", "liveTypeText", "liveGroupOf", "liveFeedItems", "liveKeepTiles", "liveFeedGroups", "livePeriod", "liveDayBars", "liveWeekRows", "liveAxisTop", "liveSourceProblem"].join(", ")} };})()`);
+const NOW = Date.parse("2026-12-28T10:47:00Z");
+const minutesAgo = (n) => NOW - n * 60000;
+const tile = (id, min, more = {}) => ({ id, title: "t", target: "", status: "", filter: "x", eventMs: minutesAgo(min), raw: {}, rawTarget: "", ...more });
+
+test("an incident has one line, and the record that opened it none", () => {
+  const incidents = [
+    { incident_number: "INC-1", state: "open", opened_at: new Date(minutesAgo(30)).toISOString(), last_updated_at: new Date(minutesAgo(2)).toISOString() },
+    { incident_number: "INC-2", state: "resolved", opened_at: new Date(minutesAgo(90)).toISOString(), last_updated_at: new Date(minutesAgo(20)).toISOString() },
+    { incident_number: "INC-3", state: "resolved", opened_at: new Date(minutesAgo(9000)).toISOString(), last_updated_at: new Date(minutesAgo(3000)).toISOString() },
+  ];
+  const tiles = [tile("inc:INC-1", 30), tile("audit:1", 30, { raw: { action_kind: "incident.opened" } })];
+  const items = plain(board.liveFeedItems(tiles, incidents, NOW));
+  assert.deepEqual(items.map((i) => [i.id, i.what, i.kind]), [["end:INC-2", "resolved", "alert"], ["open:INC-1", "opened", "alert"]]);
+  assert.equal(items[1].tile.id, "inc:INC-1", "the line opens the incident card");
+  assert.equal(items[0].tile, null);
+});
+
+test("records of the last day stay after an update that does not name them", () => {
+  const before = [tile("rt:a", 5), tile("audit:1", 90), tile("audit:2", 1500), tile("hil:1", 5), tile("inc:INC-1", 5)];
+  const after = board.liveKeepTiles([tile("rt:a", 1), tile("hil:2", 1)], before, NOW);
+  assert.deepEqual(plain(after.map((t) => [t.id, (NOW - t.eventMs) / 60000])), [["rt:a", 1], ["hil:2", 1], ["audit:1", 90]]);
+});
+
+test("repeats share a line and each kind has its filter", () => {
+  const rt = (n, min, status) => tile(`rt:${n}`, min, { status, rawTarget: `scope-aaaa/resource-group/rg-${n}/x` });
+  const tiles = [
+    rt(1, 1, "리소스 수정됨"), rt(2, 2, "리소스 수정됨"), rt(3, 2, "리소스 삭제됨"), rt(4, 25, "리소스 수정됨"),
+    tile("audit:1", 3, { title: "로그 오류 급증 · app-1", target: "app-1", raw: { resource_type: "observability.log-error-burst" } }),
+    tile("audit:2", 13, { title: "로그 오류 급증 · app-1", target: "app-1", raw: { resource_type: "observability.log-error-burst" } }),
+    tile("audit:3", 4, { title: "a" }), tile("audit:4", 5, { title: "b" }),
+    tile("hil:1", 6, { filter: "hil" }), tile("audit:5", 7, { filter: "deny", target: "x" }), tile("audit:6", 2000), tile("audit:7", 0, { eventMs: 0 }),
+  ];
+  const groups = plain(board.liveFeedGroups(board.liveFeedItems(tiles, [], NOW)));
+  assert.deepEqual(groups.map((g) => [g.kind, g.what, g.items.length]), [
+    ["change", "change", 2], ["change", "change", 1], ["signal", "signal", 2], ["check", "routine", 2], ["alert", "request", 1], ["alert", "blocked", 1], ["change", "change", 1],
+  ]);
+  assert.equal(groups[0].group, "rg-1");
+});
+
+test("the feed names its periods in the chosen time zone", () => {
+  const seoul = (ms) => new Date(ms + 9 * 3600000).toISOString().slice(0, 10);
+  const name = (min, dayOf = seoul) => board.livePeriod(minutesAgo(min), NOW, dayOf)[0];
+  assert.deepEqual([1, 9.9, 10, 59, 60, 600].map((n) => name(n)), ["최근 10분", "최근 10분", "최근 1시간", "최근 1시간", "오늘", "오늘"]);
+  assert.equal(name(21 * 60), "어제", "22:47 of the day before in Seoul");
+  assert.equal(name(700, (ms) => new Date(ms).toISOString().slice(0, 10)), "어제", "23:07 of the day before in UTC");
+});
+
+test("a day has 96 bars that end with the current one", () => {
+  const bars = plain(board.liveDayBars([
+    { slot_utc: "2026-12-28T10:45:00Z", total: 3, collected: 1 }, { slot_utc: "2026-12-28T10:40:00Z", total: 2, hil: 1 },
+    { slot_utc: "2026-12-27T11:00:00Z", total: 5 }, { slot_utc: "2026-12-27T10:55:00Z", total: 9 }, { slot_utc: "bad", total: 9 }, null,
+  ], NOW));
+  assert.equal(bars.length, 96);
+  assert.deepEqual([bars[95].total, bars[94].total, bars[94].hil, bars[0].total], [3, 2, 1, 5]);
+  assert.equal(bars.reduce((n, b) => n + b.total, 0), 10, "records outside the day are not counted");
+});
+
+test("a week puts each half hour on its calendar day", () => {
+  const parts = (ms) => { const d = new Date(ms + 9 * 3600000); return { day: d.toISOString().slice(0, 10), minute: d.getUTCHours() * 60 + d.getUTCMinutes() }; };
+  const { rows, nowSlot } = plain(board.liveWeekRows([
+    { slot_utc: "2026-12-28T10:30:00Z", total: 4 }, { slot_utc: "2026-12-27T15:00:00Z", total: 6 }, { slot_utc: "2026-12-27T14:30:00Z", total: 1 }, { slot_utc: "2026-12-10T00:00:00Z", total: 50 },
+  ], NOW, parts));
+  assert.equal(nowSlot, 39);
+  assert.deepEqual([rows[6].slots[39], rows[6].slots[0], rows[5].slots[47], rows[6].total], [4, 6, 1, 10]);
+  assert.equal(rows.reduce((n, r) => n + r.total, 0), 11);
+});
+
+test("the scale has a round top at or above the highest value", () => {
+  assert.deepEqual([0, 1, 3, 7, 11, 45, 120, 999].map(board.liveAxisTop), [1, 1, 4, 10, 20, 60, 200, 1000]);
+});
+
+test("a collector tells its problem and a raw type gets a plain name", () => {
+  const say = (s) => board.liveSourceProblem(s)[0];
+  assert.equal(say({ coverage: "unreachable", freshness_state: "expired" }), "연결 안 됨");
+  assert.equal(say({ coverage: "unmeasured" }), "아직 수집 안 됨");
+  assert.equal(say({ freshness_state: "stale" }), "늦어지고 있음");
+  assert.equal(say({ status: "partial" }), "일부만 수집됨");
+  assert.equal(say({ status: "odd" }), "확인 필요");
+  assert.equal(plain(board.liveTypeText("network/privateDnsZones/A"))[0], "DNS 레코드");
+  assert.equal(board.liveTypeText("constructor"), null);
+  Object.values(board.LIVE_TYPES).forEach(([ko, en]) => { assert.ok(ko); assert.doesNotMatch(en, /[가-힣]/); });
 });

@@ -18,183 +18,6 @@
       return parts.length >= 2 ? parts.slice(-2).join("/") : (s || "-");
     }
 
-    function syncLiveTileFilterLabels() {
-      const mine = LIVE_TILES.filter((x) => matchesSub(x.sub));
-      const listedHil = mine.filter((x) => x.filter === "hil").length;
-      const waiting = liveFigures().approvals || 0;
-      const listedWaiting = mine.filter((x) => x.id.startsWith("hil:")).length;
-      const counts = {
-        all: mine.length,
-        control: mine.filter((x) => x.kind === "control").length,
-        source: mine.filter((x) => x.kind === "source").length,
-        // More requests can wait than the feed lists: show both numbers then.
-        hil: waiting > listedWaiting ? `${listedHil}/${waiting + listedHil - listedWaiting}` : listedHil,
-        deny: mine.filter((x) => x.filter === "deny").length,
-      };
-      const labels = {
-        all: `전체 (${counts.all})`,
-        control: `정책·대응 (${counts.control})`,
-        source: `리소스 변경 (${counts.source})`,
-        hil: `승인 요청 (${counts.hil})`,
-        deny: `정책 차단 (${counts.deny})`,
-      };
-      document.querySelectorAll("[data-live-filter]").forEach((btn) => {
-        const k = btn.getAttribute("data-live-filter") || "all";
-        if (labels[k]) btn.textContent = labels[k];
-        // Lite has no approval flow: do not offer an approval filter it can never fill.
-        if (k === "hil") btn.style.display = isLiteOpsMode() && !counts.hil ? "none" : "";
-      });
-    }
-
-    function buildLiveTickerLi(ev) {
-      const itemId = ev.id || `ticker-${Date.now()}`;
-      return domEl(
-        "li",
-        {
-          style: "cursor:pointer",
-          attrs: {
-            "data-ticker-id": itemId,
-            "data-audit-seq": ev.auditSeq ? String(ev.auditSeq) : "",
-          },
-          on: {
-            click: () => {
-              clearDeepLinkNotFound("live");
-              const detail = opsLiveTileDetail({
-                raw: ev.raw,
-                humanTitle: ev.title || "실시간 운영 이벤트",
-                target: ev.raw?.resource_name || ev.title || "-",
-                eventAt: ev.raw?.created_at || "",
-                reason: ev.description || ev.detail || "",
-              }, "audit_event");
-              openDetailDrawer(
-                detail.title,
-                ev.humanTime || ev.time || "",
-                detail.facts.filter(Boolean),
-                detail.summary,
-                {
-                  itemId,
-                  badgeText: detail.badge || ev.badge || "실측",
-                  badgeTone: ev.tone || "live",
-                  techFacts: Array.isArray(ev.techFacts)
-                    ? ev.techFacts.slice(0, 2)
-                    : (ev.auditSeq ? [["감사 시퀀스", `#${ev.auditSeq}`]] : []),
-                  footerLinks: Array.isArray(ev.footerLinks) && ev.footerLinks.length
-                    ? ev.footerLinks
-                    : [buildSafeAuditLink(ev.rawId || itemId, ev.rawTitle || ev.title || itemId)],
-                }
-              );
-            },
-          },
-        },
-        domEl("span", { className: "ops-mono ops-muted", text: ev.time || "-" }),
-        mkBadge(ev.tone || "live", ev.badge || "관측", true),
-        domEl("strong", { text: ev.title || "-" }),
-        domEl("span", { className: "ops-muted", text: ev.detail || "" })
-      );
-    }
-
-    function upsertLiveTickerEntries(entries, opts = {}) {
-      const list = document.getElementById("liveTickerList");
-      const cntLbl = document.getElementById("liveTickerCountLabel");
-      if (!list) return;
-      const incoming = Array.isArray(entries) ? entries.filter((e) => e && e.id) : [];
-
-      if (opts.reset) {
-        LIVE_TICKER_ENTRIES.splice(0, LIVE_TICKER_ENTRIES.length);
-        list.replaceChildren();
-      }
-
-      if (!incoming.length && !LIVE_TICKER_ENTRIES.length) {
-        if (cntLbl) cntLbl.textContent = "수집된 이벤트 없음";
-        if (!list.querySelector("[data-empty-ticker]")) {
-          list.replaceChildren(
-            domEl("li", { attrs: { "data-empty-ticker": "1" } }, domEl("span", { className: "ops-muted", text: opts.emptyMessage || "수집된 실시간 확정 이벤트가 없습니다." }))
-          );
-        }
-        return;
-      }
-
-      const emptyRow = list.querySelector("[data-empty-ticker]");
-      if (emptyRow && incoming.length) emptyRow.remove();
-
-      const addedNodes = [];
-      if (opts.prependNew) {
-        for (let i = incoming.length - 1; i >= 0; i -= 1) {
-          const ev = incoming[i];
-          const existingIdx = LIVE_TICKER_ENTRIES.findIndex((x) => x.id === ev.id);
-          if (existingIdx >= 0) {
-            LIVE_TICKER_ENTRIES[existingIdx] = Object.assign({}, LIVE_TICKER_ENTRIES[existingIdx], ev);
-            continue;
-          }
-          LIVE_TICKER_ENTRIES.unshift(ev);
-          const li = buildLiveTickerLi(ev);
-          list.insertBefore(li, list.firstChild);
-          addedNodes.push(li);
-        }
-      } else {
-        incoming.forEach((ev) => {
-          const existingIdx = LIVE_TICKER_ENTRIES.findIndex((x) => x.id === ev.id);
-          if (existingIdx >= 0) {
-            LIVE_TICKER_ENTRIES[existingIdx] = Object.assign({}, LIVE_TICKER_ENTRIES[existingIdx], ev);
-            return;
-          }
-          LIVE_TICKER_ENTRIES.push(ev);
-          const li = buildLiveTickerLi(ev);
-          list.appendChild(li);
-          addedNodes.push(li);
-        });
-      }
-
-      const MAX_TICKER = 10;
-      LIVE_TICKER_ENTRIES.sort((a, b) => {
-        const diff = (Number(b.eventMs) || 0) - (Number(a.eventMs) || 0);
-        if (diff !== 0) return diff;
-        return (Number(b.auditSeq) || 0) - (Number(a.auditSeq) || 0);
-      });
-      if (LIVE_TICKER_ENTRIES.length > MAX_TICKER) LIVE_TICKER_ENTRIES.length = MAX_TICKER;
-      const byIdNode = new Map();
-      Array.from(list.children).forEach((li) => {
-        const tid = li.getAttribute("data-ticker-id");
-        if (tid) byIdNode.set(tid, li);
-      });
-      const keepIds = new Set(LIVE_TICKER_ENTRIES.map((e) => e.id));
-      Array.from(list.children).forEach((li) => {
-        const tid = li.getAttribute("data-ticker-id");
-        if (tid && !keepIds.has(tid)) li.remove();
-      });
-      LIVE_TICKER_ENTRIES.forEach((ev, idx) => {
-        const node = byIdNode.get(ev.id) || buildLiveTickerLi(ev);
-        const curAtIdx = list.children[idx];
-        if (curAtIdx !== node) {
-          list.insertBefore(node, curAtIdx || null);
-        }
-      });
-
-      const ageSuffix = lastLiveSseRxAt ? ` · ${formatRelativeSecKo(lastLiveSseRxAt)}` : "";
-      if (cntLbl) cntLbl.textContent = `최근 실측 ${LIVE_TICKER_ENTRIES.length}건${ageSuffix}`;
-
-      if (opts.shimmerNew) {
-        if (addedNodes.length) {
-          addedNodes.slice(0, 3).forEach((li) => shimmerPulse(li, 1250));
-        } else if (opts.pulseTop && list.firstElementChild && !list.firstElementChild.hasAttribute("data-empty-ticker")) {
-          shimmerBg(list.firstElementChild, 1100);
-        }
-      }
-    }
-
-    function renderLiveTickerFromItems(entries, emptyMessage) {
-      upsertLiveTickerEntries(entries, {
-        reset: !entries || !entries.length,
-        prependNew: true,
-        shimmerNew: false,
-        emptyMessage,
-      });
-    }
-
-    let liveLastSeenEventAtMs = 0;
-    let liveLastSeenAuditSeq = 0;
-    let liveSseFirstFrameApplied = false;
-
     function getLiveSourceAgeSeconds(s) {
       if (typeof s?.age_seconds === "number" && Number.isFinite(s.age_seconds) && s.age_seconds >= 0) {
         return Math.floor(s.age_seconds);
@@ -220,193 +43,11 @@
         ((stLower === "completed" || stLower === "complete") && (!covLower || covLower === "ready"))
       );
     }
-    function formatLatencyKo(ms) {
-      if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
-      if (ms >= 1000) return `${(ms / 1000).toFixed(1)}초`;
-      return `${Math.round(ms)}ms`;
-    }
-    let liveSourceHealthSig = new Map();
-    function renderLiveSourceHealth(srcArr, opts = {}) {
-      const arr = Array.isArray(srcArr) ? srcArr.slice() : [];
-      const guestLogs = arr.find((source) => source?.source_id === "guest-logs");
-      updateGuestLogReview(guestLogs, opts.effectiveScope);
-      /* Sort degraded/unmeasured collectors first so operators spot gaps immediately */
-      arr.sort((a, b) => {
-        const ha = isLiveSourceHealthy(a) ? 1 : 0;
-        const hb = isLiveSourceHealthy(b) ? 1 : 0;
-        if (ha !== hb) return ha - hb;
-        const ta = Date.parse(a?.observed_at || a?.updated_at || "") || 0;
-        const tb = Date.parse(b?.observed_at || b?.updated_at || "") || 0;
-        if (tb !== ta) return tb - ta;
-        return String(a?.source_id || a?.domain || "").localeCompare(String(b?.source_id || b?.domain || ""));
-      });
-      const unmEl = document.getElementById("liveUnmeasuredNotice");
-      if (unmEl) {
-        if (arr.length) {
-          const expiredCnt = arr.filter((s) => {
-            const fs = String(s?.freshness_state || "").toLowerCase();
-            if (fs === "expired") return true;
-            const ageSec = getLiveSourceAgeSeconds(s);
-            return typeof ageSec === "number" && ageSec >= 86400;
-          }).length;
-          const degraded = arr.filter((s) => !isLiveSourceHealthy(s)).length;
-          unmEl.className = `cs-badge tone-${degraded > 0 ? "sre" : "live"}`;
-          const otherCnt = Math.max(0, degraded - expiredCnt);
-          const noticeTxt = expiredCnt > 0
-            ? opsTx(
-                `만료 수집기 ${expiredCnt}/${arr.length}개${otherCnt ? ` · 점검 필요 ${otherCnt}개` : ""}`,
-                `${expiredCnt} of ${arr.length} collectors expired${otherCnt ? `, ${otherCnt} to check` : ""}`
-              )
-            : degraded > 0
-              ? `점검 필요 수집기 ${degraded}/${arr.length}개`
-              : `수집기 ${arr.length}개 정상`;
-          unmEl.replaceChildren(
-            domEl("span", { className: "cs-dot" }),
-            document.createTextNode(noticeTxt)
-          );
-        } else {
-          unmEl.className = "cs-badge tone-neutral";
-          unmEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("수집기 상태 미수집"));
-        }
-      }
-      const srcList = document.getElementById("liveSourceHealthList");
-      if (!srcList) return;
-      if (!arr.length) {
-        srcList.replaceChildren(mkEmptyBox("수집기 상태 없음 (미수집)", "수집기 점검 기록이 아직 수집되지 않았습니다."));
-        liveSourceHealthSig.clear();
-        return;
-      }
-      const covMap = { ready: "정상", stale: "지연", partial: "부분 수집", unreachable: "연결 불가", unavailable: "미수집", unmeasured: "미수집" };
-      const reasonMap = {
-        activity_log_error: "활동 로그 조회 오류 (권한 점검 필요)",
-        metrics_query_error: "성능 지표 조회 오류 (권한 점검 필요)",
-        log_query_error: "진단 로그 일부 조회 실패",
-        collector_degraded: "수집기 점검 필요",
-        source_throttled: "호출 제한으로 일시 지연",
-      };
-      const visible = arr;
-      const nextSig = new Map();
-      const changedKeys = [];
-      visible.forEach((s) => {
-        const k = String(s.source_id || s.domain || s.key || "");
-        const ageSec = getLiveSourceAgeSeconds(s);
-        const ageBucket = typeof ageSec === "number" ? (ageSec >= 86400 ? `d${Math.floor(ageSec / 86400)}` : ageSec >= 3600 ? `h${Math.floor(ageSec / 3600)}` : `m${Math.floor(ageSec / 60)}`) : "na";
-        const sig = `${s.status || ""}|${s.coverage || ""}|${s.freshness_state || ""}|${s.duration_ms ?? ""}|${s.observed_at || s.updated_at || ""}|${ageBucket}`;
-        nextSig.set(k, sig);
-        if (opts.detectDelta && liveSourceHealthSig.size > 0 && liveSourceHealthSig.get(k) !== sig) {
-          changedKeys.push(k);
-        }
-      });
-      if (opts.detectDelta && liveSourceHealthSig.size > 0 && changedKeys.length === 0 && nextSig.size === liveSourceHealthSig.size) {
-        return;
-      }
-      liveSourceHealthSig = nextSig;
-      const frag = document.createDocumentFragment();
-      visible.forEach((s) => {
-        const stLower = String(s.status || "").toLowerCase();
-        const covLower = String(s.coverage || "").toLowerCase();
-        const freshSt = String(s.freshness_state || "").toLowerCase();
-        const ageSec = getLiveSourceAgeSeconds(s);
-        const isExpired = freshSt === "expired" || (!freshSt && typeof ageSec === "number" && ageSec >= 86400);
-        const isStale = !isExpired && (freshSt === "stale" || (!freshSt && typeof ageSec === "number" && ageSec >= 21600));
-        const isUnavailable = freshSt === "unavailable" || stLower === "unmeasured" || covLower === "unmeasured" || covLower === "unavailable";
-        const ok = isLiveSourceHealthy(s);
-        const tone = ok ? "live" : (covLower === "unreachable" || isUnavailable ? "neutral" : (isExpired ? "human" : "sre"));
-        const srcKey = String(s.source_id || s.domain || "").toLowerCase().replace(/[\s_]+/g, "-");
-        const known = LIVE_SOURCES[srcKey];
-        const owner = s.owner_agent || "Heimdall";
-        const nameKo = known ? known[0] : hRes(s.source_id || s.domain || "데이터 수집기");
-        const srcLabel = opsTx(`${nameKo} (${owner})`, `${known ? known[1] : opsEnOf(nameKo)} (${owner})`);
-        const covLabel = covMap[covLower] || hMode(s.coverage || "미수집");
-        const dur = formatLatencyKo(s.duration_ms);
-        const obsTs = s.observed_at || s.updated_at || "";
-        const ageTxt = obsTs ? formatEventFreshnessKo(obsTs) : "";
-        const statusWord = (() => {
-          if (isUnavailable) return "미수집";
-          if (isExpired) return "만료";
-          if (isStale) return "지연";
-          if (ok) return "정상";
-          if (stLower === "partial" || covLower === "partial") return "부분 수집";
-          if (stLower === "degraded") return covLabel === "지연" ? "지연" : `${covLabel} · 지연`;
-          return covLabel || "점검 필요";
-        })();
-        const rightMetaParts = [];
-        if (ageTxt && !isUnavailable) rightMetaParts.push(ageTxt);
-        if (dur) rightMetaParts.push(dur);
-        const rightDisplay = rightMetaParts.length ? `${statusWord} · ${rightMetaParts.join(" · ")}` : statusWord;
-        const reasons = Array.isArray(s.reason_codes) ? s.reason_codes.filter(Boolean) : [];
-        const reasonTxt = reasons.map((r) => reasonMap[r] || r).join(", ");
-        const updTxt = obsTs ? formatEventClockWithDate(obsTs) : "기록 없음";
-        const metaParts = [];
-        if (reasonTxt) metaParts.push(reasonTxt);
-        metaParts.push(`상태 ${statusWord}`);
-        if (dur) metaParts.push(`응답 ${dur}`);
-        metaParts.push(`마지막 확인 ${updTxt}`);
-        const rowAttrs = {
-          "data-src-key": String(s.source_id || s.domain || s.key || ""),
-          "data-ut-title": srcLabel,
-          "data-ut-meta": metaParts.join(" · "),
-          "data-ut-tone": tone,
-        };
-        const rowEl = domEl(
-          "div",
-          { className: "insp-kv", attrs: rowAttrs },
-          domEl("span", { className: "ops-inline-flex" }, mkIcon(known ? `/azure-icons/${known[2]}.svg` : iconForResourceType(s.domain)), srcLabel),
-          mkStatusInline(tone, rightDisplay, true)
-        );
-        frag.appendChild(rowEl);
-      });
-      srcList.replaceChildren(frag);
-      changedKeys.forEach((k) => {
-        const el = srcList.querySelector(`[data-src-key="${CSS.escape(k)}"]`);
-        if (el) shimmerPulse(el, 1200);
-      });
-    }
 
-    function updateLiveTileSyncNotice(opts = {}) {
-      const el = document.getElementById("liveTileSyncNotice");
-      if (!el) return;
-      const rawDelta = Number(opts.deltaCount) || 0;
-      const ev1h = typeof opts.events1h === "number" ? opts.events1h : liveLastDataFreshness.events1h;
-      const ev24h = typeof opts.events24h === "number" ? opts.events24h : liveLastDataFreshness.events24h;
-      const isIdle = ev1h === 0 && ev24h === 0;
-      const deltaCount = isIdle ? 0 : rawDelta;
-      const latestAt = opts.latestEventAt || liveLastDataFreshness.latestEventAt || "";
-      const parsedMs = latestAt ? Date.parse(latestAt) : NaN;
-      const ageMin = Number.isFinite(parsedMs) ? Math.max(0, Math.floor((Date.now() - parsedMs) / 60000)) : 99999;
-
-      el.hidden = false;
-      if (liveStreamDown) {
-        el.replaceChildren(
-          domEl("span", null, domEl("strong", { text: opsTx("실시간 연결 끊김", "Live connection lost") })),
-          domEl("span", { className: "ops-muted", text: opsTx("마지막으로 받은 내용을 표시합니다. 자동으로 다시 연결합니다.", "The page shows the last data it received and reconnects on its own.") })
-        );
-      } else if (deltaCount > 0) {
-        el.replaceChildren(
-          domEl("span", null, domEl("strong", { text: `실시간 변동 감지 (+${deltaCount}건)` }), document.createTextNode(" · 변경된 카드가 상단에 강조 반영되었습니다.")),
-          domEl("span", { className: "ops-muted", text: `갱신 ${shortClock(Date.now())}` })
-        );
-        shimmerPulse(el, 1200);
-      } else if (ageMin <= 5) {
-        el.replaceChildren(
-          domEl("span", null, domEl("strong", { text: "실시간 수신 중" }), document.createTextNode(" · 새로운 정책 점검이나 리소스 변경이 감지되면 목록이 자동으로 갱신됩니다.")),
-          domEl("span", { className: "ops-muted", text: `최근 기록 ${formatEventClockWithDate(parsedMs)}` })
-        );
-      } else if (latestAt) {
-        el.replaceChildren(
-          domEl(
-            "span",
-            null,
-            domEl("strong", { text: "최근 활동 기준 표시 중" }),
-            document.createTextNode(` (${formatEventClockWithDate(parsedMs)} · ${formatEventFreshnessKo(parsedMs)} 이후 신규 활동 없음 · 새 활동 감지 시 자동 반영)`)
-          ),
-          domEl("span", { className: "ops-muted", text: "실시간 연결 정상" })
-        );
-      } else {
-        el.replaceChildren(
-          domEl("span", null, domEl("strong", { text: "수집된 운영 활동 없음" }), document.createTextNode(" · 데이터 수집기가 활동을 기록하면 목록이 자동으로 채워집니다."))
-        );
-      }
+    /** Keeps the collector states for the board and for the guest log dialog. */
+    function setLiveSources(sources, effectiveScope) {
+      liveSources = sources;
+      updateGuestLogReview(sources.find((source) => source?.source_id === "guest-logs"), effectiveScope);
     }
 
     function normalizeLiveIncidents(raw) {
@@ -501,14 +142,14 @@
         });
       });
 
-      /* Include real latest control-loop audit decisions (deduped by action+subject) */
+      // Repeats stay in: the board shows them as one line with a count.
       const seenAuditSig = new Set();
       (payload.latest_audit_events || []).forEach((ev) => {
-        if (seenAuditSig.size >= 5) return;
+        if (seenAuditSig.size >= 40) return;
         // A waiting request has its own card, so the record that it was made does not get another.
         if (/^(?:hil\.requested|agent\.action_run\.awaiting_approval)$/i.test(String(ev.action_kind || ""))) return;
         const parsed = humanizeAuditEventForTicker(ev);
-        const sig = `${parsed.badge}|${parsed.title}`;
+        const sig = ev.seq != null ? String(ev.seq) : `${parsed.badge}|${parsed.title}`;
         if (seenAuditSig.has(sig)) return;
         seenAuditSig.add(sig);
         const ak = String(ev.action_kind || "");
@@ -602,6 +243,8 @@
       });
 
       const humanizeLiveResourceType = (rawType) => {
+        const own = liveTypeText(rawType);
+        if (own) return own[0];
         const s = String(rawType || "").trim().toLowerCase();
         const seg = s.includes("/") ? s.split("/").pop() : (s.includes(".") ? s.split(".").pop() : s);
         const exact = {
@@ -656,18 +299,16 @@
           "trustedaccessrolebindings": "신뢰할 수 있는 액세스 연결",
           "extensions": "가상 머신 확장",
           "deletedvaults": "삭제된 Key Vault",
-          "serviceassociationlinks": "서브넷 서비스 연결",
           "diskrestorepoints": "디스크 복원 지점",
           "metrics": "Azure Monitor 메트릭",
           "log-analytics": "Log Analytics 작업 영역",
-          "deployments": "배포 기록",
         };
         if (exact[s]) return exact[s];
         if (exact[seg]) return exact[seg];
         return hRes(rawType || "resource");
       };
 
-      (payload.realtime_resources || []).slice(0, 6).forEach((r) => {
+      (payload.realtime_resources || []).slice(0, 60).forEach((r) => {
         const rTypeLow = String(r.resource_type || "resource").toLowerCase();
         const chgLow = String(r.change_kind || "upsert").toLowerCase();
         const isObsSrc = rTypeLow === "metrics" || rTypeLow === "logs" || rTypeLow === "activity-log" || rTypeLow === "guest-logs" || rTypeLow === "cost" || String(r.resource_id || "").toLowerCase().includes("azure-monitor-metrics");
@@ -743,37 +384,18 @@
         || liveIncidents.map((i) => i.last_updated_at || i.opened_at).filter(Boolean).sort().pop()
         || d.agents_activity?.snapshot_at
         || "";
-      const initAtMs = derivedLatestAt ? (Date.parse(derivedLatestAt) || 0) : 0;
-      if (initAtMs > liveLastSeenEventAtMs) liveLastSeenEventAtMs = initAtMs;
-      const firstSeq = Array.isArray(d.latest_audit_events) && typeof d.latest_audit_events[0]?.seq === "number"
-        ? d.latest_audit_events[0].seq
-        : 0;
-      if (firstSeq > liveLastSeenAuditSeq) liveLastSeenAuditSeq = firstSeq;
-      renderLiveHeatmap(Array.isArray(d.heatmap_buckets) ? d.heatmap_buckets : [], {
+      liveEmptyText = "";
+      liveHeatmapState = {
+        isLive: true,
+        weekBuckets: Array.isArray(d.heatmap_buckets) ? d.heatmap_buckets : [],
         dayBuckets: Array.isArray(d.heatmap_day_buckets) ? d.heatmap_day_buckets : [],
-        anchorAt: d.server_now_utc || d.heatmap_anchor_at || "",
-        latestEventAt: derivedLatestAt,
-        emptyMessage: "수집된 운영 이력 활동 이력이 없습니다 (미측정)",
-      });
+      };
       updateLiveActivity(derivedLatestAt, d.events_last_1h, d.events_last_24h);
 
-      renderLiveCoverage();
-      const dropEl = document.getElementById("liveDroppedFrames");
-      if (dropEl && !liveSseTickCount) dropEl.textContent = "연결 준비 중";
-
-      renderLiveSourceHealth(srcHealth, { detectDelta: false, effectiveScope: d.effective_scope ?? null });
-
-      const tiles = buildLiveTilesFromPayload(d);
-      replaceArray(LIVE_TILES, tiles);
-      syncLiveTileFilterLabels();
-      renderLiveTiles();
+      setLiveSources(srcHealth, d.effective_scope ?? null);
+      replaceArray(LIVE_TILES, liveKeepTiles(buildLiveTilesFromPayload(d), LIVE_TILES, Date.now()));
+      renderLiveBoard();
       notifyLiveRises();
-      updateLiveTileSyncNotice({
-        deltaCount: 0,
-        latestEventAt: derivedLatestAt,
-        events1h: d.events_last_1h,
-        events24h: d.events_last_24h,
-      });
     }
 
     function hydrateGpuPanel(d) {

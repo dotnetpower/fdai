@@ -428,23 +428,7 @@
           const hit = LIVE_TILES.find((t) => matchesDeepLinkToken(targetId, [t.id, t.rawId, t.rawTarget, t.target, t.title]));
           if (hit) {
             matched = true;
-            if (liveFilter !== "all") {
-              liveFilter = "all";
-              document.querySelectorAll("[data-live-filter]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-live-filter") === "all"));
-              renderLiveTiles();
-            }
-            window.requestAnimationFrame(() => {
-              const el = document.querySelector(`[data-tile-id="${CSS.escape(hit.id)}"]`);
-              if (el) { highlightItemEl(el); el.click(); }
-            });
-          } else {
-            const tickEls = Array.from(document.querySelectorAll("#liveTickerList li[data-ticker-id], #liveTickerList li[data-pulse-id]"));
-            const tickHit = tickEls.find((li) => matchesDeepLinkToken(targetId, [li.getAttribute("data-ticker-id"), li.getAttribute("data-pulse-id"), li.getAttribute("data-audit-seq"), li.textContent]));
-            if (tickHit) {
-              matched = true;
-              highlightItemEl(tickHit);
-              tickHit.click();
-            }
+            window.requestAnimationFrame(() => openLiveTile(hit.id));
           }
           break;
         }
@@ -853,70 +837,6 @@
       setStreamingVisual(false);
     }
 
-    function applyLiveStreamFrameToTiles(payload) {
-      const incomingAtMs = payload.latest_event_at ? (Date.parse(payload.latest_event_at) || 0) : 0;
-      const incomingSeq = typeof payload.latest_audit_seq === "number" ? payload.latest_audit_seq : 0;
-      const ev1h = payload.events_last_1h ?? liveLastDataFreshness.events1h;
-      const ev24h = payload.events_last_24h ?? liveLastDataFreshness.events24h;
-      const hasNewerEvent = (incomingAtMs > 0 && incomingAtMs > liveLastSeenEventAtMs)
-        || (incomingSeq > 0 && incomingSeq > liveLastSeenAuditSeq);
-      const genuineDelta = liveSseFirstFrameApplied && !(ev1h === 0 && ev24h === 0) && hasNewerEvent;
-      if (incomingAtMs > liveLastSeenEventAtMs) liveLastSeenEventAtMs = incomingAtMs;
-      if (incomingSeq > liveLastSeenAuditSeq) liveLastSeenAuditSeq = incomingSeq;
-      liveSseFirstFrameApplied = true;
-
-      const nextTiles = buildLiveTilesFromPayload(payload);
-      if (!nextTiles.length) {
-        updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: payload.latest_event_at, events1h: ev1h, events24h: ev24h });
-        return;
-      }
-
-      const waitingBefore = document.querySelector('[data-live-filter="hil"]')?.textContent;
-      const prevById = new Map(LIVE_TILES.map((t) => [t.id, t]));
-      const hadExisting = LIVE_TILES.length > 0;
-      const changedIds = [];
-      let structuralChange = nextTiles.length !== LIVE_TILES.length;
-      nextTiles.forEach((nt, idx) => {
-        const old = prevById.get(nt.id);
-        if (
-          !old ||
-          old.status !== nt.status ||
-          old.title !== nt.title ||
-          old.reason !== nt.reason ||
-          old.eventAt !== nt.eventAt ||
-          old.stage !== nt.stage ||
-          old.sub !== nt.sub ||
-          LIVE_TILES[idx]?.id !== nt.id
-        ) {
-          structuralChange = true;
-          if (hadExisting && genuineDelta) changedIds.push(nt.id);
-        }
-      });
-
-      if (structuralChange || !hadExisting) {
-        replaceArray(LIVE_TILES, nextTiles);
-        syncLiveTileFilterLabels();
-        renderLiveTiles();
-        /* Shimmer ONLY genuinely changed or newly arrived tiles (zero fake rotation shimmer!) */
-        if (genuineDelta) {
-          changedIds.slice(0, 6).forEach((id) => {
-            const el = document.querySelector(`#liveTileWall [data-tile-id="${CSS.escape(id)}"]`);
-            if (el) shimmerPulse(el, 1400);
-          });
-        }
-      } else {
-        syncLiveTileFilterLabels();
-        updateLiveHealthSummary();
-        if (document.querySelector('[data-live-filter="hil"]')?.textContent !== waitingBefore) renderLiveTiles();
-      }
-      updateLiveTileSyncNotice({
-        deltaCount: genuineDelta ? changedIds.length : 0,
-        latestEventAt: payload.latest_event_at,
-        events1h: ev1h,
-        events24h: ev24h,
-      });
-    }
-
     function startLiveSse() {
       stopLiveSse();
       sseErrorCount = 0;
@@ -927,7 +847,6 @@
     function retryLiveStream() {
       closeLiveStream();
       sseErrorCount += 1;
-      liveSseDroppedCount += 1;
       liveStreamDown = true;
       const wait = liveRetrySeconds(sseErrorCount);
       showLiveStreamDown(wait);
@@ -948,7 +867,6 @@
         liveAgeTimer = setInterval(tickLiveRelativeAges, 1000);
       }
       lastLiveSseFrameSig = "";
-      liveSseFirstFrameApplied = false;
       const handleFrame = (payload) => {
         if (!payload || typeof payload !== "object") return;
         if (document.hidden || activePanelId() !== "live") return;
@@ -967,7 +885,6 @@
         }
         if (st === "measured" || st === "partial") {
           payload = liveFillFrame(payload, liveLastFrame);
-          liveSseTickCount += 1;
           lastLiveSseRxAt = Date.now();
           liveDataAtMs = lastLiveSseRxAt;
           lastLiveSseLatencyMs = typeof payload.db_latency_ms === "number" ? payload.db_latency_ms : lastLiveSseLatencyMs;
@@ -975,16 +892,7 @@
           const c = payload.counts;
           renderLiveConnection({ state: st, wait: 0 });
 
-          const dropEl = document.getElementById("liveDroppedFrames");
-          if (dropEl) {
-            const serverDropped = typeof payload.dropped_frames === "number" ? payload.dropped_frames : 0;
-            const totalDropped = serverDropped + liveSseDroppedCount;
-            dropEl.textContent = totalDropped === 0
-              ? `정상 (${liveSseTickCount}회 수신)`
-              : `재연결 ${totalDropped}회 (${liveSseTickCount}회 수신)`;
-          }
-
-          /* Wave 4 R032: Diff-gate heavy DOM/tile/source-health updates by frame signature */
+          // The cards are drawn again only when an update brings something new.
           const recent5m = Array.isArray(payload.recent_5m_buckets) ? payload.recent_5m_buckets : [];
           const normalizedSrcHealth = normalizeLiveSourceHealth(payload);
           const srcHash = normalizedSrcHealth
@@ -993,9 +901,6 @@
           const incidentSig = normalizeLiveIncidents(payload.incidents)
             .map((inc) => `${inc.correlation_id || inc.incident_number}:${inc.state || inc.lifecycle_state || inc.status}`)
             .join(",");
-          const stepMs = liveHeatmapRange === "day" ? 300000 : 1800000;
-          const nowMs = payload.server_now_utc ? Date.parse(payload.server_now_utc) : Date.now();
-          const curSlotMs = Math.floor((Number.isFinite(nowMs) ? nowMs : Date.now()) / stepMs) * stepMs;
           const rtHead = Array.isArray(payload.realtime_resources) && payload.realtime_resources[0]
             ? `${payload.realtime_resources[0].resource_id || ""}:${payload.realtime_resources[0].observed_at || ""}`
             : "";
@@ -1014,16 +919,8 @@
             recent5mSum,
             srcHash,
           ].join("|");
-          const hasDataDelta = frameSig !== lastLiveSseFrameSig;
-          const slotRolled = curSlotMs > liveHeatmapLastNowSlotMs;
-
-          if (!hasDataDelta && !slotRolled) {
+          if (frameSig === lastLiveSseFrameSig) {
             tickLiveRelativeAges();
-            const syncNoticeEl = document.getElementById("liveTileSyncNotice");
-            const syncMono = syncNoticeEl?.querySelector(".ops-mono");
-            if (syncMono && /연결/.test(syncMono.textContent || "")) {
-              syncMono.textContent = "실시간 연결 정상";
-            }
             return;
           }
           lastLiveSseFrameSig = frameSig;
@@ -1036,29 +933,13 @@
             liveTotals.links = c.observed_links ?? liveTotals.links;
             liveTotals.approvals = c.hil_pending ?? liveTotals.approvals;
           }
-          renderLiveCoverage();
-
-          /* Merge live 5m buckets into heatmap and keep NOW last box aligned & pulsing */
           if (liveHeatmapState.isLive) {
-            const day = liveMergeBuckets(liveHeatmapState.dayBuckets, recent5m, 300000);
-            const week = liveMergeBuckets(liveHeatmapState.weekBuckets, recent5m, 1800000);
-            liveHeatmapState.dayBuckets = day.buckets;
-            liveHeatmapState.weekBuckets = week.buckets;
-            if (day.changed || week.changed || slotRolled) {
-              redrawLiveHeatmap({
-                anchorAt: payload.server_now_utc || new Date().toISOString(),
-                latestEventAt: payload.latest_event_at || liveHeatmapState.latestEventAt,
-              });
-            }
-            const nowCell = document.querySelector('#liveHeatmapGrid [data-hm-now="1"]');
-            if (nowCell) shimmerPulse(nowCell, 950);
+            liveHeatmapState.dayBuckets = liveMergeBuckets(liveHeatmapState.dayBuckets, recent5m, 300000).buckets;
+            liveHeatmapState.weekBuckets = liveMergeBuckets(liveHeatmapState.weekBuckets, recent5m, 1800000).buckets;
           }
-
-          tickLiveRelativeAges();
-          if (normalizedSrcHealth.length) {
-            renderLiveSourceHealth(normalizedSrcHealth, { detectDelta: true });
-          }
-          applyLiveStreamFrameToTiles(payload);
+          if (normalizedSrcHealth.length) setLiveSources(normalizedSrcHealth);
+          replaceArray(LIVE_TILES, liveKeepTiles(buildLiveTilesFromPayload(payload), LIVE_TILES, Date.now()));
+          renderLiveBoard();
           notifyLiveRises();
         } else {
           setStreamingVisual(false);
@@ -1378,7 +1259,7 @@
         const prevHil = document.getElementById("hubBadgeHilQueue")?.textContent;
         hilTotalCountFromDb = payload.hil_pending;
         liveTotals.approvals = payload.hil_pending;
-        renderLiveCoverage();
+        renderLiveBoard();
         setHubBadge("hubBadgeHilQueue", String(payload.hil_pending), `승인 대기 ${payload.hil_pending}건`);
         if (prevHil !== String(payload.hil_pending)) {
           shimmerPulse(document.getElementById("hubBadgeHilQueue"), 1200);
@@ -1415,7 +1296,7 @@
         document.querySelector('[data-float-inspector="panel"].is-float-open') ||
         document.querySelector("#fdaiFloatDrawer:not([hidden]), #fdaiDrawerBackdrop:not([hidden])")
       );
-      const hoveringChart = Boolean(document.querySelector("#liveHeatmapGrid:hover, #aqChartHost:hover"));
+      const hoveringChart = Boolean(document.querySelector("#liveFlowPlot:hover, #aqChartHost:hover"));
       const cooldownMs = OPS_CATALOG_SLOW_PANELS.has(curPanel) ? 60000 : 15000;
       if (hasDelta && !chatActive && !deepSuppressed && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
         lastDeltaRefreshAt = nowMs;
@@ -1533,7 +1414,7 @@
     });
 
     /* Wave 4 R040: Register lazy panel renderers & defer inactive panels until visited */
-    registerPanelRenderer("live", () => { redrawLiveHeatmap(); renderLiveTiles(); });
+    registerPanelRenderer("live", renderLiveBoard);
     registerPanelRenderer("gpu", renderGpu);
     registerPanelRenderer("incidents", renderIncidents);
     registerPanelRenderer("hil-queue", renderHilQueue);

@@ -136,21 +136,11 @@
     let liveDataAtMs = 0;
     let lastLiveSseLatencyMs = null;
     let lastLiveSseFrameSig = "";
-    let liveSseDroppedCount = 0;
     let liveAgeTimer = null;
-    const LIVE_TICKER_ENTRIES = [];
 
     function isOpsReducedMotion() {
       if (document.documentElement.getAttribute("data-reduced-motion") === "true") return true;
       return Boolean(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
-    }
-
-    function formatRelativeSecKo(ms) {
-      if (!ms || ms <= 0) return "관측 대기";
-      const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
-      if (sec <= 2) return "방금 전 확인";
-      if (sec < 60) return `${sec}초 전 확인`;
-      return `${Math.floor(sec / 60)}분 전 확인`;
     }
 
     function shimmerBorder(el, ms) {
@@ -173,17 +163,10 @@
     }
     function setStreamingVisual(on) {
       const active = Boolean(on) && !isOpsReducedMotion();
-      const wallCard = document.getElementById("liveTileWallCard");
-      const wall = document.getElementById("liveTileWall");
-      if (window.fdaiV1Shimmer && typeof window.fdaiV1Shimmer.markStreaming === "function") {
-        window.fdaiV1Shimmer.markStreaming(wallCard, active);
-        window.fdaiV1Shimmer.markStreaming(wall, active);
-      }
+      window.fdaiV1Shimmer?.markStreaming?.(document.getElementById("liveFeedCard"), active);
     }
 
-    let liveSseTickCount = 0;
     let liveLastDataFreshness = { latestEventAt: "", events1h: null, events24h: null };
-    let liveHeatmapLastNowSlotMs = 0;
 
     function formatEventClockWithDate(isoOrMs) {
       if (isoOrMs == null || isoOrMs === "") return "-";
@@ -383,39 +366,11 @@
       };
     }
 
+    /** The ages, the period names and the current bar move on without new data. */
     function tickLiveRelativeAges() {
-      if (!lastLiveSseRxAt) return;
-      const ageTxt = formatRelativeSecKo(lastLiveSseRxAt);
-      if (activePanelId() === "live") renderLiveConnection();
-      const clockTxt = shortClock(lastLiveSseRxAt);
-      const freshBadge = document.getElementById("liveTileFreshnessBadge");
-      if (freshBadge && activePanelId() === "live") {
-        setLiveBadge("liveTileFreshnessBadge", liveStreamDown ? "sre" : "live", `최근 확인 ${clockTxt} (${ageTxt})`);
-        if (typeof lastLiveSseLatencyMs === "number") {
-          freshBadge.title = `실시간 응답 ${lastLiveSseLatencyMs >= 1000 ? `${(lastLiveSseLatencyMs / 1000).toFixed(1)}초` : `${Math.round(lastLiveSseLatencyMs)}ms`}`;
-        }
-      }
-      const cntLbl = document.getElementById("liveTickerCountLabel");
-      if (cntLbl && activePanelId() === "live" && LIVE_TICKER_ENTRIES.length) {
-        cntLbl.textContent = `최근 활동 ${LIVE_TICKER_ENTRIES.length}건 · ${ageTxt}`;
-      }
-      if (activePanelId() === "live") {
-        document.querySelectorAll("#liveTileWall [data-event-ts]").forEach((el) => {
-          const ts = el.getAttribute("data-event-ts");
-          if (ts) {
-            el.textContent = formatEventFreshnessKo(ts);
-            el.title = formatEventClockWithDate(ts);
-          }
-        });
-        /* Auto-roll heatmap if current 5m/30m bucket boundary has advanced */
-        if (liveHeatmapState.isLive && liveHeatmapLastNowSlotMs > 0) {
-          const stepMs = liveHeatmapRange === "day" ? 300000 : 1800000;
-          const curSlotMs = Math.floor(Date.now() / stepMs) * stepMs;
-          if (curSlotMs > liveHeatmapLastNowSlotMs) {
-            redrawLiveHeatmap({ anchorAt: new Date().toISOString() });
-          }
-        }
-      }
+      if (!lastLiveSseRxAt || activePanelId() !== "live") return;
+      renderLiveConnection();
+      if (liveHeatmapState.isLive && Date.now() - liveBoard.at >= 15000) renderLiveBoard();
     }
 
     function triggerActivePanelShimmer(panelId, isDelta) {
@@ -427,7 +382,7 @@
         else shimmerBorder(strip, 1150);
       }
       const focusSelectors = {
-        live: ".ops-tile",
+        live: ".live-row, .live-line",
         gpu: ".ops-gpu-node.is-selected, .ops-gpu-node",
         incidents: ".wb-item.is-active, .wb-item",
         "hil-queue": ".wb-item.is-active, .wb-item",
@@ -1461,24 +1416,6 @@
         btn.classList.remove("ops-btn-feedback-ok");
         btn._fbTimer = null;
       }, ms);
-    }
-
-    function saveOpsViewPref(key, val) {
-      try {
-        const cur = JSON.parse(window.sessionStorage.getItem("fdai-ops-view-prefs") || "{}");
-        cur[key] = val;
-        window.sessionStorage.setItem("fdai-ops-view-prefs", JSON.stringify(cur));
-      } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
-    }
-
-    function loadOpsViewPref(key, fallback) {
-      try {
-        const cur = JSON.parse(window.sessionStorage.getItem("fdai-ops-view-prefs") || "{}");
-        return Object.prototype.hasOwnProperty.call(cur, key) ? cur[key] : fallback;
-      } catch (_e) {
-        window.__fdaiReportDiag?.("operations", _e);
-        return fallback;
-      }
     }
 
     function opsMaskSecrets(val) {

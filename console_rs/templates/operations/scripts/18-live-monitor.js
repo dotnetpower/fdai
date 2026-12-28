@@ -77,6 +77,8 @@
 
     /** Name of a rule that judges a signal of an agent, as `[Korean, English]`, or null for other rules. */
     function liveSignalRule(ruleId) {
+      // Azure names its own policies with an id only, which says nothing to a reader.
+      if (/^azure-policy\.[0-9a-f-]{36}$/i.test(String(ruleId || ""))) return ["Azure Policy 점검", "Azure Policy check"];
       const id = String(ruleId || "").trim().toLowerCase();
       if (!id.startsWith("signal.")) return null;
       if (id === "signal.drift") return ["짧은 시간에 반복된 변경", "Repeated changes in a short time"];
@@ -309,26 +311,6 @@
       };
     }
 
-    function renderLiveCoverage() {
-      const now = liveFigures();
-      const obsEl = document.getElementById("liveObservedCount");
-      if (obsEl) {
-        obsEl.textContent = typeof now.resources !== "number"
-          ? "미수집"
-          : typeof now.links === "number"
-            ? `${now.resources.toLocaleString()}개 (연결 관계 ${now.links.toLocaleString()}건)`
-            : `${now.resources.toLocaleString()}개`;
-      }
-      const label = document.getElementById("liveActiveRulesLabel");
-      if (label) label.textContent = "승인 대기";
-      const countEl = document.getElementById("liveActiveRulesCount");
-      if (countEl) {
-        countEl.textContent = typeof now.approvals === "number" ? `${now.approvals.toLocaleString()}건` : "미수집";
-        const item = countEl.closest(".ops-coverage-item");
-        if (item) item.style.display = isLiteOpsMode() && !now.approvals ? "none" : "";
-      }
-    }
-
     /** Tells the operator about new incidents and approvals, once for each rise of the real count. */
     function notifyLiveRises() {
       const all = liveFigures("all");
@@ -351,22 +333,14 @@
 
     /** Draws the parts of the screen that follow the subscription filter. */
     function renderLiveScope() {
-      renderLiveCoverage();
-      if (liveHeatmapState.isLive) redrawLiveHeatmap();
       renderLiveConnection();
-      syncLiveTileFilterLabels();
-      renderLiveTiles();
-      const note = document.getElementById("liveSourceScopeNote");
-      if (note) note.hidden = currentSub === "all";
+      renderLiveBoard();
     }
 
     /** Shows that the page no longer receives data, and what it still displays. */
     function showLiveStreamDown(waitSeconds) {
       setStreamingVisual(false);
       renderLiveConnection({ state: "interrupted", wait: waitSeconds });
-      updateLiveTileSyncNotice();
-      const dropEl = document.getElementById("liveDroppedFrames");
-      if (dropEl) dropEl.textContent = opsTx(`다시 연결 중 (끊김 ${liveSseDroppedCount}회)`, `Reconnecting (lost ${liveSseDroppedCount} ${liveSseDroppedCount === 1 ? "time" : "times"})`);
       if (hydratedPanels.has("live")) {
         updateLiveMeasurementBar(
           "interrupted",

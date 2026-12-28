@@ -50,6 +50,7 @@
               <p class="page-subtitle" id="activePanelSubtitle">실시간 운영 활동, 수집기 상태, 정책 점검 및 승인 대기 현황</p>
             </div>
             <div class="page-head-actions">
+              <span class="cs-badge tone-neutral" id="liveStreamStatusBadge"><span class="cs-dot"></span>실시간 연결 확인 중...</span>
               <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="opsSubFilter">
                 <option value="all">구독: 전체 연결 구독</option>
               </select>
@@ -252,6 +253,7 @@
 /* @include: shared/alert-text.js */
 /* @include: operations/scripts/16-readable-text.js */
 /* @include: operations/scripts/18-live-monitor.js */
+/* @include: operations/scripts/19-live-board.js */
 /* @include: operations/scripts/02-mk-copy-link-btn.js */
 /* @include: operations/scripts/03-incidents.js */
 /* @include: components/code-security-workbench.js */
