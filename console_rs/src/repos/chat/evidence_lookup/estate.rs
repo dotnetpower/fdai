@@ -12,6 +12,9 @@ const STATE_SQL: &str = "COALESCE(NULLIF(r.properties->'properties'->>'state', '
 const NAME_SQL: &str = "COALESCE(NULLIF(r.properties->>'name', ''), r.id)";
 const OBSERVED_SQL: &str = "to_char(r.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')";
 
+const RUNNING: &str = "running|ready|started|online";
+const STOPPED: &str = "stopped|deallocated|paused|offline";
+
 /// The resource that a name is, not a child whose path contains it.
 fn name_match_sql(names: &[String]) -> String {
     let list = sql_list(names);
@@ -43,8 +46,8 @@ fn filter_sql(lookup: &EvidenceLookup) -> String {
         .states
         .iter()
         .filter_map(|s| match s.as_str() {
-            "running" => Some("running|ready|started|online"),
-            "stopped" => Some("stopped|deallocated|paused|offline"),
+            "running" => Some(RUNNING),
+            "stopped" => Some(STOPPED),
             "failed" => Some("failed|degraded|unhealthy|error|disconnected"),
             _ => None,
         })
@@ -53,6 +56,21 @@ fn filter_sql(lookup: &EvidenceLookup) -> String {
         out.push_str(&format!(" AND lower({STATE_SQL}) ~ '{}'", states.join("|")));
     }
     out
+}
+
+/// The asked types that never record whether something runs, with their counts, and whether another
+/// asked type does. A network rule or an address is only "created", so asking for the running ones
+/// finds none, and that zero says nothing about how many exist. `None` when the read failed.
+async fn types_without_run_state(db: &DbHandle, lookup: &EvidenceLookup) -> Option<(Vec<(String, i64)>, bool)> {
+    let all = filter_sql(&EvidenceLookup { states: Vec::new(), ..lookup.clone() });
+    let sql = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT lower(r.properties->>'type'), count(*), count(*) FILTER (WHERE lower({STATE_SQL}) ~ '{RUNNING}|{STOPPED}') \
+         FROM ontology_resource r WHERE r.object_type = 'Resource'{all} GROUP BY 1 ORDER BY 2 DESC, 1"
+    );
+    let read = db.query_single_readonly(&sql).await.ok()?;
+    let (without, with): (Vec<_>, Vec<_>) = read.rows.iter().partition(|r| cell_i64(r, 2) == Some(0));
+    Some((without.iter().map(|r| (cell_str(r, 0), cell_i64(r, 1).unwrap_or(0))).collect(), !with.is_empty()))
 }
 
 /// Existing resources for the names of a lookup.
@@ -89,6 +107,34 @@ async fn similar_names(db: &DbHandle, name: &str) -> Vec<String> {
 }
 
 pub(super) async fn resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
+    let asks_run_state = lookup.states.iter().any(|s| matches!(s.as_str(), "running" | "stopped"));
+    if asks_run_state && lookup.names.is_empty() && !lookup.types.is_empty() {
+        let Some((without, others_have_it)) = types_without_run_state(db, lookup).await else {
+            return LookupResult::new(lookup, format!("of type {}", lookup.types.join(", "))).failed();
+        };
+        if !without.is_empty() {
+            let named = without.iter().map(|(kind, n)| format!("{kind} {n}")).collect::<Vec<_>>().join("; ");
+            let (mut result, note) = if others_have_it {
+                (matching_resources(db, lookup).await, "They are NOT in the total. Name them with their own counts.")
+            } else {
+                let all = EvidenceLookup { states: Vec::new(), ..lookup.clone() };
+                (matching_resources(db, &all).await, "So the total below counts ALL of them. Give this total.")
+            };
+            if result.total.is_some() {
+                result.lines.insert(0, format!(
+                    "No running or stopped state is recorded for these types: {named}. {note} Never say that none of them is running, stopped or in use: that is not measured, and it is not zero."
+                ));
+                for (kind, _) in &without {
+                    result.identifier(kind);
+                }
+            }
+            return result;
+        }
+    }
+    matching_resources(db, lookup).await
+}
+
+async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut what = Vec::new();
     if !lookup.names.is_empty() {
         what.push(format!("named {}", lookup.names.join(", ")));
@@ -280,4 +326,61 @@ pub(super) async fn resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         }
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::repos::test_graph::TestGraph;
+
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_type_without_a_run_state_is_never_counted_as_zero_running() {
+        let graph = TestGraph::create(
+            "chat_run_state",
+            &["ip-a network.public-ip", "ip-b network.public-ip", "vm-a compute.vm", "vm-b compute.vm", "db-a postgresql-server"],
+            &[],
+        )
+        .await;
+        graph
+            .run(
+                "UPDATE ontology_resource SET properties = properties || jsonb_build_object('properties', \
+                   CASE id WHEN 'scope-1/vm-a' THEN '{\"state\": \"PowerState/running\"}'::jsonb \
+                     WHEN 'scope-1/vm-b' THEN '{\"state\": \"PowerState/deallocated\"}'::jsonb \
+                     WHEN 'scope-1/db-a' THEN '{\"state\": \"Stopped\"}'::jsonb \
+                     ELSE '{\"properties\": {\"provisioningState\": \"Succeeded\"}}'::jsonb END)",
+            )
+            .await;
+        let read = |types: &[&str], state: &str| {
+            let lookup = EvidenceLookup {
+                source: String::from("resource"),
+                types: types.iter().map(ToString::to_string).collect(),
+                states: vec![state.to_string()],
+                ..EvidenceLookup::default()
+            };
+            let db = graph.db.clone();
+            async move { resources(&db, &lookup).await }
+        };
+        let addresses = read(&["network.public-ip"], "running").await;
+        let stopped_addresses = read(&["network.public-ip"], "stopped").await;
+        let machines = read(&["compute.vm"], "running").await;
+        let databases = read(&["postgresql-server"], "running").await;
+        let mixed = read(&["compute.vm", "network.public-ip"], "running").await;
+        let failed_addresses = read(&["network.public-ip"], "failed").await;
+        graph.remove().await;
+
+        for all in [&addresses, &stopped_addresses] {
+            assert_eq!((all.total, all.listed), (Some(2), 2));
+            assert!(all.lines[0].contains("network.public-ip 2. So the total below counts ALL"), "{}", all.lines[0]);
+            assert!(!all.what.contains("in state"), "{}", all.what);
+        }
+        let has_note = |r: &LookupResult| r.lines.iter().any(|l| l.contains("No running or stopped state"));
+        assert_eq!((machines.total, has_note(&machines)), (Some(1), false));
+        // Every database is stopped, so "none is running" is measured and stays a zero.
+        assert_eq!((databases.total, has_note(&databases)), (Some(0), false));
+        assert_eq!(mixed.total, Some(1));
+        assert!(mixed.lines[0].contains("network.public-ip 2. They are NOT in the total"), "{}", mixed.lines[0]);
+        // Whether the creation failed is recorded for every type.
+        assert_eq!((failed_addresses.total, has_note(&failed_addresses)), (Some(0), false));
+    }
 }

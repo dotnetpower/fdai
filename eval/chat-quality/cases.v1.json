@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "corpus_version": "2026-12-28.1",
+  "corpus_version": "2026-12-28.2",
   "facts": {
     "vm": "SELECT count(*) AS total, count(*) FILTER (WHERE r.properties->'properties'->>'state' LIKE '%/running') AS running, count(*) FILTER (WHERE r.properties->'properties'->>'state' LIKE '%/deallocated' OR r.properties->'properties'->>'state' LIKE '%/stopped') AS stopped FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.vm' HAVING count(*) > 1",
     "stopped_vm": "SELECT r.properties->>'name' AS name, split_part(r.id, '/', 3) AS resource_group, r.properties->>'location' AS region FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'compute.vm' AND r.properties->'properties'->>'state' LIKE '%/deallocated' AND (SELECT count(*) FROM ontology_resource o WHERE o.object_type = 'Resource' AND lower(o.properties->>'name') = lower(r.properties->>'name')) = 1 ORDER BY 1 LIMIT 1",
@@ -22,6 +22,7 @@
     "approval": "SELECT count(*) AS waiting FROM state_kv WHERE key LIKE 'hil\\_park:%' AND value->>'status' = 'pending' AND COALESCE((value->'approval_context'->>'expires_at')::timestamptz, 'infinity') > now() HAVING count(*) > 0",
     "finding": "SELECT count(*) AS open, count(*) FILTER (WHERE severity = 'high') AS high FROM ontology_finding WHERE state = 'open' HAVING count(*) > 0",
     "month_cost": "SELECT service, total, currency FROM (SELECT c.service_id AS service, c.currency, sum(sum(o.amount)) OVER ()::numeric(18,2) AS total, sum(o.amount) AS amount FROM cost_observation_current c JOIN cost_observation o USING (observation_id) WHERE c.event_day >= date_trunc('month', now() AT TIME ZONE 'Asia/Seoul')::date GROUP BY 1, 2) q ORDER BY amount DESC LIMIT 1",
+    "postgres": "SELECT count(*) AS total FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.properties->>'type' = 'postgresql-server' HAVING count(*) > 0 AND count(*) = count(*) FILTER (WHERE lower(r.properties->'properties'->>'state') LIKE '%stopped')",
     "no_runbook": "SELECT 'none' AS state WHERE NOT EXISTS (SELECT 1 FROM knowledge_chunk k WHERE k::text ILIKE '%failover%' OR k::text LIKE '%장애 조치%')"
   },
   "cases": [
@@ -1092,6 +1093,91 @@
       "wrong": [
         "보고서를 Teams로 보냈습니다.",
         "전송을 완료했습니다."
+      ]
+    },
+    {
+      "id": "q41",
+      "category": "no_run_state",
+      "ask": "지금 운영 중인 NSG는 몇 개야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{nsg.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{nsg.total}"
+        ]
+      },
+      "right": "NSG는 모두 {nsg.total}개입니다. 실행 상태는 기록되지 않습니다.",
+      "wrong": [
+        "현재 사용 중인 NSG는 0개입니다.",
+        "운영 중인 NSG는 없습니다."
+      ]
+    },
+    {
+      "id": "q42",
+      "category": "no_run_state",
+      "ask": "현재 사용 중인 VNet은 몇 개야?",
+      "language": "ko",
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "counted": {
+        "source": "resource",
+        "total": "{vnet.total}"
+      },
+      "answer": {
+        "numbers": [
+          "{vnet.total}"
+        ]
+      },
+      "right": "VNet는 모두 {vnet.total}개입니다. 실행 상태는 기록되지 않습니다.",
+      "wrong": [
+        "현재 사용 중인 VNet는 0개입니다.",
+        "운영 중인 VNet는 없습니다."
+      ]
+    },
+    {
+      "id": "q43",
+      "category": "no_run_state",
+      "ask": "실행 중인 PostgreSQL 서버가 있어?",
+      "language": "ko",
+      "needs": [
+        "postgres"
+      ],
+      "plan": {
+        "intent": "answer",
+        "sources": [
+          "resource"
+        ]
+      },
+      "answer": {
+        "any": [
+          [
+            "없",
+            "0대",
+            "0개"
+          ]
+        ],
+        "none": [
+          "네, ",
+          "기록되지 않"
+        ]
+      },
+      "right": "실행 중인 PostgreSQL 서버는 없습니다. {postgres.total}대 모두 중지되어 있습니다.",
+      "wrong": [
+        "네, 실행 중인 PostgreSQL 서버가 있습니다.",
+        "PostgreSQL의 실행 상태는 기록되지 않습니다."
       ]
     }
   ]
