@@ -29,21 +29,6 @@ pub(super) async fn api_operations_incident_intervention(
             }),
         );
     }
-    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
-        return json_no_store_response(
-            StatusCode::FORBIDDEN,
-            json!({
-                "domain": "operations",
-                "panel": "incidents",
-                "recorded": false,
-                "fail_closed": true,
-                "execution_authority": false,
-                "observed_unix_ms": now_unix_ms(),
-                "error": "cross_origin_mutation_denied",
-                "message": "Cross-origin incident intervention is forbidden."
-            }),
-        );
-    }
     let corr_id = req.correlation_id.trim();
     if !is_safe_path_segment(corr_id) {
         return json_no_store_response(
@@ -404,20 +389,6 @@ pub(super) async fn api_operations_incident_hil_request(
             }),
         );
     }
-    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
-        return json_no_store_response(
-            StatusCode::FORBIDDEN,
-            json!({
-                "domain": "operations",
-                "panel": "incidents",
-                "recorded": false,
-                "fail_closed": true,
-                "execution_authority": false,
-                "observed_unix_ms": now_unix_ms(),
-                "error": "cross_origin_mutation_denied"
-            }),
-        );
-    }
     let corr_id = req.correlation_id.trim();
     let action_type = req.action_type.trim();
     let target_ref = req.target_resource_ref.trim().trim_start_matches("resource:");
@@ -700,23 +671,6 @@ pub(super) async fn api_operations_hil_decision(
                 "observed_unix_ms": now_unix_ms(),
                 "error": code,
                 "message": "Invalid Authorization header syntax."
-            }),
-        );
-    }
-    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
-        return json_no_store_response(
-            StatusCode::FORBIDDEN,
-            json!({
-                "domain": "operations",
-                "panel": "hil-queue",
-                "recorded": false,
-                "fail_closed": true,
-                "execution_authority": false,
-                "approver_executor_separated": true,
-                "silence_denies": true,
-                "observed_unix_ms": now_unix_ms(),
-                "error": "cross_origin_mutation_denied",
-                "message": "Cross-origin HIL approval decisions are forbidden."
             }),
         );
     }

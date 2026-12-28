@@ -1747,3 +1747,35 @@ async fn pages_call_only_paths_that_the_service_has() {
         called.lock().expect("paths").iter().filter(|path| !SERVED.contains(&path.as_str())).cloned().collect();
     assert!(unknown.is_empty(), "the service has no answer for {unknown:?}");
 }
+
+/// A deployed Console has its own host name, so a check for a local address refused every decision there.
+#[tokio::test]
+async fn operations_writes_accept_the_consoles_own_address_and_refuse_other_sites(
+) -> Result<(), Box<dyn std::error::Error>> {
+    let app = build_router(test_state());
+    let own = "https://console.example.com";
+    for (path, body) in [
+        ("alerts/decision", r#"{"alert_id":"a1","decision":"expected","reason":"x"}"#),
+        ("incidents", r#"{"title":"x","severity":"","subscription":"","resource":"","summary":""}"#),
+        ("incidents/intervention", r#"{"correlation_id":"","action":"","reason":""}"#),
+        (
+            "incidents/hil-request",
+            r#"{"correlation_id":"","action_type":"","target_resource_ref":"","reason":""}"#,
+        ),
+        ("hil-queue/decision", r#"{"approval_id":"","decision":"","reason":""}"#),
+    ] {
+        for (origin, expected) in [(own, StatusCode::BAD_REQUEST), ("https://evil.example", StatusCode::FORBIDDEN)] {
+            let request = Request::builder()
+                .method("POST")
+                .uri(format!("/api/v1/operations/{path}"))
+                .header(header::HOST, "console.example.com")
+                .header(header::ORIGIN, origin)
+                .header(header::REFERER, format!("{origin}/operations/alert-quality"))
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(body))?;
+            let response = app.clone().oneshot(request).await?;
+            assert_eq!(response.status(), expected, "{path} from {origin}");
+        }
+    }
+    Ok(())
+}

@@ -28,9 +28,6 @@ pub(super) async fn api_operations_alert_decision(
     if let Err(code) = crate::mutation_auth::validate_authorization_header_syntax(&headers) {
         return refusal(StatusCode::BAD_REQUEST, code);
     }
-    if crate::mutation_auth::has_non_loopback_browser_origin(&headers) {
-        return refusal(StatusCode::FORBIDDEN, "cross_origin_mutation_denied");
-    }
     let reason = request.reason.trim();
     if !(5..=500).contains(&reason.chars().count()) || has_disallowed_control_chars(reason) {
         return refusal(StatusCode::BAD_REQUEST, "invalid_reason");
