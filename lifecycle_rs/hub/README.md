@@ -26,6 +26,21 @@ Verify readiness from another terminal:
 cargo run --locked -p fdai-hub -- --check
 ```
 
+## Version
+
+`version` in `Cargo.toml` starts a version line, such as `0.2.0`. The last number goes up by one for
+each later commit, so each new build of `main` has a higher version, and two builds of the same
+commit have the same version. The UI shows it with the commit, for example `v0.2.7 (1e38e20f)`.
+To start a new line, change only `version` in `Cargo.toml` (and `Cargo.lock`).
+
+Builds in a git checkout find the version themselves. An image build has no git history, so pass it:
+
+```bash
+docker build -f deploy_rs/Dockerfile.hubs.rust --target release-hub \
+  --build-arg "FDAI_HUB_BUILD_VERSION=$(scripts/build/hub-version.sh)" \
+  --build-arg "FDAI_BUILD_SHA=$(git rev-parse HEAD)" .
+```
+
 ## Key routes
 
 | Path | Purpose |

@@ -63,12 +63,50 @@ fn resolve_git_sha(manifest_dir: &Path) -> String {
     String::new()
 }
 
+/// The version for the checked-out commit, or `None` without a full git history (image builds pass
+/// `FDAI_HUB_BUILD_VERSION`, and a shallow clone keeps the version of `Cargo.toml`).
+fn resolve_commit_version(manifest_dir: &Path) -> Option<String> {
+    let root = manifest_dir.parent()?.parent()?;
+    let script = root.join("scripts/build/hub-version.sh");
+    println!("cargo:rerun-if-changed={}", script.display());
+    if !script.is_file() || !root.join(".git").exists() {
+        return None;
+    }
+    let out = Command::new("bash").arg(&script).current_dir(root).output().ok()?;
+    let version = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (out.status.success() && !version.is_empty()).then_some(version)
+}
+
+/// In a linked worktree `.git` is a file, so ask git where HEAD and its branch are. Only release
+/// builds watch them: a debug build does not need to compile again after each commit.
+fn watch_worktree_head(repo_root: &Path) {
+    if env::var("PROFILE").as_deref() != Ok("release") {
+        return;
+    }
+    let git = |args: &[&str]| {
+        let out = Command::new("git").args(args).current_dir(repo_root).output().ok()?;
+        let text = String::from_utf8(out.stdout).ok()?.trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    };
+    let branch = git(&["symbolic-ref", "-q", "HEAD"]);
+    for name in ["HEAD", "packed-refs"].into_iter().chain(branch.as_deref()) {
+        if let Some(path) = git(&["rev-parse", "--path-format=absolute", "--git-path", name]) {
+            if Path::new(&path).is_file() {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+    }
+}
+
 fn watch_git_head(manifest_dir: &Path) {
     let Some(repo_root) = manifest_dir.parent().and_then(Path::parent) else {
         return;
     };
     let git_dir = repo_root.join(".git");
     if !git_dir.is_dir() {
+        if git_dir.is_file() {
+            watch_worktree_head(repo_root);
+        }
         return;
     }
     let head_path = git_dir.join("HEAD");
@@ -140,6 +178,13 @@ fn emit_build_metadata(manifest_dir: &Path) {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty() && s.len() <= 64 && s.is_ascii())
+        .or_else(|| {
+            let found = resolve_commit_version(manifest_dir);
+            if found.is_none() && env::var("PROFILE").as_deref() == Ok("release") {
+                println!("cargo:warning=No git history: set FDAI_HUB_BUILD_VERSION to the output of scripts/build/hub-version.sh");
+            }
+            found
+        })
         .unwrap_or_else(|| env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| String::from("0.0.0")));
     let git_sha = resolve_git_sha(manifest_dir);
     let build_time = resolve_build_time();
