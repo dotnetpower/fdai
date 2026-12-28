@@ -7,9 +7,16 @@
         cost_governance: "비용 거버넌스",
       };
 
+      /** Alert rules that open an incident. Their recorded sentence is English only. */
+      const OV_ALERT_RULE_KO = {
+        "fdai.alert.attack_stage_chain": "한 사용자가 권한을 얻은 뒤 로그를 지우고 자격 증명을 읽음",
+        "fdai.alert.resource_health_outage": "Azure에서 계획되지 않은 중단 발생",
+      };
+
       /** What is wrong, or "" when neither a rule nor a sentence was recorded. */
       function ovFindingProblemKo(finding) {
         const ruleId = String(finding?.rule_id || "").trim();
+        if (OV_ALERT_RULE_KO[ruleId]) return OV_ALERT_RULE_KO[ruleId];
         const ruleName = opsRuleNameKo(ruleId);
         if (ruleName) return `${ruleName} 미준수`;
         const policy = ruleId.match(/^azure-policy\.([0-9a-f-]+)$/i);
@@ -131,7 +138,7 @@
         return [item.raw_severity ? ovHumanize.severity(item.raw_severity) : "", ovIncidentStatusKo(item)].filter(Boolean).join(" · ");
       }
 
-      /** Drawer attributes shared by the "latest" chip and the table row of one incident. */
+      /** Drawer attributes shared by the work list and the table row of one incident. */
       function ovIncidentDrawerAttrs(item) {
         const itemId = String(item.deep_link_item || item.id || "");
         const area = OV_VERTICAL_KO[String(item.raw_vertical || "").replace(/-/g, "_")] || "운영";

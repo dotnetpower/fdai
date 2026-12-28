@@ -852,27 +852,22 @@
           if (!sec) return;
           liveDashData = null;
           const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
-          const labels = ["관측 중인 Azure 리소스", "감지 · 예측된 리스크", "사람 확인 필요", "운영 거버넌스 유지"];
-          cards.forEach((card, i) => {
+          cards.forEach((card) => {
             const val = card.querySelector(".kpi-val");
             if (val) val.textContent = stateLabel;
-            setBadgeWithDot(card.querySelector(".cs-badge"), "cs-badge", stateLabel);
-            buildNeutralSparkline(card.querySelector("svg.kpi-spark"), `${labels[i]} 미측정`);
-            const foots = card.querySelectorAll(".kpi-foot span");
-            if (foots[0]) foots[0].textContent = msg;
-            if (foots[1]) foots[1].textContent = "실측 대기";
+            const foot = card.querySelector(".kpi-foot span");
+            if (foot) foot.textContent = msg;
+            if (!card.hasAttribute("data-drawer-title")) return;
             setDrawerAttrs(card, {
-              title: `대시보드 · ${labels[i]}`,
+              title: `대시보드 · ${card.querySelector(".kpi-label")?.innerText || ""}`,
               meta: `Live 모드 · ${stateLabel}`,
               facts: `상태|${stateLabel};안내|${msg}`,
               body: "Live 모드에서는 실측 수집기가 응답하지 않거나 데이터가 비어 있을 때 예제 값이나 0으로 대체하지 않습니다.",
             });
           });
+          renderDashboardTodo(null, msg);
           setBadgeWithDot(sec.querySelector("[data-stream-badge]"), "cs-badge", isWait ? "연결 확인 중" : "미측정");
-          const chartSum = sec.querySelector("[data-chart-summary]");
-          if (chartSum) chartSum.textContent = `실측 원장(${activeDashWindow}): ${msg}`;
           renderLiveDashboardScatter({ scatter_points: [], timeline_meta: { window: activeDashWindow }, forecast: { measurement_status: "not-measured", points: [] } }, msg);
-          buildEmptySvgMessage(sec.querySelector('[data-chart-view="stacked"] svg'), 820, 220, msg, "Live 모드에서는 예제 막대를 표시하지 않습니다.");
           const domBars = sec.querySelector('[data-chart-view="domain"] .domain-bars');
           if (domBars) {
             domBars.replaceChildren(buildOvEmptyStateCard({
@@ -881,20 +876,6 @@
               desc: "도메인별 실시간 운영 이벤트가 수집되면 자동으로 집계되어 표시됩니다.",
             }));
           }
-          const chips = sec.querySelectorAll(".signal-rail .signal-chip");
-          const chipTitles = ["사람 확인 필요", "진행 장애 · 관측", "기준선 · 보안 신호"];
-          chips.forEach((btn, idx) => {
-            btn.replaceChildren();
-            const dot = createEl("span", "cs-dot");
-            dot.style.background = "var(--cs-text-soft)";
-            btn.append(dot, document.createTextNode(`${chipTitles[idx] || "실측 신호"}: ${stateLabel}`));
-            setDrawerAttrs(btn, {
-              title: `${chipTitles[idx] || "실측 신호"} (${stateLabel})`,
-              meta: "Live 모드 · 미측정 분리",
-              facts: `상태|${stateLabel};사유|${msg}`,
-              body: "실측 데이터가 수집되지 않은 상태에서는 예제 시그널을 표시하지 않습니다.",
-            });
-          });
           const tMono = sec.querySelector(".decision-ticker .ov-num-cell, .decision-ticker .cell-mono");
           const tBdg = sec.querySelector(".decision-ticker .cs-badge");
           const tTxt = sec.querySelector(".decision-ticker .ticker-text");
@@ -902,9 +883,7 @@
           setBadgeWithDot(tBdg, "cs-badge", stateLabel);
           if (tTxt) tTxt.textContent = msg;
           const discSum = sec.querySelector("#ovDashboardAuditDisclosure > summary > span:first-child");
-          const discMeta = sec.querySelector("#ovDashboardAuditDisclosure > summary > .disc-meta");
-          if (discSum) discSum.textContent = `실측 주요 관측 항목 및 감사 드릴다운 (${stateLabel})`;
-          if (discMeta) discMeta.textContent = `조회 전용 · ${stateLabel}`;
+          if (discSum) discSum.textContent = `전체 관측 항목 · ${stateLabel}`;
           const tbody = sec.querySelector("#tbl-dashboard tbody");
           if (tbody) {
             const tr = createEl("tr", "empty-row");

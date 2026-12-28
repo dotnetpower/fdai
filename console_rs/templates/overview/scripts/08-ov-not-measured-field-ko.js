@@ -158,6 +158,24 @@
         return false;
       }
 
+      /** The dashboard keeps the connection state in its title row; the other screens keep the strip below it. */
+      function placeLiveBar(banner, panelId) {
+        const head = document.querySelector(".page-head");
+        const actions = head?.querySelector(".page-head-actions");
+        if (!banner || !actions) return;
+        if (panelId === "dashboard") {
+          if (banner.parentElement !== actions) actions.prepend(banner);
+        } else if (banner.parentElement === actions) {
+          head.after(banner);
+        }
+      }
+
+      /** The connected state in one word on the dashboard, with its source on the other screens. */
+      function setLiveBadge(source) {
+        const text = resolveActivePanelId() === "dashboard" ? "실시간" : `Live 실측 연동 · ${source}`;
+        setBadgeWithDot(document.getElementById("ovLiveStateBadge"), "cs-badge tone-live", text);
+      }
+
       async function hydrateActivePanel(forcedPanelId, opts) {
         const forceFetch = Boolean(opts && opts.force);
         const silent = Boolean(opts && opts.silent);
@@ -168,6 +186,7 @@
         if (banner) banner.hidden = false;
 
         const panelId = forcedPanelId || resolveActivePanelId();
+        placeLiveBar(banner, panelId);
         ensurePanelLiveReset(panelId, "실시간 운영 기록 조회 중...");
         const url = endpointForPanel(panelId);
         const nowTs = Date.now();
@@ -280,13 +299,6 @@
           pulseMetaEl.setAttribute("data-ov-ts-prefix", "갱신 ");
           pulseMetaEl.textContent = `갱신 ${fmtNow}`;
         }
-        const dashUpdEl = document.getElementById("ovDashLastUpdated");
-        if (dashUpdEl) {
-          dashUpdEl.setAttribute("data-live-reltime", isoNow);
-          dashUpdEl.setAttribute("data-ov-ts", isoNow);
-          dashUpdEl.setAttribute("data-ov-ts-prefix", "갱신 ");
-          dashUpdEl.textContent = `갱신 ${fmtNow}`;
-        }
         /* W6-024/026/028/029: Stamp timezone-aware evaluation/aggregation timestamps per panel */
         const stampPanelTs = (elId, prefix) => {
           const el = document.getElementById(elId);
@@ -315,7 +327,7 @@
             syncStreamingContainers(!dashPulsePaused);
           } else if (applyLivePanelData(panelId, env, { fromPulse, silent })) {
             lastPanelDataSig.set(panelId, nextSig);
-            setBadgeWithDot(badge, "cs-badge tone-live", `Live 실측 연동 · ${srcName}`);
+            setLiveBadge(srcName);
             setBottomTickerMessage(
               "실시간 운영 원장과 직접 연동되었습니다. 미수집 필드는 0이나 예제 값으로 대체하지 않습니다.",
               "실측 연동",
@@ -483,16 +495,13 @@
           const streamBadge = sec.querySelector("[data-stream-badge]");
           const ticker = sec.querySelector(".decision-ticker");
           const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
-          const sigChips = sec.querySelectorAll(".signal-rail .signal-chip");
           if (chartCard) (isDataChange ? ovShimmer.pulse(chartCard, 1150) : ovShimmer.border(chartCard, 1100));
           if (streamBadge) ovShimmer.pulse(streamBadge, 1100);
           if (ticker) ovShimmer.pulse(ticker, 1150);
           if (isDataChange) {
             cards.forEach((c) => ovShimmer.border(c, 1100));
-            sigChips.forEach((chip) => ovShimmer.bg(chip, 1050));
           } else {
-            if (cards[0]) ovShimmer.border(cards[0], 1050);
-            if (sigChips[0]) ovShimmer.bg(sigChips[0], 1000);
+            cards.forEach((c) => c.dataset.ovTile === "resources" && ovShimmer.border(c, 1050));
           }
           const firstRow = sec.querySelector("#tbl-dashboard tbody tr:not(.empty-row)");
           if (firstRow && isDataChange) ovShimmer.bg(firstRow, 1100);
@@ -696,10 +705,10 @@
           return false;
         }
 
-        // Fixed-capacity ring buffer (max 2000 points) to guarantee bounded memory
+        // Bounded memory. The first read alone holds up to 2,000 audit records plus the inventory changes.
         const nextPts = pts.concat(appended);
-        if (nextPts.length > 2000) {
-          nextPts.splice(0, nextPts.length - 2000);
+        if (nextPts.length > 4000) {
+          nextPts.splice(0, nextPts.length - 4000);
         }
         liveDashData.scatter_points = nextPts;
         if (dashTimelineMode === "live" || Number(payload.delta_watermark || 0) > 0 || Number(payload.delta_audit || 0) > 0) {
@@ -712,7 +721,6 @@
           dashTimelineMode = "live";
         }
         renderLiveDashboardScatter(liveDashData);
-        updateDashboardChartSummary();
         return true;
       }
 
@@ -762,7 +770,7 @@
             setBadgeWithDot(stateBadge, "cs-badge tone-sre", `Live 실측 연동 · 관측 ${obsAgeMin}분 지연`);
           } else if (ovStaleWarnActive) {
             ovStaleWarnActive = false;
-            setBadgeWithDot(stateBadge, "cs-badge tone-live", "Live 실측 연동 · 실시간 운영 기록");
+            setLiveBadge("실시간 운영 기록");
           }
           const dAudit = Number(lastPulsePayload.delta_audit || 0);
           const dWm = Number(lastPulsePayload.delta_watermark || 0);
@@ -801,55 +809,32 @@
         lastPulseDashSig = dashSig;
         const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
         if (!sec) return;
-        const cards = sec.querySelectorAll(".kpi-grid > .kpi-card");
 
         // Pulse figures cover the whole estate. With a scope selected, the resource and incident
         // cards keep the scoped values from the dashboard API.
         const scoped = Boolean(resState.sub && resState.sub !== "all");
-        if (typeof payload.azure_resources_total === "number" && cards[0]) {
-          const valEl = scoped ? null : cards[0].querySelector('[data-ov-kpi="resources"]');
-          const nextTxt = `${payload.azure_resources_total.toLocaleString()}개`;
+        const sig = liveDashData?.signals;
+        if (!scoped && typeof payload.azure_resources_total === "number") {
+          const card = sec.querySelector('[data-ov-tile="resources"]');
+          const valEl = card?.querySelector(".kpi-val");
+          const nextTxt = payload.azure_resources_total.toLocaleString();
           if (valEl && valEl.textContent !== nextTxt) {
             valEl.textContent = nextTxt;
-            ovShimmer.pulse(cards[0], 1150);
+            ovShimmer.pulse(card, 1150);
           }
         }
-        if (typeof payload.open_incidents === "number" && cards[1] && !scoped) {
-          const valEl = cards[1].querySelector('[data-ov-kpi="risks"]');
-          const nextTxt = `${payload.open_incidents.toLocaleString()}건`;
-          if (valEl && valEl.textContent !== nextTxt) {
-            valEl.textContent = nextTxt;
-            ovShimmer.pulse(cards[1], 1150);
-          }
-          const foots = cards[1].querySelectorAll(".kpi-foot span");
-          const footTxt = `진행 장애 ${payload.open_incidents.toLocaleString()}건`;
-          if (foots[0] && foots[0].textContent !== footTxt) {
-            foots[0].textContent = footTxt;
-          }
+        if (sig && !scoped && typeof payload.open_incidents === "number" && sig.active_incidents !== payload.open_incidents) {
+          sig.active_incidents = payload.open_incidents;
+          renderDashboardTodo(liveDashData);
         }
         if (typeof payload.hil_pending === "number") {
-          const el = sec.querySelector('[data-ov-kpi="human"]');
-          const nextTxt = `${payload.hil_pending.toLocaleString()}건`;
-          if (el && el.textContent !== nextTxt) {
-            el.textContent = nextTxt;
-            if (cards[2]) ovShimmer.pulse(cards[2], 1150);
+          if (sig && sig.hil_pending !== payload.hil_pending) {
+            sig.hil_pending = payload.hil_pending;
+            renderDashboardTodo(liveDashData);
           }
           const ctrlHil = document.getElementById("ovCtrlHilCount");
           if (ctrlHil) ctrlHil.textContent = `${payload.hil_pending.toLocaleString()}건 →`;
         }
-        if (typeof payload.audit_total === "number" && cards[3]) {
-          const foots = cards[3].querySelectorAll(".kpi-foot span");
-          if (foots[1]) {
-            const parts = foots[1].textContent.split("·");
-            const prefix = parts.length > 1 ? `${parts[0].trim()} · ` : "";
-            const nextAudit = `${prefix}감사 ${payload.audit_total.toLocaleString()}건${scoped ? " (전체 범위)" : ""}`;
-            if (foots[1].textContent !== nextAudit) {
-              foots[1].textContent = nextAudit;
-              ovShimmer.pulse(cards[3], 1150);
-            }
-          }
-        }
-
         const dAudit = Number(payload.delta_audit || 0);
         const dWm = Number(payload.delta_watermark || 0);
         const streamBadge = sec.querySelector("[data-stream-badge]");
@@ -947,7 +932,7 @@
         /* R092: Honest dropped-frame & reconnect recovery tracking */
         if (ovSseDisconnected) {
           ovSseDisconnected = false;
-          setBadgeWithDot(document.getElementById("ovLiveStateBadge"), "cs-badge tone-live", "Live 실측 연동 · 스트림 복구됨");
+          setLiveBadge("스트림 복구됨");
         }
         const curTick = Number(payload.tick);
         if (Number.isFinite(curTick) && curTick > 0) {

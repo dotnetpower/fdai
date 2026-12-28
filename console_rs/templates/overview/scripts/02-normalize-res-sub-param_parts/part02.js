@@ -691,7 +691,9 @@
       /* 7. Pure-Rust Live Hydration (/api/v1/overview/* with race guard, XSS-safe DOM) */
       let activeCostSurface = "overview";
       let activeCostBudget = "all";
-      let activeDashWindow = "15m";
+      // A day holds enough points to read the scatter; shorter windows are often empty.
+      const DASH_DEFAULT_WINDOW = "24h";
+      let activeDashWindow = DASH_DEFAULT_WINDOW;
       let liveReqSeq = 0;
       let liveAbortCtrl = null;
 

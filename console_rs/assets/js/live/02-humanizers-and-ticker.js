@@ -1471,7 +1471,7 @@
     if (!root || typeof root.querySelectorAll !== "function") return;
     const autoInfer = !opts || opts.autoInfer !== false;
     const selector = autoInfer
-      ? "button.cs-btn, a.cs-btn, a.insp-action-item, button.insp-action-item, button.signal-chip, button.ov-fact-link, button.adv-rail-qw-item, button.adv-rec-btn, button[data-adv-open], button[data-adv-drawer-jump], button[data-drawer-title], button[data-drawer-item-id], a[target='_blank'], a[download], [data-action-surface]"
+      ? "button.cs-btn, a.cs-btn, a.insp-action-item, button.insp-action-item, button.signal-chip, button.ov-fact-link, button.adv-rec-btn, button[data-adv-open], button[data-adv-drawer-jump], button[data-drawer-title], button[data-drawer-item-id], a[target='_blank'], a[download], [data-action-surface]"
       : "[data-action-surface]";
     root.querySelectorAll(selector).forEach((el) => enhanceOneActionAffordance(el, { autoInfer }));
   }

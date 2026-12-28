@@ -1173,6 +1173,18 @@
     "observability.application-insights": "앱 성능 모니터링",
     "observability.data-collection-rule": "데이터 수집 규칙",
     "observability.action-group": "알림 작업 그룹",
+    "microsoft.app/containerapps": "컨테이너 앱",
+    "microsoft.app/jobs": "컨테이너 앱 작업",
+    "microsoft.app/managedenvironments": "컨테이너 앱 환경",
+    "microsoft.cognitiveservices/accounts": "AI 서비스",
+    "microsoft.compute/virtualmachines": "가상 머신 (VM)",
+    "microsoft.containerregistry/registries": "컨테이너 레지스트리 (ACR)",
+    "microsoft.containerservice/managedclusters": "AKS 쿠버네티스 클러스터",
+    "microsoft.dbforpostgresql/flexibleservers": "PostgreSQL 데이터베이스",
+    "microsoft.eventhub/namespaces": "이벤트 허브",
+    "microsoft.keyvault/vaults": "Key Vault (키 보관소)",
+    "microsoft.network/virtualnetworks": "가상 네트워크 (VNet)",
+    "microsoft.storage/storageaccounts": "스토리지 계정",
     "resource": "운영 리소스",
     "azure.resource": "운영 리소스",
   };
@@ -1523,6 +1535,8 @@
     "ops.apply-patch": "보안 패치 적용",
     "ops.upgrade-version": "고정 버전 업그레이드",
     "ops.isolate-workload": "워크로드 네트워크 격리",
+    "ops.scale-out": "인스턴스 늘리기",
+    "tool.run-chaos-experiment": "장애 시험 실행",
   };
 
   function humanizeRuleId(raw) {

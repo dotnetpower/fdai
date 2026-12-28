@@ -84,19 +84,44 @@ test("a linked resource is matched exactly and searched by its last segment", ()
   assert.equal(url(id), "/api/v1/overview/resources?limit=50&search=vm-1");
 });
 
-test("time buckets name their width and the window count excludes older records", () => {
-  const { ovBucketUnitText: unit, ovBucketAxisLabel: axis, ovWindowAuditText: count } = load(`${SCRIPTS}/05-frac.js`, "ov-time-buckets",
-    ["ovBucketUnitText", "ovBucketAxisLabel", "ovWindowAuditText"]);
-  assert.deepEqual([1, 180, 14400, 259200, null].map(unit), ["1초", "3분", "4시간", "3일", ""]);
-  assert.equal(axis({ label: "12/24 08:43", bucket_seconds: 60 }), "08:43");
-  assert.equal(axis({ label: "12/24 08:00", bucket_seconds: 3600 }), "12/24 08:00");
-  const now = 1_000_000_000;
-  const at = (ago, table = "audit_log") => ({ source_table: table, recorded_epoch_ms: now - ago * 1000 });
-  const meta = { window_seconds: 900, window_end_epoch_ms: now - 3_600_000 };
-  assert.equal(count([at(10), at(899), at(901), at(5, "inventory_observation_journal")], meta, true, now), "2건");
-  assert.equal(count([at(10), at(3700)], meta, false, now), "1건");
-  assert.equal(count(Array.from({ length: 2000 }, () => at(1)), meta, true, now), "2,000건 이상");
-  assert.equal(count(undefined, meta, true, now), "미측정");
+test("the work list holds open incidents only, the most severe and newest first", () => {
+  const { ovOpenIncidents: open, ovPendingApprovals: pending } = load(`${SCRIPTS}/12-dashboard-home.js`, "ov-dash-home", ["ovOpenIncidents", "ovPendingApprovals"]);
+  const item = (id, severity, status, at, kind = "incident") => ({ id, raw_severity: severity, raw_status: status, observed_at: at, observation_class: kind });
+  const list = open([
+    item("old-high", "high", "open", "2026-12-28T01:00:00Z"),
+    item("done", "critical", "resolved", "2026-12-28T03:00:00Z"),
+    item("unknown", "", "open", "2026-12-28T05:00:00Z"),
+    item("new-high", "high", "in_progress", "2026-12-28T02:00:00Z"),
+    item("critical", "critical", "open", "2026-12-27T01:00:00Z"),
+    item("rule", "critical", "open", "2026-12-28T04:00:00Z", "rule"),
+  ]);
+  assert.deepEqual([...list].map((o) => o.id), ["critical", "new-high", "old-high", "unknown"]);
+  assert.equal(open(undefined).length, 0);
+  assert.equal(pending({ hil_pending: 0, hil_requested_total: 9 }), 0);
+  assert.equal(pending({ hil_requested_total: 9, hil_timeout_total: 4 }), 5);
+  assert.equal(pending({}), null, "an unmeasured queue is not an empty queue");
+});
+
+test("the bars add up to every record and follow the visible time range and series", () => {
+  const { ovStripBuckets: bars, ovScatterCutMs: cut } = load(`${SCRIPTS}/12-dashboard-home.js`, "ov-dash-home", ["ovStripBuckets", "ovScatterCutMs"]);
+  const start = Date.parse("2026-12-28T00:00:00Z");
+  const bucket = (hour, values) => ({ bucket_at: new Date(start + hour * 3_600_000).toISOString(), bucket_seconds: 3600, label: `${hour}h`, ...values });
+  const data = [
+    bucket(-1, { total: 9, auto: 9 }),
+    bucket(0, { total: 10, auto: 4, sre: 1, sec: 0, human: 2 }),
+    bucket(1, { total: 3, auto: 3 }),
+  ];
+  const end = start + 1.5 * 3_600_000;
+  const all = bars(data, start, end, new Set());
+  assert.deepEqual([...all].map((r) => r.total), [10, 3]);
+  assert.equal(all[0].parts.find((p) => p.key === "other").count, 3);
+  assert.equal(all[1].endMs, end, "a bar ends where the axis ends");
+  assert.deepEqual([...bars(data, start, end, new Set(["auto"]))].map((r) => r.total), [6, 0]);
+  assert.equal(bars(null, start, end, new Set()).length, 0);
+
+  const points = (n) => Array.from({ length: n }, (_v, i) => ({ source_table: "audit_log", recorded_epoch_ms: 5000 + i }));
+  assert.equal(cut(points(1999)), 0);
+  assert.equal(cut([{ source_table: "inventory_observation_journal", recorded_epoch_ms: 1 }, ...points(2000)]), 5000);
 });
 
 test("advisor codes and times read as words and local time", () => {
@@ -110,8 +135,9 @@ test("advisor codes and times read as words and local time", () => {
 
 test("scoped dashboards and edition gates keep their guards", () => {
   const pulse = source(`${SCRIPTS}/08-ov-not-measured-field-ko.js`);
-  assert.match(pulse, /const valEl = scoped \? null : cards\[0\]/);
-  assert.match(pulse, /payload\.open_incidents === "number" && cards\[1\] && !scoped/);
+  assert.match(pulse, /!scoped && typeof payload\.azure_resources_total === "number"/);
+  assert.match(pulse, /sig && !scoped && typeof payload\.open_incidents === "number"/);
+  assert.match(source(`${SCRIPTS}/12-dashboard-home.js`), /showApprovals = !ovPanelOff\("hil-queue"\)/);
   const drawer = source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`);
   assert.ok(drawer.indexOf('ovPanelOff("hil-queue")') < drawer.indexOf('fetchDrawerLazyJson("/api/v1/operations/hil-queue'));
   assert.ok(drawer.indexOf('ovPanelOff("control-assurance")') < drawer.indexOf('fetchDrawerLazyJson("/api/v1/overview/control-assurance"'));

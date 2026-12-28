@@ -65,6 +65,16 @@ const CASES = {
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
     ["11/25, 점검 1건, 담당자 승인 요청 12건", "11/25, 1 check, 12 approval requests"],
     ["확인·승인 0건", "0 for review or approval"],
+    ["장애 2건 · 승인 3건 (전체 범위)", "Incidents 2 · approvals 3 (all scopes)"],
+    ["장애 미측정 · 승인 미측정", "Incidents not measured · approvals not measured"],
+    ["12/28 13:00부터", "From 12/28 13:00"],
+    ["로그 오류가 평소보다 급증함: 확인 필요로 판정", "Log errors rose far above normal: judged as needing review"],
+    ["승인 요청: 1시간 동안 설정이 12번 바뀜", "Approval requested: Settings changed 12 times in one hour"],
+    ["장애 해결: Azure에서 계획되지 않은 중단 발생", "Incident resolved: Unplanned outage in Azure"],
+    ["사람에게 알림 · 심각도 높음", "Sent to a person · Severity high"],
+    ["약 1시간 뒤 메모리 사용률 90% 도달 예상", "Memory usage may reach 90% in about 1 hour"],
+    ["Bragi 에이전트 상태가 바뀜", "Status of agent Bragi changed"],
+    ["보안 · 대상 1개", "Security, 1 target"],
     ["구독 11111111-222… (비활성 · 실행 1회)", /^Subscription 11111111-222… \((?:Inactive|Disabled) · 1 run\)$/],
     ["구독 11111111… · 대화 #2", "Subscription 11111111… · Conversation #2"],
     ["연결 구독 11111111… (실측)", "Connected subscription 11111111… (Live)"],
@@ -449,4 +459,15 @@ test("every Azure Policy name on the operations screens has an English text", ()
   const names = read(path.join(ROOT, "templates"), "shared/rule-text.js").split("const AZURE_POLICY_DEF_KO = {")[1].split("};")[0];
   const left = [...names.matchAll(/: "([^"]+)"/g)].map((m) => m[1]).filter((ko) => HANGUL.test(i18n.translate(ko)));
   assert.deepEqual(left, []);
+});
+
+test("every fixed sentence of the dashboard and of a chart point has an English text", () => {
+  const i18n = loadEngine("overview");
+  const scripts = ["11-point-drawer.js", "12-dashboard-home.js"].map((file) => fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8"))
+    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+  const panel = fs.readFileSync(path.join(ROOT, "templates/overview/panels/dashboard.html"), "utf8");
+  const texts = [...[...scripts.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]), ...[...panel.replace(/<span[^>]*data-i18n-skip>[^<]*/g, "").matchAll(/>([^<>]+)</g)].map((m) => m[1].trim())]
+    .filter((text) => HANGUL.test(text) && !/^\s/.test(text) && text !== "승인 미측정" && text !== "해결");
+  assert.ok(texts.length > 150);
+  assert.deepEqual([...new Set(texts)].filter((text) => HANGUL.test(i18n.translate(text))), []);
 });
