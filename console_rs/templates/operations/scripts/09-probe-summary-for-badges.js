@@ -580,14 +580,10 @@
           break;
         }
         case "detection-readiness": {
-          const idx = DET_ROWS.findIndex((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
-          if (idx >= 0) {
+          const hit = DET_ROWS.find((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
+          if (hit) {
             matched = true;
-            detSel = { row: idx, col: DET_COLS[0] };
-            renderDetectionMatrix();
-            const sel = `#detMatrixBody tr:nth-child(${idx + 1})`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("detDetailPane"), document.querySelector(sel));
+            openDetectionItem(hit, null);
           }
           break;
         }
@@ -1321,13 +1317,6 @@
         if (it) return {
           prompt: explicitPrompt || `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`,
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.id },
-        };
-      }
-      if (pid === "detection-readiness" && Array.isArray(DET_ROWS) && DET_ROWS[detSel?.row ?? 0]) {
-        const it = DET_ROWS[detSel.row] || DET_ROWS[0];
-        return {
-          prompt: explicitPrompt || `[탐지 커버리지 · ${it.type}] (${detSel?.col || DET_COLS[0]}) 항목의 평가율(${typeof it.pct === "number" ? `${it.pct}%` : (it.count || "미측정")})과 공백 보완 방안을 설명해 줘.`,
-          focusContext: { ...baseCtx, entity_id: it.rawId || it.type, display_title: `${it.type} · ${detSel?.col || DET_COLS[0]}` },
         };
       }
       if (pid === "gpu" && selectedGpuId) {

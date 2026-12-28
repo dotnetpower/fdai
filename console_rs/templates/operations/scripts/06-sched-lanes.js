@@ -1107,15 +1107,8 @@
           break;
         }
         case "detection-readiness": {
-          const sumEl = document.getElementById("detCoverageSummaryItems");
-          if (sumEl) {
-            sumEl.replaceChildren(
-              mkBadge("neutral", `탐지 커버리지: ${msg}`, true),
-              domEl("span", { className: "ops-coverage-item" }, "K8s 커서 ", domEl("strong", { text: "미측정" }))
-            );
-          }
+          detUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           replaceArray(DET_ROWS, []);
-          detSel = { row: 0, col: DET_COLS[0] };
           renderDetectionMatrix();
           break;
         }

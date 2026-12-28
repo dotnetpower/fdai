@@ -533,10 +533,9 @@
       return opsTx(`${Math.round(n / 86400)}일 전`, `${Math.round(n / 86400)} d ago`);
     }
 
-    /** Body of the detection-readiness inspector: one collector, or one group of recorded events. */
-    function opsDetectionBody(cur) {
+    /** What the drawer says about one collector, or one group of recorded events. */
+    function opsDetectionView(cur) {
       const r = cur.raw || {};
-      const id = cur.rawId || cur.type;
       const name = opsTx(cur.name || cur.type, opsEnOf(cur.name || cur.type));
       const collector = opsTx(`${name.replace(/\s*수집기$/, "")} 수집기`, `${name.replace(/\s+collector$/i, "")} collector`);
       const reasons = (r.reason_codes || []).map((code) => opsTx(opsReasonKo(code) || hRes(code), OPS_REASON_TEXT[code]?.[1] || opsEnOf(hRes(code))));
@@ -567,42 +566,38 @@
         const coverage = String(r.coverage || "").toLowerCase();
         const late = freshness === "stale" || freshness === "expired";
         const partial = coverage.startsWith("partial");
-        const healthy = cur.stateTone === "live" && !late;
+        const healthy = !late && (cur.stateTone === "live" || (partial && cur.stateLabel === "정상"));
         summary = [
           !healthy
-            ? opsTx(`${collector}에 문제가 있습니다 (${cur.stateLabel}).`, `The ${collector} has a problem (${opsEnOf(cur.stateLabel)}).`)
+            ? opsTx(`${collector}에 문제가 있습니다 (${cur.stateLabel}).`, `The ${collector} has a problem (${detWord(cur.stateLabel).toLowerCase()}).`)
             : partial
             ? opsTx(`${collector}는 정상으로 동작하지만, 대상의 일부만 관측합니다.`, `The ${collector} works, but it observes only part of its targets.`)
             : opsTx(`${collector}가 정상으로 동작하며 최신 상태입니다.`, `The ${collector} works and is up to date.`),
           !healthy || partial ? opsTx("관측하지 못한 부분에서 생긴 문제는 탐지되지 않습니다.", "A problem in the part that is not observed is not detected.") : "",
         ];
         rows = [
-          [opsTx("관측 범위", "Coverage"), { ready: opsTx("전체 관측", "Full"), complete: opsTx("전체 관측", "Full") }[coverage] || opsTx(cur.coverageLabel, opsEnOf(cur.coverageLabel))],
+          [opsTx("관측 범위", "Coverage"), { ready: opsTx("전체 관측", "Full"), complete: opsTx("전체 관측", "Full") }[coverage] || detWord(cur.coverageLabel)],
           [opsTx("최근 갱신", "Last update"), r.updated_at ? opsWhen(Date.parse(r.updated_at) || 0, r.updated_at) : opsTx("기록 없음", "No record")],
           r.updated_at && Number.isFinite(r.age_seconds) ? [opsTx("화면을 열었을 때", "When this page loaded"), opsAgeText(r.age_seconds)] : null,
           typeof r.duration_ms === "number" && r.duration_ms > 0 ? [opsTx("수집에 걸린 시간", "Collection time"), opsFormatDurationMs(r.duration_ms)] : null,
-          [opsTx("담당", "Owner"), r.owner_agent ? hActor(r.owner_agent) : opsTx("기록 없음", "No record")],
+          [opsTx("담당", "Owner"), r.owner_agent ? opsTx(hActor(r.owner_agent), opsEnOf(hActor(r.owner_agent))) : opsTx("기록 없음", "No record")],
           reasons.length ? [opsTx("이유", "Reason"), reasons.join(", ")] : null,
         ];
         if (!healthy) steps = [opsTx("수집 권한과 대상 연결 상태를 확인하세요.", "Check the collection permission and the connection to the target."), opsTx("고친 뒤 최근 갱신 시각이 바뀌는지 확인하세요.", "After the fix, check that the last update time changes.")];
         else if (partial) steps = [opsTx("수집 범위 설정에서 빠진 대상이 있는지 확인하세요.", "Check the collection scope for targets that are left out.")];
       }
-      return [
-        opsDetailHead(cur.icon, name, [mkBadge(cur.stateTone || "neutral", cur.badgeLabel || cur.stateLabel, true), mkCopyLinkBtn("detection-readiness", id)], cur.kind === "group" ? opsTx("수집 기록", "Collected records") : opsTx("데이터 수집기", "Data collector")),
-        opsSummarySection(...summary),
-        mkKvGrid(rows.filter(Boolean)),
-        opsNextSection(steps, steps.length ? opsNavLink(opsTx("수집 범위와 권한 보기", "Open collection scope"), "/settings/scope", true) : null),
-        opsToolRow(
-          opsAskAiButton(
-            steps.length
-              ? opsTx(`데이터 수집기 '${name}'의 상태(${cur.stateLabel}, ${cur.coverageLabel || cur.count})를 설명하고 보완할 방법을 알려 줘.`, `Explain the state of the data source "${name}" (${opsEnOf(cur.stateLabel)}) and how to improve it.`)
-              : opsTx(`데이터 수집기 '${name}'가 어떤 탐지에 쓰이는지 설명해 줘.`, `Explain which detections use the data source "${name}".`),
-            "detection-readiness",
-            id
-          )
-        ),
-        mkTechDetails([[opsTx("원천 ID", "Source ID"), cur.rawId], r.reason_codes?.length ? [opsTx("이유 코드", "Reason codes"), r.reason_codes.join(", ")] : null].filter((x) => x && x[1])),
-      ];
+      return {
+        title: cur.kind === "group" ? opsTx(`${name} 수집 기록`, `Records from ${name}`) : name,
+        badge: { text: detWord(cur.badgeLabel || cur.stateLabel), tone: detNeedsCheck(cur) && cur.stateTone === "live" ? "sre" : cur.stateTone || "neutral" },
+        meta: cur.kind === "group" ? opsTx("수집 기록", "Collected records") : opsTx("데이터 수집기", "Data collector"),
+        summary: summary.filter(Boolean),
+        facts: rows.filter(Boolean),
+        next: steps.length ? { steps, links: [{ label: opsTx("수집 범위와 권한 보기", "Open collection scope and access"), href: "/settings/scope" }] } : null,
+        refs: [[opsTx("원천 ID", "Source ID"), cur.rawId], [opsTx("이유 코드", "Reason codes"), (r.reason_codes || []).join(", ")]].filter((x) => x[1]),
+        ask: steps.length
+          ? opsTx(`데이터 수집기 '${name}'의 상태를 설명하고 보완할 방법을 알려 줘.`, `Explain the state of the data source "${name}" and how to improve it.`)
+          : opsTx(`데이터 수집기 '${name}'가 어떤 탐지에 쓰이는지 설명해 줘.`, `Explain which detections use the data source "${name}".`),
+      };
     }
 
     /** Body of the process inspector. */

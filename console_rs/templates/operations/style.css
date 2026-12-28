@@ -150,7 +150,6 @@
     #blTable th:nth-child(3), #blTable td:nth-child(3) { width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #blTable th:nth-child(4), #blTable td:nth-child(4) { width: 84px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     #blTable th:nth-child(5), #blTable td:nth-child(5) { width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-align: right; }
-    #detMatrixTable th:last-child, #detMatrixTable td:last-child { width: 122px; white-space: nowrap; }
     .ops-inline-flex { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
     .ops-inline-flex > img, .ops-inline-flex > .cs-badge, .ops-inline-flex > .cs-dot { flex-shrink: 0; }
     .ops-tile-head, .wb-item-top, .wb-item-meta, .insp-kv { min-width: 0; align-items: center; }
@@ -209,7 +208,6 @@
     .insp-card,
     .cs-disclosure,
     #gpuDetailPane,
-    #detDetailPane,
     #procMetaPane,
     #schedInspectorPane,
     #provSummaryPane {
@@ -1919,7 +1917,6 @@
     }
 
     /* Wave 8 W8-056: Alert quality & detection readiness bars dark/high-contrast readability */
-    .panel-view[data-panel-id="detection-readiness"] .ops-meter-track,
     .panel-view[data-panel-id="alert-quality"] .ops-meter-track {
       border: 1px solid var(--cs-hairline);
       background: var(--cs-shade);
@@ -1935,10 +1932,6 @@
       border-color: var(--cs-edge);
       color: var(--cs-text);
     }
-    :root[data-theme="dark"] .panel-view[data-panel-id="detection-readiness"] .ops-meter-track {
-      border-color: var(--cs-edge);
-      background: color-mix(in srgb, var(--cs-text) 10%, transparent);
-    }
     :root[data-contrast="high"] .panel-view[data-panel-id="alert-quality"] .ops-aq-bar,
     :root[data-contrast="high"] .panel-view[data-panel-id="alert-quality"] svg rect[tabindex="0"] {
       fill-opacity: 1;
@@ -1946,8 +1939,7 @@
       stroke-width: 1.5;
     }
     :root[data-contrast="high"] .panel-view[data-panel-id="detection-readiness"] .ops-matrix-table td,
-    :root[data-contrast="high"] .panel-view[data-panel-id="detection-readiness"] .ops-matrix-table th,
-    :root[data-contrast="high"] .panel-view[data-panel-id="detection-readiness"] .ops-meter-track {
+    :root[data-contrast="high"] .panel-view[data-panel-id="detection-readiness"] .ops-matrix-table th {
       border-color: var(--cs-text);
       color: var(--cs-text);
     }

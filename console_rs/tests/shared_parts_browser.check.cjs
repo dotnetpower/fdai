@@ -242,15 +242,16 @@ async function main() {
       await rows.first().waitFor();
       check("every threat is listed", (await rows.count()) === THREATS.entries.length);
       for (let i = 0; i < THREATS.entries.length; i += 1) {
-        const name = await rows.nth(i).locator("td").nth(1).innerText();
+        const id = await rows.nth(i).getAttribute("data-threat-id");
+        const name = await rows.nth(i).locator("td").first().innerText();
         await rows.nth(i).click();
         const problems = await drawerProblems(page, { lang, needsNext: true, expect: [name] });
-        check(`${THREATS.entries[i].trend_id} opens a complete panel`, problems.length === 0, problems);
-        check(`${THREATS.entries[i].trend_id} is in the address`, new URL(page.url()).searchParams.get("item") === THREATS.entries[i].trend_id, page.url());
+        check(`${id} opens a complete panel`, problems.length === 0, problems);
+        check(`${id} is in the address`, new URL(page.url()).searchParams.get("item") === id, page.url());
         if (i === 0) await page.goBack();
         else await page.keyboard.press("Escape");
         await page.waitForTimeout(200);
-        check(`${THREATS.entries[i].trend_id} closes`, !(await open(page)));
+        check(`${id} closes`, !(await open(page)));
       }
     })),
     scene("coverage link", `${COVERAGE}?item=T02`, {}, async (page, check) => {
