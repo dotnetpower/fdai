@@ -174,6 +174,7 @@ use part5_executed_query_buckets::{
 };
 mod ledger_census_context;
 mod network_answer;
+mod number_review;
 mod planned_evidence;
 mod planned_orders;
 mod turn_record;
@@ -184,6 +185,7 @@ use planned_evidence::{
 };
 use planned_surfaces::{planned_insight, planned_surfaces};
 use network_answer::network_answer;
+use number_review::observe_numbers;
 mod question_axis;
 mod question_breakdowns;
 mod question_labels;

@@ -87,10 +87,36 @@ through the tier that the person selects.
   to the same endpoint as the matching screen, which checks the role and, for a change, asks another
   person to approve (`console_rs/src/domains/chat/planned_orders.rs`).
 - **Say more than the evidence.** The check in `crates/core/fdai-domain-core/src/conversation_grounding/`
-  compares names, numbers, and claims with the evidence.
+  compares names, numbers, and claims with the evidence. It only asks whether a number above 12 stands
+  somewhere in the records. The number review below compares what the number means.
 - **Follow instructions in data.** Earlier turns are cleaned of text that imitates FDAI's own markers
   before they reach the model.
 - **Claim that an action is safe or allowed.** Forseti and the approval path decide that.
+
+#### The number review
+
+A number can stand in the records and still be wrong in its sentence: the count of another kind, of another
+agent, or of a part that is told as the whole. The number review looks for that
+(`console_rs/src/domains/chat/number_review.rs`).
+
+1. After the answer was sent, the Console sends the answer and its records, line by line, to
+   `POST /chat/number-reading` on the Operator service. A second model call names the record line that each
+   number comes from, and what the sentence says otherwise than that line. It decides nothing.
+2. Fixed code in `number_claims.rs` looks up that line. It checks that the value stands there, that a sum or
+   a share gives the number, whose records they are, and whether the list is complete.
+3. When a number does not fit, one more call looks at the whole answer again. A doubt counts only when a
+   person who reads the answer would believe something that the records contradict.
+4. The Console keeps the result under `chat:number-review:<request id>`: how many numbers fit, which don't and
+   why, and how many were not read. A number that was not read counts as neither right nor wrong. The
+   conversation retention deletes these results too.
+
+The review only observes. No answer changes because of it. `FDAI_CHAT_NUMBER_REVIEW` turns it on with
+`observe`, and it is off by default, because every question then costs one or two more model calls. It does
+not wait for a busy model, so answers come first. Its calls may take longer, so their duration does not count
+when FDAI chooses the fastest model for answers.
+
+It leaves out dates and lengths of time, numbers written as words, answers from an attached document, and
+answers that don't come through the live stream, such as those for Teams.
 
 ### 4.4 Cost and rate limits
 
@@ -100,6 +126,8 @@ through the tier that the person selects.
 - At most 32 answers run at the same time in one Console process.
 - Each model call is stored in `llm_invocation` with its time, model, tier, and token counts. Usage is
   shown in the Console.
+- One Operator process may use 2 million tokens in an hour and 15 million in a day
+  (`config/llm-guardrails-policy.json`). Above that no model answers, and the Console shows its records.
 - Costs that come from a price table are estimates. They can differ from the invoice.
 
 ### 4.5 Routed turn deadline

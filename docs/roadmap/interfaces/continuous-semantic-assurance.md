@@ -49,11 +49,27 @@ cargo run -p fdai-leaderboard-kit -- chat-quality --ask --release <name> --run .
 - **Limits:** the cases look for expected names, numbers, and words. They don't judge every sentence of an answer. A
   model can answer the same question differently the next time, so compare the counts of several runs.
 
+- **Model use:** one run takes about 600,000 tokens. The Operator service stops at 2 million an hour, so more than
+  three runs in an hour end as "not measured".
+
 The report shows no question, answer, or resource name. The run file does, so keep it out of Git.
 
 For every question the Console also stores the time to the first text, the time of each step, whether the answer was
 written again, the models, and a version of each prompt. The version is a digest of the prompt text without the lists of
 the installation. `measured_quality` in the reply of the chat session endpoint sums them up for the last 24 hours.
+
+### Measure the number review
+
+[Review cases](../../../eval/number-review/cases.v1.json) hold invented records, one right answer, and wrong answers
+whose wrong numbers are marked. The command needs a running Operator service and no database:
+
+```bash
+cargo run -p fdai-leaderboard-kit -- number-review --run .fdai/chat-quality/review.json --url http://127.0.0.1:8010
+```
+
+It reports how many wrong numbers the
+[number review](operator-console-runtime-model.md#the-number-review) found, and how many right numbers it took for
+wrong. Without `--url` it judges the saved readings again.
 
 ## What checks answers today
 

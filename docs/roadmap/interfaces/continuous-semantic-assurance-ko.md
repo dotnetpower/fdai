@@ -1,6 +1,6 @@
 ---
 translation_of: continuous-semantic-assurance.md
-translation_source_sha: 696131046882ba0cf4555ec9c0034c0a0fa02a85
+translation_source_sha: 038e7df37124d7ee0c0fdc341606cd8a6b84f437
 translation_revised: 2026-12-28
 ---
 # 지속형 의미 보증
@@ -49,11 +49,26 @@ cargo run -p fdai-leaderboard-kit -- chat-quality --ask --release <name> --run .
 - **한계:** 문항은 기대한 이름, 숫자, 단어가 있는지 봅니다. 답변의 모든 문장을 판단하지는 않습니다. 모델은 같은 질문에
   다음번에는 다르게 답할 수 있으므로, 여러 실행의 개수를 비교해 주십시오.
 
+- **모델 사용량:** 한 번 실행하면 약 60만 토큰을 씁니다. Operator 서비스는 한 시간에 200만 토큰에서 멈추므로, 한
+  시간에 세 번 넘게 실행하면 "측정하지 못함"으로 끝납니다.
+
 보고서에는 질문, 답변, 리소스 이름이 나오지 않습니다. 실행 결과 파일에는 들어 있으므로 Git에 넣지 마십시오.
 
 Console은 질문마다 첫 글자까지의 시간, 단계별 시간, 답변을 다시 썼는지 여부, 모델, 프롬프트별 버전도 저장합니다. 버전은
 설치마다 다른 목록을 뺀 프롬프트 문장의 다이제스트입니다. 채팅 세션 엔드포인트 응답의 `measured_quality`가 최근
 24시간의 값을 요약합니다.
+
+### 숫자 대조 측정하기
+
+[대조 문항](../../../eval/number-review/cases.v1.json)에는 지어낸 기록, 맞는 답 하나, 틀린 숫자에 표시를 한 틀린 답이
+있습니다. 실행 중인 Operator 서비스가 필요하고 데이터베이스는 필요 없습니다.
+
+```bash
+cargo run -p fdai-leaderboard-kit -- number-review --run .fdai/chat-quality/review.json --url http://127.0.0.1:8010
+```
+
+[숫자 대조](operator-console-runtime-model-ko.md#숫자-대조)가 틀린 숫자를 몇 개 찾았는지, 맞는 숫자를 몇 개나 틀렸다고
+했는지 알려줍니다. `--url` 없이 실행하면 저장한 읽기 결과를 다시 판정합니다.
 
 ## 지금 답변을 확인하는 것
 

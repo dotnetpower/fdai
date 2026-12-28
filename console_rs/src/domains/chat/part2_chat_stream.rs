@@ -1056,6 +1056,13 @@ pub(super) async fn api_chat_stream(
             model_calls: &model_calls,
         };
         record_turn(&state_bg.db, &req, planned.as_ref(), &outcome).await;
+        if let Some(p) = planned.as_ref() {
+            let open_item = focus_ledger_ev
+                .as_ref()
+                .filter(|_| req.focus_context.is_some())
+                .map_or("", |fl| fl.evidence_block.as_str());
+            observe_numbers(&state_bg, &auth, &req, p, &hist_ctx.messages, open_item, &upstream_res).await;
+        }
     });
 
     let event_stream = stream::unfold(rx, |mut rx| async move {

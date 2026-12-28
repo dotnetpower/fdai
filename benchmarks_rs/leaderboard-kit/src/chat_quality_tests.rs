@@ -159,3 +159,28 @@ fn a_question_to_an_agent_is_sent_as_the_composer_sends_it() {
     let plain = request_body(of("agent_without_field"), "q", "s");
     assert!(plain.get("asked_agents").is_none() && plain.get("mode").is_none(), "{plain}");
 }
+
+#[test]
+fn the_number_review_is_held_against_the_grades() {
+    let corpus = corpus();
+    let mut run = run_with(&corpus, |c| c.right.clone());
+    let counted: Vec<String> = corpus.cases.iter().filter(|c| !c.answer.numbers.is_empty()).map(|c| c.id.clone()).take(4).collect();
+    let review = |findings: Value| Some(json!({"read": true, "result": {"fits": 2, "not_read": 1, "findings": findings}}));
+    let doubt = json!([{"mark": 1, "number": "7", "misfits": ["whose"], "lines": []}]);
+    let mut set = |i: usize, wrong: bool, found: Option<Value>| {
+        let reply = run.replies.get_mut(&counted[i]).expect("asked");
+        reply.number_review = found;
+        if wrong {
+            reply.answer = String::from("-");
+        }
+    };
+    set(0, false, review(doubt.clone()));
+    set(1, true, review(doubt));
+    set(2, true, review(json!([])));
+    set(3, false, Some(json!({"read": false, "reason": "busy", "result": null})));
+    let seen = &report(&corpus, &run).expect("report")["number_review"];
+    assert_eq!(seen["doubted_in_correct_answers"][0]["id"], counted[0].as_str());
+    assert_eq!(seen["doubted_in_wrong_answers"][0]["id"], counted[1].as_str());
+    assert_eq!(seen["wrong_answers_without_doubt"], json!([counted[2]]));
+    assert_eq!((&seen["answers_read"], &seen["answers_not_read"], &seen["numbers_fit"]), (&json!(3), &json!(1), &json!(6)));
+}

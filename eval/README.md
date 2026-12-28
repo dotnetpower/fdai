@@ -13,6 +13,7 @@ packages under `benchmarks/`.
 | Path | Purpose |
 |------|---------|
 | `chat-quality/` | 71 questions for a running Console, each with the query that reads its expected value, one right answer, and wrong answers. [How to run it](../docs/roadmap/interfaces/continuous-semantic-assurance.md#measure-the-chat). |
+| `number-review/` | 19 invented records, each with one right answer and wrong answers whose wrong numbers are marked. [How to run it](../docs/roadmap/interfaces/continuous-semantic-assurance.md#measure-the-number-review). |
 | `golden-dataset/` | 280 English/Korean cloud-operations question pairs with 35 semantic, runtime-context, ontology traversal, evidence, limitation, and authority expectations. |
 | `ontology-reasoning/` | 60 English/Korean reasoning cases with gold closed question forms and reviewed outcomes on a generic fixture graph, for the [ontology reasoning compiler](../docs/roadmap/interfaces/ontology-reasoning-compiler.md). |
 | `ontology-retrieval/` | 24 synthetic instances across four current ObjectType schemas, 24 calibration questions, and 64 separately authored English/Korean holdout questions. Offline admission checks sample floors and frozen inputs; no live quality or production qualification is claimed. |
@@ -46,7 +47,7 @@ result enable runtime search.
 
 ## Testing
 
-Four folders have a runner. `fdai-leaderboard-kit chat-quality` reads `chat-quality/`. The scorecards below execute `xpia-redteam/`, `iac-security-bench/`, and
+Five folders have a runner. `fdai-leaderboard-kit chat-quality` reads `chat-quality/`, and `fdai-leaderboard-kit number-review` reads `number-review/`. The scorecards below execute `xpia-redteam/`, `iac-security-bench/`, and
 `chaos-resilience-bench/`.
 
 The other folders are data without a runner. `golden-dataset/`, `ontology-reasoning/`,

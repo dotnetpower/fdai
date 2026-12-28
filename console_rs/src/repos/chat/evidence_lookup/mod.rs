@@ -84,6 +84,12 @@ impl LookupResult {
         self
     }
 
+    /// Whether every entry that was counted is listed.
+    #[must_use]
+    pub fn is_complete(&self) -> bool {
+        self.skipped == 0 && self.total.is_some_and(|t| usize::try_from(t).is_ok_and(|t| t <= self.listed))
+    }
+
     /// The block for the answer model, at most `budget` characters long.
     #[must_use]
     pub fn evidence(&self, budget: usize) -> String {

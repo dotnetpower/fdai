@@ -18,6 +18,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 const ASK_AT_ONCE: usize = 3;
+/// The number review runs after the answer, and a doubted answer is read twice. The doubted ones come last,
+/// so a short wait would leave out just these. The wait ends when no new review came for this long.
+const REVIEW_QUIET: Duration = Duration::from_secs(45);
+const REVIEW_WAIT: Duration = Duration::from_secs(600);
 const ANSWER_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Debug, Deserialize)]
@@ -107,6 +111,9 @@ pub struct Reply {
     pub total_ms: u64,
     /// The record that the Console stored for the question.
     pub record: Option<Value>,
+    /// What the number review of the Console found, when it is turned on.
+    #[serde(default)]
+    pub number_review: Option<Value>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -442,8 +449,51 @@ pub fn report(corpus: &Corpus, run: &Run) -> Result<Value, String> {
         },
         "first_text_client_minus_stored_ms": {"compared": gaps.len(), "largest": gaps.iter().max()},
         "written_again": stored_ms("/measured/rewrites").iter().filter(|n| **n > 0).count(),
+        "number_review": reviewed_numbers(&grades, run),
         "cases": grades,
     }))
+}
+
+/// Holds the number review against the grades. A number that it doubts in a correct answer is probably a
+/// false alarm. A wrong answer where it doubts nothing is one that it missed, unless a number was not at
+/// fault. Only the ids of the cases are named, so a person can look at the answers in the run file.
+fn reviewed_numbers(grades: &[Grade], run: &Run) -> Value {
+    let (mut read, mut not_read, mut fits, mut unread_numbers) = (0, 0, 0, 0);
+    let mut doubted = [Vec::new(), Vec::new()];
+    let mut missed: Vec<&str> = Vec::new();
+    for grade in grades.iter().filter(|g| g.verdict != Verdict::NotMeasured) {
+        let Some(review) = run.replies.get(&grade.id).and_then(|r| r.number_review.as_ref()) else { continue };
+        let Some(findings) = review.pointer("/result/findings").and_then(Value::as_array) else {
+            not_read += 1;
+            continue;
+        };
+        read += 1;
+        let number = |path: &str| review.pointer(path).and_then(Value::as_u64).unwrap_or(0);
+        fits += number("/result/fits");
+        unread_numbers += number("/result/not_read");
+        let wrong = grade.verdict == Verdict::Wrong;
+        if wrong && findings.is_empty() {
+            missed.push(&grade.id);
+        }
+        for finding in findings {
+            doubted[usize::from(wrong)].push(json!({"id": grade.id, "mark": finding["mark"], "misfits": finding["misfits"]}));
+        }
+    }
+    let [in_correct, in_wrong] = doubted;
+    json!({
+        "answers_read": read, "answers_not_read": not_read,
+        "numbers_fit": fits, "numbers_not_read": unread_numbers,
+        "doubted_in_correct_answers": in_correct, "doubted_in_wrong_answers": in_wrong,
+        "wrong_answers_without_doubt": missed,
+    })
+}
+
+async fn stored_json(cfg: &PgConnectionConfig, key: &str) -> Result<Option<Value>, String> {
+    // fdai-ignore: fdai.rust.sql-format-string reason=the key is a quoted literal
+    let sql = format!("SELECT value::text FROM state_kv WHERE key = {}", pg_quote_literal(key));
+    let read = PgWireClient::query_many_readonly_pooled(cfg, &[&sql]).await?;
+    let cell = read.first().and_then(|r| r.rows.first()).and_then(|r| r.first()).cloned().flatten();
+    Ok(cell.and_then(|raw| serde_json::from_str(&raw).ok()))
 }
 
 /// Reads each fact with its own query. A fact without exactly one row is left out, which makes its
@@ -568,14 +618,24 @@ pub async fn run_questions(url: &str, dsn: &str, release: &str, tag: &str, corpu
         }
     }
     for reply in replies.values_mut().filter(|r| !r.request_id.is_empty()) {
-        let sql = format!(
-            // fdai-ignore: fdai.rust.sql-format-string reason=the key is a quoted literal
-            "SELECT value::text FROM state_kv WHERE key = {}",
-            pg_quote_literal(&format!("chat:question:{}", reply.request_id))
-        );
-        let read = PgWireClient::query_many_readonly_pooled(&cfg, &[&sql]).await?;
-        let cell = read.first().and_then(|r| r.rows.first()).and_then(|r| r.first()).cloned().flatten();
-        reply.record = cell.and_then(|raw| serde_json::from_str(&raw).ok());
+        reply.record = stored_json(&cfg, &format!("chat:question:{}", reply.request_id)).await?;
+    }
+    let started = Instant::now();
+    let mut newest = started;
+    loop {
+        for reply in replies.values_mut().filter(|r| !r.request_id.is_empty() && r.number_review.is_none()) {
+            reply.number_review = stored_json(&cfg, &format!("chat:number-review:{}", reply.request_id)).await?;
+            if reply.number_review.is_some() {
+                newest = Instant::now();
+            }
+        }
+        // Without any, the review is turned off. Some answers never get one, because they state no number.
+        let some = replies.values().any(|r| r.number_review.is_some());
+        let all = replies.values().all(|r| r.number_review.is_some());
+        if !some || all || newest.elapsed() > REVIEW_QUIET || started.elapsed() > REVIEW_WAIT {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
     }
     Ok(Run {
         release: release.to_string(),
