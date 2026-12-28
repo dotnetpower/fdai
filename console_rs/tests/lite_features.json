@@ -132,7 +132,7 @@
   "panel button | 조직순": "",
   "panel button | 추론": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
   "panel button | 컬럼 표시": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
-  "panel button | 핀 해제": "moved: the detail drawer opens over the page, there is no side panel to pin",
+  "panel button | 핀 해제": "renamed: 핀 고정, and 핀 해제 again while the drawer is pinned",
   "panel button | 현재 항목 링크 복사": "",
   "panel button | 활성": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
   "panel button | 활성 흐름 강조": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
@@ -154,7 +154,8 @@
   "panel tab | 카드 뷰": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
   "tab | 목록 표": "",
   "tab | 별자리": "",
-  "tab | 카드 뷰": ""
+  "tab | 카드 뷰": "",
+  "panel button | 핀 고정": ""
  },
  "/agents/agent-activity": {
   "button | Azure 자산 확인 포함": "",
@@ -290,7 +291,7 @@
   "panel button | 인수인계 준비 확인": "",
   "panel button | 전체": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
   "panel button | 컬럼 표시": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
-  "panel button | 핀 해제": "moved: the detail drawer opens over the page, there is no side panel to pin",
+  "panel button | 핀 해제": "renamed: 핀 고정, and 핀 해제 again while the drawer is pinned",
   "panel button | 현재 항목 링크 복사": "",
   "panel button | 활동 이력": "renamed: 작업 이력 보기",
   "panel input | 담당 영역 및 에이전트 검색": "moved: the side panel became the shared detail drawer, the control stays on the page itself",
@@ -300,7 +301,8 @@
   "panel link | 인수인계 준비 상태 관측": "renamed: 인수인계 준비 확인",
   "panel link | 작업 이력 보기": "",
   "panel link | 전체 이력": "",
-  "title | 맡은 일": ""
+  "title | 맡은 일": "",
+  "panel button | 핀 고정": ""
  },
  "/chat": {
   "address | ?actor=": "",

@@ -241,6 +241,21 @@
       }));
     }
 
+    // <agent-chat-context>
+    /** What the chat is told about a record. Only an audit record has a number that names one record. */
+    function workChatContext(raw, view, trajId) {
+      const ctx = {
+        entity_kind: "agent",
+        entity_id: String(raw.correlation_id || trajId || ""),
+        event_type: String(raw.action_kind || raw.topic || ""),
+        actor: String(view.agent || raw.actor || ""),
+        observed_at: String(raw.created_at || "")
+      };
+      if (isAuditRecord(raw) && Number(raw.seq) > 0) ctx.audit_seq = Number(raw.seq);
+      return ctx;
+    }
+    // </agent-chat-context>
+
     const REOPEN = { fn: null };
 
     /** Drawer of one recorded piece of work. `raw` is the record as the server sent it. */
@@ -283,6 +298,7 @@
         flow: workFlow(traj, raw),
         next: { text: v.todo || T("할 일은 없습니다.", "Nothing to do."), links },
         refs: [
+          [T("대상 전체 이름", "Full resource name"), v.target.fullName && v.target.fullName !== targetName ? v.target.fullName : ""],
           [T("작업 묶음", "Work group"), corr],
           [T("기록 번호", "Record number"), isAuditRecord(raw) && raw.seq != null ? String(raw.seq) : ""],
           [T("이벤트", "Event"), raw.event_id || ""],
@@ -291,6 +307,7 @@
           [T("이유 원문", "Reason as recorded"), raw.reason || ""],
           [T("기록 해시", "Record hash"), raw.entry_hash || ""]
         ].filter(([, val]) => val),
+        context: workChatContext(raw, v, trajId),
         ask: T(
           `${agentTitle(v.agent)} 에이전트의 '${v.title}'${targetName ? `(${targetName})` : ""} 기록에서 왜 이런 결과가 나왔는지와 다음에 확인할 일을 알려 줘.`,
           `Explain the "${v.title}" record of the agent ${v.agent}${targetName ? ` (${targetName})` : ""}: why it ended this way and what to check next.`
@@ -335,6 +352,7 @@
         sections: huginn ? [{ title: T("맡은 에이전트", "Agent"), list: [{ name: agentTitle("Huginn"), icon: "/agent-icons/huginn.svg", sub: agentDoes(huginn), onOpen: (node) => openSafeAgentDrawer(huginn, { triggerEl: node }) }] }] : [],
         next: ok ? null : { text: T("다음 확인에서도 같으면 구독의 읽기 권한을 확인하세요.", "If the next check says the same, check the read permission on the subscriptions.") },
         refs: [[T("확인 번호", "Check number"), c.seq != null ? String(c.seq) : ""]].filter(([, val]) => val),
+        context: { entity_kind: "observer_source", entity_id: "", event_type: String(c.lane || ""), actor: "Huginn", observed_at: c.completed_epoch_ms ? new Date(Number(c.completed_epoch_ms)).toISOString() : "" },
         ask: T("방금 Azure 자산 확인에서 무엇이 바뀌었는지 알려 줘.", "Tell me what changed in the latest Azure resource check.")
       }, trigger);
     }
@@ -481,6 +499,7 @@
               : T("할 일은 없습니다.", "Nothing to do."),
           links
         },
+        context: { entity_kind: "agent", entity_id: a.id, actor: a.name, observed_at: last ? new Date(last).toISOString() : "" },
         ask: buildAgentChatPrompt(a)
       };
     }

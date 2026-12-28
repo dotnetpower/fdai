@@ -4637,3 +4637,9 @@
       .panel-view[data-parts] .ag-const-grid { grid-template-columns: minmax(0, 1fr); }
       .panel-view[data-parts] .ag-toolbar > .is-end { margin-left: 0; }
     }
+    /* Phone: the order of work keeps readable bars and scrolls sideways; the agent names stay in view. */
+    @media (max-width: 700px) {
+      [data-parts] .ag-tj-map-stage { overflow-x: auto; overscroll-behavior: contain; }
+      [data-parts] .ag-tj-plot { min-width: 520px; }
+      [data-parts] .ag-tj-lane-labels { position: sticky; left: 0; z-index: 2; background: var(--cs-card); }
+    }

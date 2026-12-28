@@ -241,13 +241,21 @@
     };
 
     /** Splits a stored resource path into name, type and resource group. */
+    // <agent-short-name>
+    /** Azure adds a generated id to names it makes itself (`pep.nic.<id>`). The words in front are enough to read. */
+    function withoutGeneratedId(name) {
+      const short = String(name || "").replace(/(?:\.nic)?[-._][0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i, "");
+      return short.length >= 4 ? short : String(name || "");
+    }
+    // </agent-short-name>
+
     function resourceFromRef(rawRef, rawName) {
       const ref = String(rawRef || "").trim();
       const low = ref.toLowerCase();
       let name = String(rawName || "").trim().replace(/^AR[MG] \w+ /, "");
       if (name === "*.rego" || name.endsWith(".rego")) name = T("정책 규칙 묶음", "Policy rule set");
       const isPath = /^(?:scope-|\/?subscriptions?\/)/.test(low) || low.includes("/providers/");
-      if (!isPath) return { name, type: "", typeText: "", group: "" };
+      if (!isPath) return { name: withoutGeneratedId(name), fullName: name, type: "", typeText: "", group: "" };
       const parts = ref.split("/").filter(Boolean);
       const lowParts = parts.map((p) => p.toLowerCase());
       const gi = lowParts.findIndex((p) => p === "resource-group" || p === "resourcegroups");
@@ -264,7 +272,7 @@
       }
       const typeKo = H.resourceType(ref);
       const typeText = typeKo && typeKo !== "관측 대상" && typeKo !== ref ? textOr(typeKo, "Azure resource") : "";
-      return { name, type, typeText, group: group === name ? "" : group };
+      return { name: withoutGeneratedId(name), fullName: name, type, typeText, group: group === name ? "" : group };
     }
 
     /** What an agent does and what it is not allowed to do, in plain words. */

@@ -402,8 +402,9 @@
       if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
       const chatSb = document.getElementById("fdaiChatSidebar");
       if (chatSb && !chatSb.hidden) return true;
+      // A pinned drawer stands beside the page, so the lists stay live.
       const dr = document.getElementById("fdaiDrawerBackdrop");
-      if (dr && !dr.hidden) return true;
+      if (dr && !dr.hidden && !dr.classList.contains("is-pin-docked")) return true;
       const ddr = document.getElementById("delibDrawerBackdrop");
       if (ddr && !ddr.hidden) return true;
       const fdr = document.getElementById("fdaiFloatDrawer");

@@ -6,10 +6,11 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../templates/agents/scripts/02b-detail-drawers.js"), "utf8");
+const copy = fs.readFileSync(path.join(__dirname, "../templates/agents/scripts/01b-work-copy.js"), "utf8");
 const repo = fs.readFileSync(path.join(__dirname, "../src/repos/agents/part2_actor_summary.rs"), "utf8");
 
-function block(name) {
-  const found = source.match(new RegExp(`// <${name}>([\\s\\S]*?)// </${name}>`));
+function block(name, text = source) {
+  const found = text.match(new RegExp(`// <${name}>([\\s\\S]*?)// </${name}>`));
   assert.ok(found, `${name} is marked in the script`);
   return found[1];
 }
@@ -40,6 +41,26 @@ test("an address finds its record by event id, by number and by seq-number, and 
   assert.equal(findStepByToken(steps, "12").id, "a");
   assert.equal(findStepByToken(steps, "seq-2"), null);
   assert.equal(findStepByToken(steps, ""), null);
+});
+
+test("the chat learns the number of an audit record only, because other numbers name several records", () => {
+  const { workChatContext } = new Function("isAuditRecord", `${block("agent-chat-context")}; return { workChatContext };`)((r) => Boolean(r.entry_hash));
+  const raw = { correlation_id: "corr-1", action_kind: "agent.event", seq: 7, created_at: "2026-12-29T00:00:00Z" };
+  assert.equal(workChatContext(raw, { agent: "Thor" }, "t").audit_seq, undefined);
+  const audit = workChatContext({ ...raw, entry_hash: "ab" }, { agent: "Thor" }, "t");
+  assert.equal(audit.audit_seq, 7);
+  assert.equal(audit.entity_id, "corr-1");
+  assert.equal(audit.event_type, "agent.event");
+  assert.equal(audit.actor, "Thor");
+});
+
+test("a generated id leaves a resource name, and a name that is only an id stays", () => {
+  const { withoutGeneratedId } = new Function(`${block("agent-short-name", copy)}; return { withoutGeneratedId };`)();
+  const id = "11111111-2222-3333-4444-555555555555";
+  assert.equal(withoutGeneratedId(`pep-kv.nic.${id}`), "pep-kv");
+  assert.equal(withoutGeneratedId(`vault-${id}`), "vault");
+  assert.equal(withoutGeneratedId(id), id);
+  assert.equal(withoutGeneratedId("vm-web-01"), "vm-web-01");
 });
 
 test("work with the same plain name is counted once, most frequent first", () => {
