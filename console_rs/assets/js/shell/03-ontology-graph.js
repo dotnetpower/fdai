@@ -177,10 +177,12 @@
       const customPrompt = askBtn instanceof HTMLElement ? String(askBtn.dataset.askPrompt || "").trim() : "";
       const t = document.getElementById("fdaiDrawerTitle")?.textContent?.trim() || currentPanelTitle;
       const meta = document.getElementById("fdaiDrawerMeta")?.textContent?.trim() || "";
-      const factPairs = Array.from(document.querySelectorAll("#fdaiDrawerFacts .kv-row, #fdaiDrawerFacts .drawer-kv-row, #fdaiDrawerFacts li"))
+      const factPairs = Array.from(document.querySelectorAll("#fdaiDrawerFacts .kv-row, #fdaiDrawerFacts .drawer-kv-row, #fdaiDrawerFacts .ov-dr-stat, #fdaiDrawerFacts li"))
         .slice(0, 4)
-        .map((el) => (el.textContent || "").replace(/\s+/g, " ").trim())
+        .map((el) => (el.matches(".ov-dr-stat") ? Array.from(el.children, (c) => c.textContent).join(": ") : el.textContent || "").replace(/\s+/g, " ").trim())
         .filter(Boolean);
+      let given = null; // what the screen knows about the item (FdaiParts.drawer `context`)
+      try { given = JSON.parse((askBtn instanceof HTMLElement && askBtn.dataset.askContext) || "null"); } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("shell", _e); }
       const structuredReason = [meta, factPairs.join(" · ")].filter(Boolean).join(" | ").slice(0, 260);
       const prompt = customPrompt || `'${t}' 항목의 현재 상태, 실측 근거, 권장 조치를 분석해 줘.`;
       const focusContext = {
@@ -190,6 +192,7 @@
         entity_id: activeDrawerItemId || "",
         display_title: t,
         raw_reason: structuredReason,
+        ...(given || {}),
       };
       // Closes the drawer without history.back() and drafts the question; the operator sends it.
       window.fdaiOpenChatWithPrompt(prompt, { focusContext });
@@ -839,6 +842,12 @@
     lastFloatDrawerTrigger = null;
     if (wasOpen) returnFocusTo(returnMemo);
   }
+  // The shared drawer and the floating panel are pinned to the same place, so the older one closes.
+  // The address already names the new item then; only the closed item's own address is cleared.
+  function yieldPinnedDrawer() {
+    if (!document.body.classList.contains("has-docked-drawer")) return;
+    closeDrawer({ fromHistory: (getSelectedItemFromUrl() || "") !== (activeDrawerItemId || "") });
+  }
   function openInlineInspector(asideEl, triggerEl, opts) {
     if (!asideEl) return false;
     const userGesture = isRecentUserGesture(opts);
@@ -852,6 +861,7 @@
       dismissedDeepLinkInspectorKeys.delete(suppressKey);
     }
     if (chatOpen) toggleChatSidebar(false);
+    yieldPinnedDrawer();
     if (activeInlineInspector && activeInlineInspector !== asideEl) {
       activeInlineInspector.classList.remove("is-float-open");
       activeInlineInspector.classList.remove("is-pin-docked");
