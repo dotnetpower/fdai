@@ -83,7 +83,7 @@
         ref: ref,
         target: target,
         ruleId: ruleId,
-        ruleName: ruleId ? evNameOf(opsRuleNameKo(ruleId) || sp.step_label_ko || "", ruleId) : "",
+        ruleName: evRuleText(ruleId, sp.step_label_ko),
         reason: (sp.entry && sp.entry.reason) || "",
         recordedAt: pickEventTimestamp(sp),
         startedAt: sp.started_at || pickEventTimestamp(sp),

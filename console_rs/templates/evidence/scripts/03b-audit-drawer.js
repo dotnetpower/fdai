@@ -206,7 +206,7 @@
         targets: rec.targetText ? [{ name: rec.targetText, type: (ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", icon: /\/providers\//i.test(ref) ? "" : rec.targetIcon, sub: auditTargetGroup(ref) }] : [],
         facts: [
           [evTx("기록한 에이전트", "Recorded by"), evAgentText(rec.actor)],
-          [evTx("적용한 규칙", "Rule"), rec.ruleId ? evTr(evAuditPlain(rec).rule) : ""],
+          [evTx("적용한 규칙", "Rule"), /^azure-policy\./i.test(rec.ruleId || "") ? evRuleText(rec.ruleId) : rec.ruleId ? evTr(evAuditPlain(rec).rule) : ""],
           [evTx("심각도", "Severity"), rec.raw && rec.raw.severity ? evTr(hzSeverity(rec.raw.severity)) : ""],
           [evTx("리소스 변경", "Resource changed"), acted ? evTx("기록된 조치에 따라 변경", "Changed as recorded") : evTx("바꾸지 않음", "No")],
           [evTx("조치 방식", "How FDAI may act"), evTr(rec.mode)]

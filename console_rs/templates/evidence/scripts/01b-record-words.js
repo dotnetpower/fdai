@@ -117,6 +117,13 @@
       return opsRuleNameKo(id) ? evTr(opsUnmetPolicyKo(opsRuleNameKo(id))) : "";
     }
 
+    /** Name of the applied rule. An Azure policy that has no name here is not named by its id. */
+    function evRuleText(ruleId, label) {
+      var policy = String(ruleId || "").toLowerCase().match(/^azure-policy\.([0-9a-f-]{36})$/);
+      if (policy) return AZURE_POLICY_DEF_KO[policy[1]] ? evNameOf(AZURE_POLICY_DEF_KO[policy[1]], "Azure Policy") : evTx("Azure Policy 기준", "Azure Policy");
+      return ruleId ? evNameOf(opsRuleNameKo(ruleId) || label || "", ruleId) : "";
+    }
+
     /** What each agent does, in words a reader knows. */
     var EV_AGENT_WORK = {
       saga: ["기록 보관", "keeps the records"], forseti: ["규칙 판정", "judges by rules"], heimdall: ["이상 감시", "watches for problems"],
