@@ -470,8 +470,34 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
     async fn a_time_without_any_record_is_unknown_for_every_source() {
-        let dsn = std::env::var("FDAI_VALIDATION_DATABASE_URL").expect("database address");
-        let db = DbHandle::from_dsn_opt(Some(&dsn), false);
+        let graph = crate::repos::test_graph::TestGraph::create("chat_record_start", &["vm-a compute.vm"], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 CREATE TABLE audit_log (seq bigint, event_id uuid, correlation_id text, actor text, action_kind text, mode text, \
+                   entry jsonb DEFAULT '{}', created_at timestamptz DEFAULT now()); \
+                 CREATE TABLE operator_incident_projection (correlation_id text, valid_from_seq bigint, valid_to_seq bigint, \
+                   last_seq bigint, projected_state text, projected_vertical text, projected_severity text, search_document text, \
+                   group_history_count bigint, has_incident_activity boolean, history jsonb, has_canonical_incident boolean, \
+                   canonical_incident_id text, canonical_incident_number text, canonical_ticket_id text, canonical_opened_at text); \
+                 CREATE TABLE inventory_observation_journal (watermark bigint, observation_id text, subject_kind text, \
+                   observation_kind text, mutation_kind text, subject_ref text, subject_type text, properties jsonb, \
+                   property_mask text[], operation text, operation_status text, source_identity text, source_event_id text, \
+                   effective_at timestamptz, observed_at timestamptz, recorded_at timestamptz, provider_event_at timestamptz, \
+                   from_id text, link_type text, to_id text, tombstone_confirmed boolean, scope_ref text, provider_ref text); \
+                 CREATE TABLE agent_deliberation_session (id text, category text, trigger_kind text, status text, \
+                   consensus_state text, title_ko text, title_en text, summary_ko text, summary_en text, scope_ref text, \
+                   moderator_agent text, participants jsonb, round_count integer, created_at timestamptz, completed_at timestamptz); \
+                 CREATE TABLE agent_deliberation_turn (session_id text, turn_index integer, round_no integer, speaker_agent text, \
+                   turn_kind text, body_ko text, body_en text, created_at timestamptz); \
+                 CREATE TABLE agent_event (seq bigint, topic text, publisher text, correlation_id text, payload jsonb, emitted_at timestamptz); \
+                 CREATE TABLE agent_event_delivery (agent text, seq bigint, state text); \
+                 CREATE TABLE agent_runtime (agent text, last_seen_at timestamptz, last_error text, last_error_at timestamptz); \
+                 CREATE TABLE azure_telemetry_series (resource_id text, resource_type text, metric_or_change_concept text, \
+                   valid_at timestamptz, value double precision, status_tag text)",
+            )
+            .await;
+        let db = graph.db.clone();
         for (source, actor) in [("audit", ""), ("audit", "Thor"), ("change", ""), ("incident", ""), ("approval", ""),
             ("finding", ""), ("deliberation", ""), ("log", ""), ("agent", "Thor")] {
             let month = EvidenceLookup {
@@ -485,6 +511,8 @@ mod tests {
             assert!(read[0].before_records && read[0].total.is_none(), "{source} {actor}: {:?}", read[0]);
             assert!(read[0].lines.iter().any(|l| l.contains("UNKNOWN")), "{source} {actor}: {:?}", read[0].lines);
         }
+        drop(db);
+        graph.remove().await;
     }
 
     #[test]

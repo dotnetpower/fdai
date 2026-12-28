@@ -211,8 +211,11 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
     async fn two_consoles_share_what_one_request_left() {
-        let dsn = std::env::var("FDAI_VALIDATION_DATABASE_URL").expect("database address");
-        let (one, two) = (DbHandle::from_dsn_opt(Some(&dsn), true), DbHandle::from_dsn_opt(Some(&dsn), true));
+        let graph = crate::repos::test_graph::TestGraph::create("chat_shared_state", &[], &[]).await;
+        graph
+            .run("CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())")
+            .await;
+        let (one, two) = (graph.writable(), graph.writable());
         let run = format!("{}-{}", std::process::id(), now_unix_secs());
         let token = format!("att-{run}");
 

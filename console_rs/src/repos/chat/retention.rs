@@ -68,8 +68,11 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
     async fn only_old_conversations_go() {
-        let dsn = std::env::var("FDAI_VALIDATION_DATABASE_URL").expect("database address");
-        let db = DbHandle::from_dsn_opt(Some(&dsn), true);
+        let graph = crate::repos::test_graph::TestGraph::create("chat_retention", &[], &[]).await;
+        graph
+            .run("CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, updated_at timestamptz NOT NULL DEFAULT now())")
+            .await;
+        let db = graph.writable();
         let start = format!("test-{}:", std::process::id());
         for (key, age) in [("session:old", 40), ("question:old", 40), ("number-review:old", 40), ("session:new", 3), ("memory:old", 40)] {
             let sql = format!(
@@ -84,6 +87,8 @@ mod tests {
             pg_quote_literal(&start)
         );
         let left = db.change_shared_chat_state(&left).await.expect("rest");
+        drop(db);
+        graph.remove().await;
         assert_eq!(cell_str(&left.rows[0], 0), format!("{start}memory:old,{start}session:new"));
     }
 }
