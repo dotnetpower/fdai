@@ -553,7 +553,7 @@ fdai_net_probe_script() {
   echo 'p() { end=$((SECONDS + $3)); while :; do o="$(c "$2")"; r=$?; if [ "$r" = 0 ] || [ "$SECONDS" -ge "$end" ]; then break; fi; sleep 3; done; echo "FDAI_PROBE|$1|$2|$r|$o"; }'
   # An optional address does not decide the result, so it gets less time.
   fdai_net_channels "$@" | while IFS='|' read -r req host; do
-    printf 'p %s %s %s &\n' "$req" "$host" "$(( req == 1 ? FDAI_PROBE_RETRY_SECS : FDAI_PROBE_RETRY_SECS / 3 ))"
+    printf 'p %q %q %s &\n' "$req" "$host" "$(( req == 1 ? FDAI_PROBE_RETRY_SECS : FDAI_PROBE_RETRY_SECS / 3 ))"
   done
   echo 'wait; echo FDAI_PROBE_DONE'
 }
@@ -604,7 +604,7 @@ fdai_net_probe() {
   err="$(mktemp)"
   if az container create -g "$rg" -n "$name" -l "$region" --image "${FDAI_PROBE_IMAGE:-mcr.microsoft.com/azurelinux/base/core:3.0}" \
     --os-type Linux --cpu 0.5 --memory 0.5 --restart-policy Never --vnet "$vnet" --subnet "$subnet" \
-    --command-line "/bin/bash -c 'echo ${script} | base64 -d | bash'" -o none --only-show-errors 2>"$err"; then
+    --command-line "/bin/bash -c 'echo ${script} | base64 -d | bash'" -o none --only-show-errors 2>"$err"; then # fdai-ignore: fdai-ql/shell-cmdi reason=the script is base64 text, and fdai_net_probe_script quotes each host name with %q
     fdai_net_step channels
     # The last try can start just before the limit and take 15 seconds, and the logs arrive late.
     deadline=$(( SECONDS + FDAI_PROBE_RETRY_SECS + 60 ))

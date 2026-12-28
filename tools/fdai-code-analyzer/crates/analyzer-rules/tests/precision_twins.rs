@@ -136,6 +136,11 @@ fn shell_rules_tell_twins_apart() {
             "#!/usr/bin/env bash\nset -euo pipefail\nname=\"$1\"\neval \"echo $name\"\n",
         ),
         (
+            "shell-cmdi",
+            "#!/usr/bin/env bash\nset -euo pipefail\nservice=\"$1\"\nwrite() {\n  local event=\"$1\" marker\n  marker=\"service=$service event=$event\"\n  rotate_log \"$(( ${#marker} + 1 ))\"\n}\nwrite start\n",
+            "#!/usr/bin/env bash\nset -euo pipefail\nservice=\"$1\"\nwrite() {\n  local event=\"$1\"\n  marker=\"$service\"\n  rotate_log \"$(( marker + 1 ))\" \"$event\"\n}\nwrite start\n",
+        ),
+        (
             "shell-code-injection",
             "#!/usr/bin/env bash\nset -euo pipefail\nsource \"$(dirname \"$0\")/lib/common.sh\"\nsource \"$ROOT/lib/more.sh\"\n",
             "#!/usr/bin/env bash\nset -euo pipefail\ncode=\"$1\"\npython3 -c \"print($code)\"\n",
@@ -1424,4 +1429,172 @@ fn rules_that_named_the_wrong_thing() {
         "env | grep -E '^(CC|RUSTFLAGS)=' | sort\n",
         "env | grep -E '^(CC|AWS_SECRET_ACCESS_KEY)=' | sort\n",
     )]);
+}
+
+fn shell_hits(source: &str) -> Vec<String> {
+    rules_hit("scripts/run.sh", Language::IaCWorkflow, source)
+}
+
+/// The text of each reported line with its rule, so that a report can be compared after lines moved.
+fn reported_text(source: &str) -> Vec<(String, String)> {
+    let lines: Vec<&str> = source.lines().collect();
+    let mut out: Vec<(String, String)> = shell_hits(source)
+        .iter()
+        .filter_map(|h| h.rsplit_once(':'))
+        .map(|(rule, line)| (rule.to_owned(), lines[line.parse::<usize>().unwrap() - 1].trim().to_owned()))
+        .collect();
+    out.sort();
+    out
+}
+
+const PUBLISH: &str = r#"#!/usr/bin/env bash
+set -euo pipefail
+HUB_URL="$1"
+OUT_DIR="$2"
+hub_api() {
+  local method="$1" path="$2"
+  if [[ -n "$path" ]]; then
+    curl -fsS -m 30 -X "$method" \
+      "${HUB_URL}${path}"
+  fi
+}
+
+log() ( echo "[publish] $1" )
+AUTH=()
+usage() { cat <<USAGE
+publish() {
+}
+USAGE
+}
+if [[ -z "$HUB_URL" ]]; then usage; exit 2; fi
+CATALOG="$(hub_api GET /v1/catalog)"
+check_release()
+{
+  { [[ -n "${1:-${2:-}}" ]] || { echo missing
+    return 1; }; }
+}
+log "${CATALOG}"
+check_release "$CATALOG"
+rm -rf "/srv/releases/$OUT_DIR"
+MANIFEST="$(printf '%s' "$CATALOG" | sha256sum)"
+curl -fsS "$HUB_URL/v1/manifest" -d "$MANIFEST"
+"#;
+
+#[test]
+fn an_unrelated_shell_function_changes_no_finding() {
+    let before = reported_text(PUBLISH);
+    for expected in ["curl -fsS -m 30 -X \"$method\" \\", "curl -fsS \"$HUB_URL/v1/manifest\" -d \"$MANIFEST\""] {
+        assert!(before.iter().any(|(rule, text)| rule == "shell-ssrf" && text == expected), "{expected}: {before:?}");
+    }
+    let lines: Vec<&str> = PUBLISH.lines().collect();
+    // Between two commands at the top level; elsewhere the function would not be a separate one.
+    let places: Vec<usize> = (1..=lines.len())
+        .filter(|&at| {
+            let next = lines.get(at).copied().unwrap_or("");
+            let is_code = !next.starts_with([' ', '}', '{']) && !["USAGE", "publish() {"].contains(&next);
+            let opens = lines[at - 1].ends_with(['{', '\\', '(']) || lines[at - 1] == "check_release()" || lines[at - 1].ends_with("USAGE");
+            is_code && !(opens && lines[at - 1] != "USAGE")
+        })
+        .collect();
+    assert!(places.len() > 15, "{places:?}");
+    // Guards that one of the rules looks for, in code that never runs.
+    let functions = [
+        "foo() {\n  echo null\n}",
+        "function foo {\n  echo null\n}",
+        "foo() { echo null; }",
+        "foo()\n{\n  echo null\n}",
+        "foo() {\n  tmp=\"$(mktemp)\"\n  [[ \"$tmp\" =~ ^[0-9]+$ ]] || exit 1\n  printf '%q' \"$tmp\" | tr -d x\n  realpath \"$tmp\"\n}",
+        "foo() {\n  [[ \"$x\" =~ ^https:// ]] || return 1\n}",
+    ];
+    for function in functions {
+        for &at in &places {
+            for copies in 1..=3 {
+                let mut changed = lines.clone();
+                let added: Vec<String> = (0..copies).map(|i| function.replace("foo", &format!("foo_{i}"))).collect();
+                for text in added.iter().rev() {
+                    changed.insert(at, text);
+                }
+                let source = changed.join("\n");
+                assert_eq!(reported_text(&source), before, "{copies} of\n{function}\nbefore line {}", at + 1);
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unused_shell_array_hides_no_finding() {
+    let before = reported_text(PUBLISH);
+    let arrays = [
+        "declare -a unused=()",
+        "declare -A unused=([a]=1 [b]=2)",
+        "ALLOWED_HOSTS=(hub.example.com)",
+        "declare -a allowed_hosts=(hub.example.com)\necho \"${#allowed_hosts[@]}\"",
+        "ALLOWED_DOMAINS=\"a.example.com b.example.com\"",
+        // It tests something else than the address.
+        "declare -A METHODS=([GET]=1 [POST]=1)\n[[ -n \"${METHODS[$OUT_DIR]:-}\" ]] || exit 1",
+    ];
+    for array in arrays {
+        for anchor in ["HUB_URL=\"$1\"", "AUTH=()", "log \"${CATALOG}\"", "MANIFEST=\"$(printf"] {
+            let source = PUBLISH.replacen(anchor, &format!("{array}\n{anchor}"), 1);
+            assert_eq!(reported_text(&source), before, "{array}\nbefore {anchor}");
+        }
+        // Inside the function that makes the request, too.
+        let source = PUBLISH.replacen("  if [[ -n \"$path\"", &format!("  {}\n  if [[ -n \"$path\"", array.replace('\n', "\n  ")), 1);
+        let after = reported_text(&source);
+        assert!(before.iter().filter(|h| h.0 == "shell-ssrf").all(|h| after.contains(h)), "{array}\nin hub_api: {after:?}");
+    }
+}
+
+#[test]
+fn an_address_compared_with_a_list_is_told_from_one_that_is_not() {
+    let vulnerable = "#!/usr/bin/env bash\ndeclare -A HOSTS=([a.example.com]=1 [b.example.com]=1)\nurl=\"$1\"\ncurl -fsS \"$url\"\n";
+    check("scripts/run.sh", Language::IaCWorkflow, &[
+        (
+            "shell-ssrf",
+            "#!/usr/bin/env bash\ndeclare -A HOSTS=([a.example.com]=1 [b.example.com]=1)\nhost=\"$1\"\n[[ -n \"${HOSTS[$host]:-}\" ]] || exit 1\ncurl -fsS \"https://$host/status\"\n",
+            vulnerable,
+        ),
+        (
+            "shell-ssrf",
+            "#!/usr/bin/env bash\nALLOWED_HOSTS=(a.example.com b.example.com)\nurl=\"$1\"\nhost=\"$(cut -d/ -f3 <<<\"$url\")\"\nok=0\nfor h in \"${ALLOWED_HOSTS[@]}\"; do\n  [[ \"$h\" == \"$host\" ]] && ok=1\ndone\n[[ \"$ok\" == 1 ]] || exit 1\ncurl -fsS \"$url\"\n",
+            // The test comes after the request.
+            "#!/usr/bin/env bash\nALLOWED_HOSTS=(a.example.com b.example.com)\nurl=\"$1\"\ncurl -fsS \"$url\"\n[[ \" ${ALLOWED_HOSTS[*]} \" == *\" $url \"* ]] || exit 1\n",
+        ),
+        (
+            "shell-ssrf",
+            "#!/usr/bin/env bash\ndeclare -A HOSTS=([a.example.com]=1)\nis_known() {\n  [[ -n \"${HOSTS[$1]:-}\" ]]\n}\nfetch() {\n  curl -fsS \"https://$1/status\"\n}\nhost=\"$1\"\nis_known \"$host\" || exit 1\nfetch \"$host\"\n",
+            // Only the path is compared; the host is not.
+            "#!/usr/bin/env bash\ndeclare -A PATHS=([status]=1)\nhost=\"$1\"\npath=\"$2\"\n[[ -n \"${PATHS[$path]:-}\" ]] || exit 1\ncurl -fsS \"https://$host/$path\"\n",
+        ),
+        (
+            "shell-ssrf",
+            "#!/usr/bin/env bash\ndeclare -A HUBS=([dev]=https://a.example.com [prod]=https://b.example.com)\nhub=\"${HUBS[$1]}\"\ncurl -fsS \"$hub\"\n",
+            // The list is filled by the caller.
+            "#!/usr/bin/env bash\nHOSTS=(\"$2\")\nhost=\"$1\"\n[[ \" ${HOSTS[*]} \" == *\" $host \"* ]] || exit 1\ncurl -fsS \"https://$host/\"\n",
+        ),
+    ]);
+}
+
+#[test]
+fn an_address_the_operator_types_is_fine_over_https_only() {
+    let hub = |request: &str| {
+        format!("#!/usr/bin/env bash\nset -euo pipefail\nHUB_URL=\"\"\nwhile [[ $# -gt 0 ]]; do\n  case \"$1\" in\n    --hub-url) HUB_URL=\"${{2%/}}\"; shift 2 ;;\n  esac\ndone\nAUTH=(-H \"Accept: application/json\")\nhub_api() {{\n  local method=\"$1\" path=\"$2\"\n  {request}\n}}\nhub_api GET /v1/catalog\n")
+    };
+    let limited = hub("curl --proto '=https' --tlsv1.2 -fsS -m 30 -X \"$method\" \\\n    \"${AUTH[@]}\" \\\n    \"${HUB_URL}${path}\"");
+    let open = [
+        // Plain HTTP reaches the metadata service.
+        hub("curl -fsS -m 30 -X \"$method\" \"${AUTH[@]}\" \"${HUB_URL}${path}\""),
+        hub("curl --proto '=http,https' -fsS -X \"$method\" \"${AUTH[@]}\" \"${HUB_URL}${path}\""),
+        hub("curl --proto '=https' --proto-redir '=http' -L -X \"$method\" \"${HUB_URL}${path}\""),
+        // Nobody checks who answers.
+        hub("curl --proto '=https' -fksS -X \"$method\" \"${HUB_URL}${path}\""),
+        hub("curl --proto '=https' -fsS -X \"$method\" -x \"$HUB_URL\" \"${HUB_URL}${path}\""),
+        // The address is not from the command line.
+        String::from("#!/usr/bin/env bash\nread -r url\ncurl --proto '=https' -fsS \"$url\"\n"),
+        String::from("#!/usr/bin/env bash\nfetch() {\n  curl --proto '=https' -fsS \"$1\"\n}\n"),
+        String::from("#!/usr/bin/env bash\nfetch() {\n  local args=(-fsS\n    \"$1\")\n  curl --proto '=https' \"${args[@]}\" \"$HUB$1\"\n}\n"),
+        String::from("#!/usr/bin/env bash\ncurl --proto '=https' -fsS \"$WEBHOOK_URL\"\n"),
+    ];
+    let twins: Vec<Twin<'_>> = open.iter().map(|o| ("shell-ssrf", limited.as_str(), o.as_str())).collect();
+    check("scripts/run.sh", Language::IaCWorkflow, &twins);
 }

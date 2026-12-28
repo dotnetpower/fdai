@@ -17,6 +17,7 @@ FDAI_KV_API_VERSION="2023-07-01"
 FDAI_KV_SECRETS_USER_ROLE="4633458b-17de-408a-b874-0445c86b69e6"
 FDAI_KV_SECRETS_OFFICER_ROLE="b86a8fe4-44ce-4948-aee5-eccb2c155cd7"
 # Holds every secret that operators enter in Settings, as JSON. The Console and the Operator API change it.
+# fdai-ignore: fdai-ql/shell-hardcoded-creds reason=the name of the Key Vault secret, not its value
 FDAI_KV_SETTINGS_SECRET="fdai-settings-secrets"
 FDAI_KV_NAME=""
 FDAI_KV_ID=""
