@@ -17761,6 +17761,7 @@ a.ov-dr-sec-link:hover {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
+  justify-content: space-between;
   gap: 4px;
   min-width: 0;
   padding: 6px var(--ov-dr-gutter) 8px;
@@ -17799,7 +17800,9 @@ button.ov-dr-kpi-cell:hover {
   font-weight: 500;
   line-height: 1.4;
   color: var(--cs-text-soft);
-  white-space: nowrap;
+  white-space: normal;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
 }
 .ov-dr-kpi-val {
   font-size: 22px;
