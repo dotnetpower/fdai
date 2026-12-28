@@ -186,7 +186,7 @@
         st.items = problems(st.ix, st.cves);
         again();
       },
-      async eval(form) {
+      async assess(form) {
         const { workload, framework } = form.elements, name = `${tx(EVALUATION[framework.value])} ${T("평가", "assessment")}`;
         await call(`${ADV}assessments`, "POST", { name, framework: framework.value, workload: workload.value.trim() });
         st.form = "";

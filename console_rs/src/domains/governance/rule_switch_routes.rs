@@ -117,6 +117,7 @@ async fn save_here(
         }
     };
     let by = SwitchedBy { id: &person.id, name: person.name.as_deref() };
+    // fdai-ignore: fdai-ql/rust-csrf-missing-or-weak reason=the only caller refuses requests of another origin first, and the person must send a verified token
     match gov_repo::update_rule_activation(&state.db, rule_id, enabled, severity, by, reason).await {
         Ok(saved) => {
             invalidate_rules_list_cache();

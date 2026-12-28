@@ -32,6 +32,7 @@ pub fn save_rule_switch_sql(
     by: SwitchedBy<'_>,
 ) -> String {
     let after = activation.get("enabled").and_then(Value::as_bool).unwrap_or(false);
+    // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=this JSON text goes through pg_quote_literal below
     let change = json!({
         "schema_version": "1.0.0",
         "rule_id": rule_id,
@@ -46,6 +47,7 @@ pub fn save_rule_switch_sql(
     let rule = pg_quote_literal(rule_id);
     // The lock makes two people who press at the same moment wait for each other, so each record
     // names the state that the person really changed. A row lock does not cover a missing row.
+    // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=every text went through pg_quote_literal above, and the two other values are booleans
     format!(
         "SELECT pg_advisory_xact_lock(hashtextextended({key}, 0)); \
          WITH was AS ( \

@@ -70,7 +70,8 @@ test("work with the same plain name is counted once, most frequent first", () =>
   );
 });
 
-test("one long check of an agent does not make the others look stopped", () => {
-  // Core runs scheduled work one agent after another, so two minutes were passed in normal operation.
-  assert.match(repo, /last_seen_at > now\(\) - interval '10 minutes'/);
+test("the Console and Core call an agent stopped after the same time", () => {
+  const core = fs.readFileSync(path.join(__dirname, "../../services_rs/core-control-plane/src/agent_runtime/mod.rs"), "utf8");
+  const limit = core.match(/STALE_AFTER_S: i64 = (\d+);/)[1];
+  assert.ok(repo.includes(`last_seen_at > now() - interval '${limit} seconds'`));
 });

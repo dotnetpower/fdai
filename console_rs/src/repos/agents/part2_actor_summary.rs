@@ -23,11 +23,10 @@ async fn fetch_handled_events(db: &DbHandle) -> BTreeMap<String, (i64, i64)> {
         .collect()
 }
 
-/// Whether each agent ran in the last ten minutes, or `None` when that cannot be read. An agent without
-/// a row never ran. Core runs the scheduled work of all agents one after another, so one long check
-/// makes every other agent a few minutes late. A shorter limit called all of them stopped each time.
+/// Whether each agent ran in the last two minutes, or `None` when that cannot be read. Core uses the
+/// same limit (`STALE_AFTER_S`). An agent without a row never ran.
 async fn fetch_running(db: &DbHandle) -> Option<BTreeMap<String, bool>> {
-    let sql = "SELECT agent, COALESCE(last_seen_at > now() - interval '10 minutes', false)::text \
+    let sql = "SELECT agent, COALESCE(last_seen_at > now() - interval '120 seconds', false)::text \
                FROM agent_runtime";
     let rows = db.query_single_readonly(sql).await.ok()?.rows;
     Some(rows.iter().map(|row| (cell_str(row, 0), cell_str(row, 1).starts_with('t'))).collect())
