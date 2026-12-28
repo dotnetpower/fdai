@@ -12,7 +12,7 @@
       suppression: [["알림을 멈출 시간", "When to pause the alert"], ["예: 02:00-04:00", "Example: 02:00-04:00"]],
     };
     function syncAqViewChips(coreCnt, sigCnt) {
-      opsPaintChips("data-aq-view", aqViewMode, AQ_VIEW_TEXT, Number.isFinite(coreCnt) ? { core: coreCnt, signals: sigCnt || 0, all: coreCnt + (sigCnt || 0) } : null);
+      opsPaintChips("data-aq-view", aqViewMode, AQ_VIEW_TEXT, Number.isFinite(coreCnt) ? { core: coreCnt || aqMeasurement() ? coreCnt : undefined, signals: sigCnt || 0, all: coreCnt + (sigCnt || 0) } : null);
     }
     document.querySelectorAll("[data-aq-view]").forEach((btn) => {
       btn.addEventListener("click", () => {
