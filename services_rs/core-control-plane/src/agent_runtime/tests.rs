@@ -1894,6 +1894,19 @@ agent_tests! {
             WHERE key LIKE 'runtime:operational-alert:vm-%' AND value->>'state' = 'open'").await, "vm-2,vm-3");
     }
 
+    an_alert_about_a_deleted_resource_ends_after_a_day(lab) {
+        lab.resource("vm-here").await;
+        for (id, resource, age) in [("a1", "vm-here", "2 days"), ("a2", "vm-gone", "2 days"), ("a3", "vm-new", "1 hour")] {
+            lab.setting(&format!("runtime:operational-alert:{id}"), &json!({"alert_id": id, "state": "open", "resource": resource,
+                "surface": "observation_campaign_collectors", "category": "resource_health_unavailable"})).await;
+            lab.db.query(&format!("UPDATE state_kv SET updated_at = now() - interval '{age}' \
+                WHERE key = 'runtime:operational-alert:{id}'")).await;
+        }
+        lab.settle().await;
+        assert_eq!(lab.db.scalar("SELECT string_agg(value->>'resource', ',' ORDER BY key) FROM state_kv \
+            WHERE key LIKE 'runtime:operational-alert:%' AND value->>'state' = 'open'").await, "vm-here,vm-new");
+    }
+
     an_alert_about_an_agent_ends_when_it_works_again(lab) {
         lab.settle().await;
         let open = "SELECT COALESCE(string_agg(value->>'vector', ','), 'none') FROM state_kv \

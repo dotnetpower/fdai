@@ -562,12 +562,15 @@ async fn collector_told_people(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Resu
 /// Alerts of an older version name no finding. Such an alert ends only when its rule and resource
 /// have a closed finding and no open one, or when the resource is gone.
 ///
+/// The collectors see nothing more of a deleted resource, so its alert about a state that lasts ends
+/// after a day outside the inventory. A new resource can be missing there for some minutes.
+///
 /// An alert that a person promoted belongs to its incident, which ends on its own evidence.
 async fn end_settled_alerts(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let sql = format!(
         "WITH ended AS (UPDATE state_kv AS alert SET updated_at = clock_timestamp(), \
              value = alert.value || jsonb_build_object('state', 'resolved', 'resolved_at', \
-               to_char(to_timestamp({}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+               to_char(to_timestamp({now}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
            WHERE alert.key LIKE 'runtime:operational-alert:%' \
              AND COALESCE(alert.value->>'state', 'open') IN ('open', 'acknowledged') \
              AND COALESCE(alert.value->>'disposition', '') <> 'promoted' \
@@ -584,6 +587,12 @@ async fn end_settled_alerts(tx: &mut AgentTx<'_>) -> Result<(), String> {
                        AND found.rule_id = alert.value->>'recommended_guard') \
                    OR NOT EXISTS (SELECT 1 FROM ontology_resource known \
                      WHERE known.id = alert.value->>'resource'))) \
+               OR (alert.value->>'category' IN ('metric_stress_critical', 'resource_health_unavailable') \
+                 AND alert.value->>'surface' IN ('azure_log_observer', 'observation_campaign_collectors') \
+                 AND alert.value->>'resource' NOT LIKE '%/resource-health/%' \
+                 AND alert.updated_at < to_timestamp({now}) - interval '1 day' \
+                 AND NOT EXISTS (SELECT 1 FROM ontology_resource known \
+                   WHERE known.id = alert.value->>'resource')) \
                OR (alert.value->>'category' = 'agent_agent_health' \
                  AND NOT EXISTS (SELECT 1 FROM agent_state health \
                    WHERE health.agent = 'Heimdall' AND starts_with(health.key, 'health:') \
@@ -591,9 +600,9 @@ async fn end_settled_alerts(tx: &mut AgentTx<'_>) -> Result<(), String> {
                      AND alert.value->>'vector' = \
                        'Agent ' || substr(health.key, 8) || ' is ' || (health.value->>'state')))) \
            RETURNING alert.value->>'alert_id' AS id) \
-         SELECT pg_notify({}, jsonb_build_object('alert_id', id, 'state', 'resolved')::text) FROM ended",
-        tx.now_s,
-        pg_quote_literal(crate::operational_alert_dispatcher::OPERATIONAL_ALERT_NOTIFY_CHANNEL),
+         SELECT pg_notify({channel}, jsonb_build_object('alert_id', id, 'state', 'resolved')::text) FROM ended",
+        now = tx.now_s,
+        channel = pg_quote_literal(crate::operational_alert_dispatcher::OPERATIONAL_ALERT_NOTIFY_CHANNEL),
     );
     tx.sql(&sql).await.map(|_| ())
 }

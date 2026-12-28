@@ -216,6 +216,9 @@ Missing values stay empty so rules never guess.
 | `al-04`, `al-19` | Weighted signal score over non-allowlisted caller, new source IP, and 10-minute repetition. One weak signal from an allowlisted caller is Medium; a non-allowlisted caller or two or more signals is High. Evidence records `signal_score`. |
 | `al-09` | A new slot that is not `restore-*` and is absent from a non-empty `approved_slot_names` escalates like a `restore-*` slot for non-CI/CD callers (`is_unapproved_new_slot`). |
 | `al-10` | A public access write is `compliant` only when Azure recorded its request body. A write without a body is `Abstained`. |
+| `al-17`, `al-18`, `al-20` | Without any value of the request, these are `Abstained`: neither a violation nor compliant. For `al-20`, one known value is enough to see that a deployment isn't approved. |
+| `al-*` request details | Azure writes the request body only on the record that opens an operation. FDAI joins it to the final record by correlation ID, operation, and resource. AI account and model deployment writes carry no body at all, so FDAI reads the region, model, and capacity from the resource itself, and abstains when that read fails. |
+| Operation signatures | A signature that knows only the operation name raises an alert only for an operation that took effect, and not for an operation that a control judges itself. When the direct Activity Log reads of a subscription stop, its signatures raise alerts again. |
 | `al-recon` | A failed high-risk call is filed under the control that owns the operation. An unknown operation stays under `al-14`. |
 | `ex-02` | Failed sign-in attempts on a break-glass account also raise a finding. |
 | `ex-03` | `allowed_key_callers`, CI/CD, and observer principals are exempt, in the native rule as well. A key read soon after a role assignment always alerts. |
