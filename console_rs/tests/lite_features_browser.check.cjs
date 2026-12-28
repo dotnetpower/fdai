@@ -1,0 +1,187 @@
+// Real-browser check that no function of a lite screen disappears while the screen is redesigned.
+//
+// `lite_features.json` lists what each screen offered before the redesign: buttons, links, filters
+// with their choices, tabs, columns, section titles, the actions of detail panels and the address
+// parameters. A function that the browser no longer finds fails the check until its entry says
+// where it went, for example "moved: export menu of the page head", "renamed: <new label>" or
+// "removed: <who agreed and why>". An entry with "" must be on the screen.
+//
+// Run: node console_rs/tests/lite_features_browser.check.cjs [--screen a,b] [--add]
+//   --add   also write functions that are new on the screen into the list
+// Exit codes: 0 = every listed function is there or explained, 1 = some are missing, 2 = needs infrastructure.
+const fs = require("node:fs");
+const path = require("node:path");
+const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
+const { findItems, markItem, readPanels } = require("./lite_drawers.browser.cjs");
+const { liteScreens, invented } = require("./lite_drawers_browser.check.cjs");
+const { FIXED_NOW } = require("./lite_drawers.record.cjs");
+
+const FILE = path.join(__dirname, "lite_features.json");
+const TEMPLATES = path.join(__dirname, "../templates");
+const PARALLEL = 9;
+const MAX_SWITCHES = 40;
+const EXPLAINED = /^(moved|renamed|removed): \S/;
+
+function sources(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const full = path.join(dir, entry.name);
+    return entry.isDirectory() ? sources(full) : /\.(js|html)$/.test(entry.name) ? [fs.readFileSync(full, "utf8")] : [];
+  });
+}
+
+// Runs in the page: every control and title of the page, or of the open panel.
+function readFeatures(inPanel) {
+  const visible = (e) => e.getClientRects().length > 0 && e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
+  const PANEL = "[role=dialog],dialog[open],aside,[class*=drawer],[class*=inspector],[id*=nspector],[id*=rawer]";
+  const SHELL = "nav,[class*=breadcrumb],[class*=ticker],.sidebar,.topbar,[class*=topbar],[class*=side-nav],[class*=watermark]";
+  const text = (e) => (e.getAttribute("aria-label") || e.innerText || e.getAttribute("title") || "").split("\n").map((s) => s.trim()).filter(Boolean)[0] || "";
+  const found = [];
+  const add = (kind, label) => {
+    const name = label.replace(/\s+/g, " ").replace(/\s*[(\[]?\d[\d,.]*\s*(건|개|회|%)?[)\]]?/g, "").replace(/[→›▸▾↕↓↑×✓]/g, "").trim();
+    if (name.length >= 2 && name.length <= 60) found.push(`${inPanel ? "panel " : ""}${kind} | ${name}`);
+  };
+  for (const e of document.querySelectorAll("button,a[href],select,input,textarea,[role=tab],[role=menuitem],[role=menuitemradio],th,h1,h2,h3,h4,summary")) {
+    if (!visible(e) || e.closest(SHELL) || Boolean(e.closest(PANEL)) !== inPanel) continue;
+    const tag = e.tagName;
+    if (tag === "SELECT") {
+      const label = text(e).length && e.getAttribute("aria-label") ? e.getAttribute("aria-label") : e.labels?.[0]?.innerText || e.id;
+      add("filter", label);
+      for (const option of e.options) add("choice", `${label}: ${option.text}`);
+    } else if (/^(INPUT|TEXTAREA)$/.test(tag)) add("input", e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.placeholder || e.id);
+    else if (tag === "TH") add("column", text(e));
+    else if (/^H[1-4]$/.test(tag)) add("title", text(e));
+    else add(tag === "A" ? "link" : e.getAttribute("role") === "tab" ? "tab" : "button", text(e));
+  }
+  return [...new Set(found)];
+}
+
+// Runs in the page: names what changes the view without leaving the screen (tabs, menus, folds), and
+// marks the one called `wanted`. Names stay the same when a click draws the screen again.
+function findSwitches(wanted) {
+  const root = document.querySelector("main") || document.body;
+  const names = [];
+  document.querySelectorAll("[data-switch]").forEach((e) => e.removeAttribute("data-switch"));
+  for (const e of root.querySelectorAll("[role=tab],[class*=seg-btn],[class*=tab-btn],button[aria-expanded=false],button[aria-haspopup],summary")) {
+    if (!e.getClientRects().length || e.disabled || e.closest("nav,[role=dialog],aside,tbody,li,[class*=drawer],[class*=breadcrumb]")) continue;
+    const name = `${e.tagName} ${e.id} ${(e.getAttribute("aria-label") || e.innerText).replace(/[\d\s]+/g, " ").trim()}`;
+    if (name === wanted && !names.includes(name)) e.setAttribute("data-switch", "");
+    if (!names.includes(name)) names.push(name);
+  }
+  return names;
+}
+
+async function featuresOf(browser, screen, origin, answer, isStatic) {
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "ko-KR", serviceWorkers: "block" });
+  await context.route("**/*", async (route) => {
+    if (route.request().method() !== "GET") return route.abort();
+    const url = new URL(route.request().url());
+    if (url.origin !== origin) return route.abort();
+    // "No content" keeps the page where it is when a click leads to another screen.
+    if (route.request().isNavigationRequest() && url.pathname !== screen) return route.fulfill({ status: 204 });
+    if (!url.pathname.startsWith("/api/")) return route.continue();
+    if (/\/stream|\/pulse$/.test(url.pathname)) return route.fulfill({ contentType: "text/event-stream", body: ": ready\n\n" });
+    const { status, contentType, body } = await answer(route.request().url());
+    return route.fulfill({ status, contentType, body }).catch(() => {});
+  });
+  const page = await context.newPage();
+  await page.clock.setFixedTime(FIXED_NOW);
+  page.on("dialog", (dialog) => (dialog.type() === "beforeunload" ? dialog.accept() : dialog.dismiss()).catch(() => {}));
+  const found = new Set();
+  const collect = async (inPanel) => (await page.evaluate(readFeatures, inPanel)).forEach((f) => found.add(f));
+  const load = async () => {
+    // A click can still be reloading the screen, which stops the first attempt.
+    const go = () => page.goto(origin + screen, { waitUntil: "load" });
+    await go().catch(() => page.waitForTimeout(700).then(go));
+    await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
+    await page.waitForTimeout(900);
+  };
+  await load();
+  await collect(false);
+  // A tab can bring its own menus, so names found on the way join the queue.
+  const queue = await page.evaluate(findSwitches);
+  for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
+    await page.evaluate(findSwitches, queue[i]);
+    if (!(await page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false))) continue;
+    await page.waitForTimeout(200);
+    if (new URL(page.url()).pathname !== screen) {
+      await load();
+      continue;
+    }
+    await collect(false);
+    for (const name of await page.evaluate(findSwitches)) if (!queue.includes(name)) queue.push(name);
+    await page.keyboard.press("Escape");
+  }
+  await load();
+  const { items } = await page.evaluate(findItems, 1);
+  for (const item of items) {
+    if (!(await page.evaluate(markItem, item))) {
+      await page.evaluate(findItems, 1);
+      if (!(await page.evaluate(markItem, item))) continue;
+    }
+    if (!(await page.locator("[data-drawer-check]").first().click({ timeout: 1500 }).then(() => true, () => false))) continue;
+    await page.waitForTimeout(700);
+    if (new URL(page.url()).pathname === screen && (await page.evaluate(readPanels, item)).length) await collect(true);
+    await load();
+    await page.evaluate(findItems, 1);
+  }
+  await context.close();
+  return [...found].filter(isStatic).sort();
+}
+
+// Address parameters come from the code: other screens, mails and chat answers link with them.
+function parametersOf(screen) {
+  const domain = screen.split("/")[1];
+  const dir = path.join(TEMPLATES, domain);
+  const text = [...(fs.existsSync(dir) ? sources(dir) : []), fs.existsSync(`${dir}.html`) ? fs.readFileSync(`${dir}.html`, "utf8") : ""].join("\n");
+  return [...new Set([...text.matchAll(/(?:searchParams|params|sp|query|qs|url)\.(?:get|has)\(\s*["']([a-z_]+)["']/gi)].map((m) => `address | ?${m[1]}=`))].sort();
+}
+
+async function run(argv) {
+  const only = argv.includes("--screen") ? argv[argv.indexOf("--screen") + 1].split(",") : [];
+  const screens = liteScreens().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
+  const playwright = loadPlaywright();
+  if (!playwright) {
+    console.error("playwright is not installed; set NODE_PATH to a checkout that has it");
+    return 2;
+  }
+  const words = sources(TEMPLATES).join("\n").replace(/\s+/g, " ");
+  // A label that is not in the templates comes from data, so it is no function of the screen.
+  const isStatic = (feature) => !/\bsample\b|스트림|본문으로 바로가기/.test(feature) && words.includes(feature.split(" | ")[1].split(": ").pop());
+  const list = fs.existsSync(FILE) ? JSON.parse(fs.readFileSync(FILE, "utf8")) : {};
+  const server = await startServer({ runtimeAssets: true });
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const browser = await playwright.chromium.launch();
+  // The screens with the most controls first, so no long one is left for the end.
+  const queue = [...screens].sort((a, b) => Object.keys(list[b] || {}).length - Object.keys(list[a] || {}).length);
+  const now = {};
+  await Promise.all(Array.from({ length: PARALLEL }, async () => {
+    while (queue.length) {
+      const screen = queue.shift();
+      const once = () => featuresOf(browser, screen, origin, invented(), isStatic);
+      // A screen that reloads itself in the middle of a step is read again from the start.
+      const read = () => once().catch(once);
+      const seen = new Set(await read());
+      // What a busy computer drew too late is looked for once more before it counts as missing.
+      if (Object.keys(list[screen] || {}).some((f) => !list[screen][f] && !seen.has(f))) (await read()).forEach((f) => seen.add(f));
+      now[screen] = [...seen].sort();
+    }
+  }));
+  for (const domain of new Set(screens.map((s) => s.split("/")[1]))) now[`/${domain}`] = [...(now[`/${domain}`] || []), ...parametersOf(`/${domain}`)];
+  await browser.close();
+  server.closeAllConnections();
+  server.close();
+  let failed = 0;
+  for (const screen of Object.keys(now).sort()) {
+    const listed = list[screen] || {};
+    const missing = Object.keys(listed).filter((f) => !now[screen].includes(f) && !EXPLAINED.test(listed[f]));
+    const added = now[screen].filter((f) => !(f in listed));
+    failed += missing.length;
+    console.log(`${missing.length ? "not ok" : "ok"} - ${screen}: ${Object.keys(listed).length} listed, ${missing.length} missing, ${added.length} new`);
+    missing.forEach((f) => console.log(`    missing: ${f}`));
+    if (argv.includes("--add")) list[screen] = Object.fromEntries([...Object.keys(listed), ...added].sort().map((f) => [f, listed[f] || ""]));
+  }
+  if (argv.includes("--add")) fs.writeFileSync(FILE, `${JSON.stringify(Object.fromEntries(Object.entries(list).sort(([a], [b]) => (a < b ? -1 : 1))), null, 1)}\n`);
+  return failed ? 1 : 0;
+}
+
+run(process.argv.slice(2)).then((code) => process.exit(code));
