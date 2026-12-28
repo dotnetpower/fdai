@@ -40,6 +40,32 @@ pub const WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID: &str = "de139f84-1756-47ae-9be6-808
 /// Built-in Storage Account Key Operator Service Role GUID.
 pub const STORAGE_KEY_OPERATOR_ROLE_DEF_GUID: &str = "81a9662b-bebf-436f-a333-f67b29880f12";
 
+/// Name of a role that a person can read. A role that is not listed here keeps the last part of its ID.
+#[must_use]
+pub fn role_label(role_definition: &str) -> String {
+    let id = role_definition.trim().trim_end_matches('/').rsplit('/').next().unwrap_or_default();
+    match id.to_ascii_lowercase().as_str() {
+        OWNER_ROLE_DEF_GUID => "Owner",
+        CONTRIBUTOR_ROLE_DEF_GUID => "Contributor",
+        USER_ACCESS_ADMIN_ROLE_DEF_GUID => "User Access Administrator",
+        RBAC_ADMIN_ROLE_DEF_GUID => "Role Based Access Control Administrator",
+        KEY_VAULT_ADMIN_ROLE_DEF_GUID => "Key Vault Administrator",
+        AOAI_CONTRIBUTOR_ROLE_DEF_GUID => "Cognitive Services OpenAI Contributor",
+        WEBSITE_CONTRIBUTOR_ROLE_DEF_GUID => "Website Contributor",
+        STORAGE_KEY_OPERATOR_ROLE_DEF_GUID => "Storage Account Key Operator Service Role",
+        "acdd72a7-3385-48ef-bd42-f606fba81ae7" => "Reader",
+        "43d0d8ad-25c7-4714-9337-8ba259a9fe05" => "Monitoring Reader",
+        "73c42c96-874c-492b-b04d-ab87d138a893" => "Log Analytics Reader",
+        "72fafb9e-0641-4937-9268-a91bfd8191a3" => "Cost Management Reader",
+        "7f951dda-4ed3-4680-a7ca-43fe172d538d" => "AcrPull",
+        "4633458b-17de-408a-b874-0445c86b69e6" => "Key Vault Secrets User",
+        "b86a8fe4-44ce-4948-aee5-eccb2c155cd7" => "Key Vault Secrets Officer",
+        "5e0bd9bd-7b93-4f28-af87-19fc36ad61bd" => "Cognitive Services OpenAI User",
+        _ => id,
+    }
+    .to_string()
+}
+
 /// Exact (lowercase) Activity Log `OperationNameValue`s consumed by the `al-*` rules, `ex-03`, and
 /// the `pq-02` caller-attribution join. The live collector pre-filters `AzureActivity` server-side
 /// to this list (plus [`MANDATORY_ACTIVITY_LOG_OPERATION_SUFFIXES`]) so multi-workspace reads stay
@@ -1115,20 +1141,23 @@ pub fn evaluate_mandatory_activity_log_rules(
                 None
             };
             if let Some(priority) = fire_priority {
+                let role = role_label(&ev.role_definition);
+                let (why_en, why_ko) = if allowlisted_caller {
+                    ("outside business hours", "업무 시간 외")
+                } else {
+                    ("the caller is not on the approved list", "승인 목록에 없는 사용자")
+                };
                 push_violation(
                     out,
                     "fdai.mon.al-06",
                     priority,
                     false,
                     ev,
-                    format!(
-                        "RBAC role assignment written (privileged_role={privileged}, allowlisted_caller={allowlisted_caller}, kst_business_hours={business_hours})"
-                    ),
-                    format!(
-                        "역할 할당 변경 탐지 (특권역할={privileged}, 허용호출자={allowlisted_caller}, 주간KST={business_hours})."
-                    ),
+                    format!("Azure role assigned: {role} ({why_en})"),
+                    format!("Azure 역할 부여: {role} ({why_ko})"),
                     vec![
-                        format!("role={}", ev.role_definition),
+                        format!("role={role}"),
+                        format!("role_definition={}", ev.role_definition),
                         format!("target_principal={}", ev.target_principal_id),
                         format!("privileged_role={privileged}"),
                         format!("allowlisted_caller={allowlisted_caller}"),

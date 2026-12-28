@@ -177,6 +177,17 @@ fn al06_cicd_principal_is_not_rbac_allowlisted() {
 }
 
 #[test]
+fn al06_names_the_role_that_was_given() {
+    let full = format!("/subscriptions/s/providers/Microsoft.Authorization/roleDefinitions/{OWNER_ROLE_DEF_GUID}");
+    let out = run_al(&[rbac("someone@example.invalid", &full, MON_11_KST)], &policy());
+    let hit = of(&out, "fdai.mon.al-06")[0];
+    assert!(hit.title_en.contains("Owner") && hit.title_ko.contains("Owner"), "{}", hit.title_en);
+    assert!(has_ev(hit, "role=Owner"));
+    assert!(has_ev(hit, &format!("role_definition={full}")));
+    assert_eq!(role_label("/x/roleDefinitions/custom-1"), "custom-1");
+}
+
+#[test]
 fn al06_non_privileged_default_negative_and_opt_in_medium() {
     let e = rbac("someone@example.invalid", READER_ROLE_DEF_GUID, MON_20_KST);
     assert!(of(&run_al(std::slice::from_ref(&e), &policy()), "fdai.mon.al-06").is_empty());
