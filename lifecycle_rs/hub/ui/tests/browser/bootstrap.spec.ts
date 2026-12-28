@@ -3519,6 +3519,22 @@ test("the running stage and its log stay on screen while the installation works"
   await expect.poll(async () => (await page.locator("#run-line-text").innerText()).length).toBe(160);
   expect(await stopHeight()).toBe(oneLine);
 
+  // A blocked firewall stops the progress, so the card says what to allow, and the notice leaves afterwards.
+  const notice = page.locator("#run-wait");
+  await expect(notice).toBeHidden();
+  app.setLogs([...lines, entry(4, "acr_images", "the installation waits, because Azure cannot start containers while mcr.example is blocked. Allow TCP 443 to it for 10.1.0.0/24 on the firewall at 10.0.0.4. The installation then continues by itself (4 of 60 minutes).", "warn")]);
+  app.set(working(4));
+  await app.refresh();
+  await expect(notice).toContainText("The firewall at 10.0.0.4 blocks mcr.example. Allow TCP 443 from 10.1.0.0/24");
+  await expect(notice).toContainText("56 more minutes");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+  await page.setViewportSize({ width: 1280, height: 720 });
+  app.setLogs([...lines, entry(5, "acr_images", "The essential addresses answer now. The installation continues.")]);
+  app.set(working(5));
+  await app.refresh();
+  await expect(notice).toBeHidden();
+
   // Reading older lines is not interrupted; a button leads back to the newest line.
   app.setLogs([...lines, ...Array.from({ length: 60 }, (_, i) => entry(i + 4, "acr_images", `Layer ${i + 1} copied`))]);
   app.set(working(63));

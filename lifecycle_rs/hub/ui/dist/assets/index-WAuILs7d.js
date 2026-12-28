@@ -1103,6 +1103,10 @@ const e=`<!doctype html>
                 <p id="run-line"><strong data-i18n="runNow">Now:</strong> <span id="run-line-text"></span> <span id="live-heartbeat"></span></p>
                 <div class="launch-buttons"><button id="abort-bootstrap" type="button" class="secondary"></button></div>
               </div>
+              <div id="run-wait" class="launch-note" role="status" hidden>
+                <strong id="run-wait-title"></strong>
+                <p id="run-wait-text"></p>
+              </div>
               <div id="abort-confirm-panel" class="launch-ask" role="group" aria-labelledby="abort-ask-title" hidden>
                 <strong id="abort-ask-title" tabindex="-1"></strong>
                 <p id="abort-ask-text"></p>

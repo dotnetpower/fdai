@@ -771,6 +771,12 @@
       waitSecs: Number.isFinite(wait) && wait > 0 ? wait : 0,
     };
   }
+  // The deployment waits while the firewall blocks an address that Azure needs to start the apps.
+  function firewallWait(logs) {
+    const newest = (logs || []).findLast(entry => entry.stage !== "stage");
+    const wait = String(newest?.message || "").match(/^the installation waits, because Azure cannot start containers while (.+) is blocked\. Allow TCP 443 to it for (\S+) on the firewall at (\S+)\.(?: .*\((\d+) of (\d+) minutes\))?/);
+    return wait ? { hosts: wait[1].split(" ").sort(), range: wait[2], hop: wait[3], left: Math.max(1, Number(wait[5] || 60) - Number(wait[4] || 0)) } : null;
+  }
   // Localized lines for `execution.notes` (e.g. AKS completed without a public Console URL).
   function describeExecutionNotes(notes, lang) {
     if (!Array.isArray(notes)) return [];
@@ -1219,6 +1225,8 @@
     reviewPolicyOverrides: "Azure Policy-derived deploy options",
     reviewPolicyOverridesHelp: "These options are appended to the deploy command because of your Azure Policy assignments. Approving the plan approves them.",
     executionNotesTitle: "Completion notes",
+    runWaitTitle: "Waiting for your firewall",
+    runWaitText: (hosts, range, hop, left) => `The firewall at ${hop} blocks ${hosts}. Allow TCP 443 from ${range} to these addresses. The installation then continues by itself, usually within 2 minutes. It waits ${left} more minutes.`,
     next: "Review, apply, verify",
     nextReview: "Review the actual plan, immutable digest, scope, and confirmation.",
     nextApply: "Approve each stage separately and follow its reported progress.",
@@ -1920,6 +1928,8 @@
     reviewPolicyOverrides: "Azure Policy 기반 배포 옵션",
     reviewPolicyOverridesHelp: "Azure Policy 할당 때문에 배포 명령에 아래 옵션이 추가됩니다. 계획을 승인하면 이 옵션도 함께 승인됩니다.",
     executionNotesTitle: "완료 참고 사항",
+    runWaitTitle: "방화벽이 열리기를 기다리고 있습니다",
+    runWaitText: (hosts, range, hop, left) => `방화벽(${hop})이 ${hosts} 주소를 막고 있습니다. ${range}에서 이 주소로 가는 TCP 443을 허용하세요. 허용하면 보통 2분 안에 스스로 이어집니다. 앞으로 ${left}분 더 기다립니다.`,
     next: "검토, 적용, 검증", nextReview: "실제 계획, 변경 불가능한 다이제스트, 범위, 확인 문구를 검토합니다.",
     nextApply: "각 단계를 별도로 승인하고 보고된 진행 상황을 확인합니다.",
     nextVerify: "권위 있는 관측으로 준비 완료를 검증한 후에만 Console을 엽니다.",
@@ -2319,7 +2329,15 @@
     }
     renderLiveTail();
   }
+  function renderFirewallWait() {
+    const wait = status?.phase === "working" ? firewallWait(hubLogs) : null;
+    $("run-wait").hidden = !wait;
+    if (!wait) return;
+    setText("run-wait-title", text("runWaitTitle"));
+    setText("run-wait-text", text("runWaitText")(wait.hosts.join(", "), wait.range, wait.hop, wait.left));
+  }
   function renderLiveTail() {
+    renderFirewallWait();
     const box = $("live-console");
     if (!box || box.hidden) return;
     const inTest = networkTestRunning();
@@ -9846,7 +9864,7 @@
   }
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
-    describeStopSummary, describeExecutionNotes, orphanDeploymentState, bindExecutionView,
+    describeStopSummary, describeExecutionNotes, firewallWait, orphanDeploymentState, bindExecutionView,
     egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestReport, withTestedVnetRange, networkTestSteps, failureTitle, withButtonName, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {

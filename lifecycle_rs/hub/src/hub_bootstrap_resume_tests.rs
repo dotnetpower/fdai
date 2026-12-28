@@ -1011,6 +1011,9 @@ fn stage_started_keeps_monotonic_order_and_clears_unverified_completed_below_act
         "job-monotonic",
         StageProgressEvent::Started(String::from("acr_images")),
     );
+    // A stage that waits repeats its marker. The operator sees its start once.
+    apply_stage_progress_event(&mut sess, "job-monotonic", StageProgressEvent::Started(String::from("acr_images")));
+    assert_eq!(sess.logs.iter().filter(|l| l.message.starts_with("Stage started: acr_images")).count(), 1);
     let exec = sess.execution.as_ref().unwrap();
     assert_eq!(exec.current_stage.as_deref(), Some("acr_images"));
     let status_of = |id: &str| {

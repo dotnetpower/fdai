@@ -520,6 +520,7 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .launch-card p.launch-note { padding: 9px 12px; color: var(--setup-text); }
 .launch-note[data-kind="bad"] { background: var(--setup-danger-bg); }
 .launch-card p.launch-note[data-kind="plain"] { padding: 0; background: none; color: var(--setup-muted); }
+#run-wait { margin-top: 12px; padding: 12px 14px; overflow-wrap: anywhere; }
 .launch-note p { margin: 0; max-width: none; color: var(--setup-text); }
 .launch-note--expired { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; padding: 12px 14px; }
 .launch-note--expired p { flex: 1 1 260px; }

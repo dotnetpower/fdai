@@ -810,6 +810,9 @@ pub(super) fn apply_stage_progress_event(
             exec.completed_stages.retain(|c| c != &st_id);
             exec.skipped_stages.retain(|c| c != &st_id);
             exec.repaired_stages.retain(|c| c != &st_id);
+            // A stage that waits for the network repeats its marker, which is no news for the operator.
+            let repeated = exec.current_stage.as_deref() == Some(st_id.as_str())
+                && exec.stage_timings.iter().any(|t| t.id == st_id && t.status == "active" && t.started_at.is_some());
             exec.current_stage = Some(st_id.clone());
             let target_idx = stages.iter().position(|st| st.id == st_id);
             for t in &mut exec.stage_timings {
@@ -849,7 +852,9 @@ pub(super) fn apply_stage_progress_event(
                 .map(|m| m.title)
                 .unwrap_or(st_id.as_str());
             s.message = format!("[{idx}/{total}] {title} ({job_id})");
-            s.push_log("info", "stage", &format!("Stage started: {st_id} ({title})"));
+            if !repeated {
+                s.push_log("info", "stage", &format!("Stage started: {st_id} ({title})"));
+            }
         }
         StageProgressEvent::Completed(st_id) => {
             if !exec.completed_stages.iter().any(|c| c == &st_id) {
