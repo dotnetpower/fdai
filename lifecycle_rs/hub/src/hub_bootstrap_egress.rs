@@ -166,6 +166,14 @@ impl EgressProfile {
             .map(Some)
     }
 
+    /// Names that the support log has to mask, with the kind of each.
+    pub fn identifiers(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        let hub = self.hub_vnet_id.as_deref().and_then(parse_hub_vnet_id);
+        let hub = hub.into_iter().flat_map(|hub| [("sub", hub.subscription_id), ("rg", hub.resource_group), ("vnet", hub.name)]);
+        let peerings = [&self.hub_peering_name, &self.fdai_peering_name].into_iter().flatten();
+        hub.chain(peerings.map(|name| ("peering", name.as_str())))
+    }
+
     /// Mode passed to the deploy scripts: `udr` or `nat`.
     #[must_use]
     pub fn configured_mode(&self) -> Option<&str> {
