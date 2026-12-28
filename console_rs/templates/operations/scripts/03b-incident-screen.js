@@ -300,6 +300,15 @@
       }, 40);
     }
 
+    let incDrawerPart = "";
+    /** Everything opened for one incident shares its id, so another part of it has to start at its top. */
+    function openIncidentPart(view, trigger) {
+      const part = [view.id, view.title, view.context.observed_at].join("|");
+      if (part !== incDrawerPart) document.querySelector("#fdaiDrawerPanel .drawer-body")?.scrollTo(0, 0);
+      incDrawerPart = part;
+      return window.FdaiParts.drawer.open(view, trigger);
+    }
+
     /** Drawer with everything about the chosen incident on one page. */
     function openIncidentDrawer(cur, trigger) {
       const ctx = incidentContext(cur);
@@ -308,17 +317,18 @@
       const view = opsIncidentView(cur, { plan: ctx.plan, links });
       const acts = opsIncidentActs(cur.openedSummary);
       if (acts) view.sections = [{ title: opsTx("확인된 행동", "What was done"), list: acts.list.map((act) => ({ name: act.name, sub: act.place, onOpen: () => openIncidentAct(cur, act, acts.actor) })) }, ...view.sections];
-      window.FdaiParts.drawer.open({
+      openIncidentPart({
         ...view,
         id: cur.id,
         flow: (cur.timeline || []).slice(-8).map((ev, i, all) => ({ title: ev.title, text: ev.actor, time: ev.time, current: i === all.length - 1 && incOpen(cur) })),
+        context: { entity_kind: "incident", observed_at: cur.openedMs ? new Date(cur.openedMs).toISOString() : "", raw_reason: cur.openedSummary || cur.title },
         ask: opsTx(`장애 ${cur.id} (${cur.title})의 원인 근거와 권장 대응 절차를 쉽게 요약해 줘.`, `Explain incident ${cur.id} (${cur.title}) in simple words: the evidence for its cause and what to do.`),
       }, trigger || true);
     }
 
     /** Drawer of one recorded action of an account, such as a role that it assigned. */
     function openIncidentAct(cur, act, actor) {
-      window.FdaiParts.drawer.open({
+      openIncidentPart({
         id: cur.id,
         title: act.name,
         badge: { text: act.stage, tone: "sec" },
@@ -332,6 +342,7 @@
         ],
         next: { text: opsTx("이 계정의 주인에게 직접 한 일인지 물어보세요. 아니라면 계정의 권한부터 거두세요.", "Ask the owner of the account whether they did this. If not, remove its access first."), links: incidentLinks(cur) },
         refs: [[opsTx("Azure 작업 이름", "Azure operation"), act.operation], [opsTx("대상 리소스 ID", "Resource ID"), act.resource], [opsTx("장애 번호", "Incident number"), cur.id]],
+        context: { entity_kind: "incident", event_type: act.operation, actor, observed_at: "", raw_reason: [act.name, act.place].filter(Boolean).join(" · ") },
         ask: opsTx(`장애 ${cur.id}에서 '${act.name}' 행동이 왜 위험한지, 무엇을 확인해야 하는지 알려 줘.`, `For incident ${cur.id}, explain why the action "${act.name}" is risky and what to check.`),
       }, true);
     }
@@ -339,7 +350,7 @@
     /** Drawer of one entry of the record of this incident. */
     function openIncidentEvent(cur, ev, trigger) {
       const target = opsIncidentTarget(cur);
-      window.FdaiParts.drawer.open({
+      openIncidentPart({
         id: cur.id,
         title: ev.title,
         badge: { text: ev.catLabel || opsTx("기록", "Record"), tone: ev.tone === "live" ? "live" : ev.tone === "human" ? "human" : "neutral" },
@@ -355,6 +366,7 @@
         flow: (cur.timeline || []).slice(-8).map((x) => ({ title: x.title, text: x.actor, time: x.time, current: x === ev })),
         next: { text: incidentSteps(cur, incidentContext(cur))[0], links: incidentLinks(cur) },
         refs: [[opsTx("장애 번호", "Incident number"), cur.id], [opsTx("감사 기록 번호", "Audit record"), ev.seq ? `#${ev.seq}` : ""], [opsTx("관련 기록", "Related record"), String(ev.artifact || "").replace(/^(?:correlation_id|key)=/, "")]],
+        context: { entity_kind: "incident", audit_seq: ev.seq, event_type: ev.kind, actor: ev.actor, observed_at: ev.at ? new Date(ev.at).toISOString() : "", raw_reason: ev.detail || ev.title },
         ask: opsTx(`장애 ${cur.id}의 '${ev.title}' 기록이 무슨 뜻인지 설명해 줘.`, `Explain what the record "${ev.title}" of incident ${cur.id} means.`),
       }, trigger);
     }

@@ -28,6 +28,7 @@
       }).observe(bd, { attributes: true, attributeFilter: ["hidden"] });
     }
 
+    var evDrawerPart = "";
     /** Opens the shared drawer for one screen of this page. The shell script is deferred, so a first
      *  link can come before it is there. */
     function evOpenDrawer(owner, view, trigger) {
@@ -40,6 +41,10 @@
         auditState.drawerOpen = false;
         auditDrawerSeq = null;
       }
+      // The steps of one trace and the parts of one case share an id, and each one starts at its top.
+      var part = view.id + "|" + (view.node || "");
+      if (part !== evDrawerPart) document.querySelector("#fdaiDrawerPanel .drawer-body")?.scrollTo(0, 0);
+      evDrawerPart = part;
       window.FdaiParts.drawer.open(view, trigger);
       evDrawerOwner = owner;
     }
@@ -232,6 +237,7 @@
           [evTx("중복 방지 키", "Duplicate guard key"), rec.idem],
           [evTx("기록 시각 (UTC)", "Recorded at (UTC)"), rec.time]
         ],
+        context: { entity_kind: "audit_event", audit_seq: rec.seq, event_type: rec.action, actor: rec.actor, observed_at: rec.time, raw_reason: rec.summaryNote || rec.status || "" },
         ask: evTx("감사 기록 #" + rec.seq + " \"" + rec.title + "\"에 대해 쉽게 설명해 줘. 대상: " + (rec.targetText || "없음") + ", 결과: " + rec.statusText + ".", "Explain audit record #" + rec.seq + " \"" + rec.title + "\" in simple words. Resource: " + (rec.targetText || "none") + ", outcome: " + rec.statusText + "."),
         pending: [related],
         load: hasCorr ? function () {

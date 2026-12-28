@@ -121,3 +121,28 @@ test("causal concept pairs and Defender rules read as names", () => {
   assert.equal(f("Two-Layer RCA: memory_pressure → error_rate_spike"), "Two-Layer RCA: 메모리 부족 → 오류율 급증");
   assert.equal(f("(healthy -> degraded)"), "(healthy -> degraded)");
 });
+
+test("what the four detail drawers tell the chat is of a kind the server accepts", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../crates/core/fdai-domain-core/src/chat_focus_grounding.rs"), "utf8");
+  const files = ["evidence/scripts/03b-audit-drawer.js", "evidence/scripts/04b-trace-screen.js", "evidence/scripts/04c-rca-screen.js", "operations/scripts/03b-incident-screen.js"];
+  for (const rel of files) {
+    const text = fs.readFileSync(path.join(__dirname, "../templates", rel), "utf8");
+    const kinds = [...text.matchAll(/entity_kind: ([^,\n]+)/g)].flatMap((m) => [...m[1].matchAll(/"([a-z_]+)"/g)].map((k) => k[1]));
+    assert.ok(kinds.length, `${rel} tells the chat what the item is`);
+    // The server empties a kind that it does not know, and the chat then answers without the item.
+    for (const kind of kinds) assert.ok(rust.includes(`"${kind}" => `), `${rel}: ${kind}`);
+  }
+});
+
+test("an Azure policy without a known name is not shown by its id", () => {
+  const block = source("01b-record-words.js").match(/    function evRuleText[\s\S]*?\n    }\n/)[0];
+  const evRuleText = vm.runInNewContext(`(() => { ${block}; return evRuleText; })()`, {
+    AZURE_POLICY_DEF_KO: { "11111111-1111-1111-1111-111111111111": "저장소 암호화" },
+    evNameOf: (ko, raw) => ko || raw, evTx: (ko) => ko, opsRuleNameKo: (id) => (id === "storage.public" ? "공개 접근 금지" : ""),
+  });
+  assert.equal(evRuleText("azure-policy.22222222-2222-2222-2222-222222222222"), "Azure Policy 기준");
+  assert.equal(evRuleText("azure-policy.11111111-1111-1111-1111-111111111111"), "저장소 암호화");
+  assert.equal(evRuleText("storage.public"), "공개 접근 금지");
+  assert.equal(evRuleText("other.rule", "이름"), "이름");
+  assert.equal(evRuleText(""), "");
+});

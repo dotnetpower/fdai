@@ -241,7 +241,7 @@
       var names = { all: evTx("전체", "All"), grounded: evTx("원인 확인", "Cause found"), abstained: evTx("원인 미확정", "Cause open"), hypothesis: evTx("규칙 위반", "Rule not met") };
       document.getElementById("evRcaCaseChips").replaceChildren(parts.chips({
         label: evTx("분석한 일 거르기", "Filter cases"),
-        items: RCA_CHIPS.map(function (id) { return { key: id, label: names[id], count: all.filter(function (c) { return rcaInFilter(c, id); }).length }; }),
+        items: RCA_CHIPS.map(function (id) { return { key: id, label: names[id], count: status === "measured" ? all.filter(function (c) { return rcaInFilter(c, id); }).length : null }; }),
         active: rcaState.filter,
         onChange: function (id) { rcaState.filter = id; syncEvidenceUrlParams({ filter: id === "all" ? null : id }); host.replaceChildren(); renderRcaCases(); }
       }));
@@ -400,6 +400,10 @@
       rcaNode = view.node;
       view.id = "rca:" + c.id;
       view.refs = (view.refs || []).concat(rcaRefs(c));
+      view.context = {
+        entity_kind: c.incidentNumber ? "incident" : "policy_evaluation", entity_id: c.incidentNumber || "rca:" + c.id,
+        actor: c.actorRaw, observed_at: c.openedAt, raw_reason: view.summary
+      };
       evOpenDrawer("rca", view, trigger || true);
       setUrlSelectedItem("rca:" + c.id, { extraParams: { node: view.node } });
       return true;
@@ -409,7 +413,7 @@
       var when = function (iso) { return iso ? safeFormatTimezone(iso, "full") : ""; };
       var target = c.target ? [{ name: c.target, type: rcaType(c.ref), sub: auditTargetGroup(c.ref) }] : [];
       var next = { text: c.steps[0], steps: c.steps.slice(1), links: rcaLinks(c) };
-      var ask = function (what) { return evTx("원인 분석 " + c.id + " (" + c.title + ")에서 " + what + "을 쉽게 설명하고, 무엇을 더 확인하면 좋은지 알려 줘.", "In root cause analysis " + c.id + " (" + c.title + "), explain " + what + " in simple words and say what else to check."); };
+      var ask = function (what) { return evTx("원인 분석 " + c.id + " (" + c.title + ")에서 " + what + "에 대해 쉽게 설명하고, 무엇을 더 확인하면 좋은지 알려 줘.", "In root cause analysis " + c.id + " (" + c.title + "), explain " + what + " in simple words and say what else to check."); };
       var chain = rcaNodes(c);
       var flow = function (at) { return chain.map(function (n) { return { title: n.role + ": " + n.title, text: n.text, current: n.id === at }; }); };
       var cand = c.candidates.find(function (h) { return h.id === id; });

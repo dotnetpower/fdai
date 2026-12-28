@@ -196,7 +196,7 @@
       var many = traceCases.filter(function (c) { return c.steps > 1; });
       document.getElementById("evTraceCaseChips").replaceChildren(parts.chips({
         label: evTx("작업 거르기", "Filter work"),
-        items: [{ key: "all", label: evTx("전체", "All"), count: traceCases.length }, { key: "many", label: evTx("여러 단계", "Several steps"), count: many.length }],
+        items: [{ key: "all", label: evTx("전체", "All"), count: status === "measured" ? traceCases.length : null }, { key: "many", label: evTx("여러 단계", "Several steps"), count: status === "measured" ? many.length : null }],
         active: traceView.chip,
         onChange: function (id) { traceView.chip = id; host.replaceChildren(); renderTraceCases(); }
       }));
@@ -220,7 +220,13 @@
     }
 
     function renderTraceEmpty(kind, title, text, onRetry) {
-      ["evTraceStatCount", "evTraceStatDuration", "evTraceStatComplete"].forEach(function (id) { setTraceFigure(id, "-", ""); });
+      var status = livePanelStatus.trace;
+      var total = Number(traceAnswer && (traceAnswer.data || {}).correlation_total) || traceCases.length;
+      ["evTraceStatCount", "evTraceStatDuration", "evTraceStatComplete"].forEach(function (id, i) {
+        if (status === "not-measured") setTraceFigure(id, evTx("확인 안 됨", "Unknown"), evTx("서버에 연결할 수 없음", "The server cannot be reached"));
+        else if (status === "measured") setTraceFigure(id, i ? "-" : evTx(fmtNum(total) + "건", fmtNum(total)), i ? evTx("고른 작업이 없음", "No work is chosen") : "");
+        else setTraceFigure(id, "-", evTx("불러오는 중", "Loading"));
+      });
       document.getElementById("evTraceCaseBody").hidden = true;
       var host = document.getElementById("evTraceState");
       host.hidden = false;
@@ -256,7 +262,7 @@
       }
       var tr = TRACES[traceState.id];
       if (!tr) {
-        if (traceState.id) renderTraceEmpty("empty", evTx("이 번호의 기록이 없습니다", "No record has this number"), evTx("추적 번호 " + traceState.id + "을 찾지 못했습니다. 왼쪽 목록에서 골라 보세요.", "Tracking ID " + traceState.id + " was not found. Choose one from the list."));
+        if (traceState.id) renderTraceEmpty("empty", evTx("이 번호의 기록이 없습니다", "No record has this number"), evTx("추적 번호 " + traceState.id + "의 기록을 찾지 못했습니다. 목록에서 골라 보세요.", "Tracking ID " + traceState.id + " was not found. Choose one from the list."));
         else renderTraceEmpty("empty", evTx("기록된 작업이 없습니다", "No work was recorded"), "");
         document.getElementById("evTraceLookupReset").hidden = !traceState.id;
         return;
@@ -393,6 +399,7 @@
       var near = tr.spans.slice(from, from + 5);
       return {
         id: "trace:" + traceState.id,
+        node: String(idx),
         title: s.name,
         badge: { text: s.status, tone: s.tone },
         meta: evTx(s.order + "번째 단계 · ", "Step " + s.order + " · ") + safeFormatTimezone(s.recordedAt, "full"),
@@ -426,6 +433,7 @@
           [evTx("이유 원문", "Reason as recorded"), s.reason],
           [evTx("기록 시각 (UTC)", "Recorded at (UTC)"), s.recordedAt]
         ],
+        context: { entity_kind: "audit_event", audit_seq: s.auditSeq, event_type: s.kind, actor: s.actor, observed_at: s.recordedAt, raw_reason: s.reason || s.body || s.status || "" },
         ask: evTx("추적 번호 " + traceState.id + "의 " + s.order + "번째 단계 \"" + s.name + "\"에 대해 쉽게 설명해 줘. 대상: " + (s.target || "없음") + ", 결과: " + s.status + ".", "Explain step " + s.order + " \"" + s.name + "\" of tracking ID " + traceState.id + " in simple words. Resource: " + (s.target || "none") + ", outcome: " + s.status + ".")
       };
     }

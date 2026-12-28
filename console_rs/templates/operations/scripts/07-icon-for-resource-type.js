@@ -613,6 +613,7 @@
           const said = opsIncidentEvent(h, it, idx > 0);
           return {
             seq: h.seq || null,
+            kind: h.action_kind || "",
             time: formatEventClockWithDate(h.created_at || it.opened_at),
             shortTime: shortIncidentTime(h.created_at || it.opened_at),
             actor: hActor(h.actor || it.lead_agent || "Heimdall"),
@@ -642,6 +643,7 @@
           // The reason of a button press repeats the title; a note holds what the person wrote.
           const ivOwn = /^(?:guidance|dev_exception|close)$/.test(ivAct) || !/^(?:운영자|장애 대응 담당자|\[)/.test(iv.reason || "");
           timeline.push({
+            kind: ivAct,
             time: formatEventClockWithDate(iv.recorded_at),
             shortTime: shortIncidentTime(iv.recorded_at),
             actor: String(iv.actor || "").replace(/^local-azure-cli:/, "") || opsTx("운영자", "Operator"),

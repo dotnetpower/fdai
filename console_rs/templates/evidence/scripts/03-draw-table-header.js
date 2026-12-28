@@ -712,7 +712,7 @@
         track.className = "ev-audit-ratio-track cs-track-unmeasured";
         track.replaceChildren();
         legend.replaceChildren(
-          mk("span", { text: isMeasured ? "아직 기록이 없습니다" : "비율을 확인할 수 없습니다" })
+          mk("span", { text: isMeasured ? evTx("아직 기록이 없습니다", "There are no records yet") : livePanelStatus.audit === "loading" ? evTx("불러오는 중", "Loading") : evTx("비율을 확인할 수 없습니다", "The shares are unknown") })
         );
         return;
       }
