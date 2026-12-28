@@ -38,6 +38,10 @@ pub use ledger_census::{
     named_target_tokens, ChatApprovalGroup, ChatIncidentGroup, ChatLedgerCensus, ChatNamedChange,
     ChatNamedIncident, ChatNamedLink, ChatNamedResource, ChatNamedTarget,
 };
+mod shared_state;
+pub use shared_state::{
+    count_chat_request, read_sealed, share_sealed, take_sealed, SharedFocus,
+};
 mod part1_cachedchatsnapshot;
 #[allow(unused_imports)]
 use part1_cachedchatsnapshot::{
