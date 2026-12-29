@@ -212,7 +212,7 @@ async fn operations_live_stream_emits_sse_snapshot() -> Result<(), String> {
 #[tokio::test]
 async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), String> {
     let app = build_router(offline_state());
-    let short_reason = Request::builder()
+    let long_reason = Request::builder()
         .method("POST")
         .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
@@ -220,12 +220,12 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
             json!({
                 "approval_id": "HIL-8841",
                 "decision": "approve",
-                "reason": "ok"
+                "reason": "x".repeat(2001)
             })
             .to_string(),
         ))
         .map_err(|e| e.to_string())?;
-    let resp_bad = send_oneshot(app, short_reason).await;
+    let resp_bad = send_oneshot(app, long_reason).await;
     assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
     let bad_json = read_json(resp_bad).await?;
     assert_eq!(
@@ -249,6 +249,16 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
         .map_err(|e| e.to_string())?;
     let resp_bad2 = send_oneshot(app2, bad_decision).await;
     assert_eq!(resp_bad2.status(), StatusCode::BAD_REQUEST);
+
+    // The reason is optional: without one, the request gets as far as one with a reason.
+    let no_reason = Request::builder()
+        .method("POST")
+        .uri("/api/v1/operations/hil-queue/decision")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "approval_id": "HIL-8841", "decision": "reject" }).to_string()))
+        .map_err(|e| e.to_string())?;
+    let resp_no_reason = send_oneshot(build_router(offline_state()), no_reason).await;
+    assert_eq!(resp_no_reason.status(), StatusCode::SERVICE_UNAVAILABLE);
 
     let app3 = build_router(offline_state());
     let valid_offline = Request::builder()

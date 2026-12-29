@@ -52,7 +52,7 @@ test("a decision that did not settle a request says why", () => {
 test("a refused decision names the real reason", () => {
   const ko = (status, code) => ops.opsDecisionRefused(status, code)[0];
   assert.match(ko(403, "own_request"), /본인이 요청한/);
-  assert.match(ko(403), /승인자 역할이 없어/);
+  assert.match(ko(403), /소유자 역할이 없어/);
   assert.match(ko(401), /로그인/);
   assert.match(ko(409), /이미 다른 결정/);
   assert.match(ko(503), /연결하지 못해/);

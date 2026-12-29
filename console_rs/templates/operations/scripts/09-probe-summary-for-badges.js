@@ -730,7 +730,7 @@
         case "live": hydrateLivePanel(d); break;
         case "gpu": hydrateGpuPanel(d); break;
         case "incidents": hydrateIncidentsPanel(d); break;
-        case "hil-queue": hydrateHilPanel(d); break;
+        case "hil-queue": hilDecider = envelope?.meta?.decider || null; hydrateHilPanel(d); break;
         case "code-security":
         case "vulnerability-risk": hydrateSecurityPanels(d); break;
         case "configuration-baselines": hydrateBaselinesPanel(d); break;

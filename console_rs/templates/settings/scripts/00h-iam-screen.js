@@ -75,8 +75,22 @@
       if (known) known.session = s;
       else out.unshift({ id: text(s.subject_id || s.username), name: text(s.display_name || s.username), role: resolveSelfTopRole(s), scope: s.scope, kind: "user", session: s });
     });
+    // A recorded role gives no permission. What the signed-in person may do comes with the sign-in.
+    const me = d.self?.principal;
+    const mine = me && out.find((a) => a.kind === "user" && [low(me.subject_id), low(me.username)].filter(Boolean).includes(low(a.id)));
+    if (mine) {
+      mine.session = mine.session || me;
+      const real = resolveSelfTopRole(me);
+      if (real && mine.managed && real !== mine.role) mine.recorded = mine.role;
+      mine.role = real || mine.role;
+    }
     return out.sort((a, b) => Number(Boolean(b.session)) - Number(Boolean(a.session)));
   }
+  const recordedOnly = (a) => t(`${roleName(a.recorded)}로 기록했지만 아직 적용되지 않음`, `Recorded as ${roleName(a.recorded)}, not in effect yet`);
+  const roleCell = (a) => {
+    const name = roleName(a.role) || t("확인 안 됨", "Not confirmed");
+    return a.recorded ? el("div", "", el("span", "", name), el("div", "cell-muted", recordedOnly(a))) : name;
+  };
   const accountItem = (a) => `${a.managed ? "user" : "session"}:${a.id}`;
   const accountState = (a) => (a.session ? { text: t("지금 접속 중", "Signed in now"), tone: "live" } : a.kind === "group" ? { text: t("Entra 그룹", "Entra group"), tone: "neutral" } : { text: t("등록됨", "Registered"), tone: "neutral" });
   const accountScope = (a) => (a.session?.subscription_name && !a.managed ? t(`구독 ${a.session.subscription_name}`, `Subscription ${a.session.subscription_name}`) : scopeName(a.scope));
@@ -149,10 +163,10 @@
     const pending = list(d?.pending_requests).length;
     const stewards = list(d?.pantheon_stewards);
     const without = stewards.filter((s) => !person(s.primary)).length;
-    const mine = all.find((a) => a.session && [low(me?.subject_id), low(me?.username)].includes(low(a.session.subject_id || a.session.username)));
+    const mine = all.find((a) => a.session && [low(me?.subject_id), low(me?.username)].includes(low(a.session.subject_id || a.session.username)) || [low(me?.subject_id), low(me?.username)].includes(low(a.id)));
     const role = me ? resolveSelfTopRole(me) : "";
     P.figures("slIamFigures", [
-      { label: t("내 역할", "My role"), loading: wait, value: role ? roleName(role) : "", note: me ? shortId(me.username || me.display_name || me.subject_id) : "", onOpen: mine ? (trigger) => openItem(accountItem(mine), trigger) : undefined },
+      { label: t("내 역할", "My role"), loading: wait, value: role ? roleName(role) : "", note: mine?.recorded ? recordedOnly(mine) : me ? shortId(me.username || me.display_name || me.subject_id) : "", onOpen: mine ? (trigger) => openItem(accountItem(mine), trigger) : undefined },
       { label: t("사용자와 그룹", "People and groups"), loading: wait, value: d && !storeDown() && !ownerOnly() ? all.length : "", unit: t("개", ""), note: !d ? "" : ownerOnly() ? OWNER_ONLY() : t(`지금 접속 ${people(online)}`, `${people(online)} signed in now`), onOpen: d ? () => goTab("actors") : undefined },
       { label: t("검토할 권한 요청", "Requests to review"), loading: wait, value: d && !storeDown() && !ownerOnly() ? pending : "", unit: t("건", ""), alert: pending > 0, note: !d ? "" : ownerOnly() ? OWNER_ONLY() : pending ? t("승인하거나 반려해 주세요", "Approve or decline them") : t("기다리는 요청 없음", "Nothing is waiting"), onOpen: d ? () => goTab("requests") : undefined },
       { label: t("담당자 없는 에이전트", "Agents without an owner"), loading: wait, value: stewards.length ? `${without} / ${stewards.length}` : "", note: !stewards.length ? "" : without ? t("알림을 받을 사람을 정할 수 있습니다", "You can choose who gets their alerts") : t("모두 담당자가 있음", "All have an owner"), onOpen: stewards.length ? () => goTab("assignments") : undefined },
@@ -183,7 +197,7 @@
     body.replaceChildren(...rows.map((a) => {
       const tools = actions(button(a.managed ? t("역할 변경", "Change role") : t("역할 등록", "Register role"), { "data-iam-quick-assign-user": a.managed ? a.id : text(a.session.username) || a.id, "data-iam-quick-name": a.name, "data-iam-quick-kind": a.kind, "data-iam-quick-role": a.role }));
       if (a.managed) tools.append(button(t("회수", "Remove"), { "data-iam-revoke-user": a.id, "data-iam-revoke-name": a.name, "data-iam-revoke-role": a.role }, "sl-iam-row-revoke"));
-      const tr = tableRow(accountItem(a), [[a.name, "cell-strong"], [roleName(a.role) || t("확인 안 됨", "Not confirmed")], [accountScope(a), "cell-muted"], [badge(accountState(a))], [tools]], [`user:${a.id}`, `session:${a.id}`]);
+      const tr = tableRow(accountItem(a), [[a.name, "cell-strong"], [roleCell(a)], [accountScope(a), "cell-muted"], [badge(accountState(a))], [tools]], [`user:${a.id}`, `session:${a.id}`]);
       tr.setAttribute("data-iam-role", a.role);
       if (a.session) tr.setAttribute("data-iam-session", "1");
       return tr;
@@ -389,6 +403,7 @@
       summary: a.role ? t(`${roleName(a.role)} 역할입니다. ${roleText(a.role)}`, `Has the ${roleName(a.role)} role. ${roleText(a.role)}`) : t("역할을 확인하지 못했습니다.", "The role could not be confirmed."),
       facts: [
         [t("역할", "Role"), roleName(a.role), t("로그인 정보에 역할이 없음", "the sign-in carries no role")],
+        ...(a.recorded ? [[t("기록한 역할", "Recorded role"), t(`${roleName(a.recorded)} (적용되지 않음)`, `${roleName(a.recorded)} (not in effect)`)]] : []),
         [t("범위", "Scope"), accountScope(a)],
         [t("로그인 방법", "Sign-in"), method, t("지금 접속하지 않음", "not signed in now")],
         [t("역할을 준 사람", "Given by"), u ? text(u.assigned_by) : "", u ? t("기록되지 않음", "not recorded") : notHere],

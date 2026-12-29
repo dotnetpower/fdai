@@ -257,6 +257,7 @@
          facts: [[label, value, why it is missing]] (the first six show, the rest open on request), sections: [{ title, count, link, facts, text, list, node }],
          flow: [{ title, text, time, current }],
          next: { text, steps: [], links: [{ label, href | onClick }] }, or null when nothing has to be done,
+         foot: a node that stays at the bottom while the details scroll, such as the buttons of a decision,
          refs: [[label, value]], jump: { label, href }, ask,
          part: which part of the item this is, when several parts share its id and title,
          context: { entity_kind, event_type, actor, … } (what the chat is told about the item besides its name and facts),
@@ -511,7 +512,9 @@
         const tech = references(refs.concat(view.refs || []));
         const opened = root.querySelector("details.drawer-tech-details")?.open === true;
         const focusInside = root.contains(document.activeElement);
-        root.replaceChildren(...blocks, ...(tech ? [tech] : []));
+        // The decision of an item stays in sight while its details scroll.
+        const foot = view.foot ? el("div", "fp-dr-foot", view.foot) : null;
+        root.replaceChildren(...blocks, ...[tech, foot].filter(Boolean));
         if (tech && opened) tech.open = true;
         if (focusInside) document.getElementById("fdaiDrawerClose")?.focus();
       }
