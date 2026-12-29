@@ -110,7 +110,7 @@ async fn impact(tx: &mut AgentTx<'_>, resource: &str, scope: &ImpactScope) -> Ou
 /// Only a run on a resource that its owner released for drills may start without evidence, because
 /// that is how the evidence begins. The approver must then accept the untested undo by name.
 pub(super) async fn undo(tx: &mut AgentTx<'_>, run: &Value, change: &Change) -> Outcome<Value> {
-    if matches!(change, Change::Task { .. }) {
+    if change.is_forward_only() {
         return Ok(Ok(json!({"kind": null, "possible": false})));
     }
     let kind = change.undo_kind(text(run, "resource_ref")).unwrap_or_default();

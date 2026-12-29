@@ -1209,7 +1209,7 @@
         "core-kubernetes-direct-api": "core-kubernetes",
         "isolated-kubernetes-direct-api": "isolated-kubernetes"
       },
-      "note": "Core supports conditional dry-run compatibility; the isolated Executor owns safeguard-bound exact Kubernetes Pod replacement."
+      "note": "Core supports conditional dry-run compatibility; the isolated Executor owns safeguard-bound exact Kubernetes Pod replacement. For a container app it restarts the active revisions through Azure Resource Manager after approval."
     },
     "ops.restore-alert-configuration@1.1.0": {
       "bindings": {},

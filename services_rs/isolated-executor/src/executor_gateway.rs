@@ -540,8 +540,11 @@ async fn execute(state: &IsolatedExecutorState, body: &Value) -> Result<Value, D
             "nothing verifies a standing authorization, so a person must approve this change",
         ));
     }
-    // Nobody can undo a program that ran. Its catalog entry says so, and a person approves each run.
-    let forward_only = plan.action == python_task::ACTION && body["rollback_plan"] == "state_forward_only";
+    // Nobody can undo a program that ran, or a restart. The catalog entry says so, and a person
+    // approves each of them.
+    let planned = change::plan(plan.action, plan.target, &body["parameters"]);
+    let forward_only = matches!(planned, Ok(Some(change)) if change.is_forward_only())
+        && body["rollback_plan"] == "state_forward_only";
     // A rehearsal is how an undo gets its first test. The owner released the resource for it, and
     // the approver confirmed that nobody has seen this undo work.
     let rehearsal = body["rehearsal"] == true && has_adapter(plan.action);

@@ -129,6 +129,21 @@ async fn azure_answer(
         };
     }
     let mut stored = azure.resource.lock().expect("resource");
+    // The replicas of a container app are below its revisions.
+    if let Some((_, below)) = uri.path().split_once("/revisions") {
+        let stopped = || json!({"name": "app--1", "properties": {"active": false}});
+        return match below {
+            "" => (StatusCode::OK, Json(json!({"value": [stopped(), {"name": "app--2", "properties": {"active": true}}]}))),
+            "/app--2/replicas" => (StatusCode::OK, Json(stored["replicas"].clone())),
+            "/app--2/restart" => {
+                assert_eq!(method, "POST");
+                azure.changes.fetch_add(1, Ordering::SeqCst);
+                *stored = replica("2999-01-01T00:00:00Z");
+                (StatusCode::OK, Json(json!("restarted")))
+            }
+            other => panic!("unexpected path {other}"),
+        };
+    }
     if method == "GET" {
         return (StatusCode::OK, Json(stored.clone()));
     }
@@ -192,6 +207,10 @@ async fn azure_with_work(
     answer
 }
 
+fn replica(started: &str) -> Value {
+    json!({"replicas": {"value": [{"properties": {"createdTime": started, "runningState": "Running"}}]}})
+}
+
 fn server(state: &str, primary: &Value, standby: &Value) -> Value {
     json!({"properties": {"availabilityZone": primary, "highAvailability": {
         "mode": "ZoneRedundant", "state": state, "standbyAvailabilityZone": standby,
@@ -210,11 +229,12 @@ const APP_PLAN: &str = "microsoft.web/serverfarms";
 const POSTGRES: &str = "microsoft.dbforpostgresql/flexibleservers";
 const SQL_DATABASE: &str = "microsoft.sql/servers/sql-1/databases";
 const NSG: &str = "microsoft.network/networksecuritygroups";
+const APP: &str = "microsoft.app/containerapps";
 const PUBLIC: &[&str] = &[
     "microsoft.sql/servers", "microsoft.cache/redis", "microsoft.documentdb/databaseaccounts",
     "microsoft.containerregistry/registries",
 ];
-const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG];
+const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG, APP];
 
 fn resource(kind: &str) -> String {
     let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
@@ -574,6 +594,58 @@ async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
     lab.azure.resource.lock().expect("resource")["properties"]["storageProfile"] = Value::Null;
     let (status, answer) = lab.call("dry-run", request).await;
     assert_eq!((status, &answer["message"]), (403, &json!("the_machine_is_not_linux")));
+}
+
+/// A restart needs no tested undo, because nothing can undo it. It runs once, also when the caller asks
+/// again, and it is over when every replica is newer than the request.
+#[tokio::test]
+async fn a_restart_replaces_the_old_replicas_once() {
+    let lab = Lab::new().await;
+    *lab.azure.resource.lock().expect("resource") = replica("2026-12-28T00:00:00Z");
+    let action = "ops.restart-service";
+    let asked = json!({"requested_at_s": 1_798_500_000});
+    let mut plan = json!({
+        "logical_target": resource(APP), "action_type": action, "stop_condition": stop_condition(action),
+        "rollback_plan": "state_forward_only", "affected_resources": 1, "blast_radius_limit": 1,
+        "parameters": asked,
+    });
+    let (status, dry_run) = lab.call("dry-run", plan.clone()).await;
+    assert_eq!((status, &dry_run["passed"]), (200, &json!(true)), "{dry_run}");
+    assert_eq!(dry_run["expected_change"]["value_after"], "restarted");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0, "a dry run changes nothing");
+    for (field, value) in [
+        ("approval_id", json!("approval-1")), ("approver_id", json!(APPROVER)),
+        ("executor_id", json!("thor-example")), ("rollback_tested", json!(false)),
+        ("dry_run_id", dry_run["dry_run_id"].clone()), ("dry_run_digest", dry_run["dry_run_digest"].clone()),
+        ("idempotency_key", json!("run-1")),
+    ] {
+        plan[field] = value;
+    }
+    let (status, denied) = lab.call("execute", plan.clone()).await;
+    assert_eq!((status, &denied["error"]), (403, &json!("approval_not_recorded")));
+    lab.approve_as(&plan, json!({})).await;
+    for _ in 0..2 {
+        let (status, done) = lab.call("execute", plan.clone()).await;
+        assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    }
+    // Whoever restarts it first, a second request has nothing left to do.
+    let (_, again) = lab.call("dry-run", plan).await;
+    assert_eq!(again["expected_change"]["would_change"], false);
+}
+
+#[tokio::test]
+async fn a_container_app_gets_one_more_replica_and_back() {
+    let lab = Lab::new().await;
+    let now = json!({"properties": {"provisioningState": "Succeeded", "template": {"scale": {"minReplicas": 1, "maxReplicas": 1}}}});
+    let request = lab.approved("ops.scale-out", APP, json!({}), now.clone()).await;
+    let (status, done) = lab.call("execute", request).await;
+    assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
+    assert_eq!(lab.shown()["properties"]["template"]["scale"], json!({"minReplicas": 2, "maxReplicas": 2}));
+    let order = lab.order_rollback(&done).await;
+    let (_, undone) = lab.call("rollback", order).await;
+    assert_eq!(undone["status"], "rolled_back", "{undone}");
+    assert_eq!(lab.shown(), now);
 }
 
 /// The seal token belongs to the whole process, and one of these tests changes it at its end. Only

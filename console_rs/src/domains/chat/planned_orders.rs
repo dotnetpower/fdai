@@ -64,6 +64,29 @@ fn targets(results: &[LookupResult]) -> Vec<String> {
     out
 }
 
+/// The names of the actions, as the approval screen shows them.
+const ACTION_NAMES: &[(&str, &str, &str)] = &[
+    ("remediate.tag-add", "태그 추가", "Add a tag"),
+    ("remediate.set-tls-policy", "HTTPS와 TLS 보안 연결만 허용", "Allow only secure HTTPS and TLS connections"),
+    ("remediate.disable-public-access", "공개 접근 끄기", "Turn off public access"),
+    ("remediate.enable-rbac", "역할 기반 접근 켜기", "Turn on role-based access"),
+    ("remediate.enable-backup-protection", "백업 보호 켜기", "Turn on backup protection"),
+    ("remediate.restrict-network-access", "네트워크 접근 제한", "Restrict network access"),
+    ("remediate.enable-encryption", "전송 암호화 켜기", "Turn on encryption in transit"),
+    ("remediate.enable-tde", "데이터베이스 암호화 켜기", "Turn on database encryption"),
+    ("remediate.assign-identity", "관리 ID 부여", "Assign a managed identity"),
+    ("ops.start-vm", "가상 머신 시작", "Start the virtual machine"),
+    ("ops.restart-service", "서비스 재시작", "Restart the service"),
+    ("ops.deallocate-vm", "가상 머신 중지", "Deallocate the virtual machine"),
+    ("ops.scale-out", "처리 용량 늘리기", "Scale out"),
+    ("ops.scale-in", "처리 용량 줄이기", "Scale in"),
+    ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
+];
+
+fn action_name(action: &str) -> (&str, &str) {
+    ACTION_NAMES.iter().find(|(known, _, _)| *known == action).map_or((action, action), |(_, ko, en)| (*ko, *en))
+}
+
 fn change_order(
     req: &ParsedStreamRequest,
     plan: &EvidencePlan,
@@ -112,8 +135,23 @@ fn change_order(
         targets.iter().zip(&target_names).map(|(id, name)| (id.as_str(), name.as_str(), name.as_str())).collect();
     let action_options: Vec<(&str, &str, &str)> = std::iter::once(action)
         .chain(possible.iter().copied().filter(|a| *a != action))
-        .map(|a| (a, a, a))
+        .map(|a| {
+            let (ko, en) = action_name(a);
+            (a, ko, en)
+        })
         .collect();
+    // The approval screen asks two people when nothing can undo the action.
+    let forever = matches!(
+        fdai_agents::change::plan(action, &targets[0], &fdai_agents::change::dated(action, &json!({}), 1)),
+        Ok(Some(change)) if change.is_forward_only()
+    );
+    let (note_ko, note_en) = if forever {
+        ("보내면 승인 요청 목록에 올라갑니다. 되돌릴 수 없는 조치라서 요청한 사람을 뺀 두 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 실행됩니다.",
+         "This goes to the approval queue. Nothing can undo this action, so two people other than you must approve it, and it must still pass the execution checks.")
+    } else {
+        ("보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
+         "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.")
+    };
     let first = if targets.len() == 1 { targets[0].as_str() } else { "" };
     PlannedOrder {
         form: Some(json!({
@@ -121,8 +159,8 @@ fn change_order(
             "order": plan.intent,
             "title_ko": "변경 승인 요청",
             "title_en": "Request approval for a change",
-            "note_ko": "보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
-            "note_en": "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.",
+            "note_ko": note_ko,
+            "note_en": note_en,
             "submit_ko": "승인 요청 보내기",
             "submit_en": "Send for approval",
             "endpoint": "/api/v1/operations/incidents/hil-request",
@@ -153,13 +191,15 @@ fn change_order(
             ],
         })),
         statement_ko: format!(
-            "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치(`{action}`)를 확인하고 보내면 승인 요청으로 등록됩니다.\n\n{}",
+            "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치({})를 확인하고 보내면 승인 요청으로 등록됩니다.\n\n{}",
             if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("후보 {}개", targets.len()) },
+            action_name(action).0,
             check(false)
         ),
         statement_en: format!(
-            "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action (`{action}`) below and send it to register an approval request.\n\n{}",
+            "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action ({}) below and send it to register an approval request.\n\n{}",
             if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("{} candidates", targets.len()) },
+            action_name(action).1,
             check(true)
         ),
     }

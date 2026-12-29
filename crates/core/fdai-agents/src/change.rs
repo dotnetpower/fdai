@@ -31,6 +31,12 @@ const REDIS: &str = "microsoft.cache/redis";
 const COSMOS: &str = "microsoft.documentdb/databaseaccounts";
 const REGISTRY: &str = "microsoft.containerregistry/registries";
 const NSG: &str = "microsoft.network/networksecuritygroups";
+const CONTAINER_APP: &str = "microsoft.app/containerapps";
+
+const RESTART: &str = "ops.restart-service";
+/// When the person asked for the restart, in Unix seconds. Agents fill it in, never the person.
+const REQUESTED_AT: &str = "requested_at_s";
+const RESTARTED: &str = "restarted";
 
 const BLOBS: &str = "/blobServices/default";
 const TLS_ONLY: &str = "/configurations/require_secure_transport";
@@ -71,6 +77,10 @@ pub enum Change {
     OpenPort { port: u16 },
     /// Adds or removes instances.
     Capacity { api: &'static str, step: i64, write: Write },
+    /// Raises or lowers the number of replicas that a container app always keeps.
+    Replicas { step: i64 },
+    /// Replaces every running replica of a container app that is older than the request.
+    Restart { since: i64 },
     Power { on: bool },
     /// Moves the primary of a zone-redundant PostgreSQL server to its standby.
     Failover,
@@ -94,6 +104,7 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "ops.scale-out",
     "ops.scale-in",
     "ops.failover-primary",
+    RESTART,
     "tool.run-chaos-experiment",
     python_task::ACTION,
 ];
@@ -199,6 +210,12 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
         }
         ("ops.start-vm", VM) => Change::Power { on: true },
         ("ops.deallocate-vm", VM) => Change::Power { on: false },
+        (RESTART, CONTAINER_APP) => {
+            let since = parameters[REQUESTED_AT].as_i64().filter(|at| *at > 0);
+            Change::Restart { since: since.ok_or("requested_at_missing_or_invalid")? }
+        }
+        ("ops.scale-out", CONTAINER_APP) => Change::Replicas { step: 1 },
+        ("ops.scale-in", CONTAINER_APP) => Change::Replicas { step: -1 },
         ("ops.scale-out", _) => return Ok(capacity(&kind, 1)),
         // The drill takes one instance away, or fails over, and Vidar restores it afterwards.
         ("ops.scale-in", _) | ("tool.run-chaos-experiment", SCALE_SET | APP_PLAN) => {
@@ -210,6 +227,20 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
     }))
 }
 
+/// The parameters with the time of the request, for an action that needs it. A replica that started
+/// after this time counts as restarted, so the same request never restarts anything twice.
+#[must_use]
+pub fn dated(action: &str, parameters: &Value, asked_at_s: i64) -> Value {
+    let mut parameters = parameters.clone();
+    if action == RESTART {
+        if !parameters.is_object() {
+            parameters = json!({});
+        }
+        parameters[REQUESTED_AT] = json!(asked_at_s);
+    }
+    parameters
+}
+
 /// The actions that a person can ask for on this resource without any further value. Experiments and
 /// tasks have their own pages.
 #[must_use]
@@ -219,7 +250,8 @@ pub fn requestable(resource: &str) -> Vec<&'static str> {
         return Vec::new();
     }
     let fits = |action: &str| {
-        !action.starts_with("tool.") && matches!(plan(action, resource, &json!({})), Ok(Some(_)))
+        !action.starts_with("tool.")
+            && matches!(plan(action, resource, &dated(action, &json!({}), 1)), Ok(Some(_)))
     };
     EXECUTABLE_ACTIONS.iter().copied().filter(|action| fits(action)).collect()
 }
@@ -238,6 +270,7 @@ const RULE_TYPES: &[(&str, &str)] = &[
     ("nosql-database", COSMOS),
     ("container-registry", REGISTRY),
     ("network.nsg", NSG),
+    ("compute.container-app", CONTAINER_APP),
 ];
 
 /// Whether the executor can carry out what a rule proposes for its resource type. When it cannot,
@@ -385,6 +418,17 @@ impl Change {
                 }
                 Some(json!(next))
             }
+            Self::Replicas { step } => {
+                let least = current["min"].as_i64().ok_or("the_resource_shows_no_replica_count")?;
+                let most = current["max"].as_i64().unwrap_or(DEFAULT_MAX_REPLICAS);
+                let next = least + step;
+                if next < 1 {
+                    return Err("the_last_instance_must_stay");
+                }
+                Some(json!({"min": next, "max": most.max(next)}))
+            }
+            Self::Restart { .. } if current.is_null() => return Err("no_replica_is_running"),
+            Self::Restart { .. } => (current != RESTARTED).then(|| json!(RESTARTED)),
             Self::Power { on: true } => (current != "running").then(|| json!("running")),
             Self::Power { on: false } => (current != "deallocated").then(|| json!("deallocated")),
             Self::Failover => {
@@ -423,13 +467,19 @@ impl Change {
     /// Whether a second request could do harm after the first one was accepted.
     #[must_use]
     pub fn must_not_repeat(&self) -> bool {
-        matches!(self, Self::Failover | Self::Task { .. })
+        matches!(self, Self::Failover | Self::Task { .. } | Self::Restart { .. })
+    }
+
+    /// Whether nothing can bring the state before the change back.
+    #[must_use]
+    pub fn is_forward_only(&self) -> bool {
+        matches!(self, Self::Task { .. } | Self::Restart { .. })
     }
 
     /// Whether another identity can see the result in the inventory.
     #[must_use]
     pub fn leaves_a_trace(&self) -> bool {
-        !matches!(self, Self::Task { .. })
+        !self.is_forward_only()
     }
 
     /// Whether Azure finished the work without reaching the goal.
@@ -442,7 +492,7 @@ impl Change {
     /// Another value then comes from somebody else.
     #[must_use]
     pub fn changes_at_once(&self) -> bool {
-        !matches!(self, Self::Power { .. } | Self::Failover | Self::Task { .. })
+        !matches!(self, Self::Power { .. } | Self::Failover | Self::Task { .. } | Self::Restart { .. })
     }
 
     /// Whether the resource shows exactly this value.
@@ -469,9 +519,12 @@ impl Change {
             Self::Capacity { step, .. } => {
                 String::from(if *step > 0 { "capacity-up" } else { "capacity-down" })
             }
+            Self::Replicas { step } => {
+                String::from(if *step > 0 { "replicas-up" } else { "replicas-down" })
+            }
             Self::Power { on } => String::from(if *on { "power-on" } else { "power-off" }),
             Self::Failover => String::from("failover"),
-            Self::Task { .. } => return None,
+            Self::Task { .. } | Self::Restart { .. } => return None,
         };
         Some(format!("{}|{what}", azure_type(resource)))
     }
@@ -495,6 +548,8 @@ impl Change {
                 format!("the rules that let the internet reach port {port}")
             }
             Self::Capacity { .. } => String::from("instance count"),
+            Self::Replicas { .. } => String::from("replica count"),
+            Self::Restart { .. } => String::from("running replicas"),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
             Self::Task { artifact, .. } => {
@@ -528,12 +583,13 @@ impl Change {
                 let failed = raw["provisioningState"] == "Failed";
                 Some(if failed { Value::Null } else { row.pointer("/sku/capacity")?.clone() })
             }
+            Self::Replicas { .. } => replicas(raw),
             Self::Power { .. } => {
                 let code = raw.pointer("/extended/instanceView/powerState/code")?.as_str()?;
                 Some(json!(code.trim_start_matches("PowerState/")))
             }
             Self::Failover => zones(raw),
-            Self::Task { .. } => None,
+            Self::Task { .. } | Self::Restart { .. } => None,
         }
     }
 
@@ -553,6 +609,31 @@ impl Change {
             Self::OpenPort { .. } => row["properties"]["securityRules"].is_array(),
             _ => true,
         }
+    }
+}
+
+/// What Azure uses when a container app does not say how many replicas it may have.
+const DEFAULT_MAX_REPLICAS: i64 = 10;
+
+/// How many replicas a container app keeps at least and at most.
+#[must_use]
+pub fn replicas(properties: &Value) -> Option<Value> {
+    let template = properties.get("template").filter(|template| template.is_object())?;
+    let scale = &template["scale"];
+    Some(json!({
+        "min": scale["minReplicas"].as_i64().unwrap_or(0),
+        "max": scale["maxReplicas"].as_i64().unwrap_or(DEFAULT_MAX_REPLICAS),
+    }))
+}
+
+/// Whether every running replica started after `since`, from their start times. `Null` means that
+/// none is running.
+#[must_use]
+pub fn restarted(started_s: &[i64], since: i64) -> Value {
+    match started_s.iter().min() {
+        None => Value::Null,
+        Some(oldest) if *oldest > since => json!(RESTARTED),
+        Some(_) => json!("running_since_before_the_request"),
     }
 }
 
@@ -616,6 +697,8 @@ mod tests {
         assert_eq!(requestable(&vm), ["remediate.assign-identity", "ops.start-vm", "ops.deallocate-vm"]);
         let scale_set = at("microsoft.compute/virtualmachinescalesets");
         assert_eq!(requestable(&scale_set), ["ops.scale-out", "ops.scale-in"]);
+        let app = at(CONTAINER_APP);
+        assert_eq!(requestable(&app), ["ops.scale-out", "ops.scale-in", RESTART]);
         for unknown in ["service-health:scope-1:x", "scope-1", "", &vm.replace("scope-1", "/subscriptions/1")] {
             assert!(requestable(unknown).is_empty(), "{unknown}");
         }
@@ -676,6 +759,7 @@ mod tests {
         let parameters = json!({
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
             "retention_days": 14, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
+            "requested_at_s": 1,
         });
         let artifact = format!("python-task:check@1#{}", "a".repeat(64));
         let task = json!({
@@ -685,7 +769,7 @@ mod tests {
         assert!(plan(python_task::ACTION, "another", &task).is_ok_and(|change| change.is_none()));
         assert!(plan(python_task::ACTION, &path(VM), &json!({})).is_err());
         for action in EXECUTABLE_ACTIONS.iter().filter(|action| **action != python_task::ACTION) {
-            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG]
+            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP]
                 .iter()
                 .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));
             assert!(known, "{action}");
@@ -822,6 +906,34 @@ mod tests {
         assert!(less.goal(&Value::Null).is_err());
         let more = planned("ops.scale-out", APP_PLAN, Value::Null);
         assert_eq!(more.goal(&json!(1)), Ok(Some(json!(2))));
+    }
+
+    #[test]
+    fn a_container_app_keeps_at_least_one_replica_and_its_limits() {
+        let row = |scale: Value| json!({"properties": {"template": {"scale": scale}}});
+        let more = planned("ops.scale-out", CONTAINER_APP, Value::Null);
+        let less = planned("ops.scale-in", CONTAINER_APP, Value::Null);
+        let known = more.observed(&row(json!({"minReplicas": 2, "maxReplicas": 2}))).expect("scale");
+        assert_eq!(more.goal(&known), Ok(Some(json!({"min": 3, "max": 3}))), "the limit grows with it");
+        assert_eq!(less.goal(&known), Ok(Some(json!({"min": 1, "max": 2}))));
+        assert_eq!(less.goal(&json!({"min": 1, "max": 2})), Err("the_last_instance_must_stay"));
+        assert_eq!(more.observed(&row(Value::Null)), Some(json!({"min": 0, "max": 10})), "Azure's own default");
+        assert_eq!(more.observed(&json!({"properties": {}})), None, "a shortened row proves nothing");
+        assert_eq!(more.restored(&known), known);
+    }
+
+    #[test]
+    fn a_restart_ends_when_every_replica_is_newer_than_the_request() {
+        let ask = dated(RESTART, &json!({"requested_at_s": 5}), 100);
+        let restart = planned(RESTART, CONTAINER_APP, ask);
+        assert_eq!(restart, Change::Restart { since: 100 }, "nobody can name an earlier time");
+        assert!(plan(RESTART, &path(CONTAINER_APP), &json!({})).is_err());
+        let goal = restart.goal(&restarted(&[90, 120], 100)).expect("goal").expect("change");
+        assert!(Change::shows(&restarted(&[101, 120], 100), &goal));
+        assert_eq!(restart.goal(&restarted(&[101], 100)), Ok(None), "somebody else restarted it since");
+        assert_eq!(restart.goal(&restarted(&[], 100)), Err("no_replica_is_running"));
+        assert!(restart.must_not_repeat() && restart.undo_kind("x").is_none() && !restart.leaves_a_trace());
+        assert_eq!(dated("ops.scale-out", &Value::Null, 100), Value::Null);
     }
 
     #[test]

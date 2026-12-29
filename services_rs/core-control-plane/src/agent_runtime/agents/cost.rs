@@ -46,6 +46,9 @@ pub(super) async fn preview(
     if matches!(change, Change::Task { .. }) {
         return Ok(json!({"runs": change.subject()}));
     }
+    if matches!(change, Change::Restart { .. }) {
+        return Ok(json!({"restarts": change.subject()}));
+    }
     let (row, location) = inventory_row(tx, resource).await?.unwrap_or_default();
     let mut preview = json!({"subject": change.subject()});
     let Some(from) = change.observed(&row) else {
@@ -81,6 +84,10 @@ pub(super) fn describe(preview: &Value) -> String {
     let runs = text(preview, "runs");
     if !runs.is_empty() {
         return format!(" Runs {runs} once. Nothing can undo what a task did.");
+    }
+    let restarts = text(preview, "restarts");
+    if !restarts.is_empty() {
+        return format!(" Replaces the {restarts} by new ones. Requests can fail for a short time. The monthly cost stays the same.");
     }
     let subject = text(preview, "subject");
     if subject.is_empty() {

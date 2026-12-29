@@ -5,11 +5,12 @@
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fdai_agents::change::{
-    find_tag, network_access, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
+    find_tag, network_access, replicas, restarted, zones, Change, Write, DRILL_ALLOWED, DRILL_TAG, TASK_FAILED,
     TASK_SUCCEEDED,
 };
 use fdai_agents::open_port;
 use fdai_agents::python_task::machine_is_ready;
+use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
 use fdai_http_runtime::{model_provisioning::AzureAuthMode, KeylessAzureAdapter};
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
 use fdai_http_runtime::hyper::{body::Bytes, header, Method, Request};
@@ -22,10 +23,12 @@ const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021
 const VM_API: &str = "2024-07-01";
 const POSTGRES_API: &str = "2024-08-01";
 const NETWORK_API: &str = "2024-05-01";
+const APP_API: &str = "2024-03-01";
 const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_REPORT_CHARS: usize = 2000;
 const MAX_REASON_CHARS: usize = 300;
 const MAX_OPERATION_CHARS: usize = 4096;
+const MAX_LIST_PAGES: usize = 5;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Without a managed identity, wait before asking for a token again.
 const TOKEN_RETRY: Duration = Duration::from_secs(60);
@@ -291,6 +294,26 @@ impl Azure {
                 let answer = self.get(&format!("{scope}?api-version={api}")).await?;
                 Seen::new(answer["sku"]["capacity"].clone(), settled(&answer))
             }
+            Change::Replicas { .. } => {
+                let answer = self.get(&format!("{scope}?api-version={APP_API}")).await?;
+                let missing = || ProviderError::Unknown(String::from("azure_scale_missing_in_answer"));
+                Seen::new(replicas(&answer["properties"]).ok_or_else(missing)?, settled(&answer))
+            }
+            Change::Restart { since } => {
+                let (mut started, mut all_run) = (Vec::new(), true);
+                for revision in self.active_revisions(scope).await? {
+                    let path = format!("{scope}/revisions/{revision}/replicas?api-version={APP_API}");
+                    for replica in self.list(&path).await? {
+                        let state = &replica["properties"];
+                        let at = state["createdTime"].as_str().and_then(parse_rfc3339_epoch_secs);
+                        started.push(at.ok_or_else(|| {
+                            ProviderError::Unknown(String::from("azure_replica_without_a_start_time"))
+                        })?);
+                        all_run &= state["runningState"] == "Running";
+                    }
+                }
+                Seen::new(restarted(&started, *since), all_run)
+            }
             Change::Power { .. } => {
                 let path = format!("{scope}/instanceView?api-version={VM_API}");
                 let answer = self.get(&path).await?;
@@ -381,6 +404,19 @@ impl Azure {
                     _ => (method, path, body),
                 }
             }
+            Change::Replicas { .. } => {
+                let scale = json!({"minReplicas": value["min"], "maxReplicas": value["max"]});
+                let body = json!({"properties": {"template": {"scale": scale}}});
+                (Method::PATCH, format!("{scope}?api-version={APP_API}"), body)
+            }
+            // With several active revisions, each serves a part of the requests.
+            Change::Restart { .. } => {
+                for revision in self.active_revisions(scope).await? {
+                    let path = format!("{scope}/revisions/{revision}/restart?api-version={APP_API}");
+                    self.call(Method::POST, &path, &Value::Null).await?;
+                }
+                return Ok(None);
+            }
             Change::Power { .. } => {
                 let verb = if value == "running" { "start" } else { "deallocate" };
                 (Method::POST, format!("{scope}/{verb}?api-version={VM_API}"), Value::Null)
@@ -395,6 +431,33 @@ impl Azure {
             }
         };
         self.call_when(method, &path, &body, None).await.map(|(_, work)| work)
+    }
+
+    /// Every entry of a list. A list with too many pages is never taken for the whole.
+    async fn list(&self, path: &str) -> Result<Vec<Value>, ProviderError> {
+        let incomplete = || ProviderError::Unknown(String::from("azure_list_incomplete"));
+        let (mut all, mut path) = (Vec::new(), path.to_string());
+        for _ in 0..MAX_LIST_PAGES {
+            let mut answer = self.get(&path).await?;
+            match answer["value"].take() {
+                Value::Array(page) => all.extend(page),
+                _ => return Err(incomplete()),
+            }
+            let Some(next) = answer["nextLink"].as_str().filter(|next| !next.is_empty()) else {
+                return Ok(all);
+            };
+            // The token goes to this address, so it must be the same service.
+            let next = next.strip_prefix(self.base.as_str()).filter(|next| next.starts_with('/'));
+            path = next.ok_or_else(incomplete)?.to_string();
+        }
+        Err(incomplete())
+    }
+
+    /// The names of the revisions of a container app that can serve requests.
+    async fn active_revisions(&self, scope: &str) -> Result<Vec<String>, ProviderError> {
+        let all = self.list(&format!("{scope}/revisions?api-version={APP_API}")).await?;
+        let active = all.iter().filter(|revision| revision["properties"]["active"] == true);
+        Ok(active.filter_map(|revision| revision["name"].as_str().map(String::from)).collect())
     }
 
     /// Whether the machine can run a task now. Returns its location.

@@ -359,6 +359,7 @@
       "remediate.enable-tde": ["데이터베이스 암호화 켜기", "Turn on database encryption"],
       "remediate.assign-identity": ["관리 ID 부여", "Assign a managed identity"],
       "ops.start-vm": ["가상 머신 시작", "Start the virtual machine"],
+      "ops.restart-service": ["서비스 재시작", "Restart the service"],
       "ops.deallocate-vm": ["가상 머신 중지", "Deallocate the virtual machine"],
       "ops.scale-out": ["처리 용량 늘리기", "Scale out"],
       "ops.scale-in": ["처리 용량 줄이기", "Scale in"],

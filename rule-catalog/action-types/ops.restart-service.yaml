@@ -58,6 +58,12 @@ argument_schema:
       minLength: 10
       maxLength: 200
       description: Human-readable justification; recorded in the audit trail.
+    requested_at_s:
+      type: integer
+      minimum: 1
+      x-fdai-audit-safe: true
+      description: Unix time of the request. FDAI fills it in. A replica that started later counts
+        as restarted.
     grace_period_seconds:
       type: integer
       default: 30

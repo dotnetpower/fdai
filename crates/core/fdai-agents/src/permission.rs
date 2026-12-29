@@ -20,7 +20,13 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
                 None => own("write"),
             }
         }
-        Change::PublicNetwork { .. } | Change::OpenPort { .. } | Change::Capacity { .. } => own("write"),
+        Change::PublicNetwork { .. } | Change::OpenPort { .. } | Change::Capacity { .. }
+        | Change::Replicas { .. } => own("write"),
+        Change::Restart { .. } => vec![
+            format!("{kind}/revisions/read"),
+            format!("{kind}/revisions/replicas/read"),
+            format!("{kind}/revisions/restart/action"),
+        ],
         Change::Power { on: true } => own("start/action"),
         Change::Power { on: false } => own("deallocate/action"),
         Change::Failover => own("restart/action"),
@@ -135,6 +141,7 @@ pub fn usual_role(operation: &str) -> &'static str {
         ("microsoft.keyvault/", "Key Vault Contributor"),
         ("microsoft.web/", "Website Contributor"),
         ("microsoft.sql/", "SQL DB Contributor"),
+        ("microsoft.app/containerapps/", "Container Apps Contributor"),
     ];
     ROLES.iter().find(|(start, _)| operation.starts_with(start)).map_or("Contributor", |(_, role)| role)
 }
