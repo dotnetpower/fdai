@@ -55,7 +55,7 @@
         distillation: user ? raw.distillation || { entities: [], causal_edges: [], entity_count: 0, causal_edge_count: 0 } : undefined,
         originalFilename: String(raw.original_filename || ""),
         updatedMs: Date.parse(raw.updated_at || "") || 0,
-        updatedBy: String(raw.updated_by || ""),
+        updatedBy: String(raw.updated_by_name || window.fdaiV1Humanize?.account?.(raw.updated_by) || raw.updated_by || ""),
         name: (user ? String(raw.title || "") : ruleName || (docIsEn() ? String(raw.raw_title || "") : hInlineMachineText(raw.title || ""))) || knowTx("이름 없는 문서", "Unnamed document"),
         collection: user ? String(raw.collection || "sre-runbooks") : "rules",
         chunksCount: Number(raw.chunk_count || (Array.isArray(raw.chunks) ? raw.chunks.length : 1) || 1),

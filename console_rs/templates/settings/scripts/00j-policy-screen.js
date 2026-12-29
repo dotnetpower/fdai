@@ -65,7 +65,7 @@
     const isSaved = (value) => (!d ? { text: t("미측정", "Not measured"), tone: "neutral" } : value ? { text: t("저장한 값", "Saved value"), tone: "live" } : { text: t("기본값", "Default"), tone: "neutral" });
     const state = (value) => [t("값의 출처", "Where the value comes from"), !d ? "" : value ? t("이 화면에서 저장함", "Saved on this screen") : t("저장한 값이 없어 기본값을 씀", "Nothing is saved, so the default applies"), t("정책을 읽지 못함", "the policy was not read")];
     const when = [t("마지막 저장", "Last saved"), !d ? "" : d.revision > 0 ? P.when(d.updated_at) : t("바꾼 적 없음", "Never changed"), t("정책을 읽지 못함", "the policy was not read")];
-    const who = d?.updated_by ? [t("저장한 사람", "Saved by"), d.updated_by] : null;
+    const who = d?.updated_by ? [t("저장한 사람", "Saved by"), d.updated_by_name || window.fdaiV1Humanize?.account?.(d.updated_by) || d.updated_by] : null;
     const refs = d ? [[t("정책 버전", "Policy version"), d.revision]] : [];
     const confirm = t("바꾸면 확인을 받은 뒤 저장합니다.", "A change is saved after you confirm it.");
     const direct = t("바꾸면 바로 저장합니다.", "A change is saved at once.");

@@ -127,7 +127,13 @@
       internet_exposed: ["외부 노출", "Exposed"], not_deployed: ["배포 안 함", "Not deployed"],
     };
     const csTierName = (tier) => (CS_TIER_TEXT[tier] ? opsTx(...CS_TIER_TEXT[tier]) : tier || opsTx("기록 없음", "Not recorded"));
-    const csWho = (actor) => (/scheduler/.test(actor || "") ? opsTx("자동 스캔", "Scheduled scan") : actor === "console-operator" ? opsTx("콘솔 사용자", "Console user") : actor || "");
+    /** Who is behind `field` of a record: a name when the Console knows one, never a bare account ID. */
+    const csWho = (rec, field = "actor_oid") => {
+      const actor = String(rec?.[field] || "");
+      if (/scheduler/.test(actor)) return opsTx("자동 스캔", "Scheduled scan");
+      if (actor === "console-operator") return opsTx("콘솔 사용자", "Console user");
+      return rec?.[`${field}_name`] || window.fdaiV1Humanize?.account?.(actor) || actor;
+    };
     /** Why the parts below the finding list have nothing to show yet, or null when they were read. */
     function csEntWaiting() {
       if (csUnreadReason) return opsUnreadState("code-security", opsTx("코드 보안 기록을 읽지 못했습니다", "The records could not be read"));
@@ -340,7 +346,7 @@
         facts: [
           [opsTx("시작한 때", "Started"), run.started_at ? formatEventClockWithDate(run.started_at) : ""],
           [opsTx("걸린 시간", "Time taken"), csRunTook(run.duration_ms)],
-          [opsTx("시작한 사람", "Started by"), csWho(run.actor_oid)],
+          [opsTx("시작한 사람", "Started by"), csWho(run)],
           [opsTx("전부터 남은 이슈", "Still open from before"), csCount(diff.persisting_count)],
           src ? [opsTx("검사한 파일", "Files checked"), opsTx(`${Number(src.files_scanned || 0).toLocaleString()}개`, Number(src.files_scanned || 0).toLocaleString())] : null,
           [opsTx("확인한 패키지", "Packages checked"), opsTx(`${Number(run.sbom_count || 0).toLocaleString()}개`, Number(run.sbom_count || 0).toLocaleString())],
@@ -385,7 +391,7 @@
       csRunPage = Math.min(Math.max(1, csRunPage), Math.max(1, Math.ceil(runs.length / size)));
       csFillTable("Run", runs.slice((csRunPage - 1) * size, csRunPage * size).map((run) => bind(domEl("tr", { attrs: { "data-cs-run-id": String(run.run_id || "") } },
         csMainCell(/^sha256:/.test(run.commit_sha || "") ? "/azure-icons/container-registry.svg" : iconForResourceType("repository", run.repo_id || ""), run.repo_id || "-",
-          [csWho(run.actor_oid), String(run.commit_sha || "").replace(/^sha256:/, "").slice(0, 8)].filter(Boolean).join(" · ")),
+          [csWho(run), String(run.commit_sha || "").replace(/^sha256:/, "").slice(0, 8)].filter(Boolean).join(" · ")),
         domEl("td", csCell("검사 범위", "Coverage"), mkStatusInline(run.coverage_complete ? "live" : "sre", run.coverage_complete ? opsTx("모두 검사", "Complete") : opsTx("일부만 검사", "Partial"), false)),
         domEl("td", csCell("찾은 이슈", "Findings", { text: csRunDiff(run) })),
         domEl("td", csCell("패키지", "Packages", { text: opsTx(`${Number(run.sbom_count || 0).toLocaleString()}개`, Number(run.sbom_count || 0).toLocaleString()) })),
@@ -811,7 +817,7 @@
           ? opsTx("외부 코딩 도구로 보내려 했지만 규칙에 따라 막혔습니다. 밖으로 나간 내용은 없습니다.", "Somebody tried to send it to an outside coding tool, and the rules blocked it. Nothing left the system.")
           : opsTx("고칠 내용을 하나로 묶어 둔 검토용 기록입니다. 저장소는 바뀌지 않았습니다.", "A bundle of proposed fixes for review. The repository was not changed."),
         facts: [
-          [opsTx("요청한 사람", "Requested by"), csWho(pack.actor_oid)],
+          [opsTx("요청한 사람", "Requested by"), csWho(pack)],
           [opsTx("만든 때", "Made"), pack.created_at ? formatEventClockWithDate(pack.created_at) : ""],
           [opsTx("담긴 이슈", "Findings in it"), csCount(ids.length)],
         ],
@@ -846,7 +852,7 @@
         [opsTx("위험을 받아들이기로 한 이슈", "Findings with accepted risk"), `${csCount(sla.suppressed_count)}${sla.expiring_soon_7d ? opsTx(` · 7일 안에 끝나는 것 ${sla.expiring_soon_7d}건`, `, ${sla.expiring_soon_7d} end within 7 days`) : ""}${sla.expired_reopened_count ? opsTx(` · 기한이 끝나 다시 열린 것 ${sla.expired_reopened_count}건`, `, ${sla.expired_reopened_count} reopened`) : ""}`],
         [opsTx("외부 코딩 도구로 보내기", "Sending to outside coding tools"), send.approved_providers?.length ? opsTx(`허용: ${send.approved_providers.join(", ")}`, `Allowed: ${send.approved_providers.join(", ")}`) : opsTx("막힘 (허용한 도구 없음)", "Blocked, no tool is allowed")],
         [opsTx("금지 라이선스", "Forbidden licenses"), Array.isArray(pol.forbidden_licenses) && pol.forbidden_licenses.length ? pol.forbidden_licenses.join(", ") : opsTx("없음", "None")],
-        pol.updated_at ? [opsTx("마지막 변경", "Last change"), [formatEventClockWithDate(pol.updated_at), pol.updated_by === "system" ? opsTx("처음 설정 그대로", "initial setting") : csWho(pol.updated_by)].filter(Boolean).join(" · ")] : null,
+        pol.updated_at ? [opsTx("마지막 변경", "Last change"), [formatEventClockWithDate(pol.updated_at), pol.updated_by === "system" ? opsTx("처음 설정 그대로", "initial setting") : csWho(pol, "updated_by")].filter(Boolean).join(" · ")] : null,
       ]));
 
       const size = 10;
@@ -854,7 +860,7 @@
       csFillTable("Pack", packs.slice((csPackPage - 1) * size, csPackPage * size).map((pack) => window.FdaiParts.drawer.bindRow(domEl("tr", { attrs: { "data-cs-pack-id": pack.pack_id || "" } },
         domEl("td", { className: "ops-cell-main" }, domEl("strong", { text: opsTx(`이슈 ${(pack.issue_ids || []).length}건 묶음`, `Bundle of ${(pack.issue_ids || []).length} findings`) }), domEl("small", { text: [pack.repo_id, pack.pack_id].filter(Boolean).join(" · ") })),
         domEl("td", csCell("결과", "Result"), mkStatusInline(pack.mode === "export_blocked" ? "sre" : "live", csEntPackModeLabel(pack.mode), false)),
-        domEl("td", csCell("요청한 사람", "Requested by", { text: csWho(pack.actor_oid) || "-" })),
+        domEl("td", csCell("요청한 사람", "Requested by", { text: csWho(pack) || "-" })),
         domEl("td", { ...csCell("시각", "Time"), className: "ops-cell-time", text: pack.created_at ? shortWhen(pack.created_at) : "-" })
       ), (node) => openCsPack(pack, node))), waiting(), { title: opsTx("수정 묶음 기록이 없습니다", "No fix bundles on record"), text: opsTx("이슈를 열어 '수정 묶음 만들기'를 누르면 여기에 남습니다.", "Open a finding and choose Make a fix bundle. The record appears here.") });
       document.getElementById("csPackCount").textContent = csIsRead() && packs.length ? csCount(packs.length) : "";
@@ -959,7 +965,7 @@
             const btn = ev.currentTarget;
             const ok = await confirmOpsAction({
               button: btn, target: csTitle(it), reason: adj.rationale || "", liveOnly: true,
-              impact: csEntT(`${csWho(adj.actor_oid) || "-"} 님이 요청한 위험 수용을 내 로그인으로 승인합니다.`, `Approves, with your sign-in, the accepted risk that ${csWho(adj.actor_oid) || "-"} asked for.`),
+              impact: csEntT(`${csWho(adj) || "-"} 님이 요청한 위험 수용을 내 로그인으로 승인합니다.`, `Approves, with your sign-in, the accepted risk that ${csWho(adj) || "-"} asked for.`),
             });
             if (!ok) return;
             if (!await decide(btn, { decision: "approve_accepted_risk", request_id: adj.adjudication_id })) return;
@@ -970,7 +976,7 @@
         },
       });
       return domEl("div", { className: "cs-triage" },
-        domEl("p", { className: "hil-warn", text: csEntT(`${csWho(adj.actor_oid) || "-"} 님이 위험 수용을 요청했습니다${adj.rationale ? `: ${adj.rationale}` : "."}`, `${csWho(adj.actor_oid) || "-"} asked to accept the risk${adj.rationale ? `: ${adj.rationale}` : "."}`) }),
+        domEl("p", { className: "hil-warn", text: csEntT(`${csWho(adj) || "-"} 님이 위험 수용을 요청했습니다${adj.rationale ? `: ${adj.rationale}` : "."}`, `${csWho(adj) || "-"} asked to accept the risk${adj.rationale ? `: ${adj.rationale}` : "."}`) }),
         domEl("div", { className: "cs-form-actions" }, approve), form);
     }
 

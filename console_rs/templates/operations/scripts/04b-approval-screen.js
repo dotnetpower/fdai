@@ -373,7 +373,7 @@
           dec && dec.decision ? { title: opsTx("기록된 결정", "Recorded decision"), facts: [
             [opsTx("결정", "Decision"), dec.decision === "approve" ? opsTx("승인", "Approved") : opsTx("거절", "Rejected")],
             [opsTx("이유", "Reason"), dec.reason],
-            [opsTx("결정한 사람", "Decided by"), dec.actor_name || dec.actor || (hilDecisions[cur.id] ? opsTx("나", "You") : ""), opsTx("이름이 기록되지 않았습니다", "No name was recorded")],
+            [opsTx("결정한 사람", "Decided by"), dec.actor_name || (dec.actor && hActor(dec.actor)) || (hilDecisions[cur.id] ? opsTx("나", "You") : ""), opsTx("이름이 기록되지 않았습니다", "No name was recorded")],
             [opsTx("결정 시각", "Decided at"), dec.recorded_at ? formatEventClockWithDate(dec.recorded_at) : hilDecisions[cur.id] ? opsTx("방금", "Just now") : "", opsTx("시각이 기록되지 않았습니다", "No time was recorded")],
           ] } : null,
           v.why.length ? { title: opsTx("요청한 이유", "Why it was asked"), node: domEl("ul", { className: "ov-dr-steps" }, ...v.why.map((s) => domEl("li", { text: s }))) } : { title: opsTx("요청한 이유", "Why it was asked"), empty: opsTx("이유가 기록되지 않았습니다.", "No reason was recorded.") },

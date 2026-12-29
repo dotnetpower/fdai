@@ -192,7 +192,7 @@ await trace.page.locator("[data-toggle-explorer]:visible").first().click();
       check("mail: a new schedule is saved", await said("등록되었습니다") && s.seen.sent.at(-1)[2].recipients[0] === "lead@example.com");
       await s.done("mail");
     },
-    async "the badge of the page says how much was checked"() {
+    async "the hint of the page badge says how much was checked"() {
       const block = (audit_integrity, integrity_alert = false) => (url) => (/evidence\/(reports|audit)$/.test(url.pathname) ? [200, { measurement_state: "measured", audit_integrity, integrity_alert }] : null);
       const cases = [
         ["newest", { status: "verified", checked_window: 25, current_record_count: 4000 }, "최신 25건 점검 이상 없음"],
@@ -202,14 +202,14 @@ await trace.page.locator("[data-toggle-explorer]:visible").first().click();
       ];
       for (const [name, integrity, text] of cases) {
         const s = await open("/evidence/reports", block(integrity));
-        check(`badge: ${name}`, await s.until((t) => document.querySelector("#evLiveBridgeBadge").innerText.includes(t), text), await s.text("#evLiveBridgeBadge"));
+        check(`badge: ${name}`, await s.until((t) => document.querySelector("#evLiveBridgeBadge").getAttribute("data-ut-body")?.includes(t), text));
         await s.done(`badge: ${name}`);
       }
       const bad = await open("/evidence/reports", block({ status: "tampered", checked_window: 25 }, true));
       check("badge: a problem is a warning", await bad.until(() => document.querySelector("#evLiveBridgeBadge").innerText.includes("경고")));
       await bad.done("badge: problem");
       const en = await open("/evidence/reports", block(cases[0][1]), { lang: "en" });
-      check("badge: English", await en.until(() => /newest 25 records checked, no problem/.test(document.querySelector("#evLiveBridgeBadge").innerText)), await en.text("#evLiveBridgeBadge"));
+      check("badge: English", await en.until(() => /newest 25 records checked, no problem/.test(document.querySelector("#evLiveBridgeBadge").getAttribute("data-ut-body"))));
       await en.done("badge: English");
     },
     async "reports: login pages"() {

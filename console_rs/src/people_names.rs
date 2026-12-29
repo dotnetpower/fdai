@@ -20,21 +20,30 @@ use crate::{db::DbHandle, AppState};
 /// Fields that can name the person behind a record. The name goes to `<field>_name`.
 const PERSON_FIELDS: &[&str] = &[
     "actor",
+    "actor_oid",
     "approved_by",
     "approver",
+    "approver_oid",
     "decided_by",
     "raw_actor",
     "requested_by",
     "revoked_by",
     "submitter_oid",
+    "updated_by",
 ];
 /// The answers that show who acted, asked or decided.
 const ANSWERS: &[&str] = &[
     "/api/v1/evidence/audit",
     "/api/v1/evidence/trace",
+    "/api/v1/governance/documents",
     "/api/v1/governance/exemptions",
     "/api/v1/operations/hil-queue",
+    "/api/v1/operations/processes",
+    "/api/v1/operations/security",
+    "/api/v1/settings/runtime",
 ];
+/// Every answer below this path can show who scanned, asked or approved.
+const CODE_SECURITY: &str = "/api/v1/operations/code-security/";
 const MAX_PEOPLE: usize = 200;
 const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 
@@ -49,13 +58,17 @@ pub(crate) fn is_account(raw: &str) -> bool {
         })
 }
 
+fn shows_people(path: &str) -> bool {
+    ANSWERS.contains(&path) || path.starts_with(CODE_SECURITY)
+}
+
 /// Adds the names to a JSON answer that holds account IDs.
 pub(crate) async fn add_people_names(
     State(state): State<AppState>,
     req: Request,
     next: Next,
 ) -> Response<Body> {
-    if req.method() != Method::GET || !ANSWERS.contains(&req.uri().path()) {
+    if req.method() != Method::GET || !shows_people(req.uri().path()) {
         return next.run(req).await;
     }
     let headers = req.headers().clone();
@@ -218,6 +231,19 @@ mod tests {
         for other in ["Var", "system:control-loop", "local-console-operator", "", "a@b", "x@y.z/w"] {
             assert!(!is_account(other), "{other}");
         }
+    }
+
+    #[test]
+    fn the_code_security_answers_get_the_names_of_people() {
+        for path in ["/api/v1/operations/security", "/api/v1/operations/code-security/policy"] {
+            assert!(shows_people(path), "{path}");
+        }
+        assert!(!shows_people("/api/v1/operations/code-securityx"));
+        let mut payload = json!({"runs": [{"actor_oid": ID}, {"actor_oid": "scheduler"}], "policy": {"updated_by": ID}});
+        write_names(&mut payload, &HashMap::from([(ID.to_string(), "김운영".to_string())]));
+        assert_eq!(payload["runs"][0]["actor_oid_name"], "김운영");
+        assert!(payload["runs"][1].get("actor_oid_name").is_none());
+        assert_eq!(payload["policy"]["updated_by_name"], "김운영");
     }
 
     #[test]

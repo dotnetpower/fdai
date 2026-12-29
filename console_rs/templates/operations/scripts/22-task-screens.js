@@ -257,7 +257,7 @@
           r.severity && OPS_SEVERITY_TEXT[r.severity] ? [opsTx("심각도", "Severity"), opsTx(...OPS_SEVERITY_TEXT[r.severity])] : null,
           [opsTx("방식", "Mode"), row.practice ? opsTx("연습 (바꾸지 않음)", "Practice (changes nothing)") : opsTx("실제 적용", "Applies the change")],
           back ? [opsTx("되돌리는 방법", "Way back"), opsTx(...back)] : null,
-          r.requested_by ? [opsTx("요청한 쪽", "Requested by"), opsTx(hActor(r.requested_by), opsEnOf(hActor(r.requested_by)))] : null,
+          r.requested_by ? [opsTx("요청한 쪽", "Requested by"), r.requested_by_name || opsTx(hActor(r.requested_by), opsEnOf(hActor(r.requested_by)))] : null,
           [opsTx("마지막 변화", "Last change"), taskWhen(row.ms)],
         ].filter(Boolean),
         flow: row.steps.map((step, i) => ({ title: opsTx(...(RUN_STATES[step.state]?.[1] || ["상태 기록 없음", "State not recorded"])), time: taskWhen(taskMs(step.at)), current: i === row.steps.length - 1 && row.group !== "ended" })),
