@@ -1466,7 +1466,11 @@ pub fn evaluate_mandatory_activity_log_rules(
             // so it is reported, but not as an urgent attempt to avoid detection.
             let stays_on =
                 !is_delete && ev.is_enabled_after == Some(true) && !is_alert_processing_rule_write(&op);
-            if !benign_ci_reconcile {
+            // Azure Policy adds its diagnostic setting to every new resource under the name it was given.
+            let added_by_policy = stays_on
+                && !ev.caller.contains('@')
+                && ev.resource_id.to_ascii_lowercase().contains("/diagnosticsettings/setbypolicy");
+            if !benign_ci_reconcile && !added_by_policy {
                 let (priority, title_en, title_ko) = if stays_on {
                     (
                         MandatoryPriority::Medium,
