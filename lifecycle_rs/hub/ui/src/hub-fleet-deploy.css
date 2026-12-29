@@ -955,83 +955,6 @@
   font-weight: 600;
 }
 
-.lc-direct-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-}
-
-.lc-update-job-card {
-  border: 1px solid var(--cs-hairline);
-  border-radius: 12px;
-  padding: 14px 16px;
-  background: var(--cs-shade);
-  display: grid;
-  gap: 12px;
-}
-
-.lc-update-job-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-
-.lc-update-stages {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
-  gap: 6px;
-}
-
-.lc-update-stage {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--cs-hairline);
-  background: var(--cs-card);
-  font-size: 0.75rem;
-}
-
-.lc-update-stage.is-done {
-  border-color: var(--lc-ok, #15803d);
-  color: var(--lc-ok, #15803d);
-}
-
-.lc-update-stage.is-active {
-  border-color: var(--cs-accent, #0f766e);
-  font-weight: 600;
-  box-shadow: 0 0 0 1px var(--cs-accent, #0f766e);
-}
-
-.lc-update-stage.is-failed {
-  border-color: var(--lc-fail-text, #dc2626);
-  color: var(--lc-fail-text, #dc2626);
-}
-
-.lc-update-stage.is-pending {
-  opacity: 0.65;
-}
-
-.lc-update-stage-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  border-radius: 999px;
-  background: var(--cs-shade);
-  font-size: 0.75rem;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-
 .lc-live-pulse {
   width: 9px;
   height: 9px;
@@ -1044,14 +967,6 @@
 @keyframes lc-pulse {
   0%, 100% { opacity: 1; transform: scale(1); }
   50% { opacity: 0.35; transform: scale(0.8); }
-}
-
-.lc-update-log {
-  max-height: 280px;
-  overflow-y: auto;
-  white-space: pre-wrap;
-  word-break: break-word;
-  margin-top: 8px;
 }
 
 .lc-image-diff {
@@ -1157,20 +1072,4 @@
     grid-template-columns: minmax(0, 1fr);
     gap: 6px;
   }
-}
-
-.lc-update-job-card .lc-azure-card-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 8px;
-}
-
-.lc-update-job-card > p,
-.lc-update-job-card > .lc-manual-changes {
-  margin: 0;
-}
-
-.lc-update-job-card table.t td:first-child {
-  white-space: nowrap;
 }

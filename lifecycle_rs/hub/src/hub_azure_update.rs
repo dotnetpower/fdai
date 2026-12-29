@@ -4,6 +4,10 @@
 //! in the operator's Azure subscription) with the embedded `update-console-azure.sh` engine,
 //! without forging Ed25519 Lifecycle Agent enrollments or weakening TUF trust boundaries.
 
+use crate::hub_azure_update_progress::{
+    classify_component_from_app, extract_image_tag, plan_row,
+    apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, AzureUpdateRollout, AzureUpdateStage,
+};
 use crate::hub_azure_update_report::{collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
 use crate::hub_bootstrap_validation::{
@@ -30,6 +34,8 @@ use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::oneshot;
+
+const CONSOLE_COMPONENTS: [&str; 3] = ["core-control-plane", "operator-service", "console-v1"];
 
 const DEFAULT_PUBLIC_RELEASE_HUB_URL: &str = "https://hub.msfdai.com";
 
@@ -120,6 +126,10 @@ pub struct AzureUpdatePlanItem {
     pub current_image: String,
     #[serde(default)]
     pub target_image: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -159,6 +169,10 @@ pub struct AzureDirectUpdateJob {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub auth_warnings: Vec<String>,
     pub plan_items: Vec<AzureUpdatePlanItem>,
+    #[serde(default)]
+    pub stage_log: Vec<AzureUpdateStage>,
+    #[serde(default)]
+    pub rollouts: Vec<AzureUpdateRollout>,
     /// Differences from the end of the last run, each with what this update does about it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_changes: Vec<AzureManualChange>,
@@ -267,18 +281,6 @@ fn extract_image_digest(image: &str) -> Option<String> {
     }
 }
 
-fn extract_image_tag(image: &str) -> Option<String> {
-    let no_digest = image.split('@').next().unwrap_or(image);
-    let last = no_digest.rsplit('/').next().unwrap_or(no_digest);
-    let (_, tag) = last.split_once(':')?;
-    let trimmed = tag.trim();
-    if trimmed.is_empty() {
-        None
-    } else {
-        Some(trimmed.to_string())
-    }
-}
-
 fn looks_like_semver(raw: &str) -> Option<String> {
     let stripped = raw.trim().trim_start_matches(['v', 'V']);
     let core = stripped.split(['-', '+']).next().unwrap_or(stripped);
@@ -290,35 +292,6 @@ fn looks_like_semver(raw: &str) -> Option<String> {
         return None;
     }
     Some(stripped.to_string())
-}
-
-fn classify_component_from_app(name: &str, image: &str) -> Option<&'static str> {
-    let img_l = image.to_ascii_lowercase();
-    let name_l = name.to_ascii_lowercase();
-    if img_l.contains("fdai-console-v1")
-        || img_l.contains("console-v1")
-        || img_l.contains("fdai-console-v4")
-    {
-        return Some("console-v1");
-    }
-    if img_l.contains("fdai-operator-service") || img_l.contains("operator-service") {
-        return Some("operator-service");
-    }
-    if img_l.contains("fdai-core-control-plane") || img_l.contains("core-control-plane") {
-        return Some("core-control-plane");
-    }
-    if name_l.contains("fdai") {
-        if name_l.contains("console") || name_l.contains("-web") {
-            return Some("console-v1");
-        }
-        if name_l.contains("operator") || name_l.contains("-ops") {
-            return Some("operator-service");
-        }
-        if name_l.contains("core") {
-            return Some("core-control-plane");
-        }
-    }
-    None
 }
 
 /// Parses `az aks list -o json` output into discovered FDAI installations, one per resource group.
@@ -734,7 +707,9 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
     if trimmed.is_empty() {
         return;
     }
+    let now = format_utc_rfc3339_now();
     if is_machine_line(trimmed) {
+        apply_stage_line(job, trimmed, &now);
         collect_manual_change(&mut job.manual_changes, trimmed);
         if trimmed.starts_with("FDAI_STAGE_START=") {
             job.first_error = None;
@@ -754,6 +729,10 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
         let excess = job.logs.len() - MAX_UPDATE_LOG_LINES;
         job.logs.drain(0..excess);
     }
+
+    apply_rollout_line(job, trimmed, &now);
+    // The script names its stages itself. Its text decides only when it is too old for that.
+    let announced = (!job.stage_log.is_empty()).then(|| (job.stage.clone(), job.stage_index));
 
     if trimmed.contains("Inspecting existing installation") {
         job.stage = String::from("discover");
@@ -807,6 +786,11 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
             .strip_prefix("[update-console-azure] ")
             .unwrap_or(trimmed)
             .to_string();
+    }
+
+    if let Some((stage, index)) = announced {
+        job.stage = stage;
+        job.stage_index = index;
     }
 
     if trimmed.contains("ROLLBACK:") || trimmed.contains("ROLLBACK completed") {
@@ -875,29 +859,29 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
     //     workload : ...
     //     current  : ...
     //     target   : ...
-    for comp in ["core-control-plane", "operator-service", "console-v1"] {
-        if let Some(rest) = trimmed.strip_prefix(comp) {
-            let rest_t = rest.trim();
-            if rest_t.starts_with('[') && rest_t.ends_with(']') {
-                let status = rest_t.trim_start_matches('[').trim_end_matches(']').to_string();
-                if let Some(existing) = job.plan_items.iter_mut().find(|p| p.component == comp) {
-                    existing.status = status;
-                } else {
-                    job.plan_items.push(AzureUpdatePlanItem {
-                        component: comp.to_string(),
-                        status,
-                        workload: String::new(),
-                        current_image: String::new(),
-                        target_image: String::new(),
-                    });
-                }
-                return;
-            }
-        }
+    if let Some((comp, status)) = plan_row(trimmed) {
+        job.plan_items.push(AzureUpdatePlanItem {
+            component: comp.to_string(),
+            status: status.to_string(),
+            workload: String::new(),
+            current_image: String::new(),
+            target_image: String::new(),
+            current_version: None,
+            target_version: None,
+        });
+        return;
     }
     if let Some(last) = job.plan_items.last_mut() {
         if let Some(val) = trimmed.strip_prefix("workload").and_then(|r| r.split_once(':')).map(|(_, v)| v.trim()) {
             last.workload = val.to_string();
+        } else if let Some((old, new)) = trimmed
+            .strip_prefix("version")
+            .and_then(|r| r.split_once(':'))
+            .and_then(|(_, v)| v.split_once(" -> "))
+        {
+            let known = |v: &str| Some(v.trim().trim_start_matches(['v', 'V'])).filter(|v| !v.is_empty() && *v != "unknown").map(String::from);
+            last.current_version = known(old);
+            last.target_version = known(new);
         } else if let Some(val) = trimmed.strip_prefix("current").and_then(|r| r.split_once(':')).map(|(_, v)| v.trim()) {
             last.current_image = val.to_string();
         } else if let Some(val) = trimmed.strip_prefix("target").and_then(|r| r.split_once(':')).map(|(_, v)| v.trim()) {
@@ -1548,6 +1532,8 @@ async fn start_azure_update_inner(
         auth_status: None,
         auth_warnings: Vec::new(),
         plan_items: Vec::new(),
+        stage_log: Vec::new(),
+        rollouts: Vec::new(),
         manual_changes: Vec::new(),
         log_file: None,
         started_at,
@@ -1784,6 +1770,7 @@ async fn start_azure_update_inner(
             if let Some(job) = rt.current_job.as_mut().filter(|j| j.job_id == job_id_bg) {
                 job.finished_at = Some(finished_at.clone());
                 job.exit_code = Some(exit_code);
+                finish_progress(job, exit_code == 0 && !aborted && !timed_out, &finished_at);
                 if aborted {
                     job.phase = String::from("aborted");
                     job.error_code = Some(String::from("update_aborted"));
@@ -1813,6 +1800,8 @@ async fn start_azure_update_inner(
                         let workloads: Vec<AzureWorkloadSnapshot> = job
                             .plan_items
                             .iter()
+                            // The record holds the three applications of the Console, not the jobs beside them.
+                            .filter(|p| CONSOLE_COMPONENTS.contains(&p.component.as_str()) && !p.workload.contains(" ("))
                             .map(|p| AzureWorkloadSnapshot {
                                 component: p.component.clone(),
                                 name: p.workload.clone(),
@@ -1942,6 +1931,8 @@ pub async fn handle_get_azure_update_status(State(st): State<Arc<LifecycleHubSta
             "remote_mode": remote_mode,
             "local_execute_enabled": local_execute_enabled,
             "last_run": last_run(st.state_path.as_deref()),
+            // The page measures times against this clock, so another clock in the browser changes nothing.
+            "server_time": format_utc_rfc3339_now(),
             "job": job,
         }),
     )
@@ -1957,11 +1948,13 @@ pub async fn handle_abort_azure_update(
     if let Err(e) = read_azure_mutation_json_allow_empty(req, MAX_UPDATE_REQ_BYTES, &st.remote_policy).await {
         return err_resp(&e);
     }
-    let tx = st
-        .azure_update_runtime
-        .write()
-        .ok()
-        .and_then(|mut rt| rt.abort_tx.take());
+    let tx = match st.azure_update_runtime.write() {
+        Ok(rt) if rt.current_job.as_ref().is_some_and(is_changing_database) => {
+            return err_resp(&HubError::conflict("update_abort_during_migration"));
+        }
+        Ok(mut rt) => rt.abort_tx.take(),
+        Err(_) => None,
+    };
     if let Some(sender) = tx {
         let _ = sender.send(());
         json_resp(StatusCode::OK, &json!({"aborted": true}))

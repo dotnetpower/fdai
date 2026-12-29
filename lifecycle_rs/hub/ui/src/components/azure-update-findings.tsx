@@ -83,6 +83,10 @@ const WARNING_KO: readonly (readonly [RegExp, string])[] = [
     /^the database '[^']+' has no automatic backup\. Make one before the update: /,
     "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: ",
   ],
+  [
+    /^self-hosted PostgreSQL '[^']+' has no Azure PITR; recorded pre-migration time /,
+    "이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: ",
+  ],
   [/^Observer Access: UPDATE REQUIRED/, "관찰용 읽기 권한을 새 버전에 맞게 추가합니다: "],
   ...(
     [
@@ -116,37 +120,21 @@ function stopCount(job: AzureDirectUpdateJob): number {
   return (job.manual_changes ?? []).filter((c) => c.decision === "stop").length;
 }
 
-/** The state of a job in one sentence. The Hub reports it in English only. */
-export function jobMessage(job: AzureDirectUpdateJob, stageKo: string, locale: Locale): string {
+/** Why a check or an update failed, in one or two sentences. The heading beside it says that it failed. */
+export function failureCause(job: AzureDirectUpdateJob, locale: Locale): string {
   const stops = job.error_code === "update_guard_blocked" ? stopCount(job) : 0;
   if (stops > 0) {
     return tr(
       locale,
-      `Stopped before the first change: ${stops} change(s) made by hand would make the update fail. Repair them, then run the Dry-Run again.`,
-      `직접 바꾼 항목 ${stops}건 때문에 업데이트가 실패할 수 있어, 아무것도 바꾸지 않고 멈췄습니다. 고친 뒤 사전 점검을 다시 실행하세요.`,
+      `${stops} change(s) made by hand would make the update fail. Repair them, then check again.`,
+      `직접 바꾼 항목 ${stops}건 때문에 업데이트가 실패할 수 있어 멈췄습니다. 고친 뒤 다시 점검하세요.`,
     );
   }
-  if (locale === "en") return job.message;
-  const rg = job.resource_group;
-  const version = job.resolved_version ? `v${job.resolved_version}` : "대상 버전";
-  if (job.phase === "running") {
-    return job.dry_run ? `${rg}을(를) 점검하고 있습니다: ${stageKo}. 아무것도 바꾸지 않습니다.` : `${rg}을(를) 업데이트하고 있습니다: ${stageKo}.`;
+  const cause = job.message.replace(/^ERROR:\s*/, "");
+  if (job.error_code === "update_timeout") {
+    return tr(locale, cause, `제한 시간 안에 끝나지 않아 멈췄습니다. ${cause}`);
   }
-  if (job.phase === "ready") {
-    if (job.already_current) return `${rg}에서 선택한 컴포넌트가 이미 모두 ${version}입니다.`;
-    return job.dry_run
-      ? `${rg}을(를) ${version}(으)로 업데이트할 준비가 됐습니다. 아직 아무것도 바꾸지 않았습니다.`
-      : `${rg}을(를) ${version}(으)로 업데이트했습니다.`;
-  }
-  if (job.phase === "aborted") {
-    return "업데이트를 중단했습니다. 이미 바뀐 컴포넌트는 새 버전으로 남아 있습니다. 사전 점검을 다시 실행해 이어서 진행하세요.";
-  }
-  const cause: Record<string, string> = {
-    update_guard_blocked: "아무것도 바꾸기 전에 멈췄습니다.",
-    update_rolled_back: "업데이트에 실패해 이전 버전으로 되돌렸습니다.",
-    update_timeout: "제한 시간 안에 끝나지 않아 멈췄습니다. 보고서에서 지금 실행 중인 버전을 확인하세요.",
-  };
-  return `${cause[job.error_code ?? ""] ?? "업데이트에 실패했습니다."} 원인: ${job.message}`;
+  return cause;
 }
 
 export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob; locale: Locale }) {
@@ -189,8 +177,8 @@ export function UpdateManualChanges({ job, locale }: { job: AzureDirectUpdateJob
         <p class="note">
           {tr(
             locale,
-            'If the network was changed on purpose, turn on "Continue although the network was changed" in Advanced update options.',
-            "네트워크를 일부러 바꿨다면 고급 업데이트 옵션에서 '네트워크가 바뀌었어도 계속'을 켜세요.",
+            'If the network was changed on purpose, turn on "Continue although the network was changed" in Version and options.',
+            "네트워크를 일부러 바꿨다면 버전과 옵션에서 '네트워크가 바뀌었어도 계속'을 켜세요.",
           )}
         </p>
       )}

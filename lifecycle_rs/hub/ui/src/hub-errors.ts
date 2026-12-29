@@ -33,6 +33,14 @@ const REASON_MESSAGES: Readonly<Record<string, { en: string; ko: string }>> = {
     en: "Another update is already running. Wait for it to finish, then retry.",
     ko: "다른 업데이트가 이미 실행 중입니다. 완료될 때까지 기다린 뒤 다시 시도하세요.",
   },
+  update_abort_during_migration: {
+    en: "The database is being changed, so the update can't be stopped now. Try again when this stage has finished.",
+    ko: "데이터베이스를 바꾸는 중이라 지금은 멈출 수 없습니다. 이 단계가 끝난 뒤 다시 시도하세요.",
+  },
+  azure_resources_unavailable: {
+    en: "Azure did not return the resources of this installation.",
+    ko: "Azure에서 이 설치의 리소스를 읽지 못했습니다.",
+  },
   transient_in_progress: {
     en: "Another operation is in progress. Wait for it to finish, then resume.",
     ko: "다른 작업이 진행 중입니다. 완료될 때까지 기다린 뒤 재개하세요.",
