@@ -108,7 +108,7 @@ async fn take_step(
     answer(saved.await)
 }
 
-/// Ending a freeze takes a protection away, so it is a decision. A maintenance entry protects nothing.
+/// Ending a freeze takes a protection away, so an owner decides it. A maintenance entry protects nothing.
 async fn switch_window_off(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -124,6 +124,7 @@ async fn switch_window_off(
         if kind != "maintenance" {
             actor = person(&state, &headers, true).await?;
         }
+        registration::may_switch_off(&kind, &actor)?;
         registration::switch_window_off(&state.db, &id, &body.reason, &actor, now_ms()).await
     };
     answer(saved.await)

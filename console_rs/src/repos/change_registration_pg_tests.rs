@@ -179,6 +179,16 @@ async fn a_freeze_stops_an_approval_until_it_is_switched_off() {
     assert_eq!(of["records"][1]["reason"], "The release moved");
 }
 
+#[test]
+fn only_an_owner_ends_a_freeze() {
+    let (ben, cho) = (person("ben"), MutationActor { owner: true, ..person("cho") });
+    for kind in ["freeze", "blackout"] {
+        assert_eq!(may_switch_off(kind, &ben), Err((403, "freeze_off_needs_owner")));
+        assert_eq!(may_switch_off(kind, &cho), Ok(()));
+    }
+    assert_eq!(may_switch_off("maintenance", &ben), Ok(()));
+}
+
 #[tokio::test]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn one_owner_lets_a_request_through_a_freeze() {

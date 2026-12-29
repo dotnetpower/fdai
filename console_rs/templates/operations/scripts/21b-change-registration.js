@@ -21,6 +21,7 @@
       already_approved_by_you: ["이미 승인했습니다. 다른 승인자가 한 명 더 필요합니다.", "You already approved it. One more approver is needed."],
       not_your_request: ["요청을 등록한 사람만 취소할 수 있습니다.", "Only the person who registered it can withdraw it."],
       freeze_needs_owner: ["동결 기간과 겹칩니다. 소유자 한 명이 승인해야 합니다.", "It runs into a freeze. One owner has to approve it."],
+      freeze_off_needs_owner: ["동결 일정은 소유자만 끌 수 있습니다.", "Only an owner can switch a freeze off."],
       freeze_in_the_way: ["승인한 뒤에 등록된 동결 기간과 겹칩니다. 요청을 취소하고 다시 등록해 소유자 승인을 받으세요.", "It runs into a freeze that was registered after the approval. Withdraw it and register it again, so that an owner can approve it."],
       other_change_in_the_way: ["같은 시간에 같은 대상을 바꾸는 승인된 요청이 있습니다.", "Another approved request changes the same target at the same time."],
       too_early: ["아직 예정 시각이 되지 않았습니다.", "The planned time has not come yet."],
@@ -289,7 +290,7 @@
     }
     function chgWindowActs(w) {
       if (!["now", "next"].includes(chgWindowPhase(w))) return null;
-      const hint = w.kindView.blocks ? opsTx("일정을 끄면 막혀 있던 변경을 다시 할 수 있습니다. 승인자나 소유자만 끌 수 있습니다.", "Switching it off allows the blocked changes again. Only an approver or an owner can do this.") : opsTx("필요 없어진 일정이면 끄세요. 기록은 남습니다.", "Switch it off if it is no longer needed. The record stays.");
+      const hint = w.kindView.blocks ? opsTx("일정을 끄면 막혀 있던 변경을 다시 할 수 있습니다. 소유자만 끌 수 있습니다.", "Switching it off allows the blocked changes again. Only an owner can do this.") : opsTx("필요 없어진 일정이면 끄세요. 기록은 남습니다.", "Switch it off if it is no longer needed. The record stays.");
       return { title: opsTx("처리하기", "Next step"), node: chgActs([{ id: "switch-off", reason: true, label: ["이 일정 끄기", "Switch this off"] }], () => `/api/v1/changes/windows/${encodeURIComponent(w.id)}/switch-off`, hint, () => openChangeLink(w.id)) };
     }
 

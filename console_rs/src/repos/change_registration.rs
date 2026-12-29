@@ -374,6 +374,12 @@ pub async fn window_kind(db: &DbHandle, id: &str) -> Result<Option<String>, Refu
     Ok(found.rows.first().map(|row| cell_str(row, 0)))
 }
 
+/// Ending a freeze lets every change through, so only an owner may do it, as for a single change.
+/// A maintenance entry protects nothing.
+pub fn may_switch_off(kind: &str, actor: &MutationActor) -> Result<(), Refusal> {
+    if kind == "maintenance" || actor.owner { Ok(()) } else { Err((403, "freeze_off_needs_owner")) }
+}
+
 /// Ends a calendar entry early. It stays in the list as switched off.
 pub async fn switch_window_off(
     db: &DbHandle,
