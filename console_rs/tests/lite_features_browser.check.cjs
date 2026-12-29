@@ -108,8 +108,8 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
   // A tab can bring its own menus, so names found on the way join the queue, with the clicks that lead to them.
   // The menus and folds of a tab go before the next tab, because the next tab hides them.
   const isButton = (name) => name.startsWith("BUTTON");
-  const found = await page.evaluate(findSwitches);
-  const queue = [...found.filter((name) => !isButton(name)), ...found.filter(isButton)];
+  const atStart = await page.evaluate(findSwitches);
+  const queue = [...atStart.filter((name) => !isButton(name)), ...atStart.filter(isButton)];
   const pathTo = new Map(queue.map((name) => [name, []]));
   const press = () => page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false);
   for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
