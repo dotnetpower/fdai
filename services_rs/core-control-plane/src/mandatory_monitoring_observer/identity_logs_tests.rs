@@ -407,7 +407,10 @@ fn only_the_known_reports_may_be_asked() {
 #[tokio::test]
 #[ignore = "needs a recording: set FDAI_GRAPH_REPLAY"]
 async fn replay_recorded_graph_answers() {
-    let file = std::fs::read(std::env::var("FDAI_GRAPH_REPLAY").expect("FDAI_GRAPH_REPLAY")).expect("recording");
+    let Ok(path) = std::env::var("FDAI_GRAPH_REPLAY") else {
+        return println!("skipped: FDAI_GRAPH_REPLAY is not set");
+    };
+    let file = std::fs::read(path).expect("recording");
     let recorded: Value = fdai_http_runtime::serde_json::from_slice(&file).expect("json");
     let list = |k: &str| recorded[k].as_array().cloned().unwrap_or_default();
     let src = Arc::new(Tenant::default());

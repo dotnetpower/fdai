@@ -304,7 +304,9 @@ fn an_accepted_request_without_an_end_is_judged_once() {
 #[ignore = "needs recorded events"]
 fn replay_recorded_events() {
     use fdai_domain_core::subscription_security_shield::mandatory_monitoring as engine;
-    let path = std::env::var("FDAI_ACTIVITY_LOG_REPLAY").expect("path");
+    let Ok(path) = std::env::var("FDAI_ACTIVITY_LOG_REPLAY") else {
+        return println!("skipped: FDAI_ACTIVITY_LOG_REPLAY is not set");
+    };
     let events: Vec<Value> = serde_json::from_slice(&std::fs::read(path).expect("file")).expect("json");
     let now = events.iter().map(event_time_ms).max().unwrap_or(0);
     let mut b = ActivityRowBuilder::new(SUB);

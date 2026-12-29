@@ -209,7 +209,9 @@ async fn request_logs_add_refused_calls_that_metrics_do_not_count() {
 #[tokio::test]
 #[ignore = "needs recorded metrics in FDAI_AI_METRICS_REPLAY"]
 async fn replay_recorded_metrics() {
-    let path = std::env::var("FDAI_AI_METRICS_REPLAY").expect("path");
+    let Ok(path) = std::env::var("FDAI_AI_METRICS_REPLAY") else {
+        return println!("skipped: FDAI_AI_METRICS_REPLAY is not set");
+    };
     let recorded: Value = fdai_http_runtime::serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
     let of = |name: &str, q: &str| recorded[name][q].as_f64().unwrap_or(0.0) as u64;
     let mut quarters: Vec<&String> = recorded["TotalTokens"].as_object().unwrap().keys().collect();

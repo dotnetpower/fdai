@@ -209,7 +209,9 @@ mod tests {
     #[tokio::test]
     #[ignore = "needs a database with an inventory"]
     async fn reads_real_assignments() {
-        let url = std::env::var("FDAI_ONTOLOGY_READ_URL").expect("FDAI_ONTOLOGY_READ_URL");
+        let Ok(url) = std::env::var("FDAI_ONTOLOGY_READ_URL") else {
+            return println!("skipped: FDAI_ONTOLOGY_READ_URL is not set");
+        };
         let cfg = fdai_http_runtime::pg_adapter::PgConnectionConfig::from_dsn(&url).expect("url");
         let mut client = PgWireClient::checkout_pooled(&cfg).await.expect("connect");
         let id = std::env::var("FDAI_ONTOLOGY_ACCOUNT").expect("FDAI_ONTOLOGY_ACCOUNT");
