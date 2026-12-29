@@ -217,6 +217,100 @@
     }
 
     #[tokio::test]
+    async fn an_address_with_a_checksum_returns_that_program_or_nothing() {
+        let tmp = std::env::temp_dir().join(format!("fdai-rh-pinned-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&tmp);
+        fs::create_dir_all(&tmp).unwrap();
+        let program = b"ELF-new-program";
+        fs::write(tmp.join("fdai-hub-linux-x86_64"), program).unwrap();
+        let headers = HeaderMap::new();
+        let get = |target: String| {
+            let (tmp, headers) = (tmp.clone(), headers.clone());
+            async move {
+                let resp =
+                    serve_download_from_dir(Some(tmp.as_path()), "fdai-hub", &target, Method::GET, &headers).await;
+                let cache = resp.headers()["cache-control"].to_str().unwrap().to_string();
+                let status = resp.status();
+                let body = fdai_http_runtime::axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
+                (status, cache, body)
+            }
+        };
+        let digest = sha256_hex(program);
+
+        let (status, cache, body) = get(format!("linux-x86_64.sha256-{digest}")).await;
+        assert_eq!((status, body.as_ref()), (StatusCode::OK, program.as_slice()));
+        assert!(cache.contains("immutable"), "{cache}");
+
+        // The program without a checksum changes with a new version, so no cache may keep it.
+        let (status, cache, _) = get("linux-x86_64".into()).await;
+        assert_eq!((status, cache.as_str()), (StatusCode::OK, "no-cache"));
+
+        // The checksum of an earlier version gets no other program, and no cache keeps that answer.
+        let (status, cache, _) = get(format!("linux-x86_64.sha256-{}", "0".repeat(64))).await;
+        assert_eq!((status, cache.as_str()), (StatusCode::NOT_FOUND, "no-store"));
+        let (status, _, _) = get("linux-x86_64.sha256-abc".into()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        let _ = fs::remove_dir_all(&tmp);
+    }
+
+    /// Runs the real install script while the site changes to a new version: the first list is the old one.
+    #[tokio::test]
+    async fn the_install_script_reads_the_list_again_when_a_new_version_goes_live() {
+        use fdai_http_runtime::axum::{extract::Path as P, http::header::HeaderName, routing::get, Router};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        if !matches!(os, "linux") {
+            return;
+        }
+        let program = "#!/bin/sh\necho new\n";
+        let digest = sha256_hex(program.as_bytes());
+        let reads = Arc::new(AtomicUsize::new(0));
+        let (list_reads, new) = (reads.clone(), digest.clone());
+        let wanted = format!("{os}-{arch}.sha256-{digest}");
+        let app = Router::new()
+            .route(
+                "/v1/downloads/checksums.txt",
+                get(move || async move {
+                    let sha = if list_reads.fetch_add(1, Ordering::SeqCst) == 0 { "0".repeat(64) } else { new };
+                    format!("{sha}  fdai-hub-{os}-{arch}\n")
+                }),
+            )
+            .route(
+                "/v1/downloads/fdai-hub/{target}",
+                get(move |P(target): P<String>| async move {
+                    if target == wanted {
+                        Ok(([(HeaderName::from_static("x-fdai-sha256"), digest)], program))
+                    } else {
+                        Err(StatusCode::NOT_FOUND)
+                    }
+                }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+        let srv = tokio::spawn(async move {
+            let _ = fdai_http_runtime::axum::serve(listener, app).await;
+        });
+        let dir = std::env::temp_dir().join(format!("fdai-rh-install-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("install.sh"), render_posix_install_script(&base, "1.2.3", "RELEASE")).unwrap();
+        let out = tokio::process::Command::new("sh")
+            .arg(dir.join("install.sh"))
+            .args(["--tool", "fdai-hub", "--dir"])
+            .arg(dir.join("bin"))
+            .env("FDAI_INSTALL_RETRY_SECS", "0")
+            .env("NO_PROXY", "127.0.0.1")
+            .output()
+            .await
+            .unwrap();
+        srv.abort();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        assert_eq!(fs::read_to_string(dir.join("bin/fdai-hub")).unwrap(), program);
+        assert_eq!(reads.load(Ordering::SeqCst), 2);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
     async fn release_hub_serves_fdai_log_win_exe_and_zip_artifacts() {
         let tmp = std::env::temp_dir().join(format!(
             "fdai-rh-dl-test-{}-{}",

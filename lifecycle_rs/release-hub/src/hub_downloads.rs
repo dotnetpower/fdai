@@ -34,7 +34,11 @@ pub const DEFAULT_PUBLIC_RELEASE_HUB_URL: &str = "https://hub.msfdai.com";
 pub const MAX_DOWNLOAD_ARTIFACT_BYTES: u64 = 256 * 1024 * 1024;
 const MANIFEST_TTL_SECS: u64 = 3600;
 const MAX_CONCURRENT_DOWNLOADS: usize = 16;
-const PUBLIC_DOWNLOAD_MANIFEST_CACHE_CONTROL: &str = "public, max-age=60, stale-while-revalidate=300";
+// What names or serves "the current" program is never kept by a cache. A cached list next to a new program
+// makes the installer refuse the download, and a cache that fetches a program in parts can mix two of them.
+const PUBLIC_DOWNLOAD_MANIFEST_CACHE_CONTROL: &str = "no-cache";
+/// `<target>.sha256-<digest>` serves exactly that program or nothing, so every cache may keep it.
+const PINNED_DIGEST_MARKER: &str = ".sha256-";
 const PUBLIC_IMMUTABLE_ARTIFACT_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 const PUBLIC_STATIC_CSS_CACHE_CONTROL: &str = "public, max-age=3600, stale-while-revalidate=86400";
 const DOWNLOAD_STREAM_CHUNK_BYTES: usize = 64 * 1024;
@@ -569,23 +573,26 @@ trap cleanup_install EXIT
 
 CHECKSUMS_TXT="$TMP_DIR/checksums.txt"
 MANIFEST_SIG="$TMP_DIR/manifest.sig"
-echo "[fdai-install] Fetching signed checksums from ${{HUB_URL}}/v1/downloads/checksums.txt (channel=${{CHANNEL}}, version=${{RELEASE_VERSION}})..."
-curl_fetch "${{HUB_URL}}/v1/downloads/checksums.txt" -o "$CHECKSUMS_TXT"
+fetch_checksums() {{
+  echo "[fdai-install] Fetching signed checksums from ${{HUB_URL}}/v1/downloads/checksums.txt (channel=${{CHANNEL}}, version=${{RELEASE_VERSION}})..."
+  curl_fetch "${{HUB_URL}}/v1/downloads/checksums.txt" -o "$CHECKSUMS_TXT"
 
-if [ -n "$PUBLIC_KEY_PEM" ]; then
-  if ! command -v openssl >/dev/null 2>&1; then
-    echo "[fdai-install] ERROR: openssl is required to verify --public-key Ed25519 signature." >&2
-    exit 1
+  if [ -n "$PUBLIC_KEY_PEM" ]; then
+    if ! command -v openssl >/dev/null 2>&1; then
+      echo "[fdai-install] ERROR: openssl is required to verify --public-key Ed25519 signature." >&2
+      exit 1
+    fi
+    curl_fetch "${{HUB_URL}}/v1/downloads/manifest.sig" -o "$MANIFEST_SIG"
+    awk '$1=="sig_b64:" {{print $2}}' "$MANIFEST_SIG" | openssl base64 -d -A > "$TMP_DIR/sig.bin"
+    awk '$1=="canonical_b64:" {{print $2}}' "$MANIFEST_SIG" | openssl base64 -d -A > "$TMP_DIR/canonical.json"
+    if ! openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY_PEM" -rawin -in "$TMP_DIR/canonical.json" -sigfile "$TMP_DIR/sig.bin" >/dev/null 2>&1; then
+      echo "[fdai-install] ERROR: Ed25519 signature verification failed for ${{HUB_URL}}/v1/downloads/manifest.sig" >&2
+      exit 1
+    fi
+    echo "[fdai-install] Verified Ed25519 Release Hub manifest signature."
   fi
-  curl_fetch "${{HUB_URL}}/v1/downloads/manifest.sig" -o "$MANIFEST_SIG"
-  awk '$1=="sig_b64:" {{print $2}}' "$MANIFEST_SIG" | openssl base64 -d -A > "$TMP_DIR/sig.bin"
-  awk '$1=="canonical_b64:" {{print $2}}' "$MANIFEST_SIG" | openssl base64 -d -A > "$TMP_DIR/canonical.json"
-  if ! openssl pkeyutl -verify -pubin -inkey "$PUBLIC_KEY_PEM" -rawin -in "$TMP_DIR/canonical.json" -sigfile "$TMP_DIR/sig.bin" >/dev/null 2>&1; then
-    echo "[fdai-install] ERROR: Ed25519 signature verification failed for ${{HUB_URL}}/v1/downloads/manifest.sig" >&2
-    exit 1
-  fi
-  echo "[fdai-install] Verified Ed25519 Release Hub manifest signature."
-fi
+}}
+fetch_checksums
 
 verify_sha256() {{
   file_path="$1"
@@ -606,21 +613,30 @@ verify_sha256() {{
 
 for tool in $TOOLS; do
   artifact="${{tool}}-${{TARGET}}"
-  manifest_sha="$(awk -v a="$artifact" '$2 == a {{print $1; exit}}' "$CHECKSUMS_TXT")"
-  if [ -z "$manifest_sha" ]; then
-    echo "[fdai-install] ERROR: Prebuilt binary ${{artifact}} is not yet published on ${{HUB_URL}} (/v1/downloads/checksums.txt)." >&2
-    echo "[fdai-install] Run from source instead:" >&2
-    echo "  git clone https://github.com/dotnetpower/fdai.git && cd fdai && make lifecycle-hub-up" >&2
-    exit 1
-  fi
-  url="${{HUB_URL}}/v1/downloads/${{tool}}/${{TARGET}}"
   out="$TMP_DIR/${{tool}}"
   hdr="$TMP_DIR/${{tool}}.headers"
-  echo "[fdai-install] Downloading ${{artifact}}..."
-  if ! curl_fetch -D "$hdr" "$url" -o "$out"; then
-    echo "[fdai-install] ERROR: Binary ${{artifact}} failed to download from ${{HUB_URL}}." >&2
-    exit 1
-  fi
+  attempt=1
+  while :; do
+    manifest_sha="$(awk -v a="$artifact" '$2 == a {{print $1; exit}}' "$CHECKSUMS_TXT")"
+    if [ -z "$manifest_sha" ]; then
+      echo "[fdai-install] ERROR: Prebuilt binary ${{artifact}} is not yet published on ${{HUB_URL}} (/v1/downloads/checksums.txt)." >&2
+      echo "[fdai-install] Run from source instead:" >&2
+      echo "  git clone https://github.com/dotnetpower/fdai.git && cd fdai && make lifecycle-hub-up" >&2
+      exit 1
+    fi
+    # The address holds the checksum, so it can only return the program of this list.
+    url="${{HUB_URL}}/v1/downloads/${{tool}}/${{TARGET}}.sha256-${{manifest_sha}}"
+    echo "[fdai-install] Downloading ${{artifact}}..."
+    if curl_fetch -D "$hdr" "$url" -o "$out"; then break; fi
+    if [ "$attempt" -ge 6 ]; then
+      echo "[fdai-install] ERROR: Binary ${{artifact}} failed to download from ${{HUB_URL}}." >&2
+      exit 1
+    fi
+    echo "[fdai-install] The download did not work. A new version may be going live. Trying again in ${{FDAI_INSTALL_RETRY_SECS:-10}} seconds (${{attempt}} of 5)..." >&2
+    sleep "${{FDAI_INSTALL_RETRY_SECS:-10}}"
+    attempt=$((attempt + 1))
+    fetch_checksums
+  done
   header_sha="$(awk 'tolower($1)=="x-fdai-sha256:" {{gsub("\r",""); print $2}}' "$hdr" | head -n 1)"
   if [ -z "$header_sha" ]; then
     echo "[fdai-install] ERROR: Missing X-FDAI-SHA256 verification header from Release Hub." >&2
@@ -1028,12 +1044,22 @@ if ($BaseUrl -notmatch "^https://" -and $BaseUrl -notmatch "^http://(127\.0\.0\.
 $Target = "windows-x86_64"
 $ArtifactKey = "$Tool-$Target"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-$ChecksumsText = (Invoke-WebRequest -Uri "$BaseUrl/v1/downloads/checksums.txt" -UseBasicParsing).Content
-$ExpectedLine = ($ChecksumsText -split "`r?`n") | Where-Object {{ $_ -match ("^[0-9a-fA-F]{{64}}\s+" + [regex]::Escape($ArtifactKey) + "\s*$") }} | Select-Object -First 1
-if (-not $ExpectedLine) {{ throw "Prebuilt binary $ArtifactKey is not yet published on $BaseUrl (/v1/downloads/checksums.txt)" }}
-$ExpectedHash = ($ExpectedLine.Trim() -split "\s+")[0].ToLowerInvariant()
-$DownloadUrl = "$BaseUrl/v1/downloads/$Tool/$Target"
-$HeadResp = Invoke-WebRequest -Uri $DownloadUrl -Method Head -UseBasicParsing
+$HeadResp = $null
+for ($Attempt = 1; -not $HeadResp; $Attempt++) {{
+  $ChecksumsText = (Invoke-WebRequest -Uri "$BaseUrl/v1/downloads/checksums.txt" -UseBasicParsing).Content
+  $ExpectedLine = ($ChecksumsText -split "`r?`n") | Where-Object {{ $_ -match ("^[0-9a-fA-F]{{64}}\s+" + [regex]::Escape($ArtifactKey) + "\s*$") }} | Select-Object -First 1
+  if (-not $ExpectedLine) {{ throw "Prebuilt binary $ArtifactKey is not yet published on $BaseUrl (/v1/downloads/checksums.txt)" }}
+  $ExpectedHash = ($ExpectedLine.Trim() -split "\s+")[0].ToLowerInvariant()
+  # The address holds the checksum, so it can only return the program of this list.
+  $DownloadUrl = "$BaseUrl/v1/downloads/$Tool/$Target.sha256-$ExpectedHash"
+  try {{
+    $HeadResp = Invoke-WebRequest -Uri $DownloadUrl -Method Head -UseBasicParsing
+  }} catch {{
+    if ($Attempt -ge 6) {{ throw }}
+    Write-Host "The download did not work. A new version may be going live. Trying again in 10 seconds ($Attempt of 5)..."
+    Start-Sleep -Seconds 10
+  }}
+}}
 $HeaderRaw = $HeadResp.Headers["X-FDAI-SHA256"]
 if (-not $HeaderRaw) {{ $HeaderRaw = $HeadResp.Headers["x-fdai-sha256"] }}
 $HeaderHash = (($HeaderRaw | Select-Object -First 1) -as [string])
@@ -1249,6 +1275,18 @@ async fn handle_downloads_checksums(
     )
 }
 
+/// Splits `<target>.sha256-<digest>`. A target without a digest means the current program.
+fn split_pinned_digest(target: &str) -> Result<(&str, Option<&str>), &'static str> {
+    let Some((base, digest)) = target.split_once(PINNED_DIGEST_MARKER) else {
+        return Ok((target, None));
+    };
+    if digest.len() == 64 && digest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
+        Ok((base, Some(digest)))
+    } else {
+        Err("invalid_download_digest")
+    }
+}
+
 async fn serve_download_from_dir(
     bin_dir: Option<&Path>,
     tool: &str,
@@ -1271,9 +1309,13 @@ async fn serve_download_from_dir(
             );
         }
     };
-    let (valid_target, requested_version, explicit_version) =
-        match resolve_target_from_slug_or_filename(bin_dir, valid_tool, target) {
-            Ok(triple) => triple,
+    let resolved = split_pinned_digest(target).and_then(|(base, pinned)| {
+        resolve_target_from_slug_or_filename(bin_dir, valid_tool, base)
+            .map(|(target, version, explicit)| (target, version, explicit, pinned))
+    });
+    let (valid_target, requested_version, explicit_version, pinned_digest) =
+        match resolved {
+            Ok(resolved) => resolved,
             Err(code) => {
                 return json_resp(
                     StatusCode::BAD_REQUEST,
@@ -1325,8 +1367,21 @@ async fn serve_download_from_dir(
             false,
         );
     };
+    if pinned_digest.is_some_and(|pinned| pinned != digest) {
+        return json_resp(
+            StatusCode::NOT_FOUND,
+            &json!({
+                "error": "download_digest_not_current",
+                "tool": valid_tool,
+                "target": valid_target,
+                "hint": "Read /v1/downloads/checksums.txt again. A new version was published."
+            }),
+            &[],
+            false,
+        );
+    }
     let etag = format!("\"sha256:{digest}\"");
-    let cache_control = if explicit_version {
+    let cache_control = if explicit_version || pinned_digest.is_some() {
         PUBLIC_IMMUTABLE_ARTIFACT_CACHE_CONTROL
     } else {
         PUBLIC_DOWNLOAD_MANIFEST_CACHE_CONTROL
