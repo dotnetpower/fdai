@@ -326,6 +326,7 @@ fn source_text(source: &str) -> (&str, &str) {
         "la_aoai_15m" => ("request logs of Azure OpenAI", "Azure OpenAI 요청 기록"),
         "metrics_ai_accounts" => ("use of AI accounts in Azure metrics", "Azure 메트릭의 AI 계정 사용량"),
         "la_firewall_15m" => ("firewall logs in Log Analytics", "Log Analytics의 방화벽 로그"),
+        "flow_log_storage" => ("network flow logs in Storage", "Storage의 네트워크 흐름 로그"),
         "egress_paths" => ("ways to the internet", "인터넷으로 나가는 경로"),
         "arg_ai_accounts" => ("the list of AI accounts", "AI 계정 목록"),
         other => (other, other),

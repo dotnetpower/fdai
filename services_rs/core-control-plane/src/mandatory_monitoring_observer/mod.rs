@@ -60,6 +60,7 @@ pub mod baselines;
 pub mod collectors;
 mod dispatch_log;
 mod identity_logs;
+mod flow_log_blobs;
 mod network_egress;
 pub mod lanes;
 pub mod persistence;
@@ -409,6 +410,7 @@ pub struct MandatoryMonitoringObserverState {
     known_settings: Arc<RwLock<resource_settings::KnownSettings>>,
     /// Ways from each network to the internet, and which machines they led over.
     egress_state: Arc<RwLock<network_egress::EgressPathState>>,
+    flow_logs: Arc<flow_log_blobs::FlowLogReader>,
     /// The baseline lane counted the tables itself; the counts of the log observer cover a shorter time.
     table_health_measured: Arc<std::sync::atomic::AtomicBool>,
     lane_locks: Arc<[tokio::sync::Mutex<()>; 4]>,
@@ -498,6 +500,7 @@ impl MandatoryMonitoringObserverState {
             stopped_since: Arc::default(),
             known_settings: Arc::default(),
             egress_state: Arc::default(),
+            flow_logs: Arc::default(),
             table_health_measured: Arc::default(),
             lane_locks: Arc::new([
                 tokio::sync::Mutex::new(()),

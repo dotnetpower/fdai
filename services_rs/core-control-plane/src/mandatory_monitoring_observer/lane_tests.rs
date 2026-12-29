@@ -37,6 +37,8 @@ struct MockSource {
     la_ws_fail: Mutex<BTreeMap<String, String>>,
     /// ARM GET responses keyed by path prefix (default `{"value": []}`).
     arm: Mutex<BTreeMap<String, Result<Value, String>>>,
+    /// Flow logs that only a storage account has.
+    flow_files: super::flow_log_blobs::tests::Storage,
 }
 
 impl MockSource {
@@ -61,6 +63,12 @@ impl MockSource {
 }
 
 impl MandatoryTelemetrySource for MockSource {
+    fn storage_get<'a>(&'a self, account: &'a str, path: &'a str, range: Option<(u64, u64)>) -> SourceFuture<'a, Vec<u8>> {
+        self.flow_files.storage_get(account, path, range)
+    }
+    fn microsoft_addresses<'a>(&'a self, s: &'a str, l: &'a str) -> SourceFuture<'a, super::flow_log_blobs::AddressRanges> {
+        self.flow_files.microsoft_addresses(s, l)
+    }
     fn query_resource_graph<'a>(&'a self, _s: &'a [String], kql: &'a str) -> SourceFuture<'a, Vec<Value>> {
         self.calls.lock().unwrap().push(String::from("arg"));
         let r = self.arg.lock().unwrap().get(kql).cloned().unwrap_or(Ok(Vec::new()));

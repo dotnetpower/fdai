@@ -688,7 +688,7 @@ pub fn la_source_affected_controls(source: &str) -> &'static [&'static str] {
         "la_keyvault_15m" => &["fdai.mon.ex-09"],
         "la_aoai_15m" | "metrics_ai_accounts" | "arg_ai_accounts" => &["fdai.mon.ex-10"],
         "la_egress_15m" | "la_egress_seen_15m" | "la_firewall_15m" | "la_azure_egress_15m" | "egress_paths" | "arg_egress_subnets"
-        | "arg_egress_routes" | "arg_egress_hops" | "arg_flow_logs" | "arg_own_services" | "arg_own_addresses" => &["fdai.mon.ex-04"],
+        | "arg_egress_routes" | "arg_egress_hops" | "arg_flow_logs" | "flow_log_storage" | "arg_own_services" | "arg_own_addresses" => &["fdai.mon.ex-04"],
         _ => &[],
     }
 }
