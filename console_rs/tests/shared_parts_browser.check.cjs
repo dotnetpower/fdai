@@ -10,6 +10,7 @@ const { drawerProblems } = require("./drawer_contract.cjs");
 const SAMPLES = "/labs/components-overview";
 const COVERAGE = "/operations/detection-readiness";
 const ROWS = "#sharedPartsSamples .fp-split .fp-row";
+const TITLES = ".ov-dr-sec-title, .drawer-tech-details > summary > span:first-child";
 const THREATS = {
   entries: [
     { trend_id: "T01", coverage_state: "blindspot_unknown", evidence_source: "unobserved", freshness_lag_secs: 160, observed_assets: 0, total_assets: 0, ownership_layer: "native_control_plane", subscription_id: "00000000-0000-4000-8000-000000000001" },
@@ -67,13 +68,20 @@ async function main() {
 
   const open = (page) => page.evaluate(() => !document.getElementById("fdaiDrawerBackdrop").hidden);
   const drawer = (page) => page.locator("#fdaiDrawerPanel");
-  const titles = (page) => drawer(page).locator(".ov-dr-sec-title, .drawer-tech-details > summary > span:first-child").allInnerTexts();
+  const titles = (page) => drawer(page).locator(TITLES).allInnerTexts();
 
   await Promise.all([
     scene("details arrive later", SAMPLES, {}, async (page, check) => {
-      await page.locator(ROWS).first().click();
-      check("a skeleton shows while loading", await drawer(page).locator(".fp-loading").isVisible());
-      check("known facts show at once", (await titles(page)).join(">") === "요약>대상>판단 근거>지금 할 일>추적 정보", await titles(page));
+      // Click and read in one step: on a busy computer the details arrive before a second request to the page.
+      const first = await page.evaluate(([rows, heads]) => {
+        const row = document.querySelector(rows);
+        row.focus();
+        row.click();
+        const panel = document.getElementById("fdaiDrawerPanel");
+        return { loading: Boolean(panel.querySelector(".fp-loading")?.checkVisibility()), titles: [...panel.querySelectorAll(heads)].map((e) => e.innerText) };
+      }, [ROWS, TITLES]);
+      check("a skeleton shows while loading", first.loading);
+      check("known facts show at once", first.titles.join(">") === "요약>대상>판단 근거>지금 할 일>추적 정보", first.titles);
       const problems = await drawerProblems(page, { needsNext: true });
       check("a complete panel", problems.length === 0, problems);
       check("the reading order", (await titles(page)).join(">") === "요약>대상>내용>처리 과정>지금 할 일>추적 정보", await titles(page));
@@ -119,8 +127,7 @@ async function main() {
     }),
     scene("busy button", SAMPLES, {}, async (page, check) => {
       const btn = page.locator("#sharedPartsSamples").getByRole("button", { name: "승인", exact: true });
-      await btn.click();
-      check("shows that it works", (await btn.getAttribute("aria-busy")) === "true");
+      check("shows that it works", await btn.evaluate((b) => { b.click(); return b.getAttribute("aria-busy") === "true"; }));
       await page.waitForTimeout(1100);
       check("comes back", (await btn.getAttribute("aria-busy")) === null);
     }),

@@ -181,18 +181,23 @@ async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, a
   // The screens with the most controls first, so no long one is left for the end.
   const queue = [...screens].sort((a, b) => Object.keys(list[b] || {}).length - Object.keys(list[a] || {}).length);
   const now = {};
+  const read = (screen) => {
+    const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic);
+    // A screen that reloads itself in the middle of a step is read again from the start.
+    return once().catch(once);
+  };
   await Promise.all(Array.from({ length: PARALLEL }, async () => {
     while (queue.length) {
       const screen = queue.shift();
-      const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic);
-      // A screen that reloads itself in the middle of a step is read again from the start.
-      const read = () => once().catch(once);
-      const seen = new Set(await read());
-      // What a busy computer drew too late is looked for once more before it counts as missing.
-      if (Object.keys(list[screen] || {}).some((f) => !list[screen][f] && !seen.has(f))) (await read()).forEach((f) => seen.add(f));
-      now[screen] = [...seen].sort();
+      now[screen] = await read(screen);
     }
   }));
+  // What a busy computer drew too late is looked for once more, with no other screen open, before it counts as missing.
+  for (const screen of screens) {
+    if (Object.keys(list[screen] || {}).some((f) => !list[screen][f] && !now[screen].includes(f))) {
+      now[screen] = [...new Set([...now[screen], ...(await read(screen))])].sort();
+    }
+  }
   for (const domain of new Set(screens.map((s) => s.split("/")[1]))) now[`/${domain}`] = [...(now[`/${domain}`] || []), ...parametersOf(`/${domain}`)];
   await browser.close();
   server.closeAllConnections();
