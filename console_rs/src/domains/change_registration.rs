@@ -24,6 +24,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/v1/changes/requests/register", post(register_request))
         .route("/api/v1/changes/requests/{id}/{step}", post(take_step))
         .route("/api/v1/changes/windows/register", post(register_window))
+        .route("/api/v1/changes/alerts", post(choose_alerts))
         .route("/api/v1/changes/windows/{id}/switch-off", post(switch_window_off))
 }
 
@@ -31,6 +32,11 @@ pub fn router() -> Router<AppState> {
 struct Reason {
     #[serde(default)]
     reason: String,
+}
+
+#[derive(Debug, Deserialize)]
+struct AlertChoice {
+    mode: String,
 }
 
 fn answer(result: Result<serde_json::Value, Refusal>) -> Response {
@@ -102,7 +108,7 @@ async fn take_step(
     answer(saved.await)
 }
 
-/// Ending a freeze takes a protection away, so it is a decision. A maintenance entry protects nothing.
+/// Ending a freeze takes a protection away, so an owner decides it. A maintenance entry protects nothing.
 async fn switch_window_off(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -118,7 +124,21 @@ async fn switch_window_off(
         if kind != "maintenance" {
             actor = person(&state, &headers, true).await?;
         }
+        registration::may_switch_off(&kind, &actor)?;
         registration::switch_window_off(&state.db, &id, &body.reason, &actor, now_ms()).await
+    };
+    answer(saved.await)
+}
+
+/// Fewer messages reach everybody, so it is a decision like the others.
+async fn choose_alerts(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(choice): Json<AlertChoice>,
+) -> Response {
+    let saved = async {
+        let actor = person(&state, &headers, true).await?;
+        registration::choose_change_alerts(&state.db, &choice.mode, &actor, now_ms()).await
     };
     answer(saved.await)
 }

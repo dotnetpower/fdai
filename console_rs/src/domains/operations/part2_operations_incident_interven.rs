@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use fdai_domain_core::change_freeze::ADMINISTRATOR;
 use fdai_http_runtime::incident_interventions::{
     Intervention, InterventionError, InterventionOutcome, RequestedAction,
 };
@@ -822,8 +823,8 @@ pub(super) async fn api_operations_hil_decision(
     if upstream_did_not_record && state.db.mutations_allowed() {
         let policy = crate::mutation_auth::MutationAuthPolicy::deciding_approver();
         let verified =
-            crate::mutation_auth::verify_mutation_auth(&headers, state.db.is_configured(), policy).await;
-        let actor = match verified {
+            crate::mutation_auth::verify_mutation_actor(&headers, state.db.is_configured(), policy).await;
+        let person = match verified {
             Ok(a) => a,
             Err((status, code)) => {
                 return json_no_store_response(
@@ -850,7 +851,12 @@ pub(super) async fn api_operations_hil_decision(
                 );
             }
         };
-        if decision == "approve" && ops_repo::is_own_request(&state.db, approval_id, &actor).await {
+        let actor = person.id.clone();
+        let own = decision == "approve" && ops_repo::is_own_request(&state.db, approval_id, &actor).await;
+        let frozen = decision == "approve"
+            && !person.owner
+            && ops_repo::needs_an_administrator(&state.db, approval_id).await;
+        if own || frozen {
             return json_no_store_response(
                 StatusCode::FORBIDDEN,
                 json!({
@@ -866,8 +872,12 @@ pub(super) async fn api_operations_hil_decision(
                     "observed_unix_ms": now_unix_ms(),
                     "approval_id": approval_id,
                     "decision": decision,
-                    "error": "own_request",
-                    "message": "Another person than the one who asked must approve."
+                    "error": if own { "own_request" } else { "freeze_needs_administrator" },
+                    "message": if own {
+                        "Another person than the one who asked must approve."
+                    } else {
+                        "A freeze period is active for this resource, so an administrator must approve."
+                    }
                 }),
             );
         }
@@ -878,6 +888,9 @@ pub(super) async fn api_operations_hil_decision(
             "decision": decision,
             "reason": reason,
             "actor": actor,
+            "actor_name": person.name,
+            // The agents let a change through a freeze only with the answer of an owner.
+            "actor_role": if person.owner { ADMINISTRATOR } else { "approver" },
             "approver_executor_separated": true,
             "silence_denies": true,
             "idempotency_key": idem,

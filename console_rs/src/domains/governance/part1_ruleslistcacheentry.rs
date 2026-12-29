@@ -564,7 +564,7 @@ pub(super) fn mutation_idempotency_key(headers: &HeaderMap, prefix: &str) -> Str
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_GOVERNANCE;
 
-pub(super) const PANELS: [&str; 15] = [
+pub(super) const PANELS: [&str; 13] = [
     "rules",
     "trust-routing",
     "ontology",
@@ -576,9 +576,7 @@ pub(super) const PANELS: [&str; 15] = [
     "workflow-builder",
     "automation-blueprints",
     "knowledge",
-    "github",
-    "gitlab",
-    "azure-devops",
+    "repositories",
     "documents",
 ];
 

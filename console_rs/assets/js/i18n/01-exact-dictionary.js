@@ -788,9 +788,7 @@
     ["규칙, 지난 사례, AI 중 무엇으로 판단했는지와 그 결과를 봅니다", "Whether rules, past cases or AI made each judgment, and what came of it."],
     ["자동화 편집기", "Workflow Builder"],
     ["지식 관리", "Knowledge"],
-    ["GitHub 연동", "GitHub Integration"],
-    ["GitLab 연동", "GitLab Integration"],
-    ["Azure DevOps 연동", "Azure DevOps Integration"],
+    ["코드 저장소", "Code Repositories"],
     ["운영 문서", "Operational Documents"],
 
     ["감사 · 이력", "Evidence & Audit"],

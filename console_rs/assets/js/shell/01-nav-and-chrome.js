@@ -132,9 +132,7 @@
         { id: "change-policies", label: "변경 정책 · 표준 카탈로그", sub: true },
         { id: "workflow-builder", label: "자동화 편집기" },
         { id: "knowledge", label: "지식 관리" },
-        { id: "github", label: "GitHub 연동", sub: true },
-        { id: "gitlab", label: "GitLab 연동", sub: true },
-        { id: "azure-devops", label: "Azure DevOps 연동", sub: true },
+        { id: "repositories", label: "코드 저장소", sub: true },
         { id: "documents", label: "운영 문서", sub: true }
       ]
     },

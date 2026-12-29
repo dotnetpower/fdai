@@ -20,7 +20,9 @@
       own_request: ["내가 등록한 요청은 내가 승인할 수 없습니다. 다른 승인자에게 부탁하세요.", "You cannot approve your own request. Ask another approver."],
       already_approved_by_you: ["이미 승인했습니다. 다른 승인자가 한 명 더 필요합니다.", "You already approved it. One more approver is needed."],
       not_your_request: ["요청을 등록한 사람만 취소할 수 있습니다.", "Only the person who registered it can withdraw it."],
-      freeze_in_the_way: ["동결 기간과 겹쳐 진행할 수 없습니다.", "It runs into a freeze, so it cannot go on."],
+      freeze_needs_owner: ["동결 기간과 겹칩니다. 소유자 한 명이 승인해야 합니다.", "It runs into a freeze. One owner has to approve it."],
+      freeze_off_needs_owner: ["동결 일정은 소유자만 끌 수 있습니다.", "Only an owner can switch a freeze off."],
+      freeze_in_the_way: ["승인한 뒤에 등록된 동결 기간과 겹칩니다. 요청을 취소하고 다시 등록해 소유자 승인을 받으세요.", "It runs into a freeze that was registered after the approval. Withdraw it and register it again, so that an owner can approve it."],
       other_change_in_the_way: ["같은 시간에 같은 대상을 바꾸는 승인된 요청이 있습니다.", "Another approved request changes the same target at the same time."],
       too_early: ["아직 예정 시각이 되지 않았습니다.", "The planned time has not come yet."],
       state_moved_on: ["그 사이 상태가 바뀌었습니다. 지금 상태를 확인하고 다시 시도하세요.", "The state has changed in the meantime. Check it and try again."],
@@ -69,7 +71,7 @@
     function chgRefusal(status, code) {
       if (CHG_REFUSALS[code]) return opsTx(...CHG_REFUSALS[code]);
       if (status === 401) return opsTx("로그인한 사람을 확인하지 못했습니다. 다시 로그인하세요.", "Your sign-in could not be confirmed. Sign in again.");
-      if (status === 403) return opsTx("이 작업을 할 권한이 없습니다. 승인과 거절은 승인자나 소유자만 할 수 있습니다.", "You are not allowed to do this. Only an approver or an owner can approve or reject.");
+      if (status === 403) return opsTx("이 작업을 할 권한이 없습니다. 승인자나 소유자만 할 수 있습니다.", "You are not allowed to do this. Only an approver or an owner can.");
       return opsTx("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "It was not saved. Try again in a moment.");
     }
     /** Sends one step. Returns the answer, or throws an error that a person can read. */
@@ -184,7 +186,7 @@
           chgField(opsTx("대상 리소스", "Target resource"), chgTargetInput(form, opsTx("이름으로 검색해 고르세요", "Search by name and pick one"), recheck), opsTx("리소스 그룹을 고르면 그 안의 리소스가 모두 대상입니다.", "A resource group includes everything in it.")),
           domEl("div", { className: "chg-form-row" },
             chgField(opsTx("변경 유형", "Type"), chgSelect(form, "type", ["normal", "standard", "emergency"].map((k) => [k, opsTx(...CHG_TYPE_TEXT[k])]), redraw),
-              form.type === "emergency" ? opsTx("장애를 고치기 위한 변경입니다. 승인자 두 명이 필요합니다.", "To fix an incident. Two approvers are needed.") : opsTx(...CHG_TYPE_SAY[form.type])),
+              form.type === "emergency" ? opsTx("장애를 고치기 위한 변경입니다. 승인자 두 명이 필요하고, 동결 기간에는 소유자 한 명이면 됩니다.", "To fix an incident. Two approvers are needed, or one owner during a freeze.") : opsTx(...CHG_TYPE_SAY[form.type])),
             chgField(opsTx("위험도", "Risk"), chgSelect(form, "risk", ["A1", "A2", "A3"].map((k) => [k, opsTx(...CHG_RISK_TEXT[k])])), opsTx("A4 등급은 항상 거부되므로 등록할 수 없습니다.", "A4 is always denied, so it cannot be registered."))),
           standard ? chgField(opsTx("미리 정한 절차", "Prepared procedure"),
             chgSelect(form, "template", [["", opsTx("절차를 고르세요", "Choose a procedure")], ...(chgProcedures || []).map((t) => [t.template_id, CHG_PROCEDURES[t.template_id] ? opsTx(...CHG_PROCEDURES[t.template_id]) : t.title || t.template_id])], redraw),
@@ -218,7 +220,7 @@
           chgField(opsTx("종류", "Kind"), chgSelect(form, "kind", Object.entries(CHG_WINDOW_KINDS).map(([k, v]) => [k, opsTx(...v.label)]), () => { form.emergency = form.kind !== "blackout"; redraw(); }), opsTx(...kind.say)),
           chgField(opsTx("대상", "Target"), chgTargetInput(form, opsTx("비워 두면 모든 대상", "Leave empty for every target"), recheck), opsTx("리소스 그룹을 고르면 그 안의 리소스에도 적용됩니다.", "A resource group includes everything in it.")),
           chgPeriodFields(form, recheck),
-          kind.blocks ? domEl("label", { className: "chg-form-check" }, allow, domEl("span", { text: opsTx("긴급 변경은 이 기간에도 할 수 있음", "Emergency changes are still possible") })) : null,
+          kind.blocks ? domEl("label", { className: "chg-form-check" }, allow, domEl("span", { text: opsTx("긴급 변경은 승인자 두 명으로도 진행", "Two approvers can also pass an emergency change") })) : null,
         ].filter(Boolean),
         check: () => {
           const pattern = form.targetId || form.target ? `${form.targetId || form.target}/*` : "*";
@@ -251,7 +253,7 @@
     function chgHistory(item) {
       const all = Array.isArray(item.records) ? item.records : [];
       return all.map((r, i) => ({
-        title: `${CHG_DID[r.action] ? opsTx(...CHG_DID[r.action]) : r.action} · ${r.actor || opsTx("이름 없음", "No name")}`,
+        title: `${r.let_through?.length ? opsTx("동결 기간 통과 ", "Through the freeze: ") : ""}${CHG_DID[r.action] ? opsTx(...CHG_DID[r.action]) : r.action} · ${r.actor || opsTx("이름 없음", "No name")}`,
         text: r.reason || "",
         time: r.at_ms ? formatEventClockWithDate(Number(r.at_ms)) : "",
         current: i === all.length - 1,
@@ -283,14 +285,73 @@
     function chgRequestActs(r) {
       const steps = CHG_STEPS[r.state];
       if (!steps) return null;
-      return { title: opsTx("처리하기", "Next step"), node: chgActs(steps, (step) => `/api/v1/changes/requests/${encodeURIComponent(r.id)}/${step}`, opsTx(...CHG_STEP_HINT[r.state]), () => openChangeLink(r.id)) };
+      const held = r.state === "pending_approval" && chgBlocks(r, chgRows("windows")).length;
+      return { title: opsTx("처리하기", "Next step"), node: chgActs(steps, (step) => `/api/v1/changes/requests/${encodeURIComponent(r.id)}/${step}`, held ? opsTx("동결 기간과 겹쳐 소유자 한 명이 승인해야 합니다. 등록한 사람은 자기 요청을 승인할 수 없습니다.", "It runs into a freeze, so one owner has to approve it. Nobody can approve their own request.") : opsTx(...CHG_STEP_HINT[r.state]), () => openChangeLink(r.id)) };
     }
     function chgWindowActs(w) {
       if (!["now", "next"].includes(chgWindowPhase(w))) return null;
-      const hint = w.kindView.blocks ? opsTx("일정을 끄면 막혀 있던 변경을 다시 할 수 있습니다. 승인자나 소유자만 끌 수 있습니다.", "Switching it off allows the blocked changes again. Only an approver or an owner can do this.") : opsTx("필요 없어진 일정이면 끄세요. 기록은 남습니다.", "Switch it off if it is no longer needed. The record stays.");
+      const hint = w.kindView.blocks ? opsTx("일정을 끄면 막혀 있던 변경을 다시 할 수 있습니다. 소유자만 끌 수 있습니다.", "Switching it off allows the blocked changes again. Only an owner can do this.") : opsTx("필요 없어진 일정이면 끄세요. 기록은 남습니다.", "Switch it off if it is no longer needed. The record stays.");
       return { title: opsTx("처리하기", "Next step"), node: chgActs([{ id: "switch-off", reason: true, label: ["이 일정 끄기", "Switch this off"] }], () => `/api/v1/changes/windows/${encodeURIComponent(w.id)}/switch-off`, hint, () => openChangeLink(w.id)) };
     }
 
     document.getElementById("chgRequestFormBtn")?.addEventListener("click", () => chgToggleForm("request"));
     document.getElementById("chgWindowFormBtn")?.addEventListener("click", () => chgToggleForm("window"));
     ["fdai:locale-change", "fdai:i18n-ready", "fdai:timezone-change"].forEach((name) => window.addEventListener(name, () => { chgDrawForm("request"); chgDrawForm("window"); }));
+
+    /* ---- messages about changes without a request ----
+       Only the messages change. Every change is found and listed whatever is chosen. */
+    const CHG_ALERT_MODES = {
+      hourly: ["1시간마다 묶어서", "Together, once an hour"], daily: ["하루에 한 번", "Together, once a day"],
+      instant: ["바로 받기", "Right away"], off: ["알림 끄기", "Off"],
+    };
+    let chgAlertSaid = "";
+    let chgAlertSaving = false;
+    function chgAlertText(alerts) {
+      const text = {
+        hourly: opsTx("바뀐 리소스가 여러 개여도 1시간에 한 번만, 한 건으로 묶어 알립니다.", "However many resources change, one message leaves at most once an hour."),
+        daily: opsTx("하루 동안 바뀐 리소스를 한 건으로 묶어 알립니다.", "One message a day covers all changed resources."),
+        instant: opsTx("바뀐 리소스마다 바로 알립니다. 한꺼번에 4개 이상 바뀌면 한 건으로 묶습니다.", "Each changed resource sends a message. More than three at once leave as one."),
+        off: opsTx("알림이 꺼져 있습니다. 바뀐 리소스는 계속 찾아서 아래에 기록합니다.", "Messages are off. Changed resources are still found and listed below."),
+      }[alerts.mode];
+      const who = alerts.by && alerts.at_ms ? opsTx(`정한 사람 ${alerts.by}, ${chgShort(alerts.at_ms)}.`, `Chosen by ${alerts.by}, ${chgShort(alerts.at_ms)}.`) : opsTx("기본값입니다.", "This is the default.");
+      const last = alerts.mode !== "off" && Date.parse(alerts.last_sent_at || "") ? opsTx(`마지막 알림 ${chgShort(Date.parse(alerts.last_sent_at))}.`, `Last message ${chgShort(Date.parse(alerts.last_sent_at))}.`) : "";
+      return [text, who, last].filter(Boolean).join(" ");
+    }
+    function chgDrawAlertChoice() {
+      const host = document.getElementById("chgAlertChoice");
+      if (!host) return;
+      host.hidden = !chgAlerts;
+      if (!chgAlerts) return;
+      const held = host.contains(document.activeElement) ? document.activeElement.getAttribute("data-chg-alerts") : "";
+      const said = domEl("p", { className: "chg-form-said", attrs: { role: "alert" }, text: chgAlertSaid });
+      said.hidden = !chgAlertSaid;
+      host.classList.toggle("is-muted", chgAlerts.mode === "off");
+      host.replaceChildren(
+        domEl("strong", { text: opsTx("알림 받는 방법", "How to be told") }),
+        domEl("div", { className: "fp-chips", attrs: { role: "group", "aria-label": opsTx("알림 받는 방법", "How to be told") } }, ...Object.entries(CHG_ALERT_MODES).map(([mode, text]) => {
+          const chip = domEl("button", { className: "fp-chip", attrs: { type: "button", "aria-pressed": String(chgAlerts.mode === mode), "data-chg-alerts": mode, "data-action-surface": "none" }, text: opsTx(...text) });
+          chip.addEventListener("click", () => chgChooseAlerts(mode));
+          return chip;
+        })),
+        domEl("p", { className: "chg-alert-note", attrs: { role: "status" }, text: chgAlertText(chgAlerts) }),
+        domEl("p", { className: "chg-alert-note", text: opsTx("보안 위험이 큰 변경 알림은 따로 오며, 여기서 바꿔도 그대로입니다.", "Alerts about changes that are a security risk are separate and stay as they are.") }),
+        said
+      );
+      if (held) host.querySelector(`[data-chg-alerts="${held}"]`)?.focus();
+    }
+    async function chgChooseAlerts(mode) {
+      if (chgAlertSaving || chgAlerts?.mode === mode) return;
+      const before = chgAlerts;
+      chgAlertSaving = true;
+      chgAlertSaid = "";
+      chgAlerts = { ...before, mode, by: "", at_ms: 0 };
+      renderChangeCalendar();
+      try {
+        chgAlerts = { ...before, ...(await chgSend("/api/v1/changes/alerts", { mode })) };
+      } catch (err) {
+        chgAlerts = before;
+        chgAlertSaid = err.message;
+      }
+      chgAlertSaving = false;
+      renderChangeCalendar();
+    }

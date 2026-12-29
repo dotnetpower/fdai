@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use fdai_contracts::change_management::{ChangeRequestContract, ChangeWindowContract};
 use fdai_contracts::digest::sha256_hex_raw;
+use fdai_domain_core::change_alerts::{
+    ChangeAlertMode, CHANGE_ALERT_SETTINGS_KEY, CHANGE_ALERT_STATE_KEY,
+};
 use fdai_domain_core::change_management::{
     detect_change_conflicts, evaluate_five_change_gates, find_blocking_freeze_windows,
     is_valid_change_transition, ChangeGateInputs,
@@ -371,6 +374,12 @@ pub async fn window_kind(db: &DbHandle, id: &str) -> Result<Option<String>, Refu
     Ok(found.rows.first().map(|row| cell_str(row, 0)))
 }
 
+/// Ending a freeze lets every change through, so only an owner may do it, as for a single change.
+/// A maintenance entry protects nothing.
+pub fn may_switch_off(kind: &str, actor: &MutationActor) -> Result<(), Refusal> {
+    if kind == "maintenance" || actor.owner { Ok(()) } else { Err((403, "freeze_off_needs_owner")) }
+}
+
 /// Ends a calendar entry early. It stays in the list as switched off.
 pub async fn switch_window_off(
     db: &DbHandle,
@@ -430,8 +439,15 @@ async fn stored_request(db: &DbHandle, id: &str) -> Result<Stored, Refusal> {
     })
 }
 
-/// Refuses a change that runs into a freeze, or into another change of the same target.
-async fn calendar_is_free(db: &DbHandle, request: &ChangeRequestContract) -> Result<(), Refusal> {
+/// The freezes that a request runs into.
+struct FreezesHit {
+    /// All of them.
+    all: Vec<String>,
+    /// Without the ones that let an emergency pass with its usual approvals.
+    holding: Vec<String>,
+}
+
+async fn freezes_hit(db: &DbHandle, request: &ChangeRequestContract) -> Result<FreezesHit, Refusal> {
     let sql = "SELECT window_id, window_kind, scope_pattern, emergency_override_allowed, \
                  floor(extract(epoch FROM start_utc) * 1000)::bigint, floor(extract(epoch FROM end_utc) * 1000)::bigint \
                FROM change_window WHERE active AND end_utc > NOW() AND window_kind IN ('freeze', 'blackout')";
@@ -450,9 +466,15 @@ async fn calendar_is_free(db: &DbHandle, request: &ChangeRequestContract) -> Res
             ..ChangeWindowContract::default()
         })
         .collect();
-    if !find_blocking_freeze_windows(request, &windows).is_empty() {
-        return Err((409, "freeze_in_the_way"));
-    }
+    let planned = ChangeRequestContract { change_model: String::from("normal"), ..request.clone() };
+    Ok(FreezesHit {
+        all: find_blocking_freeze_windows(&planned, &windows),
+        holding: find_blocking_freeze_windows(request, &windows),
+    })
+}
+
+/// Refuses a change that runs into another change of the same target.
+async fn no_other_change(db: &DbHandle, request: &ChangeRequestContract) -> Result<(), Refusal> {
     let sql = "SELECT change_id, floor(extract(epoch FROM planned_start_utc) * 1000)::bigint, \
                  floor(extract(epoch FROM planned_end_utc) * 1000)::bigint, affected_resources::text \
                FROM change_request WHERE state IN ('approved', 'implementing', 'verifying') \
@@ -496,6 +518,14 @@ pub async fn take_step(
     {
         return Err((409, "state_moved_on"));
     }
+    // The freezes that an owner let this request through, from the stored approvals.
+    let mut let_through: Vec<String> = records
+        .iter()
+        .filter(|r| r["action"] == "approve")
+        .flat_map(|r| r["let_through"].as_array().into_iter().flatten())
+        .filter_map(|id| id.as_str().map(String::from))
+        .collect();
+    let mut let_through_now: Vec<String> = Vec::new();
     match step {
         Step::Approve => {
             if is_requester {
@@ -510,7 +540,15 @@ pub async fn take_step(
             if end_ms <= now_ms {
                 return Err((409, "period_is_over"));
             }
-            calendar_is_free(db, &request).await?;
+            let freezes = freezes_hit(db, &request).await?;
+            if actor.owner {
+                let_through_now.clone_from(&freezes.all);
+                let_through.extend(freezes.all);
+            }
+            if freezes.holding.iter().any(|id| !let_through.contains(id)) {
+                return Err((403, "freeze_needs_owner"));
+            }
+            no_other_change(db, &request).await?;
         }
         Step::Withdraw if !is_requester => return Err((403, "not_your_request")),
         Step::Start => {
@@ -520,13 +558,18 @@ pub async fn take_step(
             if end_ms <= now_ms {
                 return Err((409, "period_is_over"));
             }
-            calendar_is_free(db, &request).await?;
+            if freezes_hit(db, &request).await?.holding.iter().any(|id| !let_through.contains(id)) {
+                return Err((409, "freeze_in_the_way"));
+            }
+            no_other_change(db, &request).await?;
         }
         _ => {}
     }
     let seen = request.quorum_approved;
     let approved = seen.saturating_add(u8::from(step == Step::Approve));
-    let state = if step == Step::Approve && approved < request.quorum_required.max(1) {
+    // In a freeze the approval of one owner is enough for every type of change.
+    let needed = if let_through_now.is_empty() { request.quorum_required } else { 1 };
+    let state = if step == Step::Approve && approved < needed.max(1) {
         "pending_approval"
     } else {
         step.target_state()
@@ -534,16 +577,59 @@ pub async fn take_step(
     // The state and the count are the ones that were judged above. If they moved, nothing is saved.
     // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=the ID is a quoted literal, the states are fixed words and the rest are numbers
     let change = format!(
-        "UPDATE change_request SET state = '{state}', quorum_approved = {approved}, updated_at = NOW() \
+        "UPDATE change_request SET state = '{state}', quorum_approved = {approved}, quorum_required = {needed}, updated_at = NOW() \
          WHERE change_id = {} AND state = {} AND quorum_approved = {seen} RETURNING change_id",
         pg_quote_literal(id),
         pg_quote_literal(&request.state),
     );
-    let record = record_of(id, step.name(), actor, now_ms, json!({ "reason": reason, "state": state }));
+    let mut more = json!({ "reason": reason, "state": state });
+    if !let_through_now.is_empty() {
+        more["let_through"] = json!(let_through_now);
+    }
+    let record = record_of(id, step.name(), actor, now_ms, more);
     if save(db, &change, &record).await? {
-        return Ok(json!({ "id": id, "state": state, "approved": approved, "approvals_needed": request.quorum_required }));
+        return Ok(json!({ "id": id, "state": state, "approved": approved, "approvals_needed": needed }));
     }
     Err((409, "state_moved_on"))
+}
+
+/// Chooses how people are told about changes without a request. Finding and recording them goes on.
+pub async fn choose_change_alerts(
+    db: &DbHandle,
+    mode: &str,
+    actor: &MutationActor,
+    now_ms: i64,
+) -> Result<Value, Refusal> {
+    let mode = ChangeAlertMode::parse(mode).ok_or((400, "alert_mode_invalid"))?.code();
+    let choice = json!({ "mode": mode, "by": actor.name.as_deref().unwrap_or(&actor.id), "at_ms": now_ms });
+    // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=the only values are a constant and a quoted literal
+    let change = format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ('{CHANGE_ALERT_SETTINGS_KEY}', {}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW() RETURNING key",
+        pg_quote_literal(&choice.to_string())
+    );
+    let record = record_of("change-alerts", "choose_alerts", actor, now_ms, json!({ "mode": mode }));
+    if save(db, &change, &record).await? {
+        return Ok(choice);
+    }
+    Err(NOT_SAVED)
+}
+
+/// How people are told, who chose it, and when the last message left. `Null` when it could not be read.
+pub async fn change_alerts(db: &DbHandle) -> Value {
+    let sql = format!(
+        "SELECT key, value::text FROM state_kv WHERE key IN ('{CHANGE_ALERT_SETTINGS_KEY}', '{CHANGE_ALERT_STATE_KEY}')"
+    );
+    let Ok(found) = db.query_readonly(&sql).await else { return Value::Null };
+    let read = |key: &str| {
+        let row = found.rows.iter().find(|row| cell_str(row, 0) == key);
+        row.and_then(|row| serde_json::from_str::<Value>(&cell_str(row, 1)).ok()).unwrap_or_default()
+    };
+    let (choice, told) = (read(CHANGE_ALERT_SETTINGS_KEY), read(CHANGE_ALERT_STATE_KEY));
+    json!({
+        "mode": ChangeAlertMode::from_settings(&choice).code(),
+        "by": choice["by"], "at_ms": choice["at_ms"], "last_sent_at": told["last_sent_at"],
+    })
 }
 
 /// Who did what, for each request and calendar entry, oldest first. `None` when it could not be read.
@@ -578,6 +664,7 @@ async fn with_records(db: &DbHandle, mut payload: Value, list: &str, id_field: &
             .map(|r| {
                 json!({
                     "action": r["action"], "at_ms": r["at_ms"], "reason": r["reason"],
+                    "let_through": r["let_through"],
                     "actor": r["actor_name"].as_str().or_else(|| r["actor_id"].as_str()),
                 })
             })
@@ -594,7 +681,30 @@ pub async fn requests_with_records(db: &DbHandle) -> Value {
 
 /// The calendar, each entry with who registered it.
 pub async fn calendar_with_records(db: &DbHandle) -> Value {
-    with_records(db, fetch_change_calendar(db).await, "windows", "window_id").await
+    let mut payload = with_records(db, fetch_change_calendar(db).await, "windows", "window_id").await;
+    if payload["measurement_status"] == "measured" {
+        payload["let_through"] = let_through(db).await;
+    }
+    payload
+}
+
+/// The changes of FDAI that an administrator let through a freeze. `Null` when they are not readable.
+async fn let_through(db: &DbHandle) -> Value {
+    let sql = "SELECT value->>'approval_id', value->'action'->>'target_resource_ref', value->>'action_type', \
+                 COALESCE(value->>'administrator_name', value->>'administrator'), \
+                 floor(extract(epoch FROM updated_at) * 1000)::bigint, \
+                 (SELECT string_agg(period->>'window_id', ' ') FROM jsonb_array_elements(value->'during_freeze') period) \
+               FROM state_kv WHERE starts_with(key, 'hil_park:') \
+                 AND jsonb_typeof(value->'during_freeze') = 'array' ORDER BY updated_at DESC LIMIT 200";
+    let Ok(found) = db.query_readonly(sql).await else { return Value::Null };
+    let of_row = |row: &Vec<Option<String>>| {
+        json!({
+            "approval_id": cell_str(row, 0), "resource_id": cell_str(row, 1), "action_type": cell_str(row, 2),
+            "by": cell_str(row, 3), "at_ms": cell_str(row, 4).parse::<i64>().ok(),
+            "window_ids": cell_str(row, 5).split(' ').collect::<Vec<_>>(),
+        })
+    };
+    json!(found.rows.iter().map(of_row).collect::<Vec<_>>())
 }
 
 #[cfg(test)]

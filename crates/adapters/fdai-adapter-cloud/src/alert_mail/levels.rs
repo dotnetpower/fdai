@@ -116,6 +116,7 @@ impl MailLevels {
             format!(
                 "SELECT value::text FROM state_kv WHERE {ALERTS} \
                  AND COALESCE(value->>'state', 'open') = 'open' \
+                 AND COALESCE(value->>'notification', '') <> 'muted' \
                  AND value->>'severity' IN ('{}') AND updated_at >= to_timestamp({since}) \
                  ORDER BY updated_at DESC, key LIMIT {limit}",
                 severities.join("', '")

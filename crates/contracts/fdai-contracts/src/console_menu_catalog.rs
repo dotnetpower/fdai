@@ -764,7 +764,7 @@ mod tests {
         let expected: [(&str, usize); 7] = [
             (EDITION_LITE_ID, 26),
             (EDITION_STANDARD_ID, 51),
-            (EDITION_ENTERPRISE_ID, 68),
+            (EDITION_ENTERPRISE_ID, 66),
             (ROLE_SRE_AGENT_ID, 29),
             (ROLE_CHANGE_MANAGEMENT_ID, 24),
             (ROLE_SECURITY_WATCH_ID, 23),

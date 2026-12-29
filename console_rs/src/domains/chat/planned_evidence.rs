@@ -1,7 +1,7 @@
 //! The records that answer one question: the model proposes which ones, fixed statements read them.
 
 use super::*;
-use crate::repos::chat::{evidence_plan_catalog, run_evidence_lookups, today_and_yesterday, LookupResult};
+use crate::repos::chat::{evidence_plan_catalog, operating_notes, run_evidence_lookups, today_and_yesterday, LookupResult};
 use fdai_domain_core::conversation_grounding::evidence_plan::{
     parse_evidence_plan, prompt_version, EvidenceLookup, EvidencePlan, EvidencePlanCatalog,
 };
@@ -238,6 +238,8 @@ pub(super) async fn plan_and_read(
     let (judged_records, mut judged): (Vec<LookupResult>, Vec<Option<Value>>) = judged.into_iter().unzip();
     planned.results.extend(judged_records);
     let judged = judged.drain(..).next().flatten();
+    let personal = req.viewer.restriction().map(|(owner, _)| owner);
+    planned.results.extend(operating_notes(&state.db, &planned.plan.lookups, &planned.results, personal).await);
     for lookup in &planned.plan.lookups {
         match lookup.source.as_str() {
             "product" => {
@@ -741,6 +743,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "agent" => "에이전트 상태",
         "document" => "올린 문서",
         "attachment" => "첨부 문서",
+        "note" => "저장된 운영 메모",
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
         "permission" => "FDAI가 할 수 있는 일",
@@ -812,6 +815,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "cost" => ("cost-governance", "/overview/cost-governance"),
         "deliberation" => ("deliberations", "/agents/deliberations"),
         "agent" => ("agents", "/agents"),
+        "note" => ("settings-memory", "/settings/memory"),
         "document" | "product" => ("documents", "/governance/documents"),
         "log" => ("live", "/operations/live"),
         "alert" => ("alert-quality", "/operations/alert-quality"),

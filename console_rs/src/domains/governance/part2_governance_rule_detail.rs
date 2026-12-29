@@ -1386,7 +1386,8 @@ pub(super) async fn handle_governance_knowledge(
 
     if cloud_data.is_none() && github_data.is_none() {
         if state.db.is_configured() {
-            let db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
+            let mut db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
+            db_payload["repositories"] = crate::repos::repository_documents::overview(&state.db).await;
             if is_repo_measured(&db_payload) {
                 return postgres_measured_envelope(endpoint, db_payload, contract);
             }
@@ -1431,6 +1432,7 @@ pub(super) async fn handle_governance_knowledge(
     if state.db.is_configured() {
         let db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
         enrich_gov_payload_with_db(&mut data_val, &db_payload);
+        data_val["repositories"] = crate::repos::repository_documents::overview(&state.db).await;
     }
 
     json_no_store_response(json!({

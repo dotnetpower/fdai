@@ -1,5 +1,37 @@
 # Connect a GitHub knowledge source
 
+FDAI has two ways to read a repository. They keep separate records and do not change each other.
+
+| Way | Where | What it gives |
+|-----|-------|---------------|
+| Read documents for the AI chat | Operations Console, Governance > Code Repositories | Markdown documents of GitHub, GitLab, and Azure DevOps repositories, searchable in the AI chat |
+| Record a verified source | Knowledge > GitHub | One GitHub repository with its exact commit and README digest, not searchable |
+
+## Read documents for the AI chat
+
+1. For a private repository, an administrator first saves a read-only token under Settings >
+   Runtime Environment. The token is stored as a secret and is never shown again. A public
+   repository needs no token.
+2. Open Governance > Code Repositories and select **Connect a repository**. Only an Owner can do this.
+   Enter the name or browser address, and optionally a folder and a branch.
+3. FDAI reads the repository first and connects it only when the read succeeds. It then reads
+   again every 6 hours. **Read again now** in the repository details does it at once.
+
+FDAI reads up to 40 Markdown documents of 256 KB each per repository and up to 12 repositories.
+It only reads, never writes to the repository, and starts no code-security scan. Edit the documents in
+the repository, because the Console refuses changes to them. When a later read fails, the documents
+of the last successful read stay in use and the screen shows the reason. Disconnecting removes the
+documents from the AI chat.
+
+For a company GitHub or GitLab server, set `FDAI_REPOSITORY_GITHUB_API` or
+`FDAI_REPOSITORY_GITLAB_API` to its https API address. The tokens are
+`FDAI_REPOSITORY_GITHUB_TOKEN`, `FDAI_REPOSITORY_GITLAB_TOKEN`, and
+`FDAI_REPOSITORY_AZURE_DEVOPS_TOKEN`.
+
+The rest of this page is about the verified source in Knowledge > GitHub.
+
+## Record a verified source
+
 You can connect one GitHub repository as a verified, read-only knowledge source in Knowledge >
 GitHub. Connecting does not authorize a code-security scan, repository writes, or searchable
 document ingestion.
@@ -37,8 +69,8 @@ request is not a verified connection; use Refresh to read the applied state.
   token and refuses a provider response identifying the repository as private.
 - **Private access:** Select the deployment GitHub App reference. Configure the existing
   `FDAI_GITHUB_APP_CLIENT_ID`, `FDAI_GITHUB_APP_INSTALLATION_ID`, and
-  `FDAI_GITHUB_APP_PRIVATE_KEY` through deployment-owned secret injection. Never enter keys or
-  tokens in the Console. The token provider requests one repository with `contents: read` and
+  `FDAI_GITHUB_APP_PRIVATE_KEY` through deployment-owned secret injection. Never enter these keys in
+  the Console. The token provider requests one repository with `contents: read` and
   `metadata: read`; a compatibility `FDAI_GITOPS_TOKEN` is not accepted for this connection.
 - **Provider origin:** The adapter uses `FDAI_GITOPS_API_BASE`, or GitHub's API by default.
   Requests have a total deadline, per-request timeout, response-byte bounds, and no redirects or

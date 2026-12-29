@@ -3493,6 +3493,17 @@
     .gk-upload.is-dragover { outline: 2px dashed var(--sig-live); outline-offset: -4px; }
     .gk-upload label { color: var(--cs-text-soft); }
     .gk-note { padding: 8px 10px; border-radius: 6px; background: var(--cs-shade); }
+    .gk-form { display: grid; gap: 14px; }
+    .gk-form > label { display: grid; gap: 6px; color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    .gk-form :is(.cs-input, .cs-select) { width: 100%; }
+    .gk-form small { font-size: var(--fp-text-meta); }
+    [data-repo-screen] .fp-toolbar + .fp-chips { margin-top: 10px; }
+    .gk-form > .gk-form-check { display: flex; align-items: center; gap: 8px; min-height: 32px; color: var(--cs-text); font-size: var(--fp-text-body); }
+    .gk-form > .cs-btn { justify-self: start; }
+    .gk-form .gk-note { margin: 0; }
+    .gk-form .gk-note[hidden] { display: none; }
+    .gk-said { margin: 0; color: var(--sig-sec); font-size: var(--fp-text-body); font-weight: 600; }
+    .gk-said:empty { display: none; }
     .gk-guide h4 { margin: 14px 0 4px; font-size: var(--fp-text-body); }
     .gk-steps { display: grid; gap: 4px; margin: 0 0 14px; padding-left: 20px; }
     .gk-connector, .gk-upload .fp-card-body { max-width: 860px; }

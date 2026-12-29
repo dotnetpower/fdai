@@ -90,9 +90,7 @@
 </div></div>
 <div class="subtab-bar" data-subtab-group="knowledge" hidden><div class="seg-group" role="tablist" aria-label="knowledge 하위 탭">
   <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-panel-tab="knowledge" data-hub-owner="knowledge" data-panel-title="지식 관리">지식 관리</button>
-  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="github" data-hub-owner="knowledge" data-panel-title="GitHub 연동">GitHub 연동</button>
-  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="gitlab" data-hub-owner="knowledge" data-panel-title="GitLab 연동">GitLab 연동</button>
-  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="azure-devops" data-hub-owner="knowledge" data-panel-title="Azure DevOps 연동">Azure DevOps 연동</button>
+  <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="repositories" data-hub-owner="knowledge" data-panel-title="코드 저장소">코드 저장소</button>
   <button type="button" role="tab" class="seg-btn" aria-selected="false" data-panel-tab="documents" data-hub-owner="knowledge" data-panel-title="운영 문서">운영 문서</button>
 </div></div>
 <!-- @include: governance/panels/rules.html -->
@@ -106,9 +104,7 @@
 <!-- @include: governance/panels/workflow-builder.html -->
 <!-- @include: governance/panels/automation-blueprints.html -->
 <!-- @include: governance/panels/knowledge.html -->
-<!-- @include: governance/panels/github.html -->
-<section class="panel-view" data-parts data-panel-id="gitlab" data-hub-root="knowledge" data-panel-title="GitLab 연동" data-panel-summary="GitLab 프로젝트의 문서를 근거로 쓰도록 연결합니다" hidden><div class="fp-stack" data-repo-screen></div></section>
-<section class="panel-view" data-parts data-panel-id="azure-devops" data-hub-root="knowledge" data-panel-title="Azure DevOps 연동" data-panel-summary="Azure DevOps의 Wiki와 배포 이력을 근거로 쓰도록 연결합니다" hidden><div class="fp-stack" data-repo-screen></div></section>
+<!-- @include: governance/panels/repositories.html -->
 <!-- @include: governance/panels/documents.html -->
 <div class="principle-bar" role="note"><span>측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 정책 위반 허용치 = 0 · 읽기 전용 거버넌스 원장 기반</span><span>도메인: 거버넌스 (15개 메뉴)</span></div>
 
@@ -149,6 +145,7 @@
 /* @include: governance/scripts/02c-governance-list-facts.js */
 /* @include: governance/scripts/03-render-framework-matrix.js */
 /* @include: governance/scripts/04a-knowledge-screens.js */
+/* @include: governance/scripts/04b-repositories.js */
 /* @include: governance/scripts/04-clear-doc-preview.js */
 /* @include: governance/scripts/05b-ontology-inspector.js */
 /* @include: governance/scripts/06-load-live-ontology-explore.js */

@@ -165,6 +165,9 @@
       if (note.startsWith("Another person must approve too")) {
         return ["이미 승인한 사람이 다시 승인했습니다. 다른 사람의 승인이 더 필요합니다.", "The same person approved twice. Another person must approve too."];
       }
+      if (note.startsWith("A freeze period is active")) {
+        return ["승인이 있었지만 동결 기간이라 소유자의 승인이 더 필요합니다.", "Somebody approved it, but a freeze is active, so an owner must approve too."];
+      }
       const part = note.match(/^(\d+) of (\d+) people approved/);
       if (part) return [`${part[2]}명 중 ${part[1]}명이 승인했습니다. 다른 사람의 승인이 더 필요합니다.`, note];
       return note === "This decision is not known." ? ["기록된 결정을 알 수 없어 다시 결정해야 합니다.", "The recorded decision is not known. Decide again."] : [note, note];
@@ -172,6 +175,7 @@
     /** Why a decision was not stored, as [Korean, English]. */
     function opsDecisionRefused(status, code) {
       if (code === "own_request") return ["본인이 요청한 변경은 직접 승인할 수 없습니다. 다른 승인자에게 부탁하세요.", "You cannot approve a change that you asked for. Ask another approver."];
+      if (code === "freeze_needs_administrator") return ["동결 기간이라 소유자만 승인할 수 있습니다. 소유자에게 부탁하세요.", "A freeze is active, so only an owner can approve this. Ask an owner."];
       if (status === 401) return ["로그인이 끝나 결정을 기록하지 못했습니다. 다시 로그인한 뒤 시도하세요.", "The decision was not recorded, because you are signed out. Sign in and try again."];
       if (status === 403) return ["승인자 역할이 없어 결정을 기록하지 못했습니다. 승인자나 소유자에게 부탁하세요.", "The decision was not recorded, because you do not have the Approver role. Ask an approver or an owner."];
       if (status === 409) return ["이 요청에는 이미 다른 결정이 기록되어 있습니다. 화면을 새로 고쳐 확인하세요.", "Another decision is already recorded for this request. Refresh the page to see it."];
@@ -344,6 +348,7 @@
         () => "이런 변경을 되돌려 본 적이 아직 없습니다. 승인하면 이번 실행이 첫 시험이 됩니다.");
       take(/ FDAI asks again, because the resource or what depends on it changed after the last approval\./,
         () => "지난 승인 뒤에 리소스나 연결된 리소스가 바뀌어 다시 묻습니다.");
+      take(/ FDAI asks again, because a freeze period began after the last approval\./, () => "지난 승인 뒤에 동결 기간이 시작되어 다시 묻습니다.");
       take(/ FDAI asks again, because the last approval came before this dry run\./, () => "지난 승인은 이번 사전 실행보다 먼저 한 것이라 다시 묻습니다.");
       take(/ In the measurements, this came before the problem: (.+?)\. That is a hint and no proof\./, (m) => `문제가 생기기 전에 측정값에서 먼저 보인 일: ${m[1]}. 단서일 뿐 증거는 아닙니다.`);
       take(/ FDAI fixed this on (.+?), and it came back\./, (m) => `${m[1]}에 고쳤지만 다시 생긴 문제입니다.`);

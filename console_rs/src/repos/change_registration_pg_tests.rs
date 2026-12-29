@@ -6,7 +6,7 @@ use crate::repos::test_graph::TestGraph;
 const DAY: i64 = 86_400_000;
 
 fn person(name: &str) -> MutationActor {
-    MutationActor { id: format!("oid-{name}"), name: Some(name.to_string()) }
+    MutationActor { id: format!("oid-{name}"), name: Some(name.to_string()), owner: false }
 }
 
 fn now() -> i64 {
@@ -54,6 +54,26 @@ async fn graph(name: &str) -> TestGraph {
 
 fn id_of(saved: &Value) -> String {
     saved["id"].as_str().expect("id").to_string()
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_choice_of_messages_is_saved_with_who_made_it() {
+    let graph = graph("change_alerts").await;
+    let db = graph.writable();
+    let ana = person("ana");
+    let before = change_alerts(&db).await;
+    let unknown = choose_change_alerts(&db, "never", &ana, 5).await;
+    let saved = choose_change_alerts(&db, "off", &ana, 7).await;
+    let after = crate::repos::changes::fetch_unauthorized_changes(&db).await;
+    let records = fetch_records(&db).await.expect("records");
+    graph.remove().await;
+
+    assert_eq!((before["mode"].as_str(), before["by"].as_str()), (Some("hourly"), None));
+    assert_eq!(unknown, Err((400, "alert_mode_invalid")));
+    assert!(saved.is_ok());
+    assert_eq!(after["alerts"], json!({ "mode": "off", "by": "ana", "at_ms": 7, "last_sent_at": null }));
+    assert_eq!(records["change-alerts"][0]["mode"], "off");
 }
 
 #[tokio::test]
@@ -128,6 +148,7 @@ async fn a_freeze_stops_an_approval_until_it_is_switched_off() {
     let elsewhere = register_window(&db, &freeze("wind-0002", "scope-1/rg-b", start, true), &ana, t).await;
     let id = id_of(&register_request(&db, &request("form-0001", "normal", start), &ana, t).await.expect("request"));
     let blocked = take_step(&db, &id, Step::Approve, "", &ben, t + 1).await;
+    let held_start = take_step(&db, &id, Step::Start, "", &ana, t + 1).await;
     let urgent = id_of(&register_request(&db, &request("form-0002", "emergency", start + 7_200_000), &ana, t).await.expect("urgent"));
     let passes = take_step(&db, &urgent, Step::Approve, "", &ben, t + 2).await;
     let off = switch_window_off(&db, &window, "The release moved", &ben, t + 3).await;
@@ -142,7 +163,8 @@ async fn a_freeze_stops_an_approval_until_it_is_switched_off() {
     graph.remove().await;
 
     assert!(elsewhere.is_ok());
-    assert_eq!(blocked, Err((409, "freeze_in_the_way")));
+    assert_eq!(blocked, Err((403, "freeze_needs_owner")));
+    assert_eq!(held_start, Err((409, "state_moved_on")));
     assert!(passes.is_ok());
     assert!(off.is_ok());
     assert_eq!(off_again, Err((409, "window_already_over")));
@@ -155,6 +177,58 @@ async fn a_freeze_stops_an_approval_until_it_is_switched_off() {
     assert_eq!(of["active"], false);
     assert_eq!(of["records"][1]["actor"], "ben");
     assert_eq!(of["records"][1]["reason"], "The release moved");
+}
+
+#[test]
+fn only_an_owner_ends_a_freeze() {
+    let (ben, cho) = (person("ben"), MutationActor { owner: true, ..person("cho") });
+    for kind in ["freeze", "blackout"] {
+        assert_eq!(may_switch_off(kind, &ben), Err((403, "freeze_off_needs_owner")));
+        assert_eq!(may_switch_off(kind, &cho), Ok(()));
+    }
+    assert_eq!(may_switch_off("maintenance", &ben), Ok(()));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn one_owner_lets_a_request_through_a_freeze() {
+    let graph = graph("change_owner").await;
+    let db = graph.writable();
+    let (ana, ben) = (person("ana"), person("ben"));
+    let owner = |name: &str| MutationActor { owner: true, ..person(name) };
+    let t = now();
+    let hour = 3_600_000;
+    let whole = freeze("wind-0001", "scope-1/rg-a", t - 1000, false);
+    let window = id_of(&register_window(&db, &whole, &ana, t).await.expect("freeze"));
+
+    let id = id_of(&register_request(&db, &request("form-0001", "normal", t - 1000), &ana, t).await.expect("request"));
+    let approver = take_step(&db, &id, Step::Approve, "", &ben, t + 1).await;
+    let own = take_step(&db, &id, Step::Approve, "", &owner("ana"), t + 2).await;
+    let passed = take_step(&db, &id, Step::Approve, "", &owner("cho"), t + 3).await.expect("approved");
+
+    let urgent = id_of(&register_request(&db, &request("form-0002", "emergency", t + 2 * hour), &ana, t).await.expect("urgent"));
+    let urgent_approver = take_step(&db, &urgent, Step::Approve, "", &ben, t + 4).await;
+    let urgent_passed = take_step(&db, &urgent, Step::Approve, "", &owner("cho"), t + 5).await.expect("approved");
+
+    // A freeze that nobody saw at the approval still stops the start.
+    let later = id_of(&register_window(&db, &freeze("wind-0002", "scope-1/rg-a", t - 1000, false), &ben, t + 6).await.expect("later"));
+    let held = take_step(&db, &id, Step::Start, "", &ana, t + 7).await;
+    switch_window_off(&db, &later, "Not needed", &ben, t + 8).await.expect("off");
+    let started = take_step(&db, &id, Step::Start, "", &ana, t + 9).await;
+    let list = requests_with_records(&db).await;
+    graph.remove().await;
+
+    assert_eq!(approver, Err((403, "freeze_needs_owner")));
+    assert_eq!(own, Err((403, "own_request")));
+    assert_eq!((&passed["state"], &passed["approvals_needed"]), (&json!("approved"), &json!(1)));
+    assert_eq!(urgent_approver, Err((403, "freeze_needs_owner")));
+    assert_eq!((&urgent_passed["state"], &urgent_passed["approvals_needed"]), (&json!("approved"), &json!(1)));
+    assert_eq!(held, Err((409, "freeze_in_the_way")));
+    assert_eq!(started.expect("started")["state"], "implementing");
+    let items = list["items"].as_array().expect("items");
+    let item = items.iter().find(|i| i["change_id"] == id.as_str()).expect("request");
+    assert_eq!(item["records"][1]["actor"], "cho");
+    assert_eq!(item["records"][1]["let_through"], json!([window]));
 }
 
 #[tokio::test]

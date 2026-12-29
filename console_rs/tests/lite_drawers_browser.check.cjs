@@ -24,7 +24,7 @@ const CATALOG = path.join(__dirname, "../../config/console-menu-catalog.json");
 const KNOWN = path.join(__dirname, "lite_drawers.known.json");
 const PARALLEL = 7;
 const MAX_ITEMS = 24;
-const WITHOUT_ITEMS = new Set(["/settings/general", "/chat", "/governance/azure-devops",
+const WITHOUT_ITEMS = new Set(["/settings/general", "/chat",
   // The component catalogue shows samples that open nothing on purpose.
   "/labs/components-overview", "/labs/components-drawer", "/labs/components-actions", "/labs/components-data", "/labs/components-chat", "/labs/components-visuals"]);
 // Tabs with lists of their own. Each is opened and clicked like a screen.

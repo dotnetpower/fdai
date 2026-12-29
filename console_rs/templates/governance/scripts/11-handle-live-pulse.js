@@ -1,6 +1,6 @@
     const GOV_STATIC_PULSE_PANELS = new Set([
       "rules", "scope", "architecture", "blast-radius", "change-policies",
-      "workflow-builder", "knowledge", "github", "gitlab", "azure-devops", "documents"
+      "workflow-builder", "knowledge", "repositories", "documents"
     ]);
     const govLastPanelPulseRefreshMs = new Map();
 
@@ -308,10 +308,10 @@
           syncWorkflowStudioUi(false, true);
         } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
           renderGovBlueprints();
-        } else if (["knowledge", "documents", "github", "gitlab", "azure-devops"].includes(pid)) {
+        } else if (["knowledge", "documents", "repositories"].includes(pid)) {
           renderDocsTable();
           renderKnowledgeScreen();
-          renderRepositoryScreen(pid);
+          renderRepositoryScreen();
         }
       });
     }
@@ -364,7 +364,7 @@
     async function prehydrateRemainingLivePanels() {
       if (bgPrehydrateStarted) return;
       bgPrehydrateStarted = true;
-      const order = ["scope", "ontology", "trust-routing", "architecture", "blast-radius", "knowledge", "github", "gitlab", "azure-devops", "promotion-gates", "workflow-builder", "documents"];
+      const order = ["scope", "ontology", "trust-routing", "architecture", "blast-radius", "knowledge", "repositories", "promotion-gates", "workflow-builder", "documents"];
       for (const pid of order) {
         if (!panelStates.has(pid)) {
           await probeGovernanceApi(pid, false);
@@ -725,6 +725,9 @@
             ksSel.value = ksVal;
             renderKnowledgeScreen();
           }
+        } else if (pid === "repositories") {
+          repoQuery = String(params.q || "");
+          chooseRepositoryService(params.repo_service, { fromUrl: true });
         } else if (pid === "documents") {
           restoreDocFilters(params);
           if (params.doc_mode === "new" && typeof openDocEditor === "function") {
@@ -1199,10 +1202,10 @@
           } else if (activeTab === "lineage" && linGraphState?.data && typeof scheduleLineageRender === "function") {
             scheduleLineageRender();
           }
-        } else if (["knowledge", "documents", "github", "gitlab", "azure-devops"].includes(pid)) {
+        } else if (["knowledge", "documents", "repositories"].includes(pid)) {
           renderDocsTable();
           renderKnowledgeScreen();
-          renderRepositoryScreen(pid);
+          renderRepositoryScreen();
         } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
           renderGovBlueprints();
         }

@@ -265,6 +265,7 @@ async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
             ] {
                 run[field] = json!(value);
             }
+            run["approved"] = json!({"administrator": event.payload["administrator"]});
             return save(tx, &mut run, "planned").await;
         }
         _ => return Ok(()),
@@ -281,6 +282,7 @@ async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
     run["approved"] = json!({
         "evidence": event.payload["dry_run_evidence"],
         "untested_undo": event.payload["accepts_untested_undo"],
+        "administrator": event.payload["administrator"],
     });
     match event.text("decision") {
         "approved" => {
@@ -351,6 +353,7 @@ async fn hold(tx: &mut AgentTx<'_>, mut run: Value, reason: &str) -> Result<(), 
 }
 
 const EXECUTOR_IS_OLDER: &str = "the_executor_needs_an_update";
+pub(super) const FREEZE_BEGAN: &str = "a_freeze_began_after_the_approval";
 const HEALTH_UNKNOWN: &str = "nothing_measured_the_health_after_the_change";
 
 async fn end(tx: &mut AgentTx<'_>, mut run: Value, state: &str, reason: &str) -> Result<(), String> {
@@ -521,9 +524,13 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
     };
     let untested = run["undo"]["untested_rehearsal"] == true;
     let same = run["approved"]["evidence"] == run["dry_run"]["evidence_digest"];
-    if !same || (untested && run["approved"]["untested_undo"] != true) {
+    let freezes = active_freezes(tx, text(&run, "resource_ref")).await?;
+    let frozen = !freezes.is_empty() && !run["approved"]["administrator"].is_string();
+    if !same || frozen || (untested && run["approved"]["untested_undo"] != true) {
         // An operator's request and an approval of an older version come without a dry run.
-        let why = if run["approved"]["evidence"].is_string() {
+        let why = if same && frozen {
+            FREEZE_BEGAN
+        } else if run["approved"]["evidence"].is_string() {
             VALUE_CHANGED
         } else {
             "the_approval_came_before_the_dry_run"
@@ -551,7 +558,7 @@ async fn start(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
         "dry_run": run["dry_run"], "locked_target": run["resource_ref"],
         "idempotency_key": request["idempotency_key"],
         "approval": {"approval_id": run["approval_id"], "approver": run["approver"],
-            "accepted": run["approved"]},
+            "accepted": run["approved"], "during_freeze": freezes},
     });
     run["request"] = request;
     execute(tx, run).await

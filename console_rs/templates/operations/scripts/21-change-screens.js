@@ -5,6 +5,8 @@
     const CHG_PANELS = ["change-requests", "change-calendar"];
     /** Each list: null = not read yet, { ok: false } = could not be read, { ok: true, rows } = read. */
     const chgData = { requests: null, windows: null, unauthorized: null };
+    /** How people are told about changes without a request, as the server answered. */
+    let chgAlerts = null;
     let chgType = "all";
     let chgStage = "all";
     let chgQuery = "";
@@ -45,8 +47,8 @@
     };
     const CHG_WINDOW_KINDS = {
       maintenance: { tone: "live", blocks: false, label: ["점검 기간", "Maintenance"], say: ["이 시간에 변경하도록 정해 둔 기간입니다.", "Changes are meant to happen in this time."] },
-      freeze: { tone: "sre", blocks: true, label: ["동결", "Freeze"], say: ["이 기간에는 변경 요청이 통과하지 못합니다.", "A change request does not pass in this time."] },
-      blackout: { tone: "sec", blocks: true, label: ["차단", "Blackout"], say: ["이 기간에는 변경 요청이 통과하지 못합니다.", "A change request does not pass in this time."] },
+      freeze: { tone: "sre", blocks: true, label: ["동결", "Freeze"], say: ["변경 요청과 FDAI 조치 모두 소유자 한 명이 승인해야 진행됩니다.", "A change request and what FDAI does itself both wait until one owner approves."] },
+      blackout: { tone: "sec", blocks: true, label: ["차단", "Blackout"], say: ["변경 요청과 FDAI 조치 모두 소유자 한 명이 승인해야 진행됩니다.", "A change request and what FDAI does itself both wait until one owner approves."] },
     };
     const CHG_WINDOW_VIEW_TEXT = { open: ["지금 · 예정", "Now and next"], past: ["지난 일정", "Past"], all: ["전체", "All"] };
     /** The five checks before a change, in the order the server runs them. */
@@ -109,10 +111,13 @@
       return now >= w.endMs ? "past" : now >= w.startMs ? "now" : "next";
     }
     const chgPlanned = (r) => r.startMs > 0 && r.endMs > 0;
-    /** Freezes that a request runs into. An emergency passes a freeze that allows it. */
+    /** Freezes that an owner let this request through. */
+    const chgLetThrough = (r) => (r.records || []).flatMap((x) => (x.action === "approve" && Array.isArray(x.let_through) ? x.let_through : []));
+    /** Freezes that hold a request. An emergency passes a freeze that allows it, and an owner can let any request through. */
     function chgBlocks(request, windows) {
       if (!chgPlanned(request) || request.stateView.stage === "done") return [];
-      return windows.filter((w) => w.active && w.kindView.blocks && chgScopeMatches(request.target_scope, w.scope_pattern)
+      const passed = chgLetThrough(request);
+      return windows.filter((w) => w.active && w.kindView.blocks && !passed.includes(w.id) && chgScopeMatches(request.target_scope, w.scope_pattern)
         && request.startMs < w.endMs && w.startMs < request.endMs
         && !(request.type === "emergency" && w.emergency_override_allowed));
     }
@@ -246,7 +251,7 @@
         blocked.length && !off("change-calendar") ? { label: opsTx("변경 캘린더 열기", "Open the change calendar"), href: "/operations/change-calendar" } : null,
         r.stateView.stage !== "done" && !off("blast-radius") ? { label: opsTx("변경 영향 살펴보기", "See what it affects"), href: "/governance/blast-radius" } : null,
       ].filter(Boolean);
-      const steps = [blocked.length ? opsTx("동결 기간을 피해 일정을 옮기세요.", "Move it out of the freeze.") : "", r.stateView.next ? opsTx(...r.stateView.next) : ""].filter(Boolean);
+      const steps = [!blocked.length ? "" : r.state === "approved" ? opsTx("승인한 뒤에 동결이 등록되었습니다. 요청을 취소하고 다시 등록해 소유자 승인을 받으세요.", "The freeze was registered after the approval. Withdraw the request and register it again, so that an owner can approve it.") : opsTx("동결 기간과 겹칩니다. 소유자 한 명의 승인을 받거나 일정을 옮기세요.", "It runs into a freeze. Ask one owner to approve it, or move it out of the freeze."), r.stateView.next ? opsTx(...r.stateView.next) : ""].filter(Boolean);
       return window.FdaiParts.drawer.open({
         id: r.id,
         title: chgTitle(r),
@@ -262,6 +267,7 @@
           [opsTx("예정 시각", "Planned"), chgRange(r.startMs, r.endMs), opsTx("일정을 정하지 않았습니다", "No time was set")],
           [opsTx("위험도", "Risk"), CHG_RISK_TEXT[r.risk_tier] ? opsTx(...CHG_RISK_TEXT[r.risk_tier]) : ""],
           [opsTx("승인", "Approvals"), need ? opsTx(`${need}명 중 ${got}명`, `${got} of ${need}`) : opsTx("필요 없음", "Not needed")],
+          chgLetThrough(r).length ? [opsTx("동결 기간", "Freeze"), opsTx(`소유자 ${r.records.find((x) => x.let_through?.length)?.actor || ""} 승인으로 통과`, `Let through by owner ${r.records.find((x) => x.let_through?.length)?.actor || ""}`)] : null,
           [opsTx("되돌리는 방법", "Way back"), back ? opsTx(...back) : ""],
           [opsTx("요청한 쪽", "Requested by"), r.requested_by ? opsTx(hActor(r.requested_by), opsEnOf(hActor(r.requested_by))) : ""],
           r.external_ticket_ref ? [opsTx("외부 티켓", "Outside ticket"), r.external_ticket_ref] : null,
@@ -379,6 +385,9 @@
       const phase = chgWindowPhase(w);
       const hit = chgRows("requests").filter((r) => chgBlocks(r, [w]).length);
       const off = (id) => Boolean(window.fdaiIsPanelDisabled?.(id));
+      const through = chgData.windows?.through;
+      const passed = Array.isArray(through) ? through.filter((x) => x.window_ids?.includes(w.id)) : through === null ? null : [];
+      const passedRequests = chgRows("requests").filter((r) => chgLetThrough(r).includes(w.id));
       const phaseText = { now: opsTx("지금 적용 중", "In effect now"), next: opsTx("예정", "Upcoming"), past: opsTx("끝남", "Over"), off: opsTx("꺼짐", "Switched off") }[phase];
       return window.FdaiParts.drawer.open({
         id: w.id,
@@ -389,7 +398,7 @@
           phase === "past" ? opsTx("끝난 일정입니다. 지금은 아무 변경도 막지 않습니다.", "This is over. It blocks nothing now.")
             : phase === "off" ? opsTx("꺼 둔 일정입니다. 아무 변경도 막지 않습니다.", "This is switched off. It blocks nothing.")
             : opsTx(...w.kindView.say),
-          w.kindView.blocks && (phase === "now" || phase === "next") ? (w.emergency_override_allowed ? opsTx("긴급 변경은 이 기간에도 할 수 있습니다.", "An emergency change is still possible.") : opsTx("긴급 변경도 할 수 없습니다.", "Not even an emergency change is possible.")) : "",
+          w.kindView.blocks && (phase === "now" || phase === "next") ? (w.emergency_override_allowed ? opsTx("긴급 변경은 소유자가 없어도 승인자 두 명이 승인하면 진행됩니다.", "An emergency change also passes without an owner when two approvers approve it.") : opsTx("긴급 변경도 소유자 승인이 필요합니다.", "An emergency change needs an owner too.")) : "",
         ],
         targets: [{ name: chgScopeText(w.scope_pattern) }],
         facts: [
@@ -402,9 +411,15 @@
         sections: [
           chgWindowActs(w),
           hit.length ? { title: opsTx("이 기간에 걸리는 변경 요청", "Change requests in this time"), count: String(hit.length), list: hit.map((r) => ({ name: chgTitle(r), sub: chgRange(r.startMs, r.endMs), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
+          passedRequests.length ? { title: opsTx("소유자가 허용한 변경 요청", "Change requests that an owner let through"), count: String(passedRequests.length), list: passedRequests.map((r) => ({ name: chgTitle(r), sub: [r.records.find((x) => x.let_through?.includes(w.id))?.actor, chgRange(r.startMs, r.endMs)].filter(Boolean).join(" · "), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
+          w.kindView.blocks && passed === null ? { title: opsTx("FDAI가 실행한 조치", "What FDAI did in this time"), empty: opsTx("기록을 읽지 못했습니다. 없다는 뜻이 아닙니다.", "The record could not be read. This does not mean that there is nothing.") } : null,
+          passed?.length ? { title: opsTx("소유자가 허용한 FDAI 조치", "FDAI actions that an owner let through"), count: String(passed.length), list: passed.map((x) => ({
+            name: chgLeaf(x.resource_id), sub: [taskActionName(x.action_type), x.by, x.at_ms ? formatEventClockWithDate(Number(x.at_ms)) : ""].filter(Boolean).join(" · "),
+            onOpen: off("hil-queue") ? undefined : () => { location.href = buildPanelItemUrl("hil-queue", x.approval_id); },
+          })) } : null,
           opsDrawerTools({ window_id: w.id, kind: w.window_kind, title: w.title, scope: w.scope_pattern, start_utc: w.start_utc, end_utc: w.end_utc }, "변경 일정", w.title || w.id, w.id),
         ].filter(Boolean),
-        next: hit.length ? { text: opsTx("걸리는 변경 요청의 일정을 이 기간 밖으로 옮기세요.", "Move these change requests out of this time."), links: off("change-requests") ? [] : [{ label: opsTx("변경 관리 열기", "Open the change requests"), href: "/operations/change-requests" }] } : null,
+        next: hit.length ? { text: opsTx("급한 변경 요청은 소유자 승인을 받고, 아니면 일정을 이 기간 밖으로 옮기세요.", "Ask an owner to approve what cannot wait, and move the other requests out of this time."), links: off("change-requests") ? [] : [{ label: opsTx("변경 관리 열기", "Open the change requests"), href: "/operations/change-requests" }] } : null,
         refs: [[opsTx("일정 번호", "Window ID"), w.id], [opsTx("대상 원본", "Target pattern"), w.scope_pattern]],
         context: { source_domain: "operations", source_panel: "change-calendar", entity_kind: "change_request", entity_id: w.id },
       }, trigger);
@@ -454,6 +469,7 @@
       const requests = chgRows("requests");
       const hits = requests.filter((r) => chgBlocks(r, chgRows("windows")).length);
       const outside = chgRows("unauthorized");
+      const outsideTotal = chgData.unauthorized?.total || outside.length;
       // Without a single request there is nothing to compare with, so a zero would claim a check that never ran.
       const compared = Boolean(chgData.unauthorized?.ok) && (requests.length > 0 || outside.length > 0);
       const one = opsTx("건", "");
@@ -461,7 +477,7 @@
         { label: opsTx("지금 막힌 기간", "Freezes in effect"), value: read ? frozen.length : null, unit: one, alert: frozen.length > 0, note: !read ? "" : frozen[0] ? frozen[0].title : opsTx("지금은 변경할 수 있습니다", "Changes are possible now"), ...(frozen[0] ? { onOpen: (node) => openChangeWindow(frozen[0], node) } : {}) },
         { label: opsTx("다음 일정", "Next entry"), value: read ? (next[0] ? chgShort(next[0].startMs) : opsTx("없음", "None")) : null, note: next[0]?.title || "", ...(next[0] ? { onOpen: (node) => openChangeWindow(next[0], node) } : {}) },
         { label: opsTx("동결과 겹치는 변경", "Changes in a freeze"), value: read && chgData.requests?.ok ? hits.length : null, unit: one, alert: hits.length > 0, note: hits[0] ? chgTitle(hits[0]) : "", ...(hits[0] ? { onOpen: (node) => openChangeRequest(hits[0], node) } : {}) },
-        { label: opsTx("요청 없이 바뀐 리소스", "Changed without a request"), value: compared ? outside.length : null, unit: one, alert: outside.length > 0, note: compared || !chgData.unauthorized?.ok ? "" : opsTx("맞춰 볼 변경 요청이 없습니다", "No change request to compare with"), ...(outside[0] ? { onOpen: () => document.getElementById("chgUnauthCard")?.scrollIntoView({ block: "start", behavior: "smooth" }) } : {}) },
+        { label: opsTx("요청 없이 바뀐 리소스", "Changed without a request"), value: compared ? outsideTotal : null, unit: one, alert: outside.length > 0, note: chgAlerts?.mode === "off" ? opsTx("알림 꺼짐", "Messages are off") : compared || !chgData.unauthorized?.ok ? "" : opsTx("맞춰 볼 변경 요청이 없습니다", "No change request to compare with"), ...(outside[0] ? { onOpen: () => document.getElementById("chgUnauthCard")?.scrollIntoView({ block: "start", behavior: "smooth" }) } : {}) },
       ]).children);
 
       // An unread calendar must not look like a month without entries.
@@ -494,7 +510,8 @@
 
       const host = document.getElementById("chgUnauthBody");
       const n = document.getElementById("chgUnauthCount");
-      if (n) n.textContent = compared ? opsTx(`${outside.length}건`, String(outside.length)) : "";
+      if (n) n.textContent = !compared ? "" : outsideTotal > outside.length ? opsTx(`전체 ${outsideTotal.toLocaleString()}건 중 최근 ${outside.length}건`, `Latest ${outside.length} of ${outsideTotal.toLocaleString()}`) : opsTx(`${outside.length}건`, String(outside.length));
+      chgDrawAlertChoice();
       if (!host) return;
       if (!chgData.unauthorized?.ok) host.replaceChildren(chgUnread("unauthorized"));
       else if (!compared) host.replaceChildren(parts.state("unavailable", { title: opsTx("아직 맞춰 보지 못했습니다", "Nothing to compare with yet"), text: opsTx("Azure에서 바뀐 기록을 변경 요청과 맞춰 봅니다. 등록된 변경 요청이 하나도 없어 판단하지 않았습니다. 바뀐 것이 없다는 뜻은 아닙니다.", "Changes in Azure are compared with the change requests. There is no request yet, so nothing was judged. It does not mean that nothing changed.") }));
@@ -504,7 +521,7 @@
         sub: [u.actor_principal && u.actor_principal !== "azure-arm-delta" ? u.actor_principal : opsTx("계정 기록 없음", "Account not recorded"), chgShort(chgMs(u.detected_at_utc))].join(" · "),
         badge: parts.badge(OPS_SEVERITY_TEXT[u.severity] ? opsTx(...OPS_SEVERITY_TEXT[u.severity]) : opsTx("기록 없음", "Not recorded"), u.severity === "critical" ? "sec" : "sre"),
         onOpen: (node) => openOutsideChange(u, node),
-      }))));
+      })), { page: 15 }));
     }
 
     /* ---- reading and drawing ---- */
@@ -523,7 +540,8 @@
           const res = await fetch(path, { headers: { Accept: "application/json" } });
           const data = res.ok ? await res.json() : null;
           const rows = data?.measurement_status === "measured" && Array.isArray(data[key]) ? data[key].map(shape) : null;
-          chgData[name] = rows ? { ok: true, rows } : { ok: false };
+          chgData[name] = rows ? { ok: true, rows, total: Number(data.count) || rows.length, through: data.let_through } : { ok: false };
+          if (name === "unauthorized") chgAlerts = data?.alerts || null;
         } catch (err) {
           window.__fdaiReportDiag?.("operations", err);
           chgData[name] = { ok: false };

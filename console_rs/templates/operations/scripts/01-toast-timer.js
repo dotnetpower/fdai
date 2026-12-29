@@ -1338,7 +1338,7 @@
       if (["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].includes(panelId)) {
         return `/evidence/${panelId}${q}`;
       }
-      if (["ontology", "rules", "scope", "architecture", "blast-radius", "promotion-gates", "change-policies", "knowledge", "workflow-builder", "github", "gitlab", "azure-devops"].includes(panelId)) {
+      if (["ontology", "rules", "scope", "architecture", "blast-radius", "promotion-gates", "change-policies", "knowledge", "workflow-builder", "repositories"].includes(panelId)) {
         return `/governance/${panelId}${q}`;
       }
       if (["agents", "pantheon", "agent-activity"].includes(panelId)) {

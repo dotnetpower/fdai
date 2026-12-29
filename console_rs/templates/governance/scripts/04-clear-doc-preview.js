@@ -73,9 +73,7 @@
       "workflow-builder": "/api/v1/governance/workflows",
       "automation-blueprints": "/api/v1/operations/automation-blueprints",
       "knowledge": "/api/v1/governance/knowledge",
-      "github": "/api/v1/governance/knowledge/github",
-      "gitlab": "/api/v1/governance/knowledge/gitlab",
-      "azure-devops": "/api/v1/governance/knowledge/azure-devops",
+      "repositories": "/api/v1/governance/knowledge",
       "documents": "/api/v1/governance/documents"
     };
     let lastLivePulse = null;

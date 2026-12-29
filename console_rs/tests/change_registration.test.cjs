@@ -42,7 +42,7 @@ test("a freeze of a group covers the group, and a change of the group touches a 
 test("every step and refusal has words in both languages", () => {
   const words = vm.runInNewContext(`(() => { ${piece(form, "const CHG_REFUSALS", "/** The open form")} return { CHG_REFUSALS, CHG_DID, CHG_STEPS }; })()`);
   const server = fs.readFileSync(path.join(__dirname, "../src/repos/change_registration.rs"), "utf8");
-  const generic = ["change_not_saved", "form_id_invalid", "type_invalid", "risk_invalid", "risk_always_denied", "request_invalid", "window_invalid", "timezone_invalid", "request_unknown", "db_writes_disabled"];
+  const generic = ["change_not_saved", "form_id_invalid", "type_invalid", "risk_invalid", "risk_always_denied", "request_invalid", "window_invalid", "timezone_invalid", "request_unknown", "db_writes_disabled", "alert_mode_invalid"];
   const codes = [...server.matchAll(/\((?:4|5)\d\d, "([a-z_]+)"\)|, "([a-z_]+_length)"\)/g)].map((m) => m[1] || m[2]);
   assert.ok(codes.length > 20);
   for (const code of codes) assert.ok(words.CHG_REFUSALS[code]?.length === 2 || generic.includes(code), code);
