@@ -1853,6 +1853,7 @@ async fn start_azure_update_inner(
                         .clone()
                         .or_else(|| job.logs.iter().rev().find(|l| l.message.contains("ERROR:")).map(|l| l.message.clone()))
                         .unwrap_or_else(|| format!("Update script exited with code {exit_code}."));
+                    // fdai-ignore: fdai-ql/rust-csrf-missing-or-weak reason=this names the error of a finished run; the handler refused other origins before it started the run
                     job.error_code = Some(String::from(update_failure_code(exit_code, job.rollback_triggered)));
                     job.message = err_line;
                 }
