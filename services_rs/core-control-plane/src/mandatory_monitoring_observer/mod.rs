@@ -63,7 +63,7 @@ mod identity_logs;
 pub mod lanes;
 pub mod persistence;
 mod resource_settings;
-mod source_windows;
+pub(crate) mod source_windows;
 pub mod telemetry_source;
 #[cfg(test)]
 mod evidence_mapping_tests;

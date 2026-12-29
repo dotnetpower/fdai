@@ -8,6 +8,8 @@ use fdai_http_runtime::hyper::Method;
 use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::KeylessAzureAdapter;
 
+use crate::subscription_shield_collector::read_windows::{cut_at, plan, read_window, Plan, ReadPositions, WasCut, MINUTE_MS};
+use futures_util::StreamExt as _;
 use super::identity_watch::{with_watch, IdentityWatch, LookBack, FIRST_LOOK_BACK_HOURS, WIDE_HOURS};
 use super::ddos_detector::{
     parse_azure_ddos_protection_logs, parse_l7_http_flood_aggregates,
@@ -21,9 +23,17 @@ use super::entra_and_xdr::{
 };
 
 pub const K8S_AUDIT_AND_SUPPLY_CHAIN_KQL: &str = concat!(
-    "union isfuzzy=true AKSAudit, AKSAuditAdmin, ContainerLogV2 ",
-    "| where TimeGenerated > ago(30m) ",
-    "| take 200"
+    "union isfuzzy=true ",
+    "(union isfuzzy=true AKSAudit, AKSAuditAdmin | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ ",
+    "| extend Resource=tostring(ObjectRef.resource), Part=tostring(ObjectRef.subresource) ",
+    "| where Verb !in~ ('get', 'list', 'watch') or Part in~ ('exec', 'attach', 'portforward', 'proxy') or Resource =~ 'secrets' ",
+    "| where Resource !in~ ('leases', 'events', 'endpoints', 'endpointslices', 'tokenreviews', 'subjectaccessreviews', 'selfsubjectaccessreviews') and Part !in~ ('status', 'token') ",
+    "| summarize arg_max(TimeGenerated, *) by AuditId ",
+    "| project TimeGenerated, actor=tostring(User.username), resource=strcat(ObjectRef.namespace, '/', Resource, '/', ObjectRef.name), Verb, Part, RequestUri, UserAgent, _ResourceId, Text=substring(tostring(RequestObject), 0, 6000)), ",
+    "(ContainerLogV2 | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ ",
+    "| project TimeGenerated, pod=PodName, namespace=PodNamespace, _ResourceId, Text=substring(tostring(LogMessage), 0, 6000)) ",
+    "| where Text matches regex '__WORDS__' or RequestUri matches regex '__WORDS__' ",
+    "| order by TimeGenerated desc | take 3000"
 );
 
 /// Zero-Content L1 Positive Projection KQL for discovering workload AI agent loops across
@@ -37,7 +47,7 @@ pub const AI_AGENT_APP_DEPENDENCIES_LOOP_KQL: &str = concat!(
     "   throttle_errors=countif(ResultCode in ('429','503')), p95_duration_ms=percentile(DurationMs, 95) ",
     "   by AppRoleName, OperationId, _ResourceId ",
     "| where call_count >= 2 ",
-    "| take 500"
+    "| order by call_count desc | take 500"
 );
 
 /// Zero-Content L1 Positive Projection KQL for Managed Identity cognitive / AI Foundry token activity.
@@ -45,9 +55,9 @@ pub const AI_AGENT_MI_COGNITIVE_SIGNIN_KQL: &str = concat!(
     "AADManagedIdentitySignInLogs ",
     "| where TimeGenerated > ago(24h) ",
     "| where ResourceDisplayName has_any ('Cognitive Services','Azure AI','Machine Learning','OpenAI') ",
-    "| project TimeGenerated, ServicePrincipalId, ResourceDisplayName, ResourceId, ResultType, AppId, _ResourceId ",
-    "| summarize token_requests=count(), last_seen=max(TimeGenerated) by ServicePrincipalId, ResourceDisplayName, ResourceId, _ResourceId ",
-    "| take 500"
+    "| project TimeGenerated, ServicePrincipalId, ResourceDisplayName, ResultType, AppId ",
+    "| summarize token_requests=count(), TimeGenerated=max(TimeGenerated) by ServicePrincipalId, ResourceDisplayName ",
+    "| order by token_requests desc | take 500"
 );
 
 /// Zero-Content L1 Positive Projection KQL for aggregate VNet flows toward self-hosted GPU
@@ -55,13 +65,13 @@ pub const AI_AGENT_MI_COGNITIVE_SIGNIN_KQL: &str = concat!(
 pub const AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL: &str = concat!(
     "NTANetAnalytics ",
     "| where TimeGenerated > ago(24h) ",
-    "| where FlowDirection == 'O' ",
+    "| where FlowDirection startswith 'O' ",
     "| where DestPort in (8000, 8001, 11434, 30000, 8080, 4000, 1234, 9000, 8081) ",
-    "| project TimeGenerated, DestIP, DestSubnet_s, DestPort, L7Protocol, AllowedOutFlows, BytesSrcToDest, BytesDestToSrc, SubType, FlowDirection, Subnet_s, VM_s, _ResourceId ",
-    "| summarize total_flows=sum(AllowedOutFlows), bytes_out=sum(BytesSrcToDest), bytes_in=sum(BytesDestToSrc) ",
-    "   by VM_s, Subnet_s, DestIP, DestSubnet_s, DestPort, L7Protocol, _ResourceId ",
+    "| project TimeGenerated, DestIp, DestSubnet, DestPort, L7Protocol, AllowedOutFlows, BytesSrcToDest, BytesDestToSrc, SubType, FlowDirection, SrcSubnet, SrcVm, TargetResourceId ",
+    "| summarize TimeGenerated=max(TimeGenerated), total_flows=sum(AllowedOutFlows), bytes_out=sum(BytesSrcToDest), bytes_in=sum(BytesDestToSrc) ",
+    "   by VM_s=SrcVm, Subnet_s=SrcSubnet, DestIP=DestIp, DestSubnet_s=DestSubnet, DestPort, L7Protocol ",
     "| where total_flows > 0 ",
-    "| take 500"
+    "| order by total_flows desc | take 500"
 );
 
 /// Zero-Content L1 Positive Projection KQL for Azure OpenAI / Cognitive Services token counters
@@ -71,29 +81,96 @@ pub const AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL: &str = concat!(
     "AzureDiagnostics ",
     "| where TimeGenerated > ago(24h) ",
     "| where ResourceProvider =~ 'MICROSOFT.COGNITIVESERVICES' or Category in ('RequestResponse', 'AzureOpenAIRequestUsage') ",
+    "| extend promptTokens_d=tolong(todouble(tostring(column_ifexists('promptTokens_d', '')))), completionTokens_d=tolong(todouble(tostring(column_ifexists('completionTokens_d', '')))), authType_s=tostring(column_ifexists('authType_s', '')) ",
     "| project TimeGenerated, ResourceProvider, Category, OperationName, ResultType, ResultSignature, DurationMs, _ResourceId, promptTokens_d, completionTokens_d, authType_s ",
-    "| order by TimeGenerated asc ",
+    "| order by TimeGenerated desc ",
     "| take 500"
 );
 
 pub const AI_LLM_AND_MCP_TELEMETRY_KQL: &str = concat!(
     "union isfuzzy=true AzureDiagnostics, AppTraces ",
-    "| where TimeGenerated > ago(30m) ",
+    "| where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ ",
     "| where ResourceProvider =~ 'MICROSOFT.COGNITIVESERVICES' ",
-    "   or Category in ('RequestResponse','Audit','AzureOpenAIRequestUsage') ",
+    "   or Category in ('RequestResponse','AzureOpenAIRequestUsage') ",
     "   or Message has_any ('prompt_injection','mcp_tool','rag_vector','jailbreak','a2a_agent') ",
-    "| project TimeGenerated, ",
-    "   ResourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''), ''), ",
-    "   Category=coalesce(column_ifexists('Category', ''), ''), ",
-    "   OperationName=coalesce(column_ifexists('OperationName', ''), ''), ",
-    "   CallerIPAddress=coalesce(column_ifexists('CallerIPAddress', ''), ''), ",
-    "   authType=coalesce(column_ifexists('authType_s', ''), column_ifexists('AuthType', ''), ''), ",
-    "   StatusCode=coalesce(tostring(column_ifexists('ResultSignature', '')), tostring(column_ifexists('StatusCode', '')), ''), ",
-    "   promptTokens=tolong(coalesce(column_ifexists('promptTokens_d', 0), column_ifexists('PromptTokens', 0), 0)), ",
-    "   completionTokens=tolong(coalesce(column_ifexists('completionTokens_d', 0), column_ifexists('CompletionTokens', 0), 0)), ",
-    "   Message=coalesce(column_ifexists('Message', ''), column_ifexists('properties_s', ''), '') ",
-    "| take 1000"
+    "| project TimeGenerated, ResourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', ''))), Category=tostring(column_ifexists('Category', '')), OperationName=tostring(column_ifexists('OperationName', '')), CallerIPAddress=tostring(column_ifexists('CallerIPAddress', '')), ",
+    "   authType=case(isnotempty(tostring(column_ifexists('authType_s', ''))), tostring(column_ifexists('authType_s', '')), tostring(column_ifexists('AuthType', ''))), StatusCode=case(isnotempty(tostring(column_ifexists('ResultSignature', ''))), tostring(column_ifexists('ResultSignature', '')), tostring(column_ifexists('StatusCode', ''))), ",
+    "   promptTokens=tolong(todouble(case(isnotempty(tostring(column_ifexists('promptTokens_d', ''))), tostring(column_ifexists('promptTokens_d', '')), tostring(column_ifexists('PromptTokens', ''))))), completionTokens=tolong(todouble(case(isnotempty(tostring(column_ifexists('completionTokens_d', ''))), tostring(column_ifexists('completionTokens_d', '')), tostring(column_ifexists('CompletionTokens', ''))))), ",
+    "   Message=case(isnotempty(tostring(column_ifexists('Message', ''))), tostring(column_ifexists('Message', '')), tostring(column_ifexists('properties_s', ''))) ",
+    "| order by TimeGenerated desc | take 3000"
 );
+/// Workspaces of one subscription that are read in one round. The rest is reported as not observed.
+const MAX_WORKSPACES: usize = 32;
+
+/// How one query of a workspace is read.
+#[derive(Clone, Copy)]
+enum Reading {
+    /// Windows of this many minutes, from where the last read ended.
+    Windows { source: &'static str, minutes: i64, was_cut: WasCut },
+    /// The state of the last day, counted anew every time.
+    LastDay,
+}
+
+/// Log Analytics runs five queries of one identity at a time; one place stays free for the other readers.
+const QUERIES_AT_ONCE: usize = 4;
+
+/// What one query of one workspace gave in this round.
+#[derive(Default)]
+struct JobRead {
+    /// One answer for each window. Each is judged by itself, because the rules count inside one window.
+    answers: Vec<Result<Value, String>>,
+    complete_through: Option<i64>,
+    gave_up: bool,
+    truncated: bool,
+}
+
+async fn read_job(query_url: &str, token: &str, kql: &str, planned: Option<(Plan, WasCut)>) -> JobRead {
+    let mut job = JobRead::default();
+    let Some((plan, was_cut)) = planned else {
+        let body = json!({ "query": kql, "timespan": "PT24H" });
+        job.answers.push(crate::subscription_shield_collector::send_arm_json(Method::POST, query_url, token, Some(body)).await);
+        return job;
+    };
+    job.gave_up = plan.gave_up;
+    let query = with_rule_words(kql);
+    for (window, through) in plan.windows.into_iter().zip(plan.complete_through) {
+        match read_window(query_url, token, &query, window, was_cut).await {
+            Ok(read) => {
+                job.truncated |= read.truncated;
+                job.complete_through = through.or(job.complete_through);
+                job.answers.push(Ok(json!({ "value": read.rows })));
+            }
+            // The next round starts here again.
+            Err(e) => {
+                job.answers.push(Err(e));
+                break;
+            }
+        }
+    }
+    job
+}
+
+type RowParser = fn(&Value, i64) -> Vec<SecurityActivitySignal>;
+
+const fn windows(source: &'static str, was_cut: WasCut) -> Reading {
+    Reading::Windows { source, minutes: 30, was_cut }
+}
+
+/// Sign-ins that are left out are ordinary ones; of the other tables every row counts.
+fn entra_rows_cut(rows: &[Value]) -> bool {
+    let of = |table: &str| rows.iter().filter(|r| r.get("SourceTable").and_then(Value::as_str) == Some(table)).count();
+    of("AuditLogs") >= 2_000 || of("AADServicePrincipalSignInLogs") >= 1_500
+}
+
+/// Fills the words of the signature rules into a query, so that the workspace chooses the rows.
+fn with_rule_words(query: &str) -> String {
+    use fdai_domain_core::subscription_security_shield::{threat_filter_words, ThreatSurface};
+    if !query.contains("__WORDS__") {
+        return query.to_string();
+    }
+    query.replace("__WORDS__", &format!("(?i)({})", threat_filter_words(ThreatSurface::KubernetesSupplyChain).join("|")))
+}
+
 use super::l7_and_deception::parse_l7_web_and_waf_logs;
 use super::time_and_decode::{
     is_safe_graph_next_link, is_valid_log_analytics_workspace_id, validate_graph_base_url,
@@ -162,9 +239,6 @@ pub fn extract_log_analytics_workspace_ids_from_arg(rg_json: &Value) -> Vec<Stri
                 && !out.iter().any(|existing| existing.eq_ignore_ascii_case(cid))
             {
                 out.push(cid.to_string());
-                if out.len() >= 32 {
-                    break;
-                }
             }
         }
     }
@@ -369,14 +443,22 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
     let mut signins_limited = false;
     // A test against a local service must not share what this process remembers.
     let mut own_watch = allow_loopback_test.then(IdentityWatch::default);
+    let mut positions = if allow_loopback_test {
+        ReadPositions::of_test(Default::default())
+    } else {
+        ReadPositions::shared(now_ms).await
+    };
     let mut look_backs: Vec<LookBack> = Vec::new();
     let mut ca_policies: Option<Vec<Value>> = None;
     let mut resolved_workspaces: Vec<String> = workspace_ids
         .iter()
         .map(|s| s.trim().to_string())
         .filter(|s| is_valid_log_analytics_workspace_id(s))
-        .take(4)
         .collect();
+    if resolved_workspaces.len() > MAX_WORKSPACES {
+        extra_blind_spots.push(format!("log_analytics:{}WorkspacesNotRead", resolved_workspaces.len() - MAX_WORKSPACES));
+        resolved_workspaces.truncate(MAX_WORKSPACES);
+    }
     if resolved_workspaces.is_empty() {
         if let Ok(env_ws) = fdai_contracts::runtime_settings::var("FDAI_LOG_ANALYTICS_WORKSPACE_ID") {
             if is_valid_log_analytics_workspace_id(&env_ws) {
@@ -638,22 +720,41 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                 .await
             {
                 Ok(la_token) => {
-                    let kql_jobs: [(&str, &str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8, bool); 13] = [
-                        (L7_WAF_AND_APP_HTTP_DETECTION_KQL, "PT30M", parse_l7_web_and_waf_logs, 0, false),
-                        (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, "P1D", parse_entra_and_graph_agentic_logs, 1, false),
-                        (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, "P1D", parse_entra_and_graph_agentic_logs, 1, false),
-                        (DEFENDER_XDR_AGENTIC_DETECTION_KQL, "PT30M", parse_defender_xdr_and_edr_alerts, 2, false),
-                        (DATAPLANE_PII_HARVEST_KQL, "PT30M", extract_dataplane_pii_harvest_signals, 3, false),
-                        (DDOS_PROTECTION_LOG_ANALYTICS_KQL, "PT30M", parse_azure_ddos_protection_logs, 4, false),
-                        (L7_HTTP_FLOOD_AGGREGATE_KQL, "PT30M", parse_l7_http_flood_aggregates, 4, false),
-                        (K8S_AUDIT_AND_SUPPLY_CHAIN_KQL, "PT30M", parse_k8s_and_supply_chain_logs, 2, false),
-                        (AI_LLM_AND_MCP_TELEMETRY_KQL, "PT30M", parse_ai_llm_and_mcp_logs, 0, false),
-                        (AI_AGENT_APP_DEPENDENCIES_LOOP_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 0, true),
-                        (AI_AGENT_MI_COGNITIVE_SIGNIN_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 1, true),
-                        (AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 0, true),
-                        (AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL, "PT24H", parse_ai_agent_discovery_telemetry_logs, 0, true),
+                    let kql_jobs: [(&str, Reading, RowParser, u8, bool); 13] = [
+                        (L7_WAF_AND_APP_HTTP_DETECTION_KQL, windows("l7", |r| cut_at(r, 5_000)), parse_l7_web_and_waf_logs, 0, false),
+                        (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, Reading::Windows { source: "entra", minutes: 45, was_cut: entra_rows_cut }, parse_entra_and_graph_agentic_logs, 1, false),
+                        (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, Reading::Windows { source: "entra_counts", minutes: 45, was_cut: |_| false }, parse_entra_and_graph_agentic_logs, 1, false),
+                        (DEFENDER_XDR_AGENTIC_DETECTION_KQL, windows("defender_xdr", |r| cut_at(r, 5_000)), parse_defender_xdr_and_edr_alerts, 2, false),
+                        (DATAPLANE_PII_HARVEST_KQL, windows("dataplane", |_| false), extract_dataplane_pii_harvest_signals, 3, false),
+                        (DDOS_PROTECTION_LOG_ANALYTICS_KQL, windows("ddos", |r| cut_at(r, 2_000)), parse_azure_ddos_protection_logs, 4, false),
+                        (L7_HTTP_FLOOD_AGGREGATE_KQL, windows("l7_counts", |_| false), parse_l7_http_flood_aggregates, 4, false),
+                        (K8S_AUDIT_AND_SUPPLY_CHAIN_KQL, windows("k8s", |r| cut_at(r, 3_000)), parse_k8s_and_supply_chain_logs, 2, false),
+                        (AI_LLM_AND_MCP_TELEMETRY_KQL, windows("ai", |r| cut_at(r, 3_000)), parse_ai_llm_and_mcp_logs, 0, false),
+                        (AI_AGENT_APP_DEPENDENCIES_LOOP_KQL, Reading::LastDay, parse_ai_agent_discovery_telemetry_logs, 0, true),
+                        (AI_AGENT_MI_COGNITIVE_SIGNIN_KQL, Reading::LastDay, parse_ai_agent_discovery_telemetry_logs, 1, true),
+                        (AI_AGENT_GPU_VNET_FLOW_AGGREGATE_KQL, Reading::LastDay, parse_ai_agent_discovery_telemetry_logs, 0, true),
+                        (AI_AGENT_DIAGNOSTICS_TOKEN_SERIES_KQL, Reading::LastDay, parse_ai_agent_discovery_telemetry_logs, 0, true),
                     ];
                     let mut collected_agent_deltas = Vec::new();
+                    // One after the other these reads would take longer than the pause between two rounds.
+                    let mut waiting = Vec::new();
+                    for ws_id in &resolved_workspaces {
+                        for (kql, reading, ..) in kql_jobs {
+                            let planned = match reading {
+                                Reading::Windows { source, minutes, was_cut } => {
+                                    Some((positions.with(|p| plan(p, source, ws_id, now_ms, minutes * MINUTE_MS)), was_cut))
+                                }
+                                Reading::LastDay => None,
+                            };
+                            let query_url = format!("{la_base}/v1/workspaces/{ws_id}/query");
+                            let la_token = la_token.as_str();
+                            waiting.push(async move {
+                                ((ws_id.clone(), kql), read_job(&query_url, la_token, kql, planned).await)
+                            });
+                        }
+                    }
+                    let mut reads: std::collections::BTreeMap<(String, &str), JobRead> =
+                        futures_util::stream::iter(waiting).buffer_unordered(QUERIES_AT_ONCE).collect().await;
                     for ws_id in &resolved_workspaces {
                         let query_url = format!("{la_base}/v1/workspaces/{ws_id}/query");
                         if with_watch(&mut own_watch, |w| w.needs_look_back(ws_id)) {
@@ -678,16 +779,35 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                                 with_watch(&mut own_watch, |w| w.looked_back(ws_id));
                             }
                         }
-                        for (kql, timespan, parser, slot, is_agent_delta) in kql_jobs {
-                            let body = json!({ "query": kql, "timespan": timespan });
-                            let st = match crate::subscription_shield_collector::send_arm_json(
-                                Method::POST,
-                                &query_url,
-                                &la_token,
-                                Some(body),
-                            )
-                            .await
-                            {
+                        for (kql, reading, parser, slot, is_agent_delta) in kql_jobs {
+                            let surface_tag = match slot {
+                                0 => "l7_waf",
+                                1 => "entra_la",
+                                2 => "defender_xdr",
+                                3 => "dataplane_pii",
+                                _ => "ddos",
+                            };
+                            let mut incomplete = |what: &str| {
+                                let spot = format!("log_analytics_{surface_tag}:{what}");
+                                if !extra_blind_spots.contains(&spot) {
+                                    extra_blind_spots.push(spot);
+                                }
+                            };
+                            let Some(read) = reads.remove(&(ws_id.clone(), kql)) else {
+                                continue;
+                            };
+                            if read.gave_up {
+                                incomplete("PauseTooLong");
+                            }
+                            if read.truncated {
+                                incomplete("Truncated");
+                            }
+                            if let (Some(at), Reading::Windows { source, .. }) = (read.complete_through, reading) {
+                                positions.with(|p| p.advance(source, ws_id, at));
+                            }
+                            let answers = read.answers;
+                            for answer in answers {
+                            let st = match answer {
                                 Ok(val) => {
                                     signals.extend(parser(&val, now_ms));
                                     if is_agent_delta {
@@ -741,17 +861,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                                     } else {
                                         "QueryFailed"
                                     };
-                                    let surface_tag = match slot {
-                                        0 => "l7_waf",
-                                        1 => "entra_la",
-                                        2 => "defender_xdr",
-                                        3 => "dataplane_pii",
-                                        _ => "ddos",
-                                    };
-                                    let spot = format!("log_analytics_{surface_tag}:{cls}");
-                                    if !extra_blind_spots.contains(&spot) {
-                                        extra_blind_spots.push(spot);
-                                    }
+                                    incomplete(cls);
                                     SurfaceObservationStatus::QueryFailed
                                 }
                             };
@@ -769,8 +879,10 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                                     *target_slot = st;
                                 }
                             }
+                            }
                         }
                     }
+                    positions.save(now_ms).await;
                     if !collected_agent_deltas.is_empty() {
                         if let Ok(dsn) = std::env::var("FDAI_DATABASE_URL") {
                             if let Ok(pg_cfg) =
