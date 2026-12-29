@@ -11,7 +11,6 @@ const TARGET: &str = "COALESCE(NULLIF(a.value->>'resource_ref', ''), a.value->>'
 const SEEN: &str = "(CASE WHEN a.value->>'detected_at' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN (a.value->>'detected_at')::timestamptz END)";
 /// The observers write who caused an event into the observation as `actor=…`.
 const ACTOR: &str = "substring(a.value->>'observation' FROM '[[; ]actor=([^;\\]]+)')";
-const GROUP: &str = "lower(substring(COALESCE(NULLIF(a.value->>'resource_ref', ''), a.value->>'resource', '') FROM '(?i)/resource-?groups?/([^/]+)'))";
 
 /// One act that breaks several mandatory controls is one alert, which names the others.
 const ALSO: &str = "string_to_array(substring(a.value->>'observation' FROM 'also_controls=([a-z0-9,-]+)'), ',')";
@@ -44,7 +43,7 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
     };
     let mut parts: Vec<String> = lookup.kinds.iter().map(|kind| format!("kind {}", labelled_kind(kind))).collect();
     parts.extend(lookup.names.iter().cloned());
-    parts.extend(lookup.resource_groups.iter().map(|g| format!("resource group {g}")));
+    parts.extend(target_filter_text(lookup));
     if !lookup.actor.is_empty() {
         parts.push(format!("caused by {}", lookup.actor));
     }
@@ -62,9 +61,7 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
             " AND (lower({KIND}) IN ({kinds}) OR EXISTS (SELECT 1 FROM unnest({ALSO}) c WHERE 'fdai.mon.' || c IN ({kinds})))"
         ));
     }
-    if !lookup.resource_groups.is_empty() {
-        condition.push_str(&format!(" AND {GROUP} IN ({})", sql_list(&lookup.resource_groups)));
-    }
+    condition.push_str(&target_filter(lookup, TARGET));
     if !lookup.actor.is_empty() {
         condition.push_str(&format!(" AND {ACTOR} ILIKE {}", quote_like_contains(&lookup.actor)));
     }
@@ -86,6 +83,7 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
             result.lines.extend(note);
         }
     }
+    let group = group_sql(TARGET);
     // The open ones come first: they are what a person still has to look at.
     // fdai-ignore: fdai.rust.sql-format-string reason=every inserted value is a quoted literal or constant text
     // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
@@ -99,7 +97,7 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
         // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
         format!("SELECT {ACTOR}, count(*) FROM state_kv a WHERE {condition} AND {ACTOR} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10"),
         // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
-        format!("SELECT {GROUP}, count(*) FROM state_kv a WHERE {condition} AND {GROUP} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
+        format!("SELECT COALESCE({group}, '(target in no resource group)'), count(*) FROM state_kv a WHERE {condition} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
         // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
         format!("SELECT COALESCE(a.value->>'id', ''), {KIND}, COALESCE(a.value->>'severity', ''), COALESCE(a.value->>'state', 'open'), {TARGET}, \
                  COALESCE(a.value->>'first_detected_at', ''), COALESCE(a.value->>'detected_at', ''), COALESCE(a.value->>'occurrences', ''), \
@@ -122,16 +120,19 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
         result.lines.push(String::from("No alert matches. This is a measured zero, not proof that everything is safe."));
         return result;
     }
+    // The model adds up parts wrongly, so the number that people ask for most is given as one.
+    let sum = |column: usize| read[1].rows.iter().filter_map(|r| cell_i64(r, column)).sum::<i64>();
+    result.lines.push(format!("Complete count by state: {} open, {} closed", sum(1), sum(2)));
     result.lines.push(format!("Complete count by state and severity: {}", counted(&read[0].rows)));
     result.lines.push(format!(
         "Complete count by kind: {}",
         read[1].rows.iter().map(|r| format!("{}: {} open, {} closed", labelled_kind(&cell_str(r, 0)), cell_i64(r, 1).unwrap_or(0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
     ));
     if !read[2].rows.is_empty() {
-        result.lines.push(format!("Who caused them, where that is recorded (most first): {}", counted(&read[2].rows)));
+        result.lines.push(format!("Who caused them, where that is recorded (most first, at most 10): {}", counted(&read[2].rows)));
     }
     if !read[3].rows.is_empty() {
-        result.lines.push(format!("By resource group (most first): {}", counted(&read[3].rows)));
+        result.lines.push(format!("By resource group (most first, at most 15): {}", counted(&read[3].rows)));
     }
     for r in rows {
         let target = cell_str(r, 4);
@@ -209,6 +210,7 @@ mod tests {
         .await;
         assert_eq!(read.iter().map(|r| r.total).collect::<Vec<_>>(), [Some(3), Some(1), Some(3), Some(2), Some(1), Some(1), Some(1)], "{read:?}");
         assert!(read[0].lines.iter().any(|l| l.contains("2 open, 1 closed")), "{:?}", read[0].lines);
+        assert!(read[0].lines.iter().any(|l| l == "Complete count by state: 2 open, 1 closed"), "{:?}", read[0].lines);
         assert!(read[0].lines.iter().any(|l| l.contains("person-1 2")), "{:?}", read[0].lines);
         assert!(read[0].lines.iter().any(|l| l.contains("rg-3 1")), "{:?}", read[0].lines);
         assert!(read[4].lines.iter().any(|l| l.contains("signal-1") && l.contains("cpu 93")), "{:?}", read[4].lines);

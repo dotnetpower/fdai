@@ -132,6 +132,24 @@ pub(super) fn rank(f: &MandatoryControlFinding) -> (u8, u8, i64) {
     (priority, by, f.event_time_ms)
 }
 
+/// The comparison of two states repeats what the Activity Log said. Every other control that finds the
+/// same act names another danger.
+fn is_same_statement(a: &MandatoryControlFinding, b: &MandatoryControlFinding) -> bool {
+    let repeats = |state: &str, event: &str| state == "pq-02" && matches!(event, "al-09" | "al-10" | "al-18");
+    repeats(control(a), control(b)) || repeats(control(b), control(a))
+}
+
+/// What a finding adds to an alert about the same act.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Added {
+    /// The alert already says all of it.
+    Nothing,
+    /// More about what the alert said.
+    Detail,
+    /// Something that a person who already checked the alert could not know.
+    News,
+}
+
 /// Only findings of these controls can share an act.
 pub(super) fn can_join(f: &MandatoryControlFinding) -> bool {
     let by = control(f);
@@ -159,27 +177,38 @@ impl ToldAct {
         let is_deletion = control(new) == "ex-12";
         self.findings.first().is_some_and(|first| first.priority <= new.priority)
             // The same control finds one act once; a second time is another act.
+            && (!is_deletion || self.has_room_for(new))
             && (is_deletion || self.findings.iter().all(|f| f.control_id != new.control_id))
             // A deletion is compared with what was told, or one that never ends would stay silent.
             && self.findings.iter().take(if is_deletion { 1 } else { usize::MAX }).any(|told| is_same_act(told, new, is_waiting))
     }
 
-    /// `false` when the alert already says all of it.
-    pub(super) fn add(&mut self, new: &MandatoryControlFinding) -> bool {
+    pub(super) fn add(&mut self, new: &MandatoryControlFinding) -> Added {
         if control(new) != "ex-12" {
+            let is_known = self.findings.iter().any(|told| is_same_statement(told, new));
             self.findings.push(new.clone());
-            return true;
+            return if is_known { Added::Detail } else { Added::News };
         }
         let before = self.further_deletions();
         let place = deleted_in(new);
-        let has_room = self.findings.len() <= MAX_PLACES;
         match self.findings.iter_mut().skip(1).find(|f| deleted_in(f).eq_ignore_ascii_case(&place)) {
             Some(known) if deleted(known) < deleted(new) => known.clone_from(new),
             Some(_) => {}
-            None if has_room => self.findings.push(new.clone()),
-            None => {}
+            None => self.findings.push(new.clone()),
         }
-        self.further_deletions() != before
+        let after = self.further_deletions();
+        if after.0.len() > before.0.len() {
+            Added::News
+        } else if after != before {
+            Added::Detail
+        } else {
+            Added::Nothing
+        }
+    }
+
+    fn has_room_for(&self, new: &MandatoryControlFinding) -> bool {
+        let place = deleted_in(new);
+        self.findings.len() <= MAX_PLACES || self.findings.iter().any(|f| deleted_in(f).eq_ignore_ascii_case(&place))
     }
 
     /// Other resource groups in which the same person went on deleting, and the most deletions in ten
@@ -381,12 +410,51 @@ mod tests {
         log.enqueue(&deletion(25, "rg-b", 40));
         log.enqueue(&deletion(50, "rg-c", 21));
         assert!(log.pending.is_empty(), "no further message");
-        let (first, whole) = log.completed.last().expect("completed");
+        let (first, whole) = log.continued.last().expect("continued");
         assert_eq!(first, &deletion(0, "rg-a", 24));
         assert_eq!(whole.evidence[1..], ["also_deleted_in=rg-b,rg-c", "most_deletes_10m=40"]);
         assert!(whole.title_ko.contains("rg-b, rg-c"));
         log.enqueue(&deletion(70, "rg-d", 22));
         assert_eq!(log.pending.len(), 1, "an hour after the message, not after the last deletion");
+    }
+
+    #[test]
+    fn only_what_nobody_could_know_is_news() {
+        let app = "/subscriptions/s/resourceGroups/g/providers/Microsoft.CognitiveServices/accounts/ai";
+        let news = |first: MandatoryControlFinding, later: MandatoryControlFinding| {
+            let mut log = DispatchLog::default();
+            log.enqueue(&first);
+            log.pending.clear();
+            log.enqueue(&later);
+            assert!(log.pending.is_empty());
+            (log.completed.len(), log.continued.len())
+        };
+        let ip = format!("{NET}/publicIPAddresses/pip");
+        assert_eq!(news(finding("pq-02", &ip, "unknown-caller", 5, &["is_ci=false"]), finding("al-10", &ip, WHO, 0, &[])), (1, 0), "who did it");
+        assert_eq!(news(finding("al-08", app, WHO, 0, &[]), finding("pq-02", app, WHO, 5, &["resource_type=x"])), (0, 1), "another danger");
+        let deletion = |group: &str, minute: i64, count: u64| {
+            finding("ex-12", &format!("/subscriptions/s/resourceGroups/{group}"), WHO, minute, &[&format!("distinct_deletes_10m={count}")])
+        };
+        assert_eq!(news(deletion("a", 0, 24), deletion("b", 5, 30)), (0, 1), "another resource group");
+        assert_eq!(news(deletion("a", 0, 24), deletion("a", 5, 30)), (1, 0), "more in the same group");
+        assert_eq!(news(deletion("a", 0, 24), deletion("a", 5, 24)), (0, 0));
+    }
+
+    #[test]
+    fn news_that_waits_keeps_its_weight_and_no_place_is_dropped() {
+        let deletion = |group: i64, minute: i64, count: i64| {
+            finding("ex-12", &format!("/subscriptions/s/resourceGroups/g{group}"), WHO, minute, &[&format!("distinct_deletes_10m={count}")])
+        };
+        let mut log = DispatchLog::default();
+        log.enqueue(&deletion(0, 0, 24));
+        log.pending.clear();
+        log.enqueue(&deletion(1, 1, 24));
+        log.enqueue(&deletion(1, 2, 40));
+        assert_eq!((log.completed.len(), log.continued.len()), (0, 1), "the newest text waits once, as news");
+        for group in 2..=40 {
+            log.enqueue(&deletion(group, 3, 24));
+        }
+        assert_eq!(log.pending.len(), 1, "a full alert is followed by another one");
     }
 
     #[test]

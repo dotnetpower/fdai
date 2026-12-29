@@ -19,7 +19,7 @@ use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 
 use super::finding_dispatch_digest;
-use super::joined_alerts::{self, ToldAct};
+use super::joined_alerts::{self, Added, ToldAct};
 
 const HOUR_MS: i64 = 60 * 60 * 1_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
@@ -34,6 +34,8 @@ pub struct DispatchLog {
     pub pending: Vec<MandatoryControlFinding>,
     /// Alerts that were sent and that another control completed since: the first finding, and the whole.
     pub completed: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
+    /// Like `completed`, with something that a person who already checked the alert could not know.
+    pub continued: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
     /// What was alerted in the last hours, so that one act is one alert.
     acts: Vec<ToldAct>,
     digests: VecDeque<String>,
@@ -67,6 +69,12 @@ fn episode_ms(f: &MandatoryControlFinding) -> i64 {
         "fdai.mon.ex-04" | "fdai.mon.ex-08" => DAY_MS,
         _ => HOUR_MS,
     }
+}
+
+/// A state that lasts, which a person can accept once. Every other finding is an act of its own, and a
+/// person who checked an earlier one has not seen it.
+pub(super) fn is_lasting(f: &MandatoryControlFinding) -> bool {
+    is_posture_finding(f) || episode_ms(f) == DAY_MS
 }
 
 fn starts_with_number(value: &str) -> bool {
@@ -161,14 +169,26 @@ impl DispatchLog {
             if !act.takes(f, waiting.is_some()) {
                 continue;
             }
-            if act.add(f) {
+            let added = act.add(f);
+            if added != Added::Nothing {
                 let whole = act.alert();
                 match waiting {
                     Some(at) => {
                         act.sent_as(&whole);
                         self.pending[at] = whole;
                     }
-                    None => self.completed.push((act.first().clone(), whole)),
+                    None => {
+                        let first = act.first().clone();
+                        // The newest text says everything, so an older one that still waits is not needed.
+                        self.completed.retain(|(of, _)| *of != first);
+                        let had_news = self.continued.iter().any(|(of, _)| *of == first);
+                        self.continued.retain(|(of, _)| *of != first);
+                        if had_news || added == Added::News {
+                            self.continued.push((first, whole));
+                        } else {
+                            self.completed.push((first, whole));
+                        }
+                    }
                 }
             }
             return true;
@@ -202,6 +222,7 @@ impl DispatchLog {
         }
         self.pending.splice(0..0, saved.pending);
         self.completed.splice(0..0, saved.completed);
+        self.continued.splice(0..0, saved.continued);
         self.acts.splice(0..0, saved.acts);
     }
 }

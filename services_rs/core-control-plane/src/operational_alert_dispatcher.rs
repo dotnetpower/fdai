@@ -668,6 +668,9 @@ pub fn build_operational_alert_persist_sql(
                      'disposition_reason', state_kv.value->'disposition_reason', \
                      'disposition_class', state_kv.value->'disposition_class'\
                  )) \
+             WHEN COALESCE(state_kv.value->>'state', 'open') = 'open' THEN \
+                 EXCLUDED.value || (SELECT COALESCE(jsonb_object_agg(kept.key, kept.value), '{{}}') FROM jsonb_each(state_kv.value) kept \
+                     WHERE kept.key IN ('earlier_decision', 'news_key', 'acknowledged_by', 'acknowledged_at', 'disposition', 'disposition_reason', 'disposition_class')) \
              ELSE EXCLUDED.value \
          END \
          || jsonb_build_object('first_detected_at', \
@@ -1158,7 +1161,7 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
 
 mod alert_digest;
 mod amended_alerts;
-pub(crate) use amended_alerts::amend_security_alert;
+pub(crate) use amended_alerts::{amend_security_alert, reopen_security_alert};
 pub(crate) mod change_alerts;
 mod finding_delivery;
 use finding_delivery::defer_delivery;

@@ -1,10 +1,11 @@
 //! Rule violations, cost and documents.
 
 use super::*;
+use crate::repos::overview::VULNERABLE_SQL;
 
 pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut parts = lookup.names.clone();
-    parts.extend(lookup.resource_groups.iter().map(|g| format!("resource group {g}")));
+    parts.extend(target_filter_text(lookup));
     let scope = if parts.is_empty() { String::from("the whole estate") } else { parts.join(", ") };
     let closed = lookup.states.iter().any(|s| s == "closed");
     let mut result = LookupResult::new(
@@ -27,9 +28,8 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
     if !lookup.resource_groups.is_empty() {
         condition.push_str(&format!(" AND lower(split_part(f.resource_ref, '/', 3)) IN ({})", sql_list(&lookup.resource_groups)));
     }
-    if !lookup.types.is_empty() {
-        condition.push_str(&format!(" AND lower(f.details->>'resource_type') IN ({})", sql_list(&lookup.types)));
-    }
+    // Only the rules of FDAI store the type. What Azure Policy and Defender found names just the resource.
+    condition.push_str(&type_condition(lookup, "f.resource_ref", false));
     let order = "CASE f.severity WHEN 'critical' THEN 0 WHEN 'high' THEN 1 WHEN 'medium' THEN 2 WHEN 'low' THEN 3 ELSE 4 END";
     let sqls = [
         format!("SELECT f.severity, count(*), count(DISTINCT f.resource_ref) FROM ontology_finding f WHERE {condition} GROUP BY 1 ORDER BY min({order})"),
@@ -39,6 +39,10 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
                  FROM ontology_finding f WHERE {condition} GROUP BY 1, 2 ORDER BY min({order}), 3 DESC, 1 LIMIT 40"),
         format!("SELECT COALESCE(NULLIF(split_part(f.resource_ref, '/', 3), ''), '-'), count(*) FROM ontology_finding f \
                  WHERE {condition} GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 20"),
+        format!("SELECT count(*), count(DISTINCT resource_ref), COALESCE(sum(cves), 0)::bigint, \
+                 (SELECT count(DISTINCT upper(c.id)) FROM ontology_finding f, jsonb_array_elements_text(CASE jsonb_typeof(f.details->'cve_ids') WHEN 'array' THEN f.details->'cve_ids' ELSE '[]' END) c(id) WHERE {condition}) \
+                 FROM (SELECT f.resource_ref, (CASE jsonb_typeof(f.details->'cve_ids') WHEN 'array' THEN f.details->'cve_ids' ELSE '[]' END <> '[]')::int AS cves \
+                       FROM ontology_finding f WHERE {condition} AND {VULNERABLE_SQL}) v"),
     ];
     let refs: Vec<&str> = sqls.iter().map(String::as_str).collect();
     let Ok(read) = db.query_many_readonly(&refs).await else {
@@ -66,9 +70,21 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
         read[0].rows.iter().map(|r| format!("{} {} on {} resources", cell_str(r, 0), cell_i64(r, 1).unwrap_or(0), cell_i64(r, 2).unwrap_or(0))).collect::<Vec<_>>().join("; ")
     ));
     result.lines.push(format!(
-        "By resource group: {}",
+        "By resource group{}: {}",
+        if read[2].rows.len() == 20 { " (the 20 with the most)" } else { "" },
         read[2].rows.iter().map(|r| format!("{} {}", cell_str(r, 0), cell_i64(r, 1).unwrap_or(0))).collect::<Vec<_>>().join("; ")
     ));
+    if let Some(r) = read[3].rows.first() {
+        let n = |i: usize| cell_i64(r, i).unwrap_or(0);
+        result.lines.push(format!(
+            "Of these, vulnerabilities as the dashboard counts them (a known CVE, too many rights, or open to the internet): {} findings on {} resources. With a CVE number: {} findings, {} different CVE numbers. This is the number for how many vulnerabilities there are.",
+            n(0), n(1), n(2), n(3)
+        ));
+    }
+    let more = total - rules.iter().map(|r| cell_i64(r, 2).unwrap_or(0)).sum::<i64>();
+    if more > 0 {
+        result.lines.push(format!("The 40 rules below hold {} of the findings. {more} findings of other rules are not listed.", total - more));
+    }
     for r in rules {
         let count = cell_i64(r, 2).unwrap_or(0);
         result.listed += usize::try_from(count).unwrap_or(0);

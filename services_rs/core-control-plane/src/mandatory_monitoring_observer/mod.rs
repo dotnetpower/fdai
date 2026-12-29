@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
-    amend_security_alert, dispatch_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
+    amend_security_alert, dispatch_security_alert, reopen_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -808,7 +808,7 @@ impl MandatoryMonitoringObserverState {
     /// Sends what is queued. An alert the Console could not store stays queued for the next cycle.
     async fn flush_pending_alerts(&self) {
         let mut log = self.dispatch_log.lock().await;
-        if log.pending.is_empty() && log.completed.is_empty() {
+        if log.pending.is_empty() && log.completed.is_empty() && log.continued.is_empty() {
             return;
         }
         let mut pg_client = self.persistence.checkout_client().await;
@@ -822,6 +822,13 @@ impl MandatoryMonitoringObserverState {
         };
         for f in std::mem::take(&mut log.pending) {
             let event = self.alert_event_of(&actor_roles::explain(&f, &roles, &ids));
+            // The same person did it again on the same resource after someone checked the alert.
+            if let Some(client) = pg_client.as_mut().filter(|_| !dispatch_log::is_lasting(&f)) {
+                if reopen_security_alert(client, &event, &f.actor).await.is_err() {
+                    waiting.push(f);
+                    continue;
+                }
+            }
             if dispatch_security_alert(pg_client.as_mut(), event, &f.actor).await.is_err() || no_database {
                 waiting.push(f);
             }
@@ -829,14 +836,31 @@ impl MandatoryMonitoringObserverState {
         log.pending = waiting;
         // Without a database there is no record to complete. A failed write is tried in the next cycle.
         let completed = std::mem::take(&mut log.completed);
+        let continued = std::mem::take(&mut log.continued);
         if let Some(client) = pg_client.as_mut() {
             for (first, whole) in completed {
                 if amend_security_alert(client, &self.alert_event_of(&first), &first.actor, &self.alert_event_of(&whole)).await.is_err() {
                     log.completed.push((first, whole));
                 }
             }
+            for (first, whole) in continued {
+                let (raised, now) = (self.alert_event_of(&first), self.alert_event_of(&whole));
+                let is_stored = match amend_security_alert(client, &raised, &first.actor, &now).await {
+                    Ok(()) => reopen_security_alert(client, &raised, &first.actor).await,
+                    Err(code) => Err(code),
+                };
+                match is_stored {
+                    Ok(true) => {
+                        // The record is open again, so a failed write here loses nothing.
+                        let _ = dispatch_security_alert(Some(client), now, &first.actor).await;
+                    }
+                    Ok(false) => {}
+                    Err(_) => log.continued.push((first, whole)),
+                }
+            }
         } else if no_database {
             log.completed = completed;
+            log.continued = continued;
         }
         log.unsaved = true;
         self.save_dispatch_log(&mut log).await;

@@ -141,6 +141,9 @@
           [opsTx("종류", "Kind"), a.kindName],
           ...reading.facts.map(([label, value]) => [opsPair(label), opsPair(value)]),
           al.acknowledged_by ? [tidied ? opsTx("정리를 결정한 사람", "Closing decided by") : opsTx("확인한 사람", "Acknowledged by"), al.acknowledged_by] : null,
+          al.earlier_decision && a.state === "open" ? [opsTx("다시 열린 이유", "Why it is open again"), opsTx(
+            `${al.earlier_decision.by ? `${al.earlier_decision.by} 확인` : "해결"} 뒤에 새로운 내용이 더해졌습니다.`,
+            `Something new was found after ${al.earlier_decision.by ? `${al.earlier_decision.by} checked it` : "it was resolved"}.`)] : null,
           tidied ? [opsTx("일괄 정리", "Closed together"), al.disposition_reason] : null,
           decided ? [opsTx("사람의 판단", "Decision"), [opsPair(decided), al.disposition_reason].filter(Boolean).join(" · ")] : null,
         ].filter(Boolean),
