@@ -24,6 +24,11 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/agent/guard-primary-checkout.sh\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/scripts/agent/guard-shared-actions.sh\"",
+            "timeout": 10
           }
         ]
       }

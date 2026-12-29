@@ -20,7 +20,7 @@ entry point; place other scripts in the domain directories below.
 | `deployment/scenario-lab/` | Preparation and cleanup of the scenario lab. |
 | `security/` | Code-security analyzer build and security benchmarks. |
 | `build/` | Builds selected service modules. |
-| `agent/` | Hooks that coding agents run before and after a tool call. |
+| `agent/` | Hooks that coding agents run before and after a tool call, the lock of the shared local services, and the private content check. |
 | `operations/` | Operator tools that run FDAI capabilities locally, such as the containerized code-security folder scan. |
 | `automation/` | Git auto-pull, branch freshness, and the temporary test database. |
 | `lib/` | Stable machine-readable support data shared by repository scripts. |
