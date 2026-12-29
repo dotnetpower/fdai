@@ -39,7 +39,8 @@ fn severity_name(severity: AttackPathSeverity) -> &'static str {
     }
 }
 
-fn is_setting_signal(signal: &SecurityActivitySignal) -> bool {
+/// Recommendations of Defender for Cloud and Azure Policy: a state of today, not something that happened.
+pub(super) fn is_setting_signal(signal: &SecurityActivitySignal) -> bool {
     signal.signal_id.starts_with("defender:") || signal.signal_id.starts_with("policy-nc:")
 }
 
@@ -136,6 +137,7 @@ pub(super) fn messages(
             if !due.contains(alert.dedup_key.as_str()) {
                 continue;
             }
+            let again = told.get(&alert.dedup_key).is_none_or(|entry| entry.told_at_ms == now_ms);
             let entry = told.entry(alert.dedup_key.clone()).or_insert_with(|| ToldAlert {
                 target: target.clone(),
                 title: alert.title_en.clone(),
@@ -146,7 +148,8 @@ pub(super) fn messages(
                 actors: Vec::new(),
             });
             entry.told_at_ms = now_ms;
-            entry.severity = alert.severity;
+            // Two findings can share a key; the graver one comes first.
+            entry.severity = if again { entry.severity.min(alert.severity) } else { alert.severity };
             for actor in actors.into_iter().flatten() {
                 if entry.actors.len() < MAX_ACTORS && !entry.actors.contains(actor) {
                     entry.actors.push(actor.clone());
@@ -322,6 +325,24 @@ mod tests {
         assert_eq!(ended[0].severity, "resolved");
         assert!(ended[0].body.contains("INV-02, INV-04"));
         assert!(messages(&mut told, SUB, &[], &[], (end + 62) * MINUTE).is_empty());
+    }
+
+    #[test]
+    fn a_disk_is_exposed_only_while_an_export_link_is_active() {
+        let exposed = |state: &str| {
+            let bundle = fdai_http_runtime::serde_json::from_value(fdai_http_runtime::serde_json::json!({
+                "subscription_id": "s", "observed_at_ms": 0, "resources": [{
+                    "id": "/subscriptions/s/resourceGroups/g/providers/Microsoft.Compute/disks/os1",
+                    "resource_type": "microsoft.compute/disks", "name": "os1", "resource_group": "g",
+                    "properties": { "networkAccessPolicy": "AllowAll", "publicNetworkAccess": "Enabled", "diskState": state },
+                }],
+            }))
+            .expect("bundle");
+            let snap = crate::subscription_shield_gateway::project_azure_inventory_to_snapshot(&bundle);
+            snap.nodes.iter().any(|node| node.name == "os1" && node.is_internet_exposed)
+        };
+        assert!(!exposed("Attached") && !exposed("Reserved") && !exposed("Unattached"));
+        assert!(exposed("ActiveSAS") && exposed("ActiveSASFrozen") && exposed("ReadyToUpload"));
     }
 
     #[test]

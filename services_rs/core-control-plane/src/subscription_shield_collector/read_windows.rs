@@ -125,6 +125,18 @@ pub(super) struct WindowRows {
     pub truncated: bool,
 }
 
+/// The answer names every table that the workspace lacks as well, which loses nothing.
+fn is_partial(error: &Value) -> bool {
+    if error.is_null() {
+        return false;
+    }
+    let details = error.get("details").and_then(Value::as_array).map_or(&[][..], Vec::as_slice);
+    details.is_empty()
+        || !details.iter().all(|d| {
+            d.pointer("/innererror/message").and_then(Value::as_str).is_some_and(|m| m.contains("Failed to resolve"))
+        })
+}
+
 /// Reads one window of one query, in halves where an answer is too large.
 pub(super) async fn read_window(
     query_url: &str,
@@ -144,7 +156,7 @@ pub(super) async fn read_window(
             Ok(val) => {
                 let rows = normalize_telemetry_rows(&val);
                 // Log Analytics answers with what fits and an `error` when the limit of a result is reached.
-                let cut = val.get("error").is_some_and(|e| !e.is_null()) || was_cut(&rows);
+                let cut = val.get("error").is_some_and(is_partial) || was_cut(&rows);
                 (rows, cut)
             }
             Err(e) if e.contains("size limit") => (Vec::new(), true),
@@ -175,6 +187,17 @@ mod tests {
         let mut p = SourcePositions::default();
         p.advance("s", "w", NOW - minutes_ago * MINUTE_MS);
         p
+    }
+
+    #[test]
+    fn a_table_that_the_workspace_lacks_is_no_cut_answer() {
+        let detail = |message: &str| json!({ "code": "EngineError", "innererror": { "message": message } });
+        let missing = detail("'union' operator: Failed to resolve table expression named 'SecurityAlert'");
+        let limit = detail("Query result set has exceeded the internal record count limit");
+        assert!(!is_partial(&json!({ "code": "PartialError", "details": [missing.clone()] })));
+        assert!(is_partial(&json!({ "code": "PartialError", "details": [missing, limit] })));
+        assert!(is_partial(&json!({ "code": "PartialError" })));
+        assert!(!is_partial(&Value::Null));
     }
 
     #[test]

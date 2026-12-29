@@ -57,7 +57,7 @@ pub use m365_audit_detector::{
     EphemeralSecretWindow, M365AuditDetectionReport, M365AuditDetectionSummary, M365AuditRecord,
 };
 pub mod account_alerts;
-pub use account_alerts::{beyond_accounts, is_account_signal, ACCOUNT_ALERT_KEY_PREFIX};
+pub use account_alerts::{beyond_accounts, is_account_signal, ACCOUNT_ALERT_KEY_PREFIX, STANDING_QUIET_MS};
 pub mod identity_attack_chain;
 pub use identity_attack_chain::{
     attach_to_incidents, identity_story_ko, DailyWork, IdentityContext, IdentityHistory, IdentityIncident, IdentityReport,

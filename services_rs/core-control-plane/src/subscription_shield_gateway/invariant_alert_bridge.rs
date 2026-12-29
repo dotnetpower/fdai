@@ -19,7 +19,7 @@ use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use fdai_domain_core::subscription_security_shield::{
     alert_state_delta_gate, correlate_multilayer_weak_signals, detect_silent_disappearance,
     evaluate_first_seen_novelty, is_off_hours_local, ActivityFiveTuple, InvariantViolationRecord,
-    SensorHeartbeatObservation, WeakSignalEvent, ACCOUNT_ALERT_KEY_PREFIX, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
+    SensorHeartbeatObservation, WeakSignalEvent, ACCOUNT_ALERT_KEY_PREFIX, STANDING_QUIET_MS, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
     TRUST_TIER_A2_OPERATIONAL_ALERT,
 };
 
@@ -542,7 +542,7 @@ pub(super) fn record_active_incident_states(
     max_entries: usize,
 ) {
     state_map.retain(|k, st| {
-        !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX) || observed_at_ms.saturating_sub(st.last_emitted_at_ms) < 86_400_000
+        !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX) || observed_at_ms.saturating_sub(st.last_emitted_at_ms) < STANDING_QUIET_MS
     });
     for alert in notifications {
         let on_account = alert.dedup_key.starts_with(ACCOUNT_ALERT_KEY_PREFIX);

@@ -23,6 +23,7 @@ async fn real_subscription_signals_and_alerts() -> Result<(), String> {
     let settings = SubscriptionShieldGatewayState::new(Some(String::from("settings-only")));
     for sub in subs.split(',') {
         let mut told_before = BTreeMap::new();
+        let kept = SubscriptionShieldGatewayState::new(Some(String::from("messages")));
         for round in 1..=2 {
             let started = std::time::Instant::now();
             let (bundle, receipt) =
@@ -46,7 +47,7 @@ async fn real_subscription_signals_and_alerts() -> Result<(), String> {
                 Ok(answer.assessment.notifications.into_iter().filter(|n| n.should_deliver_now).map(|n| (n.dedup_key, format!("{:?} {}", n.severity, n.title_en))).collect())
             };
             let all = super::evaluate_and_record(
-                &SubscriptionShieldGatewayState::new(Some(String::from("messages"))),
+                &kept,
                 super::project_azure_inventory_to_snapshot(&bundle),
                 None,
             )

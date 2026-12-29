@@ -88,13 +88,18 @@ pub fn parse_wave1_entra_posture_payload(
                 app_verified_publisher: g
                     .get("publisherVerified")
                     .and_then(Value::as_bool)
-                    .unwrap_or(false),
+                    .unwrap_or(true),
                 admin_approved_in_catalog: g
                     .get("inApprovedAppCatalog")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
             };
-            if let Some(proposal) = evaluate_oauth_permission_grant(&obs) {
+            // Consent of an administrator for all users to harmless scopes is how every internal application works,
+            // and Microsoft Graph does not name the publisher in a grant.
+            let knows_publisher = g.get("publisherVerified").is_some();
+            let proposal = evaluate_oauth_permission_grant(&obs)
+                .filter(|p| knows_publisher || p.matched_signals.iter().any(|s| s.starts_with("high_risk_scope:")));
+            if let Some(proposal) = proposal {
                 out.push(SecurityActivitySignal {
                     signal_id: format!("wave1-oauth-grant-{idx}-{default_ts_ms}"),
                     event_time_ms: default_ts_ms,

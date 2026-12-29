@@ -958,10 +958,14 @@ pub fn project_azure_inventory_to_snapshot(
                     net_policy.is_empty() && !pna.eq_ignore_ascii_case("Disabled");
                 let public_gallery = gallery_sharing.eq_ignore_ascii_case("Community")
                     || gallery_sharing.eq_ignore_ascii_case("Groups");
-                let exposed_net = net_policy.eq_ignore_ascii_case("AllowAll")
+                let open_net = net_policy.eq_ignore_ascii_case("AllowAll")
                     || implicit_allow_all
-                    || pna.eq_ignore_ascii_case("Enabled")
-                    || public_gallery;
+                    || pna.eq_ignore_ascii_case("Enabled");
+                // Every disk is created with an open network; it can be read only while an export link is active.
+                let has_no_link = !disk_state.is_empty()
+                    && !disk_state.to_ascii_lowercase().starts_with("active")
+                    && !disk_state.eq_ignore_ascii_case("ReadyToUpload");
+                let exposed_net = public_gallery || (open_net && !has_no_link);
                 node.public_network_access_enabled = exposed_net;
                 node.is_internet_exposed = exposed_net;
                 node.local_auth_enabled = !auth_mode.eq_ignore_ascii_case("AzureActiveDirectory");
@@ -1289,6 +1293,13 @@ pub(super) fn evaluate_and_record(
     let switched_off = crate::rule_switches::switched_off();
     snapshot.switched_off_signatures.extend(switched_off.iter().cloned());
 
+    // The rules about attacks judge what happened. A recommendation of Defender for Cloud or Azure Policy is no act
+    // of anyone; only known weaknesses of running software help to judge an exposed resource.
+    let (standing, observed): (Vec<_>, Vec<_>) = std::mem::take(&mut snapshot.activity_signals)
+        .into_iter()
+        .partition(|signal| super::outgoing_alerts::is_setting_signal(signal) && signal.kind != fdai_contracts::subscription_security::ActivitySignalKind::UnsignedImageDeployed);
+    snapshot.activity_signals = observed;
+
     // Findings about accounts have alerts of their own; the general rules see them only when the same
     // account also acted outside the directory.
     let judged_in_general = beyond_accounts(&snapshot.activity_signals);
@@ -1361,6 +1372,7 @@ pub(super) fn evaluate_and_record(
         assessment.notifications.extend(dyn_alerts);
     }
     snapshot.activity_signals = all_signals;
+    snapshot.activity_signals.extend(standing);
     assessment.notifications.retain(|alert| {
         !crate::rule_switches::raised_by_switched_off_rule(&alert.title_en, &switched_off)
     });
