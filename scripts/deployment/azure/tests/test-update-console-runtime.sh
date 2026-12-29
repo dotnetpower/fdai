@@ -161,13 +161,24 @@ rm -f "$STATE_DIR/k8s_job_applied"
 echo "[test] 33. AKS live health check (service proxy) runs for core-only update and rolls back on failure"
 : > "$MOCK_LOG"
 set +e
-MOCK_MODE="aks" MOCK_K8S_HEALTH_FAIL=1 FDAI_LIVE_PROBE_ATTEMPTS=1 \
-  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --allow-skew --skip-migrations --yes >/dev/null 2>&1
+hc_out="$(MOCK_MODE="aks" MOCK_K8S_HEALTH_FAIL=1 FDAI_LIVE_PROBE_ATTEMPTS=1 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --allow-skew --skip-migrations --yes 2>&1)"
 hc_rc=$?
 set -e
 [[ "$hc_rc" -ne 0 ]] || { echo "FAIL: failing AKS live health must exit non-zero" >&2; exit 1; }
+grep -q "live health check failed for AKS service .fdai-core-control-plane.*portforward" <<<"$hc_out"
 grep -q "get --raw /api/v1/namespaces/fdai/services/fdai-core-control-plane:8080/proxy/healthz" "$MOCK_LOG"
 grep -q "set image deployment/fdai-core-control-plane core-control-plane=custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "$MOCK_LOG"
+
+# --- Test 34: a network policy that blocks the API-server proxy does not fail a healthy update ---
+echo "[test] 34. AKS live health falls back to a forwarded port when a network policy blocks the service proxy"
+: > "$MOCK_LOG"
+fwd_out="$(MOCK_MODE="aks" MOCK_K8S_HEALTH_FAIL=1 MOCK_K8S_FORWARD_OK=1 FDAI_LIVE_PROBE_ATTEMPTS=1 \
+  bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --only core-control-plane --allow-skew --skip-migrations --yes 2>&1)" \
+  || { echo "FAIL: a healthy service behind a network policy must not fail the update" >&2; echo "$fwd_out" >&2; exit 1; }
+grep -q "port-forward --address 127.0.0.1 svc/fdai-core-control-plane :8080" "$MOCK_LOG"
+grep -q "Live health verified for service fdai-core-control-plane" <<<"$fwd_out"
+! grep -q "ROLLBACK" <<<"$fwd_out"
 
 # --- Test 35: Dry-run detects corrupted 270-char Easy Auth secret, disabled ID token, missing redirect & IP CIDR ---
 echo "[test] 35. Dry-run preflight detects corrupted Easy Auth secret, enableIdTokenIssuance=false, missing redirect, and IP CIDR"
