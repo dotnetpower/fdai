@@ -67,6 +67,7 @@ mod invariant_alert_bridge;
 mod ontology_causal_hot_bridge;
 mod outgoing_alerts;
 mod saved_exemptions;
+mod shield_memory;
 pub use saved_exemptions::spawn_saved_exemptions_sync;
 mod shield_persistence_and_discovery;
 pub use shield_persistence_and_discovery::spawn_sensor_silence_watchdog_if_enabled;

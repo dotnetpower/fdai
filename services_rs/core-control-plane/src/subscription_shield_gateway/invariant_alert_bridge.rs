@@ -430,11 +430,11 @@ pub(super) fn build_invariant_and_discovery_notifications(
                 requires_hil_approval: true,
                 autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
                 title_en: format!(
-                    "[FDAI HIGH][INV-09][NOVELTY] First-Seen 90d Baseline Deviation — Actor: {}",
+                    "[FDAI HIGH][INV-09][NOVELTY] First activity of an account not seen here before — Actor: {}",
                     observed.actor_id
                 ),
                 title_ko: format!(
-                    "[FDAI HIGH][INV-09][NOVELTY] 90일 기준선 초회 관측 이상 — 주체: {}",
+                    "[FDAI HIGH][INV-09][NOVELTY] 이 구독에서 처음 보는 계정의 활동 — 주체: {}",
                     observed.actor_id
                 ),
                 body_en: format!(
@@ -447,7 +447,7 @@ pub(super) fn build_invariant_and_discovery_notifications(
                     eval.reason
                 ),
                 body_ko: format!(
-                    "90일 기준선 외 초회 행동(주체={}, 액션={}, RG={}, ASN={})이 위험 점수 {}({})로 탐지되었습니다.",
+                    "처음 보는 계정의 행동(주체={}, 액션={}, RG={}, ASN={})이 위험 점수 {}({})로 탐지되었습니다.",
                     observed.actor_id,
                     observed.action,
                     observed.resource_group,
@@ -456,7 +456,8 @@ pub(super) fn build_invariant_and_discovery_notifications(
                     eval.reason
                 ),
                 attack_path_ids: vec![format!("NOVELTY-{}", observed.actor_id)],
-                top_choke_points: vec![observed.resource_group.clone()],
+                // Joins the message about the resource that this account touched.
+                top_choke_points: vec![observed.actor_id.clone()],
                 proposed_action_types: vec![String::from("tool.file-security-followup")],
                 evidence_digest_fnv1a: d_digest,
             });

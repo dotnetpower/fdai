@@ -30,6 +30,17 @@ pub struct ToldAlert {
     actors: Vec<String>,
 }
 
+impl ToldAlert {
+    pub(super) fn seen(&mut self, now_ms: i64) {
+        self.last_seen_ms = now_ms;
+    }
+
+    #[cfg(test)]
+    pub(super) fn told_at_ms(&self) -> i64 {
+        self.told_at_ms
+    }
+}
+
 fn severity_name(severity: AttackPathSeverity) -> &'static str {
     match severity {
         AttackPathSeverity::Critical => "critical",
