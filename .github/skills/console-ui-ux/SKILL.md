@@ -42,6 +42,38 @@ Existing product behavior and the active design system win over examples in this
 This section comes first for `console_rs`. Where a later section names the SPA, `localhost:5273`,
 `ui/calm-slate-*` or `npm --prefix console`, it does not apply to Console Web.
 
+### What the Screen Is For
+
+Decide this before anything else, from what the person comes to do and not from how the screen looks
+today. Write the kind and the three to six main tasks into your opinion, for example "add an approval
+before step 2". The kind chooses the layout:
+
+| Kind | The person comes to | The page gives its best place to | Detail drawer |
+|------|---------------------|----------------------------------|---------------|
+| **See** (dashboard, list, history) | find what matters | what was detected, then the list | details of the clicked item |
+| **Decide** (approvals, reviews) | choose, with enough facts | the request, its effect and the buttons | evidence and history |
+| **Make** (editor, builder, settings form) | create and change something | the thing itself, editable in place | side information only, never the main editing |
+
+A finished screen is a model only for screens of the same kind. The layout of a list with a drawer does
+not fit an editor, even when both belong to the same menu.
+
+**A "Make" screen also follows these rules:**
+
+- **Editing is visible at once.** Without a click or a hint, the first view shows what can be changed
+  and how: fields look like fields, and add, move and delete are at the item they act on.
+- **Change it where you read it.** The parts of the thing open and change in their own place, so the
+  neighbours stay in sight. No drawer, no separate page and no dialog for the ordinary change.
+- **Insert at the right spot.** Adding is offered between two items as well as at the end. Order changes
+  with one action, by pointer and by keyboard.
+- **Start from an example without a dead end.** When the stored item is protected, the same view still
+  shows its fields, and the first change (or one clear button next to them) makes an own copy and keeps
+  the place. Never open an editor in a view that only reads.
+- **Choices instead of codes.** Offer the real options with plain names, sensible defaults and only the
+  fields that this item needs. The rest sits behind "세부 설정" in the same place.
+- **Say what is wrong at the field**, while the person works, and offer the fix there.
+- **Nothing gets lost.** Undo, an unsaved mark, a warning before leaving, and a save that keeps every
+  field the screen does not show.
+
 ### What Every Screen Follows
 
 The first eight come from the user's own requests.
@@ -73,6 +105,8 @@ The first eight come from the user's own requests.
 
 ### Detail Drawer
 
+A drawer explains one item of a list. It is not the place for the main work of a "Make" screen.
+
 Open it with `FdaiParts.drawer.open(options, trigger)`; `drawer.bindRow` makes a row clickable by mouse
 and keyboard, and `drawer.onLink` reopens the item from a shared address. The parts draw this order:
 
@@ -91,12 +125,20 @@ come later and `foot` for the buttons of a decision.
 ### Order of Work
 
 1. Look at the screen with real data (read only) and list what is wrong. Wrong values come first.
-2. Say your opinion, then show a **clickable mockup with real data** and wait for the user's word.
-   Real data stays on this computer: never commit or publish that mockup.
-3. List what the screen can do today (`console_rs/tests/lite_features.json` or
+2. Name the kind of screen and its main tasks (see above), and say your opinion.
+3. Build a **clickable mockup with real data** in which every main task can really be done. Changes stay
+   in the browser and saving is only acted out, and the mockup says so. Real data stays on this computer:
+   never commit or publish that mockup.
+4. **Do every main task yourself in the mockup** with a browser, starting from the address the user will
+   open. Click like a first-time visitor: no script calls, no hidden state. Look at the first picture and
+   ask what a stranger would try first. For each task write down whether it worked, how many clicks it
+   took, and where you had to search. A task that fails, needs a hint, or takes more than about three clicks
+   goes back to step 3. Report this list with the mockup, then wait for the user's word.
+5. List what the screen can do today (`console_rs/tests/lite_features.json` or
    `round_two_features.json`). Ask before you remove a function, and write where each moved one went.
-4. Build it in Korean and English. Then run the check below and look at its pictures.
-5. Commit locally. Putting it on 5290 (`local-services-update` skill) and a pull request each need
+6. Build it in Korean and English. Do the main tasks again on the built screen,
+   then run the check below and look at its pictures.
+7. Commit locally. Putting it on 5290 (`local-services-update` skill) and a pull request each need
    the user's word.
 
 ### One Check Before You Report
@@ -333,6 +375,7 @@ nonvisual changes do not inherit that matrix. Reuse valid evidence rather than r
 - [ ] Applicable desktop checks passed before constrained or mobile validation began.
 - [ ] Responsive edits preserved the accepted desktop baseline where their inputs overlap.
 - [ ] Focused component or contract tests pass.
+- [ ] Every main task of the screen was done by hand in a browser, with its number of clicks.
 - [ ] Console Web screens pass `node console_rs/tests/check_screen.cjs <screen>` and its pictures were seen.
 - [ ] Console SPA TypeScript changes pass `npm --prefix console run typecheck`.
 - [ ] Console SPA build/asset pipeline changes pass `npm --prefix console run build`.
