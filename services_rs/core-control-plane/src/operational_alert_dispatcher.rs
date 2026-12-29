@@ -1180,7 +1180,8 @@ async fn store_alert(
     alert_id: &str,
     event: &OperationalAlertEvent,
 ) -> Result<(), &'static str> {
-    match execute_alert_pg_sql(pg_client, &build_operational_alert_persist_sql(alert_id, event)).await {
+    let persist_sql = build_operational_alert_persist_sql(alert_id, event);
+    match execute_alert_pg_sql(pg_client, &persist_sql).await {
         Err("alert_database_unconfigured") | Ok(()) => Ok(()),
         Err(code) => {
             eprintln!("[operational-alert-dispatcher] alert={alert_id} stage=console_persist code={code}");

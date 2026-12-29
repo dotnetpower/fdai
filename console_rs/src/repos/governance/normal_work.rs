@@ -41,10 +41,12 @@ impl Suggestion {
 }
 
 fn suggestions_sql() -> String {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=only constant names of this program are inserted, and no request value reaches it
     let kinds: Vec<String> = WorkKind::ALL
         .into_iter()
         .flat_map(|kind| kind.controls().iter().map(move |control| format!("('{control}', '{}')", kind.as_str())))
         .collect();
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=only constant names of this program are inserted, and no request value reaches it
     format!(
         "WITH seen AS ( \
              SELECT k.kind, lower(btrim(substring(value->>'observation' FROM '\\[actor=([^;\\]]*)'))) AS principal, \

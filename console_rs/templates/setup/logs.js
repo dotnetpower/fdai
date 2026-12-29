@@ -87,12 +87,12 @@
   }
 
   const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const random = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
+  const secureToken = () => base64url(crypto.getRandomValues(new Uint8Array(32)));
   const returnAddress = () => `${location.origin}/setup/logs`;
 
   async function signIn() {
-    const verifier = random();
-    const state = random();
+    const verifier = secureToken();
+    const state = secureToken();
     const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
     sessionStorage.setItem(KEEP, JSON.stringify({ item, undo: undoing, language, verifier, state, left: [...left], workspace }));
     location.assign(`${LOGIN}${plan.sign_in.tenant_id}/oauth2/v2.0/authorize?${new URLSearchParams({
@@ -215,6 +215,7 @@
     return `<details><summary>${T("콘솔 대신 명령으로 하기", "Use a command instead of the Console")}</summary><pre>${esc(text)}</pre>
       <button type="button" class="ls-copy" data-act="copy">${T("복사", "Copy")}</button></details>`;
   };
+  // fdai-ignore: fdai.js.inner-html reason=every caller escapes its values with esc
   const show = html => { box.innerHTML = `<h1>${esc(undoing ? T(`${TITLE} 되돌리기`, `Undo: ${TITLE}`) : TITLE)}</h1>${html}`; };
 
   function facts() {

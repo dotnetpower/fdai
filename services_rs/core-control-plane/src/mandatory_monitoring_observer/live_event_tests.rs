@@ -11,11 +11,14 @@ use super::*;
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "reads a real subscription"]
 async fn watch_real_test_events() {
+    let Ok(part) = std::env::var("FDAI_LIVE_EVENTS_MATCH") else {
+        return println!("skipped: FDAI_LIVE_EVENTS_MATCH is not set");
+    };
+    let part = part.to_lowercase();
     for name in ["FDAI_DATABASE_URL", "FDAI_STATE_STORE_DSN", "FDAI_MANDATORY_OBSERVER_PG_DSN", "FDAI_TEAMS_OPS_ENDPOINT"] {
         assert!(std::env::var_os(name).is_none(), "{name} must not be set");
     }
     let minutes: u64 = std::env::var("FDAI_LIVE_EVENTS_MINUTES").ok().and_then(|v| v.parse().ok()).unwrap_or(10);
-    let part = std::env::var("FDAI_LIVE_EVENTS_MATCH").expect("FDAI_LIVE_EVENTS_MATCH").to_lowercase();
     let state = MandatoryMonitoringObserverState::from_env();
     let started = std::time::Instant::now();
     let mut told = BTreeSet::new();
