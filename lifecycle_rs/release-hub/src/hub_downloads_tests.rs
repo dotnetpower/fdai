@@ -6,6 +6,28 @@
     use fdai_http_runtime::hyper_util::client::legacy::Client;
     use fdai_http_runtime::hyper_util::rt::TokioExecutor;
 
+    // The installer has no token, so a hub that asks for sign-in must still serve the pinned address.
+    #[tokio::test]
+    async fn pinned_program_address_needs_no_sign_in() {
+        use fdai_http_runtime::axum::http::{HeaderMap, Method};
+        let auth = fdai_http_runtime::OperatorAuthenticator::new(fdai_http_runtime::AuthMode::StaticTestBearer {
+            expected_token: String::from("synthetic-token"),
+        });
+        let policy = fdai_http_runtime::HubRemotePolicy {
+            service_id: String::from("release-hub"),
+            remote_origin: Some(String::from("https://hub.example.com")),
+            tenant_id: Some(String::from("00000000-0000-0000-0000-000000000000")),
+            public_catalog_export: true,
+            ..Default::default()
+        };
+        let allowed = |path: String| {
+            let (auth, policy) = (&auth, &policy);
+            async move { fdai_http_runtime::enforce_hub_remote_auth(auth, policy, &HeaderMap::new(), &Method::GET, &path, true).await.is_ok() }
+        };
+        assert!(allowed(format!("/v1/downloads/fdai-hub/linux-x86_64.sha256-{}", "a".repeat(64))).await);
+        assert!(!allowed(String::from("/v1/installations")).await);
+    }
+
     #[test]
     fn sanitize_base_url_blocks_shell_injection_and_falls_back() {
         assert_eq!(

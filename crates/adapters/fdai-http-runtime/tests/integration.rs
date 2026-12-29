@@ -53,8 +53,6 @@ async fn remote_auth_allows_safe_release_hub_downloads_and_blocks_traversal_and_
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/manifest.sig", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/checksums.txt", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-hub/linux-x86_64", true).await.is_ok());
-    let pinned = format!("/v1/downloads/fdai-hub/linux-x86_64.sha256-{}", "a".repeat(64));
-    assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, &pinned, true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdaictl/windows-x86_64", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::HEAD, "/v1/downloads/fdaictl/windows-x86_64", true).await.is_ok());
     assert!(enforce_hub_remote_auth(&auth, &rh_policy, &headers, &Method::GET, "/v1/downloads/fdai-log-win/windows-x86_64", true).await.is_ok());
