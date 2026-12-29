@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 구현 계획
 translation_of: agent-pantheon-implementation.md
-translation_source_sha: 78ab0832c85ef29764ed0894473125e9792dc039
+translation_source_sha: b9e6b8e1f0e2ddb198bf8e1d715558dbb38afcb8
 translation_revised: 2026-12-26
 ---
 
