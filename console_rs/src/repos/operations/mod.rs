@@ -29,7 +29,7 @@ pub(crate) use security_scoring::{
 use part1_parse_json_cell::{
     extract_gpu_vm_sku, extract_vm_power_state, num_field, parse_json_cell, str_field,
 };
-pub use hil_queue::{fetch_hil_queue, is_own_request, needs_an_administrator};
+pub use hil_queue::{fetch_hil_queue, needs_an_administrator, own_request, OwnRequest};
 pub use part1_parse_json_cell::{
     fetch_gpu_observations, fetch_incidents, fetch_incidents_filtered,
     fetch_incidents_filtered_scoped, fetch_live_inventory, fetch_live_stream_snapshot,

@@ -15,6 +15,10 @@ people, step by step, and in rare cases use an approval that people gave in adva
 
 - Var asks people for a decision and sets a deadline. The default is 72 hours. The setting `approval_expiry_min` can
   shorten it to one hour. A smaller value doesn't count.
+- The person who asked for a change cannot approve it. A restart is the only exception: an owner can turn on
+  `own_restart_approval` in the operations policy, and an approver can then approve a restart that they asked for. It is
+  off by default. The audit log records which owner turned it on or off and when, and which approvals came from the
+  person who asked.
 - After the deadline Var records the decision `expired`. The change doesn't run. Silence never counts as an approval.
 - The question appears in the Console. Only the Console accepts the answer
   ([Channels and Notifications](../interfaces/channels-and-notifications.md)).

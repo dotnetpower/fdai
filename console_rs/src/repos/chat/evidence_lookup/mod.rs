@@ -501,6 +501,7 @@ mod tests {
                    turn_kind text, body_ko text, body_en text, created_at timestamptz); \
                  CREATE TABLE agent_event (seq bigint, topic text, publisher text, correlation_id text, payload jsonb, emitted_at timestamptz); \
                  CREATE TABLE agent_event_delivery (agent text, seq bigint, state text); \
+                 CREATE TABLE agent_state (agent text, key text, value jsonb, updated_at timestamptz); \
                  CREATE TABLE agent_runtime (agent text, last_seen_at timestamptz, last_error text, last_error_at timestamptz); \
                  CREATE TABLE azure_telemetry_series (resource_id text, resource_type text, metric_or_change_concept text, \
                    valid_at timestamptz, value double precision, status_tag text); \

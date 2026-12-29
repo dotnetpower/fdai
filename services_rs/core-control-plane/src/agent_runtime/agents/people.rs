@@ -9,6 +9,7 @@ use crate::operational_alert_dispatcher::{
 use fdai_agents::judge::severity_rank;
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
+use fdai_agents::promotion::{own_approval, OWN_RESTART_APPROVAL, RUNTIME_POLICY_KEY};
 use fdai_agents::risk::Decision;
 use fdai_agents::spec::topic;
 use fdai_domain_core::change_freeze::administrator_of;
@@ -103,6 +104,7 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
         tx.delete_state(&key).await?;
         still_open -= 1;
     }
+    record_own_approval_choice(tx).await?;
     // What is not asked yet waits until the edition has the approval queue.
     if !people_can_answer(tx).await? {
         return Ok(());
@@ -129,7 +131,8 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     adopt_operator_requests(tx).await
 }
 
-/// The people who asked for a change. Nobody may approve what they asked for.
+/// The people who asked for a change. Nobody may approve what they asked for, except a restart while
+/// [`own_approval`] allows it.
 fn asked_for(request: &Value, person: &str) -> bool {
     let is = |value: &Value| value.as_str().is_some_and(|known| known.eq_ignore_ascii_case(person));
     is(&request["requested_by"])
@@ -139,7 +142,7 @@ fn asked_for(request: &Value, person: &str) -> bool {
 /// What people decided about a question, or `None` while it still waits.
 ///
 /// An approval counts only from another person than the one who asked, in time, and once for each
-/// person. One that does not count leaves the question open for somebody else.
+/// person. For a restart an owner can also let the person who asked approve it. One that does not count leaves the question open for somebody else.
 async fn answer_of(
     tx: &mut AgentTx<'_>,
     id: &str,
@@ -162,13 +165,17 @@ async fn answer_of(
     }
     let approver = text(&decision, "actor").to_string();
     let administrator = administrator_of(&decision).map(String::from);
-    if approver.is_empty() || asked_for(request, &approver) {
+    let policy = shared_setting(tx, RUNTIME_POLICY_KEY).await?;
+    let own = own_approval(policy.as_ref(), text(request, "action_type"));
+    if approver.is_empty() || (asked_for(request, &approver) && own.is_none()) {
         let note = "Another person than the one who asked must approve.";
         return ask_again(tx, id, &decision, note).await;
     }
     let park = shared_setting(tx, &format!("hil_park:{id}")).await?.unwrap_or(Value::Null);
     let mut approvers: Vec<String> =
         serde_json::from_value(park["approved_by"].clone()).unwrap_or_default();
+    // The owner may have taken the permission back since then.
+    approvers.retain(|known| own.is_some() || !asked_for(request, known));
     let needed = usize::try_from(request["quorum_required"].as_u64().unwrap_or(1)).unwrap_or(1);
     // Somebody may have become an administrator since the first answer, and answers once more.
     let news = administrator.is_some() && !park["administrator"].is_string();
@@ -200,11 +207,35 @@ async fn answer_of(
         };
         return ask_again(tx, id, &decision, &note).await;
     }
+    let own = own.filter(|_| approvers.iter().any(|known| asked_for(request, known)));
+    decision["own_approval"] = json!(own);
     decision["approvers"] = json!(approvers);
     decision["administrator"] = json!(administrator);
     decision["administrator_name"] = name;
     decision["during_freeze"] = json!(freezes);
     Ok(Some(decision))
+}
+
+/// Records in the audit log when an owner lets people approve their own restarts or takes it back.
+async fn record_own_approval_choice(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let policy = shared_setting(tx, RUNTIME_POLICY_KEY).await?.unwrap_or(Value::Null);
+    let chosen = &policy["changes"][OWN_RESTART_APPROVAL];
+    if chosen.is_null() || tx.state(OWN_RESTART_APPROVAL).await?.as_ref() == Some(chosen) {
+        return Ok(());
+    }
+    let (switched, reason) = if chosen["enabled"] == true {
+        ("on", "People may now approve a restart that they asked for.")
+    } else {
+        ("off", "Nobody may approve an own request any more.")
+    };
+    let payload = json!({
+        "action_kind": format!("hil.own_restart_{switched}"), "subject": "approval_setting",
+        "decision": switched, "approver": chosen["by"], "reason": reason,
+        "own_request_allowed_by": chosen,
+    });
+    let key = format!("own-restart-approval:{}", &digest(&chosen.to_string())[..16]);
+    tx.publish(NewEvent::new(topic::APPROVAL, OWN_RESTART_APPROVAL, key, payload)).await?;
+    tx.set_state(OWN_RESTART_APPROVAL, chosen).await
 }
 
 async fn note_on_question(tx: &mut AgentTx<'_>, id: &str, known: &Value) -> Result<(), String> {
@@ -375,7 +406,7 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
             "title": title, "summary": summary, "reason": request["reason"], "origin": "agent",
         },
     });
-    let policy = shared_setting(tx, fdai_agents::promotion::RUNTIME_POLICY_KEY).await?;
+    let policy = shared_setting(tx, RUNTIME_POLICY_KEY).await?;
     let expires = tx.now_s + fdai_agents::promotion::question_lifetime_s(policy.as_ref());
     tx.sql(&format!(
         "INSERT INTO state_kv (key, value, updated_at) \
@@ -407,7 +438,8 @@ fn correlation_of<'a>(id: &'a str, request: &'a Value) -> &'a str {
     }
 }
 
-/// Publishes a decision. A person who asked for a change cannot approve it.
+/// Publishes a decision. A person who asked for a change cannot approve it, unless [`answer_of`] found
+/// the owner's permission for it.
 async fn decided(
     tx: &mut AgentTx<'_>,
     id: &str,
@@ -417,7 +449,10 @@ async fn decided(
     let approver = text(answer, "actor");
     let mut reason = text(answer, "reason").to_string();
     let decision = match text(answer, "decision").to_ascii_lowercase().as_str() {
-        "approve" | "approved" if approver.is_empty() || asked_for(request, approver) => {
+        "approve" | "approved"
+            if approver.is_empty()
+                || (asked_for(request, approver) && !answer["own_approval"].is_object()) =>
+        {
             reason = String::from("the_approver_must_be_another_known_person");
             "rejected"
         }
@@ -449,6 +484,9 @@ async fn decided(
         // During a freeze, this administrator let the change through.
         "administrator": answer["administrator"],
         "during_freeze": answer["during_freeze"],
+        // Somebody who asked for the restart approved it too, and this owner's choice allowed that.
+        "own_request": decision == "approved" && answer["own_approval"].is_object(),
+        "own_request_allowed_by": answer["own_approval"],
         "reason": reason,
         "run_id": request["run_id"],
         "candidate_id": request["candidate_id"],

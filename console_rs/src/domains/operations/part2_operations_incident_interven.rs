@@ -875,11 +875,20 @@ pub(super) async fn api_operations_hil_decision(
             }
         };
         let actor = person.id.clone();
-        let own = decision == "approve" && ops_repo::is_own_request(&state.db, approval_id, &actor).await;
+        let own = if decision == "approve" {
+            ops_repo::own_request(&state.db, approval_id, &actor).await
+        } else {
+            ops_repo::OwnRequest::No
+        };
+        let own_code = match own {
+            ops_repo::OwnRequest::Refused => Some("own_request"),
+            ops_repo::OwnRequest::RestartRefused => Some("own_restart"),
+            ops_repo::OwnRequest::No | ops_repo::OwnRequest::RestartAllowed => None,
+        };
         let frozen = decision == "approve"
             && !person.owner
             && ops_repo::needs_an_administrator(&state.db, approval_id).await;
-        if own || frozen {
+        if own_code.is_some() || frozen {
             return json_no_store_response(
                 StatusCode::FORBIDDEN,
                 json!({
@@ -895,8 +904,8 @@ pub(super) async fn api_operations_hil_decision(
                     "observed_unix_ms": now_unix_ms(),
                     "approval_id": approval_id,
                     "decision": decision,
-                    "error": if own { "own_request" } else { "freeze_needs_administrator" },
-                    "message": if own {
+                    "error": own_code.unwrap_or("freeze_needs_administrator"),
+                    "message": if own_code.is_some() {
                         "Another person than the one who asked must approve."
                     } else {
                         "A freeze period is active for this resource, so an administrator must approve."
@@ -914,6 +923,7 @@ pub(super) async fn api_operations_hil_decision(
             "actor_name": person.name,
             // The agents let a change through a freeze only with the answer of an owner.
             "actor_role": if person.owner { ADMINISTRATOR } else { "approver" },
+            "own_request": own == ops_repo::OwnRequest::RestartAllowed,
             "approver_executor_separated": true,
             "silence_denies": true,
             "idempotency_key": idem,

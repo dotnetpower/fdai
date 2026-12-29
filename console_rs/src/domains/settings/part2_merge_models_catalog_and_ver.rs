@@ -1325,6 +1325,7 @@ pub(super) async fn api_settings_runtime_get(
                                 "batch_concurrency",
                                 "cost_alert_min",
                                 "availability_policy",
+                                "own_restart_approval",
                                 "has_persisted_runtime_settings",
                                 "updated_at",
                             ] {
@@ -1403,6 +1404,7 @@ pub(super) struct RuntimePatchRequest {
     pub(super) batch_concurrency: Option<u64>,
     pub(super) cost_alert_min: Option<u64>,
     pub(super) availability_policy: Option<Value>,
+    pub(super) own_restart_approval: Option<bool>,
     pub(super) risk_acknowledged: Option<bool>,
     pub(super) shadow_default: Option<bool>,
     pub(super) no_zero_for_unmeasured: Option<bool>,
@@ -1414,10 +1416,17 @@ pub(super) async fn api_settings_runtime_patch(
     headers: HeaderMap,
     Json(req): Json<RuntimePatchRequest>,
 ) -> Response {
-    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
-        Ok(actor) => actor,
+    let owner = crate::mutation_auth::MutationAuthPolicy {
+        // The audit log names the owner who lets people approve their own restarts.
+        require_signed_in_person: req.own_restart_approval.is_some(),
+        ..crate::mutation_auth::MutationAuthPolicy::owner_write()
+    };
+    let person = crate::mutation_auth::verify_mutation_actor(&headers, state.db.is_configured(), owner);
+    let person = match person.await {
+        Ok(person) => person,
         Err((status, code)) => return settings_auth_error_response("runtime", status, code),
     };
+    let actor = person.id;
     // Constitutional invariants cannot be disabled.
     if req.shadow_default == Some(false)
         || req.no_zero_for_unmeasured == Some(false)
@@ -1525,6 +1534,11 @@ pub(super) async fn api_settings_runtime_patch(
     if let Some(policy) = &req.availability_policy {
         changes.insert("availability_policy".to_string(), policy.clone());
     }
+    if let Some(enabled) = req.own_restart_approval {
+        // The audit log names who chose this and when.
+        let chosen = json!({"enabled": enabled, "by": actor, "by_name": person.name, "at_ms": super::part13_self_observation::now_ms()});
+        changes.insert(fdai_agents::promotion::OWN_RESTART_APPROVAL.to_string(), chosen);
+    }
 
     if changes.is_empty() {
         return settings_json_response(
@@ -1543,7 +1557,10 @@ pub(super) async fn api_settings_runtime_patch(
     let high_impact_expiry = req.approval_expiry_min.is_some_and(|m| m != 4320);
     let hides_outages =
         req.availability_policy.as_ref().is_some_and(|p| p.get("enabled") == Some(&Value::Bool(false)));
-    let high_impact = high_impact_profile || high_impact_expiry || hides_outages;
+    let high_impact = high_impact_profile
+        || high_impact_expiry
+        || hides_outages
+        || req.own_restart_approval == Some(true);
 
     if high_impact && req.risk_acknowledged != Some(true) {
         return settings_json_response(

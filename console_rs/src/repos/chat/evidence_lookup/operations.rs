@@ -307,7 +307,8 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          COALESCE(park.value->>'status', ''), COALESCE(said.value->>'decision', ''), COALESCE(said.value->>'actor', ''), \
          COALESCE(run.value->>'state', ''), COALESCE(run.value->>'reason', ''), \
          COALESCE(to_char(run.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-         COALESCE(to_char(said.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+         COALESCE(to_char(said.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+         COALESCE(said.value->>'own_request', '') \
          FROM (SELECT key, value, updated_at FROM state_kv WHERE key LIKE 'hil\\_park:%' \
                  AND value->'approval_context'->>'origin' = 'incident-action-launchpad'{filter} \
                ORDER BY updated_at DESC LIMIT 5) park \
@@ -361,7 +362,10 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         result.lines.push(format!(
             "  - asked {} | {} | {} | by {}{} | {}{}{}",
             format_iso_utc_to_kst(&cell_str(r, 0)), cell_str(r, 1), short_target(&target), cell_str(r, 3),
-            match cell_str(r, 10) { x if x.is_empty() => x, x => format!(" | decision {} by {} at {}", cell_str(r, 5), cell_str(r, 6), format_iso_utc_to_kst(&x)) },
+            match cell_str(r, 10) { x if x.is_empty() => x, x => format!(
+                " | decision {} by {}{} at {}", cell_str(r, 5), cell_str(r, 6),
+                if cell_str(r, 11) == "true" { ", the same person who asked" } else { "" }, format_iso_utc_to_kst(&x)
+            ) },
             fate(&cell_str(r, 4), &cell_str(r, 5), &cell_str(r, 6), &cell_str(r, 7)),
             match cell_str(r, 8) { x if x.is_empty() => x, x => format!(" | reason {}", brief(&x, 160)) },
             if run_at.is_empty() { run_at } else { format!(" | since {}", format_iso_utc_to_kst(&run_at)) }

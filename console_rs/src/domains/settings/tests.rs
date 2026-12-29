@@ -386,6 +386,20 @@ async fn operating_policy_roles_child() {
             assert_eq!(refused["error"], json!("owner_role_required"));
         }
 
+        // Letting people approve their own restarts needs an owner who confirms it, and keeps the name.
+        for (acknowledged, ok) in [(false, StatusCode::UNPROCESSABLE_ENTITY), (true, StatusCode::OK)] {
+            let allow = json!({ "own_restart_approval": true, "risk_acknowledged": acknowledged });
+            let resp = app.clone().oneshot(ask("PATCH", Body::from(allow.to_string()))).await.expect("allow");
+            assert_eq!(resp.status(), if role == "Owner" { ok } else { status }, "{role}");
+            if resp.status() == StatusCode::OK {
+                let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.expect("body");
+                let saved: Value = serde_json::from_slice(&bytes).expect("json");
+                let chosen = &saved["normalized"]["changes"]["own_restart_approval"];
+                assert_eq!([&chosen["enabled"], &chosen["by"], &chosen["by_name"]], [&json!(true), &json!("oid-Owner"), &json!("asker@example.com")]);
+                assert!(chosen["at_ms"].as_u64().is_some_and(|at| at > 1_700_000_000_000));
+            }
+        }
+
         // A request holds the account of the verified person and the names to show for it.
         let body = json!({ "requester_subject_id": "Asker@example.com", "target_subject_id": "other@example.com", "requested_role": "Reader" });
         let asked = request("POST", "/api/v1/settings/iam/requests", Body::from(body.to_string()));

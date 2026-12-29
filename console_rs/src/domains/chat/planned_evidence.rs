@@ -318,6 +318,9 @@ pub(super) async fn plan_and_read(
     planned.order = planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog, judged.as_ref());
     if !state.stencil.is_panel_enabled("hil-queue") {
         planned_orders::without_approvals(&mut planned.order);
+    } else if planned.order.form.is_some() {
+        let policy = crate::repos::settings::fetch_kv_exact(&state.db, fdai_agents::promotion::RUNTIME_POLICY_KEY).await;
+        planned_orders::with_own_approval(&mut planned.order, policy.ok().flatten().as_ref().map(|(policy, _)| policy));
     }
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)

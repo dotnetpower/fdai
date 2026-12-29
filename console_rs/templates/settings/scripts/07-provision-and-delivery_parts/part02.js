@@ -165,6 +165,7 @@
         `- ${dt("자동화 실행 범위", "How far automation goes")}: ${label("slAutonomyProfile")}`,
         `- ${dt("승인 요청의 유효 시간", "Time to answer an approval request")}: ${label("slApprovalExpiry")}`,
         `- ${dt("리소스 장애 알림", "Alerts for resource outages")}: ${on ? dt("켜짐", "On") : dt("꺼짐", "Off")}`,
+        `- ${dt("본인이 요청한 재시작을 직접 승인", "Approve a restart that you asked for")}: ${document.getElementById("slOwnRestartSwitch")?.getAttribute("aria-checked") === "true" ? dt("켜짐", "On") : dt("꺼짐", "Off")}`,
         `- ${dt("알림을 보내는 최소 비용 증가 (하루)", "Smallest cost rise that sends an alert (per day)")}: ${document.getElementById("slCostAlertMin")?.value || "10"} ${document.getElementById("slCostAlertUnit")?.textContent || ""}`,
         `- ${dt("에이전트 토론 한 차례의 시간 제한", "Time limit for one round of agent discussion")}: ${document.getElementById("slTurnBudget")?.value || "35"} ${dt("초", "seconds")}`,
         `- ${dt("동시에 하는 에이전트 토론", "Agent discussions at the same time")}: ${document.getElementById("slBatchConcurrency")?.value || "1"}`,

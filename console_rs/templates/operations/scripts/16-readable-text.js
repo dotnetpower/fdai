@@ -175,6 +175,7 @@
     /** Why a decision was not stored, as [Korean, English]. */
     function opsDecisionRefused(status, code) {
       if (code === "own_request") return ["본인이 요청한 변경은 직접 승인할 수 없습니다. 다른 승인자에게 부탁하세요.", "You cannot approve a change that you asked for. Ask another approver."];
+      if (code === "own_restart") return ["본인이 요청한 재시작은 직접 승인할 수 없습니다. 다른 승인자에게 부탁하세요. 소유자가 운영 정책에서 본인 승인을 허용하면 직접 승인할 수 있습니다.", "You cannot approve a restart that you asked for. Ask another approver. An owner can allow it in the operations policy."];
       if (code === "freeze_needs_administrator") return ["동결 기간이라 소유자만 승인할 수 있습니다. 소유자에게 부탁하세요.", "A freeze is active, so only an owner can approve this. Ask an owner."];
       if (status === 401) return ["로그인이 끝나 결정을 기록하지 못했습니다. 다시 로그인한 뒤 시도하세요.", "The decision was not recorded, because you are signed out. Sign in and try again."];
       if (status === 403) return ["승인자나 소유자 역할이 없어 결정을 기록하지 못했습니다. 역할을 받거나 다른 승인자에게 부탁하세요.", "The decision was not recorded, because you have neither the Approver nor the Owner role. Get the role or ask another approver."];

@@ -632,6 +632,44 @@ agent_tests! {
         assert_eq!(lab.executor.called("/execute"), 0);
     }
 
+    an_owner_can_let_people_approve_only_their_own_restarts(lab) {
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.app/containerapps/web";
+        let allow = |enabled: bool| json!({"changes": {"own_restart_approval": {"enabled": enabled,
+            "by": "owner-1", "by_name": "Kim", "at_ms": 1_798_520_400_000_i64}}});
+        let ask = |id: &str, action: &str, target: &str| (format!("hil_park:{id}"), json!({
+            "approval_id": id, "status": "pending", "submitter_oid": "person-9",
+            "correlation_id": id, "action_type": action, "severity": "medium",
+            "parked_at": "2026-12-29T05:00:00Z", "action": {"target_resource_ref": target},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        }));
+        for (key, value) in [ask("ask-1", "ops.restart-service", APP), ask("ask-2", ACTION, "vm-1")] {
+            lab.setting(&key, &value).await;
+        }
+        for enabled in [false, true] {
+            lab.setting("settings:runtime:v1", &allow(enabled)).await;
+            for id in ["ask-1", "ask-2"] {
+                lab.decide(id, "person-9", "approve").await;
+            }
+            let own = "payload->>'decision' = 'approved'";
+            assert_eq!(lab.count(topic::APPROVAL, own).await, usize::from(enabled), "{enabled}");
+        }
+        assert_eq!(lab.run_state(APP).await, "recorded");
+        assert_eq!(lab.questions().await, [["ask-2", "vm-1"]], "any other change needs another person");
+        // The audit log says that the person approved an own request, and which owner allowed it when.
+        for (kind, own) in [("hil.approved", "true"), ("hil.own_restart_off", ""), ("hil.own_restart_on", "")] {
+            assert_eq!(lab.db.query(&format!("SELECT COALESCE(entry->>'own_request', ''), \
+                entry->'own_request_allowed_by'->>'by', entry->'own_request_allowed_by'->>'at_ms' \
+                FROM audit_log WHERE action_kind = '{kind}'")).await,
+                [[own, "owner-1", "1798520400000"]], "{kind}");
+        }
+        // Another person approves a restart as before, and nothing marks it.
+        let (key, value) = ask("ask-3", "ops.restart-service", APP);
+        lab.setting(&key, &value).await;
+        lab.decide("ask-3", "person-1", "approve").await;
+        assert_eq!(lab.count(topic::APPROVAL, "payload->>'approval_id' = 'ask-3' \
+            AND payload->>'decision' = 'approved' AND payload->>'own_request' = 'false'").await, 1);
+    }
+
     nobody_can_start_a_change_that_the_risk_table_denies(lab) {
         let whole = json!({"computation": "static_enum", "static_bucket": "subscription"});
         lab.declare(ACTION, "blast_radius", whole).await;

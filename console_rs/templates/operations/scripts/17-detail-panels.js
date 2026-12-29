@@ -717,6 +717,7 @@
           ...(freezes.length ? [[opsTx("동결 기간", "Freeze"), [names(freezes), freezeEnd ? opsTx(`${formatEventClockWithDate(freezeEnd)}까지`, `until ${formatEventClockWithDate(freezeEnd)}`) : ""].filter(Boolean).join(" · ")]] : []),
           ...(letBy ? [[opsTx("동결 중에 허용한 사람", "Let through the freeze by"), [r.administrator, letBy].filter(Boolean).join(" · ")]] : []),
           [opsTx("요청한 쪽", "Asked by"), who === "system:control-loop" ? opsTx("자동 정책 점검", "Automatic policy check") : who ? r.submitter_oid_name || opsTx(hActor(who), opsEnOf(hActor(who))) : "", opsTx("요청에 이름이 없습니다", "The request holds no name")],
+          ...(r.local_decision && r.local_decision.own_request ? [[opsTx("승인한 사람", "Approved by"), opsTx("요청한 본인 (소유자가 허용함)", "The person who asked (an owner allows it)")]] : []),
           [opsTx("요청 시각", "Requested at"), r.parked_at || r.updated_at ? opsWhen(Date.parse(r.parked_at || r.updated_at) || 0, r.parked_at || r.updated_at) : "", opsTx("시각이 기록되지 않았습니다", "No time was recorded")],
         ],
         refs: [

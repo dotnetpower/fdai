@@ -2,19 +2,47 @@
 
 #[allow(unused_imports)]
 use super::*;
+use fdai_agents::promotion::{own_approval, RUNTIME_POLICY_KEY};
 use fdai_domain_core::change_freeze::{touching, ACTIVE_FREEZES_SQL};
 
-/// Whether this person made the request. Nobody approves an own request.
+/// Whether the person who approves made the request.
+#[derive(Debug, PartialEq, Eq)]
+pub enum OwnRequest {
+    /// Somebody else made it.
+    No,
+    /// Nobody approves an own request.
+    Refused,
+    /// The same for a restart, for which an owner could allow it.
+    RestartRefused,
+    /// A restart, and an owner allows it.
+    RestartAllowed,
+}
+
+/// Whether this person made the request, and whether they may approve it anyway.
 ///
 /// The agents check it again, also for more than one requester. This answer only tells the person at once.
-pub async fn is_own_request(db: &DbHandle, approval_id: &str, person: &str) -> bool {
+pub async fn own_request(db: &DbHandle, approval_id: &str, person: &str) -> OwnRequest {
     let sql = format!(
-        "SELECT value->>'submitter_oid' FROM state_kv WHERE key = {}",
+        "SELECT value->>'submitter_oid', value->>'action_type', \
+           (SELECT value::text FROM state_kv WHERE key = '{RUNTIME_POLICY_KEY}') FROM state_kv WHERE key = {}",
         fdai_adapter_postgres::pg_quote_literal(&format!("hil_park:{approval_id}"))
     );
-    db.query_single_readonly(&sql).await.is_ok_and(|found| {
-        found.rows.first().is_some_and(|row| cell_str(row, 0).eq_ignore_ascii_case(person))
-    })
+    let Ok(found) = db.query_single_readonly(&sql).await else {
+        return OwnRequest::No;
+    };
+    match found.rows.first() {
+        Some(row) if cell_str(row, 0).eq_ignore_ascii_case(person) => {
+            let action = cell_str(row, 1);
+            if own_approval(Some(&parse_json_cell(row, 2)), &action).is_some() {
+                OwnRequest::RestartAllowed
+            } else if action == fdai_agents::change::RESTART {
+                OwnRequest::RestartRefused
+            } else {
+                OwnRequest::Refused
+            }
+        }
+        _ => OwnRequest::No,
+    }
 }
 
 /// The change of the agents' own rules, which touches no resource.
@@ -132,6 +160,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                         "actor": str_field(&v, &["actor"]),
                         "actor_name": str_field(&v, &["actor_name"]),
                         "actor_role": str_field(&v, &["actor_role"]),
+                        "own_request": v["own_request"] == true,
                         "recorded_at": cell_str(r, 2)
                     }),
                 );

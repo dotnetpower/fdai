@@ -103,6 +103,20 @@ pub(super) fn without_approvals(order: &mut PlannedOrder) {
     );
 }
 
+/// Says on the request card for a restart that an owner lets people approve their own one.
+pub(super) fn with_own_approval(order: &mut PlannedOrder, policy: Option<&Value>) {
+    let Some(form) = order.form.as_mut().filter(|form| form["endpoint"] == APPROVAL_REQUEST) else {
+        return;
+    };
+    let fields = form["fields"].as_array().into_iter().flatten();
+    let action = fields.filter(|f| f["key"] == "action_type").find_map(|f| f["value"].as_str()).unwrap_or_default();
+    if fdai_agents::promotion::own_approval(policy, action).is_none() {
+        return;
+    }
+    form["note_ko"] = json!("보내면 승인 요청 목록에 올라갑니다. 되돌릴 수 없는 조치입니다. 소유자가 허용해 두어서, 승인 권한이 있으면 요청한 본인도 승인할 수 있고 그 사실이 감사 기록에 남습니다. 승인 뒤에도 실행 조건을 통과해야 실제로 실행됩니다.");
+    form["note_en"] = json!("This goes to the approval queue. Nothing can undo this action. An owner allows it, so you can approve it yourself if you have the approver role, and the audit log says so. It must still pass the execution checks.");
+}
+
 fn action_name(action: &str) -> (&str, &str) {
     ACTION_NAMES.iter().find(|(known, _, _)| *known == action).map_or((action, action), |(_, ko, en)| (*ko, *en))
 }
@@ -517,6 +531,25 @@ mod tests {
         let before = other.form.clone();
         without_approvals(&mut other);
         assert!(before.is_some() && other.form == before);
+    }
+
+    #[test]
+    fn the_card_names_the_own_approval_only_for_a_restart_that_an_owner_allowed() {
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.app/containerapps/web";
+        let policy = |enabled: bool| json!({"changes": {"own_restart_approval": {"enabled": enabled}}});
+        let note = |action: &str, target: &str, policy: Option<&Value>| {
+            let req = parse_stream_request(&json!({"message": "바꿔 줘", "request_id": "req-1", "session_id": "conv-1"}));
+            let order = PlanOrder { action: action.to_string(), ..PlanOrder::default() };
+            let plan = EvidencePlan { intent: String::from("change_resource"), order, ..EvidencePlan::default() };
+            let found = LookupResult { source: String::from("resource"), resource_ids: vec![target.to_string()], ..LookupResult::default() };
+            let catalog = EvidencePlanCatalog { action_types: vec![action.to_string()], ..EvidencePlanCatalog::default() };
+            let mut asked = planned_order(&req, &plan, &[found], &[], &[], &catalog, None);
+            with_own_approval(&mut asked, policy);
+            asked.form.expect("form")["note_ko"].to_string().contains("본인도 승인")
+        };
+        assert!(note("ops.restart-service", APP, Some(&policy(true))));
+        assert!(!note("ops.restart-service", APP, Some(&policy(false))) && !note("ops.restart-service", APP, None));
+        assert!(!note("ops.start-vm", VM_A, Some(&policy(true))));
     }
 
     #[test]

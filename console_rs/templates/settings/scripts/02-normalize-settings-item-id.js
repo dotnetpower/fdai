@@ -688,7 +688,8 @@
           highImpactDirty = highImpactDirty
             || !["multi-operator-shadow", "standard-shadow"].includes(profile)
             || Number(expiry) !== 4320
-            || document.getElementById("slOutageAlertSwitch")?.getAttribute("aria-checked") === "false";
+            || document.getElementById("slOutageAlertSwitch")?.getAttribute("aria-checked") === "false"
+            || document.getElementById("slOwnRestartSwitch")?.getAttribute("aria-checked") === "true";
         }
         const riskBox = document.getElementById("slRuntimeRiskBox");
         const ack = document.getElementById("slRuntimeRiskAck");
@@ -1057,6 +1058,10 @@
           const outage = document.getElementById("slOutageAlertSwitch");
           if (outage && outage.getAttribute("aria-checked") !== outage.getAttribute("data-initial-checked")) {
             payload.availability_policy = { enabled: outage.getAttribute("aria-checked") === "true" };
+          }
+          const own = document.getElementById("slOwnRestartSwitch");
+          if (own && own.getAttribute("aria-checked") !== own.getAttribute("data-initial-checked")) {
+            payload.own_restart_approval = own.getAttribute("aria-checked") === "true";
           }
           const revision = panel.getAttribute("data-runtime-revision");
           if (revision !== null) payload.revision = Number(revision);

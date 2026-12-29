@@ -65,13 +65,25 @@ async fn a_recorded_intervention_changes_what_the_incident_list_shows() {
     let incidents = fetch_incidents(&graph.db, None).await;
     let queue = fetch_hil_queue(&graph.db).await;
     let asked_id = queue["items"][0]["approval_id"].as_str().unwrap_or_default().to_string();
-    let own = is_own_request(&graph.db, &asked_id, "PERSON-1").await;
-    let of_another = is_own_request(&graph.db, &asked_id, "person-2").await;
-    let unknown = is_own_request(&graph.db, "it's not there", "person-1").await;
+    let own = own_request(&graph.db, &asked_id, "PERSON-1").await;
+    let of_another = own_request(&graph.db, &asked_id, "person-2").await;
+    let unknown = own_request(&graph.db, "it's not there", "person-1").await;
+    let mut restarts = Vec::new();
+    graph.run("INSERT INTO state_kv (key, value) VALUES ('hil_park:r', \
+        '{\"submitter_oid\": \"person-1\", \"action_type\": \"ops.restart-service\"}')").await;
+    for enabled in [false, true] {
+        graph.run(&format!("INSERT INTO state_kv (key, value) VALUES ('settings:runtime:v1', \
+            '{{\"changes\": {{\"own_restart_approval\": {{\"enabled\": {enabled}}}}}}}') \
+            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")).await;
+        restarts.push(own_request(&graph.db, "r", "person-1").await);
+    }
+    let other_action = own_request(&graph.db, &asked_id, "person-1").await;
     drop(db);
     graph.remove().await;
 
-    assert!(own && !of_another && !unknown, "nobody approves an own request");
+    assert_eq!([own, of_another, unknown], [OwnRequest::Refused, OwnRequest::No, OwnRequest::No]);
+    assert_eq!(restarts, [OwnRequest::RestartRefused, OwnRequest::RestartAllowed]);
+    assert_eq!(other_action, OwnRequest::Refused, "the setting holds only for a restart");
     assert!(
         outcomes.iter().all(|outcome| matches!(outcome, Ok(InterventionOutcome::Recorded(_)))),
         "{outcomes:?}"
