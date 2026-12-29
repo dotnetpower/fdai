@@ -296,6 +296,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 - `remediate.apply-preflight-toggle`
 - `remediate.azure-policy-managed`
 - `remediate.right-size-role`
+- `remediate.add-waf-rule` - [알려진 취약점을 막는 WAF 규칙](#321-알려진-취약점을-막는-waf-규칙) 참고
 
 기본 `execution_path: pr_native` (GitOps). 포크 는 API 변경이 하나의 멱등적 호출 인 액션 별로 `direct_api` 로 재정의 MAY.
 
@@ -326,6 +327,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 - `ops.upsert-network-rule` / `ops.delete-network-rule` - 개발 operations 게이트웨이를 통해
   범위가 제한된 NSG 룰 하나를 생성, 교체 또는 삭제합니다. 삭제는 Owner-tier 승인이 필요하며 복구는
   별도로 통제된 state-forward 액션입니다.
+- `ops.deploy-waf-gateway` - 앞단이 없는 웹 서버 앞에 WAF가 있는 Application Gateway를 닫힌 상태로 배포합니다. [알려진 취약점을 막는 WAF 규칙](#321-알려진-취약점을-막는-waf-규칙)을 참고하세요.
 - `ops.update-alert-routing` - 공급자 중립의 정확한 계획으로 기존 알림 대상 하나를 교체합니다.
 - `ops.set-alert-notification-window` - 기존 비활성 규칙 하나에 유한한 억제 구간을 설정합니다.
 - `ops.tune-alert-evaluation` - 지원되는 임계값, 평가 구간 또는 주기 중 한 축의 변경을 제안합니다.
@@ -334,7 +336,7 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 네 [알림 과다 수신 관리 작업](../operations/alert-noise-governance-ko.md)은 공급자 중립 `direct_api`, shadow 기본값, Owner 수준의 사람 승인, 상태 전진형 복구와 독립 효과/복구 근거를 사용하며, 알림 공급자 변경 어댑터가 등록되어 있지 않으므로 알림 전용 경로가 일반 direct-API 대체 경로보다 먼저 이 작업을 보류합니다.
 [과거 R7 제안](../fork-and-sequencing/implementation-plan-ko.md)은 채택되지 않았습니다. ActionType에는 `require_manual_merge` 필드가 없으며 PR-native로 암묵적으로 바꾸지 않습니다.
 
-리소스 프로비저닝은 운영자 요청 ActionType이 아닙니다. FDAI는 코드형 인프라가 리소스 생성을 소유하는 환경을 대상으로 하므로 모델 배포나 클라우드 리소스 생성을 요청하는 대화는 지원되지 않으며 아무것도 제출하지 않습니다. 같은 대화 화면에서 권한이 있는 인벤토리를 조회하여 이미 존재하는 리소스를 확인할 수 있습니다.
+리소스 프로비저닝은 `ops.deploy-waf-gateway` 하나를 빼고는 운영자 요청 ActionType이 아닙니다. FDAI는 코드형 인프라가 리소스 생성을 소유하는 환경을 대상으로 하므로 그 밖의 모델 배포나 클라우드 리소스 생성을 요청하는 대화는 지원되지 않으며 아무것도 제출하지 않습니다. 같은 대화 화면에서 권한이 있는 인벤토리를 조회하여 이미 존재하는 리소스를 확인할 수 있습니다.
 
 **버티컬 매핑:** [버티컬](https://github.com/dotnetpower/fdai/tree/000d193ea52fbecc3878015a394f569a2ea1d935/crates/core/fdai-domain-core/src/migrated/verticals)은 태깅된 작업을 소유하며 `remediates:`로 참조합니다.
 `ops.failover-primary` / `ops.restart-service` / `ops.rollback-kubernetes-rollout`은 복원력, `ops.scale-in` / `ops.scale-out`은 비용 거버넌스, `ops.drain-connection` / `ops.rotate-cert`는 변경 안전성에 속합니다.
@@ -342,6 +344,22 @@ direct-API 및 tool-call 요청과 감사 항목은 같은 목록을 flatten하�
 
 지연에 민감한 운영 작업은 보통 `execution_path: direct_api`를 사용합니다. 규정상 모든 변경을 검토 가능한 차이로 남겨야 한다면
 포크는 `pr_manual`을 강제할 수 있습니다.
+
+#### 3.2.1 알려진 취약점을 막는 WAF 규칙
+
+패치를 설치하기 전까지 WAF로 공격을 막아 둘 수 있습니다. 두 액션이 이 일을 맡고, 어느 쪽이 맞는지는 인벤토리로 정합니다.
+
+| 액션 | 쓰는 경우 | 바꾸는 것 | 되돌리기 |
+|------|-----------|-----------|----------|
+| `remediate.add-waf-rule` | WAF 정책이 있는 Application Gateway가 서버 앞에 있을 때 | 정책에 규칙을 추가 | 추가한 규칙만 제거 |
+| `ops.deploy-waf-gateway` | 서버 앞에 아무것도 없을 때 | 서브넷, 네트워크 보안 그룹, 공인 IP, 규칙이 든 WAF 정책, 게이트웨이를 배포 스택 하나로 생성 | 스택을 삭제하며, 스택이 만든 것만 지움 |
+
+- **규칙:** 검토된 목록 `crates/core/fdai-agents/src/waf_rules.json`의 규칙만 씁니다. Microsoft가 공개한 페이지를 옮긴 것이며 주소, 버전, 옮긴 날짜를 함께 적습니다. 모델은 규칙을 만들지 않고, 목록에 없는 취약점은 거절합니다. 새 취약점은 이 목록을 검토해 바꿔야 합니다.
+- **동작:** 사람이 `log`와 `block` 중에서 고릅니다. 이미 차단 중인 규칙은 약해지지 않습니다. 탐지 모드인 정책은 아무것도 차단하지 않으며, 채팅이 이 점을 알립니다.
+- **닫힌 시작:** 새 게이트웨이에는 인터넷에서 접속할 수 없고, 서버와 DNS는 바뀌지 않습니다. 인증서 등록, 인터넷에 열기, DNS 변경, 서버로 바로 들어오는 경로 닫기는 나중에 사람이 하는 단계입니다. 승인 하나가 이 단계까지 포함하는 일은 없습니다.
+- **안전장치:** 두 액션 모두 shadow 모드로 시작하고, 요청자가 아닌 승인자가 필요하며, 다른 변경과 똑같이 모의 실행, 잠금, 중지, 검증, 되돌리기를 거칩니다. 모의 실행은 새 게이트웨이의 정가를 보여 줍니다.
+- **알 수 없는 사실:** 인벤토리에는 서버의 IIS 설치 여부와 패치 상태가 없습니다. 채팅은 이를 밝히고 확인 명령을 알려 줍니다.
+- **승인 화면이 없을 때:** Lite 에디션은 규칙, 출처, 직접 하는 방법을 보여 주고 요청은 만들지 않습니다.
 
 ### 3.3 `governance.*`
 

@@ -425,10 +425,15 @@ pub(super) async fn api_operations_incident_hil_request(
     let idem = text(&req.idempotency_key)
         .filter(|s| is_safe_path_segment(s))
         .unwrap_or_else(|| format!("idem-hil-{corr_id}-{ts}"));
+    let parameters = if fdai_agents::change::chosen_by_person(action_type) {
+        req.parameters.clone()
+    } else {
+        ops_repo::judged_parameters(&state.db, action_type, target_ref).await
+    };
     let requested = RequestedAction {
         action_type: action_type.to_string(),
         target_resource_ref: target_ref.to_string(),
-        parameters: ops_repo::judged_parameters(&state.db, action_type, target_ref).await,
+        parameters,
         enforce: req.mode.as_deref().map(str::trim) == Some("enforce"),
         severity: text(&req.severity),
         rule_id: text(&req.rule_id),

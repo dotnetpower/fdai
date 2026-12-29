@@ -1,7 +1,10 @@
 //! What a change costs each month, from public list prices.
 
 use crate::change::{azure_type, Change};
+use crate::waf_gateway::{NETWORK, PRICE_METER};
 use serde_json::Value;
+
+const GATEWAY: &str = "Application Gateway";
 
 /// The number of hours that Azure uses for a month.
 pub const HOURS_PER_MONTH: f64 = 730.0;
@@ -39,6 +42,8 @@ impl Size {
                 text("/sku/name").replacen('v', " v", 1),
                 row.pointer("/properties/reserved") == Some(&Value::Bool(true)),
             ),
+            // The price of a gateway that would be deployed into this network.
+            NETWORK => (GATEWAY, String::from("Standard"), false),
             _ => return None,
         };
         let region = location.to_ascii_lowercase().replace(' ', "");
@@ -57,6 +62,13 @@ impl Size {
     /// The question for the public price list. It names a region and a size, and no customer.
     #[must_use]
     pub fn filter(&self) -> String {
+        if self.service == GATEWAY {
+            return format!(
+                "serviceName eq '{GATEWAY}' and armRegionName eq '{}' and productName eq '{GATEWAY} WAF v2' \
+                 and priceType eq 'Consumption'",
+                self.region
+            );
+        }
         let name = if self.service == "Virtual Machines" { "armSkuName" } else { "skuName" };
         format!(
             "serviceName eq '{}' and armRegionName eq '{}' and {name} eq '{}' and priceType eq \
@@ -71,6 +83,12 @@ impl Size {
         let part = if self.service == "Virtual Machines" { "Windows" } else { "Linux" };
         answer["Items"].as_array()?.iter().find_map(|item| {
             let text = |field: &str| item[field].as_str().unwrap_or("");
+            if self.service == GATEWAY {
+                let fits = text("meterName") == PRICE_METER
+                    && text("unitOfMeasure") == "1/Hour"
+                    && text("currencyCode") == "USD";
+                return item["retailPrice"].as_f64().filter(|price| fits && *price >= 0.0);
+            }
             let interruptible = ["Spot", "Low Priority"].iter().any(|kind| text("skuName").contains(kind));
             let fits = !interruptible
                 && text("unitOfMeasure") == "1 Hour"
@@ -95,6 +113,7 @@ pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<
         Change::Tag { .. }
         | Change::PublicNetwork { .. }
         | Change::OpenPort { .. }
+        | Change::WafRules { .. }
         | Change::Failover
         | Change::Restart { .. }
         | Change::Reboot { .. }
@@ -106,6 +125,8 @@ pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<
             let keeps_data = ["Versioning", "etention"].iter().any(|word| pointer.contains(word));
             return (!keeps_data).then_some(0.0);
         }
+        // Without traffic. Each unit of traffic costs more.
+        Change::WafGateway { .. } => f64::from(i8::from(from["gateway"].is_null()) - i8::from(to["gateway"].is_null())),
         Change::Capacity { .. } => to.as_f64()? - from.as_f64()?,
         Change::Power { on } => {
             let runs = from == "running";
@@ -168,5 +189,20 @@ mod tests {
         assert_eq!(cost, Some(-73.0));
         let tag = change("remediate.tag-add", VM, json!({"tag_name": "a", "tag_value": "b"}));
         assert_eq!(monthly_change(&tag, &Value::Null, &json!("b"), None), Some(0.0));
+    }
+
+    #[test]
+    fn a_gateway_costs_its_fixed_price_and_the_undo_gives_it_back() {
+        let network = "s/resource-group/rg/providers/microsoft.network/virtualnetworks/net";
+        let size = Size::of(network, "Korea Central", &Value::Null).expect("size");
+        assert!(size.filter().contains("armRegionName eq 'koreacentral' and productName eq 'Application Gateway WAF v2'"));
+        let item = |meter: &str, price: f64| json!({"meterName": meter, "unitOfMeasure": "1/Hour", "currencyCode": "USD", "retailPrice": price});
+        let answer = json!({"Items": [item("Standard Capacity Units", 0.0144), item("Standard Fixed Cost", 0.5)]});
+        assert_eq!(size.hourly_price(&answer), Some(0.5));
+        let action = crate::waf_gateway::DEPLOY;
+        let change = plan(action, network, &crate::change::example_parameters(action, network)).expect("valid").expect("known");
+        let (none, one) = (json!({"gateway": null}), json!({"gateway": {"subnet": "10.0.0.0/24"}}));
+        assert_eq!(monthly_change(&change, &none, &one, Some(0.5)), Some(365.0));
+        assert_eq!(monthly_change(&change, &one, &none, Some(0.5)), Some(-365.0));
     }
 }

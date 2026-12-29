@@ -17,11 +17,11 @@ pub(super) struct PlannedOrder {
     pub(super) statement_en: String,
 }
 
-fn field(key: &str, label: (&str, &str), kind: &str, value: &str) -> Value {
+pub(super) fn field(key: &str, label: (&str, &str), kind: &str, value: &str) -> Value {
     json!({"key": key, "label_ko": label.0, "label_en": label.1, "type": kind, "value": value, "required": true})
 }
 
-fn choice(key: &str, label: (&str, &str), value: &str, options: &[(&str, &str, &str)]) -> Value {
+pub(super) fn choice(key: &str, label: (&str, &str), value: &str, options: &[(&str, &str, &str)]) -> Value {
     let mut out = field(key, label, "select", value);
     out["options"] = options
         .iter()
@@ -81,9 +81,11 @@ const ACTION_NAMES: &[(&str, &str, &str)] = &[
     ("ops.scale-out", "처리 용량 늘리기", "Scale out"),
     ("ops.scale-in", "처리 용량 줄이기", "Scale in"),
     ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
+    ("remediate.add-waf-rule", "WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"),
+    ("ops.deploy-waf-gateway", "WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"),
 ];
 
-const APPROVAL_REQUEST: &str = "/api/v1/operations/incidents/hil-request";
+pub(super) const APPROVAL_REQUEST: &str = "/api/v1/operations/incidents/hil-request";
 
 /// In an edition without the approval queue nobody could answer a request, so the chat offers none. The
 /// conditions that were checked stay, because they also hold for a change by hand.
@@ -103,7 +105,7 @@ pub(super) fn without_approvals(order: &mut PlannedOrder) {
     );
 }
 
-fn action_name(action: &str) -> (&str, &str) {
+pub(super) fn action_name(action: &str) -> (&str, &str) {
     ACTION_NAMES.iter().find(|(known, _, _)| *known == action).map_or((action, action), |(_, ko, en)| (*ko, *en))
 }
 
@@ -119,8 +121,8 @@ fn change_order(
     if act == "create" {
         return PlannedOrder {
             form: None,
-            statement_ko: format!("아무것도 만들지 않았습니다. FDAI는 아직 새 리소스를 만들 수 없습니다. 만들 때 걸리는 조건은 다음과 같이 확인했습니다.\n\n{}", check(false)),
-            statement_en: format!("Nothing was created. FDAI cannot create a resource yet. This is what was checked for creating it.\n\n{}", check(true)),
+            statement_ko: format!("아무것도 만들지 않았습니다. FDAI는 아직 이 리소스를 만들 수 없습니다. 만들 때 걸리는 조건은 다음과 같이 확인했습니다.\n\n{}", check(false)),
+            statement_en: format!("Nothing was created. FDAI cannot create this resource yet. This is what was checked for creating it.\n\n{}", check(true)),
         };
     }
     let mut targets = targets(results);
@@ -228,7 +230,7 @@ fn change_order(
     }
 }
 
-const SEVERITIES: [(&str, &str, &str); 4] = [
+pub(super) const SEVERITIES: [(&str, &str, &str); 4] = [
     ("critical", "심각", "Critical"),
     ("high", "높음", "High"),
     ("medium", "보통", "Medium"),

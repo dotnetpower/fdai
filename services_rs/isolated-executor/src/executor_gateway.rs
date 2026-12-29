@@ -906,6 +906,8 @@ async fn dispatch(
         }
     }
     let done = seen.settled && Change::shows(&seen.value, &record["value_after"]);
+    // Nobody waits for a deployment that Azure already gave up on. What it left behind is undone.
+    let broke_off = !done && seen.settled && change.is_partly_done(&seen.value);
     if done {
         record["provider_error"] = Value::Null;
     }
@@ -913,6 +915,11 @@ async fn dispatch(
     let time_box = StopCondition::parse(&record["stop_condition"]).ok().and_then(|it| it.time_box_s());
     let outcome = if done {
         "provider_accepted_the_change"
+    } else if broke_off {
+        let reason = seen.report.as_str().unwrap_or("azure_ended_the_work_without_the_result");
+        record["provider_error"] = json!(reason);
+        record["stopped_by"] = json!(reason);
+        "stopped_by_the_provider"
     } else if let Some(limit) = time_box.filter(|limit| worked > *limit) {
         // Thor hands the reason to Heimdall and Vidar, and they undo the change.
         record["stopped_by"] = json!(time_box_met(limit));
@@ -1083,6 +1090,7 @@ async fn roll_back(state: &IsolatedExecutorState, body: &Value) -> Result<Value,
             step(&mut record, RESTORING, "Vidar", "restoring_the_previous_state");
             state.store.save(&mut record, false).await.map_err(store_failed)?;
         }
+        let ours = ours || change.is_partly_done(&seen.value);
         let again = ours && (first || !change.must_not_repeat());
         if again && last_request(state, &mut record).await == LastRequest::Ended {
             match state.azure.write(&scope, &change, &goal, &seen.value).await {

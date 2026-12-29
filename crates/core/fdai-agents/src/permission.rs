@@ -6,6 +6,30 @@
 use crate::change::{azure_type, Change};
 use serde_json::Value;
 
+/// What a new gateway needs. The last ones are for the deployment stack, whose removal is the undo.
+const GATEWAY: &[&str] = &[
+    "microsoft.compute/virtualmachines/read",
+    "microsoft.network/networkinterfaces/read",
+    "microsoft.network/virtualnetworks/read",
+    "microsoft.network/virtualnetworks/subnets/write",
+    "microsoft.network/virtualnetworks/subnets/join/action",
+    "microsoft.network/virtualnetworks/subnets/delete",
+    "microsoft.network/networksecuritygroups/write",
+    "microsoft.network/networksecuritygroups/join/action",
+    "microsoft.network/networksecuritygroups/delete",
+    "microsoft.network/publicipaddresses/write",
+    "microsoft.network/publicipaddresses/join/action",
+    "microsoft.network/publicipaddresses/delete",
+    "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/write",
+    "microsoft.network/applicationgatewaywebapplicationfirewallpolicies/delete",
+    "microsoft.network/applicationgateways/write",
+    "microsoft.network/applicationgateways/delete",
+    "microsoft.resources/deployments/write",
+    "microsoft.resources/deploymentstacks/read",
+    "microsoft.resources/deploymentstacks/delete",
+    "microsoft.resources/deploymentstacks/write",
+];
+
 /// The Azure operations that a change needs.
 #[must_use]
 pub fn operations(change: &Change, resource: &str) -> Vec<String> {
@@ -21,7 +45,8 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
             }
         }
         Change::PublicNetwork { .. } | Change::OpenPort { .. } | Change::Capacity { .. }
-        | Change::Replicas { .. } => own("write"),
+        | Change::Replicas { .. } | Change::WafRules { .. } => own("write"),
+        Change::WafGateway { .. } => GATEWAY.iter().map(|operation| (*operation).to_string()).collect(),
         Change::Restart { .. } => vec![
             format!("{kind}/revisions/read"),
             format!("{kind}/revisions/replicas/read"),

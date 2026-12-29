@@ -1047,6 +1047,8 @@
       "ops.delete-network-rule": ["네트워크 보안 규칙 삭제", "지정된 범위의 Azure NSG 규칙 1건을 검토 후 삭제합니다."],
       "ops.drain-connection": ["부하 분산 트래픽 차단(드레인)", "백엔드 서버로의 신규 트래픽을 안전하게 차단하고 복구 가능하게 유지합니다."],
       "ops.failover-primary": ["주 리소스 장애 전환", "복제된 SQL·Cosmos DB·스토리지의 주 인스턴스를 보조로 전환합니다."],
+      "remediate.add-waf-rule": ["WAF에 취약점 차단 규칙 추가", "Microsoft가 공개한 취약점 완화 규칙을 Application Gateway의 WAF 정책에 추가합니다."],
+      "ops.deploy-waf-gateway": ["WAF가 있는 Application Gateway 배포", "앞단이 없는 웹 서버 앞에 WAF 규칙이 든 게이트웨이를 인터넷에 닫힌 상태로 만듭니다."],
       "ops.flush-cache": ["캐시 데이터 초기화", "Redis 또는 CDN 캐시를 비웁니다(되돌릴 수 없는 데이터 평면 작업)."],
       "ops.publish-change-summary": ["변경 요약 보고서 발행", "지정 기간 동안 리소스 그룹에서 발생한 변경 내역을 요약 발행합니다."],
       "ops.restart-service": ["서비스 재시작", "AKS 파드·App Service·Container App 리비전을 안전하게 재시작합니다."],

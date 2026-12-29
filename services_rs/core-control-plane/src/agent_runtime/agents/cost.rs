@@ -58,14 +58,14 @@ pub(super) async fn preview(
         return Ok(preview);
     };
     let mut hourly = None;
-    if matches!(change, Change::Capacity { .. } | Change::Power { .. }) {
+    if matches!(change, Change::Capacity { .. } | Change::Power { .. } | Change::WafGateway { .. }) {
         if let Some(size) = Size::of(resource, &location, &row) {
             hourly = shared_setting(tx, &price_key(&size)).await?.and_then(|p| p["usd"].as_f64());
         }
     }
     preview["monthly_usd"] = json!(monthly_change(&change, &from, &to, hourly));
-    preview["from"] = from;
-    preview["to"] = to;
+    preview["from"] = change.in_words(&from);
+    preview["to"] = change.in_words(&to);
     Ok(preview)
 }
 
@@ -180,7 +180,7 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
                    jsonb_build_object('osDisk', jsonb_build_object('osType', {})))))::text AS size, \
                properties->>'type' AS type \
              FROM ontology_resource WHERE object_type = 'Resource' AND properties->>'type' \
-               IN ('compute.vm', 'compute.vm-scale-set', 'app-service-plan')) AS known \
+               IN ('compute.vm', 'compute.vm-scale-set', 'app-service-plan', 'network.vnet')) AS known \
              GROUP BY type, location, size ORDER BY 1 LIMIT 500",
             part("sku"),
             part("properties,hardwareProfile"),

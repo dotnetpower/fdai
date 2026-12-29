@@ -3,6 +3,8 @@
 //! The isolated executor applies and undoes a [`Change`]. Heimdall looks for the same value in the
 //! inventory, which another identity reads, so the executor never confirms its own work.
 
+use crate::waf_gateway::{self, DEPLOY, NETWORK, SERVERS};
+use crate::waf_rules::{self, Effect, Mitigation, POLICY as WAF_POLICY};
 use crate::{open_port, python_task};
 use serde_json::{json, Value};
 
@@ -79,6 +81,11 @@ pub enum Change {
     PublicNetwork { api: &'static str, pointer: &'static str },
     /// Closes a port that rules of a network security group open to the internet.
     OpenPort { port: u16 },
+    /// Adds published rules against named vulnerabilities to a web application firewall policy.
+    WafRules { against: Vec<&'static Mitigation>, effect: Effect },
+    /// Deploys an application gateway with these rules in front of web servers of a virtual network.
+    /// `servers` are their paths below the subscription.
+    WafGateway { against: Vec<&'static Mitigation>, effect: Effect, servers: Vec<String> },
     /// Adds or removes instances.
     Capacity { api: &'static str, step: i64, write: Write },
     /// Raises or lowers the number of replicas that a container app always keeps.
@@ -112,6 +119,8 @@ pub const EXECUTABLE_ACTIONS: &[&str] = &[
     "ops.scale-in",
     "ops.failover-primary",
     RESTART,
+    waf_rules::ADD,
+    DEPLOY,
     "tool.run-chaos-experiment",
     python_task::ACTION,
 ];
@@ -215,6 +224,14 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             let days = days(parameters, "min_retention_days", 35)?;
             setting(server, "/properties/backup/backupRetentionDays", json!(days), json!(7))
         }
+        (waf_rules::ADD, WAF_POLICY) => {
+            let (against, effect) = waf_rules::wanted(parameters)?;
+            Change::WafRules { against, effect }
+        }
+        (DEPLOY, NETWORK) => {
+            let (against, effect) = waf_rules::wanted(parameters)?;
+            Change::WafGateway { against, effect, servers: web_servers(resource, parameters)? }
+        }
         ("ops.start-vm", VM) => Change::Power { on: true },
         ("ops.deallocate-vm", VM) => Change::Power { on: false },
         (RESTART, CONTAINER_APP) => {
@@ -239,6 +256,41 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
     }))
 }
 
+/// The machines behind a new gateway. They are in the subscription of the network, so one identity and
+/// one approval cover both.
+fn web_servers(network: &str, parameters: &Value) -> Result<Vec<String>, &'static str> {
+    const INVALID: &str = "servers_missing_or_invalid";
+    let named = parameters[SERVERS].as_array().ok_or(INVALID)?;
+    let scope = network.split('/').next().unwrap_or("");
+    let mut servers = Vec::new();
+    for server in named {
+        let server = server.as_str().filter(|id| id.split('/').next() == Some(scope) && azure_type(id) == VM);
+        let server = server.ok_or(INVALID)?.to_string();
+        if !servers.contains(&server) {
+            servers.push(server);
+        }
+    }
+    if servers.is_empty() || servers.len() > waf_gateway::MAX_SERVERS {
+        return Err(INVALID);
+    }
+    Ok(servers)
+}
+
+/// Values that fit this action on this resource, for a question about the right to make the change
+/// before anybody chose the real ones.
+#[must_use]
+pub fn example_parameters(action: &str, resource: &str) -> Value {
+    let cves: Vec<&str> = waf_rules::mitigations().iter().map(|known| known.cve.as_str()).collect();
+    match action {
+        waf_rules::ADD => json!({"cves": cves, "effect": "log"}),
+        DEPLOY => {
+            let scope = resource.split('/').next().unwrap_or("");
+            json!({"cves": cves, "effect": "log", "servers": [format!("{scope}{}", any_path(VM))]})
+        }
+        _ => dated(action, &json!({}), 1),
+    }
+}
+
 /// The parameters with the time of the request, for an action that needs it. A replica that started
 /// after this time counts as restarted, so the same request never restarts anything twice.
 #[must_use]
@@ -251,6 +303,14 @@ pub fn dated(action: &str, parameters: &Value, asked_at_s: i64) -> Value {
         parameters[REQUESTED_AT] = json!(asked_at_s);
     }
     parameters
+}
+
+/// Whether the person who asks chooses the values of this action. The approver sees them, and
+/// `plan` accepts only values from the reviewed list. Every other action takes its values from the
+/// judgment of the agents.
+#[must_use]
+pub fn chosen_by_person(action: &str) -> bool {
+    matches!(action, waf_rules::ADD | DEPLOY)
 }
 
 /// The actions that a person can ask for on this resource without any further value. Experiments and
@@ -424,6 +484,8 @@ impl Change {
                 Some(json!({"publicNetworkAccess": "Disabled"}))
             }
             Self::OpenPort { port } => open_port::closed(current, *port)?,
+            Self::WafRules { against, effect } => waf_rules::goal(current, against, *effect)?,
+            Self::WafGateway { .. } => waf_gateway::goal(current)?,
             Self::Capacity { step, .. } => {
                 let now = current.as_i64().ok_or("the_resource_shows_no_instance_count")?;
                 let next = now + step;
@@ -476,8 +538,20 @@ impl Change {
                 let names = changed.as_object().into_iter().flat_map(|rules| rules.keys());
                 names.map(|name| (name.clone(), before[name].clone())).collect()
             }
+            Self::WafRules { against, .. } => {
+                let names = against.iter().map(|one| one.rule_name());
+                names.map(|name| (name.to_string(), before[name].clone())).collect()
+            }
+            // The other subnets of the network are none of our business.
+            Self::WafGateway { .. } => json!({"gateway": before["gateway"]}),
             _ => before.clone(),
         }
+    }
+
+    /// Whether a part of the change exists that only an undo removes.
+    #[must_use]
+    pub fn is_partly_done(&self, value: &Value) -> bool {
+        matches!(self, Self::WafGateway { .. }) && !value["gateway"].is_null()
     }
 
     /// Whether a second request could do harm after the first one was accepted.
@@ -508,7 +582,7 @@ impl Change {
     /// Another value then comes from somebody else.
     #[must_use]
     pub fn changes_at_once(&self) -> bool {
-        !matches!(self, Self::Power { .. } | Self::Failover) && !self.is_forward_only()
+        !matches!(self, Self::Power { .. } | Self::Failover | Self::WafGateway { .. }) && !self.is_forward_only()
     }
 
     /// Whether the resource shows exactly this value.
@@ -532,6 +606,8 @@ impl Change {
             Self::Setting { part, pointer, .. } => format!("setting{part}{pointer}"),
             Self::PublicNetwork { .. } => String::from("public-network"),
             Self::OpenPort { .. } => String::from("open-port"),
+            Self::WafRules { .. } => String::from("waf-rules"),
+            Self::WafGateway { .. } => String::from("waf-gateway"),
             Self::Capacity { step, .. } => {
                 String::from(if *step > 0 { "capacity-up" } else { "capacity-down" })
             }
@@ -563,6 +639,8 @@ impl Change {
             Self::OpenPort { port } => {
                 format!("the rules that let the internet reach port {port}")
             }
+            Self::WafRules { .. } => String::from("the firewall rules"),
+            Self::WafGateway { .. } => String::from("the application gateway in front of the web servers"),
             Self::Capacity { .. } => String::from("instance count"),
             Self::Replicas { .. } => String::from("replica count"),
             Self::Restart { .. } => String::from("running replicas"),
@@ -595,6 +673,8 @@ impl Change {
                 Some(network_access(row, pointer))
             }
             Self::OpenPort { port } => open_port::rules(&raw["securityRules"], *port),
+            Self::WafRules { against, .. } => waf_rules::state(raw, against),
+            Self::WafGateway { .. } => waf_gateway::state(raw),
             Self::Capacity { .. } => {
                 // Azure shows the new count at once, even when it could not add the instance.
                 let failed = raw["provisioningState"] == "Failed";
@@ -607,6 +687,19 @@ impl Change {
             }
             Self::Failover => zones(raw),
             Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } => None,
+        }
+    }
+
+    /// A value as a person reads it. The value of most changes is already short.
+    #[must_use]
+    pub fn in_words(&self, value: &Value) -> Value {
+        match self {
+            Self::WafRules { against, .. } => json!(waf_rules::in_words(value, against)),
+            Self::WafGateway { .. } => match value["gateway"]["subnet"].as_str() {
+                Some(subnet) => json!(format!("one in the new subnet {subnet}, closed to the internet")),
+                None => json!("none"),
+            },
+            _ => value.clone(),
         }
     }
 
@@ -776,7 +869,8 @@ mod tests {
         let parameters = json!({
             "tag_name": "owner", "tag_value": "team", "min_tls_version": "TLS1_2",
             "retention_days": 14, "min_retention_days": 7, "in_transit": true, "blocked_port": 22,
-            "requested_at_s": 1,
+            "requested_at_s": 1, "cves": ["CVE-2026-142748"], "effect": "log",
+            "servers": [path(VM)],
         });
         let artifact = format!("python-task:check@1#{}", "a".repeat(64));
         let task = json!({
@@ -786,13 +880,43 @@ mod tests {
         assert!(plan(python_task::ACTION, "another", &task).is_ok_and(|change| change.is_none()));
         assert!(plan(python_task::ACTION, &path(VM), &json!({})).is_err());
         for action in EXECUTABLE_ACTIONS.iter().filter(|action| **action != python_task::ACTION) {
-            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP]
+            let known = [STORAGE, VAULT, POSTGRES, VM, SCALE_SET, APP_PLAN, SQL_DATABASE, NSG, CONTAINER_APP, WAF_POLICY, NETWORK]
                 .iter()
                 .any(|kind| matches!(plan(action, &path(kind), &parameters), Ok(Some(_))));
             assert!(known, "{action}");
         }
         assert_eq!(plan("remediate.rotate-secret", &path(VAULT), &parameters), Ok(None));
         assert_eq!(plan("ops.start-vm", &path(STORAGE), &parameters), Ok(None));
+    }
+
+    #[test]
+    fn a_gateway_stands_only_before_machines_of_the_same_subscription() {
+        let deploy = |servers: Value| {
+            plan(DEPLOY, &path(NETWORK), &json!({"cves": ["CVE-2026-105519"], "effect": "block", "servers": servers}))
+        };
+        assert!(deploy(json!([path(VM), path(VM)])).is_ok_and(|change| {
+            matches!(change, Some(Change::WafGateway { servers, .. }) if servers.len() == 1)
+        }));
+        for wrong in [json!([]), json!(["10.0.0.4"]), json!([path(STORAGE)]), json!([path(VM).replace("scope-1", "scope-2")])] {
+            assert_eq!(deploy(wrong), Err("servers_missing_or_invalid"));
+        }
+        // Neither can be asked for without the values that chat works out.
+        assert!(requestable(&path(NETWORK)).is_empty() && requestable(&path(WAF_POLICY)).is_empty());
+        for (action, kind) in [(DEPLOY, NETWORK), (waf_rules::ADD, WAF_POLICY)] {
+            let example = example_parameters(action, &path(kind));
+            assert!(matches!(plan(action, &path(kind), &example), Ok(Some(_))), "{action}");
+        }
+    }
+
+    #[test]
+    fn an_undo_takes_away_only_what_the_firewall_change_brought() {
+        let rules = planned(waf_rules::ADD, WAF_POLICY, json!({"cves": ["CVE-2026-105519"], "effect": "log"}));
+        let before = json!({"CVE2026105519": null, "_taken": [3]});
+        assert_eq!(rules.restored(&before), json!({"CVE2026105519": null}));
+        let gateway = planned(DEPLOY, NETWORK, example_parameters(DEPLOY, &path(NETWORK)));
+        assert_eq!(gateway.restored(&json!({"gateway": null, "_used": []})), json!({"gateway": null}));
+        assert!(gateway.is_partly_done(&json!({"gateway": {"subnet": null}})) && !gateway.changes_at_once());
+        assert!(!gateway.is_partly_done(&json!({"gateway": null})) && !rules.is_partly_done(&before));
     }
 
     #[test]

@@ -224,8 +224,8 @@
       }
       input.value = String(f.value || "");
       input.required = f.required === true;
-      inputs[f.key] = { input, type: f.type };
-      const wide = f.type === "textarea" || f.type === "emails" || f.key === "target_resource_ref" || f.key === "topic";
+      inputs[f.key] = { input, type: f.type, list: f.list === true, options: f.type === "select" && Array.isArray(f.options) ? f.options : [] };
+      const wide = f.type === "textarea" || f.type === "emails" || f.key === "target_resource_ref" || f.key === "_target" || f.key === "topic";
       return el("div", { className: wide ? "ed-order-row is-wide" : "ed-order-row" }, [
         el("label", { for: id }, pick(f.label_ko, f.label_en)),
         input,
@@ -255,7 +255,13 @@
     card.addEventListener("submit", async (ev) => {
       ev.preventDefault();
       if (send.disabled) return;
-      const body = Object.assign({}, form.body);
+      const body = JSON.parse(JSON.stringify(form.body || {}));
+      /* "parameters.effect" is the field effect of the object parameters. */
+      const put = (key, value) => {
+        const [head, tail] = key.split(".");
+        if (tail) body[head] = Object.assign({}, body[head], { [tail]: value });
+        else body[head] = value;
+      };
       if (support) {
         openAzureSupportDraftModal({
           userText: String(body.user_text || ""),
@@ -272,8 +278,15 @@
           const parts = raw.split(":");
           body.hour = Number(parts[0]);
           body.minute = Number(parts[1]);
-        } else body[key] = raw;
+        } else if (!key.startsWith("_")) put(key, inputs[key].list ? raw.split(",") : raw);
+        /* One choice can stand for several values, such as a network and the servers in it. */
+        const chosen = inputs[key].options.find((opt) => String(opt.value) === raw);
+        Object.entries((chosen && chosen.set) || {}).forEach(([name, value]) => put(name, value));
       });
+      /* The person who approves reads the values that this person chose. */
+      const choices = (form.fields || []).filter((f) => String(f.key).startsWith("parameters."))
+        .map((f) => `${pick(f.label_ko, f.label_en)}: ${inputs[f.key].input.selectedOptions[0].text}`);
+      if (choices.length) body.dry_run_summary = `${choices.join(" · ")}. ${body.dry_run_summary || ""}`.trim();
       send.disabled = true;
       say("busy", tUi("보내는 중…", "Sending…"));
       try {
