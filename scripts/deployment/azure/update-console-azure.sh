@@ -170,6 +170,8 @@ TEMP_FILES=()
 _CLEANUP_DONE=0
 UPDATE_STAGE=""
 REPORT_STATE_ON_EXIT=0
+# Command that deletes the job of a database check. Everything a check does is rolled back, so it can end at any time.
+DB_CHECK_JOB_DELETE=()
 
 # update_stage <name>: ends the current stage and starts the next. The Hub measures the time of each stage.
 update_stage() {
@@ -189,6 +191,7 @@ cleanup() {
   for tf in "${TEMP_FILES[@]}"; do
     [[ -n "$tf" && -e "$tf" ]] && rm -rf "$tf"
   done
+  if [[ "$rc" -ge 130 && "${#DB_CHECK_JOB_DELETE[@]}" -gt 0 ]]; then "${DB_CHECK_JOB_DELETE[@]}" </dev/null >/dev/null 2>&1 || true; fi
   fdai_release_install_lock
   exit "$rc"
 }
@@ -2504,6 +2507,7 @@ preview_database() {
     prepare_migrator_image
     [[ -n "$MIGRATOR_IMAGE_REF" ]] || return 0
     run_database_job check
+    DB_CHECK_JOB_DELETE=()
     update_stage ""
   elif [[ -n "$host" ]]; then
     jq -cn --arg server "$DB_SERVER" --arg disk "$DB_DISK_GB" --arg free "$DB_FREE_MB" --arg auto "$DB_AUTOGROW" '
@@ -2749,6 +2753,7 @@ run_aca_migration_job() {
   fi
 
   local exec_name status
+  [[ "$mode" != check ]] || DB_CHECK_JOB_DELETE=(az containerapp job delete -g "$RG" -n "$job_name" --yes)
   _DB_PROGRESS_AT=$SECONDS
   FDAI_ACA_POLL_HOOK=aca_database_progress FDAI_ACA_POLL_DELAY="${FDAI_MIGRATION_POLL_INTERVAL:-5}" \
     run_aca_job_execution "$job_name" "${FDAI_MIGRATION_POLLS:-$((FDAI_DB_JOB_SECS / 5))}" || {
@@ -2882,6 +2887,7 @@ ${pg_ca_mount}
 ${pg_ca_volume}
 EOF
   _DB_PROGRESS_AT=$SECONDS
+  [[ "$mode" != check ]] || DB_CHECK_JOB_DELETE=(kubectl -n "$K8S_NAMESPACE" delete job "$job" --ignore-not-found --wait=false)
   local deadline=$(( SECONDS + FDAI_DB_JOB_SECS )) succeeded=0 failed=0
   active=1
   while (( SECONDS < deadline )); do

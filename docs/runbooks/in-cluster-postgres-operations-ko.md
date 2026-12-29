@@ -1,8 +1,8 @@
 ---
 title: 클러스터 내부 PostgreSQL 운영
 translation_of: in-cluster-postgres-operations.md
-translation_source_sha: b19fadf03bde5f8549865a2d58933527f231f208
-translation_revised: 2026-12-26
+translation_source_sha: e374841d425c89e1d0bb0e6d5e707eb6abb38d71
+translation_revised: 2026-12-30
 ---
 
 # 클러스터 내부 PostgreSQL 운영
@@ -14,7 +14,7 @@ FDAI 데이터베이스가 AKS 클러스터 안에서 `fdai-postgres` StatefulSe
 > 관리형 PostgreSQL 서버는 다릅니다. Azure가 특정 시점 복원용 백업을 보관하며, 기간은 배포 스크립트의
 > 프로덕션 설정에서 35일, 그 외에는 7일입니다. [심층 DB-DR 복원 훈련](db-dr-drill-ko.md)을 참조하세요.
 > Azure Container Apps의 데이터베이스는
-> [Lifecycle Hub 시작하기](../user-guide/lifecycle-hub-get-started-ko.md)의 업데이트 전 백업 절차를
+> [데이터베이스 백업과 복원](../user-guide/lifecycle-hub-get-started-ko.md#데이터베이스-백업과-복원)을
 > 참조하세요.
 
 ## 현재 상태

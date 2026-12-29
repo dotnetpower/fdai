@@ -46,6 +46,21 @@ MOCK_DB_LOG="nothing useful" oai_run 1 --dry-run --check-database
 has "the result could not be read"
 oai_run 2 --yes --check-database
 
+# A person who stops the check leaves no job behind. A job that already changes the database is never deleted.
+for mode in check update; do
+  fresh
+  : > "$MOCK_LOG"
+  args=(--dry-run --check-database)
+  [[ "$mode" == check ]] || args=(--yes)
+  MOCK_JOB_STATUS=Running FDAI_MIGRATION_POLL_INTERVAL=1 bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock "${args[@]}" > "$OUT" 2>&1 < /dev/null &
+  pid=$!
+  for _ in $(seq 1 600); do grep -q "job execution show" "$MOCK_LOG" && break; sleep 0.2; done
+  kill -TERM "$pid"
+  rc=0; wait "$pid" || rc=$?
+  [[ "$rc" -eq 143 ]] || oai_fail "a stopped $mode ended with $rc"
+  if [[ "$mode" == check ]]; then called "containerapp job delete"; else not_called "containerapp job delete"; fi
+done
+
 echo "[test] 3. A blocked database changes no app, and the reason reaches the output"
 fresh
 MOCK_JOB_STATUS=Failed MOCK_DB_LOG="$(line '{"mode":"update","result":"blocked","reason":"data_conflict","table":"orders","rule":"orders_code","file":"2_add.sql"}')" oai_run 3 --yes

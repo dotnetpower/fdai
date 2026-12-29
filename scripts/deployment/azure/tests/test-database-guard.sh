@@ -87,6 +87,13 @@ sql postgres 'CREATE DATABASE restored;' >/dev/null
 docker exec -u postgres "$C" pg_restore -U fdai -d restored --no-owner /var/lib/postgresql/data/fdai-pre-update.dump || fail "the backup cannot be restored"
 [[ "$(ledger restored)" == 1 && "$(sql restored 'SELECT count(*) || md5(string_agg(o::text, $$,$$ ORDER BY id)) FROM orders o;')" == "$(sql seed 'SELECT count(*) || md5(string_agg(o::text, $$,$$ ORDER BY id)) FROM orders o;')" ]] \
   || fail "the restored database differs from the one before the update"
+# The commands of the user guide, in place of the changed database.
+for command in "dropdb -U fdai --force fits" "createdb -U fdai fits" "pg_restore -U fdai -d fits --no-owner /var/lib/postgresql/data/fdai-pre-update.dump" "dropdb -U fdai restored"; do
+  docker exec -u postgres "$C" $command || fail "restore in place: $command"
+done
+[[ "$(ledger fits)" == 1 && "$(sql fits 'SELECT count(*) FROM orders;')" == 1000 ]] || fail "the database was not restored in place"
+run fits fits FDAI_DB_GUARD=update
+is "the update runs again after a restore" 0 '.result == "updated" and .applied == 2'
 echo "PASS the backup restores the database as it was before the update"
 run fits fits FDAI_DB_GUARD=update
 is "second run has nothing to do" 0 '.result == "updated" and .applied == 0 and .pending == 0'

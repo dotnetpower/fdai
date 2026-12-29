@@ -140,6 +140,67 @@ test("the update works when the resources cannot be read", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Start the update" })).toBeEnabled();
 });
 
+const NOT_CHECKED = { mode: "plan", result: "not_checked", managed: true, disk_gb: 64, free_mb: 40960, autogrow: true };
+const NEEDS_SPACE = {
+  mode: "check", result: "blocked", reason: "disk", managed: true, disk_gb: 64, db_mb: 40960, need_mb: 30000, free_mb: 9000, reserve_mb: 5120, grow_to_gb: 128,
+  pending: 3, tables: [{ name: "audit_events", mb: 24000, rows: 88000000, pauses: true }],
+};
+
+test("a disk that is too small is found before the update, and one click plans the larger one", async ({ page }) => {
+  const hub = await serveUpdateHub(page, "ko");
+  hub.job = updateJob({ database: NOT_CHECKED });
+  await page.goto(URL_UPDATE);
+  const card = page.getByRole("region", { name: "데이터베이스", exact: true });
+  await expect(card).toContainText("아직 점검 안 함");
+
+  hub.onStart = () => updateJob({ job_id: "azupd-db", phase: "failed", error_code: "update_guard_blocked", check_database: true, database: NEEDS_SPACE, message: "ERROR: The database was not changed" });
+  await card.getByRole("button", { name: "데이터베이스까지 점검" }).click();
+  await expect(page.getByText("데이터베이스 디스크에 남은 공간이 부족합니다. 디스크를 늘리세요. 데이터는 지우지 않습니다.")).toBeVisible();
+  await expect(page.getByText("아무것도 바뀌지 않았습니다. FDAI는 전과 같이 실행됩니다.")).toBeVisible();
+  await expect(card).toContainText("audit_events (23.4 GB, 88,000,000행)");
+
+  hub.onStart = () => updateJob({ job_id: "azupd-db2", check_database: true, database: { ...NEEDS_SPACE, result: "ok", reason: undefined, grow_to_gb: undefined, tested: 1, trial: "partial" } });
+  await card.getByRole("button", { name: "디스크를 128 GB로 늘려 다시 점검" }).click();
+  await expect(page.getByRole("heading", { name: "v0.7.1로 업데이트할 수 있습니다" })).toBeVisible();
+  const start = page.getByRole("button", { name: "업데이트 시작" });
+  await expect(start).toBeDisabled();
+  await page.getByLabel(/확인하려면 리소스 그룹 이름/).fill(GROUP);
+  hub.onStart = () => liveJob("inspect");
+  await start.click();
+  await expect(page.getByRole("heading", { name: "설치 확인" })).toBeVisible();
+  const posts = hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path));
+  // The trial needs the rights of an update, so it never uses the route of the plain check.
+  expect(posts.map((call) => call.path)).toEqual(Array(3).fill("/v1/azure-installations/update"));
+  expect(posts[1]!.body).toMatchObject({ dry_run: true, check_database: true, grow_database_disk: 128 });
+  expect(posts[2]!.body).toMatchObject({ dry_run: false, grow_database_disk: 128 });
+  expect(posts[2]!.body).not.toHaveProperty("check_database");
+});
+
+test("stored data is removed only after a person agreed", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.job = liveJob("database", {
+    phase: "failed", error_code: "update_guard_blocked", stage_log: stageLog("database", "failed", 40), message: "ERROR: The database was not changed",
+    database: { mode: "update", result: "blocked", reason: "needs_consent", managed: false, pending: 2, removes: [{ table: "old_notes", how: "drop", rows: 1204 }], breaks_old: ["old_notes"] },
+  });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("The new version removes stored data. Look at the list below and decide.")).toBeVisible();
+  await expect(page.getByText("old_notes (whole table, 1,204 rows)")).toBeVisible();
+  hub.onStart = () => updateJob({ phase: "running", check_database: true, stage_log: stageLog("plan"), finished_at: null });
+  await page.getByRole("button", { name: "Agree to the removal and check again" }).click();
+  await expect(page.getByText("Step 3 of 4", { exact: true })).toBeVisible();
+  expect(hub.calls.find((call) => call.method === "POST" && /update/.test(call.path))!.body)
+    .toMatchObject({ resource_group: GROUP, dry_run: true, check_database: true, accept_database_changes: true });
+});
+
+test("a long database change shows how far it came", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.job = liveJob("database", { stage: "migrate", stage_index: 5, database_progress: [3, 12], stage_log: stageLog("database", "running", 600) });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("Database change 3 of 12")).toBeVisible();
+  await expect(page.getByText("Takes longer with a lot of data")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Stop", exact: true })).toBeDisabled();
+});
+
 for (const locale of ["ko", "en"] as const) {
   for (const width of [320, 390, 768, 1024, 1440]) {
     test(`every step fits ${width} px in ${locale === "ko" ? "Korean" : "English"}`, async ({ page }) => {
@@ -150,6 +211,7 @@ for (const locale of ["ko", "en"] as const) {
         null,
         updateJob(),
         liveJob("rollout", { rollouts: [rollout("core-control-plane", "rolling")] }, [`[update-console-azure] ${long}`]),
+        updateJob({ database: { ...NEEDS_SPACE, removes: [{ table: "a_long_table_name_".repeat(4), how: "dropcol", rows: 12 }], breaks_old: ["b_long_table_name_".repeat(4)] }, phase: "failed", error_code: "update_guard_blocked" }),
         updateJob({ phase: "failed", error_code: "update_failed", stage_log: stageLog("release", "failed"), message: `ERROR: Could not resolve host: hub.msfdai.com ${long}` }),
         updateJob({ dry_run: false, stage_log: stageLog("verify", "done"), rollouts: COMPONENTS.map((id) => rollout(id, "done")) }),
       ]) {

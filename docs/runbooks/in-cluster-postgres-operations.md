@@ -11,7 +11,7 @@ audit retention and password rotation.
 > A managed PostgreSQL server is different. Azure keeps point-in-time backups of it, for 35 days with the
 > production settings of the deployment script and for 7 days otherwise. See
 > [Deep DB-DR restore drill](db-dr-drill.md). For a database in Azure Container Apps, see
-> [Back up the database before an update](../user-guide/lifecycle-hub-get-started.md#back-up-the-database-before-an-update).
+> [Database backup and restore](../user-guide/lifecycle-hub-get-started.md#database-backup-and-restore).
 
 ## Present state
 
