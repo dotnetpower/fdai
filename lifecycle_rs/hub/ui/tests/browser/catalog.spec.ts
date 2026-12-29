@@ -249,3 +249,28 @@ for (const kind of ["target", "release"]) {
     await expect(page.getByText("This is not a production trust root.", { exact: false })).toBeVisible();
   });
 }
+
+test("the built-in key of the public Release Hub needs no registration", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await assets(page, resolve("dist"));
+  await page.route("**/auth/config", route => route.fulfill({ json: { profile: "local-development" } }));
+  await page.route("**/v1/release-hub/connection", route => route.fulfill({ json: {
+    endpoint: "https://hub.msfdai.com", configured_endpoint: null, revision: 0,
+    source: "deployment", editable: false, requires_migration: false,
+  } }));
+  await page.route("**/v1/catalog/local-channels", route => route.fulfill({ json: {
+    revision: 0, digest: "c".repeat(64), accepted_sha256: null, source_revision: 0,
+    entries: [], available_releases: [], execution_authority: false,
+  } }));
+  await page.route("**/v1/catalog/trust", route => route.fulfill({ json: {
+    ...initial, signing_key_ready: true, builtin_key_id: "0123456789abcdef", builtin_public_key_b64: "built-in-key",
+  } }));
+  await page.goto("https://hub.test/catalog");
+  const ready = page.getByRole("status").filter({ hasText: "is built into this Hub" });
+  await expect(ready.getByRole("link", { name: /Open Azure Direct Update/ })).toHaveAttribute("href", /mode=upgrade/);
+  await expect(page.getByText("0123456789abcdef")).toBeVisible();
+  await expect(page.getByText("Signing public key not yet configured")).toHaveCount(0);
+  await expect(page.getByLabel("Signing key ID")).toBeHidden();
+  await page.getByText("Register a public key", { exact: true }).click();
+  await expect(page.getByLabel("Signing key ID")).toBeVisible();
+});

@@ -631,12 +631,17 @@ Once Lifecycle Hub has deployed the FDAI Management Console (ACA or AKS), you ca
 directly to the latest published, non-recalled release on `https://hub.msfdai.com` using the
 standalone `fdai-hub` binary, the repository script, or the Lifecycle Hub web UI.
 
-### Obtain the Release Hub signing public key (required)
+### The Release Hub signing public key
 
-The updater verifies the Ed25519 signature of the Release Hub catalog and is **fail-closed**: you
-must pass `--hub-public-key <path-or-base64>` or export `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`.
-Without a key the script prints `Release Hub Ed25519 public key is required` and exits with
-code `2` before any Azure change.
+The updater verifies the Ed25519 signature of the Release Hub catalog and is **fail-closed**. The
+public key of `https://hub.msfdai.com` is built into `fdai-hub` and the update script, so you don't
+enter or create a key for it.
+
+You need a key only when you use another Release Hub, or when `hub.msfdai.com` announces a new
+signing key and your `fdai-hub` is older. Pass `--hub-public-key <path-or-base64>`, or export
+`FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`; a key that you give takes precedence over the built-in one.
+Without a key for another Release Hub the script prints `Release Hub Ed25519 public key is required`
+and exits with code `2` before any Azure change.
 
 The Release Hub publishes its public key at `GET /v1/catalog/public-key` as JSON with `key_id`,
 `algorithm` (`Ed25519`), `public_key_b64` (raw 32-byte key, base64), and `public_key_pem`:
@@ -740,7 +745,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | Flag | Default | Purpose |
 |------|---------|---------|
 | `--resource-group`, `-g` | required | Existing resource group that holds the FDAI Console installation. |
-| `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 key (base64, raw-key file, or PEM file). Required unless `--allow-unsigned`. |
+| `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 key (base64, raw-key file, or PEM file). Built in for `https://hub.msfdai.com`; required for another Release Hub unless `--allow-unsigned`. |
 | `--allow-unsigned` | off | Lab-only: skip catalog signature verification, and accept images without a valid signature. |
 | `--subscription`, `-s` | active `az` subscription | Subscription to scope all ARM reads and writes to, without changing your global Azure CLI default. |
 | `--runtime`, `-r` | `auto` | `auto`, `aca`, or `aks`; `auto` discovers the installed runtime. |
@@ -790,8 +795,8 @@ the Hub returns `live_execute_not_enabled` together with the equivalent CLI comm
   during the DB migration stage so a migration is never interrupted midway.
 - **Status polling:** If the Hub cannot be reached, polling backs off and the panel shows
   "status unavailable since ..." until the connection returns.
-- **409 `catalog_trust_not_configured`:** The Hub has no trusted Release Hub public key. Register
-  it once: open **Release Hub & Trust**, compare the shown key ID with the Release Hub Trust page,
+- **409 `catalog_trust_not_configured`:** The Hub is connected to a Release Hub other than
+  `hub.msfdai.com` and has no public key for it. Register it once: open **Release Hub & Trust**, compare the shown key ID with the Release Hub Trust page,
   select **Fill form for review**, enter a reason, and select **Approve signing public key**. The CLI
   takes the key with `--hub-public-key`.
 
@@ -857,7 +862,7 @@ Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
 
 | Symptom | Cause and fix |
 |---------|---------------|
-| Exit code `2`: `Release Hub Ed25519 public key is required` | No signing key. Pass `--hub-public-key` or export `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` (see [Obtain the Release Hub signing public key](#obtain-the-release-hub-signing-public-key-required)). |
+| Exit code `2`: `Release Hub Ed25519 public key is required` | No signing key. Pass `--hub-public-key` or export `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` (see [The Release Hub signing public key](#the-release-hub-signing-public-key)). |
 | `live_execute_not_enabled` (HTTP 403) | The web UI live update needs `fdai-hub` started with `FDAI_BOOTSTRAP_EXECUTE=1`. Restart it, or run the returned CLI command. |
 | `catalog_trust_not_configured` (HTTP 409) | Catalog trust / public key not configured in the Hub. Configure it under Release Hub connection / catalog trust, or use the CLI with `--hub-public-key`. |
 | `Lifecycle Agent detected` (exit code `3`) | A Lifecycle Agent reconciles this resource group and may overwrite manual updates. Promote the release through Lifecycle Hub, or pass `--override-lifecycle-agent` if you intend to update manually. |
