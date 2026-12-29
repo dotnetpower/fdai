@@ -64,7 +64,7 @@ function serve(req, res) {
 }
 
 const controls = CATALOG.map((c, i) => ({
-  control_id: c.id, tier: c.tier, evaluation_status: c.id === "fdai.mon.al-24" ? "violated" : "unobserved", advisory_codes: [],
+  control_id: c.id, tier: c.tier, evaluation_status: c.id === "fdai.mon.al-24" ? "violated" : i < 20 ? "compliant" : "unobserved", advisory_codes: [],
   external_prerequisites_ko: ["진단 설정 필요"], external_prerequisites_en: ["Diagnostic settings"],
   operational_state: i < 20 ? "active" : c.id === "fdai.mon.al-24" ? "needs_policy_configuration" : "degraded_telemetry_silence",
 }));
