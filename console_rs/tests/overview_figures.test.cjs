@@ -316,6 +316,19 @@ test("only critical rule violations that nobody exempted are work", () => {
   assert.deepEqual(plain(rules.map((r) => [r.id, r.n])), [["r.1", 1], ["az.mfa", 3], ["pkg:repo", 1]]);
 });
 
+test("recommended changes are grouped by kind, without those whose rules are in the list already", () => {
+  const { ovRecommendGroups } = work(["ovRecommendGroups"]);
+  const change = (action_type, rule_id, severity) => ({ action_type, rule_id, severity });
+  const groups = ovRecommendGroups([
+    change("tag", "t.1", "low"), change("tag", "t.2", "low"), change("tls", "https", "critical"),
+    change("lock", "listed", "medium"), change("lock", "other", "high"), change("plain", "r", ""),
+  ], new Set(["https", "listed"]));
+  assert.deepEqual(plain(groups.map((g) => [g.type, g.n, g.severity, [...g.rules.keys()]])), [
+    ["lock", 2, "high", ["listed", "other"]], ["tag", 2, "low", ["t.1", "t.2"]], ["plain", 1, "", ["r"]],
+  ]);
+  assert.deepEqual(plain(ovRecommendGroups(null, new Set())), []);
+});
+
 test("the short list keeps a place for every kind and leaves out what can wait", () => {
   const { ovWorkShown } = work(["ovWorkShown"]);
   const row = (kind, key, later) => ({ kind, key, later });

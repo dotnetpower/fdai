@@ -454,6 +454,7 @@ One `ActionRun` goes through these states:
 |-------|---------|
 | `planned` | Thor accepted the verdict |
 | `awaiting_approval` | Var asks people |
+| `recommended` | The edition has no approval queue, so nobody is asked. The change stays a recommendation until the problem is gone, a newer verdict replaces it, or the edition gets the queue |
 | `queued`, `held` | The run waits for its turn, a lock, the executor, a healthy agent, the end of an emergency stop, a fresh resource graph, or the evidence that its undo works |
 | `executing`, `executed` | The executor works, or it finished and Heimdall checks the effect |
 | `succeeded` | Heimdall saw the new value, and the metrics after the change look as usual. A change of a tag needs no metrics |

@@ -39,6 +39,7 @@ pub(super) const API_ENDPOINTS: &[&str] = &[
     "/api/v1/operations/alerts/decision",
     "/api/v1/operations/alerts/deleted-resources",
     "/api/v1/operations/alerts/urgent",
+    "/api/v1/operations/recommended-actions",
     "/api/v1/operations/detection-readiness",
     "/api/v1/operations/gpu",
     "/api/v1/operations/gpu/driver-policy",
@@ -246,6 +247,12 @@ pub fn router() -> Router<AppState> {
             "/api/v1/operations/alerts/urgent",
             get(|State(state): State<AppState>| async move {
                 json_no_store_response(StatusCode::OK, ops_repo::fetch_urgent_alerts(&state.db).await)
+            }),
+        )
+        .route(
+            "/api/v1/operations/recommended-actions",
+            get(|State(state): State<AppState>| async move {
+                json_no_store_response(StatusCode::OK, ops_repo::fetch_recommended_actions(&state.db).await)
             }),
         )
         .route(

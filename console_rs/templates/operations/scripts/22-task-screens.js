@@ -150,6 +150,7 @@
       queued: ["neutral", ["순서 대기", "In line"], ["앞선 작업이 끝나기를 기다립니다.", "It waits for other work to finish."]],
       held: ["sre", ["보류", "On hold"], ["조건이 맞지 않아 시작을 미뤘습니다. 조건이 맞으면 스스로 다시 시도합니다.", "It cannot start yet and tries again by itself."]],
       awaiting_approval: ["human", ["승인 대기", "Waits for approval"], ["사람의 승인을 기다립니다. 아직 바뀐 것은 없습니다.", "It waits for a person. Nothing has changed yet."], ["승인 요청 화면에서 승인하거나 거절하세요.", "Approve or reject it on the approval screen."]],
+      recommended: ["human", ["권장 조치", "Recommended"], ["이 에디션에는 승인 화면이 없어 권장 조치로 남겼습니다. 바뀐 것은 없습니다.", "This edition has no approval screen, so it stays a recommendation. Nothing has changed."], ["운영 규칙 화면에서 고치는 방법을 확인하세요.", "See how to fix it on the operating rules screen."]],
       succeeded: ["live", ["완료", "Done"], ["변경을 마쳤고 효과를 확인했습니다.", "The change is done and its effect was checked."]],
       recorded: ["neutral", ["기록만 함", "Recorded only"], ["연습이라 실행하지 않고 기록만 남겼습니다. 리소스는 바뀌지 않았습니다.", "This was practice, so it was only recorded. The resource did not change."]],
       superseded: ["neutral", ["취소됨", "Cancelled"], ["조치할 이유가 사라졌거나 새 요청으로 바뀌어 시작하지 않고 끝냈습니다.", "It ended without starting, because the reason is gone or a newer request replaced it."]],
@@ -167,7 +168,7 @@
       executor_target_locked: ["다른 작업이 같은 리소스를 바꾸고 있습니다.", "Another action is changing the same resource."],
     };
     const RUN_CHIPS = {
-      all: ["전체", "All"], running: ["지금 실행 중", "Running now"], queued: ["시작 전", "Not started"], waiting: ["승인 대기", "Waits for approval"], ended: ["끝남", "Ended"], old: TASK_OLD_TEXT,
+      all: ["전체", "All"], running: ["지금 실행 중", "Running now"], queued: ["시작 전", "Not started"], waiting: ["승인 대기", "Waits for approval"], recommended: ["권장 조치", "Recommended"], ended: ["끝남", "Ended"], old: TASK_OLD_TEXT,
     };
     const RUN_ORDER = Object.keys(RUN_CHIPS);
     const RUN_STUCK_MS = 3600000;
@@ -237,6 +238,7 @@
       const steps = [row.next ? opsTx(...row.next) : "", row.stuck ? opsTx("FDAI 서버(Core)가 실행 중인지 확인하세요.", "Check that the FDAI server (Core) is running.") : ""].filter(Boolean);
       const links = [
         r.state === "awaiting_approval" ? taskLink("hil-queue", opsTx("승인 대기 보기", "Open the approval requests"), "/operations/hil-queue") : null,
+        r.state === "recommended" ? taskLink("rules", opsTx("운영 규칙 화면 열기", "Open the operating rules"), "/governance/rules") : null,
         r.correlation_id ? taskLink("trace", opsTx("실행 추적 보기", "Open the trace"), buildPanelItemUrl("trace", r.correlation_id)) : null,
       ].filter(Boolean);
       return window.FdaiParts.drawer.open({
@@ -247,7 +249,7 @@
         summary: [
           opsTx(...row.say),
           held ? opsTx(...held) : "",
-          row.practice && r.state !== "recorded" ? opsTx("연습으로 만든 조치라 승인해도 실제 리소스는 바뀌지 않습니다.", "This is practice. No real resource changes, even after an approval.") : "",
+          row.practice && !["recorded", "recommended"].includes(r.state) ? opsTx("연습으로 만든 조치라 승인해도 실제 리소스는 바뀌지 않습니다.", "This is practice. No real resource changes, even after an approval.") : "",
           row.stuck ? opsTx(`${taskAgo(row.ms)}부터 새 기록이 없습니다. 멈췄을 수 있습니다.`, `Nothing new was recorded since ${taskAgo(row.ms)}. It may be stuck.`) : "",
         ],
         targets: [{ name: row.target, type: liveTypeText(r.resource_type) ? opsTx(...liveTypeText(r.resource_type)) : "", icon: iconForResourceType(liveRefType(`${r.resource_ref || ""}/`) || r.resource_type || "") }],
@@ -310,7 +312,7 @@
         const old = this.rows.filter((row) => row.old).length;
         if (chip === "old") return old;
         if (!counts) return NaN;
-        return chip === "all" ? ["running", "queued", "waiting", "ended"].reduce((n, key) => n + Number(counts[key] || 0), old) : Number(counts[chip] || 0);
+        return chip === "all" ? ["running", "queued", "waiting", "recommended", "ended"].reduce((n, key) => n + Number(counts[key] || 0), old) : Number(counts[chip] || 0);
       },
       countText(rows) {
         const total = this.query ? NaN : this.chipCount(this.chip);

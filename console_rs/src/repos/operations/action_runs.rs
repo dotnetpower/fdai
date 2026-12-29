@@ -12,6 +12,7 @@ const GROUP_SQL: &str = "CASE \
     WHEN value->>'state' IN ('executing', 'executed', 'drill_observed', 'effect_missing', 'stopped', 'rolling_back') THEN 'running' \
     WHEN value->>'state' IN ('planned', 'held', 'queued') THEN 'queued' \
     WHEN value->>'state' = 'awaiting_approval' THEN 'waiting' \
+    WHEN value->>'state' = 'recommended' THEN 'recommended' \
     ELSE 'ended' END";
 
 fn counts_sql() -> String {
@@ -90,6 +91,7 @@ pub(super) async fn fetch_action_runs(db: &DbHandle) -> Value {
             "queued": of("queued", 1),
             "waiting": of("waiting", 1),
             "waiting_practice": of("waiting", 3),
+            "recommended": of("recommended", 1),
             "ended": of("ended", 1),
             "ended_24h": of("ended", 2),
         },
@@ -122,6 +124,7 @@ mod tests {
                  INSERT INTO agent_state (agent, key, value, updated_at) VALUES \
                    ('Thor', 'run:a', '{\"run_id\": \"a\", \"state\": \"executing\", \"mode\": \"enforce\"}', now()), \
                    ('Thor', 'run:b', '{\"run_id\": \"b\", \"state\": \"awaiting_approval\", \"mode\": \"shadow\"}', now()), \
+                   ('Thor', 'run:r', '{\"run_id\": \"r\", \"state\": \"recommended\", \"mode\": \"shadow\"}', now()), \
                    ('Thor', 'run:c', '{\"run_id\": \"c\", \"state\": \"held\", \"mode\": \"enforce\"}', now()), \
                    ('Thor', 'run:d', '{\"run_id\": \"d\", \"state\": \"succeeded\", \"mode\": \"enforce\"}', now()), \
                    ('Thor', 'run:e', '{\"run_id\": \"e\", \"state\": \"failed\", \"mode\": \"enforce\"}', now() - interval '3 days'), \
@@ -136,10 +139,10 @@ mod tests {
         let runs = fetch_action_runs(&graph.writable()).await;
         assert_eq!(
             runs["counts"],
-            json!({"running": 1, "queued": 1, "waiting": 1, "waiting_practice": 1, "ended": 2, "ended_24h": 1})
+            json!({"running": 1, "queued": 1, "waiting": 1, "waiting_practice": 1, "recommended": 1, "ended": 2, "ended_24h": 1})
         );
         let items = runs["items"].as_array().cloned().unwrap_or_default();
-        assert_eq!(items.len(), 5);
+        assert_eq!(items.len(), 6);
         let running = items.iter().find(|item| item["run_id"] == "a").cloned().unwrap_or_default();
         assert_eq!(running["group"], "running");
         assert_eq!(running["steps"][0]["state"], "planned");

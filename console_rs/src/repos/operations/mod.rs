@@ -71,6 +71,8 @@ mod deleted_resource_alerts;
 pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_resource_alerts};
 mod urgent_alerts;
 pub use urgent_alerts::fetch_urgent_alerts;
+mod recommended_actions;
+pub use recommended_actions::fetch_recommended_actions;
 mod observability_closed_loop;
 pub use observability_closed_loop::{
     acknowledge_operational_alert, acknowledge_operational_alerts, fetch_closed_loop_live_counts, fetch_observability_closed_loop,

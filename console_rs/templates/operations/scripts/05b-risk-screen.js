@@ -23,6 +23,8 @@
         const name = labels[key] ? opsTx(...labels[key]) : "";
         if (!name) return;
         const n = counts?.[key];
+        // A group that most installations never have shows up only when it holds something.
+        if ("whenAny" in chip.dataset) chip.hidden = !n && !on;
         chip.replaceChildren(name, ...(Number.isFinite(n) ? [domEl("span", { text: n.toLocaleString() })] : []));
       });
     }

@@ -1167,6 +1167,7 @@
     "agent.action_run.planned": "조치 계획 작성",
     "agent.rollback": "되돌릴 방법 확인",
     "agent.action_run.awaiting_approval": "사람에게 승인 요청",
+    "agent.action_run.recommended": "권장 조치로 안내",
     "agent.action_run.superseded": "이유가 사라져 조치 취소",
     "agent.context-index": "사례를 닫고 보관",
     "agent.handoff-escalation": "사람에게 알림",
