@@ -33,7 +33,7 @@ mod alert_decision_api;
 use entra_logs_api::{api_operations_entra_logs, api_operations_entra_logs_refresh};
 mod mandatory_alert_intake_api;
 mod mandatory_fix_guide;
-mod mandatory_readiness_api;
+pub(crate) mod mandatory_readiness_api;
 use mandatory_alert_intake_api::api_operations_mandatory_monitoring_alert_intake;
 use mandatory_readiness_api::api_operations_mandatory_monitoring_readiness;
 pub(crate) use mandatory_readiness_api::{

@@ -1,7 +1,7 @@
 ---
 title: Release Hub 이미지로 배포
 translation_of: hub-image-deployment.md
-translation_source_sha: 9f13bd3a1ba784043869f2100dd3901c4e11277c
+translation_source_sha: f5ad6a64e181a3ea612375f902de82127c7df86e
 translation_revised: 2026-12-28
 ---
 # Release Hub 이미지로 배포
@@ -130,6 +130,25 @@ Hub는 첫 보고와 최근 보고의 시각을 함께 기록하며, 환경마�
   막을 수 없습니다. 그 외에는 상태 파일 옆의 파일에 저장합니다.
 - **접근 권한:** Hub를 열 수 있는 사람이 로그인해야 목록을 볼 수 있습니다. 보고는 계정 없이 보내지만, 카탈로그를
   공개한 Hub만 보고를 받습니다.
+
+### 업데이트 전 상태 코드
+
+업데이트는 무엇인가를 바꾸기 전에 Release Hub에 릴리스 목록을 요청합니다. 미리보기도 마찬가지입니다. 이 요청의
+주소에 값 두 개가 붙습니다. `GET /v1/catalog/export?installation=<해시>&status=<코드>` 형식입니다. 해시는 설치
+보고에 쓰는 값과 같고, 코드는 그 설치의 [상태 코드](../../user-guide/lite-console/settings-ko.md#상태-코드-읽기)입니다.
+코드에는 이름, 계정, 주소, 리소스 정보가 없습니다. **설치된 환경**에서 코드의 뜻과 받은 시각을 확인할 수 있습니다.
+
+- **코드를 읽는 곳:** Console은 15분마다 컨테이너 로그에 `FDAI_STATUS_CODE=<코드>`를 남깁니다. 업데이트 스크립트는
+  Azure Resource Manager를 통해 Log Analytics에서 이 값을 읽습니다. 연결된 작업 영역이 없으면 로그 스트림에서,
+  AKS에서는 `kubectl logs`로 읽습니다. 그래서 PC에서 Console을 열 수 없는 환경에서도 동작합니다. Console이 직접
+  보내는 것은 없으므로 새로 허용할 외부 주소도 없습니다.
+- **읽지 못한 경우:** 스크립트는 최대 10초만 기다린 뒤 `UNREAD`를 보냅니다. 코드를 남기지 않는 이전 버전이거나,
+  Console이 멈췄거나, 로그를 읽을 권한이 없을 때도 `UNREAD`입니다. 마지막으로 받은 코드는 계속 표시됩니다.
+- **목록에 영향 없음:** Release Hub는 어떤 값이 와도 같은 서명된 목록을 돌려주며, 이미 보고한 환경의 올바른 코드만
+  저장합니다. 길어진 주소가 거부되면 스크립트는 값을 빼고 다시 요청합니다. 이런 요청의 응답에는 `no-store`를
+  표시합니다.
+- **선택:** `--installation-report off`와 그 태그는 상태 코드에도 적용됩니다. 실행할 때 실제로 보내는 코드를
+  출력하며, Lifecycle Hub의 업데이트 화면에서도 같은 선택을 할 수 있습니다.
 
 이 보고 기능이 생기기 전에 설치한 환경은 다음 업데이트 뒤에 표시됩니다. 소스 빌드, Hub에 연결할 수 없는
 네트워크, Lifecycle Agent나 `--rollback`으로 바뀐 버전은 목록에 반영되지 않습니다. 환경을 삭제해도 항목은

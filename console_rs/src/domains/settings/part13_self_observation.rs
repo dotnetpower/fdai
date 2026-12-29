@@ -39,6 +39,11 @@ pub(super) fn now_ms() -> u64 {
 /* ---------- Addresses outside ---------- */
 
 async fn api_outbound_paths(State(state): State<AppState>) -> Response {
+    settings_json_response(StatusCode::OK, outbound_paths_now(&state).await)
+}
+
+/// The addresses that the Console and Core test, with their state.
+pub(super) async fn outbound_paths_now(state: &AppState) -> Value {
     let mut paths = outbound_paths::snapshot();
     let key = format!("{}{CORE}", outbound_paths::STATE_KEY_PREFIX);
     let sql = format!("SELECT value::text FROM state_kv WHERE key = {}", pg_quote_literal(&key));
@@ -47,7 +52,7 @@ async fn api_outbound_paths(State(state): State<AppState>) -> Response {
     if let Ok(result) = core {
         paths.extend(result.rows.first().map(|row| outbound_paths::parse_saved(&cell_str(row, 0))).unwrap_or_default());
     }
-    settings_json_response(StatusCode::OK, paths_json(&paths, core_known, now_ms() / 1_000))
+    paths_json(&paths, core_known, now_ms() / 1_000)
 }
 
 fn paths_json(paths: &[PathState], core_known: bool, now: u64) -> Value {
@@ -88,11 +93,11 @@ fn paths_json(paths: &[PathState], core_known: bool, now: u64) -> Value {
 
 /* ---------- Operation log ---------- */
 
-struct Words {
+pub(super) struct Words {
     /// Every one of these is in the line.
     has: &'static [&'static str],
-    ko: &'static str,
-    en: &'static str,
+    pub(super) ko: &'static str,
+    pub(super) en: &'static str,
 }
 
 const fn words(has: &'static [&'static str], ko: &'static str, en: &'static str) -> Words {
@@ -162,7 +167,7 @@ const AREAS: &[(&str, &str, &str)] = &[
     (r#"{"event":"postgres"#, "데이터베이스", "Database"),
 ];
 
-const SERVICES: &[(&str, &str, &str)] = &[
+pub(super) const SERVICES: &[(&str, &str, &str)] = &[
     (CONSOLE, "콘솔 웹", "Console Web"),
     (CORE, "핵심 제어 서비스", "Core control plane"),
     ("operator-service", "운영 API", "Operator API"),
@@ -172,7 +177,7 @@ fn is_service_word(area: &str, message: &str, rule: &Words) -> bool {
     area == "service" && rule.has.iter().all(|part| *part == message)
 }
 
-fn line_words(area: &str, message: &str) -> Option<&'static Words> {
+pub(super) fn line_words(area: &str, message: &str) -> Option<&'static Words> {
     SERVICE_WORDS
         .iter()
         .find(|rule| is_service_word(area, message, rule))

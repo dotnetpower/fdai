@@ -129,6 +129,26 @@ The Hub adds the time of the first and the last report. It keeps one entry for e
 - **Access:** Reading the list needs a signed-in person who may open the Hub. Sending needs no account, but only a
   Hub with a public catalog accepts reports.
 
+### Status code before an update
+
+An update asks the Release Hub for the release list before it changes anything. The preview asks too. That request
+carries two values in its address: `GET /v1/catalog/export?installation=<hash>&status=<code>`. The hash is the one
+from the report, and the code is the [status code](../../user-guide/lite-console/settings.md#read-the-status-code) of
+the installation. The code holds no name, account, address or resource. **Installed environments** shows its meaning
+and when it arrived.
+
+- **Where the code comes from:** The Console writes `FDAI_STATUS_CODE=<code>` to its container log every 15 minutes.
+  The update script reads it through Azure Resource Manager from Log Analytics, or from the log stream when no
+  workspace is connected, and on AKS with `kubectl logs`. It works where the Console can't be opened from the
+  computer. The Console sends nothing itself, so no new outside address is needed.
+- **Unreadable code:** The script waits at most 10 seconds and then sends `UNREAD`. An earlier version that writes no
+  code, a stopped Console, or a missing right to read the log also give `UNREAD`. The last known code stays visible.
+- **No effect on the list:** The Release Hub returns the same signed list for any value, and stores only a valid code
+  of an environment that already reported itself. When the longer address is refused, the script asks without it.
+  An answer to such a request is marked `no-store`.
+- **Choice:** `--installation-report off` and its tag also cover the status code. The run prints the code that it
+  sends, and the update screen of the Lifecycle Hub has the same choice.
+
 An environment from before this report appears after its next update. The list doesn't show source builds,
 networks that can't reach the Hub, or a version change by the Lifecycle Agent or `--rollback`. An entry stays
 after its environment is deleted; compare the time of the last report.

@@ -1,11 +1,26 @@
-          <section class="panel-view" data-panel-id="settings-diagnostics" data-parts data-hub-root="settings-diagnostics" data-panel-title="시스템 상태 진단" data-panel-summary="서비스와 데이터베이스의 응답, 외부 연결, 동작 로그" hidden>
+          <section class="panel-view" data-panel-id="settings-diagnostics" data-parts data-hub-root="settings-diagnostics" data-panel-title="시스템 상태 진단" data-panel-summary="상태 점검, 서비스와 데이터베이스의 응답, 외부 연결, 동작 로그" hidden>
               <div class="settings-body sl-body-wide sl-setup">
                 <div class="cs-subtabs" role="tablist" aria-label="시스템 상태 나누어 보기" id="slDiagSubtabs">
-                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slDiagPanel-status" data-diag-view="status"><span data-i18n-en="Services">서비스 상태</span></button>
+                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slDiagPanel-health" data-diag-view="health"><span data-i18n-en="Health check">상태 점검</span></button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" tabindex="-1" aria-controls="slDiagPanel-status" data-diag-view="status"><span data-i18n-en="Services">서비스 상태</span></button>
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" tabindex="-1" aria-controls="slDiagPanel-outbound" data-diag-view="outbound"><span data-i18n-en="Outside connections">외부 연결</span><span class="sl-diag-tab-badge" id="slDiagPathsBadge" data-i18n-skip hidden></span></button>
                   <button type="button" role="tab" class="cs-subtab" aria-selected="false" tabindex="-1" aria-controls="slDiagPanel-log" data-diag-view="log"><span data-i18n-en="Operation log">동작 로그</span></button>
                 </div>
-                <div id="slDiagPanel-status" role="tabpanel" data-diag-panel="status" class="fp-stack">
+                <div id="slDiagPanel-health" role="tabpanel" data-diag-panel="health" class="fp-stack">
+                <section class="fp-card" aria-labelledby="slHealthTitle">
+                  <div class="fp-card-head">
+                    <h3 id="slHealthTitle" data-i18n-en="FDAI health">FDAI 상태</h3>
+                    <span class="fp-count" id="slHealthAt" data-i18n-skip></span>
+                    <div class="sl-card-tools">
+                      <button type="button" class="cs-btn is-quiet" id="slHealthReload" data-action-surface="none" data-i18n-en="Check again">다시 점검</button>
+                      <button type="button" class="cs-btn cs-btn-accent" id="slHealthFile" data-action-surface="none" data-i18n-en="Get the diagnostic file">진단 파일 받기</button>
+                    </div>
+                  </div>
+                  <div id="slHealthVerdict" class="sl-health-head" data-i18n-skip></div>
+                  <div id="slHealthList" data-i18n-skip></div>
+                </section>
+                </div>
+                <div id="slDiagPanel-status" role="tabpanel" data-diag-panel="status" class="fp-stack" hidden>
                 <div id="slDiagFigures" data-i18n-skip role="status" aria-live="polite"></div>
                 <section class="fp-card" id="slDiagServicesGroup" aria-labelledby="slDiagServicesTitle">
                   <div class="fp-card-head">

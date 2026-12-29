@@ -1056,6 +1056,11 @@ if [[ "${#T_COMP[@]}" -eq 0 ]]; then
   exit 2
 fi
 
+# The choice comes first: the request for the release list already carries the status code of the installation.
+fdai_installation_report_resolve update-console-azure "$HUB_URL" "$RG"
+fdai_installation_status_start "$SUB_ID" "$RG" "$RUNTIME" "${APP_NAMES[console-v1]:-}" "$ACA_ENV_ID" "$K8S_NAMESPACE"
+[[ -z "$_FDAI_INSTALLATION_STATUS_FILE" ]] || TEMP_FILES+=("$_FDAI_INSTALLATION_STATUS_FILE")
+
 # Extract current registry / digest / version metadata
 DETECTED_CURRENT_REGISTRY=""
 for comp in "${ALL_COMPONENTS[@]}"; do
@@ -1110,6 +1115,7 @@ fi
 # Step 2: Query Release Hub (https://hub.msfdai.com) for latest eligible release
 # ---------------------------------------------------------------------------
 update_stage release
+fdai_installation_status_query update-console-azure "$HUB_URL" "$SUB_ID" "$RG"
 echo "[update-console-azure] Querying Release Hub catalog (${HUB_URL}, channel=${CHANNEL}, version=${TARGET_VERSION:-latest})..."
 
 SOURCE_REGISTRY=""
@@ -1130,6 +1136,7 @@ if [[ -n "$PUBKEY_B64" ]] && command -v "$HELPER_BIN" >/dev/null 2>&1; then
   # Cryptographically verified Ed25519 path
   echo "[update-console-azure] Public key configured; verifying signed catalog via '${HELPER_BIN}'..."
   VERIFIED_JSON="$(FDAI_CUSTOMER_RELEASE_HUB_ORIGIN="$HUB_URL" \
+    FDAI_INSTALLATION_STATUS_QUERY="$FDAI_INSTALLATION_STATUS_QUERY" \
     FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64="$PUBKEY_B64" \
     "$HELPER_BIN" verify-installation-release "$HUB_URL" "$CHANNEL" "$TARGET_VERSION")"
   RESOLVED_VERSION="$(jq -er '.release_version' <<<"$VERIFIED_JSON")"
@@ -1155,9 +1162,12 @@ else
   echo "[update-console-azure] WARNING: proceeding in unsigned catalog mode (--allow-unsigned / FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1)." >&2
   EXPORT_TMP="$(mktemp /tmp/.fdai-update-export-XXXXXX.json)"
   TEMP_FILES+=("$EXPORT_TMP")
-  if ! curl --proto '=https' --tlsv1.2 --http1.1 -fsSL \
-    --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 \
-    "${HUB_URL}/v1/catalog/export" -o "$EXPORT_TMP"; then
+  fetch_export() {
+    curl --proto '=https' --tlsv1.2 --http1.1 -fsSL --connect-timeout 15 --max-time 30 --retry 3 --retry-delay 2 \
+      "${HUB_URL}/v1/catalog/export$1" -o "$EXPORT_TMP"
+  }
+  # The status code must not cost the list, for example at a proxy that refuses the longer address.
+  if ! { [[ -n "$FDAI_INSTALLATION_STATUS_QUERY" ]] && fetch_export "?${FDAI_INSTALLATION_STATUS_QUERY}"; } && ! fetch_export ""; then
     echo "ERROR: failed to fetch Release Hub catalog from ${HUB_URL}/v1/catalog/export (refusing silent source fallback)." >&2
     exit 1
   fi
@@ -2260,8 +2270,6 @@ report_installation() {
   [[ " ${T_COMP[*]} " == *" console-v1 "* ]] || return 0
   fdai_installation_report_send update-console-azure "$HUB_URL" "$SUB_ID" "$RG" "${ACA_REGION:-$RG_LOCATION}" "$RESOLVED_VERSION" update
 }
-fdai_installation_report_resolve update-console-azure "$HUB_URL" "$RG"
-
 self_hosted_backup_command() {
   # self_hosted_backup_command <dsn> <host>
   local dsn="$1" host="$2" rest user db dump

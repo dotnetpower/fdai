@@ -124,7 +124,7 @@ pub(crate) fn core_document(
     }
 }
 
-pub(super) async fn fetch_core_readiness(
+pub(crate) async fn fetch_core_readiness(
     core: &UpstreamClient,
     auth: Option<&str>,
     tokens: &CoreServiceTokens,
@@ -216,7 +216,7 @@ fn cause_entry(code: &str, advisory: &Value, controls: &[String]) -> Value {
 
 /// `{tiers, causes, notes}`. `causes` stop at least one control, most controls first; a control
 /// with two causes appears under both. `notes` are the advisories that stop nothing right now.
-pub(super) fn console_summary(report: &Value) -> Value {
+pub(crate) fn console_summary(report: &Value) -> Value {
     let controls = array_of(report, "controls");
     let advisories = array_of(report, "advisories");
 

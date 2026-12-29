@@ -889,6 +889,8 @@
       "settings.security.patch": "보안·권한 설정 변경 기록",
       "settings.models.patch": "AI 모델 설정 변경 기록",
       "settings.onboarding.azure_scope_put": "Azure 관제 범위 설정 변경",
+      "settings.diagnostics.download": "진단 파일 내려받기",
+      "settings.diagnostics.alias_key": "진단 파일의 가명 기준 만들기",
       "settings.onboarding.azure_scope_get": "Azure 관제 범위 조회",
       "live_cve_feed_history": "실시간 CVE 피드 이력 동기화",
       "live_cve_feed_sync": "실시간 CVE 피드 메타 동기화",

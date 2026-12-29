@@ -13,6 +13,7 @@ use crate::hub_state::{
 use fdai_http_runtime::axum::extract::{Request, State};
 use fdai_http_runtime::axum::http::StatusCode;
 use fdai_http_runtime::axum::response::Response;
+use fdai_http_runtime::health_code::HealthCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -26,7 +27,10 @@ const FILE_NAME: &str = "installation-reports.json";
 const MAX_BODY_BYTES: usize = 1024;
 const MAX_INSTALLATIONS: usize = 10_000;
 const MAX_REPORTS_PER_MINUTE: u32 = 60;
+const MAX_STATUS_PER_MINUTE: u32 = 60;
 const MAX_SAVE_ATTEMPTS: usize = 4;
+/// Sent in place of a status code when the updater could not read one from the installation.
+pub(crate) const UNREAD: &str = "UNREAD";
 pub(crate) const PAGE_SIZE: usize = 20;
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -41,6 +45,19 @@ pub(crate) struct InstallationReport {
     pub operation: String,
     pub first_reported_at: String,
     pub last_reported_at: String,
+    /// Sent with the request for the release list before an update. Absent until the first one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub status: Option<InstallationStatus>,
+}
+
+/// What an installation last said about its own health. Self-reported like the rest of the record.
+#[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub(crate) struct InstallationStatus {
+    /// The last status code, and empty while none could be read.
+    pub code: String,
+    pub code_at: String,
+    /// When the latest request came without a readable code; empty when it had one.
+    pub unread_at: String,
 }
 
 #[derive(Default, Deserialize, Serialize)]
@@ -59,6 +76,17 @@ struct Shared {
     store: Store,
     window_minute: u64,
     window_reports: u32,
+    window_statuses: u32,
+}
+
+impl Shared {
+    fn start_window(&mut self, now: u64) {
+        if self.window_minute != now / 60 {
+            self.window_minute = now / 60;
+            self.window_reports = 0;
+            self.window_statuses = 0;
+        }
+    }
 }
 
 pub(crate) struct InstallationReports {
@@ -171,7 +199,59 @@ fn parse(body: &serde_json::Map<String, Value>, now: &str) -> Result<Installatio
         operation: field("operation", |v| matches!(v, "install" | "update"))?,
         first_reported_at: String::from(now),
         last_reported_at: String::from(now),
+        status: None,
     })
+}
+
+/// Reads `installation` and `status` from the query of a release list request: the key and either a
+/// valid status code or `UNREAD`. Anything else is `None`, because the list is answered all the same.
+fn parse_status_query(query: &str) -> Option<(String, String)> {
+    if query.len() > 512 {
+        return None;
+    }
+    let (mut key, mut code) = (None, None);
+    for pair in query.split('&') {
+        let slot = match pair.split_once('=')? {
+            ("installation", value) => (&mut key, value),
+            ("status", value) => (&mut code, value),
+            _ => continue,
+        };
+        if slot.0.replace(slot.1).is_some() {
+            return None;
+        }
+    }
+    let key = key.filter(|key| is_hex_len(key, 64))?;
+    let code = code?.replace("%2B", "+");
+    let code = if code == UNREAD { code } else { HealthCode::parse(&code)?.text() };
+    Some((key.to_ascii_lowercase(), code))
+}
+
+/// `false` when there is nothing to store: an unknown installation, or the state that is known already.
+fn apply_status(document: &mut Document, key: &str, code: &str, now: u64) -> bool {
+    const REPEATED_WITHIN_SECS: u64 = 600;
+    let Some(report) = document.installations.get_mut(key) else {
+        return false;
+    };
+    // A preview and the update after it ask twice within a few minutes.
+    let recent = |at: &str| at > format_unix_rfc3339(now.saturating_sub(REPEATED_WITHIN_SECS)).as_str();
+    let mut status = report.status.clone().unwrap_or_default();
+    if code == UNREAD {
+        if recent(&status.unread_at) {
+            return false;
+        }
+        status.unread_at = format_unix_rfc3339(now);
+    } else {
+        if status.code == code && status.unread_at.is_empty() && recent(&status.code_at) {
+            return false;
+        }
+        status = InstallationStatus {
+            code: String::from(code),
+            code_at: format_unix_rfc3339(now),
+            unread_at: String::new(),
+        };
+    }
+    report.status = Some(status);
+    true
 }
 
 /// Records the report. A known installation keeps the time of its first report.
@@ -181,7 +261,10 @@ fn apply(document: &mut Document, mut report: InstallationReport) -> Result<Inst
         Some(known) if known.subscription_id != report.subscription_id => {
             return Err(CatalogError::conflict("This installation belongs to another subscription."));
         }
-        Some(known) => report.first_reported_at.clone_from(&known.first_reported_at),
+        Some(known) => {
+            report.first_reported_at.clone_from(&known.first_reported_at);
+            report.status.clone_from(&known.status);
+        }
         None if document.installations.len() >= MAX_INSTALLATIONS => {
             return Err(CatalogError::unavailable(
                 "Installation report capacity reached. Contact the Hub operator.",
@@ -210,7 +293,7 @@ impl InstallationReports {
         let store = Store::for_hub(&hub);
         Self {
             hub,
-            shared: Mutex::new(Shared { store, window_minute: 0, window_reports: 0 }),
+            shared: Mutex::new(Shared { store, window_minute: 0, window_reports: 0, window_statuses: 0 }),
         }
     }
 
@@ -236,10 +319,7 @@ impl InstallationReports {
             return Err(CatalogError::conflict("This Release Hub did not publish the reported version."));
         }
         let mut shared = self.shared.lock().await;
-        if shared.window_minute != now / 60 {
-            shared.window_minute = now / 60;
-            shared.window_reports = 0;
-        }
+        shared.start_window(now);
         if shared.window_reports >= MAX_REPORTS_PER_MINUTE {
             return Err(CatalogError::new(429, "Too many installation reports. Try again later."));
         }
@@ -249,6 +329,40 @@ impl InstallationReports {
             let recorded = apply(&mut document, report.clone())?;
             if shared.store.save(document).await? {
                 return Ok(recorded);
+            }
+        }
+        Err(CatalogError::unavailable("Installation reports are busy. Try again later."))
+    }
+
+    /// Keeps the status that came with a release list request. It runs after the answer, so that it can
+    /// neither delay nor fail the list.
+    pub(crate) fn note_status(self: &Arc<Self>, query: &str) {
+        let Some((key, code)) = parse_status_query(query) else {
+            return;
+        };
+        let reports = Arc::clone(self);
+        tokio::spawn(async move {
+            let Ok(_permit) = reports.hub.intake_semaphore.try_acquire() else {
+                return;
+            };
+            if reports.record_status(&key, &code).await.is_err() {
+                eprintln!("[release-hub] The status code of an installation could not be stored.");
+            }
+        });
+    }
+
+    async fn record_status(&self, key: &str, code: &str) -> Result<(), CatalogError> {
+        let now = now_unix_secs();
+        let mut shared = self.shared.lock().await;
+        shared.start_window(now);
+        if shared.window_statuses >= MAX_STATUS_PER_MINUTE {
+            return Ok(());
+        }
+        shared.window_statuses += 1;
+        for _ in 0..MAX_SAVE_ATTEMPTS {
+            let mut document = shared.store.load().await?;
+            if !apply_status(&mut document, key, code, now) || shared.store.save(document).await? {
+                return Ok(());
             }
         }
         Err(CatalogError::unavailable("Installation reports are busy. Try again later."))

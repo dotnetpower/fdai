@@ -87,8 +87,11 @@ a few minutes.
 
 ![System Diagnostics](images/settings-diagnostics.en.webp)
 
-Select **Run diagnostics now** to check the services and the database. A service without an address shows
-**Not checked**. That is not a failure.
+The **Health check** tab checks FDAI itself: its services, the database, the collection of every subscription,
+permissions, alerts, and the version. Problems come first. Select a row to see the reason and what to do.
+**Not checked** means that no result could be read, not that everything is fine. Only an Owner can see this tab.
+
+The **Services** tab lists each service. Select **Run diagnostics now** to check them again.
 
 The **Outside connections** tab lists the outside addresses that FDAI needs. If one is blocked, give the address
 and the port to your network team as shown.
@@ -98,6 +101,58 @@ and the port to your network team as shown.
 The **Operation log** tab explains service errors in plain words. Only an Owner can see it.
 
 ![Operation log](images/settings-log.en.webp)
+
+### Hand over a diagnostic file
+
+1. Select **Get the diagnostic file** and the period.
+2. Look through the text. It is exactly what you download.
+3. Select **Download the file** and give it to the person who helps you.
+
+FDAI doesn't send the file anywhere. It holds the health check, errors, warnings, changed settings, and the size
+of the database. Passwords and tokens are removed. Names of subscriptions, resources, people, and addresses are
+replaced with aliases such as `sub#1a2b3c4d`. Search for an alias at the end of the same panel to see its real
+name. Each download is in the audit history.
+
+### Read the status code
+
+A status code such as `H1-0.7.5-2-N21.D13-VC` tells the state in a few characters. You can read it out on the phone.
+An update sends it to the Release Hub with its request for the release list, unless
+[the installation report](../azure-console-deployment.md#report-the-installation-to-the-release-hub) is off.
+
+| Part | Meaning |
+|------|---------|
+| `H1` | Format of the code |
+| `0.7.5` | FDAI version, or `0` when it isn't recorded |
+| `2` | Overall state: `0` healthy, `1` attention, `2` problem |
+| `N21.D13` | What was found, most important first. `OK` means nothing. `U3` means that three checks had no result |
+| `VC` | Check characters that show a copying mistake |
+
+| Area | Codes |
+|------|-------|
+| Services | `S11` a service restarts often<br>`S12` a service answers slowly<br>`S21` the core control service does not answer<br>`S22` another service does not answer |
+| Database | `D11` slow answers<br>`D12` many connections in use<br>`D13` growing fast<br>`D14` long queries or locks<br>`D21` cannot be reached<br>`D22` almost no connection left<br>`D23` became read-only |
+| Azure collection | `C11` some subscriptions are late<br>`C12` some subscriptions were not read yet<br>`C21` collection stopped for every subscription |
+| Regular jobs | `J11` some jobs are late or failed<br>`J21` most jobs stopped |
+| Permissions | `P11` some permissions are missing<br>`P21` no permission to read resources |
+| Mandatory monitoring data | `M11` some items have no data<br>`M12` most items have no data |
+| AI model | `A11` recent calls failed |
+| Alert delivery | `N11` some alerts were not sent<br>`N21` an alert channel stopped |
+| Outside connections | `X11` some addresses are blocked |
+| Version and database changes | `V11` some database changes are not applied |
+| Agent work queue | `E11` work is waiting<br>`E12` some work was set aside |
+| Service errors | `R11` there are errors<br>`R12` a crash happened |
+
+### When the Console doesn't open
+
+Run this command in Azure Cloud Shell, in a copy of the FDAI repository:
+
+```bash
+bash scripts/deployment/azure/collect-diagnostics.sh --resource-group <resource-group>
+```
+
+It takes less than a minute and only reads. It writes one text file with the state of the containers, their latest
+errors, and the state of the database. Names are replaced with aliases, and nothing is sent. To read the container
+logs, your account needs the Contributor role on the resource group.
 
 ## See the installation
 
