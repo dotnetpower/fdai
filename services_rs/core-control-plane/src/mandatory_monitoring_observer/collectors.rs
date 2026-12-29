@@ -1700,6 +1700,16 @@ pub fn app_metric_names(app: &AppInventoryEntry) -> (&'static str, Option<&'stat
     }
 }
 
+/// Azure refuses a whole request for one metric that the app does not have: a Linux web app has no
+/// `AppConnections` and a function app often no `CpuTime`. Returns the metrics left to ask for.
+#[must_use]
+pub fn metric_names_without_refused(names: &str, error: &str) -> Option<String> {
+    let refused = error.split("Failed to find metric configuration").nth(1)?.split("metric: ").nth(1)?;
+    let refused = refused.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
+    let left: Vec<&str> = names.split(',').filter(|n| !n.eq_ignore_ascii_case(refused)).collect();
+    (!left.is_empty() && left.len() < names.split(',').count()).then(|| left.join(","))
+}
+
 /// Request-equivalent count from a parsed metric map (Flex: sum of function executions).
 #[must_use]
 pub fn app_requests_from_metrics(app: &AppInventoryEntry, m: &BTreeMap<String, f64>) -> u64 {

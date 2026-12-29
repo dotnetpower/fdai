@@ -636,6 +636,36 @@ async fn mock_baseline_lane_abstains_without_14_day_history() {
     assert!(state.learned.read().await.kv_callers.len() == 1);
 }
 
+/// A Linux web app has no `AppConnections` metric, and Azure answers no other metric of that request.
+#[tokio::test]
+async fn a_metric_the_app_does_not_have_does_not_hide_the_others() {
+    const APP: &str = "/subscriptions/s/resourceGroups/r/providers/Microsoft.Web/sites/web";
+    let refused = |name: &str| -> Result<Value, String> {
+        Err(format!("http 400: {{\"code\":\"BadRequest\",\"message\":\"Failed to find metric configuration for provider: \
+            Microsoft.Web, resource Type: sites, metric: {name}, Valid metrics: Requests,B\"}}"))
+    };
+    let names = "CpuTime,AppConnections";
+    let left = |e: &str| super::collectors::metric_names_without_refused(names, e);
+    assert_eq!(left(&refused("AppConnections").unwrap_err() as &str).as_deref(), Some("CpuTime"));
+    assert_eq!(left(&refused("CpuTime").unwrap_err() as &str).as_deref(), Some("AppConnections"));
+    assert_eq!(left(&refused("Other").unwrap_err() as &str), None);
+    assert_eq!(left("http 403: AuthorizationFailed"), None);
+    assert_eq!(super::collectors::metric_names_without_refused("CpuTime", &refused("CpuTime").unwrap_err()), None);
+
+    let src = Arc::new(MockSource::default());
+    let path = |names: &str| {
+        format!("{APP}/providers/Microsoft.Insights/metrics?api-version=2023-10-01&metricnames={names}&")
+    };
+    src.set_arm(&path(names), refused("AppConnections"));
+    src.set_arg(super::collectors::ARG_WEB_SITES_HOSTS_KQL, Ok(vec![json!({"id": APP,
+        "type": "microsoft.web/sites", "kind": "app,linux", "subscriptionId": "s", "state": "Running"})]));
+    let state = state_with(MandatoryMonitoringPolicy::default(), src.clone());
+    state.run_baseline_lane_with(src.as_ref(), T0 + 60_000).await.expect("report");
+    let asked = src.calls().iter().filter(|c| c.contains(&path("CpuTime"))).count();
+    assert_eq!(asked, 1);
+    assert_eq!(state.lane_status.read().await["baseline_anomaly"].source_errors.get("metrics_app_service"), None);
+}
+
 #[test]
 fn flex_consumption_apps_use_function_execution_metrics() {
     use super::collectors::{app_metric_names, app_requests_from_metrics, build_app_inventory};
