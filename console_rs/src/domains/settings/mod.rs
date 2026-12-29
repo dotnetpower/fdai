@@ -61,6 +61,7 @@ use part2_merge_models_catalog_and_ver::{
     ModelProvisionPlanRequest, RuntimePatchRequest, T1ProbeConfigPatchRequest, T1ProbeRunRequest,
 };
 mod part14_model_connection;
+mod part15_log_setup;
 use part14_model_connection::{
     api_settings_models_azure_deployments, api_settings_models_deployment_create,
     api_settings_models_deployment_delete, use_for_chat, use_for_deep, ANALYSIS, CHECK,

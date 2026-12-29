@@ -462,7 +462,9 @@ Azure App Service `sitecontainers` API:
 4. Enable App Service Authentication (`authsettingsV2`) with Microsoft Entra ID, set
    `login.tokenStore.enabled: true` (App Service uses its built-in local filesystem token store and
    does not require a public Storage Account), and register
-   `https://<your-hostname>/.auth/login/aad/callback` on your Entra ID App Registration.
+   `https://<your-hostname>/.auth/login/aad/callback` on your Entra ID App Registration. To turn on
+   logs from the Console, also register `https://<your-hostname>/setup/logs` as a single-page
+   application redirect URI. The deployment script registers both.
 
 ## Architecture and operational lessons learned
 
@@ -736,6 +738,22 @@ collects data on a schedule depends on how you deployed or updated it:
 - **Opt-out:** an installation with `FDAI_MANDATORY_MONITORING_ENABLED=false` stays off after an update.
   Only `--enable-mandatory-monitoring` turns it on again. The option works when the images are already
   current. If Core does not become ready with the new setting, the updater restores the previous one.
+
+### Turn on the logs that monitoring needs
+
+Open **Operating Rules > Mandatory monitoring** in the Console. **Set these up first** lists what is
+missing. You see the exact change before anything is applied, and **Undo** deletes only the settings
+that FDAI made.
+
+| Setting | Needed role | Cost |
+|---|---|---|
+| Sign-in and admin logs | Security Administrator in Microsoft Entra ID, and Log Analytics Contributor on the workspace | Log Analytics storage. Sign-in logs need Entra ID P1, risk logs P2 |
+| App, Key Vault and AI service logs | Monitoring Contributor on the subscription, and Log Analytics Contributor on the workspace | Log Analytics storage |
+| Normal work | Owner in the Console | None |
+
+The administrator signs in to Microsoft in a separate window. The sign-in stays in that window, and
+FDAI records only who changed what. An installation made before this version has no redirect URI for
+that window. Add it as described above, or use the command that the window shows.
 
 To start a stopped AKS cluster:
 

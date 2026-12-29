@@ -1,0 +1,470 @@
+//! Turning on the logs that detection needs. An administrator signs in to Microsoft in their own
+//! browser, and the browser asks Azure for the change with that sign-in. The Console never gets
+//! the sign-in: it says what to change, and records who changed it.
+//!
+//! A Console on the person's own computer has no sign-in app, so there it passes the same few
+//! requests on with the Azure CLI sign-in of that computer.
+
+use super::*;
+use crate::domains::governance::validate_same_origin_mutation;
+use crate::mutation_auth::{verify_mutation_actor, MutationActor, MutationAuthPolicy};
+use axum::{extract::Path as UrlPath, response::Html};
+use fdai_contracts::runtime_settings::{self, is_deployed_venue};
+use fdai_http_runtime::model_provisioning::AzureAuthMode;
+
+const ARM: &str = "https://management.azure.com";
+const ENTRA_PATH: &str = "/providers/microsoft.aadiam/diagnosticSettings";
+const ENTRA_API: &str = "2017-04-01";
+const RESOURCE_API: &str = "2021-05-01-preview";
+const RESOURCE_SUFFIX: &str = "/providers/Microsoft.Insights/diagnosticSettings";
+const MAX_TARGETS: usize = 200;
+const MAX_ANSWER_BYTES: usize = 1024 * 1024;
+/// Core reads the workspaces of these settings.
+const WORKSPACE_SETTINGS: [&str; 4] = [
+    "FDAI_MANDATORY_WORKSPACE_IDS",
+    "FDAI_MANDATORY_WORKSPACE_ID",
+    "FDAI_MONITOR_WORKSPACE_ID",
+    "FDAI_MONITOR_WORKSPACE_IDS",
+];
+
+/// `(name, categories, needed licence)`. Each group can be left out.
+const ENTRA_GROUPS: [(&str, &[&str], &str); 3] = [
+    ("audit", &["AuditLogs"], "free"),
+    (
+        "sign_in",
+        &["SignInLogs", "NonInteractiveUserSignInLogs", "ServicePrincipalSignInLogs", "ManagedIdentitySignInLogs"],
+        "p1",
+    ),
+    ("risk", &["RiskyUsers", "UserRiskEvents"], "p2"),
+];
+const RESOURCE_GROUPS: [(&str, &[&str], &str); 3] = [
+    ("microsoft.web/sites", &["AppServiceHTTPLogs", "AppServiceAuditLogs"], "free"),
+    ("microsoft.keyvault/vaults", &["AuditEvent"], "free"),
+    ("microsoft.cognitiveservices/accounts", &["Audit", "RequestResponse"], "free"),
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Item {
+    Entra,
+    Resources,
+}
+
+impl Item {
+    fn parse(raw: &str) -> Option<Self> {
+        match raw {
+            "entra" => Some(Self::Entra),
+            "resources" => Some(Self::Resources),
+            _ => None,
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Entra => "entra",
+            Self::Resources => "resources",
+        }
+    }
+
+    /// Every setting that FDAI makes starts with this, and it changes no other.
+    const fn setting_name(self) -> &'static str {
+        match self {
+            Self::Entra => "fdai-entra-logs",
+            Self::Resources => "fdai-security-logs",
+        }
+    }
+
+    const fn api_version(self) -> &'static str {
+        match self {
+            Self::Entra => ENTRA_API,
+            Self::Resources => RESOURCE_API,
+        }
+    }
+
+    fn groups(self) -> &'static [(&'static str, &'static [&'static str], &'static str)] {
+        match self {
+            Self::Entra => &ENTRA_GROUPS,
+            Self::Resources => &RESOURCE_GROUPS,
+        }
+    }
+
+    fn record_key(self) -> String {
+        format!("settings:logs:{}", self.as_str())
+    }
+}
+
+/// An Azure resource with its real ID.
+#[derive(Clone, Debug, PartialEq)]
+struct AzureResource {
+    id: String,
+    kind: String,
+    name: String,
+    customer_id: String,
+}
+
+pub(super) fn router() -> Router<AppState> {
+    Router::new()
+        .route("/setup/logs", get(page))
+        .route("/api/v1/settings/logs/{item}", get(plan))
+        .route("/api/v1/settings/logs/{item}/azure", post(azure))
+        .route("/api/v1/settings/logs/{item}/record", post(record))
+}
+
+async fn page() -> Response {
+    let html = include_str!("../../../templates/setup/logs.html")
+        .replace("/*FDAI_SETUP_STYLE*/", include_str!("../../../templates/setup/logs.css"))
+        .replace("/*FDAI_SETUP_SCRIPT*/", include_str!("../../../templates/setup/logs.js"));
+    // The sign-in answer is in the address of this page, so the page is not stored.
+    ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
+}
+
+fn refusal(status: StatusCode, code: &str) -> Response {
+    settings_json_response(status, json!({ "error": { "code": code } }))
+}
+
+/// The sign-in app of a deployed Console.
+fn sign_in_app() -> Value {
+    let var = |name: &str| std::env::var(name).unwrap_or_default().trim().to_string();
+    let tenant = var("FDAI_ENTRA_TENANT_ID");
+    let audience = var("FDAI_API_AUDIENCE");
+    let client = audience.strip_prefix("api://").unwrap_or(&audience);
+    if crate::account_profile::is_uuid(&tenant) && crate::account_profile::is_uuid(client) {
+        json!({ "tenant_id": tenant, "client_id": client })
+    } else {
+        Value::Null
+    }
+}
+
+/// Whether this Console runs on the person's own computer, where the Azure CLI has their sign-in.
+fn uses_cli_sign_in() -> bool {
+    sign_in_app().is_null()
+        && !is_deployed_venue()
+        && std::env::var_os("AZURE_FEDERATED_TOKEN_FILE").is_none()
+        && std::env::var_os("IDENTITY_ENDPOINT").is_none()
+}
+
+fn workspace_ids() -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
+    for name in WORKSPACE_SETTINGS {
+        for id in runtime_settings::var(name).unwrap_or_default().split([',', ';', ' ']) {
+            let id = id.trim().to_ascii_lowercase();
+            if crate::account_profile::is_uuid(&id) && !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+    }
+    ids
+}
+
+fn safe_segment(raw: &str) -> bool {
+    !raw.is_empty()
+        && raw.len() <= 128
+        && raw != "."
+        && raw != ".."
+        && raw.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '_' | '.' | '(' | ')'))
+}
+
+/// The real ID from the parts that the inventory keeps. Stored IDs hide the subscription.
+fn azure_resource(row: &[Option<String>]) -> Option<AzureResource> {
+    let cell = |i: usize| crate::db::cell_str(row, i);
+    let (kind, subscription, group, name) = (cell(0), cell(1), cell(2), cell(3));
+    if !crate::account_profile::is_uuid(&subscription) || !safe_segment(&group) || !safe_segment(&name) {
+        return None;
+    }
+    Some(AzureResource {
+        id: format!("/subscriptions/{subscription}/resourceGroups/{group}/providers/{kind}/{name}"),
+        kind,
+        name,
+        customer_id: cell(4).to_ascii_lowercase(),
+    })
+}
+
+async fn resources(state: &AppState, item: Item) -> Result<Vec<AzureResource>, String> {
+    let mut kinds = String::from("operationalinsights/workspaces");
+    if item == Item::Resources {
+        kinds.push_str("|web/sites|keyvault/vaults|cognitiveservices/accounts");
+    }
+    let sql = format!(
+        "SELECT lower(substring(id from '/providers/([^/]+/[^/]+)/[^/]+$')), \
+                p->>'subscriptionId', p->>'resourceGroup', p->>'name', p->'properties'->>'customerId' \
+         FROM (SELECT id, properties->'properties' AS p FROM ontology_resource \
+               WHERE id ~* '/providers/microsoft\\.({kinds})/[^/]+$') r \
+         ORDER BY 1, 4 LIMIT 2000"
+    );
+    let rows = state.db.query_readonly(&sql).await?.rows;
+    Ok(rows.iter().filter_map(|row| azure_resource(row)).collect())
+}
+
+fn setting_path(item: Item, resource: Option<&AzureResource>) -> String {
+    match (item, resource) {
+        (Item::Resources, Some(resource)) => format!("{}{RESOURCE_SUFFIX}", resource.id),
+        _ => String::from(ENTRA_PATH),
+    }
+}
+
+struct Plan {
+    workspaces: Vec<Value>,
+    targets: Vec<Value>,
+    total: usize,
+}
+
+async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
+    let wanted = workspace_ids();
+    let found = resources(state, item).await?;
+    let mut workspaces: Vec<Value> = Vec::new();
+    for id in &wanted {
+        if let Some(workspace) = found.iter().find(|r| r.customer_id == *id) {
+            workspaces.push(json!({ "id": workspace.id, "name": workspace.name, "customer_id": id }));
+        }
+    }
+    let targets: Vec<Value> = match item {
+        Item::Entra => vec![json!({ "path": setting_path(item, None), "name": "Microsoft Entra ID", "kind": "entra" })],
+        Item::Resources => found
+            .iter()
+            .filter(|r| RESOURCE_GROUPS.iter().any(|(kind, ..)| r.kind == *kind))
+            .map(|r| json!({ "path": setting_path(item, Some(r)), "name": r.name, "kind": r.kind }))
+            .collect(),
+    };
+    let total = targets.len();
+    Ok(Plan { workspaces, targets: targets.into_iter().take(MAX_TARGETS).collect(), total })
+}
+
+async fn recorded_person(headers: &HeaderMap) -> Result<MutationActor, (StatusCode, &'static str)> {
+    // Azure decides who may change its log settings. Here the person only has to be known.
+    verify_mutation_actor(headers, true, MutationAuthPolicy::recorded_person()).await
+}
+
+async fn plan(State(state): State<AppState>, UrlPath(item): UrlPath<String>, headers: HeaderMap) -> Response {
+    let Some(item) = Item::parse(&item) else {
+        return refusal(StatusCode::NOT_FOUND, "unknown_log_setup");
+    };
+    let key = item.record_key().replace('\'', "''");
+    let record_sql = format!("SELECT value::text FROM state_kv WHERE key = '{key}'");
+    let (plan, last) = tokio::join!(plan_of(&state, item), state.db.query_single_readonly(&record_sql));
+    let (Ok(plan), Ok(last)) = (plan, last) else {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_read");
+    };
+    let last = last.rows.first().map(|row| crate::db::cell_str(row, 0)).and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    let groups: Vec<Value> = item
+        .groups()
+        .iter()
+        .map(|(name, categories, licence)| json!({ "name": name, "categories": categories, "licence": licence }))
+        .collect();
+    settings_json_response(
+        StatusCode::OK,
+        json!({
+            "item": item.as_str(),
+            "setting_name": item.setting_name(),
+            "api_version": item.api_version(),
+            "groups": groups,
+            "workspace_configured": !workspace_ids().is_empty(),
+            "workspaces": plan.workspaces,
+            "targets": plan.targets,
+            "target_total": plan.total,
+            "sign_in": sign_in_app(),
+            "cli_sign_in": uses_cli_sign_in(),
+            "may_change": state.db.settings_mutations_allowed() && recorded_person(&headers).await.is_ok(),
+            "last": last
+        }),
+    )
+}
+
+/// The person who asks, when the request comes from this Console and may be recorded.
+async fn person_for_change(state: &AppState, headers: &HeaderMap) -> Result<MutationActor, Response> {
+    if validate_same_origin_mutation(headers).is_err() {
+        return Err(refusal(StatusCode::FORBIDDEN, "cross_origin_forbidden"));
+    }
+    if !state.db.settings_mutations_allowed() {
+        return Err(refusal(StatusCode::SERVICE_UNAVAILABLE, "writes_disabled"));
+    }
+    recorded_person(headers).await.map_err(|(status, code)| refusal(status, code))
+}
+
+#[derive(Deserialize)]
+struct RecordRequest {
+    /// `started` is saved before the change, the others after it.
+    phase: String,
+    workspace: String,
+    #[serde(default)]
+    account: String,
+    #[serde(default)]
+    changed: usize,
+    #[serde(default)]
+    failed: usize,
+}
+
+const PHASES: [&str; 5] = ["started", "applied", "failed", "undo_started", "undone"];
+
+async fn record(
+    State(state): State<AppState>,
+    UrlPath(item): UrlPath<String>,
+    headers: HeaderMap,
+    Json(request): Json<RecordRequest>,
+) -> Response {
+    let person = match person_for_change(&state, &headers).await {
+        Ok(person) => person,
+        Err(response) => return response,
+    };
+    let Some(item) = Item::parse(&item).filter(|_| {
+        PHASES.contains(&request.phase.as_str()) && request.workspace.len() <= 400 && request.account.len() <= 200
+    }) else {
+        return refusal(StatusCode::BAD_REQUEST, "log_setup_record_invalid");
+    };
+    let now_ms = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis());
+    let value = json!({
+        "phase": request.phase, "workspace": request.workspace, "setting_name": item.setting_name(),
+        "azure_account": request.account, "changed": request.changed, "failed": request.failed,
+        "at_ms": now_ms as u64, "actor_id": person.id, "actor_name": person.name
+    });
+    let kind = format!("settings.logs.{}.{}", item.as_str(), request.phase);
+    // fdai-ignore: fdai-ql/rust-csrf-missing-or-weak reason=requests of another origin were refused above, and the person must send a verified token
+    match state
+        .db
+        .execute_audited_kv_mutation(&item.record_key(), &value.to_string(), &person.id, &kind, &now_ms.to_string())
+        .await
+    {
+        Ok(_) => settings_json_response(StatusCode::OK, json!({ "persisted": true })),
+        Err(_) => refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_recorded"),
+    }
+}
+
+#[derive(Deserialize)]
+struct AzureRequest {
+    method: String,
+    path: String,
+    #[serde(default)]
+    body: Value,
+}
+
+/// The Azure address of a request that belongs to this plan, and `None` for every other request.
+fn allowed_url(item: Item, plan: &Plan, request: &AzureRequest) -> Option<String> {
+    let base = plan
+        .targets
+        .iter()
+        .filter_map(|t| t["path"].as_str())
+        .find(|path| request.path.strip_prefix(path).is_some_and(|rest| rest.is_empty() || rest.starts_with('/') || rest == "Categories"))?;
+    let rest = &request.path[base.len()..];
+    let ours = rest.strip_prefix('/').is_some_and(|name| safe_segment(name) && name.starts_with(item.setting_name()));
+    let known_workspace = || {
+        let target = request.body.pointer("/properties/workspaceId").and_then(Value::as_str);
+        target.is_some_and(|id| plan.workspaces.iter().any(|w| w["id"].as_str().is_some_and(|known| known.eq_ignore_ascii_case(id))))
+    };
+    let allowed = match request.method.as_str() {
+        "GET" => rest.is_empty() || rest == "Categories" || ours,
+        "PUT" => ours && known_workspace(),
+        "DELETE" => ours,
+        _ => false,
+    };
+    allowed.then(|| format!("{ARM}{}?api-version={}", request.path, item.api_version()))
+}
+
+async fn azure(
+    State(state): State<AppState>,
+    UrlPath(item): UrlPath<String>,
+    headers: HeaderMap,
+    Json(request): Json<AzureRequest>,
+) -> Response {
+    if !uses_cli_sign_in() {
+        return refusal(StatusCode::NOT_FOUND, "cli_sign_in_not_used");
+    }
+    if let Err(response) = person_for_change(&state, &headers).await {
+        return response;
+    }
+    let Some(item) = Item::parse(&item) else {
+        return refusal(StatusCode::NOT_FOUND, "unknown_log_setup");
+    };
+    let Ok(plan) = plan_of(&state, item).await else {
+        return refusal(StatusCode::SERVICE_UNAVAILABLE, "log_setup_not_read");
+    };
+    let Some(url) = allowed_url(item, &plan, &request) else {
+        return refusal(StatusCode::BAD_REQUEST, "azure_request_not_in_plan");
+    };
+    match send_with_cli_sign_in(&url, &request).await {
+        // The page needs the answer of Azure as it is, with its status.
+        Ok((status, body)) => settings_json_response(StatusCode::OK, json!({ "status": status, "body": body })),
+        Err(code) => refusal(StatusCode::BAD_GATEWAY, code),
+    }
+}
+
+async fn send_with_cli_sign_in(url: &str, request: &AzureRequest) -> Result<(u16, Value), &'static str> {
+    let adapter = fdai_adapter_cloud::KeylessAzureAdapter::try_new(None).map_err(|_| "azure_cli_not_signed_in")?;
+    let (token, _) = adapter
+        .acquire_bearer_token_for_mode(ARM, AzureAuthMode::SignedInUser, None, None)
+        .await
+        .map_err(|_| "azure_cli_not_signed_in")?;
+    let method = Method::from_bytes(request.method.as_bytes()).map_err(|_| "azure_request_not_in_plan")?;
+    let body = if request.body.is_null() { Bytes::new() } else { Bytes::from(request.body.to_string()) };
+    let call = Request::builder()
+        .method(method)
+        .uri(url)
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::new(body))
+        .map_err(|_| "azure_request_not_in_plan")?;
+    let client: Client<ServiceHttpConnector, Full<Bytes>> =
+        build_service_http_client(Duration::from_secs(10), 1, Duration::from_secs(5));
+    let answer = async {
+        let response = client.request(call).await.map_err(|_| "azure_not_reached")?;
+        let status = response.status().as_u16();
+        let bytes = http_body_util::Limited::new(response.into_body(), MAX_ANSWER_BYTES)
+            .collect()
+            .await
+            .map_err(|_| "azure_not_reached")?
+            .to_bytes();
+        Ok((status, serde_json::from_slice(&bytes).unwrap_or(Value::Null)))
+    };
+    timeout(Duration::from_secs(40), answer).await.map_err(|_| "azure_not_reached")?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const WORKSPACE: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/microsoft.operationalinsights/workspaces/log";
+
+    fn plan() -> Plan {
+        Plan {
+            workspaces: vec![json!({ "id": WORKSPACE })],
+            targets: vec![json!({ "path": ENTRA_PATH })],
+            total: 1,
+        }
+    }
+
+    fn allowed(method: &str, path: &str, workspace: &str) -> bool {
+        let request = AzureRequest {
+            method: method.into(),
+            path: path.into(),
+            body: json!({ "properties": { "workspaceId": workspace } }),
+        };
+        allowed_url(Item::Entra, &plan(), &request).is_some()
+    }
+
+    #[test]
+    fn only_the_settings_of_the_plan_can_be_changed() {
+        let ours = format!("{ENTRA_PATH}/fdai-entra-logs");
+        assert!(allowed("GET", ENTRA_PATH, ""));
+        assert!(allowed("PUT", &ours, WORKSPACE));
+        assert!(allowed("DELETE", &ours, ""));
+        for (method, path, workspace) in [
+            ("PUT", ours.as_str(), "/subscriptions/other"),
+            ("DELETE", ENTRA_PATH, ""),
+            ("DELETE", &format!("{ENTRA_PATH}/someone-else"), ""),
+            ("DELETE", &format!("{ENTRA_PATH}/fdai-entra-logs/../x"), ""),
+            ("GET", &format!("{ENTRA_PATH}/fdai-entra-logs?x=1"), ""),
+            ("GET", "/subscriptions/00000000-0000-0000-0000-000000000001", ""),
+            ("POST", &ours, WORKSPACE),
+        ] {
+            assert!(!allowed(method, path, workspace), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn a_resource_without_a_readable_subscription_is_left_out() {
+        let row = |subscription: &str| {
+            ["microsoft.keyvault/vaults", subscription, "rg", "kv", ""].map(|c| Some(String::from(c))).to_vec()
+        };
+        let found = azure_resource(&row("00000000-0000-0000-0000-000000000001")).map(|r| r.id);
+        let expected = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/microsoft.keyvault/vaults/kv";
+        assert_eq!(found.as_deref(), Some(expected));
+        assert_eq!(azure_resource(&row("scope-0123")), None);
+    }
+}

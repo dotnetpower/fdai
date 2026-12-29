@@ -110,6 +110,8 @@ use rules_evaluation::{
 };
 mod rules_index;
 pub use rules_index::{fetch_reference_rules, fetch_rules_index};
+mod normal_work;
+pub use normal_work::{fetch_normal_work, save_normal_work, NormalWorkRefusal};
 mod rule_changes;
 pub use rule_changes::fetch_rule_changes;
 mod exemptions_and_gates_p1;

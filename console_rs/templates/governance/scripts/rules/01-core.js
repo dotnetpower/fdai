@@ -122,6 +122,7 @@
       if (e.status === 401) return T("로그인한 뒤 다시 시도하세요.", "Sign in and try again.");
       if (/writes_disabled|read_only/.test(e.code)) return T("이 콘솔은 저장이 꺼져 있습니다.", "Saving is turned off in this console.");
       if (e.status === 403) return T("이 계정에는 바꿀 권한이 없습니다.", "This account may not make this change.");
+      if (e.code === "work_not_seen") return T("목록이 바뀌었습니다. 화면을 새로 고친 뒤 다시 고르세요.", "The list has changed. Refresh and pick again.");
       if (e.code === "rule_takes_no_exemption") return T("이 규칙은 예외를 등록할 수 없습니다. 규칙을 끄세요.", "This rule takes no exemption. Turn the rule off instead.");
       if (e.code === "rule_has_no_evaluator") return T("검사 방법이 없는 규칙이라 켤 수 없습니다.", "This rule has no check, so it cannot be turned on.");
       return T("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "Not saved. Try again shortly.");

@@ -1,0 +1,109 @@
+    // ---- settings that detection needs, made with clicks ----
+    // The causes of the readiness report that belong to one setting become one row.
+    const WORK_CAUSE = /^empty_(cicd_principals_allowlist|allowed_key_callers|allowed_observer_principals|allowed_rbac_callers)$/;
+    const SETUPS = [
+      { id: "entra", icon: "door", owns: (c) => /^telemetry_silence_(auditlogs|signinlogs|aad)/.test(c.code), title: ["로그인 · 관리자 기록 받기", "Receive sign-in and admin logs"], why: ["로그인 이상과 관리자 역할 부여 등을 지금 보지 못합니다.", "Unusual sign-ins and admin role grants are not seen now."] },
+      { id: "resources", icon: "log", owns: (c) => /^telemetry_silence_(appservice|azurediagnostics|azkv)/.test(c.code), title: ["앱 · Key Vault · AI 서비스 기록 받기", "Receive app, Key Vault and AI service logs"], why: ["앱 배포와 심야 급증, 비밀 조회 이상을 보는 데 필요합니다.", "Needed to see app deployments, night-time spikes and unusual secret reads."] },
+      { id: "work", icon: "ops", owns: (c) => WORK_CAUSE.test(c.code), title: ["정상 작업 등록하기", "Register normal work"], why: ["등록하지 않으면 평소 배포와 키 조회도 이상으로 알립니다.", "Without it, normal deployments and key reads are reported too."] },
+    ];
+    const setupOf = (id) => SETUPS.find((s) => s.id === id);
+    const loadSetup = () => load("setup", async () => {
+      // The console reuses an answer for a few seconds. The state right after a change must be new.
+      const now = `?at=${Date.now()}`;
+      const [entra, resources, work] = await Promise.all([
+        call(`/api/v1/settings/logs/entra${now}`).catch(() => null), call(`/api/v1/settings/logs/resources${now}`).catch(() => null), read(`${GOV}normal-work${now}`).catch(() => null),
+      ]);
+      st.setup = { entra, resources, work };
+    }, "watch");
+    const logsOn = (id) => ["applied", "undo_started"].includes(st.setup?.[id]?.last?.phase);
+    /** Rows for the settings: `todo` is still needed, `done` was made here and can be undone. */
+    function setupRows(causes) {
+      const todo = [], done = [];
+      for (const s of SETUPS) {
+        const open = causes.filter(s.owns), work = st.setup?.work, count = work?.registered.length || 0;
+        const made = s.id === "work" ? Boolean(work?.reviewed_at_ms || count) : logsOn(s.id);
+        const state = s.id === "work" ? (count ? T(`등록 ${count}개`, `${count} registered`) : made ? T("확인함", "Reviewed") : T("설정 필요", "Needs setup"))
+          : !made ? T("꺼짐", "Off") : open.length ? T("첫 기록 대기", "Waiting for logs") : T("켜짐", "On");
+        const o = { id: `setup:${s.id}`, pane: "setup", setup: s.id, raw: { causes: open }, made, title: tx(s.title), why: made ? "" : tx(s.why), icon: "", pic: s.icon, state, k: `${state}|${Boolean(st.setup)}` };
+        if (made) done.push(o); else if (open.length) todo.push(o);
+      }
+      return { todo, done };
+    }
+    const setupRow = (o) => row(o, o.pic || "ops");
+    const affects = (causes) => {
+      const ids = [...new Set(causes.flatMap((c) => c.controls))];
+      return ids.length ? `<h4>${T(`이 설정이 필요한 관제 ${ids.length}개`, `${many(ids.length, "check needs", "checks need")} this`)}</h4><ul class="rx-res">${ids.map((id) => { const w = st.w.find((x) => x.id === id); return `<li><b>${esc(w ? watchTitle(w) : id)}</b></li>`; }).join("")}</ul>` : "";
+    };
+    const savedLine = `<p class="rx-said" aria-live="polite"></p>`;
+
+    // ---- logs ----
+    function logsBody(o) {
+      const plan = st.setup?.[o.setup], entra = o.setup === "entra";
+      if (!st.setup) return loading();
+      if (!plan) return unread();
+      const last = plan.last, open = (more, text) => [`data-job="setup-open" data-more="${more}"`, text];
+      const who = last && o.made ? part(T("켠 사람", "Turned on by"), `${esc(last.actor_name || last.actor_id || "")} · ${when(last.at_ms)}`) : "";
+      const blocked = !plan.workspaces.length ? `<p>${plan.workspace_configured
+        ? T("FDAI가 읽는 작업 영역이 리소스 목록에 없습니다. 관제 범위에 그 구독이 있는지 확인하세요.", "The workspace that FDAI reads is not in the resource list. Check that its subscription is monitored.")
+        : T("기록을 받을 Log Analytics 작업 영역을 먼저 정해야 합니다.", "A Log Analytics workspace has to be set first.")}</p><p><a class="rx-btn" href="${plan.workspace_configured ? "/settings/scope" : "/settings/environment"}">${plan.workspace_configured ? T("관제 범위 열기", "Open the monitoring scope") : T("환경 설정 열기", "Open the environment settings")}</a></p>` : "";
+      const ask = ['data-job="setup-ask"', T("담당자에게 보낼 글 복사", "Copy a request to send")];
+      const buttons = blocked ? "" : o.made
+        ? actions(open("", T("상태 확인", "Check the state")), open("&do=undo", T("되돌리기", "Undo")))
+        : plan.may_change ? actions(open("", T("확인하고 켜기", "Review and turn on")), ask) : `<p>${T("콘솔에 로그인한 기여자 이상만 켤 수 있습니다. 아래 글을 담당자에게 보내세요.", "Only a signed-in Contributor or higher can turn this on. Send the text below to the person in charge.")}</p>${actions(ask)}`;
+      return lead(esc(o.made ? (o.raw.causes.length
+        ? T("켰습니다. 첫 기록이 들어오면 관제가 저절로 시작됩니다. Entra 기록은 최대 3일까지 걸릴 수 있습니다.", "It is on. Monitoring starts by itself when the first logs arrive. Entra logs can take up to three days.")
+        : T("켜져 있고 기록이 들어옵니다.", "It is on and logs arrive.")) : tx(setupOf(o.setup).why)))
+        + who + blocked + buttons + savedLine
+        + part(T("바뀌는 것", "What changes"), entra
+          ? T("Entra 진단 설정 1개를 새로 만들어 기록을 작업 영역으로 보냅니다. 이미 있는 설정은 그대로 둡니다. 켜기 전에 내용을 먼저 보여 줍니다.", "One new diagnostic setting in Entra sends the logs to the workspace. Existing settings stay. You see the details before anything changes.")
+          : T(`기록이 꺼진 리소스에 진단 설정을 1개씩 만듭니다. 살펴볼 리소스는 ${num(plan.target_total)}개이고, 다시 시작하지 않습니다.`, `Each resource without logs gets one diagnostic setting. ${many(plan.target_total, "resource")} will be looked at. Nothing restarts.`))
+        + part(T("필요한 역할", "Needed role"), entra ? T("Entra 보안 관리자와 작업 영역의 Log Analytics 기여자", "Security Administrator in Entra, and Log Analytics Contributor on the workspace") : T("구독의 모니터링 기여자와 작업 영역의 Log Analytics 기여자", "Monitoring Contributor on the subscription, and Log Analytics Contributor on the workspace"))
+        + part(T("비용", "Cost"), T("Log Analytics 저장 요금이 기록 양만큼 나옵니다.", "Log Analytics storage is charged by the amount of logs.") + (entra ? ` ${T("로그인 기록은 Entra ID P1, 위험 기록은 P2가 필요합니다. 관리자 기록은 무료 버전에서도 됩니다.", "Sign-in logs need Entra ID P1, risk logs P2. Admin logs work with the free edition.")}` : ""))
+        + affects(o.raw.causes);
+    }
+
+    // ---- normal work ----
+    const WORK = {
+      deploy: { name: ["배포와 설정 변경", "Deployments and settings"], after: ["등록하면 이 계정의 배포, 설정 변경, 키 조회 알림이 모두 멈춥니다. 자동 배포용 계정만 고르세요.", "This stops the alerts on deployments, settings and key reads of the account. Pick only accounts that deploy automatically."] },
+      key_read: { name: ["키와 비밀 조회", "Key and secret reads"], after: ["짧은 시간에 반복해서 조회하거나 새 주소에서 조회하면 계속 알립니다.", "Repeated reads in a short time and reads from a new address are still reported."] },
+      role_assignment: { name: ["역할 부여", "Role assignments"], after: ["업무 시간에 준 특권 역할도 알리지 않습니다. 업무 시간 밖이면 계속 알립니다.", "Privileged roles granted in business hours are no longer reported either. Outside business hours they still are."] },
+      disk_export: { name: ["디스크 반출", "Disk exports"], after: ["이 계정의 디스크 반출은 더 알리지 않습니다.", "Disk exports of this account are no longer reported."] },
+      high_cost_compute: { name: ["비용이 큰 VM 만들기", "Large VM requests"], after: ["이 계정이 만드는 큰 VM은 더 알리지 않습니다.", "Large VMs of this account are no longer reported."] },
+    };
+    const accountName = (id) => window.fdaiV1Humanize?.account?.(id) || id;
+    function workBody() {
+      const w = st.setup?.work;
+      if (!st.setup) return loading();
+      if (!w) return unread();
+      const kinds = Object.keys(WORK).filter((k) => w.suggestions.some((s) => s.kind === k));
+      const line = (s) => {
+        const about = [T(`알림 ${num(s.alerts)}건`, many(s.alerts, "alert")), T(`마지막 ${ago(s.last_ms)}`, `last ${ago(s.last_ms)}`), s.operation, String(s.resource || "").split("/").pop()].filter(Boolean).map(esc).join(" · ");
+        const hint = s.new_account ? T("최근 처음 보인 계정입니다. 정상인지 먼저 확인하세요.", "This account appeared recently. Check first that it is expected.") : s.sensitive && s.kind !== "key_read" ? T("키를 꺼내거나 접근 권한을 바꾼 적이 있습니다. 정상인지 먼저 확인하세요.", "It took a key or changed access. Check first that it is expected.") : s.person ? T("사람 계정입니다. 직접 확인하고 고르세요.", "A person. Check before you pick it.") : "";
+        return `<label class="rx-choice rx-work"><input type="checkbox" name="work" value="${esc(`${s.kind} ${s.principal}`)}"${s.likely_normal && w.may_change ? " checked" : ""}${w.may_change ? "" : " disabled"}><span><b>${esc(accountName(s.principal))}</b><small>${about}</small>${hint ? `<small class="is-warn">${hint}</small>` : ""}</span></label>`;
+      };
+      const offer = w.suggestions.length
+        ? `<form data-send="work">${kinds.map((k) => `<h4>${tx(WORK[k].name)}</h4><p>${tx(WORK[k].after)}</p>${w.suggestions.filter((s) => s.kind === k).map(line).join("")}`).join("")}
+          ${w.may_change ? `<div class="rx-act"><button type="submit" class="rx-btn is-main">${T("고른 작업 등록", "Register the selected work")}</button><button type="button" class="rx-btn" data-job="work-none">${T("등록할 작업 없음", "Nothing to register")}</button>${savedLine}</div>` : ""}</form>`
+        : `<p>${T(`최근 ${w.look_back_days}일 동안 등록할 만한 작업이 없었습니다.`, `Nothing to register in the last ${w.look_back_days} days.`)}</p>${w.may_change && !w.reviewed_at_ms ? actions(['data-job="work-none"', T("확인했습니다", "Reviewed")]) + savedLine : ""}`;
+      const kept = w.registered.length ? `<h4>${T("등록한 작업", "Registered work")}</h4><ul class="rx-res rx-kept">${w.registered.map((r) => `<li><b>${esc(accountName(r.principal))}</b><span>${tx(WORK[r.kind]?.name)} · ${esc(r.actor_name || accountName(r.actor_id || ""))} · ${when(r.at_ms)}</span>${w.may_change ? `<button type="button" class="rx-link" data-job="work-undo" data-kind="${esc(r.kind)}" data-principal="${esc(r.principal)}">${T("되돌리기", "Undo")}</button>` : ""}</li>`).join("")}</ul>` : "";
+      return lead(T("평소에 하던 작업을 등록하면 그 작업은 알리지 않고, 나머지는 계속 지켜봅니다.", "Registered work is no longer reported. Everything else is still watched."))
+        + (w.may_change ? "" : `<p>${T("콘솔 소유자만 등록할 수 있습니다. 소유자에게 이 화면의 링크를 보내세요.", "Only a Console Owner can register work. Send the link of this screen to an Owner.")}</p>`)
+        + kept + offer + `<p class="rx-foot">${T("등록은 1분 안에 적용됩니다. 이미 보낸 알림은 그대로 남습니다.", "A registration applies within a minute. Alerts that were sent already stay.")}</p>`;
+    }
+    async function saveWork(items, registered) {
+      const saved = await call(`${GOV}normal-work`, "POST", { items, registered });
+      if (saved.persisted !== true) throw new ApiError(503, "not_saved");
+      forget("setup");
+      await loadSetup();
+      again();
+      return saved.changed;
+    }
+    BODY.setup = (o) => (o.setup === "work" ? workBody() : logsBody(o));
+    KIND_NAME.setup = ["설정", "Setup"];
+
+    // The window for the logs says when it is done.
+    // The state holds it, because a browser may drop a channel that nothing refers to.
+    if (window.BroadcastChannel) {
+      st.channel = new BroadcastChannel("fdai-log-setup");
+      st.channel.onmessage = async () => { forget("setup"); await loadSetup(); if (st.tab === "watch") again(); };
+    }
