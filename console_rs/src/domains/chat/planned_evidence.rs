@@ -522,7 +522,7 @@ const RECORD_RULES: &str = "\
 - Use only names, numbers and times that appear in the records. A count that you state must stand in the records. Count listed lines yourself only when their record says complete.\n\
 - total=N (complete) is the whole truth for its filter. When it says NOT listed, give the total and say how many you show. The listed lines are then only a part: a number that you count in them is too small, so never state it, not even as \"at least\". Use a complete count of the record. When none fits what was asked, say that this number is not known.\n\
 - total=0 is a measured zero for that filter. \"read failed\", \"not measured\" and \"not collected\" are not zero: say what is missing and where the operator can look.\n\
-- State the period and the observation time of the records that carry the answer. Times are Korean time.\n\
+- State the period and the time of the records that carry the answer: \"counted at\" (집계 시각) or \"observed\" (관측 시각). \"newest record from\" is only when the last event happened: never give it as the time of a count or an observation. Name it, as the time of the newest record, only when it helps. Times are Korean time.\n\
 - When a name was not found exactly, say so before you use a similar name. When several resources share a name, say so and keep them apart.\n\
 - Never tell the operator that something is unmeasured or unknown when a record below shows it.\n\
 - When the question states a count, name or fact that the records do not confirm, correct it in one sentence and still give the complete answer. Never ask back for it.\n\
@@ -702,7 +702,7 @@ pub(super) fn planned_payload(
             allowed.push(id);
         }
     }
-    let newest = planned.results.iter().map(|r| r.observed_at.as_str()).max().unwrap_or("");
+    let newest = planned.results.iter().map(LookupResult::as_of).max().unwrap_or("");
     let forecast = planned.plan.lookups.iter().any(|l| l.source == "forecast")
         && planned.results.iter().any(|r| r.source == "forecast" && !r.series.is_empty());
     let v_in = VClaimInput {
@@ -796,7 +796,7 @@ pub(super) fn records_step(planned: &PlannedEvidence, english: bool) -> Value {
                     None if english => format!("{} · not read", r.what),
                     None => format!("{} · 읽지 못함", r.what),
                 },
-                "observed_at": r.observed_at,
+                "observed_at": r.as_of(),
             })
         })
         .collect();
@@ -965,7 +965,7 @@ pub(super) fn apply_plan_to_bundle(
                 "item_id": item,
                 "href": href,
                 "ref_id": format!("pg:{}:{}", r.source, r.total.unwrap_or(0)),
-                "observed_at": r.observed_at,
+                "observed_at": r.as_of(),
             })
         })
         .collect();

@@ -248,6 +248,10 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
 }
 
 async function run(opts) {
+  if (!opts.screens.length) {
+    console.error("no screen of this check has that name");
+    return 1;
+  }
   const playwright = loadPlaywright();
   if (!playwright) {
     console.error("playwright is not installed; set NODE_PATH to a checkout that has it");
@@ -295,6 +299,6 @@ async function run(opts) {
   return results.some((r) => r.findings.length) ? 1 : 0;
 }
 
-module.exports = { liteScreens, invented, options, run, SECOND_ROUND };
+module.exports = { liteScreens, answers, invented, options, run, SECOND_ROUND, STREAM };
 
 if (require.main === module) run(options(process.argv.slice(2))).then((code) => process.exit(code));

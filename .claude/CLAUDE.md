@@ -14,6 +14,9 @@ The rules of this repository are in the file below. It is loaded here in full, s
   `split-work` skill before the first edit.
 - **Local services.** Ports 5290 (Console), 8010 (Operator) and 8014 (Core) are shared by every
   session. Test on another port. Change them only through the `local-services-update` skill.
+- **Console screens.** Before you plan or change a screen, load the `console-ui-ux` skill. Decide
+  first whether people come to see, decide or make something there. The skill holds the layout of each
+  kind, the design principles, the shared parts, the drawer rules and the check to run before you report.
 - **Real check.** After a change that people see, open it in a browser: the screen, one detail drawer,
   Korean and English, and the chat when it is affected. A passing test does not replace this.
 - **Private data.** This repository is public. Names, addresses and material of customers never enter

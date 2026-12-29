@@ -94,10 +94,10 @@ pub(super) fn planned_surfaces(req: &ParsedStreamRequest, planned: &PlannedEvide
     let now_kst = format_iso_utc_to_kst(&now_utc_iso());
     let mut out: Vec<Value> = Vec::new();
     for result in &planned.results {
-        let at = if result.observed_at.is_empty() {
+        let at = if result.as_of().is_empty() {
             now_kst.clone()
         } else {
-            format_iso_utc_to_kst(&result.observed_at)
+            format_iso_utc_to_kst(result.as_of())
         };
         out.extend(metric_lines(result, &at));
         out.extend(

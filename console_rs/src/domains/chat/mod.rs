@@ -99,7 +99,7 @@ use part1_answerverificationmetrics::{
     aggregate_turn_telemetry_from_trajectory, api_chat_memory_get, api_chat_memory_merge,
     api_chat_reports_list, api_chat_reports_save, apply_security_headers, require_chat_action_role,
     extract_ascii_ident_tokens, list_stored_session_values, load_session_history_context,
-    make_session_title, merge_upstream_usage, normalize_report_verification_status, now_utc_iso,
+    make_session_title, merge_upstream_usage, normalize_report_verification_status,
     drop_stale_session, persist_chat_turn, persisted_session_owner, redact_live_report_entry, redact_memory_payload,
     sanitize_memory_learning_text, secure_json_response, serialize_stored_session,
     shared_http_client, snapshot_answer_verification_metrics, try_acquire_chat_write_lease,
@@ -114,6 +114,7 @@ use part1_answerverificationmetrics::{
     VCLAIM_SLOT2_DOMAIN_CAP,
 };
 #[allow(unused_imports)]
+pub(crate) use part1_answerverificationmetrics::now_utc_iso;
 pub use part1_answerverificationmetrics::{panel_ids, router};
 mod part2_chat_stream;
 #[allow(unused_imports)]

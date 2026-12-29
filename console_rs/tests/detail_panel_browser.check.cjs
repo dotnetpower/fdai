@@ -10,6 +10,7 @@
 // The API surface is a fixture: `/api/v1/overview/dashboard` returns one open incident so that the
 // `?item=corr-local-incident-001` deep link resolves; every other API answers 503. This validates
 // shipped templates, CSS and scripts in a real engine; it does not validate a deployed server.
+const { execFileSync } = require("node:child_process");
 const http = require("node:http");
 const fs = require("node:fs");
 const path = require("node:path");
@@ -120,8 +121,17 @@ function startServer({ runtimeAssets = false } = {}) {
   return new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server)));
 }
 
+// A linked worktree has no node_modules of its own, so the primary checkout is asked last.
+function primaryCheckout() {
+  try {
+    return path.dirname(execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], { cwd: ROOT, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim());
+  } catch (_) {
+    return path.join(ROOT, "..");
+  }
+}
+
 function loadPlaywright() {
-  for (const name of ["playwright", "/node_modules/playwright", path.join(ROOT, "..", "console", "node_modules", "playwright")]) {
+  for (const name of ["playwright", "/node_modules/playwright", ...[path.join(ROOT, ".."), primaryCheckout()].map((dir) => path.join(dir, "console", "node_modules", "playwright"))]) {
     try {
       return require(name);
     } catch (_) {

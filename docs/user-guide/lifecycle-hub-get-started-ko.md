@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 9d4a676eda067d2e030b6d35f4215924b0768bb7
+translation_source_sha: 7ef234e4ae631b0c466d7bd411bb4369d41304e5
 translation_revised: 2026-12-29
 ---
 
@@ -809,7 +809,11 @@ Lifecycle Agent 감지 또는 업데이트를 실패하게 만들 직접 변경.
 ### 방화벽(UDR) 뒤의 FDAI 업데이트
 
 Hub가 v0.2.49보다 오래됐으면 먼저 교체합니다. 실행 중인 Hub를 종료하고 그 자리에 최신 Hub를 설치한 뒤,
-같은 컴퓨터에서 같은 사용자로 시작하세요. 그래야 `~/.fdai`의 기록이 이어집니다.
+같은 컴퓨터에서 같은 사용자로, **처음 실행했던 폴더에서** 시작하세요. Hub는 상태, 서명 키, 업데이트 보고서를
+그 폴더의 `.fdai/`에 저장합니다. 다른 폴더에서 시작하면 이전 기록 없이 시작합니다. `~/.fdai`에는 이미지
+스냅샷과 설치 진행 기록만 있습니다. 폴더를 모르면 `find ~ -name lifecycle-hub-state.json 2>/dev/null`을
+실행하세요. 나온 `.fdai/`가 들어 있는 폴더가 처음 실행한 폴더입니다. `FDAI_LIFECYCLE_HUB_STATE_PATH`를
+지정했다면 폴더 대신 같은 값을 다시 지정하세요.
 
 ```bash
 curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"

@@ -53,6 +53,8 @@ pub struct LookupResult {
     pub identifiers: Vec<String>,
     /// Newest observation time (ISO, UTC) of exactly these records.
     pub observed_at: String,
+    /// When events were counted (ISO, UTC). Empty for a state, which is as old as its collection.
+    pub counted_at: String,
     pub series: Vec<LookupSeries>,
     /// The resources are known, but none of them holds the settings that were asked for.
     pub settings_unheld: bool,
@@ -91,6 +93,12 @@ impl LookupResult {
         self
     }
 
+    /// The time that the answer holds for. The newest event says nothing about when they were counted.
+    #[must_use]
+    pub fn as_of(&self) -> &str {
+        if self.counted_at.is_empty() { &self.observed_at } else { &self.counted_at }
+    }
+
     /// Whether every entry that was counted is listed.
     #[must_use]
     pub fn is_complete(&self) -> bool {
@@ -119,10 +127,13 @@ impl LookupResult {
             ),
             Some(total) => format!("total={total} (complete)"),
         };
-        let observed = if self.observed_at.is_empty() {
-            String::new()
+        let time = |label: &str, at: &str| {
+            if at.is_empty() { String::new() } else { format!(" | {label} {}", format_iso_utc_to_kst(at)) }
+        };
+        let observed = if self.counted_at.is_empty() {
+            time("observed", &self.observed_at)
         } else {
-            format!(" | observed {}", format_iso_utc_to_kst(&self.observed_at))
+            time("counted at", &self.counted_at) + &time("newest record from", &self.observed_at)
         };
         let mut out = format!("[{}] {} | {count}{observed}\n", self.source, self.what);
         let mut cut = 0_usize;
@@ -512,6 +523,9 @@ pub async fn run_evidence_lookups(db: &DbHandle, lookups: &[EvidenceLookup]) -> 
         .collect()
 }
 
+/// Sources that hold events. Their newest record can be hours old although they were counted just now.
+const OF_EVENTS: [&str; 9] = ["alert", "change", "log", "incident", "approval", "audit", "finding", "deliberation", "agent"];
+
 async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult> {
     let mut result = match lookup.source.as_str() {
         "resource" => estate::resources(db, lookup).await,
@@ -546,6 +560,9 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
         } else {
             format!("UNKNOWN FILTER: {lost} exists in no list of this inventory. The records below are NOT restricted by it. Say so.")
         });
+    }
+    if result.total.is_some() && OF_EVENTS.contains(&lookup.source.as_str()) {
+        result.counted_at = crate::domains::chat::now_utc_iso();
     }
     let unread = unread_filters(lookup);
     if !unread.is_empty() {
@@ -616,6 +633,18 @@ mod tests {
         result.lines = (0..400).map(|i| format!("- line {i} with some more words in it")).collect();
         assert!(result.evidence(7_000).contains("further entries are left out here"));
         assert!(result.clone().failed().evidence(7_000).contains("total=unknown"));
+    }
+
+    #[test]
+    fn the_time_of_a_count_is_not_the_time_of_the_newest_event() {
+        let mut result = LookupResult { observed_at: String::from("2026-12-01T03:00:00Z"), ..LookupResult::default() };
+        let kst = |at: &str| format_iso_utc_to_kst(at);
+        assert!(result.evidence(7_000).contains(&format!("| observed {}", kst("2026-12-01T03:00:00Z"))));
+        assert_eq!(result.as_of(), "2026-12-01T03:00:00Z");
+        result.counted_at = String::from("2026-12-01T05:00:00Z");
+        let text = result.evidence(7_000);
+        assert!(text.contains(&format!("| counted at {} | newest record from {}", kst("2026-12-01T05:00:00Z"), kst("2026-12-01T03:00:00Z"))), "{text}");
+        assert_eq!(result.as_of(), "2026-12-01T05:00:00Z");
     }
 
     #[tokio::test]

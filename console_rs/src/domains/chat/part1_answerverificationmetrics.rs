@@ -321,7 +321,7 @@ pub(super) struct ChatMemoryStore {
     pub(super) sessions: VecDeque<StoredChatSession>,
 }
 
-pub(super) fn now_utc_iso() -> String {
+pub(crate) fn now_utc_iso() -> String {
     let secs = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())

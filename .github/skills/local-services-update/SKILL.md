@@ -10,10 +10,10 @@ Every session and the user look at these services, so one session changes them a
 restart, or a new program in the primary checkout's `target/debug`, by a session that does not hold the
 lock.
 
-1. **Agree.** The user asked for this update, or the task includes it. Find out what runs now: the last
-   entry about the services in the project memory and the newest `~/.local/share/fdai-rollback/*/README.md`.
-   The new build must contain everything that runs now; check with
-   `git merge-base --is-ancestor <running commit> <new commit>`. If it does not, join the branches first.
+1. **Agree.** The user asked for this update, or the task includes it. The new
+   build must contain everything that runs now, also what another session put there an hour ago. Ask for
+   it, do not trust a note: `scripts/agent/shared-services.sh status`. If it names a commit that your
+   branch lacks, merge that commit before you build.
 2. **Build in your worktree**, never in the primary checkout, then test on another port. Without
    `FDAI_CONSOLE_V1_ALLOW_DB_WRITES` the test Console only reads the database:
 
@@ -25,7 +25,9 @@ lock.
    Never start a second Core with the local environment file. Only the service unit keeps it from sending
    real alerts.
 3. **Take the lock and the backup** in one step. It copies the programs and the database, and refuses while
-   another session holds the lock. Then wait for that session; do not remove its lock.
+   another session holds the lock. Then wait for that session; do not remove its lock. It also refuses when
+   your commit lacks the commit of a running program, because the swap would remove that work. Use
+   `--replace-anyway` only for a way back that the user agreed to.
 
    ```bash
    scripts/agent/shared-services.sh begin <short-topic>
@@ -45,5 +47,6 @@ lock.
    and one screen that you did not change. Read the service log for new errors.
 6. **If something is worse, go back first** and look for the cause afterwards. The `README.md` in the backup
    folder lists the steps.
-7. **Release the lock** with `scripts/agent/shared-services.sh end`. Record the running commit and the backup
-   folder in the project memory.
+7. **Release the lock** with `scripts/agent/shared-services.sh end`. It records the commit of each
+   program that is the build of your worktree; for another one use `note <program> <commit>`. Write the
+   running commit and the backup folder in the project memory.

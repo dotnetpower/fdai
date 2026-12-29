@@ -1784,6 +1784,7 @@
     .bg-form label { display: grid; gap: 6px; width: 100%; font-size: var(--fp-text-meta); color: var(--cs-text-soft); }
     .bg-form .chat-textarea, .bg-form .cs-input { width: 100%; }
     .bg-form .chg-note { margin: 0; }
+    .bg-form .cs-btn { max-width: 100%; height: auto; min-height: 36px; white-space: normal; }
     .chg-form-box { margin-bottom: 16px; padding: 16px; border: 1px solid var(--cs-hairline-soft); border-radius: 10px; background: var(--cs-shade); }
     .chg-form small { font-size: var(--fp-text-meta); color: var(--cs-text-soft); }
     .chg-form .cs-select { width: 100%; }
@@ -1883,6 +1884,7 @@
       .ops-rows .cs-table tbody tr { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 2px; border-top: 1px solid var(--cs-hairline-soft); }
       .ops-rows .cs-table tbody td { display: block; width: auto; min-width: 0; padding: 0; border: 0; }
       .ops-rows .cs-table tbody td.ops-cell-main { flex: 1 1 100%; width: 100%; }
+      #threatCoverageMatrixBody td.ops-cell-main, .ops-rows .cs-table tbody td.ops-cell-main, .ops-rows .cs-table tbody td.ops-cell-main .fp-badge { white-space: normal; overflow-wrap: anywhere; }
       .ops-tabs, .ops-list-tools > .fp-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
       .ops-tab, .ops-list-tools > .fp-chips > .fp-chip { flex: 0 0 auto; min-height: 44px; white-space: nowrap; }
       .vr-top > nav, .vr-top > .cs-views { min-width: 0; max-width: 100%; }
