@@ -656,8 +656,9 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
 - Checks that the AI model exists. The plan shows the result as `AI model`. If no app has a model, or
   the model that FDAI created was deleted, the update connects or creates one after you approve the
   plan. It never changes an existing model or an account that you chose. If a model can't be created,
-  for example because no quota is free, the update still completes and prints the cause and what to
-  do. Use `--ai-model existing` to never create a model, or `--skip-ai-model` to skip this check. An
+  for example because a policy forbids it or no quota is free, the update still completes and prints
+  the cause and what to do. If Azure gives no answer, the update stops waiting after 2 minutes for a
+  check and after 10 minutes for the creation, and then continues. Use `--ai-model existing` to never create a model, or `--skip-ai-model` to skip this check. An
   installation that used `--ai-model existing` keeps that choice in a resource group tag.
 - Selects the latest published, non-recalled SemVer release on `https://hub.msfdai.com`
   (`--channel RELEASE` by default, or pin `--version <semver>`). Optional Ed25519 signature

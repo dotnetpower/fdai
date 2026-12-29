@@ -21,7 +21,16 @@ FDAI_OPENAI_MANAGER_ROLE="Cognitive Services OpenAI Contributor"
 openai_unbound() {
   OAI_UNBOUND_CODE="$1"
   OAI_UNBOUND_REASON="$2"
+  if [[ -n "$1" ]] && openai_time_is_up; then
+    OAI_UNBOUND_CODE=network
+    OAI_UNBOUND_REASON="Azure did not answer in time, so this step stopped (${2%.})"
+  fi
 }
+
+# The caller sets FDAI_AZ_DEADLINE around the work on the model, so that it never holds up an update for long.
+FDAI_AI_MODEL_READ_SECS="${FDAI_AI_MODEL_READ_SECS:-120}"
+FDAI_AI_MODEL_CREATE_SECS="${FDAI_AI_MODEL_CREATE_SECS:-600}"
+openai_time_is_up() { [[ -n "${FDAI_AZ_DEADLINE:-}" && "$SECONDS" -ge "$FDAI_AZ_DEADLINE" ]]; }
 
 # The one line that says why no model is connected. The Hub reads "AI model missing (<code>):".
 openai_missing_message() {
@@ -91,6 +100,7 @@ openai_closed_account_resolves() {
 
 # Looks for an account with a chat model in this subscription, and creates one in mode "auto".
 discover_openai_account() {
+  local FDAI_AZ_DEADLINE="${FDAI_AZ_DEADLINE:-$((SECONDS + FDAI_AI_MODEL_CREATE_SECS))}"
   local accounts cand_rg cand_name cand_id cand_ep cand_closed cand_ours cand_dep skipped=""
   if ! accounts="$(az cognitiveservices account list -o json 2>/dev/null)"; then
     openai_unbound unreadable "could not list Azure OpenAI accounts in subscription ${SUB_ID}"
@@ -203,6 +213,7 @@ put_openai_account() {
       Succeeded) return 0 ;;
       Failed|Canceled) break ;;
     esac
+    ! openai_time_is_up || break
     sleep "${FDAI_OPENAI_POLL_SECS:-5}"
   done
   echo "the account is in state '${state:-unknown}'"
@@ -212,6 +223,7 @@ put_openai_account() {
 # Creates the account and one chat model for this installation. It never stops the caller: a failure only
 # sets the reason, and a later run continues with what is missing.
 create_openai_account() {
+  local FDAI_AZ_DEADLINE="${FDAI_AZ_DEADLINE:-$((SECONDS + FDAI_AI_MODEL_CREATE_SECS))}"
   local access="Enabled" zone domain body err="" candidates="" rc=0 model version capacity sku size
   zone="$(openai_private_dns_zone)"
   if [[ "$NETWORK_MODE" != "public" ]]; then
@@ -256,6 +268,7 @@ create_openai_account() {
       return 0 ;;
   esac
   while IFS=$'\t' read -r model version capacity sku; do
+    ! openai_time_is_up || break
     for size in "$capacity" "$OAI_MIN_CAPACITY"; do
       if err="$(az cognitiveservices account deployment create -g "$RG" -n "$AI_ACCOUNT_NAME" --deployment-name "fdai-t1-${model}" \
         --model-name "$model" --model-version "$version" --model-format OpenAI \

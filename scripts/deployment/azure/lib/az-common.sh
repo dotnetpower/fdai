@@ -133,6 +133,17 @@ fi
 # ---------------------------------------------------------------------------
 FDAI_AZ_SUBSCRIPTION_ID="${FDAI_AZ_SUBSCRIPTION_ID:-}"
 
+# Runs the Azure CLI. While FDAI_AZ_DEADLINE holds a value of SECONDS, a call ends there: a network that drops
+# packets gives no answer, and the CLI alone waits many minutes. Ends with 124 when the time is up.
+_fdai_az_run() {
+  if [[ -z "${FDAI_AZ_DEADLINE:-}" ]] || ! command -v timeout >/dev/null 2>&1; then
+    command az "$@"
+    return $?
+  fi
+  [[ "$SECONDS" -lt "$FDAI_AZ_DEADLINE" ]] || return 124
+  timeout -k 5 "$((FDAI_AZ_DEADLINE - SECONDS))" az "$@"
+}
+
 fdai_install_az_subscription_wrapper() {
   FDAI_AZ_SUBSCRIPTION_ID="$1"
   # Scope ARM reads/writes to FDAI_AZ_SUBSCRIPTION_ID without mutating the global CLI default,
@@ -140,7 +151,7 @@ fdai_install_az_subscription_wrapper() {
   az() {
     case "${1:-}" in
       ad|rest|extension|account|login|logout|version|config|configure|cloud|bicep)
-        command az "$@"
+        _fdai_az_run "$@"
         return $?
         ;;
     esac
@@ -148,15 +159,15 @@ fdai_install_az_subscription_wrapper() {
     for _arg in "$@"; do
       case "$_arg" in
         --subscription|--subscription=*)
-          command az "$@"
+          _fdai_az_run "$@"
           return $?
           ;;
       esac
     done
     if [[ -n "${FDAI_AZ_SUBSCRIPTION_ID:-}" ]]; then
-      command az "$@" --subscription "$FDAI_AZ_SUBSCRIPTION_ID"
+      _fdai_az_run "$@" --subscription "$FDAI_AZ_SUBSCRIPTION_ID"
     else
-      command az "$@"
+      _fdai_az_run "$@"
     fi
   }
 }

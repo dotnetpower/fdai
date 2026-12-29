@@ -1967,6 +1967,7 @@ inspect_openai_access() {
   [[ "$SKIP_OPENAI_ACCESS" -eq 0 ]] || return 0
   local comp app cfg endpoint principal account
   local -A accounts=()
+  local FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_READ_SECS))
   AKS_IDENTITIES_JSON='{}'
   if [[ "$RUNTIME" == "aks" ]]; then
     AKS_IDENTITIES_JSON="$(az identity list -g "$RG" -o json 2>/dev/null | jq -c 'map({key: .id, value: {clientId, principalId}}) | from_entries' 2>/dev/null || true)"
@@ -2012,7 +2013,7 @@ inspect_openai_access() {
 
 # Never fails the update: a missing AI role does not make the new release unhealthy.
 grant_openai_access() {
-  local item comp principal account err
+  local item comp principal account err FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_READ_SECS))
   for item in "${OPENAI_GRANTS[@]}"; do
     IFS='|' read -r comp principal account <<<"$item"
     if err="$(fdai_ensure_openai_role "$principal" "$account" 2>&1)"; then
@@ -2078,7 +2079,7 @@ az_tag_args_for_component() { AZ_COMP_AAZ_TAG_CLI_ARGS=(--tags "$(az_tags_json_f
 shell_escape_single_quotes() { printf '%s' "${1//\'/\'\\\'\'}"; }
 
 inspect_ai_model() {
-  local comp cfg account deployment list mode gone=0 rc=0
+  local comp cfg account deployment list mode gone=0 rc=0 FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_READ_SECS))
   if [[ "$SKIP_OPENAI_ACCESS" -ne 0 || "$SKIP_AI_MODEL" != "0" ]]; then AI_MODEL_STATUS="skipped"; return 0; fi
   if [[ "$AI_UNREADABLE" -eq 1 || "${#AI_APPS[@]}" -eq 0 ]]; then AI_MODEL_STATUS="not checked (the settings of the apps could not be read)"; return 0; fi
   prepare_ai_model_context
@@ -2141,6 +2142,7 @@ inspect_ai_model() {
         3) openai_unbound region "region ${REGION} offers none of ${OAI_MODEL_PREFERENCE[*]}. Use a model in another region: create it, then connect it in the Console"; ai_model_missing; return 0 ;;
         4) openai_unbound quota "$(openai_quota_reason)"; ai_model_missing; return 0 ;;
       esac
+      if openai_time_is_up; then openai_unbound network "the models of region ${REGION} could not be read"; ai_model_missing; return 0; fi
     fi
   fi
   AI_MODEL_PENDING=1
@@ -3575,6 +3577,7 @@ grant_ai_model_roles() {
 apply_ai_model_if_needed() {
   [[ "$AI_MODEL_PENDING" -eq 1 ]] || return 0
   local comp app img i kv cfg new=() old=() source_cfg account pe_log ok=1 AI_MODEL_GRANTS=() console_principal
+  local FDAI_AZ_DEADLINE=$((SECONDS + FDAI_AI_MODEL_CREATE_SECS))
   echo "[update-console-azure] Preparing the AI model..."
   if [[ "$AI_MODEL_PLAN" == "share" ]]; then
     source_cfg="${AI_APPS[$AI_MODEL_SOURCE]}"
@@ -3621,6 +3624,7 @@ apply_ai_model_if_needed() {
   fi
   OPENAI_WARNINGS+=("${AI_MODEL_GRANTS[@]}")
 
+  FDAI_AZ_DEADLINE="" # the apps below must get their settings, or their earlier ones back
   new=("AZURE_OPENAI_ENDPOINT=${OAI_ENDPOINT}" "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}" "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}"
     "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}" "LLM_MODE=azure" "FDAI_NARRATOR_AUTO_SELECT=0")
   for comp in "${AI_MODEL_TARGETS[@]}"; do

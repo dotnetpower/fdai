@@ -25,6 +25,8 @@ mkdir -p "$AI_STATE" "$TMPDIR_TEST/ai-bin"
 { printf '#!/usr/bin/env bash\nREAL_AZ=%q\n' "$MOCK_BIN/az"; cat <<'EOF_AZ'
 log() { echo "AZ: $*" >> "$MOCK_LOG"; }
 zone=/subscriptions/$SUB/resourceGroups/${MOCK_DNS_RG:-rg-fdai-mock}/providers/Microsoft.Network/privateDnsZones
+# A network that drops packets: the call gives no answer. The sleep of this suite returns at once, so take the real one.
+[[ -z "${MOCK_HANG:-}" ]] || ! grep -qE "$MOCK_HANG" <<<"$*" || { log "$@"; /bin/sleep 120; exit 1; }
 case "$*" in
   "cognitiveservices account list-deleted "*) echo '[]' ;;
   "cognitiveservices account list "*)
@@ -169,5 +171,26 @@ reset; MOCK_DNS_RG=rg-hub MOCK_OAI_ZONE=0 oai_run 0 --yes
 oai_has "AI model missing (dns_zone): the private DNS zone 'privatelink.openai.azure.com' does not exist in resource group 'rg-hub'"
 [[ "$(wrote "rest --method put")" == "0" ]] || oai_fail "nothing may be created without the zone"
 unset MOCK_PRIVATE
+
+echo "[test] 9. when Azure gives no answer, the update stops waiting, finishes, and keeps an existing connection"
+export FDAI_AI_MODEL_READ_SECS=4 FDAI_AI_MODEL_CREATE_SECS=4
+hang() { # <pattern> : a complete update must end long before the first call without an answer would
+  local began=$SECONDS
+  MOCK_HANG="$1" MOCK_ROLE_HELD="p-core p-ops p-web" oai_run 0 --yes
+  [[ $((SECONDS - began)) -lt 90 ]] || oai_fail "the update waited $((SECONDS - began)) s for: $1"
+  oai_has "READY: updated"
+}
+for calls in "^cognitiveservices " "cognitiveservices (model|usage) list" "rest --method put .*CognitiveServices" "account deployment create" "account show .*provisioningState"; do
+  reset; old_images; apps "" "" ""
+  hang "$calls"
+  oai_has "AI model missing (network): Azure did not answer in time"
+  [[ "$(wrote "AZURE_OPENAI_ENDPOINT=")" == "0" ]] || oai_fail "no app may get a model that is not there: $calls"
+done
+reset; old_images; apps "" "" "" private-backends
+MOCK_PRIVATE=1 hang "private-endpoint create"; oai_has "AI model missing (network)"
+[[ "$(wrote "AZURE_OPENAI_ENDPOINT=")" == "0" ]] || oai_fail "no app may get an address that it can't reach"
+reset; old_images; O="https://oai-1.openai.azure.com=chat"; apps "$O" "$O" "$O"
+hang "^cognitiveservices "
+[[ "$(wrote "AZURE_OPENAI_|rest --method put|deployment create")" == "0" ]] || oai_fail "an existing connection must stay"
 
 echo "[test] PASS: the AI model checks of the update passed."
