@@ -165,3 +165,73 @@ async fn a_control_that_finds_a_told_act_later_completes_its_record() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_checked_alert_opens_again_for_what_came_later() {
+    with_test_database(|db| async move {
+        let state = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+        let now = current_unix_ms();
+        let finding = |control: &str, target: &str, minute: i64, evidence: &[&str]| -> MandatoryControlFinding {
+            fdai_http_runtime::serde_json::from_value(json!({
+                "control_id": control, "priority": "high", "severity": "critical", "channel": "teams_sms",
+                "direct_azure_alert_sms": false, "status": "violated", "actor": "reopen@example.invalid", "source_ip": "",
+                "target_resource": target, "subscription_id": "sub-reopen", "event_time_ms": now + minute * MINUTE,
+                "title_en": "T", "title_ko": "제목", "evidence": evidence, "governance_proposal_hint": null
+            }))
+            .expect("finding")
+        };
+        let raise = async |f: MandatoryControlFinding| {
+            state.enqueue_findings(&[f]).await;
+            state.flush_pending_alerts().await;
+        };
+        let decide = async |decision: &str| {
+            db.scalar(&format!(
+                "UPDATE state_kv SET value = value || '{{\"state\": \"acknowledged\", \"acknowledged_by\": \"op\", \"acknowledged_at\": \"2026-12-29T00:00:00Z\", \
+                   \"disposition\": \"{decision}\"}}' WHERE key LIKE 'runtime:operational-alert:%' RETURNING 'x'"
+            ))
+            .await;
+        };
+        let seen = async || {
+            db.scalar(
+                "SELECT string_agg(concat_ws(' ', value->>'state', COALESCE(value->>'acknowledged_by', '-'), COALESCE(value->>'disposition', '-'), \
+                   COALESCE(value#>>'{earlier_decision,by}', '-'), COALESCE(value#>>'{earlier_decision,decision}', '-')), ',') \
+                 FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'",
+            )
+            .await
+        };
+        let clear = async || {
+            db.scalar("WITH gone AS (DELETE FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' RETURNING 1) SELECT count(*)::text FROM gone").await;
+        };
+        let group = |name: &str| format!("/subscriptions/sub-reopen/resourceGroups/{name}");
+
+        // A deletion that goes on.
+        raise(finding("fdai.mon.ex-12", &group("a"), 0, &["distinct_deletes_10m=24"])).await;
+        decide("expected_work").await;
+        raise(finding("fdai.mon.ex-12", &group("a"), 2, &["distinct_deletes_10m=30"])).await;
+        assert_eq!(seen().await, "acknowledged op expected_work - -", "more of what the person saw");
+        raise(finding("fdai.mon.ex-12", &group("b"), 4, &["distinct_deletes_10m=30"])).await;
+        assert_eq!(seen().await, "open - - op expected_work");
+        assert!(db.scalar("SELECT value->>'observation' FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'").await.contains("다른 리소스 그룹에서도 삭제했습니다: b"));
+        // The incident of a promoted alert goes on.
+        decide("promoted").await;
+        raise(finding("fdai.mon.ex-12", &group("c"), 6, &["distinct_deletes_10m=30"])).await;
+        assert_eq!(seen().await, "open op promoted op promoted");
+        clear().await;
+
+        // The same act again on the same resource, only seconds later.
+        let vault = format!("{}/providers/Microsoft.KeyVault/vaults/kv", group("a"));
+        raise(finding("fdai.mon.al-25", &vault, 10, &["op=delete"])).await;
+        decide("expected_work").await;
+        raise(finding("fdai.mon.al-25", &vault, 11, &["op=delete"])).await;
+        assert_eq!(seen().await, "open - - op expected_work");
+        clear().await;
+
+        // A state that lasts was accepted once.
+        raise(finding("fdai.mon.ex-08", "app", 0, &["new_ip=true"])).await;
+        decide("expected_work").await;
+        raise(finding("fdai.mon.ex-08", "app", 25 * 60, &["new_ip=true"])).await;
+        assert_eq!(seen().await, "acknowledged op expected_work - -");
+    })
+    .await;
+}

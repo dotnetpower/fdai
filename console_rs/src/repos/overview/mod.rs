@@ -43,7 +43,7 @@ pub(crate) const HIL_PARK_PENDING_COUNT_SQL: &str = concat!(
 
 mod incident_facts;
 mod observation_classes;
-pub(crate) use observation_classes::security_alert_sql;
+pub(crate) use observation_classes::{security_alert_sql, VULNERABLE_SQL};
 use incident_facts::incident_facts;
 mod scope_sql;
 use scope_sql::{

@@ -18,6 +18,13 @@ pub(super) fn brief(raw: &str, cap: usize) -> String {
 /// When an incident was opened. The column is text.
 const OPENED_SQL: &str = "(CASE WHEN canonical_opened_at ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T' THEN canonical_opened_at::timestamptz END)";
 
+/// The resource that an incident is about.
+const INCIDENT_TARGET_SQL: &str = "COALESCE((SELECT max(COALESCE(h->'entry'->>'target_ref', h->'entry'->>'resource_ref', h->'entry'->>'resource_id')) \
+     FROM jsonb_array_elements(CASE jsonb_typeof(history) WHEN 'array' THEN history ELSE '[]' END) h), '')";
+
+/// The resource that an audit record is about.
+const AUDIT_TARGET_SQL: &str = "COALESCE(entry->>'target_resource_ref', entry->>'resource_ref', entry->>'resource_id', '')";
+
 /// "Open" on every screen means not resolved, whatever step the incident is at, so the sum is given
 /// instead of leaving it to the model to add the states up.
 fn open_and_ended(states: &[(String, i64)]) -> String {
@@ -46,7 +53,12 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     if !lookup.states.is_empty() {
         what.push_str(&format!(" in state {}", lookup.states.join(", ")));
     }
+    let of_targets = target_filter_text(lookup);
+    if !of_targets.is_empty() {
+        what.push_str(&format!(" about {}", of_targets.join(", ")));
+    }
     let mut result = LookupResult::new(lookup, format!("{what} | {}", period_text(lookup)));
+    let targets = target_filter(lookup, INCIDENT_TARGET_SQL);
     let list = sql_list(&lookup.names);
     let mut name_note = None;
     let by_number = format!(
@@ -73,6 +85,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     }
     if !named {
         condition.push_str(&period_sql(lookup, OPENED_SQL));
+        condition.push_str(&targets);
     }
     // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let sql = format!(
@@ -92,7 +105,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     let moved = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT count(*) FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident \
-         AND {REAL_INCIDENT_SQL} AND NOT ({CURRENT_INCIDENT_PREDICATE_SQL}){}",
+         AND {REAL_INCIDENT_SQL} AND NOT ({CURRENT_INCIDENT_PREDICATE_SQL}){}{targets}",
         period_sql(lookup, OPENED_SQL)
     );
     // "0 open" of the last day was read as "nothing is open", although older incidents still were.
@@ -100,7 +113,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         // fdai-ignore: fdai.rust.sql-format-string reason=the text is constant
         "SELECT canonical_incident_number, COALESCE(NULLIF(projected_severity, ''), 'not set'), COALESCE(canonical_opened_at, '') \
          FROM operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL} \
-         AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed') ORDER BY 3 DESC, 1 LIMIT 1000"
+         AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed'){targets} ORDER BY 3 DESC, 1 LIMIT 1000"
     );
     let Ok(read) = db.query_many_readonly(&[&sql, &groups, &moved, &open_now]).await else {
         return result.failed();
@@ -270,8 +283,11 @@ fn fate(status: &str, decision: &str, decided_by: &str, run: &str) -> String {
 }
 
 pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
-    let mut result = LookupResult::new(lookup, format!("approval requests | {}", period_text(lookup)));
+    let of_targets = target_filter_text(lookup);
+    let mut result = LookupResult::new(lookup, format!("approval requests{} | {}",
+        if of_targets.is_empty() { String::new() } else { format!(" for {}", of_targets.join(", ")) }, period_text(lookup)));
     let mut filter = period_sql(lookup, "updated_at");
+    filter.push_str(&target_filter(lookup, "COALESCE(value->'action'->>'target_resource_ref', '')"));
     if !lookup.names.is_empty() {
         // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=every inserted value is a quoted literal, a number or constant text
         let from = format!("state_kv WHERE (key LIKE 'hil\\_park:%' OR key LIKE 'console\\_v1:operations:hil\\_decision:%'){filter}");
@@ -319,7 +335,14 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
                AND value->>'correlation_id' = park.value->>'correlation_id' ORDER BY updated_at DESC LIMIT 1) run ON TRUE \
          ORDER BY park.updated_at DESC"
     );
-    let Ok(read) = db.query_many_readonly(&[&pending, &decided, &all_waiting, &asked]).await else {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
+    let outcomes = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT COALESCE(value->>'decision', value->>'status', 'not recorded'), count(*) FROM state_kv \
+         WHERE (key LIKE 'console\\_v1:operations:hil\\_decision:%' \
+                OR (key LIKE 'hil\\_park:%' AND value->>'status' <> 'pending')){filter} GROUP BY 1 ORDER BY 2 DESC, 1"
+    );
+    let Ok(read) = db.query_many_readonly(&[&pending, &decided, &all_waiting, &asked, &outcomes]).await else {
         return result.failed();
     };
     let waiting = &read[0].rows;
@@ -331,12 +354,12 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
             return result;
         }
     }
-    result.lines.push(if lookup.names.is_empty() {
+    result.lines.push(if lookup.names.is_empty() && of_targets.is_empty() {
         format!("Waiting for a person now: {}", rows_total(waiting, 9))
     } else {
         format!(
-            "Requests that name {}: {} waiting now. All requests together: {} waiting now.",
-            lookup.names.join(", "), rows_total(waiting, 9), read[2].rows.first().map_or_else(String::new, |r| cell_str(r, 0))
+            "Requests for {}: {} waiting now. All requests together: {} waiting now.",
+            lookup.names.iter().chain(&of_targets).cloned().collect::<Vec<_>>().join(", "), rows_total(waiting, 9), read[2].rows.first().map_or_else(String::new, |r| cell_str(r, 0))
         )
     });
     for (i, r) in waiting.iter().enumerate() {
@@ -377,7 +400,14 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         }
     }
     let done = &read[1].rows;
-    result.lines.push(format!("Earlier requests that no longer wait: {}", rows_total(done, 7)));
+    result.lines.push(format!(
+        "Earlier requests that no longer wait: {}{}{}",
+        rows_total(done, 7),
+        if read[4].rows.is_empty() { String::new() } else {
+            format!(" (complete count by outcome: {})", read[4].rows.iter().map(|r| format!("{} {}", cell_str(r, 0), cell_i64(r, 1).unwrap_or(0))).collect::<Vec<_>>().join(", "))
+        },
+        if rows_total(done, 7) > 20 { ". The newest 20:" } else { "" }
+    ));
     for r in done {
         let who = cell_str(r, 2);
         result.lines.push(format!(
@@ -399,7 +429,8 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     let lookup = &lookup;
     let mut result = LookupResult::new(
         lookup,
-        format!("what FDAI did{} | {}", if lookup.actor.is_empty() { String::new() } else { format!(", actor {}", lookup.actor) }, period_text(lookup)),
+        format!("what FDAI did{}{} | {}", if lookup.actor.is_empty() { String::new() } else { format!(", actor {}", lookup.actor) },
+            target_filter_text(lookup).iter().map(|t| format!(", about {t}")).collect::<String>(), period_text(lookup)),
     );
     // The screens name one record as `#145711` and one course of events by its trace number.
     // A screen cuts a long trace number and ends it with `…`.
@@ -430,6 +461,9 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
             " AND regexp_replace(lower(actor), '^.*\\.', '') = regexp_replace(lower({}), '^.*\\.', '')",
             pg_quote_literal(&lookup.actor)
         ));
+    }
+    if !is_exact {
+        condition.push_str(&target_filter(lookup, AUDIT_TARGET_SQL));
     }
     if !lookup.names.is_empty() && !is_exact {
         let from = format!("audit_log WHERE {condition}");
