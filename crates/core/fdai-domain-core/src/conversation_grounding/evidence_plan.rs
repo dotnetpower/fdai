@@ -47,6 +47,9 @@ pub const PLAN_INTENTS: [&str; 9] = [
     "support_request",
 ];
 
+/// Sources whose records outlive the resource that they are about.
+const RECORDS_OF_TARGETS: [&str; 7] = ["alert", "change", "log", "incident", "finding", "approval", "audit"];
+
 const MAX_LOOKUPS: usize = 4;
 const MAX_NAMES: usize = 12;
 const MAX_WINDOW_MINUTES: i64 = 400 * 24 * 60;
@@ -117,6 +120,8 @@ pub struct EvidencePlan {
 pub struct EvidencePlanCatalog {
     pub now_kst: String,
     pub resource_types: Vec<String>,
+    /// Types of which no resource is left. Their alerts, changes and other records remain.
+    pub past_resource_types: Vec<String>,
     pub resource_groups: Vec<String>,
     /// `metric (resource type)`.
     pub metrics: Vec<String>,
@@ -147,6 +152,7 @@ impl EvidencePlanCatalog {
         Self {
             now_kst: v.get("now_kst").and_then(Value::as_str).unwrap_or("").chars().take(40).collect(),
             resource_types: list("resource_types", 600),
+            past_resource_types: list("past_resource_types", 100),
             resource_groups: list("resource_groups", 600),
             metrics: list("metrics", 400),
             action_types: list("action_types", 200),
@@ -160,6 +166,7 @@ impl EvidencePlanCatalog {
         json!({
             "now_kst": self.now_kst,
             "resource_types": self.resource_types,
+            "past_resource_types": self.past_resource_types,
             "resource_groups": self.resource_groups,
             "metrics": self.metrics,
             "action_types": self.action_types,
@@ -225,18 +232,19 @@ pub fn build_evidence_plan_prompts(
          Fields:\n\
          - names: resource names, incident numbers or rule ids exactly as the operator wrote them, spelling errors included. For a follow-up such as \"the second one\", take the names and groups from <history>. When the previous answer listed entries, \"the second\" is the second entry of that list. For \"the rest\" or \"more\", repeat the lookup of the question before with the same filters, leave names as that question had them, and set after. <screen> is what the operator is looking at. Use it only when the question points at it, such as \"this\", \"here\" or \"these\", and <history> does not name the target. A selected item in <screen> is what the question is about, unless it names something else: take the names of its resources, rules and incidents from <screen>, spelled as there.\n\
          - after: only for \"the rest\" or \"more\" of a list: how many entries of that list the answers in <history> already showed. An answer that ends with \"40. x\" showed 40, so after is 40.\n\
-         - types and not_types: only values of resource_types. Choose every type that the question means. `network.*` stands for every type that starts with `network.`. A question that excludes something fills not_types with only what is excluded, and types with what is wanted: \"network resources except VMs\" is types [\"network.*\"] and not_types [\"compute.vm\"].\n\
+         - types and not_types: only values of resource_types. Choose every type that the question means. `network.*` stands for every type that starts with `network.`. A question that excludes something fills not_types with only what is excluded, and types with what is wanted: \"network resources except VMs\" is types [\"network.*\"] and not_types [\"compute.vm\"]. They restrict every source with records about resources, also alert, change, log, health, incident, finding, approval and audit: \"how many alerts about public IPs\" is the source alert with the type of public IP addresses. FDAI then counts all matching records, so always fill them when the question limits the kind of resource. For these sources they may also be values of past_resource_types: no such resource exists now, but its records remain.\n\
          - groups: only values of resource_groups.\n\
          - states: only for resource: running, stopped, failed. Only for incident: open, closed.\n\
          - settings: only for resource: the Azure property names whose values decide the answer, up to 8, as Azure Resource Manager spells them, such as publicNetworkAccess, networkAcls.defaultAction, minimumTlsVersion, backupRetentionDays, provisioningState, sku.name or securityRules. Without it a list shows only name, type, group, place and state. So fill it whenever the question is about a setting, exposure, encryption, size, version, tag or configuration, or asks which resources have or lack something.\n\
          - metrics: only names of metrics, without the type in brackets.\n\
-         - kinds: only for alert: ids from alert_kinds, without the name in brackets. The name in brackets is what the operator sees. For mitigation: the CVE numbers of vulnerabilities that the question can mean, or a CVE number that the operator wrote also when it is not in that list. A product without a number, such as IIS or .NET, means every entry of that list that concerns it.\n\
+         - kinds: only for alert: ids from alert_kinds, without the name in brackets. The name in brackets is what the operator sees. When the question names a kind of resource and no kind of alert, fill types and leave kinds out. For mitigation: the CVE numbers of vulnerabilities that the question can mean, or a CVE number that the operator wrote also when it is not in that list. A product without a number, such as IIS or .NET, means every entry of that list that concerns it.\n\
          - actor: a person, identity or agent that the question names. text: words to search in documents. For product, write 3 to 6 English search terms of the feature that is asked.\n\
          - act: only for permission: create, delete, change, or the one value of action_types that is meant. Leave it out when no change is named, such as for \"what can FDAI not do\". For create, groups or names say where, and text always is the Azure provider type of what is created, never types, and then the region if one is named: \"Microsoft.Network/applicationGateways koreacentral\", or \"Microsoft.Compute/virtualMachines\" for a VM.\n\
          - by: service, resource, group, day, type, rule, severity, state or actor, when the question asks for a breakdown.\n\
          - last: a period back from now such as 30m, 1h, 24h, 7d, 30d. since and until: YYYY-MM-DD in Korean time, both included, for a calendar period such as yesterday, this month, last month or two named days. When the question names a period, EVERY lookup has it, also one for each agent. Leave all three out only when the question names no period.\n\n\
-         Complete lists:\nresource_types: {}\nresource_groups: {}\nmetrics: {}\naction_types: {}\nalert_kinds: {}\nvulnerabilities: {}",
+         Complete lists:\nresource_types: {}\npast_resource_types: {}\nresource_groups: {}\nmetrics: {}\naction_types: {}\nalert_kinds: {}\nvulnerabilities: {}",
         catalog.resource_types.join(", "),
+        catalog.past_resource_types.join(", "),
         catalog.resource_groups.join(", "),
         catalog.metrics.join(", "),
         catalog.action_types.join(", "),
@@ -390,6 +398,7 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
         .iter()
         .map(|v| v.split(" (").next().unwrap_or(v).to_string())
         .collect();
+    let all_types: Vec<String> = catalog.resource_types.iter().chain(&catalog.past_resource_types).cloned().collect();
     let mut lookups: Vec<EvidenceLookup> = Vec::new();
     for item in v.get("lookups").and_then(Value::as_array).into_iter().flatten() {
         let source = text_field(item, "source", 40);
@@ -397,10 +406,11 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
             continue;
         }
         let kind_ids = if source == "mitigation" { &vulnerabilities } else { &kind_ids };
+        let types = if RECORDS_OF_TARGETS.contains(&source.as_str()) { &all_types } else { &catalog.resource_types };
         let group_by = text_field(item, "by", 20);
         let unmatched: Vec<String> = [
-            ("types", &catalog.resource_types),
-            ("not_types", &catalog.resource_types),
+            ("types", types),
+            ("not_types", types),
             ("groups", &catalog.resource_groups),
             ("metrics", &metric_names),
             ("kinds", kind_ids),
@@ -422,8 +432,8 @@ pub fn parse_evidence_plan(raw: &str, catalog: &EvidencePlanCatalog) -> Option<E
         .collect();
         let lookup = EvidenceLookup {
             names: list_field(item, "names", MAX_NAMES),
-            types: in_list(list_field(item, "types", 200), &catalog.resource_types),
-            excluded_types: in_list(list_field(item, "not_types", 200), &catalog.resource_types),
+            types: in_list(list_field(item, "types", 200), types),
+            excluded_types: in_list(list_field(item, "not_types", 200), types),
             resource_groups: in_list(list_field(item, "groups", 20), &catalog.resource_groups),
             states: list_field(item, "states", 4)
                 .into_iter()
@@ -546,6 +556,7 @@ mod tests {
         EvidencePlanCatalog {
             now_kst: String::from("2026-12-26 10:00"),
             resource_types: vec![String::from("compute.vm"), String::from("network.nsg")],
+            past_resource_types: vec![String::from("kubernetes-cluster")],
             resource_groups: vec![String::from("rg-a")],
             metrics: vec![String::from("percentage_cpu (compute.vm)")],
             action_types: vec![String::from("ops.start-vm")],
@@ -561,6 +572,17 @@ mod tests {
         assert_eq!(plan.lookups[0].kinds, ["mon.ex-12"]);
         assert_eq!(plan.lookups[0].unmatched, ["mon.zz"]);
         assert_eq!(parse_evidence_plan(&plan.to_json().to_string(), &catalog()), Some(plan));
+    }
+
+    #[test]
+    fn records_of_a_type_that_is_gone_can_still_be_asked() {
+        let raw = r#"{"intent":"answer","lookups":[{"source":"alert","not_types":["kubernetes-cluster"]},{"source":"resource","types":["kubernetes-cluster"]}]}"#;
+        let plan = parse_evidence_plan(raw, &catalog()).expect("plan");
+        assert_eq!(plan.lookups[0].excluded_types, ["kubernetes-cluster"]);
+        assert!(plan.lookups[0].unmatched.is_empty());
+        assert_eq!(plan.lookups[1].unmatched, ["kubernetes-cluster"]);
+        let sent = EvidencePlanCatalog::from_json(&catalog().to_json());
+        assert_eq!(parse_evidence_plan(&plan.to_json().to_string(), &sent), Some(plan));
     }
 
     #[test]

@@ -20,6 +20,7 @@ pub use history::log_line_period;
 
 use super::*;
 pub use notes::operating_notes;
+use crate::domains::chat::question_labels::ARM_TYPES;
 use fdai_domain_core::ag_ui_surface::{ChangeBucket, GraphEdgeInput};
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlanCatalog};
 
@@ -298,8 +299,103 @@ pub(super) async fn name_condition(db: &DbHandle, lookup: &EvidenceLookup, from:
     (whole, None)
 }
 
-/// Lookups that restrict their records to `actor`. The others say that they don't.
-const READS_ACTOR: [&str; 5] = ["agent", "alert", "audit", "change", "deliberation"];
+/// The provider type of a resource id, such as `microsoft.network/publicipaddresses`. An id of Azure and
+/// one of the inventory for the same resource give the same text. Empty when the id names no resource.
+fn provider_type_sql(id: &str) -> String {
+    format!(
+        "(CASE WHEN {id} ILIKE '%/providers/%' THEN regexp_replace(regexp_replace(lower({id}), '^.*/providers/', ''), '(/[^/]+)/[^/]+', '\\1', 'g') \
+          WHEN {id} ~* '/resource-?groups?/[^/]+/?$' THEN 'resource-group' \
+          WHEN {id} ~* '^(/subscriptions/|scope-)[^/]+/?$' THEN 'subscription' ELSE '' END)"
+    )
+}
+
+/// The type conditions of a lookup for records that name their target only by its id. The inventory
+/// knows the provider type of every type a plan can name. With `parts`, a part of a resource, such as a
+/// rule of a network security group, counts as the resource, as it does when it is asked by its name.
+pub(super) fn type_condition(lookup: &EvidenceLookup, id: &str, parts: bool) -> String {
+    let end = if parts { "(/|$)" } else { "$" };
+    let known = |types: &[String]| {
+        // The last resource of a type may be gone, and its records stay.
+        let gone: Vec<String> =
+            ARM_TYPES.iter().filter(|(_, kind)| types.iter().any(|t| t == kind)).map(|(arm, _)| arm.to_string()).collect();
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the types are quoted literals and the rest is constant text
+        format!(
+            "(SELECT COALESCE('^(' || string_agg(DISTINCT replace(p, '.', '\\.'), '|') || '){end}', '^-$') FROM (SELECT {} FROM ontology_resource t \
+             WHERE t.object_type = 'Resource' AND lower(t.properties->>'type') IN ({}) UNION SELECT unnest(ARRAY[{}]::text[])) k(p))",
+            provider_type_sql("t.id"), sql_list(types), sql_list(&gone)
+        )
+    };
+    // What is attached to a resource, such as its diagnostic setting, has the path of the resource first.
+    let of = |types: &[String]| {
+        let own = format!("{} ~ {}", provider_type_sql(id), known(types));
+        if !parts {
+            return own;
+        }
+        let owner = provider_type_sql(&format!("regexp_replace(lower({id}), '(/providers/.*)/providers/.*$', '\\1')"));
+        format!("({own} OR {owner} ~ {})", known(types))
+    };
+    let mut out = String::new();
+    if !lookup.types.is_empty() {
+        out.push_str(&format!(" AND {}", of(&lookup.types)));
+    }
+    if !lookup.excluded_types.is_empty() {
+        out.push_str(&format!(" AND NOT {}", of(&lookup.excluded_types)));
+    }
+    out
+}
+
+/// The resource group in a resource id, in lower case.
+pub(super) fn group_sql(id: &str) -> String {
+    format!("lower(substring({id} FROM '(?i)/resource-?groups?/([^/]+)'))")
+}
+
+/// The type and group conditions of a lookup for records that name their target by its id.
+pub(super) fn target_filter(lookup: &EvidenceLookup, id: &str) -> String {
+    let mut out = type_condition(lookup, id, true);
+    if !lookup.resource_groups.is_empty() {
+        out.push_str(&format!(" AND {} IN ({})", group_sql(id), sql_list(&lookup.resource_groups)));
+    }
+    out
+}
+
+/// The type and group filters of a lookup in words.
+pub(super) fn target_filter_text(lookup: &EvidenceLookup) -> Vec<String> {
+    let mut parts = Vec::new();
+    if !lookup.types.is_empty() {
+        parts.push(format!("resources of type {}", lookup.types.join(", ")));
+    }
+    if !lookup.excluded_types.is_empty() {
+        parts.push(format!("everything but resources of type {}", lookup.excluded_types.join(", ")));
+    }
+    parts.extend(lookup.resource_groups.iter().map(|g| format!("resource group {g}")));
+    parts
+}
+
+/// The filters of the plan that a source does not apply. An ignored filter that nobody mentions turns the
+/// count of everything, or of the few listed lines, into the answer to a narrower question.
+fn unread_filters(lookup: &EvidenceLookup) -> Vec<String> {
+    const OF_TARGETS: [&str; 11] =
+        ["resource", "change", "metric", "forecast", "log", "health", "incident", "approval", "alert", "audit", "finding"];
+    const OF_ACTORS: [&str; 5] = ["agent", "alert", "audit", "change", "deliberation"];
+    // `open` and `closed` are told apart, or every state has its own complete count.
+    const OF_STATES: [&str; 7] = ["resource", "alert", "incident", "finding", "approval", "agent", "deliberation"];
+    let source = lookup.source.as_str();
+    let mut out = Vec::new();
+    // A relation takes the type as its other end, and a cost says itself that no group is stored.
+    if !OF_TARGETS.contains(&source) && !matches!(source, "relation" | "cost") {
+        out.extend(target_filter_text(lookup));
+    }
+    if !lookup.actor.is_empty() && !OF_ACTORS.contains(&source) {
+        out.push(lookup.actor.clone());
+    }
+    if !lookup.states.is_empty() && !OF_STATES.contains(&source) {
+        out.push(format!("state {}", lookup.states.join(", ")));
+    }
+    if matches!(source, "resource" | "agent") && lookup.actor.is_empty() && !matches!(period(lookup), (None, None)) {
+        out.push(format!("{}: they are the ones that exist now", period_text(lookup)));
+    }
+    out
+}
 
 /// The complete lists a plan may choose from. They change slowly, so one minute of reuse is enough.
 pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog> {
@@ -326,6 +422,8 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
             "SELECT id FROM ontology_resource WHERE object_type = 'ActionType' \
              AND properties->>'category' IN ('ops', 'remediation') ORDER BY 1",
             alerts::KINDS_SQL,
+            "SELECT DISTINCT lower(subject_type) FROM inventory_observation_journal \
+             WHERE source_identity = 'fdai.delivery.azure_log_observer'",
         ])
         .await
         .ok()?;
@@ -335,9 +433,15 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
             .map(|r| r.rows.iter().map(|row| cell_str(row, 0)).filter(|s| !s.is_empty()).collect())
             .unwrap_or_default()
     };
+    let (resource_types, changed) = (column(0), column(5));
     let catalog = EvidencePlanCatalog {
         now_kst: String::new(),
-        resource_types: column(0),
+        past_resource_types: ARM_TYPES
+            .iter()
+            .filter(|(arm, kind)| changed.iter().any(|c| c == arm) && !resource_types.iter().any(|t| t == kind))
+            .map(|(_, kind)| kind.to_string())
+            .collect(),
+        resource_types,
         resource_groups: column(1),
         metrics: column(2),
         // The catalog also names changes that nobody can carry out. Offering one would end in a refusal.
@@ -443,8 +547,12 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
             format!("UNKNOWN FILTER: {lost} exists in no list of this inventory. The records below are NOT restricted by it. Say so.")
         });
     }
-    if !lookup.actor.is_empty() && !READS_ACTOR.contains(&lookup.source.as_str()) {
-        result.lines.insert(0, format!("These records are of everyone. They are NOT restricted to {}.", lookup.actor));
+    let unread = unread_filters(lookup);
+    if !unread.is_empty() {
+        result.lines.insert(0, format!(
+            "These records are NOT restricted to {}. The total counts all of them, so it is not the number for that restriction: say that this number is not known.",
+            unread.join("; ")
+        ));
     }
     Some(result)
 }
@@ -452,6 +560,33 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The tables of all sources, as far as the lookups read them.
+    const RECORD_TABLES: &str = "ALTER TABLE ontology_finding ADD details jsonb, ADD resolved_at timestamptz; \
+         CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+         CREATE TABLE audit_log (seq bigint, event_id uuid, correlation_id text, actor text, action_kind text, mode text, \
+           entry jsonb DEFAULT '{}', created_at timestamptz DEFAULT now()); \
+         CREATE TABLE operator_incident_projection (correlation_id text, valid_from_seq bigint, valid_to_seq bigint, \
+           last_seq bigint, projected_state text, projected_vertical text, projected_severity text, search_document text, \
+           group_history_count bigint, has_incident_activity boolean, history jsonb, has_canonical_incident boolean, \
+           canonical_incident_id text, canonical_incident_number text, canonical_ticket_id text, canonical_opened_at text); \
+         CREATE TABLE inventory_observation_journal (watermark bigint, observation_id text, subject_kind text, \
+           observation_kind text, mutation_kind text, subject_ref text, subject_type text, properties jsonb, \
+           property_mask text[], operation text, operation_status text, source_identity text, source_event_id text, \
+           effective_at timestamptz, observed_at timestamptz, recorded_at timestamptz, provider_event_at timestamptz, \
+           from_id text, link_type text, to_id text, tombstone_confirmed boolean, scope_ref text, provider_ref text); \
+         CREATE TABLE agent_deliberation_session (id text, category text, trigger_kind text, status text, \
+           consensus_state text, title_ko text, title_en text, summary_ko text, summary_en text, scope_ref text, \
+           moderator_agent text, participants jsonb, round_count integer, created_at timestamptz, completed_at timestamptz); \
+         CREATE TABLE agent_deliberation_turn (session_id text, turn_index integer, round_no integer, speaker_agent text, \
+           turn_kind text, body_ko text, body_en text, created_at timestamptz); \
+         CREATE TABLE agent_event (seq bigint, topic text, publisher text, correlation_id text, payload jsonb, emitted_at timestamptz); \
+         CREATE TABLE agent_event_delivery (agent text, seq bigint, state text); \
+         CREATE TABLE agent_state (agent text, key text, value jsonb, updated_at timestamptz); \
+         CREATE TABLE agent_runtime (agent text, last_seen_at timestamptz, last_error text, last_error_at timestamptz); \
+         CREATE TABLE azure_telemetry_series (resource_id text, resource_type text, metric_or_change_concept text, \
+           valid_at timestamptz, value double precision, status_tag text); \
+         CREATE TABLE azure_telemetry_rollup_hourly (resource_id text, metric_or_change_concept text, bucket_hour timestamptz)";
 
     #[test]
     fn a_calendar_period_is_korean_time_and_includes_its_last_day() {
@@ -489,31 +624,7 @@ mod tests {
         let graph = crate::repos::test_graph::TestGraph::create("chat_record_start", &["vm-a compute.vm"], &[]).await;
         graph
             .run(
-                "ALTER TABLE ontology_finding ADD details jsonb, ADD resolved_at timestamptz; \
-                 CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
-                 CREATE TABLE audit_log (seq bigint, event_id uuid, correlation_id text, actor text, action_kind text, mode text, \
-                   entry jsonb DEFAULT '{}', created_at timestamptz DEFAULT now()); \
-                 CREATE TABLE operator_incident_projection (correlation_id text, valid_from_seq bigint, valid_to_seq bigint, \
-                   last_seq bigint, projected_state text, projected_vertical text, projected_severity text, search_document text, \
-                   group_history_count bigint, has_incident_activity boolean, history jsonb, has_canonical_incident boolean, \
-                   canonical_incident_id text, canonical_incident_number text, canonical_ticket_id text, canonical_opened_at text); \
-                 CREATE TABLE inventory_observation_journal (watermark bigint, observation_id text, subject_kind text, \
-                   observation_kind text, mutation_kind text, subject_ref text, subject_type text, properties jsonb, \
-                   property_mask text[], operation text, operation_status text, source_identity text, source_event_id text, \
-                   effective_at timestamptz, observed_at timestamptz, recorded_at timestamptz, provider_event_at timestamptz, \
-                   from_id text, link_type text, to_id text, tombstone_confirmed boolean, scope_ref text, provider_ref text); \
-                 CREATE TABLE agent_deliberation_session (id text, category text, trigger_kind text, status text, \
-                   consensus_state text, title_ko text, title_en text, summary_ko text, summary_en text, scope_ref text, \
-                   moderator_agent text, participants jsonb, round_count integer, created_at timestamptz, completed_at timestamptz); \
-                 CREATE TABLE agent_deliberation_turn (session_id text, turn_index integer, round_no integer, speaker_agent text, \
-                   turn_kind text, body_ko text, body_en text, created_at timestamptz); \
-                 CREATE TABLE agent_event (seq bigint, topic text, publisher text, correlation_id text, payload jsonb, emitted_at timestamptz); \
-                 CREATE TABLE agent_event_delivery (agent text, seq bigint, state text); \
-                 CREATE TABLE agent_state (agent text, key text, value jsonb, updated_at timestamptz); \
-                 CREATE TABLE agent_runtime (agent text, last_seen_at timestamptz, last_error text, last_error_at timestamptz); \
-                 CREATE TABLE azure_telemetry_series (resource_id text, resource_type text, metric_or_change_concept text, \
-                   valid_at timestamptz, value double precision, status_tag text); \
-                 CREATE TABLE azure_telemetry_rollup_hourly (resource_id text, metric_or_change_concept text, bucket_hour timestamptz)",
+                RECORD_TABLES,
             )
             .await;
         let db = graph.db.clone();
@@ -532,6 +643,114 @@ mod tests {
         }
         drop(db);
         graph.remove().await;
+    }
+
+    /// A count of one kind of resource has to cover every record, not only the listed ones, whatever the
+    /// record calls its target: the id of Azure or the id of the inventory.
+    #[tokio::test]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn every_source_counts_all_records_of_one_type() {
+        let graph = crate::repos::test_graph::TestGraph::create("chat_type_counts", &[], &[]).await;
+        graph.run(RECORD_TABLES).await;
+        // One address, one network with a part, and 60 machines: records of the machines fill every list.
+        graph
+            .run(
+                "CREATE TABLE seed AS SELECT n, 'scope-1/resource-group/rg-' || (n % 2) || '/providers/microsoft.' || kind AS id, type \
+                   FROM (SELECT n, 'compute/virtualmachines/vm-' || n AS kind, 'compute.vm' AS type FROM generate_series(1, 60) n \
+                         UNION ALL VALUES (61, 'network/publicipaddresses/ip-1', 'network.public-ip'), \
+                           (62, 'network/virtualnetworks/net-1', 'network.vnet'), \
+                           (63, 'network/virtualnetworks/net-1/subnets/s-1', 'network.subnet')) k; \
+                 CREATE TABLE hit AS SELECT s.*, m, s.n * 100 + m AS k, now() - make_interval(mins => CASE WHEN s.n > 60 THEN 600 + m ELSE s.n END) AS at \
+                   FROM seed s, generate_series(1, 50) m WHERE m <= CASE WHEN s.n = 61 THEN 45 WHEN s.n > 61 THEN 3 ELSE 1 END; \
+                 INSERT INTO ontology_resource (id, object_type, properties) SELECT id, 'Resource', jsonb_build_object('type', type, \
+                   'name', regexp_replace(id, '^.*/', ''), 'properties', jsonb_build_object('publicNetworkAccess', CASE WHEN n % 3 = 0 THEN 'Enabled' ELSE 'Disabled' END)) FROM seed; \
+                 INSERT INTO state_kv (key, value) SELECT 'runtime:operational-alert:' || k, jsonb_build_object('id', 'ALT-' || k, 'category', 'x', \
+                   'severity', 'high', 'state', 'open', 'detected_at', to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), 'observation', '', \
+                   'resource', replace(replace(id, 'scope-1/resource-group', '/subscriptions/s/resourceGroups'), 'publicipaddresses', 'publicIPAddresses')) FROM hit; \
+                 INSERT INTO state_kv (key, value) SELECT 'hil_park:' || k, jsonb_build_object('status', CASE WHEN m % 2 = 0 THEN 'cancelled' ELSE 'expired' END, \
+                   'action', jsonb_build_object('target_resource_ref', id)) FROM hit; \
+                 INSERT INTO audit_log (seq, actor, action_kind, mode, entry, created_at) SELECT k, 'Var', 'hil.requested', 'shadow', jsonb_build_object('target_resource_ref', id), at FROM hit; \
+                 INSERT INTO ontology_finding (rule_id, resource_ref, severity, state, detected_at, details) SELECT 'azure-policy.' || m, id, 'medium', 'open', at, \
+                   jsonb_build_object('cve_ids', CASE WHEN n = 61 AND m < 4 THEN jsonb_build_array('CVE-2026-' || (m % 2)) ELSE '[]' END) FROM hit; \
+                 INSERT INTO inventory_observation_journal (source_identity, subject_kind, operation, operation_status, subject_ref, effective_at, properties) \
+                   SELECT 'fdai.delivery.azure_log_observer', 'object', CASE WHEN m % 3 = 0 THEN 'microsoft.x/y/delete' WHEN m = 4 THEN 'Microsoft.X/Y/write' ELSE 'microsoft.x/y/write' END, CASE WHEN m = 1 THEN 'Failed' ELSE 'Succeeded' END, \
+                   id || CASE WHEN m = 2 THEN '/parts/' || m WHEN m = 3 THEN '/providers/microsoft.insights/diagnosticsettings/d' ELSE '' END, at, jsonb_build_object('caller', 'c-' || m) FROM hit; \
+                 INSERT INTO operator_incident_projection (correlation_id, canonical_incident_id, canonical_incident_number, projected_state, projected_severity, \
+                   has_canonical_incident, canonical_opened_at, history, search_document) \
+                   SELECT 'c-' || k, 'i-' || k, 'INC-' || k, 'open', 'high', true, to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                   jsonb_build_array(jsonb_build_object('entry', jsonb_build_object('target_ref', id, 'incident_class', 'service'))), id FROM hit",
+            )
+            .await;
+        let db = graph.db.clone();
+        let ask = |source: &str, types: &[&str], without: &[&str], groups: &[&str]| EvidenceLookup {
+            source: source.to_string(),
+            types: types.iter().map(ToString::to_string).collect(),
+            excluded_types: without.iter().map(ToString::to_string).collect(),
+            resource_groups: groups.iter().map(ToString::to_string).collect(),
+            last_minutes: 24 * 60,
+            ..EvidenceLookup::default()
+        };
+        let mut wrong = Vec::new();
+        // The parts of a network are its own in every record, but a finding names exactly one resource.
+        for (source, of_the_net) in [("alert", 6), ("audit", 6), ("change", 6), ("incident", 6), ("finding", 3)] {
+            let read = run_evidence_lookups(&db, &[
+                ask(source, &["network.public-ip"], &[], &[]),
+                ask(source, &["network.vnet"], &[], &[]),
+                ask(source, &[], &["compute.vm"], &[]),
+                ask(source, &["compute.vm"], &[], &["rg-1"]),
+                ask(source, &[], &[], &[]),
+            ])
+            .await;
+            let totals: Vec<_> = read.iter().map(|r| r.total.unwrap_or(-1)).collect();
+            if totals != [45, of_the_net, 51, 30, 111] || read[0].lines.iter().any(|l| l.contains("NOT restricted")) {
+                wrong.push(format!("{source}: {totals:?} {:?}", read[0].lines.first()));
+            }
+        }
+        let read = run_evidence_lookups(&db, &[
+            ask("approval", &["network.public-ip"], &[], &[]),
+            ask("change", &["network.public-ip"], &[], &[]),
+            ask("log", &["network.public-ip"], &[], &[]),
+            ask("finding", &["network.public-ip"], &[], &[]),
+            EvidenceLookup { settings: vec![String::from("publicNetworkAccess")], last_minutes: 0, ..ask("resource", &["compute.vm"], &[], &[]) },
+            ask("deliberation", &["network.public-ip"], &[], &[]),
+        ])
+        .await;
+        drop(db);
+        graph.remove().await;
+        assert!(wrong.is_empty(), "{wrong:#?}");
+        let has = |i: usize, text: &str| assert!(read[i].lines.iter().any(|l| l.contains(text)), "{text}: {:#?}", read[i].lines);
+        has(0, "no longer wait: 45 (complete count by outcome: expired 23, cancelled 22). The newest 20");
+        has(1, "Count by operation and result (complete): microsoft.x/y/write Succeeded 29 times on 2 resources; microsoft.x/y/delete Succeeded 15 times on 2 resources");
+        has(1, "what was done and its result: creations or updates Succeeded 29 times on 2 resources; creations or updates Failed 1 times on 1 resources; deletions Succeeded 15");
+        assert_eq!(read[2].total, Some(1));
+        has(3, "3 findings on 1 resources. With a CVE number: 3 findings, 2 different CVE numbers");
+        has(3, "The 40 rules below hold 40 of the findings. 5 findings");
+        has(4, "Complete count by publicNetworkAccess, over all 60 resources and not only the listed ones: Disabled 40; Enabled 20");
+        has(5, "NOT restricted to resources of type network.public-ip");
+    }
+
+    #[test]
+    fn a_type_without_any_resource_left_still_restricts_the_records() {
+        let lookup = EvidenceLookup { excluded_types: vec![String::from("kubernetes-cluster")], ..EvidenceLookup::default() };
+        let sql = type_condition(&lookup, "x", true);
+        assert!(sql.starts_with(" AND NOT (") && sql.contains("ARRAY['microsoft.containerservice/managedclusters']"), "{sql}");
+    }
+
+    #[test]
+    fn a_filter_that_a_source_cannot_apply_is_told() {
+        let lookup = |source: &str| EvidenceLookup {
+            source: source.to_string(),
+            actor: String::from("a-person"),
+            types: vec![String::from("compute.vm")],
+            states: vec![String::from("failed")],
+            last_minutes: 60,
+            ..EvidenceLookup::default()
+        };
+        assert_eq!(unread_filters(&lookup("alert")), Vec::<String>::new());
+        assert_eq!(unread_filters(&lookup("finding")), ["a-person"]);
+        assert_eq!(unread_filters(&lookup("change")), ["state failed"]);
+        assert_eq!(unread_filters(&lookup("deliberation")), ["resources of type compute.vm"]);
+        assert!(unread_filters(&EvidenceLookup { actor: String::new(), ..lookup("resource") })[0].contains("exist now"));
     }
 
     #[test]

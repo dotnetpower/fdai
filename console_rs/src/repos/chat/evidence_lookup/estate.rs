@@ -6,6 +6,29 @@ use super::*;
 /// Resources shown with every setting. More matches are listed one line each.
 const DETAILED: usize = 3;
 
+/// Resources whose settings are read to count their values. A larger estate gets no such count.
+const COUNTED_SETTINGS: usize = 5_000;
+
+/// How many resources have which value of a setting.
+fn setting_counts(resources: &[Value], name: &str) -> String {
+    let mut counts: std::collections::BTreeMap<String, usize> = std::collections::BTreeMap::new();
+    for resource in resources {
+        let value = asked_settings(resource, &[name.to_string()])
+            .first()
+            .and_then(|s| s.split_once('=').map(|(_, value)| value.to_string()))
+            .unwrap_or_else(|| String::from("not recorded"));
+        *counts.entry(value).or_default() += 1;
+    }
+    let mut counts: Vec<(String, usize)> = counts.into_iter().collect();
+    if counts.len() > 15 {
+        let recorded = resources.len() - counts.iter().find(|(v, _)| v == "not recorded").map_or(0, |(_, n)| *n);
+        return format!("Values of {name}: recorded for {recorded} of {}, with too many different values for a count of each.", resources.len());
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let counts: Vec<String> = counts.iter().map(|(value, n)| format!("{} {n}", value.chars().take(80).collect::<String>())).collect();
+    format!("Complete count by {name}, over all {} resources and not only the listed ones: {}", resources.len(), counts.join("; "))
+}
+
 const STATE_SQL: &str = "COALESCE(NULLIF(r.properties->'properties'->>'state', ''), \
      NULLIF(r.properties->'properties'->>'status', ''), \
      r.properties->'properties'->'properties'->>'provisioningState', '')";
@@ -304,6 +327,18 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             "Settings that were read for each resource: {}. \"not recorded\" means that FDAI did not collect it there, never that it is off or on.",
             lookup.settings.join(", ")
         ));
+        if total > i64::try_from(rows.len()).unwrap_or(0) {
+            // Counting a setting in the listed part would give a number that is too small.
+            let sql = format!(
+                // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+                "SELECT r.properties::text FROM ontology_resource r WHERE r.object_type = 'Resource' AND {condition} LIMIT {COUNTED_SETTINGS}"
+            );
+            let Ok(read) = db.query_single_readonly(&sql).await else { return result.failed() };
+            if i64::try_from(read.rows.len()).unwrap_or(0) == total {
+                let all: Vec<Value> = read.rows.iter().map(|r| serde_json::from_str(&cell_str(r, 0)).unwrap_or(Value::Null)).collect();
+                result.lines.extend(lookup.settings.iter().map(|name| setting_counts(&all, name)));
+            }
+        }
     }
     for (i, r) in rows.iter().enumerate() {
         let (id, name, kind, place, group, state, at) = (
