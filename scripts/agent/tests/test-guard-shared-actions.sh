@@ -74,6 +74,9 @@ expect 0 "the backup holds the program and the dump" \
   bash -c "cd '$sandbox'/rollback/*-before-first && sha256sum -c SHA256SUMS && grep -q dump fdai.dump && test -f README.md"
 for command in "${changes[@]}"; do expect 0 "holder: $command" hook a "$linked" "$command"; done
 for command in "${changes[@]}"; do expect 2 "other session: $command" hook b "$linked" "$command"; done
+touch -d '12 minutes ago' "$primary/.git/fdai-shared-services.lock/since"
+expect 0 "status shows the minutes since the lock was taken" \
+  bash -c "bash '$linked/scripts/agent/shared-services.sh' status | grep -F \"held for 'first' since \" | grep -F '(12 min ago) by session a'"
 expect 1 "session b cannot take it" services b begin second
 expect 1 "session b cannot release it" services b end
 expect 0 "session a releases it" services a end

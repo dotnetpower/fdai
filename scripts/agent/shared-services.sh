@@ -3,7 +3,7 @@
 #
 #   begin <topic> [--no-backup]   take the lock, then copy the programs and the database
 #   end                           release the lock
-#   status                        show who holds it
+#   status                        show who holds it and for how many minutes
 #
 # --no-backup is for a plain restart that changes no program and no data. The lock is a folder in the
 # Git common directory, so all worktrees see it. A lock older than FDAI_SERVICES_LOCK_HOURS (3) belongs
@@ -18,7 +18,15 @@ session="${CLAUDE_CODE_SESSION_ID:-shell-$(id -un)}"
 hours="${FDAI_SERVICES_LOCK_HOURS:-3}"
 
 read_lock() { cat "$lock/$1" 2>/dev/null || true; }
-describe() { echo "held for '$(read_lock topic)' since $(read_lock since) by session $(read_lock session)"; }
+# Minutes since the time that `since` shows; the folder stands in while a new lock is still being written.
+held_minutes() {
+  local taken
+  taken="$(stat -c %Y "$lock/since" 2>/dev/null || stat -c %Y "$lock" 2>/dev/null || date +%s)"
+  echo $((($(date +%s) - taken) / 60))
+}
+describe() {
+  echo "held for '$(read_lock topic)' since $(read_lock since) ($(held_minutes) min ago) by session $(read_lock session)"
+}
 
 take_lock() {
   if ! mkdir "$lock" 2>/dev/null; then
