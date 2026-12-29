@@ -125,3 +125,11 @@ fn a_database_that_stays_as_it_is_is_not_called_changed() {
     let stages: Vec<_> = j.stage_log.iter().map(|s| (s.id.as_str(), s.state.as_str())).collect();
     assert_eq!(stages, [("database", "skipped"), ("rollout", "running")]);
 }
+
+#[test]
+fn a_way_back_that_did_not_work_is_not_called_restored() {
+    assert_eq!(update_failure_code(1, true), "update_rolled_back");
+    assert_eq!(update_failure_code(4, true), "update_rollback_failed");
+    assert_eq!(update_failure_code(1, false), "update_failed");
+    assert_eq!(update_failure_code(3, false), "update_guard_blocked");
+}

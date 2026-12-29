@@ -6,7 +6,7 @@
 
 use crate::hub_azure_update_progress::{
     classify_component_from_app, extract_image_tag, plan_row,
-    apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, AzureUpdateRollout, AzureUpdateStage,
+    apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, update_failure_code, AzureUpdateRollout, AzureUpdateStage,
 };
 use crate::hub_azure_update_report::{collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
@@ -1851,13 +1851,7 @@ async fn start_azure_update_inner(
                         .clone()
                         .or_else(|| job.logs.iter().rev().find(|l| l.message.contains("ERROR:")).map(|l| l.message.clone()))
                         .unwrap_or_else(|| format!("Update script exited with code {exit_code}."));
-                    job.error_code = Some(if exit_code == 3 {
-                        String::from("update_guard_blocked")
-                    } else if job.rollback_triggered {
-                        String::from("update_rolled_back")
-                    } else {
-                        String::from("update_failed")
-                    });
+                    job.error_code = Some(String::from(update_failure_code(exit_code, job.rollback_triggered)));
                     job.message = err_line;
                 }
             }
@@ -1890,6 +1884,7 @@ async fn start_azure_update_inner(
                 _ if exit_code == 0 && !aborted && !timed_out => "succeeded",
                 Some("update_guard_blocked") => "stopped before the first change",
                 Some("update_rolled_back") => "failed, the earlier version was restored",
+                Some("update_rollback_failed") => "failed, the earlier version was not restored everywhere",
                 Some("update_aborted") => "stopped by a person",
                 Some("update_timeout") => "failed: the time limit was reached",
                 _ => "failed",

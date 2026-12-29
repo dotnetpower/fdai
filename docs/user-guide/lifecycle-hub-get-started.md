@@ -805,7 +805,36 @@ check, and the page offers **Copy the command** instead of the update button.
 - **409 `catalog_trust_not_configured`:** The Hub is connected to a Release Hub other than
   `hub.msfdai.com` and has no public key for it. Register it once: open **Release Hub & Trust**, compare the shown key ID with the Release Hub Trust page,
   select **Fill form for review**, enter a reason, and select **Approve signing public key**. The CLI
-  takes the key with `--hub-public-key`.
+  takes the key with `--hub-public-key`. A Hub older than v0.2.49 also shows this for `hub.msfdai.com`,
+  because the key was not built in yet: replace the Hub as described in the next section.
+
+### Update an FDAI behind a firewall (UDR)
+
+Replace the Hub first when it is older than v0.2.49. Stop the running Hub, install the current one over
+it, and start it as the same user on the same computer, so that it keeps the records in `~/.fdai`:
+
+```bash
+curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
+fdai-hub --version
+FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start --lang en
+```
+
+An update needs no serial key and no Release Hub key. It needs these outbound addresses on TCP 443:
+
+| From | Address | Purpose |
+|------|---------|---------|
+| Network of FDAI (firewall) | `login.microsoftonline.com` | Azure signs in with the managed identity before each image pull |
+| Network of FDAI (firewall) | `mcr.microsoft.com`, `*.data.mcr.microsoft.com` | Microsoft base images of the Container Apps platform |
+| Computer that runs the Hub | `hub.msfdai.com` | Release list and signatures |
+| Computer that runs the Hub | `login.microsoftonline.com`, `management.azure.com`, `graph.microsoft.com` | Azure CLI |
+| Computer that runs the Hub | The registry that the plan names as the source, such as `<name>.azurecr.io` | Image signatures. The update goes on with a warning when it is blocked |
+
+Azure copies the images from registry to registry, so the network of FDAI does not need the address of
+the Release Hub or of its registry. Features of the Console can need more addresses than an update.
+
+When the firewall blocks `login.microsoftonline.com`, the update stops before it replaces an app, and
+the page names the address. When it is blocked during the replacement, Azure can take about 20 minutes to
+give up. The app keeps running its earlier version during that time.
 
 ### Changes made by hand
 

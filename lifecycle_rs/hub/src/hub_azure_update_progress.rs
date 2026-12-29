@@ -147,6 +147,17 @@ pub fn finish_progress(job: &mut AzureDirectUpdateJob, succeeded: bool, now: &st
     }
 }
 
+/// What a failed run means, from the exit codes of `update-console-azure.sh`.
+#[must_use]
+pub fn update_failure_code(exit_code: i32, rolled_back: bool) -> &'static str {
+    match exit_code {
+        3 => "update_guard_blocked",
+        4 => "update_rollback_failed",
+        _ if rolled_back => "update_rolled_back",
+        _ => "update_failed",
+    }
+}
+
 /// A database change that is stopped halfway can leave a schema that neither version understands.
 #[must_use]
 pub fn is_changing_database(job: &AzureDirectUpdateJob) -> bool {
