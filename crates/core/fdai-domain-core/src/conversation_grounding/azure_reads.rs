@@ -4,6 +4,7 @@
 
 use super::evidence_plan::prompt_version;
 use super::extract_json_object_slice;
+use super::log_query::{log_query, outside_quotes};
 use serde_json::{json, Map, Value};
 
 /// Reads of one step, and steps of one question.
@@ -60,28 +61,6 @@ fn texts(read: &Value, key: &str) -> Vec<String> {
 
 fn hours(read: &Value) -> i64 {
     read["hours"].as_i64().unwrap_or(24).clamp(1, MAX_HOURS)
-}
-
-/// The query without the text between its quotes, in lower case, so that a word in a value is no operator.
-fn outside_quotes(query: &str) -> Option<String> {
-    let (mut out, mut quote, mut escaped) = (String::new(), None, false);
-    for c in query.chars() {
-        match quote {
-            Some(_) if escaped => escaped = false,
-            Some(_) if c == '\\' => escaped = true,
-            Some(q) if c == q => {
-                quote = None;
-                out.push('\'');
-            }
-            Some(_) => {}
-            None if c == '\'' || c == '"' => {
-                quote = Some(c);
-                out.push('\'');
-            }
-            None => out.extend(c.to_lowercase()),
-        }
-    }
-    quote.is_none().then_some(out)
 }
 
 fn words(text: &str) -> impl Iterator<Item = &str> {
@@ -172,6 +151,20 @@ fn address(raw: &str) -> Result<String, String> {
     Ok(path)
 }
 
+/// One resource by its plain name or its full id. Core looks up where a name is.
+fn target_of(read: &Value, scope: &[ReadScope]) -> Result<String, String> {
+    let target = text(read, "target");
+    if (2..=128).contains(&target.len()) && target.chars().all(|c| c.is_ascii_alphanumeric() || "-_.()".contains(c)) {
+        return Ok(target.to_string());
+    }
+    let path = address(target).map_err(|_| String::from("target must be the name or the full id of one resource"))?;
+    is_observed(&path, scope)?;
+    if path.contains('?') || !path.to_ascii_lowercase().contains("/providers/") {
+        return Err(String::from("target must be the name or the full id of one resource"));
+    }
+    Ok(path)
+}
+
 /// What a read without a title looks at, in the words of Azure.
 fn plain_title(read: &Value) -> String {
     let kind = text(read, "kind");
@@ -179,6 +172,7 @@ fn plain_title(read: &Value) -> String {
         "metrics" => texts(read, "metrics").join(", "),
         "get" => text(read, "path").split('?').next().unwrap_or("").rsplit('/').take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/"),
         "logs" => [vec![text(read, "what").to_string()], texts(read, "names")].concat().join(" "),
+        "query" | "diagnose" => text(read, "target").rsplit('/').next().unwrap_or("").to_string(),
         "graph" => text(read, "query").split('|').next().unwrap_or("").trim().to_string(),
         _ => String::new(),
     };
@@ -320,8 +314,20 @@ pub fn checked_read(read: &Value, scope: &[ReadScope]) -> Result<Value, String> 
             }
             json!({ "group": group })
         }
+        "query" => {
+            let target = target_of(read, scope)?;
+            let query = if text(read, "query").is_empty() { String::new() } else { log_query(text(read, "query"))? };
+            json!({"target": target, "query": query, "hours": hours(read)})
+        }
+        "diagnose" => {
+            let checks = texts(read, "checks");
+            if checks.len() > 10 || checks.iter().any(|c| c.is_empty() || c.len() > 120 || !c.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c))) {
+                return Err(String::from("checks must be at most 10 ids of checks as an earlier read listed them"));
+            }
+            json!({"target": target_of(read, scope)?, "checks": checks, "hours": hours(read).min(24)})
+        }
         "health" | "expiry" | "unused" => json!({}),
-        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, group, networks, access, health, expiry or unused")),
+        _ => return Err(String::from("kind must be graph, get, metrics, activity, cost, logs, query, diagnose, group, networks, access, health, expiry or unused")),
     };
     out["kind"] = json!(text(read, "kind"));
     out["title"] = json!(if title.trim().is_empty() { plain_title(&out) } else { title });
@@ -542,7 +548,7 @@ How to work:
 - For a plan or a deployment, read what exists: network and free address space, ingress, certificates, DNS, identities, quota of the region, policies, locks.
 - For a document such as a runbook, an alert rule or a diagram, read the real targets it is about: names, sizes, relations, workspaces, action groups. For a diagram, return one short row per part with only its name, its kind and the fields that link it (environment, subnet, registry, next hop, peer), so that every part fits, and read which application calls which from the hosts in its environment variables.
 - A look is only finished when it also answers what an experienced colleague asks next: since when, is it still going on, which setting or dependency causes it, and with which command it is put right. One read is enough only for a plain fact, such as a number or a list.
-- For a slow or unstable application read together: requests, response time, CPU, memory, replicas and restarts over at least 24 hours by hour, its error lines, its revisions and what it depends on.
+- For a slow, failing or unstable application read together: diagnose, requests, response time, CPU, memory, replicas and restarts over at least 24 hours by hour, its error lines, its revisions and what it depends on.
 - For who has too wide rights, also read activity of the last 7 days with "by":"caller", so that each holder can be judged by what it really did.
 - For lowering a cost or an amount, read the setting that produces it, so that the proposal can name the exact setting and its present value.
 - Most questions are settled after two steps, and a cause after three. Before you propose more, ask yourself whether the answer would change. If not, stop. An empty result of a correct query is an answer: nothing of it exists. Never ask the same thing again in other words, and never read again what the results already show.
@@ -554,7 +560,9 @@ Each read has "kind", "title" (what it looks at, at most 10 words, in the answer
 - metrics: "resources" (up to 25 names as they stand in the question or the results, or full ids; never guess an id), "metrics" (names of Azure Monitor), "hours", "aggregation" (Average, Maximum, Minimum, Total, Count), optional "interval" (PT5M, PT1H, P1D). It returns average, minimum, maximum with its time, the latest value and the values over time for each resource, already ranked. For "which one uses the most" give "type" instead of "resources", such as "type":"microsoft.app/containerapps": it reads every observed resource of this type and ranks them all, so no list of names is needed. Ask for the amount and the share together, such as WorkingSetBytes and MemoryPercentage.
 - activity: the activity log: "hours", optional "group" (a resource group), "subscription", "resource" (full id), "failed_only". It returns who did what, how often, when, with which result. With "by":"caller" it returns one line for each caller instead: how many writes, deletes and other actions, where, and the last time.
 - cost: "by" (ResourceGroupName, ServiceName, ResourceId, ResourceType, Day), "period" (this_month, last_month, change) or "days", optional "groups" (names of resource groups). It returns the ranked sums. Use change for every question about more, less or since last month: it compares this month up to now with the same days of last month for each one and ranks the differences, over everything that is observed. Then read what is inside the largest increase.
-- logs: "what": errors (error lines of applications, grouped by message with count, first and last time), events (platform events of container apps such as probe failures, restarts, pulls, scaling), volume (which workspace and table takes how many MB), sources (which application and which repeated message takes how many KB), optional "names" of applications, "hours" up to 168. Free log queries are not available.
+- logs: "what": errors (error lines of applications, grouped by message with count, first and last time), events (platform events of container apps such as probe failures, restarts, pulls, scaling), volume (which workspace and table takes how many MB), sources (which application and which repeated message takes how many KB), optional "names" of applications, "hours" up to 168. Take it first for errors: it reads every workspace at once.
+- query: one KQL query of your own in one place, for everything that logs does not count: failed or slow requests, the slowest operations, dependencies, traces of one request, exceptions, a rate over time, the lines around one moment, pods and containers. "target" is the name or full id of a Log Analytics workspace, of an Application Insights resource, or of a container app or its environment (its workspace is looked up), "query", "hours". Without "query" it lists the tables of the target that hold data, with their rows and newest time: do that first when you do not know the tables. For the columns of a table ask Table | getschema | project ColumnName, ColumnType. An Application Insights resource has requests, dependencies, exceptions, traces, availabilityResults, customMetrics (timestamp, name, resultCode, success, duration in ms, operation_Id, cloud_RoleName). Its workspace has the same data as AppRequests, AppDependencies, AppExceptions, AppTraces (TimeGenerated, Name, ResultCode, Success, DurationMs, OperationId, AppRoleName). Let the query count, bin and rank, and project few columns. Never name a column first, last, count or kind. No search, find, union *, render, comments, workspace(), app() or externaldata. Tables about sign-ins and persons are not available.
+- diagnose: the checks that Azure itself runs on one resource, the same as "Diagnose and solve problems" in the portal: probe failures, exits, image pulls, scaler, secrets, SNAT ports, DNS, certificates, HTTP errors, slow requests, CPU, memory, availability. For container apps, App Service, Functions, AKS and API Management. "target" (name or full id), "hours" up to 24. It lists the checks that found something first, and names those that found nothing. The level is the one of Azure and often too high: a check that is critical because a feature is not used, or because something is not set up, is no fault. Compare it with metrics and logs before you call it a cause. With "checks" (their ids, up to 10) it gives these in full. Use it together with logs and metrics whenever one application is down, failing, slow or restarting.
 - health: the health that Azure reports for every resource at this moment, with since when and why. The copy in healthresources is often hours old, so never use it for the present.
 - access: who holds which role at, above and below the subscriptions, with the names of managed identities, optional "roles" such as ["Owner","Contributor"]. Resource Graph does not show what is assigned above a subscription.
 - expiry: the end dates of all certificates, vault secrets and vault keys, and which have none.
@@ -734,6 +742,19 @@ mod tests {
         assert!(checked_read(&json!({"kind": "cost", "by": "Tag"}), &scope(&[])).is_err());
         assert!(checked_read(&json!({"kind": "logs", "what": "errors", "names": ["a' or 1==1"]}), &scope(&[])).is_err());
         assert!(checked_read(&json!({"kind": "delete"}), &scope(&[])).is_err());
+    }
+
+    #[test]
+    fn a_free_query_and_a_diagnosis_stay_at_one_observed_target() {
+        let ask = |kind: &str, target: &str, query: &str| checked_read(&json!({"kind": kind, "target": target, "query": query, "hours": 99}), &scope(&["rg-a"]));
+        let id = |group: &str| format!("/subscriptions/{SUB}/resourceGroups/{group}/providers/Microsoft.OperationalInsights/workspaces/log");
+        assert_eq!(ask("query", "log-a", "Heartbeat | count").expect("read")["title"], "query log-a");
+        assert!(ask("query", &id("rg-a"), "").is_ok() && ask("query", &id("rg-b"), "").is_err() && ask("query", "", "Heartbeat").is_err());
+        assert!(ask("query", "log-a", "SigninLogs | take 1").is_err() && ask("query", "log a' or", "").is_err());
+        assert_eq!(ask("diagnose", "app", "").expect("read")["hours"], 24);
+        assert!(checked_read(&json!({"kind": "diagnose", "target": "app", "checks": ["../x"]}), &scope(&[])).is_err());
+        // A backslash after `@` escapes nothing, so this join is seen.
+        assert!(checked_read(&json!({"kind": "graph", "query": r"resources | where a == @'\' | join (resources) on id | where b == ''"}), &scope(&["rg-a"])).is_err());
     }
 
     #[test]

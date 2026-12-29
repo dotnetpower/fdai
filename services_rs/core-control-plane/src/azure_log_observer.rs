@@ -964,6 +964,17 @@ fn is_allowed_azure_url(url: &str) -> bool {
         || url.starts_with("https://management.azure.com/")
 }
 
+/// Log Analytics wraps what is wrong with a query in several errors that only say "invalid".
+fn innermost_message(body: &[u8]) -> Option<String> {
+    let answer: Value = serde_json::from_slice(body).ok()?;
+    let mut error = answer["error"].get("innererror")?;
+    while let Some(inner) = error.get("innererror") {
+        error = inner;
+    }
+    let (code, message) = (error["code"].as_str().unwrap_or(""), error["message"].as_str()?);
+    Some(format!("{code} {message}").trim().to_string())
+}
+
 pub(crate) async fn http_json_request(
     method: Method,
     url: &str,
@@ -1032,7 +1043,7 @@ pub(crate) async fn http_json_request(
             tokio::time::sleep(Duration::from_secs(wait_secs)).await;
             continue;
         }
-        let preview = String::from_utf8_lossy(&bytes);
+        let preview = innermost_message(&bytes).unwrap_or_else(|| String::from_utf8_lossy(&bytes).into_owned());
         let short: String = preview.chars().take(240).collect();
         return Err(format!("http {}: {short}", status.as_u16()));
     }

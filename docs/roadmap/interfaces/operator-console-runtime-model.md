@@ -134,6 +134,8 @@ the Console says that it didn't find the target.
 | `graph` | One query of Azure Resource Graph |
 | `get` | One read of Azure Resource Manager, such as revisions or quotas |
 | `metrics`, `activity`, `cost`, `logs` | Ranked measurements, who did what, sums of costs, grouped log lines |
+| `query` | One KQL query of the model in one Log Analytics workspace or Application Insights resource, or the tables that hold data there |
+| `diagnose` | The checks that Azure itself runs on one container app, App Service, Functions, AKS, or API Management resource, the worst finding first |
 | `health`, `access`, `expiry`, `unused`, `networks`, `group` | Fixed looks where one free query gave wrong or partial answers |
 
 `metrics` can read every observed resource of one type and rank them all. `cost` can compare this month with the same
@@ -147,8 +149,13 @@ Azure runs only five log queries of one identity at a time, and a query over man
 read asks groups of eight workspaces, at most four groups at a time, and the regular log collection uses at most three.
 A read that found the log service busy can be repeated in a later step.
 
-Sums, ranks, overlaps, and free address ranges are computed in code and not by the model. Free log queries are not
-possible. A failed read comes back with the part of the error that says what to correct, so the next step can correct
+A free log query goes to exactly one observed place, for at most 30 days, and gives at most 300 rows. Fixed code
+(`log_query.rs` in `fdai-domain-core`) refuses functions that reach another workspace or an outside address, and
+tables about sign-ins, mail, and accounts of people. Secrets in the lines are hidden. For a container app, Core looks up
+the workspace of its environment. `diagnose` needs only the Reader role, like the other reads.
+
+Sums, ranks, overlaps, and free address ranges are computed in code and not by the model. In a free log query, the
+query itself counts and ranks. A failed read comes back with the part of the error that says what to correct, so the next step can correct
 it. One question of this kind takes about 15 to 120 seconds and 14,000 to 135,000 model tokens. All of them count
 toward `hourly_token_cap` in [`llm-guardrails-policy.json`](../../../config/llm-guardrails-policy.json).
 

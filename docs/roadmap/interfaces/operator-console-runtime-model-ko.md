@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 28ceb6a66513782a4f9d47730974154de806db4e
+translation_source_sha: 7ca696e4ea804a2d5a2120f6bb2de14eedaf8871
 translation_revised: 2026-12-29
 ---
 
@@ -127,6 +127,8 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
 | `graph` | Azure Resource Graph 쿼리 하나 |
 | `get` | 리비전이나 할당량 같은 Azure Resource Manager 읽기 하나 |
 | `metrics`, `activity`, `cost`, `logs` | 순위를 매긴 측정값, 누가 무엇을 했는지, 비용 합계, 묶은 로그 줄 |
+| `query` | Log Analytics 작업 영역이나 Application Insights 리소스 한 곳에 모델이 쓴 KQL 쿼리 하나, 또는 그곳에서 데이터가 있는 테이블 목록 |
+| `diagnose` | 컨테이너 앱, App Service, Functions, AKS, API Management 리소스 하나에 Azure가 직접 실행하는 진단. 심각한 결과가 먼저 나옵니다 |
 | `health`, `access`, `expiry`, `unused`, `networks`, `group` | 자유 쿼리로는 답이 틀리거나 일부만 나온 곳을 위한 고정 조회 |
 
 `metrics`는 관찰 중인 한 유형의 리소스를 모두 읽어 순위를 매길 수 있습니다. `cost`는 이번 달을 지난달 같은 기간과 비교할
@@ -139,8 +141,13 @@ Azure는 한 ID의 로그 쿼리를 동시에 다섯 개만 실행하고, 작업
 영역을 여덟 개씩 나눠 동시에 최대 네 묶음만 묻고, 정기 로그 수집은 최대 세 개만 씁니다. 로그 서비스가 바빠서 실패한 조회는
 다음 단계에서 다시 할 수 있습니다.
 
-합계, 순위, 주소 겹침, 빈 주소 범위는 모델이 아니라 코드가 계산합니다. 자유 로그 쿼리는 할 수 없습니다. 조회가 실패하면
-오류 중 고칠 곳을 알려 주는 부분이 돌아오므로 다음 단계에서 고칠 수 있습니다. 이런 질문 하나에 약 15~120초와 모델 토큰
+자유 로그 쿼리는 관찰 중인 한 곳에만 보내고, 기간은 최대 30일, 결과는 최대 300행입니다. 다른 작업 영역이나 외부 주소로
+나가는 함수와 사람의 로그인, 메일, 계정을 담은 테이블은 고정된 코드(`fdai-domain-core`의 `log_query.rs`)가 거부합니다.
+로그 줄에 있는 비밀은 가립니다. 컨테이너 앱을 지정하면 Core가 그 환경의 작업 영역을 찾습니다. `diagnose`도 다른 조회처럼
+Reader 역할만 있으면 됩니다.
+
+합계, 순위, 주소 겹침, 빈 주소 범위는 모델이 아니라 코드가 계산합니다. 자유 로그 쿼리에서는 쿼리가 직접 세고 순위를 매깁니다.
+조회가 실패하면 오류 중 고칠 곳을 알려 주는 부분이 돌아오므로 다음 단계에서 고칠 수 있습니다. 이런 질문 하나에 약 15~120초와 모델 토큰
 1만 4천~13만 5천 개가 듭니다. 이 토큰은 모두 [`llm-guardrails-policy.json`](../../../config/llm-guardrails-policy.json)의
 `hourly_token_cap`에 포함됩니다.
 
