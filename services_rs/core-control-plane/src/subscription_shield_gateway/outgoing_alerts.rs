@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_contracts::subscription_security::{AttackPathSeverity, SecurityActivitySignal, SecurityAlertNotification};
-use fdai_domain_core::subscription_security_shield::ACCOUNT_ALERT_KEY_PREFIX;
+use fdai_domain_core::subscription_security_shield::{ACCOUNT_ALERT_KEY_PREFIX, ROUTE_POSTURE_DIGEST_DAILY};
 
 use crate::realtime_admin_alert_bridge::AdminAlertSignal;
 
@@ -118,6 +118,10 @@ pub(super) fn messages(
             Some((_, target)) if !point.starts_with("/subscriptions/") => target.clone(),
             _ => point,
         };
+        // Advice about a setting stays on the screen; nobody has to act on it at once.
+        if alert.route_name == ROUTE_POSTURE_DIGEST_DAILY && !events.contains_key(&group) {
+            continue;
+        }
         groups.entry(group).or_default().push(alert);
     }
 
@@ -318,6 +322,15 @@ mod tests {
         // The lines leave the read window, and the same person comes back later.
         assert_eq!(round(80, &[], "a"), 0, "no message that an attack ended");
         assert_eq!(round(82, &worse, "a"), 1);
+    }
+
+    #[test]
+    fn advice_about_a_setting_is_no_message_until_someone_acts_there() {
+        let mut advice = alert("AP-02", VM, AttackPathSeverity::Medium);
+        advice.route_name = String::from(ROUTE_POSTURE_DIGEST_DAILY);
+        let mut told = BTreeMap::new();
+        assert!(messages(&mut told, SUB, &[advice.clone()], &[], 0).is_empty());
+        assert_eq!(messages(&mut told, SUB, &[advice], &[act("a", VM)], MINUTE).len(), 1);
     }
 
     #[test]

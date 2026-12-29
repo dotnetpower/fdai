@@ -33,18 +33,20 @@ pub(super) fn evaluate_structural_and_temporal_signatures(
         // Only the gaps are named: a protection that was not collected counts as on, so the text
         // must not claim that it is.
         if !gaps_en.is_empty() {
+            // Hardly anyone locks a disk or a cluster. A missing lock is advice, not an emergency.
+            let only_unlocked = gaps_en == ["no CanNotDelete lock"];
             out.push(build_finding(
                 snapshot,
                 FindingSpec {
                     signature_id: "AP-02",
-                    severity: AttackPathSeverity::Critical,
+                    severity: if only_unlocked { AttackPathSeverity::Medium } else { AttackPathSeverity::Critical },
                     confidence_bps: 9800,
                     is_active_attack_chain: false,
                     is_canary_tripwire: false,
                     hop_node_ids: vec![node.node_id.clone()],
                     hop_relations: vec![SecurityRelation::CanDeleteOrPurge],
                     mitre_techniques: &["T1485", "T1490"],
-                    blast_radius_score: 95,
+                    blast_radius_score: if only_unlocked { 60 } else { 95 },
                     choke_point_node_id: node.node_id.clone(),
                     recommended_action_type: default_action_for_signature(
                         "AP-02",
