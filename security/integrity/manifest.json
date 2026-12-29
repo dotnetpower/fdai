@@ -120,7 +120,7 @@
     "console_rs/assets/js/shell/10-tail.js": "82c79f6a025fde5e929fe1304615e360739d21ec6eb51a16861ca8fd39efd2ab",
     "console_rs/assets/js/threat-map/01-geo-and-shaders.js": "d2d83d41dde1cc38be847aceee0957b4d8e109db8d89e468b70fb3f5794bf5fa",
     "console_rs/assets/js/threat-map/02-engine-and-ui.js": "6b9d7ceec6cc592123df250782a25998a41d6c711ef68956f981d588d1ccc691",
-    "console_rs/build.rs": "e973b6f8892addea86a2aa39aa9c4d84c4b37870fd2f4b085d396dad8a00049d",
+    "console_rs/build.rs": "caacff1ac18b10b6afdbbabefc33064dd85514d455a68a7c55d58f2566e9b2a2",
     "console_rs/src/access_gate.rs": "3e07882dabba2b500f664d3e62351b21d2c98f2627dd4523ec543971cb636f23",
     "console_rs/src/account_profile.rs": "bf55ba38cc1cd363eb6e7f9b6544b4e5338c785878c85c9e39efe6789049d2cc",
     "console_rs/src/assets.rs": "e63630f4b7c293621d2a17b65b7404e875098b6973ac0d8b70eaac57c0594d87",
@@ -1083,7 +1083,7 @@
     "crates/contracts/fdai-contracts/src/threat_pattern_ast.rs": "b6917cdae2f0ef1cee6bc6b96c1dd889c60df097fcaaaa5482bfcf7bab213fff",
     "crates/contracts/fdai-contracts/src/vuln_proof_contract.rs": "98ee3a48e4b38ad2696b8019f0518ce2376f0e0f3ed1266c5808299fb54a172a",
     "crates/contracts/fdai-contracts/src/xlsx_workbook.rs": "f79752bd90be00e240507ec5101c4810669c58a568ee00d906671f86d1d3d6c9",
-    "crates/contracts/fdai-contracts/tests/integration.rs": "173ad6f9496b2bf25aa7d90eabc0678993fdcc886f276d1088ba244e02597b43",
+    "crates/contracts/fdai-contracts/tests/integration.rs": "98eda636f212af291ebb9e5312881d417700198ad9e3936aebb45825c2e191fd",
     "crates/core/fdai-domain-core/Cargo.toml": "7e1d0c3acd4574ae464f134431f4a3778fa5a805bfd0edcb0895fa6747470ac4",
     "crates/core/fdai-domain-core/data/autonomy/verified_error_recipes.json": "0b7e116fd368ea5bb5d6bb7299acaa2ad36a31815fb77c1f948b7270cf7f7a0f",
     "crates/core/fdai-domain-core/src/adversarial_multimodel_debate_hot.rs": "90adeda16a2d18b9e03c5383d41a089d26ff6c1b66c3a3dcf83f7ff1d20edf26",
@@ -1586,7 +1586,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
     "tools_rs/fdai-xtask/tests/integration.rs": "7e23f7a1d6098877e56a2d8bd74314850c8f58818d3255aaecf769b5695ff60c"
   },
-  "generated_at": "2026-12-29T05:55:56Z",
+  "generated_at": "2026-12-29T06:05:17Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
