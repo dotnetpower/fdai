@@ -43,14 +43,14 @@ const BASIS_SQL: &str = "SELECT COALESCE(extract(epoch FROM now() - max(updated_
        AND lower(COALESCE(NULLIF(value->>'state', ''), 'open')) = 'open') \
   FROM ontology_resource WHERE object_type = 'Resource'";
 
-struct DeletedAlerts {
-    closable: Vec<Value>,
-    security: Vec<Value>,
+pub(super) struct DeletedAlerts {
+    pub(super) closable: Vec<Value>,
+    pub(super) security: Vec<Value>,
     inventory_read_at: String,
     open: i64,
 }
 
-async fn read_deleted_alerts(db: &DbHandle) -> Result<DeletedAlerts, &'static str> {
+pub(super) async fn read_deleted_alerts(db: &DbHandle) -> Result<DeletedAlerts, &'static str> {
     if !db.is_configured() {
         return Err("postgres_unconfigured");
     }

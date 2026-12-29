@@ -1443,7 +1443,7 @@
   "filter | Azure 구독 필터": "",
   "input | 대시보드 최근 관측 이벤트 검색": "",
   "link | 보안 의심 징후 알림 화면 열기": "",
-  "link | 장애 모두 보기": "",
+  "link | 장애 모두 보기": "moved: the incidents tab of the work list shows every open incident, and the menu opens the incident screen",
   "panel button | 닫기": "",
   "panel button | 상세 패널 닫기": "",
   "panel button | 이 항목 채팅으로 질문": "",

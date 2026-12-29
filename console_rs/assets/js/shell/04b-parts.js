@@ -567,6 +567,9 @@
         const memo = !isOpen() ? captureFocusReturn(trigger instanceof Element ? trigger : null) : lastDrawerTrigger;
         openDrawerFrom(seed, { userGesture: fromUser });
         lastDrawerTrigger = memo;
+        // The older drawer of a page writes the number of its incident here.
+        const note = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
+        if (note) note.textContent = "실측 상세";
         const ask = document.getElementById("fdaiDrawerAskChat");
         if (ask) {
           if (clean(opts.ask)) ask.dataset.askPrompt = clean(opts.ask);

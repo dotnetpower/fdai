@@ -4049,13 +4049,6 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
   font-size: 12.5px;
   line-height: 1.35;
 }
-.ov-dash-bento {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-  min-width: 0;
-}
 .ov-dash-advisor-slot {
   min-width: 0;
 }
