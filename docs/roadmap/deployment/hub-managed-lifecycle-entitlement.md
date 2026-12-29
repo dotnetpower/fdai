@@ -37,7 +37,7 @@ without redeployment. The public Release signing-key identifier is separate and 
 redeemed.
 
 The serial is a private enrollment code, not a Release public-key lookup or a license. Only
-serial issuers can read it. Redeem it over the independently trusted Hub origin with bounded attempts, and
+serial issuers can read it. It doesn't expire: it stays valid until it is redeemed or revoked. Redeem it over the independently trusted Hub origin with bounded attempts, and
 exchange it for a private installation credential. Bind redemption to one approved installation,
 Azure tenant and subscription. An exact retry is safe; a second installation or changed target
 cannot take over the binding. Do not send it on recurring update

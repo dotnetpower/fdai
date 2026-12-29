@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 0c7a3ec2acd9e12b2fdd5be207b42ea45091b6fc
+translation_source_sha: b9c931e6dd10265316a1b92ed6a4fd67436ba8fe
 translation_revised: 2026-12-23
 ---
 # Hub 관리형 사용권 연속성
@@ -39,7 +39,7 @@ Lifecycle Hub 설치기나 Console 설치기에 이 시리얼 하나만 입력�
 사용할 수 없습니다.
 
 시리얼은 비공개 등록 코드입니다. 공개 키 조회나 사용권을 대신하지 않습니다. 발급
-담당자만 볼 수 있습니다. 별도로 신뢰를 설정한 Hub 주소에 코드를 제출하면, Hub는 시도 횟수를
+담당자만 볼 수 있습니다. 시리얼은 만료되지 않으며, 등록하거나 폐기하기 전까지 사용할 수 있습니다. 별도로 신뢰를 설정한 Hub 주소에 코드를 제출하면, Hub는 시도 횟수를
 제한하고 코드 대신 비공개 설치 인증 정보를 발급합니다. 등록은 승인된 설치본 하나와 해당 Azure
 테넌트 및 구독에 연결합니다. 같은 요청은 안전하게 다시 보낼 수 있지만, 다른 설치본이나 대상이
 기존 연결을 가져갈 수는 없습니다. 정기 업데이트 확인,

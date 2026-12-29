@@ -41,6 +41,7 @@ async fn a_serial_is_issued_claimed_once_reported_and_revoked() {
     let registry = memory();
     issue(&registry, "ins-1").await.unwrap();
     let listed = registry.list(0).await.unwrap();
+    assert_eq!(listed[0]["expires_at"], Value::Null, "a serial does not expire");
     assert_eq!((&listed[0]["claimed_at"], &listed[0]["serial"]), (&Value::Null, &json!("ABCD-EFGH-JKLM-WXYZ")));
     assert_eq!(status(registry.claim("digest-unknown", &target("cred")).await), 401);
 
@@ -79,25 +80,6 @@ async fn a_serial_is_issued_claimed_once_reported_and_revoked() {
             entry("revoke", PERSON, "ins-1"),
         ]
     );
-}
-
-#[tokio::test]
-async fn an_expired_serial_is_refused_but_a_claimed_one_can_be_retried() {
-    let registry = memory();
-    issue(&registry, "ins-1").await.unwrap();
-    issue(&registry, "ins-2").await.unwrap();
-    registry.claim("digest-ins-1", &target("cred")).await.unwrap();
-    registry
-        .change(PERSON, |document, _| {
-            for row in document.installations.values_mut() {
-                row.expires_at = String::from("2020-01-01T00:00:00Z");
-            }
-            Ok((Value::Null, Some("observe"), String::new()))
-        })
-        .await
-        .unwrap();
-    registry.claim("digest-ins-1", &target("cred")).await.unwrap();
-    assert_eq!(status(registry.claim("digest-ins-2", &target("other")).await), 401);
 }
 
 #[test]

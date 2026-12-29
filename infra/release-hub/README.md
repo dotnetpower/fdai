@@ -111,8 +111,8 @@ The preview requires the configured HTTPS origin, Entra, and the people who may 
 them by Entra object ID in `operator_auth.serial_issuer_ids`, or in the
 `FDAI_CUSTOMER_REGISTRY_ISSUER_IDS` variable, which wins when both are set. A named person may issue,
 list and revoke serials when they are also in `operator_ids` or hold the Contributor or Owner app
-role. Nobody can issue while the list is empty. A serial expires
-after one day if unclaimed. The list shows it in full to the issuers; with PostgreSQL it appears once,
+role. Nobody can issue while the list is empty. A serial stays
+valid until it is redeemed or revoked. The list shows it in full to the issuers; with PostgreSQL it appears once,
 and the list retains only its suffix. An enrolled installation can send
 version and image-digest observations with its own credential and bound tenant and subscription.
 The history is attributed to that installation, not independently verified Azure ownership.

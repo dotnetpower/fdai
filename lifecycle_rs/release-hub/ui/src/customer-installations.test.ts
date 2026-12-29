@@ -115,7 +115,7 @@ describe("customer entitlement delivery", () => {
 
   it("accepts a list with the full serial and one from a Hub that keeps only its end", async () => {
     const row = {
-      installation_id: "ins-1", customer_name: "Example", label: "Test", serial_suffix: "WXYZ", issued_at: "t", expires_at: "t",
+      installation_id: "ins-1", customer_name: "Example", label: "Test", serial_suffix: "WXYZ", issued_at: "t", expires_at: null,
       claimed_at: null, revoked_at: null, tenant_id: null, subscription_id: null,
       release_version: null, image_digest: null, observed_at: null, received_at: null,
     };

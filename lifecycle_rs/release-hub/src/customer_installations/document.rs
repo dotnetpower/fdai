@@ -14,7 +14,6 @@ use std::time::Duration;
 use tokio::sync::Mutex;
 
 const FILE_NAME: &str = "customer-installations.json";
-const SERIAL_LIFETIME_SECS: u64 = 24 * 60 * 60;
 const MAX_INSTALLATIONS: usize = 5_000;
 /// Reported version changes kept for one installation; the oldest ones go first.
 const MAX_OBSERVATIONS: usize = 50;
@@ -37,7 +36,6 @@ struct Installation {
     serial: Option<String>,
     issued_by: String,
     issued_at: String,
-    expires_at: String,
     #[serde(default)]
     enrollment: Option<Enrollment>,
     #[serde(default)]
@@ -165,7 +163,8 @@ impl Installation {
         json!({
             "installation_id": self.installation_id, "customer_name": self.customer_name,
             "label": self.label, "serial": self.serial, "serial_suffix": self.serial_suffix, "issued_at": self.issued_at,
-            "expires_at": self.expires_at, "claimed_at": enrollment.map(|e| &e.claimed_at),
+            // A serial stays valid until someone revokes it.
+            "expires_at": Value::Null, "claimed_at": enrollment.map(|e| &e.claimed_at),
             "revoked_at": self.revoked_at, "tenant_id": enrollment.map(|e| &e.tenant_id),
             "subscription_id": enrollment.map(|e| &e.subscription_id),
             "release_version": latest.map(|o| &o.release_version),
@@ -235,9 +234,6 @@ impl Document {
             } else {
                 Err(refused())
             };
-        }
-        if row.expires_at.as_str() <= now {
-            return Err(refused());
         }
         if held_by.is_some() {
             return Err(CatalogError::new(409, "This installation credential already has a serial."));
@@ -347,8 +343,6 @@ impl DocumentRegistry {
             {
                 return Err(CatalogError::conflict("Generate the installation serial again."));
             }
-            let expires_at = format_unix_rfc3339(now_unix_secs().saturating_add(SERIAL_LIFETIME_SECS));
-            let answer = json!({"expires_at": expires_at});
             document.installations.insert(
                 String::from(new.installation_id),
                 Installation {
@@ -360,11 +354,10 @@ impl DocumentRegistry {
                     serial: Some(String::from(new.serial)),
                     issued_by: String::from(actor),
                     issued_at: String::from(now),
-                    expires_at,
                     ..Installation::default()
                 },
             );
-            Ok((answer, Some("issue"), String::from(new.installation_id)))
+            Ok((Value::Null, Some("issue"), String::from(new.installation_id)))
         })
         .await
     }

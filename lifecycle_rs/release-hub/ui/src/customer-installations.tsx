@@ -14,8 +14,8 @@ const maxCarrierBytes = 16_384;
 const deliveryPanelId = "customer-entitlement-delivery";
 
 const observationFields = ["release_version", "image_digest", "observed_at", "received_at"] as const;
-const installationFields = ["installation_id", "customer_name", "label", "serial_suffix", "issued_at", "expires_at"] as const;
-const nullableFields = ["claimed_at", "revoked_at", "tenant_id", "subscription_id", ...observationFields] as const;
+const installationFields = ["installation_id", "customer_name", "label", "serial_suffix", "issued_at"] as const;
+const nullableFields = ["expires_at", "claimed_at", "revoked_at", "tenant_id", "subscription_id", ...observationFields] as const;
 type TextFields<K extends string> = Record<K, string>;
 type Observation = TextFields<typeof observationFields[number]>;
 type Installation = TextFields<typeof installationFields[number]> & Record<typeof nullableFields[number], string | null> & { serial?: string | null };
@@ -77,11 +77,10 @@ export async function issueCustomerSerial(customer_name: string, label: string) 
     body: JSON.stringify({ customer_name, label }),
   });
   if (!isRecord(body) || typeof body.serial !== "string"
-      || !/^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$/.test(body.serial)
-      || typeof body.expires_at !== "string") {
+      || !/^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$/.test(body.serial)) {
     throw new Error("Invalid customer serial issuance response.");
   }
-  return { serial: body.serial, expiresAt: body.expires_at };
+  return { serial: body.serial };
 }
 
 function exactText(value: unknown, length: number, pattern: RegExp): value is string {
@@ -448,7 +447,7 @@ export function CustomerInstallations({
     </section>}
     {issued && <section aria-label={t("Issued serial", "발급한 시리얼")}>
       <div role="status" class="note">
-        <p>{t("Share privately before", "다음 시각 전에 비공개로 전달하세요:")} {date(issued.expiresAt)}</p>
+        <p>{t("Share it privately. It stays valid until you revoke it.", "비공개로 전달하세요. 폐기하기 전까지 계속 사용할 수 있습니다.")}</p>
         <code>{issued.serial}</code>{" "}
         <button type="button" onClick={() => {
           if (!navigator.clipboard) { setCopyState("failed"); return; }
@@ -470,7 +469,7 @@ export function CustomerInstallations({
           <th scope="row">{row.customer_name}<br />{row.label}</th>
           <td><code>{row.serial ?? `****-${row.serial_suffix}`}</code><br />{row.revoked_at ? t("Revoked", "폐기됨")
             : row.claimed_at ? t("Enrolled", "등록됨")
-              : Date.parse(row.expires_at) <= Date.now() ? t("Expired", "만료됨") : t("Unclaimed", "등록 전")}</td>
+              : row.expires_at !== null && Date.parse(row.expires_at) <= Date.now() ? t("Expired", "만료됨") : t("Unclaimed", "등록 전")}</td>
           <td>{row.tenant_id && row.subscription_id ? <>
             <div class="request-subscription">{t("Tenant:", "테넌트:")} {row.tenant_id}</div>
             <div class="request-subscription">{t("Subscription:", "구독:")} {row.subscription_id}</div>

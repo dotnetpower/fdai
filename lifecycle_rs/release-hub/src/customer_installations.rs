@@ -270,7 +270,7 @@ async fn issue(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Resp
             serial_digest: &serial_digest(&serial)?,
             serial_suffix: &serial[15..],
         };
-        let row = match registry {
+        match registry {
             Registry::Document(document) => document.issue(&new, &actor).await?,
             Registry::Postgres(cfg) => {
                 let (install, name, label) = (quote(&id), quote(new.customer_name), quote(new.label));
@@ -278,13 +278,13 @@ async fn issue(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Resp
                 let actor = uuid_sql(&actor);
                 record(query(cfg, &format!(
                     "INSERT INTO fdai_release_installation_serials
-                 (installation_id, customer_name, label, serial_digest, serial_suffix, issued_by)
-             VALUES ({install}, {name}, {label}, {digest}, {suffix}, {actor})
-             RETURNING jsonb_build_object('expires_at', expires_at)::text"
+                 (installation_id, customer_name, label, serial_digest, serial_suffix, issued_by, expires_at)
+             VALUES ({install}, {name}, {label}, {digest}, {suffix}, {actor}, 'infinity')
+             RETURNING jsonb_build_object('installation_id', installation_id)::text"
                 )).await?)?
             }
         };
-        Ok(json!({"installation_id": id, "serial": serial, "expires_at": row["expires_at"]}))
+        Ok(json!({"installation_id": id, "serial": serial}))
     }
     .await;
     respond(result, StatusCode::CREATED)
@@ -316,7 +316,7 @@ async fn list(
         record(query(cfg, &format!(
             "SELECT COALESCE(jsonb_agg(to_jsonb(page)), '[]')::text
              FROM (SELECT i.installation_id, i.customer_name, i.label, i.serial_suffix,
-                          i.issued_at, i.expires_at, i.claimed_at, i.revoked_at, i.tenant_id,
+                          i.issued_at, NULLIF(i.expires_at, 'infinity') AS expires_at, i.claimed_at, i.revoked_at, i.tenant_id,
                           i.subscription_id, latest.release_version, latest.image_digest,
                           latest.observed_at, latest.received_at
                    FROM fdai_release_installation_serials i
