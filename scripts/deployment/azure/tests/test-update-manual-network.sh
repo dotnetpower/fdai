@@ -102,10 +102,13 @@ MOCK_JOB_PUT_ERROR="$refused" MOCK_JOB_PUT_OK_AT=99 FDAI_ACA_RETRY_DELAY=0 run 1
 hasnt "login.microsoftonline.com"
 
 echo "[test] 12. An app whose new image Azure refused never changed, so nothing is sent again and the way back is complete"
-for refuse_error in "$refused" ""; do # Azure answers at once with a reason, or marks the app as failed later without one
+expired="Failed to provision revision for container app 'ca-custom-web'. Error details: Operation expired."
+for refuse_error in "$refused" "$expired" ""; do # Azure answers at once with a reason, or marks the app as failed later without one
   installed; rm -f "$STATE_DIR"/refused_*; : > "$MOCK_LOG"
   MOCK_REFUSE_APP=ca-custom-web MOCK_REFUSE_ERROR="$refuse_error" FDAI_AZ_RETRY_ATTEMPTS=1 run 1 --yes
   has "$named"
+  [[ -z "$refuse_error" ]] || grep -Fxq "ERROR: $refuse_error" "$OUT" || fail "the words of Azure are missing"
+  hasnt "| Running"
   has "ROLLBACK: console-v1 (ca-custom-web) never left revision rev-001 with custacr123.azurecr.io/fdai-console-v1:1.2.0; nothing to restore."
   has "ROLLBACK completed and verified."
   [[ "$(grep -c "^AZ: containerapp update .*-n ca-custom-web --image" "$MOCK_LOG")" -eq 1 ]] || fail "the app must not get its old image again"

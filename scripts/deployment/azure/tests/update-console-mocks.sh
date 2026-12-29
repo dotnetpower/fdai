@@ -241,6 +241,9 @@ case "$*" in
       if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
     done
     if [[ -e "$STATE_DIR/refused_${app}" ]]; then
+      if [[ -n "${MOCK_REFUSE_ERROR:-}" && ! -s "$STATE_DIR/refused_${app}" ]]; then
+        echo x > "$STATE_DIR/refused_${app}"; echo '{"provisioningState":"InProgress"}'; exit 0
+      fi
       jq -c --arg n "$app" '.[] | select(.name == $n) | .properties | .provisioningState = "Failed" | .latestRevisionName = "rev-001" | .runningStatus = "Running"' "$MOCK_ACA_LIST"
       exit 0
     fi
@@ -299,7 +302,7 @@ case "$*" in
     if [[ "${MOCK_REFUSE_APP:-}" == "$app" ]]; then
       touch "$STATE_DIR/refused_${app}"
       [[ -n "${MOCK_REFUSE_ERROR:-}" ]] || exit 0
-      echo "ERROR: ${MOCK_REFUSE_ERROR}" >&2
+      printf '| Running ..\r                \rERROR: %s\n' "${MOCK_REFUSE_ERROR}" >&2
       exit 1
     fi
     if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then

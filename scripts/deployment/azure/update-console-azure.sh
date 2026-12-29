@@ -634,9 +634,14 @@ verify_revision_traffic() {
 # app_never_changed <app> <revision> <image>: Azure refused the last change before it made a revision, so the app
 # runs the revision from before this run and still has its image. A change that is still in progress does not count.
 app_never_changed() {
-  local app="$1" rev="$2" img="$3" obs
+  local app="$1" rev="$2" img="$3" obs="" _
   [[ -n "$rev" ]] || return 1
-  obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null)" || return 1
+  # Azure can report the error a little before the app leaves its change.
+  for _ in $(seq 1 24); do
+    obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null)" || obs=""
+    jq -e '.provisioningState | . == "Failed" or . == "Canceled" or . == "Succeeded"' <<<"${obs:-null}" >/dev/null 2>&1 && break
+    sleep "${FDAI_ACA_READBACK_INTERVAL_SECS:-5}"
+  done
   jq -e --arg r "$rev" --arg i "$img" '(.provisioningState | . == "Failed" or . == "Canceled" or . == "Succeeded")
     and .latestRevisionName == $r and .latestReadyRevisionName == $r and ((.runningStatus // "Running") == "Running")
     and any(.template.containers[]?; .image == $i)' <<<"$obs" >/dev/null 2>&1 || return 1
@@ -2652,7 +2657,7 @@ record_db_restore_point() {
 # route to a firewall this is the usual cause, so name the address in words that the Lifecycle Hub lists.
 refused_pull_host() { # refused_pull_host <what Azure said>: prints the address, or fails for another cause
   [[ "$RUNTIME" == "aca" && -n "${MC_NET_HOP:-}" ]] || return 1
-  grep -qiE 'unable to pull image|required network access being blocked' <<<"$1" || return 1
+  grep -qiE 'unable to pull image|required network access being blocked|operation expired' <<<"$1" || return 1
   local host="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
   host="${host#https://}"
   printf '%s' "${host%%/*}"
@@ -3472,7 +3477,8 @@ for _i in "${!T_COMP[@]}"; do
   TEMP_FILES+=("$_set_err")
   if ! FDAI_AZ_ERR_FILE="$_set_err" set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img" "${_new_env[@]}"; then
     print_refused_pull "$(<"$_set_err")"
-    [[ ! -s "$_set_err" ]] || printf '%s\n' "$(head -c 900 "$_set_err")" >&2
+    # The Azure CLI writes a progress bar with carriage returns to the same stream.
+    tr '\r' '\n' < "$_set_err" | sed -nE 's/[[:space:]]+$//; /^(ERROR|[A-Z][A-Za-z ]+\()/p' | tail -n 5 | cut -c1-900 >&2
     echo "ERROR: failed to update ${T_KIND[$_i]} '${app}'." >&2
     rollback_updated_components
     exit 1
