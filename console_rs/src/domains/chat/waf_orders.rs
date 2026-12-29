@@ -22,10 +22,14 @@ const MAKE_GATEWAY: &str = "https://learn.microsoft.com/azure/web-application-fi
 
 /// Whether the order is about such a rule. Then the plan reads what stands in front of the servers and
 /// needs no look into Azure, because the executor reads the policy again before it changes anything.
-pub(super) fn claim(plan: &mut EvidencePlan) -> bool {
+///
+/// A smaller model can make the plan of a busy moment and leave this source out. An order that writes the
+/// number of a vulnerability can mean nothing else, so the number decides then.
+pub(super) fn claim(plan: &mut EvidencePlan, question: &str) -> bool {
     let action = plan.order.action.as_str();
     let reads_it = plan.lookups.iter().any(|lookup| lookup.source == SOURCE);
-    if plan.intent != "change_resource" || !([ADD, DEPLOY].contains(&action) || action.is_empty() && reads_it) {
+    let is_meant = [ADD, DEPLOY].contains(&action) || action.is_empty() && (reads_it || !written_numbers(question).is_empty());
+    if plan.intent != "change_resource" || !is_meant {
         return false;
     }
     if !reads_it {
@@ -39,9 +43,8 @@ pub(super) fn claim(plan: &mut EvidencePlan) -> bool {
     true
 }
 
-/// Takes the numbers that the question itself writes. A number is exact, so it wins over the reading of
-/// the model, and one without a reviewed rule is told instead of being replaced by another.
-pub(super) fn bind_numbers(plan: &mut EvidencePlan, question: &str) {
+/// The numbers of vulnerabilities in the question, in capital letters.
+fn written_numbers(question: &str) -> Vec<String> {
     let mut numbers: Vec<String> = Vec::new();
     for word in question.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
         let word = word.trim_matches('-').to_ascii_uppercase();
@@ -51,6 +54,13 @@ pub(super) fn bind_numbers(plan: &mut EvidencePlan, question: &str) {
             numbers.push(word);
         }
     }
+    numbers
+}
+
+/// Takes the numbers that the question itself writes. A number is exact, so it wins over the reading of
+/// the model, and one without a reviewed rule is told instead of being replaced by another.
+pub(super) fn bind_numbers(plan: &mut EvidencePlan, question: &str) {
+    let numbers = written_numbers(question);
     if numbers.is_empty() {
         return;
     }
@@ -658,11 +668,18 @@ mod tests {
             ..EvidencePlan::default()
         };
         let mut order = plan("change_resource", ADD, &["resource", PERMISSION]);
-        assert!(claim(&mut order) && !order.live);
+        assert!(claim(&mut order, "") && !order.live);
         assert_eq!(order.lookups.iter().map(|one| (one.source.as_str(), one.names.len())).collect::<Vec<_>>(), [("resource", 1), (SOURCE, 1)]);
-        assert!(claim(&mut plan("change_resource", "", &[SOURCE])));
-        assert!(!claim(&mut plan("answer", "", &[SOURCE])) && !claim(&mut plan("change_resource", "ops.start-vm", &[SOURCE])));
-        assert!(!claim(&mut plan("change_resource", "", &["resource"])));
+        assert!(claim(&mut plan("change_resource", "", &[SOURCE]), ""));
+        assert!(!claim(&mut plan("answer", "", &[SOURCE]), "") && !claim(&mut plan("change_resource", "ops.start-vm", &[SOURCE]), ""));
+        assert!(!claim(&mut plan("change_resource", "", &["resource"]), "방화벽 규칙을 추가해 줘"));
+        // A smaller model left the source out. The number in the question is enough.
+        let mut left_out = plan("change_resource", "", &["resource", PERMISSION]);
+        let question = "IIS 취약점 CVE-2026-105519를 패치 전까지 WAF로 막아줘";
+        assert!(claim(&mut left_out, question));
+        bind_numbers(&mut left_out, question);
+        assert_eq!((left_out.lookups[1].source.as_str(), left_out.lookups[1].kinds.as_slice()), (SOURCE, [String::from("CVE-2026-105519")].as_slice()));
+        assert!(!claim(&mut plan("answer", "", &["resource"]), question), "a question stays a question");
         let mut question = plan("answer", "", &[SOURCE, PERMISSION]);
         question.lookups[1].act = String::from(ADD);
         assert_eq!((asked_right(&mut question).as_deref(), question.lookups.len()), (Some(ADD), 1));

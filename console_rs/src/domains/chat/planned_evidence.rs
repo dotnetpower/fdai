@@ -247,7 +247,7 @@ pub(super) async fn plan_and_read(
         };
     read_asked_agents(&mut planned.plan, &req.asked_agents);
     change_judgment::judge_every_order(&mut planned.plan);
-    let firewall_order = waf_orders::claim(&mut planned.plan);
+    let firewall_order = waf_orders::claim(&mut planned.plan, &req.raw_prompt);
     waf_orders::bind_numbers(&mut planned.plan, &req.raw_prompt);
     let asked_right = if firewall_order { Some(planned.plan.order.action.clone()) } else { waf_orders::asked_right(&mut planned.plan) };
     // How the question was read is shown while the records are still being read.
