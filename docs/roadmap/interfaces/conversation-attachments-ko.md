@@ -1,7 +1,7 @@
 ---
 translation_of: conversation-attachments.md
-translation_source_sha: b53df905ef62a8d35521f0ca363bd84aece009ae
-translation_revised: 2026-12-26
+translation_source_sha: b94bf468a22cb6d10db77ad9ee7711b954d0743c
+translation_revised: 2026-12-29
 title: 대화 첨부파일
 ---
 # 대화 첨부파일
@@ -9,7 +9,7 @@ title: 대화 첨부파일
 이 문서는 Console, Slack, Teams 대화에 첨부하는 파일을 다룹니다. 지금 동작하는 것을 설명하고, 첨부 파일을
 관리되는 문서로 만드는 설계도 남겨 둡니다.
 
-> **현재 상태(2026-12-28 확인):** Console 채팅은 질문 하나를 위해 표 파일을 분석하거나 문서를 읽을 수 있습니다. 이 문서의
+> **현재 상태(2026-12-29 확인):** Console 채팅은 질문 하나를 위해 표 파일을 분석하거나 문서, 로그, 설정 파일, 코드를 읽을 수 있습니다. 이 문서의
 > 나머지에서 설명하는 관리되는 전달은 Rust 버전에 구현되지 않았습니다. Slack과 Teams 파일, 채팅의
 > `document_refs`, 질문에 넣는 이미지, 첨부 파일로 하는 소유권 인계가 여기에 해당합니다. 제거된 Python
 > 구현은 [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/conversation-attachments-ko.md)에서 볼 수 있습니다.
@@ -29,6 +29,7 @@ title: 대화 첨부파일
 |------|------|-----------|------|
 | Console 채팅의 표 분석 | implemented | `console_rs/src/domains/chat/chat_attachment_analyzer.rs`; `console_rs/src/domains/chat/chat_attachment_easm.rs`; `console_rs/src/domains/chat/chat_attachment_m365.rs` | `.csv`, `.xlsx`, `.json`, `.jsonl` 파일입니다. 파일은 저장하지 않습니다. |
 | Console 채팅의 문서 읽기 | implemented | `console_rs/src/domains/chat/chat_attachment_document.rs` | `.pdf`, `.docx`, `.pptx`, `.txt`, `.md` 파일입니다. 파일은 저장하지 않으며 스캔 문서는 읽지 못합니다. |
+| Console 채팅의 로그, 설정, 코드 읽기 | implemented | `console_rs/src/domains/chat/chat_attachment_log.rs`; `console_rs/src/domains/chat/planned_evidence.rs` | `.log`, `.yaml`, `.tf`, `.conf`, `.sql`, `.py` 같은 파일입니다. 파일은 저장하지 않습니다. `.json`과 `.jsonl` 로그는 아직 표로 읽습니다. |
 | Console 사이의 결과 공유 | implemented | `console_rs/src/repos/chat/shared_state.rs` | 암호화해 잠시만 둡니다. |
 | 문서의 글자 인식 | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | 올린 문서에 쓰며 채팅 첨부 파일에는 쓰지 않습니다. |
 | Slack 첨부 파일 | not-started | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack 채팅은 동작하지만 파일은 읽지 않습니다. |
@@ -61,6 +62,13 @@ Console 채팅에서 `POST /api/v1/chat/analyze-attachment`는 요청이 같은 
 - **문서:** 알려진 형식의 비밀 값을 지운 글을 답변 모델에 기록으로 보냅니다. 기록에 적용하는 규칙과 답변 확인을
   똑같이 적용하므로 문서는 자료일 뿐 지시가 아닙니다. 답변은 문서를 출처로 밝힙니다. 문서가 너무 길면 앞부분과
   질문에 나온 말이 많이 겹치는 쪽만 읽고, 일부만 읽었다고 답변에 적습니다.
+- **로그, 설정 파일, 코드:** 파일을 줄 단위로 읽습니다. 오류와 경고는 모델이 아니라 프로그램이 파일 전체에서 세고,
+  같은 메시지를 묶고, 시작과 끝 시각을 적습니다. 모델은 이 집계와 함께 질문과 오류에 가장 잘 맞는 줄을 줄 번호와
+  함께 받으며, 알려진 형식의 비밀 값은 먼저 지웁니다. 로그인 이름과 접속 주소가 있는 로그는 표와 같은 방식으로
+  처리합니다.
+
+파일에 대한 질문은 파일만으로 답합니다. 배포된 리소스가 아직 파일과 같은지처럼 질문이 파일 밖의 사실을 묻고
+저장된 기록에도 없을 때만 Azure를 조회합니다.
 
 질문은 파일을 받은 Console이 아닌 다른 Console에 도착할 수 있습니다. 그래서 결과는 최대 2분, 내려받을 보고서는
 15분이나 30분 동안 데이터베이스를 거칩니다. 이 행은 업로드 토큰에서 만든 키로 암호화합니다. 토큰은 올린 사람만
@@ -145,7 +153,7 @@ Rust 프로그램이 없으므로 꺼 두세요.
 ## 검증
 
 `console_rs/src/domains/chat/chat_attachment_analyzer.rs`, `chat_attachment_document.rs`,
-`console_rs/src/repos/chat/shared_state.rs`의 테스트와 그 옆의 테스트가 두 종류의 파일과 공유 결과를 다룹니다.
+`chat_attachment_log.rs`, `console_rs/src/repos/chat/shared_state.rs`의 테스트와 그 옆의 테스트가 모든 종류의 파일과 공유 결과를 다룹니다.
 2026-12-28에 데이터베이스 하나를 쓰는 로컬 Console 두 대에서, 한쪽이 받은 PDF, Word, PowerPoint 파일에 대한
 질문에 다른 쪽이 답하는 것을 확인했습니다. 관리되는 전달에 대한 테스트는 없습니다.
 

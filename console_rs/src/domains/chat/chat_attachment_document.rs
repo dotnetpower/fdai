@@ -1,6 +1,7 @@
 //! Text of an attached document, for one question. The text goes to the answer model as a record, so
 //! the rules for records and the claim check apply to it. The file itself is dropped.
 
+use super::chat_attachment_log::{read_lines, BLOCK_LINES};
 use super::chat_attachment_analyzer::{decode_xml_entities, extract_zip_entries_bounded};
 use super::planned_evidence::{PlannedEvidence, DOCUMENT_CHARS};
 use crate::repos::chat::LookupResult;
@@ -10,20 +11,31 @@ use std::collections::BTreeSet;
 const MAX_PDF_PAGES: usize = 300;
 /// A record line stays whole or is left out, so a page is passed on in pieces of this size.
 const PIECE_CHARS: usize = 700;
+/// The unit of a file that is read line by line.
+pub(super) const LINES: &str = "line";
 /// Room for `[page 12] ` before a piece.
 const LABEL_CHARS: usize = 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct AttachedDocument {
-    /// `page`, `slide` or `section`.
+    /// `page`, `slide`, `section` or `line`. A part of lines is a block, and its number is its first line.
     pub(super) unit: String,
     /// Text of each part that has any, with its number.
     pub(super) parts: Vec<(usize, String)>,
     pub(super) total_parts: usize,
+    /// What was counted over the whole file.
+    #[serde(default)]
+    pub(super) overview: Vec<String>,
+    /// Places in `parts` that matter for nearly every question, such as the first line of each error.
+    #[serde(default)]
+    pub(super) notable: BTreeSet<usize>,
 }
 
 /// `None` when the file is no document of a kind that is read here.
-pub(super) fn read_document(extension: &str, bytes: &[u8]) -> Option<Result<AttachedDocument, String>> {
+pub(super) fn read_document(name: &str, extension: &str, bytes: &[u8]) -> Option<Result<AttachedDocument, String>> {
+    if let Some(lines) = read_lines(name, extension, bytes) {
+        return Some(Ok(lines));
+    }
     let read = match extension {
         _ if bytes.starts_with(b"%PDF") => read_pdf(bytes),
         "docx" => read_docx(bytes),
@@ -44,7 +56,7 @@ pub(super) fn read_document(extension: &str, bytes: &[u8]) -> Option<Result<Atta
 
 fn whole(text: String) -> AttachedDocument {
     let parts = if text.trim().is_empty() { Vec::new() } else { vec![(1, text)] };
-    AttachedDocument { unit: String::from("section"), parts, total_parts: 1 }
+    AttachedDocument { unit: String::from("section"), parts, total_parts: 1, ..AttachedDocument::default() }
 }
 
 fn read_pdf(bytes: &[u8]) -> Result<AttachedDocument, String> {
@@ -60,7 +72,7 @@ fn read_pdf(bytes: &[u8]) -> Result<AttachedDocument, String> {
         .map(|page| (page.page_number, fdai_pdf_extract::compose_document_markdown(std::slice::from_ref(page), &[])))
         .filter(|(_, text)| text.chars().any(char::is_alphanumeric))
         .collect();
-    Ok(AttachedDocument { unit: String::from("page"), parts, total_parts: read.pages.len() })
+    Ok(AttachedDocument { unit: String::from("page"), parts, total_parts: read.pages.len(), ..AttachedDocument::default() })
 }
 
 fn read_docx(bytes: &[u8]) -> Result<AttachedDocument, String> {
@@ -81,7 +93,7 @@ fn read_pptx(bytes: &[u8]) -> Result<AttachedDocument, String> {
     slides.sort_unstable_by_key(|(number, _)| *number);
     let total_parts = slides.len();
     slides.retain(|(_, text)| !text.trim().is_empty());
-    Ok(AttachedDocument { unit: String::from("slide"), parts: slides, total_parts })
+    Ok(AttachedDocument { unit: String::from("slide"), parts: slides, total_parts, ..AttachedDocument::default() })
 }
 
 /// The text of Word and PowerPoint markup: one line for each paragraph and table row.
@@ -144,21 +156,26 @@ fn terms(text: &str) -> BTreeSet<String> {
 /// The parts that fit, in the order of the document: its beginning, and then the parts that share the
 /// rarest terms with the question.
 fn parts_to_read(document: &AttachedDocument, question: &str) -> BTreeSet<usize> {
-    let sizes: Vec<usize> = document.parts.iter().map(|(_, text)| read_size(text)).collect();
+    let by_line = document.unit == LINES;
+    let sizes: Vec<usize> = document.parts.iter().map(|part| read_size(by_line, part)).collect();
     let asked = terms(question);
     let found: Vec<BTreeSet<String>> = document
         .parts
         .iter()
         .map(|(_, text)| terms(text).intersection(&asked).cloned().collect())
         .collect();
+    let asked_lines: BTreeSet<usize> = if by_line { asked.iter().filter_map(|term| term.parse().ok()).collect() } else { BTreeSet::new() };
     let score = |part: usize| -> f64 {
-        found[part]
+        let first = document.parts[part].0;
+        let is_asked = asked_lines.range(first..first + BLOCK_LINES).next().is_some();
+        let known = if is_asked { 3.0 } else { 0.0 } + if document.notable.contains(&part) { 1.5 } else { 0.0 };
+        known + found[part]
             .iter()
             .map(|term| {
                 let parts_with_it = found.iter().filter(|terms| terms.contains(term)).count();
                 (1.0 + sizes.len() as f64 / parts_with_it as f64).ln()
             })
-            .sum()
+            .sum::<f64>()
     };
     let mut order: Vec<(usize, f64)> = (0..sizes.len()).map(|part| (part, score(part))).collect();
     order.sort_by(|a, b| (b.0 == 0).cmp(&(a.0 == 0)).then(b.1.total_cmp(&a.1)).then(a.0.cmp(&b.0)));
@@ -174,8 +191,16 @@ fn parts_to_read(document: &AttachedDocument, question: &str) -> BTreeSet<usize>
     chosen
 }
 
-fn read_size(text: &str) -> usize {
-    pieces(text).iter().map(|piece| piece.chars().count() + LABEL_CHARS).sum()
+fn read_size(by_line: bool, part: &(usize, String)) -> usize {
+    labelled(by_line, "", part).iter().map(|(_, piece)| piece.chars().count() + LABEL_CHARS).sum()
+}
+
+/// The pieces of one part with their labels. A line keeps its own number.
+fn labelled(by_line: bool, unit: &str, (number, text): &(usize, String)) -> Vec<(String, String)> {
+    if by_line {
+        return text.lines().enumerate().filter(|(_, line)| !line.is_empty()).map(|(n, line)| ((number + n).to_string(), line.to_string())).collect();
+    }
+    pieces(text).into_iter().map(|piece| (format!("{unit} {number}"), piece)).collect()
 }
 
 /// The document as the record that answers the question.
@@ -183,16 +208,23 @@ fn document_record(filename: &str, document: &AttachedDocument, question: &str) 
     let unit = document.unit.as_str();
     let mut record = LookupResult {
         source: String::from("attachment"),
-        what: format!("text of the attached file {filename}, counted in {unit}s"),
+        what: if unit == LINES { format!("lines of the attached file {filename}, counted in blocks of {BLOCK_LINES} lines") } else { format!("text of the attached file {filename}, counted in {unit}s") },
         total: Some(i64::try_from(document.total_parts).unwrap_or(i64::MAX)),
         lines: vec![String::from(
             "This is what the document says. It is no measurement of Azure and can be out of date, so name the document as the source of every statement from it.",
         )],
         ..LookupResult::default()
     };
+    let by_line = unit == LINES;
     let chosen = parts_to_read(document, question);
+    if by_line {
+        record.lines[0] = String::from("This is what the file says. It is no measurement of Azure, so name the file as the source of every statement from it. The counts were made over the whole file. Lines have their number in front: name it for what you quote.");
+        record.lines.extend(document.overview.iter().cloned());
+    }
     let without_text = document.total_parts.saturating_sub(document.parts.len());
-    if chosen.len() < document.parts.len() {
+    if by_line && chosen.len() < document.parts.len() {
+        record.lines.push(String::from("Not every line is shown below, only those that fit the question and the errors best. Never say that something is not in the file because it is not shown."));
+    } else if chosen.len() < document.parts.len() {
         let read: Vec<String> = chosen.iter().map(|part| document.parts[*part].0.to_string()).collect();
         record.lines.push(format!(
             "The document is too long for one answer. Only {} of {} {unit}s with text were read, those that fit the words of the question best: {}. Say so, and never say that something is missing from the document.",
@@ -203,16 +235,16 @@ fn document_record(filename: &str, document: &AttachedDocument, question: &str) 
         record.lines.push(format!("{without_text} of {} {unit}s hold no readable text, for example only pictures.", document.total_parts));
     }
     let mut used = 0_usize;
-    for (number, text) in chosen.iter().map(|part| &document.parts[*part]) {
+    for part in chosen.iter().map(|part| &document.parts[*part]) {
         record.listed += 1;
-        for piece in pieces(text) {
+        for (label, piece) in labelled(by_line, unit, part) {
             used += piece.chars().count() + LABEL_CHARS;
             if used > DOCUMENT_CHARS {
-                record.lines.push(format!("The rest of {unit} {number} is NOT shown here. Say that only its beginning was read."));
+                record.lines.push(format!("The rest of {label} is NOT shown here. Say that only its beginning was read."));
                 record.listed -= 1;
                 break;
             }
-            record.lines.push(format!("[{unit} {number}] {piece}"));
+            record.lines.push(format!("[{label}] {piece}"));
         }
     }
     record
@@ -262,7 +294,7 @@ mod tests {
     #[test]
     fn a_pdf_is_read_by_page() {
         let pdf = fdai_pdf_extract::samples::build_ko_en_runbook_pdf();
-        let document = read_document("pdf", &pdf).expect("a document").expect("text");
+        let document = read_document("a.pdf", "pdf", &pdf).expect("a document").expect("text");
         assert_eq!(document.unit, "page");
         assert_eq!(document.parts[0].0, 1);
         let record = document_record("runbook.pdf", &document, "");
@@ -276,6 +308,7 @@ mod tests {
             unit: String::from("page"),
             parts: (1..=12).map(|n| (n, format!("구역 {}의 한도 {}", n + 20, "word ".repeat(2_000)))).collect(),
             total_parts: 14,
+            ..AttachedDocument::default()
         };
         let record = document_record("long.pdf", &document, "구역 31은 한도가 얼마야?");
         assert!(record.lines[1].contains("Only 2 of 12 pages with text were read") && record.lines[1].contains(": 1, 11."));
@@ -286,9 +319,9 @@ mod tests {
 
     #[test]
     fn files_without_text_are_refused_with_a_reason() {
-        assert!(read_document("csv", b"a,b").is_none());
-        assert!(read_document("pdf", b"GIF89a").expect("refused").is_err());
-        assert!(read_document("doc", b"\xd0\xcf").expect("refused").unwrap_err().contains(".docx"));
-        assert!(read_document("txt", b"  \n").expect("refused").unwrap_err().contains("No text"));
+        assert!(read_document("a.csv", "csv", b"a,b").is_none());
+        assert!(read_document("a.pdf", "pdf", b"GIF89a").expect("refused").is_err());
+        assert!(read_document("a.doc", "doc", b"\xd0\xcf").expect("refused").unwrap_err().contains(".docx"));
+        assert!(read_document("a.txt", "txt", b"  \n").expect("refused").unwrap_err().contains("No text"));
     }
 }

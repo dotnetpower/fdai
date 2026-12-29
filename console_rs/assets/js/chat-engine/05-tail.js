@@ -956,7 +956,7 @@
       const e = new Error(`attachment_http_${resp.status}`);
       e.publicMessage =
         (data && data.error && data.error.message) ||
-        tUi("첨부 파일을 읽지 못했습니다 (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl 지원).", "The attached file could not be read (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl supported).");
+        tUi("첨부 파일을 읽지 못했습니다 (문서 .pdf .docx .pptx .txt .md, 표 .csv .xlsx .json .jsonl, 로그 .log, 설정 파일과 코드 지원).", "The attached file could not be read (documents .pdf .docx .pptx .txt .md, tables .csv .xlsx .json .jsonl, logs .log, settings and code are supported).");
       throw e;
     }
     return data;

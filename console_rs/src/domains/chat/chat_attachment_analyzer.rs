@@ -1181,7 +1181,7 @@ pub(super) fn analyze_ephemeral_attachment(
         .map(str::to_ascii_lowercase)
         .unwrap_or_default();
 
-    if let Some(read) = read_document(&ext, bytes) {
+    if let Some(read) = read_document(&safe_name, &ext, bytes) {
         let document = read?;
         return Ok(ChatAttachmentAnalysis {
             filename: safe_name,

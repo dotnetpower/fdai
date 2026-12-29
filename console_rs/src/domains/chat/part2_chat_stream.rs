@@ -265,7 +265,10 @@ pub(super) async fn api_chat_stream(
             if tx.send(make_sse_event("status", &label)).await.is_err() {
                 return;
             }
-            let planned = read_with_document(&state_bg, &req, attached, document).await;
+            let planned = tokio::select! {
+                _ = tx.closed() => return,
+                planned = read_with_document(&state_bg, &auth, &req, &hist_ctx.messages, Some(&tx), attached, document) => planned,
+            };
             let ms = planned.read_ms;
             (None, AutonomousToolBundle::default(), None, None, None, Some(planned), Some(ms))
         } else if should_query_db || wants_plan {

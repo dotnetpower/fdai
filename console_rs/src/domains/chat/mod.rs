@@ -212,6 +212,7 @@ mod change_judgment;
 mod asked_agents;
 mod chat_attachment_cli_summary;
 mod chat_attachment_document;
+mod chat_attachment_log;
 pub mod chat_attachment_easm;
 mod chat_attachment_m365;
 #[allow(unused_imports)]
