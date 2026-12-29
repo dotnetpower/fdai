@@ -1769,7 +1769,7 @@ pub(crate) mod tests {
         let sel = validate_bootstrap_matrix(rt, db, "production", "koreacentral").unwrap();
         let naming = NamingConvention {
             mode: String::from("custom"),
-            org_code: String::from("hictest"),
+            org_code: String::from("contoso"),
             system_code: String::from("fdai"),
             env_code: String::from("prd"),
             ..NamingConvention::default()
@@ -1788,11 +1788,11 @@ pub(crate) mod tests {
             runtime_platform: rt,
             database_placement: db,
             region: "koreacentral",
-            resource_group: "hictest-fdai-rg-prd",
+            resource_group: "contoso-fdai-rg-prd",
             network_access_mode: net_mode,
             private_dns_mode: "auto",
             private_dns_rg: None,
-            vnet_name: Some("hictest-fdai-vnet-prd"),
+            vnet_name: Some("contoso-fdai-vnet-prd"),
             vnet_cidr: cidr,
             console_allowed_cidrs: egress.accepts_allowed_cidrs(net_mode).then_some("203.0.113.0/24"),
             egress,
@@ -1838,7 +1838,7 @@ pub(crate) mod tests {
         for (rt, db) in [("container-apps", "postgres-aca"), ("aks", "postgres-aks"), ("aks", "postgres-flex")] {
             for mode in ["public", "private-backends", "full-private"] {
                 let m = make_manifest("console", rt, db, mode, None, None);
-                assert_eq!(m["resource_names"]["key_vault"], "hictest-fdai-kv-prd");
+                assert_eq!(m["resource_names"]["key_vault"], "contoso-fdai-kv-prd");
                 assert_eq!(m["edition"], "lite-observe-alert");
                 assert_eq!(m["read_access"]["observe_scope"], "management-group");
                 let endpoint = m["private_endpoints"].as_array().unwrap().iter().find(|p| p["key"] == "pe_key_vault");
@@ -1849,10 +1849,10 @@ pub(crate) mod tests {
                     assert_eq!(rule("key-vault-public").unwrap()["service_tag"], "AzureKeyVault");
                 } else {
                     let endpoint = endpoint.unwrap();
-                    assert_eq!(endpoint["pe_name"], "hictest-fdai-pep-kv-prd");
+                    assert_eq!(endpoint["pe_name"], "contoso-fdai-pep-kv-prd");
                     assert_eq!(endpoint["group_id"], "vault");
                     assert_eq!(endpoint["dns_zone"], "privatelink.vaultcore.azure.net");
-                    assert_eq!(endpoint["fqdns"], json!(["hictest-fdai-kv-prd.vault.azure.net"]));
+                    assert_eq!(endpoint["fqdns"], json!(["contoso-fdai-kv-prd.vault.azure.net"]));
                     assert!(rule("pe-key-vault").is_some() && rule("key-vault-public").is_none());
                 }
                 let entra = rule("runtime-entra-oidc").unwrap()["fqdns"].to_string();
@@ -1887,7 +1887,7 @@ pub(crate) mod tests {
     #[test]
     fn post_deploy_actuals_merge_resolves_observed_ips_and_fqdns() {
         let raw_out = r#"some log
-FDAI_NETWORK_ACTUALS_JSON={"console_fqdn":"hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io","aca_static_ip":"10.20.0.12","vnet_cidr":"10.20.0.0/24","private_endpoints":{"pe_acr":{"ips":["10.20.0.68","10.20.0.69"],"fqdns":["hictestfdaiprdacr.azurecr.io","hictestfdaiprdacr.koreacentral.data.azurecr.io"]},"pe_key_vault":{"ips":["10.20.0.70"],"fqdns":["hictest-fdai-kv-prd.vault.azure.net"]}}}
+FDAI_NETWORK_ACTUALS_JSON={"console_fqdn":"contoso-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io","aca_static_ip":"10.20.0.12","vnet_cidr":"10.20.0.0/24","private_endpoints":{"pe_acr":{"ips":["10.20.0.68","10.20.0.69"],"fqdns":["contosofdaiprdacr.azurecr.io","contosofdaiprdacr.koreacentral.data.azurecr.io"]},"pe_key_vault":{"ips":["10.20.0.70"],"fqdns":["contoso-fdai-kv-prd.vault.azure.net"]}}}
 READY"#;
         let actuals = extract_network_actuals(raw_out).expect("actuals parsed");
         let m = make_manifest("console", "container-apps", "postgres-aca", "full-private", Some("10.20.0.0/24"), Some(&actuals));
@@ -1896,7 +1896,7 @@ READY"#;
         let inbound = m["rules"].as_array().unwrap().iter().find(|r| r["id"] == "console-inbound-https").unwrap();
         assert_eq!(inbound["resolution"], "observed");
         assert_eq!(inbound["ip_or_cidr"], "10.20.0.12");
-        assert_eq!(inbound["fqdns"][0], "hictest-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io");
+        assert_eq!(inbound["fqdns"][0], "contoso-fdai-ca-con.salmon-1234.koreacentral.azurecontainerapps.io");
         let pe_acr = m["private_endpoints"].as_array().unwrap().iter().find(|p| p["key"] == "pe_acr").unwrap();
         assert_eq!(pe_acr["assigned_ips"], json!(["10.20.0.68", "10.20.0.69"]));
         let pe_kv = m["private_endpoints"].as_array().unwrap().iter().find(|p| p["key"] == "pe_key_vault").unwrap();

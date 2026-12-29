@@ -731,7 +731,7 @@ fn classify_bootstrap_failure_maps_aca_unable_to_pull_image_without_quota_false_
     let log = "\
 [deploy-console-azure] Creating Azure Files share (az storage share-rm create --quota 32 --enabled-protocols SMB)\n\
 [deploy-console-azure] Applying Log Analytics daily cap (--law-daily-quota-gb 1)\n\
-ERROR: Bad Request({\"error\":{\"code\":\"InvalidParameterValueInContainerTemplate\",\"message\":\"Field 'template.containers.hictest2-fdai-caj-mig-poc.image' is invalid with details: 'Invalid value: \\\"hictest2fdaipocacr.azurecr.io/fdai-pg-migrator:0.5.6\\\": unable to pull image using Managed identity /subscriptions/s/resourcegroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-console for registry hictest2fdaipocacr.azurecr.io';.\"}})";
+ERROR: Bad Request({\"error\":{\"code\":\"InvalidParameterValueInContainerTemplate\",\"message\":\"Field 'template.containers.contoso2-fdai-caj-mig-poc.image' is invalid with details: 'Invalid value: \\\"contoso2fdaipocacr.azurecr.io/fdai-pg-migrator:0.5.6\\\": unable to pull image using Managed identity /subscriptions/s/resourcegroups/rg/providers/Microsoft.ManagedIdentity/userAssignedIdentities/id-console for registry contoso2fdaipocacr.azurecr.io';.\"}})";
     let diag = classify_bootstrap_failure(log);
     assert_eq!(diag.category, "acr_pull_rbac_propagation");
     assert!(diag.retryable);

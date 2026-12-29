@@ -10,13 +10,13 @@ fn parse_aca_discovery_json_extracts_workloads_console_url_and_digest_version() 
 
     let raw = json!([
         {
-            "name": "hictest2-fdai-ca-web-poc",
-            "resourceGroup": "hictest2-fdai-rg-poc",
+            "name": "contoso2-fdai-ca-web-poc",
+            "resourceGroup": "contoso2-fdai-rg-poc",
             "location": "Korea Central",
             "properties": {
-                "latestReadyRevisionName": "hictest2-fdai-ca-web-poc--0000002",
+                "latestReadyRevisionName": "contoso2-fdai-ca-web-poc--0000002",
                 "configuration": {
-                    "ingress": { "fqdn": "hictest2-fdai-ca-web-poc.jollywave.koreacentral.azurecontainerapps.io" }
+                    "ingress": { "fqdn": "contoso2-fdai-ca-web-poc.example.koreacentral.azurecontainerapps.io" }
                 },
                 "template": {
                     "containers": [{ "image": format!("crtest.azurecr.io/fdai-console-v1@{digest_console}") }]
@@ -24,11 +24,11 @@ fn parse_aca_discovery_json_extracts_workloads_console_url_and_digest_version() 
             }
         },
         {
-            "name": "hictest2-fdai-ca-ops-poc",
-            "resourceGroup": "hictest2-fdai-rg-poc",
+            "name": "contoso2-fdai-ca-ops-poc",
+            "resourceGroup": "contoso2-fdai-rg-poc",
             "location": "Korea Central",
             "properties": {
-                "latestReadyRevisionName": "hictest2-fdai-ca-ops-poc--0000002",
+                "latestReadyRevisionName": "contoso2-fdai-ca-ops-poc--0000002",
                 "template": {
                     "containers": [{ "image": format!("crtest.azurecr.io/fdai-operator-service@{digest_op}") }]
                 }
@@ -50,13 +50,13 @@ fn parse_aca_discovery_json_extracts_workloads_console_url_and_digest_version() 
     let items = parse_aca_discovery_json(&raw, "11111111-2222-3333-4444-555555555555", &digest_map);
     assert_eq!(items.len(), 1);
     let rec = &items[0];
-    assert_eq!(rec.resource_group, "hictest2-fdai-rg-poc");
+    assert_eq!(rec.resource_group, "contoso2-fdai-rg-poc");
     assert_eq!(rec.region, "koreacentral");
     assert_eq!(rec.runtime, "aca");
     assert_eq!(rec.current_release.as_deref(), Some("0.5.6"));
     assert_eq!(
         rec.console_url.as_deref(),
-        Some("https://hictest2-fdai-ca-web-poc.jollywave.koreacentral.azurecontainerapps.io")
+        Some("https://contoso2-fdai-ca-web-poc.example.koreacentral.azurecontainerapps.io")
     );
     assert_eq!(rec.workloads.len(), 2);
     assert_eq!(rec.workloads[0].component, "operator-service");
@@ -66,7 +66,7 @@ fn parse_aca_discovery_json_extracts_workloads_console_url_and_digest_version() 
 #[test]
 fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() -> Result<(), String> {
     let req = AzureDirectUpdateRequest {
-        resource_group: String::from("hictest2-fdai-rg-poc"),
+        resource_group: String::from("contoso2-fdai-rg-poc"),
         subscription_id: Some(String::from("11111111-2222-3333-4444-555555555555")),
         runtime: Some(String::from("aca")),
         channel: Some(String::from("RELEASE")),
@@ -298,7 +298,7 @@ fn record_bootstrap_completion_persists_direct_installation_without_faking_agent
     let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
     record_bootstrap_completion(
         &hub,
-        "hictest2-fdai-rg-poc",
+        "contoso2-fdai-rg-poc",
         "11111111-2222-3333-4444-555555555555",
         "koreacentral",
         "container-apps",
@@ -306,7 +306,7 @@ fn record_bootstrap_completion_persists_direct_installation_without_faking_agent
         "lite-observe-alert",
         Some("v0.5.6"),
         Some("RELEASE"),
-        Some("https://hictest2-fdai-ca-web-poc.example.azurecontainerapps.io/"),
+        Some("https://contoso2-fdai-ca-web-poc.example.azurecontainerapps.io/"),
     );
 
     let guard = hub.data.read().map_err(|_| "state_lock_poisoned")?;
@@ -316,14 +316,14 @@ fn record_bootstrap_completion_persists_direct_installation_without_faking_agent
     );
     let rec = guard
         .azure_direct_installations
-        .get("11111111-2222-3333-4444-555555555555/hictest2-fdai-rg-poc")
+        .get("11111111-2222-3333-4444-555555555555/contoso2-fdai-rg-poc")
         .ok_or("direct_installation_not_recorded")?;
     assert_eq!(rec.runtime, "aca");
     assert_eq!(rec.current_release.as_deref(), Some("0.5.6"));
     assert_eq!(rec.edition.as_deref(), Some("lite-observe-alert"));
     assert_eq!(
         rec.console_url.as_deref(),
-        Some("https://hictest2-fdai-ca-web-poc.example.azurecontainerapps.io")
+        Some("https://contoso2-fdai-ca-web-poc.example.azurecontainerapps.io")
     );
     Ok(())
 }

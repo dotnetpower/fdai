@@ -15,7 +15,7 @@ import {
 import type { ReviewedDryRun } from "./azure-update-reviewed";
 
 const form: DirectUpdateForm = {
-  resourceGroup: " hictest2-fdai-rg-poc ",
+  resourceGroup: " contoso2-fdai-rg-poc ",
   subscriptionId: "sub-1",
   runtime: "auto",
   channel: "RELEASE",
@@ -34,7 +34,7 @@ function job(overrides: Partial<AzureDirectUpdateJob> = {}): AzureDirectUpdateJo
     stage_index: 7,
     stage_total: 7,
     dry_run: true,
-    resource_group: "hictest2-fdai-rg-poc",
+    resource_group: "contoso2-fdai-rg-poc",
     subscription_id: "sub-1",
     runtime: "aca",
     channel: "RELEASE",
@@ -86,7 +86,7 @@ describe("Azure direct update gating", () => {
     const ok = job();
     const live = buildLiveRequestFromDryRun(ok, reviewedFor(ok));
     expect(live).toEqual({
-      resource_group: "hictest2-fdai-rg-poc",
+      resource_group: "contoso2-fdai-rg-poc",
       subscription_id: "sub-1",
       runtime: "aca",
       channel: "RELEASE",

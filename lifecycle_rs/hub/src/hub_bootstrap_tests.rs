@@ -1171,7 +1171,7 @@ async fn custom_naming_stays_consistent_across_status_review_and_preflight_with_
                 "region": "koreacentral",
                 "naming": {
                     "mode": "custom",
-                    "org_code": "hictest",
+                    "org_code": "contoso",
                     "system_code": "fdai",
                     "env_code": "prd"
                 }
@@ -1180,11 +1180,11 @@ async fn custom_naming_stays_consistent_across_status_review_and_preflight_with_
     )
     .await;
     assert_eq!(inst_code, StatusCode::OK);
-    assert_eq!(inst_json["guided_profile"]["resource_group"], "hictest-fdai-rg-prd");
+    assert_eq!(inst_json["guided_profile"]["resource_group"], "contoso-fdai-rg-prd");
     assert_eq!(inst_json["guided_profile"]["resource_group_mode"], "custom");
     assert_eq!(inst_json["guided_profile"]["resource_group_generated"], true);
     assert_eq!(inst_json["guided_profile"]["vnet_name_mode"], "custom");
-    assert_eq!(inst_json["review"]["target"]["resource_group"], "hictest-fdai-rg-prd");
+    assert_eq!(inst_json["review"]["target"]["resource_group"], "contoso-fdai-rg-prd");
     assert_eq!(inst_json["review"]["target"]["resource_group_mode"], "custom");
 
     let (pf_code, pf_json) = send("GET", "/setup/api/preflight", vec![], None).await;
@@ -1192,8 +1192,8 @@ async fn custom_naming_stays_consistent_across_status_review_and_preflight_with_
     assert_eq!(pf_json["ready_for_plan"], true);
     let checks = pf_json["checks"].as_array().unwrap();
     let rg_chk = checks.iter().find(|c| c["id"] == "target-resource-group").unwrap();
-    assert!(rg_chk["detail"].as_str().unwrap().contains("hictest-fdai-rg-prd"));
-    assert!(rg_chk["detail_ko"].as_str().unwrap().contains("hictest-fdai-rg-prd"));
+    assert!(rg_chk["detail"].as_str().unwrap().contains("contoso-fdai-rg-prd"));
+    assert!(rg_chk["detail_ko"].as_str().unwrap().contains("contoso-fdai-rg-prd"));
     assert!(checks.iter().all(|c| c["detail_ko"].as_str().is_some_and(|s| !s.is_empty())));
 
     let tc_meta = pf_json["toolchain_meta"].as_array().unwrap();
