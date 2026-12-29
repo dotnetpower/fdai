@@ -9,18 +9,14 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     ActivityLogCoverageReport, ActivityLogCoverageState, ActivityLogDirectReadStatus,
     ActivityLogSubscriptionCoverage, MandatoryArmEvent, MandatoryEvaluationStatus,
-    MandatoryMonitoringReport, AZURE_ACTIVITY_DEPENDENT_CONTROLS, REQ_READ_FROM_RESOURCE,
+    MandatoryMonitoringReport, AZURE_ACTIVITY_DEPENDENT_CONTROLS,
 };
 
 use crate::azure_inventory_observer::parse_saved_azure_scope_specs;
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
-use fdai_http_runtime::serde_json::Value;
-use futures_util::stream::{self, StreamExt as _};
 
 use super::activity_log_direct::{DirectActivityRead, DirectReadState, DirectReadTarget};
 use super::collectors::MAX_COVERAGE_SUBSCRIPTIONS;
-use super::lanes::{bounded, LaneRun, ARM_CONCURRENCY};
-use super::telemetry_source::MandatoryTelemetrySource;
 use super::{arm_event_key, current_unix_ms, MandatoryMonitoringObserverState};
 
 const SCOPE_TTL_MS: i64 = 5 * 60 * 1_000;
@@ -177,7 +173,6 @@ impl MandatoryMonitoringObserverState {
             status: ActivityLogDirectReadStatus {
                 subscriptions_total: read.subscriptions.len(),
                 subscriptions_ok: read.complete_count(),
-                // The next window starts from here, so one unread subscription keeps the old value.
                 last_success_ms: if read.all_complete() { Some(now_ms) } else { prev_success },
                 last_error: read.first_error(),
             },
@@ -314,79 +309,4 @@ pub(crate) fn has_request_details(ev: &MandatoryArmEvent) -> bool {
         || ev.allow_basic_auth.is_some()
         || ev.allow_shared_key_access.is_some()
         || ev.is_enabled_after.is_some()
-}
-
-const AI_ACCOUNT_WRITE: &str = "microsoft.cognitiveservices/accounts/write";
-const AI_DEPLOYMENT_WRITE: &str = "microsoft.cognitiveservices/accounts/deployments/write";
-const AI_API_VERSION: &str = "2023-05-01";
-/// Resources read per cycle; what is left stays unjudged and is retried while the event is recent.
-const MAX_AI_SETTING_READS: usize = 20;
-
-/// Azure records AI account and model deployment writes without a request body.
-fn needs_ai_settings(ev: &MandatoryArmEvent) -> bool {
-    let op = ev.operation.trim();
-    let succeeded = ["success", "succeeded"].iter().any(|s| ev.status.trim().eq_ignore_ascii_case(s));
-    succeeded
-        && !has_request_details(ev)
-        && (op.eq_ignore_ascii_case(AI_ACCOUNT_WRITE) || op.eq_ignore_ascii_case(AI_DEPLOYMENT_WRITE))
-}
-
-fn apply_ai_settings(ev: &mut MandatoryArmEvent, resource: &Value) {
-    let text = |pointer: &str| resource.pointer(pointer).and_then(Value::as_str).unwrap_or("").trim().to_string();
-    if ev.operation.trim().eq_ignore_ascii_case(AI_ACCOUNT_WRITE) {
-        ev.location = text("/location");
-    } else {
-        ev.deployment_model = text("/properties/model/name");
-        ev.deployment_sku = text("/sku/name");
-        ev.deployment_capacity = resource.pointer("/sku/capacity").and_then(Value::as_u64);
-    }
-    if has_request_details(ev) {
-        ev.request_scalars.insert(String::from(REQ_READ_FROM_RESOURCE), String::from("true"));
-    }
-}
-
-impl MandatoryMonitoringObserverState {
-    /// Reads the current region, model, and capacity from the written AI resource itself. A failed
-    /// read leaves the event unchanged, so its rule abstains.
-    pub(crate) async fn read_missing_ai_settings(
-        &self,
-        src: &dyn MandatoryTelemetrySource,
-        run: &LaneRun,
-        events: &mut [MandatoryArmEvent],
-    ) {
-        if !events.iter().any(needs_ai_settings) {
-            return;
-        }
-        let judged: BTreeSet<_> = self
-            .rolling_arm_events
-            .read()
-            .await
-            .iter()
-            .filter(|ev| has_request_details(ev))
-            .map(arm_event_key)
-            .collect();
-        let ids: BTreeSet<String> = events
-            .iter()
-            .filter(|ev| needs_ai_settings(ev) && !judged.contains(&arm_event_key(ev)))
-            .map(|ev| ev.resource_id.trim().trim_end_matches('/').to_ascii_lowercase())
-            .filter(|id| id.starts_with("/subscriptions/"))
-            .take(MAX_AI_SETTING_READS)
-            .collect();
-        let per_call = run.per_call;
-        let read: BTreeMap<String, Value> = stream::iter(ids)
-            .map(|id| async move {
-                let path = format!("{id}?api-version={AI_API_VERSION}");
-                let answer = bounded(per_call, src.arm_get(&path)).await;
-                answer.ok().map(|resource| (id, resource))
-            })
-            .buffer_unordered(ARM_CONCURRENCY)
-            .filter_map(|r| async move { r })
-            .collect()
-            .await;
-        for ev in events.iter_mut().filter(|ev| needs_ai_settings(ev)) {
-            if let Some(resource) = read.get(&ev.resource_id.trim().trim_end_matches('/').to_ascii_lowercase()) {
-                apply_ai_settings(ev, resource);
-            }
-        }
-    }
 }

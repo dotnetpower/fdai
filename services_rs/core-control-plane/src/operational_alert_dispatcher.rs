@@ -1111,15 +1111,16 @@ pub async fn dispatch_operational_alert(
     dispatch_alert(pg_client, event, AlertPart::Whole).await
 }
 
-/// Dispatches a security alert that must not be lost. Repeats are coalesced per `actor`, so a
+/// Dispatches a security alert that must not be lost. `Err` means the Console has no record of it, so
+/// the caller has to try again. Repeats are coalesced per `actor`, so a
 /// second person acting on the same resource is a new alert, and a delivery that cannot be sent
 /// now (webhook budget used up, channel breaker open, HTTP 429) is queued instead of dropped.
 pub(crate) async fn dispatch_security_alert(
     pg_client: Option<&mut PgWireClient>,
     event: OperationalAlertEvent,
     actor: &str,
-) -> AlertDeltaDecision {
-    dispatch_alert(pg_client, event, AlertPart::Actor(actor)).await
+) -> Result<AlertDeltaDecision, &'static str> {
+    dispatch_alert_checked(pg_client, event, AlertPart::Actor(actor)).await
 }
 
 /// Raises an alert about one of several conditions that a resource can have at the same time, such as
@@ -1165,10 +1166,34 @@ pub(crate) use finding_delivery::{
 };
 
 async fn dispatch_alert(
-    mut pg_client: Option<&mut PgWireClient>,
+    pg_client: Option<&mut PgWireClient>,
     event: OperationalAlertEvent,
     part: AlertPart<'_>,
 ) -> AlertDeltaDecision {
+    // The failure is logged; these alerts are raised again while their cause lasts.
+    dispatch_alert_checked(pg_client, event, part).await.unwrap_or(AlertDeltaDecision::EmitFirst)
+}
+
+/// Stores the alert for the Console. A process that has no database at all has nothing to fail.
+async fn store_alert(
+    pg_client: Option<&mut PgWireClient>,
+    alert_id: &str,
+    event: &OperationalAlertEvent,
+) -> Result<(), &'static str> {
+    match execute_alert_pg_sql(pg_client, &build_operational_alert_persist_sql(alert_id, event)).await {
+        Err("alert_database_unconfigured") | Ok(()) => Ok(()),
+        Err(code) => {
+            eprintln!("[operational-alert-dispatcher] alert={alert_id} stage=console_persist code={code}");
+            Err(code)
+        }
+    }
+}
+
+async fn dispatch_alert_checked(
+    mut pg_client: Option<&mut PgWireClient>,
+    event: OperationalAlertEvent,
+    part: AlertPart<'_>,
+) -> Result<AlertDeltaDecision, &'static str> {
     let (deferrable, part) = match part {
         AlertPart::Whole => (false, None),
         AlertPart::Condition(condition) => (false, Some(condition)),
@@ -1197,28 +1222,32 @@ async fn dispatch_alert(
         );
         if dec == AlertDeltaDecision::SuppressCooldown {
             guard.total_suppressed = guard.total_suppressed.saturating_add(1);
-            return dec;
-        }
-        if guard.last_seen.len() >= MAX_DEDUP_KEYS && !guard.last_seen.contains_key(&dedup_key) {
-            if let Some(evicted) = evict_oldest_dedup_key(&mut guard.last_seen) {
-                guard.last_digest.remove(&evicted);
+        } else {
+            if guard.last_seen.len() >= MAX_DEDUP_KEYS && !guard.last_seen.contains_key(&dedup_key) {
+                if let Some(evicted) = evict_oldest_dedup_key(&mut guard.last_seen) {
+                    guard.last_digest.remove(&evicted);
+                }
             }
+            guard.over.remove(&dedup_key);
+            guard.last_seen.insert(dedup_key.clone(), (now_secs, event.severity));
+            guard
+                .last_digest
+                .insert(dedup_key, event.evidence_digest.clone());
+            guard.total_emitted = guard.total_emitted.saturating_add(1);
         }
-        guard.over.remove(&dedup_key);
-        guard.last_seen.insert(dedup_key.clone(), (now_secs, event.severity));
-        guard
-            .last_digest
-            .insert(dedup_key, event.evidence_digest.clone());
-        guard.total_emitted = guard.total_emitted.saturating_add(1);
         dec
     } else {
         AlertDeltaDecision::EmitFirst
     };
-
-    let persist_sql = build_operational_alert_persist_sql(&alert_id, &event);
-    if let Err(code) = execute_alert_pg_sql(pg_client.as_deref_mut(), &persist_sql).await {
-        eprintln!("[operational-alert-dispatcher] alert={alert_id} stage=console_persist code={code}");
+    if decision == AlertDeltaDecision::SuppressCooldown {
+        // A second act in the same minutes sends no second message, but the Console shows it.
+        if deferrable {
+            store_alert(pg_client, &alert_id, &event).await?;
+        }
+        return Ok(decision);
     }
+
+    let stored = store_alert(pg_client.as_deref_mut(), &alert_id, &event).await;
 
     let mut webhook_ok = false;
     let mut dispatch_targets = collect_alert_targets(&alert_id, &event).await;
@@ -1320,7 +1349,7 @@ async fn dispatch_alert(
             recorded_at: format_utc_rfc3339_now(),
         });
     }
-    decision
+    stored.map(|()| decision)
 }
 
 type AlertTarget = (&'static str, &'static str, String, Value);

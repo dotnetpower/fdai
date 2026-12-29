@@ -67,11 +67,17 @@ impl MandatoryMonitoringObserverState {
         let events = self.rolling_arm_events_snapshot().await;
         for chain in find_attack_stage_chains(&events, &self.config.policy) {
             let event = chain_alert(&chain);
-            if !self.first_dispatch_of(&event.evidence_digest).await {
+            let mut log = self.dispatch_log.lock().await;
+            if log.knows(&event.evidence_digest) {
                 continue;
             }
+            // The ring still holds the events, so a chain that could not be stored is found again.
+            let identity = event.evidence_digest.clone();
             let mut client = self.persistence.checkout_client().await;
-            let _ = dispatch_security_alert(client.as_mut(), event, &chain.actor).await;
+            if dispatch_security_alert(client.as_mut(), event, &chain.actor).await.is_ok() {
+                log.first_time(&identity);
+                self.save_dispatch_log(&mut log).await;
+            }
         }
     }
 }
@@ -79,6 +85,8 @@ impl MandatoryMonitoringObserverState {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fdai_contracts::subscription_security::AttackPathSeverity;
+    use fdai_domain_core::subscription_security_shield::mandatory_monitoring::MandatoryNotificationChannel;
 
     fn finding(control: &str, actor: &str, priority: MandatoryPriority) -> MandatoryControlFinding {
         MandatoryControlFinding {

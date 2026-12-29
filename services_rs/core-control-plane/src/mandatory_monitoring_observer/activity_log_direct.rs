@@ -13,7 +13,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -22,6 +22,7 @@ use fdai_http_runtime::serde_json::{self, Map, Value};
 use futures_util::stream::{self, StreamExt as _};
 
 use super::collectors::{format_iso_utc, COVERAGE_ARM_CONCURRENCY};
+use super::source_windows::FIRST_READ_MS;
 use super::telemetry_source::MandatoryTelemetrySource;
 use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 use crate::azure_log_observer::ARM_BASE_URL;
@@ -31,11 +32,12 @@ use crate::azure_log_observer_telemetry::{
 
 /// Lane source name (status, errors, truncation).
 pub const SOURCE_ACTIVITY_LOG_DIRECT: &str = "arm_activity_log";
-/// Activity Log records reach ARM minutes after the operation; every pull re-reads this much, and
-/// the rolling event ring drops what was already evaluated.
-pub const MIN_LOOKBACK_MS: i64 = 20 * 60 * 1_000;
-/// Bounded by the rolling ring (65 minutes): older events could not be recognised as duplicates.
-pub const MAX_LOOKBACK_MS: i64 = 60 * 60 * 1_000;
+/// Activity Log records reach ARM minutes after the operation, so every pull reads this much again.
+/// Events that were judged already are recognised and dropped.
+pub const DIRECT_OVERLAP_MS: i64 = 40 * 60 * 1_000;
+/// Longest part of a gap read in one go, and the shortest one a crowded part is split into.
+const CHUNK_MS: i64 = 6 * 60 * 60 * 1_000;
+const MIN_CHUNK_MS: i64 = 60 * 1_000;
 
 const OID_CLAIM: &str = "http://schemas.microsoft.com/identity/claims/objectidentifier";
 
@@ -60,7 +62,12 @@ pub enum DirectReadState {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DirectActivityRead {
     pub rows: Vec<Value>,
+    /// Further end records of an operation in `rows`. They tell nothing new, but the caller has to
+    /// remember them, because a later read can return them without the first one.
+    pub repeats: Vec<Value>,
     pub subscriptions: BTreeMap<String, DirectReadState>,
+    /// Up to when each subscription is read without a hole.
+    pub read_through: BTreeMap<String, i64>,
 }
 
 impl DirectActivityRead {
@@ -90,13 +97,6 @@ impl DirectActivityRead {
     }
 }
 
-/// Window start: overlaps the previous success, and covers a full hour after a restart or outage.
-#[must_use]
-pub fn window_start_ms(now_ms: i64, last_success_ms: Option<i64>) -> i64 {
-    let since_last = last_success_ms.map_or(MAX_LOOKBACK_MS, |t| now_ms.saturating_sub(t).saturating_add(MIN_LOOKBACK_MS));
-    now_ms.saturating_sub(since_last.clamp(MIN_LOOKBACK_MS, MAX_LOOKBACK_MS))
-}
-
 fn is_valid_subscription_id(sub: &str) -> bool {
     !sub.is_empty() && sub.len() <= 64 && sub.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
@@ -107,7 +107,7 @@ fn is_valid_resource_group(rg: &str) -> bool {
         && rg.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'(' | b')'))
 }
 
-fn encode(raw: &str) -> String {
+pub(crate) fn encode(raw: &str) -> String {
     use std::fmt::Write as _;
     raw.bytes().fold(String::with_capacity(raw.len() * 2), |mut out, b| {
         if b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~') {
@@ -119,8 +119,11 @@ fn encode(raw: &str) -> String {
     })
 }
 
-fn first_page_path(sub: &str, since_ms: i64, groups: Option<&[String]>) -> Result<String, String> {
+fn first_page_path(sub: &str, (since_ms, until_ms): (i64, Option<i64>), groups: Option<&[String]>) -> Result<String, String> {
     let mut filter = format!("eventTimestamp ge '{}'", format_iso_utc(since_ms));
+    if let Some(until) = until_ms {
+        filter.push_str(&format!(" and eventTimestamp le '{}'", format_iso_utc(until)));
+    }
     if let Some(groups) = groups {
         if !groups.iter().all(|g| is_valid_resource_group(g)) {
             return Err(String::from("invalid_resource_group_scope"));
@@ -134,22 +137,60 @@ fn first_page_path(sub: &str, since_ms: i64, groups: Option<&[String]>) -> Resul
     ))
 }
 
+/// Reads one subscription, oldest part first, and says up to when it is complete. A part with more
+/// events than one read returns is read again in halves.
 async fn read_subscription(
     src: &dyn MandatoryTelemetrySource,
     target: &DirectReadTarget,
-    since_ms: i64,
+    (since_ms, now_ms): (i64, i64),
     per_call: Duration,
     deadline: Instant,
-) -> (Vec<Value>, DirectReadState) {
+) -> (ActivityRows, DirectReadState, Option<i64>) {
     let mut builder = ActivityRowBuilder::new(target.subscription_id.trim());
-    let state = read_pages(src, target, since_ms, per_call, deadline, &mut builder).await;
-    (builder.finish(), state)
+    // The newest part has no upper end, so that a clock difference hides nothing.
+    let mut parts: Vec<(i64, i64)> = Vec::new();
+    let mut from = since_ms;
+    while from < now_ms {
+        let to = if now_ms - from <= CHUNK_MS { now_ms } else { from + CHUNK_MS };
+        parts.push((from, to));
+        from = to;
+    }
+    parts.reverse();
+    let mut read_through = None;
+    let mut state = DirectReadState::Complete;
+    while let Some((from, to)) = parts.pop() {
+        let window = (from, (to < now_ms).then_some(to));
+        match read_pages(src, target, window, per_call, deadline, &mut builder).await {
+            DirectReadState::Truncated if to - from > MIN_CHUNK_MS => {
+                let middle = from + (to - from) / 2;
+                parts.push((middle, to));
+                parts.push((from, middle));
+            }
+            DirectReadState::Failed(e) => {
+                state = DirectReadState::Failed(e);
+                break;
+            }
+            DirectReadState::Truncated => {
+                // Reading it once more would end the same way; the state says that events are missing.
+                state = DirectReadState::Truncated;
+                read_through = Some(to);
+            }
+            read => {
+                if state == DirectReadState::Complete {
+                    state = read;
+                }
+                read_through = Some(to);
+            }
+        }
+    }
+    let all_read = matches!(state, DirectReadState::Complete | DirectReadState::Scoped);
+    (builder.finish(all_read.then_some(now_ms)), state, read_through)
 }
 
 async fn read_pages(
     src: &dyn MandatoryTelemetrySource,
     target: &DirectReadTarget,
-    since_ms: i64,
+    window: (i64, Option<i64>),
     per_call: Duration,
     deadline: Instant,
     builder: &mut ActivityRowBuilder,
@@ -160,7 +201,7 @@ async fn read_pages(
     }
     let mut truncated = false;
     for batch in build_activity_log_rg_batches(target.resource_groups.as_deref()) {
-        let mut next = match first_page_path(sub, since_ms, batch.as_deref()) {
+        let mut next = match first_page_path(sub, window, batch.as_deref()) {
             Ok(p) => Some(p),
             Err(e) => return DirectReadState::Failed(e),
         };
@@ -216,27 +257,34 @@ fn status_only(err: &str) -> String {
 pub async fn read_activity_log_direct(
     src: &dyn MandatoryTelemetrySource,
     targets: &[DirectReadTarget],
-    since_ms: i64,
+    since_ms: &BTreeMap<String, i64>,
+    now_ms: i64,
     per_call: Duration,
     deadline: Instant,
 ) -> DirectActivityRead {
-    let results: Vec<(String, Vec<Value>, DirectReadState)> = stream::iter(targets.to_vec())
+    let results: Vec<(String, ActivityRows, DirectReadState, Option<i64>)> = stream::iter(targets.to_vec())
         .map(|t| async move {
-            let (rows, state) = read_subscription(src, &t, since_ms, per_call, deadline).await;
-            (t.subscription_id.trim().to_ascii_lowercase(), rows, state)
+            let sub = t.subscription_id.trim().to_ascii_lowercase();
+            let since = since_ms.get(&sub).copied().unwrap_or(now_ms - FIRST_READ_MS);
+            let (rows, state, through) = read_subscription(src, &t, (since, now_ms), per_call, deadline).await;
+            (sub, rows, state, through)
         })
         .buffered(COVERAGE_ARM_CONCURRENCY)
         .collect()
         .await;
     let mut out = DirectActivityRead::default();
-    for (sub, rows, state) in results {
-        out.rows.extend(rows);
+    for (sub, rows, state, through) in results {
+        if let Some(at) = through {
+            out.read_through.insert(sub.clone(), at);
+        }
+        out.rows.extend(rows.rows);
+        out.repeats.extend(rows.repeats);
         out.subscriptions.insert(sub, state);
     }
     out
 }
 
-fn text(v: &Value, ptr: &str) -> String {
+pub(crate) fn text(v: &Value, ptr: &str) -> String {
     match v.pointer(ptr) {
         Some(Value::String(s)) => s.trim().to_string(),
         Some(Value::Number(n)) => n.to_string(),
@@ -271,6 +319,7 @@ fn request_columns(event: &Value) -> RequestColumns {
         .map(|(column, pointer)| (*column, text(&body, pointer)))
         .filter(|(_, value)| !value.is_empty())
         .chain(std::iter::once(("HasRequestBody", String::from("true"))))
+        .chain(super::resource_settings::digest_column(&text(event, "/operationName/value"), &body))
         .collect()
 }
 
@@ -298,78 +347,173 @@ fn event_time_ms(event: &Value) -> i64 {
     parse_iso8601_utc_ms(&text(event, "/eventTimestamp")).unwrap_or(0)
 }
 
+/// Azure accepts some requests and never writes how they ended. After this long without an end the
+/// accepted request itself is judged.
+const NO_END_MS: i64 = 15 * 60 * 1_000;
+/// Operations that take this long are dated by their acceptance, because they may have been judged
+/// before their end arrived.
+const LONG_OPERATION_MS: i64 = 5 * 60 * 1_000;
+/// Status of an accepted request without an end record.
+const STATUS_NO_END: &str = "SuccessNotConfirmed";
+
 struct OpenedRequest {
     operation_id: String,
     at_ms: i64,
     columns: RequestColumns,
 }
 
+struct AcceptedRequest {
+    at_ms: i64,
+    created: bool,
+    row: Map<String, Value>,
+}
+
+/// Rows of one subscription: what happened, and repeated reports of the same thing.
+#[derive(Debug, Default)]
+struct ActivityRows {
+    rows: Vec<Value>,
+    repeats: Vec<Value>,
+}
+
 /// Builds rows from the lifecycle records of one subscription, in any order and across pages.
 struct ActivityRowBuilder {
     subscription_id: String,
+    started: BTreeMap<OperationKey, usize>,
     opened: BTreeMap<OperationKey, Vec<OpenedRequest>>,
+    accepted: BTreeMap<OperationKey, Vec<AcceptedRequest>>,
     closed: Vec<ClosedOperation>,
 }
 
 struct ClosedOperation {
     key: OperationKey,
+    status: String,
     operation_id: String,
     at_ms: i64,
-    row: Value,
+    row: Map<String, Value>,
 }
 
 impl ActivityRowBuilder {
     fn new(subscription_id: &str) -> Self {
-        Self { subscription_id: subscription_id.to_string(), opened: BTreeMap::new(), closed: Vec::new() }
+        Self {
+            subscription_id: subscription_id.to_string(),
+            started: BTreeMap::new(),
+            opened: BTreeMap::new(),
+            accepted: BTreeMap::new(),
+            closed: Vec::new(),
+        }
     }
 
     fn push(&mut self, event: &Value) {
         let operation_id = text(event, "/operationId").to_ascii_lowercase();
         let at_ms = event_time_ms(event);
-        if let Some(row) = activity_event_to_row(event, &self.subscription_id) {
-            self.closed.push(ClosedOperation { key: operation_key(event), operation_id, at_ms, row });
-        } else if is_opening_status(&text(event, "/status/value")) {
-            let columns = request_columns(event);
-            let key = operation_key(event);
-            if !columns.is_empty() && !key.0.is_empty() {
-                self.opened.entry(key).or_default().push(OpenedRequest { operation_id, at_ms, columns });
-            }
+        let status = text(event, "/status/value").to_ascii_lowercase();
+        let key = operation_key(event);
+        let Some(row) = event_row(event, &self.subscription_id) else {
+            return;
+        };
+        if !is_opening_status(&status) {
+            self.closed.push(ClosedOperation { key, status, operation_id, at_ms, row });
+            return;
+        }
+        if key.0.is_empty() {
+            return;
+        }
+        if status.starts_with("start") {
+            *self.started.entry(key.clone()).or_default() += 1;
+        } else {
+            let created = text(event, "/subStatus/value").eq_ignore_ascii_case("created");
+            self.accepted.entry(key.clone()).or_default().push(AcceptedRequest { at_ms, created, row });
+        }
+        let columns = request_columns(event);
+        if !columns.is_empty() {
+            self.opened.entry(key).or_default().push(OpenedRequest { operation_id, at_ms, columns });
         }
     }
 
-    /// A long operation can end under another operation id, so the correlation id decides then: the
-    /// newest request that began before the end.
-    fn finish(self) -> Vec<Value> {
-        let Self { opened, closed, .. } = self;
-        closed
-            .into_iter()
-            .map(|mut end| {
-                let has_body = end.row.get("HasRequestBody").is_some();
-                let request = opened.get(&end.key).filter(|_| !has_body).and_then(|requests| {
-                    requests
-                        .iter()
-                        .find(|r| !r.operation_id.is_empty() && r.operation_id == end.operation_id)
-                        .or_else(|| requests.iter().filter(|r| r.at_ms <= end.at_ms).max_by_key(|r| r.at_ms))
-                });
-                if let (Some(request), Some(row)) = (request, end.row.as_object_mut()) {
-                    for (column, value) in &request.columns {
-                        row.insert((*column).to_string(), Value::String(value.clone()));
+    /// `complete_until` is the time of a read without a hole; only then a missing end is known to be
+    /// missing.
+    fn finish(self, complete_until: Option<i64>) -> ActivityRows {
+        let Self { started, opened, mut accepted, mut closed, .. } = self;
+        closed.sort_by_key(|end| end.at_ms);
+        let mut ends: BTreeMap<(OperationKey, String), usize> = BTreeMap::new();
+        let mut out = ActivityRows::default();
+        for mut end in closed {
+            add_request(&opened, &end.key, &end.operation_id, end.at_ms, &mut end.row);
+            // One request can report its end twice, minutes apart. Every request has one start.
+            let seen = ends.entry((end.key.clone(), end.status.clone())).or_default();
+            *seen += 1;
+            if !end.key.0.is_empty() && *seen > started.get(&end.key).copied().unwrap_or(0).max(1) {
+                out.repeats.push(Value::Object(end.row));
+                continue;
+            }
+            let request = accepted
+                .get(&end.key)
+                .and_then(|all| all.iter().filter(|a| a.at_ms <= end.at_ms).max_by_key(|a| a.at_ms));
+            if let Some(request) = request {
+                // Only the acceptance says whether the resource is new.
+                if request.created {
+                    end.row.insert(String::from("StatusCode"), Value::String(String::from("Created")));
+                }
+                if end.at_ms - request.at_ms >= LONG_OPERATION_MS {
+                    out.repeats.push(Value::Object(end.row.clone()));
+                    if let Some(at) = request.row.get("TimeGenerated") {
+                        end.row.insert(String::from("TimeGenerated"), at.clone());
                     }
                 }
-                end.row
-            })
-            .collect()
+            }
+            out.rows.push(Value::Object(end.row));
+        }
+        let ended: BTreeSet<&OperationKey> = ends.keys().map(|(key, _)| key).collect();
+        accepted.retain(|key, _| !ended.contains(key));
+        for (key, requests) in accepted {
+            let Some(mut request) = requests.into_iter().max_by_key(|a| a.at_ms) else {
+                continue;
+            };
+            if complete_until.is_some_and(|now| now - request.at_ms >= NO_END_MS) {
+                add_request(&opened, &key, "", request.at_ms, &mut request.row);
+                request.row.insert(String::from("ActivityStatusValue"), Value::String(String::from(STATUS_NO_END)));
+                out.rows.push(Value::Object(request.row));
+            }
+        }
+        out
+    }
+}
+
+/// Adds the request values to a record that has none. A long operation can end under another
+/// operation id, so the correlation id decides then: the newest request that began before the end.
+fn add_request(
+    opened: &BTreeMap<OperationKey, Vec<OpenedRequest>>,
+    key: &OperationKey,
+    operation_id: &str,
+    at_ms: i64,
+    row: &mut Map<String, Value>,
+) {
+    if row.contains_key("HasRequestBody") {
+        return;
+    }
+    let request = opened.get(key).and_then(|requests| {
+        requests
+            .iter()
+            .find(|r| !r.operation_id.is_empty() && r.operation_id == operation_id)
+            .or_else(|| requests.iter().filter(|r| r.at_ms <= at_ms).max_by_key(|r| r.at_ms))
+    });
+    for (column, value) in request.into_iter().flat_map(|r| &r.columns) {
+        row.insert((*column).to_string(), Value::String(value.clone()));
     }
 }
 
 /// Projects one ARM event to the shared row shape. `None` for non-terminal lifecycle records.
 #[must_use]
 pub fn activity_event_to_row(event: &Value, subscription_id: &str) -> Option<Value> {
+    if is_opening_status(&text(event, "/status/value")) {
+        return None;
+    }
+    event_row(event, subscription_id).map(Value::Object)
+}
+
+fn event_row(event: &Value, subscription_id: &str) -> Option<Map<String, Value>> {
     let operation = text(event, "/operationName/value");
-    let status = text(event, "/status/value");
-    if operation.is_empty()
-        || is_opening_status(&status)
-    {
+    if operation.is_empty() {
         return None;
     }
     let mut row = Map::new();
@@ -385,7 +529,7 @@ pub fn activity_event_to_row(event: &Value, subscription_id: &str) -> Option<Val
     put("CallerIpAddress", text(event, "/httpRequest/clientIpAddress"));
     put("OperationNameValue", operation);
     put("ResourceId", text(event, "/resourceId"));
-    put("ActivityStatusValue", status);
+    put("ActivityStatusValue", text(event, "/status/value"));
     put(
         "CallerOid",
         event
@@ -400,7 +544,7 @@ pub fn activity_event_to_row(event: &Value, subscription_id: &str) -> Option<Val
     for (column, value) in request_columns(event) {
         put(column, value);
     }
-    Some(Value::Object(row))
+    Some(row)
 }
 
 #[cfg(test)]

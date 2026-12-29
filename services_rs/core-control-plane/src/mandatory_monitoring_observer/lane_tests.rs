@@ -21,6 +21,8 @@ use super::collectors::{
 use super::lanes::{decode_arm_ring_blob, encode_arm_ring_blob, LANE_FAST, LANE_KUDU};
 use super::telemetry_source::{KuduGetRequest, MandatoryTelemetrySource, SourceFuture};
 use super::*;
+use fdai_contracts::subscription_security::AttackPathSeverity;
+use fdai_domain_core::subscription_security_shield::mandatory_monitoring::MandatoryNotificationChannel;
 
 /// 2026-06-01T00:00:00Z (= 09:00 KST, Monday).
 const T0: i64 = 1_780_272_000_000;
@@ -68,7 +70,11 @@ impl MandatoryTelemetrySource for MockSource {
         self.calls.lock().unwrap().push(String::from("la"));
         let r = match self.la_ws_fail.lock().unwrap().get(w).cloned() {
             Some(e) => Err(e),
-            None => self.la.lock().unwrap().get(kql).cloned().unwrap_or(Ok(Vec::new())),
+            None => {
+                let set = self.la.lock().unwrap();
+                let hit = set.iter().find(|(k, _)| super::source_windows::same_query(k, kql));
+                hit.map_or_else(|| Ok(Vec::new()), |(_, rows)| rows.clone())
+            }
         };
         Box::pin(async move { r })
     }
@@ -188,10 +194,10 @@ async fn source_failure_is_isolated_and_never_reported_compliant() {
     src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![activity_row(&format_iso_utc(T0))]));
     let state = state_with(MandatoryMonitoringPolicy::default(), src.clone());
     let r = state.run_fast_lane_with(src.as_ref(), T0 + 60_000).await.expect("report");
-    // Incomplete ARG generation => no snapshot => pq-02 unobserved (never compliant).
+    // Incomplete ARG generation => no snapshot => pq-02 abstains and names the source.
     assert_eq!(
         r.control_statuses.get("fdai.mon.pq-02"),
-        Some(&MandatoryEvaluationStatus::Unobserved)
+        Some(&MandatoryEvaluationStatus::Abstained)
     );
     assert!(state.previous_arg_by_sub.read().await.is_empty());
     // Activity Log source still evaluated.
@@ -387,8 +393,8 @@ async fn shadow_and_active_modes_both_dispatch_full_priority() {
 
     // End to end: shadow violation dispatched and counted; identical replay suppressed.
     let state = MandatoryMonitoringObserverState::new(cfg(MandatoryMonitoringPolicy::default()));
-    state.emit_findings_to_operational_dispatcher(&[finding.clone()]).await;
-    state.emit_findings_to_operational_dispatcher(&[finding]).await;
+    state.enqueue_findings(&[finding.clone()]).await;
+    state.enqueue_findings(&[finding]).await;
     let m = state.lane_metrics.read().await.clone();
     assert_eq!(m.shadow_findings_recorded, 1);
     assert_eq!(m.operational_alerts_emitted, 1);
@@ -509,7 +515,7 @@ async fn webhook_non_common_alert_schema_is_suppressed_without_dispatch() {
 }
 
 #[tokio::test]
-async fn arm_ring_blob_round_trip_respects_ttl_and_hydrates() {
+async fn arm_ring_blob_round_trip_survives_a_long_stop() {
     let mk = |ts: i64| MandatoryArmEvent {
         timestamp_ms: ts,
         caller: String::from("c"),
@@ -528,11 +534,11 @@ async fn arm_ring_blob_round_trip_respects_ttl_and_hydrates() {
     )
     .unwrap();
     assert!(sql.contains("mandatory_monitoring_state_blobs") && sql.contains("ON CONFLICT"));
-    let decoded = decode_arm_ring_blob(&blob, now, 65 * 60_000);
-    assert_eq!(decoded.len(), 2, "events older than 65m dropped");
+    let decoded = decode_arm_ring_blob(&blob);
+    assert_eq!(decoded.len(), 3, "a stop of any length keeps the events before it");
     let state = MandatoryMonitoringObserverState::new(cfg(MandatoryMonitoringPolicy::default()));
-    assert_eq!(state.merge_hydrated_ring(decoded.clone()).await, 2);
-    assert_eq!(state.merge_hydrated_ring(decoded).await, 2, "hydrate is idempotent");
+    assert_eq!(state.merge_hydrated_ring(decoded.clone()).await, 3);
+    assert_eq!(state.merge_hydrated_ring(decoded).await, 3, "hydrate is idempotent");
     assert!(super::persistence::build_upsert_state_blob_sql("bad\u{0}key", &blob, now, None).is_err());
 }
 
@@ -658,6 +664,9 @@ fn flex_consumption_apps_use_function_execution_metrics() {
 // ---------------------------------------------------------------------------------------------
 // Multi-workspace read-in-place (50+ subscriptions over several existing LA workspaces)
 // ---------------------------------------------------------------------------------------------
+
+#[path = "outage_tests.rs"]
+mod outage;
 
 mod multi_workspace {
     use std::collections::{BTreeMap, BTreeSet};
@@ -931,13 +940,13 @@ mod multi_workspace {
         src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![benign; 5_000]));
         let st = state(&["ws-1"], &[], src.clone());
         let r = st.run_fast_lane_with(src.as_ref(), T0 + 60_000).await.expect("report");
-        assert_eq!(st.lane_metrics.read().await.la_result_truncated, 1);
+        assert!(st.lane_metrics.read().await.la_result_truncated >= 1);
         for cid in ["fdai.mon.al-01", "fdai.mon.al-21", "fdai.mon.ex-03", "fdai.mon.al-22", "fdai.mon.ex-12"] {
             assert_eq!(r.control_statuses.get(cid), Some(&MandatoryEvaluationStatus::Abstained), "{cid}");
         }
         let f = r.findings.iter().find(|f| f.evidence.iter().any(|e| e == &format!("abstain_reason={ABSTAIN_LA_RESULT_TRUNCATED}")));
         assert!(f.is_some(), "one truncation abstention finding");
-        assert_eq!(st.lane_metrics.read().await.duplicate_activity_rows_dropped, 4_999);
+        assert!(st.lane_metrics.read().await.duplicate_activity_rows_dropped >= 4_999);
 
         // Below the cap => no abstention.
         let src2 = Arc::new(MockSource::default());

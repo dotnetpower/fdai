@@ -38,9 +38,9 @@ use crate::azure_log_observer::{
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
 /// Maximum ARG `$skipToken` pages per query (bounded fan-out).
-pub const MAX_ARG_PAGES_PER_QUERY: usize = 5;
+pub const MAX_ARG_PAGES_PER_QUERY: usize = 50;
 /// Maximum ARG rows retained per query.
-pub const MAX_ARG_ROWS_PER_QUERY: usize = 5_000;
+pub const MAX_ARG_ROWS_PER_QUERY: usize = 50_000;
 /// Maximum Log Analytics rows retained per query.
 pub const MAX_LA_ROWS_PER_QUERY: usize = 5_000;
 /// Per-call Kudu GET timeout.
@@ -506,6 +506,10 @@ impl LiveAzureTelemetrySource {
             let (status, retry_after, bytes) = la_post(&url, &token, &body).await.map_err(LaGroupError::Other)?;
             let parsed: Value = fdai_http_runtime::serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             if (200..300).contains(&status) {
+                // A partial result comes with 200 and an `error` next to the rows it could return.
+                if parsed.get("error").is_some_and(|e| !e.is_null()) || !parsed.get("tables").is_some_and(Value::is_array) {
+                    return Err(LaGroupError::Other(String::from("la_partial_result")));
+                }
                 return Ok(log_analytics_response_to_rows(&parsed, MAX_LA_ROWS_PER_QUERY));
             }
             if status == 401 && !refreshed {
@@ -640,6 +644,10 @@ impl MandatoryTelemetrySource for LiveAzureTelemetrySource {
                 if skip.is_none() || rows.len() >= MAX_ARG_ROWS_PER_QUERY {
                     break;
                 }
+            }
+            // A cut answer would make existing resources look new or gone in the comparison.
+            if skip.is_some() {
+                return Err(String::from("arg_result_truncated"));
             }
             Ok(rows)
         })

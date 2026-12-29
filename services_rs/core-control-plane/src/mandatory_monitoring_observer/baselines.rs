@@ -182,17 +182,21 @@ impl KstHourBaselineStore {
         }
     }
 
-    /// Fills AOAI token/request baselines for a per-resource usage sample, then folds it.
-    pub fn apply_and_fold_aoai(&mut self, sample: &mut AoaiUsageWindowSample) {
+    /// Fills AOAI token/request baselines for a per-resource usage sample.
+    pub fn apply_aoai(&self, sample: &mut AoaiUsageWindowSample) {
         let at = sample.timestamp_ms;
-        let rid = sample.resource_id.clone();
-        let t = self.baseline_for(&rid, METRIC_AOAI_TOKENS, at);
-        let r = self.baseline_for(&rid, METRIC_AOAI_REQUESTS, at);
+        let t = self.baseline_for(&sample.resource_id, METRIC_AOAI_TOKENS, at);
+        let r = self.baseline_for(&sample.resource_id, METRIC_AOAI_REQUESTS, at);
         sample.baseline_tokens_avg = t.avg.round() as u64;
         sample.baseline_requests_avg = r.avg.round() as u64;
         sample.baseline_sample_days = t.sample_days.min(r.sample_days);
-        self.fold(&rid, METRIC_AOAI_TOKENS, at, sample.total_tokens as f64);
-        self.fold(&rid, METRIC_AOAI_REQUESTS, at, sample.total_requests as f64);
+    }
+
+    /// Adds a finished quarter of AOAI usage to the baselines of later days.
+    pub fn fold_aoai(&mut self, sample: &AoaiUsageWindowSample) {
+        let at = sample.timestamp_ms;
+        self.fold(&sample.resource_id, METRIC_AOAI_TOKENS, at, sample.total_tokens as f64);
+        self.fold(&sample.resource_id, METRIC_AOAI_REQUESTS, at, sample.total_requests as f64);
     }
 }
 

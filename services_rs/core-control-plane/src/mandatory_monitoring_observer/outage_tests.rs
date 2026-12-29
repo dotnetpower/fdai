@@ -1,0 +1,135 @@
+//! Nothing may be missed or alerted twice when Azure, Core, or the database was away for a while.
+#![allow(clippy::expect_used)]
+
+use fdai_http_runtime::pg_adapter::PgConnectionConfig;
+
+use super::super::collectors::ACTIVITY_REQUEST_COLUMNS;
+use super::super::source_windows::IngestionWindow;
+use super::*;
+use crate::test_database::{with_test_database, TestDatabase};
+
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+
+fn row(name: &str, at_ms: i64) -> Value {
+    let mut row = activity_row(&format_iso_utc(at_ms));
+    row["ResourceId"] = json!(PIP.replace("pip-rogue", name));
+    row["EventDataId"] = json!(format!("event-{name}"));
+    row
+}
+
+fn state_on(cfg: PgConnectionConfig, src: &Arc<MockSource>) -> MandatoryMonitoringObserverState {
+    MandatoryMonitoringObserverState::new_with_persistence(
+        super::cfg(MandatoryMonitoringPolicy::default()),
+        MandatoryObserverPersistence::for_test(cfg),
+    )
+    .with_collection_config(MandatoryCollectionConfig {
+        subscriptions: vec![String::from("sub-1")],
+        workspace_ids: vec![String::from("ws-1")],
+        ..MandatoryCollectionConfig::default()
+    })
+    .with_telemetry_source(src.clone())
+}
+
+/// Console records about one public IP address.
+async fn records(db: &TestDatabase, name: &str) -> String {
+    db.scalar(&format!(
+        "SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' AND value->>'resource' LIKE '%{name}'"
+    ))
+    .await
+}
+
+async fn alerts(state: &MandatoryMonitoringObserverState) -> u64 {
+    state.lane_metrics.read().await.operational_alerts_emitted
+}
+
+#[tokio::test]
+async fn events_of_a_long_azure_outage_are_judged_when_it_ends() {
+    let src = Arc::new(MockSource::default());
+    let state = state_with(MandatoryMonitoringPolicy::default(), src.clone());
+    state.run_fast_lane_with(src.as_ref(), T0).await.expect("report");
+    let before = state.source_positions.read().await.start("la_azure_activity_10m", "ws-1", T0, 0).since_ms;
+
+    src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Err(String::from("la_http_503")));
+    src.set_arm("/subscriptions/", Err(String::from("arm_http_503")));
+    for step in 1..=30 {
+        let now = T0 + step * 10 * MINUTE;
+        if let Some(r) = state.run_fast_lane_with(src.as_ref(), now).await {
+            assert_ne!(r.control_statuses["fdai.mon.al-10"], MandatoryEvaluationStatus::Compliant);
+        }
+    }
+    let back = T0 + 5 * HOUR + MINUTE;
+    let resumed = state.source_positions.read().await.start("la_azure_activity_10m", "ws-1", back, 0).since_ms;
+    assert_eq!(resumed, before, "a failed read must not move the position");
+
+    src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![row("pip-during", T0 + 2 * HOUR)]));
+    let emitted = alerts(&state).await;
+    let r = state.run_fast_lane_with(src.as_ref(), back).await.expect("report");
+    assert_eq!(r.control_statuses["fdai.mon.al-10"], MandatoryEvaluationStatus::Violated);
+    assert_eq!(alerts(&state).await, emitted + 1);
+    // The overlap returns the same record again.
+    state.run_fast_lane_with(src.as_ref(), back + 5 * MINUTE).await.expect("report");
+    assert_eq!(alerts(&state).await, emitted + 1);
+}
+
+#[test]
+fn a_record_that_reaches_the_workspace_late_is_inside_the_next_window() {
+    let kql = IngestionWindow::open_ended(T0, T0 + HOUR).render(LA_AZURE_ACTIVITY_10M_KQL);
+    assert!(kql.contains("ingestion_time()"), "a window over the event time would skip late records");
+    assert!(ACTIVITY_REQUEST_COLUMNS.iter().all(|(column, _)| kql.contains(column)));
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_restart_alerts_once_and_catches_up() {
+    with_test_database(|db| async move {
+        let now = current_unix_ms();
+        let src = Arc::new(MockSource::default());
+        src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![row("pip-before", now - 3 * HOUR)]));
+        let first = state_on(db.cfg.clone(), &src);
+        assert!(first.hydrate_from_persistence().await);
+        first.run_fast_lane_with(src.as_ref(), now - 3 * HOUR + 5 * MINUTE).await.expect("report");
+        assert_eq!(records(&db, "pip-before").await, "1");
+        let read = first.source_positions.read().await.start("la_azure_activity_10m", "ws-1", now, 0).since_ms;
+        drop(first);
+
+        // Core was down for three hours; Azure returns the old record and one from meanwhile.
+        src.set_la(
+            LA_AZURE_ACTIVITY_10M_KQL,
+            Ok(vec![row("pip-before", now - 3 * HOUR), row("pip-while-down", now - HOUR)]),
+        );
+        let second = state_on(db.cfg.clone(), &src);
+        assert!(second.hydrate_from_persistence().await);
+        let resumed = second.source_positions.read().await.start("la_azure_activity_10m", "ws-1", now, 0).since_ms;
+        assert_eq!(resumed, read);
+        second.run_fast_lane_with(src.as_ref(), now).await.expect("report");
+        assert_eq!(alerts(&second).await, 1, "only the event of the downtime is new");
+        assert_eq!(records(&db, "pip-while-down").await, "1");
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn an_alert_raised_without_a_database_reaches_the_console_later() {
+    with_test_database(|db| async move {
+        let now = current_unix_ms();
+        let src = Arc::new(MockSource::default());
+        let mut down = db.cfg.clone();
+        down.port = 1;
+        let mut state = state_on(down, &src);
+        assert!(!state.hydrate_from_persistence().await, "the lanes must wait for the saved state");
+
+        src.set_la(LA_AZURE_ACTIVITY_10M_KQL, Ok(vec![row("pip-no-db", now - 5 * MINUTE)]));
+        state.run_fast_lane_with(src.as_ref(), now).await.expect("report");
+        assert_eq!(state.dispatch_log.lock().await.pending.len(), 1);
+        assert_eq!(records(&db, "pip-no-db").await, "0");
+
+        state.persistence = Arc::new(MandatoryObserverPersistence::for_test(db.cfg.clone()));
+        state.run_fast_lane_with(src.as_ref(), now + 5 * MINUTE).await.expect("report");
+        assert_eq!(records(&db, "pip-no-db").await, "1");
+        assert!(state.dispatch_log.lock().await.pending.is_empty());
+        assert_eq!(alerts(&state).await, 1);
+    })
+    .await;
+}

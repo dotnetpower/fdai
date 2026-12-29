@@ -74,17 +74,29 @@ Resources \
 | where type =~ 'microsoft.network/publicipaddresses' \
 | project id, name, subscriptionId, location, ipAddress = tostring(properties.ipAddress)";
 
-/// ARG query for PaaS data/AI services with `publicNetworkAccess == Enabled` (P1-5).
+/// ARG query for PaaS data/AI services open to public networks (P1-5). Azure treats a missing
+/// `publicNetworkAccess` as enabled.
 pub const ARG_PAAS_PUBLIC_ACCESS_KQL: &str = "\
 Resources \
 | where type in~ ( \
     'microsoft.storage/storageaccounts', \
     'microsoft.keyvault/vaults', \
     'microsoft.cognitiveservices/accounts', \
-    'microsoft.documentdb/databaseaccounts' \
+    'microsoft.documentdb/databaseaccounts', \
+    'microsoft.sql/servers', \
+    'microsoft.dbforpostgresql/flexibleservers', \
+    'microsoft.dbformysql/flexibleservers', \
+    'microsoft.containerregistry/registries', \
+    'microsoft.servicebus/namespaces', \
+    'microsoft.eventhub/namespaces' \
   ) \
-| where tostring(properties.publicNetworkAccess) =~ 'Enabled' \
+| extend access = tolower(coalesce(tostring(properties.publicNetworkAccess), tostring(properties.network.publicNetworkAccess))) \
+| where access == 'enabled' or (isempty(access) and tostring(properties.networkAcls.defaultAction) !~ 'Deny') \
 | project id, type, subscriptionId, location";
+
+/// Raised whenever the PaaS query finds more than before. Results of two generations are not compared,
+/// otherwise every resource the old query overlooked would be reported as opened just now.
+pub const PAAS_QUERY_GENERATION: u32 = 1;
 
 /// Compact, deterministic ARG security snapshot used for generation-to-generation diffing
 /// and long-stopped App Service tracking (`pq-01a` / `al-05` enrichment).
@@ -101,6 +113,8 @@ pub struct ArgSecuritySnapshot {
     pub sql_open_firewall_rules: BTreeMap<String, (String, String)>, // rule_id -> (start, end)
     pub public_ip_ids: BTreeSet<String>,
     pub paas_public_access_resources: BTreeMap<String, String>,   // resource_id -> resource_type
+    /// Generation of the query behind `paas_public_access_resources`; see [`PAAS_QUERY_GENERATION`].
+    pub paas_query: u32,
 }
 
 /// Caller identity resolved from recent Activity Log events for a target ARM resource ID.
@@ -248,7 +262,7 @@ pub fn diff_arg_snapshots_to_infra_deltas(
 
     // ⑥ Newly enabled PaaS publicNetworkAccess (P1-5)
     for (res_id, res_type) in &curr.paas_public_access_resources {
-        if !prev.paas_public_access_resources.contains_key(res_id) {
+        if prev.paas_query == curr.paas_query && !prev.paas_public_access_resources.contains_key(res_id) {
             let (caller, caller_ip) = lookup_caller(res_id);
             deltas.push(InfraDriftDelta {
                 resource_id: res_id.clone(),

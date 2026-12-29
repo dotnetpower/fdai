@@ -37,6 +37,8 @@ mod boundary_tests;
 #[cfg(test)]
 mod coverage_tests;
 #[cfg(test)]
+mod control_matrix_tests;
+#[cfg(test)]
 mod extended_control_tests;
 #[cfg(test)]
 mod extended_readiness_tests;
@@ -54,6 +56,7 @@ pub use activity_log_coverage::{
     AZURE_ACTIVITY_DEPENDENT_CONTROLS, TELEMETRY_COVERAGE_CATEGORY,
 };
 pub use activity_log_rules::{
+    is_internet_open_nsg_prefix,
     diagnostic_logs_enabled, evaluate_mandatory_activity_log_rules, failed_recon_control_id,
     internet_open_nsg_source, is_internet_open_sql_fw,
     is_mandatory_activity_log_operation, ipv4_in_cidr, needs_request_body_marker, MandatoryArmEvent,
@@ -73,6 +76,7 @@ pub use entra_directory_rules::{evaluate_entra_directory_rules, EntraDirectoryAu
 pub use extended_control_rules::{
     evaluate_extended_activity_log_rules, request_scalars_from_body, REQ_ACR_ADMIN_ENABLED,
     REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_READ_FROM_RESOURCE, REQ_ENFORCEMENT_MODE, REQ_FEDERATED_ISSUER,
+    REQ_SETTINGS_DIGEST, REQ_SETTINGS_UNCHANGED, is_settings_write, is_whole_request_write,
     REQ_FEDERATED_SUBJECT,
     REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
     REQ_WAF_STATE,
@@ -526,6 +530,12 @@ pub struct MandatoryMonitoringInput {
     /// Every resource snapshot of this cycle was compared with an earlier one, so an empty delta
     /// list means "nothing changed".
     pub infra_drift_observed: bool,
+    /// Controls whose log sources were read completely and are known to deliver. When set, a control
+    /// that depends on such a source is `Compliant` only if it is listed here.
+    pub observed_controls: Option<BTreeSet<String>>,
+    /// `(time, caller, resource)` of the events under evaluation, in lowercase. The other events are
+    /// there for correlation only and were judged before. `None` means that every event is new.
+    pub current_arm_event_keys: Option<BTreeSet<(i64, String, String)>>,
 }
 
 /// Aggregated deterministic evaluation report across every mandatory control.
@@ -575,6 +585,11 @@ pub fn evaluate_mandatory_monitoring(
 
     // Section 3 (remaining Identity, Network, Cost, Defender, Telemetry health controls)
     evaluate_extended_controls(input, policy, &mut findings);
+
+    // Before duplicates are merged: a late event would otherwise vanish in a newer, already judged one.
+    if let Some(current) = &input.current_arm_event_keys {
+        findings.retain(|f| concerns_current_event(f, current));
+    }
 
     // Deterministic anti-over-alerting deduplication within policy.dedup_window_ms.
     let (mut findings, suppressed_duplicate_count) =
@@ -714,12 +729,17 @@ fn is_control_input_observed(control_id: &str, input: &MandatoryMonitoringInput)
     {
         return input.activity_log_observed || !input.arm_events.is_empty();
     }
+    if let Some(observed) = &input.observed_controls {
+        if LOG_SOURCE_CONTROLS.contains(&control_id) {
+            return observed.contains(control_id);
+        }
+    }
     match control_id {
         "fdai.mon.pq-01" => !input.app_traffic_samples.is_empty(),
         "fdai.mon.pq-02" => input.infra_drift_observed || !input.infra_drift_deltas.is_empty(),
         "fdai.mon.pq-03" => {
-            !input.app_deployments.is_empty()
-                || !input.weekly_app_config_samples.is_empty()
+            // A deployment says nothing about the settings and files this control also checks.
+            !input.weekly_app_config_samples.is_empty()
                 || !input.kudu_artifact_snapshots.is_empty()
         }
         "fdai.mon.ex-01" => !input.entra_signins.is_empty() || !input.entra_risk_events.is_empty(),
@@ -738,6 +758,43 @@ fn is_control_input_observed(control_id: &str, input: &MandatoryMonitoringInput)
         }
         _ => false,
     }
+}
+
+/// Controls that are judged from Log Analytics tables alone.
+pub const LOG_SOURCE_CONTROLS: [&str; 10] = [
+    "fdai.mon.ex-01",
+    "fdai.mon.ex-02",
+    "fdai.mon.ex-04",
+    "fdai.mon.ex-07",
+    "fdai.mon.ex-08",
+    "fdai.mon.ex-09",
+    "fdai.mon.ex-10",
+    "fdai.mon.ex-13",
+    "fdai.mon.ex-14",
+    "fdai.mon.ex-15",
+];
+
+/// Whether a finding is about an event under evaluation, not about one that was judged before.
+fn concerns_current_event(f: &MandatoryControlFinding, current: &BTreeSet<(i64, String, String)>) -> bool {
+    // An event that could not be judged stays open. It is never alerted, and dropping it would turn
+    // missing evidence into `Compliant`.
+    if f.status == MandatoryEvaluationStatus::Abstained {
+        return true;
+    }
+    let actor = f.actor.trim().to_ascii_lowercase();
+    // Mass deletion is about a 10-minute window, not one event: any current event of the same
+    // caller inside that window (records can arrive out of order) makes it current.
+    if f.control_id == "fdai.mon.ex-12" {
+        let window = f.event_time_ms.saturating_sub(TEN_MINUTES_MS)..=f.event_time_ms;
+        return current.iter().any(|(at, caller, _)| window.contains(at) && *caller == actor);
+    }
+    if !f.control_id.starts_with("fdai.mon.al-") && f.control_id != "fdai.mon.ex-03" {
+        return true;
+    }
+    let resource = f.target_resource.trim().trim_end_matches('/').to_ascii_lowercase();
+    current
+        .iter()
+        .any(|(at, caller, r)| *at == f.event_time_ms && *caller == actor && (r.is_empty() || *r == resource))
 }
 
 /// Evidence lines a finding may hold before later duplicates only raise `suppressed_duplicates`.

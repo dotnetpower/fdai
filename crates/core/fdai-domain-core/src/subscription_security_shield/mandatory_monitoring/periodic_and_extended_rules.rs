@@ -949,7 +949,7 @@ pub fn evaluate_extended_controls(
         }
 
         // EX-02: Successful single-factor sign-in without MFA + Break-Glass emergency separation
-        for rec in &input.entra_signins {
+        for rec in input.entra_signins.iter().filter(|r| !r.is_context()) {
             let upn = rec.user_principal_name.trim();
             if upn.is_empty() {
                 continue;
@@ -1355,6 +1355,8 @@ pub fn evaluate_extended_controls(
                     | "keydecrypt"
                     | "keyget"
                     | "certificateget"
+                    | "keylist"
+                    | "certificatelist"
                     | "secretbackup"
                     | "keybackup"
             );

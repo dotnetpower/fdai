@@ -605,7 +605,7 @@ locals {
       action_group_id           = var.medium_action_group_id
       query                     = <<-KQL
         let allowedKvOids = ${local.kv_allow_oid_list};
-        let kvOps = dynamic(["SecretGet", "SecretList", "KeySign", "KeyDecrypt", "KeyGet", "CertificateGet", "SecretBackup", "KeyBackup"]);
+        let kvOps = dynamic(["SecretGet", "SecretList", "KeySign", "KeyDecrypt", "KeyGet", "KeyList", "CertificateGet", "CertificateList", "SecretBackup", "KeyBackup"]);
         let kvReads = union isfuzzy=true
           (AzureDiagnostics
             | where TimeGenerated > ago(48h)
