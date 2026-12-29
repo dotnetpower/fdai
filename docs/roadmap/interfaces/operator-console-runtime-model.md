@@ -116,8 +116,9 @@ the age of a record nor a word such as "now" starts a look into Azure.
 Only what the stored records can't answer is read live, such as the text of log lines, whether a port can be reached,
 quota, backups, or the end date of a certificate. Then the evidence plan sets `live`, and the Console looks into Azure
 step by step (`console_rs/src/domains/chat/azure_investigation.rs`). It also does so when the record that carries the
-answer couldn't be read, names a resource that isn't in the ontology, or was never measured. In the first step the
-model sees the stored records. When they answer the question after all, it reads nothing.
+answer couldn't be read, names a resource that isn't in the ontology, or was never measured. Before every other answer from
+stored records, a fast model checks whether they hold the asked fact at all, such as cost by resource group when only
+cost by service is recorded. If they don't, the look starts. In the first step the model sees the stored records. When they answer the question after all, it reads nothing.
 
 1. `POST /chat/next-reads` on the Operator service asks the model for the next reads. The model sees the question,
    the records, and the results so far. It writes no answer in this step.

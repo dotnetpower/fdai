@@ -70,7 +70,7 @@ Use only commands and options that you are sure of. A command that fails is wors
 - Infrastructure encryption of a storage account can only be set when it is created. az role assignment list takes --all or --scope, not both. vCPU of Spot VMs count in their own quota for all families together.\n";
 
 /// The kinds of records that come from Azure, so Azure can fill in what they do not hold.
-fn is_from_azure(source: &str) -> bool {
+pub(super) fn is_from_azure(source: &str) -> bool {
     matches!(source, "resource" | "relation" | "change" | "metric" | "log" | "health" | "cost")
 }
 
@@ -79,7 +79,7 @@ fn is_unread(record: &LookupResult) -> bool {
 }
 
 /// Whether a stored record leaves its lookup without an answer: it could not be read, the named resource
-/// is not in the ontology, or the value was never collected. The age of a record is no reason: the
+/// is not in the ontology, or the value or setting was never collected. The age of a record is no reason: the
 /// answer says when it was observed.
 pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> bool {
     let never_seen = record.total == Some(0)
@@ -88,7 +88,7 @@ pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> boo
             "metric" => record.observed_at.is_empty(),
             _ => false,
         };
-    record.source == lookup.source && (is_unread(record) || never_seen)
+    record.source == lookup.source && (is_unread(record) || never_seen || record.settings_unheld)
 }
 
 /// What was read live after all stands for the stored record that could not be read.
@@ -199,7 +199,7 @@ fn within_limit(results: &[String]) -> String {
     kept.concat()
 }
 
-fn add_usage(sum: &mut Option<Value>, more: &Value) {
+pub(super) fn add_usage(sum: &mut Option<Value>, more: &Value) {
     let Some(more) = more.as_object() else { return };
     let sum = sum.get_or_insert_with(|| json!({}));
     for (key, value) in more {
@@ -421,6 +421,7 @@ mod tests {
         // An old record still answers. So does a measured zero.
         assert!(!leaves_open(&lookup("resource", "vm-a"), &seen("resource", Some(1), "2026-12-01T00:00:00Z")));
         assert!(!leaves_open(&lookup("resource", ""), &seen("resource", Some(0), "2026-12-01T00:00:00Z")));
+        assert!(leaves_open(&lookup("resource", ""), &LookupResult { settings_unheld: true, ..seen("resource", Some(3), "") }));
         assert!(!leaves_open(&lookup("audit", ""), &seen("audit", None, "")));
         // Nothing was collected, or the read failed.
         assert!(leaves_open(&lookup("resource", "vm-a"), &seen("resource", Some(0), "")));

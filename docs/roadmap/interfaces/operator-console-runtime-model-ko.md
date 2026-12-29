@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 1ce5c6f42c7a6a413eb804b3d5facf916164498a
+translation_source_sha: 63953e6bf85dab3a87f482a0a922080d9b1df7dd
 translation_revised: 2026-12-29
 ---
 
@@ -110,7 +110,9 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
 저장된 기록으로 답할 수 없는 것만 실시간으로 읽습니다. 로그 줄의 내용, 포트 연결 여부, 할당량, 백업, 인증서 만료일이 그
 예입니다. 이때 조회 계획이 `live`를 켜고 Console이 Azure를 단계별로 조회합니다
 (`console_rs/src/domains/chat/azure_investigation.rs`). 답의 근거가 될 기록을 읽지 못했거나, 물어본 리소스가 온톨로지에
-없거나, 측정된 적이 없을 때도 조회합니다. 첫 단계에서 모델은 저장된 기록을 봅니다. 그 기록으로 답할 수 있으면 아무것도
+없거나, 측정된 적이 없을 때도 조회합니다. 그 밖에 저장된 기록으로 답하기 전에는
+빠른 모델이 물어본 사실이 기록에 있는지 먼저 확인합니다. 예를 들어 리소스 그룹별 비용을 물었는데 서비스별 비용만 있으면
+조회를 시작합니다. 첫 단계에서 모델은 저장된 기록을 봅니다. 그 기록으로 답할 수 있으면 아무것도
 조회하지 않습니다.
 
 1. Operator 서비스의 `POST /chat/next-reads`가 다음에 읽을 것을 모델에 묻습니다. 모델은 질문, 기록, 지금까지의 결과를
