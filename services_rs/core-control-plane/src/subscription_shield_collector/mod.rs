@@ -165,6 +165,8 @@ mod open_world_tier2_fanout;
 mod ransomware_delta_signals;
 mod agentic_multi_surface;
 mod live_extended_bridge;
+mod activity_log_reads;
+mod read_windows;
 #[cfg(test)]
 mod tests;
 

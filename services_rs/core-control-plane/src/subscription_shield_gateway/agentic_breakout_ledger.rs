@@ -106,13 +106,15 @@ pub(super) fn update_and_summarize_breakout_horizon(
     };
 
     for sig in &snapshot.activity_signals {
-        if state.seen_signal_ids.iter().any(|id| id == &sig.signal_id) {
+        // Up to four thousand identifiers of many hundred letters would otherwise be stored with the state.
+        let seen_id = format!("{:016x}", canonical_digest_fnv1a64(sig.signal_id.as_bytes()));
+        if state.seen_signal_ids.contains(&seen_id) {
             continue;
         }
         if state.seen_signal_ids.len() >= MAX_DENIED_BUCKETS_PER_SUB {
             state.seen_signal_ids.pop_front();
         }
-        state.seen_signal_ids.push_back(sig.signal_id.clone());
+        state.seen_signal_ids.push_back(seen_id);
 
         let actor_key = sig.actor_id.trim().to_ascii_lowercase();
         let ts = if sig.event_time_ms > 0 {

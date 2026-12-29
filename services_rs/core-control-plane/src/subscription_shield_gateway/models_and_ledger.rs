@@ -199,6 +199,7 @@ pub(super) struct ShieldLedger {
     pub(super) assessments: BTreeMap<String, SubscriptionDefenseAssessment>,
     pub(super) snapshots: BTreeMap<String, SubscriptionSecuritySnapshot>,
     pub(super) cooldowns: BTreeMap<String, BTreeMap<String, i64>>,
+    pub(super) told_alerts: BTreeMap<String, BTreeMap<String, super::outgoing_alerts::ToldAlert>>,
     pub(super) active_incident_states:
         BTreeMap<String, BTreeMap<String, fdai_contracts::subscription_security::ActiveIncidentAlertState>>,
     pub(super) rolling_provisioning:
@@ -234,6 +235,7 @@ impl Default for ShieldLedger {
             assessments: BTreeMap::new(),
             snapshots: BTreeMap::new(),
             cooldowns: BTreeMap::new(),
+            told_alerts: BTreeMap::new(),
             active_incident_states: BTreeMap::new(),
             rolling_provisioning: BTreeMap::new(),
             breakout_states: BTreeMap::new(),
@@ -956,10 +958,14 @@ pub fn project_azure_inventory_to_snapshot(
                     net_policy.is_empty() && !pna.eq_ignore_ascii_case("Disabled");
                 let public_gallery = gallery_sharing.eq_ignore_ascii_case("Community")
                     || gallery_sharing.eq_ignore_ascii_case("Groups");
-                let exposed_net = net_policy.eq_ignore_ascii_case("AllowAll")
+                let open_net = net_policy.eq_ignore_ascii_case("AllowAll")
                     || implicit_allow_all
-                    || pna.eq_ignore_ascii_case("Enabled")
-                    || public_gallery;
+                    || pna.eq_ignore_ascii_case("Enabled");
+                // Every disk is created with an open network; it can be read only while an export link is active.
+                let has_no_link = !disk_state.is_empty()
+                    && !disk_state.to_ascii_lowercase().starts_with("active")
+                    && !disk_state.eq_ignore_ascii_case("ReadyToUpload");
+                let exposed_net = public_gallery || (open_net && !has_no_link);
                 node.public_network_access_enabled = exposed_net;
                 node.is_internet_exposed = exposed_net;
                 node.local_auth_enabled = !auth_mode.eq_ignore_ascii_case("AzureActiveDirectory");
@@ -1287,6 +1293,13 @@ pub(super) fn evaluate_and_record(
     let switched_off = crate::rule_switches::switched_off();
     snapshot.switched_off_signatures.extend(switched_off.iter().cloned());
 
+    // The rules about attacks judge what happened. A recommendation of Defender for Cloud or Azure Policy is no act
+    // of anyone; only known weaknesses of running software help to judge an exposed resource.
+    let (standing, observed): (Vec<_>, Vec<_>) = std::mem::take(&mut snapshot.activity_signals)
+        .into_iter()
+        .partition(|signal| super::outgoing_alerts::is_setting_signal(signal) && signal.kind != fdai_contracts::subscription_security::ActivitySignalKind::UnsignedImageDeployed);
+    snapshot.activity_signals = observed;
+
     // Findings about accounts have alerts of their own; the general rules see them only when the same
     // account also acted outside the directory.
     let judged_in_general = beyond_accounts(&snapshot.activity_signals);
@@ -1359,6 +1372,7 @@ pub(super) fn evaluate_and_record(
         assessment.notifications.extend(dyn_alerts);
     }
     snapshot.activity_signals = all_signals;
+    snapshot.activity_signals.extend(standing);
     assessment.notifications.retain(|alert| {
         !crate::rule_switches::raised_by_switched_off_rule(&alert.title_en, &switched_off)
     });
@@ -1373,7 +1387,6 @@ pub(super) fn evaluate_and_record(
     let hil_escalated_count = receipts.iter().filter(|r| r.hil_escalated).count();
     let delivered_count = receipts.iter().filter(|r| !r.delivered_channels.is_empty()).count();
 
-    let mut resolved_signals = Vec::new();
     if let Ok(mut guard) = state.ledger.write() {
         if guard.assessments.len() >= MAX_TRACKED_SUBSCRIPTIONS
             && !guard.assessments.contains_key(&snapshot.subscription_id)
@@ -1383,6 +1396,7 @@ pub(super) fn evaluate_and_record(
                 guard.snapshots.remove(&oldest_key);
                 guard.multi_surface_coverages.remove(&oldest_key);
                 guard.cooldowns.remove(&oldest_key);
+                guard.told_alerts.remove(&oldest_key);
                 guard.active_incident_states.remove(&oldest_key);
                 guard.rolling_provisioning.remove(&oldest_key);
                 guard.breakout_states.remove(&oldest_key);
@@ -1425,11 +1439,7 @@ pub(super) fn evaluate_and_record(
             || !snapshot.edges.is_empty()
             || !snapshot.activity_signals.is_empty()
         {
-            resolved_signals = super::invariant_alert_bridge::reconcile_resolved_incidents(
-                inc_map,
-                &assessment.notifications,
-                &snapshot.subscription_id,
-            );
+            super::invariant_alert_bridge::forget_ended_incidents(inc_map, &assessment.notifications);
         }
         super::invariant_alert_bridge::record_active_incident_states(
             inc_map,
@@ -1494,44 +1504,19 @@ pub(super) fn evaluate_and_record(
         None
     };
 
-    let realtime_signals: Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> = assessment
-        .notifications
-        .iter()
-        .filter(|n| n.should_deliver_now)
-        .map(|n| {
-            let sev = match n.severity {
-                AttackPathSeverity::Critical => "critical",
-                AttackPathSeverity::High => "high",
-                AttackPathSeverity::Medium => "medium",
-                AttackPathSeverity::Low => "low",
-            };
-            crate::realtime_admin_alert_bridge::AdminAlertSignal {
-                // Every subscription reports the same tenant; its account alerts share one key.
-                dedup_key: if n.dedup_key.starts_with(ACCOUNT_ALERT_KEY_PREFIX) {
-                    n.dedup_key.clone()
-                } else {
-                    format!("{}:{}", snapshot.subscription_id, n.dedup_key)
-                },
-                source: String::from("subscription_shield"),
-                severity: String::from(sev),
-                scope: snapshot.subscription_id.clone(),
-                title: n.title_en.clone(),
-                body: n.body_en.clone(),
-                recommended_action: if n.proposed_action_types.is_empty() {
-                    String::from("inspect_and_contain")
-                } else {
-                    n.proposed_action_types.join(", ")
-                },
-                requires_hil_approval: n.requires_hil_approval,
-            }
-        })
-        .collect();
-    if !resolved_signals.is_empty() {
-        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&resolved_signals);
-    }
+    let outgoing = match state.ledger.write() {
+        Ok(mut guard) => super::outgoing_alerts::messages(
+            guard.told_alerts.entry(snapshot.subscription_id.clone()).or_default(),
+            &snapshot.subscription_id,
+            &assessment.notifications,
+            &snapshot.activity_signals,
+            snapshot.observed_at_ms,
+        ),
+        Err(_) => Vec::new(),
+    };
     super::decoy_alerts::raise(&snapshot.subscription_id, &snapshot.activity_signals);
-    if !realtime_signals.is_empty() {
-        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&realtime_signals);
+    if !outgoing.is_empty() {
+        let _ = crate::realtime_admin_alert_bridge::dispatch_realtime_admin_alerts(&outgoing);
     }
 
     Ok(ShieldEvaluationResponse {

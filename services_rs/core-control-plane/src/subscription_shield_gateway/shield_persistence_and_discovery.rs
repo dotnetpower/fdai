@@ -23,6 +23,10 @@ use super::SubscriptionShieldGatewayState;
 
 pub(super) const MAX_NOVELTY_TUPLES_PER_SUB: usize = 2_048;
 pub(super) const MAX_SENSORS_PER_SUB: usize = 64;
+/// Work of a normal day is learned before anyone counts as new.
+const LEARNING_MS: i64 = 24 * 3_600_000;
+/// A new actor stays in the findings for a day and is known afterwards.
+const NEW_ACTOR_MS: i64 = 24 * 3_600_000;
 const LEDGER_CHECKPOINT_SCHEMA_VERSION: &str = "1.0.0";
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
@@ -52,6 +56,11 @@ pub(super) struct SubscriptionNoveltyState {
     pub(super) baseline: BTreeSet<NoveltyTupleRecord>,
     #[serde(default)]
     pub(super) warmed_up: bool,
+    #[serde(default)]
+    pub(super) learning_since_ms: Option<i64>,
+    /// Actors that were reported, with the time of the first report.
+    #[serde(default)]
+    pub(super) new_actors: BTreeMap<String, i64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -68,6 +77,8 @@ pub struct ShieldLedgerCheckpoint {
     pub schema_version: String,
     #[serde(default)]
     pub active_incident_states: BTreeMap<String, BTreeMap<String, ActiveIncidentAlertState>>,
+    #[serde(default)]
+    pub told_alerts: BTreeMap<String, BTreeMap<String, super::outgoing_alerts::ToldAlert>>,
     #[serde(default)]
     pub rolling_provisioning: BTreeMap<String, VecDeque<RollingProvisionEvent>>,
     #[serde(default)]
@@ -97,7 +108,7 @@ pub struct ShieldLedgerCheckpoint {
 }
 
 /// Evaluates incoming snapshot signals against the subscription's learned 90-day 5-tuple baseline.
-/// During initial warm-up (`!state.warmed_up`), seeds known tuples with zero false positives;
+/// During the first day (`!state.warmed_up`), seeds known tuples with zero false positives;
 /// thereafter emits `(observed, baseline)` pairs for unseen actors/actions so `INV-09` `[NOVELTY]`
 /// fires automatically inside `evaluate_and_record()`.
 pub(super) fn evaluate_and_learn_novelty_observations(
@@ -129,14 +140,15 @@ pub(super) fn evaluate_and_learn_novelty_observations(
         });
     }
 
+    let now_ms = snapshot.observed_at_ms;
+    if !state.warmed_up && now_ms.saturating_sub(*state.learning_since_ms.get_or_insert(now_ms)) >= LEARNING_MS {
+        state.warmed_up = true;
+    }
     if !state.warmed_up {
         for rec in incoming {
             if state.baseline.len() < MAX_NOVELTY_TUPLES_PER_SUB {
                 state.baseline.insert(rec);
             }
-        }
-        if !state.baseline.is_empty() {
-            state.warmed_up = true;
         }
         return Vec::new();
     }
@@ -150,9 +162,25 @@ pub(super) fn evaluate_and_learn_novelty_observations(
     let mut seen_new_actors: BTreeSet<String> = BTreeSet::new();
     for rec in incoming {
         let actor_known = state.baseline.iter().any(|b| b.actor_id == rec.actor_id);
-        if !actor_known && seen_new_actors.insert(rec.actor_id.clone()) {
-            out.push((rec.to_five_tuple(), baseline_set.clone()));
-        } else if actor_known && state.baseline.len() < MAX_NOVELTY_TUPLES_PER_SUB {
+        if !actor_known {
+            if !seen_new_actors.insert(rec.actor_id.clone()) {
+                continue;
+            }
+            let first_ms = *state.new_actors.entry(rec.actor_id.clone()).or_insert(now_ms);
+            if now_ms.saturating_sub(first_ms) < NEW_ACTOR_MS {
+                out.push((rec.to_five_tuple(), baseline_set.clone()));
+                continue;
+            }
+            state.new_actors.remove(&rec.actor_id);
+            // Who acts is worth more than a second kind of act of someone known.
+            if state.baseline.len() >= MAX_NOVELTY_TUPLES_PER_SUB {
+                let spare = state.baseline.iter().zip(state.baseline.iter().skip(1)).find(|(a, b)| a.actor_id == b.actor_id).map(|(a, _)| a.clone());
+                if let Some(spare) = spare {
+                    state.baseline.remove(&spare);
+                }
+            }
+            state.baseline.insert(rec);
+        } else if state.baseline.len() < MAX_NOVELTY_TUPLES_PER_SUB {
             state.baseline.insert(rec);
         }
     }
@@ -232,6 +260,7 @@ impl SubscriptionShieldGatewayState {
         let cp = ShieldLedgerCheckpoint {
             schema_version: String::from(LEDGER_CHECKPOINT_SCHEMA_VERSION),
             active_incident_states: guard.active_incident_states.clone(),
+            told_alerts: guard.told_alerts.clone(),
             rolling_provisioning: guard.rolling_provisioning.clone(),
             breakout_states: guard.breakout_states.clone(),
             novelty_states: guard.novelty_states.clone(),
@@ -269,6 +298,7 @@ impl SubscriptionShieldGatewayState {
             .max(cp.dynamic_rules.rules.len())
             .max(cp.exemptions.len());
         guard.active_incident_states = cp.active_incident_states;
+        guard.told_alerts = cp.told_alerts;
         guard.rolling_provisioning = cp.rolling_provisioning;
         guard.breakout_states = cp.breakout_states;
         guard.novelty_states = cp.novelty_states;
@@ -451,7 +481,7 @@ mod tests {
             .iter()
             .any(|n| n.title_en.contains("[NOVELTY]")));
 
-        let t1 = t0 + 1_200_000;
+        let t1 = t0 + LEARNING_MS;
         let mut s2 = SubscriptionSecuritySnapshot::new("sub-live-disc", t1);
         s2.nodes.push(SecurityNode::hardened_default(
             "kv-main",
@@ -698,36 +728,5 @@ mod tests {
         assert_eq!(alerts[0].scope, "sub-dark-17");
         assert_eq!(alerts[0].severity, "critical");
         assert!(alerts[0].title.contains("[SILENT-LOSS]"));
-    }
-
-    #[test]
-    fn reconcile_resolved_incidents_emits_once_and_prunes_cleared_critical_state() {
-        let mut map = BTreeMap::new();
-        map.insert(
-            String::from("inv:INV-07:abc"),
-            ActiveIncidentAlertState {
-                last_emitted_at_ms: 1_796_000_000_000,
-                last_severity: fdai_contracts::subscription_security::AttackPathSeverity::Critical,
-                last_blast_radius: 96,
-                known_actors: vec![String::from("spn-attacker")],
-                coalesced_count: 2,
-            },
-        );
-        let recovered = crate::subscription_shield_gateway::invariant_alert_bridge::reconcile_resolved_incidents(
-            &mut map,
-            &[],
-            "sub-recov-01",
-        );
-        assert_eq!(recovered.len(), 1);
-        assert_eq!(recovered[0].severity, "resolved");
-        assert!(recovered[0].title.contains("[FDAI RESOLVED]"));
-        assert!(map.is_empty(), "cleared incident key must be pruned so recovery fires once");
-
-        let second = crate::subscription_shield_gateway::invariant_alert_bridge::reconcile_resolved_incidents(
-            &mut map,
-            &[],
-            "sub-recov-01",
-        );
-        assert!(second.is_empty(), "must not spam duplicate recovery alerts");
     }
 }

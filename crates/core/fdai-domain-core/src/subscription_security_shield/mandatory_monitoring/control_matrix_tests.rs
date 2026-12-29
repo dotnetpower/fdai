@@ -63,6 +63,12 @@ fn scalar(key: &'static str, value: &'static str) -> impl FnOnce(&mut MandatoryA
     }
 }
 
+/// The setting that Azure Policy adds to a new resource.
+fn by_policy(ev: &mut MandatoryArmEvent) {
+    ev.resource_id.push_str("/providers/Microsoft.Insights/diagnosticSettings/setByPolicy-Example");
+    ev.is_enabled_after = Some(true);
+}
+
 fn deletions(count: i64) -> Input {
     let one = event("Microsoft.Compute/virtualMachines/delete", OUTSIDER, |_| {}).arm_events.remove(0);
     let arm_events = (0..count)
@@ -290,6 +296,11 @@ fn matrix() -> Vec<(&'static str, Input, Input)> {
             "al-14",
             event("Microsoft.Insights/diagnosticSettings/delete", CI, nop),
             event("Microsoft.Insights/diagnosticSettings/write", CI, |ev| ev.is_enabled_after = Some(true)),
+        ),
+        (
+            "al-14",
+            event("Microsoft.Insights/diagnosticSettings/write", OUTSIDER, by_policy),
+            event("Microsoft.Insights/diagnosticSettings/write", "00000000-0000-0000-0000-000000000003", by_policy),
         ),
         (
             "al-15",

@@ -27,17 +27,20 @@ pub const GRAPH_RECON_BURST_THRESHOLD: usize = 15;
 pub const MAX_GRAPH_SIGNIN_PAGES: usize = 10;
 
 /// KQL query for L7 Web Application Firewall, Application Gateway, App Service HTTP, and IIS logs.
+///
+/// Each table is brought into one shape first, because they name the same things differently. The query part
+/// of an address belongs to it: that is where most attacks are. If the answer has to be cut, ordinary
+/// successful page views go first (`Unusual` 0).
 pub const L7_WAF_AND_APP_HTTP_DETECTION_KQL: &str = concat!(
-    "union isfuzzy=true AGWFirewallLogs, AzureDiagnostics, AppServiceHTTPLogs, W3CIISLog ",
-    "| where TimeGenerated > ago(30m) ",
-    "| project TimeGenerated, clientIp=coalesce(column_ifexists('ClientIp', ''), column_ifexists('clientIP_s', ''), column_ifexists('CIp', ''), column_ifexists('cIP', '')), ",
-    "userAgent=coalesce(column_ifexists('UserAgent', ''), column_ifexists('userAgent_s', ''), column_ifexists('CsUserAgent', '')), ",
-    "requestUri=coalesce(column_ifexists('RequestUri', ''), column_ifexists('requestUri_s', ''), column_ifexists('CsUriStem', '')), ",
-    "host=coalesce(column_ifexists('Host', ''), column_ifexists('CsHost', ''), ''), ",
-    "statusCode=toint(coalesce(column_ifexists('HttpStatus', 0), column_ifexists('httpStatus_d', 0), column_ifexists('ScStatus', 0))), ",
-    "ruleMatch=coalesce(column_ifexists('Message', ''), column_ifexists('RuleId', ''), column_ifexists('ruleId_s', ''), ''), ",
-    "resourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''), 'l7-web-surface') ",
-    "| order by TimeGenerated desc | take 5000"
+    "union isfuzzy=true ",
+    "(AGWFirewallLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, clientIp=tostring(column_ifexists('ClientIp', '')), userAgent=tostring(column_ifexists('UserAgent', '')), requestUri=tostring(column_ifexists('RequestUri', '')), host=tostring(column_ifexists('Hostname', '')), statusCode=toint(''), ruleMatch=case(isnotempty(tostring(column_ifexists('Message', ''))), tostring(column_ifexists('Message', '')), tostring(column_ifexists('RuleId', ''))), resourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', '')))), ",
+    "(AGWAccessLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, clientIp=tostring(column_ifexists('ClientIp', '')), userAgent=tostring(column_ifexists('UserAgent', '')), requestUri=strcat(tostring(column_ifexists('RequestUri', '')), iff(tostring(column_ifexists('RequestQuery', '')) in ('', '-'), '', strcat('?', trim_start(@'\\?', tostring(column_ifexists('RequestQuery', '')))))), host=tostring(column_ifexists('Host', '')), statusCode=toint(tostring(column_ifexists('HttpStatus', ''))), ruleMatch='', resourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', '')))), ",
+    "(AzureDiagnostics | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where Category in~ ('ApplicationGatewayAccessLog', 'ApplicationGatewayFirewallLog', 'FrontDoorAccessLog', 'FrontDoorWebApplicationFirewallLog') | project TimeGenerated, clientIp=case(isnotempty(tostring(column_ifexists('clientIP_s', ''))), tostring(column_ifexists('clientIP_s', '')), tostring(column_ifexists('clientIp_s', ''))), userAgent=tostring(column_ifexists('userAgent_s', '')), requestUri=strcat(tostring(column_ifexists('requestUri_s', '')), iff(tostring(column_ifexists('requestQuery_s', '')) in ('', '-'), '', strcat('?', trim_start(@'\\?', tostring(column_ifexists('requestQuery_s', '')))))), host=case(isnotempty(tostring(column_ifexists('host_s', ''))), tostring(column_ifexists('host_s', '')), tostring(column_ifexists('hostname_s', ''))), statusCode=toint(case(isnotempty(tostring(column_ifexists('httpStatus_d', ''))), tostring(column_ifexists('httpStatus_d', '')), tostring(column_ifexists('httpStatusCode_s', '')))), ruleMatch=case(isnotempty(tostring(column_ifexists('Message', ''))), tostring(column_ifexists('Message', '')), isnotempty(tostring(column_ifexists('ruleName_s', ''))), tostring(column_ifexists('ruleName_s', '')), tostring(column_ifexists('ruleId_s', ''))), resourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', '')))), ",
+    "(AppServiceHTTPLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, clientIp=tostring(column_ifexists('CIp', '')), userAgent=tostring(column_ifexists('UserAgent', '')), requestUri=strcat(tostring(column_ifexists('CsUriStem', '')), iff(tostring(column_ifexists('CsUriQuery', '')) in ('', '-'), '', strcat('?', trim_start(@'\\?', tostring(column_ifexists('CsUriQuery', '')))))), host=tostring(column_ifexists('CsHost', '')), statusCode=toint(tostring(column_ifexists('ScStatus', ''))), ruleMatch='', resourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', '')))), ",
+    "(W3CIISLog | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, clientIp=tostring(column_ifexists('cIP', '')), userAgent=tostring(column_ifexists('csUserAgent', '')), requestUri=strcat(tostring(column_ifexists('csUriStem', '')), iff(tostring(column_ifexists('csUriQuery', '')) in ('', '-'), '', strcat('?', trim_start(@'\\?', tostring(column_ifexists('csUriQuery', '')))))), host=tostring(column_ifexists('csHost', '')), statusCode=toint(tostring(column_ifexists('scStatus', ''))), ruleMatch='', resourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('ResourceId', '')))) ",
+    "| extend Unusual=toint(isnotempty(ruleMatch) or statusCode >= 400 or not(userAgent startswith 'Mozilla/') ",
+    "or requestUri matches regex @'(?i)(%[0-9a-f]{2}|[<{$;|`]|\\.\\./|\\.(php|jsp|asp|env|git|map)|/(upload|swagger|openapi|api/(command|vfs|zipdeploy|wardeploy)|debugconsole)|canary|honeytoken|select|union|sleep|169\\.254)') ",
+    "| order by Unusual desc, TimeGenerated desc | take 5000"
 );
 
 /// The rows of one Entra ID table, every column as text. The tables disagree about types (a location is an
@@ -102,16 +105,16 @@ macro_rules! unusual_first {
 }
 
 /// Entra ID sign-ins of people, applications and managed identities, directory changes, Office activity
-/// and Microsoft Graph calls that arrived in the last 45 minutes.
+/// and Microsoft Graph calls that arrived in the window.
 pub const ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL: &str = concat!(
     "union isfuzzy=true ",
-    entra_rows!("SigninLogs", "TimeGenerated > ago(1d) and ingestion_time() > ago(45m)", unusual_first!("1500")), ", ",
-    entra_rows!("AADNonInteractiveUserSignInLogs", "TimeGenerated > ago(1d) and ingestion_time() > ago(45m)", unusual_first!("1500")), ", ",
-    entra_rows!("AADServicePrincipalSignInLogs", "TimeGenerated > ago(1d) and ingestion_time() > ago(45m)", "| top 1500 by TimeGenerated desc"), ", ",
-    entra_rows!("AADManagedIdentitySignInLogs", "TimeGenerated > ago(1d) and ingestion_time() > ago(45m)", "| top 300 by TimeGenerated desc"), ", ",
-    entra_rows!("AuditLogs", "TimeGenerated > ago(1d) and ingestion_time() > ago(45m)", "| top 2000 by TimeGenerated desc"), ", ",
-    entra_rows!("OfficeActivity", "TimeGenerated > ago(1d) and ingestion_time() > ago(45m)", "| top 700 by TimeGenerated desc"), ", ",
-    entra_rows!("MicrosoftGraphActivityLogs", "TimeGenerated > ago(1d) and ingestion_time() > ago(45m)", "| top 500 by TimeGenerated desc"), " ",
+    entra_rows!("SigninLogs", "TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__", unusual_first!("1500")), ", ",
+    entra_rows!("AADNonInteractiveUserSignInLogs", "TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__", unusual_first!("1500")), ", ",
+    entra_rows!("AADServicePrincipalSignInLogs", "TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__", "| top 1500 by TimeGenerated desc"), ", ",
+    entra_rows!("AADManagedIdentitySignInLogs", "TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__", "| top 300 by TimeGenerated desc"), ", ",
+    entra_rows!("AuditLogs", "TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__", "| top 2000 by TimeGenerated desc"), ", ",
+    entra_rows!("OfficeActivity", "TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__", "| top 700 by TimeGenerated desc"), ", ",
+    entra_rows!("MicrosoftGraphActivityLogs", "TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__", "| top 500 by TimeGenerated desc"), " ",
     "| order by TimeGenerated desc"
 );
 
@@ -133,9 +136,9 @@ pub const ENTRA_LOOK_BACK_KQL: &str = concat!(
 pub const ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL: &str = concat!(
     "let _bad = dynamic(['50126','50053','50034','50055','50056','50057','50144']); ",
     "let _base = union isfuzzy=true ",
-    "(SigninLogs | where TimeGenerated > ago(1d) and ingestion_time() > ago(45m) | project TimeGenerated, Who=tolower(tostring(column_ifexists('UserPrincipalName', ''))), IPAddress=tostring(column_ifexists('IPAddress', '')), Code=tostring(column_ifexists('ResultType', ''))), ",
-    "(AADNonInteractiveUserSignInLogs | where TimeGenerated > ago(1d) and ingestion_time() > ago(45m) | project TimeGenerated, Who=tolower(tostring(column_ifexists('UserPrincipalName', ''))), IPAddress=tostring(column_ifexists('IPAddress', '')), Code=tostring(column_ifexists('ResultType', ''))), ",
-    "(AADServicePrincipalSignInLogs | where TimeGenerated > ago(1d) and ingestion_time() > ago(45m) | project TimeGenerated, Who=tolower(tostring(column_ifexists('ServicePrincipalId', ''))), IPAddress=tostring(column_ifexists('IPAddress', '')), Code=tostring(column_ifexists('ResultType', ''))); ",
+    "(SigninLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, Who=tolower(tostring(column_ifexists('UserPrincipalName', ''))), IPAddress=tostring(column_ifexists('IPAddress', '')), Code=tostring(column_ifexists('ResultType', ''))), ",
+    "(AADNonInteractiveUserSignInLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, Who=tolower(tostring(column_ifexists('UserPrincipalName', ''))), IPAddress=tostring(column_ifexists('IPAddress', '')), Code=tostring(column_ifexists('ResultType', ''))), ",
+    "(AADServicePrincipalSignInLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | project TimeGenerated, Who=tolower(tostring(column_ifexists('ServicePrincipalId', ''))), IPAddress=tostring(column_ifexists('IPAddress', '')), Code=tostring(column_ifexists('ResultType', ''))); ",
     "let _by_ip = _base | summarize ",
     "TimeGenerated=max(TimeGenerated), ",
     "distinctFailedUsers=dcountif(Who, Code in (_bad)), ",
@@ -164,27 +167,30 @@ pub const ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL: &str = concat!(
 
 /// KQL query for Microsoft Defender XDR / Endpoint / Identity / Cloud security alerts and host events.
 pub const DEFENDER_XDR_AGENTIC_DETECTION_KQL: &str = concat!(
-    "union isfuzzy=true SecurityAlert, DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents ",
-    "| where TimeGenerated > ago(30m) ",
-    "| project TimeGenerated, alertName=coalesce(column_ifexists('AlertName', ''), column_ifexists('ActionType', ''), ''), ",
-    "description=coalesce(column_ifexists('Description', ''), column_ifexists('ProcessCommandLine', ''), column_ifexists('RemoteUrl', ''), ''), ",
-    "parentProcess=coalesce(column_ifexists('InitiatingProcessFileName', ''), ''), ",
-    "processName=coalesce(column_ifexists('FileName', ''), ''), ",
-    "folderPath=coalesce(column_ifexists('FolderPath', ''), ''), ",
-    "actor=coalesce(column_ifexists('AccountName', ''), column_ifexists('CompromisedEntity', ''), column_ifexists('DeviceName', ''), 'unknown-host'), ",
-    "resourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('DeviceId', ''), 'defender-xdr') ",
-    "| order by TimeGenerated desc | take 5000"
+    "union isfuzzy=true (datatable(TimeGenerated:datetime)[]), SecurityAlert, DeviceProcessEvents, DeviceNetworkEvents, DeviceFileEvents ",
+    "| where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ ",
+    "| project TimeGenerated, alertName=case(isnotempty(tostring(column_ifexists('AlertName', ''))), tostring(column_ifexists('AlertName', '')), tostring(column_ifexists('ActionType', ''))), ",
+    "description=case(isnotempty(tostring(column_ifexists('Description', ''))), tostring(column_ifexists('Description', '')), isnotempty(tostring(column_ifexists('ProcessCommandLine', ''))), tostring(column_ifexists('ProcessCommandLine', '')), tostring(column_ifexists('RemoteUrl', ''))), ",
+    "parentProcess=tostring(column_ifexists('InitiatingProcessFileName', '')), processName=tostring(column_ifexists('FileName', '')), folderPath=tostring(column_ifexists('FolderPath', '')), ",
+    "actor=case(isnotempty(tostring(column_ifexists('AccountName', ''))), tostring(column_ifexists('AccountName', '')), isnotempty(tostring(column_ifexists('CompromisedEntity', ''))), tostring(column_ifexists('CompromisedEntity', '')), tostring(column_ifexists('DeviceName', ''))), ",
+    "resourceId=case(isnotempty(tostring(column_ifexists('_ResourceId', ''))), tostring(column_ifexists('_ResourceId', '')), tostring(column_ifexists('DeviceId', ''))) ",
+    "| order by isnotempty(alertName) desc, TimeGenerated desc | take 5000"
 );
 
-/// KQL query for Dataplane PII/Secret bulk access velocity across Storage, Key Vault, DB, and APIM.
+/// KQL query for Dataplane PII/Secret bulk access velocity across Storage, Key Vault, and APIM.
+///
+/// Counted in the workspace, one row per caller and store, so that no busy store pushes out another one.
+/// A record is one distinct blob, secret, or address that was read; the same item read again is no harvest.
 pub const DATAPLANE_PII_HARVEST_KQL: &str = concat!(
-    "union isfuzzy=true StorageBlobLogs, AuditEvent, AzureDiagnostics, ApiManagementGatewayLogs ",
-    "| where TimeGenerated > ago(30m) ",
-    "| project TimeGenerated, actor=coalesce(column_ifexists('CallerIpAddress', ''), column_ifexists('identity_claim_upn_s', ''), column_ifexists('Identity', ''), 'unknown-dataplane-actor'), ",
-    "resourceId=coalesce(column_ifexists('_ResourceId', ''), column_ifexists('ResourceId', ''), 'dataplane-store'), ",
-    "operation=coalesce(column_ifexists('OperationName', ''), column_ifexists('operation_Name', ''), ''), ",
-    "exportedRecords=tolong(coalesce(column_ifexists('ResponseBodySize', 0), column_ifexists('RowCount', 0), 1)) ",
-    "| order by TimeGenerated desc | take 5000"
+    "union isfuzzy=true ",
+    "(StorageBlobLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where OperationName in~ ('GetBlob', 'CopyBlob', 'QueryBlobContents') and StatusCode startswith '2' | project TimeGenerated, actor=CallerIpAddress, resourceId=_ResourceId, item=ObjectKey), ",
+    "(AZKVAuditLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where OperationName in~ ('SecretGet', 'KeyDecrypt', 'KeyUnwrap', 'SecretBackup', 'KeyBackup', 'CertificateGet') and HttpStatusCode < 300 | project TimeGenerated, actor=CallerIpAddress, resourceId=_ResourceId, item=Id), ",
+    "(AzureDiagnostics | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where Category =~ 'AuditEvent' and OperationName in~ ('SecretGet', 'KeyDecrypt', 'KeyUnwrap', 'SecretBackup', 'KeyBackup', 'CertificateGet') and toint(tostring(column_ifexists('httpStatusCode_d', ''))) < 300 | project TimeGenerated, actor=CallerIPAddress, resourceId=tostring(column_ifexists('_ResourceId', '')), item=case(isnotempty(tostring(column_ifexists('id_s', ''))), tostring(column_ifexists('id_s', '')), tostring(column_ifexists('requestUri_s', '')))), ",
+    "(ApiManagementGatewayLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where ResponseCode < 300 and Method =~ 'GET' | project TimeGenerated, actor=CallerIpAddress, resourceId=_ResourceId, item=Url) ",
+    "| order by actor asc, resourceId asc, TimeGenerated asc ",
+    "| extend Gap=iff(prev(actor) == actor and prev(resourceId) == resourceId, (TimeGenerated - prev(TimeGenerated)) / 1ms, real(null)) ",
+    "| summarize TimeGenerated=max(TimeGenerated), requests=count(), exportedRecords=dcount(item), meanGapMs=avg(Gap), jitterMs=stdevp(Gap) by actor, resourceId ",
+    "| where exportedRecords >= 50 | order by exportedRecords desc | take 2000"
 );
 
 mod ddos_detector;

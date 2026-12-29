@@ -122,26 +122,27 @@ pub fn detect_agentic_pii_harvest_cadence(
     exported_pii_records: u64,
     observed_ts_ms: i64,
 ) -> Option<SecurityActivitySignal> {
-    if inter_arrival_ms.len() < 15 && exported_pii_records < 500 {
-        return None;
-    }
-    let (mean_ms, jitter_ms) = if inter_arrival_ms.is_empty() {
-        (0.0_f64, 0.0_f64)
-    } else {
+    let gaps = (!inter_arrival_ms.is_empty()).then(|| {
         let n = inter_arrival_ms.len() as f64;
-        let sum: f64 = inter_arrival_ms.iter().map(|&v| v as f64).sum();
-        let mean = sum / n;
-        let var: f64 = inter_arrival_ms
-            .iter()
-            .map(|&v| {
-                let d = (v as f64) - mean;
-                d * d
-            })
-            .sum::<f64>()
-            / n;
+        let mean = inter_arrival_ms.iter().map(|&v| v as f64).sum::<f64>() / n;
+        let var = inter_arrival_ms.iter().map(|&v| (v as f64 - mean).powi(2)).sum::<f64>() / n;
         (mean, var.sqrt())
-    };
-    let mechanical_cadence = inter_arrival_ms.len() >= 15 && mean_ms <= 500.0 && jitter_ms <= 80.0;
+    });
+    judge_harvest_cadence(actor_id, target_resource_id, inter_arrival_ms.len(), gaps, exported_pii_records, observed_ts_ms)
+}
+
+/// The same judgement from counts: `gaps` is the mean and the deviation of the time between two requests.
+#[must_use]
+pub(super) fn judge_harvest_cadence(
+    actor_id: &str,
+    target_resource_id: &str,
+    samples: usize,
+    gaps: Option<(f64, f64)>,
+    exported_pii_records: u64,
+    observed_ts_ms: i64,
+) -> Option<SecurityActivitySignal> {
+    let (mean_ms, jitter_ms) = gaps.unwrap_or_default();
+    let mechanical_cadence = gaps.is_some() && samples >= 15 && mean_ms <= 500.0 && jitter_ms <= 80.0;
     let bulk_pii = exported_pii_records >= 500;
     if !mechanical_cadence && !bulk_pii {
         return None;
@@ -154,8 +155,7 @@ pub fn detect_agentic_pii_harvest_cadence(
         kind: ActivitySignalKind::AgenticPiiHarvestCadence,
         anomaly_score_x100: if mechanical_cadence && bulk_pii { 510 } else { 460 },
         detail: format!(
-            "automated PII harvesting cadence: samples={}, mean_iat_ms={mean_ms:.1}, jitter_ms={jitter_ms:.1}, exported_records={exported_pii_records}",
-            inter_arrival_ms.len()
+            "automated PII harvesting cadence: samples={samples}, mean_iat_ms={mean_ms:.1}, jitter_ms={jitter_ms:.1}, exported_records={exported_pii_records}"
         ),
     })
 }

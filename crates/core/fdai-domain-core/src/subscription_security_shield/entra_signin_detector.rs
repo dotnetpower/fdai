@@ -1287,6 +1287,10 @@ struct UserTemporalStats {
 
 /// Where a successful sign-in came from: the coordinates Entra recorded, else those of the address.
 fn success_geo_point(rec: &EntraSignInRecord, ts_ms: i64) -> Option<SuccessGeoPoint> {
+    // Applications do not travel; their machines are in many places at once.
+    if !rec.user_principal_name.contains('@') {
+        return None;
+    }
     let ip = rec.ip_address.trim().to_string();
     let mut country = rec.country_or_region.clone();
     let (lat, lon) = match (rec.latitude, rec.longitude) {

@@ -717,6 +717,38 @@ fn rule_matches_normalized_with_digests(
     }
 }
 
+/// Words of which at least one is in every text that a rule of `surface` matches, for choosing the rows
+/// of a large log table where the rows are, instead of cutting the answer somewhere.
+///
+/// Only runs of letters and digits, because everything between them is escaped differently by each table.
+/// Indicators that are stored as digests cannot be named here.
+#[must_use]
+pub fn threat_filter_words(surface: ThreatSurface) -> Vec<String> {
+    let longest_run = |pattern: &str| {
+        pattern
+            .to_ascii_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .max_by_key(|run| run.len())
+            .map(String::from)
+            .unwrap_or_default()
+    };
+    let mut words = BTreeSet::new();
+    for rule in all_rule_banks().into_iter().flatten() {
+        if surface != ThreatSurface::Any && rule.surface != ThreatSurface::Any && rule.surface != surface {
+            continue;
+        }
+        let required = rule.all_of.iter().map(|p| longest_run(p)).max_by_key(String::len).unwrap_or_default();
+        if required.len() >= 4 {
+            words.insert(required);
+        } else {
+            words.extend(rule.any_of.iter().map(|p| longest_run(p)).filter(|w| w.len() >= 2));
+        }
+    }
+    let all: Vec<String> = words.into_iter().collect();
+    // A word that contains another one adds nothing.
+    all.iter().filter(|w| !all.iter().any(|o| o != *w && w.contains(o.as_str()))).cloned().collect()
+}
+
 /// Evaluates raw telemetry text against the entire authoritative threat signature catalog,
 /// scoped to `surface` (or `ThreatSurface::Any` for cross-surface deep inspection).
 /// Returns matches sorted by severity (Critical > High > Medium) and capped to `MAX_MATCHES_PER_EVENT`.

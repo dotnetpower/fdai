@@ -204,6 +204,9 @@ fn a_missing_protection_is_named_without_a_claim_about_the_other() {
         }
         let found = evaluate_subscription_defense(&snap).attack_paths;
         let gap = found.into_iter().find(|f| f.signature_id == "AP-02");
+        if let Some(gap) = &gap {
+            assert_eq!(gap.severity == AttackPathSeverity::Critical, !purge, "a missing lock alone is advice");
+        }
         gap.map(|f| (f.summary_en, f.summary_ko)).unwrap_or_default()
     };
     let (en, ko) = summaries(false, true);

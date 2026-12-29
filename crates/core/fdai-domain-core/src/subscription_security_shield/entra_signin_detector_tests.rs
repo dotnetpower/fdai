@@ -220,3 +220,49 @@ fn parses_defender_advanced_hunting_entra_signin_events_with_numeric_enums() {
     assert_eq!(rec.app_id, "00000003-0000-0000-c000-000000000000");
     assert!(rec.latitude.is_some() && rec.longitude.is_some());
 }
+
+/// Records seen in a real tenant on 2026-12-29, all of ordinary work.
+#[test]
+fn azure_cli_and_build_machines_are_no_attack() {
+    let cli = |minute: i64, resource: &str| EntraSignInRecord {
+        timestamp_ms: 1_760_000_000_000 + minute * 60_000,
+        user_principal_name: String::from("admin@example.invalid"),
+        app_id: String::from("04b07795-8ddb-461a-bbee-02f9e1bf7b46"),
+        service_principal_id: String::from("cli-sp"),
+        resource_display_name: String::from(resource),
+        user_agent: String::from("python-requests/2.33.0"),
+        ip_address: String::from("203.0.113.9"),
+        authentication_requirement: String::from("multiFactorAuthentication"),
+        error_code: Some(0),
+        ..EntraSignInRecord::default()
+    };
+    let runner = |minute: i64, ip: &str, lat: f64, lon: f64| EntraSignInRecord {
+        timestamp_ms: 1_760_000_000_000 + minute * 60_000,
+        user_principal_name: String::from("release-publisher"),
+        service_principal_id: String::from("runner-sp"),
+        sp_credential_key_id: String::from("00000000-0000-0000-0000-000000000000"),
+        resource_display_name: String::from("Azure Resource Manager"),
+        user_agent: String::from("python-requests/2.33.0"),
+        ip_address: String::from(ip),
+        latitude: Some(lat),
+        longitude: Some(lon),
+        error_code: Some(0),
+        ..EntraSignInRecord::default()
+    };
+    let ordinary = [
+        cli(0, "Azure Resource Manager"),
+        cli(1, "Microsoft Cognitive Services"),
+        runner(2, "198.51.100.1", 41.6, -93.6),
+        runner(4, "198.51.100.2", 52.3, 4.9),
+    ];
+    let found = evaluate_entra_signin_records(&ordinary, 0).signals;
+    assert!(found.is_empty(), "{found:?}");
+
+    // The same tool with a password alone, and the same build account with a copied secret, still count.
+    let password_only = EntraSignInRecord { authentication_requirement: String::from("singleFactorAuthentication"), ..cli(0, "Azure Resource Manager") };
+    let secret = EntraSignInRecord { sp_credential_key_id: String::from("00000000-0000-0000-0000-000000000001"), ..runner(0, "198.51.100.1", 41.6, -93.6) };
+    let found: Vec<String> = evaluate_entra_signin_records(&[password_only, secret], 0).signals.into_iter().map(|s| s.signal_id).collect();
+    for rule in ["entra-script-ua-", "entra-sp-script-access-"] {
+        assert!(found.iter().any(|id| id.starts_with(rule)), "{rule}: {found:?}");
+    }
+}

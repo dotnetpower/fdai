@@ -19,7 +19,7 @@ use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use fdai_domain_core::subscription_security_shield::{
     alert_state_delta_gate, correlate_multilayer_weak_signals, detect_silent_disappearance,
     evaluate_first_seen_novelty, is_off_hours_local, ActivityFiveTuple, InvariantViolationRecord,
-    SensorHeartbeatObservation, WeakSignalEvent, ACCOUNT_ALERT_KEY_PREFIX, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
+    SensorHeartbeatObservation, WeakSignalEvent, ACCOUNT_ALERT_KEY_PREFIX, STANDING_QUIET_MS, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
     TRUST_TIER_A2_OPERATIONAL_ALERT,
 };
 
@@ -430,11 +430,11 @@ pub(super) fn build_invariant_and_discovery_notifications(
                 requires_hil_approval: true,
                 autonomy_mode: String::from(SHADOW_AUTONOMY_MODE),
                 title_en: format!(
-                    "[FDAI HIGH][INV-09][NOVELTY] First-Seen 90d Baseline Deviation — Actor: {}",
+                    "[FDAI HIGH][INV-09][NOVELTY] First activity of an account not seen here before — Actor: {}",
                     observed.actor_id
                 ),
                 title_ko: format!(
-                    "[FDAI HIGH][INV-09][NOVELTY] 90일 기준선 초회 관측 이상 — 주체: {}",
+                    "[FDAI HIGH][INV-09][NOVELTY] 이 구독에서 처음 보는 계정의 활동 — 주체: {}",
                     observed.actor_id
                 ),
                 body_en: format!(
@@ -447,7 +447,7 @@ pub(super) fn build_invariant_and_discovery_notifications(
                     eval.reason
                 ),
                 body_ko: format!(
-                    "90일 기준선 외 초회 행동(주체={}, 액션={}, RG={}, ASN={})이 위험 점수 {}({})로 탐지되었습니다.",
+                    "처음 보는 계정의 행동(주체={}, 액션={}, RG={}, ASN={})이 위험 점수 {}({})로 탐지되었습니다.",
                     observed.actor_id,
                     observed.action,
                     observed.resource_group,
@@ -456,7 +456,8 @@ pub(super) fn build_invariant_and_discovery_notifications(
                     eval.reason
                 ),
                 attack_path_ids: vec![format!("NOVELTY-{}", observed.actor_id)],
-                top_choke_points: vec![observed.resource_group.clone()],
+                // Joins the message about the resource that this account touched.
+                top_choke_points: vec![observed.actor_id.clone()],
                 proposed_action_types: vec![String::from("tool.file-security-followup")],
                 evidence_digest_fnv1a: d_digest,
             });
@@ -518,52 +519,18 @@ pub(super) fn build_invariant_and_discovery_notifications(
     alerts
 }
 
-/// Detects previously active Critical/High incident keys that disappeared from the latest
-/// non-empty evaluation, prunes them from `state_map`, and emits one-shot `[RESOLVED]` recovery signals.
-pub(super) fn reconcile_resolved_incidents(
+/// Drops the state of Critical/High incidents that the latest evaluation no longer finds.
+pub(super) fn forget_ended_incidents(
     state_map: &mut BTreeMap<String, ActiveIncidentAlertState>,
     notifications: &[SecurityAlertNotification],
-    subscription_id: &str,
-) -> Vec<crate::realtime_admin_alert_bridge::AdminAlertSignal> {
-    let still_active: std::collections::BTreeSet<&str> = notifications
-        .iter()
-        .map(|n| n.dedup_key.as_str())
-        .collect();
-    let cleared_keys: Vec<(String, AttackPathSeverity)> = state_map
-        .iter()
-        .filter(|(k, st)| {
-            matches!(
-                st.last_severity,
-                AttackPathSeverity::Critical | AttackPathSeverity::High
-            ) && !still_active.contains(k.as_str())
-                // An account is not safe again because its log lines left the read window.
-                && !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX)
-        })
-        .map(|(k, st)| (k.clone(), st.last_severity))
-        .collect();
-    let mut recovery_signals = Vec::with_capacity(cleared_keys.len());
-    for (key, prev_sev) in cleared_keys {
-        state_map.remove(&key);
-        let prev_label = match prev_sev {
-            AttackPathSeverity::Critical => "CRITICAL",
-            AttackPathSeverity::High => "HIGH",
-            AttackPathSeverity::Medium => "MEDIUM",
-            AttackPathSeverity::Low => "LOW",
-        };
-        recovery_signals.push(crate::realtime_admin_alert_bridge::AdminAlertSignal {
-            dedup_key: format!("{subscription_id}:{key}:resolved"),
-            source: String::from("subscription_shield"),
-            severity: String::from("resolved"),
-            scope: String::from(subscription_id),
-            title: format!("[FDAI RESOLVED] Previously {prev_label} threat cleared — {key}"),
-            body: format!(
-                "Subscription `{subscription_id}` evaluation no longer detects active finding `{key}` (previous severity: {prev_label})."
-            ),
-            recommended_action: String::from("verify_recovery_and_archive"),
-            requires_hil_approval: false,
-        });
-    }
-    recovery_signals
+) {
+    let still_active: BTreeSet<&str> = notifications.iter().map(|n| n.dedup_key.as_str()).collect();
+    state_map.retain(|key, st| {
+        !matches!(st.last_severity, AttackPathSeverity::Critical | AttackPathSeverity::High)
+            || still_active.contains(key.as_str())
+            // An account is not safe again because its log lines left the read window.
+            || key.starts_with(ACCOUNT_ALERT_KEY_PREFIX)
+    });
 }
 
 /// Updates `active_incident_states` in the gateway ledger after alert evaluation so rapid 5s
@@ -576,7 +543,7 @@ pub(super) fn record_active_incident_states(
     max_entries: usize,
 ) {
     state_map.retain(|k, st| {
-        !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX) || observed_at_ms.saturating_sub(st.last_emitted_at_ms) < 86_400_000
+        !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX) || observed_at_ms.saturating_sub(st.last_emitted_at_ms) < STANDING_QUIET_MS
     });
     for alert in notifications {
         let on_account = alert.dedup_key.starts_with(ACCOUNT_ALERT_KEY_PREFIX);

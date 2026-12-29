@@ -256,3 +256,15 @@ fn round4_rule_catalog_invariants_evasion_and_fp_precision() {
         "executable .php filename upload must trigger OWASP-A04-WEBSHELL-UP"
     );
 }
+
+#[test]
+fn every_rule_that_fires_has_a_filter_word_in_its_text() {
+    for surface in [ThreatSurface::KubernetesSupplyChain, ThreatSurface::AiLlmMcp, ThreatSurface::L7WafHttp] {
+        let words = threat_filter_words(surface);
+        println!("{surface:?} {} {words:?}", words.len());
+        for rule in all_rule_banks().into_iter().flatten().filter(|r| r.surface == surface) {
+            let text = rule.sample_trigger.to_ascii_lowercase();
+            assert!(words.iter().any(|w| text.contains(w.as_str())), "{}: {text}", rule.id);
+        }
+    }
+}
