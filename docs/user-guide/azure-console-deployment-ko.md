@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: c7da0c5d0ac3f8b574bc5ba6456e21050b0b7a47
-translation_revised: 2026-12-28
+translation_source_sha: d29be65dce951671f249fe0704ac22a6336eb01d
+translation_revised: 2026-12-29
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -496,20 +496,22 @@ FDAI는 기본 차단 보안 모델을 유지하면서 브라우저 로그인을
 계정이 있으면 그 계정을 사용하고, 없으면 계정과 채팅 모델 하나를 만듭니다.
 
 - 모델은 리전에서 제공되고 할당량이 남은 것 중에서 고릅니다. 비용은 사용한 토큰만큼 나옵니다.
-- 배포 유형은 Global Standard이므로 설치 리전 밖의 Azure에서 요청을 처리할 수 있습니다. 데이터가
-  리전 안에 있어야 하면 `--ai-model existing`과 직접 만든 계정을 사용하세요.
+- 배포 유형은 Global Standard입니다. 남은 할당량이 없으면 Data Zone Standard, Standard 순서로
+  시도합니다. 앞의 두 유형은 설치 리전 밖의 Azure에서 요청을 처리할 수 있습니다. 데이터가 리전 안에 있어야 하면 `--ai-model existing`과 직접 만든 계정을 사용하세요.
 - API 키는 꺼져 있습니다. 비공개 네트워크 방식에서는 공용 접근도 끄고 Private Endpoint와
   `privatelink.openai.azure.com` 영역을 만듭니다.
 - 새 계정은 FDAI 리소스 그룹에 만들고 태그(`fdai:component=ai-model`)를 붙입니다. 같은 구독의 다른
   설치 환경은 이 계정을 사용하지 않습니다.
+- 콘솔 신원에는 이 계정에만 `Cognitive Services OpenAI Contributor` 역할을 부여합니다. 그래서 Owner가
+  콘솔 설정에서 다른 모델을 만들 수 있습니다. 전부터 있던 계정에는 이 역할을 부여하지 않습니다.
 
 계정을 만들지 않으려면 `--ai-model existing`을 지정하거나 설치 마법사에서 **기존 모델만 사용**을
 선택하세요. 계정 이름은 `--ai-account-name`으로 정할 수 있습니다.
 
 할당량이 없는 경우처럼 모델을 만들거나 연결하지 못해도 설치는 그대로 완료되고, 마지막 `READY` 줄
 옆에 원인을 담은 `WARNING`을 출력합니다. Azure OpenAI를 연결하기 전까지 채팅은 고정된 상태 문구만
-반환합니다. 원인을 해결한 뒤 스크립트를 다시 실행하세요. 모델 없이 설치한 기존 환경에서 다시
-실행해도 모델을 만듭니다.
+반환합니다. 원인을 해결한 뒤 스크립트를 다시 실행하거나 업데이트하세요. 모델 없이 설치한 기존
+환경에서도 둘 다 모델을 만듭니다. 설치 마법사는 완료 화면에 원인을 표시합니다.
 
 다른 구독의 계정을 쓰려면 스크립트를 실행하기 전에 `AZURE_OPENAI_ENDPOINT`를 설정하세요(필요하면
 `AZURE_OPENAI_DEPLOYMENT_NAME`도 설정합니다). 스크립트는 읽을 수 있는 모든 구독에서 해당 계정을
@@ -621,8 +623,12 @@ fdai-hub update-console --resource-group <resource-group> --yes
 - Azure OpenAI가 설정된 앱이 해당 계정에 키 없이 접근할 수 있는 역할을 가졌는지 확인합니다. 빠진
   `Cognitive Services OpenAI User` 역할은 계획에 표시되고, 승인하면 부여됩니다. 이미지가 이미
   최신이어도 마찬가지입니다. 역할을 부여할 권한이 없으면 업데이트를 계속하고 Azure RBAC 관리자가
-  실행할 명령을 출력합니다. 이 확인을 건너뛰려면 `--skip-openai-access`를 사용하세요. Azure OpenAI
-  설정이 없는 앱은 임의로 연결하지 않고 경고만 표시합니다.
+  실행할 명령을 출력합니다. 이 확인을 건너뛰려면 `--skip-openai-access`를 사용하세요.
+- AI 모델이 있는지 확인하고 결과를 계획의 `AI model` 항목에 표시합니다. 모델이 연결된 앱이 없거나 FDAI가
+  만든 모델이 삭제되었으면, 계획을 승인한 뒤 모델을 연결하거나 만듭니다. 이미 있는 모델과 직접 선택한
+  계정은 바꾸지 않습니다. 할당량이 없는 경우처럼 모델을 만들 수 없어도 업데이트는 완료되고, 원인과 할
+  일을 출력합니다. 모델을 만들지 않으려면 `--ai-model existing`을, 확인을 건너뛰려면 `--skip-ai-model`을
+  사용하세요. `--ai-model existing`으로 설치한 환경은 이 선택을 리소스 그룹 태그에 보관합니다.
 - `https://hub.msfdai.com`에서 만료되지 않고 회수되지 않은(`recalled_at == null`) 최신 SemVer
   릴리스를 자동 선택합니다(기본 `--channel RELEASE`, 특정 버전 지정은 `--version <semver>`).
   향후 `--hub-public-key <path-or-b64>` 또는 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 제공하면

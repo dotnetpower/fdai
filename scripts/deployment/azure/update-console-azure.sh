@@ -57,6 +57,11 @@
 # on that account. Missing roles are listed in the plan and granted after approval; when the caller may
 # not grant them the update continues and prints the command for an Azure RBAC admin.
 #
+# AI model: when no app has a usable model, the plan says so, and the update connects an existing model or
+# creates an account with one chat model (billed per token, no fixed cost). It never changes a model that exists
+# or that somebody chose. If Azure has no quota or refuses, the update continues and says why.
+# --ai-model existing only connects an existing model and is remembered; --skip-ai-model leaves all of it alone.
+#
 # Microsoft 365 mail: the plan lists the app registration that the Console mail card needs when
 # Microsoft 365 is in another tenant. It has no permission and no secret, and it is created after approval.
 # Without the right to register apps the update continues and the mail card shows the commands instead.
@@ -100,6 +105,11 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/observer-access.sh"
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/key-vault.sh"
 # shellcheck source=lib/manual-changes.sh
 source "$(dirname "$_FDAI_AZ_COMMON_LIB")/manual-changes.sh"
+# shellcheck source=lib/private-endpoint.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/private-endpoint.sh"
+# shellcheck source=lib/ai-model.sh
+source "$(dirname "$_FDAI_AZ_COMMON_LIB")/ai-model.sh"
+FDAI_LOG_TAG="update-console-azure"
 
 RG=""
 SUBSCRIPTION_ID=""
@@ -125,6 +135,8 @@ K8S_NAMESPACE="fdai"
 SKIP_MIGRATIONS=0
 SKIP_AUTH_REPAIR=0
 SKIP_OPENAI_ACCESS=0
+SKIP_AI_MODEL="${FDAI_SKIP_AI_MODEL:-0}"
+AI_MODEL_MODE="${FDAI_AI_MODEL:-}" # empty: the choice of the installation, otherwise auto
 SKIP_OBSERVER_ACCESS="${FDAI_SKIP_OBSERVER_ACCESS:-0}"
 SKIP_M365_MAIL_APP="${FDAI_SKIP_M365_MAIL_APP:-0}"
 SKIP_MAIL_LOGIC_APP="${FDAI_SKIP_MAIL_LOGIC_APP:-0}"
@@ -203,6 +215,8 @@ while [[ $# -gt 0 ]]; do
     --skip-migrations) SKIP_MIGRATIONS=1; shift ;;
     --skip-auth-repair) SKIP_AUTH_REPAIR=1; shift ;;
     --skip-openai-access) SKIP_OPENAI_ACCESS=1; shift ;;
+    --ai-model) require_opt_arg "$1" "$#"; AI_MODEL_MODE="${2,,}"; shift 2 ;;
+    --skip-ai-model) SKIP_AI_MODEL=1; shift ;;
     --skip-observer-access) SKIP_OBSERVER_ACCESS=1; shift ;;
     --skip-m365-mail-app) SKIP_M365_MAIL_APP=1; shift ;;
     --skip-mail-logic-app) SKIP_MAIL_LOGIC_APP=1; shift ;;
@@ -227,6 +241,11 @@ done
 # ---------------------------------------------------------------------------
 if [[ -z "$RG" || "$RG" == -* || ! "$RG" =~ ^[A-Za-z0-9._()-]{1,90}$ ]]; then
   echo "ERROR: a valid --resource-group is required (must not start with '-')." >&2
+  exit 2
+fi
+
+if [[ ! "$AI_MODEL_MODE" =~ ^(|auto|existing)$ ]]; then
+  echo "ERROR: --ai-model must be 'auto' or 'existing' (got '${AI_MODEL_MODE}')" >&2
   exit 2
 fi
 
@@ -1820,15 +1839,21 @@ app_openai_settings() {
     (.env | map({key: .name, value: (.value // "")}) | from_entries) as $env
     | (($env.AZURE_CLIENT_ID // $env.FDAI_AZURE_CLIENT_ID // "") | ascii_downcase) as $cid
     | [.identity.userAssignedIdentities // {} | .[]] as $uami
-    | { endpoint: ($env.AZURE_OPENAI_ENDPOINT // ""), deployment: ($env.AZURE_OPENAI_DEPLOYMENT_NAME // ""), client_id: $cid,
+    | { endpoint: ($env.AZURE_OPENAI_ENDPOINT // ""), deployment: ($env.AZURE_OPENAI_DEPLOYMENT_NAME // ""), api_version: ($env.AZURE_OPENAI_API_VERSION // ""),
+        network_mode: ($env.FDAI_NETWORK_MODE // ""), client_id: $cid,
         principal_id: (
           if $cid != "" then ([$uami[] | select(((.clientId // "") | ascii_downcase) == $cid) | .principalId][0] // "")
           else (.identity.principalId // "") end) }' <<<"$doc"
 }
 
+declare -A AI_APPS=()     # the AI settings that each app has now
+declare -A AI_ACCOUNTS=() # the account behind them, empty when it is not visible
+AI_UNBOUND=()
+AI_UNREADABLE=0
+AI_NETWORK_MODE=""
 inspect_openai_access() {
   [[ "$SKIP_OPENAI_ACCESS" -eq 0 ]] || return 0
-  local comp app cfg endpoint principal account unbound=()
+  local comp app cfg endpoint principal account
   local -A accounts=()
   AKS_IDENTITIES_JSON='{}'
   if [[ "$RUNTIME" == "aks" ]]; then
@@ -1840,11 +1865,14 @@ inspect_openai_access() {
     [[ -n "$app" ]] || continue
     if ! cfg="$(app_openai_settings "$app")" || [[ -z "$cfg" ]]; then
       OPENAI_WARNINGS+=("${comp}: could not read its Azure OpenAI settings, so access was not checked.")
+      AI_UNREADABLE=1
       continue
     fi
     endpoint="$(jq -r '.endpoint' <<<"$cfg")"
+    AI_APPS["$comp"]="$cfg"
+    [[ "$comp" != "core-control-plane" ]] || AI_NETWORK_MODE="$(jq -r '.network_mode' <<<"$cfg")"
     if [[ -z "$endpoint" || -z "$(jq -r '.deployment' <<<"$cfg")" ]]; then
-      unbound+=("$comp")
+      AI_UNBOUND+=("$comp")
       continue
     fi
     principal="$(jq -r '.principal_id' <<<"$cfg")"
@@ -1857,6 +1885,7 @@ inspect_openai_access() {
       accounts["$endpoint"]="$(jq -r '.id // empty' <<<"${account:-null}")"
     fi
     account="${accounts[$endpoint]}"
+    AI_ACCOUNTS["$comp"]="$account"
     if [[ -z "$account" ]]; then
       OPENAI_WARNINGS+=("${comp}: could not find the account behind ${endpoint} in the subscriptions you can read, so access was not checked. AI features fail unless identity ${principal} holds '${FDAI_OPENAI_ROLE}' on it.")
       continue
@@ -1867,9 +1896,6 @@ inspect_openai_access() {
       *) OPENAI_WARNINGS+=("${comp}: role assignments on ${account##*/} could not be read. If AI features fail, an Azure RBAC admin can run: $(fdai_openai_grant_command "$principal" "$account")") ;;
     esac
   done
-  if [[ "${#unbound[@]}" -gt 0 ]]; then
-    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${unbound[*]}. AI chat returns only a fixed status message when operator-service is not connected. Rerun the installation (deploy-console-azure.sh) with its original options: it uses an existing model or creates one. To use a specific account, set AZURE_OPENAI_ENDPOINT first.")
-  fi
 }
 
 # Never fails the update: a missing AI role does not make the new release unhealthy.
@@ -1888,6 +1914,7 @@ grant_openai_access() {
 
 print_openai_warnings() {
   local msg
+  [[ -z "$AI_MODEL_WARNING" ]] || echo "[update-console-azure] WARNING: ${AI_MODEL_WARNING}" >&2
   [[ "${#OPENAI_WARNINGS[@]}" -gt 0 ]] || return 0
   for msg in "${OPENAI_WARNINGS[@]}"; do
     echo "[update-console-azure] WARNING: Azure OpenAI: ${msg}" >&2
@@ -1895,6 +1922,117 @@ print_openai_warnings() {
 }
 
 inspect_openai_access
+
+# Read-only check of the AI model. AI_MODEL_PLAN is what this update does after approval:
+#   share   - some apps have a model, the others get the same one
+#   connect - no app has a model, but a usable one exists
+#   create  - nothing usable exists, or the model in the account of this installation is gone
+AI_MODEL_PENDING=0
+AI_MODEL_PLAN=""
+AI_MODEL_STATUS=""
+AI_MODEL_TARGETS=()
+AI_MODEL_SOURCE=""
+# ai_model_missing: says why no model is connected, in the words that the Hub and its update screen read.
+ai_model_missing() {
+  AI_MODEL_STATUS="MISSING (${OAI_UNBOUND_CODE})"
+  AI_MODEL_WARNING="$(openai_missing_message)"
+}
+AI_MODEL_WARNING=""
+
+# Fills what lib/ai-model.sh needs from the installed resources.
+prepare_ai_model_context() {
+  local tags token
+  REGION="${ACA_REGION:-$RG_LOCATION}"
+  REGION="${REGION,,}" REGION="${REGION// /}"
+  SUB_HASH="$(printf '%s' "$SUB_ID" | sha256sum | cut -c1-6)"
+  tags="$(az group show -n "$RG" --query tags -o json 2>/dev/null </dev/null || true)"
+  jq -e 'type == "object"' >/dev/null 2>&1 <<<"$tags" || tags='{}'
+  # New resources carry the tags of the group, so a tag policy of the customer accepts them.
+  AI_MODEL_TAGS="$(jq -c 'with_entries(select((.key | startswith("hidden-") or IN("fdai-installation-report", "fdai-ai-model")) | not))' <<<"$tags")"
+  if [[ -z "$AI_MODEL_MODE" ]]; then
+    AI_MODEL_MODE="$(jq -r --arg k "$FDAI_AI_MODEL_TAG" 'if .[$k] == "existing" then "existing" else "auto" end' <<<"$tags")"
+  else
+    AI_MODEL_CHOICE_GIVEN=1
+  fi
+  token="$(jq -r '.["fdai:region-token"] // empty' <<<"$tags")"
+  AI_ACCOUNT_NAME="oai-fdai-${token:-$REGION}-${SUB_HASH}"
+  OAI_RG="" OAI_NAME="" OAI_ID="" OAI_ENDPOINT="" OAI_DEPLOYMENT="" OAI_API_VERSION="2024-10-21"
+}
+AI_MODEL_CHOICE_GIVEN=0
+AI_MODEL_TAGS='{}'
+az_tags_json_for_component() { jq -c --arg c "$1" '. + {"fdai:component": $c}' <<<"$AI_MODEL_TAGS"; }
+az_tag_args_for_component() { AZ_COMP_AAZ_TAG_CLI_ARGS=(--tags "$(az_tags_json_for_component "$1")"); }
+shell_escape_single_quotes() { printf '%s' "${1//\'/\'\\\'\'}"; }
+
+inspect_ai_model() {
+  local comp cfg account deployment list mode gone=0 rc=0
+  if [[ "$SKIP_OPENAI_ACCESS" -ne 0 || "$SKIP_AI_MODEL" != "0" ]]; then AI_MODEL_STATUS="skipped"; return 0; fi
+  if [[ "$AI_UNREADABLE" -eq 1 || "${#AI_APPS[@]}" -eq 0 ]]; then AI_MODEL_STATUS="not checked (the settings of the apps could not be read)"; return 0; fi
+  prepare_ai_model_context
+
+  # A model that the apps use can have been deleted since.
+  for comp in "${ALL_COMPONENTS[@]}"; do
+    account="${AI_ACCOUNTS[$comp]:-}"
+    [[ -n "$account" ]] || continue
+    deployment="$(jq -r '.deployment' <<<"${AI_APPS[$comp]}")"
+    list="$(az cognitiveservices account deployment list -g "$(cut -d/ -f5 <<<"$account")" -n "${account##*/}" --subscription "$(cut -d/ -f3 <<<"$account")" -o json 2>/dev/null </dev/null || true)"
+    jq -e 'type == "array"' >/dev/null 2>&1 <<<"$list" || continue
+    if jq -e --arg d "$deployment" 'any(.[]; .name == $d)' >/dev/null <<<"$list"; then AI_MODEL_SOURCE="${AI_MODEL_SOURCE:-$comp}"; continue; fi
+    if [[ "${account,,}" == "/subscriptions/${SUB_ID,,}/resourcegroups/${RG,,}/"* ]]; then
+      AI_MODEL_TARGETS+=("$comp")
+    else
+      gone=1
+      OPENAI_WARNINGS+=("${comp}: the model deployment '${deployment}' does not exist any more in the account ${account##*/}. Choose another one in the Console under Settings, AI models.")
+    fi
+  done
+  AI_MODEL_TARGETS+=("${AI_UNBOUND[@]}")
+  if [[ "${#AI_MODEL_TARGETS[@]}" -eq 0 ]]; then
+    AI_MODEL_STATUS="ready"
+    [[ "$gone" -eq 0 ]] || AI_MODEL_STATUS="MISSING (the chosen model was deleted)"
+    return 0
+  fi
+  for comp in "${AI_MODEL_TARGETS[@]}"; do
+    if [[ "${COMP_SELECTED[$comp]:-0}" != "1" ]]; then AI_MODEL_STATUS="not changed (${comp} has no model and is not part of this update)"; return 0; fi
+  done
+
+  if [[ -n "$AI_MODEL_SOURCE" ]]; then
+    AI_MODEL_PLAN=share
+    AI_MODEL_STATUS="WILL BE CONNECTED: ${AI_MODEL_TARGETS[*]} to the model that ${AI_MODEL_SOURCE} uses"
+  elif [[ "${#AI_MODEL_TARGETS[@]}" -lt "${#AI_APPS[@]}" ]]; then
+    # An app uses an endpoint whose account is not visible, for example a gateway. Only its owner can connect the others.
+    AI_MODEL_STATUS="not changed"
+    OPENAI_WARNINGS+=("Not connected to Azure OpenAI: ${AI_MODEL_TARGETS[*]}. Another app uses an endpoint whose account this run can't see. Connect the model in the Console under Settings, AI models.")
+    return 0
+  else
+    if ! openai_network_of_installation "$AI_NETWORK_MODE"; then ai_model_missing; return 0; fi
+    mode="$AI_MODEL_MODE"
+    # In mode "existing" the search only reads.
+    AI_MODEL_MODE=existing
+    openai_unbound "" ""
+    discover_openai_account
+    AI_MODEL_MODE="$mode"
+    if [[ -n "$OAI_ENDPOINT" ]]; then
+      AI_MODEL_PLAN=connect
+      AI_MODEL_STATUS="WILL BE CONNECTED: model '${OAI_DEPLOYMENT}' in account ${OAI_RG}/${OAI_NAME}"
+    elif [[ "$mode" == "existing" || "$OAI_UNBOUND_CODE" == "unreadable" ]]; then
+      ai_model_missing; return 0
+    else
+      AI_MODEL_PLAN=create
+      AI_MODEL_STATUS="WILL BE CREATED: an Azure OpenAI account '${AI_ACCOUNT_NAME}' with one chat model (billed per token; disable with --ai-model existing)"
+      if [[ "$NETWORK_MODE" != "public" && "$PRIVATE_DNS_MODE" == "existing" ]] && ! az network private-dns zone show -g "$PRIVATE_DNS_RG" -n "$(openai_private_dns_zone)" -o none >/dev/null 2>&1 </dev/null; then
+        openai_unbound dns_zone "the private DNS zone '$(openai_private_dns_zone)' does not exist in resource group '${PRIVATE_DNS_RG}'. Create this zone there"
+        ai_model_missing; return 0
+      fi
+      openai_model_candidates >/dev/null || rc=$?
+      case "$rc" in
+        3) openai_unbound region "region ${REGION} offers none of ${OAI_MODEL_PREFERENCE[*]}. Use a model in another region: create it, then connect it in the Console"; ai_model_missing; return 0 ;;
+        4) openai_unbound quota "$(openai_quota_reason)"; ai_model_missing; return 0 ;;
+      esac
+    fi
+  fi
+  AI_MODEL_PENDING=1
+}
+inspect_ai_model
 
 # ---------------------------------------------------------------------------
 # Step 2.8: Read-only comparison with the end of the last installation or update
@@ -2066,6 +2204,8 @@ if [[ "${#AUTH_WARNINGS[@]}" -gt 0 ]]; then
 fi
 if [[ "$SKIP_OPENAI_ACCESS" -eq 0 ]]; then
   echo "--------------------------------------------------------------------------"
+  echo "  AI model: ${AI_MODEL_STATUS}"
+  [[ -z "$AI_MODEL_WARNING" ]] || echo "    - ${AI_MODEL_WARNING}"
   echo "  Azure OpenAI access: ${OPENAI_VERIFIED} app(s) verified, ${#OPENAI_GRANTS[@]} role(s) missing, ${#OPENAI_WARNINGS[@]} warning(s)"
   for _og in "${OPENAI_GRANTS[@]}"; do
     IFS='|' read -r _og_comp _og_principal _og_account <<<"$_og"
@@ -2182,8 +2322,9 @@ if [[ "$SKIP_AUTH_REPAIR" -eq 0 && ( "$AUTH_SECRET_NEEDS_REPAIR" -eq 1 || "$AUTH
   AUTH_REPAIR_PENDING=1
 fi
 
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   print_monitoring_warning
+  print_openai_warnings
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   if [[ "$DRY_RUN" -ne 1 ]]; then
     record_baseline
@@ -2200,7 +2341,7 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
-    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
+    echo "[update-console-azure] DRY-RUN complete (images already current; $(if [[ "$OBSERVER_ACCESS_PENDING" -eq 1 ]]; then echo "observer access update"; elif [[ "$MONITORING_PENDING" -eq 1 ]]; then echo "mandatory monitoring change"; elif [[ "$MAIL_APP_PENDING" -eq 1 ]]; then echo "Microsoft 365 mail app"; elif [[ "$MAIL_LOGIC_PENDING" -eq 1 ]]; then echo "mail Logic App"; elif [[ "$AI_MODEL_PENDING" -eq 1 ]]; then echo "AI model"; elif [[ "$RESTORE_PENDING" -eq 1 ]]; then echo "start of a stopped app"; else echo "Azure OpenAI access"; fi) required). No Azure resources were modified."
   else
     suggest_backup
     echo "[update-console-azure] DRY-RUN complete. No Azure resources were modified."
@@ -2223,9 +2364,10 @@ if [[ "$AUTO_YES" -ne 1 ]]; then
 fi
 
 fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
+[[ "$AI_MODEL_CHOICE_GIVEN" -eq 0 ]] || fdai_ai_model_remember "$AI_MODEL_MODE"
 # Role grants are independent of the rollout, so they come first and are kept if the rollout rolls back.
 grant_openai_access
-if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 ]]; then
+if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 ]]; then
   print_monitoring_warning
   print_openai_warnings
   record_baseline
@@ -3160,6 +3302,98 @@ apply_mail_logic_app_if_needed() {
   done
 }
 
+# Grants one app the role to call the model. Returns 1 when Azure refused.
+grant_ai_model_role() {
+  local comp="$1" principal err
+  principal="$(jq -r '.principal_id' <<<"${AI_APPS[$comp]}")"
+  if [[ -z "$principal" ]]; then
+    OPENAI_WARNINGS+=("${comp}: could not determine which managed identity it uses, so access to ${OAI_NAME} was not granted.")
+    return 0
+  fi
+  err="$(fdai_ensure_openai_role "$principal" "$OAI_ID" 2>&1)" && return 0
+  AI_MODEL_GRANTS+=("${comp}: could not grant '${FDAI_OPENAI_ROLE}' on ${OAI_NAME} (${err#ERROR: }). AI features fail until an Azure RBAC admin runs: $(fdai_openai_grant_command "$principal" "$OAI_ID")")
+  return 1
+}
+
+grant_ai_model_roles() {
+  local comp refused=0
+  AI_MODEL_GRANTS=()
+  for comp in "${AI_MODEL_TARGETS[@]}"; do grant_ai_model_role "$comp" || refused=1; done
+  return "$refused"
+}
+
+# Connects or creates the AI model that the plan names, then tells the apps. Nothing about the model fails the
+# update; only an app that does not start with the new settings and cannot be restored does.
+apply_ai_model_if_needed() {
+  [[ "$AI_MODEL_PENDING" -eq 1 ]] || return 0
+  local comp app img i kv cfg new=() old=() source_cfg account pe_log ok=1 AI_MODEL_GRANTS=() console_principal
+  echo "[update-console-azure] Preparing the AI model..."
+  if [[ "$AI_MODEL_PLAN" == "share" ]]; then
+    source_cfg="${AI_APPS[$AI_MODEL_SOURCE]}"
+    account="${AI_ACCOUNTS[$AI_MODEL_SOURCE]}"
+    OAI_ENDPOINT="$(jq -r '.endpoint' <<<"$source_cfg")" OAI_DEPLOYMENT="$(jq -r '.deployment' <<<"$source_cfg")"
+    OAI_API_VERSION="$(jq -r 'if .api_version == "" then "2024-10-21" else .api_version end' <<<"$source_cfg")"
+    OAI_ID="$account" OAI_NAME="${account##*/}" OAI_RG="$(cut -d/ -f5 <<<"$account")"
+    grant_ai_model_roles || true
+  else
+    OAI_ENDPOINT="" OAI_DEPLOYMENT="" OAI_ID=""
+    PE_AI_NAME="pep-${AI_ACCOUNT_NAME}-ai"
+    openai_unbound "" ""
+    discover_openai_account
+    if [[ -n "$OAI_ENDPOINT" ]] && ! grant_ai_model_roles && [[ "$AI_MODEL_MODE" == "auto" ]] && ! openai_account_is_ours; then
+      # The caller may be allowed to grant roles on an account in the group of this installation.
+      openai_unbound permission "this run may not grant access to the account ${OAI_RG}/${OAI_NAME}"
+      OAI_ENDPOINT="" OAI_DEPLOYMENT="" OAI_ID=""
+      create_openai_account
+      [[ -z "$OAI_ENDPOINT" ]] || grant_ai_model_roles || true
+    fi
+    if [[ -z "$OAI_ENDPOINT" || -z "$OAI_DEPLOYMENT" ]]; then
+      ai_model_missing
+      echo "[update-console-azure] WARNING: ${AI_MODEL_WARNING}" >&2
+      return 0
+    fi
+    if openai_account_is_ours; then
+      if [[ "$NETWORK_MODE" != "public" ]] && ! verify_private_endpoint_and_dns "$(openai_private_dns_zone)" account "$OAI_ID" "$PE_AI_NAME" "$OAI_VNET"; then
+        pe_log="$(mktemp)"
+        TEMP_FILES+=("$pe_log")
+        # The helper ends its shell on an error, so it runs in one of its own.
+        if ! (trap - EXIT INT TERM; ensure_private_endpoint_and_dns "$(openai_private_dns_zone)" account "$OAI_ID" "$PE_AI_NAME" "psc-${AI_ACCOUNT_NAME}-ai" "link-${OAI_VNET}-ai" "$OAI_VNET" "$OAI_PE_SUBNET") 2>"$pe_log" \
+          || ! verify_private_endpoint_and_dns "$(openai_private_dns_zone)" account "$OAI_ID" "$PE_AI_NAME" "$OAI_VNET"; then
+          sed 's/^/  /' "$pe_log" >&2
+          openai_unbound network "the model exists, but the private endpoint '${PE_AI_NAME}' could not be set up ($(first_error_line "$(<"$pe_log")" | grep . || echo "${STAGE_DRIFT_REASON:-unknown}"))"
+          ai_model_missing
+          echo "[update-console-azure] WARNING: ${AI_MODEL_WARNING}" >&2
+          return 0
+        fi
+      fi
+      console_principal="$(jq -r '.principal_id // empty' <<<"${AI_APPS[console-v1]:-null}")"
+      [[ -z "$console_principal" ]] || openai_allow_console_models "$console_principal" "$OAI_ID" \
+        || echo "[update-console-azure] NOTE: the Console cannot create more AI models in '${OAI_NAME}' until an Azure RBAC Admin grants ${console_principal} the role '${FDAI_OPENAI_MANAGER_ROLE}' on ${OAI_ID}. AI chat works without it." >&2
+    fi
+  fi
+  OPENAI_WARNINGS+=("${AI_MODEL_GRANTS[@]}")
+
+  new=("AZURE_OPENAI_ENDPOINT=${OAI_ENDPOINT}" "FDAI_LLM_ENDPOINT=${OAI_ENDPOINT}" "AZURE_OPENAI_DEPLOYMENT_NAME=${OAI_DEPLOYMENT}"
+    "AZURE_OPENAI_API_VERSION=${OAI_API_VERSION}" "LLM_MODE=azure" "FDAI_NARRATOR_AUTO_SELECT=0")
+  for comp in "${AI_MODEL_TARGETS[@]}"; do
+    app="${APP_NAMES[$comp]}" img="${CURRENT_IMAGES[$comp]:-}" old=()
+    for i in "${!T_COMP[@]}"; do
+      [[ "${T_COMP[$i]}" == "$comp" && "${T_NAME[$i]}" == "$app" ]] && img="${T_TGT_IMG[$i]}"
+    done
+    cfg="$(app_env_json "$comp" || true)"
+    for kv in "${new[@]}"; do old+=("${kv%%=*}=$(jq -r --arg k "${kv%%=*}" '[.[] | select(.name == $k) | .value][0] // empty' <<<"${cfg:-[]}")"); done
+    if set_app_env "$comp" "$app" "$img" "${new[@]}"; then
+      echo "[update-console-azure] Verified: ${app} uses the AI model '${OAI_DEPLOYMENT}' in ${OAI_NAME}."
+      continue
+    fi
+    ok=0
+    OPENAI_WARNINGS+=("${comp}: it did not become ready with the AI model settings, so its earlier settings were restored.")
+    echo "[update-console-azure] WARNING: Azure OpenAI: ${OPENAI_WARNINGS[-1]}" >&2
+    set_app_env "$comp" "$app" "$img" "${old[@]}" || return 1
+  done
+  [[ "$ok" -eq 0 ]] || echo "[update-console-azure] AI model ready: ${OAI_DEPLOYMENT} in ${OAI_RG}/${OAI_NAME}. A new role can take a few minutes to apply."
+}
+
 # The Core image carries the AKS observer. The Console offers it for new observers, so it learns the new address.
 _core_image_env=()
 for _i in "${!T_COMP[@]}"; do
@@ -3217,6 +3451,11 @@ if ! apply_mail_app_if_needed; then
 fi
 
 if ! apply_mail_logic_app_if_needed; then
+  rollback_updated_components
+  exit 1
+fi
+
+if ! apply_ai_model_if_needed; then
   rollback_updated_components
   exit 1
 fi

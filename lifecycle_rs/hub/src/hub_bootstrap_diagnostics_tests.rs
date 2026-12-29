@@ -291,7 +291,7 @@ fn embedded_deploy_scripts_implement_state_driven_reconcile_and_repair() {
             "{name} must support state-verified auto-skip even without --resume-from"
         );
         assert!(
-            script.contains("verify_private_endpoint_and_dns()"),
+            script.contains("verify_private_endpoint_and_dns()") || script.contains("lib/private-endpoint.sh"),
             "{name} must verify PE provisioningState, target, and DNS zone group before skipping"
         );
         assert!(
@@ -376,7 +376,7 @@ fn embedded_deploy_scripts_use_json_tags_for_aaz_shorthand_commands() {
 
 #[test]
 fn embedded_deploy_script_hardens_private_endpoint_reruns_and_subnet_reuse() {
-    let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    let script = [crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT, crate::hub_update_exec::EMBEDDED_PRIVATE_ENDPOINT_LIB].concat();
     assert!(
         script.contains("temporarily_allow_acr_public_for_ops")
             && script.contains("restore_acr_private_if_temporarily_opened")
@@ -516,7 +516,7 @@ fn console_owner_validation_argv_forwarding_and_actuals_handoff_work() {
 
 #[test]
 fn embedded_deploy_script_wave2_pe_acr_dns_cidr_and_aks_parity() {
-    let script = crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT;
+    let script = [crate::hub_bootstrap_exec::EMBEDDED_DEPLOY_SCRIPT, crate::hub_update_exec::EMBEDDED_PRIVATE_ENDPOINT_LIB].concat();
     assert!(
         script.contains(r#"if [[ "$DATABASE_MODE" == "self-hosted" || "$NETWORK_MODE" != "public" ]]; then"#),
         "ACR prebuilt import must import fdai-pg-migrator and fdai-pgvector for Managed PG + Private Endpoint modes too"

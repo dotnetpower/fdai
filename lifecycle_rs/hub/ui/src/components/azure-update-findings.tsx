@@ -84,6 +84,18 @@ const WARNING_KO: readonly (readonly [RegExp, string])[] = [
     "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: ",
   ],
   [/^Observer Access: UPDATE REQUIRED/, "관찰용 읽기 권한을 새 버전에 맞게 추가합니다: "],
+  ...(
+    [
+      ["quota", "이 구독과 지역에 남은 모델 할당량이 없습니다. 할당량을 늘리거나 쓰지 않는 모델 배포를 지운 뒤 업데이트를 다시 실행하세요"],
+      ["region", "이 지역은 FDAI가 쓰는 모델을 제공하지 않습니다. 다른 지역에 모델을 만든 뒤 Console의 설정 > AI 모델에서 연결하세요"],
+      ["dns_zone", "비공개 DNS 영역이 없어 새 AI 계정을 만들지 않았습니다. 영역을 만든 뒤 업데이트를 다시 실행하세요"],
+      ["network", "모델에 연결할 프라이빗 엔드포인트를 만들지 못했습니다"],
+      ["policy", "Azure Policy가 AI 계정이나 모델 만들기를 막았습니다. 정책 담당자에게 예외를 요청하세요"],
+      ["permission", "모델을 만들거나 접근 권한을 줄 권한이 없습니다"],
+      ["existing_only", "기존 모델만 쓰도록 선택했지만 쓸 수 있는 채팅 모델이 없습니다"],
+      ["[a-z_]+", "모델을 만들지 못했습니다"],
+    ] as const
+  ).map(([code, ko]) => [new RegExp(`^AI model missing \\(${code}\\): `), `AI 모델이 없어 AI 대화가 동작하지 않습니다. ${ko}. 상세: `] as const),
   [/^Ingress IP Rules: /, "Console에 접속할 수 있는 주소가 제한되어 있습니다: "],
 ];
 

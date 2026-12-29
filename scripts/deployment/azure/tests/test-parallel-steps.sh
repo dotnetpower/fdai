@@ -13,6 +13,7 @@ if [[ "${1:-}" == "--stage" ]]; then
   export PATH="${2%/*}/bin:$PATH" MOCK_STATE="$2" MOCK_LOG="$2.log"
   : >"$MOCK_LOG"
   source "$LIB"
+  source "${LIB%/*}/private-endpoint.sh"
   sleep() { command sleep 0.01; }
   az_tag_args_for_component() { :; }
   fdai_kv_private_dns_zone() { echo privatelink.vaultcore.azure.net; }
@@ -29,7 +30,6 @@ if [[ "${1:-}" == "--stage" ]]; then
   LAW_NAME=law LAW_RETENTION_DAYS=30 LAW_DAILY_QUOTA_GB=1 APPI_NAME=appi
   PREBUILT_MIGRATOR_AVAILABLE=1 PREBUILT_PGVECTOR_AVAILABLE=1 RESTORE_ACR_PRIVATE_ON_EXIT=1
   eval "$(awk '
-    /^ensure_private_endpoint_and_dns\(\)/,/^}/ { print }
     /^ACR_LOCKED=0/ { print }
     /^lock_acr_private_endpoint\(\)/,/^}/ { print }
     /^bind_postgres_private_endpoint\(\)/,/^}/ { print }
