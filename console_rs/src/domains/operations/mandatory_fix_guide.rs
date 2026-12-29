@@ -306,6 +306,14 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
         ),
     ),
     guide(
+        "egress_paths_unwatched",
+        ("Some networks reach the internet unrecorded", "인터넷 통신이 기록되지 않는 네트워크가 있음"),
+        instruct(
+            AZURE_CLI,
+            "az network watcher flow-log create --location <region> --name <name> --vnet <vnet-id> --storage-account <storage-account-id> --workspace <workspace-id> --traffic-analytics true",
+        ),
+    ),
+    guide(
         "prereq_cost_runbook_shadow_and_billing_lag",
         ("Cost containment needs a role assignment", "비용 차단 런북에 역할 할당 필요"),
         instruct(TERRAFORM, "enable_mandatory_cost_runbook_rbac = true"),

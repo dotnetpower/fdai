@@ -235,7 +235,7 @@ fn a_metric_alert_ends_when_azure_says_so_and_a_query_alert_does_not() {
 #[test]
 fn internet_addresses_of_flow_records_are_read() {
     // `FlowType has 'External'` never matches `ExternalPublic`, and `DestIp` is blank for it.
-    for needle in ["in~ ('ExternalPublic', 'MaliciousFlow')", "coalesce(tostring(DestPublicIps), tostring(DestIp))"] {
+    for needle in ["in~ ('ExternalPublic', 'MaliciousFlow')", "coalesce(tostring(DestPublicIps), tostring(DestIp))", "ingestion_time() > __SINCE__"] {
         assert!(LA_EGRESS_15M_KQL.contains(needle), "missing {needle}");
     }
     let network = format!("{PROVIDERS}/Microsoft.Network/virtualNetworks/vnet");

@@ -19,7 +19,7 @@ use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     IdentityRecordSource, IdentitySourceStatus,
     KuduArtifactProbeSnapshot, MandatoryControlFinding, MandatoryEvaluationStatus,
     MandatoryMonitoringReport, MandatoryNotificationChannel, MandatoryPriority, TelemetryTableHealth,
-    ABSTAIN_LA_RESULT_TRUNCATED,
+    EgressPath, EgressWatch, ABSTAIN_LA_RESULT_TRUNCATED,
 };
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::{json, Value};
@@ -39,6 +39,7 @@ use super::identity_logs::{
     dedupe_signins, TRAVEL_MEMORY_MS, GRAPH_AUTOMATIC, GRAPH_DIRECTORY, GRAPH_INTERACTIVE, GRAPH_MANAGED_IDENTITY, GRAPH_SERVICE_PRINCIPAL,
 };
 use super::ai_usage::SOURCE_AI_METRICS;
+use super::network_egress::SOURCE_PATHS;
 use super::baselines::{LearnedIdentityBaselines, DAY_MS, QUARTER_HOUR_MS};
 use super::collectors::{
     arg_missing_sql_firewall_rules, arm_firewall_rules_to_rows, build_app_inventory,
@@ -57,7 +58,7 @@ use super::collectors::{
     LA_AZURE_ACTIVITY_PROBE_KQL, MAX_COVERAGE_SUBSCRIPTIONS,
 };
 use super::persistence::{
-    build_upsert_baseline_series_sql, ACTIVITY_LOG_COVERAGE_BLOB_KEY, KUDU_KNOWN_BLOB_PREFIX,
+    build_upsert_baseline_series_sql, ACTIVITY_LOG_COVERAGE_BLOB_KEY, EGRESS_PATHS_BLOB_KEY, KUDU_KNOWN_BLOB_PREFIX,
     DISPATCH_LOG_BLOB_KEY, LEARNED_IDENTITIES_BLOB_KEY, SEEN_EVENTS_BLOB_KEY,
     KNOWN_SETTINGS_BLOB_KEY, SOURCE_POSITIONS_BLOB_KEY, STOPPED_SINCE_BLOB_KEY,
 };
@@ -305,6 +306,8 @@ pub const ABSTAIN_SOURCE_READ_PARTIAL: &str = "source_partly_unreadable";
 pub const ABSTAIN_COLLECTION_LIMIT: &str = "collection_limit_reached";
 pub const ABSTAIN_CATCHING_UP: &str = "catching_up_after_a_gap";
 pub const ABSTAIN_GAP_TOO_LONG: &str = "gap_longer_than_catch_up";
+/// Some networks reach the internet unrecorded.
+pub const ABSTAIN_PATHS_UNWATCHED: &str = "egress_paths_unwatched";
 /// Jumps in use are judged from metrics, but who called from where is only in the request logs.
 pub const ABSTAIN_NO_REQUEST_LOGS: &str = "no_ai_request_logs";
 
@@ -322,6 +325,8 @@ fn source_text(source: &str) -> (&str, &str) {
         "graph_directory_changes" => ("Entra ID changes in Microsoft Graph", "Microsoft Graph의 Entra ID 변경 기록"),
         "la_aoai_15m" => ("request logs of Azure OpenAI", "Azure OpenAI 요청 기록"),
         "metrics_ai_accounts" => ("use of AI accounts in Azure metrics", "Azure 메트릭의 AI 계정 사용량"),
+        "la_firewall_15m" => ("firewall logs in Log Analytics", "Log Analytics의 방화벽 로그"),
+        "egress_paths" => ("ways to the internet", "인터넷으로 나가는 경로"),
         "arg_ai_accounts" => ("the list of AI accounts", "AI 계정 목록"),
         other => (other, other),
     }
@@ -335,6 +340,7 @@ fn abstention_text(reason: &str) -> (&'static str, &'static str) {
             "no request logs arrive, so a new caller or address is not found; jumps in tokens, requests, and errors are",
             "요청 기록이 들어오지 않아 새 호출자나 새 IP는 찾지 못합니다. 토큰, 요청, 오류 급증은 찾습니다",
         ),
+        ABSTAIN_PATHS_UNWATCHED => ("some networks reach the internet unrecorded", "인터넷 통신이 기록되지 않는 네트워크가 있습니다"),
         ABSTAIN_COLLECTION_LIMIT => ("there are more resources than one cycle reads", "한 번에 읽는 리소스 수를 넘었습니다"),
         ABSTAIN_CATCHING_UP => ("records from an earlier gap are still being read", "끊겼던 동안의 기록을 아직 읽는 중입니다"),
         ABSTAIN_GAP_TOO_LONG => ("the gap was too long to read it all again", "끊긴 기간이 너무 길어 모두 다시 읽지 못했습니다"),
@@ -542,7 +548,7 @@ impl MandatoryMonitoringObserverState {
     /// Reads what arrived in `source` since its last complete read, workspace by workspace. A
     /// workspace that fails keeps its position; the others move on. A result that does not fit is
     /// read again in smaller parts.
-    async fn la_window(
+    pub(crate) async fn la_window(
         &self,
         run: &mut LaneRun,
         src: &dyn MandatoryTelemetrySource,
@@ -678,7 +684,7 @@ impl MandatoryMonitoringObserverState {
 
     /// Controls of the log sources that were read completely and are known to deliver rows. A
     /// source that answers with nothing and never delivered anything is not connected.
-    async fn observed_log_controls(&self, run: &LaneRun, tables: &[TelemetryTableHealth], identity: &IdentitySourceStatus, now_ms: i64) -> BTreeSet<String> {
+    async fn observed_log_controls(&self, run: &LaneRun, tables: &[TelemetryTableHealth], identity: &IdentitySourceStatus, paths: &[EgressPath], now_ms: i64) -> BTreeSet<String> {
         let positions = self.source_positions.read().await;
         let delivers = |source: &str, names: &[&str]| {
             run.ok.contains(source)
@@ -701,7 +707,15 @@ impl MandatoryMonitoringObserverState {
         [
             ("fdai.mon.ex-01", signins && run.gap_of("la_risk_events_15m").is_none()),
             ("fdai.mon.ex-02", signins && audit),
-            ("fdai.mon.ex-04", delivers("la_egress_15m", &["AZFWApplicationRule", "AZFWNetworkRule", "NTANetAnalytics"])),
+            // One recorded network says nothing about the next one.
+            (
+                "fdai.mon.ex-04",
+                if paths.is_empty() {
+                    delivers("la_egress_15m", &["AZFWApplicationRule", "AZFWNetworkRule", "NTANetAnalytics"])
+                } else {
+                    paths.iter().all(|p| p.watch == EgressWatch::Watched)
+                },
+            ),
             ("fdai.mon.ex-07", audit),
             ("fdai.mon.ex-08", sp),
             ("fdai.mon.ex-09", delivers("la_keyvault_15m", &["AZKVAuditLogs"])),
@@ -1187,6 +1201,18 @@ impl MandatoryMonitoringObserverState {
                 req.egress_flow_samples = map_egress_rows(&rows, now_ms);
             }
         }
+        let ways_out = self.read_ways_out(src, &mut run, &subs).await;
+        req.egress_evidence = self
+            .read_egress_evidence(src, &mut run, (&subs, &workspaces), ways_out.as_ref(), &mut req.egress_flow_samples, now_ms)
+            .await;
+        let egress_paths = match &ways_out {
+            Some(reading) => self.judge_ways_out(&run, reading, now_ms).await,
+            None => Vec::new(),
+        };
+        let watched = egress_paths.iter().filter(|p| p.watch == EgressWatch::Watched).count();
+        if watched > 0 && watched < egress_paths.len() {
+            run.incomplete.insert(String::from(SOURCE_PATHS), ABSTAIN_PATHS_UNWATCHED);
+        }
 
         let graph = self.read_identity_from_graph(&mut run, src, &identity_tables, now_ms).await;
         signins.extend(graph.signins);
@@ -1254,7 +1280,7 @@ impl MandatoryMonitoringObserverState {
         req.lane_abstentions = run.lane_abstentions();
         if !workspaces.is_empty() || any_identity {
             req.observed_controls =
-                Some(self.observed_log_controls(&run, &req.telemetry_table_health, &req.identity_sources, now_ms).await);
+                Some(self.observed_log_controls(&run, &req.telemetry_table_health, &req.identity_sources, &egress_paths, now_ms).await);
         }
         let sp = req.sp_signin_samples.clone();
         let kv = req.kv_access_samples.clone();
@@ -1275,6 +1301,12 @@ impl MandatoryMonitoringObserverState {
         };
         self.observe_learned(now_ms, |l| l.observe_cycle(now_ms, &[], &sp, &kv, &aoai)).await;
         self.persist_dirty_baselines(now_ms).await;
+        if let (Some(reading), Some(_)) = (&ways_out, &report) {
+            // Until its alert is saved, a changed way out must look changed again.
+            if self.alerts_are_safe().await {
+                self.commit_ways_out(reading, egress_paths, now_ms).await;
+            }
+        }
         self.commit_positions(&mut run, now_ms).await;
         self.record_lane_status(LANE_BASELINE, &run, report.as_ref(), None).await;
         report
@@ -1700,6 +1732,11 @@ impl MandatoryMonitoringObserverState {
         if let Some(blob) = first(load(STOPPED_SINCE_BLOB_KEY).await?) {
             if let Ok(saved) = fdai_http_runtime::serde_json::from_value::<BTreeMap<String, i64>>(blob) {
                 *self.stopped_since.write().await = saved;
+            }
+        }
+        if let Some(blob) = first(load(EGRESS_PATHS_BLOB_KEY).await?) {
+            if let Ok(saved) = fdai_http_runtime::serde_json::from_value(blob) {
+                *self.egress_state.write().await = saved;
             }
         }
         for (key, blob) in self.persistence.load_state_blobs(KUDU_KNOWN_BLOB_PREFIX, true, now_ms).await? {

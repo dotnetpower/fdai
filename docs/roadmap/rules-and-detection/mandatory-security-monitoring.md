@@ -166,6 +166,25 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   or registry address is reported unless you add it to `mandatory_allowed_egress_domains`, and so is
   every transfer above the volume limit. Do not add a shared suffix such as `windows.net`, because it
   also allows the storage accounts of strangers.
+  - *Every way out is judged separately.* FDAI reads networks, route tables, and flow logs from Azure
+    Resource Graph and lists where each network leaves: directly, over Azure Firewall, over a machine
+    or firewall of another vendor, or over a gateway. A way counts as watched only when records of
+    allowed traffic arrived within a day. If one way is not watched, `ex-04` is not compliant and
+    `/readiness` shows `egress_paths_unwatched` and `egress_paths`.
+  - *Firewalls of other vendors* are read from `CommonSecurityLog` by the common CEF fields, without
+    settings per product. Allowed traffic is judged like that of Azure Firewall. A threat that was
+    let through is a High alert, and one that was stopped on its way out is Medium. A threat from the
+    internet that was stopped raises no alert. Products that write to another table, such as Palo Alto
+    Cloud NGFW, are covered by flow logs only.
+  - *Addresses that Microsoft owns* are shared by all customers. A large transfer to them is reported
+    unless a storage account of yours received about as much in that time. Small transfers to the
+    storage of someone else cannot be told apart in flow logs.
+  - *Apps* on App Service, Functions, Container Apps, or Container Instances have no flow logs, so they
+    need the logs of a firewall.
+  - *Limits.* Routes that come from BGP or Virtual WAN are not in route tables, so such a network is
+    shown as leaving directly. Addresses that two networks share are not assigned to either.
+  - *What FDAI stores.* Original records stay in Log Analytics. The FDAI database keeps the list of
+    ways, the time of the last record for each, and the alerts.
 - **Real-time High alerting (`ex-05`):** Dedicated `security_critical` Action Group in
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)
   delivering Teams Webhook + SMS + FDAI Ingress Webhook notifications.
@@ -214,7 +233,7 @@ start in `shadow`, and are listed in the catalog with a `tier` field.
 | `al-27` | Subscription management delegated to another tenant (Lighthouse) |
 | `al-28` | Automation runbook, webhook, or deployment script change |
 | `al-29` | Data store, messaging, or registry key lookup |
-| `al-30` | WAF or firewall policy weakened or deleted |
+| `al-30` | WAF or firewall policy weakened or deleted, a machine on the way to the internet deleted, or a subnet that no longer passes its firewall |
 | `al-31` | Unapproved GPU or high-cost compute |
 | `al-32` | Log store deleted, purged, or shortened |
 | `ex-12` | Many deletions by one caller within 10 minutes |
@@ -561,7 +580,7 @@ for tenant-root privilege elevation. Defender Continuous Export uses separate `r
 | Missing Entra ID P2 license or Tenant-level Entra Diagnostic Settings | `al-12`, `ex-01`, `ex-02`, `ex-07`, `ex-08`, `ex-13..15` | `AADUserRiskEvents`, `SigninLogs`, `AuditLogs` (including tenant-root `elevateAccess`), and SP/MI sign-in tables stay empty (cannot be deployed by subscription Policy) | 24h table silence marks controls `degraded_telemetry_silence`; tenant prerequisites listed in `/readiness` and Terraform outputs |
 | Entra Conditional Access MFA policy disabled | `ex-02` | Single-factor logins are detected, not preventively blocked | Listed in `ex-02` external prerequisites |
 | Pre-existing resources not remediated by Azure Policy DINE (6 policies) | `pq-01`, `pq-03`, `ex-09`, `ex-10` | DINE attaches diagnostics only to new resources until Remediation Tasks run | DINE MI receives `Monitoring Contributor` + `Log Analytics Contributor`; run one-time Remediation Task per policy (Activity Log, App Service, Slots, Function Apps, Key Vault, AOAI) |
-| Azure Firewall diagnostics / VNet Flow Logs (`NTANetAnalytics`) not enabled | `ex-04` | Outbound egress tables empty (`AZFW*`, legacy `AzureDiagnostics`, `NTANetAnalytics`) | 24h table silence watchdog + `prereq_network_egress_telemetry` advisory |
+| Azure Firewall diagnostics / VNet Flow Logs (`NTANetAnalytics`) not enabled | `ex-04` | Outbound egress tables empty (`AZFW*`, legacy `AzureDiagnostics`, `NTANetAnalytics`) | 24h table silence watchdog + `prereq_network_egress_telemetry` and `egress_paths_unwatched` advisories |
 | Defender cost-opt-in plans (`AppServices`, `AI`) or Continuous Export disabled | `ex-11`, `al-17` | Native Defender detections and `SecurityAlert` KQL rule (`ex-11-defender-high-medium-alerts`) stay idle | Surfaced in Terraform `mandatory_35_monitoring_readiness_warnings` and `/readiness` |
 | `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, private Automation PE/DNS, or budget lag | `ex-06` | Runbook validates dry-run only until RiskGate approval + Custom RBAC + separate Webhook/`DSCAndHybridWorker` PEs (`privatelink.azure-automation.net`) or Hybrid Worker are enabled; billing lags hours | Surfaced in Terraform outputs and `/readiness`; rely on 5m usage metrics for immediate spikes |
 | `mandatory_policy_enforcement_mode = "Audit"` (vs `"Deny"`) | `al-08`, `al-10`, `al-18`, `ex-04` | Non-compliance is recorded in Azure Policy without blocking resource creation (`Deny` on `GuardWebAppVnetRouteAll` also blocks non-VNet-integrated sites) | Surfaced in Terraform outputs; promote to `"Deny"` after audit soak |

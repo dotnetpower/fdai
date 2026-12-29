@@ -5,7 +5,7 @@
       { id: "entra", icon: "door", owns: (c) => /^telemetry_silence_(auditlogs|signinlogs|aad)/.test(c.code), title: ["로그인 · 관리자 기록 받기", "Receive sign-in and admin logs"], why: ["로그인 이상과 관리자 역할 부여 등을 지금 보지 못합니다.", "Unusual sign-ins and admin role grants are not seen now."] },
       { id: "resources", icon: "log", owns: (c) => /^telemetry_silence_(appservice|azurediagnostics|azkv)/.test(c.code), title: ["앱 · Key Vault · AI 서비스 기록 받기", "Receive app, Key Vault and AI service logs"], why: ["앱 배포와 심야 급증, 비밀 조회 이상을 보는 데 필요합니다.", "Needed to see app deployments, night-time spikes and unusual secret reads."] },
       { id: "work", icon: "ops", owns: (c) => WORK_CAUSE.test(c.code), title: ["정상 작업 등록하기", "Register normal work"], why: ["등록하지 않으면 평소 배포와 키 조회도 이상으로 알립니다.", "Without it, normal deployments and key reads are reported too."] },
-      { id: "flow", icon: "log", optional: true, owns: () => false, title: ["네트워크 흐름 기록 받기", "Receive network flow logs"], why: ["허용하지 않은 인터넷 통신을 찾는 데 필요합니다. 통신량만큼 요금이 나와 선택 사항입니다.", "Needed to find internet traffic that is not allowed. It is charged by traffic, so it is optional."] },
+      { id: "flow", icon: "log", optional: true, owns: (c) => c.code === "egress_paths_unwatched", title: ["네트워크 흐름 기록 받기", "Receive network flow logs"], why: ["허용하지 않은 인터넷 통신을 찾는 데 필요합니다. 통신량만큼 요금이 나와 선택 사항입니다.", "Needed to find internet traffic that is not allowed. It is charged by traffic, so it is optional."] },
     ];
     const setupOf = (id) => SETUPS.find((s) => s.id === id);
     const loadSetup = () => load("setup", async () => {
@@ -26,7 +26,7 @@
         const state = s.id === "work" ? (count ? T(`등록 ${count}개`, `${count} registered`) : made ? T("확인함", "Reviewed") : T("설정 필요", "Needs setup"))
           : !made ? (s.optional ? T("선택 사항", "Optional") : T("꺼짐", "Off")) : open.length ? T("첫 기록 대기", "Waiting for logs") : T("켜짐", "On");
         const o = { id: `setup:${s.id}`, pane: "setup", setup: s.id, raw: { causes: open }, made, title: tx(s.title), why: made ? "" : tx(s.why), icon: "", pic: s.icon, state, k: `${state}|${Boolean(st.setup)}|${Boolean(st.live)}` };
-        if (made) done.push(o); else if (s.optional) { if (st.setup?.[s.id]?.target_total && st.setup[s.id].workspaces.length) extra.push(o); } else if (open.length) todo.push(o);
+        if (made) done.push(o); else if (s.optional) { if (open.length || (st.setup?.[s.id]?.target_total && st.setup[s.id].workspaces.length)) extra.push(o); } else if (open.length) todo.push(o);
       }
       return { todo, extra, done };
     }
@@ -36,6 +36,32 @@
       return ids.length ? `<h4>${T(`이 설정이 필요한 관제 ${ids.length}개`, `${many(ids.length, "check needs", "checks need")} this`)}</h4><ul class="rx-res">${ids.map((id) => { const w = st.w.find((x) => x.id === id); return `<li><b>${esc(w ? watchTitle(w) : id)}</b></li>`; }).join("")}</ul>` : "";
     };
     const savedLine = `<p class="rx-said" aria-live="polite"></p>`;
+
+    // ---- ways to the internet ----
+    const WAY = {
+      direct: ["인터넷으로 바로 나갑니다", "Straight to the internet"], azure_firewall: ["Azure Firewall을 지나 나갑니다", "Through Azure Firewall"],
+      appliance: ["다른 회사 방화벽이나 직접 둔 장비를 지나 나갑니다", "Through a firewall of another vendor or a machine of your own"],
+      gateway: ["VPN이나 ExpressRoute로 회사 네트워크를 지나 나갑니다", "Through your own network by VPN or ExpressRoute"], unknown_hop: ["FDAI가 확인하지 못한 장비를 지나 나갑니다", "Through a device that FDAI could not identify"],
+    };
+    const SEEN = { watched: ["감시 중", "Watched"], waiting: ["첫 기록 대기", "Waiting for records"], blocked_only: ["막은 통신만 보임", "Only blocked traffic seen"], unwatched: ["기록 없음", "No records"] };
+    const wayHelp = (p) => p.watch === "watched" || p.watch === "waiting" ? ""
+      : !p.apps ? T("이 화면에서 흐름 기록을 켜면 방화벽 제품과 상관없이 보입니다.", "Turn on flow logs on this screen. That works with any firewall.")
+      : p.way_out === "azure_firewall" ? T("앱이 쓰는 서브넷은 흐름 기록이 없습니다. Azure Firewall의 네트워크 규칙과 애플리케이션 규칙 로그를 켜세요.", "App subnets have no flow logs. Turn on the network and application rule logs of Azure Firewall.")
+      : p.way_out === "direct" ? T("앱이 쓰는 서브넷은 흐름 기록이 없습니다. 방화벽을 지나게 해야 통신을 볼 수 있습니다.", "App subnets have no flow logs. The traffic is only seen when it passes a firewall.")
+      : T("앱이 쓰는 서브넷은 흐름 기록이 없습니다. 방화벽이 허용한 통신 로그를 보내세요.", "App subnets have no flow logs. Send the logs of the traffic that the firewall allows.");
+    function waysOut() {
+      const paths = st.live?.egress_paths || [];
+      if (!paths.length) return "";
+      const rank = (p) => (p.watch === "watched" ? 1 : 0), shown = [...paths].sort((a, b) => rank(a) - rank(b)).slice(0, 50);
+      const line = (p) => {
+        const nets = `${p.subnets.slice(0, 3).join(", ")}${p.subnets.length > 3 ? " …" : ""}`, guard = p.guard_id ? p.guard_id.split("/").pop() : p.hop, help = wayHelp(p);
+        return `<li><b>${esc(p.network_id.split("/").pop())}</b><span>${tx(SEEN[p.watch])} · ${esc(nets)}</span><span>${tx(WAY[p.way_out])}${guard ? ` (${esc(guard)})` : ""}</span>${help ? `<span class="is-warn">${help}</span>` : ""}</li>`;
+      };
+      const other = paths.some((p) => ["appliance", "gateway", "unknown_hop"].includes(p.way_out));
+      return `<h4>${T(`인터넷으로 나가는 길 ${num(paths.length)}개 중 ${num(paths.filter(rank).length)}개 감시 중`, `${num(paths.filter(rank).length)} of ${many(paths.length, "way")} to the internet watched`)}</h4><ul class="rx-res rx-ways">${shown.map(line).join("")}</ul>`
+        + (paths.length > shown.length ? `<p>${T(`나머지 ${num(paths.length - shown.length)}개는 줄였습니다.`, `${num(paths.length - shown.length)} more are not shown.`)}</p>` : "")
+        + (other ? part(T("다른 회사 방화벽을 쓴다면", "With a firewall of another vendor"), `${T("흐름 기록만 켜도 어디로 얼마나 나가는지 보입니다. 방화벽이 찾은 위협까지 보려면 위협 로그를 CEF 형식으로 Log Analytics의 CommonSecurityLog 표에 보내세요. 막은 통신만 보내면 허용한 통신은 볼 수 없습니다.", "Flow logs alone show where traffic goes and how much. To see threats that the firewall found, send its threat logs in the CEF format to the CommonSecurityLog table of Log Analytics. If only blocked traffic is sent, allowed traffic is not seen.")} <a href="https://learn.microsoft.com/azure/sentinel/connect-cef-syslog-ama" target="_blank" rel="noopener">${T("보내는 방법", "How to send them")}</a>`) : "");
+    }
 
     // ---- logs ----
     function logsBody(o) {
@@ -56,7 +82,7 @@
         ? T("켰습니다. 첫 기록이 들어오면 관제가 저절로 시작됩니다. Entra 기록은 최대 3일까지 걸릴 수 있습니다.", "It is on. Monitoring starts by itself when the first logs arrive. Entra logs can take up to three days.")
         : T("켜져 있고 기록이 들어옵니다.", "It is on and logs arrive.")) : tx(setupOf(o.setup).why)))
         + (noList ? `<p>${T("허용한 인터넷 주소가 아직 없어 나가는 통신을 모두 알립니다.", "No allowed internet address is listed yet, so all outgoing traffic is reported.")} <a href="${linkTo("cause:empty_allowed_egress_allowlist")}">${T("먼저 등록하기", "List them first")}</a></p>` : "")
-        + who + blocked + buttons + savedLine
+        + who + blocked + buttons + savedLine + (flow ? waysOut() : "")
         + part(T("바뀌는 것", "What changes"), entra
           ? T("Entra 진단 설정 1개를 새로 만들어 기록을 작업 영역으로 보냅니다. 이미 있는 설정은 그대로 둡니다. 켜기 전에 내용을 먼저 보여 줍니다.", "One new diagnostic setting in Entra sends the logs to the workspace. Existing settings stay. You see the details before anything changes.")
           : flow ? T(`가상 네트워크 ${num(plan.target_total)}개 중 고른 것에만 흐름 기록을 만듭니다. 원본 기록을 7일 동안 둘 저장 계정이 지역마다 1개 생깁니다. 네트워크 통신에는 영향이 없습니다.`, `Flow logs are made only for the networks you pick out of ${num(plan.target_total)}. Each region gets one storage account that keeps the raw records for 7 days. The traffic itself is not affected.`)

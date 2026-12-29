@@ -176,6 +176,7 @@ fn engine_codes() -> Result<BTreeSet<String>, String> {
         "readiness_intake.rs",
         "activity_log_coverage.rs",
         "identity_sources.rs",
+        "network_egress.rs",
     ]
     .iter()
     .map(|f| repo_file(&format!("{DIR}/{f}")))

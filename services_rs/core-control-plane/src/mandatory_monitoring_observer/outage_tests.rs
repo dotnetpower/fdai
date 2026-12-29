@@ -18,7 +18,7 @@ fn row(name: &str, at_ms: i64) -> Value {
     row
 }
 
-fn state_on(cfg: PgConnectionConfig, src: &Arc<MockSource>) -> MandatoryMonitoringObserverState {
+pub(super) fn state_on(cfg: PgConnectionConfig, src: &Arc<MockSource>) -> MandatoryMonitoringObserverState {
     MandatoryMonitoringObserverState::new_with_persistence(
         super::cfg(MandatoryMonitoringPolicy::default()),
         MandatoryObserverPersistence::for_test(cfg),
