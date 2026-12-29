@@ -469,7 +469,7 @@ test("a Dry-Run stays available when the recorded installations cannot be read",
 test("catalog trust rejection is localized and the CLI fallback carries the signing key and subscription", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await serveHub(page, async (route, path, method) => {
-    if (path === "/v1/azure-installations" && method === "GET") return ({ json: azureInstallations });
+    if (path === "/v1/azure-installations" && method === "GET") return ({ json: { ...azureInstallations, release_hub_url: "https://releases.example.com" } });
     if (path === "/v1/azure-installations/update/dry-run" && method === "POST") {
       return ({ status: 409, json: { error: "catalog_trust_not_configured" } });
     }
@@ -477,9 +477,10 @@ test("catalog trust rejection is localized and the CLI fallback carries the sign
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
   await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
-  const alert = page.getByRole("alert").filter({ hasText: "does not know the signing key of the Release Hub yet" });
+  const alert = page.getByRole("alert").filter({ hasText: "has no public key to check its signature" });
   await expect(alert).toBeVisible();
-  await expect(alert.getByRole("link", { name: "Register the signing key" })).toHaveAttribute("href", "/catalog");
+  await expect(alert.getByRole("link", { name: "Register the public key" })).toHaveAttribute("href", "/catalog");
+  await expect(alert.getByRole("link", { name: "See the key in Release Hub" })).toHaveAttribute("href", /\/#\/trust$/);
   const cli = page.locator(".lc-cli-panel pre");
   await expect(cli).toContainText("--hub-public-key <RELEASE_HUB_PUBLIC_KEY_B64>");
   await expect(cli).toContainText("--subscription sub-1");

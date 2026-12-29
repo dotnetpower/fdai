@@ -59,7 +59,17 @@ describe("AzureDirectUpdatePanel helpers", () => {
       subscriptionId: "00000000-0000-0000-0000-000000000001",
     });
     expect(cli).toBe(
-      "fdai-hub update-console --resource-group hictest2-fdai-rg-poc --subscription 00000000-0000-0000-0000-000000000001 --runtime aca --hub-url https://hub.msfdai.com --hub-public-key <RELEASE_HUB_PUBLIC_KEY_B64> --channel RELEASE --version 0.5.7 --only core-control-plane,console-v1 --skip-migrations",
+      "fdai-hub update-console --resource-group hictest2-fdai-rg-poc --subscription 00000000-0000-0000-0000-000000000001 --runtime aca --hub-url https://hub.msfdai.com --channel RELEASE --version 0.5.7 --only core-control-plane,console-v1 --skip-migrations",
+    );
+    // Only the public Release Hub has its key built in; another one needs it on the command line.
+    expect(buildDirectUpdateCliFallback({
+      resourceGroup: "rg-prod",
+      runtime: "aca",
+      releaseHubUrl: "https://releases.example.com",
+      channel: "RELEASE",
+      selectedComponents: ["core-control-plane", "operator-service", "console-v1"],
+    })).toBe(
+      "fdai-hub update-console --resource-group rg-prod --runtime aca --hub-url https://releases.example.com --hub-public-key <RELEASE_HUB_PUBLIC_KEY_B64> --channel RELEASE",
     );
   });
 

@@ -156,6 +156,13 @@ export function resolveTargetVersionForChannel(
 
 export const HUB_PUBLIC_KEY_PLACEHOLDER = "<RELEASE_HUB_PUBLIC_KEY_B64>";
 
+/** The Release Hub whose signing key is built into fdai-hub, so nobody has to enter it. */
+const OFFICIAL_RELEASE_HUB_URL = "https://hub.msfdai.com";
+
+function hasBuiltInSigningKey(releaseHubUrl: string): boolean {
+  return releaseHubUrl.trim().replace(/\/+$/, "").toLowerCase() === OFFICIAL_RELEASE_HUB_URL;
+}
+
 export function buildDirectUpdateCliFallback(params: {
   resourceGroup: string;
   subscriptionId?: string;
@@ -176,8 +183,8 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.subscriptionId?.trim() ? [`--subscription ${params.subscriptionId.trim()}`] : []),
     `--runtime ${params.runtime}`,
     `--hub-url ${params.releaseHubUrl}`,
-    // update-console exits 2 without a pinned Release Hub signing key.
-    `--hub-public-key ${HUB_PUBLIC_KEY_PLACEHOLDER}`,
+    // update-console exits 2 when it has no signing key for another Release Hub.
+    ...(hasBuiltInSigningKey(params.releaseHubUrl) ? [] : [`--hub-public-key ${HUB_PUBLIC_KEY_PLACEHOLDER}`]),
     `--channel ${params.channel}`,
     ...(params.targetVersion?.trim() ? [`--version ${params.targetVersion.trim()}`] : []),
     ...(params.selectedComponents.length < ALL_COMPONENTS.length
@@ -755,8 +762,8 @@ export function AzureDirectUpdatePanel({
       setErrorMsg(
         tr(
           locale,
-          "This Hub does not know the signing key of the Release Hub yet, so it cannot check that the images are genuine. Register the key once, then run the Dry-Run again. The CLI below takes the key with --hub-public-key.",
-          "이 Hub에 Release Hub 서명 키가 아직 없어 이미지가 진짜인지 확인할 수 없습니다. 키를 한 번만 등록한 뒤 사전 점검을 다시 실행하세요. 아래 CLI에서는 --hub-public-key로 키를 지정합니다.",
+          `This Hub is connected to ${releaseHubUrl} and has no public key to check its signature. You don't create the key: that Release Hub shows it on its Trust page. Register it here once, then run the Dry-Run again.`,
+          `이 Hub는 ${releaseHubUrl}에 연결되어 있는데 그 서명을 확인할 공개 키가 없습니다. 키를 새로 만들 필요는 없습니다. 해당 Release Hub의 신뢰 · 이력 화면에 표시된 키를 여기에 한 번만 등록한 뒤 사전 점검을 다시 실행하세요.`,
         ),
       );
       setCliFallback(fallback);
@@ -1237,8 +1244,12 @@ export function AzureDirectUpdatePanel({
             <>
               {" "}
               <Link href={catalogPath()}>
-                {tr(locale, "Register the signing key", "서명 키 등록하기")}
+                {tr(locale, "Register the public key", "공개 키 등록하기")}
               </Link>
+              {" · "}
+              <a href={`${releaseHubUrl.replace(/\/+$/, "")}/#/trust`} target="_blank" rel="noreferrer">
+                {tr(locale, "See the key in Release Hub", "Release Hub에서 키 보기")}
+              </a>
             </>
           )}
         </p>

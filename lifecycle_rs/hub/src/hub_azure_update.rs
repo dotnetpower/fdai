@@ -32,6 +32,20 @@ use tokio::process::Command;
 use tokio::sync::oneshot;
 
 const DEFAULT_PUBLIC_RELEASE_HUB_URL: &str = "https://hub.msfdai.com";
+
+/// Public half of the key that signs the catalog of `DEFAULT_PUBLIC_RELEASE_HUB_URL`. It only
+/// checks signatures, so it isn't a secret. `update-console-azure.sh` holds the same value.
+pub const OFFICIAL_RELEASE_PUBLIC_KEY_B64: &str = "jT2wdTLfB1nXCKVoythUVr0vk1hga6iGmS/3sfMX5YU=";
+
+/// The built-in key for the public Release Hub. Any other Release Hub needs its own trusted key.
+#[must_use]
+pub fn official_release_public_key(hub_url: &str) -> Option<&'static str> {
+    hub_url
+        .trim()
+        .trim_end_matches('/')
+        .eq_ignore_ascii_case(DEFAULT_PUBLIC_RELEASE_HUB_URL)
+        .then_some(OFFICIAL_RELEASE_PUBLIC_KEY_B64)
+}
 const MAX_UPDATE_REQ_BYTES: usize = 16 * 1024;
 const MAX_UPDATE_LOG_LINES: usize = 400;
 const MAX_CATALOG_LOOKUP_BYTES: usize = 4 * 1024 * 1024;
@@ -214,11 +228,21 @@ pub fn normalize_runtime(raw: &str) -> String {
 }
 
 fn resolve_https_release_hub_url(hub: &LifecycleHubState) -> String {
-    if let Ok(guard) = hub.data.read() {
-        let ep = guard.release_connection.endpoint.trim().trim_end_matches('/');
-        if ep.starts_with("https://") {
-            return ep.to_string();
-        }
+    let endpoint = hub
+        .data
+        .read()
+        .map(|guard| guard.release_connection.endpoint.clone())
+        .unwrap_or_default();
+    release_hub_url_for_updates(&endpoint)
+}
+
+/// The Release Hub that a direct update reads: the connected one when it uses HTTPS, then the
+/// environment, then the public one.
+#[must_use]
+pub fn release_hub_url_for_updates(connected_endpoint: &str) -> String {
+    let ep = connected_endpoint.trim().trim_end_matches('/');
+    if ep.starts_with("https://") {
+        return ep.to_string();
     }
     if let Ok(env_ep) = std::env::var("FDAI_RELEASE_HUB_URL") {
         let ep = env_ep.trim().trim_end_matches('/');
@@ -596,6 +620,11 @@ pub fn build_update_console_argv(
     let allow_unsigned = std::env::var("FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG")
         .ok()
         .is_some_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+    let resolved_public_key = resolved_public_key.or_else(|| {
+        (!allow_unsigned)
+            .then(|| official_release_public_key(hub_url).map(String::from))
+            .flatten()
+    });
     if resolved_public_key.is_none() && !allow_unsigned {
         return Err(HubError::conflict("catalog_trust_not_configured"));
     }

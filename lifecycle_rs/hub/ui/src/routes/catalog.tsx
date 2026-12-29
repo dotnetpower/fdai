@@ -23,6 +23,8 @@ type Trust = {
   env_public_key_configured?: boolean;
   env_key_id?: string | null;
   env_public_key_b64?: string | null;
+  builtin_key_id?: string | null;
+  builtin_public_key_b64?: string | null;
   signing_key_ready?: boolean;
   trust?: {
     trusted_key_id?: string | null;
@@ -112,9 +114,16 @@ export function CatalogPage() {
   const envConfigured = Boolean(trust?.env_public_key_configured);
   const envKeyId = trust?.env_key_id ?? null;
   const envPublicKey = trust?.env_public_key_b64 ?? null;
+  const builtinKeyId = trust?.builtin_key_id ?? null;
+  const builtinPublicKey = trust?.builtin_public_key_b64 ?? null;
   const signingKeyReady = Boolean(trust?.signing_key_ready ?? (pinnedPublicKey || envConfigured));
   const advertisedKeyId = preview?.key_id?.trim() || null;
   const advertisedPublicKey = preview?.public_key_b64?.trim() || null;
+  // A Release Hub that shows another key has changed it, so the built-in one no longer fits.
+  const usesBuiltinKey = Boolean(
+    builtinPublicKey && !pinnedPublicKey && !envConfigured
+    && (!advertisedPublicKey || advertisedPublicKey === builtinPublicKey),
+  );
   const isRotatingExistingKey = Boolean(
     pinnedPublicKey && publicKeyB64.trim() && pinnedPublicKey !== publicKeyB64.trim() && pinnedKeyId,
   );
@@ -213,8 +222,8 @@ export function CatalogPage() {
       </h2>
       <p class="note">{tr(
         locale,
-        "Azure Direct Update and signed catalog verification require a trusted Ed25519 signing public key. Verify the key ID and Base64 public key out-of-band on the Release Hub Trust page before approving.",
-        "Azure 직접 업데이트와 서명 카탈로그 검증에는 신뢰된 Ed25519 서명 공개 키가 필요합니다. 등록 전에 Release Hub의 신뢰·이력 화면 등 별도 경로에서 키 ID와 Base64 공개 키를 대조하세요.",
+        "Updates and catalog imports check the signature of the Release Hub with this public key. You don't create it: each Release Hub shows its own key on its Trust page. Compare the key ID there before you register a key.",
+        "업데이트와 카탈로그 가져오기는 이 공개 키로 Release Hub의 서명을 확인합니다. 키를 새로 만들 필요는 없으며, 각 Release Hub의 신뢰 · 이력 화면에 표시됩니다. 등록하기 전에 그 화면에서 키 ID를 대조하세요.",
       )}</p>
       {pinnedPublicKey ? (
         <div class="banner ok" role="status">
@@ -236,6 +245,19 @@ export function CatalogPage() {
             )}
           </strong>
         </div>
+      ) : usesBuiltinKey ? (
+        <div class="banner ok" role="status">
+          <strong>
+            ✓ {tr(
+              locale,
+              "The public key of hub.msfdai.com is built into this Hub. You can update without registering a key.",
+              "hub.msfdai.com의 공개 키가 이 Hub에 들어 있습니다. 키를 등록하지 않아도 업데이트할 수 있습니다.",
+            )}
+          </strong>{" "}
+          <Link href={deployPath({ mode: "upgrade" })}>
+            {tr(locale, "Open Azure Direct Update →", "Azure 직접 업데이트 열기 →")}
+          </Link>
+        </div>
       ) : (
         <div class="callout">
           <strong>{tr(locale, "Signing public key not yet configured", "서명 공개 키가 아직 등록되지 않았습니다")}</strong>
@@ -246,17 +268,19 @@ export function CatalogPage() {
           )}</p>
         </div>
       )}
-      {(pinnedPublicKey || envPublicKey) && <dl class="catalog-trust">
+      {(pinnedPublicKey || envPublicKey || usesBuiltinKey) && <dl class="catalog-trust">
         <dt>{tr(locale, "Active signing key ID", "활성 서명 키 ID")}</dt>
-        <dd class="mono">{pinnedKeyId ?? envKeyId ?? tr(locale, "Environment configured", "환경 변수 구성됨")}</dd>
+        <dd class="mono">{pinnedKeyId ?? envKeyId ?? (usesBuiltinKey ? builtinKeyId : null) ?? tr(locale, "Environment configured", "환경 변수 구성됨")}</dd>
         <dt>{tr(locale, "Active signing public key (Base64)", "활성 서명 공개 키 (Base64)")}</dt>
-        <dd class="mono wrap-anywhere">{pinnedPublicKey ?? envPublicKey}</dd>
+        <dd class="mono wrap-anywhere">{pinnedPublicKey ?? envPublicKey ?? builtinPublicKey}</dd>
         <dt>{tr(locale, "Trust source", "신뢰 구성 출처")}</dt>
         <dd>{pinnedPublicKey
           ? tr(locale, "Hub persisted trust state", "Hub 저장 신뢰 상태")
+          : usesBuiltinKey
+          ? tr(locale, "Built into this Hub", "이 Hub에 기본 포함")
           : tr(locale, "Environment variable (FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64)", "환경 변수 (FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64)")}</dd>
       </dl>}
-      {advertisedKeyId && advertisedPublicKey && (
+      {advertisedKeyId && advertisedPublicKey && !usesBuiltinKey && (
         <div class="callout">
           <strong>{tr(
             locale,
@@ -283,17 +307,19 @@ export function CatalogPage() {
       )}
       {keySaved && <p class="banner ok" role="status">{keySaved}</p>}
       {keyError && <p class="banner fail" role="alert">{keyError}</p>}
+      <details open={!usesBuiltinKey}>
+        <summary>{tr(locale, "Register a public key", "공개 키 직접 등록")}</summary>
       <form onSubmit={(event) => {
         event.preventDefault();
         void approveSigningKey();
       }}>
         <label>{tr(locale, "Signing key ID", "서명 키 ID")}
           <input class="input mono" required value={keyId}
-            placeholder="f5628e0ef8b19d29"
+            placeholder={tr(locale, "16 characters", "16자리")}
             onInput={(e) => setKeyId(e.currentTarget.value)} /></label>
         <label>{tr(locale, "Signing public key (Base64)", "서명 공개 키 (Base64)")}
           <input class="input mono" required value={publicKeyB64}
-            placeholder="jT2wdTLfB1nXCKVoythUVr0vk1hga6iGmS/3sfMX5YU="
+            placeholder={tr(locale, "44 characters", "44자리")}
             onInput={(e) => setPublicKeyB64(e.currentTarget.value)} /></label>
         <label>{tr(locale, "Signing key reason", "서명 키 등록 사유")}
           <input class="input" required minLength={3} maxLength={500} value={keyReason}
@@ -325,6 +351,7 @@ export function CatalogPage() {
           )}
         </div>
       </form>
+      </details>
     </section>}
     {trustAvailable === true && <div class="callout">
       <strong>{tr(locale, "Independent approval is required", "독립적인 신뢰 승인이 필요합니다")}</strong>
@@ -344,8 +371,8 @@ export function CatalogPage() {
         "Offline or remote catalog import into this Hub's planner requires an independently configured deployment catalog profile. The connection preview does not grant planner import authority.",
         "이 Hub의 플래너로 원격 카탈로그를 가져오려면 배포 수준의 원격 카탈로그 프로필을 별도로 구성해야 합니다. 연결 조회 결과는 가져오기 권한을 부여하지 않습니다.")}</p>
       <p class="note">{tr(locale,
-        "For Azure ACA/AKS direct updates, register the Release Hub Ed25519 signing public key above, then proceed to Azure Direct Update.",
-        "Azure ACA/AKS 직접 업데이트를 사용하려면 위에서 Release Hub Ed25519 서명 공개 키를 등록한 뒤 Azure 직접 업데이트로 이동하세요.")}</p>
+        "Azure ACA/AKS direct updates need only the public key above. Without the banner that says it is ready, register the key first.",
+        "Azure ACA/AKS 직접 업데이트에는 위 공개 키만 있으면 됩니다. 준비되었다는 표시가 없으면 먼저 키를 등록하세요.")}</p>
     </div>}
     {error && <p class="banner fail" role="alert">{error}</p>}
     {trustAvailable === true && !trust && !error && <section class="skeleton" role="status" aria-busy="true" aria-label={tr(locale, "Loading catalog trust", "카탈로그 신뢰 설정 불러오는 중")} />}
