@@ -206,6 +206,19 @@ async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: 
     reply["available"] == true && reply["holds"] == false
 }
 
+/// Whether a later question of a conversation still needs the file that came with an earlier one. Without
+/// a reply only a question that names a file does.
+pub(super) async fn is_about_file(state: &AppState, auth: &SafeAuthHeaders, question: &str, history: &[Value], file: &str) -> bool {
+    let ask = json!({ "about_file": file, "question": question, "history": recent_turns(history) });
+    match post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await {
+        Some(reply) if reply["available"] == true => reply["about_file"] == true,
+        _ => {
+            let question = question.to_lowercase();
+            question.contains(&file.to_lowercase()) || question.contains("파일") || question.contains("file")
+        }
+    }
+}
+
 /// Plan the question and read its records. `None` when no plan could be made.
 pub(super) async fn plan_and_read(
     state: &AppState,
@@ -306,10 +319,14 @@ pub(super) async fn plan_and_read(
 }
 
 /// The records for a question with an attached document. No model plans it, because the planner does not
-/// see the document. Azure records come from the names in the question.
+/// see the document. Azure records come from the names in the question. When the file and these records
+/// lack what is asked and Azure can show it, a look into Azure follows.
 pub(super) async fn read_with_document(
     state: &AppState,
+    auth: &SafeAuthHeaders,
     req: &ParsedStreamRequest,
+    history: &[Value],
+    progress: Option<&tokio::sync::mpsc::Sender<Event>>,
     attached: &ChatAttachmentAnalysis,
     document: &AttachedDocument,
 ) -> PlannedEvidence {
@@ -322,6 +339,13 @@ pub(super) async fn read_with_document(
     planned.results.retain(|r| r.total != Some(0));
     let mut planned = with_document(planned, &attached.filename, document, &req.raw_prompt);
     planned.results.iter_mut().for_each(make_safe);
+    let turns = recent_turns(history);
+    if records_lack_the_answer(state, auth, req, &turns, &mut planned).await {
+        planned.plan.live = true;
+        azure_investigation::look(state, auth, req, &turns, &mut planned, progress).await;
+        planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
+        planned.results.iter_mut().for_each(make_safe);
+    }
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     planned
 }

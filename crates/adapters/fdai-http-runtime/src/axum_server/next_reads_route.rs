@@ -6,7 +6,7 @@ use super::evidence_plan_route::model_for;
 use super::patient_model::{with_patience, PLAN_PATIENCE};
 use super::*;
 use fdai_domain_core::conversation_grounding::azure_reads::{
-    build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads, ReadScope,
+    build_about_file_prompts, build_judgement_prompts, build_next_reads_prompts, build_records_gate_prompts, parse_about_file, parse_records_gate, judgement_prompt_version, next_reads_prompt_version, parse_next_reads, ReadScope,
     MAX_STEPS,
 };
 
@@ -35,13 +35,18 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         return refuse(StatusCode::BAD_REQUEST, "invalid next-reads JSON payload");
     };
     let text = |key: &str| request.get(key).and_then(serde_json::Value::as_str).unwrap_or("").trim();
-    if request["gate"] == true && !text("question").is_empty() {
-        let (system, user) = build_records_gate_prompts(text("question"), text("history"), text("records"), text("now"));
+    let about_file = !text("about_file").is_empty();
+    if (request["gate"] == true || about_file) && !text("question").is_empty() {
+        let (system, user) = if about_file {
+            build_about_file_prompts(text("question"), text("history"), text("about_file"))
+        } else {
+            build_records_gate_prompts(text("question"), text("history"), text("records"), text("now"))
+        };
         let (config, adapter) = match model_for("t1.fast") {
             Ok(model) => model,
             Err(reason) => return unavailable(&reason),
         };
-        let cache_key = fdai_adapter_cloud::derive_prompt_cache_key("recordsgate", &config.deployment, &system);
+        let cache_key = fdai_adapter_cloud::derive_prompt_cache_key(if about_file { "aboutfile" } else { "recordsgate" }, &config.deployment, &system);
         let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
             Some("minimal"),
             with_patience(&config.deployment, PLAN_PATIENCE, None, |_| {
@@ -53,6 +58,10 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
             Ok(answer) => answer,
             Err(e) => return unavailable(&e.message),
         };
+        if about_file {
+            let Some(about) = parse_about_file(&answer.text) else { return unavailable("about_file_schema_validation_failed") };
+            return json_api_response(StatusCode::OK, &serde_json::json!({"available": true, "about_file": about, "model": answer.model}), &[], false);
+        }
         let missing = parse_records_gate(&answer.text);
         let body = serde_json::json!({
             "available": true, "holds": missing.is_none(), "missing": missing, "model": answer.model,
