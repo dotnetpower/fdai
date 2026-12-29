@@ -37,6 +37,7 @@ pub const KNOWN_RESOURCE_KEYS: &[&str] = &[
     "subnet_aca",
     "subnet_pe",
     "subnet_aks",
+    "subnet_probe",
     "log_analytics",
     "app_insights",
     "aca_env",
@@ -493,7 +494,7 @@ pub fn max_len_for_key(key: &str) -> usize {
         "acr" | "eventhub_namespace" => 50,
         "postgres" | "aks_cluster" | "log_analytics" | "storage_share" => 63,
         "vnet" | "pe_file" | "pe_acr" | "pe_key_vault" | "pe_ai" | "pe_postgres" | "vm" => 64,
-        "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "pe_acr_psc"
+        "subnet_aca" | "subnet_pe" | "subnet_aks" | "subnet_probe" | "pe_file_psc" | "pe_acr_psc"
         | "pe_key_vault_psc" | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr"
         | "dns_link_key_vault" | "dns_link_postgres" => 80,
         "resource_group" | "aks_node_rg" => 90,
@@ -595,7 +596,7 @@ pub fn validate_arm_name_for_key(key: &str, raw: &str) -> Result<String, &'stati
                 && t.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
         }
-        "subnet_aca" | "subnet_pe" | "subnet_aks" | "pe_file_psc" | "pe_acr_psc"
+        "subnet_aca" | "subnet_pe" | "subnet_aks" | "subnet_probe" | "pe_file_psc" | "pe_acr_psc"
         | "pe_key_vault_psc" | "pe_postgres_psc" | "private_dns_link" | "dns_link_acr"
         | "dns_link_key_vault" | "dns_link_postgres" => {
             (1..=80).contains(&t.len())
@@ -1172,6 +1173,16 @@ pub fn resolve_planned_resources_with_network(
     }
     if is_private {
         rows.push(make_row(
+            "subnet_probe",
+            "subnet",
+            "Microsoft.Network/virtualNetworks/subnets",
+            "Outbound test subnet (temporary)",
+            "아웃바운드 시험 서브넷 (임시)",
+            String::from("snet-fdai-probe"),
+            build_for("subnet_probe", "subnet", "subnet", "probe", "pri", "", false),
+            None,
+        ));
+        rows.push(make_row(
             "pe_acr",
             "network",
             "Microsoft.Network/privateEndpoints",
@@ -1670,6 +1681,16 @@ pub fn append_naming_cli_args(
         argv.push(String::from("--naming-postfix"));
         argv.push(naming.postfix.clone());
     }
+    // The installer names a few resources that are not in `planned`: the agent identity, and the connection
+    // and DNS link of the Azure OpenAI endpoint. It needs the abbreviations for them.
+    let codes: Vec<String> = ["uami", "psc", "dnslink"]
+        .into_iter()
+        .filter_map(|kind| naming.type_codes.get(kind).map(|code| format!("{kind}={code}")))
+        .collect();
+    if !codes.is_empty() {
+        argv.push(String::from("--naming-type-codes"));
+        argv.push(codes.join(","));
+    }
     for row in planned {
         if !row.valid {
             return Err("invalid_azure_resource_name");
@@ -1690,6 +1711,7 @@ pub fn append_naming_cli_args(
             "subnet_aca" => "--subnet-aca-name",
             "subnet_pe" => "--subnet-pe-name",
             "subnet_aks" => "--subnet-aks-name",
+            "subnet_probe" => "--subnet-probe-name",
             "postgres" => "--pg-server-name",
             "uami_console" => "--uami-console-name",
             "uami_operator" => "--uami-operator-name",
@@ -1806,6 +1828,7 @@ pub fn append_lifecycle_hub_network_and_naming_args(
                     "postgres" => "--pg-server-name",
                     "subnet_aca" => "--subnet-aca-name",
                     "subnet_pe" => "--subnet-pe-name",
+                    "subnet_probe" => "--subnet-probe-name",
                     _ => continue,
                 };
                 argv.push(String::from(flag));
@@ -1880,6 +1903,33 @@ mod key_vault_tests {
         let pattern = planned(&naming, "private-backends", Some(sub));
         assert_eq!(pattern["key_vault"], "acme1-fdai-kv-prd");
         assert_eq!(pattern["pe_key_vault"], "acme1-fdai-pep-kv-prd");
+
+        // An abbreviation reaches every subnet, also the temporary one of the network test.
+        for (runtime, database, workload) in [
+            ("container-apps", "postgres-flex", "subnet_aca"),
+            ("aks", "postgres-aks", "subnet_aks"),
+        ] {
+            let sel = BootstrapMatrixSelection {
+                runtime_platform: String::from(runtime),
+                database_placement: String::from(database),
+                deployment_mode: String::from("production"),
+                region: String::from("koreacentral"),
+            };
+            for (naming, prefix) in [
+                (NamingConvention::default(), "snet-fdai-"),
+                (NamingConvention { type_codes: BTreeMap::from([(String::from("subnet"), String::from("sbn")), (String::from("uami"), String::from("mi"))]), ..NamingConvention::default() }, "fdai-sbn-"),
+            ] {
+                let rows = resolve_planned_resources_with_network(&sel, Some(sub), None, None, None, "private-backends", &naming);
+                let subnets: Vec<_> = rows.iter().filter(|r| r.category == "subnet").collect();
+                assert_eq!(subnets.iter().map(|r| r.key.as_str()).collect::<Vec<_>>(), [workload, "subnet_pe", "subnet_probe"]);
+                assert!(subnets.iter().all(|r| r.name.starts_with(prefix)), "{subnets:?}");
+                let mut argv = Vec::new();
+                append_naming_cli_args(&mut argv, &naming, &rows).unwrap();
+                let custom = !naming.type_codes.is_empty();
+                assert_eq!(argv.windows(2).any(|w| w == ["--subnet-probe-name", "fdai-sbn-probe-pri"]), custom);
+                assert_eq!(argv.windows(2).any(|w| w == ["--naming-type-codes", "uami=mi"]), custom);
+            }
+        }
 
         let long = NamingConvention { org_code: String::from("contoso-holdings"), ..naming.clone() };
         let shortened = planned(&long, "private-backends", Some(sub));
