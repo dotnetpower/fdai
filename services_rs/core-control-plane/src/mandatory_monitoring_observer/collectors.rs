@@ -538,6 +538,8 @@ AzureDiagnostics \
     by ResourceId = tostring(_ResourceId), SubscriptionId, CallerIp = CallerIPAddress, Caller \
 | take 5000";
 
+/// Flow records reach the workspace up to an hour after the traffic, so they are picked by arrival.
+/// Their internet addresses are in `DestPublicIps`; `DestIp` is blank for those flows.
 pub const LA_EGRESS_15M_KQL: &str = "\
 union isfuzzy=true \
   (AZFWApplicationRule | where TimeGenerated > ago(15m) | where Action =~ 'Allow' \
@@ -546,8 +548,14 @@ union isfuzzy=true \
   (AZFWNetworkRule | where TimeGenerated > ago(15m) | where Action =~ 'Allow' \
      | summarize LastTime = max(TimeGenerated) by Source = SourceIp, Destination = DestinationIp, ResourceId = tostring(_ResourceId) \
      | extend Bytes = 0, Telemetry = 'azure_firewall'), \
-  (NTANetAnalytics | where TimeGenerated > ago(15m) | where FlowDirection == 'O' and FlowType has 'External' \
-     | summarize Bytes = sum(BytesSrcToDest), LastTime = max(TimeGenerated) by Source = SrcIp, Destination = DestIp, ResourceId = tostring(TargetResourceId) \
+  (NTANetAnalytics | where TimeGenerated > ago(3h) and ingestion_time() > ago(15m) \
+     | where FlowDirection =~ 'O' and FlowType in~ ('ExternalPublic', 'MaliciousFlow') \
+     | extend P = split(TargetResourceId, '/') \
+     | summarize Bytes = sum(BytesSrcToDest), LastTime = max(TimeGenerated) by Source = tostring(SrcIp), \
+         Destination = coalesce(tostring(DestPublicIps), tostring(DestIp)), \
+         ResourceId = iff(array_length(P) == 3 and TargetResourceType =~ 'VirtualNetwork', \
+             strcat('/subscriptions/', P[0], '/resourceGroups/', P[1], '/providers/Microsoft.Network/virtualNetworks/', P[2]), \
+             tostring(TargetResourceId)) \
      | extend Telemetry = 'vnet_flow_log') \
 | take 5000";
 

@@ -767,7 +767,7 @@ impl MandatoryMonitoringObserverState {
                 aoai_usage = usage;
                 req.aoai_usage_samples = per_caller;
             }
-            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_egress_15m", LA_EGRESS_15M_KQL, "PT20M").await {
+            if let Some(rows) = self.la_multi(&mut run, src, ws, "la_egress_15m", LA_EGRESS_15M_KQL, "PT3H").await {
                 req.egress_flow_samples = map_egress_rows(&rows, now_ms);
             }
             if let Some(kql) = build_table_health_24h_kql(&self.config.policy.required_telemetry_tables) {

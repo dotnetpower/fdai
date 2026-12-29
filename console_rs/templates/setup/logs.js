@@ -13,7 +13,8 @@
   try { kept = cameBack ? JSON.parse(sessionStorage.getItem(KEEP) || "{}") : {}; } catch { kept = {}; }
   sessionStorage.removeItem(KEEP);
   const asked = new URLSearchParams(location.search);
-  const item = (kept.item || asked.get("item")) === "resources" ? "resources" : "entra";
+  const wantedItem = kept.item || asked.get("item");
+  const item = ["resources", "flow"].includes(wantedItem) ? wantedItem : "entra";
   const undoing = kept.undo ?? asked.get("do") === "undo";
   const language = kept.language || asked.get("lang") || "";
   const homeAddress = `/setup/logs?item=${item}${undoing ? "&do=undo" : ""}${language ? `&lang=${encodeURIComponent(language)}` : ""}`;
@@ -27,7 +28,8 @@
 
   const TITLE = item === "entra"
     ? T("로그인 · 관리자 기록 받기", "Receive sign-in and admin logs")
-    : T("앱 · Key Vault · AI 서비스 기록 받기", "Receive app, Key Vault and AI service logs");
+    : item === "flow" ? T("네트워크 흐름 기록 받기", "Receive network flow logs")
+      : T("앱 · Key Vault · AI 서비스 기록 받기", "Receive app, Key Vault and AI service logs");
   document.title = `${TITLE} · FDAI`;
   const GROUP = {
     audit: [T("관리자 기록", "Admin activity"), T("관리자 역할 부여, MFA 수단 등록, 앱 자격 증명 변경. 무료 버전에서도 받습니다.", "Admin role grants, MFA method changes, app credential changes. Works with the free edition.")],
@@ -39,9 +41,11 @@
     "microsoft.web/sites": T("앱", "App"),
     "microsoft.keyvault/vaults": "Key Vault",
     "microsoft.cognitiveservices/accounts": T("AI 서비스", "AI service"),
+    "microsoft.network/virtualnetworks": T("가상 네트워크", "Virtual network"),
   };
   const ROLE = item === "entra"
     ? T("Entra 보안 관리자, 그리고 작업 영역의 Log Analytics 기여자", "Security Administrator in Entra, and Log Analytics Contributor on the workspace")
+    : item === "flow" ? T("네트워크가 있는 구독의 기여자, 그리고 작업 영역이 있는 리소스 그룹의 기여자", "Contributor on the subscription of the networks and on the resource group of the workspace")
     : T("구독의 모니터링 기여자, 그리고 작업 영역의 Log Analytics 기여자", "Monitoring Contributor on the subscription, and Log Analytics Contributor on the workspace");
 
   let plan = null;
@@ -49,6 +53,9 @@
   let account = "";
   let states = [];
   let workspace = 0;
+  // Flow logs cost money for each network, so the person picks the networks.
+  const picked = new Set();
+  let dropStorage = false;
   const left = new Set(kept.left || []);
 
   const say = (code, status) => ({
@@ -59,6 +66,10 @@
     access_denied: T("Microsoft 로그인에서 권한을 허용하지 않았습니다. 바뀐 것은 없습니다.", "The permission was not granted in the Microsoft sign-in. Nothing was changed."),
     needs_consent: T("회사 정책이 이 로그인 앱의 Azure 접근을 막고 있습니다. Entra 관리자의 동의를 받거나 아래 명령을 쓰세요.", "A company policy blocks Azure access for this sign-in app. Ask an Entra administrator for consent, or use the command below."),
     no_role: T(`이 계정에는 필요한 역할이 없습니다. 바뀐 것은 없습니다. 필요한 역할: ${ROLE}`, `This account does not have the needed role. Nothing was changed. Needed: ${ROLE}`),
+    no_watcher: T("이 지역에는 Network Watcher가 없습니다. Azure 포털의 Network Watcher에서 이 지역을 켠 뒤 다시 여세요.", "This region has no Network Watcher. Turn the region on under Network Watcher in the Azure portal, then open this page again."),
+    flow_in_use: T("다른 흐름 기록이 이미 있어 그대로 둡니다. 한 네트워크에는 흐름 기록을 하나만 둘 수 있습니다.", "Another flow log exists, so it is kept. A network can have only one."),
+    storage_not_ours: T("저장 계정이 다른 용도로 쓰이고 있어 지우지 않았습니다.", "The storage account is used by something else, so it was not deleted."),
+    not_confirmed: T("Azure에서 결과를 확인하지 못했습니다. 잠시 뒤 상태를 다시 확인하세요.", "The result could not be confirmed in Azure. Check the state again in a moment."),
     no_licence: T("이 테넌트의 라이선스로는 고른 기록 중 일부를 받을 수 없습니다. 관리자 기록만 골라 다시 시도하세요.", "The licence of this tenant does not cover all selected logs. Select only admin activity and try again."),
   })[code] || (status === 401 || code === "operator_role_required"
     ? T("콘솔에 로그인한 기여자 이상만 할 수 있습니다.", "Only a signed-in Contributor or higher can do this.")
@@ -79,7 +90,7 @@
   // The answer of Azure as { status, body }.
   async function azure(method, path, body) {
     if (plan.cli_sign_in) return own("/azure", { method, path, body: body || null });
-    const response = await fetch(`${ARM}${path}?api-version=${plan.api_version}`, {
+    const response = await fetch(`${ARM}${path}?api-version=${path.includes("/Microsoft.Storage/") ? plan.storage_api_version : plan.api_version}`, {
       method, body: body ? JSON.stringify(body) : undefined,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     }).catch(() => { throw new Stop("azure_not_reached"); });
@@ -135,6 +146,7 @@
 
   // What is on already, what is missing, and which name is free. Settings of others are only read.
   async function inspect(target) {
+    if (item === "flow") return inspectFlow(target);
     const list = await azure("GET", target.path);
     if (list.status === 401 || list.status === 403) return { target, problem: "no_role" };
     if (list.status !== 200) return { target, problem: `azure_${list.status}` };
@@ -154,13 +166,13 @@
     return { target, name, ours: !!ours, mine, other: others.length > 0, missing: need.filter(c => !mine.some(m => same(m, c))) };
   }
 
-  async function each(list, work) {
+  async function each(list, work, workers = 4) {
     const results = [];
     const queue = list.map((value, index) => [value, index]);
     const worker = async () => {
       for (let next = queue.shift(); next; next = queue.shift()) results[next[1]] = await work(next[0], next[1]);
     };
-    await Promise.all(Array.from({ length: 4 }, worker));
+    await Promise.all(Array.from({ length: workers }, worker));
     return results;
   }
 
@@ -178,7 +190,108 @@
     },
   });
 
+  // ---- network flow logs ----
+  const PURPOSE = "flow-logs";
+  const seen = new Map();
+  const once = (key, work) => { if (!seen.has(key)) seen.set(key, work()); return seen.get(key); };
+  const pause = () => new Promise(done => setTimeout(done, plan.poll_ms || 3000));
+  const place_ = text => String(text || "").toLowerCase().replace(/ /g, "");
+  const analytics = log => log.properties?.flowAnalyticsConfiguration?.networkWatcherFlowAnalyticsConfiguration || {};
+
+  // Azure answers before it is done, so the state is read until it settles.
+  async function settle(path) {
+    for (let i = 0; i < 60; i += 1) {
+      const now = await azure("GET", path);
+      const phase = now.body?.properties?.provisioningState;
+      if (now.status === 404) return "gone";
+      if (now.status >= 300) return refused(now);
+      if (phase === "Succeeded" || phase === "Failed") return phase;
+      await pause();
+    }
+    return "not_confirmed";
+  }
+
+  async function inspectFlow(target) {
+    const watchers = await once(target.path.split("/")[2], () => azure("GET", `/subscriptions/${target.path.split("/")[2]}/providers/Microsoft.Network/networkWatchers`));
+    if (watchers.status !== 200) return { target, problem: refused(watchers) };
+    const watcher = (watchers.body?.value || []).find(w => place_(w.location) === target.region);
+    if (!watcher) return { target, problem: "no_watcher" };
+    const logs = await once(watcher.id, () => azure("GET", `${watcher.id}/flowLogs`));
+    if (logs.status !== 200) return { target, problem: refused(logs) };
+    const here = (logs.body?.value || []).filter(l => same(l.properties?.targetResourceId, target.path));
+    const works = l => l.properties.enabled && analytics(l).enabled && same(analytics(l).workspaceResourceId, place().id);
+    const ours = here.find(l => same(l.name, target.log_name) && same(analytics(l).workspaceResourceId, place().id));
+    const other = here.find(l => l !== ours);
+    const on = here.some(works);
+    if (other && !on && !undoing) return { target, problem: "flow_in_use" };
+    return { target, name: target.log_name, path: `${watcher.id}/flowLogs/${target.log_name}`, ours: !!ours, mine: ours ? ["flow"] : [], other: !!other, missing: on ? [] : ["flow"] };
+  }
+
+  // One account for each region holds the raw records, closed to the internet and emptied after a week.
+  const storageFor = region => once(`storage ${region}`, async () => {
+    const path = place().storage[region];
+    const found = await azure("GET", path);
+    if (found.status === 200) return found.body?.tags?.["fdai-purpose"] === PURPOSE ? "" : "storage_not_ours";
+    if (found.status !== 404) return refused(found);
+    const made = await azure("PUT", path, {
+      location: region, sku: { name: "Standard_LRS" }, kind: "StorageV2", tags: { "fdai-purpose": PURPOSE },
+      properties: { minimumTlsVersion: "TLS1_2", supportsHttpsTrafficOnly: true, allowBlobPublicAccess: false, networkAcls: { defaultAction: "Deny", bypass: "AzureServices" } },
+    });
+    if (made.status >= 300) return refused(made);
+    const end = await settle(path);
+    return end === "Succeeded" ? "" : end === "gone" || end === "Failed" ? "not_confirmed" : end;
+  });
+
+  async function turnOnFlow({ target, path }) {
+    const blocked = await storageFor(target.region);
+    if (blocked) return blocked;
+    const put = await azure("PUT", path, {
+      location: target.region,
+      properties: {
+        targetResourceId: target.path, storageId: place().storage[target.region], enabled: true,
+        format: { type: "JSON", version: 2 }, retentionPolicy: { enabled: true, days: 7 },
+        flowAnalyticsConfiguration: { networkWatcherFlowAnalyticsConfiguration: {
+          enabled: true, trafficAnalyticsInterval: 60, workspaceId: place().customer_id,
+          workspaceRegion: place().region, workspaceResourceId: place().id,
+        } },
+      },
+    });
+    if (put.status >= 300) return refused(put);
+    const end = await settle(path);
+    return end === "Succeeded" ? "" : end === "gone" || end === "Failed" ? "not_confirmed" : end;
+  }
+
+  async function turnOffFlow({ path }) {
+    const gone = await azure("DELETE", path);
+    if (gone.status >= 300 && gone.status !== 404) return refused(gone);
+    for (let i = 0; i < 60; i += 1) {
+      if ((await azure("GET", path)).status === 404) return "";
+      await pause();
+    }
+    return "not_confirmed";
+  }
+
+  // Deletes the accounts of these regions, except one that a flow log still uses.
+  async function deleteStorage(regions) {
+    seen.clear();
+    const now = await each(plan.targets, inspectFlow);
+    const lists = await Promise.all([...seen.values()]);
+    const problems = [];
+    for (const region of regions) {
+      const path = place().storage[region];
+      const unread = now.some(s => s.target.region === region && s.problem && !["no_watcher", "flow_in_use"].includes(s.problem));
+      const used = lists.some(l => (l.body?.value || []).some(log => same(log.properties?.storageId, path)));
+      const found = await azure("GET", path);
+      if (found.status === 404) continue;
+      if (unread || used || found.body?.tags?.["fdai-purpose"] !== PURPOSE) { problems.push("storage_not_ours"); continue; }
+      const gone = await azure("DELETE", path);
+      if (gone.status >= 300) problems.push(refused(gone));
+    }
+    return problems;
+  }
+
   async function turnOn(state) {
+    if (item === "flow") return turnOnFlow(state);
     const path = `${state.target.path}/${state.name}`;
     const put = await azure("PUT", path, settingBody(state));
     if (put.status >= 300) return refused(put);
@@ -188,6 +301,7 @@
   }
 
   async function turnOff(state) {
+    if (item === "flow") return turnOffFlow(state);
     const gone = await azure("DELETE", `${state.target.path}/${state.name}`);
     return gone.status < 300 || gone.status === 404 ? "" : refused(gone);
   }
@@ -217,7 +331,17 @@
   };
   const show = html => { box.innerHTML = `<h1>${esc(undoing ? T(`${TITLE} 되돌리기`, `Undo: ${TITLE}`) : TITLE)}</h1>${html}`; };
 
+  function flowFacts() {
+    return `<h2>${T("알아 둘 것", "Good to know")}</h2><dl class="ls-facts">
+      <dt>${T("필요한 역할", "Needed role")}</dt><dd>${esc(ROLE)}</dd>
+      <dt>${T("받는 곳", "Sent to")}</dt><dd>${esc(place().name)}</dd>
+      <dt>${T("새로 생기는 것", "What is created")}</dt><dd>${T("네트워크마다 흐름 기록 1개, 지역마다 저장 계정 1개. 저장 계정은 인터넷에서 열리지 않고 원본 기록은 7일 뒤 지워집니다. Azure가 작업 영역 옆에 NWTA로 시작하는 수집 규칙도 만듭니다.", "One flow log for each network and one storage account for each region. The account is closed to the internet and raw records are deleted after 7 days. Azure also adds collection rules starting with NWTA next to the workspace.")}</dd>
+      <dt>${T("비용", "Cost")}</dt><dd>${T("기록을 모으고, 분석하고, 저장하는 요금이 통신량만큼 나옵니다. 정가는 1GB에 수집 0.5달러(구독마다 매달 5GB 무료), 분석 2.3달러 정도이고 지역마다 다릅니다.", "Collecting, analysing and storing are charged by traffic. List prices are about $0.5 per GB collected (5 GB free per subscription each month) and $2.3 per GB analysed, and differ by region.")} <a href="https://azure.microsoft.com/pricing/details/network-watcher/" target="_blank" rel="noreferrer">${T("현재 요금 보기", "Current prices")}</a></dd>
+      <dt>${T("되돌리기", "Undo")}</dt><dd>${T("FDAI가 만든 흐름 기록만 지웁니다. 저장 계정을 지울지는 따로 묻습니다.", "Only the flow logs that FDAI made are deleted. The storage accounts are asked about separately.")}</dd></dl>`;
+  }
+
   function facts() {
+    if (item === "flow") return flowFacts();
     const cost = T(`Log Analytics 저장 요금. ${item === "entra" ? "기록 1건이 약 2~4 KB라서 로그인이 많을수록 늘어납니다." : "요청이 많은 앱과 AI 서비스일수록 늘어납니다."}`,
       `Log Analytics storage. ${item === "entra" ? "One record is about 2 to 4 KB, so it grows with the number of sign-ins." : "It grows with the requests of the apps and AI services."}`);
     return `<h2>${T("알아 둘 것", "Good to know")}</h2><dl class="ls-facts">
@@ -241,7 +365,11 @@
   }
 
   function first(problem) {
-    const what = undoing
+    const what = item === "flow"
+      ? undoing
+        ? T("FDAI가 만든 흐름 기록을 지웁니다. 지우면 허용하지 않은 인터넷 통신을 이 기록으로 찾을 수 없습니다.", "This deletes the flow logs that FDAI made. Traffic to the internet that is not allowed can then no longer be found with them.")
+        : T("고른 네트워크에서 인터넷으로 나가는 통신을 기록해, 허용하지 않은 주소와의 통신을 찾습니다. 요금이 나오므로 필요한 네트워크만 고르세요.", "This records the traffic of the networks you pick, to find traffic to addresses that are not allowed. It costs money, so pick only the networks that need it.")
+      : undoing
       ? T("FDAI가 만든 진단 설정을 지웁니다. 다른 설정은 그대로 둡니다. 지우면 이 기록이 필요한 탐지가 멈춥니다.", "This deletes the diagnostic settings that FDAI made and keeps all others. Detections that need these logs will stop.")
       : item === "entra"
         ? T("Microsoft Entra의 기록을 FDAI가 읽는 작업 영역으로 보냅니다. 이미 있는 설정은 바꾸지 않습니다.", "This sends the logs of Microsoft Entra to the workspace that FDAI reads. Existing settings are not changed.")
@@ -256,29 +384,37 @@
   }
 
   const stateText = s => {
-    if (s.problem) return ["bad", say(s.problem).split(". ")[0].slice(0, 60)];
+    if (s.problem) return ["bad", { no_watcher: T("Network Watcher 없음", "No Network Watcher"), flow_in_use: T("다른 흐름 기록 있음", "Another flow log exists") }[s.problem] || say(s.problem).split(". ")[0].slice(0, 60)];
     if (undoing) return s.ours ? ["", T("지울 설정", "Will be deleted")] : ["ok", T("지울 것 없음", "Nothing to delete")];
     if (s.missing.length) return ["", s.ours ? T(`${s.missing.length}종 추가`, `${s.missing.length} logs added`) : T("새로 만듦", "New")];
     return s.mine.length || s.other ? ["ok", T("이미 켜져 있음", "Already on")] : ["", T("받을 기록 없음", "No such logs")];
   };
   const lines = () => `<div class="ls-card">${states.map(s => {
     const [tone, text] = stateText(s);
-    const detail = s.problem ? "" : undoing ? s.name : s.missing.join(", ");
+    const detail = item === "flow" ? s.target.region : s.problem ? "" : undoing ? s.name : s.missing.join(", ");
+    if (item === "flow" && able(s)) return `<label class="ls-line"><input type="checkbox" data-pick="${esc(s.target.path)}"${picked.has(s.target.path) ? " checked" : ""}><span>${esc(s.target.name)}<small>${esc(detail)}</small></span><em>${esc(text)}</em></label>`;
     return `<div class="ls-line"><span>${esc(s.target.name)}<small>${esc([KIND[s.target.kind], detail].filter(Boolean).join(" · "))}</small></span><em class="${tone}">${esc(text)}</em></div>`;
   }).join("")}</div>`;
-  const work = () => states.filter(s => !s.problem && (undoing ? s.ours : s.missing.length));
+  const able = s => !s.problem && (undoing ? s.ours : s.missing.length);
+  const work = () => states.filter(s => able(s) && (item !== "flow" || picked.has(s.target.path)));
 
   async function check() {
     show(`<p>${T("지금 설정을 읽고 있습니다.", "Reading the current settings.")}</p>`);
+    seen.clear();
     states = await each(plan.targets, inspect);
+    if (item === "flow" && undoing) states.filter(able).forEach(s => picked.add(s.target.path));
     preview();
   }
 
   function preview() {
-    const todo = work();
+    const todo = states.filter(able);
+    const chosen = work();
     const blocked = states.filter(s => s.problem);
     if (blocked.length === states.length && states.length) return first(say(blocked[0].problem));
-    const lead = !todo.length
+    const lead = item === "flow" && todo.length
+      ? undoing ? T(`흐름 기록 ${chosen.length}개를 지웁니다.`, `${chosen.length} flow log(s) will be deleted.`)
+        : T(`켤 네트워크를 고르세요. ${chosen.length}개를 골랐습니다. 아직 아무것도 바뀌지 않았습니다.`, `Pick the networks. ${chosen.length} picked. Nothing has changed yet.`)
+      : !todo.length
       ? undoing ? T("FDAI가 만든 설정이 없습니다. 지울 것이 없습니다.", "FDAI made no setting here. There is nothing to delete.")
         : T("이미 모두 켜져 있습니다. 바꿀 것이 없습니다.", "Everything is on already. There is nothing to change.")
       : undoing ? T(`설정 ${todo.length}개를 지웁니다.`, `${todo.length} setting(s) will be deleted.`)
@@ -286,8 +422,8 @@
     const cut = plan.target_total > plan.targets.length
       ? note(T(`리소스 ${plan.target_total}개 중 ${plan.targets.length}개를 먼저 보여 줍니다. 끝난 뒤 다시 열면 이어서 합니다.`, `Showing ${plan.targets.length} of ${plan.target_total} resources.`)) : "";
     show(`<p>${esc(lead)}</p>${account ? `<p>${T("로그인한 계정", "Signed in as")}: ${esc(account)}</p>` : ""}${cut}
-      <h2>${T("바뀌는 내용", "What changes")}</h2>${lines()}${undoing || !todo.length ? "" : facts()}
-      <div class="ls-acts">${todo.length ? button("go", undoing ? T("설정 지우기", "Delete the settings") : T("켜기", "Turn on"), true) : ""}
+      <h2>${T("바뀌는 내용", "What changes")}</h2>${lines()}${item === "flow" && undoing && todo.length ? `<div class="ls-card" style="margin-top:12px"><label class="ls-line"><input type="checkbox" data-storage${dropStorage ? " checked" : ""}><span>${T("저장 계정과 그 안의 원본 기록도 지우기", "Also delete the storage accounts and the raw records in them")}<small>${T("되살릴 수 없습니다. 남는 흐름 기록이 쓰는 저장 계정은 지우지 않습니다.", "This cannot be undone. An account that another flow log uses is kept.")}</small></span></label></div>` : ""}${undoing || !todo.length ? "" : facts()}
+      <div class="ls-acts">${chosen.length ? button("go", undoing ? T("설정 지우기", "Delete the settings") : T("켜기", "Turn on"), true) : ""}
       ${button("close", todo.length ? T("취소", "Cancel") : T("닫기", "Close"))}</div>`);
   }
 
@@ -301,10 +437,13 @@
       done += 1;
       show(`<p>${T(`${todo.length}개 중 ${done}개를 끝냈습니다. 창을 닫지 마세요.`, `${done} of ${todo.length} done. Keep this window open.`)}</p>`);
       return problem;
-    });
+    }, item === "flow" ? 1 : 4);
     const failed = problems.filter(Boolean);
     const changed = todo.length - failed.length;
-    const phase = !changed ? "failed" : undoing ? "undone" : "applied";
+    const stays = item === "flow" && undoing && states.filter(able).length > changed;
+    const phase = !changed ? "failed" : undoing && !stays ? "undone" : "applied";
+    const kept = item === "flow" && undoing && dropStorage && changed
+      ? await deleteStorage([...new Set(todo.filter((s, i) => !problems[i]).map(s => s.target.region))]).catch(e => [e.code || "failed"]) : [];
     const noted = await record(phase, changed, failed.length).then(() => true, () => false);
     tell(phase);
     const unsaved = noted ? "" : note(T("Azure 설정은 바뀌었지만 결과를 FDAI에 기록하지 못했습니다. 시작 기록은 남아 있습니다.", "Azure was changed, but FDAI could not record the result. The start is recorded."), "bad");
@@ -313,10 +452,12 @@
       return;
     }
     const some = failed.length ? note(T(`${failed.length}개는 바꾸지 못했습니다. `, `${failed.length} could not be changed. `) + say(failed[0]), "bad") : "";
+    const left = kept.length ? note(T(`저장 계정 ${kept.length}개는 지우지 못했습니다. `, `${kept.length} storage account(s) were not deleted. `) + say(kept[0]), "bad") : "";
     show(`${note(undoing
       ? T(`설정 ${changed}개를 지웠습니다.`, `${changed} setting(s) deleted.`)
-      : T(`설정 ${changed}개를 켜고 Azure에서 다시 읽어 확인했습니다.`, `${changed} setting(s) turned on and read back from Azure.`), "ok")}${some}${unsaved}
+      : T(`설정 ${changed}개를 켜고 Azure에서 다시 읽어 확인했습니다.`, `${changed} setting(s) turned on and read back from Azure.`), "ok")}${some}${left}${unsaved}
       <p>${undoing ? T("새 기록은 더 들어오지 않습니다.", "No new logs will arrive.")
+        : item === "flow" ? T("첫 기록은 한두 시간 뒤에 들어옵니다. 허용할 인터넷 주소를 등록하지 않았다면 필수 관제 화면에서 등록하세요. 등록하지 않으면 나가는 통신을 모두 알립니다.", "The first records arrive in one to two hours. If no allowed internet addresses are listed yet, list them on the monitoring screen. Without them all outgoing traffic is reported.")
         : T("첫 기록은 보통 몇십 분 안에 들어오고, Entra 기록은 최대 3일까지 걸릴 수 있습니다. 들어오면 필수 관제의 상태가 저절로 바뀝니다.", "The first logs usually arrive within the hour. Entra logs can take up to three days. The monitoring status then changes by itself.")}</p>
       <div class="ls-acts">${button("close", T("닫기", "Close"), true)}</div>`);
   }
@@ -337,7 +478,14 @@
     try { await ACT[el.dataset.act](el); } catch (error) { plan ? first(error.message) : show(note(error.message, "bad")); }
   });
   box.addEventListener("change", event => {
-    const { group } = event.target.dataset;
+    const { group, pick } = event.target.dataset;
+    if ("storage" in event.target.dataset) { dropStorage = event.target.checked; return; }
+    if (pick) {
+      event.target.checked ? picked.add(pick) : picked.delete(pick);
+      preview();
+      box.querySelector(`[data-pick="${CSS.escape(pick)}"]`)?.focus();
+      return;
+    }
     if (group) event.target.checked ? left.delete(group) : left.add(group);
     if ("place" in event.target.dataset) workspace = Number(event.target.value);
     if (left.size === plan.groups.length && item === "entra") { left.delete("audit"); }

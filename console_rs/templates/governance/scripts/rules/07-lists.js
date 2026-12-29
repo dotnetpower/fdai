@@ -44,7 +44,7 @@
       const open = (st.live?.console_summary.causes || []).filter((c) => c.policy_key), setups = setupRows(open);
       const causes = open.filter((c) => !SETUPS.some((s) => s.owns(c))).map((c) => ({ id: `cause:${c.code}`, pane: "cause", raw: c, title: said(c.title_ko, c.title_en) || c.code, state: T(`관제 ${c.controls.length}개에 영향`, `Affects ${many(c.controls.length, "check")}`) }));
       const list = all.filter((o) => (!f.s || o.k === f.s) && (!f.area || o.raw.section === f.area) && (!f.pri || o.raw.priority === f.pri) && (!f.tier || o.raw.tier === f.tier) && (!q || [o.title, o.why, o.id, ...o.raw.azure_operations, ...o.raw.mitre_techniques].join(" ").toLowerCase().includes(q)));
-      const first = setups.todo.concat(causes), lineOf = (o) => (o.setup ? setupRow(o) : row(o, "ops"));
+      const first = setups.todo.concat(causes, setups.extra), lineOf = (o) => (o.setup ? setupRow(o) : row(o, "ops"));
       st.pane = first.concat(setups.done, all);
       const running = n("ok") + n("hit"), state = st.live ? T(`${running}가지가 작동하고 있습니다.`, `${running} of them ${running === 1 ? "is" : "are"} running.`) : st.liveDone ? T("관제 서비스에 연결되지 않아 지금 작동하는지 알 수 없습니다.", "The monitoring service did not answer, so it is unknown whether they run now.") : T("작동 상태를 확인하고 있습니다.", "Checking whether they run.");
       const states = [["", T("전체", "All")], ...WATCH.filter(([k]) => k && n(k)).map(([k, t]) => [k, tx(t)])];
