@@ -143,6 +143,9 @@ impl Lab {
                 {"name": "ops.flush-cache", "irreversible": true, "t0_max_autonomy": "enforce_hil",
                     "rollback_contract": "state_forward_only", "min_shadow_samples": 2,
                     "min_accuracy": 0.9, "min_shadow_days": 14},
+                {"name": "ops.restart-service", "irreversible": true, "t0_max_autonomy": "enforce_hil",
+                    "rollback_contract": "state_forward_only", "min_shadow_samples": 2,
+                    "min_accuracy": 0.9, "min_shadow_days": 14},
             ]}),
         )
         .await;
