@@ -146,6 +146,7 @@
       const costUnit = document.getElementById("slCostAlertUnit");
       if (costUnit && d.cost_currency) costUnit.textContent = d.cost_currency;
       setSwitchInitial(document.getElementById("slOutageAlertSwitch"), d.availability_policy?.enabled !== false);
+      setSwitchInitial(document.getElementById("slOwnRestartSwitch"), d.own_restart_approval?.enabled === true);
       const panel = document.querySelector('[data-sl-form-panel="settings-runtime"]');
       if (panel) {
         if (Number.isSafeInteger(d.revision) && d.revision >= 0) {

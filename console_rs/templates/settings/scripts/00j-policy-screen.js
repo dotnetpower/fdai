@@ -42,9 +42,16 @@
       .join(" · ");
   }
 
+  function ownRestart() {
+    const own = byId("slOwnRestartSwitch");
+    const on = own?.getAttribute("aria-checked") === "true";
+    if (!own || on === (own.getAttribute("data-initial-checked") === "true")) return "";
+    return on ? t("이제 승인자는 본인이 요청한 재시작을 다른 사람의 확인 없이 승인할 수 있습니다.", "Approvers can now approve a restart that they asked for, without a second person.") : t("본인이 요청한 재시작도 다른 사람이 승인해야 합니다.", "A restart needs another person's approval again.");
+  }
+
   function drawRisk() {
     const box = byId("slRuntimeRiskSummary");
-    if (box) box.textContent = changes() || t("지금의 실행 범위, 유효 시간, 장애 알림 상태에서 저장하려면 확인이 필요합니다.", "Saving with the current scope, time limit or alert setting needs your confirmation.");
+    if (box) box.textContent = [changes(), ownRestart()].filter(Boolean).join(" · ") || t("지금의 실행 범위, 유효 시간, 장애 알림 상태에서 저장하려면 확인이 필요합니다.", "Saving with the current scope, time limit or alert setting needs your confirmation.");
   }
 
   function draw() {
@@ -84,6 +91,21 @@
         facts: [[t("지금 값", "Current value"), hours(Number(byId("slApprovalExpiry")?.value || 4320))], state(d?.approval_expiry_measured), when, who],
         next: { text: confirm, links: [{ label: t("승인 대기 보기", "Open the approvals"), href: "/operations/hil-queue" }, audit()] },
       }),
+      "policy:own-restart-approval": () => {
+        const own = d?.own_restart_approval;
+        const on = own?.enabled === true;
+        const name = own?.by_name || window.fdaiV1Humanize?.account?.(own?.by) || own?.by || "";
+        return {
+          title: t("본인이 요청한 재시작을 직접 승인", "Approve a restart that you asked for"),
+          badge: !d ? { text: t("미측정", "Not measured"), tone: "neutral" } : on ? { text: t("켜짐", "On"), tone: "sre" } : { text: t("꺼짐 (기본)", "Off (default)"), tone: "live" },
+          summary: on ? t("승인자가 본인이 요청한 재시작을 직접 승인할 수 있습니다. 재시작이 아닌 변경은 다른 사람이 승인해야 합니다.", "An approver can approve a restart that they asked for. Any other change needs another person.") : t("재시작도 요청한 사람이 아닌 다른 사람이 승인해야 합니다.", "A restart also needs the approval of somebody else than the person who asked."),
+          facts: [
+            [own ? (on ? t("켠 사람", "Turned on by") : t("끈 사람", "Turned off by")) : t("바꾼 사람", "Changed by"), !d ? "" : own ? name : t("바꾼 적 없음", "Never changed"), t("정책을 읽지 못함", "the policy was not read")],
+            own?.at_ms ? [on ? t("켠 시각", "Turned on at") : t("끈 시각", "Turned off at"), P.when(new Date(own.at_ms).toISOString())] : null,
+          ],
+          next: { text: on ? t("승인할 사람이 둘 이상이면 끄는 편이 안전합니다. 본인이 승인한 재시작은 운영 이력에서 확인하세요.", "Turn it off when two or more people can approve. The audit history shows every restart that somebody approved themselves.") : t(`승인할 사람이 한 명뿐일 때만 켜세요. ${confirm}`, `Turn it on only when a single person can approve. ${confirm}`), links: [audit()] },
+        };
+      },
       "policy:availability-policy": () => {
         const on = byId("slOutageAlertSwitch")?.getAttribute("aria-checked") !== "false";
         return {

@@ -292,9 +292,24 @@ async fn restore(tx: &mut AgentTx<'_>, mut run: Value) -> Result<(), String> {
 async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), String> {
     match event.text("subject") {
         "run" => {}
-        "operator_request" if event.text("decision") == "approved" => {
+        "operator_request" => {
             let run_id = short_id("run", event.text("approval_id"));
-            if load(tx, &run_id).await?.is_some() {
+            let approved = event.text("decision") == "approved";
+            let known = load(tx, &run_id).await?;
+            if !approved && event.text("decision") != "check_first" {
+                // Nobody was asked yet, and the answer or the end of the request came already.
+                let unasked = |run: &Value| waits_for_start(run) && text(run, "approver").is_empty();
+                return match known.filter(unasked) {
+                    Some(mut run) => {
+                        run["approval_reason"] = json!(event.text("reason"));
+                        let state =
+                            if event.text("decision") == "expired" { "expired" } else { "rejected" };
+                        save(tx, &mut run, state).await
+                    }
+                    None => Ok(()),
+                };
+            }
+            if known.is_some() {
                 return Ok(());
             }
             let mut run = event.payload["request"].clone();
@@ -303,11 +318,16 @@ async fn on_approval(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), Str
                 ("correlation_id", &event.correlation_id),
                 ("approver", event.text("approver")),
                 ("approval_id", event.text("approval_id")),
-                ("route", "approved"),
+                ("route", if approved { "approved" } else { "hil" }),
             ] {
                 run[field] = json!(value);
             }
-            run["approved"] = json!({"administrator": event.payload["administrator"]});
+            if approved {
+                run["approved"] = json!({"administrator": event.payload["administrator"]});
+            } else {
+                // The question about this run is the request itself, now with the dry run.
+                run["operator_request_id"] = json!(event.text("approval_id"));
+            }
             return save(tx, &mut run, "planned").await;
         }
         _ => return Ok(()),

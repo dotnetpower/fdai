@@ -1,6 +1,7 @@
 #![allow(clippy::expect_used, clippy::panic)]
 
 use super::*;
+use fdai_agents::python_task;
 use crate::store::Memory;
 use fdai_http_runtime::axum::response::IntoResponse as _;
 use fdai_agents::promotion::{
@@ -94,6 +95,32 @@ fn merge(stored: &mut Value, new: &Value) {
     }
 }
 
+/// Answers like the interface of an AKS cluster with one app.
+fn cluster_answer(
+    azure: &FakeAzure,
+    method: &fdai_http_runtime::axum::http::Method,
+    path: &str,
+    headers: &fdai_http_runtime::axum::http::HeaderMap,
+    body: &str,
+) -> Answer {
+    let mut stored = azure.resource.lock().expect("resource");
+    match (method.as_str(), path) {
+        ("GET", "/apis/autoscaling/v2/namespaces/shop/horizontalpodautoscalers") => {
+            return (StatusCode::OK, Json(json!({"items": stored["autoscalers"].as_array().cloned().unwrap_or_default()})));
+        }
+        ("GET", "/apis/apps/v1/namespaces/shop/deployments/web") => {}
+        ("PATCH", "/apis/apps/v1/namespaces/shop/deployments/web") => {
+            assert_eq!(headers["content-type"], "application/merge-patch+json");
+            azure.changes.fetch_add(1, Ordering::SeqCst);
+            merge(&mut stored["app"], &fdai_http_runtime::serde_json::from_str(body).expect("body"));
+            let next = stored["app"]["metadata"]["generation"].as_i64().unwrap_or(0) + 1;
+            stored["app"]["metadata"]["generation"] = json!(next);
+        }
+        other => panic!("unexpected request {other:?}"),
+    }
+    (StatusCode::OK, Json(stored["app"].clone()))
+}
+
 async fn azure_answer(
     State(azure): State<Arc<FakeAzure>>,
     method: fdai_http_runtime::axum::http::Method,
@@ -103,6 +130,9 @@ async fn azure_answer(
 ) -> Answer {
     if method == "POST" && !headers.contains_key("content-length") {
         return (StatusCode::LENGTH_REQUIRED, Json(Value::Null));
+    }
+    if uri.path().starts_with("/apis/") {
+        return cluster_answer(&azure, &method, uri.path(), &headers, &body);
     }
     assert!(uri.query().is_some_and(|query| query.starts_with("api-version=20")), "{uri}");
     if uri.path().contains("/Microsoft.Authorization/") {
@@ -167,6 +197,9 @@ async fn azure_answer(
         ]}})));
     }
     let mut stored = azure.resource.lock().expect("resource");
+    if uri.path().ends_with("/listClusterUserCredential") {
+        return (StatusCode::OK, Json(json!({"kubeconfigs": []})));
+    }
     // The replicas of a container app are below its revisions.
     if let Some((_, below)) = uri.path().split_once("/revisions") {
         let stopped = || json!({"name": "app--1", "properties": {"active": false}});
@@ -273,13 +306,14 @@ const SQL_DATABASE: &str = "microsoft.sql/servers/sql-1/databases";
 const NSG: &str = "microsoft.network/networksecuritygroups";
 const APP: &str = "microsoft.app/containerapps";
 const WEB_APP: &str = "microsoft.web/sites";
+const CLUSTER: &str = "microsoft.containerservice/managedclusters";
 const PUBLIC: &[&str] = &[
     "microsoft.sql/servers", "microsoft.cache/redis", "microsoft.documentdb/databaseaccounts",
     "microsoft.containerregistry/registries",
 ];
 const WAF_POLICY: &str = "microsoft.network/applicationgatewaywebapplicationfirewallpolicies";
 const NETWORK: &str = "microsoft.network/virtualnetworks";
-const KINDS: &[&str] = &[WAF_POLICY, NETWORK, STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG, APP, WEB_APP];
+const KINDS: &[&str] = &[WAF_POLICY, NETWORK, STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG, APP, WEB_APP, CLUSTER];
 
 fn resource(kind: &str) -> String {
     let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
@@ -686,6 +720,121 @@ async fn a_restart_replaces_the_old_replicas_once() {
     // Whoever restarts it first, a second request has nothing left to do.
     let (_, again) = lab.call("dry-run", plan).await;
     assert_eq!(again["expected_change"]["would_change"], false);
+}
+
+fn app_of(namespace: &str) -> String {
+    format!("{}/namespaces/{namespace}/deployments/web", resource(CLUSTER))
+}
+
+/// A cluster with one app of three copies, which the cluster has worked through.
+fn cluster(status: Value) -> Value {
+    json!({"properties": {"aadProfile": {"managed": true}},
+        "app": {"metadata": {"generation": 1}, "spec": {"replicas": 3}, "status": status}})
+}
+
+fn all_run(generation: i64, copies: i64) -> Value {
+    json!({"observedGeneration": generation, "replicas": copies, "updatedReplicas": copies, "availableReplicas": copies})
+}
+
+impl Lab {
+    fn cluster_reports(&self, status: Value) {
+        self.azure.resource.lock().expect("resource")["app"]["status"] = status;
+    }
+}
+
+/// The app notes the time of the request, so a lost answer or a second call never restarts it again. It is
+/// over only when every copy is a new one and runs.
+#[tokio::test]
+async fn an_app_in_a_cluster_is_restarted_once_and_done_when_the_new_copies_run() {
+    let lab = Lab::new().await;
+    *lab.azure.resource.lock().expect("resource") = cluster(all_run(1, 3));
+    let mut plan = restart_of(CLUSTER, &json!({"requested_at_s": 1_798_500_000}));
+    plan["logical_target"] = json!(app_of("shop"));
+    let (status, dry_run) = lab.call("dry-run", plan.clone()).await;
+    assert_eq!((status, &dry_run["expected_change"]["value_after"]), (200, &json!("restarted")), "{dry_run}");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0, "a dry run changes nothing");
+    order(&mut plan, &dry_run);
+    lab.approve_as(&plan, json!({})).await;
+    for _ in 0..2 {
+        let (status, running) = lab.call("execute", plan.clone()).await;
+        assert_eq!((status, &running["provider_effect_applied"]), (202, &json!(false)), "{running}");
+    }
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    let note = &lab.shown()["app"]["spec"]["template"]["metadata"]["annotations"];
+    assert_eq!(note, &json!({"fdai.io/restarted-for-request-at": "1798500000"}));
+
+    lab.cluster_reports(all_run(2, 3));
+    let (_, done) = lab.call("execute", plan.clone()).await;
+    assert_eq!(done["provider_effect_applied"], true, "{done}");
+    let (_, again) = lab.call("dry-run", plan).await;
+    assert_eq!(again["expected_change"]["would_change"], false);
+}
+
+#[tokio::test]
+async fn the_copies_of_an_app_change_and_come_back() {
+    let lab = Lab::new().await;
+    let asked = json!({"replica_count": 5});
+    let target = app_of("shop");
+    *lab.azure.resource.lock().expect("resource") = cluster(all_run(1, 3));
+    lab.undo_was_seen("ops.scale-out", &target, &asked).await;
+    let request = lab.prepared_with("ops.scale-out", &target, "run-1", asked).await;
+    lab.approve_as(&request, json!({})).await;
+    let (_, first) = lab.call("execute", request.clone()).await;
+    assert_eq!(first["provider_effect_applied"], false, "the cluster has not seen it yet: {first}");
+    lab.cluster_reports(all_run(2, 5));
+    let (_, done) = lab.call("execute", request).await;
+    assert_eq!((&done["provider_effect_applied"], &lab.shown()["app"]["spec"]["replicas"]), (&json!(true), &json!(5)), "{done}");
+
+    let undo = lab.order_rollback(&done).await;
+    lab.call("rollback", undo.clone()).await;
+    lab.cluster_reports(all_run(3, 3));
+    let (_, undone) = lab.call("rollback", undo).await;
+    assert_eq!((&undone["status"], &lab.shown()["app"]["spec"]["replicas"]), (&json!("rolled_back"), &json!(3)), "{undone}");
+}
+
+#[tokio::test]
+async fn a_cluster_says_why_its_app_stays_as_it_is() {
+    let lab = Lab::new().await;
+    let ask = |space: &str| {
+        let mut plan = restart_of(CLUSTER, &Value::Null);
+        for (field, value) in [("logical_target", json!(app_of(space))), ("action_type", json!("ops.scale-out")),
+            ("stop_condition", stop_condition("ops.scale-out")), ("rollback_plan", json!("snapshot_restore"))] {
+            plan[field] = value;
+        }
+        plan
+    };
+    let mut shown = cluster(all_run(1, 3));
+    shown["autoscalers"] = json!([{"metadata": {"name": "web-hpa"}, "spec": {"scaleTargetRef": {"kind": "Deployment", "name": "web"}}}]);
+    *lab.azure.resource.lock().expect("resource") = shown.clone();
+    let (_, scaled) = lab.call("dry-run", ask("shop")).await;
+    assert_eq!((&scaled["passed"], &scaled["error"]), (&json!(false), &json!("an_autoscaler_decides_the_replica_count")));
+
+    // Its access file would hold the password of an administrator.
+    shown["properties"] = json!({});
+    *lab.azure.resource.lock().expect("resource") = shown;
+    let (status, refused) = lab.call("dry-run", ask("shop")).await;
+    assert_eq!((status, &refused["message"]), (403, &json!("the_cluster_has_no_entra_sign_in")), "{refused}");
+    // Nothing is known about how to change the parts of the cluster itself.
+    let (_, protected) = lab.call("dry-run", ask("kube-system")).await;
+    assert_eq!(protected["expected_change"], Value::Null, "{protected}");
+}
+
+/// The role for apps in clusters holds exactly what the changes need, and no secret.
+#[test]
+fn the_role_for_apps_in_clusters_allows_these_changes_and_nothing_else() {
+    let role = include_str!("../../../../infra/modules/aks-app-rbac/main.tf");
+    let listed: std::collections::BTreeSet<String> = role
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("\"Microsoft.")?.strip_suffix("\","))
+        .map(|operation| format!("microsoft.{}", operation.to_ascii_lowercase()))
+        .collect();
+    let mut needed = std::collections::BTreeSet::new();
+    for action in ["ops.restart-service", "ops.scale-out", "ops.scale-in"] {
+        let change = change::plan(action, &app_of("shop"), &json!({"requested_at_s": 1})).expect("plan").expect("change");
+        needed.extend(fdai_agents::permission::operations(&change, &app_of("shop")));
+    }
+    assert_eq!(listed, needed);
+    assert!(role.contains(fdai_agents::permission::AKS_APP_ROLE));
 }
 
 /// A machine looks the same before and after its restart, so the end comes from Azure's own result.

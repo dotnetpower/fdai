@@ -19,6 +19,8 @@ use fdai_http_runtime::serde_json::{self, json, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+mod cluster;
+
 const ARM: &str = "https://management.azure.com";
 const TAGS: &str = "/providers/Microsoft.Resources/tags/default?api-version=2021-04-01";
 const VM_API: &str = "2024-07-01";
@@ -129,6 +131,10 @@ impl Azure {
     /// Only the executor's own managed identity may change a resource. The signed-in user of a
     /// developer machine never does.
     async fn bearer(&self) -> Result<String, ProviderError> {
+        self.bearer_for(&format!("{ARM}/")).await
+    }
+
+    async fn bearer_for(&self, audience: &str) -> Result<String, ProviderError> {
         let unavailable = || ProviderError::Unknown(String::from("executor_identity_unavailable"));
         let adapter = match &self.token {
             Token::ManagedIdentity(adapter) => adapter.as_ref().ok_or_else(unavailable)?,
@@ -143,8 +149,7 @@ impl Azure {
             return Err(unavailable());
         }
         let mode = AzureAuthMode::FdaiExecutionIdentity;
-        let scope = format!("{ARM}/");
-        let asked = adapter.acquire_bearer_token_for_mode(&scope, mode, None, None);
+        let asked = adapter.acquire_bearer_token_for_mode(audience, mode, None, None);
         match tokio::time::timeout(CALL_TIMEOUT, asked).await {
             Ok(Ok((token, _))) => {
                 failed(None);
@@ -329,6 +334,7 @@ impl Azure {
                 }
                 Seen::new(restarted(&started, *since), all_run)
             }
+            Change::Rollout { .. } | Change::Copies { .. } => self.read_app(scope, change).await?,
             Change::Reboot { machine: false } => {
                 let answer = self.get(&format!("{scope}?api-version={WEB_API}")).await?;
                 let state = answer.pointer("/properties/state").and_then(Value::as_str);
@@ -511,6 +517,9 @@ impl Azure {
                     self.call(Method::POST, &path, &Value::Null).await?;
                 }
                 return Ok(None);
+            }
+            Change::Rollout { .. } | Change::Copies { .. } => {
+                return self.write_app(scope, change, value).await.map(|()| None)
             }
             Change::Reboot { machine } => {
                 let api = if *machine { VM_API } else { WEB_API };

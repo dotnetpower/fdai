@@ -261,6 +261,8 @@ pub(super) fn humanize_action_ko(raw: &str) -> &'static str {
     match ak.as_str() {
         "hil.requested" => "담당자 승인 요청 생성",
         "hil.approved" => "담당자 승인 완료",
+        "hil.own_restart_on" => "본인 요청 재시작 승인 허용",
+        "hil.own_restart_off" => "본인 요청 재시작 승인 금지",
         "hil.rejected" => "담당자 승인 반려",
         "hil.timeout" | "hil.expired" | "hil.request.dispatch_unavailable" => {
             "승인 요청 기한 만료·차단"
@@ -1298,6 +1300,7 @@ const ENTRY_DETAIL_KEYS: &[&str] = &[
     "kind",
     "measured_severity",
     "outcome",
+    "own_request",
     "predicted_outcome",
     "previous_state",
     "reason",

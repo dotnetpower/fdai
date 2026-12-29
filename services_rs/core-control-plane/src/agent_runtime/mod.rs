@@ -235,6 +235,23 @@ impl Prices for RetailPrices {
     }
 }
 
+type AppAnswer<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
+
+/// The inside of AKS clusters, read with the reader identity of Core. The executor changes an app with
+/// its own identity, so this look is an independent one.
+pub(crate) trait Clusters: Send + Sync {
+    /// The app at `path` in the interface of the cluster with this Azure path.
+    fn app<'a>(&'a self, cluster: &'a str, path: &'a str) -> AppAnswer<'a>;
+}
+
+struct AzureClusters;
+
+impl Clusters for AzureClusters {
+    fn app<'a>(&'a self, cluster: &'a str, path: &'a str) -> AppAnswer<'a> {
+        Box::pin(crate::azure_inventory_observer::cluster_object(cluster, path))
+    }
+}
+
 const PRICE_LIST: &str = "https://prices.azure.com/api/retail/prices";
 const PRICE_TIMEOUT: Duration = Duration::from_secs(4);
 
@@ -242,6 +259,7 @@ const PRICE_TIMEOUT: Duration = Duration::from_secs(4);
 pub(crate) struct Ports {
     pub(crate) executor: Box<dyn Executor>,
     pub(crate) prices: Box<dyn Prices>,
+    pub(crate) clusters: Box<dyn Clusters>,
 }
 
 impl AgentRuntime {
@@ -252,7 +270,7 @@ impl AgentRuntime {
             cfg: PgConnectionConfig::from_dsn(dsn)?,
             wake: Arc::new(Notify::new()),
             clock_offset_s: 0,
-            ports: Arc::new(Ports { executor: Box::new(HttpExecutor), prices: Box::new(RetailPrices) }),
+            ports: Arc::new(Ports { executor: Box::new(HttpExecutor), prices: Box::new(RetailPrices), clusters: Box::new(AzureClusters) }),
         })
     }
 

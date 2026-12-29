@@ -23,6 +23,7 @@ pub mod similar;
 pub mod spec;
 pub mod waf_gateway;
 pub mod waf_rules;
+pub mod workload;
 
 pub use event::{AgentEvent, NewEvent};
 pub use spec::{owner_of, spec_of, AgentName, AgentSpec, Layer, SPECS};

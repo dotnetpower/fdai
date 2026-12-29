@@ -1958,6 +1958,9 @@ pub(super) struct IncidentHilRequestPayload {
     pub(super) blast_radius: Option<String>,
     #[serde(default)]
     pub(super) dry_run_summary: Option<String>,
+    /// How many copies of an app in a cluster are wanted. Empty means one more or one fewer.
+    #[serde(default)]
+    pub(super) replica_count: Option<i64>,
     #[serde(default)]
     pub(super) idempotency_key: Option<String>,
 }

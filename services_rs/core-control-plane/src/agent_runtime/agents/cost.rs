@@ -5,6 +5,8 @@ use super::*;
 use fdai_agents::change::{self, Change};
 use fdai_agents::cost::{month_end, monthly_change, Size};
 use fdai_agents::spec::topic;
+use fdai_agents::workload::Workload;
+use fdai_contracts::arm_scope::arm_scope;
 use fdai_http_runtime::serde_json::{self, json};
 
 const PRICES_PER_TICK: usize = 5;
@@ -33,6 +35,27 @@ pub(super) async fn inventory_row(
     }))
 }
 
+/// What another identity than the executor sees of a resource: its inventory row, or the app itself as
+/// its cluster shows it now. `None` means that nobody could look.
+pub(super) async fn seen(tx: &mut AgentTx<'_>, resource: &str) -> Result<Option<Value>, String> {
+    let Some(app) = Workload::of(resource) else {
+        return Ok(inventory_row(tx, resource).await?.map(|(row, _)| row));
+    };
+    let row = inventory_row(tx, app.cluster).await?;
+    let subscription = row.as_ref().and_then(|(row, _)| row["subscriptionId"].as_str());
+    let Some(cluster) = subscription.and_then(|subscription| arm_scope(app.cluster, subscription)) else {
+        return Ok(None);
+    };
+    let ports = tx.ports.clone();
+    match ports.clusters.app(&cluster, &app.path()).await {
+        Ok(shown) => Ok(Some(shown)),
+        Err(why) => {
+            eprintln!("[agents] an app in a cluster could not be read: {why}");
+            Ok(None)
+        }
+    }
+}
+
 /// Describes the change for the person who decides, as far as the inventory shows it.
 pub(super) async fn preview(
     tx: &mut AgentTx<'_>,
@@ -46,7 +69,7 @@ pub(super) async fn preview(
     if matches!(change, Change::Task { .. }) {
         return Ok(json!({"runs": change.subject()}));
     }
-    if matches!(change, Change::Restart { .. } | Change::Reboot { .. }) {
+    if matches!(change, Change::Restart { .. } | Change::Reboot { .. } | Change::Rollout { .. }) {
         return Ok(json!({"restarts": change.subject()}));
     }
     let (row, location) = inventory_row(tx, resource).await?.unwrap_or_default();
@@ -74,6 +97,8 @@ pub(super) fn describe_change(subject: &str, from: &Value, to: &Value) -> String
     let plain = |value: &Value| match value {
         Value::Null => String::from("nothing"),
         Value::String(text) => text.clone(),
+        // The value of an app in a cluster also says whether an autoscaler decides.
+        Value::Object(app) if app.contains_key("replicas") => app["replicas"].to_string(),
         other => other.to_string(),
     };
     format!("{subject} from {} to {}", plain(from), plain(to))

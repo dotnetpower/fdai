@@ -106,5 +106,13 @@ pub(crate) async fn discover_readable_subscriptions() -> Result<Vec<String>, Str
     discover_enabled_subscriptions(arm_base, &token, state.config.allow_loopback_test).await
 }
 
+/// One object inside an AKS cluster, read with Core's own identity. `cluster` is its Azure path.
+pub(crate) async fn cluster_object(cluster: &str, path: &str) -> Result<Value, String> {
+    static STATE: std::sync::OnceLock<AzureInventoryObserverState> = std::sync::OnceLock::new();
+    let state = STATE.get_or_init(AzureInventoryObserverState::from_env);
+    let token = state.acquire_cached_arm_token(false).await?;
+    azure_reads::cluster::read_object(state.config.arm_base_url.trim_end_matches('/'), &token, cluster, path).await
+}
+
 #[cfg(test)]
 mod tests;

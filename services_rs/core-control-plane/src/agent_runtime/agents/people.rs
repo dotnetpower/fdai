@@ -9,6 +9,7 @@ use crate::operational_alert_dispatcher::{
 use fdai_agents::judge::severity_rank;
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
+use fdai_agents::promotion::{own_approval, OWN_RESTART_APPROVAL, RUNTIME_POLICY_KEY};
 use fdai_agents::risk::Decision;
 use fdai_agents::spec::topic;
 use fdai_domain_core::change_freeze::administrator_of;
@@ -19,6 +20,12 @@ const MAX_OPEN_REQUESTS: usize = 20;
 const REQUEST_LIFETIME_S: i64 = 72 * 3600;
 const DECISION_KEY: &str = "console_v1:operations:hil_decision:";
 const LAUNCHPAD: &str = "incident-action-launchpad";
+/// What `checks` says on the request of an operator. The safeguards and the dry run of a real change
+/// come before the question, so one approval is enough.
+const CHECKS_RUN: &str = "running";
+const CHECKS_READY: &str = "ready";
+/// A practice question has no dry run, and a denied change needs none.
+const CHECKS_NOT_NEEDED: &str = "none";
 
 /// Queues one question. Var asks it when there is room, the most severe question first. A question
 /// of rank 0 or 1 also finds room when less severe questions fill the list.
@@ -39,11 +46,15 @@ async fn queue(tx: &mut AgentTx<'_>, id: &str, request: Value) -> Result<(), Str
 }
 
 /// The id of the question about a run. A run that must ask again gets a new one, so an answer to the
-/// earlier question can never count for the later one.
+/// earlier question can never count for the later one. The first question about the request of an
+/// operator is that request itself.
 fn question_id(run: &Value) -> String {
     let id = text(run, "run_id");
     match run["ask_round"].as_u64() {
         Some(round) if round > 0 => format!("agent-{id}-{round}"),
+        _ if !text(run, "operator_request_id").is_empty() => {
+            text(run, "operator_request_id").to_string()
+        }
         _ => format!("agent-{id}"),
     }
 }
@@ -61,10 +72,17 @@ pub(super) async fn var(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
             let recommended = event.text("state") == "recommended";
             if recommended || Outcome::of_run(event.text("state")).is_some() {
                 tx.delete_state(&format!("ask:{id}")).await?;
-                if tx.state(&format!("open:{id}")).await?.is_some() {
+                let checked = event.text("operator_request_id") == id;
+                if checked || tx.state(&format!("open:{id}")).await?.is_some() {
                     tx.delete_state(&format!("open:{id}")).await?;
                     close_request(tx, &id, "cancelled").await?;
                 }
+            } else if event.text("state") == "held"
+                && event.text("approver").is_empty()
+                && event.text("operator_request_id") == id
+            {
+                let waits = json!({"checks_wait_for": event.payload["hold_reason"]});
+                note_on_question(tx, &id, &waits).await?;
             }
             Ok(())
         }
@@ -81,7 +99,8 @@ pub(super) async fn var(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
 async fn close_request(tx: &mut AgentTx<'_>, id: &str, status: &str) -> Result<(), String> {
     tx.sql(&format!(
         "UPDATE state_kv SET value = value || jsonb_build_object('status', {}::text), \
-         updated_at = clock_timestamp() WHERE key = {}",
+         updated_at = clock_timestamp() \
+         WHERE key = {} AND COALESCE(value->>'status', 'pending') = 'pending'",
         pg_quote_literal(status),
         pg_quote_literal(&format!("hil_park:{id}"))
     ))
@@ -103,6 +122,7 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
         tx.delete_state(&key).await?;
         still_open -= 1;
     }
+    record_own_approval_choice(tx).await?;
     // What is not asked yet waits until the edition has the approval queue.
     if !people_can_answer(tx).await? {
         return Ok(());
@@ -129,7 +149,8 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
     adopt_operator_requests(tx).await
 }
 
-/// The people who asked for a change. Nobody may approve what they asked for.
+/// The people who asked for a change. Nobody may approve what they asked for, except a restart while
+/// [`own_approval`] allows it.
 fn asked_for(request: &Value, person: &str) -> bool {
     let is = |value: &Value| value.as_str().is_some_and(|known| known.eq_ignore_ascii_case(person));
     is(&request["requested_by"])
@@ -139,7 +160,7 @@ fn asked_for(request: &Value, person: &str) -> bool {
 /// What people decided about a question, or `None` while it still waits.
 ///
 /// An approval counts only from another person than the one who asked, in time, and once for each
-/// person. One that does not count leaves the question open for somebody else.
+/// person. For a restart an owner can also let the person who asked approve it. One that does not count leaves the question open for somebody else.
 async fn answer_of(
     tx: &mut AgentTx<'_>,
     id: &str,
@@ -162,13 +183,17 @@ async fn answer_of(
     }
     let approver = text(&decision, "actor").to_string();
     let administrator = administrator_of(&decision).map(String::from);
-    if approver.is_empty() || asked_for(request, &approver) {
+    let policy = shared_setting(tx, RUNTIME_POLICY_KEY).await?;
+    let own = own_approval(policy.as_ref(), text(request, "action_type"));
+    if approver.is_empty() || (asked_for(request, &approver) && own.is_none()) {
         let note = "Another person than the one who asked must approve.";
         return ask_again(tx, id, &decision, note).await;
     }
     let park = shared_setting(tx, &format!("hil_park:{id}")).await?.unwrap_or(Value::Null);
     let mut approvers: Vec<String> =
         serde_json::from_value(park["approved_by"].clone()).unwrap_or_default();
+    // The owner may have taken the permission back since then.
+    approvers.retain(|known| own.is_some() || !asked_for(request, known));
     let needed = usize::try_from(request["quorum_required"].as_u64().unwrap_or(1)).unwrap_or(1);
     // Somebody may have become an administrator since the first answer, and answers once more.
     let news = administrator.is_some() && !park["administrator"].is_string();
@@ -200,11 +225,35 @@ async fn answer_of(
         };
         return ask_again(tx, id, &decision, &note).await;
     }
+    let own = own.filter(|_| approvers.iter().any(|known| asked_for(request, known)));
+    decision["own_approval"] = json!(own);
     decision["approvers"] = json!(approvers);
     decision["administrator"] = json!(administrator);
     decision["administrator_name"] = name;
     decision["during_freeze"] = json!(freezes);
     Ok(Some(decision))
+}
+
+/// Records in the audit log when an owner lets people approve their own restarts or takes it back.
+async fn record_own_approval_choice(tx: &mut AgentTx<'_>) -> Result<(), String> {
+    let policy = shared_setting(tx, RUNTIME_POLICY_KEY).await?.unwrap_or(Value::Null);
+    let chosen = &policy["changes"][OWN_RESTART_APPROVAL];
+    if chosen.is_null() || tx.state(OWN_RESTART_APPROVAL).await?.as_ref() == Some(chosen) {
+        return Ok(());
+    }
+    let (switched, reason) = if chosen["enabled"] == true {
+        ("on", "People may now approve a restart that they asked for.")
+    } else {
+        ("off", "Nobody may approve an own request any more.")
+    };
+    let payload = json!({
+        "action_kind": format!("hil.own_restart_{switched}"), "subject": "approval_setting",
+        "decision": switched, "approver": chosen["by"], "reason": reason,
+        "own_request_allowed_by": chosen,
+    });
+    let key = format!("own-restart-approval:{}", &digest(&chosen.to_string())[..16]);
+    tx.publish(NewEvent::new(topic::APPROVAL, OWN_RESTART_APPROVAL, key, payload)).await?;
+    tx.set_state(OWN_RESTART_APPROVAL, chosen).await
 }
 
 async fn note_on_question(tx: &mut AgentTx<'_>, id: &str, known: &Value) -> Result<(), String> {
@@ -375,8 +424,11 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
             "title": title, "summary": summary, "reason": request["reason"], "origin": "agent",
         },
     });
-    let policy = shared_setting(tx, fdai_agents::promotion::RUNTIME_POLICY_KEY).await?;
+    let policy = shared_setting(tx, RUNTIME_POLICY_KEY).await?;
     let expires = tx.now_s + fdai_agents::promotion::question_lifetime_s(policy.as_ref());
+    if text(&request, "operator_request_id") == id {
+        complete_request(tx, id, &record, expires).await?;
+    }
     tx.sql(&format!(
         "INSERT INTO state_kv (key, value, updated_at) \
          VALUES ({}, jsonb_set({}::jsonb, '{{approval_context,expires_at}}', \
@@ -400,6 +452,52 @@ async fn ask(tx: &mut AgentTx<'_>, id: &str, mut request: Value) -> Result<(), S
     tx.publish(event).await.map(|_| ())
 }
 
+/// Adds what the checks found to the request of an operator, and opens it for the decision. An
+/// approval from before does not count, because nobody had seen the dry run then.
+async fn complete_request(
+    tx: &mut AgentTx<'_>,
+    id: &str,
+    record: &Value,
+    expires_s: i64,
+) -> Result<(), String> {
+    let found = json!({
+        "checks": CHECKS_READY, "effective_quorum_required": record["effective_quorum_required"],
+    });
+    let context = json!({
+        "summary": record["approval_context"]["summary"], "expires_unix": expires_s,
+    });
+    tx.sql(&format!(
+        "DELETE FROM state_kv WHERE key = {} \
+           AND lower(value->>'decision') IN ('approve', 'approved'); \
+         UPDATE state_kv SET value = (value - 'checks_wait_for') || {}::jsonb || jsonb_build_object( \
+             'action', COALESCE(value->'action', '{{}}') || {}::jsonb, \
+             'approval_context', (COALESCE(value->'approval_context', '{{}}') - 'note' - 'question') \
+               || {}::jsonb || jsonb_build_object('expires_at', to_char(to_timestamp({expires_s}) \
+                 AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'))), \
+           updated_at = clock_timestamp() WHERE key = {} AND value->>'status' = 'pending'",
+        pg_quote_literal(&format!("{DECISION_KEY}{id}")),
+        super::super::store::json_literal(&found),
+        super::super::store::json_literal(&record["action"]),
+        super::super::store::json_literal(&context),
+        pg_quote_literal(&format!("hil_park:{id}")),
+    ))
+    .await
+    .map(|_| ())
+}
+
+/// Lets Thor check the change that an operator asked for, before anybody has to decide about it.
+async fn check_first(tx: &mut AgentTx<'_>, id: &str, request: &Value) -> Result<(), String> {
+    note_on_question(tx, id, &json!({"checks": CHECKS_RUN})).await?;
+    let payload = json!({
+        "action_kind": "hil.checks_started", "approval_id": id, "subject": "operator_request",
+        "decision": "check_first", "action_type": request["action_type"], "mode": request["mode"],
+        "severity": request["severity"], "resource_ref": request["resource_ref"], "request": request,
+    });
+    let correlation = correlation_of(id, request).to_string();
+    let event = NewEvent::new(topic::APPROVAL, correlation, format!("approval-checks:{id}"), payload);
+    tx.publish(event.ordered_by(text(request, "resource_ref"))).await.map(|_| ())
+}
+
 fn correlation_of<'a>(id: &'a str, request: &'a Value) -> &'a str {
     match text(request, "correlation_id") {
         "" => id,
@@ -407,7 +505,8 @@ fn correlation_of<'a>(id: &'a str, request: &'a Value) -> &'a str {
     }
 }
 
-/// Publishes a decision. A person who asked for a change cannot approve it.
+/// Publishes a decision. A person who asked for a change cannot approve it, unless [`answer_of`] found
+/// the owner's permission for it.
 async fn decided(
     tx: &mut AgentTx<'_>,
     id: &str,
@@ -417,7 +516,10 @@ async fn decided(
     let approver = text(answer, "actor");
     let mut reason = text(answer, "reason").to_string();
     let decision = match text(answer, "decision").to_ascii_lowercase().as_str() {
-        "approve" | "approved" if approver.is_empty() || asked_for(request, approver) => {
+        "approve" | "approved"
+            if approver.is_empty()
+                || (asked_for(request, approver) && !answer["own_approval"].is_object()) =>
+        {
             reason = String::from("the_approver_must_be_another_known_person");
             "rejected"
         }
@@ -449,6 +551,9 @@ async fn decided(
         // During a freeze, this administrator let the change through.
         "administrator": answer["administrator"],
         "during_freeze": answer["during_freeze"],
+        // Somebody who asked for the restart approved it too, and this owner's choice allowed that.
+        "own_request": decision == "approved" && answer["own_approval"].is_object(),
+        "own_request_allowed_by": answer["own_approval"],
         "reason": reason,
         "run_id": request["run_id"],
         "candidate_id": request["candidate_id"],
@@ -472,7 +577,10 @@ async fn decided(
     tx.publish(event).await.map(|_| ())
 }
 
-/// Takes over the decided requests that an operator made from an incident in the console.
+/// Takes over the requests that an operator made in the chat or from an incident in the console. The
+/// checks of a real change start at once. [`ask`] opens the request when they are done, and from then on
+/// it is an open question like any other. A request that somebody decided before Var saw it goes on
+/// with that decision, and Thor asks again after the dry run.
 async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let rows = tx
         .sql(&format!(
@@ -485,8 +593,10 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
                FROM state_kv park LEFT JOIN state_kv decision \
                  ON decision.key = '{DECISION_KEY}' || (park.value->>'approval_id') \
                WHERE park.key LIKE 'hil_park:%' AND park.value->>'status' = 'pending' \
-                 AND park.value->'approval_context'->>'origin' = '{LAUNCHPAD}') asked \
-             WHERE decision IS NOT NULL OR expires_s <= {} ORDER BY expires_s LIMIT 20",
+                 AND park.value->'approval_context'->>'origin' = '{LAUNCHPAD}' \
+                 AND COALESCE(park.value->>'checks', '') <> '{CHECKS_READY}') asked \
+             WHERE decision IS NOT NULL OR expires_s <= {} OR NOT park::jsonb ? 'checks' \
+             ORDER BY expires_s LIMIT 20",
             tx.now_s
         ))
         .await?;
@@ -526,6 +636,23 @@ async fn adopt_operator_requests(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "mode": super::forseti::mode_of(tx, text(&park, "action_type")).await?,
         });
         let id = text(&park, "approval_id");
+        let checks = text(&park, "checks");
+        if decision.is_none() && checks.is_empty() && expires_s > tx.now_s {
+            if text(&request, "mode") == "enforce" && request["denied_by_risk_table"] != true {
+                check_first(tx, id, &request).await?;
+            } else {
+                note_on_question(tx, id, &json!({"checks": CHECKS_NOT_NEEDED})).await?;
+            }
+            continue;
+        }
+        let approves = decision.as_ref().is_some_and(|known| {
+            matches!(text(known, "decision").to_ascii_lowercase().as_str(), "approve" | "approved")
+        });
+        if checks == CHECKS_RUN && approves && expires_s > tx.now_s {
+            let known = decision.unwrap_or(Value::Null);
+            ask_again(tx, id, &known, "The checks before the approval are not done yet.").await?;
+            continue;
+        }
         if let Some(answer) = answer_of(tx, id, &request, decision, expires_s).await? {
             decided(tx, id, &request, &answer).await?;
         }

@@ -99,6 +99,7 @@ struct Lab {
     db: TestDatabase,
     runtime: AgentRuntime,
     executor: Arc<FakeExecutor>,
+    apps: Arc<safeguards::FakeClusters>,
 }
 
 const VM: &str = "scope-1/resource-group/rg/providers/microsoft.compute/virtualmachines/vm-1";
@@ -111,11 +112,9 @@ impl Lab {
     async fn new(db: TestDatabase) -> Self {
         let executor = Arc::new(FakeExecutor::default());
         let mut runtime = AgentRuntime::new(&db.dsn).expect("runtime");
-        runtime.ports =
-            Arc::new(Ports {
-                executor: Box::new(SharedExecutor(Arc::clone(&executor))),
-                prices: Box::new(ListPrice),
-            });
+        let apps = Arc::default();
+        runtime.ports = Arc::new(Ports { executor: Box::new(SharedExecutor(Arc::clone(&executor))),
+            prices: Box::new(ListPrice), clusters: Box::new(Arc::clone(&apps)) });
         let action = |name: &str, rollback: &str| {
             let drill = name == "tool.run-chaos-experiment";
             json!({
@@ -129,7 +128,7 @@ impl Lab {
                 "min_shadow_samples": 2, "min_accuracy": 0.9, "min_shadow_days": 14,
             })
         };
-        let lab = Self { db, runtime, executor };
+        let lab = Self { db, runtime, executor, apps };
         lab.setting(
             crate::catalog_materializer::ACTION_TYPE_LIST_KEY,
             &json!({"action_types": [
@@ -606,7 +605,7 @@ agent_tests! {
         lab.finding("vm-1", "high").await;
         lab.settle().await;
         lab.decide_all("approve").await;
-        let mut later = Lab { runtime: lab.runtime.clone(), executor: Arc::clone(&lab.executor), db: lab.db };
+        let mut later = Lab { runtime: lab.runtime.clone(), executor: Arc::clone(&lab.executor), apps: Arc::clone(&lab.apps), db: lab.db };
         later.runtime.clock_offset_s = 3600;
         later.observed(-3600).await;
         later.settle().await;

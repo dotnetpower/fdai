@@ -6,6 +6,7 @@
 use super::*;
 use fdai_agents::change::Change;
 use fdai_agents::judge::can_roll_back;
+use fdai_agents::workload::{home, Workload};
 use fdai_agents::safeguard::{
     ImpactLimit, ImpactScope, StopCondition, UNDO_NOT_TESTED, UNDO_PROOF_LASTS_S,
 };
@@ -65,7 +66,7 @@ async fn impact(tx: &mut AgentTx<'_>, resource: &str, scope: &ImpactScope) -> Ou
     };
     let known = format!(
         "SELECT 1 FROM ontology_resource WHERE id = {} AND object_type = 'Resource'",
-        pg_quote_literal(resource)
+        pg_quote_literal(home(resource))
     );
     if tx.sql(&known).await?.is_empty() {
         return refuse("target_is_not_in_the_resource_graph");
@@ -79,7 +80,9 @@ async fn impact(tx: &mut AgentTx<'_>, resource: &str, scope: &ImpactScope) -> Ou
             IMPACT_TO_HOLDER, resource, scope.depth, links, enough.max(MAX_WATCHED) + 1,
         ))
         .await?;
-    let reached: Vec<&str> = rows.iter().map(|row| cell(row, 0)).collect();
+    // The graph does not hold what is behind an app in a cluster, so its cluster is watched.
+    let cluster = Workload::of(resource).map(|app| app.cluster);
+    let reached: Vec<&str> = cluster.into_iter().chain(rows.iter().map(|row| cell(row, 0))).collect();
     let found = u64::try_from(reached.len()).unwrap_or(u64::MAX);
     let (affected, limit) = match scope.limit {
         // The catalog says that the action stays on its target. The others are only watched.

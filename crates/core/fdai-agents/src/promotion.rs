@@ -65,6 +65,18 @@ pub fn cost_alert_min(policy: Option<&Value>, currency: &str) -> u64 {
         .unwrap_or_else(|| default_cost_alert_min(currency))
 }
 
+/// Where the runtime policy keeps whether people may approve a restart that they asked for, who chose
+/// that and when: `{"enabled", "by", "by_name", "at_ms"}`.
+pub const OWN_RESTART_APPROVAL: &str = "own_restart_approval";
+
+/// The choice of an owner that lets the person who asked for this action approve it too. Without that
+/// choice nobody approves an own request, and it never holds for anything but a restart.
+#[must_use]
+pub fn own_approval<'a>(policy: Option<&'a Value>, action_type: &str) -> Option<&'a Value> {
+    let chosen = &saved_policy(policy?)[OWN_RESTART_APPROVAL];
+    (action_type == crate::change::RESTART && chosen["enabled"] == true).then_some(chosen)
+}
+
 fn saved_policy(value: &Value) -> &Value {
     value.get("changes").unwrap_or(value)
 }

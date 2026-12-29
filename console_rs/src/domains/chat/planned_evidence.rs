@@ -260,14 +260,14 @@ pub(super) async fn plan_and_read(
         planned.plan.lookups.iter().filter(|l| l.source == "log").map(|l| application_log_lines(state, auth, l)),
     );
     let judged = futures_util::future::join_all(
-        planned.plan.lookups.iter().filter(|l| l.source == change_judgment::SOURCE).take(2).map(|l| change_judgment::judge(state, auth, l)),
+        planned.plan.lookups.iter().filter(|l| l.source == change_judgment::SOURCE).take(2).map(|l| change_judgment::judge(state, auth, l, &planned.plan.order)),
     );
     let guarded = async {
         let lookup = planned.plan.lookups.iter().find(|l| l.source == crate::repos::chat::waf::SOURCE)?;
         let found = crate::repos::chat::waf::protection(&state.db, lookup).await;
         let wanted = asked_right.as_ref().and_then(|act| waf_orders::to_judge(&found, act));
         let judged = match &wanted {
-            Some(wanted) => Some(change_judgment::judge(state, auth, wanted).await),
+            Some(wanted) => Some(change_judgment::judge(state, auth, wanted, &planned.plan.order).await),
             None => None,
         };
         Some((found, judged))
@@ -331,7 +331,12 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
-    if is_unknown || firewall_order.is_none() && (needs_a_look(&planned) || may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
+    // The clusters were asked for the app of an order just now, so there is nothing left to look for.
+    let clusters_read = judged.as_ref().is_some_and(|j| j["apps"].is_object());
+    let of_app = !planned.plan.order.app.is_empty() || !change_judgment::apps_found(judged.as_ref()).is_empty();
+    if firewall_order.is_none() && planned.plan.intent == "change_resource" && clusters_read && of_app {
+        planned.plan.live = false;
+    } else if is_unknown || firewall_order.is_none() && (needs_a_look(&planned) || may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
         planned.plan.live = true;
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
@@ -349,6 +354,9 @@ pub(super) async fn plan_and_read(
     };
     if !approvals {
         planned_orders::without_approvals(&mut planned.order);
+    } else if planned.order.form.is_some() {
+        let policy = crate::repos::settings::fetch_kv_exact(&state.db, fdai_agents::promotion::RUNTIME_POLICY_KEY).await;
+        planned_orders::with_own_approval(&mut planned.order, policy.ok().flatten().as_ref().map(|(policy, _)| policy));
     }
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)

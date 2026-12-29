@@ -5,6 +5,7 @@
 
 use crate::waf_gateway::{self, DEPLOY, NETWORK, SERVERS};
 use crate::waf_rules::{self, Effect, Mitigation, POLICY as WAF_POLICY};
+use crate::workload::{self, Workload, MOST_REPLICAS, PAUSED};
 use crate::{open_port, python_task};
 use serde_json::{json, Value};
 
@@ -43,6 +44,8 @@ const REQUESTED_AT: &str = "requested_at_s";
 /// What a machine or an app shows after its restart.
 pub const RESTARTED: &str = "restarted";
 const RUNNING: &str = "running";
+/// How many copies of an app in a cluster a person asked for. Without it, one more or one fewer.
+pub const REPLICA_COUNT: &str = "replica_count";
 
 const BLOBS: &str = "/blobServices/default";
 const TLS_ONLY: &str = "/configurations/require_secure_transport";
@@ -95,6 +98,10 @@ pub enum Change {
     /// Restarts a virtual machine or a web app. The resource looks the same before and after, so only
     /// Azure's answer to this one request tells that it happened.
     Reboot { machine: bool },
+    /// Replaces every copy of an app in an AKS cluster, when none has done so since the request.
+    Rollout { since: i64 },
+    /// Changes how many copies of an app in an AKS cluster run, by one or to the number that was asked.
+    Copies { step: i64, count: Option<i64> },
     Power { on: bool },
     /// Moves the primary of a zone-redundant PostgreSQL server to its standby.
     Failover,
@@ -156,6 +163,9 @@ fn setting(
 /// # Errors
 /// Returns a stable code when the parameters are missing or not allowed.
 pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<Change>, &'static str> {
+    if let Some(app) = Workload::of(resource) {
+        return in_cluster(action, app, parameters);
+    }
     if action == "remediate.tag-add" {
         return tag(parameters).map(Some);
     }
@@ -289,6 +299,29 @@ pub fn example_parameters(action: &str, resource: &str) -> Value {
         }
         _ => dated(action, &json!({}), 1),
     }
+}
+
+/// What can change on an app inside a cluster. Its other settings belong to the team that deploys it.
+fn in_cluster(action: &str, app: Workload<'_>, parameters: &Value) -> Result<Option<Change>, &'static str> {
+    if app.is_protected() {
+        return Ok(None);
+    }
+    let step = match action {
+        RESTART => {
+            let since = parameters[REQUESTED_AT].as_i64().filter(|at| *at > 0);
+            return Ok(Some(Change::Rollout { since: since.ok_or("requested_at_missing_or_invalid")? }));
+        }
+        "ops.scale-out" => 1,
+        "ops.scale-in" => -1,
+        _ => return Ok(None),
+    };
+    let count = &parameters[REPLICA_COUNT];
+    let count = match count.as_i64() {
+        Some(count) if (1..=MOST_REPLICAS).contains(&count) => Some(count),
+        None if count.is_null() => None,
+        _ => return Err("replica_count_invalid"),
+    };
+    Ok(Some(Change::Copies { step, count }))
 }
 
 /// The parameters with the time of the request, for an action that needs it. A replica that started
@@ -505,6 +538,28 @@ impl Change {
             }
             Self::Restart { .. } if current.is_null() => return Err("no_replica_is_running"),
             Self::Restart { .. } => (current != RESTARTED).then(|| json!(RESTARTED)),
+            Self::Rollout { .. } if current.is_null() => return Err("no_replica_is_running"),
+            Self::Rollout { .. } if current == PAUSED => return Err("the_rollout_is_paused"),
+            Self::Rollout { .. } => (current != RESTARTED).then(|| json!(RESTARTED)),
+            // It would take the change back within a minute.
+            Self::Copies { .. } if !current["autoscaler"].is_null() => {
+                return Err("an_autoscaler_decides_the_replica_count")
+            }
+            Self::Copies { step, count } => {
+                let now = current["replicas"].as_i64().ok_or("the_resource_shows_no_replica_count")?;
+                let next = count.unwrap_or(now + step);
+                if next < 1 {
+                    return Err("the_last_instance_must_stay");
+                }
+                if next > MOST_REPLICAS {
+                    return Err("too_many_replicas");
+                }
+                // Somebody changed the count since the request, so this is no longer what was asked.
+                if (next - now).signum() == -step.signum() {
+                    return Err("the_replica_count_is_already_past_the_goal");
+                }
+                (next != now).then(|| json!({"replicas": next}))
+            }
             Self::Reboot { .. } if current != RUNNING => return Err("only_something_that_runs_can_restart"),
             Self::Reboot { .. } => Some(json!(RESTARTED)),
             Self::Power { on: true } => (current != "running").then(|| json!("running")),
@@ -544,6 +599,7 @@ impl Change {
             }
             // The other subnets of the network are none of our business.
             Self::WafGateway { .. } => json!({"gateway": before["gateway"]}),
+            Self::Copies { .. } => json!({"replicas": before["replicas"]}),
             _ => before.clone(),
         }
     }
@@ -557,19 +613,23 @@ impl Change {
     /// Whether a second request could do harm after the first one was accepted.
     #[must_use]
     pub fn must_not_repeat(&self) -> bool {
-        matches!(self, Self::Failover) || self.is_forward_only()
+        // An app notes the time of the request, so asking twice restarts it once.
+        !matches!(self, Self::Rollout { .. }) && (matches!(self, Self::Failover) || self.is_forward_only())
     }
 
     /// Whether nothing can bring the state before the change back.
     #[must_use]
     pub fn is_forward_only(&self) -> bool {
-        matches!(self, Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. })
+        matches!(
+            self,
+            Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } | Self::Rollout { .. }
+        )
     }
 
-    /// Whether another identity can see the result in the inventory.
+    /// Whether another identity can see the result, in the inventory or in the cluster of an app.
     #[must_use]
     pub fn leaves_a_trace(&self) -> bool {
-        !self.is_forward_only()
+        !self.is_forward_only() || matches!(self, Self::Rollout { .. })
     }
 
     /// Whether Azure finished the work without reaching the goal.
@@ -616,7 +676,12 @@ impl Change {
             }
             Self::Power { on } => String::from(if *on { "power-on" } else { "power-off" }),
             Self::Failover => String::from("failover"),
-            Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } => return None,
+            Self::Copies { step, .. } => {
+                String::from(if *step > 0 { "replicas-up" } else { "replicas-down" })
+            }
+            Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } | Self::Rollout { .. } => {
+                return None
+            }
         };
         Some(format!("{}|{what}", azure_type(resource)))
     }
@@ -642,8 +707,8 @@ impl Change {
             Self::WafRules { .. } => String::from("the firewall rules"),
             Self::WafGateway { .. } => String::from("the application gateway in front of the web servers"),
             Self::Capacity { .. } => String::from("instance count"),
-            Self::Replicas { .. } => String::from("replica count"),
-            Self::Restart { .. } => String::from("running replicas"),
+            Self::Replicas { .. } | Self::Copies { .. } => String::from("replica count"),
+            Self::Restart { .. } | Self::Rollout { .. } => String::from("running replicas"),
             Self::Reboot { machine } => String::from(if *machine { "virtual machine" } else { "web app" }),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
@@ -653,7 +718,8 @@ impl Change {
         }
     }
 
-    /// The same value in an inventory row, or `None` when the inventory does not hold it.
+    /// The same value in an inventory row, or `None` when the inventory does not hold it. For an app
+    /// in a cluster, the row is the app as its cluster shows it.
     #[must_use]
     pub fn observed(&self, row: &Value) -> Option<Value> {
         let raw = &row["properties"];
@@ -686,6 +752,13 @@ impl Change {
                 Some(json!(code.trim_start_matches("PowerState/")))
             }
             Self::Failover => zones(raw),
+            Self::Rollout { .. } | Self::Copies { .. } if !row["spec"].is_object() => None,
+            Self::Rollout { since } => Some(if workload::has_rolled_out(row) {
+                workload::restart_state(row, *since)
+            } else {
+                Value::Null
+            }),
+            Self::Copies { .. } => Some(workload::running_copies(row)),
             Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } => None,
         }
     }
@@ -917,6 +990,42 @@ mod tests {
         assert_eq!(gateway.restored(&json!({"gateway": null, "_used": []})), json!({"gateway": null}));
         assert!(gateway.is_partly_done(&json!({"gateway": {"subnet": null}})) && !gateway.changes_at_once());
         assert!(!gateway.is_partly_done(&json!({"gateway": null})) && !rules.is_partly_done(&before));
+    }
+
+    #[test]
+    fn an_app_in_a_cluster_can_restart_and_change_its_copies_and_nothing_else() {
+        let app = |space: &str| format!("scope-0/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks/namespaces/{space}/deployments/web");
+        assert_eq!(requestable(&app("shop")), ["ops.scale-out", "ops.scale-in", RESTART]);
+        assert!(requestable(&app("kube-system")).is_empty(), "the cluster itself stays as it is");
+        assert_eq!(plan("remediate.tag-add", &app("shop"), &json!({"tag_name": "a", "tag_value": "b"})), Ok(None));
+
+        let goal = |action: &str, count: Value, now: Value| {
+            let change = plan(action, &app("shop"), &json!({"replica_count": count}))?.expect("change");
+            change.goal(&now)
+        };
+        let now = json!({"replicas": 3, "autoscaler": null});
+        assert_eq!(goal("ops.scale-out", Value::Null, now.clone()), Ok(Some(json!({"replicas": 4}))));
+        assert_eq!(goal("ops.scale-out", json!(6), now.clone()), Ok(Some(json!({"replicas": 6}))));
+        assert_eq!(goal("ops.scale-out", json!(3), now.clone()), Ok(None));
+        assert_eq!(goal("ops.scale-out", json!(2), now.clone()), Err("the_replica_count_is_already_past_the_goal"));
+        assert_eq!(goal("ops.scale-in", json!(1), now), Ok(Some(json!({"replicas": 1}))));
+        assert_eq!(goal("ops.scale-in", Value::Null, json!({"replicas": 1})), Err("the_last_instance_must_stay"));
+        assert_eq!(goal("ops.scale-out", Value::Null, json!({"replicas": 3, "autoscaler": "web"})), Err("an_autoscaler_decides_the_replica_count"));
+        for bad in [json!(0), json!(101), json!("3"), json!(2.5)] {
+            assert_eq!(goal("ops.scale-out", bad, json!({"replicas": 3})), Err("replica_count_invalid"));
+        }
+
+        let restart = plan(RESTART, &app("shop"), &json!({"requested_at_s": 100})).expect("plan").expect("change");
+        assert!(restart.is_forward_only() && restart.leaves_a_trace() && restart.undo_kind(&app("shop")).is_none());
+        let seen = |note: &str, run: i64| {
+            let row = json!({"spec": {"replicas": 2, "template": {"metadata": {"annotations": {workload::RESTART_NOTE: note}}}},
+                "status": {"replicas": 2, "updatedReplicas": 2, "availableReplicas": run}});
+            restart.observed(&row)
+        };
+        assert_eq!((seen("100", 2), seen("100", 1), seen("99", 2)),
+            (Some(json!(RESTARTED)), Some(Value::Null), Some(json!("running_since_before_the_request"))));
+        assert_eq!(restart.observed(&Value::Null), None, "a cluster that nobody could read says nothing");
+        assert_eq!(restart.goal(&json!(PAUSED)), Err("the_rollout_is_paused"));
     }
 
     #[test]

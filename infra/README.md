@@ -108,6 +108,7 @@ infra/
 │   │   └── container-app/       # opt-in upload API + internal worker/ClamAV + migration job
 │   ├── vm-task-host/            # opt-in custom Linux/GPU VM cloud-init profile
 │   ├── vm-task-rbac/            # target-VM-scoped Managed Run Command RBAC
+│   ├── aks-app-rbac/            # opt-in restart and replica count of apps in one AKS cluster
 │   └── observability/
 │       └── log-analytics/      # default (App Insights binds to this workspace)
 └── envs/                       # per-env tfvars (git-ignored)
@@ -160,6 +161,28 @@ module "vm_task_rbac" {
   executor_principal_id = module.identity.principal_id
 }
 ```
+
+### Apps in an AKS cluster
+
+[`modules/aks-app-rbac/`](modules/aks-app-rbac/) is an opt-in helper that lets the
+executor restart apps in one AKS cluster and change their replica count. The cluster
+needs Entra sign-in with Azure RBAC for Kubernetes. The custom role reads and writes
+Deployments and reads autoscalers. It can't read secrets or change any other object,
+which the built-in writer role of AKS can. Core also needs `Azure Kubernetes Service
+Cluster User Role` and `Azure Kubernetes Service RBAC Reader` on the cluster to find
+the apps and to check the result.
+
+```hcl
+module "aks_app_rbac" {
+  source = "./modules/aks-app-rbac"
+
+  cluster_id            = azurerm_kubernetes_cluster.shop.id
+  executor_principal_id = module.executor_identity.principal_id
+}
+```
+
+A replica change starts only after its undo was seen to work. To allow that test on
+the apps of a cluster, tag the cluster with `fdai-drill = "allowed"`.
 
 ## Standard Output Contract (per module)
 
