@@ -171,6 +171,22 @@ fn plan_of_names(question: &str) -> Option<PlannedEvidence> {
     Some(planned)
 }
 
+fn reads_nothing(plan: &EvidencePlan) -> bool {
+    plan.intent == "answer" && plan.lookups.is_empty() && !plan.live && plan.clarify.is_empty()
+}
+
+/// Whether old or unread records have to be read again from Azure, which takes a minute or more. A
+/// question about an opened item has its facts on the screen, so there only the main record counts.
+fn needs_a_look(planned: &PlannedEvidence, from_item: bool) -> bool {
+    match planned.plan.lookups.first() {
+        Some(main) if from_item => {
+            let main: Vec<LookupResult> = planned.results.iter().filter(|r| r.source == main.source).cloned().collect();
+            azure_investigation::is_stale(&main)
+        }
+        _ => azure_investigation::is_stale(&planned.results),
+    }
+}
+
 /// Plan the question and read its records. `None` when no plan could be made.
 pub(super) async fn plan_and_read(
     state: &AppState,
@@ -184,16 +200,17 @@ pub(super) async fn plan_and_read(
     let (turns, screen) = (recent_turns(history), screen_of(req));
     let plan = || fetch_plan(&state.upstream, auth, &req.raw_prompt, &turns, &screen, &catalog);
     let mut found = plan().await;
-    if found.is_none() {
+    if found.as_ref().is_none_or(|planned| reads_nothing(&planned.plan)) {
         // Without a plan the question gets a general overview, so one more try is worth its seconds.
-        found = plan().await;
+        // A busy service can also hand the plan to a smaller model, which leaves the sources out.
+        found = plan().await.or(found);
     }
     let mut planned =
         match found {
             Some(planned) => planned,
             // An order without a plan keeps its refusal.
             None if req.mutation_blocked => return None,
-            None if req.asked_agents.is_empty() => plan_of_names(&req.raw_prompt)?,
+            None if req.asked_agents.is_empty() && !req.screen_text.is_item() => plan_of_names(&req.raw_prompt)?,
             None => plan_of_names(&req.raw_prompt).unwrap_or_else(PlannedEvidence::unread),
         };
     read_asked_agents(&mut planned.plan, &req.asked_agents);
@@ -255,9 +272,10 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
-    if azure_investigation::is_stale(&planned.results) {
+    if needs_a_look(&planned, req.screen_text.is_item()) {
         planned.plan.live = true;
     }
+    planned.results.extend(req.screen_text.record(&planned.plan));
     if planned.plan.live {
         azure_investigation::look(state, auth, req, &turns, &mut planned, progress).await;
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
@@ -291,7 +309,12 @@ pub(super) async fn read_with_document(
 
 /// The open screen with its filters, and the item that the operator selected there.
 fn screen_of(req: &ParsedStreamRequest) -> String {
-    let mut screen = req.context.trim().to_string();
+    // The operator service keeps the end of a long text, so the name of the screen comes last.
+    let mut screen = req.screen_text.for_plan();
+    if !screen.is_empty() {
+        screen.push_str("\n\nopen screen: ");
+    }
+    screen.push_str(req.context.trim());
     if let Some(focus) = &req.focus_context {
         let item: Vec<&str> = [&focus.entity_kind, &focus.display_title, &focus.entity_id, &focus.observed_at]
             .into_iter()
@@ -722,6 +745,8 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "me" => "로그인한 사람",
         "permission" => "FDAI가 할 수 있는 일",
         "azure" => "Azure 실시간 조회",
+        "screen" => "보고 있는 화면",
+        "alert" => "알림",
         _ => "기록",
     }
 }
@@ -748,6 +773,8 @@ fn source_label_en(source: &str) -> &'static str {
         "me" => "Signed-in person",
         "permission" => "What FDAI can do",
         "azure" => "Live look into Azure",
+        "screen" => "The open screen",
+        "alert" => "Alerts",
         _ => "Records",
     }
 }
@@ -787,6 +814,7 @@ fn source_screen(source: &str) -> (&'static str, &'static str) {
         "agent" => ("agents", "/agents"),
         "document" | "product" => ("documents", "/governance/documents"),
         "log" => ("live", "/operations/live"),
+        "alert" => ("alert-quality", "/operations/alert-quality"),
         _ => ("audit", "/evidence/audit"),
     }
 }
@@ -825,7 +853,7 @@ pub(super) fn apply_plan_to_bundle(
         .results
         .iter()
         // That an asked agent recorded nothing is an answer too.
-        .filter(|r| (r.before_records || r.total.is_some_and(|t| t > 0 || !r.agent.is_empty())) && r.source != "me" && r.source != "attachment")
+        .filter(|r| (r.before_records || r.total.is_some_and(|t| t > 0 || !r.agent.is_empty())) && !["me", "attachment", super::screen_text::SOURCE].contains(&r.source.as_str()))
         .enumerate()
         .map(|(i, r)| {
             let (panel, path) = source_screen(&r.source);
@@ -1041,6 +1069,22 @@ mod tests {
         assert_eq!(v_in.expected_language_en, Some(false));
         assert_eq!(context["allowed_identifiers"], json!(["vm-a", "vm-b"]));
         assert!(!v_in.causal_evidence_present, "a list of machines proves no cause");
+    }
+
+    #[test]
+    fn an_opened_item_waits_for_azure_only_when_its_main_record_is_old() {
+        let record = |source: &str, observed_at: &str| LookupResult {
+            source: source.into(), total: Some(1), observed_at: observed_at.into(), ..LookupResult::default()
+        };
+        let lookup = |source: &str| EvidenceLookup { source: source.into(), ..EvidenceLookup::default() };
+        let mut planned = PlannedEvidence::unread();
+        assert!(reads_nothing(&EvidencePlan { intent: "answer".into(), ..EvidencePlan::default() }));
+        planned.plan.lookups = vec![lookup("alert"), lookup("change")];
+        assert!(!reads_nothing(&planned.plan));
+        planned.results = vec![record("alert", ""), record("change", "2026-01-01T00:00:00Z")];
+        assert!(!needs_a_look(&planned, true) && needs_a_look(&planned, false));
+        planned.plan.lookups.reverse();
+        assert!(needs_a_look(&planned, true));
     }
 
     #[test]

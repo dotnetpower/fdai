@@ -20,7 +20,8 @@ pub(super) async fn findings(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRe
         let list = sql_list(&lookup.names);
         condition.push_str(&format!(
             " AND (lower(f.rule_id) IN ({list}) OR regexp_replace(lower(f.resource_ref), '^.*/', '') IN ({list}) \
-              OR lower(f.details->>'resource_name') IN ({list}))"
+              OR lower(f.details->>'resource_name') IN ({list}) \
+              OR EXISTS (SELECT 1 FROM jsonb_array_elements_text(CASE jsonb_typeof(f.details->'cve_ids') WHEN 'array' THEN f.details->'cve_ids' ELSE '[]' END) c(id) WHERE lower(c.id) IN ({list})))"
         ));
     }
     if !lookup.resource_groups.is_empty() {

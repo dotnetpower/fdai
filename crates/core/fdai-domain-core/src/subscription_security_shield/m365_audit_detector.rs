@@ -68,6 +68,8 @@ pub struct M365AuditRecord {
     pub secret_key_id: String,
     pub target_display_name: String,
     pub modified_properties_summary: String,
+    /// Names and identifiers of everything the change touched, in lower case.
+    pub target_names: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -152,6 +154,47 @@ pub fn is_m365_audit_headers(headers: &[String]) -> bool {
         }
     }
     (has_audit_data && hits >= 3) || hits >= 5 || (la_audit_strong >= 2) || (la_audit_strong >= 1 && hits >= 1)
+}
+
+/// A change that Entra ID refused. Nothing was changed, so it is no finding about the new state.
+#[must_use]
+pub fn is_failed_directory_change(rec: &M365AuditRecord) -> bool {
+    matches!(
+        rec.result_status.trim().to_ascii_lowercase().as_str(),
+        "failure" | "failed" | "fail" | "false" | "timeout" | "error"
+    ) && !rec.operation.to_ascii_lowercase().contains("login")
+}
+
+/// A role switched on for some hours through Privileged Identity Management.
+#[must_use]
+pub fn is_role_activation(op: &str) -> bool {
+    op.contains("pim activation")
+}
+
+/// Privileged Identity Management writes a second row, by `MS-PIM`, for a change it already reported.
+/// An application that only calls itself so has no such report next to its row.
+fn is_pim_echo(rec: &M365AuditRecord, op: &str, pim_times: &[i64]) -> bool {
+    op == "add member to role"
+        && rec.actor.trim().eq_ignore_ascii_case("ms-pim")
+        && pim_times.iter().any(|t| (t - rec.timestamp_ms).abs() <= 15 * 60 * 1_000)
+}
+
+/// Rows that need no finding of their own: refused changes, role activations and their echo.
+#[must_use]
+pub fn quiet_directory_rows(records: &[M365AuditRecord]) -> Vec<bool> {
+    let norm = super::account_creation_burst::normalize_entra_operation_name;
+    let pim_times: Vec<i64> = records
+        .iter()
+        .filter(|r| norm(&r.operation).contains("pim"))
+        .map(|r| r.timestamp_ms)
+        .collect();
+    records
+        .iter()
+        .map(|r| {
+            let op = norm(&r.operation);
+            is_failed_directory_change(r) || is_role_activation(&op) || is_pim_echo(r, &op, &pim_times)
+        })
+        .collect()
 }
 
 #[must_use]
@@ -392,6 +435,13 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
         .and_then(parse_maybe_json_value);
     if let Some(targets) = parsed_targets.as_ref().and_then(Value::as_array) {
         for tgt in targets {
+            for k in ["id", "ID", "userPrincipalName", "displayName"] {
+                if let Some(n) = tgt.get(k).and_then(Value::as_str).map(|s| s.trim().to_ascii_lowercase()) {
+                    if !n.is_empty() && rec.target_names.len() < 12 && !rec.target_names.contains(&n) {
+                        rec.target_names.push(n);
+                    }
+                }
+            }
             if rec.target_app_id.is_empty() {
                 if let Some(id) = tgt
                     .get("ID")
@@ -404,13 +454,11 @@ fn enrich_record_from_audit_json(rec: &mut M365AuditRecord, ad: &Value, default_
                 }
             }
             if rec.target_user_or_object.is_empty() {
-                if let Some(lbl) = tgt
-                    .get("userPrincipalName")
-                    .or_else(|| tgt.get("displayName"))
-                    .or_else(|| tgt.get("id"))
-                    .and_then(Value::as_str)
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                // Graph fills the columns that do not apply with an empty text.
+                if let Some(lbl) = ["userPrincipalName", "displayName", "id"]
+                    .iter()
+                    .filter_map(|k| tgt.get(*k).and_then(Value::as_str).map(str::trim))
+                    .find(|s| !s.is_empty())
                 {
                     rec.target_user_or_object = lbl.to_string();
                 }
@@ -967,11 +1015,15 @@ pub fn evaluate_m365_audit_records(
     let mut delete_user_ts_by_actor: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let mut restore_user_ts_by_actor: BTreeMap<String, Vec<i64>> = BTreeMap::new();
     let mut app_mutation_by_actor: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    let quiet = quiet_directory_rows(records);
 
     for (idx, rec) in records.iter().enumerate() {
         let eid = rec.event_id.trim();
         if !eid.is_empty() && !seen_event_ids.insert(eid) {
             summary.duplicate_rows_skipped += 1;
+            continue;
+        }
+        if quiet[idx] {
             continue;
         }
         let ts = if rec.timestamp_ms > 0 {
@@ -999,6 +1051,7 @@ pub fn evaluate_m365_audit_records(
             || op_clean.contains("add service principal password")
             || op_clean.contains("add key credential")
             || op_clean.contains("add federated identity credential");
+        let is_app_cred = is_app_cred && !rec.is_secret_removal;
         if is_app_cred {
             summary.entra_persistence_events += 1;
             if dedup_events.insert((actor_label.to_string(), format!("app-cred:{op_clean}"))) {
@@ -1059,7 +1112,7 @@ pub fn evaluate_m365_audit_records(
                 || rec.modified_properties_summary.to_ascii_lowercase().contains("global administrator")
                 || rec.target_hint.to_ascii_lowercase().contains("privileged role");
             if is_pim_permanent_active {
-                if dedup_events.insert((actor_label.to_string(), format!("pim-perm:{}:{}", rec.target_hint, idx / 8))) {
+                if dedup_events.insert((actor_label.to_string(), format!("pim-perm:{}", rec.target_hint))) {
                     signals.push(SecurityActivitySignal {
                         signal_id: format!("entra-pim-permanent-role-{idx}-{ts}"),
                         event_time_ms: ts,
@@ -1127,7 +1180,9 @@ pub fn evaluate_m365_audit_records(
         }
 
         // Entra MFA / authentication method deletion (including platform & passwordless credentials)
-        let is_mfa_delete = op_clean.contains("deleted security info")
+        let is_own_method = op_clean.starts_with("user deleted")
+            || (!actor_low.is_empty() && rec.target_user_or_object.trim().eq_ignore_ascii_case(&actor_low));
+        let is_mfa_delete = !is_own_method && op_clean.contains("deleted security info")
             || op_clean.contains("delete platform credential")
             || op_clean.contains("delete passwordless")
             || op_clean.contains("delete authentication method")
@@ -1141,7 +1196,9 @@ pub fn evaluate_m365_audit_records(
                     actor_id: actor_label.to_string(),
                     target_node_id: String::from("entra:auth-methods"),
                     kind: ActivitySignalKind::StealthPersistenceMutated,
-                    anomaly_score_x100: 595,
+                    // One removal is a help desk's daily work and is only recorded; many of them, or one by
+                    // a suspicious account, are findings of their own.
+                    anomaly_score_x100: 480,
                     detail: format!(
                         "Entra MFA / authentication method deleted (`{}`, target=`{}`)",
                         rec.operation, rec.target_hint

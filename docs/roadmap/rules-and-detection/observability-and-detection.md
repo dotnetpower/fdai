@@ -128,6 +128,38 @@ An alert ends when its subject is over, not when somebody has read it:
 An alert that a person promoted to an incident stays, because the incident ends on its own evidence. Alerts about a single moment,
 such as an operation in the Azure Activity Log, have no later state and stay open until a person handles them.
 
+### Attacks on accounts
+
+FDAI reads the sign-ins of people, applications and managed identities, the directory changes and the risk events of Microsoft
+Entra ID. It judges each record, and it also compares it with the seven days before and with the changes around it.
+
+| What is found | Examples |
+|---|---|
+| Entry | Guessed passwords, also spread over many addresses; password-only sign-ins by scripts, old mail protocols or through another tenant; device codes; a sign-in from an address that a policy blocks |
+| Stolen application access | A secret tried in several applications, or used from a new address |
+| A way back in | A sign-in method, app secret, consent, guest, account or device added after a suspicious sign-in; a new owner who adds a secret; a changed domain federation |
+| Privilege and covering up | A standing administrator role; weaker sign-in policies; a user risk dismissed before the password was reset; sign-in methods of many users removed |
+| Return | A sign-in in the attacker's way after the password was reset, the sessions were ended or the account was blocked |
+
+Three rules keep the alerts few:
+
+- **One attack, one incident:** steps that share an account, an address or an application are joined and told in the order in
+  which they happened. The incident alert is critical and comes again only when the attack grew.
+- **One alert for each account and rule in 24 hours:** guessing that reaches many accounts counts as one attack on the tenant,
+  with one alert in six hours.
+- **Daily work stays quiet:** refused changes, role activations for a limited time, the directory synchronization, a password reset
+  by the help desk and automation that comes from the same address every day raise no alert.
+
+The alerts belong to the rule `AP-12`, so its switch turns them off. FDAI can only judge what it can read:
+
+| Source | Needed for | Prerequisite |
+|---|---|---|
+| Sign-in and directory logs | Every rule above | Entra ID P1 and `AuditLog.Read.All`, or diagnostic settings that send the logs to the workspace |
+| Non-interactive and service principal sign-ins | Stolen application access, scripts, return with an old session | The same; both log categories must be switched on |
+| Risk events and risk state | Signs that only Microsoft can see, such as leaked passwords | Entra ID P2 and `IdentityRiskEvent.Read.All` |
+| Named locations and Conditional Access policies | Changes from outside the company network, sign-ins from blocked addresses | `Policy.Read.All`, and trusted locations defined in Entra ID |
+| Microsoft 365 audit log | Mailbox rules and mailbox access | The Microsoft 365 connector of the workspace |
+
 ## 3. Predictive / Forecasting
 
 A forecast is a straight line through the hourly values. It counts only when the line explains at least 60% of the variation and

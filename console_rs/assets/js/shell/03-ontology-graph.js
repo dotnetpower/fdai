@@ -212,6 +212,7 @@
         display_title: currentPanelTitle || activeDomainLabel || "",
         raw_reason: `${activeDomainLabel || ""} · ${currentPanelTitle || ""}`,
       };
+      window.fdaiScreenText.keep(true);
       window.__fdaiPendingPrefillFocus = screenFc;
       window.__fdaiPendingPrefillText = screenPrompt;
       if (typeof setChatFocusIndicator === "function") setChatFocusIndicator(screenFc);

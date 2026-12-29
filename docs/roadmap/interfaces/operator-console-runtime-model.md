@@ -93,6 +93,20 @@ through the tier that the person selects.
   before they reach the model.
 - **Claim that an action is safe or allowed.** Forseti and the approval path decide that.
 
+#### What the operator sees
+
+A question often comes from a detail panel, and each screen builds its panel from its own data. The browser
+therefore sends the text of that panel with the question
+(`console_rs/assets/js/shell/02c-screen-text.js`), instead of one more lookup for each screen:
+
+- **Which text:** The first question from an item carries the panel of that item. A later question of the same
+  conversation carries that text and the start of the open screen. A new conversation starts without the item.
+  Values in input fields are never sent, and secrets are removed on the server.
+- **How it counts:** The text of an item is always one of the records for the answer. The text of the open screen
+  is used only when the plan chooses the source `screen`. An answer says that the screen shows these values. When
+  a record that was read for the question differs, the record counts and the answer gives both.
+- **Limits:** A text over the limit is cut, and the answer is told that the screen shows more.
+
 #### Looking into Azure for one question
 
 The stored records answer how many, which, and in which state. They don't answer why something fails, whether a

@@ -194,6 +194,7 @@
     const triggerNewChat = () => {
       window.__fdaiPendingPrefillFocus = null;
       window.__fdaiPendingPrefillText = "";
+      window.fdaiScreenText.forget();
       if (typeof setChatFocusIndicator === "function") setChatFocusIndicator(null);
       liveChatActiveId = `conv-${Date.now()}`;
       renderActiveThread(null);
@@ -428,6 +429,7 @@
     const busy = document.getElementById("chatBusyControls");
     if (!inner) return;
     const focusContext = sanitizeClientFocusContext(extraOpts && typeof extraOpts.focusContext === "object" ? extraOpts.focusContext : null);
+    const screenText = extraOpts && "screenText" in extraOpts ? extraOpts.screenText : window.fdaiScreenText.take();
     if (extraOpts && extraOpts.freshSession) {
       liveChatActiveId = `conv-${Date.now()}`;
       inner.innerHTML = "";
@@ -445,7 +447,7 @@
     if (!(window.fdaiChatEngine && typeof window.fdaiChatEngine.streamTurn === "function") && !(extraOpts && extraOpts._chatEngineRetry)) {
       ensureChatEngineLoaded().then((ok) => {
         if (ok) {
-          appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true, attachment: { names: attachedFiles, file: attachedFileObj } }));
+          appendUserAndAgentTurn(text, Object.assign({}, extraOpts || {}, { _chatEngineRetry: true, screenText, attachment: { names: attachedFiles, file: attachedFileObj } }));
         }
       });
       return;
@@ -455,7 +457,7 @@
       const busyModeVal = busySel ? busySel.value : "queue";
       if (isBusy && shellStreamAbortController) {
         if (busyModeVal === "queue") {
-          shellPromptQueue.push({ text, focusContext, attachment: { names: attachedFiles, file: attachedFileObj } });
+          shellPromptQueue.push({ text, focusContext, screenText, attachment: { names: attachedFiles, file: attachedFileObj } });
           showToast(`질문을 예약했습니다 (${shellPromptQueue.length}건 대기 중).`);
           return;
         }
@@ -489,6 +491,7 @@
           attachments: attachedFiles,
           attachmentFile: attachedFileObj,
           focusContext,
+          screenText,
           includeVisuals: window.fdaiChatVisuals
             ? window.fdaiChatVisuals.isEnabled(chatFullscreen ? "fullscreen" : "sidebar")
             : chatFullscreen,
@@ -515,7 +518,7 @@
               if (nextItem) {
                 const nextText = typeof nextItem === "string" ? nextItem : nextItem.text;
                 const nextFocus = typeof nextItem === "object" ? nextItem.focusContext : null;
-                if (nextText) window.setTimeout(() => appendUserAndAgentTurn(nextText, { focusContext: nextFocus, attachment: nextItem.attachment }), 60);
+                if (nextText) window.setTimeout(() => appendUserAndAgentTurn(nextText, { focusContext: nextFocus, screenText: nextItem.screenText, attachment: nextItem.attachment }), 60);
               }
             }
           }
@@ -556,6 +559,7 @@
           : "active-scope",
         context: chatScreenContext(),
         focus_context: focusContext || undefined,
+        screen_text: screenText || undefined,
         asked_agents: window.fdaiAgentMentions.inText(text),
         mode: chatMode,
         tier: chatTier,

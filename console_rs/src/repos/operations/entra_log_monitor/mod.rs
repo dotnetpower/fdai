@@ -13,8 +13,10 @@ use crate::db::{cell_str, DbHandle};
 use fdai_adapter_cloud::KeylessAzureAdapter;
 use fdai_contracts::subscription_security::ActivitySignalKind;
 use fdai_domain_core::subscription_security_shield::{
-    classify_entra_error_code, evaluate_entra_signin_records, parse_entra_signin_record_from_json,
-    parse_iso8601_utc_ms, EntraSignInErrorClass, EntraSignInRecord,
+    classify_entra_error_code, evaluate_entra_signin_records, evaluate_m365_audit_records,
+    identity_story_ko, parse_entra_signin_record_from_json, parse_iso8601_utc_ms,
+    parse_m365_audit_record_from_json, quiet_directory_rows, EntraSignInErrorClass,
+    DailyWork, EntraSignInRecord, IdentityContext, IdentityHistory, M365AuditRecord,
 };
 use fdai_http_runtime::format_utc_rfc3339_now;
 use fdai_http_runtime::http_body_util::{BodyExt as _, Full, Limited};
@@ -43,6 +45,13 @@ const GRAPH_SIGNINS_URL: &str = "https://graph.microsoft.com/v1.0/auditLogs/sign
 const GRAPH_BETA_SIGNINS_URL: &str = "https://graph.microsoft.com/beta/auditLogs/signIns?$top=200";
 const GRAPH_DIRECTORY_AUDITS_URL: &str =
     "https://graph.microsoft.com/v1.0/auditLogs/directoryAudits?$top=200";
+const GRAPH_NAMED_LOCATIONS_URL: &str =
+    "https://graph.microsoft.com/v1.0/identity/conditionalAccess/namedLocations?$top=200";
+const GRAPH_ACCESS_POLICIES_URL: &str =
+    "https://graph.microsoft.com/v1.0/identity/conditionalAccess/policies?$top=200";
+/// A week of sign-ins of a large tenant is a bigger and slower answer than one Graph page.
+const WORKSPACE_TIMEOUT_SECS: u64 = 30;
+const MAX_WORKSPACE_BODY_BYTES: usize = 24 * 1024 * 1024;
 const LOG_ANALYTICS_RESOURCE: &str = "https://api.loganalytics.io";
 
 fn window_duration_ms(window: &str) -> i64 {
@@ -507,6 +516,57 @@ async fn fetch_graph_paginated(initial_url: &str, bearer: &str) -> SurfaceCollec
     }
 }
 
+/// The rows of the Entra ID tables of a workspace, every column as text. The tables disagree about types (a
+/// location is an object in one and a text in the other), and a union of different types renames or
+/// empties the columns, so each table is brought into the same shape first. Unusual sign-ins come first
+/// when a large tenant has more rows than are read, and of those the ones that worked.
+fn workspace_query(ago: &str) -> String {
+    const COLUMNS: [&str; 30] = [
+        "Id", "ServicePrincipalId", "ServicePrincipalName", "ServicePrincipalCredentialKeyId", "IPAddress", "ResultType",
+        "ConditionalAccessStatus", "RiskLevelDuringSignIn", "RiskState", "RiskDetail", "RiskEventTypes_V2", "Location",
+        "LocationDetails", "DeviceDetail", "AuthenticationProtocol", "AuthenticationRequirement", "UserAgent",
+        "AppDisplayName", "AppId", "ResourceDisplayName", "ResourceTenantId", "HomeTenantId", "CrossTenantAccessType",
+        "ClientAppUsed", "OperationName", "LoggedByService", "Result", "InitiatedBy", "TargetResources", "AdditionalDetails",
+    ];
+    const UNUSUAL: &str = "extend Unusual=iff(ResultType == '0', 2, 1) * toint(ResultType != '0' or AuthenticationProtocol in~ ('ropc', 'deviceCode') \
+        or RiskState =~ 'atRisk' or not(UserAgent startswith 'Mozilla/5.0 (')) \
+        | order by Unusual desc, TimeGenerated desc";
+    let columns: String = COLUMNS.iter().map(|c| format!(", {c}=tostring(column_ifexists('{c}', ''))")).collect();
+    let tables: Vec<String> = [
+        ("SigninLogs", UNUSUAL, 2500),
+        ("AADNonInteractiveUserSignInLogs", UNUSUAL, 1000),
+        ("AADServicePrincipalSignInLogs", "order by TimeGenerated desc", 1500),
+        ("AADManagedIdentitySignInLogs", "order by TimeGenerated desc", 250),
+        ("AuditLogs", "order by TimeGenerated desc", 2000),
+    ]
+    .iter()
+    .map(|(table, order, rows)| {
+        let away = if *order == UNUSUAL { " | project-away Unusual" } else { "" };
+        format!(
+            "({table} | where TimeGenerated > ago({ago}) \
+             | project TimeGenerated, Type='{table}', UserName=tostring(column_ifexists('UserPrincipalName', '')){columns} \
+             | {order} | take {rows}{away})"
+        )
+    })
+    .collect();
+    format!(
+        "union isfuzzy=true {} \
+         | extend UserPrincipalName=case(isnotempty(UserName), UserName, isnotempty(ServicePrincipalName), ServicePrincipalName, AppId) \
+         | project-away UserName | order by TimeGenerated desc",
+        tables.join(", ")
+    )
+}
+
+/// Which addresses the tenant trusts and which its policies block. Without the permission to read
+/// policies the checks that need it stay silent.
+async fn read_identity_context(bearer: &str) -> IdentityContext {
+    let (locations, policies) = tokio::join!(
+        fetch_graph_paginated(GRAPH_NAMED_LOCATIONS_URL, bearer),
+        fetch_graph_paginated(GRAPH_ACCESS_POLICIES_URL, bearer),
+    );
+    IdentityContext::from_graph(&locations.records, &policies.records)
+}
+
 async fn query_log_analytics_entra(
     adapter: &KeylessAzureAdapter,
     workspace_id: &str,
@@ -534,46 +594,7 @@ async fn query_log_analytics_entra(
         "https://api.loganalytics.io/v1/workspaces/{}/query",
         workspace_id.trim()
     );
-    let ago = window_kql_ago(window);
-    let kql = format!(
-        "let _signin = SigninLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 2500; \
-         let _nonint = AADNonInteractiveUserSignInLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 500; \
-         let _sp = AADServicePrincipalSignInLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 1500; \
-         let _mi = AADManagedIdentitySignInLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 250; \
-         let _audit = AuditLogs | where TimeGenerated > ago({ago}) | order by TimeGenerated desc | take 1250; \
-         union isfuzzy=true _signin, _nonint, _sp, _mi, _audit \
-         | project TimeGenerated, Type, \
-           Id=coalesce(column_ifexists('Id', ''), ''), \
-           UserPrincipalName=coalesce(column_ifexists('UserPrincipalName', ''), column_ifexists('ServicePrincipalName', ''), column_ifexists('AppId', ''), ''), \
-           ServicePrincipalId=coalesce(column_ifexists('ServicePrincipalId', ''), ''), \
-           ServicePrincipalName=coalesce(column_ifexists('ServicePrincipalName', ''), ''), \
-           ServicePrincipalCredentialKeyId=coalesce(column_ifexists('ServicePrincipalCredentialKeyId', ''), ''), \
-           IPAddress=coalesce(column_ifexists('IPAddress', ''), ''), \
-           ResultType=coalesce(tostring(column_ifexists('ResultType', '')), ''), \
-           ConditionalAccessStatus=coalesce(column_ifexists('ConditionalAccessStatus', ''), ''), \
-           RiskLevelDuringSignIn=coalesce(column_ifexists('RiskLevelDuringSignIn', ''), column_ifexists('RiskLevelAggregated', ''), ''), \
-           RiskState=coalesce(column_ifexists('RiskState', ''), ''), \
-           RiskDetail=coalesce(column_ifexists('RiskDetail', ''), ''), \
-           RiskEventTypes_V2=column_ifexists('RiskEventTypes_V2', dynamic(null)), \
-           LocationDetails=column_ifexists('LocationDetails', dynamic(null)), \
-           DeviceDetail=column_ifexists('DeviceDetail', dynamic(null)), \
-           AuthenticationProtocol=coalesce(column_ifexists('AuthenticationProtocol', ''), ''), \
-           AuthenticationRequirement=coalesce(column_ifexists('AuthenticationRequirement', ''), ''), \
-           UserAgent=coalesce(column_ifexists('UserAgent', ''), ''), \
-           AppDisplayName=coalesce(column_ifexists('AppDisplayName', ''), ''), \
-           AppId=coalesce(column_ifexists('AppId', ''), ''), \
-           ResourceDisplayName=coalesce(column_ifexists('ResourceDisplayName', ''), ''), \
-           ResourceTenantId=coalesce(column_ifexists('ResourceTenantId', ''), ''), \
-           HomeTenantId=coalesce(column_ifexists('HomeTenantId', ''), ''), \
-           CrossTenantAccessType=coalesce(column_ifexists('CrossTenantAccessType', ''), ''), \
-           ClientAppUsed=coalesce(column_ifexists('ClientAppUsed', ''), ''), \
-           OperationName=coalesce(column_ifexists('OperationName', ''), ''), \
-           LoggedByService=coalesce(column_ifexists('LoggedByService', ''), ''), \
-           InitiatedBy=column_ifexists('InitiatedBy', dynamic(null)), \
-           TargetResources=column_ifexists('TargetResources', dynamic(null)), \
-           AdditionalDetails=column_ifexists('AdditionalDetails', dynamic(null)) \
-         | order by TimeGenerated desc"
-    );
+    let kql = workspace_query(window_kql_ago(window));
     let body = json!({ "query": kql });
     let client = build_https_client();
     let Ok(req) = Request::builder()
@@ -592,7 +613,7 @@ async fn query_log_analytics_entra(
         };
     };
 
-    let resp = match tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), client.request(req)).await {
+    let resp = match tokio::time::timeout(Duration::from_secs(WORKSPACE_TIMEOUT_SECS), client.request(req)).await {
         Ok(Ok(r)) => r,
         _ => {
             return SurfaceCollectResult {
@@ -619,9 +640,9 @@ async fn query_log_analytics_entra(
         };
     }
 
-    let limited = Limited::new(resp.into_body(), MAX_HTTP_BODY_BYTES);
+    let limited = Limited::new(resp.into_body(), MAX_WORKSPACE_BODY_BYTES);
     let Ok(Ok(collected)) =
-        tokio::time::timeout(Duration::from_secs(HTTP_TIMEOUT_SECS), limited.collect()).await
+        tokio::time::timeout(Duration::from_secs(WORKSPACE_TIMEOUT_SECS), limited.collect()).await
     else {
         return SurfaceCollectResult {
             status: "unreachable",
@@ -736,6 +757,14 @@ fn severity_rank(sev: &str) -> u8 {
     }
 }
 
+/// Findings about directory changes that this screen shows from the records themselves.
+const AUDIT_FINDINGS: [&str; 11] = [
+    "entra-pim-permanent-role-", "entra-cross-tenant-policy-", "entra-ca-policy-", "entra-mfa-delete-",
+    "entra-account-compromised-confirmed-", "entra-risk-dismissal-burst-", "entra-mass-user-delete-",
+    "entra-mass-user-restore-", "entra-mass-app-mutation-", "entra-account-burst-",
+    "entra-distributed-account-burst-",
+];
+
 struct AnalysisEnvelopeMeta<'a> {
     window: &'a str,
     measurement_state: &'a str,
@@ -767,12 +796,34 @@ fn is_la_audit_row(row: &Value) -> bool {
     has_op && !has_result_type
 }
 
+#[cfg(test)]
 fn analyze_entra_payloads_with_key(
     signin_rows: &[Value],
     audit_rows: &[Value],
     la_rows: &[Value],
     meta: &AnalysisEnvelopeMeta<'_>,
     key: &hmac::Key,
+) -> Value {
+    analyze_entra_payloads(signin_rows, audit_rows, la_rows, meta, key, &IdentityContext::default())
+}
+
+/// Graph and the workspace hold the same records; the first of each id counts.
+fn once_per_id<'a>(rows: impl Iterator<Item = &'a Value>) -> Vec<&'a Value> {
+    let mut seen: BTreeSet<&str> = BTreeSet::new();
+    rows.filter(|r| {
+        let id = r.get("id").or_else(|| r.get("Id")).and_then(Value::as_str).unwrap_or("").trim();
+        id.is_empty() || seen.insert(id)
+    })
+    .collect()
+}
+
+fn analyze_entra_payloads(
+    signin_rows: &[Value],
+    audit_rows: &[Value],
+    la_rows: &[Value],
+    meta: &AnalysisEnvelopeMeta<'_>,
+    key: &hmac::Key,
+    identity: &IdentityContext,
 ) -> Value {
     let now_ms = meta.now_ms;
     let mut la_signin_rows: Vec<&Value> = Vec::new();
@@ -785,14 +836,26 @@ fn analyze_entra_payloads_with_key(
         }
     }
 
-    let mut all_signin_records: Vec<EntraSignInRecord> =
-        Vec::with_capacity(signin_rows.len() + la_signin_rows.len());
-    for row in signin_rows.iter().chain(la_signin_rows.iter().copied()) {
-        all_signin_records.push(parse_entra_signin_record_from_json(row, now_ms));
-    }
-    let all_audit_rows: Vec<&Value> = audit_rows.iter().chain(la_audit_rows.iter().copied()).collect();
+    let all_signin_records: Vec<EntraSignInRecord> =
+        once_per_id(signin_rows.iter().chain(la_signin_rows.iter().copied()))
+            .into_iter()
+            .map(|row| parse_entra_signin_record_from_json(row, now_ms))
+            .collect();
+    let all_audit_rows = once_per_id(audit_rows.iter().chain(la_audit_rows.iter().copied()));
+    let audit_records: Vec<M365AuditRecord> =
+        all_audit_rows.iter().map(|row| parse_m365_audit_record_from_json(row, now_ms)).collect();
+    // Refused changes, role activations and their echo are no findings.
+    let quiet = quiet_directory_rows(&audit_records);
+    let told_changes: Vec<M365AuditRecord> =
+        audit_records.iter().filter(|r| !r.operation.trim().is_empty()).cloned().collect();
 
-    let report = evaluate_entra_signin_records(&all_signin_records, now_ms);
+    // Findings of the single rules, then those that need the days before and the changes around them.
+    let mut findings = evaluate_entra_signin_records(&all_signin_records, now_ms).signals;
+    let m365_audit_report = evaluate_m365_audit_records(&told_changes, now_ms);
+    let mut history = IdentityHistory::default();
+    history.ingest(&all_signin_records, &audit_records, None, now_ms);
+    findings.extend(m365_audit_report.signals.iter().cloned());
+    history.refine(identity, &mut findings, now_ms, window_duration_ms(meta.window));
 
     let mut counts = AnalysisCounts {
         signins_evaluated: all_signin_records.len() as u64,
@@ -803,7 +866,7 @@ fn analyze_entra_payloads_with_key(
     let mut daily_map: BTreeMap<String, DailyBucket> = BTreeMap::new();
     let mut actor_map: BTreeMap<String, ActorAgg> = BTreeMap::new();
     let mut sp_track_map: BTreeMap<(String, String), SpSecretTrackerEntry> = BTreeMap::new();
-    let mut legacy_auth_buckets: BTreeMap<(String, String, bool), (u64, i64)> = BTreeMap::new();
+    let mut legacy_auth_buckets: BTreeMap<(String, String, bool), (u64, i64, bool)> = BTreeMap::new();
     let mut signals: Vec<NormalizedEntraSignal> = Vec::new();
 
     for rec in &all_signin_records {
@@ -875,7 +938,8 @@ fn analyze_entra_payloads_with_key(
             }
         }
 
-        if is_legacy_auth_record(rec) {
+        let daily = history.daily_work(rec);
+        if is_legacy_auth_record(rec) && daily != Some(DailyWork::DirectorySync) {
             let succeeded = rec.error_code.unwrap_or(0) == 0;
             if succeeded {
                 counts.legacy_auth_hits += 1;
@@ -885,15 +949,16 @@ fn analyze_entra_payloads_with_key(
             let ip_hmac = pseudonymize_with_key(key, "ip", &rec.ip_address);
             let entry = legacy_auth_buckets
                 .entry((actor_hmac, ip_hmac, succeeded))
-                .or_insert((0, ts));
+                .or_insert((0, ts, true));
             entry.0 += 1;
-            if ts > entry.1 {
+            if ts >= entry.1 {
                 entry.1 = ts;
+                entry.2 = daily.is_some();
             }
         }
     }
 
-    for ((actor_hmac, ip_hmac, succeeded), (attempts, last_ts)) in legacy_auth_buckets {
+    for ((actor_hmac, ip_hmac, succeeded), (attempts, last_ts, daily)) in legacy_auth_buckets {
         if succeeded {
             let (s_ko, s_en, a_ko, a_en) = signin_category_copy("legacy_auth", "high");
             let suffix_ko = if attempts > 1 {
@@ -912,7 +977,8 @@ fn analyze_entra_payloads_with_key(
                 timestamp_utc: unix_ms_to_utc_rfc3339(last_ts),
                 plane: "entra_signin",
                 category: "legacy_auth",
-                severity: "high",
+                // The same account from the same address every day: something to modernise, not an attack.
+                severity: if daily { "medium" } else { "high" },
                 mitre_technique: "T1078",
                 actor_hmac,
                 ip_hmac,
@@ -972,7 +1038,38 @@ fn analyze_entra_payloads_with_key(
     }
 
     // Convert domain-core sign-in detection signals into Zero-PII normalized signals
-    for (idx, sig) in report.signals.iter().enumerate() {
+    for (idx, sig) in findings.iter().enumerate() {
+        // Changes are listed below from their own records, old mail protocols above.
+        if sig.signal_id.starts_with("ual-") && classify_history_signal(&sig.signal_id).is_none()
+            || AUDIT_FINDINGS.iter().any(|p| sig.signal_id.starts_with(p))
+            || sig.signal_id.starts_with("entra-legacy-auth-success-")
+        {
+            continue;
+        }
+        if let Some((plane, category, mitre)) = classify_history_signal(&sig.signal_id) {
+            let ts = if sig.event_time_ms > 0 { sig.event_time_ms } else { now_ms };
+            let [ko, en, todo_ko, todo_en] = history_category_copy(category);
+            let story = |text: &str| mask_identities(key, &sig.actor_id, text);
+            let is_story = category == "account_attack";
+            daily_map.entry(unix_ms_to_utc_date(ts)).or_default().high_risk_events += 1;
+            let actor_hmac = pseudonymize_with_key(key, "actor", &sig.actor_id);
+            signals.push(NormalizedEntraSignal {
+                signal_id: format!("entra-{category}-{actor_hmac}-{ts}-{idx}"),
+                timestamp_ms: ts,
+                timestamp_utc: unix_ms_to_utc_rfc3339(ts),
+                plane,
+                category,
+                severity: severity_of_score(sig.anomaly_score_x100),
+                mitre_technique: mitre,
+                actor_hmac,
+                ip_hmac: String::from("ip_unknown"),
+                summary_ko: if is_story { format!("{ko} {}", story(&identity_story_ko(&sig.detail))) } else { String::from(ko) },
+                summary_en: if is_story { format!("{en} {}", story(&sig.detail)) } else { String::from(en) },
+                recommended_action_ko: String::from(todo_ko),
+                recommended_action_en: String::from(todo_en),
+            });
+            continue;
+        }
         let (category, severity, mitre) = classify_signin_signal_category(&sig.signal_id, sig.kind);
         let ts = if sig.event_time_ms > 0 {
             sig.event_time_ms
@@ -1022,7 +1119,15 @@ fn analyze_entra_payloads_with_key(
         let day = unix_ms_to_utc_date(ts);
         daily_map.entry(day.clone()).or_default().total_events += 1;
 
-        if let Some((sig, sp_track)) = classify_directory_audit_event(row, now_ms, key, idx) {
+        if quiet[idx] {
+            continue;
+        }
+        if let Some((mut sig, sp_track)) = classify_directory_audit_event(row, now_ms, key, idx) {
+            let rec = &audit_records[idx];
+            if sig.category == "app_credential_change" && history.is_own_new_app(&rec.actor, rec.timestamp_ms) {
+                // The first secret of an application its creator has just made is part of setting it up.
+                sig.severity = "medium";
+            }
             let bucket = daily_map.entry(day).or_default();
             bucket.audit_changes += 1;
             if matches!(sig.severity, "critical" | "high") {
@@ -1059,23 +1164,6 @@ fn analyze_entra_payloads_with_key(
     }
 
     // High-frequency account creation / privilege / credential & Entra governance burst detection over directory audits
-    let m365_audit_records: Vec<fdai_domain_core::subscription_security_shield::M365AuditRecord> =
-        all_audit_rows
-            .iter()
-            .copied()
-            .map(|row| {
-                fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(
-                    row,
-                    now_ms,
-                )
-            })
-            .filter(|rec| !rec.operation.trim().is_empty())
-            .collect();
-    let m365_audit_report =
-        fdai_domain_core::subscription_security_shield::evaluate_m365_audit_records(
-            &m365_audit_records,
-            now_ms,
-        );
     for sig in &m365_audit_report.signals {
         if sig.signal_id.starts_with("entra-risk-dismissal-burst-")
             || sig.signal_id.starts_with("entra-mass-user-delete-")
@@ -1094,7 +1182,7 @@ fn analyze_entra_payloads_with_key(
                 ("mass_app_mutation", "high", "T1098.001")
             };
             signals.push(NormalizedEntraSignal {
-                signal_id: format!("entra-audit-burst-{}-{b_ts}", sig.signal_id),
+                signal_id: format!("entra-audit-burst-{cat}-{actor_hmac}-{b_ts}"),
                 timestamp_ms: b_ts,
                 timestamp_utc: unix_ms_to_utc_rfc3339(b_ts),
                 plane: "entra_audit",
@@ -1103,8 +1191,8 @@ fn analyze_entra_payloads_with_key(
                 mitre_technique: mitre,
                 actor_hmac,
                 ip_hmac: String::from("n/a"),
-                summary_ko: format!("Entra 디렉터리 고위험 대량 조작/위험 해제 버스트 감지: {}", sig.detail),
-                summary_en: sig.detail.clone(),
+                summary_ko: format!("Entra 디렉터리 고위험 대량 조작/위험 해제 버스트 감지: {}", mask_identities(key, &sig.actor_id, &sig.detail)),
+                summary_en: mask_identities(key, &sig.actor_id, &sig.detail),
                 recommended_action_ko: String::from(
                     "수행 주체(관리자·앱) 승인 여부를 즉시 검증하고 침해 계정 위험 상태 및 디렉터리 변경 사항을 복구하세요.",
                 ),
@@ -1115,13 +1203,14 @@ fn analyze_entra_payloads_with_key(
         }
     }
     let acct_events = fdai_domain_core::subscription_security_shield::extract_account_creation_events_from_m365_audits(
-        &m365_audit_records,
+        &told_changes,
         now_ms,
     );
-    for burst in fdai_domain_core::subscription_security_shield::evaluate_account_creation_bursts(
+    let bursts = fdai_domain_core::subscription_security_shield::evaluate_account_creation_bursts(
         &acct_events,
         now_ms,
-    ) {
+    );
+    for (idx, burst) in bursts.into_iter().enumerate() {
         let b_ts = if burst.event_time_ms > 0 {
             burst.event_time_ms
         } else {
@@ -1134,7 +1223,7 @@ fn analyze_entra_payloads_with_key(
             "high"
         };
         signals.push(NormalizedEntraSignal {
-            signal_id: format!("entra-burst-{}-{}", burst.signal_id, b_ts),
+            signal_id: format!("entra-burst-{actor_hmac}-{b_ts}-{idx}"),
             timestamp_ms: b_ts,
             timestamp_utc: unix_ms_to_utc_rfc3339(b_ts),
             plane: "entra_audit",
@@ -1143,8 +1232,8 @@ fn analyze_entra_payloads_with_key(
             mitre_technique: "T1136.003",
             actor_hmac,
             ip_hmac: String::from("n/a"),
-            summary_ko: format!("고빈도 계정·권한·자격증명 대량 생성 공격 의심: {}", burst.detail),
-            summary_en: burst.detail,
+            summary_ko: format!("고빈도 계정·권한·자격증명 대량 생성 공격 의심: {}", mask_identities(key, &burst.actor_id, &burst.detail)),
+            summary_en: mask_identities(key, &burst.actor_id, &burst.detail),
             recommended_action_ko: String::from(
                 "행위자 세션을 즉시 철회하고 대량 생성된 계정·게스트·앱·역할 할당을 전수 회수하세요.",
             ),
@@ -1168,7 +1257,7 @@ fn analyze_entra_payloads_with_key(
             "mfa_fatigue" => counts.mfa_fatigue_hits += 1,
             "privileged_role_change" => counts.privileged_role_changes += 1,
             "app_credential_change" => counts.app_credential_changes += 1,
-            "ca_policy_change" => counts.ca_policy_changes += 1,
+            "ca_policy_change" | "domain_federation_change" => counts.ca_policy_changes += 1,
             "consent_grant_change" => counts.consent_grant_changes += 1,
             _ => {}
         }
@@ -1458,13 +1547,14 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
     let audit_url = format!("{GRAPH_DIRECTORY_AUDITS_URL}&$filter=activityDateTime%20ge%20{since_iso}");
 
     let graph_token = adapter.acquire_bearer_token(GRAPH_RESOURCE, None).await;
-    let (signins_res, audits_res, la_res) = match graph_token {
+    let (signins_res, audits_res, la_res, identity) = match graph_token {
         Ok(bearer) => {
-            let (v1_signins, beta_signins, audits, la) = tokio::join!(
+            let (v1_signins, beta_signins, audits, la, identity) = tokio::join!(
                 fetch_graph_paginated(&signin_url, &bearer),
                 fetch_graph_paginated(&beta_signin_url, &bearer),
                 fetch_graph_paginated(&audit_url, &bearer),
-                la_future
+                la_future,
+                read_identity_context(&bearer)
             );
             let mut merged = v1_signins;
             if beta_signins.status == "measured" || !beta_signins.records.is_empty() {
@@ -1483,7 +1573,7 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
                     }
                 }
             }
-            (merged, audits, la)
+            (merged, audits, la, identity)
         }
         Err(_) => {
             let la = la_future.await;
@@ -1497,7 +1587,7 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
                 records: Vec::new(),
                 reason: Some("graph_token_unavailable"),
             };
-            (signins, audits, la)
+            (signins, audits, la, IdentityContext::default())
         }
     };
 
@@ -1538,12 +1628,13 @@ async fn collect_and_persist_entra_snapshot(db: &DbHandle, window: &str) -> Valu
             la_status: la_res.status,
             now_ms,
         };
-        analyze_entra_payloads_with_key(
+        analyze_entra_payloads(
             &signins_res.records,
             &audits_res.records,
             &la_res.records,
             &meta,
             pseudonym_key(),
+            &identity,
         )
     };
 
@@ -1720,8 +1811,12 @@ pub async fn load_latest_entra_snapshot_value(db: &DbHandle, window: &str) -> Va
 
 
 mod classifiers;
+#[cfg(test)]
+mod identity_coverage_tests;
 use classifiers::{
-    classify_directory_audit_event, classify_signin_signal_category, signin_category_copy,
+    classify_directory_audit_event, classify_history_signal, classify_signin_signal_category,
+    history_category_copy, mask_identities, severity_of_score, signin_category_copy,
 };
+pub use classifiers::history_category_name;
 #[cfg(test)]
 mod sample_and_tests;

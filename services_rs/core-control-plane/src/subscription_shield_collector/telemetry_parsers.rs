@@ -1291,25 +1291,15 @@ pub fn parse_entra_signin_and_audit_logs(
             .or_else(|| row.get("errorCode"))
             .and_then(|v| v.as_i64().or_else(|| v.as_str().and_then(|s| s.trim().parse().ok())));
         let is_signin_success = error_code_opt == Some(0);
-        let res_low = row
-            .get("resourceDisplayName")
-            .or_else(|| row.get("appDisplayName"))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase();
         let ua_low = row
             .get("userAgent")
             .and_then(Value::as_str)
             .unwrap_or("")
             .to_ascii_lowercase();
+        // Later sign-ins of a browser session show one factor although MFA was done, so only tools count.
         let high_risk_single_factor = auth_req.contains("singlefactor")
             && is_signin_success
-            && (res_low.contains("azure")
-                || res_low.contains("graph")
-                || res_low.contains("openai")
-                || res_low.contains("cognitive")
-                || res_low.contains("management")
-                || ua_low.contains("python")
+            && (ua_low.contains("python")
                 || ua_low.contains("curl")
                 || ua_low.contains("powershell")
                 || ua_low.contains("azcli"));
@@ -1321,7 +1311,15 @@ pub fn parse_entra_signin_and_audit_logs(
             .iter()
             .any(|t| t == "anonymizedipaddress" || t == "anonymousipaddress");
 
-        let hit = if auth_proto.to_ascii_lowercase().contains("devicecode") {
+        let refused = matches!(
+            row.get("result").and_then(Value::as_str).unwrap_or("").trim().to_ascii_lowercase().as_str(),
+            "failure" | "failed" | "timeout"
+        );
+        let hit = if refused && !activity.is_empty() {
+            None
+        } else if auth_proto.to_ascii_lowercase().contains("devicecode")
+            && (is_signin_success || error_code_opt.is_none())
+        {
             Some((
                 ActivitySignalKind::RbacEscalation,
                 460_u32,
@@ -1351,18 +1349,16 @@ pub fn parse_entra_signin_and_audit_logs(
                 500_u32,
                 "Entra tenant federated domain modified (Golden SAML backdoor risk)",
             ))
-        } else if activity.contains("register device")
-            || activity.contains("legacygraphapi")
+        } else if activity.contains("legacygraphapi")
             || activity.contains("directory synchronization")
             || high_risk_single_factor
-            || activity.contains("consent to application")
             || activity.contains("reset user authentication method")
             || is_break_glass
         {
             Some((
                 ActivitySignalKind::RbacEscalation,
                 430_u32,
-                "High-risk Entra identity/device-reg/legacy-graph/singleFactor/OAuth/MFA/Break-Glass event",
+                "High-risk Entra identity/legacy-graph/singleFactor/MFA/Break-Glass event",
             ))
         } else {
             None
@@ -1370,7 +1366,7 @@ pub fn parse_entra_signin_and_audit_logs(
 
         if let Some((kind, score, msg)) = hit {
             signals.push(SecurityActivitySignal {
-                signal_id: format!("entra-{idx}-{ev_ts}"),
+                signal_id: format!("entra-{}{idx}-{ev_ts}", if high_risk_single_factor { "single-factor-" } else { "" }),
                 event_time_ms: ev_ts,
                 actor_id: String::from(user),
                 target_node_id: String::from("entra:tenant"),

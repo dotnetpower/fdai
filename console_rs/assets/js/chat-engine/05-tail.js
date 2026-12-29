@@ -275,6 +275,7 @@
       attachments: Array.isArray(p.attachments) ? p.attachments : [],
       include_visuals: p.includeVisuals !== undefined ? !!p.includeVisuals : readVisualsEnabled(),
       ...(p.focusContext && typeof p.focusContext === "object" ? { focus_context: p.focusContext } : {}),
+      ...(p.screenText && p.screenText.text ? { screen_text: p.screenText } : {}),
       ...(p.attachmentAnalysisToken ? { attachment_analysis_token: String(p.attachmentAnalysisToken) } : {}),
     };
 

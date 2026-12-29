@@ -1532,7 +1532,10 @@ pub(super) fn localize_category_label(raw: &str, locale: WorkbookLocale) -> Stri
         }
         ("impossible_travel", WorkbookLocale::Ko) => String::from("비정상 지역 이동 로그인"),
         ("impossible_travel", WorkbookLocale::En) => String::from("Impossible Travel Sign-in"),
-        _ => raw.to_string(),
+        (other, _) => match crate::repos::operations::entra_log_monitor::history_category_name(other) {
+            Some((ko, en, _)) => locale.pick(en, ko).to_string(),
+            None => raw.to_string(),
+        },
     }
 }
 
@@ -1555,6 +1558,9 @@ pub(super) fn infer_plane_from_category(cat: &str) -> String {
 
 pub(super) fn infer_severity_from_category(cat: &str) -> String {
     let l = cat.to_ascii_lowercase();
+    if let Some((_, _, severity)) = crate::repos::operations::entra_log_monitor::history_category_name(&l) {
+        return String::from(severity);
+    }
     if l.contains("privileged")
         || l.contains("killchain")
         || l.contains("critical")

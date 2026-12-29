@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use fdai_contracts::subscription_security::{ActivitySignalKind, SecurityActivitySignal};
-use fdai_http_runtime::serde_json::Value;
+use fdai_http_runtime::serde_json::{self, json, Value};
 
 use super::time_and_decode::{
     contains_ascii_token, normalize_telemetry_rows, str_field, ts_ms_field, u64_field,
@@ -16,7 +16,8 @@ use fdai_domain_core::identity_containment_engine::{
 };
 use fdai_domain_core::subscription_security_shield::{
     evaluate_entra_signin_csv, evaluate_entra_signin_records, evaluate_m365_audit_csv,
-    evaluate_threat_text, parse_entra_signin_record_from_json, EntraSignInRecord, ThreatSurface,
+    evaluate_threat_text, parse_entra_signin_record_from_json, parse_m365_audit_record_from_json, quiet_directory_rows,
+    EntraSignInRecord, ThreatSurface,
 };
 
 use super::{
@@ -244,14 +245,47 @@ pub fn parse_wave1_entra_posture_payload(
     out
 }
 
+/// Log Analytics returns nested columns as text and fills columns that belong to other tables with
+/// nothing. An empty `initiatedBy` would make every sign-in look like a directory change.
+fn unpack_entra_row(mut row: Value) -> Value {
+    if let Some(obj) = row.as_object_mut() {
+        for (from, to) in [
+            ("initiatedBy", "initiatedBy"),
+            ("InitiatedBy", "initiatedBy"),
+            ("targetResources", "targetResources"),
+            ("TargetResources", "targetResources"),
+            ("additionalDetails", "additionalDetails"),
+            ("AdditionalDetails", "additionalDetails"),
+        ] {
+            let value = match obj.remove(from) {
+                Some(Value::String(s)) => match serde_json::from_str::<Value>(s.trim()) {
+                    Ok(v) if v.is_object() || v.is_array() => v,
+                    _ if s.trim().is_empty() => continue,
+                    _ => Value::String(s),
+                },
+                Some(Value::Null) | None => continue,
+                Some(v) => v,
+            };
+            obj.entry(to).or_insert(value);
+        }
+    }
+    row
+}
+
 pub fn parse_entra_and_graph_agentic_logs(
     payload: &Value,
     default_ts_ms: i64,
 ) -> Vec<SecurityActivitySignal> {
-    let mut signals =
-        crate::subscription_shield_collector::parse_entra_signin_and_audit_logs(payload, default_ts_ms);
+    let rows: Vec<Value> = normalize_telemetry_rows(payload).into_iter().map(unpack_entra_row).collect();
+    let mut signals = crate::subscription_shield_collector::parse_entra_signin_and_audit_logs(
+        &json!({ "value": rows }),
+        default_ts_ms,
+    );
     signals.extend(parse_wave1_entra_posture_payload(payload, default_ts_ms));
-    let rows = normalize_telemetry_rows(payload);
+    // Refused changes, role activations and their echo need no finding of their own.
+    let quiet = quiet_directory_rows(
+        &rows.iter().map(|r| parse_m365_audit_record_from_json(r, default_ts_ms)).collect::<Vec<_>>(),
+    );
 
     let mut graph_recon_by_app: BTreeMap<String, usize> = BTreeMap::new();
     let mut signin_records: Vec<EntraSignInRecord> = Vec::with_capacity(rows.len());
@@ -332,12 +366,18 @@ pub fn parse_entra_and_graph_agentic_logs(
             let agg_mfa_challenges = u64_field(row, &["mfaChallengeCount", "mfa_challenge_count"]);
             let agg_revoked_secrets = u64_field(row, &["revokedSecretCount", "revoked_secret_count"]);
             let agg_succ_users = u64_field(row, &["distinctSuccessUsers", "distinct_success_users"]);
+            // How many of the accounts whose password failed got in from the same address. Older rows do
+            // not say; there any success counts.
+            let got_in = if row.get("compromisedUsers").is_some() {
+                u64_field(row, &["compromisedUsers"])
+            } else {
+                agg_succ_users
+            };
             if agg_distinct_failed >= 5 {
-                let is_nat = agg_succ_users >= 50
-                    && agg_succ_users >= agg_distinct_failed.saturating_mul(5)
-                    && agg_distinct_failed < 100;
+                // Where people get in as well as mistype sits an office, not an attacker.
+                let is_nat = agg_distinct_failed < 100 && agg_succ_users * 2 >= agg_distinct_failed;
                 if !is_nat {
-                    let (kind, score, prefix) = if agg_succ_users > 0 {
+                    let (kind, score, prefix) = if got_in > 0 {
                         (
                             ActivitySignalKind::RbacEscalation,
                             615_u32,
@@ -364,7 +404,7 @@ pub fn parse_entra_and_graph_agentic_logs(
                         kind,
                         anomaly_score_x100: score,
                         detail: format!(
-                            "{prefix} (distinct_failed_users={agg_distinct_failed}, cred_fails={agg_cred_fails}, mfa_challenges={agg_mfa_challenges}, distinct_succeeded_users={agg_succ_users})"
+                            "{prefix} (distinct_failed_users={agg_distinct_failed}, cred_fails={agg_cred_fails}, mfa_challenges={agg_mfa_challenges}, distinct_succeeded_users={agg_succ_users}, got_in_after_failing={got_in})"
                         ),
                     });
                 }
@@ -381,7 +421,7 @@ pub fn parse_entra_and_graph_agentic_logs(
                         "Log Analytics revoked/invalid Service Principal secret replay burst (7000215/7000216 count={agg_revoked_secrets}) from `{actor}`"
                     ),
                 });
-            } else if agg_mfa_challenges >= 3 && agg_distinct_failed < 5 {
+            } else if agg_mfa_challenges >= 3 && agg_distinct_failed < 5 && agg_succ_users == 0 {
                 signals.push(SecurityActivitySignal {
                     signal_id: format!("entra-la-mfa-challenge-burst-{actor}-{idx}-{ts}"),
                     event_time_ms: ts,
@@ -416,6 +456,10 @@ pub fn parse_entra_and_graph_agentic_logs(
                 anomaly_score_x100: 999,
                 detail: String::from("Entra deception canary/honeytoken identity accessed"),
             });
+            continue;
+        }
+
+        if quiet[idx] {
             continue;
         }
 
@@ -472,24 +516,18 @@ pub fn parse_entra_and_graph_agentic_logs(
             });
         }
 
+        // A help desk removes a sign-in method, hands out an access pass or closes a risk every day. The
+        // audit rules look at how many, for whom and by whom; here only the rules of the tenant count.
         let is_policy_or_mfa_tamper = activity_norm.contains("conditional access policy")
             || activity_norm.contains("named location")
             || activity_norm.contains("authorization policy")
+            || activity_norm.contains("authentication methods policy")
+            || activity_norm.contains("security defaults")
             || activity_norm.contains("cross-tenant")
             || activity_norm.contains("crosstenant")
             || activity_norm.contains("multitenantorg")
             || activity_norm.contains("multi-tenant organization")
-            || activity_norm.contains("b2b direct")
-            || activity_norm.contains("temporary access pass")
-            || activity_norm.contains("deleted security info")
-            || activity_norm.contains("delete platform credential")
-            || activity_norm.contains("delete passwordless")
-            || activity_norm.contains("delete authentication method")
-            || activity_norm.contains("disable strong authentication")
-            || activity_norm == "dismissuser"
-            || activity_norm.contains("dismiss user")
-            || activity_norm == "confirmaccountcompromised"
-            || activity_norm.contains("confirm user compromised");
+            || activity_norm.contains("b2b direct");
         if is_policy_or_mfa_tamper {
             signals.push(SecurityActivitySignal {
                 signal_id: format!("entra-policy-mfa-tamper-{idx}-{ts}"),
@@ -498,7 +536,7 @@ pub fn parse_entra_and_graph_agentic_logs(
                 target_node_id: String::from("entra:conditional-access"),
                 kind: ActivitySignalKind::PolicyAssignmentDeleted,
                 anomaly_score_x100: 575,
-                detail: format!("Entra Conditional Access / MFA / Cross-Tenant / TAP security change (`{activity_norm}`)"),
+                detail: format!("Entra Conditional Access / sign-in / cross-tenant policy change (`{activity_norm}`)"),
             });
         }
 
@@ -559,7 +597,8 @@ pub fn parse_entra_and_graph_agentic_logs(
             || row.get("initiatedBy").is_some()
             || row.get("InitiatedBy").is_some()
             || row.get("activityDateTime").is_some()
-            || (!activity_norm.is_empty()
+            || (source_table_low.is_empty()
+                && !activity_norm.is_empty()
                 && row.get("status").is_none()
                 && row.get("ResultType").is_none()
                 && row.get("errorCode").is_none()

@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::num::NonZeroU32;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::TcpStream;
 use tokio::sync::Mutex as TokioMutex;
 use tokio_rustls::TlsConnector;
@@ -242,6 +242,13 @@ enum PgStream {
     Tls(Box<BufReader<tokio_rustls::client::TlsStream<TcpStream>>>),
 }
 
+/// Sends the whole message. A TLS stream keeps the end of a large message in its own buffer until it
+/// is flushed, and the server then waits for the rest while the client waits for the answer.
+async fn send_all<W: AsyncWrite + Unpin>(writer: &mut W, buf: &[u8]) -> Result<(), String> {
+    writer.write_all(buf).await.map_err(|e| e.to_string())?;
+    writer.flush().await.map_err(|e| e.to_string())
+}
+
 impl PgStream {
     fn plain(tcp: TcpStream) -> Self {
         let _ = tcp.set_nodelay(true);
@@ -256,8 +263,8 @@ impl PgStream {
     async fn write_all(&mut self, buf: &[u8]) -> Result<(), String> {
         tokio::time::timeout(PG_IO_TIMEOUT, async {
             match self {
-                Self::Plain(s) => s.get_mut().write_all(buf).await.map_err(|e| e.to_string()),
-                Self::Tls(s) => s.get_mut().write_all(buf).await.map_err(|e| e.to_string()),
+                Self::Plain(s) => send_all(s.get_mut(), buf).await,
+                Self::Tls(s) => send_all(s.get_mut(), buf).await,
             }
         })
         .await
@@ -1064,6 +1071,22 @@ mod tests {
         }
         assert_eq!(pg_quote_literal("a'b\0c"), "'a''bc'");
         assert!(PgConnectionConfig::from_dsn("postgres://u:p@/db").is_err());
+    }
+
+    /// A writer that keeps what it gets until it is flushed, like a TLS stream with a large message.
+    #[tokio::test]
+    async fn a_message_is_sent_to_its_last_byte() -> Result<(), String> {
+        let (client, mut server) = tokio::io::duplex(1024 * 1024);
+        let mut writer = tokio::io::BufWriter::with_capacity(512 * 1024, client);
+        let message = vec![7_u8; 200_000];
+        send_all(&mut writer, &message).await?;
+        let mut got = vec![0_u8; message.len()];
+        tokio::time::timeout(std::time::Duration::from_secs(2), server.read_exact(&mut got))
+            .await
+            .map_err(|_| String::from("the end of the message was never sent"))?
+            .map_err(|e| e.to_string())?;
+        assert_eq!(got, message);
+        Ok(())
     }
 
     #[tokio::test]

@@ -3,7 +3,7 @@ use fdai_ports::EventBusConsumerPort;
 use rustls::pki_types::ServerName;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::{AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
 
@@ -15,12 +15,18 @@ const KAFKA_IO_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct KafkaBrokerConfig { pub broker_addr: String, pub client_id: String, pub dlq_topic: String, pub use_tls: bool }
 
+/// Sends the whole frame. A TLS stream keeps the end of a large frame in its own buffer until it is flushed.
+async fn send_all<W: AsyncWrite + Unpin>(writer: &mut W, buf: &[u8]) -> Result<(), String> {
+    writer.write_all(buf).await.map_err(|e| e.to_string())?;
+    writer.flush().await.map_err(|e| e.to_string())
+}
+
 enum KafkaStream { Plain(TcpStream), Tls(Box<tokio_rustls::client::TlsStream<TcpStream>>) }
 
 impl KafkaStream {
     async fn write_all(&mut self, buf: &[u8]) -> Result<(), String> {
         tokio::time::timeout(KAFKA_IO_TIMEOUT, async {
-            match self { Self::Plain(s) => s.write_all(buf).await.map_err(|e| e.to_string()), Self::Tls(s) => s.write_all(buf).await.map_err(|e| e.to_string()) }
+            match self { Self::Plain(s) => send_all(s, buf).await, Self::Tls(s) => send_all(s.as_mut(), buf).await }
         }).await.map_err(|_| String::from("kafka write timeout"))?
     }
     async fn read_exact(&mut self, buf: &mut [u8]) -> Result<(), String> {
@@ -684,6 +690,22 @@ impl EventBusConsumerPort for ManualCommitKafkaAdapter {
 mod tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    /// A writer that keeps what it gets until it is flushed, like a TLS stream with a large message.
+    #[tokio::test]
+    async fn a_message_is_sent_to_its_last_byte() -> Result<(), String> {
+        let (client, mut server) = tokio::io::duplex(1024 * 1024);
+        let mut writer = tokio::io::BufWriter::with_capacity(512 * 1024, client);
+        let message = vec![7_u8; 200_000];
+        send_all(&mut writer, &message).await?;
+        let mut got = vec![0_u8; message.len()];
+        tokio::time::timeout(std::time::Duration::from_secs(2), server.read_exact(&mut got))
+            .await
+            .map_err(|_| String::from("the end of the message was never sent"))?
+            .map_err(|e| e.to_string())?;
+        assert_eq!(got, message);
+        Ok(())
+    }
 
     #[tokio::test]
     async fn kafka_wire_client_roundtrips_api_versions_produce_and_fetch() -> Result<(), String> {

@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
+use crate::subscription_security_shield::account_alerts::{ALERT_SCORE, CRITICAL_SCORE};
 use std::collections::BTreeSet;
 
 use fdai_contracts::subscription_security::AttackPathSeverity;
@@ -897,11 +898,19 @@ pub fn evaluate_extended_controls(
     if !input.entra_signins.is_empty() {
         let report = evaluate_entra_signin_records(&input.entra_signins, input.now_ms);
         for sig in report.signals {
+            // A proven compromise, a grave sign, and a sign that needs others are not equally urgent.
+            let (priority, severity, channel) = if sig.anomaly_score_x100 >= CRITICAL_SCORE {
+                (MandatoryPriority::High, AttackPathSeverity::Critical, MandatoryNotificationChannel::TeamsSms)
+            } else if sig.anomaly_score_x100 >= ALERT_SCORE {
+                (MandatoryPriority::High, AttackPathSeverity::High, MandatoryNotificationChannel::TeamsSms)
+            } else {
+                (MandatoryPriority::Medium, AttackPathSeverity::Medium, MandatoryNotificationChannel::TeamsOnly)
+            };
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-01"),
-                priority: MandatoryPriority::High,
-                severity: AttackPathSeverity::Critical,
-                channel: MandatoryNotificationChannel::TeamsSms,
+                priority,
+                severity,
+                channel,
                 direct_azure_alert_sms: false,
                 status: MandatoryEvaluationStatus::Violated,
                 actor: sig.actor_id,
@@ -1570,5 +1579,29 @@ pub fn evaluate_extended_controls(
                 .push(format!("cost_review_pending={}", pending.join(",")));
         }
         out.push(finding);
+    }
+}
+
+#[cfg(test)]
+mod sign_in_severity_tests {
+    use super::*;
+    use crate::subscription_security_shield::EntraSignInRecord;
+
+    #[test]
+    fn a_sign_in_finding_is_as_urgent_as_what_it_proves() {
+        let now_ms = 1_773_132_000_000;
+        let refused = |i: i64| EntraSignInRecord {
+            timestamp_ms: now_ms - 600_000 + i * 10_000,
+            user_principal_name: format!("user{i}@contoso.example"),
+            ip_address: String::from("203.0.113.7"),
+            error_code: Some(50126),
+            ..EntraSignInRecord::default()
+        };
+        let input = MandatoryMonitoringInput { now_ms, entra_signins: (0..12).map(refused).collect(), ..MandatoryMonitoringInput::default() };
+        let mut out = Vec::new();
+        evaluate_extended_controls(&input, &MandatoryMonitoringPolicy::default(), &mut out);
+        let found: Vec<_> = out.iter().filter(|f| f.control_id == "fdai.mon.ex-01").collect();
+        assert!(!found.is_empty());
+        assert!(found.iter().all(|f| f.severity != AttackPathSeverity::Critical), "only failed attempts: {found:?}");
     }
 }

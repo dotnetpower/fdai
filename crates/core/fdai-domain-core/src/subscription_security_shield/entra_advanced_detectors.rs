@@ -36,6 +36,8 @@ pub const REVOKED_SECRET_RETRY_WINDOW_MS: i64 = 10 * 60 * 1_000;
 pub const DISTRIBUTED_SPRAY_WINDOW_MS: i64 = 60 * 60 * 1_000;
 pub const DISTRIBUTED_SPRAY_MIN_IPS: usize = 4;
 pub const DISTRIBUTED_SPRAY_MIN_USERS: usize = 6;
+pub const DISTRIBUTED_SPRAY_ANY_CLIENT_MIN_IPS: usize = 10;
+pub const DISTRIBUTED_SPRAY_ANY_CLIENT_MIN_USERS: usize = 20;
 
 fn has_ascii_word_token(hay: &str, token: &str) -> bool {
     let bytes = hay.as_bytes();
@@ -110,6 +112,18 @@ pub fn is_cross_tenant_signin(rec: &EntraSignInRecord) -> bool {
     }
     let xtype = rec.cross_tenant_access_type.trim().to_ascii_lowercase();
     !xtype.is_empty() && xtype != "none" && xtype != "unknownfuturevalue"
+}
+
+/// Entra Connect signs in with a password every few minutes to synchronise the directory.
+#[must_use]
+pub fn is_directory_sync_signin(rec: &EntraSignInRecord) -> bool {
+    let user = rec.user_principal_name.trim().to_ascii_lowercase();
+    let app = rec.app_display_name.trim().to_ascii_lowercase();
+    let res = rec.resource_display_name.trim().to_ascii_lowercase();
+    user.starts_with("sync_")
+        && (app.contains("active directory connect") || app.contains("entra connect") || app.contains("directory sync"))
+        && (res.is_empty() || res.contains("windows azure active directory") || res.contains("sync"))
+        && attack_ua_family(rec).is_none_or(|f| f == "EMPTY_1P")
 }
 
 #[must_use]
@@ -309,11 +323,11 @@ pub fn evaluate_entra_advanced_signals(
     summary: &mut EntraSignInDetectionSummary,
 ) -> Vec<SecurityActivitySignal> {
     let mut signals: Vec<SecurityActivitySignal> = Vec::new();
-    let mut mfa_blocks_by_user: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut mfa_blocks_by_user: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
     let mut ropc_success_by_user: BTreeMap<String, Vec<(i64, String, bool)>> = BTreeMap::new();
-    let mut single_factor_success_by_user: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    let mut single_factor_success_by_user: BTreeMap<String, Vec<(i64, String, String)>> = BTreeMap::new();
     let mut ip_success_events: BTreeMap<String, Vec<(i64, String, bool)>> = BTreeMap::new();
-    let mut user_client_events: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
+    let mut user_client_events: BTreeMap<String, Vec<(i64, String, String, bool)>> = BTreeMap::new();
     let mut sp_revoked_failures: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
     let mut sp_success_ips: BTreeMap<String, Vec<(i64, String)>> = BTreeMap::new();
 
@@ -345,6 +359,7 @@ pub fn evaluate_entra_advanced_signals(
     let mut proxy_pool_success_by_user: BTreeMap<String, Vec<(i64, String, String)>> = BTreeMap::new();
     let mut sp_ip_days: BTreeMap<(String, String), BTreeSet<i64>> = BTreeMap::new();
     let mut sp_ip_counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut sp_ip_last: BTreeMap<(String, String), i64> = BTreeMap::new();
     let mut sp_key_success_ips: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
     let mut sp_sweep_events: BTreeMap<&'static str, Vec<(i64, String, String)>> = BTreeMap::new();
     let mut sp_script_ip_apps: BTreeMap<String, (BTreeSet<String>, i64)> = BTreeMap::new();
@@ -370,6 +385,20 @@ pub fn evaluate_entra_advanced_signals(
         .filter(|(_, users)| users.len() >= NAT_PROXY_MIN_SUCCESS_USERS)
         .map(|(ip, _)| ip)
         .collect();
+
+    // Rows arrive newest first, so the blocks of the home tenant are collected before anything reads them.
+    for rec in records {
+        let blocked = matches!(
+            rec.error_code.map(classify_entra_error_code),
+            Some(EntraSignInErrorClass::MfaChallengeRequired | EntraSignInErrorClass::ConditionalAccessBlocked)
+        );
+        if blocked && !is_cross_tenant_signin(rec) && !rec.user_principal_name.trim().is_empty() {
+            home_tenant_blocks_by_user
+                .entry(rec.user_principal_name.trim().to_ascii_lowercase())
+                .or_default()
+                .push(if rec.timestamp_ms > 0 { rec.timestamp_ms } else { default_ts_ms });
+        }
+    }
 
     for (idx, rec) in records.iter().enumerate() {
         let ts = if rec.timestamp_ms > 0 {
@@ -427,6 +456,8 @@ pub fn evaluate_entra_advanced_signals(
                 .or_default()
                 .insert(day_bucket);
             *sp_ip_counts.entry((sp_actor.clone(), ip_key.clone())).or_insert(0) += 1;
+            let last = sp_ip_last.entry((sp_actor.clone(), ip_key.clone())).or_insert(ts);
+            *last = (*last).max(ts);
             if is_success && !rec.sp_credential_key_id.trim().is_empty() {
                 sp_key_success_ips
                     .entry((sp_actor.clone(), rec.sp_credential_key_id.trim().to_ascii_lowercase()))
@@ -490,13 +521,7 @@ pub fn evaluate_entra_advanced_signals(
         match err_class {
             EntraSignInErrorClass::MfaChallengeRequired => {
                 if !user_key.is_empty() {
-                    mfa_blocks_by_user.entry(user_key.clone()).or_default().push(ts);
-                    if !is_cross_tenant_signin(rec) {
-                        home_tenant_blocks_by_user
-                            .entry(user_key.clone())
-                            .or_default()
-                            .push(ts);
-                    }
+                    mfa_blocks_by_user.entry(user_key.clone()).or_default().push((ts, ip_key.clone()));
                     if !rec.country_or_region.trim().is_empty() {
                         mfa_geo_challenges_by_user
                             .entry(user_key.clone())
@@ -507,14 +532,6 @@ pub fn evaluate_entra_advanced_signals(
                                 rec.device_id.trim().to_ascii_lowercase(),
                             ));
                     }
-                }
-            }
-            EntraSignInErrorClass::ConditionalAccessBlocked => {
-                if !user_key.is_empty() && !is_cross_tenant_signin(rec) {
-                    home_tenant_blocks_by_user
-                        .entry(user_key.clone())
-                        .or_default()
-                        .push(ts);
                 }
             }
             EntraSignInErrorClass::InvalidClientSecret => {
@@ -529,18 +546,19 @@ pub fn evaluate_entra_advanced_signals(
                     .push((ts, ip_key.clone()));
             }
             EntraSignInErrorClass::Success => {
-                if !user_key.is_empty() && is_ropc_protocol(rec) {
+                if !user_key.is_empty() && is_ropc_protocol(rec) && !is_directory_sync_signin(rec) {
                     ropc_success_by_user.entry(user_key.clone()).or_default().push((
                         ts,
                         rec.app_display_name.clone(),
                         is_first_party_public_client(rec),
                     ));
                 }
-                if !user_key.is_empty() && is_single_factor_auth(rec) {
+                let on_managed_device = rec.is_managed == Some(true) || rec.is_compliant == Some(true);
+                if !user_key.is_empty() && is_single_factor_auth(rec) && !on_managed_device {
                     single_factor_success_by_user
                         .entry(user_key.clone())
                         .or_default()
-                        .push((ts, rec.app_display_name.clone()));
+                        .push((ts, rec.app_display_name.clone(), ip_key.clone()));
                 }
                 if !ip_key.is_empty() && is_human_upn {
                     let managed = rec.is_managed == Some(true) || rec.is_compliant == Some(true);
@@ -560,7 +578,7 @@ pub fn evaluate_entra_advanced_signals(
                                 managed,
                             });
                     }
-                    if !is_nat_ip && (ua_family.is_some() || is_ropc_protocol(rec)) {
+                    if !is_nat_ip && (ua_family.is_some() || is_ropc_protocol(rec)) && !is_directory_sync_signin(rec) {
                         proxy_pool_success_by_user
                             .entry(user_key.clone())
                             .or_default()
@@ -577,11 +595,15 @@ pub fn evaluate_entra_advanced_signals(
                     } else {
                         rec.client_app_used.trim().to_ascii_lowercase()
                     };
+                    let by_tool = is_ropc_protocol(rec)
+                        || ua_family.is_some()
+                        || client_tag.contains("cli")
+                        || client_tag.contains("powershell");
                     if !client_tag.is_empty() {
                         user_client_events
                             .entry(user_key.clone())
                             .or_default()
-                            .push((ts, client_tag));
+                            .push((ts, client_tag, ip_key.clone(), by_tool));
                     }
                 }
                 if !is_human_upn && !ip_key.is_empty() {
@@ -655,7 +677,8 @@ pub fn evaluate_entra_advanced_signals(
             && is_human_upn
             && is_cross_tenant_signin(rec)
             && is_ca_not_applied(rec)
-            && (is_ropc_protocol(rec) || is_single_factor_auth(rec))
+            // A guest who opens a partner site in the browser signs in with one factor there too.
+            && (is_ropc_protocol(rec) || (is_single_factor_auth(rec) && ua_family.is_some()))
             && dedup_xtenant_ropc.insert((
                 user_key.clone(),
                 rec.resource_tenant_id.trim().to_ascii_lowercase(),
@@ -664,7 +687,7 @@ pub fn evaluate_entra_advanced_signals(
             summary.cross_tenant_ropc_bypasses += 1;
             let has_home_block = home_tenant_blocks_by_user
                 .get(&user_key)
-                .is_some_and(|bs| bs.iter().any(|&b| (ts - b).abs() <= MFA_TO_ROPC_BYPASS_WINDOW_MS));
+                .is_some_and(|bs| bs.iter().any(|&b| (0..=MFA_TO_ROPC_BYPASS_WINDOW_MS).contains(&(ts - b))));
             let score = if has_home_block || ua_family.is_some() { 695 } else { 650 };
             signals.push(SecurityActivitySignal {
                 signal_id: format!("entra-xtenant-ropc-bypass-{user_key}-{ts}"),
@@ -751,7 +774,7 @@ pub fn evaluate_entra_advanced_signals(
             if let Some(blocks) = mfa_blocks {
                 if blocks
                     .iter()
-                    .any(|&b_ts| *r_ts >= b_ts && (*r_ts - b_ts) <= MFA_TO_ROPC_BYPASS_WINDOW_MS)
+                    .any(|(b_ts, _)| *r_ts >= *b_ts && (*r_ts - *b_ts) <= MFA_TO_ROPC_BYPASS_WINDOW_MS)
                 {
                     escalated_bypass = true;
                 }
@@ -797,10 +820,13 @@ pub fn evaluate_entra_advanced_signals(
             continue;
         }
         if let Some(sf_hits) = single_factor_success_by_user.get(user) {
-            if let Some((sf_ts, app_name)) = sf_hits.iter().find(|(sf_ts, _)| {
-                blocks
-                    .iter()
-                    .any(|&b_ts| *sf_ts > b_ts && (*sf_ts - b_ts) <= MFA_TO_ROPC_BYPASS_WINDOW_MS)
+            // After a passed MFA prompt the same place signs in with one factor all day long.
+            if let Some((sf_ts, app_name, _)) = sf_hits.iter().find(|(sf_ts, _, sf_ip)| {
+                blocks.iter().any(|(b_ts, b_ip)| {
+                    *sf_ts > *b_ts
+                        && (*sf_ts - *b_ts) <= MFA_TO_ROPC_BYPASS_WINDOW_MS
+                        && (b_ip != sf_ip || b_ip.is_empty())
+                })
             }) {
                 summary.ropc_bypass_events += 1;
                 signals.push(SecurityActivitySignal {
@@ -867,15 +893,19 @@ pub fn evaluate_entra_advanced_signals(
         if evs.len() < 2 {
             continue;
         }
-        let mut sorted: Vec<(i64, &str)> = evs.iter().map(|(t, c)| (*t, c.as_str())).collect();
-        sorted.sort_by_key(|(t, _)| *t);
+        let mut sorted: Vec<(i64, &str, &str, bool)> =
+            evs.iter().map(|(t, c, ip, tool)| (*t, c.as_str(), ip.as_str(), *tool)).collect();
+        sorted.sort_by_key(|(t, ..)| *t);
         let mut detected: Option<(i64, String, String)> = None;
         for i in 0..sorted.len() {
             for j in (i + 1)..sorted.len() {
                 if sorted[j].0.saturating_sub(sorted[i].0) > PARALLEL_CLIENT_WINDOW_MS {
                     break;
                 }
-                if sorted[i].1 != sorted[j].1 {
+                // Two office apps opening together at one place are a normal start of the day.
+                if sorted[i].1 != sorted[j].1
+                    && (sorted[i].2 != sorted[j].2 || sorted[i].3 || sorted[j].3)
+                {
                     detected = Some((
                         sorted[j].0,
                         sorted[i].1.to_string(),
@@ -1006,12 +1036,16 @@ pub fn evaluate_entra_advanced_signals(
                 novel_external_ips.push(ip.as_str());
             }
         }
-        if !baseline_ips.is_empty() && !novel_external_ips.is_empty() {
+        let last_of = |ip: &str| sp_ip_last.get(&(sp_actor.clone(), ip.to_string())).copied().unwrap_or(default_ts_ms);
+        let ev_ts = novel_external_ips.iter().map(|ip| last_of(ip)).max().unwrap_or(default_ts_ms);
+        // An application that changed its address on earlier days as well does so by design.
+        let rotating = novel_external_ips.iter().filter(|ip| ev_ts - last_of(ip) > 86_400_000).count() >= 3;
+        if !baseline_ips.is_empty() && !novel_external_ips.is_empty() && !rotating {
             summary.sp_key_reuse_compromises += 1;
             summary.sp_secret_replay_events += 1;
             signals.push(SecurityActivitySignal {
-                signal_id: format!("entra-sp-key-reuse-{sp_actor}-{key_id}-{default_ts_ms}"),
-                event_time_ms: default_ts_ms,
+                signal_id: format!("entra-sp-key-reuse-{sp_actor}-{key_id}-{ev_ts}"),
+                event_time_ms: ev_ts,
                 actor_id: sp_actor.clone(),
                 target_node_id: format!("entra:service-principal:{sp_actor}"),
                 kind: ActivitySignalKind::AnomalousOutboundExfiltration,
@@ -1136,7 +1170,10 @@ pub fn evaluate_entra_advanced_signals(
     }
 
     // Rule 8: Single-account residential proxy pool takeover (>=3 distinct non-NAT IPs with script UA or ROPC)
-    for (user, evs) in &proxy_pool_success_by_user {
+    for (user, all) in &proxy_pool_success_by_user {
+        let newest = all.iter().map(|(t, _, _)| *t).max().unwrap_or(default_ts_ms);
+        let evs: Vec<&(i64, String, String)> =
+            all.iter().filter(|(t, _, _)| newest - *t <= MFA_TO_ROPC_BYPASS_WINDOW_MS).collect();
         let ips: BTreeSet<&str> = evs.iter().map(|(_, ip, _)| ip.as_str()).collect();
         if ips.len() >= PROXY_POOL_TAKEOVER_MIN_IPS {
             let countries: BTreeSet<&str> = evs
@@ -1208,40 +1245,63 @@ pub fn evaluate_entra_advanced_signals(
 
     // Rule 7: Distributed / IP-rotated password spray wave (botnet / residential proxy spray),
     // excluding verified corporate NAT egress proxies (>= NAT_PROXY_MIN_SUCCESS_USERS distinct successful users).
-    let mut cred_fail_events: Vec<(i64, &str, &str)> = Vec::new();
+    // People who mistype their password and then get in from the same place are not part of a wave.
+    let mut ok_pairs: BTreeMap<(String, &str), i64> = BTreeMap::new();
+    for rec in records.iter().filter(|r| r.error_code == Some(0)) {
+        let last = ok_pairs
+            .entry((rec.user_principal_name.trim().to_ascii_lowercase(), rec.ip_address.trim()))
+            .or_insert(rec.timestamp_ms);
+        *last = (*last).max(rec.timestamp_ms);
+    }
+    let mut cred_fail_events: Vec<(i64, &str, &str, bool)> = Vec::new();
     for rec in records {
         if rec.error_code.map(classify_entra_error_code)
             == Some(EntraSignInErrorClass::CredentialOrLockout)
         {
             let user = rec.user_principal_name.trim();
             let ip = rec.ip_address.trim();
-            if !user.is_empty() && !ip.is_empty() && !nat_proxy_ips.contains(ip) {
-                let ts = if rec.timestamp_ms > 0 { rec.timestamp_ms } else { default_ts_ms };
-                cred_fail_events.push((ts, user, ip));
+            let ts = if rec.timestamp_ms > 0 { rec.timestamp_ms } else { default_ts_ms };
+            let got_in = ok_pairs.get(&(user.to_ascii_lowercase(), ip)).is_some_and(|ok| *ok >= ts);
+            if !user.is_empty() && !ip.is_empty() && !nat_proxy_ips.contains(ip) && !got_in {
+                let by_tool = rec.user_agent.trim().is_empty() || attack_ua_family(rec).is_some();
+                cred_fail_events.push((ts, user, ip, by_tool));
             }
         }
     }
     if cred_fail_events.len() >= DISTRIBUTED_SPRAY_MIN_USERS {
-        cred_fail_events.sort_by_key(|(ts, _, _)| *ts);
+        cred_fail_events.sort_by_key(|(ts, ..)| *ts);
         let mut best_window: Option<(usize, usize, i64, usize)> = None;
         let mut left = 0_usize;
+        let mut ips: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut users: BTreeMap<&str, usize> = BTreeMap::new();
+        let mut tools = 0_usize;
         for right in 0..cred_fail_events.len() {
-            while cred_fail_events[right]
-                .0
-                .saturating_sub(cred_fail_events[left].0)
-                > DISTRIBUTED_SPRAY_WINDOW_MS
-            {
+            let (ts, user, ip, by_tool) = cred_fail_events[right];
+            *users.entry(user).or_insert(0) += 1;
+            *ips.entry(ip).or_insert(0) += 1;
+            tools += usize::from(by_tool);
+            while ts.saturating_sub(cred_fail_events[left].0) > DISTRIBUTED_SPRAY_WINDOW_MS {
+                let (_, old_user, old_ip, old_tool) = cred_fail_events[left];
+                for (map, key) in [(&mut users, old_user), (&mut ips, old_ip)] {
+                    if let Some(n) = map.get_mut(key) {
+                        *n -= 1;
+                        if *n == 0 {
+                            map.remove(key);
+                        }
+                    }
+                }
+                tools -= usize::from(old_tool);
                 left += 1;
             }
-            let slice = &cred_fail_events[left..=right];
-            let mut ips = BTreeSet::new();
-            let mut users = BTreeSet::new();
-            for (_, u, ip) in slice {
-                ips.insert(*ip);
-                users.insert(*u);
-            }
-            if ips.len() >= DISTRIBUTED_SPRAY_MIN_IPS && users.len() >= DISTRIBUTED_SPRAY_MIN_USERS {
-                let cand = (users.len(), ips.len(), cred_fail_events[right].0, slice.len());
+            let total = right - left + 1;
+            // A few browsers with wrong passwords are everyday life; many at once, or a tool, are not.
+            let enough = (ips.len() >= DISTRIBUTED_SPRAY_MIN_IPS
+                && users.len() >= DISTRIBUTED_SPRAY_MIN_USERS
+                && tools * 2 >= total)
+                || (ips.len() >= DISTRIBUTED_SPRAY_ANY_CLIENT_MIN_IPS
+                    && users.len() >= DISTRIBUTED_SPRAY_ANY_CLIENT_MIN_USERS);
+            if enough {
+                let cand = (users.len(), ips.len(), ts, total);
                 if best_window.is_none_or(|prev| cand.0 > prev.0 || (cand.0 == prev.0 && cand.1 > prev.1)) {
                     best_window = Some(cand);
                 }
