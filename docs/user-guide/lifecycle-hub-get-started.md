@@ -811,7 +811,11 @@ check, and the page offers **Copy the command** instead of the update button.
 ### Update an FDAI behind a firewall (UDR)
 
 Replace the Hub first when it is older than v0.2.49. Stop the running Hub, install the current one over
-it, and start it as the same user on the same computer, so that it keeps the records in `~/.fdai`:
+it, and start it as the same user on the same computer, **from the folder where you first started it**. The
+Hub keeps its state, its signing key, and the update reports in `.fdai/` of that folder. Started in another
+folder, it begins without the earlier records. Only the image snapshots and the progress of an installation
+are in `~/.fdai`. To find the folder, run `find ~ -name lifecycle-hub-state.json 2>/dev/null`; it is the
+one that holds `.fdai/`. If you set `FDAI_LIFECYCLE_HUB_STATE_PATH`, use the same value again instead.
 
 ```bash
 curl -fsSL https://hub.msfdai.com/install | sh -s -- --tool fdai-hub --dir "$HOME/.local/bin"
