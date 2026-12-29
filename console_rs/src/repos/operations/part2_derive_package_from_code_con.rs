@@ -729,6 +729,7 @@ pub(super) fn operational_alert_item(kv_key: &str, record: &Value, state: &str, 
         "notification": str_field(record, &["notification"]),
         "disposition": str_field(record, &["disposition"]),
         "disposition_reason": str_field(record, &["disposition_reason"]),
+        "earlier_decision": record.get("earlier_decision").filter(|d| d.is_object()).cloned().unwrap_or(Value::Null),
         "detected_at": str_field(record, &["detected_at"]),
         "updated_at": updated_at
     })
@@ -1959,5 +1960,10 @@ mod operational_alert_tests {
         let bare = operational_alert_item("runtime:operational-alert:k9", &json!({}), "open", "");
         assert_eq!(bare["alert_id"], "k9");
         assert_eq!(bare["title"], "");
+        assert!(bare["earlier_decision"].is_null());
+        // An alert that opened again says who had checked it before.
+        let again = json!({ "earlier_decision": { "by": "operator-1", "decision": "acknowledged" } });
+        let again = operational_alert_item("runtime:operational-alert:k9", &again, "open", "");
+        assert_eq!(again["earlier_decision"]["by"], "operator-1");
     }
 }
