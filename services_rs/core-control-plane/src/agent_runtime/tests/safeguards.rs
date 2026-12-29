@@ -290,6 +290,11 @@ agent_tests! {
             }
         }
         let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connection");
+        // An update must not shorten the time of what an installation already holds.
+        store::delete_expired(&mut client).await.expect("deleted");
+        assert_eq!(lab.db.scalar("SELECT count(*) FROM agent_event WHERE correlation_id = 'c'").await, "8");
+        lab.db.query("UPDATE agent_state SET value = to_jsonb(now() - interval '9 days') \
+            WHERE key = 'short_copies_since'").await;
         store::delete_expired(&mut client).await.expect("deleted");
         let kept = "SELECT string_agg(idempotency_key, ',' ORDER BY seq) FROM agent_event WHERE correlation_id = 'c'";
         assert_eq!(lab.db.scalar(kept).await,

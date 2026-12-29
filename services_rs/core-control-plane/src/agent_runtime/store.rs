@@ -323,13 +323,22 @@ const EXPIRED_BATCHES: usize = 5;
 /// Deletes old events that every receiver has handled. Samples are kept for a shorter time. What
 /// Heimdall saw of an undo is kept longer, because the executor uses it as evidence for 90 days.
 pub(crate) async fn delete_expired(client: &mut PgWireClient) -> Result<(), String> {
+    // Records from before the first run of this rule keep the 30 days that were promised for them.
+    client
+        .simple_query(
+            "INSERT INTO agent_state (agent, key, value) \
+             VALUES ('Muninn', 'short_copies_since', to_jsonb(statement_timestamp())) ON CONFLICT DO NOTHING",
+        )
+        .await?;
     // Each kind has its own index and limit: looking through every event for the few old ones took
     // seconds in a large installation, and one limit for all let the samples pile up.
     for due in [
         "e.payload->>'kind' LIKE 'sample.%' AND e.emitted_at < statement_timestamp() - interval '2 days'",
         // The audit log keeps every receipt, and the ontology keeps every change of the inventory.
         "(e.topic = 'object.audit-entry' OR e.payload->>'kind' = 'change.delta') \
-          AND e.emitted_at < statement_timestamp() - interval '7 days'",
+          AND e.emitted_at < statement_timestamp() - interval '7 days' \
+          AND e.emitted_at >= (SELECT (value #>> '{}')::timestamptz FROM agent_state \
+            WHERE agent = 'Muninn' AND key = 'short_copies_since')",
         "NOT e.payload ? 'undo_kind' AND e.emitted_at < statement_timestamp() - interval '30 days'",
         "e.emitted_at < statement_timestamp() - interval '100 days'",
     ] {
