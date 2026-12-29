@@ -141,7 +141,7 @@
     if (shown.length) return box.replaceChildren(el("div", "sl-rows", ...shown.map(noteRow)));
     const empty = filtered() && all.length
       ? P.parts().state("empty", { title: t("조건에 맞는 메모가 없습니다", "No note matches") })
-      : P.parts().state("empty", { title: t("저장한 메모가 없습니다", "No notes yet"), text: t("정기 작업 시간이나 주의할 점처럼, 다음 담당자가 알아야 할 내용을 남겨 두세요.", "Write down what the next person should know, such as regular jobs or things to watch out for.") });
+      : P.parts().state("empty", { title: t("저장한 메모가 없습니다", "No notes yet"), text: t("정기 작업 시간이나 주의할 점처럼, 다음 담당자가 알아야 할 내용을 남겨 두세요. AI 채팅도 답할 때 함께 봅니다.", "Write down what the next person should know, such as regular jobs or things to watch out for. The AI chat uses the notes in its answers.") });
     empty.id = "slMemoryEmpty";
     empty.append(filtered() && all.length ? button(t("필터 지우기", "Clear filters"), "", ["data-sl-memory-reset", ""]) : button(t("첫 메모 남기기", "Write the first note"), "cs-btn-accent", ["data-sl-memory-new", ""]));
     box.replaceChildren(empty);

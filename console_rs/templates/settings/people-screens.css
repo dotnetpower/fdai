@@ -122,3 +122,4 @@ body[data-domain="settings_labs"] .sl-people .cs-btn.is-quiet:hover { background
 .sl-people .sl-note .sl-inline-confirm { display: inline-flex; flex: 0 0 auto; flex-wrap: nowrap; align-items: center; gap: 8px; width: auto; margin: 0; padding: 0; border: 0; background: none; }
 .sl-people .sl-note .sl-inline-confirm p { margin: 0; font-size: var(--fp-text-body); }
 .sl-people .sl-filter-row > .cs-select { flex: 0 1 180px; width: auto; }
+.sl-people .sl-note-use { margin: 0; padding: 0 var(--fp-pad-x) 10px; }
