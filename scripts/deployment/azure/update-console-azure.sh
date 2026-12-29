@@ -2482,6 +2482,9 @@ finish_database_job() {
   case "$(jq -r '.backup // empty' <<<"$DB_RESULT")" in
     done) echo "[update-console-azure] Verified: the database was backed up to /var/lib/postgresql/data/fdai-pre-update.dump on its own volume before the change." ;;
     no_room | failed) echo "[update-console-azure] WARNING: the database $([[ "$mode" == check ]] && echo "will be updated" || echo "was updated") without a backup, because $([[ "$(jq -r .backup <<<"$DB_RESULT")" == no_room ]] && echo "its volume has too little space for one" || echo "making it failed"). No stored data $([[ "$mode" == check ]] && echo "is" || echo "was") removed." >&2 ;;
+    *) if jq -e '.pending == 0 and (.applied // 0) == 0 and .managed != true and (.result == "ok" or .result == "updated")' >/dev/null <<<"$DB_RESULT"; then
+        echo "[update-console-azure] The database needs no change, so no backup $([[ "$mode" == check ]] && echo "will be" || echo "was") made."
+      fi ;;
   esac
 }
 
@@ -2592,7 +2595,7 @@ record_db_restore_point() {
   else
     [[ -z "$GROW_DATABASE_DISK" ]] || fdai_db_grow_disk "$RG" "$GROW_DATABASE_DISK" || exit 1
     backup_cmd="$(self_hosted_backup_command "$db_url" "$host")"
-    echo "[update-console-azure] The database '${host}' has no backup by Azure. Before the first change it is backed up on its own volume (time before the change: ${pitr})."
+    echo "[update-console-azure] The database '${host}' has no backup by Azure. If this update changes it, a backup is made on its own volume first (time before the update: ${pitr})."
   fi
   if [[ "$PRE_MIGRATION_DUMP" -eq 1 ]]; then
     command -v pg_dump >/dev/null 2>&1 || { echo "ERROR: --pre-migration-dump requires pg_dump on PATH." >&2; exit 2; }

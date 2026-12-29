@@ -127,6 +127,17 @@ fresh
 MOCK_DB_LOG="$(line '{"mode":"check","result":"ok","backup":"no_room"}')" oai_run 0 --dry-run --check-database --without-database-backup
 has "WARNING: the database will be updated without a backup"
 
+fresh
+MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","pending":0,"applied":0}')" oai_run 0 --yes
+has "The database needs no change, so no backup was made"
+hasnt "is backed up|was backed up"
+fresh
+MOCK_DB_LOG="$(line '{"mode":"check","result":"ok","pending":0}')" oai_run 0 --dry-run --check-database
+has "no backup will be made"
+fresh
+MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","pending":1,"applied":1,"backup":"done"}')" oai_run 0 --yes
+hasnt "needs no change"
+
 echo "[test] 7. A change that fails in the middle keeps the apps and says that the next update continues"
 fresh
 MOCK_JOB_STATUS=Failed MOCK_DB_LOG="$(line '{"mode":"update","result":"failed","reason":"busy","file":"3_x.sql","applied":1}')" oai_run 1 --yes
