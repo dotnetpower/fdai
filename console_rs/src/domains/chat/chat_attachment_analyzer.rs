@@ -3,7 +3,8 @@
 //! Security & privacy invariants:
 //! - Zero disk persistence and zero raw-row logging: raw file bytes live ONLY inside the request stack
 //!   frame and are dropped immediately after analysis.
-//! - Only the result is kept, for a short time. Between consoles it travels through the database,
+//! - Only the result is kept: two minutes and for one question, or 30 minutes for the text of a document,
+//!   so that more questions about it can follow. Between consoles it travels through the database,
 //!   encrypted with the token that only the uploader got (`repos::chat::share_sealed`).
 //! - Zero raw PII in stored/returned summaries: never stores UPNs, emails, IP addresses, tenant IDs,
 //!   or raw cell values in the one-time analysis cache.
@@ -69,6 +70,8 @@ const XLSX_FIRST_SHEET: &str = "xl/worksheets/sheet1.xml";
 const MAX_GENERAL_TABLE_ROWS: usize = 250_000;
 const EPHEMERAL_CACHE_MAX_ENTRIES: usize = 16;
 const EPHEMERAL_CACHE_TTL_SECS: u64 = 120;
+/// The text of a document stays for further questions. The time runs from the upload.
+const DOCUMENT_TTL_SECS: u64 = 1_800;
 const SHARED_ANALYSIS: &str = "analysis";
 
 static EPHEMERAL_STORE: OnceLock<Mutex<BTreeMap<String, StoredEphemeralAnalysis>>> =
@@ -162,6 +165,12 @@ pub(super) struct ChatAttachmentAnalysis {
     pub(super) document: Option<AttachedDocument>,
 }
 
+impl ChatAttachmentAnalysis {
+    const fn ttl_secs(&self) -> u64 {
+        if self.document.is_some() { DOCUMENT_TTL_SECS } else { EPHEMERAL_CACHE_TTL_SECS }
+    }
+}
+
 fn unix_secs_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -185,7 +194,7 @@ fn allocate_ephemeral_token() -> Option<(u64, String)> {
 
 fn store_ephemeral_analysis_with_token(now_s: u64, token: &str, analysis: ChatAttachmentAnalysis) {
     if let Ok(mut guard) = ephemeral_store().lock() {
-        guard.retain(|_, v| now_s.saturating_sub(v.created_unix_s) <= EPHEMERAL_CACHE_TTL_SECS);
+        guard.retain(|_, v| now_s.saturating_sub(v.created_unix_s) <= v.analysis.ttl_secs());
         while guard.len() >= EPHEMERAL_CACHE_MAX_ENTRIES {
             if let Some(oldest_key) = guard
                 .iter()
@@ -300,39 +309,22 @@ pub(super) fn take_ephemeral_analysis(token: &str) -> Option<ChatAttachmentAnaly
     }
     let now_s = unix_secs_now();
     let mut guard = ephemeral_store().lock().ok()?;
-    guard.retain(|_, v| now_s.saturating_sub(v.created_unix_s) <= EPHEMERAL_CACHE_TTL_SECS);
+    guard.retain(|_, v| now_s.saturating_sub(v.created_unix_s) <= v.analysis.ttl_secs());
+    if guard.get(trimmed)?.analysis.document.is_some() {
+        return guard.get(trimmed).map(|entry| entry.analysis.clone());
+    }
     guard.remove(trimmed).map(|entry| entry.analysis)
 }
 
-/// The result of an upload, used once. The file may have gone to another console than the question.
+/// The result of an upload. A document can be read again until its time is over, everything else is used
+/// once. The file may have gone to another console than the question.
 pub(super) async fn take_attachment_analysis(db: &crate::db::DbHandle, token: &str) -> Option<ChatAttachmentAnalysis> {
+    let kept: Option<ChatAttachmentAnalysis> = crate::repos::chat::read_sealed(db, SHARED_ANALYSIS, token).await;
+    if kept.as_ref().is_some_and(|analysis| analysis.document.is_some()) {
+        return kept;
+    }
     let shared = crate::repos::chat::take_sealed(db, SHARED_ANALYSIS, token).await;
     take_ephemeral_analysis(token).or(shared)
-}
-
-/// The turn whose upload has no result any more. Answering without the file would look like an answer
-/// about it.
-pub(super) fn lost_attachment_answer(english: bool) -> super::UpstreamStreamResult {
-    super::UpstreamStreamResult {
-        reachable: true,
-        status: 200,
-        answer: Some(String::from(if english {
-            "The result of the attached file is no longer available. It is kept for two minutes and used once. Attach the file again and send the question."
-        } else {
-            "첨부 파일의 분석 결과를 더는 찾을 수 없습니다. 분석 결과는 2분 동안만 보관하고 한 번만 사용합니다. 파일을 다시 첨부해 질문을 보내 주세요."
-        })),
-        model: Some(String::from("fdai-t0-ephemeral-attachment-analyzer")),
-        source: Some(String::from("fdai-ephemeral-memory-only")),
-        usage: None,
-        verification: Some(json!({
-            "status": "not-measured",
-            "epistemic_mode": "ephemeral_attachment_analysis",
-            "reason_code": "attachment_result_expired",
-            "execution_authority": false
-        })),
-        prompt: None,
-        elapsed_ms: 0,
-    }
 }
 
 fn read_le_u16(buf: &[u8], off: usize) -> Option<u16> {
@@ -1957,7 +1949,7 @@ pub(super) async fn api_chat_analyze_attachment(
                 "easm_export_urls": easm_export_urls,
             });
             // One copy only: a second one here could be used again after another console used the first.
-            if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &token, &analysis, EPHEMERAL_CACHE_TTL_SECS).await {
+            if !crate::repos::chat::share_sealed(&state.db, SHARED_ANALYSIS, &token, &analysis, analysis.ttl_secs()).await {
                 store_ephemeral_analysis_with_token(now_s, &token, analysis);
             }
             let mut resp_obj = meta;

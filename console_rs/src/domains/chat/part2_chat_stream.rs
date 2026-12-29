@@ -125,6 +125,11 @@ pub(super) async fn api_chat_stream(
             .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
             .and_then(|m| m.get("content").and_then(Value::as_str))
             .map(str::to_string);
+        if let (None, Some((token, name))) = (&req.attachment_analysis_token, &req.kept_attachment) {
+            if is_about_file(&state_bg, &auth, &req.raw_prompt, &hist_ctx.messages, name).await {
+                req.attachment_analysis_token = Some(token.clone());
+            }
+        }
         let attachment_analysis = match req.attachment_analysis_token.as_deref() {
             Some(token) => take_attachment_analysis(&state_bg.db, token).await,
             None => None,

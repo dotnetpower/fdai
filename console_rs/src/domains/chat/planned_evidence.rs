@@ -206,6 +206,19 @@ async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: 
     reply["available"] == true && reply["holds"] == false
 }
 
+/// Whether a later question of a conversation still needs the file that came with an earlier one. Without
+/// a reply only a question that names a file does.
+pub(super) async fn is_about_file(state: &AppState, auth: &SafeAuthHeaders, question: &str, history: &[Value], file: &str) -> bool {
+    let ask = json!({ "about_file": file, "question": question, "history": recent_turns(history) });
+    match post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await {
+        Some(reply) if reply["available"] == true => reply["about_file"] == true,
+        _ => {
+            let question = question.to_lowercase();
+            question.contains(&file.to_lowercase()) || question.contains("파일") || question.contains("file")
+        }
+    }
+}
+
 /// Plan the question and read its records. `None` when no plan could be made.
 pub(super) async fn plan_and_read(
     state: &AppState,

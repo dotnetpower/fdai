@@ -3,6 +3,7 @@
 //! shown with their numbers.
 
 use super::chat_attachment_document::{AttachedDocument, LINES};
+use super::redact_sensitive_text;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Lines of one block. A block is shown whole or not at all.
@@ -183,6 +184,56 @@ fn is_a_log(lines: &[&str]) -> bool {
     all >= 5 && dated * 3 >= all
 }
 
+/// Every line without the secrets that are known by their form. The number of lines stays the same,
+/// because an answer names them.
+fn without_secrets(text: &str) -> Vec<String> {
+    const MASK: &str = "[REDACTED]";
+    // A Kubernetes secret holds only secrets, whatever their names are.
+    let mut secret_parts = text.split("\n---").map(|part| part.lines().any(|line| line.trim_end() == "kind: Secret"));
+    let mut in_secret = secret_parts.next().unwrap_or(false);
+    let (mut in_key, mut data_at, mut secret_name) = (false, None, false);
+    let masked_value = |line: &str| line.split_once(':').filter(|(_, value)| !value.trim().is_empty()).map(|(name, _)| format!("{name}: {MASK}"));
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        if n > 0 && line.starts_with("---") {
+            (in_secret, data_at) = (secret_parts.next().unwrap_or(false), None);
+        }
+        if in_key {
+            in_key = !line.contains("-----END");
+            out.push(String::from(MASK));
+            continue;
+        }
+        if line.contains("PRIVATE KEY-----") && line.contains("-----BEGIN") {
+            in_key = !line.contains("-----END");
+            out.push(String::from("[REDACTED_PRIVATE_KEY]"));
+            continue;
+        }
+        let trimmed = line.trim_start();
+        let indent = line.len() - trimmed.len();
+        if in_secret && matches!(trimmed.trim_end(), "data:" | "stringData:") {
+            data_at = Some(indent);
+        } else if let Some(at) = data_at {
+            if indent > at {
+                out.push(masked_value(line).unwrap_or_else(|| String::from(MASK)));
+                continue;
+            }
+            data_at = if trimmed.is_empty() { data_at } else { None };
+        }
+        // `- name: DB_PASSWORD` with `value: x` on the next line.
+        if secret_name && trimmed.starts_with("value:") {
+            secret_name = false;
+            out.push(masked_value(line).unwrap_or_else(|| line.to_string()));
+            continue;
+        }
+        if let Some(name) = trimmed.trim_start_matches("- ").strip_prefix("name:") {
+            let name = name.to_ascii_lowercase();
+            secret_name = ["password", "passwd", "secret", "token", "key", "credential", "connection"].iter().any(|word| name.contains(word));
+        }
+        out.push(redact_sensitive_text(line).replace('\n', " "));
+    }
+    out
+}
+
 /// The file line by line. `None` when it is no text that is read this way.
 pub(super) fn read_lines(name: &str, extension: &str, bytes: &[u8]) -> Option<AttachedDocument> {
     let named_log = LOGS.contains(&extension);
@@ -200,7 +251,8 @@ pub(super) fn read_lines(name: &str, extension: &str, bytes: &[u8]) -> Option<At
     if head.trim_start().starts_with(['{', '[']) && ["userPrincipalName", "UserId", "UserPrincipalName", "callerIpAddress"].iter().any(|key| head.contains(key)) {
         return None;
     }
-    let lines: Vec<&str> = text.lines().collect();
+    let safe = without_secrets(text);
+    let lines: Vec<&str> = safe.iter().map(String::as_str).collect();
     let log = !settings && (named_log || is_a_log(&lines));
     if (!log && !settings) || text.trim().is_empty() {
         return None;
@@ -376,6 +428,18 @@ mod tests {
         assert!(all.contains("time in the file: from 2026-12-29 00:00 to 2026-12-29 16:39") && all.contains("2026-12-29 11=1"), "{all}");
         let shown = read.parts.iter().enumerate().filter(|(n, _)| read.notable.contains(n)).any(|(_, (_, text))| text.contains("disk is full"));
         assert!(shown);
+    }
+
+    #[test]
+    fn secrets_are_gone_and_the_lines_keep_their_numbers() {
+        let text = "kind: Deployment\nenv:\n  - name: DB_PASSWORD\n    value: hunter2\n  - name: MODE\n    value: fast\n---\nkind: Secret\ndata:\n  tls.crt: QUJD\n  long: |\n    WFla\ntype: Opaque\n---\nkey: |\n  -----BEGIN RSA PRIVATE KEY-----\n  MIIEabc\n  -----END RSA PRIVATE KEY-----\nlast: 1";
+        let safe = without_secrets(text);
+        assert_eq!(safe.len(), text.lines().count());
+        let all = safe.join("\n");
+        for secret in ["hunter2", "QUJD", "WFla", "MIIE"] {
+            assert!(!all.contains(secret), "{all}");
+        }
+        assert!(all.contains("value: fast") && all.contains("type: Opaque") && all.ends_with("last: 1"), "{all}");
     }
 
     #[test]

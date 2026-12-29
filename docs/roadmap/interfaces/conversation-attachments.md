@@ -7,7 +7,8 @@ This document covers files that somebody attaches to a conversation in the Conso
 says what works today and keeps the design for attachments that become governed documents.
 
 > **Current state (checked 2026-12-29):** The Console chat can analyze a table file, or read a document, a log,
-> a settings file, or code for one question.
+> a settings file, or code. Questions about a document can follow
+> for 30 minutes.
 > The governed handoff in the rest of this document isn't built in the Rust version: Slack and Teams
 > files, `document_refs` in a chat turn, inline images, and ownership handover from an attachment. The
 > removed Python implementation is described in
@@ -54,8 +55,10 @@ The dated history, including the removed Python implementation, is in the
 ### Default evidence
 
 In the Console chat, `POST /api/v1/chat/analyze-attachment` checks that the request comes from the same
-site and applies the person's question limit. It reads the file in memory and drops the bytes. The file
-never becomes evidence that a later question or an agent can use.
+site and applies the person's question limit. It reads the file in memory and drops the bytes. Only
+the text of a document, without known secret formats and private keys, stays for 30 minutes from the upload,
+so that the same page can ask more about it. A fast model decides for each later question whether it still
+needs the file. No agent can use the file.
 
 - **Table:** the answer is a summary without e-mail addresses, IP addresses, or raw cells. No model sees it.
 - **Document:** the text goes to the answer model as a record, after known secret formats are removed. The
@@ -72,7 +75,8 @@ itself asks for more, such as whether the deployed resource still agrees with th
 stored records don't hold it.
 
 A question can reach another Console than the upload. The result therefore passes through the database for
-at most two minutes, and the reports for download for 15 or 30 minutes. The row is encrypted with a key from
+at most two minutes for a table and 30 minutes for the text of a document, and the reports for download for
+15 or 30 minutes. The row is encrypted with a key from
 the upload token. Only the person who uploaded has that token, and the database holds only its hash. The
 saved conversation holds the answer, but not the text of the document.
 
@@ -151,7 +155,7 @@ Nothing of the channel intake runs in a deployment. The Terraform inputs whose n
 | Empty file, or one above 160 MiB | Refused with a reason |
 | Compressed file that grows too large | Refused |
 | Scan, protected PDF, or old `.doc` and `.ppt` file | Refused with a reason |
-| Result that is no longer there when the question arrives | The answer asks for the file again |
+| Result that is no longer there when a question about the file arrives | The answer asks for the file again |
 | Too many questions, when the limit is enforced | `429` |
 
 For the governed handoff the design rule is: any doubt about identity, host, size, hash, or safety checks

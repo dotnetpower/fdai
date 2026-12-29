@@ -180,7 +180,7 @@ mod planned_orders;
 mod turn_record;
 mod planned_surfaces;
 use planned_evidence::{
-    apply_plan_intent, apply_plan_to_bundle, needs_plan, plan_and_read, planned_payload, read_with_document, PriorTurns,
+    apply_plan_intent, apply_plan_to_bundle, is_about_file, needs_plan, plan_and_read, planned_payload, read_with_document, PriorTurns,
     records_without_model, PlannedEvidence,
 };
 use planned_surfaces::{planned_insight, planned_surfaces};
@@ -216,9 +216,10 @@ mod chat_attachment_log;
 pub mod chat_attachment_easm;
 mod chat_attachment_m365;
 #[allow(unused_imports)]
+use chat_attachment_document::{kept_attachment_from_json, lost_attachment_answer};
 use chat_attachment_analyzer::{
     api_chat_analyze_attachment, emit_ephemeral_attachment_sse, extract_attachment_token_from_json,
-    lost_attachment_answer, take_attachment_analysis, MAX_CHAT_ATTACHMENT_BYTES,
+    take_attachment_analysis, MAX_CHAT_ATTACHMENT_BYTES,
 };
 #[allow(unused_imports)]
 use chat_attachment_cli_summary::{

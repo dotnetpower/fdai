@@ -142,8 +142,8 @@
       if (chip) chip.hidden = false;
       const isEnAttach = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
       showToast(isEnAttach
-        ? `Attached (the file itself is not stored): ${safeName}`
-        : `파일 첨부됨 (원본은 저장하지 않음): ${safeName}`);
+        ? `Attached (the file itself is not stored, its text stays encrypted for 30 minutes): ${safeName}`
+        : `파일 첨부됨 (원본은 저장하지 않고, 글만 암호화해 30분 보관): ${safeName}`);
     };
     chatFileInput?.addEventListener("change", () => {
       const f = chatFileInput.files && chatFileInput.files[0];

@@ -1112,6 +1112,7 @@ pub(super) fn parse_stream_request(val: &Value) -> ParsedStreamRequest {
         busy_mode,
         attachments,
         attachment_analysis_token: extract_attachment_token_from_json(val),
+        kept_attachment: kept_attachment_from_json(val),
         mutation_blocked,
         include_visuals,
         focus_context,

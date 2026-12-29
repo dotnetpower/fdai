@@ -5,7 +5,9 @@ use super::chat_attachment_log::{read_lines, BLOCK_LINES};
 use super::chat_attachment_analyzer::{decode_xml_entities, extract_zip_entries_bounded};
 use super::planned_evidence::{PlannedEvidence, DOCUMENT_CHARS};
 use crate::repos::chat::LookupResult;
+use super::{extract_attachment_token_from_json, sanitize_attachment_name};
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 
 const MAX_PDF_PAGES: usize = 300;
@@ -45,7 +47,9 @@ pub(super) fn read_document(name: &str, extension: &str, bytes: &[u8]) -> Option
         "doc" | "ppt" => Err(String::from("Old Office files cannot be read. Save the file as .docx or .pptx and attach it again.")),
         _ => return None,
     };
-    Some(read.and_then(|document| {
+    Some(read.and_then(|mut document| {
+        // A private key goes over several lines, so it is taken out before the text is cut into pieces.
+        document.parts.iter_mut().for_each(|(_, text)| *text = super::redact_sensitive_text(text));
         if document.parts.is_empty() {
             Err(String::from("No text was found in this document. A scan holds only pictures of its pages, and chat cannot read those."))
         } else {
@@ -277,6 +281,39 @@ fn pieces(text: &str) -> Vec<String> {
 pub(super) fn with_document(mut planned: PlannedEvidence, filename: &str, document: &AttachedDocument, question: &str) -> PlannedEvidence {
     planned.results.insert(0, document_record(filename, document, question));
     planned
+}
+
+/// The file of an earlier question in this conversation, as `{"token","name"}`.
+pub(super) fn kept_attachment_from_json(val: &Value) -> Option<(String, String)> {
+    let kept = val.get("kept_attachment")?;
+    let token = extract_attachment_token_from_json(&json!({ "attachment_analysis_token": kept["token"] }))?;
+    let name = sanitize_attachment_name(kept["name"].as_str()?);
+    Some((token, name))
+}
+
+/// The turn whose upload has no result any more. Answering without the file would look like an answer
+/// about it.
+pub(super) fn lost_attachment_answer(english: bool) -> super::UpstreamStreamResult {
+    super::UpstreamStreamResult {
+        reachable: true,
+        status: 200,
+        answer: Some(String::from(if english {
+            "The result of the attached file is no longer available. The text of a document is kept for 30 minutes and the result of a table for one question within two minutes. Attach the file again and send the question."
+        } else {
+            "첨부 파일의 분석 결과를 더는 찾을 수 없습니다. 문서의 글은 30분 동안, 표의 결과는 2분 동안 질문 한 번에만 쓰도록 보관합니다. 파일을 다시 첨부해 질문을 보내 주세요."
+        })),
+        model: Some(String::from("fdai-t0-ephemeral-attachment-analyzer")),
+        source: Some(String::from("fdai-ephemeral-memory-only")),
+        usage: None,
+        verification: Some(json!({
+            "status": "not-measured",
+            "epistemic_mode": "ephemeral_attachment_analysis",
+            "reason_code": "attachment_result_expired",
+            "execution_authority": false
+        })),
+        prompt: None,
+        elapsed_ms: 0,
+    }
 }
 
 #[cfg(test)]
