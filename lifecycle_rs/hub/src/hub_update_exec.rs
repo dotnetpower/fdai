@@ -23,6 +23,14 @@ pub const EMBEDDED_KEY_VAULT_LIB: &str =
 pub const EMBEDDED_MANUAL_CHANGES_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/manual-changes.sh");
 
+/// Creates the private endpoint and DNS entry of a new AI account; sourced as `lib/private-endpoint.sh`.
+pub const EMBEDDED_PRIVATE_ENDPOINT_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/private-endpoint.sh");
+
+/// Finds or creates the AI model of an installation; sourced as `lib/ai-model.sh`.
+pub const EMBEDDED_AI_MODEL_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/ai-model.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -86,6 +94,8 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("observer-access.sh", EMBEDDED_OBSERVER_ACCESS_LIB),
             ("key-vault.sh", EMBEDDED_KEY_VAULT_LIB),
             ("manual-changes.sh", EMBEDDED_MANUAL_CHANGES_LIB),
+            ("private-endpoint.sh", EMBEDDED_PRIVATE_ENDPOINT_LIB),
+            ("ai-model.sh", EMBEDDED_AI_MODEL_LIB),
         ] {
             let mut lib_opts = fs::OpenOptions::new();
             lib_opts.write(true).create_new(true);

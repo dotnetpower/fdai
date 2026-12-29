@@ -87,7 +87,7 @@ oai_has "READY: updated"
 
 echo "[test] 48. Unconnected apps and unknown endpoints are reported and never granted or connected"
 current_images; add_openai "https://gateway.example" "" ""
-oai_run 0 --yes
+FDAI_SKIP_AI_MODEL=0 oai_run 0 --yes
 oai_has "Not connected to Azure OpenAI: operator-service console-v1."
 oai_has "core-control-plane: could not find the account behind https://gateway.example"
 [[ -z "$(created)" ]] || oai_fail "must not grant on an unrelated account"

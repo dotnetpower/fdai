@@ -942,6 +942,23 @@
         return lang === "ko" ? `방화벽이 ${host}을(를) 막고 있습니다. ${ko} TCP 443을 허용하면 바로 동작하며, 다시 설치할 필요는 없습니다.`
           : `The firewall blocks ${host}. ${effect} It works as soon as you allow TCP 443; nothing must be installed again.`;
       }
+      const model = note.match(/^ai_model_missing: ([a-z_]+): (.*)$/);
+      if (model) {
+        const [, code, reason] = model;
+        const ko = {
+          quota: "이 구독과 지역에 남은 모델 할당량이 없습니다. Azure Portal의 Azure OpenAI 할당량 화면에서 늘리거나 쓰지 않는 모델 배포를 지우세요.",
+          region: "이 지역은 FDAI가 쓰는 모델을 제공하지 않습니다. 다른 지역에 모델을 만든 뒤 Console에서 연결하세요.",
+          dns_zone: "비공개 DNS 영역 privatelink.openai.azure.com이 없어 새 AI 계정의 이름을 찾을 수 없습니다. DNS 영역을 모아 둔 리소스 그룹에 이 영역을 만드세요.",
+          network: "모델에 연결할 프라이빗 엔드포인트를 만들지 못했습니다.",
+          policy: "Azure Policy가 AI 계정이나 모델 만들기를 막았습니다. 정책 담당자에게 예외를 요청하세요.",
+          permission: "모델을 만들거나 접근 권한을 줄 권한이 없습니다.",
+          unreadable: "구독의 AI 계정이나 모델 목록을 읽지 못했습니다.",
+          existing_only: "기존 모델만 쓰도록 선택했지만 쓸 수 있는 채팅 모델이 없습니다.",
+          create_failed: "Azure에서 모델을 만들지 못했습니다.",
+        }[code] || "AI 모델을 연결하지 못했습니다.";
+        return lang === "ko" ? `AI 모델이 없어 AI 대화가 동작하지 않습니다. ${ko} 해결한 뒤 업데이트를 실행하면 모델이 만들어집니다. Console의 설정 > AI 모델에서 직접 연결해도 됩니다. 상세: ${reason}`
+          : `There is no AI model, so AI chat does not work: ${reason}. After you fix this, run an update: it creates the model. You can also connect a model in the Console under Settings, AI models.`;
+      }
       return note;
     });
   }
