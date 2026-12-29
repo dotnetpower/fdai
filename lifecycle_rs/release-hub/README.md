@@ -54,7 +54,8 @@ With Entra variables set, every management request needs a Microsoft Entra token
   but gets 403 `operator_not_allowlisted`. Every listed operator can publish, promote, and recall.
 - Lets the people in `viewer_ids` (`FDAI_HUB_VIEWER_IDS`, or `auth.viewer_ids`) read, and
   answers 403 `viewer_read_only` to every other request. Someone in both lists is an operator.
-  The serial registry stays closed to a viewer who is not in `FDAI_CUSTOMER_REGISTRY_ISSUER_IDS`; the list
+  The serial registry opens only to people named in `FDAI_CUSTOMER_REGISTRY_ISSUER_IDS` (or
+  `auth.serial_issuer_ids`) who are also operators or hold the Contributor or Owner role; the list
   of installed environments is open to every viewer.
 - Records the identity verified from each request's token as the actor of that action.
 - Refuses `/v1/auth/entra/login` and `/v1/auth/entra/logout` with 403
@@ -86,6 +87,10 @@ deployment requests, and signing keys are excluded. Registration is not evidence
 success or a reported version. Reads never copy state into the local catalog or write a Blob.
 Missing state, identity, permission, or connectivity is an explicit error, not an empty result.
 The HTTPS operator enrollment and serial-management screen remains unchanged.
+
+Serials need no database. Without PostgreSQL the registry is `customer-installations.json`, next to the
+state Blob or the state file and apart from the catalog. See
+[Enable the customer installation registry preview](../../infra/release-hub/README.md#enable-the-customer-installation-registry-preview).
 
 The same page lists **Installed environments** from `GET /v1/installation-reports`. Installers and updaters
 send these reports with `POST /v1/installation-reports`, without an account. They are stored apart from the

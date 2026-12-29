@@ -43,6 +43,10 @@ Azure tenant and subscription. An exact retry is safe; a second installation or 
 cannot take over the binding. Mask the serial in history. Do not send it on recurring update
 checks or store it in URLs, logs or public catalogs.
 
+A Release Hub needs no database for this. It keeps the registry in PostgreSQL when configured, and
+otherwise in one private document beside the catalog, with conditional writes and an audit entry for
+every change. Only the people named as serial issuers can issue, list and revoke.
+
 Configure `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN` independently of the serial. The Lifecycle Hub
 setup form sends the serial only when you approve a live deployment. The direct Console
 installer accepts `--enroll-serial-stdin <approved-tenant-id>` with the explicit subscription

@@ -26,6 +26,8 @@ pub struct HubRemotePolicy {
     /// Release Hub only: people who may read but not change anything. `operator_ids` wins when a
     /// person is in both lists. The Lifecycle Hub has its own route roles and ignores this list.
     pub viewer_ids: BTreeSet<String>,
+    /// Release Hub only: object ids of the people who may issue and revoke installation serials.
+    pub serial_issuer_ids: BTreeSet<String>,
     pub public_catalog_export: bool,
     pub allowed_hosts: BTreeSet<String>,
     pub redirect_hosts: BTreeSet<String>,
@@ -142,6 +144,7 @@ impl HubRemotePolicy {
         };
         let operator_ids = people("FDAI_HUB_OPERATOR_IDS", "operator_ids");
         let viewer_ids = people("FDAI_HUB_VIEWER_IDS", "viewer_ids");
+        let serial_issuer_ids = people("FDAI_CUSTOMER_REGISTRY_ISSUER_IDS", "serial_issuer_ids");
 
         let public_catalog_export = std::env::var("FDAI_HUB_PUBLIC_CATALOG_EXPORT")
             .ok()
@@ -303,6 +306,7 @@ impl HubRemotePolicy {
             operator_scope,
             operator_ids,
             viewer_ids,
+            serial_issuer_ids,
             public_catalog_export,
             allowed_hosts,
             redirect_hosts,
@@ -322,6 +326,12 @@ impl HubRemotePolicy {
         id.principal_kind == OperatorPrincipalKind::Human
             && lists_principal(&self.viewer_ids, id)
             && !lists_principal(&self.operator_ids, id)
+    }
+
+    /// Whether this person is named as an operator, not merely let in because the list is empty.
+    #[must_use]
+    pub fn is_named_operator(&self, id: &VerifiedHubPrincipal) -> bool {
+        id.principal_kind == OperatorPrincipalKind::Human && lists_principal(&self.operator_ids, id)
     }
 
     #[must_use]
@@ -1249,6 +1259,7 @@ mod tests {
             operator_scope: None,
             operator_ids: BTreeSet::new(),
             viewer_ids: BTreeSet::new(),
+            serial_issuer_ids: BTreeSet::new(),
             public_catalog_export: false,
             allowed_hosts: allowed.iter().map(|s| s.to_ascii_lowercase()).collect(),
             redirect_hosts: BTreeSet::new(),

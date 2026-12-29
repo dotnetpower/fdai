@@ -72,12 +72,13 @@ locals {
       var.operator_auth == null ? { origin = local.origins[kind] } : {},
       var.operator_auth == null ? {} : {
         auth = merge(
-          { for key, value in var.operator_auth : key => value if !contains(["agent_principals", "public_catalog_export", "development_recovery", "viewer_ids"], key) },
+          { for key, value in var.operator_auth : key => value if !contains(["agent_principals", "public_catalog_export", "development_recovery", "viewer_ids", "serial_issuer_ids"], key) },
           { origin = local.origins[kind] },
           try(var.custom_domain.redirect_default_hostname, false) ? { redirect_hosts = [local.default_hostnames[kind]] } : {},
           length(var.operator_auth.agent_principals) == 0 ? {} : { agent_principals = var.operator_auth.agent_principals },
           var.operator_auth.public_catalog_export ? { public_catalog_export = true } : {},
           length(var.operator_auth.viewer_ids) == 0 ? {} : { viewer_ids = var.operator_auth.viewer_ids },
+          length(var.operator_auth.serial_issuer_ids) == 0 ? {} : { serial_issuer_ids = var.operator_auth.serial_issuer_ids },
           var.operator_auth.development_recovery == null ? {} : { development_recovery = var.operator_auth.development_recovery },
         )
       },

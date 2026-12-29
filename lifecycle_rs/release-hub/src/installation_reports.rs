@@ -4,7 +4,6 @@
 //! The records live in their own document next to the signed catalog. A failed or conflicting catalog
 //! write stops the Hub until it restarts, and a public request must not be able to cause that.
 
-use crate::hub_blob_store::{BlobSaveOutcome, HubBlobStore};
 use crate::hub_routes::{err_resp, json_resp, read_strict_json_body};
 use crate::hub_state::{
     format_unix_rfc3339, is_hex_len, is_valid_semver, is_valid_uuid, now_unix_secs, CatalogError,
@@ -14,15 +13,14 @@ use fdai_http_runtime::axum::extract::{Request, State};
 use fdai_http_runtime::axum::http::StatusCode;
 use fdai_http_runtime::axum::response::Response;
 use fdai_http_runtime::health_code::HealthCode;
+use crate::private_document::PrivateDocument;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
 pub(crate) const PATH: &str = "/v1/installation-reports";
-const BLOB_NAME: &str = "state/installation-reports.json";
 const FILE_NAME: &str = "installation-reports.json";
 const MAX_BODY_BYTES: usize = 1024;
 const MAX_INSTALLATIONS: usize = 10_000;
@@ -65,15 +63,8 @@ struct Document {
     installations: BTreeMap<String, InstallationReport>,
 }
 
-enum Store {
-    Blob(HubBlobStore),
-    File(PathBuf),
-    Memory(Document),
-    Unavailable,
-}
-
 struct Shared {
-    store: Store,
+    store: PrivateDocument,
     window_minute: u64,
     window_reports: u32,
     window_statuses: u32,
@@ -96,80 +87,6 @@ pub(crate) struct InstallationReports {
 
 fn storage_error(_: impl std::fmt::Debug) -> CatalogError {
     CatalogError::unavailable("Installation report storage is unavailable.")
-}
-
-fn decode(raw: &str) -> Result<Document, CatalogError> {
-    serde_json::from_str(raw).map_err(storage_error)
-}
-
-impl Store {
-    fn for_hub(hub: &ReleaseHubState) -> Self {
-        match (&hub.blob_store, &hub.state_path) {
-            (Ok(Some(blob)), _) => {
-                blob.sibling(BLOB_NAME).map_or(Self::Unavailable, Self::Blob)
-            }
-            (Err(_), _) => Self::Unavailable,
-            (Ok(None), Some(path)) => Self::File(path.with_file_name(FILE_NAME)),
-            (Ok(None), None) => Self::Memory(Document::default()),
-        }
-    }
-
-    async fn load(&self) -> Result<Document, CatalogError> {
-        match self {
-            Self::Blob(blob) => match blob.load_state_json().await.map_err(storage_error)? {
-                Some((raw, _)) => decode(&raw),
-                None => Ok(Document::default()),
-            },
-            // fdai-ignore: fdai-ql/rust-path-traversal reason=the path is the state file of the operator plus a fixed name, never request data
-            Self::File(path) => match std::fs::read_to_string(path) {
-                Ok(raw) => decode(&raw),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Document::default()),
-                Err(error) => Err(storage_error(error)),
-            },
-            Self::Memory(document) => Ok(Document { installations: document.installations.clone() }),
-            Self::Unavailable => Err(storage_error("not configured")),
-        }
-    }
-
-    /// `false` means another Hub replica saved first; load again and repeat the change.
-    async fn save(&mut self, document: Document) -> Result<bool, CatalogError> {
-        let raw = serde_json::to_string(&document).map_err(storage_error)?;
-        match self {
-            Self::Blob(blob) => match blob.save_or_create_json(&raw).await.map_err(storage_error)? {
-                BlobSaveOutcome::Saved { .. } => Ok(true),
-                BlobSaveOutcome::Conflict => Ok(false),
-            },
-            Self::File(path) => {
-                write_private(path, raw.as_bytes()).map_err(storage_error)?;
-                Ok(true)
-            }
-            Self::Memory(current) => {
-                *current = document;
-                Ok(true)
-            }
-            Self::Unavailable => Err(storage_error("not configured")),
-        }
-    }
-}
-
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    let temporary = path.with_extension(format!("json.tmp.{}", std::process::id()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    if let Some(parent) = path.parent().filter(|parent| !parent.as_os_str().is_empty()) {
-        std::fs::create_dir_all(parent)?;
-    }
-    let mut file = options.open(&temporary)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    // fdai-ignore: fdai-ql/rust-path-traversal reason=the path is the state file of the operator plus a fixed name, never request data
-    std::fs::rename(&temporary, path)
 }
 
 fn is_region(value: &str) -> bool {
@@ -290,7 +207,7 @@ fn page(document: Document, offset: usize) -> (Vec<InstallationReport>, usize) {
 
 impl InstallationReports {
     pub(crate) fn new(hub: Arc<ReleaseHubState>) -> Self {
-        let store = Store::for_hub(&hub);
+        let store = PrivateDocument::beside(&hub.blob_store, hub.state_path.as_deref(), FILE_NAME);
         Self {
             hub,
             shared: Mutex::new(Shared { store, window_minute: 0, window_reports: 0, window_statuses: 0 }),
@@ -298,7 +215,7 @@ impl InstallationReports {
     }
 
     pub(crate) async fn list(&self, offset: usize) -> Result<(Vec<InstallationReport>, usize), CatalogError> {
-        let document = self.shared.lock().await.store.load().await?;
+        let document: Document = self.shared.lock().await.store.load().await?;
         Ok(page(document, offset))
     }
 
@@ -325,9 +242,9 @@ impl InstallationReports {
         }
         shared.window_reports += 1;
         for _ in 0..MAX_SAVE_ATTEMPTS {
-            let mut document = shared.store.load().await?;
+            let mut document: Document = shared.store.load().await?;
             let recorded = apply(&mut document, report.clone())?;
-            if shared.store.save(document).await? {
+            if shared.store.save(&document).await? {
                 return Ok(recorded);
             }
         }
@@ -360,8 +277,8 @@ impl InstallationReports {
         }
         shared.window_statuses += 1;
         for _ in 0..MAX_SAVE_ATTEMPTS {
-            let mut document = shared.store.load().await?;
-            if !apply_status(&mut document, key, code, now) || shared.store.save(document).await? {
+            let mut document: Document = shared.store.load().await?;
+            if !apply_status(&mut document, key, code, now) || shared.store.save(&document).await? {
                 return Ok(());
             }
         }
@@ -396,4 +313,4 @@ pub(crate) async fn post_report(
 
 #[cfg(test)]
 #[path = "installation_reports_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -395,26 +395,25 @@ export function CustomerInstallations({
         {t("Sign in with Entra ID", "Entra ID 로그인")}
       </button>}
     </div>}
-    {error && error !== "auth" && <p role="alert" class="error">{error === "forbidden"
+    {error === "forbidden" && <p role="status" class="note">{t(
+      "Only the people named as serial issuers can see and issue serials. Ask the Hub operator to add your account.",
+      "시리얼 목록 조회와 발급은 지정된 발급 담당자만 할 수 있습니다. 필요하면 Hub 운영자에게 계정 추가를 요청하세요.",
+    )}</p>}
+    {error && error !== "auth" && error !== "forbidden" && <p role="alert" class="error">{error === "list"
       ? t(
-        "Your signed-in account does not have customer installation issuer permissions (requires Contributor/Owner role and FDAI_CUSTOMER_REGISTRY_ISSUER_IDS).",
-        "현재 로그인한 계정에 고객 설치본 발급 권한이 없습니다. Contributor/Owner 역할 및 발급자 허용 목록(FDAI_CUSTOMER_REGISTRY_ISSUER_IDS)을 확인하세요.",
+        `Serials could not be loaded. Try again later.${errorDetail ? ` (${errorDetail})` : ""}`,
+        `시리얼 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.${errorDetail ? ` (${errorDetail})` : ""}`,
       )
-      : error === "list"
-        ? t(
-          `Customer installations unavailable. Check issuer access and registry configuration.${errorDetail ? ` (${errorDetail})` : ""}`,
-          `고객 설치본을 불러올 수 없습니다. 발급 권한과 레지스트리 설정을 확인하세요.${errorDetail ? ` (${errorDetail})` : ""}`,
-        )
-        : t(
-          "The change wasn't confirmed. Refresh and review the registry before trying again.",
-          "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.",
-        )}</p>}
+      : t(
+        "The change wasn't confirmed. Refresh and review the list before trying again.",
+        "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.",
+      )}</p>}
     <ReportedInstallations locale={locale} revision={`${revision}:${authenticated}`} read={readDirectReports} />
     {storageFallback && <>
       <h2>{t("Registered distribution grants", "등록된 배포 권한")}</h2>
       <p class="note">{t(
-        "This Release Hub runs in Blob storage mode (PostgreSQL serial issuance registry is not configured). Showing registered installation distribution grants from production Blob storage (read-only).",
-        "이 Release Hub는 Blob 스토리지 모드로 운영 중입니다(시리얼 발급용 PostgreSQL 레지스트리 미구성). 운영 Blob 스토리지에 등록된 설치본 배포 권한(읽기 전용)을 표시합니다.",
+        "Serial issuance is off on this Release Hub, because nobody is named as an issuer yet. Until then this page shows the registered distribution grants (read-only).",
+        "아직 발급 담당자가 지정되지 않아 이 Release Hub에서는 시리얼을 발급할 수 없습니다. 지정하기 전까지는 등록된 배포 권한만 읽기 전용으로 표시합니다.",
       )}</p>
       <p role="status">{t("Source:", "데이터 출처:")} {storageFallback.source_origin} / Blob · {t("Revision", "리비전")} {storageFallback.revision}</p>
       {storageFallback.installations.length === 0
@@ -447,7 +446,7 @@ export function CustomerInstallations({
       </form>
     </section>}
     {issued && <section aria-label={t("Issued serial", "발급한 시리얼")}>
-      <div role="status">
+      <div role="status" class="note">
         <p>{t("Shown once. Share privately before", "한 번만 표시합니다. 다음 시각 전에 비공개로 전달하세요:")} {date(issued.expiresAt)}</p>
         <code>{issued.serial}</code>{" "}
         <button type="button" onClick={() => {

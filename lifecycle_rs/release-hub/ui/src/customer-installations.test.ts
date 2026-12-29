@@ -99,7 +99,7 @@ describe("customer entitlement delivery", () => {
     });
 
     fetch.mockResolvedValueOnce(Response.json(
-      { error: "Customer installations require PostgreSQL." },
+      { error: "Name the people who may issue installation serials in FDAI_CUSTOMER_REGISTRY_ISSUER_IDS." },
       { status: 503 },
     ));
     let caught: unknown;
@@ -110,6 +110,6 @@ describe("customer entitlement delivery", () => {
     }
     expect(caught).toBeInstanceOf(CustomerInstallationsError);
     expect((caught as CustomerInstallationsError).status).toBe(503);
-    expect((caught as CustomerInstallationsError).detail).toBe("Customer installations require PostgreSQL.");
+    expect((caught as CustomerInstallationsError).detail).toBe("Name the people who may issue installation serials in FDAI_CUSTOMER_REGISTRY_ISSUER_IDS.");
   });
 });

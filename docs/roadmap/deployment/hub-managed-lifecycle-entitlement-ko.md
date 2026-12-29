@@ -1,7 +1,7 @@
 ---
 title: Hub 관리형 사용권 연속성
 translation_of: hub-managed-lifecycle-entitlement.md
-translation_source_sha: 23dad7e51ebf9dfacf1c427f25a712ffcd1cf7a8
+translation_source_sha: b85105541eb1ed005c8a4c01ae121a20ec633535
 translation_revised: 2026-12-23
 ---
 # Hub 관리형 사용권 연속성
@@ -44,6 +44,10 @@ Lifecycle Hub 설치기나 Console 설치기에 이 시리얼 하나만 입력�
 테넌트 및 구독에 연결합니다. 같은 요청은 안전하게 다시 보낼 수 있지만, 다른 설치본이나 대상이
 기존 연결을 가져갈 수는 없습니다. 이력에서는 시리얼 일부를 가립니다. 정기 업데이트 확인,
 URL, 로그 또는 공개 카탈로그에는 시리얼을 남기지 않습니다.
+
+이 기능에 데이터베이스는 필요하지 않습니다. Release Hub는 PostgreSQL이 구성되어 있으면 그곳에,
+없으면 카탈로그 옆의 비공개 문서 하나에 기록을 보관합니다. 문서는 조건부 쓰기로 저장하며 모든
+변경을 감사 기록으로 남깁니다. 발급, 목록 조회, 폐기는 지정된 발급 담당자만 할 수 있습니다.
 
 `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN`은 시리얼과 별도로 승인해 설정합니다. Lifecycle Hub
 설치 화면은 실제 배포를 승인할 때만 시리얼을 보냅니다. Console 직접 설치기는 명시적인
