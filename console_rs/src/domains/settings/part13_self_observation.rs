@@ -262,6 +262,7 @@ impl LogQuery {
             all.push(format!("service = {}", pg_quote_literal(service)));
         }
         if let Some(level) = Self::text(&self.level) {
+            // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
             all.push(format!("level = {}", pg_quote_literal(level)));
         }
         if let Some(q) = Self::text(&self.q) {
@@ -270,6 +271,7 @@ impl LogQuery {
         if let (Some(ms), Some(id)) = (self.before_ms, self.before_id) {
             all.push(format!("(logged_at, id) < (to_timestamp({ms}::numeric / 1000), {id})"));
         }
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
         format!(
             "SELECT id, (extract(epoch FROM logged_at) * 1000)::bigint, service, level, area, message, times \
              FROM service_log WHERE {} ORDER BY logged_at DESC, id DESC LIMIT {}",

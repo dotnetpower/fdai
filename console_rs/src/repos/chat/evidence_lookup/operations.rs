@@ -58,6 +58,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         let from = format!("operator_incident_projection WHERE {CURRENT_INCIDENT_PREDICATE_SQL}");
         let (names, note) = name_condition(db, lookup, &from, "search_document").await;
         name_note = note;
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
         format!("valid_to_seq IS NULL AND has_canonical_incident AND {REAL_INCIDENT_SQL} AND ({by_number} OR ({CURRENT_INCIDENT_PREDICATE_SQL} AND {names}))")
     } else {
         CURRENT_INCIDENT_PREDICATE_SQL.to_string()
@@ -73,6 +74,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     if !named {
         condition.push_str(&period_sql(lookup, OPENED_SQL));
     }
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let sql = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT canonical_incident_number, {INCIDENT_STATE_SQL}, COALESCE(projected_severity, ''), \
@@ -80,6 +82,7 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          count(*) OVER (), ({CURRENT_INCIDENT_PREDICATE_SQL}) FROM operator_incident_projection \
          WHERE {condition} ORDER BY canonical_opened_at DESC NULLS LAST, 1 LIMIT 40"
     );
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let groups = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=the text is constant
         "SELECT {INCIDENT_STATE_SQL}, COALESCE(NULLIF(projected_severity, ''), 'not set'), count(*) \
@@ -236,11 +239,13 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     let mut result = LookupResult::new(lookup, format!("approval requests | {}", period_text(lookup)));
     let mut filter = period_sql(lookup, "updated_at");
     if !lookup.names.is_empty() {
+        // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=every inserted value is a quoted literal, a number or constant text
         let from = format!("state_kv WHERE (key LIKE 'hil\\_park:%' OR key LIKE 'console\\_v1:operations:hil\\_decision:%'){filter}");
         let (names, note) = name_condition(db, lookup, &from, "value::text").await;
         filter.push_str(&format!(" AND {names}"));
         result.lines.extend(note);
     }
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let pending = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT COALESCE(value->>'action_type', ''), COALESCE(value->>'rule_id', ''), COALESCE(value->>'severity', ''), \
@@ -252,6 +257,7 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         hil_park_pending_predicate_sql!()
     );
     let all_waiting = format!("SELECT count(*) FROM state_kv kv WHERE {}", hil_park_pending_predicate_sql!());
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let decided = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT key, COALESCE(value->>'decision', value->>'status', ''), \
@@ -338,12 +344,14 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         condition.push_str(&format!(" AND {names}"));
         result.lines.extend(note);
     }
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let groups = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT regexp_replace(actor, '^fdai\\.pantheon\\.', ''), action_kind, mode, count(*), \
          to_char(max(created_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), sum(count(*)) OVER ()::bigint, count(*) OVER () \
          FROM audit_log WHERE {condition} GROUP BY 1, 2, 3 ORDER BY 4 DESC, 1, 2 LIMIT 60"
     );
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let rows = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), actor, action_kind, mode, \
