@@ -230,6 +230,11 @@
         ["한 주체가 1시간 안에 권한을 얻고, 로그를 지우고, 키를 조회했습니다.", "One actor gained privilege, removed logs, and read keys within one hour."],
         ["해당 주체의 접근을 차단하고 조회된 키를 교체하세요.", "Block the actor and replace the keys that were read."],
       ],
+      log_volume_growth: [
+        ["로그 양 급증", "Log volume growth"],
+        ["하루에 요금이 나오는 로그의 양이 평소의 두 배를 넘었습니다.", "The billed logs of a day are more than twice the usual volume."],
+        ["많이 늘어난 표를 보내는 리소스와 최근에 켠 로그를 확인하세요. 탐지에 쓰는 로그는 끄기 전에 필수 관제 화면을 확인하세요.", "Check which resources send the tables that grew and which logs were turned on recently. Look at the monitoring screen before you turn off a log that detection uses."],
+      ],
       cost_anomaly_spike: [
         ["비용 급증", "Cost spike"],
         ["하루 비용이 평소보다 크게 늘었습니다.", "The cost of a day is far beyond the usual cost."],

@@ -882,7 +882,11 @@ impl MandatoryMonitoringObserverState {
         let now = current_unix_ms();
         match lane {
             LANE_FAST => self.run_fast_lane_with(src.as_ref(), now).await,
-            LANE_BASELINE => self.run_baseline_lane_with(src.as_ref(), now).await,
+            LANE_BASELINE => {
+                let report = self.run_baseline_lane_with(src.as_ref(), now).await;
+                self.watch_log_volume(src.as_ref(), now).await;
+                report
+            }
             LANE_WEEKLY => self.run_weekly_lane_with(src.as_ref(), now).await,
             LANE_KUDU => self.run_kudu_lane_with(src.as_ref(), now).await,
             _ => None,
