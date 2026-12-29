@@ -36,6 +36,17 @@ impl LedgerSmartContractHit {
     }
 }
 
+/// Whether the text reads `tx.origin` itself, and not a longer name such as `ctx.origin`.
+fn names_tx_origin(lower: &str) -> bool {
+    let part = |c: char| c.is_alphanumeric() || matches!(c, '_' | '$' | '.');
+    lower.match_indices("tx.origin").any(|(at, found)| {
+        let before = lower.get(..at).and_then(|text| text.chars().next_back());
+        let after = lower.get(at + found.len()..).and_then(|text| text.chars().next());
+        !before.is_some_and(part)
+            && !after.is_some_and(|c| c.is_alphanumeric() || matches!(c, '_' | '$'))
+    })
+}
+
 /// Evaluates an EDB node against 10 OWASP Smart Contract Top 10 / Ledger Integrity rules.
 #[must_use]
 pub fn evaluate_ledger_smart_contract_node(
@@ -73,7 +84,7 @@ pub fn evaluate_ledger_smart_contract_node(
     }
 
     // 2. SC02 — Authorization via `tx.origin` Phishing Bypass (CWE-287)
-    if lower.contains("tx.origin") && (lower.contains("==") || lower.contains("require(")) {
+    if names_tx_origin(lower) && (lower.contains("==") || lower.contains("require(")) {
         hits.push(LedgerSmartContractHit::new(
             "fdai-ql/sc-tx-origin-auth",
             "CWE-287",
@@ -303,5 +314,13 @@ mod tests {
             assert!(hits.is_empty(), "Safe-Twin produced FP for `{safe}`: {hits:?}");
         }
     }
-}
 
+    #[test]
+    fn a_longer_name_that_ends_in_tx_is_not_the_transaction_origin() {
+        assert!(names_tx_origin("require(tx.origin == owner)"));
+        assert!(names_tx_origin("if (owner!=tx.origin)"));
+        assert!(!names_tx_origin("if (ctx.origin === \"incident\")"));
+        assert!(!names_tx_origin("if (request.tx.origin == x)"));
+        assert!(!names_tx_origin("if (tx.original == x)"));
+    }
+}

@@ -426,7 +426,7 @@ jobs:
             exit 0
           fi
           changed="$(git diff --name-only HEAD^1 HEAD)"
-          if printf '%s\n' "$changed" | grep -Eq '^(services_rs/(core-control-plane|isolated-executor)/|console_rs/src/|crates/|migrations/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/ci\.yml$|\.github/actions/setup-rust-ci/)'; then
+          if printf '%s\n' "$changed" | grep -Eq '^(services_rs/(core-control-plane|isolated-executor|operator-service)/|console_rs/src/|crates/|migrations/|Cargo\.(toml|lock)$|rust-toolchain(\.toml)?$|\.cargo/|\.github/workflows/ci\.yml$|\.github/actions/setup-rust-ci/)'; then
             echo "run=true" >> "$GITHUB_OUTPUT"
           else
             echo "run=false" >> "$GITHUB_OUTPUT"
@@ -465,7 +465,7 @@ jobs:
           log="${RUNNER_TEMP}/postgres-integration.log"
           # Every ignored library test needs PostgreSQL, so a new one runs here without a list to keep.
           # One Cargo call builds each shared crate once; separate calls built many of them twice.
-          packages=(fdai-core-control-plane fdai-console-v1 fdai-http-runtime fdai-isolated-executor)
+          packages=(fdai-core-control-plane fdai-console-v1 fdai-http-runtime fdai-isolated-executor fdai-operator-service)
           cargo test --locked --no-fail-fast "${packages[@]/#/--package=}" --lib -- --ignored 2>&1 | tee "$log"
           for package in "${packages[@]}"; do
             awk -v package="$package" '
@@ -478,7 +478,7 @@ jobs:
               exit 1
             }
           done
-          others="$(git grep -lE '#\[ignore' -- '*.rs' | grep -Ev '^(services_rs/(core-control-plane|isolated-executor)|console_rs|crates/adapters/fdai-http-runtime)/src/' || true)"
+          others="$(git grep -lE '#\[ignore' -- '*.rs' | grep -Ev '^(services_rs/(core-control-plane|isolated-executor|operator-service)|console_rs|crates/adapters/fdai-http-runtime)/src/' || true)"
           if [ -n "$others" ]; then
             echo "::error::These files have ignored tests that this job doesn't run: ${others}"
             exit 1
