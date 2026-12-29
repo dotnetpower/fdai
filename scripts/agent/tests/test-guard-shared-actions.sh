@@ -140,5 +140,48 @@ expect 2 "a pull request body file with a name" hook a "$linked" 'gh pr create -
 expect 0 "a clean pull request" hook a "$linked" 'gh pr create --title x --body y'
 expect 0 "reading pull requests" hook a "$linked" 'gh pr list --search "Fabrikam Bank"'
 
+# Words that point to a customer, a meeting, or one installation, in everything that is published.
+pointing=(
+  "Found while installing behind a customer firewall."
+  "Triggered by a customer installation that failed."
+  "Slides for the customer meeting"
+  "Fix it before the Monday meeting"
+  "회의용 화면 정리"
+  "고객사 방문 전에 고친다"
+  "An FDAI 0.7.0 installation in a private network"$'\n'"behind a UDR firewall was updated."
+  "A private UDR installation of 0.6.90 stopped."
+)
+neutral=(
+  "Customer installations lists the environments. On the customer installations page, one button changes."
+  "The customer signs in with the customer's own Entra ID, and customer data stays in the customer tenant."
+  "An earlier version in a private network behind a firewall now updates."
+  "Release 0.7.0 adds a firewall screen. Join the Teams meeting from the card."
+  "id 00000000-0000-0000-0000-000000000000 and /tmp/claude/${filler:0:8}/$(printf '%s-' 7c9e6679 7425 40de 944b)e07fc1f90ae7/body.md"
+)
+words_in() { echo "$1" | (cd "$linked" && bash scripts/agent/check-private-content.sh text); }
+for text in "${pointing[@]}"; do expect 1 "points to somebody: $text" words_in "$text"; done
+for text in "${neutral[@]}"; do expect 0 "neutral: $text" words_in "$text"; done
+random_id="$(printf '%s-' 7c9e6679 7425 40de 944b)e07fc1f90ae7"
+expect 1 "an id of a real account" words_in "in subscription $random_id"
+mkdir -p "$linked/config" && echo "$random_id a public role" >"$linked/config/public-ids.txt"
+expect 0 "a listed public id" words_in "role $random_id"
+staged 0 "a guide may speak about a customer" "The customer firewall must allow the address."
+expect 1 "a commit message about a meeting" git -C "$linked" commit --allow-empty -m "fix: for the customer meeting"
+expect 2 "a comment through the API" hook a "$linked" 'gh api repos/x/y/issues/1/comments -f body="for the customer meeting"'
+echo '{"body":"for Fabrikam Bank"}' >"$linked/input.json"
+expect 2 "an API input file with a name" hook a "$linked" 'gh api repos/x/y/issues/1/comments --input input.json'
+expect 0 "reading through the API" hook a "$linked" 'gh api repos/x/y/issues/1/comments'
+
+pushed() { (cd "$linked" && bash scripts/agent/check-private-content.sh push "$1" "main..HEAD"); }
+for name in claude/closed-network-update fix/issue-1002 claude/console-next-083 fix/setup-1767035123; do
+  expect 0 "branch name: $name" pushed "$name"
+done
+for name in claude/customer-firewall fix/meeting-demo release/2027-01-05 claude/release-0105 fix/fabrikam-bank claude/고객-설치; do
+  [[ "$name" != fix/fabrikam-bank ]] || echo fabrikam-bank >>"$FDAI_PRIVATE_TERMS"
+  expect 1 "branch name: $name" pushed "$name"
+done
+git -C "$linked" commit -q --no-verify --allow-empty -m "fix: found at a customer site"
+expect 1 "a message that skipped the commit hook" pushed claude/topic
+
 echo "test-guard-shared-actions: $passed passed, $failed failed"
 [[ "$failed" -eq 0 ]]

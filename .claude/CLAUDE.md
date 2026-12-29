@@ -22,6 +22,9 @@ The rules of this repository are in the file below. It is loaded here in full, s
 - **Private data.** This repository is public. Names, addresses and material of customers never enter
   code, tests, commits, issues or pull requests. When the user names a customer, add the name to
   `~/.config/fdai/private-terms.txt`; the commit hooks then refuse it.
+- **Neutral names.** Name branches, tasks, test resources, commits, issues and pull requests by the
+  feature or fault. Never mention a customer, a meeting, a date, or one installation by its version and
+  network. The rule is "Names and Public Records" in `.github/instructions/generic-scope.instructions.md`.
 - **Azure tests.** Load the `azure-test-resources` skill before creating anything.
 - **Publishing.** Load `pr-delivery` for a merge and `release-publish` for DEV, RC or RELEASE.
 

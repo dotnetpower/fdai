@@ -191,8 +191,10 @@ when the user explicitly asks for that command in the primary checkout.
 [`guard-shared-actions.sh`](../scripts/agent/guard-shared-actions.sh) stops Claude Code from restarting or
 replacing the shared local services without the lock of
 [`shared-services.sh`](../scripts/agent/shared-services.sh). The commit hooks run
-[`check-private-content.sh`](../scripts/agent/check-private-content.sh), which refuses secrets and the
-names in `~/.config/fdai/private-terms.txt`.
+[`check-private-content.sh`](../scripts/agent/check-private-content.sh), which refuses secrets, the
+names in `~/.config/fdai/private-terms.txt`, and messages or branch names that point to a customer, a
+meeting, or one installation; see
+[Names and Public Records](instructions/generic-scope.instructions.md#names-and-public-records).
 
 ## Local Development Efficiency (MUST)
 

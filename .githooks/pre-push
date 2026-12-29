@@ -188,6 +188,12 @@ if [ -z "$range" ]; then
   exit 0
 fi
 
+# Everything pushed here is public for good, also the name of the branch and the commit messages.
+if ! LC_ALL=C.UTF-8 bash "${BASH_SOURCE[0]%/*}/../scripts/agent/check-private-content.sh" push "$branch" "$range"; then
+  echo "pre-push: BLOCKED - rename the branch (git branch -m) or reword the commit, then push again."
+  exit 1
+fi
+
 # ---------------------------------------------------------------------------
 # Files changed in the commits being pushed. Keep deleted paths for contract
 # routing, but only inspect materialized paths for content checks.
