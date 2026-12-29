@@ -1,7 +1,7 @@
 -- Migration Revision: 20261229_core_scale_indexes
 -- Down Revision: 20261229_core_service_log
 -- Owner: core-control-plane
--- Extracted SQL Blocks: 31
+-- Extracted SQL Blocks: 36
 
 -- Indexes for installations with dozens of subscriptions, where the screens and the agents read these
 -- tables from end to end. Every index is built without blocking writers. An interrupted build leaves an
@@ -103,3 +103,20 @@ DROP INDEX CONCURRENTLY IF EXISTS agent_event_copy_idx;
 -- Statement 31
 -- Events that only repeat what the audit log or the ontology keeps. They leave the event log early.
 CREATE INDEX CONCURRENTLY agent_event_copy_idx ON agent_event (emitted_at) WHERE topic = 'object.audit-entry' OR payload->>'kind' = 'change.delta';
+
+-- Statement 32
+-- Half of the space of the two metric tables was the same long resource id in two indexes. The unique
+-- index of the points also answers "newest first", because PostgreSQL reads it from its end.
+DROP INDEX CONCURRENTLY IF EXISTS idx_azure_telemetry_resource_concept_time;
+
+-- Statement 33
+DROP INDEX CONCURRENTLY IF EXISTS azure_telemetry_rollup_point_idx;
+
+-- Statement 34
+CREATE UNIQUE INDEX CONCURRENTLY azure_telemetry_rollup_point_idx ON azure_telemetry_rollup_hourly (resource_id, metric_or_change_concept, bucket_hour, subscription_id);
+
+-- Statement 35
+ALTER TABLE azure_telemetry_rollup_hourly DROP CONSTRAINT IF EXISTS azure_telemetry_rollup_hourly_pkey;
+
+-- Statement 36
+DROP INDEX CONCURRENTLY IF EXISTS idx_azure_telemetry_rollup_warm_lookup;

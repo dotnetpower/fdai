@@ -2115,11 +2115,11 @@
     },
     {
       "down_revision": "20261229_core_service_log",
-      "fnv1a64": "0x7b60cf9781df7f6f",
+      "fnv1a64": "0xa710787e9af16d33",
       "kind": "service-migrations",
       "owner": "core-control-plane",
       "revision": "20261229_core_scale_indexes",
-      "sql_blocks": 31
+      "sql_blocks": 36
     }
   ],
   "execution_order_manifest": "0000_execution_order.json",
@@ -2127,6 +2127,6 @@
   "service_migrations_extracted": 173,
   "tables_verified": 278,
   "total_sql_files": 278,
-  "total_sql_statements": 602,
+  "total_sql_statements": 607,
   "workspace_prefix": "fdai"
 }
