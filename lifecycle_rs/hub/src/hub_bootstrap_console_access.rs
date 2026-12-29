@@ -210,6 +210,11 @@ fn runs_in_wsl() -> bool {
     std::fs::read_to_string("/proc/version").is_ok_and(|v| v.to_ascii_lowercase().contains("microsoft"))
 }
 
+/// A Hub in an SSH session is usually used through a tunnel, so the browser is on another computer.
+fn runs_over_ssh(connection: Option<&str>) -> bool {
+    connection.is_some_and(|v| !v.trim().is_empty())
+}
+
 /// `GET /setup/api/console-access`: runs the check on every call. The page decides when to call it.
 pub(super) async fn handle_setup_api_console_access(State(ctx): State<Arc<BootstrapContext>>, headers: HeaderMap) -> Response {
     let remote = ctx.hub.remote_policy.is_remote_mode();
@@ -237,7 +242,7 @@ pub(super) async fn handle_setup_api_console_access(State(ctx): State<Arc<Bootst
             "zone": target.zone,
             "vnet_cidr": target.vnet_cidr,
             "private": internal || target.ip.is_some_and(is_private),
-            "same_computer": !remote,
+            "same_computer": !remote && !runs_over_ssh(std::env::var("SSH_CONNECTION").ok().as_deref()),
             "wsl": runs_in_wsl(),
             "dns": steps.dns,
             "resolved": steps.resolved,

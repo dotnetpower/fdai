@@ -505,6 +505,8 @@ describe("private network setup", () => {
       }
       expect(consoleAccessGuide("path", check(), {}, "en").points).toHaveLength(2);
       expect(consoleAccessGuide("name", check({ dns_link_cli: "az network private-dns link vnet create" }), {}, "en").command).toContain("link vnet create");
+      expect(consoleAccessSteps(check({ same_computer: false }), "fail", "en").map(s => s.label)).toEqual(
+        ["Hub computer: Name (DNS)", "Hub computer: Connection (TCP 443)", "Hub computer: Answer (HTTPS)", "This browser"]);
       expect(consoleAccessSteps(blocked, "fail", "en").map(s => s.state)).toEqual(["fail", "fail", "none", "fail"]);
     });
   });

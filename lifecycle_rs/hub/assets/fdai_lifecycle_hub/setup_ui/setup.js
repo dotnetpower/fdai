@@ -591,11 +591,13 @@
       cut: t("보안 연결이 중간에 끊깁니다", "The secure connection is cut"), timeout: t("연결은 되지만 응답이 없습니다", "Connected, but no answer"),
       skipped: t("앞 단계가 막혀 확인하지 못했습니다", "Not checked, because an earlier step is blocked"), unknown: t("확인하지 못했습니다", "Could not be checked"),
     }[check.https] || "";
+    // These three rows describe the computer of the Hub, which is not always the one of the browser.
+    const where = check.same_computer === false ? t("Hub 컴퓨터: ", "Hub computer: ") : "";
     const state = value => value === "ok" ? "ok" : value === "skipped" || value === "unknown" ? "none" : "fail";
     const rows = [
-      { label: t("이름 찾기 (DNS)", "Name (DNS)"), state: state(check.dns), text: dns },
-      { label: t("연결 (TCP 443)", "Connection (TCP 443)"), state: state(check.tcp), text: tcp },
-      { label: t("응답 (HTTPS)", "Answer (HTTPS)"), state: state(check.https), text: https },
+      { label: where + t("이름 찾기 (DNS)", "Name (DNS)"), state: state(check.dns), text: dns },
+      { label: where + t("연결 (TCP 443)", "Connection (TCP 443)"), state: state(check.tcp), text: tcp },
+      { label: where + t("응답 (HTTPS)", "Answer (HTTPS)"), state: state(check.https), text: https },
     ];
     if (browser) rows.push({ label: t("이 브라우저", "This browser"), state: browser, text: browser === "ok" ? t("응답을 받았습니다", "Received an answer") : t("열리지 않습니다", "Does not open") });
     return rows;
@@ -659,6 +661,7 @@
       paragraphs: [t("PC의 네트워크와 브라우저가 서로 다른 경로를 쓸 때 확인합니다.", "Check these when the browser takes another path than the computer.")],
       code: "",
       points: [
+        t("Hub를 다른 컴퓨터에서 실행하고 있다면(SSH 터널 등) 이 PC에도 방화벽과 DNS 설정이 필요합니다. 아래 다른 안내를 확인하세요.", "If the Hub runs on another computer (for example through an SSH tunnel), this computer needs the firewall and DNS settings too. See the other guidance below."),
         t(`프록시를 쓴다면 ${check.host}를 프록시 예외에 추가합니다.`, `With a proxy, add ${check.host} to the proxy exceptions.`),
         t("브라우저의 보안 DNS(DNS over HTTPS)를 끕니다. 켜져 있으면 회사 DNS를 거치지 않습니다.", "Turn off secure DNS (DNS over HTTPS) in the browser. It bypasses the company DNS."),
         ...(check.wsl ? [t("Hub가 WSL에서 실행 중입니다. hosts 파일, DNS, VPN은 Windows 쪽 설정이 적용되어야 합니다.", "The Hub runs in WSL. The hosts file, DNS and VPN must be set on the Windows side.")] : []),

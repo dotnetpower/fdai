@@ -75,6 +75,8 @@ fn curl_results_and_private_addresses_are_read() {
     for (ip, private) in [("10.0.0.1", true), ("172.20.0.1", true), ("100.64.1.1", true), ("100.128.0.1", false), ("203.0.113.5", false), ("fd00::1", true)] {
         assert_eq!(is_private(ip.parse().unwrap()), private, "{ip}");
     }
+    assert!(runs_over_ssh(Some("10.0.0.5 50000 10.0.0.4 22")));
+    assert!(!runs_over_ssh(Some("")) && !runs_over_ssh(None));
 }
 
 #[test]
