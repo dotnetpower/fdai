@@ -120,6 +120,9 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
         result.lines.push(String::from("No alert matches. This is a measured zero, not proof that everything is safe."));
         return result;
     }
+    // The model adds up parts wrongly, so the number that people ask for most is given as one.
+    let sum = |column: usize| read[1].rows.iter().filter_map(|r| cell_i64(r, column)).sum::<i64>();
+    result.lines.push(format!("Complete count by state: {} open, {} closed", sum(1), sum(2)));
     result.lines.push(format!("Complete count by state and severity: {}", counted(&read[0].rows)));
     result.lines.push(format!(
         "Complete count by kind: {}",
@@ -207,6 +210,7 @@ mod tests {
         .await;
         assert_eq!(read.iter().map(|r| r.total).collect::<Vec<_>>(), [Some(3), Some(1), Some(3), Some(2), Some(1), Some(1), Some(1)], "{read:?}");
         assert!(read[0].lines.iter().any(|l| l.contains("2 open, 1 closed")), "{:?}", read[0].lines);
+        assert!(read[0].lines.iter().any(|l| l == "Complete count by state: 2 open, 1 closed"), "{:?}", read[0].lines);
         assert!(read[0].lines.iter().any(|l| l.contains("person-1 2")), "{:?}", read[0].lines);
         assert!(read[0].lines.iter().any(|l| l.contains("rg-3 1")), "{:?}", read[0].lines);
         assert!(read[4].lines.iter().any(|l| l.contains("signal-1") && l.contains("cpu 93")), "{:?}", read[4].lines);
