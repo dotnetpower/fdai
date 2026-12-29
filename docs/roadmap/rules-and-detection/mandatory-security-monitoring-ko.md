@@ -117,8 +117,10 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   정규화(`parse_ipv4(DestIp)` + CIDR 허용 목록) `NTANetAnalytics`, NAT Gateway `ByteCount` 메트릭,
   App Service `vnetRouteAllEnabled` 감사를 결합합니다. 로그인, Azure Resource Manager, Microsoft 공용
   이미지 저장소, 로그 조회, 플랫폼 에이전트 주소는 고객이 데이터를 둘 수 없는 곳이므로 주소만으로는
-  알리지 않습니다. 스토리지, 앱, Key Vault, Microsoft Graph, Application Insights 주소는 허용하지 않는
-  한 계속 알리며, 전송량 한도를 넘는 통신은 주소와 상관없이 모두 알립니다.
+  알리지 않습니다. Terraform은 이 설치가 쓰는 서비스의 전체 주소와 FDAI가 호출하는 Microsoft Graph도
+  허용합니다. 그 밖의 스토리지, 앱, Key Vault, 레지스트리 주소는 `mandatory_allowed_egress_domains`에
+  추가하지 않는 한 알리며, 전송량 한도를 넘는 통신은 주소와 상관없이 모두 알립니다. `windows.net`처럼
+  여러 고객이 함께 쓰는 접미사는 다른 사람의 스토리지까지 허용하므로 추가하지 마세요.
 - **고위험 실시간 알림 (`ex-05`):**
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)의
   전용 `security_critical` Action Group을 통해 Teams Webhook + SMS + FDAI Ingress Webhook으로
