@@ -314,7 +314,7 @@ const SCENARIOS = {
     await note.waitFor();
     assert.match(await note.innerText(), /소유자만/);
     const controls = page.locator('[data-sl-form-panel="settings-runtime"] :is([data-sl-control], [data-sl-switch])');
-    assert.equal(await controls.count(), 6);
+    assert.equal(await controls.count(), 7);
     for (const control of await controls.all()) assert.ok(await control.isDisabled());
     assert.deepEqual([page.errors, page.changes], [[], []]);
 
