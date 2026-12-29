@@ -142,7 +142,7 @@
       /** The checks of mandatory monitoring by state. `stateOf` is the rule that the rules screen uses. */
       function ovWatchSummary(controls, live, stateOf) {
         const now = new Map((live.controls || []).map((c) => [c.control_id, c]));
-        const list = controls.map((c) => ({ ...c, state: stateOf(now.get(c.id)) }));
+        const list = controls.map((c) => ({ ...c, state: stateOf(now.get(c.id)), violated: now.get(c.id)?.evaluation_status === "violated" }));
         const of = (state) => list.filter((c) => c.state === state);
         return {
           total: list.length,
@@ -324,8 +324,10 @@
         });
         const urgent = (ovWork.alerts || []).filter((a) => inScope(a.resource));
         const { hits = [], off = [] } = ovWork.watch || {};
-        const watch = hits.map((check, i) => {
-          const own = urgent.filter((a) => a.category === check.id);
+        const alertsOf = (check) => urgent.filter((a) => a.category === check.id);
+        // A check that is here only for its alerts has no row when all of them are in another subscription.
+        const watch = hits.filter((check) => check.violated || alertsOf(check).length).map((check, i) => {
+          const own = alertsOf(check);
           return {
             // More than three would hide the other work. The tab shows them all.
             kind: "watch", key: `watch:${check.id}`, rank: -2, later: i > 2, check, alerts: own,

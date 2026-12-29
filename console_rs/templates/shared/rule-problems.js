@@ -71,7 +71,8 @@
     const watchStateOf = (check) => {
       const run = check?.operational_state || "", found = check?.evaluation_status;
       if (!check) return "";
-      if (found === "violated") return "hit";
+      // A control that watches events is compliant again soon, while its alert still waits for a person.
+      if (found === "violated" || check.open_critical_alerts > 0) return "hit";
       if (run === "needs_policy_configuration") return "set";
       if (/silence|disabled/.test(run)) return "off";
       return /^active/.test(run) && found === "compliant" ? "ok" : "none";
