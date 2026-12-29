@@ -1,4 +1,5 @@
 use super::*;
+use crate::hub_blob_store::HubBlobStore;
 use crate::hub_state::StoredRelease;
 use fdai_http_runtime::axum::body::{Body, Bytes};
 use fdai_http_runtime::axum::extract::Path as RoutePath;
@@ -163,7 +164,7 @@ async fn a_state_file_hub_keeps_reports_in_a_separate_private_file() {
 
 /// Blob storage that behaves like Azure for conditional writes.
 #[derive(Default)]
-struct Blobs {
+pub(crate) struct Blobs {
     documents: std::sync::Mutex<BTreeMap<String, (Vec<u8>, u64)>>,
     /// Another replica saves this right before the next write.
     interfere: std::sync::Mutex<Option<Vec<u8>>>,
@@ -212,7 +213,7 @@ async fn serve(app: Router) -> (u16, tokio::task::JoinHandle<()>) {
     (port, task)
 }
 
-async fn blob_hub(blobs: &Arc<Blobs>) -> (Arc<ReleaseHubState>, tokio::task::JoinHandle<()>) {
+pub(crate) async fn blob_store(blobs: &Arc<Blobs>) -> (HubBlobStore, tokio::task::JoinHandle<()>) {
     let app = Router::new()
         .route("/release-hub/{*name}", fdai_http_runtime::axum::routing::any(blob_api))
         .with_state(Arc::clone(blobs));
@@ -223,6 +224,11 @@ async fn blob_hub(blobs: &Arc<Blobs>) -> (Arc<ReleaseHubState>, tokio::task::Joi
         true,
     )
     .unwrap();
+    (store, task)
+}
+
+async fn blob_hub(blobs: &Arc<Blobs>) -> (Arc<ReleaseHubState>, tokio::task::JoinHandle<()>) {
+    let (store, task) = blob_store(blobs).await;
     let hub = ReleaseHubState::open_with_storage(
         None,
         None,
@@ -348,7 +354,7 @@ async fn keeps_the_last_code_and_when_it_came() {
     // A document of an earlier Release Hub has no status.
     let old = r#"{"installations":{"k":{"installation_key":"k","subscription_id":"s","release_version":"1.0.0",
         "region":"r","operation":"install","first_reported_at":"t","last_reported_at":"t"}}}"#;
-    assert_eq!(decode(old).unwrap().installations["k"].status, None);
+    assert_eq!(serde_json::from_str::<Document>(old).unwrap().installations["k"].status, None);
 }
 
 #[tokio::test]

@@ -62,7 +62,9 @@ variable "operator_auth" {
     operator_scope = string
     operator_ids   = set(string)
     # People who may read the Hub but not publish, promote, or recall.
-    viewer_ids        = optional(set(string), [])
+    viewer_ids = optional(set(string), [])
+    # Object ids of the people who may issue and revoke customer installation serials.
+    serial_issuer_ids = optional(set(string), [])
     service_object_id = optional(string)
     service_client_id = optional(string)
     service_role      = optional(string, "Catalog.Read")

@@ -15,6 +15,7 @@ fn remote_policy(service_id: &str, public_catalog_export: bool) -> HubRemotePoli
         operator_scope: None,
         operator_ids: BTreeSet::new(),
         viewer_ids: BTreeSet::new(),
+        serial_issuer_ids: BTreeSet::new(),
         public_catalog_export,
         allowed_hosts: BTreeSet::new(),
         redirect_hosts: BTreeSet::new(),

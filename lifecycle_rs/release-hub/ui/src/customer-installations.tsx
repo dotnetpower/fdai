@@ -14,11 +14,11 @@ const maxCarrierBytes = 16_384;
 const deliveryPanelId = "customer-entitlement-delivery";
 
 const observationFields = ["release_version", "image_digest", "observed_at", "received_at"] as const;
-const installationFields = ["installation_id", "customer_name", "label", "serial_suffix", "issued_at", "expires_at"] as const;
-const nullableFields = ["claimed_at", "revoked_at", "tenant_id", "subscription_id", ...observationFields] as const;
+const installationFields = ["installation_id", "customer_name", "label", "serial_suffix", "issued_at"] as const;
+const nullableFields = ["expires_at", "claimed_at", "revoked_at", "tenant_id", "subscription_id", ...observationFields] as const;
 type TextFields<K extends string> = Record<K, string>;
 type Observation = TextFields<typeof observationFields[number]>;
-type Installation = TextFields<typeof installationFields[number]> & Record<typeof nullableFields[number], string | null>;
+type Installation = TextFields<typeof installationFields[number]> & Record<typeof nullableFields[number], string | null> & { serial?: string | null };
 type EntitlementRecipient = TextFields<"installation_binding" | "deployment_binding" | "recipient_fingerprint" | "public_key"> & {
   staged_carrier_digest?: string;
   delivery_reserved?: boolean;
@@ -43,7 +43,8 @@ function isObservation(value: unknown): value is Observation {
 function isInstallation(value: unknown): value is Installation {
   return isRecord(value) &&
     installationFields.every(key => typeof value[key] === "string") &&
-    nullableFields.every(key => value[key] === null || typeof value[key] === "string");
+    nullableFields.every(key => value[key] === null || typeof value[key] === "string") &&
+    (value.serial === undefined || value.serial === null || typeof value.serial === "string");
 }
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
@@ -76,11 +77,10 @@ export async function issueCustomerSerial(customer_name: string, label: string) 
     body: JSON.stringify({ customer_name, label }),
   });
   if (!isRecord(body) || typeof body.serial !== "string"
-      || !/^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$/.test(body.serial)
-      || typeof body.expires_at !== "string") {
+      || !/^[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){3}$/.test(body.serial)) {
     throw new Error("Invalid customer serial issuance response.");
   }
-  return { serial: body.serial, expiresAt: body.expires_at };
+  return { serial: body.serial };
 }
 
 function exactText(value: unknown, length: number, pattern: RegExp): value is string {
@@ -395,26 +395,25 @@ export function CustomerInstallations({
         {t("Sign in with Entra ID", "Entra ID 로그인")}
       </button>}
     </div>}
-    {error && error !== "auth" && <p role="alert" class="error">{error === "forbidden"
+    {error === "forbidden" && <p role="status" class="note">{t(
+      "Only the people named as serial issuers can see and issue serials. Ask the Hub operator to add your account.",
+      "시리얼 목록 조회와 발급은 지정된 발급 담당자만 할 수 있습니다. 필요하면 Hub 운영자에게 계정 추가를 요청하세요.",
+    )}</p>}
+    {error && error !== "auth" && error !== "forbidden" && <p role="alert" class="error">{error === "list"
       ? t(
-        "Your signed-in account does not have customer installation issuer permissions (requires Contributor/Owner role and FDAI_CUSTOMER_REGISTRY_ISSUER_IDS).",
-        "현재 로그인한 계정에 고객 설치본 발급 권한이 없습니다. Contributor/Owner 역할 및 발급자 허용 목록(FDAI_CUSTOMER_REGISTRY_ISSUER_IDS)을 확인하세요.",
+        `Serials could not be loaded. Try again later.${errorDetail ? ` (${errorDetail})` : ""}`,
+        `시리얼 목록을 불러오지 못했습니다. 잠시 후 다시 시도하세요.${errorDetail ? ` (${errorDetail})` : ""}`,
       )
-      : error === "list"
-        ? t(
-          `Customer installations unavailable. Check issuer access and registry configuration.${errorDetail ? ` (${errorDetail})` : ""}`,
-          `고객 설치본을 불러올 수 없습니다. 발급 권한과 레지스트리 설정을 확인하세요.${errorDetail ? ` (${errorDetail})` : ""}`,
-        )
-        : t(
-          "The change wasn't confirmed. Refresh and review the registry before trying again.",
-          "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.",
-        )}</p>}
+      : t(
+        "The change wasn't confirmed. Refresh and review the list before trying again.",
+        "변경 결과를 확인하지 못했습니다. 다시 시도하기 전에 목록을 새로고침해 결과를 확인하세요.",
+      )}</p>}
     <ReportedInstallations locale={locale} revision={`${revision}:${authenticated}`} read={readDirectReports} />
     {storageFallback && <>
       <h2>{t("Registered distribution grants", "등록된 배포 권한")}</h2>
       <p class="note">{t(
-        "This Release Hub runs in Blob storage mode (PostgreSQL serial issuance registry is not configured). Showing registered installation distribution grants from production Blob storage (read-only).",
-        "이 Release Hub는 Blob 스토리지 모드로 운영 중입니다(시리얼 발급용 PostgreSQL 레지스트리 미구성). 운영 Blob 스토리지에 등록된 설치본 배포 권한(읽기 전용)을 표시합니다.",
+        "Serial issuance is off on this Release Hub, because nobody is named as an issuer yet. Until then this page shows the registered distribution grants (read-only).",
+        "아직 발급 담당자가 지정되지 않아 이 Release Hub에서는 시리얼을 발급할 수 없습니다. 지정하기 전까지는 등록된 배포 권한만 읽기 전용으로 표시합니다.",
       )}</p>
       <p role="status">{t("Source:", "데이터 출처:")} {storageFallback.source_origin} / Blob · {t("Revision", "리비전")} {storageFallback.revision}</p>
       {storageFallback.installations.length === 0
@@ -447,8 +446,8 @@ export function CustomerInstallations({
       </form>
     </section>}
     {issued && <section aria-label={t("Issued serial", "발급한 시리얼")}>
-      <div role="status">
-        <p>{t("Shown once. Share privately before", "한 번만 표시합니다. 다음 시각 전에 비공개로 전달하세요:")} {date(issued.expiresAt)}</p>
+      <div role="status" class="note">
+        <p>{t("Share it privately. It stays valid until you revoke it.", "비공개로 전달하세요. 폐기하기 전까지 계속 사용할 수 있습니다.")}</p>
         <code>{issued.serial}</code>{" "}
         <button type="button" onClick={() => {
           if (!navigator.clipboard) { setCopyState("failed"); return; }
@@ -468,9 +467,9 @@ export function CustomerInstallations({
         <thead><tr>{[t("Installation", "설치본"), t("Serial / status", "시리얼 / 상태"), t("Azure target", "Azure 대상"), t("Last reported version", "최근 보고 버전"), t("Actions", "작업")].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
         <tbody>{records.slice(0, pageSize).map(row => <tr key={row.installation_id}>
           <th scope="row">{row.customer_name}<br />{row.label}</th>
-          <td><code>****-{row.serial_suffix}</code><br />{row.revoked_at ? t("Revoked", "폐기됨")
+          <td><code>{row.serial ?? `****-${row.serial_suffix}`}</code><br />{row.revoked_at ? t("Revoked", "폐기됨")
             : row.claimed_at ? t("Enrolled", "등록됨")
-              : Date.parse(row.expires_at) <= Date.now() ? t("Expired", "만료됨") : t("Unclaimed", "등록 전")}</td>
+              : row.expires_at !== null && Date.parse(row.expires_at) <= Date.now() ? t("Expired", "만료됨") : t("Unclaimed", "등록 전")}</td>
           <td>{row.tenant_id && row.subscription_id ? <>
             <div class="request-subscription">{t("Tenant:", "테넌트:")} {row.tenant_id}</div>
             <div class="request-subscription">{t("Subscription:", "구독:")} {row.subscription_id}</div>
