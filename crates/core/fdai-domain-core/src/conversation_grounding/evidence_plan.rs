@@ -200,7 +200,7 @@ pub fn build_evidence_plan_prompts(
          - schedule_check: an order to repeat a check or notify later. remember: an order to keep a fact for later. forget: an order to delete such a kept fact. support_request: an order to open an Azure support case.\n\
          For an order, still add the lookups that show the target. For change_resource also add permission with act.\n\n\
          order: only for an order, from the words of the operator and <history>. Never invent a detail.\n\
-         - change_resource: action, the one value of action_types that does exactly what is asked to this type of resource. Leave it out when none does, and never take a similar one: to restart is neither to start nor to stop. Without a fitting action it still is change_resource, and act is change.\n\
+         - change_resource: action, the one value of action_types that does exactly what is asked. To restart anything is ops.restart-service, and neither a start nor a stop. One replica or instance more is ops.scale-out, one fewer is ops.scale-in. FDAI itself checks whether the action fits the type of the resource, so name it also when you are not sure of the type. Leave it out only when no value does what is asked, and never take a similar one. Without a fitting action it still is change_resource, and act is change.\n\
          - open_incident: title, note (what is known, with names and numbers from <history>) and severity: critical, high, medium or low. Sev1 is critical, Sev2 high, Sev3 medium.\n\
          - schedule_check: cadence daily, weekly or monthly, and at HH:MM in Korean time.\n\
          - remember: title, the name or topic in a few words, and note, the fact as one sentence.\n\

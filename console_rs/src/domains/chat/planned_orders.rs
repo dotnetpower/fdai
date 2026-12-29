@@ -111,17 +111,20 @@ fn change_order(
             statement_en: String::from("Nothing was changed. The target is not in the current inventory. Give the exact name of the resource."),
         };
     }
-    let action = plan.order.action.as_str();
+    // The plan names the action twice. Sometimes only the check of the permission has it.
+    let action = if plan.order.action.is_empty() { act } else { plan.order.action.as_str() };
     let possible = offered(&targets, actions);
     targets.retain(|id| offered(std::slice::from_ref(id), actions).contains(&action));
     if targets.is_empty() {
         let judged = without_action(judged);
         let check = |english: bool| order_check(judged.as_ref(), act, english);
-        let list = possible.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(", ");
-        let (ko, en) = if list.is_empty() {
+        let names: Vec<(&str, &str)> = possible.iter().map(|a| action_name(a)).collect();
+        let list_ko = names.iter().map(|(ko, _)| format!("'{ko}'")).collect::<Vec<_>>().join(", ");
+        let list_en = names.iter().map(|(_, en)| format!("\"{en}\"")).collect::<Vec<_>>().join(", ");
+        let (ko, en) = if names.is_empty() {
             (String::from("이 리소스에 요청할 수 있는 조치는 없습니다."), String::from("There is no action to request for this resource."))
         } else {
-            (format!("이 리소스에 요청할 수 있는 조치는 {list}입니다."), format!("The actions to request for this resource are {list}."))
+            (format!("이 리소스에 요청할 수 있는 조치는 {list_ko}입니다."), format!("The actions to request for this resource are {list_en}."))
         };
         return PlannedOrder {
             form: None,
@@ -493,6 +496,18 @@ mod tests {
     }
 
     #[test]
+    fn an_action_that_only_the_permission_check_names_still_gives_a_form() {
+        use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
+        let req = parse_stream_request(&json!({"message": "vm-a 켜 줘", "request_id": "req-1", "session_id": "conv-1"}));
+        let look = EvidenceLookup { source: PERMISSION.to_string(), act: String::from("ops.start-vm"), ..EvidenceLookup::default() };
+        let plan = EvidencePlan { intent: String::from("change_resource"), lookups: vec![look], ..EvidencePlan::default() };
+        let found = LookupResult { source: String::from("resource"), resource_ids: vec![VM_A.to_string()], ..LookupResult::default() };
+        let catalog = EvidencePlanCatalog { action_types: vec![String::from("ops.start-vm")], ..EvidencePlanCatalog::default() };
+        let form = planned_order(&req, &plan, &[found], &[], &[], &catalog, None).form.unwrap();
+        assert_eq!(form["fields"][1]["value"], "ops.start-vm");
+    }
+
+    #[test]
     fn only_what_the_server_accepts_can_be_chosen() {
         let form = order("change_resource", start_vm(), &[VM_A], &[]).form.unwrap();
         let options: Vec<&str> = form["fields"][1]["options"].as_array().unwrap().iter().filter_map(|o| o["value"].as_str()).collect();
@@ -500,7 +515,7 @@ mod tests {
         let network = order("change_resource", start_vm(), &[VNET], &[]);
         assert!(network.form.is_none() && network.statement_ko.contains("요청할 수 있는 조치는 없습니다"), "{}", network.statement_ko);
         let restart = order("change_resource", PlanOrder::default(), &[VM_A], &[]);
-        assert!(restart.statement_ko.contains("`ops.start-vm`, `ops.deallocate-vm`"), "{}", restart.statement_ko);
+        assert!(restart.statement_ko.contains("'가상 머신 시작', '가상 머신 중지'"), "{}", restart.statement_ko);
     }
 
     #[test]
