@@ -1,4 +1,4 @@
-//! `POST /chat/evidence-plan`: which records one question needs, proposed by the fast model and bound
+//! `POST /chat/evidence-plan`: which records one question needs, proposed by the model and bound
 //! to the lists that the caller sends. It reads nothing and changes nothing.
 
 use super::patient_model::{with_patience, PLAN_PATIENCE};
@@ -57,7 +57,9 @@ pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     if text("question").is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "question is required");
     }
-    let (config, adapter) = match model_for("t1.fast") {
+    // Everything after it rests on the plan. When its model is slow, the smallest one would take the place in
+    // the fast profile, and it leaves out half of the records.
+    let (config, adapter) = match model_for("t1.standard") {
         Ok(model) => model,
         Err(reason) => return unavailable(&reason),
     };

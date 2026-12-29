@@ -56,6 +56,29 @@ fn name_with_group(id: &str) -> String {
     }
 }
 
+/// The resources that the order means. A lookup that lost the type or group it was asked for lists every
+/// resource, and none of those was asked for.
+fn asked_targets(plan: &EvidencePlan, results: &[LookupResult]) -> Vec<String> {
+    let mut lookups = plan.lookups.iter().filter(|l| l.source == "resource").peekable();
+    let lists_everything = lookups.peek().is_some() && lookups.all(|l| l.names.is_empty() && !l.unmatched.is_empty());
+    if lists_everything { Vec::new() } else { targets(results) }
+}
+
+/// An order to restart or scale something in AKS that names no app. Neither a cluster nor all of its apps can
+/// be restarted at once, so there is nothing to look up before the app is known.
+pub(super) fn lacks_its_app(question: &str, plan: &EvidencePlan) -> bool {
+    const AKS: &str = "kubernetes-cluster";
+    let question = question.to_lowercase();
+    let about_aks = plan.lookups.iter().any(|l| l.source == "resource" && l.types.iter().chain(&l.unmatched).any(|t| t == AKS))
+        || ["aks", "kubernetes", "쿠버네티스"].iter().any(|word| question.contains(word));
+    let act = plan.lookups.iter().find(|l| l.source == PERMISSION).map_or("", |l| l.act.as_str());
+    let of_an_app = |action: &str| action == "ops.restart-service" || action.starts_with("ops.scale-");
+    let asked = of_an_app(&plan.order.action) || of_an_app(act)
+        || plan.order.action.is_empty() && ["재시작", "다시 시작", "restart"].iter().any(|word| question.contains(word));
+    let other = plan.lookups.iter().any(|l| l.source == "resource" && (!l.names.is_empty() || l.types.iter().any(|t| t != AKS)));
+    plan.intent == "change_resource" && plan.order.app.is_empty() && about_aks && asked && !other
+}
+
 /// The Azure resources that the records show for the names in the order.
 fn targets(results: &[LookupResult]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -142,8 +165,15 @@ fn change_order(
             statement_en: format!("Nothing was created. FDAI cannot create this resource yet. This is what was checked for creating it.\n\n{}", check(true)),
         };
     }
-    let mut targets = targets(results);
     let apps = apps_found(judged);
+    if apps.is_empty() && lacks_its_app(&req.raw_prompt, plan) {
+        return PlannedOrder {
+            form: None,
+            statement_ko: String::from("실행하지 않았습니다. AKS에서는 앱을 하나씩 재시작하거나 복제본 수를 바꿀 수 있는데, 어느 앱인지 질문에 없습니다. 앱 이름과 네임스페이스, 클러스터 이름을 알려 주세요."),
+            statement_en: String::from("Nothing was changed. In AKS one app at a time can be restarted or scaled, and the order names none. Give the name of the app, its namespace and the name of the cluster."),
+        };
+    }
+    let mut targets = asked_targets(plan, results);
     let in_cluster = !plan.order.app.is_empty() || (targets.is_empty() && !apps.is_empty());
     if in_cluster {
         targets = apps.iter().map(|(id, _)| id.clone()).collect();
@@ -486,8 +516,8 @@ fn order_form(
 ) -> PlannedOrder {
     match plan.intent.as_str() {
         // A look into Azure says more than a fixed sentence, so the answer comes from it.
-        "change_resource" if results.iter().any(|r| r.source == super::azure_investigation::SOURCE) && targets(results).is_empty()
-            && plan.order.app.is_empty() && apps_found(judged).is_empty() => {
+        "change_resource" if results.iter().any(|r| r.source == super::azure_investigation::SOURCE) && asked_targets(plan, results).is_empty()
+            && plan.order.app.is_empty() && apps_found(judged).is_empty() && !lacks_its_app(&req.raw_prompt, plan) => {
             PlannedOrder::default()
         }
         "change_resource" => change_order(req, plan, results, &catalog.action_types, judged),
@@ -625,6 +655,33 @@ mod tests {
         assert!(none.form.is_none() && none.statement_ko.contains("찾지 못했습니다"), "{}", none.statement_ko);
         let system = ask("web", 5, "ops.scale-out", &[("kube-system", 2)]);
         assert!(system.form.is_none(), "the cluster itself stays as it is");
+    }
+
+    #[test]
+    fn an_order_for_aks_without_an_app_asks_for_it_and_never_offers_another_resource() {
+        use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
+        let ask = |message: &str, resource: EvidenceLookup, action: &str| {
+            let req = parse_stream_request(&json!({"message": message, "request_id": "req-1", "session_id": "conv-1"}));
+            let look = EvidenceLookup { source: PERMISSION.to_string(), act: String::from("change"), ..Default::default() };
+            let order = PlanOrder { action: action.to_string(), ..PlanOrder::default() };
+            let plan = EvidencePlan { intent: String::from("change_resource"), order, lookups: vec![resource, look], ..EvidencePlan::default() };
+            // Without its type the lookup lists every resource.
+            let all = LookupResult { source: String::from("resource"), resource_ids: vec![VM_A.to_string(), VM_B.to_string()], ..LookupResult::default() };
+            let known = ["ops.restart-service", "ops.deallocate-vm"].map(String::from).to_vec();
+            planned_order(&req, &plan, &[all], &[], &[], &EvidencePlanCatalog { action_types: known, ..EvidencePlanCatalog::default() }, None)
+        };
+        let lost = |name: &str| EvidenceLookup { source: String::from("resource"), unmatched: vec![name.to_string()], ..Default::default() };
+        let clusters = EvidenceLookup { source: String::from("resource"), types: vec![String::from("kubernetes-cluster")], ..Default::default() };
+        for (message, resource, action) in [
+            ("AKS 앱을 재시작해줘", lost("kubernetes-cluster"), "ops.restart-service"),
+            ("AKS 재시작해줘", lost("kubernetes-cluster"), ""),
+            ("AKS 클러스터 재시작해줘", clusters, ""),
+        ] {
+            let order = ask(message, resource, action);
+            assert!(order.form.is_none() && order.statement_ko.contains("어느 앱인지"), "{message}: {}", order.statement_ko);
+        }
+        let stop = ask("AKS 클러스터를 중지해줘", lost("kubernetes-cluster"), "ops.deallocate-vm");
+        assert!(stop.form.is_none() && stop.statement_ko.contains("찾지 못했습니다"), "{}", stop.statement_ko);
     }
 
     #[test]

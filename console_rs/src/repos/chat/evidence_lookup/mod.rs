@@ -435,10 +435,13 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
         eprintln!("chat evidence: the {} lookup could not be read", lookup.source);
     }
     if !lookup.unmatched.is_empty() {
-        result.lines.insert(0, format!(
-            "UNKNOWN FILTER: {} exists in no list of this inventory. The records below are NOT restricted by it. Say so.",
-            lookup.unmatched.join(", ")
-        ));
+        let lost = lookup.unmatched.join(", ");
+        // The types and groups that a lookup can ask for are those of the collected resources.
+        result.lines.insert(0, if lookup.source == "resource" {
+            format!("NOT IN THE INVENTORY: no collected resource is of {lost}. The records below are OTHER resources that nobody asked for. Say in plain words what does not exist here, and never speak of a filter.")
+        } else {
+            format!("UNKNOWN FILTER: {lost} exists in no list of this inventory. The records below are NOT restricted by it. Say so.")
+        });
     }
     if !lookup.actor.is_empty() && !READS_ACTOR.contains(&lookup.source.as_str()) {
         result.lines.insert(0, format!("These records are of everyone. They are NOT restricted to {}.", lookup.actor));
