@@ -143,14 +143,14 @@ fn change_order(
             (a, ko, en)
         })
         .collect();
-    // The approval screen asks two people when nothing can undo the action.
+    // Nothing can undo a restart. One other person approves it.
     let forever = matches!(
         fdai_agents::change::plan(action, &targets[0], &fdai_agents::change::dated(action, &json!({}), 1)),
         Ok(Some(change)) if change.is_forward_only()
     );
     let (note_ko, note_en) = if forever {
-        ("보내면 승인 요청 목록에 올라갑니다. 되돌릴 수 없는 조치라서 요청한 사람을 뺀 두 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 실행됩니다.",
-         "This goes to the approval queue. Nothing can undo this action, so two people other than you must approve it, and it must still pass the execution checks.")
+        ("보내면 승인 요청 목록에 올라갑니다. 되돌릴 수 없는 조치이고, 요청한 사람이 아닌 다른 한 사람이 승인해야 합니다. 승인 뒤에도 실행 조건을 통과해야 실제로 실행됩니다.",
+         "This goes to the approval queue. Nothing can undo this action, and one person other than you must approve it. It must still pass the execution checks.")
     } else {
         ("보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
          "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.")

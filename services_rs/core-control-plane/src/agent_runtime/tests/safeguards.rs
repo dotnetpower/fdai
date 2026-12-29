@@ -533,9 +533,9 @@ agent_tests! {
             "action": {"target_resource_ref": APP, "parameters": {"requested_at_s": 5}},
             "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
         })).await;
+        lab.decide("ask-1", "person-9", "approve").await;
+        assert_eq!(lab.count(topic::ACTION_RUN, "true").await, 0, "nobody approves the own request");
         lab.decide("ask-1", "person-1", "approve").await;
-        assert_eq!(lab.count(topic::ACTION_RUN, "true").await, 0, "nobody can undo a restart");
-        lab.decide("ask-1", "person-2", "approve").await;
         assert_eq!(lab.count(topic::APPROVAL, "payload->>'decision' = 'approved' \
             AND payload->'parameters'->>'requested_at_s' = '1798520400'").await, 1);
         assert_eq!(lab.run_state(APP).await, "recorded", "the action type only observes yet");

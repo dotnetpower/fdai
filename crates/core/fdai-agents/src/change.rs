@@ -34,7 +34,8 @@ const NSG: &str = "microsoft.network/networksecuritygroups";
 const CONTAINER_APP: &str = "microsoft.app/containerapps";
 const WEB_APP: &str = "microsoft.web/sites";
 
-const RESTART: &str = "ops.restart-service";
+/// Nobody can undo a restart, but it keeps the data and the settings.
+pub const RESTART: &str = "ops.restart-service";
 /// When the person asked for the restart, in Unix seconds. Agents fill it in, never the person.
 const REQUESTED_AT: &str = "requested_at_s";
 /// What a machine or an app shows after its restart.
