@@ -117,20 +117,22 @@ quiet subscriptions need less.
 | Subscriptions | Data after 90 days | Data after one year | Database |
 |---------------|--------------------|---------------------|----------|
 | 1 | about 4 GB | about 7 GB | `Standard_B1ms` for a test, `Standard_D2ds_v5` for production |
-| 10 | about 20 GB | about 45 GB | `Standard_D2ds_v5` |
-| 50 | about 85 GB | about 220 GB | `Standard_D2ds_v5`, or `Standard_D4ds_v5` when many people use the Console at once |
+| 10 | about 22 GB | about 50 GB | `Standard_D2ds_v5` |
+| 50 | about 100 GB | about 235 GB | `Standard_D2ds_v5`, or `Standard_D4ds_v5` when many people use the Console at once |
 
 With 50 subscriptions `Standard_B1ms` answered only 41 of 187 Console reads in a minute, so it is too
-small. `Standard_D2ds_v5` answered all of them, and no page took more than 2.5 seconds when the
-database was otherwise idle.
+small. `Standard_D2ds_v5` answered all of them. The first time a page opens it took up to 5 seconds, and
+mostly less than a second after that.
 
 - *Disk.* An installation or update turns on automatic growth of the disk. A disk can't shrink again.
   Set the tag `fdai:storage-auto-grow` to `off` on the server to keep the disk as it is.
 - *Connections.* Each program uses only a part of the connections that the server allows.
   `FDAI_PG_MAX_CONNECTIONS` sets the number for one program.
 - *What is kept.* Agent events stay for 30 days, copies of audit and inventory events for 7 days,
-  samples for 2 days, and evidence for undoing a change for 100 days. Azure activity is stored once for
-  each finished operation, and a resource only when it changes.
+  samples for 2 days, and evidence for undoing a change for 100 days. Copies from before the update to
+  this version keep their 30 days. Azure activity is stored once for each finished operation, and a
+  resource only when it changes. Metrics keep every point for 7 days, at most 250,000 points for each
+  subscription, and hourly values for 90 days.
 - *What is never deleted.* The audit log, the observation journal, and the change records. They make up
   the growth after the first 90 days.
 
