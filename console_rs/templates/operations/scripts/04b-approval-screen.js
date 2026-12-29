@@ -151,7 +151,7 @@
       const row = domEl("tr", { className: done ? "is-done" : "", attrs: { "data-hil-id": it.id, title: it.rawTarget || v.place } },
         domEl("td", { className: "ops-cell-main" },
           domEl("div", { className: "ops-cell-res" }, mkIcon(safeIcon(it.icon, "/azure-icons/monitor.svg"), "ops-ico-sm"),
-            domEl("div", null, domEl("strong", { text: v.place }), domEl("small", { text: [v.action, v.type].filter(Boolean).join(" · ") })))),
+            domEl("div", null, domEl("strong", { text: v.place }), domEl("small", { text: [v.action, v.type].filter(Boolean).join(" · ") }), v.frozen && !done ? domEl("small", { className: "chg-warn", text: opsTx("동결 기간 · 소유자 승인 필요", "Freeze · needs an owner") }) : null))),
         domEl("td", label("종류", "Kind"), window.FdaiParts.badge(opsTx(...v.kind.label), v.kind.tone)),
         domEl("td", { ...label("이유", "Reason"), className: "hil-why", text: why || opsTx("기록 없음", "Not recorded") }),
         domEl("td", { ...label("심각도", "Severity"), text: v.severity || opsTx("기록 없음", "Not recorded") }),
@@ -265,6 +265,7 @@
       const rejectBtn = domEl("button", { type: "button", className: "cs-btn", id: "hilRejectBtn", attrs: { "data-action-surface": "modal", "data-action-risk": "write" } });
       const form = domEl("form", { className: "hil-form", id: "hilDecisionSection", on: { submit: (ev) => ev.preventDefault() } },
         missing.length && !practice ? domEl("p", { className: "hil-warn", text: opsTx(`기록되지 않은 안전장치가 있습니다: ${missing.join(", ")}. 먼저 확인하세요.`, `Some safeguards are not recorded: ${missing.join(", ")}. Check them first.`) }) : null,
+        v.frozen ? domEl("p", { className: "hil-warn", text: opsTx("동결 기간입니다. 소유자가 승인하면 지금 실행되고, 승인한 사람이 기록에 남습니다. 급하지 않으면 동결이 끝난 뒤 결정하세요.", "A freeze is active. If an owner approves, it runs now and the record names that person. If it can wait, decide after the freeze.") }) : null,
         input,
         domEl("div", { className: "hil-form-foot" }, hint, counter),
         domEl("div", { className: "toolbar-inline" }, approveBtn, rejectBtn)
@@ -372,7 +373,7 @@
           dec && dec.decision ? { title: opsTx("기록된 결정", "Recorded decision"), facts: [
             [opsTx("결정", "Decision"), dec.decision === "approve" ? opsTx("승인", "Approved") : opsTx("거절", "Rejected")],
             [opsTx("이유", "Reason"), dec.reason],
-            [opsTx("결정한 사람", "Decided by"), dec.actor || (hilDecisions[cur.id] ? opsTx("나", "You") : ""), opsTx("이름이 기록되지 않았습니다", "No name was recorded")],
+            [opsTx("결정한 사람", "Decided by"), dec.actor_name || dec.actor || (hilDecisions[cur.id] ? opsTx("나", "You") : ""), opsTx("이름이 기록되지 않았습니다", "No name was recorded")],
             [opsTx("결정 시각", "Decided at"), dec.recorded_at ? formatEventClockWithDate(dec.recorded_at) : hilDecisions[cur.id] ? opsTx("방금", "Just now") : "", opsTx("시각이 기록되지 않았습니다", "No time was recorded")],
           ] } : null,
           v.why.length ? { title: opsTx("요청한 이유", "Why it was asked"), node: domEl("ul", { className: "ov-dr-steps" }, ...v.why.map((s) => domEl("li", { text: s }))) } : { title: opsTx("요청한 이유", "Why it was asked"), empty: opsTx("이유가 기록되지 않았습니다.", "No reason was recorded.") },

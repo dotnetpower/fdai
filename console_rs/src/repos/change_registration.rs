@@ -636,7 +636,30 @@ pub async fn requests_with_records(db: &DbHandle) -> Value {
 
 /// The calendar, each entry with who registered it.
 pub async fn calendar_with_records(db: &DbHandle) -> Value {
-    with_records(db, fetch_change_calendar(db).await, "windows", "window_id").await
+    let mut payload = with_records(db, fetch_change_calendar(db).await, "windows", "window_id").await;
+    if payload["measurement_status"] == "measured" {
+        payload["let_through"] = let_through(db).await;
+    }
+    payload
+}
+
+/// The changes of FDAI that an administrator let through a freeze. `Null` when they are not readable.
+async fn let_through(db: &DbHandle) -> Value {
+    let sql = "SELECT value->>'approval_id', value->'action'->>'target_resource_ref', value->>'action_type', \
+                 COALESCE(value->>'administrator_name', value->>'administrator'), \
+                 floor(extract(epoch FROM updated_at) * 1000)::bigint, \
+                 (SELECT string_agg(period->>'window_id', ' ') FROM jsonb_array_elements(value->'during_freeze') period) \
+               FROM state_kv WHERE starts_with(key, 'hil_park:') \
+                 AND jsonb_typeof(value->'during_freeze') = 'array' ORDER BY updated_at DESC LIMIT 200";
+    let Ok(found) = db.query_readonly(sql).await else { return Value::Null };
+    let of_row = |row: &Vec<Option<String>>| {
+        json!({
+            "approval_id": cell_str(row, 0), "resource_id": cell_str(row, 1), "action_type": cell_str(row, 2),
+            "by": cell_str(row, 3), "at_ms": cell_str(row, 4).parse::<i64>().ok(),
+            "window_ids": cell_str(row, 5).split(' ').collect::<Vec<_>>(),
+        })
+    };
+    json!(found.rows.iter().map(of_row).collect::<Vec<_>>())
 }
 
 #[cfg(test)]

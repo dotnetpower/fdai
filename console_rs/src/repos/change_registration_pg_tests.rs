@@ -6,7 +6,7 @@ use crate::repos::test_graph::TestGraph;
 const DAY: i64 = 86_400_000;
 
 fn person(name: &str) -> MutationActor {
-    MutationActor { id: format!("oid-{name}"), name: Some(name.to_string()) }
+    MutationActor { id: format!("oid-{name}"), name: Some(name.to_string()), owner: false }
 }
 
 fn now() -> i64 {

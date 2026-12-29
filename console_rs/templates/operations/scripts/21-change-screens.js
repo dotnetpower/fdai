@@ -47,8 +47,8 @@
     };
     const CHG_WINDOW_KINDS = {
       maintenance: { tone: "live", blocks: false, label: ["점검 기간", "Maintenance"], say: ["이 시간에 변경하도록 정해 둔 기간입니다.", "Changes are meant to happen in this time."] },
-      freeze: { tone: "sre", blocks: true, label: ["동결", "Freeze"], say: ["이 기간에는 변경 요청이 통과하지 못합니다.", "A change request does not pass in this time."] },
-      blackout: { tone: "sec", blocks: true, label: ["차단", "Blackout"], say: ["이 기간에는 변경 요청이 통과하지 못합니다.", "A change request does not pass in this time."] },
+      freeze: { tone: "sre", blocks: true, label: ["동결", "Freeze"], say: ["변경 요청을 막고, FDAI 조치는 소유자 승인이 필요합니다.", "A change request does not pass in this time. What FDAI does itself runs only when an owner approves it."] },
+      blackout: { tone: "sec", blocks: true, label: ["차단", "Blackout"], say: ["변경 요청을 막고, FDAI 조치는 소유자 승인이 필요합니다.", "A change request does not pass in this time. What FDAI does itself runs only when an owner approves it."] },
     };
     const CHG_WINDOW_VIEW_TEXT = { open: ["지금 · 예정", "Now and next"], past: ["지난 일정", "Past"], all: ["전체", "All"] };
     /** The five checks before a change, in the order the server runs them. */
@@ -381,6 +381,8 @@
       const phase = chgWindowPhase(w);
       const hit = chgRows("requests").filter((r) => chgBlocks(r, [w]).length);
       const off = (id) => Boolean(window.fdaiIsPanelDisabled?.(id));
+      const through = chgData.windows?.through;
+      const passed = Array.isArray(through) ? through.filter((x) => x.window_ids?.includes(w.id)) : through === null ? null : [];
       const phaseText = { now: opsTx("지금 적용 중", "In effect now"), next: opsTx("예정", "Upcoming"), past: opsTx("끝남", "Over"), off: opsTx("꺼짐", "Switched off") }[phase];
       return window.FdaiParts.drawer.open({
         id: w.id,
@@ -404,6 +406,11 @@
         sections: [
           chgWindowActs(w),
           hit.length ? { title: opsTx("이 기간에 걸리는 변경 요청", "Change requests in this time"), count: String(hit.length), list: hit.map((r) => ({ name: chgTitle(r), sub: chgRange(r.startMs, r.endMs), badge: { text: opsTx(...r.stateView.label), tone: r.stateView.tone }, onOpen: (node) => openChangeRequest(r, node) })) } : null,
+          w.kindView.blocks && passed === null ? { title: opsTx("FDAI가 실행한 조치", "What FDAI did in this time"), empty: opsTx("기록을 읽지 못했습니다. 없다는 뜻이 아닙니다.", "The record could not be read. This does not mean that there is nothing.") } : null,
+          passed?.length ? { title: opsTx("소유자가 허용한 FDAI 조치", "FDAI actions that an owner let through"), count: String(passed.length), list: passed.map((x) => ({
+            name: chgLeaf(x.resource_id), sub: [taskActionName(x.action_type), x.by, x.at_ms ? formatEventClockWithDate(Number(x.at_ms)) : ""].filter(Boolean).join(" · "),
+            onOpen: off("hil-queue") ? undefined : () => { location.href = buildPanelItemUrl("hil-queue", x.approval_id); },
+          })) } : null,
           opsDrawerTools({ window_id: w.id, kind: w.window_kind, title: w.title, scope: w.scope_pattern, start_utc: w.start_utc, end_utc: w.end_utc }, "변경 일정", w.title || w.id, w.id),
         ].filter(Boolean),
         next: hit.length ? { text: opsTx("걸리는 변경 요청의 일정을 이 기간 밖으로 옮기세요.", "Move these change requests out of this time."), links: off("change-requests") ? [] : [{ label: opsTx("변경 관리 열기", "Open the change requests"), href: "/operations/change-requests" }] } : null,
@@ -527,7 +534,7 @@
           const res = await fetch(path, { headers: { Accept: "application/json" } });
           const data = res.ok ? await res.json() : null;
           const rows = data?.measurement_status === "measured" && Array.isArray(data[key]) ? data[key].map(shape) : null;
-          chgData[name] = rows ? { ok: true, rows, total: Number(data.count) || rows.length } : { ok: false };
+          chgData[name] = rows ? { ok: true, rows, total: Number(data.count) || rows.length, through: data.let_through } : { ok: false };
           if (name === "unauthorized") chgAlerts = data?.alerts || null;
         } catch (err) {
           window.__fdaiReportDiag?.("operations", err);

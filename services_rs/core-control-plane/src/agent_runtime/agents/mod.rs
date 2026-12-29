@@ -97,6 +97,12 @@ fn follow_up(event: &AgentEvent, topic: &str, key: String, payload: Value) -> Ne
 }
 
 /// Reads a value that other parts of the product also use.
+/// The freeze periods that forbid a change of this resource now.
+async fn active_freezes(tx: &mut AgentTx<'_>, resource: &str) -> Result<Vec<Value>, String> {
+    use fdai_domain_core::change_freeze::{touching, ACTIVE_FREEZES_SQL};
+    Ok(touching(&tx.sql(ACTIVE_FREEZES_SQL).await?, resource))
+}
+
 async fn shared_setting(tx: &mut AgentTx<'_>, key: &str) -> Result<Option<Value>, String> {
     let rows = tx
         .sql(&format!("SELECT value::text FROM state_kv WHERE key = {}", pg_quote_literal(key)))

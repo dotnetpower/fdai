@@ -1771,7 +1771,7 @@
     #chgReqTable td.ops-cell-main { width: 42%; }
     #chgCalTable td.ops-cell-main { width: 40%; }
     #chgCalTable tr.is-done td { color: var(--cs-text-soft); }
-    .chg-warn { display: block; color: var(--sig-sre); font-size: var(--fp-text-meta); }
+    .chg-warn, .ops-cell-res small.chg-warn { display: block; color: var(--sig-sre); font-size: var(--fp-text-meta); }
     /* Work that runs: jobs, background work, automations and GPUs. */
     .ops-rows :is(#procTable, #schedTable, #bgTable, #wfTable, #gpuTable) td.ops-cell-main { width: 42%; }
     .ops-rows tr.is-old td, .ops-rows tr.is-old td.ops-cell-main strong { color: var(--cs-text-soft); font-weight: 500; }
