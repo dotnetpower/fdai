@@ -69,6 +69,8 @@ pub struct ShieldLedgerCheckpoint {
     #[serde(default)]
     pub active_incident_states: BTreeMap<String, BTreeMap<String, ActiveIncidentAlertState>>,
     #[serde(default)]
+    pub told_alerts: BTreeMap<String, BTreeMap<String, super::outgoing_alerts::ToldAlert>>,
+    #[serde(default)]
     pub rolling_provisioning: BTreeMap<String, VecDeque<RollingProvisionEvent>>,
     #[serde(default)]
     pub breakout_states: BTreeMap<String, AgenticBreakoutState>,
@@ -232,6 +234,7 @@ impl SubscriptionShieldGatewayState {
         let cp = ShieldLedgerCheckpoint {
             schema_version: String::from(LEDGER_CHECKPOINT_SCHEMA_VERSION),
             active_incident_states: guard.active_incident_states.clone(),
+            told_alerts: guard.told_alerts.clone(),
             rolling_provisioning: guard.rolling_provisioning.clone(),
             breakout_states: guard.breakout_states.clone(),
             novelty_states: guard.novelty_states.clone(),
@@ -269,6 +272,7 @@ impl SubscriptionShieldGatewayState {
             .max(cp.dynamic_rules.rules.len())
             .max(cp.exemptions.len());
         guard.active_incident_states = cp.active_incident_states;
+        guard.told_alerts = cp.told_alerts;
         guard.rolling_provisioning = cp.rolling_provisioning;
         guard.breakout_states = cp.breakout_states;
         guard.novelty_states = cp.novelty_states;
@@ -698,36 +702,5 @@ mod tests {
         assert_eq!(alerts[0].scope, "sub-dark-17");
         assert_eq!(alerts[0].severity, "critical");
         assert!(alerts[0].title.contains("[SILENT-LOSS]"));
-    }
-
-    #[test]
-    fn reconcile_resolved_incidents_emits_once_and_prunes_cleared_critical_state() {
-        let mut map = BTreeMap::new();
-        map.insert(
-            String::from("inv:INV-07:abc"),
-            ActiveIncidentAlertState {
-                last_emitted_at_ms: 1_796_000_000_000,
-                last_severity: fdai_contracts::subscription_security::AttackPathSeverity::Critical,
-                last_blast_radius: 96,
-                known_actors: vec![String::from("spn-attacker")],
-                coalesced_count: 2,
-            },
-        );
-        let recovered = crate::subscription_shield_gateway::invariant_alert_bridge::reconcile_resolved_incidents(
-            &mut map,
-            &[],
-            "sub-recov-01",
-        );
-        assert_eq!(recovered.len(), 1);
-        assert_eq!(recovered[0].severity, "resolved");
-        assert!(recovered[0].title.contains("[FDAI RESOLVED]"));
-        assert!(map.is_empty(), "cleared incident key must be pruned so recovery fires once");
-
-        let second = crate::subscription_shield_gateway::invariant_alert_bridge::reconcile_resolved_incidents(
-            &mut map,
-            &[],
-            "sub-recov-01",
-        );
-        assert!(second.is_empty(), "must not spam duplicate recovery alerts");
     }
 }

@@ -31,7 +31,6 @@ use fdai_domain_core::higher_order_monitor::{
 use fdai_domain_core::temporal_causal::{MetricTimeSeries, TelemetryPoint};
 use fdai_domain_core::subscription_security_shield::{
     beyond_accounts, evaluate_security_invariants, evaluate_subscription_defense, simulate_counterfactual_compromise,
-    ACCOUNT_ALERT_KEY_PREFIX,
     SecurityInvariantDsl, ROUTE_ATTACK_PATH_ALERT, ROUTE_POSTURE_DIGEST_DAILY,
     SHADOW_AUTONOMY_MODE, TRUST_TIER_A2_OPERATIONAL_ALERT, TRUST_TIER_A4_DIGEST,
 };
@@ -66,6 +65,7 @@ mod handlers_core;
 pub mod threat_intel_cycle;
 mod invariant_alert_bridge;
 mod ontology_causal_hot_bridge;
+mod outgoing_alerts;
 mod saved_exemptions;
 pub use saved_exemptions::spawn_saved_exemptions_sync;
 mod shield_persistence_and_discovery;
@@ -223,3 +223,5 @@ pub(crate) fn alerts_of_signals_for_test(
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod real_subscription_tests;
