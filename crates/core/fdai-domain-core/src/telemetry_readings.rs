@@ -149,6 +149,11 @@ pub fn normalize_metric_stress(concept: &str, raw: f64) -> f64 {
         return ((100.0 - avail_pct) / 100.0).clamp(0.0, 1.0);
     }
     if low.contains("available_memory") || low.contains("available memory") {
+        // A running system always has some memory left. Azure reports exactly 0 for the first minute of a
+        // virtual machine that starts, before anything was measured.
+        if raw == 0.0 {
+            return 0.0;
+        }
         let gib = (raw.max(0.0)) / (1024.0 * 1024.0 * 1024.0);
         return (1.0 / (1.0 + gib)).clamp(0.0, 1.0);
     }

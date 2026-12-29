@@ -223,6 +223,9 @@ mod tests {
     fn directional_stress_normalization_separates_healthy_free_ram_from_http_errors() {
         let healthy_8gb_free = normalize_metric_stress("Available Memory Bytes", 8.0 * 1024.0 * 1024.0 * 1024.0);
         let low_128mb_free = normalize_metric_stress("Available Memory Bytes", 128.0 * 1024.0 * 1024.0);
+        // The first reading of a virtual machine that starts is no lack of memory, one byte is.
+        assert_eq!(normalize_metric_stress("Available Memory Bytes", 0.0), 0.0);
+        assert!(normalize_metric_stress("Available Memory Bytes", 1.0) >= 0.90);
         assert!(healthy_8gb_free < 0.15, "8 GiB free RAM must be low stress: {healthy_8gb_free}");
         assert!(low_128mb_free > 0.80, "128 MiB free RAM must be high stress: {low_128mb_free}");
 

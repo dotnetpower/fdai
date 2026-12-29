@@ -19,7 +19,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use crate::operational_alert_dispatcher::{
-    dispatch_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
+    amend_security_alert, dispatch_security_alert, resolve_conditional_alert, AlertSeverity, OperationalAlertEvent,
 };
 use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -60,6 +60,7 @@ pub mod baselines;
 pub mod collectors;
 mod dispatch_log;
 mod identity_logs;
+mod joined_alerts;
 mod firewall_logs;
 mod flow_log_blobs;
 mod log_volume;
@@ -739,10 +740,13 @@ impl MandatoryMonitoringObserverState {
     /// queue is only in memory, so the evidence must not be marked as read yet.
     async fn enqueue_findings(&self, findings: &[MandatoryControlFinding]) -> bool {
         let mut log = self.dispatch_log.lock().await;
-        let mut emitted = 0_u64;
+        let waiting = log.pending.len();
         let mut shadow = 0_u64;
         let mut duplicates = 0_u64;
-        for f in findings {
+        // The gravest finding of an act comes first, so the others join its alert.
+        let mut ordered: Vec<&MandatoryControlFinding> = findings.iter().collect();
+        ordered.sort_by_key(|f| joined_alerts::rank(f));
+        for f in ordered {
             if f.status != MandatoryEvaluationStatus::Violated
                 || (f.control_id == "fdai.mon.ex-05" && f.actor == "fdai-alert-router")
             {
@@ -752,11 +756,12 @@ impl MandatoryMonitoringObserverState {
                 duplicates = duplicates.saturating_add(1);
                 continue;
             }
-            emitted = emitted.saturating_add(1);
             if Self::dispatch_severity_and_title(&self.config.policy, f).2 {
                 shadow = shadow.saturating_add(1);
             }
         }
+        // A finding that joined another alert is no alert of its own.
+        let emitted = log.pending.len().saturating_sub(waiting) as u64;
         let saved = self.save_dispatch_log(&mut log).await;
         drop(log);
         if emitted > 0 || duplicates > 0 {
@@ -803,7 +808,7 @@ impl MandatoryMonitoringObserverState {
     /// Sends what is queued. An alert the Console could not store stays queued for the next cycle.
     async fn flush_pending_alerts(&self) {
         let mut log = self.dispatch_log.lock().await;
-        if log.pending.is_empty() {
+        if log.pending.is_empty() && log.completed.is_empty() {
             return;
         }
         let mut pg_client = self.persistence.checkout_client().await;
@@ -822,6 +827,17 @@ impl MandatoryMonitoringObserverState {
             }
         }
         log.pending = waiting;
+        // Without a database there is no record to complete. A failed write is tried in the next cycle.
+        let completed = std::mem::take(&mut log.completed);
+        if let Some(client) = pg_client.as_mut() {
+            for (first, whole) in completed {
+                if amend_security_alert(client, &self.alert_event_of(&first), &first.actor, &self.alert_event_of(&whole)).await.is_err() {
+                    log.completed.push((first, whole));
+                }
+            }
+        } else if no_database {
+            log.completed = completed;
+        }
         log.unsaved = true;
         self.save_dispatch_log(&mut log).await;
     }

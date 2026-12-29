@@ -13,7 +13,12 @@ const SEEN: &str = "(CASE WHEN a.value->>'detected_at' ~ '^[0-9]{4}-[0-9]{2}-[0-
 const ACTOR: &str = "substring(a.value->>'observation' FROM '[[; ]actor=([^;\\]]+)')";
 const GROUP: &str = "lower(substring(COALESCE(NULLIF(a.value->>'resource_ref', ''), a.value->>'resource', '') FROM '(?i)/resource-?groups?/([^/]+)'))";
 
-pub(super) const KINDS_SQL: &str = "SELECT DISTINCT COALESCE(NULLIF(value->>'category', ''), value->>'alert_kind', '') \
+/// One act that breaks several mandatory controls is one alert, which names the others.
+const ALSO: &str = "string_to_array(substring(a.value->>'observation' FROM 'also_controls=([a-z0-9,-]+)'), ',')";
+
+pub(super) const KINDS_SQL: &str = "SELECT COALESCE(NULLIF(value->>'category', ''), value->>'alert_kind', '') \
+     FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
+     UNION SELECT 'fdai.mon.' || unnest(string_to_array(substring(value->>'observation' FROM 'also_controls=([a-z0-9,-]+)'), ',')) \
      FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' ORDER BY 1";
 
 /// `id (Korean name / English name)`, as the screens show it.
@@ -52,7 +57,10 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
     }
     condition.push_str(&period_sql(lookup, SEEN));
     if !lookup.kinds.is_empty() {
-        condition.push_str(&format!(" AND lower({KIND}) IN ({})", sql_list(&lookup.kinds)));
+        let kinds = sql_list(&lookup.kinds);
+        condition.push_str(&format!(
+            " AND (lower({KIND}) IN ({kinds}) OR EXISTS (SELECT 1 FROM unnest({ALSO}) c WHERE 'fdai.mon.' || c IN ({kinds})))"
+        ));
     }
     if !lookup.resource_groups.is_empty() {
         condition.push_str(&format!(" AND {GROUP} IN ({})", sql_list(&lookup.resource_groups)));
@@ -181,7 +189,7 @@ mod tests {
                  INSERT INTO state_kv (key, value) SELECT 'runtime:operational-alert:' || n, jsonb_build_object('id', 'ALT-' || n, \
                    'category', CASE WHEN n < 4 THEN 'mass_delete' ELSE 'agent_issue' END, 'severity', 'high', \
                    'state', CASE WHEN n = 3 THEN 'resolved' ELSE 'open' END, 'detected_at', '2026-12-01T00:00:0' || n || 'Z', \
-                   'observation', 'deleted 9 [actor=person-' || (n % 2) || '; caller=x]', \
+                   'observation', 'deleted 9 [actor=person-' || (n % 2) || '; caller=x' || CASE WHEN n = 5 THEN '; also_controls=pq-02,al-08' ELSE '' END || ']', \
                    'resource', '/subscriptions/s/resourceGroups/rg-' || n || '/providers/x/y/vm-' || n) FROM generate_series(1, 5) n",
             )
             .await;
@@ -204,6 +212,10 @@ mod tests {
         assert!(read[0].lines.iter().any(|l| l.contains("person-1 2")), "{:?}", read[0].lines);
         assert!(read[0].lines.iter().any(|l| l.contains("rg-3 1")), "{:?}", read[0].lines);
         assert!(read[4].lines.iter().any(|l| l.contains("signal-1") && l.contains("cpu 93")), "{:?}", read[4].lines);
+        let joined = run_evidence_lookups(&db, &[ask("alert", &[], &["fdai.mon.al-08"], "")]).await;
+        assert_eq!(joined[0].total, Some(1), "{joined:?}");
+        let kinds = db.query_single_readonly(KINDS_SQL).await.expect("kinds");
+        assert_eq!(kinds.rows.iter().map(|r| cell_str(r, 0)).collect::<Vec<_>>(), ["agent_issue", "fdai.mon.al-08", "fdai.mon.pq-02", "mass_delete"]);
         drop(db);
         graph.remove().await;
     }
