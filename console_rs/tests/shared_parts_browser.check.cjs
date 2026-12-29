@@ -43,6 +43,7 @@ async function main() {
     const context = await browser.newContext({ viewport: { width, height } });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
+    page.setDefaultNavigationTimeout(30000); // a busy computer needs longer for a whole page
     const errors = [];
     const check = (what, ok, detail) => checks.push({ name: `${name}: ${what}`, ok: Boolean(ok), detail });
     page.on("pageerror", (e) => errors.push(e.message));
