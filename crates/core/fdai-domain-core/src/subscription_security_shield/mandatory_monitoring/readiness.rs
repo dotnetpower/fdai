@@ -283,8 +283,8 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("allowed_egress_destinations,allowed_egress_cidrs"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.ex-04"]),
-            summary_en: s("No allowed internet destination is listed, so all outbound traffic is reported."),
-            summary_ko: s("허용된 인터넷 주소가 등록되지 않아 밖으로 나가는 통신을 모두 알립니다."),
+            summary_en: s("No allowed internet destination is listed, so all outbound traffic is reported, except normal calls to basic Microsoft services such as sign-in and Azure management."),
+            summary_ko: s("허용된 인터넷 주소가 등록되지 않아, 로그인과 Azure 관리 같은 Microsoft 기본 서비스를 쓰는 평소 통신을 뺀 나머지 외부 통신을 모두 알립니다."),
             remediation_en: s("List the allowed domains (allowed_egress_destinations) and IPv4 ranges (allowed_egress_cidrs) in the policy JSON and in Terraform."),
             remediation_ko: s("허용할 도메인 (allowed_egress_destinations)과 IPv4 대역 (allowed_egress_cidrs)을 정책 JSON과 Terraform에 등록하세요."),
         });
