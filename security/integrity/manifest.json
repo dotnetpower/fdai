@@ -329,7 +329,7 @@
     "console_rs/src/repos/changes.rs": "1a4854cec25e99a4bcfcfa7658ee9a945f15864b9d2ac63830f1ae20a257a54c",
     "console_rs/src/repos/chat/empirical_causal_enrichment.rs": "d72ae896fa3660008fe04dc9b206c2bbca27f3c1b77ee254fc983aa5ec40b19b",
     "console_rs/src/repos/chat/evidence_lookup/agent_log.rs": "a39c0ee23e39152f8af4a9d8d8a3c20cdcdd5330be56b2211c947b7f1e3a157d",
-    "console_rs/src/repos/chat/evidence_lookup/alerts.rs": "95ed5fe692d14b5b2338b54f86ac20ec6ddb16c191cb9b77e5a6cca4fb9b6567",
+    "console_rs/src/repos/chat/evidence_lookup/alerts.rs": "4397ad857552d2d3ce312087fdc18b44b1a8dd43754657d43294b5f9a577e76b",
     "console_rs/src/repos/chat/evidence_lookup/estate.rs": "883c2e48ded1a5c4680f22c8e70434d1a178a70f50015eb05ea6090b38145a44",
     "console_rs/src/repos/chat/evidence_lookup/governance.rs": "f2f86ae9567e1737b4c6c77644f7e5b29c16285a92edfd10104ff21a8283f24f",
     "console_rs/src/repos/chat/evidence_lookup/graph.rs": "eda20a8c9af29748a3654a2b7ca3f78185072a9e9401e3d7523ca84a21a17199",
@@ -1648,7 +1648,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
     "tools_rs/fdai-xtask/tests/integration.rs": "c4cc4a9e4b58df256cd0ea18c7f09a886fa96f6c5457bb0583a5b1a30685c888"
   },
-  "generated_at": "2026-12-29T14:05:07Z",
+  "generated_at": "2026-12-29T14:40:30Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
