@@ -941,7 +941,7 @@
 
   function imageRefusal(message) {
     const known = {
-      "Images are switched off.": "이미지 첨부가 꺼져 있습니다. 관리자가 환경 변수 설정에서 \"첨부한 이미지를 AI 모델에 보내기\"를 켜면 쓸 수 있습니다.",
+      "Images are switched off.": "이미지 첨부가 꺼져 있습니다. 관리자가 설정의 '실행 환경 · 수집기' 화면에서 \"첨부한 이미지를 AI 모델에 보내기\"를 켜면 쓸 수 있습니다.",
       "An image can have up to 8 MB.": "이미지는 8 MB까지 첨부할 수 있습니다.",
       "The image could not be read.": "이미지를 읽지 못했습니다. 잠시 후 다시 첨부해 주세요.",
     };

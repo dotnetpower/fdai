@@ -231,7 +231,7 @@ pub(super) fn render_attachment_analysis_markdown(
         md.push_str(if english {
             "\n> This is a summary of the whole table. Questions about single rows need the setting \"Send rows of attached tables to the AI model\", which an administrator turns on in the environment settings.\n"
         } else {
-            "\n> 표 전체의 요약입니다. 특정 행에 대한 질문은 관리자가 환경 변수 설정에서 \"첨부한 표의 행을 AI 모델에 보내기\"를 켜야 답할 수 있습니다.\n"
+            "\n> 표 전체의 요약입니다. 특정 행에 대한 질문은 관리자가 설정의 '실행 환경 · 수집기' 화면에서 \"첨부한 표의 행을 AI 모델에 보내기\"를 켜야 답할 수 있습니다.\n"
         });
     }
     md
