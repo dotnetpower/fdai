@@ -1,0 +1,164 @@
+import { expect, test, type Page } from "@playwright/test";
+import { GROUP, liveJob, rollout, serveUpdateHub, stageLog, SUB, updateJob } from "./azure-update-fixture";
+
+// The update page from the first look to the end, against a Hub that a test moves along.
+
+const URL_UPDATE = "https://hub.test/deploy?mode=upgrade";
+const COMPONENTS = ["core-control-plane", "operator-service", "console-v1"];
+const node = (page: Page, key: string) => page.locator(`[data-node="${key}"]`);
+
+let problems: string[] = [];
+test.beforeEach(({ page }) => {
+  problems = [];
+  // A blocked style or script of the content security policy also arrives here.
+  page.on("pageerror", (error) => problems.push(error.message));
+  page.on("console", (message) => {
+    if (message.type() === "error" && !message.text().startsWith("Failed to load resource")) problems.push(message.text());
+  });
+});
+test.afterEach(() => expect(problems).toEqual([]));
+
+test("an update goes from the choice over the check to the new version", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("Production Subscription").first()).toBeVisible();
+  await expect(page.getByText("Private · through a firewall (UDR)")).toBeVisible();
+  await expect(node(page, "console-v1")).toContainText("0.7.0");
+  await expect(node(page, "database")).toContainText("fdai-ca-pg-prd");
+  await expect(node(page, "console-v1").locator("img")).toHaveJSProperty("complete", true);
+
+  await page.getByRole("button", { name: "Start the check" }).click();
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.7.1" })).toBeVisible();
+  await expect(node(page, "operator-service")).toContainText("Will be replaced");
+
+  await page.getByRole("button", { name: "Start the update" }).click();
+  await expect(page.getByRole("heading", { name: "Find the installation" })).toBeVisible();
+  const started = hub.calls.filter((call) => call.method === "POST" && /update/.test(call.path));
+  expect(started.map((call) => call.path)).toEqual(["/v1/azure-installations/update/dry-run", "/v1/azure-installations/update"]);
+  expect(started[1]!.body).toMatchObject({ resource_group: GROUP, subscription_id: SUB, target_version: "0.7.1", dry_run: false });
+
+  hub.job = liveJob("rollout", { rollouts: [rollout("core-control-plane", "done"), rollout("operator-service", "rolling")] },
+    ["[update-console-azure] Rolling out operator-service (fdai-ca-ops-prd) -> x..."]);
+  await expect(page.getByText("Step 6 of 8", { exact: true })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Replacing Operator")).toBeVisible();
+  await expect(page.getByText("About 2 min left")).toBeVisible();
+  await expect(node(page, "core-control-plane")).toContainText("Done");
+  await expect(node(page, "operator-service")).toContainText("Working");
+  await expect(node(page, "console-v1")).toContainText("Will be replaced");
+
+  hub.job = updateJob({ job_id: "azupd-live", dry_run: false, stage_log: stageLog("verify", "done", 10), rollouts: COMPONENTS.map((id) => rollout(id, "done")) });
+  await expect(page.getByRole("heading", { name: "FDAI now runs v0.7.1" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByRole("link", { name: "Open Console", exact: true })).toHaveAttribute("href", /fdai-ca-web-prd/);
+  await expect(page.getByText("Opens only from the connected network")).toBeVisible();
+});
+
+test("a reload during the update shows the same progress", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.job = liveJob("images");
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "Copy the images" })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Copy the images" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start the check" })).toHaveCount(0);
+});
+
+test("a stop is refused by the Hub when the database change just began", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.job = liveJob("images");
+  hub.onAbort = () => ({ status: 409, json: { error: "update_abort_during_migration" } });
+  await page.goto(URL_UPDATE);
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await page.getByRole("button", { name: "Stop now" }).click();
+  await expect(page.getByText("The database is being changed, so the update can't be stopped now.")).toBeVisible();
+
+  hub.onAbort = () => {
+    hub.job = liveJob("rollout", { phase: "aborted", error_code: "update_aborted", stage_log: stageLog("rollout", "failed", 30), finished_at: new Date().toISOString(), rollouts: [rollout("core-control-plane", "done")] });
+    return { status: 200, json: { aborted: true } };
+  };
+  hub.job = liveJob("rollout");
+  await expect(page.getByRole("heading", { name: "Replace the apps" })).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "Stop now" }).click();
+  await expect(page.getByRole("heading", { name: "The update was stopped" })).toBeVisible({ timeout: 10_000 });
+  await expect(page.getByText("Already running the new version: Core.")).toBeVisible();
+});
+
+test("a blocked address is named with what to open, and the request can be copied", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: "https://hub.test" });
+  const hub = await serveUpdateHub(page, "ko");
+  hub.job = updateJob({
+    phase: "failed", error_code: "update_failed", plan_items: [], resolved_version: null, stage_log: stageLog("release", "failed", 30),
+    message: "ERROR: failed to fetch Release Hub catalog from https://hub.msfdai.com/v1/catalog/export (refusing silent source fallback).",
+  });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "연결하지 못한 주소가 있습니다" })).toBeVisible();
+  await expect(page.getByText("아무것도 바뀌지 않았습니다. FDAI는 전과 같이 실행됩니다.")).toBeVisible();
+  await expect(page.locator(".lu-blocked li")).toContainText(["hub.msfdai.com"]);
+  await page.getByRole("button", { name: "네트워크 담당자에게 보낼 내용 복사" }).click();
+  await expect(page.getByText("복사됨 ✓")).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain("- hub.msfdai.com:443 (릴리스 목록");
+  expect(copied).toContain("구독: Production Subscription");
+
+  // The same check again, without choosing anything again.
+  await page.getByRole("button", { name: "다시 점검" }).click();
+  await expect(page.getByRole("heading", { name: "v0.7.1로 업데이트할 수 있습니다" })).toBeVisible();
+  expect(hub.calls.find((call) => call.path.endsWith("/dry-run"))!.body).toMatchObject({ resource_group: GROUP, subscription_id: SUB });
+});
+
+test("a failed update says which apps run the earlier version", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.job = updateJob({
+    dry_run: false, phase: "failed", error_code: "update_rolled_back", rollback_triggered: true, stage_log: stageLog("rollout", "failed", 90),
+    rollouts: [rollout("core-control-plane", "restored"), rollout("operator-service", "restored")],
+    message: "ERROR: ACA readback timed out for operator-service (fdai-ca-ops-prd) after 40 checks",
+  });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByRole("heading", { name: "The update failed and went back" })).toBeVisible();
+  await expect(page.getByText("Running the earlier version again: Core, Operator.")).toBeVisible();
+  await expect(node(page, "operator-service")).toContainText("Earlier version");
+  await expect(node(page, "console-v1")).not.toContainText("Will be replaced");
+  await page.getByRole("button", { name: "Change the selection" }).click();
+  await expect(page.getByRole("button", { name: "Start the check" })).toBeEnabled();
+});
+
+test("a Hub that may not update offers the command instead", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.liveEnabled = false;
+  await page.goto(URL_UPDATE);
+  await page.getByRole("button", { name: "Start the check" }).click();
+  await expect(page.getByRole("button", { name: "Copy the command" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start the update" })).toHaveCount(0);
+});
+
+test("the update works when the resources cannot be read", async ({ page }) => {
+  const hub = await serveUpdateHub(page);
+  hub.resources = 502;
+  await page.goto(URL_UPDATE);
+  await expect(node(page, "console-v1")).toContainText("Console");
+  await expect(node(page, "database")).toHaveCount(0);
+  await page.getByRole("button", { name: "Start the check" }).click();
+  await expect(page.getByRole("button", { name: "Start the update" })).toBeEnabled();
+});
+
+for (const locale of ["ko", "en"] as const) {
+  for (const width of [320, 390, 768, 1024, 1440]) {
+    test(`every step fits ${width} px in ${locale === "ko" ? "Korean" : "English"}`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const hub = await serveUpdateHub(page, locale);
+      const long = "x".repeat(160);
+      for (const job of [
+        null,
+        updateJob(),
+        liveJob("rollout", { rollouts: [rollout("core-control-plane", "rolling")] }, [`[update-console-azure] ${long}`]),
+        updateJob({ phase: "failed", error_code: "update_failed", stage_log: stageLog("release", "failed"), message: `ERROR: Could not resolve host: hub.msfdai.com ${long}` }),
+        updateJob({ dry_run: false, stage_log: stageLog("verify", "done"), rollouts: COMPONENTS.map((id) => rollout(id, "done")) }),
+      ]) {
+        hub.job = job;
+        await page.goto(URL_UPDATE);
+        await expect(node(page, "database")).toBeVisible();
+        const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+        expect(overflow, job ? `${job.phase} ${String(job.dry_run)}` : "choice").toBeLessThanOrEqual(0);
+      }
+    });
+  }
+}

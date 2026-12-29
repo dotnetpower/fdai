@@ -1,0 +1,114 @@
+use super::*;
+use crate::hub_azure_update::apply_update_output_line;
+use serde_json::json;
+
+fn job() -> AzureDirectUpdateJob {
+    serde_json::from_value(json!({
+        "job_id": "azupd-1", "phase": "running", "stage": "discover", "stage_index": 1, "stage_total": 7, "dry_run": false,
+        "resource_group": "rg-demo", "runtime": "aca", "channel": "RELEASE", "requested_version": null,
+        "components": ["core-control-plane"], "signature_verified": false, "already_current": false,
+        "rollback_triggered": false, "plan_items": [], "started_at": "2026-01-02T03:04:05Z", "message": "",
+        "cli_command": "", "logs": []
+    }))
+    .unwrap()
+}
+
+fn feed(job: &mut AzureDirectUpdateJob, lines: &[&str]) {
+    for line in lines {
+        apply_update_output_line(job, "stdout", line);
+    }
+}
+
+fn states(job: &AzureDirectUpdateJob) -> Vec<(&str, &str)> {
+    job.rollouts.iter().map(|r| (r.component.as_str(), r.state.as_str())).collect()
+}
+
+#[test]
+fn stages_come_from_the_script_and_not_from_words_in_its_text() {
+    let mut j = job();
+    feed(&mut j, &["FDAI_STAGE_START=inspect", "[update-console-azure] Inspecting existing installation in resource group 'rg'..."]);
+    assert_eq!((j.stage.as_str(), j.stage_index), ("discover", 1));
+    feed(&mut j, &[
+        "FDAI_STAGE_DONE=inspect",
+        "FDAI_STAGE_START=images",
+        "[update-console-azure] Starting app-pg, which was stopped...",
+        "[update-console-azure] Verified: app-pg was started again.",
+    ]);
+    // A started application is not the final check.
+    assert_eq!((j.stage.as_str(), j.stage_index), ("import", 4));
+    assert_eq!(j.stage_log.iter().map(|s| (s.id.as_str(), s.state.as_str())).collect::<Vec<_>>(), [("inspect", "done"), ("images", "running")]);
+    assert!(j.stage_log[0].finished_at.is_some() && j.stage_log[1].finished_at.is_none());
+    // An unknown stage closes the earlier one and is not shown.
+    feed(&mut j, &["FDAI_STAGE_START=later-stage"]);
+    assert_eq!(j.stage_log.len(), 2);
+    assert_eq!(j.stage_log[1].state, "done");
+}
+
+#[test]
+fn applications_follow_the_rollout_and_the_way_back() {
+    let mut j = job();
+    feed(&mut j, &[
+        "FDAI_STAGE_START=rollout",
+        "[update-console-azure] Rolling out core-control-plane (app-core) -> reg/core@sha256:1...",
+        "[update-console-azure] Verified core-control-plane (app-core) on reg/core@sha256:1.",
+        "[update-console-azure] Rolling out operator-service (app-ops) -> reg/ops@sha256:1...",
+    ]);
+    assert_eq!(states(&j), [("core-control-plane", "done"), ("operator-service", "rolling")]);
+    assert!(j.rollouts[0].finished_at.is_some() && j.rollouts[1].finished_at.is_none());
+    feed(&mut j, &[
+        "ERROR: independent readback verification failed for operator-service (app-ops).",
+        "[update-console-azure] ROLLBACK: restoring previous images for: app-ops app-core...",
+        "[update-console-azure] ROLLBACK: operator-service (app-ops) -> reg/ops:0.7.0",
+        "[update-console-azure] ROLLBACK: core-control-plane (app-core) -> reg/core:0.7.0",
+    ]);
+    assert_eq!(states(&j), [("core-control-plane", "restoring"), ("operator-service", "restoring")]);
+    let mut verified = j.clone();
+    feed(&mut verified, &["[update-console-azure] ROLLBACK completed and verified."]);
+    finish_progress(&mut verified, false, "2026-01-02T03:05:00Z");
+    assert_eq!(states(&verified), [("core-control-plane", "restored"), ("operator-service", "restored")]);
+    assert_eq!(verified.stage_log[0].state, "failed");
+    // Without the confirmation of the script nobody may read that the earlier version is back.
+    finish_progress(&mut j, false, "2026-01-02T03:05:00Z");
+    assert_eq!(states(&j), [("core-control-plane", "restore_failed"), ("operator-service", "restore_failed")]);
+}
+
+#[test]
+fn a_run_cannot_be_stopped_only_while_the_database_changes() {
+    let mut j = job();
+    assert!(!is_changing_database(&j));
+    feed(&mut j, &["FDAI_STAGE_START=database"]);
+    assert!(is_changing_database(&j));
+    feed(&mut j, &["[update-console-azure] Running ACA DB migration job 'job' (img)...", "FDAI_STAGE_DONE=database"]);
+    assert!(!is_changing_database(&j));
+    // A script without announced stages is read by its text.
+    let mut old = job();
+    feed(&mut old, &["[update-console-azure] Running ACA DB migration job 'job' (img)..."]);
+    assert!(is_changing_database(&old));
+    old.phase = String::from("failed");
+    assert!(!is_changing_database(&old));
+}
+
+#[test]
+fn the_plan_keeps_versions_and_every_workload_in_its_own_row() {
+    let mut j = job();
+    feed(&mut j, &[
+        "  core-control-plane   [UPDATE]",
+        "    workload : app-core",
+        "    version  : 0.7.0 -> 0.7.1",
+        "    current  : reg/core:0.7.0",
+        "    target   : reg/core@sha256:1",
+        "  core-control-plane   [UPDATE]",
+        "    workload : job-core (job)",
+        "    version  : unknown -> 0.7.1",
+        "  isolated-executor    [UP-TO-DATE]",
+        "    workload : app-exec",
+        "    version  : 0.7.1 -> 0.7.1",
+    ]);
+    let rows: Vec<_> = j.plan_items.iter().map(|p| (p.component.as_str(), p.workload.as_str(), p.current_version.as_deref(), p.target_version.as_deref())).collect();
+    assert_eq!(rows, [
+        ("core-control-plane", "app-core", Some("0.7.0"), Some("0.7.1")),
+        ("core-control-plane", "job-core (job)", None, Some("0.7.1")),
+        ("isolated-executor", "app-exec", Some("0.7.1"), Some("0.7.1")),
+    ]);
+    assert_eq!(j.plan_items[0].target_image, "reg/core@sha256:1");
+}

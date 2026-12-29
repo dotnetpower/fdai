@@ -1,0 +1,231 @@
+/* Update page: the short form of the installation wizard. */
+
+.lu-root { gap: 16px; }
+.lu-root > * { min-width: 0; }
+.lu-root p { margin: 0; }
+
+/* Steps */
+.lu-steps {
+  list-style: none;
+  margin: 0;
+  padding: 5px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  border-radius: 12px;
+  background: var(--cs-shade);
+}
+.lu-steps li {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 9px 8px;
+  border-radius: 9px;
+  font-size: 0.875rem;
+  color: var(--cs-text-soft);
+}
+.lu-steps li.is-now,
+.lu-steps li.is-failed { background: var(--cs-card); color: var(--cs-text); font-weight: 700; box-shadow: var(--lc-shadow-sm); }
+.lu-steps li.is-done { color: var(--lc-accent-text, var(--lc-accent)); font-weight: 600; }
+.lu-step-mark {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  border: 1px solid var(--cs-hairline);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+.is-now > .lu-step-mark,
+.is-done > .lu-step-mark { border-color: transparent; background: var(--lc-primary-bg); color: var(--lc-primary-text); }
+.is-failed > .lu-step-mark { border-color: transparent; background: var(--lc-fail-solid); color: var(--lc-on-solid); }
+
+/* Facts */
+.lu-facts {
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 12px 24px;
+}
+.lu-root > .lu-facts { padding: 2px 4px; }
+.lu-facts dt { font-size: 0.75rem; color: var(--cs-text-soft); }
+.lu-facts dd { margin: 3px 0 0; font-weight: 600; font-size: 0.9375rem; overflow-wrap: anywhere; }
+
+/* Cards */
+.lu-card {
+  border: 1px solid var(--cs-hairline);
+  border-radius: 12px;
+  background: var(--cs-card);
+  padding: 18px 20px;
+  display: grid;
+  gap: 14px;
+}
+.lu-card > * { min-width: 0; }
+.lu-card h3 { margin: 0; font-size: 1.125rem; line-height: 1.4; }
+.lu-card-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 14px; }
+.lu-card-head h3 { font-size: 1rem; }
+.lu-card-head .soft { font-size: 0.8125rem; }
+.lu-card .lc-manual-changes { margin: 0; }
+.lu-start,
+.lu-result.is-ok { border-color: var(--lc-accent); box-shadow: inset 0 0 0 1px var(--lc-accent); }
+.lu-result.is-fail { border-color: var(--lc-fail-solid); box-shadow: inset 0 0 0 1px var(--lc-fail-solid); }
+.lu-result.is-warn { border-color: var(--lc-warn-border); box-shadow: inset 0 0 0 1px var(--lc-warn-border); }
+.lu-result.is-ok h3 { font-size: 1.25rem; }
+.lu-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.lu-actions .soft { font-size: 0.8125rem; }
+.lu-main { min-width: 148px; min-height: 42px; font-size: 0.9375rem; }
+.lu-versions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 1.375rem; line-height: 1.3; }
+.lu-versions .mono { font-size: inherit; }
+.lu-versions > :first-child:not(strong) { color: var(--cs-text-soft); }
+.lu-ready-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; font-size: 0.875rem; color: var(--cs-text-soft); }
+.lu-address { display: grid; gap: 8px; padding: 14px; border-radius: 10px; background: var(--cs-shade); overflow-wrap: anywhere; }
+.lu-address > .mono { font-weight: 600; }
+.lu-address .soft { font-size: 0.8125rem; }
+
+/* Progress */
+.lu-progress-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 20px; }
+.lu-progress-head h3 { font-size: 1.375rem; }
+.lu-progress-step { font-size: 0.8125rem; font-weight: 600; color: var(--lc-accent-text, var(--lc-accent)); font-variant-numeric: tabular-nums; }
+.lu-progress-time { text-align: right; font-size: 0.8125rem; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+.lu-progress-time strong { display: block; font-size: 1.125rem; color: var(--cs-text); }
+.lu-bar { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; }
+.lu-bar i { height: 7px; border-radius: 2px; background: var(--cs-hairline); }
+.lu-bar i.is-done { background: var(--lc-accent); }
+.lu-bar i.is-now { background: linear-gradient(90deg, var(--lc-accent) 35%, var(--lc-accent-tint) 35%); }
+.lu-bar i.is-failed { background: var(--lc-fail-solid); }
+.lu-activity { font-size: 0.9375rem; overflow-wrap: anywhere; }
+.lu-board { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); gap: 16px; align-items: stretch; }
+.lu-stages { list-style: none; margin: 0; padding: 0; }
+.lu-stages li {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 2px;
+  font-size: 0.875rem;
+}
+.lu-stages li + li { border-top: 1px solid var(--lc-rule); }
+.lu-stages li.is-wait { color: var(--cs-text-soft); }
+.lu-stages li.is-now { font-weight: 700; }
+.lu-stage-mark { display: inline-grid; place-items: center; width: 20px; height: 20px; font-size: 0.75rem; font-weight: 700; color: var(--cs-text-soft); }
+.lu-stage-mark .lc-pick-spinner { margin: 0; }
+.is-done > .lu-stage-mark { color: var(--lc-accent-text, var(--lc-accent)); }
+.is-failed > .lu-stage-mark { color: var(--lc-fail-text); }
+.lu-stage-time { font-size: 0.8125rem; font-weight: 400; color: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
+.lu-log { display: flex; flex-direction: column; min-height: 220px; border-radius: 10px; background: #12181f; color: #dfe6ee; overflow: hidden; }
+.lu-log-head { display: flex; align-items: center; gap: 8px; padding: 9px 14px; font-size: 0.75rem; font-weight: 600; color: #a9b6c4; border-bottom: 1px solid #27313c; }
+.lu-log pre {
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  background: transparent;
+  color: inherit;
+  font-family: var(--cs-font-mono);
+  font-size: 0.75rem;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.lu-run-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; font-size: 0.875rem; }
+
+/* Failure */
+.lu-result-facts { margin: 12px 0 0; display: grid; gap: 10px; }
+.lu-result-facts > div { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 4px 14px; }
+.lu-result-facts dt { color: var(--cs-text-soft); font-size: 0.875rem; }
+.lu-result-facts dd { margin: 0; overflow-wrap: anywhere; }
+.lu-blocked { display: grid; gap: 10px; justify-items: start; padding: 14px; border-radius: 10px; background: var(--lc-fail-bg); }
+.lu-blocked h4 { margin: 0; font-size: 0.9375rem; }
+.lu-blocked ul { list-style: none; margin: 0; padding: 0; width: 100%; }
+.lu-blocked li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; padding: 8px 0; font-size: 0.875rem; overflow-wrap: anywhere; }
+.lu-blocked li + li { border-top: 1px solid var(--lc-fail-border); }
+
+/* Diagram */
+.lu-map { display: grid; grid-template-columns: 116px 56px minmax(0, 1fr); align-items: center; }
+.lu-map.has-exit { grid-template-columns: 108px 56px minmax(0, 1fr) 72px 108px; }
+.lu-outside { display: grid; justify-items: center; gap: 4px; text-align: center; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.lu-outside .mono,
+.lu-outside-detail { font-size: 0.75rem; color: var(--cs-text-soft); }
+.lu-edge { position: relative; height: 40px; display: grid; justify-items: center; font-size: 0.6875rem; color: var(--cs-text-soft); text-align: center; }
+.lu-edge::before { content: ""; position: absolute; left: 4px; right: 9px; top: 50%; border-top: 1.5px solid var(--cs-text-soft); }
+.lu-edge::after { content: ""; position: absolute; right: 4px; top: 50%; width: 7px; height: 7px; margin-top: -3px; border: solid var(--cs-text-soft); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+.lu-edge span { white-space: nowrap; }
+.lu-net { border: 1.5px solid var(--lc-accent); border-radius: 12px; background: var(--lc-accent-tint); padding: 14px; display: grid; gap: 10px; }
+.lu-net.is-plain { border-color: var(--cs-hairline); background: var(--cs-shade); }
+.lu-net-title { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 10px; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.lu-zone-title { font-size: 0.75rem; font-weight: 600; color: var(--cs-text-soft); }
+.lu-zone-title--linked { margin-top: 4px !important; }
+.lu-nodes { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 168px), 1fr)); gap: 10px; }
+.lu-nodes.is-four { grid-template-columns: repeat(auto-fit, minmax(max(168px, 34%), 1fr)); }
+.lu-nodes.is-flow { gap: 10px 22px; }
+.lu-node {
+  position: relative;
+  display: grid;
+  grid-template-columns: 26px minmax(0, 1fr);
+  align-content: start;
+  gap: 4px 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--cs-hairline);
+  border-radius: 10px;
+  background: var(--cs-card);
+  font-size: 0.8125rem;
+}
+.lu-node img { display: block; }
+.lu-node-blank { width: 26px; height: 26px; border-radius: 6px; background: var(--cs-shade); }
+.lu-node-text { min-width: 0; display: grid; gap: 1px; }
+.lu-node-text strong { font-size: 0.875rem; }
+.lu-node-name { font-size: 0.6875rem; color: var(--cs-text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lu-node-version { font-size: 0.75rem; }
+.lu-node-state { grid-column: 2; font-size: 0.75rem; font-weight: 600; color: var(--cs-text-soft); }
+.lu-node-state .lc-pick-spinner { width: 10px; height: 10px; margin-right: 6px; }
+.lu-node.is-change,
+.lu-node.is-rolling,
+.lu-node.is-done { border-color: var(--lc-accent); }
+.lu-node.is-rolling { box-shadow: 0 0 0 2px var(--lc-focus-ring); }
+.lu-node.is-change .lu-node-state,
+.lu-node.is-rolling .lu-node-state,
+.lu-node.is-done .lu-node-state { color: var(--lc-accent-text, var(--lc-accent)); }
+.lu-node.is-restoring,
+.lu-node.is-restored,
+.lu-node.is-stopped { border-color: var(--lc-warn-border); background: var(--lc-warn-bg); }
+.lu-node.is-restoring .lu-node-state,
+.lu-node.is-restored .lu-node-state,
+.lu-node.is-stopped .lu-node-state { color: var(--lc-warn-text); }
+.lu-node.is-failed { border-color: var(--lc-fail-solid); background: var(--lc-fail-bg); }
+.lu-node.is-failed .lu-node-state { color: var(--lc-fail-text); }
+.lu-others { display: grid; gap: 8px; }
+.lu-diagram-note { font-size: 0.8125rem; color: var(--lc-warn-text); overflow-wrap: anywhere; }
+.lu-inventory > summary { font-size: 0.8125rem; }
+.lu-inventory-grid { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 16px 24px; }
+.lu-inventory-grid h4 { margin: 0 0 6px; font-size: 0.8125rem; }
+.lu-inventory-grid dl { margin: 0; display: grid; gap: 8px; }
+.lu-inventory-grid dt { font-size: 0.75rem; color: var(--cs-text-soft); }
+.lu-inventory-grid dd { margin: 0; font-size: 0.75rem; overflow-wrap: anywhere; }
+
+.lu-details-body,
+.lu-options-body { margin-top: 12px; display: grid; gap: 14px; }
+.lu-details-body > *,
+.lu-options-body > * { min-width: 0; }
+.lu-details .lu-log { min-height: 260px; }
+
+@media (max-width: 860px) {
+  .lu-map,
+  .lu-map.has-exit { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+  .lu-edge { height: 38px; align-items: center; }
+  .lu-edge span { position: absolute; left: calc(50% + 14px); }
+  .lu-edge::before { left: 50%; right: auto; top: 2px; bottom: 8px; border-top: 0; border-left: 1.5px solid var(--cs-text-soft); }
+  .lu-edge::after { right: auto; left: 50%; top: auto; bottom: 5px; margin: 0 0 0 -3px; transform: rotate(135deg); }
+  .lu-board { grid-template-columns: minmax(0, 1fr); }
+  .lu-log { min-height: 260px; max-height: 340px; }
+}
+@media (max-width: 560px) {
+  .lu-steps li { flex-direction: column; gap: 4px; font-size: 0.75rem; padding: 8px 2px; }
+  .lu-card { padding: 14px; }
+  .lu-progress-time { text-align: left; }
+  .lu-result-facts > div { grid-template-columns: minmax(0, 1fr); }
+  .lu-actions .btn { flex: 1 1 auto; }
+}

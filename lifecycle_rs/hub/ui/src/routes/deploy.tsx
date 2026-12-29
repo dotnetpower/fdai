@@ -899,13 +899,6 @@ export function DeployPage() {
               <h2 class="panel-title">
                 {tr(locale, "Update an existing FDAI environment", "기존 FDAI 버전 업데이트")}
               </h2>
-              <p class="note">
-                {tr(
-                  locale,
-                  "Update an Azure ACA/AKS resource group directly with signed Release Hub images, or send a signed Plan to an enrolled AKS Lifecycle Agent.",
-                  "이미 설치된 Azure ACA/AKS 리소스 그룹을 바로 업데이트하거나, 에이전트가 연결된 AKS 환경에 서명된 업그레이드 계획을 전송합니다.",
-                )}
-              </p>
             </div>
           </div>
 

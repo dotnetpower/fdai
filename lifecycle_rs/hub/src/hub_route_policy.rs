@@ -115,6 +115,8 @@ pub const HUB_ROUTE_POLICY: &[RoutePolicyEntry] = &[
     e(Head, "/v1/installations", R),
     e(Get, "/v1/azure-installations", R),
     e(Post, "/v1/azure-installations/discover", C),
+    // Asks Azure with the sign-in of this computer, so a Reader of the Hub may not start it.
+    e(Get, "/v1/azure-installations/resources", C),
     // Direct Azure updates: read-only dry-run previews are Contributor-accessible (the handler
     // forces `dry_run = true`); live execution and abort remain Approver-only.
     e(Post, "/v1/azure-installations/update/dry-run", C),

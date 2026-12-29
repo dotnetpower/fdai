@@ -866,6 +866,42 @@ export interface AzureUpdatePlanItem {
   workload: string;
   current_image: string;
   target_image: string;
+  current_version?: string | null;
+  target_version?: string | null;
+}
+
+/** One stage of the update script, in the order in which it ran. */
+export interface AzureUpdateStage {
+  id: string;
+  state: "running" | "done" | "failed" | string;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+/** What happened to one application during the rollout. */
+export interface AzureUpdateRollout {
+  component: string;
+  workload: string;
+  state: "rolling" | "done" | "failed" | "restoring" | "restored" | "restore_failed" | string;
+  started_at: string;
+  finished_at?: string | null;
+}
+
+export interface AzureInstallationResources {
+  subscription_id: string;
+  /** Empty when the Hub could not read it. */
+  subscription_name?: string;
+  resource_group: string;
+  /** `type` is in lower case, such as `microsoft.keyvault/vaults`. */
+  resources: readonly { name: string; type: string }[];
+  apps: readonly { name: string; component: string; state: string; image: string; version?: string | null }[];
+  network: {
+    access: "private" | "public" | "unknown" | string;
+    virtual_network?: { name: string; address_space: readonly string[]; peerings: readonly string[] } | null;
+    next_hop?: string | null;
+    private_endpoints: readonly { name: string; target_type: string; target_name: string }[];
+  };
+  warnings: readonly { part: string; detail: string }[];
 }
 
 export interface AzureUpdateLogLine {
@@ -914,6 +950,8 @@ export interface AzureDirectUpdateJob {
   rollback_triggered: boolean;
   console_url?: string | null;
   plan_items: readonly AzureUpdatePlanItem[];
+  stage_log?: readonly AzureUpdateStage[];
+  rollouts?: readonly AzureUpdateRollout[];
   auth_warnings?: readonly string[];
   manual_changes?: readonly AzureManualChange[];
   log_file?: string | null;
@@ -1166,6 +1204,11 @@ export const hubApi = {
       body: JSON.stringify(body ?? {}),
       signal: AbortSignal.timeout(55_000),
     }),
+  getAzureInstallationResources: (subscriptionId: string, resourceGroup: string) =>
+    request<AzureInstallationResources>(
+      `/v1/azure-installations/resources?${new URLSearchParams({ subscription_id: subscriptionId, resource_group: resourceGroup })}`,
+      { signal: AbortSignal.timeout(100_000) },
+    ),
   startAzureDirectUpdate: (body: AzureDirectUpdateRequest) =>
     request<AzureDirectUpdateJob>(
       body.dry_run ? "/v1/azure-installations/update/dry-run" : "/v1/azure-installations/update",
@@ -1181,6 +1224,7 @@ export const hubApi = {
       local_execute_enabled: boolean;
       job: AzureDirectUpdateJob | null;
       last_run?: AzureUpdateLastRun | null;
+      server_time?: string;
     }>("/v1/azure-installations/update/status", {
       signal: AbortSignal.timeout(10_000),
     }),

@@ -76,7 +76,7 @@ function job(overrides: Record<string, unknown>) {
   };
 }
 
-test("direct update requires a reviewed dry-run, replays its parameters, and confirms aborts by stage", async ({ page }) => {
+test("an update starts only after a check, repeats its parameters, and asks before it stops", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const updates: { path: string; body: Record<string, unknown> }[] = [];
   let aborts = 0;
@@ -118,35 +118,17 @@ test("direct update requires a reviewed dry-run, replays its parameters, and con
   });
 
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  const apply = page.getByRole("button", { name: "Apply Update Now" });
-  await expect(apply).toBeDisabled();
-
-  await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
-  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start the update" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Start the check" }).click();
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
   expect(updates[0]).toMatchObject({
     path: "/v1/azure-installations/update/dry-run",
     body: { resource_group: "rg-prod", dry_run: true },
   });
 
-  const proceed = page.getByRole("button", { name: "Proceed with Live Update" });
-  const confirmInput = page.getByLabel(/Type the resource group name \(rg-prod\)/);
-  await expect(proceed).toBeDisabled();
-  await confirmInput.fill("rg-pro");
-  await expect(proceed).toBeDisabled();
-  await confirmInput.fill("rg-prod");
-  await expect(proceed).toBeEnabled();
-
-  // Diverging from the reviewed dry-run blocks the live run until the form is restored.
-  await page.getByText("Advanced update options").click();
-  const skip = page.getByLabel("Skip DB migrations (--skip-migrations)");
-  await skip.check();
-  await expect(page.getByText("The form no longer matches the reviewed Dry-Run.")).toBeVisible();
-  await expect(proceed).toBeDisabled();
-  await expect(apply).toBeDisabled();
-  await skip.uncheck();
-  await expect(proceed).toBeEnabled();
-
-  await proceed.click();
+  // Without a risky option one click is enough: the page shows exactly what was checked.
+  await expect(page.getByLabel(/Type the resource group name/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Start the update" }).click();
   await expect.poll(() => updates.length).toBe(2);
   expect(updates[1]).toEqual({
     path: "/v1/azure-installations/update",
@@ -164,24 +146,24 @@ test("direct update requires a reviewed dry-run, replays its parameters, and con
     },
   });
 
-  // Abort is unavailable during DB migration.
-  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
-  await expect(cancel).toBeDisabled();
-  await expect(page.getByText("Cancel is disabled while DB migrations run")).toBeVisible();
+  // The database change can't be stopped half way.
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await expect(stop).toBeDisabled();
+  await expect(page.getByText("The database is changing, so it can't be stopped now.")).toBeVisible();
 
   liveStage = "rollout";
-  await expect(cancel).toBeEnabled({ timeout: 10_000 });
-  await cancel.click();
+  await expect(stop).toBeEnabled({ timeout: 10_000 });
+  await stop.click();
   const dialog = page.getByRole("alertdialog");
-  await expect(dialog).toContainText('Abort the update during the "Rollout" stage?');
+  await expect(dialog).toContainText('Stop the update during "Rollout"?');
   await dialog.getByRole("button", { name: "Keep running" }).click();
   expect(aborts).toBe(0);
-  await cancel.click();
-  await page.getByRole("button", { name: "Abort during Rollout" }).click();
+  await stop.click();
+  await page.getByRole("button", { name: "Stop now" }).click();
   await expect.poll(() => aborts).toBe(1);
 });
 
-test("a reload keeps the reviewed Dry-Run with its options, and only for the job that the Hub still holds", async ({ page }) => {
+test("a reload keeps the checked update with its options, and only for the job that the Hub still holds", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const live: Record<string, unknown>[] = [];
   let held: ReturnType<typeof job> | null = null;
@@ -198,24 +180,28 @@ test("a reload keeps the reviewed Dry-Run with its options, and only for the job
     return undefined;
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  await page.getByText("Advanced update options").click();
+  await page.getByText("Version and options").click();
   await page.getByLabel("Skip DB migrations (--skip-migrations)").check();
-  await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
-  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  await page.getByRole("button", { name: "Start the check" }).click();
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
 
   await page.goto("https://hub.test/deploy?mode=upgrade");
+  // A risky option needs the name of the resource group, typed exactly.
+  const start = page.getByRole("button", { name: "Start the update" });
+  await page.getByLabel(/Type the resource group name \(rg-prod\)/).fill("rg-pro");
+  await expect(start).toBeDisabled();
   await page.getByLabel(/Type the resource group name \(rg-prod\)/).fill("rg-prod");
-  await page.getByRole("button", { name: "Proceed with Live Update" }).click();
+  await page.getByRole("button", { name: "Start the update" }).click();
   await expect.poll(() => live.length).toBe(1);
   expect(live[0]).toMatchObject({ resource_group: "rg-prod", target_version: "0.5.8", dry_run: false, skip_migrations: true });
 
-  held = job({ job_id: "azupd-of-somebody-else" });
+  held = job({ job_id: "azupd-of-somebody-else", finished_at: new Date().toISOString() });
   await page.goto("https://hub.test/deploy?mode=upgrade");
-  await expect(page.getByText("Preflight Ready")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Proceed with Live Update" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Start the update" })).toHaveCount(0);
 });
 
-test("a Dry-Run waits for the recorded installations and targets the resource group in the form", async ({ page }) => {
+test("a check waits for the recorded installations and targets the resource group in the form", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const bodies: Record<string, unknown>[] = [];
   let answer = () => {};
@@ -235,7 +221,7 @@ test("a Dry-Run waits for the recorded installations and targets the resource gr
     return undefined;
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  const preview = page.getByRole("button", { name: "Preview Plan (Dry-Run)" });
+  const preview = page.getByRole("button", { name: "Start the check" });
   await expect(page.getByText("Loading recorded installations...")).toBeVisible();
   await expect(preview).toBeDisabled();
   // The name typed while the list is loading decides the subscription, not the one of the link.
@@ -246,10 +232,9 @@ test("a Dry-Run waits for the recorded installations and targets the resource gr
   await expect(preview).toBeEnabled();
   await expect(page.getByText("Loading recorded installations...")).toHaveCount(0);
   await preview.click();
-  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({ resource_group: "rg-test", subscription_id: "sub-2", runtime: "aks" });
-  await expect(page.getByText("The form no longer matches the reviewed Dry-Run.")).toHaveCount(0);
 });
 
 const SUB_A = "11111111-1111-1111-1111-111111111111";
@@ -322,9 +307,9 @@ test("the update page finds the installed FDAI by itself and the operator picks 
   // Several candidates: none is chosen for the operator, and nothing has to be typed.
   await expect(list.getByRole("radio", { checked: true })).toHaveCount(0);
   await expect(page.getByLabel("Target Resource Group")).toHaveCount(0);
-  const preview = page.getByRole("button", { name: "Preview Plan (Dry-Run)" });
-  await expect(preview).toBeDisabled();
-  await expect(page.getByText("Choose the FDAI to update first.")).toBeVisible();
+  const preview = page.getByRole("button", { name: "Start the check" });
+  await expect(preview).toHaveCount(0);
+  await expect(page.getByText("Choose the FDAI to update.", { exact: true })).toBeVisible();
   // What can be updated comes first, what is already on the newest version last.
   await expect(list.getByRole("listitem").first()).toContainText("rg-a");
   await expect(list.getByRole("listitem").last()).toContainText("rg-newest");
@@ -335,7 +320,7 @@ test("the update page finds the installed FDAI by itself and the operator picks 
   await list.getByRole("searchbox", { name: "Filter the list" }).fill("");
   await expect(list.getByRole("radio", { name: /rg-kube/ })).toBeChecked();
   await preview.click();
-  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
   expect(bodies[0]).toMatchObject({ resource_group: "rg-kube", subscription_id: SUB_A, runtime: "aks" });
 });
 
@@ -348,7 +333,7 @@ test("a single FDAI is chosen by itself and another subscription can be searched
   });
   await page.goto("https://hub.test/deploy?mode=upgrade");
   await expect(page.getByRole("radio", { name: /rg-only/ })).toBeChecked();
-  await expect(page.getByRole("button", { name: "Preview Plan (Dry-Run)" })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Start the check" })).toBeEnabled();
   await page.getByLabel("Subscription to search").selectOption({ label: "Test" });
   await expect(page.getByRole("radio", { name: /rg-other/ })).toBeVisible();
   await expect(page.getByRole("radio", { name: /rg-only/ })).toHaveCount(0);
@@ -371,7 +356,7 @@ test("a recorded FDAI that Azure no longer has stops being the target", async ({
   answer();
   await expect(page.getByText("rg-gone is no longer in Azure. Choose another FDAI.")).toBeVisible();
   await expect(page.getByRole("radio", { checked: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Preview Plan (Dry-Run)" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Start the check" })).toHaveCount(0);
 });
 
 test("an existing FDAI is connected by finding it in Azure", async ({ page }) => {
@@ -442,13 +427,13 @@ for (const [name, reply, text] of [
     await page.goto("https://hub.test/deploy?mode=upgrade");
     await expect(page.getByText(text)).toBeVisible();
     await page.getByLabel("Target Resource Group").fill("rg-typed");
-    await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
-    await expect(page.getByText("Preflight Ready")).toBeVisible();
+    await page.getByRole("button", { name: "Start the check" }).click();
+    await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
     expect(bodies[0]).toMatchObject({ resource_group: "rg-typed", subscription_id: SUB_A, runtime: "auto" });
   });
 }
 
-test("a Dry-Run stays available when the recorded installations cannot be read", async ({ page }) => {
+test("a check stays available when the recorded installations cannot be read", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const bodies: Record<string, unknown>[] = [];
   await serveHub(page, async (route, path, method) => {
@@ -460,8 +445,8 @@ test("a Dry-Run stays available when the recorded installations cannot be read",
     return undefined;
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
-  await expect(page.getByText("Preflight Ready")).toBeVisible();
+  await page.getByRole("button", { name: "Start the check" }).click();
+  await expect(page.getByRole("heading", { name: "Ready to update to v0.5.8" })).toBeVisible();
   expect(bodies).toHaveLength(1);
   expect(bodies[0]).toMatchObject({ resource_group: "rg-prod" });
 });
@@ -476,7 +461,7 @@ test("catalog trust rejection is localized and the CLI fallback carries the sign
     return undefined;
   });
   await page.goto("https://hub.test/deploy?mode=upgrade&rg=rg-prod");
-  await page.getByRole("button", { name: "Preview Plan (Dry-Run)" }).click();
+  await page.getByRole("button", { name: "Start the check" }).click();
   const alert = page.getByRole("alert").filter({ hasText: "has no public key to check its signature" });
   await expect(alert).toBeVisible();
   await expect(alert.getByRole("link", { name: "Register the public key" })).toHaveAttribute("href", "/catalog");

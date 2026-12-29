@@ -1553,6 +1553,7 @@ pub fn build_lifecycle_hub_router_with_state_and_bootstrap(
         .route("/v1/installations", get(handle_list_installations).head(handle_list_installations))
         .route("/v1/azure-installations", get(handle_list_azure_installations))
         .route("/v1/azure-installations/discover", post(handle_discover_azure_installations))
+        .route("/v1/azure-installations/resources", get(crate::hub_azure_update_resources::handle_get_azure_installation_resources))
         .route("/v1/azure-installations/update/dry-run", post(handle_start_azure_update_dry_run))
         .route("/v1/azure-installations/update", post(handle_start_azure_update))
         .route("/v1/azure-installations/update/status", get(handle_get_azure_update_status))
