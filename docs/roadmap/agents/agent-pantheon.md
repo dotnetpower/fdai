@@ -238,8 +238,8 @@ The lists say what each agent does on an event and what it does by itself as tim
 
 - **On events.** Closes a case after its last audit entry and publishes it for Norns and Forseti. A case is
   kept for 400 days.
-- **By itself.** Publishes a snapshot of the state every hour. Removes a case 30 days after its end. Removes events after 30 days and readings after 2
-  days, and only when every subscriber is done with them.
+- **By itself.** Publishes a snapshot of the state every hour. Removes a case 30 days after its end. Removes events after 30 days,
+  events whose original is in the audit log or the ontology after 7 days, and readings after 2 days, and only when every subscriber is done with them.
 
 #### Norns
 

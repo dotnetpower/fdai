@@ -7,7 +7,9 @@ use super::*;
 use crate::azure_log_observer_telemetry::{persist_scoped_log_errors, persist_telemetry_series_point, ScopedLogErrors};
 use crate::operational_alert_dispatcher::{dispatch_operational_alert, AlertSeverity, OperationalAlertEvent};
 use crate::test_database::{with_test_database, TestDatabase};
-use fdai_http_runtime::pg_adapter::temporal_causal_pg::build_rollup_hot_to_warm_sql;
+use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
+    run_compaction_within, run_ontology_hot_cold_compaction, HotColdCompactionConfig,
+};
 
 const MIGRATION: &str = include_str!("../../../migrations/0013_azure_telemetry_series_point_key.sql");
 
@@ -76,8 +78,77 @@ async fn the_migration_removes_repeated_points_and_can_run_again() {
         let unique = "SELECT indisunique::text FROM pg_index WHERE indexrelid = 'uq_azure_telemetry_series_point'::regclass";
         assert_eq!(db.scalar(unique).await, "true");
         // The hourly summary counts every point once.
-        db.query(&build_rollup_hot_to_warm_sql(7)).await;
+        let receipt = run_ontology_hot_cold_compaction(&db.cfg, HotColdCompactionConfig::default()).await.expect("cleanup");
+        assert_eq!((receipt.hot_rows_moved, receipt.failures.len(), receipt.more_due), (24, 0, false));
         assert_eq!(db.scalar("SELECT sum(sample_count)::text FROM azure_telemetry_rollup_hourly").await, "24");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_cleanup_works_through_a_backlog_of_every_subscription() {
+    with_test_database(|db| async move {
+        // Three subscriptions: 50,000 expired points each, more than two batches, and 100 current ones.
+        db.query(
+            "INSERT INTO azure_telemetry_series (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) \
+             SELECT 'sub-' || s, 'sub-' || s || '/r' || (n % 50), 't', 'requests', \
+                    date_trunc('hour', NOW()) - INTERVAL '12 days' + (n / 50) * INTERVAL '1 minute', n \
+             FROM generate_series(1, 3) s, generate_series(0, 49999) n",
+        )
+        .await;
+        db.query(
+            "INSERT INTO azure_telemetry_series (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) \
+             SELECT 'sub-' || s, 'sub-' || s || '/now', 't', 'requests', NOW() - n * INTERVAL '1 minute', n \
+             FROM generate_series(1, 3) s, generate_series(1, 100) n",
+        )
+        .await;
+        db.query(
+            "INSERT INTO azure_telemetry_rollup_hourly (subscription_id, resource_id, resource_type, metric_or_change_concept, \
+               bucket_hour, sample_count, min_val, max_val, avg_val, p95_val, sum_sq, latest_ingested_at) \
+             SELECT 'sub-1', 'old', 't', 'requests', date_trunc('hour', NOW()) - INTERVAL '100 days' + n * INTERVAL '1 hour', \
+                    1, 1, 1, 1, 1, 1, NOW() FROM generate_series(0, 71) n",
+        )
+        .await;
+
+        // While another process holds the lock, a run leaves everything alone.
+        let mut other = connect(&db).await;
+        let key: i64 = fdai_http_runtime::pg_adapter::temporal_causal_pg::ONTOLOGY_COMPACTION_ADVISORY_LOCK;
+        other.simple_query(&format!("SELECT pg_try_advisory_lock({key})")).await.expect("lock");
+        let policy = HotColdCompactionConfig::default();
+        assert!(run_ontology_hot_cold_compaction(&db.cfg, policy).await.expect("cleanup").skipped);
+        other.simple_query("SELECT pg_advisory_unlock_all()").await.expect("unlock");
+
+        // Without time, a run stops and says that work is left.
+        let cut = run_compaction_within(&db.cfg, policy, std::time::Duration::ZERO).await.expect("cleanup");
+        assert_eq!((cut.more_due, cut.hot_rows_moved), (true, 0));
+
+        let receipt = run_ontology_hot_cold_compaction(&db.cfg, policy).await.expect("cleanup");
+        assert_eq!((receipt.hot_rows_moved, receipt.more_due), (150_000, false));
+        assert_eq!(receipt.failures, Vec::<String>::new());
+        assert!(receipt.hot_to_warm_batches_run >= 9, "{receipt:?}");
+        assert_eq!(db.scalar("SELECT count(*)::text FROM azure_telemetry_series").await, "300");
+        // Every point is in exactly one hourly summary, and each summary holds the whole hour of a resource.
+        let summary = "SELECT sum(sample_count) || ' ' || max(sample_count) FROM azure_telemetry_rollup_hourly WHERE resource_id <> 'old'";
+        assert_eq!(db.scalar(summary).await, "150000 60");
+        assert_eq!(db.scalar("SELECT count(*)::text FROM azure_telemetry_rollup_hourly WHERE resource_id = 'old'").await, "0");
+        assert_eq!(db.scalar("SELECT sum(row_count)::text FROM ontology_cold_archive_manifest").await, "72");
+
+        // Above the row limit, only the newest rows stay.
+        db.query(
+            "INSERT INTO azure_telemetry_series (subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value) \
+             SELECT 'sub-2', 'busy', 't', 'requests', NOW() - n * INTERVAL '1 minute', n FROM generate_series(1, 3000) n",
+        )
+        .await;
+        let small = HotColdCompactionConfig { max_hot_rows_per_scope: 1_000, ..policy };
+        run_ontology_hot_cold_compaction(&db.cfg, small).await.expect("cleanup");
+        let left: i64 = db
+            .scalar("SELECT count(*)::text FROM azure_telemetry_series WHERE subscription_id = 'sub-2'")
+            .await
+            .parse()
+            .expect("count");
+        assert!((1_000..=1_200).contains(&left), "{left}");
+        assert_eq!(db.scalar("SELECT count(*)::text FROM azure_telemetry_series WHERE subscription_id = 'sub-1'").await, "100");
     })
     .await;
 }
@@ -227,9 +298,57 @@ async fn only_completed_changes_become_a_series() {
             db.scalar(concepts).await,
             "activity_microsoft.compute_virtualmachines_restart_action activity_microsoft.compute_virtualmachines_write"
         );
-        // The journal still has everything.
-        let journal = "SELECT count(*)::text FROM inventory_observation_journal WHERE idempotency_key LIKE 'azure-activity-log:e%'";
-        assert_eq!(db.scalar(journal).await, "7");
+        // The journal has every event but the start of an operation whose result it has.
+        let journal = "SELECT string_agg(properties->>'event_id', ' ' ORDER BY properties->>'event_id') FROM inventory_observation_journal";
+        assert_eq!(db.scalar(journal).await, "e1 e3 e4 e5 e6 e7");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn many_events_hide_no_threat_and_lose_no_change() {
+    with_test_database(|db| async move {
+        let mut client = connect(&db).await;
+        let limit = crate::azure_log_observer_telemetry::MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE;
+        let event = |id: String, operation: &str| ActivityLogEventItem {
+            correlation_id: id.clone(),
+            event_id: id,
+            operation: operation.to_string(),
+            operation_status: String::from("Succeeded"),
+            judged_by_control: false,
+            category: String::from("Administrative"),
+            resource_id: String::from("scope-s/rg/many"),
+            resource_type: String::from("microsoft.test/things"),
+            scope_ref: String::from("scope-s"),
+            timestamp: String::from("2026-12-26T00:01:00Z"),
+            level: String::from("Informational"),
+            caller: String::from("a@example.com"),
+            caller_name: String::new(),
+            caller_ip: String::new(),
+            user_agent: String::new(),
+        };
+        let mut events: Vec<_> = (0..limit + 50).map(|n| event(format!("many-{n}"), "Microsoft.Test/things/write")).collect();
+        assert!(events[0].threat_hits().is_empty());
+        events.push(event(String::from("many-threat"), "Microsoft.Authorization/roleAssignments/write"));
+        assert!(!events[limit + 50].threat_hits().is_empty());
+        let outcome = ActivityLogOutcome {
+            subscription_id: String::from("s"),
+            status: String::from("ready"),
+            coverage: String::from("complete"),
+            freshness: String::from("fresh"),
+            duration_ms: 1,
+            events,
+            error: None,
+        };
+        let count = |table: &str| format!("SELECT count(*)::text FROM {table}");
+        let threats = "SELECT count(*)::text FROM state_kv WHERE key LIKE 'runtime:threat-event:observer:%'";
+        for stored in [limit + 1, limit + 51, limit + 51] {
+            persist_activity_outcome(&mut client, &outcome, &format_utc_rfc3339_now()).await.expect("stored");
+            assert_eq!(db.scalar(threats).await, "1");
+            assert_eq!(db.scalar(&count("inventory_observation_journal")).await, stored.to_string());
+            assert_eq!(db.scalar(&count("azure_telemetry_series")).await, stored.to_string());
+        }
     })
     .await;
 }

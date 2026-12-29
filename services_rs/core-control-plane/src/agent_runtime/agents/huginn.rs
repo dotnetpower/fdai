@@ -6,7 +6,7 @@ use fdai_agents::spec::topic;
 use fdai_http_runtime::serde_json::{self, json};
 
 /// Each series reads three days of single points, so a round stays short.
-const SERIES_PER_TICK: usize = 50;
+const SERIES_PER_TICK: usize = 250;
 /// The collectors read the last points of an hour a few minutes after it ends.
 const SETTLE_MINUTES: i64 = 10;
 const HANDOVER_TAG: &str = "lifecycle-stage";
@@ -199,6 +199,8 @@ async fn publish_metric_samples(tx: &mut AgentTx<'_>) -> Result<usize, String> {
         return Ok(0);
     }
     let until = pg_quote_literal(text(&pass, "until"));
+    // The scalar subquery makes PostgreSQL look up each key. As `NOT EXISTS` it compared every series
+    // with every event, which took longer than the time limit with 15,000 resources.
     let rows = tx
         .sql(&format!(
             "WITH due AS ( \
@@ -213,8 +215,8 @@ async fn publish_metric_samples(tx: &mut AgentTx<'_>) -> Result<usize, String> {
                    AND valid_at >= {until}::timestamptz - interval '{hours} hours' \
                    AND metric_or_change_concept !~ '^(activity|arm_change|domain|cost)_' \
                  GROUP BY 1, 2, 3, 4) AS found \
-               WHERE NOT EXISTS (SELECT 1 FROM agent_event e \
-                 WHERE e.topic = '{topic}' AND e.idempotency_key = found.key) \
+               WHERE COALESCE((SELECT false FROM agent_event e \
+                 WHERE e.topic = '{topic}' AND e.idempotency_key = found.key), true) \
                ORDER BY hour, key LIMIT {SERIES_PER_TICK}) \
              SELECT due.key, due.resource_id, due.resource_type, due.concept, \
                to_char(due.hour AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -268,8 +270,8 @@ async fn publish_cost_samples(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "WITH daily AS ( \
                SELECT c.scope_id, c.service_id, c.currency, c.event_day, sum(o.amount) AS amount \
                FROM cost_observation_current c JOIN cost_observation o USING (observation_id) \
-               WHERE c.event_day < (clock_timestamp() AT TIME ZONE 'UTC')::date - 1 \
-                 AND c.event_day >= (clock_timestamp() AT TIME ZONE 'UTC')::date - 45 \
+               WHERE c.event_day < (statement_timestamp() AT TIME ZONE 'UTC')::date - 1 \
+                 AND c.event_day >= (statement_timestamp() AT TIME ZONE 'UTC')::date - 45 \
                GROUP BY 1, 2, 3, 4), \
              days AS (SELECT DISTINCT scope_id, currency, event_day FROM daily), \
              services AS (SELECT DISTINCT scope_id, service_id, currency FROM daily) \
@@ -279,7 +281,7 @@ async fn publish_cost_samples(tx: &mut AgentTx<'_>) -> Result<(), String> {
              FROM services s JOIN days USING (scope_id, currency) \
                LEFT JOIN daily USING (scope_id, service_id, currency, event_day) \
              GROUP BY 1, 2, 3 HAVING max(event_day) \
-               > (clock_timestamp() AT TIME ZONE 'UTC')::date - 5 \
+               > (statement_timestamp() AT TIME ZONE 'UTC')::date - 5 \
              ORDER BY 1, 2, 3 LIMIT 500",
         )
         .await?;

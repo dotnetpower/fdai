@@ -1045,6 +1045,27 @@ fdai_pg_ensure_db() {
   return 1
 }
 
+# fdai_pg_enable_storage_growth <resource group> <server>
+# Let Azure enlarge the disk before it is full. PostgreSQL accepts no more writes on a full disk, and then
+# FDAI stops as a whole. The disk grows only when it is needed and never shrinks. The tag
+# 'fdai:storage-auto-grow' with the value 'off' on the server keeps the current setting. A refusal is only
+# a warning, because the installation works without it until the disk is full.
+fdai_pg_enable_storage_growth() {
+  local rg="$1" server="$2" info="" now="" err=""
+  if ! info="$(az postgres flexible-server show -g "$rg" -n "$server" -o json 2>/dev/null)" || [[ -z "$info" ]]; then
+    echo "WARNING: Could not read the disk settings of the PostgreSQL server '${server}', so automatic disk growth was not checked." >&2
+    return 0
+  fi
+  now="$(jq -r 'if ((.tags // {})["fdai:storage-auto-grow"] // "" | ascii_downcase) == "off" then "off" else (.storage.autoGrow // "Disabled") end' <<<"$info")"
+  [[ "$now" == "Disabled" ]] || return 0
+  if err="$(az postgres flexible-server update -g "$rg" -n "$server" --storage-auto-grow Enabled --yes -o none 2>&1 >/dev/null </dev/null)"; then
+    echo "[fdai-postgres] Azure now enlarges the disk of '${server}' before it is full."
+  else
+    echo "WARNING: Automatic disk growth of the PostgreSQL server '${server}' was not turned on. Turn it on in the Azure portal under Compute + storage: $(tail -n 3 <<<"$err" | cut -c1-500)" >&2
+  fi
+  return 0
+}
+
 # fdai_pg_apply_settings <resource group> <server>
 # Set the extensions that the migrations create, and the audit and connection logs. Call it as late as
 # possible: a zone-redundant server reports Ready minutes before its standby exists, and until then Azure

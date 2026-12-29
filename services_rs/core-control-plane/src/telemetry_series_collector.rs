@@ -34,6 +34,11 @@ use tokio::sync::RwLock;
 const MAX_INGEST_POINTS_PER_REQUEST: usize = 256;
 const DEFAULT_COMPACT_INTERVAL_SECS: u64 = 6 * 3600;
 const MIN_COMPACT_INTERVAL_SECS: u64 = 300;
+/// The first cleanup follows soon after the start: a service that restarts often would never reach a
+/// long interval, and the tables would grow until the disk is full.
+const FIRST_COMPACT_DELAY_SECS: u64 = 600;
+/// How soon the next run follows while rows are still due.
+const BACKLOG_COMPACT_DELAY_SECS: u64 = 300;
 
 pub const TEMPORAL_CAUSAL_SCHEMA_SQL: &str =
     include_str!("../../../migrations/0002_temporal_causal_ontology.sql");
@@ -244,11 +249,12 @@ pub fn spawn_background_compaction_loop() {
         .and_then(|v| v.trim().parse::<u64>().ok())
         .unwrap_or(DEFAULT_COMPACT_INTERVAL_SECS)
         .max(MIN_COMPACT_INTERVAL_SECS);
-    tokio::spawn(async move {
-        let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
-        ticker.tick().await;
+    crate::keep_running::keep_running("storage-cleanup", move || {
+        async move {
+        let mut wait = FIRST_COMPACT_DELAY_SECS.min(interval_secs);
         loop {
-            ticker.tick().await;
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            wait = interval_secs;
             match sweep_operator_retention_from_env().await {
                 Ok(receipt) => {
                     record_compaction_telemetry(
@@ -269,9 +275,19 @@ pub fn spawn_background_compaction_loop() {
             }
             match compact_ontology_storage_from_env().await {
                 Ok(receipt) => {
+                    if receipt.more_due {
+                        wait = BACKLOG_COMPACT_DELAY_SECS.min(interval_secs);
+                    }
+                    if !receipt.failures.is_empty() {
+                        eprintln!("[telemetry-series-collector] storage cleanup is incomplete: {}", receipt.failures.join("; "));
+                    }
                     record_compaction_telemetry(
-                        "ok",
+                        if receipt.failures.is_empty() { "ok" } else { "incomplete" },
                         json!({
+                            "failures": receipt.failures,
+                            "hot_rows_moved": receipt.hot_rows_moved,
+                            "more_due": receipt.more_due,
+                            "skipped": receipt.skipped,
                             "hot_to_warm_batches_run": receipt.hot_to_warm_batches_run,
                             "hot_cap_trim_run": receipt.hot_cap_trim_run,
                             "warm_to_cold_run": receipt.warm_to_cold_run,
@@ -282,10 +298,12 @@ pub fn spawn_background_compaction_loop() {
                     .await;
                 }
                 Err(err) => {
+                    eprintln!("[telemetry-series-collector] storage cleanup failed: {err}");
                     record_compaction_telemetry("error", json!({"error": err})).await;
                 }
             }
         }
+    }
     });
 }
 
@@ -474,6 +492,9 @@ async fn handle_compact_storage(headers: HeaderMap) -> Response {
                     "max_hot_rows_per_scope": policy.max_hot_rows_per_scope
                 },
                 "hot_to_warm_batches_run": receipt.hot_to_warm_batches_run,
+                "hot_rows_moved": receipt.hot_rows_moved,
+                "more_due": receipt.more_due,
+                "failures": receipt.failures,
                 "hot_cap_trim_run": receipt.hot_cap_trim_run,
                 "warm_to_cold_run": receipt.warm_to_cold_run,
                 "bitemporal_to_cold_run": receipt.bitemporal_to_cold_run,

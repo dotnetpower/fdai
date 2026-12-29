@@ -761,8 +761,8 @@ pub async fn fetch_trace(
         WHERE correlation_id IS NOT NULL AND correlation_id <> '' AND {REAL_PROCESS_SQL} \
         GROUP BY correlation_id \
         ORDER BY max(recorded_at) DESC, max(seq) DESC LIMIT {TRACE_LIST_LIMIT}");
-    let audit_list_sql = format!("WITH recent AS (SELECT correlation_id, max(seq) AS last_seq FROM audit_log \
-        WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
+    let audit_list_sql = format!("WITH recent AS (SELECT correlation_id, max(seq) AS last_seq \
+        FROM (SELECT correlation_id, seq FROM audit_log WHERE correlation_id <> '' ORDER BY seq DESC LIMIT 50000) AS newest \
         GROUP BY correlation_id ORDER BY 2 DESC LIMIT {TRACE_LIST_LIMIT}), \
         opened AS (SELECT DISTINCT ON (correlation_id) correlation_id, action_kind AS opened_kind, \
         actor AS opened_actor, {detail} AS opened_entry FROM audit_log JOIN recent USING (correlation_id) \

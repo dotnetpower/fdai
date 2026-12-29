@@ -280,6 +280,22 @@ agent_tests! {
         assert_eq!(lab.db.scalar(kept).await, "undo-worked,undo-failed");
     }
 
+    copies_of_audited_and_inventory_events_leave_after_a_week(lab) {
+        for (topic, kind) in [("object.audit-entry", "receipt"), ("object.change", "change.delta"),
+            ("object.change", "change.anomaly"), ("object.verdict", "resource_verdict")] {
+            for days in [6, 8] {
+                lab.db.query(&format!("INSERT INTO agent_event (topic, publisher, correlation_id, \
+                    idempotency_key, ordering_key, payload, emitted_at) VALUES ('{topic}', 'Saga', 'c', \
+                    '{kind}-{days}', 'x', '{}', now() - interval '{days} days')", json!({"kind": kind}))).await;
+            }
+        }
+        let mut client = PgWireClient::connect(&lab.db.cfg).await.expect("connection");
+        store::delete_expired(&mut client).await.expect("deleted");
+        let kept = "SELECT string_agg(idempotency_key, ',' ORDER BY seq) FROM agent_event WHERE correlation_id = 'c'";
+        assert_eq!(lab.db.scalar(kept).await,
+            "receipt-6,change.delta-6,change.anomaly-6,change.anomaly-8,resource_verdict-6,resource_verdict-8");
+    }
+
     an_undo_that_nobody_can_see_proves_nothing(lab) {
         let run = |id: &str, seen: bool| json!({"run_id": id, "resource_ref": VM, "action_type": ACTION,
             "state": "rolled_back", "changed_value_seen": seen, "value_before": null,

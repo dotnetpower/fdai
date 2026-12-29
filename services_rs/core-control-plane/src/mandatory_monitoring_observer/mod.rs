@@ -660,7 +660,9 @@ impl MandatoryMonitoringObserverState {
         ];
         for (lane, secs, startup_delay_secs, lock_idx) in lanes_cfg {
             let state = self.clone();
-            tokio::spawn(async move {
+            crate::keep_running::keep_running("mandatory-monitoring", move || {
+                let state = state.clone();
+                async move {
                 tokio::time::sleep(Duration::from_secs(startup_delay_secs)).await;
                 let mut ticker = tokio::time::interval(Duration::from_secs(secs.max(60)));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -676,6 +678,7 @@ impl MandatoryMonitoringObserverState {
                     }
                     let _ = state.run_lane_once(lane).await;
                 }
+            }
             });
         }
     }

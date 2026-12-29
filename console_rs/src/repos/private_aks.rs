@@ -256,18 +256,18 @@ fn observer_image(
 /// Discover all Private AKS clusters from live `ontology_resource` and compute runtime recommendations.
 pub async fn fetch_private_aks_proposals(db: &DbHandle) -> Value {
     let clusters_sql = "SELECT id, properties::text FROM ontology_resource \
-                        WHERE properties->>'type' = 'kubernetes-cluster' \
+                        WHERE object_type = 'Resource' AND properties->>'type' = 'kubernetes-cluster' \
                           AND LOWER(COALESCE(properties->'properties'->>'private_cluster_enabled', \
                               properties->'properties'->'properties'->'apiServerAccessProfile'->>'enablePrivateCluster', \
                               'false')) = 'true' \
                         ORDER BY id LIMIT 32";
     let pools_sql = "SELECT id, properties::text FROM ontology_resource \
-                     WHERE properties->>'type' = 'kubernetes-node-pool' \
+                     WHERE object_type = 'Resource' AND properties->>'type' = 'kubernetes-node-pool' \
                      ORDER BY id LIMIT 128";
     let acr_sql =
         "SELECT id, properties->>'name', properties->'properties'->'properties'->>'loginServer' \
                    FROM ontology_resource \
-                   WHERE properties->>'type' = 'container-registry' \
+                   WHERE object_type = 'Resource' AND properties->>'type' = 'container-registry' \
                    ORDER BY id LIMIT 32";
     let kv_sql = "SELECT key, value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \

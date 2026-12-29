@@ -379,7 +379,7 @@ async fn hold_reason(tx: &mut AgentTx<'_>) -> Result<Option<String>, String> {
             "SELECT needed.agent FROM (VALUES {}) AS needed(agent) \
              LEFT JOIN agent_runtime r ON r.agent = needed.agent \
              WHERE r.last_seen_at IS NULL \
-               OR r.last_seen_at < clock_timestamp() - interval '{} seconds' \
+               OR r.last_seen_at < statement_timestamp() - interval '{} seconds' \
                OR EXISTS (SELECT 1 FROM agent_event_delivery d \
                  WHERE d.agent = needed.agent AND d.state = 'dead') LIMIT 1",
             needed.join(", "),
@@ -793,7 +793,7 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
         .sql(&format!(
             "SELECT key, value::text, count(*) OVER () FROM agent_state \
              WHERE agent = 'Thor' AND starts_with(key, 'waiting:') \
-               AND updated_at <= clock_timestamp() - interval '{REST_S} seconds' \
+               AND updated_at <= statement_timestamp() - interval '{REST_S} seconds' \
                AND COALESCE((value->>'not_before_s')::bigint, 0) <= {now} \
              ORDER BY COALESCE(value->>'restores', 'false') DESC, updated_at, key LIMIT 1",
             now = tx.now_s

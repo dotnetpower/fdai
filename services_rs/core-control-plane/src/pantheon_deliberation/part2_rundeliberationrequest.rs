@@ -182,13 +182,16 @@ impl PantheonDeliberationState {
             return;
         }
         let state = self.clone();
-        tokio::spawn(async move {
+        crate::keep_running::keep_running("deliberation", move || {
+            let state = state.clone();
+            async move {
             // Startup grace delay so hot-path observers complete initial sync first.
             tokio::time::sleep(Duration::from_secs(20)).await;
             loop {
                 state.tick_scheduler().await;
                 tokio::time::sleep(Duration::from_secs(60)).await;
             }
+        }
         });
     }
 

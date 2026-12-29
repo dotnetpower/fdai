@@ -150,7 +150,9 @@ impl ObservationCampaignCollectorsState {
         }
         let state = self.clone();
         let interval = Duration::from_secs(self.interval_secs);
-        tokio::spawn(async move {
+        crate::keep_running::keep_running("observation-campaign", move || {
+            let state = state.clone();
+            async move {
             tokio::time::sleep(Duration::from_secs(12)).await;
             let _ = state.run_cycle_once().await;
             let mut ticker = tokio::time::interval(interval);
@@ -159,6 +161,7 @@ impl ObservationCampaignCollectorsState {
                 ticker.tick().await;
                 let _ = state.run_cycle_once().await;
             }
+        }
         });
     }
 

@@ -25,9 +25,9 @@ pub(super) async fn check_resources(tx: &mut AgentTx<'_>) -> Result<(), String> 
     let rows = tx
         .sql(&format!(
             "WITH seen AS (SELECT r.id AS resource_id FROM ontology_resource r \
-                 WHERE r.object_type = 'Resource' AND EXISTS ( \
-                   SELECT 1 FROM azure_telemetry_series s WHERE s.resource_id = r.id \
-                     AND s.valid_at > clock_timestamp() - interval '25 hours')), \
+                 WHERE r.object_type = 'Resource' AND COALESCE(( \
+                   SELECT true FROM azure_telemetry_series s WHERE s.resource_id = r.id \
+                     AND s.valid_at > statement_timestamp() - interval '25 hours' LIMIT 1), false)), \
                judged AS (SELECT DISTINCT to_id FROM ontology_link WHERE link_type = 'applies_to'), \
                stuck AS (SELECT DISTINCT ordering_key FROM agent_event_delivery \
                  WHERE state = 'dead'), \
@@ -97,7 +97,7 @@ pub(super) async fn measure_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
                  extract(epoch FROM d.completed_at - e.emitted_at)), \
                avg((d.attempts > 1)::int) \
              FROM agent_event_delivery d JOIN agent_event e USING (seq) \
-             WHERE d.state = 'done' AND d.completed_at > clock_timestamp() - interval '1 hour' \
+             WHERE d.state = 'done' AND d.completed_at > statement_timestamp() - interval '1 hour' \
              GROUP BY d.agent",
         )
         .await?;

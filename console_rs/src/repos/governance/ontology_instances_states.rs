@@ -8,15 +8,18 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
     let by_type_sql = "SELECT object_type, count(*) \
                        FROM ontology_resource \
                        GROUP BY 1 ORDER BY 2 DESC LIMIT 120";
-    let totals_sql = "SELECT \
+    let totals_sql = "WITH linked AS MATERIALIZED ( \
+            SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
+            UNION SELECT to_id FROM ontology_link WHERE link_type <> 'resource_classified_as') \
+        SELECT \
         (SELECT count(*) FROM ontology_object_type), \
         (SELECT count(*) FROM ontology_link_type), \
         (SELECT count(*) FROM ontology_resource), \
         (SELECT count(*) FROM ontology_link), \
-        (SELECT count(*) FROM ontology_resource r WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = r.id OR l.to_id = r.id) AND l.link_type <> 'resource_classified_as')), \
+        (SELECT count(*) FROM ontology_resource r WHERE r.id IN (SELECT nid FROM linked)), \
         (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource'), \
-        (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource' AND EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = r.id OR l.to_id = r.id) AND l.link_type <> 'resource_classified_as')), \
-        (SELECT count(*) FROM ontology_link l WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = l.from_id) OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = l.to_id)), \
+        (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.id IN (SELECT nid FROM linked)), \
+        (SELECT count(*) FROM ontology_link l LEFT JOIN ontology_resource rf ON rf.id = l.from_id LEFT JOIN ontology_resource rt ON rt.id = l.to_id WHERE rf.id IS NULL OR rt.id IS NULL), \
         (SELECT COALESCE(sum(cnt - 1), 0) FROM (SELECT from_id, to_id, link_type, count(*) AS cnt FROM ontology_link GROUP BY 1, 2, 3 HAVING count(*) > 1) dup)";
 
     let isolated_by_type_sql = "WITH linked AS ( \
@@ -24,11 +27,11 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
                                     UNION \
                                     SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                 ) \
-                                SELECT r.object_type, count(*) \
-                                FROM ontology_resource r \
-                                LEFT JOIN linked l ON l.nid = r.id \
-                                WHERE l.nid IS NULL \
-                                GROUP BY 1 ORDER BY 2 DESC, 1 ASC LIMIT 12";
+                                SELECT whole.object_type, whole.n - COALESCE(joined.n, 0) \
+                                FROM (SELECT object_type, count(*) AS n FROM ontology_resource GROUP BY 1) whole \
+                                LEFT JOIN (SELECT r.object_type, count(*) AS n FROM linked l \
+                                  JOIN ontology_resource r ON r.id = l.nid GROUP BY 1) joined USING (object_type) \
+                                WHERE whole.n > COALESCE(joined.n, 0) ORDER BY 2 DESC, 1 ASC LIMIT 12";
 
     let (types_res, totals_res, iso_types_res) = tokio::join!(
         db.query_single_readonly(by_type_sql),
@@ -123,4 +126,15 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
         "temporal_causal_hot": super::temporal_causal_hot_summary::fetch_temporal_causal_hot_summary(db).await,
         "by_object_type": by_object_type
     })
+}
+
+/// The newest rows of the ontology, resources first. Both halves follow an index instead of sorting
+/// every change record.
+pub(super) fn newest_rows_sql(limit: impl std::fmt::Display) -> String {
+    let half = |kind: &str| {
+        format!(
+            "(SELECT * FROM ontology_resource WHERE object_type {kind} 'Resource' ORDER BY updated_at DESC LIMIT {limit})"
+        )
+    };
+    format!("({} UNION ALL {}) AS node", half("="), half("<>"))
 }

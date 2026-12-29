@@ -105,7 +105,8 @@ workers, and the database decides which one gets an event.
 #### Bounded shared state
 
 - Agents keep their memory in `agent_state`, under their own name. No agent writes the memory of another one.
-- Muninn removes events after 30 days, and readings after 2 days. An event leaves
+- Muninn removes events after 30 days, and readings after 2 days. Receipts of the audit log and changes of the
+  inventory leave after 7 days, because the audit log and the ontology keep the originals. An event leaves
   only when every subscriber is done with it. The audit chain stays.
 - A closed case is kept for 400 days. Muninn deletes it 30 days later, unless it has a legal hold.
 - Settings that people change, such as the emergency stop, the mode of an ActionType, budgets, and the runtime

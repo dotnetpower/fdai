@@ -246,7 +246,8 @@ pub async fn fetch_labs_summary(db: &DbHandle) -> Value {
                 "SELECT count(*), \
                  count(*) FILTER (WHERE object_type = 'Resource'), \
                  count(*) FILTER (WHERE object_type = 'BenchmarkValidation'), \
-                 count(*) FILTER (WHERE object_type = 'BenchmarkValidation' AND (properties->>'passed')::boolean), \
+                 (SELECT count(*) FROM ontology_resource \
+                   WHERE object_type = 'BenchmarkValidation' AND (properties->>'passed')::boolean), \
                  count(*) FILTER (WHERE object_type = 'Rule'), \
                  COALESCE(MAX(revision), 1) \
                  FROM ontology_resource",

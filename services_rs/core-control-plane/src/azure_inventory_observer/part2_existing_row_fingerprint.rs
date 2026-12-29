@@ -85,6 +85,10 @@ fn properties_were_read(envelope: &Value) -> bool {
         || inner["properties"].as_object().is_some_and(|fields| !fields.is_empty())
 }
 
+fn is_being_deleted(envelope: &Value) -> bool {
+    envelope["properties"]["state"].as_str().is_some_and(|state| state.eq_ignore_ascii_case("deleting"))
+}
+
 /// Read the stored rows that `filter` selects.
 /// Adds the stored resources that Azure lists.
 async fn load_existing(
@@ -107,6 +111,7 @@ async fn load_existing(
             fingerprint: existing_row_fingerprint(&envelope),
             updated_recently: recent.is_some_and(|s| matches!(s, "t" | "true" | "TRUE" | "1")),
             has_properties: properties_were_read(&envelope),
+            being_deleted: is_being_deleted(&envelope),
         };
         existing.insert(id.clone(), meta);
     }
@@ -568,6 +573,7 @@ impl AzureInventoryObserverState {
             self.config.allow_loopback_test,
             &subscriptions,
             &super::setting_reads::changed_resources(self.config.database_url.as_deref()).await,
+            &super::setting_reads::stored_settings(&self.setting_reads, self.config.database_url.as_deref()).await,
             &mut all_rows,
         )
         .await;
@@ -780,6 +786,16 @@ pub(super) async fn persist_observed_rows(
             Some(prev) => {
                 if flags.preserve_existing_resource_properties
                     && rec.neutral_type != "resource-group"
+                {
+                    continue;
+                }
+                // Resource Graph still calls a group healthy minutes after its deletion began. Only the
+                // direct listing says when a deletion ended without removing the group. Taking both at
+                // their word records a change in every cycle until the group is gone.
+                if lane == SyncLane::ArgDeep
+                    && rec.neutral_type == "resource-group"
+                    && prev.being_deleted
+                    && !is_being_deleted(&rec.envelope_json)
                 {
                     continue;
                 }
@@ -1073,14 +1089,15 @@ pub(super) async fn persist_observed_rows(
                        revision = ontology_resource.revision + 1 \
                      WHERE ontology_resource.properties IS DISTINCT FROM EXCLUDED.properties"
                 );
-                client.simple_query(&upsert_sql).await?;
-
-                pending_journal_sqls.push(build_journal_upsert_sql(
-                    rec,
-                    &props_str,
-                    &now_iso,
-                    &run_rev,
-                ));
+                // A row that already says the same is no new observation.
+                if client.simple_query(&upsert_sql).await?.command_tag != "INSERT 0 0" {
+                    pending_journal_sqls.push(build_journal_upsert_sql(
+                        rec,
+                        &props_str,
+                        &now_iso,
+                        &run_rev,
+                    ));
+                }
                 if matches!(
                     rec.neutral_type.as_str(),
                     "compute.vm" | "compute.vm-scale-set" | "postgresql-server" | "kubernetes-cluster"

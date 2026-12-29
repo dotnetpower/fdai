@@ -183,7 +183,9 @@ impl TemporalCausalWorkerState {
         }
         let st = self.clone();
         let interval = Duration::from_secs(self.interval_secs);
-        tokio::spawn(async move {
+        crate::keep_running::keep_running("temporal-causal-worker", move || {
+            let st = st.clone();
+            async move {
             tokio::time::sleep(Duration::from_secs(20)).await;
             let _ = st.run_cycle_once().await;
             let mut ticker = tokio::time::interval(interval);
@@ -192,6 +194,7 @@ impl TemporalCausalWorkerState {
                 ticker.tick().await;
                 let _ = st.run_cycle_once().await;
             }
+        }
         });
     }
 

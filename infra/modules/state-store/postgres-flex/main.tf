@@ -13,6 +13,7 @@ resource "azurerm_postgresql_flexible_server" "primary" {
   version                       = var.postgres_version
   sku_name                      = var.sku_name
   storage_mb                    = var.storage_mb
+  auto_grow_enabled             = var.auto_grow_enabled
   administrator_login           = var.administrator_login
   administrator_password        = var.administrator_password
   backup_retention_days         = var.backup_retention_days
@@ -35,7 +36,9 @@ resource "azurerm_postgresql_flexible_server" "primary" {
     # rewritten on subsequent applies - Postgres Flex only allows zone
     # swaps paired with a `standby_availability_zone` change (HA), which
     # this single-zone day-zero config does not use.
-    ignore_changes = [zone]
+    # Azure enlarges the disk by itself, and a plan with the smaller original size would replace the
+    # server with all of its data. Enlarge a disk by hand in Azure, not with `storage_mb`.
+    ignore_changes = [zone, storage_mb]
   }
 
   dynamic "high_availability" {

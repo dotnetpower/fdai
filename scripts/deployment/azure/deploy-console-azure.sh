@@ -5024,7 +5024,7 @@ pg_arm_create() {
         version: "16",
         administratorLogin: $admin,
         administratorLoginPassword: $pw,
-        storage: { storageSizeGB: 32 },
+        storage: { storageSizeGB: 32, autoGrow: "Enabled" },
         network: { publicNetworkAccess: $pna },
         backup: { backupRetentionDays: $ret, geoRedundantBackup: $geo },
         highAvailability: { mode: $ha },
@@ -5235,6 +5235,8 @@ fi
 # The settings of the managed PostgreSQL server (infra/modules/state-store/postgres-flex/main.tf).
 apply_managed_pg_settings() {
   [[ "$DATABASE_MODE" == "managed" ]] || return 0
+  # The disk of a server that the operator brought stays the operator's decision.
+  [[ -n "$EXISTING_PG_SERVER" ]] || fdai_pg_enable_storage_growth "$PG_RG" "$PG_SERVER"
   fdai_pg_apply_settings "$PG_RG" "$PG_SERVER"
 }
 

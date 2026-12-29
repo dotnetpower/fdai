@@ -86,14 +86,15 @@ pub async fn fetch_change_overview(db: &DbHandle) -> Value {
         COUNT(*) FILTER (WHERE state = 'pending_approval') AS pending_approval, \
         COUNT(*) FILTER (WHERE state = 'rolled_back') AS rolled_back, \
         COUNT(*) FILTER (WHERE change_model = 'emergency') AS emergency_count, \
-        (SELECT COUNT(*) FROM ontology_resource c \
-         WHERE c.object_type = 'Change' \
-           AND c.created_at >= NOW() - INTERVAL '90 days' \
-           AND NOT EXISTS ( \
+        (SELECT COALESCE(SUM(c.changes), 0)::bigint FROM ( \
+           SELECT COALESCE(properties->>'target_resource_id', '') AS target, COUNT(*) AS changes \
+           FROM ontology_resource \
+           WHERE object_type = 'Change' AND created_at >= NOW() - INTERVAL '90 days' \
+           GROUP BY 1) c \
+         WHERE NOT EXISTS ( \
                SELECT 1 FROM change_request cr \
                WHERE cr.state IN ('approved', 'implementing', 'verifying', 'closed') \
-                 AND (cr.target_scope = COALESCE(c.properties->>'target_resource_id', '') \
-                      OR COALESCE(c.properties->>'target_resource_id', '') LIKE cr.target_scope || '%') \
+                 AND (cr.target_scope = c.target OR c.target LIKE cr.target_scope || '%') \
            )) AS policy_escapes_90d \
         FROM change_request";
     match db.query_readonly(sql).await {

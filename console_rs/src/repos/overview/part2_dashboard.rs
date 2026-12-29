@@ -49,7 +49,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     let eff_state = effective_resource_state_sql();
     let stateless_ok = stateless_arm_collected_sql();
     let res_stats_sql = format!(
-        "SELECT count(*), \
+        "SELECT (SELECT count(*) FROM ontology_resource {res_where}), \
          count(*) FILTER (WHERE object_type = 'Resource'), \
          count(*) FILTER (WHERE object_type = 'Rule'), \
          count(*) FILTER (WHERE object_type = 'Resource' AND ({eff_state} IN ('succeeded', 'running', 'active', 'enabled', 'ready') OR {stateless_ok})), \
@@ -57,7 +57,13 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND NOT {stateless_ok}), \
          count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} IN {STOPPED_STATES_SQL}), \
          count(*) FILTER (WHERE object_type = 'Resource' AND {eff_state} = '' AND {stateless_ok}) \
-         FROM ontology_resource {res_where}"
+         FROM ontology_resource {}",
+        // Change records are almost all of the rows of a large environment, and none is counted here.
+        if res_where.is_empty() {
+            String::from("WHERE object_type IN ('Resource', 'Rule')")
+        } else {
+            format!("{res_where} AND object_type IN ('Resource', 'Rule')")
+        }
     );
     let failed_where = if res_where.is_empty() {
         format!(
@@ -182,7 +188,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          CASE WHEN COALESCE(a.entry->>'risk_score', '') ~ '^[0-9]+$' THEN (a.entry->>'risk_score')::bigint ELSE NULL END \
          FROM audit_log a, anchor \
          WHERE a.created_at >= anchor.ts - CAST({q_win_iv} AS interval) \
-         ORDER BY a.seq DESC LIMIT 2000"
+         ORDER BY a.created_at DESC, a.seq DESC LIMIT 2000"
     );
     let journal_sql = format!(
         "WITH anchor AS ( \
@@ -199,7 +205,7 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
          EXTRACT(EPOCH FROM anchor.ts)::double precision \
          FROM inventory_observation_journal j, anchor \
          WHERE j.observed_at >= anchor.ts - CAST({q_win_iv} AS interval) \
-         ORDER BY j.watermark DESC LIMIT 300"
+         ORDER BY j.observed_at DESC, j.watermark DESC LIMIT 300"
     );
     let hil_park_sql = "SELECT COALESCE(value->>'approval_id', REPLACE(key, 'hil_park:', '')), \
          COALESCE(value->>'correlation_id', ''), \

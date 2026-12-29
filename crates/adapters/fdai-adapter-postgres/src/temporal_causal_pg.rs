@@ -6,6 +6,8 @@
 
 use crate::{pg_quote_literal, PgConnectionConfig, PgQueryResult, PgWireClient};
 use fdai_ports::TemporalCausalStorePort;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CausalEdgeEvidenceRecord {
@@ -400,17 +402,37 @@ impl Default for HotColdCompactionConfig {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HotColdCompactionReceipt {
     pub hot_to_warm_batches_run: usize,
+    pub hot_rows_moved: u64,
     pub hot_cap_trim_run: bool,
     pub warm_to_cold_run: bool,
     pub bitemporal_to_cold_run: bool,
     pub cold_expired_run: bool,
+    /// The time ran out before all due rows were moved. The next run continues with them.
+    pub more_due: bool,
+    /// Another process was cleaning up at the same time, so this run did nothing.
+    pub skipped: bool,
+    /// Steps that failed, with the reason. The other steps still ran.
+    pub failures: Vec<String>,
 }
 
 /// Stores one point once. Reading the same moment again replaces the value, because the newest time
 /// bucket of Azure Monitor is still filling. Events of one moment stay apart by `change_digest`.
+/// The insert for one point. See [`build_insert_azure_telemetry_points_sql`].
 pub fn build_insert_azure_telemetry_point_sql(
     rec: &TelemetrySeriesInsertRecord,
 ) -> Result<String, &'static str> {
+    Ok(points_sql(&point_row(rec)?))
+}
+
+/// One statement for all points that are valid, and `None` when there is none. A metric read returns a
+/// dozen points, and one statement for each of them costs a round trip, a transaction and an audit line.
+#[must_use]
+pub fn build_insert_azure_telemetry_points_sql(recs: &[TelemetrySeriesInsertRecord]) -> Option<String> {
+    let rows: Vec<String> = recs.iter().filter_map(|rec| point_row(rec).ok()).collect();
+    (!rows.is_empty()).then(|| points_sql(&rows.join(", ")))
+}
+
+fn point_row(rec: &TelemetrySeriesInsertRecord) -> Result<String, &'static str> {
     if rec.subscription_id.trim().is_empty() || rec.subscription_id.len() > 128 {
         return Err("invalid subscription_id");
     }
@@ -446,27 +468,33 @@ pub fn build_insert_azure_telemetry_point_sql(
         Some(_) => return Err("change_digest exceeds 128 chars"),
         None => String::from("NULL"),
     };
-    let same_point = format!(
-        "s.subscription_id = {sub_q} AND s.resource_id = {res_q} AND s.metric_or_change_concept = {con_q} \
-         AND s.valid_at = {vat_q}::timestamptz AND COALESCE(s.change_digest, '') = COALESCE({dig_sql}, '')"
-    );
-    // `ON CONFLICT` names no columns, so the statement also works before migration 0013 added the key.
     Ok(format!(
-        "WITH revised AS (\
+        "({sub_q}, {res_q}, {rt_q}, {con_q}, {vat_q}::timestamptz, {value:.8}::float8, {st_q}, {dig_sql}::text)",
+        value = rec.value
+    ))
+}
+
+fn points_sql(rows: &str) -> String {
+    let same_point = "s.subscription_id = given.subscription_id AND s.resource_id = given.resource_id \
+         AND s.metric_or_change_concept = given.concept AND s.valid_at = given.valid_at \
+         AND COALESCE(s.change_digest, '') = COALESCE(given.change_digest, '')";
+    // `ON CONFLICT` names no columns, so the statement also works before migration 0013 added the key.
+    format!(
+        "WITH given (subscription_id, resource_id, resource_type, concept, valid_at, value, status_tag, change_digest) \
+             AS (VALUES {rows}), \
+         revised AS (\
              UPDATE azure_telemetry_series s \
-             SET value = {value:.8}, status_tag = {st_q}, resource_type = {rt_q}, ingested_at = NOW() \
-             WHERE {same_point} \
-               AND (s.value, s.status_tag, s.resource_type) IS DISTINCT FROM ({value:.8}::float8, {st_q}, {rt_q})\
+             SET value = given.value, status_tag = given.status_tag, resource_type = given.resource_type, ingested_at = NOW() \
+             FROM given WHERE {same_point} \
+               AND (s.value, s.status_tag, s.resource_type) IS DISTINCT FROM (given.value, given.status_tag, given.resource_type)\
          ) \
          INSERT INTO azure_telemetry_series (\
              subscription_id, resource_id, resource_type, metric_or_change_concept, \
              valid_at, value, status_tag, change_digest\
-         ) SELECT \
-             {sub_q}, {res_q}, {rt_q}, {con_q}, {vat_q}::timestamptz, {value:.8}, {st_q}, {dig_sql} \
+         ) SELECT * FROM given \
          WHERE NOT EXISTS (SELECT 1 FROM azure_telemetry_series s WHERE {same_point}) \
-         ON CONFLICT DO NOTHING",
-        value = rec.value
-    ))
+         ON CONFLICT DO NOTHING"
+    )
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -787,17 +815,52 @@ pub fn build_fetch_storage_tier_policy_sql(policy_key: &str) -> Result<String, &
     ))
 }
 
-/// Atomically move a bounded batch (<= 50,000 rows) of expired Hot telemetry rows into hourly Warm rollups.
-pub fn build_rollup_hot_to_warm_sql(hot_retention_days: u32) -> String {
-    let days = hot_retention_days.clamp(1, 30);
+/// Rows of one subscription that one batch moves, before the batch is extended to a whole hour.
+pub const HOT_BATCH_ROWS: u64 = 20_000;
+
+/// Every subscription that still has rows in `table`, read by jumping through its leading index column.
+fn build_list_scopes_sql(table: &str) -> String {
     format!(
-        "WITH moved AS (\
+        "WITH RECURSIVE scopes AS (\
+             (SELECT subscription_id FROM {table} ORDER BY subscription_id LIMIT 1) \
+             UNION ALL \
+             SELECT (SELECT t.subscription_id FROM {table} t WHERE t.subscription_id > scopes.subscription_id \
+                     ORDER BY t.subscription_id LIMIT 1) \
+             FROM scopes WHERE scopes.subscription_id IS NOT NULL\
+         ) SELECT subscription_id FROM scopes WHERE subscription_id IS NOT NULL"
+    )
+}
+
+/// Up to which time Hot rows of one subscription are due: older than the retention, or beyond the newest
+/// `max_hot_rows_per_scope` rows. Whole hours, so that an hourly summary is computed from all its points.
+pub fn build_hot_due_until_sql(subscription_id: &str, policy: HotColdCompactionConfig) -> String {
+    let days = policy.hot_retention_days.clamp(1, 30);
+    let cap = policy.max_hot_rows_per_scope.clamp(1_000, 50_000_000);
+    let scope = pg_quote_literal(subscription_id);
+    format!(
+        "SELECT GREATEST(\
+             date_trunc('hour', NOW() - INTERVAL '{days} days'), \
+             (SELECT date_trunc('hour', valid_at) FROM azure_telemetry_series \
+              WHERE subscription_id = {scope} ORDER BY valid_at DESC OFFSET {cap} LIMIT 1)\
+         )::text"
+    )
+}
+
+/// Move the oldest due Hot rows of one subscription into hourly Warm rollups: about `HOT_BATCH_ROWS`
+/// rows, always whole hours, and never a row from `due_until` or later.
+pub fn build_rollup_hot_to_warm_sql(subscription_id: &str, due_until: &str) -> String {
+    let scope = pg_quote_literal(subscription_id);
+    let due = pg_quote_literal(due_until);
+    format!(
+        "WITH batch AS (\
+             SELECT LEAST({due}::timestamptz, \
+                 (SELECT date_trunc('hour', valid_at) + INTERVAL '1 hour' FROM azure_telemetry_series \
+                  WHERE subscription_id = {scope} ORDER BY valid_at OFFSET {HOT_BATCH_ROWS} LIMIT 1)) AS until\
+         ), moved AS (\
              DELETE FROM azure_telemetry_series \
-             WHERE ctid IN (SELECT ctid FROM azure_telemetry_series \
-                            WHERE valid_at < NOW() - INTERVAL '{days} days' \
-                            ORDER BY valid_at ASC LIMIT 50000) \
+             WHERE subscription_id = {scope} AND valid_at < (SELECT until FROM batch) \
              RETURNING subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value, ingested_at\
-         ) \
+         ), rolled AS (\
          INSERT INTO azure_telemetry_rollup_hourly (\
              subscription_id, resource_id, resource_type, metric_or_change_concept, \
              bucket_hour, sample_count, min_val, max_val, avg_val, p95_val, sum_sq, latest_ingested_at\
@@ -818,58 +881,30 @@ pub fn build_rollup_hot_to_warm_sql(hot_retention_days: u32) -> String {
                        / (azure_telemetry_rollup_hourly.sample_count + EXCLUDED.sample_count), \
              p95_val = GREATEST(azure_telemetry_rollup_hourly.p95_val, EXCLUDED.p95_val), \
              sum_sq = azure_telemetry_rollup_hourly.sum_sq + EXCLUDED.sum_sq, \
-             latest_ingested_at = GREATEST(azure_telemetry_rollup_hourly.latest_ingested_at, EXCLUDED.latest_ingested_at)"
+             latest_ingested_at = GREATEST(azure_telemetry_rollup_hourly.latest_ingested_at, EXCLUDED.latest_ingested_at)\
+         ) \
+         SELECT (SELECT count(*) FROM moved)"
     )
 }
 
-/// Enforce the hard `max_hot_rows_per_scope` cap by rolling oldest overflow Hot rows into Warm.
-pub fn build_enforce_hot_scope_cap_sql(max_hot_rows_per_scope: u64) -> String {
-    let cap = max_hot_rows_per_scope.clamp(1_000, 50_000_000);
-    format!(
-        "WITH ranked AS (\
-             SELECT id, ROW_NUMBER() OVER (PARTITION BY subscription_id ORDER BY valid_at DESC, id DESC) AS rn \
-             FROM azure_telemetry_series\
-         ), overflow_ids AS (\
-             SELECT id FROM ranked WHERE rn > {cap} LIMIT 50000\
-         ), moved AS (\
-             DELETE FROM azure_telemetry_series \
-             WHERE id IN (SELECT id FROM overflow_ids) \
-             RETURNING subscription_id, resource_id, resource_type, metric_or_change_concept, valid_at, value, ingested_at\
-         ) \
-         INSERT INTO azure_telemetry_rollup_hourly (\
-             subscription_id, resource_id, resource_type, metric_or_change_concept, \
-             bucket_hour, sample_count, min_val, max_val, avg_val, p95_val, sum_sq, latest_ingested_at\
-         ) \
-         SELECT subscription_id, resource_id, max(resource_type), metric_or_change_concept, \
-                date_trunc('hour', valid_at), count(*)::bigint, min(value), max(value), avg(value), \
-                percentile_cont(0.95) WITHIN GROUP (ORDER BY value), \
-                COALESCE(sum(power(value, 2)), 0.0), max(ingested_at) \
-         FROM moved \
-         GROUP BY subscription_id, resource_id, metric_or_change_concept, date_trunc('hour', valid_at) \
-         ON CONFLICT (subscription_id, resource_id, metric_or_change_concept, bucket_hour) DO UPDATE SET \
-             sample_count = azure_telemetry_rollup_hourly.sample_count + EXCLUDED.sample_count, \
-             min_val = LEAST(azure_telemetry_rollup_hourly.min_val, EXCLUDED.min_val), \
-             max_val = GREATEST(azure_telemetry_rollup_hourly.max_val, EXCLUDED.max_val), \
-             avg_val = ((azure_telemetry_rollup_hourly.avg_val * azure_telemetry_rollup_hourly.sample_count) \
-                        + (EXCLUDED.avg_val * EXCLUDED.sample_count)) \
-                       / (azure_telemetry_rollup_hourly.sample_count + EXCLUDED.sample_count), \
-             p95_val = GREATEST(azure_telemetry_rollup_hourly.p95_val, EXCLUDED.p95_val), \
-             sum_sq = azure_telemetry_rollup_hourly.sum_sq + EXCLUDED.sum_sq, \
-             latest_ingested_at = GREATEST(azure_telemetry_rollup_hourly.latest_ingested_at, EXCLUDED.latest_ingested_at)"
-    )
-}
-
-/// Summarize expired Warm rollups into content-addressed Cold archive manifests and purge Warm.
+/// Summarize the oldest expired day of Warm rollups of one subscription into a content-addressed Cold
+/// archive manifest and purge it from Warm.
 pub fn build_archive_warm_to_cold_sql(
+    subscription_id: &str,
     warm_retention_days: u32,
     cold_retention_days: u32,
 ) -> String {
     let warm = warm_retention_days.clamp(7, 365);
     let cold = cold_retention_days.clamp(warm, 3650);
+    let scope = pg_quote_literal(subscription_id);
     format!(
-        "WITH moved AS (\
+        "WITH batch AS (\
+             SELECT LEAST(NOW() - INTERVAL '{warm} days', \
+                 (SELECT min(bucket_hour) + INTERVAL '1 day' FROM azure_telemetry_rollup_hourly \
+                  WHERE subscription_id = {scope})) AS until\
+         ), moved AS (\
              DELETE FROM azure_telemetry_rollup_hourly \
-             WHERE bucket_hour < NOW() - INTERVAL '{warm} days' \
+             WHERE subscription_id = {scope} AND bucket_hour < (SELECT until FROM batch) \
              RETURNING subscription_id, bucket_hour, sample_count, min_val, max_val, avg_val, p95_val\
          ), agg AS (\
              SELECT subscription_id, \
@@ -982,77 +1017,147 @@ pub fn build_expire_cold_archives_sql() -> &'static str {
     "DELETE FROM ontology_cold_archive_manifest WHERE legal_hold = FALSE AND retention_until < NOW()"
 }
 
+/// How long one run may take. A backlog after an update or an outage continues in the next run.
+pub const COMPACTION_BUDGET: Duration = Duration::from_secs(300);
+const STEP_TIMEOUT: Duration = Duration::from_secs(60);
+/// Lets requests that wait for the database in between two batches.
+const BATCH_PAUSE: Duration = Duration::from_millis(100);
+
 /// Execute one serialized Hot -> Warm -> Cold compaction cycle in PostgreSQL.
+///
+/// Every batch is its own short transaction and handles one subscription. A run that is interrupted keeps
+/// the finished batches, and a subscription that fails does not stop the others.
 pub async fn run_ontology_hot_cold_compaction(
     cfg: &PgConnectionConfig,
     policy: HotColdCompactionConfig,
 ) -> Result<HotColdCompactionReceipt, String> {
+    run_compaction_within(cfg, policy, COMPACTION_BUDGET).await
+}
+
+pub async fn run_compaction_within(
+    cfg: &PgConnectionConfig,
+    policy: HotColdCompactionConfig,
+    budget: Duration,
+) -> Result<HotColdCompactionReceipt, String> {
+    let deadline = Instant::now() + budget;
     let mut client = PgWireClient::connect(cfg).await?;
-    client.simple_query("BEGIN").await?;
-    let lock_sql = format!("SELECT pg_advisory_xact_lock({ONTOLOGY_COMPACTION_ADVISORY_LOCK})");
-    if let Err(err) = client.simple_query(&lock_sql).await {
-        let _ = client.simple_query("ROLLBACK").await;
+    // The lock belongs to the session, so it ends with the connection even when this process stops.
+    client.simple_query("SET statement_timeout = '55s'").await?;
+    let lock = client
+        .simple_query(&format!("SELECT pg_try_advisory_lock({ONTOLOGY_COMPACTION_ADVISORY_LOCK})::text"))
+        .await?;
+    let mut receipt = HotColdCompactionReceipt::default();
+    if first_cell(&lock).as_deref() != Some("true") {
+        receipt.skipped = true;
         let _ = client.terminate().await;
-        return Err(err);
+        return Ok(receipt);
     }
 
-    let mut receipt = HotColdCompactionReceipt::default();
-    let step_sqls = [
-        (
-            "hot_to_warm",
-            build_rollup_hot_to_warm_sql(policy.hot_retention_days),
-        ),
-        (
-            "hot_cap",
-            build_enforce_hot_scope_cap_sql(policy.max_hot_rows_per_scope),
-        ),
-        (
-            "warm_to_cold",
-            build_archive_warm_to_cold_sql(policy.warm_retention_days, policy.cold_retention_days),
-        ),
+    let scopes = client.simple_query_within(&build_list_scopes_sql("azure_telemetry_series"), STEP_TIMEOUT).await?;
+    receipt.hot_cap_trim_run = true;
+    // One batch per subscription in turn: a very large subscription cannot use up the time of the others.
+    let mut waiting: VecDeque<(String, String)> = VecDeque::new();
+    for scope in column(&scopes) {
+        match client.simple_query_within(&build_hot_due_until_sql(&scope, policy), STEP_TIMEOUT).await {
+            Ok(due) => waiting.extend(first_cell(&due).map(|due| (scope, due))),
+            Err(err) => {
+                receipt.hot_cap_trim_run = false;
+                note_failure(&mut receipt, "hot_due", err)?;
+            }
+        }
+    }
+    while let Some((scope, due)) = waiting.pop_front() {
+        if Instant::now() >= deadline {
+            receipt.more_due = true;
+            break;
+        }
+        match client.simple_query_within(&build_rollup_hot_to_warm_sql(&scope, &due), STEP_TIMEOUT).await {
+            Ok(result) => {
+                let moved = first_cell(&result).and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
+                if moved > 0 {
+                    receipt.hot_to_warm_batches_run += 1;
+                    receipt.hot_rows_moved += moved;
+                }
+                // A smaller batch was the last one of this subscription.
+                if moved >= HOT_BATCH_ROWS {
+                    waiting.push_back((scope, due));
+                    tokio::time::sleep(BATCH_PAUSE).await;
+                }
+            }
+            Err(err) => {
+                receipt.hot_cap_trim_run = false;
+                note_failure(&mut receipt, "hot_to_warm", err)?;
+            }
+        }
+    }
+
+    receipt.warm_to_cold_run = true;
+    let scopes = client
+        .simple_query_within(&build_list_scopes_sql("azure_telemetry_rollup_hourly"), STEP_TIMEOUT)
+        .await?;
+    let mut waiting: VecDeque<String> = column(&scopes).collect();
+    while let Some(scope) = waiting.pop_front() {
+        if Instant::now() >= deadline {
+            receipt.more_due = true;
+            break;
+        }
+        let sql = build_archive_warm_to_cold_sql(&scope, policy.warm_retention_days, policy.cold_retention_days);
+        match client.simple_query_within(&sql, STEP_TIMEOUT).await {
+            // The statement adds one manifest row per archived day, and none when nothing is due.
+            Ok(result) if !result.command_tag.ends_with(" 0") => {
+                waiting.push_back(scope);
+                tokio::time::sleep(BATCH_PAUSE).await;
+            }
+            Ok(_) => {}
+            Err(err) => {
+                receipt.warm_to_cold_run = false;
+                note_failure(&mut receipt, "warm_to_cold", err)?;
+            }
+        }
+    }
+
+    for (tag, sql) in [
         (
             "bitemp_to_cold",
-            build_archive_closed_bitemporal_to_cold_sql(
-                policy.closed_topology_hot_days,
-                policy.cold_retention_days,
-            ),
+            build_archive_closed_bitemporal_to_cold_sql(policy.closed_topology_hot_days, policy.cold_retention_days),
         ),
         (
             "gaps_to_cold",
-            build_archive_resolved_gaps_to_cold_sql(
-                policy.closed_topology_hot_days,
-                policy.cold_retention_days,
-            ),
+            build_archive_resolved_gaps_to_cold_sql(policy.closed_topology_hot_days, policy.cold_retention_days),
         ),
-        (
-            "cold_expire",
-            String::from(build_expire_cold_archives_sql()),
-        ),
-    ];
-
-    for (tag, sql) in step_sqls {
-        let sp = format!("SAVEPOINT sp_{tag}");
-        let rb = format!("ROLLBACK TO SAVEPOINT sp_{tag}");
-        let rel = format!("RELEASE SAVEPOINT sp_{tag}");
-        client.simple_query(&sp).await?;
-        let ok = client.simple_query(&sql).await.is_ok();
-        if !ok {
-            client.simple_query(&rb).await?;
-        }
-        client.simple_query(&rel).await?;
+        ("cold_expire", String::from(build_expire_cold_archives_sql())),
+    ] {
+        let result = client.simple_query_within(&sql, STEP_TIMEOUT).await;
         match tag {
-            "hot_to_warm" if ok => receipt.hot_to_warm_batches_run += 1,
-            "hot_cap" => receipt.hot_cap_trim_run = ok,
-            "warm_to_cold" => receipt.warm_to_cold_run = ok,
-            "bitemp_to_cold" => receipt.bitemporal_to_cold_run = ok,
-            "cold_expire" => receipt.cold_expired_run = ok,
+            "bitemp_to_cold" => receipt.bitemporal_to_cold_run = result.is_ok(),
+            "cold_expire" => receipt.cold_expired_run = result.is_ok(),
             _ => {}
         }
+        if let Err(err) = result {
+            note_failure(&mut receipt, tag, err)?;
+        }
     }
-
-    client.simple_query("COMMIT").await?;
     let _ = client.terminate().await;
     Ok(receipt)
+}
+
+/// Keeps going after a refused statement, but not after a broken connection.
+fn note_failure(receipt: &mut HotColdCompactionReceipt, step: &str, err: String) -> Result<(), String> {
+    if !err.starts_with("postgres query error:") {
+        return Err(format!("{step}: {err}"));
+    }
+    if receipt.failures.len() < 10 {
+        receipt.failures.push(format!("{step}: {err}"));
+    }
+    Ok(())
+}
+
+fn first_cell(result: &PgQueryResult) -> Option<String> {
+    result.rows.first()?.first()?.clone()
+}
+
+fn column(result: &PgQueryResult) -> impl Iterator<Item = String> + '_ {
+    result.rows.iter().filter_map(|row| row.first().cloned().flatten())
 }
 
 impl TemporalCausalStorePort for PgTemporalCausalAdapter {
@@ -1163,9 +1268,9 @@ mod tests {
         )?;
         assert!(tiered.contains("azure_telemetry_rollup_hourly"));
         assert!(tiered.contains("azure_telemetry_series"));
-        assert!(build_rollup_hot_to_warm_sql(7).contains("azure_telemetry_rollup_hourly"));
-        assert!(build_enforce_hot_scope_cap_sql(250_000).contains("rn > 250000"));
-        assert!(build_archive_warm_to_cold_sql(90, 365).contains("ontology_cold_archive_manifest"));
+        assert!(build_rollup_hot_to_warm_sql("s", "2026-12-01").contains("azure_telemetry_rollup_hourly"));
+        assert!(build_hot_due_until_sql("s", HotColdCompactionConfig::default()).contains("OFFSET 250000"));
+        assert!(build_archive_warm_to_cold_sql("s", 90, 365).contains("ontology_cold_archive_manifest"));
         assert!(build_expire_cold_archives_sql().contains("legal_hold = FALSE"));
 
         let cal_sql = build_upsert_hot_calibration_state_sql(&HotCalibrationStateRecord {

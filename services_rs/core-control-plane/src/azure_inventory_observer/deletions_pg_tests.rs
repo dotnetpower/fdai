@@ -15,7 +15,7 @@ const CAMPAIGN: &str = "observation-campaign:source:inventory";
 /// The storage accounts that each Azure API names, and what the identity may read. An account whose
 /// name starts with `x` is in the group `rg-old`, which exists only while the listing names one.
 #[derive(Clone, Default)]
-struct Azure(Arc<Mutex<(Vec<&'static str>, Vec<&'static str>, Value)>>);
+struct Azure(Arc<Mutex<(Vec<&'static str>, Vec<&'static str>, Value)>>, Arc<Mutex<Option<&'static str>>>);
 
 impl Azure {
     fn set(&self, listing: &[&'static str], graph: &[&'static str]) {
@@ -44,6 +44,10 @@ impl Azure {
             let group = json!([{ "id": GROUP, "name": "rg-test", "location": "example-region",
                 "type": "microsoft.resources/subscriptions/resourcegroups", "subscriptionId": "sub-test",
                 "properties": { "provisioningState": "Succeeded" } }]);
+            let mut listed_group = group.clone();
+            if let Some(state) = *azure.1.lock().expect("group state") {
+                listed_group[0]["properties"]["provisioningState"] = json!(state);
+            }
             let path = uri.path().to_ascii_lowercase();
             let wanted = path.split("/resourcegroups/").nth(1).and_then(|rest| rest.split('/').next());
             if wanted == Some("rg-old") && !listing.iter().any(|name| name.starts_with('x')) {
@@ -60,7 +64,7 @@ impl Azure {
                 };
                 json!({ "data": data, "resultTruncated": "false" })
             } else if path.ends_with("/resourcegroups") {
-                json!({ "value": group })
+                json!({ "value": listed_group })
             } else if path.ends_with("/resources") {
                 let listed = listing.iter().filter(|name| wanted.is_none_or(|group| group == group_of(name)));
                 let without_properties = |name: &&str| {
@@ -150,6 +154,38 @@ async fn a_deleted_resource_stays_deleted_while_resource_graph_is_late() {
         let_time_pass(&db, 31).await;
         observer.run_sync_once().await?;
         assert_eq!(accounts(&db).await, "a b c");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_group_that_is_being_deleted_is_recorded_once() {
+    with_temp_database(|db| async move {
+        let azure = Azure::default();
+        let observer = db.observer(&azure.serve().await).await;
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        azure.set(&["a"], &["a"]);
+        observer.run_fast_sync_once().await?;
+        observer.run_sync_once().await?;
+        let rows = "SELECT count(*) FROM inventory_observation_journal WHERE subject_type = 'resource-group'";
+        let state = "SELECT properties->'properties'->>'state' FROM ontology_resource WHERE properties->>'type' = 'resource-group'";
+        let before: u32 = cell(&db, rows).await.parse()?;
+        // Resource Graph keeps saying that the group is healthy.
+        *azure.1.lock().expect("group state") = Some("Deleting");
+        for _ in 0..3 {
+            observer.run_fast_sync_once().await?;
+            observer.run_sync_once().await?;
+            assert_eq!(cell(&db, state).await, "Deleting");
+        }
+        assert_eq!(cell(&db, rows).await.parse::<u32>()?, before + 1);
+        // The deletion failed, and the direct listing says so.
+        *azure.1.lock().expect("group state") = None;
+        observer.run_sync_once().await?;
+        observer.run_fast_sync_once().await?;
+        assert_eq!(cell(&db, state).await, "Succeeded");
+        assert_eq!(cell(&db, rows).await.parse::<u32>()?, before + 2);
         TestResult::Ok(())
     })
     .await;
