@@ -240,6 +240,10 @@ case "$*" in
     for ((i=0; i<${#args[@]}; i++)); do
       if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
     done
+    if [[ -e "$STATE_DIR/refused_${app}" ]]; then
+      jq -c --arg n "$app" '.[] | select(.name == $n) | .properties | .provisioningState = "Failed" | .latestRevisionName = "rev-001" | .runningStatus = "Running"' "$MOCK_ACA_LIST"
+      exit 0
+    fi
     img="$(cat "$STATE_DIR/img_${app}" 2>/dev/null || echo "")"
     show_count_file="$STATE_DIR/show_count_${app}"
     show_count=$(( $(cat "$show_count_file" 2>/dev/null || echo 0) + 1 ))
@@ -268,6 +272,7 @@ case "$*" in
   "network vnet peering list "*) if [[ "$*" == *vnet-hub* ]]; then cat "$STATE_DIR/hub-peerings.json" 2>/dev/null || echo '[]'; else cat "$STATE_DIR/peerings.json"; fi ;;
   "network private-endpoint list "*) echo "${MOCK_PRIVATE_ENDPOINTS:-[]}" ;;
   "lock list "*) echo "${MOCK_LOCKS:-[]}" ;;
+  "containerapp revision show "*" --revision rev-001 --query properties -o json"*) echo '{"active":true,"runningState":"Running","provisioningState":"Provisioned"}' ;;
   "containerapp revision show "*)
     if [[ "${MOCK_ACA_REV_FAILED:-0}" == "1" ]]; then
       jq -cn '{
@@ -290,8 +295,14 @@ case "$*" in
       if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
       if [[ "${args[$i]}" == "--image" ]]; then img="${args[$((i+1))]}"; fi
     done
+    # Azure refuses the new image: at once with an error, or later without one. Both leave the app as it is.
+    if [[ "${MOCK_REFUSE_APP:-}" == "$app" ]]; then
+      touch "$STATE_DIR/refused_${app}"
+      [[ -n "${MOCK_REFUSE_ERROR:-}" ]] || exit 0
+      echo "ERROR: ${MOCK_REFUSE_ERROR}" >&2
+      exit 1
+    fi
     if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then
-      [[ -z "${MOCK_FAIL_APP_ERROR:-}" ]] || echo "ERROR: ${MOCK_FAIL_APP_ERROR}" >&2
       exit 1
     fi
     if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "logic" && "$*" == *"-n ca-custom-web "*"FDAI_MAIL_LOGIC_APP_URL=https"* ]]; then exit 1; fi

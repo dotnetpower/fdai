@@ -553,6 +553,8 @@ verify_workload_readback() {
         traffic_ok="$(jq -r '(.latestRevisionName) as $l | if ((.configuration.ingress.traffic // []) | length) == 0 or ([(.configuration.ingress.traffic // [])[] | select(((.latestRevision // false) == true) or (.revisionName == $l)) | (.weight // 0)] | add // 0) == 100 then "yes" else "no" end' <<<"$obs" 2>/dev/null || echo "no")"
 
         if [[ "$prov" == "Failed" || "$prov" == "Canceled" ]]; then
+          # Azure keeps no reason here. Without a new revision it refused the image itself.
+          [[ "$prov" != "Failed" || " ${T_PREV_REV[*]} " != *" ${latest_rev:-none} "* ]] || print_refused_pull "unable to pull image"
           echo "ERROR: ACA app '${app}' entered provisioningState=${prov} during rollout (latest=${latest_rev:-none}, ready=${ready_rev:-none})." >&2
           return 1
         fi
@@ -629,7 +631,18 @@ verify_revision_traffic() {
   fi
 }
 
-REFUSED_IDX="" # the workload whose new image Azure refused in this run
+# app_never_changed <app> <revision> <image>: Azure refused the last change before it made a revision, so the app
+# runs the revision from before this run and still has its image. A change that is still in progress does not count.
+app_never_changed() {
+  local app="$1" rev="$2" img="$3" obs
+  [[ -n "$rev" ]] || return 1
+  obs="$(az containerapp show -g "$RG" -n "$app" --query properties -o json 2>/dev/null)" || return 1
+  jq -e --arg r "$rev" --arg i "$img" '(.provisioningState | . == "Failed" or . == "Canceled" or . == "Succeeded")
+    and .latestRevisionName == $r and .latestReadyRevisionName == $r and ((.runningStatus // "Running") == "Running")
+    and any(.template.containers[]?; .image == $i)' <<<"$obs" >/dev/null 2>&1 || return 1
+  obs="$(az containerapp revision show -g "$RG" -n "$app" --revision "$rev" --query properties -o json 2>/dev/null)" || return 1
+  jq -e '.active == true and ((.runningState // "") | . != "Failed" and . != "Degraded" and . != "Stopped")' <<<"$obs" >/dev/null 2>&1
+}
 
 rollback_entry() {
   # rollback_entry <index>: restore the snapshot image/revision and verify it (no failure masking)
@@ -662,10 +675,10 @@ rollback_entry() {
       break # the main workload of a component comes first
     done
   fi
-  # When Azure refused the new image the app never changed. Sending the old image again would fail for the
-  # same reason, for example a blocked sign-in address, and report a failed restore of a healthy app.
-  if [[ "$i" == "$REFUSED_IDX" ]] && FDAI_ACA_READBACK_MAX_ATTEMPTS=1 verify_workload_readback "$kind" "$name" "$prev_img" "$comp" 2>/dev/null; then
-    echo "[update-console-azure] ROLLBACK: ${comp} (${name}) still runs ${prev_img}; nothing to restore." >&2
+  # Sending the old image to an app that never changed would fail for the same reason, for example a blocked
+  # sign-in address, and report a failed restore of a healthy app after a second long wait.
+  if [[ "$kind" == "app" ]] && app_never_changed "$name" "$prev_rev" "$prev_img"; then
+    echo "[update-console-azure] ROLLBACK: ${comp} (${name}) never left revision ${prev_rev} with ${prev_img}; nothing to restore." >&2
     return 0
   fi
   # Single-revision mode / AKS / jobs: pin the previous image back and verify readback.
@@ -3461,7 +3474,6 @@ for _i in "${!T_COMP[@]}"; do
     print_refused_pull "$(<"$_set_err")"
     [[ ! -s "$_set_err" ]] || printf '%s\n' "$(head -c 900 "$_set_err")" >&2
     echo "ERROR: failed to update ${T_KIND[$_i]} '${app}'." >&2
-    REFUSED_IDX="$_i"
     rollback_updated_components
     exit 1
   fi
