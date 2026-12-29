@@ -200,13 +200,13 @@ fn mark_acknowledged(alert: &mut Value, actor: &str) {
     }
 }
 
-fn is_alert_id(id: &str) -> bool {
+pub(super) fn is_alert_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 /// Whether an alert kind reports an act or an attack, and not a state of the service.
-fn is_security_alert(kind: &str) -> bool {
+pub(super) fn is_security_alert(kind: &str) -> bool {
     let kind = kind.to_ascii_lowercase();
     kind.starts_with("fdai.mon.")
         || ["security", "threat", "honeytoken", "attack", "unauthorized", "access_denied"]

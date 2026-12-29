@@ -24,7 +24,7 @@ pub(super) const PANELS: [&str; 15] = [
     "change-calendar",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 31] = [
+pub(super) const API_ENDPOINTS: [&str; 32] = [
     "/api/v1/operations/summary",
     "/api/v1/operations/live",
     "/api/v1/operations/live/stream",
@@ -37,6 +37,7 @@ pub(super) const API_ENDPOINTS: [&str; 31] = [
     "/api/v1/operations/hil-queue/decision",
     "/api/v1/operations/alert-quality",
     "/api/v1/operations/alerts/decision",
+    "/api/v1/operations/alerts/deleted-resources",
     "/api/v1/operations/detection-readiness",
     "/api/v1/operations/gpu",
     "/api/v1/operations/gpu/driver-policy",
@@ -203,6 +204,41 @@ pub fn router() -> Router<AppState> {
                 };
                 let st = StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
                 json_no_store_response(st, payload)
+            }),
+        )
+        .route(
+            "/api/v1/operations/alerts/deleted-resources",
+            get(|State(state): State<AppState>| async move {
+                json_no_store_response(StatusCode::OK, ops_repo::fetch_deleted_resource_alerts(&state.db).await)
+            })
+            .post(|State(state): State<AppState>, headers: HeaderMap, Json(body): Json<Value>| async move {
+                let ids: Vec<&str> = body["alert_ids"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .map(|id| id.as_str().unwrap_or(""))
+                    .collect();
+                if ids.is_empty() {
+                    return json_no_store_response(
+                        StatusCode::BAD_REQUEST,
+                        json!({ "closed": false, "fail_closed": true, "error": "invalid_alert_ids" }),
+                    );
+                }
+                let actor = match validated_bearer_actor(&headers, state.db.is_configured(), false).await {
+                    Ok(actor) => actor,
+                    Err((status, error)) => {
+                        return json_no_store_response(
+                            status,
+                            json!({ "closed": false, "fail_closed": true, "error": error }),
+                        );
+                    }
+                };
+                let (code, payload) =
+                    ops_repo::close_deleted_resource_alerts(&state.db, &ids, &actor).await;
+                json_no_store_response(
+                    StatusCode::from_u16(code).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
+                    payload,
+                )
             }),
         )
         .route(

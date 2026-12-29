@@ -64,6 +64,8 @@ pub use threat_map::fetch_threat_map;
 mod threat_coverage;
 pub use threat_coverage::fetch_live_threat_coverage_matrix;
 mod alert_measurement;
+mod deleted_resource_alerts;
+pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_resource_alerts};
 mod observability_closed_loop;
 pub use observability_closed_loop::{
     acknowledge_operational_alert, acknowledge_operational_alerts, fetch_closed_loop_live_counts, fetch_observability_closed_loop,
