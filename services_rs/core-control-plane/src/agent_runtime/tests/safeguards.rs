@@ -816,6 +816,51 @@ agent_tests! {
         assert_eq!(field("4", "status").await, "expired");
     }
 
+    a_firewall_rule_and_the_replicas_of_an_app_need_one_approval_each(lab) {
+        const WAF: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/\
+            microsoft.network/applicationgatewaywebapplicationfirewallpolicies/waf-1";
+        const NETWORK: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/\
+            microsoft.network/virtualnetworks/vnet-1";
+        // The catalog that ships, and not the short one of the other tests.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (shipped, _) = crate::catalog_materializer::build_action_types(&root);
+        lab.setting(crate::catalog_materializer::ACTION_TYPE_LIST_KEY, &shipped).await;
+        lab.app_shows(2, "");
+        lab.cluster(json!({})).await;
+        let gateway = fdai_agents::change::example_parameters("ops.deploy-waf-gateway", NETWORK);
+        for (id, action, resource, parameters) in [
+            ("waf-1", "remediate.add-waf-rule", WAF, json!({"cves": gateway["cves"], "effect": "block"})),
+            ("waf-2", "ops.deploy-waf-gateway", NETWORK, gateway.clone()),
+            ("aks-1", "ops.scale-out", APP_IN_CLUSTER, json!({"replica_count": 4})),
+        ] {
+            let change = fdai_agents::change::plan(action, resource, &parameters).expect("plan").expect("change");
+            let kind = change.undo_kind(resource).expect("undo");
+            lab.publish(NewEvent::new(topic::RECOVERY_EFFECT_OBSERVATION, id, format!("undo:{kind}"),
+                json!({"outcome": "undo_verified", "undo_kind": kind, "run_id": "run-before",
+                    "resource_ref": resource, "action_type": action}))).await;
+            lab.enforced(action).await;
+            if resource != APP_IN_CLUSTER {
+                lab.vm(resource, "", json!({"subscriptionId": "00000000-0000-0000-0000-000000000001"})).await;
+            }
+            lab.answer(200, json!({"execution_id": format!("exec-{id}"), "provider_effect_applied": true,
+                "value_before": {"replicas": 2}, "value_after": {"replicas": 4}}));
+            lab.setting(&format!("hil_park:{id}"), &json!({
+                "approval_id": id, "status": "pending", "submitter_oid": "person-9", "correlation_id": id,
+                "action_type": action, "severity": "medium", "parked_at": "2026-12-29T05:00:00Z",
+                "action": {"target_resource_ref": resource, "parameters": parameters},
+                "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+            })).await;
+            lab.settle().await;
+            let before = lab.executor.called("/execute");
+            lab.decide(id, "person-9", "approve").await;
+            assert_eq!(lab.executor.called("/execute"), before, "{action}: nobody approves an own request");
+            lab.decide(id, "person-1", "approve").await;
+            assert_eq!(lab.count(topic::APPROVAL, &format!("payload->>'decision' = 'approved' \
+                AND payload->'approvers' = '[\"person-1\"]' AND payload->>'approval_id' = '{id}'")).await, 1, "{action}");
+            assert_eq!(lab.executor.called("/execute"), before + 1, "{action}: one approval starts it");
+        }
+    }
+
     a_replica_change_in_a_cluster_waits_for_an_undo_that_somebody_saw_work(lab) {
         const SCALE_OUT: &str = "ops.scale-out";
         lab.enforced(SCALE_OUT).await;
