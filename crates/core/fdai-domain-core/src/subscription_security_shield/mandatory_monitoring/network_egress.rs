@@ -4,7 +4,7 @@
 //! not of a log table: one network can be recorded while the next one is not. How the records were
 //! read (Traffic Analytics, storage, a firewall) does not matter here, only for which way they arrived.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
@@ -29,12 +29,14 @@ pub enum WayOut {
     Gateway,
     /// An address that belongs to nothing in the observed subscriptions.
     UnknownHop,
+    /// No route table names a default route, and a gateway may announce one that FDAI cannot read.
+    Learned,
 }
 
 impl WayOut {
     #[must_use]
     pub const fn is_guarded(self) -> bool {
-        !matches!(self, Self::Direct)
+        !matches!(self, Self::Direct | Self::Learned)
     }
 }
 
@@ -47,6 +49,8 @@ pub enum EgressWatch {
     Waiting,
     /// The firewall sends only what it blocked, so traffic it let through stays unseen.
     BlockedOnly,
+    /// Records arrive, but they do not say in known words whether traffic was let through.
+    Unreadable,
     #[default]
     Unwatched,
 }
@@ -113,6 +117,19 @@ pub struct EgressBypass {
     pub caller_ip: String,
 }
 
+/// A firewall whose logs arrive but say nothing that can be judged.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnreadLog {
+    /// Vendor and product as the log names them.
+    pub source: String,
+    /// `syslog` (not in the common format), `no_traffic`, or `unknown_action`.
+    pub reason: String,
+    /// The word for the action that is not known.
+    pub sample: String,
+    pub seen_ms: i64,
+}
+
 /// Evidence about ways out for one evaluation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EgressEvidence {
@@ -126,12 +143,15 @@ pub struct EgressEvidence {
 const EX_04: &str = "fdai.mon.ex-04";
 const AL_30: &str = "fdai.mon.al-30";
 
-const APPLIANCE_DELETIONS: [&str; 4] = [
+const APPLIANCE_DELETIONS: [&str; 5] = [
     "microsoft.compute/virtualmachines/delete",
     "microsoft.compute/virtualmachinescalesets/delete",
     "microsoft.network/loadbalancers/delete",
     "microsoft.network/networkvirtualappliances/delete",
+    "paloaltonetworks.cloudngfw/firewalls/delete",
 ];
+/// These are always firewalls or routers, so they count without being on a known way.
+const ALWAYS_APPLIANCES: [&str; 2] = ["microsoft.network/networkvirtualappliances/delete", "paloaltonetworks.cloudngfw/firewalls/delete"];
 
 #[allow(clippy::too_many_arguments)]
 fn finding(
@@ -220,7 +240,7 @@ pub(super) fn evaluate_network_egress(
         let op = ev.operation.trim().to_ascii_lowercase();
         let resource = ev.resource_id.trim().trim_end_matches('/').to_ascii_lowercase();
         if APPLIANCE_DELETIONS.contains(&op.as_str())
-            && (evidence.appliances.contains(&resource) || op == "microsoft.network/networkvirtualappliances/delete")
+            && (evidence.appliances.contains(&resource) || ALWAYS_APPLIANCES.contains(&op.as_str()))
         {
             push_violation(
                 out,
@@ -236,25 +256,36 @@ pub(super) fn evaluate_network_egress(
     }
 }
 
-/// Names the networks that nobody records. `None` when there is nothing to say.
-pub(super) fn egress_path_advisory(paths: &[EgressPath]) -> Option<PolicyReadinessAdvisory> {
+/// Names the networks that nobody records and the firewalls whose logs say nothing. `None` when
+/// there is nothing to say.
+pub(super) fn egress_path_advisory(paths: &[EgressPath], unread: &[UnreadLog]) -> Option<PolicyReadinessAdvisory> {
     let open: Vec<&EgressPath> = paths.iter().filter(|p| p.watch != EgressWatch::Watched).collect();
-    if open.is_empty() {
+    let (mut summary_en, mut summary_ko) = (Vec::new(), Vec::new());
+    if !open.is_empty() {
+        let by_name: BTreeSet<&str> = open.iter().map(|p| p.network_id.rsplit('/').next().unwrap_or("")).collect();
+        let mut names = by_name.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+        if by_name.len() > 5 {
+            names.push_str(", ...");
+        }
+        summary_en.push(format!("Internet traffic is not recorded for {} of {} network paths: {names}.", open.len(), paths.len()));
+        summary_ko.push(format!("네트워크 경로 {}개 중 {}개는 인터넷 통신 기록이 없습니다: {names}.", paths.len(), open.len()));
+    }
+    if !unread.is_empty() {
+        let products = unread.iter().take(5).map(|u| u.source.as_str()).collect::<Vec<_>>().join(", ");
+        summary_en.push(format!("Firewall logs arrive that FDAI cannot judge: {products}."));
+        summary_ko.push(format!("FDAI가 판단하지 못하는 방화벽 로그가 들어옵니다: {products}."));
+    } else if open.iter().any(|p| p.watch == EgressWatch::BlockedOnly) {
+        summary_en.push(String::from("A firewall sends only blocked traffic, so what it lets through is not seen."));
+        summary_ko.push(String::from("막은 통신만 보내는 방화벽이 있어, 허용한 통신은 보이지 않습니다."));
+    }
+    if summary_en.is_empty() {
         return None;
     }
-    let mut by_name: BTreeMap<&str, EgressWatch> = BTreeMap::new();
-    for p in &open {
-        by_name.insert(p.network_id.rsplit('/').next().unwrap_or(""), p.watch);
-    }
-    let mut names = by_name.keys().take(5).copied().collect::<Vec<_>>().join(", ");
-    if by_name.len() > 5 {
-        names.push_str(", ...");
-    }
-    let blocked_only = open.iter().any(|p| p.watch == EgressWatch::BlockedOnly);
-    let (more_en, more_ko) = if blocked_only {
-        (" A firewall sends only blocked traffic, so what it lets through is not seen.", " 막은 통신만 보내는 방화벽이 있어, 허용한 통신은 보이지 않습니다.")
+    let (remediation_en, remediation_ko) = if open.is_empty() {
+        ("Send the traffic and threat logs of the firewall to Log Analytics in the CEF format.", "방화벽의 통신 로그와 위협 로그를 CEF 형식으로 Log Analytics에 보내세요.")
     } else {
-        ("", "")
+        ("Turn on flow logs for these networks. For apps, send the allowed internet traffic of the firewall to Log Analytics.",
+         "이 네트워크의 흐름 로그를 켜세요. 앱이 쓰는 서브넷은 방화벽이 허용한 인터넷 통신 로그를 Log Analytics로 보내세요.")
     };
     Some(PolicyReadinessAdvisory {
         code: "egress_paths_unwatched".to_string(),
@@ -263,10 +294,10 @@ pub(super) fn egress_path_advisory(paths: &[EgressPath]) -> Option<PolicyReadine
         policy_key: String::from("egress_paths"),
         auto_detectable: true,
         affected_controls: vec![String::from(EX_04)],
-        summary_en: format!("Internet traffic is not recorded for {} of {} network paths: {names}.{more_en}", open.len(), paths.len()),
-        summary_ko: format!("네트워크 경로 {}개 중 {}개는 인터넷 통신 기록이 없습니다: {names}.{more_ko}", paths.len(), open.len()),
-        remediation_en: String::from("Turn on flow logs for these networks. For apps, send the allowed internet traffic of the firewall to Log Analytics."),
-        remediation_ko: String::from("이 네트워크의 흐름 로그를 켜세요. 앱이 쓰는 서브넷은 방화벽이 허용한 인터넷 통신 로그를 Log Analytics로 보내세요."),
+        summary_en: summary_en.join(" "),
+        summary_ko: summary_ko.join(" "),
+        remediation_en: String::from(remediation_en),
+        remediation_ko: String::from(remediation_ko),
     })
 }
 

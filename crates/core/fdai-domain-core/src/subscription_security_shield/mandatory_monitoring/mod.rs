@@ -87,7 +87,7 @@ pub use identity_sources::{
     IdentityKindStatus, IdentityRecordKind, IdentityRecordSource, IdentitySourceStatus,
 };
 pub use network_egress::{
-    AzureEgressSample, EgressBypass, EgressEvidence, EgressPath, EgressWatch, FirewallThreatSample, WayOut,
+    AzureEgressSample, EgressBypass, EgressEvidence, EgressPath, EgressWatch, FirewallThreatSample, UnreadLog, WayOut,
 };
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,

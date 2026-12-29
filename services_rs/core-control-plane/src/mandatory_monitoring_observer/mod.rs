@@ -60,7 +60,9 @@ pub mod baselines;
 pub mod collectors;
 mod dispatch_log;
 mod identity_logs;
+mod firewall_logs;
 mod network_egress;
+mod virtual_hubs;
 pub mod lanes;
 pub mod persistence;
 mod resource_settings;
@@ -1243,6 +1245,7 @@ impl MandatoryMonitoringObserverState {
             activity_log_direct: self.current_direct_read().await.map(|r| r.status),
             identity_sources: self.identity_sources.read().await.clone(),
             egress_paths: self.egress_state.read().await.paths.clone(),
+            egress_unread_logs: self.egress_state.read().await.unread.clone(),
             alert_intake: self.alert_intake_status().await,
         };
         evaluate_mandatory_monitoring_readiness(&crate::normal_work::added_to(&self.config.policy), &ctx)

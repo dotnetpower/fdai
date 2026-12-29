@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 7575aca8bba5d81934f5ff98a884e4e038510cf9
+translation_source_sha: 314835d6d15e62b3a421f058b8b027d3748fd1cd
 translation_revised: 2026-12-29
 ---
 # 필수 보안 관제 기준
@@ -152,17 +152,26 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
     나가는지 보여 줍니다. 허용한 통신의 기록이 하루 안에 들어온 길만 감시 중으로 봅니다. 감시하지 못하는
     길이 하나라도 있으면 `ex-04`는 정상이 아니며, `/readiness`에 `egress_paths_unwatched`와
     `egress_paths`가 나옵니다.
-  - *다른 회사의 방화벽*은 `CommonSecurityLog`에서 CEF 공통 항목으로 읽으므로 제품별 설정이 필요 없습니다.
-    허용한 통신은 Azure Firewall의 기록과 똑같이 판단합니다. 막지 않은 위협은 High, 밖으로 나가다 막힌
-    위협은 Medium으로 알립니다. 인터넷에서 들어오다 막힌 위협은 알리지 않습니다. Palo Alto Cloud NGFW처럼
-    다른 테이블에 기록하는 제품은 흐름 로그로만 살펴봅니다.
+  - *다른 회사의 방화벽*은 제품별 설정이 필요 없습니다. FDAI는 `CommonSecurityLog`(CEF)와 Palo Alto Cloud
+    NGFW의 `fluentbit_CL` 테이블을 읽습니다. Palo Alto Networks, Fortinet, Check Point, Cisco, SonicWall,
+    Barracuda, Forcepoint가 문서로 밝힌 표현과 심각도 기준을 알고 있으며, 그 밖의 제품도 allow, permit,
+    deny처럼 흔한 표현을 쓰면 읽습니다. 허용한 통신은 Azure Firewall의 기록과 똑같이 판단합니다. 막지 않은
+    위협은 High, 밖으로 나가다 막힌 위협은 Medium으로 알립니다. 인터넷에서 들어오다 막힌 위협은 알리지
+    않습니다.
+  - *판단할 수 없는 로그*는 감시 중으로 치지 않습니다. `/readiness`의 `egress_unread_logs`에 제품과 이유가
+    나옵니다. 이유는 `syslog`(CEF로 보내지 않음), `no_traffic`(통신 기록이 없음), `unknown_action`(허용과
+    차단을 뜻하는 표현을 모름)입니다. 해결할 때까지 `ex-04`는 정상이 아닙니다.
+  - *경로 테이블에 없는 경로.* Virtual WAN은 허브 연결, 라우팅 의도, 허브 경로 테이블을 읽으므로 보안 허브의
+    방화벽을 알아봅니다. VPN, ExpressRoute, Route Server 게이트웨이에 연결되어 있고 자체 기본 경로가 없는
+    네트워크는 바로 나가거나 받은 경로로 나간다고 표시합니다. 받은 경로를 읽으려면 읽기 권한보다 큰 권한이
+    필요하기 때문입니다.
   - *Microsoft 소유 주소*는 모든 고객이 함께 씁니다. 이 주소로 많은 데이터를 보내면 알리되, 같은 시간에 내
     스토리지 계정이 비슷한 양을 받았으면 알리지 않습니다. 다른 사람의 스토리지로 보낸 적은 양은 흐름 로그로
     구분할 수 없습니다.
   - *앱*(App Service, Functions, Container Apps, Container Instances)은 흐름 로그가 없으므로 방화벽 로그가
     필요합니다.
-  - *한계.* BGP나 Virtual WAN에서 받은 경로는 경로 테이블에 없으므로 바로 나가는 네트워크로 표시됩니다.
-    두 네트워크가 함께 쓰는 주소는 어느 쪽에도 넣지 않습니다.
+  - *한계.* Cisco ASA가 허용한 통신 기록에는 전송량이 없으므로 대용량 전송은 흐름 로그로만 찾습니다. 두
+    네트워크가 함께 쓰는 주소는 어느 쪽에도 넣지 않습니다.
   - *FDAI가 저장하는 것.* 원본 기록은 Log Analytics에 그대로 둡니다. FDAI 데이터베이스에는 나가는 길 목록,
     길마다 마지막 기록이 들어온 시각, 알림만 저장합니다.
 - **고위험 실시간 알림 (`ex-05`):**

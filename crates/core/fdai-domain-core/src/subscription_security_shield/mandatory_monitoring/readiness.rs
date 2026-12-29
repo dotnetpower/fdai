@@ -15,7 +15,7 @@ use super::activity_log_coverage::{
     ACTIVITY_LOG_COVERAGE_GAP_ADVISORY, AZURE_ACTIVITY_DEPENDENT_CONTROLS,
     TELEMETRY_COVERAGE_CATEGORY,
 };
-use super::network_egress::{egress_path_advisory, EgressPath};
+use super::network_egress::{egress_path_advisory, EgressPath, UnreadLog};
 use super::identity_sources::{identity_source_advisories, IdentitySourceStatus};
 use super::readiness_intake::{
     activity_log_direct_advisory, alert_intake_advisory, extended_policy_advisories,
@@ -105,6 +105,7 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub identity_sources: IdentitySourceStatus,
     /// Every way from a network to the internet, and whether its traffic is recorded.
     pub egress_paths: Vec<EgressPath>,
+    pub egress_unread_logs: Vec<UnreadLog>,
     /// How Azure Monitor alerts reach FDAI, separate from polling.
     pub alert_intake: AlertIntakeStatus,
 }
@@ -133,6 +134,7 @@ pub struct MandatoryMonitoringReadinessReport {
     pub warning_count: usize,
     #[serde(default)]
     pub egress_paths: Vec<EgressPath>,
+    pub egress_unread_logs: Vec<UnreadLog>,
     pub advisories: Vec<PolicyReadinessAdvisory>,
     pub controls: Vec<ControlReadinessEntry>,
 }
@@ -993,7 +995,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
     }
 
     advisories.extend(identity_source_advisories(&ctx.identity_sources));
-    advisories.extend(egress_path_advisory(&ctx.egress_paths));
+    advisories.extend(egress_path_advisory(&ctx.egress_paths, &ctx.egress_unread_logs));
 
     if let Some(err) = ctx.log_observer_error.as_deref().filter(|e| !e.trim().is_empty()) {
         advisories.push(PolicyReadinessAdvisory {
@@ -1216,6 +1218,7 @@ pub fn evaluate_mandatory_monitoring_readiness(
         execution_authority: false,
         live_observer_connected: ctx.live_observer_connected,
         egress_paths: ctx.egress_paths.clone(),
+        egress_unread_logs: ctx.egress_unread_logs.clone(),
         total_controls_registered: MANDATORY_CONTROL_COUNT,
         core_controls_registered: MANDATORY_CORE_CONTROL_IDS.len(),
         extended_controls_registered: MANDATORY_EXTENDED_CONTROL_IDS.len(),

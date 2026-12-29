@@ -227,6 +227,7 @@ pub const MANDATORY_ACTIVITY_LOG_OPERATIONS: &[&str] = &[
     "microsoft.network/routetables/routes/write",
     // Machines on the way to the internet (al-30)
     "microsoft.network/networkvirtualappliances/delete",
+    "paloaltonetworks.cloudngfw/firewalls/delete",
     "microsoft.compute/virtualmachines/delete",
     "microsoft.compute/virtualmachinescalesets/delete",
     "microsoft.network/loadbalancers/delete",

@@ -42,8 +42,12 @@ fn only_the_machines_on_the_way_out_count_when_deleted() {
 #[test]
 fn the_notice_names_only_networks_without_records() {
     let path = |name: &str, watch| EgressPath { network_id: format!("/n/{name}"), watch, ..Default::default() };
-    assert!(egress_path_advisory(&[path("a", EgressWatch::Watched)]).is_none());
-    let advisory = egress_path_advisory(&[path("a", EgressWatch::Watched), path("b", EgressWatch::BlockedOnly)]).expect("notice");
+    assert!(egress_path_advisory(&[path("a", EgressWatch::Watched)], &[]).is_none());
+    let advisory = egress_path_advisory(&[path("a", EgressWatch::Watched), path("b", EgressWatch::BlockedOnly)], &[]).expect("notice");
     assert!(advisory.summary_ko.contains("2개 중 1개") && advisory.summary_ko.contains(": b.") && advisory.summary_ko.contains("막은 통신만"));
     assert!(advisory.summary_en.contains("1 of 2"));
+    let unread = [UnreadLog { source: String::from("New Maker Wall"), reason: String::from("syslog"), ..UnreadLog::default() }];
+    let advisory = egress_path_advisory(&[path("a", EgressWatch::Watched)], &unread).expect("notice");
+    assert!(advisory.summary_ko.contains("New Maker Wall") && !advisory.summary_ko.contains("네트워크 경로"));
+    assert!(!WayOut::Learned.is_guarded());
 }
