@@ -571,7 +571,7 @@
     "구독 보안 가드 규칙": "Subscription Guard Rules",
     "온톨로지 탐색 →": "Explore in Ontology →",
     "관련 규칙 필터": "Filter Related Rules",
-    "실측 상태 확인 · 펼쳐서 차단점 보기": "Live posture ready · Expand choke points",
+    "구독에서 먼저 막을 곳": "What to close first in the subscriptions",
     "3-Hop 간접 영향": "3-Hop Indirect Impact",
     "A3 DB 구성 변경": "A3 DB Configuration Change",
     "A2 용량 확장": "A2 Capacity Scale-Out",
