@@ -494,7 +494,7 @@
         const closedSummaryText = dec
           ? `결정 기록 완료 (${dec.kind === "approve" ? "승인" : "거절"}): "${dec.reason}"`
           : (cur.localDecision && cur.localDecision.reason
-            ? `결정 기록 완료 (${cur.localDecision.decision === "approve" ? "승인" : "거절"} · ${cur.localDecision.actor || "운영자"}): "${cur.localDecision.reason}"`
+            ? `결정 기록 완료 (${cur.localDecision.decision === "approve" ? "승인" : "거절"} · ${cur.localDecision.actor_name || (cur.localDecision.actor && hActor(cur.localDecision.actor)) || "운영자"}): "${cur.localDecision.reason}"`
             : (cur.expired
               ? `유효 기한(${cur.expiresAt ? formatEventClockWithDate(cur.expiresAt) : "만료"})이 지나 침묵=자동 거부 원칙에 따라 실행이 차단되었습니다. 동일 조치가 필요하면 새 승인 요청으로 다시 검토해야 합니다.`
               : "이미 처리 완료되어 변경 불가 운영 이력에 기록된 항목입니다. 추가 변경이나 재요청은 신규 승인 절차로 진행합니다."));

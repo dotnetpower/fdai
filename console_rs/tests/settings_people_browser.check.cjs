@@ -1,5 +1,5 @@
-// Real-browser check for general, AI models, users and access, and integrations in the settings, and for
-// the pages outside the menu: sign-in and no access, and the error page. All answers are invented. A save
+// Real-browser check for general, AI models, users and access, and integrations in the settings, for the
+// people in the audit history, and for the pages outside the menu: sign-in and no access, and the error page. All answers are invented. A save
 // goes only to an invented answer.
 // Run: node console_rs/tests/settings_people_browser.check.cjs [name part]
 // PICTURES=<folder> keeps a picture of every page outside the menu.
@@ -346,6 +346,41 @@ const SCENARIOS = {
       assert.deepEqual(page.errors, []);
       await page.context().close();
     })));
+  },
+
+  async "the audit history shows people by name, and an unknown account as one"(browser, origin) {
+    const known = guid(91), unknown = guid(92);
+    const people = (b) => {
+      const [first = {}, second = {}, third = {}] = b.data.items;
+      const at = (item, more) => Object.assign(item, { actor_role: "담당자", agent_icon: "/agent-icons/var.svg", action_kind: "operator.note", action_label_ko: "운영 기록", entry: {} }, more);
+      at(first, { actor: known, actor_name: "김운영", actor_label: "김운영" });
+      at(second, { actor: unknown, actor_label: "담당자" });
+      Object.assign(third, { actor: "Var", actor_label: "Var", action_kind: "hil.approved", entry: { approver: known, approver_name: "김운영", requested_by: unknown } });
+      b.data.summary.actors.push({ actor: known, actor_name: "김운영", actor_label: "김운영", role: "담당자", count: 3 }, { actor: "var.kim@example.com", actor_label: "담당자", role: "담당자", count: 1 });
+      return b;
+    };
+    const page = await open(browser, origin, "/evidence/audit", { "/api/v1/evidence/audit": people });
+    const main = page.locator("main");
+    const row = main.locator("text=조치 승인 >> visible=true").first();
+    await row.waitFor();
+    const unknownText = `이름을 모르는 계정 (${unknown.slice(0, 8)}…)`;
+    const text = await main.innerText();
+    assert.ok(text.includes(unknownText), text.slice(0, 400));
+    assert.ok(!text.includes(known) && !text.includes(unknown));
+    // The filter offers each person by name, and an email is never read as the agent in it.
+    const choices = await page.locator("#evAuditAgent option").evaluateAll((all) => all.map((o) => [o.value, o.textContent]));
+    assert.deepEqual(choices.filter(([value]) => value === known || value.includes("@")), [[known, "김운영"], ["var.kim@example.com", "var.kim@example.com"]]);
+    await row.click();
+    const drawer = page.locator("[role=dialog]").filter({ hasText: "결정한 사람" }).first();
+    await drawer.waitFor();
+    const shown = await drawer.innerText();
+    assert.match(shown, /결정한 사람\s+김운영/);
+    assert.ok(shown.includes(unknownText) && shown.includes("김운영 님이"), shown);
+    if (process.env.PICTURES) {
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: path.join(process.env.PICTURES, "audit-people.png") });
+    }
+    assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 
   async "no request form without a store to keep the request"(browser) {

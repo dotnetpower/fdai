@@ -143,6 +143,21 @@
       return work ? n + " (" + evTx(work[0], work[1]) + ")" : n;
     }
 
+    /** Name of the person in `field` of a record, or "" when an agent or a service is written there. */
+    function evPersonText(rec, field) {
+      var shared = typeof window === "object" ? window.fdaiV1Humanize : null;
+      var account = (shared && shared.account && shared.account(rec && rec[field])) || "";
+      return account && (rec[field + "_name"] || account);
+    }
+
+    /** Who asked and who decided, for records that hold a person. */
+    function evPeopleFacts(e) {
+      return [
+        [evTx("요청한 사람", "Requested by"), evPersonText(e, "requested_by")],
+        [evTx("결정한 사람", "Decided by"), evPersonText(e, "approver")]
+      ];
+    }
+
     var EV_ROLLBACK_WAYS = {
       scripted: ["정해진 절차로 되돌리기", "Undo by a prepared procedure"],
       pr_revert: ["변경 요청(PR) 되돌리기", "Revert the pull request"],
@@ -285,6 +300,15 @@
         return words(evTx("승인 요청: ", "Approval requested: ") + action, (problem ? evTx("문제: " + problem + ". ", "Problem: " + problem + ". ") : "") + (on ? evTx(on + "의 조치를 담당자에게 승인 요청했습니다.", "A person was asked to approve the change on " + on + ".") : evTx("담당자에게 승인을 요청했습니다.", "A person was asked to approve the change.")), evTx("승인 요청함", "Requested"), "human", { next: evTx("승인 대기 화면에서 아직 결정할 것이 남았는지 확인하세요.", "Check on the approvals screen whether a decision is still open."), panel: "hil-queue" });
       case "hil.request.dispatch_unavailable":
         return words(evTx("승인 알림을 보내지 못함", "Approval notice not sent"), evTx("담당자에게 승인 요청을 알릴 연락 수단이 연결되어 있지 않았습니다.", "No channel was connected to tell a person about the approval."), evTx("보내지 못함", "Not sent"), "sre", { next: evTx("알림 연결이 설정되어 있는지 확인하세요.", "Check that a notification channel is set up.") });
+      case "hil.approved":
+      case "hil.rejected": {
+        var yes = kind === "hil.approved";
+        var decider = evPersonText(e, "approver");
+        return words((yes ? evTx("조치 승인", "Change approved") : evTx("조치 거절", "Change rejected")) + (rec.actionLabel ? ": " + rec.actionLabel : ""),
+          (decider ? evTx(decider + " 님이 ", decider + " ") : evTx("담당자가 ", "A person "))
+            + (yes ? evTx((on ? on + "의 " : "") + "조치를 승인했습니다.", "approved the change" + (on ? " on " + on : "") + ".") : evTx((on ? on + "의 " : "") + "조치를 거절했습니다. 리소스는 바꾸지 않습니다.", "rejected the change" + (on ? " on " + on : "") + ". The resource stays as it is.")),
+          yes ? evTx("승인됨", "Approved") : evTx("거절됨", "Rejected"), yes ? "live" : "neutral");
+      }
       case "hil.timeout":
         return words(evTx("승인 기한 지남", "Approval time ran out"), evTx("정해진 시간 안에 결정이 없어 조치하지 않고 끝냈습니다.", "Nobody decided in time, so it ended without a change."), evTx("기한 지남", "Expired"), "sre");
       case "incident.open": {

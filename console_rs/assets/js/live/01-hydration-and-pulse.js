@@ -1398,9 +1398,20 @@
     return s;
   }
 
+  /** Text for a person's account: the email, or the start of an ID that has no known name.
+   *  Empty when `raw` is not a person's account. */
+  function humanizeAccount(raw) {
+    const s = String(raw || "").trim();
+    if (/^[^\s/:@]+@[^\s/:@]+\.[^\s/:@]+$/.test(s)) return s;
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)) return "";
+    return isEnglishLocale() ? `Account without a known name (${s.slice(0, 8)}…)` : `이름을 모르는 계정 (${s.slice(0, 8)}…)`;
+  }
+
   function humanizeActor(raw) {
     const s = String(raw || "").trim();
     if (!s) return "FDAI 시스템";
+    const account = humanizeAccount(s);
+    if (account) return account;
     const key = s.toLowerCase();
     if (ACTOR_KO[key]) return ACTOR_KO[key];
     const tokens = key.split(/[^a-z0-9]+/).filter(Boolean);

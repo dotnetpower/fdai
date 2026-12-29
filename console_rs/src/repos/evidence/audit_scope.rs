@@ -116,21 +116,26 @@ pub(super) fn actor_filter_sql(actors: &[(String, i64)], wanted: &str) -> Option
     (!raw.is_empty()).then(|| format!("COALESCE(actor, '') IN ({})", raw.join(", ")))
 }
 
-/// Actor choices for the filter list, one entry per label, largest first.
+/// Actor choices for the filter list, largest first: one entry per label, and one per person, whose
+/// account ID in `actor` is the value to filter by.
 pub(super) fn actor_options(actors: &[(String, i64)]) -> Value {
-    let mut merged: Vec<(&'static str, &'static str, i64)> = Vec::new();
+    let mut merged: Vec<(&'static str, &'static str, i64, Option<&str>)> = Vec::new();
     for (actor, count) in actors {
         let (label, role, _) = human_actor_meta(actor);
-        match merged.iter_mut().find(|m| m.0 == label) {
+        let person = crate::people_names::is_account(actor).then(|| actor.trim());
+        match merged.iter_mut().find(|m| m.0 == label && m.3 == person) {
             Some(m) => m.2 = m.2.saturating_add(*count),
-            None => merged.push((label, role, *count)),
+            None => merged.push((label, role, *count, person)),
         }
     }
     merged.sort_by_key(|m| std::cmp::Reverse(m.2));
     Value::Array(
         merged
             .into_iter()
-            .map(|(label, role, count)| json!({ "label": label, "role": role, "count": count }))
+            .map(|(label, role, count, person)| match person {
+                Some(id) => json!({ "actor": id, "actor_label": label, "role": role, "count": count }),
+                None => json!({ "label": label, "role": role, "count": count }),
+            })
             .collect(),
     )
 }
@@ -292,6 +297,25 @@ mod tests {
         assert!(sql.contains("'Heimdall'"), "{sql}");
         assert!(!sql.contains("Forseti"), "{sql}");
         assert_eq!(actor_filter_sql(&actors, "Loki"), None);
+    }
+
+    #[test]
+    fn each_person_is_a_choice_of_its_own_and_not_the_system_or_an_agent() {
+        let id = "11111111-2222-3333-4444-555555555555";
+        let actors = vec![
+            (id.to_string(), 4),
+            ("var.kim@example.com".to_string(), 2),
+            ("Var".to_string(), 1),
+        ];
+        let options = actor_options(&actors);
+        assert_eq!(options[0]["actor"], id);
+        assert_eq!(options[1]["actor"], "var.kim@example.com");
+        assert_eq!(options[2]["label"], "Var");
+        assert_eq!(options[2]["count"], 1);
+        let sql = actor_filter_sql(&actors, id).unwrap_or_default();
+        assert!(sql.ends_with(&format!("IN ('{id}')")), "{sql}");
+        let sql = actor_filter_sql(&actors, "Var").unwrap_or_default();
+        assert!(!sql.contains("var.kim"), "{sql}");
     }
 
     #[test]

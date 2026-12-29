@@ -734,6 +734,8 @@
     function hActor(raw) {
       const s = String(raw || "").trim();
       if (!s) return "FDAI 시스템";
+      const account = window.fdaiV1Humanize?.account?.(s);
+      if (account) return account;
       const low = s.toLowerCase();
       if (low === "system:control-loop" || low === "control-loop" || low === "fdai.core.control_loop") return "제어 루프 자동 요청";
       if (PANTHEON_ACTOR_KO[low]) return PANTHEON_ACTOR_KO[low];

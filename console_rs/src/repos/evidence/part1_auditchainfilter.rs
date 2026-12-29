@@ -45,6 +45,10 @@ pub(super) fn short_resource_name(raw: &str) -> String {
 }
 
 pub(super) fn human_actor_meta(actor: &str) -> (&'static str, &'static str, &'static str) {
+    // An account name can hold the name of an agent, such as var.kim@example.com.
+    if crate::people_names::is_account(actor) {
+        return ("담당자", "담당자", "/agent-icons/var.svg");
+    }
     let low = actor.trim().to_ascii_lowercase();
     let has_tok = |name: &str| {
         low == name
@@ -1259,6 +1263,7 @@ pub async fn fetch_audit_chain(
 /// (`entry`). Filtered lists and older pages read the ledger directly and need them too.
 const ENTRY_DETAIL_KEYS: &[&str] = &[
     "agent",
+    "approver",
     "cause_topic",
     "changes_in_hour",
     "contract",
@@ -1273,6 +1278,7 @@ const ENTRY_DETAIL_KEYS: &[&str] = &[
     "predicted_outcome",
     "previous_state",
     "reason",
+    "requested_by",
     "resource_name",
     "resource_ref",
     "resource_type",

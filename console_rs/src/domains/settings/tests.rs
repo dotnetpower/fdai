@@ -282,6 +282,11 @@ async fn access_flow_child() {
     let (_, after) = ask("lee", "이소유", "Owner", "GET", IAM, json!({})).await;
     let gone = json!({ "subject_id": "park@example.com" });
     let (removed, _) = ask("lee", "이소유", "Owner", "POST", &format!("{IAM}/users/revoke"), gone).await;
+    graph
+        .run("INSERT INTO state_kv VALUES ('hil_park:a-1', \
+              '{\"approval_id\":\"a-1\",\"status\":\"pending\",\"submitter_oid\":\"kim@example.com\"}')")
+        .await;
+    let (_, queue) = ask("lee", "이소유", "Owner", "GET", "/api/v1/operations/hil-queue", json!({})).await;
     graph.remove().await;
 
     assert_eq!((at_door, on_screen), (StatusCode::CREATED, StatusCode::OK));
@@ -304,6 +309,8 @@ async fn access_flow_child() {
     assert_eq!((assigned, removed), (StatusCode::OK, StatusCode::OK));
     let user = &after["data"]["managed_users"][0];
     assert_eq!(["justification", "assigned_by_name"].map(|k| user[k].as_str().unwrap_or("missing")), ["", "이소유"]);
+    // The name recorded with the access request also names that person in the approvals.
+    assert_eq!(queue["data"]["items"][0]["submitter_oid_name"], "김운영", "{queue}");
 }
 
 const POLICY_ROLE_CHILD: &str = "FDAI_TEST_POLICY_ROLE_CHILD";

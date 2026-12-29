@@ -912,7 +912,7 @@
           return `${scKo}${br.count == null ? "" : ` · ${br.count}개 제한`}`;
         })();
         const submitterRaw = String(it.submitter_oid || "system:control-loop");
-        const submitterKo = submitterRaw === "system:control-loop" ? "자동 정책 점검" : hActor(submitterRaw);
+        const submitterKo = submitterRaw === "system:control-loop" ? "자동 정책 점검" : it.submitter_oid_name || hActor(submitterRaw);
         const statusKo = isExpired
           ? "기한 만료 (자동 거부)"
           : (isPending ? "승인 대기" : (isApproved ? (st === "approved_ready_to_execute" ? "승인 완료 · 실행 대기" : "승인 기록됨") : (isClosed ? "결정 없이 종료" : "거절됨")));
