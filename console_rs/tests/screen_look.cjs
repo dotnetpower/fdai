@@ -100,7 +100,9 @@ async function look(browser, screen, view, { origin, answer, opts }) {
       if (!url.pathname.startsWith("/api/")) return route.continue();
       if (STREAM.test(url.pathname)) return route.fulfill({ status: 200, contentType: "text/event-stream", body: ": ready\n\n" });
       const { status, contentType, body } = await answer(request.url());
-      return route.fulfill({ status, contentType, body }).catch(() => {});
+      // The invented person has saved Korean, and the general settings switch the page to the saved language.
+      const own = !opts.data && url.pathname === "/api/v1/settings/general" ? body.replace(/"locale":\s*"\w+"/g, `"locale":"${view.lang}"`) : body;
+      return route.fulfill({ status, contentType, body: own }).catch(() => {});
     });
     await page.goto(origin + screen, { waitUntil: "load" });
     await page.waitForLoadState("networkidle", { timeout: 5000 }).catch(() => {});
