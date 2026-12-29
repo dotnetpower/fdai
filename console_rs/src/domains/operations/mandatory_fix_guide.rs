@@ -140,6 +140,22 @@ pub(super) const CAUSE_GUIDES: &[CauseGuide] = &[
         ("Activity Log could not be read", "Activity Log 조회 실패"),
         Fix::Scope,
     ),
+    // Entra ID records
+    guide(
+        "identity_records_from_graph",
+        ("Entra ID records are read from Microsoft Graph", "Entra ID 기록을 Microsoft Graph에서 읽는 중"),
+        Fix::NothingToDo,
+    ),
+    guide(
+        "identity_records_without_protocol",
+        ("Sign-ins are only partly visible", "로그인 기록이 일부만 보임"),
+        ENTRA_DIAGNOSTICS,
+    ),
+    guide(
+        "identity_records_not_readable",
+        ("Some Entra ID records cannot be read", "일부 Entra ID 기록을 읽을 수 없음"),
+        ENTRA_DIAGNOSTICS,
+    ),
     guide(
         "prereq_app_rbac_and_private_kudu_boundary",
         ("App settings cannot be read", "앱 설정 읽기 권한 필요"),

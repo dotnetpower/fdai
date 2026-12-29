@@ -54,6 +54,10 @@ pub const REQ_ENFORCEMENT_MODE: &str = "enforcement_mode";
 pub const REQ_BODY_PRESENT: &str = "request_body_present";
 /// Marks values read from the resource after the write because Azure recorded no request body.
 pub const REQ_READ_FROM_RESOURCE: &str = "read_from_resource";
+/// Digest of the whole request, for writes that are judged by more than single values.
+pub const REQ_SETTINGS_DIGEST: &str = "settings_digest";
+/// Set when the write left the settings as an earlier, already judged write had made them.
+pub const REQ_SETTINGS_UNCHANGED: &str = "settings_unchanged";
 /// Container registry `adminUserEnabled`. Collected as evidence; no rule reads it yet.
 pub const REQ_ACR_ADMIN_ENABLED: &str = "acr_admin_enabled";
 
@@ -578,6 +582,34 @@ pub(super) fn is_canceled_status(status: &str) -> bool {
     s.eq_ignore_ascii_case("canceled") || s.eq_ignore_ascii_case("cancelled")
 }
 
+/// `true` when a repeated write changed nothing that a rule judges. Automation writes the same
+/// settings again and again; only the first write is news.
+pub(super) fn is_unchanged_write(ev: &MandatoryArmEvent) -> bool {
+    request_scalar(ev, REQ_SETTINGS_UNCHANGED).is_some()
+}
+
+/// Writes whose verdict depends only on the settings they leave behind, not on the act itself.
+#[must_use]
+pub fn is_settings_write(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    is_whole_request_write(&op)
+        || conditional_rule_for(&op).is_some()
+        || super::activity_log_rules::needs_request_body_marker(&op)
+        || op.ends_with("/basicpublishingcredentialspolicies/write")
+        || op_is(&op, "microsoft.cognitiveservices/accounts/deployments/write")
+        || op_is(&op, "microsoft.security/pricings/write")
+}
+
+/// Settings writes that every change of matters for, not only a change of single values.
+#[must_use]
+pub fn is_whole_request_write(operation: &str) -> bool {
+    let op = operation.trim().to_ascii_lowercase();
+    op_is(&op, "microsoft.network/networksecuritygroups/write")
+        || op_is(&op, "microsoft.authorization/policyassignments/write")
+        || op_is(&op, "microsoft.network/publicipaddresses/write")
+        || (op.ends_with("/write") && super::activity_log_rules::is_defense_evasion_monitor_op(&op))
+}
+
 fn is_success_status(status: &str) -> bool {
     matches!(
         status.trim().to_ascii_lowercase().as_str(),
@@ -619,6 +651,9 @@ pub fn evaluate_extended_activity_log_rules(
             || is_failed_status(&ev.status)
             || is_canceled_status(&ev.status)
         {
+            continue;
+        }
+        if is_unchanged_write(ev) {
             continue;
         }
         let op = ev.operation.trim().to_ascii_lowercase();

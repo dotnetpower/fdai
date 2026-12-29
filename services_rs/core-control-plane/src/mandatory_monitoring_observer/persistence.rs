@@ -119,6 +119,16 @@ pub(crate) fn build_missing_tables_sql() -> String {
 
 /// State-blob key for the rolling 65-minute ARM correlation ring (`ex-03` / `al-*` history).
 pub const ARM_RING_BLOB_KEY: &str = "arm_ring";
+/// Blob key of alerts already sent and alerts still due.
+pub const DISPATCH_LOG_BLOB_KEY: &str = "dispatch_log";
+/// Blob key of the read position of every telemetry source.
+pub const SOURCE_POSITIONS_BLOB_KEY: &str = "source_positions";
+/// Blob key of Activity Log events that were already judged.
+pub const SEEN_EVENTS_BLOB_KEY: &str = "seen_events";
+/// Blob key of the settings that writes left behind.
+pub const KNOWN_SETTINGS_BLOB_KEY: &str = "known_settings";
+/// Blob key of the time since when an app has been stopped.
+pub const STOPPED_SINCE_BLOB_KEY: &str = "stopped_since";
 /// State-blob key for learned 14-day identity baselines (`ex-08` / `ex-09` / `ex-10` / `al-04`).
 pub const LEARNED_IDENTITIES_BLOB_KEY: &str = "learned_identities";
 /// State-blob key prefix for per-app Kudu known artifact sets (`pq-03` ③ new-since-last-snapshot).
@@ -287,6 +297,11 @@ impl MandatoryObserverPersistence {
                 schema_initialized: Arc::new(AtomicBool::new(false)),
             },
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(cfg: PgConnectionConfig) -> Self {
+        Self { pg_config: Some(cfg), ..Self::default() }
     }
 
     #[must_use]

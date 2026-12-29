@@ -74,7 +74,7 @@ fn target(groups: Option<Vec<String>>) -> Vec<DirectReadTarget> {
 
 async fn read(src: &ArmScript, groups: Option<Vec<String>>) -> DirectActivityRead {
     let deadline = Instant::now() + Duration::from_secs(5);
-    read_activity_log_direct(src, &target(groups), T0, Duration::from_secs(1), deadline).await
+    read_activity_log_direct(src, &target(groups), &BTreeMap::from([(String::from(SUB), T0)]), T0 + 60_000, Duration::from_secs(1), deadline).await
 }
 
 #[test]
@@ -176,12 +176,191 @@ async fn an_authorized_resource_group_scope_is_kept_and_is_not_full_coverage() {
     assert!(injected.paths().is_empty());
 }
 
+/// Holds events by time and answers like ARM: one page of at most `page` events per filter.
+struct ArmStore {
+    events: Vec<(i64, Value)>,
+    fail_from: Option<i64>,
+    calls: Mutex<usize>,
+}
+
+impl ArmStore {
+    fn bound(path: &str, name: &str) -> Option<i64> {
+        let at = path.split(&format!("eventTimestamp%20{name}%20%27")).nth(1)?;
+        parse_iso8601_utc_ms(&at.split("%27").next()?.replace("%3A", ":"))
+    }
+}
+
+impl MandatoryTelemetrySource for ArmStore {
+    fn query_resource_graph<'a>(&'a self, _: &'a [String], _: &'a str) -> SourceFuture<'a, Vec<Value>> {
+        unused()
+    }
+    fn query_log_analytics<'a>(&'a self, _: &'a str, _: &'a str, _: &'a str) -> SourceFuture<'a, Vec<Value>> {
+        unused()
+    }
+    fn arm_get<'a>(&'a self, path: &'a str) -> SourceFuture<'a, Value> {
+        if let Ok(mut n) = self.calls.lock() {
+            *n += 1;
+        }
+        let (from, to) = (Self::bound(path, "ge").unwrap_or(0), Self::bound(path, "le").unwrap_or(i64::MAX));
+        let hits: Vec<Value> =
+            self.events.iter().filter(|(at, _)| (from..=to).contains(at)).map(|(_, e)| e.clone()).collect();
+        let reply = if self.fail_from.is_some_and(|at| to > at) {
+            Err(String::from("http 503: busy"))
+        } else if hits.len() > 50 {
+            // More than one read takes: a page that never ends.
+            Ok(json!({ "value": hits[..50], "nextLink": format!("{ARM_BASE_URL}{path}") }))
+        } else {
+            Ok(json!({ "value": hits }))
+        };
+        Box::pin(async move { reply })
+    }
+    fn arm_list_appsettings<'a>(&'a self, _: &'a str) -> SourceFuture<'a, Value> {
+        unused()
+    }
+    fn kudu_get<'a>(&'a self, _: &'a KuduGetRequest) -> SourceFuture<'a, Value> {
+        unused()
+    }
+}
+
+fn store(count: i64, every_ms: i64, fail_from: Option<i64>) -> ArmStore {
+    let events = (0..count)
+        .map(|n| {
+            let mut e = event("a/b/write", "Succeeded", json!({}));
+            e["eventDataId"] = json!(format!("e-{n}"));
+            e["operationId"] = json!(format!("o-{n}"));
+            e["eventTimestamp"] = json!(format_iso_utc(T0 + n * every_ms));
+            (T0 + n * every_ms, e)
+        })
+        .collect();
+    ArmStore { events, fail_from, calls: Mutex::new(0) }
+}
+
+async fn catch_up(src: &ArmStore, hours: i64) -> DirectActivityRead {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let since = BTreeMap::from([(String::from(SUB), T0)]);
+    read_activity_log_direct(src, &target(None), &since, T0 + hours * 3_600_000, Duration::from_secs(1), deadline).await
+}
+
+fn minute(op: &str, status: &str, sub_status: &str, at_min: i64, ids: (&str, &str)) -> Value {
+    let mut e = event(op, status, json!({}));
+    e["eventTimestamp"] = json!(format_iso_utc(T0 + at_min * 60_000));
+    e["eventDataId"] = json!(format!("{status}-{at_min}-{}", ids.1));
+    e["correlationId"] = json!(ids.0);
+    e["operationId"] = json!(ids.1);
+    e["subStatus"] = json!({ "value": sub_status });
+    e["properties"] = json!({});
+    e
+}
+
+fn rows_of(events: &[Value], now_min: Option<i64>) -> ActivityRows {
+    let mut b = ActivityRowBuilder::new(SUB);
+    events.iter().for_each(|e| b.push(e));
+    b.finish(now_min.map(|m| T0 + m * 60_000))
+}
+
+const SITE: &str = "Microsoft.Web/sites/write";
+
 #[test]
-fn window_covers_restarts_and_overlaps_previous_reads() {
-    assert_eq!(window_start_ms(T0, None), T0 - MAX_LOOKBACK_MS);
-    assert_eq!(window_start_ms(T0, Some(T0 - 300_000)), T0 - MIN_LOOKBACK_MS - 300_000);
-    assert_eq!(window_start_ms(T0, Some(0)), T0 - MAX_LOOKBACK_MS);
-    assert_eq!(window_start_ms(T0, Some(T0 + 60_000)), T0 - MIN_LOOKBACK_MS);
+fn a_resource_is_new_when_only_the_acceptance_says_so() {
+    let rows = rows_of(
+        &[minute(SITE, "Started", "", 0, ("c", "o1")), minute(SITE, "Accepted", "Created", 0, ("c", "o1")), minute(SITE, "Succeeded", "", 1, ("c", "o2"))],
+        Some(5),
+    );
+    let events = map_activity_rows_to_arm_events(&rows.rows, T0);
+    assert_eq!(events.len(), 1);
+    assert!(events[0].is_new_resource);
+}
+
+#[test]
+fn a_repeated_end_is_not_a_second_operation() {
+    let first = [minute(SITE, "Started", "", 0, ("c", "o1")), minute(SITE, "Succeeded", "", 1, ("c", "o2"))];
+    let mut twice = first.to_vec();
+    twice.push(minute(SITE, "Succeeded", "", 11, ("c", "o3")));
+    let out = rows_of(&twice, Some(20));
+    assert_eq!((out.rows.len(), out.repeats.len()), (1, 1));
+    // A caller can choose the correlation id, so a second request under the same one still counts.
+    twice.push(minute(SITE, "Started", "", 10, ("c", "o4")));
+    assert_eq!(rows_of(&twice, Some(20)).rows.len(), 2);
+}
+
+#[test]
+fn an_accepted_request_without_an_end_is_judged_once() {
+    let accepted = [minute(SITE, "Started", "", 0, ("c", "o1")), minute(SITE, "Accepted", "OK", 0, ("c", "o1"))];
+    assert!(rows_of(&accepted, Some(14)).rows.is_empty(), "its end may still arrive");
+    assert!(rows_of(&accepted, None).rows.is_empty(), "a read with a hole proves nothing");
+    let judged = map_activity_rows_to_arm_events(&rows_of(&accepted, Some(15)).rows, T0);
+    assert_eq!(judged.len(), 1);
+    // The end arrives later after all: it is the same event, not a second one.
+    let mut ended = accepted.to_vec();
+    ended.push(minute(SITE, "Succeeded", "", 18, ("c", "o9")));
+    let out = rows_of(&ended, Some(20));
+    let later = map_activity_rows_to_arm_events(&out.rows, T0);
+    assert_eq!(super::super::arm_event_hash(&judged[0]), super::super::arm_event_hash(&later[0]));
+    assert_eq!(out.repeats.len(), 1, "the end record itself is remembered as judged");
+}
+
+/// Replays recorded Activity Log pages: `FDAI_ACTIVITY_LOG_REPLAY=<file with a JSON list of events>`.
+#[test]
+#[ignore = "needs recorded events"]
+fn replay_recorded_events() {
+    use fdai_domain_core::subscription_security_shield::mandatory_monitoring as engine;
+    let path = std::env::var("FDAI_ACTIVITY_LOG_REPLAY").expect("path");
+    let events: Vec<Value> = serde_json::from_slice(&std::fs::read(path).expect("file")).expect("json");
+    let now = events.iter().map(event_time_ms).max().unwrap_or(0);
+    let mut b = ActivityRowBuilder::new(SUB);
+    let unique: BTreeMap<String, &Value> = events.iter().map(|e| (text(e, "/eventDataId"), e)).collect();
+    unique.values().for_each(|e| b.push(e));
+    let out = b.finish(Some(now));
+    let mut arm_events = map_activity_rows_to_arm_events(&out.rows, now);
+    // Optional file `{path: resource}` with what the resources look like now.
+    if let Ok(path) = std::env::var("FDAI_RESOURCE_REPLAY") {
+        let resources = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<BTreeMap<String, Value>>(&b).ok());
+        let missing = super::super::resource_settings::replay(&mut arm_events, &resources.unwrap_or_default());
+        std::fs::write(format!("{path}.missing"), missing.join("\n")).expect("write");
+    }
+    println!("records={} operations={} repeats={}", unique.len(), out.rows.len(), out.repeats.len());
+    let no_end = out.rows.iter().filter(|r| r["ActivityStatusValue"] == STATUS_NO_END).count();
+    println!("no_end={no_end}");
+    let input = engine::MandatoryMonitoringInput { now_ms: now, arm_events, activity_log_observed: true, ..Default::default() };
+    let report = engine::evaluate_mandatory_monitoring(&input, &engine::MandatoryMonitoringPolicy::default());
+    let mut per: BTreeMap<(String, String, String, String), usize> = BTreeMap::new();
+    for f in &report.findings {
+        let op = f.evidence.iter().find(|e| e.starts_with("op=")).cloned().unwrap_or_default().to_ascii_lowercase();
+        *per.entry((f.control_id.clone(), format!("{:?}/{:?}", f.status, f.priority), f.title_ko.chars().take(60).collect(), op)).or_default() += 1;
+    }
+    for (k, n) in per {
+        println!("{n} {} {} {} {}", k.0, k.1, k.2, k.3);
+    }
+}
+
+#[tokio::test]
+async fn a_long_outage_is_read_again_without_a_hole() {
+    // Three days with an event every ten minutes, and far more than one read returns.
+    let src = store(72 * 6, 600_000, None);
+    let out = catch_up(&src, 72).await;
+    let ids: std::collections::BTreeSet<String> = out.rows.iter().map(|r| r["EventDataId"].to_string()).collect();
+    assert_eq!(ids.len(), 72 * 6);
+    assert!(out.all_complete());
+    assert_eq!(out.read_through.get(SUB), Some(&(T0 + 72 * 3_600_000)));
+}
+
+#[tokio::test]
+async fn a_crowded_part_is_split_until_it_fits() {
+    // 600 events within one hour.
+    let src = store(600, 6_000, None);
+    let out = catch_up(&src, 6).await;
+    let ids: std::collections::BTreeSet<String> = out.rows.iter().map(|r| r["EventDataId"].to_string()).collect();
+    assert_eq!(ids.len(), 600);
+    assert!(out.all_complete());
+}
+
+#[tokio::test]
+async fn a_failure_in_the_middle_keeps_the_position_before_it() {
+    let src = store(72 * 6, 600_000, Some(T0 + 13 * 3_600_000));
+    let out = catch_up(&src, 72).await;
+    assert_eq!(out.first_error().as_deref(), Some("http_503"));
+    assert_eq!(out.read_through.get(SUB), Some(&(T0 + 12 * 3_600_000)), "the next read continues here");
+    assert!(!out.rows.is_empty(), "what was read is judged now");
 }
 
 const OWNER: &str = "8e3af657-a8ff-443c-a75c-2fe8c4bcb635";
@@ -228,7 +407,8 @@ async fn request_details_reach_the_final_record_across_pages_and_operation_ids()
     assert!(!out.rows.iter().any(|r| r.to_string().contains("must-not-survive")));
     let roles: Vec<String> =
         map_activity_rows_to_arm_events(&out.rows, T0).into_iter().map(|e| e.role_definition).collect();
-    assert_eq!(roles, vec![OWNER.to_string(), READER.to_string()]);
+    // In the order in which the operations ended.
+    assert_eq!(roles, vec![READER.to_string(), OWNER.to_string()]);
 }
 
 #[test]
@@ -236,7 +416,7 @@ fn a_request_is_never_borrowed_from_another_operation() {
     let build = |events: Vec<Value>| {
         let mut b = ActivityRowBuilder::new(SUB);
         events.iter().for_each(|e| b.push(e));
-        map_activity_rows_to_arm_events(&b.finish(), T0).into_iter().map(|e| e.role_definition).collect::<Vec<_>>()
+        map_activity_rows_to_arm_events(&b.finish(None).rows, T0).into_iter().map(|e| e.role_definition).collect::<Vec<_>>()
     };
     let end = |second, ids| record(GRANT, "Succeeded", second, ids, None);
     // Another correlation id, another resource, or a request that began after the end.

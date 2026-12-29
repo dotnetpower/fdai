@@ -14,7 +14,7 @@ use super::super::cross_plane_correlator::{
     extract_subscription_from_arm_id, ArmActivityRecord,
 };
 use super::extended_control_rules::{
-    extended_failed_recon_control_id, is_canceled_status, push_unproven_abstention, request_scalar, UnprovenWrites,
+    extended_failed_recon_control_id, is_canceled_status, is_unchanged_write, push_unproven_abstention, request_scalar, UnprovenWrites,
     REQ_ALLOW_BLOB_PUBLIC_ACCESS, REQ_BODY_PRESENT, REQ_ENFORCEMENT_MODE, REQ_READ_FROM_RESOURCE,
 };
 use super::{
@@ -541,11 +541,13 @@ fn is_private_or_reserved_ipv4(ip_val: u32) -> bool {
         || (first == 192 && second == 168)
 }
 
-pub(crate) fn is_internet_open_nsg_prefix(prefix: &str) -> bool {
+/// Whether a source prefix opens a rule to (almost) the whole internet.
+#[must_use]
+pub fn is_internet_open_nsg_prefix(prefix: &str) -> bool {
     let p = prefix.trim().to_ascii_lowercase();
     if matches!(
         p.as_str(),
-        "*" | "any" | "internet" | "0.0.0.0/0" | "::/0"
+        "*" | "any" | "internet" | "0.0.0.0/0" | "0.0.0.0" | "::/0"
     ) {
         return true;
     }
@@ -762,7 +764,7 @@ fn is_storage_key_or_sas_op(op: &str) -> bool {
         || op.contains("microsoft.storage/storageaccounts/regeneratekey")
 }
 
-fn is_defense_evasion_monitor_op(op: &str) -> bool {
+pub(super) fn is_defense_evasion_monitor_op(op: &str) -> bool {
     op.contains("microsoft.insights/diagnosticsettings/delete")
         || op.contains("microsoft.insights/diagnosticsettings/write")
         || op.contains("microsoft.insights/activitylogalerts/delete")
@@ -891,27 +893,28 @@ pub fn evaluate_mandatory_activity_log_rules(
             }
             continue;
         }
-        if is_config_list_op(&op) {
+        // Events without a caller are not one actor, so they never count as repeated calls.
+        if is_config_list_op(&op) && !actor_key.is_empty() {
             config_list_ts
                 .entry(actor_key.clone())
                 .or_default()
                 .push(ev.timestamp_ms);
         }
-        if is_func_listkeys_op(&op) {
+        if is_func_listkeys_op(&op) && !actor_key.is_empty() {
             func_listkeys_ts
                 .entry(actor_key.clone())
                 .or_default()
                 .push(ev.timestamp_ms);
         }
-        if op.contains("microsoft.cognitiveservices/accounts/listkeys")
-            || op.contains("microsoft.cognitiveservices/accounts/regeneratekey")
+        if (op.contains("microsoft.cognitiveservices/accounts/listkeys")
+            || op.contains("microsoft.cognitiveservices/accounts/regeneratekey"))
+            && !actor_key.is_empty()
         {
             aoai_keys_ts
                 .entry(actor_key.clone())
                 .or_default()
                 .push(ev.timestamp_ms);
         }
-        // Events without a caller are not one actor, so they never count as repeated calls.
         if is_key_enumeration_op(&op) && !actor_key.is_empty() {
             any_listkeys_ts
                 .entry(actor_key.clone())
@@ -978,6 +981,9 @@ pub fn evaluate_mandatory_activity_log_rules(
                     }
                 }
             }
+            continue;
+        }
+        if is_unchanged_write(ev) {
             continue;
         }
 
@@ -1326,14 +1332,24 @@ pub fn evaluate_mandatory_activity_log_rules(
         } else if op.contains("microsoft.network/publicipaddresses/write") {
             // Avoid FP on routine CI/CD tag updates to an existing Public IP; always alert on new PIP or non-CI caller.
             if ev.is_new_resource || !is_ci {
+                // An update of an address that already existed opens nothing new.
+                let (priority, title_en, title_ko) = if ev.is_new_resource {
+                    (MandatoryPriority::High, "Public IP address created", "신규 Public IP가 생성되었습니다.")
+                } else {
+                    (
+                        MandatoryPriority::Medium,
+                        "Existing public IP address changed by a caller that is not an approved pipeline",
+                        "이미 있던 Public IP를 승인된 배포 계정이 아닌 호출자가 변경했습니다.",
+                    )
+                };
                 push_violation(
                     out,
                     "fdai.mon.al-10",
-                    MandatoryPriority::High,
+                    priority,
                     false,
                     ev,
-                    String::from("Public IP address created or modified"),
-                    String::from("신규 Public IP 생성 또는 비-CI 변경이 탐지되었습니다."),
+                    String::from(title_en),
+                    String::from(title_ko),
                     vec![
                         format!("op={}", ev.operation),
                         format!("is_new={}", ev.is_new_resource),
@@ -1349,7 +1365,18 @@ pub fn evaluate_mandatory_activity_log_rules(
             let blob_public = op.contains("microsoft.storage/storageaccounts/write")
                 && request_scalar(ev, REQ_ALLOW_BLOB_PUBLIC_ACCESS)
                     .is_some_and(|v| v.eq_ignore_ascii_case("true"));
-            if pub_enabled || acl_allow || blob_public {
+            // Without any public access the other two settings open nothing.
+            let pub_closed = ["disabled", "securedbyperimeter"]
+                .iter()
+                .any(|v| ev.public_network_access.trim().eq_ignore_ascii_case(v));
+            if !pub_closed && (pub_enabled || acl_allow || blob_public) {
+                // The current state of an older resource does not say when it was opened.
+                let (did_en, did_ko) =
+                    if request_scalar(ev, REQ_READ_FROM_RESOURCE).is_some() && !ev.is_new_resource {
+                        ("PaaS resource changed while open to public networks", "공용 네트워크에 열려 있는 PaaS 리소스가 변경되었습니다")
+                    } else {
+                        ("PaaS public exposure enabled", "PaaS 퍼블릭 노출이 활성화되었습니다")
+                    };
                 push_violation(
                     out,
                     "fdai.mon.al-10",
@@ -1357,11 +1384,11 @@ pub fn evaluate_mandatory_activity_log_rules(
                     false,
                     ev,
                     format!(
-                        "PaaS public exposure enabled (publicNetworkAccess={}, defaultAction={}, allowBlobPublicAccess={blob_public})",
+                        "{did_en} (publicNetworkAccess={}, defaultAction={}, allowBlobPublicAccess={blob_public})",
                         ev.public_network_access, ev.network_acl_default_action
                     ),
                     format!(
-                        "PaaS 퍼블릭 노출이 활성화되었습니다 (publicNetworkAccess={}, defaultAction={}, allowBlobPublicAccess={blob_public}).",
+                        "{did_ko} (publicNetworkAccess={}, defaultAction={}, allowBlobPublicAccess={blob_public}).",
                         ev.public_network_access, ev.network_acl_default_action
                     ),
                     vec![
@@ -1435,21 +1462,38 @@ pub fn evaluate_mandatory_activity_log_rules(
                 && is_ci
                 && ev.is_enabled_after == Some(true)
                 && !is_alert_processing_rule_write(&op);
+            // Monitoring that is on after the write was not removed. Someone may still have weakened it,
+            // so it is reported, but not as an urgent attempt to avoid detection.
+            let stays_on =
+                !is_delete && ev.is_enabled_after == Some(true) && !is_alert_processing_rule_write(&op);
             if !benign_ci_reconcile {
+                let (priority, title_en, title_ko) = if stays_on {
+                    (
+                        MandatoryPriority::Medium,
+                        format!("Monitoring/diagnostic setting created or changed, still enabled (`{}`)", ev.operation),
+                        format!("진단 설정·알람·Action Group이 생성·변경되었습니다. 켜진 상태입니다 (`{}`).", ev.operation),
+                    )
+                } else {
+                    (
+                        MandatoryPriority::High,
+                        format!(
+                            "Monitoring/diagnostic defense evasion detected (`{}`, disabled={disabled})",
+                            ev.operation
+                        ),
+                        format!(
+                            "진단 설정·알람·Action Group 삭제 또는 변조(`{}`) — 탐지 회피 시도가 발생 즉시 탐지되었습니다.",
+                            ev.operation
+                        ),
+                    )
+                };
                 push_violation(
                     out,
                     "fdai.mon.al-14",
-                    MandatoryPriority::High,
-                    true,
+                    priority,
+                    !stays_on,
                     ev,
-                    format!(
-                        "Monitoring/diagnostic defense evasion detected (`{}`, disabled={disabled})",
-                        ev.operation
-                    ),
-                    format!(
-                        "진단 설정·알람·Action Group 삭제 또는 변조(`{}`) — 탐지 회피 시도가 발생 즉시 탐지되었습니다.",
-                        ev.operation
-                    ),
+                    title_en,
+                    title_ko,
                     vec![
                         format!("op={}", ev.operation),
                         format!("is_delete={is_delete}"),
@@ -1503,17 +1547,20 @@ pub fn evaluate_mandatory_activity_log_rules(
                 .or_default()
                 .record(ev, "request_scalar_missing:pricing_tier");
         } else if is_pricing_write && ev.pricing_tier.trim().eq_ignore_ascii_case("free") {
+            // Azure does not record the request, so the tier before the first observed change is unknown.
+            let (before_en, before_ko) = if request_scalar(ev, REQ_READ_FROM_RESOURCE).is_some() {
+                (" (the tier before it is not recorded)", " (변경 전 티어는 Azure 기록에 없습니다)")
+            } else {
+                ("", "")
+            };
             push_violation(
                 out,
                 "fdai.mon.al-17",
                 MandatoryPriority::High,
                 true,
                 ev,
-                format!("Defender for Cloud pricing changed to `{}`", ev.pricing_tier),
-                format!(
-                    "Defender for Cloud 플랜이 `{}` 티어로 변경되었습니다.",
-                    ev.pricing_tier
-                ),
+                format!("Defender for Cloud plan is `{}` after a change{before_en}", ev.pricing_tier),
+                format!("Defender for Cloud 플랜 설정이 변경된 뒤 `{}` 티어입니다{before_ko}.", ev.pricing_tier),
                 vec![format!("pricing_tier={}", ev.pricing_tier)],
             );
         }

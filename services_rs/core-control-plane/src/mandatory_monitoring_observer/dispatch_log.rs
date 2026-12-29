@@ -1,0 +1,242 @@
+//! What was already alerted, and what still has to be.
+//!
+//! A finding enters `pending` before the evidence behind it is marked as read, and leaves it only when
+//! the alert is stored. A restart or a database outage in between therefore repeats the attempt
+//! instead of losing the alert.
+//!
+//! Sources are read with an overlap, so the same act is judged more than once. An Activity Log event
+//! is recognised by its exact identity. Findings from counted or repeated telemetry (sign-ins, vault
+//! reads, traffic) change their numbers with every read, so they are compared by what they say.
+#![forbid(unsafe_code)]
+#![deny(clippy::all)]
+
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
+    is_posture_finding, MandatoryControlFinding,
+};
+use fdai_http_runtime::ring::digest::{digest, SHA256};
+use fdai_http_runtime::serde::{Deserialize, Serialize};
+
+use super::finding_dispatch_digest;
+
+const HOUR_MS: i64 = 60 * 60 * 1_000;
+const DAY_MS: i64 = 24 * HOUR_MS;
+const MAX_DIGESTS: usize = 10_000;
+const MAX_EPISODES: usize = 20_000;
+/// Longer than the longest catch-up, so a repeated read never looks new.
+const REMEMBER_EPISODES_MS: i64 = 9 * DAY_MS;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(crate = "fdai_http_runtime::serde", default)]
+pub struct DispatchLog {
+    pub pending: Vec<MandatoryControlFinding>,
+    digests: VecDeque<String>,
+    /// `finding statement -> event times it was alerted for`.
+    episodes: BTreeMap<String, Vec<i64>>,
+    #[serde(skip)]
+    known: BTreeSet<String>,
+    /// Changes that are not saved yet.
+    #[serde(skip)]
+    pub unsaved: bool,
+}
+
+fn short_hash(input: &str) -> String {
+    digest(&SHA256, input.as_bytes()).as_ref().iter().take(12).map(|b| format!("{b:02x}")).collect()
+}
+
+/// Findings that carry the identity of one event, or of one day for a posture.
+fn has_exact_identity(f: &MandatoryControlFinding) -> bool {
+    f.control_id.starts_with("fdai.mon.al-")
+        || matches!(f.control_id.as_str(), "fdai.mon.ex-03" | "fdai.mon.ex-12" | "fdai.mon.pq-02")
+        || is_posture_finding(f)
+}
+
+/// How long a repeated statement about the same person, target, and address stays one alert.
+fn episode_ms(f: &MandatoryControlFinding) -> i64 {
+    let break_glass = f.evidence.iter().any(|e| e == "break_glass=true");
+    match f.control_id.as_str() {
+        // A missing MFA rule, an unapproved destination, or an address that is not yet known stays
+        // true all day; it is one thing to fix, not one alert per sign-in.
+        "fdai.mon.ex-02" if !break_glass => DAY_MS,
+        "fdai.mon.ex-04" | "fdai.mon.ex-08" => DAY_MS,
+        _ => HOUR_MS,
+    }
+}
+
+fn starts_with_number(value: &str) -> bool {
+    value
+        .split_whitespace()
+        .next()
+        .is_some_and(|w| w.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%').parse::<f64>().is_ok())
+}
+
+/// The evidence without its counters.
+fn statements(f: &MandatoryControlFinding) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for item in &f.evidence {
+        match item.split_once('=') {
+            Some((key, _)) if key == "suppressed_duplicates" || key.starts_with("baseline") => {}
+            Some((key, value)) if !key.contains(char::is_whitespace) => {
+                if starts_with_number(value) {
+                    out.insert(key.to_string());
+                } else {
+                    out.extend(value.split(',').map(|v| format!("{key}={}", v.trim())));
+                }
+            }
+            _ => {
+                out.insert(item.chars().filter(|c| !c.is_ascii_digit()).collect());
+            }
+        }
+    }
+    if out.is_empty() {
+        out.insert(String::new());
+    }
+    out
+}
+
+impl DispatchLog {
+    #[must_use]
+    pub fn knows(&self, identity: &str) -> bool {
+        self.known.contains(&short_hash(identity))
+    }
+
+    /// Remembers an exact identity; `false` when it was known.
+    pub fn first_time(&mut self, identity: &str) -> bool {
+        let key = short_hash(identity);
+        if !self.known.insert(key.clone()) {
+            return false;
+        }
+        self.digests.push_back(key);
+        while self.digests.len() > MAX_DIGESTS {
+            if let Some(old) = self.digests.pop_front() {
+                self.known.remove(&old);
+            }
+        }
+        self.unsaved = true;
+        true
+    }
+
+    fn first_statement(&mut self, f: &MandatoryControlFinding) -> bool {
+        let span = episode_ms(f).unsigned_abs();
+        let base = [&f.control_id, &f.target_resource, &f.actor, &f.source_ip]
+            .map(|s| s.trim().to_ascii_lowercase())
+            .join("|");
+        let mut is_new = false;
+        for statement in statements(f) {
+            let times = self.episodes.entry(short_hash(&format!("{base}|{statement}"))).or_default();
+            if !times.iter().any(|at| at.abs_diff(f.event_time_ms) < span) {
+                times.push(f.event_time_ms);
+                is_new = true;
+            }
+        }
+        self.unsaved |= is_new;
+        is_new
+    }
+
+    /// Queues a finding unless it was alerted before. `false` means it is a repetition.
+    pub fn enqueue(&mut self, f: &MandatoryControlFinding) -> bool {
+        let is_new = if has_exact_identity(f) {
+            self.first_time(&finding_dispatch_digest(f))
+        } else {
+            self.first_statement(f)
+        };
+        if is_new {
+            self.pending.push(f.clone());
+        }
+        is_new
+    }
+
+    pub fn prune(&mut self, now_ms: i64) {
+        let cutoff = now_ms.saturating_sub(REMEMBER_EPISODES_MS);
+        self.episodes.retain(|_, times| {
+            times.retain(|at| *at >= cutoff);
+            !times.is_empty()
+        });
+        if self.episodes.len() > MAX_EPISODES {
+            let mut newest: Vec<i64> = self.episodes.values().filter_map(|t| t.iter().max().copied()).collect();
+            newest.sort_unstable();
+            let keep_from = newest[newest.len() - MAX_EPISODES];
+            self.episodes.retain(|_, times| times.iter().any(|at| *at >= keep_from));
+        }
+    }
+
+    /// Takes over what an earlier process had recorded.
+    pub fn hydrate(&mut self, saved: Self) {
+        let own = std::mem::take(&mut self.digests);
+        self.digests = saved.digests.into_iter().chain(own).collect();
+        self.known = self.digests.iter().cloned().collect();
+        for (key, times) in saved.episodes {
+            self.episodes.entry(key).or_default().extend(times);
+        }
+        self.pending.splice(0..0, saved.pending);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use fdai_domain_core::subscription_security_shield::mandatory_monitoring::MandatoryEvaluationStatus;
+
+    use super::*;
+
+    const T: i64 = 1_780_272_000_000;
+
+    fn finding(control: &str, evidence: &[&str], at: i64) -> MandatoryControlFinding {
+        let blank = fdai_http_runtime::serde_json::json!({
+            "control_id": control, "priority": "high", "severity": "critical", "channel": "teams_sms",
+            "direct_azure_alert_sms": false, "status": "violated", "actor": "a@example.invalid",
+            "source_ip": "203.0.113.1", "target_resource": "t", "subscription_id": "", "event_time_ms": at,
+            "title_en": "", "title_ko": "", "evidence": evidence, "governance_proposal_hint": null
+        });
+        let f: MandatoryControlFinding = fdai_http_runtime::serde_json::from_value(blank).expect("finding");
+        assert_eq!(f.status, MandatoryEvaluationStatus::Violated);
+        f
+    }
+
+    #[test]
+    fn growing_counters_are_one_alert_and_new_content_is_another() {
+        let mut log = DispatchLog::default();
+        assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=60"], T)));
+        assert!(!log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=95"], T + 60_000)));
+        assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=KeyBackup", "secret_reads=95"], T + 60_000)));
+        // Still going on an hour later: say so again.
+        assert!(log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=70"], T + HOUR_MS)));
+        // Reading the first one again must not wake it up.
+        assert!(!log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet", "secret_reads=60"], T)));
+        assert_eq!(log.pending.len(), 3);
+    }
+
+    #[test]
+    fn a_missing_mfa_rule_is_one_alert_a_day_and_break_glass_is_not_held_back() {
+        let mut log = DispatchLog::default();
+        let auth = "auth_req=singleFactorAuthentication";
+        assert!(log.enqueue(&finding("fdai.mon.ex-02", &[auth], T)));
+        assert!(!log.enqueue(&finding("fdai.mon.ex-02", &[auth], T + 5 * HOUR_MS)));
+        assert!(log.enqueue(&finding("fdai.mon.ex-02", &[auth], T + DAY_MS)));
+        assert!(log.enqueue(&finding("fdai.mon.ex-02", &["break_glass=true", "succeeded=true"], T)));
+        assert!(log.enqueue(&finding("fdai.mon.ex-02", &["break_glass=true", "succeeded=true"], T + 2 * HOUR_MS)));
+    }
+
+    #[test]
+    fn two_activity_log_events_a_second_apart_are_two_alerts() {
+        let mut log = DispatchLog::default();
+        assert!(log.enqueue(&finding("fdai.mon.al-04", &[], T)));
+        assert!(log.enqueue(&finding("fdai.mon.al-04", &[], T + 1_000)));
+        assert!(!log.enqueue(&finding("fdai.mon.al-04", &[], T)));
+    }
+
+    #[test]
+    fn a_restart_keeps_what_is_known_and_what_is_pending() {
+        let mut log = DispatchLog::default();
+        log.enqueue(&finding("fdai.mon.al-04", &[], T));
+        log.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet"], T));
+        let saved = fdai_http_runtime::serde_json::to_value(&log).expect("json");
+        let mut next = DispatchLog::default();
+        next.hydrate(fdai_http_runtime::serde_json::from_value(saved).expect("log"));
+        assert_eq!(next.pending.len(), 2);
+        assert!(!next.enqueue(&finding("fdai.mon.al-04", &[], T)));
+        assert!(!next.enqueue(&finding("fdai.mon.ex-09", &["operation=SecretGet"], T)));
+        next.prune(T + 10 * DAY_MS);
+        assert!(next.episodes.is_empty());
+    }
+}

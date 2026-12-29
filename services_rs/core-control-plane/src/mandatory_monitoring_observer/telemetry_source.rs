@@ -38,9 +38,9 @@ use crate::azure_log_observer::{
 pub type SourceFuture<'a, T> = Pin<Box<dyn Future<Output = Result<T, String>> + Send + 'a>>;
 
 /// Maximum ARG `$skipToken` pages per query (bounded fan-out).
-pub const MAX_ARG_PAGES_PER_QUERY: usize = 5;
+pub const MAX_ARG_PAGES_PER_QUERY: usize = 50;
 /// Maximum ARG rows retained per query.
-pub const MAX_ARG_ROWS_PER_QUERY: usize = 5_000;
+pub const MAX_ARG_ROWS_PER_QUERY: usize = 50_000;
 /// Maximum Log Analytics rows retained per query.
 pub const MAX_LA_ROWS_PER_QUERY: usize = 5_000;
 /// Per-call Kudu GET timeout.
@@ -362,6 +362,11 @@ pub trait MandatoryTelemetrySource: Send + Sync {
     /// ARM `POST .../config/appsettings/list` (read-only list action) for an App Service / slot.
     fn arm_list_appsettings<'a>(&'a self, resource_id: &'a str) -> SourceFuture<'a, Value>;
 
+    /// Microsoft Graph GET of sign-ins, directory changes, or risk detections.
+    fn graph_get<'a>(&'a self, _path_and_query: &'a str) -> SourceFuture<'a, Value> {
+        Box::pin(async { Err(String::from("graph_not_available")) })
+    }
+
     /// Kudu SCM metadata GET (Entra Bearer only).
     fn kudu_get<'a>(&'a self, request: &'a KuduGetRequest) -> SourceFuture<'a, Value>;
 }
@@ -430,6 +435,8 @@ pub fn log_analytics_response_to_rows(resp: &Value, max_rows: usize) -> Vec<Valu
 pub const LA_QUERY_TIMEOUT_SECS: u64 = 60;
 /// LA response body cap (5,000 projected rows fit comfortably).
 pub const LA_MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+/// Time between two Graph requests.
+const GRAPH_PAUSE: Duration = Duration::from_millis(2_100);
 /// Attempts per LA request for 429/502/503/504 (bounded backoff via `Retry-After`).
 const LA_MAX_ATTEMPTS: usize = 3;
 
@@ -449,6 +456,9 @@ pub struct LiveAzureTelemetrySource {
     arm_token: RwLock<Option<CachedToken>>,
     la_token: RwLock<Option<CachedToken>>,
     kudu_token: RwLock<Option<CachedToken>>,
+    graph_token: RwLock<Option<CachedToken>>,
+    /// When the latest Graph request started; the reports allow five requests every ten seconds.
+    graph_last: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     kudu_scope: String,
     la_group_size: usize,
 }
@@ -459,6 +469,8 @@ impl Default for LiveAzureTelemetrySource {
             arm_token: RwLock::new(None),
             la_token: RwLock::new(None),
             kudu_token: RwLock::new(None),
+            graph_token: RwLock::new(None),
+            graph_last: tokio::sync::Mutex::new(None),
             kudu_scope: String::from(ARM_SCOPE),
             la_group_size: super::collectors::DEFAULT_LA_GROUP_SIZE,
         }
@@ -506,6 +518,10 @@ impl LiveAzureTelemetrySource {
             let (status, retry_after, bytes) = la_post(&url, &token, &body).await.map_err(LaGroupError::Other)?;
             let parsed: Value = fdai_http_runtime::serde_json::from_slice(&bytes).unwrap_or(Value::Null);
             if (200..300).contains(&status) {
+                // A partial result comes with 200 and an `error` next to the rows it could return.
+                if parsed.get("error").is_some_and(|e| !e.is_null()) || !parsed.get("tables").is_some_and(Value::is_array) {
+                    return Err(LaGroupError::Other(String::from("la_partial_result")));
+                }
                 return Ok(log_analytics_response_to_rows(&parsed, MAX_LA_ROWS_PER_QUERY));
             }
             if status == 401 && !refreshed {
@@ -641,6 +657,10 @@ impl MandatoryTelemetrySource for LiveAzureTelemetrySource {
                     break;
                 }
             }
+            // A cut answer would make existing resources look new or gone in the comparison.
+            if skip.is_some() {
+                return Err(String::from("arg_result_truncated"));
+            }
             Ok(rows)
         })
     }
@@ -692,6 +712,45 @@ impl MandatoryTelemetrySource for LiveAzureTelemetrySource {
         Box::pin(async move {
             let url = build_arm_appsettings_list_url(resource_id).map_err(String::from)?;
             self.arm_json(Method::POST, &url, Some(String::from("{}"))).await
+        })
+    }
+
+    fn graph_get<'a>(&'a self, path_and_query: &'a str) -> SourceFuture<'a, Value> {
+        Box::pin(async move {
+            super::identity_logs::validate_graph_path(path_and_query).map_err(String::from)?;
+            if !fdai_contracts::runtime_settings::var("FDAI_ENABLE_ENTRA_LIVE_COLLECT")
+                .map_or(true, |v| !matches!(v.trim().to_ascii_lowercase().as_str(), "false" | "0" | "no" | "off"))
+            {
+                return Err(String::from("graph_disabled"));
+            }
+            let url = format!("{}{path_and_query}", crate::subscription_shield_collector::AZURE_GRAPH_BASE_URL);
+            let mut last = self.graph_last.lock().await;
+            let (mut refreshed, mut throttled) = (false, 0_u64);
+            loop {
+                let scope = crate::subscription_shield_collector::AZURE_GRAPH_RESOURCE_SCOPE;
+                let token = AzureLogObserverState::acquire_cached_token(&self.graph_token, scope, refreshed)
+                    .await
+                    .map_err(|_| String::from("graph_token_unavailable"))?;
+                if let Some(at) = *last {
+                    tokio::time::sleep_until(at + GRAPH_PAUSE).await;
+                }
+                *last = Some(tokio::time::Instant::now());
+                let answer = crate::subscription_shield_collector::send_arm_json(Method::GET, &url, &token, None).await;
+                match answer {
+                    Ok(v) => return Ok(v),
+                    Err(e) if e.contains("HTTP 401") && !refreshed => refreshed = true,
+                    Err(e) if e.contains("HTTP 429") && throttled < 2 => {
+                        throttled += 1;
+                        tokio::time::sleep(Duration::from_secs(10 * throttled)).await;
+                    }
+                    Err(e) => {
+                        return Err(match e.split("HTTP ").nth(1).and_then(|c| c.get(..3)).filter(|c| c.bytes().all(|b| b.is_ascii_digit())) {
+                            Some(code) => format!("graph_http_{code}"),
+                            None => String::from("graph_not_reachable"),
+                        });
+                    }
+                }
+            }
         })
     }
 

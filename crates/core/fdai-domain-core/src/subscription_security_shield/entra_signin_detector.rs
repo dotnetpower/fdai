@@ -89,6 +89,17 @@ pub struct EntraSignInRecord {
     pub cross_tenant_access_type: String,
     pub device_id: String,
     pub applied_ca_policies_count: Option<usize>,
+    /// A sign-in that was judged earlier and is given again only as the starting point of a travel
+    /// comparison. No other rule counts it.
+    #[serde(default)]
+    pub context_only: bool,
+}
+
+impl EntraSignInRecord {
+    #[must_use]
+    pub fn is_context(&self) -> bool {
+        self.context_only
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -803,6 +814,7 @@ pub fn parse_entra_signin_record_from_json(row: &Value, default_ts_ms: i64) -> E
         .to_ascii_lowercase(),
         device_id,
         applied_ca_policies_count,
+        context_only: false,
     }
 }
 
@@ -1198,6 +1210,7 @@ pub fn parse_entra_signin_csv(csv_text: &str, default_ts_ms: i64) -> Vec<EntraSi
                 .to_ascii_lowercase(),
             device_id,
             applied_ca_policies_count,
+            context_only: false,
         });
     }
     out
@@ -1259,6 +1272,7 @@ struct SuccessGeoPoint {
     country: String,
     ip: String,
     device_id: String,
+    is_context: bool,
 }
 
 #[derive(Default)]
@@ -1269,6 +1283,32 @@ struct UserTemporalStats {
     success_geo_points: Vec<SuccessGeoPoint>,
     ca_blocked_count: usize,
     last_ts_ms: i64,
+}
+
+/// Where a successful sign-in came from: the coordinates Entra recorded, else those of the address.
+fn success_geo_point(rec: &EntraSignInRecord, ts_ms: i64) -> Option<SuccessGeoPoint> {
+    let ip = rec.ip_address.trim().to_string();
+    let mut country = rec.country_or_region.clone();
+    let (lat, lon) = match (rec.latitude, rec.longitude) {
+        (Some(lat), Some(lon)) => (lat, lon),
+        _ if ip.is_empty() => return None,
+        _ => {
+            let off = super::offline_geoip::resolve_ip_offline(&ip);
+            if country.is_empty() {
+                country = off.country_code.unwrap_or_default();
+            }
+            (off.lat?, off.lon?)
+        }
+    };
+    Some(SuccessGeoPoint {
+        ts_ms,
+        lat,
+        lon,
+        country,
+        ip,
+        device_id: rec.device_id.trim().to_ascii_lowercase(),
+        is_context: rec.is_context(),
+    })
 }
 
 /// Evaluates normalized Entra ID Sign-in records deterministically and returns prioritized
@@ -1285,11 +1325,16 @@ pub fn evaluate_entra_signin_records(
     let mut high_risk_dedup: BTreeSet<(String, String, bool)> = BTreeSet::new();
     let mut seen_event_ids: BTreeSet<&str> = BTreeSet::new();
     let mut deduped_records: Vec<EntraSignInRecord> = Vec::with_capacity(records.len());
+    let mut context: Vec<&EntraSignInRecord> = Vec::new();
 
     for (idx, rec) in records.iter().enumerate() {
         let eid = rec.event_id.trim();
         if !eid.is_empty() && !seen_event_ids.insert(eid) {
             summary.duplicate_rows_skipped += 1;
+            continue;
+        }
+        if rec.is_context() {
+            context.push(rec);
             continue;
         }
         summary.records_evaluated += 1;
@@ -1490,36 +1535,8 @@ pub fn evaluate_entra_signin_records(
                     if u.success_timestamps.len() < 4_096 {
                         u.success_timestamps.push(ts);
                     }
-                    let resolved_geo = match (rec.latitude, rec.longitude) {
-                        (Some(lat), Some(lon)) => Some((lat, lon, rec.country_or_region.clone())),
-                        _ if !ip_key.is_empty() => {
-                            let off = super::offline_geoip::resolve_ip_offline(&ip_key);
-                            match (off.lat, off.lon) {
-                                (Some(lat), Some(lon)) => Some((
-                                    lat,
-                                    lon,
-                                    if rec.country_or_region.is_empty() {
-                                        off.country_code.unwrap_or_default()
-                                    } else {
-                                        rec.country_or_region.clone()
-                                    },
-                                )),
-                                _ => None,
-                            }
-                        }
-                        _ => None,
-                    };
-                    if let Some((lat, lon, country)) = resolved_geo {
-                        if u.success_geo_points.len() < 512 {
-                            u.success_geo_points.push(SuccessGeoPoint {
-                                ts_ms: ts,
-                                lat,
-                                lon,
-                                country,
-                                ip: ip_key,
-                                device_id: rec.device_id.trim().to_ascii_lowercase(),
-                            });
-                        }
+                    if let Some(point) = success_geo_point(rec, ts).filter(|_| u.success_geo_points.len() < 512) {
+                        u.success_geo_points.push(point);
                     }
                 }
                 EntraSignInErrorClass::CredentialOrLockout => {
@@ -1536,6 +1553,15 @@ pub fn evaluate_entra_signin_records(
                     u.ca_blocked_count = u.ca_blocked_count.saturating_add(1);
                 }
                 _ => {}
+            }
+        }
+    }
+
+    for rec in context {
+        let user = user_stats.get_mut(&rec.user_principal_name.trim().to_ascii_lowercase());
+        if let (Some(u), Some(point)) = (user, success_geo_point(rec, rec.timestamp_ms)) {
+            if u.success_geo_points.len() < 1_024 {
+                u.success_geo_points.push(point);
             }
         }
     }
@@ -1719,7 +1745,7 @@ pub fn evaluate_entra_signin_records(
                 let a = &pair[0];
                 let b = &pair[1];
                 let dt_ms = b.ts_ms.saturating_sub(a.ts_ms);
-                if !(0..=IMPOSSIBLE_TRAVEL_MAX_WINDOW_MS).contains(&dt_ms) || a.ip == b.ip {
+                if !(0..=IMPOSSIBLE_TRAVEL_MAX_WINDOW_MS).contains(&dt_ms) || a.ip == b.ip || (a.is_context && b.is_context) {
                     continue;
                 }
                 let dist_km = haversine_km(a.lat, a.lon, b.lat, b.lon);

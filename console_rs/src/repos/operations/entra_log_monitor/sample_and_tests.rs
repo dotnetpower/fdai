@@ -690,4 +690,15 @@ mod tests {
         // Zero-PII boundary must hold strictly
         assert!(!snap.to_string().contains('@'), "raw email leaked into monitor snapshot");
     }
+
+    #[test]
+    fn signins_without_a_protocol_are_never_called_complete() {
+        let read = |records: Vec<Value>| SurfaceCollectResult { status: "measured", records, reason: None };
+        let v1 = read(vec![json!({ "id": "a", "clientAppUsed": "Mobile Apps and Desktop clients" })]);
+        assert!(signins_limited(&v1, &read(Vec::new())));
+        assert!(!signins_limited(&v1, &read(vec![json!({ "AuthenticationProtocol": "ropc" })])));
+        let mut rows = v1.records;
+        add_new_records(&mut rows, vec![json!({ "id": "a" }), json!({ "id": "b" })]);
+        assert_eq!(rows.len(), 2);
+    }
 }

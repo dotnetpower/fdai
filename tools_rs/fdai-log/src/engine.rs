@@ -1044,6 +1044,7 @@ fn csv_row_to_entra(headers: &[String], row: &[String], default_ts: i64) -> Entr
         cross_tenant_access_type: get(find(&["crosstenantaccesstype"])).to_ascii_lowercase(),
         device_id,
         applied_ca_policies_count,
+        context_only: false,
     }
 }
 

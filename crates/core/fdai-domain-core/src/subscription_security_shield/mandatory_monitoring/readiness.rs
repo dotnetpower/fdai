@@ -15,6 +15,7 @@ use super::activity_log_coverage::{
     ACTIVITY_LOG_COVERAGE_GAP_ADVISORY, AZURE_ACTIVITY_DEPENDENT_CONTROLS,
     TELEMETRY_COVERAGE_CATEGORY,
 };
+use super::identity_sources::{identity_source_advisories, IdentitySourceStatus};
 use super::readiness_intake::{
     activity_log_direct_advisory, alert_intake_advisory, extended_policy_advisories,
 };
@@ -99,6 +100,8 @@ pub struct MandatoryMonitoringRuntimeContext {
     pub activity_log_coverage: Option<ActivityLogCoverageReport>,
     /// Direct ARM Activity Log read result of the latest cycle (`None` when not attempted).
     pub activity_log_direct: Option<ActivityLogDirectReadStatus>,
+    /// Where the Entra records of the latest cycle came from.
+    pub identity_sources: IdentitySourceStatus,
     /// How Azure Monitor alerts reach FDAI, separate from polling.
     pub alert_intake: AlertIntakeStatus,
 }
@@ -414,8 +417,8 @@ pub fn external_azure_policy_advisories() -> Vec<PolicyReadinessAdvisory> {
                 "fdai.mon.ex-14",
                 "fdai.mon.ex-15",
             ]),
-            summary_en: s("Entra ID logs (SigninLogs, AuditLogs including tenant-root elevateAccess, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs) are tenant-scoped and cannot be enabled via subscription Azure Policy."),
-            summary_ko: s("Entra ID 로그(SigninLogs, 테넌트 루트 elevateAccess가 기록되는 AuditLogs, SP/MI 로그인 로그)는 테넌트 수준 설정이므로 구독 Azure Policy로 자동 배포되지 않습니다. 미연동 시 AL-12 및 EX-01/02/07/08/13/14/15가 탐지되지 않습니다."),
+            summary_en: s("Entra ID logs (SigninLogs, AuditLogs including tenant-root elevateAccess, AADNonInteractiveUserSignInLogs, AADServicePrincipalSignInLogs, AADManagedIdentitySignInLogs) are tenant-scoped and cannot be enabled via subscription Azure Policy. Without them EX-01/02/07/08/13/14/15 are read directly from Microsoft Graph (needs AuditLog.Read.All and Entra ID P1), or not detected if that is not possible either."),
+            summary_ko: s("Entra ID 로그(SigninLogs, 테넌트 루트 elevateAccess가 기록되는 AuditLogs, SP/MI 로그인 로그)는 테넌트 수준 설정이므로 구독 Azure Policy로 자동 배포되지 않습니다. 연동하지 않으면 EX-01/02/07/08/13/14/15는 Microsoft Graph(AuditLog.Read.All 권한과 Entra ID P1 필요)에서 직접 읽고, 그것도 안 되면 탐지되지 않습니다."),
             remediation_en: s("Configure Entra ID -> Monitoring -> Diagnostic settings at the Tenant level to stream all Sign-In and Audit log categories to Log Analytics."),
             remediation_ko: s("Entra ID 테넌트 진단 설정에서 SigninLogs, NonInteractive, ServicePrincipal, ManagedIdentity, AuditLogs를 중앙 Log Analytics로 전송하도록 구성하세요."),
         },
@@ -984,6 +987,8 @@ pub fn evaluate_mandatory_monitoring_readiness(
         advisories.push(adv);
     }
 
+    advisories.extend(identity_source_advisories(&ctx.identity_sources));
+
     if let Some(err) = ctx.log_observer_error.as_deref().filter(|e| !e.trim().is_empty()) {
         advisories.push(PolicyReadinessAdvisory {
             code: s("log_observer_query_error"),
@@ -1036,6 +1041,9 @@ pub fn evaluate_mandatory_monitoring_readiness(
         if activity_log_read_directly
             && th.table_name.trim().eq_ignore_ascii_case("AzureActivity")
         {
+            continue;
+        }
+        if ctx.identity_sources.replaces_table(&th.table_name) {
             continue;
         }
         if th.row_count_24h == 0 {

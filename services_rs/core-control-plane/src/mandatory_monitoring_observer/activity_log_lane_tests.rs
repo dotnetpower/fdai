@@ -28,7 +28,7 @@ impl MandatoryTelemetrySource for ArmSource {
         Box::pin(async { Ok(Vec::new()) })
     }
     fn query_log_analytics<'a>(&'a self, _w: &'a str, kql: &'a str, _t: &'a str) -> SourceFuture<'a, Vec<Value>> {
-        let rows = if kql == super::super::collectors::LA_AZURE_ACTIVITY_10M_KQL {
+        let rows = if super::super::source_windows::same_query(super::super::collectors::LA_AZURE_ACTIVITY_10M_KQL, kql) {
             self.la_activity.lock().unwrap().clone()
         } else {
             Vec::new()

@@ -107,12 +107,38 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   주체는 자격 증명, OIDC Federated Identity Credential, 소유자, 위임 권한 부여, 앱 역할 할당을
   정밀 추적(단순 메타데이터 수정 제외)하며 `AADServicePrincipalSignInLogs`와
   `AADManagedIdentitySignInLogs`의 14일 기준선 외 IP 및 워밍업 기간 외부 IPv4 SP 로그인을 감시합니다.
+  - *기록 종류별 자료 출처.* 사용자가 직접 한 로그인, 앱이 사용자 대신 한 로그인, 서비스 주체, 관리 ID,
+    디렉터리 변경, 위험 기록을 하나씩 따로 정합니다. 하루 안에 Log Analytics 테이블에 기록이 있던 종류는
+    거기서 읽고, 나머지는 Microsoft Graph beta에서 읽습니다. 사용자가 직접 한 로그인은 beta가 안 되면
+    v1.0으로 내려갑니다. v1.0에는 프로토콜과 MFA 요구 여부가 없으므로 비밀번호 대입 공격은 찾지만,
+    `ex-01`과 `ex-02`는 "정상"이 아니라 "판단 보류"로 둡니다. 디렉터리 변경과 위험 기록은 v1.0에 모두 있습니다.
+  - *읽는 방법.* 종류마다 읽은 위치를 따로 기억합니다. 새 기록과 한 시간의 겹침만 읽고, 중단 뒤에는 오래된
+    것부터 따라잡습니다. Graph 보고서는 10초에 5번만 허용하므로 요청 사이에 2.1초를 둡니다. 토큰 갱신과
+    실패한 서비스 주체 로그인은 Graph에서 걸러 받습니다. 기록은 판정 뒤 버리며 저장하거나 온톨로지에
+    넣지 않습니다.
+  - *볼 수 없는 것은 표시합니다.* `identity_records_not_readable`, `identity_records_without_protocol`,
+    `identity_records_from_graph`가 종류, 해당 관제, 해결 방법을 알립니다. 하루 안에 읽히던 종류가
+    실패하면 해당 관제를 보류하고, 한 번도 읽히지 않은 종류는 "연결 안 됨"으로 둡니다.
+  - *반복 경보 줄이기.* `ex-08`은 요청한 리소스 수와 상관없이 ID와 주소 하나에 한 번 알립니다. 처음 14일
+    동안에도 같은 주소는 한 번만 알립니다. 주소가 다섯 개 이상인 페더레이션(OIDC) ID는 주소로 판정하지
+    않습니다. 빌드 서버는 실행할 때마다 주소가 바뀌기 때문이며, 새 발급자는 `ex-07`이 알립니다. `ex-07`은
+    키가 추가되지 않은 키 기록(Entra가 새 앱마다 남김)과 사용자나 그룹에 앱 사용을 허용한 기록을 제외합니다.
+  - *온톨로지는 설명만 하고 판정하지 않습니다.* 계정 관제의 알림에는 온톨로지가 아는 그 계정의 Azure 역할을
+    함께 적습니다. 구독 전체나 그보다 넓은 범위에서 권한을 줄 수 있는 역할이면 우선순위를 높음으로 올립니다.
+    온톨로지 자료가 없거나 오래되어도 결과를 버리거나 낮추지 않습니다.
 - **시크릿 및 AI (`ex-03`, `ex-09`, `ex-10`):** `listKeys`/SAS/regenerateKey 호출을 10분 내 반복,
   14일 기준선 신규 IP, 60분 내 1-hop(호출자) 및 2-hop(`target_principal_id`/`caller_object_id`)
   `roleAssignments/write`와 상관 분석합니다. Key Vault는 `SecretGet`/`SecretList`/`KeySign`/
   `KeyDecrypt`/`KeyGet`/`CertificateGet`/`SecretBackup`/`KeyBackup`과 서비스 호출자 허용 목록을
   지원하며, AOAI는 `ProcessedPromptTokens`, `GeneratedTokens`, `AzureOpenAIRequests` 동적 메트릭
   알람과 401/429 급증, 신규 IP(`0.0.0.0`/`::` 마스킹 제외), Private Endpoint 호출자 OID를 추적합니다.
+  - *모든 AI 계정을 측정합니다.* `ex-10`은 Azure Resource Graph에서 찾은 모든 Azure OpenAI와 AI Services
+    계정의 플랫폼 메트릭 `TotalTokens`와 `ModelRequests`를 읽으므로 진단 설정이 필요 없습니다. 처음에 15일치를
+    읽어 지난날 같은 시간과 바로 비교합니다. 쓰지 않던 계정은 만들어진 때부터 0으로 셉니다.
+  - *급증 하나에 알림 하나.* 두 시간 안에 이어지는 급증은 두 배로 늘 때만 다시 알립니다. 15분에 5만 토큰이나
+    요청 50건이 안 되면 급증으로 보지 않습니다.
+  - *요청 기록이 없으면* 새 호출자나 새 주소를 찾을 수 없습니다. 이때 관제는 `no_ai_request_logs` 이유로
+    "판단 보류"에 두고, 급증과 거부된 호출은 그대로 알립니다.
 - **인터넷 방향 통신 가시성 (`ex-04`):** `AZFWApplicationRule`, `AZFWDnsQuery`, 공백-파이프
   정규화(`parse_ipv4(DestIp)` + CIDR 허용 목록) `NTANetAnalytics`, NAT Gateway `ByteCount` 메트릭,
   App Service `vnetRouteAllEnabled` 감사를 결합합니다. 로그인, Azure Resource Manager, Microsoft 공용

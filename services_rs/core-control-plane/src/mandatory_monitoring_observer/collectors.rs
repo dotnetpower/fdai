@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use fdai_domain_core::subscription_security_shield::entra_signin_detector::EntraSignInRecord;
+use fdai_domain_core::subscription_security_shield::entra_signin_detector::{parse_risk_event_tokens_str, EntraSignInRecord};
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring as engine;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     is_internet_open_sql_fw, ActivityLogCoverageState, ActivityLogSubscriptionCoverage,
@@ -19,16 +19,16 @@ use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     EgressFlowSample, EntraCaPolicyAuditEvent, EntraDirectoryAuditEvent, EntraRiskEventSample, EntraSpAuditEvent,
     KeyVaultAccessSample, MandatoryArmEvent, SpSignInSample, TelemetryTableHealth,
 };
-use fdai_http_runtime::serde_json::Value;
+use fdai_http_runtime::serde_json::{json, Value};
 
 use super::arg_and_kudu::{ArgSecuritySnapshot, ResourceCallerAttribution};
 
 pub const DEFAULT_KUDU_LANE_SECS: u64 = 3_600;
-pub const DEFAULT_MAX_METRIC_APPS: usize = 64;
-pub const DEFAULT_MAX_WEEKLY_APPS: usize = 256;
+pub const DEFAULT_MAX_METRIC_APPS: usize = 512;
+pub const DEFAULT_MAX_WEEKLY_APPS: usize = 1_024;
 pub const DEFAULT_MAX_KUDU_APPS: usize = 32;
-pub const DEFAULT_MAX_SQL_FW_FALLBACK_SERVERS: usize = 32;
-pub const DEFAULT_MAX_AOAI_METRIC_RESOURCES: usize = 32;
+pub const DEFAULT_MAX_SQL_FW_FALLBACK_SERVERS: usize = 256;
+pub const DEFAULT_MAX_AOAI_METRIC_RESOURCES: usize = 128;
 pub const DEFAULT_SOURCE_CALL_TIMEOUT_SECS: u64 = 45;
 /// Maximum Log Analytics workspaces read in place (same cap as `azure_log_observer` discovery).
 pub const MAX_MANDATORY_WORKSPACES: usize = 64;
@@ -190,6 +190,13 @@ securityresources \
 | where type =~ 'microsoft.security/pricings' \
 | project subscriptionId, name, tier = tostring(properties.pricingTier)";
 
+/// ARG: accounts that serve language models (`ex-10`). Their platform metrics need no log setting.
+pub const ARG_AI_ACCOUNTS_KQL: &str = "\
+resources \
+| where type =~ 'microsoft.cognitiveservices/accounts' and kind in~ ('OpenAI', 'AIServices') \
+| project id, subscriptionId, created = tostring(properties.dateCreated) \
+| order by id asc";
+
 /// LA: last 10 minutes of Activity Log (fast lane), request bodies reduced to whitelisted scalars.
 /// Pre-filtered server-side to the operations the `al-*` / `ex-03` / `pq-02` rules consume
 /// (`MANDATORY_ACTIVITY_LOG_OPERATIONS` / `_SUFFIXES`; a unit test asserts the lists match) so
@@ -197,10 +204,10 @@ securityresources \
 /// land in more than one workspace; `TenantId` is the source workspace customerId.
 ///
 /// Azure keeps the request body on the record that opens an operation, so the final records are
-/// joined to it. The opening record may be older than the ten minutes under evaluation.
+/// joined to it. The opening record may have arrived in an earlier window.
 pub const LA_AZURE_ACTIVITY_10M_KQL: &str = "\
 let Opened = AzureActivity \
-| where TimeGenerated > ago(1h) \
+| where TimeGenerated > __FROM__ \
 | where ActivityStatusValue startswith 'Start' or ActivityStatusValue startswith 'Accept' \
 | extend OpenedBody = tostring(Properties_d.requestbody) \
 | where isnotempty(OpenedBody) \
@@ -208,7 +215,7 @@ let Opened = AzureActivity \
     by CorrelationId, OperationKey = tolower(OperationNameValue), ResourceKey = tolower(_ResourceId) \
 | project-away TimeGenerated; \
 AzureActivity \
-| where TimeGenerated > ago(10m) \
+| where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ \
 | where ActivityStatusValue !in~ ('Start', 'Started', 'Accept', 'Accepted') \
 | where OperationNameValue in~ (\
 'microsoft.web/sites/publishxml/action', 'microsoft.web/sites/slots/publishxml/action', \
@@ -323,7 +330,7 @@ AzureActivity \
     DeploymentModel = tostring(Req.properties.model.name), \
     DeploymentCapacity = tostring(Req.sku.capacity), \
     DeploymentSku = tostring(Req.sku.name), \
-    PublicNetworkAccess = tostring(Req.properties.publicNetworkAccess), \
+    PublicNetworkAccess = coalesce(tostring(Req.properties.publicNetworkAccess), tostring(Req.properties.network.publicNetworkAccess)), \
     NetworkAclDefaultAction = tostring(Req.properties.networkAcls.defaultAction), \
     AllowSharedKeyAccess = tostring(Req.properties.allowSharedKeyAccess), \
     NsgSourcePrefix = tostring(Req.properties.sourceAddressPrefix), \
@@ -355,7 +362,7 @@ AzureActivity \
 /// Request-body projection shared with the direct ARM reader: `(column, JSON pointer)` for every
 /// body value [`LA_AZURE_ACTIVITY_10M_KQL`] projects (a unit test keeps the two equal). A column may
 /// repeat when resource providers use different paths; real bodies carry only one of them.
-pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 35] = [
+pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 36] = [
     ("Location", "/location"),
     ("RoleDefinitionId", "/properties/roleDefinitionId"),
     ("PrincipalId", "/properties/principalId"),
@@ -365,6 +372,7 @@ pub const ACTIVITY_REQUEST_COLUMNS: [(&str, &str); 35] = [
     ("DeploymentCapacity", "/sku/capacity"),
     ("DeploymentSku", "/sku/name"),
     ("PublicNetworkAccess", "/properties/publicNetworkAccess"),
+    ("PublicNetworkAccess", "/properties/network/publicNetworkAccess"),
     ("NetworkAclDefaultAction", "/properties/networkAcls/defaultAction"),
     ("AllowSharedKeyAccess", "/properties/allowSharedKeyAccess"),
     ("NsgSourcePrefix", "/properties/sourceAddressPrefix"),
@@ -419,6 +427,10 @@ fn request_scalars_from_row(r: &Value, operation: &str) -> BTreeMap<String, Stri
     if s(r, "HasRequestBody") == "true" && engine::needs_request_body_marker(operation) {
         out.insert(String::from(engine::REQ_BODY_PRESENT), String::from("true"));
     }
+    let digest = s(r, super::resource_settings::DIGEST_COLUMN);
+    if !digest.is_empty() {
+        out.insert(String::from(engine::REQ_SETTINGS_DIGEST), digest);
+    }
     // Scale sets carry the VM size in `sku.name`; elsewhere `sku.name` means something different.
     if operation
         .trim()
@@ -441,57 +453,93 @@ AzureActivity \
 
 /// LA: App Service SCM/FTP publishing audit (pq-03 ① deployments).
 pub const LA_APP_SERVICE_AUDIT_10M_KQL: &str = "\
-AppServiceAuditLogs \
-| where TimeGenerated > ago(10m) \
+union isfuzzy=true (datatable(TimeGenerated:datetime, _ResourceId:string, User:string, UserAddress:string, Protocol:string, OperationName:string)[]), \
+  (AppServiceAuditLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__) \
 | project TimeGenerated, ResourceId = tostring(_ResourceId), User, UserAddress, Protocol, OperationName \
 | take 2000";
 
 /// LA: user sign-ins (`ex-01`, `ex-02`).
 ///
-/// Token refreshes make non-interactive rows far more frequent, so only risky successes are read, the
-/// newest per user, address, and risk level. Their authentication requirement is left out on purpose:
+/// Token refreshes make non-interactive rows far more frequent, so only two sorts are read: every
+/// sign-in that sent the password directly (ROPC), and risky successes, the newest per user, address,
+/// and risk level. Their authentication requirement is left out on purpose:
 /// a refresh reports a single factor even when the session began with MFA. `Location` of that table
 /// is the region of the emitting resource, so the country comes from `LocationDetails`.
+///
+/// `EarlierSignIn` rows are successes of the last twelve hours of a user who now signs in from another
+/// place. Without them a trip that is impossible to make would show only its second half.
 pub const LA_SIGNIN_15M_KQL: &str = "\
+let SignIns = union isfuzzy=true \
+  (datatable(TimeGenerated:datetime, Id:string, UserPrincipalName:string, UserId:string, IPAddress:string, ResultType:string, \
+     ConditionalAccessStatus:string, RiskState:string, RiskLevelDuringSignIn:string, RiskDetail:string, \
+     Location:string, UserAgent:string, ClientAppUsed:string, AppDisplayName:string, \
+     AuthenticationRequirement:string, AuthenticationProtocol:string, AppId:string, ResourceDisplayName:string, RiskEventTypes_V2:string, \
+     LocationDetails:dynamic, DeviceDetail:dynamic, Ing:datetime)[]), \
+  (SigninLogs | where TimeGenerated > __FROM__ | extend Ing = ingestion_time()) \
+| extend Place = strcat(Location, '/', tostring(LocationDetails.state)), \
+    Latitude = todouble(LocationDetails.geoCoordinates.latitude), \
+    Longitude = todouble(LocationDetails.geoCoordinates.longitude), \
+    DeviceId = tostring(DeviceDetail.deviceId); \
+let Fresh = SignIns | where Ing > __SINCE__ and Ing <= __UNTIL__; \
+let Earlier = SignIns \
+  | where Ing <= __SINCE__ and TimeGenerated > __SINCE__ - 12h and ResultType == '0' \
+  | where UserPrincipalName in ((Fresh | where ResultType == '0' | distinct UserPrincipalName)) \
+  | summarize arg_max(TimeGenerated, *) by UserPrincipalName, Place, Hour = bin(TimeGenerated, 1h); \
+let Travelled = union (Fresh | where ResultType == '0'), Earlier \
+  | summarize Places = dcount(Place) by UserPrincipalName | where Places > 1; \
 union isfuzzy=true \
-  (SigninLogs \
-     | where TimeGenerated > ago(15m) \
-     | project TimeGenerated, Id, UserPrincipalName, IPAddress, ResultType, ConditionalAccessStatus, \
+  (Fresh \
+     | project TimeGenerated, Id, UserPrincipalName, UserId, IPAddress, ResultType, ConditionalAccessStatus, \
          RiskState, RiskLevelDuringSignIn, RiskDetail, Location, UserAgent, ClientAppUsed, \
-         AppDisplayName, AuthenticationRequirement, AppId, ResourceDisplayName), \
+         AppDisplayName, AuthenticationRequirement, AuthenticationProtocol, AppId, ResourceDisplayName, RiskEventTypes_V2, \
+         Latitude, Longitude, DeviceId, EarlierSignIn = false), \
+  (Earlier | where UserPrincipalName in ((Travelled | project UserPrincipalName)) \
+     | project TimeGenerated, Id, UserPrincipalName, UserId, IPAddress, ResultType, Location, \
+         Latitude, Longitude, DeviceId, EarlierSignIn = true), \
   (AADNonInteractiveUserSignInLogs \
-     | where TimeGenerated > ago(15m) and ResultType == '0' \
+     | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ and ResultType == '0' \
+         and AuthenticationProtocol !~ 'ropc' \
          and (RiskLevelDuringSignIn in~ ('medium', 'high') or RiskState in~ ('atRisk', 'confirmedCompromised')) \
-     | summarize arg_max(TimeGenerated, Id, ResultType, RiskState, RiskDetail, LocationDetails, AppDisplayName, AppId) \
+     | summarize arg_max(TimeGenerated, Id, UserId, ResultType, RiskState, RiskDetail, LocationDetails, AppDisplayName, AppId) \
          by UserPrincipalName, IPAddress, RiskLevelDuringSignIn \
-     | project TimeGenerated, Id, UserPrincipalName, IPAddress, ResultType, \
+     | project TimeGenerated, Id, UserPrincipalName, UserId, IPAddress, ResultType, \
          RiskState, RiskLevelDuringSignIn, RiskDetail, \
-         Location = tostring(parse_json(tostring(LocationDetails)).countryOrRegion), AppDisplayName, AppId) \
+         Location = tostring(parse_json(tostring(LocationDetails)).countryOrRegion), AppDisplayName, AppId, \
+         EarlierSignIn = false), \
+  (AADNonInteractiveUserSignInLogs \
+     | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ \
+         and AuthenticationProtocol =~ 'ropc' \
+     | project TimeGenerated, Id, UserPrincipalName, UserId, IPAddress, ResultType, ConditionalAccessStatus, \
+         RiskState, RiskLevelDuringSignIn, RiskDetail, AuthenticationProtocol, UserAgent, ClientAppUsed, \
+         Location = tostring(parse_json(tostring(LocationDetails)).countryOrRegion), AppDisplayName, AppId, \
+         ResourceDisplayName, EarlierSignIn = false) \
 | take 5000";
 
 pub const LA_RISK_EVENTS_15M_KQL: &str = "\
-AADUserRiskEvents \
-| where TimeGenerated > ago(15m) \
+union isfuzzy=true (datatable(TimeGenerated:datetime, UserPrincipalName:string, IpAddress:string, RiskEventType:string, RiskLevel:string, RiskState:string)[]), \
+  (AADUserRiskEvents | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__) \
 | project TimeGenerated, UserPrincipalName, IpAddress, RiskEventType, RiskLevel, RiskState \
 | take 5000";
 
+/// Service principals and managed identities (`ex-08`). Only successes: a stranger's failed attempts
+/// must not make their address a known one.
 pub const LA_SP_SIGNIN_15M_KQL: &str = "\
-union isfuzzy=true \
-  (AADServicePrincipalSignInLogs | extend IsMi = false), \
-  (AADManagedIdentitySignInLogs | extend IsMi = true) \
-| where TimeGenerated > ago(15m) \
-| project TimeGenerated, ServicePrincipalId, IPAddress, ResourceDisplayName, IsMi \
+union isfuzzy=true (datatable(TimeGenerated:datetime, ServicePrincipalId:string, IPAddress:string, ResourceDisplayName:string, ResultType:string, FederatedCredentialId:string, IsMi:bool)[]), \
+  (AADServicePrincipalSignInLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | extend IsMi = false), \
+  (AADManagedIdentitySignInLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | extend IsMi = true) \
+| where ResultType == '0' \
+| summarize TimeGenerated = max(TimeGenerated) by ServicePrincipalId, IPAddress, ResourceDisplayName, FederatedCredentialId, IsMi \
 | take 5000";
 
 pub const LA_AUDIT_15M_KQL: &str = "\
-AuditLogs \
-| where TimeGenerated > ago(15m) \
+union isfuzzy=true (datatable(TimeGenerated:datetime, OperationName:string, Result:string, ResultReason:string, InitiatedBy:dynamic, TargetResources:dynamic)[]), \
+  (AuditLogs | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__) \
 | where OperationName has_any ('conditional access', 'service principal', 'application', 'consent', 'owner') \
     or OperationName contains 'member to role' or OperationName contains 'registered security info' \
     or OperationName contains 'updated security info' or OperationName contains 'domain authentication' \
     or OperationName contains 'federation settings' or OperationName contains 'cross-tenant' \
     or OperationName contains 'federated identity credential' or OperationName contains 'delegated permission grant' \
-| extend IsDirectoryChange = OperationName contains 'member to role' or OperationName contains 'security info' \
+| extend IsDirectoryChange = OperationName contains 'member to role' or OperationName contains 'security info' or OperationName contains 'certificates and secrets' \
 | project TimeGenerated, OperationName, Result, \
     Actor = coalesce(tostring(InitiatedBy.user.userPrincipalName), tostring(InitiatedBy.app.displayName), tostring(InitiatedBy.app.servicePrincipalId)), \
     ActorIp = tostring(InitiatedBy.user.ipAddress), \
@@ -502,59 +550,76 @@ AuditLogs \
 
 /// LA: Key Vault reads (`ex-09`) from the shared `AzureDiagnostics` table and from the
 /// resource-specific `AZKVAuditLogs`; a vault writes to one of them, as its diagnostic setting says.
+///
+/// `Reads` is the busiest of overlapping 15 minute windows, one every five minutes, so a burst that
+/// crosses a quarter of an hour is counted as one.
 pub const LA_KEYVAULT_15M_KQL: &str = "\
-union isfuzzy=true \
+union isfuzzy=true (datatable(TimeGenerated:datetime, _ResourceId:string, SubscriptionId:string, OperationName:string, Upn:string, AppId:string, CallerOid:string, CallerIp:string, Ing:datetime)[]), \
   (AzureDiagnostics \
-     | where TimeGenerated > ago(15m) and ResourceProvider == 'MICROSOFT.KEYVAULT' \
-     | extend Upn = tostring(column_ifexists('identity_claim_upn_s', '')), \
+     | where TimeGenerated > __BINS__ and ResourceProvider == 'MICROSOFT.KEYVAULT' \
+     | extend Ing = ingestion_time(), Upn = tostring(column_ifexists('identity_claim_upn_s', '')), \
          AppId = tostring(column_ifexists('identity_claim_appid_g', '')), \
          CallerOid = coalesce(tostring(column_ifexists('identity_claim_oid_g', '')), \
              tostring(column_ifexists('identity_claim_http_schemas_microsoft_com_identity_claims_objectidentifier_g', ''))), \
          CallerIp = tostring(column_ifexists('CallerIPAddress', '')) \
-     | project TimeGenerated, _ResourceId, SubscriptionId, OperationName, Upn, AppId, CallerOid, CallerIp), \
+     | project TimeGenerated, _ResourceId, SubscriptionId, OperationName, Upn, AppId, CallerOid, CallerIp, Ing), \
   (AZKVAuditLogs \
-     | where TimeGenerated > ago(15m) \
-     | extend Claim = parse_json(tostring(Identity)).claim \
+     | where TimeGenerated > __BINS__ \
+     | extend Ing = ingestion_time(), Claim = parse_json(tostring(Identity)).claim \
      | project TimeGenerated, _ResourceId, SubscriptionId = tostring(split(_ResourceId, '/')[2]), OperationName, \
          Upn = tostring(Claim['http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn']), \
          AppId = tostring(Claim.appid), \
          CallerOid = tostring(Claim['http://schemas.microsoft.com/identity/claims/objectidentifier']), \
-         CallerIp = CallerIpAddress) \
+         CallerIp = CallerIpAddress, Ing) \
 | where OperationName in~ ('SecretGet', 'SecretList', 'SecretBackup', 'KeyGet', 'KeyList', 'KeyBackup', \
     'KeySign', 'KeyDecrypt', 'KeyUnwrap', 'CertificateGet', 'CertificateList') \
 | extend Caller = coalesce(Upn, AppId, CallerOid) \
-| summarize Reads = count(), LastTime = max(TimeGenerated) \
-    by ResourceId = tostring(_ResourceId), SubscriptionId, Caller, CallerOid, CallerIp, OperationName \
+| summarize Reads = count(), LastTime = max(TimeGenerated), Newest = max(Ing) \
+    by ResourceId = tostring(_ResourceId), SubscriptionId, Caller, CallerOid, CallerIp, OperationName, Slot = bin(TimeGenerated, 5m) \
+| mv-expand WindowStart = range(Slot - 10m, Slot, 5m) to typeof(datetime) \
+| summarize Reads = sum(Reads), LastTime = max(LastTime), Newest = max(Newest) \
+    by ResourceId, SubscriptionId, Caller, CallerOid, CallerIp, OperationName, WindowStart \
+| where Newest > __SINCE__ and Newest <= __UNTIL__ \
+| summarize arg_max(Reads, LastTime) by ResourceId, SubscriptionId, Caller, CallerOid, CallerIp, OperationName \
 | take 5000";
 
 pub const LA_AOAI_15M_KQL: &str = "\
-AzureDiagnostics \
-| where TimeGenerated > ago(15m) and ResourceProvider == 'MICROSOFT.COGNITIVESERVICES' \
-| where Category == 'RequestResponse' \
-| extend Caller = coalesce(tostring(column_ifexists('identity_claim_oid_g', '')), \
-    tostring(column_ifexists('identity_claim_appid_g', ''))) \
+let Calls = union isfuzzy=true \
+  (datatable(TimeGenerated:datetime, _ResourceId:string, SubscriptionId:string, CallerIPAddress:string, \
+     Caller:string, ResultSignature:string, Ing:datetime)[]), \
+  (AzureDiagnostics \
+     | where TimeGenerated > __BINS__ and ResourceProvider == 'MICROSOFT.COGNITIVESERVICES' \
+         and Category == 'RequestResponse' \
+     | extend Ing = ingestion_time(), Caller = coalesce(tostring(column_ifexists('identity_claim_oid_g', '')), \
+         tostring(column_ifexists('identity_claim_appid_g', ''))) \
+     | project TimeGenerated, _ResourceId, SubscriptionId, CallerIPAddress, Caller, \
+         ResultSignature = tostring(ResultSignature), Ing) \
 | summarize Requests = count(), E401 = countif(ResultSignature == '401'), \
-    E429 = countif(ResultSignature == '429'), LastTime = max(TimeGenerated) \
-    by ResourceId = tostring(_ResourceId), SubscriptionId, CallerIp = CallerIPAddress, Caller \
+    E429 = countif(ResultSignature == '429'), LastTime = max(TimeGenerated), Newest = max(Ing) \
+    by ResourceId = tostring(_ResourceId), SubscriptionId, CallerIp = CallerIPAddress, Caller, WindowStart = bin(TimeGenerated, 15m); \
+let Touched = Calls | summarize Newest = max(Newest) by ResourceId, WindowStart \
+| where Newest > __SINCE__ and Newest <= __UNTIL__ | project ResourceId, WindowStart; \
+Calls | join kind=inner Touched on ResourceId, WindowStart \
+| project ResourceId, SubscriptionId, CallerIp, Caller, WindowStart, Requests, E401, E429, LastTime \
 | take 5000";
 
 pub const LA_EGRESS_15M_KQL: &str = "\
-union isfuzzy=true \
-  (AZFWApplicationRule | where TimeGenerated > ago(15m) | where Action =~ 'Allow' \
+union isfuzzy=true (datatable(LastTime:datetime, Source:string, Destination:string, ResourceId:string, Bytes:long, Telemetry:string)[]), \
+  (AZFWApplicationRule | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where Action =~ 'Allow' \
      | summarize LastTime = max(TimeGenerated) by Source = SourceIp, Destination = tostring(Fqdn), ResourceId = tostring(_ResourceId) \
      | extend Bytes = 0, Telemetry = 'azure_firewall'), \
-  (AZFWNetworkRule | where TimeGenerated > ago(15m) | where Action =~ 'Allow' \
+  (AZFWNetworkRule | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where Action =~ 'Allow' \
      | summarize LastTime = max(TimeGenerated) by Source = SourceIp, Destination = DestinationIp, ResourceId = tostring(_ResourceId) \
      | extend Bytes = 0, Telemetry = 'azure_firewall'), \
-  (NTANetAnalytics | where TimeGenerated > ago(15m) | where FlowDirection == 'O' and FlowType has 'External' \
+  (NTANetAnalytics | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where FlowDirection == 'O' and FlowType has 'External' \
      | summarize Bytes = sum(BytesSrcToDest), LastTime = max(TimeGenerated) by Source = SrcIp, Destination = DestIp, ResourceId = tostring(TargetResourceId) \
      | extend Telemetry = 'vnet_flow_log') \
 | take 5000";
 
 pub const LA_APPSVC_HTTP_15M_KQL: &str = "\
-AppServiceHTTPLogs \
-| where TimeGenerated > ago(15m) \
-| summarize Count = count() by ResourceId = tostring(_ResourceId) \
+union isfuzzy=true (datatable(TimeGenerated:datetime, _ResourceId:string)[]), \
+  (AppServiceHTTPLogs | where TimeGenerated >= __BINS__) \
+| summarize Count = count() by ResourceId = tostring(_ResourceId), WindowStart = bin(TimeGenerated, 15m) \
 | take 5000";
 
 /// Builds the 24h row-count health query for the policy's required tables (identifiers validated).
@@ -597,17 +662,20 @@ pub fn la_query_row_cap(kql: &str) -> usize {
 pub fn la_source_affected_controls(source: &str) -> &'static [&'static str] {
     match source {
         "la_azure_activity_10m" => engine::AZURE_ACTIVITY_DEPENDENT_CONTROLS,
-        "la_app_service_audit_10m" => &["fdai.mon.pq-03"],
-        "la_appsvc_http_15m" => &["fdai.mon.pq-01"],
-        "la_signin_15m" => &["fdai.mon.ex-01", "fdai.mon.ex-02"],
-        "la_risk_events_15m" => &["fdai.mon.ex-01"],
-        "la_sp_signin_15m" => &["fdai.mon.ex-08"],
-        "la_audit_15m" => &[
+        "la_app_service_audit_10m" | "arm_appsettings_list" | "arm_basic_auth_policy" => &["fdai.mon.pq-03"],
+        "la_appsvc_http_15m" | "metrics_app_service" => &["fdai.mon.pq-01"],
+        "arg_sites" | "arg_basic_auth" | "arg_subnets" | "arg_nsg_sql_fw" | "arg_public_ips" | "arg_paas_public"
+        | "arg_sql_servers" | "arm_sql_firewall_rules" => &["fdai.mon.pq-02"],
+        "arg_defender_pricings" => &["fdai.mon.ex-11"],
+        "la_signin_15m" | "graph_interactive" | "graph_interactive_v1" => &["fdai.mon.ex-01", "fdai.mon.ex-02"],
+        "la_risk_events_15m" | "graph_automatic" => &["fdai.mon.ex-01"],
+        "la_sp_signin_15m" | "graph_service_principal" | "graph_managed_identity" => &["fdai.mon.ex-08"],
+        "la_audit_15m" | "graph_directory_changes" => &[
             "fdai.mon.ex-02", "fdai.mon.ex-07", "fdai.mon.ex-13", "fdai.mon.ex-14",
             "fdai.mon.ex-15",
         ],
         "la_keyvault_15m" => &["fdai.mon.ex-09"],
-        "la_aoai_15m" => &["fdai.mon.ex-10"],
+        "la_aoai_15m" | "metrics_ai_accounts" | "arg_ai_accounts" => &["fdai.mon.ex-10"],
         "la_egress_15m" => &["fdai.mon.ex-04"],
         _ => &[],
     }
@@ -852,10 +920,7 @@ pub fn last_complete_quarter_window(now_ms: i64) -> (i64, i64) {
 }
 
 fn is_internet_open_prefix(prefix: &str) -> bool {
-    matches!(
-        prefix.trim().to_ascii_lowercase().as_str(),
-        "*" | "any" | "internet" | "0.0.0.0/0" | "0.0.0.0" | "::/0"
-    )
+    engine::is_internet_open_nsg_prefix(prefix)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -890,6 +955,7 @@ pub fn build_arg_security_snapshots(
             (
                 s.clone(),
                 ArgSecuritySnapshot {
+                    paas_query: super::arg_and_kudu::PAAS_QUERY_GENERATION,
                     subscription_id: s,
                     ..ArgSecuritySnapshot::default()
                 },
@@ -905,6 +971,7 @@ pub fn build_arg_security_snapshots(
             return None;
         }
         out.entry(sub.clone()).or_insert_with(|| ArgSecuritySnapshot {
+            paas_query: super::arg_and_kudu::PAAS_QUERY_GENERATION,
             subscription_id: sub.clone(),
             ..ArgSecuritySnapshot::default()
         });
@@ -1225,14 +1292,21 @@ pub fn map_signin_rows(rows: &[Value], now_ms: i64) -> Vec<EntraSignInRecord> {
             ip_address: s(r, "IPAddress"),
             error_code: s(r, "ResultType").parse::<i64>().ok(),
             conditional_access_status: s(r, "ConditionalAccessStatus"),
-            risk_state: s(r, "RiskState"),
-            risk_level_during_signin: s(r, "RiskLevelDuringSignIn"),
+            // The detector compares lowercase names, Entra writes `atRisk`.
+            risk_state: s(r, "RiskState").to_ascii_lowercase(),
+            risk_level_during_signin: s(r, "RiskLevelDuringSignIn").to_ascii_lowercase(),
+            risk_event_types: parse_risk_event_tokens_str(&s(r, "RiskEventTypes_V2")),
+            latitude: r.get("Latitude").and_then(Value::as_f64),
+            longitude: r.get("Longitude").and_then(Value::as_f64),
+            device_id: s(r, "DeviceId"),
+            context_only: opt_bool(r, "EarlierSignIn").unwrap_or(false),
             risk_detail: s(r, "RiskDetail"),
             country_or_region: s(r, "Location"),
             user_agent: s(r, "UserAgent"),
             client_app_used: s(r, "ClientAppUsed"),
             app_display_name: s(r, "AppDisplayName"),
             authentication_requirement: s(r, "AuthenticationRequirement"),
+            authentication_protocol: s(r, "AuthenticationProtocol").to_ascii_lowercase(),
             app_id: s(r, "AppId"),
             resource_display_name: s(r, "ResourceDisplayName"),
             ..EntraSignInRecord::default()
@@ -1265,8 +1339,32 @@ pub fn map_sp_signin_rows(rows: &[Value], now_ms: i64) -> Vec<SpSignInSample> {
             resource_name: s(r, "ResourceDisplayName"),
             baseline_sample_days: 0,
             is_managed_identity: opt_bool(r, "IsMi").unwrap_or(false),
+            federated_credential_id: s(r, "FederatedCredentialId"),
+            ..SpSignInSample::default()
         })
         .collect()
+}
+
+/// Whether an application record lists its keys and none is new. `false` when that cannot be told.
+fn no_key_added(targets: &str) -> bool {
+    let targets: Vec<Value> = fdai_http_runtime::serde_json::from_str(targets).unwrap_or_default();
+    let Some(keys) = targets
+        .iter()
+        .filter_map(|t| t.get("modifiedProperties").and_then(Value::as_array))
+        .flatten()
+        .find(|p| s(p, "displayName").eq_ignore_ascii_case("KeyDescription"))
+    else {
+        return false;
+    };
+    let list = |field: &str| fdai_http_runtime::serde_json::from_str::<Vec<String>>(&s(keys, field)).ok();
+    let id = |key: &str| key.split("KeyIdentifier=").nth(1).and_then(|r| r.split(',').next()).map(String::from);
+    match (list("oldValue"), list("newValue")) {
+        (Some(old), Some(new)) => {
+            let known: BTreeSet<Option<String>> = old.iter().map(|k| id(k)).collect();
+            new.iter().all(|k| id(k).is_some() && known.contains(&id(k)))
+        }
+        _ => false,
+    }
 }
 
 /// `AuditLogs` rows -> (CA policy events, SP credential/owner/consent events).
@@ -1298,6 +1396,7 @@ pub fn map_audit_rows(
                 target_sp_id: s(r, "TargetId"),
                 operation: op,
                 result_status: s(r, "Result"),
+                no_key_added: op_lc.contains("certificates and secrets") && no_key_added(&s(r, "Targets")),
             });
         }
     }
@@ -1393,15 +1492,16 @@ pub fn map_keyvault_rows(rows: &[Value], now_ms: i64) -> Vec<KeyVaultAccessSampl
         .collect()
 }
 
-/// AOAI rows -> (per-resource usage samples with request/error totals, per-caller identity
+/// AOAI rows -> (usage per resource and quarter with request/error totals, per-caller identity
 /// samples with zero usage for new-IP / new-caller checks).
 #[must_use]
 pub fn map_aoai_rows(
     rows: &[Value],
     now_ms: i64,
 ) -> (Vec<AoaiUsageWindowSample>, Vec<AoaiUsageWindowSample>) {
-    let mut per_resource: BTreeMap<String, AoaiUsageWindowSample> = BTreeMap::new();
-    let mut per_caller = Vec::new();
+    let quarter = super::baselines::QUARTER_HOUR_MS;
+    let mut per_quarter: BTreeMap<(String, i64), AoaiUsageWindowSample> = BTreeMap::new();
+    let mut per_caller: BTreeMap<(String, String, String), AoaiUsageWindowSample> = BTreeMap::new();
     for r in rows {
         let rid = s(r, "ResourceId");
         if rid.is_empty() {
@@ -1411,27 +1511,29 @@ pub fn map_aoai_rows(
         if sub.is_empty() {
             sub = subscription_from_resource_id(&rid);
         }
-        let t = ts(r, "LastTime", now_ms);
-        let agg = per_resource.entry(lc_id(&rid)).or_insert_with(|| AoaiUsageWindowSample {
-            timestamp_ms: t,
+        let last = ts(r, "LastTime", now_ms);
+        let start = ts(r, "WindowStart", last).div_euclid(quarter) * quarter;
+        let agg = per_quarter.entry((lc_id(&rid), start)).or_insert_with(|| AoaiUsageWindowSample {
+            timestamp_ms: start,
             resource_id: rid.clone(),
             subscription_id: sub.clone(),
             ..AoaiUsageWindowSample::default()
         });
-        agg.timestamp_ms = agg.timestamp_ms.max(t);
         agg.total_requests = agg.total_requests.saturating_add(u(r, "Requests"));
         agg.http_401_count = agg.http_401_count.saturating_add(u(r, "E401"));
         agg.http_429_count = agg.http_429_count.saturating_add(u(r, "E429"));
-        per_caller.push(AoaiUsageWindowSample {
-            timestamp_ms: t,
+        let (ip, caller) = (s(r, "CallerIp"), s(r, "Caller"));
+        let sample = per_caller.entry((lc_id(&rid), ip.clone(), caller.clone())).or_insert_with(|| AoaiUsageWindowSample {
+            timestamp_ms: last,
             resource_id: rid,
             subscription_id: sub,
-            caller_ip: s(r, "CallerIp"),
-            caller_identity: s(r, "Caller"),
+            caller_ip: ip,
+            caller_identity: caller,
             ..AoaiUsageWindowSample::default()
         });
+        sample.timestamp_ms = sample.timestamp_ms.max(last);
     }
-    (per_resource.into_values().collect(), per_caller)
+    (per_quarter.into_values().collect(), per_caller.into_values().collect())
 }
 
 #[must_use]
@@ -1517,35 +1619,71 @@ pub fn build_metrics_path(resource_id: &str, metric_names: &str, start_ms: i64, 
     )
 }
 
-/// Parses Metrics API response into `metric_name -> value` (sum of `total`, else last `average`).
+/// Metrics path of the refused calls (401 and 429) of an AI account.
 #[must_use]
-pub fn parse_metrics_totals(resp: &Value) -> BTreeMap<String, f64> {
-    let mut out = BTreeMap::new();
-    for m in resp.get("value").and_then(Value::as_array).into_iter().flatten() {
-        let name = m
-            .pointer("/name/value")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_string();
-        if name.is_empty() {
-            continue;
-        }
-        let mut total = 0.0_f64;
-        let mut any_total = false;
-        let mut last_avg = None;
-        for series in m.get("timeseries").and_then(Value::as_array).into_iter().flatten() {
-            for point in series.get("data").and_then(Value::as_array).into_iter().flatten() {
-                if let Some(t) = point.get("total").and_then(Value::as_f64) {
-                    total += t;
-                    any_total = true;
-                }
-                if let Some(a) = point.get("average").and_then(Value::as_f64) {
-                    last_avg = Some(a);
+pub fn build_ai_refusals_path(resource_id: &str, start_ms: i64, end_ms: i64) -> String {
+    format!(
+        "{}&$filter=StatusCode%20eq%20'401'%20or%20StatusCode%20eq%20'429'",
+        build_metrics_path(resource_id, "ModelRequests", start_ms, end_ms)
+    )
+}
+
+/// Refused calls per quarter of an hour: `quarter start -> (401, 429)`.
+#[must_use]
+pub fn parse_ai_refusals(resp: &Value) -> BTreeMap<i64, (u64, u64)> {
+    let mut out: BTreeMap<i64, (u64, u64)> = BTreeMap::new();
+    for metric in resp.get("value").and_then(Value::as_array).into_iter().flatten() {
+        for series in metric.get("timeseries").and_then(Value::as_array).into_iter().flatten() {
+            let code = series.pointer("/metadatavalues/0/value").and_then(Value::as_str).unwrap_or("");
+            let one = json!({"value": [{"name": {"value": "n"}, "timeseries": [series]}]});
+            for (at, values) in parse_metric_series(&one, 0) {
+                let count = values.get("n").copied().unwrap_or(0.0).round() as u64;
+                let entry = out.entry(at).or_default();
+                match code {
+                    "401" => entry.0 = entry.0.saturating_add(count),
+                    "429" => entry.1 = entry.1.saturating_add(count),
+                    _ => {}
                 }
             }
         }
-        let v = if any_total { total } else { last_avg.unwrap_or(0.0) };
-        out.insert(name, v.max(0.0));
+    }
+    out
+}
+
+/// Metric values per quarter of an hour: `quarter start -> metric name -> value`.
+pub type MetricSeries = BTreeMap<i64, BTreeMap<String, f64>>;
+
+/// Parses a Metrics API response (sum of `total`, else last `average`, per quarter). Points without a
+/// usable time belong to `fallback_quarter_ms`.
+#[must_use]
+pub fn parse_metric_series(resp: &Value, fallback_quarter_ms: i64) -> MetricSeries {
+    let quarter = super::baselines::QUARTER_HOUR_MS;
+    let mut out = MetricSeries::new();
+    for m in resp.get("value").and_then(Value::as_array).into_iter().flatten() {
+        let name = m.pointer("/name/value").and_then(Value::as_str).unwrap_or("").to_string();
+        if name.is_empty() {
+            continue;
+        }
+        let mut totals: BTreeMap<i64, f64> = BTreeMap::new();
+        let mut averages: BTreeMap<i64, f64> = BTreeMap::new();
+        for series in m.get("timeseries").and_then(Value::as_array).into_iter().flatten() {
+            for point in series.get("data").and_then(Value::as_array).into_iter().flatten() {
+                let at = point
+                    .get("timeStamp")
+                    .and_then(Value::as_str)
+                    .and_then(crate::subscription_shield_collector::parse_iso8601_utc_ms)
+                    .map_or(fallback_quarter_ms, |ms| ms.div_euclid(quarter) * quarter);
+                if let Some(v) = point.get("total").and_then(Value::as_f64) {
+                    *totals.entry(at).or_insert(0.0) += v;
+                }
+                if let Some(v) = point.get("average").and_then(Value::as_f64) {
+                    averages.insert(at, v);
+                }
+            }
+        }
+        for (at, v) in averages.into_iter().chain(totals) {
+            out.entry(at).or_default().insert(name.clone(), v.max(0.0));
+        }
     }
     out
 }
@@ -1632,11 +1770,17 @@ pub fn build_app_inventory(rows: &[Value]) -> Vec<AppInventoryEntry> {
 
 /// Parses the `Count` per resource from `LA_APPSVC_HTTP_15M_KQL` rows.
 #[must_use]
-pub fn map_http_log_counts(rows: &[Value]) -> BTreeMap<String, u64> {
-    rows.iter()
-        .map(|r| (lc_id(&s(r, "ResourceId")), u(r, "Count")))
-        .filter(|(k, _)| !k.is_empty())
-        .collect()
+pub fn map_http_log_counts(rows: &[Value], fallback_quarter_ms: i64) -> BTreeMap<(String, i64), u64> {
+    let mut out = BTreeMap::new();
+    for r in rows {
+        let app = lc_id(&s(r, "ResourceId"));
+        if !app.is_empty() {
+            // One app can log to more than one workspace.
+            let count = out.entry((app, ts(r, "WindowStart", fallback_quarter_ms))).or_insert(0_u64);
+            *count = (*count).max(u(r, "Count"));
+        }
+    }
+    out
 }
 
 /// Kudu VFS listing entry -> metadata-only (`path`/`name`, `mtime`, `size`) row; never bodies.
