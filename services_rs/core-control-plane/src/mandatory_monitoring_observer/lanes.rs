@@ -1001,6 +1001,7 @@ impl MandatoryMonitoringObserverState {
         let mut arm_events = map_activity_rows_to_arm_events(&activity_rows, now_ms);
         dedupe_arm_events(&mut arm_events);
         self.read_missing_settings(src, &run, &mut arm_events).await;
+        self.read_creation_times(src, &run, &mut arm_events).await;
 
         // G6: resource -> (caller, ip) join from the current pull + rolling 65m ARM ring.
         let ring: Vec<_> = self.rolling_arm_events.read().await.iter().cloned().collect();
