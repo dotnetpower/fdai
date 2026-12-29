@@ -9,7 +9,8 @@ single-operator production profile, attributed operator override promotion, and 
 administration in FDAI Console.
 
 > **Status (2026-12-27):** Mostly target design. The Rust runtime has only the multi-operator rule:
-> nobody approves their own request, and a change that nobody can undo needs two people. An owner can
+> nobody approves their own request, and a change that nobody can undo needs two people. A restart needs one
+> approver, and an owner can let the person who asked for the restart be that approver. An owner can
 > turn on real changes for each action type in the Console. The single-operator production profile,
 > the full-authority development profile, single-operator standing authorization, and policy
 > administration through revisions existed in Python and have no Rust version. Terraform refuses the

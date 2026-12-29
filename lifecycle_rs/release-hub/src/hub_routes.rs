@@ -8,9 +8,10 @@ use crate::hub_state::{
     MAX_STENCIL_BODY_BYTES, OCI_IMAGE_MANIFEST_MEDIA_TYPE, REQUEST_PRINCIPAL,
 };
 use crate::hub_downloads::build_downloads_routes;
+use crate::installation_reports::InstallationReports;
 use crate::hub_stencil_routes::{build_stencil_and_customer_routes, require_customer_grant};
 use fdai_http_runtime::axum::body::{to_bytes, Body};
-use fdai_http_runtime::axum::extract::{Path as AxPath, Request, State};
+use fdai_http_runtime::axum::extract::{Extension, Path as AxPath, RawQuery, Request, State};
 use fdai_http_runtime::axum::http::header::{self, HeaderName, HeaderValue};
 use fdai_http_runtime::axum::http::{HeaderMap, Method, StatusCode};
 use fdai_http_runtime::axum::response::Response;
@@ -460,7 +461,21 @@ async fn handle_catalog(State(st): State<Arc<ReleaseHubState>>, method: Method, 
     }
 }
 
-async fn handle_export(State(st): State<Arc<ReleaseHubState>>, method: Method, headers: HeaderMap) -> Response {
+async fn handle_export(
+    State(st): State<Arc<ReleaseHubState>>,
+    Extension(reports): Extension<Arc<InstallationReports>>,
+    method: Method,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    // An updater adds the state of its installation to the query. Such an answer must not come from a cache.
+    let cache_control = match query.as_deref().filter(|_| method == Method::GET) {
+        Some(query) => {
+            reports.note_status(query);
+            "no-store"
+        }
+        None => PUBLIC_CATALOG_CACHE_CONTROL,
+    };
     let guard = match st.data.read() {
         Ok(g) => g,
         Err(_) => return err_resp(&CatalogError::unavailable("Local storage is unavailable.")),
@@ -477,7 +492,7 @@ async fn handle_export(State(st): State<Arc<ReleaseHubState>>, method: Method, h
             Vec::new(),
             &[
                 ("etag", etag),
-                ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
+                ("cache-control", String::from(cache_control)),
                 ("vary", String::from("Accept-Encoding")),
             ],
             true,
@@ -491,7 +506,7 @@ async fn handle_export(State(st): State<Arc<ReleaseHubState>>, method: Method, h
         &headers,
         &[
             ("etag", etag),
-            ("cache-control", String::from(PUBLIC_CATALOG_CACHE_CONTROL)),
+            ("cache-control", String::from(cache_control)),
             ("x-fdai-export-signature", sig),
             ("x-fdai-export-key-id", st.key_id.clone()),
         ],
@@ -1183,7 +1198,8 @@ async fn handle_registry_images(State(st): State<Arc<ReleaseHubState>>) -> Respo
 }
 
 pub fn build_release_hub_router_with_state(state: Arc<ReleaseHubState>) -> Router {
-    let storage_routes = crate::storage_installations::routes(Arc::clone(&state));
+    let reports = Arc::new(InstallationReports::new(Arc::clone(&state)));
+    let storage_routes = crate::storage_installations::routes(Arc::clone(&state), Arc::clone(&reports));
     let signature_routes = crate::image_signatures::routes(Arc::clone(&state));
     Router::new()
         .route("/healthz", get(handle_healthz).head(handle_healthz))
@@ -1202,7 +1218,7 @@ pub fn build_release_hub_router_with_state(state: Arc<ReleaseHubState>) -> Route
         )
         .route("/v1/registry/images", get(handle_registry_images))
         .route("/v1/catalog", get(handle_catalog).head(handle_catalog))
-        .route("/v1/catalog/export", get(handle_export).head(handle_export))
+        .route("/v1/catalog/export", get(handle_export).head(handle_export).layer(Extension(reports)))
         .route("/v1/catalog/metadata", get(handle_metadata).head(handle_metadata))
         .route("/v1/catalog/public-key", get(handle_public_key).head(handle_public_key))
         .route("/v1/catalog/renew", post(handle_renew))

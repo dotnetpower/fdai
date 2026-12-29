@@ -2,21 +2,21 @@
 (() => {
   const byId = (id) => document.getElementById(id);
   const PANEL = "settings-diagnostics";
-  const VIEWS = ["status", "outbound", "log"];
+  const VIEWS = ["health", "status", "outbound", "log"];
   const parts = () => window.FdaiParts;
   const paths = () => window.fdaiOutboundPaths;
   const t = (ko, en) => parts().tx(ko, en);
   const words = (pair) => (pair ? t(pair.ko, pair.en) : "");
   const log = { status: "idle", lines: [], counts: [], services: [], more: false, stored: true, days: 7, error: null, run: 0 };
   const pick = { service: "", level: "", hours: 24, q: "" };
-  let view = "status";
+  let view = "health";
 
   /* ---------- Tabs ---------- */
 
   const onPanel = () => { const p = document.querySelector(`.panel-view[data-panel-id="${PANEL}"]`); return Boolean(p && !p.hidden); };
 
   function show(next, push) {
-    view = VIEWS.includes(next) ? next : "status";
+    view = VIEWS.includes(next) ? next : "health";
     document.querySelectorAll("#slDiagSubtabs [data-diag-view]").forEach((b) => {
       const on = b.getAttribute("data-diag-view") === view;
       b.classList.toggle("is-active", on);
@@ -24,7 +24,8 @@
       b.tabIndex = on ? 0 : -1;
     });
     document.querySelectorAll("[data-diag-panel]").forEach((p) => { p.hidden = p.getAttribute("data-diag-panel") !== view; });
-    if (push) window.FdaiUrlState?.set({ view: view === "status" ? "" : view, item: "" }, { push: true });
+    if (push) window.FdaiUrlState?.set({ view: view === "health" ? "" : view, item: "" }, { push: true });
+    if (view === "health" && onPanel()) window.fdaiSelfHealth?.show();
     if (view === "outbound") drawPaths();
     if (view === "log" && log.status === "idle") loadLog();
   }
@@ -32,8 +33,9 @@
   function readUrl() {
     if (!onPanel()) return;
     const item = String(window.FdaiUrlState?.getParam("item") || "");
-    const asked = window.FdaiUrlState?.getParam("view") || (item.startsWith("path:") ? "outbound" : item.startsWith("log:") ? "log" : "");
-    if ((asked || "status") !== view) show(asked, false);
+    const asked = window.FdaiUrlState?.getParam("view") || ({ path: "outbound", log: "log", service: "status", infra: "status" }[item.split(":")[0]] || "");
+    if ((asked || "health") !== view) show(asked, false);
+    else if (view === "health") window.fdaiSelfHealth?.show();
   }
 
   /* ---------- Outside connections ---------- */
@@ -204,7 +206,8 @@
   }
 
   // The settings drawer asks here for ids that this file owns.
-  function openById(id) {
+  function openById(id, trigger) {
+    if (id.startsWith("check:")) return Boolean(window.fdaiSelfHealth?.openById(id, trigger));
     if (id.startsWith("path:")) return Boolean(paths()?.open(id));
     if (!id.startsWith("log:")) return null;
     const line = folded(log.lines).find((l) => `log:${l.id}` === id);

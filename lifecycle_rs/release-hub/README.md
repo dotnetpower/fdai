@@ -89,7 +89,8 @@ The HTTPS operator enrollment and serial-management screen remains unchanged.
 
 The same page lists **Installed environments** from `GET /v1/installation-reports`. Installers and updaters
 send these reports with `POST /v1/installation-reports`, without an account. They are stored apart from the
-catalog: in `installation-reports.json` next to the state Blob, or next to the state file. See
+catalog: in `installation-reports.json` next to the state Blob, or next to the state file. An updater adds
+`installation` and `status` to `GET /v1/catalog/export`, and the last status code is kept in the same entry. See
 [See installed environments](../../docs/roadmap/deployment/hub-image-deployment.md#see-installed-environments).
 
 ## Retaining CLI downloads

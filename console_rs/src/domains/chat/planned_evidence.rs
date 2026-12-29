@@ -247,6 +247,9 @@ pub(super) async fn plan_and_read(
         };
     read_asked_agents(&mut planned.plan, &req.asked_agents);
     change_judgment::judge_every_order(&mut planned.plan);
+    let firewall_order = waf_orders::claim(&mut planned.plan, &req.raw_prompt);
+    waf_orders::bind_numbers(&mut planned.plan, &req.raw_prompt);
+    let asked_right = if firewall_order { Some(planned.plan.order.action.clone()) } else { waf_orders::asked_right(&mut planned.plan) };
     // How the question was read is shown while the records are still being read.
     if let Some(tx) = progress {
         let _ = tx.send(make_sse_event("trajectory", &plan_step(&planned))).await;
@@ -257,19 +260,41 @@ pub(super) async fn plan_and_read(
         planned.plan.lookups.iter().filter(|l| l.source == "log").map(|l| application_log_lines(state, auth, l)),
     );
     let judged = futures_util::future::join_all(
-        planned.plan.lookups.iter().filter(|l| l.source == change_judgment::SOURCE).take(2).map(|l| change_judgment::judge(state, auth, l)),
+        planned.plan.lookups.iter().filter(|l| l.source == change_judgment::SOURCE).take(2).map(|l| change_judgment::judge(state, auth, l, &planned.plan.order)),
     );
-    let (results, notes, written, judged) = tokio::join!(
+    let guarded = async {
+        let lookup = planned.plan.lookups.iter().find(|l| l.source == crate::repos::chat::waf::SOURCE)?;
+        let found = crate::repos::chat::waf::protection(&state.db, lookup).await;
+        let wanted = asked_right.as_ref().and_then(|act| waf_orders::to_judge(&found, act));
+        let judged = match &wanted {
+            Some(wanted) => Some(change_judgment::judge(state, auth, wanted, &planned.plan.order).await),
+            None => None,
+        };
+        Some((found, judged))
+    };
+    let (results, notes, written, judged, guarded) = tokio::join!(
         run_evidence_lookups(&state.db, &planned.plan.lookups),
         notes_of(&state.db, &req.viewer),
         written,
         judged,
+        guarded,
     );
     (planned.results, planned.notes) = (results, notes);
     planned.results.extend(written);
     let (judged_records, mut judged): (Vec<LookupResult>, Vec<Option<Value>>) = judged.into_iter().unzip();
     planned.results.extend(judged_records);
-    let judged = judged.drain(..).next().flatten();
+    let mut judged = judged.drain(..).next().flatten();
+    let protection = guarded.map(|(found, right)| {
+        planned.results.push(found.record());
+        if let Some((record, answer)) = right {
+            planned.results.push(record);
+            judged = answer;
+        }
+        found
+    });
+    // Only what the inventory does not know is worth a look into Azure, which takes a minute or more.
+    let is_unknown = protection.as_ref().is_some_and(|p| p.is_read && !p.not_found.is_empty() && p.servers.is_empty() && p.firewalls.is_empty());
+    let firewall_order = protection.filter(|_| firewall_order);
     let personal = req.viewer.restriction().map(|(owner, _)| owner);
     planned.results.extend(operating_notes(&state.db, &planned.plan.lookups, &planned.results, personal).await);
     for lookup in &planned.plan.lookups {
@@ -306,7 +331,12 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
-    if needs_a_look(&planned) || (may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
+    // The clusters were asked for the app of an order just now, so there is nothing left to look for.
+    let clusters_read = judged.as_ref().is_some_and(|j| j["apps"].is_object());
+    let of_app = !planned.plan.order.app.is_empty() || !change_judgment::apps_found(judged.as_ref()).is_empty();
+    if firewall_order.is_none() && planned.plan.intent == "change_resource" && clusters_read && of_app {
+        planned.plan.live = false;
+    } else if is_unknown || firewall_order.is_none() && (needs_a_look(&planned) || may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
         planned.plan.live = true;
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
@@ -315,7 +345,19 @@ pub(super) async fn plan_and_read(
         planned.gaps.iter_mut().chain(&mut planned.failed_reads).chain(&mut planned.points).for_each(|line| *line = clean_line(line));
     }
     planned.results.iter_mut().for_each(make_safe);
-    planned.order = planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog, judged.as_ref());
+    let approvals = state.stencil.is_panel_enabled("hil-queue");
+    planned.order = match &firewall_order {
+        // The server is in no record, so the answer comes from the look into Azure.
+        Some(_) if is_unknown && planned.has_azure() => PlannedOrder::default(),
+        Some(found) => waf_orders::order(req, &planned.plan, found, judged.as_ref(), approvals),
+        None => planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog, judged.as_ref()),
+    };
+    if !approvals {
+        planned_orders::without_approvals(&mut planned.order);
+    } else if planned.order.form.is_some() {
+        let policy = crate::repos::settings::fetch_kv_exact(&state.db, fdai_agents::promotion::RUNTIME_POLICY_KEY).await;
+        planned_orders::with_own_approval(&mut planned.order, policy.ok().flatten().as_ref().map(|(policy, _)| policy));
+    }
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)
 }
@@ -792,6 +834,7 @@ pub(super) fn source_label(source: &str) -> &'static str {
         "product" => "FDAI 사용 설명",
         "me" => "로그인한 사람",
         "permission" => "FDAI가 할 수 있는 일",
+        "mitigation" => "WAF 보호 상태",
         "azure" => "Azure 실시간 조회",
         "screen" => "보고 있는 화면",
         "alert" => "알림",
@@ -820,6 +863,7 @@ fn source_label_en(source: &str) -> &'static str {
         "product" => "FDAI guide",
         "me" => "Signed-in person",
         "permission" => "What FDAI can do",
+        "mitigation" => "Firewall protection",
         "azure" => "Live look into Azure",
         "screen" => "The open screen",
         "alert" => "Alerts",
@@ -852,7 +896,7 @@ fn counted_label(result: &LookupResult, english: bool) -> String {
 /// The screen that shows the same records.
 fn source_screen(source: &str) -> (&'static str, &'static str) {
     match source {
-        "resource" | "metric" | "forecast" | "health" => ("resources", "/overview/resources"),
+        "resource" | "metric" | "forecast" | "health" | "mitigation" => ("resources", "/overview/resources"),
         "relation" => ("ontology", "/governance/ontology"),
         "incident" => ("incidents", "/operations/incidents"),
         "finding" => ("rules", "/governance/rules"),

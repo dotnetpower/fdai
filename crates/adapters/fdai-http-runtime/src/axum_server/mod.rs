@@ -39,10 +39,12 @@ mod part2b_dispatch_axum_routes;
 #[allow(unused_imports)]
 use part2b_dispatch_axum_routes::{dispatch_axum_request_tail, parse_dynamical_causal_edges};
 mod evidence_plan_route;
+mod image_reading_route;
 mod next_reads_route;
 mod number_reading_route;
 mod patient_model;
 use evidence_plan_route::handle_evidence_plan;
+use image_reading_route::handle_image_reading;
 use next_reads_route::handle_next_reads;
 use number_reading_route::handle_number_reading;
 mod part3_auth_me_payload;

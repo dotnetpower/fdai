@@ -10,7 +10,7 @@ use fdai_http_runtime::axum::{extract::State, http::HeaderMap, http::StatusCode,
 use fdai_http_runtime::{format_utc_rfc3339, json_no_store};
 
 mod app_checks;
-mod cluster;
+pub(super) mod cluster;
 mod free_query;
 
 const DEADLINE: Duration = Duration::from_secs(22);

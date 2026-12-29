@@ -639,6 +639,7 @@ MIG_DOCKER_EOF
         --build-arg "CARGO_PROFILE_RELEASE_CODEGEN_UNITS=${release_codegen_units}"
         --build-arg "CARGO_PROFILE_RELEASE_LTO=${release_lto}"
         --build-arg "FDAI_TARGET_CACHE=${target_cache}"
+        --build-arg "FDAI_PRODUCT_VERSION=${VERSION}"
         "${sccache_build_args[@]}"
         --label "org.opencontainers.image.revision=${SOURCE_COMMIT}"
         --label "org.opencontainers.image.version=${VERSION}"

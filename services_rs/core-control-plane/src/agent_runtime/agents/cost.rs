@@ -5,6 +5,8 @@ use super::*;
 use fdai_agents::change::{self, Change};
 use fdai_agents::cost::{month_end, monthly_change, Size};
 use fdai_agents::spec::topic;
+use fdai_agents::workload::Workload;
+use fdai_contracts::arm_scope::arm_scope;
 use fdai_http_runtime::serde_json::{self, json};
 
 const PRICES_PER_TICK: usize = 5;
@@ -33,6 +35,27 @@ pub(super) async fn inventory_row(
     }))
 }
 
+/// What another identity than the executor sees of a resource: its inventory row, or the app itself as
+/// its cluster shows it now. `None` means that nobody could look.
+pub(super) async fn seen(tx: &mut AgentTx<'_>, resource: &str) -> Result<Option<Value>, String> {
+    let Some(app) = Workload::of(resource) else {
+        return Ok(inventory_row(tx, resource).await?.map(|(row, _)| row));
+    };
+    let row = inventory_row(tx, app.cluster).await?;
+    let subscription = row.as_ref().and_then(|(row, _)| row["subscriptionId"].as_str());
+    let Some(cluster) = subscription.and_then(|subscription| arm_scope(app.cluster, subscription)) else {
+        return Ok(None);
+    };
+    let ports = tx.ports.clone();
+    match ports.clusters.app(&cluster, &app.path()).await {
+        Ok(shown) => Ok(Some(shown)),
+        Err(why) => {
+            eprintln!("[agents] an app in a cluster could not be read: {why}");
+            Ok(None)
+        }
+    }
+}
+
 /// Describes the change for the person who decides, as far as the inventory shows it.
 pub(super) async fn preview(
     tx: &mut AgentTx<'_>,
@@ -46,6 +69,9 @@ pub(super) async fn preview(
     if matches!(change, Change::Task { .. }) {
         return Ok(json!({"runs": change.subject()}));
     }
+    if matches!(change, Change::Restart { .. } | Change::Reboot { .. } | Change::Rollout { .. }) {
+        return Ok(json!({"restarts": change.subject()}));
+    }
     let (row, location) = inventory_row(tx, resource).await?.unwrap_or_default();
     let mut preview = json!({"subject": change.subject()});
     let Some(from) = change.observed(&row) else {
@@ -55,14 +81,14 @@ pub(super) async fn preview(
         return Ok(preview);
     };
     let mut hourly = None;
-    if matches!(change, Change::Capacity { .. } | Change::Power { .. }) {
+    if matches!(change, Change::Capacity { .. } | Change::Power { .. } | Change::WafGateway { .. }) {
         if let Some(size) = Size::of(resource, &location, &row) {
             hourly = shared_setting(tx, &price_key(&size)).await?.and_then(|p| p["usd"].as_f64());
         }
     }
     preview["monthly_usd"] = json!(monthly_change(&change, &from, &to, hourly));
-    preview["from"] = from;
-    preview["to"] = to;
+    preview["from"] = change.in_words(&from);
+    preview["to"] = change.in_words(&to);
     Ok(preview)
 }
 
@@ -71,6 +97,8 @@ pub(super) fn describe_change(subject: &str, from: &Value, to: &Value) -> String
     let plain = |value: &Value| match value {
         Value::Null => String::from("nothing"),
         Value::String(text) => text.clone(),
+        // The value of an app in a cluster also says whether an autoscaler decides.
+        Value::Object(app) if app.contains_key("replicas") => app["replicas"].to_string(),
         other => other.to_string(),
     };
     format!("{subject} from {} to {}", plain(from), plain(to))
@@ -81,6 +109,10 @@ pub(super) fn describe(preview: &Value) -> String {
     let runs = text(preview, "runs");
     if !runs.is_empty() {
         return format!(" Runs {runs} once. Nothing can undo what a task did.");
+    }
+    let restarts = text(preview, "restarts");
+    if !restarts.is_empty() {
+        return format!(" Replaces the {restarts} by new ones. Requests can fail for a short time. The monthly cost stays the same.");
     }
     let subject = text(preview, "subject");
     if subject.is_empty() {
@@ -173,7 +205,7 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
                    jsonb_build_object('osDisk', jsonb_build_object('osType', {})))))::text AS size, \
                properties->>'type' AS type \
              FROM ontology_resource WHERE object_type = 'Resource' AND properties->>'type' \
-               IN ('compute.vm', 'compute.vm-scale-set', 'app-service-plan')) AS known \
+               IN ('compute.vm', 'compute.vm-scale-set', 'app-service-plan', 'network.vnet')) AS known \
              GROUP BY type, location, size ORDER BY 1 LIMIT 500",
             part("sku"),
             part("properties,hardwareProfile"),

@@ -334,6 +334,8 @@ pub fn router() -> Router<AppState> {
         .merge(super::part12_first_discovery::router())
         .merge(super::part13_self_observation::router())
         .merge(super::part15_log_setup::router())
+        .merge(super::part14_self_health::router())
+        .merge(super::part15_diagnostic_file::router())
         .route(
             "/api/v1/settings/telemetry-governance",
             get(api_settings_telemetry_governance_get),

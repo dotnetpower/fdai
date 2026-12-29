@@ -9,11 +9,9 @@ use crate::aks_observer_snapshot::ClusterApi;
 use crate::azure_log_observer::AzureLogObserverState;
 use fdai_domain_core::conversation_grounding::cluster_read::OBJECTS;
 use fdai_domain_core::telemetry_governance::redact_untrusted_log_payload;
-use fdai_http_runtime::base64::{engine::general_purpose::STANDARD, Engine as _};
+use fdai_http_runtime::aks_access::{access_of, why_closed, ACCESS_FILE, AUDIENCE, CLUSTER};
 use std::sync::OnceLock;
 
-/// The application of AKS in Entra. It is the same in every tenant.
-const AUDIENCE: &str = "6dae42f8-4368-4678-94ff-3960e28e3630";
 const ANSWER_TIME: Duration = Duration::from_secs(9);
 const PAGE: usize = 500;
 const MAX_PAGES: usize = 6;
@@ -49,20 +47,6 @@ fn full_name(item: &Value) -> String {
 /// `2026-12-29T01:00:00Z` as `12-29 10:00` in Korean time.
 fn time(at: &str) -> String {
     in_korea(at.get(..16).unwrap_or(at))
-}
-
-/// Address and certificate of the access file. Nothing else of it is looked at.
-fn address_and_certificate(file: &str) -> Option<(String, Vec<u8>)> {
-    let field = |key: &str| file.lines().find_map(|line| line.trim().trim_start_matches("- ").strip_prefix(key)).map(|v| v.trim().trim_matches('"').to_string());
-    let server = field("server:")?;
-    let rest = server.strip_prefix("https://")?;
-    let (host, port) = rest.trim_end_matches('/').split_once(':').unwrap_or((rest.trim_end_matches('/'), "443"));
-    // The token goes only to a cluster of Azure.
-    let of_azure = [".azmk8s.io", ".azmk8s.us", ".azmk8s.cn"].iter().any(|end| host.ends_with(end));
-    if !of_azure || !host.chars().all(|c| c.is_ascii_alphanumeric() || "-.".contains(c)) || port != "443" {
-        return None;
-    }
-    Some((format!("https://{host}:443"), STANDARD.decode(field("certificate-authority-data:")?).ok()?))
 }
 
 /// The answer of a cluster that is no list, in words that help with the next step.
@@ -459,7 +443,7 @@ impl Reader<'_> {
         if cluster["entra"] != true && cluster["entra"] != 1 {
             return Err(format!("{headline}. This cluster has no Entra sign-in, so FDAI does not enter it: its access file would hold administrator rights. Use query with this cluster as target"));
         }
-        let api = self.cluster_api(&id).await.map_err(|why| format!("{headline}. {why}"))?;
+        let api = open_cluster(self.base, self.token, &id).await.map_err(|why| format!("{headline}. {why}"))?;
         let mut found = read_inside(&api, read).await.map_err(|why| {
             let way = if why.contains("not reachable") || why.contains("in time") {
                 let closed = if cluster["private"] == true || cluster["private"] == 1 { "The cluster is private, so only its own network reaches it" } else { "Its interface may allow only some addresses" };
@@ -472,39 +456,45 @@ impl Reader<'_> {
         found.lines.insert(0, headline);
         Ok(found)
     }
+}
 
-    async fn cluster_api(&self, id: &str) -> Result<ClusterApi, String> {
-        static TOKEN: OnceLock<RwLock<Option<crate::azure_log_observer::CachedToken>>> = OnceLock::new();
-        let url = format!("{}{id}/listClusterUserCredential?api-version=2024-05-01", self.base);
-        let (file, token) = tokio::join!(
-            send_arm_json(Method::POST, &url, self.token, None),
-            AzureLogObserverState::acquire_cached_token(TOKEN.get_or_init(|| RwLock::new(None)), AUDIENCE, false),
-        );
-        let file = file.map_err(|why| {
-            if why.contains("403") || why.contains("AuthorizationFailed") {
-                String::from("the reader identity of FDAI may not ask for the address of the cluster. It needs the role Azure Kubernetes Service Cluster User Role there. Use query with this cluster as target")
-            } else {
-                plain_error(&why, "")
-            }
-        })?;
-        let file = STANDARD.decode(words_of(&file, "/kubeconfigs/0/value")).ok().and_then(|raw| String::from_utf8(raw).ok()).unwrap_or_default();
-        let (origin, certificate) = address_and_certificate(&file).ok_or("Azure gave no usable address of the cluster")?;
-        ClusterApi::from_outside(origin, &certificate, token?)
+/// Reads one object of a cluster by its path, or a list of them.
+pub(in crate::azure_inventory_observer) async fn read_object(base: &str, arm_token: &str, id: &str, path: &str) -> Result<Value, String> {
+    let state = send_arm_json(Method::GET, &format!("{base}{id}{CLUSTER}"), arm_token, None).await?;
+    if let Some(why) = why_closed(&state) {
+        return Err(String::from(why));
     }
+    let api = open_cluster(base, arm_token, id).await?;
+    let (status, body) = api.get(path, JSON, ANSWER_TIME).await?;
+    if status != StatusCode::OK {
+        return Err(refusal(status, &body, "deployments"));
+    }
+    serde_json::from_slice(&body).map_err(|_| String::from("the answer of the cluster is not readable"))
+}
+
+/// The interface of a cluster with Entra sign-in. The caller has checked that it has one.
+async fn open_cluster(base: &str, arm_token: &str, id: &str) -> Result<ClusterApi, String> {
+    static TOKEN: OnceLock<RwLock<Option<crate::azure_log_observer::CachedToken>>> = OnceLock::new();
+    let url = format!("{base}{id}{ACCESS_FILE}");
+    let (file, token) = tokio::join!(
+        // Azure refuses a POST without a length, and an empty body has none here.
+        send_arm_json(Method::POST, &url, arm_token, Some(json!({}))),
+        AzureLogObserverState::acquire_cached_token(TOKEN.get_or_init(|| RwLock::new(None)), AUDIENCE, false),
+    );
+    let file = file.map_err(|why| {
+        if why.contains("403") || why.contains("AuthorizationFailed") {
+            String::from("the reader identity of FDAI may not ask for the address of the cluster. It needs the role Azure Kubernetes Service Cluster User Role there. Use query with this cluster as target")
+        } else {
+            plain_error(&why, "")
+        }
+    })?;
+    let (origin, certificate) = access_of(&file).ok_or("Azure gave no usable address of the cluster")?;
+    ClusterApi::from_outside(origin, &certificate, token?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn only_the_address_and_the_certificate_of_an_azure_cluster_are_taken() {
-        let file = |server: &str| format!("clusters:\n- cluster:\n    certificate-authority-data: Y2E=\n    server: {server}\n  name: a\nusers:\n- user:\n    token: secret\n");
-        assert_eq!(address_and_certificate(&file("https://a-1.hcp.westus3.azmk8s.io:443")), Some((String::from("https://a-1.hcp.westus3.azmk8s.io:443"), b"ca".to_vec())));
-        for other in ["https://example.com:443", "http://a.azmk8s.io", "https://a.azmk8s.io.example.com", "https://a@b.azmk8s.io", "https://a.azmk8s.io:8443"] {
-            assert_eq!(address_and_certificate(&file(other)), None, "{other}");
-        }
-    }
 
     #[test]
     fn a_pod_says_why_it_does_not_run() {

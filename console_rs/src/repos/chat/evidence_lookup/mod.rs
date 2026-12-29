@@ -13,6 +13,7 @@ mod history;
 mod notes;
 mod operations;
 mod properties;
+pub mod waf;
 
 pub use agent_log::{agent_named, AGENT_DUTIES};
 pub use history::log_line_period;
@@ -345,6 +346,10 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
             .filter(|action| fdai_agents::change::EXECUTABLE_ACTIONS.contains(&action.as_str()))
             .collect(),
         alert_kinds: column(4).iter().map(|kind| alerts::labelled_kind(kind)).collect(),
+        vulnerabilities: fdai_agents::waf_rules::mitigations()
+            .iter()
+            .map(|known| format!("{} ({}; {})", known.cve, known.title, known.affects))
+            .collect(),
     };
     *cache = Some((std::time::Instant::now(), catalog.clone()));
     Some(EvidencePlanCatalog { now_kst: now_kst(), ..catalog })
@@ -393,8 +398,8 @@ fn civil_date(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, doy - (153 * mp + 2) / 5 + 1)
 }
 
-/// Run every lookup of the plan at the same time. `product`, `me` and `note` are answered by the caller,
-/// which knows the product guide and the signed-in person.
+/// Run every lookup of the plan at the same time. `product`, `me`, `note` and `mitigation` are answered
+/// by the caller, which knows the product guide and the signed-in person and prepares the orders.
 pub async fn run_evidence_lookups(db: &DbHandle, lookups: &[EvidenceLookup]) -> Vec<LookupResult> {
     futures_util::future::join_all(lookups.iter().map(|lookup| run_one(db, lookup)))
         .await
@@ -501,6 +506,7 @@ mod tests {
                    turn_kind text, body_ko text, body_en text, created_at timestamptz); \
                  CREATE TABLE agent_event (seq bigint, topic text, publisher text, correlation_id text, payload jsonb, emitted_at timestamptz); \
                  CREATE TABLE agent_event_delivery (agent text, seq bigint, state text); \
+                 CREATE TABLE agent_state (agent text, key text, value jsonb, updated_at timestamptz); \
                  CREATE TABLE agent_runtime (agent text, last_seen_at timestamptz, last_error text, last_error_at timestamptz); \
                  CREATE TABLE azure_telemetry_series (resource_id text, resource_type text, metric_or_change_concept text, \
                    valid_at timestamptz, value double precision, status_tag text); \

@@ -81,3 +81,14 @@
 .sl-log-note { margin: 0; padding: 0 var(--fp-pad-x) 12px; }
 #slLogList > .cs-btn { margin: 0 var(--fp-pad-x) 12px; }
 #slLogList .fp-row-text > strong { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+
+/* Health check of FDAI itself */
+.sl-health-head { display: flex; flex-wrap: wrap; gap: 10px 24px; align-items: center; justify-content: space-between; padding: 0 var(--fp-pad-x) 12px; }
+.sl-health-verdict { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
+.sl-health-code { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; color: var(--cs-text-soft, inherit); }
+.sl-health-code code { font-weight: 600; user-select: all; overflow-wrap: anywhere; }
+.sl-health-preview { max-height: 320px; overflow: auto; font-family: var(--font-mono, monospace); }
+.sl-health-alias { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.sl-health-alias input { flex: 1 1 180px; min-width: 0; }
+.sl-health-alias p { flex: 1 1 100%; margin: 0; overflow-wrap: anywhere; }
+.sl-health-alias p:empty { display: none; }

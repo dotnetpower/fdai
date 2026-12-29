@@ -3,10 +3,12 @@ macro_rules! eprintln {
     ($($arg:tt)*) => { $crate::log_line!($($arg)*) };
 }
 
+pub mod aks_access;
 pub mod auth;
 pub mod axum_server;
 pub mod console_routes;
 pub mod event_seal;
+pub mod health_code;
 pub mod host_guard;
 pub mod hub_jobs;
 pub mod hub_pg_auth;

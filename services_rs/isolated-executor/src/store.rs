@@ -8,6 +8,7 @@ use fdai_agents::promotion::{
 };
 use fdai_agents::python_task::PythonTask;
 use fdai_agents::safeguard::UNDO_VERIFIED;
+use fdai_agents::workload::home;
 use fdai_contracts::digest::{now_unix_secs_i64, sha256_hex_raw, sha256_prefixed_hex};
 use fdai_http_runtime::event_seal;
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgConnectionConfig, PgWireClient};
@@ -404,8 +405,9 @@ impl Store {
         }))
     }
 
-    /// The subscription of a resource in the current inventory.
+    /// The subscription of a resource in the current inventory. An app has the one of its cluster.
     pub(crate) async fn subscription_of(&self, target: &str) -> Result<Option<String>, String> {
+        let target = home(target);
         #[cfg(test)]
         if let Self::Memory(memory) = self {
             let memory = memory.lock().unwrap_or_else(|e| e.into_inner());

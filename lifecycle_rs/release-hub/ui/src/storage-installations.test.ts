@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { authenticatedFetch } from "../../../hub/ui/src/auth";
-import { reportsFailure } from "./installation-reports";
+import { readStatusCode, reportsFailure } from "./installation-reports";
 import {
   readDirectReports,
   readDirectStorageInstallations,
@@ -73,7 +73,7 @@ describe("reports of installed environments", () => {
   };
   const page = {
     schema_version: "fdai.release.installation-reports.v1", source_origin: "https://hub.msfdai.com",
-    reports: [report], total: 41,
+    reports: [report], total: 41, cause_meanings: { N21: ["알림 전송: 알림 채널이 멈춤", "Alert delivery: an alert channel stopped"] as [string, string] },
   };
   const { schema_version: _, ...parsed } = page;
 
@@ -90,9 +90,25 @@ describe("reports of installed environments", () => {
       expect.objectContaining({ headers: { Authorization: "Bearer example-capability" } }));
   });
 
+  it("explains the status code of an installation", () => {
+    const read = (code: string) => readStatusCode(code, page.cause_meanings, "ko");
+    expect(read("H1-0.7.5-2-N21.X29.+3.U1-MX")).toEqual({
+      level: 2, causes: ["알림 전송: 알림 채널이 멈춤", "X29", "그 밖에 3가지", "확인하지 못한 점검 1개"],
+    });
+    expect(read("H1-0.7.5-0-OK-7K")).toEqual({ level: 0, causes: [] });
+    expect(read("something else")).toBeNull();
+  });
+
+  it("reads a page of a Hub that keeps no status yet", async () => {
+    const { cause_meanings: _none, ...earlier } = page;
+    fetch.mockResolvedValueOnce(Response.json(earlier));
+    await expect(readDirectReports(0)).resolves.toEqual({ ...parsed, cause_meanings: {} });
+  });
+
   it.each([
     { ...page, schema_version: "fdai.release.installation-storage.v1" },
     { ...page, total: -1 },
+    { ...page, reports: [{ ...report, status: { code: 5, code_at: "", unread_at: "" } }] },
     { ...page, reports: [{ ...report, installation_key: "<script>" }] },
     { ...page, reports: [{ ...report, operation: "delete" }] },
     { ...page, reports: [{ ...report, last_reported_at: "yesterday" }] },

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { HubApiError, type AzureDirectUpdateJob } from "../api";
 import {
   abortAvailability,
+  buildDirectUpdateCliFallback,
   buildDirectUpdateRequest,
   buildLiveRequestFromDryRun,
   classifyDirectUpdateError,
@@ -57,6 +58,18 @@ function reviewedFor(dryRunJob: AzureDirectUpdateJob): ReviewedDryRun {
 }
 
 describe("Azure direct update gating", () => {
+  it("leaves the report choice alone unless it is switched off, and keeps it for the live run", () => {
+    expect(buildDirectUpdateRequest(form, true)).not.toHaveProperty("installation_report");
+    const off = buildDirectUpdateRequest({ ...form, noInstallationReport: true }, true);
+    expect(off.installation_report).toBe(false);
+    expect(sameUpdateRequest(off, buildDirectUpdateRequest(form, true))).toBe(false);
+    expect(buildLiveRequestFromDryRun(job(), { jobId: "azupd-1", request: off })?.installation_report).toBe(false);
+    expect(buildDirectUpdateCliFallback({
+      resourceGroup: "rg", runtime: "aca", releaseHubUrl: "https://hub.msfdai.com", channel: "RELEASE",
+      selectedComponents: form.components, noInstallationReport: true, dryRun: true,
+    })).toContain("--installation-report off --dry-run");
+  });
+
   it("never offers a live request without a successful, reviewed dry-run", () => {
     const ok = job();
     expect(buildLiveRequestFromDryRun(ok, null)).toBeNull();

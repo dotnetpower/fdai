@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: c96af96e3a94d29567eb19a9b52026e211de3f87
+translation_source_sha: 0f875b94faf80ac255e406471aa3e39e529b6c0c
 translation_revised: 2026-12-26
 ---
 
@@ -78,9 +78,11 @@ Azure Container Apps와 AKS에 임시로 설치해 승인된 변경, 되돌리�
 | PostgreSQL이 암호화된 연결만 받음 | 예 | 예 | 서버의 Contributor |
 | SQL 데이터베이스의 투명한 데이터 암호화 | 예 | 예 | SQL Security Manager. 실패한 이유를 읽으려면 리소스 그룹의 Reader도 필요 |
 | ID가 없는 가상 머신의 시스템 할당 ID | 예 | 예 | Virtual Machine Contributor |
+| 가상 머신, 웹앱, 컨테이너 앱의 재시작과 컨테이너 앱 복제본 하나 늘리기 또는 줄이기 | 실행 안 함 | 재시작은 불가능, 복제본은 실행 안 함 | Virtual Machine Contributor, Website Contributor 또는 Container Apps Contributor |
 
 *확인*이 *아니요*인 값은 시험 테넌트의 정책이 이미 설정해 두어 쓰지 못했습니다. *실행 안 함*은 Azure를 흉내 낸 테스트로만 확인한
-변경입니다. Azure가 이 종류의 캐시를 더는 만들지 않기 때문입니다. 승인된 프라이빗 엔드포인트가 없는 레지스트리를 닫는 요청은 실행기가
+변경입니다. Azure가 이 종류의 캐시를 더는 만들지 않거나,
+아직 Azure에서 실행해 보지 않았기 때문입니다. 승인된 프라이빗 엔드포인트가 없는 레지스트리를 닫는 요청은 실행기가
 거부했습니다. Python 작업이 한 일은 Heimdall이 측정할 수 없으므로,
 종료 코드가 0이면 실행이 `unverified`로, 아니면 `failed`로 끝납니다.
 

@@ -80,9 +80,11 @@ change had no effect.
 | PostgreSQL accepts only encrypted connections | yes | yes | Contributor on the server |
 | Transparent data encryption of a SQL database | yes | yes | SQL Security Manager, and Reader on the resource group for the reason of a failure |
 | System-assigned identity of a virtual machine that has none | yes | yes | Virtual Machine Contributor |
+| Restart of a virtual machine, a web app or a container app, and one replica more or fewer of a container app | not run | restart not possible, replicas not run | Virtual Machine Contributor, Website Contributor, or Container Apps Contributor |
 
 A *no* under *Confirmed* means that nothing was written, because a policy of the test tenant had already set the value. *Not run* means
-that only tests with an imitation of Azure cover the change, because Azure no longer creates this kind of cache. The executor
+that only tests with an imitation of Azure cover the change, because Azure no longer creates this kind of cache, or
+because nobody has run it against Azure yet. The executor
 refused to close a registry that had no approved private endpoint. Heimdall can't measure
 what a Python task did, so its run ends as `unverified` when the exit code is 0 and as `failed` otherwise.
 

@@ -14,6 +14,7 @@ pub mod code_security_context;
 pub mod code_security_snapshot;
 pub mod code_security_source;
 pub mod db;
+mod db_size_history;
 pub mod domain_inline_assets;
 pub mod domains;
 mod error_page;
@@ -912,6 +913,12 @@ fn console_started_epoch_secs() -> u64 {
             .map(|d| d.as_secs())
             .unwrap_or(0)
     })
+}
+
+/// How long this process runs.
+pub(crate) fn console_uptime_secs() -> u64 {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    now.saturating_sub(console_started_epoch_secs())
 }
 
 async fn api_health_diagnostics(State(state): State<AppState>) -> Response {

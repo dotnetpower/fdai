@@ -7,6 +7,8 @@
 use super::*;
 use fdai_agents::change::{self, requestable};
 use fdai_agents::permission::{self, Check};
+use fdai_agents::waf_gateway::DEPLOY;
+use fdai_agents::workload;
 use fdai_agents::promotion::{stopped, KILL_SWITCH_KEY, MODE_KEY_PREFIX, RUNTIME_POLICY_KEY};
 use fdai_contracts::arm_scope::arm_scope;
 use fdai_http_runtime::axum::{extract::State, http::HeaderMap, http::StatusCode, response::Response, Json};
@@ -17,7 +19,7 @@ const MAX_TARGETS: usize = 3;
 const MAX_NAMES: usize = 6;
 const AUTHORIZATION: &str = "providers/Microsoft.Authorization";
 
-#[derive(Debug, Default, Deserialize)]
+#[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default, crate = "fdai_http_runtime::serde")]
 pub(super) struct Asked {
     /// Resources, or resource groups, by name or by inventory id.
@@ -29,6 +31,10 @@ pub(super) struct Asked {
     #[serde(rename = "type")]
     kind: String,
     location: String,
+    /// An app inside a cluster, as `namespace/name` or only its name. The names then say which cluster.
+    app: String,
+    /// How many copies of the app are wanted, or 0 when nobody named a number.
+    count: i64,
 }
 
 /// `Provider.Name/type`, also with types below it.
@@ -53,7 +59,40 @@ impl Asked {
             && self.names.iter().chain(&self.groups).all(name)
             && word(&self.act)
             && word(&self.location)
+            && (0..=workload::MOST_REPLICAS).contains(&self.count)
+            && (self.app.is_empty() || self.app_path().is_some())
             && (self.kind.is_empty() || is_azure_type(&self.kind))
+    }
+
+    /// Where a cluster lists the app, by its namespace or by its name in all of them.
+    fn app_path(&self) -> Option<String> {
+        let (space, name) = self.app.split_once('/').unwrap_or(("", &self.app));
+        // The same check that an id of an app has to pass.
+        let any = "scope-0/resource-group/x/providers/microsoft.containerservice/managedclusters/x";
+        workload::id_of(any, if space.is_empty() { "x" } else { space }, name)?;
+        let within = if space.is_empty() { String::new() } else { format!("/namespaces/{space}") };
+        Some(format!("/apis/apps/v1{within}/deployments?fieldSelector=metadata.name%3D{name}&limit=20"))
+    }
+
+    /// What is asked for a thing that the inventory does not hold can be meant for an app in a cluster.
+    fn as_app(&self) -> Option<Self> {
+        let of_apps = matches!(self.act.as_str(), "ops.restart-service" | "ops.scale-out" | "ops.scale-in");
+        let app = self.names.first().filter(|_| of_apps)?.to_ascii_lowercase();
+        let asked = Self { app, names: Vec::new(), ..self.clone() };
+        asked.is_valid().then_some(asked)
+    }
+
+    /// The same change with the direction that leads from the copies of the app to the wanted number.
+    fn towards_count(&self, found: &[Value]) -> Self {
+        let mut asked = self.clone();
+        if let ([app], true) = (found, self.count > 0 && self.act.starts_with("ops.scale-")) {
+            match app["replicas"].as_i64().map(|now| self.count.cmp(&now)) {
+                Some(std::cmp::Ordering::Greater) => asked.act = String::from("ops.scale-out"),
+                Some(std::cmp::Ordering::Less) => asked.act = String::from("ops.scale-in"),
+                _ => {}
+            }
+        }
+        asked
     }
 
     fn creates(&self) -> bool {
@@ -75,7 +114,7 @@ impl Asked {
                 (vec![String::from("Microsoft.Resources/subscriptions/resourceGroups/write")], false)
             }
             "change" => (vec![format!("{kind}/write")], !requestable(&target.id).is_empty()),
-            action => match change::plan(action, &target.id, &json!({})) {
+            action => match change::plan(action, &target.id, &change::example_parameters(action, &target.id)) {
                 Ok(Some(change)) => (permission::operations(&change, &target.id), true),
                 // The change fits the resource but needs a value that nobody named yet.
                 Err(_) => (vec![format!("{kind}/write")], true),
@@ -299,7 +338,9 @@ async fn judge_place(reader: Result<&Reader<'_>, ()>, asked: &Asked, place: &Pla
     let policy_matters = needs.iter().any(|op| op.ends_with("/write") || op.ends_with("/delete"));
     let location = if asked.location.is_empty() { &place.location } else { &asked.location };
     let wants_policy = asked.creates() && !asked.kind.is_empty();
-    let body = json!({"logical_target": place.id});
+    // A gateway needs rights in the whole resource group of the network, not only on the network.
+    let group = || place.id.split('/').take(3).collect::<Vec<_>>().join("/");
+    let body = json!({"logical_target": if asked.act == DEPLOY { group() } else { place.id.clone() }});
     let executor = async {
         if !executor_is_connected() {
             return (Check::Stops, json!({"connected": false}));
@@ -379,6 +420,63 @@ fn settings_of(rows: &[Vec<Option<String>>]) -> Value {
     })
 }
 
+/// Puts the apps with the asked name in the place of their clusters. The inventory does not hold them, so
+/// each cluster is asked. Without a named cluster, every cluster of the inventory is.
+async fn find_apps(
+    state: &AzureInventoryObserverState,
+    asked: &Asked,
+    cfg: &PgConnectionConfig,
+    places: &mut Vec<Place>,
+) -> Value {
+    let is_cluster = |place: &Place| change::azure_type(&place.id) == "microsoft.containerservice/managedclusters";
+    places.retain(is_cluster);
+    let named = !places.is_empty();
+    if !named {
+        let rows = PgWireClient::query_many_readonly_pooled(cfg, &[CLUSTERS]).await;
+        let rows = rows.ok().and_then(|all| all.into_iter().next()).map(|found| found.rows).unwrap_or_default();
+        places.extend(rows.iter().filter_map(|row| place_of(row, false)).filter(is_cluster));
+    }
+    let path = asked.app_path().unwrap_or_default();
+    let token = state.acquire_cached_arm_token(false).await;
+    let base = state.config.arm_base_url.trim_end_matches('/');
+    let looks = places.iter().map(|cluster| {
+        let (token, path) = (&token, &path);
+        async move {
+            let token = token.as_ref().map_err(|_| String::from("Azure could not be asked"))?;
+            super::azure_reads::cluster::read_object(base, token, &cluster.path, path).await
+        }
+    });
+    let answers = futures_util::future::join_all(looks).await;
+    let (found, apps, clusters) = apps_of(places, &answers);
+    *places = found;
+    json!({"asked": asked.app, "cluster_was_named": named, "found": apps, "clusters": clusters})
+}
+
+const CLUSTERS: &str = "SELECT id, properties->'properties'->>'subscriptionId', \
+        COALESCE(properties->'properties'->>'location', properties->>'location', '') \
+     FROM ontology_resource WHERE object_type = 'Resource' \
+       AND id LIKE '%/providers/microsoft.containerservice/managedclusters/%' ORDER BY id LIMIT 12";
+
+/// The apps that the clusters listed, and what each cluster answered.
+fn apps_of(clusters: &[Place], answers: &[Result<Value, String>]) -> (Vec<Place>, Vec<Value>, Vec<Value>) {
+    let (mut found, mut apps) = (Vec::new(), Vec::new());
+    let mut told = Vec::new();
+    for (cluster, answer) in clusters.iter().zip(answers) {
+        let before = found.len();
+        for app in answer.iter().flat_map(|list| list["items"].as_array().into_iter().flatten()) {
+            let part = |name: &str| app["metadata"][name].as_str().unwrap_or("");
+            let id = |cluster: &str| workload::id_of(cluster, part("namespace"), part("name"));
+            if let Some(id) = id(&cluster.id) {
+                let below = id[cluster.id.len()..].to_string();
+                apps.push(json!({"target": id, "replicas": app["spec"]["replicas"]}));
+                found.push(Place { id, path: format!("{}{below}", cluster.path), ..cluster.clone() });
+            }
+        }
+        told.push(json!({"cluster": cluster.id, "found": found.len() - before, "problem": answer.as_ref().err()}));
+    }
+    (found, apps, told)
+}
+
 async fn judge(state: &AzureInventoryObserverState, asked: &Asked) -> Result<Value, (StatusCode, &'static str)> {
     if !asked.is_valid() {
         return Err((StatusCode::BAD_REQUEST, "invalid_judgment_request"));
@@ -400,6 +498,10 @@ async fn judge(state: &AzureInventoryObserverState, asked: &Asked) -> Result<Val
             places.push(place);
         }
     }
+    let as_app = if places.is_empty() && asked.app.is_empty() { asked.as_app() } else { None };
+    let asked = as_app.as_ref().unwrap_or(asked);
+    let apps = if asked.app.is_empty() { Value::Null } else { find_apps(state, asked, &cfg, &mut places).await };
+    let asked = &asked.towards_count(apps["found"].as_array().map(Vec::as_slice).unwrap_or_default());
     let more = places.len() > MAX_TARGETS;
     places.truncate(MAX_TARGETS);
     let settings = settings_of(&settings.rows);
@@ -410,7 +512,7 @@ async fn judge(state: &AzureInventoryObserverState, asked: &Asked) -> Result<Val
     )
     .await;
     Ok(json!({
-        "targets": judged, "more_targets": more, "fdai": settings,
+        "targets": judged, "more_targets": more, "fdai": settings, "apps": apps, "act": asked.act,
         "checked_at": format_utc_rfc3339_now(), "execution_authority": false,
     }))
 }
@@ -463,9 +565,43 @@ mod tests {
             (vec![String::from("Microsoft.Network/applicationGateways/write")], false));
         assert_eq!(asked("delete", "").needs(&vm), (vec![String::from("microsoft.compute/virtualmachines/delete")], false));
         assert!(asked("ops.start-vm", "").needs(&vm).1);
-        assert_eq!(asked("ops.restart-service", "").needs(&vm), (Vec::new(), false));
+        assert_eq!(asked("ops.restart-service", "").needs(&vm),
+            (["read", "restart/action"].map(|right| format!("microsoft.compute/virtualmachines/{right}")).to_vec(), true));
+        assert_eq!(asked("remediate.enable-rbac", "").needs(&vm), (Vec::new(), false));
         let row = [Some(String::from(VM)), None, None];
         assert!(place_of(&row, true).is_none(), "a place without its subscription is no place");
+    }
+
+    #[test]
+    fn an_app_is_found_in_its_cluster_and_judged_with_its_own_rights() {
+        let cluster = place("scope-0/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks");
+        let list = json!({"items": [{"metadata": {"namespace": "shop", "name": "web"}, "spec": {"replicas": 3}}, {"metadata": {"namespace": "kube-system", "name": "web"}}]});
+        let (found, apps, told) = apps_of(&[cluster.clone(), cluster.clone()], &[Ok(list), Err(String::from("closed"))]);
+        assert_eq!(found.len(), 2);
+        assert_eq!((&told[0]["found"], &told[1]["problem"]), (&json!(2), &json!("closed")));
+        assert!(found[0].path.ends_with("/managedclusters/aks/namespaces/shop/deployments/web"), "{}", found[0].path);
+        assert_eq!(change::azure_type(&found[0].id), workload::DEPLOYMENT);
+
+        let (needs, possible) = asked("ops.restart-service", "").needs(&found[0]);
+        assert!(possible && needs.last().is_some_and(|op| op.ends_with("/apps/deployments/write")), "{needs:?}");
+        assert!(!asked("ops.restart-service", "").needs(&found[1]).1, "the cluster itself stays as it is");
+        // Every right over the cluster says nothing about the apps in it.
+        let answer = |role: Value| Ok((200, json!({"principal_id": "me", "permissions": [role], "deny_assignments": []})));
+        assert_eq!(executor_of(&answer(json!({"actions": ["*"]})), &needs).0, Check::Stops);
+        assert_eq!(executor_of(&answer(json!({"actions": ["*"], "dataActions": ["Microsoft.ContainerService/managedClusters/apps/deployments/*"]})), &needs).0, Check::Passes);
+
+        let scale = |count: i64| Asked { act: String::from("ops.scale-out"), count, ..Asked::default() }.towards_count(&apps[..1]).act;
+        assert_eq!((scale(5).as_str(), scale(1).as_str(), scale(3).as_str(), scale(0).as_str()),
+            ("ops.scale-out", "ops.scale-in", "ops.scale-out", "ops.scale-out"));
+        let unknown = Asked { names: vec![String::from("Web")], act: String::from("ops.restart-service"), ..Asked::default() };
+        assert_eq!(unknown.as_app().expect("app").app, "web");
+        assert!(Asked { act: String::from("ops.start-vm"), ..unknown }.as_app().is_none(), "no app has a power switch");
+
+        let named = |app: &str| Asked { app: String::from(app), ..Asked::default() };
+        assert!(named("shop/web").is_valid() && named("web").is_valid());
+        for bad in ["shop/web/x", "a b", "web&x=1", "/", "shop/"] {
+            assert!(!named(bad).is_valid(), "{bad}");
+        }
     }
 
     #[test]

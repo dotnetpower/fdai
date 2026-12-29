@@ -12,7 +12,7 @@ pub use live_item::{fetch_live_item, is_live_reference};
 mod live_monitor;
 mod requested_actions;
 use requested_actions::executable_actions;
-pub use requested_actions::judged_parameters;
+pub use requested_actions::{judged_parameters, with_replica_count};
 #[cfg(test)]
 mod interventions_pg_tests;
 mod security_scoring;
@@ -29,7 +29,7 @@ pub(crate) use security_scoring::{
 use part1_parse_json_cell::{
     extract_gpu_vm_sku, extract_vm_power_state, num_field, parse_json_cell, str_field,
 };
-pub use hil_queue::{fetch_hil_queue, is_own_request, needs_an_administrator};
+pub use hil_queue::{fetch_hil_queue, needs_an_administrator, own_request, OwnRequest};
 pub use part1_parse_json_cell::{
     fetch_gpu_observations, fetch_incidents, fetch_incidents_filtered,
     fetch_incidents_filtered_scoped, fetch_live_inventory, fetch_live_stream_snapshot,
@@ -39,7 +39,7 @@ mod source_freshness;
 pub use source_freshness::compute_dynamic_source_freshness;
 mod action_runs;
 pub use action_runs::fetch_processes;
-mod regular_jobs;
+pub(crate) mod regular_jobs;
 mod background_tasks;
 pub use background_tasks::fetch_background_tasks;
 pub(crate) use background_tasks::parse_utc_iso_epoch_secs;

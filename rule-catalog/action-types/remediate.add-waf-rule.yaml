@@ -1,0 +1,73 @@
+schema_version: 1.0.0
+name: remediate.add-waf-rule
+version: 1.0.0
+operation: update
+interfaces:
+- ControlPlane
+rollback_contract: snapshot_restore
+irreversible: false
+default_mode: shadow
+promotion_gate:
+  min_shadow_days: 14
+  min_samples: 10
+  min_accuracy: 0.98
+  max_policy_escapes: 0
+preconditions:
+- kind: graph_fresh_within_seconds
+  value: 300
+- kind: no_conflicting_open_action_on_resource
+stop_conditions:
+- kind: provider_api_error_streak
+  count: 3
+- kind: time_box_exceeded_seconds
+  seconds: 600
+blast_radius:
+  computation: static_enum
+  static_bucket: resource
+description: Add the firewall rules that Microsoft published against named vulnerabilities to the web
+  application firewall policy of an application gateway, until the servers have their patch. The
+  rules come only from the reviewed list in crates/core/fdai-agents/src/waf_rules.json, never from
+  a request. Every other rule of the policy stays. The rule can first only write to the log. A
+  rollback takes the added rules away again.
+category: remediation
+trigger_kind:
+  kind: operator_request
+execution_path: direct_api
+ceiling_by_tier:
+  t0:
+    max_autonomy: enforce_hil
+    min_role: approver
+  t1:
+    max_autonomy: shadow_only
+    min_role: approver
+  t2:
+    max_autonomy: shadow_only
+    min_role: owner
+argument_schema:
+  type: object
+  additionalProperties: false
+  required:
+  - cves
+  - effect
+  properties:
+    cves:
+      type: array
+      minItems: 1
+      maxItems: 8
+      items:
+        type: string
+        pattern: "^CVE-[0-9]{4}-[0-9]{4,}$"
+      x-fdai-audit-safe: true
+    effect:
+      type: string
+      enum: [log, block]
+      x-fdai-audit-safe: true
+prod_downgrade:
+  mode: enforce_hil
+  detection_ref: risk-classification/env-detector
+provenance:
+  source_url: https://github.com/dotnetpower/fdai
+  resolved_ref: action-type:remediate.add-waf-rule@1.0.0
+  content_hash: sha256:342df6f64bf81e2c09dbca4b6a6a41adea5ee07dea7f9a00c2db3a9bcb1d3f8e
+  license: MIT
+  retrieved_at: "2026-12-29T00:00:00Z"

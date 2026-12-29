@@ -547,7 +547,7 @@
   window.fdaiSetupPanels = {
     ready, set, fail: setFailed, promptFacts, chatContext, drawCollectors,
     // True when this file opens the item itself, so the older settings drawer leaves it alone.
-    owns: (panelId, id) => Boolean(PANELS[panelId] && (findRow(panelId, id) || (panelId === "settings-diagnostics" && /^(path|log):/.test(id)) || (panelId === "settings-scope" && /^subscription:/i.test(id)))),
+    owns: (panelId, id) => Boolean(PANELS[panelId] && (findRow(panelId, id) || (panelId === "settings-diagnostics" && /^(path|log|check):/.test(id)) || (panelId === "settings-scope" && /^subscription:/i.test(id)))),
     visibleCollectors: matching,
     state: () => ({ path: ui.path, tab: ui.tab, ...shown }),
     checkedAt: (name) => (answered(name) ? view().when(src[name].at) : ""),

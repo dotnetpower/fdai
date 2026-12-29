@@ -359,7 +359,9 @@ impl RequestedAction {
             return Err(InterventionError::Invalid("invalid_requested_action"));
         }
         // Nobody should approve a change that the executor cannot carry out.
-        match fdai_agents::change::plan(&self.action_type, &self.target_resource_ref, &self.parameters) {
+        // The agents write the real time of the request into it when they take it over.
+        let parameters = fdai_agents::change::dated(&self.action_type, &self.parameters, 1);
+        match fdai_agents::change::plan(&self.action_type, &self.target_resource_ref, &parameters) {
             Ok(Some(_)) => Ok(()),
             Ok(None) => Err(InterventionError::Invalid("action_not_executable")),
             Err(code) => Err(InterventionError::Invalid(code)),

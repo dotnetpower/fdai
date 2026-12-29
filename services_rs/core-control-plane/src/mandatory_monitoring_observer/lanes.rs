@@ -47,7 +47,7 @@ use super::collectors::{
     map_activity_rows_to_arm_events, map_aoai_rows, map_app_service_audit_rows, map_audit_rows,
     map_defender_rows, map_directory_audit_rows, map_egress_rows, map_http_log_counts, map_keyvault_rows,
     map_risk_event_rows, map_signin_rows, map_sp_signin_rows, map_table_health_rows,
-    format_iso_utc, parse_metric_series, MetricSeries, app_metric_names, app_requests_from_metrics, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
+    format_iso_utc, parse_metric_series, MetricSeries, app_metric_names, metric_names_without_refused, app_requests_from_metrics, AppInventoryEntry, ArgFastLaneRows, ARG_DEFENDER_PRICINGS_KQL,
     ARG_SQL_SERVERS_KQL, ARG_WEB_SITES_HOSTS_KQL, LA_AOAI_15M_KQL, LA_APPSVC_HTTP_15M_KQL,
     LA_APP_SERVICE_AUDIT_10M_KQL, LA_AUDIT_15M_KQL, LA_AZURE_ACTIVITY_10M_KQL, LA_EGRESS_15M_KQL,
     LA_KEYVAULT_15M_KQL, LA_RISK_EVENTS_15M_KQL, LA_SIGNIN_15M_KQL, LA_SP_SIGNIN_15M_KQL,
@@ -1001,6 +1001,7 @@ impl MandatoryMonitoringObserverState {
         let mut arm_events = map_activity_rows_to_arm_events(&activity_rows, now_ms);
         dedupe_arm_events(&mut arm_events);
         self.read_missing_settings(src, &run, &mut arm_events).await;
+        self.read_creation_times(src, &run, &mut arm_events).await;
 
         // G6: resource -> (caller, ip) join from the current pull + rolling 65m ARM ring.
         let ring: Vec<_> = self.rolling_arm_events.read().await.iter().cloned().collect();
@@ -1326,7 +1327,12 @@ impl MandatoryMonitoringObserverState {
                 let rb = match names_b {
                     Some(nb) => {
                         let b = build_metrics_path(&app.resource_id, nb, start, win_end);
-                        Some(bounded(per_call, src.arm_get(&b)).await)
+                        let mut answer = bounded(per_call, src.arm_get(&b)).await;
+                        if let Some(left) = answer.as_ref().err().and_then(|e| metric_names_without_refused(nb, e)) {
+                            let b = build_metrics_path(&app.resource_id, &left, start, win_end);
+                            answer = bounded(per_call, src.arm_get(&b)).await;
+                        }
+                        Some(answer)
                     }
                     None => None,
                 };

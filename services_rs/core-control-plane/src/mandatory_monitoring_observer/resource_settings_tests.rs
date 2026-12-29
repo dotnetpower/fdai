@@ -193,3 +193,37 @@ fn a_resource_name_with_spaces_can_be_read() {
     ev.resource_id = String::from("/subscriptions/sub-1/../x");
     assert!(resource_path(&ev).is_none());
 }
+
+/// Azure answers `OK`, not `Created`, for a new web app or slot (seen on 2026-12-29).
+#[test]
+fn a_new_app_is_told_from_an_updated_one_by_its_creation_time() {
+    let app = "/subscriptions/sub-1/resourceGroups/RG/providers/Microsoft.Web/sites/App";
+    let slot = format!("{app}/slots/blue");
+    let at = |operation: &str, id: &str, minute: i64| MandatoryArmEvent {
+        resource_id: id.to_string(),
+        ..write(operation, minute)
+    };
+    let (site_op, slot_op) = ("Microsoft.Web/sites/write", "Microsoft.Web/sites/slots/write");
+    let mut events = [
+        at(site_op, app, 1),
+        at(site_op, app, 3),
+        at(slot_op, &slot, 2),
+        at(site_op, "/subscriptions/sub-1/resourceGroups/RG/providers/Microsoft.Web/sites/Unread", 1),
+    ];
+    events[2].status = String::from("Success");
+    assert_eq!(
+        created_time_path(&events[2]).as_deref(),
+        Some("/subscriptions/sub-1/resources?api-version=2021-04-01&$expand=createdTime&$filter=name%20eq%20%27app%2Fblue%27%20and%20resourceType%20eq%20%27Microsoft.Web%2Fsites%2Fslots%27"),
+    );
+    let created = BTreeMap::from([(app.to_lowercase(), T0), (slot.to_lowercase(), T0 + 90_000)]);
+    mark_creations(&mut events, &created);
+    assert_eq!(events.each_ref().map(|ev| ev.is_new_resource), [true, false, true, false]);
+    assert_eq!(verdict("fdai.mon.al-09", &events[0]), Violated);
+    assert_eq!(verdict("fdai.mon.al-09", &events[1]), Compliant);
+    assert_eq!(verdict("fdai.mon.al-09", &events[2]), Violated);
+    assert!(needs_created_time(&events[3]) && !needs_created_time(&events[1]), "only the unread one is read again");
+
+    let mut old = [at(site_op, app, 60)];
+    mark_creations(&mut old, &created);
+    assert!(!old[0].is_new_resource, "an update an hour later creates nothing");
+}

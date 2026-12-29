@@ -124,6 +124,7 @@ fn a_full_list_still_accepts_known_installations_and_pages_by_latest_report() {
                 operation: String::from("install"),
                 first_reported_at: format_unix_rfc3339(1_700_000_000 + index as u64),
                 last_reported_at: format_unix_rfc3339(1_700_000_000 + index as u64),
+                status: None,
             },
         );
     }
@@ -291,5 +292,128 @@ async fn the_route_accepts_a_report_without_an_account_but_lists_only_for_a_pers
     let answer = accepted.into_body().collect().await.unwrap().to_bytes();
     assert_eq!(answer, Bytes::from_static(b"{\"recorded\":true}"));
     assert_eq!(send(Method::GET, String::new()).await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    task.abort();
+}
+
+fn status_query(key: char, code: &str) -> String {
+    format!("installation={}&status={}", key.to_string().repeat(64), code.replace('+', "%2B"))
+}
+
+#[test]
+fn reads_a_status_query_strictly() {
+    let code = HealthCode::new("0.7.5", &["N21", "D13", "S11", "C11", "J11", "P11", "M11"], 1).text();
+    assert!(code.contains('+'), "more findings than fit are counted: {code}");
+    let key = "a".repeat(64);
+    assert_eq!(parse_status_query(&status_query('a', &code)), Some((key.clone(), code.clone())));
+    assert_eq!(parse_status_query(&status_query('a', UNREAD)), Some((key.clone(), String::from(UNREAD))));
+    let changed = code.replacen("N21", "N11", 1);
+    for bad in [
+        String::new(),
+        String::from("status"),
+        format!("installation={key}"),
+        format!("installation=abc&status={UNREAD}"),
+        format!("installation={key}&status=%3Cscript%3E"),
+        format!("installation={key}&status={UNREAD}&status={UNREAD}"),
+        status_query('a', &changed),
+        format!("{}&x={}", status_query('a', UNREAD), "y".repeat(600)),
+    ] {
+        assert_eq!(parse_status_query(&bad), None, "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn keeps_the_last_code_and_when_it_came() {
+    let mut document = Document::default();
+    let now = 1_800_000_000;
+    let key = "a".repeat(64);
+    let healthy = HealthCode::new("0.6.100", &[], 0).text();
+    assert!(!apply_status(&mut document, &key, &healthy, now), "an unknown installation is not stored");
+    let report = parse(&fields(body('a', "0.6.100")), "2026-12-28T00:00:00Z").unwrap();
+    apply(&mut document, report.clone()).unwrap();
+
+    assert!(apply_status(&mut document, &key, &healthy, now));
+    assert!(!apply_status(&mut document, &key, &healthy, now + 60), "the update after its preview");
+    assert!(apply_status(&mut document, &key, UNREAD, now + 3_600));
+    // The report after the update keeps the status.
+    apply(&mut document, report).unwrap();
+    let status = document.installations[&key].status.clone().unwrap();
+    assert_eq!((status.code.as_str(), status.code_at), (healthy.as_str(), format_unix_rfc3339(now)));
+    assert_eq!(status.unread_at, format_unix_rfc3339(now + 3_600));
+
+    let failing = HealthCode::new("0.6.101", &["D21"], 0).text();
+    assert!(apply_status(&mut document, &key, &failing, now + 3_700));
+    let status = document.installations[&key].status.clone().unwrap();
+    assert_eq!((status.code, status.unread_at), (failing, String::new()));
+
+    // A document of an earlier Release Hub has no status.
+    let old = r#"{"installations":{"k":{"installation_key":"k","subscription_id":"s","release_version":"1.0.0",
+        "region":"r","operation":"install","first_reported_at":"t","last_reported_at":"t"}}}"#;
+    assert_eq!(decode(old).unwrap().installations["k"].status, None);
+}
+
+#[tokio::test]
+async fn limits_statuses_apart_from_reports() {
+    let reports = reports();
+    reports.record(&fields(body('a', "0.6.100"))).await.unwrap();
+    let minute = now_unix_secs() / 60;
+    {
+        let mut shared = reports.shared.lock().await;
+        shared.window_minute = minute;
+        shared.window_statuses = MAX_STATUS_PER_MINUTE;
+    }
+    reports.record_status(&"a".repeat(64), UNREAD).await.unwrap();
+    let stored = reports.list(0).await.unwrap().0[0].status.is_some();
+    if now_unix_secs() / 60 == minute {
+        assert!(!stored);
+        reports.record(&fields(body('b', "0.6.100"))).await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_status_beside_the_list_request_is_stored_after_the_answer() {
+    let reports = Arc::new(reports());
+    reports.record(&fields(body('a', "0.6.100"))).await.unwrap();
+    reports.note_status("installation=nonsense&status=1");
+    reports.note_status(&status_query('b', UNREAD));
+    let code = HealthCode::new("0.6.100", &["N21"], 0).text();
+    reports.note_status(&status_query('a', &code));
+    let mut status = None;
+    for _ in 0..200 {
+        let rows = reports.list(0).await.unwrap().0;
+        assert_eq!(rows.len(), 1, "a status never adds an installation");
+        status.clone_from(&rows[0].status);
+        if status.is_some() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    assert_eq!(status.unwrap().code, code);
+}
+
+#[tokio::test]
+async fn the_release_list_is_the_same_with_any_status_in_its_address() {
+    let app = crate::hub_routes::build_release_hub_router_with_state(ReleaseHubState::open_ephemeral());
+    let (port, task) = serve(app).await;
+    let list = |query: String| async move {
+        let client = Client::builder(TokioExecutor::new()).build_http::<Full<Bytes>>();
+        let uri = format!("http://127.0.0.1:{port}/v1/catalog/export{query}");
+        let answer = client.request(HttpRequest::get(&uri).body(Full::default()).unwrap()).await.unwrap();
+        assert_eq!(answer.status(), StatusCode::OK, "{uri}");
+        assert!(answer.headers().contains_key("x-fdai-export-signature"));
+        let cache = answer.headers()["cache-control"].to_str().unwrap().to_string();
+        let raw = answer.into_body().collect().await.unwrap().to_bytes();
+        (cache, serde_json::from_slice::<Value>(&raw).unwrap()["releases"].clone())
+    };
+    let (cache, releases) = list(String::new()).await;
+    assert!(cache.contains("public"), "{cache}");
+    for query in [
+        format!("?{}", status_query('a', UNREAD)),
+        format!("?{}", status_query('a', "H1-0.7.5-0-OK-ZZ")),
+        String::from("?installation=../../etc&status=%00%FF"),
+        format!("?status={}", "A".repeat(4_000)),
+        String::from("?&&&=&=="),
+    ] {
+        assert_eq!(list(query).await, (String::from("no-store"), releases.clone()));
+    }
     task.abort();
 }

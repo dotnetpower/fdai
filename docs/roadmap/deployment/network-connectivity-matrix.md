@@ -272,6 +272,11 @@ The same screen has **Operation log**: what Console Web, Core and the Operator A
 days, at most 50,000 lines for each service (table `service_log`). Only an owner can read it. Credentials,
 query strings, mail addresses and full identifiers are removed before a line is stored.
 
+The first tab of that screen, **Health check**, joins these results with the other checks of FDAI itself. Its status
+code and diagnostic file are described in the
+[Lite console manual](../../user-guide/lite-console/settings.md#check-the-health-system-diagnostics). Neither is sent
+outside the installation.
+
 ## Validation checklist
 
 Run probes from the actual Container Apps subnet, APIM subnet, and deploy-host subnet. A laptop

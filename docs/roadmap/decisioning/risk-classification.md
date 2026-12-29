@@ -90,10 +90,15 @@ rules:
     reason: "inventory graph is stale; refuse to act on a possibly-ghost resource"
 
   # ── HIL (human approval required) ──
+  - id: hil-restart
+    if: { restart: true }
+    decision: hil
+    quorum: 1
+    reason: "a restart cannot be undone, but it changes no data and no setting, so one approver decides"
   - id: hil-irreversible
     if: { irreversible: true }
     decision: hil
-    reason: "irreversible mutation always requires an approver quorum >= 2"
+    reason: "any other irreversible mutation requires an approver quorum >= 2"
     quorum: 2
   - id: hil-destructive
     if: { destructive: true }

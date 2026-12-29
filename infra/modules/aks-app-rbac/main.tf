@@ -1,0 +1,35 @@
+# The right to restart apps in one AKS cluster and to change how many copies of them run.
+#
+# The built-in writer role of AKS also reads secrets and changes every other object, so FDAI has its own.
+# Whoever may write a Deployment can still name a secret in it. FDAI never does that: it writes only the
+# restart note and the replica count.
+locals {
+  role_name = "FDAI AKS App Operator ${substr(sha256(lower(var.cluster_id)), 0, 8)}"
+}
+
+resource "azurerm_role_definition" "aks_app_operator" {
+  name        = local.role_name
+  scope       = var.cluster_id
+  description = "Restart apps in one AKS cluster and change their replica count. No access to secrets."
+
+  permissions {
+    actions = [
+      "Microsoft.ContainerService/managedClusters/read",
+      "Microsoft.ContainerService/managedClusters/listClusterUserCredential/action",
+    ]
+    data_actions = [
+      "Microsoft.ContainerService/managedClusters/apps/deployments/read",
+      "Microsoft.ContainerService/managedClusters/apps/deployments/write",
+      "Microsoft.ContainerService/managedClusters/autoscaling/horizontalpodautoscalers/read",
+    ]
+  }
+
+  assignable_scopes = [var.cluster_id]
+}
+
+resource "azurerm_role_assignment" "aks_app_operator" {
+  scope              = var.cluster_id
+  role_definition_id = azurerm_role_definition.aks_app_operator.role_definition_resource_id
+  principal_id       = var.executor_principal_id
+  principal_type     = "ServicePrincipal"
+}

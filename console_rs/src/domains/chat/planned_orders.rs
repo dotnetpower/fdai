@@ -4,7 +4,7 @@
 //! and the operator sends it with one click to the same endpoint that the screen of that feature uses.
 //! That endpoint checks the role, stores the request and, for a change, asks another person to approve.
 
-use super::change_judgment::{offered, order_check, without_action, SOURCE as PERMISSION};
+use super::change_judgment::{app_name, apps_found, cluster_lines, offered, order_check, without_action, SOURCE as PERMISSION};
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidencePlan, EvidencePlanCatalog};
@@ -17,11 +17,11 @@ pub(super) struct PlannedOrder {
     pub(super) statement_en: String,
 }
 
-fn field(key: &str, label: (&str, &str), kind: &str, value: &str) -> Value {
+pub(super) fn field(key: &str, label: (&str, &str), kind: &str, value: &str) -> Value {
     json!({"key": key, "label_ko": label.0, "label_en": label.1, "type": kind, "value": value, "required": true})
 }
 
-fn choice(key: &str, label: (&str, &str), value: &str, options: &[(&str, &str, &str)]) -> Value {
+pub(super) fn choice(key: &str, label: (&str, &str), value: &str, options: &[(&str, &str, &str)]) -> Value {
     let mut out = field(key, label, "select", value);
     out["options"] = options
         .iter()
@@ -46,6 +46,9 @@ fn short_name(id: &str) -> &str {
 
 /// `name (resource group)`, because several resources can share a name.
 fn name_with_group(id: &str) -> String {
+    if let Some(app) = app_name(id) {
+        return app;
+    }
     let mut parts = id.split('/').skip_while(|p| *p != "resource-group");
     match parts.nth(1) {
         Some(group) if group != short_name(id) => format!("{} ({group})", short_name(id)),
@@ -64,6 +67,65 @@ fn targets(results: &[LookupResult]) -> Vec<String> {
     out
 }
 
+/// The names of the actions, as the approval screen shows them.
+const ACTION_NAMES: &[(&str, &str, &str)] = &[
+    ("remediate.tag-add", "태그 추가", "Add a tag"),
+    ("remediate.set-tls-policy", "HTTPS와 TLS 보안 연결만 허용", "Allow only secure HTTPS and TLS connections"),
+    ("remediate.disable-public-access", "공개 접근 끄기", "Turn off public access"),
+    ("remediate.enable-rbac", "역할 기반 접근 켜기", "Turn on role-based access"),
+    ("remediate.enable-backup-protection", "백업 보호 켜기", "Turn on backup protection"),
+    ("remediate.restrict-network-access", "네트워크 접근 제한", "Restrict network access"),
+    ("remediate.enable-encryption", "전송 암호화 켜기", "Turn on encryption in transit"),
+    ("remediate.enable-tde", "데이터베이스 암호화 켜기", "Turn on database encryption"),
+    ("remediate.assign-identity", "관리 ID 부여", "Assign a managed identity"),
+    ("ops.start-vm", "가상 머신 시작", "Start the virtual machine"),
+    ("ops.restart-service", "재시작", "Restart"),
+    ("ops.deallocate-vm", "가상 머신 중지", "Deallocate the virtual machine"),
+    ("ops.scale-out", "처리 용량 늘리기", "Scale out"),
+    ("ops.scale-in", "처리 용량 줄이기", "Scale in"),
+    ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
+    ("remediate.add-waf-rule", "WAF에 취약점 차단 규칙 추가", "Add firewall rules against a vulnerability"),
+    ("ops.deploy-waf-gateway", "WAF가 있는 Application Gateway 배포", "Deploy an application gateway with a firewall"),
+];
+
+pub(super) const APPROVAL_REQUEST: &str = "/api/v1/operations/incidents/hil-request";
+
+/// In an edition without the approval queue nobody could answer a request, so the chat offers none. The
+/// conditions that were checked stay, because they also hold for a change by hand.
+pub(super) fn without_approvals(order: &mut PlannedOrder) {
+    if order.form.as_ref().is_none_or(|form| form["endpoint"] != APPROVAL_REQUEST) {
+        return;
+    }
+    order.form = None;
+    let checks = |text: &str| text.split_once("\n\n").map_or_else(String::new, |(_, checks)| format!("\n\n{checks}"));
+    order.statement_ko = format!(
+        "실행하지 않았습니다. 이 에디션에는 승인 화면이 없어서 채팅으로 변경을 요청할 수 없습니다. 이 작업은 Azure Portal이나 배포 코드에서 해 주세요.{}",
+        checks(&order.statement_ko)
+    );
+    order.statement_en = format!(
+        "Nothing was changed. This edition has no approval screen, so the chat cannot request a change. Do this in the Azure portal or in the deployment code.{}",
+        checks(&order.statement_en)
+    );
+}
+
+/// Says on the request card for a restart that an owner lets people approve their own one.
+pub(super) fn with_own_approval(order: &mut PlannedOrder, policy: Option<&Value>) {
+    let Some(form) = order.form.as_mut().filter(|form| form["endpoint"] == APPROVAL_REQUEST) else {
+        return;
+    };
+    let fields = form["fields"].as_array().into_iter().flatten();
+    let action = fields.filter(|f| f["key"] == "action_type").find_map(|f| f["value"].as_str()).unwrap_or_default();
+    if fdai_agents::promotion::own_approval(policy, action).is_none() {
+        return;
+    }
+    form["note_ko"] = json!("보내면 승인 요청 목록에 올라갑니다. 되돌릴 수 없는 조치입니다. 소유자가 허용해 두어서, 승인 권한이 있으면 요청한 본인도 승인할 수 있고 그 사실이 감사 기록에 남습니다. 승인 뒤에도 실행 조건을 통과해야 실제로 실행됩니다.");
+    form["note_en"] = json!("This goes to the approval queue. Nothing can undo this action. An owner allows it, so you can approve it yourself if you have the approver role, and the audit log says so. It must still pass the execution checks.");
+}
+
+pub(super) fn action_name(action: &str) -> (&str, &str) {
+    ACTION_NAMES.iter().find(|(known, _, _)| *known == action).map_or((action, action), |(_, ko, en)| (*ko, *en))
+}
+
 fn change_order(
     req: &ParsedStreamRequest,
     plan: &EvidencePlan,
@@ -76,11 +138,33 @@ fn change_order(
     if act == "create" {
         return PlannedOrder {
             form: None,
-            statement_ko: format!("아무것도 만들지 않았습니다. FDAI는 아직 새 리소스를 만들 수 없습니다. 만들 때 걸리는 조건은 다음과 같이 확인했습니다.\n\n{}", check(false)),
-            statement_en: format!("Nothing was created. FDAI cannot create a resource yet. This is what was checked for creating it.\n\n{}", check(true)),
+            statement_ko: format!("아무것도 만들지 않았습니다. FDAI는 아직 이 리소스를 만들 수 없습니다. 만들 때 걸리는 조건은 다음과 같이 확인했습니다.\n\n{}", check(false)),
+            statement_en: format!("Nothing was created. FDAI cannot create this resource yet. This is what was checked for creating it.\n\n{}", check(true)),
         };
     }
     let mut targets = targets(results);
+    let apps = apps_found(judged);
+    let in_cluster = !plan.order.app.is_empty() || (targets.is_empty() && !apps.is_empty());
+    if in_cluster {
+        targets = apps.iter().map(|(id, _)| id.clone()).collect();
+        let shown = |english: bool| {
+            let lines = cluster_lines(judged.map_or(&Value::Null, |j| &j["apps"]));
+            lines.into_iter().map(|(ko, en)| format!("\n- {}", if english { en } else { ko })).collect::<String>()
+        };
+        let already = plan.order.count > 0 && act.starts_with("ops.scale-") && matches!(apps.as_slice(), [(_, Some(now))] if *now == plan.order.count);
+        if already || targets.is_empty() {
+            let (ko, en) = if already {
+                ("복제본이 이미 요청한 개수입니다.", "It already has the wanted number of replicas.")
+            } else {
+                ("바꿀 앱을 찾지 못했습니다. 앱 이름과 네임스페이스, 클러스터 이름을 알려 주세요.", "The app was not found. Give its name, its namespace and the name of the cluster.")
+            };
+            return PlannedOrder {
+                form: None,
+                statement_ko: format!("실행하지 않았습니다. {ko}\n{}", shown(false)),
+                statement_en: format!("Nothing was changed. {en}\n{}", shown(true)),
+            };
+        }
+    }
     if targets.is_empty() {
         return PlannedOrder {
             form: None,
@@ -88,17 +172,22 @@ fn change_order(
             statement_en: String::from("Nothing was changed. The target is not in the current inventory. Give the exact name of the resource."),
         };
     }
-    let action = plan.order.action.as_str();
+    // The plan names the action twice. Sometimes only the check of the permission has it.
+    let action = if plan.order.action.is_empty() { act } else { plan.order.action.as_str() };
+    // The cluster knows how many copies run, so Core knows whether the wanted number is more or fewer.
+    let action = judged.and_then(|j| j["act"].as_str()).filter(|act| in_cluster && !act.is_empty()).unwrap_or(action);
     let possible = offered(&targets, actions);
     targets.retain(|id| offered(std::slice::from_ref(id), actions).contains(&action));
     if targets.is_empty() {
         let judged = without_action(judged);
         let check = |english: bool| order_check(judged.as_ref(), act, english);
-        let list = possible.iter().map(|a| format!("`{a}`")).collect::<Vec<_>>().join(", ");
-        let (ko, en) = if list.is_empty() {
+        let names: Vec<(&str, &str)> = possible.iter().map(|a| action_name(a)).collect();
+        let list_ko = names.iter().map(|(ko, _)| format!("'{ko}'")).collect::<Vec<_>>().join(", ");
+        let list_en = names.iter().map(|(_, en)| format!("\"{en}\"")).collect::<Vec<_>>().join(", ");
+        let (ko, en) = if names.is_empty() {
             (String::from("이 리소스에 요청할 수 있는 조치는 없습니다."), String::from("There is no action to request for this resource."))
         } else {
-            (format!("이 리소스에 요청할 수 있는 조치는 {list}입니다."), format!("The actions to request for this resource are {list}."))
+            (format!("이 리소스에 요청할 수 있는 조치는 {list_ko}입니다."), format!("The actions to request for this resource are {list_en}."))
         };
         return PlannedOrder {
             form: None,
@@ -112,20 +201,54 @@ fn change_order(
         targets.iter().zip(&target_names).map(|(id, name)| (id.as_str(), name.as_str(), name.as_str())).collect();
     let action_options: Vec<(&str, &str, &str)> = std::iter::once(action)
         .chain(possible.iter().copied().filter(|a| *a != action))
-        .map(|a| (a, a, a))
+        .map(|a| {
+            let (ko, en) = action_name(a);
+            (a, ko, en)
+        })
         .collect();
+    // Nothing can undo a restart. One other person approves it.
+    let forever = matches!(
+        fdai_agents::change::plan(action, &targets[0], &fdai_agents::change::dated(action, &json!({}), 1)),
+        Ok(Some(change)) if change.is_forward_only()
+    );
+    let (note_ko, note_en) = if forever {
+        ("보내면 승인 요청 목록에 올라갑니다. 되돌릴 수 없는 조치이고, 요청한 사람이 아닌 다른 한 사람이 승인해야 합니다. 승인 뒤에도 실행 조건을 통과해야 실제로 실행됩니다.",
+         "This goes to the approval queue. Nothing can undo this action, and one person other than you must approve it. It must still pass the execution checks.")
+    } else {
+        ("보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
+         "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.")
+    };
     let first = if targets.len() == 1 { targets[0].as_str() } else { "" };
+    let mut fields = vec![
+        choice("target_resource_ref", ("대상", "Target"), first, &target_options),
+        choice("action_type", ("조치", "Action"), action, &action_options),
+    ];
+    if in_cluster && action.starts_with("ops.scale-") {
+        let count = if plan.order.count > 0 { plan.order.count.to_string() } else { String::new() };
+        let mut number = field("replica_count", ("복제본 수(비워 두면 1개씩 조절)", "Replicas (empty: one more or one fewer)"), "number", &count);
+        (number["required"], number["min"], number["max"]) = (json!(false), json!(1), json!(fdai_agents::workload::MOST_REPLICAS));
+        fields.push(number);
+    }
+    fields.extend([
+        choice("mode", ("승인되면", "When approved"), "enforce", &[
+            ("enforce", "실제로 실행", "Carry it out"),
+            ("shadow", "실행하지 않고 결과만 기록", "Record the outcome without a change"),
+        ]),
+        choice("severity", ("중요도", "Severity"), "medium", &SEVERITIES),
+        field("reason", ("이유", "Reason"), "textarea", req.raw_prompt.trim()),
+    ]);
+    let named = |id: &str| if in_cluster { name_with_group(id) } else { short_name(id).to_string() };
     PlannedOrder {
         form: Some(json!({
             "kind": "order",
             "order": plan.intent,
             "title_ko": "변경 승인 요청",
             "title_en": "Request approval for a change",
-            "note_ko": "보내면 승인 요청 목록에 올라갑니다. 다른 사람이 승인해야 하고, 승인 뒤에도 실행 조건을 통과해야 실제로 바뀝니다.",
-            "note_en": "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.",
+            "note_ko": note_ko,
+            "note_en": note_en,
             "submit_ko": "승인 요청 보내기",
             "submit_en": "Send for approval",
-            "endpoint": "/api/v1/operations/incidents/hil-request",
+            "endpoint": APPROVAL_REQUEST,
             "body": {
                 "correlation_id": format!("chat-{}", req.request_id),
                 "idempotency_key": format!("chat-order-{}", req.request_id),
@@ -141,31 +264,24 @@ fn change_order(
                     String::from("채팅에서 만든 요청이며, 모의 실행은 하지 않았습니다")
                 },
             },
-            "fields": [
-                choice("target_resource_ref", ("대상", "Target"), first, &target_options),
-                choice("action_type", ("조치", "Action"), action, &action_options),
-                choice("mode", ("승인되면", "When approved"), "enforce", &[
-                    ("enforce", "실제로 실행", "Carry it out"),
-                    ("shadow", "실행하지 않고 결과만 기록", "Record the outcome without a change"),
-                ]),
-                choice("severity", ("중요도", "Severity"), "medium", &SEVERITIES),
-                field("reason", ("이유", "Reason"), "textarea", req.raw_prompt.trim()),
-            ],
+            "fields": fields,
         })),
         statement_ko: format!(
-            "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치(`{action}`)를 확인하고 보내면 승인 요청으로 등록됩니다.\n\n{}",
-            if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("후보 {}개", targets.len()) },
+            "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치({})를 확인하고 보내면 승인 요청으로 등록됩니다.\n\n{}",
+            if targets.len() == 1 { format!("`{}`", named(&targets[0])) } else { format!("후보 {}개", targets.len()) },
+            action_name(action).0,
             check(false)
         ),
         statement_en: format!(
-            "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action (`{action}`) below and send it to register an approval request.\n\n{}",
-            if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("{} candidates", targets.len()) },
+            "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action ({}) below and send it to register an approval request.\n\n{}",
+            if targets.len() == 1 { format!("`{}`", named(&targets[0])) } else { format!("{} candidates", targets.len()) },
+            action_name(action).1,
             check(true)
         ),
     }
 }
 
-const SEVERITIES: [(&str, &str, &str); 4] = [
+pub(super) const SEVERITIES: [(&str, &str, &str); 4] = [
     ("critical", "심각", "Critical"),
     ("high", "높음", "High"),
     ("medium", "보통", "Medium"),
@@ -370,7 +486,8 @@ fn order_form(
 ) -> PlannedOrder {
     match plan.intent.as_str() {
         // A look into Azure says more than a fixed sentence, so the answer comes from it.
-        "change_resource" if results.iter().any(|r| r.source == super::azure_investigation::SOURCE) && targets(results).is_empty() => {
+        "change_resource" if results.iter().any(|r| r.source == super::azure_investigation::SOURCE) && targets(results).is_empty()
+            && plan.order.app.is_empty() && apps_found(judged).is_empty() => {
             PlannedOrder::default()
         }
         "change_resource" => change_order(req, plan, results, &catalog.action_types, judged),
@@ -445,11 +562,89 @@ mod tests {
     }
 
     #[test]
+    fn without_an_approval_screen_the_chat_offers_no_request() {
+        let mut change = order("change_resource", start_vm(), &[VM_A], &[]);
+        without_approvals(&mut change);
+        assert!(change.form.is_none() && change.statement_ko.contains("승인 화면이 없어서"), "{}", change.statement_ko);
+        assert!(!change.statement_ko.contains("아래에서"));
+        let mut other = order("remember", PlanOrder { title: String::from("a"), note: String::from("b"), ..PlanOrder::default() }, &[], &[]);
+        let before = other.form.clone();
+        without_approvals(&mut other);
+        assert!(before.is_some() && other.form == before);
+    }
+
+    #[test]
+    fn the_card_names_the_own_approval_only_for_a_restart_that_an_owner_allowed() {
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.app/containerapps/web";
+        let policy = |enabled: bool| json!({"changes": {"own_restart_approval": {"enabled": enabled}}});
+        let note = |action: &str, target: &str, policy: Option<&Value>| {
+            let req = parse_stream_request(&json!({"message": "바꿔 줘", "request_id": "req-1", "session_id": "conv-1"}));
+            let order = PlanOrder { action: action.to_string(), ..PlanOrder::default() };
+            let plan = EvidencePlan { intent: String::from("change_resource"), order, ..EvidencePlan::default() };
+            let found = LookupResult { source: String::from("resource"), resource_ids: vec![target.to_string()], ..LookupResult::default() };
+            let catalog = EvidencePlanCatalog { action_types: vec![action.to_string()], ..EvidencePlanCatalog::default() };
+            let mut asked = planned_order(&req, &plan, &[found], &[], &[], &catalog, None);
+            with_own_approval(&mut asked, policy);
+            asked.form.expect("form")["note_ko"].to_string().contains("본인도 승인")
+        };
+        assert!(note("ops.restart-service", APP, Some(&policy(true))));
+        assert!(!note("ops.restart-service", APP, Some(&policy(false))) && !note("ops.restart-service", APP, None));
+        assert!(!note("ops.start-vm", VM_A, Some(&policy(true))));
+    }
+
+    #[test]
+    fn an_app_in_a_cluster_becomes_a_request_with_its_number_of_replicas() {
+        const CLUSTER: &str = "scope-1/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks-1";
+        let ask = |app: &str, count: i64, act: &str, found: &[(&str, i64)]| {
+            let req = parse_stream_request(&json!({"message": "web 복제본을 5개로", "request_id": "req-1", "session_id": "conv-1"}));
+            let order = PlanOrder { action: String::from("ops.scale-in"), app: app.to_string(), count, ..PlanOrder::default() };
+            let look = fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup { source: PERMISSION.to_string(), act: String::from("ops.scale-in"), ..Default::default() };
+            let plan = EvidencePlan { intent: String::from("change_resource"), order, lookups: vec![look], ..EvidencePlan::default() };
+            // The lookup shows the cluster and never the app.
+            let cluster = LookupResult { source: String::from("resource"), resource_ids: if app.is_empty() { Vec::new() } else { vec![CLUSTER.to_string()] }, ..LookupResult::default() };
+            let known = ["ops.restart-service", "ops.scale-out", "ops.scale-in"].map(String::from).to_vec();
+            let catalog = EvidencePlanCatalog { action_types: known, ..EvidencePlanCatalog::default() };
+            let found: Vec<Value> = found.iter().map(|(space, now)| json!({"target": format!("{CLUSTER}/namespaces/{space}/deployments/web"), "replicas": now})).collect();
+            let targets: Vec<Value> = found.iter().map(|app| json!({"target": app["target"], "verdict": "can", "fdai_has_action": true})).collect();
+            let judged = json!({"act": act, "targets": targets, "apps": {"asked": "web", "found": found, "clusters": [{"cluster": CLUSTER, "found": 0, "problem": null}]}});
+            planned_order(&req, &plan, &[cluster], &[], &[], &catalog, Some(&judged))
+        };
+        for app in ["web", ""] {
+            let order = ask(app, 5, "ops.scale-out", &[("shop", 2)]);
+            assert!(order.statement_ko.contains("`shop/web (aks-1)`"), "{}", order.statement_ko);
+            let fields = order.form.expect("form")["fields"].clone();
+            assert_eq!(fields[0]["value"], format!("{CLUSTER}/namespaces/shop/deployments/web"));
+            assert_eq!(fields[1]["value"], "ops.scale-out", "five is more than the two that run");
+            assert_eq!((&fields[2]["key"], &fields[2]["value"]), (&json!("replica_count"), &json!("5")));
+        }
+        let two = ask("web", 5, "ops.scale-out", &[("shop", 2), ("test", 2)]).form.expect("form");
+        assert_eq!((&two["fields"][0]["value"], two["fields"][0]["options"].as_array().map(Vec::len)), (&json!(""), Some(2)));
+        let same = ask("web", 5, "ops.scale-in", &[("shop", 5)]);
+        assert!(same.form.is_none() && same.statement_ko.contains("이미 요청한 개수"), "{}", same.statement_ko);
+        let none = ask("web", 5, "ops.scale-in", &[]);
+        assert!(none.form.is_none() && none.statement_ko.contains("찾지 못했습니다"), "{}", none.statement_ko);
+        let system = ask("web", 5, "ops.scale-out", &[("kube-system", 2)]);
+        assert!(system.form.is_none(), "the cluster itself stays as it is");
+    }
+
+    #[test]
     fn several_targets_leave_the_choice_open_and_no_target_or_action_gives_no_form() {
         let two = order("change_resource", start_vm(), &[VM_A, VM_B], &[]).form.unwrap();
         assert_eq!(two["fields"][0]["value"], "");
         assert!(order("change_resource", start_vm(), &[], &[]).form.is_none());
         assert!(order("change_resource", PlanOrder::default(), &[VM_A], &[]).form.is_none());
+    }
+
+    #[test]
+    fn an_action_that_only_the_permission_check_names_still_gives_a_form() {
+        use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
+        let req = parse_stream_request(&json!({"message": "vm-a 켜 줘", "request_id": "req-1", "session_id": "conv-1"}));
+        let look = EvidenceLookup { source: PERMISSION.to_string(), act: String::from("ops.start-vm"), ..EvidenceLookup::default() };
+        let plan = EvidencePlan { intent: String::from("change_resource"), lookups: vec![look], ..EvidencePlan::default() };
+        let found = LookupResult { source: String::from("resource"), resource_ids: vec![VM_A.to_string()], ..LookupResult::default() };
+        let catalog = EvidencePlanCatalog { action_types: vec![String::from("ops.start-vm")], ..EvidencePlanCatalog::default() };
+        let form = planned_order(&req, &plan, &[found], &[], &[], &catalog, None).form.unwrap();
+        assert_eq!(form["fields"][1]["value"], "ops.start-vm");
     }
 
     #[test]
@@ -460,7 +655,7 @@ mod tests {
         let network = order("change_resource", start_vm(), &[VNET], &[]);
         assert!(network.form.is_none() && network.statement_ko.contains("요청할 수 있는 조치는 없습니다"), "{}", network.statement_ko);
         let restart = order("change_resource", PlanOrder::default(), &[VM_A], &[]);
-        assert!(restart.statement_ko.contains("`ops.start-vm`, `ops.deallocate-vm`"), "{}", restart.statement_ko);
+        assert!(restart.statement_ko.contains("'가상 머신 시작', '가상 머신 중지'"), "{}", restart.statement_ko);
     }
 
     #[test]

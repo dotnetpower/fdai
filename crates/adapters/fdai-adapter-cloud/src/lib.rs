@@ -5,8 +5,10 @@ mod error_preview;
 pub mod graph_mail;
 pub mod mail_logic_app;
 pub mod key_vault;
+pub mod image_input;
 pub mod llm_governor;
 pub mod model_compat;
+mod scopes;
 pub mod model_provisioning;
 pub mod model_routing_policy;
 mod uami_pool_auth;
@@ -453,6 +455,7 @@ impl KeylessAzureAdapter {
                 }
             }
         }
+        let resource = scopes::resource_of_scope(resource);
         let cache_key = (resource.trim_end_matches('/').to_string(), mode);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -1107,7 +1110,7 @@ impl KeylessAzureAdapter {
         for (role, content) in selected_hist {
             messages.push(serde_json::json!({"role": role, "content": content}));
         }
-        messages.push(serde_json::json!({"role": "user", "content": user_prompt}));
+        messages.push(serde_json::json!({"role": "user", "content": image_input::user_content(user_prompt)}));
         let mut payload = serde_json::json!({ "messages": messages });
         let _applied = model_compat::apply_capabilities_to_payload(
             &cfg.deployment,

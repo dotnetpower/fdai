@@ -26,6 +26,7 @@
 #   fdai_ledger_migrator_script / fdai_ledger_migrator_cmd [bundle] - apply each migration file
 #                                      once, recorded in public.fdai_schema_migrations, with role/grant verification
 #   fdai_installation_report_*         - choice, notice, and sending of the installation report to the Release Hub
+#   fdai_installation_status_*         - status code of the installation for the request of the release list
 #   fdai_pg_tls_*                      - certificate of the self-hosted PostgreSQL and the CA mount of its clients
 #
 # This file must stay parseable by bash 3.2 up to (and including) the version guard.
@@ -1704,7 +1705,7 @@ fdai_installation_report_notice() {
   if [[ "$_FDAI_INSTALLATION_REPORT_EXPLICIT" == "off" ]]; then
     echo "off (nothing is sent to ${1})"
   else
-    echo "at the end, the subscription ID, version, region, install or update, and a hash that tells installations apart are sent to ${1} (turn off with --installation-report off)"
+    echo "at the end, the subscription ID, version, region, install or update, and a hash that tells installations apart are sent to ${1}; an update also sends the status code of the installation with its request for the release list (turn off with --installation-report off)"
   fi
 }
 
@@ -1736,11 +1737,84 @@ fdai_installation_report_remember() {
     echo "[${1}] WARNING: the choice '--installation-report ${_FDAI_INSTALLATION_REPORT_EXPLICIT}' could not be stored on resource group '${3}'. Give the option again at the next update." >&2
 }
 
+# fdai_installation_report_key <subscription> <resource-group>: tells installations apart without naming them.
+fdai_installation_report_key() { printf 'fdai-installation-report-v1:%s:%s' "${1,,}" "${2,,}" | fdai_sha256; }
+
+# ---------------------------------------------------------------------------
+# Status code: the health that the installation states, sent with the request for the release list
+# ---------------------------------------------------------------------------
+# The Console writes FDAI_STATUS_CODE=<code> to its log. It is read through Azure, so it also works where the
+# Console itself cannot be opened from here. The choice of the installation report covers it. A code that cannot
+# be read is sent as UNREAD, and neither the list nor the update waits long for it.
+FDAI_INSTALLATION_STATUS_QUERY="" # address part for the release list, without the question mark
+_FDAI_INSTALLATION_STATUS_FILE=""
+_FDAI_INSTALLATION_STATUS_PID=""
+_FDAI_INSTALLATION_STATUS_WAIT="${FDAI_INSTALLATION_STATUS_WAIT_SECONDS:-10}"
+
+# _fdai_status_code_in: the last status code in the log lines on stdin.
+_fdai_status_code_in() { grep -oE 'FDAI_STATUS_CODE=H1-[0-9A-Z.+-]{5,110}' | tail -n 1 | cut -d= -f2; }
+
+# _fdai_read_status_code <subscription> <resource-group> <aca|aks> <console> <Container Apps environment ID> <namespace>
+_fdai_read_status_code() {
+  local sub="$1" rg="$2" runtime="$3" console="$4" environment="$5" namespace="$6" customer="" workspace query code=""
+  [[ "$console" =~ ^[A-Za-z0-9-]+$ ]] || return 0
+  if [[ "$runtime" == "aks" ]]; then
+    timeout 9 kubectl -n "$namespace" logs "deployment/${console}" --since=2h --tail=20000 2>/dev/null | _fdai_status_code_in || true
+    return 0
+  fi
+  # Azure Resource Manager answers this, so a firewall that allows the update allows it too.
+  [[ -z "$environment" ]] || customer="$(timeout 6 az containerapp env show --ids "$environment" \
+    --query properties.appLogsConfiguration.logAnalyticsConfiguration.customerId -o tsv 2>/dev/null)" || customer=""
+  if [[ "$customer" =~ ^[0-9a-fA-F-]{36}$ ]]; then
+    workspace="$(timeout 6 az monitor log-analytics workspace list --subscription "$sub" --query "[?customerId=='${customer}'].id | [0]" -o tsv 2>/dev/null)" || workspace=""
+    if [[ "$workspace" == /subscriptions/* ]]; then
+      query="ContainerAppConsoleLogs_CL | where TimeGenerated > ago(2h) and ContainerAppName_s == '${console}' and Log_s has 'FDAI_STATUS_CODE' | top 1 by TimeGenerated | project Log_s"
+      code="$(timeout 6 az rest --method post --url "https://management.azure.com${workspace}/query?api-version=2017-10-01" \
+        --body "$(jq -cn --arg query "$query" '{query: $query}')" -o json 2>/dev/null | _fdai_status_code_in)" || code=""
+    fi
+  fi
+  [[ -n "$code" ]] || code="$(timeout 8 az containerapp logs show --subscription "$sub" -g "$rg" -n "$console" --type console --tail 300 --format text 2>/dev/null | _fdai_status_code_in)" || code=""
+  [[ -z "$code" ]] || printf '%s\n' "$code"
+}
+
+# fdai_installation_status_start <same arguments>: reads the code beside the other work. Nothing without the choice.
+fdai_installation_status_start() {
+  [[ "$_FDAI_INSTALLATION_REPORT_SEND" -eq 1 ]] || return 0
+  _FDAI_INSTALLATION_STATUS_FILE="$(mktemp "${TMPDIR:-/tmp}/.fdai-status-XXXXXX")" || return 0
+  _fdai_read_status_code "$@" > "$_FDAI_INSTALLATION_STATUS_FILE" 2>/dev/null </dev/null &
+  _FDAI_INSTALLATION_STATUS_PID=$!
+}
+
+# fdai_installation_status_query <log-prefix> <hub-url> <subscription> <resource-group>: sets the address part and
+# says what leaves the environment.
+fdai_installation_status_query() {
+  local log="$1" hub="${2%/}" key code="" deadline
+  FDAI_INSTALLATION_STATUS_QUERY=""
+  [[ "$_FDAI_INSTALLATION_REPORT_SEND" -eq 1 ]] || return 0
+  key="$(fdai_installation_report_key "$3" "$4")" || return 0
+  if [[ -n "$_FDAI_INSTALLATION_STATUS_PID" ]]; then
+    deadline=$((SECONDS + _FDAI_INSTALLATION_STATUS_WAIT))
+    while kill -0 "$_FDAI_INSTALLATION_STATUS_PID" 2>/dev/null && [[ "$SECONDS" -lt "$deadline" ]]; do sleep 0.2; done
+    kill "$_FDAI_INSTALLATION_STATUS_PID" 2>/dev/null || true
+    wait "$_FDAI_INSTALLATION_STATUS_PID" 2>/dev/null || true
+    code="$(cat "$_FDAI_INSTALLATION_STATUS_FILE" 2>/dev/null)" || code=""
+    rm -f "$_FDAI_INSTALLATION_STATUS_FILE"
+    _FDAI_INSTALLATION_STATUS_PID=""
+  fi
+  [[ "$code" =~ ^H1-[0-9A-Z.+-]{5,110}$ ]] || code="UNREAD"
+  FDAI_INSTALLATION_STATUS_QUERY="installation=${key}&status=${code//+/%2B}"
+  if [[ "$code" == "UNREAD" ]]; then
+    echo "[${log}] Status code: could not be read from the installation, so UNREAD is sent to ${hub} with the request for the release list. The update is not affected."
+  else
+    echo "[${log}] Status code: ${code} is sent to ${hub} with the request for the release list, together with the hash that tells installations apart (turn off with --installation-report off)."
+  fi
+}
+
 # fdai_installation_report_send <log-prefix> <hub-url> <subscription> <resource-group> <region> <version> <install|update>
 fdai_installation_report_send() {
   local log="$1" hub="${2%/}" sub="${3,,}" rg="${4,,}" region="${5,,}" version="${6#v}" operation="$7" key body code
   [[ "$_FDAI_INSTALLATION_REPORT_SEND" -eq 1 && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]] || return 0
-  key="$(printf 'fdai-installation-report-v1:%s:%s' "$sub" "$rg" | fdai_sha256)" || return 0
+  key="$(fdai_installation_report_key "$sub" "$rg")" || return 0
   body="$(jq -cn --arg key "$key" --arg sub "$sub" --arg version "$version" --arg region "${region// /}" --arg operation "$operation" \
     '{installation_key:$key, subscription_id:$sub, release_version:$version, region:$region, operation:$operation}')" || return 0
   code="$(curl --proto '=https' --tlsv1.2 -sS -m 10 --retry 1 -o /dev/null -w '%{http_code}' -X POST \

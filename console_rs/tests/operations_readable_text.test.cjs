@@ -17,7 +17,7 @@ const NAMES = [
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes", "opsPersonReason",
-  "opsStillOpenNote", "opsDecisionRefused", "OPS_ROLLBACK_WAYS", "OPS_OTHER_ACTION_NAMES", "OPS_ACTION_NAMES", "opsStopText", "opsRollbackText", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
+  "opsStillOpenNote", "opsChecksNote", "opsDecisionRefused", "OPS_ROLLBACK_WAYS", "OPS_OTHER_ACTION_NAMES", "OPS_ACTION_NAMES", "opsStopText", "opsRollbackText", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
@@ -44,14 +44,33 @@ test("a decision that did not settle a request says why", () => {
   assert.equal(ops.opsStillOpenNote({}), null);
   // The notes come from the Core. A new wording there must not reach the page untranslated.
   const core = fs.readFileSync(path.join(__dirname, "../../services_rs/core-control-plane/src/agent_runtime/agents/people.rs"), "utf8");
-  for (const known of ["Another person than the one who asked must approve.", "Another person must approve too.", "This decision is not known.", "{} of {needed} people approved."]) {
+  for (const known of ["Another person than the one who asked must approve.", "Another person must approve too.", "This decision is not known.", "The checks before the approval are not done yet.", "{} of {needed} people approved."]) {
     assert.ok(core.includes(known), known);
   }
+});
+
+test("the change of an app in a cluster reads as a sentence", () => {
+  const effect = (text) => ops.opsAgentNotes({ summary: `Changes one resource after your approval. The dry run shows: ${text}.` }).effect[0];
+  assert.equal(effect("replica count from 2 to 3"), "복제본 수: 2 → 3");
+  assert.equal(effect("running replicas from running_since_before_the_request to restarted"), "실행 중인 복제본을 새것으로 바꿈");
+});
+
+test("a request of a person can be approved only after its checks", () => {
+  const now = Date.parse("2026-12-29T07:00:30Z");
+  const note = (more, origin = "incident-action-launchpad") => ops.opsChecksNote({ status: "pending", parked_at: "2026-12-29T07:00:00Z", approval_context: { origin }, ...more }, now);
+  assert.match(note({ checks: "running" })[0], /한 번만 승인/);
+  assert.match(note({ checks: "running", checks_wait_for: "undo_not_tested" })[0], /fdai-drill=allowed/);
+  assert.match(note({})[0], /미리 실행/); // the Core has not seen it yet
+  assert.equal(note({ parked_at: "2026-12-29T06:00:00Z" }), null); // an older Core never marks it
+  for (const checks of ["ready", "none"]) assert.equal(note({ checks }), null);
+  assert.equal(note({ checks: "running", status: "rejected" }), null);
+  assert.equal(note({}, "agent"), null);
 });
 
 test("a refused decision names the real reason", () => {
   const ko = (status, code) => ops.opsDecisionRefused(status, code)[0];
   assert.match(ko(403, "own_request"), /본인이 요청한/);
+  assert.match(ko(403, "own_restart"), /소유자가 운영 정책에서/);
   assert.match(ko(403), /소유자 역할이 없어/);
   assert.match(ko(401), /로그인/);
   assert.match(ko(409), /이미 다른 결정/);

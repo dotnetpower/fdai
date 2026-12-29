@@ -4,6 +4,7 @@ use super::domain::{is_capacity, numbers};
 use super::*;
 use fdai_agents::change::{self, Change};
 use fdai_agents::safeguard::{self, StopCondition, UNDO_VERIFIED};
+use fdai_agents::workload::{self, Workload};
 use fdai_agents::{detect, spec::topic};
 use fdai_contracts::digest::{canonical_json_string, sha256_prefixed_hex};
 use fdai_http_runtime::pg_adapter::effect_observation_pg::{
@@ -350,8 +351,8 @@ async fn effect_is_visible(tx: &mut AgentTx<'_>, run: &Value) -> Result<Option<b
         }
         if let (false, Ok(Some(change))) = (resolved, planned) {
             // The finding stays open when the setting could not be read, so it proves nothing.
-            let row = super::cost::inventory_row(tx, resource).await?;
-            if row.is_some_and(|(row, _)| !change.is_in(&row)) {
+            let row = super::cost::seen(tx, resource).await?;
+            if row.is_some_and(|row| !change.is_in(&row)) {
                 return Ok(None);
             }
         }
@@ -370,7 +371,7 @@ async fn value_is_visible(
     let (Ok(Some(change)), false) = (planned, run["value_after"].is_null()) else {
         return Ok(None);
     };
-    let Some((row, _)) = super::cost::inventory_row(tx, resource).await? else {
+    let Some(row) = super::cost::seen(tx, resource).await? else {
         return Ok(None);
     };
     Ok(change.observed(&row).map(|value| Change::shows(&value, &run["value_after"])))
@@ -431,6 +432,16 @@ struct Health {
 /// Compares the metrics after the change with the usual ones of the same resource. No metric means
 /// that nobody knows the health. It never means that the resource is well.
 async fn health(tx: &mut AgentTx<'_>, run: &Value) -> Result<Health, String> {
+    if Workload::of(text(run, "resource_ref")).is_some() {
+        // Kubernetes itself checks every copy of an app, and the metrics only know the whole cluster.
+        let app = super::cost::seen(tx, text(run, "resource_ref")).await?;
+        let (state, reason) = match app.as_ref().map(workload::has_rolled_out) {
+            Some(true) => ("healthy", "Every copy of the app is available"),
+            Some(false) => ("degraded", "Not every copy of the app is available"),
+            None => ("unknown", "The cluster of the app could not be read"),
+        };
+        return Ok(Health { state, reason: reason.into(), usually_measured: true });
+    }
     let executed = run["executed_s"].as_i64().unwrap_or(tx.now_s);
     let rows = tx
         .sql(&format!(
@@ -585,8 +596,9 @@ async fn check_undos(tx: &mut AgentTx<'_>) -> Result<(), String> {
             tx.delete_state(&key).await?;
             continue;
         };
-        let row = super::cost::inventory_row(tx, &resource).await?;
-        let value = row.and_then(|(row, _)| change.observed(&row));
+        let value = super::cost::seen(tx, &resource).await?.and_then(|row| change.observed(&row));
+        // The cluster is asked now, and the inventory was read some time ago.
+        let synced_s = if Workload::of(&resource).is_some() { tx.now_s } else { synced_s };
         let wanted = change.restored(&run["value_before"]);
         let restored =
             synced_s > undone_s && value.is_some_and(|value| Change::shows(&value, &wanted));

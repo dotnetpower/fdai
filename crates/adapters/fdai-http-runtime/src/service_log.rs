@@ -155,6 +155,16 @@ fn level_of(message: &str) -> Level {
 /// and user names. Identifiers keep their first part, which is enough to match two lines.
 #[must_use]
 pub fn redact(raw: &str) -> String {
+    let mut out = shorten_ids(&hide_secrets(raw));
+    if out.chars().count() > MAX_MESSAGE_CHARS {
+        out = out.chars().take(MAX_MESSAGE_CHARS).chain(std::iter::once('…')).collect();
+    }
+    out.chars().filter(|c| !c.is_control()).collect()
+}
+
+/// The text without credentials, connection strings, query strings, mail addresses and user names.
+#[must_use]
+pub fn hide_secrets(raw: &str) -> String {
     const HIDDEN: &str = "[hidden]";
     if raw.contains("PRIVATE KEY") {
         return String::from(HIDDEN);
@@ -173,13 +183,10 @@ pub fn redact(raw: &str) -> String {
         if std::mem::replace(&mut hide_next, introduces) || is_secret(word, &low) {
             out.push_str(HIDDEN);
         } else {
-            out.push_str(&shorten_ids(word.split_once('?').map_or(word, |(path, _)| path)));
+            out.push_str(word.split_once('?').map_or(word, |(path, _)| path));
         }
     }
-    if out.chars().count() > MAX_MESSAGE_CHARS {
-        out = out.chars().take(MAX_MESSAGE_CHARS).chain(std::iter::once('…')).collect();
-    }
-    out.chars().filter(|c| !c.is_control()).collect()
+    out
 }
 
 fn is_secret(word: &str, low: &str) -> bool {

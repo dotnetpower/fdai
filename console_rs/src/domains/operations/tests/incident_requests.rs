@@ -79,6 +79,18 @@ async fn every_write_to_the_core_has_its_key_in_the_header() {
     let (_, key, body) = sent.lock().expect("sent").pop().expect("request");
     assert_eq!((key.as_deref(), &body["action"]), (Some("key-ask"), &json!("hil_request")));
 
+    // A person chooses the vulnerabilities of a firewall rule. The values of every other action
+    // come from the judgment of the agents, whatever the page sends.
+    let chosen = json!({"cves": ["CVE-2026-105519"], "effect": "log"});
+    for (action, expected) in [("remediate.add-waf-rule", &chosen), ("ops.start-vm", &Value::Null)] {
+        let request = json!({"correlation_id": "corr-1", "action_type": action, "parameters": chosen,
+            "target_resource_ref": "waf-1", "reason": "Until the patch", "idempotency_key": "key-waf"});
+        let (status, body) = post(&url, "/api/v1/operations/incidents/hil-request", request).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let (_, _, body) = sent.lock().expect("sent").pop().expect("request");
+        assert_eq!(&body["parameters"], expected, "{action}");
+    }
+
     let decision = json!({"approval_id": "HIL-1", "decision": "approve", "reason": "checked it",
         "idempotency_key": "key-decision"});
     let _ = post(&url, "/api/v1/operations/hil-queue/decision", decision).await;

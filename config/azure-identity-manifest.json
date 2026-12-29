@@ -547,6 +547,14 @@
           "purpose_ko": "실행 결과 영수증 및 DLQ 발행",
           "purpose_en": "Emit execution receipts and DLQ records",
           "abac_constrained": false
+        },
+        {
+          "role_name": "FDAI AKS App Operator",
+          "scope_kind": "aks_cluster",
+          "optional_flag": "opt_in_aks_app_rbac",
+          "purpose_ko": "옵트인 단일 AKS 클러스터의 앱 재시작·복제본 수 변경 (시크릿 접근 없음, 기본 비활성)",
+          "purpose_en": "Opt-in restart and replica count of apps in one AKS cluster (no access to secrets, disabled by default)",
+          "abac_constrained": false
         }
       ],
       "forbidden_roles": ["Owner", "Contributor", "User Access Administrator"],

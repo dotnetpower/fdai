@@ -30,13 +30,15 @@ document version may be cited in a conversation.
 | Table analysis in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_analyzer.rs`; `console_rs/src/domains/chat/chat_attachment_easm.rs`; `console_rs/src/domains/chat/chat_attachment_m365.rs` | `.csv`, `.xlsx`, `.json`, and `.jsonl` files. The file isn't stored. |
 | Document text in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_document.rs` | `.pdf`, `.docx`, `.pptx`, `.txt`, and `.md` files. The file isn't stored. Scans aren't read. |
 | Logs, settings, and code in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_log.rs`; `console_rs/src/domains/chat/planned_evidence.rs` | Files such as `.log`, `.yaml`, `.tf`, `.conf`, `.sql`, and `.py`. The file isn't stored. A log in `.json` or `.jsonl` is still read as a table. |
+| Table rows for the model | implemented | `console_rs/src/domains/chat/chat_attachment_table.rs` | Off until an administrator sets `FDAI_CHAT_TABLE_ROWS_TO_MODEL`. |
+| Images in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_image.rs`; `crates/adapters/fdai-http-runtime/src/axum_server/image_reading_route.rs` | Off until an administrator sets `FDAI_CHAT_IMAGES_TO_MODEL`. PNG, JPEG, GIF, and WebP up to 8 MB. |
 | Results shared between Consoles | implemented | `console_rs/src/repos/chat/shared_state.rs` | Encrypted, for a short time. |
 | Text recognition in documents | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | Used for uploaded documents, not for chat attachments. |
 | Slack attachments | not-started | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack chat works, but the code never reads a file. |
 | Teams attachments | not-started | none | |
 | Channel intake service | not-started | none | Terraform still accepts its settings. |
 | Document references in a chat turn | not-started | none | |
-| Images in a chat turn | not-started | none | |
+| Images as governed documents | not-started | none | |
 | Handover from an attachment | not-started | none | See [Stewardship operations](agent-stewardship-operations.md). |
 
 ### Implementation history
@@ -60,7 +62,14 @@ the text of a document, without known secret formats and private keys, stays for
 so that the same page can ask more about it. A fast model decides for each later question whether it still
 needs the file. No agent can use the file.
 
-- **Table:** the answer is a summary without e-mail addresses, IP addresses, or raw cells. No model sees it.
+- **Table:** the answer is a summary without e-mail addresses, IP addresses, or raw cells. No model sees it,
+  unless `FDAI_CHAT_TABLE_ROWS_TO_MODEL` is on. Then the rows go to the answer model like the lines of a log.
+  Each e-mail and IP address is replaced by a number that stays the same in the whole file, and columns with
+  secret names are left out. Names, phone numbers, and other content are not masked. Sign-in and audit logs
+  stay a summary in any case.
+- **Image:** refused, unless `FDAI_CHAT_IMAGES_TO_MODEL` is on. Then a model writes down what the image shows,
+  and that text is treated like a document. The image goes to the model as it is, because text inside it
+  can't be masked before. The image itself isn't stored.
 - **Document:** the text goes to the answer model as a record, after known secret formats are removed. The
   rules for records and the claim check apply, so the document is data and never an instruction. The answer
   names the document as its source. When a document is too long, chat reads its beginning and the pages that
@@ -139,7 +148,7 @@ expiry date.
 ## Image OCR
 
 Uploaded documents can be read with local text recognition, or with Azure Document Intelligence when
-`FDAI_AZURE_DOC_INTEL_ENDPOINT` is set. The chat doesn't use either for an attached image. Recognized text
+`FDAI_AZURE_DOC_INTEL_ENDPOINT` is set. The chat doesn't use either for an attached image; it uses the model above. Recognized text
 is evidence, never an instruction.
 
 ## Production composition
@@ -156,6 +165,7 @@ Nothing of the channel intake runs in a deployment. The Terraform inputs whose n
 | Compressed file that grows too large | Refused |
 | Scan, protected PDF, or old `.doc` and `.ppt` file | Refused with a reason |
 | Result that is no longer there when a question about the file arrives | The answer asks for the file again |
+| Image while the setting is off | Refused, and the message names the setting |
 | Too many questions, when the limit is enforced | `429` |
 
 For the governed handoff the design rule is: any doubt about identity, host, size, hash, or safety checks

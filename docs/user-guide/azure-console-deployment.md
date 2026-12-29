@@ -220,6 +220,10 @@ environments run which version. The report holds the subscription ID, version, r
 installation or an update, and a hash that tells your environments apart. It doesn't hold the tenant, the
 resource group name, or any account. The plan shows this before anything changes.
 
+An update also sends the short status code of the installation, such as `H1-0.7.5-0-OK-7K`, when it asks for the
+release list. The preview does the same, and the output shows the code. If the code can't be read, `UNREAD` is sent
+and the update continues.
+
 To send nothing, add `--installation-report off`. The scripts store the choice in the resource group tag
 `fdai-installation-report`, and later updates follow it. Use `--installation-report on` to change it back. If the
 Release Hub can't be reached, the installation still succeeds. For the details, see

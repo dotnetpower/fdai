@@ -8,7 +8,53 @@ use fdai_http_runtime::serde_json::from_str;
 const DRILL: &str = "tool.run-chaos-experiment";
 const GROUP: &str = "scope-1/resource-group/rg/providers";
 
+// The scope is the hash of the subscription.
+const CLUSTER: &str =
+    "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks-1";
+const APP_IN_CLUSTER: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/microsoft.containerservice/\
+    managedclusters/aks-1/namespaces/shop/deployments/web";
+
+/// Shows the same app for every question, or nothing when the cluster cannot be read.
+#[derive(Default)]
+pub(super) struct FakeClusters(Mutex<Option<Value>>);
+
+impl Clusters for Arc<FakeClusters> {
+    fn app<'a>(&'a self, cluster: &'a str, path: &'a str) -> AppAnswer<'a> {
+        assert_eq!(cluster, "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/\
+            providers/microsoft.containerservice/managedclusters/aks-1");
+        assert_eq!(path, "/apis/apps/v1/namespaces/shop/deployments/web");
+        let shown = self.0.lock().expect("app").clone();
+        Box::pin(async { shown.ok_or_else(|| String::from("cluster_not_reachable")) })
+    }
+}
+
 impl Lab {
+    /// What the cluster shows of the app from now on.
+    fn app_shows(&self, copies: i64, restarted_for: &str) {
+        *self.apps.0.lock().expect("app") = Some(json!({"spec": {"replicas": copies, "template":
+            {"metadata": {"annotations": {"fdai.io/restarted-for-request-at": restarted_for}}}},
+            "status": {"replicas": copies, "updatedReplicas": copies, "availableReplicas": copies}}));
+    }
+
+    /// The inventory row of the cluster.
+    async fn cluster(&self, tags: Value) {
+        self.vm(CLUSTER, "", json!({"tags": tags,
+            "subscriptionId": "00000000-0000-0000-0000-000000000001"})).await;
+    }
+
+    /// A change of the app that a person asked for and another person approved.
+    async fn ask_and_approve(&self, id: &str, action: &str, parameters: Value) {
+        self.setting(&format!("hil_park:{id}"), &json!({
+            "approval_id": id, "status": "pending", "submitter_oid": "person-9", "correlation_id": id,
+            "action_type": action, "severity": "medium", "parked_at": "2026-12-29T05:00:00Z",
+            "action": {"target_resource_ref": APP_IN_CLUSTER, "parameters": parameters},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        self.settle().await;
+        self.decide(id, "person-1", "approve").await;
+        self.settle().await;
+    }
+
     /// Changes what the catalog declares for an action type.
     async fn declare(&self, action: &str, field: &str, value: Value) {
         let key = crate::catalog_materializer::ACTION_TYPE_LIST_KEY;
@@ -611,6 +657,236 @@ agent_tests! {
                 AND payload->'grounds'->'risk'->>'rule' = '{rule}'", vm(group));
             assert_eq!(lab.count(topic::VERDICT, &filter).await, 1, "{group}");
         }
+    }
+
+    a_restart_from_the_chat_counts_from_the_moment_of_the_request(lab) {
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.app/containerapps/web";
+        lab.setting("hil_park:ask-1", &json!({
+            "approval_id": "ask-1", "status": "pending", "submitter_oid": "person-9",
+            "correlation_id": "ask-1", "action_type": "ops.restart-service", "severity": "medium",
+            "parked_at": "2026-12-29T05:00:00Z",
+            // A time that came with the request does not count.
+            "action": {"target_resource_ref": APP, "parameters": {"requested_at_s": 5}},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        lab.decide("ask-1", "person-9", "approve").await;
+        assert_eq!(lab.count(topic::ACTION_RUN, "true").await, 0, "nobody approves the own request");
+        lab.decide("ask-1", "person-1", "approve").await;
+        assert_eq!(lab.count(topic::APPROVAL, "payload->>'decision' = 'approved' \
+            AND payload->'parameters'->>'requested_at_s' = '1798520400'").await, 1);
+        assert_eq!(lab.run_state(APP).await, "recorded", "the action type only observes yet");
+        assert_eq!(lab.executor.called("/execute"), 0);
+    }
+
+    an_owner_can_let_people_approve_only_their_own_restarts(lab) {
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.app/containerapps/web";
+        let allow = |enabled: bool| json!({"changes": {"own_restart_approval": {"enabled": enabled,
+            "by": "owner-1", "by_name": "Kim", "at_ms": 1_798_520_400_000_i64}}});
+        let ask = |id: &str, action: &str, target: &str| (format!("hil_park:{id}"), json!({
+            "approval_id": id, "status": "pending", "submitter_oid": "person-9",
+            "correlation_id": id, "action_type": action, "severity": "medium",
+            "parked_at": "2026-12-29T05:00:00Z", "action": {"target_resource_ref": target},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        }));
+        for (key, value) in [ask("ask-1", "ops.restart-service", APP), ask("ask-2", ACTION, "vm-1")] {
+            lab.setting(&key, &value).await;
+        }
+        for enabled in [false, true] {
+            lab.setting("settings:runtime:v1", &allow(enabled)).await;
+            for id in ["ask-1", "ask-2"] {
+                lab.decide(id, "person-9", "approve").await;
+            }
+            let own = "payload->>'decision' = 'approved'";
+            assert_eq!(lab.count(topic::APPROVAL, own).await, usize::from(enabled), "{enabled}");
+        }
+        assert_eq!(lab.run_state(APP).await, "recorded");
+        assert_eq!(lab.questions().await, [["ask-2", "vm-1"]], "any other change needs another person");
+        // The audit log says that the person approved an own request, and which owner allowed it when.
+        for (kind, own) in [("hil.approved", "true"), ("hil.own_restart_off", ""), ("hil.own_restart_on", "")] {
+            assert_eq!(lab.db.query(&format!("SELECT COALESCE(entry->>'own_request', ''), \
+                entry->'own_request_allowed_by'->>'by', entry->'own_request_allowed_by'->>'at_ms' \
+                FROM audit_log WHERE action_kind = '{kind}'")).await,
+                [[own, "owner-1", "1798520400000"]], "{kind}");
+        }
+        // Another person approves a restart as before, and nothing marks it.
+        let (key, value) = ask("ask-3", "ops.restart-service", APP);
+        lab.setting(&key, &value).await;
+        lab.decide("ask-3", "person-1", "approve").await;
+        assert_eq!(lab.count(topic::APPROVAL, "payload->>'approval_id' = 'ask-3' \
+            AND payload->>'decision' = 'approved' AND payload->>'own_request' = 'false'").await, 1);
+    }
+
+    the_restart_of_an_app_in_a_cluster_counts_when_the_cluster_shows_new_copies(lab) {
+        const RESTART: &str = "ops.restart-service";
+        lab.declare(RESTART, "stop_conditions", json!([{"kind": "time_box_exceeded_seconds", "seconds": 300}])).await;
+        lab.declare(RESTART, "blast_radius", json!({"computation": "static_enum", "static_bucket": "resource"})).await;
+        lab.enforced(RESTART).await;
+        lab.cluster(json!({})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": "running_since_before_the_request", "value_after": "restarted"}));
+        lab.ask_and_approve("ask-1", RESTART, json!({})).await;
+        assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "executed", "nobody could look into the cluster");
+        // 2026-12-29T05:00:00Z, the time of the request.
+        let asked = 1_798_520_400_i64;
+        let mut lab = lab;
+        lab.runtime.clock_offset_s = 700;
+        lab.app_shows(2, &asked.to_string());
+        lab.settle().await;
+        assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "succeeded");
+        assert_eq!(lab.executor.called("/rollback"), 0);
+    }
+
+    a_request_is_checked_before_the_question_so_one_approval_is_enough(lab) {
+        let ask = |id: &str, tag: &str| (format!("hil_park:{id}"), json!({
+            "approval_id": id, "status": "pending", "submitter_oid": "person-9", "correlation_id": id,
+            "action_type": ACTION, "severity": "medium", "parked_at": "2026-12-29T05:00:00Z",
+            "action": {"target_resource_ref": format!("vm-{id}"),
+                "parameters": {"tag_name": "environment", "tag_value": tag}},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked", "title": "T"},
+        }));
+        let db = &lab.db;
+        let field = |id: &'static str, path: &'static str| async move {
+            db.scalar(&format!("SELECT COALESCE(value #>> '{{{path}}}', '') FROM state_kv \
+                WHERE key = 'hil_park:{id}'")).await
+        };
+        lab.enforce().await;
+        for id in ["1", "2", "3", "4"] {
+            lab.resource(&format!("vm-{id}")).await;
+        }
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": null, "value_after": "test"}));
+
+        // The same request now carries the dry run, and still knows who asked and why.
+        let (key, value) = ask("1", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(field("1", "checks").await, "ready");
+        assert!(field("1", "approval_context,summary").await.contains("The dry run shows"));
+        assert_eq!(field("1", "approval_context,reason").await, "asked");
+        assert_eq!(field("1", "submitter_oid").await, "person-9");
+        assert_eq!(field("1", "action,parameters,tag_value").await, "test");
+        assert_eq!(lab.questions().await, [["1", "vm-1"]], "no second question");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        // Who asked still cannot approve it, and one other person is enough.
+        lab.decide("1", "person-9", "approve").await;
+        assert_eq!(lab.executor.called("/execute"), 0);
+        lab.decide("1", "person-1", "approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        assert_eq!(lab.executor.called("/execute"), 1);
+        assert_eq!(field("1", "status").await, "approved");
+
+        // While the checks wait, an approval does not count, and a rejection ends the request.
+        *lab.executor.dry_run.lock().expect("dry run") = Some(json!({"passed": true,
+            "simulated": true, "dry_run_id": "dry-1", "dry_run_digest": "digest",
+            "expected_change": {"would_change": true, "value_after": "test"}}));
+        let (key, value) = ask("2", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "held");
+        assert_eq!(field("2", "checks_wait_for").await, "the_executor_needs_an_update");
+        lab.decide("2", "person-1", "approve").await;
+        assert_eq!(lab.run_state("vm-2").await, "held");
+        assert_eq!(field("2", "status").await, "pending");
+        assert!(field("2", "approval_context,note").await.contains("not done yet"));
+        lab.decide("2", "person-1", "reject").await;
+        assert_eq!(lab.run_state("vm-2").await, "rejected");
+        assert_eq!(field("2", "status").await, "rejected");
+
+        // A change that the dry run refuses closes without a question.
+        *lab.executor.dry_run.lock().expect("dry run") =
+            Some(json!({"passed": false, "error": "target_not_found"}));
+        let (key, value) = ask("3", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-3").await, "failed");
+        assert_eq!(field("3", "status").await, "cancelled");
+        assert_eq!(lab.executor.called("/execute"), 1);
+
+        // Without any answer the request ends in time, also while the checks still wait.
+        *lab.executor.dry_run.lock().expect("dry run") = Some(json!({"passed": true,
+            "simulated": true, "expected_change": {"would_change": true, "value_after": "test"}}));
+        let (key, mut value) = ask("4", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        value["checks"] = json!("running");
+        value["approval_context"]["expires_at"] = json!("2026-01-01T00:00:00Z");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-4").await, "expired");
+        assert_eq!(field("4", "status").await, "expired");
+    }
+
+    a_firewall_rule_and_the_replicas_of_an_app_need_one_approval_each(lab) {
+        const WAF: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/\
+            microsoft.network/applicationgatewaywebapplicationfirewallpolicies/waf-1";
+        const NETWORK: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/\
+            microsoft.network/virtualnetworks/vnet-1";
+        // The catalog that ships, and not the short one of the other tests.
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let (shipped, _) = crate::catalog_materializer::build_action_types(&root);
+        lab.setting(crate::catalog_materializer::ACTION_TYPE_LIST_KEY, &shipped).await;
+        lab.app_shows(2, "");
+        lab.cluster(json!({})).await;
+        let gateway = fdai_agents::change::example_parameters("ops.deploy-waf-gateway", NETWORK);
+        for (id, action, resource, parameters) in [
+            ("waf-1", "remediate.add-waf-rule", WAF, json!({"cves": gateway["cves"], "effect": "block"})),
+            ("waf-2", "ops.deploy-waf-gateway", NETWORK, gateway.clone()),
+            ("aks-1", "ops.scale-out", APP_IN_CLUSTER, json!({"replica_count": 4})),
+        ] {
+            let change = fdai_agents::change::plan(action, resource, &parameters).expect("plan").expect("change");
+            let kind = change.undo_kind(resource).expect("undo");
+            lab.publish(NewEvent::new(topic::RECOVERY_EFFECT_OBSERVATION, id, format!("undo:{kind}"),
+                json!({"outcome": "undo_verified", "undo_kind": kind, "run_id": "run-before",
+                    "resource_ref": resource, "action_type": action}))).await;
+            lab.enforced(action).await;
+            if resource != APP_IN_CLUSTER {
+                lab.vm(resource, "", json!({"subscriptionId": "00000000-0000-0000-0000-000000000001"})).await;
+            }
+            lab.answer(200, json!({"execution_id": format!("exec-{id}"), "provider_effect_applied": true,
+                "value_before": {"replicas": 2}, "value_after": {"replicas": 4}}));
+            lab.setting(&format!("hil_park:{id}"), &json!({
+                "approval_id": id, "status": "pending", "submitter_oid": "person-9", "correlation_id": id,
+                "action_type": action, "severity": "medium", "parked_at": "2026-12-29T05:00:00Z",
+                "action": {"target_resource_ref": resource, "parameters": parameters},
+                "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+            })).await;
+            lab.settle().await;
+            let before = lab.executor.called("/execute");
+            lab.decide(id, "person-9", "approve").await;
+            assert_eq!(lab.executor.called("/execute"), before, "{action}: nobody approves an own request");
+            lab.decide(id, "person-1", "approve").await;
+            assert_eq!(lab.count(topic::APPROVAL, &format!("payload->>'decision' = 'approved' \
+                AND payload->'approvers' = '[\"person-1\"]' AND payload->>'approval_id' = '{id}'")).await, 1, "{action}");
+            assert_eq!(lab.executor.called("/execute"), before + 1, "{action}: one approval starts it");
+        }
+    }
+
+    a_replica_change_in_a_cluster_waits_for_an_undo_that_somebody_saw_work(lab) {
+        const SCALE_OUT: &str = "ops.scale-out";
+        lab.enforced(SCALE_OUT).await;
+        lab.app_shows(2, "");
+        lab.cluster(json!({})).await;
+        lab.ask_and_approve("ask-1", SCALE_OUT, json!({"replica_count": 4})).await;
+        assert_eq!(lab.executor.called("/execute"), 0, "nobody saw this undo work");
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 0, "nobody allowed a test there");
+        // The owner of the cluster allows tests, and a person approves the one that is proposed.
+        lab.cluster(json!({"fdai-drill": "allowed"})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": {"replicas": 2, "autoscaler": null}, "value_after": {"replicas": 4}}));
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, &format!("payload->>'kind' = 'undo_rehearsal' \
+            AND payload->>'resource_ref' = '{APP_IN_CLUSTER}'")).await, 1);
+        lab.decide_all("approve").await;
+        lab.app_shows(4, "");
+        let mut lab = lab;
+        lab.runtime.clock_offset_s = 700;
+        lab.settle().await;
+        assert_eq!(lab.executor.called("/rollback"), 1, "the test takes its own change back");
+        lab.app_shows(2, "");
+        lab.runtime.clock_offset_s = 710;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::RECOVERY_EFFECT_OBSERVATION, "payload->>'outcome' = 'undo_verified' \
+            AND payload->>'undo_kind' LIKE '%deployments|replicas-up'").await, 1);
     }
 
     nobody_can_start_a_change_that_the_risk_table_denies(lab) {

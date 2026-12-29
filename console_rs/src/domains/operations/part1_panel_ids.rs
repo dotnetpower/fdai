@@ -1937,6 +1937,9 @@ pub(super) struct IncidentHilRequestPayload {
     pub(super) action_type: String,
     pub(super) target_resource_ref: String,
     pub(super) reason: String,
+    /// Read only for an action whose values a person chooses, see `change::chosen_by_person`.
+    #[serde(default)]
+    pub(super) parameters: Value,
     #[serde(default)]
     pub(super) title: Option<String>,
     #[serde(default)]
@@ -1955,6 +1958,9 @@ pub(super) struct IncidentHilRequestPayload {
     pub(super) blast_radius: Option<String>,
     #[serde(default)]
     pub(super) dry_run_summary: Option<String>,
+    /// How many copies of an app in a cluster are wanted. Empty means one more or one fewer.
+    #[serde(default)]
+    pub(super) replica_count: Option<i64>,
     #[serde(default)]
     pub(super) idempotency_key: Option<String>,
 }

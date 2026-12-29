@@ -24,13 +24,27 @@ pub(super) async fn api_settings_diagnostics(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
+    match diagnostics_payload(&state, &headers).await {
+        Some(payload) => settings_json_response(StatusCode::OK, payload),
+        None => settings_json_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            json!({
+                "error": "diagnostics_probe_busy",
+                "message": "Too many concurrent diagnostic probes; retry shortly"
+            }),
+        ),
+    }
+}
+
+/// The state of the services and stores. `None` while too many probes run.
+pub(super) async fn diagnostics_payload(state: &AppState, headers: &HeaderMap) -> Option<Value> {
     static DIAG_CACHE: std::sync::OnceLock<
         crate::perf_http::SingleflightTtlCache<String, Value>,
     > = std::sync::OnceLock::new();
     let cache = DIAG_CACHE.get_or_init(|| {
         crate::perf_http::SingleflightTtlCache::new(std::time::Duration::from_secs(10), 8)
     });
-    let auth_owned = extract_auth(&headers).map(str::to_string);
+    let auth_owned = extract_auth(headers).map(str::to_string);
     let cache_key = format!(
         "{}::{}::{}",
         state.db.cache_scope_key(),
@@ -38,7 +52,7 @@ pub(super) async fn api_settings_diagnostics(
         auth_owned.is_some()
     );
     let state_clone = state.clone();
-    let payload = match cache
+    match cache
         .get_or_try_load(cache_key, false, || async move {
             let Ok(_permit) = diagnostic_semaphore().try_acquire() else {
                 return Err(json!({
@@ -208,21 +222,9 @@ pub(super) async fn api_settings_diagnostics(
         })
         .await
     {
-        Ok(v) => v,
-        Err(v) => {
-            if v.get("__busy").and_then(Value::as_bool) == Some(true) {
-                return settings_json_response(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    json!({
-                        "error": "diagnostics_probe_busy",
-                        "message": "Too many concurrent diagnostic probes; retry shortly"
-                    }),
-                );
-            }
-            v
-        }
-    };
-    settings_json_response(StatusCode::OK, payload)
+        Ok(v) => Some(v),
+        Err(v) => (v.get("__busy").and_then(Value::as_bool) != Some(true)).then_some(v),
+    }
 }
 
 #[derive(Debug, Deserialize)]

@@ -117,6 +117,7 @@ echo "HELPER: $*" >> "$MOCK_LOG"
 case "$1" in
   --help) echo "fdai-hub ${MOCK_HELPER_VERBS-verify-image-signatures}" ;;
   verify-installation-release)
+    echo "HELPER_STATUS: ${FDAI_INSTALLATION_STATUS_QUERY:-none}" >> "$MOCK_LOG"
     jq -n --arg core "$DG_CORE" --arg ops "$DG_OP" --arg web "$DG_WEB" '{release_version:"1.10.0", registry:"pubfdai.azurecr.io",
       images:{"core-control-plane":$core, "operator-service":$ops, "console-v1":$web}}' ;;
   verify-image-signatures)
@@ -165,6 +166,7 @@ cp "$MOCK_ACA_LIST" "$TMPDIR_TEST/aca-list.saved"
 jq '. + [{name:"ca-fdai-postgres", properties:{template:{containers:[{image:"custacr123.azurecr.io/fdai-pgvector:pg16"}]}}}]' \
   "$TMPDIR_TEST/aca-list.saved" > "$MOCK_ACA_LIST"
 signed_update || { cat "$TMPDIR_TEST/signed.out" >&2; echo "FAIL: an update with a self-hosted database failed" >&2; exit 1; }
+grep -q "^HELPER_STATUS: installation=[0-9a-f]*&status=UNREAD$" "$MOCK_LOG" || { echo "FAIL: the signed list request needs the status too" >&2; exit 1; }
 grep -q "acr import -n custacr123 --source pubfdai.azurecr.io/fdai-pgvector@${MOCK_SIGNATURE} --repository fdai-pgvector " "$MOCK_LOG" \
   || { echo "FAIL: the signature of the database image must be copied" >&2; exit 1; }
 signed_update MOCK_DB_SIGNED=0 || { echo "FAIL: a database image without a signature must not stop the update" >&2; exit 1; }
@@ -191,6 +193,39 @@ for quiet in "--dry-run" "--only core-control-plane --allow-skew --yes" "--insta
   ! grep -q "^REPORT" "$MOCK_LOG" || { echo "FAIL: '$quiet' must not report the installation" >&2; exit 1; }
 done
 grep -q "AZ: tag update .*--tags fdai-installation-report=off" "$MOCK_LOG"
+
+echo "[test] 8b. The request for the release list carries the status code, and never depends on it"
+key="[0-9a-f]\{64\}"
+list_request() { # <expected query pattern or -> [environment=value ...] -- [option ...]
+  local expected="$1" vars=() out; shift
+  while [[ $# -gt 0 && "$1" != "--" ]]; do vars+=("$1"); shift; done; shift
+  : > "$MOCK_LOG"
+  out="$(env "${vars[@]}" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --dry-run "$@" 2>&1)" \
+    || { echo "FAIL: a preview failed: $out" >&2; exit 1; }
+  if [[ "$expected" == "-" ]]; then
+    ! grep -q '^LIST: .*?' "$MOCK_LOG" || { echo "FAIL: a status left the environment although it is off" >&2; exit 1; }
+    ! grep -q "Status code:" <<<"$out"
+  else
+    grep -qx "LIST: https://hub.msfdai.com/v1/catalog/export?installation=${key}&status=${expected}" "$MOCK_LOG" \
+      || { echo "FAIL: expected ${expected}: $(grep '^LIST' "$MOCK_LOG")" >&2; exit 1; }
+    grep -q "Status code: .*https://hub.msfdai.com" <<<"$out" || { echo "FAIL: the run must say what it sends" >&2; exit 1; }
+  fi
+}
+MOCK_ID=11111111-1111-1111-1111-111111111111
+rows='{"tables":[{"rows":[["FDAI_STATUS_CODE=H1-0.7.5-2-N21.M11.+3-MX"]]}]}'
+list_request 'H1-0\.7\.5-2-N21\.M11\.%2B3-MX' MOCK_LOG_CUSTOMER=$MOCK_ID MOCK_LOG_ROWS="$rows" --
+grep -q "rest --method post --url https://management.azure.com/subscriptions/s/.*api-version=2017-10-01" "$MOCK_LOG"
+! grep -q "containerapp logs show" "$MOCK_LOG" # not needed when the workspace has the line
+list_request 'H1-0\.7\.5-0-OK-7K' "MOCK_LOG_STREAM=x FDAI_STATUS_CODE=H1-0.7.5-0-OK-7K" --
+list_request UNREAD --
+list_request UNREAD "MOCK_LOG_STREAM=FDAI_STATUS_CODE=H1-<b>&x=1" --
+list_request - "MOCK_LOG_STREAM=FDAI_STATUS_CODE=H1-0.7.5-0-OK-7K" -- --installation-report off
+list_request - MOCK_REPORT_CHOICE=off --
+_began=$SECONDS
+list_request UNREAD MOCK_LOG_STREAM_SLEEP=30 FDAI_INSTALLATION_STATUS_WAIT_SECONDS=1 --
+[[ $((SECONDS - _began)) -lt 25 ]] || { echo "FAIL: a silent log held up the update" >&2; exit 1; }
+list_request UNREAD MOCK_STATUS_REFUSED=1 -- # the list comes without the status
+grep -qx "LIST: https://hub.msfdai.com/v1/catalog/export" "$MOCK_LOG"
 
 # --- Test 9: Downgrade guard + --allow-rollback ---
 echo "[test] 9. Downgrade blocked by default, allowed with --allow-rollback"

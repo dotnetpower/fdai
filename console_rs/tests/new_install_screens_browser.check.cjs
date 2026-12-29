@@ -38,13 +38,13 @@ const UNDER_NOTICE = () => {
 
 const SCENARIOS = {
   async "diagnostics says why there are no rows, and shows one row per service"(browser, origin) {
-    const failed = await open(browser, origin, "/settings/diagnostics");
+    const failed = await open(browser, origin, "/settings/diagnostics?view=status");
     await failed.waitForFunction(() => {
       const body = document.getElementById("slDiagServiceTbody");
       return body && body.rows.length === 1 && !/불러오는 중/.test(body.innerText);
     });
     const services = SERVICES.map((service, i) => ({ service, port: 8000 + i, status: "healthy", http_status: 200, p95_ms: 5 }));
-    const page = await open(browser, origin, "/settings/diagnostics", {
+    const page = await open(browser, origin, "/settings/diagnostics?view=status", {
       answers: { "**/api/v1/settings/diagnostics**": { source: "test", measurement_status: "measured", services, summary: {}, probes: [] } },
     });
     await page.waitForFunction((n) => document.querySelectorAll("#slDiagServiceTbody tr[data-diag-service]").length === n, SERVICES.length);

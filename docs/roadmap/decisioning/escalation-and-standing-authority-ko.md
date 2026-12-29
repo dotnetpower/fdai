@@ -1,7 +1,7 @@
 ---
 title: 에스컬레이션과 상시 권한(감독형 OODA 루프)
 translation_of: escalation-and-standing-authority.md
-translation_source_sha: cca2eda897a3299ca2cfa19707294cfbd261493c
+translation_source_sha: 87a90f45b4a63162e956e8cf0d54a2256e22fb4e
 translation_revised: 2026-12-26
 ---
 
@@ -18,6 +18,9 @@ translation_revised: 2026-12-26
 
 - Var는 사람에게 결정을 묻고 기한을 정합니다. 기본값은 72시간입니다. 설정 `approval_expiry_min`으로 한 시간까지 줄일 수
   있습니다. 그보다 작은 값은 적용되지 않습니다.
+- 변경을 요청한 사람은 그 변경을 승인할 수 없습니다. 예외는 재시작 하나뿐입니다. 소유자가 운영 정책에서
+  `own_restart_approval`을 켜면 승인자가 본인이 요청한 재시작을 직접 승인할 수 있습니다. 기본값은 꺼짐입니다. 감사 기록에는
+  어느 소유자가 언제 켜거나 껐는지, 어떤 승인이 요청한 본인의 승인이었는지 남습니다.
 - 기한이 지나면 Var는 결정을 `expired`로 기록합니다. 변경은 실행되지 않습니다. 침묵은 승인으로 보지 않습니다.
 - 질문은 Console에 나타나며, 응답도 Console에서만 받습니다
   ([채널과 알림](../interfaces/channels-and-notifications-ko.md)).

@@ -1,7 +1,7 @@
 ---
 title: 위험 분류 (자동 실행 vs 사람 승인 vs 차단)
 translation_of: risk-classification.md
-translation_source_sha: 31cbf5d0262abcb2552aacef583d81e95193ab2e
+translation_source_sha: 9a419350e2d61207c65fcf443ac2f0f42f428adb
 translation_revised: 2026-12-26
 ---
 
@@ -93,10 +93,15 @@ rules:
     reason: "inventory graph is stale; refuse to act on a possibly-ghost resource"
 
   # ── HIL (사람 승인 필요) ──
+  - id: hil-restart
+    if: { restart: true }
+    decision: hil
+    quorum: 1
+    reason: "a restart cannot be undone, but it changes no data and no setting, so one approver decides"
   - id: hil-irreversible
     if: { irreversible: true }
     decision: hil
-    reason: "irreversible mutation always requires an approver quorum >= 2"
+    reason: "any other irreversible mutation requires an approver quorum >= 2"
     quorum: 2
   - id: hil-destructive
     if: { destructive: true }

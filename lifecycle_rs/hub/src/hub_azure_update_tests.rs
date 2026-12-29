@@ -77,6 +77,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         allow_rollback: false,
         override_lifecycle_agent: false,
         accept_network_changes: false,
+        installation_report: None,
     };
     let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
     let (argv, comps, runtime, channel) =
@@ -167,6 +168,7 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         allow_rollback: false,
         override_lifecycle_agent: false,
         accept_network_changes: false,
+        installation_report: None,
     };
     assert!(needs_dry_run_subscription(&req));
     req.subscription_id = Some(String::from("  "));

@@ -23,10 +23,19 @@ pub async fn verified_install_release(
     let origin = approved_origin(Some(origin))?;
     let key = std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64")
         .map_err(|_| "Configure the independently trusted customer release public key.")?;
-    let (status, headers, raw) =
-        fetch_http_get_bounded(&format!("{origin}/v1/catalog/export"), MAX_CATALOG_BYTES)
+    let address = format!("{origin}/v1/catalog/export");
+    let query = std::env::var("FDAI_INSTALLATION_STATUS_QUERY").ok().filter(|query| is_status_query(query));
+    let with_status = match query {
+        Some(query) => fetch_http_get_bounded(&format!("{address}?{query}"), MAX_CATALOG_BYTES).await.ok(),
+        None => None,
+    };
+    // The status of the installation must not cost the list, for example at a proxy that refuses it.
+    let (status, headers, raw) = match with_status.filter(|answer| answer.0 == 200) {
+        Some(answer) => answer,
+        None => fetch_http_get_bounded(&address, MAX_CATALOG_BYTES)
             .await
-            .map_err(|_| "Could not read the bounded signed Release catalog.")?;
+            .map_err(|_| "Could not read the bounded signed Release catalog.")?,
+    };
     if status != 200 {
         return Err("The approved Release Hub didn't return its catalog.");
     }
@@ -48,6 +57,17 @@ pub async fn verified_install_release(
         now_unix_secs(),
         registry.as_deref(),
     )
+}
+
+/// What `fdai_installation_status_query` in `az-common.sh` writes, and nothing else, may join the address.
+fn is_status_query(query: &str) -> bool {
+    let Some((key, code)) = query.strip_prefix("installation=").and_then(|rest| rest.split_once("&status=")) else {
+        return false;
+    };
+    key.len() == 64
+        && key.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+        && (1..=130).contains(&code.len())
+        && code.bytes().all(|b| matches!(b, b'0'..=b'9' | b'A'..=b'Z' | b'.' | b'-' | b'%'))
 }
 
 fn verify_catalog_selection(
@@ -191,6 +211,19 @@ mod tests {
     use super::*;
     use fdai_http_runtime::base64::{engine::general_purpose::STANDARD, Engine as _};
     use fdai_http_runtime::ring::signature::{Ed25519KeyPair, KeyPair as _};
+
+    #[test]
+    fn only_a_status_may_join_the_address_of_the_list() {
+        let key = "a".repeat(64);
+        for good in ["UNREAD", "H1-0.7.5-2-N21.M11.%2B3-MX"] {
+            assert!(is_status_query(&format!("installation={key}&status={good}")), "{good}");
+        }
+        for bad in ["", "UNREAD&x=1", "a b", "UNREAD#x"] {
+            assert!(!is_status_query(&format!("installation={key}&status={bad}")), "{bad}");
+        }
+        assert!(!is_status_query("status=UNREAD"));
+        assert!(!is_status_query("installation=abc&status=UNREAD"));
+    }
 
     #[test]
     fn first_install_uses_only_the_pinned_current_channel_and_signed_images() -> Result<(), String>

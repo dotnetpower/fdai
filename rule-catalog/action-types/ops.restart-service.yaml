@@ -23,7 +23,7 @@ stop_conditions:
 blast_radius:
   computation: static_enum
   static_bucket: resource
-description: AKS pod restart, App Service restart, or Container App revision restart. Direct-API
+description: Virtual machine, App Service or Container App restart, or AKS pod restart. Direct-API
   path; state is forward-only (a restart is not revertible - the caller starts the service
   again).
 category: ops
@@ -58,6 +58,12 @@ argument_schema:
       minLength: 10
       maxLength: 200
       description: Human-readable justification; recorded in the audit trail.
+    requested_at_s:
+      type: integer
+      minimum: 1
+      x-fdai-audit-safe: true
+      description: Unix time of the request. FDAI fills it in. A replica that started later counts
+        as restarted.
     grace_period_seconds:
       type: integer
       default: 30

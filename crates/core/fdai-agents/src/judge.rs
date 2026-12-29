@@ -62,10 +62,11 @@ impl ActionPolicy {
         })
     }
 
-    /// How many different people must approve one change.
+    /// How many different people must approve one change. A restart needs one, by the decision of the
+    /// owner: it cannot be undone, but it changes no data and no setting.
     #[must_use]
-    pub const fn quorum(&self) -> usize {
-        if self.irreversible { 2 } else { 1 }
+    pub fn quorum(&self) -> usize {
+        if self.irreversible && self.name != crate::change::RESTART { 2 } else { 1 }
     }
 
     #[must_use]
@@ -311,6 +312,10 @@ mod tests {
         assert_eq!(with(&action(), None, Decision::Hil, 1).quorum(), 1);
         assert_eq!(with(&action(), None, Decision::Hil, 3).quorum(), 3);
         assert_eq!(with(&irreversible, None, Decision::Hil, 1).quorum(), 2);
+        let restart = ActionPolicy { name: crate::change::RESTART.into(), ..irreversible };
+        assert_eq!(with(&restart, None, Decision::Hil, 1).quorum(), 1);
+        assert_eq!(with(&restart, None, Decision::Hil, 2).quorum(), 2, "the table can ask for more");
+        assert_eq!(judge(&with(&restart, Some(LearnedEffect::AllowAuto), Decision::Hil, 1)).route, Route::Hil);
     }
 
     #[test]

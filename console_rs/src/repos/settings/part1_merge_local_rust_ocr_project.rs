@@ -1203,6 +1203,7 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
     let mut batch_concurrency: Option<u64> = None;
     let mut cost_alert_min: Option<u64> = None;
     let mut availability_policy = Value::Null;
+    let mut own_restart_approval = Value::Null;
     let mut updated_at = rt_ts;
     let mut revision = base_revision;
 
@@ -1232,6 +1233,7 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
             .get("cost_alert_min")
             .and_then(Value::as_u64)
             .filter(|amount| *amount <= fdai_agents::promotion::COST_ALERT_MIN_LIMIT);
+        own_restart_approval = changes[fdai_agents::promotion::OWN_RESTART_APPROVAL].clone();
         if let Some(pol) = changes.get("availability_policy") {
             if pol.is_object() {
                 availability_policy = pol.clone();
@@ -1253,6 +1255,7 @@ pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
         "cost_alert_min_default": fdai_agents::promotion::default_cost_alert_min(&cost_currency),
         "cost_currency": cost_currency,
         "availability_policy": availability_policy,
+        "own_restart_approval": own_restart_approval,
         "runtime": runtime_obj,
         "settings_entries_count": settings_list.len(),
         "retention_policy_count": retention.len(),

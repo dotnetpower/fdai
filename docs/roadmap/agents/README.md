@@ -92,7 +92,7 @@ If a feature needs a new agent, open an upstream pull request that changes the d
 - **The judge reports to the executor.** Forseti reports to Odin, so a verdict stays independent of Thor.
 - **A model in the event path.** Huginn, Heimdall, Njord, Freyr, and Loki never wait for a model.
 - **An alert without a key.** Every alert needs a key, so that a repeated problem doesn't page people again.
-- **A change without an undo.** Every ActionType names its undo. A change that nobody can undo needs two people.
+- **A change without an undo.** Every ActionType names its undo. A change that nobody can undo needs two people, except a restart, which needs one.
 
 ## LLM invocation surface across waves
 

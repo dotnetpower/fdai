@@ -306,13 +306,22 @@
         return words(evTx("승인 요청: ", "Approval requested: ") + action, (problem ? evTx("문제: " + problem + ". ", "Problem: " + problem + ". ") : "") + (on ? evTx(on + "의 조치를 담당자에게 승인 요청했습니다.", "A person was asked to approve the change on " + on + ".") : evTx("담당자에게 승인을 요청했습니다.", "A person was asked to approve the change.")), evTx("승인 요청함", "Requested"), "human", { next: evTx("승인 대기 화면에서 아직 결정할 것이 남았는지 확인하세요.", "Check on the approvals screen whether a decision is still open."), panel: "hil-queue" });
       case "hil.request.dispatch_unavailable":
         return words(evTx("승인 알림을 보내지 못함", "Approval notice not sent"), evTx("담당자에게 승인 요청을 알릴 연락 수단이 연결되어 있지 않았습니다.", "No channel was connected to tell a person about the approval."), evTx("보내지 못함", "Not sent"), "sre", { next: evTx("알림 연결이 설정되어 있는지 확인하세요.", "Check that a notification channel is set up.") });
+      case "hil.own_restart_on":
+      case "hil.own_restart_off": {
+        var allows = kind === "hil.own_restart_on";
+        var chooser = evPersonText(e, "approver");
+        return words(evTx("본인 요청 재시작 승인: ", "Approving own restarts: ") + (allows ? evTx("허용", "allowed") : evTx("금지", "not allowed")),
+          (chooser ? evTx(chooser + " 님이 ", chooser + " ") : evTx("소유자가 ", "An owner "))
+            + (allows ? evTx("재시작을 요청한 사람이 직접 승인할 수 있게 했습니다.", "let people approve a restart that they asked for.") : evTx("요청한 사람이 직접 승인할 수 없게 했습니다.", "took back that people approve their own restarts.")),
+          allows ? evTx("허용함", "Allowed") : evTx("금지함", "Not allowed"), allows ? "sre" : "neutral");
+      }
       case "hil.approved":
       case "hil.rejected": {
         var yes = kind === "hil.approved";
         var decider = evPersonText(e, "approver");
         return words((yes ? evTx("조치 승인", "Change approved") : evTx("조치 거절", "Change rejected")) + (rec.actionLabel ? ": " + rec.actionLabel : ""),
           (decider ? evTx(decider + " 님이 ", decider + " ") : evTx("담당자가 ", "A person "))
-            + (yes ? evTx((on ? on + "의 " : "") + "조치를 승인했습니다.", "approved the change" + (on ? " on " + on : "") + ".") : evTx((on ? on + "의 " : "") + "조치를 거절했습니다. 리소스는 바꾸지 않습니다.", "rejected the change" + (on ? " on " + on : "") + ". The resource stays as it is.")),
+            + (yes ? evTx((on ? on + "의 " : "") + "조치를 승인했습니다.", "approved the change" + (on ? " on " + on : "") + ".") + (String(e.own_request) === "true" ? evTx(" 요청한 사람이 직접 승인했고, 소유자가 이를 허용해 두었습니다.", " The person who asked approved it, which an owner allows.") : "") : evTx((on ? on + "의 " : "") + "조치를 거절했습니다. 리소스는 바꾸지 않습니다.", "rejected the change" + (on ? " on " + on : "") + ". The resource stays as it is.")),
           yes ? evTx("승인됨", "Approved") : evTx("거절됨", "Rejected"), yes ? "live" : "neutral");
       }
       case "hil.timeout":

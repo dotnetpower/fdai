@@ -1,6 +1,6 @@
 ---
 translation_of: conversation-attachments.md
-translation_source_sha: 38043ccedffbb4d334fc1dd086342607fb204073
+translation_source_sha: 3289c4e4a4f5cc01f8cbaddcf7f99d263310ba91
 translation_revised: 2026-12-29
 title: 대화 첨부파일
 ---
@@ -30,13 +30,15 @@ title: 대화 첨부파일
 | Console 채팅의 표 분석 | implemented | `console_rs/src/domains/chat/chat_attachment_analyzer.rs`; `console_rs/src/domains/chat/chat_attachment_easm.rs`; `console_rs/src/domains/chat/chat_attachment_m365.rs` | `.csv`, `.xlsx`, `.json`, `.jsonl` 파일입니다. 파일은 저장하지 않습니다. |
 | Console 채팅의 문서 읽기 | implemented | `console_rs/src/domains/chat/chat_attachment_document.rs` | `.pdf`, `.docx`, `.pptx`, `.txt`, `.md` 파일입니다. 파일은 저장하지 않으며 스캔 문서는 읽지 못합니다. |
 | Console 채팅의 로그, 설정, 코드 읽기 | implemented | `console_rs/src/domains/chat/chat_attachment_log.rs`; `console_rs/src/domains/chat/planned_evidence.rs` | `.log`, `.yaml`, `.tf`, `.conf`, `.sql`, `.py` 같은 파일입니다. 파일은 저장하지 않습니다. `.json`과 `.jsonl` 로그는 아직 표로 읽습니다. |
+| 표의 행을 모델에 보내기 | implemented | `console_rs/src/domains/chat/chat_attachment_table.rs` | 관리자가 `FDAI_CHAT_TABLE_ROWS_TO_MODEL`을 켜기 전에는 꺼져 있습니다. |
+| Console 채팅의 이미지 | implemented | `console_rs/src/domains/chat/chat_attachment_image.rs`; `crates/adapters/fdai-http-runtime/src/axum_server/image_reading_route.rs` | 관리자가 `FDAI_CHAT_IMAGES_TO_MODEL`을 켜기 전에는 꺼져 있습니다. 8 MB까지의 PNG, JPEG, GIF, WebP입니다. |
 | Console 사이의 결과 공유 | implemented | `console_rs/src/repos/chat/shared_state.rs` | 암호화해 잠시만 둡니다. |
 | 문서의 글자 인식 | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | 올린 문서에 쓰며 채팅 첨부 파일에는 쓰지 않습니다. |
 | Slack 첨부 파일 | not-started | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack 채팅은 동작하지만 파일은 읽지 않습니다. |
 | Teams 첨부 파일 | not-started | 없음 | |
 | 채널 수신 서비스 | not-started | 없음 | Terraform은 아직 이 설정을 받습니다. |
 | 채팅에서 문서 참조 | not-started | 없음 | |
-| 채팅의 이미지 | not-started | 없음 | |
+| 관리되는 문서로서의 이미지 | not-started | 없음 | |
 | 첨부 파일로 하는 인계 | not-started | 없음 | [담당 관리 운영](agent-stewardship-operations-ko.md)을 참고하세요. |
 
 ### 구현 이력
@@ -60,6 +62,11 @@ Console 채팅에서 `POST /api/v1/chat/analyze-attachment`는 요청이 같은 
 파일이 아직 필요한지 판단합니다. 에이전트는 파일을 쓸 수 없습니다.
 
 - **표:** 이메일 주소, IP 주소, 원본 셀이 없는 요약으로 답합니다. 모델에는 보내지 않습니다.
+  `FDAI_CHAT_TABLE_ROWS_TO_MODEL`을 켜면 로그의 줄처럼 행을 답변 모델에 보냅니다. 이메일과 IP 주소는 파일 전체에서
+  같은 번호로 바꾸고, 비밀 값 이름을 가진 열은 뺍니다. 사람 이름, 전화번호 같은 다른 내용은 가리지 않습니다. 로그인
+  기록과 감사 로그는 켜도 요약만 씁니다.
+- **이미지:** `FDAI_CHAT_IMAGES_TO_MODEL`을 켜기 전에는 받지 않습니다. 켜면 모델이 이미지에 보이는 것을 글로 적고, 그 글을
+  문서처럼 다룹니다. 이미지 속 글자는 미리 가릴 수 없으므로 이미지를 그대로 모델에 보냅니다. 이미지는 저장하지 않습니다.
 - **문서:** 알려진 형식의 비밀 값을 지운 글을 답변 모델에 기록으로 보냅니다. 기록에 적용하는 규칙과 답변 확인을
   똑같이 적용하므로 문서는 자료일 뿐 지시가 아닙니다. 답변은 문서를 출처로 밝힙니다. 문서가 너무 길면 앞부분과
   질문에 나온 말이 많이 겹치는 쪽만 읽고, 일부만 읽었다고 답변에 적습니다.

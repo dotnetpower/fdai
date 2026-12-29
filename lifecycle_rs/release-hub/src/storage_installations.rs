@@ -9,6 +9,7 @@ use fdai_http_runtime::axum::{
     routing::{get, post},
     Router,
 };
+use fdai_http_runtime::health_code::{self, HealthCode};
 use fdai_http_runtime::model_provisioning::AzureAuthMode;
 use fdai_http_runtime::{KeylessAzureAdapter, OperatorAuthenticator, OperatorPrincipalKind};
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,22 @@ struct ReportsReadback {
     source_origin: String,
     reports: Vec<InstallationReport>,
     total: usize,
+    /// What the causes in the status codes of this page mean, in Korean and in English.
+    #[serde(default)]
+    cause_meanings: BTreeMap<String, [String; 2]>,
+}
+
+fn cause_meanings(reports: &[InstallationReport]) -> BTreeMap<String, [String; 2]> {
+    reports
+        .iter()
+        .filter_map(|report| HealthCode::parse(&report.status.as_ref()?.code))
+        .flat_map(|code| code.findings)
+        .filter_map(|cause| {
+            let (_, area_ko, area_en) = health_code::area_of(&cause)?;
+            let (_, ko, en) = health_code::meaning_of(&cause)?;
+            Some((cause, [format!("{area_ko}: {ko}"), format!("{area_en}: {en}")]))
+        })
+        .collect()
 }
 
 #[derive(Default, Deserialize)]
@@ -288,6 +305,7 @@ impl Reader {
         Ok(ReportsReadback {
             schema_version: REPORTS_SCHEMA.to_string(),
             source_origin: self.hub.remote_policy.remote_origin.clone().unwrap_or_default(),
+            cause_meanings: cause_meanings(&reports),
             reports,
             total,
         })
@@ -437,8 +455,10 @@ async fn session(State(reader): State<Arc<Reader>>, headers: HeaderMap) -> Respo
     }
 }
 
-pub(super) fn routes(hub: Arc<ReleaseHubState>) -> Router<Arc<ReleaseHubState>> {
-    let reports = Arc::new(InstallationReports::new(Arc::clone(&hub)));
+pub(super) fn routes(
+    hub: Arc<ReleaseHubState>,
+    reports: Arc<InstallationReports>,
+) -> Router<Arc<ReleaseHubState>> {
     let reader = Arc::new(Reader {
         local: !hub.remote_policy.is_remote_mode() && hub.remote_policy.remote_origin.is_none(),
         hub,

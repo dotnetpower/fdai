@@ -762,7 +762,7 @@
       if (id.startsWith("policy:")) return "settings-runtime";
       if (id.startsWith("actor:") || id.startsWith("user:") || id.startsWith("session:") || id.startsWith("steward:") || id.startsWith("iam-") || id.startsWith("azure-group:") || id.startsWith("human-role:")) return "settings-iam";
       if (id.startsWith("integration:") || id.startsWith("deliv:")) return "settings-integrations";
-      if (id.startsWith("service:") || id.startsWith("infra:") || id.startsWith("path:") || id.startsWith("log:")) return "settings-diagnostics";
+      if (id.startsWith("service:") || id.startsWith("infra:") || id.startsWith("path:") || id.startsWith("log:") || id.startsWith("check:")) return "settings-diagnostics";
       if (id.startsWith("memory:") || id.startsWith("memory-scope:") || id.startsWith("retention:")) return "settings-memory";
       return "";
     }

@@ -177,6 +177,7 @@ mod network_answer;
 mod number_review;
 mod planned_evidence;
 mod planned_orders;
+mod waf_orders;
 mod turn_record;
 mod planned_surfaces;
 use planned_evidence::{
@@ -212,7 +213,10 @@ mod change_judgment;
 mod asked_agents;
 mod chat_attachment_cli_summary;
 mod chat_attachment_document;
+mod chat_attachment_image;
 mod chat_attachment_log;
+mod chat_attachment_render;
+mod chat_attachment_table;
 pub mod chat_attachment_easm;
 mod chat_attachment_m365;
 #[allow(unused_imports)]
