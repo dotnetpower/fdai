@@ -514,12 +514,16 @@ environment variables or secrets.
 subscription that has a chat model. If there is none, it creates an account and one chat model:
 
 - The model is one that the region offers and that has free quota. You pay for the tokens you use.
-- The deployment type is Global Standard, so Azure can process requests outside the installation
+- The deployment type is Global Standard. If it has no free quota, the script tries Data Zone
+  Standard and then Standard. With the first two, Azure can process requests outside the installation
   region. If your data must stay in the region, use `--ai-model existing` with your own account.
 - API keys are turned off. In a private network mode, public access is off too, and the account gets
   a Private Endpoint and the `privatelink.openai.azure.com` zone.
 - The new account has a tag (`fdai:component=ai-model`) and is in the FDAI resource group. Another
   installation in the same subscription doesn't use it.
+- The Console identity gets the `Cognitive Services OpenAI Contributor` role on this account only, so
+  an Owner can create another model in the Console settings. It gets no such role on an account that
+  existed before.
 
 To never create an account, set `--ai-model existing`, or select **Use an existing model only** in
 the setup wizard. `--ai-account-name` sets the account name.
@@ -527,7 +531,8 @@ the setup wizard. `--ai-account-name` sets the account name.
 If the script can't create or connect a model, for example because no quota is free, the installation
 still completes and prints a `WARNING` with the cause next to the final `READY` line. Until Azure
 OpenAI is connected, chat returns only a fixed status message. After you fix the cause, rerun the
-script. A rerun on an older installation without a model also creates one.
+script or run an update. Both also create a model for an older installation that has none. The setup
+wizard shows the cause on its completion page.
 
 To use an account in another subscription, set `AZURE_OPENAI_ENDPOINT` (and optionally
 `AZURE_OPENAI_DEPLOYMENT_NAME`) before you run the script. The script finds the account across the
@@ -643,7 +648,13 @@ Key safety behaviors built into [`scripts/deployment/azure/update-console-azure.
   account. The plan lists missing `Cognitive Services OpenAI User` roles, and they are granted after
   you approve it, even if the images are already current. If you can't grant roles, the update
   continues and prints the command for an Azure RBAC admin. Use `--skip-openai-access` to skip this
-  check. The updater never connects an app that has no Azure OpenAI settings; it only warns.
+  check.
+- Checks that the AI model exists. The plan shows the result as `AI model`. If no app has a model, or
+  the model that FDAI created was deleted, the update connects or creates one after you approve the
+  plan. It never changes an existing model or an account that you chose. If a model can't be created,
+  for example because no quota is free, the update still completes and prints the cause and what to
+  do. Use `--ai-model existing` to never create a model, or `--skip-ai-model` to skip this check. An
+  installation that used `--ai-model existing` keeps that choice in a resource group tag.
 - Selects the latest published, non-recalled SemVer release on `https://hub.msfdai.com`
   (`--channel RELEASE` by default, or pin `--version <semver>`). Optional Ed25519 signature
   verification activates automatically whenever `--hub-public-key <path-or-b64>` or

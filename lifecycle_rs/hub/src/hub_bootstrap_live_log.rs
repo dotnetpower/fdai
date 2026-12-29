@@ -21,6 +21,19 @@ fn note_blocked_address(notes: &mut Vec<String>, message: &str) {
     }
 }
 
+/// Keeps the reason why the new installation has no AI model, so the finished screen says what to do.
+/// The script writes `AI model missing (<code>): <reason>. AI chat returns only ...`.
+fn note_missing_ai_model(notes: &mut Vec<String>, message: &str) {
+    const NOTE: &str = "ai_model_missing: ";
+    if let Some((code, rest)) = message.strip_prefix("AI model missing (").and_then(|m| m.split_once("): ")) {
+        let reason = rest.split(". AI chat returns only").next().unwrap_or(rest);
+        notes.retain(|note| !note.starts_with(NOTE));
+        notes.push(format!("{NOTE}{code}: {reason}"));
+    } else if message.starts_with("Keyless Azure OpenAI bound: ") {
+        notes.retain(|note| !note.starts_with(NOTE));
+    }
+}
+
 /// Splits one raw output line into its log level and message, or returns `None` when it is not
 /// a progress line of the script.
 pub(super) fn parse_script_line(raw: &str) -> Option<(&'static str, String)> {
@@ -62,6 +75,7 @@ impl BootstrapSessionState {
         let stage = if let Some(exec) = running(&self.execution) {
             if let Some(live) = &mut self.execution {
                 note_blocked_address(&mut live.notes, &message);
+                note_missing_ai_model(&mut live.notes, &message);
             }
             exec.current_stage.unwrap_or_else(|| String::from("execute"))
         } else if running(&self.network_test.job).is_some() {

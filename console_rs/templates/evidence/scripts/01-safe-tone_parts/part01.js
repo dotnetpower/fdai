@@ -1457,7 +1457,12 @@
     }
 
     var evResizeRaf = 0;
+    var evWindowSize = window.innerWidth + "x" + window.innerHeight;
     window.addEventListener("resize", function () {
+      // A drawer that opens or closes sends this event too, and the window keeps its size.
+      var size = window.innerWidth + "x" + window.innerHeight;
+      if (size === evWindowSize) return;
+      evWindowSize = size;
       if (evResizeRaf) return;
       evResizeRaf = requestAnimationFrame(function () {
         evResizeRaf = 0;

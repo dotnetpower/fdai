@@ -1,8 +1,8 @@
 ---
 title: 구독 초기 프로비저닝
 translation_of: subscription-genesis-provisioning.md
-translation_source_sha: 2b406d612ea4d122c0b9dbc7e25df6b520cc3c90
-translation_revised: 2026-10-23
+translation_source_sha: 43c76855c192749af52a8c0746e3b40a5ccafe00
+translation_revised: 2026-12-29
 ---
 # 구독 초기 프로비저닝
 
@@ -53,7 +53,10 @@ az login -> fdai-up.sh 또는 Lifecycle Hub -> deploy-console-azure.sh
 설치는 채팅 모델이 이미 있는 Azure OpenAI 계정을 사용합니다. 구독에 없으면 기본적으로 계정과 채팅 모델 하나를
 만듭니다(`--ai-model auto`). `--ai-model existing`은 새로 만들지 않습니다. 설치 스크립트는 리전에서 제공되고 할당량이 남은
 모델을 고릅니다. 비공개 방식에서는 새 계정에 Private Endpoint를 만들고 공용 접근을 끕니다. 여기서 실패해도 설치는 멈추지
-않습니다. 다시 실행해서 성공할 때까지 AI 채팅만 꺼져 있습니다.
+않습니다. 다시 실행하거나 업데이트해서 성공할 때까지 AI 채팅만 꺼져 있습니다.
+
+업데이트도 같은 확인을 합니다. 모델이 연결된 앱이 없으면 승인 후 모델을 연결하거나 만들고, 이미 있는 모델은 바꾸지 않습니다.
+실패해도 업데이트는 멈추지 않고 원인을 알려 줍니다.
 
 모델은 나중에 Console에서 관리합니다
 ([모델 기능 수명 주기](../architecture/model-capability-lifecycle-ko.md)). FDAI는 할당량이 사용량에 충분한지 측정하지 않습니다.

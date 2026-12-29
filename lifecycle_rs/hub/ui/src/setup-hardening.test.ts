@@ -245,6 +245,10 @@ describe("Setup wizard behaviour (real setup.js helpers)", () => {
     ], "en");
     expect(notes[2]).toBe("The firewall blocks hub.example. The Console cannot see or install new versions. It works as soon as you allow TCP 443; nothing must be installed again.");
     expect(helpers.describeExecutionNotes(["address_blocked: hub.example: The Console cannot see or install new versions."], "ko")[0]).toContain("새 버전을 확인하거나");
+    const missing = "ai_model_missing: quota: region x has no free quota. Request quota";
+    expect(helpers.describeExecutionNotes([missing], "en")[0]).toContain("There is no AI model, so AI chat does not work: region x has no free quota.");
+    expect(helpers.describeExecutionNotes([missing], "ko")[0]).toMatch(/할당량이 없습니다.*업데이트를 실행하면.*상세: region x/);
+    expect(helpers.describeExecutionNotes(["ai_model_missing: other_code: why"], "ko")[0]).toContain("AI 모델을 연결하지 못했습니다.");
     expect(notes[0]).toContain("kubectl port-forward");
     expect(notes[1]).toBe("arm_policy_validation: not_measured (x)");
     expect(helpers.orphanDeploymentState({ execution: { status: "still_running" }, error_code: "deployment_process_still_running" }))

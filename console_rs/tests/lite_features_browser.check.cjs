@@ -78,7 +78,8 @@ function findSwitches(wanted) {
   return names;
 }
 
-async function featuresOf(browser, screen, origin, answer, isStatic) {
+// `patience` makes every wait longer, for a computer that draws slowly.
+async function featuresOf(browser, screen, origin, answer, isStatic, patience = 1) {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "ko-KR", timezoneId: "Asia/Seoul", serviceWorkers: "block" });
   await context.route("**/*", async (route) => {
     if (route.request().method() !== "GET") return route.abort();
@@ -100,8 +101,8 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
     // A click can still be reloading the screen, which stops the first attempt.
     const go = () => page.goto(origin + screen, { waitUntil: "load" });
     await go().catch(() => page.waitForTimeout(700).then(go));
-    await page.waitForLoadState("networkidle", { timeout: 2000 }).catch(() => {});
-    await page.waitForTimeout(900);
+    await page.waitForLoadState("networkidle", { timeout: 2000 * patience }).catch(() => {});
+    await page.waitForTimeout(900 * patience);
   };
   await load();
   await collect(false);
@@ -111,7 +112,7 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
   const atStart = await page.evaluate(findSwitches);
   const queue = [...atStart.filter((name) => !isButton(name)), ...atStart.filter(isButton)];
   const pathTo = new Map(queue.map((name) => [name, []]));
-  const press = () => page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false);
+  const press = () => page.locator("[data-switch]").click({ timeout: 700 * patience }).then(() => true, () => false);
   for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
     // A menu of the first tab is hidden after another tab was opened, so it is looked for on a fresh page.
     if (!(await page.evaluate(findSwitches, queue[i])).includes(queue[i])) {
@@ -119,12 +120,12 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
       for (const step of pathTo.get(queue[i])) {
         await page.evaluate(findSwitches, step);
         await press();
-        await page.waitForTimeout(200);
+        await page.waitForTimeout(200 * patience);
       }
       await page.evaluate(findSwitches, queue[i]);
     }
     if (!(await press())) continue;
-    await page.waitForTimeout(200);
+    await page.waitForTimeout(200 * patience);
     if (new URL(page.url()).pathname !== screen) {
       await load();
       continue;
@@ -145,8 +146,8 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
       await page.evaluate(findItems, 1);
       if (!(await page.evaluate(markItem, item))) continue;
     }
-    if (!(await page.locator("[data-drawer-check]").first().click({ timeout: 1500 }).then(() => true, () => false))) continue;
-    await page.waitForTimeout(700);
+    if (!(await page.locator("[data-drawer-check]").first().click({ timeout: 1500 * patience }).then(() => true, () => false))) continue;
+    await page.waitForTimeout(700 * patience);
     if (new URL(page.url()).pathname === screen && (await page.evaluate(readPanels, item)).length) await collect(true);
     await load();
     await page.evaluate(findItems, 1);
@@ -181,8 +182,8 @@ async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, a
   // The screens with the most controls first, so no long one is left for the end.
   const queue = [...screens].sort((a, b) => Object.keys(list[b] || {}).length - Object.keys(list[a] || {}).length);
   const now = {};
-  const read = (screen) => {
-    const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic);
+  const read = (screen, patience) => {
+    const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic, patience);
     // A screen that reloads itself in the middle of a step is read again from the start.
     return once().catch(once);
   };
@@ -192,10 +193,10 @@ async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, a
       now[screen] = await read(screen);
     }
   }));
-  // What a busy computer drew too late is looked for once more, with no other screen open, before it counts as missing.
+  // What a busy computer drew too late is looked for once more, with no other screen open and longer waits, before it counts as missing.
   for (const screen of screens) {
     if (Object.keys(list[screen] || {}).some((f) => !list[screen][f] && !now[screen].includes(f))) {
-      now[screen] = [...new Set([...now[screen], ...(await read(screen))])].sort();
+      now[screen] = [...new Set([...now[screen], ...(await read(screen, 4))])].sort();
     }
   }
   for (const domain of new Set(screens.map((s) => s.split("/")[1]))) now[`/${domain}`] = [...(now[`/${domain}`] || []), ...parametersOf(`/${domain}`)];

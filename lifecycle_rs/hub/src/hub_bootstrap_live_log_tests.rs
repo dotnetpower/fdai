@@ -68,3 +68,19 @@ fn a_blocked_address_stays_as_a_note_until_it_answers() {
     s.push_script_line("job-1", None, "[network-egress] graph.example answers now from the new network.");
     assert_eq!(s.execution.unwrap().notes, ["address_blocked: hub.example: A part does not work."]);
 }
+
+#[test]
+fn a_missing_ai_model_stays_as_one_note_until_a_model_is_connected() {
+    let mut s = new_bootstrap_session(BootstrapDefaults::from_env());
+    let mut exec = crate::hub_bootstrap::remediation_tests::sample_exec("running", &[]);
+    exec.job_id = String::from("job-1");
+    s.execution = Some(exec);
+    let line = |code: &str, why: &str| format!("[deploy-console-azure] WARNING: AI model missing ({code}): {why}. AI chat returns only a fixed status message until a model is connected.");
+    s.push_script_line("job-1", None, &line("region", "no model"));
+    s.push_script_line("job-1", None, &line("quota", "region x has no free quota. Request quota"));
+    assert_eq!(s.execution.as_ref().unwrap().notes, ["ai_model_missing: quota: region x has no free quota. Request quota"]);
+    s.push_script_line("job-1", None, "[deploy-console-azure] Keyless Azure OpenAI bound: endpoint=e deployment=d");
+    assert!(s.execution.unwrap().notes.is_empty());
+    let lib = include_str!("../../../scripts/deployment/azure/lib/ai-model.sh");
+    assert!(lib.contains("printf 'AI model missing (%s): %s. AI chat returns only"), "the script and the note must use the same words");
+}
