@@ -86,6 +86,30 @@ touch -d '4 hours ago' "$primary/.git/fdai-shared-services.lock"
 expect 0 "an abandoned lock is replaced" services a begin later --no-backup
 expect 0 "session a holds the replaced lock" hook a "$linked" "${changes[0]}"
 expect 0 "release" services a end
+
+# A swap must not remove what another session put there. Session b builds in its own worktree.
+other="$primary/.claude/worktrees/other"
+git -C "$primary" worktree add -q -b other "$other"
+git -C "$other" commit -q --allow-empty -m "work of session b"
+mkdir -p "$other/target/debug"
+echo "built by b" | tee "$other/target/debug/fdai-console-v1" >"$primary/target/debug/fdai-console-v1"
+expect 1 "a program that nobody recorded" services a begin unknown
+expect 2 "a refused swap leaves no lock" hook a "$linked" "${changes[0]}"
+expect 0 "a plain restart changes no program" services a begin plain --no-backup
+expect 0 "release" services a end
+expect 0 "session b swaps" env CLAUDE_CODE_SESSION_ID=b bash "$other/scripts/agent/shared-services.sh" begin b --replace-anyway
+expect 0 "session b records its commit" env CLAUDE_CODE_SESSION_ID=b bash "$other/scripts/agent/shared-services.sh" end
+expect 1 "session a lacks the work of session b" services a begin lacking
+expect 0 "the missing work is named" \
+  bash -c "CLAUDE_CODE_SESSION_ID=a bash '$linked/scripts/agent/shared-services.sh' begin lacking 2>&1 | grep -q 'work of session b'"
+git -C "$linked" merge -q --no-edit other
+expect 0 "session a merged it" services a begin merged
+expect 0 "release" services a end
+echo "by hand" >"$primary/target/debug/fdai-console-v1"
+expect 2 "only a real commit can be noted" services a note fdai-console-v1 nothing
+expect 0 "a commit noted by hand" services a note fdai-console-v1 HEAD
+expect 0 "a noted program can be replaced" services a begin noted
+expect 0 "release" services a end
 expect 1 "a failed dump stops the update" env FAKE_DUMP_FAILS=1 CLAUDE_CODE_SESSION_ID=a \
   bash "$linked/scripts/agent/shared-services.sh" begin broken
 expect 2 "a failed dump leaves no lock" hook a "$linked" "${changes[0]}"

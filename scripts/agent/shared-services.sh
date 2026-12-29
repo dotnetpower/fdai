@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # shared-services.sh - one session at a time changes the shared local services (5290, 8010, 8014).
 #
-#   begin <topic> [--no-backup]   take the lock, then copy the programs and the database
-#   end                           release the lock
+#   begin <topic> [--no-backup | --replace-anyway]
+#                                 take the lock, then copy the programs and the database
+#   end                           record what runs now, then release the lock
+#   note <program> <commit>       record by hand which commit a running program was built from
 #   status                        show who holds it and for how many minutes
 #
+# begin refuses when the commit of a running program is not part of HEAD, because the swap would remove
+# the work of another session. --replace-anyway is for a way back that the user agreed to.
 # --no-backup is for a plain restart that changes no program and no data. The lock is a folder in the
 # Git common directory, so all worktrees see it. A lock older than FDAI_SERVICES_LOCK_HOURS (3) belongs
 # to a session that ended without releasing it and is replaced. guard-shared-services.sh reads it.
@@ -12,10 +16,15 @@ set -euo pipefail
 
 common_dir="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)"
 primary="$(dirname "$common_dir")"
+worktree="$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)"
 lock="$common_dir/fdai-shared-services.lock"
 backup_root="${FDAI_ROLLBACK_DIR:-$HOME/.local/share/fdai-rollback}"
 session="${CLAUDE_CODE_SESSION_ID:-shell-$(id -un)}"
 hours="${FDAI_SERVICES_LOCK_HOURS:-3}"
+
+programs=(fdai-console-v1 fdai-core-control-plane fdai-operator-service)
+# One line per program: name, checksum, commit it was built from.
+running="$common_dir/fdai-shared-services.running"
 
 read_lock() { cat "$lock/$1" 2>/dev/null || true; }
 # Minutes since the time that `since` shows; the folder stands in while a new lock is still being written.
@@ -46,12 +55,57 @@ take_lock() {
   date '+%F %T %Z' >"$lock/since"
 }
 
+checksum() { sha256sum "$1" 2>/dev/null | cut -d' ' -f1 || true; }
+recorded_commit() { awk -v p="$1" -v s="$2" '$1 == p && $2 == s { print $3 }' "$running" 2>/dev/null || true; }
+
+# A program that another session put there shows up as an unknown checksum or as a commit outside HEAD.
+check_running() {
+  local program sum commit bad=0
+  # On a computer that never recorded anything there is nothing to compare with.
+  [[ -f "$running" ]] || return 0
+  for program in "${programs[@]}"; do
+    [[ -f "$primary/target/debug/$program" ]] || continue
+    sum="$(checksum "$primary/target/debug/$program")"
+    commit="$(recorded_commit "$program" "$sum")"
+    if [[ -z "$commit" ]]; then
+      echo "$program: nobody recorded which commit runs. Ask the session that made the newest folder in $backup_root, then use 'note'." >&2
+      bad=1
+    elif ! git -C "$worktree" merge-base --is-ancestor "$commit" HEAD 2>/dev/null; then
+      echo "$program runs ${commit:0:10}, which HEAD does not contain. Merge it first:" >&2
+      git -C "$worktree" log --oneline -5 "HEAD..$commit" >&2 2>/dev/null || true
+      bad=1
+    fi
+  done
+  return "$bad"
+}
+
+# Only a program that equals the build of this worktree is known to come from its HEAD.
+record_running() {
+  local program sum commit tmp
+  tmp="$(mktemp "$running.XXXXXX")"
+  for program in "${programs[@]}"; do
+    sum="$(checksum "$primary/target/debug/$program")"
+    [[ -n "$sum" ]] || continue
+    if [[ "$sum" == "$(checksum "$worktree/target/debug/$program")" && "$worktree" != "$primary" ]]; then
+      commit="$(git -C "$worktree" rev-parse HEAD)"
+    else
+      commit="$(recorded_commit "$program" "$sum")"
+    fi
+    if [[ -n "$commit" ]]; then
+      echo "$program $sum $commit" >>"$tmp"
+    else
+      echo "$program: its commit is unknown, because it is not the build of this worktree." >&2
+    fi
+  done
+  mv "$tmp" "$running"
+}
+
 # Called from a condition, where `set -e` does not apply, so every step returns its own failure.
 back_up() {
   local folder program
   folder="$backup_root/$(date +%F-%H%M)-before-$1"
   mkdir -p "$folder" || return 1
-  for program in fdai-console-v1 fdai-core-control-plane fdai-operator-service; do
+  for program in "${programs[@]}"; do
     [[ ! -f "$primary/target/debug/$program" ]] || cp -p "$primary/target/debug/$program" "$folder/" || return 1
   done
   program="$primary/tools/fdai-code-analyzer/target/release/fdai-code-analyzer"
@@ -76,7 +130,11 @@ TEXT
 case "${1:-}" in
   begin)
     topic="${2:-}"
-    [[ "$topic" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Usage: $0 begin <topic> [--no-backup]" >&2; exit 2; }
+    [[ "$topic" =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]] || { echo "Usage: $0 begin <topic> [--no-backup | --replace-anyway]" >&2; exit 2; }
+    if [[ -z "${3:-}" ]] && ! check_running; then
+      echo "BLOCKED: this swap could remove the work of another session. Ask it, or the user." >&2
+      exit 1
+    fi
     take_lock "$topic" || exit 1
     if [[ "${3:-}" != "--no-backup" ]]; then
       sums_tmp="$(mktemp)"
@@ -91,9 +149,21 @@ case "${1:-}" in
   end)
     [[ -d "$lock" ]] || { echo "No lock."; exit 0; }
     [[ "$(read_lock session)" == "$session" ]] || { echo "BLOCKED: $(describe)." >&2; exit 1; }
+    record_running
     rm -rf "$lock"
     echo "Released."
     ;;
-  status) if [[ -d "$lock" ]]; then describe; else echo "Free."; fi ;;
-  *) echo "Usage: $0 begin <topic> [--no-backup] | end | status" >&2; exit 2 ;;
+  note)
+    [[ " ${programs[*]} " == *" ${2:-} "* && -n "${3:-}" ]] || { echo "Usage: $0 note <program> <commit>" >&2; exit 2; }
+    commit="$(git -C "$worktree" rev-parse --verify --quiet "$3^{commit}")" || { echo "No commit $3." >&2; exit 2; }
+    tmp="$(mktemp "$running.XXXXXX")"
+    awk -v p="$2" '$1 != p' "$running" >"$tmp" 2>/dev/null || true
+    echo "$2 $(checksum "$primary/target/debug/$2") $commit" >>"$tmp"
+    mv "$tmp" "$running"
+    ;;
+  status)
+    if [[ -d "$lock" ]]; then describe; else echo "Free."; fi
+    check_running && echo "HEAD contains everything that runs." || true
+    ;;
+  *) echo "Usage: $0 begin <topic> [--no-backup | --replace-anyway] | end | note <program> <commit> | status" >&2; exit 2 ;;
 esac
