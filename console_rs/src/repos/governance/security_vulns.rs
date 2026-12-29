@@ -393,17 +393,26 @@ pub async fn fetch_lineage_graph(db: &DbHandle, mode: &str) -> Value {
         FROM inventory_observation_journal \
         GROUP BY 1 ORDER BY 2 DESC LIMIT 16";
     let snap_sql = inventory_now::CURRENT_INVENTORY_SQL;
+    // Change records come last and only fill what is left, so a large environment does not sort them.
     let res_sql = "SELECT id, object_type, \
         COALESCE(NULLIF(properties->>'name', ''), id), \
         COALESCE(NULLIF(properties->>'type', ''), object_type), \
         COALESCE(properties->>'resource_group', '') \
-        FROM ontology_resource \
-        ORDER BY object_type <> 'Resource', object_type ASC, id ASC \
+        FROM ((SELECT id, object_type, properties FROM ontology_resource WHERE object_type <> 'Change' \
+               ORDER BY object_type <> 'Resource', object_type, id LIMIT 5000) \
+              UNION ALL \
+              (SELECT id, object_type, properties FROM ontology_resource WHERE object_type = 'Change' \
+               ORDER BY updated_at DESC LIMIT 5000)) AS shown \
         LIMIT 5000";
-    let link_sql = "SELECT from_id, to_id, COALESCE(NULLIF(link_type, ''), 'related_to') \
+    let link_sql = "WITH shown AS MATERIALIZED (SELECT id FROM ( \
+          (SELECT id FROM ontology_resource WHERE object_type <> 'Change' \
+           ORDER BY object_type <> 'Resource', object_type, id LIMIT 5000) \
+          UNION ALL \
+          (SELECT id FROM ontology_resource WHERE object_type = 'Change' \
+           ORDER BY updated_at DESC LIMIT 5000)) AS node LIMIT 5000) \
+        SELECT from_id, to_id, COALESCE(NULLIF(link_type, ''), 'related_to') \
         FROM ontology_link \
-        WHERE from_id IN (SELECT id FROM ontology_resource ORDER BY object_type <> 'Resource', object_type ASC, id ASC LIMIT 5000) \
-          AND to_id IN (SELECT id FROM ontology_resource ORDER BY object_type <> 'Resource', object_type ASC, id ASC LIMIT 5000) \
+        WHERE from_id IN (SELECT id FROM shown) AND to_id IN (SELECT id FROM shown) \
           AND link_type <> 'resource_classified_as' \
         ORDER BY link_type = 'contains', from_id, link_type, to_id LIMIT 15000";
     let audit_sql = "SELECT COALESCE(NULLIF(action_kind, ''), 'audit.event'), count(*) \

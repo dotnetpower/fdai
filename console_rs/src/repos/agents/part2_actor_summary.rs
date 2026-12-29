@@ -392,8 +392,9 @@ pub async fn fetch_agent_detail(db: &DbHandle, agent_name: &str, limit: Option<u
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
          (EXTRACT(EPOCH FROM created_at) * 1000)::bigint, \
          COALESCE(entry::text, '{{}}') \
-         FROM audit_log WHERE {where_clause} \
-         ORDER BY seq DESC LIMIT {lim}"
+         FROM audit_log WHERE seq IN (SELECT seq FROM audit_log WHERE {where_clause} \
+                                      ORDER BY created_at DESC, seq DESC LIMIT {lim}) \
+         ORDER BY seq DESC"
     );
 
     let (cnt_q, list_q, (supp_events, _, _)) = tokio::join!(
@@ -1262,14 +1263,16 @@ pub async fn fetch_activity(db: &DbHandle, scope: ActivityScope<'_>) -> Value {
          (SELECT (EXTRACT(EPOCH FROM created_at) * 1000)::bigint FROM audit_log ORDER BY seq ASC LIMIT 1) \
          FROM audit_log {where_sql}"
     );
-    let corr_sql = "SELECT correlation_id, count(*), \
-                    max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), \
-                    max(seq) \
-                    FROM audit_log \
-                    WHERE correlation_id IS NOT NULL AND correlation_id <> '' \
-                    GROUP BY correlation_id \
-                    ORDER BY max(seq) DESC \
-                    LIMIT 16";
+    // The newest flows are among the newest records, so only their own records are counted.
+    let corr_sql = "SELECT latest.correlation_id, flow.events, flow.last_at, latest.last_seq \
+                    FROM (SELECT correlation_id, max(seq) AS last_seq \
+                      FROM (SELECT correlation_id, seq FROM audit_log WHERE correlation_id <> '' \
+                            ORDER BY seq DESC LIMIT 20000) AS newest \
+                      GROUP BY correlation_id ORDER BY max(seq) DESC LIMIT 16) AS latest \
+                    CROSS JOIN LATERAL (SELECT count(*) AS events, \
+                      max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) AS last_at \
+                      FROM audit_log one WHERE one.correlation_id = latest.correlation_id) AS flow \
+                    ORDER BY latest.last_seq DESC";
     let heatmap_where = if clauses.is_empty() {
         String::from("WHERE created_at >= now() - interval '7 days'")
     } else {

@@ -723,7 +723,9 @@ impl AzureInventoryObserverState {
         let state = self.clone();
         let fast_interval = Duration::from_secs(self.config.fast_interval_secs);
         let deep_interval = Duration::from_secs(self.config.interval_secs);
-        tokio::spawn(async move {
+        crate::keep_running::keep_running("azure-inventory-observer", move || {
+            let state = state.clone();
+            async move {
             let mut last_deep = Instant::now()
                 .checked_sub(deep_interval)
                 .unwrap_or_else(Instant::now);
@@ -784,6 +786,7 @@ impl AzureInventoryObserverState {
 
                 tokio::time::sleep(fast_interval).await;
             }
+        }
         });
     }
 }
@@ -1982,4 +1985,6 @@ pub(super) struct ExistingRowMeta {
     pub(super) updated_recently: bool,
     /// Whether its Azure properties were read, which only Resource Graph returns.
     pub(super) has_properties: bool,
+    /// Whether Azure is deleting it.
+    pub(super) being_deleted: bool,
 }

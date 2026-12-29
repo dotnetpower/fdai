@@ -892,7 +892,7 @@ pub(super) async fn query_rbac_identity_evidence(db: &DbHandle) -> ChatRbacIdent
         count(*)::text, \
         count(DISTINCT COALESCE(properties->'properties'->'properties'->>'principalId', ''))::text \
         FROM ontology_resource \
-        WHERE properties->>'type' = 'authorization.role-assignment' \
+        WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment' \
         GROUP BY 1";
     let user_sql = "SELECT \
         COALESCE(properties->'properties'->'properties'->>'principalId', ''), \
@@ -903,11 +903,11 @@ pub(super) async fn query_rbac_identity_evidence(db: &DbHandle) -> ChatRbacIdent
         COALESCE(properties->'properties'->'properties'->>'roleDefinitionId', ''), \
         COALESCE(properties->'properties'->'properties'->>'scope', '') \
         FROM ontology_resource \
-        WHERE properties->>'type' = 'authorization.role-assignment' \
+        WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment' \
           AND lower(COALESCE(properties->'properties'->'properties'->>'principalType', '')) = 'user' \
         ORDER BY 1, 5 \
         LIMIT 200";
-    let mi_sql = "SELECT count(*)::text FROM ontology_resource WHERE properties->>'type' = 'managed-identity'";
+    let mi_sql = "SELECT count(*)::text FROM ontology_resource WHERE object_type = 'Resource' AND properties->>'type' = 'managed-identity'";
 
     let (sum_res, usr_res, mi_res) = tokio::join!(
         db.query_single_readonly(summary_sql),

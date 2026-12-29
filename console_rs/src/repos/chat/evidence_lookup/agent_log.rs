@@ -180,6 +180,14 @@ pub(super) async fn records(db: &DbHandle, lookup: &EvidenceLookup, agent: &'sta
             "The record of the agents starts at {log_start}. Every count here is SINCE THEN and not for the whole period. What happened earlier is unknown, not zero: say both in the sentence with the count."
         ));
     }
+    // Core removes these copies earlier than the other events (`delete_expired` in its event store).
+    if let Some(note) = match agent {
+        "Saga" => Some("Receipts (audit-entry) stay here for 7 days, and the audit log keeps them all. For an earlier time their count here is unknown, not zero."),
+        "Huginn" => Some("Inventory changes (change.delta) stay here for 7 days and metric samples for 2 days. For an earlier time their count here is unknown, not zero."),
+        _ => None,
+    } {
+        result.lines.push(String::from(note));
+    }
     result.lines.extend(name_note);
     if !others.is_empty() {
         result.lines.push(format!(

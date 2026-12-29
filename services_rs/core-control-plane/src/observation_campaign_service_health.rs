@@ -373,11 +373,11 @@ fn node_id(scope: &str, tracking_id: &str) -> String {
 /// Keeps only the SQLSTATE: server messages can echo identifiers and values.
 pub(crate) fn pg_failure_code(error: &str) -> String {
     error
-        .split('\0')
+        .split(['\0', ' '])
         .find_map(|field| {
             field
                 .strip_prefix('C')
-                .filter(|code| code.len() == 5 && code.bytes().all(|b| b.is_ascii_alphanumeric()))
+                .filter(|code| code.len() == 5 && code.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()))
         })
         .map_or_else(
             || String::from("connection_or_protocol"),

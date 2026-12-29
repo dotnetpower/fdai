@@ -1,8 +1,9 @@
 //! PostgreSQL persistence for observer outcomes: `state_kv` source status and idempotent
 //! `inventory_observation_journal` receipts. Never writes to the hash-chained `audit_log`.
 
+use super::activity_record;
 use super::metrics::MetricsOutcome;
-use super::{current_unix_secs, five_minute_slot_iso, sha256_hex, ActivityLogOutcome, LogAnalyticsOutcome, LOG_OBSERVER_SOURCE_IDENTITY};
+use super::{format_utc_rfc3339_offset_secs, current_unix_secs, five_minute_slot_iso, sha256_hex, ActivityLogOutcome, LogAnalyticsOutcome, LOG_OBSERVER_SOURCE_IDENTITY};
 use crate::agent_runtime::{ObservedAnomaly, METRIC_STRESS};
 use fdai_http_runtime::pg_adapter::{pg_quote_literal, PgWireClient};
 use fdai_http_runtime::serde_json::{json, Value};
@@ -77,14 +78,15 @@ pub(super) async fn persist_metrics_outcome(
                 });
             }
         }
-        let slot_5m = current_unix_secs() / 300;
-        let idem_key = format!("azure-metrics-observer:{sub_hash}:{slot_5m}");
+        // The values are in the series and the latest state in `state_kv`. The journal only shows that
+        // the source was read, once an hour.
+        let hour = current_unix_secs() / 3_600;
+        let idem_key = format!("azure-metrics-observer:{sub_hash}:hour:{hour}");
         let props_str = json!({
             "kind": "azure_monitor_metrics",
             "targets_probed": outcome.targets_probed,
             "targets_succeeded": outcome.targets_succeeded,
             "points_collected": outcome.points_collected,
-            "samples": samples_json,
             "duration_ms": outcome.duration_ms,
         })
         .to_string();
@@ -154,9 +156,9 @@ pub(super) async fn persist_logs_outcome(
                 &format!("log_error_rate_{tbl}"), &slot, rate, if *errs > 0 { "warning" } else { "ok" }, None,
             ).await;
         }
-        let slot_5m = current_unix_secs() / 300;
+        let hour = current_unix_secs() / 3_600;
         let subject_ref = format!("log-analytics/{ws_hash}");
-        let idem_key = format!("azure-log-observer:logs:{ws_hash}:{slot_5m}");
+        let idem_key = format!("azure-log-observer:logs:{ws_hash}:hour:{hour}:{}", outcome.error_rows > 0);
         let props_str = json!({
             "kind": "log_analytics_summary",
             "rows_30m": outcome.total_rows,
@@ -255,12 +257,25 @@ pub(super) async fn persist_activity_outcome(
     }
 
     if !outcome.events.is_empty() {
-        for ev in outcome
-            .events
-            .iter()
-            .take(crate::azure_log_observer_telemetry::MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE)
-        {
-            let idem_key = format!("azure-activity-log:{}", ev.event_id);
+        let finished = activity_record::finished_operations(&outcome.events);
+        let running_since = format_utc_rfc3339_offset_secs(-activity_record::RUNNING_IS_RECORDED_AFTER_S);
+        let mut others = 0;
+        let mut waiting = 0;
+        for ev in &outcome.events {
+            let threat_hits = ev.threat_hits();
+            // The limit protects the cycle time. It never applies to a threat, and what is left over
+            // follows in the next cycle, because it is not remembered as stored.
+            if threat_hits.is_empty() {
+                if activity_record::was_stored(&ev.event_id) {
+                    continue;
+                }
+                if others >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_EVENTS_PERSISTED_PER_CYCLE {
+                    waiting += 1;
+                    continue;
+                }
+                others += 1;
+            }
+            let row_key = activity_record::record_key(ev, &finished, &running_since);
             let safe_caller = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.caller).sanitized;
             let safe_ua = fdai_domain_core::telemetry_governance::redact_untrusted_log_payload(&ev.user_agent).sanitized;
             let props_str = json!({
@@ -271,6 +286,7 @@ pub(super) async fn persist_activity_outcome(
                 "caller_ip": ev.caller_ip,
                 "user_agent": safe_ua,
                 "event_timestamp": ev.timestamp,
+                "event_id": ev.event_id,
             })
             .to_string();
             let obs_ts = if ev.timestamp.is_empty() {
@@ -278,14 +294,18 @@ pub(super) async fn persist_activity_outcome(
             } else {
                 ev.timestamp.as_str()
             };
-            if let Err(err) = insert_observation_journal(
-                client, &idem_key, &ev.resource_id, &ev.resource_type, "upsert",
-                &props_str, &ev.scope_ref, &ev.operation, &ev.operation_status, obs_ts,
-            ).await {
-                eprintln!("[azure-log-observer] activity journal insert error: {err}");
+            let mut is_stored = true;
+            if let Some(idem_key) = &row_key {
+                if let Err(err) = insert_observation_journal(
+                    client, idem_key, &ev.resource_id, &ev.resource_type, "upsert",
+                    &props_str, &ev.scope_ref, &ev.operation, &ev.operation_status, obs_ts,
+                ).await {
+                    is_stored = false;
+                    eprintln!("[azure-log-observer] activity journal insert error: {err}");
+                }
             }
             // The series explains symptoms by changes, so reads, health events, and requests that did not
-            // take effect stay only in the journal.
+            // take effect are not part of it.
             if crate::telemetry_concept_map::is_config_change_activity(&ev.operation, &ev.operation_status, &ev.category) {
                 crate::azure_log_observer_telemetry::persist_telemetry_series_point(
                     client, &ev.scope_ref, &ev.resource_id, &ev.resource_type,
@@ -293,7 +313,10 @@ pub(super) async fn persist_activity_outcome(
                     &ev.operation_status.to_ascii_lowercase(), Some(&ev.event_id),
                 ).await;
             }
-            let threat_hits = ev.threat_hits();
+            // An unfinished operation without a row is looked at again: it may turn out to take long.
+            if is_stored && (row_key.is_some() || !activity_record::may_be_recorded_later(ev)) {
+                activity_record::remember_stored(&ev.event_id);
+            }
             if let Some(top_hit) = threat_hits.first() {
                 let clean_eid: String = ev
                     .event_id
@@ -329,11 +352,14 @@ pub(super) async fn persist_activity_outcome(
                 }
             }
         }
+        if waiting > 0 {
+            eprintln!("[azure-log-observer] {waiting} activity events wait for the next cycle");
+        }
     } else if outcome.error.is_none() {
         {
-            let slot_5m = current_unix_secs() / 300;
+            let hour = current_unix_secs() / 3_600;
             let sub_hash = &sha256_hex(outcome.subscription_id.as_bytes())[..16];
-            let idem_key = format!("azure-activity-log:heartbeat:{sub_hash}:{slot_5m}");
+            let idem_key = format!("azure-activity-log:heartbeat:{sub_hash}:hour:{hour}");
             let props_str = json!({
                 "kind": "activity_log_poll",
                 "events_30m": 0,

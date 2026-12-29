@@ -313,7 +313,7 @@ pub(super) async fn gather_subscription_signals(client: &mut PgWireClient, scope
                SELECT resource_id, value FROM ( \
                  SELECT DISTINCT ON (resource_id) resource_id, value FROM azure_telemetry_series \
                  WHERE metric_or_change_concept IN ('cost_daily_actual_usd', 'cost_resource_daily_usd') \
-                   AND valid_at > clock_timestamp() - interval '4 days' \
+                   AND valid_at > statement_timestamp() - interval '4 days' \
                  ORDER BY resource_id, valid_at DESC) AS latest \
                ORDER BY value DESC LIMIT 6) AS top",
         )

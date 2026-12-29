@@ -330,6 +330,7 @@ fn source_text(source: &str) -> (&str, &str) {
         "la_firewall_15m" => ("firewall logs in Log Analytics", "Log Analytics의 방화벽 로그"),
         "la_cloud_ngfw_15m" => ("Palo Alto Cloud NGFW logs in Log Analytics", "Log Analytics의 Palo Alto Cloud NGFW 로그"),
         "arm_virtual_hubs" | "arg_virtual_hubs" => ("Virtual WAN hubs", "Virtual WAN 허브"),
+        "flow_log_storage" => ("network flow logs in Storage", "Storage의 네트워크 흐름 로그"),
         "egress_paths" => ("ways to the internet", "인터넷으로 나가는 경로"),
         "arg_ai_accounts" => ("the list of AI accounts", "AI 계정 목록"),
         other => (other, other),
@@ -886,7 +887,11 @@ impl MandatoryMonitoringObserverState {
         let now = current_unix_ms();
         match lane {
             LANE_FAST => self.run_fast_lane_with(src.as_ref(), now).await,
-            LANE_BASELINE => self.run_baseline_lane_with(src.as_ref(), now).await,
+            LANE_BASELINE => {
+                let report = self.run_baseline_lane_with(src.as_ref(), now).await;
+                self.watch_log_volume(src.as_ref(), now).await;
+                report
+            }
             LANE_WEEKLY => self.run_weekly_lane_with(src.as_ref(), now).await,
             LANE_KUDU => self.run_kudu_lane_with(src.as_ref(), now).await,
             _ => None,

@@ -53,6 +53,27 @@ pub(super) enum SettingRead {
     SecretAge,
     PrivilegedRoleGrants,
     RolePermissions,
+    /// Answered for all disks at once by two Resource Graph queries, never read for one disk.
+    DiskBackup,
+}
+
+/// The settings that one read answers.
+fn settings_of(read: SettingRead) -> &'static [&'static str] {
+    match read {
+        SettingRead::DiagnosticSettings => &["diagnostic_settings"],
+        SettingRead::BlobProtection => {
+            &["blob_soft_delete_enabled", "blob_soft_delete_days", "blob_versioning_enabled"]
+        }
+        SettingRead::PostgresTls => &["ssl_enforcement"],
+        SettingRead::SqlEncryption => &["tde_enabled"],
+        SettingRead::SqlAuditing => &["audit_enabled"],
+        SettingRead::SecretAge => &["age_days"],
+        SettingRead::PrivilegedRoleGrants => &["role_assignments"],
+        SettingRead::RolePermissions => {
+            &["role_name", "role_actions", "role_not_actions", "role_data_actions", "role_not_data_actions"]
+        }
+        SettingRead::DiskBackup => &["snapshot_policy_present"],
+    }
 }
 
 /// The settings to read for one Resource Graph row.
@@ -72,6 +93,7 @@ fn reads_for(row: &Value) -> Vec<SettingRead> {
         }
         "microsoft.resources/subscriptions" => vec![PrivilegedRoleGrants],
         "microsoft.authorization/roleassignments" => vec![RolePermissions],
+        "microsoft.compute/disks" => vec![DiskBackup],
         _ => Vec::new(),
     }
 }
@@ -89,15 +111,42 @@ fn target(row: &Value, read: SettingRead) -> Option<&str> {
 struct CachedRead {
     /// The last answer from Azure and when it came.
     answer: Option<(Instant, Map)>,
-    tried_at: Instant,
+    /// `None` for an answer that an earlier process stored.
+    tried_at: Option<Instant>,
 }
 
 type Map = serde_json::Map<String, Value>;
 type ReadKey = (String, SettingRead);
+/// The stored settings by neutral resource id.
+pub(super) type StoredSettings = HashMap<String, Map>;
 
 /// The settings read so far, kept across cycles.
 #[derive(Clone, Default)]
 pub(super) struct SettingReadCache(Arc<Mutex<HashMap<ReadKey, CachedRead>>>);
+
+/// The settings that the inventory holds. A new process starts from them: without them every setting
+/// it has not read yet would disappear, be recorded as a change, and come back a cycle later.
+pub(super) async fn stored_settings(cache: &SettingReadCache, dsn: Option<&str>) -> StoredSettings {
+    if !cache.with(|entries| entries.is_empty()) {
+        return StoredSettings::new();
+    }
+    let Some(Ok(cfg)) = dsn.map(PgConnectionConfig::from_dsn) else {
+        return StoredSettings::new();
+    };
+    let sql = format!(
+        "SELECT id, properties #>> '{{properties,properties,{OBSERVED_SETTINGS_KEY}}}' FROM ontology_resource \
+         WHERE object_type = 'Resource' AND properties #> '{{properties,properties,{OBSERVED_SETTINGS_KEY}}}' IS NOT NULL"
+    );
+    let rows = PgWireClient::query_once(&cfg, &sql).await.map(|answer| answer.rows);
+    rows.unwrap_or_default()
+        .into_iter()
+        .filter_map(|row| {
+            let mut cells = row.into_iter();
+            let id = cells.next()??;
+            Some((id, serde_json::from_str(&cells.next()??).ok()?))
+        })
+        .collect()
+}
 
 impl SettingReadCache {
     fn with<T>(&self, f: impl FnOnce(&mut HashMap<ReadKey, CachedRead>) -> T) -> T {
@@ -107,8 +156,9 @@ impl SettingReadCache {
     fn is_due(&self, key: &ReadKey) -> bool {
         self.with(|entries| {
             entries.get(key).is_none_or(|entry| {
-                let answered = entry.answer.as_ref().is_some_and(|(at, _)| *at == entry.tried_at);
-                entry.tried_at.elapsed() >= if answered { REFRESH_AFTER } else { RETRY_AFTER }
+                let Some(tried_at) = entry.tried_at else { return true };
+                let answered = entry.answer.as_ref().is_some_and(|(at, _)| *at == tried_at);
+                tried_at.elapsed() >= if answered { REFRESH_AFTER } else { RETRY_AFTER }
             })
         })
     }
@@ -119,15 +169,30 @@ impl SettingReadCache {
         self.with(|entries| {
             let entry = entries.entry(key).or_insert(CachedRead {
                 answer: None,
-                tried_at: now,
+                tried_at: None,
             });
-            entry.tried_at = now;
+            entry.tried_at = Some(now);
             if let Some(settings) = answer {
                 entry.answer = Some((now, settings));
             } else if changed {
                 entry.answer = None;
             }
         });
+    }
+
+    /// Takes over what an earlier process stored for `key`, until Azure answers or it is too old.
+    fn take_over(&self, key: &ReadKey, stored: &Map) {
+        let settings: Map = settings_of(key.1)
+            .iter()
+            .filter_map(|name| Some((String::from(*name), stored.get(*name)?.clone())))
+            .collect();
+        if !settings.is_empty() {
+            self.with(|entries| {
+                entries
+                    .entry(key.clone())
+                    .or_insert(CachedRead { answer: Some((Instant::now(), settings)), tried_at: None });
+            });
+        }
     }
 
     fn settings(&self, key: &ReadKey) -> Option<Map> {
@@ -213,6 +278,7 @@ impl Reader<'_> {
                     .await?,
             )?,
             SettingRead::RolePermissions => role_permissions(&self.get(id, "2022-04-01").await?)?,
+            SettingRead::DiskBackup => return None,
         };
         match settings {
             Value::Object(settings) => Some(settings),
@@ -415,6 +481,7 @@ pub(super) async fn add_observed_settings(
     allow_loopback_test: bool,
     subscriptions: &[String],
     changed: &std::collections::HashSet<String>,
+    stored: &StoredSettings,
     rows: &mut [Value],
 ) {
     let reader = Reader {
@@ -435,12 +502,20 @@ pub(super) async fn add_observed_settings(
         let current: std::collections::HashSet<&ReadKey> = known.iter().map(|(_, k)| k).collect();
         entries.retain(|key, _| current.contains(key));
     });
+    if !stored.is_empty() {
+        for (index, key) in &known {
+            if let Some(settings) = arm_id(&rows[*index]).and_then(|id| stored.get(&to_neutral_id(id))) {
+                cache.take_over(key, settings);
+            }
+        }
+    }
 
     let is_changed = |key: &ReadKey| !changed.is_empty() && changed.contains(&to_neutral_id(&key.0));
     let shared: &[Value] = rows;
     let mut asked = std::collections::HashSet::new();
     let due: Vec<&(usize, ReadKey)> = known
         .iter()
+        .filter(|(_, key)| key.1 != SettingRead::DiskBackup)
         .filter(|(_, key)| (is_changed(key) || cache.is_due(key)) && asked.insert(key))
         .take(MAX_READS_PER_CYCLE)
         .collect();
@@ -456,33 +531,28 @@ pub(super) async fn add_observed_settings(
     });
     let _ = tokio::time::timeout(CYCLE_TIME_LIMIT, reads).await;
 
-    let has_disks = shared
-        .iter()
-        .any(|row| row["type"].as_str().is_some_and(|t| t.eq_ignore_ascii_case("microsoft.compute/disks")));
-    let backed_up = if has_disks {
+    let disks: Vec<&ReadKey> =
+        known.iter().map(|(_, key)| key).filter(|key| key.1 == SettingRead::DiskBackup).collect();
+    if !disks.is_empty() {
         let backups = query_arg_paginated(arm_base, token, subscriptions, BACKUP_ITEMS_KQL).await;
-        let disks = query_arg_paginated(arm_base, token, subscriptions, DISK_OWNERS_KQL).await;
-        match (backups, disks) {
-            (Ok(backups), Ok(disks)) if backups.complete && disks.complete => {
-                disk_backup(&backups.rows, &disks.rows)
+        let owners = query_arg_paginated(arm_base, token, subscriptions, DISK_OWNERS_KQL).await;
+        // One failed query says nothing about the disks, so what was known of them stays for a while.
+        if let (Ok(backups), Ok(owners)) = (backups, owners) {
+            if backups.complete && owners.complete {
+                let backed_up = disk_backup(&backups.rows, &owners.rows);
+                for key in disks {
+                    let answer = backed_up.get(&key.0).map(|covered| {
+                        Map::from_iter([(String::from("snapshot_policy_present"), json!(covered))])
+                    });
+                    cache.record(key.clone(), answer, true);
+                }
             }
-            _ => BTreeMap::new(),
         }
-    } else {
-        BTreeMap::new()
-    };
+    }
 
     for (index, key) in &known {
         if let Some(settings) = cache.settings(key) {
             store(&mut rows[*index], settings);
-        }
-    }
-    for row in rows.iter_mut() {
-        let covered = arm_id(row).and_then(|id| backed_up.get(&id.to_ascii_lowercase()));
-        if let Some(covered) = covered {
-            let mut settings = Map::new();
-            settings.insert(String::from("snapshot_policy_present"), json!(covered));
-            store(row, settings);
         }
     }
 }

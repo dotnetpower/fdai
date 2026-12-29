@@ -101,7 +101,7 @@ async fn resource_facts(client: &mut PgWireClient, resource: &str) -> Value {
                     to_char(emitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') AS at_utc \
                   FROM agent_event \
                   WHERE topic = 'object.change' AND payload->>'resource_ref' = {id} \
-                    AND emitted_at > clock_timestamp() - interval '7 days' \
+                    AND emitted_at > statement_timestamp() - interval '7 days' \
                   ORDER BY seq DESC LIMIT 5) AS changed), \
                'cost_last_day_usd', (SELECT value FROM azure_telemetry_series \
                   WHERE resource_id = {id} AND metric_or_change_concept = 'cost_resource_daily_usd' \
@@ -109,7 +109,7 @@ async fn resource_facts(client: &mut PgWireClient, resource: &str) -> Value {
                'latest_measurements', (SELECT jsonb_object_agg(concept, value) FROM ( \
                   SELECT DISTINCT ON (metric_or_change_concept) metric_or_change_concept AS concept, \
                     value FROM azure_telemetry_series WHERE resource_id = {id} \
-                    AND valid_at > clock_timestamp() - interval '6 hours' \
+                    AND valid_at > statement_timestamp() - interval '6 hours' \
                   ORDER BY metric_or_change_concept, valid_at DESC LIMIT 12) AS measured)))::text \
              FROM ontology_resource WHERE id = {id}"
         ))

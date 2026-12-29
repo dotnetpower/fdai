@@ -254,7 +254,7 @@ pub async fn fetch_settings_memory(
 
     let scopes_sql = "SELECT DISTINCT substring(id FROM '(?i)/(?:resource-group|resourcegroups)/([^/]+)') AS rg \
                       FROM ontology_resource \
-                      WHERE id ~* '/(resource-group|resourcegroups)/' \
+                      WHERE object_type = 'Resource' AND id ~* '/(resource-group|resourcegroups)/' \
                       ORDER BY rg ASC LIMIT 100";
     let (
         Ok(retention),

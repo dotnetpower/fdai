@@ -669,7 +669,7 @@ async fn watch_was_interrupted(tx: &mut AgentTx<'_>) -> Result<bool, String> {
     let away = tx
         .sql(&format!(
             "SELECT 1 FROM agent_runtime WHERE agent = 'Heimdall' \
-               AND last_seen_at < clock_timestamp() - interval '{limit} seconds'"
+               AND last_seen_at < statement_timestamp() - interval '{limit} seconds'"
         ))
         .await?;
     if !away.is_empty() {
@@ -686,16 +686,16 @@ async fn check_agents(tx: &mut AgentTx<'_>) -> Result<(), String> {
     let rows = tx
         .sql(&format!(
             "SELECT r.agent, CASE \
-               WHEN r.last_seen_at < clock_timestamp() - interval '{} seconds' THEN 'stopped' \
+               WHEN r.last_seen_at < statement_timestamp() - interval '{} seconds' THEN 'stopped' \
                WHEN EXISTS (SELECT 1 FROM agent_event_delivery d \
                  WHERE d.agent = r.agent AND d.state = 'dead') THEN 'degraded' \
                WHEN EXISTS (SELECT 1 FROM agent_event_delivery d \
                  WHERE d.agent = r.agent AND d.state = 'pending' \
                    AND (d.attempts >= {} \
-                     OR d.next_attempt_at < clock_timestamp() - interval '15 minutes')) \
+                     OR d.next_attempt_at < statement_timestamp() - interval '15 minutes')) \
                  THEN 'degraded' \
                ELSE 'active' END, \
-               CASE WHEN r.last_seen_at < clock_timestamp() - interval '{} seconds' \
+               CASE WHEN r.last_seen_at < statement_timestamp() - interval '{} seconds' \
                  AND r.last_error_at < r.last_seen_at THEN '' ELSE COALESCE(r.last_error, '') END \
              FROM agent_runtime r WHERE r.last_seen_at IS NOT NULL ORDER BY r.agent",
             super::super::STALE_AFTER_S,

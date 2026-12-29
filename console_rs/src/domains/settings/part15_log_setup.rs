@@ -9,6 +9,7 @@ use super::*;
 use crate::domains::governance::validate_same_origin_mutation;
 use crate::mutation_auth::{verify_mutation_actor, MutationActor, MutationAuthPolicy};
 use axum::{extract::Path as UrlPath, response::Html};
+use std::collections::HashMap;
 use fdai_contracts::runtime_settings::{self, is_deployed_venue};
 use fdai_http_runtime::model_provisioning::AzureAuthMode;
 
@@ -20,6 +21,12 @@ const RESOURCE_SUFFIX: &str = "/providers/Microsoft.Insights/diagnosticSettings"
 /// Flow logs live under the Network Watcher of a region, and need a storage account in that region.
 const NETWORK_API: &str = "2024-05-01";
 const STORAGE_API: &str = "2023-05-01";
+const METRICS_API: &str = "2023-10-01";
+const METRICS_SUFFIX: &str = "/providers/Microsoft.Insights/metrics";
+const USAGE_DAYS: u32 = 7;
+/// Size of one record of a flow log, which holds about one record a minute for each open connection.
+const FLOW_RECORD_BYTES: u32 = 130;
+const MAX_MACHINES: usize = 60;
 const NETWORK_KIND: &str = "microsoft.network/virtualnetworks";
 const MAX_TARGETS: usize = 200;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
@@ -215,6 +222,81 @@ fn setting_path(item: Item, resource: Option<&AzureResource>) -> String {
     }
 }
 
+/// How much a resource did last week, to tell the expected volume before anything is turned on.
+/// `daily_bytes` is the volume of a day for each unit of the metric.
+fn usage(path: &str, daily_bytes: f64, metric: &str, aggregation: &str) -> Value {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let end = now - now % 3600;
+    let at = crate::repos::evidence::report_schedules::format_utc_rfc3339;
+    let metric = metric.replace(' ', "%20");
+    let (start, end) = (at(end - i64::from(USAGE_DAYS) * 86_400), at(end));
+    json!({
+        "path": format!("{path}{METRICS_SUFFIX}"), "daily_bytes": daily_bytes, "aggregation": aggregation.to_ascii_lowercase(),
+        "query": format!("api-version={METRICS_API}&metricnames={metric}&aggregation={aggregation}&interval=P1D&timespan={start}/{end}")
+    })
+}
+
+/// Bytes of one record, measured in workspaces of the development environment.
+fn request_usage(resource: &AzureResource) -> Vec<Value> {
+    let (metric, aggregation, bytes) = match resource.kind.as_str() {
+        "microsoft.web/sites" => ("Requests", "Total", 1000.0),
+        "microsoft.keyvault/vaults" => ("ServiceApiHit", "Count", 1500.0),
+        "microsoft.cognitiveservices/accounts" => ("TotalCalls", "Total", 900.0),
+        _ => return Vec::new(),
+    };
+    vec![usage(&resource.id, bytes / f64::from(USAGE_DAYS), metric, aggregation)]
+}
+
+/// The ID when it is that of a virtual machine or a scale set.
+fn machine_id(id: &str) -> Option<&str> {
+    let parts: Vec<&str> = id.split('/').collect();
+    let is = |i: usize, word: &str| parts[i].eq_ignore_ascii_case(word);
+    (parts.len() == 9
+        && parts[0].is_empty()
+        && is(1, "subscriptions")
+        && crate::account_profile::is_uuid(parts[2])
+        && is(3, "resourceGroups")
+        && safe_segment(parts[4])
+        && is(5, "providers")
+        && is(6, "Microsoft.Compute")
+        && (is(7, "virtualMachines") || is(7, "virtualMachineScaleSets"))
+        && safe_segment(parts[8]))
+    .then_some(id)
+}
+
+/// The machines of each network, with the number of machines behind each ID.
+async fn machines(state: &AppState) -> Result<HashMap<String, Vec<(String, f64)>>, String> {
+    let rows = state
+        .db
+        .query_readonly(
+            "SELECT DISTINCT lower(split_part(s.v #>> '{}', '/subnets/', 1)), \
+                    COALESCE(p #>> '{properties,virtualMachine,id}', \
+                             '/subscriptions/' || (p->>'subscriptionId') || '/resourceGroups/' || (p->>'resourceGroup') \
+                             || '/providers/Microsoft.Compute/virtualMachineScaleSets/' || (p->>'name')), \
+                    COALESCE(p #>> '{sku,capacity}', '1') \
+             FROM (SELECT properties->'properties' AS p FROM ontology_resource \
+                   WHERE id ~* '/providers/microsoft\\.(network/networkinterfaces|compute/virtualmachinescalesets)/[^/]+$') r, \
+                  jsonb_path_query(p, '$.**.subnet.id') s(v) \
+             WHERE p #> '{properties,virtualMachine}' IS NOT NULL OR p #> '{properties,virtualMachineProfile}' IS NOT NULL \
+             ORDER BY 1, 2 LIMIT 5000",
+        )
+        .await?
+        .rows;
+    let mut out: HashMap<String, Vec<(String, f64)>> = HashMap::new();
+    for row in &rows {
+        let cell = |i: usize| crate::db::cell_str(row, i);
+        if let Some(id) = machine_id(&cell(1)) {
+            out.entry(cell(0)).or_default().push((id.to_string(), cell(2).parse().unwrap_or(1.0)));
+        }
+    }
+    Ok(out)
+}
+
+fn flow_usage(machines: &[(String, f64)]) -> Vec<Value> {
+    let daily = f64::from(FLOW_RECORD_BYTES * 24 * 60 / USAGE_DAYS);
+    machines.iter().take(MAX_MACHINES).map(|(id, count)| usage(id, daily * count, "Outbound Flows", "Average")).collect()
+}
+
 fn short_hash(text: &str, digits: usize) -> String {
     let hash = fdai_contracts::digest::sha256_hex_raw(text.to_ascii_lowercase().as_bytes());
     hash.chars().take(digits).collect()
@@ -253,17 +335,22 @@ async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
             workspaces.push(json!({ "id": workspace.id, "name": workspace.name, "customer_id": id, "region": workspace.region, "storage": storage }));
         }
     }
+    let machines = if item == Item::Flow { machines(state).await? } else { HashMap::new() };
     let targets: Vec<Value> = match item {
         Item::Entra => vec![json!({ "path": setting_path(item, None), "name": "Microsoft Entra ID", "kind": "entra" })],
         Item::Resources => found
             .iter()
             .filter(|r| RESOURCE_GROUPS.iter().any(|(kind, ..)| r.kind == *kind))
-            .map(|r| json!({ "path": setting_path(item, Some(r)), "name": r.name, "kind": r.kind }))
+            .map(|r| json!({ "path": setting_path(item, Some(r)), "name": r.name, "kind": r.kind, "usage": request_usage(r) }))
             .collect(),
         Item::Flow => found
             .iter()
             .filter(|r| r.kind == NETWORK_KIND && !r.region.is_empty())
-            .map(|r| json!({ "path": r.id, "name": r.name, "kind": r.kind, "region": r.region, "log_name": flow_log_name(r) }))
+            .map(|r| {
+                let machines = machines.get(&r.id.to_ascii_lowercase()).map(Vec::as_slice).unwrap_or_default();
+                json!({ "path": r.id, "name": r.name, "kind": r.kind, "region": r.region, "log_name": flow_log_name(r),
+                    "machines": machines.len(), "usage": flow_usage(machines) })
+            })
             .collect(),
     };
     let total = targets.len();
@@ -380,6 +467,10 @@ struct AzureRequest {
 
 /// The Azure address of a request that belongs to this plan, and `None` for every other request.
 fn allowed_url(item: Item, plan: &Plan, request: &AzureRequest) -> Option<String> {
+    let usage = plan.targets.iter().filter_map(|t| t["usage"].as_array()).flatten().find(|u| u["path"] == request.path.as_str());
+    if let Some(query) = usage.and_then(|u| u["query"].as_str()) {
+        return (request.method == "GET").then(|| format!("{ARM}{}?{query}", request.path));
+    }
     if item == Item::Flow {
         return allowed_flow_url(plan, request);
     }
@@ -556,6 +647,25 @@ mod tests {
         ] {
             assert!(!allowed(method, path, workspace), "{method} {path}");
         }
+    }
+
+    #[test]
+    fn the_usage_of_planned_resources_can_be_read_and_no_other() {
+        let machine = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm";
+        assert_eq!(machine_id(machine), Some(machine));
+        assert_eq!(machine_id(&machine.replace("Compute", "Storage")), None);
+        assert_eq!(machine_id(&format!("{machine}/x")), None);
+        let usage = flow_usage(&[(String::from(machine), 2.0)]);
+        // 7 days with 10 connections on each of two machines: 10 * 2 * 1440 records of 130 bytes a day.
+        let daily = usage[0]["daily_bytes"].as_f64().unwrap() * 7.0 * 10.0;
+        assert!((daily / (10.0 * 2.0 * 1440.0 * 130.0) - 1.0).abs() < 0.001, "{daily}");
+        let plan = Plan { workspaces: Vec::new(), targets: vec![json!({ "path": "/net", "usage": usage })], total: 1 };
+        let url = |method: &str, path: &str| allowed_url(Item::Flow, &plan, &AzureRequest { method: method.into(), path: path.into(), body: Value::Null });
+        let path = format!("{machine}{METRICS_SUFFIX}");
+        let asked = url("GET", &path).unwrap();
+        assert!(asked.starts_with(&format!("{ARM}{path}?api-version=")) && asked.contains("Outbound%20Flows"), "{asked}");
+        assert_eq!(url("PUT", &path), None);
+        assert_eq!(url("GET", &path.replace("/vm/", "/other/")), None);
     }
 
     #[test]

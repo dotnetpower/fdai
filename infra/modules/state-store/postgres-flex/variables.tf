@@ -42,9 +42,15 @@ variable "sku_name" {
 }
 
 variable "storage_mb" {
-  description = "Storage in MB. 32768 = 32 GB (Burstable minimum)."
+  description = "Storage in MB of a new server. 32768 = 32 GB (Burstable minimum). Later changes are ignored, because Azure enlarges the disk by itself."
   type        = number
   default     = 32768
+}
+
+variable "auto_grow_enabled" {
+  description = "Let Azure enlarge the disk before it is full. PostgreSQL accepts no writes on a full disk."
+  type        = bool
+  default     = true
 }
 
 variable "postgres_version" {

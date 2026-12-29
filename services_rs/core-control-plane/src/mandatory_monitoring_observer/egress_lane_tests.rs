@@ -5,10 +5,12 @@ use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{Egres
 
 use super::super::firewall_logs::{LA_CLOUD_NGFW_15M_KQL, LA_FIREWALL_15M_KQL, LA_FIREWALL_SYSLOG_15M_KQL};
 use super::super::network_egress::{
-    holders_kql, ARG_EGRESS_ROUTES_KQL, ARG_EGRESS_SUBNETS_KQL, ARG_OWN_SERVICES_KQL, LA_AZURE_EGRESS_15M_KQL,
+    holders_kql, ARG_EGRESS_ROUTES_KQL, ARG_FLOW_LOGS_KQL, ARG_EGRESS_SUBNETS_KQL, ARG_OWN_SERVICES_KQL, LA_AZURE_EGRESS_15M_KQL,
     LA_EGRESS_SEEN_15M_KQL,
 };
 use super::super::virtual_hubs::{ARG_REMOTE_GATEWAYS_KQL, ARG_VIRTUAL_HUBS_KQL};
+use super::super::collectors::LA_EGRESS_15M_KQL;
+use super::super::flow_log_blobs::tests::{tuple, LOG};
 use super::*;
 
 const EX_04: &str = "fdai.mon.ex-04";
@@ -192,6 +194,42 @@ async fn a_large_transfer_to_azure_is_reported_unless_own_storage_received_it() 
             {"data": [{"timeStamp": format_iso_utc(T0 - STEP), "total": received}]}]}]})));
         let r = state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
         assert_eq!(r.control_statuses[EX_04] == MandatoryEvaluationStatus::Violated, expected, "received {received}");
+    }
+}
+
+/// The same traffic gives the same answer from the storage account as from a workspace.
+#[tokio::test]
+async fn a_flow_log_in_storage_is_judged_like_one_in_a_workspace() {
+    let at = T0 - 5 * 60_000;
+    for (to, bytes) in [("198.51.100.7", 4_000_u64), ("20.60.0.1", 4_000), ("20.60.0.1", 50 * 1024 * 1024 * 1024)] {
+        let mut answers = Vec::new();
+        for stored in [false, true] {
+            let src = Arc::new(MockSource::default());
+            networks(&src, &[(NET, "10.1.0.0/24")]);
+            route(&src, "Internet", "");
+            let state = state_with(MandatoryMonitoringPolicy::default(), src.clone());
+            src.set_arg(ARG_FLOW_LOGS_KQL, Ok(vec![json!({"id": LOG, "target": NET, "storage": "/x/logs", "location": "westeurope", "analytics": !stored})]));
+            if stored {
+                src.flow_files.write(at, "AA", &[tuple(at, "10.1.0.9", to, "O,E", bytes)]);
+            } else {
+                let row = json!({"Source": "10.1.0.9", "Destination": to, "ResourceId": NET, "Bytes": bytes, "Telemetry": "vnet_flow_log",
+                    "FirstTime": format_iso_utc(at), "LastTime": format_iso_utc(at)});
+                src.set_la(if to.starts_with("20.") { LA_AZURE_EGRESS_15M_KQL } else { LA_EGRESS_15M_KQL }, Ok(vec![row]));
+                src.set_la(LA_EGRESS_SEEN_15M_KQL, Ok(vec![json!({"Kind": "vnet_flow_log", "Key": NET, "Allowed": 1, "Blocked": 0})]));
+            }
+            let r = state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
+            assert_eq!(state.egress_state.read().await.paths[0].watch, EgressWatch::Watched, "stored {stored}");
+            let kept = fdai_http_runtime::serde_json::to_string(&*state.source_positions.read().await).expect("json");
+            assert!(!kept.contains(to) && !kept.contains("10.1.0.9"));
+            answers.push(r.control_statuses[EX_04]);
+            // The next cycle does not read the record again.
+            let r = state.run_baseline_lane_with(src.as_ref(), T0 + STEP).await.expect("report");
+            if stored {
+                assert_eq!(r.control_statuses[EX_04], MandatoryEvaluationStatus::Compliant);
+            }
+        }
+        assert_eq!(answers[0], answers[1], "{to} {bytes}");
+        assert_eq!(answers[1] == MandatoryEvaluationStatus::Compliant, to.starts_with("20.") && bytes == 4_000);
     }
 }
 

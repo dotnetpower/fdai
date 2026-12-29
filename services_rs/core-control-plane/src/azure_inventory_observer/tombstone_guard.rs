@@ -241,6 +241,7 @@ mod tests {
                     fingerprint: format!("fp-{i}"),
                     updated_recently: false,
                     has_properties: true,
+                    being_deleted: false,
                 },
             );
         }

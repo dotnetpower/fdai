@@ -139,6 +139,7 @@ pub struct DbHandle {
     allow_settings_writes: bool,
     sem: Arc<Semaphore>,
     health: Arc<DbHealthAtomic>,
+    shared_reads: Arc<crate::shared_reads::SharedReads>,
 }
 
 fn is_loopback_host(host: &str) -> bool {
@@ -219,6 +220,7 @@ impl DbHandle {
             allow_settings_writes: allow_mutations,
             sem: Arc::new(Semaphore::new(MAX_CONCURRENT_PG_QUERIES)),
             health: Arc::new(DbHealthAtomic::new(configured)),
+            shared_reads: Arc::default(),
         }
     }
 
@@ -324,24 +326,39 @@ impl DbHandle {
         self.health.snapshot()
     }
 
+    /// Discards the answers that this Console keeps for expensive questions, after something changed.
+    pub fn forget_shared_reads(&self) {
+        self.shared_reads.forget();
+    }
+
     pub async fn query_readonly(&self, sql: &str) -> Result<PgQueryResult, String> {
         let safe_sql = reject_unsafe_readonly_sql(sql)?;
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
+        let run = async {
+            let guarded = format!("BEGIN TRANSACTION READ ONLY; {safe_sql}; COMMIT;");
+            self.run_read(async { PgWireClient::query_once(cfg, &guarded).await.map(|one| vec![one]) }).await
+        };
+        let mut results = self.shared_reads.ask(safe_sql, Box::pin(run)).await?;
+        results.pop().ok_or_else(|| String::from("pg_query_failed"))
+    }
+
+    async fn run_read(
+        &self,
+        query: impl std::future::Future<Output = Result<Vec<PgQueryResult>, String>>,
+    ) -> Result<Vec<PgQueryResult>, String> {
         let _permit = self
             .sem
             .acquire()
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
-        let guarded = format!("BEGIN TRANSACTION READ ONLY; {safe_sql}; COMMIT;");
-        let run =
-            tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &guarded)).await;
+        let run = tokio::time::timeout(QUERY_TIMEOUT, query).await;
         let ts = now_epoch_s();
         match run {
-            Ok(Ok(res)) => {
+            Ok(Ok(results)) => {
                 self.health.record_ok(ts);
-                Ok(res)
+                Ok(results)
             }
             Ok(Err(_)) => {
                 self.health.record_err(ts, false);
@@ -369,27 +386,8 @@ impl DbHandle {
         let Some(cfg) = self.cfg.as_ref() else {
             return Err(String::from("db_unconfigured"));
         };
-        let _permit = self
-            .sem
-            .acquire()
-            .await
-            .map_err(|_| String::from("db_semaphore_closed"))?;
-        let run = PgWireClient::query_many_readonly_pooled(cfg, &safe_sqls);
-        let ts = now_epoch_s();
-        match tokio::time::timeout(QUERY_TIMEOUT, run).await {
-            Ok(Ok(results)) => {
-                self.health.record_ok(ts);
-                Ok(results)
-            }
-            Ok(Err(_)) => {
-                self.health.record_err(ts, false);
-                Err(String::from("pg_query_failed"))
-            }
-            Err(_) => {
-                self.health.record_err(ts, true);
-                Err(String::from("pg_query_timeout"))
-            }
-        }
+        let run = self.run_read(PgWireClient::query_many_readonly_pooled(cfg, &safe_sqls));
+        self.shared_reads.ask(&safe_sqls.join(";\n"), Box::pin(run)).await
     }
 
     pub async fn execute_audited_kv_mutation(

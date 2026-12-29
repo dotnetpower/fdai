@@ -13,7 +13,7 @@ pub const ADMINISTRATOR: &str = "owner";
 pub const ACTIVE_FREEZES_SQL: &str = "SELECT window_id, title, scope_pattern, \
      (extract(epoch FROM end_utc) * 1000)::bigint::text FROM change_window \
      WHERE active AND window_kind IN ('freeze', 'blackout') \
-       AND start_utc <= clock_timestamp() AND end_utc > clock_timestamp() \
+       AND start_utc <= statement_timestamp() AND end_utc > statement_timestamp() \
      ORDER BY end_utc DESC, window_id";
 
 /// The active freezes that name this resource, a group that holds it, or everything.

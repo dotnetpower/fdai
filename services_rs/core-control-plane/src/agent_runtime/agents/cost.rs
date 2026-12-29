@@ -154,7 +154,7 @@ pub(super) async fn check_budgets(tx: &mut AgentTx<'_>) -> Result<(), String> {
                  max(c.event_day) AS last_day \
                FROM cost_observation_current c JOIN cost_observation o USING (observation_id) \
                WHERE c.event_day >= date_trunc('month', clock_timestamp() AT TIME ZONE 'UTC')::date \
-                 AND c.event_day < (clock_timestamp() AT TIME ZONE 'UTC')::date - 1 \
+                 AND c.event_day < (statement_timestamp() AT TIME ZONE 'UTC')::date - 1 \
                GROUP BY 1, 2) AS month ORDER BY 1, 2 LIMIT 200"
         ))
         .await?;

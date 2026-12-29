@@ -222,7 +222,7 @@ async fn test_own_judgment(tx: &mut AgentTx<'_>) -> Result<(), String> {
             "SELECT payload->>'base_gate_route', (payload->'grounds')::text, idempotency_key, \
                payload->>'judged_by' \
              FROM agent_event WHERE topic = '{}' AND payload ? 'grounds' \
-               AND emitted_at > clock_timestamp() - interval '1 day' \
+               AND emitted_at > statement_timestamp() - interval '1 day' \
              ORDER BY seq DESC LIMIT {VERDICTS_PER_SELF_TEST}",
             topic::VERDICT
         ))

@@ -15,6 +15,7 @@ pub mod code_security_snapshot;
 pub mod code_security_source;
 pub mod db;
 mod db_size_history;
+mod shared_reads;
 pub mod domain_inline_assets;
 pub mod domains;
 mod error_page;
@@ -742,6 +743,7 @@ pub fn build_router(state: AppState) -> Router {
     let cors = build_cors_layer(&write_origins);
     let gate_state = state.clone();
     let access_state = state.clone();
+    let changed_db = state.db.clone();
     let auth_state = state.clone();
 
     let canonical_routes = Router::new()
@@ -843,6 +845,17 @@ pub fn build_router(state: AppState) -> Router {
                 StatusCode::NOT_FOUND.into_response()
             }
         })
+        .layer(middleware::from_fn_with_state(
+            changed_db,
+            |State(db): State<DbHandle>, request: axum::extract::Request, next: middleware::Next| async move {
+                let may_change = !request.method().is_safe();
+                let response = next.run(request).await;
+                if may_change {
+                    db.forget_shared_reads();
+                }
+                response
+            },
+        ))
         .layer(middleware::from_fn_with_state(
             access_state,
             access_gate::enforce_console_access_gate,

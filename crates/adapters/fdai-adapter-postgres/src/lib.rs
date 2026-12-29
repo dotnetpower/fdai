@@ -1,5 +1,6 @@
 //! Pure-Rust PostgreSQL v3 Wire Protocol + TLS + SCRAM-SHA-256 (RFC 5802) + pgvector Adapter.
 pub mod effect_observation_pg;
+mod connection_limit;
 mod host_lookup;
 pub mod impact_graph_pg;
 pub mod ontology_catalog_pg;
@@ -289,6 +290,8 @@ impl PgStream {
 pub struct PgWireClient {
     stream: PgStream,
     tx_status: u8,
+    /// Place among the connections that this process may open. Dropping the client frees it.
+    _place: connection_limit::Place,
 }
 
 fn parse_pem_certificates_from_bytes(
@@ -366,6 +369,16 @@ fn build_tls_connector_for(ssl_root_cert: Option<&str>) -> Result<TlsConnector, 
     let cfg = tls_client_config(Some(&pem_bytes), true)
         .map_err(|e| format!("postgres sslrootcert '{cert_path}': {e}"))?;
     Ok(TlsConnector::from(Arc::new(cfg)))
+}
+
+/// Error fields arrive separated by NUL characters, which PostgreSQL itself refuses to store as text
+/// or JSON. Every field keeps its letter, so `C23505` still names the error code.
+fn readable_error(body: &[u8]) -> String {
+    String::from_utf8_lossy(body)
+        .split('\0')
+        .filter(|field| !field.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn merge_startup_options(extra_options: Option<&str>) -> String {
@@ -501,6 +514,7 @@ impl PgWireClient {
         } else {
             format!("{}:{}", cfg.host, cfg.port)
         };
+        let place = connection_limit::take(cfg).await?;
         let started = Instant::now();
         let resolved = tokio::time::timeout(PG_IO_TIMEOUT, host_lookup::lookup(&cfg.host, cfg.port))
             .await
@@ -554,6 +568,7 @@ impl PgWireClient {
         let mut client = Self {
             stream,
             tx_status: b'I',
+            _place: place,
         };
         client.complete_handshake(cfg).await?;
         host_lookup::log_if_slow(started, lookup_took, tcp_took);
@@ -676,12 +691,22 @@ impl PgWireClient {
     }
 
     pub async fn simple_query(&mut self, sql: &str) -> Result<PgQueryResult, String> {
+        self.simple_query_within(sql, PG_IO_TIMEOUT).await
+    }
+
+    /// Like `simple_query`, for maintenance work that may take longer than a normal request. Raise the
+    /// `statement_timeout` of the session as well, or the server still ends the statement.
+    pub async fn simple_query_within(
+        &mut self,
+        sql: &str,
+        limit: Duration,
+    ) -> Result<PgQueryResult, String> {
         let mut payload = sql.as_bytes().to_vec();
         payload.push(0);
         self.stream
             .write_all(&encode_typed_msg(b'Q', &payload))
             .await?;
-        tokio::time::timeout(PG_IO_TIMEOUT, self.read_simple_query_response())
+        tokio::time::timeout(limit, self.read_simple_query_response())
             .await
             .map_err(|_| String::from("postgres read timeout"))?
     }
@@ -764,8 +789,7 @@ impl PgWireClient {
                 }
                 b'E' => {
                     // Drain up to MAX_ERROR_DRAIN_FRAMES until ReadyForQuery so connection state is known.
-                    let err_msg =
-                        format!("postgres query error: {}", String::from_utf8_lossy(&body));
+                    let err_msg = format!("postgres query error: {}", readable_error(&body));
                     self.tx_status = b'E';
                     let mut drained = 0_usize;
                     while drained < MAX_ERROR_DRAIN_FRAMES {
@@ -841,6 +865,23 @@ impl PgWireClient {
         }
     }
 
+    /// Closes the longest idle connection to the same database, so that its place becomes free.
+    async fn close_one_idle(cfg: &PgConnectionConfig) -> bool {
+        let same_database = connection_limit::key(cfg);
+        let entry = {
+            let mut guard = pg_idle_pool().lock().await;
+            let oldest = guard
+                .iter()
+                .filter(|(_, list)| list.first().is_some_and(|e| e.client._place.key() == same_database))
+                .min_by_key(|(_, list)| list[0].returned_at)
+                .map(|(key, _)| key.clone());
+            oldest.and_then(|key| guard.get_mut(&key).map(|list| list.remove(0)))
+        };
+        let Some(entry) = entry else { return false };
+        let _ = entry.client.terminate().await;
+        true
+    }
+
     async fn return_pooled(key: String, client: Self) {
         if client.tx_status != b'I' {
             let _ = client.terminate().await;
@@ -895,6 +936,10 @@ impl PgWireClient {
                 Err(err) if Self::is_non_retryable_limit_or_protocol_error(&err) => {
                     // Row/column cap or protocol violation desynchronizes the stream: drop conn and do NOT retry.
                     let _ = pooled.terminate().await;
+                    return Err(err);
+                }
+                Err(err) if err == "postgres read timeout" => {
+                    // The server received the statement and is still busy: a second one adds to its load.
                     return Err(err);
                 }
                 Err(_) => {

@@ -451,12 +451,13 @@ pub async fn query_chat_evidence_with_form(
     let counts_and_freshness_sql = concat!(
         "WITH res_stats AS ( \
                              SELECT \
-                                 count(*) AS total_all, \
+                                 (SELECT count(*) FROM ontology_resource) AS total_all, \
                                  count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%') AS azure_res, \
                                  count(*) FILTER (WHERE object_type = 'Rule') AS rules_cnt, \
                                  count(*) FILTER (WHERE object_type = 'PolicyArtifact') AS policies_cnt, \
                                  count(*) FILTER (WHERE id ILIKE '%focus-cost-export%') AS focus_cost_cnt, \
-                                 count(DISTINCT object_type) AS distinct_types, \
+                                 count(DISTINCT object_type) + (SELECT count(*) FROM (SELECT 1 FROM ontology_resource \
+                                   WHERE object_type = 'Change' LIMIT 1) AS change) AS distinct_types, \
                                  count(*) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%' AND (COALESCE(properties->>'type', '') = 'resource-group' OR (split_part(id, '/', 2) = 'resource-group' AND split_part(id, '/', 4) = ''))) AS rg_cnt, \
                                  COALESCE(min(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), '') AS oldest_res, \
                                  COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FILTER (WHERE object_type = 'Resource' AND id NOT LIKE 'doc:%'), '') AS newest_res, \
@@ -465,7 +466,7 @@ pub async fn query_chat_evidence_with_form(
                                  count(*) FILTER (WHERE object_type = 'FrameworkControl') AS fw_ctrl_cnt, \
                                  count(*) FILTER (WHERE object_type = 'Resource' AND lower(", resource_state_sql!(), ") ~ '(fail|degrad|unavail|error)') AS failed_cnt, \
                                  count(*) FILTER (WHERE object_type = 'Resource' AND lower(", resource_state_sql!(), ") ~ '(stop|dealloc|pause)') AS stopped_cnt \
-                             FROM ontology_resource \
+                             FROM ontology_resource WHERE object_type <> 'Change' \
                          ), \
                          audit_stats AS ( \
                              SELECT \
@@ -786,18 +787,17 @@ pub async fn query_chat_evidence_with_form(
                                SELECT \
                                    count(l.nid) AS total_connected, \
                                    count(l.nid) FILTER (WHERE r.object_type = 'Resource' AND r.id NOT LIKE 'doc:%') AS azure_connected \
-                               FROM ontology_resource r \
-                               LEFT JOIN linked l ON l.nid = r.id";
+                               FROM linked l JOIN ontology_resource r ON r.id = l.nid";
     let isolated_by_type_sql = "WITH linked AS ( \
                                     SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                     UNION \
                                     SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
                                 ) \
-                                SELECT r.object_type, count(*) \
-                                FROM ontology_resource r \
-                                LEFT JOIN linked l ON l.nid = r.id \
-                                WHERE l.nid IS NULL \
-                                GROUP BY r.object_type \
+                                SELECT whole.object_type, whole.n - COALESCE(joined.n, 0) \
+                                FROM (SELECT object_type, count(*) AS n FROM ontology_resource GROUP BY 1) whole \
+                                LEFT JOIN (SELECT r.object_type, count(*) AS n FROM linked l \
+                                  JOIN ontology_resource r ON r.id = l.nid GROUP BY 1) joined USING (object_type) \
+                                WHERE whole.n > COALESCE(joined.n, 0) \
                                 ORDER BY 2 DESC, 1 ASC \
                                 LIMIT 12";
     let link_types_sql = "SELECT DISTINCT link_type FROM ontology_link ORDER BY link_type ASC LIMIT 80";

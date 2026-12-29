@@ -838,19 +838,24 @@ pub async fn fetch_chat_context(db: &DbHandle) -> Value {
 }
 
 pub async fn fetch_chat_context_for_node(db: &DbHandle, selected_node: Option<&str>) -> Value {
-    let counts_sql = "SELECT count(*), \
+    // Change records are almost all of the rows of a large environment, so they are only counted.
+    let counts_sql = "SELECT (SELECT count(*) FROM ontology_resource), \
                       count(*) FILTER (WHERE object_type = 'Resource'), \
                       count(*) FILTER (WHERE object_type = 'Rule'), \
                       count(*) FILTER (WHERE object_type = 'PolicyArtifact'), \
                       count(*) FILTER (WHERE object_type = 'ActionType'), \
                       count(*) FILTER (WHERE id ILIKE '%focus-cost-export%'), \
-                      count(DISTINCT object_type), \
-                      count(*) FILTER (WHERE EXISTS (SELECT 1 FROM ontology_link l WHERE (l.from_id = ontology_resource.id OR l.to_id = ontology_resource.id) AND l.link_type <> 'resource_classified_as')) \
-                      FROM ontology_resource";
+                      count(DISTINCT object_type) + (SELECT count(*) FROM (SELECT 1 FROM ontology_resource \
+                        WHERE object_type = 'Change' LIMIT 1) AS change), \
+                      (SELECT count(*) FROM ontology_resource r WHERE r.id IN ( \
+                        SELECT from_id FROM ontology_link WHERE link_type <> 'resource_classified_as' \
+                        UNION SELECT to_id FROM ontology_link WHERE link_type <> 'resource_classified_as')) \
+                      FROM ontology_resource WHERE object_type <> 'Change'";
     let link_cnt_sql = "SELECT count(*), count(DISTINCT link_type), \
-                        count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.from_id) \
-                                            OR NOT EXISTS (SELECT 1 FROM ontology_resource r WHERE r.id = ontology_link.to_id)) \
-                        FROM ontology_link";
+                        count(*) FILTER (WHERE rf.id IS NULL OR rt.id IS NULL) \
+                        FROM ontology_link \
+                        LEFT JOIN ontology_resource rf ON rf.id = ontology_link.from_id \
+                        LEFT JOIN ontology_resource rt ON rt.id = ontology_link.to_id";
     let audit_sql = "SELECT count(*), max(seq), \
                      max(to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), \
                      count(*) FILTER (WHERE action_kind = 'hil.requested'), \

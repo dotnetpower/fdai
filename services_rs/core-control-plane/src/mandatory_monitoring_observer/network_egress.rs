@@ -21,7 +21,8 @@ use super::firewall_logs::{
     SEEN_FIREWALL_BLOCKED, SEEN_FIREWALL_PRODUCT, SEEN_FIREWALL_UNREAD,
 };
 use super::virtual_hubs::{read_learned_routes, LearnedRoutes};
-use super::collectors::{build_metrics_path, parse_metric_series, s, subscription_from_resource_id, ts, u};
+use super::collectors::{build_metrics_path, map_egress_rows, parse_metric_series, s, subscription_from_resource_id, ts, u};
+use super::flow_log_blobs::FlowLog;
 use super::lanes::{bounded, LaneRun, ARM_CONCURRENCY, ROWS_SEEN};
 use super::persistence::EGRESS_PATHS_BLOB_KEY;
 use super::source_windows::{SourcePositions, INGESTION_OVERLAP_MS};
@@ -63,8 +64,10 @@ Resources \
 pub const ARG_FLOW_LOGS_KQL: &str = "\
 Resources \
 | where type =~ 'microsoft.network/networkwatchers/flowlogs' \
-| where tobool(properties.enabled) and tobool(properties.flowAnalyticsConfiguration.networkWatcherFlowAnalyticsConfiguration.enabled) \
-| project target = tolower(tostring(properties.targetResourceId))";
+| where tobool(properties.enabled) \
+| project id = tolower(id), location, target = tolower(tostring(properties.targetResourceId)), \
+    storage = tolower(tostring(properties.storageId)), \
+    analytics = coalesce(tobool(properties.flowAnalyticsConfiguration.networkWatcherFlowAnalyticsConfiguration.enabled), false)";
 
 /// Services of the customer that are reached over addresses shared with every other Azure customer.
 pub const ARG_OWN_SERVICES_KQL: &str = "\
@@ -441,6 +444,8 @@ fn pool_members(holder: &Value) -> (BTreeSet<String>, BTreeSet<String>) {
 pub(crate) struct EgressReading {
     subnets: Vec<Subnet>,
     flow_targets: BTreeSet<String>,
+    /// Flow logs that only the storage account has.
+    stored_logs: Vec<FlowLog>,
     appliances: BTreeSet<String>,
     unread: Vec<UnreadLog>,
 }
@@ -460,7 +465,7 @@ impl MandatoryMonitoringObserverState {
         }
         let subnets = run.call("arg_egress_subnets", src.query_resource_graph(subs, ARG_EGRESS_SUBNETS_KQL)).await?;
         if subnets.is_empty() {
-            return Some(EgressReading { subnets: Vec::new(), flow_targets: BTreeSet::new(), appliances: BTreeSet::new(), unread: Vec::new() });
+            return Some(EgressReading { subnets: Vec::new(), flow_targets: BTreeSet::new(), stored_logs: Vec::new(), appliances: BTreeSet::new(), unread: Vec::new() });
         }
         let routes = run.call("arg_egress_routes", src.query_resource_graph(subs, ARG_EGRESS_ROUTES_KQL)).await?;
         let learned = read_learned_routes(src, run, subs).await?;
@@ -489,6 +494,7 @@ impl MandatoryMonitoringObserverState {
             unread: Vec::new(),
             subnets: map_subnets(&subnets, &routes, &holders, &learned),
             flow_targets: flow_logs.iter().map(|f| s(f, "target")).collect(),
+            stored_logs: flow_logs.iter().filter_map(FlowLog::from_row).collect(),
             appliances,
         })
     }
@@ -532,6 +538,12 @@ impl MandatoryMonitoringObserverState {
                 reading.unread = read.unread;
             }
             azure = self.la_window(run, src, workspaces, SOURCE_AZURE_EGRESS, LA_AZURE_EGRESS_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await.unwrap_or_default();
+        }
+        let stored = reading.as_ref().map(|r| r.stored_logs.as_slice()).unwrap_or_default();
+        if let Some(read) = self.read_flow_logs(src, run, (subs, stored), now_ms).await {
+            flows.extend(map_egress_rows(&read.internet, now_ms));
+            azure.extend(read.microsoft);
+            seen.extend(read.networks.into_iter().map(|network| (SEEN_FLOW, network)));
         }
         run.advances.extend(seen.into_iter().map(|(kind, key)| (format!("{ROWS_SEEN}:{kind}"), key, now_ms)));
 
@@ -638,6 +650,7 @@ impl MandatoryMonitoringObserverState {
 
     /// Takes over what this cycle saw, once its alerts are saved.
     pub(crate) async fn commit_ways_out(&self, reading: &EgressReading, paths: Vec<EgressPath>, now_ms: i64) {
+        self.flow_logs.commit();
         let snapshot = {
             let mut state = self.egress_state.write().await;
             state.remember(&reading.subnets, &reading.appliances, now_ms);

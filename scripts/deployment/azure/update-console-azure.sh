@@ -2593,6 +2593,8 @@ record_db_restore_point() {
   snapshot_set database_server "$host"
   if [[ "$host" == *".${FDAI_PG_DNS_SUFFIX,,}" ]]; then
     echo "[update-console-azure] PITR restore point recorded before migrations: ${pitr} (az postgres flexible-server restore --source-server ${host%%.*} --restore-time ${pitr} ...)."
+    # Before the migrations, because new indexes need room.
+    fdai_pg_enable_storage_growth "$RG" "${host%%.*}"
   else
     backup_cmd="$(self_hosted_backup_command "$db_url" "$host")"
     echo "[update-console-azure] WARNING: self-hosted PostgreSQL '${host}' has no Azure PITR; recorded pre-migration time ${pitr}." >&2

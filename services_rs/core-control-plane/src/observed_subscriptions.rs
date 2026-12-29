@@ -368,7 +368,9 @@ pub fn spawn_refresh_from_env() {
     else {
         return;
     };
-    tokio::spawn(async move {
+    crate::keep_running::keep_running("observed-subscriptions", move || {
+        let pg = pg.clone();
+        async move {
         let mut published = None;
         let groups = installed_resource_groups_from_env();
         let mut upgrade = match installed_targets_from_env() {
@@ -386,6 +388,7 @@ pub fn spawn_refresh_from_env() {
             refresh_once(&pg, &mut published).await;
             tokio::time::sleep(REFRESH_INTERVAL).await;
         }
+    }
     });
 }
 

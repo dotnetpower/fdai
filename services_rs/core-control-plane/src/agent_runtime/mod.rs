@@ -288,7 +288,9 @@ impl AgentRuntime {
     pub fn spawn(&self) {
         for _ in 0..WORKERS {
             let runtime = self.clone();
-            tokio::spawn(async move {
+            crate::keep_running::keep_running("agents", move || {
+                let runtime = runtime.clone();
+                async move {
                 loop {
                     match runtime.run_next().await {
                         Ok(true) => {}
@@ -301,11 +303,14 @@ impl AgentRuntime {
                         }
                     }
                 }
+            }
             });
         }
         for _ in 0..TICK_WORKERS {
             let runtime = self.clone();
-            tokio::spawn(async move {
+            crate::keep_running::keep_running("agents", move || {
+                let runtime = runtime.clone();
+                async move {
                 loop {
                     match runtime.tick_next().await {
                         Ok(true) => runtime.wake.notify_waiters(),
@@ -316,6 +321,7 @@ impl AgentRuntime {
                         }
                     }
                 }
+            }
             });
         }
     }
@@ -450,7 +456,7 @@ impl AgentRuntime {
                 // The lease lets another replica take over when this process stops.
                 "UPDATE agent_runtime SET next_tick_at = clock_timestamp() + interval '60 seconds' \
                  WHERE agent = (SELECT agent FROM agent_runtime \
-                   WHERE next_tick_at <= clock_timestamp() \
+                   WHERE next_tick_at <= statement_timestamp() \
                    ORDER BY next_tick_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING agent, last_seen_at::text",
             )
             .await?
