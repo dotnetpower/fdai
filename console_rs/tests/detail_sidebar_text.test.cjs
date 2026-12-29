@@ -43,7 +43,10 @@ function loadOps(lang) {
   };
   const rows = (pairs) => el("dl", {}, ...pairs.filter(Boolean).map((r) => el("dt", { text: `${r[0]}: ${r[1]}` })));
   const sandbox = {
-    window: { fdaiV1I18n: { t: (ko, en) => (lang === "en" ? en : ko), translate: (ko) => (lang === "en" ? `EN<${ko.length}>` : ko) } },
+    window: {
+      fdaiV1I18n: { t: (ko, en) => (lang === "en" ? en : ko), translate: (ko) => (lang === "en" ? `EN<${ko.length}>` : ko) },
+      FdaiParts: { where: { wholeName: () => "Contoso production", isSubscription: (ref) => /^scope-[0-9a-f]+$/.test(ref) } },
+    },
     domEl: el, mkIcon: () => null, mkBadge: (_tone, text) => el("b", { text }), mkKvGrid: rows, mkTechDetails: rows,
     buildPanelItemUrl: () => "#", iconForResourceType: () => "", hRes: (v) => String(v), hSev: (v) => String(v), hActor: (v) => String(v), hRule: () => "",
     hCleanParens: (v) => String(v), leafResourceName: (v) => String(v).split("/").pop(),
@@ -108,7 +111,7 @@ test("a posture finding names the problem, the place and one check before the fi
   assert.equal(f.expLabel, "외부 노출");
   assert.ok(f.recommendedSteps.length >= 2 && f.recommendedSteps.length <= 3);
   const whole = KO.opsReadCloudFinding({ signal: "vm.restart", resource_ref: "scope-0123456789ab" });
-  assert.equal(whole.place, "Azure 구독 전체");
+  assert.equal(whole.place, "Contoso production", "a whole subscription is called by its name");
   assert.match(whole.listHint, /확인된 취약점은 아닙니다/);
   assert.equal(whole.expLabel, "노출 여부 미확인");
 });
@@ -278,7 +281,8 @@ test("key facts carry words: empty rows go away and raw ids move to the referenc
 
 test("a subscription ID is not shown as the name of a target", () => {
   const src = read("templates/evidence/scripts/01-item-names.js");
-  const nameOf = vm.runInNewContext(`(() => {${functionSource(src, "evTargetNameKo")}\nreturn evTargetNameKo;})()`);
+  const nameOf = vm.runInNewContext(`(() => {${functionSource(src, "evTargetNameKo")}\nreturn evTargetNameKo;})()`, { window: { fdaiSubscriptionName: (ref) => (ref === "scope-0123456789abcdef" ? "Contoso production" : "") } });
   assert.equal(nameOf("00000000-0000-0000-0000-000000000000"), "연결된 Azure 구독", "a subscription ID is not a name");
+  assert.equal(nameOf("scope-0123456789abcdef"), "Contoso production", "a known subscription has its name");
   assert.equal(nameOf("vm-1"), "vm-1");
 });

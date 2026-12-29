@@ -65,6 +65,8 @@ mod control_assurance;
 pub use control_assurance::fetch_control_assurance;
 mod cost_governance;
 pub use cost_governance::fetch_cost_governance;
+mod subscription_names;
+pub use subscription_names::fetch_subscription_names;
 mod verticals;
 pub use verticals::fetch_verticals;
 

@@ -38,13 +38,19 @@
           && (finding.rule_id ? /^fdai\.alert\./.test(finding.rule_id) : Boolean(finding.statement));
       }
 
+      /** A target that is a whole subscription, by its name when the name is known. */
+      function ovWholeSubscriptionKo(ref) {
+        const name = typeof window === "undefined" ? "" : window.fdaiSubscriptionName?.(ref);
+        return name ? `${name} 구독 전체` : "Azure 구독 전체";
+      }
+
       /** Where it is wrong, or "" when no target was recorded. */
       function ovFindingTargetKo(finding) {
         const count = Number(finding?.affected_count) || 0;
         const name = finding?.affected_resource || finding?.affected_names?.[0];
         if (count > 1) return name ? `${name} 외 ${(count - 1).toLocaleString("ko-KR")}개` : `리소스 ${count}개`;
         if (finding?.affected_resource) return String(finding.affected_resource);
-        return finding?.resource_type === "subscription" ? "Azure 구독 전체" : "";
+        return finding?.resource_type === "subscription" ? ovWholeSubscriptionKo(finding.target_ref) : "";
       }
 
       function ovFindingTitleKo(finding) {
@@ -164,6 +170,7 @@
             ["규칙 ID", item.rule_id],
             ["판단", item.decided_by ? ovHumanize.actor(item.decided_by) : ""],
             ["실행 추적 기록", item.history_count ? `${item.history_count}건` : ""],
+            ["기록된 원문", item.statement],
           ]),
           body: ovFindingLeadKo(item),
           itemId,
@@ -205,7 +212,7 @@
         }
         if (item.observation_class !== "finding") return null;
         return {
-          ...attrs, title: ovFindingTitleKo(item), body: ovFindingLeadKo(item), tech: ovFormatKv([["규칙 ID", itemId]]),
+          ...attrs, title: ovFindingTitleKo(item), body: ovFindingLeadKo(item), tech: ovFormatKv([["규칙 ID", itemId], ["기록된 원문", item.statement]]),
           href: ovBuildItemUrl("rules", itemId), hrefLabel: "위반 규칙 열기",
         };
       }
@@ -338,10 +345,20 @@
         return drItemLink({
           icon: facts.icon || window.fdaiResolveAzureIcon(facts.type || "", parsed.name),
           parentPrefix: parsed.parent,
-          title: isSubscription ? "Azure 구독 전체" : parsed.name,
-          sub: [isSubscription ? "" : typeKo, facts.group || extractRgFromArmPath(ref)].filter(Boolean).join(" · "),
+          title: isSubscription ? window.fdaiSubscriptionName?.(ref) || "Azure 구독 전체" : parsed.name,
+          sub: [isSubscription ? "Azure 구독" : typeKo, facts.group || extractRgFromArmPath(ref)].filter(Boolean).join(" · "),
           href: isSubscription ? "/overview/resources" : ovBuildItemUrl("resources", "", { q: parsed.name }),
         });
+      }
+
+      /** Subscription and resource group of a target. The names are read again when they were not known yet. */
+      function drTargetPlace(ref, name) {
+        const box = createEl("div");
+        const where = window.FdaiParts?.where;
+        const paint = () => { const grid = where?.grid(ref, name); if (grid) box.replaceChildren(grid); };
+        paint();
+        if (where && !where.isReady()) where.load().then(paint);
+        return box;
       }
 
       /**
@@ -385,9 +402,6 @@
           sViolation.appendChild(createEl("p", "ov-dr-text is-strong", ruleName));
           const reasonKo = opsReasonKo(finding.reason);
           if (reasonKo) sViolation.appendChild(createEl("p", "ov-dr-text is-soft", reasonKo));
-          // The headline is our wording, so the recorded sentence stays readable next to it.
-          const recorded = String(finding.statement || "").trim();
-          if (recorded && recorded !== ruleName) sViolation.appendChild(createEl("p", "ov-dr-text is-soft", `기록된 원문: ${recorded}`));
         } else {
           if (problem) sViolation.appendChild(createEl("p", "ov-dr-text is-strong", problem));
           sViolation.appendChild(drState(createEl("div", "ov-dr-loading", "위반 규칙은 수집되지 않았습니다."), "unavailable"));
@@ -397,7 +411,8 @@
         }
         if (isCatalogRule) statsSlot.appendChild(drLoading("준수 현황을 불러오는 중"));
         sViolation.appendChild(statsSlot);
-        rich.appendChild(sViolation);
+        // The summary names the event already. The section stays only when it adds something.
+        if (!isEvent || !problem || opsReasonKo(finding.reason) || (Array.isArray(detections) && detections.length > 1)) rich.appendChild(sViolation);
 
         const targetRef = String(finding.target_ref || "");
         const count = Number(finding.affected_count) || 0;
@@ -425,7 +440,7 @@
             }
             list.appendChild(restRow);
           }
-          sTarget.appendChild(list);
+          sTarget.append(list, drTargetPlace(targetRef, finding.affected_resource));
         } else {
           sTarget.appendChild(drState(createEl("div", "ov-dr-loading", "대상 리소스는 수집되지 않았습니다."), "unavailable"));
         }
@@ -552,6 +567,20 @@
           "요약": "Summary",
           "위반 내용": "Violation",
           "발생한 문제": "What happened",
+          "Azure 구독": "Azure subscription",
+          "확인이 필요한 안전 점검": "Safety checks that need a look",
+          "확인이 필요한 안전 점검과 FDAI가 일한 방식을 보여 줍니다.": "Shows the safety checks that need a look and how FDAI worked.",
+          "FDAI가 일한 방식": "How FDAI worked",
+          "지켜보기만 함": "Only watched",
+          "직접 실행함": "Acted itself",
+          "안전 규칙을 벗어난 실행": "Actions outside the safety rules",
+          "AI 없이 정해진 규칙으로 판단": "Decided by fixed rules, without AI",
+          "정책과 리소스 관계까지 확인": "Also checked policies and resource relations",
+          "AI가 추가로 검토": "Also reviewed by AI",
+          "확인하지 못한 항목의 데이터 연결하기": "Connect the data of items that were not checked",
+          "직접 실행으로 바꿔도 되는지 검토하기": "Review whether FDAI may act itself",
+          "반복되는 승인을 자동 실행으로 바꿀지 검토하기": "Review whether repeated approvals can run automatically",
+          "기록된 원문": "Recorded text",
           "대상 리소스의 최근 변경과 상태 확인": "Check the recent changes and the state of the resource",
           "규칙 보기": "View rule",
           "보류": "On hold",
@@ -583,16 +612,17 @@
           "관찰 전용: FDAI가 설정을 직접 바꾸지 않습니다.": "Observe only: FDAI does not change the setting itself.",
         };
         const rules = [
+          [/^확인 필요 ([\d,]+)건 · 정상 ([\d,]+)건$/, (_, open, fine) => `${open} to check · ${fine} fine`],
           [/^의심 징후 ([\d,]+|미측정)건 · 발견 사항 ([\d,]+|미측정)건$/, (_, signs, findings) => `${tr(signs)} suspicious · ${tr(findings)} findings`],
           [/^([\d,]+)건 \(취약점 ([\d,]+)건 포함\)$/, (_, n, vulnerable) => `${n} (${vulnerable} vulnerabilities)`],
           [/^(취약점|기준 미준수|보안 인시던트|장애) · (긴급|높음|보통|낮음|미분류)$/, (_, kind, rating) => `${kind === "장애" ? "Incident" : tr(kind)} · ${tr(rating)}`],
           [/^(보안 인시던트|장애) · (.+) · 기록 ([\d,]+)건$/, (_, kind, area, n) => `${kind === "장애" ? "Incident" : tr(kind)} · ${tr(area)} · ${n} records`],
           [/^승인 요청 대상: (.+)$/, (_, target) => `Approval target: ${target}`],
           [/^최근 감지 · (.+)$/, (_, what) => `Latest: ${tr(what)}`],
-          [/^실측 상세 · (INC-\d+)$/, (_, num) => `${tr("실측 상세")} · ${num}`],
-          [/^(.+) (미준수|비활성화|미적용|미설정|감지|완료) · (리소스 [\d,]+개|Azure 구독 전체|[^\s가-힣]+)$/, (_, what, end, target) => `${tr(`${what} ${end}`)} · ${tr(target)}`],
+          [/^상세 내용 · (INC-\d+)$/, (_, num) => `${tr("상세 내용")} · ${num}`],
+          [/^(.+) (미준수|비활성화|미적용|미설정|감지|완료) · (리소스 [\d,]+개|[^·]+ 구독 전체|[^\s가-힣]+)$/, (_, what, end, target) => `${tr(`${what} ${end}`)} · ${tr(target)}`],
+          [/^(?!Azure 구독 전체$)([^·:]+) 구독 전체$/, (_, name) => `the whole subscription ${name}`],
           [/^내용이 기록되지 않은 장애 · (.+)$/, (_, target) => `Incident without recorded details · ${tr(target)}`],
-          [/^기록된 원문: (.+)$/, (_, text) => `Recorded text: ${text}`],
           [/^([^\s가-힣]+) · (.+ \d{1,2}:\d{2}) 감지$/, (_, num, when) => `${num} · Detected ${tr(when)}`],
           [/^리소스 ([\d,]+)개$/, (_, n) => `${n} resources`],
           [/^([가-힣]+) · (미해결|규칙 위반)$/, (_, sev, state) => `${tr(sev)} · ${state === "미해결" ? "Open" : "Rule violation"}`],

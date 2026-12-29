@@ -156,7 +156,7 @@
         badge: { text: gcT(route.name), tone: route.tone },
         meta: gcWhen(ev.created_at),
         summary: [gcT(route.say), ev.mode === "shadow" ? gcTx("판단만 기록했고 실제 리소스는 바꾸지 않았습니다.", "Only the judgment was recorded. No resource was changed.") : ""],
-        targets: [{ name: rtTarget(ev), sub: ev.resource_name ? rtTypeOf(ev) : "", icon: gcIcon(ev.resource_type) }],
+        targets: [{ name: rtTarget(ev), ref: ev.resource_ref, sub: ev.resource_name ? rtTypeOf(ev) : "", icon: gcIcon(ev.resource_type) }],
         facts: [
           [gcTx("처리 방식", "Judged by"), gcT(tier.name)],
           [gcTx("확인한 내용", "What was seen"), gcFound(ev.reason), gcTx("규칙 이름 외에 남긴 내용이 없습니다", "Nothing was recorded besides the rule")],

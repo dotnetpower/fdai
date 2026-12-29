@@ -30,7 +30,7 @@
         const resetSummaryEl = document.getElementById("fdaiDrawerBody");
         if (resetSummaryEl) resetSummaryEl.hidden = false;
         const headNote = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
-        if (headNote) headNote.textContent = "실측 상세";
+        if (headNote) headNote.textContent = "상세 내용";
         const isDash = Boolean(triggerEl.closest('.panel-view[data-panel-id="dashboard"]'));
         const panelEl = triggerEl.closest(".panel-view[data-panel-id]");
         const panelId = panelEl ? panelEl.getAttribute("data-panel-id") : "";
@@ -156,7 +156,7 @@
             shownFail.forEach((fr) => {
               const parsed = drParentChildName(fr.id, fr.name);
               const typeKo = ovHumanize.resourceType(fr.resource_type || "") || "Azure 리소스";
-              const subParts = [typeKo, fr.resource_group || ""].filter(Boolean);
+              const subParts = [typeKo, fr.resource_group || "", window.fdaiSubscriptionName?.(fr.id) || ""].filter(Boolean);
               fList.appendChild(drItemLink({
                 icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name),
                 parentPrefix: parsed.parent,
@@ -191,7 +191,7 @@
             shownStop.forEach((sr) => {
               const parsed = drParentChildName(sr.resource_id || sr.id, sr.name);
               const typeKo = ovHumanize.resourceType(sr.resource_type || "") || "Azure 리소스";
-              const subParts = [typeKo, sr.resource_group || ""].filter(Boolean);
+              const subParts = [typeKo, sr.resource_group || "", window.fdaiSubscriptionName?.(sr.id) || ""].filter(Boolean);
               stList.appendChild(drItemLink({
                 icon: window.fdaiResolveAzureIcon(sr.resource_type, sr.name),
                 parentPrefix: parsed.parent,
@@ -381,7 +381,7 @@
           rich.appendChild(sQueue);
 
           rich.appendChild(drActionsSection([
-            { label: "반복 승인 규칙의 자동화 승격 심사", href: "/governance/promotion-gates" },
+            { label: "반복되는 승인을 자동 실행으로 바꿀지 검토하기", href: "/governance/promotion-gates" },
           ]));
           mountRichDrawerSlot(rich, false);
 
@@ -458,7 +458,7 @@
               { pct: enPct, color: "var(--sig-auto)" },
             ]
           ));
-          const sGuard = drSection("주의 · 미측정 통제", "", {
+          const sGuard = drSection("확인이 필요한 안전 점검", "", {
             dotColor: "var(--sig-sre)",
             moreHref: "/overview/control-assurance",
             moreLabel: "전체 보기",
@@ -468,16 +468,20 @@
           sGuard.appendChild(gList);
           rich.appendChild(sGuard);
 
-          const sSum = drSection("자율성 단계 · AI 호출 절감", "실측 요약");
+          const sSum = drSection("FDAI가 일한 방식");
           sSum.appendChild(drStatGrid([
-            ["자율성 모드", `관찰 ${shPct.toFixed(0)}% · 실행 ${enPct.toFixed(0)}% (정책 이탈 ${fmtNum(posture.policy_escape_count)}건)`],
-            ["AI 호출 티어", `T0 ${fmtNum(t0Cnt)} · T1 ${fmtNum(t1Cnt)} · T2 ${fmtNum(t2Cnt)}`],
+            ["지켜보기만 함", `${shPct.toFixed(0)}%`],
+            ["직접 실행함", `${enPct.toFixed(0)}%`],
+            ["안전 규칙을 벗어난 실행", `${fmtNum(posture.policy_escape_count)}건`],
+            ["AI 없이 정해진 규칙으로 판단", `${fmtNum(t0Cnt)}건`],
+            ["정책과 리소스 관계까지 확인", `${fmtNum(t1Cnt)}건`],
+            ["AI가 추가로 검토", `${fmtNum(t2Cnt)}건`],
           ], { layout: "rows" }));
           rich.appendChild(sSum);
 
           rich.appendChild(drActionsSection([
-            { label: "수집기 연동 · 미측정 해소 설정", href: "/settings/integrations" },
-            { label: "관찰 → 실행 승격 심사 게이트", href: "/governance/promotion-gates" },
+            { label: "확인하지 못한 항목의 데이터 연결하기", href: "/settings/integrations" },
+            { label: "직접 실행으로 바꿔도 되는지 검토하기", href: "/governance/promotion-gates" },
           ]));
           mountRichDrawerSlot(rich, false);
 
@@ -491,7 +495,7 @@
           const attentionGuards = guards.filter((g) => g && g.status !== "pass");
           const passCnt = guards.length - attentionGuards.length;
           // The section has a "more" link and no initial count chip, so the summary needs the chip created for it.
-          if (guards.length) drSetSectionCount(sGuard, `주의·미측정 ${attentionGuards.length}건 · 정상 ${passCnt}건`);
+          if (guards.length) drSetSectionCount(sGuard, `확인 필요 ${attentionGuards.length}건 · 정상 ${passCnt}건`);
           if (attentionGuards.length) {
             const frag = document.createDocumentFragment();
             attentionGuards.forEach((g) => {
@@ -500,8 +504,8 @@
               const tone = isUnm ? "neutral" : (g.status === "fail" ? "sec" : "sre");
               frag.appendChild(drItemLink({
                 icon: "/azure-icons/monitor.svg",
-                title: g.title || g.code,
-                sub: g.detail_ko || g.detail || g.threshold || "",
+                title: ovCtrlName(g) || g.code,
+                sub: ovCtrlDetail(g) || g.threshold || "",
                 badge: bdg,
                 tone,
                 href: ovBuildItemUrl("control-assurance", `guard:${g.code || ""}`),
@@ -562,7 +566,7 @@
             return;
           }
           if (matchedObs.deep_link_panel === "incidents") {
-            if (headNote && matchedObs.incident_number) headNote.textContent = `실측 상세 · ${matchedObs.incident_number}`;
+            if (headNote && matchedObs.incident_number) headNote.textContent = `상세 내용 · ${matchedObs.incident_number}`;
             syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovFindingLeadKo(matchedObs));
             await mountFindingDrawer(rich, matchedObs, { reqId, signal, moreHref: ovBuildItemUrl("incidents", itemId) });
             return;

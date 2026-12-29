@@ -256,7 +256,7 @@
       let name = String(rawName || "").trim().replace(/^AR[MG] \w+ /, "");
       if (name === "*.rego" || name.endsWith(".rego")) name = T("정책 규칙 묶음", "Policy rule set");
       const isPath = /^(?:scope-|\/?subscriptions?\/)/.test(low) || low.includes("/providers/");
-      if (!isPath) return { name: withoutGeneratedId(name), fullName: name, type: "", typeText: "", group: "" };
+      if (!isPath) return { name: withoutGeneratedId(name), fullName: name, type: "", typeText: "", group: "", ref: "" };
       const parts = ref.split("/").filter(Boolean);
       const lowParts = parts.map((p) => p.toLowerCase());
       const gi = lowParts.findIndex((p) => p === "resource-group" || p === "resourcegroups");
@@ -273,7 +273,9 @@
       }
       const typeKo = H.resourceType(ref);
       const typeText = typeKo && typeKo !== "관측 대상" && typeKo !== ref ? textOr(typeKo, "Azure resource") : "";
-      return { name: withoutGeneratedId(name), fullName: name, type, typeText, group: group === name ? "" : group };
+      // A role assignment and a few other resources are named by an ID only. The kind says more.
+      const idOnly = typeText && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name);
+      return { name: idOnly ? typeText : withoutGeneratedId(name), fullName: name, type, typeText: idOnly ? "" : typeText, group: group === name ? "" : group, ref };
     }
 
     /** What an agent does and what it is not allowed to do, in plain words. */

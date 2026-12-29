@@ -1,7 +1,8 @@
     /* ---------------- READABLE NAMES FOR RECORDED ITEMS (side panels and drawers) ---------------- */
     function evTargetNameKo(raw) {
       var t = String(raw || "").trim();
-      return /^(?:scope-[0-9a-f]{8,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(t) ? "연결된 Azure 구독" : t;
+      var whole = /^(?:scope-[0-9a-f]{8,}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(t);
+      return whole ? window.fdaiSubscriptionName?.(t) || "연결된 Azure 구독" : t;
     }
 
     /**

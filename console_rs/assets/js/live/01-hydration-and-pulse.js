@@ -1639,6 +1639,8 @@
     const s = String(raw || "").trim();
     const en = isEnglishLocale();
     if (!s) return en ? "No subscription" : "구독 미지정";
+    const known = window.fdaiSubscriptionName?.(s);
+    if (known) return known;
     const m = s.match(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i);
     if (m) return en ? `Sub ${m[1]}…` : `구독 ${m[1]}…`;
     if (s.length > 18) return `${s.slice(0, 12)}…`;

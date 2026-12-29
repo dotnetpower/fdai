@@ -78,7 +78,7 @@
           badge: `안전 정책 이탈 ${policyEsc}건`,
           tone: policyEsc === 0 ? "live" : "sec",
           meta: `활성 규칙 ${fmtNum(data.active_rules_count)}개 · 감사 ${fmtNum(evCount)}건`,
-          body: "확인이 필요한 주의 · 미측정 통제 항목과 현재 자율성 단계 · AI 호출 절감 현황입니다.",
+          body: "확인이 필요한 안전 점검과 FDAI가 일한 방식을 보여 줍니다.",
           itemId: "kpi:governance",
           href: ovBuildItemUrl("control-assurance", ""),
           hrefLabel: "안전 통제 현황 보기 →",

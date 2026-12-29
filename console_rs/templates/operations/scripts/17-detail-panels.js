@@ -214,7 +214,7 @@
         sections: [{
           title: opsTx("최근 알림", "Latest alerts"),
           count: aqItems(listed.length),
-          list: listed.map((a) => ({ name: a.title, sub: [a.target, a.atMs ? formatEventClockWithDate(a.at) : ""].filter(Boolean).join(" · "), onOpen: () => openOpsAlert(a, true) })),
+          list: listed.map((a) => ({ name: a.title, sub: [a.target, a.atMs ? formatEventClockWithDate(a.at) : ""].filter(Boolean).join(" · "), ref: a.al.resource, onOpen: () => openOpsAlert(a, true) })),
           empty: opsTx("최근에 받은 목록에는 이 종류의 알림이 없습니다.", "The latest list has no alert of this kind."),
         }],
         next: { steps: [
@@ -276,7 +276,7 @@
         sections: [{
           title: opsTx("대상", "Targets"),
           count: aqItems(items.length),
-          list: items.map((r) => ({ name: r.target || opsTx("대상 기록 없음", "No target recorded"), sub: r.reason, onOpen: () => openAnalyzerSignalDetail(r, true, false) })),
+          list: items.map((r) => ({ name: r.target || opsTx("대상 기록 없음", "No target recorded"), sub: r.reason, ref: r.rawResourceRef, onOpen: () => openAnalyzerSignalDetail(r, true, false) })),
         }],
         next: { steps: [opsFixStep(first.reasonCode) || opsTx(...(first.reasonCode ? OPS_CHECK_FIRST : OPS_ALERT_NEXT_DEFAULT))], links: opsRuleLinks(rule, rule) },
         refs: [[opsTx("규칙 ID", "Rule ID"), rule]],
@@ -297,7 +297,7 @@
     /** A whole subscription is recorded as a masked id; say what it is. */
     function opsPlaceName(name) {
       const sub = String(name || "").match(/^scope-([0-9a-f]{8})[0-9a-f]*$/i);
-      return sub ? opsTx(`Azure 구독 ${sub[1]}`, `Azure subscription ${sub[1]}`) : String(name || "");
+      return sub ? window.FdaiParts.where.wholeName(name) : String(name || "");
     }
 
     /** What the drawer says about one baseline check: one resource against one rule, or one rule over all resources. */
@@ -427,7 +427,7 @@
       const sig = signal.toLowerCase();
       const ref = String(f?.resource_ref || "");
       const wholeSub = /^(?:scope-[0-9a-f]+|\/?subscriptions\/[^/]+)\/?$/i.test(ref);
-      const place = wholeSub ? opsTx("Azure 구독 전체", "whole Azure subscription") : (ref.split("/").pop() || opsTx("대상 미확인", "unknown target"));
+      const place = wholeSub ? window.FdaiParts.where.wholeName(ref) : (ref.split("/").pop() || opsTx("대상 미확인", "unknown target"));
       const known = OPS_CLOUD_FINDING_TEXT.find(([rx]) => rx.test(sig))?.[1];
       const base = (o) => ({
         place, tierLabel: ["점검 · 사전 신호", "Check · Early signal"], tone: "sre", exposure: "internal", expLabel: opsTx("노출 여부 미확인", "Exposure not checked"),
@@ -584,6 +584,8 @@
             ? opsTx(`${collector}에 문제가 있습니다 (${cur.stateLabel}).`, `The ${collector} has a problem (${detWord(cur.stateLabel).toLowerCase()}).`)
             : partial
             ? opsTx(`${collector}는 정상으로 동작하지만, 대상의 일부만 관측합니다.`, `The ${collector} works, but it observes only part of its targets.`)
+            : !r.updated_at
+            ? opsTx(`${collector}는 정상으로 보고되지만, 마지막 갱신 시각이 없어 최신 상태인지는 알 수 없습니다.`, `The ${collector} reports no problem, but it has no update time, so it is not known whether it is up to date.`)
             : opsTx(`${collector}가 정상으로 동작하며 최신 상태입니다.`, `The ${collector} works and is up to date.`),
           !healthy || partial ? opsTx("관측하지 못한 부분에서 생긴 문제는 탐지되지 않습니다.", "A problem in the part that is not observed is not detected.") : "",
         ];
@@ -776,14 +778,15 @@
       const whole = /^scope-[0-9a-f]+$/i.test(raw) || /^\/subscriptions\/[^/]+\/?$/i.test(raw);
       const own = whole ? "" : leafResourceName(raw.replace(/^resource:/i, "")) || "";
       const first = own && !/^(?:inc-corr-|corr-|scope-)/i.test(own) ? own : names[0] || "";
-      if (count > 1) return { name: opsNameAndMore(first, count), type: "", sub: names.slice(0, 5).join(", ") + (names.length && count > names.slice(0, 5).length ? opsTx(` 외 ${count - names.slice(0, 5).length}개`, ` and ${count - names.slice(0, 5).length} more`) : ""), many: true };
-      if (whole) return { name: opsTx("Azure 구독 전체", "Whole Azure subscription"), type: "microsoft.resources/subscriptions", sub: cur.rawSub ? opsTx(`구독 ${cur.rawSub.slice(0, 8)}`, `Subscription ${cur.rawSub.slice(0, 8)}`) : "", whole: true };
+      if (count > 1) return { name: opsNameAndMore(first, count), type: "", sub: names.slice(0, 5).join(", ") + (names.length && count > names.slice(0, 5).length ? opsTx(` 외 ${count - names.slice(0, 5).length}개`, ` and ${count - names.slice(0, 5).length} more`) : ""), ref: raw.replace(/^resource:/i, ""), href: "", many: true };
+      if (whole) return { name: window.FdaiParts.where.wholeName(raw), ref: raw, type: "microsoft.resources/subscriptions", sub: opsTx("Azure 구독 전체", "The whole Azure subscription"), whole: true };
       const leaf = names[0] || leafResourceName(raw.replace(/^resource:/i, "")) || "";
       if (!leaf || /^(?:inc-corr-|corr-|scope-)/i.test(leaf)) return { name: "", type: "", sub: "" };
       const kind = /\/providers\//i.test(raw) || /^resource:/i.test(raw) ? hCleanParens(hRes(raw)) : "";
       const group = raw.match(/\/resource-?groups?\/([^/]+)/i)?.[1] || "";
       return {
         name: leaf,
+        ref: raw.replace(/^resource:/i, ""),
         type: raw.match(/\/providers\/([^/]+\/[^/]+)/i)?.[1] || "",
         sub: [kind && kind !== leaf && !/[/:]/.test(kind) ? opsTx(kind, opsEnOf(kind)) : "", group ? opsTx(`리소스 그룹 ${group}`, `Resource group ${group}`) : ""].filter(Boolean).join(" · "),
       };
@@ -893,17 +896,18 @@
       const time = t.eventAt
         ? ["확인 시각", `${formatEventClockWithDate(t.eventAt)} (${formatEventFreshnessKo(t.eventAt)})`]
         : null;
-      const sub = t.sub && t.sub !== "-" && t.sub !== "미지정" ? ["구독 범위", hSub(t.sub)] : null;
+      const sub = t.sub && t.sub !== "-" && t.sub !== "미지정" ? ["구독", window.FdaiParts.where.nameOf(t.sub) || hSub(t.sub)] : null;
       if (kind === "incident") {
         const name = String(t.humanTitle || "").replace(/^INC-\d+ · /, "");
         const wholeSub = /^(?:scope-[0-9a-f]+|\/subscriptions\/[0-9a-f-]+)$/i.test(String(raw.resource || ""));
         const scope = wholeSub && t.sub ? ` · ${hSub(t.sub)}` : "";
-        const place = wholeSub ? opsTx(`Azure 구독 전체${scope}`, `Whole Azure subscription${opsEnOf(scope)}`) : opsTx(t.targetHuman, opsEnOf(t.targetHuman));
+        const known = window.FdaiParts.where.nameOf(raw.resource);
+        const place = wholeSub ? (known ? opsTx(`${known} (구독 전체)`, `${known} (whole subscription)`) : opsTx(`Azure 구독 전체${scope}`, `Whole Azure subscription${opsEnOf(scope)}`)) : opsTx(t.targetHuman, opsEnOf(t.targetHuman));
         const done = t.stage === 5;
         const lead = liveIncidentLead(raw, done);
         return {
           title: name,
-          facts: [["영향 대상", place], ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null],
+          facts: [["영향 대상", place], wholeSub ? null : sub, ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null],
           summary: lead ? opsTx(lead[0], lead[1]) : done
             ? opsTx("이 장애는 해결되어 종료되었습니다.", "This incident is resolved and closed.")
             : opsTx("아직 해결되지 않은 장애입니다. 장애 대응 화면에서 원인과 조치를 확인하세요.", "This incident is still open. See its cause and fix on the Incidents screen."),

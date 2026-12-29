@@ -17,6 +17,7 @@ function load({ queueOff = false } = {}) {
     OV_ALERT_RULE_KO: { "fdai.alert.resource_health_outage": "Azure 쪽 문제로 리소스 중단" },
     opsReasonKo: () => "",
     opsRuleNameKo: (id) => (id === "storage.tls" ? "스토리지 TLS 버전" : ""),
+    ovWholeSubscriptionKo: () => "Azure 구독 전체",
     ovBuildItemUrl: (panel, item) => `/${panel}?item=${item}`,
     ovPanelOff: () => queueOff,
     ovHumanize: { ruleId: (id) => id, action: (kind) => `기록 ${kind}`, resourceType: (type) => type, remediationAction: (kind) => kind },

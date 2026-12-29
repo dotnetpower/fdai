@@ -281,7 +281,7 @@
         badge: v.severity || (v.state ? { text: v.state, tone: "neutral" } : null),
         meta: [agent ? agent.name : v.agent, at != null ? whenText(at) : ""].filter(Boolean).join(" · "),
         summary: v.summary,
-        targets: targetName ? [{ name: targetName, type: v.target.type, sub: [v.target.typeText, v.target.group].filter(Boolean).join(" · ") }] : [],
+        targets: targetName ? [{ name: targetName, ref: v.target.ref, type: v.target.type, sub: [v.target.typeText, v.target.group].filter(Boolean).join(" · ") }] : [],
         facts: [
           ...v.facts,
           [T("기록 시각", "Recorded"), at != null ? [whenText(at), ageText(at)].filter(Boolean).join(" · ") : "", T("시각이 없는 기록입니다", "this record has no time")]

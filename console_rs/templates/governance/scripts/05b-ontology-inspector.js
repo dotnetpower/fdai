@@ -1,6 +1,15 @@
     /* ── 9b. Ontology 5-View Engine (Instance, Knowledge, Lineage, Schema, Semantic) */
     function isGovChangeRecord(node) { return /^(arm\.resourcechange\.|inventory\.delta$)/i.test(String(node?.resource_type || "")); }
 
+    /** Name of the subscription a resource is in. The row is hidden for what is in no subscription. */
+    function setGovInspectorSubscription(scope, ref) {
+      const el = scope?.querySelector("[data-ginsp-sub]");
+      if (!el) return;
+      const name = ref ? window.FdaiParts?.where?.subscription(ref) || "" : "";
+      el.textContent = name;
+      el.closest(".insp-kv").hidden = !name;
+    }
+
     function getOntologyInspectorAside() {
       const byId = document.getElementById("ontoDetailInspector");
       if (byId) return byId;
@@ -28,6 +37,7 @@
       setF("[data-ginsp-type]", info.type);
       setF("[data-ginsp-status]", info.status);
       setF("[data-ginsp-lineage]", info.lineage);
+      setGovInspectorSubscription(inspScope, "");
       // A concept has no state, rule results or history of its own, so those tabs stay closed.
       const tabsCard = inspScope.querySelector(".onto-insp-tabs-card");
       if (tabsCard) tabsCard.style.display = "none";
@@ -191,6 +201,7 @@
       setKey("ontoInspTypeKey", "리소스 유형");
       setKey("ontoInspStatusKey", "위치");
       setKey("ontoInspLineageKey", "리소스 그룹");
+      setGovInspectorSubscription(inspScope, nodeObj.id || nodeObj.subscription);
       setF("[data-ginsp-type]", rtKo);
       setF("[data-ginsp-status]", loc === "global" ? "지역 구분 없음" : (loc || "기록 없음"));
       setF("[data-ginsp-lineage]", /^(?:scope-|[0-9a-f]{8}-)/i.test(rg) || !rg ? "기록 없음" : rg);
