@@ -100,7 +100,9 @@ if [[ "$url" == *"/v1/installation-reports" ]]; then
   printf 202
   exit 0
 fi
-if [[ "$url" == *"/v1/catalog/export" ]]; then
+if [[ "$url" == *"/v1/catalog/export" || "$url" == *"/v1/catalog/export?"* ]]; then
+  echo "LIST: $url" >> "$MOCK_LOG"
+  [[ "$url" != *"?"* || "${MOCK_STATUS_REFUSED:-0}" == "0" ]] || exit 22
   if [[ -n "$out_file" ]]; then
     cp "$MOCK_CATALOG_FILE" "$out_file"
   else
@@ -184,6 +186,7 @@ case "$*" in
   "account get-access-token "*) exit 0 ;;
   "account show"*) echo "11111111-2222-3333-4444-555555555555" ;;
   "group exists "*) echo "true" ;;
+  "group show "*fdai-installation-report*) echo "${MOCK_REPORT_CHOICE:-}" ;;
   "group show "*"--query tags "*) echo "${MOCK_GROUP_TAGS:-null}" ;;
   "group show "*)
     if [[ "${MOCK_GROUP_SHOW_FAIL:-0}" == "1" ]]; then
@@ -208,6 +211,10 @@ case "$*" in
     img="$(cat "$STATE_DIR/jobimg_caj-fdai-canary" 2>/dev/null || echo "")"
     jq -cn --arg img "$img" '{provisioningState:"Succeeded", template:{containers:[{name:"caj-fdai-canary", image:$img}]}}'
     ;;
+  "containerapp env show --ids "*customerId*) echo "${MOCK_LOG_CUSTOMER:-}" ;;
+  "monitor log-analytics workspace list "*customerId*) echo "/subscriptions/s/resourceGroups/g/providers/Microsoft.OperationalInsights/workspaces/w" ;;
+  "rest --method post "*"/workspaces/w/query"*) printf '%s\n' "${MOCK_LOG_ROWS:-}" ;;
+  "containerapp logs show "*) printf '%s\n' "${MOCK_LOG_STREAM:-}"; sleep "${MOCK_LOG_STREAM_SLEEP:-0}" ;;
   "containerapp env show --ids "*infrastructureSubnetId*) echo "${MOCK_SUBNET_ID:-}" ;;
   "containerapp env show --ids "*)
     echo "${MOCK_ACA_ENV_INTERNAL:-false}"

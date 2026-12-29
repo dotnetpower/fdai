@@ -4,7 +4,7 @@
 use super::part10_discovery_readiness::build_discovery_readiness_matrix;
 use super::part13_self_observation::{line_words, now_ms, outbound_paths_now, SERVICES};
 use super::part14b_self_health_checks::{
-    report, text, AiUse, Alerts, Channel, Database, ErrorKind, Facts, Job, Migrations, Monitoring, Scope, Service, Text, Work,
+    assess, code_of, report, text, AiUse, Alerts, Channel, Database, ErrorKind, Facts, Job, Migrations, Monitoring, Scope, Service, Text, Work,
 };
 use super::part4_settings_diagnostics::diagnostics_payload;
 use super::settings_json_response;
@@ -20,6 +20,7 @@ use axum::{
     routing::get,
     Router,
 };
+use fdai_http_runtime::health_code::HealthCode;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -64,6 +65,29 @@ pub(super) async fn health(state: &AppState, headers: &HeaderMap, fresh: bool) -
         .get_or_try_load(key, fresh, || async { Ok::<_, Value>(report(&gather(state, headers).await)) })
         .await
         .unwrap_or_else(|value| value)
+}
+
+/// Writes the status code to the log of the container. An updater reads it there through Azure before it
+/// asks the Release Hub for the list, so nothing new goes out from the Console itself. The line skips the
+/// operation log of the Console, which already shows the health.
+pub fn spawn_status_code_log(state: AppState) {
+    const FIRST_AFTER: Duration = Duration::from_secs(120);
+    const EVERY: Duration = Duration::from_secs(900);
+    tokio::spawn(async move {
+        tokio::time::sleep(FIRST_AFTER).await;
+        loop {
+            // Without a signed-in person some checks have no result. They count as unchecked, and this
+            // result stays out of the cache that the owners read.
+            let facts = gather(&state, &HeaderMap::new()).await;
+            std::eprintln!("{}", status_line(&code_of(&facts, &assess(&facts))));
+            tokio::time::sleep(EVERY).await;
+        }
+    });
+}
+
+/// `_fdai_status_code_in` in `scripts/deployment/azure/lib/az-common.sh` looks for this text.
+fn status_line(code: &HealthCode) -> String {
+    format!("FDAI_STATUS_CODE={}", code.text())
 }
 
 pub(super) fn product_version() -> String {

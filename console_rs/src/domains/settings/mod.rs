@@ -179,6 +179,7 @@ mod part10_discovery_readiness;
 mod part12_first_discovery;
 mod part13_self_observation;
 mod part14_self_health;
+pub use part14_self_health::spawn_status_code_log;
 mod part14b_self_health_checks;
 mod part15_diagnostic_file;
 mod part15b_aliases;

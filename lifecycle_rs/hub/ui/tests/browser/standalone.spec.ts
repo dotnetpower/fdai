@@ -110,11 +110,15 @@ for (const mode of ["local-development", "remote"] as const) {
         const offset = Number(url.searchParams.get("offset"));
         return route.fulfill({ json: {
           schema_version: "fdai.release.installation-reports.v1", source_origin: "https://hub.msfdai.com", total: 21,
+          cause_meanings: { N21: ["알림 전송: 알림 채널이 멈춤", "Alert delivery: an alert channel stopped"] },
           reports: Array.from({ length: offset === 0 ? 20 : 1 }, (_, index) => ({
             installation_key: (offset + index).toString(16).padStart(8, "0").padEnd(64, "0"),
             subscription_id: "11111111-2222-3333-4444-555555555555", release_version: `0.6.${100 - offset - index}`,
             region: "koreacentral", operation: index === 0 ? "update" : "install",
             first_reported_at: "2026-12-01T00:00:00Z", last_reported_at: "2026-12-28T00:00:00Z",
+            ...[{ status: { code: "H1-0.6.99-2-N21.U1-MX", code_at: "2026-12-28T00:00:00Z", unread_at: "" } },
+              { status: { code: "H1-0.6.98-0-OK-7K", code_at: "2026-12-20T00:00:00Z", unread_at: "2026-12-28T00:00:00Z" } },
+              { status: { code: "", code_at: "", unread_at: "2026-12-28T00:00:00Z" } }][index],
           })),
         } });
       }
@@ -146,10 +150,14 @@ for (const mode of ["local-development", "remote"] as const) {
     const reported = page.locator(".request-table").first();
     await expect(page.getByRole("heading", { name: "Installed environments (21)" })).toBeVisible();
     await expect(reported.getByRole("row")).toHaveCount(21);
-    await expect(reported.getByRole("row", { name: /0\.6\.100 koreacentral/ })).toContainText("Update");
+    const rows = reported.getByRole("row");
+    await expect(rows.nth(1)).toContainText(/0\.6\.100Problem.*Alert delivery: an alert channel stopped.*1 checks without a result.*koreacentral.*Update/);
+    await expect(rows.nth(2)).toContainText(/Healthy.*Could not be read before the update/);
+    await expect(rows.nth(3)).toContainText(/0\.6\.98Could not be read before the update/);
+    await expect(rows.nth(4)).toContainText("Not received yet");
     const pages = page.getByRole("navigation", { name: "Installed environment pages" });
     await pages.getByRole("button", { name: "Next" }).click();
-    await expect(reported.getByRole("row", { name: /0\.6\.80 koreacentral/ })).toBeVisible();
+    await expect(reported.getByRole("row", { name: /0\.6\.80/ })).toBeVisible();
     await expect(pages.getByRole("button", { name: "Next" })).toBeDisabled();
     const registryRefresh = page.locator(".page-head").getByRole("button", { name: "Refresh", exact: true });
     if (local) {

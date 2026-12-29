@@ -211,6 +211,10 @@ pub struct AzureDirectUpdateRequest {
     pub override_lifecycle_agent: bool,
     #[serde(default)]
     pub accept_network_changes: bool,
+    /// `Some(false)` sends neither the installation report nor the status code. `None` keeps the choice
+    /// that the resource group remembers.
+    #[serde(default)]
+    pub installation_report: Option<bool>,
 }
 
 fn default_true() -> bool {
@@ -712,6 +716,9 @@ pub fn build_update_console_argv(
     }
     if req.accept_network_changes {
         argv.push(String::from("--accept-network-changes"));
+    }
+    if let Some(report) = req.installation_report {
+        argv.extend([String::from("--installation-report"), String::from(if report { "on" } else { "off" })]);
     }
     if req.dry_run {
         argv.push(String::from("--dry-run"));
@@ -1605,6 +1612,7 @@ async fn start_azure_update_inner(
         "allow_rollback": parsed_req.allow_rollback,
         "skip_migrations": parsed_req.skip_migrations,
         "accept_network_changes": parsed_req.accept_network_changes,
+        "installation_report": parsed_req.installation_report,
     });
     let lock_key = match acquire_update_lock(&st, lock, lock_detail) {
         Ok(k) => k,

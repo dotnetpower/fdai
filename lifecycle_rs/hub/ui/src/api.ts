@@ -955,6 +955,8 @@ export interface AzureDirectUpdateRequest {
   allow_rollback?: boolean;
   override_lifecycle_agent?: boolean;
   accept_network_changes?: boolean;
+  /** False sends neither the installation report nor the status code. Without it the remembered choice counts. */
+  installation_report?: boolean;
 }
 
 export const hubApi = {

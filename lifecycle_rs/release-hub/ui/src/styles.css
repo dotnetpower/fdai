@@ -893,6 +893,13 @@ section > h2 { margin-bottom: 14px; font-size: 15.5px; font-weight: 700; }
 .request-table tbody tr:hover { background: var(--rh-bg); }
 .request-table th:nth-child(2) { width: 25%; }
 .request-table small { display: block; margin-top: 4px; }
+.reported-installations .request-table table { min-width: 980px; }
+.reported-installations .request-table th:nth-child(2) { width: 18%; }
+.reported-installations .request-table th:nth-child(4) { width: 28%; }
+.reported-level.level-0 { color: var(--rh-accent-text); }
+.reported-level.level-1 { color: var(--rh-warn-text); }
+.reported-level.level-2 { color: var(--rh-danger-text); }
+.reported-causes { margin: 6px 0 0; padding-left: 18px; }
 .request-table dl { display: block; }
 .request-table dt { margin-top: 12px; }
 .request-table dd { margin: 4px 0 0; }

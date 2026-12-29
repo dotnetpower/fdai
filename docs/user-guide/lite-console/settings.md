@@ -116,6 +116,8 @@ name. Each download is in the audit history.
 ### Read the status code
 
 A status code such as `H1-0.7.5-2-N21.D13-VC` tells the state in a few characters. You can read it out on the phone.
+An update sends it to the Release Hub with its request for the release list, unless
+[the installation report](../azure-console-deployment.md#report-the-installation-to-the-release-hub) is off.
 
 | Part | Meaning |
 |------|---------|

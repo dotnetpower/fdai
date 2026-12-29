@@ -145,7 +145,10 @@
       badge: mark(src.data.state),
       meta: code.text,
       facts: code.parts.map((p) => [p.code, words(p.meaning)]),
-      sections: [{ title: t("코드에 없는 내용", "What the code leaves out"), text: t("고객 이름, 구독, 계정, IP, 자원 이름은 들어 있지 않습니다.", "It holds no customer name, subscription, account, IP address or resource name.") }],
+      sections: [{ title: t("코드에 없는 내용", "What the code leaves out"), text: t("고객 이름, 구독, 계정, IP, 자원 이름은 들어 있지 않습니다.", "It holds no customer name, subscription, account, IP address or resource name.") },
+        { title: t("밖으로 나가는 때", "When it leaves"), text: t(
+          "업데이트를 미리 보거나 실행하면 릴리스 목록을 요청할 때 이 코드와 설치를 구분하는 해시가 함께 전달됩니다. Console이 스스로 보내지는 않습니다. 보내지 않으려면 업데이트할 때 --installation-report off를 선택하세요. 이 선택은 다음 업데이트에도 유지됩니다.",
+          "A preview or an update sends this code, and a hash that tells installations apart, with its request for the release list. The Console itself sends nothing. To send neither, choose --installation-report off for the update; later updates remember it.") }],
       where: null,
     }, trigger);
   }

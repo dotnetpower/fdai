@@ -2,7 +2,7 @@
 title: "10. 설정(Settings)"
 description: 관제 범위, 사용자, 알림, AI 모델을 정하고 시스템 상태를 진단합니다.
 translation_of: settings.md
-translation_source_sha: ea89b32776e02a62701b2f1961c43e2ae8295869
+translation_source_sha: 1a2a1cf4d612827300906c0562d63e5e2ddeda17
 translation_revised: 2026-12-29
 ---
 
@@ -115,6 +115,8 @@ FDAI는 이 파일을 밖으로 보내지 않습니다. 상태 점검 결과, �
 ### 상태 코드 읽기
 
 `H1-0.7.5-2-N21.D13-VC` 같은 상태 코드는 몇 글자로 상태를 알려 줍니다. 전화로 불러 주어도 됩니다.
+업데이트할 때는 릴리스 목록을 요청하면서 이 코드를 Release Hub에 함께 보냅니다.
+[설치 보고](../azure-console-deployment-ko.md#release-hub에-설치-알리기)를 끄면 보내지 않습니다.
 
 | 부분 | 뜻 |
 |------|----|

@@ -149,3 +149,19 @@ fn every_check_belongs_to_an_area_with_a_name() {
         assert!(c["name"]["ko"].as_str().is_some_and(|n| !n.is_empty()), "{c}");
     }
 }
+
+/// The updater finds the code in the log of the container by this text and these characters.
+#[test]
+fn the_updater_can_read_the_logged_code() {
+    let updater = include_str!("../../../../scripts/deployment/azure/lib/az-common.sh");
+    assert!(updater.contains("grep -oE 'FDAI_STATUS_CODE=H1-[0-9A-Z.+-]{5,110}'"));
+    let mut facts = healthy();
+    facts.monitoring = None;
+    let code = code_of(&facts, &assess(&facts)).text();
+    assert!(code.contains("U1"), "a check without a signed-in person is unchecked, not failed: {code}");
+    for code in [code, HealthCode::new("10.20.300", &["N21"; 40], 12).text(), HealthCode::new("", &[], 0).text()] {
+        let rest = code.strip_prefix("H1-").expect("format");
+        assert!((5..=110).contains(&rest.len()), "{code}");
+        assert!(rest.bytes().all(|b| b.is_ascii_digit() || b.is_ascii_uppercase() || b".+-".contains(&b)), "{code}");
+    }
+}

@@ -175,6 +175,7 @@ export function buildDirectUpdateCliFallback(params: {
   allowRollback?: boolean;
   overrideAgent?: boolean;
   acceptNetworkChanges?: boolean;
+  noInstallationReport?: boolean;
   dryRun?: boolean;
 }): string {
   const cmdParts = [
@@ -194,6 +195,7 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.allowRollback ? ["--allow-rollback"] : []),
     ...(params.overrideAgent ? ["--override-lifecycle-agent"] : []),
     ...(params.acceptNetworkChanges ? ["--accept-network-changes"] : []),
+    ...(params.noInstallationReport ? ["--installation-report off"] : []),
     ...(params.dryRun ? ["--dry-run"] : []),
   ];
   return cmdParts.join(" ");
@@ -210,6 +212,7 @@ export interface DirectUpdateForm {
   allowRollback: boolean;
   overrideAgent: boolean;
   acceptNetworkChanges?: boolean;
+  noInstallationReport?: boolean;
 }
 
 function canonicalComponents(components: readonly string[]): string[] {
@@ -233,6 +236,7 @@ export function buildDirectUpdateRequest(form: DirectUpdateForm, dryRun: boolean
     allow_rollback: form.allowRollback,
     override_lifecycle_agent: form.overrideAgent,
     ...(form.acceptNetworkChanges ? { accept_network_changes: true } : {}),
+    ...(form.noInstallationReport ? { installation_report: false } : {}),
   };
 }
 
@@ -250,6 +254,7 @@ export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpd
       Boolean(r.allow_rollback),
       Boolean(r.override_lifecycle_agent),
       Boolean(r.accept_network_changes),
+      r.installation_report ?? null,
     ]);
   return norm(a) === norm(b);
 }
@@ -291,6 +296,7 @@ export function buildLiveRequestFromDryRun(
     allow_rollback: Boolean(sent.allow_rollback),
     override_lifecycle_agent: Boolean(sent.override_lifecycle_agent),
     ...(sent.accept_network_changes ? { accept_network_changes: true } : {}),
+    ...(sent.installation_report === undefined ? {} : { installation_report: sent.installation_report }),
   };
 }
 
@@ -416,6 +422,7 @@ export function AzureDirectUpdatePanel({
   const [allowRollback, setAllowRollback] = useState(false);
   const [overrideAgent, setOverrideAgent] = useState(false);
   const [acceptNetworkChanges, setAcceptNetworkChanges] = useState(false);
+  const [noInstallationReport, setNoInstallationReport] = useState(false);
   const [lastRun, setLastRun] = useState<AzureUpdateLastRun | null>(null);
 
   // Merge live completed `/setup` session if it hasn't been persisted into azure_direct_installations yet.
@@ -592,6 +599,7 @@ export function AzureDirectUpdatePanel({
     setAllowRollback(Boolean(request.allow_rollback));
     setOverrideAgent(Boolean(request.override_lifecycle_agent));
     setAcceptNetworkChanges(Boolean(request.accept_network_changes));
+    setNoInstallationReport(request.installation_report === false);
   }, [job?.job_id]);
 
   // Poll the running job sequentially: backoff after failures, pause while the tab is hidden,
@@ -722,6 +730,7 @@ export function AzureDirectUpdatePanel({
       allowRollback,
       overrideAgent,
       acceptNetworkChanges,
+      noInstallationReport,
     },
     true,
   );
@@ -746,6 +755,7 @@ export function AzureDirectUpdatePanel({
       allowRollback: Boolean(attempted.allow_rollback),
       overrideAgent: Boolean(attempted.override_lifecycle_agent),
       acceptNetworkChanges: Boolean(attempted.accept_network_changes),
+      noInstallationReport: attempted.installation_report === false,
       dryRun: attempted.dry_run,
     });
     if (kind === "live-disabled") {
@@ -1111,6 +1121,29 @@ export function AzureDirectUpdatePanel({
                 )}
               </span>
             </label>
+            <label class="lc-check-inline">
+              <input
+                type="checkbox"
+                checked={noInstallationReport}
+                disabled={isRunning}
+                aria-describedby="lc-installation-report-note"
+                onChange={(e) => setNoInstallationReport(e.currentTarget.checked)}
+              />
+              <span>
+                {tr(
+                  locale,
+                  "Send no installation report and no status code (--installation-report off)",
+                  "설치 보고와 상태 코드를 보내지 않기 (--installation-report off)",
+                )}
+              </span>
+            </label>
+            <p id="lc-installation-report-note" class="note">
+              {tr(
+                locale,
+                `The request for the release list tells ${releaseHubUrl} the short status code of this installation, such as H1-0.7.5-0-OK-7K, and a hash that tells installations apart. After the update, the subscription ID, version and region follow. The preview log shows the exact code. The choice is remembered; --installation-report on turns it on again.`,
+                `릴리스 목록을 요청할 때 이 설치의 짧은 상태 코드(예: H1-0.7.5-0-OK-7K)와 설치를 구분하는 해시를 ${releaseHubUrl}에 알립니다. 업데이트가 끝나면 구독 ID, 버전, 리전도 알립니다. 실제로 보낸 코드는 미리보기 로그에 나옵니다. 끄면 다음 업데이트에도 꺼진 채로 기억하며, --installation-report on으로 다시 켭니다.`,
+              )}
+            </p>
           </div>
         </details>
       </div>

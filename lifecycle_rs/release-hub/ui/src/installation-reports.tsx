@@ -9,13 +9,29 @@ export type InstallationReport = {
   operation: "install" | "update";
   first_reported_at: string;
   last_reported_at: string;
+  status?: InstallationStatus;
 };
-export type ReportsReadback = { source_origin: string; reports: InstallationReport[]; total: number };
+/** The health that the installation itself stated when its updater last asked for the release list. */
+export type InstallationStatus = { code: string; code_at: string; unread_at: string };
+/** Cause such as N21 with its meaning in Korean and in English. */
+export type CauseMeanings = Record<string, [string, string]>;
+export type ReportsReadback = {
+  source_origin: string; reports: InstallationReport[]; total: number; cause_meanings: CauseMeanings;
+};
 
 const pageSize = 20;
 
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isStatus(value: unknown): value is InstallationStatus {
+  const time = (at: unknown) => typeof at === "string" && (at === "" || Number.isFinite(Date.parse(at)));
+  return record(value) && typeof value.code === "string" && time(value.code_at) && time(value.unread_at);
+}
+function meaningsOf(value: unknown): CauseMeanings {
+  const known = record(value) ? Object.entries(value) : [];
+  return Object.fromEntries(known.filter((entry): entry is [string, [string, string]] =>
+    Array.isArray(entry[1]) && entry[1].length === 2 && entry[1].every(text => typeof text === "string")));
 }
 function isReport(value: unknown): value is InstallationReport {
   return record(value) && typeof value.installation_key === "string" && /^[0-9a-f]{64}$/.test(value.installation_key)
@@ -23,7 +39,38 @@ function isReport(value: unknown): value is InstallationReport {
     && typeof value.release_version === "string" && value.release_version.length > 0
     && typeof value.region === "string" && (value.operation === "install" || value.operation === "update")
     && typeof value.first_reported_at === "string" && Number.isFinite(Date.parse(value.first_reported_at))
-    && typeof value.last_reported_at === "string" && Number.isFinite(Date.parse(value.last_reported_at));
+    && typeof value.last_reported_at === "string" && Number.isFinite(Date.parse(value.last_reported_at))
+    && (value.status === undefined || isStatus(value.status));
+}
+
+/** `H1-0.7.5-2-N21.M11.U1-MX`: format, version, level, causes, check characters. */
+export function readStatusCode(code: string, meanings: CauseMeanings, locale: "en" | "ko"): { level: 0 | 1 | 2; causes: string[] } | null {
+  const [format, , level, groups, check] = code.split("-");
+  if (format !== "H1" || !groups || !check || !/^[012]$/.test(level ?? "")) return null;
+  const t = (en: string, ko: string) => locale === "ko" ? ko : en;
+  return {
+    level: Number(level) as 0 | 1 | 2,
+    causes: groups.split(".").filter(group => group !== "OK").map(group => {
+      const count = group.slice(1);
+      if (group.startsWith("+")) return t(`${count} more`, `그 밖에 ${count}가지`);
+      if (group.startsWith("U")) return t(`${count} checks without a result`, `확인하지 못한 점검 ${count}개`);
+      return meanings[group]?.[locale === "ko" ? 0 : 1] ?? group;
+    }),
+  };
+}
+
+function StatusCell({ status, meanings, locale }: { status: InstallationStatus | undefined; meanings: CauseMeanings; locale: "en" | "ko" }) {
+  const t = (en: string, ko: string) => locale === "ko" ? ko : en;
+  const date = (value: string) => new Date(value).toLocaleString(locale);
+  if (!status) return <span class="muted">{t("Not received yet", "아직 받지 않음")}</span>;
+  const read = status.code ? readStatusCode(status.code, meanings, locale) : null;
+  const level = read && [t("Healthy", "정상"), t("Attention", "주의"), t("Problem", "문제")][read.level];
+  return <>
+    {read && <><strong class={`reported-level level-${read.level}`}>{level}</strong> <code>{status.code}</code>
+      {read.causes.length > 0 && <ul class="reported-causes">{read.causes.map(cause => <li key={cause}>{cause}</li>)}</ul>}
+      <small>{t("Received", "받은 시각")} {date(status.code_at)}</small></>}
+    {status.unread_at && <small>{t("Could not be read before the update", "업데이트 전에 읽지 못함")} {date(status.unread_at)}</small>}
+  </>;
 }
 
 export function parseReports(body: unknown, expectedOrigin?: string): ReportsReadback {
@@ -34,7 +81,7 @@ export function parseReports(body: unknown, expectedOrigin?: string): ReportsRea
     || !Array.isArray(body.reports) || body.reports.length > pageSize || !body.reports.every(isReport)) {
     throw new Error("Invalid installation reports response.");
   }
-  return { source_origin: body.source_origin, reports: body.reports, total: body.total };
+  return { source_origin: body.source_origin, reports: body.reports, total: body.total, cause_meanings: meaningsOf(body.cause_meanings) };
 }
 
 /** The page around this list explains 401 and 403, because its other list needs the same sign-in. */
@@ -93,14 +140,17 @@ export function ReportedInstallations({ locale, revision, read }: {
     )}</p>}
     {readback && readback.reports.length > 0 && <div class="request-table" role="region"
       aria-label={t("Installed environments", "설치된 환경")} tabIndex={0}>
-      <table><caption>{t("Unverified: each row is what the installer reported",
-        "미확인: 설치 프로그램이 알린 내용이며 확인된 정보가 아닙니다.")}</caption>
-        <thead><tr>{[t("Environment", "환경"), t("Subscription", "구독"), t("Version", "버전"), t("Region", "리전"),
+      <table><caption>{t("Unverified: each row is what the installer or the installation itself reported",
+        "미확인: 설치 프로그램과 설치된 환경이 스스로 알린 내용이며 확인된 정보가 아닙니다.")}</caption>
+        <thead><tr>{[t("Environment", "환경"), t("Subscription", "구독"), t("Version", "버전"),
+          t("State before the update", "업데이트 전 상태"), t("Region", "리전"),
           t("Last report", "최근 보고"), t("First report", "첫 보고")].map(title => <th scope="col" key={title}>{title}</th>)}</tr></thead>
         <tbody>{readback.reports.map(row => <tr key={row.installation_key}>
           <td><code title={row.installation_key}>{row.installation_key.slice(0, 8)}</code></td>
           <td class="request-subscription">{row.subscription_id}</td>
-          <td>{row.release_version}</td><td>{row.region}</td>
+          <td>{row.release_version}</td>
+          <td class="reported-status"><StatusCell status={row.status} meanings={readback.cause_meanings} locale={locale} /></td>
+          <td>{row.region}</td>
           <td>{date(row.last_reported_at)}<small>{row.operation === "update" ? t("Update", "업데이트") : t("Installation", "설치")}</small></td>
           <td>{date(row.first_reported_at)}</td>
         </tr>)}</tbody>

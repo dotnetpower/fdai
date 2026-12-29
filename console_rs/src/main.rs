@@ -148,6 +148,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     state.db.start_self_observation();
     let db_configured = state.db.is_configured();
     let settings_writes_allowed = state.db.settings_mutations_allowed();
+    fdai_console_v1::domains::settings::spawn_status_code_log(state.clone());
     if db_configured {
         fdai_console_v1::spawn_live_pulse_recorder(state.db.clone());
         fdai_console_v1::resource_index::spawn_warmup(state.db.clone());
