@@ -17612,6 +17612,20 @@ tr.cs-table-row-active > td {
   background: var(--cs-card);
   border-top: 1px solid var(--cs-hairline-soft);
 }
+/* A decision stays above the drawer's own buttons while the details scroll behind it. */
+.fp-dr-foot {
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: calc(100% + 40px);
+  max-width: none;
+  margin: 0 -20px -16px;
+  padding: 12px 20px;
+  background: var(--cs-card);
+  border-top: 1px solid var(--cs-hairline);
+  box-shadow: 0 -6px 14px -10px rgb(0 0 0 / 35%);
+}
 /* Overlay-style scrollbar: 6px, transparent track, thumb only while the body is hovered or focused. */
 .drawer-panel > .drawer-body::-webkit-scrollbar {
   width: 6px;

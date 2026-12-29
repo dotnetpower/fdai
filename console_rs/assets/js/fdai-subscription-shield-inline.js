@@ -1115,6 +1115,54 @@
     host.replaceChildren(figures, card, extraCard, ...(sigs.length ? [fold] : []), make("p", "ops-note", tShield("FDAI는 결과를 알려 주기만 하며, 담당자가 승인하기 전에는 리소스를 바꾸지 않습니다.", "FDAI only reports. It changes no resource before a person approves.")));
   }
 
+  /** The first places to close, for a screen about something else. The whole check has its own screen. */
+  function mountGuardSummary(host) {
+    const parts = window.FdaiParts;
+    const ovData = st.overview?.data || st.overview || {};
+    const title = tShield("구독에서 먼저 막을 곳", "What to close first in the subscriptions");
+    const body = (...nodes) => {
+      const box = document.createElement("div");
+      box.className = "fp-card-body";
+      box.append(...nodes);
+      return box;
+    };
+    const line = (text) => {
+      const p = document.createElement("p");
+      p.className = "ops-note";
+      p.style.marginBottom = "10px";
+      p.textContent = text;
+      return p;
+    };
+    if (ovData.measurement_status !== "measured") {
+      host.replaceChildren(parts.card({ title, body: body(st.loaded
+        ? parts.state("unavailable", { title: tShield("아직 보안을 점검한 결과가 없습니다", "No security check result yet"), text: tShield("문제가 없다는 뜻이 아닙니다.", "This does not mean that nothing is wrong."), onRetry: refreshAll })
+        : parts.loading(3, tShield("구독 보안 점검 결과를 읽는 중", "Reading the subscription security check"))) }));
+      return;
+    }
+    const groups = guardGroups();
+    const shown = groups.slice(0, 3);
+    const places = groups.reduce((n, g) => n + g.items.length, 0);
+    const list = shown.length
+      ? parts.list(shown.map((g) => {
+        const m = guardMark(g);
+        const kind = GUARD_KINDS[g.id];
+        return { badge: parts.badge(m.text, m.tone), title: guardName(g), sub: kind?.why ? pairText(kind.why) : "", end: tShield(`${count(g.items.length)}곳`, `${count(g.items.length)} ${g.items.length === 1 ? "place" : "places"}`), onOpen: (t) => openGuardGroup(g, t) };
+      }))
+      : parts.state("empty", { title: tShield("읽은 범위에서는 막을 곳이 없습니다", "Nothing to close in the part that was read") });
+    const card = parts.card({
+      title,
+      count: places ? tShield(`${count(places)}곳 · ${count(groups.length)}가지`, `${count(places)} places · ${count(groups.length)} kinds`) : "",
+      body: body(line(tShield("위의 승인 요청과는 별개로, FDAI가 구독의 권한과 네트워크를 점검해 찾은 위험입니다.", "Apart from the requests above: risks that FDAI found in the permissions and networks of the subscriptions.")), list),
+    });
+    const all = document.createElement("a");
+    all.className = "cs-btn is-end";
+    all.href = "/operations/vulnerability-risk?view=shield";
+    all.setAttribute("data-action-surface", "navigate");
+    all.textContent = groups.length > shown.length ? tShield(`${count(groups.length)}가지 모두 보기`, `See all ${count(groups.length)}`) : tShield("점검 화면 열기", "Open the check");
+    card.querySelector(".fp-card-head").append(all);
+    host.replaceChildren(card);
+  }
+
   function mountIntoVisiblePanels() {
     ensureStyles();
     const panels = document.querySelectorAll(".panel-view[data-panel-id]");
@@ -1138,6 +1186,12 @@
         host.className = "fp-stack";
         host.setAttribute("aria-label", tShield("구독 보안 점검", "Subscription security check"));
         mountGuardView(host);
+      } else if (pid === "hil-queue" && window.FdaiParts) {
+        host.className = "fp-stack";
+        host.setAttribute("aria-label", tShield("구독 보안 점검", "Subscription security check"));
+        // Without its own screen, the whole check stays here.
+        if (window.fdaiIsPanelDisabled?.("vulnerability-risk")) mountGuardView(host);
+        else mountGuardSummary(host);
       } else {
         host.innerHTML = renderCardHtml();
       }

@@ -385,7 +385,7 @@
         live: ".live-row, .live-line",
         gpu: ".ops-gpu-node.is-selected, .ops-gpu-node",
         incidents: "#incListBody .fp-row.is-active, #incListBody .fp-row",
-        "hil-queue": ".wb-item.is-active, .wb-item",
+        "hil-queue": "#hilListBody tr",
         "code-security": "tr.row-active, #csTableBody tr",
         "vulnerability-risk": "tr.row-active, #vrTableBody tr",
         "configuration-baselines": "tr.row-active, #blTableBody tr",
