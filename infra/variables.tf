@@ -2518,9 +2518,9 @@ variable "mandatory_known_stopped_app_resource_ids" {
 }
 
 variable "mandatory_allowed_egress_domains" {
-  description = "Approved outbound FQDN suffixes for EX-04 Firewall & DNS egress monitoring."
+  description = "Extra outbound addresses that ex-04 leaves alone; a name also covers its subdomains. The installation's own services and the Microsoft platform hosts are added automatically. Do not list a shared suffix such as windows.net, azure.com or azurecr.io, because it also allows storage and services of strangers. Microsoft Graph is listed because FDAI itself calls it."
   type        = list(string)
-  default     = ["azure.com", "microsoft.com", "windows.net"]
+  default     = ["graph.microsoft.com"]
 }
 
 variable "mandatory_allowed_egress_cidrs" {

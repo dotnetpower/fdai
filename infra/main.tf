@@ -3567,7 +3567,7 @@ locals {
     approved_aoai_skus               = var.mandatory_approved_aoai_skus
     approved_slot_names              = var.mandatory_approved_slot_names
     approved_webjobs                 = var.mandatory_approved_webjobs
-    allowed_egress_destinations      = var.mandatory_allowed_egress_domains
+    allowed_egress_destinations      = local.mandatory_allowed_egress_hosts
     allowed_egress_cidrs             = var.mandatory_allowed_egress_cidrs
     azure_internal_ip_cidrs          = var.mandatory_azure_internal_ip_cidrs
     break_glass_accounts             = var.mandatory_break_glass_upns
@@ -3667,7 +3667,7 @@ module "mandatory_scheduled_queries" {
   approved_slot_names            = var.mandatory_approved_slot_names
   allowed_kv_caller_oids         = var.mandatory_allowed_kv_caller_oids
   known_stopped_app_resource_ids = var.mandatory_known_stopped_app_resource_ids
-  allowed_egress_domains         = var.mandatory_allowed_egress_domains
+  allowed_egress_domains         = local.mandatory_allowed_egress_hosts
   allowed_egress_cidrs           = var.mandatory_allowed_egress_cidrs
   azure_internal_ip_cidrs        = var.mandatory_azure_internal_ip_cidrs
   break_glass_upns               = var.mandatory_break_glass_upns

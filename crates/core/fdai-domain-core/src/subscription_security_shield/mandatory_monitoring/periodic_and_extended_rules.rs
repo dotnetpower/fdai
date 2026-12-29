@@ -351,7 +351,7 @@ fn is_audit_failure(result_status: &str) -> bool {
 }
 
 /// Microsoft services that every Azure workload calls: sign-in, resource management, the public image
-/// registry, log queries, and the platform's own agents. One host serves all customers, so nobody can
+/// registry, package and price lists, log queries, and the platform's own agents. One host serves all customers, so nobody can
 /// keep data of their own there. Hosts that can belong to a customer (storage, apps, Microsoft Graph,
 /// Application Insights) stay out on purpose. The same list is in the `ex-04` query in Terraform.
 pub(crate) const MICROSOFT_PLATFORM_HOSTS: &[&str] = &[
@@ -361,6 +361,12 @@ pub(crate) const MICROSOFT_PLATFORM_HOSTS: &[&str] = &[
     "sts.windows.net",
     "management.azure.com",
     "mcr.microsoft.com",
+    "prices.azure.com",
+    "learn.microsoft.com",
+    "api.msrc.microsoft.com",
+    "packages.microsoft.com",
+    "packages.aks.azure.com",
+    "identity.azure.net",
     "api.loganalytics.io",
     "prod.warm.ingest.monitor.core.windows.net",
     "gcs.prod.monitoring.core.windows.net",
