@@ -109,10 +109,16 @@ therefore sends the text of that panel with the question
 
 #### Looking into Azure for one question
 
-The stored records answer how many, which, and in which state. They don't answer why something fails, whether a
-port can be reached, or how to roll back. For such a question the evidence plan sets `live`, and the Console looks
-into Azure step by step (`console_rs/src/domains/chat/azure_investigation.rs`). It also does so when a stored state
-is more than 30 minutes old, a stored metric is more than two hours old, or a stored lookup failed.
+The ontology instance comes first. FDAI collects resources, settings, relations, changes, and measurements all the
+time, so whatever the stored records hold is answered from them, together with the time of their observation. Neither
+the age of a record nor a word such as "now" starts a look into Azure.
+
+Only what the stored records can't answer is read live, such as the text of log lines, whether a port can be reached,
+quota, backups, or the end date of a certificate. Then the evidence plan sets `live`, and the Console looks into Azure
+step by step (`console_rs/src/domains/chat/azure_investigation.rs`). It also does so when the record that carries the
+answer couldn't be read, names a resource that isn't in the ontology, or was never measured. Before every other answer from
+stored records, a fast model checks whether they hold the asked fact at all, such as cost by resource group when only
+cost by service is recorded. If they don't, the look starts. In the first step the model sees the stored records. When they answer the question after all, it reads nothing.
 
 1. `POST /chat/next-reads` on the Operator service asks the model for the next reads. The model sees the question,
    the records, and the results so far. It writes no answer in this step.
@@ -121,7 +127,8 @@ is more than 30 minutes old, a stored metric is more than two hours old, or a st
    reading requests, and never the content of a secret.
 3. The results go back to step 1. The look ends when the question is settled, after six steps, or when no new step
    may start after 75 seconds. The operator sees each step while it runs.
-4. One more call to the same route with `judge` weighs all results as a whole. It proposes no read and names the points
+4. Unless the question asks only for a value or a list, one more call to the same route with `judge` weighs all
+   results as a whole. It proposes no read and names the points
    that the answer has to make: the verdict, each finding with a judgement, the likely cause, and what to do.
 5. The answer model gets the results as records, with these points, what failed, and what was left out. The same check
    as for every other answer follows. When the model writes nothing for 60 seconds, it is asked once more.
@@ -134,6 +141,8 @@ the Console says that it didn't find the target.
 | `graph` | One query of Azure Resource Graph |
 | `get` | One read of Azure Resource Manager, such as revisions or quotas |
 | `metrics`, `activity`, `cost`, `logs` | Ranked measurements, who did what, sums of costs, grouped log lines |
+| `query` | One KQL query of the model in one Log Analytics workspace or Application Insights resource, or the tables that hold data there |
+| `diagnose` | The checks that Azure itself runs on one container app, App Service, Functions, AKS, or API Management resource, the worst finding first |
 | `health`, `access`, `expiry`, `unused`, `networks`, `group` | Fixed looks where one free query gave wrong or partial answers |
 
 `metrics` can read every observed resource of one type and rank them all. `cost` can compare this month with the same
@@ -147,8 +156,13 @@ Azure runs only five log queries of one identity at a time, and a query over man
 read asks groups of eight workspaces, at most four groups at a time, and the regular log collection uses at most three.
 A read that found the log service busy can be repeated in a later step.
 
-Sums, ranks, overlaps, and free address ranges are computed in code and not by the model. Free log queries are not
-possible. A failed read comes back with the part of the error that says what to correct, so the next step can correct
+A free log query goes to exactly one observed place, for at most 30 days, and gives at most 300 rows. Fixed code
+(`log_query.rs` in `fdai-domain-core`) refuses functions that reach another workspace or an outside address, and
+tables about sign-ins, mail, and accounts of people. Secrets in the lines are hidden. For a container app, Core looks up
+the workspace of its environment. `diagnose` needs only the Reader role, like the other reads.
+
+Sums, ranks, overlaps, and free address ranges are computed in code and not by the model. In a free log query, the
+query itself counts and ranks. A failed read comes back with the part of the error that says what to correct, so the next step can correct
 it. One question of this kind takes about 15 to 120 seconds and 14,000 to 135,000 model tokens. All of them count
 toward `hourly_token_cap` in [`llm-guardrails-policy.json`](../../../config/llm-guardrails-policy.json).
 

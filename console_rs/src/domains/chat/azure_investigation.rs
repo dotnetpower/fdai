@@ -7,14 +7,13 @@ use super::planned_evidence::{asked_in_english, post_to_operator, records_step, 
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::conversation_grounding::azure_reads::MAX_STEPS;
+use fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup;
 
 pub(super) const SOURCE: &str = "azure";
-/// The inventory is read every few minutes. After this time something is wrong with it.
-const STALE_AFTER_SECS: i64 = 1800;
-/// Measured values stay true for their time, so old ones are kept. They only say that newer ones are missing.
-const METRIC_STALE_AFTER_SECS: i64 = 7200;
 /// No new step starts after this time. A step takes 5 to 20 seconds.
 const LAST_START: Duration = Duration::from_secs(75);
+/// What the model sees of one stored record. It has to see that the record answers the question.
+const RECORD_CHARS: usize = 7_000;
 /// What the model sees of all results when it proposes the next step.
 const RESULTS_CHARS: usize = 28_000;
 const RESULT_CHARS: usize = 7_000;
@@ -26,8 +25,8 @@ const JUDGE_DEADLINE: Duration = Duration::from_secs(60);
 /// How an answer is written that rests on a look into Azure. It widens the rules for records.
 pub(super) const RULES: &str = "\
 [HOW TO ANSWER AFTER A LOOK INTO AZURE]\n\
-Azure was read live for this question, so work like the most experienced engineer of the team: judge, do not only report. These rules go before every general rule about length and style: here a full answer is wanted, not three to five points.\n\
-- A live read is newer than the stored records. Where they differ, only the live read is right: do not mention the old value.\n\
+FDAI answered from its stored records first and read Azure live only for what they do not hold. Work like the most experienced engineer of the team: judge, do not only report. These rules go before every general rule about length and style: here a full answer is wanted, not three to five points.\n\
+- A live read is newer than the stored records. Where they differ, only the live read is right: do not mention the old value. Everything else comes from the stored records, and the answer says once when they were observed.\n\
 - Only when the operator asks for one fact or says that it shall be short, answer in a few lines. A summary of errors, changes or a period is no short answer: it needs the likely cause of the largest items and what to do.\n\
 - The first sentence is the conclusion: yes or no, the number, the cause, or that the claim of the question is not true. When the question states a symptom, such as slow, down or expensive, say first whether the measurements show it, and judge the size of the values: 40 ms is not slow. When the cause is not proven, say what is ruled out and which cause is the most likely one.\n\
 - What a complete read does not list does not exist: say so plainly. A VM that is missing from all protected items has no backup. Only a read that says it is not complete leaves a doubt.\n\
@@ -70,28 +69,32 @@ Use only commands and options that you are sure of. A command that fails is wors
 - az monitor activity-log list returns only 50 events unless --max-events says more.\n\
 - Infrastructure encryption of a storage account can only be set when it is created. az role assignment list takes --all or --scope, not both. vCPU of Spot VMs count in their own quota for all families together.\n";
 
-fn older_than(record: &LookupResult, secs: i64) -> bool {
-    let now = parse_iso_utc_to_unix_secs(&now_utc_iso()).unwrap_or(0);
-    parse_iso_utc_to_unix_secs(&record.observed_at).is_some_and(|seen| now - seen > secs)
-}
-
-fn is_old_state(record: &LookupResult) -> bool {
-    matches!(record.source.as_str(), "resource" | "health" | "change") && older_than(record, STALE_AFTER_SECS)
-}
-
-/// Whether a lookup about Azure gave nothing that can be used: the stored state of resources is too old, or the lookup failed.
-pub(super) fn is_stale(results: &[LookupResult]) -> bool {
-    results.iter().any(|r| is_old_state(r) || is_unread(r) || (r.source == "metric" && older_than(r, METRIC_STALE_AFTER_SECS)))
+/// The kinds of records that come from Azure, so Azure can fill in what they do not hold.
+pub(super) fn is_from_azure(source: &str) -> bool {
+    matches!(source, "resource" | "relation" | "change" | "metric" | "log" | "health" | "cost")
 }
 
 fn is_unread(record: &LookupResult) -> bool {
-    record.total.is_none() && !record.before_records && matches!(record.source.as_str(), "resource" | "change" | "metric" | "log" | "health" | "cost")
+    record.total.is_none() && !record.before_records && is_from_azure(&record.source)
 }
 
-/// Azure was read again, so the old state must not reach the answer: it was mixed with the new one.
-fn drop_old_state(results: &mut Vec<LookupResult>) {
+/// Whether a stored record leaves its lookup without an answer: it could not be read, the named resource
+/// is not in the ontology, or the value or setting was never collected. The age of a record is no reason: the
+/// answer says when it was observed.
+pub(super) fn leaves_open(lookup: &EvidenceLookup, record: &LookupResult) -> bool {
+    let never_seen = record.total == Some(0)
+        && match record.source.as_str() {
+            "resource" => !lookup.names.is_empty(),
+            "metric" => record.observed_at.is_empty(),
+            _ => false,
+        };
+    record.source == lookup.source && (is_unread(record) || never_seen || record.settings_unheld)
+}
+
+/// What was read live after all stands for the stored record that could not be read.
+fn drop_unread(results: &mut Vec<LookupResult>) {
     if results.iter().any(|r| r.source == SOURCE) {
-        results.retain(|r| !is_old_state(r) && !is_unread(r));
+        results.retain(|r| !is_unread(r));
     }
 }
 
@@ -196,7 +199,7 @@ fn within_limit(results: &[String]) -> String {
     kept.concat()
 }
 
-fn add_usage(sum: &mut Option<Value>, more: &Value) {
+pub(super) fn add_usage(sum: &mut Option<Value>, more: &Value) {
     let Some(more) = more.as_object() else { return };
     let sum = sum.get_or_insert_with(|| json!({}));
     for (key, value) in more {
@@ -205,7 +208,9 @@ fn add_usage(sum: &mut Option<Value>, more: &Value) {
     }
 }
 
-/// Reads until the model has what it needs, or the time is over. A look that could not start says so.
+/// Reads until the model has what it needs, or the time is over. The first step sees the stored records and
+/// reads nothing when they answer the question. A look that could not start says so. Returns whether the
+/// question asks only for what the records show directly.
 async fn investigate(
     state: &AppState,
     auth: &SafeAuthHeaders,
@@ -214,27 +219,27 @@ async fn investigate(
     planned: &mut PlannedEvidence,
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
     english: bool,
-) {
+) -> bool {
     let started = Instant::now();
     let opened = ask_core(state, auth, "/internal/azure/read", &json!({"reads": []})).await;
     let Some(scope) = opened.map(|answer| answer["scope"].clone()).filter(|scope| scope.as_array().is_some_and(|s| !s.is_empty())) else {
         planned.gaps.push(String::from("Azure could not be read live just now, so only the stored records below were used"));
-        return;
+        return false;
     };
     // What the database already said saves reads.
-    let records = planned.results.iter().map(|r| r.evidence(1500)).collect::<Vec<_>>().join("\n");
-    let stale = is_stale(&planned.results);
+    let records = planned.results.iter().map(|r| r.evidence(RECORD_CHARS)).collect::<Vec<_>>().join("\n");
     let mut results: Vec<String> = Vec::new();
     let mut asked: Vec<Value> = Vec::new();
     let mut failed: Vec<(Value, String)> = Vec::new();
     let mut read_at = String::new();
+    let mut fact = false;
     for step in 1..=MAX_STEPS {
         if started.elapsed() > LAST_START {
             planned.gaps.push(String::from("the look into Azure ended because of its time limit"));
             break;
         }
         let ask = json!({
-            "question": question, "history": history, "records": known_records(&records, stale, read_at.is_empty()), "results": within_limit(&results), "scope": scope,
+            "question": question, "history": history, "records": records, "results": within_limit(&results), "scope": scope,
             "now": now_utc_iso(), "steps_left": MAX_STEPS - step,
         });
         let next = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, PROPOSAL_DEADLINE).await;
@@ -261,6 +266,7 @@ async fn investigate(
                 continue;
             }
             planned.points = points_of(&next);
+            fact = next["fact"] == true && !planned.points.is_empty();
             planned.gaps.extend(next["gaps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
             break;
         }
@@ -282,6 +288,7 @@ async fn investigate(
                 planned.results.push(record_of(found, &read_at));
             } else {
                 let why = text(found, "error");
+                eprintln!("chat evidence: a live read of kind {} failed: {}", text(read, "kind"), why.chars().take(200).collect::<String>().replace(['\n', '\r'], " "));
                 if why.contains("in time") {
                     // A busy service often answers the second time.
                     asked.retain(|before| *before != plain);
@@ -296,14 +303,14 @@ async fn investigate(
             let _ = tx.send(make_sse_event("trajectory", &so_far)).await;
         }
     }
-    // One fact needs no judge. Everything else is weighed once as a whole before the answer is written.
-    if !read_at.is_empty() && (results.len() > 1 || planned.points.len() != 1) {
+    // A fact that the results show directly needs no judge. Everything else is weighed once as a whole before the answer is written.
+    if !read_at.is_empty() && !fact && (results.len() > 1 || planned.points.len() != 1) {
         if let Some(tx) = progress {
             let label = if english { "Weighing what was found" } else { "찾은 내용을 종합해 판단하는 중" };
             let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;
         }
         let ask = json!({
-            "question": question, "history": history, "records": known_records(&records, stale, false), "results": within_limit(&results), "scope": scope,
+            "question": question, "history": history, "records": records, "results": within_limit(&results), "scope": scope,
             "now": now_utc_iso(), "judge": true,
         });
         if let Some(last) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, JUDGE_DEADLINE).await {
@@ -318,6 +325,7 @@ async fn investigate(
     if !read_at.is_empty() {
         planned.results.push(places_of(&scope, &read_at, english));
     }
+    fact
 }
 
 fn points_of(next: &Value) -> Vec<String> {
@@ -328,12 +336,6 @@ fn without_title(read: &Value) -> Value {
     let mut plain = read.clone();
     plain.as_object_mut().map(|fields| fields.remove("title"));
     plain
-}
-
-/// Said again after the state was read, the reminder made the model read the same thing in every step.
-fn known_records(records: &str, stale: bool, nothing_read: bool) -> String {
-    let reminder = if stale && nothing_read { "A stored record below is old or could not be read. Read what the question needs from Azure itself.\n" } else { "" };
-    format!("{reminder}{records}")
 }
 
 /// The subscriptions that were read. An answer that names one of them, in a command or a table, names something real.
@@ -359,8 +361,13 @@ pub(super) async fn look(
     planned: &mut PlannedEvidence,
     progress: Option<&tokio::sync::mpsc::Sender<Event>>,
 ) {
-    investigate(state, auth, &req.raw_prompt, history, planned, progress, asked_in_english(req)).await;
-    drop_old_state(&mut planned.results);
+    let fact = investigate(state, auth, &req.raw_prompt, history, planned, progress, asked_in_english(req)).await;
+    drop_unread(&mut planned.results);
+    if fact && !planned.has_azure() {
+        // The stored records hold it, so this is a short answer like any other one from them.
+        planned.plan.live = false;
+        planned.points.clear();
+    }
 }
 
 /// What was not read, for the prompt of the answer.
@@ -406,31 +413,36 @@ mod tests {
     }
 
     #[test]
-    fn an_old_state_of_resources_is_read_again() {
-        let seen = |source: &str, at: &str| vec![LookupResult { source: source.into(), total: Some(1), observed_at: at.into(), ..LookupResult::default() }];
-        assert!(is_stale(&seen("resource", "2026-12-01T00:00:00Z")));
-        assert!(!is_stale(&seen("resource", &now_utc_iso())) && !is_stale(&seen("audit", "2026-12-01T00:00:00Z")) && !is_stale(&seen("resource", "")));
-        // A log that could not be read is looked up in Azure. A period before the first record stays unknown.
-        let unread = |before_records: bool| [LookupResult { source: "log".into(), before_records, ..LookupResult::default() }];
-        assert!(is_stale(&seen("metric", "2026-12-01T00:00:00Z")) && !is_stale(&seen("metric", &now_utc_iso())));
-        assert!(is_stale(&unread(false)) && !is_stale(&unread(true)));
+    fn only_a_record_that_answers_nothing_leaves_a_lookup_open() {
+        let lookup = |source: &str, name: &str| EvidenceLookup {
+            source: source.into(), names: if name.is_empty() { Vec::new() } else { vec![name.into()] }, ..EvidenceLookup::default()
+        };
+        let seen = |source: &str, total: Option<i64>, at: &str| LookupResult { source: source.into(), total, observed_at: at.into(), ..LookupResult::default() };
+        // An old record still answers. So does a measured zero.
+        assert!(!leaves_open(&lookup("resource", "vm-a"), &seen("resource", Some(1), "2026-12-01T00:00:00Z")));
+        assert!(!leaves_open(&lookup("resource", ""), &seen("resource", Some(0), "2026-12-01T00:00:00Z")));
+        assert!(leaves_open(&lookup("resource", ""), &LookupResult { settings_unheld: true, ..seen("resource", Some(3), "") }));
+        assert!(!leaves_open(&lookup("audit", ""), &seen("audit", None, "")));
+        // Nothing was collected, or the read failed.
+        assert!(leaves_open(&lookup("resource", "vm-a"), &seen("resource", Some(0), "")));
+        assert!(leaves_open(&lookup("metric", "vm-a"), &seen("metric", Some(0), "")) && leaves_open(&lookup("log", ""), &seen("log", None, "")));
+        assert!(!leaves_open(&lookup("log", ""), &LookupResult { before_records: true, ..seen("log", None, "") }));
     }
 
     #[test]
-    fn an_old_state_leaves_when_azure_was_read() {
-        let old = LookupResult { source: "resource".into(), observed_at: "2026-12-01T00:00:00Z".into(), ..LookupResult::default() };
-        let mut only_old = vec![old.clone()];
-        drop_old_state(&mut only_old);
-        assert_eq!(only_old.len(), 1);
-        let mut both = vec![old, LookupResult { source: SOURCE.into(), ..LookupResult::default() }];
-        drop_old_state(&mut both);
-        assert_eq!((both.len(), both[0].source.as_str()), (1, SOURCE));
+    fn a_live_read_replaces_only_what_could_not_be_read() {
+        let old = LookupResult { source: "resource".into(), total: Some(1), observed_at: "2026-12-01T00:00:00Z".into(), ..LookupResult::default() };
+        let unread = LookupResult { source: "log".into(), ..LookupResult::default() };
+        let mut stored = vec![old.clone(), unread.clone()];
+        drop_unread(&mut stored);
+        assert_eq!(stored.len(), 2);
+        stored.push(LookupResult { source: SOURCE.into(), ..LookupResult::default() });
+        drop_unread(&mut stored);
+        assert_eq!(stored.iter().map(|r| r.source.as_str()).collect::<Vec<_>>(), ["resource", SOURCE]);
     }
 
     #[test]
-    fn the_reminder_of_an_old_state_ends_with_the_first_read() {
-        assert!(known_records("r", true, true).ends_with("itself.\nr"));
-        assert_eq!((known_records("r", true, false), known_records("r", false, true)), (String::from("r"), String::from("r")));
+    fn the_places_that_were_read_are_named() {
         let places = places_of(&json!([{"name": "prod", "subscription": "0000-1"}]), "2026-12-28T17:00:00Z", false);
         assert_eq!((places.total, places.lines), (Some(1), vec![String::from("subscription prod | id 0000-1")]));
     }

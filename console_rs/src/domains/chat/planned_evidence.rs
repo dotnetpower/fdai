@@ -19,6 +19,10 @@ use fdai_domain_core::conversation_grounding::{candidate_identifiers, V_CLAIM_RU
 const PLAN_DEADLINE: Duration = Duration::from_millis(7000);
 /// Text of all records together. The operator service cuts the evidence at 80,000 characters.
 const RECORDS_CHARS: usize = 16_000;
+/// A list with the asked settings of each resource, such as all rules of all network security groups.
+const RECORDS_CHARS_WITH_SETTINGS: usize = 24_000;
+/// A check of one or two seconds. A busy service must not hold up an answer that needs nothing else.
+const GATE_DEADLINE: Duration = Duration::from_secs(6);
 /// The same after a look into the live Azure. The operator service takes 80,000 characters of evidence.
 const RECORDS_CHARS_WITH_AZURE: usize = 60_000;
 /// The same with an attached document, and what the document can take of it.
@@ -175,16 +179,31 @@ fn reads_nothing(plan: &EvidencePlan) -> bool {
     plan.intent == "answer" && plan.lookups.is_empty() && !plan.live && plan.clarify.is_empty()
 }
 
-/// Whether old or unread records have to be read again from Azure, which takes a minute or more. A
-/// question about an opened item has its facts on the screen, so there only the main record counts.
-fn needs_a_look(planned: &PlannedEvidence, from_item: bool) -> bool {
-    match planned.plan.lookups.first() {
-        Some(main) if from_item => {
-            let main: Vec<LookupResult> = planned.results.iter().filter(|r| r.source == main.source).cloned().collect();
-            azure_investigation::is_stale(&main)
-        }
-        _ => azure_investigation::is_stale(&planned.results),
+/// Whether Azure has to be read because the stored records cannot answer, which takes a minute or more.
+/// The first lookup carries the answer. The others only add to it.
+fn needs_a_look(planned: &PlannedEvidence) -> bool {
+    planned.plan.lookups.first().is_some_and(|main| planned.results.iter().any(|record| azure_investigation::leaves_open(main, record)))
+}
+
+/// Whether the plan expects that the stored records answer and Azure could know more than they do.
+fn may_lack_something(plan: &EvidencePlan) -> bool {
+    !plan.live && plan.intent == "answer" && plan.clarify.is_empty()
+        && plan.lookups.iter().any(|l| azure_investigation::is_from_azure(&l.source) || matches!(l.source.as_str(), "alert" | "incident" | "finding"))
+}
+
+/// Asks a fast model whether the records hold what the question asks for. Without a reply they are taken
+/// as they are, because the answer itself says what it does not know.
+async fn records_lack_the_answer(state: &AppState, auth: &SafeAuthHeaders, req: &ParsedStreamRequest, turns: &str, planned: &mut PlannedEvidence) -> bool {
+    planned.results.iter_mut().for_each(make_safe);
+    let mut records = record_texts(planned).join("\n");
+    if let Some(mut screen) = req.screen_text.record(&planned.plan) {
+        make_safe(&mut screen);
+        records.push_str(&screen.lines.join("\n"));
     }
+    let ask = json!({ "gate": true, "question": &req.raw_prompt, "history": turns, "records": records, "now": now_utc_iso() });
+    let Some(reply) = post_to_operator(&state.upstream, auth, "/chat/next-reads", &ask, GATE_DEADLINE).await else { return false };
+    azure_investigation::add_usage(&mut planned.usage, &reply["usage"]);
+    reply["available"] == true && reply["holds"] == false
 }
 
 /// Plan the question and read its records. `None` when no plan could be made.
@@ -272,7 +291,7 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
-    if needs_a_look(&planned, req.screen_text.is_item()) {
+    if needs_a_look(&planned) || (may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
         planned.plan.live = true;
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
@@ -517,6 +536,8 @@ pub(super) fn record_texts(planned: &PlannedEvidence) -> Vec<String> {
         RECORDS_CHARS_WITH_AZURE
     } else if planned.has_document() {
         RECORDS_CHARS_WITH_DOCUMENT
+    } else if planned.plan.lookups.iter().any(|l| !l.settings.is_empty()) {
+        RECORDS_CHARS_WITH_SETTINGS
     } else {
         RECORDS_CHARS
     };
@@ -1072,19 +1093,19 @@ mod tests {
     }
 
     #[test]
-    fn an_opened_item_waits_for_azure_only_when_its_main_record_is_old() {
-        let record = |source: &str, observed_at: &str| LookupResult {
-            source: source.into(), total: Some(1), observed_at: observed_at.into(), ..LookupResult::default()
+    fn azure_is_read_only_when_the_main_record_leaves_the_question_open() {
+        let record = |source: &str, total: Option<i64>| LookupResult {
+            source: source.into(), total, observed_at: "2026-01-01T00:00:00Z".into(), ..LookupResult::default()
         };
         let lookup = |source: &str| EvidenceLookup { source: source.into(), ..EvidenceLookup::default() };
         let mut planned = PlannedEvidence::unread();
         assert!(reads_nothing(&EvidencePlan { intent: "answer".into(), ..EvidencePlan::default() }));
-        planned.plan.lookups = vec![lookup("alert"), lookup("change")];
+        planned.plan.lookups = vec![lookup("resource"), lookup("log")];
         assert!(!reads_nothing(&planned.plan));
-        planned.results = vec![record("alert", ""), record("change", "2026-01-01T00:00:00Z")];
-        assert!(!needs_a_look(&planned, true) && needs_a_look(&planned, false));
+        planned.results = vec![record("resource", Some(1)), record("log", None)];
+        assert!(!needs_a_look(&planned), "an old record answers, and the log only adds to it");
         planned.plan.lookups.reverse();
-        assert!(needs_a_look(&planned, true));
+        assert!(needs_a_look(&planned));
     }
 
     #[test]

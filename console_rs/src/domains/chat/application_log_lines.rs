@@ -71,12 +71,15 @@ fn describe(record: &mut LookupResult, answer: &Value) {
     }
     let groups = answer["groups"].as_array().map(Vec::as_slice).unwrap_or_default();
     let total = number(&answer["total"]);
-    record.total = i64::try_from(total).ok();
+    // Nothing in a part of the places says nothing about the others.
+    record.total = if total == 0 && unread > 0 { None } else { i64::try_from(total).ok() };
     record.lines.clear();
     if unread > 0 {
         record.lines.push(format!("{unread} of {} log workspaces could not be read, so there can be more lines than these.", read + unread));
     }
-    if total == 0 {
+    if total == 0 && unread > 0 {
+        record.lines.push(String::from("No line with an error was found in the others. This is not zero: say how many were not read, and never that there are no errors."));
+    } else if total == 0 {
         record.lines.push(String::from("No line with an error was found in the log tables that were read. An application that sends no log to a workspace is not covered."));
     } else {
         record.lines.push(String::from("Equal lines are counted together. The words are those of the application, not a confirmed cause."));
@@ -109,6 +112,10 @@ mod tests {
         let mut record = LookupResult { lines: vec![String::from(NOT_READ)], ..LookupResult::default() };
         describe(&mut record, &json!({"workspaces_read": 0, "workspaces_unread": 3, "total": 0, "groups": []}));
         assert_eq!((record.total, record.lines[0].as_str()), (None, NOT_READ));
+        describe(&mut record, &json!({"workspaces_read": 3, "workspaces_unread": 8, "total": 0, "groups": []}));
+        assert_eq!(record.total, None, "nothing in 3 of 11 places is no zero");
+        describe(&mut record, &json!({"workspaces_read": 3, "workspaces_unread": 0, "total": 0, "groups": []}));
+        assert_eq!(record.total, Some(0));
 
         describe(&mut record, &json!({"workspaces_read": 2, "workspaces_unread": 1, "total": 9, "groups": [
             {"table": "ContainerLogV2", "source": "pod-a", "count": 7, "first": "2026-12-28T01:00:00Z", "last": "2026-12-28T02:00:00Z", "example": "error: refused"}

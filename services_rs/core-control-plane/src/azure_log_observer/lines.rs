@@ -267,6 +267,21 @@ pub(crate) async fn read_for_question(what: &str, names: Vec<String>, from: Stri
     read_lines(STATE.get_or_init(AzureLogObserverState::from_env), &asked, DEADLINE_OF_A_LOOK).await.map_err(|(_, code)| code)
 }
 
+/// A query that was checked before (`checked_read`), in one workspace or one Application Insights resource.
+/// `resource` is its full id.
+///
+/// # Errors
+/// Says in the words of Azure what was wrong.
+pub(crate) async fn query_one(resource: &str, query: &str, from: &str, to: &str) -> Result<Value, String> {
+    static STATE: std::sync::OnceLock<AzureLogObserverState> = std::sync::OnceLock::new();
+    let state = STATE.get_or_init(AzureLogObserverState::from_env);
+    let token = AzureLogObserverState::acquire_cached_token(&state.log_token_cache, LOG_ANALYTICS_SCOPE, false);
+    let token = token.await.map_err(|_| String::from("Azure gave no access to the logs"))?;
+    let body = json!({ "query": query, "timespan": format!("{from}/{to}") }).to_string();
+    let _turn = QUERIES.acquire().await.map_err(|_| String::from("the logs are closed"))?;
+    http_json_request(Method::POST, &format!("{LOG_ANALYTICS_BASE_URL}/v1{resource}/query"), &token, Some(body)).await
+}
+
 async fn read_lines(state: &AzureLogObserverState, asked: &LinesRequest, deadline: Duration) -> Result<Value, (StatusCode, &'static str)> {
     if !asked.is_valid() {
         return Err((StatusCode::BAD_REQUEST, "invalid_log_line_request"));
