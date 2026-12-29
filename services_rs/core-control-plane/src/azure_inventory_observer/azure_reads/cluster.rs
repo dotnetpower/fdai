@@ -535,10 +535,14 @@ mod tests {
     }
 
     /// Against a real cluster: `FDAI_TEST_CLUSTER` is the folder with `origin`, `ca` and `token`.
+    /// The database job of the CI runs every ignored test, so without that folder this one only says so.
     #[tokio::test]
     #[ignore = "needs a test cluster"]
     async fn a_real_cluster_is_read() -> Result<(), String> {
-        let folder = std::env::var("FDAI_TEST_CLUSTER").map_err(|e| e.to_string())?;
+        let Ok(folder) = std::env::var("FDAI_TEST_CLUSTER") else {
+            println!("not checked: FDAI_TEST_CLUSTER is not set");
+            return Ok(());
+        };
         let file = |name: &str| std::fs::read(format!("{folder}/{name}")).map_err(|e| e.to_string());
         let text = |name: &str| file(name).map(|raw| String::from_utf8_lossy(&raw).trim().to_string());
         let api = ClusterApi::from_outside(text("origin")?, &file("ca")?, text("token")?)?;

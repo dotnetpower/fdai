@@ -868,8 +868,8 @@
     }],
     [/^경고 · 결손 (\d[\d,]*)건$/, function (_m, n) { return "Alert · " + n + " gaps"; }],
     [/^검증 시각 (.+) \(KST\) · 결손 (\d[\d,]*)건$/, function (_m, ts, n) { return "Verified at " + ts + " (KST) · " + n + " gaps"; }],
-    [/^실시간 동기화 중 · 누적 감사 (\d[\d,]*)건 · 응답 (\d+)ms$/, function (_m, n, ms) {
-      return "Live Sync · " + n + " cumulative audits · " + ms + "ms";
+    [/^실시간 동기화 중 · 누적 감사 (-|\d[\d,]*건)(?: · 응답 (\d+)ms)? · ([^·]+) · (.+)$/, function (_m, n, ms, checked, note) {
+      return "Live Sync · " + n.replace("건", "") + " cumulative audits" + (ms ? " · " + ms + "ms" : "") + " · " + subTr(checked) + " · " + subTr(note);
     }],
     [/^실시간 동기화 · 신규 감사 기록 \+(\d[\d,]*)건 자동 반영됨$/, function (_m, n) {
       return "Live Sync · +" + n + " new audit records auto-applied";
