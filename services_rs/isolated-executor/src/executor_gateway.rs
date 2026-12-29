@@ -13,7 +13,7 @@
 
 use fdai_agents::change::{self, Change, APPROVAL_LASTS_S, EXECUTABLE_ACTIONS, RESTARTED};
 use fdai_agents::judge::can_roll_back;
-use fdai_agents::python_task::{self, PythonTask};
+use fdai_agents::python_task::PythonTask;
 use fdai_agents::safeguard::{
     ImpactScope, StopCondition, DRILL_ACTION as DRILL, UNDO_NOT_TESTED, UNDO_PROOF_LASTS_S,
     VALUE_CHANGED,

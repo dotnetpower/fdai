@@ -150,7 +150,7 @@ pub(super) fn cluster_lines(apps: &Value) -> Vec<Said> {
         said(format!("앱 `{name}`의 복제본은 지금 {copies}개입니다."), format!("The app `{name}` is told to have {copies} replicas now."))
     }).collect();
     if list(&apps["found"]).is_empty() {
-        out.push(said(format!("AKS 클러스터에서 앱 `{asked}`을 찾지 못했습니다."), format!("No AKS cluster that could be read has an app `{asked}`.")));
+        out.push(said(format!("AKS 클러스터에서 이름이 `{asked}`인 앱을 찾지 못했습니다."), format!("No AKS cluster that could be read has an app `{asked}`.")));
     }
     if list(&apps["clusters"]).is_empty() {
         out.push(said("인벤토리에 AKS 클러스터가 없습니다.", "The inventory holds no AKS cluster."));
@@ -163,7 +163,7 @@ pub(super) fn cluster_lines(apps: &Value) -> Vec<Said> {
             "the_cluster_has_no_entra_sign_in" => ("Entra 로그인을 쓰지 않는 클러스터라서 FDAI가 들어가지 않습니다", "it has no Entra sign-in, so FDAI does not enter it"),
             other => (other, other),
         };
-        out.push(said(format!("클러스터 `{name}`은 확인하지 못했습니다: {ko}."), format!("The cluster `{name}` could not be checked: {en}.")));
+        out.push(said(format!("`{name}` 클러스터는 확인하지 못했습니다: {ko}."), format!("The cluster `{name}` could not be checked: {en}.")));
     }
     out
 }

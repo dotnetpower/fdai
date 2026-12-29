@@ -307,7 +307,9 @@ pub(super) async fn plan_and_read(
         }
     }
     // The clusters were asked for the app of an order just now, so there is nothing left to look for.
-    if planned.plan.intent == "change_resource" && !change_judgment::apps_found(judged.as_ref()).is_empty() {
+    let clusters_read = judged.as_ref().is_some_and(|j| j["apps"].is_object());
+    let of_app = !planned.plan.order.app.is_empty() || !change_judgment::apps_found(judged.as_ref()).is_empty();
+    if planned.plan.intent == "change_resource" && clusters_read && of_app {
         planned.plan.live = false;
     } else if needs_a_look(&planned) || (may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
         planned.plan.live = true;

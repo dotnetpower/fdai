@@ -1,7 +1,7 @@
 //! Restarts an app in an AKS cluster and changes how many copies of it run. Nothing else in a cluster is
 //! read or written, and no secret ever is.
 
-use super::{Azure, ProviderError, Seen, ARM, CALL_TIMEOUT, MAX_ANSWER_BYTES};
+use super::{Azure, ProviderError, Seen, CALL_TIMEOUT, MAX_ANSWER_BYTES};
 use fdai_agents::change::Change;
 use fdai_agents::workload::{self, Workload, RESTART_NOTE};
 use fdai_http_runtime::aks_access::{access_of, why_closed, ACCESS_FILE, AUDIENCE, CLUSTER};
@@ -72,7 +72,7 @@ impl Azure {
             self.bearer_for(AUDIENCE),
         );
         #[cfg(test)]
-        if self.base != ARM {
+        if self.base != super::ARM {
             file?;
             let wait = std::time::Duration::from_secs(3);
             let client = fdai_http_runtime::build_service_http_client(wait, 1, wait);
@@ -114,5 +114,56 @@ impl Azure {
         };
         let cluster = self.cluster(app.cluster).await?;
         cluster.call(Method::PATCH, &app.path(), &body).await.map(|_| ())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::expect_used)]
+mod tests {
+    use super::*;
+    use fdai_agents::{change, permission};
+    use std::time::Duration;
+
+    /// Waits until the cluster has worked through the last change, and gives what the app shows then.
+    async fn settled(azure: &Azure, app: &str, change: &Change) -> Value {
+        for _ in 0..40 {
+            let seen = azure.read(app, change).await.expect("read");
+            if seen.settled {
+                return seen.value;
+            }
+            tokio::time::sleep(Duration::from_secs(3)).await;
+        }
+        Value::Null
+    }
+
+    #[tokio::test]
+    #[ignore = "needs a managed identity and FDAI_VALIDATION_AKS_APP, the Azure path of an app with two copies"]
+    async fn a_real_app_restarts_once_and_gets_its_copies_back() {
+        let app = std::env::var("FDAI_VALIDATION_AKS_APP").expect("an app");
+        let id = "scope-0/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks/namespaces/shop/deployments/web";
+        let azure = Azure::new();
+        let plan = |action: &str, parameters: Value| change::plan(action, id, &parameters).expect("plan").expect("change");
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("clock").as_secs();
+        let (restart, more) = (plan("ops.restart-service", json!({"requested_at_s": now})), plan("ops.scale-out", json!({"replica_count": 3})));
+
+        let namespace = app.split_once("/deployments/").expect("an app").0;
+        let rights = azure.own_permissions(namespace).await.expect("rights");
+        let needed = [permission::operations(&restart, id), permission::operations(&more, id)].concat();
+        let roles = rights["permissions"].as_array().expect("roles");
+        assert_eq!(permission::missing(roles, &needed), Vec::<String>::new(), "{rights}");
+
+        let before = settled(&azure, &app, &restart).await;
+        let goal = restart.goal(&before).expect("goal").expect("copies from before the request");
+        for _ in 0..2 {
+            azure.write(&app, &restart, &goal, &before).await.expect("restart");
+        }
+        assert_eq!(settled(&azure, &app, &restart).await, goal);
+
+        let before = settled(&azure, &app, &more).await;
+        let goal = more.goal(&before).expect("goal").expect("two copies");
+        azure.write(&app, &more, &goal, &before).await.expect("scale out");
+        assert_eq!(settled(&azure, &app, &more).await["replicas"], 3);
+        azure.write(&app, &more, &more.restored(&before), &goal).await.expect("undo");
+        assert_eq!(settled(&azure, &app, &more).await["replicas"], before["replicas"]);
     }
 }
