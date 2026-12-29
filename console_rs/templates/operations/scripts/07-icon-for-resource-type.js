@@ -555,10 +555,10 @@
     /** The incident that a link names although the list leaves it out, and the last list. */
     const opsLinkedIncident = { asked: "", item: null, list: null };
 
-    /** "12/29 00:52" */
+    /** "12/29 00:52", in Korean time like the detail panel, whatever the time zone of the browser. */
     function shortIncidentTime(iso) {
-      const at = new Date(iso || NaN);
-      return Number.isNaN(at.getTime()) ? "" : `${String(at.getMonth() + 1).padStart(2, "0")}/${String(at.getDate()).padStart(2, "0")} ${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+      const at = Date.parse(iso || "");
+      return Number.isNaN(at) ? "" : new Date(at + 9 * 3600e3).toISOString().slice(5, 16).replace("-", "/").replace("T", " ");
     }
 
     /** One record of an incident in plain words, as [Korean, English] pairs. `again` marks a later record. */
