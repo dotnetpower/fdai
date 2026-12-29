@@ -10,6 +10,7 @@ mod estate;
 mod governance;
 mod graph;
 mod history;
+mod notes;
 mod operations;
 mod properties;
 
@@ -17,6 +18,7 @@ pub use agent_log::{agent_named, AGENT_DUTIES};
 pub use history::log_line_period;
 
 use super::*;
+pub use notes::operating_notes;
 use fdai_domain_core::ag_ui_surface::{ChangeBucket, GraphEdgeInput};
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlanCatalog};
 
@@ -50,6 +52,8 @@ pub struct LookupResult {
     /// Newest observation time (ISO, UTC) of exactly these records.
     pub observed_at: String,
     pub series: Vec<LookupSeries>,
+    /// The resources are known, but none of them holds the settings that were asked for.
+    pub settings_unheld: bool,
     /// The records themselves name a confirmed cause.
     pub cause_recorded: bool,
     /// Counts per group, largest first, for the bars under the answer.
@@ -389,8 +393,8 @@ fn civil_date(days: i64) -> (i64, i64, i64) {
     (yoe + era * 400 + i64::from(month <= 2), month, doy - (153 * mp + 2) / 5 + 1)
 }
 
-/// Run every lookup of the plan at the same time. `product` and `me` are answered by the caller, which
-/// knows the product guide and the signed-in person.
+/// Run every lookup of the plan at the same time. `product`, `me` and `note` are answered by the caller,
+/// which knows the product guide and the signed-in person.
 pub async fn run_evidence_lookups(db: &DbHandle, lookups: &[EvidenceLookup]) -> Vec<LookupResult> {
     futures_util::future::join_all(lookups.iter().map(|lookup| run_one(db, lookup)))
         .await

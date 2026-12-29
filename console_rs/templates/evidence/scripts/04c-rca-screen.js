@@ -36,6 +36,8 @@
     var RCA_CHANGE_WORDS = { "생성": "Created", "삭제": "Deleted", "설정 변경": "Settings changed", "전원 상태 변경": "Power state changed" };
     /** Azure names an account by its number and its own work "System"; neither tells a reader who made the change. */
     function rcaChangedBy(raw) {
+      var guess = /^(.+) \(활동 로그로 추정, (.+)\)$/.exec(raw);
+      if (guess) return evTx(rcaChangedBy(guess[1]) + " · 활동 로그로 추정 (" + guess[2] + ")", rcaChangedBy(guess[1]) + " · probable, from the activity log (" + guess[2] + ")");
       if (/^system$/i.test(raw)) return evTx("Azure 자체 작업", "Azure itself");
       if (/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(raw)) return evTx("계정 이름은 모름 (끝자리 " + raw.slice(-4) + ")", "Account with no known name (ends in " + raw.slice(-4) + ")");
       return raw;
@@ -458,7 +460,7 @@
         return {
           node: cand.id, title: cand.title, badge: { text: cand.verdict, tone: cand.tone }, meta: evTx("원인 후보", "Possible cause"),
           summary: cand.basis + " " + cand.missing,
-          targets: [{ name: cand.target, type: rcaType(cand.ref), sub: auditTargetGroup(cand.ref) }],
+          targets: [{ name: cand.target, ref: cand.ref, type: rcaType(cand.ref), sub: auditTargetGroup(cand.ref) }],
           facts: [
             [evTx("바뀐 내용", "Change"), cand.change],
             [evTx("바뀐 시각", "Changed at"), when(cand.at), evTx("시각이 남아 있지 않습니다", "No time was recorded")],
@@ -477,7 +479,7 @@
           node: id === "root" ? "root" : cand.id, title: cand.title, badge: { text: cand.verdict, tone: cand.tone },
           meta: id === "root" ? evTx("원인", "Cause") : evTx("원인 후보", "Possible cause"),
           summary: cand.basis + (cand.missing ? " " + cand.missing : ""),
-          targets: cand.target ? [{ name: cand.target, type: rcaType(cand.ref), sub: auditTargetGroup(cand.ref) }] : [],
+          targets: cand.target ? [{ name: cand.target, ref: cand.ref, type: rcaType(cand.ref), sub: auditTargetGroup(cand.ref) }] : [],
           facts: [
             [evTx("판단", "Judgement"), cand.verdict],
             [evTx("근거 시각", "Evidence time"), when(cand.at), evTx("이 후보에는 근거 시각이 남아 있지 않습니다", "This candidate has no evidence time")],
@@ -500,7 +502,7 @@
             [evTx("마지막 변경 기록 (모든 리소스)", "Last recorded change (all resources)"), when(c.lastChangeAt), rcaNoChange(c.lastChangeAt)],
             [evTx("원인에서 뺀 신호", "Signals left out"), evTx(fmtNum(c.excluded.length) + "건", fmtNum(c.excluded.length))]
           ],
-          sections: c.before.length ? [{ title: evTx("장애 전 1시간 안의 변경", "Changes in the hour before"), list: c.before.map(function (x) { return { name: x.title, sub: [x.by, evShortTime(x.at)].filter(Boolean).join(" · "), onOpen: function () { openRcaItem(x.id); } }; }) }] : [],
+          sections: c.before.length ? [{ title: evTx("장애 전 1시간 안의 변경", "Changes in the hour before"), list: c.before.map(function (x) { return { name: x.title, sub: [rcaChangedBy(x.by), evShortTime(x.at)].filter(Boolean).join(" · "), onOpen: function () { openRcaItem(x.id); } }; }) }] : [],
           flow: flow("root"), next: next, ask: ask(evTx("원인을 정하지 못한 이유", "why the cause is open"))
         };
       }
@@ -535,7 +537,7 @@
       return {
         node: ex.id, title: ex.name, badge: { text: evTx("원인 아님", "Not the cause"), tone: "neutral" }, meta: evTx("원인에서 뺀 신호", "Signal left out"),
         summary: evTx("이 장애와 추적 번호가 다르고 대상 리소스와 이어진 관계도 없어 원인에서 뺐습니다.", "It has another tracking ID and no connection to the target, so it was left out."),
-        targets: [{ name: ex.name, type: rcaType(ex.ref), sub: auditTargetGroup(ex.ref) }],
+        targets: [{ name: ex.name, ref: ex.ref, type: rcaType(ex.ref), sub: auditTargetGroup(ex.ref) }],
         facts: [
           [evTx("바뀐 상태", "State change"), ex.change, evTx("어떻게 바뀌었는지 남아 있지 않습니다", "The change itself was not recorded")],
           [evTx("바뀐 시각", "Changed at"), when(ex.at), evTx("시각이 남아 있지 않습니다", "No time was recorded")],

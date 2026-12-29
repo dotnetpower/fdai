@@ -16,7 +16,7 @@ const { findItems, markItem, readPanels } = require("./lite_drawers.browser.cjs"
 const { liteScreens, invented } = require("./lite_drawers_browser.check.cjs");
 const { FIXED_NOW } = require("./lite_drawers.record.cjs");
 
-const FILE = path.join(__dirname, "lite_features.json");
+const LITE_FILE = path.join(__dirname, "lite_features.json");
 const TEMPLATES = path.join(__dirname, "../templates");
 const PARALLEL = 9;
 const MAX_SWITCHES = 40;
@@ -35,6 +35,12 @@ function readFeatures(inPanel) {
   const PANEL = "[role=dialog],dialog[open],aside,[class*=drawer],[class*=inspector],[id*=nspector],[id*=rawer]";
   const SHELL = "nav,[class*=breadcrumb],[class*=ticker],.sidebar,.topbar,[class*=topbar],[class*=side-nav],[class*=watermark]";
   const text = (e) => (e.getAttribute("aria-label") || e.innerText || e.getAttribute("title") || "").split("\n").map((s) => s.trim()).filter(Boolean)[0] || "";
+  // A label can hold its own select. Its name is its own words, without the choices.
+  const labelOf = (e) => {
+    const label = e.labels?.[0]?.cloneNode(true);
+    label?.querySelectorAll("select,input,textarea").forEach((n) => n.remove());
+    return label?.textContent.trim();
+  };
   const found = [];
   const add = (kind, label) => {
     const name = label.replace(/\s+/g, " ").replace(/\s*[(\[]?\d[\d,.]*\s*(건|개|회|%)?[)\]]?/g, "").replace(/[→›▸▾↕↓↑×✓]/g, "").trim();
@@ -44,7 +50,7 @@ function readFeatures(inPanel) {
     if (!visible(e) || e.closest(SHELL) || Boolean(e.closest(PANEL)) !== inPanel) continue;
     const tag = e.tagName;
     if (tag === "SELECT") {
-      const label = text(e).length && e.getAttribute("aria-label") ? e.getAttribute("aria-label") : e.labels?.[0]?.innerText || e.id;
+      const label = text(e).length && e.getAttribute("aria-label") ? e.getAttribute("aria-label") : labelOf(e) || e.id;
       add("filter", label);
       for (const option of e.options) add("choice", `${label}: ${option.text}`);
     } else if (/^(INPUT|TEXTAREA)$/.test(tag)) add("input", e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.placeholder || e.id);
@@ -100,7 +106,10 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
   await load();
   await collect(false);
   // A tab can bring its own menus, so names found on the way join the queue, with the clicks that lead to them.
-  const queue = await page.evaluate(findSwitches);
+  // The menus and folds of a tab go before the next tab, because the next tab hides them.
+  const isButton = (name) => name.startsWith("BUTTON");
+  const atStart = await page.evaluate(findSwitches);
+  const queue = [...atStart.filter((name) => !isButton(name)), ...atStart.filter(isButton)];
   const pathTo = new Map(queue.map((name) => [name, []]));
   const press = () => page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false);
   for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
@@ -124,7 +133,7 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
     for (const name of await page.evaluate(findSwitches)) {
       if (queue.includes(name)) continue;
       // Menus come first, so the rows of long lists do not use up MAX_SWITCHES before them.
-      queue.splice(name.startsWith("SUMMARY") ? i + 1 : queue.length, 0, name);
+      queue.splice(isButton(name) ? queue.length : i + 1, 0, name);
       pathTo.set(name, [...pathTo.get(queue[i]), queue[i]]);
     }
     await page.keyboard.press("Escape");
@@ -154,9 +163,9 @@ function parametersOf(screen) {
   return [...new Set([...text.matchAll(/(?:searchParams|params|sp|query|qs|url)\.(?:get|has)\(\s*["']([a-z_]+)["']/gi)].map((m) => `address | ?${m[1]}=`))].sort();
 }
 
-async function run(argv) {
+async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, answers } = {}) {
   const only = argv.includes("--screen") ? argv[argv.indexOf("--screen") + 1].split(",") : [];
-  const screens = liteScreens().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
+  const screens = all().filter((p) => !only.length || only.some((o) => o === p || p.endsWith(`/${o}`)));
   const playwright = loadPlaywright();
   if (!playwright) {
     console.error("playwright is not installed; set NODE_PATH to a checkout that has it");
@@ -173,7 +182,7 @@ async function run(argv) {
   const queue = [...screens].sort((a, b) => Object.keys(list[b] || {}).length - Object.keys(list[a] || {}).length);
   const now = {};
   const read = (screen) => {
-    const once = () => featuresOf(browser, screen, origin, invented(), isStatic);
+    const once = () => featuresOf(browser, screen, origin, invented(answers), isStatic);
     // A screen that reloads itself in the middle of a step is read again from the start.
     return once().catch(once);
   };
@@ -195,16 +204,19 @@ async function run(argv) {
   server.close();
   let failed = 0;
   for (const screen of Object.keys(now).sort()) {
-    const listed = list[screen] || {};
+    // An area such as /labs is also a screen. When that screen was not read, only its addresses are compared.
+    const listed = Object.fromEntries(Object.entries(list[screen] || {}).filter(([f]) => screens.includes(screen) || f.startsWith("address | ")));
     const missing = Object.keys(listed).filter((f) => !now[screen].includes(f) && !EXPLAINED.test(listed[f]));
     const added = now[screen].filter((f) => !(f in listed));
     failed += missing.length;
     console.log(`${missing.length ? "not ok" : "ok"} - ${screen}: ${Object.keys(listed).length} listed, ${missing.length} missing, ${added.length} new`);
     missing.forEach((f) => console.log(`    missing: ${f}`));
-    if (argv.includes("--add")) list[screen] = Object.fromEntries([...Object.keys(listed), ...added].sort().map((f) => [f, listed[f] || ""]));
+    if (argv.includes("--add")) list[screen] = Object.fromEntries([...Object.keys(list[screen] || {}), ...added].sort().map((f) => [f, (list[screen] || {})[f] || ""]));
   }
   if (argv.includes("--add")) fs.writeFileSync(FILE, `${JSON.stringify(Object.fromEntries(Object.entries(list).sort(([a], [b]) => (a < b ? -1 : 1))), null, 1)}\n`);
   return failed ? 1 : 0;
 }
 
-run(process.argv.slice(2)).then((code) => process.exit(code));
+module.exports = { run };
+
+if (require.main === module) run(process.argv.slice(2)).then((code) => process.exit(code));

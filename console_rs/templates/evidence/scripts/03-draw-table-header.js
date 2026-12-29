@@ -915,7 +915,7 @@
           safeHighlightText(subSpan, r.summaryNote, auditQ, "terms");
           sumChildren.push(subSpan);
         }
-        var actorSpan = mk("span", { className: "aud-actor-name" });
+        var actorSpan = mk("span", { className: "aud-actor-name", title: r.byPerson ? r.actor : "" });
         safeHighlightText(actorSpan, r.actor, auditQ, "terms");
         var targetSpan = mk("span");
         safeHighlightText(targetSpan, targetDisplay, auditQ, "terms");

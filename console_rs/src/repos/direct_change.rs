@@ -5,6 +5,7 @@
 //! record is stored.
 
 use fdai_agents::promotion::{stopped, KILL_SWITCH_KEY, RUNTIME_POLICY_KEY};
+use fdai_domain_core::change_freeze::{touching, ACTIVE_FREEZES_SQL};
 use serde_json::{json, Value};
 
 use crate::db::{cell_str, DbHandle};
@@ -35,6 +36,13 @@ pub(super) async fn allowed(db: &DbHandle) -> Result<(), String> {
     }
 }
 
+/// The freeze periods that forbid a change of this Azure resource now, or `None` when unreadable.
+async fn active_freezes(db: &DbHandle, arm_id: &str) -> Option<Vec<Value>> {
+    let resource = super::overview::stored_resource_id(arm_id).unwrap_or_else(|| arm_id.to_string());
+    let found = db.query_readonly(ACTIVE_FREEZES_SQL).await.ok()?;
+    Some(touching(&found.rows, &resource))
+}
+
 /// A change whose start is stored. A start without an end means that nobody knows the result.
 pub(super) struct StartedChange {
     key: String,
@@ -55,6 +63,14 @@ impl StartedChange {
         let refused = |why: String| format!("'{change}' was not started: {why}.");
         allowed(db).await.map_err(refused)?;
         let mut record = about;
+        // Only an owner can approve these changes, and that is also what a freeze period asks for. The
+        // shared token of a service is not a person, so it does not count during a freeze.
+        let freezes = active_freezes(db, record["target_arm_id"].as_str().unwrap_or("")).await;
+        let by_service = record["approved_by"].as_str().is_some_and(|by| by.starts_with("service:"));
+        if by_service && freezes.as_ref().is_none_or(|all| !all.is_empty()) {
+            return Err(refused(String::from("a freeze period may be active, so a signed-in owner must approve")));
+        }
+        record["during_freeze"] = json!(freezes);
         record["schema"] = json!("fdai.console-direct-change.v1");
         record["change"] = json!(change);
         record["state"] = json!("started");

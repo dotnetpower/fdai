@@ -745,9 +745,7 @@ fn resolve_api_target(rest: &str) -> Option<RouteStencilTarget> {
                 "promotion-gates" => Some("promotion-gates"),
                 "workflows" | "workflow-builder" => Some("workflow-builder"),
                 "knowledge" => Some("knowledge"),
-                "github" => Some("github"),
-                "gitlab" => Some("gitlab"),
-                "azure-devops" => Some("azure-devops"),
+                "repositories" => Some("repositories"),
                 "documents" => Some("documents"),
                 "change-policies" => Some("change-policies"),
                 _ => None,
@@ -890,10 +888,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn unscoped_enables_all_68_panels() {
+    fn unscoped_enables_every_panel() {
         let p = StencilPolicy::unscoped();
         assert!(!p.active);
-        assert_eq!(p.enabled_panels.len(), 74);
+        assert_eq!(p.enabled_panels.len(), 72);
         assert!(p.disabled_panels.is_empty());
         assert!(p.is_panel_enabled("labs"));
         assert!(p.is_panel_enabled("agent-gateway"));

@@ -1,6 +1,6 @@
     const GOV_STATIC_PULSE_PANELS = new Set([
       "rules", "scope", "architecture", "blast-radius", "change-policies",
-      "workflow-builder", "knowledge", "github", "gitlab", "azure-devops", "documents"
+      "workflow-builder", "knowledge", "repositories", "documents"
     ]);
     const govLastPanelPulseRefreshMs = new Map();
 
@@ -267,21 +267,6 @@
           document.querySelector(`.panel-view[data-panel-id="ontology"] [data-graph-view-btn="${CSS.escape(savedTab)}"]`)?.click();
         }
       } catch (_e) { window.__fdaiReportDiag?.("governance", _e); }
-
-      // 4. Debounced GitHub repository workbench search input sync (C100-067)
-      const ghSearch = document.querySelector('.panel-view[data-panel-id="github"] [data-wb-search]');
-      if (ghSearch && !ghSearch.dataset.govDebounced) {
-        ghSearch.dataset.govDebounced = "1";
-        ghSearch.addEventListener("input", govDebounce(() => {
-          const q = (ghSearch.value || "").trim().toLowerCase();
-          document.querySelectorAll('.panel-view[data-panel-id="github"] [data-wb-item]').forEach((it) => {
-            it.hidden = Boolean(q && !(it.textContent || "").toLowerCase().includes(q));
-          });
-          if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "github") {
-            window.FdaiUrlState.set({ q: q || null });
-          }
-        }, 220));
-      }
     })();
 
     if (!window.__govPulseWired) {
@@ -308,29 +293,25 @@
       window.addEventListener("fdai:timezone-change", (ev) => {
         window.__govActiveTimezone = ev?.detail?.tz || ev?.detail?.timezone || (window.fdaiTimezone && typeof window.fdaiTimezone.get === "function" ? window.fdaiTimezone.get() : "KST") || "KST";
         const pid = activeGovernancePanelId();
-        if (pid === "trust-routing" && window.__govTrustLastPayload && typeof hydrateLiveTrustRouting === "function") {
-          hydrateLiveTrustRouting(window.__govTrustLastPayload);
-        } else if (pid === "ontology") {
+        if (pid === "ontology") {
           if (window.__ontoSelectedNodeObj && typeof updateOntologyInspectorForNode === "function") {
             updateOntologyInspectorForNode(window.__ontoSelectedNodeObj, { exploreData: window.__ontoExploreLatest || null, isCenter: true });
           }
           if (typeof renderLineageInspectorTab === "function") renderLineageInspectorTab();
-        } else if (pid === "scope" && window.__govScopeLastPayload && typeof hydrateLiveScope === "function") {
-          hydrateLiveScope(window.__govScopeLastPayload);
+        } else if (pid === "scope" && govScopeState.payload) {
+          drawScope();
         } else if (pid === "architecture" && typeof archLastPayload !== "undefined" && archLastPayload && typeof hydrateLiveArchitecture === "function") {
           hydrateLiveArchitecture(archLastPayload);
-        } else if (pid === "blast-radius" && typeof lastBlastPayload !== "undefined" && lastBlastPayload && typeof hydrateLiveBlastRadius === "function") {
-          hydrateLiveBlastRadius(lastBlastPayload);
         } else if (pid === "promotion-gates") {
           govActionControls.render();
-        } else if (pid === "change-policies" && window.__govChgPolicyLastPayload && typeof hydrateLiveChangePolicies === "function") {
-          hydrateLiveChangePolicies(window.__govChgPolicyLastPayload);
         } else if (pid === "workflow-builder" && typeof syncWorkflowStudioUi === "function") {
           syncWorkflowStudioUi(false, true);
         } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
           renderGovBlueprints();
-        } else if (pid === "documents" && typeof renderDocsTable === "function") {
+        } else if (["knowledge", "documents", "repositories"].includes(pid)) {
           renderDocsTable();
+          renderKnowledgeScreen();
+          renderRepositoryScreen();
         }
       });
     }
@@ -383,7 +364,7 @@
     async function prehydrateRemainingLivePanels() {
       if (bgPrehydrateStarted) return;
       bgPrehydrateStarted = true;
-      const order = ["scope", "ontology", "trust-routing", "architecture", "blast-radius", "knowledge", "github", "gitlab", "azure-devops", "promotion-gates", "workflow-builder", "documents"];
+      const order = ["scope", "ontology", "trust-routing", "architecture", "blast-radius", "knowledge", "repositories", "promotion-gates", "workflow-builder", "documents"];
       for (const pid of order) {
         if (!panelStates.has(pid)) {
           await probeGovernanceApi(pid, false);
@@ -463,9 +444,7 @@
       const panelTitle = panel?.getAttribute("data-panel-title") || pid;
       let selectedTitle = "";
       if (pid === "rules") selectedTitle = window.fdaiRulesSelectedTitle?.() || "";
-      else if (pid === "documents") selectedTitle = document.getElementById("docPrevTitle")?.textContent?.trim() || "";
-      else if (pid === "promotion-gates") selectedTitle = document.getElementById("promoDetailName")?.textContent?.trim() || "";
-      else if (pid === "blast-radius") selectedTitle = govInspectorTitleOf("blastDetailInspector");
+      else if (pid === "documents") selectedTitle = DOCS.find((d) => d.id === item)?.name || "";
       else if (pid === "architecture") selectedTitle = govInspectorTitleOf("archDetailInspector");
       else if (pid === "workflow-builder") selectedTitle = govInspectorTitleOf("wfStepInspector");
       else if (pid === "ontology") {
@@ -578,11 +557,7 @@
         const subVal = globalSubSel.value || "all";
         const pid = activeGovernancePanelId();
         if (pid === "scope") {
-          const sInp = document.getElementById("govScopeSearch");
-          if (sInp) {
-            sInp.value = subVal === "all" ? "" : subVal;
-            if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
-          }
+          if (govScopeState.payload) { govScopeState.page = 1; drawScopeFigures(false); renderScopeRows(); }
         } else if (pid === "architecture") {
           const archSel = document.getElementById("archScopeSelect");
           if (archSel) {
@@ -628,7 +603,7 @@
       const selItem = selGetItem();
       applyingGovernanceUrlState = true;
       try {
-        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "promotion-gates": "govPromoSearch", "blast-radius": "blastAffSearch", "automation-blueprints": "govBpSearchInput" }[pid];
+        const searchId = { scope: "govScopeSearch", knowledge: "govKnowledgeSearch", documents: "govDocSearch", ontology: "ontoInstSearch", "automation-blueprints": "govBpSearchInput" }[pid];
         const searchInput = searchId ? document.getElementById(searchId) : null;
         if (searchInput && searchInput.value !== (params.q || "")) {
           searchInput.value = params.q || "";
@@ -708,39 +683,6 @@
             const fBtn = document.getElementById("fdaiOntologyKgFocusToggle");
             if (fBtn && fBtn.getAttribute("aria-pressed") !== "true") fBtn.click();
           }
-        } else if (pid === "blast-radius") {
-          const hopNum = Number(params.hop || "1");
-          if ([1, 2, 3].includes(hopNum) && typeof applyBlastHopSelection === "function") {
-            applyBlastHopSelection(hopNum);
-          }
-          const ahSel = document.getElementById("blastAffHopFilter");
-          const ahVal = params.aff_hop || "all";
-          if (ahSel && ahSel.value !== ahVal) {
-            ahSel.value = ahVal;
-          }
-          const hiBtn = document.getElementById("blastHighImpactChip");
-          if (hiBtn) {
-            const wantHi = params.high_impact === "1" || params.high_impact === "true";
-            hiBtn.setAttribute("aria-pressed", String(wantHi));
-            hiBtn.classList.toggle("is-active", wantHi);
-          }
-          if (typeof window.__govRenderBlastAffectedRows === "function") window.__govRenderBlastAffectedRows();
-        } else if (pid === "change-policies") {
-          const modeSel = document.getElementById("govChgModeFilter");
-          const wantMode = params.mode || "all";
-          if (modeSel && Array.from(modeSel.options).some((o) => o.value === wantMode)) {
-            modeSel.value = wantMode;
-          }
-          if (typeof renderChangePolicyTemplates === "function") renderChangePolicyTemplates();
-        } else if (pid === "trust-routing") {
-          const tierVal = params.tier || "all";
-          const tBtn = document.querySelector(`#trustTierFilterGroup [data-trust-tier="${CSS.escape(tierVal)}"]`);
-          if (tBtn && !tBtn.classList.contains("is-active")) tBtn.click();
-          const pSel = document.getElementById("trustPeriodSelect");
-          const wantPeriod = params.period || "24h";
-          if (pSel && Array.from(pSel.options).some((o) => o.value === wantPeriod) && pSel.value !== wantPeriod) {
-            pSel.value = wantPeriod;
-          }
         } else if (pid === "scope") {
           const saSel = document.getElementById("govScopeActionFilter");
           const saVal = params.scope_action || "all";
@@ -753,11 +695,10 @@
             unobsBtn.setAttribute("aria-pressed", String(wantUnobs));
             unobsBtn.classList.toggle("is-active", wantUnobs);
           }
-          if (typeof window.__govRenderScopeRows === "function") window.__govRenderScopeRows();
+          renderScopeRows();
         } else if (pid === "promotion-gates") {
-          const gsVal = params.gate_state || "all";
-          const gsBtn = document.querySelector(`#govPromotionWorkbench [data-promo-filter="${CSS.escape(gsVal)}"]`);
-          if (gsBtn && !gsBtn.classList.contains("is-active")) gsBtn.click();
+          govActionControls.search(params.q || "");
+          govActionControls.setFilter(params.gate_state);
         } else if (pid === "workflow-builder") {
           const yamlEl = document.getElementById("wfYamlPreview");
           if (yamlEl) {
@@ -780,20 +721,15 @@
         } else if (pid === "knowledge") {
           const ksSel = document.getElementById("govKnowledgeSrcFilter");
           const ksVal = params.k_src || "all";
-          if (ksSel && ksSel.value !== ksVal) {
+          if (ksSel && ksSel.value !== ksVal && Array.from(ksSel.options).some((o) => o.value === ksVal)) {
             ksSel.value = ksVal;
-            if (typeof window.__govRenderKnowledgeRows === "function") window.__govRenderKnowledgeRows();
+            renderKnowledgeScreen();
           }
+        } else if (pid === "repositories") {
+          repoQuery = String(params.q || "");
+          chooseRepositoryService(params.repo_service, { fromUrl: true });
         } else if (pid === "documents") {
-          const colVal = params.col || "all";
-          const colBtn = document.querySelector(`#govDocWorkbench [data-doc-col="${CSS.escape(colVal)}"]`);
-          if (colBtn && !colBtn.classList.contains("is-active")) colBtn.click();
-          const stVal = params.doc_status || "all";
-          const stBtn = document.querySelector(`#govDocWorkbench [data-doc-status-filter="${CSS.escape(stVal)}"]`);
-          if (stBtn && !stBtn.classList.contains("is-active")) stBtn.click();
-          const tabVal = params.doc_tab || "preview";
-          const tabBtn = document.querySelector(`#docInspTabs [data-doc-insp-tab="${CSS.escape(tabVal)}"]`);
-          if (tabBtn && !tabBtn.classList.contains("is-active")) tabBtn.click();
+          restoreDocFilters(params);
           if (params.doc_mode === "new" && typeof openDocEditor === "function") {
             if (document.getElementById("govDocEditorPane")?.hidden) openDocEditor(null, { fork: false });
           } else if ((params.doc_mode === "edit" || params.doc_mode === "fork") && typeof openDocEditor === "function") {
@@ -808,7 +744,7 @@
       } finally {
         applyingGovernanceUrlState = false;
       }
-      const targetItem = selItem || (pid === "architecture" ? params.node : (pid === "blast-radius" ? params.target : "")) || "";
+      const targetItem = selItem || (pid === "architecture" ? params.node : "") || "";
       return restoreSelection && !opts?.fromPulse ? applyDeepLinkSelection(pid, targetItem, opts) : Promise.resolve();
     }
 
@@ -1266,8 +1202,10 @@
           } else if (activeTab === "lineage" && linGraphState?.data && typeof scheduleLineageRender === "function") {
             scheduleLineageRender();
           }
-        } else if (pid === "documents" && typeof renderDocsTable === "function") {
+        } else if (["knowledge", "documents", "repositories"].includes(pid)) {
           renderDocsTable();
+          renderKnowledgeScreen();
+          renderRepositoryScreen();
         } else if (pid === "automation-blueprints" && typeof renderGovBlueprints === "function") {
           renderGovBlueprints();
         }

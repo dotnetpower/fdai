@@ -67,6 +67,12 @@ pub(super) struct AksCommerceQuery {
 }
 
 #[derive(Debug, Default, Deserialize)]
+pub(super) struct ForecastLearningQuery {
+    /// Observation period: `7d`, `14d` or `30d`. Anything else counts every observation.
+    pub(super) period: Option<String>,
+}
+
+#[derive(Debug, Default, Deserialize)]
 pub(super) struct AssuranceTwinQuery {
     pub(super) review: Option<String>,
 }
@@ -938,8 +944,17 @@ pub(super) async fn api_labs_assurance_twin_simulate(
     )
 }
 
-pub(super) async fn api_labs_forecast_learning(State(state): State<AppState>) -> Response {
-    let read = labs_repo::fetch_forecast_learning(&state.db);
+pub(super) async fn api_labs_forecast_learning(
+    State(state): State<AppState>,
+    Query(query): Query<ForecastLearningQuery>,
+) -> Response {
+    let days = match query.period.as_deref() {
+        Some("7d") => Some(7),
+        Some("14d") => Some(14),
+        Some("30d") => Some(30),
+        _ => None,
+    };
+    let read = labs_repo::fetch_forecast_learning(&state.db, days);
     lab_database_response(&state, "forecast-learning", read, vec![]).await
 }
 

@@ -139,7 +139,7 @@
       }
 
       const allBtn = document.getElementById("linShowAllFleetBtn");
-      if (allBtn) allBtn.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 통합` : "전체 통합 계통";
+      if (allBtn) allBtn.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 보기` : "전체 보기";
       setBadgeEl(document.getElementById("linActiveTargetBadge"), "live", typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 리소스` : "실측 대기", true);
       const linTitle = document.getElementById("linInspTitle");
       if (linTitle) linTitle.textContent = typeof totalRes === "number" ? `전체 ${Number(totalRes).toLocaleString("ko-KR")}개 리소스 데이터 계통` : "리소스 데이터 계통";
@@ -185,7 +185,7 @@
                 type: "button",
                 className: `tree-node-btn${active ? " is-active" : ""}`,
                 "data-no-float-open": "1",
-                "data-ut-tip": `${name} · ${hResourceType(rtype)} (${sub}${rg ? ` / ${rg}` : ""}) · 클릭해 이 리소스 중심 관계 탐색`,
+                "data-ut-tip": `${name} · ${hResourceType(rtype)} (${sub}${rg ? ` / ${rg}` : ""}) · 누르면 이 리소스를 가운데에 놓습니다`,
                 "data-gnode-id": String(it.id || name),
                 "data-gnode-name": name,
                 "data-gnode-type": rtype,
@@ -214,7 +214,7 @@
               });
               return btn;
             };
-            instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "핵심 워크로드 중심 (자동 선정)"));
+            instTree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "처음 보여 주는 리소스"));
             instTree.appendChild(makeTreeBtn(primary, true));
             const appendExpandableTreeGroup = (label, groupItems, initialCap) => {
               if (!groupItems.length) return;
@@ -245,8 +245,8 @@
               renderGroup();
               instTree.appendChild(body);
             };
-            appendExpandableTreeGroup("핵심 워크로드 · 관측 리소스", allNeighbors, 8);
-            appendExpandableTreeGroup("리소스 그룹 · 범위 경계", sortedContainers, 8);
+            appendExpandableTreeGroup("다른 리소스", allNeighbors, 8);
+            appendExpandableTreeGroup("구독과 리소스 그룹", sortedContainers, 8);
           }
         }
         const linTree = ontoGrid.querySelector('[data-tree-mode="lineage"]');
@@ -535,7 +535,7 @@
       const l2Alpha = smoothstep01(1.30, 1.75, z);
       const l3Alpha = smoothstep01(2.35, 2.95, z);
       const activeLod = z >= 2.55 ? 3 : (z >= 1.45 ? 2 : 1);
-      const label = activeLod === 1 ? "L1 개념 조망" : (activeLod === 2 ? "L2 유형 확장" : "L3 상세 인스턴스");
+      const label = activeLod === 1 ? "개념 단위" : (activeLod === 2 ? "유형 단위" : "리소스 단위");
       return { activeLod, label, l2Alpha, l3Alpha };
     }
 
@@ -1470,7 +1470,7 @@
         setBadgeEl(
           badge,
           "live",
-          `${lodInfo.label} · ${pct}% · 표시 ${visibleNodeCount.toLocaleString("ko-KR")} / ${nodes.length.toLocaleString("ko-KR")}개 노드`,
+          `${lodInfo.label} · 확대 ${pct}% · ${visibleNodeCount.toLocaleString("ko-KR")}개 표시`,
           true
         );
       }

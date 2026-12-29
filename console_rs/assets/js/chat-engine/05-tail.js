@@ -283,6 +283,8 @@
     let lastMeasurement = "not-measured";
     let lastRequestId = "";
     let lastPolicyGuard = "read_only_enforced";
+    // A question that continues about the file of an earlier one. The server decides whether it does.
+    if (!p.attachmentFile && keptFiles.has(reqBody.session_id)) reqBody.kept_attachment = keptFiles.get(reqBody.session_id);
     let resolvedSessionId = reqBody.session_id;
     let firstDeltaSeen = false;
     let rewriting = false;
@@ -506,6 +508,8 @@
         const up = await uploadAttachmentForAnalysis(p.attachmentFile, turnCtrl.signal);
         if (up && up.analysis_token) {
           reqBody.attachment_analysis_token = String(up.analysis_token);
+          if (up.detected_kind === "document") keptFiles.set(reqBody.session_id, { token: reqBody.attachment_analysis_token, name: String(up.filename || "") });
+          else keptFiles.delete(reqBody.session_id);
         }
         if (up && up.xlsx_export_supported && up.xlsx_export_url) {
           const safeUrl = safeInternalHref(up.xlsx_export_url, "");
@@ -931,6 +935,9 @@
     return card;
   }
 
+  // Only in this page and never stored: the token opens the text of the file for 30 minutes.
+  const keptFiles = new Map();
+
   async function uploadAttachmentForAnalysis(file, signal) {
     if (!file || typeof file.size !== "number" || file.size <= 0) {
       const e = new Error("empty_attachment");
@@ -956,7 +963,7 @@
       const e = new Error(`attachment_http_${resp.status}`);
       e.publicMessage =
         (data && data.error && data.error.message) ||
-        tUi("첨부 파일을 읽지 못했습니다 (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl 지원).", "The attached file could not be read (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl supported).");
+        tUi("첨부 파일을 읽지 못했습니다 (문서 .pdf .docx .pptx .txt .md, 표 .csv .xlsx .json .jsonl, 로그 .log, 설정 파일과 코드 지원).", "The attached file could not be read (documents .pdf .docx .pptx .txt .md, tables .csv .xlsx .json .jsonl, logs .log, settings and code are supported).");
       throw e;
     }
     return data;

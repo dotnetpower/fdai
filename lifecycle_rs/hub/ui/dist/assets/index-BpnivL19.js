@@ -1319,11 +1319,21 @@ const e=`<!doctype html>
                       <a id="console-link" class="button-link" target="_blank" rel="noopener noreferrer" hidden data-i18n="openConsole">Open FDAI Console</a>
                       <button id="copy-console-url" type="button" class="secondary" hidden data-i18n="copyConsoleUrl">Copy the address</button>
                     </div>
-                    <details id="console-private-dns" class="launch-more" hidden>
-                      <summary data-i18n="privateDnsMore">If the address does not open</summary>
-                      <p data-i18n="privateDnsHelp">Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.</p>
-                      <p><span data-i18n="privateDnsBadge">Private DNS zone</span> <code id="console-private-zone"></code></p>
-                    </details>
+                    <div id="console-access" class="access-check" hidden>
+                      <div class="access-head">
+                        <span id="console-access-mark" class="launch-mark" aria-hidden="true"></span>
+                        <strong id="console-access-title" role="status"></strong>
+                        <button id="console-access-again" type="button" class="secondary" data-i18n="accessAgain">Check again</button>
+                      </div>
+                      <p id="console-access-sub" class="run-sub"></p>
+                      <ul id="console-access-steps" class="access-steps" hidden></ul>
+                      <div id="console-access-needed" class="access-guides"></div>
+                      <button id="copy-console-access-request" type="button" class="secondary" data-i18n="accessCopyRequest" hidden>Copy the request for the network team</button>
+                      <details id="console-access-more" class="launch-more" hidden>
+                        <summary id="console-access-more-title"></summary>
+                        <div id="console-access-rest" class="access-guides"></div>
+                      </details>
+                    </div>
                   </div>
                 </div>
               </div>

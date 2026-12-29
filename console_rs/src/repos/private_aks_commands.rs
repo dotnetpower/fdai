@@ -87,6 +87,10 @@ pub(super) async fn run_change(
         "plan_digest": spec.plan.plan_digest,
         "cluster_ref": spec.cluster_ref,
         "subscription_id": spec.subscription_id,
+        "target_arm_id": format!(
+            "/subscriptions/{}/resourceGroups/{}/providers/Microsoft.ContainerService/managedClusters/{}",
+            spec.subscription_id, spec.resource_group, spec.cluster_name
+        ),
     });
     let kind = ("aks-observer-change", EXECUTOR_IDENTITY);
     let started = StartedChange::start(db, kind, (&spec.approval_id, change), about).await?;

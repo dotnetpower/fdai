@@ -281,7 +281,7 @@ test("the screen catalogs hold English only, in ASCII punctuation, with no key t
   for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
     "11-screen-text-labels-and-server-text",
     "13-page-text-overview-to-chat", "14-page-text-governance", "15-page-text-settings-labs", "16-page-text-components",
-    "19-page-text-empty-and-error-states", "20-page-text-ai-chat"]) {
+    "19-page-text-empty-and-error-states", "20-page-text-ai-chat", "20-page-text-resource-screens"]) {
     const source = fs.readFileSync(path.join(ROOT, `assets/js/i18n-catalog/${name}.js`), "utf8");
     const window = { __FDAI_I18N_CATALOG__: {} };
     vm.runInNewContext(source, { window, Object });
@@ -308,16 +308,18 @@ function loadWithDom() {
     constructor(value) { super(3); this.nodeValue = value; }
   }
   class FakeElement extends FakeNode {
-    constructor(...children) { super(1); this.tagName = "DIV"; this.attrs = new Map(); this.children = []; children.forEach((c) => this.append(c)); }
-    get childElementCount() { return this.children.filter((c) => c.nodeType === 1).length; }
-    append(child) { child.parentElement = this; this.children.push(child); observer?.records.push({ type: "childList", addedNodes: [child] }); }
+    constructor(...children) { super(1); this.tagName = "DIV"; this.attrs = new Map(); this.kids = []; children.forEach((c) => this.append(c)); }
+    get children() { return this.kids.filter((c) => c.nodeType === 1); }
+    get childElementCount() { return this.children.length; }
+    matches(list) { return list.split(", ").includes(`.${this.className}`); }
+    append(child) { child.parentElement = this; this.kids.push(child); observer?.records.push({ type: "childList", addedNodes: [child] }); }
     getAttribute(name) { return this.attrs.get(name) ?? null; }
     hasAttribute(name) { return this.attrs.has(name); }
     setAttribute(name, value) { this.attrs.set(name, value); }
     closest(selector) { for (let n = this; n; n = n.parentElement) if (selector === `.${n.className}`) return n; return null; }
   }
   const body = new FakeElement();
-  const flat = (n) => [n, ...(n.children || []).flatMap(flat)];
+  const flat = (n) => [n, ...(n.kids || []).flatMap(flat)];
   const document = {
     body, title: "", readyState: "complete", addEventListener() {}, contains: (n) => body.contains(n),
     documentElement: { lang: "ko", setAttribute() {} }, head: { appendChild() {} }, createElement: () => ({}),
@@ -373,6 +375,27 @@ test("a tooltip that repeats the text of its element follows the parts of that t
   assert.equal(other.getAttribute("title"), "Test two");
   i18n.apply("ko");
   assert.equal(copied.getAttribute("title"), "시험 하나시험 둘");
+});
+
+test("the English of a template is used after the console adds an icon, but not over other parts", () => {
+  const { i18n, window, body, FakeText, FakeElement } = loadWithDom();
+  window.__FDAI_I18N_CATALOG__ = {};
+  const make = (className) => {
+    const el = new FakeElement(new FakeText("시험 버튼"), new FakeElement());
+    el.children[0].className = className;
+    el.setAttribute("data-i18n-en", "Test button");
+    el.setAttribute("data-own-text", "title");
+    el.setAttribute("title", "시험 버튼");
+    body.append(el);
+    return el;
+  };
+  const [icon, part] = [make("cs-act-ico"), make("other")];
+  i18n.apply("en");
+  assert.equal(icon.kids[0].nodeValue, "Test button");
+  assert.equal(icon.getAttribute("title"), "Test button");
+  assert.equal(part.kids[0].nodeValue, "시험 버튼");
+  i18n.apply("ko");
+  assert.equal(icon.kids[0].nodeValue, "시험 버튼");
 });
 
 test("scripts that copy the text of an element into its tooltip name the tooltip", () => {
@@ -488,7 +511,9 @@ test("every Azure Policy name on the operations screens has an English text", ()
 test("every fixed sentence of the dashboard and of a chart point has an English text", () => {
   const i18n = loadEngine("overview");
   const scripts = ["11-point-drawer.js", "12-dashboard-home.js"].map((file) => fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8"))
-    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "")
+    // A text written next to its English text needs no catalog entry.
+    .replace(/"(?:[^"\\\n]|\\.)*", "[^"\n가-힣]+"/g, (pair) => (/^"[^"]*[가-힣]/.test(pair) ? '""' : pair));
   const panel = fs.readFileSync(path.join(ROOT, "templates/overview/panels/dashboard.html"), "utf8");
   const texts = [...[...scripts.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]), ...[...panel.replace(/<span[^>]*data-i18n-skip>[^<]*/g, "").matchAll(/>([^<>]+)</g)].map((m) => m[1].trim())]
     .filter((text) => HANGUL.test(text) && !/^\s/.test(text) && text !== "승인 미측정" && text !== "해결");
@@ -511,4 +536,17 @@ test("the list screens of the overview write each Korean text next to its Englis
     });
     assert.deepEqual(alone.map((m) => m[0]), [], file);
   }
+});
+
+test("the lab screens have no Korean left in English", () => {
+  const i18n = loadEngine("labs");
+  i18n.run(read(path.join(ROOT, "templates"), "labs/scripts/00b-labs-i18n-screens.js"));
+  const dir = path.join(ROOT, "templates/labs/panels");
+  const left = new Set();
+  for (const file of fs.readdirSync(dir).filter((name) => !name.startsWith("components"))) {
+    const html = fs.readFileSync(path.join(dir, file), "utf8").replace(/<!--[\s\S]*?-->|<(script|style)[\s\S]*?<\/\1>/g, "");
+    const words = [...html.matchAll(/>([^<>]+)</g), ...html.matchAll(/\b(?:aria-label|title|placeholder|data-tip)="([^"]+)"/g)];
+    words.map((m) => m[1].replace(/\s+/g, " ").trim()).filter((ko) => HANGUL.test(ko) && HANGUL.test(i18n.translate(ko))).forEach((ko) => left.add(`${file}: ${ko}`));
+  }
+  assert.deepEqual([...left], []);
 });

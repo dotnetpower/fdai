@@ -223,7 +223,7 @@
           text: tr("위협이 없다는 뜻이 아닙니다. 연결을 확인한 뒤 다시 시도하세요.", "This does not mean there is no threat. Check the connection and try again."),
           onRetry: hydrateThreatCoverageMatrix,
         }));
-        if (!tcCache) return state.replaceChildren(parts.loading(5, tr("위협별 탐지 상태를 읽는 중", "Reading the threat coverage")));
+        if (!tcCache) return state.replaceChildren(parts.loading(12, tr("위협별 탐지 상태를 읽는 중", "Reading the threat coverage")));
         return state.replaceChildren(parts.state("empty", { title: all.length ? tr("조건에 맞는 위협이 없습니다", "No threat matches") : tr("확인할 위협 목록이 아직 없습니다", "There is no threat list yet") }));
       }
 
@@ -236,11 +236,15 @@
           const data = await res.json();
           if (!Array.isArray(data?.entries)) throw new Error("no entries");
           tcCache = data;
+          opsThreatIds = data.entries.map((e) => e.trend_id);
         } catch (_err) {
           tcError = !tcCache;
         }
         renderThreatCoverage();
         window.FdaiParts.drawer.syncLink();
+        const linked = activePanelId() === "detection-readiness" ? getUrlSelectedItem() : "";
+        if (linked && opsThreatIds && hydratedPanels.has("detection-readiness") && !opsThreatIds.includes(linked)
+          && !DET_ROWS.some((r) => matchesDeepLinkToken(linked, [r.rawId, r.type, r.rawLimitation]))) showDeepLinkNotFound("detection-readiness", linked);
       }
 
       // The shell script (window.FdaiParts) is deferred, so it exists from DOMContentLoaded on.

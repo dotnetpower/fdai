@@ -38,6 +38,10 @@ test("every filter, severity included, goes to the server", () => {
     assert.ok(url.includes(part), `${part} in ${url}`);
   }
   assert.equal(q.auditQueryUrl({ cat: "all", agent: "all", win: "all", sev: "all" }, ""), "/api/v1/evidence/audit?limit=25");
+  // A person is filtered by the account ID. The server refuses an email, so that one filters the loaded rows.
+  const id = "11111111-2222-3333-4444-555555555555";
+  assert.ok(q.auditQueryUrl({ agent: id }, "").includes(`agent=${id}`));
+  assert.ok(!q.auditQueryUrl({ agent: "kim@example.com" }, "").includes("agent="));
 });
 
 test("a live refresh keeps the pages that are already loaded", () => {

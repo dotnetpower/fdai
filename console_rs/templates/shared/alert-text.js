@@ -329,6 +329,27 @@
           ["시도한 주체를 활동 로그에서 확인하고, 자동화이면 필요한 권한과 설정을 점검하세요.", "Find the caller in the activity log. If it is an automation, check its permissions and settings."]
         );
       }
+      if (kind === "unauthorized_change") {
+        const next = ["변경 캘린더에서 바뀐 리소스를 열어, 바꾼 사람에게 의도한 변경인지 확인하세요.", "Open the changed resources in the change calendar and ask who changed them whether it was meant."];
+        const many = title.match(/^(\d+) changes? without an approved change request$/i);
+        if (many) {
+          const muted = alert?.notification === "muted";
+          const part = observation.match(/^(\d+) new: (.+?)(?: and (\d+) more)?$/);
+          if (part) add(["마지막으로 더해진 변경", "Added last"], [`${part[1]}건 · ${part[2]}${part[3] ? ` 외 ${part[3]}개` : ""}`, `${part[1]} · ${part[2]}${part[3] ? ` and ${part[3]} more` : ""}`]);
+          add(["알림", "Messages"], muted ? ["꺼짐 · 기록만 합니다", "Off · only recorded"] : ["한 건으로 묶어 보냄", "Sent together as one"]);
+          return { ...done(
+            [`요청 없이 바뀐 리소스 ${many[1]}건${muted ? " (알림 꺼짐)" : ""}`, `${many[1]} changes without a request${muted ? " (messages off)" : ""}`],
+            [`승인된 변경 요청 없이 바뀐 것이 ${many[1]}건 있습니다. 여러 건을 하나로 묶은 알림입니다.`, `${many[1]} changes had no approved change request. This alert stands for all of them.`],
+            next
+          ), target: ["여러 리소스", "Several resources"] };
+        }
+        const gone = /delete/i.test(title);
+        return done(
+          gone ? ["요청 없이 삭제된 리소스", "Deleted without a request"] : ["요청 없이 바뀐 리소스", "Changed without a request"],
+          gone ? [`${at[0]}이(가) 승인된 변경 요청 없이 삭제되었습니다.`, `${at[1]} was deleted without an approved change request.`] : [`${at[0]}이(가) 승인된 변경 요청 없이 바뀌었습니다.`, `${at[1]} changed without an approved change request.`],
+          next
+        );
+      }
       const checkId = kind.startsWith("fdai.mon.") ? kind.slice(9) : "";
       const checkName = /^pq-02$/.test(checkId) && !/public ip/i.test(title)
         ? (/publicNetworkAccess/i.test(title) ? ["공용 네트워크 접근 켜짐", "Public network access turned on"] : ["네트워크 노출 설정 변경", "Network exposure setting changed"])

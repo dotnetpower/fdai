@@ -31,7 +31,7 @@ pub(super) async fn api_governance_documents(
     let params = parse_query_params(raw_query.as_deref());
     let contract = json!({
         "panel": "documents",
-        "malware_scan_required": "ClamAV",
+        "upload_check": "file_signature",
         "preserves_source_digest": true
     });
     if state.db.is_configured() {
@@ -95,6 +95,19 @@ pub(super) async fn check_doc_mutation_guards(
     }
 }
 
+/// Refuses a change of a document that a connected repository holds: the next reading would undo it.
+async fn refuse_repository_document(db: &crate::DbHandle, endpoint: &str, doc_id: Option<&str>) -> Result<(), Response> {
+    let Some(doc_id) = doc_id.map(str::trim) else { return Ok(()) };
+    if !crate::repos::repository_documents::belongs_to_repository(db, doc_id).await {
+        return Ok(());
+    }
+    let error = json!({ "code": "repository_document", "message": "This document comes from a connected repository. Change it there." });
+    Err(json_no_store_status(
+        StatusCode::CONFLICT,
+        json!({ "domain": "governance", "endpoint": endpoint, "persisted": false, "error": error }),
+    ))
+}
+
 pub(super) async fn api_governance_documents_save(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -106,6 +119,9 @@ pub(super) async fn api_governance_documents_save(
         Err(resp) => return resp,
     };
     let doc_id = body.get("doc_id").and_then(Value::as_str);
+    if let Err(resp) = refuse_repository_document(&state.db, ep, doc_id).await {
+        return resp;
+    }
     let title = body.get("title").and_then(Value::as_str).unwrap_or("");
     let collection = body
         .get("collection")
@@ -217,6 +233,9 @@ pub(super) async fn api_governance_documents_commit_upload(
         .and_then(Value::as_str)
         .unwrap_or("sre-runbooks");
     let target_doc_id = body.get("target_doc_id").and_then(Value::as_str);
+    if let Err(resp) = refuse_repository_document(&state.db, ep, target_doc_id).await {
+        return resp;
+    }
     let blocks: Vec<Value> = body
         .get("blocks")
         .and_then(Value::as_array)
@@ -326,6 +345,9 @@ pub(super) async fn api_governance_documents_revert(
         Ok(a) => a,
         Err(resp) => return resp,
     };
+    if let Err(resp) = refuse_repository_document(&state.db, ep, Some(&doc_id)).await {
+        return resp;
+    }
     let Some(target_version) = body.get("target_version").and_then(Value::as_u64) else {
         return json_no_store_status(
             StatusCode::BAD_REQUEST,
@@ -372,6 +394,9 @@ pub(super) async fn api_governance_documents_delete(
         Ok(a) => a,
         Err(resp) => return resp,
     };
+    if let Err(resp) = refuse_repository_document(&state.db, ep, Some(&doc_id)).await {
+        return resp;
+    }
     let idem = mutation_idempotency_key(&headers, &format!("gov-doc-delete-{doc_id}"));
     match gov_repo::delete_operational_document(&state.db, &doc_id, &actor, &idem).await {
         Ok(val) => json_no_store_status(

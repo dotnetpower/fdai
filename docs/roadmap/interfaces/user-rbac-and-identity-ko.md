@@ -1,7 +1,7 @@
 ---
 title: 사용자 RBAC 및 Entra 아이덴티티
 translation_of: user-rbac-and-identity.md
-translation_source_sha: c411c464f8cce37d38eb2d3a013d09073f017bec
+translation_source_sha: 1b4e85393a063d1159d72d81121ea1b543f9e7ea
 translation_revised: 2026-12-27
 ---
 # 사용자 RBAC 및 Entra 아이덴티티
@@ -273,7 +273,7 @@ Teams 토큰을 FDAI API 토큰으로 바꾸는 단계가 필요합니다.
 
 | 모드 | 설정 | 결과 |
 |------|------|------|
-| Azure CLI 세션 | `FDAI_OPERATOR_API_LOCAL_AZURE_CLI`와 `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM` | 로그인한 CLI 사용자를 이 컴퓨터에서만 Contributor로 취급 |
+| Azure CLI 세션 | `FDAI_OPERATOR_API_LOCAL_AZURE_CLI`와 `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM` | 로그인한 CLI 사용자를 이 컴퓨터에서만 Contributor로 취급. `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_ROLE`로 `approver`나 `owner`를 정할 수 있음 |
 | 개발 모드 | `FDAI_OPERATOR_API_DEV_MODE` | 로그인 없이 모든 역할 |
 | 브라우저 테스트 | `FDAI_E2E_BEARER` | 이 토큰을 가진 호출자에게 모든 역할 |
 

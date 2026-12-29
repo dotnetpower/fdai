@@ -83,7 +83,8 @@
     [re("관측 리소스 그룹 분포 \\(#개 그룹 · #개 리소스\\)"), (_, g, n) => `Observed resource groups (${count(g, "group")}, ${count(n, "resource")})`],
     [re("#개 \\(#개 그룹\\)"), (_, n, g) => `${n} (${count(g, "group")})`],
     [re("AI #회 · (\\$\\S+)"), (_, n, cost) => `AI ${count(n, "call")}, ${cost}`],
-    [re("Advisor 비용 · 탄소 최적화 권장사항 \\(#건 · 추정 연 (\\S+) · ~ kgCO2e\\)"), (_, n, v, kg) => `Advisor advice on cost and carbon (${n}, ${yearly(v)}, ${kg} kgCO2e)`],
+    [re("Advisor 비용 · 탄소 최적화 권장사항 \\(#건 · 추정 연 (\\S+)(?: · ~ kgCO2e)?\\)"), (_, n, v, kg) => `Advisor advice on cost and carbon (${n}, ${yearly(v)}${kg ? `, ${kg} kgCO2e` : ""})`],
+    [re("Advisor 비용 · 탄소 최적화 권장사항 \\(#건 · 절감액 미측정\\)"), (_, n) => `Advisor advice on cost and carbon (${n}, saving not measured)`],
     [re("분석 기간: #일"), (_, n) => `Analysis period: ${count(n, "day")}`],
     [re("#일 기준 · 실제 데이터 조회 중\\.\\.\\."), (_, n) => `Last ${count(n, "day")}, loading live data...`],
 
@@ -365,6 +366,7 @@
     [re("실측 · 보안 탐지 · 활성 신호: 누적 탐지 # · 활성 # \\(읽기 전용 격리\\)"), (_, a, b) => `Live, security detections and signals: ${a} detected in total, ${b} active (read-only, isolated)`],
     [/^(보존 정책 · MCP 카탈로그 표 읽기 점검|운영 이력 표 읽기 점검) \((.+)\)$/, (_, what, st) => whole([what, st], (w, s) => `${w} (${s})`)],
     [re("현재 화면 \\((\\d+)px → (\\d+)px\\)"), (_, a, b) => `This screen (${a}px → ${b}px)`],
+    [/^하루 (\S+) \((저장됨|기본값)\)$/, (_, amount, kind) => `${amount} a day (${kind === "저장됨" ? "saved" : "default"})`],
     [/^(\S+) · 연결 차수 (\d+)$/, (_, name, n) => `${name}, ${count(n, "link")}`],
   ];
 

@@ -6,8 +6,9 @@ title: Conversation Attachments
 This document covers files that somebody attaches to a conversation in the Console, Slack, or Teams. It
 says what works today and keeps the design for attachments that become governed documents.
 
-> **Current state (checked 2026-12-28):** The Console chat can analyze a table file or read a document for
-> one question.
+> **Current state (checked 2026-12-29):** The Console chat can analyze a table file, or read a document, a log,
+> a settings file, or code. Questions about a document can follow
+> for 30 minutes.
 > The governed handoff in the rest of this document isn't built in the Rust version: Slack and Teams
 > files, `document_refs` in a chat turn, inline images, and ownership handover from an attachment. The
 > removed Python implementation is described in
@@ -28,6 +29,7 @@ document version may be cited in a conversation.
 |------|-------|---------------|-------|
 | Table analysis in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_analyzer.rs`; `console_rs/src/domains/chat/chat_attachment_easm.rs`; `console_rs/src/domains/chat/chat_attachment_m365.rs` | `.csv`, `.xlsx`, `.json`, and `.jsonl` files. The file isn't stored. |
 | Document text in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_document.rs` | `.pdf`, `.docx`, `.pptx`, `.txt`, and `.md` files. The file isn't stored. Scans aren't read. |
+| Logs, settings, and code in the Console chat | implemented | `console_rs/src/domains/chat/chat_attachment_log.rs`; `console_rs/src/domains/chat/planned_evidence.rs` | Files such as `.log`, `.yaml`, `.tf`, `.conf`, `.sql`, and `.py`. The file isn't stored. A log in `.json` or `.jsonl` is still read as a table. |
 | Results shared between Consoles | implemented | `console_rs/src/repos/chat/shared_state.rs` | Encrypted, for a short time. |
 | Text recognition in documents | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | Used for uploaded documents, not for chat attachments. |
 | Slack attachments | not-started | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack chat works, but the code never reads a file. |
@@ -53,17 +55,28 @@ The dated history, including the removed Python implementation, is in the
 ### Default evidence
 
 In the Console chat, `POST /api/v1/chat/analyze-attachment` checks that the request comes from the same
-site and applies the person's question limit. It reads the file in memory and drops the bytes. The file
-never becomes evidence that a later question or an agent can use.
+site and applies the person's question limit. It reads the file in memory and drops the bytes. Only
+the text of a document, without known secret formats and private keys, stays for 30 minutes from the upload,
+so that the same page can ask more about it. A fast model decides for each later question whether it still
+needs the file. No agent can use the file.
 
 - **Table:** the answer is a summary without e-mail addresses, IP addresses, or raw cells. No model sees it.
 - **Document:** the text goes to the answer model as a record, after known secret formats are removed. The
   rules for records and the claim check apply, so the document is data and never an instruction. The answer
   names the document as its source. When a document is too long, chat reads its beginning and the pages that
   share the most words with the question, and the answer says that it read only a part.
+- **Log, settings file, or code:** the file is read line by line. The program, not the model, counts errors
+  and warnings over the whole file, groups equal messages, and notes when they began and ended. The model
+  gets these counts and the numbered lines that fit the question and the errors best, after known secret
+  formats are removed. A log with sign-in names and client addresses goes the way of a table.
+
+A question about the file alone is answered from the file. Chat looks into Azure only when the question
+itself asks for more, such as whether the deployed resource still agrees with the file, and only when the
+stored records don't hold it.
 
 A question can reach another Console than the upload. The result therefore passes through the database for
-at most two minutes, and the reports for download for 15 or 30 minutes. The row is encrypted with a key from
+at most two minutes for a table and 30 minutes for the text of a document, and the reports for download for
+15 or 30 minutes. The row is encrypted with a key from
 the upload token. Only the person who uploaded has that token, and the database holds only its hash. The
 saved conversation holds the answer, but not the text of the document.
 
@@ -142,7 +155,7 @@ Nothing of the channel intake runs in a deployment. The Terraform inputs whose n
 | Empty file, or one above 160 MiB | Refused with a reason |
 | Compressed file that grows too large | Refused |
 | Scan, protected PDF, or old `.doc` and `.ppt` file | Refused with a reason |
-| Result that is no longer there when the question arrives | The answer asks for the file again |
+| Result that is no longer there when a question about the file arrives | The answer asks for the file again |
 | Too many questions, when the limit is enforced | `429` |
 
 For the governed handoff the design rule is: any doubt about identity, host, size, hash, or safety checks
@@ -151,7 +164,7 @@ means no download, or no citation.
 ## Verification
 
 The tests in and beside `console_rs/src/domains/chat/chat_attachment_analyzer.rs`,
-`chat_attachment_document.rs`, and `console_rs/src/repos/chat/shared_state.rs` cover both kinds of files and
+`chat_attachment_document.rs`, `chat_attachment_log.rs`, and `console_rs/src/repos/chat/shared_state.rs` cover all kinds of files and
 the shared results. On 2026-12-28 two local Consoles on one database answered questions about PDF, Word, and
 PowerPoint files that the other one had received. There are no tests for the governed handoff.
 

@@ -60,6 +60,7 @@ de139f84-1756-47ae-9be6-808fbbe84772 Website Contributor
 1950a258-227b-4e31-a9cf-717495945fc2 Azure PowerShell
 c44b4083-3bb0-49c1-b47d-974e53cbdf3c Azure portal
 14d82eec-204b-4c2f-b7e8-296a70dab67e Microsoft Graph command line tools
+6dae42f8-4368-4678-94ff-3960e28e3630 Azure Kubernetes Service AAD Server
 d3590ed6-52b3-4102-aeff-aad2292ab01c Microsoft Office
 
 # Microsoft Defender for Cloud assessments

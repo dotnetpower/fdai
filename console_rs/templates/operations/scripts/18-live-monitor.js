@@ -107,6 +107,7 @@
       if (passed) return [`점검한 기준 ${passed}개를 모두 지킴`, passed === "1" ? "Meets the 1 rule that was checked" : `Meets all ${passed} rules that were checked`];
       if (s === "the_policy_check_now_passes" || /^resolved:\S+$/.test(s)) return ["다시 점검하니 기준을 지킴", "A new check found that the rule is met"];
       if (s === "the_cloud_provider_no_longer_reports_it") return ["Azure가 더 이상 이 문제를 보고하지 않음", "Azure no longer reports this problem"];
+      if (s === "the_resource_was_deleted") return ["리소스가 삭제됨", "The resource was deleted"];
       if (s === "resolved") return ["해결됨", "Resolved"];
       if (s === "reclassified_as_finding") return ["장애가 아니라 확인할 항목으로 바꿈", "Changed from an incident to a finding to check"];
       const metric = liveMetricReason(s);

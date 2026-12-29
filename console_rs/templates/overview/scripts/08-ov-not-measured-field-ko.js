@@ -156,22 +156,9 @@
         return false;
       }
 
-      /** The dashboard keeps the connection state in its title row; the other screens keep the strip below it. */
-      function placeLiveBar(banner, panelId) {
-        const head = document.querySelector(".page-head");
-        const actions = head?.querySelector(".page-head-actions");
-        if (!banner || !actions) return;
-        if (panelId === "dashboard") {
-          if (banner.parentElement !== actions) actions.prepend(banner);
-        } else if (banner.parentElement === actions) {
-          head.after(banner);
-        }
-      }
-
-      /** The connected state in one word on the dashboard, with its source on the other screens. */
-      function setLiveBadge(source) {
-        const text = resolveActivePanelId() === "dashboard" ? "실시간" : `Live 실측 연동 · ${source}`;
-        setBadgeWithDot(document.getElementById("ovLiveStateBadge"), "cs-badge tone-live", text);
+      /** The connected state in one word. Its tooltip says where the data comes from and how old it is. */
+      function setLiveBadge() {
+        setBadgeWithDot(document.getElementById("ovLiveStateBadge"), "cs-badge tone-live", "실시간");
       }
 
       async function hydrateActivePanel(forcedPanelId, opts) {
@@ -184,7 +171,6 @@
         if (banner) banner.hidden = false;
 
         const panelId = forcedPanelId || resolveActivePanelId();
-        placeLiveBar(banner, panelId);
         ensurePanelLiveReset(panelId, "실시간 운영 기록 조회 중...");
         const url = endpointForPanel(panelId);
         const nowTs = Date.now();
@@ -267,7 +253,7 @@
             ? "응답 지연으로 요청을 안전하게 중단했습니다. 예제나 0으로 대체하지 않고 미측정 상태로 유지합니다."
             : "연결이 복구될 때까지 미측정 상태를 정직하게 표시합니다. [다시 시도]를 누르세요.";
           applyLivePanelEmptyState(panelId, `${errHeadline} (미측정)`);
-          setBadgeWithDot(badge, "cs-badge tone-sre", isTimeout ? "Live 응답 지연" : "Live 연결 오류");
+          setBadgeWithDot(badge, "cs-badge tone-sre", isTimeout ? "응답 없음" : "연결 오류");
           const statusCodeTxt = res && res.status ? `HTTP ${res.status}` : (isTimeout ? "TIMEOUT(12s)" : "NETWORK_ERR");
           showOvErrorCallout(
             errHeadline,
@@ -312,11 +298,8 @@
           tsSpan.textContent = `${prefix}${fmtNow}`;
         };
         if (panelId === "resources") stampPanelTs("ovResViewBadge", "갱신 ");
-        else if (panelId === "control-assurance") stampPanelTs("ovCtrlGuardMeta", "· 평가 ");
-        else if (panelId === "cost-governance") stampPanelTs("ovCostSourceMeta", " · 집계 ");
         else if (panelId === "llm-cost") stampPanelTs("ovLlmWindowText", " · 집계 ");
         const mState = env.measurement_status || env.measurement_state || "not-measured";
-        const srcName = String(env.source || "").includes("postgres") ? "실시간 운영 기록" : "운영 서비스";
         const nextSig = (mState === "measured" || mState === "partial") ? computeOverviewDataSig(panelId, mState, env) : "";
         const unchangedSilent = Boolean((silent || fromPulse) && nextSig && lastPanelDataSig.get(panelId) === nextSig);
         if (mState === "measured") {
@@ -325,7 +308,7 @@
             syncStreamingContainers(!dashPulsePaused);
           } else if (applyLivePanelData(panelId, env, { fromPulse, silent })) {
             lastPanelDataSig.set(panelId, nextSig);
-            setLiveBadge(srcName);
+            setLiveBadge();
             setBottomTickerMessage(
               "실시간 운영 원장과 직접 연동되었습니다. 미수집 필드는 0이나 예제 값으로 대체하지 않습니다.",
               "실측 연동",
@@ -344,7 +327,7 @@
               ? env.not_measured_fields.map(ovNotMeasuredFieldKo).filter(Boolean).slice(0, 3).join(", ")
               : "";
             const missingNote = missingKo ? ` · 미수집 분리: ${missingKo}` : "";
-            setBadgeWithDot(badge, "cs-badge tone-sre", "Live 부분 실측");
+            setBadgeWithDot(badge, "cs-badge tone-sre", "일부만 연결됨");
             const metaEl = document.getElementById("ovLivePulseMeta");
             if (metaEl && missingKo) {
               lastPulseMetaText = `부분 관측 (${ovHumanize.localClock(lastHydratedAt)})${missingNote}`;
@@ -386,7 +369,7 @@
         } else {
           const reason = env.reason ? ` (${env.reason})` : "";
           applyLivePanelEmptyState(panelId, `실측 수집기 오프라인 또는 미구성${reason}`);
-          setBadgeWithDot(badge, "cs-badge", "Live 미측정");
+          setBadgeWithDot(badge, "cs-badge", "미측정");
           showOvErrorCallout(
             "연결된 실측 수집기가 없거나 오프라인 상태입니다",
             "미측정",
@@ -458,9 +441,6 @@
           document.getElementById("ovLiveHydrationBanner"),
           document.querySelector('.panel-view[data-panel-id="dashboard"] .chart-panel'),
           document.getElementById("ovResourceWorkbench"),
-          document.querySelector('.panel-view[data-panel-id="control-assurance"] .ov-banner'),
-          document.querySelector('.panel-view[data-panel-id="verticals"] .ov-evidence-bar'),
-          document.querySelector('.panel-view[data-panel-id="cost-governance"] .ov-evidence-bar'),
         ].forEach((el) => ovShimmer.markStreaming(el, on));
       }
 
@@ -509,22 +489,9 @@
         } else if (activeId === "operating-outcomes") {
           const firstRule = document.querySelector("#ovOutcomeRuleTbody tr:not(.empty-row)");
           if (firstRule && isDataChange) ovShimmer.bg(firstRule, 1100);
-        } else if (activeId === "control-assurance") {
-          ovShimmer.pulse(sec.querySelector(".ov-banner"), 1150);
-          ovShimmer.border(sec.querySelector('section[data-ov-section="maturity"], section[aria-label*="성숙도"]'), 1100);
-          const firstGuard = sec.querySelector(".ov-guard-list .ov-guard-row");
-          if (firstGuard) ovShimmer.bg(firstGuard, 1050);
-          const firstAside = sec.querySelector("aside .ov-inspector-card");
-          if (firstAside && isDataChange) ovShimmer.border(firstAside, 1100);
-        } else if (activeId === "verticals") {
-          ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
-          ovShimmer.pulse(sec.querySelector(".ov-vertical-card.is-selected"), 1150);
-          ovShimmer.border(sec.querySelector('section[data-ov-section="selected-vertical"], section[aria-label*="선택 영역"]'), 1100);
-        } else if (activeId === "cost-governance") {
-          ovShimmer.bg(sec.querySelector(".ov-evidence-bar"), 1050);
-          ovShimmer.border(sec.querySelector('[data-cost-pane="overview"] .surface-card'), 1100);
-          const firstCard = sec.querySelector('[data-cost-pane="overview"] .kanban-card, #tbl-cost-eff tbody tr:not(.empty-row)');
-          if (firstCard) ovShimmer.bg(firstCard, 1050);
+        } else if (activeId === "control-assurance" || activeId === "verticals" || activeId === "cost-governance") {
+          const first = sec.querySelector("tbody tr:not(.empty-row), .fp-row");
+          if (first && isDataChange) ovShimmer.bg(first, 1100);
         } else if (activeId === "llm-cost") {
           ovShimmer.border(sec.querySelector('section[data-ov-section="token-trend"]'), 1100);
           const firstRow = sec.querySelector("#tbl-llm-models tbody tr:not(.empty-row)");
@@ -734,7 +701,7 @@
 
         if (ovSseDisconnected) {
           nextText = "네트워크 또는 실시간 스트림 연결 끊김 · 자동 재연결 대기";
-          setBadgeWithDot(stateBadge, "cs-badge tone-sre", "SSE 재연결 중");
+          setBadgeWithDot(stateBadge, "cs-badge tone-sre", "다시 연결 중");
         } else if (dashPulsePaused) {
           nextText = "실시간 관측 일시정지 (재개 시 즉시 동기화)";
           ovStaleWarnActive = false;
@@ -744,7 +711,7 @@
           nextText = `마지막 동기화 ${ovHumanize.localClock(refTs)} (KST) · ${mins}분 경과: 새로고침 권장`;
           if (!ovStaleWarnActive) {
             ovStaleWarnActive = true;
-            setBadgeWithDot(stateBadge, "cs-badge tone-sre", "동기화 지연 (Stale)");
+            setBadgeWithDot(stateBadge, "cs-badge tone-sre", "갱신 지연");
           }
         } else if (lastPulsePayload && lastPulsePayload.measurement_status === "measured") {
           const latestObsIso = (lastPulsePayload.latest_event && lastPulsePayload.latest_event.recorded_at)
@@ -755,10 +722,10 @@
           const isObsDelayed = Number.isFinite(obsMs) && obsAgeMin >= 15;
           if (isObsDelayed) {
             ovStaleWarnActive = true;
-            setBadgeWithDot(stateBadge, "cs-badge tone-sre", `Live 실측 연동 · 관측 ${obsAgeMin}분 지연`);
+            setBadgeWithDot(stateBadge, "cs-badge tone-sre", `관측 ${obsAgeMin}분 지연`);
           } else if (ovStaleWarnActive) {
             ovStaleWarnActive = false;
-            setLiveBadge("실시간 운영 기록");
+            setLiveBadge();
           }
           const dAudit = Number(lastPulsePayload.delta_audit || 0);
           const dWm = Number(lastPulsePayload.delta_watermark || 0);
@@ -781,6 +748,7 @@
         if (nextText !== lastPulseMetaText) {
           lastPulseMetaText = nextText;
           metaEl.textContent = nextText;
+          stateBadge?.setAttribute("data-ut-tip", nextText);
         }
       }
 
@@ -820,8 +788,6 @@
             sig.hil_pending = payload.hil_pending;
             renderDashboardTodo(liveDashData);
           }
-          const ctrlHil = document.getElementById("ovCtrlHilCount");
-          if (ctrlHil) ctrlHil.textContent = `${payload.hil_pending.toLocaleString()}건 →`;
         }
         const dAudit = Number(payload.delta_audit || 0);
         const dWm = Number(payload.delta_watermark || 0);
@@ -922,7 +888,7 @@
         /* R092: Honest dropped-frame & reconnect recovery tracking */
         if (ovSseDisconnected) {
           ovSseDisconnected = false;
-          setLiveBadge("스트림 복구됨");
+          setLiveBadge();
         }
         const curTick = Number(payload.tick);
         if (Number.isFinite(curTick) && curTick > 0) {
@@ -1080,7 +1046,7 @@
       });
 
       // Full-row click & keyboard (Enter/Space) responsiveness for all dynamic overview tables
-      ["#tbl-dashboard tbody", "#tbl-ov-verticals tbody", "#tbl-cost-eff tbody"].forEach((sel) => {
+      ["#tbl-dashboard tbody"].forEach((sel) => {
         const tbody = document.querySelector(sel);
         if (!tbody) return;
         const triggerRow = (tr) => {
@@ -1231,29 +1197,6 @@
           }
         }
         return { parent: "", name: cleanName || (segs.length ? segs[segs.length - 1] : "리소스") };
-      }
-
-      function drBar(segments) {
-        const wrap = document.createDocumentFragment();
-        const bar = createEl("div", "ov-dr-bar");
-        const leg = createEl("div", "ov-dr-bar-legend");
-        segments.forEach((seg) => {
-          const pct = Math.max(0, Math.min(100, Number(seg.pct || 0)));
-          if (pct > 0) {
-            const span = document.createElement("span");
-            span.style.width = `${pct}%`;
-            span.style.background = seg.color || "var(--sig-live)";
-            bar.appendChild(span);
-          }
-          if (!seg.label) return; // the remainder segment has nothing to explain
-          const li = createEl("span", "ov-dr-legend-item");
-          const dot = createEl("span", "cs-dot");
-          dot.style.background = seg.color || "var(--sig-live)";
-          li.append(dot, document.createTextNode(seg.label));
-          leg.appendChild(li);
-        });
-        wrap.append(bar, leg);
-        return wrap;
       }
 
       // opts.layout === "rows" renders quiet label/value lines instead of boxed tiles (same DOM, one modifier class).

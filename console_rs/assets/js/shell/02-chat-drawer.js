@@ -43,7 +43,7 @@
                 <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> <span class="cmd-row-note">최근 운영 이력과 적용된 규칙</span></span></button>
               </div>
               <div class="chat-pill-box">
-                <input type="file" id="chatFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
+                <input type="file" id="chatFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.log,.out,.err,.yaml,.yml,.tf,.bicep,.xml,.ini,.conf,.cfg,.config,.toml,.properties,.sh,.ps1,.kql,.sql,.py,.js,.ts,.go,.rs,.java,.cs,.diff,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
                 <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
                 <textarea class="chat-pill-textarea" id="chatInput" data-agent-mentions="chips" rows="1" aria-label="질문 입력" placeholder="리소스, 인시던트, 운영 이력에 대해 질문하세요"></textarea>
                 <div class="chat-pill-bar">
@@ -142,8 +142,8 @@
       if (chip) chip.hidden = false;
       const isEnAttach = String(document.documentElement.lang || "").toLowerCase().startsWith("en");
       showToast(isEnAttach
-        ? `Attached (the file itself is not stored): ${safeName}`
-        : `파일 첨부됨 (원본은 저장하지 않음): ${safeName}`);
+        ? `Attached (the file itself is not stored, its text stays encrypted for 30 minutes): ${safeName}`
+        : `파일 첨부됨 (원본은 저장하지 않고, 글만 암호화해 30분 보관): ${safeName}`);
     };
     chatFileInput?.addEventListener("change", () => {
       const f = chatFileInput.files && chatFileInput.files[0];
@@ -369,7 +369,7 @@
     if (p === "capabilities") return "capability";
     if (p === "agents" || p === "pantheon" || p === "handover" || p === "agent-activity") return "agent";
     if (p === "skills") return "skill";
-    if (p === "documents" || p === "knowledge" || p === "github" || p === "gitlab" || p === "azure-devops") return "governance_doc";
+    if (p === "documents" || p === "knowledge" || p === "repositories") return "governance_doc";
     if (p === "workflow-apps" || p === "workflow-builder" || p === "automation-blueprints" || p === "processes" || p === "scheduler-runs" || p === "background-tasks") return "workflow";
     if (p === "configuration-baselines" || p === "alert-quality" || p === "detection-readiness") return "baseline";
     if (p === "cost-governance" || p === "llm-cost") return "cost_governance";
@@ -1409,12 +1409,11 @@
   }
 
   const FULLBLEED_PANELS = new Set([
-    "ontology", "architecture", "blast-radius", "workflow-builder",
-    "rules", "agents", "pantheon", "agent-activity",
-    "hil-queue", "conversation-search"
+    "ontology", "architecture", "workflow-builder",
+    "rules", "agents", "pantheon", "agent-activity"
   ]);
   const WIDE_GRAPH_AUTODOCK_PANELS = new Set([
-    "agents", "pantheon", "blast-radius", "workflow-builder"
+    "agents", "pantheon", "workflow-builder"
   ]);
 
   function autoDockWideGraphInspector(panelId) {

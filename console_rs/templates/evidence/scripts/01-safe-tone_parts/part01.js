@@ -192,8 +192,6 @@
         audit: "evAuditTable",
         trace: "evTraceWb",
         rca: "evRcaWb",
-        "browser-evidence": "evBrowserWb",
-        "conversation-search": "evConvWb",
         reports: "evRepCenterHead"
       };
       var el = document.getElementById(map[panelId] || "");
@@ -766,6 +764,8 @@
       if (!s) return "FDAI 시스템";
       var low = s.toLowerCase();
       if (LOCAL_ACTOR_KO[low]) return LOCAL_ACTOR_KO[low];
+      var account = window.fdaiV1Humanize?.account?.(s);
+      if (account) return account;
       var pantheon = resolvePantheonActorMeta(s);
       if (pantheon) return pantheon.role;
       var api = hzApi();
@@ -1415,7 +1415,7 @@
     function syncStreamingIndicators(active) {
       var on = !!active && !liveBridgeState.integrityAlert;
       markStreamingEl(document.getElementById("evLiveBridgeBadge"), on);
-      ["evTraceWb", "evRcaWb", "evBrowserWb", "evConvWb", "evReportsWb"].forEach(function (id) {
+      ["evTraceWb", "evRcaWb", "evReportsWb"].forEach(function (id) {
         markStreamingEl(document.getElementById(id), on);
       });
       var auditCard = document.querySelector(".aud-stream-card");

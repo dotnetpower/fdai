@@ -401,147 +401,6 @@
       notifyLiveRises();
     }
 
-    function hydrateGpuPanel(d) {
-      const nodes = Array.isArray(d?.nodes) ? d.nodes : [];
-      if (!nodes.length) {
-        clearPanelForLive("gpu", "수집된 GPU 관측 노드가 없습니다 (미측정)");
-        return;
-      }
-      const defaultSub = liveKnownSubs[0] || "미지정";
-      const nvCveSummary = d && d.nvidia_driver_cve_summary && typeof d.nvidia_driver_cve_summary === "object"
-        ? d.nvidia_driver_cve_summary
-        : null;
-      window.__opsNvidiaCveSummary = nvCveSummary;
-      const nvAssessById = new Map();
-      if (nvCveSummary && Array.isArray(nvCveSummary.node_assessments)) {
-        nvCveSummary.node_assessments.forEach((a) => {
-          if (a && a.gpu_id) nvAssessById.set(String(a.gpu_id), a);
-        });
-      }
-      const mapped = nodes.map((n, idx) => {
-        const collectorSt = String(n.collector_status || "").toLowerCase();
-        const powerSt = String(n.power_state || "").toLowerCase();
-        const isStopped = collectorSt === "stopped" || powerSt.includes("deallocated") || powerSt.includes("stopped");
-        const isStale = collectorSt === "stale" || Boolean(n.stale);
-        const connected = !isStopped && !isStale && (collectorSt === "ready" || n.utilization_pct != null || n.vram_pct != null);
-        const vramPct = typeof n.vram_pct === "number" ? n.vram_pct : null;
-        const utilPct = typeof n.utilization_pct === "number" ? Math.round(n.utilization_pct) : null;
-        const tempC = typeof n.temperature_c === "number" ? Math.round(n.temperature_c) : null;
-        const powerW = typeof n.power_w === "number" ? Math.round(n.power_w) : null;
-        const powerMaxW = typeof n.power_limit_w === "number" && n.power_limit_w > 0 ? Math.round(n.power_limit_w) : null;
-        const queueDepth = typeof n.queue_depth === "number" ? Math.round(n.queue_depth) : null;
-        const usedGiB = typeof n.memory_used_mib === "number" ? (n.memory_used_mib / 1024).toFixed(1) : null;
-        const totGiB = typeof n.memory_total_mib === "number" ? (n.memory_total_mib / 1024).toFixed(1) : null;
-        const hasFinding = n.finding && typeof n.finding === "object";
-        const tone = !connected ? "neutral" : (hasFinding || (vramPct != null && vramPct >= 75) || (utilPct != null && utilPct >= 80) ? "sre" : "live");
-        const gpuFindingKindKo = (k) => {
-          const low = String(k || "").trim().toLowerCase().replace(/[_-]+/g, " ");
-          const map = {
-            "memory pressure": "메모리 압박",
-            "vram pressure": "VRAM 압박",
-            "thermal throttling": "발열 스로틀링",
-            "power throttling": "전력 제한",
-            "high utilization": "고부하 사용률",
-          };
-          return map[low] || hRes(k || "이상 징후");
-        };
-        const status = isStopped
-          ? "중지됨 (할당 해제)"
-          : isStale
-            ? "관측 만료 (미수집)"
-            : !connected
-              ? "미연결 (미측정)"
-              : (hasFinding ? `주의 · ${gpuFindingKindKo(n.finding.kind)}` : "정상 · 실측");
-        const rawRef = String(n.resource_ref || "");
-        const isLocalHost = rawRef.toLowerCase().includes("host/local") || rawRef.toLowerCase().includes("localhost");
-        const isScopeHash = /^scope[-:\s][0-9a-f]{8,}$/i.test(rawRef.trim());
-        const locSuffix = n.location ? ` · ${n.location}` : "";
-        const rgPrefix = n.resource_group ? `${n.resource_group}${locSuffix}` : "";
-        const hostLabel = isLocalHost
-          ? "로컬 컴퓨트 호스트"
-          : rgPrefix || (isScopeHash ? "운영 모니터링 범위" : (rawRef ? hRes(rawRef) : hSub(defaultSub)));
-        const rawGpuId = n.gpu_id || n.key || `gpu-${idx}`;
-        const isUuidGpu = /^GPU-[0-9a-f-]{16,}$/i.test(rawGpuId);
-        const displayName = isUuidGpu
-          ? `${isLocalHost ? "로컬" : "클러스터"} GPU 노드 #${idx + 1}`
-          : rawGpuId;
-        const disconnectedNotice = isStopped
-          ? `VM이 중지(할당 해제) 상태입니다 (${n.power_state || "PowerState/deallocated"}). 가동 시 실시간 GPU 지표가 수집되며 미수집 값은 0으로 대체하지 않습니다.`
-          : isStale
-            ? `마지막 관측(${hTime(n.observed_at)}) 이후 24시간 이상 신규 데이터가 없어 미측정 상태로 표시합니다.`
-            : "dcgm-exporter 연결 대기 중입니다. 우측에서 수집기 연결 가이드를 확인하세요.";
-        return {
-          id: rawGpuId,
-          displayName,
-          hostLabel,
-          rawKey: n.key || "",
-          rawSource: n.source || "",
-          rawResourceRef: rawRef,
-          vmSize: n.vm_size || "",
-          gpuVendor: n.gpu_vendor || (String(n.model || "").toLowerCase().includes("nvidia") ? "NVIDIA" : ""),
-          osType: n.os_type || "",
-          driverVersion: n.driver_version || "",
-          cudaVersion: n.cuda_version || "",
-          driverProvenance: n.driver_provenance || null,
-          cveAssessment: nvAssessById.get(String(rawGpuId)) || null,
-          powerState: n.power_state || "",
-          isStopped,
-          isStale,
-          disconnectedNotice,
-          isLocal: isLocalHost,
-          observedMs: Date.parse(String(n.observed_at || "")) || 0,
-          findingLabel: hasFinding ? gpuFindingKindKo(n.finding.kind) : "",
-          model: n.model || "GPU 가속기",
-          sub: rawRef || defaultSub,
-          connected,
-          tone,
-          status,
-          vram: vramPct,
-          vramGiB: usedGiB && totGiB ? `${usedGiB} / ${totGiB} GiB` : "데이터 없음 (미수집)",
-          util: utilPct,
-          temp: tempC,
-          power: powerW,
-          powerMax: powerMaxW,
-          queue: queueDepth,
-          finding: isStopped
-            ? `VM 중지(할당 해제) 상태 · 마지막 인벤토리 확인 ${hTime(n.observed_at)}`
-            : isStale
-              ? `관측 만료(24시간 초과) · 마지막 기록 ${hTime(n.observed_at)}`
-              : hasFinding
-                ? `${hRes(n.finding.kind || "이상 징후")} (심각도 ${hMode(n.finding.severity || "medium")} · 상태 ${hMode(n.finding.status || "open")})`
-                : `이상 징후 없음 · 관측 ${hTime(n.observed_at)} (표본 ${d.sample_count || 1}건)`,
-          pipeline: Array.isArray(n.agent_path) && n.agent_path.length ? `${n.agent_path.map(hActor).join(" → ")} → 실측 완료` : "인벤토리 수집기(Huginn) → 관측 수집기(Heimdall) → 실측",
-          action: n.action ? JSON.stringify(n.action) : "조회 전용 관측 유지 · 자동 변경 없음",
-        };
-      });
-      replaceArray(GPU_NODES, mapped);
-      if (!mapped.some((n) => n.id === selectedGpuId)) selectedGpuId = mapped[0].id;
-      const gpuCovEl = document.getElementById("gpuCoverageItems");
-      if (gpuCovEl) {
-        const conn = mapped.filter((n) => n.connected);
-        const unconn = mapped.length - conn.length;
-        const vramNodes = conn.filter((n) => typeof n.vram === "number");
-        const tempNodes = conn.filter((n) => typeof n.temp === "number");
-        const avgVram = vramNodes.length
-          ? (vramNodes.reduce((s, n) => s + n.vram, 0) / vramNodes.length).toFixed(1)
-          : null;
-        const avgTemp = tempNodes.length
-          ? Math.round(tempNodes.reduce((s, n) => s + n.temp, 0) / tempNodes.length)
-          : null;
-        const findingCnt = conn.filter((n) => n.tone === "sre" || n.tone === "sec").length;
-        const epCounts = nvCveSummary && nvCveSummary.epistemic_counts ? nvCveSummary.epistemic_counts : null;
-        const conflictCnt = epCounts ? Number(epCounts.conflicting_evidence || 0) : 0;
-        gpuCovEl.replaceChildren(
-          mkBadge(conn.length > 0 ? "live" : "neutral", `수집 정상 ${conn.length} / ${mapped.length} 노드`, true),
-          mkBadge(conflictCnt > 0 ? "sre" : "live", conflictCnt > 0 ? `드라이버 출처 불일치 ${conflictCnt}건 (수동 확인)` : "Zero-Touch 읽기 전용 · 자동 변경 없음", true),
-          domEl("span", { className: "ops-coverage-item" }, mkIcon("/azure-icons/vm-scale-sets.svg"), "평균 VRAM 점유 ", domEl("strong", { text: avgVram === null ? "미수집" : `${avgVram}%` })),
-          domEl("span", { className: "ops-coverage-item" }, "이상 징후 ", domEl("strong", { text: conn.length === 0 ? "미수집" : `${findingCnt}건` }), ` (${avgTemp === null ? "온도 미수집" : `평균 ${avgTemp}°C`})`),
-          mkBadge("neutral", unconn > 0 ? `미연결 ${unconn}노드 (미수집)` : `모든 노드 연결됨 · 표본 ${d.sample_count || mapped.length}건`, true)
-        );
-      }
-      renderGpu();
-    }
-
     function isLiteOperationsMode() {
       const st = window.__FDAI_V1_STENCIL__;
       if (!st || !st.active) return false;
@@ -840,6 +699,8 @@
 
     function hydrateHilPanel(d) {
       const items = Array.isArray(d?.items) ? d.items : [];
+      const waits = d?.waiting_questions;
+      hilWaiting = Number.isFinite(waits?.total) && Number.isFinite(waits?.real) ? { total: waits.total, real: waits.real } : null;
       hilTotalCountFromDb = typeof d?.pending_count === "number"
         ? d.pending_count
         : (typeof d?.total_count === "number" ? Math.max(d.total_count, items.length) : items.length);
@@ -873,12 +734,10 @@
           ? Math.max(1, Math.ceil((effectiveExpMs - nowEpochMs) / 60000))
           : null;
         const sev = String(it.severity || "").toLowerCase();
-        const sevKo = sev ? hSev(sev) : "기록 없음";
         const tone = isExpired
           ? "neutral"
           : (!isPending ? (isApproved ? "live" : (isClosed ? "neutral" : "sec")) : (sev === "critical" || sev === "high" ? "sre" : "human"));
-        const reasons = (it.approval_context && Array.isArray(it.approval_context.reasons)) ? it.approval_context.reasons.join("; ") : "";
-        const actKo = hAct(it.action_type || "remediate.action");
+        const actKo = OPS_OTHER_ACTION_NAMES[String(it.action_type || "").toLowerCase()]?.[0] || hAct(it.action_type || "remediate.action");
         // A person asked for this action: no rule was broken, so the page shows the person's reason.
         const askedBecause = it.approval_context && it.rule_id && it.rule_id === it.action_type
           ? String(it.approval_context.reason || "").trim()
@@ -891,28 +750,14 @@
         // The Core did not count the decision made on this page, so the page must not show it as made.
         if (stillOpen && !it.local_decision) delete hilDecisions[id];
         const seen = String(it.rule_id || "").startsWith("signal.") && notes.reason ? opsTx(...notes.reason) : "";
-        const ruleKo = askedBecause || seen || hRule(it.rule_id);
-        const catKo = hRes(it.category || "policy");
+        // The Core stores a code such as no_private_endpoint. The reader gets the sentence for it.
+        const codes = [it.approval_context?.reason, ...(Array.isArray(it.approval_context?.reasons) ? it.approval_context.reasons : [])]
+          .map((c) => String(c || "").trim()).filter(Boolean);
+        const agentReason = askedBecause || seen || personReason || !codes.length ? null : [
+          codes.map((c) => opsReasonKo(c) || (c === notes.reason?.[1] ? notes.reason[0] : hRes(c))).join(", "),
+          codes.map((c) => OPS_REASON_TEXT[c]?.[1] || (/\s/.test(c) ? c : opsEnOf(opsReasonKo(c) || hRes(c)))).join(", "),
+        ];
         const leafName = hShortRes(leafResourceName(it.target_resource_ref) || shortRef(it.target_resource_ref || it.rule_id));
-        const tgtKo = hCleanParens(hRes(it.target_resource_ref || it.rule_id));
-        const rawModeLow = String(it.mode || "shadow").toLowerCase();
-        const modeClean = rawModeLow === "shadow" ? "관찰 모드" : hCleanParens(hMode(it.mode || "shadow"));
-        const rawRollback = String(it.rollback_ref || "").trim();
-        const shortRollback = rawRollback.length > 36 ? `${rawRollback.slice(0, 28)}…${rawRollback.slice(-6)}` : (rawRollback || "미확인");
-        const sevRank = sev === "critical" ? 0 : sev === "high" ? 1 : sev === "medium" ? 2 : 3;
-        const blastScopeKo = (() => {
-          const br = it.blast_radius;
-          if (!br || typeof br !== "object") return "미확인";
-          if (br.cluster) {
-            const sup = typeof br.supporting_resource_count === "number" ? ` · 보조 리소스 ${br.supporting_resource_count}개` : "";
-            return `클러스터 ${br.cluster}${sup}`;
-          }
-          const sc = String(br.scope || "").toLowerCase();
-          const scKo = sc === "resource" ? "단일 리소스" : (sc === "resource_group" ? "리소스 그룹" : (sc === "subscription" ? "구독 범위" : hRes(br.scope || "단일 리소스")));
-          return `${scKo}${br.count == null ? "" : ` · ${br.count}개 제한`}`;
-        })();
-        const submitterRaw = String(it.submitter_oid || "system:control-loop");
-        const submitterKo = submitterRaw === "system:control-loop" ? "자동 정책 점검" : hActor(submitterRaw);
         const statusKo = isExpired
           ? "기한 만료 (자동 거부)"
           : (isPending ? "승인 대기" : (isApproved ? (st === "approved_ready_to_execute" ? "승인 완료 · 실행 대기" : "승인 기록됨") : (isClosed ? "결정 없이 종료" : "거절됨")));
@@ -921,24 +766,13 @@
           /^inc[-_]|^corr-local-incident-/i.test(corrId)
           || (Array.isArray(INCIDENTS) && INCIDENTS.some((x) => x.correlationId === corrId || x.id === corrId))
         );
-        const aiSummaryText = isExpired
-          ? `${leafName}에 대한 '${actKo}' 승인 요청은 유효 기한(${Number.isFinite(effectiveExpMs) ? formatEventClockWithDate(effectiveExpMs) : "만료"})이 지나 자동 거부(실행 차단)되었습니다.`
-          : (isApproved
-            ? `${leafName}에 대한 '${actKo}' 승인 요청이 승인 기록되었습니다. 승인 범위 외 자동 변경은 차단됩니다.`
-            : askedBecause
-            ? `${leafName}에 '${actKo}' 조치를 해 달라는 요청입니다. 요청한 사람이 적은 이유: ${askedBecause}. 승인 전에는 아무것도 바뀌지 않으며 기한이 지나면 자동으로 거부됩니다.`
-            : seen
-            ? opsTx(`${leafName}: ${seen} 에이전트가 '${actKo}' 조치를 제안했습니다. 승인 전에는 아무것도 바뀌지 않으며 기한이 지나면 자동으로 거부됩니다.`, `${leafName}: ${seen} The agents propose "${opsEnOf(actKo)}". Nothing changes before the approval, and the request is rejected automatically when its time is over.`)
-            : `${leafName}에서 '${ruleKo}' 위반(심각도 ${sevKo})이 감지되어 '${actKo}' 조치에 대한 담당자 승인이 대기 중입니다. 명시적 승인 전까지 변경은 실행되지 않으며 기한 만료 시 자동 거부됩니다.`);
-        return {
+        const item = {
           id,
           raw: it,
           auditSeq: typeof it.audit_seq === "number" ? it.audit_seq : null,
           rawAction: it.action_type || "",
           rawRuleId: it.rule_id || "",
           rawTarget: it.target_resource_ref || "",
-          rawRollbackRef: rawRollback,
-          rawSub: defaultSub,
           rawKey: it.key || "",
           rawCorrelationId: corrId,
           filterFacts: { severity: it.severity, status: isExpired ? "expired" : st, scope: it.subscription || defaultSub },
@@ -948,47 +782,24 @@
           localDecision: it.local_decision && typeof it.local_decision === "object" ? it.local_decision : null,
           title: `${actKo} · ${leafName}`,
           humanTitle: `${actKo} · ${leafName}`,
-          listTitle: actKo,
-          listSub: `${leafName} · ${catKo}`,
-          humanSubtitle: `${leafName} · ${catKo}`,
           targetHuman: leafName,
-          ruleName: ruleKo,
           askedBecause: askedBecause || seen,
+          agentReason,
           personReason,
           stillOpen: stillOpen ? opsTx(...stillOpen) : "",
           effect: notes.effect ? opsTx(...notes.effect) : "",
-          modeClean,
-          rollbackSummary: shortRollback,
           action: actKo,
           sub: defaultSub,
-          icon: iconForResourceType(it.rule_id || it.target_resource_ref),
+          icon: iconForResourceType(liveRefType(it.target_resource_ref) || it.rule_id || it.target_resource_ref),
           tone,
           status: statusKo,
           urgent: isPending && ttlMin !== null && ttlMin <= 15,
           pending: isPending,
-          sevRank,
+          sevRank: { critical: 0, high: 1, medium: 2 }[sev] ?? 3,
           ttlMin,
-          mode: `${modeClean} · 정족수 ${it.quorum_required || "기록 없음"}`,
-          risk: `심각도 ${sevKo} · 승인 필수`,
-          riskShort: `심각도 ${sevKo}`,
-          time: shortWhen(it.parked_at || it.updated_at),
-          humanTime: hTime(it.parked_at || it.updated_at),
           linkedInc: hasRealIncident ? corrId : null,
-          what: hCleanParens(`${tgtKo}(${leafName})에 '${actKo}' 조치를 적용합니다.`),
-          why: askedBecause || seen || (personReason && `'${ruleKo}' 위반 때문에 담당자가 조치를 요청했습니다. 요청한 이유: ${personReason}`) || hCleanParens(reasons || `'${ruleKo}' 위반이 감지되어 담당자 검토가 필요합니다. 요청: ${submitterKo}.`),
-          before: [askedBecause || seen ? `- 요청 이유: ${ruleKo}` : `- 위반 기준: ${ruleKo}`, `- 대상 리소스: ${leafName}`],
-          after: [hCleanParens(`+ 제안 조치: ${actKo} · ${modeClean}`), `+ 롤백 기준: ${shortRollback}`],
-          safeguards: [
-            ["중지 조건", it.stop_condition ? "정의됨" : "미정의"],
-            ["롤백 검증", rawRollback ? "롤백 기준 확보" : "미확인"],
-            ["영향 반경", blastScopeKo],
-            ["사전 모의 검증", it.dry_run_status ? hCleanParens(hMode(it.dry_run_status)) : "미확인"],
-            ["대상 잠금", it.target_resource_ref ? `${leafName} 논리 잠금` : "미확인"],
-            ["중복 실행 방지", it.idempotency_key ? "멱등키 고정됨" : "미확인"],
-            ["2단계 감사", typeof it.audit_seq === "number" ? `이력 #${it.audit_seq} 연결됨` : "운영 이력 기록 준비"],
-          ],
-          aiSummary: hCleanParens(aiSummaryText),
         };
+        return { ...item, view: opsApprovalView(item) };
       });
       mapped.sort((a, b) => {
         if (a.pending !== b.pending) return a.pending ? -1 : 1;
@@ -999,7 +810,7 @@
         return ta - tb;
       });
       replaceArray(HIL_ITEMS, mapped);
-      if (!mapped.some((it) => it.id === selectedHilId)) selectedHilId = mapped[0].id;
+      if (!mapped.some((it) => it.id === selectedHilId)) selectedHilId = "";
       renderHilQueue();
     }
 
@@ -1081,6 +892,7 @@
           sevLabel: meta.label,
           repo: it.repo || "미확인 저장소",
           commitSha: it.commit_sha || "",
+          imageTarget: it.image_target || "",
           filePath,
           startLine,
           path: locShort,
@@ -1124,41 +936,11 @@
         };
       });
       replaceArray(CS_ISSUES, csMapped);
-      if (!csMapped.some((c) => c.id === selectedCsId)) selectedCsId = csMapped[0]?.id || "";
+      if (!csMapped.some((c) => c.id === selectedCsId)) selectedCsId = "";
+      csUnreadReason = "";
       window.fdaiRenderCodeSecurityEnterprise?.(d?.enterprise || null);
-
-      const repos = Array.from(new Set(csMapped.map((c) => c.repo).filter((r) => r && r !== "미확인 저장소")));
-      const repoSel = document.getElementById("codeSecRepoSelect");
-      if (repoSel) {
-        setSelectOptions(repoSel, repos.map((r) => ({ value: r, label: r })), "등록된 저장소 없음 (미측정)");
-      }
-      const workerBadge = document.getElementById("codeSecWorkerBadge");
-      if (workerBadge) {
-        const obsAt = d?.latest_observed_at ? shortWhen(d.latest_observed_at) : (csMapped[0]?.time || null);
-        workerBadge.className = `cs-badge tone-${csMapped.length ? "live" : "neutral"}`;
-        workerBadge.replaceChildren(
-          domEl("span", { className: "cs-dot" }),
-          document.createTextNode(obsAt ? `실측 스캔 ${csMapped.length}건 · 최근 관측 ${obsAt}` : "스캔 이력 없음 (미측정)")
-        );
-      }
-      const langGrp = document.getElementById("csLangFacetGroup");
-      if (langGrp) {
-        const langCounts = new Map();
-        csMapped.forEach((c) => {
-          if (!c.lang) return;
-          langCounts.set(c.lang, (langCounts.get(c.lang) || 0) + 1);
-        });
-        const langs = Array.from(langCounts.entries()).sort((a, b) => b[1] - a[1]);
-        if (!langCounts.has(csLang)) csLang = "all";
-        langGrp.replaceChildren(
-          domEl("button", { type: "button", className: `tree-node-btn${csLang === "all" ? " is-active" : ""}`, attrs: { "data-cs-lang": "all", "data-no-float-open": "1" } }, domEl("span", { text: "모든 언어·도구" }), domEl("span", { className: "tab-count", text: String(csMapped.length) })),
-          ...langs.map(([l, cnt]) =>
-            domEl("button", { type: "button", className: `tree-node-btn${csLang === l ? " is-active" : ""}`, attrs: { "data-cs-lang": l, "data-no-float-open": "1" } }, domEl("span", { text: l }), domEl("span", { className: "tab-count", text: String(cnt) }))
-          )
-        );
-        bindCsLangButtons();
-      }
       renderCodeSecurity();
+      renderCsEntTab();
 
       const vrBackend = d?.vulnerability_risk && typeof d.vulnerability_risk === "object" ? d.vulnerability_risk : null;
       VR_BACKEND_SUMMARY = vrBackend;

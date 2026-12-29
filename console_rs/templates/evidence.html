@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/assets/fdai-console-shared.css">
   <style>
 /* @include: evidence/style.css */
+/* @include: shared/record-kit.css */
+/* @include: evidence/report-screen.css */
   </style>
   <style data-fdai-block="fdai-top-level-panels">
 /* <fdai-top-level-panels> Close affordance and 390px header wrap for top-level drawers and modals. */
@@ -48,7 +50,7 @@
       <span class="breadcrumb-sep" aria-hidden="true">/</span>
       <span id="activePanelTitle">감사 로그</span>
     </h2>
-    <p class="page-subtitle" id="activePanelSubtitle">누가·언제·어떤 리소스에 무엇을 수행하고 검증했는지 추적 · 실행 추적 · 원인 분석(RCA) · 웹 수집 기록 · 대화 이력 · 운영 보고서</p>
+    <p class="page-subtitle" id="activePanelSubtitle">누가·언제·어떤 리소스에 무엇을 수행하고 검증했는지 추적 · 실행 추적 · 원인 분석(RCA) · 대화 이력 · 운영 보고서</p>
   </div>
   <div class="page-head-actions">
     <span class="cs-badge tone-neutral" id="evLiveBridgeBadge" role="button" tabindex="0" style="cursor:pointer" aria-label="실시간 동기화 상태 확인 및 수동 재조회" data-ut-title="감사 · 이력 실시간 동기화 상태" data-ut-body="실시간 운영 운영 이력과의 연결 및 무결성 상태를 표시합니다. 클릭하면 현재 패널을 즉시 재조회합니다." data-ut-tone="auto"><span class="cs-dot"></span>연동 확인 중</span>
@@ -61,7 +63,7 @@
 </header>
 <nav class="hub-tabs" role="tablist" aria-label="감사 · 이력 메뉴 허브">
   <button type="button" role="tab" class="hub-tab is-active" aria-selected="true" data-hub-trigger="audit"><span>감사 로그</span></button>
-  <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="trace"><span>실행 추적</span><span class="tab-count" aria-label="하위 메뉴 3개">3</span></button>
+  <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="trace"><span>실행 추적</span><span class="tab-count" aria-label="하위 메뉴 2개">2</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="conversation-search"><span>대화 이력 검색</span></button>
   <button type="button" role="tab" class="hub-tab" aria-selected="false" data-hub-trigger="reports"><span>운영 보고서</span></button>
 </nav>
@@ -76,7 +78,7 @@
 <!-- @include: evidence/panels/browser-evidence.html -->
 <!-- @include: evidence/panels/conversation-search.html -->
 <!-- @include: evidence/panels/reports.html -->
-<div class="principle-bar" role="note"><span>측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 정책 위반 허용치 = 0 · 추가 전용 무결성 원장 기반</span><span>도메인: 감사 · 이력 (6개 화면)</span></div>
+<div class="principle-bar" role="note"><span>측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 정책 위반 허용치 = 0 · 추가 전용 무결성 원장 기반</span><span>도메인: 감사 · 이력 (5개 화면)</span></div>
 
         </div>
       </main>
@@ -115,6 +117,10 @@
 /* @include: evidence/scripts/03-draw-table-header.js */
 /* @include: evidence/scripts/03b-audit-drawer.js */
 /* @include: evidence/scripts/04-reset-audit-filters.js */
+/* @include: evidence/scripts/records/00-kit.js */
+/* @include: evidence/scripts/records/01-conversations.js */
+/* @include: evidence/scripts/records/02-web-pages.js */
+/* @include: evidence/scripts/records/03-report-parts.js */
 /* @include: evidence/scripts/05-jump-from-rca-to-audit.js */
 /* @include: evidence/scripts/06-tone-css-bar-color.js */
 /* @include: evidence/scripts/07-render-panel-not-measured.js */

@@ -76,6 +76,7 @@
       "hil.aks_observer.owner_immediate_approve": ["소유자 즉시 승인", "Approved by the owner", "소유자가 바로 승인했습니다.", "The owner approved it right away."],
       "agent.action_run.planned": ["조치 계획 작성", "Action planned", "조치 계획을 만들었습니다. 아직 실행하지 않았습니다.", "Prepared an action plan. Nothing has run yet."],
       "agent.action_run.awaiting_approval": ["조치 승인 대기", "Action waiting for approval", "조치 계획이 담당자 승인을 기다립니다. 아직 실행하지 않았습니다.", "The action plan waits for a person to approve it. Nothing has run yet."],
+      "agent.action_run.recommended": ["권장 조치 안내", "Action recommended", "문제를 고칠 방법을 권장 조치로 남겼습니다. 리소스는 바꾸지 않았습니다.", "Left the fix as a recommended action. No resource was changed."],
       "agent.action_run.superseded": ["이전 조치 계획 대체", "Older plan replaced", "더 새로운 계획이 나와 이 계획은 쓰지 않습니다.", "A newer plan replaced this one."],
       "agent.action_run.recorded": ["조치 결과 기록", "Action result recorded", "조치가 어떻게 끝났는지 남겼습니다.", "Recorded how the action ended."],
       "agent.rollback": ["되돌리기 준비", "Rollback prepared", "문제가 생기면 되돌릴 방법을 미리 준비했습니다.", "Prepared a way back in case the action causes a problem."],

@@ -68,7 +68,8 @@
       var measured = known !== undefined;
       var gap = measured ? Number(known) : (idx > 0 && at >= prevAt ? at - prevAt : null);
       var mode = evTr(sp.mode_label_ko || "감시 전용");
-      var actor = sp.raw_actor && resolvePantheonActorMeta(sp.raw_actor, sp.entry) ? evAgentText(sp.actor_label || sp.raw_actor) : evTr(hzActor(sp.actor || "FDAI 시스템"));
+      var account = evPersonText(sp, "raw_actor");
+      var actor = account ? account : sp.raw_actor && resolvePantheonActorMeta(sp.raw_actor, sp.entry) ? evAgentText(sp.actor_label || sp.raw_actor) : evTr(hzActor(sp.actor || "FDAI 시스템"));
       var status = w.status || evTr(sp.status || "기록 완료");
       return {
         order: idx + 1,
@@ -404,7 +405,7 @@
         badge: { text: s.status, tone: s.tone },
         meta: evTx(s.order + "번째 단계 · ", "Step " + s.order + " · ") + safeFormatTimezone(s.recordedAt, "full"),
         summary: s.body || evTx(s.actor + "의 처리 기록입니다. 자세한 내용은 남아 있지 않습니다.", "Work recorded by " + s.actor + ". No further details were stored."),
-        targets: s.target ? [{ name: s.target, type: (s.ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", sub: auditTargetGroup(s.ref) }] : [],
+        targets: s.target ? [{ name: s.target, ref: s.ref, type: (s.ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", sub: auditTargetGroup(s.ref) }] : [],
         facts: [
           [evTx("담당", "Handled by"), s.actor],
           [evTx("시작 뒤 지난 시간", "Time since the start"), s.offset],

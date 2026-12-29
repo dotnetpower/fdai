@@ -8,89 +8,96 @@ body.is-labs-catalog-view #slLabTabs {
   display: none !important;
 }
 
-.comp-hub-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 12px;
-  margin-top: 12px;
-}
-.comp-hub-card {
-  display: grid;
-  gap: 8px;
-  padding: 16px 18px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 10px;
-  background: var(--cs-card);
-  color: inherit;
-  text-decoration: none;
-  transition: border-color 160ms ease, background-color 160ms ease, transform 160ms ease;
-}
-.comp-hub-card:hover {
-  border-color: var(--cs-text-soft);
-  background: var(--cs-shade);
-  transform: translateY(-1px);
-}
-.comp-hub-card > .cs-act-ico { display: none !important; }
-.comp-hub-card-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-.comp-hub-card-title {
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--cs-text);
-}
-.comp-hub-card-desc {
-  margin: 0;
-  font-size: 12.5px;
-  line-height: 1.5;
-  color: var(--cs-text-soft);
-}
-.comp-hub-card-meta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--cs-text-faint);
-}
+/* The catalog screens take part in the shared parts (data-parts). This block gives the sample cards that
+   /components also uses the same card, titles, chips and badges here. The samples themselves stay as they are. */
+.fp-card-head > .comp-head-end { margin-left: auto; align-self: center; }
+.comp-note { margin: 0; color: var(--cs-text-soft); }
+.comp-note + * { margin-top: 12px; }
 
-.comp-subnav {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 14px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--cs-hairline-soft);
+[data-parts] :is(.cat-webgl-card, .cat-runtime-card, .cat-aff-card, .cat-aff-panel, .cat-agui-catalog, .cd-spec-card) {
+  padding: 14px var(--fp-pad-x);
+  border-color: var(--cs-edge);
+  border-radius: var(--cs-radius);
+  background: var(--cs-card);
+  box-shadow: var(--cs-card-lift);
 }
-.comp-subnav-link {
+[data-parts] :is(.cat-webgl-title, .cat-runtime-head h4, .cat-aff-head strong, .cd-spec-title, .cat-agui-head strong) {
+  font-size: var(--fp-text-title);
+  font-weight: 700;
+  line-height: 1.35;
+}
+[data-parts] .cat-aff-card .cat-aff-head strong { font-size: var(--fp-text-row); }
+[data-parts] .cat-aff-head { flex-wrap: wrap; align-items: baseline; }
+[data-parts] .cat-runtime-head { align-items: baseline; padding-bottom: 0; border-bottom: 0; }
+[data-parts] :is(.cat-webgl-title-col > .cat-webgl-sub, .cat-runtime-card > .cat-webgl-sub, .cat-aff-desc, .cat-aff-feedback, .cat-agui-sub, .cd-spec-row) { font-size: var(--fp-text-body); line-height: 1.55; }
+[data-parts] .cat-aff-code { display: grid; justify-items: start; gap: 4px; }
+[data-parts] :is(.cat-runtime-grid, .cat-live-suite, .cat-tables-grid, .cat-cards-grid, .cat-aff-grid, .cat-aff-compare, .cat-split-2, .cat-live-top2, .cd-spec-col) { gap: var(--fp-gap); }
+[data-parts] .cat-shield-row { font-size: var(--fp-text-body); }
+[data-parts] .cat-section > .sec-head { display: grid; gap: 4px; margin-bottom: 12px; }
+[data-parts] .cat-section > .sec-head h3 { margin: 0; font-size: var(--fp-text-title); font-weight: 700; }
+[data-parts] .cat-section > .sec-head p { margin: 4px 0 0; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.55; }
+[data-parts] .cat-section > .sec-head .sec-src { color: var(--cs-text-soft); font-family: var(--cs-font-mono); font-size: var(--fp-text-meta); }
+
+/* Badges: a soft tint without border or dot */
+[data-parts] :is(.status-pill, .cat-aff-pos, .cd-prim-tag) {
+  display: inline-block;
+  max-width: 100%;
+  padding: 2px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: var(--cs-shade);
+  color: var(--cs-text-soft);
+  font-size: var(--fp-text-meta);
+  font-weight: 600;
+  line-height: 1.45;
+}
+[data-parts] .status-pill.pill-live { background: var(--sig-live-soft); color: var(--sig-live-text); }
+[data-parts] .status-pill.pill-sec { background: var(--sig-sec-soft); color: var(--sig-sec-text); }
+[data-parts] .status-pill.pill-human { background: var(--sig-human-soft); color: var(--sig-human-text); }
+
+/* Choices and page links: the filter chip of the shared parts */
+.comp-subnav,
+.cd-group-tabs,
+.cd-variant-tabs,
+.cd-res-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
+[data-parts] :is(.comp-subnav-link, .cd-group-btn, .cd-variant-btn, .cd-res-btn, .cat-pill-chip) {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 12px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 8px;
-  background: var(--cs-card);
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
   color: var(--cs-text-soft);
-  font-size: 12.5px;
-  font-weight: 500;
+  font: inherit;
+  font-size: var(--fp-text-body);
   text-decoration: none;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+  cursor: pointer;
 }
-.comp-subnav-link:hover {
-  background: var(--cs-shade);
-  color: var(--cs-text);
-}
-.comp-subnav-link.is-active {
-  border-color: color-mix(in srgb, var(--sig-live) 48%, var(--cs-hairline));
-  background: color-mix(in srgb, var(--sig-live) 9%, var(--cs-card));
-  color: var(--sig-live-text);
-  font-weight: 600;
-}
+[data-parts] :is(.comp-subnav-link, .cd-group-btn, .cd-variant-btn, .cd-res-btn, .cat-pill-chip):hover { background: var(--cs-hover-tint); color: var(--cs-text); }
+[data-parts] :is(.comp-subnav-link, .cd-group-btn, .cd-variant-btn, .cd-res-btn, .cat-pill-chip).is-active { background: var(--sig-live-soft); color: var(--sig-live-text); font-weight: 600; }
+[data-parts] :is(.comp-subnav-link, .cd-group-btn, .cd-variant-btn, .cd-res-btn, .cat-pill-chip):focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
 .comp-subnav-link > .cs-act-ico { display: none !important; }
+
+.comp-hub-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 10px; }
+.comp-hub-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--cs-hairline-soft);
+  border-radius: 6px;
+  color: inherit;
+  text-decoration: none;
+}
+.comp-hub-card:hover { border-color: var(--cs-hairline-strong); background: var(--cs-hover-tint); }
+.comp-hub-card:focus-visible { outline: 2px solid var(--sig-live); outline-offset: -2px; }
+.comp-hub-card > .cs-act-ico { display: none !important; }
+.comp-hub-card-top { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 8px; }
+.comp-hub-card-title { color: var(--cs-text); font-size: var(--fp-text-row); font-weight: 600; }
+.comp-hub-card-desc { margin: 0; color: var(--cs-text-soft); font-size: var(--fp-text-body); line-height: 1.5; }
+.comp-hub-card-meta { display: flex; justify-content: space-between; gap: 8px; margin-top: auto; color: var(--cs-text-soft); font-size: var(--fp-text-meta); overflow-wrap: anywhere; }
 
 /* Token swatches on Overview */
 .comp-token-grid {
@@ -140,35 +147,6 @@ body.is-labs-catalog-view #slLabTabs {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 8px;
-}
-.cd-group-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.cd-group-btn {
-  padding: 5px 11px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 999px;
-  background: var(--cs-card);
-  color: var(--cs-text-soft);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-.cd-group-btn:hover {
-  background: var(--cs-shade);
-  color: var(--cs-text);
-}
-.cd-group-btn.is-active {
-  border-color: var(--cs-text);
-  background: var(--cs-text);
-  color: var(--cs-card);
-  font-weight: 600;
 }
 .cd-toolbar {
   display: flex;
@@ -176,20 +154,11 @@ body.is-labs-catalog-view #slLabTabs {
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  margin-bottom: 10px;
 }
 .cd-prim-tags {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-.cd-prim-tag {
-  padding: 2px 8px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 999px;
-  background: var(--cs-shade);
-  font-size: 12px;
-  color: var(--cs-text-soft);
 }
 .cd-res-bar {
   display: flex;
@@ -197,47 +166,9 @@ body.is-labs-catalog-view #slLabTabs {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  margin-bottom: 14px;
-  padding: 8px 12px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 8px;
-  background: var(--cs-card);
-  font-size: 12px;
   color: var(--cs-text-soft);
+  font-size: var(--fp-text-body);
 }
-.cd-variant-tabs,
-.cd-res-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.cd-variant-btn,
-.cd-res-btn {
-  padding: 5px 11px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 6px;
-  background: var(--cs-card);
-  color: var(--cs-text-soft);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
-}
-.cd-variant-btn:hover,
-.cd-res-btn:hover {
-  background: var(--cs-shade);
-  color: var(--cs-text);
-}
-.cd-variant-btn.is-active,
-.cd-res-btn.is-active {
-  border-color: color-mix(in srgb, var(--sig-live) 48%, var(--cs-hairline));
-  background: color-mix(in srgb, var(--sig-live) 9%, var(--cs-card));
-  color: var(--sig-live-text);
-  font-weight: 600;
-}
-
 .cd-stage-layout {
   display: grid;
   grid-template-columns: minmax(0, auto) minmax(260px, 1fr);
@@ -294,20 +225,8 @@ body.is-labs-catalog-view #slLabTabs {
   display: grid;
   gap: 14px;
 }
-.cd-spec-card {
-  display: grid;
-  gap: 10px;
-  padding: 16px 18px;
-  border: 1px solid var(--cs-hairline);
-  border-radius: 10px;
-  background: var(--cs-card);
-}
-.cd-spec-title {
-  margin: 0;
-  font-size: 14px;
-  font-weight: 650;
-  color: var(--cs-text);
-}
+.cd-spec-card { display: grid; gap: 10px; border: 1px solid var(--cs-edge); }
+.cd-spec-title { margin: 0; color: var(--cs-text); }
 .cd-spec-list {
   display: grid;
   gap: 8px;

@@ -1174,11 +1174,11 @@ gutter: 10pt,
             let st = if is_en {
                 z.get("status_en")
                     .and_then(Value::as_str)
-                    .unwrap_or("Verified")
+                    .unwrap_or("Not measured")
             } else {
                 z.get("status_ko")
                     .and_then(Value::as_str)
-                    .unwrap_or("검증 완료")
+                    .unwrap_or("미측정")
             };
             let _ = writeln!(
                 zvc_rows_exec,

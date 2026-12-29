@@ -259,7 +259,7 @@
           if (hit >= 0 && !hintVisible) {
             const n = linGraphState.nodes[hit];
             const tLbl = linGraphState.types[n.typeIdx] || "";
-            const hint = n.lod === 1 ? "클릭 시 L2 유형으로 확대" : (n.lod === 2 ? "클릭 시 L3 개별 리소스로 확대" : "클릭 시 상·하류 계통 추적");
+            const hint = n.lod === 1 ? "누르면 유형별로 확대합니다" : (n.lod === 2 ? "누르면 리소스별로 확대합니다" : "누르면 앞뒤 흐름을 보여 줍니다");
             tip.textContent = `${n.label}${n.count > 1 ? ` (${Number(n.count).toLocaleString("ko-KR")}건)` : ""} · ${tLbl}: ${hint}`;
             tip.style.left = `${Math.min(rect.width - 280, Math.max(8, sx + 12))}px`;
             tip.style.top = `${Math.min(rect.height - 52, Math.max(8, sy + 12))}px`;
@@ -516,7 +516,7 @@
         const targetBadge = document.getElementById("linActiveTargetBadge");
         const fullTotal = typeof liveOntologyTotalRes === "number" && liveOntologyTotalRes > totRes ? liveOntologyTotalRes : totRes;
         const capHint = fullTotal > totRes ? ` (전체 ${fullTotal.toLocaleString("ko-KR")}건 중)` : "";
-        if (targetBadge) setBadgeEl(targetBadge, "live", `계통 표시 ${totRes.toLocaleString("ko-KR")}개${capHint} · Ctrl+스크롤 확대`, true);
+        if (targetBadge) setBadgeEl(targetBadge, "live", `${totRes.toLocaleString("ko-KR")}개 연결됨${capHint}`, true);
       }
 
       if (!preserveView || !document.querySelector("#linInstanceList details.lin-acc-group")) {
@@ -554,403 +554,6 @@
       linGraphState.cache.set(normMode, res.data.data);
       applyLineageGraphPayload(res.data.data, { preserveView: linGraphState.nodes.length > 0 });
     }
-    function hydrateLiveScope(payload) {
-      if (!payload) return;
-      const monEntries = Array.isArray(payload.monitoring?.entries) ? payload.monitoring.entries : [];
-      const actEntries = Array.isArray(payload.action?.entries) ? payload.action.entries : [];
-      const obsRgs = Array.isArray(payload.observed_resource_groups) ? payload.observed_resource_groups : [];
-      const obsScopes = Array.isArray(payload.observed_scopes) ? payload.observed_scopes : [];
-      const primarySub = monEntries[0]?.subscription || obsScopes[0]?.scope || "";
-      const primaryRg = obsRgs[0]?.resource_group || "";
-      const subCount = monEntries.length || obsScopes.length;
-
-      const topRgTxt = obsRgs.slice(0, 3)
-        .map((r) => `${r.resource_group || "-"}${typeof r.resource_count === "number" ? ` (${r.resource_count})` : ""}`)
-        .join(" · ") || "없음";
-      const totalRgRes = obsRgs.reduce((acc, r) => acc + Number(r.resource_count || 0), 0);
-      const shortSub = (raw) => window.fdaiV1Humanize?.shortSubscription?.(raw) || raw;
-      const subNames = monEntries.map((m) => shortSub(m.subscription || m.address || "")).filter(Boolean).join(" · ") || "없음";
-      const scopeUpdatedTxt = payload.updated_at ? hTimestamp(payload.updated_at) : "";
-      const scopeTech = [
-        ...monEntries.map((m, i) => `구독 ID ${i + 1}|${m.subscription || m.address || "-"}`),
-        ...obsScopes.map((s, i) => `관측 범위 ID ${i + 1}|${s.scope}`)
-      ].join(";");
-      const actTargetsTxt = actEntries.length > 0
-        ? actEntries.slice(0, 3).map((a) => a.resource_group || shortSub(a.subscription || a.address || "") || "이름 없음").join(" · ")
-        : "없음";
-      const scopeFacts = (list) => list.filter(([, v]) => v).map(([k, v]) => `${k}|${v}`).join(";");
-
-      setPanelStatPillMeta(
-        "scope", 0,
-        `${subCount}개`,
-        "관리 대상 범위",
-        scopeFacts([["등록된 구독", subNames], ["관측하는 리소스 그룹", `${obsRgs.length}개`], ["변경할 수 있는 범위", actEntries.length ? `${actEntries.length}개` : "없음"], ["마지막 갱신", scopeUpdatedTxt]]),
-        `구독 ${subCount}개를 등록해 관측하고 있습니다. 등록하지 않은 구독은 관측하거나 변경하지 않습니다.`,
-        scopeTech,
-        { href: "/governance/architecture", hrefLabel: "시스템 구성도 보기", badge: subCount > 0 ? "관측 중" : "등록 없음", tone: subCount > 0 ? "live" : "neutral" }
-      );
-      setPanelStatPillMeta(
-        "scope", 1,
-        `${obsRgs.length}개`,
-        "관리 대상 범위",
-        scopeFacts([["관측하는 리소스", totalRgRes > 0 ? `${totalRgRes.toLocaleString("ko-KR")}개` : ""], ["리소스가 많은 그룹", topRgTxt], ["권한", "읽기만 가능"], ["마지막 갱신", scopeUpdatedTxt]]),
-        `리소스 그룹 ${obsRgs.length}개를 읽기 전용으로 관측하고 있습니다. 관측 권한만으로는 리소스를 바꿀 수 없습니다.`,
-        null,
-        { href: "/governance/ontology", hrefLabel: "리소스 관계 보기", badge: "읽기 전용", tone: "live" }
-      );
-      setPanelStatPillMeta(
-        "scope", 2,
-        `${actEntries.length}개`,
-        "관리 대상 범위",
-        scopeFacts([["변경할 수 있는 범위", actTargetsTxt], ["등록된 구독", `${subCount}개`], ["변경하려면", actEntries.length ? "사전 점검과 담당자 승인" : "범위 등록과 담당자 승인"]]),
-        actEntries.length > 0
-          ? `변경할 수 있는 범위가 ${actEntries.length}개 등록되어 있습니다. 사전 점검과 담당자 승인을 마쳐야 실행됩니다.`
-          : "변경할 수 있는 범위가 없어 모든 구독을 조회만 합니다. 변경이 필요하면 오른쪽에서 범위 초안을 만들어 승인을 받으세요.",
-        null,
-        { href: "/operations/hil-queue", hrefLabel: "승인 대기열 보기", badge: actEntries.length > 0 ? "승인 필요" : "조회 전용", tone: actEntries.length > 0 ? "human" : "live" }
-      );
-      setPanelStatPillMeta(
-        "scope", 3,
-        "미측정",
-        "관리 대상 범위",
-        "범위를 벗어난 시도|미측정;허용 범위 밖 변경|실행 전에 차단",
-        "범위를 벗어난 시도는 아직 세지 않습니다. 허용 범위 밖의 변경 요청은 실행하기 전에 막습니다.",
-        null,
-        { href: "/governance/change-policies", hrefLabel: "변경 승인 정책 보기", badge: "미측정", tone: "neutral" }
-      );
-      const renderScopeSelected = (rg) => {
-        const aside = document.getElementById("scopeEffectiveSummaryCard")?.closest("aside");
-        if (!aside) return;
-        let card = document.getElementById("scopeSelectedCard");
-        if (!card) {
-          card = mkEl("div", { className: "insp-card", id: "scopeSelectedCard" });
-          aside.prepend(card);
-        }
-        clearEl(card);
-        card.hidden = !rg;
-        if (!rg) return;
-        const canAct = actEntries.length > 0;
-        const envs = Array.isArray(rg.environments) ? rg.environments.filter(Boolean) : [];
-        const top = mkEl("div", { className: "insp-title gov-res-cell", style: "text-transform:none" });
-        top.appendChild(mkEl("img", { src: "/azure-icons/resource-groups.svg", width: "16", height: "16", alt: "" }));
-        top.appendChild(mkEl("span", null, rg.resource_group || "-"));
-        card.appendChild(top);
-        card.appendChild(mkGovSummaryCard(govScopeSummaryKo({ count: rg.resource_count, canAct })));
-        [
-          ["환경", envs.length ? envs.join(", ") : "환경 태그 없음"],
-          ["관측", "허용 (읽기)"],
-          ["변경", canAct ? "승인 후 가능" : "허용 안 됨"]
-        ].forEach(([k, v]) => {
-          const row = mkEl("div", { className: "insp-kv" });
-          row.appendChild(mkEl("span", null, k));
-          row.appendChild(mkEl("strong", null, v));
-          card.appendChild(row);
-        });
-        const link = mkEl("a", { className: "insp-action-item", href: `/overview/resources?q=${encodeURIComponent(rg.resource_group || "")}`, "data-action-surface": "navigate" });
-        link.appendChild(mkEl("span", null, "이 그룹의 리소스 보기"));
-        card.appendChild(link);
-      };
-      const sideMon = document.getElementById("scopeSideMonSummary");
-      if (sideMon) sideMon.textContent = `구독 ${subCount}개 · 리소스 그룹 ${obsRgs.length}개`;
-      const sideAct = document.getElementById("scopeSideActSummary");
-      if (sideAct) sideAct.textContent = actEntries.length > 0 ? `${actEntries.length}개 (승인 필요)` : "없음 (조회 전용)";
-      const scopeBadge = document.getElementById("scopePolicyBadge");
-      if (scopeBadge) {
-        clearEl(scopeBadge);
-        scopeBadge.className = "cs-status-inline";
-        scopeBadge.appendChild(mkStatusInline("live", actEntries.length > 0 ? `관측 ${obsRgs.length} · 조건부 조치 ${actEntries.length}` : "조회 전용 경계 정상"));
-      }
-      const unobsBadge = document.getElementById("scopeUnobservedBadge");
-      if (unobsBadge) {
-        clearEl(unobsBadge);
-        unobsBadge.className = "cs-status-inline";
-        const obsRgSet = new Set(obsRgs.map((r) => String(r?.resource_group || "").toLowerCase()).filter(Boolean));
-        const unobsEntries = [...monEntries, ...actEntries].filter((e) => {
-          const rg = String(e?.resource_group || "").toLowerCase();
-          return rg && !obsRgSet.has(rg);
-        });
-        const unobsCount = typeof payload.unobserved_count === "number" ? payload.unobserved_count : unobsEntries.length;
-        if (!obsRgs.length && !subCount) {
-          unobsBadge.appendChild(mkStatusInline("neutral", "미관측 경계 · 미측정"));
-        } else if (unobsCount > 0) {
-          unobsBadge.appendChild(mkStatusInline("sre", `미관측 범위 ${unobsCount}건 · 수집 대기`));
-        } else {
-          unobsBadge.appendChild(mkStatusInline("live", "미관측 범위 없음 · 관측 검증됨"));
-        }
-      }
-
-      const scopeList = [
-        ...monEntries.map((e) => e.subscription || e.address),
-        ...obsScopes.map((s) => s.scope)
-      ].filter(Boolean);
-      const subSel = document.getElementById("scopeDraftSub");
-      if (scopeList.length) {
-        updateHeaderSubFilterFromScopes(scopeList);
-        if (subSel) {
-          const uniq = [...new Set(monEntries.length ? monEntries.map((e) => e.subscription || e.address).filter(Boolean) : scopeList)];
-          clearEl(subSel);
-          uniq.forEach((s) => {
-            const label = window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function"
-              ? window.fdaiV1Humanize.shortSubscription(s)
-              : s;
-            subSel.appendChild(mkEl("option", { value: s, title: s }, label));
-          });
-          subSel.setAttribute("data-ut-title", "전체 구독 ID");
-          subSel.setAttribute("data-ut-tip", uniq.join(", "));
-        }
-      } else if (subSel) {
-        clearEl(subSel);
-        subSel.appendChild(mkEl("option", { value: "" }, "등록된 구독 없음"));
-      }
-      const rgInp = document.getElementById("scopeDraftRg");
-      if (rgInp) rgInp.value = primaryRg;
-
-      const panel = document.querySelector('.panel-view[data-panel-id="scope"]');
-      window.__govScopeLastPayload = payload;
-      const tbody = panel?.querySelector("table.cs-table tbody");
-      if (tbody) {
-        const renderScopeRows = () => {
-          const qVal = (document.getElementById("govScopeSearch")?.value || "").trim().toLowerCase();
-          const actFilter = document.getElementById("govScopeActionFilter")?.value || "all";
-          const unobsChip = document.getElementById("scopeUnobservedChip");
-          const unobsOnly = Boolean(unobsChip && unobsChip.getAttribute("aria-pressed") === "true");
-          clearEl(tbody);
-          const chips = [];
-          if (qVal) chips.push({ label: `검색: ${qVal}`, onRemove: () => { const i = document.getElementById("govScopeSearch"); if (i) i.value = ""; renderScopeRows(); } });
-          if (actFilter !== "all") chips.push({ label: `조치 축: ${actFilter === "included" ? "포함" : "제외"}`, onRemove: () => { const s = document.getElementById("govScopeActionFilter"); if (s) s.value = "all"; renderScopeRows(); } });
-          if (unobsOnly) chips.push({ label: "미관측 · 조회전용만", onRemove: () => { if (unobsChip) { unobsChip.setAttribute("aria-pressed", "false"); unobsChip.classList.remove("is-active"); } if (window.FdaiUrlState && activeGovernancePanelId() === "scope") window.FdaiUrlState.set({ unobserved: null }); renderScopeRows(); } });
-          renderActiveFilterBar("scopeActiveFilters", chips, () => {
-            const i = document.getElementById("govScopeSearch"); if (i) i.value = "";
-            const s = document.getElementById("govScopeActionFilter"); if (s) s.value = "all";
-            if (unobsChip) { unobsChip.setAttribute("aria-pressed", "false"); unobsChip.classList.remove("is-active"); }
-            if (window.FdaiUrlState && activeGovernancePanelId() === "scope") window.FdaiUrlState.set({ q: null, scope_action: null, unobserved: null });
-            renderScopeRows();
-          });
-          const hasActionAllowed = actEntries.length > 0;
-          const filteredRgs = obsRgs.filter((rg) => {
-            const rgName = String(rg.resource_group || "");
-            if (qVal && !`${rgName} ${primarySub}`.toLowerCase().includes(qVal)) return false;
-            if (actFilter === "included" && !hasActionAllowed) return false;
-            if (actFilter === "excluded" && hasActionAllowed) return false;
-            if (unobsOnly && hasActionAllowed && Number(rg.resource_count || 0) > 0) return false;
-            return true;
-          });
-          const scopeFilterSig = `${qVal}|${actFilter}|${unobsOnly}`;
-          if (window.__govScopeLastSig !== scopeFilterSig) {
-            window.__govScopeLastSig = scopeFilterSig;
-            window.__govScopePage = 1;
-          }
-          const scopePageSize = Number(window.__govScopePageSize || 25);
-          const scopeAllBtn = document.getElementById("scopeToggleAllBtn");
-          if (scopeAllBtn) scopeAllBtn.hidden = filteredRgs.length <= 25 && scopeAllBtn.getAttribute("aria-expanded") !== "true";
-          const scopeTotalPages = Math.max(1, Math.ceil(filteredRgs.length / scopePageSize));
-          const scopePage = Math.max(1, Math.min(scopeTotalPages, Number(window.__govScopePage || 1)));
-          window.__govScopePage = scopePage;
-          const scopePager = document.getElementById("scopeTablePager");
-          const scopeLiveEl = document.getElementById("scopeFilterLiveStatus");
-          if (scopeLiveEl) {
-            if (qVal || actFilter !== "all" || unobsOnly) {
-              scopeLiveEl.hidden = false;
-              scopeLiveEl.textContent = `필터 결과: ${filteredRgs.length} / 전체 ${obsRgs.length}개 리소스 그룹 표시`;
-            } else {
-              scopeLiveEl.hidden = true;
-              scopeLiveEl.textContent = "";
-            }
-          }
-          if (filteredRgs.length > 0) {
-            const scopeStart = (scopePage - 1) * scopePageSize;
-            const scopeSlice = filteredRgs.slice(scopeStart, scopeStart + scopePageSize);
-            const frag = document.createDocumentFragment();
-            scopeSlice.forEach((rg) => {
-              const rgName = rg.resource_group || "-";
-              const scopeKey = `scope:${rgName}`;
-              const tr = mkEl("tr", {
-                className: "gov-rule-row",
-                tabindex: "0",
-                "data-scope-item": scopeKey
-              });
-              const td1 = mkEl("td", { className: "cell-strong" });
-              const wrap = mkEl("span", { className: "gov-res-cell" });
-              wrap.appendChild(mkEl("img", { src: "/azure-icons/resource-groups.svg", width: "16", height: "16", alt: "" }));
-              const rgSpan = mkEl("span");
-              govHighlightInto(rgSpan, `${rgName}`, qVal);
-              wrap.appendChild(rgSpan);
-              if (typeof mkGovCopyChip === "function" && rgName && rgName !== "-") {
-                wrap.appendChild(mkGovCopyChip(rgName, "복사"));
-              }
-              if (typeof mkGovRelTime === "function" && (rg.updated_at || rg.last_observed_at)) {
-                wrap.appendChild(mkGovRelTime(rg.updated_at || rg.last_observed_at));
-              }
-              td1.appendChild(wrap);
-              tr.appendChild(td1);
-              const envNames = Array.isArray(rg.environments) ? rg.environments : [];
-              tr.appendChild(mkEl(
-                "td",
-                { className: "cell-muted" },
-                `${envNames.length ? envNames.join(", ") : (isGovEnglishLocale() ? "No environment tag" : "환경 태그 없음")} · ${isGovEnglishLocale() ? "resources" : "리소스"} ${Number(rg.resource_count || 0).toLocaleString("ko-KR")}`
-              ));
-              const td3 = mkEl("td");
-              td3.appendChild(mkStatusInline("live", "허용"));
-              tr.appendChild(td3);
-              const td4 = mkEl("td");
-              td4.appendChild(mkStatusInline(hasActionAllowed ? "human" : "neutral", hasActionAllowed ? "조건부 허용" : "차단"));
-              tr.appendChild(td4);
-              tr.appendChild(mkEl("td", { className: "cell-muted" }, "운영자 명시적 승인 필수"));
-              const syncDraftFromRow = () => {
-                tbody.querySelectorAll("tr").forEach((r) => r.classList.toggle("gov-scope-row-selected", r === tr));
-                if (activeGovernancePanelId() === "scope") selSetItem(scopeKey);
-                const rgInput = document.getElementById("scopeDraftRg");
-                if (rgInput) rgInput.value = rgName;
-                const builderAside = panel.querySelector("aside.wb-col-inspector");
-                renderScopeSelected(rg);
-                shimmerBorder(builderAside, 900);
-                setScopeFeedback("선택한 리소스 그룹을 초안에 넣었습니다.", false);
-              };
-              govRowActionMap.set(tr, syncDraftFromRow);
-              frag.appendChild(tr);
-            });
-            tbody.appendChild(frag);
-            bindDelegatedTableRowClicks(tbody);
-            if (scopePager && typeof window.fdaiRenderTablePager === "function") {
-              window.fdaiRenderTablePager(scopePager, {
-                total: filteredRgs.length,
-                page: scopePage,
-                pageSize: scopePageSize,
-                pageSizes: [25, 50, 100],
-                itemUnit: "개 리소스 그룹",
-                sticky: true,
-                hideWhenSinglePage: true,
-                ariaLabel: "관리 범위 리소스 그룹 페이지 이동",
-                scrollTarget: () => scopePager.previousElementSibling,
-                onPageChange: (nextPage) => {
-                  window.__govScopePage = nextPage;
-                  renderScopeRows();
-                },
-                onPageSizeChange: (nextSize) => {
-                  window.__govScopePageSize = nextSize;
-                  window.__govScopePage = 1;
-                  renderScopeRows();
-                }
-              });
-            }
-          } else if (obsRgs.length > 0) {
-            if (scopePager) scopePager.hidden = true;
-            const tr = mkEl("tr");
-            tr.appendChild(mkFilterEmptyTd(5, "검색 · 필터 조건에 일치하는 리소스 그룹이 없습니다.", () => {
-              const i = document.getElementById("govScopeSearch"); if (i) i.value = "";
-              const s = document.getElementById("govScopeActionFilter"); if (s) s.value = "all";
-              renderScopeRows();
-            }, "필터 초기화"));
-            tbody.appendChild(tr);
-          } else if (monEntries.length > 0) {
-          const frag = document.createDocumentFragment();
-          monEntries.forEach((m) => {
-            const addr = m.subscription || m.address || "-";
-            const tr = mkEl("tr", {
-              className: "gov-rule-row",
-              tabindex: "0",
-              "data-scope-item": `scope:${addr}`,
-              "data-drawer-title": `구독 관리 범위 · ${shortSub(addr)}`,
-              "data-drawer-meta": `${hMode(m.level || "subscription")} · ${hMode(m.state || "included")}`,
-              "data-drawer-facts": `관측|${hMode(m.state || "included")};변경|${actEntries.length > 0 ? "승인 후 가능" : "허용 안 됨"}`,
-              "data-drawer-body": actEntries.length > 0 ? "이 구독을 관측합니다. 승인을 받은 조치만 리소스를 바꿀 수 있습니다." : "이 구독을 관측만 합니다. 변경은 허용되지 않습니다.",
-              "data-drawer-tech": `구독 식별자|${addr};원본 상태|${m.state || "included"}`
-            });
-            tr.appendChild(mkEl("td", { className: "cell-strong" }, addr));
-            tr.appendChild(mkEl("td", { className: "cell-muted" }, hMode(m.level || "subscription")));
-            const td3 = mkEl("td");
-            td3.appendChild(mkEl("span", { className: "cs-badge tone-live" }, hMode(m.state || "included")));
-            tr.appendChild(td3);
-            const td4 = mkEl("td");
-            td4.appendChild(mkEl("span", { className: "cs-badge tone-sec" }, actEntries.length > 0 ? "조건부 포함" : "제외 (조회 전용)"));
-            tr.appendChild(td4);
-            tr.appendChild(mkEl("td", { className: "cell-muted" }, "운영자 명시적 승인 필수"));
-            frag.appendChild(tr);
-          });
-          tbody.appendChild(frag);
-        } else {
-          const tr = mkEl("tr");
-          tr.appendChild(mkEl("td", { colspan: "5", style: "text-align:center;color:var(--cs-text-soft);padding:16px" }, "수집된 관리 대상 범위가 없습니다."));
-          tbody.appendChild(tr);
-        }
-        };
-        if (panel && !panel.dataset.scopeFiltersWired) {
-          panel.dataset.scopeFiltersWired = "1";
-          document.getElementById("govScopeSearch")?.addEventListener("input", govDebounce(() => {
-            window.__govScopeLimit = 12;
-            const qv = (document.getElementById("govScopeSearch")?.value || "").trim();
-            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "scope") {
-              window.FdaiUrlState.set({ q: qv || null });
-            }
-            window.__govRenderScopeRows?.();
-          }, 220));
-          document.getElementById("govScopeActionFilter")?.addEventListener("change", () => {
-            window.__govScopeLimit = 12;
-            const v = document.getElementById("govScopeActionFilter")?.value || "all";
-            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "scope") {
-              window.FdaiUrlState.set({ scope_action: v === "all" ? null : v });
-            }
-            window.__govRenderScopeRows?.();
-          });
-          document.getElementById("scopeUnobservedChip")?.addEventListener("click", (ev) => {
-            const btn = ev.currentTarget;
-            if (!(btn instanceof Element)) return;
-            const next = btn.getAttribute("aria-pressed") !== "true";
-            btn.setAttribute("aria-pressed", String(next));
-            btn.classList.toggle("is-active", next);
-            window.__govScopeLimit = 12;
-            if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "scope") {
-              window.FdaiUrlState.set({ unobserved: next ? "1" : null }, { push: true });
-            }
-            window.__govRenderScopeRows?.();
-          });
-          document.getElementById("scopeToggleAllBtn")?.addEventListener("click", (ev) => {
-            const btn = ev.currentTarget;
-            if (!(btn instanceof Element)) return;
-            const expanded = btn.getAttribute("aria-expanded") !== "true";
-            btn.setAttribute("aria-expanded", String(expanded));
-            btn.textContent = expanded ? "전체 접기" : "전체 펼치기";
-            window.__govScopePageSize = expanded ? 500 : 25;
-            window.__govScopePage = 1;
-            window.__govRenderScopeRows?.();
-            govPushActivity({ domain: "governance", panel: "scope", action: expanded ? "expand_all" : "collapse_all" });
-          });
-          document.getElementById("scopeChecklistBtn")?.addEventListener("click", (ev) => {
-            const unobsTxt = document.getElementById("scopeUnobservedBadge")?.textContent || "미관측 경계 확인";
-            govAddChecklistItem(
-              `[구독 온보딩 점검] ${unobsTxt} · 읽기/조치 경계 확인`,
-              { unobserved_badge: unobsTxt },
-              ev.currentTarget
-            );
-          });
-          document.getElementById("scopeCopySummaryBtn")?.addEventListener("click", (ev) => {
-            const p = window.__govScopeLastPayload || {};
-            govCopyJsonSafe({
-              subscriptions_count: (p.monitoring?.entries?.length || p.observed_scopes?.length || 0),
-              observed_resource_groups: (Array.isArray(p.observed_resource_groups) ? p.observed_resource_groups.map((r) => ({ resource_group: r.resource_group, resource_count: r.resource_count })) : []),
-              action_allowed_entries: (Array.isArray(p.action?.entries) ? p.action.entries.length : 0),
-              unobserved_badge: document.getElementById("scopeUnobservedBadge")?.textContent || "",
-              policy_badge: document.getElementById("scopePolicyBadge")?.textContent || ""
-            }, "관측 범위 요약 JSON", ev.currentTarget);
-          });
-          document.getElementById("scopeExportJsonlBtn")?.addEventListener("click", (ev) => {
-            const p = window.__govScopeLastPayload || {};
-            const rgs = Array.isArray(p.observed_resource_groups) ? p.observed_resource_groups : [];
-            const hasAct = Array.isArray(p.action?.entries) && p.action.entries.length > 0;
-            const recs = rgs.map((rg) => ({
-              resource_group: rg.resource_group || "",
-              observed_resources: rg.resource_count ?? null,
-              monitoring_allowed: true,
-              action_allowed: hasAct
-            }));
-            govExportJsonlSafe(recs.length ? recs : [{ measurement_state: "not-measured", scope_entries: 0 }], "governance-scope.jsonl", ev.currentTarget);
-          });
-        }
-        window.__govRenderScopeRows = renderScopeRows;
-        renderScopeRows();
-      }
-    }
-
     function iconForContainerKind(kind) {
       if (kind === "vnet") return "/azure-icons/virtual-network.svg";
       if (kind === "subnet") return "/azure-icons/subnet.svg";
@@ -1011,6 +614,20 @@
       const rgLow = rgRef.toLowerCase();
       const byRg = all.find((n) => String(n.resource_group || "").toLowerCase() === rgLow || String(n.container_id || "").toLowerCase() === `rg:${rgLow}`);
       return byRg ? byRg.id : "";
+    }
+
+    // What the other resource is to the open one, in plain words.
+    function archLinkWord(kind, direction) {
+      const out = direction === "out";
+      switch (String(kind || "")) {
+        case "contains": return out ? "안에 있음" : "이 안에 속함";
+        case "attached_to": return out ? "여기에 연결됨" : "이 리소스에 연결됨";
+        case "depends_on": return out ? "이 리소스가 사용함" : "이 리소스를 사용함";
+        case "peered_with": return "네트워크 피어링";
+        case "routes_to": return out ? "트래픽을 보냄" : "트래픽을 받음";
+        case "emits_to": return out ? "로그를 보냄" : "로그를 받음";
+        default: return hLinkType(kind);
+      }
     }
 
     function selectArchNode(nodeId, opts) {
@@ -1103,16 +720,22 @@
         if (el) el.textContent = String(val);
       };
       const rtypeKo = hResourceType(rtype);
-      const linkedNames = [...new Set(connected.map((e) => {
-        const other = archNodesById.get(e.source === node.id ? e.target : e.source);
-        return other ? String(other.display_name || other.name || "") : "";
-      }).filter(Boolean))];
+      // All real links of this resource. The drawing shows only a part of them.
+      const direct = Array.isArray(node.direct_links) ? node.direct_links : null;
+      const directByOther = new Map();
+      (direct || []).forEach((l) => {
+        const seen = directByOther.get(l.id);
+        if (seen) seen.kinds.add(l.link_type);
+        else directByOther.set(l.id, { ...l, kinds: new Set([l.link_type]) });
+      });
+      const others = [...directByOther.values()];
+      const linkedNames = others.map((l) => String(l.name || "")).filter(Boolean);
       setGovInspectorTitle(archAside, dname);
-      setGovInspectorSummary(archAside, govArchSummaryKo({ links: connected.length, names: linkedNames }));
+      setGovInspectorSummary(archAside, direct ? govArchSummaryKo({ links: others.length, names: linkedNames }) : "연결된 리소스를 읽지 못했습니다. 화면을 새로고침해 주세요.");
       setField("[data-ginsp-type]", rtypeKo);
-      setField("[data-ginsp-status]", loc);
-      setField("[data-ginsp-lineage]", /^(?:scope-|[0-9a-f]{8}-)/i.test(rg) ? "-" : rg);
-      setField("#archInspLinkCount", `${connected.length}건`);
+      setField("[data-ginsp-status]", loc === "global" ? "지역 구분 없음" : loc);
+      setField("[data-ginsp-lineage]", /^(?:scope-|[0-9a-f]{8}-)/i.test(rg) || rg === "-" ? "기록 없음" : rg);
+      setField("#archInspLinkCount", direct ? `${others.length}개` : "읽지 못함");
       const archNoteCard = (inspScope.querySelector("[data-ginsp-note]") || panel.querySelector("[data-ginsp-note]"))?.closest(".insp-card");
       renderInspectorTechDetails(archNoteCard, [["원본 리소스 ID", node.id]], "archTechDetails");
       const archAskBtn = inspScope.querySelector("#archAskChatBtn") || document.getElementById("archAskChatBtn");
@@ -1120,7 +743,7 @@
         if (archAskBtn.__archAskHandler) archAskBtn.removeEventListener("click", archAskBtn.__archAskHandler);
         archAskBtn.__archAskHandler = (ev) => {
           ev.stopPropagation();
-          const prompt = `[거버넌스 · 시스템 구성도] '${dname}' (${rtypeKo}, 위치: ${loc}, 영역: ${rg}, 연결 ${connected.length}건)의 아키텍처 의존성과 잠재적 단일 장애점·보안 경계를 분석해 주세요.`;
+          const prompt = `[거버넌스 · 시스템 구성도] '${dname}' (${rtypeKo}, 위치: ${loc}, 영역: ${rg}, 연결 ${others.length}개)의 아키텍처 의존성과 잠재적 단일 장애점·보안 경계를 분석해 주세요.`;
           if (typeof window.fdaiAskChatWithContext === "function") {
             window.fdaiAskChatWithContext(prompt, {
               domain: "governance",
@@ -1152,44 +775,34 @@
       const edgeListEl = document.getElementById("archInspEdges");
       if (edgeListEl) {
         clearEl(edgeListEl);
-        if (connected.length > 0) {
-          const centerIsSub = typeof isSubscriptionCenter === "function" && isSubscriptionCenter(node);
-          const prioritizedConnected = connected.slice().sort((a, b) => {
-            const aOtherId = a.source === node.id ? a.target : a.source;
-            const bOtherId = b.source === node.id ? b.target : b.source;
-            const aOther = archNodesById.get(aOtherId);
-            const bOther = archNodesById.get(bOtherId);
-            const aRt = aOther ? (aOther.resource_type || aOther.object_type || "") : "";
-            const bRt = bOther ? (bOther.resource_type || bOther.object_type || "") : "";
-            const aP = typeof workloadHubPriority === "function" ? workloadHubPriority(aRt, node) : 2;
-            const bP = typeof workloadHubPriority === "function" ? workloadHubPriority(bRt, node) : 2;
-            if (aP !== bP) return aP - bP;
-            const aL = typeof ontologyLinkPriority === "function" ? ontologyLinkPriority(a.link_type, centerIsSub) : 5;
-            const bL = typeof ontologyLinkPriority === "function" ? ontologyLinkPriority(b.link_type, centerIsSub) : 5;
-            if (aL !== bL) return aL - bL;
-            const aNm = String(aOther?.display_name || aOther?.name || shortRefName(aOtherId)).toLowerCase();
-            const bNm = String(bOther?.display_name || bOther?.name || shortRefName(bOtherId)).toLowerCase();
-            return aNm.localeCompare(bNm);
-          });
-          prioritizedConnected.slice(0, 12).forEach((e) => {
-            const isOut = e.source === node.id;
-            const otherId = isOut ? e.target : e.source;
-            const other = archNodesById.get(otherId);
-            const otherName = other ? String(other.display_name || other.name) : shortRefName(otherId);
-            const arrow = isOut ? "→" : "←";
-            const li = mkEl("li", { className: "gov-timeline-item" });
-            const btn = mkEl("button", { type: "button", className: "gov-chip-btn", "data-arch-jump-node": otherId, style: "width:100%;justify-content:space-between" });
-            btn.appendChild(mkEl("span", null, `${arrow} ${otherName}`));
-            btn.appendChild(mkEl("span", { className: "cell-muted" }, hLinkType(e.link_type)));
-            li.appendChild(btn);
+        const LIMIT = 12;
+        const renderEdges = (all) => {
+          clearEl(edgeListEl);
+          (all ? others : others.slice(0, LIMIT)).forEach((l) => {
+            const li = mkEl("li", { className: "arch-link-row" });
+            // Inside the drawing the button selects it; outside it opens the drawing of that resource.
+            const drawn = archNodesById.has(l.id);
+            const row = drawn
+              ? mkEl("button", { type: "button", className: "arch-link-btn", "data-arch-jump-node": l.id })
+              : mkEl("a", { href: selBuildUrl("architecture", l.id), className: "arch-link-btn" });
+            row.appendChild(mkEl("img", { src: safeAssetPath(iconForResourceType(l.resource_type)), width: "20", height: "20", alt: "" }));
+            const txt = mkEl("span", { className: "arch-link-text" });
+            txt.appendChild(mkEl("strong", null, String(l.name || shortRefName(l.id))));
+            txt.appendChild(mkEl("span", { className: "cell-muted" }, `${hResourceType(l.resource_type)} · ${[...l.kinds].map((k) => archLinkWord(k, l.direction)).join(", ")}`));
+            row.appendChild(txt);
+            li.appendChild(row);
             edgeListEl.appendChild(li);
           });
-        } else {
-          const li = mkEl("li", { className: "gov-timeline-item" });
-          li.appendChild(mkEl("strong", null, "현재 표시 노드 간 직접 링크 없음"));
-          li.appendChild(mkEl("span", { className: "cell-muted" }, "상단 스코프 변경 또는 온톨로지 인스턴스에서 전체 이웃을 탐색할 수 있습니다."));
-          edgeListEl.appendChild(li);
-        }
+          if (others.length > LIMIT) {
+            const li = mkEl("li", { className: "arch-link-row" });
+            const more = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm" }, all ? "접기" : `${others.length - LIMIT}개 더 보기`);
+            more.addEventListener("click", () => renderEdges(!all));
+            li.appendChild(more);
+            edgeListEl.appendChild(li);
+          }
+        };
+        if (others.length) renderEdges(false);
+        else edgeListEl.appendChild(mkEl("li", { className: "cell-muted" }, direct ? "연결된 리소스가 없습니다." : "연결된 리소스를 읽지 못했습니다."));
       }
 
       panel.querySelectorAll('a[href*="/governance/ontology"]').forEach((ontoLink) => {
@@ -1225,7 +838,7 @@
       }
       clearEl(tree);
       if (!filtered.length) {
-        tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "일치하는 실측 리소스가 없습니다"));
+        tree.appendChild(mkEl("div", { className: "tree-group-lbl" }, "일치하는 리소스가 없습니다"));
         return;
       }
       const cNameMap = new Map();
@@ -1274,7 +887,7 @@
       if (archTreeSearch && typeof window.fdaiMountResourceAutocomplete === "function" && archTreeSearch.dataset.csAcMountKind !== "custom") {
         window.fdaiMountResourceAutocomplete({
           input: archTreeSearch,
-          emptyText: "일치하는 구성도 리소스가 없습니다.",
+          emptyText: "일치하는 리소스가 없습니다.",
           fetchItems: async (rawQ) => {
             const qTxt = String(rawQ || "").trim();
             const normQ = typeof window.fdaiNormalizeResourceSearchQuery === "function"
@@ -1324,7 +937,7 @@
 
       if (!nodes.length) {
         svg.setAttribute("viewBox", "0 0 1180 280");
-        svg.appendChild(mkSvgEl("text", { x: "590", y: "140", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, "선택된 스코프에 관측된 리소스가 없습니다."));
+        svg.appendChild(mkSvgEl("text", { x: "590", y: "140", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, "고른 범위에 리소스가 없습니다."));
         return;
       }
 
@@ -1452,7 +1065,7 @@
             ng.appendChild(mkSvgEl("circle", { cx: String(nx + CARD_W - 10), cy: String(ny + 11), r: "3", fill: "var(--sig-live)" }));
             ng.appendChild(mkSvgEl("image", { href: safeAssetPath(iconForResourceType(rtype)), x: String(nx + 8), y: String(ny + 15), width: "24", height: "24" }));
             ng.appendChild(mkSvgEl("text", { x: String(textX), y: String(ny + 24), "font-size": "12", "font-weight": "700", fill: "var(--cs-text)" }, truncateAsciiEllipsis(dname, maxCharsTitle)));
-            ng.appendChild(mkSvgEl("text", { x: String(textX), y: String(ny + 42), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(`${rtypeKo} · ${loc}`, maxCharsSub)));
+            ng.appendChild(mkSvgEl("text", { x: String(textX), y: String(ny + 42), "font-size": "12", fill: "var(--cs-text-soft)" }, truncateAsciiEllipsis(rtypeKo, maxCharsSub)));
             nodeLayer.appendChild(ng);
           });
 
@@ -1744,17 +1357,26 @@
             heading: q ? `구성도 리소스 검색 (${items.length}건)` : `구성도 리소스 (${items.length}건)`,
             items,
             notMeasured: false,
-            needsRemote: false
+            // The drawing holds a part of the resources. The others come from the whole inventory.
+            needsRemote: Boolean(q) && archCurrentNodes.length < Number(archLastPayload?.total_resources || 0)
           };
+        };
+        const searchAllResources = async (rawQ, opts) => {
+          const drawn = matchArchAcItems(rawQ);
+          if (!drawn.needsRemote || typeof window.fdaiFetchAutocompleteResources !== "function") return drawn;
+          const all = await window.fdaiFetchAutocompleteResources(rawQ, { limit: 20, signal: opts?.signal });
+          const known = new Set(drawn.items.map((i) => i.id));
+          const more = (Array.isArray(all?.items) ? all.items : []).filter((i) => /^scope-/.test(String(i.id || "")) && !known.has(i.id));
+          return { ...drawn, items: [...drawn.items, ...more], heading: `리소스 검색 (${drawn.items.length + more.length}건)`, needsRemote: false };
         };
 
         const mountArchResAc = () => {
           if (archSearchInp.dataset.csAcMountKind === "custom" || typeof window.fdaiMountResourceAutocomplete !== "function") return false;
           window.fdaiMountResourceAutocomplete({
             input: archSearchInp,
-            emptyText: "일치하는 구성도 리소스가 없습니다.",
+            emptyText: "일치하는 리소스가 없습니다.",
             fetchSync: (rawQ) => matchArchAcItems(rawQ),
-            fetchItems: async (rawQ) => matchArchAcItems(rawQ),
+            fetchItems: searchAllResources,
             onSelect: (it) => {
               if (!it || !it.id) return;
               const nm = String(it.name || shortRefName(it.id));
@@ -1762,6 +1384,9 @@
               renderArchitectureTree(archCurrentNodes, archLastContainers, nm);
               if (archNodesById.has(it.id)) {
                 selectArchNode(it.id, { updateUrl: true, openInspector: true, scrollCanvas: true, highlightFocus: true });
+              } else {
+                selSetItem(it.id);
+                void applyDeepLinkSelection("architecture", it.id, { userGesture: true });
               }
               if (archCountEl) {
                 archCountEl.hidden = false;

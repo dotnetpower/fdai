@@ -351,6 +351,28 @@ fn is_audit_failure(result_status: &str) -> bool {
     !s.is_empty() && (s == "failure" || s == "failed" || s == "timeout")
 }
 
+/// Microsoft services that every Azure workload calls: sign-in, resource management, the public image
+/// registry, package and price lists, log queries, and the platform's own agents. One host serves all customers, so nobody can
+/// keep data of their own there. Hosts that can belong to a customer (storage, apps, Microsoft Graph,
+/// Application Insights) stay out on purpose. The same list is in the `ex-04` query in Terraform.
+pub(crate) const MICROSOFT_PLATFORM_HOSTS: &[&str] = &[
+    "login.microsoftonline.com",
+    "login.microsoft.com",
+    "login.windows.net",
+    "sts.windows.net",
+    "management.azure.com",
+    "mcr.microsoft.com",
+    "prices.azure.com",
+    "learn.microsoft.com",
+    "api.msrc.microsoft.com",
+    "packages.microsoft.com",
+    "packages.aks.azure.com",
+    "identity.azure.net",
+    "api.loganalytics.io",
+    "prod.warm.ingest.monitor.core.windows.net",
+    "gcs.prod.monitoring.core.windows.net",
+];
+
 fn is_allowed_egress_target(dest: &str, policy: &MandatoryMonitoringPolicy) -> bool {
     let d = dest.trim().to_ascii_lowercase();
     if d.is_empty() {
@@ -361,7 +383,8 @@ fn is_allowed_egress_target(dest: &str, policy: &MandatoryMonitoringPolicy) -> b
     if host.is_empty() {
         return true;
     }
-    let domain_allowed = policy.allowed_egress_destinations.iter().any(|allow| {
+    let configured = policy.allowed_egress_destinations.iter().map(String::as_str);
+    let domain_allowed = configured.chain(MICROSOFT_PLATFORM_HOSTS.iter().copied()).any(|allow| {
         let a = allow.trim().to_ascii_lowercase();
         !a.is_empty() && (host == a || host.ends_with(&format!(".{a}")))
     });

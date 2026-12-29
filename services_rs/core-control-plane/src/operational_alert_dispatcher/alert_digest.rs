@@ -50,8 +50,9 @@ fn finish_sql(lease: u64, change: &Value) -> String {
 
 fn alert_key(record: &Value) -> String {
     let text = |key: &str| record[key].as_str().unwrap_or_default();
-    // A changed severity is news.
-    format!("{}|{}", text("alert_id"), text("severity"))
+    // A changed severity is news, and so are new changes in an alert that stands for many of them.
+    let news = record["news_key"].as_i64().map(|key| format!("|{key}")).unwrap_or_default();
+    format!("{}|{}{news}", text("alert_id"), text("severity"))
 }
 
 /// Alerts named in the last day, without the older ones.
@@ -195,6 +196,9 @@ pub(super) async fn run_worker(cfg: PgConnectionConfig) {
             eprintln!("alert_digest_database_unavailable");
             continue;
         };
+        if let Err(code) = super::change_alerts::tick(&mut pg).await {
+            eprintln!("{code}");
+        }
         let settings = graph_mail::load_mail_settings().await;
         let send = |url: String, payload: Value| async move { send_to_target(&url, &payload).await };
         match run(&mut pg, &settings, current_unix_secs(), send).await {

@@ -868,6 +868,7 @@ pub fn ontology_type_label_ko(object_type: &str) -> &'static str {
         "RuleCandidate" => "규칙 후보",
         "RuleObjectiveBinding" => "규칙-목표 바인딩",
         "SecurityEvent" => "보안 이벤트",
+        "ServiceHealthEvent" => "Azure 서비스 상태 알림",
         "ServiceObjective" => "서비스 목표 (SLO)",
         "ServiceRetirementNotice" => "서비스 종료 공지",
         "Signal" => "운영 신호",
@@ -1064,6 +1065,24 @@ pub fn resource_type_label_ko(raw: &str) -> &'static str {
     ""
 }
 
+/// The short names above, then the names the resource list uses. Empty when neither knows the type.
+#[must_use]
+pub fn ontology_resource_type_label_ko(raw: &str) -> String {
+    if raw.trim().to_ascii_lowercase().starts_with("arm.resourcechange.") {
+        return "변경 기록".to_string();
+    }
+    let short = resource_type_label_ko(raw);
+    if !short.is_empty() {
+        return short.to_string();
+    }
+    let listed = crate::repos::overview::resource_type_label_ko(raw);
+    if listed.eq_ignore_ascii_case(raw.trim()) {
+        String::new()
+    } else {
+        listed
+    }
+}
+
 #[must_use]
 pub fn resolve_ontology_display_name(id: &str, object_type: &str, props: &Value) -> String {
     let pick = |key: &str| -> Option<String> {
@@ -1075,7 +1094,7 @@ pub fn resolve_ontology_display_name(id: &str, object_type: &str, props: &Value)
             .map(String::from)
     };
     let rt_raw = pick("resource_type").unwrap_or_default();
-    let rt_ko = resource_type_label_ko(&rt_raw);
+    let rt_ko = ontology_resource_type_label_ko(&rt_raw);
     let format_uuid_label = |uuid_str: &str| -> String {
         let short: String = uuid_str.chars().take(8).collect();
         if let Some(role_name) = pick("role_definition_name").or_else(|| pick("role_name")) {
@@ -1089,7 +1108,21 @@ pub fn resolve_ontology_display_name(id: &str, object_type: &str, props: &Value)
         }
         format!("{} · {short}", ontology_type_label_ko(object_type))
     };
+    // Azure names a role definition with an ID; its real name is a property.
+    if rt_raw.eq_ignore_ascii_case("authorization.role-definition") {
+        if let Some(role_name) = pick("role_name") {
+            return role_name;
+        }
+    }
     if let Some(name) = pick("name") {
+        if let Some(cycle) = name.strip_prefix("Inventory delta cycle ") {
+            return format!("변경 기록 {cycle}");
+        }
+        for (prefix, verb) in [("ARM create ", "생성"), ("ARM update ", "수정"), ("ARM delete ", "삭제")] {
+            if let Some(target) = name.strip_prefix(prefix) {
+                return format!("{target} {verb}");
+            }
+        }
         if is_uuid_like(&name) {
             return format_uuid_label(&name);
         }

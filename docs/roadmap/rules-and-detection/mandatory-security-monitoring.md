@@ -129,7 +129,13 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   401/429 bursts, new IPs (ignoring masked `0.0.0.0`/`::`), and Private Endpoint caller OIDs.
 - **Outbound egress visibility (`ex-04`):** Combines `AZFWApplicationRule`, `AZFWDnsQuery`,
   space-then-pipe parsed `NTANetAnalytics` (`parse_ipv4(DestIp)` + CIDR allowlist), NAT
-  Gateway `ByteCount` metrics, and App Service `vnetRouteAllEnabled` audits.
+  Gateway `ByteCount` metrics, and App Service `vnetRouteAllEnabled` audits. Sign-in, Azure Resource
+  Manager, the public Microsoft image registry, log queries, and the platform agents are never reported
+  by name, because no customer can keep data there. Terraform also allows the full host names of this
+  installation's own services, and Microsoft Graph, which FDAI calls. Any other storage, app, Key Vault,
+  or registry address is reported unless you add it to `mandatory_allowed_egress_domains`, and so is
+  every transfer above the volume limit. Do not add a shared suffix such as `windows.net`, because it
+  also allows the storage accounts of strangers.
 - **Real-time High alerting (`ex-05`):** Dedicated `security_critical` Action Group in
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)
   delivering Teams Webhook + SMS + FDAI Ingress Webhook notifications.

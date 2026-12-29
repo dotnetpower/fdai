@@ -230,6 +230,7 @@
   function drawPaths() {
     const box = byId("slProvPathGrid");
     if (!box) return;
+    box.setAttribute("aria-label", t("설치 방식", "Installation method"));
     const all = view().paths();
     const focused = box.contains(document.activeElement);
     box.replaceChildren(...all.map((p, i) => {

@@ -12,7 +12,7 @@ function findItems(perKind) {
     if (!visible(e) || e.closest(OUTSIDE) || e.tagName === "TH" || e.disabled || e.getAttribute("aria-disabled") === "true") continue;
     const cls = String(e.className.baseVal ?? e.className);
     if (e.tagName === "A" && !/[?&]item=/.test(e.getAttribute("href") || "")) continue;
-    if (e.tagName === "BUTTON" && !(e.dataset.open || e.dataset.item || e.dataset.itemId || e.dataset.id || /row|card|item|kpi|tile|chip|node/i.test(cls))) continue;
+    if (e.tagName === "BUTTON" && !(e.dataset.open || e.dataset.item || e.dataset.itemId || e.dataset.id || e.dataset.drawerTitle || /row|card|item|kpi|tile|chip|node|slot/i.test(cls))) continue;
     // A row that opens a panel also says whether it is open; a fold or a menu has no data-open.
     if ((e.hasAttribute("aria-expanded") && !e.dataset.open) || /copy|filter/i.test(cls) || /^(복사|copy)$/i.test(e.innerText?.trim().split("\n").pop() || "") && e.tagName === "BUTTON") continue;
     if (!["A", "BUTTON"].includes(e.tagName) && getComputedStyle(e).cursor !== "pointer") continue;
@@ -22,7 +22,7 @@ function findItems(perKind) {
     kinds.set(kind, [...(kinds.get(kind) || []), e]);
   }
   // A group with an "all" chooses what the list shows. It opens no panel.
-  for (const [kind, list] of kinds) if (list.some((e) => /^(전체|모두|all)\s*\(?[\d,]*\)?\s*[건개]?$/i.test(e.innerText?.trim() || "")) || /(만 보기|만|only)( \(\d+\))?$/i.test(list[0].innerText?.trim() || "")) kinds.delete(kind);
+  for (const [kind, list] of kinds) if (list.some((e) => /^(전체|모두|all)\s*\(?[\d,]*\)?\s*[건개]?$/i.test(e.innerText?.trim() || "")) || /^.{0,40}(만 보기|만|only)( \(\d+\))?$/i.test(list[0].innerText?.trim() || "")) kinds.delete(kind);
   // The browser gives no innerText for a row that it has not drawn yet, so its texts are joined line by line.
   const drawn = (e) => [...e.querySelectorAll("*")].flatMap((n) => [...n.childNodes].filter((c) => c.nodeType === 3 && c.data.trim()).map((c) => c.data.trim())).join("\n");
   const text = (e) => (e.innerText || drawn(e) || e.textContent || e.getAttribute("aria-label") || "").trim();

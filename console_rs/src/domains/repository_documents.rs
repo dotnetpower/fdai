@@ -1,0 +1,66 @@
+//! Connects a code repository for reading, reads it again, and ends the connection. Only an owner may.
+
+use axum::{
+    extract::{DefaultBodyLimit, Path, State},
+    handler::Handler as _,
+    http::{HeaderMap, StatusCode},
+    response::Response,
+    routing::{delete, post},
+    Json, Router,
+};
+use serde_json::{json, Value};
+
+use crate::{
+    mutation_auth::{verify_mutation_actor, MutationActor, MutationAuthPolicy},
+    repos::repository_documents::{self as repositories, NewConnection, Refusal},
+    AppState,
+};
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .route("/api/v1/governance/repositories", post(connect.layer(DefaultBodyLimit::max(4 * 1024))))
+        .route("/api/v1/governance/repositories/{id}/read", post(read_again))
+        .route("/api/v1/governance/repositories/{id}", delete(disconnect))
+}
+
+fn answer(result: Result<Value, Refusal>) -> Response {
+    match result {
+        Ok(saved) => fdai_http_runtime::json_no_store(StatusCode::OK, json!({ "saved": true, "data": saved })),
+        Err((status, code)) => {
+            let status = StatusCode::from_u16(status).unwrap_or(StatusCode::SERVICE_UNAVAILABLE);
+            fdai_http_runtime::json_no_store(status, json!({ "saved": false, "error": code }))
+        }
+    }
+}
+
+async fn owner(state: &AppState, headers: &HeaderMap) -> Result<MutationActor, Refusal> {
+    crate::domains::governance::validate_same_origin_mutation(headers).map_err(|_| (403, "other_site"))?;
+    let actor = verify_mutation_actor(headers, state.db.is_configured(), MutationAuthPolicy::owner_write())
+        .await
+        .map_err(|(status, code)| (status.as_u16(), code))?;
+    if state.db.is_configured() { Ok(actor) } else { Err((503, "console_may_not_write")) }
+}
+
+async fn connect(State(state): State<AppState>, headers: HeaderMap, Json(form): Json<NewConnection>) -> Response {
+    let saved = async {
+        let actor = owner(&state, &headers).await?;
+        repositories::connect(&state.db, &form, &actor, repositories::now_ms()).await
+    };
+    answer(saved.await)
+}
+
+async fn read_again(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let saved = async {
+        let actor = owner(&state, &headers).await?;
+        repositories::read_again(&state.db, &id, &actor.id, repositories::now_ms()).await
+    };
+    answer(saved.await)
+}
+
+async fn disconnect(State(state): State<AppState>, headers: HeaderMap, Path(id): Path<String>) -> Response {
+    let saved = async {
+        let actor = owner(&state, &headers).await?;
+        repositories::disconnect(&state.db, &id, &actor.id, repositories::now_ms()).await
+    };
+    answer(saved.await)
+}

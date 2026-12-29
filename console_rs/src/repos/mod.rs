@@ -2,6 +2,7 @@
 
 pub mod advisor;
 pub mod agents;
+pub mod change_registration;
 pub mod changes;
 pub mod chat;
 pub mod chat_focus_resolver;
@@ -19,6 +20,7 @@ mod private_aks_commands;
 mod direct_change;
 pub(crate) mod sample_records;
 pub mod private_aks_executor;
+pub mod repository_documents;
 pub mod service_health;
 pub mod settings;
 #[cfg(test)]

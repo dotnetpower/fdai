@@ -51,7 +51,23 @@ pub(super) fn is_blast_radius_meta_node(
     is_non_res_ot || !carries_impact
 }
 
+/// Resources that are named for each step unless the whole list is asked for.
+const SHORT_LIST: usize = 45;
+/// The most resources that the whole list names for each step.
+const WHOLE_LIST: usize = 2_000;
+
 pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option<usize>) -> Value {
+    fetch_blast_radius_list(db, target, hop, false).await
+}
+
+/// `whole` names every affected resource up to [`WHOLE_LIST`] for each step, not only the important ones.
+pub async fn fetch_blast_radius_list(
+    db: &DbHandle,
+    target: Option<&str>,
+    hop: Option<usize>,
+    whole: bool,
+) -> Value {
+    let per_step = if whole { WHOLE_LIST } else { SHORT_LIST };
     let max_hop = hop.unwrap_or(3).clamp(1, 3);
     let impact_edges = impact_edges_sql(IMPACT_TO_HOLDER);
 
@@ -263,7 +279,7 @@ pub async fn fetch_blast_radius(db: &DbHandle, target: Option<&str>, hop: Option
               AND COALESCE(r.properties->>'type', r.object_type) NOT IN ({BLAST_NON_RESOURCE_OBJECT_TYPES_SQL}) \
          ), \
          core_pick AS ( \
-            SELECT node_id FROM ranked WHERE rn <= 45 \
+            SELECT node_id FROM ranked WHERE rn <= {per_step} \
          ), \
          parent_h2_pick AS ( \
             SELECT DISTINCT r.parent_id AS node_id \

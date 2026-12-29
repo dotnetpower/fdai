@@ -595,6 +595,30 @@ pub fn resource_type_label_ko(raw: &str) -> String {
         "authorization.role-assignment" | "microsoft.authorization/roleassignments" => {
             "역할 할당".to_string()
         }
+        "authorization.role-definition" | "microsoft.authorization/roledefinitions" => {
+            "역할 정의".to_string()
+        }
+        "inventory.delta" => "변경 기록".to_string(),
+        "network.private-dns-zone-link" => "프라이빗 DNS 영역 링크".to_string(),
+        "network.private-dns-zone-group" => "프라이빗 DNS 영역 그룹".to_string(),
+        "network.virtual-network-gateway" => "VPN 게이트웨이".to_string(),
+        "network.registered-domain" => "등록된 도메인".to_string(),
+        "network.cdn-profile" | "microsoft.cdn/profiles/afdendpoints" => {
+            "CDN 및 Front Door".to_string()
+        }
+        "observability.network-monitor" => "네트워크 감시".to_string(),
+        "workflow.logic-app" => "논리 앱".to_string(),
+        "workflow.api-connection" => "API 연결".to_string(),
+        "compute.vm-run-command" => "가상 머신 명령 실행".to_string(),
+        "compute.vm-shutdown-schedule" => "가상 머신 자동 종료 일정".to_string(),
+        "compute.restore-point-collection" => "복원 지점 모음".to_string(),
+        "backup-vault" => "백업 자격 증명 모음".to_string(),
+        "managed-certificate" => "관리형 인증서".to_string(),
+        "code-signing-account" => "코드 서명 계정".to_string(),
+        "event-grid-topic" => "Event Grid 토픽".to_string(),
+        "managed-sre-agent" => "Azure SRE Agent".to_string(),
+        "microsoft.containerregistry/registries/tasks" => "레지스트리 작업".to_string(),
+        "microsoft.containerregistry/registries/replications" => "레지스트리 복제본".to_string(),
         "log-workspace"
         | "observability.log-workspace"
         | "microsoft.operationalinsights/workspaces" => "로그 분석 작업 영역".to_string(),

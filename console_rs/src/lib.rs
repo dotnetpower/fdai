@@ -23,6 +23,7 @@ mod licensing_notice;
 pub mod lineage_graph_layout;
 pub mod mutation_auth;
 pub mod pdf_engine;
+mod people_names;
 pub mod perf_http;
 pub mod repos;
 pub mod request_guard;
@@ -809,6 +810,10 @@ pub fn build_router(state: AppState) -> Router {
         .merge(access_gate::router())
         .merge(assets::router())
         .merge(domains::router())
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            people_names::add_people_names,
+        ))
         .with_state(state);
 
     let legacy_api_dispatch = canonical_routes.clone();

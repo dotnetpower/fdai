@@ -109,9 +109,9 @@ variable "known_stopped_app_resource_ids" {
 }
 
 variable "allowed_egress_domains" {
-  description = "Approved outbound FQDN suffixes for Azure Firewall & DNS egress checks."
+  description = "Outbound addresses that ex-04 leaves alone; a name also covers its subdomains. The Microsoft platform hosts are added automatically."
   type        = list(string)
-  default     = ["azure.com", "microsoft.com", "windows.net"]
+  default     = []
 }
 
 variable "allowed_egress_cidrs" {

@@ -39,6 +39,35 @@
   const shortId = (v) => (isId(v) ? `${text(v).slice(0, 8)}…${text(v).slice(-4)}` : text(v));
   const when = (v) => P.when(v);
 
+  // Account ID -> name, from every record in the answer. An older record holds only the ID.
+  let namesOf = null;
+  function names() {
+    const d = facts();
+    if (namesOf?.d === d) return namesOf.map;
+    const map = new Map();
+    const add = (id, ...found) => {
+      const name = found.map(text).find((v) => v && !isId(v));
+      if (isId(id) && name && !map.has(low(id))) map.set(low(id), name);
+    };
+    [d?.self?.principal, ...list(d?.session_principals)].forEach((p) => add(p?.subject_id, p?.display_name, p?.username));
+    list(d?.managed_users).concat(list(d?.revoked_users)).forEach((u) => { add(u.subject_id, u.display_name); add(u.assigned_by, u.assigned_by_name); });
+    list(d?.access_requests).concat(list(d?.pending_requests), list(d?.recorded_decisions).map((r) => r.decision || {})).forEach((r) => {
+      add(r.requester_subject_id, r.requester_name, r.requester_username);
+      add(r.target_subject_id, r.target_name, r.target_username);
+      add(r.actor_subject_id, r.actor_name);
+    });
+    list(d?.pantheon_stewards).forEach((s) => ["primary", "backup", "escalation"].forEach((k) => add(s[k]?.assignee_id, s[k]?.assignee_name)));
+    namesOf = { d, map };
+    return map;
+  }
+  // The names in the record come first. An ID alone says that it is one, because nobody knows people by it.
+  function nameOf(id, ...recorded) {
+    const name = recorded.map(text).find((v) => v && !isId(v)) || names().get(low(id));
+    return name || (isId(id) ? t(`이름을 모르는 계정 (${shortId(id)})`, `Account without a name (${shortId(id)})`) : text(id));
+  }
+  // The email under a name, unless the name already is the email.
+  const mailOf = (name, ...found) => found.map(text).find((v) => v.includes("@") && low(v) !== low(name)) || "";
+
   function scopeName(raw) {
     const s = text(raw);
     if (!s || low(s) === "subscription") return t("구독 전체", "Whole subscription");
@@ -68,15 +97,29 @@
   function accounts() {
     const d = facts();
     if (!d) return [];
-    const out = list(d.managed_users).map((u) => ({ id: text(u.subject_id), name: text(u.display_name) || text(u.subject_id), role: roleKey(u.role || "Reader"), scope: u.scope, kind: u.principal_kind === "group" ? "group" : "user", managed: u }));
+    const out = list(d.managed_users).map((u) => ({ id: text(u.subject_id), name: nameOf(u.subject_id, u.display_name), role: roleKey(u.role || "Reader"), scope: u.scope, kind: u.principal_kind === "group" ? "group" : "user", managed: u }));
     list(d.session_principals).forEach((s) => {
       const ids = [low(s.subject_id), low(s.username)].filter(Boolean);
       const known = out.find((a) => a.kind === "user" && ids.includes(low(a.id)));
       if (known) known.session = s;
-      else out.unshift({ id: text(s.subject_id || s.username), name: text(s.display_name || s.username), role: resolveSelfTopRole(s), scope: s.scope, kind: "user", session: s });
+      else out.unshift({ id: text(s.subject_id || s.username), name: nameOf(s.subject_id, s.display_name, s.username), role: resolveSelfTopRole(s), scope: s.scope, kind: "user", session: s });
     });
+    // A recorded role gives no permission. What the signed-in person may do comes with the sign-in.
+    const me = d.self?.principal;
+    const mine = me && out.find((a) => a.kind === "user" && [low(me.subject_id), low(me.username)].filter(Boolean).includes(low(a.id)));
+    if (mine) {
+      mine.session = mine.session || me;
+      const real = resolveSelfTopRole(me);
+      if (real && mine.managed && real !== mine.role) mine.recorded = mine.role;
+      mine.role = real || mine.role;
+    }
     return out.sort((a, b) => Number(Boolean(b.session)) - Number(Boolean(a.session)));
   }
+  const recordedOnly = (a) => t(`${roleName(a.recorded)}로 기록했지만 아직 적용되지 않음`, `Recorded as ${roleName(a.recorded)}, not in effect yet`);
+  const roleCell = (a) => {
+    const name = roleName(a.role) || t("확인 안 됨", "Not confirmed");
+    return a.recorded ? el("div", "", el("span", "", name), el("div", "cell-muted", recordedOnly(a))) : name;
+  };
   const accountItem = (a) => `${a.managed ? "user" : "session"}:${a.id}`;
   const accountState = (a) => (a.session ? { text: t("지금 접속 중", "Signed in now"), tone: "live" } : a.kind === "group" ? { text: t("Entra 그룹", "Entra group"), tone: "neutral" } : { text: t("등록됨", "Registered"), tone: "neutral" });
   const accountScope = (a) => (a.session?.subscription_name && !a.managed ? t(`구독 ${a.session.subscription_name}`, `Subscription ${a.session.subscription_name}`) : scopeName(a.scope));
@@ -96,10 +139,10 @@
     });
     return [...found.values()].sort((a, b) => b.events - a.events);
   }
-  const actorName = (a) => (a.agent ? a.key : window.fdaiV1Humanize?.actor && !a.key.includes("@") ? window.fdaiV1Humanize.actor(a.key) : a.key);
+  const actorName = (a) => (a.agent ? a.key : isId(a.key) ? nameOf(a.key) : window.fdaiV1Humanize?.actor && !a.key.includes("@") ? window.fdaiV1Humanize.actor(a.key) : a.key);
   const actorJob = (a) => (a.agent ? agentJob(a.key) : a.key.includes("@") || isId(a.key) ? t("사람 계정", "Account of a person") : t("시스템 계정", "System account"));
 
-  const person = (duty) => (duty?.assignee_id ? text(duty.assignee_name) || text(duty.assignee_id) : "");
+  const person = (duty) => (duty?.assignee_id ? nameOf(duty.assignee_id, duty.assignee_name) : "");
   function ownerState(s) {
     if (person(s.primary) && person(s.backup)) return { text: t("충분", "Covered"), tone: "live" };
     if (person(s.primary) || person(s.backup)) return { text: t("한 명뿐", "One person only"), tone: "sre" };
@@ -149,10 +192,10 @@
     const pending = list(d?.pending_requests).length;
     const stewards = list(d?.pantheon_stewards);
     const without = stewards.filter((s) => !person(s.primary)).length;
-    const mine = all.find((a) => a.session && [low(me?.subject_id), low(me?.username)].includes(low(a.session.subject_id || a.session.username)));
+    const mine = all.find((a) => a.session && [low(me?.subject_id), low(me?.username)].includes(low(a.session.subject_id || a.session.username)) || [low(me?.subject_id), low(me?.username)].includes(low(a.id)));
     const role = me ? resolveSelfTopRole(me) : "";
     P.figures("slIamFigures", [
-      { label: t("내 역할", "My role"), loading: wait, value: role ? roleName(role) : "", note: me ? shortId(me.username || me.display_name || me.subject_id) : "", onOpen: mine ? (trigger) => openItem(accountItem(mine), trigger) : undefined },
+      { label: t("내 역할", "My role"), loading: wait, value: role ? roleName(role) : "", note: mine?.recorded ? recordedOnly(mine) : me ? shortId(me.username || me.display_name || me.subject_id) : "", onOpen: mine ? (trigger) => openItem(accountItem(mine), trigger) : undefined },
       { label: t("사용자와 그룹", "People and groups"), loading: wait, value: d && !storeDown() && !ownerOnly() ? all.length : "", unit: t("개", ""), note: !d ? "" : ownerOnly() ? OWNER_ONLY() : t(`지금 접속 ${people(online)}`, `${people(online)} signed in now`), onOpen: d ? () => goTab("actors") : undefined },
       { label: t("검토할 권한 요청", "Requests to review"), loading: wait, value: d && !storeDown() && !ownerOnly() ? pending : "", unit: t("건", ""), alert: pending > 0, note: !d ? "" : ownerOnly() ? OWNER_ONLY() : pending ? t("승인하거나 반려해 주세요", "Approve or decline them") : t("기다리는 요청 없음", "Nothing is waiting"), onOpen: d ? () => goTab("requests") : undefined },
       { label: t("담당자 없는 에이전트", "Agents without an owner"), loading: wait, value: stewards.length ? `${without} / ${stewards.length}` : "", note: !stewards.length ? "" : without ? t("알림을 받을 사람을 정할 수 있습니다", "You can choose who gets their alerts") : t("모두 담당자가 있음", "All have an owner"), onOpen: stewards.length ? () => goTab("assignments") : undefined },
@@ -183,7 +226,7 @@
     body.replaceChildren(...rows.map((a) => {
       const tools = actions(button(a.managed ? t("역할 변경", "Change role") : t("역할 등록", "Register role"), { "data-iam-quick-assign-user": a.managed ? a.id : text(a.session.username) || a.id, "data-iam-quick-name": a.name, "data-iam-quick-kind": a.kind, "data-iam-quick-role": a.role }));
       if (a.managed) tools.append(button(t("회수", "Remove"), { "data-iam-revoke-user": a.id, "data-iam-revoke-name": a.name, "data-iam-revoke-role": a.role }, "sl-iam-row-revoke"));
-      const tr = tableRow(accountItem(a), [[a.name, "cell-strong"], [roleName(a.role) || t("확인 안 됨", "Not confirmed")], [accountScope(a), "cell-muted"], [badge(accountState(a))], [tools]], [`user:${a.id}`, `session:${a.id}`]);
+      const tr = tableRow(accountItem(a), [[a.name, "cell-strong"], [roleCell(a)], [accountScope(a), "cell-muted"], [badge(accountState(a))], [tools]], [`user:${a.id}`, `session:${a.id}`]);
       tr.setAttribute("data-iam-role", a.role);
       if (a.session) tr.setAttribute("data-iam-session", "1");
       return tr;
@@ -237,10 +280,12 @@
     const target = text(r.target_subject_id), requester = text(r.requester_subject_id);
     const own = Boolean(r.self_owned) || Boolean(me && [low(target), low(requester)].includes(me));
     const same = Boolean(target && low(target) === low(requester));
+    const who = target || requester ? nameOf(target || requester, r.target_name, r.target_username) : t("이름 없음", "Unnamed");
+    const by = requester ? nameOf(requester, r.requester_name, r.requester_username) : "";
     return {
       id: text(r.request_id || r.id), role: roleKey(r.requested_role || r.role || "Reader"), target, requester, own,
-      who: text(r.target_username) || shortId(target || requester) || t("이름 없음", "Unnamed"),
-      by: same ? t("본인", "Themselves") : text(r.requester_username) || shortId(requester),
+      who, same, mail: mailOf(who, r.target_username, target),
+      by: same ? t("본인", "Themselves") : by, byMail: same ? "" : mailOf(by, r.requester_username, requester),
       from: low(r.source) === "console-access-gate" || text(r.request_id).startsWith("req-iam-self-") ? t("로그인 화면", "Sign-in page") : t("콘솔", "Console"),
       scope: scopeName(r.scope), at: when(r.created_at), reason: reasonOf(r),
       actor: text(r.actor_subject_id || facts()?.self?.principal?.subject_id) || "console-v1-operator",
@@ -269,7 +314,7 @@
     const mark = badge(r.state);
     mark.setAttribute("data-iam-req-badge", "");
     box.append(el("div", "sl-iam-req-top", el("div", "sl-iam-req-headline", el("strong", "sl-iam-req-subject", r.who), el("span", "sl-iam-role-pill", roleName(r.role))), mark));
-    box.append(el("p", "sl-soft", [t(`요청한 사람 ${r.by}`, `Requested by ${r.by}`), r.scope, r.from, r.at].filter(Boolean).join(" · ")));
+    box.append(el("p", "sl-soft", [r.mail, r.same ? t("본인이 요청", "Asked for themselves") : r.by && t(`요청한 사람 ${r.by}`, `Requested by ${r.by}`), r.scope, r.from, r.at].filter(Boolean).join(" · ")));
     box.append(el("p", "sl-req-reason", r.reason || t("이유를 적지 않았습니다.", "No reason was given.")));
     if (r.own) {
       box.append(el("p", "sl-soft", t("본인 요청은 본인이 처리할 수 없습니다. 다른 소유자에게 검토를 부탁하세요.", "You cannot decide on your own request. Ask another Owner to review it.")));
@@ -282,23 +327,16 @@
       return chip;
     }));
     const input = el("input", "cs-input");
-    const hintId = `slIamChar_${r.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+    const hintId = `slIamHint_${r.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     input.type = "text";
     input.maxLength = 500;
-    input.placeholder = t("검토 이유 (20자 이상)", "Reason for the decision (20 characters or more)");
+    input.placeholder = t("검토 이유 (선택)", "Reason for the decision (optional)");
     input.setAttribute("data-iam-reason", r.id);
     input.setAttribute("aria-describedby", hintId);
-    input.setAttribute("aria-label", t(`${r.who} 요청의 검토 이유`, `Reason for the decision on ${r.who}`));
-    const hint = el("span", "sl-iam-char-status", t("0 / 20자", "0 / 20"));
+    input.setAttribute("aria-label", t(`${r.who} 요청의 검토 이유 (선택)`, `Reason for the decision on ${r.who} (optional)`));
+    const hint = el("span", "sl-soft", t("반려할 때 이유를 적으면 요청한 사람에게 도움이 됩니다.", "When you decline, a reason helps the person who asked."));
     hint.id = hintId;
-    hint.setAttribute("data-iam-char", r.id);
-    hint.setAttribute("aria-live", "polite");
-    const decide = (decision, label, cls) => {
-      const btn = button(label, { "data-iam-decide": decision, "data-iam-id": r.id, "data-action-risk": "write" }, cls);
-      btn.disabled = true;
-      btn.title = t("이유를 20자 이상 쓰면 누를 수 있습니다", "Available once the reason has 20 characters");
-      return btn;
-    };
+    const decide = (decision, label, cls) => button(label, { "data-iam-decide": decision, "data-iam-id": r.id, "data-action-risk": "write" }, cls);
     const host = el("div", "sl-iam-confirm-host");
     host.setAttribute("data-iam-confirm-host", r.id);
     box.append(el("div", "sl-iam-review-zone", chips, input, el("div", "sl-iam-action-bar", hint, el("div", "toolbar-inline", decide("reject", t("반려", "Decline"), "sl-iam-btn-reject"), decide("approve", t("승인", "Approve"), "cs-btn-accent sl-iam-btn-approve"))), host));
@@ -335,7 +373,7 @@
   function readDecision(rec) {
     const d = rec.decision || {};
     const ok = d.decision === "approve";
-    return { id: text(d.request_id || rec.key), ok, who: shortId(d.target_subject_id), target: text(d.target_subject_id), by: shortId(d.actor_subject_id), actor: text(d.actor_subject_id), at: when(rec.recorded_at), reason: text(d.reason), state: ok ? { text: t("승인", "Approved"), tone: "live" } : { text: t("반려", "Declined"), tone: "neutral" } };
+    return { id: text(d.request_id || rec.key), ok, who: nameOf(d.target_subject_id, d.target_name, d.target_username), target: text(d.target_subject_id), by: nameOf(d.actor_subject_id, d.actor_name), actor: text(d.actor_subject_id), at: when(rec.recorded_at), reason: text(d.reason), state: ok ? { text: t("승인", "Approved"), tone: "live" } : { text: t("반려", "Declined"), tone: "neutral" } };
   }
 
   function drawHistory() {
@@ -389,11 +427,12 @@
       summary: a.role ? t(`${roleName(a.role)} 역할입니다. ${roleText(a.role)}`, `Has the ${roleName(a.role)} role. ${roleText(a.role)}`) : t("역할을 확인하지 못했습니다.", "The role could not be confirmed."),
       facts: [
         [t("역할", "Role"), roleName(a.role), t("로그인 정보에 역할이 없음", "the sign-in carries no role")],
+        ...(a.recorded ? [[t("기록한 역할", "Recorded role"), t(`${roleName(a.recorded)} (적용되지 않음)`, `${roleName(a.recorded)} (not in effect)`)]] : []),
         [t("범위", "Scope"), accountScope(a)],
         [t("로그인 방법", "Sign-in"), method, t("지금 접속하지 않음", "not signed in now")],
-        [t("역할을 준 사람", "Given by"), u ? text(u.assigned_by) : "", u ? t("기록되지 않음", "not recorded") : notHere],
+        [t("역할을 준 사람", "Given by"), u ? nameOf(u.assigned_by, u.assigned_by_name) : "", u ? t("기록되지 않음", "not recorded") : notHere],
         [t("바뀐 시각", "Changed"), when(u?.updated_at), u ? t("기록되지 않음", "not recorded") : notHere],
-        [t("준 이유", "Reason"), text(u?.justification), u ? t("기록되지 않음", "not recorded") : notHere],
+        [t("준 이유", "Reason"), text(u?.justification), u ? t("적지 않음", "none given") : notHere],
         ...(a.session ? [[t("사람의 콘솔 사용", "Console use by people"), access == null ? "" : access ? t("켜짐", "On") : t("꺼짐", "Off"), t("설정을 읽지 못함", "the setting was not read")]] : []),
       ],
       next: { text: t("할 일은 없습니다. 본인이 실행한 작업은 본인이 승인할 수 없습니다.", "Nothing needs to be done. Nobody can approve their own work."), links: [{ label: u ? t("역할 변경", "Change role") : t("역할 등록", "Register role"), onClick: press(`#slIamUserTbody [data-sl-item-id="${q(accountItem(a))}"] [data-iam-quick-assign-user]`) }, audit(text(a.session?.username) || a.id)] },
@@ -459,11 +498,12 @@
           [t("요청한 역할", "Role"), roleName(r.role)],
           [t("이 역할이 하는 일", "What it can do"), roleText(r.role)],
           [t("범위", "Scope"), r.scope],
-          [t("요청한 사람", "Requested by"), r.by, t("기록되지 않음", "not recorded")],
+          ...(r.mail ? [[t("이메일", "Email"), r.mail]] : []),
+          [t("요청한 사람", "Requested by"), [r.by, r.byMail].filter(Boolean).join(" · "), t("기록되지 않음", "not recorded")],
           [t("요청한 곳", "Sent from"), r.from],
           [t("요청한 시각", "Requested at"), r.at, t("기록되지 않음", "not recorded")],
         ],
-        next: r.own ? { text: t("다른 소유자에게 검토를 부탁하세요.", "Ask another Owner to review it."), links: [audit(r.id)] } : { text: t("이유를 20자 이상 쓰고 승인하거나 반려하세요.", "Write a reason of 20 characters or more, then approve or decline."), links: [{ label: t("검토하기", "Review it"), onClick: () => { P.parts().drawer.close(); byId("slIamInboxList")?.querySelector(`[data-iam-reason="${q(r.id)}"]`)?.focus(); } }, audit(r.id)] },
+        next: r.own ? { text: t("다른 소유자에게 검토를 부탁하세요.", "Ask another Owner to review it."), links: [audit(r.id)] } : { text: t("누구인지와 필요한 역할이 맞는지 확인하고 승인하거나 반려하세요.", "Check who it is and whether the role fits, then approve or decline."), links: [{ label: t("검토하기", "Review it"), onClick: () => { P.parts().drawer.close(); byId("slIamInboxList")?.querySelector(`[data-iam-reason="${q(r.id)}"]`)?.focus(); } }, audit(r.id)] },
         refs: [[t("요청 ID", "Request ID"), r.id], [t("대상 계정 ID", "Account ID"), r.target], [t("요청자 계정 ID", "Requester ID"), r.requester]],
         context: { entity_kind: "change_request", actor: r.requester || r.target },
       };
@@ -474,7 +514,7 @@
       title: rec.who || rec.id,
       badge: rec.state,
       meta: t("처리한 권한 요청", "Decided access request"),
-      summary: rec.reason || t("검토 이유가 기록되지 않았습니다.", "No reason was recorded."),
+      summary: rec.reason || t("검토한 사람이 이유를 적지 않았습니다.", "The reviewer gave no reason."),
       facts: [
         [t("결과", "Decision"), rec.state.text],
         [t("검토한 사람", "Reviewed by"), rec.by, t("기록되지 않음", "not recorded")],

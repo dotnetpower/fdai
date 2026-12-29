@@ -255,7 +255,7 @@
 
     function setBadgeTextSafe(el, tone, text) {
       if (!el) return;
-      if (el.classList.contains("cs-status-inline") || ["actViewStatus", "actLiveBadge", "hoChecklistBadge", "hoFilterSummary", "skillLiveBadge", "capLiveBadge", "orgInvariantBadge"].includes(el.id)) {
+      if (el.classList.contains("cs-status-inline") || ["actViewStatus", "actLiveBadge", "orgInvariantBadge"].includes(el.id)) {
         setStatusInlineSafe(el, tone, text);
         return;
       }
@@ -342,9 +342,6 @@
       if (Array.isArray(la.modes)) a.liveModes = la.modes;
       const tsMs = parseEventEpochMs(la);
       if (tsMs != null) a.since = H.timestamp(tsMs);
-      if (typeof hoState === "object" && hoState && hoState.target === agentName && hoState.measured && typeof renderHandoverChecklist === "function") {
-        renderHandoverChecklist();
-      }
     }
 
     function formatRelativeAgeKo(tsInput) {

@@ -242,19 +242,6 @@ pub async fn fetch_settings_memory(
     scope_filter: &str,
     search_q: &str,
 ) -> Option<Value> {
-    let op_mem_sql = "SELECT id::text, scope_kind, scope_ref, category, body, \
-                      coalesce(ttl_seconds, 0), \
-                      to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                      FROM operator_memory WHERE superseded_by IS NULL \
-                      ORDER BY created_at DESC LIMIT 60";
-    let owner = fact_owner.map_or_else(|| String::from("NULL"), pg_quote_literal);
-    let user_fact_sql = format!("SELECT memory_id, category, body, \
-                         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-                         coalesce(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
-                         CASE WHEN expires_at IS NOT NULL THEN GREATEST(0, CEIL(EXTRACT(EPOCH FROM (expires_at - now())) / 86400.0))::bigint ELSE NULL END \
-                         FROM user_memory_fact WHERE superseded_by IS NULL \
-                         AND principal_id = COALESCE({owner}, principal_id) \
-                         ORDER BY created_at DESC LIMIT 60");
     let comp_sql = "SELECT candidate_id, scope_kind, scope_ref, category, state, \
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                     FROM memory_compaction_candidate \
@@ -271,23 +258,17 @@ pub async fn fetch_settings_memory(
                       ORDER BY rg ASC LIMIT 100";
     let (
         Ok(retention),
-        Ok(op_res),
-        Ok(user_res),
+        Some(notes),
         Ok(comp_res),
         Ok(onto_res),
         Ok(onto_cnt_res),
-        Ok(actions_kv),
-        Ok(console_mem_kv),
         scopes_res,
     ) = tokio::join!(
         fetch_retention_policies(db),
-        db.query_single_readonly(op_mem_sql),
-        db.query_single_readonly(&user_fact_sql),
+        saved_notes(db, fact_owner),
         db.query_single_readonly(comp_sql),
         db.query_single_readonly(onto_scopes_sql),
         db.query_single_readonly(onto_cnt_sql),
-        fetch_kv_prefix_list(db, "settings:memory:action:", 50),
-        fetch_kv_prefix_list(db, "settings:memory:item:", 50),
         db.query_single_readonly(scopes_sql),
     )
     else {
@@ -295,153 +276,17 @@ pub async fn fetch_settings_memory(
     };
     let available_scopes = build_available_scopes(scopes_res.ok().as_ref());
 
-    let mut deleted_memory_ids: HashSet<String> = HashSet::new();
-    let mut extended_memory_days: HashMap<String, i64> = HashMap::new();
-    for (_k, v, _ts) in &actions_kv {
-        let Some(mem_id) = v
-            .get("memory_id")
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        else {
-            continue;
-        };
-        match v.get("action").and_then(Value::as_str) {
-            Some("delete") if v.get("confirmed").and_then(Value::as_bool) == Some(true) => {
-                deleted_memory_ids.insert(mem_id.to_string());
-            }
-            Some("extend") => {
-                if let Some(days) = v.get("extend_days").and_then(Value::as_i64) {
-                    if days > 0 {
-                        extended_memory_days
-                            .entry(mem_id.to_string())
-                            .or_insert(days);
-                    }
-                }
-            }
-            _ => {}
-        }
-    }
-
     let search_lower = search_q.to_ascii_lowercase();
-    let mut items: Vec<Value> = Vec::new();
-
-    for r in &op_res.rows {
-        let mem_id = cell_str(r, 0);
-        if deleted_memory_ids.contains(&mem_id) {
-            continue;
-        }
-        let scope_kind = cell_str(r, 1);
-        let ttl_sec = cell_i64(r, 5).unwrap_or(0);
-        let base_expires_days: Option<i64> = if ttl_sec > 0 {
-            Some((ttl_sec / 86400).max(1))
-        } else {
-            None
-        };
-        let expires_days: Option<i64> = match (
-            base_expires_days,
-            extended_memory_days.get(&mem_id).copied(),
-        ) {
-            (Some(base), Some(extra)) => Some(base + extra),
-            (None, Some(extra)) => Some(extra),
-            (base, None) => base,
-        };
-        let item = json!({
-            "memory_id": mem_id,
-            "scope": scope_kind,
-            "scope_ref": cell_str(r, 2),
-            "category": cell_str(r, 3),
-            "body": cell_str(r, 4),
-            "expires_days": expires_days,
-            "created_at": cell_str(r, 6),
-            "source_table": "operator_memory"
-        });
-        let scope_ok = scope_filter == "all" || scope_kind.eq_ignore_ascii_case(scope_filter);
-        let text_ok = search_lower.is_empty()
-            || item
-                .to_string()
-                .to_ascii_lowercase()
-                .contains(&search_lower);
-        if scope_ok && text_ok {
-            items.push(item);
-        }
-    }
-
-    for r in &user_res.rows {
-        let mem_id = cell_str(r, 0);
-        if deleted_memory_ids.contains(&mem_id) {
-            continue;
-        }
-        let base_expires_days = cell_i64(r, 5);
-        let expires_days: Option<i64> = match (
-            base_expires_days,
-            extended_memory_days.get(&mem_id).copied(),
-        ) {
-            (Some(base), Some(extra)) => Some(base + extra),
-            (None, Some(extra)) => Some(extra),
-            (base, None) => base,
-        };
-        let item = json!({
-            "memory_id": mem_id,
-            "scope": "resource",
-            "scope_ref": cell_str(r, 1),
-            "category": cell_str(r, 1),
-            "body": cell_str(r, 2),
-            "expires_days": expires_days,
-            "created_at": cell_str(r, 3),
-            "expires_at": cell_str(r, 4),
-            "source_table": "user_memory_fact"
-        });
-        let scope_ok = scope_filter == "all" || scope_filter == "resource";
-        let text_ok = search_lower.is_empty()
-            || item
-                .to_string()
-                .to_ascii_lowercase()
-                .contains(&search_lower);
-        if scope_ok && text_ok {
-            items.push(item);
-        }
-    }
-
-    for (k, v, ts) in console_mem_kv {
-        let mem_id = v
-            .get("memory_id")
-            .and_then(Value::as_str)
-            .unwrap_or(k.strip_prefix("settings:memory:item:").unwrap_or(&k))
-            .to_string();
-        if deleted_memory_ids.contains(&mem_id) {
-            continue;
-        }
-        let scope_kind = v
-            .get("scope")
-            .and_then(Value::as_str)
-            .unwrap_or("subscription");
-        let base_days = v.get("expires_days").and_then(Value::as_i64).or(Some(30));
-        let expires_days = match (base_days, extended_memory_days.get(&mem_id).copied()) {
-            (Some(b), Some(e)) => Some(b + e),
-            (None, Some(e)) => Some(e),
-            (b, None) => b,
-        };
-        let item = json!({
-            "memory_id": mem_id,
-            "scope": scope_kind,
-            "scope_ref": v.get("scope_ref").and_then(Value::as_str).unwrap_or("subscription"),
-            "category": v.get("category").and_then(Value::as_str).unwrap_or("operator_note"),
-            "body": v.get("body").and_then(Value::as_str).unwrap_or(""),
-            "expires_days": expires_days,
-            "created_at": ts,
-            "source_table": "state_kv"
-        });
-        let scope_ok = scope_filter == "all" || scope_kind.eq_ignore_ascii_case(scope_filter);
-        let text_ok = search_lower.is_empty()
-            || item
-                .to_string()
-                .to_ascii_lowercase()
-                .contains(&search_lower);
-        if scope_ok && text_ok {
-            items.push(item);
-        }
-    }
+    let items: Vec<Value> = notes
+        .items
+        .into_iter()
+        .filter(|item| {
+            let scope = item["scope"].as_str().unwrap_or("");
+            (scope_filter == "all" || scope.eq_ignore_ascii_case(scope_filter))
+                && (search_lower.is_empty()
+                    || item.to_string().to_ascii_lowercase().contains(&search_lower))
+        })
+        .collect();
 
     let compactions: Vec<Value> = comp_res
         .rows
@@ -458,7 +303,8 @@ pub async fn fetch_settings_memory(
         })
         .collect();
 
-    let recent_actions: Vec<Value> = actions_kv
+    let recent_actions: Vec<Value> = notes
+        .actions
         .into_iter()
         .map(|(k, v, ts)| json!({ "key": k, "action": v, "recorded_at": ts }))
         .collect();
@@ -488,8 +334,8 @@ pub async fn fetch_settings_memory(
     Some(json!({
         "items": items,
         "count": items.len(),
-        "operator_memory_count": op_res.rows.len(),
-        "user_memory_fact_count": user_res.rows.len(),
+        "operator_memory_count": notes.team_notes,
+        "user_memory_fact_count": notes.personal_notes,
         "retention_policies": retention,
         "retention_policy_count": retention.len(),
         "compactions": compactions,

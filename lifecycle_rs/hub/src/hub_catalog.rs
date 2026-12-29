@@ -846,8 +846,14 @@ pub fn build_catalog_trust_json(guard: &PersistedLifecycleHubData) -> Value {
         (bytes.len() == 32).then(|| sha256_hex(&bytes)[..16].to_string())
     });
     let env_public_key_configured = env_pk.is_some();
-    let signing_key_ready =
-        guard.catalog_trust.trusted_public_key_b64.is_some() || env_public_key_configured;
+    let builtin_pk = crate::hub_azure_update::official_release_public_key(
+        &crate::hub_azure_update::release_hub_url_for_updates(&guard.release_connection.endpoint),
+    );
+    let builtin_key_id =
+        builtin_pk.and_then(|pk| B64.decode(pk).ok()).map(|bytes| sha256_hex(&bytes)[..16].to_string());
+    let signing_key_ready = guard.catalog_trust.trusted_public_key_b64.is_some()
+        || env_public_key_configured
+        || builtin_pk.is_some();
     let mode = if guard.catalog_trust.trusted_key_id.is_some() {
         "tuf-catalog-roles"
     } else {
@@ -862,6 +868,8 @@ pub fn build_catalog_trust_json(guard: &PersistedLifecycleHubData) -> Value {
         "env_public_key_configured": env_public_key_configured,
         "env_key_id": env_key_id,
         "env_public_key_b64": env_pk,
+        "builtin_key_id": builtin_key_id,
+        "builtin_public_key_b64": builtin_pk,
         "signing_key_ready": signing_key_ready,
         "approved_revision": guard.catalog_trust.approved_revision,
         "approved_sha256": guard.catalog_trust.approved_sha256,

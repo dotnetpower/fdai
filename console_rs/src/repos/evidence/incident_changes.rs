@@ -4,7 +4,7 @@
 //! no proof of one, so the case keeps its verdict and shows the change as a candidate.
 
 use super::{cell_str, pg_quote_literal, short_resource_name, DbHandle, Value};
-use crate::repos::recorded_changes::what_changed;
+use crate::repos::recorded_changes::{change_actor_sql, what_changed};
 use serde_json::json;
 use std::collections::HashMap;
 
@@ -34,7 +34,7 @@ fn changes_sql(correlation_ids: &[String]) -> String {
            ORDER BY correlation_id, last_seq DESC) \
          SELECT incident.correlation_id, incident.resource, change.properties->>'change_type', \
              left(change.properties->>'occurred_at', 19) || 'Z' AS at, \
-             COALESCE(change.properties->>'actor_ref', ''), \
+             {actor}, \
              COALESCE((change.properties->'changed_properties')::text, '[]'), \
              COALESCE(change.properties->>'source', '') \
          FROM incident CROSS JOIN LATERAL (SELECT properties FROM ontology_resource \
@@ -46,7 +46,8 @@ fn changes_sql(correlation_ids: &[String]) -> String {
                  AND to_char(incident.opened, 'YYYY-MM-DD\"T\"HH24:MI:SS') \
              ORDER BY properties->>'occurred_at' DESC LIMIT 40) change \
          ORDER BY incident.correlation_id, at DESC",
-        ids.join(", ")
+        ids.join(", "),
+        actor = change_actor_sql!("change.properties")
     )
 }
 

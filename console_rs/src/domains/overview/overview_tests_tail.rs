@@ -509,9 +509,8 @@ fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
     assert!(TEMPLATE.contains("fdai:selectionchange"));
     assert!(TEMPLATE.contains("ov-sticky-aside"));
 
-    // Wave 7: Visualization polish (KST dedupe, crosshair, colorblind shapes, unmeasured hatch, aspect ratio)
+    // Wave 7: Visualization polish (KST dedupe, colorblind shapes, unmeasured hatch, aspect ratio)
     assert!(TEMPLATE.contains("function dedupeAxisTicks("));
-    assert!(TEMPLATE.contains("function attachSvgCrosshair("));
     assert!(TEMPLATE.contains("function createScatterShapeEl("));
     assert!(TEMPLATE.contains("function highlightDashboardItem("));
     assert!(TEMPLATE.contains("cs-track-unmeasured"));
@@ -522,7 +521,7 @@ fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
     assert!(TEMPLATE.contains("id=\"ovLiveErrorCallout\""));
     assert!(TEMPLATE.contains("id=\"ovLiveRetryBtn\""));
     assert!(TEMPLATE.contains("aria-busy"));
-    assert!(TEMPLATE.contains("동기화 지연 (Stale)"));
+    assert!(TEMPLATE.contains("\"갱신 지연\""));
 
     // Wave 9: Responsive 1040px stack, dark theme tokens, focus-visible, reduced-motion & print
     assert!(TEMPLATE.contains("@media (max-width: 1040px)"));

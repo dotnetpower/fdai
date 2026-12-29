@@ -37,6 +37,34 @@ pub fn question_lifetime_s(policy: Option<&Value>) -> i64 {
         * 60
 }
 
+/// The highest saved value of `cost_alert_min` that counts.
+pub const COST_ALERT_MIN_LIMIT: u64 = 100_000_000;
+
+/// The rise of a daily cost that is worth an alert when no owner chose one: about ten US dollars,
+/// in a round amount of the currency of the bill.
+#[must_use]
+pub fn default_cost_alert_min(currency: &str) -> u64 {
+    match currency.to_ascii_uppercase().as_str() {
+        "KRW" => 15_000,
+        "JPY" => 1_500,
+        "INR" => 900,
+        "TWD" => 300,
+        "RUB" => 900,
+        "NOK" | "SEK" | "DKK" | "ZAR" | "MXN" | "CNY" | "BRL" => 100,
+        _ => 10,
+    }
+}
+
+/// The rise of a daily cost, in the currency of the bill, from which a change is an alert and not
+/// only a record. Zero makes every unusual change an alert.
+#[must_use]
+pub fn cost_alert_min(policy: Option<&Value>, currency: &str) -> u64 {
+    policy
+        .and_then(|policy| saved_policy(policy)["cost_alert_min"].as_u64())
+        .filter(|amount| *amount <= COST_ALERT_MIN_LIMIT)
+        .unwrap_or_else(|| default_cost_alert_min(currency))
+}
+
 fn saved_policy(value: &Value) -> &Value {
     value.get("changes").unwrap_or(value)
 }
@@ -179,5 +207,20 @@ mod tests {
             assert_eq!(question_lifetime_s(Some(&saved)), seconds);
         }
         assert_eq!(question_lifetime_s(None), 259_200);
+    }
+
+    #[test]
+    fn a_saved_cost_alert_minimum_wins_and_the_default_follows_the_currency() {
+        let policy = |amount: Value| json!({"revision": 1, "changes": {"cost_alert_min": amount}});
+        for (saved, currency, expected) in [
+            (None, "USD", 10),
+            (None, "krw", 15_000),
+            (Some(policy(json!(50))), "KRW", 50),
+            (Some(policy(json!(0))), "USD", 0),
+            (Some(policy(json!(-1))), "USD", 10),
+            (Some(policy(json!(COST_ALERT_MIN_LIMIT + 1))), "USD", 10),
+        ] {
+            assert_eq!(cost_alert_min(saved.as_ref(), currency), expected, "{saved:?} {currency}");
+        }
     }
 }

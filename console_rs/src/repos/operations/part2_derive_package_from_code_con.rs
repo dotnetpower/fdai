@@ -711,7 +711,7 @@ fn first_text(record: &Value, keys: &[&str]) -> String {
 
 /// Console row of a stored `runtime:operational-alert:*` record. The dispatcher stores the alert title
 /// as `vector`.
-fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at: &str) -> Value {
+pub(super) fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at: &str) -> Value {
     let alert_id = first_text(record, &["alert_id"]);
     let key_id = kv_key
         .strip_prefix("runtime:operational-alert:")
@@ -726,6 +726,7 @@ fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at:
         "resource": first_text(record, &["resource", "resource_ref"]),
         "source": first_text(record, &["source_table", "surface"]),
         "acknowledged_by": str_field(record, &["acknowledged_by"]),
+        "notification": str_field(record, &["notification"]),
         "disposition": str_field(record, &["disposition"]),
         "disposition_reason": str_field(record, &["disposition_reason"]),
         "detected_at": str_field(record, &["detected_at"]),
@@ -1529,7 +1530,7 @@ pub async fn fetch_workflows_and_processes(db: &DbHandle) -> Value {
                   COALESCE(confidence::text, ''), COALESCE(proposer, ''), \
                   COALESCE(resource_scope, ''), COALESCE(estimated_cost_microusd, 0), \
                   COALESCE(required_tools::text, '[]'), COALESCE(isolation_profile::text, '{}') \
-                  FROM automation_blueprint_candidate WHERE ", real_blueprint_sql!(), " ORDER BY created_at DESC LIMIT 50");
+                  FROM automation_blueprint_candidate WHERE ", real_blueprint_sql!(), " ORDER BY created_at DESC LIMIT 500");
     let app_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:process.apps' LIMIT 1";
 
     let (Ok(wf), Ok(pr), Ok(ev), Ok(bp), Ok(apps)) = tokio::join!(
@@ -1634,12 +1635,13 @@ pub async fn fetch_scheduler_runs_with_root(
                     to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                     COALESCE(to_char(finished_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                     FROM cost_governance_analytics_run_receipt ORDER BY started_at DESC LIMIT 20";
-    let (tasks_res, runs_res, snaps_res, costs_res, cve_runs) = tokio::join!(
+    let (tasks_res, runs_res, snaps_res, costs_res, cve_runs, (regular_jobs, inventory_cycles)) = tokio::join!(
         db.query_single_readonly(task_sql),
         db.query_single_readonly(run_sql),
         db.query_single_readonly(snap_sql),
         db.query_single_readonly(cost_sql),
         crate::repos::governance::load_live_cve_sync_history(db, workspace_root),
+        super::regular_jobs::fetch_regular_jobs(db),
     );
     let (Ok(tasks), Ok(runs), Ok(snaps), Ok(costs)) = (tasks_res, runs_res, snaps_res, costs_res)
     else {
@@ -1703,7 +1705,9 @@ pub async fn fetch_scheduler_runs_with_root(
             "started_at": cell_str(r, 6),
             "finished_at": cell_str(r, 7)
         })).collect::<Vec<_>>(),
-        "cve_sync_runs": cve_runs
+        "cve_sync_runs": cve_runs,
+        "regular_jobs": regular_jobs,
+        "inventory_cycles": inventory_cycles
     })
 }
 

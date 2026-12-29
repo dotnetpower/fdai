@@ -1095,6 +1095,8 @@ pub(super) struct ParsedStreamRequest {
     pub(super) busy_mode: String,
     pub(super) attachments: Vec<String>,
     pub(super) attachment_analysis_token: Option<String>,
+    /// Token and name of the file that an earlier question of this conversation came with.
+    pub(super) kept_attachment: Option<(String, String)>,
     pub(super) mutation_blocked: bool,
     pub(super) include_visuals: bool,
     pub(super) focus_context: Option<fdai_domain_core::chat_focus_grounding::ChatFocusContext>,

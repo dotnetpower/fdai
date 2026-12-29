@@ -30,8 +30,24 @@ async fn every_rule_keeps_its_own_resources_and_way_of_acting() {
                FROM generate_series(1, 40) r, generate_series(1, 3) n",
         )
         .await;
-    let answer = fetch_outcomes(&graph.db, "30d", "auto-resolution").await;
+    let answer = fetch_outcomes(&graph.db, "30d", "auto-resolution", "all").await;
+    let other = subscription_scope_hash("sample-subscription-b");
+    graph
+        .run(&format!(
+            "INSERT INTO state_kv VALUES ('baseline-evaluation:outcomes:1:other', jsonb_build_object( \
+               'rule_ref', 'test.rule-01.required', 'resource_ref', 'resource:{other}/vm-9', 'outcome', 'violated'), now()); \
+             INSERT INTO audit_log VALUES ('event-3', '{{\"resource_ref\":\"{other}/vm-9\"}}', now(), 'hil.requested', 'shadow')"
+        ))
+        .await;
+    let one = fetch_outcomes(&graph.db, "30d", "auto-resolution", "sample-subscription-b").await;
+    let empty = fetch_outcomes(&graph.db, "30d", "auto-resolution", "sample-subscription-c").await;
     graph.remove().await;
+
+    let rows = one["data"]["rule_outcomes"].as_array().unwrap_or_else(|| panic!("{one}"));
+    assert_eq!(rows.len(), 1, "only the rules of the picked subscription: {one}");
+    assert_eq!(rows[0]["violated_resources"], json!([format!("resource:{other}/vm-9")]), "{one}");
+    assert_eq!((&one["data"]["event_count"], &one["data"]["hil_requested"]), (&json!(1), &json!(1)), "{one}");
+    assert_eq!(empty["data"]["rule_outcomes"], json!([]), "{empty}");
 
     let data = &answer["data"];
     let rules: Vec<&Value> = data["rule_outcomes"]

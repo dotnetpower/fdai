@@ -201,6 +201,14 @@ selects two of its subscriptions in the Console.
 6. Wait for application initialization and independent verification. The UI shows ready and enables
    the verified HTTPS Console link only when the existing engine reports `deployment_ready=true`
    and the publication receipt digest matches.
+7. The completion page then checks whether the new address opens from this computer. The Hub looks up
+   the name, connects to TCP 443 and reads `/healthz`, and a hidden frame asks the same address in the
+   browser, because a proxy or a Hub in WSL can use another path. When it opens, the guidance stays
+   closed. Otherwise the page shows only what fits the blocked step: firewall and route, company DNS,
+   HTTPS inspection, allowed addresses or browser settings, with the real address and IP. The operator
+   can copy a request for the network team and check again. The check changes nothing, does not alter
+   the readiness result, and accepts no other address from the request. An AKS installation without a
+   Console address has nothing to check.
 
 Missing Azure CLI, launcher-bound trust, source tools, permissions, capacity or artifacts produce explicit
 blockers. The interface does not acquire subscription privileges, create an Entra application

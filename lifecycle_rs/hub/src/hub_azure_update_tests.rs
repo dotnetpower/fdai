@@ -93,7 +93,8 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
     assert!(argv.contains(&String::from(test_pk)));
     assert!(!argv.contains(&String::from("--allow-dev")));
 
-    // Dev mode passes --allow-dev; missing trust fails closed when unsigned override is absent.
+    // Dev mode passes --allow-dev. Without a registered key the public Release Hub uses the built-in
+    // key, and any other Release Hub fails closed when the unsigned override is absent.
     let (dev_argv, _, _, _) =
         build_update_console_argv(&req, "https://hub.msfdai.com", true, Some(test_pk))
             .map_err(|e| e.code)?;
@@ -101,7 +102,17 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
     if std::env::var("FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64").is_err()
         && std::env::var("FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG").is_err()
     {
-        assert!(build_update_console_argv(&req, "https://hub.msfdai.com", false, None).is_err());
+        let (official, _, _, _) =
+            build_update_console_argv(&req, "https://hub.msfdai.com", false, None).map_err(|e| e.code)?;
+        assert!(official
+            .windows(2)
+            .any(|pair| pair == ["--hub-public-key", OFFICIAL_RELEASE_PUBLIC_KEY_B64]));
+        for other in ["https://releases.example.com", "https://hub.msfdai.com.example.com"] {
+            assert_eq!(
+                build_update_console_argv(&req, other, false, None).err().map(|e| e.code),
+                Some(String::from("catalog_trust_not_configured"))
+            );
+        }
     }
 
     let bad_rg = AzureDirectUpdateRequest {
@@ -116,6 +127,29 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
     };
     assert!(build_update_console_argv(&dev_blocked, "https://hub.msfdai.com", false, Some(test_pk)).is_err());
     Ok(())
+}
+
+#[test]
+fn the_update_script_holds_the_same_built_in_key() {
+    let line = format!("OFFICIAL_HUB_PUBLIC_KEY_B64=\"{OFFICIAL_RELEASE_PUBLIC_KEY_B64}\"");
+    assert!(crate::hub_update_exec::EMBEDDED_UPDATE_SCRIPT.contains(&line));
+}
+
+#[test]
+fn trust_state_offers_the_built_in_key_only_for_the_public_release_hub() {
+    let state = |url: &str| {
+        crate::hub_catalog::build_catalog_trust_json(&PersistedLifecycleHubData::fresh(
+            String::from(url),
+            String::from("test"),
+        ))
+    };
+    let official = state("https://hub.msfdai.com");
+    assert_eq!(official["builtin_public_key_b64"], OFFICIAL_RELEASE_PUBLIC_KEY_B64);
+    assert_eq!(official["builtin_key_id"].as_str().map(str::len), Some(16));
+    assert_eq!(official["signing_key_ready"], true);
+    // The offline catalog import keeps its own approval.
+    assert_eq!(official["configured"], false);
+    assert!(state("https://releases.example.com")["builtin_public_key_b64"].is_null());
 }
 
 #[test]

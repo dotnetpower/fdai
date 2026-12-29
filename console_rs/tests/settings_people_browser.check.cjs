@@ -1,5 +1,5 @@
-// Real-browser check for general, AI models, users and access, and integrations in the settings, and for
-// the pages outside the menu: sign-in and no access, and the error page. All answers are invented. A save
+// Real-browser check for general, AI models, users and access, and integrations in the settings, for the
+// people in the audit history, and for the pages outside the menu: sign-in and no access, and the error page. All answers are invented. A save
 // goes only to an invented answer.
 // Run: node console_rs/tests/settings_people_browser.check.cjs [name part]
 // PICTURES=<folder> keeps a picture of every page outside the menu.
@@ -172,27 +172,24 @@ const SCENARIOS = {
     assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 
-  async "a role is given only with a person and a reason"(browser, origin) {
+  async "a role is given to a person, and the reason is optional"(browser, origin) {
     const SAVE = `POST ${IAM}/users`;
     const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner(), [SAVE]: { persisted: true } });
     await page.locator("#slIamUserTbody [data-sl-item-id]").first().waitFor();
     await page.click("#slIamToggleAssignUserBtn");
     await page.click("#slIamAssignUserBtn");
-    await page.fill("#slIamUserSubject", "new.person@example.com");
-    await page.fill("#slIamUserReason", "짧음");
-    await page.click("#slIamAssignUserBtn");
-    assert.match(await page.locator("#slIamAssignUserFeedback").innerText(), /10자/);
+    assert.match(await page.locator("#slIamAssignUserFeedback").innerText(), /이메일/);
     assert.deepEqual(page.changes, []);
-    await page.fill("#slIamUserReason", "당직 근무에 필요한 권한입니다");
+    await page.fill("#slIamUserSubject", "new.person@example.com");
     await page.click("#slIamAssignUserBtn");
     assert.match(await page.locator(".sl-action-confirm").innerText(), /new\.person@example\.com에게 조회자 역할을/);
     await confirm(page);
     await page.waitForFunction(() => document.getElementById("slIamAssignUserCard").hidden);
-    assert.deepEqual(page.changes.map((c) => [c.to, c.sent.subject_id, c.sent.role]), [[SAVE, "new.person@example.com", "Reader"]]);
+    assert.deepEqual(page.changes.map((c) => [c.to, c.sent.subject_id, c.sent.role, c.sent.justification]), [[SAVE, "new.person@example.com", "Reader", ""]]);
     assert.deepEqual(page.errors, []);
   },
 
-  async "an access request is decided with a reason, and my own is not mine to decide"(browser, origin) {
+  async "an access request is decided without a reason, and my own is not mine to decide"(browser, origin) {
     const SAVE = `POST ${IAM}/decisions`;
     let left = [1, 2, 3];
     const page = await open(browser, origin, "/settings/iam", {
@@ -204,14 +201,63 @@ const SCENARIOS = {
     await cards.nth(2).waitFor();
     assert.equal(await cards.nth(2).locator("[data-iam-decide]").count(), 0);
     const approve = cards.first().locator('[data-iam-decide="approve"]');
-    assert.ok(await approve.isDisabled());
-    await cards.first().locator("[data-iam-reason]").fill("본인 확인과 필요한 범위를 확인했습니다. 승인합니다.");
     assert.match(await cards.first().innerText(), /운영 현황을 봐야 합니다/);
     left = [2, 3];
     await approve.click();
     await confirm(page);
     await page.waitForFunction(() => document.querySelectorAll("#slIamInboxList [data-iam-req]").length === 2);
-    assert.deepEqual(page.changes.map((c) => [c.to, c.sent.request_id, c.sent.decision]), [[SAVE, "req-1", "approve"]]);
+    assert.deepEqual(page.changes.map((c) => [c.to, c.sent.request_id, c.sent.decision, c.sent.reason]), [[SAVE, "req-1", "approve", ""]]);
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "people in requests have names, also when the record holds only an account ID"(browser, origin) {
+    const byId = (n, more) => ({ ...request(n), target_username: "", reason: "", ...more });
+    const page = await open(browser, origin, "/settings/iam", {
+      [IAM]: asOwner({
+        managed_users: [{ subject_id: guid(2), display_name: "박운영", role: "Reader", scope: "subscription", principal_kind: "user", assigned_by: guid(9), assigned_by_name: "이소유" }],
+        pending_requests: [byId(1, { target_name: "김운영", target_username: "kim@example.com" }), byId(2), byId(3, { target_subject_id: guid(2) }), byId(4)],
+        recorded_decisions: [{ key: "k", recorded_at: "2026-12-16T00:05:12Z", decision: { request_id: "req-8", decision: "reject", reason: "", target_subject_id: guid(2), actor_subject_id: guid(9) } }],
+      }),
+    });
+    await page.click('[data-iam-subtab="iam-requests"]');
+    const cards = page.locator("#slIamInboxList [data-iam-req]");
+    await cards.nth(3).waitFor();
+    assert.deepEqual(await cards.locator(".sl-iam-req-subject").allInnerTexts(), ["김운영", "박운영", "박운영", "이름을 모르는 계정 (00000000…0004)"]);
+    assert.match(await cards.first().innerText(), /kim@example\.com · 본인이 요청/);
+    assert.match(await cards.nth(2).innerText(), /요청한 사람 이름을 모르는 계정/);
+    assert.match(await page.locator("#slIamHistoryList").innerText(), /박운영[\s\S]*검토한 사람 이소유/);
+    assert.doesNotMatch(await page.locator("#slIamPanel-requests").innerText(), /[0-9a-f]{8}-[0-9a-f]{4}-/);
+    if (process.env.PICTURES) await page.waitForTimeout(400).then(() => page.screenshot({ path: path.join(process.env.PICTURES, "iam-requests.png") }));
+    await cards.first().locator(".sl-iam-req-subject").click();
+    assert.match(await drawerText(page), /김운영[\s\S]*요청 이유를 적지 않았습니다[\s\S]*kim@example\.com/);
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "access is requested without a reason, for myself or by a typed account"(browser, origin) {
+    const SEND = `POST ${IAM}/requests`;
+    const page = await open(browser, origin, "/settings/iam", { [IAM]: (b) => { const own = asOwner()(b); Object.assign(own.data.self.principal, { subject_id: guid(7), username: "me@example.com" }); return own; }, [SEND]: { persisted: true } });
+    await page.click('[data-iam-subtab="iam-requests"]');
+    await page.locator("#slIamInboxList .fp-state, #slIamInboxList [data-iam-req]").first().waitFor();
+    await page.click("#slIamToggleNewReqBtn");
+    assert.equal(await page.inputValue("#slIamReqRequester"), "me@example.com");
+    if (process.env.PICTURES) await page.screenshot({ path: path.join(process.env.PICTURES, "iam-new-request.png") });
+    await page.fill("#slIamReqRequester", "");
+    await page.click("#slIamReqSubmitBtn");
+    await confirm(page);
+    await page.waitForFunction(() => document.getElementById("slIamNewReqCard").hidden);
+    assert.deepEqual(page.changes.map((c) => [c.to, c.sent.requester_subject_id, c.sent.target_subject_id, c.sent.reason]), [[SEND, guid(7), guid(7), ""]]);
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "a role is removed by name and without a reason"(browser, origin) {
+    const SAVE = `POST ${IAM}/users/revoke`;
+    const managed_users = [{ subject_id: guid(2), display_name: "박운영", role: "Reader", scope: "subscription", principal_kind: "user" }];
+    const page = await open(browser, origin, "/settings/iam", { [IAM]: asOwner({ managed_users }), [SAVE]: { persisted: true } });
+    await page.locator(`[data-iam-revoke-user="${guid(2)}"]`).click();
+    assert.equal(await page.inputValue("#slIamRevokeUserSubject"), "박운영");
+    await page.click("#slIamConfirmRevokeUserBtn");
+    await page.waitForFunction(() => document.getElementById("slIamRevokeUserCard").hidden);
+    assert.deepEqual(page.changes.map((c) => [c.to, c.sent.subject_id, c.sent.reason]), [[SAVE, guid(2), ""]]);
     assert.deepEqual(page.errors, []);
   },
 
@@ -268,18 +314,28 @@ const SCENARIOS = {
     await note.waitFor();
     assert.match(await note.innerText(), /소유자만/);
     const controls = page.locator('[data-sl-form-panel="settings-runtime"] :is([data-sl-control], [data-sl-switch])');
-    assert.equal(await controls.count(), 5);
+    assert.equal(await controls.count(), 6);
     for (const control of await controls.all()) assert.ok(await control.isDisabled());
     assert.deepEqual([page.errors, page.changes], [[], []]);
 
     const owner = await open(browser, origin, "/settings/runtime", as(true));
-    await owner.waitForFunction(() => /리비전/.test(document.getElementById("slRuntimeRevBadge").innerText));
+    await owner.waitForFunction(() => /마지막 저장/.test(document.getElementById("slRuntimeRevBadge").innerText));
     assert.ok(!(await owner.locator("#slRuntimeOwnerOnly").isVisible()));
     await owner.fill("#slTurnBudget", "61");
     await owner.locator("#slTurnBudget").blur();
     for (let i = 0; i < 40 && !owner.changes.length; i += 1) await owner.waitForTimeout(100);
     assert.deepEqual(owner.changes.map((c) => [c.to, c.sent.turn_budget_sec]), [[SAVE, 61]]);
     assert.deepEqual(owner.errors, []);
+
+    const spender = await open(browser, origin, "/settings/runtime", as(true));
+    await spender.waitForFunction(() => /마지막 저장/.test(document.getElementById("slRuntimeRevBadge").innerText));
+    await spender.fill("#slCostAlertMin", "-1");
+    await spender.waitForFunction(() => /0 이상의 정수/.test(document.getElementById("slCostAlertMinHint").innerText));
+    await spender.fill("#slCostAlertMin", "5");
+    await spender.locator("#slCostAlertMin").blur();
+    for (let i = 0; i < 40 && !spender.changes.length; i += 1) await spender.waitForTimeout(100);
+    assert.deepEqual(spender.changes.map((c) => [c.to, c.sent.cost_alert_min]), [[SAVE, 5]]);
+    assert.deepEqual(spender.errors, []);
   },
 
   async "the sign-in page says what to do in every state"(browser) {
@@ -300,6 +356,41 @@ const SCENARIOS = {
       assert.deepEqual(page.errors, []);
       await page.context().close();
     })));
+  },
+
+  async "the audit history shows people by name, and an unknown account as one"(browser, origin) {
+    const known = guid(91), unknown = guid(92);
+    const people = (b) => {
+      const [first = {}, second = {}, third = {}] = b.data.items;
+      const at = (item, more) => Object.assign(item, { actor_role: "담당자", agent_icon: "/agent-icons/var.svg", action_kind: "operator.note", action_label_ko: "운영 기록", entry: {} }, more);
+      at(first, { actor: known, actor_name: "김운영", actor_label: "김운영" });
+      at(second, { actor: unknown, actor_label: "담당자" });
+      Object.assign(third, { actor: "Var", actor_label: "Var", action_kind: "hil.approved", entry: { approver: known, approver_name: "김운영", requested_by: unknown } });
+      b.data.summary.actors.push({ actor: known, actor_name: "김운영", actor_label: "김운영", role: "담당자", count: 3 }, { actor: "var.kim@example.com", actor_label: "담당자", role: "담당자", count: 1 });
+      return b;
+    };
+    const page = await open(browser, origin, "/evidence/audit", { "/api/v1/evidence/audit": people });
+    const main = page.locator("main");
+    const row = main.locator("text=조치 승인 >> visible=true").first();
+    await row.waitFor();
+    const unknownText = `이름을 모르는 계정 (${unknown.slice(0, 8)}…)`;
+    const text = await main.innerText();
+    assert.ok(text.includes(unknownText), text.slice(0, 400));
+    assert.ok(!text.includes(known) && !text.includes(unknown));
+    // The filter offers each person by name, and an email is never read as the agent in it.
+    const choices = await page.locator("#evAuditAgent option").evaluateAll((all) => all.map((o) => [o.value, o.textContent]));
+    assert.deepEqual(choices.filter(([value]) => value === known || value.includes("@")), [[known, "김운영"], ["var.kim@example.com", "var.kim@example.com"]]);
+    await row.click();
+    const drawer = page.locator("[role=dialog]").filter({ hasText: "결정한 사람" }).first();
+    await drawer.waitFor();
+    const shown = await drawer.innerText();
+    assert.match(shown, /결정한 사람\s+김운영/);
+    assert.ok(shown.includes(unknownText) && shown.includes("김운영 님이"), shown);
+    if (process.env.PICTURES) {
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: path.join(process.env.PICTURES, "audit-people.png") });
+    }
+    assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 
   async "no request form without a store to keep the request"(browser) {

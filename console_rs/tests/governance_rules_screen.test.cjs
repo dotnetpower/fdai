@@ -9,12 +9,13 @@ const vm = require("node:vm");
 const dir = path.join(__dirname, "../templates/governance/scripts/rules");
 const files = fs.readdirSync(dir).filter((f) => f.endsWith(".js")).sort();
 const read = (f) => fs.readFileSync(path.join(dir, f), "utf8");
+const SHARED = fs.readFileSync(path.join(__dirname, "../templates/shared/rule-problems.js"), "utf8");
 
 function screen(lang = "ko") {
   const names = ["indexOf", "addReference", "problems", "byResource", "muted", "packages", "settle", "csvCell", "resultOf", "cisName", "titleOf", "outcome", "st"];
   const document = { documentElement: { lang }, readyState: "loading", addEventListener() {} };
   // 05 to 09 only add functions, so the whole screen can be read without a page.
-  const api = vm.runInNewContext(`(() => {${files.map(read).join("\n")}\nreturn { ${names.join(", ")} };})()`, {
+  const api = vm.runInNewContext(`(() => {${SHARED}\n${files.map(read).join("\n")}\nreturn { ${names.join(", ")} };})()`, {
     window: {}, document, addEventListener() {}, location: { search: "" }, URLSearchParams, setTimeout, clearTimeout, console, DOMParser: function DOMParser() {},
   });
   return api;
@@ -106,11 +107,12 @@ test("a cell of an export cannot start a formula", () => {
 });
 
 test("every word table has Korean and English, and the English holds no Korean", () => {
-  const source = read("02-words.js");
+  const source = read("02-words.js") + SHARED;
   const pairs = [...source.matchAll(/\["((?:[^"\\]|\\.)*[가-힣](?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)"\]/g)];
   assert.ok(pairs.length > 150, String(pairs.length));
   for (const [, ko, en] of pairs) assert.ok(en && !/[가-힣]/.test(en), `${ko} -> ${en}`);
   for (const f of ["02-words.js", "03-names.js"]) assert.doesNotMatch(read(f), /[·—–“”]/, "plain punctuation only");
+  assert.doesNotMatch(SHARED, /[·—–“”]/, "plain punctuation only");
 });
 
 test("every rule of the subscription guard has a short name, and every attack technique a name", () => {

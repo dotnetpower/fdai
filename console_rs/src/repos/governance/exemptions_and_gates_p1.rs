@@ -707,249 +707,6 @@ pub async fn promote_candidate_rule(
     }
 }
 
-pub(super) fn trust_routing_window_clause(window: Option<&str>) -> (&'static str, &'static str) {
-    match clean_opt(window).map(|w| w.to_ascii_lowercase()).as_deref() {
-        Some("24h") | Some("1d") => ("24h", " AND created_at >= now() - INTERVAL '24 hours'"),
-        Some("7d") => ("7d", " AND created_at >= now() - INTERVAL '7 days'"),
-        Some("30d") => ("30d", " AND created_at >= now() - INTERVAL '30 days'"),
-        _ => ("all", ""),
-    }
-}
-
-pub async fn fetch_trust_routing(db: &DbHandle, window: Option<&str>) -> Value {
-    let (resolved_window, time_clause) = trust_routing_window_clause(window);
-    let tier_sql = format!(
-        "SELECT COALESCE(entry->>'tier', 'unknown'), \
-         COALESCE(entry->>'gate_route', 'unknown'), count(*) \
-         FROM audit_log \
-         WHERE action_kind = 'measurement.control_loop.v1'{time_clause} \
-         GROUP BY 1, 2 ORDER BY 3 DESC"
-    );
-    let extra_sql = format!(
-        "SELECT action_kind, count(*) FROM audit_log \
-         WHERE action_kind IN ('control_loop.compliant', 'control_loop.abstain', \
-                               'control_loop.t0_evaluate', 'control_loop.t1_evaluate', 'risk_gate.unified', \
-                               'rca.hypothesis', 'decision-evidence.admission-retained'){time_clause} \
-         GROUP BY 1"
-    );
-    let recent_sql = format!(
-        "SELECT seq, \
-         to_char(created_at AT TIME ZONE 'UTC', 'HH24:MI:SS'), \
-         action_kind, \
-         COALESCE(entry->>'tier', 't1'), \
-         COALESCE(entry->>'gate_route', entry->>'t1_outcome', 'observed'), \
-         COALESCE(entry->>'source', actor), \
-         COALESCE(entry->>'resource_type', entry->>'event_type', action_kind), \
-         COALESCE(entry->>'reason', entry->>'t1_reason', entry->>'stage', action_kind), \
-         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM audit_log \
-         WHERE action_kind IN ('measurement.control_loop.v1', 'control_loop.t0_evaluate', \
-                               'control_loop.t1_evaluate', 'control_loop.compliant', 'control_loop.abstain'){time_clause} \
-         ORDER BY seq DESC LIMIT 8"
-    );
-    let domain_sql = format!(
-        "SELECT COALESCE(NULLIF(entry->>'domain', ''), \
-                         NULLIF(entry->>'resource_type', ''), \
-                         NULLIF(entry->>'event_type', ''), \
-                         action_kind) AS domain_key, \
-                COALESCE(entry->>'tier', 't1') AS tier_key, \
-                count(*) \
-         FROM audit_log \
-         WHERE action_kind = 'measurement.control_loop.v1'{time_clause} \
-         GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 48"
-    );
-    let (tier_res, extra_res, recent_res, domain_res) = tokio::join!(
-        db.query_single_readonly(&tier_sql),
-        db.query_single_readonly(&extra_sql),
-        db.query_single_readonly(&recent_sql),
-        db.query_single_readonly(&domain_sql),
-    );
-    let Ok(tier_q) = tier_res else {
-        return db.not_measured(
-            "governance",
-            "/api/v1/governance/trust-routing",
-            "postgres_unreachable",
-        );
-    };
-
-    let mut t0_count: i64 = 0;
-    let mut t1_count: i64 = 0;
-    let mut t2_count: i64 = 0;
-    let mut unknown_count: i64 = 0;
-    let mut abstain_route_count: i64 = 0;
-    let mut compliant_route_count: i64 = 0;
-    let mut hil_route_count: i64 = 0;
-    let mut breakdown: Vec<Value> = Vec::new();
-
-    for row in &tier_q.rows {
-        let tier = cell_str(row, 0).to_ascii_lowercase();
-        let route = cell_str(row, 1).to_ascii_lowercase();
-        let cnt = cell_i64(row, 2).unwrap_or(0);
-        match tier.as_str() {
-            "t0" => t0_count += cnt,
-            "t1" => t1_count += cnt,
-            "t2" => t2_count += cnt,
-            _ => unknown_count += cnt,
-        }
-        match route.as_str() {
-            "abstain" => abstain_route_count += cnt,
-            "compliant" => compliant_route_count += cnt,
-            "hil" => hil_route_count += cnt,
-            _ => {}
-        }
-        breakdown.push(json!({
-            "tier": tier,
-            "gate_route": route,
-            "count": cnt
-        }));
-    }
-
-    let classified_total = t0_count + t1_count + t2_count;
-    let total_events = classified_total + unknown_count;
-    let denom = if total_events > 0 {
-        total_events as f64
-    } else {
-        1.0
-    };
-    let round1 = |v: f64| (v * 10.0).round() / 10.0;
-    let t0_pct = if total_events > 0 {
-        round1((t0_count as f64 / denom) * 100.0)
-    } else {
-        0.0
-    };
-    let t1_pct = if total_events > 0 {
-        round1(((t1_count + unknown_count) as f64 / denom) * 100.0)
-    } else {
-        0.0
-    };
-    let t2_pct = if total_events > 0 {
-        round1((t2_count as f64 / denom) * 100.0)
-    } else {
-        0.0
-    };
-    let deterministic_pct = round1((100.0 - t2_pct).clamp(0.0, 100.0));
-
-    let mut stage_counts = Map::new();
-    if let Ok(eq) = extra_res {
-        for row in &eq.rows {
-            let kind = cell_str(row, 0);
-            let cnt = cell_i64(row, 1).unwrap_or(0);
-            stage_counts.insert(kind, Value::from(cnt));
-        }
-    }
-
-    let recent_events: Vec<Value> = recent_res
-        .map(|r| {
-            r.rows
-                .iter()
-                .enumerate()
-                .map(|(idx, row)| {
-                    let tier_up = cell_str(row, 3).to_ascii_uppercase();
-                    let rtype = cell_str(row, 6);
-                    let rtype_slug: String = rtype
-                        .chars()
-                        .map(|c| {
-                            if c.is_ascii_alphanumeric() {
-                                c.to_ascii_lowercase()
-                            } else {
-                                '-'
-                            }
-                        })
-                        .collect();
-                    let event_key = format!(
-                        "route-{}-{}-{}",
-                        tier_up.to_ascii_lowercase(),
-                        if rtype_slug.is_empty() {
-                            "event"
-                        } else {
-                            rtype_slug.as_str()
-                        },
-                        idx + 1
-                    );
-                    json!({
-                        "event_key": event_key,
-                        "seq": cell_i64(row, 0),
-                        "time": cell_str(row, 1),
-                        "created_at": cell_str(row, 8),
-                        "action_kind": cell_str(row, 2),
-                        "tier": tier_up,
-                        "gate_route": cell_str(row, 4),
-                        "source": cell_str(row, 5),
-                        "resource_type": rtype,
-                        "resource_label": humanize_trust_domain_ko(&rtype),
-                        "reason": cell_str(row, 7)
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let mut domain_acc: HashMap<String, (i64, i64, i64)> = HashMap::new();
-    if let Ok(dq) = domain_res {
-        for row in &dq.rows {
-            let domain_key = cell_str(row, 0);
-            if domain_key.is_empty() {
-                continue;
-            }
-            let tier_key = cell_str(row, 1).to_ascii_lowercase();
-            let cnt = cell_i64(row, 2).unwrap_or(0);
-            let entry = domain_acc.entry(domain_key).or_insert((0, 0, 0));
-            match tier_key.as_str() {
-                "t0" => entry.0 += cnt,
-                "t2" => entry.2 += cnt,
-                _ => entry.1 += cnt,
-            }
-        }
-    }
-    let mut domain_rows: Vec<(String, i64, i64, i64, i64)> = domain_acc
-        .into_iter()
-        .map(|(dom, (c0, c1, c2))| (dom, c0 + c1 + c2, c0, c1, c2))
-        .collect();
-    domain_rows.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let domain_breakdown: Vec<Value> = domain_rows
-        .into_iter()
-        .take(6)
-        .map(|(dom, tot, c0, c1, c2)| {
-            let d = if tot > 0 { tot as f64 } else { 1.0 };
-            json!({
-                "domain": dom,
-                "domain_label": humanize_trust_domain_ko(&dom),
-                "total": tot,
-                "t0_count": c0,
-                "t1_count": c1,
-                "t2_count": c2,
-                "t0_pct": round1((c0 as f64 / d) * 100.0),
-                "t1_pct": round1((c1 as f64 / d) * 100.0),
-                "t2_pct": round1((c2 as f64 / d) * 100.0)
-            })
-        })
-        .collect();
-
-    json!({
-        "measurement_status": "measured",
-        "source": "postgres-direct",
-        "window": resolved_window,
-        "total_events": total_events,
-        "classified_events": classified_total,
-        "tiers": {
-            "t0": { "count": t0_count, "pct": t0_pct },
-            "t1": { "count": t1_count, "pct": t1_pct, "unclassified_abstain": unknown_count },
-            "t2": { "count": t2_count, "pct": t2_pct }
-        },
-        "routes": {
-            "compliant": compliant_route_count,
-            "hil": hil_route_count,
-            "abstain": abstain_route_count
-        },
-        "deterministic_pct": deterministic_pct,
-        "verifier_abstain_count": abstain_route_count,
-        "stage_counts": stage_counts,
-        "breakdown": breakdown,
-        "domain_breakdown": domain_breakdown,
-        "recent_events": recent_events
-    })
-}
-
 pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
     let kv_sql = "SELECT value::text, to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
@@ -957,19 +714,11 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
     let obs_sql = "SELECT split_part(id, '/', 1) AS scope_prefix, count(*) \
                    FROM ontology_resource WHERE object_type = 'Resource' AND id LIKE 'scope-%' \
                    GROUP BY 1 ORDER BY 2 DESC LIMIT 20";
-    let rg_sql = "SELECT split_part(id, '/', 3) AS rg, count(*), \
-                    COALESCE(string_agg(DISTINCT lower(COALESCE( \
-                      properties->'properties'->'tags'->>'environment', properties->'properties'->'tags'->>'env', \
-                      properties->'tags'->>'environment', properties->'tags'->>'env')), ','), '') \
-                  FROM ontology_resource \
-                  WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
-                  GROUP BY 1 ORDER BY 2 DESC LIMIT 30";
-
     let (kv_res, settings_scope_res, obs_res, rg_res) = tokio::join!(
         db.query_single_readonly(kv_sql),
         db.query_single_readonly(settings_scope_sql),
         db.query_single_readonly(obs_sql),
-        db.query_single_readonly(rg_sql),
+        db.query_single_readonly(scope_groups::SCOPE_GROUPS_SQL),
     );
     let Ok(kv_q) = kv_res else {
         return db.not_measured(
@@ -998,24 +747,6 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
                     json!({
                         "scope": cell_str(row, 0),
                         "resource_count": cell_i64(row, 1)
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default();
-
-    let observed_resource_groups: Vec<Value> = rg_res
-        .map(|r| {
-            r.rows
-                .iter()
-                .map(|row| {
-                    json!({
-                        "resource_group": cell_str(row, 0),
-                        "resource_count": cell_i64(row, 1),
-                        "environments": cell_str(row, 2)
-                            .split(',')
-                            .filter(|tag| !tag.trim().is_empty() && !tag.contains("[redacted]"))
-                            .collect::<Vec<_>>()
                     })
                 })
                 .collect()
@@ -1096,16 +827,39 @@ pub async fn fetch_scope(db: &DbHandle, axis_filter: Option<&str>) -> Value {
         }
     }
 
+    let action_val = scope_val
+        .get("action")
+        .cloned()
+        .unwrap_or_else(|| json!({"axis": "action", "entries": []}));
+    let entries_of = |axis: &Value| axis["entries"].as_array().cloned().unwrap_or_default();
+    let (monitoring, action) = (entries_of(&monitoring_val), entries_of(&action_val));
+    let subscriptions = monitoring
+        .iter()
+        .chain(&action)
+        .filter_map(|e| e["subscription"].as_str())
+        .map(|id| (crate::repos::overview::subscription_scope_hash(id), id.to_string()))
+        .collect();
+    // Null when the read failed, so the screen says so instead of showing no groups.
+    let groups = rg_res
+        .ok()
+        .map(|r| scope_groups::scope_groups(&r.rows, &monitoring, &action, &subscriptions));
+    let unobserved = groups.as_ref().map(|g| {
+        let mut list = scope_groups::unobserved_entries(&monitoring, g);
+        list.extend(scope_groups::unobserved_entries(&action, g));
+        list
+    });
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "axis_filter": clean_opt(axis_filter),
         "updated_at": updated_at,
         "monitoring": monitoring_val,
-        "action": scope_val.get("action").cloned().unwrap_or_else(|| json!({"axis": "action", "entries": []})),
+        "action": action_val,
         "executor_boundary": scope_val.get("executor_boundary").cloned().unwrap_or_else(|| json!({})),
         "observed_scopes": observed_scopes,
-        "observed_resource_groups": observed_resource_groups
+        "observed_resource_groups": groups,
+        "unobserved_entries": unobserved
     })
 }
 
@@ -1219,6 +973,53 @@ pub(super) fn is_arch_rg_item_only(raw: &str) -> bool {
     false
 }
 
+/// Every real relationship of the drawn resources, also to resources outside the drawing.
+/// The drawing holds at most 48 resources, so its own lines are not the full list.
+pub(super) async fn fetch_arch_direct_links(
+    db: &DbHandle,
+    ids: &[String],
+) -> Option<HashMap<String, Vec<Value>>> {
+    let mut out: HashMap<String, Vec<Value>> = HashMap::new();
+    if ids.is_empty() {
+        return Some(out);
+    }
+    let in_list = ids.iter().map(|id| pg_quote_literal(id)).collect::<Vec<_>>().join(", ");
+    let links = "'contains', 'attached_to', 'depends_on', 'peered_with', 'routes_to', 'emits_to'";
+    let prio = sql_ontology_resource_priority_case(
+        "COALESCE(o.properties->>'type', o.object_type, '')",
+        false,
+    );
+    let sql = format!(
+        "SELECT x.node_id, x.other_id, x.link_type, x.outgoing, \
+                COALESCE(o.properties->>'name', x.other_id), COALESCE(o.properties->>'type', o.object_type, '') \
+         FROM ( \
+            SELECT from_id AS node_id, to_id AS other_id, link_type, 'out' AS outgoing FROM ontology_link \
+            WHERE link_type IN ({links}) AND from_id IN ({in_list}) \
+            UNION ALL \
+            SELECT to_id, from_id, link_type, 'in' FROM ontology_link \
+            WHERE link_type IN ({links}) AND to_id IN ({in_list}) \
+         ) x LEFT JOIN ontology_resource o ON o.id = x.other_id \
+         WHERE x.node_id <> x.other_id \
+           AND COALESCE(o.properties->>'type', '') <> 'authorization.role-assignment' \
+         ORDER BY x.node_id, {prio}, x.link_type, 5, x.other_id"
+    );
+    let res = db.query_single_readonly(&sql).await.ok()?;
+    for row in &res.rows {
+        let other_id = cell_str(row, 1);
+        let rtype = cell_str(row, 5);
+        out.entry(cell_str(row, 0)).or_default().push(json!({
+            "name": resolve_ontology_display_name(&other_id, "Resource", &json!({
+                "name": cell_str(row, 4), "resource_type": rtype
+            })),
+            "id": other_id,
+            "resource_type": rtype,
+            "link_type": cell_str(row, 2),
+            "direction": cell_str(row, 3),
+        }));
+    }
+    Some(out)
+}
+
 pub async fn fetch_architecture(
     db: &DbHandle,
     scope: Option<&str>,
@@ -1298,13 +1099,11 @@ pub async fn fetch_architecture(
     let all_rg_sql = "SELECT split_part(id, '/', 3) AS rg, count(*) \
                       FROM ontology_resource \
                       WHERE object_type = 'Resource' AND split_part(id, '/', 2) = 'resource-group' \
-                      GROUP BY 1 ORDER BY 2 DESC LIMIT 30";
+                      GROUP BY 1 ORDER BY 2 DESC LIMIT 2000";
     let all_total_sql = "SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'";
     let link_sql =
         "SELECT link_type, count(*) FROM ontology_link GROUP BY 1 ORDER BY 2 DESC LIMIT 15";
-    let snap_sql = "SELECT id, status, source, resource_count, link_count, \
-                    to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM inventory_snapshot WHERE status = 'active' ORDER BY completed_at DESC LIMIT 1";
+    let snap_sql = inventory_now::CURRENT_INVENTORY_SQL;
     let summary_sql = format!(
         "SELECT \
             count(*), \
@@ -1447,7 +1246,7 @@ pub async fn fetch_architecture(
     // Build views list
     let mut views: Vec<Value> = vec![json!({
         "id": "all",
-        "label": format!("전체 실측 스코프 ({all_fleet_resources}건)"),
+        "label": format!("전체 리소스 ({all_fleet_resources}개)"),
         "count": all_fleet_resources
     })];
     for rg in &resource_groups {
@@ -1493,30 +1292,24 @@ pub async fn fetch_architecture(
         revision: Option<i64>,
     }
 
-    let mut raw_nodes: Vec<RawArchNode> = Vec::new();
-    for row in &nq.rows {
+    let read_node = |row: &Vec<Option<String>>| -> RawArchNode {
         let id = cell_str(row, 0);
-        let rtype = cell_str(row, 1);
-        let loc = cell_str(row, 2);
-        let rev = cell_i64(row, 3);
-        let parent_id = cell_str(row, 4);
         let props: Value =
             serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
-        let dname = resolve_ontology_display_name(&id, "Resource", &props);
-        let (sub, rg) = extract_sub_and_rg(&id, &props);
-        let cidr = extract_real_cidr(&props);
-        raw_nodes.push(RawArchNode {
+        let (subscription, resource_group) = extract_sub_and_rg(&id, &props);
+        RawArchNode {
+            display_name: resolve_ontology_display_name(&id, "Resource", &props),
+            resource_type: cell_str(row, 1),
+            location: cell_str(row, 2),
+            revision: cell_i64(row, 3),
+            parent_id: cell_str(row, 4),
+            cidr: extract_real_cidr(&props),
             id,
-            display_name: dname,
-            resource_type: rtype,
-            location: loc,
-            subscription: sub,
-            resource_group: rg,
-            parent_id,
-            cidr,
-            revision: rev,
-        });
-    }
+            subscription,
+            resource_group,
+        }
+    };
+    let mut raw_nodes: Vec<RawArchNode> = nq.rows.iter().map(read_node).collect();
 
     // Ensure deep-linked item is guaranteed to be included in raw_nodes (before edge lookup)
     let mut focused_item: Option<String> = None;
@@ -1558,32 +1351,28 @@ pub async fn fetch_architecture(
                  LIMIT 1"
             );
             if let Ok(iq) = db.query_single_readonly(&item_sql).await {
-                if let Some(row) = iq.rows.first() {
-                    let id = cell_str(row, 0);
-                    if !raw_nodes.iter().any(|n| n.id == id) {
-                        let rtype = cell_str(row, 1);
-                        let loc = cell_str(row, 2);
-                        let rev = cell_i64(row, 3);
-                        let parent_id = cell_str(row, 4);
-                        let props: Value =
-                            serde_json::from_str(&cell_str(row, 5)).unwrap_or_else(|_| json!({}));
-                        let dname = resolve_ontology_display_name(&id, "Resource", &props);
-                        let (sub, rg) = extract_sub_and_rg(&id, &props);
-                        let cidr = extract_real_cidr(&props);
-                        raw_nodes.insert(
-                            0,
-                            RawArchNode {
-                                id: id.clone(),
-                                display_name: dname,
-                                resource_type: rtype,
-                                location: loc,
-                                subscription: sub,
-                                resource_group: rg,
-                                parent_id,
-                                cidr,
-                                revision: rev,
-                            },
-                        );
+                if let Some(node) = iq.rows.first().map(read_node) {
+                    let id = node.id.clone();
+                    raw_nodes.insert(0, node);
+                    // Draw what it is connected to as well, or it would stand alone in the drawing.
+                    let own = pg_quote_literal(&id);
+                    let near_sql = format!(
+                        "SELECT id, COALESCE(properties->>'type', object_type), \
+                         COALESCE(NULLIF(properties->>'location', ''), 'global'), \
+                         revision, COALESCE(properties->>'parent_id', ''), COALESCE(properties::text, '{{}}') \
+                         FROM ontology_resource \
+                         WHERE object_type = 'Resource' \
+                           AND COALESCE(properties->>'type', '') NOT IN ('resource-group', 'subscription', 'authorization.role-assignment', 'authorization.role-definition') \
+                           AND id IN (SELECT to_id FROM ontology_link WHERE from_id = {own} AND link_type = ANY(ARRAY['contains','attached_to','depends_on','peered_with','routes_to']) \
+                                      UNION SELECT from_id FROM ontology_link WHERE to_id = {own} AND link_type = ANY(ARRAY['contains','attached_to','depends_on','peered_with','routes_to'])) \
+                         ORDER BY id LIMIT 16"
+                    );
+                    if let Ok(near) = db.query_single_readonly(&near_sql).await {
+                        for n in near.rows.iter().map(read_node) {
+                            if !raw_nodes.iter().any(|known| known.id == n.id) {
+                                raw_nodes.insert(1, n);
+                            }
+                        }
                     }
                     focused_item = Some(id);
                 }
@@ -1666,6 +1455,12 @@ pub async fn fetch_architecture(
             }
         }
     }
+
+    let direct_links = fetch_arch_direct_links(
+        db,
+        &raw_nodes.iter().map(|n| n.id.clone()).collect::<Vec<_>>(),
+    )
+    .await;
 
     // Build real containers (VNet / Subnet / Resource Group) and assign container_id per node
     type ContainerEntry = (String, String, String, Option<String>, usize);
@@ -1798,6 +1593,8 @@ pub async fn fetch_architecture(
             "resource_group": n.resource_group,
             "container_id": cid,
             "revision": n.revision,
+            // Null when the read failed, so the panel says so instead of showing zero.
+            "direct_links": direct_links.as_ref().map(|m| m.get(&n.id).cloned().unwrap_or_default()),
             "status": "observed"
         }));
     }

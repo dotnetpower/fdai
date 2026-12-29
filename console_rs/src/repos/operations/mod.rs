@@ -29,7 +29,7 @@ pub(crate) use security_scoring::{
 use part1_parse_json_cell::{
     extract_gpu_vm_sku, extract_vm_power_state, num_field, parse_json_cell, str_field,
 };
-pub use hil_queue::{fetch_hil_queue, is_own_request};
+pub use hil_queue::{fetch_hil_queue, is_own_request, needs_an_administrator};
 pub use part1_parse_json_cell::{
     fetch_gpu_observations, fetch_incidents, fetch_incidents_filtered,
     fetch_incidents_filtered_scoped, fetch_live_inventory, fetch_live_stream_snapshot,
@@ -37,6 +37,9 @@ pub use part1_parse_json_cell::{
 };
 mod source_freshness;
 pub use source_freshness::compute_dynamic_source_freshness;
+mod action_runs;
+pub use action_runs::fetch_processes;
+mod regular_jobs;
 mod background_tasks;
 pub use background_tasks::fetch_background_tasks;
 pub(crate) use background_tasks::parse_utc_iso_epoch_secs;
@@ -64,9 +67,15 @@ pub use threat_map::fetch_threat_map;
 mod threat_coverage;
 pub use threat_coverage::fetch_live_threat_coverage_matrix;
 mod alert_measurement;
+mod deleted_resource_alerts;
+pub use deleted_resource_alerts::{close_deleted_resource_alerts, fetch_deleted_resource_alerts};
+mod urgent_alerts;
+pub use urgent_alerts::fetch_urgent_alerts;
+mod recommended_actions;
+pub use recommended_actions::fetch_recommended_actions;
 mod observability_closed_loop;
 pub use observability_closed_loop::{
-    acknowledge_operational_alert, fetch_closed_loop_live_counts, fetch_observability_closed_loop,
+    acknowledge_operational_alert, acknowledge_operational_alerts, fetch_closed_loop_live_counts, fetch_observability_closed_loop,
 };
 pub(crate) use observability_closed_loop::{
     incidents_by_alert, read_open_alert, record_alert_disposition,

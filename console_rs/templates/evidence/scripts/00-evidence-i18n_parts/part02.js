@@ -442,7 +442,7 @@
     [/^이 변경이 원인이라는 증거는 아직 없습니다\.$/, function () { return "Nothing proves yet that this change was the cause."; }],
     [/^사건 전 1시간 안에 같은 리소스의 변경 (\d+)건$/, function (_m, n) { return "Changes of the same resource in the hour before the incident: " + n; }],
     [/^사건 전 1시간 안에 같은 리소스에서 (.+) · 시각 (.+) · 변경한 주체 (.+)$/, function (_m, what, at, who) {
-      return "In the hour before the incident, on the same resource: " + subTr(what) + " · at " + subTr(at) + " · changed by " + (who === "알 수 없음" ? "unknown" : who);
+      return "In the hour before the incident, on the same resource: " + subTr(what) + " · at " + subTr(at) + " · changed by " + (who === "알 수 없음" ? "unknown" : who.replace("활동 로그로 추정", "probable, from the activity log"));
     }],
     [/^([^\s가-힣]+) (전원 상태 변경|설정 변경|생성|삭제)$/, function (_m, name, what) {
       return name + ": " + { "전원 상태 변경": "power state changed", "설정 변경": "settings changed", "생성": "created", "삭제": "deleted" }[what];
@@ -743,6 +743,7 @@
     [/^전체 (\d[\d,]*)건 중 (\d+(?:\.\d+)?)%$/, function (_m, n, p) { return p + "% of " + n + " total"; }],
     [/^전체 (\d[\d,]*)건 중 \(전체 저장소 기준\)$/, function (_m, n) { return "Of " + n + " total (All repositories)"; }],
     [/^전체 (\d[\d,]*)건 중 대응 진행 중 \(전체 범위\)$/, function (_m, n) { return "Active out of " + n + " total (All scopes)"; }],
+    [/^FDAI가 조치한 방식 \((.+)\)$/, function (_m, win) { return "How FDAI acted (" + subTr(win) + ")"; }],
     [/^전체 (\d[\d,]*)건 중$/, function (_m, n) { return "Of " + n + " total"; }],
     [/^보관 (\d[\d,]*)건 · 보류 미수집$/, function (_m, n) { return n + " stored · Withheld uncollected"; }],
     [/^진행 중 장애 (\d[\d,]*)건$/, function (_m, n) { return n + " Active Incidents"; }],
@@ -867,8 +868,8 @@
     }],
     [/^경고 · 결손 (\d[\d,]*)건$/, function (_m, n) { return "Alert · " + n + " gaps"; }],
     [/^검증 시각 (.+) \(KST\) · 결손 (\d[\d,]*)건$/, function (_m, ts, n) { return "Verified at " + ts + " (KST) · " + n + " gaps"; }],
-    [/^실시간 동기화 중 · 누적 감사 (\d[\d,]*)건 · 응답 (\d+)ms$/, function (_m, n, ms) {
-      return "Live Sync · " + n + " cumulative audits · " + ms + "ms";
+    [/^실시간 동기화 중 · 누적 감사 (-|\d[\d,]*건)(?: · 응답 (\d+)ms)? · ([^·]+) · (.+)$/, function (_m, n, ms, checked, note) {
+      return "Live Sync · " + n.replace("건", "") + " cumulative audits" + (ms ? " · " + ms + "ms" : "") + " · " + subTr(checked) + " · " + subTr(note);
     }],
     [/^실시간 동기화 · 신규 감사 기록 \+(\d[\d,]*)건 자동 반영됨$/, function (_m, n) {
       return "Live Sync · +" + n + " new audit records auto-applied";

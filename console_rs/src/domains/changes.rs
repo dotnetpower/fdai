@@ -119,7 +119,7 @@ async fn api_changes_requests(State(state): State<AppState>, headers: HeaderMap)
     if let Err(msg) = validate_auth_header(&headers) {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg }));
     }
-    let payload = changes_repo::fetch_change_requests(&state.db).await;
+    let payload = crate::repos::change_registration::requests_with_records(&state.db).await;
     json_no_store(StatusCode::OK, payload)
 }
 
@@ -127,7 +127,7 @@ async fn api_changes_calendar(State(state): State<AppState>, headers: HeaderMap)
     if let Err(msg) = validate_auth_header(&headers) {
         return json_no_store(StatusCode::BAD_REQUEST, json!({ "error": msg }));
     }
-    let payload = changes_repo::fetch_change_calendar(&state.db).await;
+    let payload = crate::repos::change_registration::calendar_with_records(&state.db).await;
     json_no_store(StatusCode::OK, payload)
 }
 

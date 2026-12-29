@@ -1848,6 +1848,8 @@ async fn handle_setup_api_decisions(State(ctx): State<Arc<BootstrapContext>>, re
 
 #[path = "hub_bootstrap_always_on.rs"]
 mod always_on;
+#[path = "hub_bootstrap_console_access.rs"]
+mod console_access;
 #[path = "hub_bootstrap_console_owner.rs"]
 mod console_owner;
 #[path = "hub_bootstrap_diagnostics.rs"]
@@ -1946,6 +1948,9 @@ fn build_bootstrap_routes_inner(
         .route("/setup/setup.css", get(handle_setup_css))
         .route("/setup/setup.js", get(handle_setup_js))
         .route("/setup/network-diagram.js", get(handle_setup_diagram_js))
+        .route("/setup/console-probe", get(console_access::handle_console_probe))
+        .route("/setup/console-probe.js", get(console_access::handle_console_probe_js))
+        .route("/setup/api/console-access", get(console_access::handle_setup_api_console_access))
         .route("/setup/api/session", post(handle_setup_api_session))
         .route("/setup/api/status", get(handle_setup_api_status))
         .route("/setup/api/releases", get(diagnostics::handle_setup_api_releases))

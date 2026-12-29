@@ -10,6 +10,7 @@
       hil: ["담당자 승인 필요", "Needs a person's approval"],
       requested: ["담당자 승인 요청됨", "Approval requested"],
       awaiting_approval: ["담당자 승인 대기", "Waiting for approval"],
+      recommended: ["권장 조치", "Recommended action"],
       allow: ["조치 가능", "Action allowed"],
       auto: ["자동 처리 가능", "Can run automatically"],
       deny: ["정책에서 막음", "Blocked by policy"],

@@ -56,6 +56,14 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = azurerm_application_insights.core
+  override_during = plan
+  values = {
+    connection_string = "InstrumentationKey=00000000-0000-0000-0000-000000000004;IngestionEndpoint=https://koreacentral-0.in.applicationinsights.azure.com/;LiveEndpoint=https://koreacentral.livediagnostics.monitor.azure.com/"
+  }
+}
+
 variables {
   region                     = "koreacentral"
   deploy_runner_principal_id = "00000000-0000-0000-0000-000000000001"
@@ -219,5 +227,50 @@ run "policy_inputs_reach_the_observer" {
       strcontains(output.mandatory_monitoring_core_service_config.policy_json, ":50")
     )
     error_message = "New allowlists and thresholds must be part of FDAI_MANDATORY_POLICY_JSON."
+  }
+}
+
+# The allow list holds the installation's own full host names, never a suffix that strangers share.
+run "outbound_allow_list_names_only_this_installation" {
+  command = plan
+
+  variables {
+    enable_case_history              = true
+    mandatory_allowed_egress_domains = ["API.example.com"]
+  }
+
+  assert {
+    condition = alltrue([
+      for host in [
+        "api.example.com",
+        "${local.key_vault_name}.vault.azure.net",
+        "${local.resolved_acr_name}.azurecr.io",
+        "${module.case_history_storage[0].name}.blob.core.windows.net",
+        "${module.event_bus.namespace_name}.servicebus.windows.net",
+        "koreacentral-0.in.applicationinsights.azure.com",
+        "00000000-0000-0000-0000-000000000002.ods.opinsights.azure.com",
+      ] : contains(jsondecode(output.mandatory_monitoring_core_service_config.policy_json).allowed_egress_destinations, lower(host))
+    ])
+    error_message = "FDAI's own services must not raise outbound traffic alerts."
+  }
+
+  assert {
+    condition = length(setintersection(
+      toset(local.mandatory_allowed_egress_hosts),
+      toset([
+        "azure.com", "microsoft.com", "windows.net", "azure.net", "core.windows.net", "blob.core.windows.net",
+        "vault.azure.net", "azurecr.io", "servicebus.windows.net", "openai.azure.com", "database.azure.com",
+      ])
+    )) == 0
+    error_message = "A shared suffix would hide a transfer to the storage account or service of a stranger."
+  }
+}
+
+run "outbound_defaults_have_no_shared_suffix" {
+  command = plan
+
+  assert {
+    condition     = var.mandatory_allowed_egress_domains == tolist(["graph.microsoft.com"])
+    error_message = "The default must stay narrow."
   }
 }

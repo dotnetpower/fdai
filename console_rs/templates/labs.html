@@ -12,6 +12,7 @@
 /* @include: labs/style.css */
 /* @include: components/threat-map.css */
 /* @include: components/catalog-extra.css */
+/* @include: components/meta-strip.css */
 /* @include: components/ocr-compare-workbench.css */
 /* @include: labs/components.css */
   </style>
@@ -52,16 +53,14 @@
                 <span class="breadcrumb-sep" aria-hidden="true">/</span>
                 <span id="activePanelTitle">실험실 개요</span>
               </h2>
-              <p class="page-subtitle" id="activePanelSubtitle">개발 전용 격리 검증 공간: 7개 실험 모듈 런처</p>
+              <p class="page-subtitle" id="activePanelSubtitle">운영에 쓰지 않는 실험 화면 7개를 모은 곳입니다.</p>
             </div>
             <div class="page-head-actions">
-              <span class="cs-badge tone-neutral" id="slLiveStatusBadge" data-ut-title="실험실 실시간 측정 상태" data-ut-body="실제 관측 기록 응답에 따라 연결 상태 또는 미측정을 정직하게 표시합니다 (0 대체 금지)." data-ut-tone="neutral"><span class="cs-dot"></span>실측 상태 점검 중...</span>
+              <span class="cs-badge tone-neutral" id="slLiveStatusBadge" data-ut-title="실험실 실시간 측정 상태" data-ut-body="기록 저장소와 연결되어 있는지 보여 줍니다." data-ut-tone="neutral"><span class="cs-dot"></span>연결 확인 중</span>
               <button type="button" class="cs-btn cs-btn-sm" id="slLabsRefreshBtn" data-action-surface="none" data-ut-title="실험실 데이터 다시 불러오기" data-ut-body="현재 열린 실험 화면의 최신 관측 기록을 다시 불러옵니다." data-ut-tone="auto">새로고침 ↻</button>
               <button type="button" class="cs-btn cs-btn-accent" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
             </div>
           </header>
-          <p class="sl-form-hint" role="note">운영 환경 무영향 · 읽기 전용 격리 공간입니다. 실제 기록만 조회합니다.</p>
-
 
           <div class="sl-live-boundary-bar" id="slLiveBoundaryBar" role="status" aria-live="polite" data-pulse-status="connecting" data-pulse-tick="0" data-sandbox-scope="lab-sandbox">
             <div class="sl-live-bar-left">
@@ -70,7 +69,7 @@
               <time class="cell-muted sl-probe-reltime sl-num-cell" id="slLastProbeTime" data-live-reltime="" data-fdai-reltime="" datetime="" aria-live="polite">최근 확인 대기</time>
             </div>
             <div class="sl-live-bar-right">
-              <span class="cell-muted sl-live-pulse-meta sl-num-cell" id="slLivePulseMeta">읽기 전용 격리 · 운영 변경 없음</span>
+              <span class="cell-muted sl-live-pulse-meta sl-num-cell" id="slLivePulseMeta">운영 변경 없음</span>
               <button type="button" class="cs-btn cs-btn-sm" id="slLiveProbeRetryBtn" data-action-surface="none" hidden>다시 시도</button>
               <button type="button" class="cs-btn cs-btn-sm" id="slLiveSyncNowBtn" data-action-surface="none" hidden>지금 동기화</button>
             </div>
@@ -78,18 +77,15 @@
 
           <div class="sl-error-banner" id="slApiErrorBanner" role="alert" hidden>
             <div class="sl-error-copy">
-              <strong id="slApiErrorTitle">실측 데이터를 불러오지 못했습니다</strong>
-              <span id="slApiErrorDesc">로컬 관측 저장소 연결을 확인한 뒤 다시 시도하세요.</span>
+              <strong id="slApiErrorTitle">기록을 불러오지 못했습니다</strong>
+              <span id="slApiErrorDesc">기록 저장소 연결을 확인한 뒤 다시 시도하세요.</span>
             </div>
             <div class="toolbar-inline">
               <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slApiRetryBtn" data-action-surface="none">다시 시도</button>
             </div>
           </div>
 
-          <div class="sl-scope-bar">
-            <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>개발 전용 실험실 (7)</span>
-            <span id="slScopeHint" class="cell-muted" style="font-size:12.5px">읽기 전용 관측 · 운영 리소스 변경 없음</span>
-          </div>
+          <p id="slScopeHint" class="sl-form-hint" role="note" hidden></p>
 
           <nav class="sl-lab-tabs" id="slLabTabs" role="tablist" aria-label="개발 전용 실험실 메뉴">
             <button type="button" role="tab" tabindex="0" class="sl-lab-tab is-active" aria-selected="true" data-lab-tab="labs">실험실 개요</button>
@@ -147,8 +143,8 @@
 <!-- @include: labs/panels/components-visuals.html -->
 
           <div class="principle-bar" role="note">
-            <span>측정 기준: 수집되지 않은 값은 0으로 추정하지 않음 · 실행 환경: 읽기 전용 격리 · 운영 변경 없음</span>
-            <span>도메인: 개발 전용 실험실 (8개 격리 검증 도구)</span>
+            <span>측정 기준: 수집되지 않은 값은 0으로 표시하지 않음 · 운영 변경 없음</span>
+            <span>개발 전용 실험실</span>
           </div>
         </div>
       </main>
@@ -181,6 +177,7 @@
   <script defer src="/assets/fdai-console-shell.js"></script>
   <script>
 /* @include: labs/scripts/00-labs-i18n.js */
+/* @include: labs/scripts/00b-labs-i18n-screens.js */
 /* @include: labs/scripts/01-lab-ids.js */
 /* @include: labs/scripts/02-get-active-panel-id.js */
 /* @include: labs/scripts/03-invalidate-chaos-verificatio.js */

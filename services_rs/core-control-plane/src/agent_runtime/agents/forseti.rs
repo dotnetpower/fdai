@@ -164,7 +164,24 @@ pub(super) async fn on_tick(tx: &mut AgentTx<'_>) -> Result<u64, String> {
     }
     use_advice(tx).await?;
     test_own_judgment(tx).await?;
-    Ok(if waiting.len() == FINDINGS_PER_TICK { 0 } else { TICK_S })
+    let ended = end_findings_of_deleted_resources(tx).await?;
+    Ok(if ended || waiting.len() == FINDINGS_PER_TICK { 0 } else { TICK_S })
+}
+
+/// The inventory removes the findings of a deleted resource without a word. Without this, the
+/// change proposed for such a finding would wait for a person forever. Returns whether some ended.
+async fn end_findings_of_deleted_resources(tx: &mut AgentTx<'_>) -> Result<bool, String> {
+    let ended = tx
+        .sql(&format!(
+            "INSERT INTO agent_state (agent, key, value) \
+             SELECT agent, 'judge:' || substr(key, 6) || ':resolved', value || \
+               '{{\"change\": \"resolved\", \"severity\": \"low\", \"reason\": \"the_resource_was_deleted\"}}' \
+             FROM agent_state WHERE agent = 'Forseti' AND starts_with(key, 'open:') \
+               AND NOT EXISTS (SELECT 1 FROM ontology_finding f WHERE f.id::text = substr(key, 6)) \
+             ORDER BY key LIMIT {FINDINGS_PER_TICK} ON CONFLICT DO NOTHING RETURNING key"
+        ))
+        .await?;
+    Ok(!ended.is_empty())
 }
 
 /// Tries a finding again later, so that it does not stop the judgment of the others. After the last
