@@ -10,6 +10,7 @@ use fdai_http_runtime::axum::{extract::State, http::HeaderMap, http::StatusCode,
 use fdai_http_runtime::{format_utc_rfc3339, json_no_store};
 
 mod app_checks;
+mod cluster;
 mod free_query;
 
 const DEADLINE: Duration = Duration::from_secs(22);
@@ -770,6 +771,7 @@ impl Reader<'_> {
                 "logs" => self.logs(read).await,
                 "query" => self.free_query(read).await,
                 "diagnose" => self.diagnose(read).await,
+                "cluster" => self.cluster(read).await,
                 "access" => self.access(&strings(read, "roles")).await,
                 "health" => self.health().await,
                 "expiry" => self.expiry().await,
