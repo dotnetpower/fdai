@@ -27,12 +27,22 @@ fn target_condition(column: &str, found: &[Target], lookup: &EvidenceLookup) -> 
             sql_list(&lookup.resource_groups)
         ));
     }
+    // The exact name decides, as for a resource. A type next to it is only how the model read it.
+    if lookup.names.is_empty() {
+        out.push_str(&type_condition(lookup, column, true));
+    }
     out
 }
 
 fn target_text(lookup: &EvidenceLookup) -> String {
     let mut parts = lookup.names.clone();
-    parts.extend(lookup.resource_groups.iter().map(|g| format!("resource group {g}")));
+    let filter = EvidenceLookup {
+        types: if parts.is_empty() { lookup.types.clone() } else { Vec::new() },
+        excluded_types: if parts.is_empty() { lookup.excluded_types.clone() } else { Vec::new() },
+        resource_groups: lookup.resource_groups.clone(),
+        ..EvidenceLookup::default()
+    };
+    parts.extend(target_filter_text(&filter));
     if parts.is_empty() { String::from("the whole estate") } else { parts.join(", ") }
 }
 
@@ -138,6 +148,12 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         String::from("SELECT to_char(min(effective_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                  to_char(max(effective_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                  FROM inventory_observation_journal WHERE source_identity = 'fdai.delivery.azure_log_observer'"),
+        // Azure spells the same operation in more than one way.
+        format!("SELECT lower(j.operation), j.operation_status, count(*), count(DISTINCT j.subject_ref), count(*) OVER () \
+                 {activity} GROUP BY 1, 2 ORDER BY 3 DESC, 1, 2 LIMIT 40"),
+        format!("SELECT CASE WHEN lower(j.operation) ~ '/delete$' THEN 'deletions' WHEN lower(j.operation) ~ '/write$' THEN 'creations or updates' \
+                 ELSE 'other actions, such as a start or a restart' END, j.operation_status, count(*), count(DISTINCT j.subject_ref) \
+                 {activity} GROUP BY 1, 2 ORDER BY 1, 3 DESC, 2"),
     ];
     let refs: Vec<&str> = sqls.iter().map(String::as_str).collect();
     let Ok(read) = db.query_many_readonly(&refs).await else {
@@ -204,9 +220,29 @@ pub(super) async fn changes(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
         rows_total(acts, 8),
         if rows_total(acts, 8) > 40 { ", first 40" } else { "" }
     ));
+    // "How many were deleted" was counted from the listed acts, which are only the newest ones.
+    let operations = &read[7].rows;
+    if operations.len() > 1 {
+        result.lines.push(format!(
+            "  Complete count by what was done and its result: {}",
+            read[8].rows.iter().map(|r| format!("{} {} {} times on {} resources", cell_str(r, 0), cell_str(r, 1),
+                cell_i64(r, 2).unwrap_or(0), cell_i64(r, 3).unwrap_or(0))).collect::<Vec<_>>().join("; ")
+        ));
+        let more = rows_total(operations, 4) - 40;
+        result.lines.push(format!(
+            "  Count by operation and result ({}): {}",
+            if more > 0 { format!("the 40 most frequent, {more} more are not listed") } else { String::from("complete") },
+            operations.iter().map(|r| format!("{} {} {} times on {} resources", cell_str(r, 0), cell_str(r, 1),
+                cell_i64(r, 2).unwrap_or(0), cell_i64(r, 3).unwrap_or(0))).collect::<Vec<_>>().join("; ")
+        ));
+    }
+    for r in operations {
+        result.identifier(&cell_str(r, 0));
+    }
     if !callers.is_empty() {
         result.lines.push(format!(
-            "  By caller (complete): {}",
+            "  By caller ({}): {}",
+            if callers.len() > 15 { format!("the first 15, {} more are not listed", callers.len() - 15) } else { String::from("complete") },
             callers
                 .iter()
                 .take(15)
@@ -326,9 +362,12 @@ pub(super) async fn metrics(db: &DbHandle, lookup: &EvidenceLookup, ahead: bool)
             target_text(lookup), period_text(lookup)),
     );
     let found = estate::targets(db, lookup).await;
-    let mut condition = target_condition("s.resource_id", &found, lookup);
+    let mut condition = target_condition("s.resource_id", &found, &EvidenceLookup { types: Vec::new(), excluded_types: Vec::new(), ..lookup.clone() });
     if !lookup.types.is_empty() {
         condition.push_str(&format!(" AND lower(s.resource_type) IN ({})", sql_list(&lookup.types)));
+    }
+    if !lookup.excluded_types.is_empty() {
+        condition.push_str(&format!(" AND lower(s.resource_type) NOT IN ({})", sql_list(&lookup.excluded_types)));
     }
     let wanted = if lookup.metrics.is_empty() {
         String::from(
@@ -467,7 +506,7 @@ pub(super) async fn logs(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult
     let found = estate::targets(db, lookup).await;
     let failed = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
-        "SELECT j.operation, count(*), to_char(max(j.effective_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+        "SELECT lower(j.operation), count(*), to_char(max(j.effective_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
          max(j.subject_ref), sum(count(*)) OVER ()::bigint FROM inventory_observation_journal j \
          WHERE j.source_identity = 'fdai.delivery.azure_log_observer' AND j.operation_status = 'Failed'{}{} \
          GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 40",

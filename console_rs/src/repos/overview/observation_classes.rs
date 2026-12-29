@@ -43,7 +43,7 @@ const SEVERITY_ORDER_SQL: &str = "CASE lower(severity) WHEN 'critical' THEN 0 WH
 
 /// A violated rule that lets an attacker in: a known CVE, too much privilege, or public exposure.
 /// Other violated rules, such as a missing diagnostic setting, are no vulnerabilities.
-const VULNERABLE_SQL: &str = "(rule_id LIKE 'defender.cve.%' \
+pub(crate) const VULNERABLE_SQL: &str = "(rule_id LIKE 'defender.cve.%' \
      OR rule_id ~ '(role-assignment|wildcard|public|exposed|inbound|private-cluster|anonymous)' \
      OR COALESCE(details->'cve_ids', '[]'::jsonb) NOT IN ('[]'::jsonb, 'null'::jsonb))";
 

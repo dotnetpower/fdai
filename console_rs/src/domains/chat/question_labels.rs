@@ -61,40 +61,42 @@ pub(super) fn resource_type_names(raw: &str) -> (String, String) {
     (known.0.to_string(), known.1.to_string())
 }
 
+/// Azure Resource Manager types with their types in the inventory.
+pub(crate) const ARM_TYPES: [(&str, &str); 28] = [
+    ("microsoft.app/containerapps", "compute.container-app"),
+    ("microsoft.app/managedenvironments", "compute.container-app-environment"),
+    ("microsoft.app/jobs", "compute.container-app-job"),
+    ("microsoft.authorization/roleassignments", "authorization.role-assignment"),
+    ("microsoft.compute/disks", "disk"),
+    ("microsoft.compute/virtualmachines", "compute.vm"),
+    ("microsoft.compute/virtualmachinescalesets", "compute.vm-scale-set"),
+    ("microsoft.containerregistry/registries", "container-registry"),
+    ("microsoft.containerservice/managedclusters", "kubernetes-cluster"),
+    ("microsoft.dbforpostgresql/flexibleservers", "postgresql-server"),
+    ("microsoft.insights/components", "application-insights"),
+    ("microsoft.insights/actiongroups", "action-group"),
+    ("microsoft.keyvault/vaults", "secret-store"),
+    ("microsoft.logic/workflows", "workflow.logic-app"),
+    ("microsoft.managedidentity/userassignedidentities", "managed-identity"),
+    ("microsoft.network/loadbalancers", "network.load-balancer"),
+    ("microsoft.network/networkinterfaces", "network.interface"),
+    ("microsoft.network/networksecuritygroups", "network.nsg"),
+    ("microsoft.network/privatednszones", "network.private-dns-zone"),
+    ("microsoft.network/privateendpoints", "network.private-endpoint"),
+    ("microsoft.network/publicipaddresses", "network.public-ip"),
+    ("microsoft.network/routetables", "network.route-table"),
+    ("microsoft.network/virtualnetworks", "network.vnet"),
+    ("microsoft.operationalinsights/workspaces", "log-workspace"),
+    ("microsoft.storage/storageaccounts", "object-storage"),
+    ("microsoft.web/connections", "workflow.api-connection"),
+    ("microsoft.web/serverfarms", "app-service-plan"),
+    ("microsoft.web/sites", "compute.function"),
+];
+
 /// The change ledger names a resource by its Azure Resource Manager type.
 pub(super) fn arm_type_names(raw: &str) -> (String, String) {
     let arm = raw.trim().to_ascii_lowercase();
-    let known = match arm.as_str() {
-        "microsoft.app/containerapps" => "compute.container-app",
-        "microsoft.app/managedenvironments" => "compute.container-app-environment",
-        "microsoft.app/jobs" => "compute.container-app-job",
-        "microsoft.authorization/roleassignments" => "authorization.role-assignment",
-        "microsoft.compute/disks" => "disk",
-        "microsoft.compute/virtualmachines" => "compute.vm",
-        "microsoft.compute/virtualmachinescalesets" => "compute.vm-scale-set",
-        "microsoft.containerregistry/registries" => "container-registry",
-        "microsoft.containerservice/managedclusters" => "kubernetes-cluster",
-        "microsoft.dbforpostgresql/flexibleservers" => "postgresql-server",
-        "microsoft.insights/components" => "application-insights",
-        "microsoft.insights/actiongroups" => "action-group",
-        "microsoft.keyvault/vaults" => "secret-store",
-        "microsoft.logic/workflows" => "workflow.logic-app",
-        "microsoft.managedidentity/userassignedidentities" => "managed-identity",
-        "microsoft.network/loadbalancers" => "network.load-balancer",
-        "microsoft.network/networkinterfaces" => "network.interface",
-        "microsoft.network/networksecuritygroups" => "network.nsg",
-        "microsoft.network/privatednszones" => "network.private-dns-zone",
-        "microsoft.network/privateendpoints" => "network.private-endpoint",
-        "microsoft.network/publicipaddresses" => "network.public-ip",
-        "microsoft.network/routetables" => "network.route-table",
-        "microsoft.network/virtualnetworks" => "network.vnet",
-        "microsoft.operationalinsights/workspaces" => "log-workspace",
-        "microsoft.storage/storageaccounts" => "object-storage",
-        "microsoft.web/connections" => "workflow.api-connection",
-        "microsoft.web/serverfarms" => "app-service-plan",
-        "microsoft.web/sites" => "compute.function",
-        other => other,
-    };
+    let known = ARM_TYPES.iter().find(|(known, _)| *known == arm).map_or(arm.as_str(), |(_, kind)| kind);
     resource_type_names(known)
 }
 
