@@ -20,4 +20,15 @@ import Default from "@astrojs/starlight/components/PageFrame.astro";
   import { enhanceScrollableTables } from "../scripts/scrollable-tables.mjs";
 
   enhanceScrollableTables();
+
+  // A screen capture is drawn at about half its size, so a click opens the full picture.
+  for (const image of document.querySelectorAll<HTMLImageElement>(".sl-markdown-content p > img:only-child")) {
+    const link = document.createElement("a");
+    link.href = image.currentSrc || image.src;
+    link.target = "_blank";
+    link.rel = "noopener";
+    link.style.cursor = "zoom-in";
+    image.replaceWith(link);
+    link.append(image);
+  }
 </script>

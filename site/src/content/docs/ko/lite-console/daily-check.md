@@ -1,0 +1,1 @@
+../../../../../../docs/user-guide/lite-console/daily-check-ko.md

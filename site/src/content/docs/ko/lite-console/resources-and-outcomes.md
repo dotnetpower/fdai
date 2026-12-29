@@ -1,0 +1,1 @@
+../../../../../../docs/user-guide/lite-console/resources-and-outcomes-ko.md
