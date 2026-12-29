@@ -17,6 +17,10 @@ const ENTRA_PATH: &str = "/providers/microsoft.aadiam/diagnosticSettings";
 const ENTRA_API: &str = "2017-04-01";
 const RESOURCE_API: &str = "2021-05-01-preview";
 const RESOURCE_SUFFIX: &str = "/providers/Microsoft.Insights/diagnosticSettings";
+/// Flow logs live under the Network Watcher of a region, and need a storage account in that region.
+const NETWORK_API: &str = "2024-05-01";
+const STORAGE_API: &str = "2023-05-01";
+const NETWORK_KIND: &str = "microsoft.network/virtualnetworks";
 const MAX_TARGETS: usize = 200;
 const MAX_ANSWER_BYTES: usize = 1024 * 1024;
 /// Core reads the workspaces of these settings.
@@ -47,6 +51,7 @@ const RESOURCE_GROUPS: [(&str, &[&str], &str); 3] = [
 enum Item {
     Entra,
     Resources,
+    Flow,
 }
 
 impl Item {
@@ -54,6 +59,7 @@ impl Item {
         match raw {
             "entra" => Some(Self::Entra),
             "resources" => Some(Self::Resources),
+            "flow" => Some(Self::Flow),
             _ => None,
         }
     }
@@ -62,6 +68,7 @@ impl Item {
         match self {
             Self::Entra => "entra",
             Self::Resources => "resources",
+            Self::Flow => "flow",
         }
     }
 
@@ -70,6 +77,7 @@ impl Item {
         match self {
             Self::Entra => "fdai-entra-logs",
             Self::Resources => "fdai-security-logs",
+            Self::Flow => "fdai-flow",
         }
     }
 
@@ -77,6 +85,7 @@ impl Item {
         match self {
             Self::Entra => ENTRA_API,
             Self::Resources => RESOURCE_API,
+            Self::Flow => NETWORK_API,
         }
     }
 
@@ -84,6 +93,7 @@ impl Item {
         match self {
             Self::Entra => &ENTRA_GROUPS,
             Self::Resources => &RESOURCE_GROUPS,
+            Self::Flow => &[],
         }
     }
 
@@ -99,6 +109,7 @@ struct AzureResource {
     kind: String,
     name: String,
     customer_id: String,
+    region: String,
 }
 
 pub(super) fn router() -> Router<AppState> {
@@ -175,17 +186,20 @@ fn azure_resource(row: &[Option<String>]) -> Option<AzureResource> {
         kind,
         name,
         customer_id: cell(4).to_ascii_lowercase(),
+        region: cell(5).to_ascii_lowercase().replace(' ', ""),
     })
 }
 
 async fn resources(state: &AppState, item: Item) -> Result<Vec<AzureResource>, String> {
     let mut kinds = String::from("operationalinsights/workspaces");
-    if item == Item::Resources {
-        kinds.push_str("|web/sites|keyvault/vaults|cognitiveservices/accounts");
+    match item {
+        Item::Entra => {}
+        Item::Resources => kinds.push_str("|web/sites|keyvault/vaults|cognitiveservices/accounts"),
+        Item::Flow => kinds.push_str("|network/virtualnetworks"),
     }
     let sql = format!(
         "SELECT lower(substring(id from '/providers/([^/]+/[^/]+)/[^/]+$')), \
-                p->>'subscriptionId', p->>'resourceGroup', p->>'name', p->'properties'->>'customerId' \
+                p->>'subscriptionId', p->>'resourceGroup', p->>'name', p->'properties'->>'customerId', p->>'location' \
          FROM (SELECT id, properties->'properties' AS p FROM ontology_resource \
                WHERE id ~* '/providers/microsoft\\.({kinds})/[^/]+$') r \
          ORDER BY 1, 4 LIMIT 2000"
@@ -201,6 +215,24 @@ fn setting_path(item: Item, resource: Option<&AzureResource>) -> String {
     }
 }
 
+fn short_hash(text: &str, digits: usize) -> String {
+    let hash = fdai_contracts::digest::sha256_hex_raw(text.to_ascii_lowercase().as_bytes());
+    hash.chars().take(digits).collect()
+}
+
+/// The storage account that FDAI makes for the flow records of one region, next to the workspace.
+fn storage_path(workspace: &AzureResource, region: &str) -> Option<String> {
+    let group = workspace.id.split("/providers/").next()?;
+    let hash = short_hash(&format!("{}|{region}", workspace.id), 16);
+    Some(format!("{group}/providers/Microsoft.Storage/storageAccounts/fdaiflow{hash}"))
+}
+
+/// Networks can share a name, so the name of a flow log also holds a part made from the whole ID.
+fn flow_log_name(network: &AzureResource) -> String {
+    let name: String = network.name.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '-').take(40).collect();
+    format!("{}-{name}-{}", Item::Flow.setting_name(), short_hash(&network.id, 8))
+}
+
 struct Plan {
     workspaces: Vec<Value>,
     targets: Vec<Value>,
@@ -213,7 +245,12 @@ async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
     let mut workspaces: Vec<Value> = Vec::new();
     for id in &wanted {
         if let Some(workspace) = found.iter().find(|r| r.customer_id == *id) {
-            workspaces.push(json!({ "id": workspace.id, "name": workspace.name, "customer_id": id }));
+            let storage: serde_json::Map<String, Value> = found
+                .iter()
+                .filter(|r| item == Item::Flow && r.kind == NETWORK_KIND)
+                .filter_map(|r| Some((r.region.clone(), json!(storage_path(workspace, &r.region)?))))
+                .collect();
+            workspaces.push(json!({ "id": workspace.id, "name": workspace.name, "customer_id": id, "region": workspace.region, "storage": storage }));
         }
     }
     let targets: Vec<Value> = match item {
@@ -222,6 +259,11 @@ async fn plan_of(state: &AppState, item: Item) -> Result<Plan, String> {
             .iter()
             .filter(|r| RESOURCE_GROUPS.iter().any(|(kind, ..)| r.kind == *kind))
             .map(|r| json!({ "path": setting_path(item, Some(r)), "name": r.name, "kind": r.kind }))
+            .collect(),
+        Item::Flow => found
+            .iter()
+            .filter(|r| r.kind == NETWORK_KIND && !r.region.is_empty())
+            .map(|r| json!({ "path": r.id, "name": r.name, "kind": r.kind, "region": r.region, "log_name": flow_log_name(r) }))
             .collect(),
     };
     let total = targets.len();
@@ -255,6 +297,7 @@ async fn plan(State(state): State<AppState>, UrlPath(item): UrlPath<String>, hea
             "item": item.as_str(),
             "setting_name": item.setting_name(),
             "api_version": item.api_version(),
+            "storage_api_version": STORAGE_API,
             "groups": groups,
             "workspace_configured": !workspace_ids().is_empty(),
             "workspaces": plan.workspaces,
@@ -337,6 +380,9 @@ struct AzureRequest {
 
 /// The Azure address of a request that belongs to this plan, and `None` for every other request.
 fn allowed_url(item: Item, plan: &Plan, request: &AzureRequest) -> Option<String> {
+    if item == Item::Flow {
+        return allowed_flow_url(plan, request);
+    }
     let base = plan
         .targets
         .iter()
@@ -355,6 +401,61 @@ fn allowed_url(item: Item, plan: &Plan, request: &AzureRequest) -> Option<String
         _ => false,
     };
     allowed.then(|| format!("{ARM}{}?api-version={}", request.path, item.api_version()))
+}
+
+/// The same for flow logs: the Network Watchers of the planned networks, the flow logs that FDAI
+/// names, and the storage accounts that FDAI names.
+fn allowed_flow_url(plan: &Plan, request: &AzureRequest) -> Option<String> {
+    let method = request.method.as_str();
+    let same = |a: &Value, b: Option<&str>| a.as_str().zip(b).is_some_and(|(a, b)| a.eq_ignore_ascii_case(b));
+    let asked = |pointer: &str| request.body.pointer(pointer).and_then(Value::as_str);
+    let storage = |path: Option<&str>, region: Option<&str>| {
+        plan.workspaces.iter().filter_map(|w| w["storage"].as_object()).flatten().any(|(place, known)| {
+            same(known, path) && region.is_none_or(|region| region == place)
+        })
+    };
+    if storage(Some(&request.path), None) {
+        let allowed = match method {
+            "GET" | "DELETE" => true,
+            "PUT" => storage(Some(&request.path), asked("/location")),
+            _ => false,
+        };
+        return allowed.then(|| format!("{ARM}{}?api-version={STORAGE_API}", request.path));
+    }
+    let parts: Vec<&str> = request.path.split('/').collect();
+    let in_plan = |subscription: &str| {
+        plan.targets.iter().filter_map(|t| t["path"].as_str()?.split('/').nth(2)).any(|s| s.eq_ignore_ascii_case(subscription))
+    };
+    let is = |i: usize, word: &str| parts[i].eq_ignore_ascii_case(word);
+    let allowed = match parts.len() {
+        // /subscriptions/{id}/providers/Microsoft.Network/networkWatchers
+        6 => method == "GET" && is(3, "providers") && is(4, "Microsoft.Network") && is(5, "networkWatchers"),
+        // /subscriptions/{id}/resourceGroups/{group}/providers/Microsoft.Network/networkWatchers/{name}/flowLogs[/{log}]
+        10 | 11 => {
+            let planned = |t: &&Value| parts.len() == 11 && same(&t["log_name"], Some(parts[10]));
+            is(3, "resourceGroups")
+                && safe_segment(parts[4])
+                && is(5, "providers")
+                && is(6, "Microsoft.Network")
+                && is(7, "networkWatchers")
+                && safe_segment(parts[8])
+                && is(9, "flowLogs")
+                && match (method, plan.targets.iter().find(planned)) {
+                    ("GET", None) => parts.len() == 10,
+                    ("GET" | "DELETE", Some(_)) => true,
+                    ("PUT", Some(network)) => {
+                        let workspace = asked("/properties/flowAnalyticsConfiguration/networkWatcherFlowAnalyticsConfiguration/workspaceResourceId");
+                        same(&network["path"], asked("/properties/targetResourceId"))
+                            && storage(asked("/properties/storageId"), network["region"].as_str())
+                            && plan.workspaces.iter().any(|w| same(&w["id"], workspace))
+                    }
+                    _ => false,
+                }
+        }
+        _ => false,
+    };
+    (allowed && parts[0].is_empty() && is(1, "subscriptions") && in_plan(parts[2]))
+        .then(|| format!("{ARM}{}?api-version={NETWORK_API}", request.path))
 }
 
 async fn azure(
@@ -460,11 +561,67 @@ mod tests {
     #[test]
     fn a_resource_without_a_readable_subscription_is_left_out() {
         let row = |subscription: &str| {
-            ["microsoft.keyvault/vaults", subscription, "rg", "kv", ""].map(|c| Some(String::from(c))).to_vec()
+            ["microsoft.keyvault/vaults", subscription, "rg", "kv", "", "Korea Central"].map(|c| Some(String::from(c))).to_vec()
         };
         let found = azure_resource(&row("00000000-0000-0000-0000-000000000001")).map(|r| r.id);
         let expected = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/microsoft.keyvault/vaults/kv";
         assert_eq!(found.as_deref(), Some(expected));
         assert_eq!(azure_resource(&row("scope-0123")), None);
+    }
+
+    #[test]
+    fn flow_logs_are_changed_only_for_planned_networks_with_the_own_storage() {
+        let resource = |id: &str, kind: &str, region: &str| AzureResource {
+            id: id.into(),
+            kind: kind.into(),
+            name: id.rsplit('/').next().unwrap_or_default().into(),
+            customer_id: String::new(),
+            region: region.into(),
+        };
+        let sub = "/subscriptions/00000000-0000-0000-0000-000000000001";
+        let network = resource(&format!("{sub}/resourceGroups/rg/providers/{NETWORK_KIND}/vnet"), NETWORK_KIND, "koreacentral");
+        let storage = storage_path(&resource(WORKSPACE, "", ""), "koreacentral").unwrap();
+        let (group, account) = storage.rsplit_once('/').unwrap();
+        assert!(group.starts_with(&format!("{sub}/resourceGroups/rg/")));
+        assert!(account.len() == 24 && account.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        let log = flow_log_name(&network);
+        let plan = Plan {
+            workspaces: vec![json!({ "id": WORKSPACE, "storage": { "koreacentral": storage } })],
+            targets: vec![json!({ "path": network.id, "log_name": log, "region": network.region })],
+            total: 1,
+        };
+        let watcher = format!("{sub}/resourceGroups/NetworkWatcherRG/providers/Microsoft.Network/networkWatchers/w");
+        let allowed = |method: &str, path: &str, body: Value| {
+            allowed_url(Item::Flow, &plan, &AzureRequest { method: method.into(), path: path.into(), body }).is_some()
+        };
+        let body = |target: &str, storage: &str, workspace: &str| {
+            json!({ "properties": { "targetResourceId": target, "storageId": storage,
+                "flowAnalyticsConfiguration": { "networkWatcherFlowAnalyticsConfiguration": { "workspaceResourceId": workspace } } } })
+        };
+        let ours = format!("{watcher}/flowLogs/{log}");
+        for (method, path, body) in [
+            ("GET", format!("{sub}/providers/Microsoft.Network/networkWatchers"), Value::Null),
+            ("GET", format!("{watcher}/flowLogs"), Value::Null),
+            ("PUT", ours.clone(), body(&network.id, &storage, WORKSPACE)),
+            ("DELETE", ours.clone(), Value::Null),
+            ("PUT", storage.clone(), json!({ "location": "koreacentral" })),
+            ("DELETE", storage.clone(), Value::Null),
+        ] {
+            assert!(allowed(method, &path, body), "{method} {path}");
+        }
+        for (method, path, body) in [
+            ("PUT", ours.clone(), body("/subscriptions/other", &storage, WORKSPACE)),
+            ("PUT", ours.clone(), body(&network.id, "/subscriptions/other", WORKSPACE)),
+            ("PUT", ours.clone(), body(&network.id, &storage, "/subscriptions/other")),
+            ("PUT", storage.clone(), json!({ "location": "eastus" })),
+            ("DELETE", watcher.clone(), Value::Null),
+            ("DELETE", format!("{watcher}/flowLogs"), Value::Null),
+            ("DELETE", format!("{watcher}/flowLogs/someone-else"), Value::Null),
+            ("GET", format!("{watcher}/flowLogs/{log}?x=1"), Value::Null),
+            ("DELETE", format!("{group}/other"), Value::Null),
+            ("GET", String::from("/subscriptions/00000000-0000-0000-0000-000000000002/providers/Microsoft.Network/networkWatchers"), Value::Null),
+        ] {
+            assert!(!allowed(method, &path, body), "{method} {path}");
+        }
     }
 }

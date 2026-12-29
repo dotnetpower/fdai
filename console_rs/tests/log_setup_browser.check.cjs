@@ -141,6 +141,56 @@ const SCENARIOS = {
       assert.doesNotMatch(await on.page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }])), /TOKEN|CODE/);
     }
   },
+  async "flow logs are made only for picked networks, and undo keeps what others use"(browser) {
+    const NET = "/subscriptions/s/resourceGroups/rg/providers/microsoft.network/virtualnetworks/";
+    const WATCHER = "/subscriptions/s/resourceGroups/NetworkWatcherRG/providers/Microsoft.Network/networkWatchers/w";
+    const STORAGE = "/subscriptions/s/resourceGroups/rg/providers/Microsoft.Storage/storageAccounts/fdaiflow";
+    const target = (name, region = "koreacentral") => ({ path: NET + name, name, kind: "microsoft.network/virtualnetworks", region, log_name: `fdai-flow-${name}` });
+    const setup = plan({
+      item: "flow", setting_name: "fdai-flow", groups: [], poll_ms: 5, target_total: 4,
+      targets: [target("app"), target("data"), target("taken"), target("far", "eastus")],
+      workspaces: [{ id: WORKSPACE, name: "log", customer_id: "aaaaaaaa-0000-0000-0000-000000000000", region: "westus2", storage: { koreacentral: STORAGE } }],
+    });
+    const things = { [`${WATCHER}/flowLogs/theirs`]: { properties: { targetResourceId: NET.toUpperCase() + "TAKEN", enabled: true, storageId: "/other" } } };
+    const writes = [];
+    let slow = 2;
+    const run = (method, url, body) => {
+      if (method !== "GET") writes.push(`${method} ${url.split("/").pop()}`);
+      if (url.endsWith("/networkWatchers")) return { status: 200, body: { value: [{ id: WATCHER, location: "Korea Central" }] } };
+      if (url.endsWith("/flowLogs")) return { status: 200, body: { value: Object.entries(things).filter(([id]) => id.startsWith(WATCHER)).map(([id, v]) => ({ name: id.split("/").pop(), ...v })) } };
+      if (method === "PUT") { things[url] = body; slow = 2; return { status: 201, body }; }
+      if (method === "DELETE") { delete things[url]; return { status: 202, body: null }; }
+      const thing = things[url];
+      return thing ? { status: 200, body: { ...thing, properties: { ...thing.properties, provisioningState: slow-- > 0 ? "Updating" : "Succeeded" } } } : { status: 404, body: null };
+    };
+    const open = (query) => openWindow(browser, { cloud: { run }, setup, query: `?item=flow&lang=en${query}` });
+    const on = await open("");
+    await on.check();
+    assert.equal(await on.page.locator("[data-pick]").count(), 2);
+    assert.equal(await on.page.locator('[data-act="go"]').count(), 0);
+    assert.match(await on.text(), /Another flow log exists[\s\S]*No Network Watcher/);
+    assert.deepEqual(writes, []);
+    await on.page.check(`[data-pick="${NET}app"]`);
+    await on.page.check(`[data-pick="${NET}data"]`);
+    await on.go();
+    assert.deepEqual(writes, ["PUT fdaiflow", "PUT fdai-flow-app", "PUT fdai-flow-data"]);
+    assert.deepEqual(on.records, ["started:0", "applied:2"]);
+    assert.equal(things[STORAGE].properties.networkAcls.defaultAction, "Deny");
+    assert.doesNotMatch(await on.text(), /[가-힣]/);
+    const some = await open("&do=undo");
+    await some.check();
+    await some.page.uncheck(`[data-pick="${NET}data"]`);
+    await some.page.check("[data-storage]");
+    await some.go();
+    assert.ok(things[STORAGE], "the other flow log still uses the account");
+    assert.deepEqual(some.records, ["undo_started:0", "applied:1"]);
+    const rest = await open("&do=undo");
+    await rest.check();
+    await rest.page.check("[data-storage]");
+    await rest.go();
+    assert.deepEqual(Object.keys(things), [`${WATCHER}/flowLogs/theirs`]);
+    assert.deepEqual(rest.records, ["undo_started:0", "undone:1"]);
+  },
 };
 
 (async () => {
