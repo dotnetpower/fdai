@@ -462,16 +462,6 @@
     bindScopeCustomToggle("slIamUserScope", "slIamUserScopeCustomWrap", "slIamUserScopeCustom");
     bindScopeCustomToggle("slIamReqScope", "slIamReqScopeCustomWrap", "slIamReqScopeCustom");
 
-    // Live 10-char counters for IAM user & steward assignment reasons
-    document.getElementById("slIamUserReason")?.addEventListener("input", (ev) => {
-      const el = document.getElementById("slIamUserReasonChar");
-      if (el) el.textContent = tx(`${(ev.currentTarget?.value || "").trim().length} / 10자`, `${(ev.currentTarget?.value || "").trim().length} / 10`);
-    });
-    document.getElementById("slIamStewardReason")?.addEventListener("input", (ev) => {
-      const el = document.getElementById("slIamStewardReasonChar");
-      if (el) el.textContent = tx(`${(ev.currentTarget?.value || "").trim().length} / 10자`, `${(ev.currentTarget?.value || "").trim().length} / 10`);
-    });
-
     // AI Model Deployment Registration & Catalog Quick-Bind / Delete
     const MODEL_PUBLISHER_PRESETS = {
       OpenAI: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-4.1-mini", "gpt-4.1-nano", "o3", "text-embedding-3-large"],
@@ -761,11 +751,6 @@
       if (open) setIamAssignUserOpen(false);
     }
     document.getElementById("slIamCloseRevokeUserBtn")?.addEventListener("click", () => setIamRevokeUserOpen(false));
-    document.getElementById("slIamRevokeUserReason")?.addEventListener("input", (ev) => {
-      const n = String(ev.target.value || "").trim().length;
-      const cnt = document.getElementById("slIamRevokeUserReasonChar");
-      if (cnt) cnt.textContent = tx(`${n} / 10자`, `${n} / 10`);
-    });
     document.querySelectorAll("[data-iam-revoke-user-chip]").forEach((chip) => {
       chip.addEventListener("click", () => {
         const input = document.getElementById("slIamRevokeUserReason");
@@ -780,15 +765,11 @@
       const reasonEl = document.getElementById("slIamRevokeUserReason");
       const fb = document.getElementById("slIamRevokeUserFeedback");
       const btn = document.getElementById("slIamConfirmRevokeUserBtn");
-      const subjectId = (subEl?.value || "").trim();
+      const subjectId = (subEl?.dataset.subject || "").trim();
+      const who = (subEl?.value || "").trim() || subjectId;
       const reason = (reasonEl?.value || "").trim();
       if (!subjectId) {
         if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("역할을 회수할 사람을 목록에서 먼저 고르세요.", "Choose the person in the list first."); }
-        return;
-      }
-      if (reason.length < 10) {
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("회수 이유를 10자 이상 쓰세요.", "Write a reason of 10 characters or more."); }
-        reasonEl?.focus();
         return;
       }
       if (btn) btn.disabled = true;
@@ -807,12 +788,12 @@
         if (fb) {
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
-            ? tx(`${subjectId}의 역할을 회수했습니다.`, `Removed the role of ${subjectId}.`)
+            ? tx(`${who}의 역할을 회수했습니다.`, `Removed the role of ${who}.`)
             : tx("입력은 올바르지만 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but this Console is read-only and nothing was saved.");
         }
         if (reasonEl) reasonEl.value = "";
         setIamRevokeUserOpen(false);
-        toast(res.data?.persisted ? tx(`${subjectId}의 역할을 회수했습니다.`, `Removed the role of ${subjectId}.`) : tx("읽기 전용이라 역할을 회수하지 않았습니다.", "This Console is read-only, so the role was not removed."));
+        toast(res.data?.persisted ? tx(`${who}의 역할을 회수했습니다.`, `Removed the role of ${who}.`) : tx("읽기 전용이라 역할을 회수하지 않았습니다.", "This Console is read-only, so the role was not removed."));
         if (res.data?.persisted) await hydrateIamPanel();
       } finally {
         if (btn) btn.disabled = false;
@@ -829,7 +810,7 @@
         const subEl = document.getElementById("slIamRevokeUserSubject");
         const badgeEl = document.getElementById("slIamRevokeUserTargetBadge");
         const fb = document.getElementById("slIamRevokeUserFeedback");
-        if (subEl) subEl.value = subId;
+        if (subEl) { subEl.value = disp; subEl.dataset.subject = subId; }
         if (badgeEl) badgeEl.textContent = `${disp} · ${tx(slHumanize.role(role), role)}`;
         if (fb) { fb.classList.remove("sl-hint-err"); fb.textContent = tx("내 소유자 역할과 마지막 소유자는 회수할 수 없습니다. 회수한 기록은 운영 이력에 남습니다.", "Your own Owner role and the last Owner cannot be removed. The change is kept in the audit history."); }
         setIamRevokeUserOpen(true);
@@ -887,15 +868,6 @@
       }
       subEl?.setAttribute("aria-invalid", "false");
       subEl?.classList.remove("sl-input-invalid");
-      if (justification.length < 10) {
-        reasonEl?.setAttribute("aria-invalid", "true");
-        reasonEl?.classList.add("sl-input-invalid");
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("부여 이유를 10자 이상 쓰세요.", "Write a reason of 10 characters or more."); }
-        reasonEl?.focus();
-        return;
-      }
-      reasonEl?.setAttribute("aria-invalid", "false");
-      reasonEl?.classList.remove("sl-input-invalid");
       const origLabel = iamAssignUserBtn.textContent || "역할 할당 저장";
       iamAssignUserBtn.textContent = tx("저장하는 중", "Saving");
       try {
@@ -969,11 +941,6 @@
       if (open) setIamAssignStewardOpen(false);
     }
     document.getElementById("slIamCloseRevokeStewardBtn")?.addEventListener("click", () => setIamRevokeStewardOpen(false));
-    document.getElementById("slIamRevokeStewardReason")?.addEventListener("input", (ev) => {
-      const n = String(ev.target.value || "").trim().length;
-      const cnt = document.getElementById("slIamRevokeStewardReasonChar");
-      if (cnt) cnt.textContent = tx(`${n} / 10자`, `${n} / 10`);
-    });
     document.querySelectorAll("[data-iam-revoke-steward-chip]").forEach((chip) => {
       chip.addEventListener("click", () => {
         const input = document.getElementById("slIamRevokeStewardReason");
@@ -994,11 +961,6 @@
       const reason = (reasonEl?.value || "").trim();
       if (!agent) {
         if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("담당을 해제할 에이전트를 목록에서 먼저 고르세요.", "Choose the agent in the list first."); }
-        return;
-      }
-      if (reason.length < 10) {
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("해제 이유를 10자 이상 쓰세요.", "Write a reason of 10 characters or more."); }
-        reasonEl?.focus();
         return;
       }
       if (btn) btn.disabled = true;
@@ -1076,15 +1038,6 @@
       }
       idEl?.setAttribute("aria-invalid", "false");
       idEl?.classList.remove("sl-input-invalid");
-      if (justification.length < 10) {
-        reasonEl?.setAttribute("aria-invalid", "true");
-        reasonEl?.classList.add("sl-input-invalid");
-        if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = tx("배정 이유를 10자 이상 쓰세요.", "Write a reason of 10 characters or more."); }
-        reasonEl?.focus();
-        return;
-      }
-      reasonEl?.setAttribute("aria-invalid", "false");
-      reasonEl?.classList.remove("sl-input-invalid");
       const origLabel = iamAssignStewardBtn.textContent || "담당자 배정 저장";
       iamAssignStewardBtn.textContent = tx("저장하는 중", "Saving");
       try {
@@ -1135,9 +1088,7 @@
       }
       if (open) {
         const reqEl = document.getElementById("slIamReqRequester");
-        if (reqEl && !reqEl.value.trim() && currentIamActorId && currentIamActorId !== "console-v1-operator") {
-          reqEl.value = currentIamActorId;
-        }
+        if (reqEl && !reqEl.value.trim()) reqEl.value = currentIamActorEmail;
         iamNewReqCard.scrollIntoView?.({ behavior: isReducedMotionActive() ? "auto" : "smooth", block: "nearest" });
       }
     };
@@ -1147,18 +1098,7 @@
     iamCloseNewReqBtn?.addEventListener("click", () => setIamNewReqOpen(false));
 
     const iamReqReasonEl = document.getElementById("slIamReqReason");
-    const iamReqCharEl = document.getElementById("slIamReqChar");
     const iamReqSubmitBtn = document.getElementById("slIamReqSubmitBtn");
-    const syncNewIamReqBtn = () => {
-      const len = (iamReqReasonEl?.value || "").trim().length;
-      const ready = len >= 20;
-      if (iamReqCharEl) {
-        iamReqCharEl.classList.toggle("is-ready", ready);
-        iamReqCharEl.textContent = tx(`${len} / 20자`, `${len} / 20`);
-      }
-      if (iamReqSubmitBtn) iamReqSubmitBtn.disabled = !ready;
-    };
-    iamReqReasonEl?.addEventListener("input", syncNewIamReqBtn);
     iamNewReqCard?.addEventListener("click", (ev) => {
       const chip = ev.target?.closest?.("[data-iam-newreq-chip]");
       if (!chip || !iamReqReasonEl) return;
@@ -1166,14 +1106,13 @@
       iamNewReqCard.querySelectorAll("[data-iam-newreq-chip]").forEach((c) => {
         c.classList.toggle("is-selected", c === chip);
       });
-      syncNewIamReqBtn();
       iamReqReasonEl.focus();
     });
     iamReqSubmitBtn?.addEventListener("click", () => runWithSubmitLock(iamReqSubmitBtn, async () => {
       const reqEl = document.getElementById("slIamReqRequester");
       const tgtEl = document.getElementById("slIamReqTarget");
       const roleEl = document.getElementById("slIamReqRole");
-      const requester = (reqEl?.value || "").trim();
+      const requester = iamRequester();
       const target = (tgtEl?.value || "").trim() || requester;
       const requestedRole = roleEl?.value || "Approver";
       const scopeRes = resolveScopedSelectValue("slIamReqScope", "slIamReqScopeCustom");
@@ -1187,11 +1126,6 @@
       if (!requester) {
         toast(tx("요청하는 사람의 이메일이나 ID를 쓰세요.", "Enter the email or ID of the person who asks."));
         reqEl?.focus();
-        return;
-      }
-      if (reason.length < 20) {
-        toast(tx("요청 이유를 20자 이상 쓰세요.", "Write a reason of 20 characters or more."));
-        iamReqReasonEl?.focus();
         return;
       }
       const origLabel = iamReqSubmitBtn.textContent || "권한 요청 제출";
@@ -1212,7 +1146,6 @@
           if (reqEl) reqEl.value = "";
           if (tgtEl) tgtEl.value = "";
           if (iamReqReasonEl) iamReqReasonEl.value = "";
-          syncNewIamReqBtn();
           setIamNewReqOpen(false);
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();

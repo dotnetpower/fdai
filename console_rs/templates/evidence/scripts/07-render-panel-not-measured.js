@@ -72,15 +72,16 @@
       var fc = item.forensic_crypto || {};
       var modeKo = item.mode_label_ko || hzMode(item.mode || "shadow");
       var rawActor = item.actor || "";
+      var person = evPersonText(item, "actor");
       var resolvedPantheon = resolvePantheonActorMeta(rawActor, item.entry);
       var isGenericActorLabel = !item.actor_label || item.actor_label === "FDAI 시스템" || item.actor_label === "FDAI System";
       var isGenericActorRole = !item.actor_role || item.actor_role === "FDAI 운영 플랫폼" || item.actor_role === "FDAI Operations Platform";
-      var actorDisplay = (resolvedPantheon && isGenericActorRole)
+      var actorDisplay = person ? person : (resolvedPantheon && isGenericActorRole)
         ? resolvedPantheon.role
         : ((item.actor_role && !looksLikeMachineKey(item.actor_role))
           ? item.actor_role
           : hzActor(rawActor || item.actor_label || "FDAI System"));
-      var actorLabel = (resolvedPantheon && isGenericActorLabel)
+      var actorLabel = person ? person : (resolvedPantheon && isGenericActorLabel)
         ? resolvedPantheon.label
         : ((item.actor_label && !looksLikeMachineKey(item.actor_label))
           ? item.actor_label
@@ -164,6 +165,7 @@
         title: title,
         sub: sub,
         actor: hzClean(actorLabel),
+        byPerson: !!person,
         rawActor: rawActor,
         actorRole: hzClean(actorDisplay),
         auditWriter: auditWriterLabel,
@@ -284,16 +286,19 @@
       var cur = auditState.agent || sel.value || "all";
       /* The server lists every writer of the log; the loaded rows alone hold only the latest few. */
       (Array.isArray(actors) ? actors : []).forEach(function (a) {
-        if (a && a.label) knownLiveAuditAgents[hzClean(a.label)] = hzClean(a.role || a.label);
+        var person = evPersonText(a, "actor");
+        if (person) knownLiveAuditAgents[a.actor] = person;
+        else if (a && a.label) knownLiveAuditAgents[hzClean(a.label)] = hzClean(a.role || a.label);
       });
       AUDIT_RECORDS.forEach(function (r) {
-        if (r.actor && !knownLiveAuditAgents[r.actor]) {
+        if (r.byPerson) knownLiveAuditAgents[r.rawActor] = r.actor;
+        else if (r.actor && !knownLiveAuditAgents[r.actor]) {
           knownLiveAuditAgents[r.actor] = r.actorRole || r.actor;
         }
       });
       var opts = [{ value: "all", label: "모든 에이전트" }];
       Object.keys(knownLiveAuditAgents).forEach(function (k) {
-        opts.push({ value: k, label: evAgentText(k) });
+        opts.push({ value: k, label: window.fdaiV1Humanize?.account?.(k) ? knownLiveAuditAgents[k] : evAgentText(k) });
       });
       if (cur !== "all" && !knownLiveAuditAgents[cur]) {
         opts.push({ value: cur, label: cur });
@@ -304,7 +309,7 @@
 
     /** True when the chosen writer has no name the server can filter by. */
     function auditAgentIsLocal() {
-      return !/^[\x20-\x7e]*$/.test(String(auditState.agent || ""));
+      return !/^[A-Za-z0-9._:-]*$/.test(String(auditState.agent || ""));
     }
 
     function auditModeParamValue(label) {
@@ -330,7 +335,7 @@
       add("q", st.q);
       add("category", st.cat);
       // The server knows agents by their ASCII name. Any other writer is filtered on the loaded rows.
-      if (/^[\x20-\x7e]*$/.test(String(st.agent || ""))) add("agent", st.agent);
+      if (/^[A-Za-z0-9._:-]*$/.test(String(st.agent || ""))) add("agent", st.agent);
       add("mode", modeParam);
       add("window", st.win);
       add("severity", st.sev);

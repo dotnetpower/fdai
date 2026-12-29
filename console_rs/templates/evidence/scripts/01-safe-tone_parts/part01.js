@@ -764,6 +764,8 @@
       if (!s) return "FDAI 시스템";
       var low = s.toLowerCase();
       if (LOCAL_ACTOR_KO[low]) return LOCAL_ACTOR_KO[low];
+      var account = window.fdaiV1Humanize?.account?.(s);
+      if (account) return account;
       var pantheon = resolvePantheonActorMeta(s);
       if (pantheon) return pantheon.role;
       var api = hzApi();

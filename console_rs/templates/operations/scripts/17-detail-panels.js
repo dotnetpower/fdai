@@ -716,7 +716,7 @@
           [opsTx("필요한 승인", "Approvals needed"), quorum ? opsTx(`${quorum}명`, `${quorum} ${quorum === 1 ? "person" : "people"}`) + (freezes.length ? opsTx(quorum > 1 ? " (소유자 1명 포함)" : " (소유자)", quorum > 1 ? " (one of them an owner)" : " (an owner)") : "") : "", opsTx("요청에 인원이 없습니다", "The request does not say how many")],
           ...(freezes.length ? [[opsTx("동결 기간", "Freeze"), [names(freezes), freezeEnd ? opsTx(`${formatEventClockWithDate(freezeEnd)}까지`, `until ${formatEventClockWithDate(freezeEnd)}`) : ""].filter(Boolean).join(" · ")]] : []),
           ...(letBy ? [[opsTx("동결 중에 허용한 사람", "Let through the freeze by"), [r.administrator, letBy].filter(Boolean).join(" · ")]] : []),
-          [opsTx("요청한 쪽", "Asked by"), who === "system:control-loop" ? opsTx("자동 정책 점검", "Automatic policy check") : who ? opsTx(hActor(who), opsEnOf(hActor(who))) : "", opsTx("요청에 이름이 없습니다", "The request holds no name")],
+          [opsTx("요청한 쪽", "Asked by"), who === "system:control-loop" ? opsTx("자동 정책 점검", "Automatic policy check") : who ? r.submitter_oid_name || opsTx(hActor(who), opsEnOf(hActor(who))) : "", opsTx("요청에 이름이 없습니다", "The request holds no name")],
           [opsTx("요청 시각", "Requested at"), r.parked_at || r.updated_at ? opsWhen(Date.parse(r.parked_at || r.updated_at) || 0, r.parked_at || r.updated_at) : "", opsTx("시각이 기록되지 않았습니다", "No time was recorded")],
         ],
         refs: [

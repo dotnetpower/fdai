@@ -120,7 +120,7 @@ fn active_endpoints() -> (&'static str, &'static str) {
     cloud_endpoints(std::env::var("AZURE_AUTHORITY_HOST").ok().as_deref())
 }
 
-fn is_uuid(value: &str) -> bool {
+pub(crate) fn is_uuid(value: &str) -> bool {
     value.len() == 36
         && value.bytes().enumerate().all(|(i, b)| match i {
             8 | 13 | 18 | 23 => b == b'-',

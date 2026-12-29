@@ -1433,6 +1433,7 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
             "scope": scope,
             "justification": justification,
             "assigned_by": assigned_by,
+            "assigned_by_name": v.get("assigned_by_name").and_then(Value::as_str).unwrap_or(""),
             "updated_at": ts
         }));
     }
@@ -1461,6 +1462,8 @@ pub async fn fetch_settings_iam(db: &DbHandle) -> Option<Value> {
             "request_id": req_id,
             "requester_subject_id": v.get("requester_subject_id").and_then(Value::as_str).unwrap_or(""),
             "requester_username": v.get("requester_username").and_then(Value::as_str).unwrap_or(""),
+            "requester_name": v.get("requester_name").and_then(Value::as_str).unwrap_or(""),
+            "target_name": v.get("target_name").and_then(Value::as_str).unwrap_or(""),
             "target_subject_id": v.get("target_subject_id").and_then(Value::as_str).unwrap_or(""),
             "target_username": v.get("target_username").and_then(Value::as_str).unwrap_or(""),
             "requested_role": v.get("requested_role").and_then(Value::as_str).unwrap_or("Reader"),
