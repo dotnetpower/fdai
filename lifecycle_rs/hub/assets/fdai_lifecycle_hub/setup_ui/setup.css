@@ -582,6 +582,30 @@ body[data-theme="dark"] .setup-wizard-root button:not(.secondary):not(.quiet):no
 .run-card .run-sub { margin-top: 3px; }
 .run-card .run-address { font-family: var(--setup-mono); font-size: 14px; font-weight: 600; color: var(--setup-text); overflow-wrap: anywhere; }
 .run-code { margin: 8px 0; padding: 10px 12px; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-bg); color: var(--setup-text); font-family: var(--setup-mono); font-size: 12px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; }
+.access-check { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--setup-rule); }
+.access-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.access-head strong { flex: 1 1 220px; min-width: 0; }
+.setup-wizard-root .access-head button { min-height: 36px; padding: 5px 12px; font-size: 13px; }
+.access-head .launch-mark { align-self: center; margin: 0; }
+.access-check[data-state="busy"] .access-head .launch-mark { border-color: var(--setup-accent); background: radial-gradient(circle, var(--setup-accent) 0 4px, transparent 5px); }
+.access-check[data-state="ok"] .access-head .launch-mark, .access-steps li[data-state="ok"] .launch-mark { border-color: var(--setup-success); background: var(--setup-success); color: var(--setup-on-success); }
+.access-check[data-state="ok"] .access-head .launch-mark::before, .access-steps li[data-state="ok"] .launch-mark::before { content: "✓"; }
+.access-check:is([data-state="fail"], [data-state="unknown"]) .access-head .launch-mark, .access-steps li[data-state="fail"] .launch-mark { border-color: var(--setup-warning); color: var(--setup-warning); }
+.access-check:is([data-state="fail"], [data-state="unknown"]) .access-head .launch-mark::before, .access-steps li[data-state="fail"] .launch-mark::before { content: "!"; }
+.access-steps { margin: 12px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.access-steps li { display: grid; grid-template-columns: 20px minmax(90px, 150px) minmax(0, 1fr); gap: 0 10px; align-items: center; padding: 6px 0; }
+.access-steps li + li { border-top: 1px solid var(--setup-rule); }
+.access-steps .launch-mark { margin: 0; align-self: center; }
+.access-steps span:last-child { color: var(--setup-muted); overflow-wrap: anywhere; }
+.access-guides { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.access-guides:not(:empty) { margin-top: 12px; }
+.access-guide { padding: 12px 14px; border: 1px solid var(--setup-rule); border-radius: 8px; background: var(--setup-bg); font-size: 13px; line-height: 1.6; }
+.access-guide h4 { margin: 0; font-size: 14px; }
+.access-guide p { max-width: none; margin: 4px 0 0; color: var(--setup-text); font-size: 13px; }
+.access-guide .run-code { margin: 8px 0 0; background: var(--setup-surface); }
+.access-guide ul { margin: 6px 0 0; padding-left: 18px; }
+#copy-console-access-request { margin-top: 12px; }
+#console-access-more { margin-top: 8px; }
 .launch-ref-body > p { margin: 0 0 10px; max-width: none; font-size: 13px; color: var(--setup-muted); }
 .launch-ref-body > .slot > .run-board { margin-top: 4px; }
 .launch-ref-body .diagnostics-card { margin-top: 14px; }
