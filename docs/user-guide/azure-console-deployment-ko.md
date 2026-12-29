@@ -4,7 +4,6 @@ description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 �
 translation_of: azure-console-deployment.md
 translation_source_sha: 979de82a639de19e1dd9bc40dcdb30d50274a0ac
 translation_revised: 2026-12-30
-translation_revised: 2026-12-30
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
