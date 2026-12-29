@@ -515,6 +515,9 @@ no reason for an undo.
   executor receives the same ones.
 - The executor makes a dry run before a person is asked. It reads the current value and refuses a change that
   doesn't fit. The approval request shows the current and the new value.
+- The same order holds for a change that a person asked for in the chat or from an incident. Var hands it to Thor at
+  once, and the Console offers the approval only after the checks, so one approval is enough. A change that waits
+  for a tested undo says so in the request.
 - The approval counts only for this dry run. If the value changes before the start, or between the last check and the
   write, FDAI changes nothing and asks again with the new values. The answer to the earlier question doesn't count.
 - The executor stores every refusal in its audit table, also when Core never receives the answer.

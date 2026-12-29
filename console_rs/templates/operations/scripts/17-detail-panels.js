@@ -618,14 +618,17 @@
       const ctx = r.approval_context || {};
       const blast = r.blast_radius || {};
       const kindId = opsApprovalKind(r);
-      const kind = OPS_APPROVAL_KINDS[kindId];
+      // A request with a finished dry run changes the resource for sure.
+      const kind = kindId === "asked" && r.checks === "ready" ? { ...OPS_APPROVAL_KINDS.asked, say: OPS_APPROVAL_KINDS.real.say } : OPS_APPROVAL_KINDS[kindId];
+      const checking = cur.pending ? opsChecksNote(r, Date.now()) : null;
       const named = OPS_OTHER_ACTION_NAMES[String(r.action_type || "").toLowerCase()];
       const action = named ? opsTx(...named) : opsTx(cur.action, opsEnOf(cur.action));
       const cluster = blast.cluster ? String(blast.cluster) : "";
       const place = kindId === "rule"
         ? opsRuleText(r.rule_id)
         : String(r.target_resource_ref || "").split("/").pop() || cluster || cur.targetHuman || "-";
-      const type = kindId === "rule" ? opsTx("판단 기준", "Decision rule") : cluster ? opsTx("AKS 클러스터", "AKS cluster") : (r.target_resource_ref ? opsTx(hRes(r.target_resource_ref), opsEnOf(hRes(r.target_resource_ref))) : "");
+      const app = String(r.target_resource_ref || "").match(/\/managedclusters\/([^/]+)\/namespaces\/([^/]+)\/deployments\//i);
+      const type = app ? opsTx(`AKS 앱 · ${app[1]} 클러스터의 ${app[2]} 네임스페이스`, `AKS app · namespace ${app[2]} of cluster ${app[1]}`) : kindId === "rule" ? opsTx("판단 기준", "Decision rule") : cluster ? opsTx("AKS 클러스터", "AKS cluster") : (r.target_resource_ref ? opsTx(hRes(r.target_resource_ref), opsEnOf(hRes(r.target_resource_ref))) : "");
       const status = String(r.status || "").toLowerCase();
       const ready = status === "approved_ready_to_execute";
       const approved = ready || status === "approve" || status === "approved";
@@ -634,7 +637,9 @@
       const because = cur.askedBecause || !cur.agentReason ? "" : opsTx(...cur.agentReason);
       const resources = Array.isArray(ctx.supporting_resources) ? ctx.supporting_resources : [];
       const summary = [
-        cur.pending
+        checking
+          ? opsTx(`${place}에 대한 '${action}' 요청을 확인하고 있습니다.`, `The request to run "${action}" on ${place} is being checked.`)
+          : cur.pending
           ? opsTx(`${place}에 '${action}' 조치를 해도 되는지 결정이 필요합니다.`, `A decision is needed on the action "${action}" for ${place}.`)
           : cur.expired
           ? opsTx(`${place}에 대한 '${action}' 승인 요청이 기한 안에 결정되지 않아 자동으로 거부되었습니다.`, `The request to run "${action}" on ${place} was rejected automatically, because nobody decided in time.`)
@@ -644,7 +649,7 @@
           ? opsTx(`${place}에 대한 '${action}' 요청은 승인이나 거절 없이 종료되었습니다.`, `The request to run "${action}" on ${place} was closed without an approval or a rejection.`)
           : opsTx(`${place}에 대한 '${action}' 요청이 거절되었습니다.`, `The request to run "${action}" on ${place} was rejected.`),
         cur.pending
-          ? opsTx(...kind.say)
+          ? opsTx(...(checking || kind.say))
           : ready
           ? opsTx("아직 실행하지 않았습니다.", "It has not been run yet.")
           : approved
@@ -701,7 +706,7 @@
       const sev = r.severity ? opsTx(hCleanParens(hSev(r.severity)), opsEnOf(hCleanParens(hSev(r.severity)))) : "";
       const who = String(r.submitter_oid || "");
       return {
-        frozen: freezes.length > 0, kindId, kind, action, place, type, summary: summary.filter(Boolean), rule, because, safeguards, choices, steps, resources,
+        frozen: freezes.length > 0, checking: Boolean(checking), kindId, kind, action, place, type, summary: summary.filter(Boolean), rule, because, safeguards, choices, steps, resources,
         severity: sev,
         why: [
           rule ? (cur.askedBecause ? (kindId !== "asked" ? opsTx(`확인된 내용: ${rule}`, `What was found: ${rule}`) : opsTx(`요청한 사람이 적은 이유: ${rule}`, `Reason from the requester: ${rule}`)) : opsTx(`어긋난 기준: ${rule}`, `Rule that is not met: ${rule}`)) : "",

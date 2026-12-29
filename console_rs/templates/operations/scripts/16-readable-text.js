@@ -155,6 +155,26 @@
     function opsPersonReason(context) {
       return context && context.origin === "incident-action-launchpad" ? String(context.reason || "").trim() : "";
     }
+    /**
+     * Why nobody can approve a request of a person yet, as [Korean, English], or null when it is ready.
+     * The Core checks a real change first and then shows the dry run, so one approval is enough. It marks
+     * a new request within seconds, and the page must not offer the approval before that.
+     */
+    function opsChecksNote(raw, nowMs) {
+      const context = (raw && raw.approval_context) || {};
+      if (context.origin !== "incident-action-launchpad" || String((raw && raw.status) || "pending").toLowerCase() !== "pending") return null;
+      const checks = String(raw.checks || "");
+      const isNew = !checks && nowMs - Date.parse(String(raw.parked_at || "")) < 60000;
+      if (checks !== "running" && !isNew) return null;
+      const why = {
+        undo_not_tested: ["이 앱이나 리소스에서 되돌리기가 되는지 먼저 시험해야 합니다. 대상(앱이면 그 클러스터)에 fdai-drill=allowed 태그가 있으면 FDAI가 시험을 제안합니다.", "The undo has to be tested on this app or resource first. FDAI proposes the test when the target, or the cluster of the app, has the tag fdai-drill=allowed."],
+        executor_not_available: ["조치를 실행하는 서비스에 연결되면 이어서 확인합니다.", "The check goes on when the service that carries out actions can be reached."],
+        the_executor_needs_an_update: ["조치를 실행하는 서비스를 업데이트하면 이어서 확인합니다.", "The check goes on after an update of the service that carries out actions."],
+      }[String(raw.checks_wait_for || "")];
+      return why
+        ? [`승인하기 전의 확인이 끝나지 않았습니다. ${why[0]}`, `A check before the approval is not done yet. ${why[1]}`]
+        : ["안전장치를 확인하고 미리 실행해 보는 중입니다. 끝나면 결과를 보고 한 번만 승인하면 됩니다.", "FDAI checks the safeguards and makes a dry run. After that you see the result and approve once."];
+    }
     /** Why a request still waits although somebody decided, as [Korean, English]. The Core writes the note. */
     function opsStillOpenNote(context) {
       const note = String((context && context.note) || "").trim();
@@ -164,6 +184,9 @@
       }
       if (note.startsWith("Another person must approve too")) {
         return ["이미 승인한 사람이 다시 승인했습니다. 다른 사람의 승인이 더 필요합니다.", "The same person approved twice. Another person must approve too."];
+      }
+      if (note.startsWith("The checks before the approval")) {
+        return ["확인이 끝나기 전에 승인해서 그 승인은 인정되지 않았습니다. 결과를 본 뒤 다시 결정하세요.", "The approval came before the checks were done, so it does not count. Decide again after you see the result."];
       }
       if (note.startsWith("A freeze period is active")) {
         return ["승인이 있었지만 동결 기간이라 소유자의 승인이 더 필요합니다.", "Somebody approved it, but a freeze is active, so an owner must approve too."];
@@ -182,6 +205,12 @@
       if (status === 409) return ["이 요청에는 이미 다른 결정이 기록되어 있습니다. 화면을 새로 고쳐 확인하세요.", "Another decision is already recorded for this request. Refresh the page to see it."];
       if (status === 429) return ["요청이 많아 결정을 기록하지 못했습니다. 잠시 뒤에 다시 시도하세요.", "The decision was not recorded, because there are too many requests. Try again in a moment."];
       return ["운영 제어 서비스에 연결하지 못해 결정이 기록되지 않았습니다. 서비스를 연결한 뒤 다시 시도하세요.", "The decision was not recorded, because the operator service cannot be reached. Connect it and try again."];
+    }
+    /** A change that the Core describes as "subject from A to B", as [Korean, English]. */
+    function opsChangeText(subject, from, to) {
+      if (to === "restarted") return ["실행 중인 복제본을 새것으로 바꿈", "the running replicas are replaced by new ones"];
+      const name = { "instance count": "인스턴스 수", "replica count": "복제본 수", "power state": "전원 상태", "running replicas": "실행 중인 복제본", publicNetworkAccess: "공용 네트워크 접근", zones: "가용성 영역", "virtual machine": "가상 머신", "web app": "웹 앱" }[subject] || subject;
+      return [`${name}: ${from === "nothing" ? "없음" : from} → ${to === "nothing" ? "없음" : to}`, `${subject}: ${from} → ${to}`];
     }
     /**
      * What an agent wrote into an approval request, as [Korean, English]: why it asks, and what the
@@ -202,12 +231,8 @@
       const hit = known.map(([form, ko]) => [reason.match(form), ko]).find(([m]) => m);
       const parts = [];
       const summary = String((context && context.summary) || "");
-      const change = summary.match(/ Changes (.+?) from (.+?) to (.+?)\.(?= |$)/);
-      if (change) {
-        const subject = change[1] === "instance count" ? "인스턴스 수" : change[1];
-        const from = change[2] === "nothing" ? "없음" : change[2];
-        parts.push([`${subject}: ${from} → ${change[3]}`, `${change[1]}: ${change[2]} → ${change[3]}`]);
-      }
+      const change = summary.match(/ Changes (.+?) from (.+?) to (.+?)\.(?= |$)/) || summary.match(/ The dry run shows: (.+?) from (.+?) to (.+?)\.(?= |$)/);
+      if (change) parts.push(opsChangeText(change[1], change[2], change[3]));
       const cost = summary.match(/ Costs about (\d+) USD (more|less) each month at list price\./);
       if (cost) {
         parts.push([`정가 기준 월 약 ${cost[1]} USD ${cost[2] === "more" ? "증가" : "감소"}`, `about ${cost[1]} USD ${cost[2]} each month at list price`]);
@@ -328,7 +353,6 @@
         rest = rest.replace(m[0], " ");
         if (ko) said.push([ko(m), m[0].trim()]);
       };
-      const none = (v) => (v === "nothing" ? "없음" : v);
       // The kind of the request says these already.
       take(/ Shadow mode:[^.]*\./);
       take(/ A drill: [^.]*\./);
@@ -344,7 +368,7 @@
       take(/ Activates what the agents learned from closed cases\./, () => "FDAI가 지난 처리에서 배운 기준을 적용합니다.");
       take(/ Runs (.+?) once\. Nothing can undo what a task did\./, (m) => `${m[1]} 작업을 한 번 실행합니다. 작업이 한 일은 되돌릴 수 없습니다.`);
       take(/ Changes ([^.]+)\./, (m) => `바뀌는 항목: ${m[1]}`);
-      take(/ The dry run shows: (.+?) from (.+?) to (.+?)\.(?= |$)/, (m) => `미리 실행해 본 결과: ${m[1]} ${none(m[2])} → ${none(m[3])}`);
+      take(/ The dry run shows: (.+?) from (.+?) to (.+?)\.(?= |$)/, (m) => `미리 실행해 본 결과: ${opsChangeText(m[1], m[2], m[3])[0]}`);
       take(/ Nobody has seen the undo of this kind of change work yet\. Your approval accepts that, and this run is the test\./,
         () => "이런 변경을 되돌려 본 적이 아직 없습니다. 승인하면 이번 실행이 첫 시험이 됩니다.");
       take(/ FDAI asks again, because the resource or what depends on it changed after the last approval\./,

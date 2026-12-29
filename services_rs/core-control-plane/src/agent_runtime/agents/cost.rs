@@ -97,6 +97,8 @@ pub(super) fn describe_change(subject: &str, from: &Value, to: &Value) -> String
     let plain = |value: &Value| match value {
         Value::Null => String::from("nothing"),
         Value::String(text) => text.clone(),
+        // The value of an app in a cluster also says whether an autoscaler decides.
+        Value::Object(app) if app.contains_key("replicas") => app["replicas"].to_string(),
         other => other.to_string(),
     };
     format!("{subject} from {} to {}", plain(from), plain(to))

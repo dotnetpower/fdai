@@ -725,8 +725,6 @@ agent_tests! {
         lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
             "value_before": "running_since_before_the_request", "value_after": "restarted"}));
         lab.ask_and_approve("ask-1", RESTART, json!({})).await;
-        assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "awaiting_approval", "now with its dry run");
-        lab.decide_all("approve").await;
         assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "executed", "nobody could look into the cluster");
         // 2026-12-29T05:00:00Z, the time of the request.
         let asked = 1_798_520_400_i64;
@@ -736,6 +734,86 @@ agent_tests! {
         lab.settle().await;
         assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "succeeded");
         assert_eq!(lab.executor.called("/rollback"), 0);
+    }
+
+    a_request_is_checked_before_the_question_so_one_approval_is_enough(lab) {
+        let ask = |id: &str, tag: &str| (format!("hil_park:{id}"), json!({
+            "approval_id": id, "status": "pending", "submitter_oid": "person-9", "correlation_id": id,
+            "action_type": ACTION, "severity": "medium", "parked_at": "2026-12-29T05:00:00Z",
+            "action": {"target_resource_ref": format!("vm-{id}"),
+                "parameters": {"tag_name": "environment", "tag_value": tag}},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked", "title": "T"},
+        }));
+        let db = &lab.db;
+        let field = |id: &'static str, path: &'static str| async move {
+            db.scalar(&format!("SELECT COALESCE(value #>> '{{{path}}}', '') FROM state_kv \
+                WHERE key = 'hil_park:{id}'")).await
+        };
+        lab.enforce().await;
+        for id in ["1", "2", "3", "4"] {
+            lab.resource(&format!("vm-{id}")).await;
+        }
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": null, "value_after": "test"}));
+
+        // The same request now carries the dry run, and still knows who asked and why.
+        let (key, value) = ask("1", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(field("1", "checks").await, "ready");
+        assert!(field("1", "approval_context,summary").await.contains("The dry run shows"));
+        assert_eq!(field("1", "approval_context,reason").await, "asked");
+        assert_eq!(field("1", "submitter_oid").await, "person-9");
+        assert_eq!(field("1", "action,parameters,tag_value").await, "test");
+        assert_eq!(lab.questions().await, [["1", "vm-1"]], "no second question");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        // Who asked still cannot approve it, and one other person is enough.
+        lab.decide("1", "person-9", "approve").await;
+        assert_eq!(lab.executor.called("/execute"), 0);
+        lab.decide("1", "person-1", "approve").await;
+        assert_eq!(lab.run_state("vm-1").await, "executed");
+        assert_eq!(lab.executor.called("/execute"), 1);
+        assert_eq!(field("1", "status").await, "approved");
+
+        // While the checks wait, an approval does not count, and a rejection ends the request.
+        *lab.executor.dry_run.lock().expect("dry run") = Some(json!({"passed": true,
+            "simulated": true, "dry_run_id": "dry-1", "dry_run_digest": "digest",
+            "expected_change": {"would_change": true, "value_after": "test"}}));
+        let (key, value) = ask("2", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-2").await, "held");
+        assert_eq!(field("2", "checks_wait_for").await, "the_executor_needs_an_update");
+        lab.decide("2", "person-1", "approve").await;
+        assert_eq!(lab.run_state("vm-2").await, "held");
+        assert_eq!(field("2", "status").await, "pending");
+        assert!(field("2", "approval_context,note").await.contains("not done yet"));
+        lab.decide("2", "person-1", "reject").await;
+        assert_eq!(lab.run_state("vm-2").await, "rejected");
+        assert_eq!(field("2", "status").await, "rejected");
+
+        // A change that the dry run refuses closes without a question.
+        *lab.executor.dry_run.lock().expect("dry run") =
+            Some(json!({"passed": false, "error": "target_not_found"}));
+        let (key, value) = ask("3", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-3").await, "failed");
+        assert_eq!(field("3", "status").await, "cancelled");
+        assert_eq!(lab.executor.called("/execute"), 1);
+
+        // Without any answer the request ends in time, also while the checks still wait.
+        *lab.executor.dry_run.lock().expect("dry run") = Some(json!({"passed": true,
+            "simulated": true, "expected_change": {"would_change": true, "value_after": "test"}}));
+        let (key, mut value) = ask("4", "test");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        value["checks"] = json!("running");
+        value["approval_context"]["expires_at"] = json!("2026-01-01T00:00:00Z");
+        lab.setting(&key, &value).await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-4").await, "expired");
+        assert_eq!(field("4", "status").await, "expired");
     }
 
     a_replica_change_in_a_cluster_waits_for_an_undo_that_worked_on_the_same_app(lab) {

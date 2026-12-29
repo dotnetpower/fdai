@@ -234,6 +234,8 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                 "category": str_field(&parsed, &["category"]),
                 "severity": str_field(&parsed, &["severity"]),
                 "status": status,
+                "checks": str_field(&parsed, &["checks"]),
+                "checks_wait_for": str_field(&parsed, &["checks_wait_for"]),
                 "expired": !is_terminal && is_expired_row,
                 "action_type": str_field(&parsed, &["action_type"]),
                 "mode": str_field(&parsed, &["action", "mode"]),

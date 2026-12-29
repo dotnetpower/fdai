@@ -239,8 +239,10 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
 fn fate(status: &str, decision: &str, decided_by: &str, run: &str) -> String {
     let known = match run {
         "" => "",
-        "planned" | "awaiting_approval" => "waits: after the dry run a person has to approve it again. Nothing was changed yet",
+        "planned" => "FDAI checks the change and its dry run before anybody has to decide. Nothing was changed yet",
+        "awaiting_approval" => "checked with a dry run, and waits for a person to approve it. Nothing was changed yet",
         "recommended" => "left as a recommendation, because nobody can approve in this edition. Nothing was changed",
+        "held" | "queued" if status == "pending" => "waits, because a check before the approval is not done yet. Nothing was changed yet",
         "held" | "queued" => "approved, and waits for its turn. Nothing was changed yet",
         "executing" => "Azure works on it now",
         "executed" => "carried out, and FDAI still checks the effect",
@@ -305,7 +307,7 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         "SELECT to_char(park.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(park.value->>'action_type', ''), \
          COALESCE(park.value->'action'->>'target_resource_ref', ''), COALESCE(park.value->>'submitter_oid', ''), \
          COALESCE(park.value->>'status', ''), COALESCE(said.value->>'decision', ''), COALESCE(said.value->>'actor', ''), \
-         COALESCE(run.value->>'state', ''), COALESCE(run.value->>'reason', ''), \
+         COALESCE(run.value->>'state', ''), COALESCE(CASE WHEN run.value->>'state' = 'held' THEN run.value->>'hold_reason' ELSE run.value->>'reason' END, ''), \
          COALESCE(to_char(run.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
          COALESCE(to_char(said.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
          COALESCE(said.value->>'own_request', '') \

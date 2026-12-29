@@ -264,6 +264,19 @@
           : opsTx("관리자가 Entra에서 승인자나 소유자 역할을 준 뒤 다시 로그인하세요.", "Ask an administrator to give you the Approver or Owner role in Entra, then sign in again."), " ", link);
     }
 
+    /** Reads the request again until its checks are done, as long as the drawer shows it, and then offers the approval. */
+    function hilWatchChecks(cur, form, tries = 0) {
+      window.setTimeout(async () => {
+        if (!form.isConnected || tries > 40) return;
+        if (!document.hidden && !form.contains(document.activeElement)) {
+          await probeActivePanelApi("hil-queue", { force: true, fresh: true });
+          const now = HIL_ITEMS.find((it) => it.id === cur.id);
+          if (form.isConnected && now && !now.view.checking) return openHilItem(now, true);
+        }
+        hilWatchChecks(cur, form, tries + 1);
+      }, tries < 10 ? 3000 : 15000);
+    }
+
     /** The decision, kept in sight at the bottom of the drawer. The reason is optional. Nothing is sent before a second confirmation. */
     function hilDecisionForm(cur) {
       const v = cur.view;
@@ -278,13 +291,14 @@
       const rejectBtn = domEl("button", { type: "button", className: "cs-btn", id: "hilRejectBtn", attrs: { "data-action-surface": "modal", "data-action-risk": "write" } });
       if (noRole) [approveBtn, rejectBtn].forEach((btn) => btn.setAttribute("aria-describedby", "hilNoRole"));
       const form = domEl("form", { className: "hil-form", id: "hilDecisionSection", attrs: { "aria-label": opsTx("결정", "Decision") }, on: { submit: (ev) => ev.preventDefault() } },
-        noRole || (missing.length && !practice ? domEl("p", { className: "hil-warn", text: opsTx(`기록되지 않은 안전장치가 있습니다: ${missing.join(", ")}. 먼저 확인하세요.`, `Some safeguards are not recorded: ${missing.join(", ")}. Check them first.`) }) : null),
+        noRole || (v.checking ? null : missing.length && !practice ? domEl("p", { className: "hil-warn", text: opsTx(`기록되지 않은 안전장치가 있습니다: ${missing.join(", ")}. 먼저 확인하세요.`, `Some safeguards are not recorded: ${missing.join(", ")}. Check them first.`) }) : null),
         v.frozen && !noRole ? domEl("p", { className: "hil-warn", text: opsTx("동결 기간입니다. 소유자가 승인하면 지금 실행되고, 승인한 사람이 기록에 남습니다. 급하지 않으면 동결이 끝난 뒤 결정하세요.", "A freeze is active. If an owner approves, it runs now and the record names that person. If it can wait, decide after the freeze.") }) : null,
         domEl("div", { className: "hil-form-row" }, noRole ? null : input, rejectBtn, approveBtn)
       );
       let hilDecisionInFlight = false;
       const paint = (busyKind = "") => {
-        approveBtn.disabled = rejectBtn.disabled = Boolean(busyKind || noRole);
+        rejectBtn.disabled = Boolean(busyKind || noRole);
+        approveBtn.disabled = rejectBtn.disabled || v.checking;
         approveBtn.textContent = busyKind === "approve" ? opsTx("승인 기록 중", "Recording") : practice ? opsTx("승인 (연습)", "Approve (practice)") : opsTx("승인", "Approve");
         rejectBtn.textContent = busyKind === "reject" ? opsTx("거절 기록 중", "Recording") : opsTx("거절", "Reject");
       };
@@ -332,6 +346,7 @@
           paint();
         }
       };
+      if (v.checking) hilWatchChecks(cur, form);
       approveBtn.addEventListener("click", () => recordDecision("approve"));
       rejectBtn.addEventListener("click", () => recordDecision("reject"));
       paint();
@@ -392,7 +407,8 @@
         ].filter(Boolean),
         foot: waiting ? hilDecisionForm(cur) : null,
         next: {
-          text: waiting ? opsTx("바뀌는 내용과 안전장치를 확인한 뒤 아래에서 승인하거나 거절하세요.", "Check the change and the safeguards, then approve or reject it below.")
+          text: waiting && v.checking ? opsTx("확인이 끝날 때까지 기다리세요. 이 화면이 스스로 바뀝니다.", "Wait until the checks are done. This page updates itself.")
+            : waiting ? opsTx("바뀌는 내용과 안전장치를 확인한 뒤 아래에서 승인하거나 거절하세요.", "Check the change and the safeguards, then approve or reject it below.")
             : v.steps.length ? "" : opsTx("할 일은 없습니다.", "Nothing needs to be done."),
           steps: hilDecisions[cur.id] ? [] : v.steps,
           links: [
