@@ -155,13 +155,13 @@ export function StageList({ job, now, locale }: { job: AzureDirectUpdateJob; now
       {stageRows(job, now).map((row, index) => (
         <li key={row.id} class={`is-${row.state}`}>
           <span class="lu-stage-mark" aria-hidden="true">
-            {row.state === "done" ? "✓" : row.state === "failed" ? "✕" : row.state === "now" ? <span class="lc-pick-spinner" /> : index + 1}
+            {row.skipped ? "–" : row.state === "done" ? "✓" : row.state === "failed" ? "✕" : row.state === "now" ? <span class="lc-pick-spinner" /> : index + 1}
           </span>
           <span>
             {tr(locale, row.en, row.ko)}
             {row.state === "failed" && <span class="sr-only"> ({tr(locale, "failed", "실패")})</span>}
           </span>
-          <span class="lu-stage-time">{row.seconds !== null ? durationText(row.seconds, locale) : ""}</span>
+          <span class="lu-stage-time">{row.skipped ? tr(locale, "Skipped", "건너뜀") : row.seconds !== null ? durationText(row.seconds, locale) : ""}</span>
         </li>
       ))}
     </ol>

@@ -39,6 +39,14 @@ describe("stages of an update", () => {
     expect(currentStage(stageRows(job({ stage: "something-new" }), T0)).id).toBe("inspect");
   });
 
+  it("does not call a stage done that the run left out", () => {
+    const rows = stageRows(job({ stage_log: [
+      { id: "database", state: "skipped", started_at: at(0), finished_at: at(0) },
+      { id: "rollout", state: "running", started_at: at(0) },
+    ] }), T0 + 2_000);
+    expect(rows.filter((row) => row.skipped).map((row) => row.id)).toEqual(["database"]);
+  });
+
   it("marks the stage that failed", () => {
     const rows = stageRows(job({ phase: "failed", stage_log: [{ id: "images", state: "failed", started_at: at(0), finished_at: at(4) }] }), T0 + 99_000);
     expect(currentStage(rows)).toMatchObject({ id: "images", state: "failed", seconds: 4 });

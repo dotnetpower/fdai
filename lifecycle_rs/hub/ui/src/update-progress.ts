@@ -36,6 +36,8 @@ export interface StageRow extends StageInfo {
   state: StageState;
   startedAt: number | null;
   seconds: number | null;
+  /** The run passed this stage without doing it, such as the database when its change is left out. */
+  skipped: boolean;
 }
 
 function time(value: string | null | undefined): number | null {
@@ -61,12 +63,13 @@ export function stageRows(job: AzureDirectUpdateJob, now: number): StageRow[] {
     const finishedAt = time(entry?.finished_at);
     let state: StageState = index < at ? "done" : "wait";
     if (job.phase === "ready") state = "done";
-    else if (index === at) state = job.phase === "running" ? (entry?.state === "done" ? "done" : "now") : "failed";
+    else if (index === at) state = job.phase === "running" ? (entry?.state === "done" || entry?.state === "skipped" ? "done" : "now") : "failed";
     const end = finishedAt ?? (state === "now" ? now : null);
     return {
       ...stage,
       state,
       startedAt,
+      skipped: entry?.state === "skipped",
       seconds: startedAt !== null && end !== null ? Math.max(0, Math.round((end - startedAt) / 1000)) : null,
     };
   });

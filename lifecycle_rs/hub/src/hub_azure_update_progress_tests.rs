@@ -112,3 +112,11 @@ fn the_plan_keeps_versions_and_every_workload_in_its_own_row() {
     ]);
     assert_eq!(j.plan_items[0].target_image, "reg/core@sha256:1");
 }
+
+#[test]
+fn a_database_that_stays_as_it_is_is_not_called_changed() {
+    let mut j = job();
+    feed(&mut j, &["FDAI_STAGE_START=database", "[update-console-azure] Skipping DB migrations (--skip-migrations).", "FDAI_STAGE_DONE=database", "FDAI_STAGE_START=rollout"]);
+    let stages: Vec<_> = j.stage_log.iter().map(|s| (s.id.as_str(), s.state.as_str())).collect();
+    assert_eq!(stages, [("database", "skipped"), ("rollout", "running")]);
+}

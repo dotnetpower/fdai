@@ -14,7 +14,7 @@ const MAX_ROLLOUTS: usize = 64;
 pub struct AzureUpdateStage {
     /// `inspect`, `release`, `plan`, `images`, `database`, `rollout`, `settings` or `verify`.
     pub id: String,
-    /// `running`, `done` or `failed`.
+    /// `running`, `done`, `skipped` or `failed`.
     pub state: String,
     pub started_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -108,11 +108,13 @@ fn end_restoring(job: &mut AzureDirectUpdateJob, state: &str, now: &str) {
     }
 }
 
-/// Reads a line for a person that tells what happened to one application.
+/// Reads a line for a person that tells what happened to one application, or that the database stays as it is.
 pub fn apply_rollout_line(job: &mut AzureDirectUpdateJob, line: &str, now: &str) {
     let line = line.trim();
     let text = line.strip_prefix("[update-console-azure] ").unwrap_or(line);
-    if let Some((component, workload, _)) = named_workload(text, "Rolling out ") {
+    if text.starts_with("Skipping DB migrations") && job.stage_log.last().is_some_and(|s| s.id == "database") {
+        close_running_stage(job, "skipped", now);
+    } else if let Some((component, workload, _)) = named_workload(text, "Rolling out ") {
         set_rollout(job, component, workload, "rolling", now);
     } else if let Some((component, workload, _)) =
         named_workload(text, "Verified ").filter(|(_, _, rest)| rest.starts_with(" on "))
