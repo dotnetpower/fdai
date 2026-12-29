@@ -2136,7 +2136,7 @@ test("abbreviations in the naming card produce an organization's names without m
   await page.locator("#naming-disclosure > summary").click();
   const name = (key: string) => page.locator(`#naming-preview-body input[data-resource-key="${key}"]`);
   for (const [key, value] of [
-    ["subnet_aca", "acme-fdai-sbn-app-pri"], ["subnet_pe", "acme-fdai-sbn-pe-pri"], ["pe_acr", "acme-fdai-pe-acr"], ["pe_key_vault", "acme-fdai-pe-kv"],
+    ["subnet_aca", "acme-fdai-sbn-app-pri"], ["subnet_pe", "acme-fdai-sbn-pe-pri"], ["subnet_probe", "acme-fdai-sbn-probe-pri"], ["pe_acr", "acme-fdai-pe-acr"], ["pe_key_vault", "acme-fdai-pe-kv"],
     ["pe_file", "acme-fdai-pe-file"], ["pe_acr_psc", "acme-fdai-ps-acr"], ["pe_key_vault_psc", "acme-fdai-ps-kv"], ["pe_file_psc", "acme-fdai-ps-file"],
     ["storage_account", "acmefdaisa"],
   ]) await expect(name(key)).toHaveValue(value);

@@ -65,8 +65,15 @@ COPY tools_rs/fdai-xtask/Cargo.toml tools_rs/fdai-xtask/Cargo.toml
 COPY console_rs/Cargo.toml console_rs/Cargo.toml
 # Pre-compile all external crates into a BuildKit-cacheable layer (invalidated only when
 # Cargo.toml / Cargo.lock changes) so ephemeral CI VMs reuse compiled crates.io deps.
+# The shared compile cache fills this layer after a dependency change; without it, Cargo compiles.
+ARG SCCACHE_AZURE_STORAGE_ACCOUNT=""
+ARG SCCACHE_AZURE_BLOB_CONTAINER="sccache"
+ARG SCCACHE_AZURE_KEY_PREFIX="docker-distroless-musl"
+ARG AZURE_TENANT_ID=""
+ARG AZURE_CLIENT_ID=""
 RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
     --mount=type=cache,id=fdai-cargo-git,target=/usr/local/cargo/git \
+    --mount=type=secret,id=azure_federated_token,target=/run/secrets/azure_federated_token,required=false \
     set -eu; \
     for manifest in */Cargo.toml */*/Cargo.toml */*/*/Cargo.toml; do \
       [ -f "$manifest" ] || continue; \
@@ -87,6 +94,26 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
       console_rs; do \
       printf 'fn main() {}\n' > "$bin_dir/src/main.rs"; \
     done; \
+    if [ -n "${SCCACHE_AZURE_STORAGE_ACCOUNT}" ] && [ -s /run/secrets/azure_federated_token ]; then \
+      if SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+         SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+         SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+         AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+         AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+         AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token \
+         /usr/local/bin/sccache --start-server >/dev/null 2>&1; then \
+        export RUSTC_WRAPPER=/usr/local/bin/sccache \
+               CARGO_INCREMENTAL=0 \
+               SCCACHE_AZURE_STORAGE_ACCOUNT="${SCCACHE_AZURE_STORAGE_ACCOUNT}" \
+               SCCACHE_AZURE_BLOB_CONTAINER="${SCCACHE_AZURE_BLOB_CONTAINER}" \
+               SCCACHE_AZURE_KEY_PREFIX="${SCCACHE_AZURE_KEY_PREFIX}" \
+               AZURE_TENANT_ID="${AZURE_TENANT_ID}" \
+               AZURE_CLIENT_ID="${AZURE_CLIENT_ID}" \
+               AZURE_FEDERATED_TOKEN_FILE=/run/secrets/azure_federated_token; \
+      else \
+        echo "NOTICE: Azure Blob sccache (${SCCACHE_AZURE_STORAGE_ACCOUNT}) unreachable; continuing without sccache" >&2; \
+      fi; \
+    fi; \
     cargo build --release --locked --target x86_64-unknown-linux-musl \
       -p fdai-operator-service --bin fdai-operator-service \
       -p fdai-document-ingestion-api --bin fdai-document-ingestion-api \
@@ -95,6 +122,7 @@ RUN --mount=type=cache,id=fdai-cargo-registry,target=/usr/local/cargo/registry \
       -p fdai-core-control-plane --bin fdai-core-control-plane \
       -p fdai-system-knowledge-service --bin fdai-system-knowledge-service \
       -p fdai-console-v1 --bin fdai-console-v1; \
+    if [ -n "${RUSTC_WRAPPER:-}" ]; then /usr/local/bin/sccache --show-stats || true; fi; \
     rm -rf \
       target/x86_64-unknown-linux-musl/release/.fingerprint/fdai-* \
       target/x86_64-unknown-linux-musl/release/deps/libfdai_* \

@@ -8,7 +8,7 @@
       return "var(--cs-text-soft, #64748b)";
     }
 
-    function handleReportChartBarActivate(rawLabel, isScopeBar) {
+    function handleReportChartBarActivate(rawLabel, isScopeBar, trigger) {
       if (!rawLabel) return;
       if (isScopeBar) {
         var scopeSel = document.getElementById("evRepScope");
@@ -25,22 +25,7 @@
           return;
         }
       }
-      var allRows = document.querySelectorAll("#evRepDecisions tr, #evRepTable tr");
-      var matched = null;
-      var kw = String(rawLabel).split(/\s+/)[0] || "";
-      allRows.forEach(function (tr) {
-        tr.classList.remove("ev-rep-row-focus");
-        if (!matched && kw && (tr.textContent || "").indexOf(kw) !== -1) {
-          matched = tr;
-        }
-      });
-      if (matched) {
-        matched.classList.add("ev-rep-row-focus");
-        matched.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
-        showToast("'" + rawLabel + "' 관련 세부 근거 항목을 강조했습니다.");
-      } else {
-        showToast("'" + rawLabel + "' 실측 수치를 확인했습니다.");
-      }
+      rpOpenNumber(rawLabel, trigger);
     }
 
     function buildHorizontalBarChartCard(title, subtitle, items, defaultTone, isScopeBar) {
@@ -99,9 +84,9 @@
           "data-ut-title": rawLabel,
           "data-ut-val": valTxt,
           "data-ut-body": isNull ? (title + ": 데이터 미수집 (0으로 표시하지 않음)") : (title + " · " + subtitle),
-          "data-ut-meta": isScopeBar ? "클릭하여 해당 리소스 그룹으로 보고서 범위 필터링" : "클릭하여 하단 세부 점검 항목 강조",
+          "data-ut-meta": isScopeBar ? "클릭하면 이 리소스 그룹만 봅니다" : "클릭하면 자세히 봅니다",
           "data-ut-tone": isNull ? "neutral" : barTone,
-          onClick: function () { handleReportChartBarActivate(rawLabel, !!isScopeBar); }
+          onClick: function (ev) { handleReportChartBarActivate(rawLabel, !!isScopeBar, ev.currentTarget); }
         }, [
           mk("div", { className: "ev-hbar-head" }, [
             mk("span", { className: "ev-hbar-label" }, [
@@ -280,33 +265,14 @@
       return out.length ? out : [document.createTextNode(s)];
     }
 
-    function clearReportPreview(titleText, subText, badgeText) {
+    function clearReportPreview(titleText, subText) {
       document.getElementById("evRepTitle").textContent = titleText || "선택된 보고서 없음";
       document.getElementById("evRepSub").textContent = subText || "표시할 운영 보고서가 없습니다.";
-      setBadge(document.getElementById("evRepAvailBadge"), "neutral", badgeText || "수집된 데이터 없음");
-      setBadge(document.getElementById("evRepAvailBadgeFallback"), "neutral", badgeText || "수집된 데이터 없음");
-      ["evRepExecBriefCard", "evRepScorecardsCard", "evRepDecisionsCard", "evRepChartsCard", "evRepBlindSpotsCard"].forEach(function (id) {
-        var card = document.getElementById(id);
-        if (card) card.hidden = true;
+      document.getElementById("evRepAvailBadge").hidden = true;
+      ["evRepExecBriefCard", "evRepScorecardsCard", "evRepDecisionsCard", "evRepChartsCard", "evRepBlindSpotsCard", "evRepMetricsCard", "evRepRowsCard", "evRepTechDetails"].forEach(function (id) {
+        document.getElementById(id).hidden = true;
       });
-      var metricsCard = document.getElementById("evRepMetricsCard");
-      if (metricsCard) metricsCard.hidden = false;
-      var fb = document.getElementById("evRepAvailBadgeFallback");
-      if (fb) fb.hidden = false;
-      document.getElementById("evRepMetrics").replaceChildren(
-        mk("div", { className: "ev-report-kpi is-unavailable" }, [
-          mk("span", { text: "실측 상태" }),
-          mk("strong", { text: badgeText || "수집된 데이터 없음" }),
-          mk("span", { text: subText || "수집된 운영 보고서 데이터가 없습니다." })
-        ])
-      );
-      document.getElementById("evRepTable").replaceChildren(
-        mk("tr", null, [mk("td", { colspan: "4", className: "cell-muted", text: "표시할 검증 항목이 없습니다." })])
-      );
-      document.getElementById("evRepHashVal").textContent = "-";
-      document.getElementById("evRepProvKind").textContent = "-";
-      document.getElementById("evRepSourceCount").textContent = "0개 출처";
-      document.getElementById("evRepSources").replaceChildren();
+      setReportPdfButtonsDisabled(true);
     }
 
     function updateReportLastGeneratedBadge(isoRaw) {
@@ -330,416 +296,195 @@
 
     function renderReports() {
       var listEl = document.getElementById("evRepList");
-      var libTitle = document.getElementById("evRepLibTitle");
-      if (livePanelStatus.reports === "loading") {
-        setPanelBusy("reports", true);
-        if (libTitle) libTitle.textContent = "보고서 라이브러리 (불러오는 중...)";
-        listEl.replaceChildren(mk("div", { className: "ev-empty-box" }, [mk("span", { text: "실시간 운영 보고서를 불러오는 중입니다..." })]));
-        clearReportPreview("운영 보고서 불러오는 중...", "실측 원장 및 온톨로지 투영을 집계하고 있습니다.", "실측 조회 중");
-        return;
-      }
-      setPanelBusy("reports", false);
-      if (livePanelStatus.reports === "not-measured") {
-        var rTxt = livePanelReason.reports || "실시간 원천에 연결되지 않았습니다.";
-        if (libTitle) libTitle.textContent = "보고서 라이브러리 (미측정)";
-        listEl.replaceChildren(
-          makeEmptyStateCard({
-            title: "실시간 운영 보고서 미연결",
-            badge: "미측정",
-            badgeTone: "neutral",
-            desc: "현재 백엔드 응답을 확인할 수 없습니다. (" + rTxt + ")",
-            actions: [
-              { label: "다시 시도", accent: true, onClick: function () { hydrateEvidencePanel("reports"); } }
-            ]
-          })
-        );
-        clearReportPreview("운영 보고서 미측정", rTxt, "미측정");
+      var countEl = document.getElementById("evRepCount");
+      var clearBtn = document.getElementById("evRepSearchClear");
+      var state = livePanelStatus.reports;
+      setPanelBusy("reports", state === "loading");
+      if (state === "loading" || state === "not-measured") {
+        clearBtn.hidden = true;
+        countEl.textContent = "";
+        if (state === "loading") {
+          listEl.replaceChildren(window.FdaiParts.loading(5));
+          clearReportPreview("운영 보고서 불러오는 중...", "");
+        } else {
+          listEl.replaceChildren(window.FdaiParts.state("unavailable", {
+            title: gcTx("보고서를 읽지 못했습니다", "The reports could not be read"),
+            text: gcTx("보고서가 없다는 뜻이 아닙니다.", "This does not mean that there are none."),
+            onRetry: function () { hydrateEvidencePanel("reports"); }
+          }));
+          clearReportPreview("운영 보고서를 표시할 수 없습니다", "");
+        }
         return;
       }
 
       var q = repState.q.trim().toLowerCase();
-      var repStatusQ = (repState.status || "").trim().toLowerCase();
-      var repSevQ = (repState.severity || "").trim().toLowerCase();
-      var repActorQ = (repState.actor || "").trim().toLowerCase();
-      var hasRepFilter = !!(q || repStatusQ || (repSevQ && repSevQ !== "all") || repActorQ);
+      var statusQ = (repState.status || "").trim().toLowerCase();
+      var sevQ = (repState.severity || "").trim().toLowerCase();
+      var actorQ = (repState.actor || "").trim().toLowerCase();
+      var filtered = !!(q || statusQ || (sevQ && sevQ !== "all") || actorQ);
       var list = REPORTS.filter(function (r) {
-        if (repStatusQ) {
-          var stHay = (String(r.status || "") + " " + String(r.availLabel || "") + " " + String(r.tone || "")).toLowerCase();
-          if (stHay.indexOf(repStatusQ) === -1) return false;
-        }
-        if (repSevQ && repSevQ !== "all") {
+        if (statusQ && (r.status + " " + r.availLabel + " " + r.tone).toLowerCase().indexOf(statusQ) === -1) return false;
+        if (sevQ && sevQ !== "all") {
           var isCrit = r.tone === "sec";
           var isWarn = r.tone === "human" || r.tone === "sre";
-          if ((repSevQ === "critical" || repSevQ === "high") && !isCrit) return false;
-          if ((repSevQ === "attention" || repSevQ === "medium" || repSevQ === "warn") && !isWarn) return false;
-          if ((repSevQ === "normal" || repSevQ === "low") && (isCrit || isWarn)) return false;
+          if ((sevQ === "critical" || sevQ === "high") && !isCrit) return false;
+          if ((sevQ === "attention" || sevQ === "medium" || sevQ === "warn") && !isWarn) return false;
+          if ((sevQ === "normal" || sevQ === "low") && (isCrit || isWarn)) return false;
         }
-        if (repActorQ) {
-          var rowOwners = (Array.isArray(r.rows) ? r.rows.map(function (rw) { return rw.owner || ""; }).join(" ") : "");
-          if ((String(r.title || "") + " " + rowOwners).toLowerCase().indexOf(repActorQ) === -1) return false;
-        }
-        if (!q) return true;
-        return (r.id + " " + r.title + " " + r.category).toLowerCase().indexOf(q) !== -1;
+        if (actorQ && (r.title + " " + r.rows.map(function (rw) { return rw.owner; }).join(" ")).toLowerCase().indexOf(actorQ) === -1) return false;
+        return !q || (r.id + " " + r.title + " " + r.category + " " + evTr(r.title)).toLowerCase().indexOf(q) !== -1;
       });
-      var repCountEl = document.getElementById("evRepCount");
-      var repClearBtn = document.getElementById("evRepSearchClear");
-      if (repCountEl) {
-        repCountEl.textContent = "표시 " + list.length + " / " + REPORTS.length + "종";
-      }
-      if (repClearBtn) {
-        repClearBtn.hidden = !hasRepFilter;
-      }
-      if (libTitle) {
-        libTitle.textContent = "보고서 라이브러리 (" + REPORTS.length + "종 · 실측)";
-      }
+      countEl.textContent = rcCount(list.length, REPORTS.length);
+      clearBtn.hidden = !filtered;
       if (list.length === 0) {
-        var isRepLiveZero = REPORTS.length === 0 && !hasRepFilter;
-        var emptyMsg = isRepLiveZero
-          ? "수집된 운영 보고서가 없습니다 (0건 · 실측)."
-          : "검색어·필터 조건과 일치하는 보고서가 없습니다.";
-        var repEmptyActs = [];
-        if (hasRepFilter) {
-          repEmptyActs.push({
-            label: "검색 지우기",
-            accent: true,
-            onClick: function () {
-              repState.q = "";
-              repState.status = "";
-              repState.severity = "";
-              repState.actor = "";
-              var si = document.getElementById("evRepSearch");
-              if (si) si.value = "";
-              setPanelDeepLinkNotice("reports", null);
-              renderReports();
-            }
-          });
-        }
-        if (isRepLiveZero) {
-        }
-        listEl.replaceChildren(
-          makeEmptyStateCard({
-            title: isRepLiveZero ? "생성된 운영 보고서 없음 (0건)" : "일치하는 보고서가 없습니다",
-            badge: isRepLiveZero ? "실측 0건" : "검색 결과 없음",
-            badgeTone: "neutral",
-            desc: emptyMsg,
-            actions: repEmptyActs
-          })
-        );
-        clearReportPreview("표시할 운영 보고서 없음", emptyMsg, isRepLiveZero ? "수집 항목 없음" : "일치 없음");
+        listEl.replaceChildren(window.FdaiParts.state("empty", {
+          title: filtered ? gcTx("조건에 맞는 보고서가 없습니다", "No report matches") : gcTx("만들어진 보고서가 없습니다", "No report was made")
+        }));
+        clearReportPreview("표시할 운영 보고서 없음", "");
         return;
       }
-      if (!list.some(function (r) { return r.id === repState.selectedId; })) {
-        repState.selectedId = list[0].id;
-      }
-
+      if (!list.some(function (r) { return r.id === repState.selectedId; })) repState.selectedId = list[0].id;
       preserveScroll(listEl, function () {
-        listEl.replaceChildren.apply(
-          listEl,
-          list.map(function (r) {
-            var on = r.id === repState.selectedId;
-            return mk("button", {
-              type: "button",
-              className: "wb-item" + (on ? " is-active is-selected" : ""),
-              "data-rep-id": r.id,
-              "data-item-id": "report:" + r.id,
-              "aria-selected": String(on),
-              "aria-pressed": String(on),
-              onClick: function () {
-                repState.selectedId = r.id;
-                saveEvidenceUiPrefs();
-                setUrlSelectedItem("report:" + r.id);
-                renderReports();
-              }
-            }, [
-              mk("div", { className: "wb-item-top" }, [mk("span", { text: r.title })]),
-              mk("div", { className: "wb-item-sub", text: r.category }),
-              mk("div", { className: "wb-item-meta" }, [
-                makeStatusInlineEl(r.tone, r.status),
-                mk("span", { className: "ev-num-tabular cell-muted", text: r.version })
-              ])
-            ]);
-          })
-        );
+        listEl.replaceChildren.apply(listEl, list.map(function (r) {
+          var on = r.id === repState.selectedId;
+          return mk("button", {
+            type: "button",
+            className: "rp-item",
+            "data-rep-id": r.id,
+            "data-item-id": "report:" + r.id,
+            "aria-pressed": String(on),
+            onClick: function () {
+              repState.selectedId = r.id;
+              saveEvidenceUiPrefs();
+              setUrlSelectedItem("report:" + r.id);
+              renderReports();
+            }
+          }, [
+            mk("strong", { text: r.title }),
+            mk("small", { text: r.category }),
+            r.tone === "sec" || r.tone === "sre" || r.tone === "human" ? window.FdaiParts.badge(evTr(r.status), "human") : null
+          ]);
+        }));
       });
 
-      var rep = list.find(function (r) { return r.id === repState.selectedId; }) || list[0];
-      var genTimeStr = rep.generatedAt ? hzTimestamp(rep.generatedAt) : "미측정";
+      var rep = list.find(function (r) { return r.id === repState.selectedId; });
+      var genTimeStr = parseIsoDateSafe(rep.generatedAt) ? hzTimestamp(rep.generatedAt) : "미측정";
       var winKoLabel = windowLabelKo(repState.win);
-      var scopeKoLabel = hzShortSub(repState.scope);
-      var catBadge = document.getElementById("evRepCatBadge");
-      if (catBadge) catBadge.textContent = rep.category || "종합 운영 요약";
+      setReportPdfButtonsDisabled(repPdfBusy);
       document.getElementById("evRepTitle").textContent = hzClean(rep.title);
-      document.getElementById("evRepSub").textContent = winKoLabel + " · " + scopeKoLabel + " · 기준 " + genTimeStr;
-      var printMeta = document.getElementById("evRepPrintBannerMeta");
-      if (printMeta) {
-        printMeta.textContent = ("실제 운영 데이터 기준") + " · " + winKoLabel + " · 기준 " + genTimeStr;
-      }
-      setBadge(document.getElementById("evRepAvailBadge"), rep.tone, rep.availLabel);
-      setBadge(document.getElementById("evRepAvailBadgeFallback"), rep.tone, rep.availLabel);
+      document.getElementById("evRepSub").textContent = winKoLabel + " · " + hzShortSub(repState.scope) + " · 기준 " + genTimeStr;
+      document.getElementById("evRepPrintBannerMeta").textContent = "실제 운영 데이터 기준 · " + winKoLabel + " · 기준 " + genTimeStr;
+      var stateBadge = document.getElementById("evRepAvailBadge");
+      stateBadge.hidden = rep.tone === "live" || rep.tone === "auto";
+      setBadge(stateBadge, rep.tone === "neutral" ? "neutral" : "human", rep.status);
 
-      /* 1) Executive Highlights */
-      var hl = Array.isArray(rep.executiveHighlights) ? rep.executiveHighlights : [];
-      var execCard = document.getElementById("evRepExecBriefCard");
-      var fbBadge = document.getElementById("evRepAvailBadgeFallback");
-      if (execCard) execCard.hidden = hl.length === 0;
-      if (fbBadge) fbBadge.hidden = hl.length > 0;
-      if (hl.length > 0) {
-        var scopeNoteEl = document.getElementById("evRepScopeNote");
-        if (scopeNoteEl) scopeNoteEl.textContent = rep.scopeQualifier || "";
-        var execList = document.getElementById("evRepExecList");
-        if (execList) {
-          execList.replaceChildren.apply(
-            execList,
-            hl.map(function (txt, idx) {
-              return mk("li", null, [
-                mk("span", { className: "ev-exec-num", text: String(idx + 1) }),
-                mk("span", null, buildHighlightedHighlightNodes(txt))
-              ]);
-            })
-          );
-        }
+      function fill(cardId, hostId, rows, build) {
+        document.getElementById(cardId).hidden = rows.length === 0;
+        var host = document.getElementById(hostId);
+        host.replaceChildren.apply(host, rows.map(build));
+      }
+      function openRow(cells, open) {
+        return window.FdaiParts.drawer.bindRow(mk("tr", null, cells), open);
       }
 
-      /* 2) 4-Pillar Executive Scorecards (with honest proportional bar or .cs-track-unmeasured) */
-      var scs = Array.isArray(rep.scorecards) ? rep.scorecards : [];
-      var scCard = document.getElementById("evRepScorecardsCard");
-      if (scCard) scCard.hidden = scs.length === 0;
-      if (scs.length > 0) {
-        var scHost = document.getElementById("evRepScorecards");
-        if (scHost) {
-          scHost.replaceChildren.apply(
-            scHost,
-            scs.map(function (sc) {
-              var hlTxt = String(sc.headline || "-");
-              var dtTxt = String(sc.detail || "");
-              var isUnmeasuredSc = /미측정|미수집/.test(hlTxt);
-              var explicitRatio = typeof sc.ratio === "number" && Number.isFinite(sc.ratio) ? sc.ratio : null;
-              var hlPctMatch = hlTxt.match(/(\d+(?:\.\d+)?)\s*%/);
-              var hlFracMatch = hlTxt.match(/(\d+)\s*\/\s*(\d+)/);
-              var dtTotalMatch = explicitRatio === null ? dtTxt.match(/총\s*([\d,]+)\s*건\s*중[^0-9]*([\d,]+)\s*건/) : null;
-              var measuredRatio = explicitRatio;
-              if (measuredRatio === null && hlPctMatch) {
-                measuredRatio = Math.max(0, Math.min(1, Number(hlPctMatch[1]) / 100));
-              } else if (measuredRatio === null && hlFracMatch && Number(hlFracMatch[2]) > 0) {
-                measuredRatio = Math.max(0, Math.min(1, Number(hlFracMatch[1]) / Number(hlFracMatch[2])));
-              } else if (measuredRatio === null && dtTotalMatch) {
-                var denom = Number(String(dtTotalMatch[1]).replace(/,/g, ""));
-                var numer = Number(String(dtTotalMatch[2]).replace(/,/g, ""));
-                if (denom > 0) measuredRatio = Math.max(0, Math.min(1, numer / denom));
-              }
-              var meterEl = null;
-              if (isUnmeasuredSc) {
-                meterEl = mk("div", {
-                  className: "ev-scorecard-track cs-track-unmeasured",
-                  "data-ut-title": sc.area || "영역 지표",
-                  "data-ut-val": "미측정",
-                  "data-ut-body": "수집되지 않은 항목은 0%로 대체하지 않고 미측정 트랙으로 표기합니다.",
-                  "data-ut-tone": "neutral"
-                });
-              } else if (measuredRatio !== null) {
-                var fillPct = Math.max(3, Math.min(100, Math.round(measuredRatio * 100)));
-                meterEl = mk("div", {
-                  className: "ev-scorecard-track",
-                  "data-ut-title": sc.area || "영역 지표",
-                  "data-ut-val": sc.ratioLabel || (fillPct + "%"),
-                  "data-ut-body": dtTxt || hlTxt,
-                  "data-ut-tone": safeTone(sc.tone)
-                }, [
-                  mk("div", {
-                    className: "ev-scorecard-fill",
-                    style: { width: fillPct + "%", background: toneCssBarColor(sc.tone) }
-                  })
-                ]);
-              }
-              return mk("div", { className: "ev-scorecard" }, [
-                mk("div", { className: "ev-scorecard-head" }, [
-                  mk("span", { className: "ev-scorecard-area-wrap" }, [
-                    mk("span", { className: "cs-dot", style: { background: toneCssBarColor(sc.tone) } }),
-                    sc.area || ""
-                  ]),
-                  mk("span", { className: "ev-scorecard-scope", text: sc.scopeLabel || sc.scope_label || "" })
-                ]),
-                mk("div", { className: "ev-scorecard-val", text: hlTxt }),
-                meterEl,
-                mk("div", { className: "ev-scorecard-desc", text: dtTxt })
-              ]);
-            })
-          );
-        }
-      }
+      fill("evRepExecBriefCard", "evRepExecList", rep.executiveHighlights, function (txt) {
+        return mk("li", null, buildHighlightedHighlightNodes(txt));
+      });
 
-      /* 3) Executive Decisions & Reviews */
-      var decs = Array.isArray(rep.decisions) ? rep.decisions : [];
-      var decCard = document.getElementById("evRepDecisionsCard");
-      if (decCard) decCard.hidden = decs.length === 0;
-      if (decs.length > 0) {
-        var decHost = document.getElementById("evRepDecisions");
-        if (decHost) {
-          decHost.replaceChildren.apply(
-            decHost,
-            decs.map(function (dec) {
-              var dueDisp = parseIsoDateSafe(dec.dueAt || dec.due_at) ? hzTimestamp(dec.dueAt || dec.due_at) : (dec.dueAt || dec.due_at || "지정 필요");
-              return mk("tr", null, [
-                mk("td", null, [makeBadgeEl(dec.tone || "human", dec.kind || "검토 권고")]),
-                mk("td", null, [mk("strong", { text: dec.title || "-" })]),
-                mk("td", { text: (dec.reason || "") + (dec.impact ? (" · " + dec.impact) : "") }),
-                mk("td", null, [
-                  mk("div", { text: dec.owner || "지정 필요" }),
-                  mk("div", { className: "cell-muted", style: { fontSize: "12px" }, text: dueDisp })
-                ])
-              ]);
-            })
-          );
-        }
-      }
+      fill("evRepDecisionsCard", "evRepDecisions", rep.decisions, function (dec) {
+        return openRow([
+          mk("td", null, [window.FdaiParts.badge(evTr(dec.kind), "human")]),
+          mk("td", null, [mk("strong", { text: dec.title })]),
+          mk("td", { text: dec.reason + (dec.impact ? (" · " + dec.impact) : "") }),
+          mk("td", null, [mk("div", { text: dec.owner }), mk("div", { className: "cell-muted", text: rpWhen(dec.dueAt) })])
+        ], function (node) { rpOpenDecision(dec, node); });
+      });
 
-      /* 4) Rich 2x2 Visual Analytics Grid (Donut + Risk Bars + Asset Distribution + Coverage Rings) */
-      var charts = rep.charts || {};
-      var scopeDist = Array.isArray(charts.scope_distribution) ? charts.scope_distribution : [];
-      var autoDist = Array.isArray(charts.autonomy_breakdown) ? charts.autonomy_breakdown : [];
-      var riskDist = Array.isArray(charts.risk_breakdown) ? charts.risk_breakdown : [];
-      var covRings = Array.isArray(charts.coverage_rings) ? charts.coverage_rings : [];
-      var chartsCard = document.getElementById("evRepChartsCard");
+      fill("evRepScorecardsCard", "evRepScorecards", rep.scorecards, function (sc) {
+        var unread = /미측정|미수집/.test(sc.headline);
+        return window.FdaiParts.figure({ label: evTr(sc.area), value: unread ? "" : evTr(sc.headline), note: evTr(sc.detail), onOpen: function (node) { rpOpenCard(sc, node); } });
+      });
+
+      var charts = rep.charts;
+      function chartRows(key) { return Array.isArray(charts[key]) ? charts[key] : []; }
+      var scopeDist = chartRows("scope_distribution");
+      var autoDist = chartRows("autonomy_breakdown");
+      var riskDist = chartRows("risk_breakdown");
+      var covRings = chartRows("coverage_rings");
       var hasCharts = scopeDist.length > 0 || autoDist.length > 0 || riskDist.length > 0 || covRings.length > 0;
-      if (chartsCard) chartsCard.hidden = !hasCharts;
+      document.getElementById("evRepChartsCard").hidden = !hasCharts;
       if (hasCharts) {
-        var repChartsSig = rep.id + "|" + repState.win + "|" + repState.scope + "|" + (rep.generatedAt || "") + "|" + scopeDist.length + "|" + riskDist.length + "|" + autoDist.length + "|" + covRings.length;
+        var sig = JSON.stringify([rep.id, repState.win, repState.scope, charts, document.documentElement.lang]);
         var chartHost = document.getElementById("evRepCharts");
-        if (chartHost && (repChartsSig !== lastReportChartsSig || chartHost.childElementCount === 0)) {
-          lastReportChartsSig = repChartsSig;
-          var chartFrag = document.createDocumentFragment();
-          if (autoDist.length > 0) {
-            chartFrag.appendChild(buildStackedBarChartCard("자동화 통제 모드 비중 (" + windowLabelKo(repState.win) + ")", "실제 운영 이력", autoDist));
-          }
-          if (riskDist.length > 0) {
-            chartFrag.appendChild(buildHorizontalBarChartCard("보안 · 승인 · 장애 리스크 현황", "단위: 건 · 미수집 0 표시 금지", riskDist, "sec", false));
-          }
-          if (scopeDist.length > 0) {
-            chartFrag.appendChild(buildHorizontalBarChartCard("리소스 그룹별 자산 분포 (상위 6개)", "단위: 개 · 기준 " + genTimeStr, scopeDist, "auto", true));
-          }
-          if (covRings.length > 0) {
-            chartFrag.appendChild(buildCoverageRingsCard("점검 완료율 · 보관 · 무결성 현황", "실측 비율", covRings));
-          }
-          chartHost.replaceChildren(chartFrag);
+        if (sig !== lastReportChartsSig || chartHost.childElementCount === 0) {
+          lastReportChartsSig = sig;
+          chartHost.replaceChildren.apply(chartHost, [
+            riskDist.length ? buildHorizontalBarChartCard("처리할 항목", "단위: 건", riskDist, "sec", false) : null,
+            autoDist.length ? buildStackedBarChartCard("FDAI가 조치한 방식 (" + winKoLabel + ")", "실제 운영 이력", autoDist) : null,
+            scopeDist.length ? buildHorizontalBarChartCard("리소스 그룹별 자산 분포 (상위 6개)", "단위: 개", scopeDist, "auto", true) : null,
+            covRings.length ? buildCoverageRingsCard("점검 완료율 · 보관 · 무결성 현황", "", covRings) : null
+          ].filter(Boolean));
         }
       }
 
-      /* 5) Core Metrics (hidden when executive 4-pillar scorecards already summarize the KPIs) */
-      var metricsCardEl = document.getElementById("evRepMetricsCard");
-      if (metricsCardEl) metricsCardEl.hidden = scs.length > 0;
-      var metrics = (rep.metricsByWin && (rep.metricsByWin[repState.win] || rep.metricsByWin["7d"])) || [];
-      var metricsHost = document.getElementById("evRepMetrics");
-      metricsHost.replaceChildren.apply(
-        metricsHost,
-        metrics.map(function (m) {
-          return mk("div", {
-            className: "ev-report-kpi" + (m.unavail ? " is-unavailable" : ""),
-            "data-ut-title": m.k,
-            "data-ut-val": m.v,
-            "data-ut-body": m.unavail ? (m.note + " (수집되지 않은 항목은 0으로 표시하지 않습니다)") : m.note,
-            "data-ut-tone": m.unavail ? "neutral" : "live"
-          }, [
-            mk("span", { text: m.k }),
-            mk("strong", { text: m.v }),
-            mk("span", { text: m.note })
-          ]);
-        })
-      );
+      // The areas above already hold these numbers when a report has them.
+      var metrics = rep.scorecards.length ? [] : (rep.metricsByWin[repState.win] || rep.metricsByWin["7d"] || []);
+      fill("evRepMetricsCard", "evRepMetrics", metrics, function (m) {
+        return window.FdaiParts.figure({ label: evTr(m.k), value: m.unavail ? "" : evTr(m.v), note: evTr(m.note) });
+      });
 
-      /* 6) Verification Breakdown Table (sortable) */
-      var tableHost = document.getElementById("evRepTable");
-      var sortedRepRows = (rep.rows || []).slice();
+      var rows = rep.rows.map(rpNamed);
       if (repState.sortKey) {
-        var rDir = repState.sortDir === "desc" ? -1 : 1;
-        var rKey = repState.sortKey;
-        sortedRepRows.sort(function (a, b) {
-          return String(a[rKey] || "").localeCompare(String(b[rKey] || ""), "ko") * rDir;
-        });
+        var dir = repState.sortDir === "desc" ? -1 : 1;
+        rows.sort(function (a, b) { return String(a[repState.sortKey] || "").localeCompare(String(b[repState.sortKey] || ""), "ko") * dir; });
       }
-      var repRowsFrag = document.createDocumentFragment();
-      sortedRepRows.forEach(function (row) {
-        var asOfDisplay = parseIsoDateSafe(row.asOf) ? hzTimestamp(row.asOf) : row.asOf;
-        repRowsFrag.appendChild(mk("tr", null, [
+      fill("evRepRowsCard", "evRepTable", rows, function (row) {
+        return openRow([
           mk("td", null, [mk("strong", { text: row.item })]),
           mk("td", { text: row.owner }),
           mk("td", { text: row.result }),
-          mk("td", { className: "ev-num-tabular", text: asOfDisplay })
-        ]));
+          mk("td", { className: "ev-num-tabular", text: rpWhen(row.asOf) })
+        ], function (node) { rpOpenCheck(row, node); });
       });
-      tableHost.replaceChildren(repRowsFrag);
 
-      /* 7) Honest Observation Blind Spots */
-      var bsList = Array.isArray(rep.blindSpots) ? rep.blindSpots : [];
-      var bsCard = document.getElementById("evRepBlindSpotsCard");
-      if (bsCard) bsCard.hidden = bsList.length === 0;
-      if (bsList.length > 0) {
-        var bsHost = document.getElementById("evRepBlindSpots");
-        if (bsHost) {
-          bsHost.replaceChildren.apply(
-            bsHost,
-            bsList.map(function (bs) {
-              var cardChildren = [
-                mk("div", { className: "ev-blindspot-head" }, [
-                  mk("strong", { text: bs.area || "-" }),
-                  bs.priority ? mk("span", { className: "cs-badge tone-neutral", text: bs.priority }) : null
-                ]),
-                makeStatusInlineEl("neutral", bs.status || "미수집"),
-                mk("p", { text: (window.fdaiIsEn && window.fdaiIsEn()) ? (bs.reason || bs.reason_ko || "") : (bs.reason_ko || bs.reason || "") }),
-                mk("p", { style: { color: "var(--cs-text)", fontWeight: "600" }, text: "보완 권고: " + (bs.recommendation || "") })
-              ];
-              var expOutcome = bs.expected_outcome || bs.expectedOutcome || "";
-              if (expOutcome) {
-                cardChildren.push(mk("div", { className: "ev-blindspot-outcome", text: "기대 효과: " + expOutcome }));
-              }
-              return mk("div", { className: "ev-blindspot-card" }, cardChildren);
-            })
-          );
-        }
-      }
+      document.getElementById("evRepBlindSpotsCard").hidden = rep.blindSpots.length === 0;
+      document.getElementById("evRepBlindSpots").replaceChildren(window.FdaiParts.list(rep.blindSpots.map(function (bs) {
+        return { title: evTr(bs.area || "-"), sub: evTr(rpReason(bs)), end: evTr(bs.status || "미수집"), onOpen: function (node) { rpOpenGap(bs, node); } };
+      })));
 
-      /* 8) Real SHA-256 Content Hash & Sources (generation-guarded against rapid switch race) */
+      document.getElementById("evRepTechDetails").hidden = false;
       var hashEl = document.getElementById("evRepHashVal");
-      if (hashEl) hashEl.textContent = "SHA-256 계산 중...";
+      hashEl.textContent = "SHA-256 계산 중...";
       var myHashGen = ++reportHashGen;
       computeReportContentHash(rep).then(function (digest) {
-        if (myHashGen === reportHashGen) {
-          if (hashEl) hashEl.textContent = digest;
-          var provKindOut = rep.provKind
-            ? (window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
-              ? window.fdaiV1I18n.t(rep.provKind, evTr(rep.provKind))
-              : rep.provKind)
-            : null;
-          renderHighlightedCodeInto(
-            document.getElementById("evRepJsonBlock"),
-            JSON.stringify({
-              report_id: rep.id,
-              window: repState.win,
-              scope: repState.scope,
-              generated_at: rep.generatedAt || null,
-              provenance_kind: provKindOut,
-              execution_authority: false,
-              content_sha256: digest,
-              sources_count: Array.isArray(rep.sources) ? rep.sources.length : 0
-            }, null, 2),
-            "json",
-            { title: evTr("보고서 위변조 확인 정보 (JSON)"), maxHeight: "180px" }
-          );
-        }
+        if (myHashGen !== reportHashGen) return;
+        hashEl.textContent = digest;
+        renderHighlightedCodeInto(
+          document.getElementById("evRepJsonBlock"),
+          JSON.stringify({
+            report_id: rep.id,
+            window: repState.win,
+            scope: repState.scope,
+            generated_at: rep.generatedAt || null,
+            provenance_kind: rep.provKind ? evTr(rep.provKind) : null,
+            execution_authority: false,
+            content_sha256: digest,
+            sources_count: rep.sources.length
+          }, null, 2),
+          "json",
+          { title: evTr("보고서 위변조 확인 정보 (JSON)"), maxHeight: "180px" }
+        );
       });
       document.getElementById("evRepProvKind").textContent = rep.provKind;
-      document.getElementById("evRepSourceCount").textContent = (rep.sources || []).length + "개 출처";
+      document.getElementById("evRepSourceCount").textContent = rep.sources.length + "개 출처";
       updateReportLastGeneratedBadge(rep.generatedAt || rep.asOf || "");
       var srcHost = document.getElementById("evRepSources");
-      srcHost.replaceChildren.apply(
-        srcHost,
-        (rep.sources || []).map(function (s) {
-          var asOfSrc = parseIsoDateSafe(s.asOf) ? hzTimestamp(s.asOf) : s.asOf;
-          return mk("div", { className: "insp-kv" }, [
-            mk("span", null, [mk("strong", { text: s.name }), " (" + asOfSrc + ")"]),
-            makeStatusInlineEl(s.tone, s.state)
-          ]);
-        })
-      );
+      srcHost.replaceChildren.apply(srcHost, rep.sources.map(function (s) {
+        return mk("div", { className: "insp-kv" }, [
+          mk("span", null, [mk("strong", { text: s.name }), " (" + rpWhen(s.asOf) + ")"]),
+          makeStatusInlineEl(s.tone, s.state)
+        ]);
+      }));
     }
 
     var setRepExportMenuOpen = bindActionMenu("evRepExportMenu", "evRepExportMenuBtn", "evRepExportMenuPop");
@@ -1318,7 +1063,7 @@
           "- 생성 시각 (" + getActiveEvidenceTz() + "): " + safeFormatTimezone(nowIso, "full"),
           "- 보고서: " + (rep ? (rep.title + " (" + rep.id + ")") : "종합 운영 현황"),
           "- 기간 / 범위: " + (repState.win || "7d") + " / " + (repState.scope || "all"),
-          "- 무결성 요약: " + ((rep && rep.integritySummary) || liveBridgeState.integrity || "미측정"),
+          "- 무결성 요약: " + ((rep && rep.integritySummary) || integrityCheckText()),
           "- Read-Only Handover Package (execution_authority=false)",
           ""
         ];
@@ -1342,12 +1087,12 @@
     }
 
     var LIVE_REP_WIN_OPTIONS = [
-      { value: "7d", label: "기간: 최근 7일 (실측)" },
-      { value: "30d", label: "기간: 최근 30일 (실측)" },
-      { value: "90d", label: "기간: 최근 90일 (실측)" }
+      { value: "7d", label: "기간: 최근 7일" },
+      { value: "30d", label: "기간: 최근 30일" },
+      { value: "90d", label: "기간: 최근 90일" }
     ];
 
-    var liveHydrationFlags = { audit: false, trace: false, rca: false, browser: false, conv: false, reports: false };
+    var liveHydrationFlags = { audit: false, trace: false, rca: false, reports: false };
     var auditLiveMeta = { nextBeforeSeq: null, hasMore: false, totalCount: 0, loading: false, serverQuery: "" };
     var pinnedDeepLinkAuditRecord = null;
     var lastPulseTick = -1;
@@ -1355,6 +1100,17 @@
     var lastPulseMeta = { seq: null, latency: null, total: null };
     var livePanelsCleared = false;
 
+    /** What the integrity check really covered. It recomputes only the newest records, so the text says how many. */
+    function integrityCheckText() {
+      var status = liveBridgeState.integrity || "not-measured";
+      if (liveBridgeState.integrityAlert) return "점검한 기록에서 이상 발견";
+      if (status !== "verified") return "기록 점검 안 됨";
+      var block = liveBridgeState.integrityBlock || {};
+      var checked = Number(block.checked_window) || 0;
+      if (!checked) return "점검 범위 미확인";
+      var total = Number(block.current_record_count) || 0;
+      return (total > 0 && total <= checked ? "전체 " : "최신 ") + fmtNum(checked) + "건 점검 이상 없음";
+    }
     function renderLiveBridgeBadge() {
       var badge = document.getElementById("evLiveBridgeBadge");
       if (!badge) return;
@@ -1377,6 +1133,8 @@
         badge.setAttribute("data-ut-val", "미측정");
         syncStreamingIndicators(false);
       }
+      // The badge itself stays one word. How much was checked is in its hint.
+      badge.setAttribute("data-ut-body", integrityCheckText());
     }
 
     function applyAuditKpiCard(id, valText, subText, utTitle, utVal, utBody) {
@@ -1391,23 +1149,11 @@
       if (utBody !== undefined) btn.setAttribute("data-ut-body", utBody);
     }
 
-    function setBrowserWithheldStrip(titleText, detailNodes) {
-      var titleEl = document.getElementById("evBeWithheldTitle");
-      var detailEl = document.getElementById("evBeWithheldDetail");
-      if (titleEl) titleEl.textContent = titleText;
-      if (detailEl) {
-        if (Array.isArray(detailNodes)) {
-          detailEl.replaceChildren.apply(detailEl, detailNodes);
-        } else {
-          detailEl.textContent = String(detailNodes || "");
-        }
-      }
-    }
 
     function clearMockScopesForLive() {
       var repScopeEl = document.getElementById("evRepScope");
       if (repScopeEl) {
-        setSelectOptions(repScopeEl, [{ value: "all", label: "범위: 전체 연결 범위 (실측 로딩 중)" }], "all");
+        setSelectOptions(repScopeEl, [{ value: "all", label: "전체 연결 범위" }], "all");
         repState.scope = "all";
       }
       var topSubEl = document.querySelector("[data-sub-filter]");
@@ -1425,7 +1171,7 @@
       var list = Array.isArray(scopes) ? scopes : [];
       var totalLabel = typeof totalResources === "number" && totalResources > 0
         ? ("전체 연결 범위 (" + fmtNum(totalResources) + "개 리소스)")
-        : "전체 연결 범위 (실측)";
+        : "전체 연결 범위";
       var opts = [{ value: "all", label: totalLabel }];
       var validIds = { all: true };
       list.forEach(function (s) {
@@ -1507,8 +1253,7 @@
       if (panelId === "audit") renderAuditList();
       else if (panelId === "trace") renderTrace();
       else if (panelId === "rca") renderRca();
-      else if (panelId === "browser-evidence") renderBrowserEvidence();
-      else if (panelId === "conversation-search") renderConversations();
+      else if (gcScreens.has(panelId)) gcDraw(gcScreens.get(panelId));
       else if (panelId === "reports") renderReports();
     }
 
@@ -1517,8 +1262,6 @@
       AUDIT_RECORDS = [];
       TRACES = {};
       RCA_CASES = {};
-      ARTIFACTS = [];
-      CONVERSATIONS = [];
       REPORTS = [];
       lastTraceRenderSig = "";
       lastReportChartsSig = "";
@@ -1529,8 +1272,6 @@
         audit: "loading",
         trace: "loading",
         rca: "loading",
-        "browser-evidence": "loading",
-        "conversation-search": "loading",
         reports: "loading"
       };
       livePanelReason = {};
@@ -1560,19 +1301,6 @@
 
       rcaState.caseId = "";
       rcaAnswer = null;
-
-      beState.selectedId = "";
-      ["evBeStatTotal", "evBeStatInj", "evBeStatMask", "evBeStatHold"].forEach(function (id) {
-        var el = document.getElementById(id);
-        if (el) el.textContent = "-";
-        setPillDrawerAttrs(id, "PostgreSQL 실측 조회", "상태|실측 조회 중");
-      });
-      setBrowserWithheldStrip("보류된 스냅샷 (미측정)", "실측 조회 중...");
-
-      convState.selectedId = "";
-      if (convState.q === "커넥션") convState.q = "";
-      var convInp = document.getElementById("evConvSearch");
-      if (convInp && convInp.value === "커넥션") convInp.value = "";
 
       repState.selectedId = "";
       clearMockScopesForLive();

@@ -2,65 +2,11 @@
 
     // ── What a detail panel says ──
 
-    // Why a control-loop step ended as it did, or "" when the stored reason is not known.
-    function govTrustReasonKo(raw) {
-      const code = String(raw || "").trim();
-      const tag = code.match(/^missing_required_tag:\s*([\w.-]+)$/i);
-      if (tag) return `필수 태그 ${tag[1]} 없음`;
-      const evalRun = code.match(/^t0_opa_eval:resources=(\d+),open=(\d+)/i);
-      if (evalRun) return `리소스 ${evalRun[1]}개를 점검해 미해결 항목 ${evalRun[2]}건 확인`;
-      return "";
-    }
-
-    // What follows from one routing result.
-    function govRouteNextKo(route) {
-      switch (String(route || "").toLowerCase()) {
-        case "hil": return "실행하기 전에 담당자 승인이 필요합니다.";
-        case "compliant": return "기준을 지키고 있어 조치가 필요하지 않습니다.";
-        case "abstain": return "근거가 부족해 자동으로 실행하지 않고 보류했습니다.";
-        default: return "";
-      }
-    }
-
-    // Summary of each trust-routing number, from the counts the screen shows.
-    function govTrustSummaries(n) {
-      const num = (v) => Number(v || 0).toLocaleString("ko-KR");
-      if (!(Number(n.total) > 0)) {
-        const none = "아직 수집된 판단 기록이 없어 비율을 계산하지 않았습니다.";
-        return [none, none, none, none];
-      }
-      return [
-        `자동 판단 ${num(n.total)}건 중 ${num(n.t0)}건을 AI 호출 없이 정해진 규칙만으로 처리했습니다.`,
-        `규칙만으로 정하지 못해 정책과 리소스 관계까지 확인한 판단이 ${num(n.t1)}건입니다.`,
-        Number(n.t2) > 0
-          ? `규칙과 정책으로 정하지 못해 AI 추론까지 넘어간 판단이 ${num(n.t2)}건입니다.`
-          : "규칙과 정책만으로 모두 처리되어 AI 추론까지 넘어간 판단이 없습니다.",
-        Number(n.t2) > 0
-          ? `AI 추론 결과는 독립 검증기를 통과해야 실행할 수 있습니다. 근거가 부족한 ${num(n.abstain)}건은 실행하지 않고 보류했습니다.`
-          : `AI 추론이 없어 독립 검증기가 확인할 판단도 없었습니다. 근거가 부족한 ${num(n.abstain)}건은 실행하지 않고 보류했습니다.`,
-      ];
-    }
-
     // Risk grade in words first, with its code for reference.
     function govRiskKo(code) {
       const c = String(code || "").trim().toUpperCase();
       const word = { A4: "매우 높음", A3: "높음", A2: "주의", A1: "낮음", A0: "낮음" }[c];
       return word ? `${word} (${c})` : (c || "미측정");
-    }
-
-    // What changing the target means, or how the change reaches one resource.
-    function govBlastSummaryKo(info) {
-      const num = (v) => Number(v || 0).toLocaleString("ko-KR");
-      const hop = Number(info.hop || 1);
-      if (info.isTarget) {
-        if (!(Number(info.total) > 0)) return "연결이 확인된 리소스가 없어 다른 리소스로 번질 영향이 확인되지 않았습니다.";
-        const approval = info.needsApproval ? " 위험 등급이 높아 담당자 승인을 받아야 진행할 수 있습니다." : "";
-        return `변경하면 연결된 리소스 ${num(info.total)}개가 영향을 받을 수 있습니다. 바로 연결된 ${num(info.direct)}개부터 확인하세요.${approval}`;
-      }
-      const reach = hop <= 1
-        ? "변경 대상과 바로 연결되어 있어 가장 먼저 영향을 받을 수 있습니다."
-        : `${info.parent || "다른 리소스"}에 연결되어 있어 변경 영향이 ${hop}단계를 거쳐 전달될 수 있습니다.`;
-      return Number(info.children) > 0 ? `${reach} 이 리소스를 거쳐 ${num(info.children)}개가 더 영향을 받습니다.` : reach;
     }
 
     // What one resource of the system map is connected to.
@@ -98,7 +44,7 @@
     // What one resource of the ontology is doing, how it is connected and what to look at first.
     function govOntoSummaryKo(info) {
       const out = [];
-      if (Number(info.violated) > 0) out.push(`위반한 규칙이 ${Number(info.violated)}건 있습니다. 규칙 · 보안 탭에서 먼저 확인하세요.`);
+      if (Number(info.violated) > 0) out.push(`위반한 규칙이 ${Number(info.violated)}건 있습니다. 규칙 탭에서 먼저 확인하세요.`);
       if (info.state) out.push(`마지막으로 확인한 상태는 '${info.state}'입니다.`);
       if (info.incoming != null && info.outgoing != null) {
         const total = Number(info.incoming) + Number(info.outgoing);
@@ -188,20 +134,6 @@
       return out;
     }
 
-    function govDocSummaryKo(info) {
-      const i = info || {};
-      if (i.user) {
-        const out = [`운영자가 등록한 문서이며 현재 버전은 v${i.version || 1}입니다.`];
-        out.push(i.active === false
-          ? "비활성 상태라 검색과 답변에 쓰이지 않습니다."
-          : "활성 상태라 검색과 답변의 근거로 쓰입니다.");
-        return out;
-      }
-      const out = [`'${i.resource || "Azure 리소스"}' 리소스에 적용하는 운영 규칙 문서입니다.`];
-      if (i.action) out.push(`규칙에 어긋나면 '${String(i.action).replace(/ 조치$/, "")}' 조치를 검토합니다.`);
-      return out;
-    }
-
     function govWfStepSummary(step, en) {
       const s = step || {};
       const kind = String(s.kind || "gate").toLowerCase();
@@ -232,13 +164,6 @@
         decision: ["검토 결과에 따라 다음 방향을 정하는 단계입니다.", "This step chooses the next direction from the review result."]
       }[kind];
       return text ? text[en ? 1 : 0] : (en ? "This is a workflow step." : "워크플로의 한 단계입니다.");
-    }
-
-    function govScopeSummaryKo(info) {
-      const count = Number(info.count || 0).toLocaleString("ko-KR");
-      return info.canAct
-        ? `리소스 ${count}개를 관측합니다. 승인을 받은 조치만 이 그룹을 바꿀 수 있습니다.`
-        : `리소스 ${count}개를 관측만 합니다. 변경은 허용되지 않아 자동 조치가 실행되지 않습니다.`;
     }
 
     // The limits that Core puts on a scheduled Python task (fdai-agents/src/python_task.rs), so a

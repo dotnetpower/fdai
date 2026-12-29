@@ -558,22 +558,18 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
     for needle in [
         "orgResourceSearch",
         "orgOwnsList",
-        "hoDirtyBar",
-        "hoAgentFindingsBox",
+        "hoSearchInput",
+        "hoIncompleteOnlyBtn",
+        "skillEffectSelect",
+        "capEffectSelect",
         "checksByAgent",
         "data-no-float-open",
         "data-act-step-mode",
         "actOpenStepDetailBtn",
         "actHeatmapFilterChip",
-        "skillFacetEligibleCnt",
-        "skillKindWfCnt",
-        "skillCategoryFilter",
         "visibleLimit",
-        "data-cap-effect-tab",
         "cs-stepper",
         "cs-subtabs",
-        "cs-dr-section",
-        "ag-cap-mini-dots",
     ] {
         assert!(
             html.contains(needle),
@@ -609,7 +605,6 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
         );
     }
     for wave1_hook in [
-        "capLoadMoreBtn",
         "actTrajLoadMoreBtn",
         "actLogLoadMoreBtn",
         "logVisibleLimit",
@@ -643,12 +638,10 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
         "hoExportCsvBtn",
         "actExportCsvBtn",
         "hoEditError",
-        "hoMemoStatus",
         "data-armed",
         "syncAllFilterResetChips",
         "agentDetailAbortCtrl",
         "fdaiSetInlineInspectorContent",
-        "data-float-scrim=\"none\"",
         "closeSafeAgentDrawer",
         "buildAgentChatPrompt",
         "syncGlobalSubscriptionScope",
@@ -725,7 +718,7 @@ async fn agents_wave10_final_zero_defect_hardening_lock() -> Result<(), Box<dyn 
     );
 
     // R094: Core 15-Pantheon governance invariants clearly surfaced
-    for invariant_cue in ["승인(Var) ≠ 실행(Thor)", "Loki", "5단계 준비 · 권한 분리"]
+    for invariant_cue in ["승인(Var) ≠ 실행(Thor)", "Loki", "이 화면에서는 확인하지 않습니다"]
     {
         assert!(
             html.contains(invariant_cue),
@@ -1138,8 +1131,6 @@ async fn agents_wave8_invariants_zero_onclick_emdash_and_full_maxlength(
         "data-fdai-reltime",
         "fdaiAnnounce",
         "FdaiUrlState.set",
-        "skillMatchBadge",
-        "capMatchBadge",
         "aria-current",
     ] {
         assert!(

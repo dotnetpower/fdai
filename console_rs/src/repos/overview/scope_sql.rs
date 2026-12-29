@@ -121,6 +121,14 @@ pub(crate) fn resource_ref_scope_sql(expr: &str, scope: &str) -> String {
     )
 }
 
+/// ` AND` [`resource_ref_scope_sql`] for a picked subscription or resource group. Empty for `all`.
+pub(super) fn and_in_scope_sql(expr: &str, scope: &str) -> String {
+    if scope == "all" {
+        return String::new();
+    }
+    format!(" AND {}", resource_ref_scope_sql(expr, scope))
+}
+
 /// Predicate for the incidents that name the selected subscription anywhere in their history. The
 /// overview, the incident list and the report share it, so they count the same incidents.
 pub(crate) fn incident_scope_sql(scope: &str) -> String {

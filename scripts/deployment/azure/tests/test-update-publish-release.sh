@@ -66,7 +66,7 @@ missing="$(jq -cn '[{id:"0.6.10",commit:("d"*40)}]')"
   || { echo "FAIL: a manifest without a known range must not claim changes" >&2; exit 1; }
 
 # --- Test 18: publish-console-release.sh --buildx-cache-ref uses registry cache and exports once per stack ---
-echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x/exports 1x for console stack + 1x for lifecycle-agent"
+echo "[test] 18. publish-console-release.sh --buildx-cache-ref reads 3x and exports 1x for console stack + 1x for lifecycle-agent"
 cat > "$MOCK_BIN/docker" <<'MOCK_DOCKER'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -86,8 +86,8 @@ cache_from_calls="$(grep -c ' --cache-from type=registry,ref=ghcr.io/dotnetpower
 cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack,mode=max,image-manifest=true,oci-mediatypes=true ' "$MOCK_LOG")"
 agent_cache_from_calls="$(grep -c ' --cache-from type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack-lifecycle-agent ' "$MOCK_LOG")"
 agent_cache_to_calls="$(grep -c ' --cache-to type=registry,ref=ghcr.io/dotnetpower/fdai/buildcache:release-console-stack-lifecycle-agent,mode=max,image-manifest=true,oci-mediatypes=true ' "$MOCK_LOG")"
-[[ "$buildx_calls" -eq 4 ]] || { echo "FAIL: expected 4 docker buildx build calls (3 console + 1 lifecycle-agent), got $buildx_calls" >&2; exit 1; }
-[[ "$cache_from_calls" -eq 3 ]] || { echo "FAIL: expected 3 console registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
+[[ "$buildx_calls" -eq 5 ]] || { echo "FAIL: expected 5 docker buildx build calls (3 console + 1 cache upload + 1 lifecycle-agent), got $buildx_calls" >&2; exit 1; }
+[[ "$cache_from_calls" -eq 4 ]] || { echo "FAIL: expected 4 console registry --cache-from calls, got $cache_from_calls" >&2; exit 1; }
 [[ "$cache_to_calls" -eq 1 ]] || { echo "FAIL: expected exactly 1 console registry --cache-to export, got $cache_to_calls" >&2; exit 1; }
 [[ "$agent_cache_from_calls" -eq 1 ]] || { echo "FAIL: expected 1 lifecycle-agent registry --cache-from call, got $agent_cache_from_calls" >&2; exit 1; }
 [[ "$agent_cache_to_calls" -eq 1 ]] || { echo "FAIL: expected 1 lifecycle-agent registry --cache-to export, got $agent_cache_to_calls" >&2; exit 1; }
@@ -104,7 +104,7 @@ MOCK_AGENT_CACHE_HIT=1 MOCK_PUBLISH_DIGEST="$DG_CORE" MOCK_PUBLISH_VERSION="1.13
     --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
     --buildx-cache-ref ghcr.io/dotnetpower/fdai/buildcache:release-console-stack >/dev/null
 reused_buildx_calls="$(grep -c '^DOCKER: buildx build ' "$MOCK_LOG")"
-[[ "$reused_buildx_calls" -eq 3 ]] || { echo "FAIL: expected 3 console docker buildx build calls when lifecycle-agent is reused, got $reused_buildx_calls" >&2; exit 1; }
+[[ "$reused_buildx_calls" -eq 4 ]] || { echo "FAIL: expected 4 console docker buildx build calls (3 images + 1 cache upload) when lifecycle-agent is reused, got $reused_buildx_calls" >&2; exit 1; }
 grep -q '^DOCKER: buildx imagetools create -t pubfdai.azurecr.io/fdai-lifecycle-agent:1.13.0 pubfdai.azurecr.io/fdai-lifecycle-agent:agent-' "$MOCK_LOG" || {
   echo "FAIL: expected docker buildx imagetools create reuse for fdai-lifecycle-agent" >&2
   exit 1
@@ -210,6 +210,44 @@ for comp in core-control-plane operator-service console-v1 pg-migrator; do
   grep -qx "${comp}=${DG_CORE}" "$stack_dg_file" || { echo "FAIL: missing ${comp} in stack digest output" >&2; exit 1; }
 done
 ! grep -q "fdai-lifecycle-agent" "$MOCK_LOG" || { echo "FAIL: --only-stack must not build lifecycle-agent" >&2; exit 1; }
+
+# --reuse-tagged-images takes the stack of the same commit from the registry, but only after a fresh scan,
+# and builds when a tag belongs to another commit or no longer passes.
+mv "$SPLIT_BIN/docker" "$SPLIT_BIN/docker.plain"
+cat > "$SPLIT_BIN/docker" <<'MOCK_DOCKER_REVISION'
+#!/usr/bin/env bash
+echo "DOCKER: $*" >> "$MOCK_LOG"
+case "$*" in
+  "buildx imagetools inspect "*"{{json .Image}}"*)
+    printf '{"config":{"Labels":{"org.opencontainers.image.revision":"%s"}}}\n' "$MOCK_REVISION" ;;
+esac
+MOCK_DOCKER_REVISION
+chmod +x "$SPLIT_BIN/docker"
+publish_reused() { # <revision in the registry> [image that fails its scan]
+  : > "$MOCK_LOG"
+  PATH="$SPLIT_BIN:$PATH" MOCK_REVISION="$1" MOCK_TRIVY_FAIL="${2:-}" MOCK_PUBLISH_DIGEST="$DG_CORE" \
+    bash "$SCRIPTS_DIR/publish-console-release.sh" \
+      --only-stack --reuse-tagged-images --acr pubfdai --mirror-acr mirroracr --image-tag ci-aaaaaaaaaa \
+      --source-commit aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
+      --trivy-scan --buildx-cache-ref pubfdai.azurecr.io/buildcache:release-console-stack \
+      --digest-output-file "$stack_dg_file" >/dev/null 2>&1
+}
+publish_reused aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa || { echo "FAIL: reuse of tagged images failed" >&2; exit 1; }
+! grep -qE '^DOCKER: (buildx build |push .*fdai-(console-v1|operator-service|core-control-plane):)' "$MOCK_LOG" \
+  || { echo "FAIL: images of the same commit must be reused without a build" >&2; exit 1; }
+for repo in fdai-console-v1 fdai-operator-service fdai-core-control-plane; do
+  grep -q "^TRIVY: image .*/${repo}:ci-aaaaaaaaaa" "$MOCK_LOG" || { echo "FAIL: reused ${repo} was not scanned" >&2; exit 1; }
+  grep -q "^AZ: acr import .*/${repo}@${DG_CORE}" "$MOCK_LOG" || { echo "FAIL: reused ${repo} was not mirrored" >&2; exit 1; }
+  grep -qx "${repo#fdai-}=${DG_CORE}" "$stack_dg_file" || { echo "FAIL: missing digest of reused ${repo}" >&2; exit 1; }
+done
+publish_reused bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb || { echo "FAIL: build after a foreign tag failed" >&2; exit 1; }
+grep -q '^DOCKER: buildx build .*--target console ' "$MOCK_LOG" || { echo "FAIL: a tag of another commit must not be reused" >&2; exit 1; }
+if publish_reused aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa fdai-operator-service; then
+  echo "FAIL: a vulnerable reused image must fail the release" >&2; exit 1
+fi
+grep -q '^DOCKER: buildx build .*--target operator ' "$MOCK_LOG" || { echo "FAIL: a rejected reused image must be rebuilt" >&2; exit 1; }
+! grep -q '^AZ: acr import .*fdai-operator-service' "$MOCK_LOG" || { echo "FAIL: a vulnerable reused image reached the mirror" >&2; exit 1; }
+mv "$SPLIT_BIN/docker.plain" "$SPLIT_BIN/docker"
 
 # --only-agent writes lifecycle-agent digest and reuses cache when present + clean
 : > "$MOCK_LOG"

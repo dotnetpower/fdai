@@ -769,6 +769,24 @@ pub(super) async fn api_governance_ontology_instances_explore(
         "mutation_authority": false
     });
     let auth = extract_auth(&headers);
+    // The console's own answer keeps every real relationship ahead of collection records and
+    // names each resource, so it goes first; Core answers only without a database.
+    if state.db.is_configured() {
+        let db_payload = gov_repo::fetch_ontology_instances_explore(
+            &state.db,
+            params.get("root").map(String::as_str),
+            query_usize(&params, "depth"),
+            query_usize(&params, "limit"),
+        )
+        .await;
+        if is_repo_measured(&db_payload) && ontology_explore_payload_has_data(&db_payload) {
+            return postgres_measured_envelope(
+                "/api/v1/governance/ontology/instances/explore",
+                db_payload,
+                contract,
+            );
+        }
+    }
     let primary_out = state.upstream.get_json(&primary, auth).await;
     if primary_out.reachable && primary_out.status == 200 {
         if let Some(mut payload) = primary_out.payload.clone() {
@@ -955,7 +973,7 @@ pub(super) async fn api_governance_blast_radius(
             json!({ "domain": "governance", "error": governance_error_payload("invalid_query", msg) }),
         );
     }
-    let allowed = ["target", "hop", "risk_class", "subscription"];
+    let allowed = ["target", "hop", "risk_class", "subscription", "list"];
     let primary = build_upstream_path("/blast-radius", query.as_deref(), &allowed);
     let params = parse_query_params(query.as_deref());
     let db = state.db.clone();
@@ -981,7 +999,8 @@ pub(super) async fn api_governance_blast_radius(
         move || async move {
             let target = params.get("target").map(String::as_str);
             let hop = query_usize(&params, "hop");
-            gov_repo::fetch_blast_radius(&db, target, hop).await
+            let whole = params.get("list").is_some_and(|list| list == "all");
+            gov_repo::fetch_blast_radius_list(&db, target, hop, whole).await
         },
     )
     .await
@@ -1367,7 +1386,8 @@ pub(super) async fn handle_governance_knowledge(
 
     if cloud_data.is_none() && github_data.is_none() {
         if state.db.is_configured() {
-            let db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
+            let mut db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
+            db_payload["repositories"] = crate::repos::repository_documents::overview(&state.db).await;
             if is_repo_measured(&db_payload) {
                 return postgres_measured_envelope(endpoint, db_payload, contract);
             }
@@ -1412,6 +1432,7 @@ pub(super) async fn handle_governance_knowledge(
     if state.db.is_configured() {
         let db_payload = gov_repo::fetch_knowledge(&state.db, p_filter).await;
         enrich_gov_payload_with_db(&mut data_val, &db_payload);
+        data_val["repositories"] = crate::repos::repository_documents::overview(&state.db).await;
     }
 
     json_no_store_response(json!({

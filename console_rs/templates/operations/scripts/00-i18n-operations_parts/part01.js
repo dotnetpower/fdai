@@ -594,7 +594,7 @@
     "acr-prod/legacy-pdf, acr-prod/ocr-worker: 스캔 이력 없음(0건 안전으로 표시하지 않음)":
       "acr-prod/legacy-pdf, acr-prod/ocr-worker: No scan history (never shown as 0 safe)",
 
-    // Workflow Apps panel
+    // Automation runs panel
     "모의 실행 (Shadow)과 실제 적용 (Enforce) 상태를 구분해 단계별로 추적합니다.":
       "Track workflow progression separately across Shadow and Enforce modes.",
     "02:00 매일 · 보안 기준선 스캔": "02:00 Daily · Security baseline scan",
@@ -1280,7 +1280,7 @@
       "Target resource, workflow version, and journal revision appear once an execution instance is recorded.",
     "실행 준비됨": "Ready to run",
     "실행 준비됨 (클러스터 중지)": "Ready to run (cluster stopped)",
-    "실행 중인 작업 보기 →": "View Active Processes →",
+    "실행 중인 작업 보기 →": "View running work →",
     "실행 중인 프로세스 없음": "No active processes",
     "실행 중인 프로세스 없음 (미측정 또는 0건)": "No active processes (not measured or 0)",
     "실행 추적 워터폴 보기": "View execution trace waterfall",
@@ -1386,7 +1386,7 @@
     "연결된 운영 이력 보기 →": "View Linked Audit Record →",
     "관련 운영 이력 검색 →": "Search Related Audit Logs →",
     "인벤토리 관련 운영 이력 검색 →": "Search Inventory Audit Logs →",
-    "스케줄러 실행 이력에서 보기 →": "View in Scheduler Runs →",
+    "스케줄러 실행 이력에서 보기 →": "View in regular jobs →",
     "심층 조사": "Deep Investigation",
     "인벤토리 동기화": "Inventory Sync",
     "작업 구분": "Task Type",

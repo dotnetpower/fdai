@@ -1,7 +1,12 @@
 name: release-hub-publish
-run-name: "Publish Console Release (${{ inputs.version || 'auto' }} -> ${{ github.event_name == 'workflow_dispatch' && (inputs.promote_channel || 'DEV') || 'DEV' }})"
+run-name: "${{ github.event_name == 'push' && 'Build' || 'Publish' }} Console Release (${{ inputs.version || 'auto' }} -> ${{ github.event_name == 'workflow_dispatch' && (inputs.promote_channel || 'DEV') || 'DEV' }})"
 
 on:
+  # Builds and scans the images while CI still runs. It never signs, mirrors, or publishes: the run
+  # below does that after CI passed, and reuses these images.
+  push:
+    branches:
+      - main
   workflow_run:
     workflows:
       - CI
@@ -69,9 +74,13 @@ jobs:
     name: Detect Console stack changes
     runs-on: ubuntu-24.04
     environment: release-hub-publish
-    timeout-minutes: 5
+    timeout-minutes: 35
+    permissions:
+      actions: read
+      contents: read
     if: >-
       github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'push' ||
       (github.event_name == 'workflow_run' &&
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_branch == 'main')
@@ -81,10 +90,10 @@ jobs:
       short_sha: ${{ steps.changes.outputs.short_sha }}
     steps:
       - name: Checkout repository
-        if: github.event_name == 'workflow_run' && vars.RELEASE_HUB_AUTO_PUBLISH == 'true'
+        if: github.event_name != 'workflow_dispatch' && vars.RELEASE_HUB_AUTO_PUBLISH == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.workflow_run.head_sha }}
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 2
           persist-credentials: false
 
@@ -127,6 +136,23 @@ jobs:
             echo "No Console stack inputs changed on main; skipping release image build."
           fi
 
+      # A build that is missing, failed, or too slow only costs time: the jobs below build then.
+      - name: Wait for the images that the merge started to build
+        if: github.event_name != 'push' && steps.changes.outputs.should_run == 'true' && inputs.skip_build != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_SHA: ${{ steps.changes.outputs.git_sha }}
+        run: |
+          set -euo pipefail
+          runs="repos/${GITHUB_REPOSITORY}/actions/workflows/release-hub-publish.yml/runs?event=push&head_sha=${GIT_SHA}&per_page=1"
+          deadline=$((SECONDS + 1500))
+          while ((SECONDS < deadline)); do
+            state="$(gh api "$runs" --jq '.workflow_runs[0] | if . then .status + " " + (.conclusion // "") else "none" end' || echo unknown)"
+            echo "Image build of ${GIT_SHA:0:10}: ${state}"
+            case "$state" in completed*|none) exit 0 ;; esac
+            sleep 10
+          done
+
   build-console-stack:
     name: Build, scan, push, and mirror Console stack + migrator
     needs: [detect-changes]
@@ -135,7 +161,8 @@ jobs:
       ${{ (vars.FDAI_CI_POOLS_ENABLED == 'true' || vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true') && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
     environment: release-hub-publish
     concurrency:
-      group: release-hub-build-stack-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
+      # Each merge builds in its own group, because a group cancels an older run that still waits.
+      group: release-hub-build-stack-${{ github.event_name == 'push' && github.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
       cancel-in-progress: false
     timeout-minutes: 45
     outputs:
@@ -258,7 +285,8 @@ jobs:
         id: digests
         env:
           RELEASE_HUB_ACR_NAME: ${{ vars.RELEASE_HUB_ACR_NAME }}
-          RELEASE_HUB_MIRROR_ACR_NAME: ${{ vars.RELEASE_HUB_MIRROR_ACR_NAME }}
+          # Installations read the mirror, so it only receives images of a commit that passed CI.
+          RELEASE_HUB_MIRROR_ACR_NAME: ${{ github.event_name != 'push' && vars.RELEASE_HUB_MIRROR_ACR_NAME || '' }}
           GIT_SHA: ${{ needs.detect-changes.outputs.git_sha }}
           SHORT_SHA: ${{ needs.detect-changes.outputs.short_sha }}
           INPUT_SCHEMA_TARGET: ${{ inputs.schema_target }}
@@ -268,6 +296,7 @@ jobs:
           digest_file="${RUNNER_TEMP}/stack-digests.txt"
           ARGS=(
             --only-stack
+            --reuse-tagged-images
             --acr "$RELEASE_HUB_ACR_NAME"
             --image-tag "ci-${SHORT_SHA}"
             --source-commit "$GIT_SHA"
@@ -290,7 +319,7 @@ jobs:
       ${{ (vars.FDAI_CI_POOLS_ENABLED == 'true' || vars.FDAI_CI_DOCKER_POOL_ENABLED == 'true') && fromJSON('["self-hosted","Linux","X64","fdai-ci-docker"]') || fromJSON('["ubuntu-24.04"]') }}
     environment: release-hub-publish
     concurrency:
-      group: release-hub-build-agent-${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
+      group: release-hub-build-agent-${{ github.event_name == 'push' && github.sha || github.event_name == 'workflow_run' && github.event.workflow_run.head_branch || github.ref }}
       cancel-in-progress: false
     timeout-minutes: 45
     outputs:
@@ -410,7 +439,8 @@ jobs:
         id: digests
         env:
           RELEASE_HUB_ACR_NAME: ${{ vars.RELEASE_HUB_ACR_NAME }}
-          RELEASE_HUB_MIRROR_ACR_NAME: ${{ vars.RELEASE_HUB_MIRROR_ACR_NAME }}
+          # Installations read the mirror, so it only receives images of a commit that passed CI.
+          RELEASE_HUB_MIRROR_ACR_NAME: ${{ github.event_name != 'push' && vars.RELEASE_HUB_MIRROR_ACR_NAME || '' }}
           GIT_SHA: ${{ needs.detect-changes.outputs.git_sha }}
         run: |
           set -euo pipefail
@@ -435,6 +465,7 @@ jobs:
     needs: [detect-changes, build-console-stack, build-lifecycle-agent]
     if: >-
       !cancelled() &&
+      github.event_name != 'push' &&
       needs.detect-changes.outputs.should_run == 'true' &&
       (inputs.skip_build == true ||
         (needs.build-console-stack.result == 'success' && needs.build-lifecycle-agent.result == 'success'))

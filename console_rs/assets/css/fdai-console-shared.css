@@ -620,7 +620,6 @@ a { color: inherit; text-decoration: none; }
   /* Ontology & Complex Graph Canvas Vertical Space Maximization */
   .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="ontology"] > .stat-strip,
   .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="architecture"] > .stat-strip,
-  .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="blast-radius"] > .stat-strip,
   .main-canvas[data-layout-tier="fullbleed"] .panel-view[data-panel-id="workflow-builder"] > .stat-strip {
     display: none;
   }
@@ -4048,13 +4047,6 @@ body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) .content-wrap > .
   padding: 8px 13px;
   font-size: 12.5px;
   line-height: 1.35;
-}
-.ov-dash-bento {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-  min-width: 0;
 }
 .ov-dash-advisor-slot {
   min-width: 0;
@@ -17618,6 +17610,20 @@ tr.cs-table-row-active > td {
 .drawer-panel > .drawer-foot {
   background: var(--cs-card);
   border-top: 1px solid var(--cs-hairline-soft);
+}
+/* A decision stays above the drawer's own buttons while the details scroll behind it. */
+.fp-dr-foot {
+  position: sticky;
+  bottom: -16px;
+  z-index: 2;
+  box-sizing: border-box;
+  width: calc(100% + 40px);
+  max-width: none;
+  margin: 0 -20px -16px;
+  padding: 12px 20px;
+  background: var(--cs-card);
+  border-top: 1px solid var(--cs-hairline);
+  box-shadow: 0 -6px 14px -10px rgb(0 0 0 / 35%);
 }
 /* Overlay-style scrollbar: 6px, transparent track, thumb only while the body is hovered or focused. */
 .drawer-panel > .drawer-body::-webkit-scrollbar {

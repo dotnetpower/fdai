@@ -1,6 +1,7 @@
 //! Var asks people for decisions. Bragi tells people what the agents cannot solve.
 
 use super::*;
+use super::thor::FREEZE_BEGAN;
 use crate::operational_alert_dispatcher::{
     build_operational_alert_persist_sql, enqueue_finding_deliveries, AlertSeverity,
     OperationalAlertEvent,
@@ -10,6 +11,7 @@ use fdai_agents::judge::can_roll_back;
 use fdai_agents::learn::Outcome;
 use fdai_agents::risk::Decision;
 use fdai_agents::spec::topic;
+use fdai_domain_core::change_freeze::administrator_of;
 use fdai_http_runtime::serde_json::{self, json};
 
 /// More open questions than this would hide the important ones.
@@ -55,7 +57,9 @@ pub(super) async fn var(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
                 request["subject"] = json!("run");
                 return queue(tx, &id, request).await;
             }
-            if Outcome::of_run(event.text("state")).is_some() {
+            // A recommendation needs no answer, and its earlier question closes.
+            let recommended = event.text("state") == "recommended";
+            if recommended || Outcome::of_run(event.text("state")).is_some() {
                 tx.delete_state(&format!("ask:{id}")).await?;
                 if tx.state(&format!("open:{id}")).await?.is_some() {
                     tx.delete_state(&format!("open:{id}")).await?;
@@ -98,6 +102,10 @@ pub(super) async fn var_tick(tx: &mut AgentTx<'_>) -> Result<(), String> {
         decided(tx, id, &request, &answer).await?;
         tx.delete_state(&key).await?;
         still_open -= 1;
+    }
+    // What is not asked yet waits until the edition has the approval queue.
+    if !people_can_answer(tx).await? {
+        return Ok(());
     }
     let room = MAX_OPEN_REQUESTS.saturating_sub(still_open);
     let severe = (MAX_OPEN_REQUESTS * 3 / 2).saturating_sub(still_open);
@@ -153,6 +161,7 @@ async fn answer_of(
         _ => return ask_again(tx, id, &decision, "This decision is not known.").await,
     }
     let approver = text(&decision, "actor").to_string();
+    let administrator = administrator_of(&decision).map(String::from);
     if approver.is_empty() || asked_for(request, &approver) {
         let note = "Another person than the one who asked must approve.";
         return ask_again(tx, id, &decision, note).await;
@@ -160,24 +169,52 @@ async fn answer_of(
     let park = shared_setting(tx, &format!("hil_park:{id}")).await?.unwrap_or(Value::Null);
     let mut approvers: Vec<String> =
         serde_json::from_value(park["approved_by"].clone()).unwrap_or_default();
-    if approvers.iter().any(|known| known.eq_ignore_ascii_case(&approver)) {
+    let needed = usize::try_from(request["quorum_required"].as_u64().unwrap_or(1)).unwrap_or(1);
+    // Somebody may have become an administrator since the first answer, and answers once more.
+    let news = administrator.is_some() && !park["administrator"].is_string();
+    // Only for the reader. The id above is what counts.
+    let name = if news { &decision["actor_name"] } else { &park["administrator_name"] }.clone();
+    let administrator = administrator.or_else(|| park["administrator"].as_str().map(String::from));
+    // A question about a real resource must have an administrator's answer during a freeze.
+    let freezes = if text(request, "mode") == "enforce" && text(request, "subject") != "policy" {
+        active_freezes(tx, text(request, "resource_ref")).await?
+    } else {
+        Vec::new()
+    };
+    let let_through = freezes.is_empty() || administrator.is_some();
+    let again = approvers.iter().any(|known| known.eq_ignore_ascii_case(&approver));
+    if again && !news && let_through && approvers.len() < needed {
         return ask_again(tx, id, &decision, "Another person must approve too.").await;
     }
-    approvers.push(approver);
-    let needed = usize::try_from(request["quorum_required"].as_u64().unwrap_or(1)).unwrap_or(1);
-    if approvers.len() < needed {
-        tx.sql(&format!(
-            "UPDATE state_kv SET value = value || jsonb_build_object('approved_by', {}::jsonb) \
-             WHERE key = {}",
-            super::super::store::json_literal(&json!(approvers)),
-            pg_quote_literal(&format!("hil_park:{id}"))
-        ))
-        .await?;
-        let note = format!("{} of {needed} people approved. Another person must approve.", approvers.len());
+    if !again {
+        approvers.push(approver);
+    }
+    if approvers.len() < needed || !let_through {
+        let known = json!({"approved_by": approvers, "administrator": administrator,
+            "administrator_name": name});
+        note_on_question(tx, id, &known).await?;
+        let note = if let_through {
+            format!("{} of {needed} people approved. Another person must approve.", approvers.len())
+        } else {
+            String::from("A freeze period is active. An administrator must approve too.")
+        };
         return ask_again(tx, id, &decision, &note).await;
     }
     decision["approvers"] = json!(approvers);
+    decision["administrator"] = json!(administrator);
+    decision["administrator_name"] = name;
+    decision["during_freeze"] = json!(freezes);
     Ok(Some(decision))
+}
+
+async fn note_on_question(tx: &mut AgentTx<'_>, id: &str, known: &Value) -> Result<(), String> {
+    tx.sql(&format!(
+        "UPDATE state_kv SET value = value || {}::jsonb WHERE key = {}",
+        super::super::store::json_literal(known),
+        pg_quote_literal(&format!("hil_park:{id}"))
+    ))
+    .await
+    .map(|_| ())
 }
 
 /// Opens a question again after a decision that did not settle it, and says why.
@@ -229,6 +266,9 @@ fn checked(request: &Value) -> String {
         fdai_agents::safeguard::VALUE_CHANGED => parts.push(String::from(
             "FDAI asks again, because the resource or what depends on it changed after the last \
              approval",
+        )),
+        FREEZE_BEGAN => parts.push(String::from(
+            "FDAI asks again, because a freeze period began after the last approval",
         )),
         _ => parts.push(String::from(
             "FDAI asks again, because the last approval came before this dry run",
@@ -391,6 +431,12 @@ async fn decided(
         _ => return Err(String::from("unknown_approval_decision")),
     };
     close_request(tx, id, decision).await?;
+    if decision == "approved" && answer["during_freeze"].as_array().is_some_and(|all| !all.is_empty()) {
+        let passed = json!({"during_freeze": answer["during_freeze"],
+            "administrator": answer["administrator"],
+            "administrator_name": answer["administrator_name"]});
+        note_on_question(tx, id, &passed).await?;
+    }
     let resource = text(request, "resource_ref");
     let kind = if decision == "expired" { "timeout" } else { decision };
     let payload = json!({
@@ -400,6 +446,9 @@ async fn decided(
         "decision": decision,
         "approver": approver,
         "approvers": answer["approvers"],
+        // During a freeze, this administrator let the change through.
+        "administrator": answer["administrator"],
+        "during_freeze": answer["during_freeze"],
         "reason": reason,
         "run_id": request["run_id"],
         "candidate_id": request["candidate_id"],

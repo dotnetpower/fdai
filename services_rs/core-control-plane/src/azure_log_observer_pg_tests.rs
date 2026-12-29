@@ -316,3 +316,90 @@ async fn a_log_error_burst_ends_when_the_errors_stop() {
     })
     .await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_activity_log_only_suggests_who_made_a_change_that_azure_left_open() {
+    const APP: &str = "00000000-0000-0000-0000-0000000000a1";
+    const IDENTITY: &str = "00000000-0000-0000-0000-0000000000b2";
+    with_test_database(|db| async move {
+        let root = crate::catalog_materializer::resolve_repo_root();
+        crate::catalog_sync::synchronize(&root, &db.cfg, false).await.expect("catalog");
+        let mut client = connect(&db).await;
+        let scope = parse_activity_log_events(&json!({"value": [{"eventDataId": "x"}]}), "sub-1", false)[0].scope_ref.clone();
+        let target = |name: &str| format!("{scope}/resource-group/rg/providers/microsoft.compute/disks/{name}");
+        db.query(&format!(
+            "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('id-1', 'Resource', \
+             '{{\"type\": \"managed-identity\", \"name\": \"id-core\", \"properties\": {{\"properties\": {{\"principalId\": \"{IDENTITY}\"}}}}}}')"
+        ))
+        .await;
+        for (name, actor, kind) in [
+            ("one", "System", "arm.resourcechange.update"),
+            ("two", "Unspecified", "arm.resourcechange.update"),
+            ("app", "unknown", "arm.resourcechange.delete"),
+            ("known", "first@example.com", "arm.resourcechange.update"),
+            ("identity", IDENTITY, "arm.resourcechange.update"),
+            ("late", "System", "arm.resourcechange.update"),
+            ("failed", "System", "arm.resourcechange.update"),
+            ("read", "System", "arm.resourcechange.update"),
+            ("strange", "System", "arm.resourcechange.update"),
+        ] {
+            let node = json!({"target_ref": target(name), "change_kind": kind, "actor_ref": actor,
+                "occurred_at": "2026-12-28T10:00:00.5Z"});
+            db.query(&format!(
+                "INSERT INTO ontology_resource (id, object_type, properties) VALUES ('{name}', 'Change', '{node}')"
+            ))
+            .await;
+        }
+        let event = |name: &str, caller: &str, time: &str, operation: &str, status: &str| {
+            json!({"eventDataId": format!("ev-{name}"), "caller": caller, "eventTimestamp": format!("2026-12-28T{time}Z"),
+                "operationName": {"value": format!("Microsoft.Compute/disks/{operation}")}, "status": {"value": status},
+                "category": {"value": "Administrative"},
+                "claims": if name == "app" { json!({"xms_mirid": "/subscriptions/s/resourcegroups/rg/providers/p/id-deploy"}) } else { json!({}) },
+                "resourceId": format!("/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Compute/disks/{name}")})
+        };
+        let events = parse_activity_log_events(
+            &json!({"value": [
+                event("one", "a@example.com", "09:58:00", "write", "Started"),
+                event("one", "A@example.com", "10:00:30", "write", "Succeeded"),
+                event("two", "a@example.com", "09:58:00", "write", "Succeeded"),
+                event("two", "b@example.com", "09:59:00", "write", "Succeeded"),
+                event("app", APP, "09:59:00", "delete", "Accepted"),
+                event("known", "b@example.com", "09:59:00", "write", "Succeeded"),
+                event("late", "a@example.com", "09:30:00", "write", "Succeeded"),
+                event("failed", "a@example.com", "09:59:00", "write", "Failed"),
+                event("read", "a@example.com", "09:59:00", "read", "Succeeded"),
+                event("strange", "a'; --@example.com", "09:59:00", "write", "Succeeded"),
+            ]}),
+            "sub-1",
+            false,
+        );
+        // The same events come again in every cycle.
+        for _ in 0..2 {
+            super::change_actors::name_change_actors(&mut client, &events).await.expect("named");
+        }
+        let actors = db
+            .query(
+                "SELECT concat_ws(' ', id, properties->>'actor_ref', properties->>'actor_name', '|', properties->>'probable_actor_ref', \
+                    properties->>'probable_actor_name', properties->>'probable_actor_at', properties->>'probable_actor_evidence_ref') \
+                 FROM ontology_resource WHERE object_type = 'Change' ORDER BY id COLLATE \"C\"",
+            )
+            .await;
+        let actors: Vec<String> = actors.into_iter().map(|mut row| row.remove(0)).collect();
+        assert_eq!(
+            actors,
+            [
+                format!("app unknown | {APP} id-deploy 2026-12-28T09:59:00Z azure-activity-log:ev-app"),
+                String::from("failed System |"),
+                format!("identity {IDENTITY} id-core |"),
+                String::from("known first@example.com |"),
+                String::from("late System |"),
+                String::from("one System | A@example.com 2026-12-28T10:00:30Z azure-activity-log:ev-one"),
+                String::from("read System |"),
+                String::from("strange System |"),
+                String::from("two Unspecified |"),
+            ]
+        );
+    })
+    .await;
+}

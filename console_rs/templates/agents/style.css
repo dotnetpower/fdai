@@ -357,8 +357,6 @@
       border: 1px solid var(--cs-hairline);
       background: transparent;
     }
-    .ag-cap-mini-dot.tone-human { border-radius: 2px; transform: rotate(45deg) scale(0.9); }
-    .ag-cap-mini-dot.tone-sre { border-radius: 1px; }
     .ag-swim-step-idx {
       display: inline-grid;
       place-items: center;
@@ -977,32 +975,6 @@
       aspect-ratio: 1192 / 480;
       display: block;
     }
-    .ag-ho-findings-box {
-      padding: 10px 0 0;
-      border: 0;
-      border-top: 1px solid var(--cs-hairline-soft);
-      border-radius: 0;
-      background: transparent;
-      display: grid;
-      gap: 5px;
-      font-size: 12px;
-      color: var(--cs-text-soft);
-    }
-    .ag-ho-findings-box strong { color: var(--cs-text); font-size: 12.5px; }
-    .ag-ho-diff-bar {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
-      padding: 8px 12px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-      font-size: 12.5px;
-      color: var(--cs-text);
-    }
-    .ag-ho-diff-bar[hidden] { display: none !important; }
     .ag-roster-tile.is-clickable {
       cursor: pointer;
       transition: border-color 120ms ease, background-color 120ms ease;
@@ -1010,23 +982,6 @@
     .ag-roster-tile.is-clickable:hover {
       border-color: var(--cs-text-soft);
     }
-    .ag-cap-mini-dots {
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
-    }
-    .ag-cap-mini-dot {
-      display: inline-block;
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      border: 1px solid var(--cs-hairline);
-      background: var(--cs-shade);
-    }
-    .ag-cap-mini-dot.tone-live { background: var(--sig-live); border-color: var(--sig-live); }
-    .ag-cap-mini-dot.tone-human { background: var(--sig-human); border-color: var(--sig-human); }
-    .ag-cap-mini-dot.tone-sre { background: var(--sig-sre); border-color: var(--sig-sre); }
-    .ag-cap-mini-dot.tone-neutral { background: transparent; border-style: solid; border-color: var(--cs-text-soft); }
     .ag-cat-row-compact {
       padding: 9px 11px;
       gap: 4px;
@@ -1075,50 +1030,11 @@
       font-size: 12.5px;
       color: var(--cs-text-soft);
     }
-
-    /* Handover 2:1 Split + Interactive Checklist + Inline Steward Edit */
-    .ag-ho-setup-notice {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 8px 12px;
-      padding: 9px 14px;
-      margin-bottom: 12px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-shade);
-      color: var(--cs-text-soft);
-      font-size: 12.5px;
-      line-height: 1.5;
-    }
-    .ag-ho-setup-notice[hidden] { display: none; }
-    .ag-ho-setup-notice strong { color: var(--cs-text); font-weight: 600; }
     .ag-handover-grid {
       display: grid;
       grid-template-columns: minmax(0, 1fr) minmax(348px, 396px);
       gap: 14px;
       align-items: start;
-    }
-    .ag-handover-grid > aside.surface-card #hoTargetSelect {
-      width: 100%;
-      max-width: 100%;
-      min-width: 0;
-    }
-    .ag-ho-summary-box .drawer-kv-grid {
-      grid-template-columns: minmax(0, 1fr);
-    }
-    .ag-ho-summary-box .drawer-kv-cell,
-    .ag-ho-summary-box dd {
-      min-width: 0;
-      max-width: 100%;
-      overflow-wrap: anywhere;
-    }
-    .ag-ho-summary-box .cs-badge {
-      white-space: normal;
-      max-width: 100%;
-      overflow-wrap: anywhere;
-      line-height: 1.35;
     }
     .ag-handover-grid > .surface-card {
       min-width: 0;
@@ -1223,10 +1139,6 @@
     .ag-log-table th:nth-child(4) { width: 32%; }
     .ag-log-table th:nth-child(5) { width: 14%; }
     .ag-log-table th:nth-child(6) { width: 12%; }
-    .ag-check-progress {
-      display: grid;
-      gap: 6px;
-    }
     .ag-progress-track {
       height: 8px;
       border-radius: 2px;
@@ -1239,41 +1151,6 @@
       background: var(--sig-live);
       transition: width 160ms ease;
     }
-    .ag-check-list {
-      display: grid;
-      gap: 8px;
-      margin: 0;
-      padding: 0;
-      list-style: none;
-    }
-    .ag-check-item {
-      display: flex;
-      align-items: flex-start;
-      justify-content: space-between;
-      gap: 10px;
-      padding: 10px 12px;
-      border: 1px solid var(--cs-hairline);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-    }
-    .ag-check-label {
-      display: flex;
-      align-items: flex-start;
-      gap: 9px;
-      font-size: 13px;
-      color: var(--cs-text);
-      cursor: pointer;
-      flex: 1 1 auto;
-    }
-    .ag-check-label input[type="checkbox"] {
-      width: 17px;
-      height: 17px;
-      margin-top: 2px;
-      accent-color: var(--sig-live);
-      cursor: pointer;
-      flex: 0 0 auto;
-    }
-    .ag-check-sub { display: block; font-size: 12px; color: var(--cs-text-soft); margin-top: 2px; }
     .ag-textarea {
       width: 100%;
       min-height: 74px;
@@ -2315,15 +2192,6 @@
     .ag-cat-row-head .cs-badge { flex: 0 0 auto; white-space: nowrap; }
     .ag-cat-row-sub { font-size: 12.5px; color: var(--cs-text-soft); line-height: 1.45; }
     .ag-cat-row-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; font-size: 12px; color: var(--cs-text-soft); }
-    #capListBody,
-    #skillListBody {
-      max-height: min(660px, calc(var(--fdai-vh, 100vh) - 220px));
-      overflow-y: auto;
-      overscroll-behavior: contain;
-      scrollbar-gutter: stable;
-      padding-right: 4px;
-      align-content: start;
-    }
 
     .ag-state-matrix {
       display: grid;
@@ -2581,7 +2449,6 @@
     .panel-view .ag-catalog-wb,
     .panel-view .ag-roster-tile,
     .panel-view .ag-notice-bar,
-    .panel-view .ag-ho-diff-bar,
     .panel-view .ag-inline-edit-box,
     .panel-view .ag-live-popover,
     .panel-view .cs-guide-strip {
@@ -2641,7 +2508,6 @@
     .panel-view .ag-tj-step-body,
     .panel-view .ag-cat-row,
     .panel-view .ag-state-row,
-    .panel-view .ag-check-item,
     .panel-view .ag-list-btn {
       border: 0;
       border-bottom: 1px solid var(--cs-hairline-soft);
@@ -2654,7 +2520,6 @@
     .panel-view .ag-tj-step-main:hover,
     .panel-view .ag-cat-row:hover,
     .panel-view .ag-state-row:hover,
-    .panel-view .ag-check-item:hover,
     .panel-view .ag-list-btn:hover {
       background: var(--cs-hover-tint);
     }
@@ -3487,16 +3352,6 @@
     .ag-insp-action-bar > .cs-btn {
       flex: 0 1 auto;
       max-width: 100%;
-    }
-    .ag-ho-summary-box {
-      display: grid;
-      gap: 6px;
-      min-width: 0;
-    }
-    .ag-ho-foot-meta {
-      display: grid;
-      gap: 8px;
-      min-width: 0;
     }
     .delib-bragi-actions {
       display: flex;
@@ -4363,7 +4218,6 @@
       outline-offset: 1px;
     }
     :root[data-contrast="high"] .card-desc,
-    :root[data-contrast="high"] .ag-check-sub,
     :root[data-contrast="high"] .cs-delib-turn-meta {
       color: var(--cs-text);
     }
@@ -4517,12 +4371,12 @@
         display: block !important;
         border: 0 !important;
       }
-      #capListBody, #skillListBody, .ag-act-3pane .wb-list-body, .wb-col-inspector {
+      .ag-act-3pane .wb-list-body, .wb-col-inspector {
         position: static !important;
         max-height: none !important;
         overflow: visible !important;
       }
-      .ag-check-item, .surface-card, tr {
+      .surface-card, tr {
         break-inside: avoid;
         page-break-inside: avoid;
       }

@@ -32,7 +32,7 @@ use serde_json::{json, Value};
 
 use crate::blame::{build_base_image_fix_groups, is_base_image_layer, BaseImageFixGroup, ImageVulnFinding};
 use crate::extractors::{extract_image_inventory, DistroInfo};
-use crate::forensics::{audit_image_forensics, ImageForensicFinding};
+use crate::forensics::{audit_image_forensics, ImageForensicFinding, LibraryNameMatch};
 use crate::loader::{load_container_image, LoadedImageBundle, LoadedImageManifest};
 use crate::provenance::{
     compare_with_acr_assessments, verify_provenance_and_sbom_drift, AcrGapComparison,
@@ -104,6 +104,9 @@ pub struct ImageScanReport {
     pub layer_waste: LayerWasteSummary,
     pub vulnerabilities: Vec<ImageVulnFinding>,
     pub forensic_findings: Vec<ImageForensicFinding>,
+    /// Lines of public libraries that only name a password or show a sample. They are counted, not reported.
+    #[serde(default)]
+    pub library_name_matches: Vec<LibraryNameMatch>,
     pub base_image_fix_groups: Vec<BaseImageFixGroup>,
     pub provenance: Vec<ProvenanceVerificationReport>,
     pub acr_gap: AcrGapComparison,
@@ -254,6 +257,7 @@ pub fn analyze_loaded_image_bundle(
     let mut all_deps: Vec<LockedDependency> = Vec::new();
     let mut per_manifest_data = Vec::new();
     let mut forensic_findings: Vec<ImageForensicFinding> = Vec::new();
+    let mut library_name_matches: Vec<LibraryNameMatch> = Vec::new();
     let mut provenance_reports: Vec<ProvenanceVerificationReport> = Vec::new();
     let mut hardening_summary = ImageHardeningSummary::default();
     let mut layer_waste = LayerWasteSummary::default();
@@ -280,7 +284,9 @@ pub fn analyze_loaded_image_bundle(
             });
         }
 
-        forensic_findings.extend(audit_image_forensics(manifest));
+        let (found, left_out) = audit_image_forensics(manifest);
+        forensic_findings.extend(found);
+        library_name_matches.extend(left_out);
         // ELF64 binary hardening checks: NX, PIE, Full/Partial/No RELRO, Stack Canary, RPATH
         for elf in &inv.elf_binaries {
             hardening_summary.binaries_audited += 1;
@@ -554,6 +560,9 @@ pub fn analyze_loaded_image_bundle(
             .then_with(|| a.rule_id.cmp(&b.rule_id))
     });
 
+    // The same file on several platforms counts once.
+    library_name_matches.sort_by(|a, b| a.path.cmp(&b.path).then_with(|| a.line.cmp(&b.line)));
+    library_name_matches.dedup();
     let base_image_fix_groups = build_base_image_fix_groups(&vulnerabilities);
     let ghost_secrets_count = forensic_findings.iter().filter(|f| f.ghost_deleted).count();
     let acr_gap = compare_with_acr_assessments(&vulnerabilities, &forensic_findings, acr_assessments);
@@ -580,6 +589,7 @@ pub fn analyze_loaded_image_bundle(
         layer_waste,
         vulnerabilities,
         forensic_findings,
+        library_name_matches,
         base_image_fix_groups,
         provenance: provenance_reports,
         acr_gap,
@@ -791,6 +801,8 @@ pub fn image_report_to_sarif(report: &ImageScanReport) -> Value {
                     "codeReachableVulns": report.code_reachable_vulns,
                     "installedUnusedVulns": report.installed_unused_vulns,
                     "ghostSecretsCount": report.ghost_secrets_count,
+                    "libraryNameMatchesCount": report.library_name_matches.len(),
+                    "libraryNameMatches": report.library_name_matches.iter().take(50).collect::<Vec<_>>(),
                     "baseImageFixGroups": report.base_image_fix_groups,
                     "provenance": report.provenance,
                     "acrGap": report.acr_gap,

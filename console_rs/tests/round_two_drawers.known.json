@@ -1,0 +1,4 @@
+{
+  "/labs/agent-gateway | other-subject | button.ag-target-card": "The card is a choice, not an item. It changes the guide next to it, which names the tool in full.",
+  "/labs/agent-gateway | raw-code | button.ag-target-card": "The guide next to the card is code to paste, so it holds the stored tool names."
+}

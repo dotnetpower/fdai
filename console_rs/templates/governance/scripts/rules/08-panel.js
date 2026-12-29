@@ -104,9 +104,9 @@
           + facts([[T("중요도", "Priority"), sevName(c.priority)], [T("구분", "Group"), c.tier === "core" ? T("기본", "Core") : T("확장", "Extended")], [T("감시 영역", "Area"), tx(AREA[c.section])], [T("기존 탐지", "Earlier detections"), mono(c.existing_det_refs)], [T("동작 방식", "Action"), c.rollout_mode === "shadow" ? T("알림만 보냄", "Alert only") : T("정식 적용", "Fully in use")], [T("자료", "Data"), c.data_sources.map(esc).join("<br>")], [T("Azure 작업", "Azure operations"), mono(c.azure_operations)], [T("공격 기법", "Attack techniques"), techniques(c.mitre_techniques)], [T("관제 ID", "Check ID"), esc(c.id)]]);
       },
       exempt: (o) => {
-        const e = o.raw, on = e.status === "active";
+        const e = o.raw, on = e.status === "active", who = (r, f) => r[`${f}_name`] || (r[f] && window.fdaiV1Humanize?.account?.(r[f])) || r[f];
         return part(T("상태", "State"), on ? T("적용 중", "In effect") : T("끝났습니다. 다시 검사합니다.", "Ended. It is checked again.")) + part(T("대상", "Resource"), esc(lastPart(e.target_node_id))) + part(T("이유", "Reason"), esc(e.rationale || e.reason_ko || e.reason)) + part(T("기한", "Until"), e.expires_at_ms ? when(e.expires_at_ms) : "") + (on ? actions(["data-job=\"revoke\"", T("예외 끝내기", "End the exemption")]) : "")
-          + facts([[T("규칙", "Rule"), esc(nameOf(e.rule_id))], [T("규칙 ID", "Rule ID"), esc(e.rule_id)], [T("리소스 ID", "Resource ID"), esc(e.target_node_id)], [T("요청한 사람", "Requested by"), esc(e.requested_by)], [T("승인한 사람", "Approved by"), esc(e.approved_by)], [T("끝낸 사람", "Ended by"), esc(e.revoked_by)], [T("예외 ID", "Exemption ID"), esc(e.exemption_id)]]);
+          + facts([[T("규칙", "Rule"), esc(nameOf(e.rule_id))], [T("규칙 ID", "Rule ID"), esc(e.rule_id)], [T("리소스 ID", "Resource ID"), esc(e.target_node_id)], [T("요청한 사람", "Requested by"), esc(who(e, "requested_by"))], [T("승인한 사람", "Approved by"), esc(who(e, "approved_by"))], [T("끝낸 사람", "Ended by"), esc(who(e, "revoked_by"))], [T("예외 ID", "Exemption ID"), esc(e.exemption_id)]]);
       },
       path: (o) => {
         const x = o.raw, road = x.steps.length > 1, cut = esc(x.cut);

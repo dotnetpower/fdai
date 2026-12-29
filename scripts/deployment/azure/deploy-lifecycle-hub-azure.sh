@@ -1326,6 +1326,7 @@ while [[ $# -gt 0 ]]; do
     --vnet-cidr) VNET_CIDR="${2:-}"; shift 2 ;;
     --subnet-aca-name) SUBNET_ACA="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-pe-name) SUBNET_PE="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --subnet-probe-name) FDAI_PROBE_SUBNET="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --allow-custom-naming) ALLOW_CUSTOM_NAMING=1; shift ;;
     --build-from-source) BUILD_FROM_SOURCE=1; shift ;;
     --law-name) LAW_NAME="${2:-}"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;

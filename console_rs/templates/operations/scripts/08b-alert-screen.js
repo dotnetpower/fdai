@@ -2,8 +2,6 @@
     const AQ_ALERTS = [];
     const AQ_ALERT_PAGE_SIZE = 10;
     const AQ_RULE_PAGE_SIZE = 8;
-    // The server takes at most this many alerts at once.
-    const AQ_ACK_LIMIT = 200;
     const AQ_STATE_TEXT = {
       open: ["확인할 알림", "To check"],
       acknowledged: ["확인함", "Acknowledged"],
@@ -24,6 +22,7 @@
     let aqGrouped = true;
     let aqRuleSort = null;
 
+    const aqReadAgain = () => opsReadAgain("alert-quality");
     const aqIsRead = () => hydratedPanels.has("alert-quality") && !aqUnreadReason && Boolean(opsAlertQualityData);
     const aqList = (v) => (Array.isArray(v) ? v : []);
     const aqItems = (n) => opsTx(`${Number(n).toLocaleString()}건`, Number(n).toLocaleString());
@@ -99,69 +98,6 @@
         .sort((x, y) => aqSevRank(x.items[0].severity) - aqSevRank(y.items[0].severity) || y.items.length - x.items.length);
     }
 
-    const AQ_ACK = {
-      url: "/api/v1/operations/observability-closed-loop/ack",
-      read: (body) => ({ ok: body.acknowledged, done: body.acknowledged_count, kept: body.already_handled_count }),
-      none: ["다른 사람이 이미 처리한 알림입니다.", "Somebody already handled this."],
-      ko: "확인 처리",
-      en: "acknowledged",
-    };
-    const AQ_CLOSE_DELETED = {
-      url: "/api/v1/operations/alerts/deleted-resources",
-      read: (body) => ({ ok: body.closed, done: body.closed_count, kept: body.kept_count }),
-      none: ["그 사이 상태가 바뀌어 정리할 알림이 없습니다.", "Nothing to close, because the alerts changed in the meantime."],
-      ko: "정리",
-      en: "closed",
-    };
-
-    /** Records what a person decided about these alerts. Every alert keeps its own entry in the audit log. */
-    async function sendOpsAlerts(act, ids, btn) {
-      if (!btn || btn.disabled || !ids.length) return;
-      const label = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = opsTx("처리 중...", "Working...");
-      let done = 0;
-      let handled = 0;
-      let said = "";
-      try {
-        for (let i = 0; i < ids.length && !said; i += AQ_ACK_LIMIT) {
-          const part = ids.slice(i, i + AQ_ACK_LIMIT);
-          const resp = await fetch(act.url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/json" },
-            body: JSON.stringify({ alert_ids: part }),
-          });
-          const body = await resp.json().catch(() => ({}));
-          const answer = act.read(body);
-          done += Number(answer.done) || 0;
-          handled += Number(answer.kept) || 0;
-          if (!resp.ok || !answer.ok) said = body.error || body.status || String(resp.status);
-        }
-      } catch (_err) {
-        said = "network";
-      }
-      if (done || handled) opsReadAgain("alert-quality");
-      if (!said) {
-        showToast(!done
-          ? opsTx(...act.none)
-          : ids.length === 1
-          ? opsTx(`알림을 ${act.ko}했습니다.`, `The alert is ${act.en}.`)
-          : opsTx(`알림 ${done.toLocaleString()}건을 ${act.ko}했습니다.`, `${done.toLocaleString()} alerts are ${act.en}.`));
-        if (window.FdaiParts.drawer.isOpen()) window.FdaiParts.drawer.close();
-        return;
-      }
-      btn.disabled = false;
-      btn.textContent = label;
-      const part = done ? opsTx(`${ids.length.toLocaleString()}건 중 ${done.toLocaleString()}건만 ${act.ko}했습니다. `, `Only ${done.toLocaleString()} of ${ids.length.toLocaleString()} were ${act.en}. `) : "";
-      showToast(part + (said === "db_writes_disabled"
-        ? opsTx(`이 콘솔은 읽기 전용이라 ${act.ko}하지 못했습니다. 관리자에게 쓰기 설정을 요청하세요.`, `Not ${act.en}, because this Console is read-only. Ask an administrator to allow writes.`)
-        : said === "operator_authentication_required"
-        ? opsTx(`로그인이 필요합니다. 다시 로그인한 뒤 ${act.ko}하세요.`, `Not ${act.en}. Sign in again, then try once more.`)
-        : said === "network"
-        ? opsTx(`연결 문제로 ${act.ko}하지 못했습니다. 다시 시도하세요.`, `Not ${act.en}, because the connection failed. Try again.`)
-        : opsTx(`${act.ko}하지 못했습니다: ${said}`, `Not ${act.en}: ${said}`)));
-    }
-
     function aqAckGroupButton(items) {
       const n = items.length;
       return domEl("button", {
@@ -169,7 +105,7 @@
         className: "cs-btn cs-btn-accent",
         text: opsTx(`${n.toLocaleString()}건 모두 확인 처리`, `Acknowledge all ${n.toLocaleString()}`),
         attrs: { "data-aq-ack-group": String(n), "data-no-float-open": "true" },
-        on: { click: (ev) => sendOpsAlerts(AQ_ACK, items.map((a) => a.id), ev.currentTarget) },
+        on: { click: (ev) => sendOpsAlerts(AQ_ACK, items.map((a) => a.id), ev.currentTarget, aqReadAgain) },
       });
     }
 
@@ -179,7 +115,7 @@
         className: "cs-btn cs-btn-sm",
         text: opsTx("확인 처리", "Acknowledge"),
         attrs: { "data-aq-ack-id": id, "data-no-float-open": "true" },
-        on: { click: (ev) => { ev.stopPropagation(); sendOpsAlerts(AQ_ACK, [id], ev.currentTarget); } },
+        on: { click: (ev) => { ev.stopPropagation(); sendOpsAlerts(AQ_ACK, [id], ev.currentTarget, aqReadAgain); } },
       });
     }
 
@@ -212,6 +148,7 @@
         next: {
           ...(a.state === "resolved" ? { text: opsTx("해결된 알림이라 할 일이 없습니다.", "This alert is resolved. Nothing needs to be done.") } : { steps: [opsFixStep(a.reasonCode) || opsPair(reading.next)] }),
           links: [
+            a.kind === "unauthorized_change" && !window.fdaiIsPanelDisabled?.("change-calendar") ? { label: opsTx("변경 캘린더 열기", "Open the change calendar"), href: "/operations/change-calendar" } : null,
             al.incident_id ? { label: opsTx("연결된 인시던트 열기", "Open the linked incident"), href: buildPanelItemUrl("incidents", al.incident_id) } : null,
             auditQuery ? { label: opsTx("관련 운영 이력 검색", "Search the related history"), href: buildAuditSearchUrl(auditQuery) } : null,
           ].filter(Boolean),
@@ -293,6 +230,8 @@
     /* Alerts whose Azure resource was deleted. Showing them changes nothing. */
     let aqDeleted = null;
     let aqDeletedAsked = 0;
+    // The dashboard links here with ?open=deleted. The drawer opens once, so closing it is final.
+    let aqDeletedLinked = new URLSearchParams(location.search).get("open") === "deleted";
 
     async function readDeletedAlerts() {
       const asked = ++aqDeletedAsked;
@@ -307,6 +246,9 @@
         ? { closable: aqList(found.closable).map(aqReadAlertRow), security: aqList(found.security).map(aqReadAlertRow), readAt: found.inventory_read_at }
         : null;
       renderDeletedAlertsButton();
+      if (!aqDeletedLinked || activePanelId() !== "alert-quality") return;
+      aqDeletedLinked = false;
+      openDeletedAlerts(document.getElementById("aqDeletedBtn"));
     }
 
     function renderDeletedAlertsButton() {
@@ -346,7 +288,7 @@
               className: "cs-btn cs-btn-accent",
               text: opsTx(`${closable.length.toLocaleString()}건 정리`, `Close ${closable.length.toLocaleString()}`),
               attrs: { "data-aq-close-deleted": String(closable.length), "data-no-float-open": "true" },
-              on: { click: (ev) => sendOpsAlerts(AQ_CLOSE_DELETED, closable.map((a) => a.id), ev.currentTarget) },
+              on: { click: (ev) => sendOpsAlerts(AQ_CLOSE_DELETED, closable.map((a) => a.id), ev.currentTarget, aqReadAgain) },
             }) : null,
             empty: opsTx("정리할 수 있는 알림이 없습니다.", "There is nothing to close."),
           },

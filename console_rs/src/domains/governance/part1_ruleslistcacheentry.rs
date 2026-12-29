@@ -145,7 +145,7 @@ fn origin_matches_host_or_forwarded(origin_low: &str, headers: &HeaderMap) -> bo
 }
 
 /// Cross-site CSRF guard for governance mutation routes (`RT-GOV-01`).
-pub(super) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str> {
+pub(crate) fn validate_same_origin_mutation(headers: &HeaderMap) -> Result<(), &'static str> {
     if let Some(sfs) = headers
         .get("sec-fetch-site")
         .and_then(|v| v.to_str().ok())
@@ -564,7 +564,7 @@ pub(super) fn mutation_idempotency_key(headers: &HeaderMap, prefix: &str) -> Str
 #[cfg(test)]
 pub(super) const TEMPLATE: &str = crate::template_loader::EMBEDDED_GOVERNANCE;
 
-pub(super) const PANELS: [&str; 15] = [
+pub(super) const PANELS: [&str; 13] = [
     "rules",
     "trust-routing",
     "ontology",
@@ -576,9 +576,7 @@ pub(super) const PANELS: [&str; 15] = [
     "workflow-builder",
     "automation-blueprints",
     "knowledge",
-    "github",
-    "gitlab",
-    "azure-devops",
+    "repositories",
     "documents",
 ];
 
@@ -1203,6 +1201,7 @@ pub(super) fn normalize_ontology_graph_payload(payload: &mut Value) {
                     if let Some(src) = eobj
                         .get("from_type")
                         .or_else(|| eobj.get("from_id"))
+                        .or_else(|| eobj.get("from"))
                         .and_then(Value::as_str)
                         .map(ToOwned::to_owned)
                     {
@@ -1213,6 +1212,7 @@ pub(super) fn normalize_ontology_graph_payload(payload: &mut Value) {
                     if let Some(dst) = eobj
                         .get("to_type")
                         .or_else(|| eobj.get("to_id"))
+                        .or_else(|| eobj.get("to"))
                         .and_then(Value::as_str)
                         .map(ToOwned::to_owned)
                     {

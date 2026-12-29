@@ -272,19 +272,7 @@ pub(crate) fn build_evidence_report_workbook_spec(
         .filter_map(|key| u64_at(problem_totals, key))
         .sum::<u64>()
         .max(problem_count as u64);
-    let zvc_total = const_obj
-        .and_then(|c| c.get("zero_violation_checks"))
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    let zvc_violations: u64 = const_obj
-        .and_then(|c| c.get("zero_violation_checks"))
-        .and_then(Value::as_array)
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.get("count").and_then(Value::as_u64))
-                .sum()
-        })
-        .unwrap_or(0);
+    let zvc = ZeroViolationChecks::read(const_obj);
 
     let kpi_cards = vec![
         KpiCardSpec {
@@ -404,24 +392,30 @@ pub(crate) fn build_evidence_report_workbook_spec(
                 .pick("Constitutional Zero-Violation", "거버넌스 무위반 점검")
                 .to_string(),
             value: KpiValueSource::Static {
-                value: CellValue::Integer(zvc_violations as i64),
+                value: if zvc.counted > 0 {
+                    CellValue::Integer(zvc.violations as i64)
+                } else {
+                    CellValue::NotMeasured
+                },
             },
-            format: ValueFormat::Integer,
+            format: if zvc.counted > 0 { ValueFormat::Integer } else { ValueFormat::NotMeasured },
             delta_note: match locale {
-                WorkbookLocale::Ko => format!("{zvc_total}개 핵심 원칙 항목 위반 건수"),
-                WorkbookLocale::En => format!("Violations across {zvc_total} ZVC checks"),
+                WorkbookLocale::Ko => format!("{}개 항목 중 {}개에서 센 위반 건수", zvc.total, zvc.counted),
+                WorkbookLocale::En => format!("Violations in {} of {} checks that were counted", zvc.counted, zvc.total),
             },
-            tone: if zvc_violations == 0 {
+            tone: if zvc.violations > 0 {
+                Tone::Critical
+            } else if zvc.all_zero() {
                 Tone::Positive
             } else {
-                Tone::Critical
+                Tone::Neutral
             },
             target_sheet_id: Some(String::from("governance_assurance")),
         },
     ];
 
     let charts = build_evidence_charts(rules_obj, assets_obj, locale);
-    let highlights = build_evidence_highlights(problems_obj, const_obj, locale);
+    let highlights = build_evidence_highlights(problems_obj, const_obj, gov_obj, locale);
 
     let narrative = match locale {
         WorkbookLocale::Ko => format!(
@@ -836,7 +830,7 @@ fn build_governance_assurance_sheet(
         .and_then(Value::as_array)
     {
         for item in arr {
-            let count = item.get("count").and_then(Value::as_u64).unwrap_or(0);
+            let count = item.get("count").and_then(Value::as_u64);
             let name = match locale {
                 WorkbookLocale::Ko => item
                     .get("name_ko")
@@ -865,11 +859,11 @@ fn build_governance_assurance_sheet(
                 CellValue::text(item.get("id").and_then(Value::as_str).unwrap_or("ZVC")),
                 CellValue::text(item.get("article").and_then(Value::as_str).unwrap_or("-")),
                 CellValue::text(name),
-                CellValue::text(if count == 0 {
-                    locale.pick("Passed", "준수")
-                } else {
-                    locale.pick("Critical", "위반")
-                }),
+                match count {
+                    Some(0) => CellValue::text(locale.pick("Passed", "준수")),
+                    Some(_) => CellValue::text(locale.pick("Critical", "위반")),
+                    None => CellValue::NotMeasured,
+                },
                 CellValue::text(status_detail),
             ]);
         }
@@ -929,8 +923,8 @@ fn build_governance_assurance_sheet(
             .to_string(),
         description: locale
             .pick(
-                "Audit-grade verification of zero-violation controls, core operating principles, and ActionType promotion gates.",
-                "6대 무위반 통제, 핵심 운영 원칙 준수 근거, ActionType 승격 게이트 상태를 검증합니다.",
+                "Zero-violation controls, core operating principles, and ActionType promotion gates. A control that was not counted reads Not measured.",
+                "무위반 통제, 핵심 운영 원칙의 근거, ActionType 승격 게이트 상태입니다. 위반을 세지 않은 통제는 미측정으로 표시합니다.",
             )
             .to_string(),
         category: SheetCategory::Governance,
@@ -1055,12 +1049,80 @@ fn build_evidence_charts(
     charts
 }
 
+/// The zero-violation checks of the payload. A check without a count was not measured.
+struct ZeroViolationChecks {
+    total: usize,
+    counted: usize,
+    violations: u64,
+}
+
+impl ZeroViolationChecks {
+    fn read(const_obj: Option<&Value>) -> Self {
+        let checks = const_obj
+            .and_then(|c| c.get("zero_violation_checks"))
+            .and_then(Value::as_array)
+            .map_or(&[][..], Vec::as_slice);
+        let counts: Vec<u64> = checks
+            .iter()
+            .filter_map(|v| v.get("count").and_then(Value::as_u64))
+            .collect();
+        Self { total: checks.len(), counted: counts.len(), violations: counts.iter().sum() }
+    }
+
+    fn all_zero(&self) -> bool {
+        self.total > 0 && self.counted == self.total && self.violations == 0
+    }
+}
+
+/// What the report really checked of the audit chain. It says "no gap" only for the records that were read.
+fn audit_chain_sentence(gov_obj: Option<&Value>, locale: WorkbookLocale) -> String {
+    let integrity = gov_obj.and_then(|g| g.get("integrity"));
+    let checked = u64_at(integrity, "checked_window").unwrap_or(0);
+    match integrity.and_then(|i| i.get("status")).and_then(Value::as_str) {
+        Some("verified") if checked > 0 => {
+            let all = u64_at(integrity, "audit_total").is_some_and(|total| checked >= total);
+            match (locale, all) {
+                (WorkbookLocale::Ko, true) => format!("감사 기록 전체 {checked}건의 연결을 검사했고 끊긴 곳이 없습니다."),
+                (WorkbookLocale::Ko, false) => format!("감사 기록 최근 {checked}건의 연결을 검사했고 끊긴 곳이 없습니다."),
+                (WorkbookLocale::En, true) => format!("The links of all {checked} audit records were checked and none is broken."),
+                (WorkbookLocale::En, false) => format!("The links of the latest {checked} audit records were checked and none is broken."),
+            }
+        }
+        Some("tampered") => locale
+            .pick("The check of the audit chain found broken links.", "감사 체인 검사에서 끊긴 연결을 찾았습니다.")
+            .to_string(),
+        _ => locale
+            .pick("The audit chain was not checked for this report.", "이 보고서에서는 감사 체인을 검사하지 않았습니다.")
+            .to_string(),
+    }
+}
+
 fn build_evidence_highlights(
     problems_obj: Option<&Value>,
     const_obj: Option<&Value>,
+    gov_obj: Option<&Value>,
     locale: WorkbookLocale,
 ) -> Vec<HighlightItem> {
     let mut items = Vec::new();
+    let zvc = ZeroViolationChecks::read(const_obj);
+    if zvc.violations > 0 {
+        items.push(HighlightItem {
+            severity: Tone::Critical,
+            category: locale.pick("Assurance", "거버넌스").to_string(),
+            headline: match locale {
+                WorkbookLocale::Ko => format!("무위반 통제에서 위반 {}건이 나왔습니다", zvc.violations),
+                WorkbookLocale::En => format!("{} violation(s) of the zero-violation controls", zvc.violations),
+            },
+            detail: audit_chain_sentence(gov_obj, locale),
+            recommended_action: locale
+                .pick(
+                    "Inspect the controls marked Critical in the Governance & Assurance sheet.",
+                    "거버넌스 · 원칙 점검 시트에서 위반으로 표시된 항목을 확인하세요.",
+                )
+                .to_string(),
+            target_sheet_id: Some(String::from("governance_assurance")),
+        });
+    }
     if let Some(p) = problems_obj {
         if let Some(inc) = p
             .get("incidents")
@@ -1164,20 +1226,15 @@ fn build_evidence_highlights(
 
     if items.is_empty() {
         items.push(HighlightItem {
-            severity: Tone::Positive,
+            severity: if zvc.all_zero() { Tone::Positive } else { Tone::Info },
             category: locale.pick("Assurance", "거버넌스").to_string(),
-            headline: locale
-                .pick(
-                    "All constitutional zero-violation checks passed with zero breaches",
-                    "모든 거버넌스 무위반 통제 항목이 위반 0건으로 검증되었습니다",
-                )
-                .to_string(),
-            detail: locale
-                .pick(
-                    "Independent effect verification and immutable audit chain integrity confirmed.",
-                    "독립 효과 검증 및 변경 불가 감사 체인 무결성이 확인되었습니다.",
-                )
-                .to_string(),
+            headline: match (locale, zvc.counted) {
+                (WorkbookLocale::Ko, 0) => String::from("주의 항목은 없지만 무위반 통제는 측정하지 않았습니다"),
+                (WorkbookLocale::En, 0) => String::from("No attention item, but the zero-violation controls were not measured"),
+                (WorkbookLocale::Ko, n) => format!("무위반 통제 {}개 중 측정한 {n}개에서 위반이 없습니다", zvc.total),
+                (WorkbookLocale::En, n) => format!("No violation in the {n} of {} zero-violation controls that were measured", zvc.total),
+            },
+            detail: audit_chain_sentence(gov_obj, locale),
             recommended_action: locale
                 .pick(
                     "Archive workbook with its X-FDAI-Content-SHA256 header for audit handover.",

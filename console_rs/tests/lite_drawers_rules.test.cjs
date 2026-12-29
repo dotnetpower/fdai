@@ -3,8 +3,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
+const path = require("node:path");
 const { moments, figures, named, wrongLanguage, comparePanel, samePanels } = require("./lite_drawers.rules.cjs");
 const { invent, FILE } = require("./lite_drawers.record.cjs");
+const { SECOND_ROUND } = require("./lite_drawers_browser.check.cjs");
 
 const rulesOf = (item) => comparePanel(item).map((f) => f.rule);
 const LONG = "이 항목에 대한 설명이 충분히 길게 적혀 있습니다.";
@@ -70,8 +72,8 @@ test("recorded answers lose every private word and keep their meaning", () => {
   assert.equal(Number(out.shown.replace(/,/g, "")), out.total);
 });
 
-test("the stored answers hold no real id, address or mail", () => {
-  const text = fs.readFileSync(FILE, "utf8");
+for (const file of [FILE, SECOND_ROUND.answers]) test(`the stored answers of ${path.basename(file)} hold no real id, address or mail`, () => {
+  const text = fs.readFileSync(file, "utf8");
   const others = (pattern, allowed) => [...new Set(text.match(pattern) || [])].filter((v) => !allowed.test(v));
   assert.deepEqual(others(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, /^00000000-0000-0000-0000-/), []);
   assert.deepEqual(others(/[\w.+-]+@[\w-]+\.[\w.]+/g, /@example\.com$/), []);

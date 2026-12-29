@@ -50,13 +50,12 @@
         rawResourceType: rev.raw_resource_type || "-",
         rawRemediation: rev.raw_remediation ? H.remediationAction(rev.raw_remediation) : "",
         mode: rev.mode || "shadow",
+        verdictKey: rev.verdict || "unmeasured",
         verdictCls: rev.verdict_tone || "tone-neutral",
         verdict: rev.verdict_label || rev.verdict || "미측정",
         afterCount: rev.verdict === "unmeasured" || rev.verdict === "not_found_in_postgres"
           ? "미측정"
-          : (fCount === null ? "미측정" : `위반 ${fCount}건`),
-        afterCls: rev.verdict_tone || "tone-neutral",
-        resTitle: `영향받는 리소스 (${humanResList.length}건)`,
+          : (fCount === null ? "미측정" : `${labFormatNumber(fCount, 0)}건`),
         before: (Array.isArray(rev.before) ? rev.before : []).map(String),
         after: (Array.isArray(rev.after) ? rev.after : []).map(String),
         res: humanResList,
@@ -64,7 +63,7 @@
         corr: rev.correlation_id || "-",
         digest: rev.evidence_digest || "-",
         rev: rev.source_revision || "-",
-        fresh: rev.freshness || "미측정",
+        evaluatedAt: rev.recorded_at ? H.localizeIsoTimestamps(rev.recorded_at) : "",
         withheld: rev.withheld || "-"
       };
     }
@@ -74,21 +73,17 @@
         syncTwinSimulatorTargets(data.simulator_targets);
       }
       if (data.posture && typeof data.posture === "object") {
-        const rev = data.posture.revision || "미측정";
         const resCnt = typeof data.posture.cloud_resource_count === "number"
           ? data.posture.cloud_resource_count
           : data.posture.ontology_resource_count;
-        setTxt("slTwinRevisionPill", `실측 기준선 · ${rev}${typeof resCnt === "number" ? ` · 리소스 ${resCnt}개` : ""}`);
-        setTxt("slTwinBeforeTitle", `적용 전 · 운영 온톨로지 기준선 (${rev})`);
-        setPlainBadge(
-          document.getElementById("slTwinBeforeBadge"),
-          typeof data.posture.compliant_count === "number" ? "tone-live" : "tone-neutral",
-          typeof data.posture.compliant_count === "number" ? `준수 ${data.posture.compliant_count}건` : "미측정"
-        );
+        const ok = data.posture.compliant_count;
+        setTxt("slTwinRevisionPill", [
+          "규칙으로 리소스를 점검한 기록입니다.",
+          typeof resCnt === "number" ? `리소스 ${labFormatNumber(resCnt, 0)}개를 기준으로 했습니다.` : "",
+          typeof ok === "number" ? `최근 7일에 기준에 맞은 평가는 ${labFormatNumber(ok, 0)}건입니다.` : ""
+        ].filter(Boolean).join(" "));
       } else {
-        setTxt("slTwinRevisionPill", "온톨로지 기준선: 미측정");
-        setTxt("slTwinBeforeTitle", "적용 전 · 현재 보안·정책 상태");
-        setPlainBadge(document.getElementById("slTwinBeforeBadge"), "tone-neutral", "미측정");
+        setTxt("slTwinRevisionPill", "규칙으로 리소스를 점검한 기록입니다.");
       }
 
       if (opts && opts.skipRebuild) {
@@ -101,9 +96,6 @@
           if (activeTwinPrKey && targetKey !== activeTwinPrKey) return;
           if (targetKey && activeTwinPrMap[targetKey]) {
             activeTwinPrMap[targetKey] = { ...activeTwinPrMap[targetKey], ...mappedDetail };
-            applyTwinDetail(activeTwinPrMap[targetKey]);
-          } else {
-            applyTwinDetail(mappedDetail);
           }
         }
         return;
@@ -132,54 +124,21 @@
         activeTwinPrKey = null;
         const reloadBtn = document.getElementById("slTwinReloadBtn");
         if (reloadBtn) reloadBtn.disabled = true;
-        const sel = document.getElementById("slTwinPrSelect");
-        if (sel) {
-          const opt = document.createElement("option");
-          opt.value = "";
-          opt.textContent = "수집된 사전 검증 리뷰 없음";
-          sel.replaceChildren(opt);
-        }
-        renderEmptyTableRow(document.querySelector("#slTwinPrTable tbody"), 5, "수집된 사전 검증 리뷰가 없습니다 (미측정).");
-        setTxt("slTwinListCount", "표시: 0 / 0 리뷰");
+        renderEmptyTableRow(document.querySelector("#slTwinPrTable tbody"), 5, "저장된 점검 결과가 없습니다.");
+        setTxt("slTwinListCount", "");
         const twinEmpty = document.getElementById("slTwinEmpty");
         if (twinEmpty) twinEmpty.hidden = true;
-        setBadge(document.getElementById("slTwinVerdict"), "tone-neutral", "미측정");
-        setPlainBadge(document.getElementById("slTwinAfterCount"), "tone-neutral", "미측정");
-        setTxt("slTwinResTitle", "영향받는 리소스 (0건)");
-        renderDiffLines(document.getElementById("slTwinBeforeLines"), "diff-line-del", [], "수집된 기준선 Diff 없음");
-        renderDiffLines(document.getElementById("slTwinAfterLines"), "diff-line-add", [], "수집된 시뮬레이션 Diff 없음");
-        renderTwinResources(document.getElementById("slTwinResources"), [], "수집된 영향 리소스가 없습니다.");
-        setTxt("slTwinSummary", "수집된 사전 검증 리뷰가 없습니다 (미측정).");
-        setTxt("slTwinKvVerdict", "미측정");
-        setTxt("slTwinKvMode", "미측정");
-        setTxt("slTwinRawKey", "-");
-        setTxt("slTwinRawType", "-");
-        setTxt("slTwinAct", "-");
-        setTxt("slTwinCorr", "-");
-        setTxt("slTwinDigest", "-");
-        setTxt("slTwinRev", "-");
-        setTxt("slTwinFresh", "미측정");
-        setTxt("slTwinWithheld", "-");
         return;
       }
 
       const nextMap = {};
-      const sel = document.getElementById("slTwinPrSelect");
       const tbody = document.querySelector("#slTwinPrTable tbody");
-      const optFrag = document.createDocumentFragment();
       const rowFrag = document.createDocumentFragment();
       reviews.forEach((rev, idx) => {
         const key = rev.id || `rev-${idx}`;
         const fCount = typeof rev.finding_count === "number" ? rev.finding_count : null;
         const mapped = mapLiveTwinReview(rev, idx);
         nextMap[key] = mapped;
-        const opt = document.createElement("option");
-        opt.value = key;
-        const baseTitle = humanizeTwinPolicyTitleKo(H.humanizeResourceTokens(rev.title || mapped.displayRef || key));
-        opt.textContent = `#${idx + 1} · ${baseTitle}`;
-        if (idx === 0) opt.selected = true;
-        optFrag.appendChild(opt);
-
         const tr = document.createElement("tr");
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";
@@ -190,20 +149,15 @@
         tr.setAttribute("aria-selected", idx === 0 ? "true" : "false");
         if (idx === 0) tr.classList.add("sl-row-selected");
         const tdRef = makeCell(mapped.displayRef || key, "cell-strong");
-        tdRef.setAttribute("data-ut-title", mapped.displayRef || key);
-        tdRef.setAttribute("data-ut-val", rev.verdict_label || rev.verdict || "미측정");
-        tdRef.setAttribute("data-ut-meta", `원본 리뷰 키: ${rev.review_key || key}`);
         const tdVerdict = document.createElement("td");
         tdVerdict.appendChild(makeInlineStatusSpan(rev.verdict_tone || "tone-neutral", rev.verdict_label || rev.verdict || "미측정"));
         const tdMode = makeCell(H.mode(rev.mode || "shadow"), "");
-        const tdCnt = makeCell(rev.verdict === "unmeasured" || fCount === null ? "-" : `${fCount}건`, "sl-num-cell");
-        const tdFresh = document.createElement("td");
-        tdFresh.appendChild(makeInlineStatusSpan(rev.verdict === "unmeasured" ? "tone-neutral" : "tone-live", rev.freshness || "미측정"));
+        const tdCnt = makeCell(rev.verdict === "unmeasured" || fCount === null ? "-" : `${labFormatNumber(fCount, 0)}건`, "sl-num-cell");
+        const tdFresh = makeCell(mapped.evaluatedAt || "기록 없음", mapped.evaluatedAt ? "" : "cell-muted");
         tr.append(tdRef, tdVerdict, tdMode, tdCnt, tdFresh);
         rowFrag.appendChild(tr);
       });
       activeTwinPrMap = nextMap;
-      if (sel) sel.replaceChildren(optFrag);
       if (tbody) tbody.replaceChildren(rowFrag);
       filterTwinRows();
       // Row ids are positions, so follow the selected review to its new row by its own key.
@@ -222,7 +176,7 @@
         const frag = document.createDocumentFragment();
         const allOpt = document.createElement("option");
         allOpt.value = "all";
-        allOpt.textContent = `전체 모델 · 구간 (${lastForecastBins.length})`;
+        allOpt.textContent = `전체 (${lastForecastBins.length})`;
         frag.appendChild(allOpt);
         const seen = new Set();
         lastForecastBins.forEach((b, idx) => {
@@ -252,39 +206,24 @@
         r.classList.toggle("sl-row-selected", on);
         r.setAttribute("aria-selected", String(on));
       });
-      const itemKey = `metric:${entry.key}`;
-      activeForecastItemId = itemKey;
-      const detail = forecastBinDetail(entry.bin, entry.label);
-      const summaryTxt = detail.summary;
-      setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
-      setTxt("slForecastTechKey", entry.key);
-      syncForecastInspectorFocus(entry.statusTxt, entry.tone);
-      const insp = document.getElementById("slForecastInspector");
-      if (insp) insp.dataset.selectedItem = itemKey;
-      updateLabChatContext("예측 모델 학습", entry.label, summaryTxt);
-      if (!(opts && opts.skipUrl) && getActivePanelId() === "forecast-learning") {
-        Sel.set(itemKey, { push: false });
-      }
+      openForecastDrawer(`metric:${entry.key}`, forecastBinDetail(entry.bin, entry.label), tr, opts);
+      if (opts && opts.focus) Sel.focus(tr);
     }
 
     function syncForecastFilterView() {
-      const t0 = performance.now();
       const tbody = document.querySelector("#slForecastMetricsTable tbody");
       activeForecastBinsMap = {};
-      const perSel = document.getElementById("slForecastPeriodFilter");
       const modSel = document.getElementById("slForecastModelFilter");
       const searchEl = document.getElementById("slForecastMetricsSearch");
       const resetBtn = document.getElementById("slForecastFilterResetBtn");
-      const period = perSel ? perSel.value : "14d";
       const model = modSel ? modSel.value : "all";
       const q = (searchEl?.value || "").trim();
       const qLower = q.toLowerCase();
-      const activeCnt = (period !== "14d" ? 1 : 0) + (model !== "all" ? 1 : 0) + (q ? 1 : 0);
+      const activeCnt = (model !== "all" ? 1 : 0) + (q ? 1 : 0);
       if (resetBtn) {
         resetBtn.hidden = activeCnt === 0;
         if (activeCnt > 0) resetBtn.textContent = `필터 초기화 (${activeCnt})`;
       }
-      setTxt("slForecastFilterStatus", `조회 조건: ${period} · ${model === "all" ? "전체 모델" : model}`);
       if (!tbody) return;
       const filtered = lastForecastBins.filter((b, idx) => {
         const key = String(b.mechanism || `bin-${idx + 1}`);
@@ -296,11 +235,7 @@
         return true;
       });
       if (!filtered.length) {
-        const tr = document.createElement("tr");
-        const td = makeCell("수집된 학습 지표 표본이 없습니다 (미측정).", "cell-muted");
-        td.colSpan = 5;
-        tr.appendChild(td);
-        tbody.replaceChildren(tr);
+        renderEmptyTableRow(tbody, 6, lastForecastBins.length ? "조건에 맞는 진단 방식이 없습니다." : "시험한 기록이 없습니다.");
         return;
       }
       const frag = document.createDocumentFragment();
@@ -312,15 +247,16 @@
         const passed = typeof bin.passed === "number" ? bin.passed : null;
         const hasSample = total > 0 && bin.pass_rate_pct !== null && bin.pass_rate_pct !== undefined && Number.isFinite(Number(bin.pass_rate_pct));
         const rateTxt = hasSample ? labFormatPercent(bin.pass_rate_pct, 1) : "미측정";
-        const tone = !hasSample ? "tone-neutral" : (Number(bin.pass_rate_pct) >= 80 ? "tone-live" : "tone-sre");
-        const statusTxt = !hasSample ? "미측정" : (Number(bin.pass_rate_pct) >= 80 ? "양호" : "보정 필요");
-        activeForecastBinsMap[key] = { bin, idx, key, label, total, passed, hasSample, rateTxt, tone, statusTxt };
+        const tone = !hasSample ? "tone-neutral" : (Number(bin.pass_rate_pct) >= FORECAST_TARGET_PCT ? "tone-live" : "tone-sre");
+        const statusTxt = !hasSample ? "미측정" : (Number(bin.pass_rate_pct) >= FORECAST_TARGET_PCT ? "기준 이상" : "기준 미달");
+        activeForecastBinsMap[key] = { bin, key, label };
         tr.tabIndex = 0;
         tr.style.cursor = "pointer";
         tr.setAttribute("data-forecast-bin", key);
         const lblCell = makeCell(label, "cell-strong");
         if (q) labHighlightText(lblCell, q);
         tr.append(
+          makeCell(String(lastForecastBins.indexOf(bin) + 1), "sl-num-cell sl-table-num"),
           lblCell,
           makeCell(total > 0 ? `${labFormatNumber(total, 0)}건` : "미측정", "sl-num-cell sl-table-num"),
           makeCell(hasSample && passed !== null ? `${labFormatNumber(passed, 0)}건` : "미측정", "sl-num-cell sl-table-num"),
@@ -332,12 +268,6 @@
         frag.appendChild(tr);
       });
       tbody.replaceChildren(frag);
-      const elapsedMs = Math.max(1, Math.round(performance.now() - t0));
-      const latEl = document.getElementById("slForecastLatencyChip");
-      if (latEl) {
-        latEl.dataset.tzClockOnly = "1";
-        labStampTzEl(latEl, new Date().toISOString(), `처리 지연: ${labFormatDurationMs(elapsedMs)} · 학습 기준 `, "");
-      }
     }
 
     const debouncedForecastSearch = debounce(() => {
@@ -355,37 +285,12 @@
     delegateTableRows("slForecastMetricsTable", "data-forecast-bin", (tr, binKey) => {
       selectForecastMetricsRow(binKey, tr);
     });
-    document.getElementById("slForecastAskChatBtn")?.addEventListener("click", () => {
-      if (typeof window.fdaiOpenChatWithPrompt !== "function") {
-        toast("채팅 연동이 아직 준비되지 않았습니다. 잠시 후 다시 시도하세요.");
-        return;
-      }
-      const sourceLbl = document.getElementById("slForecastActiveSource")?.textContent?.trim() || "예측 모델 학습";
-      const itemTitle = document.getElementById("slForecastInspTitle")?.textContent?.trim() || sourceLbl;
-      const techKey = document.getElementById("slForecastTechKey")?.textContent?.trim() || "-";
-      const summary = document.getElementById("slForecastSummary")?.textContent?.trim() || "";
-      const rec = document.getElementById("slForecastRecommendation")?.textContent?.trim() || "";
-      const prompt = `[실험실 · 예측 모델 학습] '${itemTitle}' (키: ${techKey}) · ${summary} ${rec ? `[권장 조치: ${rec}] ` : ""}실측 정확도 근거와 보정 방안을 분석해 줘. (읽기 전용)`;
-      window.fdaiOpenChatWithPrompt(prompt, {
-        autoSend: true,
-        focusContext: {
-          source_domain: "labs",
-          source_panel: "forecast-learning",
-          entity_id: activeForecastItemId || techKey,
-          display_title: itemTitle,
-          raw_reason: techKey
-        }
-      });
-    });
     labAttachColumnPicker("slForecastMetricsTable", "slForecastMetricsColPickerBtn");
 
     document.getElementById("slForecastPeriodFilter")?.addEventListener("change", () => {
       const p = document.getElementById("slForecastPeriodFilter")?.value || "14d";
       if (getActivePanelId() === "forecast-learning") {
         setLabUrlParams({ period: p === "14d" ? null : p });
-      }
-      syncForecastFilterView();
-      if (getActivePanelId() === "forecast-learning") {
         probePanelApi("forecast-learning", buildActiveLabQuery("forecast-learning"), { force: true });
       }
     });
@@ -397,171 +302,82 @@
       syncForecastFilterView();
     });
     document.getElementById("slForecastFilterResetBtn")?.addEventListener("click", () => {
-      const perSel = document.getElementById("slForecastPeriodFilter");
       const modSel = document.getElementById("slForecastModelFilter");
       const searchEl = document.getElementById("slForecastMetricsSearch");
-      if (perSel) perSel.value = "14d";
       if (modSel) modSel.value = "all";
       if (searchEl) searchEl.value = "";
-      if (getActivePanelId() === "forecast-learning") {
-        setLabUrlParams({ period: null, model: null });
-      }
+      if (getActivePanelId() === "forecast-learning") setLabUrlParams({ model: null });
       syncForecastFilterView();
-      if (getActivePanelId() === "forecast-learning") {
-        probePanelApi("forecast-learning", buildActiveLabQuery("forecast-learning"), { force: true });
-      }
     });
 
     document.getElementById("slForecastMetricsCsvBtn")?.addEventListener("click", (ev) => {
       exportTableToCsv("slForecastMetricsTable", "forecast-metrics", ev.currentTarget);
     });
-    document.getElementById("slForecastMetricsJsonlBtn")?.addEventListener("click", (ev) => {
-      const per = document.getElementById("slForecastPeriodFilter")?.value || "14d";
-      const mod = document.getElementById("slForecastModelFilter")?.value || "all";
-      const records = lastForecastBins
-        .filter((b, idx) => mod === "all" || String(b.mechanism || `bin-${idx + 1}`) === mod)
-        .map((bin, idx) => {
-          const total = typeof bin.total === "number" ? bin.total : 0;
-          const hasSample = total > 0 && bin.pass_rate_pct !== null && bin.pass_rate_pct !== undefined && Number.isFinite(Number(bin.pass_rate_pct));
-          return {
-            period: per,
-            mechanism: bin.mechanism || `bin-${idx + 1}`,
-            label: bin.display_label || H.mechanism(bin.mechanism || `bin-${idx + 1}`),
-            samples: total > 0 ? total : null,
-            passed: hasSample ? bin.passed : null,
-            hit_rate_pct: hasSample ? Number(bin.pass_rate_pct) : null,
-            measurement_status: hasSample ? "measured" : "not-measured"
-          };
-        });
-      labExportJsonl(records, "forecast-metrics", ev.currentTarget);
-    });
-
     document.getElementById("slForecastChecklistBtn")?.addEventListener("click", (ev) => {
-      const per = document.getElementById("slForecastPeriodFilter")?.value || "14d";
-      const mod = document.getElementById("slForecastModelFilter")?.value || "all";
-      const driftBins = lastForecastBins.filter((b) => {
-        const total = typeof b.total === "number" ? b.total : 0;
-        return total === 0 || b.pass_rate_pct == null || Number(b.pass_rate_pct) < 80;
-      });
-      const detail = driftBins.length > 0
-        ? `기간 ${per} · 모델 ${mod} · 보정/미측정 구간 ${driftBins.length}개 점검`
-        : `기간 ${per} · 모델 ${mod} · 전체 ${lastForecastBins.length}개 구간 드리프트 정상 확인`;
-      labAddChecklistItem("[예측 학습] 모델 드리프트 · 보정 점검", detail, ev.currentTarget, "forecast-learning");
+      const low = lastForecastBins.filter((b) => !(Number(b.total || 0) > 0) || b.pass_rate_pct == null || Number(b.pass_rate_pct) < FORECAST_TARGET_PCT);
+      const detail = low.length > 0
+        ? `통과율이 기준보다 낮거나 시험하지 않은 진단 방식 ${low.length}개 확인`
+        : `진단 방식 ${lastForecastBins.length}개 모두 기준 이상`;
+      labAddChecklistItem("[예측 모델 학습] 진단 시험 점검", detail, ev.currentTarget, "forecast-learning");
     });
 
     LAB_HYDRATORS["forecast-learning"] = (data) => {
-      if (data.summary && typeof data.summary === "object") {
-        const benchTotal = typeof data.summary.benchmark_total === "number" ? data.summary.benchmark_total : null;
-        const batchCnt = typeof data.summary.batch_count === "number" ? data.summary.batch_count : null;
-        const covTotal = typeof data.summary.coverage_total === "number" ? data.summary.coverage_total : null;
-        setTxt(
-          "slForecastCalTitle",
-          benchTotal !== null
-            ? `예측 정확도 & 벤치마크 검증 곡선 (실측 · ${labFormatNumber(benchTotal, 0)}건)`
-            : "예측 정확도 검증 곡선 (실측)"
-        );
-        const calBadge = document.getElementById("slForecastCalBadge");
-        const comp = Number.isFinite(data.summary.avg_completeness_pct)
-          ? labFormatPercent(data.summary.avg_completeness_pct, 1)
-          : "미측정";
-        const badgeTone = Number.isFinite(data.summary.avg_completeness_pct) ? "tone-live" : "tone-neutral";
-        setBadge(
-          calBadge,
-          badgeTone,
-          batchCnt !== null ? `전환 완전성 ${comp} · 배치 ${labFormatNumber(batchCnt, 0)}건` : `전환 완전성 ${comp}`
-        );
-        const passRate = data.summary.benchmark_pass_rate_pct != null ? labFormatPercent(data.summary.benchmark_pass_rate_pct, 1) : "미수집";
-        setTxt(
-          "slCalReadout",
-          `실측 집계: 수집 회차 ${batchCnt !== null ? labFormatNumber(batchCnt, 0) : "미측정"}회 · 관측 범위 ${covTotal !== null ? labFormatNumber(covTotal, 0) : "미측정"}건 · 벤치마크 통과율 ${passRate} (${labFormatNumber(data.summary.benchmark_passed ?? 0, 0)}/${labFormatNumber(benchTotal ?? 0, 0)})`
-        );
-      } else {
-        setTxt("slForecastCalTitle", "예측 정확도 검증 곡선");
-        setBadge(document.getElementById("slForecastCalBadge"), "tone-neutral", "미측정");
-        setTxt("slCalReadout", "아직 수집된 예측 검증 기록이 없습니다.");
-      }
+      const sum = data.summary && typeof data.summary === "object" ? data.summary : {};
+      const debt = data.debt_inspector && typeof data.debt_inspector === "object" ? data.debt_inspector : {};
+      const num = (value) => (typeof value === "number" ? labFormatNumber(value, 0) : null);
+      const testTotal = Number(sum.benchmark_total || 0);
+      setTxt("slDebtLead", testTotal > 0 && sum.benchmark_pass_rate_pct != null ? labFormatPercent(sum.benchmark_pass_rate_pct, 1) : "미측정");
+      setTxt("slDebtLeadNote", testTotal > 0 ? `시험 ${num(testTotal)}건 중 ${num(Number(sum.benchmark_passed || 0))}건 통과` : "시험한 기록이 없습니다.");
+      const perSel = document.getElementById("slForecastPeriodFilter");
+      const periodTxt = perSel?.selectedOptions?.[0]?.textContent?.trim() || "";
+      const covTotal = num(sum.coverage_total);
+      setTxt("slDebtOverdue", covTotal === null ? "미측정" : `${covTotal}건`);
+      setTxt("slDebtOverdueNote", covTotal === null ? "" : `${periodTxt}, 빠짐없이 확인 ${num(sum.coverage_complete) || 0}건`);
+      setTxt("slDebtOutbox", num(sum.coverage_initial_only) === null ? "미측정" : `${num(sum.coverage_initial_only)}건`);
+      const rate = Number.isFinite(sum.avg_completeness_pct) ? labFormatPercent(sum.avg_completeness_pct, 1) : "";
+      setTxt("slDebtCompleteness", rate || "미측정");
+      setTxt("slDebtCompletenessNote", typeof sum.batch_count === "number" ? `수집 ${num(sum.batch_count)}회` : "");
+      const kept = String(debt.retention_text || "");
+      const known = kept && !kept.startsWith("미측정");
+      setTxt("slDebtRetention", known ? kept : "미측정");
+      setTxt("slDebtRetentionNote", known ? "" : "기한을 확인하는 기능이 없습니다.");
 
       const bins = Array.isArray(data.calibration_bins) ? data.calibration_bins : [];
-      if (bins.length > 0) {
-        const spanX = bins.length > 1 ? 380 / (bins.length - 1) : 0;
-        const svgPoints = bins.map((bin, idx) => {
-          const pct = Math.max(0, Math.min(100, Number(bin.pass_rate_pct || 0)));
-          const cx = bins.length === 1 ? 310 : Math.round(120 + idx * spanX);
-          const cy = Math.round(188 - (pct / 100) * 168);
-          const tone = pct >= 50 ? "live" : "sre";
-          const mechLabel = bin.display_label || H.mechanism(bin.mechanism || `bin-${idx + 1}`);
-          return {
-            cx,
-            cy,
-            rawKey: bin.mechanism || `bin:${idx}`,
-            fill: tone === "live" ? "var(--sig-live)" : "var(--sig-sre)",
-            utTitle: `검증 통과율 · ${mechLabel}`,
-            utVal: `${pct}%`,
-            utMeta: `표본 ${bin.total ?? 0}건 · 통과 ${bin.passed ?? 0}건`,
-            detail: forecastBinDetail(bin, mechLabel),
-            utTone: tone,
-            tip: `${mechLabel}: 통과 ${bin.passed ?? 0}/${bin.total ?? 0} (${pct}%)`
-          };
-        });
-        renderCalSvgSeries(svgPoints, null);
-        const measuredBins = bins.filter((b) => Number(b.total || 0) > 0 && b.pass_rate_pct != null);
-        if (measuredBins.length > 0) {
-          const sorted = measuredBins.slice().sort((a, b) => Number(b.pass_rate_pct) - Number(a.pass_rate_pct));
-          const best = sorted[0];
-          const worst = sorted[sorted.length - 1];
-          const totalSamples = measuredBins.reduce((acc, b) => acc + Number(b.total || 0), 0);
-          const bestLbl = best.display_label || H.mechanism(best.mechanism || "");
-          const worstLbl = worst.display_label || H.mechanism(worst.mechanism || "");
-          setTxt(
-            "slForecastSummary",
-            `검증 항목 ${measuredBins.length}개를 표본 ${totalSamples.toLocaleString()}건으로 확인했습니다. 통과율은 '${bestLbl}' ${Number(best.pass_rate_pct).toFixed(1)}%로 가장 높고 '${worstLbl}' ${Number(worst.pass_rate_pct).toFixed(1)}%로 가장 낮습니다.`
-          );
-          setTxt(
-            "slForecastRecommendation",
-            Number(worst.pass_rate_pct) < 80
-              ? `'${worstLbl}'부터 통과하지 못한 표본의 원인을 확인하세요.`
-              : "모든 항목이 목표(80% 이상)를 충족합니다. 지금 할 일은 없습니다."
-          );
-        } else {
-          setTxt("slForecastSummary", `검증 항목 ${bins.length}개가 등록됐지만 아직 표본이 없습니다.`);
-          setTxt("slForecastRecommendation", "표본이 쌓이면 통과율과 할 일을 보여 줍니다.");
-        }
-        renderForecastMetricsTable(bins);
-      } else {
-        renderCalSvgSeries([], null, "수집된 벤치마크 보정 표본이 없습니다 (미측정)");
-        setTxt("slForecastSummary", "수집된 벤치마크 보정 표본이 없습니다 (미측정).");
-        setTxt("slForecastRecommendation", "표본이 쌓이면 통과율과 할 일을 보여 줍니다.");
-        renderForecastMetricsTable([]);
-      }
+      const step = bins.length > 1 ? 380 / (bins.length - 1) : 0;
+      renderCalSvgSeries(bins.map((bin, idx) => {
+        const label = bin.display_label || H.mechanism(bin.mechanism || `bin-${idx + 1}`);
+        const measured = Number(bin.total || 0) > 0 && bin.pass_rate_pct != null;
+        const pct = Math.max(0, Math.min(100, Number(bin.pass_rate_pct || 0)));
+        const enough = pct >= FORECAST_TARGET_PCT;
+        return {
+          cx: bins.length === 1 ? 310 : Math.round(120 + idx * step),
+          cy: Math.round(188 - (pct / 100) * 168),
+          unmeasured: !measured,
+          rawKey: bin.mechanism || `bin:${idx}`,
+          fill: enough ? "var(--sig-live)" : "var(--sig-sre)",
+          utTitle: label,
+          utVal: measured ? `${pct}%` : "미측정",
+          utMeta: `시험 ${bin.total ?? 0}건 중 ${bin.passed ?? 0}건 통과`,
+          detail: forecastBinDetail(bin, label),
+          utTone: enough ? "live" : "sre",
+          tip: measured ? `${label}: 시험 ${bin.total}건 중 ${bin.passed ?? 0}건 통과 (${pct}%)` : `${label}: 미측정`
+        };
+      }), "시험한 기록이 없습니다.");
+      setTxt("slCalReadout", bins.length ? "점이나 표의 행을 누르면 자세한 내용이 열립니다." : "시험한 기록이 없습니다.");
+      renderForecastMetricsTable(bins);
 
-      const debt = data.debt_inspector && typeof data.debt_inspector === "object" ? data.debt_inspector : {};
-      setForecastDetail("예측 정확도 요약", document.getElementById("slForecastSummary")?.textContent || "", [
-        ["상태 전환 수집률", debt.completeness_text || "미측정"],
-        ["관측 건수", debt.coverage_text || "미측정"],
-        ["처음 상태만 기록", String(debt.initial_only_text || "미측정").replace(/\s*\(초기 상태 한정\)\s*/g, "")],
-        ["검증 결과", debt.benchmark_text || "미측정"]
-      ]);
-      setForecastRetention(debt.retention_text || "미측정");
-      syncForecastInspectorFocus("전체 요약", "tone-neutral");
+      renderForecastHeatmapGrid(Array.isArray(data.heatmap_rows) && data.heatmap_rows.length === 7
+        ? data.heatmap_rows
+        : buildEmptyLiveHeatmapMatrix());
+      renderForecastOutcomes(data.outcomes && Array.isArray(data.outcomes.items) ? data.outcomes.items : []);
+    };
 
-      setTxt("slForecastHmTitle", "요일 × 시간대별 관측 커버리지 히트맵 (KST)");
-      setTxt("slForecastHmDesc", "셀에 마우스를 올리거나 클릭하면 해당 시간대(KST)의 실측 관측 밀도와 미수집 구간을 확인할 수 있습니다.");
-      setTxt("slHmLegend1", "<250건 관측");
-      setTxt("slHmLegend2", "250~499건 집중");
-      setTxt("slHmLegend3", "500건+ 고밀도");
-      if (Array.isArray(data.heatmap_rows) && data.heatmap_rows.length === 7) {
-        renderForecastHeatmapGrid(data.heatmap_rows, true);
-      } else {
-        renderForecastHeatmapGrid(buildEmptyLiveHeatmapMatrix(), true);
-      }
-
-      if (data.outcomes && Array.isArray(data.outcomes.items) && data.outcomes.items.length > 0) {
-        setTxt("slForecastOutcomeTitle", `기준선 · 커버리지 결과 분포 (${data.outcomes.total ?? 0}건 실측)`);
-        renderForecastOutcomes(data.outcomes.items);
-      } else {
-        setTxt("slForecastOutcomeTitle", "기준선 · 커버리지 결과 분포 (0건)");
-        renderForecastOutcomes([], "수집된 기준선 · 커버리지 결과 분포 데이터가 없습니다 (미측정).");
-      }
+    const CONV_WORK_KO = {
+      "chat.intent": "질문 뜻 파악",
+      "chat.answer": "답변 작성",
+      "t1.embedding": "비슷한 기록 찾기",
+      "t2.reasoner.primary": "원인 추론",
+      "t2.reasoner.secondary": "원인 추론 교차 확인"
     };
 
     LAB_HYDRATORS["conversation-assurance"] = (data) => {
@@ -570,76 +386,31 @@
       const assessCnt = Number(data.assessment_count ?? 0);
       const casesList = Array.isArray(data.cases) ? data.cases : [];
       const agentSummary = Array.isArray(data.agent_summary) ? data.agent_summary : [];
-      const zeroConvCard = document.getElementById("slConvZeroStateCard");
-      if (zeroConvCard) zeroConvCard.hidden = casesList.length > 0;
-
-      setPlainBadge(document.getElementById("slConvTopBadge1"), llmCnt > 0 ? "tone-live" : "tone-neutral", llmCnt > 0 ? `모델 호출 ${llmCnt}회` : "모델 호출: 미측정");
-      setPlainBadge(
-        document.getElementById("slConvTopBadge2"),
-        semCnt > 0 || casesList.length > 0 ? "tone-live" : "tone-neutral",
-        semCnt > 0 ? `대화 평가 ${labFormatNumber(semCnt, 0)}턴` : (casesList.length > 0 ? `점검 케이스 ${labFormatNumber(casesList.length, 0)}건` : "케이스: 미측정")
-      );
-      setPlainBadge(
-        document.getElementById("slConvTopBadge3"),
-        assessCnt > 0 ? "tone-live" : "tone-neutral",
-        assessCnt > 0 ? `평가 기록 ${labFormatNumber(assessCnt, 0)}건 · 실측` : "평가 기록 미수집"
-      );
-      setTxt(
-        "slConvPantheonSummary",
-        semCnt > 0
-          ? `누적 모델 호출 · 대화 평가 실측 요약 (총 ${labFormatNumber(llmCnt, 0)}회 · 평가 ${labFormatNumber(semCnt, 0)}턴 · 기록 ${labFormatNumber(assessCnt, 0)}건)`
-          : `누적 모델 호출 실측 요약 (총 ${labFormatNumber(llmCnt, 0)}회 · 정식 평가 ${assessCnt > 0 ? `${labFormatNumber(assessCnt, 0)}건` : "미수집"})`
-      );
-      setTxt("slConvPantheonMeta", `${agentSummary.length}개 모델/기능 집계`);
-
-      const agentHead = document.getElementById("slConvAgentHead");
-      if (agentHead) {
-        const tr = document.createElement("tr");
-        [
-          ["기능 / 모델", false],
-          ["단계", false],
-          ["모드", false],
-          ["호출 수", true],
-          ["평균 입력 토큰", true],
-          ["평균 출력 토큰", true],
-          ["총 토큰", true],
-          ["상태", false]
-        ].forEach(([h, isNum]) => {
-          const th = document.createElement("th");
-          th.scope = "col";
-          if (isNum) th.className = "sl-table-num";
-          th.textContent = h;
-          tr.appendChild(th);
-        });
-        agentHead.replaceChildren(tr);
-      }
+      setTxt("slConvTopBadge1", llmCnt > 0 ? `${labFormatNumber(llmCnt, 0)}회` : "기록 없음");
+      setTxt("slConvTopBadge2", `${labFormatNumber(casesList.length, 0)}건`);
+      setTxt("slConvTopBadge3", assessCnt > 0 ? `${labFormatNumber(assessCnt, 0)}건` : "아직 없음");
+      setTxt("slConvPantheonSummary", semCnt > 0
+        ? `어떤 일에 어떤 모델을 얼마나 썼는지 보여 줍니다. 대화로 처리한 기록은 ${labFormatNumber(semCnt, 0)}건입니다.`
+        : "어떤 일에 어떤 모델을 얼마나 썼는지 보여 줍니다.");
       const agentTbody = document.querySelector("#slConvAgentTable tbody");
       if (agentTbody) {
         if (agentSummary.length === 0) {
-          renderEmptyTableRow(agentTbody, 8, "수집된 LLM 호출 집계 데이터가 없습니다 (미측정).");
+          renderEmptyTableRow(agentTbody, 7, "저장된 모델 호출이 없습니다.");
         } else {
           const frag = document.createDocumentFragment();
           agentSummary.forEach((row) => {
             const tr = document.createElement("tr");
             const capLabel = String(row.display_capability || row.capability_id || "-").replace(/\s*\(T[012]\)\s*$/i, "");
-            const capCell = makeCell(`${capLabel} · ${row.model_key || "-"}`, "cell-strong");
-            if (row.capability_id) {
-              capCell.setAttribute("data-ut-title", capLabel);
-              capCell.setAttribute("data-ut-val", `${row.calls ?? 0}회 호출`);
-              capCell.setAttribute("data-ut-meta", `원본 기능 키: ${row.capability_id} · 모델: ${row.model_key || "-"}`);
-            }
+            const capCell = makeCell(CONV_WORK_KO[row.capability_id] || capLabel, "cell-strong");
             tr.append(
               capCell,
-              makeCell(row.tier || "-", "cell-mono"),
+              makeCell(row.model_key || "-", ""),
               makeCell(H.mode(row.mode), ""),
-              makeCell(String(row.calls ?? 0), "sl-num-cell"),
-              makeCell(String(row.avg_prompt_tokens ?? 0), "sl-num-cell"),
-              makeCell(String(row.avg_completion_tokens ?? 0), "sl-num-cell"),
-              makeCell(String(row.total_tokens ?? 0), "sl-num-cell")
+              makeCell(labFormatNumber(row.calls ?? 0, 0), "sl-num-cell"),
+              makeCell(labFormatNumber(row.avg_prompt_tokens ?? 0, 0), "sl-num-cell"),
+              makeCell(labFormatNumber(row.avg_completion_tokens ?? 0, 0), "sl-num-cell"),
+              makeCell(labFormatNumber(row.total_tokens ?? 0, 0), "sl-num-cell")
             );
-            const tdSt = document.createElement("td");
-            tdSt.appendChild(makeInlineStatusSpan(row.status_tone || "tone-live", row.status_label || "실측"));
-            tr.appendChild(tdSt);
             frag.appendChild(tr);
           });
           agentTbody.replaceChildren(frag);
@@ -650,10 +421,8 @@
         casesList,
         data.pass_count ?? 0,
         data.review_count ?? 0,
-        data.fail_count ?? 0,
-        `실측 대화 평가 케이스 (${casesList.length}건)`
+        data.fail_count ?? 0
       );
-      renderDisputeListForCurrentMode();
     };
 
     LAB_HYDRATORS["context-selection-comparisons"] = (data) => {
@@ -662,14 +431,9 @@
       const corrCnt = Number(data.correction_receipt_count ?? data.decision_evidence_count ?? 0);
       const comparisons = Array.isArray(data.comparisons) ? data.comparisons : [];
       const evalCnt = typeof data.evaluation_count === "number" ? data.evaluation_count : comparisons.length;
-      if (admCnt > 0) {
-        setBadge(hdrBadge, "tone-live", `근거 채택 ${labFormatNumber(admCnt, 0)}건 · 비교 ${labFormatNumber(evalCnt, 0)}건 실측`);
-      } else if (corrCnt > 0 || evalCnt > 0) {
-        setBadge(hdrBadge, "tone-live", `보정 기록 ${labFormatNumber(corrCnt, 0)}건 · 비교 ${labFormatNumber(evalCnt, 0)}건 실측`);
-      } else {
-        setBadge(hdrBadge, "tone-neutral", "미측정 (비교 기록 없음)");
-      }
-      renderAbComparisonsTable(comparisons, "수집된 A/B 컨텍스트 비교 평가가 없습니다 (미측정).");
+      const kept = admCnt > 0 ? `근거 채택 기록 ${labFormatNumber(admCnt, 0)}건` : (corrCnt > 0 ? `보정 기록 ${labFormatNumber(corrCnt, 0)}건` : "");
+      setBadge(hdrBadge, "tone-neutral", evalCnt > 0 || kept ? [kept, `비교 ${labFormatNumber(evalCnt, 0)}건`].filter(Boolean).join(" · ") : "기록 없음");
+      renderAbComparisonsTable(comparisons, "비교할 기록이 없습니다.");
     };
 
     /* =====================================================================
@@ -733,6 +497,7 @@
         ["#slAksTopo [data-topo-node]", "data-topo-node", ""]
       );
       if (pid === "forecast-learning") candidates.push(
+        ["#slForecastMetricsTable tbody tr[data-forecast-bin]", "data-forecast-bin", "metric:"],
         ["#slForecastHeatmap .sl-hm-cell", "data-hm-row", "cell:"],
         ["#slForecastOutcomeList [data-outcome-key]", "data-outcome-key", "out:"]
       );
@@ -759,23 +524,11 @@
       const selected = Boolean(item && applyDeepLinkForPanel(pid, item, effectiveOpts));
       const panel = document.querySelector(`.panel-view[data-panel-id="${pid}"]`);
       if (panel) panel.dataset.deepLinkStatus = selected ? "selected" : "not-found";
-      if (selected && allowAutoOpen && (requestedLabItem(pid) || query)
-        && typeof window.fdaiOpenInlineInspector === "function") {
-        const inspector = panel?.querySelector('[data-float-inspector="panel"]');
-        if (inspector) {
-          window.fdaiOpenInlineInspector(inspector, null, { auto: true, source: "deeplink" });
-        }
-      }
       if (!selected) {
         if (panel) panel.querySelectorAll('.is-selected, .sl-row-selected, [aria-selected="true"]').forEach((element) => {
           element.classList.remove("is-selected", "sl-row-selected");
           element.setAttribute("aria-selected", "false");
         });
-        const summaries = {
-          "assurance-twin": "slTwinSummary", "forecast-learning": "slForecastSummary",
-          "conversation-assurance": "slConvDetailMeta", "context-selection-comparisons": "slAbTitle"
-        };
-        if (summaries[pid]) setTxt(summaries[pid], "요청한 항목 또는 검색어에 일치하는 기록이 없습니다.");
         const backdrop = document.getElementById("fdaiDrawerBackdrop");
         if (backdrop) backdrop.hidden = true;
         if (!(opts && (opts.skipFocus || opts.fromPulse)) && !isLabChatOpen()) {
@@ -790,6 +543,10 @@
       const doFocus = !(opts && opts.skipFocus);
       const canOpenOverlay = doFocus && opts?.allowAutoOpen !== false && !isLabChatOpen();
       if (!clean) return false;
+
+      // The threat map opens its own items when its data arrives.
+      if (pid === "threat-map") return true;
+      if (pid === "agent-gateway") return canOpenOverlay ? agOpenById(clean) : true;
 
       if (pid === "labs") {
         const rows = Array.from(document.querySelectorAll("#slRecentRunsTable tbody tr[data-run-id]"));
@@ -871,6 +628,7 @@
           .find((element) => element.getAttribute("data-twin-pr") === matchKey);
         if (row) row.hidden = false;
         selectTwinPr(matchKey, true, { skipUrl: true, focus: doFocus });
+        if (canOpenOverlay) openTwinDetailDrawer(matchKey, row, { skipUrl: true });
         return true;
       }
 
@@ -882,7 +640,15 @@
           selectForecastCalPoint(circle, {
             rawKey: circle.getAttribute("data-cal-raw") || clean,
             tip: circle.getAttribute("data-cal-tip") || ""
-          }, { skipUrl: true, focus: doFocus });
+          }, { skipUrl: true, focus: doFocus, open: canOpenOverlay });
+          return true;
+        }
+        if (clean.startsWith("metric:")) {
+          const key = clean.slice(7);
+          const tr = Array.from(document.querySelectorAll("#slForecastMetricsTable tbody tr[data-forecast-bin]"))
+            .find((element) => element.getAttribute("data-forecast-bin") === key);
+          if (!tr) return false;
+          selectForecastMetricsRow(key, tr, { skipUrl: true, focus: doFocus, open: canOpenOverlay });
           return true;
         }
         if (clean.startsWith("cell:")) {
@@ -891,7 +657,7 @@
             const cell = Array.from(document.querySelectorAll("#slForecastHeatmap .sl-hm-cell"))
               .find((element) => element.getAttribute("data-hm-row") === parts[0] && element.getAttribute("data-hm-col") === parts[1]);
             if (!cell) return false;
-            activateHeatmapCell(cell, true, { skipUrl: true });
+            activateHeatmapCell(cell, true, { skipUrl: true, open: canOpenOverlay });
             if (doFocus) Sel.focus(cell);
             return true;
           }
@@ -901,7 +667,7 @@
           const rows = Array.from(document.querySelectorAll("#slForecastOutcomeList .sl-ratio-row[data-outcome-key]"));
           const row = rows.find((r) => r.getAttribute("data-outcome-key") === key);
           if (!row) return false;
-          if (typeof row.fdaiPick === "function") row.fdaiPick({ skipUrl: true });
+          if (typeof row.fdaiPick === "function") row.fdaiPick({ skipUrl: true, open: canOpenOverlay });
           if (doFocus) Sel.focus(row);
           return true;
         }
@@ -915,6 +681,7 @@
         if (!tr) return false;
         if (tr.hidden) tr.hidden = false;
         selectConvRow(tr, { skipUrl: true, focus: doFocus });
+        if (canOpenOverlay) openConvDetailDrawer(tr.getAttribute("data-conv-id"), tr, { skipUrl: true });
         return true;
       }
 
@@ -925,6 +692,7 @@
         if (!tr) return false;
         if (tr.hidden) tr.hidden = false;
         selectAbRow(tr, { skipUrl: true, focus: doFocus });
+        if (canOpenOverlay) openAbDetailDrawer(tr.getAttribute("data-ab-id"), tr, { skipUrl: true });
         return true;
       }
 
@@ -951,7 +719,7 @@
         if (sec) sec.removeAttribute("data-live-hydrated");
         if (pid === activePid) {
           if (typeof LIVE_EMPTY_RENDERERS[pid] === "function") {
-            LIVE_EMPTY_RENDERERS[pid]("Live 실측 데이터 조회 중...");
+            LIVE_EMPTY_RENDERERS[pid]("불러오는 중입니다.");
           }
         } else {
           pendingPanelRender.add(pid);
@@ -1068,7 +836,7 @@
         const ctxText = `개발 전용 실험실 / ${title}`;
         setTxt("chatCtxBadge", ctxText);
         setTxt("chatInspContext", ctxText);
-        if (summary) setTxt("chatInspSummary", `${title} 컨텍스트 요약: ${summary} (격리 범위: lab-sandbox · 부작용 0건)`);
+        if (summary) setTxt("chatInspSummary", `${title} 컨텍스트 요약: ${summary}`);
       }
       syncDisclosureBodies(document.getElementById("fdaiMain"));
       initSortableTables();
@@ -1086,13 +854,8 @@
         });
         themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-reduced-motion"] });
       } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
-      document.getElementById("slAksCopyLinkBtn")?.addEventListener("click", (ev) => {
-        copyItemDeepLink("aks-commerce", Sel.get() || activeAksService || "gateway", ev.currentTarget);
-      });
       const aksOnt = document.getElementById("slAksOntLink");
       if (aksOnt) aksOnt.href = Sel.buildUrl("ontology", "");
-      const fcOnt = document.getElementById("slForecastOntLink");
-      if (fcOnt) fcOnt.href = Sel.buildUrl("ontology", "");
       const abMod = document.getElementById("slAbModelsLink");
       if (abMod) abMod.href = Sel.buildUrl("settings-models", "");
       const topoWrap = document.getElementById("slAksTopo");

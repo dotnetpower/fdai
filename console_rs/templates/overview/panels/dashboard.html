@@ -11,38 +11,16 @@
     </div>
   </div>
   <div class="ov-dash-top">
+    <div class="ov-dash-col">
     <section class="surface-card ov-dash-card" id="ovDashTodo" aria-labelledby="ovDashTodoTitle">
       <div class="ov-dash-card-head">
         <h3 class="card-title" id="ovDashTodoTitle">지금 처리할 일</h3>
         <span class="ov-dash-card-count" id="ovDashTodoCount"></span>
-        <a href="/operations/incidents" data-action-surface="navigate">장애 모두 보기</a>
       </div>
+      <div class="fp-chips ov-dash-todo-tabs" id="ovDashTodoTabs" role="group" aria-label="할 일 종류"></div>
       <ul class="ov-dash-todo" id="ovDashTodoList"><li class="ov-dash-note">불러오는 중...</li></ul>
+      <button type="button" class="ov-dash-todo-more" id="ovDashTodoMore" data-action-surface="none" hidden></button>
     </section>
-    <div class="kpi-grid" aria-label="대시보드 핵심 지표">
-      <a class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="signs" aria-label="보안 의심 징후 알림 화면 열기" data-ut-title="보안 의심 징후 알림 화면 열기" href="/operations/alert-quality" data-action-surface="navigate">
-        <span class="kpi-label"><span class="fdai-text-ko" data-i18n-skip>보안 의심 징후</span><span class="fdai-text-en" lang="en">Security signs</span></span>
-        <span class="kpi-val">미측정</span>
-        <span class="kpi-foot"><span>미측정</span></span>
-      </a>
-      <button type="button" class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="violations" aria-label="규칙 위반 상세 열기" data-drawer-item-id="kpi:risks" data-drawer-title="대시보드 · 감지 · 예측된 리스크" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard" data-drawer-facts="상태|미측정" data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">
-        <span class="kpi-label">규칙 위반</span>
-        <span class="kpi-val">미측정</span>
-        <span class="kpi-foot"><span>미측정</span></span>
-      </button>
-      <button type="button" class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="resources" aria-label="관측 리소스 상세 열기" data-drawer-item-id="kpi:resources" data-drawer-title="대시보드 · 관측 중인 Azure 리소스" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard" data-drawer-facts="상태|미측정" data-drawer-href="/overview/resources" data-drawer-href-label="리소스 현황 맵으로 이동 →">
-        <span class="kpi-label">관측 리소스</span>
-        <span class="kpi-val">미측정</span>
-        <span class="kpi-foot"><span>미측정</span></span>
-      </button>
-      <button type="button" class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="policy" aria-label="정책 이탈 상세 열기" data-drawer-item-id="kpi:governance" data-drawer-title="대시보드 · 운영 거버넌스" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard" data-drawer-facts="상태|미측정" data-drawer-href="/overview/control-assurance" data-drawer-href-label="안전 통제 현황 보기 →">
-        <span class="kpi-label">정책 이탈</span>
-        <span class="kpi-val">미측정</span>
-        <span class="kpi-foot"><span>미측정</span></span>
-      </button>
-    </div>
-  </div>
-  <div class="ov-dash-bento" id="ovDashBento">
   <section class="surface-card chart-panel" aria-label="관제 흐름과 위험 추이">
     <div class="card-head">
       <div>
@@ -158,8 +136,32 @@
       <a class="cs-btn cs-btn-sm" href="/evidence/audit" data-action-surface="navigate">판단 이력</a>
     </div>
   </section>
-
-  <div id="ovDashAdvisorSlot" class="ov-dash-advisor-slot"></div>
+    </div>
+    <div class="ov-dash-col">
+    <div class="kpi-grid" aria-label="대시보드 핵심 지표">
+      <a class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="signs" aria-label="보안 의심 징후 알림 화면 열기" data-ut-title="보안 의심 징후 알림 화면 열기" href="/operations/alert-quality" data-action-surface="navigate">
+        <span class="kpi-label"><span class="fdai-text-ko" data-i18n-skip>보안 의심 징후</span><span class="fdai-text-en" lang="en">Security signs</span></span>
+        <span class="kpi-val">미측정</span>
+        <span class="kpi-foot"><span>미측정</span></span>
+      </a>
+      <button type="button" class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="violations" aria-label="규칙 위반 상세 열기" data-drawer-item-id="kpi:risks" data-drawer-title="대시보드 · 감지 · 예측된 리스크" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard" data-drawer-facts="상태|미측정" data-drawer-href="/operations/incidents" data-drawer-href-label="장애 대응 화면 보기 →">
+        <span class="kpi-label">규칙 위반</span>
+        <span class="kpi-val">미측정</span>
+        <span class="kpi-foot"><span>미측정</span></span>
+      </button>
+      <button type="button" class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="resources" aria-label="관측 리소스 상세 열기" data-drawer-item-id="kpi:resources" data-drawer-title="대시보드 · 관측 중인 Azure 리소스" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard" data-drawer-facts="상태|미측정" data-drawer-href="/overview/resources" data-drawer-href-label="리소스 현황 맵으로 이동 →">
+        <span class="kpi-label">관측 리소스</span>
+        <span class="kpi-val">미측정</span>
+        <span class="kpi-foot"><span>미측정</span></span>
+      </button>
+      <button type="button" class="kpi-card" data-ut-kpi-ready="1" data-ov-tile="policy" aria-label="정책 이탈 상세 열기" data-drawer-item-id="kpi:governance" data-drawer-title="대시보드 · 운영 거버넌스" data-drawer-meta="도메인: 전체 현황 · 패널: dashboard" data-drawer-facts="상태|미측정" data-drawer-href="/overview/control-assurance" data-drawer-href-label="안전 통제 현황 보기 →">
+        <span class="kpi-label">정책 이탈</span>
+        <span class="kpi-val">미측정</span>
+        <span class="kpi-foot"><span>미측정</span></span>
+      </button>
+    </div>
+      <div id="ovDashAdvisorSlot" class="ov-dash-advisor-slot"></div>
+    </div>
   </div>
   <details class="cs-disclosure" id="ovDashboardAuditDisclosure">
     <summary><span>전체 관측 항목</span></summary>

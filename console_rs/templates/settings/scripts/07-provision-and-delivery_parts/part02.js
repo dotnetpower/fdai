@@ -4,21 +4,9 @@
     const riskBadge = document.getElementById("slRuntimeRiskBadge");
     const riskDesc = document.getElementById("slRuntimeRiskDesc");
     const AUTONOMY_RISK_META = {
-      "multi-operator-shadow": {
-        tone: "live",
-        badge: "표준 안전 (시범 관찰)",
-        desc: "신규 자동화는 제안만 기록하며, 실제 변경은 승인자 한 명의 승인과 7대 안전장치를 거쳐야 실행합니다.",
-      },
-      "single-operator-prod": {
-        tone: "sre",
-        badge: "고영향 · 단일 운영자 승인",
-        desc: "승인 절차는 다중 운영자 프로필과 같습니다. A4 비승인 차단, 승인자≠실행자 분리, 7대 안전장치도 그대로 유지됩니다.",
-      },
-      "strict-readonly": {
-        tone: "neutral",
-        badge: "엄격 조회 전용",
-        desc: "승인한 조치도 실행하지 않습니다. 관측·분석·제안 기능만 동작합니다.",
-      },
+      "multi-operator-shadow": { tone: "live", badge: ["기본값", "Default"], desc: ["승인자 한 명이 승인한 조치만 실행합니다.", "Only actions approved by one approver are carried out."] },
+      "single-operator-prod": { tone: "sre", badge: ["확인 필요", "Please confirm"], desc: ["승인 절차는 기본값과 같습니다. 운영자가 한 명인 환경이라고 표시할 때 고르세요.", "Approvals work as in the default. Choose this to mark an environment with a single operator."] },
+      "strict-readonly": { tone: "sre", badge: ["확인 필요", "Please confirm"], desc: ["승인한 조치도 실행하지 않습니다. 조회, 분석, 제안만 합니다.", "Even approved actions are not carried out. FDAI only views, analyzes and suggests."] },
     };
     function syncRuntimeRiskChecklist() {
       if (!autonomySel || !riskBox) return;
@@ -29,19 +17,21 @@
       const meta = AUTONOMY_RISK_META[val] || AUTONOMY_RISK_META["multi-operator-shadow"];
       if (riskBadge) {
         riskBadge.className = `cs-badge tone-${meta.tone}`;
-        riskBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(meta.badge));
+        riskBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(dt(...meta.badge)));
       }
-      if (riskDesc) riskDesc.textContent = meta.desc;
+      if (riskDesc) riskDesc.textContent = dt(...meta.desc);
       const diffBox = document.getElementById("slRuntimeAutonomyDiff");
       const diffBefore = document.getElementById("slRuntimeDiffBefore");
       const diffAfter = document.getElementById("slRuntimeDiffAfter");
       if (diffBox && diffBefore && diffAfter) {
         diffBox.hidden = !changed;
-        diffBefore.textContent = initVal;
-        diffAfter.textContent = val;
+        const label = (value) => Array.from(autonomySel.options).find((o) => o.value === value)?.textContent.trim() || value;
+        diffBefore.textContent = label(initVal);
+        diffAfter.textContent = label(val);
       }
     }
     autonomySel?.addEventListener("change", syncRuntimeRiskChecklist);
+    ["fdai:locale-change", "fdai:i18n-ready"].forEach((name) => window.addEventListener(name, syncRuntimeRiskChecklist));
     syncRuntimeRiskChecklist();
 
     // W2-099: General settings display/account JSON safe copy
@@ -167,25 +157,24 @@
 
     // W3-104: Runtime policy Markdown summary copy + fdaiPushActivity log
     document.getElementById("slRuntimeCopyMdBtn")?.addEventListener("click", () => {
-      const profile = document.getElementById("slAutonomyProfile")?.value || "multi-operator-shadow";
-      const expiry = document.getElementById("slApprovalExpiry")?.value || "4320";
-      const turnBudget = document.getElementById("slTurnBudget")?.value || "35";
-      const batchConc = document.getElementById("slBatchConcurrency")?.value || "1";
-      const rev = document.getElementById("slRuntimeRevBadge")?.textContent?.trim() || "rev";
+      const label = (id) => document.getElementById(id)?.selectedOptions?.[0]?.textContent?.trim() || "";
+      const on = document.getElementById("slOutageAlertSwitch")?.getAttribute("aria-checked") !== "false";
       const md = [
-        `# FDAI 운영 정책 요약 (${rev})`,
+        `# ${dt("FDAI 운영 정책 요약", "FDAI operations policy")}`,
         "",
-        `- 자율성 프로필: \`${profile}\``,
-        `- 승인 요청 만료 시간: ${expiry / 60}시간`,
-        `- 조사 턴 최대 예산: ${turnBudget}초`,
-        `- 배치 동시 실행 상한: ${batchConc}`,
-        "- 고정 보호: Shadow 시작 · 7대 안전장치 · 승인자≠실행자 · 침묵 자동 거부",
+        `- ${dt("자동화 실행 범위", "How far automation goes")}: ${label("slAutonomyProfile")}`,
+        `- ${dt("승인 요청의 유효 시간", "Time to answer an approval request")}: ${label("slApprovalExpiry")}`,
+        `- ${dt("리소스 장애 알림", "Alerts for resource outages")}: ${on ? dt("켜짐", "On") : dt("꺼짐", "Off")}`,
+        `- ${dt("알림을 보내는 최소 비용 증가 (하루)", "Smallest cost rise that sends an alert (per day)")}: ${document.getElementById("slCostAlertMin")?.value || "10"} ${document.getElementById("slCostAlertUnit")?.textContent || ""}`,
+        `- ${dt("에이전트 토론 한 차례의 시간 제한", "Time limit for one round of agent discussion")}: ${document.getElementById("slTurnBudget")?.value || "35"} ${dt("초", "seconds")}`,
+        `- ${dt("동시에 하는 에이전트 토론", "Agent discussions at the same time")}: ${document.getElementById("slBatchConcurrency")?.value || "1"}`,
+        `- ${dt("항상 켜짐: 새 자동화는 관찰만 하면서 시작, 답이 없으면 거부", "Always on: new automation only watches at first, no answer means no")}`,
       ].join("\n");
-      safeCopyText(md, "운영 정책 마크다운 요약을 복사했습니다.");
-      pushSettingsActivity("운영 정책 요약 복사", `프로필 ${profile} · 만료 ${expiry}분`);
+      safeCopyText(md, dt("운영 정책 요약을 복사했습니다.", "The policy summary was copied."));
+      pushSettingsActivity(dt("운영 정책 요약 복사", "Copied the policy summary"), label("slAutonomyProfile"));
     });
     autonomySel?.addEventListener("change", () => {
-      pushSettingsActivity("자율성 프로필 선택 변경", `선택값: ${autonomySel.value}`);
+      pushSettingsActivity(dt("자동화 실행 범위 선택", "Chose how far automation goes"), autonomySel.selectedOptions?.[0]?.textContent?.trim() || autonomySel.value);
     });
 
     // W3-105: IAM 3-Tier permission group search safe highlight + column picker
@@ -301,16 +290,8 @@
 
     // W4-106: Memory JSONL export
     document.getElementById("slMemoryExportJsonlBtn")?.addEventListener("click", () => {
-      const memRows = Array.from(document.querySelectorAll("#slMemoryList [data-mem-row], #slMemoryList [data-mem-ref-row]"))
-        .filter((row) => !row.hidden);
-      const items = memRows.map((row) => ({
-        id: row.getAttribute("data-mem-id") || row.getAttribute("data-sl-item-id") || "",
-        scope: row.getAttribute("data-mem-scope") || "",
-        days_remaining: row.getAttribute("data-mem-days") || "",
-        title: row.querySelector("strong")?.textContent?.trim() || "",
-        summary: row.querySelector(".wb-item-sub")?.textContent?.trim() || "",
-      }));
-      safeExportJsonl("fdai-operational-memory.jsonl", items, `운영 메모 ${items.length}건을 JSONL로 내보냈습니다.`);
+      const items = window.fdaiMemoryScreen.exportRows();
+      safeExportJsonl("fdai-operational-memory.jsonl", items, dt(`메모 ${items.length}건을 저장했습니다.`, `Saved ${items.length} notes.`));
     });
 
     // W5-099: Workspace profile backup (.json) & import (fdaiWorkspaceProfile + fallback)
@@ -390,16 +371,6 @@
     document.getElementById("slIamPrintBtn")?.addEventListener("click", () => {
       printCurrentView("FDAI 사용자 · 권한 요약");
     });
-
-    // W5-106: Memory size fdaiFormatBytes
-    function updateMemorySizeBadge() {
-      const badge = document.getElementById("slMemorySizeBadge");
-      if (!badge) return;
-      const rows = Array.from(document.querySelectorAll("#slMemoryList [data-mem-row], #slMemoryList [data-mem-ref-row]"));
-      const totalBytes = rows.reduce((acc, row) => acc + new TextEncoder().encode(row.textContent || "").length, 0);
-      badge.textContent = `크기: ${fmtBytes(totalBytes)} (${fmtNumber(rows.length)}건)`;
-    }
-    updateMemorySizeBadge();
 
     // W6-098..106: High contrast mode (fdaiContrast) & Display timezone (fdaiTimezone + fdai:timezone-change)
     const contrastBtns = Array.from(document.querySelectorAll("[data-sl-contrast]"));
@@ -582,12 +553,11 @@
 
     // W7-103: Runtime safety policy review checklist
     document.getElementById("slRuntimeAddChecklistBtn")?.addEventListener("click", () => {
-      const profile = document.getElementById("slAutonomyProfile")?.value || "multi-operator-shadow";
-      const expiry = document.getElementById("slApprovalExpiry")?.value || "4320";
+      const label = (id) => document.getElementById(id)?.selectedOptions?.[0]?.textContent?.trim() || "";
       const cnt = addRunbookChecklistItems("settings-runtime", [
-        { title: `[운영 정책 검토] 자율성 프로필(${profile}) 및 승인 만료(${expiry / 60}시간) 안전 경계 검증` },
+        { title: dt(`[운영 정책 검토] 실행 범위 "${label("slAutonomyProfile")}", 승인 유효 시간 "${label("slApprovalExpiry")}"이 맞는지 확인`, `[Policy review] Check the scope "${label("slAutonomyProfile")}" and the approval time "${label("slApprovalExpiry")}"`) },
       ]);
-      showToast(`운영 체크리스트에 안전 정책 검토 항목 ${fmtNumber(cnt)}건을 추가했습니다.`);
+      showToast(dt(`점검 목록에 ${fmtNumber(cnt)}건을 추가했습니다.`, `Added ${fmtNumber(cnt)} items to the checklist.`));
     });
 
     // W7-104: IAM missing RBAC permission request checklist

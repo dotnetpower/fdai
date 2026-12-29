@@ -68,7 +68,8 @@
       var measured = known !== undefined;
       var gap = measured ? Number(known) : (idx > 0 && at >= prevAt ? at - prevAt : null);
       var mode = evTr(sp.mode_label_ko || "감시 전용");
-      var actor = sp.raw_actor && resolvePantheonActorMeta(sp.raw_actor, sp.entry) ? evAgentText(sp.actor_label || sp.raw_actor) : evTr(hzActor(sp.actor || "FDAI 시스템"));
+      var account = evPersonText(sp, "raw_actor");
+      var actor = account ? account : sp.raw_actor && resolvePantheonActorMeta(sp.raw_actor, sp.entry) ? evAgentText(sp.actor_label || sp.raw_actor) : evTr(hzActor(sp.actor || "FDAI 시스템"));
       var status = w.status || evTr(sp.status || "기록 완료");
       return {
         order: idx + 1,

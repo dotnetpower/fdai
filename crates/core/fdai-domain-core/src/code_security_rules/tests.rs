@@ -65,6 +65,24 @@ fn a_package_shows_only_a_published_score() {
 }
 
 #[test]
+fn a_package_finding_keeps_its_identity_when_the_lock_file_moves() {
+    let id = |line: i64, version: &str| {
+        let sarif = json!({"version": "2.1.0", "runs": [{
+            "tool": {"driver": {"name": "fdai-sca"}},
+            "results": [{
+                "ruleId": "RUSTSEC-2024-0436",
+                "message": {"text": "paste is unmaintained"},
+                "locations": [{"physicalLocation": {"artifactLocation": {"uri": "Cargo.lock"}, "region": {"startLine": line}}}],
+                "properties": {"packageName": "paste", "installedVersion": version}
+            }]
+        }]});
+        parse_sarif_2_1_0(&sarif.to_string(), "demo", "abc", 10).expect("valid SARIF").findings[0].issue_id.clone()
+    };
+    assert_eq!(id(10, "1.0.15"), id(2630, "1.0.15"));
+    assert_ne!(id(10, "1.0.15"), id(10, "1.0.14"));
+}
+
+#[test]
 fn sarif_2_1_0_importer_accepts_codeql_and_rejects_path_traversal() {
     let sarif = json!({
         "version": "2.1.0",

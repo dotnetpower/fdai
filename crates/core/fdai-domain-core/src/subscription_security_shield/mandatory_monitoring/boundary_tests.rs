@@ -1290,6 +1290,60 @@ fn ex04_keeps_every_destination_of_merged_findings() {
 }
 
 #[test]
+fn ex04_leaves_microsoft_platform_calls_alone_but_finds_transfers_to_microsoft_hosted_addresses() {
+    let policy = MandatoryMonitoringPolicy::default();
+    let run = |dest: &str, bytes: u64, source: &str| {
+        let flow = EgressFlowSample {
+            timestamp_ms: MON_11_KST,
+            source_resource_id: String::from("vm-1"),
+            destination: dest.to_string(),
+            bytes_sent: bytes,
+            telemetry_source: source.to_string(),
+            ..EgressFlowSample::default()
+        };
+        let input = MandatoryMonitoringInput { now_ms: MON_11_KST, egress_flow_samples: vec![flow], ..Default::default() };
+        extended(input, &policy, "fdai.mon.ex-04").len()
+    };
+    for host in [
+        "login.microsoftonline.com",
+        "region.login.microsoft.com:443",
+        "MANAGEMENT.azure.com",
+        "mcr.microsoft.com",
+        "region-shared.prod.warm.ingest.monitor.core.windows.net",
+    ] {
+        assert_eq!(run(host, 0, "azure_firewall"), 0, "{host}");
+    }
+    // The firewall log has no byte count, so an address that can belong to a customer is always found.
+    for host in [
+        "example.blob.core.windows.net",
+        "example.azurewebsites.net",
+        "example.vault.azure.net",
+        "graph.microsoft.com",
+        "microsoftonline.com",
+        "mcr.microsoft.com.example.net",
+        "evil-mcr.microsoft.com",
+    ] {
+        assert_eq!(run(host, 0, "azure_firewall"), 1, "{host}");
+    }
+    // A large transfer counts wherever it goes, and an unknown address counts at any size.
+    assert_eq!(run("mcr.microsoft.com", policy.egress_high_volume_bytes, "vnet_flow_log"), 1);
+    assert_eq!(run("203.0.113.9", 1, "vnet_flow_log"), 1);
+}
+
+#[test]
+fn ex04_uses_the_same_microsoft_hosts_in_the_azure_query() {
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../infra/modules/observability/mandatory-scheduled-queries/main.tf");
+    let text = std::fs::read_to_string(path).expect("scheduled query module");
+    let list = text
+        .split("microsoft_platform_hosts = [")
+        .nth(1)
+        .and_then(|rest| rest.split(']').next())
+        .expect("host list");
+    let hosts: Vec<&str> = list.split('"').skip(1).step_by(2).collect();
+    assert_eq!(hosts, super::periodic_and_extended_rules::MICROSOFT_PLATFORM_HOSTS);
+}
+
+#[test]
 fn ex07_matches_the_en_dash_operation_name() {
     let run = |op: &str| {
         let sp = EntraSpAuditEvent { timestamp_ms: MON_11_KST, operation: op.to_string(), ..Default::default() };

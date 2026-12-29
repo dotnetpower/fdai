@@ -8,7 +8,6 @@ const vm = require("node:vm");
 
 const read = (rel) => fs.readFileSync(path.join(__dirname, "..", rel), "utf8");
 const HANGUL = /[가-힣]/;
-const DAY = 86400000;
 const plain = (v) => JSON.parse(JSON.stringify(v));
 
 function block(src, name) {
@@ -46,46 +45,26 @@ function loadOps(lang) {
   const sandbox = {
     window: { fdaiV1I18n: { t: (ko, en) => (lang === "en" ? en : ko), translate: (ko) => (lang === "en" ? `EN<${ko.length}>` : ko) } },
     domEl: el, mkIcon: () => null, mkBadge: (_tone, text) => el("b", { text }), mkKvGrid: rows, mkTechDetails: rows,
-    buildPanelItemUrl: () => "#", iconForResourceType: () => "", hRes: (v) => String(v), hSev: (v) => String(v), hRule: () => "",
+    buildPanelItemUrl: () => "#", iconForResourceType: () => "", hRes: (v) => String(v), hSev: (v) => String(v), hActor: (v) => String(v), hRule: () => "",
     hCleanParens: (v) => String(v), leafResourceName: (v) => String(v).split("/").pop(),
     formatEventClockWithDate: (ms) => new Date(ms).toISOString().slice(0, 16), opsFormatTime: (v) => String(v || "-"),
     opsFormatDurationMs: (ms) => `${ms}ms`, Intl, Date, Number, String, Math,
   };
-  const names = ["opsReadScheduledRun", "opsApprovalBody", "opsBaselineView", "opsReadCloudFinding", "opsIncidentView", "opsIncidentActs"];
+  const names = ["opsApprovalView", "opsBaselineView", "opsReadCloudFinding", "opsIncidentView", "opsIncidentActs"];
   const readable = ["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(OPS_READABLE, n)).join("\n");
   return vm.runInNewContext(`(() => {${SHARED}\n${readable}\n${OPS_DETAIL}\nreturn { ${names.join(", ")} };})()`, sandbox);
 }
 const KO = loadOps("ko");
 const EN = loadOps("en");
 
-test("a scheduled run says what its recorded state means, and never calls an unknown state done", () => {
-  const said = (task, status, extra = {}) => KO.opsReadScheduledRun(task, { raw: { status, started_at: new Date().toISOString(), ...extra } });
-  assert.match(said("inventory-snapshot", "active").summary[0], /지금 이 목록을 사용하고 있습니다/);
-  assert.match(said("inventory-snapshot", "collecting").summary[0], /아직 끝나지 않았습니다/);
-  assert.match(said("inventory-snapshot", "failed").summary[0], /수집하지 못했습니다/);
-  assert.match(said("cost-governance-analytics", "disabled").summary[0], /기능이 꺼져 있어.*오류는 아닙니다/);
-  assert.match(said("cost-governance-analytics", "partial").summary[0], /일부만 분석/);
-  assert.match(said("other", "dispatched").summary[0], /실행을 요청했습니다/);
-  assert.match(said("other", "lost").summary[0], /결과를 받지 못했습니다/);
-  for (const task of ["inventory-snapshot", "cost-governance-analytics", "other"]) {
-    assert.match(said(task, "").summary[0], /기록되지 않았습니다/, task);
-    assert.match(said(task, "something-new").summary[0], /기록되지 않았습니다/, task);
-  }
-});
-
-test("an old resource list says how old it is", () => {
-  const old = KO.opsReadScheduledRun("inventory-snapshot", { raw: { status: "active", started_at: new Date(Date.now() - 5 * DAY).toISOString() } });
-  assert.match(old.summary[1], /^5일 전 목록/);
-  assert.equal(old.steps.length, 1);
-});
-
 const approval = (over = {}, raw = {}) => ({
   id: "ap-1", action: "필수 태그 추가", pending: false, expired: false, status: "x", tone: "neutral",
   raw: { target_resource_ref: "resource:s/vm-1", ...raw }, ...over,
 });
+const approvalText = (ops, over, raw) => { const v = ops.opsApprovalView(approval(over, raw)); return plain([v.summary, v.facts.map((f) => `${f[0]}: ${f[1] || "-"}`), v.safeguards.map((s) => `${s.name}: ${s.sub}`)]).flat().filter(Boolean).join("\n"); };
 test("an approval states its real outcome: waiting, expired, approved, closed or rejected", () => {
-  const said = (over, raw) => textOf(KO.opsApprovalBody(approval(over, raw), []));
-  assert.match(said({ pending: true }), /결정이 필요합니다\.\n승인하기 전에는 아무것도 바뀌지 않습니다/);
+  const said = (over, raw) => approvalText(KO, over, raw);
+  assert.match(said({ pending: true }, { mode: "enforce" }), /결정이 필요합니다\.\n승인하면 실제 리소스가 바뀝니다/);
   assert.match(said({ expired: true }), /기한 안에 결정되지 않아 자동으로 거부/);
   assert.match(said({}, { status: "approved_ready_to_execute" }), /승인되었습니다\.\n아직 실행하지 않았습니다/);
   for (const status of ["resolved", "completed", "closed", "cancelled"]) {
@@ -97,10 +76,21 @@ test("an approval states its real outcome: waiting, expired, approved, closed or
 });
 
 test("an approval does not invent the way back or the number of approvals", () => {
-  const waiting = textOf(KO.opsApprovalBody(approval({ pending: true }), []));
+  const waiting = approvalText(KO, { pending: true });
   assert.match(waiting, /되돌리는 방법: 기록 없음/);
-  assert.match(waiting, /필요한 승인: 기록 없음/);
-  assert.match(textOf(KO.opsApprovalBody(approval({ pending: true }, { quorum_required: 2, rollback_ref: "r" }), [])), /필요한 승인: 2명/);
+  assert.match(waiting, /필요한 승인: -/);
+  const known = approvalText(KO, { pending: true }, { quorum_required: 2, rollback_ref: "pr_revert" });
+  assert.match(known, /필요한 승인: 2명/);
+  assert.match(known, /되돌리는 방법: 변경 요청\(PR\) 되돌리기/);
+  assert.doesNotMatch(known, /pr_revert/);
+});
+
+test("only a recorded practice mode promises that nothing changes", () => {
+  const kind = (raw) => KO.opsApprovalView(approval({ pending: true }, raw)).kindId;
+  assert.equal(kind({ mode: "shadow", approval_context: { origin: "agent" } }), "practice");
+  assert.equal(kind({ mode: "enforce", approval_context: { origin: "agent" } }), "real");
+  assert.notEqual(kind({}), "practice", "a missing mode may be a real change");
+  assert.notEqual(kind({ mode: "shadow", approval_context: { origin: "incident-action-launchpad" } }), "practice", "the Core reads the mode of a person's request from the catalog");
 });
 
 test("a rule over many resources counts the ones it could not judge apart", () => {
@@ -150,14 +140,8 @@ test("a chain of actions of one account is read step by step, and any other text
 });
 
 test("the English sidebars of the operations screens hold no Korean sentence", () => {
-  const texts = [
-    ...["active", "failed", "collecting", "superseded", ""].map((status) => EN.opsReadScheduledRun("inventory-snapshot", { raw: { status, started_at: "2026-01-01T00:00:00Z" } })),
-    ...["disabled", "failed", "partial", "complete", ""].map((status) => EN.opsReadScheduledRun("cost-governance-analytics", { raw: { status } })),
-    ...["lost", "claimed", "running", "dispatched", "completed", ""].map((status) => EN.opsReadScheduledRun("other", { raw: { status } })),
-  ].flatMap((r) => [...r.summary, ...r.steps, ...r.rows.flat()]);
-  for (const text of texts) assert.doesNotMatch(String(text), HANGUL);
   for (const over of [{ pending: true }, { expired: true }, {}]) {
-    const summary = textOf(EN.opsApprovalBody(approval(over), [])).split("\n").filter((l) => !/^(?:이력 번호|규칙 ID|상관 ID)/.test(l)).join("\n");
+    const summary = approvalText(EN, over);
     assert.doesNotMatch(summary, HANGUL);
   }
 });
@@ -238,31 +222,18 @@ test("a finding title gives the rule, the target and how many more there are", (
   assert.equal(EVIDENCE.evTargetNameKo("scope-0123456789ab"), "연결된 Azure 구독");
 });
 
-const GOV = vm.runInNewContext(`${read("templates/governance/scripts/02c-governance-list-facts.js")}\n;({ govTrustSummaries, govBlastSummaryKo })`);
-test("the decision path counts say when AI was not needed, and give no number without records", () => {
-  const none = plain(GOV.govTrustSummaries({ total: 0 }));
-  assert.equal(new Set(none).size, 1);
-  assert.match(none[0], /아직 수집된 판단 기록이 없어/);
-  const rules = plain(GOV.govTrustSummaries({ total: 1200, t0: 1190, t1: 10, t2: 0, abstain: 3 }));
-  assert.match(rules[0], /1,200건 중 1,190건/);
-  assert.match(rules[2], /AI 추론까지 넘어간 판단이 없습니다/);
-  assert.match(rules[3], /근거가 부족한 3건은 실행하지 않고 보류/);
-});
-
-test("the change impact says what is affected, or that no link is confirmed", () => {
-  assert.match(GOV.govBlastSummaryKo({ isTarget: true, total: 0 }), /영향이 확인되지 않았습니다/);
-  assert.match(GOV.govBlastSummaryKo({ isTarget: true, total: 12, direct: 4, needsApproval: true }), /12개가 .*4개부터 .*승인을 받아야/);
-  assert.match(GOV.govBlastSummaryKo({ hop: 2, parent: "vnet-a", children: 3 }), /^vnet-a에 연결되어 .*2단계.*3개가 더/);
-});
-
 const LABS = read("templates/labs/scripts/03-invalidate-chaos-verificatio.js");
 test("a pre-check states its verdict and whether it changed anything", () => {
-  const names = ["twinIsMissing", "twinVerdictKo", "twinIsShadow", "twinSummaryText", "twinRecommendation"];
+  const names = ["twinIsMissing", "twinVerdictKo", "twinUnmeasured", "twinIsShadow", "twinSummaryText", "twinRecommendation"];
   const twin = vm.runInNewContext(`${names.map((n) => functionSource(LABS, n)).join("\n")};({ ${names.join(", ")} })`);
-  assert.match(twin.twinSummaryText({ verdict: "차단 (deny)", mode: "shadow" }), /'차단'입니다\. 관찰 전용이라/);
-  assert.match(twin.twinSummaryText({ verdict: "통과", mode: "enforce" }), /실제 적용 규칙이라/);
+  assert.match(twin.twinSummaryText({ verdict: "차단 (deny)", mode: "shadow" }), /'차단'입니다\. 관찰만 하는 규칙이라/);
+  assert.match(twin.twinSummaryText({ verdict: "통과", mode: "enforce" }), /실제로 적용하는 규칙이라/);
   assert.match(twin.twinSummaryText({ verdict: "등록되지 않은 리뷰" }), /저장된 목록에 없습니다/);
-  assert.match(twin.twinRecommendation({ verdict: "미수집" }), /근거를 먼저 수집/);
+  // A rule that was never evaluated must not read as passed.
+  for (const verdict of ["미수집", "미측정", ""]) {
+    assert.match(twin.twinSummaryText({ verdict }), /문제가 없다는 뜻이 아닙니다/, verdict);
+    assert.match(twin.twinRecommendation({ verdict }), /통과로 보지 마세요/, verdict);
+  }
 });
 
 function loadThreatMap(lang) {

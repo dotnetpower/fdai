@@ -33,9 +33,9 @@ async fn read_body_string(resp: Response) -> Result<String, String> {
 }
 
 #[test]
-fn governance_panel_manifest_has_exact_15_panels() {
+fn governance_panel_manifest_has_exact_13_panels() {
     let ids = panel_ids();
-    assert_eq!(ids.len(), 15);
+    assert_eq!(ids.len(), 13);
     for required in [
         "rules",
         "trust-routing",
@@ -48,9 +48,7 @@ fn governance_panel_manifest_has_exact_15_panels() {
         "workflow-builder",
         "automation-blueprints",
         "knowledge",
-        "github",
-        "gitlab",
-        "azure-devops",
+        "repositories",
         "documents",
     ] {
         assert!(
@@ -954,8 +952,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
         "dynamic innerHTML assignments must be 0"
     );
     assert!(
-        html.contains("cs-connector-empty"),
-        "external connectors must use shared .cs-connector-empty"
+        html.contains("data-repo-screen") && html.contains("const REPO_SCREENS"),
+        "the repository screens must share one renderer"
     );
     assert!(
         html.contains("data-float-scrim=\"none\""),
@@ -1137,8 +1135,8 @@ async fn governance_template_enforces_humanized_title_zero_dead_links_and_deepli
     );
     // Wave 7 (R061-R070) visualization polish: unmeasured tracks, KG arrows/dimming, empty-zone cards, 3-way sync, preserveAspectRatio
     assert!(
-        html.contains("cs-track-unmeasured"),
-        "0-event ratio/progress bars must use .cs-track-unmeasured"
+        html.contains(".gc-bar.is-empty"),
+        "0-event ratio bars must be drawn empty"
     );
     assert!(
         html.contains("kg-arr-live"),

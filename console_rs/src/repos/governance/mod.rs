@@ -36,10 +36,12 @@ use rules_cache::{
 };
 pub use rules_cache::{
     fetch_ontology_graph, fetch_ontology_summary, fetch_rule_severity, is_mandatory_rule_severity,
-    is_uuid_like, ontology_type_community, ontology_type_label_ko, resolve_ontology_display_name,
+    is_uuid_like, ontology_type_community, ontology_resource_type_label_ko, ontology_type_label_ko,
+    resolve_ontology_display_name,
     resource_type_label_ko, spawn_rule_catalog_warmup,
 };
 pub(crate) use rules_cache::resolve_rule_display_meta_map;
+mod inventory_now;
 mod ontology_graph;
 mod ontology_instances_states;
 mod temporal_causal_hot_summary;
@@ -111,6 +113,7 @@ pub use rules_index::{fetch_reference_rules, fetch_rules_index};
 mod rule_changes;
 pub use rule_changes::fetch_rule_changes;
 mod exemptions_and_gates_p1;
+mod scope_groups;
 mod blast_radius;
 #[allow(unused_imports)]
 use exemptions_and_gates_p1::{
@@ -121,13 +124,15 @@ use exemptions_and_gates_p1::{
 };
 pub use exemptions_and_gates_p1::{
     create_governance_exemption, fetch_architecture, fetch_scope,
-    fetch_trust_routing, list_candidate_rules, list_governance_exemptions, promote_candidate_rule,
+    list_candidate_rules, list_governance_exemptions, promote_candidate_rule,
     register_candidate_rule, revoke_governance_exemption, validate_governance_exemption_request,
     CandidateRuleCreateReq, CandidateRulePromoteReq, GovernanceExemptionCreateReq,
 };
 pub(crate) use exemptions_and_gates_p1::EXEMPTION_STATUS_SQL;
 pub(crate) use blast_radius::impact_runs_to_holder;
-pub use blast_radius::fetch_blast_radius;
+pub use blast_radius::{fetch_blast_radius, fetch_blast_radius_list};
+mod trust_routing;
+pub use trust_routing::fetch_trust_routing;
 mod exemptions_and_gates_p2;
 pub use exemptions_and_gates_p2::{
     fetch_promotion_gates, load_workflow_drafts_map, validate_workflow_draft_static,
@@ -256,7 +261,8 @@ pub use document_causal_distiller::{
     analyze_document_upload, commit_document_upload, distill_operational_document_now,
     fetch_governance_interview_queue, fetch_operational_documents_unified,
     infer_document_causal_ontology,
-    revert_operational_document, save_operational_document, toggle_operational_document_active,
+    revert_operational_document, save_operational_document, save_repository_document,
+    toggle_operational_document_active,
 };
 #[allow(unused_imports)]
 use document_causal_distiller::{
@@ -265,6 +271,7 @@ use document_causal_distiller::{
     load_operational_documents_map,
     map_ontology_resource_to_security_node, persist_operational_documents_map, sanitize_doc_blocks,
     sanitize_doc_collection, sanitize_optional_ref_id, save_operational_document_with_upload_meta,
+    stored_documents_to_change,
     MAX_CAUSAL_DFS_VISITS, MAX_CAUSAL_INFER_EDGES, MAX_CAUSAL_INFER_NODES,
     MAX_DOC_BLOCK_TEXT_CHARS, MAX_DOC_MARKDOWN_BYTES,
 };
@@ -272,5 +279,7 @@ mod subscription_shield_projection;
 pub use subscription_shield_projection::fetch_live_subscription_shield_projection;
 pub(crate) use subscription_shield_projection::load_identity_access;
 
+#[cfg(test)]
+mod ontology_start_pg_tests;
 #[cfg(test)]
 mod tests;

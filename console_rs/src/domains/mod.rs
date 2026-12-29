@@ -7,6 +7,7 @@ pub mod advisor;
 pub(crate) mod advisor_xlsx;
 pub mod agent_gateway;
 pub mod agents;
+pub mod change_registration;
 pub mod changes;
 pub mod chat;
 pub mod components;
@@ -16,6 +17,7 @@ pub mod labs;
 pub mod operations;
 pub mod overview;
 pub mod private_aks;
+pub mod repository_documents;
 pub mod service_bridge;
 pub mod settings;
 pub mod subscription_shield;
@@ -143,7 +145,7 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
     // Backwards-compatible permanent redirects for panels migrated out of /operations
     // (operations 20 -> 7 hub consolidation: provision/onboarding/delivery -> settings,
     // automation-blueprints -> governance, scheduled-continuations -> workflow-apps).
-    let migrated_redirects: [(&'static str, &'static str); 12] = [
+    let migrated_redirects: [(&'static str, &'static str); 18] = [
         ("/overview/dashboard-v2", "/overview/resources"),
         ("/dashboard-v2", "/overview/resources"),
         ("/operations/provision", "/settings/provision"),
@@ -168,6 +170,12 @@ fn register_clean_panel_routes(mut router: Router<AppState>) -> Router<AppState>
         ),
         ("/scheduled-continuations", "/operations/workflow-apps"),
         ("/operations/threat-map", "/labs/threat-map"),
+        ("/governance/github", "/governance/repositories?repo_service=github"),
+        ("/github", "/governance/repositories?repo_service=github"),
+        ("/governance/gitlab", "/governance/repositories?repo_service=gitlab"),
+        ("/gitlab", "/governance/repositories?repo_service=gitlab"),
+        ("/governance/azure-devops", "/governance/repositories?repo_service=azure-devops"),
+        ("/azure-devops", "/governance/repositories?repo_service=azure-devops"),
     ];
     for (legacy_path, target_canonical) in migrated_redirects {
         let redirect_handler = move |OriginalUri(uri): OriginalUri| {
@@ -195,6 +203,7 @@ pub fn router() -> Router<AppState> {
         .merge(overview::router())
         .merge(advisor::router())
         .merge(changes::router())
+        .merge(change_registration::router())
         .merge(private_aks::router())
         .merge(aks_observers::router())
         .merge(subscription_shield::router())
@@ -202,6 +211,7 @@ pub fn router() -> Router<AppState> {
         .merge(operations::router())
         .merge(agents::router())
         .merge(governance::router())
+        .merge(repository_documents::router())
         .merge(evidence::router())
         .merge(settings::router())
         .merge(labs::router())

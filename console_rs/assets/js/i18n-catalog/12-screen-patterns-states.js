@@ -299,7 +299,8 @@
     [/^범위 초안은 최대 ([\d,]+)건까지 추가할 수 있습니다\.$/, (_, n) => `The scope draft can hold up to ${n} entries.`],
 
     // Evidence, copies and exports
-    [/^실시간 동기화 중 · (무결성 .+)$/, (_, v) => `Live sync on, ${tr(v).toLowerCase()}`],
+    [/^(최신|전체) ([\d,]+)건 점검 이상 없음$/, (_, r, n) => `${r === "최신" ? "newest" : "all"} ${n} records checked, no problem`],
+    [/^(기록 점검 안 됨|점검 범위 미확인)$/, (_, v) => (v === "기록 점검 안 됨" ? "records not checked" : "checked range unknown")],
     [/^(.+)을\(를\) (?:클립보드에 )?복사했습니다\.$/, (_, what) => `Copied: ${tr(what.replace(/^식별자 /, ""))}.`],
     [/^'(.+)' 스냅샷을 메모장에 추가했습니다\.$/, (_, what) => `Added a snapshot of '${tr(what)}' to the notes.`],
     [/^메모장에 스냅샷을 추가했습니다: (.+)$/, (_, what) => `Added a snapshot to the notes: ${tr(what)}`],

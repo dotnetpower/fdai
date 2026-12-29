@@ -4,8 +4,6 @@
         audit: ["evAuditTbody"],
         trace: ["evTraceRows", "evTraceLineage", "evTraceRawTable"],
         rca: ["evRcaCaseList", "evRcaExcluded", "evRcaCitations"],
-        "browser-evidence": ["evBeGallery"],
-        "conversation-search": ["evConvList", "evConvMainTurns"],
         reports: ["evRepList", "evRepCharts", "evRepTable"]
       };
       Object.keys(lazyClearIds).forEach(function (pid) {
@@ -46,20 +44,6 @@
         RCA_CASES = {};
         rcaState.caseId = "";
         renderRca();
-      } else if (panelId === "browser-evidence") {
-        ARTIFACTS = [];
-        beState.selectedId = "";
-        ["evBeStatTotal", "evBeStatInj", "evBeStatHold"].forEach(function (id) {
-          var el = document.getElementById(id);
-          if (el) el.textContent = "미측정";
-          setPillDrawerAttrs(id, "미측정 (not-measured)", "상태|미측정;사유|" + rTxt);
-        });
-        setBrowserWithheldStrip("보류된 스냅샷 (미측정)", "백엔드 응답 불가: 미측정 항목은 0으로 대체하지 않습니다.");
-        renderBrowserEvidence();
-      } else if (panelId === "conversation-search") {
-        CONVERSATIONS = [];
-        convState.selectedId = "";
-        renderConversations();
       } else if (panelId === "reports") {
         REPORTS = [];
         repState.selectedId = "";
@@ -88,15 +72,16 @@
       var fc = item.forensic_crypto || {};
       var modeKo = item.mode_label_ko || hzMode(item.mode || "shadow");
       var rawActor = item.actor || "";
+      var person = evPersonText(item, "actor");
       var resolvedPantheon = resolvePantheonActorMeta(rawActor, item.entry);
       var isGenericActorLabel = !item.actor_label || item.actor_label === "FDAI 시스템" || item.actor_label === "FDAI System";
       var isGenericActorRole = !item.actor_role || item.actor_role === "FDAI 운영 플랫폼" || item.actor_role === "FDAI Operations Platform";
-      var actorDisplay = (resolvedPantheon && isGenericActorRole)
+      var actorDisplay = person ? person : (resolvedPantheon && isGenericActorRole)
         ? resolvedPantheon.role
         : ((item.actor_role && !looksLikeMachineKey(item.actor_role))
           ? item.actor_role
           : hzActor(rawActor || item.actor_label || "FDAI System"));
-      var actorLabel = (resolvedPantheon && isGenericActorLabel)
+      var actorLabel = person ? person : (resolvedPantheon && isGenericActorLabel)
         ? resolvedPantheon.label
         : ((item.actor_label && !looksLikeMachineKey(item.actor_label))
           ? item.actor_label
@@ -180,6 +165,7 @@
         title: title,
         sub: sub,
         actor: hzClean(actorLabel),
+        byPerson: !!person,
         rawActor: rawActor,
         actorRole: hzClean(actorDisplay),
         auditWriter: auditWriterLabel,
@@ -300,16 +286,19 @@
       var cur = auditState.agent || sel.value || "all";
       /* The server lists every writer of the log; the loaded rows alone hold only the latest few. */
       (Array.isArray(actors) ? actors : []).forEach(function (a) {
-        if (a && a.label) knownLiveAuditAgents[hzClean(a.label)] = hzClean(a.role || a.label);
+        var person = evPersonText(a, "actor");
+        if (person) knownLiveAuditAgents[a.actor] = person;
+        else if (a && a.label) knownLiveAuditAgents[hzClean(a.label)] = hzClean(a.role || a.label);
       });
       AUDIT_RECORDS.forEach(function (r) {
-        if (r.actor && !knownLiveAuditAgents[r.actor]) {
+        if (r.byPerson) knownLiveAuditAgents[r.rawActor] = r.actor;
+        else if (r.actor && !knownLiveAuditAgents[r.actor]) {
           knownLiveAuditAgents[r.actor] = r.actorRole || r.actor;
         }
       });
       var opts = [{ value: "all", label: "모든 에이전트" }];
       Object.keys(knownLiveAuditAgents).forEach(function (k) {
-        opts.push({ value: k, label: evAgentText(k) });
+        opts.push({ value: k, label: window.fdaiV1Humanize?.account?.(k) ? knownLiveAuditAgents[k] : evAgentText(k) });
       });
       if (cur !== "all" && !knownLiveAuditAgents[cur]) {
         opts.push({ value: cur, label: cur });
@@ -320,7 +309,7 @@
 
     /** True when the chosen writer has no name the server can filter by. */
     function auditAgentIsLocal() {
-      return !/^[\x20-\x7e]*$/.test(String(auditState.agent || ""));
+      return !/^[A-Za-z0-9._:-]*$/.test(String(auditState.agent || ""));
     }
 
     function auditModeParamValue(label) {
@@ -346,7 +335,7 @@
       add("q", st.q);
       add("category", st.cat);
       // The server knows agents by their ASCII name. Any other writer is filtered on the loaded rows.
-      if (/^[\x20-\x7e]*$/.test(String(st.agent || ""))) add("agent", st.agent);
+      if (/^[A-Za-z0-9._:-]*$/.test(String(st.agent || ""))) add("agent", st.agent);
       add("mode", modeParam);
       add("window", st.win);
       add("severity", st.sev);
@@ -632,177 +621,6 @@
     }
 
 
-    function hydrateBrowserFromLive(d, fromPulse) {
-      var data = d.data || {};
-      var items = Array.isArray(data.items) ? data.items : [];
-      var sum = data.summary || { total: items.length, injection_blocked: 0, legal_hold: 0, withheld: null };
-      var totalNum = typeof sum.total === "number" ? sum.total : items.length;
-      var injNum = typeof sum.injection_blocked === "number" ? sum.injection_blocked : 0;
-      var holdNum = typeof sum.legal_hold === "number" ? sum.legal_hold : 0;
-
-      var elTotal = document.getElementById("evBeStatTotal");
-      var elInj = document.getElementById("evBeStatInj");
-      var elHold = document.getElementById("evBeStatHold");
-      if (elTotal) elTotal.textContent = fmtNum(totalNum) + "건";
-      setPillDrawerAttrs("evBeStatTotal", "격리 브라우저 수집 보관소 (실측)", "보관 아티팩트|" + fmtNum(totalNum) + "건;원문 노출|차단(안전 경계)", "조회 원천|웹 수집 보관소");
-      if (elInj) elInj.textContent = fmtNum(injNum) + "건";
-      setPillDrawerAttrs("evBeStatInj", "신뢰 경계 보호 (실측)", "인젝션 차단|" + fmtNum(injNum) + "건;자동 권한 부여|불가", "조회 원천|웹 수집 보관소");
-      if (elHold) elHold.textContent = fmtNum(holdNum) + "건";
-      setPillDrawerAttrs("evBeStatHold", "법적 보류 보관 정책 (실측)", "자동 삭제 중지|" + fmtNum(holdNum) + "건;해제 권한|감사 책임자 승인 필요", "조회 원천|웹 수집 보관소");
-
-      var withheld = data.withheld || (sum && sum.withheld) || null;
-      if (withheld && typeof withheld === "object" && typeof withheld.total === "number") {
-        setBrowserWithheldStrip("보류된 스냅샷 (Withheld " + fmtNum(withheld.total) + "건)", [
-          "메타데이터 오류: ", mk("strong", { text: fmtNum(withheld.metadata_error || 0) + "건" }),
-          " · 신뢰 검증 실패: ", mk("strong", { text: fmtNum(withheld.trust_failed || 0) + "건" }),
-          " · 격리 미검증: ", mk("strong", { text: fmtNum(withheld.isolation_unverified || 0) + "건" })
-        ]);
-      } else {
-        setBrowserWithheldStrip("보류된 스냅샷 (미측정)", "보류 스냅샷 집계 원천이 수집되지 않았습니다 (예제값 또는 0으로 대체하지 않음).");
-      }
-
-      var prevBeIds = {};
-      ARTIFACTS.forEach(function (a) { prevBeIds[a.id] = true; });
-      ARTIFACTS = items.map(function (a) {
-        var inj = Number(a.injection_count || 0);
-        var held = !!a.legal_hold;
-        return {
-          id: a.artifact_id || "art",
-          host: a.canonical_source_url || "-",
-          finalHost: a.canonical_final_url || a.canonical_source_url || "-",
-          redirectPolicy: (a.canonical_source_url === a.canonical_final_url) ? "리다이렉트 없음" : "리다이렉트 기록됨",
-          policy: (a.policy_id || "policy") + "@v" + (a.policy_version || 1),
-          capturedRaw: a.captured_at || pickEventTimestamp(a) || "",
-          captured: hzKstTimestamp(a.captured_at || pickEventTimestamp(a)),
-          sizeBytes: (a.size_bytes != null ? Number(a.size_bytes)
-            : (a.byte_size != null ? Number(a.byte_size)
-              : (a.content_length != null ? Number(a.content_length)
-                : (a.artifact_size_bytes != null ? Number(a.artifact_size_bytes) : null)))),
-          failureReason: String(a.failure_reason || a.error_reason || a.capture_error || a.withheld_reason || (String(a.status || "").toLowerCase() === "failed" ? "웹 수집 실행 실패" : "")).trim(),
-          retention: held ? "held" : "retained",
-          retentionLabel: held ? "자동 삭제 중지 (법적 보류)" : ("정상 보관 (만료 " + hzKstTimestamp(a.expires_at) + ")"),
-          finding: inj > 0 ? "present" : "clear",
-          injectionCount: inj,
-          tone: inj > 0 ? "sec" : (held ? "human" : "live"),
-          status: inj > 0 ? ("인젝션 차단 (" + inj + "건)") : (held ? "법적 보류 · 검증됨" : "검증됨"),
-          hash: a.content_digest || a.screenshot_hash || "-",
-          selectors: Number(a.selector_count || 0),
-          redactions: Number(a.redaction_count || 0),
-          digests: { dom: !!a.snapshot_hash, text: !!a.text_hash, screenshot: !!a.screenshot_hash },
-          holdRef: a.legal_hold_ref || "해당 없음",
-          runtime: (a.browser_version || "isolated-browser") + " · 감사 연계 " + (a.chain_of_custody_audit_ref || "-"),
-          previewDesc: "격리 브라우저 메타데이터 및 3종 검증 지문만 안전하게 보관 중입니다. 원시 HTML 및 스크립트는 노출하지 않습니다."
-        };
-      });
-      liveHydrationFlags.browser = true;
-      livePanelStatus["browser-evidence"] = "measured";
-      renderBrowserEvidence();
-      if (fromPulse) {
-        ARTIFACTS.forEach(function (a) {
-          if (!prevBeIds[a.id]) {
-            var card = Array.prototype.find.call(document.querySelectorAll("#evBeGallery [data-be-id]"), function (el) {
-              return el.getAttribute("data-be-id") === a.id;
-            });
-            if (card) shimmerPulse(card, 1500);
-          }
-        });
-      } else {
-        applyDeepLinkForPanel("browser-evidence");
-      }
-    }
-
-    function hydrateConversationsFromLive(d, fromPulse) {
-      var data = d.data || {};
-      var items = Array.isArray(data.items) ? data.items : (Array.isArray(data.conversations) ? data.conversations : []);
-      var prevConvIds = {};
-      CONVERSATIONS.forEach(function (c) { prevConvIds[c.id] = true; });
-      CONVERSATIONS = items.map(function (c, idx) {
-        var cid = c.conversation_id || c.id || ("conv-" + idx);
-        var created = pickEventTimestamp(c);
-        var shortTime = hzLocalClock(created);
-        var summaryTxt = (!c.summary || /^Operational posture notification delivered$/i.test(String(c.summary).trim()))
-          ? "운영 상태 알림이 정상 전달되었습니다."
-          : c.summary;
-        var mapTurn = function (t) {
-          var role = (t && (t.role === "operator" || t.role === "user")) ? "operator" : "assistant";
-          return {
-            role: role,
-            author: (t && t.author) || (role === "operator" ? "운영자" : "Bragi"),
-            icon: safeAssetSrc((t && t.icon) || (role === "operator" ? "/agent-icons/odin.svg" : "/agent-icons/bragi.svg")),
-            time: (t && t.time) ? hzLocalClock(t.time) : shortTime,
-            text: (t && (t.text || t.content)) || summaryTxt
-          };
-        };
-        var mappedTurns = (Array.isArray(c.turns) && c.turns.length > 0)
-          ? c.turns.map(mapTurn)
-          : [
-              {
-                role: "assistant",
-                author: "Bragi",
-                icon: "/agent-icons/bragi.svg",
-                time: shortTime,
-                text: summaryTxt + " (" + (c.channel_label || "웹 콘솔") + " · " + (c.status_ko || "전달 완료") + ")"
-              }
-            ];
-        var mappedBefore = Array.isArray(c.before) ? c.before.map(mapTurn) : [];
-        var mappedAfter = Array.isArray(c.after) ? c.after.map(mapTurn) : [];
-        var mappedRefs = (Array.isArray(c.refs) && c.refs.length > 0)
-          ? c.refs.map(String)
-          : [
-              "채널: " + (c.channel_label || c.channel_kind || "웹 콘솔"),
-              "전달 ID: " + (c.delivery_id || cid)
-            ];
-        var mappedIncident = (c.incident && typeof c.incident === "object")
-          ? c.incident
-          : {
-              isIncident: false,
-              id: c.delivery_id || cid,
-              title: "채널 전달 상태: " + (c.status_ko || hzMode(c.state) || "전달 완료") + " (시도 " + (c.attempt_count || 1) + "회)",
-              status: c.status_ko || "전달 완료",
-              tone: c.state === "failed" ? "sec" : "live"
-            };
-        return {
-          id: cid,
-          sessionId: c.session_id || c.conversation_id || cid,
-          distinctChip: "전달 #" + (idx + 1),
-          title: summaryTxt,
-          channel: c.channel_label || c.channel_kind || "웹 콘솔",
-          time: created || "",
-          shortTime: shortTime,
-          tone: c.state === "failed" ? "sec" : "live",
-          status: c.status_ko || hzMode(c.state) || "전달 완료",
-          roles: Array.isArray(c.roles) && c.roles.length ? c.roles : mappedTurns.map(function (t) { return t.role; }),
-          corr: c.correlation_id || c.delivery_id || cid,
-          incident: mappedIncident,
-          refs: mappedRefs,
-          before: mappedBefore,
-          turns: mappedTurns,
-          after: mappedAfter
-        };
-      });
-      liveHydrationFlags.conv = true;
-      livePanelStatus["conversation-search"] = "measured";
-      renderConversations();
-      if (fromPulse) {
-        var matchedNewConv = false;
-        CONVERSATIONS.forEach(function (c) {
-          if (!prevConvIds[c.id]) {
-            matchedNewConv = true;
-            var cvBtn = Array.prototype.find.call(document.querySelectorAll("#evConvList [data-conv-id]"), function (el) {
-              return el.getAttribute("data-conv-id") === c.id;
-            });
-            if (cvBtn) shimmerPulse(cvBtn, 1500);
-          }
-        });
-        if (!matchedNewConv) {
-          var firstCv = document.querySelector("#evConvList .wb-item");
-          if (firstCv) shimmerBg(firstCv, 1000);
-        }
-      } else {
-        applyDeepLinkForPanel("conversation-search");
-      }
-    }
-
     function hydrateReportsFromLive(d, fromPulse) {
       var data = d.data || {};
       var items = Array.isArray(data.items) ? data.items : [];
@@ -875,7 +693,7 @@
       renderReports();
       if (fromPulse) {
         shimmerBorder(document.getElementById("evRepAvailBadge"), 1100);
-        var firstKpi = document.querySelector("#evRepMetrics .ev-report-kpi");
+        var firstKpi = document.querySelector("#evRepMetrics .fp-figure");
         if (firstKpi) shimmerPulse(firstKpi, 1300);
       } else {
         applyDeepLinkForPanel("reports");

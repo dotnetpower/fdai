@@ -455,7 +455,6 @@ fn labs_template_enforces_local_clock_humanizers_and_honest_visuals() {
         "slHmLegend1",
         "slHmLegend2",
         "slHmLegend3",
-        "slTwinImpactMeta",
     ] {
         assert!(
             body_markup.contains(&format!("id=\"{required_id}\"")),
@@ -499,11 +498,7 @@ fn labs_template_round2_ux_polish_and_shared_primitives_contract() {
         "slTwinSearch",
         "slTwinFilterGroup",
         "slCalCrosshair",
-        "slRubricLabel1",
-        "slRubricLabel2",
-        "slRubricLabel3",
-        "slRubricLabel4",
-        "slDisputeDetails",
+        "slDisputeBox",
         "slAbDeltaStrip",
         "slAbKpiAcc",
         "slAbKpiTok",
@@ -567,10 +562,6 @@ fn labs_template_wave1_zero_overlap_typography_and_alignment_contract() {
         "collapsed details rule must use display: none !important"
     );
     assert!(
-        ssr.contains("<div class=\"disc-body\" hidden>"),
-        "conversation-assurance model disclosure body must start hidden"
-    );
-    assert!(
         TEMPLATE.contains("function syncDisclosureBodies("),
         "labs script must sync hidden state on details toggle"
     );
@@ -582,8 +573,6 @@ fn labs_template_wave1_zero_overlap_typography_and_alignment_contract() {
     // R002/R003/R006/R007: width caps, expanded SVG viewBox, tabular-nums, keep-all.
     for required in [
         "viewBox=\"0 0 580 248\"",
-        "#slTwinPrSelect {",
-        "max-width: min(360px, 100%);",
         "font-variant-numeric: tabular-nums;",
         "word-break: keep-all;",
         "class=\"sl-table-num\"",
@@ -618,13 +607,41 @@ fn labs_template_wave1_zero_overlap_typography_and_alignment_contract() {
     }
 }
 
+/// Badges in the page, without the marks of the note that says what kind of figures a screen shows.
+fn badges_beside_the_experiment_note(body: &str) -> usize {
+    body.lines()
+        .filter(|line| !line.contains("sl-prov-head"))
+        .map(|line| line.matches("cs-badge").count())
+        .sum()
+}
+
+#[test]
+fn every_lab_screen_says_it_is_an_experiment_and_where_its_figures_come_from() {
+    let kinds = ["측정값", "추정값", "설정값", "모형 계산값"];
+    let body = TEMPLATE.split("<body").nth(1).unwrap_or("");
+    for id in &panel_ids()[..8] {
+        let panel = body
+            .split(&format!("data-panel-id=\"{id}\""))
+            .nth(1)
+            .and_then(|rest| rest.split("data-panel-id=").next())
+            .unwrap_or("");
+        let note = panel
+            .lines()
+            .find(|line| line.contains("sl-prov-head"))
+            .unwrap_or("");
+        assert!(note.contains(">실험</span>"), "{id}: {note}");
+        assert!(note.contains("운영에 쓰지 않는 실험 화면"), "{id}: {note}");
+        assert!(kinds.iter().any(|kind| note.contains(kind)), "{id}: {note}");
+    }
+}
+
 #[test]
 fn labs_template_wave2_cognitive_diet_and_heatmap_delegation_contract() {
     let ssr = TEMPLATE.split("<script").next().unwrap_or(TEMPLATE);
     let body_markup = ssr.split("<body").nth(1).unwrap_or(ssr);
 
     // R011: Badge diet — use low-noise .cs-status-inline for tables, legends, and cards.
-    let ssr_badge_count = body_markup.matches("cs-badge").count();
+    let ssr_badge_count = badges_beside_the_experiment_note(body_markup);
     assert!(
         ssr_badge_count <= 12,
         "SSR cs-badge count should be drastically trimmed (<=12), found {ssr_badge_count}"
@@ -638,7 +655,7 @@ fn labs_template_wave2_cognitive_diet_and_heatmap_delegation_contract() {
         "table status cells must use makeInlineStatusSpan"
     );
 
-    // R012: 84-cell forecast heatmap uses delegated role="gridcell" (.sl-hm-cell), never 84 <button>s.
+    // R012: 70-cell forecast heatmap uses delegated role="gridcell" (.sl-hm-cell), never 70 <button>s.
     assert!(
         !TEMPLATE.contains("sl-hm-btn"),
         "forecast heatmap must not use per-cell .sl-hm-btn buttons"
@@ -663,8 +680,6 @@ fn labs_template_wave2_cognitive_diet_and_heatmap_delegation_contract() {
         "id=\"slTwinMoreBar\"",
         "id=\"slConvMoreBar\"",
         "id=\"slAbMoreBar\"",
-        "id=\"slTwinImpactMeta\"",
-        "예측 +1~2h",
         "변경 사전 검증 · 적용 전/후 정책 비교",
         "기준 정책 (A)",
         "후보 정책 (B)",
@@ -806,12 +821,7 @@ fn labs_template_wave6_drawer_deeplink_journey_and_scope_sync_contract() {
     for required in [
         "data-no-float-open=\"true\"",
         "overscroll-behavior: contain;",
-        "id=\"slAksInspector\"",
-        "id=\"slAksCopyLinkBtn\"",
         "id=\"slAksOntLink\"",
-        "id=\"slTwinRulesLink\"",
-        "id=\"slForecastOntLink\"",
-        "id=\"slConvModelsLink\"",
         "id=\"slAbModelsLink\"",
         "href=\"/governance/ontology\"",
         "href=\"/governance/rules\"",
@@ -821,7 +831,7 @@ fn labs_template_wave6_drawer_deeplink_journey_and_scope_sync_contract() {
         "function getGlobalSubscriptionFilter(",
         "function syncGlobalSubscriptionScope(",
         "fdai:urlstatechange",
-        "Sel.clear(",
+        "openUpgradedDrawer(",
         "window.addEventListener(\"popstate\", syncLabFromUrl);",
     ] {
         assert!(
@@ -838,13 +848,9 @@ fn labs_template_wave7_charts_heatmap_tokens_and_colorblind_contract() {
         "shape-rendering: geometricPrecision;",
         "id=\"slCalCrosshairDot\"",
         "이상적 기준선",
-        "id=\"slForecastActiveSource\"",
-        "function syncForecastInspectorFocus(",
         "class=\"sl-topo-step-num\"",
         ".sl-hm-cell.hm-0",
-        ".sl-hm-cell.hm-fc",
         "corner.textContent = \"KST\";",
-        "function formatColorblindDelta(",
         ".sl-token-track.is-deterministic",
         "규칙 처리 (0 토큰)",
         "✓ 규칙 처리 · 0 토큰 (모델 미호출)",
@@ -866,7 +872,6 @@ fn labs_template_wave7_charts_heatmap_tokens_and_colorblind_contract() {
 fn labs_template_wave8_empty_loading_error_stale_and_isolation_contract() {
     for required in [
         "class=\"cs-empty-state\"",
-        "id=\"slConvZeroStateCard\"",
         "id=\"slApiErrorBanner\"",
         "id=\"slApiRetryBtn\"",
         "다시 시도",
@@ -901,7 +906,7 @@ fn labs_template_wave9_responsive_dark_a11y_motion_and_print_contract() {
         "break-inside: avoid;",
         "th[data-sortable]:focus-visible",
         "aria-label=\"1단계 에지 로드밸런서 계층 상세 보기\"",
-        "aria-label=\"요일 및 시간대별 관측 히트맵 스크롤 영역\"",
+        "aria-label=\"요일과 시간대별 관측 건수\"",
         "attributeFilter: [\"data-theme\", \"data-reduced-motion\"]",
     ] {
         assert!(
@@ -925,7 +930,6 @@ fn labs_template_wave10_zero_defect_security_shimmer_and_final_lock_contract() {
         .nth(1)
         .and_then(|s| s.split("</style>").next())
         .unwrap_or("");
-    let body_markup = ssr.split("<body").nth(1).unwrap_or(ssr);
 
     // R093/R095/R096: Zero XSS sinks, zero broken links, zero secrets.
     for forbidden in [
@@ -960,8 +964,8 @@ fn labs_template_wave10_zero_defect_security_shimmer_and_final_lock_contract() {
         );
     }
     assert!(
-        body_markup.contains("class=\"chat-bubble-user\"") && body_markup.contains("class=\"agent-prose\""),
-        "conversation-assurance must preserve user neutral bubble + transparent agent reply contract"
+        TEMPLATE.contains("answer.className = \"agent-prose\""),
+        "conversation-assurance must show a stored answer as plain text without a bubble"
     );
     assert!(
         !style_block.contains("border-left:"),
@@ -1068,7 +1072,7 @@ fn labs_template_wave8_domain_refinement_contract() {
     let body_markup = ssr.split("<body").nth(1).unwrap_or(ssr);
 
     // W8-103: SSR cs-badge count must remain <= 12.
-    let ssr_badge_count = body_markup.matches("cs-badge").count();
+    let ssr_badge_count = badges_beside_the_experiment_note(body_markup);
     assert!(
         ssr_badge_count <= 12,
         "Wave 8 SSR cs-badge count must stay <= 12, found {ssr_badge_count}"

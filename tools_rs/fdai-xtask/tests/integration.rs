@@ -194,11 +194,44 @@ fn affected_crates_resolves_leaf_transitive_tests_only_global_and_docs_only() {
             &graph,
             &[
                 String::from("docs/user-guide/quickstart.md"),
-                String::from("tools/fdai-code-analyzer/crates/analyzer-rules/src/lib.rs"),
+                String::from("tools/fdai-code-analyzer/crates/analyzer-rules/Cargo.toml"),
             ]
         ),
         AffectedScope::None
     );
+}
+
+#[test]
+fn affected_crates_include_tests_that_read_the_changed_sources() {
+    let mut graph = sample_graph();
+    graph.push(WorkspaceCrateInfo {
+        name: String::from("fdai-release-hub"),
+        rel_dir: String::from("lifecycle_rs/release-hub"),
+        internal_deps: vec![],
+    });
+    let affected = |path: &str| resolve_affected_crates(&graph, &[String::from(path)]);
+    let crates = |names: &[&str]| {
+        AffectedScope::Crates(names.iter().map(|name| String::from(*name)).collect())
+    };
+
+    // The dependents of fdai-contracts stay out: only its registry test reads these sources.
+    assert_eq!(
+        affected("tools/fdai-code-analyzer/crates/analyzer-rules/src/lib.rs"),
+        crates(&["fdai-contracts"])
+    );
+    assert_eq!(
+        affected("console_rs/src/repos/alerts.rs"),
+        crates(&["fdai-console-v1", "fdai-contracts"])
+    );
+    assert_eq!(
+        affected("console_rs/src/domains/overview.rs"),
+        crates(&["fdai-console-v1", "fdai-contracts", "fdai-release-hub"])
+    );
+    assert_eq!(
+        affected("console_rs/templates/operations.html"),
+        crates(&["fdai-console-v1", "fdai-release-hub"])
+    );
+    assert_eq!(affected("console_rs/tests/a.test.cjs"), crates(&["fdai-console-v1"]));
 }
 
 #[test]

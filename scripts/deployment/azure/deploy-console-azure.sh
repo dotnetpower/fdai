@@ -37,7 +37,7 @@
 #     [--pe-acr-name <n> --pe-acr-psc-name <n> --dns-link-acr-name <n> --pe-pg-name <n> --pe-pg-psc-name <n> --dns-link-pg-name <n>] \
 #     [--key-vault-name <n> --pe-kv-name <n> --pe-kv-psc-name <n> --dns-link-kv-name <n> --key-vault-purge-protection] \
 #     [--allow-custom-naming --naming-org <code> --naming-system <code> --naming-workload <code> --naming-mgmt <code> --naming-zone <code> --naming-prefix <p> --naming-postfix <p> --naming-type-codes <k=v,...>] \
-#     [--env-name <n> --law-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --caj-migrate-name <n> --pe-file-name <n> --pe-psc-name <n> --dns-link-name <n> --aks-node-rg <n> --aks-nodepool-name <n>] \
+#     [--env-name <n> --law-name <n> --subnet-aca-name <n> --subnet-pe-name <n> --subnet-aks-name <n> --subnet-probe-name <n> --pg-server-name <n> --uami-console-name <n> --uami-core-name <n> --ca-console-name <n> --ca-operator-name <n> --ca-core-name <n> --ca-postgres-name <n> --caj-migrate-name <n> --pe-file-name <n> --pe-psc-name <n> --dns-link-name <n> --aks-node-rg <n> --aks-nodepool-name <n>] \
 #     [--preview-names] [--yes] \
 #     [--aks-cluster <name> --aks-node-count <n> --aks-vm-size <sku> --aks-service-type ClusterIP|LoadBalancer --k8s-namespace <ns>] \
 #     [--custom-domain <fqdn> --dns-rg <rg> --dns-zone <zone>] \
@@ -158,6 +158,7 @@ LAW_DAILY_QUOTA_GB="1"
 SUBNET_ACA_OVERRIDE=""
 SUBNET_PE_OVERRIDE=""
 SUBNET_AKS_OVERRIDE=""
+SUBNET_PROBE_OVERRIDE=""
 PG_SERVER_OVERRIDE=""
 UAMI_CONSOLE_OVERRIDE=""
 UAMI_OPERATOR_OVERRIDE=""
@@ -1377,6 +1378,7 @@ while [[ $# -gt 0 ]]; do
     --subnet-aca-name) SUBNET_ACA_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-pe-name) SUBNET_PE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --subnet-aks-name) SUBNET_AKS_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
+    --subnet-probe-name) SUBNET_PROBE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --pg-server-name) PG_SERVER_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --uami-console-name) UAMI_CONSOLE_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
     --uami-operator-name) UAMI_OPERATOR_OVERRIDE="$2"; ALLOW_CUSTOM_NAMING=1; shift 2 ;;
@@ -1793,6 +1795,7 @@ esac
 [[ -n "$SUBNET_ACA_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-aca-name" "$SUBNET_ACA_OVERRIDE"
 [[ -n "$SUBNET_PE_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-pe-name" "$SUBNET_PE_OVERRIDE"
 [[ -n "$SUBNET_AKS_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-aks-name" "$SUBNET_AKS_OVERRIDE"
+[[ -n "$SUBNET_PROBE_OVERRIDE" ]] && validate_arm_subnet_name "--subnet-probe-name" "$SUBNET_PROBE_OVERRIDE"
 [[ -n "$PG_SERVER_OVERRIDE" ]] && validate_arm_pg_name "--pg-server-name" "$PG_SERVER_OVERRIDE"
 [[ -n "$UAMI_CONSOLE_OVERRIDE" ]] && validate_arm_uami_name "--uami-console-name" "$UAMI_CONSOLE_OVERRIDE"
 [[ -n "$UAMI_OPERATOR_OVERRIDE" ]] && validate_arm_uami_name "--uami-operator-name" "$UAMI_OPERATOR_OVERRIDE"
@@ -1984,6 +1987,12 @@ resolve_all_resource_names() {
   else
     UAMI_AGENT="id-fdai-lifecycle-agent-${rshort}"
   fi
+  # Until Hub v0.2.39 the Hub did not pass the abbreviation of managed identities for the agent.
+  UAMI_AGENT_FORMER=""
+  if [[ -z "$UAMI_AGENT_OVERRIDE" && "${NAMING_TC[uami]}" != "id" ]]; then
+    UAMI_AGENT_FORMER="$(NAMING_TYPE_CODES=""; NAMING_TC[uami]="id"
+      if naming_pattern_active; then naming_build_hyphen uami agent "" 128; else echo "id-fdai-lifecycle-agent-${rshort}"; fi)"
+  fi
   if [[ -n "$EXISTING_PG_SERVER" ]]; then
     PG_SERVER="$EXISTING_PG_SERVER"
   elif [[ -n "$PG_SERVER_OVERRIDE" ]]; then
@@ -2020,6 +2029,13 @@ resolve_all_resource_names() {
     AKS_SUBNET_NAME="$(naming_build_hyphen subnet aks pri 80)"
   else
     AKS_SUBNET_NAME="snet-fdai-aks"
+  fi
+  if [[ -n "$SUBNET_PROBE_OVERRIDE" ]]; then
+    FDAI_PROBE_SUBNET="$SUBNET_PROBE_OVERRIDE"
+  elif (( use_pat )); then
+    FDAI_PROBE_SUBNET="$(naming_build_hyphen subnet probe pri 80)"
+  else
+    FDAI_PROBE_SUBNET="snet-fdai-probe"
   fi
   if [[ -n "$CA_CONSOLE_OVERRIDE" ]]; then
     CA_CONSOLE_NAME="$CA_CONSOLE_OVERRIDE"
@@ -2309,6 +2325,7 @@ print_planned_resource_names() {
     fi
   fi
   if [[ "$NETWORK_MODE" != "public" ]]; then
+    printf '  %-28s : %s\n' "subnet_probe" "$FDAI_PROBE_SUBNET"
     printf '  %-28s : %s\n' "pe_acr" "$PE_ACR_NAME"
     printf '  %-28s : %s\n' "pe_acr_psc" "$PE_ACR_PSC_NAME"
     printf '  %-28s : %s\n' "dns_link_acr" "$DNS_LINK_ACR_NAME"
@@ -3000,6 +3017,11 @@ if ! REGION_SHORT="$(azure_region_short "$REGION")"; then
   exit 1
 fi
 resolve_all_resource_names "$REGION_SHORT" "$SUB_HASH"
+# An installation that has the agent identity under its former name keeps it.
+if [[ "$WITH_LIFECYCLE_AGENT" -eq 1 && -n "$UAMI_AGENT_FORMER" ]] && ! az identity show -g "$RG" -n "$UAMI_AGENT" >/dev/null 2>&1 \
+  && az identity show -g "$RG" -n "$UAMI_AGENT_FORMER" >/dev/null 2>&1; then
+  UAMI_AGENT="$UAMI_AGENT_FORMER"
+fi
 ensure_fdai_base_tags
 PG_RG="${EXISTING_PG_RG:-$RG}"
 PG_USER="fdaiadmin"

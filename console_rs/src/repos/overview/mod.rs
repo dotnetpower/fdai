@@ -47,7 +47,7 @@ pub(crate) use observation_classes::security_alert_sql;
 use incident_facts::incident_facts;
 mod scope_sql;
 use scope_sql::{
-    dashboard_bucket_step_sql, resource_bands_sql, resource_category_key, resource_category_sql,
+    and_in_scope_sql, dashboard_bucket_step_sql, resource_bands_sql, resource_category_key, resource_category_sql,
     resource_group_counts_sql, resource_group_match_sql, resource_scope_match_sql,
     RESOURCE_GROUP_EXPR_SQL,
 };
@@ -58,11 +58,18 @@ mod part2_dashboard;
 pub use part2_dashboard::{fetch_dashboard, fetch_resources};
 mod part3_outcomes;
 pub use part3_outcomes::{
-    disambiguate_duplicate_outcome_names, fetch_control_assurance, fetch_cost_governance,
-    fetch_llm_cost, fetch_outcomes, fetch_verticals, resolve_baseline_outcome_display,
-    OutcomeRuleDisplay,
+    disambiguate_duplicate_outcome_names, fetch_llm_cost, fetch_outcomes,
+    resolve_baseline_outcome_display, OutcomeRuleDisplay,
 };
+mod control_assurance;
+pub use control_assurance::fetch_control_assurance;
+mod cost_governance;
+pub use cost_governance::fetch_cost_governance;
+mod verticals;
+pub use verticals::fetch_verticals;
 
+#[cfg(test)]
+mod cost_and_control_pg_tests;
 #[cfg(test)]
 mod llm_cost_pg_tests;
 #[cfg(test)]

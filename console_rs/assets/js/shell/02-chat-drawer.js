@@ -369,7 +369,7 @@
     if (p === "capabilities") return "capability";
     if (p === "agents" || p === "pantheon" || p === "handover" || p === "agent-activity") return "agent";
     if (p === "skills") return "skill";
-    if (p === "documents" || p === "knowledge" || p === "github" || p === "gitlab" || p === "azure-devops") return "governance_doc";
+    if (p === "documents" || p === "knowledge" || p === "repositories") return "governance_doc";
     if (p === "workflow-apps" || p === "workflow-builder" || p === "automation-blueprints" || p === "processes" || p === "scheduler-runs" || p === "background-tasks") return "workflow";
     if (p === "configuration-baselines" || p === "alert-quality" || p === "detection-readiness") return "baseline";
     if (p === "cost-governance" || p === "llm-cost") return "cost_governance";
@@ -1409,12 +1409,11 @@
   }
 
   const FULLBLEED_PANELS = new Set([
-    "ontology", "architecture", "blast-radius", "workflow-builder",
-    "rules", "agents", "pantheon", "agent-activity",
-    "hil-queue", "conversation-search"
+    "ontology", "architecture", "workflow-builder",
+    "rules", "agents", "pantheon", "agent-activity"
   ]);
   const WIDE_GRAPH_AUTODOCK_PANELS = new Set([
-    "agents", "pantheon", "blast-radius", "workflow-builder"
+    "agents", "pantheon", "workflow-builder"
   ]);
 
   function autoDockWideGraphInspector(panelId) {

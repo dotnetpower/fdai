@@ -154,7 +154,7 @@ test("scoped dashboards and edition gates keep their guards", () => {
   const pulse = source(`${SCRIPTS}/08-ov-not-measured-field-ko.js`);
   assert.match(pulse, /!scoped && typeof payload\.azure_resources_total === "number"/);
   assert.match(pulse, /sig && !scoped && typeof payload\.open_incidents === "number"/);
-  assert.match(source(`${SCRIPTS}/12-dashboard-home.js`), /showApprovals = !ovPanelOff\("hil-queue"\)/);
+  assert.match(source(`${SCRIPTS}/12-dashboard-home.js`), /ovPanelOff\("hil-queue"\) \? \{ items: \[\] \} : read\("\/api\/v1\/operations\/hil-queue"\)/);
   const drawer = source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`);
   assert.ok(drawer.indexOf('ovPanelOff("hil-queue")') < drawer.indexOf('fetchDrawerLazyJson("/api/v1/operations/hil-queue'));
   assert.ok(drawer.indexOf('ovPanelOff("control-assurance")') < drawer.indexOf('fetchDrawerLazyJson("/api/v1/overview/control-assurance"'));
@@ -268,4 +268,74 @@ test("a failed state is not called a failed deployment, because Azure does not s
   ];
   files.forEach((text) => assert.doesNotMatch(text, /배포 실패|배포가 실패|배포에 실패|프로비저닝 실패|다시 배포하세요|deployment failed|deploy again/i));
   assert.match(files[3], /"failed" => "마지막 작업 실패"/);
+});
+
+const work = (names) => load(`${SCRIPTS}/12-dashboard-home.js`, "ov-dash-home", names, { Date });
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+test("alerts of one kind are one piece of work, and every alert stays in it", () => {
+  const { ovUrgentAlertGroups } = work(["ovUrgentAlertGroups"]);
+  const groups = ovUrgentAlertGroups([
+    { alert_id: "a", category: "x", title: "Keys read", detected_at: "2026-11-04T01:00:00Z" },
+    { alert_id: "b", category: "y", title: "Plan off", detected_at: "2026-11-04T03:00:00Z" },
+    { alert_id: "c", category: "x", title: "Keys read", detected_at: "2026-11-04T02:00:00Z" },
+  ], (a) => a.title);
+  assert.deepEqual(plain(groups.map((g) => [g.title, g.alerts.map((a) => a.alert_id), g.at])), [
+    ["Plan off", ["b"], "2026-11-04T03:00:00Z"],
+    ["Keys read", ["a", "c"], "2026-11-04T02:00:00Z"],
+  ]);
+  assert.deepEqual(plain(ovUrgentAlertGroups(null, String)), []);
+});
+
+test("approval requests are grouped by the day on which they end, without those that already ended", () => {
+  const { ovApprovalDays } = work(["ovApprovalDays"]);
+  const now = Date.parse("2026-11-04T03:00:00Z");
+  const item = (approval_id, expires_at, more) => ({ approval_id, status: "pending", approval_context: { expires_at }, ...more });
+  const days = ovApprovalDays([
+    item("tomorrow", "2026-11-05T05:00:00Z"), item("late", "2026-11-04T09:00:00Z"), item("soon", "2026-11-04T05:00:00Z"),
+    item("over", "2026-11-04T01:00:00Z"), item("flagged", "2026-11-04T09:00:00Z", { expired: true }),
+    item("decided", "2026-11-04T09:00:00Z", { status: "approved" }), item("open", ""),
+  ], now, (ms) => new Date(ms).toISOString().slice(0, 10));
+  assert.deepEqual(plain(days.map((d) => [d.items.map((i) => i.approval_id), d.today, d.oneTime])), [
+    [["late", "soon"], true, false], [["tomorrow"], false, true], [["open"], false, true],
+  ]);
+  assert.equal(days[0].endMs, Date.parse("2026-11-04T05:00:00Z"), "the earliest end counts");
+});
+
+test("only critical rule violations that nobody exempted are work", () => {
+  const { ovUrgentRules } = work(["ovUrgentRules"]);
+  const words = { PROBLEM: { "r.1": ["door", "sub", ["문", "Door"], ["왜", "Why"], ["할 일", "Do"]] }, REPORTED: [[/^MFA/, "az.mfa", "door", "sub", ["다중 인증", "MFA"], ["왜", "Why"], ["할 일", "Do"]]] };
+  const rule = (id, more) => ({ id, severity: "critical", violated: 1, exemption_allowed: true, ...more });
+  const rules = ovUrgentRules({
+    rules: [rule("r.1", { violated: 2 }), rule("r.exempt"), rule("r.off", { on: false }), rule("r.high", { severity: "high" }), rule("r.ok", { violated: 0 })],
+    hits: { "r.1": [{ id: "/A" }, { id: "/b" }], "r.exempt": [{ id: "/c" }] },
+    findings: [{ id: "f1", severity: "critical", title: "MFA for owners", count: 1 }, { id: "f2", severity: "critical", title: "MFA for writers", count: 3 }],
+  }, [
+    { severity: "critical", primary_product_name: "repo · pillow==1.0" }, { severity: "critical", primary_product_name: "repo · pillow==1.0" }, { severity: "high", primary_product_name: "repo · other" },
+  ], [{ status: "active", rule_id: "r.1", target_node_id: "/a" }, { status: "active", rule_id: "r.exempt", target_node_id: "/C" }, { status: "expired", rule_id: "r.1", target_node_id: "/b" }], words);
+  assert.deepEqual(plain(rules.map((r) => [r.id, r.n])), [["r.1", 1], ["az.mfa", 3], ["pkg:repo", 1]]);
+});
+
+test("recommended changes are grouped by kind, without those whose rules are in the list already", () => {
+  const { ovRecommendGroups } = work(["ovRecommendGroups"]);
+  const change = (action_type, rule_id, severity) => ({ action_type, rule_id, severity });
+  const groups = ovRecommendGroups([
+    change("tag", "t.1", "low"), change("tag", "t.2", "low"), change("tls", "https", "critical"),
+    change("lock", "listed", "medium"), change("lock", "other", "high"), change("plain", "r", ""),
+  ], new Set(["https", "listed"]));
+  assert.deepEqual(plain(groups.map((g) => [g.type, g.n, g.severity, [...g.rules.keys()]])), [
+    ["lock", 2, "high", ["listed", "other"]], ["tag", 2, "low", ["t.1", "t.2"]], ["plain", 1, "", ["r"]],
+  ]);
+  assert.deepEqual(plain(ovRecommendGroups(null, new Set())), []);
+});
+
+test("the short list keeps a place for every kind and leaves out what can wait", () => {
+  const { ovWorkShown } = work(["ovWorkShown"]);
+  const row = (kind, key, later) => ({ kind, key, later });
+  const all = [row("approval", "today"), ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => row("alert", `a${n}`)), row("rule", "r1"), row("rule", "r2"), row("approval", "tomorrow", true), row("clean", "clean", true)];
+  const keys = (list) => plain(list.map((w) => w.key));
+  assert.deepEqual(keys(ovWorkShown(all, "all", false)), ["today", "a1", "a2", "r1"]);
+  assert.equal(ovWorkShown(all, "all", true).length, all.length);
+  assert.equal(ovWorkShown(all, "alert", false).length, 8);
+  assert.deepEqual(keys(ovWorkShown(all.slice(-2), "all", false)), ["tomorrow", "clean"], "what can wait is shown when nothing is due");
 });

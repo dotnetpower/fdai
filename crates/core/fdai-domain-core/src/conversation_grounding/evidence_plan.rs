@@ -8,7 +8,7 @@ use super::extract_json_object_slice;
 use serde_json::{json, Value};
 
 /// Each source of records, with what it holds. The text is the only description the model gets.
-pub const LOOKUP_SOURCES: [(&str, &str); 20] = [
+pub const LOOKUP_SOURCES: [(&str, &str); 21] = [
     ("screen", "What the operator has open in the console now: the texts, numbers and rows of that screen or panel. Use it for a question about the screen, about something shown on it, or about what a shown word or state means. Add the sources that hold the records behind it."),
     ("alert", "Alerts that monitoring raised: how many of which kind, how severe, on what, since when, who caused them, what is still open and what was closed. Needs `kinds` when the question or <screen> names a kind of alert. An alert is no incident."),
     ("resource", "Azure resources in the current inventory: existence, count, names, state, location, resource group and every collected setting (NSG rules, VNet peerings, subnets, SKU, tags). Use it for a named resource and for a list or count of a type."),
@@ -26,6 +26,7 @@ pub const LOOKUP_SOURCES: [(&str, &str); 20] = [
     ("deliberation", "Discussions between the FDAI agents: sessions, conclusions and who said what."),
     ("agent", "State of the 15 FDAI agents: last activity and errors. With an agent as `actor`: what that agent recorded and received, such as the runs of Thor or the verdicts of Forseti."),
     ("document", "Runbooks and other documents that this organization uploaded."),
+    ("note", "Operating notes that people of this organization saved: what must not be done to a resource, exceptions, preferences and hints. Use it when the question asks for notes, or whether something may or should be done."),
     ("forecast", "Where a measured metric is heading. Needs `metrics`."),
     ("product", "How FDAI itself works: its rules, shadow and enforce modes, terms, and on which screen something is done, such as the emergency stop of all automatic execution, roles and emergency access."),
     ("me", "Who the signed-in person is, their role, and what they may do in chat."),

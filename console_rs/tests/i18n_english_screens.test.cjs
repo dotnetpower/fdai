@@ -281,7 +281,7 @@ test("the screen catalogs hold English only, in ASCII punctuation, with no key t
   for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
     "11-screen-text-labels-and-server-text",
     "13-page-text-overview-to-chat", "14-page-text-governance", "15-page-text-settings-labs", "16-page-text-components",
-    "19-page-text-empty-and-error-states", "20-page-text-ai-chat"]) {
+    "19-page-text-empty-and-error-states", "20-page-text-ai-chat", "20-page-text-resource-screens"]) {
     const source = fs.readFileSync(path.join(ROOT, `assets/js/i18n-catalog/${name}.js`), "utf8");
     const window = { __FDAI_I18N_CATALOG__: {} };
     vm.runInNewContext(source, { window, Object });
@@ -511,7 +511,9 @@ test("every Azure Policy name on the operations screens has an English text", ()
 test("every fixed sentence of the dashboard and of a chart point has an English text", () => {
   const i18n = loadEngine("overview");
   const scripts = ["11-point-drawer.js", "12-dashboard-home.js"].map((file) => fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8"))
-    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "")
+    // A text written next to its English text needs no catalog entry.
+    .replace(/"(?:[^"\\\n]|\\.)*", "[^"\n가-힣]+"/g, (pair) => (/^"[^"]*[가-힣]/.test(pair) ? '""' : pair));
   const panel = fs.readFileSync(path.join(ROOT, "templates/overview/panels/dashboard.html"), "utf8");
   const texts = [...[...scripts.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]), ...[...panel.replace(/<span[^>]*data-i18n-skip>[^<]*/g, "").matchAll(/>([^<>]+)</g)].map((m) => m[1].trim())]
     .filter((text) => HANGUL.test(text) && !/^\s/.test(text) && text !== "승인 미측정" && text !== "해결");
@@ -534,4 +536,17 @@ test("the list screens of the overview write each Korean text next to its Englis
     });
     assert.deepEqual(alone.map((m) => m[0]), [], file);
   }
+});
+
+test("the lab screens have no Korean left in English", () => {
+  const i18n = loadEngine("labs");
+  i18n.run(read(path.join(ROOT, "templates"), "labs/scripts/00b-labs-i18n-screens.js"));
+  const dir = path.join(ROOT, "templates/labs/panels");
+  const left = new Set();
+  for (const file of fs.readdirSync(dir).filter((name) => !name.startsWith("components"))) {
+    const html = fs.readFileSync(path.join(dir, file), "utf8").replace(/<!--[\s\S]*?-->|<(script|style)[\s\S]*?<\/\1>/g, "");
+    const words = [...html.matchAll(/>([^<>]+)</g), ...html.matchAll(/\b(?:aria-label|title|placeholder|data-tip)="([^"]+)"/g)];
+    words.map((m) => m[1].replace(/\s+/g, " ").trim()).filter((ko) => HANGUL.test(ko) && HANGUL.test(i18n.translate(ko))).forEach((ko) => left.add(`${file}: ${ko}`));
+  }
+  assert.deepEqual([...left], []);
 });

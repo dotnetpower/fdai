@@ -1088,7 +1088,7 @@
     const k = data.kpi || {};
     box.innerHTML = `
       <summary>
-        <span>${panelId === "llm-cost" ? "LLM 용량 · 라우팅 최적화 권장사항" : `Advisor 비용 · 탄소 최적화 권장사항 (${items.length}건 · 추정 연 ${fmtUsd(k.total_yearly_savings_usd)} · ${Number(k.total_yearly_carbon_kg_co2e ?? 0)} kgCO2e)`}</span>
+        <span>${panelId === "llm-cost" ? "LLM 용량 · 라우팅 최적화 권장사항" : `Advisor 비용 · 탄소 최적화 권장사항 (${items.length}건 · ${k.total_yearly_savings_usd > 0 ? `추정 연 ${fmtUsd(k.total_yearly_savings_usd)}${k.total_yearly_carbon_kg_co2e > 0 ? ` · ${Number(k.total_yearly_carbon_kg_co2e)} kgCO2e` : ""}` : "절감액 미측정"})`}</span>
         <span class="adv-inline-bar" data-adv-stop-prop="1">
           ${panelId === "cost-governance" ? `
             <select class="cs-select" id="advCostRiSel" aria-label="RI 약정 기간" style="height:28px;font-size:12px;">
@@ -1113,7 +1113,7 @@
                   <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
                   <td>${impactPill(r.impact)}</td>
                   <td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td>
-                  <td><strong style="color:var(--sig-live-text);">${fmtUsd(r.total_yearly_savings_usd)}/년</strong></td>
+                  <td><strong style="color:var(--sig-live-text);">${r.total_yearly_savings_usd > 0 ? `${fmtUsd(r.total_yearly_savings_usd)}/년` : "미측정"}</strong></td>
                   <td><span class="adv-pill" title="${esc(r.pricing_basis || "Retail")}">${esc(r.pricing_basis === "Contractual" ? "참고 단가 (약정)" : (r.pricing_basis === "Retail" || !r.pricing_basis ? "참고 단가 (정가)" : r.pricing_basis))}</span> ${r.total_yearly_carbon_kg_co2e > 0 ? `<span class="adv-carbon-pill">${Number(r.total_yearly_carbon_kg_co2e)} kgCO2e</span>` : ""}</td>
                 </tr>
               `).join("")}

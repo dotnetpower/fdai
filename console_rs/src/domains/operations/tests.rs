@@ -98,9 +98,9 @@ async fn operations_page_renders_all_15_panels_without_legacy_links() -> Result<
     );
     assert!(html.contains("지금 동기화"));
     assert!(html.contains("위험 항목 상세"));
-    assert!(html.contains("보관된 동기화 이력 전체"));
-    assert!(html.contains("cve_sync: cd"));
-    assert!(html.contains("allSlots"));
+    // The CVE runs stay readable one by one, and old records say that nothing is running.
+    assert!(html.contains("readCveRun"));
+    assert!(html.contains("지금 실행 중인 작업이 아닙니다."));
     Ok(())
 }
 
@@ -212,7 +212,7 @@ async fn operations_live_stream_emits_sse_snapshot() -> Result<(), String> {
 #[tokio::test]
 async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), String> {
     let app = build_router(offline_state());
-    let short_reason = Request::builder()
+    let long_reason = Request::builder()
         .method("POST")
         .uri("/api/v1/operations/hil-queue/decision")
         .header(header::CONTENT_TYPE, "application/json")
@@ -220,12 +220,12 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
             json!({
                 "approval_id": "HIL-8841",
                 "decision": "approve",
-                "reason": "ok"
+                "reason": "x".repeat(2001)
             })
             .to_string(),
         ))
         .map_err(|e| e.to_string())?;
-    let resp_bad = send_oneshot(app, short_reason).await;
+    let resp_bad = send_oneshot(app, long_reason).await;
     assert_eq!(resp_bad.status(), StatusCode::BAD_REQUEST);
     let bad_json = read_json(resp_bad).await?;
     assert_eq!(
@@ -249,6 +249,16 @@ async fn operations_hil_decision_validates_and_fails_closed() -> Result<(), Stri
         .map_err(|e| e.to_string())?;
     let resp_bad2 = send_oneshot(app2, bad_decision).await;
     assert_eq!(resp_bad2.status(), StatusCode::BAD_REQUEST);
+
+    // The reason is optional: without one, the request gets as far as one with a reason.
+    let no_reason = Request::builder()
+        .method("POST")
+        .uri("/api/v1/operations/hil-queue/decision")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "approval_id": "HIL-8841", "decision": "reject" }).to_string()))
+        .map_err(|e| e.to_string())?;
+    let resp_no_reason = send_oneshot(build_router(offline_state()), no_reason).await;
+    assert_eq!(resp_no_reason.status(), StatusCode::SERVICE_UNAVAILABLE);
 
     let app3 = build_router(offline_state());
     let valid_offline = Request::builder()
@@ -929,6 +939,8 @@ fn operations_template_hardening_invariants() {
         !TEMPLATE.contains("/azure-icons/cost-management.svg"),
         "broken 404 icon cost-management.svg must not be referenced"
     );
+    // The kind of record that a drawer names for the AI chat is a value of the chat API, not text on the screen.
+    let visible = TEMPLATE.replace("entity_kind: \"change_request\"", "");
     for raw_db_term in [
         "audit_log",
         "state_kv",
@@ -942,7 +954,7 @@ fn operations_template_hardening_invariants() {
         "실제 적용(Enforce)",
     ] {
         assert!(
-            !TEMPLATE.contains(raw_db_term),
+            !visible.contains(raw_db_term),
             "raw internal identifier leaked into template: {raw_db_term}"
         );
     }
@@ -979,25 +991,24 @@ fn operations_template_hardening_invariants() {
         "mkStatusInline",
         "cs-status-inline",
         "LIVE_FEED_LIMIT",
-        "HIL_INITIAL_LIMIT",
+        "HIL_PAGE_SIZE",
         "BL_PAGE_SIZE",
         "dr-failover-drill",
         "planned-vm-start-change",
-        "sgTipMap",
         "opsDebounce",
         "opsActiveAbortCtrl",
         "registerPanelRenderer",
         "ensurePanelRendered",
         "lastAqChartSig",
-        "lastProcDagSig",
-        "lastSchedSig",
+        "hydrateTaskScreen",
+        "taskOldSay",
         "lastLiveSseFrameSig",
         "flashBtnFeedback",
         "csExportCsvBtn",
         "vrExportCsvBtn",
         "blExportCsvBtn",
         "csResetFiltersBtn",
-        "hilDecisionPreview",
+        "hilDecisionForm",
         "data-sortable",
         "buildActiveOpsChatContextPrompt",
         "opsDrawerDismissedAt",
@@ -1005,7 +1016,6 @@ fn operations_template_hardening_invariants() {
         "data-no-float-open",
         "ops-sg-progress-bar",
         "ops-prov-progress",
-        "cs-track-unmeasured",
         "ops-responsive-svg",
         "ops-aq-bar",
         "cs-empty-state",
@@ -1044,7 +1054,6 @@ fn operations_template_hardening_invariants() {
         "humanizeProbeName",
         "humanizeIncidentText",
         "cs-subpanel",
-        "ops-sched-axis",
         "blKpiChips",
         "liveStreamStatusBadge",
         "humanizeAuditAction",
@@ -1147,10 +1156,8 @@ fn operations_url_filters_and_deep_links_survive_live_hydration() {
         "a previous selection must not suppress reopening after a live render"
     );
     assert!(
-        TEMPLATE.contains(
-            "openInlineInspectorPane(document.getElementById(\"hilInspectorPane\"), document.querySelector(sel))"
-        ),
-        "deep links must open the approval inspector, not only highlight a row"
+        TEMPLATE.contains("if (!writing) openHilItem(hit, null);"),
+        "deep links must open the approval panel and keep a reason that is being written"
     );
     // An incident link selects the incident, and its whole case stands next to the list.
     assert!(TEMPLATE.contains("selectedIncId = hit.id;\n            renderIncidents();"));
@@ -1857,11 +1864,10 @@ fn hil_queue_expiry_and_plain_korean_invariants() {
     for required in [
         "기한 만료 (자동 거부)",
         "만료 · 완료",
-        "요청 상세 메타 정보",
-        "단일 리소스",
         "요청 번호 복사",
         "대상 리소스 복사",
-        "명시적 담당자 승인",
+        "승인하면 실제 리소스가 바뀝니다",
+        "기록되지 않은 안전장치가 있습니다",
         "effectiveExpMs <= nowEpochMs",
     ] {
         assert!(
@@ -1884,17 +1890,15 @@ fn hil_queue_expiry_and_plain_korean_invariants() {
 #[test]
 fn security_and_vuln_risk_accuracy_and_plain_korean_invariants() {
     for required in [
-        "보안 이슈 · 도달성",
         "심각도별 현황",
-        "전체 이슈",
-        "코드 보안 · 의존성 점검 목록",
+        "코드 보안 이슈 목록",
         "확인 신뢰도",
         "실행 입증",
         "규칙 검증",
         "교차 확인",
         "스캐너 보고",
-        "사전 검토 수정 팩",
-        "외부 내보내기 차단",
+        "검토용으로 만듦",
+        "외부 전송 막힘",
         "table-layout: fixed; width: 100%;",
         "/^(?:CVE-|GHSA-|CWE-)/i.test(code)",
         "pkgDisplay",

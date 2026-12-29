@@ -122,7 +122,7 @@ document_storage_replication_type = "ZRS"
 # ---------------------------------------------------------------
 # enable_mandatory_35_monitoring            = true
 # mandatory_cicd_caller_allowlist           = ["<cicd-sp-object-id-or-upn>"]
-# mandatory_allowed_egress_domains          = ["azure.com", "microsoft.com", "windows.net"]
+# mandatory_allowed_egress_domains          = ["graph.microsoft.com", "api.example.com"]
 # mandatory_allowed_egress_cidrs            = ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
 # enable_mandatory_cost_containment_runbook = true
 # enable_mandatory_cost_runbook_rbac        = false # enable after reviewing least-privilege Custom RBAC

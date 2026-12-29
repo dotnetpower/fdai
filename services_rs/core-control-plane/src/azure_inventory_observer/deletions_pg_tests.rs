@@ -444,6 +444,8 @@ async fn a_change_is_unapproved_only_where_changes_are_approved() {
         let open_alerts = "SELECT count(*) FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
              AND value->>'category' = 'unauthorized_change' AND value->>'state' = 'open'";
         let now = "2026-12-26T10:30:00Z";
+        let clock: i64 = cell(&db, "SELECT floor(extract(epoch FROM now()))::bigint").await.parse()?;
+        tell(&db, clock).await;
         persist_arg_delta_changes(&db.config, &[change("rg-test", 1)], 1, now).await;
         assert_eq!(cell(&db, judged).await, "0", "no change request exists, so nobody approves changes");
 
@@ -460,7 +462,8 @@ async fn a_change_is_unapproved_only_where_changes_are_approved() {
         let groups = "SELECT string_agg(split_part(resource_id, '/', 3) || '/' || regexp_replace(resource_id, '.*/', ''), ' ' \
              ORDER BY resource_id) FROM unauthorized_change_finding";
         assert_eq!(cell(&db, groups).await, "rg-test-2/d3 rg-test/d20");
-        assert_ne!(cell(&db, open_alerts).await, "0");
+        tell(&db, clock + 400).await;
+        assert_eq!(cell(&db, open_alerts).await, "1");
         end_unauthorized_changes_without_change_management(&db.config).await;
         assert_eq!(cell(&db, judged).await, "2", "judged findings stay");
 
@@ -469,6 +472,74 @@ async fn a_change_is_unapproved_only_where_changes_are_approved() {
         end_unauthorized_changes_without_change_management(&db.config).await;
         assert_eq!(cell(&db, judged).await, "0");
         assert_eq!(cell(&db, open_alerts).await, "0");
+        TestResult::Ok(())
+    })
+    .await;
+}
+
+/// One round of the worker that tells people about changes without a request.
+async fn tell(db: &TempDb, now: i64) {
+    let mut pg = fdai_http_runtime::pg_adapter::PgWireClient::connect(&db.config).await.unwrap_or_else(|err| panic!("{err}"));
+    let told = crate::operational_alert_dispatcher::change_alerts::run(&mut pg, now).await;
+    assert_eq!(told, Ok(()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn changes_without_a_request_are_told_together_and_a_muted_one_stays_visible() {
+    with_temp_database(|db| async move {
+        synchronize(&resolve_repo_root(), &db.config, false).await?;
+        let clock: i64 = cell(&db, "SELECT floor(extract(epoch FROM now()))::bigint").await.parse()?;
+        let find = |from: i64, count: i64, at: i64| {
+            format!("INSERT INTO unauthorized_change_finding (finding_id, resource_id, actor_principal, source_feed, severity, detected_at_utc) \
+                     SELECT 'f' || n, 'scope/group/vm-' || n, 'someone', 'azure_inventory_observer', 'high', to_timestamp({at}) \
+                     FROM generate_series({from}, {}) n", from + count - 1)
+        };
+        let alerts = "SELECT COALESCE(string_agg(concat_ws('|', value->>'vector', value->>'observation', value->>'state', value->>'notification'), ' / ' \
+             ORDER BY value->>'resource'), '') FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'";
+        let choose = |mode: &str| {
+            format!("INSERT INTO state_kv (key, value, updated_at) VALUES ('settings:change-alerts:v1', '{{\"mode\": \"{mode}\"}}', now()) \
+                     ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")
+        };
+        // What was found before the first round is old news.
+        query(&db.config, &find(1000, 5, clock - 50)).await;
+        tell(&db, clock).await;
+
+        // A burst waits until it is complete, then leaves as one message.
+        query(&db.config, &find(1, 40, clock + 60)).await;
+        tell(&db, clock + 120).await;
+        assert_eq!(cell(&db, alerts).await, "");
+        query(&db.config, &find(41, 20, clock + 200)).await;
+        tell(&db, clock + 400).await;
+        let first = cell(&db, alerts).await;
+        assert!(first.starts_with("60 changes without an approved change request|60 new: vm-") && first.ends_with(" and 55 more|open|together"), "{first}");
+
+        // The next message comes an hour later and counts what nobody has looked at.
+        query(&db.config, &find(61, 2, clock + 900)).await;
+        tell(&db, clock + 1500).await;
+        assert_eq!(cell(&db, alerts).await, first);
+        tell(&db, clock + 4100).await;
+        assert_eq!(cell(&db, alerts).await, "62 changes without an approved change request|2 new: vm-62, vm-61|open|together");
+
+        // Muted: the record goes on and says so. A confirmed alert opens again for new changes only.
+        query(&db.config, &choose("off")).await;
+        query(&db.config, "UPDATE state_kv SET value = value || '{\"state\": \"acknowledged\"}' WHERE key LIKE 'runtime:operational-alert:%'").await;
+        query(&db.config, &find(63, 1, clock + 5000)).await;
+        tell(&db, clock + 5100).await;
+        assert_eq!(cell(&db, alerts).await, "1 change without an approved change request|1 new: vm-63|open|muted");
+        assert_eq!(cell(&db, "SELECT count(*) FROM unauthorized_change_finding").await, "68", "detection never stops");
+
+        // One by one, but never many at once. What was muted does not come back.
+        query(&db.config, &choose("instant")).await;
+        query(&db.config, &find(64, 2, clock + 6000)).await;
+        tell(&db, clock + 6100).await;
+        let single = cell(&db, alerts).await;
+        assert_eq!(single.matches("Unauthorized ARM change detected|").count(), 2, "{single}");
+        assert_eq!(single.matches(" / ").count(), 2, "{single}");
+        query(&db.config, "DELETE FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'").await;
+        query(&db.config, &find(66, 30, clock + 7000)).await;
+        tell(&db, clock + 7400).await;
+        assert!(cell(&db, alerts).await.starts_with("30 changes without"));
         TestResult::Ok(())
     })
     .await;

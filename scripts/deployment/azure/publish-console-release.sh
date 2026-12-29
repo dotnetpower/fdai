@@ -30,6 +30,7 @@
 #     [--buildx-cache-scope <scope>] \
 #     [--no-anonymous-pull] \
 #     [--skip-build] \
+#     [--reuse-tagged-images] \
 #     [--only-stack | --only-agent | --print-agent-hash] \
 #     [--digest-output-file <path>] \
 #     [--component-digest <component=sha256:...>] \
@@ -60,6 +61,7 @@ BUILDX_CACHE_REF=""
 BUILDX_CACHE_SCOPE=""
 ENABLE_ANONYMOUS_PULL=1
 SKIP_BUILD=0
+REUSE_TAGGED_IMAGES=0
 ONLY_STACK=0
 ONLY_AGENT=0
 PRINT_AGENT_HASH=0
@@ -90,6 +92,7 @@ while [[ $# -gt 0 ]]; do
     --buildx-cache-ref) BUILDX_CACHE_REF="$2"; shift 2 ;;
     --buildx-cache-scope) BUILDX_CACHE_SCOPE="$2"; shift 2 ;;
     --no-anonymous-pull) ENABLE_ANONYMOUS_PULL=0; shift ;;
+    --reuse-tagged-images) REUSE_TAGGED_IMAGES=1; shift ;;
     --skip-build) SKIP_BUILD=1; shift ;;
     --only-stack) ONLY_STACK=1; shift ;;
     --only-agent) ONLY_AGENT=1; shift ;;
@@ -98,7 +101,7 @@ while [[ $# -gt 0 ]]; do
     --component-digest) COMPONENT_DIGEST_ARGS+=("$2"); shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h|--help)
-      sed -n '2,37p' "$0"
+      sed -n '2,38p' "$0"
       exit 0
       ;;
     *) echo "ERROR: unknown argument '$1'" >&2; exit 2 ;;
@@ -641,8 +644,8 @@ MIG_DOCKER_EOF
         --label "org.opencontainers.image.version=${VERSION}"
       )
       build_stack_target() {
-        local target="$1" full_tag="$2" export_cache="$3"
-        shift 3
+        local target="$1" full_tag="$2"
+        shift 2
         local extra_build_args=("$@")
         if [[ -n "$BUILDX_CACHE_REF" ]]; then
           local buildx_args=(
@@ -653,9 +656,6 @@ MIG_DOCKER_EOF
             --load
             -t "$full_tag"
           )
-          if [[ "$export_cache" -eq 1 ]]; then
-            buildx_args+=(--cache-to "type=registry,ref=${BUILDX_CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true")
-          fi
           docker buildx build "${buildx_args[@]}" "$ROOT"
         elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
           local buildx_args=(
@@ -666,9 +666,6 @@ MIG_DOCKER_EOF
             --load
             -t "$full_tag"
           )
-          if [[ "$export_cache" -eq 1 ]]; then
-            buildx_args+=(--cache-to "type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}")
-          fi
           docker buildx build "${buildx_args[@]}" "$ROOT"
         else
           docker build "${common_build_args[@]}" \
@@ -690,21 +687,62 @@ MIG_DOCKER_EOF
         echo "[publish-console-release] WARN: fdai-console-v1 failed Trivy scan; rebuilding console-runtime-base without layer cache to pick up fresh Debian security patches..." >&2
         trivy_db_args=(--skip-db-update --skip-java-db-update)
         if [[ -n "$BUILDX_CACHE_REF" || -n "$BUILDX_CACHE_SCOPE" ]]; then
-          build_stack_target "console" "$console_tag" 1 --no-cache-filter console-runtime-base
+          build_stack_target "console" "$console_tag" --no-cache-filter console-runtime-base
         else
-          build_stack_target "console" "$console_tag" 0 --no-cache
+          build_stack_target "console" "$console_tag" --no-cache
         fi
         scan_image "$console_tag"
       }
 
-      # Build console first so the shared builder stage runs once and exports the remote
-      # BuildKit cache once; then overlap console's scan+push(+mirror) with parallel
-      # operator/core builds+scans+pushes(+mirrors).
-      build_stack_target "console" "$console_tag" 1
+      # The remote BuildKit cache takes about a minute to upload, and no image needs it, so it goes up
+      # beside the pushes. The next build only starts slower when the upload fails.
+      export_stack_cache() {
+        local cache_from cache_to
+        if [[ -n "$BUILDX_CACHE_REF" ]]; then
+          cache_from="type=registry,ref=${BUILDX_CACHE_REF}"
+          cache_to="type=registry,ref=${BUILDX_CACHE_REF},mode=max,image-manifest=true,oci-mediatypes=true"
+        elif [[ -n "$BUILDX_CACHE_SCOPE" ]]; then
+          cache_from="type=gha,scope=${BUILDX_CACHE_SCOPE}"
+          cache_to="type=gha,mode=max,scope=${BUILDX_CACHE_SCOPE}"
+        else
+          return 0
+        fi
+        docker buildx build "${common_build_args[@]}" --target console \
+          --cache-from "$cache_from" --cache-to "$cache_to" "$ROOT" \
+          || echo "[publish-console-release] WARN: could not upload the build cache; the next build starts without it." >&2
+      }
+
+      # True when all three images of this commit are in the registry and still pass the scan. The
+      # workflow pushes them at merge time, while CI runs, and only after they passed a scan.
+      stack_images_are_ready() {
+        local tag revision
+        for tag in "$console_tag" "$operator_tag" "$core_tag"; do
+          revision="$(docker buildx imagetools inspect "$tag" --format '{{json .Image}}' 2>/dev/null \
+            | jq -r '.config.Labels["org.opencontainers.image.revision"] // empty' 2>/dev/null || true)"
+          [[ -n "$SOURCE_COMMIT" && "$revision" == "$SOURCE_COMMIT" ]] || return 1
+        done
+        if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+          for tag in "$console_tag" "$operator_tag" "$core_tag"; do
+            scan_image "$tag" || return 1
+          done
+        fi
+      }
+
+      stack_reused=0
+      if [[ "$REUSE_TAGGED_IMAGES" -eq 1 ]] && stack_images_are_ready; then
+        echo "[publish-console-release] Reusing the console stack images of ${SOURCE_COMMIT:0:10} that are already in ${ACR_LOGIN}."
+        stack_reused=1
+      fi
+
+      # Build console first so the shared builder stage runs once; then overlap console's
+      # scan+push(+mirror) with parallel operator/core builds+scans+pushes(+mirrors).
+      if [[ "$stack_reused" -eq 0 ]]; then
+        build_stack_target "console" "$console_tag"
+      fi
 
       # When --trivy-scan is active and pg-migrator was skipped/missing db refresh, ensure
       # the DB is warm before launching parallel scans.
-      if [[ "$TRIVY_SCAN" -eq 1 && "${#trivy_db_args[@]}" -eq 0 ]]; then
+      if [[ "$stack_reused" -eq 0 && "$TRIVY_SCAN" -eq 1 && "${#trivy_db_args[@]}" -eq 0 ]]; then
         scan_console_with_cache_retry
         console_already_scanned=1
       else
@@ -713,10 +751,15 @@ MIG_DOCKER_EOF
 
       stack_job_pids=()
       (
-        if [[ "$TRIVY_SCAN" -eq 1 && "$console_already_scanned" -eq 0 ]]; then
-          scan_console_with_cache_retry
+        cache_pid=""
+        if [[ "$stack_reused" -eq 0 ]]; then
+          if [[ "$TRIVY_SCAN" -eq 1 && "$console_already_scanned" -eq 0 ]]; then
+            scan_console_with_cache_retry
+          fi
+          export_stack_cache &
+          cache_pid=$!
+          docker push "$console_tag"
         fi
-        docker push "$console_tag"
         if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
           dg="$(resolve_tag_digest "fdai-console-v1")"
           if [[ "$dg" =~ ^sha256:[0-9a-f]{64}$ ]]; then
@@ -724,17 +767,20 @@ MIG_DOCKER_EOF
             mirror_single_image "fdai-console-v1" "$dg" "$IMAGE_TAG"
           fi
         fi
+        [[ -z "$cache_pid" ]] || wait "$cache_pid"
       ) &
       stack_job_pids+=("$!")
 
       for pair in "operator:fdai-operator-service:${operator_tag}" "core:fdai-core-control-plane:${core_tag}"; do
         IFS=: read -r target repo full_tag <<<"$pair"
         (
-          build_stack_target "$target" "$full_tag" 0
-          if [[ "$TRIVY_SCAN" -eq 1 ]]; then
-            scan_image "$full_tag"
+          if [[ "$stack_reused" -eq 0 ]]; then
+            build_stack_target "$target" "$full_tag"
+            if [[ "$TRIVY_SCAN" -eq 1 ]]; then
+              scan_image "$full_tag"
+            fi
+            docker push "$full_tag"
           fi
-          docker push "$full_tag"
           if [[ -n "$MIRROR_ACR" && "$MIRROR_ACR" != "$ACR_NAME" ]]; then
             comp_name="${repo#fdai-}"
             dg="$(resolve_tag_digest "$repo")"

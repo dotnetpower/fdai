@@ -29,7 +29,7 @@
       },
       "settings-runtime": {
         title: "운영 정책",
-        summary: "Shadow 불변식, 자율성·위험 한도, 고영향 변경 위험 확인 및 실행 가드레일"
+        summary: "자동화가 어디까지 실행할지와 승인 기한, 장애 알림"
       },
       "settings-iam": {
         title: "사용자 · 권한",
@@ -45,7 +45,7 @@
       },
       "settings-memory": {
         title: "저장된 운영 메모",
-        summary: "범위별 운영 메모 필터, 만료 카운트다운·연장·삭제 확인 및 압축 이력"
+        summary: "운영하면서 기억해 둘 내용을 남기고, 기한이 지나면 정리합니다"
       }
     };
     function getPanelMetaKo(pid, fallbackEl) {
@@ -122,8 +122,8 @@
       ["#slIamAzureSaveBtn", ["초안 저장", "Save the draft"], ["권한 초안을 저장합니다. Azure 권한은 Terraform으로 배포할 때 바뀝니다.", "Saves the draft. Permissions in Azure change when you deploy with Terraform."]],
       ["#slIamAssignUserBtn, #slIamAssignStewardBtn, #slIamReqSubmitBtn", ["저장", "Save"], ["입력한 내용을 저장하고 운영 이력에 남깁니다.", "Saves what you entered and records it in the audit history."]],
       ["[data-iam-decide]", ["권한 요청 검토", "Review the request"], ["이 요청을 승인하거나 반려하고 운영 이력에 남깁니다.", "Approves or declines the request and records it in the audit history."]],
-      ["[data-mem-del-ask], [data-mem-del-yes]", "선택한 메모 삭제 요청", "2단계 확인 후 선택한 운영 메모의 삭제 요청을 제출합니다. 다른 메모와 원본 운영 근거는 대상이 아닙니다."],
-      ["[data-mem-extend]", "선택한 메모 기한 연장 요청", "선택한 운영 메모의 보존 기한을 14일 연장하도록 요청합니다. 실제 기한은 다시 불러온 기록으로 확인합니다."],
+      ["[data-mem-del-ask], [data-mem-del-yes]", ["메모 삭제", "Delete the note"], ["이 메모만 삭제합니다. 한 번 더 확인합니다.", "Deletes this note only. You are asked once more."]],
+      ["[data-mem-extend]", ["14일 연장", "Add 14 days"], ["이 메모를 14일 더 보관합니다.", "Keeps this note 14 days longer."]],
       ["#slMemoryResetBtn, #slCollectorToolbarResetBtn, #slIamUserResetBtn, [data-sl-memory-reset]", "화면 필터 초기화", "검색어와 범위 필터만 초기화합니다. 저장된 데이터는 삭제하거나 변경하지 않습니다."],
       ["[data-sl-webhook-test], #slWebhookProbeBtn, #slA1TestBtn", ["연결 확인", "Check the connection"], ["입력한 주소가 안전하고 쓸 수 있는지 확인합니다. 메시지는 보내지 않습니다.", "Checks that the address is safe and can be used. No message is sent."]],
       ["#slA1PlanBtn", ["채팅에 묻기", "Ask in chat"], ["연결 순서를 채팅에 묻습니다. 설정은 바뀌지 않습니다.", "Asks in chat how to connect. No setting changes."]],
@@ -133,9 +133,9 @@
       ["[data-email-preview-mode]", ["미리보기 형식", "Preview format"], ["미리보기 모양만 바꿉니다. 메일은 보내지 않습니다.", "Only changes the preview. No email is sent."]],
       ["#slModelAddBtn", ["모델 등록", "Add the model"], ["이 모델을 목록에 넣어 역할별 모델로 고를 수 있게 합니다. 지금 쓰는 모델은 바뀌지 않습니다.", "Adds the model to the list so that you can choose it. The models in use do not change."]],
       ["[data-model-del]", ["목록에서 빼기", "Remove from the list"], ["직접 등록한 모델을 목록에서 뺍니다. Azure에 있는 모델은 지우지 않습니다.", "Removes a model that you added. The model in Azure stays."]],
-      ["#slMemCreateBtn", "운영 참조 메모 등록", "선택한 범위에 참조 전용 운영 메모를 등록합니다. 실행·승인 권한은 부여하지 않으며 비밀키·개인정보는 차단됩니다."],
+      ["#slMemCreateBtn", ["메모 저장", "Save the note"], ["메모를 저장하고 운영 이력에 남깁니다.", "Saves the note and records it in the audit history."]],
       ["#slCollectorMoreBtn", "수집기 목록 펼치기", "추가 정상 수집기 목록의 표시만 전환합니다. 저장된 설정은 변경하지 않습니다."],
-      ["#slMemoryPolicyModalBtn, #slMemModalConfirmBtn", "보존 정책 안내 확인", "운영 메모 보존·삭제 안전 규칙을 읽고 확인합니다. 메모나 보존 기한은 변경하지 않습니다."],
+      ["#slMemoryPolicyModalBtn, #slMemModalConfirmBtn", ["메모 보관 안내", "How notes are kept"], ["메모를 얼마나 보관하는지 설명합니다. 바뀌는 것은 없습니다.", "Explains how long notes are kept. Nothing changes."]],
       ["#slGeneralDefaultsNoBtn, [data-mem-del-no], #slMemModalCancelBtn, #slMemModalCloseBtn, #slStayHereBtn", "요청 없이 닫기", "열린 확인 또는 안내를 닫습니다. 서버에 변경 요청을 보내지 않습니다."],
       ["#slDiscardAndGoBtn", ["저장하지 않고 이동", "Leave without saving"], ["바꾼 값을 버리고 고른 화면으로 이동합니다.", "Drops your changes and opens the chosen screen."]],
       ["#slCloseSettingsBtn", "설정 닫기 (Esc)", "설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다."],
@@ -150,11 +150,9 @@
           button.setAttribute("data-ut-tone", "neutral");
         });
       });
-      root.querySelectorAll("[data-sl-webhook-test], [data-mem-extend]").forEach((button) => {
+      root.querySelectorAll("[data-sl-webhook-test]").forEach((button) => {
         if (button.getAttribute("aria-busy") === "true") return;
-        const trBtn = (ko) => (window.fdaiV1I18n?.t ? window.fdaiV1I18n.t(ko) : ko);
-        if (button.hasAttribute("data-sl-webhook-test")) button.textContent = tx("연결 확인", "Check");
-        else if (button.hasAttribute("data-mem-extend")) button.textContent = trBtn("기한 연장 요청 (+14일)");
+        button.textContent = tx("연결 확인", "Check");
       });
     }
 
@@ -177,7 +175,7 @@
         const roleText = row?.querySelector(".sl-iam-role-pill")?.textContent?.trim() || "";
         text.textContent = iamDecide === "approve"
           ? tx(`${subjectText}의 ${roleText} 권한 요청을 승인합니다. 실제 역할은 Entra ID에 반영된 뒤 바뀝니다.`, `Approve the ${roleText} role for ${subjectText}. The role changes once Entra ID applies it.`)
-          : tx(`${subjectText}의 ${roleText} 권한 요청을 반려합니다. 이유는 운영 이력에 남습니다.`, `Decline the ${roleText} role for ${subjectText}. The reason stays in the audit history.`);
+          : tx(`${subjectText}의 ${roleText} 권한 요청을 반려합니다. 운영 이력에 남습니다.`, `Decline the ${roleText} role for ${subjectText}. This is recorded in the audit history.`);
       } else if (button.id === "slIamAssignUserBtn") {
         const who = document.getElementById("slIamUserDisplayName")?.value.trim() || document.getElementById("slIamUserSubject")?.value.trim();
         const role = document.getElementById("slIamUserRole")?.selectedOptions[0]?.textContent.trim() || "";
@@ -227,22 +225,18 @@
       if (!button) return false;
       if (button.id === "slIamAssignUserBtn") {
         const sub = (document.getElementById("slIamUserSubject")?.value || "").trim();
-        const reason = (document.getElementById("slIamUserReason")?.value || "").trim();
         const scopeSel = document.getElementById("slIamUserScope")?.value || "subscription";
         const scopeCustom = (document.getElementById("slIamUserScopeCustom")?.value || "").trim();
-        return !sub || reason.length < 10 || (scopeSel === "__custom__" && !scopeCustom);
+        return !sub || (scopeSel === "__custom__" && !scopeCustom);
       }
       if (button.id === "slIamAssignStewardBtn") {
-        const id = (document.getElementById("slIamStewardId")?.value || "").trim();
-        const reason = (document.getElementById("slIamStewardReason")?.value || "").trim();
-        return !id || reason.length < 10;
+        return !(document.getElementById("slIamStewardId")?.value || "").trim();
       }
       if (button.id === "slIamReqSubmitBtn") {
-        const req = (document.getElementById("slIamReqRequester")?.value || "").trim();
-        const reason = (document.getElementById("slIamReqReason")?.value || "").trim();
+        const req = iamRequester();
         const scopeSel = document.getElementById("slIamReqScope")?.value || "subscription";
         const scopeCustom = (document.getElementById("slIamReqScopeCustom")?.value || "").trim();
-        return !req || reason.length < 20 || (scopeSel === "__custom__" && !scopeCustom);
+        return !req || (scopeSel === "__custom__" && !scopeCustom);
       }
       if (button.id === "slModelAddBtn") {
         const famSel = document.getElementById("slModelAddFamily")?.value || "";
@@ -318,9 +312,7 @@
         toast("요청을 완료하지 못했습니다. 입력값은 유지됩니다. 연결 상태를 확인한 뒤 다시 시도하세요.");
       } finally {
         btn.setAttribute("aria-busy", "false");
-        if (btn.id === "slIamReqSubmitBtn") {
-          btn.disabled = (document.getElementById("slIamReqReason")?.value || "").trim().length < 20;
-        } else if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) {
+        if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) {
           btn.disabled = false;
         }
         const form = btn.closest("[data-sl-form-panel]");
@@ -499,7 +491,7 @@
       onboarding: "/settings/scope",
       provision: "/settings/provision",
       "llm-cost": "/overview/llm-cost",
-      github: "/governance/github",
+      repositories: "/governance/repositories",
       ontology: "/governance/ontology",
       audit: "/evidence/audit",
       "trust-routing": "/governance/trust-routing",
@@ -666,12 +658,6 @@
         }
         return s;
       },
-      retentionPolicyName(policyId, famKo) {
-        const pid = String(policyId || "").trim();
-        if (!pid) return famKo || "보존 정책";
-        if (famKo && famKo !== "-") return `${famKo} 보존 정책`;
-        return pid.replace(/[_-]+/g, " ");
-      },
       serviceName(raw) {
         const s = String(raw || "").trim();
         return SL_SERVICE_INFO[s]?.[0] || s || "서비스";
@@ -692,40 +678,6 @@
         if (s === "resource-group") return "리소스 그룹";
         if (s === "resource") return "리소스";
         return raw || "전체";
-      },
-      retentionText(raw) {
-        const s = String(raw || "").trim();
-        if (!s) return "-";
-        const map = {
-          partition_purge: "파티션 단위 삭제",
-          soft_delete: "소프트 삭제",
-          hard_delete: "영구 삭제",
-          crypto_shred: "암호화 폐기",
-          retain: "삭제하지 않음",
-          unconfigured_retain: "설정 전 · 계속 보관",
-          safety_hold_unconfigured: "정책을 정하기 전 기본 보호",
-          change_hint: "변경 징후 관측",
-          confirmed_tombstone: "확정 삭제 기록",
-          tombstone_candidate: "삭제 후보 기록",
-          full_observation: "전체 리소스 관측",
-          partial_observation: "부분 리소스 관측",
-          relationship_observation: "리소스 관계 관측",
-          "dev-synthetic-ephemeral": "개발용 임시 보관",
-          "hot-only": "빠른 저장소만 사용",
-          "warm-archive": "중간 저장소로 이동",
-          "cold-archive": "장기 저장소로 이동",
-          oi16_synthetic_full_observation: "개발용 시험 관측 기록",
-          "oi16-dev-synthetic-certification": "개발용 시험 점검",
-          audit_log: "운영 이력 기록",
-          operator_memory: "운영 참조 메모",
-          incident_evidence: "장애 대응 근거"
-        };
-        const norm = s.toLowerCase();
-        const under = norm.replace(/-/g, "_");
-        if (map[s]) return map[s];
-        if (map[norm]) return map[norm];
-        if (map[under]) return map[under];
-        return s.replace(/[_-]+/g, " ");
       },
       ts(raw) {
         if (!raw) return "미측정";
@@ -838,7 +790,7 @@
         return [{ href: buildCrossPanelUrl("llm-cost", null), label: "AI 비용 · 토큰 사용량 →" }];
       }
       if (panelId === "settings-integrations") {
-        return [{ href: buildCrossPanelUrl("github", null), label: "외부 저장소 · GitHub 연동 →" }];
+        return [{ href: buildCrossPanelUrl("repositories", null), label: "코드 저장소 연결 →" }];
       }
       if (panelId === "settings-memory") {
         return [{ href: buildCrossPanelUrl("ontology", null), label: "온톨로지 · 범위 탐색기 →" }];
@@ -919,16 +871,6 @@
       if (el) markSelectedElement(el);
     }
 
-    function formatDurationKo(sec) {
-      const n = Number(sec);
-      if (!Number.isFinite(n) || n <= 0) return "미지정";
-      if (n % 86400 === 0) return `${Math.round(n / 86400)}일`;
-      if (n % 3600 === 0) return `${Math.round(n / 3600)}시간`;
-      if (n >= 86400) return `${(n / 86400).toFixed(1)}일`;
-      if (n >= 3600) return `${(n / 3600).toFixed(1)}시간`;
-      return `${Math.round(n)}초`;
-    }
-
     function sanitizeDrawerText(val) {
       return String(val == null ? "" : val)
         .replace(/\s*\(0m?s?\s*대체 금지\)/g, "")
@@ -958,15 +900,6 @@
         });
       }
       return cleaned;
-    }
-
-    function humanizeAutonomyProfile(code) {
-      const map = {
-        "multi-operator-shadow": "다중 운영자 · 시범 관찰 기본",
-        "single-operator-prod": "단일 운영자 (승인 절차는 다중 운영자와 같음)",
-        "strict-readonly": "엄격 조회 전용 (모든 변경 차단)"
-      };
-      return map[String(code || "").trim()] || String(code || "다중 운영자 · 시범 관찰 기본");
     }
 
     // English mode has already translated the row, so look for a status word in either language.
@@ -1132,44 +1065,6 @@
           footerLinks: [
             { href: "/settings/scope", label: "관제 범위 설정 →" },
             { href: buildCrossPanelUrl("audit", null), label: "운영 이력 보기 →" }
-          ]
-        };
-      }
-      if (itemId.startsWith("policy:")) {
-        const heading = el?.querySelector("strong")?.textContent?.trim() || "운영 정책 항목";
-        const desc = el?.querySelector(".wb-item-sub")?.textContent?.trim() || "운영 제어 루프의 실행 안전 한도입니다.";
-        const sel = el?.querySelector("select");
-        const inp = el?.querySelector("input");
-        const badge = el?.querySelector(".cs-badge, .cs-status-inline")?.textContent?.trim();
-        let curVal = sel
-          ? (sel.selectedOptions?.[0]?.textContent || sel.value)
-          : (inp ? `${inp.value}${itemId === "policy:turn-budget" ? "초" : ""}`
-            : (badge || "활성"));
-        if (itemId === "policy:autonomy-profile") {
-          curVal = humanizeAutonomyProfile(sel?.value || curVal);
-        }
-        if (itemId === "policy:availability-policy") {
-          curVal = el?.querySelector("[data-sl-switch]")?.getAttribute("aria-checked") === "false" ? "꺼짐" : "켜짐";
-        }
-        const isInvariant = itemId.includes("invariant");
-        const isHighImpact = itemId === "policy:autonomy-profile" || itemId === "policy:approval-expiry";
-        return {
-          itemId,
-          title: heading,
-          subtitle: "운영 정책 · 실행 가드레일",
-          badgeText: isInvariant ? "잠금 불변식" : (isHighImpact ? "고영향 정책" : "실행 한도"),
-          badgeTone: isInvariant ? "live" : (isHighImpact ? "human" : "neutral"),
-          body: desc,
-          facts: [
-            ["현재 적용 값", String(curVal || "기본값")],
-            ["변경 경계", isInvariant ? "헌법 불변식 (해제 불가)" : (isHighImpact ? "고영향 · 위험 확인 체크 후 저장" : "일반 한도 · 변경 시 자동 저장")],
-            ["정책 리비전 · 상태", document.getElementById("slRuntimeRevBadge")?.textContent?.trim() || "확인 중"]
-          ],
-          techFacts: [],
-          footerLinks: [
-            { href: "/settings/diagnostics", label: "시스템 상태 진단 →" },
-            { href: buildCrossPanelUrl("trust-routing", null), label: "신뢰 라우팅 정책 →" },
-            { href: "/settings/environment", label: "실행 환경 · 수집기 →" }
           ]
         };
       }
@@ -1541,6 +1436,12 @@
 
     let dbWritesAllowed = null;
     let currentIamActorId = "";
+    let currentIamActorEmail = "";
+    /** Who asks for access: the account that was typed, or the person who is signed in. */
+    function iamRequester() {
+      const typed = (document.getElementById("slIamReqRequester")?.value || "").trim();
+      return typed || (currentIamActorId === "console-v1-operator" ? "" : currentIamActorId);
+    }
     function syncReadonlyPills(allowed) {
       if (typeof allowed === "boolean") dbWritesAllowed = allowed;
       const showReadonly = dbWritesAllowed === false;

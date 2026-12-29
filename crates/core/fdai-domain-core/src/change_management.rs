@@ -118,17 +118,26 @@ pub fn intervals_overlap(start_a: &str, end_a: &str, start_b: &str, end_b: &str)
 }
 
 /// Matches a scope against a simple prefix/wildcard pattern (`*`, `sub-prod/*`, or exact match).
+/// `sub-prod/*` is `sub-prod` with everything in it.
 #[must_use]
 pub fn scope_matches_pattern(scope: &str, pattern: &str) -> bool {
     let norm_scope = normalize_change_scope_key(scope);
     let norm_pat = normalize_change_scope_key(pattern);
-    if norm_pat == "*" {
+    if norm_pat == "*" || norm_pat.strip_suffix("/*") == Some(norm_scope.as_str()) {
         return true;
     }
     if let Some(prefix) = norm_pat.strip_suffix('*') {
         return norm_scope.starts_with(prefix);
     }
     norm_scope == norm_pat
+}
+
+/// Whether a change of `scope` touches what `pattern` names. A change of a whole resource group also
+/// touches a freeze of one resource in it.
+#[must_use]
+pub fn scope_touches_pattern(scope: &str, pattern: &str) -> bool {
+    let inside = format!("{}/", normalize_change_scope_key(scope).trim_end_matches('/'));
+    scope_matches_pattern(scope, pattern) || normalize_change_scope_key(pattern).starts_with(&inside)
 }
 
 /// Evaluates whether any active freeze/blackout window blocks a change request.
@@ -142,7 +151,7 @@ pub fn find_blocking_freeze_windows(
         if !win.active || !matches!(win.window_kind.as_str(), "freeze" | "blackout") {
             continue;
         }
-        if !scope_matches_pattern(&req.target_scope, &win.scope_pattern) {
+        if !scope_touches_pattern(&req.target_scope, &win.scope_pattern) {
             continue;
         }
         if !intervals_overlap(
@@ -594,6 +603,15 @@ mod tests {
             find_blocking_freeze_windows(&primary, &[win]),
             vec!["WIN-FRZ-1".to_string()]
         );
+        for (scope, pattern, touches) in [
+            ("sub/rg-a", "sub/rg-a/*", true),
+            ("sub/rg-a/vm-1", "sub/rg-a/*", true),
+            ("sub/rg-a", "sub/rg-a/vm-1/*", true),
+            ("sub/rg-ab", "sub/rg-a/*", false),
+            ("sub/rg-a/vm-2", "sub/rg-a/vm-1/*", false),
+        ] {
+            assert_eq!(scope_touches_pattern(scope, pattern), touches, "{scope} {pattern}");
+        }
         assert!(is_valid_change_transition("approved", "implementing"));
         assert!(!is_valid_change_transition("draft", "closed"));
     }
