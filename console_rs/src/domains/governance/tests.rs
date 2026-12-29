@@ -33,9 +33,9 @@ async fn read_body_string(resp: Response) -> Result<String, String> {
 }
 
 #[test]
-fn governance_panel_manifest_has_exact_15_panels() {
+fn governance_panel_manifest_has_exact_13_panels() {
     let ids = panel_ids();
-    assert_eq!(ids.len(), 15);
+    assert_eq!(ids.len(), 13);
     for required in [
         "rules",
         "trust-routing",
@@ -48,9 +48,7 @@ fn governance_panel_manifest_has_exact_15_panels() {
         "workflow-builder",
         "automation-blueprints",
         "knowledge",
-        "github",
-        "gitlab",
-        "azure-devops",
+        "repositories",
         "documents",
     ] {
         assert!(

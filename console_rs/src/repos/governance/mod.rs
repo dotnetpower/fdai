@@ -257,7 +257,8 @@ pub use document_causal_distiller::{
     analyze_document_upload, commit_document_upload, distill_operational_document_now,
     fetch_governance_interview_queue, fetch_operational_documents_unified,
     infer_document_causal_ontology,
-    revert_operational_document, save_operational_document, toggle_operational_document_active,
+    revert_operational_document, save_operational_document, save_repository_document,
+    toggle_operational_document_active,
 };
 #[allow(unused_imports)]
 use document_causal_distiller::{
@@ -266,6 +267,7 @@ use document_causal_distiller::{
     load_operational_documents_map,
     map_ontology_resource_to_security_node, persist_operational_documents_map, sanitize_doc_blocks,
     sanitize_doc_collection, sanitize_optional_ref_id, save_operational_document_with_upload_meta,
+    stored_documents_to_change,
     MAX_CAUSAL_DFS_VISITS, MAX_CAUSAL_INFER_EDGES, MAX_CAUSAL_INFER_NODES,
     MAX_DOC_BLOCK_TEXT_CHARS, MAX_DOC_MARKDOWN_BYTES,
 };

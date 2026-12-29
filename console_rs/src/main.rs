@@ -169,6 +169,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         state.workspace_root.clone(),
         state.db.clone(),
     );
+    fdai_console_v1::repos::repository_documents::spawn_repository_reader(state.db.clone());
     fdai_console_v1::repos::evidence::report_schedules::spawn_report_schedule_worker(
         state.db.clone(),
     );

@@ -158,9 +158,9 @@ async fn healthz_and_all_domain_pages_return_200() {
 #[test]
 fn all_74_panels_are_registered_without_duplicates() {
     let ids = domains::all_panel_ids();
-    assert_eq!(ids.len(), 74);
+    assert_eq!(ids.len(), 72);
     let uniq: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
-    assert_eq!(uniq.len(), 74);
+    assert_eq!(uniq.len(), 72);
 }
 
 #[test]
@@ -257,7 +257,7 @@ async fn health_diagnostics_endpoint_exposes_runtime_snapshot_with_security_head
     let val: serde_json::Value = serde_json::from_slice(&bytes)?;
     assert_eq!(val["status"], "ok");
     assert_eq!(val["domains_registered"], 8);
-    assert_eq!(val["total_panels"], 74);
+    assert_eq!(val["total_panels"], 72);
     assert_eq!(val["metrics_endpoint"], "/api/v1/health/metrics");
     Ok(())
 }
@@ -285,7 +285,7 @@ async fn health_metrics_endpoint_emits_prometheus_text_format(
     );
     let text = String::from_utf8(resp.into_body().collect().await?.to_bytes().to_vec())?;
     assert!(text.contains("fdai_console_domains_total 8"));
-    assert!(text.contains("fdai_console_panels_total 74"));
+    assert!(text.contains("fdai_console_panels_total 72"));
     Ok(())
 }
 
@@ -360,7 +360,7 @@ async fn console_capabilities_endpoint_describes_runtime_and_security_contract(
     assert_eq!(val["service"], "fdai-console-v1");
     assert_eq!(val["python_free"], true);
     assert_eq!(val["domains_registered"], 8);
-    assert_eq!(val["total_panels"], 74);
+    assert_eq!(val["total_panels"], 72);
     assert_eq!(val["endpoints"]["metrics"], "/api/v1/health/metrics");
     assert_eq!(val["endpoints"]["routes"], "/api/v1/console/routes");
     Ok(())
@@ -392,7 +392,7 @@ async fn legacy_api_v4_prefix_transparently_routes_to_api_v1(
 }
 
 #[tokio::test]
-async fn console_routes_endpoint_lists_all_74_canonical_paths(
+async fn console_routes_endpoint_lists_all_72_canonical_paths(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let app = build_router(test_state());
     let req = Request::builder()
@@ -402,9 +402,9 @@ async fn console_routes_endpoint_lists_all_74_canonical_paths(
     assert_eq!(resp.status(), StatusCode::OK);
     let bytes = resp.into_body().collect().await?.to_bytes();
     let val: serde_json::Value = serde_json::from_slice(&bytes)?;
-    assert_eq!(val["total_routes"], 74);
+    assert_eq!(val["total_routes"], 72);
     let arr = val["routes"].as_array().ok_or("missing routes array")?;
-    assert_eq!(arr.len(), 74);
+    assert_eq!(arr.len(), 72);
     assert!(arr
         .iter()
         .any(|r| r["panel_id"] == "threat-map" && r["canonical_path"] == "/labs/threat-map"));

@@ -29,7 +29,7 @@
     const docStudioHome = docStudio?.parentElement || null;
 
     const docAgeDays = (d) => (d.updatedMs ? Math.floor((Date.now() - d.updatedMs) / 86400000) : 0);
-    const docIsOld = (d) => d.origin === "user" && d.active !== false && docAgeDays(d) > DOC_OLD_DAYS;
+    const docIsOld = (d) => d.origin === "user" && !d.fromRepo && d.active !== false && docAgeDays(d) > DOC_OLD_DAYS;
     const docTargetName = (d) => (d.resourceType ? knowSay(hResourceType(d.resourceType)) : "");
 
     function readGovernanceDocument(raw, idx) {
@@ -40,6 +40,7 @@
       const doc = {
         id: String(raw.doc_id || raw.id || `doc-${idx}`),
         origin: user ? "user" : "catalog",
+        fromRepo: user && raw.editable === false, // read from a connected repository
         ruleId,
         resourceType: user ? "" : String(raw.resource_type || ""),
         category: String(raw.category || ""),
@@ -84,7 +85,7 @@
       if (!payload) return;
       knowPayload = payload;
       renderKnowledgeScreen();
-      Object.keys(REPO_SCREENS).forEach(renderRepositoryScreen);
+      renderRepositoryScreen();
       if (activeGovernancePanelId() === "knowledge") void loadKnowledgeDocuments();
       window.FdaiParts.drawer.syncLink();
     }
@@ -110,11 +111,11 @@
       if (panelId !== "documents") knowPayload = state;
       if (panelId === "documents") renderDocsTable();
       else if (panelId === "knowledge") renderKnowledgeScreen();
-      else renderRepositoryScreen(panelId);
+      else renderRepositoryScreen();
     }
 
     /* ---- the two lists ---- */
-    const knowInChip = (d, key) => key === "all" || (key === "user" ? d.origin === "user" : key === "active" ? d.active : key === "inactive" ? !d.active : docIsOld(d));
+    const knowInChip = (d, key) => key === "all" || (key === "user" ? d.origin === "user" && !d.fromRepo : key === "active" ? d.active : key === "inactive" ? !d.active : docIsOld(d));
     const knowRetry = (panelId) => () => probeGovernanceApi(panelId, true);
     const knowCell = (ko, en, text) => mkEl("td", { "data-label": knowTx(ko, en) }, text);
 
@@ -122,7 +123,7 @@
       const user = d.origin === "user";
       const name = mkEl("td", { className: "gk-main" });
       name.append(mkEl("strong", null, d.name), mkEl("small", null, user
-        ? [knowTx("직접 올린 문서", "Your document"), d.version, d.originalFilename].filter(Boolean).join(" · ")
+        ? [d.fromRepo ? knowTx("저장소에서 가져온 문서", "From a repository") : knowTx("직접 올린 문서", "Your document"), d.version, d.originalFilename].filter(Boolean).join(" · ")
         : [knowTx("FDAI 기본 운영 규칙", "Built-in FDAI rule"), d.category ? knowSay(hCategory(d.category)) : ""].filter(Boolean).join(" · ")));
       const status = knowCell("상태", "State");
       status.append(d.active
@@ -174,11 +175,11 @@
       const q = (document.getElementById("govDocSearch")?.value || "").trim().toLowerCase();
       const read = docsRead === true;
       const rows = DOCS.filter((d) => (activeDocCol === "all" || d.collection === activeDocCol) && knowInChip(d, activeDocStatusFilter) && (!q || d.find.includes(q)));
-      const users = DOCS.filter((d) => d.origin === "user");
+      const users = DOCS.filter((d) => d.origin === "user" && !d.fromRepo);
       const edges = docListInfo.distilled_ontology_summary?.active_causal_edge_count;
       const pick = (key) => () => chooseDocFilter("status", key);
       document.getElementById("govDocFigures")?.replaceChildren(...parts.figures([
-        { label: knowTx("보관 문서", "Documents"), value: read ? DOCS.length : null, unit: knowTx("건", ""), note: read ? knowTx(`기본 규칙 ${DOCS.length - users.length}건 포함`, `${DOCS.length - users.length} built-in rules included`) : "", onOpen: pick("all") },
+        { label: knowTx("보관 문서", "Documents"), value: read ? DOCS.length : null, unit: knowTx("건", ""), note: read ? knowTx(`기본 규칙 ${DOCS.filter((d) => d.origin !== "user").length}건 포함`, `${DOCS.filter((d) => d.origin !== "user").length} built-in rules included`) : "", onOpen: pick("all") },
         { label: knowTx("직접 올린 문서", "Your documents"), value: read ? users.length : null, unit: knowTx("건", ""), note: read && !users.length ? knowTx("아직 올린 문서가 없습니다", "None added yet") : "", onOpen: pick("user") },
         { label: knowTx("원인과 결과 관계", "Causes and effects"), value: read && Number.isFinite(edges) ? edges : null, unit: knowTx("건", ""), note: knowTx("직접 올린 문서에서 찾은 관계", "Found in your documents"), href: "/governance/ontology" },
         { label: knowTx("오래된 문서", "Old documents"), value: read ? users.filter(docIsOld).length : null, unit: knowTx("건", ""), note: knowTx(`${DOC_OLD_DAYS}일 넘게 고치지 않은 문서`, `Not changed for ${DOC_OLD_DAYS} days`), alert: users.some(docIsOld), onOpen: pick("old") },
@@ -264,12 +265,13 @@
       docOpenId = d.id;
       if (docStudio && docStudio.parentElement !== docStudioHome) docStudioHome.append(docStudio);
       const summary = user
-        ? knowTx(`직접 올린 문서입니다. ${d.active ? "AI 채팅이 답할 때 이 문서를 찾아 근거로 씁니다." : "지금은 사용하지 않아 AI 채팅과 원인 분석에서 빠집니다."}`,
-          `A document that you added. ${d.active ? "The AI chat looks it up and uses it as evidence." : "It is not in use, so the AI chat and the cause analysis leave it out."}`)
+        ? knowTx(`${d.fromRepo ? "연결된 저장소에서 가져온 문서입니다. 고치려면 저장소에서 고치세요." : "직접 올린 문서입니다."} ${d.active ? "AI 채팅이 답할 때 이 문서를 찾아 근거로 씁니다." : "지금은 사용하지 않아 AI 채팅과 원인 분석에서 빠집니다."}`,
+          `${d.fromRepo ? "A document of a connected repository. Change it in the repository." : "A document that you added."} ${d.active ? "The AI chat looks it up and uses it as evidence." : "It is not in use, so the AI chat and the cause analysis leave it out."}`)
         : knowTx(`${target || "Azure 리소스"}에 적용하는 기본 운영 규칙입니다. AI 채팅이 답할 때 이 내용을 찾아 근거로 씁니다.`,
           `A built-in rule for ${target || "Azure resources"}. The AI chat looks it up and uses it as evidence.`);
       const links = [];
-      if (here) links.push({ label: user ? knowTx("문서 고치기", "Edit this document") : knowTx("복제해 편집", "Copy and edit"), onClick: () => openDocEditor(d, { fork: !user }) });
+      if (here) links.push({ label: user && !d.fromRepo ? knowTx("문서 고치기", "Edit this document") : knowTx("복제해 편집", "Copy and edit"), onClick: () => openDocEditor(d, { fork: !user || d.fromRepo }) });
+      if (d.fromRepo) links.push({ label: knowTx("코드 저장소 보기", "See the code repositories"), href: "/governance/repositories" });
       else links.push({ label: knowTx("운영 문서에서 열기", "Open in operational documents"), href: selBuildUrl("documents", d.id) });
       if (d.ruleId) links.push({ label: knowTx("이 규칙의 점검 결과 보기", "See what this rule found"), href: `/governance/rules?tab=rules&item=${encodeURIComponent(d.ruleId)}` });
       links.push({ label: knowTx("이 문서를 근거로 질문하기", "Ask about this document"), onClick: () => document.getElementById("fdaiDrawerAskChat")?.click() });
@@ -330,131 +332,12 @@
       return repo ? openRepository(repo, null) : false;
     }
 
-    /* ---- repositories: GitHub, GitLab and Azure DevOps share one screen ---- */
-    const REPO_SCREENS = {
-      github: {
-        name: "GitHub", state: "github", sources: "github_sources", unit: ["저장소", "repositories"],
-        brings: ["운영 절차 문서와 Terraform 같은 구성 코드", "Runbooks and configuration code such as Terraform"],
-        steps: [["읽기 전용 GitHub App 연결", "Connect a read-only GitHub App"], ["가져올 저장소와 브랜치 고르기", "Choose repositories and branches"], ["문서와 커밋 버전 자동 확인", "Documents and commit versions are read"]],
-      },
-      gitlab: {
-        name: "GitLab", state: "gitlab", sources: "gitlab_sources", unit: ["프로젝트", "projects"],
-        brings: ["프로젝트의 운영 절차 문서와 구성 코드", "Runbooks and configuration code of a project"],
-        steps: [["읽기 전용 토큰 등록", "Add a read-only token"], ["가져올 프로젝트와 브랜치 고르기", "Choose projects and branches"], ["문서와 커밋 버전 자동 확인", "Documents and commit versions are read"]],
-      },
-      "azure-devops": {
-        name: "Azure DevOps", state: "azure_devops", sources: "azure_devops_sources", unit: ["프로젝트", "projects"],
-        brings: ["프로젝트 Wiki와 배포 이력", "Project wikis and deployment history"],
-        steps: [["조직을 읽기 전용으로 연결", "Connect the organization, read only"], ["가져올 프로젝트와 Wiki 고르기", "Choose projects and wikis"], ["Wiki와 배포 이력 자동 확인", "Wikis and deployment history are read"]],
-      },
-    };
-
-    /** What is known about one repository service, or null while it is not known. */
-    function repositoryService(panelId) {
-      if (!knowPayload) return null;
-      const s = REPO_SCREENS[panelId];
-      const src = knowPayload[s.sources] || {};
-      const items = (Array.isArray(src.sources) ? src.sources : Array.isArray(src.items) ? src.items : []).map((r, i) => {
-        const id = String(r.source_id || r.repository || `${panelId}-${i}`);
-        const name = String(r.repository || r.source_id || knowTx("이름 없는 저장소", "Unnamed repository"));
-        const commit = String(r.commit_sha || "");
-        return { id, name, service: panelId, branch: String(r.branch || ""), commit, revision: Number(r.revision || 0), digest: String(r.registry_digest || ""), state: String(r.status || "").toLowerCase() };
-      });
-      const count = Math.max(items.length, Number(src.source_count || 0));
-      return { items, count, connected: count > 0 || src.connected === true };
-    }
-    const knowledgeRepositories = () => Object.keys(REPO_SCREENS).flatMap((id) => repositoryService(id)?.items || []);
-    const REPO_STATES = {
-      failed: ["sec", "읽지 못함", "Could not be read"], error: ["sec", "읽지 못함", "Could not be read"], stale: ["sre", "오래됨", "Out of date"], pending: ["neutral", "읽는 중", "Being read"], claimed: ["neutral", "읽는 중", "Being read"],
-    };
-    const repoState = (r) => { const s = REPO_STATES[r.state] || ["live", "연결됨", "Connected"]; return { tone: s[0], text: knowTx(s[1], s[2]), bad: s[0] === "sec" }; };
-
-    function openRepository(r, trigger) {
-      const s = REPO_SCREENS[r.service];
-      const st = repoState(r);
-      return window.FdaiParts.drawer.open({
-        id: r.id, title: r.name, badge: st, meta: s.name,
-        summary: st.bad
-          ? knowTx(`${s.name}에서 이 저장소를 읽지 못했습니다. 새 문서와 변경이 반영되지 않습니다.`, `${s.name} did not let FDAI read this repository. New documents and changes are missing.`)
-          : knowTx(`${s.name}에서 읽기 전용으로 연결한 저장소입니다. 문서와 코드를 근거로만 쓰고 바꾸지 않습니다.`, `A repository connected from ${s.name}, read only. Its documents and code are used as evidence and never changed.`),
-        facts: [[knowTx("브랜치", "Branch"), r.branch], [knowTx("마지막으로 읽은 커밋", "Last commit read"), r.commit.slice(0, 7), knowTx("아직 읽은 커밋이 없습니다", "No commit was read yet")], [knowTx("권한", "Access"), knowTx("읽기 전용", "Read only")]],
-        next: st.bad
-          ? { text: knowTx("저장소 접근 권한과 이름이 맞는지 확인하세요.", "Check the repository's name and access."), links: [{ label: knowTx("외부 연동 설정 열기", "Open integrations"), href: "/settings/integrations" }] }
-          : { text: knowTx("할 일은 없습니다.", "Nothing needs to be done."), links: [{ label: knowTx("지식 관리 보기", "See knowledge"), href: "/governance/knowledge" }] },
-        refs: [[knowTx("커밋", "Commit"), r.commit], [knowTx("저장소 ID", "Repository ID"), r.id], [knowTx("읽은 횟수", "Revision"), r.revision || ""], [knowTx("등록 해시", "Registration hash"), r.digest]],
-        context: { entity_kind: "repository", service: s.name, repository: r.name, branch: r.branch || undefined },
-      }, trigger);
-    }
-
-    const repoQuery = {};
-    function renderRepositoryScreen(panelId) {
-      const parts = window.FdaiParts;
-      const host = document.querySelector(`.panel-view[data-panel-id="${panelId}"] [data-repo-screen]`);
-      if (!parts || !host) return;
-      const s = REPO_SCREENS[panelId];
-      const known = repositoryService(panelId);
-      if (!known) return host.replaceChildren(parts.card({ title: knowTx(`${s.name} 연결`, `${s.name} connection`), body: [knowPayload === null ? parts.loading(3) : parts.failure(null, knowRetry(panelId))] }));
-      if (!known.connected) return host.replaceChildren(repositoryGuide(panelId));
-      const latest = known.items.filter((r) => r.commit).length;
-      const input = mkEl("input", { type: "search", className: "cs-input", maxlength: "200", autocomplete: "off", spellcheck: "false", placeholder: knowTx("이름 검색", "Search by name"), "aria-label": knowTx(`${s.name} 저장소 검색`, `Search ${s.name} repositories`), "data-repo-search": panelId });
-      input.value = repoQuery[panelId] || "";
-      const list = mkEl("div");
-      const paint = () => {
-        const q = input.value.trim().toLowerCase();
-        const rows = known.items.filter((r) => !q || `${r.name} ${r.branch}`.toLowerCase().includes(q));
-        list.replaceChildren(parts.list(rows.map((r) => ({
-          badge: parts.badge(repoState(r).text, repoState(r).tone), title: r.name,
-          sub: [r.branch, r.commit ? knowTx(`커밋 ${r.commit.slice(0, 7)}`, `commit ${r.commit.slice(0, 7)}`) : ""].filter(Boolean).join(" · "),
-          onOpen: (node) => openRepository(r, node),
-        })), { empty: known.items.length ? knowTx("찾는 저장소가 없습니다", "Nothing matches") : knowTx("저장소 목록을 아직 받지 못했습니다", "The list has not arrived yet") }));
-      };
-      input.addEventListener("input", govDebounce(() => { repoQuery[panelId] = input.value; knowUrl(panelId, { q: input.value.trim() || null }); paint(); }, 220));
-      const wrap = mkEl("div", { className: "search-wrap" });
-      wrap.append(input);
-      const tools = mkEl("div", { className: "fp-toolbar" });
-      tools.append(wrap, parts.button({ label: knowTx("연결 상태 다시 확인", "Check again"), onClick: knowRetry(panelId) }), parts.button({ label: knowTx("연동 설정 열기", "Open integrations"), href: "/settings/integrations" }));
-      const pad = mkEl("div", { className: "fp-card-body" });
-      pad.append(tools);
-      paint();
-      host.replaceChildren(
-        parts.figures([
-          { label: knowTx(`연결된 ${s.unit[0]}`, `Connected ${s.unit[1]}`), value: known.count, unit: knowTx("개", "") },
-          { label: knowTx("커밋까지 읽은 곳", "Read up to a commit"), value: known.items.length ? latest : null, unit: knowTx("개", "") },
-          { label: knowTx("읽지 못한 곳", "Could not be read"), value: known.items.length ? known.items.filter((r) => repoState(r).bad).length : null, unit: knowTx("개", ""), alert: known.items.some((r) => repoState(r).bad) },
-          { label: knowTx("권한", "Access"), value: knowTx("읽기 전용", "Read only"), note: knowTx("저장소를 바꾸지 않습니다", "Repositories are never changed") },
-        ]),
-        parts.card({ title: knowTx(`${s.name} ${s.unit[0]}`, `${s.name} ${s.unit[1]}`), count: knowTx(`${known.count}개`, String(known.count)), link: { label: knowTx("지식 관리로 이동", "Go to knowledge"), href: "/governance/knowledge" }, body: [pad, list] }));
-      if (panelId === activeGovernancePanelId()) parts.drawer.syncLink();
-    }
-
-    /** Not connected: what it would bring, what works today, and the steps. */
-    function repositoryGuide(panelId) {
-      const parts = window.FdaiParts;
-      const s = REPO_SCREENS[panelId];
-      const body = mkEl("div", { className: "fp-card-body gk-guide" });
-      const steps = mkEl("ol", { className: "gk-steps" });
-      s.steps.forEach((step) => steps.append(mkEl("li", null, knowTx(...step))));
-      const tools = mkEl("div", { className: "fp-toolbar" });
-      tools.append(
-        parts.button({ label: knowTx("파일로 문서 올리기", "Add documents as files"), kind: "main", href: "/governance/documents" }),
-        parts.button({ label: knowTx("연동 설정 열기", "Open integrations"), href: "/settings/integrations" }),
-        parts.button({ label: knowTx("연결 상태 다시 확인", "Check again"), onClick: knowRetry(panelId) }),
-        parts.button({ label: knowTx("지식 관리로 이동", "Go to knowledge"), href: "/governance/knowledge" }));
-      body.append(
-        mkEl("p", null, knowTx(`${s.name}를 연결하면 ${s.brings[0]}을 읽어 AI 채팅의 근거로 씁니다. 읽기만 하고 바꾸지 않습니다.`, `Once ${s.name} is connected, this is read as evidence for the AI chat: ${s.brings[1].toLowerCase()}. It is read only.`)),
-        mkEl("p", { className: "gk-note" }, knowTx("이 버전에는 저장소를 연결하는 설정이 아직 없습니다. 지금은 문서 파일을 직접 올려 쓸 수 있습니다.", "This version has no setting to connect a repository yet. For now, add document files yourself.")),
-        mkEl("h4", null, knowTx("연결하면 이렇게 진행됩니다", "How connecting will work")), steps, tools);
-      const card = parts.card({ title: knowTx(`${s.name} 연결 안 됨`, `${s.name} is not connected`), body });
-      card.classList.add("gk-connector");
-      return card;
-    }
-
     /* ---- knowledge: sources and everything that can be searched ---- */
     function renderKnowledgeScreen() {
       const parts = window.FdaiParts;
       if (!parts || !document.getElementById("knowFigures")) return;
       const read = docsRead === true;
-      const users = DOCS.filter((d) => d.origin === "user");
+      const users = DOCS.filter((d) => d.origin === "user" && !d.fromRepo);
       const services = Object.keys(REPO_SCREENS).map((id) => ({ id, s: REPO_SCREENS[id], known: repositoryService(id) }));
       const joined = (read && DOCS.length ? 1 : 0) + services.filter((x) => x.known?.connected).length;
       const old = users.filter(docIsOld).length;
@@ -471,7 +354,7 @@
       else {
         sources.replaceChildren(parts.list([
           { badge: read && !DOCS.length ? on(false) : on(true), title: knowTx("운영 문서", "Operational documents"), sub: knowTx("기본 운영 규칙과 직접 올린 PDF, Word, PowerPoint, Markdown 문서", "Built-in rules and the PDF, Word, PowerPoint and Markdown files you add"), end: read ? knowUnit(DOCS.length) : "", href: "/governance/documents" },
-          ...services.map(({ id, s, known }) => ({ badge: on(known?.connected), title: s.name, sub: knowTx(...s.brings), end: known?.connected ? knowTx(`${known.count}개`, String(known.count)) : "", href: `/governance/${id}` })),
+          ...services.map(({ id, s, known }) => ({ badge: on(known?.connected), title: s.name, sub: knowTx("저장소의 운영 절차 문서", "Runbooks of a repository"), end: known?.connected ? knowTx(`${known.count}개`, String(known.count)) : "", href: `/governance/repositories?repo_service=${id}` })),
         ]));
       }
       const select = document.getElementById("govKnowledgeSrcFilter");
@@ -514,6 +397,6 @@
     document.addEventListener("DOMContentLoaded", () => {
       renderDocsTable();
       renderKnowledgeScreen();
-      Object.keys(REPO_SCREENS).forEach(renderRepositoryScreen);
-      ["knowledge", "documents", ...Object.keys(REPO_SCREENS)].forEach((id) => window.FdaiParts.drawer.onLink(id, openGovernanceDocumentLink));
+      renderRepositoryScreen();
+      ["knowledge", "documents", "repositories"].forEach((id) => window.FdaiParts.drawer.onLink(id, openGovernanceDocumentLink));
     });

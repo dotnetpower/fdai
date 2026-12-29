@@ -36,6 +36,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "background-tasks"
         | "change-requests"
         | "change-calendar" => format!("/operations/{panel_id}"),
+        "github" | "gitlab" | "azure-devops" => format!("/governance/repositories?repo_service={panel_id}"),
         "scheduled-continuations" => "/operations/workflow-apps".to_string(),
         "provision" => "/settings/provision".to_string(),
         "onboarding" => "/settings/scope".to_string(),
@@ -54,9 +55,7 @@ pub fn canonical_panel_path(panel_id: &str) -> String {
         | "workflow-builder"
         | "automation-blueprints"
         | "knowledge"
-        | "github"
-        | "gitlab"
-        | "azure-devops"
+        | "repositories"
         | "documents" => format!("/governance/{panel_id}"),
         "audit" | "trace" | "rca" | "browser-evidence" | "conversation-search" | "reports" => {
             format!("/evidence/{panel_id}")

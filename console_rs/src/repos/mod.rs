@@ -19,6 +19,7 @@ pub(crate) mod recorded_changes;
 mod private_aks_commands;
 mod direct_change;
 pub mod private_aks_executor;
+pub mod repository_documents;
 pub mod service_health;
 pub mod settings;
 #[cfg(test)]

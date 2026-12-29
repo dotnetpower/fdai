@@ -334,7 +334,7 @@
           isCurrent ? docT("지금 버전", "Current") : docT("이전 버전", "Older")
         ));
         top.appendChild(left);
-        if (!isCurrent && doc.origin === "user") {
+        if (!isCurrent && doc.origin === "user" && !doc.fromRepo) {
           const revBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-action-surface": "modal", "data-action-risk": "write" }, docT("이 버전으로 되돌리기", "Restore this version"));
           revBtn.addEventListener("click", () => {
             docShowInlineConfirm(
@@ -1268,7 +1268,7 @@
       const distillBtn = document.getElementById("docPrevDistillBtn");
       const deleteBtn = document.getElementById("docPrevDeleteBtn");
       const isUser = Boolean(doc && doc.origin === "user");
-      if (editBtn) editBtn.textContent = isUser ? docT("고치기", "Edit") : docT("복제해 편집", "Copy and edit");
+      if (editBtn) editBtn.textContent = isUser && !doc.fromRepo ? docT("고치기", "Edit") : docT("복제해 편집", "Copy and edit");
       if (toggleBtn) {
         toggleBtn.hidden = !isUser;
         if (isUser) {
@@ -1277,7 +1277,7 @@
       }
       if (distillBtn) distillBtn.hidden = !isUser;
       if (deleteBtn) {
-        deleteBtn.hidden = !isUser;
+        deleteBtn.hidden = !isUser || doc.fromRepo; // the repository would bring it back
         deleteBtn.textContent = docT("영구 삭제", "Delete for good");
       }
 
@@ -1374,7 +1374,7 @@
     document.getElementById("docPrevEditBtn")?.addEventListener("click", () => {
       const doc = DOCS.find((d) => d.id === selectedDocId);
       if (!doc) return;
-      openDocEditor(doc, { fork: doc.origin !== "user" });
+      openDocEditor(doc, { fork: doc.origin !== "user" || doc.fromRepo });
     });
 
     document.getElementById("docPrevToggleActiveBtn")?.addEventListener("click", () => {

@@ -497,7 +497,7 @@
       onboarding: "/settings/scope",
       provision: "/settings/provision",
       "llm-cost": "/overview/llm-cost",
-      github: "/governance/github",
+      repositories: "/governance/repositories",
       ontology: "/governance/ontology",
       audit: "/evidence/audit",
       "trust-routing": "/governance/trust-routing",
@@ -796,7 +796,7 @@
         return [{ href: buildCrossPanelUrl("llm-cost", null), label: "AI 비용 · 토큰 사용량 →" }];
       }
       if (panelId === "settings-integrations") {
-        return [{ href: buildCrossPanelUrl("github", null), label: "외부 저장소 · GitHub 연동 →" }];
+        return [{ href: buildCrossPanelUrl("repositories", null), label: "코드 저장소 연결 →" }];
       }
       if (panelId === "settings-memory") {
         return [{ href: buildCrossPanelUrl("ontology", null), label: "온톨로지 · 범위 탐색기 →" }];

@@ -114,7 +114,7 @@ var PURE_RUST_INV_RAW = [
   ["blast-radius.html", "c", 115, "Panel(blast-radius)", 1, "/governance/blast-radius", "templates", "console_rs/templates/governance/panels/blast-radius.html"],
   ["change-policies.html", "a", 36, "Panel(change-policies)", 1, "/governance/change-policies", "templates", "console_rs/templates/governance/panels/change-policies.html"],
   ["documents.html", "a", 89, "Panel(documents)", 1, "/governance/documents", "templates", "console_rs/templates/governance/panels/documents.html"],
-  ["github.html", "a", 94, "Panel(github)", 1, "/governance/github", "templates", "console_rs/templates/governance/panels/github.html"],
+  ["repositories.html", "a", 94, "Panel(repositories)", 1, "/governance/repositories", "templates", "console_rs/templates/governance/panels/repositories.html"],
   ["knowledge.html", "a", 101, "Panel(knowledge)", 1, "/governance/knowledge", "templates", "console_rs/templates/governance/panels/knowledge.html"],
   ["ontology.html", "w", 492, "Panel(ontology)", 1, "/governance/ontology", "webgl", "console_rs/templates/governance/panels/ontology.html"],
   ["promotion-gates.html", "a", 108, "Panel(promotion-gates)", 1, "/governance/promotion-gates", "templates", "console_rs/templates/governance/panels/promotion-gates.html"],

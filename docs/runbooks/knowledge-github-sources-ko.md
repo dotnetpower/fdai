@@ -1,9 +1,39 @@
 ---
 translation_of: knowledge-github-sources.md
-translation_source_sha: 660bef618709b6f4ade8a5443e5e81c537ebf552
-translation_revised: 2026-10-14
+translation_source_sha: d25114945225120f29d29d69426e1c19b5fd8d51
+translation_revised: 2026-12-29
 ---
 # GitHub 지식 소스 연결
+
+FDAI가 저장소를 읽는 방법은 두 가지입니다. 기록을 따로 보관하며 서로 바꾸지 않습니다.
+
+| 방법 | 위치 | 얻는 것 |
+|------|------|---------|
+| AI 채팅에서 쓸 문서 읽기 | 운영 콘솔의 거버넌스 > 코드 저장소 | GitHub, GitLab, Azure DevOps 저장소의 Markdown 문서. AI 채팅에서 검색됩니다 |
+| 검증된 소스 기록 | 지식 > GitHub | GitHub 저장소 하나의 정확한 커밋과 README 다이제스트. 검색되지 않습니다 |
+
+## AI 채팅에서 쓸 문서 읽기
+
+1. 비공개 저장소라면 관리자가 먼저 설정 > 실행 환경에 읽기 전용 토큰을 저장합니다.
+   토큰은 비밀 값으로 보관하며 다시 표시하지 않습니다. 공개 저장소에는 토큰이 필요 없습니다.
+2. 거버넌스 > 코드 저장소에서 **저장소 연결**을 선택합니다. Owner만 할 수 있습니다.
+   이름이나 브라우저 주소를 넣고, 필요하면 폴더와 브랜치를 지정합니다.
+3. FDAI는 저장소를 먼저 읽어 보고, 읽힐 때만 연결합니다. 이후 6시간마다 다시 읽습니다.
+   저장소 상세의 **지금 다시 읽기**를 누르면 바로 읽습니다.
+
+저장소마다 256KB 이하의 Markdown 문서를 최대 40건 읽고, 저장소는 최대 12개까지 연결합니다.
+읽기만 하고 저장소에 쓰지 않으며 코드 보안 스캔을 시작하지 않습니다. 가져온 문서는 콘솔에서
+바꿀 수 없으므로 저장소에서 고치세요. 다음 읽기가 실패하면 마지막으로 읽은 문서를 계속 쓰고
+화면에 이유를 표시합니다. 연결을 해제하면 문서가 AI 채팅의 근거에서 빠집니다.
+
+회사 전용 GitHub나 GitLab 서버는 `FDAI_REPOSITORY_GITHUB_API` 또는
+`FDAI_REPOSITORY_GITLAB_API`에 https API 주소를 설정합니다. 토큰 이름은
+`FDAI_REPOSITORY_GITHUB_TOKEN`, `FDAI_REPOSITORY_GITLAB_TOKEN`,
+`FDAI_REPOSITORY_AZURE_DEVOPS_TOKEN`입니다.
+
+아래 내용은 지식 > GitHub의 검증된 소스에 대한 설명입니다.
+
+## 검증된 소스 기록
 
 지식 > GitHub에서 GitHub 저장소 하나를 검증된 읽기 전용 지식 소스로 연결할 수 있습니다.
 연결은 코드 보안 스캔, 저장소 쓰기, 검색 가능한 문서 수집을 승인하지 않습니다.
@@ -42,7 +72,7 @@ IAM 조회가 실패하거나 사용자 신원이 일치하지 않으면 연결 
 - **비공개 접근:** 배포 GitHub App 참조를 선택합니다. 기존
   `FDAI_GITHUB_APP_CLIENT_ID`, `FDAI_GITHUB_APP_INSTALLATION_ID`,
   `FDAI_GITHUB_APP_PRIVATE_KEY`를 배포에서 관리하는 비밀 주입으로 구성합니다.
-  Console에 키나 토큰을 입력하지 마세요. 토큰 공급자는 저장소 하나에 대해
+  Console에 이 키를 입력하지 마세요. 토큰 공급자는 저장소 하나에 대해
   `contents: read`와 `metadata: read`만 요청합니다. 호환용 `FDAI_GITOPS_TOKEN`은
   이 연결에서 허용되지 않습니다.
 - **공급자 주소:** 어댑터는 `FDAI_GITOPS_API_BASE`를 사용하며, 없으면 기본 GitHub API를

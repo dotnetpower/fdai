@@ -261,7 +261,7 @@
         return;
       }
 
-      if (["knowledge", "documents", "github", "gitlab", "azure-devops"].includes(panelId)) {
+      if (["knowledge", "documents", "repositories"].includes(panelId)) {
         clearKnowledgeScreen(panelId, isNotMeasured);
         return;
       }
@@ -830,7 +830,7 @@
           else if (panelId === "automation-blueprints") {
             if (typeof hydrateLiveBlueprints === "function") hydrateLiveBlueprints(payload);
           }
-          else if (panelId === "knowledge" || panelId === "github" || panelId === "gitlab" || panelId === "azure-devops") {
+          else if (panelId === "knowledge" || panelId === "repositories") {
             hydrateLiveKnowledge(payload);
           }
           else if (panelId === "documents") hydrateLiveDocuments(payload);
