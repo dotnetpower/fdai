@@ -170,7 +170,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle, days: Option<u16>) -> Value 
 
     let mut heatmap_rows: Vec<Value> = Vec::with_capacity(7);
     for r_idx in 0..7 {
-        let mut cols: Vec<Value> = Vec::with_capacity(12);
+        let mut cols: Vec<Value> = Vec::with_capacity(10);
         for c_idx in 0..10 {
             let tot = grid_totals[r_idx][c_idx];
             let inc = grid_incomplete[r_idx][c_idx];
@@ -191,9 +191,6 @@ pub async fn fetch_forecast_learning(db: &DbHandle, days: Option<u16>) -> Value 
                 "incomplete": inc
             }));
         }
-        // +1h, +2h horizon cells
-        cols.push(json!({ "level": 5_u8, "total": Value::Null, "incomplete": Value::Null }));
-        cols.push(json!({ "level": 5_u8, "total": Value::Null, "incomplete": Value::Null }));
         heatmap_rows.push(Value::Array(cols));
     }
 

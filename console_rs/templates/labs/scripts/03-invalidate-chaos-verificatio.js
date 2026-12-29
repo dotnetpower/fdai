@@ -479,26 +479,22 @@
     }
 
     const HM_DAYS = ["월", "화", "수", "목", "금", "토", "일"];
-    const HM_HOURS = ["00h", "02h", "04h", "06h", "08h", "10h", "12h", "14h", "16h", "18h+", "+1h", "+2h"];
-    const HM_CLASS = { 0: "hm-0", 1: "hm-1", 2: "hm-2", 3: "hm-3", 4: "hm-4", 5: "hm-fc", 6: "sl-hm-unmeasured" };
-    const HM_TONE = { 0: "live", 1: "live", 2: "live", 3: "sre", 4: "sec", 5: "sre", 6: "neutral" };
+    const HM_HOURS = ["00h", "02h", "04h", "06h", "08h", "10h", "12h", "14h", "16h", "18h+"];
+    const HM_CLASS = { 0: "hm-0", 1: "hm-1", 2: "hm-2", 3: "hm-3", 4: "hm-4", 6: "sl-hm-unmeasured" };
+    const HM_TONE = { 0: "live", 1: "live", 2: "live", 3: "sre", 4: "sec", 6: "neutral" };
     const hmGrid = document.getElementById("slForecastHeatmap");
     const hmOut = document.getElementById("slHmReadout");
 
     function buildEmptyLiveHeatmapMatrix() {
-      return HM_DAYS.map(() => HM_HOURS.map((_, cIdx) => (
-        cIdx >= 10
-          ? { level: 5, total: null, incomplete: null }
-          : { level: 6, total: 0, incomplete: 0 }
-      )));
+      return HM_DAYS.map(() => HM_HOURS.map(() => ({ level: 6, total: 0, incomplete: 0 })));
     }
 
-    /** "월요일 02~04시" for a two-hour cell, "월요일 예측 구간 (+1h)" for a future one. */
+    /** "월요일 02~04시" for a two-hour cell. */
     function heatmapSlotName(cell) {
       const day = HM_DAYS[Number(cell.getAttribute("data-hm-row") || "0")] || "";
       const hour = HM_HOURS[Number(cell.getAttribute("data-hm-col") || "0")] || "";
       const m = hour.match(/^(\d{2})h(\+?)$/);
-      if (!m) return `${day}요일 예측 자리 (${hour})`;
+      if (!m) return `${day}요일 ${hour}`;
       const end = m[2] ? 24 : Number(m[1]) + 2;
       return `${day}요일 ${m[1]}~${String(end).padStart(2, "0")}시`;
     }
@@ -507,9 +503,6 @@
       const info = cell.fdaiHeatCell || {};
       const title = heatmapSlotName(cell);
       const meta = "실험 · 저장된 관측 기록 (KST)";
-      if (info.level === 5) {
-        return { title, meta, badge: "기록 없음", summary: "앞으로의 관측을 예측해 보여 줄 자리입니다. 예측하는 기능이 아직 없어 늘 비어 있습니다.", rows: [["예측 값", "", "예측 기능이 아직 없습니다."]], next: "지금 할 일은 없습니다." };
-      }
       if (info.level === 6 || !info.total) {
         return { title, meta, badge: "기록 없음", summary: "고른 기간에 이 시간대의 관측 기록이 없습니다.", rows: [["관측 건수", "", "수집기가 이 시간에 기록하지 않았습니다."]], next: "이 시간대에 수집기가 실행됐는지 확인하세요." };
       }
@@ -627,10 +620,7 @@
           const slotLabel = `${day} ${hr}`;
           let cellBody = "기록 없음";
           let cellVal = "기록 없음";
-          if (lvl === 5) {
-            cellVal = "예측 자리";
-            cellBody = "예측 기능이 아직 없습니다.";
-          } else if (lvl !== 6 && isObj && rawCell.total) {
+          if (lvl !== 6 && isObj && rawCell.total) {
             cellVal = `${labFormatNumber(rawCell.total, 0)}건`;
             cellBody = rawCell.incomplete ? `이 중 ${labFormatNumber(rawCell.incomplete, 0)}건은 수집 시점만 비교` : "모두 빠짐없이 확인";
           }

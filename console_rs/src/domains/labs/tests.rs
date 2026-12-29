@@ -655,7 +655,7 @@ fn labs_template_wave2_cognitive_diet_and_heatmap_delegation_contract() {
         "table status cells must use makeInlineStatusSpan"
     );
 
-    // R012: 84-cell forecast heatmap uses delegated role="gridcell" (.sl-hm-cell), never 84 <button>s.
+    // R012: 70-cell forecast heatmap uses delegated role="gridcell" (.sl-hm-cell), never 70 <button>s.
     assert!(
         !TEMPLATE.contains("sl-hm-btn"),
         "forecast heatmap must not use per-cell .sl-hm-btn buttons"
@@ -680,7 +680,6 @@ fn labs_template_wave2_cognitive_diet_and_heatmap_delegation_contract() {
         "id=\"slTwinMoreBar\"",
         "id=\"slConvMoreBar\"",
         "id=\"slAbMoreBar\"",
-        "예측 +1~2h",
         "변경 사전 검증 · 적용 전/후 정책 비교",
         "기준 정책 (A)",
         "후보 정책 (B)",
@@ -851,7 +850,6 @@ fn labs_template_wave7_charts_heatmap_tokens_and_colorblind_contract() {
         "이상적 기준선",
         "class=\"sl-topo-step-num\"",
         ".sl-hm-cell.hm-0",
-        ".sl-hm-cell.hm-fc",
         "corner.textContent = \"KST\";",
         ".sl-token-track.is-deterministic",
         "규칙 처리 (0 토큰)",

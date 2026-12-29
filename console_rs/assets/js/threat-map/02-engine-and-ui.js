@@ -334,7 +334,7 @@
       case "egress":
         return {
           summary: tUi(q + "에서 '" + k.dest + "' 주소로 나가는 통신이 평소와 달라 탐지됐습니다.", "Traffic from " + q + " to '" + k.dest + "' differed from the usual pattern."),
-          facts: [[tUi("통신한 주소", "Address contacted"), k.dest]].concat(k.bytes ? [[tUi("보낸 데이터", "Data sent"), Number(k.bytes).toLocaleString("en-US") + tUi("바이트", " bytes")]] : []),
+          facts: [[tUi("통신한 주소", "Address contacted"), k.dest]].concat(k.bytes ? [[tUi("보낸 데이터", "Data sent"), k.bytes === "0" ? tUi("이 로그에는 전송량이 없음", "The log has no size") : Number(k.bytes).toLocaleString("en-US") + tUi("바이트", " bytes")]] : []),
           next: tUi("이 서버가 써야 하는 주소인지 확인하고, 아니라면 방화벽에서 막으세요.", "Check whether this server needs the address. If not, block it in the firewall.")
         };
       case "logDelete":

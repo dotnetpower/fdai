@@ -848,10 +848,6 @@
        ===================================================================== */
     let lastLabsSummaryData = null;
 
-    document.getElementById("slLabsFocusModeBtn")?.addEventListener("click", (ev) => {
-      labToggleFocusMode(ev.currentTarget);
-    });
-
     document.getElementById("slLabsCopyMdBtn")?.addEventListener("click", (ev) => {
       const cards = Array.from(document.querySelectorAll("#slLauncherGrid .sl-launcher-card[data-sl-nav]"));
       const lines = [
