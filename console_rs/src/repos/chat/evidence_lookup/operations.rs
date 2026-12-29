@@ -328,8 +328,13 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         format!("what FDAI did{} | {}", if lookup.actor.is_empty() { String::new() } else { format!(", actor {}", lookup.actor) }, period_text(lookup)),
     );
     // The screens name one record as `#145711` and one course of events by its trace number.
+    // A screen cuts a long trace number and ends it with `…`.
+    let cut: String = lookup.names.iter().filter_map(|n| n.strip_suffix('…').or_else(|| n.strip_suffix("...")))
+        .filter(|n| n.chars().count() >= 8)
+        .map(|n| format!(" OR starts_with(lower(correlation_id), lower({}))", pg_quote_literal(n)))
+        .collect();
     let exact = format!(
-        "(seq IN ({}) OR lower(correlation_id) IN ({list}) OR lower(entry->>'correlation_id') IN ({list}))",
+        "(seq IN ({}) OR lower(correlation_id) IN ({list}) OR lower(entry->>'correlation_id') IN ({list}){cut})",
         lookup.names.iter().filter_map(|n| n.trim_start_matches('#').parse::<i64>().ok()).chain([-1]).map(|n| n.to_string()).collect::<Vec<_>>().join(", "),
         list = sql_list(&lookup.names),
     );

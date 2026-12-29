@@ -62,8 +62,20 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
     }
     if !lookup.names.is_empty() {
         let (names, note) = name_condition(db, lookup, &format!("state_kv a WHERE {condition}"), "a.value::text").await;
-        condition.push_str(&format!(" AND {names}"));
-        result.lines.extend(note);
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        let none = !lookup.kinds.is_empty()
+            && db.query_single_readonly(&format!("SELECT EXISTS (SELECT 1 FROM state_kv a WHERE {condition} AND {names})")).await
+                .is_ok_and(|r| r.rows.first().is_some_and(|row| cell_str(row, 0).starts_with('f')));
+        if none {
+            // Each screen words a kind in its own way, so the name of the kind is no target.
+            result.lines.push(format!(
+                "No alert of this kind has the text {}. What follows is every alert of the kind. When that text is a name of the kind itself, these are the alerts that are meant. When it names a target, say that this target has none.",
+                lookup.names.join(", ")
+            ));
+        } else {
+            condition.push_str(&format!(" AND {names}"));
+            result.lines.extend(note);
+        }
     }
     // The open ones come first: they are what a person still has to look at.
     // fdai-ignore: fdai.rust.sql-format-string reason=every inserted value is a quoted literal or constant text
@@ -176,15 +188,15 @@ mod tests {
         };
         let read = run_evidence_lookups(
             &db,
-            &[ask("alert", &[], &["mass_delete"], ""), ask("alert", &["vm-5"], &[], ""), ask("alert", &[], &[], "person-0"),
-                ask("audit", &["#145"], &[], ""), ask("audit", &["signal-1"], &[], "")],
+            &[ask("alert", &[], &["mass_delete"], ""), ask("alert", &["vm-5"], &[], ""), ask("alert", &["many deletions"], &["mass_delete"], ""), ask("alert", &[], &[], "person-0"),
+                ask("audit", &["#145"], &[], ""), ask("audit", &["signal-1"], &[], ""), ask("audit", &["signal-2…"], &[], "")],
         )
         .await;
-        assert_eq!(read.iter().map(|r| r.total).collect::<Vec<_>>(), [Some(3), Some(1), Some(2), Some(1), Some(1)], "{read:?}");
+        assert_eq!(read.iter().map(|r| r.total).collect::<Vec<_>>(), [Some(3), Some(1), Some(3), Some(2), Some(1), Some(1), Some(1)], "{read:?}");
         assert!(read[0].lines.iter().any(|l| l.contains("2 open, 1 closed")), "{:?}", read[0].lines);
         assert!(read[0].lines.iter().any(|l| l.contains("person-1 2")), "{:?}", read[0].lines);
         assert!(read[0].lines.iter().any(|l| l.contains("rg-3 1")), "{:?}", read[0].lines);
-        assert!(read[3].lines.iter().any(|l| l.contains("signal-1") && l.contains("cpu 93")), "{:?}", read[3].lines);
+        assert!(read[4].lines.iter().any(|l| l.contains("signal-1") && l.contains("cpu 93")), "{:?}", read[4].lines);
         drop(db);
         graph.remove().await;
     }
