@@ -3498,7 +3498,7 @@ for _i in "${!T_COMP[@]}"; do
   if ! FDAI_AZ_ERR_FILE="$_set_err" set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img" "${_new_env[@]}"; then
     print_refused_pull "$(<"$_set_err")"
     # The Azure CLI writes a progress bar with carriage returns to the same stream.
-    tr '\r' '\n' < "$_set_err" | sed -nE 's/[[:space:]]+$//; /^(ERROR|[A-Z][A-Za-z ]+\()/p' | tail -n 5 | cut -c1-900 >&2
+    tr '\r' '\n' < "$_set_err" | grep -oE '(ERROR|Error|Bad Request).*' | tail -n 5 | cut -c1-900 >&2 || true
     echo "ERROR: failed to update ${T_KIND[$_i]} '${app}'." >&2
     rollback_updated_components
     exit 1

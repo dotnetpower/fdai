@@ -307,7 +307,7 @@ case "$*" in
     if [[ "${MOCK_REFUSE_APP:-}" == "$app" ]]; then
       touch "$STATE_DIR/refused_${app}"
       [[ -n "${MOCK_REFUSE_ERROR:-}" ]] || exit 0
-      printf '| Running ..\r                \rERROR: %s\n' "${MOCK_REFUSE_ERROR}" >&2
+      printf '| Running ..\r                \r\033[KERROR: %s\n' "${MOCK_REFUSE_ERROR}" >&2
       exit 1
     fi
     if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then
