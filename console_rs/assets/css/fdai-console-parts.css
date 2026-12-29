@@ -247,3 +247,6 @@ button.fp-item-btn { display: block; width: 100%; border: 0; background: none; f
 .fp-copy-text { margin: 0 0 8px; padding: 10px 12px; border-radius: 6px; background: var(--cs-shade); color: var(--cs-text); font-size: var(--fp-text-meta); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* </fdai-parts> */
+
+/* Subscription and resource group under the item that a drawer is about. */
+.fp-place { margin-top: 8px; }

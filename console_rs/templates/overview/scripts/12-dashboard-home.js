@@ -96,6 +96,12 @@
         return [...found.values()];
       }
 
+      /** The resources of one urgent rule, without the exempted ones. The list can be shorter than the count. */
+      function ovRuleHits(index, rule, exemptions) {
+        const free = new Set((exemptions || []).filter((e) => e.status === "active" && e.rule_id === rule.id).map((e) => String(e.target_node_id || "").toLowerCase()));
+        return (index?.hits?.[rule.id] || []).filter((h) => h?.id && !free.has(String(h.id).toLowerCase()));
+      }
+
       const OV_WORK_FIRST = { watch: 4, incident: 3, approval: 2, alert: 2, rule: 1, recommend: 2 };
       const OV_WORK_PAGE = 8;
 
@@ -272,6 +278,8 @@
           watch: ok(watch) ? watch.value : false,
           recommended: ok(recommended) ? recommended.value.actions || [] : false,
           rules: ok(index) && ok(cves) ? ovUrgentRules(index.value, cves.value.cves, ok(exempt) ? exempt.value.exemptions : [], { PROBLEM, REPORTED }) : false,
+          ruleIndex: ok(index) ? index.value : null,
+          ruleExemptions: ok(exempt) ? exempt.value.exemptions || [] : [],
         });
         if (liveDashData) renderDashboardTodo(liveDashData);
       }
@@ -371,6 +379,7 @@
 
       const ovAlertRow = (a) => ({
         name: ovAlertPlace(a) || ovTx("대상 기록 없음", "No target recorded"),
+        ref: a.resource,
         sub: a.detected_at ? new Date(a.detected_at).toLocaleString(ovTx("ko-KR", "en-US"), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, ...ovZone() }) : "",
         href: `/operations/alert-quality?item=${encodeURIComponent(a.alert_id)}`,
       });
@@ -419,7 +428,7 @@
           sections: work.parts.map(([name, items]) => ({
             title: name,
             count: ovAmount(items.length, "request"),
-            list: items.map((i) => ({ name: ovLeaf(i.target_resource_ref), href: `/operations/hil-queue?item=${encodeURIComponent(i.approval_id)}` })),
+            list: items.map((i) => ({ name: ovLeaf(i.target_resource_ref), ref: i.target_resource_ref, href: `/operations/hil-queue?item=${encodeURIComponent(i.approval_id)}` })),
           })),
           next: { steps: [ovTx("대상을 열어 바뀌는 내용과 되돌리는 방법을 본 뒤 승인하거나 거절하세요.", "Open a target, read what changes and how to undo it, then approve or reject.")], links: [{ label: ovTx("승인 요청 화면 열기", "Open the approval screen"), href: "/operations/hil-queue" }] },
           context: { source_domain: "overview", source_panel: "dashboard", entity_kind: "metric", raw_reason: `pending_approvals:${n}` },
@@ -428,11 +437,16 @@
 
       function openRuleWork(work, trigger) {
         const { rule } = work;
+        const hits = ovRuleHits(ovWork.ruleIndex, rule, ovWork.ruleExemptions);
+        const list = hits.slice(0, OV_RECOMMEND_ROWS).map((h) => ({ name: window.fdaiSubscriptionName?.(h.group ? "" : h.id) || h.name, ref: h.id }));
+        const rest = rule.n - list.length;
+        if (list.length && rest > 0) list.push({ name: ovTx(`나머지 ${rest.toLocaleString()}곳은 규칙 화면에서 보기`, `See the other ${rest.toLocaleString()} on the rules screen`), href: `/governance/rules?tab=todo&item=${encodeURIComponent(rule.id)}` });
         return window.FdaiParts.drawer.open({
           title: work.title,
           badge: { text: ovTx("긴급", "Critical"), tone: "critical" },
           meta: ovTx("규칙 위반", "Rule violation"),
           summary: work.place,
+          sections: list.length ? [{ title: ovTx("문제가 있는 곳", "Where it is"), list }] : [],
           next: {
             steps: [ovSay(rule.todo)].filter(Boolean),
             links: [{ label: ovTx("대상과 해결 방법 보기", "See the targets and how to fix it"), href: `/governance/rules?tab=todo&item=${encodeURIComponent(rule.id)}` }],
@@ -506,7 +520,7 @@
           sections: [...group.rules].map(([id, targets]) => {
             const problem = ovRuleProblem(id);
             const rest = targets.length - OV_RECOMMEND_ROWS;
-            const list = targets.slice(0, OV_RECOMMEND_ROWS).map((a) => ({ name: ovActionTarget(a), href: link(id) }));
+            const list = targets.slice(0, OV_RECOMMEND_ROWS).map((a) => ({ name: ovActionTarget(a), ref: a.resource_ref, href: link(id) }));
             if (rest > 0) list.push({ name: ovTx(`나머지 ${rest.toLocaleString()}곳은 규칙 화면에서 보기`, `See the other ${rest.toLocaleString()} on the rules screen`), href: link(id) });
             return { title: problem?.title || name, count: ovAmount(targets.length, "resource"), text: problem ? `${problem.why}. ${problem.todo}.`.replace(/\.\.$/, ".") : "", list };
           }),

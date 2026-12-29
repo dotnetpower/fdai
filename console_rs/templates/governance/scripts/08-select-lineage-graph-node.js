@@ -734,6 +734,7 @@
       setGovInspectorSummary(archAside, direct ? govArchSummaryKo({ links: others.length, names: linkedNames }) : "연결된 리소스를 읽지 못했습니다. 화면을 새로고침해 주세요.");
       setField("[data-ginsp-type]", rtypeKo);
       setField("[data-ginsp-status]", loc === "global" ? "지역 구분 없음" : loc);
+      setGovInspectorSubscription(archAside || inspScope, node.id);
       setField("[data-ginsp-lineage]", /^(?:scope-|[0-9a-f]{8}-)/i.test(rg) || rg === "-" ? "기록 없음" : rg);
       setField("#archInspLinkCount", direct ? `${others.length}개` : "읽지 못함");
       const archNoteCard = (inspScope.querySelector("[data-ginsp-note]") || panel.querySelector("[data-ginsp-note]"))?.closest(".insp-card");

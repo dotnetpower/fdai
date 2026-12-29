@@ -143,7 +143,7 @@
           .sort(([a], [b]) => rank(a) - rank(b))
           .map(([k, v]) => `${k}=${v}`);
       }
-      const ovResSub = (r) => (r.subscription_id ? ovHumanize.shortSub(`sub-${String(r.subscription_id).slice(0, 8)}`) : "");
+      const ovResSub = (r) => (r.subscription_id ? window.FdaiParts?.where.nameOf(r.subscription_id) || ovHumanize.shortSub(`sub-${String(r.subscription_id).slice(0, 8)}`) : "");
       const ovResGroup = (r) => {
         const m = String(r.id || "").match(/\/resource-?groups?\/([^/]+)/i);
         return m || !/^(구독 최상위|기본 그룹)$/.test(r.rg || "") ? r.rg || (m && m[1]) || "" : "";

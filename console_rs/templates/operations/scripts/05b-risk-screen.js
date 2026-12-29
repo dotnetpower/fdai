@@ -302,6 +302,9 @@
       ].filter(Boolean)).childNodes);
     }
 
+    // The row holds the clock only, which says nothing about yesterday.
+    const vrWhen = (it) => opsWhen(it.timeMs, it.time);
+
     function vrItemView(it) {
       const parts = window.FdaiParts;
       const reading = it.finding ? opsReadCodeFinding(it.finding) : null;
@@ -329,14 +332,14 @@
           it.finding?.pkg ? [opsTx("고친 버전", "Fixed version"), it.finding.fixed, opsTx("고친 버전이 아직 알려지지 않았습니다", "No fixed version is known yet")] : null,
           [opsTx("찾은 곳", "Found by"), checks.get("탐지 출처")],
           [opsTx("확인 수준", "Confidence"), checks.get("확인 수준") || it.confLabel],
-          [opsTx("확인 시각", "Checked"), it.time],
+          [opsTx("확인 시각", "Checked"), vrWhen(it)],
         ].filter(Boolean),
         sections: [
           !reading && it.hops?.length ? { title: opsTx("연결된 리소스", "Linked resources"), list: it.hops.map((h) => ({ name: h })) } : null,
           same.length ? {
             title: opsTx("같은 문제가 있는 다른 곳", "Same problem elsewhere"),
             count: opsTx(`${same.length.toLocaleString()}곳`, same.length.toLocaleString()),
-            list: same.map((x) => ({ name: x.finding ? x.humanTitle : x.resource, icon: x.icon, sub: x.finding ? x.resource : x.expLabel, onOpen: () => openVulnRiskItem(x, true) })),
+            list: same.map((x) => ({ name: x.finding ? x.humanTitle : x.resource, icon: x.icon, sub: x.finding ? x.resource : x.expLabel, ref: x.rawTargetId, onOpen: () => openVulnRiskItem(x, true) })),
           } : null,
           opsDrawerTools({
             id: it.id, tier: it.tier, tier_label: it.tierLabel, title, resource: it.resource, exposure: it.exposure, confidence: it.conf,
@@ -386,12 +389,12 @@
           first.finding?.repo ? [opsTx("저장소", "Repository"), first.finding.repo] : null,
           fixed.length ? [opsTx("고친 버전", "Fixed version"), fixed.slice(0, 3).join(", ")] : null,
           [opsTx("확인 수준", "Confidence"), first.confLabel],
-          [opsTx("최근 확인", "Last checked"), group.items.reduce((a, b) => ((b.timeMs || 0) > (a.timeMs || 0) ? b : a)).time],
+          [opsTx("최근 확인", "Last checked"), vrWhen(group.items.reduce((a, b) => ((b.timeMs || 0) > (a.timeMs || 0) ? b : a)))],
         ].filter(Boolean),
         sections: [{
           title: reading ? opsTx("찾은 항목", "Findings") : opsTx("문제가 있는 곳", "Where it is"),
           count: opsTx(`${n.toLocaleString()}건`, n.toLocaleString()),
-          list: group.items.map((x) => ({ name: x.finding ? x.humanTitle : x.resource, icon: x.icon, sub: x.finding ? x.resource : [x.typeLabel ? opsTx(x.typeLabel, opsEnOf(x.typeLabel)) : "", x.expLabel].filter(Boolean).join(" · "), onOpen: () => openVulnRiskItem(x, true) })),
+          list: group.items.map((x) => ({ name: x.finding ? x.humanTitle : x.resource, icon: x.icon, sub: x.finding ? x.resource : [x.typeLabel ? opsTx(x.typeLabel, opsEnOf(x.typeLabel)) : "", x.expLabel].filter(Boolean).join(" · "), ref: x.rawTargetId, onOpen: () => openVulnRiskItem(x, true) })),
         }, opsDrawerTools({
           title: group.name, tier: first.tier, tier_label: first.tierLabel, count: n,
           items: group.items.map((x) => ({ id: x.id, title: x.humanTitle || x.title, resource: x.resource, exposure: x.exposure, confidence: x.conf })),

@@ -6,6 +6,7 @@
 //! - `/api/v1/overview/dashboard`
 //! - `/api/v1/overview/resources`
 //! - `/api/v1/overview/outcomes`
+//! - `/api/v1/overview/subscriptions`
 //! - `/api/v1/overview/control-assurance`
 //! - `/api/v1/overview/verticals`
 //! - `/api/v1/overview/cost-governance`

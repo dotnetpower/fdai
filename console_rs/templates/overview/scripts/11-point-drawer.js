@@ -84,7 +84,7 @@
           const ref = String(raw || "").match(refs.includes(raw) ? /scope-[0-9a-f]+(?:\/[^|:]+)?/i : /scope-[0-9a-f]+(?:\/[^\s|:]+)?/i)?.[0].trim();
           if (!ref) continue;
           const parts = ref.split("/");
-          if (parts.length === 1) return { ref, name: "Azure 구독 전체", type: "subscription", group: "" };
+          if (parts.length === 1) return { ref, name: ovWholeSubscriptionKo(ref), type: "subscription", group: "" };
           const at = parts.indexOf("providers");
           return {
             ref,
@@ -374,6 +374,7 @@
             const sTarget = drSection("대상");
             sTarget.append(target ? drTargetItem(target.ref, target)
               : extras ? createEl("p", "ov-dr-text is-soft", "이 기록에는 대상 리소스가 남아 있지 않습니다.") : drLoading("대상을 불러오는 중"));
+            if (target) sTarget.append(drTargetPlace(target.ref, target.name));
             rich.append(sTarget);
           }
 

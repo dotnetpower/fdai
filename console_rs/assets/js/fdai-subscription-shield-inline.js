@@ -588,177 +588,31 @@
     badge.textContent = count(guardGroups().reduce((n, g) => n + g.items.length, 0));
   }
 
+  /** Opens the same drawer as the vulnerability screen for a card of the compact view. */
   function openShieldDetailDrawer(detailKey, triggerEl) {
-    if (typeof window.fdaiOpenFloatingDrawer !== "function") return;
+    if (!window.FdaiParts) return;
     const [kind, idxRaw] = String(detailKey || "").split(":");
     const idx = Number(idxRaw || 0);
     const ovData = st.overview?.data || st.overview || {};
-    const cpData = st.chokePoints?.data || st.chokePoints || {};
-    const alData = st.alerts?.data || st.alerts || {};
-    const sigs = st.catalog?.catalog?.signatures || [];
-    const subs = Array.isArray(ovData.subscriptions) ? ovData.subscriptions : [];
-    const subFreshness = Array.isArray(ovData.subscription_freshness) ? ovData.subscription_freshness : [];
-    const cps = Array.isArray(cpData.choke_points) ? cpData.choke_points : [];
-    const cpTotal = entryCount(cpData, "choke_points", "choke_point_count")
-      + entryCount(ovData, "cross_subscription_choke_points", "cross_subscription_choke_point_count");
-    const alerts = Array.isArray(alData.alerts) ? alData.alerts : [];
-    const hc = st.hotCausal && st.hotCausal.data ? st.hotCausal.data : st.hotCausal;
-    const dr = (st.dynamicRules && st.dynamicRules.data) || st.dynamicRules;
-
-    let opts = null;
-    if (kind === "cp" && cps[idx]) {
-      const cp = cps[idx].choke_point || cps[idx];
-      const tone = (cp.critical_paths_severed || 0) > 0 ? "sec" : "human";
-      opts = {
-        title: cp.resource_name || cp.node_id || tShield("핵심 차단점", "Choke Point"),
-        subtitle: tShield("구독 보안 가드 · 최소 차단점 권고 (Shadow 모드 · HIL 승인 필수)", "Subscription Security Guard · Minimal Choke Point"),
-        badgeText: tShield(`경로 ${cp.paths_severed ?? 0}건 차단`, `${cp.paths_severed ?? 0} paths severed`),
-        badgeTone: tone,
-        body: tUi(cp.rationale_ko || cp.rationale_en, cp.rationale_en || cp.rationale_ko) || tShield("다중-홉 공격 경로 차단을 위한 최소 개입 지점입니다.", "Minimal intervention point to sever multi-hop attack paths."),
-        facts: [
-          [tShield("대상 리소스", "Target Resource"), String(cp.resource_name || cp.node_id || "-")],
-          [tShield("차단 가능 경로", "Paths Severed"), `${cp.paths_severed ?? 0}${tShield("건", "")}`],
-          [tShield("치명 경로 차단", "Critical Paths"), `${cp.critical_paths_severed ?? 0}${tShield("건", "")}`],
-          [tShield("권장 조치 유형", "Recommended Action"), String(cp.recommended_action_type || "-")],
-          [tShield("실행 거버넌스", "Governance"), tShield("Shadow 모드 · 담당자(HIL) 승인 필수", "Shadow mode · HIL approval required")],
-        ],
-        askChatPrompt: `구독 보안 가드 핵심 차단점 '${cp.resource_name || cp.node_id}' (${cp.recommended_action_type || "-"})의 공격 경로 차단 근거와 안전한 승인 실행 계획을 설명해 줘.`,
-      };
-    } else if (kind === "alert" && alerts[idx]) {
-      const a = alerts[idx].alert || alerts[idx];
-      opts = {
-        title: alertTitle(a) || tShield("구독 보안 경보", "Subscription Security Alert"),
-        subtitle: tShield("구독 보안 가드 · 시간축 능동 위협 경보", "Subscription Security Guard · Active Threat Alert"),
-        badgeText: severityLabelKo(a.severity),
-        badgeTone: severityTone(a.severity).replace("tone-", ""),
-        body: alertBody(a),
-        facts: [
-          [tShield("심각도", "Severity"), severityLabelKo(a.severity)],
-          ...(a.subscription_id ? [[tShield("구독", "Subscription"), String(a.subscription_id)]] : []),
-          [tShield("실행 모드", "Mode"), tShield("읽기 전용 탐지 · 자동 변경 없음", "Read-only detection · Zero autonomous mutation")],
-        ],
-        askChatPrompt: `구독 보안 경보 '${alertTitle(a)}'의 침투 경로와 우선 차단 조치를 설명해 줘.`,
-      };
-    } else if (kind === "sig" && sigs[idx]) {
-      const s = sigs[idx];
-      opts = {
-        title: `${s.id} · ${s.title_ko || s.title_en || ""}`,
-        subtitle: tShield("구독 보안 가드 · 공격 경로 탐지 시그니처", "Subscription Security Guard · Detection Signature"),
-        badgeText: severityLabelKo(s.severity),
-        badgeTone: severityTone(s.severity).replace("tone-", ""),
-        body: s.description_ko || s.description_en || s.title_ko || s.title_en || "",
-        facts: [
-          [tShield("시그니처 ID", "Signature ID"), String(s.id || "-")],
-          [tShield("심각도", "Severity"), severityLabelKo(s.severity)],
-          [tShield("권장 조치 액션", "Recommended Action"), String(s.recommended_action_type || "-")],
-          [tShield("승인 정책", "Approval Policy"), tShield("Shadow 모드 · 담당자 승인 필수", "Shadow mode · Human approval required")],
-        ],
-        askChatPrompt: `구독 보안 가드 탐지 시그니처 ${s.id} (${s.title_ko || s.title_en})의 탐지 조건과 차단 조치(${s.recommended_action_type})를 설명해 줘.`,
-      };
-    } else if (kind === "boundary") {
-      const subFacts = subFreshness.slice(0, 6).map((sf) => {
-        const label = sf.subscription_name || String(sf.subscription_id || "-");
-        const stTxt = sf.status === "fresh"
-          ? tShield("신선", "Fresh")
-          : sf.status === "stale"
-            ? formatLagDuration(sf.freshness_seconds)
-            : tShield("미수집", "Missing");
-        return [label, `${stTxt} · ${sf.resource_count ?? 0}${tShield("개 리소스", " resources")}`];
-      });
-      const staleCnt = Number(ovData.stale_subscription_count || 0);
-      const missingCnt = Number(ovData.missing_subscription_count || 0);
-      opts = {
-        title: tShield(`멀티 구독 경계 분석 (${subs.length}개 구독)`, `Multi-Subscription Boundary (${subs.length} subscriptions)`),
-        subtitle: tShield("Resource Graph · RBAC · NSG · Activity Log 스냅샷 신선도 및 교차 경로", "Snapshot freshness & cross-subscription paths"),
-        badgeText: crossPathCount(ovData) > 0
-          ? tShield("공격 경로 있음", "Attack paths found")
-          : coverageNotes(ovData).length > 0
-            ? tShield("일부만 계산", "Partly evaluated")
-            : staleCnt > 0 || missingCnt > 0 ? tShield("일부 수집 지연", "Partial lag") : tShield("기준 충족", "Baseline met"),
-        badgeTone: crossPathCount(ovData) > 0 ? "sec" : coverageNotes(ovData).length > 0 || staleCnt > 0 || missingCnt > 0 ? "human" : "live",
-        body: tShield(
-          `관측 대상 ${subs.length}개 구독에서 교차 링크 ${Number(ovData.cross_subscription_link_count || 0)}건, 다중-홉 경로 ${crossPathCount(ovData)}건, 핵심 차단점 ${cpTotal}건이 평가되었습니다. 수집이 지연된 구독은 동기화 완료 후 자동으로 재평가됩니다.`,
-          `Evaluated ${subs.length} subscriptions with ${Number(ovData.cross_subscription_link_count || 0)} cross links, ${crossPathCount(ovData)} multi-hop paths, and ${cpTotal} choke points.`
-        ),
-        facts: [
-          [tShield("관측 구독 수", "Observed Subscriptions"), `${subs.length}${tShield("개", "")}`],
-          [tShield("수집 지연 구독", "Stale Subscriptions"), `${staleCnt}${tShield("개", "")}`],
-          [tShield("미수집 구독", "Missing Subscriptions"), `${missingCnt}${tShield("개", "")}`],
-          ...subFacts,
-        ],
-        askChatPrompt: "현재 구독 보안 가드의 멀티 구독 스냅샷 지연 원인과 교차 공격 경로 점검 상태를 분석해 줘.",
-      };
-    } else if (kind === "hot-causal") {
-      const measured = hc && hc.measurement_status === "measured";
-      opts = {
-        title: tShield("사전 위험 분석 · 개인정보 유출 점검", "Pre-Check Risk Analysis & PII Exposure Review"),
-        subtitle: tShield("읽기 전용 사전 검증 · 담당자 승인 필수", "Read-only pre-check verification"),
-        badgeText: measured ? tShield(`사전 신호 ${Number(hc.total_predictions || 0)}건`, `${Number(hc.total_predictions || 0)} signals`) : tShield("미측정", "Not measured"),
-        badgeTone: measured ? "live" : "human",
-        body: measured
-          ? tShield(
-              `추적 구독 ${hc.subscription_count || 0}개에서 개인정보 유출 패턴 ${hc.pii_exfiltration_patterns_total || 56}종을 점검했으며, 사전 신호 ${hc.total_predictions || 0}건(확인 ${hc.total_probe_confirmed || 0}건 · 기각 ${hc.total_probe_falsified || 0}건)과 PII 노출 ${hc.total_pii_exfiltration_findings || 0}건이 집계되었습니다.`,
-              `Checked ${hc.pii_exfiltration_patterns_total || 56} PII patterns across ${hc.subscription_count || 0} subscriptions.`
-            )
-          : tShield("구독 관측 데이터 수집과 읽기 전용 검증이 완료되면 사전 위험 분석 결과와 최소 차단 권고안이 표시됩니다.", "Waiting for subscription telemetry collection and read-only verification."),
-        facts: measured
-          ? [
-              [tShield("추적 구독", "Tracked Subscriptions"), `${hc.subscription_count || 0}${tShield("개", "")}`],
-              [tShield("사전 신호 / 확인", "Predictions / Confirmed"), `${hc.total_predictions || 0} / ${hc.total_probe_confirmed || 0}`],
-              [tShield("PII 노출 탐지", "PII Findings"), `${hc.total_pii_exfiltration_findings || 0}${tShield("건", "")}`],
-              [tShield("읽기 전용 검증 계획", "Planned Probes"), `${hc.total_probes_planned || 0}${tShield("건", "")}`],
-            ]
-          : [[tShield("측정 상태", "Status"), tShield("미측정 (수집 대기)", "Not measured")]],
-        askChatPrompt: "구독 보안 가드의 사전 위험 분석 및 개인정보 유출(PII) 점검 현황을 요약해 줘.",
-      };
-    } else if (kind === "ontology" || kind === "dynamic-rules") {
-      const isRules = kind === "dynamic-rules";
-      const measured = isRules
-        ? Boolean(dr && dr.measurement_status === "measured")
-        : Boolean(ovData && ovData.measurement_status === "measured");
-      const rules = isRules && Array.isArray(dr?.rules) ? dr.rules : [];
-      opts = {
-        title: isRules
-          ? tShield("위협 인텔리전스 · 자동 생성 보안 규칙", "Threat Intelligence · Auto-Generated Security Rules")
-          : tShield("통합 온톨로지 증류 · Pearl Rung-3 · HOT 메타인지", "Unified Ontology Distillation · Pearl Rung-3"),
-        subtitle: tShield("Shadow 관찰 경계 · 담당자 승인 없이 자동 변경 없음", "Shadow observation boundary"),
-        badgeText: measured ? tShield("실측 연결됨", "Measured") : tShield("미측정", "Not measured"),
-        badgeTone: measured ? "live" : "human",
-        body: isRules
-          ? tShield(
-              measured
-                ? `현재 자동 생성 규칙 ${rules.length}건이 등록되어 있으며 모든 신규 규칙은 Shadow 관찰 모드로 시작해 담당자 승인 후 활성화됩니다.`
-                : "위협 인텔리전스 수집과 에이전트 교차 검토가 동기화되면 자동 생성 보안 규칙과 72시간 긴급 CVE 우선 목록이 표시됩니다.",
-              "Auto-generated security rules start in Shadow observe mode and require human approval."
-            )
-          : tShield("온톨로지 엔티티와 반사실 개입 후보를 읽기 전용으로 증류해 최우선 차단 지점을 도출합니다.", "Read-only ontology distillation for counterfactual intervention candidates."),
-        facts: isRules
-          ? [
-              [tShield("측정 상태", "Measurement"), measured ? tShield("실측", "Measured") : tShield("미측정", "Not measured")],
-              [tShield("등록 규칙 수", "Registered Rules"), `${rules.length}${tShield("건", "")}`],
-            ]
-          : [[tShield("관측 구독", "Observed Subs"), `${subs.length}${tShield("개", "")}`]],
-        askChatPrompt: isRules
-          ? "위협 인텔리전스 기반 자동 생성 보안 규칙의 현재 상태와 활성화 절차를 설명해 줘."
-          : "구독 보안 가드의 통합 온톨로지 증류 및 최우선 반사실 개입 결과를 설명해 줘.",
-      };
+    if (kind === "boundary") return openGuardScope(ovData, triggerEl);
+    if (kind === "sig") {
+      const sig = (st.catalog?.catalog?.signatures || [])[idx];
+      return sig ? openGuardCheck(sig, triggerEl) : undefined;
     }
-    if (!opts) return;
-    window.fdaiOpenFloatingDrawer(
-      Object.assign(
-        {
-          userGesture: true,
-          triggerEl: triggerEl || null,
-          source_domain: "operations",
-          source_panel: "vulnerability-risk",
-          footerLinks: [
-            { href: "/governance/rules", label: tShield("거버넌스 정책 규칙 보기", "View Governance Rules") },
-            { href: "/governance/blast-radius", label: tShield("영향 범위 분석 보기", "View Blast Radius") },
-          ],
-        },
-        opts
-      )
-    );
+    if (kind === "alert" || kind === "cp") {
+      const entry = kind === "alert"
+        ? ((st.alerts?.data || st.alerts || {}).alerts || [])[idx]
+        : ((st.chokePoints?.data || st.chokePoints || {}).choke_points || [])[idx];
+      const record = entry?.alert || entry?.choke_point || entry;
+      if (!record) return undefined;
+      for (const g of guardGroups()) {
+        const item = g.items.find((i) => (kind === "alert" ? i.alert === record : i.node === record.node_id));
+        if (item) return openGuardItem(g, item, triggerEl);
+      }
+      return openGuardLinks(ovData, triggerEl); // the only alerts without a group are links between subscriptions
+    }
+    const extra = guardExtras(ovData).find((x) => x.attr === kind);
+    return extra ? extra.open(triggerEl, extra) : undefined;
   }
 
   /* ---------------- VIEW INSIDE THE VULNERABILITY SCREEN ----------------
@@ -816,6 +670,7 @@
         name: cut?.resource_name || node.split("/").pop() || shortText(alertTitle(a)).split(/[:：]\s*/).pop(),
         group: cut?.resource_group || (node.match(/\/resource-group\/([^/]+)/) || [])[1] || "",
         subscription: names.get(entry.subscription_id) || "",
+        ref: node || entry.subscription_id || "",
         cut,
         alert: a,
         path: path ? path.split("->").map((s) => s.trim()).filter(Boolean) : [],
@@ -823,7 +678,7 @@
     });
     cuts.forEach((cp, node) => {
       if (used.has(node)) return;
-      add("other", Number(cp.critical_paths_severed) > 0 ? "critical" : "high", { node, name: cp.resource_name || node.split("/").pop(), group: cp.resource_group || "", subscription: names.get(cp.subscription_id) || "", cut: cp, path: [] });
+      add("other", Number(cp.critical_paths_severed) > 0 ? "critical" : "high", { node, ref: node, name: cp.resource_name || node.split("/").pop(), group: cp.resource_group || "", subscription: names.get(cp.subscription_id) || "", cut: cp, path: [] });
     });
     const rank = { critical: 0, high: 1, medium: 2, low: 3 };
     return Array.from(groups.values()).sort((a, b) => Number(isPath(b)) - Number(isPath(a)) || (rank[a.severity] ?? 4) - (rank[b.severity] ?? 4) || b.items.length - a.items.length);
@@ -864,10 +719,8 @@
       badge: guardMark(g),
       meta: guardName(g),
       summary: kind?.why ? pairText(kind.why) : shortText(item.alert ? alertBody(item.alert).split(" | ")[0] : tShield(item.cut?.rationale_ko, item.cut?.rationale_en)),
-      targets: item.name ? [{ name: item.name, type: typeOf(item.node), sub: [item.group, item.subscription].filter(Boolean).join(" · ") }] : [],
+      targets: item.name ? [{ name: item.name, ref: item.ref, type: typeOf(item.node) }] : [],
       facts: [
-        [tShield("리소스 그룹", "Resource group"), item.group],
-        [tShield("구독", "Subscription"), item.subscription],
         isPath(g) ? [tShield("여기를 막으면", "Closing this"), cuts ? tShield(`길 ${count(cuts)}개가 끊김`, `Cuts ${count(cuts)} ${cuts === 1 ? "way" : "ways"}`) : "", tShield("다른 곳을 막는 편이 더 효과가 큽니다", "Another place on the way cuts more")] : null,
         [tShield("기록된 심각도", "Recorded severity"), { critical: tShield("긴급", "Critical"), high: tShield("높음", "High"), medium: tShield("보통", "Medium"), low: tShield("낮음", "Low") }[g.severity]],
       ].filter(Boolean),
@@ -896,7 +749,7 @@
       sections: [{
         title: tShield("문제가 있는 곳", "Where it is"),
         count: tShield(`${count(n)}곳`, count(n)),
-        list: g.items.map((item) => ({ name: item.path.length > 2 && isPath(g) ? `${item.path[0]} → ${item.path[item.path.length - 1]}` : item.name, type: typeOf(item.node), sub: [item.group, item.subscription].filter(Boolean).join(" · "), onOpen: () => openGuardItem(g, item, true) })),
+        list: g.items.map((item) => ({ name: item.path.length > 2 && isPath(g) ? `${item.path[0]} → ${item.path[item.path.length - 1]}` : item.name, ref: item.ref, type: typeOf(item.node), onOpen: () => openGuardItem(g, item, true) })),
       }],
       next: { text: kind?.todo ? pairText(kind.todo) : "" },
       refs: [[tShield("점검 항목 ID", "Check ID"), /^(?:AP|INV)-/.test(g.id) ? g.id : ""]],
@@ -1034,7 +887,7 @@
       title: kind ? pairText(kind.name) : shortText(tShield(sig.title_ko || sig.title_en, sig.title_en || sig.title_ko)),
       badge: found ? { text: tShield(`찾은 곳 ${count(found.items.length)}개`, `Found in ${count(found.items.length)} places`), tone: "sre" } : { text: tShield("찾은 것 없음", "Nothing found"), tone: "neutral" },
       summary: [kind?.why ? pairText(kind.why) : shortText(tShield(sig.title_ko || sig.title_en, sig.title_en || sig.title_ko)), tShield("FDAI가 점검하는 공격 방식의 설명입니다.", "This describes one kind of attack that FDAI checks for.")],
-      sections: found ? [{ title: tShield("문제가 있는 곳", "Where it is"), list: found.items.map((item) => ({ name: item.name, type: typeOf(item.node), sub: item.group, onOpen: () => openGuardItem(found, item, true) })) }] : [],
+      sections: found ? [{ title: tShield("문제가 있는 곳", "Where it is"), list: found.items.map((item) => ({ name: item.name, ref: item.ref, type: typeOf(item.node), onOpen: () => openGuardItem(found, item, true) })) }] : [],
       next: found ? { text: pairText(kind?.todo) } : null,
       refs: [[tShield("점검 항목 ID", "Check ID"), sig.id], [tShield("제안된 조치 이름", "Proposed action"), sig.recommended_action_type], [tShield("공격 기법 (MITRE ATT&CK)", "Attack technique (MITRE ATT&CK)"), (sig.mitre_techniques || []).join(", ")]],
       context: { entity_kind: "rule", raw_reason: sig.id },

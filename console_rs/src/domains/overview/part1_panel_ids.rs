@@ -16,7 +16,7 @@ pub(super) const PANELS: [&str; 7] = [
     "llm-cost",
 ];
 
-pub(super) const API_ENDPOINTS: [&str; 8] = [
+pub(super) const API_ENDPOINTS: [&str; 9] = [
     "/api/v1/overview/summary",
     "/api/v1/overview/dashboard",
     "/api/v1/overview/resources",
@@ -25,6 +25,7 @@ pub(super) const API_ENDPOINTS: [&str; 8] = [
     "/api/v1/overview/verticals",
     "/api/v1/overview/cost-governance",
     "/api/v1/overview/llm-cost",
+    "/api/v1/overview/subscriptions",
 ];
 
 pub fn panel_ids() -> &'static [&'static str] {
@@ -58,6 +59,12 @@ pub fn router() -> Router<AppState> {
             get(api_overview_cost_governance),
         )
         .route("/api/v1/overview/llm-cost", get(api_overview_llm_cost))
+        .route("/api/v1/overview/subscriptions", get(api_overview_subscriptions))
+}
+
+/// Names of the connected subscriptions. Every screen reads them to say where an item is.
+async fn api_overview_subscriptions(State(state): State<AppState>) -> Response {
+    json_ok_no_store(overview_repo::fetch_subscription_names(&state.db).await)
 }
 
 #[derive(Debug, Default, Deserialize)]

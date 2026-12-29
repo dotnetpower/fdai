@@ -2,7 +2,7 @@
     const govScopeState = { payload: null, page: 1, size: 25, sort: null, empty: "" };
     const scopeTx = (ko, en) => window.FdaiParts.tx(ko, en);
     const scopeCount = (n, unit = "개") => scopeTx(`${Number(n || 0).toLocaleString()}${unit}`, Number(n || 0).toLocaleString());
-    const scopeSubName = (id) => (id ? window.fdaiV1Humanize?.shortSubscription?.(id) || id : scopeTx("구독 확인 안 됨", "Unknown subscription"));
+    const scopeSubName = (id) => (id ? window.FdaiParts?.where.nameOf(id) || window.fdaiV1Humanize?.shortSubscription?.(id) || id : scopeTx("구독 확인 안 됨", "Unknown subscription"));
     const scopeEntriesOf = (axis) => (Array.isArray(govScopeState.payload?.[axis]?.entries) ? govScopeState.payload[axis].entries : []);
     const scopeAllowed = (axis) => scopeEntriesOf(axis).filter((e) => e.state !== "excluded");
     const scopeReadText = (g) => (g.monitored === true ? scopeTx("허용", "Allowed") : g.monitored === false ? scopeTx("제외", "Excluded") : scopeTx("등록 안 됨", "Not registered"));

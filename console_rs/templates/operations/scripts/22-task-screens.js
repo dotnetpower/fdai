@@ -252,7 +252,7 @@
           row.practice && !["recorded", "recommended"].includes(r.state) ? opsTx("연습으로 만든 조치라 승인해도 실제 리소스는 바뀌지 않습니다.", "This is practice. No real resource changes, even after an approval.") : "",
           row.stuck ? opsTx(`${taskAgo(row.ms)}부터 새 기록이 없습니다. 멈췄을 수 있습니다.`, `Nothing new was recorded since ${taskAgo(row.ms)}. It may be stuck.`) : "",
         ],
-        targets: [{ name: row.target, type: liveTypeText(r.resource_type) ? opsTx(...liveTypeText(r.resource_type)) : "", icon: iconForResourceType(liveRefType(`${r.resource_ref || ""}/`) || r.resource_type || "") }],
+        targets: [{ name: row.target, ref: r.resource_ref, sub: liveTypeText(r.resource_type) ? opsTx(...liveTypeText(r.resource_type)) : "", icon: iconForResourceType(liveRefType(`${r.resource_ref || ""}/`) || r.resource_type || "") }],
         facts: [
           [opsTx("조치하는 이유", "Why"), why || reason],
           why && reason ? [opsTx("찾은 규칙", "Rule"), reason] : null,

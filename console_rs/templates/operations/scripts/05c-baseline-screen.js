@@ -156,6 +156,7 @@
       const line = (m) => ({
         name: opsPlaceName(m.resourceLeaf || m.id),
         icon: m.icon,
+        ref: m.rawResourceRef,
         sub: [m.rawResourceRef ? opsTx(hRes(m.rawResourceRef), opsEnOf(hRes(m.rawResourceRef))) : "", m.outcome === "violated" ? opsReasonText(m.reasonCode) : ""].filter(Boolean).join(" · "),
         onOpen: () => openBaselineItem(m, true),
       });

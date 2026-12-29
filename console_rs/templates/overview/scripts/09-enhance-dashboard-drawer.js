@@ -30,7 +30,7 @@
         const resetSummaryEl = document.getElementById("fdaiDrawerBody");
         if (resetSummaryEl) resetSummaryEl.hidden = false;
         const headNote = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
-        if (headNote) headNote.textContent = "실측 상세";
+        if (headNote) headNote.textContent = "상세 내용";
         const isDash = Boolean(triggerEl.closest('.panel-view[data-panel-id="dashboard"]'));
         const panelEl = triggerEl.closest(".panel-view[data-panel-id]");
         const panelId = panelEl ? panelEl.getAttribute("data-panel-id") : "";
@@ -156,7 +156,7 @@
             shownFail.forEach((fr) => {
               const parsed = drParentChildName(fr.id, fr.name);
               const typeKo = ovHumanize.resourceType(fr.resource_type || "") || "Azure 리소스";
-              const subParts = [typeKo, fr.resource_group || ""].filter(Boolean);
+              const subParts = [typeKo, fr.resource_group || "", window.fdaiSubscriptionName?.(fr.id) || ""].filter(Boolean);
               fList.appendChild(drItemLink({
                 icon: window.fdaiResolveAzureIcon(fr.resource_type, fr.name),
                 parentPrefix: parsed.parent,
@@ -191,7 +191,7 @@
             shownStop.forEach((sr) => {
               const parsed = drParentChildName(sr.resource_id || sr.id, sr.name);
               const typeKo = ovHumanize.resourceType(sr.resource_type || "") || "Azure 리소스";
-              const subParts = [typeKo, sr.resource_group || ""].filter(Boolean);
+              const subParts = [typeKo, sr.resource_group || "", window.fdaiSubscriptionName?.(sr.id) || ""].filter(Boolean);
               stList.appendChild(drItemLink({
                 icon: window.fdaiResolveAzureIcon(sr.resource_type, sr.name),
                 parentPrefix: parsed.parent,
@@ -383,7 +383,7 @@
           rich.appendChild(sQueue);
 
           rich.appendChild(drActionsSection([
-            { label: "반복 승인 규칙의 자동화 승격 심사", href: "/governance/promotion-gates" },
+            { label: "반복되는 승인을 자동 실행으로 바꿀지 검토하기", href: "/governance/promotion-gates" },
           ]));
           mountRichDrawerSlot(rich, false);
 
@@ -478,7 +478,7 @@
             return;
           }
           if (matchedObs.deep_link_panel === "incidents") {
-            if (headNote && matchedObs.incident_number) headNote.textContent = `실측 상세 · ${matchedObs.incident_number}`;
+            if (headNote && matchedObs.incident_number) headNote.textContent = `상세 내용 · ${matchedObs.incident_number}`;
             syncDrawerAskChatPrompt(triggerEl, panelId, itemId, ovFindingLeadKo(matchedObs));
             await mountFindingDrawer(rich, matchedObs, { reqId, signal, moreHref: ovBuildItemUrl("incidents", itemId) });
             return;
