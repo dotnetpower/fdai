@@ -21,8 +21,12 @@ fn table(id: &str, routes: &[(&str, &str, &str)]) -> Value {
     json!({"id": id, "routes": routes})
 }
 
+fn map(subnets: &[Value], routes: &[Value], holders: &[Value]) -> Vec<Subnet> {
+    map_subnets(subnets, routes, holders, &LearnedRoutes::default())
+}
+
 fn ways(subnets: &[Value], routes: &[Value], holders: &[Value]) -> Vec<WayOut> {
-    map_subnets(subnets, routes, holders).into_iter().map(|n| n.way_out).collect()
+    map(subnets, routes, holders).into_iter().map(|n| n.way_out).collect()
 }
 
 #[test]
@@ -55,7 +59,7 @@ fn watch_of(subnets: &[Subnet], flow_logs: &[&str], seen: &[(&str, &str)]) -> Ve
 fn a_way_out_counts_as_watched_only_by_records_of_its_own_allowed_traffic() {
     let net = network("v");
     let id = format!("{net}/subnets/s");
-    let subnets = map_subnets(&[subnet("v", "s", "10.1.0.0/24", "")], &[], &[]);
+    let subnets = map(&[subnet("v", "s", "10.1.0.0/24", "")], &[], &[]);
     let first = |flow_logs: &[&str], seen: &[(&str, &str)]| watch_of(&subnets, flow_logs, seen).remove(0).0;
     assert_eq!(first(&[], &[]), EgressWatch::Unwatched);
     assert_eq!(first(&[net.as_str()], &[]), EgressWatch::Waiting);
@@ -69,42 +73,68 @@ fn a_way_out_counts_as_watched_only_by_records_of_its_own_allowed_traffic() {
 fn flow_logs_do_not_cover_apps() {
     let mut row = subnet("v", "s", "10.1.0.0/24", "");
     row["delegation"] = json!("microsoft.app/environments");
-    let subnets = map_subnets(&[row], &[], &[]);
+    let subnets = map(&[row], &[], &[]);
     let net = network("v");
     assert_eq!(watch_of(&subnets, &[net.as_str()], &[(SEEN_FLOW, net.as_str())])[0].0, EgressWatch::Unwatched);
 }
 
-fn threat(vendor: &str, class: &str, activity: &str, severity: &str, act: &str, inside: bool) -> Value {
-    json!({"Kind": "threat", "Vendor": vendor, "Product": "P", "Class": class, "Activity": activity, "Severity": severity,
-        "Act": act, "Inside": inside, "Source": "10.1.0.9", "Destination": "203.0.113.9", "Rows": 3})
+#[test]
+fn a_firewall_whose_words_are_unknown_does_not_watch() {
+    let id = format!("{}/subnets/s", network("v"));
+    let subnets = map(&[subnet("v", "s", "10.1.0.0/24", "")], &[], &[]);
+    let seen = [(SEEN_FIREWALL_UNREAD, id.as_str()), (SEEN_FIREWALL_BLOCKED, id.as_str())];
+    assert_eq!(watch_of(&subnets, &[], &seen)[0].0, EgressWatch::Unreadable);
 }
 
 #[test]
-fn threats_of_different_makers_are_read_the_same_way() {
-    let subnets = map_subnets(&[subnet("v", "s", "10.1.0.0/24", "")], &[], &[]);
-    let read = |row: Value| map_firewall_rows(&[row], &subnets, NOW).1;
-    for (row, blocked) in [
-        (threat("Palo Alto Networks", "spyware", "THREAT", "4", "reset-both", true), true),
-        (threat("Palo Alto Networks", "vulnerability", "THREAT", "5", "alert", true), false),
-        (threat("Fortinet", "16384", "utm:ips signature", "7", "dropped", true), true),
-        (threat("Check Point", "Anti-Bot", "Anti-Bot", "Very-High", "detect", true), false),
-        (threat("Cisco", "430001", "Intrusion Event", "8", "", true), false),
-    ] {
-        let got = read(row.clone());
-        assert_eq!((got.len(), got[0].blocked, got[0].subscription_id.as_str()), (1, blocked, "sub-1"), "{row}");
-    }
-    assert!(read(threat("Palo Alto Networks", "url", "THREAT", "4", "block-url", true)).is_empty(), "web filtering is no threat");
-    assert!(read(threat("Palo Alto Networks", "spyware", "THREAT", "2", "alert", true)).is_empty());
-    assert!(read(threat("Fortinet", "x", "utm:ips", "2", "detected", true)).is_empty());
+fn a_learned_route_is_neither_open_nor_guarded() {
+    let hub_fw = "/subscriptions/s/providers/microsoft.network/azurefirewalls/hub";
+    let row = |table: &str| [subnet("v", "s", "10.1.0.0/24", table)];
+    let closed = json!({"id": "/rt", "routes": [], "noLearned": true});
+    let to = |learned: &LearnedRoutes, table: &str, routes: &[Value]| {
+        let n = map_subnets(&row(table), routes, &[], learned).remove(0);
+        (n.way_out, n.guard_id, n.unread)
+    };
+    let mut learned = LearnedRoutes { networks: BTreeSet::from([network("v")]), ..LearnedRoutes::default() };
+    assert_eq!(to(&learned, "", &[]), (WayOut::Learned, String::new(), false));
+    assert_eq!(to(&learned, "/rt", &[closed.clone()]), (WayOut::Direct, String::new(), false), "the table refuses learned routes");
+    learned.hubs_unread = true;
+    assert!(to(&learned, "", &[]).2, "a hub that did not answer proves nothing");
+    learned.hubs.insert(network("v"), (WayOut::AzureFirewall, hub_fw.to_string()));
+    assert_eq!(to(&learned, "", &[]), (WayOut::AzureFirewall, hub_fw.to_string(), false));
+    assert_eq!(to(&learned, "/rt", &[table("/rt", &[("0.0.0.0/0", "Internet", "")])]).0, WayOut::Direct, "its own route wins");
+    let with_gateway = [subnet("v", "GatewaySubnet", "10.1.9.0/24", ""), subnet("v", "s", "10.1.0.0/24", "")];
+    assert_eq!(map(&with_gateway, &[], &[])[0].way_out, WayOut::Learned);
 }
 
 #[test]
-fn an_address_used_by_two_networks_is_not_assigned_to_either() {
-    let rows = [subnet("a", "s", "10.1.0.0/24", ""), subnet("b", "s", "10.1.0.0/24", "")];
-    let subnets = map_subnets(&rows, &[], &[]);
-    let seen = json!({"Kind": "seen", "Source": "10.1.0.8", "Rows": 5, "Blocked": 0});
-    assert!(map_firewall_rows(&[seen.clone()], &subnets, NOW).2.is_empty());
-    assert_eq!(map_firewall_rows(&[seen], &subnets[..1], NOW).2, [(SEEN_FIREWALL_ALLOWED, subnets[0].id.clone())]);
+fn a_hub_that_did_not_answer_is_not_a_removed_firewall() {
+    let row = [subnet("v", "s", "10.1.0.0/24", "")];
+    let mut learned = LearnedRoutes { networks: BTreeSet::from([network("v")]), ..LearnedRoutes::default() };
+    learned.hubs.insert(network("v"), (WayOut::Appliance, String::from("/hub/nva")));
+    let mut state = EgressPathState::default();
+    state.remember(&map_subnets(&row, &[], &[], &learned), &BTreeSet::new(), NOW);
+    learned.hubs.clear();
+    learned.hubs_unread = true;
+    let unread = map_subnets(&row, &[], &[], &learned);
+    assert!(state.bypasses(&unread, &[], NOW).is_empty());
+    state.remember(&unread, &BTreeSet::new(), NOW);
+    learned.hubs_unread = false;
+    learned.hubs.insert(network("v"), (WayOut::Direct, String::new()));
+    assert_eq!(state.bypasses(&map_subnets(&row, &[], &[], &learned), &[], NOW).len(), 1);
+}
+
+#[test]
+fn a_quiet_moment_is_no_unreadable_firewall() {
+    let log = |source: &str, reason: &str, seen_ms| UnreadLog { source: source.into(), reason: reason.into(), sample: String::new(), seen_ms };
+    let names = |before: &[UnreadLog], now: &[UnreadLog], readable: &[&str]| -> Vec<String> {
+        unread_logs(before, now, &|name| readable.contains(&name), NOW).into_iter().map(|l| l.source).collect()
+    };
+    assert_eq!(names(&[], &[log("Cisco ASA", "no_traffic", NOW)], &[]), ["Cisco ASA"]);
+    assert!(names(&[], &[log("Cisco ASA", "no_traffic", NOW), log("Cisco", "syslog", NOW)], &["cisco asa", "cisco"]).is_empty());
+    assert_eq!(names(&[], &[log("Cisco ASA", "unknown_action", NOW)], &["cisco asa"]), ["Cisco ASA"]);
+    assert_eq!(names(&[log("A", "syslog", NOW - 60_000)], &[], &[]), ["A"]);
+    assert!(names(&[log("A", "syslog", NOW - DAY_MS - 1)], &[], &[]).is_empty());
 }
 
 #[test]
@@ -121,8 +151,8 @@ fn only_names_of_own_services_are_own() {
 fn a_subnet_that_left_its_firewall_is_reported_once_and_with_the_caller() {
     let row = subnet("v", "s", "10.1.0.0/24", "/sub/rt");
     let nic = json!({"id": "/nic", "type": "microsoft.network/networkinterfaces", "address": "10.0.0.4", "machine": "/vm-fw"});
-    let before = map_subnets(&[row.clone()], &[table("/sub/rt", &[("0.0.0.0/0", "VirtualAppliance", "10.0.0.4")])], &[nic]);
-    let after = map_subnets(&[row], &[table("/sub/rt", &[("0.0.0.0/0", "Internet", "")])], &[]);
+    let before = map(&[row.clone()], &[table("/sub/rt", &[("0.0.0.0/0", "VirtualAppliance", "10.0.0.4")])], &[nic]);
+    let after = map(&[row], &[table("/sub/rt", &[("0.0.0.0/0", "Internet", "")])], &[]);
     let event = MandatoryArmEvent {
         timestamp_ms: NOW - 1,
         caller: String::from("someone@example.invalid"),

@@ -9,13 +9,18 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
     ipv4_in_cidr, AzureEgressSample, EgressBypass, EgressEvidence, EgressFlowSample, EgressPath, EgressWatch,
-    FirewallThreatSample, MandatoryArmEvent, WayOut,
+    MandatoryArmEvent, UnreadLog, WayOut,
 };
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 use fdai_http_runtime::serde_json::Value;
 use futures_util::stream::{self, StreamExt as _};
 
 use super::arg_and_kudu::ARG_PUBLIC_IPS_KQL;
+use super::firewall_logs::{
+    map_firewall_rows, LA_CLOUD_NGFW_15M_KQL, LA_FIREWALL_15M_KQL, LA_FIREWALL_SYSLOG_15M_KQL, SEEN_FIREWALL_ALLOWED,
+    SEEN_FIREWALL_BLOCKED, SEEN_FIREWALL_PRODUCT, SEEN_FIREWALL_UNREAD,
+};
+use super::virtual_hubs::{read_learned_routes, LearnedRoutes};
 use super::collectors::{build_metrics_path, parse_metric_series, s, subscription_from_resource_id, ts, u};
 use super::lanes::{bounded, LaneRun, ARM_CONCURRENCY, ROWS_SEEN};
 use super::persistence::EGRESS_PATHS_BLOB_KEY;
@@ -33,6 +38,8 @@ const HOUR_MS: i64 = 60 * 60 * 1_000;
 /// Networks with a gap; the abstention names it.
 pub(crate) const SOURCE_PATHS: &str = "egress_paths";
 pub(crate) const SOURCE_FIREWALL_LOG: &str = "la_firewall_15m";
+pub(crate) const SOURCE_CLOUD_NGFW: &str = "la_cloud_ngfw_15m";
+pub(crate) const SOURCE_FIREWALL_SYSLOG: &str = "la_firewall_syslog_15m";
 pub(crate) const SOURCE_AZURE_EGRESS: &str = "la_azure_egress_15m";
 pub(crate) const SOURCE_SEEN: &str = "la_egress_seen_15m";
 
@@ -51,7 +58,7 @@ Resources \
 pub const ARG_EGRESS_ROUTES_KQL: &str = "\
 Resources \
 | where type =~ 'microsoft.network/routetables' \
-| project id = tolower(id), routes = properties.routes";
+| project id = tolower(id), routes = properties.routes, noLearned = coalesce(tobool(properties.disableBgpRoutePropagation), false)";
 
 pub const ARG_FLOW_LOGS_KQL: &str = "\
 Resources \
@@ -84,31 +91,6 @@ union isfuzzy=true (datatable(Kind:string, Key:string, Allowed:long, Blocked:lon
      | extend Kind = 'vnet_flow_log', Blocked = 0) \
 | take 5000";
 
-/// Firewall records in the Common Event Format, whoever made the firewall. Only sums leave the
-/// workspace: let-through traffic to the internet, threats, and which `/29` was recorded at all.
-pub const LA_FIREWALL_15M_KQL: &str = "\
-let R = union isfuzzy=true (datatable(DeviceVendor:string, DeviceProduct:string, DeviceEventClassID:string, Activity:string, \
-    DeviceAction:string, SimplifiedDeviceAction:string, LogSeverity:string, SourceIP:string, DestinationIP:string, \
-    DestinationHostName:string, SentBytes:long, TimeGenerated:datetime)[]), \
-  (CommonSecurityLog | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__) \
-| where isnotempty(SourceIP) and isnotempty(DestinationIP) \
-| extend Act = tolower(iff(isnotempty(SimplifiedDeviceAction), SimplifiedDeviceAction, DeviceAction)), \
-    Inside = coalesce(ipv4_is_private(SourceIP), false), Outward = not(coalesce(ipv4_is_private(DestinationIP), true)), \
-    Text = tolower(strcat(DeviceEventClassID, ' ', Activity, ' ', iff(DeviceVendor has 'Check Point', DeviceProduct, ''))) \
-| extend Stopped = Act matches regex 'deny|denied|drop|block|reject|prevent|reset|sinkhole|quarantin|discard', \
-    Threat = Text matches regex 'threat|spyware|virus|malware|vulnerab|intrusion|botnet|anti-bot|exploit|wildfire|smartdefense|emulation|\\\\bips\\\\b|43000[15]'; \
-union \
-  (R | where Threat and (Inside or not(Stopped)) \
-     | summarize Rows = count(), Bytes = sum(SentBytes), LastTime = max(TimeGenerated) \
-         by Vendor = DeviceVendor, Product = DeviceProduct, Class = DeviceEventClassID, Activity, \
-         Severity = LogSeverity, Act, Inside, Source = SourceIP, Destination = DestinationIP, Host = DestinationHostName | extend Kind = 'threat'), \
-  (R | where Inside and Outward and not(Stopped) and not(Threat) \
-     | summarize Rows = count(), Bytes = sum(SentBytes), LastTime = max(TimeGenerated) \
-         by Vendor = DeviceVendor, Product = DeviceProduct, Act, Inside, Source = SourceIP, \
-         Destination = DestinationIP, Host = DestinationHostName | extend Kind = 'allowed'), \
-  (R | where Inside and Outward | summarize Rows = countif(not(Stopped)), Blocked = countif(Stopped) by Source = format_ipv4(SourceIP, 29) | extend Kind = 'seen') \
-| take 5000";
-
 /// Large transfers to addresses that Microsoft owns, per sender and address.
 pub const LA_AZURE_EGRESS_15M_KQL: &str = "\
 union isfuzzy=true (datatable(Source:string, Destination:string, ResourceId:string, Bytes:long, FirstTime:datetime, LastTime:datetime)[]), \
@@ -127,20 +109,20 @@ union isfuzzy=true (datatable(Source:string, Destination:string, ResourceId:stri
 /// Rows seen per kind of record, kept as times only.
 const SEEN_FLOW: &str = "egress_seen_flow";
 const SEEN_AZURE_FIREWALL: &str = "egress_seen_azure_firewall";
-const SEEN_FIREWALL_ALLOWED: &str = "egress_seen_firewall_allowed";
-const SEEN_FIREWALL_BLOCKED: &str = "egress_seen_firewall_blocked";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Subnet {
     pub id: String,
     network: String,
-    subscription: String,
+    pub subscription: String,
     prefix: String,
     route_table: String,
     apps: bool,
     way_out: WayOut,
     hop: String,
     guard_id: String,
+    /// The way could not be read this time, so nothing is concluded from it.
+    unread: bool,
 }
 
 /// What a subnet passed on its way out when it was last seen.
@@ -159,6 +141,8 @@ pub(crate) struct EgressPathState {
     guarded: BTreeMap<String, Guarded>,
     /// Machines that default routes led to, and when that was last so.
     appliances: BTreeMap<String, i64>,
+    /// Firewalls whose logs arrive but cannot be judged.
+    pub unread: Vec<UnreadLog>,
 }
 
 fn name_of(id: &str) -> &str {
@@ -186,13 +170,21 @@ fn routes_of(table: &Value) -> Vec<Route> {
 }
 
 /// Subnets that can start traffic to the internet, with their next hop.
-fn map_subnets(subnets: &[Value], routes: &[Value], holders: &[Value]) -> Vec<Subnet> {
+fn map_subnets(subnets: &[Value], routes: &[Value], holders: &[Value], learned: &LearnedRoutes) -> Vec<Subnet> {
+    let closed: BTreeSet<String> = routes.iter().filter(|t| t["noLearned"].as_bool() == Some(true)).map(|t| s(t, "id")).collect();
+    // A network with a gateway or a Route Server of its own learns routes from it.
+    let with_gateway: BTreeSet<String> = subnets
+        .iter()
+        .filter(|r| ["gatewaysubnet", "routeserversubnet"].contains(&s(r, "subnet").to_ascii_lowercase().as_str()))
+        .map(|r| s(r, "network"))
+        .collect();
     let by_table: BTreeMap<String, Vec<Route>> = routes.iter().map(|table| (s(table, "id"), routes_of(table))).collect();
     let platform = ["azurefirewallsubnet", "azurefirewallmanagementsubnet", "gatewaysubnet", "azurebastionsubnet", "routeserversubnet"];
     let mut out = Vec::new();
     for row in subnets {
         let (network, name) = (s(row, "network"), s(row, "subnet"));
-        if network.is_empty() || platform.contains(&name.to_ascii_lowercase().as_str()) {
+        let delegation = s(row, "delegation");
+        if network.is_empty() || platform.contains(&name.to_ascii_lowercase().as_str()) || delegation.starts_with("paloaltonetworks.cloudngfw/") {
             continue;
         }
         let route_table = s(row, "routeTable");
@@ -219,8 +211,21 @@ fn map_subnets(subnets: &[Value], routes: &[Value], holders: &[Value]) -> Vec<Su
             (_, "virtualnetworkgateway", _) => WayOut::Gateway,
             _ => WayOut::Direct,
         };
-        let guarded = way_out.is_guarded();
         let machine = holder.map(|h| s(h, "machine")).filter(|m| !m.is_empty());
+        let mut guard_id = machine.or_else(|| holder.map(|h| s(h, "id"))).unwrap_or_default();
+        let mut unread = unreadable;
+        let way_out = if default.is_some() || around || unreadable || closed.contains(&route_table) {
+            way_out
+        } else if let Some((way, guard)) = learned.hubs.get(&network) {
+            guard_id = guard.clone();
+            *way
+        } else if learned.networks.contains(&network) || with_gateway.contains(&network) {
+            unread = learned.hubs_unread;
+            WayOut::Learned
+        } else {
+            WayOut::Direct
+        };
+        let guarded = way_out.is_guarded();
         out.push(Subnet {
             id: format!("{network}/subnets/{}", name.to_ascii_lowercase()),
             subscription: subscription_from_resource_id(&network),
@@ -229,10 +234,11 @@ fn map_subnets(subnets: &[Value], routes: &[Value], holders: &[Value]) -> Vec<Su
             route_table,
             apps: ["microsoft.web/", "microsoft.app/", "microsoft.containerinstance/", "microsoft.logic/"]
                 .iter()
-                .any(|p| s(row, "delegation").starts_with(p)),
+                .any(|p| delegation.starts_with(p)),
             way_out,
             hop: if guarded { hop } else { String::new() },
-            guard_id: if guarded { machine.or_else(|| holder.map(|h| s(h, "id"))).unwrap_or_default() } else { String::new() },
+            guard_id: if guarded { guard_id } else { String::new() },
+            unread,
         });
     }
     out.sort_by(|a, b| a.id.cmp(&b.id));
@@ -240,83 +246,10 @@ fn map_subnets(subnets: &[Value], routes: &[Value], holders: &[Value]) -> Vec<Su
 }
 
 /// The only subnet that holds `ip`. Networks may use the same addresses; then nothing is claimed.
-fn subnet_of<'a>(subnets: &'a [Subnet], ip: &str) -> Option<&'a Subnet> {
+pub(crate) fn subnet_of<'a>(subnets: &'a [Subnet], ip: &str) -> Option<&'a Subnet> {
     let mut hits = subnets.iter().filter(|n| !n.prefix.is_empty() && ipv4_in_cidr(ip, &n.prefix));
     let first = hits.next()?;
     hits.next().is_none().then_some(first)
-}
-
-/// `true` for a threat worth an alert. Vendors number the severity differently: PAN-OS from 1 to 5,
-/// the others from 0 to 10.
-fn is_threat_alert(row: &Value) -> bool {
-    let class = s(row, "Class").to_ascii_lowercase();
-    let palo_alto = s(row, "Vendor").to_ascii_lowercase().contains("palo alto");
-    // PAN-OS writes web filtering and file transfers as THREAT records too.
-    if palo_alto && ["url", "file", "data", "wildfire"].contains(&class.as_str()) {
-        return false;
-    }
-    let severity = s(row, "Severity").to_ascii_lowercase();
-    match severity.parse::<f64>() {
-        Ok(n) if palo_alto => n >= 4.0,
-        Ok(n) => n >= 5.0,
-        Err(_) => !["low", "info", "informational", "very-low", "notice"].contains(&severity.as_str()),
-    }
-}
-
-const STOPPED: [&str; 10] =
-    ["deny", "denied", "drop", "block", "reject", "prevent", "reset", "sinkhole", "quarantin", "discard"];
-
-type FirewallEvidence = (Vec<EgressFlowSample>, Vec<FirewallThreatSample>, Vec<(&'static str, String)>);
-
-fn map_firewall_rows(rows: &[Value], subnets: &[Subnet], now_ms: i64) -> FirewallEvidence {
-    let (mut flows, mut threats, mut seen) = (Vec::new(), Vec::new(), Vec::new());
-    for row in rows {
-        let source = s(row, "Source");
-        let place = subnet_of(subnets, &source);
-        let firewall = format!("{} {}", s(row, "Vendor"), s(row, "Product")).trim().to_string();
-        let at = ts(row, "LastTime", now_ms);
-        match s(row, "Kind").as_str() {
-            "seen" => {
-                let Some(place) = place else { continue };
-                if u(row, "Rows") > 0 {
-                    seen.push((SEEN_FIREWALL_ALLOWED, place.id.clone()));
-                }
-                if u(row, "Blocked") > 0 {
-                    seen.push((SEEN_FIREWALL_BLOCKED, place.id.clone()));
-                }
-            }
-            "allowed" => {
-                let host = s(row, "Host");
-                flows.push(EgressFlowSample {
-                    timestamp_ms: at,
-                    subscription_id: place.map(|p| p.subscription.clone()).unwrap_or_default(),
-                    source_resource_id: source,
-                    destination: if host.is_empty() { s(row, "Destination") } else { host },
-                    bytes_sent: u(row, "Bytes"),
-                    vnet_route_all_disabled: false,
-                    telemetry_source: if firewall.is_empty() { String::from("firewall_log") } else { firewall },
-                });
-            }
-            "threat" if is_threat_alert(row) => {
-                let action = s(row, "Act");
-                let threat = format!("{} {}", s(row, "Activity"), s(row, "Class")).trim().to_string();
-                threats.push(FirewallThreatSample {
-                    timestamp_ms: at,
-                    firewall,
-                    from_inside: row["Inside"].as_bool().unwrap_or_else(|| s(row, "Inside").eq_ignore_ascii_case("true")),
-                    source,
-                    destination: s(row, "Destination"),
-                    threat,
-                    blocked: STOPPED.iter().any(|word| action.contains(word)),
-                    count: u(row, "Rows"),
-                    resource_id: String::new(),
-                    subscription_id: place.map(|p| p.subscription.clone()).unwrap_or_default(),
-                });
-            }
-            _ => {}
-        }
-    }
-    (flows, threats, seen)
 }
 
 /// `(host suffix, resource type)` of services whose addresses all Azure customers share.
@@ -350,11 +283,26 @@ fn is_own_host(host: &str, own: &BTreeSet<(String, String)>) -> bool {
     shared_host(host).is_some_and(|(label, kinds)| kinds.iter().any(|kind| own.contains(&((*kind).to_string(), label.clone()))))
 }
 
+/// Keeps a notice for a day. A product that was readable within the day only has a quiet moment,
+/// and plain syslog next to readable records of the same vendor hides nothing.
+fn unread_logs(before: &[UnreadLog], now: &[UnreadLog], readable: &dyn Fn(&str) -> bool, now_ms: i64) -> Vec<UnreadLog> {
+    let old = before.iter().filter(|old| now_ms - old.seen_ms <= DAY_MS && !now.iter().any(|new| new.source == old.source));
+    let mut out: Vec<UnreadLog> = now
+        .iter()
+        .chain(old)
+        .filter(|log| (log.reason == "unknown_action" && log.seen_ms == now_ms) || !readable(&log.source.to_ascii_lowercase()))
+        .cloned()
+        .collect();
+    out.sort_by(|a, b| a.source.cmp(&b.source));
+    out.truncate(20);
+    out
+}
+
 /// Groups subnets that leave a network the same way, and says which of these ways are recorded.
 fn build_paths(subnets: &[Subnet], flow_targets: &BTreeSet<String>, seen: &dyn Fn(&str, &str) -> bool) -> Vec<EgressPath> {
-    let mut groups: BTreeMap<(String, bool, WayOut, String), Vec<&Subnet>> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, bool, WayOut, String, String), Vec<&Subnet>> = BTreeMap::new();
     for n in subnets {
-        groups.entry((n.network.clone(), n.apps, n.way_out, n.hop.clone())).or_default().push(n);
+        groups.entry((n.network.clone(), n.apps, n.way_out, n.hop.clone(), n.guard_id.clone())).or_default().push(n);
     }
     groups
         .into_values()
@@ -373,6 +321,8 @@ fn build_paths(subnets: &[Subnet], flow_targets: &BTreeSet<String>, seen: &dyn F
             }
             let watch = if !watched_by.is_empty() {
                 EgressWatch::Watched
+            } else if members.iter().any(|m| seen(SEEN_FIREWALL_UNREAD, &m.id)) {
+                EgressWatch::Unreadable
             } else if members.iter().any(|m| seen(SEEN_FIREWALL_BLOCKED, &m.id)) {
                 EgressWatch::BlockedOnly
             } else if flow_log {
@@ -402,7 +352,7 @@ impl EgressPathState {
         let key = |id: &str| id.trim().trim_end_matches('/').to_ascii_lowercase();
         subnets
             .iter()
-            .filter(|n| !n.way_out.is_guarded())
+            .filter(|n| !n.way_out.is_guarded() && !n.unread)
             .filter_map(|n| self.guarded.get(&n.id).map(|before| (n, before)))
             .map(|(n, before)| {
                 let related = |resource: &str| {
@@ -427,7 +377,7 @@ impl EgressPathState {
     }
 
     fn remember(&mut self, subnets: &[Subnet], appliances: &BTreeSet<String>, now_ms: i64) {
-        for n in subnets {
+        for n in subnets.iter().filter(|n| !n.unread) {
             if n.way_out.is_guarded() {
                 let guard = if n.guard_id.is_empty() { n.hop.clone() } else { name_of(&n.guard_id).to_string() };
                 let guard = if guard.is_empty() { String::from("gateway") } else { guard };
@@ -453,8 +403,10 @@ fn quoted(values: &BTreeSet<String>) -> String {
 /// Holders of the next hops: Azure Firewall, load balancer, or the network card of a machine.
 pub(crate) fn holders_kql(hops: &BTreeSet<String>) -> String {
     format!(
-        "Resources | where type in~ ('microsoft.network/networkinterfaces', 'microsoft.network/loadbalancers', 'microsoft.network/azurefirewalls') \
-| extend parts = iff(type =~ 'microsoft.network/loadbalancers', properties.frontendIPConfigurations, properties.ipConfigurations) \
+        "Resources | where type in~ ('microsoft.network/networkinterfaces', 'microsoft.network/loadbalancers', 'microsoft.network/azurefirewalls', 'paloaltonetworks.cloudngfw/firewalls') \
+| extend parts = case(type =~ 'microsoft.network/loadbalancers', properties.frontendIPConfigurations, \
+    type =~ 'paloaltonetworks.cloudngfw/firewalls', pack_array(pack('properties', pack('privateIPAddress', properties.networkProfile.vnetConfiguration.ipOfTrustSubnetForUdr.address))), \
+    properties.ipConfigurations) \
 | mv-expand part = parts limit 2000 \
 | extend address = tostring(part.properties.privateIPAddress) | where address in ({}) \
 | project id = tolower(id), type = tolower(type), address, machine = tolower(tostring(properties.virtualMachine.id)), \
@@ -490,6 +442,13 @@ pub(crate) struct EgressReading {
     subnets: Vec<Subnet>,
     flow_targets: BTreeSet<String>,
     appliances: BTreeSet<String>,
+    unread: Vec<UnreadLog>,
+}
+
+impl EgressReading {
+    pub(crate) fn has_unread_logs(&self) -> bool {
+        !self.unread.is_empty()
+    }
 }
 
 impl MandatoryMonitoringObserverState {
@@ -501,9 +460,10 @@ impl MandatoryMonitoringObserverState {
         }
         let subnets = run.call("arg_egress_subnets", src.query_resource_graph(subs, ARG_EGRESS_SUBNETS_KQL)).await?;
         if subnets.is_empty() {
-            return Some(EgressReading { subnets: Vec::new(), flow_targets: BTreeSet::new(), appliances: BTreeSet::new() });
+            return Some(EgressReading { subnets: Vec::new(), flow_targets: BTreeSet::new(), appliances: BTreeSet::new(), unread: Vec::new() });
         }
         let routes = run.call("arg_egress_routes", src.query_resource_graph(subs, ARG_EGRESS_ROUTES_KQL)).await?;
+        let learned = read_learned_routes(src, run, subs).await?;
         let flow_logs = run.call("arg_flow_logs", src.query_resource_graph(subs, ARG_FLOW_LOGS_KQL)).await?;
         let hops: BTreeSet<String> = routes.iter().flat_map(routes_of).map(|r| r.hop).filter(|h| h.parse::<std::net::Ipv4Addr>().is_ok()).collect();
         let (mut holders, mut appliances) = (Vec::new(), BTreeSet::new());
@@ -511,7 +471,7 @@ impl MandatoryMonitoringObserverState {
             holders = run.call("arg_egress_hops", src.query_resource_graph(subs, &holders_kql(&hops))).await?;
             let mut cards = BTreeSet::new();
             for holder in holders.iter().filter(|h| s(h, "type") != "microsoft.network/azurefirewalls") {
-                if s(holder, "type") == "microsoft.network/loadbalancers" {
+                if ["microsoft.network/loadbalancers", "paloaltonetworks.cloudngfw/firewalls"].contains(&s(holder, "type").as_str()) {
                     appliances.insert(s(holder, "id"));
                 }
                 appliances.extend(Some(s(holder, "machine")).filter(|m| !m.is_empty()));
@@ -524,8 +484,10 @@ impl MandatoryMonitoringObserverState {
                 appliances.extend(machines.iter().map(|m| s(m, "machine")).filter(|m| !m.is_empty()));
             }
         }
+        appliances.extend(learned.hubs.values().filter(|(way, _)| *way == WayOut::Appliance).map(|(_, id)| id.clone()));
         Some(EgressReading {
-            subnets: map_subnets(&subnets, &routes, &holders),
+            unread: Vec::new(),
+            subnets: map_subnets(&subnets, &routes, &holders, &learned),
             flow_targets: flow_logs.iter().map(|f| s(f, "target")).collect(),
             appliances,
         })
@@ -537,11 +499,10 @@ impl MandatoryMonitoringObserverState {
         src: &dyn MandatoryTelemetrySource,
         run: &mut LaneRun,
         (subs, workspaces): (&[String], &[String]),
-        reading: Option<&EgressReading>,
+        mut reading: Option<&mut EgressReading>,
         flows: &mut Vec<EgressFlowSample>,
         now_ms: i64,
     ) -> EgressEvidence {
-        let subnets = reading.map(|r| r.subnets.as_slice()).unwrap_or_default();
         let mut evidence = EgressEvidence::default();
         let mut azure = Vec::new();
         let mut seen: BTreeSet<(&'static str, String)> = BTreeSet::new();
@@ -557,10 +518,19 @@ impl MandatoryMonitoringObserverState {
                 }
             }
             let rows = self.la_window(run, src, workspaces, SOURCE_FIREWALL_LOG, LA_FIREWALL_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await.unwrap_or_default();
-            let (more, threats, places) = map_firewall_rows(&rows, subnets, now_ms);
-            flows.extend(more);
-            evidence.threats = threats;
-            seen.extend(places);
+            let mut rows = rows;
+            // Each table is read on its own, so that one that cannot be read does not hide the others.
+            for (source, query) in [(SOURCE_CLOUD_NGFW, LA_CLOUD_NGFW_15M_KQL), (SOURCE_FIREWALL_SYSLOG, LA_FIREWALL_SYSLOG_15M_KQL)] {
+                rows.extend(self.la_window(run, src, workspaces, source, query, INGESTION_OVERLAP_MS, now_ms).await.unwrap_or_default());
+            }
+            let subnets = reading.as_ref().map(|r| r.subnets.as_slice()).unwrap_or_default();
+            let read = map_firewall_rows(&rows, subnets, now_ms);
+            flows.extend(read.flows);
+            evidence.threats = read.threats;
+            seen.extend(read.seen);
+            if let Some(reading) = reading.as_mut() {
+                reading.unread = read.unread;
+            }
             azure = self.la_window(run, src, workspaces, SOURCE_AZURE_EGRESS, LA_AZURE_EGRESS_15M_KQL, INGESTION_OVERLAP_MS, now_ms).await.unwrap_or_default();
         }
         run.advances.extend(seen.into_iter().map(|(kind, key)| (format!("{ROWS_SEEN}:{kind}"), key, now_ms)));
@@ -653,7 +623,7 @@ impl MandatoryMonitoringObserverState {
     }
 
     /// Ways out with their state, from what arrived in this cycle and during the last day.
-    pub(crate) async fn judge_ways_out(&self, run: &LaneRun, reading: &EgressReading, now_ms: i64) -> Vec<EgressPath> {
+    pub(crate) async fn judge_ways_out(&self, run: &LaneRun, reading: &mut EgressReading, now_ms: i64) -> Vec<EgressPath> {
         let positions: SourcePositions = self.source_positions.read().await.clone();
         let seen = |kind: &str, key: &str| {
             let source = format!("{ROWS_SEEN}:{kind}");
@@ -661,6 +631,8 @@ impl MandatoryMonitoringObserverState {
                 && (run.advances.iter().any(|(s, k, _)| *s == source && k == key)
                     || positions.read_through(&source, key).is_some_and(|at| now_ms.saturating_sub(at) <= DAY_MS))
         };
+        let before = self.egress_state.read().await.unread.clone();
+        reading.unread = unread_logs(&before, &reading.unread, &|name| seen(SEEN_FIREWALL_PRODUCT, name), now_ms);
         build_paths(&reading.subnets, &reading.flow_targets, &seen)
     }
 
@@ -669,6 +641,7 @@ impl MandatoryMonitoringObserverState {
         let snapshot = {
             let mut state = self.egress_state.write().await;
             state.remember(&reading.subnets, &reading.appliances, now_ms);
+            state.unread = reading.unread.clone();
             state.paths = paths;
             state.clone()
         };
@@ -676,6 +649,18 @@ impl MandatoryMonitoringObserverState {
             self.save_blob(EGRESS_PATHS_BLOB_KEY, &blob, now_ms).await;
         }
     }
+}
+
+/// Networks of the subscription `sub-1`, one for each address range.
+#[cfg(test)]
+pub(crate) fn subnets_for_tests(prefixes: &[&str]) -> Vec<Subnet> {
+    let subnet = |(n, prefix): (usize, &&str)| Subnet {
+        id: format!("/net{n}/subnets/s"),
+        subscription: String::from("sub-1"),
+        prefix: (*prefix).to_string(),
+        ..Subnet::default()
+    };
+    prefixes.iter().enumerate().map(subnet).collect()
 }
 
 #[cfg(test)]
