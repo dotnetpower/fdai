@@ -83,6 +83,26 @@ const ACTION_NAMES: &[(&str, &str, &str)] = &[
     ("ops.failover-primary", "예비 서버로 전환", "Fail over to the standby"),
 ];
 
+const APPROVAL_REQUEST: &str = "/api/v1/operations/incidents/hil-request";
+
+/// In an edition without the approval queue nobody could answer a request, so the chat offers none. The
+/// conditions that were checked stay, because they also hold for a change by hand.
+pub(super) fn without_approvals(order: &mut PlannedOrder) {
+    if order.form.as_ref().is_none_or(|form| form["endpoint"] != APPROVAL_REQUEST) {
+        return;
+    }
+    order.form = None;
+    let checks = |text: &str| text.split_once("\n\n").map_or_else(String::new, |(_, checks)| format!("\n\n{checks}"));
+    order.statement_ko = format!(
+        "실행하지 않았습니다. 이 에디션에는 승인 화면이 없어서 채팅으로 변경을 요청할 수 없습니다. 이 작업은 Azure Portal이나 배포 코드에서 해 주세요.{}",
+        checks(&order.statement_ko)
+    );
+    order.statement_en = format!(
+        "Nothing was changed. This edition has no approval screen, so the chat cannot request a change. Do this in the Azure portal or in the deployment code.{}",
+        checks(&order.statement_en)
+    );
+}
+
 fn action_name(action: &str) -> (&str, &str) {
     ACTION_NAMES.iter().find(|(known, _, _)| *known == action).map_or((action, action), |(_, ko, en)| (*ko, *en))
 }
@@ -166,7 +186,7 @@ fn change_order(
             "note_en": note_en,
             "submit_ko": "승인 요청 보내기",
             "submit_en": "Send for approval",
-            "endpoint": "/api/v1/operations/incidents/hil-request",
+            "endpoint": APPROVAL_REQUEST,
             "body": {
                 "correlation_id": format!("chat-{}", req.request_id),
                 "idempotency_key": format!("chat-order-{}", req.request_id),
@@ -485,6 +505,18 @@ mod tests {
         assert_eq!(form["fields"][0]["value"], VM_A);
         assert_eq!(form["body"]["idempotency_key"], "chat-order-req-1");
         assert!(form["body"]["dry_run_summary"].as_str().unwrap().contains("하지 않았습니다"));
+    }
+
+    #[test]
+    fn without_an_approval_screen_the_chat_offers_no_request() {
+        let mut change = order("change_resource", start_vm(), &[VM_A], &[]);
+        without_approvals(&mut change);
+        assert!(change.form.is_none() && change.statement_ko.contains("승인 화면이 없어서"), "{}", change.statement_ko);
+        assert!(!change.statement_ko.contains("아래에서"));
+        let mut other = order("remember", PlanOrder { title: String::from("a"), note: String::from("b"), ..PlanOrder::default() }, &[], &[]);
+        let before = other.form.clone();
+        without_approvals(&mut other);
+        assert!(before.is_some() && other.form == before);
     }
 
     #[test]

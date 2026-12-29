@@ -316,6 +316,9 @@ pub(super) async fn plan_and_read(
     }
     planned.results.iter_mut().for_each(make_safe);
     planned.order = planned_order(req, &planned.plan, &planned.results, history, &planned.notes, &catalog, judged.as_ref());
+    if !state.stencil.is_panel_enabled("hil-queue") {
+        planned_orders::without_approvals(&mut planned.order);
+    }
     planned.read_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(0);
     Some(planned)
 }
