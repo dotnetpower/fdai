@@ -59,7 +59,7 @@ pub(super) fn build_db_pantheon_discussion(
                 "role": "Operations Narrative",
                 "icon": "/agent-icons/bragi.svg",
                 "stance": format!(
-                    "Reporting from {} integrity-verified audit records without substituting unmeasured metrics with 0.",
+                    "Reporting from {} audit records without substituting unmeasured metrics with 0.",
                     ev.audits_total
                 )
             }),

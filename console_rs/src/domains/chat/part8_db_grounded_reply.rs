@@ -345,7 +345,7 @@ fn compose_db_grounded_reply(
     } else if latest_audit_kst != "미측정" {
         format!("최근 기록 시각 {latest_audit_kst}")
     } else {
-        "운영 이력 무결성 검증 완료".to_string()
+        "최근 운영 이력 없음".to_string()
     };
 
     let match_note = if ev.keyword_matched {
@@ -1473,7 +1473,7 @@ fn compose_db_grounded_reply(
                  - `/risks`: Summarize active incidents and operational risk priorities\n\
                  - `/approvals`: Check pending HIL approvals and 7-safeguard boundaries\n\
                  - `/ontology`: Inspect observed resource lineage and connectivity\n\
-                 - `/trace`: Review recent audit trail entries and integrity status\n\n\
+                 - `/trace`: Review recent audit trail entries\n\n\
                  AI Chat is strictly **read-only**; state changes run only through explicit human approval in `/operations/hil-queue` [3].",
                 ev.resources_total, ev.links_total, ev.audits_total, ev.incidents_total, ev.hil_pending_total
             )
@@ -1484,7 +1484,7 @@ fn compose_db_grounded_reply(
                  - `/risks`: 현재 인시던트 및 리스크 우선순위 요약\n\
                  - `/approvals`: 승인 대기열 및 7대 안전장치 충족 여부 확인\n\
                  - `/ontology`: 선택 리소스의 온톨로지 계통·의존 관계 조회\n\
-                 - `/trace`: 최근 운영 이력 활동 및 무결성 검증\n\n\
+                 - `/trace`: 최근 운영 이력 활동\n\n\
                  모든 AI 채팅은 **조회 전용**으로 동작하며, 상태 변경은 승인 요청(`/operations/hil-queue`)을 통해서만 실행됩니다 [3].",
                 ev.resources_total, ev.links_total, ev.audits_total, ev.incidents_total
             )
@@ -1672,7 +1672,7 @@ fn compose_db_grounded_reply(
             format!(
                 "### Governance Rules & Compliance Summary\n\n\
                  Evaluated **{} active rules** (critical: {crit} · high: {high} · medium: {med} · low: {low}), **{} policy artifacts**, and **{} security controls** against **{} ontology resources** [2].\n\n\
-                 - **Audit ledger**: {} integrity-verified entries [3]\n\
+                 - **Audit ledger**: {} recorded entries [3]\n\
                  - Inspect full rules in `/governance/rules` [2].{tbl}",
                 ev.rules_total,
                 ev.policies_total,
@@ -1725,7 +1725,7 @@ fn compose_db_grounded_reply(
                  온톨로지 리소스 **{}건** 기준으로 **활성 규칙 {}개**(치명 {crit} · 높음 {high} · 보통 {med} · 낮음 {low})와 **정책 {}개**, **보안 통제 항목 {}개**를 대조했습니다 [2].\n\n\
                  - **대표 규칙**: {rule_sample}\n\
                  - **인시던트 요약**: {incident_summary}\n\
-                 - **운영 이력**: 총 {}건 무결성 검증 완료 ({latest_audit_kst}) [3]\n\n\
+                 - **운영 이력**: 총 {}건 (최근 기록 {latest_audit_kst}) [3]\n\n\
                  상세 규칙 평가는 거버넌스(`/governance/rules`)와 운영 이력(`/evidence/audit`)에서 확인할 수 있습니다.{rule_table}{rule_inc_tail}",
                 ev.resources_total, ev.rules_total, ev.policies_total, ev.framework_controls_total, ev.audits_total
             )
@@ -1759,8 +1759,8 @@ fn compose_db_grounded_reply(
                 ev.latest_audit_at.replace('T', " ")
             };
             format!(
-                "### Audit Trail & Integrity Verification Summary\n\n\
-                 Queried **{} integrity-verified audit entries** (latest sequence: `#{latest_audit_seq}`, timestamp: {latest_en}) [3].\n\n\
+                "### Audit Trail Summary\n\n\
+                 Queried **{} audit entries** (latest sequence: `#{latest_audit_seq}`, timestamp: {latest_en}) [3].\n\n\
                  - **Observed incidents**: {} total [1]\n\
                  - **Outbound deliveries**: {} recorded [3]\n\
                  - **Pending approvals (HIL)**: {} items\n\n\

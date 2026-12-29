@@ -472,7 +472,7 @@ pub(super) fn try_build_t0_deterministic_fast_path(
              | `/risks` | 진행 중인 인시던트 및 핵심 운영 리스크 요약 |\n\
              | `/approvals` | 사람 승인 대기열(HIL) 현황 및 7대 안전장치 경계 확인 |\n\
              | `/ontology` | 온톨로지 리소스 · 관계 링크 · 고립 노드 및 계통 구조 요약 |\n\
-             | `/trace` | 불변 감사 로그(audit_log) 최신 시퀀스 및 무결성 해시 검증 |\n\
+             | `/trace` | 불변 감사 로그(audit_log) 최신 시퀀스와 최근 기록 |\n\
              | `/help` | 사용 가능한 조회 전용 슬래시 명령 안내 |\n\n\
              - AI 채팅은 **조회 전용**이며, 모든 상태 변경은 7대 안전장치 검증 후 승인 대기열(`/operations/hil-queue`)에서 승인해야 실행됩니다.",
         );

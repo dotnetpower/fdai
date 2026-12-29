@@ -1,7 +1,7 @@
 ---
 title: 오퍼레이터 시작 SRE 및 아키텍처 리뷰
 translation_of: operator-initiated-sre-and-arb.md
-translation_source_sha: 8b9771609617004eff13ebabc5ee781f7dffe7b1
+translation_source_sha: 4bf07a76184680a3afda1b5e322734b4ecb0df0f
 translation_revised: 2026-12-27
 ---
 

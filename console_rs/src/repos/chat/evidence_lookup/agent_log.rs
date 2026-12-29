@@ -85,6 +85,7 @@ pub(super) async fn records(db: &DbHandle, lookup: &EvidenceLookup, agent: &'sta
         let text = "concat_ws(' ', correlation_id, payload::text)";
         let (names, note) = name_condition(db, lookup, &format!("agent_event WHERE {condition}"), text).await;
         if note.is_none() {
+            // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
             others = format!(
                 // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
                 "SELECT split_part(payload->>'resource_ref', '/', -1), count(*), count(*) OVER () FROM agent_event \
@@ -96,17 +97,20 @@ pub(super) async fn records(db: &DbHandle, lookup: &EvidenceLookup, agent: &'sta
         name_note = note;
     }
     let outcomes = OUTCOMES.map(|(key, _)| format!("COALESCE(payload->>'{key}', '')")).join(", ");
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let kinds = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT replace(topic, 'object.', ''), count(*), to_char(max(emitted_at) {UTC_SQL}), {outcomes} \
          FROM agent_event WHERE {condition} GROUP BY 1, 4, 5, 6, 7, 8, 9 ORDER BY 1, 2 DESC, 4, 5, 6, 7, 8, 9"
     );
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let actions = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT payload->>'action_type', count(*), count(DISTINCT payload->>'run_id') FROM agent_event \
          WHERE {condition} AND COALESCE(payload->>'action_type', '') <> '' GROUP BY 1 ORDER BY 3 DESC, 2 DESC, 1"
     );
     // One run writes an event for each step, so the events are not the number of runs.
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let runs = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT state, count(*), sum(count(*)) OVER ()::bigint FROM (SELECT DISTINCT ON (payload->>'run_id') \
@@ -115,6 +119,7 @@ pub(super) async fn records(db: &DbHandle, lookup: &EvidenceLookup, agent: &'sta
          GROUP BY 1 ORDER BY 2 DESC, 1"
     );
     // A few of each kind, so that a frequent kind doesn't hide the others.
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let newest = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         "SELECT to_char(emitted_at {UTC_SQL}), replace(topic, 'object.', ''), {OUTCOME_SQL}, \

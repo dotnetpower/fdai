@@ -17,6 +17,7 @@
   const list = (s) => s.split(" · ").map(tr).join(", ");
   const N = "([\\d,]+)";
   const P = "([\\d.,]+)";
+  // fdai-ignore: fdai-ql/hot-causal-zero-shot-redos reason=the patterns are constants of this catalog
   const re = (src) => new RegExp(`^${src.replace(/#/g, N).replace(/~/g, P)}$`);
   const DAY = { 월: "Mon", 화: "Tue", 수: "Wed", 목: "Thu", 금: "Fri", 토: "Sat", 일: "Sun" };
   /** Yearly savings: the server sends `-` when it does not know them. */
