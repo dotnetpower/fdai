@@ -33,6 +33,26 @@ if bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --d
   echo "FAIL: unsigned catalog must fail closed unless --allow-unsigned or FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1 is set" >&2
   exit 1
 fi
+echo "[test] 2c. The built-in key is used for hub.msfdai.com only"
+cat > "$TMPDIR_TEST/record-helper" <<'EOF'
+#!/usr/bin/env bash
+printf '%s %s\n' "$2" "$FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64" >> "$FDAI_TEST_HELPER_LOG"
+exit 1
+EOF
+chmod +x "$TMPDIR_TEST/record-helper"
+export FDAI_TEST_HELPER_LOG="$TMPDIR_TEST/helper.log"
+: > "$FDAI_TEST_HELPER_LOG"
+FDAI_ENROLLMENT_HELPER="$TMPDIR_TEST/record-helper" bash "$SCRIPTS_DIR/update-console-azure.sh" \
+  --resource-group rg-fdai-mock --dry-run >/dev/null 2>&1 || true
+official_key="$(awk -F'"' '/^OFFICIAL_HUB_PUBLIC_KEY_B64=/ { print $2 }' "$SCRIPTS_DIR/update-console-azure.sh")"
+[[ ${#official_key} -eq 44 ]]
+grep -qxF "https://hub.msfdai.com $official_key" "$FDAI_TEST_HELPER_LOG"
+: > "$FDAI_TEST_HELPER_LOG"
+other_rc=0
+other_out="$(FDAI_ENROLLMENT_HELPER="$TMPDIR_TEST/record-helper" bash "$SCRIPTS_DIR/update-console-azure.sh" \
+  --resource-group rg-fdai-mock --hub-url https://releases.example.com --dry-run 2>&1)" || other_rc=$?
+[[ "$other_rc" -eq 2 && ! -s "$FDAI_TEST_HELPER_LOG" ]]
+grep -q "public key is required for https://releases.example.com" <<<"$other_out"
 # Enable explicit unsigned opt-in for synthetic keyless tests below (verified separately)
 export FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1
 export FDAI_SKIP_M365_MAIL_APP=1 # only test 49b prepares the mail app

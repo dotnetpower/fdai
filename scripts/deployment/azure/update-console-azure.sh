@@ -104,7 +104,11 @@ source "$(dirname "$_FDAI_AZ_COMMON_LIB")/manual-changes.sh"
 RG=""
 SUBSCRIPTION_ID=""
 RUNTIME="auto"
-HUB_URL="${FDAI_RELEASE_HUB_URL:-https://hub.msfdai.com}"
+OFFICIAL_HUB_URL="https://hub.msfdai.com"
+# Public half of the key that signs the catalog of OFFICIAL_HUB_URL. It only checks signatures, so
+# it isn't a secret. hub_azure_update.rs of Lifecycle Hub holds the same value.
+OFFICIAL_HUB_PUBLIC_KEY_B64="jT2wdTLfB1nXCKVoythUVr0vk1hga6iGmS/3sfMX5YU="
+HUB_URL="${FDAI_RELEASE_HUB_URL:-$OFFICIAL_HUB_URL}"
 CHANNEL="${FDAI_RELEASE_CHANNEL:-RELEASE}"
 TARGET_VERSION=""
 HUB_PUBLIC_KEY="${FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64:-}"
@@ -1097,6 +1101,9 @@ SIGNATURE_VERIFIED=0
 declare -A TARGET_DIGESTS=()
 declare -A TARGET_REPOS=()
 
+if [[ -z "$HUB_PUBLIC_KEY" && "$ALLOW_UNSIGNED" != "1" && "${HUB_URL,,}" == "$OFFICIAL_HUB_URL" ]]; then
+  HUB_PUBLIC_KEY="$OFFICIAL_HUB_PUBLIC_KEY_B64"
+fi
 PUBKEY_B64="$(resolve_public_key_b64 "$HUB_PUBLIC_KEY")"
 HELPER_BIN="${FDAI_ENROLLMENT_HELPER:-fdai-hub}"
 
@@ -1120,9 +1127,9 @@ if [[ -n "$PUBKEY_B64" ]] && command -v "$HELPER_BIN" >/dev/null 2>&1; then
 else
   if [[ "${ALLOW_UNSIGNED:-0}" != "1" ]]; then
     if [[ -n "$PUBKEY_B64" ]]; then
-      echo "ERROR: --hub-public-key was provided, but '${HELPER_BIN}' is not installed on PATH to verify Ed25519 signatures (refusing unsigned catalog fallback; install '${HELPER_BIN}' or pass --allow-unsigned)." >&2
+      echo "ERROR: a Release Hub public key is set, but '${HELPER_BIN}' is not installed on PATH to verify Ed25519 signatures (refusing unsigned catalog fallback; install '${HELPER_BIN}' or pass --allow-unsigned)." >&2
     else
-      echo "ERROR: Release Hub Ed25519 public key is required (--hub-public-key or FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64) to verify catalog signatures (fail-closed). Pass --allow-unsigned or set FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1 to opt in to unverified catalog mode." >&2
+      echo "ERROR: Release Hub Ed25519 public key is required for ${HUB_URL} (--hub-public-key or FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64) to verify catalog signatures (fail-closed). Pass --allow-unsigned or set FDAI_ALLOW_UNSIGNED_UPDATE_CATALOG=1 to opt in to unverified catalog mode." >&2
     fi
     exit 2
   fi
