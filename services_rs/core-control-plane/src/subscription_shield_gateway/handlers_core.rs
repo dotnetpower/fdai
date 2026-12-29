@@ -359,7 +359,7 @@ pub(super) async fn handle_sync_exemptions(
                 "error": {
                     "code": code,
                     "message": if code == "locked_constitutional_floor" {
-                        "Constitutional locked rules (locked_mandatory=true) are permanently excluded from time-bounded exemptions."
+                        "This rule reports attacks and takes no exemption for one resource. Turn the whole rule off instead."
                     } else {
                         code
                     }

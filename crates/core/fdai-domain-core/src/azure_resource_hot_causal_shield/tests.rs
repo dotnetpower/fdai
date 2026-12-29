@@ -1,6 +1,6 @@
 use super::*;
 use crate::temporal_causal::TelemetryPoint;
-use fdai_contracts::subscription_security::{SecurityEdge, SecurityRelation};
+use fdai_contracts::subscription_security::{SecurityEdge, SecurityNode, SecurityRelation};
 
     fn sample_azure_subscription_snapshot() -> SubscriptionSecuritySnapshot {
         let mut snap = SubscriptionSecuritySnapshot::new("sub-azure-prod-01", 1_760_000_000_000);

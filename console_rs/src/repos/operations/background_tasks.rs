@@ -5,6 +5,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::sample_records::real_progress_sql;
 
 const SNAPSHOT_MATCH_WINDOW_SECS: i64 = 3600;
 const NEARBY_AUDIT_WINDOW_SECS: i64 = 300;
@@ -216,23 +217,23 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                     COALESCE(evidence_refs::text, '[]') \
                     FROM operator_background_task_projection ORDER BY updated_at DESC LIMIT 50";
-    let prog_sql = "SELECT run_id, MAX(sequence)::bigint AS max_seq, \
+    let prog_sql = concat!("SELECT run_id, MAX(sequence)::bigint AS max_seq, \
                     (ARRAY_AGG(stage ORDER BY event_id DESC))[1] AS latest_stage, \
                     (ARRAY_AGG(state ORDER BY event_id DESC))[1] AS latest_state, \
                     to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                     (ARRAY_AGG(attempt_id ORDER BY event_id DESC))[1] AS latest_attempt_id, \
                     (ARRAY_AGG(record_digest ORDER BY event_id DESC))[1] AS latest_record_digest, \
                     (ARRAY_AGG(payload::text ORDER BY event_id DESC))[1] AS latest_payload \
-                    FROM inventory_progress_event \
-                    GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 20";
-    let events_sql = "SELECT run_id, sequence, attempt_id, stage, state, record_digest, \
+                    FROM inventory_progress_event WHERE ", real_progress_sql!(), " \
+                    GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 20");
+    let events_sql = concat!("SELECT run_id, sequence, attempt_id, stage, state, record_digest, \
                       to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                       FROM inventory_progress_event \
                       WHERE run_id IN ( \
-                          SELECT run_id FROM inventory_progress_event \
+                          SELECT run_id FROM inventory_progress_event WHERE ", real_progress_sql!(), " \
                           GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 20 \
                       ) \
-                      ORDER BY run_id ASC, sequence ASC, event_id ASC LIMIT 200";
+                      ORDER BY run_id ASC, sequence ASC, event_id ASC LIMIT 200");
     let snap_sql = "SELECT id, status, source, resource_count, link_count, \
                     COALESCE(to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
                     COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \

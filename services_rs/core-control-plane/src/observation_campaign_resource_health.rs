@@ -25,6 +25,8 @@ pub(crate) struct ResourceHealth {
     pub arm_id: String,
     pub state: String,
     pub is_unplanned: bool,
+    /// Azure says that a person or their automation asked for this state.
+    pub is_requested: bool,
 }
 
 impl ResourceHealth {
@@ -56,6 +58,7 @@ impl ResourceHealth {
             arm_id: arm_id.to_string(),
             state,
             is_unplanned: unplanned && !by_customer,
+            is_requested: by_customer,
         })
     }
 
@@ -73,6 +76,18 @@ impl ResourceHealth {
             (true, true) => Some(RESOURCE_OUTAGE_KIND),
             (true, false) => Some(UNAVAILABLE_KIND),
             _ => None,
+        }
+    }
+
+    /// Severity, title, cause, and evidence mark of the alert. A machine that somebody stopped is
+    /// worth a record, but nothing failed, so it does not look like an outage of unknown cause.
+    fn wording(&self) -> (AlertSeverity, &'static str, &'static str, &'static str) {
+        if self.is_unplanned {
+            (AlertSeverity::High, "Azure Resource Health: unplanned outage", "unplanned", "")
+        } else if self.is_requested {
+            (AlertSeverity::Low, "Stopped on request, so it is not available", "a person or automation asked for it", ":requested")
+        } else {
+            (AlertSeverity::High, "Azure ResourceHealth Unavailable (Unavailable)", "planned or unknown", "")
         }
     }
 
@@ -146,29 +161,25 @@ pub(crate) async fn apply_resource_health(
         .iter()
         .filter_map(|health| health.alert_kind().map(|kind| (kind, health)))
         .collect();
-    unavailable.sort_by_key(|(kind, _)| *kind != RESOURCE_OUTAGE_KIND);
+    unavailable.sort_by_key(|(kind, health)| (*kind != RESOURCE_OUTAGE_KIND, health.is_requested));
     for (kind, health) in unavailable.into_iter().take(MAX_ALERTS_PER_CYCLE) {
         let resource_id = health.resource_ref();
-        let cause = if kind == RESOURCE_OUTAGE_KIND { "unplanned" } else { "planned, customer, or unknown" };
+        let (severity, title, cause, mark) = health.wording();
         let digest = fdai_contracts::digest::sha256_prefixed_hex(health.arm_id.as_bytes());
         let _ = dispatch_operational_alert(
             Some(&mut *client),
             OperationalAlertEvent {
                 source: String::from(ALERT_SOURCE),
                 alert_kind: String::from(kind),
-                severity: AlertSeverity::High,
+                severity,
                 subscription_id: health.scope(),
                 resource_id,
-                title: String::from(if kind == RESOURCE_OUTAGE_KIND {
-                    "Azure Resource Health: unplanned outage"
-                } else {
-                    "Azure ResourceHealth Unavailable (Unavailable)"
-                }),
+                title: String::from(title),
                 summary: format!(
                     "Resource reported Unavailable from Microsoft.ResourceHealth (cause: {cause})"
                 ),
                 recommended_guard: Some(String::from("azure_health_probe_and_availability_alert")),
-                evidence_digest: format!("rh:{}", &digest[7..23]),
+                evidence_digest: format!("rh:{}{mark}", &digest[7..23]),
                 observed_at: now_iso.to_string(),
             },
         )
@@ -213,6 +224,17 @@ mod tests {
         );
         assert_eq!(kind(json!({"availabilityState": "Degraded", "reasonType": "Unplanned"})), None);
         assert_eq!(kind(json!({"availabilityState": "Available"})), None);
+    }
+
+    #[test]
+    fn only_a_stop_that_somebody_asked_for_is_a_minor_alert() {
+        let severity = |properties: Value| health("vm", properties).wording().0;
+        for reason in ["User Initiated", "Customer Initiated", "UserInitiated"] {
+            assert_eq!(severity(json!({"availabilityState": "Unavailable", "reasonType": reason})), AlertSeverity::Low);
+        }
+        for reason in ["Unplanned", "Planned", "", "Something new"] {
+            assert_eq!(severity(json!({"availabilityState": "Unavailable", "reasonType": reason})), AlertSeverity::High, "{reason}");
+        }
     }
 
     #[test]

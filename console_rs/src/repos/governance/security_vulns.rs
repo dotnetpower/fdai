@@ -89,8 +89,7 @@ pub async fn fetch_security_governance_posture(db: &DbHandle) -> Value {
             "subscription_shield_rules": {
                 "rule_set_id": "subscription-security.ironclad",
                 "total": load_subscription_security_operational_rules().len(),
-                "locked_mandatory_count": load_subscription_security_operational_rules().iter().filter(|r| r.locked_mandatory).count(),
-                "exemptable_mandatory_count": load_subscription_security_operational_rules().iter().filter(|r| !r.locked_mandatory).count()
+                "exemptable_count": load_subscription_security_operational_rules().iter().filter(|r| r.exemption_allowed).count()
             }
         },
         "msrc_csaf": {

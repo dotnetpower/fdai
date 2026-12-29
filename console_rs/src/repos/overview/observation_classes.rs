@@ -231,7 +231,7 @@ mod tests {
             row(&["azure-policy.x", "medium", "1", "false", "Policy", "scope-a/db", at, "false", "90", "30"]),
         ]);
         assert_eq!(found.counts, [("open_findings", 90), ("open_vulnerabilities", 30)]);
-        assert_eq!(found.rows[0]["badge_label"], "취약점 · 치명");
+        assert_eq!(found.rows[0]["badge_label"], "취약점 · 긴급");
         assert_eq!(found.rows[0]["affected_resource"], "vm-1");
         // Azure Policy gives no severity, so an unrated rule must not look rated.
         assert_eq!(found.rows[1]["badge_label"], "기준 미준수 · 미분류");

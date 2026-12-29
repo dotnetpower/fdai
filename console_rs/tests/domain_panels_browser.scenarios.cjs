@@ -1,4 +1,4 @@
-// Real-browser scenarios for the audit drawer, the deliberation drawer and the incident modal.
+// Real-browser scenarios for the shared drawer on the audit screen, the deliberation drawer and the incident modal.
 // They reuse the loopback harness of detail_panel_browser.check.cjs (shipped templates and assets,
 // every API answers 503) and drive headless Chromium in light/dark at 1440px and 390px.
 //
@@ -10,7 +10,7 @@ const fs = require("node:fs");
 
 const CLOSE_LABEL = "상세 패널 닫기";
 const SURFACES = [
-  { name: "audit", route: "/evidence/audit", root: "evAuditDrawer", dialog: "evAuditDrawer", close: "evAuditDrawerClose", extra: ["evAuditBackdrop"], opener: "evLiveBridgeBadge", openClass: "is-open", label: CLOSE_LABEL },
+  { name: "audit", route: "/evidence/audit", root: "fdaiDrawerBackdrop", dialog: "fdaiDrawerPanel", close: "fdaiDrawerClose", extra: [], opener: "evAuditKpiIntegrity", label: CLOSE_LABEL },
   { name: "deliberation", route: "/agents/deliberations", root: "delibDrawerBackdrop", dialog: "delibDrawerPanel", close: "delibDrawerCloseBtn", extra: [], opener: "delibPolicyToggleBtn", label: CLOSE_LABEL },
   { name: "incident", route: "/operations/incidents", root: "incCreateModal", dialog: null, close: "incCreateCloseBtn", extra: [], opener: "incCreateOpenBtn", label: "장애 등록 창 닫기" },
 ];
@@ -93,7 +93,7 @@ async function run(harness) {
     const close = document.getElementById(cfg.close);
     const c = close.getBoundingClientRect();
     const d = dialog.getBoundingClientRect();
-    const head = close.closest(".aud-drawer-head, .delib-drawer-head, .ops-modal-head");
+    const head = close.closest(".drawer-head, .delib-drawer-head, .ops-modal-head");
     return {
       svg: close.querySelectorAll("svg.fdai-close-icon, svg").length,
       text: close.textContent.trim(),

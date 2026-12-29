@@ -251,6 +251,27 @@ A positive endpoint check cannot prove a full air gap. The rehearsal that did is
 [Disconnected deployment](disconnected-deployment.md#rehearsing-the-whole-path-with-no-network), and
 no command runs it today.
 
+### Checks by the running product
+
+The Console and Core test every public address that they use, from the network where they run. The list is
+`OUTBOUND_ADDRESSES` in `crates/contracts/fdai-contracts/src/outbound_addresses.rs`, and the firewall list
+of the Lifecycle Hub contains the same hosts. An address that belongs to a function that is off is not tested.
+
+| Result | Meaning |
+|--------|---------|
+| Blocked | At least four checks in a row failed for three minutes or longer: no answer, refused, cut off after the host name, or answered with the certificate of another device |
+| DNS failure | The same, but the name has no IP address |
+| Their problem | The path is open, but the other side answers with a server error |
+| Reachable | A TLS connection to the address works, whatever the HTTP status is, so an expired sign-in is not a blocked path |
+
+A blocked path appears as one notice in the bell of the Console, with the affected function, the address and
+port, the start time, and a text for the owner of the firewall. The notice goes away after two checks in a row
+succeed. **Settings > System diagnostics > Outside connections** lists every address.
+
+The same screen has **Operation log**: what Console Web, Core and the Operator API printed in the last seven
+days, at most 50,000 lines for each service (table `service_log`). Only an owner can read it. Credentials,
+query strings, mail addresses and full identifiers are removed before a line is stored.
+
 ## Validation checklist
 
 Run probes from the actual Container Apps subnet, APIM subnet, and deploy-host subnet. A laptop

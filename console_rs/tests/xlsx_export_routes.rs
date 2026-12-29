@@ -233,7 +233,7 @@ async fn chat_cli_summary_attachment_and_direct_post_export_xlsx_enforces_zero_p
                 .headers()
                 .get("x-fdai-raw-file-persisted")
                 .and_then(|v| v.to_str().ok()),
-            Some("false")
+            Some("encrypted-30m")
         );
         let bytes = resp_xlsx.into_body().collect().await?.to_bytes();
         assert!(bytes.starts_with(b"PK\x03\x04"), "missing ZIP header");

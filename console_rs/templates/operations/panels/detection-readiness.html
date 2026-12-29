@@ -1,96 +1,71 @@
-          <section class="panel-view" data-panel-id="detection-readiness" data-hub-root="alert-quality" data-panel-title="탐지 커버리지" data-panel-summary="관측 대상별 수집 상태, 범위, 최신 기록, 담당과 제한 사항" hidden>
-            <div class="ops-coverage-strip" aria-label="탐지 커버리지 요약">
-              <div class="ops-coverage-items" id="detCoverageSummaryItems">
-                <span class="cs-badge tone-neutral"><span class="cs-dot"></span>탐지 준비도 조회 중...</span>
-              </div>
-              <div class="toolbar-inline">
-                <button type="button" class="cs-btn cs-btn-sm" id="detResetFilter" data-action-surface="none">필터 초기화</button>
-              </div>
-            </div>
+          <section class="panel-view" data-panel-id="detection-readiness" data-parts data-hub-root="alert-quality" data-panel-title="탐지 커버리지" data-panel-summary="탐지할 수 없는 위협, 데이터 수집기 상태, 필수 관제 준비 상태" hidden>
+            <div id="detCoverageSummaryItems" class="fp-figures" role="group" aria-label="탐지 커버리지 요약"></div>
 
-            <section class="split-2to1" aria-label="탐지 커버리지 매트릭스 및 공백 상세">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">관측 대상별 탐지 커버리지</h3>
-                    <p class="card-desc">셀을 선택하면 해당 관측 대상의 상태와 제한 사항을 우측에 표시합니다.</p>
-                  </div>
-                  <div class="toolbar-inline">
-                    <div class="search-wrap" style="min-width:190px">
-                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                      <input type="search" class="cs-input search-input" id="detSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리소스·신호 검색..." aria-label="탐지 커버리지 항목 검색" data-resource-autocomplete="1">
-                      <button type="button" class="search-clear" id="detSearchClear" aria-label="검색어 지우기" hidden>×</button>
+            <section class="fp-card" id="threatCoverageMatrixCard" aria-label="위협별 탐지 상태">
+              <div class="fp-card-head"><h3 id="threatCoverageMatrixTitle">위협별 탐지 상태</h3><span class="fp-count" id="threatCoverageSummaryBadges" role="status"></span></div>
+              <div class="fp-card-body">
+                <div class="ops-list-tools">
+                  <div class="fp-toolbar">
+                    <div class="fp-chips" id="threatCoverageFilters" role="group" aria-label="탐지 상태">
+                      <button type="button" class="fp-chip is-active" data-tc-filter="all" aria-pressed="true">전체</button>
+                      <button type="button" class="fp-chip" data-tc-filter="blindspot_unknown" aria-pressed="false">탐지 안 됨</button>
+                      <button type="button" class="fp-chip" data-tc-filter="degraded_stale" aria-pressed="false">일부 · 지연</button>
+                      <button type="button" class="fp-chip" data-tc-filter="verified_covered" aria-pressed="false">탐지 중</button>
                     </div>
+                    <select class="cs-select is-end" id="threatCoverageLayer" aria-label="책임 계층">
+                      <option value="all">모든 책임 계층</option>
+                      <option value="native_control_plane">클라우드 설정과 권한</option>
+                      <option value="governed_orchestration">승인을 거치는 운영 절차</option>
+                      <option value="epistemic_edge_boundary">클라우드 바깥 경계</option>
+                    </select>
                   </div>
                 </div>
-                <div class="table-wrap">
-                  <table class="ops-matrix-table" id="detMatrixTable" aria-label="탐지 커버리지 매트릭스">
-                    <thead>
-                      <tr>
-                        <th scope="col">관측 대상</th>
-                        <th scope="col" data-det-col>수집 상태</th>
-                        <th scope="col" data-det-col>수집 범위</th>
-                        <th scope="col" data-det-col>최신 기록</th>
-                        <th scope="col" data-det-col>담당</th>
-                        <th scope="col" data-det-col>제한 사항</th>
-                        <th scope="col">평가율</th>
-                      </tr>
-                    </thead>
-                    <tbody id="detMatrixBody"></tbody>
+                <div id="threatCoverageState"></div>
+                <div class="ops-rows" id="threatCoverageTableWrap" hidden>
+                  <table class="cs-table" id="threatCoverageMatrixTable" aria-label="위협별 탐지 상태">
+                    <thead><tr><th scope="col">위협</th><th scope="col">탐지 상태</th><th scope="col">기록이 있는 리소스</th><th scope="col">마지막 기록</th><th scope="col">책임 계층</th></tr></thead>
+                    <tbody id="threatCoverageMatrixBody"></tbody>
                   </table>
                 </div>
               </div>
-
-              <aside class="surface-card" id="detDetailPane" aria-label="수집 상태 상세"></aside>
             </section>
 
-            <section class="surface-card" id="threatCoverageMatrixCard" style="margin-top:16px" aria-label="15대 클라우드 위협 커버리지 매트릭스">
-              <div class="card-head">
-                <div>
-                  <h3 class="card-title" id="threatCoverageMatrixTitle">15대 클라우드 위협 커버리지 매트릭스</h3>
-                  <p class="card-desc" id="threatCoverageMatrixDesc">다중 구독 보수적 최악값 롤업과 3계층 책임 모델(제어 평면 · 거버넌스 오케스트레이션 · 엣지 경계 봉쇄) 기준으로 미관측·지연 항목을 정상으로 대체하지 않고 정직하게 표시합니다.</p>
+            <section class="fp-card" id="detCollectorCard" aria-label="데이터 수집기">
+              <div class="fp-card-head"><h3>데이터 수집기</h3><span class="fp-count" id="detCollectorCount" role="status"></span></div>
+              <div class="fp-card-body">
+                <div class="ops-list-tools">
+                  <div class="fp-toolbar">
+                    <div class="search-wrap">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" id="detSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="수집기 · 담당 검색" aria-label="탐지 커버리지 항목 검색" data-resource-autocomplete="1">
+                      <button type="button" class="search-clear" id="detSearchClear" aria-label="검색어 지우기" hidden>×</button>
+                    </div>
+                    <div class="fp-chips" role="group" aria-label="수집기 상태">
+                      <button type="button" class="fp-chip is-active" data-det-filter="all" aria-pressed="true">전체</button>
+                      <button type="button" class="fp-chip" data-det-filter="attention" aria-pressed="false">점검 필요</button>
+                    </div>
+                    <button type="button" class="cs-btn is-quiet" id="detResetFilter" data-action-surface="none">필터 초기화</button>
+                  </div>
                 </div>
-                <div class="toolbar-inline" id="threatCoverageSummaryBadges">
-                  <span class="cs-badge tone-neutral"><span class="cs-dot"></span>실측 매트릭스 조회 중...</span>
+                <div id="detState"></div>
+                <div class="ops-rows" id="detTableWrap" hidden>
+                  <table class="cs-table" id="detMatrixTable" aria-label="데이터 수집기 상태">
+                    <thead><tr><th scope="col">수집기</th><th scope="col">수집 상태</th><th scope="col">수집 범위</th><th scope="col">최신 기록</th><th scope="col">담당</th><th scope="col">제한 사항</th></tr></thead>
+                    <tbody id="detMatrixBody"></tbody>
+                  </table>
                 </div>
-              </div>
-              <div class="toolbar-inline" id="threatCoverageFilters" style="margin:8px 0 12px;flex-wrap:wrap;gap:6px" role="group" aria-label="위협 커버리지 필터">
-                <button type="button" class="wb-chip is-active" data-tc-filter="all" aria-pressed="true">전체 15</button>
-                <button type="button" class="wb-chip" data-tc-filter="blindspot_unknown" aria-pressed="false">미관측</button>
-                <button type="button" class="wb-chip" data-tc-filter="degraded_stale" aria-pressed="false">지연·부분</button>
-                <button type="button" class="wb-chip" data-tc-filter="verified_covered" aria-pressed="false">실측 검증</button>
-                <button type="button" class="wb-chip" data-tc-filter="native_control_plane" aria-pressed="false">L1 제어 평면</button>
-                <button type="button" class="wb-chip" data-tc-filter="governed_orchestration" aria-pressed="false">L2 거버넌스</button>
-                <button type="button" class="wb-chip" data-tc-filter="epistemic_edge_boundary" aria-pressed="false">L3 엣지 경계</button>
-              </div>
-              <div class="table-wrap">
-                <table class="ops-matrix-table" id="threatCoverageMatrixTable" aria-label="15대 클라우드 위협 커버리지 표">
-                  <thead>
-                    <tr>
-                      <th scope="col">ID</th>
-                      <th scope="col">위협 범주</th>
-                      <th scope="col">책임 계층</th>
-                      <th scope="col">기본 자율 · 실행 경로</th>
-                      <th scope="col">담당 에이전트 · 독립 검증</th>
-                      <th scope="col">실측 상태</th>
-                      <th scope="col">관측 근거 · 신선도</th>
-                    </tr>
-                  </thead>
-                  <tbody id="threatCoverageMatrixBody"></tbody>
-                </table>
+                <div id="detPager"></div>
               </div>
             </section>
 
-            <section class="surface-card mm-root" id="mandatoryReadinessCard" aria-labelledby="mandatoryReadinessTitle" data-i18n-skip>
-              <div class="card-head">
-                <div>
-                  <h3 class="card-title" id="mandatoryReadinessTitle">필수 관제 준비 상태</h3>
-                  <p class="card-desc" id="mandatoryReadinessDesc"></p>
-                </div>
-                <div class="toolbar-inline">
-                  <button type="button" class="cs-btn cs-btn-sm" id="mandatoryReadinessRefresh" data-action-surface="none">새로고침</button>
-                </div>
+            <section class="fp-card" id="mandatoryReadinessCard" aria-labelledby="mandatoryReadinessTitle" data-i18n-skip>
+              <div class="fp-card-head">
+                <h3 id="mandatoryReadinessTitle">필수 관제 준비 상태</h3>
+                <button type="button" class="cs-btn is-end" id="mandatoryReadinessRefresh" data-action-surface="none">새로고침</button>
               </div>
-              <div class="mm-stack" id="mandatoryReadinessBody"></div>
+              <div class="fp-card-body mm-root mm-stack">
+                <p class="ops-note" id="mandatoryReadinessDesc"></p>
+                <div class="mm-stack" id="mandatoryReadinessBody"></div>
+              </div>
             </section>
           </section>

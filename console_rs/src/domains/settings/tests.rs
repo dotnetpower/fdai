@@ -209,6 +209,75 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
     }
 }
 
+const POLICY_ROLE_CHILD: &str = "FDAI_TEST_POLICY_ROLE_CHILD";
+
+/// The sign-in settings come from the environment, which every test shares, so this one runs again in
+/// a process of its own.
+#[test]
+fn an_approver_cannot_change_the_operating_policy_and_an_owner_can() {
+    let output = std::process::Command::new(std::env::current_exe().expect("test program"))
+        .args(["--exact", "domains::settings::tests::operating_policy_roles_child", "--ignored", "--nocapture"])
+        .env(POLICY_ROLE_CHILD, "1")
+        .env("FDAI_CONSOLE_V1_TRUST_EASY_AUTH", "true")
+        .env("FDAI_EASY_AUTH_ASSERTION_KEY", "fdai-test-easy-auth-assertion-secret-0123456789abcdef")
+        .env_remove("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+        .env_remove("FDAI_OPERATOR_CONTROL_TOKEN")
+        .output()
+        .expect("child test");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(text.contains("1 passed"), "the child test did not run: {text}");
+}
+
+#[tokio::test]
+#[ignore = "run by an_approver_cannot_change_the_operating_policy_and_an_owner_can"]
+async fn operating_policy_roles_child() {
+    use fdai_http_runtime::base64::Engine as _;
+    if std::env::var(POLICY_ROLE_CHILD).is_err() {
+        return;
+    }
+    let secret = std::env::var("FDAI_EASY_AUTH_ASSERTION_KEY").expect("key");
+    let app = build_router(
+        offline_state()
+            .with_trust_easy_auth(true)
+            .with_easy_auth_assertion_key(Some(secret)),
+    );
+    for (role, status) in [("Approver", StatusCode::FORBIDDEN), ("Owner", StatusCode::OK)] {
+        let principal = json!({
+            "auth_typ": "aad",
+            "claims": [{"typ": "oid", "val": format!("oid-{role}")}, {"typ": "roles", "val": role}]
+        });
+        let header = fdai_http_runtime::base64::engine::general_purpose::STANDARD.encode(principal.to_string());
+        let request = |method: &str, path: &str, body: Body| {
+            HttpRequest::builder()
+                .method(method)
+                .uri(path)
+                .header("content-type", "application/json")
+                .header("x-ms-client-principal", &header)
+                .body(body)
+                .expect("request")
+        };
+        let ask = |method: &str, body: Body| request(method, "/api/v1/settings/runtime", body);
+        let log = request("GET", "/api/v1/settings/service-log", Body::empty());
+        let resp = app.clone().oneshot(log).await.expect("log");
+        assert_eq!(resp.status(), status, "{role} reads the operation log");
+        let resp = app.clone().oneshot(ask("GET", Body::empty())).await.expect("read");
+        assert_eq!(resp.status(), StatusCode::OK, "{role}");
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.expect("body");
+        let read: Value = serde_json::from_slice(&bytes).expect("json");
+        assert_eq!(read["can_manage"], json!(role == "Owner"), "{role}");
+
+        let change = Body::from(json!({ "turn_budget_sec": 60 }).to_string());
+        let resp = app.clone().oneshot(ask("PATCH", change)).await.expect("change");
+        assert_eq!(resp.status(), status, "{role}");
+        if role == "Approver" {
+            let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.expect("body");
+            let refused: Value = serde_json::from_slice(&bytes).expect("json");
+            assert_eq!(refused["error"], json!("owner_role_required"));
+        }
+    }
+}
+
 #[tokio::test]
 async fn settings_iam_decision_blocks_self_approval_and_short_reason() {
     let app = build_router(offline_state());
@@ -1053,7 +1122,6 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "class=\"cs-subtabs\"",
         "fdaiV1Prefs",
         "sl-body-wide",
-        "cs-sticky-aside",
         "cs-empty-state",
         "sl-env-stack",
         "sl-env-lifecycle-grid",
@@ -1061,7 +1129,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "word-break: keep-all",
         "padding-bottom: 84px",
         "cs-status-inline",
-        "cs-subpanel",
+        "data-parts",
         "sl-nav-ro",
         "id=\"slOutageAlertSwitch\"",
         "id=\"slIamTfDisclosure\"",
@@ -1086,7 +1154,7 @@ async fn settings_round2_models_patch_and_template_ux_contracts() {
         "closeOpenFloatDrawerSilently(",
         "model-policy:deterministic-first",
         "iam-policy:approver-executor-split",
-        "cs-stepper sl-tier-stepper",
+        "id=\"slIamFigures\"",
         "cs-track-unmeasured",
         "sl-legend-row",
         "sl-a11y-glyph",

@@ -557,7 +557,7 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
     // 2) Required Round 2 structural primitives & interactive hooks across all 6 panels
     for needle in [
         "orgResourceSearch",
-        "orgCanvasSummaryCard",
+        "orgOwnsList",
         "hoDirtyBar",
         "hoAgentFindingsBox",
         "checksByAgent",
@@ -646,7 +646,6 @@ async fn agents_round2_calm_slate_invariants_and_6panel_upgrades(
         "hoMemoStatus",
         "data-armed",
         "syncAllFilterResetChips",
-        "pantheonAbortCtrl",
         "agentDetailAbortCtrl",
         "fdaiSetInlineInspectorContent",
         "data-float-scrim=\"none\"",

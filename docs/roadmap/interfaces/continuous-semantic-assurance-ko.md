@@ -1,14 +1,14 @@
 ---
 translation_of: continuous-semantic-assurance.md
-translation_source_sha: 5ee6cba500147aa61444ff135cd81896141e961f
-translation_revised: 2026-11-04
+translation_source_sha: b567ef0611527ca9724efc240e0ab81244babcce
+translation_revised: 2026-12-28
 ---
 # 지속형 의미 보증
 
 FDAI가 오퍼레이터의 질문을 영어와 한국어로 바르게 이해하는지 계속 확인하는 방법을 설명합니다.
 
 > **현재 상태(2026-12-28 확인):** **일부만 구현되었습니다.** 명령 하나가
-> [`eval/chat-quality`](../../../eval/chat-quality/cases.v1.json)의 질문 43개를 묻고 답변을 채점합니다. 사람이 직접
+> [`eval/chat-quality`](../../../eval/chat-quality/cases.v1.json)의 질문 75개를 묻고 답변을 채점합니다. 사람이 직접
 > 시작해야 하며, CI 워크플로나 예약 실행은 없습니다. 더 큰
 > [`eval/golden-dataset`](../../../eval/golden-dataset/README.md)을 읽는 프로그램은 없습니다. 이 데이터의 Python
 > 생성기와 라이브 실행기, 예약 캠페인은 제거되었습니다. 증적 형식을 포함한 이전 설계는 [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/continuous-semantic-assurance-ko.md)에 있습니다.
@@ -22,7 +22,7 @@ FDAI가 오퍼레이터의 질문을 영어와 한국어로 바르게 이해하�
 
 | 입력 | 있는 것 | 읽는 곳 |
 |------|---------|---------|
-| [채팅 품질 문항](../../../eval/chat-quality/cases.v1.json) | 질문 43개(영어 4개 포함)와, 기대값을 읽는 조회 | `fdai-leaderboard-kit chat-quality` |
+| [채팅 품질 문항](../../../eval/chat-quality/cases.v1.json) | 질문 75개(영어 4개, `@`로 에이전트를 지정한 질문 26개 포함)와, 기대값을 읽는 조회 | `fdai-leaderboard-kit chat-quality` |
 | 골든 데이터셋 | 기대 항목 35개. 항목마다 영어 질문 8개와 한국어 질문 8개, 합계 560개 | 없음 |
 | [질문 은행](../../../eval/golden-dataset/question-bank) | 질문 600개와 후보 500개 | 없음 |
 | [코퍼스 매니페스트](../../../eval/golden-dataset/corpus-manifest.json) | Python 빌더가 쓴 개수와 다이제스트 | 없음. 다시 만들 수 있는 프로그램도 없습니다 |
@@ -49,11 +49,26 @@ cargo run -p fdai-leaderboard-kit -- chat-quality --ask --release <name> --run .
 - **한계:** 문항은 기대한 이름, 숫자, 단어가 있는지 봅니다. 답변의 모든 문장을 판단하지는 않습니다. 모델은 같은 질문에
   다음번에는 다르게 답할 수 있으므로, 여러 실행의 개수를 비교해 주십시오.
 
+- **모델 사용량:** 한 번 실행하면 약 60만 토큰을 씁니다. Operator 서비스는 한 시간에 200만 토큰에서 멈추므로, 한
+  시간에 세 번 넘게 실행하면 "측정하지 못함"으로 끝납니다.
+
 보고서에는 질문, 답변, 리소스 이름이 나오지 않습니다. 실행 결과 파일에는 들어 있으므로 Git에 넣지 마십시오.
 
 Console은 질문마다 첫 글자까지의 시간, 단계별 시간, 답변을 다시 썼는지 여부, 모델, 프롬프트별 버전도 저장합니다. 버전은
 설치마다 다른 목록을 뺀 프롬프트 문장의 다이제스트입니다. 채팅 세션 엔드포인트 응답의 `measured_quality`가 최근
 24시간의 값을 요약합니다.
+
+### 숫자 대조 측정하기
+
+[대조 문항](../../../eval/number-review/cases.v1.json)에는 지어낸 기록, 맞는 답 하나, 틀린 숫자에 표시를 한 틀린 답이
+있습니다. 실행 중인 Operator 서비스가 필요하고 데이터베이스는 필요 없습니다.
+
+```bash
+cargo run -p fdai-leaderboard-kit -- number-review --run .fdai/chat-quality/review.json --url http://127.0.0.1:8010
+```
+
+[숫자 대조](operator-console-runtime-model-ko.md#숫자-대조)가 틀린 숫자를 몇 개 찾았는지, 맞는 숫자를 몇 개나 틀렸다고
+했는지 알려줍니다. `--url` 없이 실행하면 저장한 읽기 결과를 다시 판정합니다.
 
 ## 지금 답변을 확인하는 것
 
@@ -81,7 +96,8 @@ Console은 질문마다 첫 글자까지의 시간, 단계별 시간, 답변을 
 
 - 릴리스, 질문 모음의 버전, 모델, 시드. 채팅은 모델에 시드를 보내지 않으므로 보고서에는 빈 값으로 나옵니다.
 - 질문마다 이해한 의미, 읽은 레코드, 결과.
-- 맞음, 틀림, 측정하지 못함의 세 가지 결과. 묻지 않은 질문은 절대 맞음으로 세지 않습니다.
+- 맞음, 틀림, 측정하지 못함의 세 가지 결과. 묻지 않은 질문은 절대 맞음으로 세지 않습니다. 모델이 바빠서 답하지 못한
+  경우처럼 모델이 답하지 않은 질문은 측정하지 못한 것입니다.
 - 비밀, 구독 ID, 고객의 전체 문장은 기록하지 않습니다.
 
 ## 실패 소유권

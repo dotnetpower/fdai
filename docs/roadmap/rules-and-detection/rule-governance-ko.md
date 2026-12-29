@@ -1,8 +1,8 @@
 ---
 title: 규칙 거버넌스(Rule Governance)
 translation_of: rule-governance.md
-translation_source_sha: c1f03d3c3937ec780fa4483116a4dd65a5fe4a16
-translation_revised: 2026-11-09
+translation_source_sha: 9f72e7f627c4da27f50b67e412c3e7b7c6e17dfe
+translation_revised: 2026-12-29
 ---
 
 # 규칙 거버넌스(Rule 거버넌스)
@@ -28,8 +28,10 @@ shadow-before-enforce 및 안전 불변식을 유지합니다.
 
 OPA 빌더 스테이지는 모든 Rule 리비전 식별자에 포함되지만, 검토된 보안 전용 업데이트는 정책을 바꾸지 않습니다. 기록된 Go 마이너 시리즈 기준선 안에서 식별자 게이트는 Go 패치 릴리스를 정규화하고, 정확히 일치하는 `github.com/klauspost/compress@v1.18.7` 재정의 줄을 제외합니다. 또한 검토된 `golang.org/x/net@v0.62.0` 핀과 이 버전이 요구하는 `x/crypto@v0.58.0`, `x/text@v0.43.0` 핀을 보존된 `v0.60.0`, `v0.57.0`, `v0.42.0` 식별자 입력으로 각각 매핑합니다. 다른 모듈 버전, 새 Go 마이너 시리즈, OPA 버전 변경, 그 밖의 빌더 변경은 여전히 Rule 버전 증가가 필요합니다. 새 Go 시리즈는 그 증가와 함께 기준선 표에 추가합니다.
 
-> **상태(2026-12-27):** 일부만 있습니다. Console에서 사람이 medium과 low 규칙을 켜거나 끄고, 구독 보안 규칙에 대한
-> 기간 제한 예외를 만들거나 철회합니다. 등록된 후보 규칙은 등록한 사람이 아닌 두 번째 사람이 shadow에서 enforce로
+> **상태(2026-12-29):** 일부만 있습니다. Console에서 로그인한 사람이 FDAI가 평가하는 모든 규칙을 켜거나 끕니다.
+> critical과 high 규칙도 포함합니다. 바꿀 때마다 사람, 시각, 바꾸기 전과 후의 상태를 기록합니다
+> ([`rule_switch.rs`](../../../crates/adapters/fdai-http-runtime/src/rule_switch.rs)). 사람은 구독 보안 규칙에 대한
+> 기간 제한 예외도 만들거나 철회합니다. 등록된 후보 규칙은 등록한 사람이 아닌 두 번째 사람이 shadow에서 enforce로
 > 승격합니다([`exemptions_and_gates_p1.rs`](../../../console_rs/src/repos/governance/exemptions_and_gates_p1.rs)). 규칙
 > 집합, 할당, 재정의, 활성화 세대, 규칙 개정 업그레이드, 예약 만료 알림, 검증 기록은 Rust에 없습니다. 이 문서가 이를
 > 위해 `fdai.*` 모듈이나 완료로 표시된 결정을 말하는 부분은 Python 버전을 설명합니다.

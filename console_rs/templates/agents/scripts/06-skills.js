@@ -951,20 +951,14 @@
     function matchesActivityFilters(tr) {
       const status = actState.status.toLowerCase();
       if (status !== "all") {
-        const vals = [tr.status, tr.outcome, tr.tone, ...(tr.steps || []).map((s) => `${s.outcome || ""} ${s.result || ""} ${s.tone || ""}`)]
-          .map((value) => String(value || "").toLowerCase());
-        if (status === "ok") {
-          const okHit = tr.tone === "live" || vals.some((v) => v.includes("ok") || v.includes("완료") || v.includes("정상") || v.includes("pass"));
-          if (!okHit) return false;
-        } else if (status === "pending") {
-          const pendHit = tr.tone === "human" || vals.some((v) => v.includes("hil") || v.includes("대기") || v.includes("pending") || v.includes("review") || v.includes("검토"));
-          if (!pendHit) return false;
-        } else if (status === "attention") {
-          const attHit = tr.tone === "sre" || tr.tone === "sec" || vals.some((v) => v.includes("deny") || v.includes("abstain") || v.includes("block") || v.includes("fail") || v.includes("차단") || v.includes("주의") || v.includes("높음") || v.includes("긴급"));
-          if (!attHit) return false;
-        } else if (!vals.some((v) => v === status)) {
-          return false;
-        }
+        const steps = tr.steps || [];
+        const checks = steps.some((s) => s.view) ? openChecks(steps.filter((s) => s.view)) : [];
+        const waits = checks.some((s) => s.view.waits);
+        const blocked = steps.some((s) => /deny|denied|fail|error|block|abstain/.test(`${s.outcome || ""} ${s.decision || ""}`.toLowerCase()));
+        if (status === "ok" && (checks.length || blocked)) return false;
+        if (status === "pending" && !waits) return false;
+        if (status === "attention" && !blocked && !checks.some((s) => !s.view.waits)) return false;
+        if (!["ok", "pending", "attention"].includes(status) && String(tr.status || "").toLowerCase() !== status) return false;
       }
       if (globalSubScope === "all") return true;
       const scope = globalSubScope.toLowerCase().replace(/\/+$/, "");
@@ -1045,7 +1039,7 @@
 
     function renderActiveAgentPanel(panel) {
       if (panel === "agents") renderAgentsPanel();
-      else if (panel === "pantheon") { highlightOrgNode(orgState.selected); renderOrgInspector(orgState.selected); }
+      else if (panel === "pantheon") highlightOrgNode(orgState.selected);
       else if (panel === "handover") { renderHandoverTable(); renderHandoverChecklist(); }
       else if (panel === "agent-activity") renderActivityPanel();
       else if (panel === "skills") renderSkillsPanel();
@@ -1087,13 +1081,7 @@
         }
         if (canAutoOpen) {
           autoOpenedDeepLinkKeys.add(dlKey);
-          if (shouldOpenDrawer) {
-            openSafeAgentDrawer(found, { auto: true, source: "deeplink" });
-          } else {
-            openDomainInspector("agInspector", document.querySelector("#agRosterList .is-selected"), {
-              auto: true, source: "deeplink", panel: "agents", item: rawItem
-            });
-          }
+          openSafeAgentDrawer(found, { auto: true, source: "deeplink" });
         }
         pendingDeepLinkNeedsFocus = false;
         return true;
@@ -1104,18 +1092,12 @@
         if (!found) return false;
         orgState.selected = found.name;
         highlightOrgNode(found.name);
-        renderOrgInspector(found.name);
-        if (typeof fetchPantheonAgentLive === "function") {
-          fetchPantheonAgentLive(found.name);
-        }
         if (shouldFocus) {
           const node = document.querySelector(`#agOrgSvg [data-org-node="${CSS.escape(found.name)}"]`);
           Sel.focus(node);
           if (canAutoOpen) {
             autoOpenedDeepLinkKeys.add(dlKey);
-            openDomainInspector("agOrgInspector", node, {
-              auto: true, source: "deeplink", panel: "pantheon", item: rawItem
-            });
+            openSafeAgentDrawer(found, { auto: true, source: "deeplink" });
           }
         }
         pendingDeepLinkNeedsFocus = false;
@@ -1167,19 +1149,12 @@
           }
           renderActivityPanel();
           const selected = markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", actState.selectedStepId);
-          if (match) renderPayloadInspector(match.steps.find((s) => s.id === actState.selectedStepId), match);
-          else if (canAutoOpen && new URLSearchParams(location.search).get("item")) {
+          if (!match && canAutoOpen && new URLSearchParams(location.search).get("item")) {
             // `?agent=` is only a filter. Open the drawer for an agent that was linked as the item.
             autoOpenedDeepLinkKeys.add(dlKey);
             openSafeAgentDrawer(agMatch, { auto: true, source: "deeplink" });
           }
           if (shouldFocus) Sel.focus(selected);
-          if (canAutoOpen && match) {
-            autoOpenedDeepLinkKeys.add(dlKey);
-            openDomainInspector("actPayloadInspector", selected, {
-              auto: true, source: "deeplink", panel: "agent-activity", item: rawItem
-            });
-          }
           if (match) pendingDeepLinkNeedsFocus = false;
           return true;
         }
@@ -1190,18 +1165,21 @@
           targetCorr = parts[0] || "";
           targetStep = parts.slice(1).join("::");
         }
+        const baseCorr = targetCorr.replace(/@[^@]*$/, "").toLowerCase();
         let matchedTraj = TRAJECTORIES.find((tr) => tr.id.toLowerCase() === targetCorr.toLowerCase());
-        if (!matchedTraj) {
-          matchedTraj = TRAJECTORIES.find((tr) => tr.steps.some((s) => s.id.toLowerCase() === rawItem.toLowerCase() || String(s.seq || "") === rawItem));
-          if (matchedTraj && !targetStep) {
-            const hitStep = matchedTraj.steps.find((s) => s.id.toLowerCase() === rawItem.toLowerCase() || String(s.seq || "") === rawItem);
-            if (hitStep) targetStep = hitStep.id;
-          }
+        if (!matchedTraj || (targetStep && !findStepByToken(matchedTraj.steps, targetStep))) {
+          const sameWork = TRAJECTORIES.filter((tr) => String(tr.baseCorrelationId || tr.id).toLowerCase() === baseCorr);
+          matchedTraj = sameWork.find((tr) => targetStep && findStepByToken(tr.steps, targetStep)) || (targetStep ? null : matchedTraj || sameWork[0]) || null;
+        }
+        if (!matchedTraj && !targetStep) {
+          matchedTraj = TRAJECTORIES.find((tr) => findStepByToken(tr.steps, rawItem));
+          if (matchedTraj) targetStep = rawItem;
         }
         if (!matchedTraj) {
           pendingDeepLinkItem = rawItem;
           pendingDeepLinkPanel = "agent-activity";
           pendingDeepLinkOpenDrawer = shouldOpenDrawer;
+          if (actState.activityMeasured) loadLinkedWork(baseCorr === targetCorr.toLowerCase() ? targetCorr : targetCorr.replace(/@[^@]*$/, ""), rawItem);
           return false;
         }
         actState.selectedCorr = matchedTraj.id;
@@ -1218,7 +1196,7 @@
         actState.quickFilter = "all";
         actState.hmSlotFilter = null;
         actState.batchRuleFilter = null;
-        const matchedStep = targetStep && matchedTraj.steps.find((s) => s.id.toLowerCase() === targetStep.toLowerCase());
+        const matchedStep = targetStep ? findStepByToken(matchedTraj.steps, targetStep) : null;
         actState.selectedStepId = matchedStep
           ? matchedStep.id
           : (matchedTraj.steps[0] ? matchedTraj.steps[0].id : "");
@@ -1410,7 +1388,7 @@
         if (typeof syncAgRoleGroupButtons === "function") syncAgRoleGroupButtons();
       } else if (panel === "pantheon") {
         const rawBranch = (searchParams.get("branch") || "all").toLowerCase();
-        orgState.branch = ["all", "forseti", "thor", "staff"].includes(rawBranch) ? rawBranch : "all";
+        orgState.branch = ["all", "root", "forseti", "thor", "staff"].includes(rawBranch) ? rawBranch : "all";
         orgState.q = q;
         const orgSearchEl = document.getElementById("orgResourceSearch");
         if (orgSearchEl) orgSearchEl.value = orgState.q;

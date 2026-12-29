@@ -7,9 +7,16 @@
         cost_governance: "비용 거버넌스",
       };
 
+      /** Alert rules that open an incident. Their recorded sentence is English only. Same names as in shared/incident-text.js. */
+      const OV_ALERT_RULE_KO = {
+        "fdai.alert.attack_stage_chain": "권한 획득 뒤 로그 삭제와 키 조회",
+        "fdai.alert.resource_health_outage": "Azure 쪽 문제로 리소스 중단",
+      };
+
       /** What is wrong, or "" when neither a rule nor a sentence was recorded. */
       function ovFindingProblemKo(finding) {
         const ruleId = String(finding?.rule_id || "").trim();
+        if (OV_ALERT_RULE_KO[ruleId]) return OV_ALERT_RULE_KO[ruleId];
         const ruleName = opsRuleNameKo(ruleId);
         if (ruleName) return `${ruleName} 미준수`;
         const policy = ruleId.match(/^azure-policy\.([0-9a-f-]+)$/i);
@@ -18,14 +25,24 @@
           return known ? opsUnmetPolicyKo(known) : `Azure Policy (${policy[1].slice(0, 8)}) 미준수`;
         }
         const sentence = String(finding?.statement || "").trim();
-        if (sentence) return opsPostureTitleKo(sentence) || sentence;
+        // The rule list carries only the id, which is the Defender sentence in another form.
+        const assessment = ruleId.match(/^defender\.assessment\.(.+)$/i);
+        const said = sentence || (assessment ? assessment[1].replace(/-/g, " ") : "");
+        if (said) return opsPostureTitleKo(said) || said.charAt(0).toUpperCase() + said.slice(1);
         return ruleId ? opsUnmetPolicyKo(ovHumanize.ruleId(ruleId)) : "";
+      }
+
+      /** An incident that records something that happened, such as an outage, and not a setting that breaks a rule. */
+      function ovIsEventIncident(finding) {
+        return finding?.observation_class === "incident"
+          && (finding.rule_id ? /^fdai\.alert\./.test(finding.rule_id) : Boolean(finding.statement));
       }
 
       /** Where it is wrong, or "" when no target was recorded. */
       function ovFindingTargetKo(finding) {
         const count = Number(finding?.affected_count) || 0;
-        if (count > 1) return `리소스 ${count}개`;
+        const name = finding?.affected_resource || finding?.affected_names?.[0];
+        if (count > 1) return name ? `${name} 외 ${(count - 1).toLocaleString("ko-KR")}개` : `리소스 ${count}개`;
         if (finding?.affected_resource) return String(finding.affected_resource);
         return finding?.resource_type === "subscription" ? "Azure 구독 전체" : "";
       }
@@ -131,7 +148,7 @@
         return [item.raw_severity ? ovHumanize.severity(item.raw_severity) : "", ovIncidentStatusKo(item)].filter(Boolean).join(" · ");
       }
 
-      /** Drawer attributes shared by the "latest" chip and the table row of one incident. */
+      /** Drawer attributes shared by the work list and the table row of one incident. */
       function ovIncidentDrawerAttrs(item) {
         const itemId = String(item.deep_link_item || item.id || "");
         const area = OV_VERTICAL_KO[String(item.raw_vertical || "").replace(/-/g, "_")] || "운영";
@@ -336,10 +353,12 @@
         const problem = ovFindingProblemKo(finding);
         const ruleId = String(finding.rule_id || "").trim();
         const ruleName = opsRuleNameKo(ruleId) || problem.replace(/ 미준수$/, "");
-        const isCatalogRule = Boolean(ruleId) && !/^(?:azure-policy|defender)\./i.test(ruleId);
+        const isEvent = ovIsEventIncident(finding);
+        const evidence = isEvent && opsAlertEvidence(ruleId);
+        const isCatalogRule = Boolean(ruleId) && !isEvent && !/^(?:azure-policy|defender)\./i.test(ruleId);
         const closed = ovIsClosedIncident(finding);
         const isFinding = finding.observation_class === "finding";
-        const needsApproval = !closed && (String(finding.gate_route || "").toLowerCase() === "hil" || (isFinding && isCatalogRule && !ovPanelOff("hil-queue")));
+        const needsApproval = !closed && !ovPanelOff("hil-queue") && (String(finding.gate_route || "").toLowerCase() === "hil" || (isFinding && isCatalogRule));
 
         const bodyEl = document.getElementById("fdaiDrawerBody");
         if (bodyEl) bodyEl.hidden = true;
@@ -350,18 +369,19 @@
         drSentence(summary, ovFindingLeadKo(finding));
         if (isFinding) drSentence(summary, "서비스 영향이나 침해가 확인된 것은 아니므로 장애로 등록하지 않았습니다.");
         const ruleSlot = summary.appendChild(createEl("span"));
-        if (needsApproval) drSentence(summary, "설정을 바꾸려면 사람의 승인이 필요합니다.");
+        if (evidence) drSentence(summary, ovPair(evidence[1]));
+        if (needsApproval && !isEvent) drSentence(summary, "설정을 바꾸려면 사람의 승인이 필요합니다.");
         const approvalSlot = summary.appendChild(createEl("span"));
         sSummary.appendChild(summary);
         rich.appendChild(sSummary);
 
-        const sViolation = drSection("위반 내용", "", {
+        const sViolation = drSection(isEvent ? "발생한 문제" : "위반 내용", "", {
           dotColor: "var(--sig-sec)",
           moreHref: isCatalogRule ? ovBuildItemUrl("rules", ruleId) : "",
           moreLabel: "규칙 보기",
         });
         const statsSlot = createEl("div", "ov-dr-finding-stats");
-        if (ruleId) {
+        if (ruleId || isEvent) {
           sViolation.appendChild(createEl("p", "ov-dr-text is-strong", ruleName));
           const reasonKo = opsReasonKo(finding.reason);
           if (reasonKo) sViolation.appendChild(createEl("p", "ov-dr-text is-soft", reasonKo));
@@ -416,7 +436,8 @@
         const steps = createEl("ul", "ov-dr-steps");
         let checkStep = null;
         const isTagRule = /^missing_required_tag/i.test(String(finding.reason || ""));
-        if (problem && !isTagRule) checkStep = steps.appendChild(createEl("li", "", "의도한 설정인지 먼저 확인"));
+        if (isEvent && problem) steps.appendChild(createEl("li", "", evidence ? ovPair(evidence[2]) : "대상 리소스의 최근 변경과 상태 확인"));
+        else if (problem && !isTagRule) checkStep = steps.appendChild(createEl("li", "", "의도한 설정인지 먼저 확인"));
         const fixStep = steps.appendChild(createEl("li", "", problem
           ? "장애 상세에서 조치 계획 확인"
           : "실행 추적에서 이 장애가 등록된 과정 확인"));
@@ -432,7 +453,7 @@
 
         const [ruleData, queue] = await Promise.all([
           isCatalogRule ? fetchDrawerLazyJson(`/api/v1/governance/rules?q=${encodeURIComponent(ruleId)}&limit=3`, signal) : null,
-          needsApproval ? fetchDrawerLazyJson("/api/v1/operations/hil-queue?limit=100", signal) : null,
+          needsApproval && !isEvent ? fetchDrawerLazyJson("/api/v1/operations/hil-queue?limit=100", signal) : null,
         ]);
         if (reqId !== drawerRichReqSeq) return;
 
@@ -530,6 +551,8 @@
           "Azure 구독 전체": "Whole Azure subscription",
           "요약": "Summary",
           "위반 내용": "Violation",
+          "발생한 문제": "What happened",
+          "대상 리소스의 최근 변경과 상태 확인": "Check the recent changes and the state of the resource",
           "규칙 보기": "View rule",
           "보류": "On hold",
           "영향 대상": "Affected resources",
@@ -562,7 +585,7 @@
         const rules = [
           [/^의심 징후 ([\d,]+|미측정)건 · 발견 사항 ([\d,]+|미측정)건$/, (_, signs, findings) => `${tr(signs)} suspicious · ${tr(findings)} findings`],
           [/^([\d,]+)건 \(취약점 ([\d,]+)건 포함\)$/, (_, n, vulnerable) => `${n} (${vulnerable} vulnerabilities)`],
-          [/^(취약점|기준 미준수|보안 인시던트|장애) · (치명|높음|보통|낮음|미분류)$/, (_, kind, rating) => `${kind === "장애" ? "Incident" : tr(kind)} · ${tr(rating)}`],
+          [/^(취약점|기준 미준수|보안 인시던트|장애) · (긴급|높음|보통|낮음|미분류)$/, (_, kind, rating) => `${kind === "장애" ? "Incident" : tr(kind)} · ${tr(rating)}`],
           [/^(보안 인시던트|장애) · (.+) · 기록 ([\d,]+)건$/, (_, kind, area, n) => `${kind === "장애" ? "Incident" : tr(kind)} · ${tr(area)} · ${n} records`],
           [/^승인 요청 대상: (.+)$/, (_, target) => `Approval target: ${target}`],
           [/^최근 감지 · (.+)$/, (_, what) => `Latest: ${tr(what)}`],
@@ -570,7 +593,7 @@
           [/^(.+) (미준수|비활성화|미적용|미설정|감지|완료) · (리소스 [\d,]+개|Azure 구독 전체|[^\s가-힣]+)$/, (_, what, end, target) => `${tr(`${what} ${end}`)} · ${tr(target)}`],
           [/^내용이 기록되지 않은 장애 · (.+)$/, (_, target) => `Incident without recorded details · ${tr(target)}`],
           [/^기록된 원문: (.+)$/, (_, text) => `Recorded text: ${text}`],
-          [/^(INC-\d+) · (.+ \d{1,2}:\d{2}) 감지$/, (_, num, when) => `${num} · Detected ${tr(when)}`],
+          [/^([^\s가-힣]+) · (.+ \d{1,2}:\d{2}) 감지$/, (_, num, when) => `${num} · Detected ${tr(when)}`],
           [/^리소스 ([\d,]+)개$/, (_, n) => `${n} resources`],
           [/^([가-힣]+) · (미해결|규칙 위반)$/, (_, sev, state) => `${tr(sev)} · ${state === "미해결" ? "Open" : "Rule violation"}`],
           [/^(.+ \d{1,2}:\d{2}) 감지 · (.+)$/, (_, when, area) => `Detected ${tr(when)} · ${tr(area)}`],

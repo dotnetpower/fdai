@@ -40,18 +40,15 @@ fn incidents_lite_mode_review_status_and_layout_overflow_guards() {
         "1. 탐지·관측",
         "2. 조치 가이드",
         "3. 해소 재검증",
-        "권장 조치안 · Dry-Run 및 실행 가이드 (CLI · Terraform)",
-        "장애 대응 3단계 수명주기",
-        "읽기 전용 관측 · Dry-Run 사전 검증 · 조치 후 상태 재검증",
-        "ops-wb-item-time",
         "resolveFallbackSubUuid",
         "resolveSubDisplayLabel",
-        "ops-inc-btn-primary",
-        "ops-inc-remediation-col",
-        "position: sticky;",
-        "minmax(min(220px, 100%), 1fr)",
-        "minmax(min(145px, 100%), 1fr)",
-        "flex-wrap: wrap !important;",
+        "function incidentContext(cur)",
+        "id=\"incFigures\"",
+        "id=\"incListBody\"",
+        "id=\"incBody\"",
+        "incPrimaryCtaBtn",
+        "incActionCard",
+        ".inc-master { grid-template-columns: minmax(0, 1fr); }",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -63,13 +60,15 @@ fn incidents_lite_mode_review_status_and_layout_overflow_guards() {
 #[test]
 fn incidents_lite_mode_hides_stored_approval_controls() {
     assert!(TEMPLATE.contains("const linkedApproval = liteOps ? null : cur.linkedHil;"));
-    assert_eq!(
-        TEMPLATE
-            .matches("\"data-jump-hil\": linkedApproval")
-            .count(),
-        3
-    );
-    assert!(TEMPLATE.contains("const approvalBtn = linkedApproval\n        ?"));
+    // The approval button, the link in the drawer and the request form all read the gated value.
+    for gated in [
+        "primary.setAttribute(\"data-jump-hil\", linkedApproval)",
+        "if (ctx.linkedApproval) links.unshift(",
+        "askable: liteOps || linkedApproval ? []",
+        "it.linkedHil && !isLiteOpsMode()",
+    ] {
+        assert!(TEMPLATE.contains(gated), "approval control missing: {gated}");
+    }
     for ungated in ["\"data-jump-hil\": cur.linkedHil", "if (cur.linkedHil) {"] {
         assert!(
             !TEMPLATE.contains(ungated),

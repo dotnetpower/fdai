@@ -1284,6 +1284,9 @@ pub(super) fn evaluate_and_record(
         }
     }
 
+    let switched_off = crate::rule_switches::switched_off();
+    snapshot.switched_off_signatures.extend(switched_off.iter().cloned());
+
     let mut novelty_obs = Vec::new();
     let mut sensor_hbs = Vec::new();
     if let Ok(mut guard) = state.ledger.write() {
@@ -1328,7 +1331,8 @@ pub(super) fn evaluate_and_record(
 
     let mut assessment = evaluate_subscription_defense(&snapshot);
     let invariant_dsl = SecurityInvariantDsl::default();
-    let invariant_records = evaluate_security_invariants(&invariant_dsl, &snapshot);
+    let mut invariant_records = evaluate_security_invariants(&invariant_dsl, &snapshot);
+    invariant_records.retain(|record| !switched_off.contains(&record.invariant_id));
     let invariant_violations_count = invariant_records.iter().filter(|r| r.violated).count();
     let inv_alerts = super::invariant_alert_bridge::build_invariant_and_discovery_notifications(
         &snapshot,
@@ -1347,6 +1351,9 @@ pub(super) fn evaluate_and_record(
         let dyn_alerts = guard.dynamic_rules.evaluate_against_snapshot(&snapshot);
         assessment.notifications.extend(dyn_alerts);
     }
+    assessment.notifications.retain(|alert| {
+        !crate::rule_switches::raised_by_switched_off_rule(&alert.title_en, &switched_off)
+    });
     let counterfactual_blast_nodes =
         simulate_counterfactual_compromise(&snapshot, &BTreeMap::new()).len();
     let receipts = dispatch_security_notifications(

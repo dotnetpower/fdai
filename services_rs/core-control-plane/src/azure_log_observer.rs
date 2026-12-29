@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
+pub(crate) mod lines;
 mod metrics;
 mod persistence;
 
@@ -159,7 +160,7 @@ pub struct AzureLogObserverState {
     in_flight: Arc<AtomicBool>,
     log_token_cache: Arc<RwLock<Option<CachedToken>>>,
     arm_token_cache: Arc<RwLock<Option<CachedToken>>>,
-    anomaly_tx: tokio::sync::broadcast::Sender<Vec<String>>,
+    anomaly_tx: tokio::sync::broadcast::Sender<Vec<crate::agent_runtime::ObservedAnomaly>>,
 }
 
 struct InFlightGuard<'a>(&'a AtomicBool);
@@ -210,7 +211,7 @@ impl AzureLogObserverState {
             anomaly_tx: tokio::sync::broadcast::channel(256).0,
         }
     }
-    pub fn subscribe_anomalies(&self) -> tokio::sync::broadcast::Receiver<Vec<String>> {
+    pub fn subscribe_anomalies(&self) -> tokio::sync::broadcast::Receiver<Vec<crate::agent_runtime::ObservedAnomaly>> {
         self.anomaly_tx.subscribe()
     }
 
@@ -322,6 +323,7 @@ impl AzureLogObserverState {
                 let candidates: Vec<crate::azure_log_observer_telemetry::ActivityAlertCandidate<'_>> =
                     ao.events
                         .iter()
+                        .filter(|ev| ev.raises_alerts())
                         .map(|ev| crate::azure_log_observer_telemetry::ActivityAlertCandidate {
                             event_id: ev.event_id.as_str(),
                             operation: ev.operation.as_str(),
@@ -351,9 +353,9 @@ impl AzureLogObserverState {
                     let _ = persist_activity_outcome(&mut client, ao, &now_iso).await;
                 }
                 if let Some(ref mo) = metrics_outcome {
-                    if let Ok(crit_rids) = persist_metrics_outcome(&mut client, mo, &now_iso).await {
-                        if !crit_rids.is_empty() {
-                            let _ = self.anomaly_tx.send(crit_rids);
+                    if let Ok(critical) = persist_metrics_outcome(&mut client, mo, &now_iso).await {
+                        if !critical.is_empty() {
+                            let _ = self.anomaly_tx.send(critical);
                         }
                     }
                 }
@@ -378,13 +380,7 @@ impl AzureLogObserverState {
             s.threat_signature_hits = ao
                 .events
                 .iter()
-                .map(|e| {
-                    fdai_domain_core::subscription_security_shield::evaluate_threat_text(
-                        fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
-                        &format!("{} {} {} {}", e.operation, e.resource_type, e.operation_status, e.level),
-                    )
-                    .len()
-                })
+                .map(|e| e.threat_hits().len())
                 .sum();
             s.threat_signature_catalog_rules =
                 fdai_domain_core::subscription_security_shield::total_threat_rule_count();
@@ -490,7 +486,8 @@ impl AzureLogObserverState {
         }
         let now_secs = crate::azure_log_observer_telemetry::current_unix_secs_now();
         let mut isolated_count = 0usize;
-        let ws_sem = Arc::new(tokio::sync::Semaphore::new(8));
+        // Azure runs five queries of one identity at a time. With all five taken, the question of an operator waited until it gave up.
+        let ws_sem = Arc::new(tokio::sync::Semaphore::new(3));
         let ws_futs = workspaces.iter().cloned().map(|ws_id| {
             let sem_c = Arc::clone(&ws_sem);
             let tok = token.clone();
@@ -715,6 +712,7 @@ impl AzureLogObserverState {
                         Ok(None) => rg_map_c.get(&sub_id.to_ascii_lowercase()).cloned(),
                         Err(err) => return (false, Vec::new(), Some(err)),
                     };
+                    let judged = crate::mandatory_monitoring_observer::controls_judge_subscription(&sub_id);
                     let mut sub_events = Vec::new();
                     let mut sub_ok = false;
                     let mut sub_err: Option<String> = None;
@@ -730,7 +728,7 @@ impl AzureLogObserverState {
                             if page >= crate::azure_log_observer_telemetry::MAX_ACTIVITY_LOG_PAGES { break; }
                             page += 1;
                             match http_json_request(Method::GET, &url, &tok, None).await {
-                                Ok(val) => { sub_ok = true; sub_events.extend(parse_activity_log_events(&val, &sub_id)); next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL); }
+                                Ok(val) => { sub_ok = true; sub_events.extend(parse_activity_log_events(&val, &sub_id, judged)); next_url = crate::azure_log_observer_telemetry::extract_safe_arm_next_link(&val, ARM_BASE_URL); }
                                 Err(err) => { if sub_err.is_none() { sub_err = Some(err); } }
                             }
                         }
@@ -794,6 +792,8 @@ struct ActivityLogEventItem {
     event_id: String,
     operation: String,
     operation_status: String,
+    /// A mandatory control judges this event with its request, so its name alone raises nothing.
+    judged_by_control: bool,
     /// Such as `Administrative`, `ServiceHealth` or `Policy`. Empty when the event does not name it.
     category: String,
     resource_id: String,
@@ -804,6 +804,24 @@ struct ActivityLogEventItem {
     caller: String,
     caller_ip: String,
     user_agent: String,
+}
+
+impl ActivityLogEventItem {
+    /// `false` for a record that changed nothing and for an act that a mandatory control reports.
+    fn raises_alerts(&self) -> bool {
+        use fdai_domain_core::subscription_security_shield::mandatory_monitoring::activity_took_effect;
+        activity_took_effect(&self.operation_status) && !self.judged_by_control
+    }
+
+    fn threat_hits(&self) -> Vec<fdai_domain_core::subscription_security_shield::ThreatRuleMatch> {
+        if !self.raises_alerts() {
+            return Vec::new();
+        }
+        fdai_domain_core::subscription_security_shield::evaluate_threat_text(
+            fdai_domain_core::subscription_security_shield::ThreatSurface::Any,
+            &format!("{} {} {} {}", self.operation, self.resource_type, self.operation_status, self.level),
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -821,6 +839,7 @@ pub fn build_log_observer_routes(state: AzureLogObserverState) -> Router {
     Router::new()
         .route("/internal/log/observer/status", get(handle_log_status))
         .route("/internal/log/observer/sync", post(handle_log_sync))
+        .route("/internal/log/lines", post(lines::handle_log_lines))
         .with_state(state)
 }
 
@@ -970,6 +989,10 @@ pub(crate) async fn http_json_request(
             .header(header::ACCEPT, "application/json");
         if has_body {
             req_builder = req_builder.header(header::CONTENT_TYPE, "application/json");
+        }
+        if url.starts_with(LOG_ANALYTICS_BASE_URL) {
+            // Without it Azure keeps a query that nobody waits for any more, and it blocks the next ones.
+            req_builder = req_builder.header("Prefer", format!("wait={HTTP_TIMEOUT_SECS}"));
         }
         let req = req_builder
             .body(Full::new(payload.clone()))
@@ -1249,7 +1272,8 @@ pub(crate) async fn discover_approved_log_workspaces_with_pg(
 
 // `parse_log_analytics_summary` lives in `azure_log_observer_telemetry` for SRP compliance.
 
-fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<ActivityLogEventItem> {
+/// `controls_judge` says whether the mandatory controls currently read this subscription.
+fn parse_activity_log_events(val: &Value, subscription_id: &str, controls_judge: bool) -> Vec<ActivityLogEventItem> {
     let scope_ref = format!("scope-{}", &sha256_hex(subscription_id.as_bytes())[..16]);
     let Some(items) = val.get("value").and_then(Value::as_array) else {
         return Vec::new();
@@ -1330,8 +1354,11 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str) -> Vec<Activity
             .chars()
             .take(256)
             .collect();
+        let judged_by_control = controls_judge
+            && fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation(&operation);
         out.push(ActivityLogEventItem {
             event_id,
+            judged_by_control,
             operation,
             operation_status,
             category,

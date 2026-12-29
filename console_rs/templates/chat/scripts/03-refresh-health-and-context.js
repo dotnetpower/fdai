@@ -179,7 +179,7 @@
         }
         showMicroToast(
           cleanSid && hasPersistedTurns
-            ? "대화 고유 URL(/chat/sessions/…)을 복사했습니다"
+            ? "대화 링크를 복사했습니다"
             : "새 대화이므로 기본 채팅 URL(/chat)을 복사했습니다",
         );
       } catch (err) {
@@ -308,7 +308,6 @@
     threadSearchNextEl?.addEventListener("click", () => focusThreadSearchHit(threadSearchIndex + 1));
 
     shareLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(shareLinkBtnEl));
-    inspCopyLinkBtnEl?.addEventListener("click", () => copySessionDeepLink(inspCopyLinkBtnEl));
     inspCopySessionIdBtnEl?.addEventListener("click", async () => {
       const sid = sanitizeSessionPathId(inspCopySessionIdBtnEl.getAttribute("data-copy-value") || state.activeSessionId);
       if (!sid) return;
@@ -319,14 +318,14 @@
         inspCopySessionIdBtnEl.dataset.cdOrigLabel = orig;
         inspCopySessionIdBtnEl.classList.add("is-copied");
         inspCopySessionIdBtnEl.textContent = chatT("✓ 복사됨", "✓ Copied");
-        showMicroToast(chatT("세션 ID를 클립보드에 복사했습니다", "Session ID copied to clipboard"));
+        showMicroToast(chatT("대화 ID를 복사했습니다", "Session ID copied to clipboard"));
         setTimeout(() => {
           inspCopySessionIdBtnEl.classList.remove("is-copied");
           inspCopySessionIdBtnEl.textContent = orig;
         }, 1600);
       } catch (err) {
         window.__fdaiReportDiag?.("chat", err);
-        showMicroToast(chatT("세션 ID를 복사하지 못했습니다", "Could not copy session ID"));
+        showMicroToast(chatT("대화 ID를 복사하지 못했습니다", "Could not copy session ID"));
       }
     });
     function triggerChatPrintView() {
@@ -348,7 +347,6 @@
       window.print();
     }
 
-    document.getElementById("cdExportBtn")?.addEventListener("click", triggerChatPrintView);
     document.getElementById("cdPrintChatBtn")?.addEventListener("click", triggerChatPrintView);
 
     // W6-077: Shift Handover (.md) download (`window.fdaiShiftHandover?.download()`)
@@ -663,6 +661,23 @@
     // C100-081 & W2-082: Preset category tabs (ops/sec/cost) + keyboard navigation + one-click fill
     const presetTabsEl = document.getElementById("cdPresetTabs");
     const presetChipsEl = document.getElementById("cdPresetChips");
+    const presetDockEl = document.getElementById("cdPresetDock");
+    const presetToggleEl = document.getElementById("cdPresetToggleBtn");
+    const setPresetDockOpen = (open) => {
+      if (!presetDockEl) return;
+      presetDockEl.hidden = !open;
+      presetToggleEl?.setAttribute("aria-expanded", String(open));
+    };
+    presetToggleEl?.addEventListener("click", () => {
+      setSlashPopoverOpen(false);
+      setPresetDockOpen(Boolean(presetDockEl?.hidden));
+    });
+    presetDockEl?.addEventListener("keydown", (ev) => {
+      if (ev.key !== "Escape") return;
+      ev.stopPropagation();
+      setPresetDockOpen(false);
+      presetToggleEl?.focus();
+    });
     const activatePresetCategory = (cat) => {
       const targetCat = cat || "ops";
       presetTabsEl?.querySelectorAll("[data-preset-tab]").forEach((tab) => {
@@ -716,6 +731,7 @@
       if (!preset) return;
       setSlashPopoverOpen(false);
       recordChatActivity("preset_click", preset.slice(0, 80));
+      setPresetDockOpen(false);
       inputEl.value = preset;
       autoGrowTextarea();
       syncSendButtonEmptyState();
@@ -810,6 +826,7 @@
         state.activeFilter = nextFilter;
         document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
           p.classList.toggle("is-active", (p.getAttribute("data-filter") || "all") === nextFilter);
+          p.setAttribute("aria-pressed", String(p.classList.contains("is-active")));
         });
       }
       const hasSearchParam = sp.has("search");
@@ -984,6 +1001,7 @@
       state.activeFilter = VALID_FILTERS.has(nextFilter) ? nextFilter : "all";
       document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
         p.classList.toggle("is-active", p === pill);
+        p.setAttribute("aria-pressed", String(p === pill));
       });
       syncChatUrlState({ filter: state.activeFilter === "all" ? null : state.activeFilter }, { push: true });
       loadSessions(true);

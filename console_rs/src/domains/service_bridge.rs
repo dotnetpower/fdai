@@ -53,6 +53,17 @@ pub(crate) async fn forward_json(
     incoming_headers: &HeaderMap,
     body: Option<&Value>,
 ) -> (StatusCode, Json<Value>) {
+    forward_json_within(BRIDGE_TIMEOUT, method, url, incoming_headers, body).await
+}
+
+/// The same for a request that is known to take longer.
+pub(crate) async fn forward_json_within(
+    deadline: Duration,
+    method: Method,
+    url: &str,
+    incoming_headers: &HeaderMap,
+    body: Option<&Value>,
+) -> (StatusCode, Json<Value>) {
     let payload_bytes = match body {
         Some(v) => match serde_json::to_vec(v) {
             Ok(b) => b,
@@ -94,7 +105,7 @@ pub(crate) async fn forward_json(
         );
     };
     let client = bridge_http_client();
-    match tokio::time::timeout(BRIDGE_TIMEOUT, client.request(req)).await {
+    match tokio::time::timeout(deadline, client.request(req)).await {
         Ok(Ok(resp)) => {
             let status =
                 StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::BAD_GATEWAY);

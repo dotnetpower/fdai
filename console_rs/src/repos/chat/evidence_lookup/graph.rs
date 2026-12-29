@@ -217,6 +217,14 @@ pub(super) async fn relations(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
                 format!(" ({})", by_kind.iter().map(|(k, n)| format!("{k} {n}")).collect::<Vec<_>>().join(", "))
             }
         ));
+        let direct: Vec<String> = rows.iter().filter(|r| r.hop == 1).map(|r| short_target(&r.id)).collect();
+        if rows.len() > direct.len() && !direct.is_empty() {
+            result.lines.push(format!(
+                "Connected directly, so name these in the answer: {}{}",
+                direct.iter().take(12).cloned().collect::<Vec<_>>().join(", "),
+                match direct.len().saturating_sub(12) { 0 => String::new(), n => format!(" and {n} more") }
+            ));
+        }
         for r in rows.iter().filter(|r| r.hop <= 3) {
             let (from_id, to_id) = if affected { (r.id.clone(), r.via.clone()) } else { (r.via.clone(), r.id.clone()) };
             result.links.push(GraphEdgeInput {

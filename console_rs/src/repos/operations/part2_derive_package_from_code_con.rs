@@ -2,6 +2,11 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::repos::sample_records::{
+    real_anchor_sql, real_blueprint_sql, real_breaker_sql, real_onboarding_sql, real_process_sql,
+    real_progress_sql,
+};
+use fdai_http_runtime::real_finding_sql;
 
 pub(super) fn derive_package_from_code_context(
     code_context: &Value,
@@ -539,10 +544,10 @@ pub(super) fn collect_state_code_issues(
 }
 
 pub async fn fetch_security_with_root(db: &DbHandle, workspace_root: &std::path::Path) -> Value {
-    let find_sql = "SELECT key, value::text, \
+    let find_sql = concat!("SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                    ORDER BY updated_at DESC LIMIT 200";
+                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", real_finding_sql!(), " \
+                    ORDER BY updated_at DESC LIMIT 200");
     let bl_sql = "SELECT value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key = 'baseline-evaluation:latest:coverage' LIMIT 1";
@@ -728,26 +733,35 @@ fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at:
     })
 }
 
+const LISTED_OPEN_ALERTS: usize = 500;
+const LISTED_HANDLED_ALERTS: usize = 200;
+
 /// `linked_alert` is the alert that a link names. It comes first, so the cap never drops it.
 pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> Value {
     let aq_sql = "SELECT key, value::text, \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM state_kv WHERE key LIKE 'operator-alert-quality:%' \
                   ORDER BY updated_at DESC LIMIT 30";
-    let find_sql = "SELECT key, value::text, \
+    let find_sql = concat!("SELECT key, value::text, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                    ORDER BY updated_at DESC LIMIT 200";
+                    FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", real_finding_sql!(), " \
+                    ORDER BY updated_at DESC LIMIT 200");
     let linked_key = fdai_adapter_postgres::pg_quote_literal(&format!(
         "runtime:operational-alert:{}",
         linked_alert.unwrap_or_default()
     ));
+    // Open and handled alerts have a cap of their own, so many alerts that ended together never hide
+    // the ones that wait for a person.
     // fdai-ignore: fdai.rust.sql-format-string reason=linked_key is a quoted literal
     let op_alert_sql = format!(
         "SELECT key, value::text, \
          to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
-         ORDER BY (key = {linked_key}) DESC, updated_at DESC LIMIT 500"
+         FROM (SELECT alert.*, row_number() OVER (PARTITION BY handled ORDER BY updated_at DESC) AS place \
+           FROM (SELECT key, value, updated_at, \
+               lower(COALESCE(value->>'state', '')) IN ('acknowledged', 'resolved') AS handled \
+             FROM state_kv WHERE key LIKE 'runtime:operational-alert:%') alert) ranked \
+         WHERE key = {linked_key} OR place <= CASE WHEN handled THEN {LISTED_HANDLED_ALERTS} ELSE {LISTED_OPEN_ALERTS} END \
+         ORDER BY (key = {linked_key}) DESC, updated_at DESC"
     );
     // The list above is capped, so the counts read every alert.
     let op_alert_counts_sql = "SELECT CASE lower(COALESCE(value->>'state', '')) \
@@ -758,13 +772,14 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
                                FROM state_kv WHERE key LIKE 'runtime:operational-alert:%' \
                                GROUP BY 1, 2, 3 ORDER BY 4 DESC, 3";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res, incidents) = tokio::join!(
+    let (Ok(aq), Ok(find), op_alerts_res, op_counts_res, scope_res, incidents, measured_quality) = tokio::join!(
         db.query_single_readonly(aq_sql),
         db.query_single_readonly(find_sql),
         db.query_single_readonly(&op_alert_sql),
         db.query_single_readonly(op_alert_counts_sql),
         db.query_single_readonly(scope_sql),
         incidents_by_alert(db),
+        alert_measurement::measure_alert_quality(db),
     ) else {
         return db.not_measured(
             "operations",
@@ -785,10 +800,12 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
     let mut reports: Vec<Value> = Vec::new();
     let mut plans: Vec<Value> = Vec::new();
 
-    for row in &aq.rows {
-        let key = cell_str(row, 0);
-        let parsed = parse_json_cell(row, 1);
-        let updated_at = cell_str(row, 2);
+    let quality_rows: Vec<(String, Value, String)> = aq
+        .rows
+        .iter()
+        .map(|row| (cell_str(row, 0), parse_json_cell(row, 1), cell_str(row, 2)))
+        .collect();
+    for (key, parsed, updated_at) in without_sample_quality(quality_rows) {
         if key.contains(":index:") {
             if latest_index.is_null() {
                 latest_index = json!({ "key": key, "updated_at": updated_at, "payload": parsed });
@@ -869,8 +886,28 @@ pub async fn fetch_alert_quality(db: &DbHandle, linked_alert: Option<&str>) -> V
         "plans": plans,
         "analyzer_findings": findings,
         "operational_alerts": operational_alerts,
-        "ack_summary": ack_summary
+        "ack_summary": ack_summary,
+        "measured_quality": measured_quality
     })
+}
+
+/// The tenant that the retired local seeding script wrote into its fixed example numbers.
+const SAMPLE_QUALITY_TENANT: &str = "tenant:azure-local";
+
+/// Leaves out the example records of the retired local seeding script, which look like a
+/// measurement. The stored rows stay; every record under the same owner digest belongs to them.
+fn without_sample_quality(rows: Vec<(String, Value, String)>) -> Vec<(String, Value, String)> {
+    let owner = |key: &str| key.split(':').nth(1).unwrap_or_default().to_owned();
+    let samples: std::collections::BTreeSet<String> = rows
+        .iter()
+        .filter(|(_, v, _)| {
+            ["/assessment/tenant_ref", "/plan/tenant_ref"]
+                .iter()
+                .any(|p| v.pointer(p).and_then(Value::as_str) == Some(SAMPLE_QUALITY_TENANT))
+        })
+        .map(|(key, _, _)| owner(key))
+        .collect();
+    rows.into_iter().filter(|(key, _, _)| !samples.contains(&owner(key))).collect()
 }
 
 /// One row of the complete alert count.
@@ -929,6 +966,19 @@ mod operational_alert_summary_tests {
             category: category.into(),
             count,
         }
+    }
+
+    #[test]
+    fn example_quality_records_are_never_shown_as_a_measurement() {
+        let row = |key: &str, value: Value| (key.to_owned(), value, String::new());
+        let kept = without_sample_quality(vec![
+            row("operator-alert-quality:aaa:index:latest", json!({})),
+            row("operator-alert-quality:aaa:report:1", json!({"assessment": {"tenant_ref": "tenant:azure-local"}})),
+            row("operator-alert-quality:aaa:plan:1", json!({"plan": {"tenant_ref": "tenant:azure-local"}})),
+            row("operator-alert-quality:bbb:report:1", json!({"assessment": {"tenant_ref": "tenant:example"}})),
+        ]);
+        let keys: Vec<&str> = kept.iter().map(|(key, _, _)| key.as_str()).collect();
+        assert_eq!(keys, ["operator-alert-quality:bbb:report:1"]);
     }
 
     #[test]
@@ -1319,9 +1369,9 @@ pub async fn fetch_conversation_delivery(db: &DbHandle) -> Value {
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                    COALESCE(to_char(terminal_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
                    FROM conversation_outbound_delivery ORDER BY created_at DESC LIMIT 50";
-    let brk_sql = "SELECT adapter_id, channel_kind, mode, revision, COALESCE(reason, ''), \
+    let brk_sql = concat!("SELECT adapter_id, channel_kind, mode, revision, COALESCE(reason, ''), \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM conversation_adapter_breaker ORDER BY adapter_id LIMIT 20";
+                   FROM conversation_adapter_breaker WHERE ", real_breaker_sql!(), " ORDER BY adapter_id LIMIT 20");
     let kv_dlv_sql = "SELECT key, value::text, \
                       to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                       FROM state_kv WHERE key LIKE 'runtime:alert-delivery:%' \
@@ -1464,22 +1514,22 @@ pub async fn fetch_workflows_and_processes(db: &DbHandle) -> Value {
                   COALESCE(visibility, ''), COALESCE(owner_ref, ''), \
                   to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                   FROM workflow_definition ORDER BY created_at DESC LIMIT 100";
-    let pr_sql = "SELECT process_id, workflow_ref, COALESCE(workflow_version, ''), status, \
+    let pr_sql = concat!("SELECT process_id, workflow_ref, COALESCE(workflow_version, ''), status, \
                   COALESCE(current_step, ''), COALESCE(target_resource_id, ''), \
                   COALESCE(correlation_id, ''), revision, \
                   to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                   to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                  FROM process_runtime ORDER BY updated_at DESC LIMIT 100";
-    let ev_sql = "SELECT seq, event_id, process_id, kind, COALESCE(step_id, ''), attempt, \
+                  FROM process_runtime WHERE ", real_process_sql!(), " ORDER BY updated_at DESC LIMIT 100");
+    let ev_sql = concat!("SELECT seq, event_id, process_id, kind, COALESCE(step_id, ''), attempt, \
                   to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                   COALESCE(payload::text, '{}') \
-                  FROM process_event ORDER BY seq DESC LIMIT 60";
-    let bp_sql = "SELECT candidate_id, normalized_task_intent, schedule_class, \
+                  FROM process_event WHERE ", real_process_sql!(), " ORDER BY seq DESC LIMIT 60");
+    let bp_sql = concat!("SELECT candidate_id, normalized_task_intent, schedule_class, \
                   COALESCE(schedule_expression, ''), state, enabled, shadow_only, \
                   COALESCE(confidence::text, ''), COALESCE(proposer, ''), \
                   COALESCE(resource_scope, ''), COALESCE(estimated_cost_microusd, 0), \
                   COALESCE(required_tools::text, '[]'), COALESCE(isolation_profile::text, '{}') \
-                  FROM automation_blueprint_candidate ORDER BY created_at DESC LIMIT 50";
+                  FROM automation_blueprint_candidate WHERE ", real_blueprint_sql!(), " ORDER BY created_at DESC LIMIT 50");
     let app_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:process.apps' LIMIT 1";
 
     let (Ok(wf), Ok(pr), Ok(ev), Ok(bp), Ok(apps)) = tokio::join!(
@@ -1658,11 +1708,11 @@ pub async fn fetch_scheduler_runs_with_root(
 }
 
 pub async fn fetch_scheduled_continuations(db: &DbHandle) -> Value {
-    let anc_sql = "SELECT anchor_id, task_id, run_id, COALESCE(scope_ref, ''), mode, state, \
+    let anc_sql = concat!("SELECT anchor_id, task_id, run_id, COALESCE(scope_ref, ''), mode, state, \
                    COALESCE(result_digest, ''), COALESCE(result_summary, ''), \
                    to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                    COALESCE(to_char(expires_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
-                   FROM scheduled_conversation_anchor ORDER BY created_at DESC LIMIT 50";
+                   FROM scheduled_conversation_anchor WHERE ", real_anchor_sql!(), " ORDER BY created_at DESC LIMIT 50");
     let Ok(anc) = db.query_single_readonly(anc_sql).await else {
         return db.not_measured(
             "operations",
@@ -1721,11 +1771,11 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
                     FROM (SELECT id, status, source, resource_count, link_count, promoted_at FROM inventory_snapshot ORDER BY started_at DESC LIMIT 5) hist \
                     ) combined LIMIT 5";
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
-    let prog_sql = "SELECT run_id, MAX(sequence)::bigint, \
+    let prog_sql = concat!("SELECT run_id, MAX(sequence)::bigint, \
                     (ARRAY_AGG(stage ORDER BY event_id DESC))[1], \
                     (ARRAY_AGG(state ORDER BY event_id DESC))[1], \
                     to_char(MAX(recorded_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                    FROM inventory_progress_event GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 1";
+                    FROM inventory_progress_event WHERE ", real_progress_sql!(), " GROUP BY run_id ORDER BY MAX(event_id) DESC LIMIT 1");
     let (Ok(pf), Ok(rd), Ok(lic), Ok(snaps), scope_res, prog_res) = tokio::join!(
         db.query_single_readonly(preflight_sql),
         db.query_single_readonly(ready_sql),
@@ -1816,9 +1866,9 @@ pub async fn fetch_provision(db: &DbHandle) -> Value {
 }
 
 pub async fn fetch_onboarding(db: &DbHandle) -> Value {
-    let onb_sql = "SELECT value::text, \
+    let onb_sql = concat!("SELECT value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                   FROM state_kv WHERE key = 'operator-projection:operations:onboarding' LIMIT 1";
+                   FROM state_kv WHERE key = 'operator-projection:operations:onboarding' AND ", real_onboarding_sql!(), " LIMIT 1");
     let scope_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:scope.effective' LIMIT 1";
     let stew_sql = "SELECT value::text FROM state_kv WHERE key = 'operator-projection:operations:stewardship.coverage' LIMIT 1";
     let ready_sql = "SELECT value::text, \

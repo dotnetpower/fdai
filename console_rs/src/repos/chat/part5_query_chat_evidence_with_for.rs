@@ -506,7 +506,8 @@ pub async fn query_chat_evidence_with_form(
                              COALESCE((SELECT snap_source FROM best_snap), ''), \
                              r.oldest_res, r.newest_res, r.updated_24h, \
                              a.audits_24h, \
-                             (SELECT count(*) FROM operational_state_transition WHERE recorded_at >= now() - interval '24 hours'), \
+                             (SELECT count(*) FROM ontology_resource WHERE ", crate::repos::recorded_changes::recorded_change_where_sql!(), " \
+                                 AND left(properties->>'effective_at', 19) >= to_char(now() AT TIME ZONE 'UTC' - interval '24 hours', 'YYYY-MM-DD\"T\"HH24:MI:SS')), \
                              a.audits_total, a.max_seq, a.latest_audit, \
                              (SELECT count(*) FROM conversation_outbound_delivery), \
                              (SELECT count(*) FROM llm_invocation), \
@@ -571,10 +572,6 @@ pub async fn query_chat_evidence_with_form(
          WHERE object_type = 'Resource' AND updated_at >= now() - interval '{window_sql_interval}' \
          GROUP BY 1, 2 ORDER BY 3 DESC, 4 DESC LIMIT 25"
     );
-    let recent_transitions_sql = "SELECT COALESCE(subject_type, ''), COALESCE(state_type, ''), \
-                                  COALESCE(from_state, ''), COALESCE(to_state, ''), \
-                                  to_char(recorded_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                                  FROM operational_state_transition ORDER BY recorded_at DESC LIMIT 10";
     // Open and most severe first, so the capped list holds what an operator has to look at. The
     // latest closed ones keep places of their own, because a question can ask for them.
     let inc_sql = concat!(
@@ -1201,7 +1198,7 @@ pub async fn query_chat_evidence_with_form(
     let (changes_q, trans_q) = if change_prompt {
         let (cq, tq) = tokio::join!(
             db.query_single_readonly(&recent_changes_sql),
-            db.query_single_readonly(recent_transitions_sql),
+            db.query_single_readonly(crate::repos::recorded_changes::LATEST_SQL),
         );
         note_failed(cq.is_err() || tq.is_err(), "최근 변경", "recent changes");
         (cq.ok(), tq.ok())
@@ -1223,20 +1220,17 @@ pub async fn query_chat_evidence_with_form(
         })
         .unwrap_or_default();
 
-    let recent_transitions: Vec<ChatTransitionRow> = trans_q
-        .map(|r| {
-            r.rows
-                .iter()
-                .map(|row| ChatTransitionRow {
-                    subject_type: cell_str(row, 0),
-                    state_type: cell_str(row, 1),
-                    from_state: cell_str(row, 2),
-                    to_state: cell_str(row, 3),
-                    recorded_at: cell_str(row, 4),
-                })
-                .collect()
+    let recent_transitions: Vec<ChatRecordedChangeRow> = trans_q
+        .map(|r| crate::repos::recorded_changes::latest(&r.rows, 10))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|change| ChatRecordedChangeRow {
+            target_ref: change.target_ref,
+            what: change.what.to_string(),
+            who: change.who,
+            at: change.at,
         })
-        .unwrap_or_default();
+        .collect();
 
     let mut scoped_rg_name = String::new();
     let mut scoped_rg_type_counts: Vec<(String, i64)> = Vec::new();

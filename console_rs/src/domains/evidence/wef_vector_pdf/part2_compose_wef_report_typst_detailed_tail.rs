@@ -507,9 +507,9 @@
             }),
             typst_cell(if rules_mand_off == 0 {
                 if is_en {
-                    "100% Locked Active"
+                    "All On"
                 } else {
-                    "100% 잠금 활성"
+                    "모두 켜짐"
                 }
             } else if is_en {
                 "Review Required"
@@ -518,13 +518,13 @@
             }),
             typst_cell(&if is_en {
                 format!(
-                    "{} mandatory rules enforced · {} unauthorized deactivations",
+                    "{} mandatory rules · {} turned off",
                     fmt_num(rules_mandatory),
                     fmt_num(rules_mand_off)
                 )
             } else {
                 format!(
-                    "필수 규칙 {}개 강제 활성 · 비활성화 이탈 {}건",
+                    "필수 규칙 {}개 · 꺼진 규칙 {}개",
                     fmt_num(rules_mandatory),
                     fmt_num(rules_mand_off)
                 )

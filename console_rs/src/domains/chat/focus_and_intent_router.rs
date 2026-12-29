@@ -235,7 +235,15 @@ pub(super) fn is_focus_followup_prompt(prompt: &str) -> bool {
 /// - Explicit `focus_context` is persisted for the session.
 /// - Global resource/count/mutation/slash queries clear stale session focus.
 /// - Anaphoric/focus follow-up questions recall the session's last focus context.
-pub(super) fn reconcile_session_focus_context(req: &mut ParsedStreamRequest) {
+/// What a question does with the item that its conversation is about.
+enum FocusStep {
+    Remember(fdai_domain_core::chat_focus_grounding::ChatFocusContext),
+    Forget,
+    Recall,
+    Leave,
+}
+
+fn focus_step(req: &ParsedStreamRequest) -> FocusStep {
     let clean = strip_panel_header_prefix(&req.prompt);
     let type_hints = infer_prompt_resource_type_hints(&clean);
     let state_filter = infer_prompt_state_filter(&clean);
@@ -246,20 +254,51 @@ pub(super) fn reconcile_session_focus_context(req: &mut ParsedStreamRequest) {
 
     if let Some(ref fc) = req.focus_context {
         if !fc.display_title.trim().is_empty() || !fc.entity_id.trim().is_empty() {
-            remember_session_focus(&req.session_id, fc);
-            return;
+            return FocusStep::Remember(fc.clone());
         }
     }
 
     if is_global_override {
-        clear_session_focus(&req.session_id);
-        return;
+        return FocusStep::Forget;
     }
+    if is_focus_followup_prompt(&clean) { FocusStep::Recall } else { FocusStep::Leave }
+}
 
-    if is_focus_followup_prompt(&clean) {
-        if let Some(prev_fc) = recall_session_focus(&req.session_id) {
-            req.focus_context = Some(prev_fc);
+/// Keeps the item of a conversation for its next question. The database comes first, because another
+/// console may have answered the question in between.
+pub(super) async fn reconcile_session_focus(db: &crate::db::DbHandle, req: &mut ParsedStreamRequest) {
+    let step = focus_step(req);
+    let shared = match &step {
+        FocusStep::Leave => None,
+        _ => crate::repos::chat::SharedFocus::of(db, req.viewer.owner_id(), req.session_id.trim()),
+    };
+    match step {
+        FocusStep::Remember(focus) => {
+            remember_session_focus(&req.session_id, &focus);
+            if let (Some(shared), Ok(focus)) = (&shared, serde_json::to_value(&focus)) {
+                if let Err(reason) = shared.set(&focus).await {
+                    eprintln!("[fdai-console] the item of a conversation was not shared: {reason}");
+                }
+            }
         }
+        FocusStep::Forget => {
+            clear_session_focus(&req.session_id);
+            if let Some(shared) = &shared {
+                if let Err(reason) = shared.clear().await {
+                    eprintln!("[fdai-console] the item of a conversation was not removed: {reason}");
+                }
+            }
+        }
+        FocusStep::Recall => {
+            let recalled = match &shared {
+                Some(shared) => shared.get().await.and_then(|v| serde_json::from_value(v).ok()),
+                None => recall_session_focus(&req.session_id),
+            };
+            if recalled.is_some() {
+                req.focus_context = recalled;
+            }
+        }
+        FocusStep::Leave => {}
     }
 }
 
@@ -518,10 +557,18 @@ pub(super) fn build_focused_item_grounded_reply(
             || (!r.title_ko.trim().is_empty() && t_l.contains(&r.title_ko.to_ascii_lowercase()))
             || (!r.title_ko.trim().is_empty() && r.title_ko.to_ascii_lowercase().contains(&t_l))
     });
-    let matched_audit = fc
-        .and_then(|f| f.audit_seq)
-        .and_then(|seq| ev.recent_audits.iter().find(|a| a.seq == seq))
-        .or_else(|| ev.recent_audits.first());
+    // The newest record stands in only when no record was chosen: another record is a wrong answer.
+    let chosen_seq = fc.and_then(|f| f.audit_seq).or_else(|| {
+        entity_id.strip_prefix("audit:").or_else(|| entity_id.strip_prefix("audit-"))?.parse().ok()
+    });
+    let matched_audit = ev.recent_audits.iter().find(|a| match chosen_seq {
+        Some(seq) => a.seq == seq,
+        None => entity_id.is_empty() || (!a.correlation_id.is_empty() && entity_id.ends_with(&a.correlation_id)),
+    });
+    let chosen_label = chosen_seq.map_or_else(|| entity_id.to_string(), |seq| format!("#{seq}"));
+    // The focus lookup reads the whole log, so it can hold a record that is no longer recent.
+    let chosen_in_ledger = !ledger_snippet.is_empty()
+        && chosen_seq.is_none_or(|seq| ledger_snippet.contains(&format!("audit_seq=#{seq} ")));
     let is_agent_catalog_kind = matches!(kind.as_str(), "capability" | "skill" | "agent");
     let is_cost_kpi_card = !is_agent_catalog_kind
         && (kind == "cost_governance"
@@ -563,6 +610,12 @@ pub(super) fn build_focused_item_grounded_reply(
                 lines.push(format!(
                     "- **Observed audit entry (`#{}`)**: actor `{}` · action `{}` · target `{}` [1].",
                     a.seq, a.actor, a.action_kind, a.target_resource
+                ));
+            } else if chosen_in_ledger {
+                lines.push(format!("- **Selected audit entry (`{chosen_label}`)**: see the ledger evidence below [1]."));
+            } else if !chosen_label.is_empty() {
+                lines.push(format!(
+                    "- **Selected audit entry (`{chosen_label}`)**: I could not find this entry, so I cannot describe it."
                 ));
             }
         }
@@ -661,13 +714,16 @@ pub(super) fn build_focused_item_grounded_reply(
                     a.seq, ev.audits_total
                 ));
             } else {
-                let seq_label = fc
-                    .and_then(|f| f.audit_seq)
-                    .map(|s| format!("`#{s}`"))
-                    .unwrap_or_else(|| String::from("선택 항목"));
+                let found = if chosen_label.is_empty() {
+                    String::from("- **감사 기록**: 조회된 최근 기록이 없습니다.")
+                } else if chosen_in_ledger {
+                    format!("- **선택한 감사 기록 (`{chosen_label}`)**: 내용은 아래 원장 근거에 있습니다.")
+                } else {
+                    format!("- **선택한 감사 기록 (`{chosen_label}`)**: 이 기록을 찾지 못해 내용을 설명할 수 없습니다.")
+                };
                 lines.push(format!(
-                    "- **실측 감사 기록 ({seq_label})**: 전체 운영 이력 **{}건**(최신 기록: {latest_audit_kst}) 및 인시던트 **{}건** · 승인 대기 **{}건**과 연계 조회되었습니다 [1].",
-                    ev.audits_total, ev.incidents_total, ev.hil_pending_total
+                    "{found} 전체 운영 이력은 **{}건**입니다 (최신 기록: {latest_audit_kst}) [1].",
+                    ev.audits_total
                 ));
             }
             if !ledger_snippet.is_empty() {
@@ -1116,7 +1172,10 @@ fn extract_explicit_resource_token(prompt: &str) -> Option<String> {
                 || low.starts_with("nsg-")
                 || low.starts_with("vnet-")
                 || low.starts_with("cg-")
-                || low.starts_with("avatar-")
+                // Names like `example-worker-02` follow the naming of each environment.
+                || (low.matches('-').count() >= 2
+                    && low.starts_with(|c: char| c.is_ascii_alphabetic())
+                    && low.ends_with(|c: char| c.is_ascii_digit()))
                 || low.starts_with("inc-")
                 || low.starts_with("hil-"));
         if is_named_resource {
@@ -1457,9 +1516,10 @@ mod tests {
         assert!(r_del.contains("삭제 · 제거**를"));
     }
 
-    #[test]
-    fn session_focus_continuity_answers_shadow_followup_and_clears_on_global_query() {
+    #[tokio::test]
+    async fn session_focus_continuity_answers_shadow_followup_and_clears_on_global_query() {
         let ev = sample_evidence_with_vms();
+        let db = crate::db::DbHandle::from_dsn_opt(None, false);
         let mut t1 = parse_stream_request(&json!({
             "session_id": "unit-mt-focus",
             "message": "'사용량 · 비용 집계' 항목의 현재 상태, 실측 근거, 권장 조치를 분석해 줘.",
@@ -1471,7 +1531,7 @@ mod tests {
                 "display_title": "사용량 · 비용 집계"
             }
         }));
-        reconcile_session_focus_context(&mut t1);
+        reconcile_session_focus(&db, &mut t1).await;
         let (r1, _, _, _, top1) = build_db_grounded_reply_with_focus(&t1, &ev, None);
         assert_eq!(top1, "focused_item");
         assert!(!r1.contains("스토리지 연동 권한"));
@@ -1480,7 +1540,7 @@ mod tests {
             "session_id": "unit-mt-focus",
             "message": "이거 왜 관찰 전용이야?"
         }));
-        reconcile_session_focus_context(&mut t2);
+        reconcile_session_focus(&db, &mut t2).await;
         assert!(t2.focus_context.is_some());
         let (r2, _, _, _, top2) = build_db_grounded_reply_with_focus(&t2, &ev, None);
         assert_eq!(top2, "focused_item");
@@ -1491,12 +1551,52 @@ mod tests {
             "session_id": "unit-mt-focus",
             "message": "지금 서버 몇대야?"
         }));
-        reconcile_session_focus_context(&mut t3);
+        reconcile_session_focus(&db, &mut t3).await;
         assert!(t3.focus_context.is_none());
         let (r3, _, _, _, top3) = build_db_grounded_reply_with_focus(&t3, &ev, None);
         assert_eq!(top3, "resource_states");
         // A scale set is a group of machines and not one more machine.
         assert!(r3.contains("14대"), "{r3}");
+    }
+
+    #[test]
+    fn a_chosen_audit_record_is_never_replaced_by_the_newest_one() {
+        let mut ev = sample_evidence_with_vms();
+        ev.recent_audits = [(900, "newest.action", "corr-new"), (850, "older.action", "corr-old")]
+            .map(|(seq, action, corr)| crate::repos::chat::ChatAuditRow {
+                seq,
+                action_kind: action.into(),
+                correlation_id: corr.into(),
+                actor: "Saga".into(),
+                ..Default::default()
+            })
+            .to_vec();
+        let ask = |message: &str, id: &str, seq: Option<i64>, found: Option<&str>| {
+            let req = parse_stream_request(&json!({"message": message, "focus_context": {
+                "source_domain": "evidence", "source_panel": "audit", "entity_kind": "audit_event",
+                "entity_id": id, "audit_seq": seq, "display_title": "x"
+            }}));
+            let ledger = found.map(|line| crate::repos::chat_focus_resolver::FocusLedgerEvidence {
+                ledger_found: true,
+                evidence_block: line.into(),
+                ..Default::default()
+            });
+            build_focused_item_grounded_reply(&req, &ev, ledger.as_ref(), message.is_ascii(), "-").0
+        };
+        for (message, missing) in [("이 기록을 설명해 줘", "찾지 못해"), ("Explain this entry", "could not find")] {
+            assert!(ask(message, "", None, None).contains("#900"), "nothing chosen: the newest");
+            for (id, seq) in [("", Some(850)), ("audit:850", None), ("trace:corr-old", None)] {
+                let reply = ask(message, id, seq, None);
+                assert!(reply.contains("#850") && !reply.contains("#900"), "{reply}");
+            }
+            for (id, seq) in [("audit:12", Some(12)), ("audit:12", None), ("rca:other", None)] {
+                let reply = ask(message, id, seq, None);
+                assert!(reply.contains(missing) && !reply.contains("#900"), "{reply}");
+            }
+            let line = "- audit_seq=#12 | action=old.action | actor=Saga";
+            let reply = ask(message, "audit:12", Some(12), Some(line));
+            assert!(reply.contains("old.action") && !reply.contains(missing), "{reply}");
+        }
     }
 
     #[test]
@@ -1547,7 +1647,7 @@ mod tests {
             }
         }));
         let (r_aud, _, _, _, _) = build_db_grounded_reply_with_focus(&aud_q, &ev, None);
-        assert!(r_aud.contains("실측 감사 기록"));
+        assert!(r_aud.contains("이 기록을 찾지 못해"), "{r_aud}");
         assert!(r_aud.contains("11504건"));
 
         // "DB 몇 개 운영 중이야?" must NOT be corrupted by typo normalizer into "중지야"

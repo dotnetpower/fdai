@@ -1,6 +1,6 @@
     function normalizeSettingsItemId(itemId) {
       return String(itemId || "").trim().toLowerCase()
-        .replace(/^(?:general|collector|lifecycle|model-policy|model|policy|actor|user|steward|iam-req|azure-group|human-role|iam-policy|integration|service|infra|memory-scope|memory|retention)[:-]/, "");
+        .replace(/^(?:general|collector|lifecycle|model-policy|model|policy|actor|user|session|steward|iam-req|azure-group|human-role|iam-policy|integration|service|infra|memory-scope|memory|retention)[:-]/, "");
     }
 
     function findSettingsDeepLinkItem(panel, targetId) {
@@ -36,6 +36,11 @@
         pendingDeepLinkItemId = null;
         return true;
       }
+      // The shared detail drawer opens the items of these panels (00e-setup-panels.js).
+      if (window.fdaiSetupPanels.owns(activePanelId, targetId)) {
+        pendingDeepLinkItemId = null;
+        return true;
+      }
       const el = findSettingsDeepLinkItem(activePanel, targetId);
       if (!el) return false;
       const subpanel = el.closest("[data-iam-subpanel]");
@@ -51,9 +56,6 @@
         activateIamSubtab("iam-azure", { skipPersist: true, skipUrlSync: true });
       } else if (targetId.startsWith("iam-policy:")) {
         activateIamSubtab("iam-matrix", { skipPersist: true, skipUrlSync: true });
-      } else if (targetId.startsWith("service:")) {
-        const disc = document.getElementById("slDiagServicesDisclosure");
-        if (disc) disc.open = true;
       }
       // R044: Automatically expand any enclosing <details> disclosure (e.g., human-role table, JSON policy)
       let anc = el.closest("details");
@@ -527,10 +529,9 @@
         tzInput.classList.toggle("sl-input-invalid", !validTz);
       }
       if (tzHint) {
+        tzHint.hidden = validTz;
         tzHint.classList.toggle("sl-hint-err", !validTz);
-        tzHint.textContent = validTz
-          ? `유효한 표준 시간대입니다 (${tz}).`
-          : "유효한 국제 표준 시간대(예: Asia/Seoul, UTC, America/New_York)를 입력해야 저장할 수 있습니다.";
+        tzHint.textContent = validTz ? "" : tx("목록에 있는 시간대를 입력하세요. 예: Asia/Seoul", "Enter a time zone from the list, for example Asia/Seoul.");
       }
       return validTz;
     }
@@ -541,21 +542,13 @@
       const p = pVal.includes(":") ? pVal.split(":")[0] : "";
       const s = sVal.includes(":") ? sVal.split(":")[0] : "";
       const el = document.getElementById("slT2PairStatus");
-      if (!pVal || !sVal) {
-        if (el) {
-          el.classList.remove("sl-hint-err");
-          el.textContent = !pVal && !sVal
-            ? "미측정: T2 주 추론 모델 및 독립 교차 검증기가 할당되지 않았습니다."
-            : "미구성: T2 독립 교차 검증기(서로 다른 공급자)가 아직 할당되지 않았습니다.";
-        }
-        return false;
-      }
       const distinct = Boolean(p && s && p !== s);
       if (el) {
-        el.classList.toggle("sl-hint-err", !distinct);
-        el.textContent = distinct
-          ? `공급자 분리 충족: ${p} != ${s} · 콘솔에서 직접 활성화되지 않으며 PR 초안으로 반영됩니다.`
-          : "경고: 주 추론 모델과 독립 검증 모델은 서로 다른 공급자를 선택해야 저장할 수 있습니다.";
+        const both = Boolean(pVal && sVal);
+        el.classList.toggle("sl-hint-err", both && !distinct);
+        el.textContent = both && !distinct
+          ? tx("두 모델의 공급사가 달라야 저장할 수 있습니다.", "The two models must come from different providers.")
+          : tx("바꾸면 변경 요청만 저장합니다. 쓰는 모델은 승인 뒤에 바뀝니다.", "A change is saved as a request. The model in use changes after approval.");
       }
       return distinct;
     }
@@ -1094,7 +1087,9 @@
           const res = await callSettingsApi("/api/v1/settings/runtime", "PATCH", payload);
           if (meta.seq !== saveSeq) return;
           if (!res.ok) {
-            const errMsg = `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
+            const errMsg = res.data?.error === "owner_role_required"
+              ? tx("운영 정책은 소유자만 바꿀 수 있습니다.", "Only an Owner can change the operations policy.")
+              : `운영 정책 저장 거부 (${res.status || "연결 오류"}): ${res.data?.message || "고영향 변경 확인이 필요합니다."}`;
             setPanelAutoSaveStatus(panel, "error", "저장 거부 · 확인 필요");
             showPanelRecoveryError(panel, errMsg, triggerRetry);
             toast(errMsg);

@@ -46,8 +46,7 @@ const SUBSCRIPTIONS = [
   { subscriptionId: SUB_D, displayName: "example-retired", state: "Disabled", selectable: false, unavailableReason: "subscription_not_enabled", role: null, roleLevel: null, roleStatus: "not-measured", roleReason: "subscription_not_enabled" },
   { subscriptionId: SUB_E, displayName: "example-audit", state: "Enabled", selectable: true, unavailableReason: null, role: "Reader", roleLevel: "reader", roleStatus: "measured", roleReason: null, readOnlyObservation: true, remediationCapability: "read-only" },
 ];
-// Readiness domains use the ko/en label pairs shipped by the Rust handler, so a new domain label
-// is covered without editing this file. Statuses cycle through every state the card can render.
+// Readiness domains come from the Rust handler, so a new domain is covered without editing this file. Statuses cycle through every state the card can render.
 const READINESS = (() => {
   const source = fs.readFileSync(path.join(ROOT, "src/domains/settings/part10_discovery_readiness.rs"), "utf8");
   const statuses = ["ready", "partial", "degraded", "not_configured"];
@@ -653,32 +652,38 @@ async function staticMarkupLocale(browser, origin) {
   await context.close();
 }
 
-// The readiness card is rendered from one API read, so every string in it (static heading, badge,
-// banner, domain labels, status pills and copy buttons) must be redrawn on a language change.
+// The readiness card is rendered from one API read, so every string in it (heading, count, banner,
+// rows and their detail panel) must be redrawn on a language change.
 async function readinessCardLocale(browser, origin) {
   const { context, page, seen } = await openPage(browser, origin, { width: 1440, height: 900 }, { saved: [], readiness: READINESS, i18n: true });
   await page.waitForSelector("#slAzReadinessGrid [data-readiness-domain]");
   const copy = {
-    ko: { title: "리소스 탐지 준비 상태 · 접근 권한 매트릭스 (9개 도메인)", badge: "조치 필요", button: "Admin CLI 복사", label: "labelKo" },
-    en: { title: "Resource discovery readiness · Access matrix (9 domains)", badge: "Action needed", button: "Copy Admin CLI", label: "label" },
+    ko: { title: "수집 준비 상태", badge: `${READINESS.domains.length}개`, blocked: "막힘", command: "관리자에게 전달할 명령" },
+    en: { title: "Collection readiness", badge: String(READINESS.domains.length), blocked: "Blocked", command: "Command for an administrator" },
   };
-  // The heading style uppercases the title visually, so compare its DOM text.
   const title = async () => ((await page.locator("#slAzReadinessTitle").textContent()) || "").trim();
   check("readiness fixture covers the nine shipped domains", READINESS.domains.length === 9, READINESS.domains.length);
+  const blocked = READINESS.domains.filter((d) => d.status === "degraded").map((d) => d.domain);
   for (const [step, lang] of [["initial", "ko"], ["switch to English", "en"], ["switch back to Korean", "ko"], ["second switch to English", "en"]]) {
     await setLang(page, lang);
     const c = copy[lang];
     const tag = `readiness card, ${step}`;
-    const labels = await page.locator("#slAzReadinessGrid [data-readiness-domain] strong").allInnerTexts();
-    const buttons = await page.locator("#slAzReadinessGrid button").allInnerTexts();
+    const rows = await page.locator("#slAzReadinessGrid [data-readiness-domain]").evaluateAll((nodes) => nodes.map((n) => [n.dataset.readinessDomain, n.innerText]));
     check(`[${tag}] title`, (await title()) === c.title, await title());
-    check(`[${tag}] badge`, (await text(page, "#slAzReadinessBadgeText")) === c.badge, await text(page, "#slAzReadinessBadgeText"));
-    check(`[${tag}] domain labels`, JSON.stringify(labels) === JSON.stringify(READINESS.domains.map((d) => d[c.label])), labels);
-    check(`[${tag}] copy buttons`, buttons.length === READINESS.domains.filter((d) => d.status !== "ready").length && buttons.every((b) => b === c.button), buttons);
+    check(`[${tag}] count`, (await text(page, "#slAzReadinessBadgeText")) === c.badge, await text(page, "#slAzReadinessBadgeText"));
+    check(`[${tag}] one row per domain`, JSON.stringify(rows.map((r) => r[0]).sort()) === JSON.stringify(READINESS.domains.map((d) => d.domain).sort()), rows);
+    check(`[${tag}] blocked collection comes first`, rows.slice(0, blocked.length).every(([d, label]) => blocked.includes(d) && label.includes(c.blocked)), rows);
     const whole = await text(page, "#slAzReadinessCard");
     if (lang === "en") check(`[${tag}] no Korean left`, !HANGUL.test(whole), whole.split("\n").filter((line) => HANGUL.test(line)));
-    else check(`[${tag}] description and banner are Korean`, HANGUL.test(await text(page, "#slAzReadinessDesc")) && HANGUL.test(await text(page, "#slAzReadinessPrivateAksBanner")));
+    else check(`[${tag}] the private cluster note is Korean`, HANGUL.test(await text(page, "#slAzReadinessPrivateAksBanner")));
     await shot(page, `30-readiness-${step.replace(/ /g, "-")}-${lang}`, "#slAzReadinessCard");
+    // The detail panel gives the command that an administrator has to run.
+    await page.locator("#slAzReadinessGrid [data-readiness-domain]").first().click();
+    const detail = await text(page, "#fdaiPartsDrawer");
+    check(`[${tag}] detail panel has the command`, detail.includes(c.command) && detail.includes("az example --scope <SUBSCRIPTION_ID>"), detail);
+    if (lang === "en") check(`[${tag}] detail panel has no Korean`, !HANGUL.test(detail), detail);
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => !document.getElementById("fdaiDrawerBackdrop") || document.getElementById("fdaiDrawerBackdrop").hidden || !document.getElementById("fdaiDrawerBackdrop").classList.contains("is-open"));
   }
   check("language changes redraw the readiness card without another read", seen.readinessCalls === 1, seen.readinessCalls);
 

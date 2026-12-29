@@ -79,15 +79,12 @@ test("audit links accept both separators", () => {
   assert.equal(parse("audit", "corr-8a91f"), "corr-8a91f");
 });
 
-test("the trace list names its bound and the real number of incidents", () => {
-  const t = load("07-render-panel-not-measured.js", "trace-list", ["traceOptionLabel"]);
-  const block = source("07-render-panel-not-measured.js").split("// <trace-list>")[1].split("// </trace-list>")[0];
-  const f = vm.runInNewContext(`(() => { ${block}; return { traceCountText, traceListNote }; })()`);
-  assert.equal(f.traceCountText(100, 520, String), "520개 사건");
-  assert.equal(f.traceCountText(16, undefined, String), "최근 16개 사건");
-  assert.match(f.traceListNote(100, 520, String), /최근 100개만 표시 · 전체 520개/);
-  assert.equal(f.traceListNote(12, 12, String), "");
-  assert.equal(t.traceOptionLabel({ label: "장애 등록 · vm-1 (3단계)" }, "12-24 16:30"), "장애 등록 · vm-1 (3단계) · 12-24 16:30");
+test("the trace list names its bound and the real number of cases", () => {
+  const code = source("04b-trace-screen.js").match(/getElementById\("evTraceCaseCount"\)\.textContent = ([\s\S]*?);\n/)[1];
+  const count = (total, listed, status = "measured") => vm.runInNewContext(code, { status, total, traceCases: { length: listed }, evTx: (ko) => ko, fmtNum: String, evCount: (n) => String(n) });
+  assert.equal(count(520, 100), "520건 중 최신 100건");
+  assert.match(count(undefined, 16), /^16/);
+  assert.equal(count(520, 100, "not-measured"), "");
 });
 
 test("new audit and trace strings have an English form", () => {
@@ -123,4 +120,57 @@ test("causal concept pairs and Defender rules read as names", () => {
   assert.equal(f("cpu_saturation -> traffic_load_surge"), "CPU 포화 → 트래픽 급증");
   assert.equal(f("Two-Layer RCA: memory_pressure → error_rate_spike"), "Two-Layer RCA: 메모리 부족 → 오류율 급증");
   assert.equal(f("(healthy -> degraded)"), "(healthy -> degraded)");
+});
+
+test("what the four detail drawers tell the chat is of a kind the server accepts", () => {
+  const rust = fs.readFileSync(path.join(__dirname, "../../crates/core/fdai-domain-core/src/chat_focus_grounding.rs"), "utf8");
+  const files = ["evidence/scripts/03b-audit-drawer.js", "evidence/scripts/04b-trace-screen.js", "evidence/scripts/04c-rca-screen.js", "operations/scripts/03b-incident-screen.js"];
+  for (const rel of files) {
+    const text = fs.readFileSync(path.join(__dirname, "../templates", rel), "utf8");
+    const kinds = [...text.matchAll(/entity_kind: ([^,\n]+)/g)].flatMap((m) => [...m[1].matchAll(/"([a-z_]+)"/g)].map((k) => k[1]));
+    assert.ok(kinds.length, `${rel} tells the chat what the item is`);
+    // The server empties a kind that it does not know, and the chat then answers without the item.
+    for (const kind of kinds) assert.ok(rust.includes(`"${kind}" => `), `${rel}: ${kind}`);
+  }
+});
+
+test("an Azure policy without a known name is not shown by its id", () => {
+  const block = source("01b-record-words.js").match(/    function evRuleText[\s\S]*?\n    }\n/)[0];
+  const evRuleText = vm.runInNewContext(`(() => { ${block}; return evRuleText; })()`, {
+    AZURE_POLICY_DEF_KO: { "11111111-1111-1111-1111-111111111111": "저장소 암호화" },
+    evNameOf: (ko, raw) => ko || raw, evTx: (ko) => ko, opsRuleNameKo: (id) => (id === "storage.public" ? "공개 접근 금지" : ""),
+  });
+  assert.equal(evRuleText("azure-policy.22222222-2222-2222-2222-222222222222"), "Azure Policy 기준");
+  assert.equal(evRuleText("azure-policy.11111111-1111-1111-1111-111111111111"), "저장소 암호화");
+  assert.equal(evRuleText("storage.public"), "공개 접근 금지");
+  assert.equal(evRuleText("other.rule", "이름"), "이름");
+  assert.equal(evRuleText(""), "");
+});
+
+test("a change before an incident is a candidate to check and never a proven cause", () => {
+  const text = source("04c-rca-screen.js");
+  const from = text.indexOf("    /** A change of the same resource in the hour before");
+  const block = text.slice(from, text.indexOf("    function hydrateRcaFromLive"));
+  const run = vm.runInNewContext(`(() => { ${block}; return Object.assign(rcaCaseOf, { by: rcaChangedBy }); })()`, {
+    evTx: (ko) => ko, evCount: (n) => String(n), fmtNum: String, evShortTime: (t) => t, incidentWords: () => null, evNameOf: (ko, raw) => ko || raw,
+    evFindingName: () => ({}), evIncidentTitle: (t) => t, evRecordProblem: () => "", evRecordTarget: (_ref, short) => short, evResourceState: String,
+    incidentStateWords: () => ["조사 중", "Investigating", "human"], parseIsoDateSafe: (t) => (t ? new Date(t) : null), pickEventTimestamp: (t) => t.effective_at,
+  });
+  const change = { target_ref: "scope-1/vm-1", target_short: "vm-1", change: "설정 변경", changed_by: "kim", at: "2026-12-28T15:30:00Z", source: "azure-resource-graph" };
+  const base = { case_id: "INC-1", title: "Outage", opened_at: "2026-12-28T16:00:00Z", causal_gates: [] };
+  const found = run({ ...base, changes_before: [change], evidence_citations: [{ source_tag: "사건 전 변경", title: "vm-1 설정 변경" }] }, "2026-12-28T15:30:00Z");
+  assert.equal(found.known, false);
+  assert.equal(found.badge.text, "원인 미확정");
+  assert.equal(found.candidates.length, 1);
+  assert.equal(found.candidates[0].verdict, "확인할 후보");
+  assert.match(found.candidates[0].missing, /증거는 아직 없습니다/);
+  assert.match(found.why, /1건/);
+  assert.equal(found.citations.length, 0, "a candidate is no evidence record");
+  assert.equal(run({ ...base, changes_before: [{ ...change, source: "fdai.delivery.azure_inventory_observer" }] }, change.at).candidates[0].source, "Azure 변경 기록");
+  assert.deepEqual(["kim", "System", "00000000-0000-0000-0000-00000000abcd", ""].map(run.by), ["kim", "Azure 자체 작업", "계정 이름은 모름 (끝자리 abcd)", ""]);
+  assert.ok(found.events.some((e) => e.node === "before-0"));
+  assert.match(run(base, null).why, /읽지 못해/);
+  assert.match(run(base, "").why, /바뀐 기록이 없어/);
+  assert.match(run(base, "2026-11-07T00:00:00Z").why, /까지만 있어/);
+  assert.match(run(base, "2026-12-28T10:00:00Z").why, /이어진 변경 기록이 없어/, "a quiet day is no gap in the records");
 });

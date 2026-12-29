@@ -159,7 +159,7 @@ pub(super) fn rule_has_evaluator(check_logic_kind: &str) -> bool {
 /// How a catalog rule runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct RuleActivation {
-    /// Critical and high rules stay on.
+    /// Critical and high rules run from the start. A person can still turn one off.
     pub(super) mandatory: bool,
     pub(super) enabled: bool,
     pub(super) mode: &'static str,
@@ -186,7 +186,7 @@ impl CachedRuleDetail {
         let evaluated = self.has_evaluator();
         let in_catalog = self.origin == "active";
         let mandatory = evaluated && is_mandatory_rule_severity(&self.severity_lower);
-        let enabled = mandatory || (evaluated && override_enabled.unwrap_or(in_catalog));
+        let enabled = evaluated && override_enabled.unwrap_or(in_catalog || mandatory);
         let mode = match (enabled, in_catalog || mandatory) {
             (true, true) => "Enforce",
             (true, false) => "Shadow",
@@ -1205,7 +1205,7 @@ pub(super) fn extract_sub_and_rg(id: &str, props: &Value) -> (String, String) {
 
 const RULE_OVERRIDES_CACHE_TTL_SECS: u64 = 20;
 const RULE_ACTIVATIONS_KEY: &str = "operator-state:governance:rule-activations";
-const RULE_ACTIVATION_KEY_PREFIX: &str = "operator-state:governance:rule-activation:";
+pub(super) use fdai_http_runtime::rule_switch::RULE_ACTIVATION_KEY_PREFIX;
 const MAX_RULE_ACTIVATION_OVERRIDES: usize = 5_000;
 static RULE_OVERRIDES_CACHE: OnceLock<RwLock<Option<(u64, Instant, Arc<Map<String, Value>>)>>> =
     OnceLock::new();

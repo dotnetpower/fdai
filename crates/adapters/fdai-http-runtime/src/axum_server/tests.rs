@@ -587,3 +587,60 @@ async fn an_unserved_write_says_nothing_was_recorded_and_no_route_list_is_publis
     }
     srv.abort();
 }
+
+/// An approver decides on actions. Only an owner changes the operating policy.
+#[tokio::test]
+async fn an_approver_cannot_change_the_operating_policy_and_an_owner_can() {
+    use crate::base64::engine::general_purpose::STANDARD;
+    use crate::base64::Engine as _;
+    use hyper_util::client::legacy::Client;
+    use hyper_util::rt::TokioExecutor;
+
+    let secret = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    let env = BTreeMap::from([
+        (String::from("FDAI_ENTRA_TENANT_ID"), String::from("t-1")),
+        (String::from("FDAI_API_AUDIENCE"), String::from("api://app-1")),
+        (String::from("FDAI_EASY_AUTH_ASSERTION_KEY"), String::from(secret)),
+    ]);
+    let auth = OperatorAuthenticator::from_env_map(&env, None).expect("auth");
+    let store = RuntimeStateStore::open(None);
+    let cfg = ServerRuntimeConfig::from_env_and_args("operator-service", 0, false, &[]);
+    let app = build_axum_router_with_store(cfg, auth, store.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let srv = tokio::spawn(async move {
+        let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
+    });
+    let client = Client::builder(TokioExecutor::new()).build_http::<String>();
+    for (role, expected, saved) in [
+        ("Reader", StatusCode::FORBIDDEN, 0),
+        ("Approver", StatusCode::FORBIDDEN, 0),
+        ("Owner", StatusCode::OK, 1),
+    ] {
+        let principal = serde_json::json!({
+            "auth_typ": "aad",
+            "claims": [{"typ": "oid", "val": format!("oid-{role}")}, {"typ": "roles", "val": role}]
+        });
+        let token = crate::auth::mint_easy_auth_assertion_jwt(
+            secret,
+            &STANDARD.encode(principal.to_string()),
+            None,
+            None,
+            None,
+        )
+        .expect("token");
+        let before = store.runtime_settings_snapshot().await.revision;
+        let req = hyper::Request::builder()
+            .method("PUT")
+            .uri(format!("http://{addr}/runtime/settings"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(String::from(r#"{"changes":{"autonomy_default":"shadow"}}"#))
+            .expect("req");
+        let resp = client.request(req).await.expect("resp");
+        assert_eq!(resp.status(), expected, "{role}");
+        let after = store.runtime_settings_snapshot().await.revision;
+        assert_eq!(after - before, saved, "{role}");
+    }
+    srv.abort();
+}

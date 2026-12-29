@@ -20,7 +20,7 @@
       "network.nsg.no-internet-inbound-rdp": ["NSG 인터넷 RDP 접속 차단 기준", "NSG: no RDP from the internet"],
       "network.nsg.no-internet-inbound-ssh": ["NSG 인터넷 SSH 접속 차단 기준", "NSG: no SSH from the internet"],
       "network.vnet.ddos-plan.required": ["가상 네트워크 DDoS 보호 플랜 기준", "Virtual network DDoS plan"],
-      "object-storage.cost-center-tag.required": ["스토리지 필수 비용부서(cost_center) 태그 기준", "Storage required cost_center tag"],
+      "object-storage.cost-center-tag.required": ["스토리지 필수 비용부서(cost_center) 태그 기준", "Storage required cost center tag"],
       "object-storage.diagnostic-settings-required": ["스토리지 진단 설정 필수 기준", "Storage diagnostic settings"],
       "object-storage.encryption-at-rest.required": ["스토리지 이중 암호화(인프라 암호화) 기준", "Storage double encryption (infrastructure encryption)"],
       "object-storage.https-only.required": ["스토리지 HTTPS 전용 전송 기준", "Storage HTTPS-only transfer"],
@@ -38,7 +38,7 @@
       "postgresql-server.high-availability": ["PostgreSQL 고가용성(HA) 기준", "PostgreSQL high availability"],
       "postgresql-server.point-in-time-restore": ["PostgreSQL 특정 시점 복원 기준", "PostgreSQL point-in-time restore"],
       "postgresql-server.ssl-enforcement": ["PostgreSQL SSL 연결 강제 기준", "PostgreSQL SSL enforcement"],
-      "resource-group.cost-center-tag.required": ["리소스 그룹 필수 비용부서(cost_center) 태그 기준", "Resource group required cost_center tag"],
+      "resource-group.cost-center-tag.required": ["리소스 그룹 필수 비용부서(cost_center) 태그 기준", "Resource group required cost center tag"],
       "resource-group.environment-tag.required": ["리소스 그룹 필수 environment 태그 기준", "Resource group required environment tag"],
       "resource-group.owner-tag.required": ["리소스 그룹 필수 소유자(owner) 태그 기준", "Resource group required owner tag"],
       "resource-group.role-assignment.owner-count-within-limit": ["리소스 그룹 소유자 수 제한 기준", "Resource group owner count limit"],
@@ -57,6 +57,7 @@
       "subscription.role-assignment.no-standing-privileged-access": ["구독 상시 고권한 금지 기준", "No standing privileged subscription access"],
     };
     const OPS_REASON_TEXT = {
+      reported_by_the_cloud_provider: ["Azure가 알려 준 문제", "Reported by Azure"],
       no_diagnostic_settings: ["진단 설정 없음", "No diagnostic settings"],
       no_private_endpoint: ["프라이빗 엔드포인트 없음", "No private endpoint"],
       https_only_disabled: ["HTTPS 전용 전송이 꺼져 있음", "HTTPS-only transfer is off"],
@@ -120,10 +121,22 @@
       "e71308d3-144b-4262-b144-efdc3cc90517": "서브넷 NSG 연결",
       "e8eef0a8-67cf-4eb4-9386-14b0e78733d4": "컨테이너 레지스트리(ACR) Private Link 사용",
       "f85bf3e0-d513-442e-89c3-1784ad63382b": "VM 시스템 보안 업데이트 적용",
+      "cf820ca0-f99e-4f3e-84fb-66e913812d21": "Key Vault 리소스 로그 사용",
+      "98728c90-32c7-4049-8429-847dc0f4fe37": "Key Vault 비밀 만료일 설정",
+      "0b60c0b2-2dc2-4e1c-b5c9-abbed971de53": "Key Vault 삭제 보호",
+      "a6abeaec-4d90-4a02-805f-6b26c4d3fbe9": "Key Vault Private Link 사용",
+      "34c877ad-507e-4c82-993e-3452a6e0ad3c": "스토리지 계정 네트워크 접근 제한",
+      "2a1a9cdf-e04d-429a-8416-3bfb72a1b26f": "스토리지 계정 가상 네트워크 규칙 사용",
+      "d6759c02-b87f-42b7-892e-71b3f471d782": "AI 서비스 Private Link 사용",
+      "037eea7a-bd0a-46c5-9a66-03aea78705d3": "AI 서비스 네트워크 접근 제한",
+      "bd352bd5-2853-4985-bf0d-73806b4a5744": "VM IP 전달 차단",
+      "4f4f78b8-e367-4b10-a341-d9a4ad5cf1c7": "구독 보안 담당자 이메일 등록",
+      "6e2593d9-add6-4083-9c9b-4b7d2188c899": "심각한 보안 경고 메일 알림",
+      "0b15565f-aa9e-48ba-8619-45960f2c314d": "구독 소유자에게 심각한 보안 경고 메일 알림",
     };
     /** Recorded English sentence of a posture finding -> Korean headline. The first match wins. */
     const DEFENDER_TITLE_KO = [
-      [/^Elevated container restart rate on monitored workload$/i, "모니터링 대상 워크로드에서 컨테이너 반복 재시작 급증 감지"],
+      [/^Elevated container restart rate on monitored workload$/i, "컨테이너 재시작 급증"],
       [/^Configuration baseline drift reconciled after inventory sync$/i, "리소스 동기화 후 설정 기준선 이탈 자동 복구 완료"],
       [/^Authentication should be enabled on Azure Container Apps/i, "Container Apps 인증 비활성화"],
       [/^Azure Container Apps should not be exposed to the public internet/i, "Container Apps 인터넷 공개 노출 감지"],
@@ -172,6 +185,26 @@
       [/^secret-store\.diagnostic-settings-required\s*[\u2014-]\s*/i, "Key Vault 진단 로그 설정 누락"],
       [/^object-storage\.private-endpoint\.required\s*[\u2014-]\s*/i, "스토리지 계정 프라이빗 엔드포인트 미구성"],
       [/^object-storage\.https-only\.required\s*[\u2014-]\s*/i, "스토리지 계정 HTTPS 전용 전송 비활성화"],
+      // Finding ids keep only the first part of a long sentence, so these stop where the id stops.
+      [/^Container registries should not allow unrestricted netwo/i, "컨테이너 레지스트리 네트워크 접근 제한 없음"],
+      [/^Azure Container Apps should not be exposed to the public/i, "Container Apps 인터넷 공개 노출 감지"],
+      [/^Virtual networks should be protected by Azure Firewall/i, "가상 네트워크를 Azure Firewall이 보호하지 않음"],
+      [/^Microsoft foundry resources should use Azure private lin/i, "AI 서비스 Private Link 미사용"],
+      [/^Microsoft foundry resources should restrict network acce/i, "AI 서비스 네트워크 접근 제한 없음"],
+      [/^Diagnostic logs in Key Vault should be enabled/i, "Key Vault 진단 로그 비활성화"],
+      [/^Guest configuration extension should be installed on mac/i, "VM 게스트 구성 확장 미설치"],
+      [/^Access to storage accounts with firewall and virtual net/i, "방화벽을 쓰는 스토리지 계정의 접근 설정 확인 필요"],
+      [/^Storage account should use a private link connection/i, "스토리지 계정 Private Link 미사용"],
+      [/^Linux virtual machines should enable Azure Disk Encrypti/i, "Linux VM 디스크 암호화(ADE·호스트 암호화) 미적용"],
+      [/^Virtual machines and virtual machine scale sets should h(?!ave [^e])/i, "VM·VMSS 호스트 기반 암호화 비활성화"],
+      [/^Email notification to subscription owner for high severi/i, "구독 소유자에게 심각한 보안 경고 메일이 가지 않음"],
+      [/^Email notification for high severity alerts should be en/i, "심각한 보안 경고 메일 알림 비활성화"],
+      [/^Subscriptions should have a contact email address for se/i, "구독에 보안 담당자 이메일 없음"],
+      [/^Microsoft Defender for SQL should be enabled for unprote/i, "PostgreSQL 유연한 서버용 SQL Defender 미적용"],
+      [/^Microsoft Defender for open[ -]source relational databases/i, "오픈소스 관계형 DB용 Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for Resource Manager should be enable/i, "Resource Manager용 Microsoft Defender 보호 플랜 비활성화"],
+      [/^Microsoft Defender for Storage plan should be enabled wi/i, "스토리지용 Defender 플랜(악성코드 검사·민감 데이터 위협 탐지) 비활성화"],
+      [/^Azure Database for PostgreSQL flexible server should hav/i, "PostgreSQL 유연한 서버 보안 설정 미적용"],
     ];
 
     const opsKo = (table, key) => (Object.prototype.hasOwnProperty.call(table, key) ? table[key][0] : "");
@@ -179,7 +212,14 @@
     /** Name of a catalog rule, or "" when the id is not a known rule. */
     function opsRuleNameKo(raw) {
       const id = String(raw || "").trim().toLowerCase().replace(/^(?:rule:|analyzer:)/, "");
-      return opsKo(OPS_RULE_TEXT, id);
+      const cve = opsCveOfRule(id);
+      return cve ? `${cve} 취약점` : opsKo(OPS_RULE_TEXT, id);
+    }
+
+    /** CVE number of a vulnerability that Defender for Cloud reported, or "" for a rule. */
+    function opsCveOfRule(raw) {
+      const cve = String(raw || "").trim().match(/^(?:rule:)?defender\.cve\.(cve-\d{4}-\d+)$/i);
+      return cve ? cve[1].toUpperCase() : "";
     }
 
     /** What the check found, or "" when the stored code is unknown. */
@@ -192,8 +232,9 @@
       return opsKo(OPS_REASON_TEXT, code.toLowerCase());
     }
 
-    /** Headline of a breached policy: "... 준수 미준수" would say both. */
+    /** Headline of a breached policy: "... 준수 미준수" would say both. A vulnerability is not a policy. */
     function opsUnmetPolicyKo(name) {
+      if (/^CVE-[\d-]+ 취약점$/.test(String(name || ""))) return String(name);
       return `${String(name || "").replace(/\s*준수$/, "")} 미준수`;
     }
 
@@ -210,9 +251,36 @@
     (() => {
       const catalog = {
         "VM 관리 포트 차단": "VM management ports closed",
+        "스토리지 계정 보안 전송(HTTPS) 필수": "Storage account requires secure transfer (HTTPS)",
+        "스토리지 계정 공용 네트워크 접근 차단": "Storage account blocks public network access",
+        "Linux VM 컴퓨팅 보안 기준선 준수": "Linux VM compute security baseline",
+        "VM·VMSS 호스트 기반 암호화(EncryptionAtHost)": "Encryption at host for VMs and scale sets",
+        "Azure Firewall 보호 구성": "Traffic protected by Azure Firewall",
+        "VM Azure Backup 백업 활성화": "Azure Backup for the VM",
+        "컨테이너 레지스트리(ACR) 취약점 평가": "Container registry (ACR) vulnerability assessment",
+        "Linux VM 신뢰할 수 있는 부팅(Trusted Boot)": "Linux VM trusted boot",
+        "서버 시크릿 노출 점검": "No exposed secrets on servers",
+        "서버 취약점 평가 적용": "Vulnerability assessment for servers",
+        "Linux VM SSH 키 인증 강제": "SSH keys required on Linux VM",
+        "VM 내 SQL Server 취약점 평가 조치": "SQL Server on VM vulnerabilities resolved",
+        "VM 게스트 구성(Guest Config) 확장 설치": "Guest Configuration extension installed on the VM",
+        "Linux 디스크 암호화 구성": "Linux disk encryption",
+        "VM 시스템 보안 업데이트 적용": "System security updates installed on the VM",
         "Linux VM 게스트 증명 확장 설치": "Linux VM Guest Attestation extension installed",
         "컨테이너 레지스트리(ACR) 네트워크 접근 제한": "Container registry (ACR) network access restricted",
         "서브넷 NSG 연결": "Subnet associated with an NSG",
+        "Key Vault 리소스 로그 사용": "Key Vault resource logs enabled",
+        "Key Vault 비밀 만료일 설정": "Expiration date on Key Vault secrets",
+        "Key Vault 삭제 보호": "Key Vault deletion protection",
+        "Key Vault Private Link 사용": "Private Link for Key Vault",
+        "스토리지 계정 네트워크 접근 제한": "Storage account network access restricted",
+        "스토리지 계정 가상 네트워크 규칙 사용": "Virtual network rules on the storage account",
+        "AI 서비스 Private Link 사용": "Private Link for AI services",
+        "AI 서비스 네트워크 접근 제한": "AI services network access restricted",
+        "VM IP 전달 차단": "IP forwarding turned off on the VM",
+        "구독 보안 담당자 이메일 등록": "Security contact email on the subscription",
+        "심각한 보안 경고 메일 알림": "Email for high severity security alerts",
+        "구독 소유자에게 심각한 보안 경고 메일 알림": "Email to the subscription owner for high severity alerts",
         "컨테이너 레지스트리(ACR) Private Link 사용": "Container registry (ACR) uses Private Link",
         "Container Apps 인증 비활성화": "Authentication is off for Container Apps",
         "Container Apps 인터넷 공개 노출 감지": "Container Apps is exposed to the public internet",
@@ -247,6 +315,7 @@
         Object.values(table).forEach(([ko, en]) => { catalog[ko] = en; });
       });
       Object.values(OPS_RULE_TEXT).forEach(([ko, en]) => { catalog[`${ko} 미준수`] = `${en} not met`; });
+      Object.values(AZURE_POLICY_DEF_KO).forEach((ko) => { if (catalog[ko]) catalog[opsUnmetPolicyKo(ko)] ??= `${catalog[ko]} not met`; });
       const rules = [
         [/^필수 태그 (.+) 없음$/, (_, tag) => `Required tag ${tag} is missing`],
         [/^최소 TLS 버전이 (.+)보다 낮음$/, (_, ver) => `Minimum TLS version is below ${ver}`],

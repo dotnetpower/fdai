@@ -49,7 +49,7 @@
     "서명된 신뢰 부팅 미검증/미구성": "trusted boot not verified or not set up",
     "인터넷 트래픽 Firewall 미경유": "internet traffic does not pass a firewall",
   };
-  const AFTER = "Then confirm with 'Re-verify status'.";
+  const AFTER = "Then press 'Check the state again'.";
 
   const RULES = [
     // Sentences that only live data produces. The server rewrites some Korean terms before it sends a page
@@ -97,11 +97,11 @@
     [/^(A[0-4]) · (.+) \((?!승인)(.+)\)$/, (_, level, what, rest) => riskClass(level, what, rest)],
     [/^- 현재 상태: (.+?) \((\S+) · (.+)\)$/, (_, st, code, res) => `- State now: ${tr(st)} (${code}, ${tr(res)})`],
     [/^중지 조건: (.+)$/, (_, what) => `Stop condition: ${tr(what)}`],
-    [/^규칙 위반\((.+)\)이 확인되었으며 (?:권장 조치안\()?Dry-Run · az CLI · Terraform(?: 실행 가이드가 준비되었습니다\. 조치 후 '상태 재검증'으로 해소를 확인하세요|\)이 준비되었습니다\. 조치안을 검토한 뒤 (?:승인 요청을 상정하거나 )?직접 조치하세요)\.$/,
+    [/^규칙 위반\((.+)\)이 확인되었으며 (?:권장 조치안\()?Dry-Run · az CLI · Terraform(?: 실행 가이드가 준비되었습니다\. 조치 후 '상태 다시 확인'으로 해소를 확인하세요|\)이 준비되었습니다\. 조치안을 검토한 뒤 (?:승인 요청을 상정하거나 )?직접 조치하세요)\.$/,
       (m, what) => `Rule violation confirmed (${ruleScope(what)}). The dry run, az CLI and Terraform fix is ready. ${m.includes("승인 요청") ? "Review it, then request approval or fix it yourself." : `Apply it. ${AFTER}`}`],
-    [/^(.+)\. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다\. 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요\.$/,
+    [/^(.+)\. 이 장애에는 조치 명령이 없고 상태를 확인하는 조회 명령만 제공합니다\. 직접 조치한 뒤 '상태 다시 확인'으로 해소를 확인하세요\.$/,
       (_, what) => `${tr(what)}. This incident has no fix command, only commands that read the state. Fix it yourself. ${AFTER}`],
-    [/^(.+)\. 권장 조치안\(Dry-Run · az CLI · Terraform\)을 검토·적용한 뒤 '상태 재검증'으로 해소를 확인하세요\.$/, (_, what) => `${tr(what)}. Review and apply the recommended fix (dry run, az CLI, Terraform). ${AFTER}`],
+    [/^(.+)\. 권장 조치안\(Dry-Run · az CLI · Terraform\)을 검토·적용한 뒤 '상태 다시 확인'으로 해소를 확인하세요\.$/, (_, what) => `${tr(what)}. Review and apply the recommended fix (dry run, az CLI, Terraform). ${AFTER}`],
     [/^(.+)\. 자동 복구 전 담당자 승인\((.+)\)이 필요합니다\.$/, (_, what, id) => `${tr(what)}. Human approval (${id}) is needed before the automatic recovery.`],
     [/^(.+)\. 정확한 원인을 확인한 뒤 필요 시 개입 메모 또는 승인 요청을 진행하세요\.$/, (_, what) => `${tr(what)}. Check the exact cause, then add a note or request approval if needed.`],
     [/^(.+) 건이 정상화되어 종결되었습니다\. 사후 효과 검증과 기준선 유지 확인을 마쳤습니다\.$/, (_, what) => `${tr(what)}: back to normal and closed. The effect and the baseline were checked.`],
@@ -134,7 +134,7 @@
     [/^(종결 결론 · 사후 검토|핵심 결론 · 현재 상황) · (\S+) (\S+)(?: · (.+))?$/, (_, w, code, sev, t) => `${w.startsWith("종결") ? "Closed, review" : "Summary, current state"} · ${code} ${tr(sev)}${t ? ` · ${tr(t)}` : ""}`],
     [/^영향 반경: (.+) · 롤백: (.+)$/, (_, a, b) => `Blast radius: ${tr(a)} · Rollback: ${tr(b)}`],
     [/^관측 출처: (.+) · 현재 상태: (.+) · 누적 관측 이력 ([\d,]+)건 확인\.$/, (_, src, st, n) => `Source: ${src}, state now: ${tr(st)}, ${count(n, "observation record")} checked.`],
-    [/^(\S+) (원인 재분석|실시간 상태 재검증)을 완료했습니다\.$/, (_, id, w) => `${id}: ${w === "원인 재분석" ? "analyzed the cause again" : "checked the live state again"}.`],
+    [/^(\S+) (원인 재분석|실시간 상태 다시 확인)을 완료했습니다\.$/, (_, id, w) => `${id}: ${w === "원인 재분석" ? "analyzed the cause again" : "checked the live state again"}.`],
     [/^(\S+) 최신 관측 상태를 확인했습니다\.$/, (_, id) => `${id}: checked the latest state.`],
     [/^(\S+): 운영 원장 저장이 거부되었습니다 \((.+)\)\.$/, (_, id, why) => `${id}: the operations ledger refused to save (${tr(why)}).`],
     [/^장애 상태를 '(.+)'\(으\)로 기록합니다 \(클라우드 리소스 직접 변경 없음\)\.$/, (_, st) => `Records the incident state as '${tr(st)}' (no cloud resource is changed).`],
@@ -202,7 +202,7 @@
     // Overview
     [re("커버리지 #%"), (_, p) => `Coverage ${p}%`],
     [re("정상 #개"), (_, n) => `${n} healthy`],
-    [re("프로비저닝 실패 #건과 중지된 리소스 #건을 아래에서 바로 확인할 수 있습니다\\."), (_, a, b) => `${count(a, "failed deployment")} and ${count(b, "stopped resource")} are listed below.`],
+    [re("작업이 실패했거나 상태가 나빠진 리소스 #건과 중지된 리소스 #건을 아래에서 바로 확인할 수 있습니다\\."), (_, a, b) => `${count(a, "failed or degraded resource")} and ${count(b, "stopped resource")} are listed below.`],
     [re("Azure 리소스 #개를 정상 관측 중이며, 주요 리소스 그룹별 상세 화면으로 이동할 수 있습니다\\."), (_, n) => `Observing ${count(n, "Azure resource")}. You can open the details of the main resource groups.`],
     [re("실패 리소스 #건 보기 →"), (_, n) => `View ${count(n, "failed resource")} →`],
     [re("(?:진행 장애) #건"), (_, n) => count(n, "open incident")],
@@ -278,7 +278,6 @@
     // Governance
     [/^필수 활성화 \((.+) 잠금 · 비활성화 불가\)$/, (_, sev) => `Required (${tr(sev)}, locked, cannot be turned off)`],
     [/^활성화됨 \(ON · (.+) · 관리자 전환 가능\)$/, (_, mode) => `On (${tr(mode)}, an admin can change it)`],
-    [/^(\S+) 규칙은 헌법적 절대 잠금\(locked_constitutional_floor\) 대상으로 비활성화 및 예외 생성이 영구 차단됩니다\.$/, (_, id) => `${id} is locked by the constitutional floor (locked_constitutional_floor). It can never be turned off or excepted.`],
     [/^(\S+) \((.+)\) 규칙은 Critical\/High 필수 활성화 정책에 따라 비활성화할 수 없습니다\.$/, (_, id, sev) => `${id} (${tr(sev)}) cannot be turned off, because critical and high rules must stay on.`],
     [/^(\S+) · (비)?활성화 검토$/, (_, id, off) => `${id}: review turning it ${off ? "off" : "on"}`],
     [re("운영 위반 #건 · 준수 #건"), (_, a, b) => `${count(a, "violation")}, ${b} compliant`],

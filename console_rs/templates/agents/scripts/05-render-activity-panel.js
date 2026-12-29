@@ -65,34 +65,18 @@
       return { key: "other", label: "운영 활동" };
     }
 
+    /** Work with an approval that still waits or a severe finding a person should look at. */
     function isHighRiskTrajectory(tr) {
-      if (!tr) return false;
-      if (tr.tone === "human") return true;
-      const st = String(tr.status || "");
-      if (st.includes("높음") || st.includes("긴급") || st.includes("승인 대기")) return true;
-      return Array.isArray(tr.steps) && tr.steps.some((s) => {
-        const sev = String(s.severityLabel || "").toLowerCase();
-        return sev === "긴급" || sev === "높음" || sev === "critical" || sev === "high" || s.tone === "human";
-      });
+      return Boolean(tr && openChecks(tr.steps || []).length);
     }
 
     function compactTrajectoryStatus(tr) {
-      const raw = String((tr && tr.status) || "관찰 전용").trim();
-      const hiMatch = raw.match(/^(높음\s+\d+건|긴급\s+\d+건|승인 대기|실행 검증)/);
-      if (hiMatch) return hiMatch[1];
-      if (raw === "관찰 전용 기록") return "관찰 전용";
-      return raw.replace(/\s*·\s*관찰 전용 기록$/, "").trim() || "관찰 전용";
+      return String((tr && tr.status) || "");
     }
 
     function formatTierPlain(tiers) {
-      if (!Array.isArray(tiers) || tiers.length === 0) return "자동 규칙 (T0 · AI 미사용)";
-      return tiers.map((t) => {
-        const u = String(t || "").toUpperCase();
-        if (u === "T0") return "자동 규칙 (T0 · AI 미사용)";
-        if (u === "T1") return "유사도 규칙 (T1)";
-        if (u === "T2") return "검증 추론 (T2)";
-        return u;
-      }).join(" / ");
+      const words = { T0: T("정해진 규칙으로 판단", "Decided by fixed rules"), T1: T("비슷한 사례로 판단", "Decided by similar cases"), T2: T("AI가 추론하고 검증", "Reasoned by AI and verified") };
+      return (tiers || []).map((t) => words[t] || "").filter(Boolean).join(" · ");
     }
 
     function syncActQuickChips() {
@@ -100,7 +84,44 @@
         const on = (b.getAttribute("data-act-quick") || "all") === (actState.quickFilter || "all");
         b.classList.toggle("is-active", on);
         b.setAttribute("aria-pressed", String(on));
+        const key = b.getAttribute("data-act-quick") || "all";
+        const n = b.querySelector(".fp-count");
+        if (n) {
+          n.textContent = !actState.activityMeasured ? "" : String(TRAJECTORIES.filter((tr) => key === "all"
+            || (key === "high" ? isHighRiskTrajectory(tr) : classifyTrajectoryKind(tr).key === key)).length);
+        }
       });
+    }
+
+    /** The three numbers on top of the work history. */
+    function renderActivityFigures() {
+      const host = document.getElementById("actFigures");
+      const kit = window.FdaiParts;
+      if (!host || !kit) return;
+      host.hidden = actState.view === "deliberations";
+      const on = actState.activityMeasured;
+      const none = T("확인 전", "Not checked yet");
+      const need = TRAJECTORIES.filter(isHighRiskTrajectory).length;
+      const week = !on ? null : actState.week7dCount != null ? actState.week7dCount : actState.heatmapMeasured && Array.isArray(actState.liveHeatmap)
+        ? actState.liveHeatmap.reduce((sum, row) => sum + row.reduce((a, b) => a + (Number(b) || 0), 0), 0) : null;
+      const last = TRAJECTORIES.reduce((m, tr) => Math.max(m, tr.endMs || 0), 0);
+      const cov = on ? actCurrentCoverage() : null;
+      host.replaceChildren(kit.figures([
+        {
+          label: T("확인할 작업", "Work to check"), value: on ? String(need) : "-", alert: on && need > 0,
+          note: !on ? none : need ? T("승인을 기다리거나 심각한 문제를 찾은 작업", "Waiting for approval, or found a severe problem") : T("불러온 기록에는 확인할 작업이 없습니다", "Nothing to check in the loaded records"),
+          onOpen: on && need ? () => document.querySelector('[data-act-quick="high"]')?.click() : undefined
+        },
+        {
+          label: T("최근 7일 기록", "Records in the last 7 days"), value: week != null ? week.toLocaleString() : "-",
+          note: week != null ? T("시간대별로 보기", "Show by hour") : none,
+          onOpen: week != null ? () => document.querySelector('[data-act-view="heatmap"]')?.click() : undefined
+        },
+        {
+          label: T("마지막 기록", "Latest record"), value: on && last ? ageText(last) : on ? T("없음", "None") : "-",
+          note: !on ? none : cov ? T(`지금 ${cov.loaded.toLocaleString()}건을 불러왔습니다`, `${cov.loaded.toLocaleString()} records loaded`) : ""
+        }
+      ]));
     }
 
     function renderActivityPanel() {
@@ -215,6 +236,7 @@
         b.classList.toggle("is-active", on);
         b.setAttribute("aria-selected", String(on));
       });
+      renderActivityFigures();
       if (actState.view === "deliberations") return;
 
       const hmChip = document.getElementById("actHeatmapFilterChip");
@@ -258,23 +280,6 @@
       });
 
       syncActQuickChips();
-      const guideDescEl = document.getElementById("actGuideDesc");
-      if (guideDescEl) {
-        if (!measured) {
-          guideDescEl.textContent = "실측 운영 이력 연결을 확인하는 중입니다. 수집 전에는 예시 값이나 0으로 대체하지 않습니다.";
-        } else {
-          const highCount = basePool.filter(isHighRiskTrajectory).length;
-          const hasEnforce = basePool.some((tr) => Array.isArray(tr.steps) && tr.steps.some((s) => s.dur === "enforce"));
-          if (highCount > 0) {
-            guideDescEl.textContent = hasEnforce
-              ? `현재 확인이 필요한 항목이 포함된 작업 ${highCount}건이 있습니다. 우측에서 단계별 근거를 확인하세요.`
-              : `현재 확인이 필요한 항목이 포함된 작업 ${highCount}건이 있으며, 관찰 전용 모드라 실제 리소스는 자동 변경되지 않습니다.`;
-          } else {
-            guideDescEl.textContent = `현재 고위험 항목 없이 안정적으로 ${basePool.length}건의 작업이 기록되었으며, 관찰 전용 모드라 실제 리소스는 자동 변경되지 않습니다.`;
-          }
-        }
-      }
-
       const groupedTrajs = groupTrajectoriesForDisplay(filteredTrajs);
       actState.lastRenderedTrajs = filteredTrajs;
       let activeGroup = groupedTrajs.find((g) => g.members.some((m) => m.id === actState.selectedCorr)) || groupedTrajs[0] || null;
@@ -295,26 +300,17 @@
         if (!measured) {
           srcTextEl.textContent = "실측 운영 이력 연결을 확인하는 중입니다 (예제 데이터 미표시).";
         } else {
-          const uncorr = actState.uncorrelatedCount || TRAJECTORIES.filter((t) => String(t.id || "").startsWith("audit-seq-")).length;
-          const srcNodes = [
-            document.createTextNode("보존된 운영 이력 "),
-            createEl("strong", { text: actCoverageText(actCurrentCoverage()) }),
-            document.createTextNode("에서 구성한 작업 흐름 "),
-            createEl("strong", { text: `${filteredTrajs.length}건` }),
-            document.createTextNode(` (유형별 ${groupedTrajs.length}개 묶음)`)
-          ];
-          if (uncorr > 0) {
-            srcNodes.push(document.createTextNode(` · 단독 관측 ${uncorr}건 포함`));
-          }
-          srcTextEl.replaceChildren(...srcNodes);
+          srcTextEl.textContent = T(
+            `운영 이력 ${actCoverageText(actCurrentCoverage())}으로 만든 작업 ${filteredTrajs.length.toLocaleString()}개`,
+            `${filteredTrajs.length.toLocaleString()} pieces of work from ${actCurrentCoverage().loaded.toLocaleString()} records`);
         }
       }
       if (srcHintEl) {
-        srcHintEl.textContent = "시간순 실행 기록 · 내부 추론 원문은 저장하지 않습니다.";
+        srcHintEl.textContent = T("AI가 생각한 과정의 원문은 저장하지 않습니다.", "The raw reasoning of the AI is not stored.");
       }
 
       const cntEl = document.getElementById("actTrajCount");
-      if (cntEl) cntEl.textContent = measured ? `${groupedTrajs.length}개 묶음 · ${filteredTrajs.length}건` : "미측정";
+      if (cntEl) cntEl.textContent = measured ? T(`${groupedTrajs.length.toLocaleString()}개 (같은 작업은 하나로 묶음)`, `${groupedTrajs.length.toLocaleString()} (same work shown once)`) : "-";
 
       // Left Grouped Trajectory List (Existing Console Style: Agent Avatars + Group Count + Tier)
       const trajListEl = document.getElementById("actTrajList");
@@ -354,7 +350,7 @@
               const tr = grp.primary;
               const isSelectedGrp = Boolean(activeGroup && grp.key === activeGroup.key);
               const meta = computeTrajectoryMetrics(tr);
-              const durText = typeof tr.totalMs === "number" ? fmtAgentsDurMs(tr.totalMs) : (tr.durationLabel || "-");
+              const durText = tr.totalMs > 0 ? durationText(tr.totalMs) : "";
               const avatarStack = createEl("span", { className: "ag-tj-avatar-stack", attrs: { "aria-label": meta.agents.join(", ") } });
               meta.agents.slice(0, 4).forEach((agName) => {
                 avatarStack.appendChild(createEl("span", {
@@ -378,7 +374,7 @@
                   "data-item-id": tr.id,
                   "data-no-float-open": "true",
                   "aria-pressed": String(isSelectedGrp),
-                  title: `${cleanTitle} (${tr.id})`
+                  title: cleanTitle
                 },
                 onClick: () => {
                   actState.selectedLogRow = null;
@@ -388,7 +384,12 @@
                   actState.batchRuleFilter = null;
                   Sel.syncIfActive("agent-activity", tr.id);
                   renderActivityPanel();
-                  Shimmer.border(document.getElementById("actTjDetail"), 750);
+                  const detail = document.getElementById("actTjDetail");
+                  Shimmer.border(detail, 750);
+                  // On a narrow screen the work stands below the list, out of sight.
+                  if (detail && window.matchMedia("(max-width: 1024px)").matches && detail.getBoundingClientRect().top > window.innerHeight * 0.6) {
+                    detail.scrollIntoView({ block: "start", behavior: prefersReducedMotion() ? "auto" : "smooth" });
+                  }
                 }
               },
                 createEl("div", { className: "ag-tj-item-head" },
@@ -396,8 +397,8 @@
                 ),
                 createEl("div", { className: "ag-tj-item-status-row" },
                   createStatusInlineEl(tr.tone, compactStatus),
-                  createEl("span", { text: `${fmtAgentsNum(tr.steps.length)}단계 · ${durText}` }),
-                  grp.members.length > 1 ? createEl("span", { className: "ag-tj-group-chip", text: `${fmtAgentsNum(grp.members.length)}건 통합` }) : null
+                  createEl("span", { text: [T(`기록 ${fmtAgentsNum(tr.steps.length)}건`, `${fmtAgentsNum(tr.steps.length)} records`), durText].filter(Boolean).join(" · ") }),
+                  grp.members.length > 1 ? createEl("span", { className: "ag-tj-group-chip", text: T(`같은 작업 ${fmtAgentsNum(grp.members.length)}번`, `${fmtAgentsNum(grp.members.length)} times`) }) : null
                 ),
                 createEl("div", { className: "ag-tj-item-foot" },
                   createEl("span", { style: "display:inline-flex;align-items:center;gap:6px;min-width:0" },
@@ -442,10 +443,7 @@
           // Default open step in accordion: first attention/flagged step or first step
           if (!(actState.openSteps instanceof Set) || actState.openStepsForCorr !== activeTraj.id) {
             actState.batchRuleFilter = null;
-            const firstFlagged = activeTraj.steps.find((s) => {
-              const low = `${s.topic || ""} ${s.outcome || ""} ${s.result || ""}`.toLowerCase();
-              return s.severityLabel === "긴급" || s.severityLabel === "높음" || s.tone === "human" || low.includes("hil") || low.includes("abstain") || low.includes("deny");
-            });
+            const firstFlagged = openChecks(activeTraj.steps)[0];
             const defStep = firstFlagged || activeTraj.steps[0];
             actState.openSteps = new Set(defStep ? [defStep.id] : []);
             actState.openStepsForCorr = activeTraj.id;
@@ -463,7 +461,7 @@
             copyCorrBtn.hidden = !activeTraj.id;
             copyCorrBtn.dataset.corrId = activeTraj.id || "";
           }
-          const traceCorrId = activeTraj.baseCorrelationId || activeTraj.id;
+          const traceCorrId = activeTraj.steps.some((s) => s.raw && s.raw.correlation_id) && panelOn("trace") ? (activeTraj.baseCorrelationId || activeTraj.id) : "";
           if (traceDirectLink) {
             traceDirectLink.hidden = !traceCorrId;
             if (traceCorrId) {
@@ -472,19 +470,8 @@
           }
           if (titleEl) titleEl.textContent = cleanTitle;
           if (subEl) {
-            const subParts = [];
-            if (activeTraj.subtitle) subParts.push(activeTraj.subtitle);
-            else {
-              const firstTarget = activeTraj.steps.find((s) => s.targetLabel && s.targetLabel !== "특정 리소스 미지정");
-              const firstRule = activeTraj.steps.find((s) => s.ruleLabel);
-              const firstReason = activeTraj.steps.find((s) => s.reason);
-              if (firstTarget) subParts.push(`대상: ${firstTarget.targetLabel}`);
-              if (firstRule) subParts.push(`규칙: ${firstRule.ruleLabel}`);
-              if (firstReason) subParts.push(humanizeReason(firstReason.reason));
-            }
-            subEl.textContent = subParts.length
-              ? cleanParens(subParts.join(" · "))
-              : `${meta.agents.join(" → ")} 협업 경로 · ${activeTraj.steps.length}단계 감사 기록`;
+            subEl.textContent = activeTraj.subtitle || "";
+            subEl.hidden = !activeTraj.subtitle;
           }
           if (badgeEl) setBadgeTextSafe(badgeEl, activeTraj.tone, activeTraj.status);
 
@@ -494,13 +481,13 @@
             if (members.length > 1) {
               occEl.hidden = false;
               const frag = document.createDocumentFragment();
-              frag.appendChild(createEl("strong", { text: `동일 유형 실행 이력 (${members.length}건)` }));
+              frag.appendChild(createEl("strong", { text: T(`같은 작업 ${members.length}번`, `Same work, ${members.length} times`) }));
               members.slice(0, 8).forEach((m, idx) => {
                 const isCur = m.id === activeTraj.id;
                 frag.appendChild(createEl("button", {
                   type: "button",
                   className: "ag-tj-occ-btn",
-                  attrs: { "aria-pressed": String(isCur), "data-no-float-open": "true", title: m.id },
+                  attrs: { "aria-pressed": String(isCur), "data-no-float-open": "true" },
                   onClick: () => {
                     actState.selectedCorr = m.id;
                     if (m.steps && m.steps[0]) actState.selectedStepId = m.steps[0].id;
@@ -509,8 +496,7 @@
                     renderActivityPanel();
                   }
                 },
-                  createEl("span", { text: `#${idx + 1}` }),
-                  createEl("code", { text: shortRefId(m.id) })
+                  createEl("span", { text: m.endMs ? whenText(m.endMs) : `#${idx + 1}` })
                 ));
               });
               if (members.length > 8) {
@@ -545,9 +531,7 @@
             const frag = document.createDocumentFragment();
             meta.agents.forEach((agName) => {
               const agSteps = activeTraj.steps.filter((s) => s.agent === agName);
-              const agTone = agSteps.some((s) => s.tone === "human")
-                ? "human"
-                : (agSteps.some((s) => s.tone === "sre") ? "sre" : "live");
+              const agTone = openChecks(activeTraj.steps).some((s) => s.agent === agName) ? "sre" : "live";
               const agInfo = AGENT_MAP[agName];
               frag.appendChild(createEl("li", null,
                 createEl("button", {
@@ -556,14 +540,14 @@
                   attrs: {
                     "data-tone": agTone,
                     "data-no-float-open": "true",
-                    title: `${agName} (${agInfo ? agInfo.shortRole : "에이전트"}) 단계로 이동`
+                    title: T(`${agName}의 첫 기록으로 이동`, `Go to the first record of ${agName}`)
                   },
                   onClick: () => { if (agSteps[0]) jumpToStepAccordion(agSteps[0].id); }
                 },
                   createEl("span", { className: "ag-avatar" }, createIconEl(agName)),
                   createEl("span", { className: "ag-tj-route-copy" },
                     createEl("strong", { text: agName }),
-                    createEl("small", { text: `${agInfo ? agInfo.shortRole : "역할"} · ${agSteps.length}단계` })
+                    createEl("small", { text: `${agInfo ? agentRoleText(agInfo) : ""} · ${countText(agSteps.length)}` })
                   )
                 )
               ));
@@ -575,19 +559,15 @@
           const isBatchView = Boolean(activeTraj.isBatch) || isBatchTrajectory(activeTraj);
           const batchSummary = isBatchView ? summarizeBatchTrajectory(activeTraj) : null;
           if (metricsEl) {
-            const kpis = isBatchView && batchSummary
-              ? [
-                  ["경과 시간", formatDurationKo(activeTraj.totalMs || 0), "일괄 스캔 소요 시간"],
-                  ["탐지 · 기록 건수", `${activeTraj.steps.length}건`, `유형 ${batchSummary.groups.length}종 · 리소스 ${batchSummary.uniqueResourceCount}개`],
-                  ["참여 에이전트", `${meta.agents.length}명`, meta.agents.join(", ") || "단일 에이전트 배치"],
-                  ["검토 필요", `${meta.flagged}건`, meta.highRisk > 0 ? `높음 위험 ${meta.highRisk}건 포함` : "승인 대기 · 유보 · 실패"]
-                ]
-              : [
-                  ["경과 시간", formatDurationKo(activeTraj.totalMs || 0), "첫 기록부터 최근 기록까지"],
-                  ["기록 단계", `${activeTraj.steps.length}단계`, `참여 에이전트 ${meta.agents.length}명`],
-                  ["에이전트 전환", `${meta.handoffs}회`, "에이전트 간 작업 전달"],
-                  ["검토 필요", `${meta.flagged}건`, meta.highRisk > 0 ? `높음 위험 ${meta.highRisk}건 · 승인 대기` : "승인 대기 · 유보 · 실패"]
-                ];
+            const took = activeTraj.totalMs > 0 ? durationText(activeTraj.totalMs) : T("바로 끝남", "At once");
+            const kpis = [
+              [T("걸린 시간", "Time taken"), took, T("첫 기록부터 마지막 기록까지", "From the first to the last record")],
+              [T("기록", "Records"), countText(activeTraj.steps.length), isBatchView && batchSummary && batchSummary.uniqueResourceCount
+                ? T(`자산 ${batchSummary.uniqueResourceCount}개`, `${batchSummary.uniqueResourceCount} resources`)
+                : T(`에이전트 ${meta.agents.length}개가 참여`, `${meta.agents.length} agents took part`)],
+              [T("이어받은 횟수", "Handovers"), String(meta.handoffs), T("다른 에이전트가 이어서 처리", "Another agent went on")],
+              [T("확인할 기록", "To check"), String(meta.flagged), meta.flagged ? T("아래 목록에서 표시된 기록", "Marked in the list below") : T("확인할 것이 없습니다", "Nothing to check")]
+            ];
             const frag = document.createDocumentFragment();
             kpis.forEach(([lbl, val, note]) => {
               frag.appendChild(createEl("div", null,
@@ -601,12 +581,11 @@
             const firstStep = activeTraj.steps[0];
             const lastStep = activeTraj.steps[activeTraj.steps.length - 1];
             const facts = [
-              ["시작", firstStep ? firstStep.time : "-"],
-              ["최근 기록", lastStep ? lastStep.time : "-"],
-              ["처리 방식", formatTierPlain(meta.tiers)],
-              ["실행 모드", meta.modes.length ? meta.modes.join(" / ") : "관찰 전용"],
-              ["최종 상태", activeTraj.status || "기록 완료"]
-            ];
+              [T("시작", "Started"), firstStep ? firstStep.time : ""],
+              [T("마지막 기록", "Last record"), lastStep && lastStep !== firstStep ? lastStep.time : ""],
+              [T("판단 방식", "How it was decided"), formatTierPlain(meta.tiers)],
+              [T("실행 방식", "How it ran"), [...new Set(activeTraj.steps.map((s) => modeText(s.raw && s.raw.mode)).filter(Boolean))].join(" · ")]
+            ].filter(([, v]) => v);
             const frag = document.createDocumentFragment();
             facts.forEach(([k, v]) => {
               frag.appendChild(createEl("span", null, document.createTextNode(`${k} `), createEl("strong", { text: v })));
@@ -617,7 +596,9 @@
           // 5) 6-Stage Circular Node Lifecycle Bar
           if (phasesEl) {
             const frag = document.createDocumentFragment();
-            (activeTraj.phases || []).forEach((p) => {
+            const reached = (activeTraj.phases || []).filter((p) => p.state !== "pending");
+            phasesEl.hidden = reached.length < 2;
+            reached.forEach((p) => {
               const pState = safePhaseState(p.state);
               const glyph = pState === "done" ? "✓" : pState === "attention" ? "!" : "·";
               frag.appendChild(createEl("li", { attrs: { "data-state": pState } },
@@ -636,11 +617,11 @@
             const capH4 = mapBoxEl.querySelector("figcaption h4");
             const capSpan = mapBoxEl.querySelector("figcaption span");
             if (isBatchView && batchSummary) {
-              if (capH4) capH4.textContent = `일괄 평가 · 수집 요약 (${batchSummary.groups.length}개 유형 · ${batchSummary.totalSteps}건)`;
-              if (capSpan) capSpan.textContent = "규칙 또는 작업 행을 클릭하면 아래 타임라인에서 해당 항목만 필터링됩니다.";
+              if (capH4) capH4.textContent = T("종류별 결과", "Results by kind");
+              if (capSpan) capSpan.textContent = T("한 줄을 누르면 아래 기록에서 그 종류만 보입니다.", "Select a row to show only that kind below.");
             } else {
-              if (capH4) capH4.textContent = "작업 흐름도";
-              if (capSpan) capSpan.textContent = "에이전트 전환은 곡선으로 연결됩니다 · 막대를 누르면 아래 해당 단계 상세가 열립니다.";
+              if (capH4) capH4.textContent = T("처리 순서", "Order of work");
+              if (capSpan) capSpan.textContent = T("막대를 누르면 아래에서 그 기록이 펼쳐집니다.", "Select a bar to open that record below.");
             }
           }
           if (isBatchView && batchSummary && lanesEl) {
@@ -651,10 +632,10 @@
             const maxGrpCnt = Math.max(1, ...batchSummary.groups.map((g) => g.count));
             const sevPills = createEl("div", { className: "ag-batch-sev-pills" });
             [
-              ["긴급", batchSummary.sevCounts.critical, "sre"],
+              ["긴급", batchSummary.sevCounts.critical, "sec"],
               ["높음", batchSummary.sevCounts.high, "sre"],
-              ["보통", batchSummary.sevCounts.medium, "human"],
-              ["낮음", batchSummary.sevCounts.low, "live"]
+              ["보통", batchSummary.sevCounts.medium, "neutral"],
+              ["낮음", batchSummary.sevCounts.low, "neutral"]
             ].forEach(([lbl, n, tone]) => {
               if (n > 0) sevPills.appendChild(createStatusInlineEl(tone, `${lbl} ${n}건`));
             });
@@ -669,24 +650,24 @@
                     className: "ag-pill-btn is-active",
                     style: "min-height:28px;padding:2px 8px;font-size:12px",
                     attrs: { "data-no-float-open": "true" },
-                    text: "규칙 필터 해제 ×",
+                    text: T("전체 종류 보기 ×", "Show all kinds ×"),
                     onClick: () => {
                       actState.batchRuleFilter = null;
                       renderActivityPanel();
                     }
                   })
-                : createEl("span", { text: `영향 리소스 ${batchSummary.uniqueResourceCount}개 · 심각도 높은 순 정렬` })
+                : createEl("span", { text: T(`자산 ${batchSummary.uniqueResourceCount}개 · 심각한 순서`, `${batchSummary.uniqueResourceCount} resources · most severe first`) })
             );
             const listWrap = createEl("div", { className: "ag-batch-list" });
             batchSummary.groups.forEach((grp) => {
               const isActiveRule = actState.batchRuleFilter === grp.key;
               const pct = Math.max(6, Math.round((grp.count / maxGrpCnt) * 100));
               const sampleResList = [...grp.resources].slice(0, 3).join(", ")
-                + (grp.resources.size > 3 ? ` 외 ${grp.resources.size - 3}개` : "");
+                + (grp.resources.size > 3 ? T(` 외 ${grp.resources.size - 3}개`, ` and ${grp.resources.size - 3} more`) : "");
               const subTxt = [
                 grp.sampleReason || "",
-                sampleResList ? `대상: ${sampleResList}` : ""
-              ].filter(Boolean).join(" · ") || grp.rawKey;
+                sampleResList
+              ].filter(Boolean).join(" · ");
               listWrap.appendChild(createEl("button", {
                 type: "button",
                 className: `ag-batch-row${isActiveRule ? " is-active" : ""}`,
@@ -694,7 +675,7 @@
                   "data-batch-rule": grp.key,
                   "data-no-float-open": "true",
                   "aria-pressed": String(isActiveRule),
-                  title: `${grp.title} (${grp.rawKey})`
+                  title: grp.title
                 },
                 onClick: () => {
                   actState.selectedLogRow = null;
@@ -718,11 +699,11 @@
                 ),
                 grp.severityLabel
                   ? createBadgeEl(grp.tone, grp.severityLabel)
-                  : createStatusInlineEl("live", "관측"),
+                  : createEl("span"),
                 createEl("div", { className: "ag-batch-row-stat" },
                   createEl("span", null,
-                    createEl("strong", { text: `${grp.count}건` }),
-                    document.createTextNode(grp.resources.size > 0 ? ` · 리소스 ${grp.resources.size}개` : "")
+                    createEl("strong", { text: countText(grp.count) }),
+                    document.createTextNode(grp.resources.size > 0 ? T(` · 자산 ${grp.resources.size}개`, ` · ${grp.resources.size} resources`) : "")
                   ),
                   createEl("span", { className: "ag-batch-bar-track" },
                     createEl("span", { className: `ag-batch-bar-fill tone-${safeTone(grp.tone)}`, style: `width:${pct}%` })
@@ -739,13 +720,9 @@
               const lastSt = activeTraj.steps[activeTraj.steps.length - 1];
               const startClk = firstSt ? (firstSt.time || "-") : "-";
               const endClk = lastSt ? (lastSt.time || "-") : "-";
-              const spanTxt = Number(activeTraj.totalMs || 0) > 0
-                ? `+${formatDurationKo(Number(activeTraj.totalMs))}`
-                : "0ms";
               [
-                `#1 시작 ${startClk}`,
-                `순번 기준 (${activeTraj.steps.length}단계 · 시간순 고정)`,
-                `#${activeTraj.steps.length} 완료 ${endClk} (${spanTxt})`
+                T(`시작 ${startClk}`, `Started ${startClk}`),
+                T(`끝 ${endClk}`, `Ended ${endClk}`)
               ].forEach((lbl) => {
                 axFrag.appendChild(createEl("span", { text: lbl }));
               });
@@ -763,7 +740,7 @@
               const rawLayout = activeTraj.steps.map((s, idx) => {
                 const laneIdx = Math.max(0, lanes.indexOf(s.agent));
                 const stepNo = s.stepNo || (idx + 1);
-                const labelTxt = `${stepNo}. ${s.result || H.action(s.topic)}`;
+                const labelTxt = `${stepNo}. ${s.view.title}`;
                 const widthPct = Math.min(32, Math.max(colW, Math.round(labelTxt.length * 1.25) + 4));
                 const slotInRow = idx % Math.max(1, MAX_COLS_PER_ROW);
                 const leftPct = MAX_COLS_PER_ROW === 1
@@ -836,27 +813,25 @@
               plotDiv.appendChild(linkSvg);
 
               stepPos.forEach(({ s, idx, leftPct, widthPct, cy }) => {
-                const actionKo = s.actionLabel || H.action(s.topic);
                 const barBtn = createEl("button", {
                   type: "button",
                   className: `ag-swim-bar ag-swim-chip tone-${safeTone(s.tone)}${isSinglePoint ? " is-single-point" : ""}${s.id === actState.selectedStepId ? " is-selected" : ""}`,
                   style: `top:${cy - 12}px;left:${leftPct}%;width:${widthPct}%`,
                   attrs: {
-                    title: `${idx + 1}단계 · ${s.agent} · ${s.result} (${actionKo})`,
+                    title: `${idx + 1}. ${s.agent} · ${s.view.title}`,
                     "data-pick-step": s.id,
                     "aria-selected": String(s.id === actState.selectedStepId),
                     "data-item-id": `${activeTraj.id}::${s.id}`,
                     "data-no-float-open": "true",
-                    "data-ut-title": `${idx + 1}단계 · ${s.agent} · ${s.result}`,
-                    "data-ut-val": `${s.offset || "+0ms"} · ${s.time}`,
-                    "data-ut-body": s.humanSummary || s.summary,
-                    "data-ut-meta": `${actionKo} · 클릭하여 아래 단계 근거 펼치기`,
+                    "data-ut-title": `${s.agent} · ${s.view.title}`,
+                    "data-ut-val": s.time,
+                    "data-ut-body": s.view.summary.join(" "),
                     "data-ut-tone": safeTone(s.tone)
                   },
                   onClick: () => jumpToStepAccordion(s.id)
                 },
                   createEl("span", { style: "font-variant-numeric:tabular-nums;opacity:0.75", text: `${idx + 1}.` }),
-                  createEl("span", { text: s.result })
+                  createEl("span", { text: s.view.title })
                 );
                 plotDiv.appendChild(barBtn);
               });
@@ -878,15 +853,9 @@
             }
             const visibleSteps = actState.expandAllSteps ? timelinePool : timelinePool.slice(0, MAX_SWIM_ROWS);
             visibleSteps.forEach(({ step: s, stepNo, repeatCount }, idx) => {
-              const cat = stepCategoryInfo(s);
               const isOpen = actState.openSteps instanceof Set && actState.openSteps.has(s.id);
               const isSelected = s.id === actState.selectedStepId;
-              const actionKo = s.ruleLabel || s.actionLabel || H.action(s.topic);
-              const reasonKo = s.reason ? humanizeReason(s.reason) : "";
-              const stageKo = H.stage(s.decision || s.outcome || s.result);
-              const summaryHeadline = repeatCount > 1
-                ? `${s.explicitSummary || s.humanSummary || s.summary} (동일 탐지 ×${repeatCount})`
-                : (s.explicitSummary || s.humanSummary || s.summary);
+              const view = s.view;
 
               const details = document.createElement("details");
               details.className = "ag-tj-step-details";
@@ -902,20 +871,16 @@
                   Sel.syncIfActive("agent-activity", `${activeTraj.id}::${s.id}`);
                   markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", s.id);
                   markDeepLinkSelection('[data-panel-id="agent-activity"] [data-step-card]', "data-step-card", s.id);
-                  renderPayloadInspector(s, activeTraj);
                 } else {
                   actState.openSteps.delete(s.id);
                 }
               });
 
-              const footNodes = [
-                s.severityLabel
-                  ? createBadgeEl(s.severityLabel === "긴급" || s.severityLabel === "높음" ? "sre" : (s.severityLabel === "보통" ? "human" : "live"), s.severityLabel)
-                  : createStatusInlineEl(s.tone, s.result)
-              ];
-              if (reasonKo) footNodes.push(createEl("span", { text: `· ${reasonKo}` }));
-              if (s.durationMs != null) footNodes.push(createEl("span", { text: `· 처리 ${formatDurationKo(s.durationMs)}` }));
-              if (s.tier) footNodes.push(createEl("code", { text: s.tier }));
+              const footNodes = [];
+              if (view.severity) footNodes.push(createBadgeEl(view.severity.tone, view.severity.text));
+              if (view.state) footNodes.push(createEl("span", { text: view.state }));
+              if (view.reason) footNodes.push(createEl("span", { text: view.reason }));
+              if (s.durationMs) footNodes.push(createEl("span", { text: durationText(s.durationMs) }));
 
               const summaryEl = createEl("summary", {
                 onClick: () => {
@@ -924,7 +889,6 @@
                   Sel.syncIfActive("agent-activity", `${activeTraj.id}::${s.id}`);
                   markDeepLinkSelection("#actSwimLanes [data-pick-step]", "data-pick-step", s.id);
                   markDeepLinkSelection('[data-panel-id="agent-activity"] [data-step-card]', "data-step-card", s.id);
-                  renderPayloadInspector(s, activeTraj);
                 }
               },
                 createEl("span", { className: "ag-tj-step-node", attrs: { "aria-hidden": "true" }, text: String(stepNo || (idx + 1)) }),
@@ -933,10 +897,10 @@
                     createEl("span", { className: "ag-tj-step-who" },
                       createIconEl(s.agent, "ag-icon ag-icon-sm"),
                       createEl("strong", { text: s.agent }),
-                      createEl("span", { text: `${cat.label} · ${actionKo}` })
+                      createEl("span", { text: view.title })
                     ),
                     createEl("span", { className: "ag-tj-step-when" },
-                      createEl("strong", { text: s.stepDeltaLabel || s.offset || "시작" }),
+                      createEl("strong", { text: s.stepDeltaLabel || "" }),
                       (() => {
                         const iso = s.timestamp || s.ts || s.timeIso || (s.payload && (s.payload.created_at || s.payload.timestamp)) || "";
                         return createEl("time", {
@@ -946,76 +910,36 @@
                       })()
                     )
                   ),
-                  createEl("span", { className: "ag-tj-step-summary", text: summaryHeadline }),
+                  createEl("span", { className: "ag-tj-step-summary", text: [view.target.name, view.rule].filter(Boolean).join(" · ") || view.summary[0] || "" }),
                   createEl("span", { className: "ag-tj-step-foot" }, ...footNodes)
                 ),
                 createEl("span", { className: "ag-tj-chev", attrs: { "aria-hidden": "true" }, text: "▸" })
               );
               details.appendChild(summaryEl);
 
-              const decisionPairs = [
-                ["판정 · 상태", stageKo],
-                ["사유", reasonKo ? (s.reason && reasonKo !== s.reason ? `${reasonKo} (${s.reason})` : reasonKo) : ""],
-                ["발동 규칙", s.ruleLabel ? (s.rawRuleId ? `${s.ruleLabel} (${s.rawRuleId})` : s.ruleLabel) : s.rawRuleId],
-                ["권고 · 수행 조치", s.remediationLabel || s.rawRemediation],
-                ["대상 리소스", s.targetLabel && s.targetLabel !== "특정 리소스 미지정" ? s.targetLabel : (s.target || "")],
-                ["처리 방식 · 모드", `${s.tier || "T0"} · ${s.modeShortLabel || H.modeShort(s.dur)}`],
-                ["심각도", s.severityLabel || ""]
+              const bodyFacts = view.facts.filter(([, v]) => v);
+              const bodyBlocks = [
+                createEl("p", { className: "ag-tj-step-say", text: view.summary.join(" ") }),
+                bodyFacts.length ? createEl("dl", { className: "ag-tj-dl" }, ...bodyFacts.map(([k, v]) => createEl("div", null, createEl("dt", { text: k }), createEl("dd", { text: v })))) : null,
+                view.todo ? createEl("p", { className: "ag-tj-step-todo" }, createEl("strong", { text: T("지금 할 일 ", "What to do ") }), document.createTextNode(view.todo)) : null
               ];
-
-              const bodyBlocks = [];
-              if (Array.isArray(s.inputs) && s.inputs.length > 0) {
-                bodyBlocks.push(createTjDataBlock("받은 입력", s.inputs, false));
-              }
-              if (Array.isArray(s.outputs) && s.outputs.length > 0) {
-                bodyBlocks.push(createTjDataBlock("만든 출력", s.outputs, false));
-              }
-              if (Array.isArray(s.conversation) && s.conversation.length > 0) {
-                const msgSec = createEl("section", { className: "ag-tj-block" }, createEl("h5", { text: "에이전트 메시지" }));
-                s.conversation.forEach((turn) => {
-                  msgSec.appendChild(createEl("div", {
-                    style: "padding:8px 10px;border:1px solid var(--cs-hairline);border-radius:6px;background:var(--cs-card);display:grid;gap:4px"
-                  },
-                    createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: `${turn.from} → ${turn.to}` }),
-                    createEl("span", { style: "font-size:12.5px;color:var(--cs-text)", text: turn.text })
-                  ));
-                });
-                bodyBlocks.push(msgSec);
-              }
-              bodyBlocks.push(createTjDataBlock("분석 · 판정 결과", decisionPairs, false));
-
-              const recordedPairs = (Array.isArray(s.entryFields) && s.entryFields.length > 0)
-                ? s.entryFields
-                : Object.entries(s.payload || {})
-                    .filter(([, v]) => v != null && String(v).trim() !== "")
-                    .slice(0, 12)
-                    .map(([k, v]) => [k, typeof v === "object" ? JSON.stringify(v) : String(v)]);
-              const techDetails = createTechDetailsEl(recordedPairs, [], `기록된 원장 필드 (${recordedPairs.length}개 항목)`);
-              if (techDetails) bodyBlocks.push(techDetails);
-
               const recordBar = createEl("div", { className: "ag-tj-record-bar" },
-                createEl("strong", { style: "color:var(--cs-text)", text: "감사 레코드" }),
-                s.seq != null ? createEl("span", null, document.createTextNode("순번 "), createEl("code", { text: `#${s.seq}` })) : null,
-                s.eventId ? createEl("span", null, document.createTextNode("이벤트 "), createEl("code", { text: shortRefId(s.eventId), attrs: { title: String(s.eventId), "data-ut-tip": String(s.eventId) } })) : null,
-                s.hash ? createEl("span", null, document.createTextNode("해시 "), createEl("code", { text: shortRefId(s.hash), attrs: { title: String(s.hash), "data-ut-tip": String(s.hash) } })) : null,
-                createEl("a", {
-                  className: "cs-btn cs-btn-sm",
-                  style: "margin-left:auto",
-                  attrs: { "data-action-surface": "navigate" },
-                  href: Sel.buildUrl("audit", s.seq != null ? String(s.seq) : s.id),
-                  text: "운영 이력"
-                }),
                 createEl("button", {
                   type: "button",
                   className: "cs-btn cs-btn-sm",
-                  text: "JSON 인스펙터",
-                  attrs: { "data-action-surface": "sidebar", "aria-label": `${s.agent || "에이전트"} ${idx + 1}단계 JSON 인스펙터` },
+                  text: T("상세 보기", "Show details"),
+                  attrs: { "data-action-surface": "sidebar", "aria-label": T(`${stepNo}번째 기록 상세 보기`, `Show details of record ${stepNo}`) },
                   onClick: (ev) => {
                     actState.selectedStepId = s.id;
-                    renderPayloadInspector(s, activeTraj);
-                    openDomainInspector("actPayloadInspector", ev.currentTarget);
+                    openWorkDrawer(s.raw, activeTraj, ev.currentTarget);
                   }
-                })
+                }),
+                isAuditRecord(s.raw) && panelOn("audit") ? createEl("a", {
+                  className: "cs-btn cs-btn-sm",
+                  attrs: { "data-action-surface": "navigate" },
+                  href: Sel.buildUrl("audit", String(s.seq)),
+                  text: T("운영 이력에서 보기", "Show in the audit log")
+                }) : null
               );
 
               details.appendChild(createEl("div", { className: "ag-tj-step-body" }, ...bodyBlocks.filter(Boolean), recordBar));
@@ -1028,10 +952,9 @@
               const nextEntry = visibleSteps[idx + 1];
               const nextStep = nextEntry ? nextEntry.step : null;
               if (nextStep && nextStep.agent !== s.agent) {
-                const nextCat = stepCategoryInfo(nextStep);
                 frag.appendChild(createEl("li", { className: "ag-tj-handoff-li" },
                   createEl("span", { className: "ag-tj-handoff-pill" },
-                    createEl("span", { text: `→ ${s.agent}에서 ${nextStep.agent}로 인계 · 다음 단계: ${nextCat.label}` })
+                    createEl("span", { text: T(`${nextStep.agent} 에이전트가 이어서 처리`, `${nextStep.agent} went on`) })
                   )
                 ));
               }
@@ -1058,19 +981,15 @@
 
           // 8) Footer with Provenance & Cross-Domain Journeys
           if (footerEl) {
-            const lastStep = activeTraj.steps[activeTraj.steps.length - 1];
             footerEl.replaceChildren(
-              createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)" },
-                document.createTextNode(`출처: 운영 이력 ${activeTraj.steps.length}건 · 경로 ${meta.agents.join(" → ")}`)
-              ),
               createEl("div", { className: "ag-filter-row" },
                 createCopyLinkBtn("agent-activity", activeTraj.id, "작업 흐름 고유 링크"),
-                createEl("a", {
+                activeTraj.steps.some((s) => s.raw && s.raw.correlation_id) && panelOn("trace") ? createEl("a", {
                   className: "cs-btn cs-btn-sm",
                   attrs: { "data-action-surface": "navigate" },
                   href: Sel.buildUrl("trace", activeTraj.baseCorrelationId || activeTraj.id),
-                  text: "분산 추적 열기"
-                }),
+                  text: T("처리 흐름 보기", "Show the whole flow")
+                }) : null,
                 createEl("button", {
                   type: "button",
                   className: "cs-btn cs-btn-sm",
@@ -1087,13 +1006,14 @@
                   className: "cs-btn cs-btn-sm cs-btn-accent",
                   attrs: { "data-action-surface": "chat" },
                   text: "이 흐름 질문하기",
-                  onClick: () => askInChat(`작업 흐름 '${cleanTitle}'(${meta.agents.join(" → ")}, ${activeTraj.steps.length}단계, 상태: ${activeTraj.status})의 판단 근거와 다음 안전 절차를 설명해 줘.`)
+                  onClick: () => askInChat(T(
+                    `'${cleanTitle}' 작업(${meta.agents.join(", ")}, 기록 ${activeTraj.steps.length}건)에서 무슨 일이 있었고 다음에 확인할 일이 무엇인지 알려 줘.`,
+                    `Explain the work "${cleanTitle}" (${meta.agents.join(", ")}, ${activeTraj.steps.length} records): what happened and what to check next.`))
                 })
               )
             );
           }
 
-          renderPayloadInspector(selectedStep, activeTraj);
         } else {
           const targetLabel = actState.agent && actState.agent !== "all" ? `${actState.agent} · ` : "";
           if (corrCodeEl) corrCodeEl.textContent = "-";
@@ -1129,7 +1049,6 @@
           }
           if (stepsEl) stepsEl.replaceChildren();
           if (footerEl) footerEl.replaceChildren();
-          renderPayloadInspector(null, null);
         }
       } else {
         if (trajListEl) trajListEl.replaceChildren();
@@ -1192,57 +1111,14 @@
             ));
           } else {
             visibleLogs.forEach((row, rowIdx) => {
-              const actionKo = row.headline || row.actionLabel || H.action(row.topic);
-              const targetKo = row.targetLabel || "특정 리소스 미지정";
-              const modeShort = row.modeShortLabel || H.modeShort(row.dur);
-              const badgeText = row.severityLabel
-                ? `${row.severityLabel} · ${row.result}`
-                : (modeShort === row.result || row.result.includes(modeShort) ? row.result : `${modeShort} · ${row.result}`);
+              const v = row.view;
+              const what = v ? v.title : row.headline;
+              const about = v ? ([v.target.name, v.rule].filter(Boolean).join(" · ") || v.summary[0] || "") : row.summary;
+              const statusText = v
+                ? ([v.severity ? v.severity.text : "", v.state].filter(Boolean).join(" · ") || modeText(row.raw && row.raw.mode) || T("기록됨", "Recorded"))
+                : row.result;
               const trEl = createEl("tr", {
-                style: "cursor:pointer",
-                attrs: { "data-item-id": `${row.traj.id}::${row.id}` },
-                onClick: (ev) => {
-                  if (row.isObserverScan) {
-                    const obsDet = document.getElementById("actObserverDetails");
-                    if (obsDet) {
-                      obsDet.open = true;
-                      obsDet.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "nearest" });
-                      Shimmer.border(obsDet, 800);
-                    }
-                    actState.selectedStepId = row.id || `scan-${rowIdx}`;
-                    renderPayloadInspector(row, row.traj || { id: row.id || "observer-scan", title: actionKo, steps: [row] });
-                    openDomainInspector("actPayloadInspector", ev.currentTarget);
-                    return;
-                  }
-                  actState.selectedLogRow = {
-                    rowIndex: rowIdx + 1,
-                    id: row.id,
-                    seq: row.seq,
-                    time: row.time,
-                    agent: row.agent,
-                    result: row.result,
-                    headline: actionKo,
-                    topic: row.topic,
-                    target: targetKo,
-                    corrId: row.traj.id,
-                    summary: row.humanSummary || row.summary,
-                    payload: row.payload
-                  };
-                  actState.selectedCorr = row.traj.id;
-                  actState.selectedStepId = row.id;
-                  actState.view = "swimlane";
-                  Sel.syncIfActive("agent-activity", `${row.traj.id}::${row.id}`);
-                  document.querySelectorAll("[data-act-view]").forEach((b) => {
-                    const on = b.getAttribute("data-act-view") === "swimlane";
-                    b.classList.toggle("is-active", on);
-                    b.setAttribute("aria-selected", String(on));
-                  });
-                  renderActivityPanel();
-                  renderPayloadInspector(row, row.traj);
-                  Shimmer.pulse(document.querySelector("#actPaneSwimlane .ag-swim-wrap"), 900);
-                  Shimmer.border(document.getElementById("actPayloadInspector"), 900);
-                  openDomainInspector("actPayloadInspector", ev.currentTarget);
-                }
+                attrs: { "data-item-id": `${row.traj.id}::${row.id}`, "data-fp-open": "" }
               },
                 createEl("td", { className: "cell-mono" }, (() => {
                   const rowIso = row.timestamp || row.ts || row.timeIso || (row.payload && (row.payload.created_at || row.payload.timestamp)) || "";
@@ -1257,14 +1133,12 @@
                     createEl("strong", { text: row.agent })
                   )
                 ),
-                createEl("td", { text: actionKo }),
-                createEl("td", null,
-                  createEl("strong", { text: targetKo }),
-                  document.createTextNode(` · ${row.humanSummary || row.summary}`)
-                ),
-                createEl("td", null, createStatusInlineEl(row.tone, badgeText)),
+                createEl("td", null, createEl("strong", { text: what })),
+                createEl("td", { text: about }),
+                createEl("td", null, createStatusInlineEl(v && v.check ? "sre" : "neutral", statusText)),
                 createEl("td", { style: "font-size:12px;color:var(--cs-text-soft)", text: row.traj.displayLabel || row.traj.id })
               );
+              bindOpen(trEl, (node) => (row.isObserverScan ? openScanDrawer(row.cycle, node) : openWorkDrawer(row.raw, row.traj, node)));
               frag.appendChild(trEl);
             });
             if (allLogs.length > visibleLogs.length) {
@@ -1333,7 +1207,10 @@
           frag.appendChild(createEl("span", { style: "text-align:center;color:var(--cs-text-soft);font-size:12px", text: s }));
         });
 
-        days.forEach((d, di) => {
+        // Newest day on top, so the rows read as a calendar and not as Monday to Sunday.
+        const todayIdx = (new Date(hmNowMs).getDay() + 6) % 7;
+        days.map((_, back) => (todayIdx - back + 7) % 7).forEach((di) => {
+          const d = days[di];
           const dayLbl = dayDates[di] ? `${d} ${dayDates[di]}` : `${d}요일`;
           frag.appendChild(createEl("span", { style: "font-weight:600;font-size:12px;color:var(--cs-text-soft);white-space:nowrap", text: dayLbl }));
           slots.forEach((s, si) => {
@@ -1424,7 +1301,7 @@
             let activeSlots = 0;
             let slotSum = 0;
             actState.liveHeatmap.forEach((row) => row.forEach((v) => { if (v > 0) { activeSlots += 1; slotSum += v; } }));
-            tipEl.textContent = `운영 이력 실측 (${tzLabel}): 활성 시간대 ${activeSlots} / 84 슬롯 · 총 ${slotSum.toLocaleString()}건: 셀을 클릭해 시간대 상세를 확인하세요.`;
+            tipEl.textContent = T(`${tzLabel} 기준 · 오늘 포함 7일 · 기록이 있는 시간대 ${activeSlots}곳 · 모두 ${slotSum.toLocaleString()}건`, `${tzLabel} · 7 days including today · ${activeSlots} time slots with records · ${slotSum.toLocaleString()} records in all`);
           } else {
             tipEl.textContent = "Live · 미측정: 수집된 활동 히트맵 데이터가 없습니다 (예제 히트맵 미표시 · 0건 대체 금지).";
           }

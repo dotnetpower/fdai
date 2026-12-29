@@ -836,21 +836,16 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
         .await?;
     assert_eq!(adv_resp.status(), StatusCode::OK);
     let adv_js = String::from_utf8(adv_resp.into_body().collect().await?.to_bytes().to_vec())?;
-    assert!(adv_js.contains("hasAdvisorDeepLinkParams"));
-    assert!(adv_js.contains("fdaiActivateGovernanceRulesRail"));
-    assert!(adv_js.contains("advisor_view"));
+    // The operating rules screen opens a linked recommendation in its own list, every other screen in the drawer.
+    assert!(adv_js.contains(r#"activePanelId() === "rules" ? "" :"#));
     assert!(adv_js.contains("advSharedOpenInRulesBtn"));
-    assert!(adv_js.contains("if (!recs) {"));
-    assert!(
-        adv_js.contains("if (host.hidden) return;\n    if (ovResp) st.overview = ovResp;")
-    );
-    assert!(adv_js.contains(r#"st.pillar = pillar || "all";"#));
-    assert!(adv_js.contains(r#"window.addEventListener("fdai:urlstatechange""#));
     assert!(adv_js.contains("closeDrawer: closeAdvisorDrawer"));
-    assert!(adv_js.contains(
-        r#"value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}"#
-    ));
-    assert!(adv_js.contains(r#"value="performance" ${preCat === "performance" ? "selected" : ""}"#));
+    // An address with an area opens the new alert form with that area chosen.
+    assert!(adv_js.contains(r#"sp.get("adv_alert_cat") || "all""#));
+    assert!(adv_js.contains(r#"<select name="category">${options(categories, preCat)}</select>"#));
+    for area in ["operational_excellence: tx(", "performance: tx("] {
+        assert!(adv_js.contains(area), "the form lost the area {area}");
+    }
 
     let gov_resp = app
         .clone()
@@ -865,8 +860,8 @@ async fn shared_deeplink_and_advisor_filter_contracts_preserve_queries(
         "governance",
         &String::from_utf8(gov_resp.into_body().collect().await?.to_bytes().to_vec())?,
     );
-    assert!(gov_html.contains("adv_pillar: null"));
-    assert!(gov_html.contains("advisor_view: null"));
+    assert!(gov_html.contains(r#"get("adv_pillar") in PILLAR"#));
+    assert!(gov_html.contains(r#"get("advisor_view") === "retirements""#));
 
     let live_resp = app
         .clone()

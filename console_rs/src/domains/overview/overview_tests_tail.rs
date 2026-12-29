@@ -502,10 +502,9 @@ fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
     assert!(TEMPLATE.contains("id=\"ovResUndoResetBtn\""));
     assert!(TEMPLATE.contains("resPagingBusy"));
 
-    // Wave 6: Floating inspector scrim safety, 5-block drawer, chat context & popstate/selectionchange
-    assert!(TEMPLATE.contains("id=\"ovResInspector\" data-float-scrim=\"none\""));
+    // Wave 6: 5-block drawer, chat context & popstate/selectionchange
     assert!(TEMPLATE.contains("data-no-float-open"));
-    assert!(TEMPLATE.contains("fdaiSetInlineInspectorContent"));
+    assert!(TEMPLATE.contains("drawer.onLink(\"resources\""));
     assert!(TEMPLATE.contains("function buildOverviewChatContextPrompt("));
     assert!(TEMPLATE.contains("fdai:selectionchange"));
     assert!(TEMPLATE.contains("ov-sticky-aside"));
@@ -541,7 +540,7 @@ fn overview_template_locks_wave1_to_wave10_ux_perf_a11y_security_invariants() {
     assert!(TEMPLATE.contains("function formatAxisTick("));
     assert!(TEMPLATE.contains("id=\"ovScatterWebglCanvas\""));
     assert!(TEMPLATE.contains("id=\"ovGlLoadingOverlay\""));
-    assert!(TEMPLATE.contains("data-chart-win=\"1m\""));
+    assert!(TEMPLATE.contains("aria-pressed=\"true\" data-chart-win=\"24h\""));
     assert!(TEMPLATE.contains("const ovScatterGl ="));
     assert!(
         !TEMPLATE.contains("id=\"ovScatterSvg\" class=\"main-chart-svg cs-ut-interactive-svg\"")
@@ -598,11 +597,9 @@ fn overview_deeplink_filter_sync_and_canonical_route_invariants() {
         "liveHydratedPanels",
         "fromHydration",
         "window.fdaiCodeHighlight",
-        "function buildOvCodeBlock(",
         "window.fdaiOpenChatWithPrompt",
         "drawer-head adv-drawer-head",
         "adv-drawer-title-block",
-        "id=\"ovInspCodeHost\"",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -733,7 +730,6 @@ fn overview_template_enforces_wave8_invariants() {
         "data-fdai-nav-row=\"1\"",
         "fdai-copy-chip",
         "fdaiAnnounce",
-        "fdaiSetInlineInspectorContent",
         "FdaiUrlState.set",
     ] {
         assert!(
@@ -760,18 +756,10 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
         "desktop split-dock inspector must activate at >= 1100px"
     );
 
-    // 2. Inspector header shows resource group (not subscription ID) + plain Korean title
+    // 2. The detail panel of a resource is the shared one
     assert!(
-        TEMPLATE.contains("리소스 그룹: ${shortRg}"),
-        "ovInspSub must display resource group rather than subscription ID"
-    );
-    assert!(
-        TEMPLATE.contains("<div class=\"insp-title\">지금 할 일</div>"),
-        "resources inspector must use plain Korean heading"
-    );
-    assert!(
-        !TEMPLATE.contains("관측 근거 및 다음 행동"),
-        "resources inspector must not retain generic '관측 근거' heading"
+        TEMPLATE.contains("function ovResOpen(") && !TEMPLATE.contains("id=\"ovResInspector\""),
+        "a resource must open in the shared detail panel"
     );
     for forbidden_preset in ["data-res-preset", "SREGym VM", "CyberGym VM"] {
         assert!(
@@ -820,7 +808,6 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
         "#fdaiOntologyKgSearch",
         "#govScopeSearch",
         "#scopeDraftRg",
-        "#govRuleSearch",
         "#slIamUserScopeCustom",
         "#slIamReqScopeCustom",
         "#slMemorySearch",
@@ -884,23 +871,23 @@ fn dashboard_v2_search_list_hex_and_inspector_regressions_are_sealed() {
 #[test]
 fn observed_azure_resources_kpi_binds_azure_count_not_total_ontology_rows() {
     assert!(
-        TEMPLATE.contains("if (valEl) valEl.textContent = azRes !== null ? `${azRes.toLocaleString()}개` : \"미측정\";"),
+        TEMPLATE.contains("setTile(\"resources\", azRes, "),
         "Observed Azure Resources KPI card must render azure_resources as its primary value"
     );
     assert!(
-        !TEMPLATE.contains("if (valEl) valEl.textContent = obsRes !== null ? `${obsRes.toLocaleString()}개` : \"미측정\";"),
+        !TEMPLATE.contains("setTile(\"resources\", data.observed_resources"),
         "Observed Azure Resources KPI card must not render total ontology rows (observed_resources) as the Azure resource count"
     );
     assert!(
-        TEMPLATE.contains("if (typeof payload.azure_resources_total === \"number\" && cards[0])"),
+        TEMPLATE.contains("const nextTxt = payload.azure_resources_total.toLocaleString();"),
         "Live pulse updates for the Observed Azure Resources KPI card must use azure_resources_total"
     );
     assert!(
-        !TEMPLATE.contains("const nextTxt = `${payload.ontology_resources_total.toLocaleString()}개`;"),
+        !TEMPLATE.contains("const nextTxt = payload.ontology_resources_total.toLocaleString();"),
         "Live pulse must not overwrite the Azure resource KPI with ontology_resources_total"
     );
     assert!(
-        TEMPLATE.contains("Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(obsRes)}개")
+        TEMPLATE.contains("Azure 리소스 ${fmtNum(azRes)}개 · 온톨로지 객체 ${fmtNum(data.observed_resources)}개")
             && TEMPLATE.contains("Azure 리소스 ${fmtNum(azTot)}개 · 온톨로지 객체 ${fmtNum(obsTot)}개"),
         "Drawer metadata must clearly distinguish Azure resources from total ontology objects"
     );
@@ -1087,6 +1074,6 @@ fn operating_outcomes_resolve_scope_refs_and_distinct_rule_titles() {
     assert!(!name_a.contains("scope-") && !name_b.contains("scope-"));
 
     // 4. Overview JS template includes scope-ref & distinct rule-name defense-in-depth
-    assert!(TEMPLATE.contains("isEnLocale"));
-    assert!(TEMPLATE.contains("readableSlug"));
+    assert!(TEMPLATE.contains("function ovOutRuleName("));
+    assert!(TEMPLATE.contains("name_en || ovHumanize.ruleId(id)"));
 }

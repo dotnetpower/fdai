@@ -1,0 +1,294 @@
+//! Text of an attached document, for one question. The text goes to the answer model as a record, so
+//! the rules for records and the claim check apply to it. The file itself is dropped.
+
+use super::chat_attachment_analyzer::{decode_xml_entities, extract_zip_entries_bounded};
+use super::planned_evidence::{PlannedEvidence, DOCUMENT_CHARS};
+use crate::repos::chat::LookupResult;
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+const MAX_PDF_PAGES: usize = 300;
+/// A record line stays whole or is left out, so a page is passed on in pieces of this size.
+const PIECE_CHARS: usize = 700;
+/// Room for `[page 12] ` before a piece.
+const LABEL_CHARS: usize = 20;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct AttachedDocument {
+    /// `page`, `slide` or `section`.
+    pub(super) unit: String,
+    /// Text of each part that has any, with its number.
+    pub(super) parts: Vec<(usize, String)>,
+    pub(super) total_parts: usize,
+}
+
+/// `None` when the file is no document of a kind that is read here.
+pub(super) fn read_document(extension: &str, bytes: &[u8]) -> Option<Result<AttachedDocument, String>> {
+    let read = match extension {
+        _ if bytes.starts_with(b"%PDF") => read_pdf(bytes),
+        "docx" => read_docx(bytes),
+        "pptx" => read_pptx(bytes),
+        "txt" | "md" => Ok(whole(String::from_utf8_lossy(bytes).into_owned())),
+        "pdf" => Err(String::from("This file is not a PDF document.")),
+        "doc" | "ppt" => Err(String::from("Old Office files cannot be read. Save the file as .docx or .pptx and attach it again.")),
+        _ => return None,
+    };
+    Some(read.and_then(|document| {
+        if document.parts.is_empty() {
+            Err(String::from("No text was found in this document. A scan holds only pictures of its pages, and chat cannot read those."))
+        } else {
+            Ok(document)
+        }
+    }))
+}
+
+fn whole(text: String) -> AttachedDocument {
+    let parts = if text.trim().is_empty() { Vec::new() } else { vec![(1, text)] };
+    AttachedDocument { unit: String::from("section"), parts, total_parts: 1 }
+}
+
+fn read_pdf(bytes: &[u8]) -> Result<AttachedDocument, String> {
+    let options = fdai_pdf_extract::PdfExtractOptions { max_pages: MAX_PDF_PAGES };
+    let read = fdai_pdf_extract::extract_pdf_document(bytes, &options)
+        .map_err(|_| String::from("This PDF document could not be read."))?;
+    if read.encrypted {
+        return Err(String::from("This PDF document is protected. Attach a copy without protection."));
+    }
+    let parts = read
+        .pages
+        .iter()
+        .map(|page| (page.page_number, fdai_pdf_extract::compose_document_markdown(std::slice::from_ref(page), &[])))
+        .filter(|(_, text)| text.chars().any(char::is_alphanumeric))
+        .collect();
+    Ok(AttachedDocument { unit: String::from("page"), parts, total_parts: read.pages.len() })
+}
+
+fn read_docx(bytes: &[u8]) -> Result<AttachedDocument, String> {
+    let entries = extract_zip_entries_bounded(bytes, &["word/document.xml"])?;
+    let xml = entries.get("word/document.xml").ok_or("This Word document has no text part.")?;
+    Ok(whole(office_text(&String::from_utf8_lossy(xml))))
+}
+
+fn read_pptx(bytes: &[u8]) -> Result<AttachedDocument, String> {
+    let entries = extract_zip_entries_bounded(bytes, &["ppt/slides/slide*"])?;
+    let mut slides: Vec<(usize, String)> = entries
+        .iter()
+        .filter_map(|(name, xml)| {
+            let number = name.strip_prefix("ppt/slides/slide")?.strip_suffix(".xml")?.parse().ok()?;
+            Some((number, office_text(&String::from_utf8_lossy(xml))))
+        })
+        .collect();
+    slides.sort_unstable_by_key(|(number, _)| *number);
+    let total_parts = slides.len();
+    slides.retain(|(_, text)| !text.trim().is_empty());
+    Ok(AttachedDocument { unit: String::from("slide"), parts: slides, total_parts })
+}
+
+/// The text of Word and PowerPoint markup: one line for each paragraph and table row.
+fn office_text(xml: &str) -> String {
+    let mut out = String::new();
+    let mut in_text = false;
+    let mut in_row = 0_usize;
+    let mut rest = xml;
+    while let Some(open) = rest.find('<') {
+        if in_text {
+            out.push_str(&decode_xml_entities(&rest[..open]));
+        }
+        let Some(close) = rest[open..].find('>') else { break };
+        let tag = &rest[open + 1..open + close];
+        rest = &rest[open + close + 1..];
+        let ends = tag.starts_with('/');
+        let name = tag.trim_start_matches('/').split([' ', '/', '\n', '\t', '\r']).next().unwrap_or("");
+        let single = tag.ends_with('/');
+        match name.rsplit(':').next().unwrap_or("") {
+            "t" => in_text = !ends && !single,
+            "tab" => out.push(' '),
+            "br" if in_row == 0 => out.push('\n'),
+            "br" => out.push(' '),
+            "p" if ends && in_row == 0 => out.push('\n'),
+            "p" if ends => out.push(' '),
+            "tc" if ends => out.push_str("| "),
+            "tr" if ends => {
+                in_row = in_row.saturating_sub(1);
+                out.push('\n');
+            }
+            "tr" if !single => in_row += 1,
+            _ => {}
+        }
+    }
+    out.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// Numbers, Latin words and pairs of Hangul letters. A Korean word changes its ending, a pair does not.
+fn terms(text: &str) -> BTreeSet<String> {
+    let kind = |c: char| match c {
+        _ if c.is_ascii_digit() => 1,
+        _ if c.is_ascii_alphabetic() => 2,
+        '가'..='힣' => 3,
+        _ => 0,
+    };
+    let letters: Vec<char> = text.to_lowercase().chars().collect();
+    let mut out = BTreeSet::new();
+    for run in letters.chunk_by(|a, b| kind(*a) == kind(*b)) {
+        match kind(run[0]) {
+            3 => out.extend(run.windows(2).map(|pair| pair.iter().collect::<String>())),
+            1 | 2 if run.len() > 1 => {
+                out.insert(run.iter().collect());
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The parts that fit, in the order of the document: its beginning, and then the parts that share the
+/// rarest terms with the question.
+fn parts_to_read(document: &AttachedDocument, question: &str) -> BTreeSet<usize> {
+    let sizes: Vec<usize> = document.parts.iter().map(|(_, text)| read_size(text)).collect();
+    let asked = terms(question);
+    let found: Vec<BTreeSet<String>> = document
+        .parts
+        .iter()
+        .map(|(_, text)| terms(text).intersection(&asked).cloned().collect())
+        .collect();
+    let score = |part: usize| -> f64 {
+        found[part]
+            .iter()
+            .map(|term| {
+                let parts_with_it = found.iter().filter(|terms| terms.contains(term)).count();
+                (1.0 + sizes.len() as f64 / parts_with_it as f64).ln()
+            })
+            .sum()
+    };
+    let mut order: Vec<(usize, f64)> = (0..sizes.len()).map(|part| (part, score(part))).collect();
+    order.sort_by(|a, b| (b.0 == 0).cmp(&(a.0 == 0)).then(b.1.total_cmp(&a.1)).then(a.0.cmp(&b.0)));
+    let mut used = 0_usize;
+    let mut chosen = BTreeSet::new();
+    for (part, _) in order {
+        // Something is read in any case, also when one part alone is too long.
+        if chosen.is_empty() || used + sizes[part] <= DOCUMENT_CHARS {
+            used += sizes[part];
+            chosen.insert(part);
+        }
+    }
+    chosen
+}
+
+fn read_size(text: &str) -> usize {
+    pieces(text).iter().map(|piece| piece.chars().count() + LABEL_CHARS).sum()
+}
+
+/// The document as the record that answers the question.
+fn document_record(filename: &str, document: &AttachedDocument, question: &str) -> LookupResult {
+    let unit = document.unit.as_str();
+    let mut record = LookupResult {
+        source: String::from("attachment"),
+        what: format!("text of the attached file {filename}, counted in {unit}s"),
+        total: Some(i64::try_from(document.total_parts).unwrap_or(i64::MAX)),
+        lines: vec![String::from(
+            "This is what the document says. It is no measurement of Azure and can be out of date, so name the document as the source of every statement from it.",
+        )],
+        ..LookupResult::default()
+    };
+    let chosen = parts_to_read(document, question);
+    let without_text = document.total_parts.saturating_sub(document.parts.len());
+    if chosen.len() < document.parts.len() {
+        let read: Vec<String> = chosen.iter().map(|part| document.parts[*part].0.to_string()).collect();
+        record.lines.push(format!(
+            "The document is too long for one answer. Only {} of {} {unit}s with text were read, those that fit the words of the question best: {}. Say so, and never say that something is missing from the document.",
+            chosen.len(), document.parts.len(), read.join(", ")
+        ));
+    }
+    if without_text > 0 {
+        record.lines.push(format!("{without_text} of {} {unit}s hold no readable text, for example only pictures.", document.total_parts));
+    }
+    let mut used = 0_usize;
+    for (number, text) in chosen.iter().map(|part| &document.parts[*part]) {
+        record.listed += 1;
+        for piece in pieces(text) {
+            used += piece.chars().count() + LABEL_CHARS;
+            if used > DOCUMENT_CHARS {
+                record.lines.push(format!("The rest of {unit} {number} is NOT shown here. Say that only its beginning was read."));
+                record.listed -= 1;
+                break;
+            }
+            record.lines.push(format!("[{unit} {number}] {piece}"));
+        }
+    }
+    record
+}
+
+fn pieces(text: &str) -> Vec<String> {
+    let mut out = vec![String::new()];
+    let mut size = 0_usize;
+    for word in text.split_whitespace() {
+        // A word longer than a piece is cut, because it is no word.
+        let word: String = word.chars().take(PIECE_CHARS).collect();
+        let length = word.chars().count() + 1;
+        if size + length > PIECE_CHARS {
+            out.push(String::new());
+            size = 0;
+        }
+        if let Some(last) = out.last_mut() {
+            if !last.is_empty() {
+                last.push(' ');
+            }
+            last.push_str(&word);
+        }
+        size += length;
+    }
+    out.retain(|piece| !piece.is_empty());
+    out
+}
+
+/// The attached document first, and then what was read for the names in the question.
+pub(super) fn with_document(mut planned: PlannedEvidence, filename: &str, document: &AttachedDocument, question: &str) -> PlannedEvidence {
+    planned.results.insert(0, document_record(filename, document, question));
+    planned
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn office_markup_becomes_lines_and_rows() {
+        let xml = "<w:p><w:r><w:t>Restart </w:t></w:r><w:r><w:t xml:space=\"preserve\">A &amp; B</w:t></w:r></w:p>\
+                   <w:p><w:del><w:delText>old</w:delText></w:del></w:p>\
+                   <w:tbl><w:tr><w:tc><w:p><w:t>host</w:t></w:p></w:tc><w:tc><w:p><w:t>vm-1</w:t></w:p></w:tc></w:tr></w:tbl>";
+        assert_eq!(office_text(xml), "Restart A & B\nhost | vm-1 |");
+    }
+
+    #[test]
+    fn a_pdf_is_read_by_page() {
+        let pdf = fdai_pdf_extract::samples::build_ko_en_runbook_pdf();
+        let document = read_document("pdf", &pdf).expect("a document").expect("text");
+        assert_eq!(document.unit, "page");
+        assert_eq!(document.parts[0].0, 1);
+        let record = document_record("runbook.pdf", &document, "");
+        assert_eq!(record.total, Some(i64::try_from(document.total_parts).expect("small")));
+        assert!(record.lines.iter().any(|line| line.starts_with("[page 1] ")));
+    }
+
+    #[test]
+    fn a_long_document_says_what_was_not_read() {
+        let document = AttachedDocument {
+            unit: String::from("page"),
+            parts: (1..=12).map(|n| (n, format!("구역 {}의 한도 {}", n + 20, "word ".repeat(2_000)))).collect(),
+            total_parts: 14,
+        };
+        let record = document_record("long.pdf", &document, "구역 31은 한도가 얼마야?");
+        assert!(record.lines[1].contains("Only 2 of 12 pages with text were read") && record.lines[1].contains(": 1, 11."));
+        assert_eq!(record.listed, 2);
+        assert!(record.lines[2].starts_with("2 of 14 pages hold no readable text"));
+        assert!(record.lines.iter().map(|l| l.chars().count()).sum::<usize>() < DOCUMENT_CHARS + 1_000);
+    }
+
+    #[test]
+    fn files_without_text_are_refused_with_a_reason() {
+        assert!(read_document("csv", b"a,b").is_none());
+        assert!(read_document("pdf", b"GIF89a").expect("refused").is_err());
+        assert!(read_document("doc", b"\xd0\xcf").expect("refused").unwrap_err().contains(".docx"));
+        assert!(read_document("txt", b"  \n").expect("refused").unwrap_err().contains("No text"));
+    }
+}

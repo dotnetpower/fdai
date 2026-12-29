@@ -289,12 +289,12 @@ pub(super) fn extended_policy_advisories(
                 "fdai.mon.al-29",
             ],
             (
-                "cicd_principals is empty, so deployment pipelines that change AKS, Key Vault access policies, federated credentials, runbooks, or list data keys are reported like any other caller.",
-                "cicd_principals가 비어 있어 배포 파이프라인의 AKS·Key Vault 접근 정책·페더레이션 자격 증명·런북 변경과 데이터 키 조회도 일반 호출자와 동일하게 탐지됩니다.",
+                "No deployment identity is listed, so pipelines that change AKS, Key Vault access policies, federated credentials or runbooks, or read data keys, are reported like anyone else.",
+                "배포용 ID가 등록되지 않아 배포 파이프라인이 AKS, Key Vault 접근 정책, 페더레이션 자격 증명, 런북을 바꾸거나 데이터 키를 조회해도 일반 호출자처럼 알립니다.",
             ),
             (
-                "Add your deployment service principals to cicd_principals in the policy JSON if these findings are expected.",
-                "정상적인 배포 작업이라면 정책 JSON의 cicd_principals에 배포용 서비스 주체를 등록하세요.",
+                "If these are normal deployments, list your deployment service principals in the policy JSON (cicd_principals).",
+                "정상 배포라면 배포에 쓰는 서비스 주체를 정책 JSON에 등록하세요 (cicd_principals).",
             ),
         ));
     }
@@ -304,12 +304,12 @@ pub(super) fn extended_policy_advisories(
             "allowed_key_callers",
             &["fdai.mon.al-29"],
             (
-                "allowed_key_callers is empty, so every Cosmos DB, Redis, Service Bus, Event Hubs, or container registry key lookup outside cicd_principals is reported.",
-                "allowed_key_callers가 비어 있어 cicd_principals에 없는 호출자의 Cosmos DB·Redis·Service Bus·Event Hubs·컨테이너 레지스트리 키 조회가 모두 탐지됩니다.",
+                "Nobody is approved to read data keys, so every key read of Cosmos DB, Redis, Service Bus, Event Hubs or a container registry outside your deployments is reported.",
+                "데이터 키를 조회해도 되는 ID가 등록되지 않아 배포용 ID가 아닌 호출자의 Cosmos DB, Redis, Service Bus, Event Hubs, 컨테이너 레지스트리 키 조회를 모두 알립니다.",
             ),
             (
-                "Add the identities that legitimately read these keys to allowed_key_callers, or move them to Entra ID authentication.",
-                "정당하게 키를 조회하는 ID를 allowed_key_callers에 등록하거나 Entra ID 인증으로 전환하세요.",
+                "List the identities that may read these keys (allowed_key_callers), or move them to Entra ID sign-in.",
+                "키를 조회해도 되는 ID를 등록하거나 (allowed_key_callers) Entra ID 인증으로 바꾸세요.",
             ),
         ));
     }
@@ -319,12 +319,12 @@ pub(super) fn extended_policy_advisories(
             "allowed_disk_export_callers",
             &["fdai.mon.al-22"],
             (
-                "allowed_disk_export_callers is empty, so every disk, snapshot, or restore point export link is reported, including those issued by backup tools.",
-                "allowed_disk_export_callers가 비어 있어 백업 도구를 포함한 모든 디스크·스냅샷·복원 지점 반출 링크 발급이 탐지됩니다.",
+                "Nobody is approved to export disks, so every export link of a disk, snapshot or restore point is reported, even one from a backup tool.",
+                "디스크를 내보내도 되는 ID가 등록되지 않아 백업 도구가 만든 것까지 디스크, 스냅샷, 복원 지점의 내보내기 링크를 모두 알립니다.",
             ),
             (
-                "If a backup or migration tool exports disks on purpose, add its identity to allowed_disk_export_callers in the policy JSON.",
-                "백업·마이그레이션 도구가 디스크를 정상적으로 반출한다면 해당 ID를 정책 JSON의 allowed_disk_export_callers에 등록하세요.",
+                "If a backup or migration tool exports disks on purpose, list its identity in the policy JSON (allowed_disk_export_callers).",
+                "백업이나 이전 도구가 디스크를 내보내는 것이 정상이라면 그 ID를 정책 JSON에 등록하세요 (allowed_disk_export_callers).",
             ),
         ));
     }
@@ -334,12 +334,12 @@ pub(super) fn extended_policy_advisories(
             "approved_high_cost_compute_callers",
             &["fdai.mon.al-31"],
             (
-                "approved_high_cost_compute_callers is empty, so every GPU or high-cost VM, scale set, or AKS node pool request is reported.",
-                "approved_high_cost_compute_callers가 비어 있어 GPU·고비용 VM, 확장 집합, AKS 노드 풀 요청이 모두 탐지됩니다.",
+                "Nobody is approved to create expensive compute, so every request for a GPU or high-cost VM, scale set or AKS node pool is reported.",
+                "비싼 컴퓨팅을 만들어도 되는 ID가 등록되지 않아 GPU나 고비용 VM, 확장 집합, AKS 노드 풀 요청을 모두 알립니다.",
             ),
             (
-                "Add the identities approved to create GPU or high-cost compute, or adjust high_cost_vm_size_prefixes in the policy JSON.",
-                "GPU·고비용 컴퓨팅 생성이 승인된 ID를 등록하거나 정책 JSON의 high_cost_vm_size_prefixes를 조정하세요.",
+                "List the identities that may create GPU or high-cost compute (approved_high_cost_compute_callers), or change which VM sizes count as expensive (high_cost_vm_size_prefixes).",
+                "GPU나 고비용 컴퓨팅을 만들어도 되는 ID를 등록하거나 (approved_high_cost_compute_callers), 고비용으로 볼 VM 크기를 정책 JSON에서 바꾸세요 (high_cost_vm_size_prefixes).",
             ),
         ));
     }

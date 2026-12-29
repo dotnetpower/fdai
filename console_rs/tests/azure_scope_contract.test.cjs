@@ -104,7 +104,7 @@ test("style keeps console visual rules and a reduced-motion guard", () => {
 const SCOPE_PANEL = read("templates/settings/panels/settings-scope.html");
 const CARD_START = SCOPE_PANEL.indexOf('<section class="settings-group az-scope-card"');
 const CARD = SCOPE_PANEL.slice(CARD_START, SCOPE_PANEL.indexOf("</section>", CARD_START));
-const READINESS_START = SCOPE_PANEL.indexOf('<section class="settings-group" id="slAzReadinessCard"');
+const READINESS_START = SCOPE_PANEL.indexOf('<section class="fp-card" id="slAzReadinessCard"');
 const READINESS_CARD = SCOPE_PANEL.slice(READINESS_START, SCOPE_PANEL.indexOf("</section>", READINESS_START));
 const HANGUL = /[\uac00-\ud7a3]/;
 const KEYED_ATTRS = ["aria-label", "placeholder", "title"];

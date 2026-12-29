@@ -6,7 +6,8 @@ use super::report_risks::{
     analyzer_findings_where, incidents_where, open_findings_where, pending_approvals_where,
     resources_where, DEFENDER_CVE_COUNT_SQL,
 };
-use crate::repos::overview::INCIDENT_STATE_SQL;
+use crate::repos::overview::{CURRENT_INCIDENT_PREDICATE_SQL, INCIDENT_STATE_SQL};
+use crate::repos::sample_records::REAL_PROCESS_SQL;
 
 pub async fn fetch_rca(
     db: &DbHandle,
@@ -23,10 +24,11 @@ pub async fn fetch_rca(
             "(correlation_id = {lit} OR canonical_incident_id = {lit} OR canonical_incident_number = {lit})"
         ));
     }
+    // An older version of an incident still says "open" after it was resolved, so only the current one counts.
     let inc_where = if inc_clauses.is_empty() {
-        String::new()
+        format!("WHERE {CURRENT_INCIDENT_PREDICATE_SQL}")
     } else {
-        format!("WHERE {}", inc_clauses.join(" AND "))
+        format!("WHERE valid_to_seq IS NULL AND {}", inc_clauses.join(" AND "))
     };
     let inc_sql = format!(
         "SELECT correlation_id, {INCIDENT_STATE_SQL}, projected_vertical, projected_severity, \
@@ -34,29 +36,31 @@ pub async fn fetch_rca(
          COALESCE(canonical_opened_at, ''), group_history_count, \
          COALESCE(history->0->'entry'->>'title', ''), \
          COALESCE(history->0->'entry'->>'summary', ''), \
-         COALESCE(history->0->>'actor', 'Heimdall') \
+         COALESCE(history->0->>'actor', 'Heimdall'), \
+         COALESCE(NULLIF(history->0->'entry'->>'target_ref', ''), NULLIF(history->0->'entry'->>'resource_id', ''), \
+         history->0->'entry'->>'resource_ref', ''), \
+         COALESCE(history->-1->>'created_at', '') \
          FROM operator_incident_projection {inc_where} \
          ORDER BY last_seq DESC, correlation_id ASC LIMIT 15"
     );
-    let trans_sql = "(SELECT transition_id, subject_ref, subject_type, state_type, \
+    // A state transition belongs to an incident by its correlation id. One without it was unrelated only
+    // when it happened in the hour before: an older record says nothing about the incident.
+    let trans_sql = concat!("SELECT transition_id, subject_ref, subject_type, state_type, \
         from_state, to_state, lane, authority, \
-        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS eff_ts, \
+        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
         source_identity, completeness_basis_points, \
         COALESCE(array_to_string(correlation_refs, ','), ''), \
-        COALESCE(array_to_string(evidence_refs, ','), '') \
-        FROM operational_state_transition \
-        WHERE EXISTS (SELECT 1 FROM operator_incident_projection p WHERE p.correlation_id = ANY(correlation_refs)) \
-        ORDER BY effective_at DESC LIMIT 20) \
-        UNION \
-        (SELECT transition_id, subject_ref, subject_type, state_type, \
-        from_state, to_state, lane, authority, \
-        to_char(effective_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS eff_ts, \
-        source_identity, completeness_basis_points, \
-        COALESCE(array_to_string(correlation_refs, ','), ''), \
-        COALESCE(array_to_string(evidence_refs, ','), '') \
-        FROM operational_state_transition \
-        ORDER BY effective_at DESC LIMIT 20) \
-        ORDER BY eff_ts DESC LIMIT 30";
+        COALESCE(array_to_string(evidence_refs, ','), ''), before.incidents \
+        FROM operational_state_transition CROSS JOIN LATERAL ( \
+          SELECT COALESCE(string_agg(DISTINCT p.correlation_id, ','), '') AS incidents \
+          FROM operator_incident_projection p \
+          WHERE CASE WHEN p.canonical_opened_at ~ '^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d' \
+            THEN (left(p.canonical_opened_at, 19) || 'Z')::timestamptz \
+              BETWEEN effective_at AND effective_at + interval '1 hour' \
+            ELSE false END AND ", fdai_http_runtime::real_incident_sql!(), ") before \
+        WHERE before.incidents <> '' OR EXISTS (SELECT 1 FROM operator_incident_projection p \
+          WHERE p.correlation_id = ANY(correlation_refs)) \
+        ORDER BY effective_at DESC LIMIT 30");
     let hyp_sql = "SELECT seq, COALESCE(correlation_id, ''), \
         COALESCE(entry->>'rule_id', ''), COALESCE(entry->>'rca_cause', ''), \
         to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
@@ -82,17 +86,22 @@ pub async fn fetch_rca(
         COALESCE(NULLIF((SELECT count(*) FROM ontology_resource WHERE object_type = 'Resource'), 0), COALESCE((SELECT resource_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0)), \
         COALESCE(NULLIF((SELECT count(*) FROM ontology_link), 0), COALESCE((SELECT link_count FROM inventory_snapshot WHERE status = 'active' ORDER BY started_at DESC LIMIT 1), 0))";
 
-    let (inc_res, trans_res, hyp_res, hil_res, audit_res, snap_res) = tokio::join!(
+    let (inc_res, trans_res, hyp_res, hil_res, audit_res, snap_res, latest_change) = tokio::join!(
         db.query_single_readonly(&inc_sql),
         db.query_single_readonly(trans_sql),
         db.query_single_readonly(hyp_sql),
         db.query_single_readonly(hil_sql),
         db.query_single_readonly(recent_audit_sql),
         db.query_single_readonly(snap_link_sql),
+        db.query_single_readonly(crate::repos::recorded_changes::LATEST_AT_SQL),
     );
+    let latest_change_at = latest_change.ok().and_then(|r| r.rows.first().map(|row| cell_str(row, 0)));
     let (Ok(ir), Ok(tr)) = (inc_res, trans_res) else {
         return db.not_measured("evidence", "/api/v1/evidence/rca", "postgres_unreachable");
     };
+
+    let incident_ids: Vec<String> = ir.rows.iter().map(|r| cell_str(r, 0)).collect();
+    let changes = super::incident_changes::changes_before(db, &incident_ids).await;
 
     let (snap_res_cnt, snap_link_cnt) = snap_res
         .ok()
@@ -165,10 +174,23 @@ pub async fn fetch_rca(
                 "source_identity": cell_str(r, 9),
                 "completeness_bps": cell_i64(r, 10).unwrap_or(0),
                 "correlation_refs": cell_str(r, 11),
-                "evidence_refs": cell_str(r, 12)
+                "evidence_refs": cell_str(r, 12),
+                "incidents_after": cell_str(r, 13)
             })
         })
         .collect();
+
+    let excluded_for = |corr: &str| -> Vec<Value> {
+        let names = |t: &Value, key: &str| {
+            t.get(key).and_then(Value::as_str).is_some_and(|c| csv_contains_exact_token(c, corr))
+        };
+        transitions
+            .iter()
+            .filter(|t| names(t, "incidents_after") && !names(t, "correlation_refs"))
+            .take(5)
+            .cloned()
+            .collect()
+    };
 
     let hypotheses: Vec<Value> = hyp_res
         .map(|hr| {
@@ -213,6 +235,8 @@ pub async fn fetch_rca(
         let title = cell_str(r, 8);
         let summary = cell_str(r, 9);
         let actor = cell_str(r, 10);
+        let target_ref = cell_str(r, 11);
+        let target_short = short_resource_name(&target_ref);
 
         let matched_transitions: Vec<Value> = transitions
             .iter()
@@ -253,6 +277,8 @@ pub async fn fetch_rca(
                 })
             })
             .collect();
+
+        let candidates = changes.get(&corr).map(Vec::as_slice).unwrap_or_default();
 
         // Honest grounded verdict: requires direct correlated transition or RCA hypothesis (never resolved alone).
         let has_direct_evidence = !matched_transitions.is_empty() || !matched_hypotheses.is_empty();
@@ -306,24 +332,17 @@ pub async fn fetch_rca(
         let target_hint = format!("{raw_title} {summary}");
         let t_icon = target_icon_for(&target_hint, &vertical);
 
-        let excluded_transitions: Vec<Value> = transitions
-            .iter()
-            .filter(|t| {
-                !t.get("correlation_refs")
-                    .and_then(Value::as_str)
-                    .is_some_and(|c| csv_contains_exact_token(c, &corr))
-            })
-            .take(5)
-            .cloned()
-            .collect();
+        let excluded_transitions = excluded_for(&corr);
 
         let causal_gates = vec![
             json!({
                 "key": "temporal",
                 "label": "시간 선행성 (Δt)",
-                "status": if !matched_transitions.is_empty() { "met" } else { "not-measured" },
+                "status": if matched_transitions.is_empty() && candidates.is_empty() { "not-measured" } else { "met" },
                 "detail": if !matched_transitions.is_empty() {
                     format!("직접 연관 상태 전이 {}건 시간 선행 확인", matched_transitions.len())
+                } else if !candidates.is_empty() {
+                    format!("사건 전 1시간 안에 같은 리소스의 변경 {}건", candidates.len())
                 } else {
                     String::from("사건 발생 전후 직접 연결 전이 미확인")
                 }
@@ -352,7 +371,7 @@ pub async fn fetch_rca(
             json!({
                 "key": "exclusion",
                 "label": "비인과 이벤트 배제",
-                "status": "met",
+                "status": if excluded_transitions.is_empty() { "not-measured" } else { "met" },
                 "detail": format!("Excluded {} unrelated concurrent state transition(s)", excluded_transitions.len()),
                 "detail_ko": format!("동시 관측 무관 전이 {}건 원인에서 분리", excluded_transitions.len())
             }),
@@ -382,6 +401,7 @@ pub async fn fetch_rca(
                 "is_causal": true
             }));
         }
+        timeline_events.extend(candidates.iter().map(|change| change.timeline_event()));
         for ma in matched_audits.iter().take(4) {
             timeline_events.push(json!({
                 "offset": format!("#{}", ma.get("seq").and_then(Value::as_i64).unwrap_or(0)),
@@ -402,6 +422,8 @@ pub async fn fetch_rca(
                 "supporting": mh.get("rca_cause").and_then(Value::as_str).unwrap_or(&summary_ko),
                 "missing_or_refuting": "독립 관측 및 운영 이력 대조 완료"
             }));
+        } else if let Some(change) = candidates.first() {
+            competing_hypotheses.push(change.candidate(&title_ko));
         } else {
             competing_hypotheses.push(json!({
                 "verdict": "abstained",
@@ -421,6 +443,8 @@ pub async fn fetch_rca(
                     ex.get("from_state").and_then(Value::as_str).unwrap_or("-"),
                     ex.get("to_state").and_then(Value::as_str).unwrap_or("-")
                 ),
+                "observed_at": ex.get("effective_at").and_then(Value::as_str).unwrap_or(""),
+                "subject_short": ex.get("subject_short").and_then(Value::as_str).unwrap_or(""),
                 "supporting": format!("시각 {} 관측", ex.get("effective_at").and_then(Value::as_str).unwrap_or("-")),
                 "missing_or_refuting": "사건 correlation_id 및 온톨로지 의존 경로 불일치로 원인에서 배제"
             }));
@@ -437,6 +461,7 @@ pub async fn fetch_rca(
                 "audit_seq": ma.get("seq").and_then(Value::as_i64)
             }));
         }
+        evidence_citations.extend(candidates.iter().take(2).map(|change| change.citation()));
         for mt in matched_transitions.iter().take(2) {
             evidence_citations.push(json!({
                 "source_tag": "상태 전이",
@@ -466,6 +491,9 @@ pub async fn fetch_rca(
             "opened_at": opened_at,
             "history_count": history_count,
             "actor": actor,
+            "target_ref": target_ref,
+            "target_short": target_short,
+            "state_at": cell_str(r, 12),
             "target_icon": t_icon,
             "title": raw_title,
             "title_ko": title_ko,
@@ -476,13 +504,14 @@ pub async fn fetch_rca(
             "matched_transitions": matched_transitions,
             "matched_hypotheses": matched_hypotheses,
             "excluded_transitions": excluded_transitions,
+            "changes_before": candidates.iter().map(|change| change.facts()).collect::<Vec<_>>(),
             "timeline_transitions": transitions.iter().take(6).cloned().collect::<Vec<_>>(),
             "causal_gates": causal_gates,
             "timeline_events": timeline_events,
             "competing_hypotheses": competing_hypotheses,
             "evidence_citations": evidence_citations,
             "blast_radius": {
-                "target_label": humanize_target_ko(&title_ko),
+                "target_label": if target_short.is_empty() { humanize_target_ko(&title_ko) } else { target_short.clone() },
                 "target_icon": t_icon,
                 "snapshot_resources": snap_res_cnt,
                 "snapshot_links": snap_link_cnt,
@@ -580,6 +609,8 @@ pub async fn fetch_rca(
                 .cloned()
                 .collect();
             let has_hyp_trans = !hyp_matched_trans.is_empty();
+            let hyp_excluded = excluded_for(&h_corr);
+            let hyp_excluded_count = hyp_excluded.len();
             let direct_affected_val = if h_target.is_empty() {
                 Value::Null
             } else {
@@ -609,16 +640,7 @@ pub async fn fetch_rca(
                 "correlation_is_not_causation": true,
                 "matched_transitions": hyp_matched_trans,
                 "matched_hypotheses": [h.clone()],
-                "excluded_transitions": transitions
-                    .iter()
-                    .filter(|t| {
-                        !t.get("correlation_refs")
-                            .and_then(Value::as_str)
-                            .is_some_and(|c| csv_contains_exact_token(c, &h_corr))
-                    })
-                    .take(3)
-                    .cloned()
-                    .collect::<Vec<_>>(),
+                "excluded_transitions": hyp_excluded,
                 "timeline_transitions": [],
                 "causal_gates": [
                     {
@@ -642,7 +664,7 @@ pub async fn fetch_rca(
                         }
                     },
                     { "key": "evidence", "label": "Independent observation evidence", "label_ko": "독립 관측 근거", "status": "met", "detail": format!("audit_log #{h_seq} (rca.hypothesis) immutable seal · {repeat_count} repeat(s)"), "detail_ko": format!("audit_log #{h_seq} (rca.hypothesis) 불변 봉인 · 반복 {repeat_count}건") },
-                    { "key": "exclusion", "label": "Non-causal exclusion", "label_ko": "비인과 이벤트 배제", "status": "met", "detail": format!("Excluded {} unrelated concurrent transition(s)", transitions.len().min(3)), "detail_ko": format!("무관한 동시 상태 전이 {}건 분리", transitions.len().min(3)) }
+                    { "key": "exclusion", "label": "Non-causal exclusion", "label_ko": "비인과 이벤트 배제", "status": if hyp_excluded_count == 0 { "not-measured" } else { "met" }, "detail": format!("Excluded {hyp_excluded_count} unrelated concurrent transition(s)"), "detail_ko": format!("무관한 동시 상태 전이 {hyp_excluded_count}건 분리") }
                 ],
                 "timeline_events": [
                     { "offset": format!("#{h_seq}"), "kind": "hypothesis", "title": format!("{rule_ko} 위반 식별"), "source": h.get("actor_role").and_then(Value::as_str).unwrap_or("원인 분석 엔진 (Mimir)"), "timestamp": created_at, "is_causal": true }
@@ -686,6 +708,7 @@ pub async fn fetch_rca(
             "grounded_count": grounded_count,
             "abstained_count": abstained_count,
             "transition_count": transitions.len(),
+            "latest_change_at": latest_change_at,
             "hypothesis_count": hypotheses.len()
         },
         "cases": cases,
@@ -971,14 +994,15 @@ pub async fn fetch_reports(
     let analyzer_where = analyzer_findings_where(one_scope);
     let open_where = open_findings_where(one_scope);
     let q_win_iv = pg_quote_literal(win_iv);
+    let change_where = recorded_change_where_sql!();
     let counts_sql = format!(
         "SELECT \
          (SELECT count(*) FROM audit_log), \
          (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'hil.%' OR action_kind LIKE 'risk_gate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
-         (SELECT count(*) FROM process_event), \
+         (SELECT count(*) FROM process_event WHERE {REAL_PROCESS_SQL}), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where}), \
          (SELECT count(*) FROM operator_incident_projection WHERE {incident_where} AND {INCIDENT_STATE_SQL} NOT IN ('resolved', 'closed')), \
-         (SELECT count(*) FROM operational_state_transition), \
+         (SELECT count(*) FROM ontology_resource WHERE {change_where}), \
          (SELECT count(*) FROM browser_evidence_artifact), \
          (SELECT count(*) FROM conversation_outbound_delivery), \
          (SELECT count(*) FROM audit_log WHERE created_at >= NOW() - CAST({q_win_iv} AS interval)), \
@@ -1535,7 +1559,7 @@ pub async fn fetch_reports(
         .unwrap_or(0);
     let rules_row_result = if rules_measured {
         format!(
-            "활성 {} / 전체 {}개 (필수 잠금 {}개) · 평가 {}건 · 준수 {}건 · 보류 {}건",
+            "활성 {} / 전체 {}개 (필수 {}개) · 평가 {}건 · 준수 {}건 · 보류 {}건",
             fmt_ko_num(rules_active_cnt),
             fmt_ko_num(rules_total_cnt),
             fmt_ko_num(rules_mandatory_cnt),

@@ -654,7 +654,20 @@ pub fn global_admin_alert_bridge() -> &'static AdminAlertBridge {
 }
 
 pub fn dispatch_realtime_admin_alerts(signals: &[AdminAlertSignal]) -> AdminAlertDispatchOutcome {
-    global_admin_alert_bridge().dispatch(signals)
+    let off = crate::rule_switches::switched_off();
+    if off.is_empty() {
+        return global_admin_alert_bridge().dispatch(signals);
+    }
+    // The end of an incident is still reported after someone turned its rule off.
+    let kept: Vec<AdminAlertSignal> = signals
+        .iter()
+        .filter(|signal| {
+            is_recovery_severity(&signal.severity)
+                || !crate::rule_switches::raised_by_switched_off_rule(&signal.title, &off)
+        })
+        .cloned()
+        .collect();
+    global_admin_alert_bridge().dispatch(&kept)
 }
 
 #[must_use]

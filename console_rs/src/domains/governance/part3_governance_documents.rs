@@ -1412,6 +1412,13 @@ pub(super) static SUBSCRIPTION_SHIELD_LIVE_CACHE: OnceLock<
     crate::perf_http::SingleflightTtlCache<u64, Value>,
 > = OnceLock::new();
 
+/// A switched rule changes the attack paths at once.
+pub(super) async fn invalidate_subscription_shield_live_cache() {
+    if let Some(cache) = SUBSCRIPTION_SHIELD_LIVE_CACHE.get() {
+        cache.invalidate_all().await;
+    }
+}
+
 pub(crate) async fn load_live_subscription_shield_cached(db: &crate::db::DbHandle) -> Value {
     let cache = SUBSCRIPTION_SHIELD_LIVE_CACHE.get_or_init(|| {
         crate::perf_http::SingleflightTtlCache::new(

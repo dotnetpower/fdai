@@ -19,7 +19,8 @@ use fdai_domain_core::chat_focus_grounding::{
 use serde_json::Value;
 
 use crate::db::{cell_i64, cell_str, quote_like_contains, DbHandle};
-use crate::repos::overview::INCIDENT_STATE_SQL;
+use crate::repos::overview::{INCIDENT_STATE_SQL, REAL_INCIDENT_SQL};
+use fdai_http_runtime::real_finding_sql;
 
 #[derive(Clone, Debug, Default)]
 pub struct FocusLedgerEvidence {
@@ -400,10 +401,10 @@ async fn resolve_policy_evaluation_ledger(
                                   to_char(detected_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                            FROM ontology_finding WHERE state = 'open' \
                            ORDER BY detected_at DESC LIMIT 6";
-    let findings_sql = "SELECT key, value::text, \
+    let findings_sql = concat!("SELECT key, value::text, \
                                to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-                        FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' \
-                        ORDER BY updated_at DESC LIMIT 20";
+                        FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-current:%' AND ", real_finding_sql!(), " \
+                        ORDER BY updated_at DESC LIMIT 20");
     let sources_sql = "SELECT key, value::text \
                        FROM state_kv WHERE key LIKE 'observation-campaign:source:%' \
                        ORDER BY updated_at DESC LIMIT 16";
@@ -1595,7 +1596,7 @@ async fn resolve_incident_ledger(
                     COALESCE(search_document, ''), projected_severity, {INCIDENT_STATE_SQL}, \
                     projected_vertical, last_seq::text \
              FROM operator_incident_projection \
-             WHERE valid_to_seq IS NULL \
+             WHERE valid_to_seq IS NULL AND {REAL_INCIDENT_SQL} \
                AND (COALESCE(canonical_incident_number, '') ILIKE {like} OR correlation_id ILIKE {like} OR COALESCE(search_document, '') ILIKE {like}) \
              ORDER BY last_seq DESC LIMIT 10"
         )

@@ -145,15 +145,16 @@
           const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
           const tip = sec?.querySelector('[data-chart-view="scatter"] [data-chart-tip]');
           if (!tip) return;
-          const winKo = ovPeriodLabelKo(st.winLabel).replace(/^최근\s*/, "");
+          // A line under the chart only when the chart itself does not explain what is shown.
+          let text = "";
           if (st.userPinnedArchive && st.archiveAnchorMs) {
-            tip.textContent = `마지막 기록 구간(${formatClockHms(st.archiveAnchorMs)} 기준 · ${st.archiveRecordCount.toLocaleString()}건) 고정 보기 · 우측 [실시간 NOW 복귀 ▶]로 실시간 흐름 재개`;
-          } else if (st.dbPoints.length > 0 || st.pulsePoints.length > 0) {
-            const pulseNote = st.pulsePoints.length > 0 ? ` · 실시간 연결 신호 ${st.pulsePoints.length}건` : "";
-            tip.textContent = `실시간 관제 흐름 · ${winKo} 실측 이벤트 ${st.dbPoints.length.toLocaleString()}건${pulseNote} · Ctrl+스크롤로 초·0.1초 단위 세분화 확대 · 점 클릭 시 상세 근거 열림`;
-          } else {
-            tip.textContent = st.emptyReason || `최근 ${winKo} 신규 이벤트가 없어 실시간 감시를 유지 중입니다.`;
+            text = `마지막 기록 구간(${formatClockHms(st.archiveAnchorMs)} 기준 · ${st.archiveRecordCount.toLocaleString()}건) 고정 보기 · 우측 [실시간 NOW 복귀 ▶]로 실시간 흐름 재개`;
+          } else if (!st.dbPoints.length) {
+            const winKo = ovPeriodLabelKo(st.winLabel).replace(/^최근\s*/, "");
+            text = st.emptyReason || `최근 ${winKo} 신규 이벤트가 없어 실시간 감시를 유지 중입니다.`;
           }
+          tip.textContent = text;
+          tip.hidden = !text;
         }
 
         function pinArchiveView() {
@@ -172,7 +173,6 @@
           st.gridDirty = true;
           renderAll(true);
           updateScatterFooterTip();
-          updateDashboardChartSummary();
         }
 
         function resumeLiveNow() {
@@ -189,7 +189,6 @@
           st.gridDirty = true;
           renderAll(true);
           updateScatterFooterTip();
-          updateDashboardChartSummary();
           if (!dashPulsePaused) {
             startDashSlidingTimer();
           }
@@ -229,6 +228,12 @@
           renderAll(true);
         }
 
+        /** What the bars below need to line up with the time axis of the scatter. */
+        function chartView() {
+          const g = getPlotGeom();
+          return { startMs: st.viewStartMs, endMs: st.viewEndMs, width: g.w, xLeft: g.xLeft, xRight: g.xDiv, yTop: g.yTop, yBot: g.yBot, series: activeSeriesSet() };
+        }
+
         function renderAll(forceGrid) {
           resizeCanvases();
           if (forceGrid || st.gridDirty) drawGridLayer();
@@ -238,6 +243,7 @@
           drawMinimap();
           updateOffscreenJumpPills();
           updateZoomChrome();
+          renderDashboardStrip(chartView());
         }
 
         function hitTest(x, y) {
@@ -260,22 +266,12 @@
         function showPointTooltip(sp, clientX, clientY) {
           if (!sp || !window.fdaiTip || typeof window.fdaiTip.show !== "function") return;
           const pt = sp.pt;
-          const ev = pt.ev;
-          const rows = [
-            { k: "유형 구분", v: sp.kindLabel || ev.headerBadge },
-            { k: "대상 리소스", v: ev.resDisplay },
-            { k: "발동 규칙 · 원인", v: ev.causeLine },
-            { k: "제안 · 처리 조치", v: ev.actionLine },
-            { k: "현재 상태 · 심각도", v: ev.headerBadge },
-            { k: "담당 주체", v: ev.actorClean },
-            { k: "발생 시각", v: ev.timeFullKo },
-          ];
           window.fdaiTip.show({
-            title: ev.title,
-            val: ev.tipHeaderVal,
-            body: ev.tipBody,
-            rows,
-            meta: `${ev.actorClean} · 클릭하여 상세 근거 열기`,
+            title: pt.ev.title,
+            val: "",
+            body: "",
+            rows: ovPointTipRows(pt.raw),
+            meta: "클릭하면 자세히 볼 수 있습니다",
             tone: TONE_MAP[pt.sKey] || "auto",
           }, { x: clientX, y: clientY });
         }
@@ -711,16 +707,9 @@
             deep_link_panel: "audit",
             deep_link_item: payload.audit_latest_seq != null ? `audit:${payload.audit_latest_seq}` : pulseId,
           };
-          const ev = buildScatterEventView(rawObj, "auto");
-          ev.title = "실시간 연결 상태 확인";
-          ev.resDisplay = hasTick ? `실시간 연결 상태 확인 (#${tickNum})` : "실시간 연결 상태 확인";
-          ev.actionLine = "실시간 연결 상태 확인";
-          ev.causeLine = `${seqTxt} · ${deltaTxt}`;
-          ev.drawerBody = `실시간 관제 스트림에서 수신한 정상 연결 신호 기록입니다. ${seqTxt}, ${deltaTxt}.`;
-
           st.pulsePoints.push({
             raw: rawObj,
-            ev,
+            ev: buildScatterEventView(rawObj),
             sKey: "auto",
             band: 0,
             epochMs: ep,
@@ -794,7 +783,7 @@
               ? Math.max(0, Math.min(4, Math.round(raw.severity_band)))
               : (sKey === "auto" ? 0 : sKey === "human" ? 1 : 2);
             const itemId = String(raw.id || `audit:${raw.seq || idx}`);
-            const ev = buildScatterEventView(raw, sKey);
+            const ev = buildScatterEventView(raw);
             parsed.push({
               raw,
               ev,
@@ -901,6 +890,7 @@
             st.lastMinimapTickMs = perfNow;
             drawMinimap();
             updateOffscreenJumpPills();
+            renderDashboardStrip(chartView());
           }
         }
 
@@ -931,6 +921,11 @@
             st.selectedId = String(id || "").trim();
             drawWebglParticles();
           },
+          /** Opens the drawer of a point as if it had been clicked in the chart. */
+          openPoint(raw) {
+            const pt = st.points.find((p) => p.raw === raw || (raw.seq != null && p.raw.seq === raw.seq));
+            if (pt) openPointDrawer({ pt });
+          },
           getStats() {
             return {
               renderer: st.gl ? "webgl" : "canvas2d",
@@ -953,169 +948,6 @@
       function renderLiveDashboardScatter(data, emptyReason) {
         ensureTimelineModeControl();
         ovScatterGl.setLiveData(data, emptyReason);
-      }
-
-      function renderLiveDashboardSparks(cards, data) {
-        const tBuckets = Array.isArray(data.time_buckets) ? data.time_buckets : [];
-        const posture = data.posture || {};
-        // Card 1 sparkline: observed event flow across real time_buckets
-        if (cards[0]) {
-          const svg0 = cards[0].querySelector("svg.kpi-spark");
-          if (svg0) {
-            if (tBuckets.length >= 2) {
-              const vals = tBuckets.map((b) => Number(b.total || 0));
-              const maxV = Math.max(...vals, 1);
-              const pts = vals.map((v, i) => {
-                const x = 6 + (i / (vals.length - 1)) * 168;
-                const y = 30 - (v / maxV) * 22;
-                return [x, y];
-              });
-              const poly = pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" ");
-              const area = `M${pts[0][0].toFixed(1)} ${pts[0][1].toFixed(1)} ${pts.slice(1).map(([x, y]) => `L${x.toFixed(1)} ${y.toFixed(1)}`).join(" ")} L174 32 L6 32 Z`;
-              const frag = document.createDocumentFragment();
-              frag.appendChild(createSvgEl("path", { d: area, fill: "var(--sig-live)", "fill-opacity": "0.14" }));
-              frag.appendChild(createSvgEl("polyline", { fill: "none", stroke: "var(--sig-live)", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round", points: poly }));
-              svg0.replaceChildren(frag);
-              svg0.setAttribute("aria-label", "관측 중인 Azure 리소스 이벤트 추이");
-            } else {
-              buildNeutralSparkline(svg0, "관측 추이");
-            }
-          }
-        }
-        // Card 2 sparkline: SRE + Sec risk bars from real time_buckets (zero sample tooltips)
-        if (cards[1]) {
-          const svg1 = cards[1].querySelector("svg.kpi-spark");
-          if (svg1) {
-            if (tBuckets.length) {
-              const maxR = Math.max(...tBuckets.map((b) => Number(b.sre || 0) + Number(b.sec || 0)), 1);
-              const barW = Math.min(20, Math.max(10, Math.floor(148 / tBuckets.length) - 4));
-              const gap = Math.max(4, Math.floor((164 - barW * tBuckets.length) / Math.max(tBuckets.length, 1)));
-              const frag = document.createDocumentFragment();
-              tBuckets.forEach((b, i) => {
-                const x = 8 + i * (barW + gap);
-                const sre = Number(b.sre || 0);
-                const secV = Number(b.sec || 0);
-                const hSre = sre > 0 ? Math.max(3, (sre / maxR) * 24) : 0;
-                const hSec = secV > 0 ? Math.max(3, (secV / maxR) * 24) : 0;
-                let curY = 30;
-                if (hSre > 0) {
-                  curY -= hSre;
-                  frag.appendChild(createSvgEl("rect", {
-                    x: x.toFixed(1), y: curY.toFixed(1), width: String(barW), height: hSre.toFixed(1), rx: "2", fill: "var(--sig-sre)",
-                    "data-ut-title": `${b.label} · SRE·보류 (실측)`, "data-ut-val": `${sre}건`, "data-ut-tone": "sre",
-                  }));
-                }
-                if (hSec > 0) {
-                  curY -= hSec;
-                  frag.appendChild(createSvgEl("rect", {
-                    x: x.toFixed(1), y: curY.toFixed(1), width: String(barW), height: hSec.toFixed(1), rx: "1.5", fill: "var(--sig-sec)",
-                    "data-ut-title": `${b.label} · 보안·위험관문 (실측)`, "data-ut-val": `${secV}건`, "data-ut-tone": "sec",
-                  }));
-                }
-              });
-              svg1.replaceChildren(frag);
-              svg1.setAttribute("aria-label", "감지된 SRE 및 보안 리스크 추이");
-            } else {
-              buildNeutralSparkline(svg1, "리스크 추이 없음");
-            }
-          }
-        }
-        // Card 3 sparkline: human approval count line from real time_buckets
-        if (cards[2]) {
-          const svg2 = cards[2].querySelector("svg.kpi-spark");
-          if (svg2) {
-            if (tBuckets.length >= 2) {
-              const vals = tBuckets.map((b) => Number(b.human || 0));
-              const maxH = Math.max(...vals, 1);
-              const pts = vals.map((v, i) => [6 + (i / (vals.length - 1)) * 166, 28 - (v / maxH) * 20]);
-              const last = pts[pts.length - 1];
-              const frag = document.createDocumentFragment();
-              frag.appendChild(createSvgEl("polyline", {
-                fill: "none", stroke: "var(--sig-human)", "stroke-width": "2", "stroke-linecap": "round", "stroke-linejoin": "round",
-                points: pts.map(([x, y]) => `${x.toFixed(1)},${y.toFixed(1)}`).join(" "),
-              }));
-              frag.appendChild(createSvgEl("circle", { cx: last[0].toFixed(1), cy: last[1].toFixed(1), r: "3", fill: "var(--sig-human)" }));
-              svg2.replaceChildren(frag);
-              svg2.setAttribute("aria-label", "사람 확인 및 승인 요청 추이");
-            } else {
-              buildNeutralSparkline(svg2, "승인 요청 추이");
-            }
-          }
-        }
-        // Card 4 sparkline: real Shadow/Enforce governance posture bar
-        if (cards[3]) {
-          const svg3 = cards[3].querySelector("svg.kpi-spark");
-          if (svg3) {
-            const shadowPct = typeof posture.shadow_share === "number" ? Math.max(0, Math.min(1, posture.shadow_share)) : null;
-            if (shadowPct !== null) {
-              const sw = Math.round(shadowPct * 172);
-              const ew = Math.max(0, 172 - sw);
-              const frag = document.createDocumentFragment();
-              frag.appendChild(createSvgEl("rect", { x: "4", y: "14", width: "172", height: "8", rx: "4", fill: "var(--cs-hairline)" }));
-              if (sw > 0) frag.appendChild(createSvgEl("rect", { x: "4", y: "14", width: String(sw), height: "8", rx: "4", fill: "var(--sig-auto)" }));
-              if (ew > 0) frag.appendChild(createSvgEl("rect", { x: String(4 + sw), y: "14", width: String(ew), height: "8", rx: "4", fill: "var(--sig-live)" }));
-              svg3.replaceChildren(frag);
-              svg3.setAttribute("aria-label", `관찰 모드 ${Math.round(shadowPct * 100)}%, 실행 모드 ${Math.round((1 - shadowPct) * 100)}%`);
-            } else {
-              buildNeutralSparkline(svg3, "거버넌스 상태 미측정");
-            }
-          }
-        }
-      }
-
-      // <ov-time-buckets>
-      function ovBucketUnitText(seconds) {
-        const s = Number(seconds);
-        if (!(s > 0)) return "";
-        if (s % 86400 === 0) return `${s / 86400}일`;
-        if (s % 3600 === 0) return `${s / 3600}시간`;
-        if (s % 60 === 0) return `${s / 60}분`;
-        return `${s}초`;
-      }
-      /* Server labels are Korean time: "HH:MM:SS", "MM/DD HH:MM" or "MM/DD" by bucket width. Buckets
-         under an hour drop the date on the axis; the tooltip keeps the full label. */
-      function ovBucketAxisLabel(b) {
-        const label = String((b && b.label) || "");
-        const s = Number(b && b.bucket_seconds);
-        return s >= 60 && s < 3600 ? label.split(" ").pop() : label;
-      }
-      /* Audit records inside the selected window. The chart holds the newest 2,000 points, so a full
-         set only gives a lower bound. */
-      function ovWindowAuditText(points, meta, live, nowMs) {
-        if (!Array.isArray(points) || !meta || !(Number(meta.window_seconds) > 0)) return "미측정";
-        const end = live ? nowMs : Number(meta.window_end_epoch_ms);
-        if (!Number.isFinite(end)) return "미측정";
-        const start = end - Number(meta.window_seconds) * 1000;
-        const n = points.filter((p) => p && p.source_table === "audit_log"
-          && Number(p.recorded_epoch_ms) >= start && Number(p.recorded_epoch_ms) <= end).length;
-        return points.length >= 2000 ? `${n.toLocaleString()}건 이상` : `${n.toLocaleString()}건`;
-      }
-      // </ov-time-buckets>
-
-      function updateDashboardChartSummary() {
-        const sec = document.querySelector('.panel-view[data-panel-id="dashboard"]');
-        if (!sec || !liveDashData) return;
-        const chartSum = sec.querySelector("[data-chart-summary]");
-        if (!chartSum) return;
-        const evCount = liveDashData.posture && typeof liveDashData.posture.event_count === "number" ? liveDashData.posture.event_count : null;
-        const policyEsc = liveDashData.posture && typeof liveDashData.posture.policy_escape_count === "number" ? liveDashData.posture.policy_escape_count : 0;
-        const byOut = (liveDashData.routing && liveDashData.routing.by_outcome) || {};
-        if (activeDashChartMode === "domain") {
-          const doms = Array.isArray(liveDashData.domain_breakdown) ? liveDashData.domain_breakdown : [];
-          const parts = doms.map((d) => `${String(d.label || d.key).split(" ")[0]} ${fmtNum(d.total)}건`);
-          chartSum.textContent = `도메인 분해 (실측): ${parts.join(" · ") || "실측 집계 없음"}`;
-        } else if (activeDashChartMode === "stacked") {
-          const bkts = Array.isArray(liveDashData.time_buckets) ? liveDashData.time_buckets : [];
-          const bSum = bkts.reduce((acc, b) => acc + Number(b.total || 0), 0);
-          chartSum.textContent = bkts.length
-            ? `누적 막대 (실측 · ${activeDashWindow} · ${ovBucketUnitText(bkts[0].bucket_seconds)} 단위 ${bkts.length}개 구간 · ${bkts[0].label}부터, 한국 시각): 합계 ${bSum.toLocaleString()}건`
-            : `누적 막대 (실측 · ${activeDashWindow}): 구간 데이터 없음`;
-        } else {
-          const evTxt = evCount !== null ? `${evCount.toLocaleString()}건` : "미측정";
-          const modeNote = dashTimelineMode === "last-recorded" ? "마지막 기록 구간" : `실시간 ${activeDashWindow}`;
-          const winTxt = ovWindowAuditText(liveDashData.scatter_points, liveDashData.timeline_meta, dashTimelineMode !== "last-recorded", Date.now());
-          chartSum.textContent = `${modeNote} (로컬 시각): 이 구간 감사 기록 ${winTxt} · 전체 누계: 감사 ${evTxt} · 준수 ${fmtNum(byOut.auto)} · 승인 ${fmtNum(byOut.approval)} · 보류 ${fmtNum(byOut.deferred)} · 정책 이탈 ${policyEsc}`;
-        }
       }
 
       const DASH_OBS_LIMIT = 5;

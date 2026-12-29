@@ -7,17 +7,20 @@
 const SMALLEST_CHECKED: f64 = 12.0;
 /// Above this, two of the numbers add up to nearly everything and a sum proves nothing.
 const MAX_FOR_PAIRS: usize = 80;
-const UNIT_FACTORS: [f64; 7] = [60.0, 100.0, 1000.0, 1024.0, 3600.0, 1_048_576.0, 1_073_741_824.0];
+pub(super) const UNIT_FACTORS: [f64; 7] = [60.0, 100.0, 1000.0, 1024.0, 3600.0, 1_048_576.0, 1_073_741_824.0];
 
-struct Found {
-    text: String,
-    value: f64,
-    decimals: usize,
+pub(super) struct Found {
+    pub(super) text: String,
+    pub(super) value: f64,
+    pub(super) decimals: usize,
     /// Part of a date, a time, a name, a version or a source mark, so it states no amount.
-    label: bool,
+    pub(super) label: bool,
+    /// Its place in the text, in characters.
+    pub(super) start: usize,
+    pub(super) end: usize,
 }
 
-fn scan(text: &str) -> Vec<Found> {
+pub(super) fn scan(text: &str) -> Vec<Found> {
     let chars: Vec<char> = text.chars().collect();
     let mut found = Vec::new();
     let mut in_code = false;
@@ -60,7 +63,7 @@ fn scan(text: &str) -> Vec<Found> {
             || (before == Some('[') && after == Some(']'));
         if let Ok(value) = token.parse::<f64>() {
             let decimals = token.split_once('.').map_or(0, |(_, d)| d.len());
-            found.push(Found { text: token, value, decimals, label });
+            found.push(Found { text: token, value, decimals, label, start, end: i });
         }
     }
     found
@@ -145,17 +148,18 @@ pub fn dates_with_a_wrong_year(answer: &str, record_dates: &[String]) -> Vec<(St
         .collect()
 }
 
-fn is_supported(value: f64, decimals: usize, known: &[f64]) -> bool {
-    let places = i32::try_from(decimals.min(9)).unwrap_or(9);
+/// Whether `shown`, written with this many decimals, stands for `candidate`.
+pub(super) fn same_value(candidate: f64, shown: f64, decimals: usize) -> bool {
+    if decimals == 0 && candidate.fract() == 0.0 {
+        return (candidate - shown).abs() < 1e-9;
+    }
     // Rounding may go up or down, so one unit in the last shown place is accepted.
-    let tolerance = 10f64.powi(-places) * 1.000_001;
-    let same = |candidate: f64| {
-        if decimals == 0 && candidate.fract() == 0.0 {
-            (candidate - value).abs() < 1e-9
-        } else {
-            (candidate - value).abs() < tolerance
-        }
-    };
+    let places = i32::try_from(decimals.min(9)).unwrap_or(9);
+    (candidate - shown).abs() < 10f64.powi(-places) * 1.000_001
+}
+
+fn is_supported(value: f64, decimals: usize, known: &[f64]) -> bool {
+    let same = |candidate: f64| same_value(candidate, value, decimals);
     if known.iter().any(|k| {
         same(*k) || UNIT_FACTORS.iter().any(|f| same(k * f) || same(k / f)) || same(100.0 - k)
     }) {

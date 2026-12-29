@@ -1,0 +1,116 @@
+//! `POST /chat/next-reads`: which reads of the live Azure bring one question closer to its answer,
+//! proposed by the model after it saw the results so far. The route reads nothing itself. Core checks
+//! every proposed read again before it asks Azure.
+
+use super::evidence_plan_route::model_for;
+use super::patient_model::with_patience;
+use super::*;
+use fdai_domain_core::conversation_grounding::azure_reads::{
+    build_judgement_prompts, build_next_reads_prompts, judgement_prompt_version, next_reads_prompt_version, parse_next_reads, ReadScope,
+    MAX_STEPS,
+};
+
+/// An investigation holds one of these for each of its steps, not for its whole time.
+const MAX_AT_ONCE: usize = 12;
+const MAX_BODY_BYTES: usize = 512 * 1024;
+/// The thinking counts too.
+const MAX_OUTPUT_TOKENS: u32 = 6000;
+/// The same wait as before an answer. A step is worth more than the time.
+const PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
+static ACTIVE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(MAX_AT_ONCE);
+
+pub(super) async fn handle_next_reads(body: Body) -> Response {
+    let refuse = |status: StatusCode, message: &str| {
+        let err = serde_json::json!({"error": {"status": status.as_u16(), "message": message}});
+        json_api_response(status, &err, &[], false)
+    };
+    let unavailable = |reason: &str| {
+        let answer = serde_json::json!({"available": false, "reason": reason});
+        json_api_response(StatusCode::OK, &answer, &[], false)
+    };
+    let Ok(raw) = to_bytes(body, MAX_BODY_BYTES).await else {
+        return refuse(StatusCode::PAYLOAD_TOO_LARGE, "next-reads body exceeds 512 KiB limit");
+    };
+    let Ok(request) = serde_json::from_slice::<serde_json::Value>(&raw) else {
+        return refuse(StatusCode::BAD_REQUEST, "invalid next-reads JSON payload");
+    };
+    let text = |key: &str| request.get(key).and_then(serde_json::Value::as_str).unwrap_or("").trim();
+    let scope = ReadScope::list_from_json(&request["scope"]);
+    if text("question").is_empty() || scope.is_empty() {
+        return refuse(StatusCode::BAD_REQUEST, "question and scope are required");
+    }
+    let Ok(_turn) = ACTIVE.try_acquire() else {
+        return unavailable("next_reads_busy");
+    };
+    let started = std::time::Instant::now();
+    let judged = request["judge"] == true;
+    let (system, user) = if judged {
+        build_judgement_prompts(text("question"), text("history"), text("records"), text("results"), text("now"), &scope)
+    } else {
+        let steps_left = request["steps_left"].as_u64().and_then(|n| usize::try_from(n).ok()).unwrap_or(0).min(MAX_STEPS);
+        build_next_reads_prompts(text("question"), text("history"), text("records"), text("results"), text("now"), &scope, steps_left)
+    };
+    let (config, adapter) = match model_for("t1.standard") {
+        Ok(model) => model,
+        Err(reason) => return unavailable(&reason),
+    };
+    let cache_key = fdai_adapter_cloud::derive_prompt_cache_key("nextreads", &config.deployment, &system);
+    let proposal = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
+        // The next read is a small choice. The verdict over all of them is the hard part.
+        Some(if judged { "medium" } else { "low" }),
+        with_patience(&config.deployment, PATIENCE, None, |_| {
+            adapter.complete_chat_with_history_usage_capped_and_cache_key(
+                &config,
+                &system,
+                &[],
+                &user,
+                true,
+                Some(MAX_OUTPUT_TOKENS),
+                Some(&cache_key),
+            )
+        }),
+    );
+    // It thinks longer than an answer may. That must not move the answers to another model.
+    let answer = match fdai_adapter_cloud::model_routing_policy::untimed(proposal).await {
+        Ok(answer) => answer,
+        Err(e) => return unavailable(&e.message),
+    };
+    let next = parse_next_reads(&answer.text, &scope);
+    let refused = |next: &fdai_domain_core::conversation_grounding::azure_reads::NextReads| {
+        next.refused.iter().map(|(read, why)| serde_json::json!({"read": read, "why": why})).collect::<Vec<_>>()
+    };
+    let body = serde_json::json!({
+        "available": next.is_some(),
+        "reason": if next.is_some() { "" } else { "next_reads_schema_validation_failed" },
+        "reads": next.as_ref().map(|n| n.reads.clone()),
+        "refused": next.as_ref().map(refused),
+        "gaps": next.as_ref().map(|n| n.gaps.clone()),
+        "points": next.as_ref().map(|n| n.points.clone()),
+        "model": answer.model,
+        "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
+        "usage": {
+            "input_tokens": answer.prompt_tokens,
+            "output_tokens": answer.completion_tokens,
+            "cached_tokens": answer.cached_tokens,
+            "reasoning_tokens": answer.reasoning_tokens,
+            "total_tokens": answer.total_tokens
+        },
+        "prompt_version": if judged { judgement_prompt_version() } else { next_reads_prompt_version() }
+    });
+    json_api_response(StatusCode::OK, &body, &[], false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_request_without_a_question_or_an_observed_scope_is_refused() {
+        let scope = r#"[{"subscription":"00000000-0000-0000-0000-000000000001","name":"a","groups":[]}]"#;
+        for body in ["{".to_string(), format!(r#"{{"scope":{scope}}}"#), r#"{"question":"why?"}"#.to_string(), r#"{"question":"why?","scope":[]}"#.to_string()] {
+            assert_eq!(handle_next_reads(Body::from(body.clone())).await.status(), StatusCode::BAD_REQUEST, "{body}");
+        }
+        let large = format!(r#"{{"question":"{}"}}"#, "x".repeat(MAX_BODY_BYTES));
+        assert_eq!(handle_next_reads(Body::from(large)).await.status(), StatusCode::PAYLOAD_TOO_LARGE);
+    }
+}

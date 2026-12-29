@@ -1540,16 +1540,6 @@
         let offsetTop = typeof opt.offsetTop === "number" && Number.isFinite(opt.offsetTop)
           ? opt.offsetTop
           : ((parseFloat(window.getComputedStyle(target).scrollMarginTop) || 0) + 10);
-        if (opt.offsetTop == null) {
-          const panel = typeof target.closest === "function" ? target.closest(".panel-view") : null;
-          const stickyNav = panel ? panel.querySelector(".gov-rules-nav-bar") : null;
-          if (stickyNav && container.contains(stickyNav)) {
-            const navStyle = window.getComputedStyle(stickyNav);
-            if (navStyle && navStyle.position === "sticky") {
-              offsetTop += Math.ceil(stickyNav.getBoundingClientRect().height || 0);
-            }
-          }
-        }
         const viewTop = cRect.top + offsetTop;
         const block = opt.block === "start" ? "start" : "nearest";
         if (block === "nearest") {

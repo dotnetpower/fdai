@@ -429,17 +429,17 @@
             vRules.forEach((rawRid) => {
               const rid = String(rawRid || "").trim();
               if (!rid) return;
-              const matchedRule = Array.isArray(RULES) ? RULES.find((r) => r && (r.id === rid || r.rule_id === rid)) : null;
+              const ruleTitle = window.fdaiRuleTitle?.(rid) || "";
               const item = mkEl("a", {
                 href: `/governance/rules?item=${encodeURIComponent(rid)}`,
                 className: "onto-insp-rule-item",
                 title: isEn ? `Open rule ${rid}` : `규칙 상세 보기: ${rid}`
               });
               const mainCol = mkEl("div", { className: "onto-insp-rule-main" });
-              if (matchedRule && matchedRule.title) {
+              if (ruleTitle) {
                 const head = mkEl("div", { className: "onto-insp-rule-head" });
                 head.appendChild(mkEl("span", { className: "cs-dot", style: "background:var(--sig-sec)" }));
-                head.appendChild(mkEl("span", { className: "onto-insp-rule-title" }, String(matchedRule.title)));
+                head.appendChild(mkEl("span", { className: "onto-insp-rule-title" }, ruleTitle));
                 mainCol.appendChild(head);
               } else {
                 const head = mkEl("div", { className: "onto-insp-rule-head" });

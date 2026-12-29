@@ -1,6 +1,5 @@
 //! Attack paths and posture of every observed subscription, from the stored ontology graph.
 
-use std::collections::BTreeSet;
 use super::cross_subscription_graph::{CrossSubEdge, CrossSubNodeMeta};
 use super::shield_attack_steps::AttackFacts;
 use super::shield_live_evaluator::Tally;
@@ -56,11 +55,12 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
     let scopes_read_sql = "SELECT s.key, (s.value::bigint / 1000)::text FROM state_kv k, \
          jsonb_each_text(k.value->'scopes_read') s WHERE k.key = 'inventory-observer:latest-status'";
 
-    let (res_q, link_q, saved_scope_q, scopes_read_q) = tokio::join!(
+    let (res_q, link_q, saved_scope_q, scopes_read_q, switched_off) = tokio::join!(
         db.query_single_readonly(&res_sql),
         db.query_single_readonly(&link_sql),
         db.query_single_readonly(saved_scope_sql),
         db.query_single_readonly(scopes_read_sql),
+        switched_off_shield_signatures(db),
     );
     let (Ok(res_rows), Ok(link_rows)) = (res_q, link_q) else {
         return not_measured("postgres_unreachable");
@@ -82,7 +82,7 @@ pub async fn fetch_live_subscription_shield_projection(db: &DbHandle) -> Value {
     // A large graph takes long enough to hold up other requests on this thread.
     let project =
         tokio::task::spawn_blocking(move || {
-            project_shield(&res_rows, &link_rows, &configured_subs, &scopes_read)
+            project_shield(&res_rows, &link_rows, &configured_subs, &scopes_read, &switched_off)
         });
     match project.await {
         Ok(projection) => projection,
@@ -192,6 +192,7 @@ fn project_shield(
     link_rows: &PgQueryResult,
     configured_subs: &[String],
     scopes_read: &HashMap<String, u64>,
+    switched_off: &BTreeSet<String>,
 ) -> Value {
     let graph_truncated =
         res_rows.rows.len() >= MAX_SHIELD_NODES || link_rows.rows.len() >= MAX_SHIELD_LINKS;
@@ -238,6 +239,7 @@ fn project_shield(
         let snap = by_sub.entry(sub_id.clone()).or_insert_with(|| {
             let mut s = SubscriptionSecuritySnapshot::new(sub_id.clone(), obs_ms);
             s.max_freshness_seconds = MAX_ONTOLOGY_PROJECTION_FRESHNESS_SECS;
+            s.switched_off_signatures = switched_off.clone();
             s
         });
         if obs_ms > snap.observed_at_ms {
@@ -505,7 +507,7 @@ mod tests {
             rows: links.iter().map(|(from, to, kind)| vec![text(from), text(to), text(kind)]).collect(),
             ..PgQueryResult::default()
         };
-        project_shield(&resources, &links, &[], &HashMap::new())["outcomes_by_signature"].take()
+        project_shield(&resources, &links, &[], &HashMap::new(), &BTreeSet::new())["outcomes_by_signature"].take()
     }
 
     #[test]

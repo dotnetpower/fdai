@@ -53,18 +53,31 @@ const CASES = {
     ["누적 모델 호출 61회 (임베딩 59 · AI 응답 2) · 정식 평가 미수집", "61 model calls in total (59 embeddings, 2 AI answers) · No formal evaluation yet"],
   ],
   overview: [
+    ["캐시 적중률 (모든 모델 합계)", "Cache hit rate (all models together)"],
+    ["gpt-x: 등급 미지정", "gpt-x: No tier set"],
+    ["16:35:00 (로컬) · T1 0토큰 (0회) · T2 0토큰 (0회) · 등급 미지정 379,411토큰 (110회) · 비용 $0.00", "16:35:00 (local), T1 0 tokens (0 calls), T2 0 tokens (0 calls), no tier set 379,411 tokens (110 calls), estimated cost $0.00"],
     ["운영 서비스 응답 일시 오류 (503) (미측정)", "The operations service did not answer (503), not measured"],
     ["현재 관측된 0개 리소스(0개 리소스 그룹 · 마지막 수집 Dec 27 16:40:33) 중 일치 항목이 없습니다. 찾는 리소스가 보이지 않으면 관측 범위에서 구독·리소스 그룹 수집 여부를 확인하세요.", /^No match among 0 observed resources \(0 resource groups, last collected Dec 27 16:40:33\)\./],
     ["750건 (취약점 1건 포함)", "750 (1 vulnerability included)"],
     ["◀ 마지막 기록 구간 보기 (16:35:00 · 6건)", "◀ Show the last period with records (16:35:00, 6 records)"],
     ["구간 전체 20건 (자동 8 · SRE 6 · 위험관문 4 · 승인 2)", "20 records in this period (8 automatic, 6 SRE, 4 risk gate, 2 approval)"],
     ["Live event detected: agent.drift (상태 모니터링 · Heimdall)", /^Live event detected: agent\.drift \(State monitoring, Heimdall\)$/],
-    ["온톨로지 · 리소스 인벤토리 · Local DB measured · 12 total entities", /^Ontology and resource inventory: Local DB measured/],
+    ["리소스와 연결 관계 · 12 Azure resources", "Resources and links: 12 Azure resources"],
     ["정상 준수 · 안전 관찰 현황 (30일)", /^Compliant and observe-only status \(30 days\)$/],
     ["시나리오 검증 119 / 427건 통과 (미통과 항목은 승격 차단)", "119 of 427 scenario checks passed (items that did not pass cannot be promoted)"],
     ["35.3% · 활성 33건 · 추정 연 $32,059", "35.3%, 33 active, estimated $32,059 a year"],
     ["11/25, 점검 1건, 담당자 승인 요청 12건", "11/25, 1 check, 12 approval requests"],
     ["확인·승인 0건", "0 for review or approval"],
+    ["장애 2건 · 승인 3건 (전체 범위)", "Incidents 2 · approvals 3 (all scopes)"],
+    ["장애 미측정 · 승인 미측정", "Incidents not measured · approvals not measured"],
+    ["12/28 13:00부터", "From 12/28 13:00"],
+    ["로그 오류가 평소보다 급증함: 확인 필요로 판정", "Log errors rose far above normal: judged as needing review"],
+    ["승인 요청: 1시간 동안 설정이 12번 바뀜", "Approval requested: Settings changed 12 times in one hour"],
+    ["장애 해결: Azure 쪽 문제로 리소스 중단", "Incident resolved: Resource down, reported by Azure"],
+    ["사람에게 알림 · 심각도 높음", "Sent to a person · Severity high"],
+    ["약 1시간 뒤 메모리 사용률 90% 도달 예상", "Memory usage may reach 90% in about 1 hour"],
+    ["Bragi 에이전트 상태가 바뀜", "Status of agent Bragi changed"],
+    ["보안 · 대상 1개", "Security, 1 target"],
     ["구독 11111111-222… (비활성 · 실행 1회)", /^Subscription 11111111-222… \((?:Inactive|Disabled) · 1 run\)$/],
     ["구독 11111111… · 대화 #2", "Subscription 11111111… · Conversation #2"],
     ["연결 구독 11111111… (실측)", "Connected subscription 11111111… (Live)"],
@@ -91,6 +104,9 @@ const CASES = {
     ["관찰 전용 (리소스 미변경) · 상관 작업 40단계", "Observe only (no resource changed), 40 linked steps"],
   ],
   evidence: [
+    ["인과 경로 없음 · 클릭하여 상세 확인", "No causal path · Click for details"],
+    ["원인에서 제외", "Ruled out as a cause"],
+    ["무관한 관측 전이 5건 원인에서 분리", "5 unrelated state changes were ruled out"],
     ["다중 가설 비교 (채택 · 판단 보류 (정보 부족) · 반증 기각)", "Competing Hypotheses (Adopted · Held · Refuted)"],
     ["Resource reported Unavailable (cause: unplanned) 직접 연결된 변경 기록이 없어 원인은 아직 정하지 않았습니다.", "Resource reported Unavailable (cause: unplanned) No change is linked directly, so the cause is not decided yet."],
     ["실시간 모니터링에서 보기", /^View in /],
@@ -168,6 +184,8 @@ test("the incident and chart point drawer has no Korean left in English mode", (
   for (const ko of [
     "AKS 비공개 클러스터 구성 기준 미준수 · aks-lab",
     "서브넷 NSG 연결 미준수 · 리소스 13개",
+    "서브넷 NSG 연결 미준수 · workers 외 12개",
+    "workers 외 12개에서 확인된 문제: 서브넷 NSG 연결 미준수.",
     "Azure Policy (00000000) 미준수 · vm-a",
     "Key Vault용 Microsoft Defender 보호 플랜 비활성화 · Azure 구독 전체",
     "내용이 기록되지 않은 장애 · gpu-validation",
@@ -206,8 +224,8 @@ test("live states with values are whole English sentences", () => {
     ["PostgreSQL 유연한 서버(db-a 외 2대) 영역 중복 고가용성(HA) 일괄 활성화", "PostgreSQL flexible server (db-a and 2 more): turn on zone-redundant high availability (HA)"],
     ["A3 · DB 가용성 변경 (유지보수 창 권장)", "A3, change DB availability (maintenance window recommended)"],
     ["- complianceState = NonCompliant (3 VMs · Azure Backup 미등록)", "- complianceState = NonCompliant (3 VMs, not in Azure Backup)"],
-    ["규칙 위반(1개 대상 (db-a) · Key Vault baseline)이 확인되었으며 Dry-Run · az CLI · Terraform 실행 가이드가 준비되었습니다. 조치 후 '상태 재검증'으로 해소를 확인하세요.",
-      "Rule violation confirmed (1 target: db-a, Key Vault baseline). The dry run, az CLI and Terraform fix is ready. Apply it. Then confirm with 'Re-verify status'."],
+    ["규칙 위반(1개 대상 (db-a) · Key Vault baseline)이 확인되었으며 Dry-Run · az CLI · Terraform 실행 가이드가 준비되었습니다. 조치 후 '상태 다시 확인'으로 해소를 확인하세요.",
+      "Rule violation confirmed (1 target: db-a, Key Vault baseline). The dry run, az CLI and Terraform fix is ready. Apply it. Then press 'Check the state again'."],
     ["정상·억제율 미측정", "Normal or suppressed: not measured"],
     ["복원력 높음 장애", "Resilience incident, high"],
   ]) assert.equal(i18n.translate(ko), en);
@@ -263,7 +281,7 @@ test("the screen catalogs hold English only, in ASCII punctuation, with no key t
   for (const name of ["05-screen-text-overview-agents-evidence", "06-screen-text-ops-governance-settings", "07-screen-text-integrations", "09-screen-text-other-states", "10-screen-text-settings-states",
     "11-screen-text-labels-and-server-text",
     "13-page-text-overview-to-chat", "14-page-text-governance", "15-page-text-settings-labs", "16-page-text-components",
-    "19-page-text-empty-and-error-states"]) {
+    "19-page-text-empty-and-error-states", "20-page-text-ai-chat"]) {
     const source = fs.readFileSync(path.join(ROOT, `assets/js/i18n-catalog/${name}.js`), "utf8");
     const window = { __FDAI_I18N_CATALOG__: {} };
     vm.runInNewContext(source, { window, Object });
@@ -421,10 +439,10 @@ test("sentences that only live data produces are fully English, before and after
   const cases = {
     "변경 불가 운영 이력 1,451건이 연속 해시 체인으로 기록되어 사후 변조 없이 검증 가능합니다.":
       "1,451 records in the immutable operations history are linked in a hash chain, so later changes can be detected.",
-    "감사 원장 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
-      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
-    "운영 이력 1,451건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.":
-      "All 1,451 audit records were checked. The rule of 0 safety policy violations still holds.",
+    "감사 원장 1,451건을 모두 확인했고, 안전 정책 위반은 0건입니다.":
+      "All 1,451 audit records were checked. There are no safety policy violations.",
+    "운영 이력 1,451건을 모두 확인했고, 안전 정책 위반은 0건입니다.":
+      "All 1,451 audit records were checked. There are no safety policy violations.",
     "활성 운영 규칙 53개가 상시 평가 중이며, 위험 관문 평가 0건이 기록되었습니다.":
       "53 active rules are always evaluated, and 0 risk gate evaluations are recorded.",
     "(상위 500)": "(top 500)",
@@ -465,4 +483,32 @@ test("every Azure Policy name on the operations screens has an English text", ()
   const names = read(path.join(ROOT, "templates"), "shared/rule-text.js").split("const AZURE_POLICY_DEF_KO = {")[1].split("};")[0];
   const left = [...names.matchAll(/: "([^"]+)"/g)].map((m) => m[1]).filter((ko) => HANGUL.test(i18n.translate(ko)));
   assert.deepEqual(left, []);
+});
+
+test("every fixed sentence of the dashboard and of a chart point has an English text", () => {
+  const i18n = loadEngine("overview");
+  const scripts = ["11-point-drawer.js", "12-dashboard-home.js"].map((file) => fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8"))
+    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+  const panel = fs.readFileSync(path.join(ROOT, "templates/overview/panels/dashboard.html"), "utf8");
+  const texts = [...[...scripts.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]), ...[...panel.replace(/<span[^>]*data-i18n-skip>[^<]*/g, "").matchAll(/>([^<>]+)</g)].map((m) => m[1].trim())]
+    .filter((text) => HANGUL.test(text) && !/^\s/.test(text) && text !== "승인 미측정" && text !== "해결");
+  assert.ok(texts.length > 150);
+  assert.deepEqual([...new Set(texts)].filter((text) => HANGUL.test(i18n.translate(text))), []);
+});
+
+test("the list screens of the overview write each Korean text next to its English text", () => {
+  for (const file of ["13-paged-table.js", "14-llm-cost.js", "15-operating-outcomes.js"]) {
+    const source = fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+    // A text ends where its quote closes; a template may hold ${...} with quotes of its own.
+    const literal = /"(?:[^"\\\n]|\\.)*"|`(?:[^`\\$]|\\.|\$(?!\{)|\$\{(?:[^{}`]|`[^`]*`|\{[^{}]*\})*\})*`/g;
+    const all = [...source.matchAll(literal)];
+    const alone = all.filter((m, i) => {
+      // A template that calls a helper holds its own pairs, and `isEn ? "..." : "..."` names the English one first.
+      if (!HANGUL.test(m[0]) || /(?:Tx|Count)\(/.test(m[0]) || /isEn \? "[^"]*" : $/.test(source.slice(0, m.index))) return false;
+      const next = all[i + 1];
+      const between = next ? source.slice(m.index + m[0].length, next.index) : "";
+      return !next || HANGUL.test(next[0]) || !/^\s*(?:,|:|, en:)\s*$/.test(between);
+    });
+    assert.deepEqual(alone.map((m) => m[0]), [], file);
+  }
 });

@@ -40,7 +40,7 @@ impl LiveInfraHandle {
         let limit = list_limit(&params, 100, 200);
         let filters = incident_filters(&params);
         // Records of violated rules (`inc-corr-`) are findings unless a person worked on them.
-        let source = concat!("SELECT correlation_id, last_seq, ", crate::incident_state_sql!(), " AS state, projected_vertical, projected_severity, group_history_count, COALESCE(canonical_incident_id, '') AS incident_id, COALESCE(canonical_incident_number, '') AS incident_number, COALESCE(canonical_ticket_id, '') AS ticket_id, COALESCE(canonical_opened_at, '') AS opened_at, history::text AS history, search_document FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w WHERE w.key LIKE 'console\\_v1:operations:intervention:%' AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number)))");
+        let source = concat!("SELECT correlation_id, last_seq, ", crate::incident_state_sql!(), " AS state, projected_vertical, projected_severity, group_history_count, COALESCE(canonical_incident_id, '') AS incident_id, COALESCE(canonical_incident_number, '') AS incident_number, COALESCE(canonical_ticket_id, '') AS ticket_id, COALESCE(canonical_opened_at, '') AS opened_at, history::text AS history, search_document FROM operator_incident_projection WHERE valid_to_seq IS NULL AND has_canonical_incident AND ", crate::real_incident_sql!(), " AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w WHERE w.key LIKE 'console\\_v1:operations:intervention:%' AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number)))");
         let sql = format!(
             "SELECT correlation_id, last_seq, state, projected_vertical, projected_severity, \
                group_history_count, incident_id, incident_number, ticket_id, opened_at, history, \
@@ -102,6 +102,7 @@ impl LiveInfraHandle {
             let mut target_ref: Option<String> = None;
             let mut subscription: Option<String> = None;
             let mut rule_id: Option<String> = None;
+            let mut affected_resource_count: Option<u64> = None;
             let mut latest_mode = "shadow";
             let mut disposition = status.to_string();
             let mut agents: Vec<String> = Vec::new();
@@ -141,6 +142,9 @@ impl LiveInfraHandle {
                                 subscription = Some(sub.trim().to_string());
                             }
                         }
+                        if let Some(count) = entry.get("affected_resource_count").and_then(Value::as_u64) {
+                            affected_resource_count = Some(count);
+                        }
                         if let Some(rid) = entry.get("rule_id").and_then(Value::as_str) {
                             if !rid.trim().is_empty() {
                                 rule_id = Some(rid.trim().to_string());
@@ -178,6 +182,7 @@ impl LiveInfraHandle {
                 "lifecycle_state": lifecycle_state,
                 "target_ref": target_ref,
                 "resource": target_ref,
+                "affected_resource_count": affected_resource_count,
                 "subscription": subscription,
                 "rule_id": rule_id,
                 "disposition": disposition,

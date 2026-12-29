@@ -33,7 +33,7 @@ use part1_ruleslistcacheentry::{
     evict_stale_rules_list_cache, extract_auth, fetch_live_shield_outcomes,
     governance_error_payload, has_forbidden_query_sequence, hex_val, invalidate_rules_list_cache,
     is_exact_loopback_host, is_gov_db_meta_key, is_gov_enrichable_count_key, is_loopback_origin,
-    is_mandatory_rule_severity, is_repo_measured, is_safe_rule_id, json_no_store_response,
+    is_repo_measured, is_safe_rule_id, json_no_store_response,
     json_no_store_status, measured_envelope, merge_gov_db_object, mutation_idempotency_key,
     normalize_ontology_explore_payload, normalize_ontology_graph_payload, not_measured_response,
     page_governance, parse_query_params, percent_decode_component, postgres_measured_envelope,
@@ -56,16 +56,21 @@ use part2_governance_rule_detail::{
     api_governance_knowledge_provider, api_governance_ontology_graph,
     api_governance_ontology_instances, api_governance_ontology_instances_explore,
     api_governance_ontology_instances_states, api_governance_ontology_lineage,
-    api_governance_promotion_gates, api_governance_rule_activation_toggle,
+    api_governance_promotion_gates,
     api_governance_rule_candidates_list, api_governance_rule_candidates_promote,
     api_governance_rule_candidates_register, api_governance_rule_detail,
-    api_governance_rules_enforce_mandatory, api_governance_rules_findings_summary,
+    api_governance_rules_findings_summary,
     api_governance_workflows, api_governance_workflows_draft_delete,
     api_governance_workflows_draft_save, api_governance_workflows_validate,
     handle_governance_knowledge, merge_local_workflow_drafts_into_response,
     ontology_explore_payload_has_data, ontology_graph_payload_has_nodes,
     ontology_instances_payload_has_data, ontology_lineage_payload_has_data,
     ontology_states_payload_has_data, sync_exemption_to_core_gateway, validate_workflows_query,
+};
+mod rule_switch_routes;
+use rule_switch_routes::{
+    api_governance_reference_rules, api_governance_rule_activation_toggle,
+    api_governance_rule_changes, api_governance_rules_index,
 };
 mod part3_governance_documents;
 #[allow(unused_imports)]
@@ -81,7 +86,7 @@ use part3_governance_documents::{
     api_governance_scope, api_governance_security_cves, api_governance_security_cves_sync,
     api_governance_security_posture, api_governance_security_subscription_shield,
     api_governance_security_unknown_vulns, api_governance_trust_routing, check_doc_mutation_guards,
-    interview_queue_cache, invalidate_interview_queue_cache, INTERVIEW_QUEUE_CACHE,
+    interview_queue_cache, invalidate_interview_queue_cache, invalidate_subscription_shield_live_cache, INTERVIEW_QUEUE_CACHE,
     INTERVIEW_QUEUE_CACHE_TTL_SECS, SHIELD_LIVE_CACHE_TTL_SECS, SUBSCRIPTION_SHIELD_LIVE_CACHE,
 };
 

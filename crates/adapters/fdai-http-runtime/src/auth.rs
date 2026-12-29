@@ -94,6 +94,9 @@ pub const CONTRIBUTOR_ROLES: [OperatorRole; 3] = [
 
 pub const APPROVAL_ROLES: [OperatorRole; 2] = [OperatorRole::Approver, OperatorRole::Owner];
 
+/// Who may change the operating policy.
+pub const OWNER_ROLES: [OperatorRole; 1] = [OperatorRole::Owner];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum OperatorPrincipalKind {

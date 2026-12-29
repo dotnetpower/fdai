@@ -83,9 +83,9 @@
         switch (pid) {
           case "live": {
             if (params.range) opsClickIfPresent(panelEl, `[data-hm-range="${CSS.escape(params.range)}"]`);
-            if (params.view) opsClickIfPresent(panelEl, `[data-live-view="${CSS.escape(params.view)}"]`);
-            if (params.filter) opsClickIfPresent(panelEl, `[data-live-filter="${CSS.escape(params.filter)}"]`);
-            if (params.health) opsClickIfPresent(panelEl, `[data-live-health="${CSS.escape(params.health)}"]`);
+            // Links from before the redesign name the filters by record type.
+            const filter = { hil: "alert", deny: "alert", source: "change" }[params.filter] || params.filter;
+            if (filter) opsClickIfPresent(panelEl, `[data-live-filter="${CSS.escape(filter)}"]`);
             break;
           }
           case "incidents": {
@@ -141,7 +141,9 @@
             break;
           }
           case "configuration-baselines": {
-            if (params.view) opsClickIfPresent(panelEl, `[data-bl-view="${CSS.escape(params.view)}"]`);
+            // Addresses of the former "review" view open the same rows: the operations violations.
+            if (params.view === "review") opsClickIfPresent(panelEl, '[data-bl-filter="sre"]');
+            else if (params.view) opsClickIfPresent(panelEl, `[data-bl-view="${CSS.escape(params.view)}"]`);
             if (params.filter) opsClickIfPresent(panelEl, `[data-bl-filter="${CSS.escape(params.filter)}"]`);
             break;
           }
@@ -199,16 +201,10 @@
       const pid = panelEl.getAttribute("data-panel-id") || "";
 
       const hmRange = target.closest("[data-hm-range]");
-      if (hmRange && pid === "live") { opsUrlSet({ range: opsUrlNorm(hmRange.getAttribute("data-hm-range"), "week") }); return; }
-
-      const liveView = target.closest("[data-live-view]");
-      if (liveView && pid === "live") { opsUrlSet({ view: opsUrlNorm(liveView.getAttribute("data-live-view"), "flow") }); return; }
+      if (hmRange && pid === "live") { opsUrlSet({ range: opsUrlNorm(hmRange.getAttribute("data-hm-range"), "day") }); return; }
 
       const liveFilter = target.closest("[data-live-filter]");
       if (liveFilter && pid === "live") { opsUrlSet({ filter: opsUrlNorm(liveFilter.getAttribute("data-live-filter"), "all") }); return; }
-
-      const liveHealth = target.closest("[data-live-health]");
-      if (liveHealth && pid === "live") { opsUrlSet({ health: opsUrlNorm(liveHealth.getAttribute("data-live-health"), "all") }); return; }
 
       const incFilter = target.closest("[data-inc-filter]");
       if (incFilter && pid === "incidents") { opsUrlSet({ filter: opsUrlNorm(incFilter.getAttribute("data-inc-filter"), "all") }); return; }

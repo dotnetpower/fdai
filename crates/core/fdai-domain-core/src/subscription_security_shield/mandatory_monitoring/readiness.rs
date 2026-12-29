@@ -163,10 +163,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("approved_webjobs"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.pq-03"]),
-            summary_en: s("enable_kudu_artifact_probe=true but approved_webjobs is empty; every observed WebJob will alert as unauthorized."),
-            summary_ko: s("Kudu 프로브가 활성화되었으나 approved_webjobs 목록이 비어 있어 모든 WebJob이 비인가 경보로 탐지됩니다."),
-            remediation_en: s("Populate approved_webjobs in policy JSON with authorized WebJob names."),
-            remediation_ko: s("정책 JSON의 approved_webjobs에 승인된 WebJob 이름을 등록하세요."),
+            summary_en: s("No WebJob is approved yet, so every WebJob is reported."),
+            summary_ko: s("승인된 WebJob이 하나도 등록되지 않아 모든 WebJob을 알립니다."),
+            remediation_en: s("List the names of the approved WebJobs in the policy JSON (approved_webjobs)."),
+            remediation_ko: s("정책 JSON에 승인된 WebJob 이름을 등록하세요 (approved_webjobs)."),
         });
     }
 
@@ -186,10 +186,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
                 "fdai.mon.pq-02",
                 "fdai.mon.pq-03",
             ]),
-            summary_en: s("cicd_principals allowlist is empty; routine CI/CD deployments and Terraform reconciles may trigger false positives."),
-            summary_ko: s("cicd_principals(배포 파이프라인 허용 목록)이 비어 있어 정상 CI/CD 배포 및 Terraform 적용 시 오탐이 발생할 수 있습니다."),
-            remediation_en: s("Populate cicd_principals in FDAI_MANDATORY_POLICY_PATH and mandatory_cicd_caller_allowlist in Terraform."),
-            remediation_ko: s("FDAI_MANDATORY_POLICY_PATH의 cicd_principals 및 Terraform mandatory_cicd_caller_allowlist에 CI/CD 서비스 주체를 등록하세요."),
+            summary_en: s("No deployment identity is listed, so normal deployments and Terraform runs are reported too."),
+            summary_ko: s("배포용 ID가 등록되지 않아 정상 배포와 Terraform 적용도 알립니다."),
+            remediation_en: s("List your deployment service principals in the policy JSON (cicd_principals) and in Terraform (mandatory_cicd_caller_allowlist)."),
+            remediation_ko: s("배포에 쓰는 서비스 주체를 정책 JSON (cicd_principals)과 Terraform (mandatory_cicd_caller_allowlist)에 등록하세요."),
         });
     }
 
@@ -208,10 +208,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
                 "fdai.mon.al-21",
                 "fdai.mon.ex-03",
             ]),
-            summary_en: s("allowed_key_callers is empty; authorized operators or automation querying app/function/AOAI/Storage keys will alert."),
-            summary_ko: s("allowed_key_callers가 비어 있어 정상 운영자·자동화의 키/자격 증명 조회에서도 경보가 발생할 수 있습니다."),
-            remediation_en: s("Populate allowed_key_callers (and allowed_observer_principals for FDAI weekly appsettings/list scans)."),
-            remediation_ko: s("허용 호출자 목록(allowed_key_callers)과 FDAI 주간 스캔용 allowed_observer_principals를 정책 JSON에 설정하세요."),
+            summary_en: s("Nobody is approved to read keys, so normal key reads by operators and automation are reported too."),
+            summary_ko: s("키를 조회해도 되는 ID가 등록되지 않아 운영자와 자동화의 정상 조회도 알립니다."),
+            remediation_en: s("List the identities that may read keys in the policy JSON (allowed_key_callers), and FDAI's own identity (allowed_observer_principals)."),
+            remediation_ko: s("키를 조회해도 되는 ID (allowed_key_callers)와 FDAI 점검용 ID (allowed_observer_principals)를 정책 JSON에 등록하세요."),
         });
     }
 
@@ -223,10 +223,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("allowed_observer_principals"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.al-03", "fdai.mon.pq-03"]),
-            summary_en: s("allowed_observer_principals is empty; FDAI weekly Read-Only ARM appsettings/list scans (>=3 apps) will trigger AL-03 self-alerts."),
-            summary_ko: s("allowed_observer_principals가 비어 있어 FDAI 주간 WEBSITE_RUN_FROM_PACKAGE 점검(appsettings/list)이 AL-03 자가 경보를 유발할 수 있습니다."),
-            remediation_en: s("Add FDAI Observer Managed Identity to allowed_observer_principals and record its known IP in known_ips_by_actor."),
-            remediation_ko: s("FDAI Observer Managed Identity를 allowed_observer_principals에 등록하고 known_ips_by_actor에 고정 IP를 추가하세요."),
+            summary_en: s("FDAI's own identity is not listed, so its weekly check of app settings can be reported as a suspicious read."),
+            summary_ko: s("FDAI 점검용 ID가 등록되지 않아 FDAI가 매주 하는 앱 설정 점검도 의심스러운 조회로 알릴 수 있습니다."),
+            remediation_en: s("List the managed identity of FDAI in the policy JSON (allowed_observer_principals) together with its fixed IP address (known_ips_by_actor)."),
+            remediation_ko: s("FDAI의 관리 ID (allowed_observer_principals)와 고정 IP 주소 (known_ips_by_actor)를 정책 JSON에 등록하세요."),
         });
     }
 
@@ -238,10 +238,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("allowed_rbac_callers"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.al-06"]),
-            summary_en: s("allowed_rbac_callers is empty; all roleAssignments/write events (even non-privileged roles during KST business hours) will alert."),
-            summary_ko: s("allowed_rbac_callers가 비어 있어 주간 시간대 일반 역할 할당까지 모두 AL-06 경보로 발생합니다."),
-            remediation_en: s("Populate allowed_rbac_callers with approved daytime IAM/IaC principals (Owner/Contributor/privileged roles still alert unconditionally)."),
-            remediation_ko: s("주간 시간대 허용 IAM/IaC 호출자를 allowed_rbac_callers에 등록하세요(소유자·기여자 등 특권 역할은 항상 탐지됨)."),
+            summary_en: s("Nobody is approved to assign roles, so every role assignment is reported, even a normal one in working hours."),
+            summary_ko: s("역할을 부여해도 되는 ID가 등록되지 않아 업무 시간의 일반 역할 할당까지 모두 알립니다."),
+            remediation_en: s("List the identities that may assign roles in working hours in the policy JSON (allowed_rbac_callers). Privileged roles such as Owner and Contributor are always reported."),
+            remediation_ko: s("업무 시간에 역할을 부여해도 되는 ID를 정책 JSON에 등록하세요 (allowed_rbac_callers). 소유자, 기여자 같은 특권 역할은 항상 알립니다."),
         });
     }
 
@@ -253,10 +253,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("approved_ai_subscriptions,approved_ai_regions"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.al-08"]),
-            summary_en: s("approved_ai_subscriptions or approved_ai_regions is empty; every Cognitive Services / AOAI write will alert as unapproved."),
-            summary_ko: s("승인된 AI 구독(approved_ai_subscriptions) 또는 리전(approved_ai_regions)이 비어 있어 모든 AOAI 생성·변경이 미승인으로 탐지됩니다."),
-            remediation_en: s("Set approved_ai_subscriptions and approved_ai_regions in policy JSON and mandatory_allowed_ai_regions in Terraform."),
-            remediation_ko: s("정책 JSON의 approved_ai_subscriptions/approved_ai_regions와 Terraform mandatory_allowed_ai_regions를 지정하세요."),
+            summary_en: s("The approved subscriptions or regions for AI are not listed, so every new or changed AI service is reported as unapproved."),
+            summary_ko: s("AI를 써도 되는 구독이나 리전이 등록되지 않아 AI 서비스를 만들거나 바꾸면 모두 미승인으로 알립니다."),
+            remediation_en: s("List the approved subscriptions (approved_ai_subscriptions) and regions (approved_ai_regions) in the policy JSON, and the regions in Terraform (mandatory_allowed_ai_regions)."),
+            remediation_ko: s("승인된 구독 (approved_ai_subscriptions)과 리전 (approved_ai_regions)을 정책 JSON에, 리전은 Terraform (mandatory_allowed_ai_regions)에도 등록하세요."),
         });
     }
 
@@ -268,10 +268,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("approved_aoai_model_max_capacity"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.al-20"]),
-            summary_en: s("approved_aoai_model_max_capacity is empty; every AOAI model deployment will alert as unapproved."),
-            summary_ko: s("승인 AOAI 모델·용량 맵(approved_aoai_model_max_capacity)이 비어 있어 모든 모델 배포가 미승인으로 탐지됩니다."),
-            remediation_en: s("Register approved model names and max TPM/PTU caps in approved_aoai_model_max_capacity."),
-            remediation_ko: s("approved_aoai_model_max_capacity에 승인 모델명과 최대 용량(TPM/PTU)을 등록하세요."),
+            summary_en: s("No approved AI model is listed, so every model deployment is reported as unapproved."),
+            summary_ko: s("승인된 AI 모델이 등록되지 않아 모든 모델 배포를 미승인으로 알립니다."),
+            remediation_en: s("List the approved models and their largest capacity (TPM or PTU) in the policy JSON (approved_aoai_model_max_capacity)."),
+            remediation_ko: s("승인된 모델 이름과 최대 용량(TPM 또는 PTU)을 정책 JSON에 등록하세요 (approved_aoai_model_max_capacity)."),
         });
     }
 
@@ -283,10 +283,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("allowed_egress_destinations,allowed_egress_cidrs"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.ex-04"]),
-            summary_en: s("Both allowed_egress_destinations and allowed_egress_cidrs are empty; every outbound internet flow will trigger EX-04."),
-            summary_ko: s("인터넷 방향 허용 목록(allowed_egress_destinations, allowed_egress_cidrs)이 비어 있어 모든 아웃바운드 통신이 EX-04 경보를 유발합니다."),
-            remediation_en: s("Populate allowed_egress_destinations (FQDN suffixes) and allowed_egress_cidrs (IPv4 CIDRs) in policy JSON & Terraform."),
-            remediation_ko: s("정책 JSON과 Terraform에 허용 도메인(allowed_egress_destinations) 및 허용 IPv4 CIDR(allowed_egress_cidrs)을 등록하세요."),
+            summary_en: s("No allowed internet destination is listed, so all outbound traffic is reported."),
+            summary_ko: s("허용된 인터넷 주소가 등록되지 않아 밖으로 나가는 통신을 모두 알립니다."),
+            remediation_en: s("List the allowed domains (allowed_egress_destinations) and IPv4 ranges (allowed_egress_cidrs) in the policy JSON and in Terraform."),
+            remediation_ko: s("허용할 도메인 (allowed_egress_destinations)과 IPv4 대역 (allowed_egress_cidrs)을 정책 JSON과 Terraform에 등록하세요."),
         });
     }
 
@@ -303,10 +303,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
                 "fdai.mon.ex-03",
                 "fdai.mon.ex-08",
             ]),
-            summary_en: s("known_ips_by_actor baseline is empty; new-IP detection is inactive in Rust evaluation until 14-day actor IP baselines are populated (KQL rules still build 14d Log Analytics baselines)."),
-            summary_ko: s("known_ips_by_actor 기준선이 비어 있어 Rust 엔진의 '새 IP' 탐지가 비활성 상태입니다(Log Analytics KQL 룰은 14일 데이터 적재 후 자동 동작)."),
-            remediation_en: s("Feed 14-day actor IP baselines into policy JSON / PostgreSQL persistence or rely on Log Analytics KQL rules once 14 days of logs exist."),
-            remediation_ko: s("14일 호출자 IP 기준선을 정책/PostgreSQL에 적재하거나 Log Analytics 14일 기준선 수집 완료 여부를 확인하세요."),
+            summary_en: s("The usual IP addresses of each account are not known yet, so FDAI itself cannot find access from a new IP. The Log Analytics rules find it once they have 14 days of logs."),
+            summary_ko: s("계정별로 평소 쓰는 IP 기록이 없어 FDAI가 새 IP의 접근을 직접 찾지 못합니다. Log Analytics 규칙은 로그가 14일 쌓이면 찾습니다."),
+            remediation_en: s("Record 14 days of usual IP addresses in the policy JSON (known_ips_by_actor), or wait until Log Analytics holds 14 days of logs."),
+            remediation_ko: s("14일 동안의 평소 IP를 정책 JSON에 등록하거나 (known_ips_by_actor), Log Analytics에 로그가 14일 쌓일 때까지 기다리세요."),
         });
     }
 
@@ -318,10 +318,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("known_kv_callers"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.ex-09"]),
-            summary_en: s("known_kv_callers baseline is empty; EX-09 new-caller detection is inactive in Rust evaluation (mass-read detection remains active)."),
-            summary_ko: s("known_kv_callers 기준선이 비어 있어 EX-09 '새 호출자' 탐지가 Rust 평가에서 비활성 상태입니다(대량 조회 탐지는 동작)."),
-            remediation_en: s("Populate known_kv_callers per vault ARM ID (and allowed_kv_service_callers for backup/platform services)."),
-            remediation_ko: s("Key Vault별 정상 호출자 목록(known_kv_callers)과 플랫폼 허용 목록(allowed_kv_service_callers)을 등록하세요."),
+            summary_en: s("The usual callers of each Key Vault are not known yet, so a new caller is not found. Reading many secrets at once is still found."),
+            summary_ko: s("Key Vault를 평소 쓰는 ID 기록이 없어 새로 접근한 ID를 찾지 못합니다. 한꺼번에 많이 조회하는 경우는 찾습니다."),
+            remediation_en: s("List the usual callers of each Key Vault (known_kv_callers) and the platform services such as backup (allowed_kv_service_callers)."),
+            remediation_ko: s("Key Vault마다 평소 쓰는 ID (known_kv_callers)와 백업 같은 플랫폼 서비스 (allowed_kv_service_callers)를 등록하세요."),
         });
     }
 
@@ -333,10 +333,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("known_aoai_ips,known_aoai_callers"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.ex-10"]),
-            summary_en: s("known_aoai_ips and known_aoai_callers are empty; EX-10 new-IP / new-Private-Endpoint-caller detection is inactive in Rust evaluation (token/request/401/429 detection remains active)."),
-            summary_ko: s("known_aoai_ips 및 known_aoai_callers가 비어 있어 EX-10 새 IP·PE 호출자 탐지가 Rust 평가에서 비활성 상태입니다(토큰·401/429 급증 탐지는 동작)."),
-            remediation_en: s("Populate known_aoai_ips for public endpoints and known_aoai_callers (Entra OID/SP) for Private Endpoint AOAI accounts."),
-            remediation_ko: s("퍼블릭 AOAI는 known_aoai_ips, Private Endpoint AOAI는 known_aoai_callers(Entra OID/SP) 기준선을 등록하세요."),
+            summary_en: s("The usual callers of Azure OpenAI are not known yet, so a new IP address or caller is not found. A jump in tokens or errors is still found."),
+            summary_ko: s("Azure OpenAI를 평소 쓰는 IP와 ID 기록이 없어 새 IP나 새 호출자를 찾지 못합니다. 토큰이나 오류가 갑자기 늘어나는 경우는 찾습니다."),
+            remediation_en: s("List the usual IP addresses (known_aoai_ips) and, for private endpoints, the usual callers (known_aoai_callers)."),
+            remediation_ko: s("평소 쓰는 IP (known_aoai_ips)를 등록하고, 프라이빗 엔드포인트로 쓰는 계정은 호출자 ID (known_aoai_callers)를 등록하세요."),
         });
     }
 
@@ -370,10 +370,10 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
             policy_key: s("break_glass_accounts"),
             auto_detectable: true,
             affected_controls: vec_s(&["fdai.mon.ex-02"]),
-            summary_en: s("break_glass_accounts is empty; emergency Break-Glass logins will not be isolated into dedicated direct-SMS alerts."),
-            summary_ko: s("break_glass_accounts가 비어 있어 비상(Break-Glass) 계정 로그인의 전용 즉시 SMS 분리 경보가 비활성 상태입니다."),
-            remediation_en: s("Register emergency Break-Glass UPNs in policy.break_glass_accounts and Terraform mandatory_break_glass_upns."),
-            remediation_ko: s("정책 break_glass_accounts 및 Terraform mandatory_break_glass_upns에 비상 계정 UPN을 등록하세요."),
+            summary_en: s("No emergency account is listed, so a sign-in with one does not send its own immediate SMS."),
+            summary_ko: s("비상 계정이 등록되지 않아 비상 계정으로 로그인해도 전용 문자 알림을 바로 보내지 않습니다."),
+            remediation_en: s("List the emergency accounts in the policy JSON (break_glass_accounts) and in Terraform (mandatory_break_glass_upns)."),
+            remediation_ko: s("비상 계정을 정책 JSON (break_glass_accounts)과 Terraform (mandatory_break_glass_upns)에 등록하세요."),
         });
     }
 

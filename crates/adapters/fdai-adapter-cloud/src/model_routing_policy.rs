@@ -899,6 +899,16 @@ pub fn normalize_streaming_passive_total_ms(
     ttft.saturating_add(normalized_gen_ms)
 }
 
+tokio::task_local! {
+    static UNTIMED: ();
+}
+
+/// Runs a call that nobody waits for. Its duration does not count when a fast deployment is chosen:
+/// such a call may think longer, and that must not move the questions of people to another model.
+pub async fn untimed<F: std::future::Future>(call: F) -> F::Output {
+    UNTIMED.scope((), call).await
+}
+
 /// Records an observed live inference outcome with optional Time-To-First-Token (`ttft_ms`).
 pub fn record_passive_outcome_with_ttft(
     deployment: &str,
@@ -911,6 +921,7 @@ pub fn record_passive_outcome_with_ttft(
     if dep.is_empty() {
         return;
     }
+    let (total_ms, ttft_ms) = if UNTIMED.try_with(|_| ()).is_ok() { (None, None) } else { (total_ms, ttft_ms) };
     let Ok(mut guard) = passive_registry().lock() else {
         return;
     };
@@ -1201,6 +1212,15 @@ mod tests {
             Some("gpt-4.1-nano"),
         );
         assert!(closed.selected_deployment.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_call_that_nobody_waits_for_leaves_the_latency_alone() {
+        let latency = |dep: &str| snapshot_passive_circuits().get(dep).map(|s| (s.recent_total_ms.clone(), s.last_status_code));
+        untimed(async { record_passive_outcome("dep-untimed", 200, Some(20_000), 100) }).await;
+        assert_eq!(latency("dep-untimed"), Some((Vec::new(), Some(200))));
+        record_passive_outcome("dep-untimed", 200, Some(900), 101);
+        assert_eq!(latency("dep-untimed"), Some((vec![900], Some(200))));
     }
 
     #[test]

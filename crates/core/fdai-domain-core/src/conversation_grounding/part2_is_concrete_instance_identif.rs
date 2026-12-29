@@ -10,7 +10,7 @@ use super::*;
 /// (`tls-1.2`, `cvss-3.1`, `python-3.12`, `utf-8`, `p0-p1`, `d-14`), or plain prose/CLI snippets.
 pub(super) fn is_concrete_instance_identifier(tok: &str) -> bool {
     let t = tok.trim();
-    if t.len() < 4 || t.contains(' ') || t.starts_with('/') || t.starts_with("--") {
+    if t.len() < 4 || t.contains(' ') || t.starts_with('/') || t.starts_with('-') {
         return false;
     }
     // Ignore ISO dates/timestamps like 2026-11-30 or 2026-11-30T00:49:41Z
@@ -113,7 +113,7 @@ pub(super) fn is_concrete_instance_identifier(tok: &str) -> bool {
                 tail,
                 "related" | "relevant" | "based" | "specific" | "wide" | "level" | "only" | "managed"
                     | "owned" | "hosted" | "facing" | "side" | "like" | "type" | "bound" | "enabled"
-                    | "backed" | "connected" | "scoped" | "generated"
+                    | "backed" | "connected" | "scoped" | "generated" | "name" | "names" | "id" | "ids"
             )
         {
             return false;

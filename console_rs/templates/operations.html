@@ -50,6 +50,7 @@
               <p class="page-subtitle" id="activePanelSubtitle">실시간 운영 활동, 수집기 상태, 정책 점검 및 승인 대기 현황</p>
             </div>
             <div class="page-head-actions">
+              <span class="cs-badge tone-neutral" id="liveStreamStatusBadge"><span class="cs-dot"></span>실시간 연결 확인 중...</span>
               <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="opsSubFilter">
                 <option value="all">구독: 전체 연결 구독</option>
               </select>
@@ -220,13 +221,15 @@
   <div id="fdaiDrawerBackdrop" class="drawer-backdrop" hidden>
     <aside id="fdaiDrawerPanel" class="drawer-panel" role="dialog" aria-modal="true" aria-labelledby="fdaiDrawerTitle">
       <div class="drawer-head adv-drawer-head">
-      <div class="adv-drawer-title-block">
-          <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
-          <p id="fdaiDrawerMeta" class="drawer-meta"></p>
+        <div class="adv-drawer-head-top">
+          <div id="fdaiDrawerMeta" class="drawer-meta adv-drawer-badges"></div>
+          <button type="button" class="icon-btn adv-drawer-close-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
+          </button>
         </div>
-        <button type="button" class="icon-btn" id="fdaiDrawerClose" aria-label="상세 패널 닫기" data-ut-title="상세 패널 닫기" data-ut-body="상세 패널을 닫습니다 (Esc 또는 뒤로가기).">
-          <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M3 3l8 8M11 3l-8 8"/></svg>
-        </button>
+        <div class="adv-drawer-title-block">
+          <h3 id="fdaiDrawerTitle" class="drawer-title">상세 보기</h3>
+        </div>
       </div>
       <div class="drawer-body">
         <dl id="fdaiDrawerFacts" class="drawer-facts"></dl>
@@ -250,7 +253,11 @@
 /* @include: operations/scripts/01-toast-timer.js */
 /* @include: shared/rule-text.js */
 /* @include: shared/alert-text.js */
+/* @include: shared/incident-text.js */
 /* @include: operations/scripts/16-readable-text.js */
+/* @include: operations/scripts/18-live-monitor.js */
+/* @include: operations/scripts/19-live-board.js */
+/* @include: operations/scripts/20-live-detail.js */
 /* @include: operations/scripts/02-mk-copy-link-btn.js */
 /* @include: operations/scripts/03-incidents.js */
 /* @include: components/code-security-workbench.js */

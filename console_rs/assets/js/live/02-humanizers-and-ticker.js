@@ -875,7 +875,7 @@
           priority: "highlight",
           badge: "안전 유지",
           tone: "live",
-          text: `감사 원장 ${posture.event_count.toLocaleString()}건 전수 대조 결과 안전 정책 위반 0건 불변식이 정상 유지되고 있습니다.`,
+          text: `감사 원장 ${posture.event_count.toLocaleString()}건을 모두 확인했고, 안전 정책 위반은 0건입니다.`,
           href: "/overview/control-assurance",
           linkText: "안전 통제",
         });
@@ -1471,7 +1471,7 @@
     if (!root || typeof root.querySelectorAll !== "function") return;
     const autoInfer = !opts || opts.autoInfer !== false;
     const selector = autoInfer
-      ? "button.cs-btn, a.cs-btn, a.insp-action-item, button.insp-action-item, button.signal-chip, button.ov-fact-link, button.adv-rail-qw-item, button.adv-rec-btn, button[data-adv-open], button[data-adv-drawer-jump], button[data-drawer-title], button[data-drawer-item-id], a[target='_blank'], a[download], [data-action-surface]"
+      ? "button.cs-btn, a.cs-btn, a.insp-action-item, button.insp-action-item, button.signal-chip, button.ov-fact-link, button.adv-rec-btn, button[data-adv-open], button[data-adv-drawer-jump], button[data-drawer-title], button[data-drawer-item-id], a[target='_blank'], a[download], [data-action-surface]"
       : "[data-action-surface]";
     root.querySelectorAll(selector).forEach((el) => enhanceOneActionAffordance(el, { autoInfer }));
   }
@@ -1567,9 +1567,6 @@
     renderSafeTableRows,
     renderMeasurementBadge,
     renderAuditIntegrityBadge,
-    isMandatorySeverity,
-    toggleRuleActivation,
-    enforceMandatoryRules,
     submitAuditedMutation,
     // The console shows measured data only. Panels that still ask get the one possible answer.
     isLiveMode: () => true

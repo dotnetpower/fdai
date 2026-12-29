@@ -1,7 +1,7 @@
 ---
 title: 오퍼레이터 시작 SRE 및 아키텍처 리뷰
 translation_of: operator-initiated-sre-and-arb.md
-translation_source_sha: 8b9771609617004eff13ebabc5ee781f7dffe7b1
+translation_source_sha: 4bf07a76184680a3afda1b5e322734b4ecb0df0f
 translation_revised: 2026-12-27
 ---
 
@@ -52,7 +52,8 @@ FDAI는 모든 작업 단위에 상관관계 ID를 부여합니다. 인시던트
 [`incident_promotion.rs`](../../../services_rs/core-control-plane/src/pantheon_control_loop/incident_promotion.rs)에
 있습니다.
 
-- Azure Service Health 또는 Resource Health가 보고한 중단.
+- Azure Service Health 또는 Resource Health가 보고한 중단. 누군가 Azure에 중지를 요청한 가상 머신은
+  해당하지 않습니다. 단, 시작을 요청한 뒤에도 돌아오지 않으면 중단으로 봅니다.
 - 심각도가 높은 Defender 경보, 또는 알려진 약점이 있는 리소스의 Defender 신호.
 - 누구도 건드릴 이유가 없는 미끼의 사용.
 - 한 공격에 속하는 여러 단계.

@@ -1,119 +1,95 @@
-          <section class="panel-view" data-panel-id="alert-quality" data-hub-root="alert-quality" data-panel-title="알림 품질" data-panel-summary="오탐·중복 알림 억제 추이, 규칙별 노이즈 분해 및 단일 축 개선 제안 피드백" hidden>
-            <div class="cs-guide-strip" id="aqGuideStrip" role="region" aria-label="알림 품질 빠른 요약 및 보기 전환">
-              <div class="cs-guide-copy">
-                <span class="cs-guide-title" id="aqGuideTitle">알림 품질 요약</span>
-                <span class="cs-guide-desc" id="aqGuideDesc">반복 소음 알림 규칙을 선택해 안전한 개선 초안을 만들 수 있습니다.</span>
+          <section class="panel-view" data-parts data-panel-id="alert-quality" data-hub-root="alert-quality" data-panel-title="알림 품질" data-panel-summary="확인할 운영 알림, 같은 알림이 잦은 종류와 개선 초안" hidden>
+            <div id="aqFigures" class="fp-figures" role="group" aria-label="알림 요약"></div>
+
+            <section class="fp-card" id="aqLiveAlertsCard" aria-label="운영 알림 목록">
+              <div class="ops-tabs" role="tablist" aria-label="알림 보기 전환" id="aqListTabs">
+                <button type="button" role="tab" class="ops-tab is-active" aria-selected="true" data-aq-list="alerts">알림 목록</button>
+                <button type="button" role="tab" class="ops-tab" aria-selected="false" data-aq-list="kinds">종류별 건수</button>
               </div>
-              <div class="cs-quick-chips" role="group" aria-label="알림 항목 보기 전환" id="aqViewChips">
-                <button type="button" class="cs-quick-chip is-active" aria-pressed="true" data-aq-view="core" id="aqViewCoreBtn">핵심 알림 규칙만</button>
-                <button type="button" class="cs-quick-chip" aria-pressed="false" data-aq-view="signals" id="aqViewSignalsBtn">분석기 세부 신호</button>
-                <button type="button" class="cs-quick-chip" aria-pressed="false" data-aq-view="all" id="aqViewAllBtn">전체 보기</button>
-              </div>
-            </div>
-
-            <div class="ops-inline-bar">
-              <img class="ops-ico" src="/azure-icons/alerts.svg" alt="" loading="lazy" decoding="async">
-              <strong style="font-size:13px">평가 범위</strong>
-              <select class="cs-select" id="aqScopeSelect" aria-label="알림 품질 범위">
-                <option value="">평가 범위 조회 중...</option>
-              </select>
-              <span class="cs-badge tone-neutral" id="aqSuppressionBadge"><span class="cs-dot"></span>알림 품질 조회 중...</span>
-              <span class="cs-badge tone-neutral" id="aqAckBadge"><span class="cs-dot"></span>확인 응답률: 미측정</span>
-            </div>
-
-            <div id="aqFilterCollapseHost"></div>
-
-            <section class="split-2to1" aria-label="오탐·노이즈 억제 추이 및 개선 제안 폼">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title" id="aqChartTitle">최근 7일 알림 노이즈 억제 및 오탐 상위 규칙</h3>
-                    <p class="card-desc" id="aqChartDesc">중복·일시 경보는 자동 처리로 억제하고, 담당자가 반드시 확인해야 할 알림만 전달합니다.</p>
+              <div class="fp-card-head"><h3>운영 알림</h3><span class="fp-count" id="aqLiveAlertsCountBadge" role="status"></span></div>
+              <div class="fp-card-body">
+                <div class="ops-list-tools" id="aqAlertTools">
+                  <div class="fp-toolbar">
+                    <div class="fp-chips" role="tablist" aria-label="알림 상태" id="aqStateTabs">
+                      <button type="button" role="tab" class="fp-chip is-active" aria-selected="true" data-aq-state="open">확인할 알림</button>
+                      <button type="button" role="tab" class="fp-chip" aria-selected="false" data-aq-state="acknowledged">확인함</button>
+                      <button type="button" role="tab" class="fp-chip" aria-selected="false" data-aq-state="resolved">해결됨</button>
+                      <button type="button" role="tab" class="fp-chip" aria-selected="false" data-aq-state="all">전체</button>
+                    </div>
+                    <div class="vr-filter-host" id="aqFilterCollapseHost"></div>
+                    <button type="button" class="fp-chip is-end" id="aqGroupBtn" aria-pressed="true" title="같은 알림을 한 줄로 모아 보기" data-no-float-open="true">묶어 보기</button>
                   </div>
                 </div>
-                <div id="aqChartHost"><div class="cell-muted">불러오는 중...</div></div>
-                <div class="table-wrap">
-                  <table class="cs-table" id="aqFindingsTable" data-sortable aria-label="알림 품질 규칙별 노이즈 분해 표">
-                    <thead><tr><th scope="col" data-sort-key="rule">알림 규칙</th><th scope="col" data-sort-key="reason">원인 분류</th><th scope="col" data-sort-key="count">전달 · 억제 현황</th><th scope="col" data-sort-key="rec">권장 조정</th><th scope="col">선택</th></tr></thead>
-                    <tbody id="aqFindingsTableBody">
-                      <tr><td colspan="5" class="cell-muted">불러오는 중...</td></tr>
-                    </tbody>
+                <div id="aqAlertState"></div>
+                <div id="aqKindList"></div>
+                <div class="ops-rows" id="aqAlertTableWrap" hidden>
+                  <table class="cs-table" id="aqLiveAlertsTable" aria-label="운영 알림 목록">
+                    <thead><tr><th scope="col">알림 내용</th><th scope="col">심각도</th><th scope="col">종류</th><th scope="col">최근 발생</th><th scope="col">할 일</th></tr></thead>
+                    <tbody id="aqLiveAlertsTableBody"></tbody>
                   </table>
                 </div>
-              </div>
-
-              <aside class="surface-card cs-sticky-inspector" aria-label="알림 개선 초안 만들기 3단계 가이드">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">알림 개선 초안 만들기 (감시 전용 · 안전)</h3>
-                    <p class="card-desc">초안 검토 후 승인 절차를 거쳐 반영됩니다.</p>
-                  </div>
-                </div>
-                <form id="aqProposalForm" class="cs-step-guide" novalidate>
-                  <div class="cs-step-row">
-                    <div class="cs-step-head">
-                      <span class="cs-step-num" aria-hidden="true">1</span>
-                      <span>어떤 알림 규칙을 조정할까요?</span>
-                    </div>
-                    <select class="cs-select" id="aqRuleSelect" aria-label="알림 품질 대상 규칙 선택">
-                      <option value="">불러오는 중...</option>
-                    </select>
-                    <p class="cs-step-hint">좌측 표에서 '제안에 반영'을 누르거나 목록에서 직접 선택하세요.</p>
-                  </div>
-                  <div class="cs-step-row">
-                    <div class="cs-step-head">
-                      <span class="cs-step-num" aria-hidden="true">2</span>
-                      <span>무엇을 어떻게 바꿀까요?</span>
-                    </div>
-                    <select class="cs-select" id="aqAxisSelect" aria-label="알림 품질 개선 축 선택">
-                      <option value="evaluation">평가 임계·주기 조정</option>
-                      <option value="routing">알림 수신 그룹 라우팅 조정</option>
-                      <option value="suppression">사전 준비된 억제 규칙 적용</option>
-                    </select>
-                    <input type="text" class="cs-input" id="aqValueInput" aria-label="알림 품질 제안 값 입력" maxlength="200" value="" placeholder="예: 15분 내 5회 이상 재시작 시 알림" required>
-                    <p class="cs-step-hint" id="aqAxisHint">예: 15분 내 5회 이상 재시작 시 알림 (또는 임계치 180ms)</p>
-                  </div>
-                  <div class="cs-step-row">
-                    <div class="cs-step-head">
-                      <span class="cs-step-num" aria-hidden="true">3</span>
-                      <span>변경 전/후 미리보기 확인 후 검토 요청</span>
-                    </div>
-                    <div class="diff-box" id="aqPreviewBox">
-                      <strong>제안 미리보기</strong>
-                    </div>
-                    <label class="ops-check-label" style="font-size:12.5px">
-                      <input type="checkbox" id="aqPrecheck" aria-label="알림 처리 규칙 및 감시 전용 안전 기준 확인">
-                      <span>사전 준비된 알림 처리 규칙 및 감시 전용 (Shadow) 안전 기준을 확인했습니다.</span>
-                    </label>
-                    <button type="submit" class="cs-btn cs-btn-accent" data-action-surface="chat" data-ut-title="알림 품질 초안 검토" data-ut-body="개선안 초안을 채팅에서 검토합니다. 실제 규칙 변경·큐 등록·알림 전송은 수행하지 않습니다.">개선안 초안 채팅 검토</button>
-                  </div>
-                </form>
-              </aside>
-            </section>
-
-            <section class="surface-card" id="aqLiveAlertsCard" aria-label="실시간 운영 알림 확인 (Ack)" style="margin-top:16px">
-              <div class="card-head">
-                <div>
-                  <h3 class="card-title">실시간 운영 알림 · 확인 처리 (Ack)</h3>
-                  <p class="card-desc" id="aqLiveAlertsDesc">코어 관측 파이프라인에서 발생한 실시간 운영 알림의 상태를 확인하고 감사 이력과 함께 확인(Ack) 처리합니다.</p>
-                </div>
-                <span class="cs-badge tone-neutral" id="aqLiveAlertsCountBadge"><span class="cs-dot"></span>조회 중...</span>
-              </div>
-              <div class="table-wrap">
-                <table class="cs-table" id="aqLiveAlertsTable" aria-label="실시간 운영 알림 목록 및 확인 처리 표">
-                  <thead>
-                    <tr>
-                      <th scope="col">심각도</th>
-                      <th scope="col">알림 내용</th>
-                      <th scope="col">분류 · 출처</th>
-                      <th scope="col">상태</th>
-                      <th scope="col">조치</th>
-                    </tr>
-                  </thead>
-                  <tbody id="aqLiveAlertsTableBody">
-                    <tr><td colspan="5" style="text-align:center;padding:16px;color:var(--cs-text-soft)">실시간 운영 알림을 불러오는 중입니다...</td></tr>
-                  </tbody>
-                </table>
+                <div id="aqAlertPager"></div>
               </div>
             </section>
+
+            <div class="fp-split">
+              <section class="fp-card" id="aqRulesCard" aria-label="알림 품질">
+                <div class="fp-card-head"><h3 id="aqChartTitle">알림 품질</h3><span class="fp-count" id="aqSuppressionBadge" role="status"></span></div>
+                <div class="fp-card-body">
+                  <div class="ops-list-tools">
+                    <div class="fp-toolbar">
+                      <div class="fp-chips" role="group" aria-label="알림 항목 보기 전환" id="aqViewChips">
+                        <button type="button" class="fp-chip is-active" aria-pressed="true" data-aq-view="core">반복된 알림</button>
+                        <button type="button" class="fp-chip" aria-pressed="false" data-aq-view="signals">분석기 세부 신호</button>
+                        <button type="button" class="fp-chip" aria-pressed="false" data-aq-view="all">전체 보기</button>
+                      </div>
+                      <select class="cs-select is-end" id="aqScopeSelect" aria-label="알림 품질 범위">
+                        <option value="all">모든 평가 범위</option>
+                      </select>
+                    </div>
+                  </div>
+                  <div id="aqAckBadge" class="ops-note" hidden></div>
+                  <div id="aqChartHost" class="aq-chart" role="group" aria-label="종류별 받은 알림과 서로 다른 알림" hidden></div>
+                  <div id="aqRuleState"></div>
+                  <div class="ops-rows" id="aqRuleTableWrap" hidden>
+                    <table class="cs-table" id="aqFindingsTable" data-sortable aria-label="같은 알림이 잦은 종류와 분석기 신호">
+                      <thead><tr><th scope="col" data-sort-key="rule">종류 · 규칙</th><th scope="col" data-sort-key="reason">이유</th><th scope="col" data-sort-key="count">건수</th><th scope="col" data-sort-key="rec">검토할 조건</th><th scope="col">선택</th></tr></thead>
+                      <tbody id="aqFindingsTableBody"></tbody>
+                    </table>
+                  </div>
+                  <div id="aqRulePager"></div>
+                </div>
+              </section>
+
+              <section class="fp-card" id="aqDraftCard" aria-label="알림 개선 초안 만들기">
+                <div class="fp-card-head"><h3>알림 개선 초안 만들기</h3></div>
+                <div class="fp-card-body">
+                  <p class="ops-note">채팅에서 검토만 합니다. 실제 알림 규칙은 바뀌지 않습니다.</p>
+                  <form id="aqProposalForm" class="cs-step-guide" novalidate>
+                    <div class="cs-step-row">
+                      <label class="cs-step-head" for="aqRuleSelect"><span class="cs-step-num" aria-hidden="true">1</span><span>바꿀 알림 규칙</span></label>
+                      <select class="cs-select" id="aqRuleSelect" aria-label="알림 품질 대상 규칙 선택"><option value="">불러오는 중...</option></select>
+                    </div>
+                    <div class="cs-step-row">
+                      <label class="cs-step-head" for="aqAxisSelect"><span class="cs-step-num" aria-hidden="true">2</span><span>바꿀 내용</span></label>
+                      <select class="cs-select" id="aqAxisSelect" aria-label="알림 품질 개선 축 선택">
+                        <option value="evaluation">알림을 보내는 조건</option>
+                        <option value="routing">알림을 받을 곳</option>
+                        <option value="suppression">알림을 멈출 시간</option>
+                      </select>
+                      <input type="text" class="cs-input" id="aqValueInput" aria-label="알림 품질 제안 값 입력" maxlength="200" value="" required>
+                    </div>
+                    <div class="cs-step-row">
+                      <div class="cs-step-head"><span class="cs-step-num" aria-hidden="true">3</span><span>확인 후 검토 요청</span></div>
+                      <div class="diff-box" id="aqPreviewBox"></div>
+                      <label class="ops-check-label">
+                        <input type="checkbox" id="aqPrecheck" aria-label="실제 규칙이 바뀌지 않는 초안임을 확인">
+                        <span>실제 규칙이 바뀌지 않는 초안임을 확인했습니다.</span>
+                      </label>
+                      <button type="submit" class="cs-btn cs-btn-accent" data-action-surface="chat">채팅에서 초안 검토</button>
+                    </div>
+                  </form>
+                </div>
+              </section>
+            </div>
           </section>

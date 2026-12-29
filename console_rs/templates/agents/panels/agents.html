@@ -1,44 +1,44 @@
-<section class="panel-view" data-panel-id="agents" data-hub-root="agents" data-panel-title="에이전트 현황" data-panel-summary="15개 에이전트의 실시간 작업 상태, 담당 영역 및 현재 처리 중인 항목">
+<section class="panel-view" data-panel-id="agents" data-parts data-hub-root="agents" data-panel-title="에이전트 현황" data-panel-summary="15개 에이전트의 실시간 작업 상태, 담당 영역 및 현재 처리 중인 항목">
   <section class="graph-wb" id="agentsWorkbench" aria-label="15개 에이전트 현황 워크벤치">
-    <div class="ag-unified-bar">
+    <div id="agFigures" class="ag-figures"></div>
+
+    <div class="fp-toolbar ag-toolbar">
       <div class="ag-status-chips" role="group" aria-label="에이전트 상태 필터 및 요약">
         <button type="button" class="ag-status-chip is-active" data-ag-status="all" aria-pressed="true"><span>전체</span><span class="stat-pill-v">15</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="active" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>활성</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="working" data-ag-quick-status="working" title="최근 1시간 안에 활동이 기록된 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sre)"></span><span>작업 중</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="watching" data-ag-quick-status="watching" title="최근 7일 안에 활동했지만 1시간 넘게 새 기록이 없는 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>감시 중</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="idle" data-ag-quick-status="idle" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-human)"></span><span>대기</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="stopped" data-ag-quick-status="stopped" title="2분 넘게 실행되지 않은 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>멈춤</span><span class="stat-pill-v">미측정</span></button>
-        <button type="button" class="ag-status-chip" data-ag-status="unobserved" data-ag-quick-status="unobserved" aria-pressed="false"><span class="cs-dot" style="background:var(--cs-text-soft)"></span><span>미확인</span><span class="stat-pill-v">미측정</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="active" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>활성</span><span class="stat-pill-v">-</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="working" data-ag-quick-status="working" title="최근 1시간 안에 활동이 기록된 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-live)"></span><span>작업 중</span><span class="stat-pill-v">-</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="watching" data-ag-quick-status="watching" title="최근 7일 안에 활동했지만 1시간 넘게 새 기록이 없는 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-auto)"></span><span>감시 중</span><span class="stat-pill-v">-</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="idle" data-ag-quick-status="idle" aria-pressed="false"><span class="cs-dot" style="background:var(--cs-text-soft)"></span><span>대기</span><span class="stat-pill-v">-</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="stopped" data-ag-quick-status="stopped" title="2분 넘게 실행되지 않은 에이전트" aria-pressed="false"><span class="cs-dot" style="background:var(--sig-sec)"></span><span>멈춤</span><span class="stat-pill-v">-</span></button>
+        <button type="button" class="ag-status-chip" data-ag-status="unobserved" data-ag-quick-status="unobserved" aria-pressed="false"><span class="cs-dot" style="background:var(--cs-text-soft)"></span><span>미확인</span><span class="stat-pill-v">-</span></button>
       </div>
-      <div class="ag-status-chips" role="group" aria-label="에이전트 역할군 필터" data-ag-role-group-bar>
-        <button type="button" class="ag-status-chip is-active" data-ag-role-group="all" aria-pressed="true"><span>역할군: 전체</span><span class="stat-pill-v">15</span></button>
-        <button type="button" class="ag-status-chip" data-ag-role-group="observe" aria-pressed="false"><span>관측</span><span class="stat-pill-v">4</span></button>
-        <button type="button" class="ag-status-chip" data-ag-role-group="reason" aria-pressed="false"><span>추론</span><span class="stat-pill-v">5</span></button>
-        <button type="button" class="ag-status-chip" data-ag-role-group="safety" aria-pressed="false"><span>안전</span><span class="stat-pill-v">3</span></button>
-        <button type="button" class="ag-status-chip" data-ag-role-group="execute" aria-pressed="false"><span>실행</span><span class="stat-pill-v">1</span></button>
-        <button type="button" class="ag-status-chip" data-ag-role-group="audit" aria-pressed="false"><span>감사</span><span class="stat-pill-v">2</span></button>
-      </div>
-      <div class="ag-filter-row">
-        <div class="seg-group" role="tablist" aria-label="에이전트 현황 보기 전환">
-          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-ag-view="constellation">별자리</button>
-          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-ag-view="table">목록 표</button>
-          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-ag-view="cards">카드 뷰</button>
-        </div>
-        <div class="search-wrap">
-          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="agSearchInput" data-resource-autocomplete="1" maxlength="200" autocomplete="off" spellcheck="false" placeholder="에이전트·역할 검색..." aria-label="에이전트 검색">
-          <button type="button" class="search-clear" id="agSearchClear" aria-label="검색어 지우기" hidden>×</button>
-        </div>
-        <select class="cs-select" id="agLayerSelect" aria-label="담당 계층 필터">
+      <select class="cs-select" id="agLayerSelect" aria-label="담당 계층 필터">
           <option value="all">계층: 전체 (15)</option>
           <option value="governance">거버넌스 · 감사 (5)</option>
           <option value="pipeline">핵심 운영 파이프라인 (7)</option>
           <option value="domain">도메인 전문 (3)</option>
         </select>
-        <button type="button" class="ag-pill-btn" id="agFilterResetBtn" hidden>필터 해제 ×</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" data-action-surface="download" aria-label="에이전트 현황 목록 다운로드">현황 다운로드</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" data-action-surface="chat" aria-label="에이전트 현황 요약 채팅으로 열기">현황 요약 질문</button>
-        <span id="agTableColPickerSlot" class="ag-col-picker-slot"></span>
+      <select class="cs-select" id="agRoleSelect" aria-label="역할 필터">
+        <option value="all">역할: 전체</option>
+        <option value="observe">관측 (4)</option>
+        <option value="reason">추론 (5)</option>
+        <option value="safety">안전 (3)</option>
+        <option value="execute">실행 (1)</option>
+        <option value="audit">감사 (2)</option>
+      </select>
+        <div class="search-wrap">
+          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+          <input type="search" class="cs-input search-input" id="agSearchInput" data-resource-autocomplete="1" maxlength="200" autocomplete="off" spellcheck="false" placeholder="에이전트·역할 검색..." aria-label="에이전트 검색">
+          <button type="button" class="search-clear" id="agSearchClear" aria-label="검색어 지우기" hidden>×</button>
+        </div>
+      <button type="button" class="ag-pill-btn" id="agFilterResetBtn" hidden>필터 해제 ×</button>
+        <div class="seg-group is-end" role="tablist" aria-label="에이전트 현황 보기 전환">
+          <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-ag-view="constellation">별자리</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-ag-view="table">목록 표</button>
+          <button type="button" role="tab" class="seg-btn" aria-selected="false" data-ag-view="cards">카드 뷰</button>
+        </div>
+    </div>
+    <div class="fp-toolbar ag-toolbar ag-toolbar-sub">
         <div class="ag-live-chip-wrap" id="agLiveChipWrap">
           <button type="button" class="ag-live-chip" id="agLivePulseBanner" role="status" aria-live="polite" aria-pressed="false" data-ut-title="클릭 시 실시간 스트림 연결/일시정지 · 호버 시 최근 3건 브리핑">
             <span class="ag-pulse-dot is-live" id="agLivePulseDot" aria-hidden="true"></span>
@@ -56,34 +56,38 @@
             <div class="ag-live-pop-list" id="agLivePopoverList"></div>
           </div>
         </div>
+      <div class="ag-filter-row is-end">
+        <span id="agTableColPickerSlot" class="ag-col-picker-slot"></span>
+        <button type="button" class="cs-btn cs-btn-sm" id="agBriefingBtn" data-action-surface="chat" aria-label="에이전트 현황 요약 채팅으로 열기">현황 요약 질문</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="agExportJsonlBtn" data-action-surface="download" aria-label="에이전트 현황 목록 다운로드">현황 다운로드</button>
       </div>
     </div>
 
-    <!-- Continuous Surveillance Telemetry Strip (Live ARM Fast / ARG Deep real-time heartbeat) -->
+    <!-- Azure resource checks -->
     <div class="ag-obs-strip" id="agObserverStrip" role="status" aria-live="polite" hidden>
       <div class="ag-obs-left">
         <span class="ag-obs-dot" id="agObsDot" aria-hidden="true"></span>
-        <strong class="ag-obs-title">Huginn 연속 감시</strong>
+        <strong class="ag-obs-title">Azure 자산 확인</strong>
         <span class="ag-obs-seq" id="agObsSeq">#-</span>
       </div>
       <div class="ag-obs-lanes">
-        <span class="ag-obs-lane" id="agObsArmLane"><span class="ag-obs-lane-k" title="Azure Resource Manager 빠른 상태 점검">빠른 자원 점검</span><span class="ag-obs-lane-v" id="agObsArmMeta">확인 중</span></span>
-        <span class="ag-obs-lane" id="agObsArgLane"><span class="ag-obs-lane-k" title="Azure Resource Graph 전체 자산 스캔">전체 자산 스캔</span><span class="ag-obs-lane-v" id="agObsArgMeta">확인 중</span></span>
+        <span class="ag-obs-lane" id="agObsArmLane"><span class="ag-obs-lane-k">빠른 확인</span><span class="ag-obs-lane-v" id="agObsArmMeta">확인 중</span></span>
+        <span class="ag-obs-lane" id="agObsArgLane"><span class="ag-obs-lane-k">전체 확인</span><span class="ag-obs-lane-v" id="agObsArgMeta">확인 중</span></span>
       </div>
       <div class="ag-obs-right">
-        <div class="ag-obs-spark" id="agObsSpark" aria-label="최근 감시 스캔 추이"></div>
-        <button type="button" class="cs-btn cs-btn-sm" id="agObsOpenLiveLogBtn" data-action-surface="navigate">실시간 스캔 로그</button>
+        <div class="ag-obs-spark" id="agObsSpark" aria-label="최근 자산 확인 추이"></div>
+        <button type="button" class="cs-btn cs-btn-sm" id="agObsOpenLiveLogBtn" data-action-surface="navigate">확인 기록 보기</button>
       </div>
     </div>
 
-    <!-- View 1: 15-Agent Constellation + Left Roster + Right Floating Rich Inspector -->
+    <!-- View 1: 15-Agent Constellation + roster; a click opens the shared drawer -->
     <div class="ag-const-grid" id="agPaneConstellation">
       <aside class="ag-const-list" id="agRosterList" aria-label="고정 15개 에이전트 전체 목록"></aside>
       <div class="graph-canvas-wrap">
         <div class="ag-canvas-head-bar">
-          <div class="ag-lead-summary" id="agLeadSummary" data-ut-title="15개 에이전트 실시간 활동 요약">15개 에이전트 실시간 상태 확인 중 · 노드를 클릭해 역할과 최근 작업을 확인하세요.</div>
+          <div class="ag-lead-summary" id="agLeadSummary" data-ut-title="15개 에이전트 실시간 활동 요약">에이전트 상태를 확인하는 중입니다.</div>
           <div class="ag-filter-row">
-            <button type="button" class="ag-pill-btn is-active" id="agFlowToggleBtn" aria-pressed="true" style="min-height:28px;padding:2px 9px;font-size:12px;white-space:nowrap">활성 흐름 강조</button>
+            <button type="button" class="ag-pill-btn is-active" id="agFlowToggleBtn" aria-pressed="true" style="min-height:28px;padding:2px 9px;font-size:12px;white-space:nowrap">함께 일하는 경로 표시</button>
             <span id="agVisibleCount" style="font-size:12px;white-space:nowrap;font-variant-numeric:tabular-nums">15 / 15 표시</span>
           </div>
         </div>
@@ -222,13 +226,10 @@
             </g>
           </svg>
         </div>
-        <div class="ag-canvas-summary" id="agCanvasSummaryCard" aria-label="선택된 에이전트 요약"></div>
         <div class="graph-canvas-foot">
-          <span id="agConstellationLegend">실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 연한 테두리: 미관측 또는 상태 미확인</span>
-          <span id="agCanvasModeHint">노드 클릭 시 상세 드로어 열기</span>
+          <span id="agConstellationLegend">숫자: 최근 7일 작업 · 실선: 보고 관계 · 흐르는 선: 지금 함께 일하는 경로</span>
         </div>
       </div>
-      <aside class="wb-col-inspector" id="agInspector" data-float-scrim="none" aria-label="에이전트 상세"></aside>
     </div>
 
     <!-- View 2: 15-Agent Roster Table -->
@@ -239,14 +240,14 @@
             <tr>
               <th scope="col">에이전트 · 역할</th>
               <th scope="col">상태</th>
-              <th scope="col">최근 실측 사건</th>
-              <th scope="col">활동량</th>
-              <th scope="col">최근 관측</th>
-              <th scope="col">작업</th>
+              <th scope="col">마지막 작업</th>
+              <th scope="col">최근 7일 작업</th>
+              <th scope="col">마지막 기록</th>
+              <th scope="col">바로 가기</th>
             </tr>
           </thead>
           <tbody id="agTableBody">
-            <tr><td colspan="6" style="text-align:center;color:var(--cs-text-soft);padding:14px">15개 에이전트 목록을 동기화 중입니다...</td></tr>
+            <tr><td colspan="6" style="text-align:center;color:var(--cs-text-soft);padding:14px">에이전트 목록을 불러오는 중입니다.</td></tr>
           </tbody>
         </table>
       </div>

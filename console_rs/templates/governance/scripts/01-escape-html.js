@@ -12,24 +12,8 @@
     let govPulseReceivedAt = 0;
     let bgPrehydrateStarted = false;
 
-    const RULES_PAGE_SIZE = 20;
-    let rulesLiveOffset = 0;
-    let rulesLiveFilteredTotal = 0;
-    let rulesHasMore = false;
-    let rulesInfLoading = false;
-    let rulesReqSeq = 0;
-    const ruleDetailCache = new Map();
-    const loadedLiveFrameworks = new Set();
     let governanceDataEpoch = 0;
-    const pendingLiveFrameworks = new Map();
 
-    let secPostureCache = null;
-    // True once the security request has answered or failed. Until then the screen shows a skeleton.
-    let secPostureSettled = false;
-    let secCvePageCache = null;
-    let secUnknownCache = null;
-    let secCveOffset = 0;
-    let secCveReqSeq = 0;
     const SEC_CVE_LIMIT_OPTIONS = [25, 50, 100];
     const SEC_CVE_DEFAULT_LIMIT = 50;
     let secCveLimit = (() => {
@@ -40,7 +24,6 @@
         return SEC_CVE_DEFAULT_LIMIT;
       }
     })();
-    let pendingSecPostureReq = null;
 
     let liveOntologyItems = [];
     let liveOntologyTotalRes = null;
@@ -181,30 +164,6 @@
 
     // Stands in for a figure or a list whose request has not answered yet.
     const GOV_PENDING = Symbol("pending");
-
-    function govSkelLine(width) {
-      return mkEl("span", { className: "cs-skeleton gov-skel-line", style: `width:${width}`, "aria-hidden": "true" });
-    }
-
-    function govFillText(node, value, skelWidth) {
-      if (value === GOV_PENDING) node.appendChild(govSkelLine(skelWidth));
-      else node.textContent = String(value);
-      return node;
-    }
-
-    function govFillSkeletonRows(tbody, cols, rows = 8) {
-      clearEl(tbody);
-      for (let r = 0; r < rows; r += 1) {
-        const tr = mkEl("tr", { className: "gov-skel-row", "aria-hidden": "true" });
-        for (let c = 0; c < cols; c += 1) {
-          const td = mkEl("td");
-          td.appendChild(govSkelLine(c === 0 ? `${88 - (r % 3) * 14}%` : "70%"));
-          if (c === 0) td.appendChild(govSkelLine("46%"));
-          tr.appendChild(td);
-        }
-        tbody.appendChild(tr);
-      }
-    }
 
     function mkSvgEl(tag, attrs, text) {
       const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
@@ -623,18 +582,6 @@
         return window.fdaiV1Humanize.action(s);
       }
       return s;
-    }
-
-    function hRemediation(raw) {
-      const s = String(raw || "").trim();
-      if (!s) return "정책 기준 준수";
-      if (s.toLowerCase() === "tool.file-security-followup") return "보안 후속 조치 등록";
-      if (s.toLowerCase() === "remediate.right-size-role") return "최소 권한 역할 조정";
-      if (/^remediate\./i.test(s) && govRemediationKo(s)) return govRemediationKo(s);
-      if (window.fdaiV1Humanize && typeof window.fdaiV1Humanize.remediationAction === "function") {
-        return window.fdaiV1Humanize.remediationAction(s);
-      }
-      return hAction(s);
     }
 
     function hSeverity(raw) {
@@ -1745,7 +1692,7 @@
       return new Promise((resolve) => {
         const host = trigger?.closest(".insp-card, .panel-view") || document.querySelector(".panel-view:not([hidden])");
         if (!host) {
-          showRuleToggleToast("확인 영역을 찾을 수 없어 변경을 중단했습니다.", "sec");
+          (window.fdaiShowToast || window.fdaiToast)?.("확인 영역을 찾을 수 없어 변경을 중단했습니다.");
           resolve(false);
           return;
         }
@@ -1773,7 +1720,7 @@
         cancelGovernanceConfirmation = () => finish(false);
         confirm.addEventListener("click", () => {
           if (!bar.isConnected || activeGovernancePanelId() !== panelAtRequest || !isCurrent()) {
-            showRuleToggleToast("대상 또는 화면 상태가 바뀌어 확인을 취소했습니다. 다시 검토하세요.", "sre");
+            (window.fdaiShowToast || window.fdaiToast)?.("대상 또는 화면 상태가 바뀌어 확인을 취소했습니다. 다시 검토하세요.");
             finish(false);
             return;
           }
@@ -1799,7 +1746,7 @@
         bar.scrollIntoView({ block: "nearest" });
         confirm.focus({ preventScroll: true });
         timer = window.setTimeout(() => {
-          showRuleToggleToast("확인 시간이 만료되어 변경을 취소했습니다.", "neutral");
+          (window.fdaiShowToast || window.fdaiToast)?.("확인 시간이 만료되어 변경을 취소했습니다.");
           finish(false);
         }, 60000);
       });
@@ -1810,7 +1757,7 @@
       if (typeof window.fdaiOpenChatWithPrompt !== "function") {
         const message = "채팅 연결을 사용할 수 없습니다. 초안은 제출되지 않았습니다.";
         if (feedback) { feedback.textContent = message; feedback.hidden = false; }
-        showRuleToggleToast(message, "sec");
+        (window.fdaiShowToast || window.fdaiToast)?.(message);
         return false;
       }
       window.fdaiOpenChatWithPrompt(prompt);
@@ -1819,14 +1766,6 @@
         feedback.hidden = false;
       }
       return true;
-    }
-
-    function governanceMutationPersisted(payload) {
-      const data = payload?.data;
-      return payload?.measurement_state === "measured"
-        && (payload.persisted === true || payload.pg_persisted === true)
-        && payload.read_only_guard !== true && data?.read_only_guard !== true
-        && data?.persisted !== false;
     }
 
     const governanceCodeSources = new WeakMap();

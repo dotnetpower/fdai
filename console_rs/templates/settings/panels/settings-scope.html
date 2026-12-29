@@ -1,11 +1,6 @@
-          <section class="panel-view" data-panel-id="settings-scope" data-hub-root="settings-scope" data-panel-title="관제 범위" data-panel-summary="FDAI가 관측할 구독·리소스 그룹 범위 설정과 초기 설정 준비 상태 점검" hidden>
-              <div class="settings-body sl-body-wide">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">관제 범위</h3>
-                    <p class="card-desc">FDAI가 관측할 구독과 리소스 그룹을 지정하고 초기 설정 준비 상태를 점검합니다.</p>
-                  </div>
-                </div>
+          <section class="panel-view" data-panel-id="settings-scope" data-parts data-hub-root="settings-scope" data-panel-title="관제 범위" data-panel-summary="FDAI가 지켜볼 구독과 리소스 그룹, 수집 준비 상태와 초기 설정 점검" hidden>
+              <div class="settings-body sl-body-wide sl-setup">
+                <div id="slScopeFigures" data-i18n-skip role="status" aria-live="polite"></div>
 
                 <section class="settings-group az-scope-card" id="slAzScopeCard" aria-labelledby="slAzScopeTitle" data-az-scope-state="loading" data-i18n-skip>
                   <div class="card-head az-scope-card-head">
@@ -53,63 +48,38 @@
                   </div>
                 </section>
 
-                <section class="settings-group" id="slAzReadinessCard" aria-labelledby="slAzReadinessTitle" data-i18n-skip hidden>
-                  <div class="card-head">
-                    <div>
-                      <h3 class="insp-title" id="slAzReadinessTitle" data-i18n="azureScope.readiness.title">리소스 탐지 준비 상태 · 접근 권한 매트릭스 (9개 도메인)</h3>
-                      <p class="card-desc" id="slAzReadinessDesc" data-i18n="azureScope.readiness.desc">도메인별 실제 수집기 상태와 누락 권한·정책 차단 시 1-클릭 관리자 CLI를 제공합니다.</p>
+                <div class="fp-split sl-split-even">
+                  <section class="fp-card" id="slAzReadinessCard" aria-labelledby="slAzReadinessTitle" data-i18n-skip>
+                    <div class="fp-card-head">
+                      <h3 id="slAzReadinessTitle" data-i18n="azureScope.readiness.title">수집 준비 상태</h3>
+                      <span class="fp-count" id="slAzReadinessBadgeText"></span>
                     </div>
-                    <div class="toolbar-inline">
-                      <span class="cs-badge tone-neutral" id="slAzReadinessBadge"><span class="cs-dot"></span><span id="slAzReadinessBadgeText" data-i18n="azureScope.card.checking">확인 중</span></span>
-                    </div>
-                  </div>
-                  <div id="slAzReadinessPrivateAksBanner" class="sl-hint" hidden></div>
-                  <div id="slAzReadinessGrid" class="sl-onb-checklist"></div>
-                </section>
-
-                <div class="sl-prov-split">
-                  <div class="settings-group">
-                    <div class="card-head">
-                      <div>
-                        <div class="insp-title">초기 설정 단계별 체크리스트</div>
-                        <p class="card-desc">각 항목의 준비 완료 여부를 점검할 수 있습니다. 미구성 항목은 해당 설정 화면으로 바로 이동합니다.</p>
-                      </div>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm" id="slOnbSendChecklistBtn" data-action-surface="none" aria-label="미완료 초기 설정 항목을 운영 체크리스트로 일괄 전송">미완료 체크리스트 일괄 전송</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slOnbCopyMdBtn" data-action-surface="copy" aria-label="초기 설정 체크리스트 마크다운 요약 복사">마크다운 요약 복사</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slOnbIncompleteToggleBtn" data-action-surface="none" aria-pressed="false">미완료만 보기</button>
-                        <span class="cs-badge tone-neutral" id="slOnbStatusBadge"><span class="cs-dot"></span>미측정</span>
+                    <p id="slAzReadinessPrivateAksBanner" class="fp-card-body sl-soft" hidden></p>
+                    <div id="slAzReadinessGrid"></div>
+                  </section>
+                  <section class="fp-card" aria-labelledby="slOnbTitle">
+                    <div class="fp-card-head">
+                      <h3 id="slOnbTitle">초기 설정 점검</h3>
+                      <span class="fp-count" id="slOnbStatusBadge" data-i18n-skip></span>
+                      <div class="sl-card-tools">
+                        <button type="button" class="fp-chip" id="slOnbIncompleteToggleBtn" data-action-surface="none" aria-pressed="false">미완료만 보기</button>
+                        <details class="sl-tools">
+                          <summary class="cs-btn is-quiet">내보내기</summary>
+                          <div class="sl-tools-menu">
+                            <button type="button" class="cs-btn is-quiet" id="slOnbSendChecklistBtn" data-action-surface="none" aria-label="미완료 초기 설정 항목을 운영 체크리스트로 일괄 전송">미완료 체크리스트 일괄 전송</button>
+                            <button type="button" class="cs-btn is-quiet" id="slOnbCopyMdBtn" data-action-surface="copy" aria-label="초기 설정 체크리스트 마크다운 요약 복사">마크다운 요약 복사</button>
+                          </div>
+                        </details>
                       </div>
                     </div>
-                    <div class="sl-meter-track" id="slOnbProgressTrack" role="progressbar" aria-valuenow="0" aria-valuemin="0" aria-valuemax="100" aria-label="초기 설정 완료율">
-                      <div class="sl-meter-fill" id="slOnbProgressFill" style="width:0%"></div>
-                    </div>
-                    <div id="slOnbChecklist" class="sl-onb-checklist"></div>
-                  </div>
-
-                  <div class="sl-prov-side-col">
-                    <div class="settings-group" aria-label="초기 설정 프로브 요약 및 누락 RBAC">
-                      <div class="card-head">
-                        <div>
-                          <div class="insp-title">준비 상태 요약 · 누락 권한</div>
-                          <p class="card-desc" id="slOnbProbeModeDesc">프로브 상태: 확인 중</p>
-                        </div>
-                      </div>
-                      <div class="sl-onb-kv-list">
-                        <div class="insp-kv"><span>완료율</span><strong class="cell-num" id="slOnbPercentText">미측정</strong></div>
-                        <div class="insp-kv"><span>확인된 리소스</span><strong class="cell-num" id="slOnbPresentRes">미측정</strong></div>
-                        <div class="insp-kv"><span>누락 리소스</span><strong class="cell-num" id="slOnbMissingRes">미측정</strong></div>
-                        <div class="insp-kv"><span>누락 RBAC 역할</span><strong class="cell-num" id="slOnbMissingRole">미측정</strong></div>
-                      </div>
-                      <div class="sl-onb-tuple-card" id="slOnbMissingTupleCard"></div>
-                      <div class="sl-quick-links">
-                        <a class="sl-quick-link" href="/settings/iam" data-action-surface="navigate"><span>IAM 접근 권한 요청 열기</span></a>
-                        <a class="sl-quick-link" href="/settings/environment" data-action-surface="navigate"><span>실행 환경 · 수집기 보기</span></a>
-                        <a class="sl-quick-link" href="/settings/provision" id="slOnbJumpProvisionBtn" data-action-surface="navigate"><span>배포 관리에서 리소스 확인</span></a>
-                        <button type="button" class="sl-quick-link" id="slOnbAskChatBtn" data-action-surface="chat"><span>초기 설정 점검 AI 질문</span></button>
-                      </div>
-                    </div>
-                  </div>
+                    <div id="slOnbChecklist" data-i18n-skip></div>
+                  </section>
+                </div>
+                <div class="fp-toolbar sl-setup-links" role="group" aria-label="관련 설정">
+                  <a class="cs-btn is-quiet" href="/settings/iam" data-action-surface="navigate"><span>IAM 접근 권한 요청 열기</span></a>
+                  <a class="cs-btn is-quiet" href="/settings/environment" data-action-surface="navigate"><span>실행 환경 · 수집기 보기</span></a>
+                  <a class="cs-btn is-quiet" href="/settings/provision" id="slOnbJumpProvisionBtn" data-action-surface="navigate"><span>배포 관리에서 리소스 확인</span></a>
+                  <button type="button" class="cs-btn is-quiet" id="slOnbAskChatBtn" data-action-surface="chat"><span>초기 설정 점검 AI 질문</span></button>
                 </div>
               </div>
           </section>

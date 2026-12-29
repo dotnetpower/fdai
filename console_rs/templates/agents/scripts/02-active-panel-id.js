@@ -289,17 +289,15 @@
     const agentRecentCache = new Map();
     let agentDetailReqSeq = 0;
 
-    function getPantheonTotalEvents() {
-      if (liveSummaryCache && typeof liveSummaryCache.audit_total === "number" && liveSummaryCache.audit_total > 0) {
-        return liveSummaryCache.audit_total;
-      }
-      return AGENTS.reduce((acc, a) => acc + (typeof a.liveEventCount === "number" ? a.liveEventCount : 0), 0);
+    /** Work in the last 7 days: the one number the lists, the map and the cards show. */
+    function agentWorkCount(a) {
+      return typeof a.liveEventCount7d === "number" ? a.liveEventCount7d : null;
     }
-
     function getMaxAgentEvents() {
       let mx = 0;
       AGENTS.forEach((a) => {
-        if (typeof a.liveEventCount === "number" && a.liveEventCount > mx) mx = a.liveEventCount;
+        const n = agentWorkCount(a);
+        if (n != null && n > mx) mx = n;
       });
       return mx;
     }
@@ -336,7 +334,7 @@
       const ms = res.data.measurement_status || res.data.measurement_state;
       if (ms !== "measured" || !res.data.live_activity) return;
       const la = res.data.live_activity;
-      const items = Array.isArray(la.items) ? la.items.slice(0, 4) : [];
+      const items = Array.isArray(la.items) ? la.items : [];
       agentRecentCache.set(agentName, { ts: Date.now(), items });
       a.liveRecentItems = items;
       if (la.event_count != null) a.liveEventCount = Number(la.event_count);
@@ -344,16 +342,8 @@
       if (Array.isArray(la.modes)) a.liveModes = la.modes;
       const tsMs = parseEventEpochMs(la);
       if (tsMs != null) a.since = H.timestamp(tsMs);
-      if (agState.selected === agentName) {
-        renderAgentsInspector(agentName, { skipFetch: true });
-        renderCanvasSummaryCard(agentName);
-      }
       if (typeof hoState === "object" && hoState && hoState.target === agentName && hoState.measured && typeof renderHandoverChecklist === "function") {
         renderHandoverChecklist();
-      }
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      if (bd && !bd.hidden && bd.getAttribute("data-drawer-agent") === agentName) {
-        openSafeAgentDrawer(a, { skipFetch: true });
       }
     }
 
@@ -397,213 +387,13 @@
       return primary === "미배정" ? "주·백업 모두 미배정" : primary;
     }
 
-    function buildRichAgentBlocks(a, opts) {
-      const options = opts || {};
-      const totalAll = getPantheonTotalEvents();
-      const evCount = typeof a.liveEventCount === "number" ? a.liveEventCount : null;
-      const evCount7d = typeof a.liveEventCount7d === "number" ? a.liveEventCount7d : null;
-      const sharePct = (evCount != null && totalAll > 0) ? Math.round((evCount / totalAll) * 1000) / 10 : null;
-      const modeVal = a.liveModes && a.liveModes.length
-        ? a.liveModes.map((mv) => H.modeShort(mv)).join(" · ")
-        : (evCount != null ? "기록 없음" : "미측정");
-      const auth = getAgentAuthoritySummary(a);
-      const isPrimUnassigned = a.stewardMeasured && a.name !== "Loki" && !a.isAutonomousOnly
-        && (Boolean(a.isPlaceholderSteward) || !a.primary || String(a.primary).startsWith("미지정") || a.primary === "미측정");
-      const stewardPrimary = !a.stewardMeasured
-        ? "미측정"
-        : (a.name === "Loki" || a.isAutonomousOnly ? "자율 예외" : (isPrimUnassigned ? "미배정" : a.primary));
-      const stewardBackup = !a.stewardMeasured
-        ? "미측정"
-        : (a.backup || (a.name === "Loki" || a.isAutonomousOnly ? "플랫폼 관리자" : "미배정"));
-      const isStewardAtRisk = a.stewardMeasured && a.name !== "Loki" && !a.isAutonomousOnly
-        && (isPrimUnassigned || !a.backup);
-
-      const blocks = [];
-
-      // Block 1: Operational summary + 4 high-signal live metrics (7d count, authority boundary, recency, steward)
-      const active7dText = evCount7d != null
-        ? (evCount7d > 0 ? `${evCount7d.toLocaleString()}건` : "0건 (대기)")
-        : (evCount != null
-            ? (evCount > 0 ? `${evCount.toLocaleString()}건 (누적)` : "0건 (대기)")
-            : ("미측정"));
-      const stewardText = stewardPairKo(stewardPrimary, stewardBackup);
-      const kvGrid = createKvGridEl([
-        ["최근 7일 활동", active7dText],
-        // The share is of the whole ledger, so it belongs to the cumulative count and not to the 7-day one.
-        ...(evCount7d != null && evCount > 0
-          ? [["누적 활동", `${evCount.toLocaleString()}건${sharePct ? ` (전체 기록의 ${sharePct}%)` : ""}`]]
-          : []),
-        ["권한 경계", createBadgeEl(auth.tone, auth.label)],
-        ["실행 모드 · 최근 관측", `${modeVal} · ${a.observed && a.since ? a.since : "미측정"}`],
-        // Stewards are never read when the handover panel is disabled.
-        ...(window.fdaiIsPanelDisabled?.("handover") ? [] : [["담당자", isStewardAtRisk
-          ? createBadgeEl("sre", stewardText)
-          : stewardText]])
-      ]);
-      blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section" },
-        createEl("div", { className: "cs-dr-section-title", text: "요약" }),
-        createSummaryCallout(auth.desc),
-        createEl("p", { className: "ag-dr-latest" },
-          createEl("span", { text: "가장 최근 작업" }),
-          createEl("strong", { text: a.workHeadline || a.work })
-        ),
-        kvGrid
-      ));
-
-      // Block 2: Top 3 Recent Observed Events (deduplicated + relative age + deep links)
-      let recentRows = [];
-      if (Array.isArray(a.liveRecentItems)) {
-        const grouped = [];
-        a.liveRecentItems.slice(0, 20).forEach((r) => {
-          const copy = H.composeIncidentCopy({
-            agent: a.name,
-            actor: r.actor || a.name,
-            action_kind: r.action_kind || "",
-            target_resource_name: r.target_resource_name || "",
-            target: r.target_resource_ref || "",
-            rule_id: r.rule_id || "",
-            remediation_action: r.remediation_action || "",
-            severity: r.severity || "",
-            mode: r.mode || ""
-          });
-          const rawSummary = r.summary && String(r.summary).trim() ? String(r.summary).trim() : "";
-          const isKoreanRichSummary = rawSummary && /[가-힣]/.test(rawSummary);
-          const explicitTitle = isKoreanRichSummary ? rawSummary : copy.headline;
-          const cid = (r.correlation_id && String(r.correlation_id).trim()) ? String(r.correlation_id).trim() : `audit-seq-${r.seq || 0}`;
-          const badge = copy.sevKo || H.stage(r.stage || r.mode || "recorded");
-          const tsVal = r.created_at_ms || r.created_at;
-          const rel = formatRelativeAgeKo(tsVal);
-          const tsLabel = H.timestamp(tsVal);
-          const dedupKey = `${explicitTitle}|${badge}`;
-          const existing = grouped.find((g) => g.dedupKey === dedupKey);
-          if (existing) {
-            existing.repeatCount += 1;
-            return;
-          }
-          grouped.push({
-            dedupKey,
-            repeatCount: 1,
-            title: explicitTitle,
-            // The mode is listed once above; repeat it only when this record ran in another one.
-            sub: [rel, tsLabel, copy.modeShort === modeVal ? "" : copy.modeShort].filter(Boolean).join(" · "),
-            badge,
-            tone: copy.sevKo === "긴급" || copy.sevKo === "높음" ? "sre" : "live",
-            href: Sel.buildUrl("agent-activity", `${cid}::seq-${r.seq || 0}`)
-          });
-        });
-        recentRows = grouped.slice(0, 3).map((g) => ({
-          title: g.repeatCount > 1 ? `${g.title} (×${g.repeatCount})` : g.title,
-          sub: g.sub,
-          badge: g.badge,
-          tone: g.tone,
-          href: g.href
-        }));
-      } else if (!options.skipFetch) {
-        fetchAgentRecentEvents(a.name);
-      }
-
-      const evList = createEl("div", { className: "ag-dr-event-list" });
-      if (recentRows.length > 0) {
-        recentRows.forEach((ev) => {
-          evList.appendChild(createEl("a", {
-            className: "ag-dr-event-row cs-dr-event-row",
-            attrs: { "data-action-surface": "navigate" },
-            href: ev.href
-          },
-            createEl("div", { style: "min-width:0;display:grid;gap:2px" },
-              createEl("span", { className: "ag-dr-event-title", attrs: { title: ev.title }, text: ev.title }),
-              createEl("span", { className: "ag-dr-event-sub", attrs: { title: ev.sub }, text: ev.sub })
-            ),
-            createStatusInlineEl(ev.tone, `${ev.badge} →`)
-          ));
-        });
-      } else {
-        const emptyMsg = evCount === 0
-              ? "최근 처리 이벤트가 없어 대기 중입니다."
-              : (Array.isArray(a.liveRecentItems) ? "표시할 상세 이벤트 기록이 없습니다." : "최근 처리 이벤트를 불러오는 중...");
-        evList.appendChild(createEl("p", {
-          className: "insp-summary",
-          style: "color:var(--cs-text-soft);margin:0",
-          text: emptyMsg
-        }));
-      }
-      blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
-        createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: "최근 처리 작업 (상위 3건)" }),
-          createEl("a", {
-            attrs: { "data-action-surface": "navigate" },
-            href: Sel.buildUrl("agent-activity", "", { agent: a.name }),
-            style: "font-size:12px;color:var(--cs-text-soft);text-decoration:none",
-            text: "전체 이력 →"
-          })
-        ),
-        evList
-      ));
-
-      // Block 3: Collaboration Handoff Chain (clickable peers)
-      const graph = AGENT_HANDOFF_GRAPH[a.name] || { upstream: [], downstream: [] };
-      const chainWrap = createEl("div", { className: "ag-handoff-chain cs-handoff-chain" });
-      const pickPeer = (peerName) => {
-        const peer = AGENT_MAP[peerName];
-        if (!peer) return;
-        const activePid = activePanelId();
-        if (activePid === "pantheon") {
-          if (window.fdaiTip && typeof window.fdaiTip.hide === "function") window.fdaiTip.hide();
-          orgState.selected = peer.name;
-          orgState.userPicked = true;
-          Sel.syncIfActive("pantheon", peer.id);
-          highlightOrgNode(peer.name);
-          renderOrgInspector(peer.name);
-          if (typeof fetchPantheonAgentLive === "function") {
-            fetchPantheonAgentLive(peer.name);
-          }
-        } else {
-          agState.selected = peer.name;
-          Sel.syncIfActive("agents", peer.id);
-          renderAgentsPanel();
-          const bd = document.getElementById("fdaiDrawerBackdrop");
-          if (bd && !bd.hidden) openSafeAgentDrawer(peer);
-        }
-      };
-      if (graph.upstream.length) {
-        graph.upstream.forEach((nm) => {
-          chainWrap.appendChild(createEl("button", {
-            type: "button", className: "ag-handoff-chip", attrs: { "data-action-surface": "none" }, text: nm,
-            onClick: () => pickPeer(nm)
-          }));
-        });
-        chainWrap.appendChild(createEl("span", { text: "→" }));
-      }
-      chainWrap.appendChild(createEl("span", { className: "ag-handoff-chip is-current", text: a.name }));
-      if (graph.downstream.length) {
-        chainWrap.appendChild(createEl("span", { text: "→" }));
-        graph.downstream.forEach((nm) => {
-          chainWrap.appendChild(createEl("button", {
-            type: "button", className: "ag-handoff-chip", attrs: { "data-action-surface": "none" }, text: nm,
-            onClick: () => pickPeer(nm)
-          }));
-        });
-      }
-      blocks.push(createEl("div", { className: "ag-dr-section cs-dr-section cs-subpanel" },
-        createEl("div", { className: "ag-dr-sec-head" },
-          createEl("span", { className: "cs-dr-section-title", text: "함께 일하는 에이전트" }),
-          createEl("span", { text: `보고 상위: ${a.reportsTo || "-"}` })
-        ),
-        chainWrap
-      ));
-
-      return blocks;
-    }
-
     function buildAgentChatPrompt(a) {
-      if (!a) return "현재 에이전트 현황을 요약해 줘.";
-      const evTxt = typeof a.liveEventCount === "number"
-        ? `최근 7일 활동 ${a.liveEventCount.toLocaleString()}건`
-        : ("활동량 미측정");
-      const ownsKo = a.owns.slice(0, 3).map((r) => H.objectType(r)).join(", ");
-      const scopeNote = globalSubScope && globalSubScope !== "all" ? ` [구독 범위: ${globalSubScope}]` : "";
-      return cleanParens(
-        `${a.name}(${a.shortRole}) 에이전트 현황을 분석해 줘.${scopeNote} 현재 상태: ${a.statusLabel}(${evTxt}), 최근 사건: "${a.work}", 전담 영역: ${ownsKo}, 권한 경계: ${a.authority}. 다음 확인 사항과 안전 절차를 알려 줘.`
+      if (!a) return T("현재 에이전트 현황을 요약해 줘.", "Summarize the current state of the agents.");
+      const n7 = typeof a.liveEventCount7d === "number" ? a.liveEventCount7d : null;
+      const scope = globalSubScope && globalSubScope !== "all" ? globalSubScope : "";
+      return T(
+        `${a.name}(${a.shortRole}) 에이전트가 최근 7일 동안 한 일${n7 != null ? ` ${n7.toLocaleString()}건` : ""}을 요약하고, 확인할 문제가 있으면 알려 줘.${scope ? ` 구독 범위는 ${scope}야.` : ""}`,
+        `Summarize what the agent ${a.name} did in the last 7 days${n7 != null ? ` (${n7.toLocaleString()} records)` : ""} and tell me if anything needs a look.${scope ? ` Subscription scope: ${scope}.` : ""}`
       );
     }
 
@@ -611,8 +401,9 @@
       if (typeof window.fdaiIsChatOpen === "function" && window.fdaiIsChatOpen()) return true;
       const chatSb = document.getElementById("fdaiChatSidebar");
       if (chatSb && !chatSb.hidden) return true;
+      // A pinned drawer stands beside the page, so the lists stay live.
       const dr = document.getElementById("fdaiDrawerBackdrop");
-      if (dr && !dr.hidden) return true;
+      if (dr && !dr.hidden && !dr.classList.contains("is-pin-docked")) return true;
       const ddr = document.getElementById("delibDrawerBackdrop");
       if (ddr && !ddr.hidden) return true;
       const fdr = document.getElementById("fdaiFloatDrawer");
@@ -644,106 +435,6 @@
       return false;
     }
 
-    let lastAgentDrawerTrigger = null;
-    function closeSafeAgentDrawer(opts) {
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      if (!bd || bd.hidden) return;
-      const closedAgent = bd.getAttribute("data-drawer-agent") || "";
-      const closedObj = closedAgent ? AGENT_MAP[closedAgent] : null;
-      if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function") {
-        const tok = (closedObj && closedObj.id) || Sel.get() || closedAgent;
-        if (tok) window.fdaiMarkDeepLinkInspectorDismissed("agents", tok);
-      }
-      bd.hidden = true;
-      bd.removeAttribute("data-drawer-agent");
-      const askBtnClose = document.getElementById("fdaiDrawerAskChat");
-      if (askBtnClose) delete askBtnClose.dataset.askPrompt;
-      if (!opts || opts.clearSelection !== false) {
-        if (window.fdaiV1Selection && typeof window.fdaiV1Selection.clearSelectedItem === "function") {
-          window.fdaiV1Selection.clearSelectedItem();
-        } else if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
-          window.FdaiUrlState.set({ item: null });
-        }
-      }
-      const trigger = lastAgentDrawerTrigger;
-      lastAgentDrawerTrigger = null;
-      if (trigger && trigger instanceof HTMLElement && document.contains(trigger)) {
-        try { trigger.focus(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
-      }
-    }
-
-    let activeDrawerAgent = null;
-    function openSafeAgentDrawer(a, opts) {
-      if (!a) return;
-      activeDrawerAgent = a;
-      if (opts && (opts.auto === true || opts.fromPulse === true || opts.source === "deeplink")) {
-        if (shouldSuppressAutoInspector("agents", a.id || a.name, opts)) return;
-      }
-      lastAgentDrawerTrigger = (opts && opts.triggerEl instanceof HTMLElement)
-        ? opts.triggerEl
-        : (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      Sel.syncIfActive("agents", a.id);
-      const floatScrim = document.getElementById("fdaiFloatDrawerScrim");
-      if (floatScrim && !floatScrim.hidden) floatScrim.click();
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      const t = document.getElementById("fdaiDrawerTitle");
-      const m = document.getElementById("fdaiDrawerMeta");
-      const b = document.getElementById("fdaiDrawerBody");
-      const f = document.getElementById("fdaiDrawerFacts");
-      const foot = document.querySelector("#fdaiDrawerPanel .drawer-foot");
-      if (!bd) return;
-      bd.setAttribute("data-drawer-agent", a.name);
-      if (t) t.textContent = `${a.name} · ${a.shortRole}`;
-      if (m) {
-        m.replaceChildren(
-          createBadgeEl(a.tone, a.statusLabel),
-          createEl("span", { text: `${a.branchLabel} · ${a.layerLabel}` })
-        );
-      }
-      if (b) {
-        b.hidden = true;
-        b.textContent = "";
-      }
-      if (f) {
-        f.replaceChildren(...buildRichAgentBlocks(a, opts));
-      }
-
-      if (foot) {
-        let copyBtn = document.getElementById("fdaiDrawerCopyLink");
-        if (!copyBtn) {
-          copyBtn = createEl("button", { type: "button", id: "fdaiDrawerCopyLink", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "copy" }, text: "링크 복사" });
-          foot.prepend(copyBtn);
-        }
-        copyBtn.hidden = false;
-        if (copyBtn.dataset.fdaiBound !== "1") {
-          copyBtn.dataset.fdaiBound = "1";
-          copyBtn.addEventListener("click", (ev) => {
-            const cur = activeDrawerAgent;
-            if (!cur) return;
-            Sel.copyLink("agents", cur.id, `${cur.name} 고유 링크`, ev.currentTarget);
-          });
-        }
-
-        let jmp = document.getElementById("fdaiDrawerJump");
-        if (!jmp) {
-          jmp = createEl("a", { id: "fdaiDrawerJump", className: "cs-btn cs-btn-sm cs-btn-accent", attrs: { "data-action-surface": "navigate" } });
-          foot.prepend(jmp);
-        }
-        jmp.href = Sel.buildUrl("agent-activity", "", { agent: a.name });
-        jmp.textContent = `${a.name} 작업 이력 보기`;
-        jmp.hidden = false;
-      }
-
-      const askBtn = document.getElementById("fdaiDrawerAskChat");
-      if (askBtn) {
-        askBtn.dataset.askPrompt = buildAgentChatPrompt(a);
-      }
-
-      bd.hidden = false;
-      applyDomainI18nSync(bd);
-      document.getElementById("fdaiDrawerClose")?.focus();
-    }
-
     const ALLOWED_TONES = new Set(["live", "sre", "human", "sec", "neutral", "auto"]);
     const ALLOWED_PHASE_STATES = new Set(["done", "attention", "pending"]);
 
@@ -763,9 +454,8 @@
     }
 
     function statusDotColor(status) {
-      if (status === "working") return "var(--sig-sre)";
-      if (status === "watching") return "var(--sig-live)";
-      if (status === "idle") return "var(--sig-human)";
+      if (status === "working") return "var(--sig-live)";
+      if (status === "watching") return "var(--sig-auto)";
       if (status === "stopped") return "var(--sig-sec)";
       return "var(--cs-text-soft)";
     }
@@ -953,7 +643,22 @@
       if (head) head.textContent = label;
     }
 
+    /** Opens the detail of the chosen item. The three agent screens use the shared drawer, the others their side panel. */
     function openDomainInspector(inspId, triggerEl, opts) {
+      if (inspId === "agInspector" || inspId === "agOrgInspector") {
+        const a = AGENT_MAP[inspId === "agInspector" ? agState.selected : orgState.selected];
+        openSafeAgentDrawer(a, { ...(opts || {}), triggerEl });
+        return;
+      }
+      if (inspId === "actPayloadInspector") {
+        const traj = TRAJECTORIES.find((tr) => tr.id === actState.selectedCorr);
+        const step = traj && (traj.steps.find((s) => s.id === actState.selectedStepId) || traj.steps[0]);
+        if (!step) return;
+        const auto = Boolean(opts && (opts.auto === true || opts.source === "deeplink"));
+        if (auto && shouldSuppressAutoInspector("agent-activity", opts.item, opts)) return;
+        openWorkDrawer(step.raw, traj, auto ? null : (triggerEl || document.activeElement));
+        return;
+      }
       const aside = document.getElementById(inspId);
       if (!aside) return;
       if (opts && (opts.auto === true || opts.fromPulse === true || opts.source === "deeplink")) {
@@ -973,7 +678,7 @@
         node.setAttribute("data-ut-title", `${a.name} · ${a.shortRole}`);
         node.setAttribute("data-ut-val", a.statusLabel);
         node.setAttribute("data-ut-body", `${a.work} (상위: ${a.reportsTo})`);
-        node.setAttribute("data-ut-meta", `전담 영역: ${ownsKoTip} · 클릭하여 우측 상세 열기`);
+        node.setAttribute("data-ut-meta", `전담 영역: ${ownsKoTip} · 누르면 상세가 열립니다`);
         node.setAttribute("data-ut-tone", safeTone(a.tone));
       });
       document.querySelectorAll("#agConstellationEdges [data-edge]").forEach((edge) => {
@@ -1010,139 +715,14 @@
       });
     }
 
-    function renderAgentsInspector(name, opts) {
-      const a = AGENT_MAP[name] || AGENTS[0];
-      const cardHead = createEl("div", { className: "insp-card" },
-        createEl("div", { className: "ag-insp-head" },
-          createEl("span", { className: "ag-avatar ag-avatar-lg" }, createIconEl(a.name, "ag-icon ag-icon-lg")),
-          createEl("div", null,
-            createEl("h4", { text: `${a.name} · ${a.shortRole}` }),
-            createEl("p", { text: `${a.branchLabel} · ${a.layerLabel}` })
-          )
-        ),
-        createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px" },
-          createBadgeEl(a.tone, a.statusLabel),
-          createEl("span", { className: "cell-mono", style: "font-size:12px;color:var(--cs-text-soft)", text: a.observed && a.since ? a.since : "미측정" })
-        )
-      );
-
-      const richBlocks = buildRichAgentBlocks(a, opts);
-
-      const primaryActBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm cs-btn-accent",
-        attrs: { "data-action-surface": "navigate" },
-        text: `${a.name} 작업 이력 보기`,
-        onClick: () => {
-          actState.agent = a.name;
-          const sel = document.getElementById("actAgentSelect");
-          if (sel) sel.value = a.name;
-          renderActivityPanel();
-          if (typeof probeActivityWithFilters === "function") {
-            probeActivityWithFilters();
-          }
-          jumpToTab("agent-activity");
-          Sel.set(a.id);
-        }
-      });
-
-      const needsStewardFix = a.stewardMeasured && a.name !== "Loki" && !a.isAutonomousOnly
-        && (Boolean(a.isPlaceholderSteward) || !a.primary || String(a.primary).startsWith("미지정") || !a.backup);
-
-      const secRouteBtn = needsStewardFix
-        ? createEl("button", {
-            type: "button", className: "cs-btn cs-btn-sm",
-            attrs: { "data-action-surface": "navigate" },
-            text: "담당자 · 인수인계 점검",
-            onClick: () => {
-              hoState.target = a.name;
-              const sel = document.getElementById("hoTargetSelect");
-              if (sel) sel.value = a.name;
-              renderHandoverChecklist();
-              jumpToTab("handover");
-              Sel.set(a.id);
-            }
-          })
-        : createEl("button", {
-            type: "button", className: "cs-btn cs-btn-sm",
-            attrs: { "data-action-surface": "navigate" },
-            text: "역할 · 협력 구조",
-            onClick: () => {
-              orgState.selected = a.name;
-              renderOrgInspector(a.name);
-              highlightOrgNode(a.name);
-              if (typeof fetchPantheonAgentLive === "function") {
-                fetchPantheonAgentLive(a.name);
-              }
-              jumpToTab("pantheon");
-              Sel.set(a.id);
-            }
-          });
-
-      const secChatBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-sm",
-        attrs: { "data-action-surface": "chat" },
-        text: `${a.name} 질문하기`,
-        onClick: () => askInChat(buildAgentChatPrompt(a))
-      });
-
-      const cardActions = createEl("div", { className: "ag-dr-section cs-dr-section" },
-        createEl("div", { className: "cs-dr-section-title", text: "바로 이동" }),
-        createEl("div", { className: "ag-insp-action-bar" }, primaryActBtn, secRouteBtn, secChatBtn)
-      );
-
-      nameInspector(document.getElementById("agInspector"), `${a.name} · ${a.shortRole}`);
-      setInspectorContent(document.getElementById("agInspector"), [cardHead, ...richBlocks, cardActions]);
-    }
-
-    function renderCanvasSummaryCard(name) {
-      const host = document.getElementById("agCanvasSummaryCard");
-      if (!host) return;
-      const a = AGENT_MAP[name] || AGENTS[0];
-      const evTxt = typeof a.liveEventCount === "number"
-        ? `작업 이력 ${a.liveEventCount.toLocaleString()}건`
-        : "작업 이력 보기";
-      const left = createEl("div", { className: "ag-canvas-summary-left" },
-        createEl("span", { className: "ag-avatar" }, createIconEl(a.name)),
-        createEl("div", { className: "ag-canvas-summary-copy" },
-          createEl("div", { className: "ag-canvas-summary-top" },
-            createEl("strong", { text: `${a.name} · ${a.shortRole}` }),
-            createBadgeEl(a.tone, a.statusLabel),
-            createEl("span", { style: "font-size:12px;color:var(--cs-text-soft)", text: a.observed && a.since ? `최근 ${a.since}` : "미측정" })
-          ),
-          createEl("span", { className: "ag-canvas-summary-line", attrs: { title: a.work }, text: a.work })
-        )
-      );
-      const actions = createEl("div", { className: "ag-canvas-summary-actions" },
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-sm", attrs: { "data-action-surface": "navigate" }, text: evTxt,
-          onClick: () => {
-            actState.agent = a.name;
-            const sel = document.getElementById("actAgentSelect");
-            if (sel) sel.value = a.name;
-            renderActivityPanel();
-            if (typeof probeActivityWithFilters === "function") {
-              probeActivityWithFilters();
-            }
-            jumpToTab("agent-activity");
-            Sel.set(a.id);
-          }
-        }),
-        createEl("button", {
-          type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", attrs: { "data-action-surface": "sidebar" }, text: "상세 보기",
-          onClick: () => openSafeAgentDrawer(a)
-        })
-      );
-      host.replaceChildren(left, actions);
-    }
-
     let lastConstellationSig = "";
     function syncConstellationSvgModeAndDots(force) {
-      const sig = `${1}|${agState.showFlow ? 1 : 0}|${[...liveRecentActiveAgents].sort().join(",")}|${AGENTS.map((a) => `${a.status}:${a.observed ? 1 : 0}:${a.liveEventCount ?? ""}`).join(";")}`;
+      const sig = `${1}|${agState.showFlow ? 1 : 0}|${[...liveRecentActiveAgents].sort().join(",")}|${AGENTS.map((a) => `${a.status}:${a.observed ? 1 : 0}:${a.liveEventCount7d ?? ""}`).join(";")}`;
       if (!force && sig === lastConstellationSig) return;
       lastConstellationSig = sig;
       const legend = document.getElementById("agConstellationLegend");
       if (legend) {
-        legend.textContent = "실선: 보고 연결 · 흐르는 선: 실측 활성 경로 · 연한 테두리: 미관측 또는 상태 미확인";
+        legend.textContent = "숫자: 최근 7일 작업 · 실선: 보고 관계 · 흐르는 선: 지금 함께 일하는 경로";
       }
       AGENTS.forEach((a) => {
         const dot = document.querySelector(`#agConstellationSvg [data-ag-status-dot="${CSS.escape(a.name)}"]`);
@@ -1165,7 +745,7 @@
           }
           orgNode.classList.toggle("is-idle-node", a.status === "idle" || a.status === "unobserved");
           let orgCntText = orgNode.querySelector("text[data-org-count]");
-          const showOrgCnt = typeof a.liveEventCount === "number" && a.liveEventCount > 0;
+          const showOrgCnt = typeof a.liveEventCount7d === "number" ;
           if (showOrgCnt && orgRect) {
             if (!orgCntText) {
               orgCntText = document.createElementNS("http://www.w3.org/2000/svg", "text");
@@ -1182,8 +762,7 @@
             const oy = Number(orgRect.getAttribute("y") || 0) + 23;
             orgCntText.setAttribute("x", String(ox));
             orgCntText.setAttribute("y", String(oy));
-            const ov = Number(a.liveEventCount);
-            orgCntText.textContent = ov >= 1000 ? `${(ov / 1000).toFixed(1)}k` : String(ov);
+            orgCntText.textContent = Number(a.liveEventCount7d).toLocaleString();
           } else if (orgCntText) {
             orgCntText.remove();
           }
@@ -1220,7 +799,7 @@
 
           // Live event count on Row 1 immediately left of status dot (Row 2 role label owns full box width in KO/EN)
           let cntText = node.querySelector("text[data-ag-count]");
-          const showCnt = typeof a.liveEventCount === "number" && a.liveEventCount > 0;
+          const showCnt = typeof a.liveEventCount7d === "number" ;
           if (showCnt && rect) {
             if (!cntText) {
               cntText = document.createElementNS("http://www.w3.org/2000/svg", "text");
@@ -1236,8 +815,7 @@
             const ry = Number(rect.getAttribute("y") || 0) + 24;
             cntText.setAttribute("x", String(rx));
             cntText.setAttribute("y", String(ry));
-            const nVal = Number(a.liveEventCount);
-            cntText.textContent = nVal >= 1000 ? `${(nVal / 1000).toFixed(1)}k` : String(nVal);
+            cntText.textContent = Number(a.liveEventCount7d).toLocaleString();
           } else if (cntText) {
             cntText.remove();
           }

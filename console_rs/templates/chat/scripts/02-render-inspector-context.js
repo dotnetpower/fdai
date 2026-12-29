@@ -67,7 +67,7 @@
       state.contextSignature = nextCtxSig;
 
       if (ctxModeBadge) {
-        const nextModeText = measured ? "Live · 실측" : "Live · 미측정";
+        const nextModeText = measured ? "연결됨" : "연결 확인 필요";
         if (ctxModeBadge.textContent !== nextModeText) ctxModeBadge.textContent = nextModeText;
       }
       if (inspCtxSourceEl) {
@@ -182,7 +182,7 @@
       if (linListEl) {
         const frag = document.createDocumentFragment();
         if (!lineageNodes.length) {
-          frag.appendChild(el("div", "cs-empty-state cd-empty-compact is-left", "표시할 계통 노드가 아직 없습니다. 리소스 이름으로 질문해 보세요."));
+          frag.appendChild(el("div", "cs-empty-state cd-empty-compact is-left", "표시할 리소스가 없습니다. 리소스 이름으로 질문해 보세요."));
         } else {
           const humanizeLineageType = (node) => {
             const idLow = String(node.id || "").toLowerCase();
@@ -282,7 +282,7 @@
             el(
               "div",
               "cs-empty-state cd-empty-compact is-left",
-              measured ? "최근 감사 활동이 없습니다." : "실측 운영 이력이 아직 연결되지 않았습니다.",
+              measured ? "최근 감사 활동이 없습니다." : "운영 이력이 아직 연결되지 않았습니다.",
             ),
           );
         } else {
@@ -364,7 +364,7 @@
           el(
             "div",
             "cs-empty-state cd-empty-compact is-left",
-            measured ? "저장된 활성 운영 메모리가 없습니다." : "운영 메모리가 아직 측정되지 않았습니다.",
+            measured ? "기억한 운영 정보가 없습니다." : "기억한 운영 정보를 확인하지 못했습니다.",
           ),
         );
       } else {
@@ -394,7 +394,7 @@
             }
             openDetailDrawer({
               title: topic,
-              meta: verTxt ? "활성 운영 메모리 · " + verTxt : "활성 운영 메모리",
+              meta: verTxt ? "기억한 운영 정보 · " + verTxt : "기억한 운영 정보",
               summary: content || "운영 대화에서 축적된 검증 메모리입니다.",
               kv,
               secondaryActions: [
@@ -542,6 +542,7 @@
       if (sessionSearchEl) sessionSearchEl.value = "";
       document.querySelectorAll("#cdFilterPills .cd-filter-pill").forEach((p) => {
         p.classList.toggle("is-active", p.getAttribute("data-filter") === "all");
+        p.setAttribute("aria-pressed", String(p.getAttribute("data-filter") === "all"));
       });
       syncChatUrlState({ filter: null, search: null }, { push: true });
       syncActiveFilterBar();
@@ -689,7 +690,7 @@
         if (sessionCountEl) sessionCountEl.textContent = chatIsEn() ? formatChatNum(filtered.length) : formatChatNum(filtered.length) + "건";
         if (sessionFootStatusEl) {
           sessionFootStatusEl.textContent =
-            data.measurement_state === "measured" ? "로컬 DB 실측 연결됨" : "로컬 대화 세션 저장소";
+            data.measurement_state === "measured" ? "대화 기록 연결됨" : "대화 기록 연결 확인 필요";
         }
         if (!force && sig === state.sessionsSignature) return;
         state.sessionsSignature = sig;
@@ -698,7 +699,7 @@
       } catch (err) {
         if (err && err.name === "AbortError") return;
         state.sessionsError = true;
-        if (sessionFootStatusEl) sessionFootStatusEl.textContent = "세션 목록 조회 실패";
+        if (sessionFootStatusEl) sessionFootStatusEl.textContent = "대화 목록을 불러오지 못함";
         if (sessionListEl) {
           const frag = document.createDocumentFragment();
           const wrap = el("div", "cs-empty-state cd-empty-compact");
@@ -745,12 +746,12 @@
       const rawTs = s.updated_at || s.created_at;
       const timeLabel = rawTs ? formatKstTime(rawTs) : (s.subtitle || s.display_subtitle || "실측 기록");
       const turnText = s.turn_count
-        ? (chatIsEn() ? " · " + s.turn_count + (s.turn_count === 1 ? " turn" : " turns") : " · " + s.turn_count + "턴")
+        ? (chatIsEn() ? " · " + s.turn_count + (s.turn_count === 1 ? " question" : " questions") : " · 질문 " + s.turn_count + "개")
         : "";
       const fullMetaTip = (pinned ? chatT("고정 · ", "Pinned · ") : "") + timeLabel + turnText;
       meta.setAttribute("data-ut-tip", fullMetaTip);
       if (pinned) meta.appendChild(document.createTextNode(chatT("고정 · ", "Pinned · ")));
-      const timeSpan = el("span", "cd-session-time", timeLabel);
+      const timeSpan = el("span", "cd-session-time", rawTs ? shortSessionTime(rawTs) : timeLabel);
       if (rawTs && typeof rawTs === "string") {
         timeSpan.setAttribute("data-live-reltime", rawTs);
         timeSpan.setAttribute("data-ts-iso", rawTs);
@@ -874,7 +875,7 @@
           appendDateGrouped(userItems);
         }
         if (refItems.length) {
-          frag.appendChild(el("div", "cd-session-group-label", "최근 인시던트 · 운영 참조"));
+          frag.appendChild(el("div", "cd-session-group-label", "인시던트와 운영 기록"));
           const maxVisible = state.showAllRefSessions ? refItems.length : 5;
           refItems.slice(0, maxVisible).forEach((s) => frag.appendChild(buildSessionRowNode(s)));
           if (refItems.length > 5) {
@@ -957,7 +958,7 @@
               found.display_title = savedTitle;
               if (state.activeSessionId === id) {
                 if (stageTitleEl) { stageTitleEl.textContent = shortResourceId(savedTitle); stageTitleEl.title = String(savedTitle || ""); }
-                syncInspectorSessionSummary(savedTitle);
+                syncSessionIdAction();
               }
               state.sessionsSignature = "";
               renderSessionList(state.sessions);
@@ -1067,10 +1068,7 @@
       state.activeSessionId = id;
       const displayTitle = shortResourceId(sessionObj.display_title || sessionObj.title || "운영 대화");
       if (stageTitleEl) { stageTitleEl.textContent = displayTitle; stageTitleEl.title = displayTitle; }
-      syncInspectorSessionSummary(
-        displayTitle,
-        sessionObj.turn_count ? sessionObj.turn_count + "턴 · 실측 저장" : "실측 대화",
-      );
+      syncSessionIdAction();
       if (!fromHistory) {
         syncChatSessionPath(id, { push: true });
       }
@@ -1228,7 +1226,7 @@
       state.activeSessionId = "conv-" + Date.now();
       const newTitle = "새 운영 대화";
       if (stageTitleEl) stageTitleEl.textContent = newTitle;
-      syncInspectorSessionSummary(newTitle, "새 대화");
+      syncSessionIdAction();
       if (turnsContainerEl) {
         turnsContainerEl.removeAttribute("aria-busy");
         turnsContainerEl.textContent = "";
@@ -1736,7 +1734,7 @@
         const clientElapsedMs = Math.max(0, Math.round(turnFinishedAt - turnStartedAt));
         if (res && res.sessionId) {
           state.activeSessionId = res.sessionId;
-          syncInspectorSessionSummary(stageTitleEl?.textContent || "운영 대화", "실측 저장됨");
+          syncSessionIdAction();
           syncChatSessionPath(res.sessionId, { push: false });
         }
         const finalTrajectory = res && Array.isArray(res.trajectory) && res.trajectory.length

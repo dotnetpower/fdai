@@ -312,7 +312,8 @@
     function formatDurationKo(ms) {
       const n = Number(ms);
       if (!Number.isFinite(n) || n < 0) return "-";
-      if (n < 1000) return `${Math.round(n)}ms`;
+      if (n === 0) return "같은 시각";
+      if (n < 1000) return `${(n / 1000).toFixed(2)}초`;
       if (n < 60000) return `${(n / 1000).toFixed(1)}초`;
       const mins = Math.floor(n / 60000);
       const secs = Math.round((n % 60000) / 1000);
@@ -1188,19 +1189,7 @@
         return s;
       },
       action(raw) {
-        const s = String(raw || "").trim();
-        if (!s) return "운영 이벤트 기록";
-        const low = s.toLowerCase();
-        if (AGENT_ACTION_KO[low]) return AGENT_ACTION_KO[low];
-        if (low.startsWith("startup_readiness.")) return "시스템 기동 준비 상태 점검";
-        if (low.startsWith("observer.")) return "원천 이벤트 관측 수집";
-        if (low.startsWith("mimir.")) return "규칙 카탈로그 관측·평가";
-        if (low.startsWith("decision-evidence.")) return "판단 근거 증적 보존";
-        if (low.startsWith("control_loop.")) return "운영 제어 루프 판단";
-        if (low.startsWith("observation_campaign.")) return "정기 점검 완료";
-        const h = this.humanize();
-        if (h && typeof h.action === "function") return h.action(s);
-        return s;
+        return workTitleKo(raw);
       },
       actor(raw) {
         const s = String(raw || "").trim();
@@ -1239,18 +1228,9 @@
         if (s === "advisory") return "권고 전용";
         return this.mode(s).replace(/\s*\([^)]*\)\s*/g, "").trim() || s;
       },
+      /** Same rule names as the other screens; an unknown rule has no name here, its id is in the drawer references. */
       ruleId(raw) {
-        const s = String(raw || "").trim();
-        if (!s) return "";
-        // Same rule names as the other screens.
-        const shared = opsRuleNameKo(s);
-        if (shared) return shared;
-        const h = this.humanize();
-        if (h && typeof h.ruleId === "function") {
-          const ko = h.ruleId(s);
-          if (ko && /[가-힣]/.test(ko)) return ko;
-        }
-        return s.replace(/[._-]+/g, " ");
+        return ruleNameKo(raw);
       },
       remediationAction(raw) {
         const s = String(raw || "").trim();
@@ -1359,56 +1339,20 @@
         return typeof isoOrMs === "string" && isoOrMs ? isoOrMs : "미측정";
       },
       composeIncidentCopy(ev) {
-        const agName = String(ev?.agent || ev?.canonical_agent || "").trim();
-        const agMeta = AGENT_MAP[agName];
-        const agentShort = agMeta ? `${agMeta.name}(${agMeta.shortRole})` : this.actor(ev?.actor || "");
-        const rawTargetName = String(ev?.target_resource_name || "").trim();
-        const targetName = (rawTargetName === "*.rego" || rawTargetName.endsWith(".rego")) ? "정책 규칙 묶음" : rawTargetName;
-        const rawTarget = String(ev?.target || ev?.target_resource_ref || "").trim();
-        const targetDisplay = targetName || (rawTarget ? this.resourceType(rawTarget) : "");
-        const hasRealTarget = Boolean(targetDisplay && targetDisplay !== "관측 대상" && targetDisplay !== "구독 전체");
+        const res = resourceFromRef(ev?.target_resource_ref || ev?.target, ev?.target_resource_name);
+        const targetDisplay = /^(?:정기 점검|관측 캠페인)/.test(res.name) ? "" : res.name;
         const ruleKo = ev?.rule_id ? this.ruleId(ev.rule_id) : "";
-        const remedKo = ev?.remediation_action ? this.remediationAction(ev.remediation_action) : "";
+        const rawRemed = String(ev?.remediation_action || "").trim();
+        const remedHit = ACTION_TYPE_KO[rawRemed.toLowerCase()];
+        const remedKo = remedHit ? remedHit[0] : (/[가-힣]/.test(this.remediationAction(rawRemed)) ? this.remediationAction(rawRemed) : "");
         const sevKo = ev?.severity ? this.severity(ev.severity) : "";
         const actionKo = this.action(ev?.action_kind || ev?.topic || "");
         const modeShort = ev?.mode ? this.modeShort(ev.mode) : "";
-
         const coreAction = ruleKo || actionKo;
-        const parts = [];
-        if (hasRealTarget) parts.push(targetDisplay);
-        if (coreAction) parts.push(coreAction);
-        let headline = parts.join(": ") || actionKo;
-        if (remedKo && remedKo !== coreAction) {
-          headline = `${headline} → ${remedKo}`;
-        }
-
-        let sentence;
-        if (hasRealTarget && ruleKo && remedKo) {
-          sentence = `${agentShort}가 ${targetDisplay}에서 '${ruleKo}' 규칙을 평가해 '${remedKo}' 조치를 제안했습니다.`;
-        } else if (hasRealTarget && ruleKo) {
-          sentence = `${agentShort}가 ${targetDisplay} 대상으로 '${ruleKo}' 규칙을 점검했습니다.`;
-        } else if (hasRealTarget && remedKo) {
-          sentence = `${agentShort}가 ${targetDisplay} 대상으로 '${remedKo}' 조치를 준비했습니다.`;
-        } else if (hasRealTarget) {
-          sentence = `${agentShort}가 ${targetDisplay} 대상으로 '${actionKo}' 작업을 처리했습니다.`;
-        } else if (ruleKo) {
-          sentence = `${agentShort}가 '${ruleKo}' 규칙을 평가했습니다 (특정 리소스 미지정).`;
-        } else {
-          sentence = `${agentShort}가 '${actionKo}' 작업을 처리했습니다 (특정 리소스 미지정).`;
-        }
-        if (modeShort && modeShort !== "미측정") {
-          sentence = `${sentence} 현재 모드는 ${modeShort}입니다.`;
-        }
-        return {
-          headline,
-          sentence,
-          targetDisplay: hasRealTarget ? targetDisplay : "",
-          ruleKo,
-          remedKo,
-          sevKo,
-          actionKo,
-          modeShort
-        };
+        const headline = targetDisplay ? `${targetDisplay}: ${coreAction}` : coreAction;
+        const said = workCopy(ev?.action_kind || ev?.topic || "")[2];
+        const sentence = said || `${actionKo} 작업을 했습니다.`;
+        return { headline, sentence, targetDisplay, ruleKo, remedKo, sevKo, actionKo, modeShort };
       },
       eventSummary(ev) {
         const h = this.humanize();

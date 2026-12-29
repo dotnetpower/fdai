@@ -437,9 +437,19 @@
     [/^([^\s가-힣]+) (\d[\d,]*)개$/, function (_m, name, n) { return name + " " + n; }],
     // Cause analysis page body
     [/^((?:INC|HYP)-\d+) · (.+) \((근거 확인|보류)\)$/, function (_m, id, title, st) { return id + " · " + subTr(title) + " (" + subTr(st) + ")"; }],
+    // A change before an incident, from repos/evidence/incident_changes.rs
+    [/^사건 전 변경$/, function () { return "Change before the incident"; }],
+    [/^이 변경이 원인이라는 증거는 아직 없습니다\.$/, function () { return "Nothing proves yet that this change was the cause."; }],
+    [/^사건 전 1시간 안에 같은 리소스의 변경 (\d+)건$/, function (_m, n) { return "Changes of the same resource in the hour before the incident: " + n; }],
+    [/^사건 전 1시간 안에 같은 리소스에서 (.+) · 시각 (.+) · 변경한 주체 (.+)$/, function (_m, what, at, who) {
+      return "In the hour before the incident, on the same resource: " + subTr(what) + " · at " + subTr(at) + " · changed by " + (who === "알 수 없음" ? "unknown" : who);
+    }],
+    [/^([^\s가-힣]+) (전원 상태 변경|설정 변경|생성|삭제)$/, function (_m, name, what) {
+      return name + ": " + { "전원 상태 변경": "power state changed", "설정 변경": "settings changed", "생성": "created", "삭제": "deleted" }[what];
+    }],
     [/^활성 스냅샷 기준 연결 관계 (\d[\d,]*)건 대조(?: 대상)?$/, function (_m, n) { return n + " links in the active snapshot were compared"; }],
     [/^연관 전이 (\d[\d,]*)건 · RCA 가설 (\d[\d,]*)건 · 감사 기록 (\d[\d,]*)건$/, function (_m, a, b, c) { return a + " related state changes · " + b + " cause hypotheses · " + c + " audit records"; }],
-    [/^동시 관측 무관 전이 (\d[\d,]*)건 원인에서 분리$/, function (_m, n) { return n + " unrelated state changes at the same time were ruled out"; }],
+    [/^무관한 관측 전이 (\d[\d,]*)건 원인에서 분리$/, function (_m, n) { return n + " unrelated state changes were ruled out"; }],
     [/^(\d[\d,]*)개 자산 · 관계 (\d[\d,]*)건$/, function (_m, a, b) { return a + " assets · " + b + " links"; }],
     [/^관계 (\d[\d,]*)건$/, function (_m, n) { return n + " links"; }],
     [/^(.+ 기준) 위반 식별$/, function (_m, rule) { return "Rule broken: " + subTr(rule); }],
@@ -995,11 +1005,11 @@
     [/^현재 사건 상태는 '(.+)'이며, 직접 인과 경로가 미확정되어 원인을 단정하지 않고 보류했습니다\.$/, function (_m, st) {
       return "Current incident status is '" + subTr(st) + "'; held without guessing due to an unproven direct causal path.";
     }],
-    [/^(.+)에 동시 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다\.$/, function (_m, ts) {
-      return "State transition concurrently observed at " + subTr(ts) + ", excluded because no direct causal path to this incident was proven.";
+    [/^(.+)에 관측된 상태 전이이나 이 사건과의 직접 인과 경로가 입증되지 않아 원인에서 분리했습니다\.$/, function (_m, ts) {
+      return "State transition observed at " + subTr(ts) + ", excluded because no direct causal path to this incident was proven.";
     }],
-    [/^State transition concurrently observed at (\d{1,2})월 (\d{1,2})일(?: (\d{2}:\d{2}:\d{2}))?, excluded because no direct causal path to this incident was proven\.$/, function (_m, mo, d, tm) {
-      return "State transition concurrently observed at " + fmtKoMonthDay(mo, d, tm) + ", excluded because no direct causal path to this incident was proven.";
+    [/^State transition observed at (\d{1,2})월 (\d{1,2})일(?: (\d{2}:\d{2}:\d{2}))?, excluded because no direct causal path to this incident was proven\.$/, function (_m, mo, d, tm) {
+      return "State transition observed at " + fmtKoMonthDay(mo, d, tm) + ", excluded because no direct causal path to this incident was proven.";
     }],
     [/^(\d{1,2})월 (\d{1,2})일(?: (\d{2}:\d{2}:\d{2}))?$/, function (_m, mo, d, tm) {
       return fmtKoMonthDay(mo, d, tm);
@@ -1046,8 +1056,8 @@
     [/^핵심 결론: OPA 정책 규칙 평가에서 도출된 원인 가설이 운영 이력\(#(\d+)\)에 봉인되었습니다\. \(감시 전용\)$/, function (_m, n) {
       return "Key Conclusion: Policy violation hypothesis from OPA rule evaluation sealed in Ledger #" + n + " (Shadow-only).";
     }],
-    [/^(.+)에 동시 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다\.$/, function (_m, ts) {
-      return "State transition concurrently observed at " + subTr(ts) + ", excluded because no direct causal path to this policy hypothesis exists.";
+    [/^(.+)에 관측된 상태 전이이나 이 정책 가설과의 직접 인과 경로가 없어 분리했습니다\.$/, function (_m, ts) {
+      return "State transition observed at " + subTr(ts) + ", excluded because no direct causal path to this policy hypothesis exists.";
     }],
     [/^(.+) 위반 원인 가설 도출$/, function (_m, r) { return subTr(r) + " Violation Hypothesis Derived"; }],
     [/^(?:규칙|Rule) (.+) 대상 리소스 유형 매칭$/, function (_m, r) { return "Matched resource type for rule " + r; }],
@@ -1064,8 +1074,7 @@
     [/^운영 이력 #(\d+) 시점 정책 평가에서 도출$/, function (_m, n) { return "Derived from policy evaluation at Ledger #" + n; }],
     [/^규칙 (.+) 대상 리소스 유형 매칭$/, function (_m, r) { return "Matched resource type for rule " + r; }],
     [/^audit_log #(\d+) \(rca\.hypothesis\) 불변 봉인$/, function (_m, n) { return "Sealed in audit_log #" + n + " (rca.hypothesis)"; }],
-    [/^무관한 동시 관측 전이 (\d[\d,]*)건 원인에서 분리$/, function (_m, n) { return "Excluded " + n + " unrelated concurrent transitions"; }],
-    [/^무관한 동시 상태 전이 (\d[\d,]*)건 분리$/, function (_m, n) { return "Excluded " + n + " unrelated concurrent transitions"; }],
+    [/^무관한 상태 전이 (\d[\d,]*)건 분리$/, function (_m, n) { return "Excluded " + n + " unrelated transitions"; }],
     [/^연관 전이 (\d[\d,]*)건 · 가설 (\d[\d,]*)건 대조$/, function (_m, a, b) { return "Cross-checked " + a + " transitions · " + b + " hypotheses"; }],
     [/^(\d[\d,]*)개 리소스$/, function (_m, n) { return n + " resources"; }],
     [/^(.+) 위반 원인 가설$/, function (_m, r) { return subTr(r) + " Violation Hypothesis"; }],
@@ -1162,8 +1171,8 @@
     }],
     [/^표지\s*·\s*(.+)$/, function (_m, t) { return "Cover · " + subTr(t); }],
     [/^실제 운영 데이터 \(읽기 전용 · (.+)\)$/, function (_m, sc) { return "Live operational data (Read-only · " + subTr(sc) + ")"; }],
-    [/^활성 (\d[\d,]*) \/ 전체 (\d[\d,]*)개 \(필수 잠금 (\d[\d,]*)개\) · 평가 (\d[\d,]*)건 · 준수 (\d[\d,]*)건 · 보류 (\d[\d,]*)건$/, function (_m, a, b, c, d, e, f) {
-      return "Active " + a + " / " + b + " rules (" + c + " mandatory locked) · " + d + " eval · " + e + " compliant · " + f + " abstained";
+    [/^활성 (\d[\d,]*) \/ 전체 (\d[\d,]*)개 \(필수 (\d[\d,]*)개\) · 평가 (\d[\d,]*)건 · 준수 (\d[\d,]*)건 · 보류 (\d[\d,]*)건$/, function (_m, a, b, c, d, e, f) {
+      return "Active " + a + " / " + b + " rules (" + c + " mandatory) · " + d + " eval · " + e + " compliant · " + f + " abstained";
     }],
     [/^수집 완료 · 활성 (\d[\d,]*) \/ (\d[\d,]*)개$/, function (_m, a, b) {
       return "Collected · Active " + a + " / " + b + " rules";

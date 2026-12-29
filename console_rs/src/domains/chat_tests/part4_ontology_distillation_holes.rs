@@ -397,3 +397,31 @@ pub(super) fn document_ontology_projection_purge_prose_embedding_and_vclaim_slot
     append_strong_rag_evidence_if_needed(&mut blocked_body, "sensitive_blocked", &ranked, false);
     assert!(!blocked_body.contains("관련 운영 문서"));
 }
+
+/// The chat counts the audit records and reads the newest ones. It never recomputes their hash
+/// chain, so no answer, source or query step may say that the records were verified.
+#[test]
+pub(super) fn chat_answers_do_not_claim_an_integrity_check_they_never_ran() {
+    let sources = [
+        include_str!("../chat/part5_executed_query_buckets.rs"),
+        include_str!("../chat/part7_grounded_citations_and_follo.rs"),
+        include_str!("../chat/part8_db_grounded_reply.rs"),
+        include_str!("../chat/part9_db_pantheon_discussion.rs"),
+        include_str!("../chat_autonomous_tools.rs"),
+        include_str!("../../repos/chat/part5_query_chat_evidence_with_for_tail.rs"),
+    ];
+    for claim in [
+        "무결성 검증됨",
+        "무결성 검증 완료",
+        "무결성 해시",
+        "integrity verified",
+        "integrity-verified",
+    ] {
+        for source in sources {
+            let found = source
+                .lines()
+                .find(|line| line.contains(claim) && !line.contains("/evidence/audit"));
+            assert!(found.is_none(), "{claim}: {found:?}");
+        }
+    }
+}

@@ -1,6 +1,7 @@
 //! `POST /chat/evidence-plan`: which records one question needs, proposed by the fast model and bound
 //! to the lists that the caller sends. It reads nothing and changes nothing.
 
+use super::patient_model::{with_patience, PLAN_PATIENCE};
 use super::*;
 use fdai_domain_core::conversation_grounding::evidence_plan::{
     build_evidence_plan_prompts, evidence_plan_prompt_version, parse_evidence_plan, EvidencePlanCatalog,
@@ -14,6 +15,22 @@ impl Drop for Lease {
     fn drop(&mut self) {
         ACTIVE_REQUESTS.fetch_sub(1, Ordering::SeqCst);
     }
+}
+
+/// The model for a kind of work, with the adapter that every request shares.
+pub(super) fn model_for(profile: &str) -> Result<(crate::AzureOpenAiConfig, &'static crate::KeylessAzureAdapter), String> {
+    let config = crate::AzureOpenAiConfig::from_env_for_profile(profile)
+        .or_else(crate::AzureOpenAiConfig::from_env)
+        .ok_or("azure_openai_not_configured")?;
+    static ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> = std::sync::OnceLock::new();
+    let adapter = match ADAPTER.get() {
+        Some(adapter) => adapter,
+        None => {
+            let adapter = crate::KeylessAzureAdapter::try_new(None)?;
+            ADAPTER.get_or_init(|| adapter)
+        }
+    };
+    Ok((config, adapter))
 }
 
 pub(super) async fn handle_evidence_plan(body: Body) -> Response {
@@ -40,18 +57,9 @@ pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     if text("question").is_empty() {
         return refuse(StatusCode::BAD_REQUEST, "question is required");
     }
-    let Some(config) = crate::AzureOpenAiConfig::from_env_for_profile("t1.fast")
-        .or_else(crate::AzureOpenAiConfig::from_env)
-    else {
-        return unavailable("azure_openai_not_configured");
-    };
-    static ADAPTER: std::sync::OnceLock<crate::KeylessAzureAdapter> = std::sync::OnceLock::new();
-    let adapter = match ADAPTER.get() {
-        Some(adapter) => adapter,
-        None => match crate::KeylessAzureAdapter::try_new(None) {
-            Ok(adapter) => ADAPTER.get_or_init(|| adapter),
-            Err(e) => return unavailable(&e),
-        },
+    let (config, adapter) = match model_for("t1.fast") {
+        Ok(model) => model,
+        Err(reason) => return unavailable(&reason),
     };
     let catalog = EvidencePlanCatalog::from_json(
         request.get("catalog").unwrap_or(&serde_json::Value::Null),
@@ -62,20 +70,22 @@ pub(super) async fn handle_evidence_plan(body: Body) -> Response {
     let started = std::time::Instant::now();
     let answer = fdai_adapter_cloud::llm_governor::with_reasoning_effort_override(
         Some("minimal"),
-        adapter.complete_chat_with_history_usage_capped_and_cache_key(
-            &config,
-            &system,
-            &[],
-            &user,
-            true,
-            Some(900),
-            Some(&cache_key),
-        ),
+        with_patience(&config.deployment, PLAN_PATIENCE, None, |_| {
+            adapter.complete_chat_with_history_usage_capped_and_cache_key(
+                &config,
+                &system,
+                &[],
+                &user,
+                true,
+                Some(900),
+                Some(&cache_key),
+            )
+        }),
     )
     .await;
     let answer = match answer {
         Ok(answer) => answer,
-        Err(e) => return unavailable(&e.to_string()),
+        Err(e) => return unavailable(&e.message),
     };
     let plan = parse_evidence_plan(&answer.text, &catalog);
     let body = serde_json::json!({

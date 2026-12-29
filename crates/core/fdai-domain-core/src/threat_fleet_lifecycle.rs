@@ -12,7 +12,7 @@
 use crate::threat_coverage_control_plane::{
     build_trend_coverage_entry, project_full_15_trend_matrix, AutonomyClass,
     CoverageMatrixSummary, TrendCoverageEntry, CANONICAL_SECURITY_ACTION_TYPES,
-    CANONICAL_THREAT_TRENDS,
+    ThreatTrendSpec, CANONICAL_THREAT_TRENDS,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -364,8 +364,24 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             max_lag,
             &source_label(base_src, "entra_ca_mfa_graph", input.entra_graph_observed),
         ),
+        // The numbers follow `CANONICAL_THREAT_TRENDS`: each threat reads the records that can show it.
         build_trend_coverage_entry(
             "T10",
+            sub,
+            svc,
+            input.entra_graph_observed && input.entra_la_observed,
+            identity_assets,
+            identity_assets,
+            lag,
+            max_lag,
+            &source_label(
+                base_src,
+                "entra_graph+la",
+                input.entra_graph_observed && input.entra_la_observed,
+            ),
+        ),
+        build_trend_coverage_entry(
+            "T11",
             sub,
             svc,
             input.defender_xdr_observed && input.expected_sensor_count > 0,
@@ -380,7 +396,7 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             ),
         ),
         build_trend_coverage_entry(
-            "T11",
+            "T12",
             sub,
             svc,
             input.cicd_perimeter_observed && input.defender_xdr_observed,
@@ -399,18 +415,18 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             ),
         ),
         build_trend_coverage_entry(
-            "T12",
+            "T13",
             sub,
             svc,
-            input.dataplane_pii_observed,
-            pii_assets,
-            total_resources.max(pii_assets),
+            input.ai_mlbom_verified,
+            if input.ai_mlbom_verified { 1 } else { 0 },
+            if input.ai_mlbom_verified { 1 } else { 0 },
             lag,
             max_lag,
-            &source_label(base_src, "dataplane_dlp_purview", input.dataplane_pii_observed),
+            &source_label(base_src, "ai_mlbom_redteam_gate", input.ai_mlbom_verified),
         ),
         build_trend_coverage_entry(
-            "T13",
+            "T14",
             sub,
             svc,
             input.edge_gateway_observed && (input.l7_waf_observed || input.ddos_observed),
@@ -425,30 +441,15 @@ pub fn derive_15_trend_entries_from_live_telemetry(
             ),
         ),
         build_trend_coverage_entry(
-            "T14",
-            sub,
-            svc,
-            input.ai_mlbom_verified,
-            if input.ai_mlbom_verified { 1 } else { 0 },
-            if input.ai_mlbom_verified { 1 } else { 0 },
-            lag,
-            max_lag,
-            &source_label(base_src, "ai_mlbom_redteam_gate", input.ai_mlbom_verified),
-        ),
-        build_trend_coverage_entry(
             "T15",
             sub,
             svc,
-            input.active_dynamic_rule_count > 0 && input.activity_signal_count > 0,
-            input.active_dynamic_rule_count,
-            input.active_dynamic_rule_count,
+            input.dataplane_pii_observed,
+            pii_assets,
+            total_resources.max(pii_assets),
             lag,
             max_lag,
-            &source_label(
-                base_src,
-                "living_dynamic_rules",
-                input.active_dynamic_rule_count > 0 && input.activity_signal_count > 0,
-            ),
+            &source_label(base_src, "dataplane_dlp_purview", input.dataplane_pii_observed),
         ),
     ];
 
@@ -797,45 +798,50 @@ pub fn evaluate_security_action_promotion_gate(input: &PromotionGateInput) -> Pr
     }
 }
 
-/// Builds a canonical Pantheon handoff metadata envelope for any wave evaluation kind.
+/// The threat that a wave evaluation is about, by name, so a renumbered catalog cannot point the
+/// handoff at another threat. A check of a new detection rule is about no single threat.
+fn trend_of_wave(kind: &str) -> Option<&'static ThreatTrendSpec> {
+    let slug = match kind {
+        "a3e_envelope" | "mfa_ca_drift" => "mfa_ca_policy_bypass_drift",
+        "oauth_grant" => "malicious_oauth_app_consent_abuse",
+        "helpdesk_reset" => "helpdesk_social_engineering_reset",
+        "identity_effect" => "identity_session_token_hijack",
+        "sensor_gap" => "security_visibility_sensor_gap",
+        "kev_sla" => "exposed_kev_emergency_patch_sla",
+        "post_patch" => "post_patch_persistence_secret_rotation",
+        "edr_tamper" => "edr_tamper_byovd_defense_evasion",
+        "egress_beacon" => "covert_c2_beacon_k8s_egress",
+        "updater_drift" => "supply_chain_updater_egress_tamper",
+        "dlp_exfil" => "cloud_data_exfiltration_dlp_gap",
+        "cleanroom_dr" | "recovery_separation" => "ransomware_backup_cleanroom_dr",
+        "ai_mlbom" | "ai_redteam" => "ai_mcp_agent_governance_mlbom",
+        "dev_endpoint" | "cicd_audit" => "developer_cicd_and_endpoint_perimeter",
+        "edge_appliance" => "onprem_edge_persistence_bootkit_boundary",
+        _ => return None,
+    };
+    CANONICAL_THREAT_TRENDS.iter().find(|t| t.slug == slug)
+}
+
+/// Builds a canonical Pantheon handoff metadata envelope for any wave evaluation kind. Without a
+/// matching threat the envelope names none and leaves every action to a person.
 #[must_use]
 pub fn build_pantheon_handoff_for_wave(kind: &str) -> BTreeMap<&'static str, serde_json::Value> {
-    let trend_id = match kind {
-        "a3e_envelope" | "mfa_ca_drift" => "T09",
-        "oauth_grant" => "T08",
-        "helpdesk_reset" | "identity_effect" => "T01",
-        "sensor_gap" => "T02",
-        "kev_sla" => "T03",
-        "post_patch_closure" => "T04",
-        "edr_tamper" => "T10",
-        "egress_beacon" => "T05",
-        "updater_drift" => "T11",
-        "dlp_guard" => "T12",
-        "cleanroom_dr" | "recovery_separation" => "T07",
-        "ai_mlbom" | "ai_redteam" => "T14",
-        "dev_endpoint" | "cicd_audit" => "T06",
-        "edge_appliance" => "T13",
-        "living_rule_promotion" => "T15",
-        _ => "T01",
-    };
-    let spec = CANONICAL_THREAT_TRENDS
-        .iter()
-        .find(|t| t.trend_id == trend_id)
-        .unwrap_or(&CANONICAL_THREAT_TRENDS[0]);
+    let spec = trend_of_wave(kind);
+    let autonomy = spec.map_or(AutonomyClass::A3H, |t| t.default_autonomy);
     let mut map = BTreeMap::new();
-    map.insert("trend_id", serde_json::json!(spec.trend_id));
-    map.insert("slug", serde_json::json!(spec.slug));
-    map.insert("ownership_layer", serde_json::json!(spec.ownership_layer));
-    map.insert("primary_agents", serde_json::json!(spec.primary_agents));
-    map.insert("default_autonomy", serde_json::json!(spec.default_autonomy));
-    map.insert("execution_path", serde_json::json!(spec.execution_path));
+    map.insert("trend_id", serde_json::json!(spec.map(|t| t.trend_id)));
+    map.insert("slug", serde_json::json!(spec.map(|t| t.slug)));
+    map.insert("ownership_layer", serde_json::json!(spec.map(|t| t.ownership_layer)));
+    map.insert("primary_agents", serde_json::json!(spec.map_or(&[][..], |t| t.primary_agents)));
+    map.insert("default_autonomy", serde_json::json!(autonomy));
+    map.insert("execution_path", serde_json::json!(spec.map(|t| t.execution_path)));
     map.insert(
         "requires_independent_effect_check",
-        serde_json::json!(spec.requires_independent_effect_check),
+        serde_json::json!(spec.is_none_or(|t| t.requires_independent_effect_check)),
     );
     map.insert(
         "a3_e_eligible_default",
-        serde_json::json!(matches!(spec.default_autonomy, AutonomyClass::A3E)),
+        serde_json::json!(matches!(autonomy, AutonomyClass::A3E)),
     );
     map.insert("expected_independent_observer", serde_json::json!("Heimdall"));
     map.insert("execution_authority", serde_json::json!(false));
@@ -902,12 +908,76 @@ mod tests {
 
         let t01 = matrix.entries.iter().find(|e| e.trend_id == "T01").unwrap();
         let t08 = matrix.entries.iter().find(|e| e.trend_id == "T08").unwrap();
-        let t12 = matrix.entries.iter().find(|e| e.trend_id == "T12").unwrap();
+        let t15 = matrix.entries.iter().find(|e| e.trend_id == "T15").unwrap();
         let t02 = matrix.entries.iter().find(|e| e.trend_id == "T02").unwrap();
         assert_eq!(t01.coverage_state, EpistemicCoverageState::BlindspotUnknown);
         assert_eq!(t08.coverage_state, EpistemicCoverageState::BlindspotUnknown);
-        assert_eq!(t12.coverage_state, EpistemicCoverageState::BlindspotUnknown);
+        assert_eq!(t15.coverage_state, EpistemicCoverageState::BlindspotUnknown);
         assert_eq!(t02.coverage_state, EpistemicCoverageState::VerifiedCovered);
+    }
+
+    #[test]
+    fn each_threat_is_judged_by_the_records_that_can_show_it() {
+        let source_of = |slug: &str| {
+            let matrix = aggregate_fleet_15_trend_matrix(&[fully_observed_sub("sub")], "sub", 300);
+            let id = CANONICAL_THREAT_TRENDS.iter().find(|t| t.slug == slug).unwrap().trend_id;
+            matrix.entries.into_iter().find(|e| e.trend_id == id).unwrap().evidence_source
+        };
+        for (slug, surface) in [
+            ("helpdesk_social_engineering_reset", "entra_graph+la"),
+            ("edr_tamper_byovd_defense_evasion", "defender_edr_heartbeat"),
+            ("supply_chain_updater_egress_tamper", "updater_supply_chain"),
+            ("ai_mcp_agent_governance_mlbom", "ai_mlbom_redteam_gate"),
+            ("onprem_edge_persistence_bootkit_boundary", "edge_waf_ddos_federation"),
+            ("cloud_data_exfiltration_dlp_gap", "dataplane_dlp_purview"),
+        ] {
+            assert_eq!(source_of(slug), format!("live_shield_ledger:{surface}"), "{slug}");
+        }
+    }
+
+    #[test]
+    fn a_handoff_names_the_threat_that_was_checked() {
+        for (kind, trend_id, slug, may_act_alone) in [
+            ("a3e_envelope", "T09", "mfa_ca_policy_bypass_drift", true),
+            ("mfa_ca_drift", "T09", "mfa_ca_policy_bypass_drift", true),
+            ("oauth_grant", "T08", "malicious_oauth_app_consent_abuse", true),
+            ("helpdesk_reset", "T10", "helpdesk_social_engineering_reset", true),
+            ("identity_effect", "T01", "identity_session_token_hijack", true),
+            ("sensor_gap", "T02", "security_visibility_sensor_gap", false),
+            ("kev_sla", "T03", "exposed_kev_emergency_patch_sla", true),
+            ("post_patch", "T04", "post_patch_persistence_secret_rotation", true),
+            ("edr_tamper", "T11", "edr_tamper_byovd_defense_evasion", true),
+            ("egress_beacon", "T05", "covert_c2_beacon_k8s_egress", true),
+            ("updater_drift", "T12", "supply_chain_updater_egress_tamper", true),
+            ("dlp_exfil", "T15", "cloud_data_exfiltration_dlp_gap", true),
+            ("cleanroom_dr", "T07", "ransomware_backup_cleanroom_dr", false),
+            ("recovery_separation", "T07", "ransomware_backup_cleanroom_dr", false),
+            ("ai_mlbom", "T13", "ai_mcp_agent_governance_mlbom", false),
+            ("ai_redteam", "T13", "ai_mcp_agent_governance_mlbom", false),
+            ("dev_endpoint", "T06", "developer_cicd_and_endpoint_perimeter", true),
+            ("cicd_audit", "T06", "developer_cicd_and_endpoint_perimeter", true),
+            ("edge_appliance", "T14", "onprem_edge_persistence_bootkit_boundary", false),
+        ] {
+            let handoff = build_pantheon_handoff_for_wave(kind);
+            assert_eq!((&handoff["trend_id"], &handoff["slug"]), (&trend_id.into(), &slug.into()), "{kind}");
+            assert_eq!(handoff["a3_e_eligible_default"], may_act_alone, "{kind}");
+            assert_eq!(handoff["execution_authority"], false, "{kind}");
+        }
+        for kind in ["living_rule", "unknown"] {
+            let handoff = build_pantheon_handoff_for_wave(kind);
+            assert!(handoff["trend_id"].is_null() && handoff["slug"].is_null(), "{kind}");
+            assert_eq!(handoff["default_autonomy"], "autonomy.a3_h", "{kind}");
+            assert_eq!(handoff["requires_independent_effect_check"], true, "{kind}");
+        }
+    }
+
+    #[test]
+    fn active_detection_rules_alone_do_not_cover_data_leaks() {
+        let mut sub = fully_observed_sub("sub");
+        sub.dataplane_pii_observed = false;
+        let matrix = aggregate_fleet_15_trend_matrix(&[sub], "sub", 300);
+        let t15 = matrix.entries.iter().find(|e| e.trend_id == "T15").unwrap();
+        assert_eq!(t15.coverage_state, EpistemicCoverageState::BlindspotUnknown);
     }
 
     #[test]

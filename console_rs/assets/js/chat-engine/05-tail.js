@@ -1,9 +1,24 @@
-  function buildAgentHead(badgeEl) {
+  /* Whose records an answer used, when the question named agents with @. The server says it per source. */
+  function showAskedAgents(slot, citations) {
+    const agents = Array.from(new Set((citations || []).map((c) => c && c.agent).filter((name) => /^[A-Z][a-z]+$/.test(name || ""))));
+    /* The other records of the plan have an empty agent. Product knowledge has none. */
+    const others = (citations || []).some((c) => c && c.agent === "");
+    slot.hidden = !agents.length;
+    slot.replaceChildren(
+      ...agents.map((name) => el("img", { src: `/agent-icons/${name.toLowerCase()}.svg`, alt: "", width: "14", height: "14" })),
+      document.createTextNode(others
+        ? tUi(`${agents.join(" · ")}의 기록과 다른 기록으로 답변`, `From the records of ${agents.join(" and ")} and other records`)
+        : tUi(`${agents.join(" · ")}의 기록으로 답변`, `From the records of ${agents.join(" and ")}`))
+    );
+  }
+
+  function buildAgentHead(badgeEl, askedSlot) {
     return el("div", { className: "chat-turn-meta ed-meta" }, [
       el("span", { className: "chat-agent-id ed-agent" }, [
         el("span", { className: "ed-avatar" }, el("img", { src: "/agent-icons/bragi.svg", alt: "", width: "16", height: "16" })),
         el("strong", null, "Bragi"),
       ]),
+      askedSlot,
       badgeEl,
     ]);
   }
@@ -29,6 +44,8 @@
       traj.el.hidden = true;
     }
     refs.setCitationList(citations);
+    const askedSlot = el("span", { className: "ed-asked", "data-i18n-skip": "" });
+    showAskedAgents(askedSlot, citations);
 
     const proseWrap = el("div", { className: "agent-prose chat-md ed-prose" });
     const evidenceWrap = el("div", { className: "ed-evidence", "data-sse-evidence": "" });
@@ -76,10 +93,10 @@
     const srcLabel = isConv
       ? "일반 대화"
       : turn.source === "postgres-direct"
-      ? "로컬 DB 실측"
+      ? "운영 기록으로 답변"
       : isMeasured
-      ? "운영 서비스 실측"
-      : "미측정 · 조회 전용";
+      ? "운영 기록으로 답변"
+      : "운영 기록 없음";
     const badgeTone = isConv ? "tone-neutral" : isMeasured ? "tone-live" : "tone-human";
     const turnIdx = Number.isFinite(Number(turn.turn_index)) ? Number(turn.turn_index) : 0;
     const actionUi = buildTurnActionBar({
@@ -108,13 +125,11 @@
       : null;
     container.appendChild(
       el("div", { id: `turn-${turnIdx}`, className: "chat-turn-agent ed-turn", "data-sse-turn": "1", "data-fx-done": "true" }, [
-        buildAgentHead(makeBadge(badgeTone, srcLabel, true)),
-        refs.el,
+        buildAgentHead(makeBadge(badgeTone, srcLabel, true), askedSlot),
         proseWrap,
         storedSurfaceDock,
         evidenceWrap,
-        storedInsightCard,
-        traj.el,
+        el("div", { className: "ed-record" }, [refs.el, storedInsightCard, traj.el]),
         el("div", { className: "sse-turn-foot ed-foot" }, [actionUi.bar, actionUi.techPanel]),
       ])
     );
@@ -166,7 +181,8 @@
     const userTurn = buildUserTurn(text, localClockShort(Date.now()), p.attachments, animateIn);
     transcriptEl.appendChild(userTurn);
 
-    const badgeEl = makeBadge("tone-sre", "온톨로지 · 자료 조회 중…", true, { "data-sse-state-badge": "" });
+    const badgeEl = makeBadge("tone-sre", "기록 조회 중", true, { "data-sse-state-badge": "" });
+    const askedSlot = el("span", { className: "ed-asked", "data-i18n-skip": "", hidden: true });
     const trajWidget = createTrajectoryWidget({ live: true });
     const refsRail = createReferenceRail({ live: true });
     const proseWrap = el("div", { className: "agent-prose chat-md ed-prose is-streamed", "data-sse-prose": "" });
@@ -177,6 +193,8 @@
     const evidenceEl = el("div", { className: "ed-evidence", "data-sse-evidence": "", hidden: true });
     const insightSlot = el("div", { className: "ed-insight-slot", hidden: true });
     const footEl = el("div", { className: "sse-turn-foot ed-foot", "data-sse-foot": "", hidden: true });
+    /* The lookups are shown above the answer until its text starts, then with the other records below it. */
+    const recordEl = el("div", { className: "ed-record" }, [insightSlot, trajWidget.el]);
     const flowUi = createStageFlow({
       live: true,
       targets: {
@@ -198,7 +216,7 @@
         "data-live": "true",
         "aria-busy": "true",
       },
-      [buildAgentHead(badgeEl), refsRail.el, proseWrap, surfaceSlot, evidenceEl, insightSlot, trajWidget.el, footEl]
+      [buildAgentHead(badgeEl, askedSlot), refsRail.el, proseWrap, surfaceSlot, evidenceEl, recordEl, footEl]
     );
     transcriptEl.appendChild(agentTurn);
     if (scrollerEl) scrollerEl.scrollTop = scrollerEl.scrollHeight;
@@ -243,8 +261,10 @@
     };
 
     const streamBuf = createSmoothStreamBuffer(proseWrap, follower, highlightCitation);
+    const askedAgents = window.fdaiAgentMentions ? window.fdaiAgentMentions.inText(text) : [];
     const reqBody = {
       message: text,
+      ...(askedAgents.length ? { asked_agents: askedAgents } : {}),
       // A conversation without a name is a new one. "active" would read the history of the last one.
       session_id: p.sessionId && p.sessionId !== "active" ? p.sessionId : `conv-${Date.now()}`,
       mode: p.mode || "operator",
@@ -273,6 +293,7 @@
       if (firstDeltaSeen) return;
       firstDeltaSeen = true;
       skeletonEl.remove();
+      recordEl.prepend(refsRail.el);
     };
 
     if (p.signal && typeof p.signal.addEventListener === "function") {
@@ -300,6 +321,7 @@
       });
       trajWidget.complete();
       refsRail.settle("complete");
+      recordEl.prepend(refsRail.el);
 
       const finalAns = String(payload.answer || streamBuf.getText());
       const ms = payload.measurement_status || payload.measurement_state || lastMeasurement;
@@ -321,11 +343,11 @@
       } else if (payload.verification && payload.verification.reason_code === "no_model_answer") {
         setBadge(badgeEl, "tone-human", uiLocale() === "en" ? "No AI model answer" : "AI 모델 답변 없음", true);
       } else if (isMeasured && isPgDirect) {
-        setBadge(badgeEl, "tone-live", "로컬 DB 실측", true);
+        setBadge(badgeEl, "tone-live", "운영 기록으로 답변", true);
       } else if (isMeasured) {
-        setBadge(badgeEl, "tone-live", "운영 서비스 실측", true);
+        setBadge(badgeEl, "tone-live", "운영 기록으로 답변", true);
       } else {
-        setBadge(badgeEl, "tone-human", "미측정 · 조회 전용", true);
+        setBadge(badgeEl, "tone-human", "운영 기록 없음", true);
       }
 
       if (evidenceEl.childElementCount > 0) {
@@ -421,6 +443,7 @@
         }
         lastCitations = Array.isArray(payload.citations) ? payload.citations : null;
         refsRail.setCitationList(lastCitations);
+        showAskedAgents(askedSlot, lastCitations);
         evidenceEl.replaceChildren(
           buildEvidenceFragment(payload, {
             selectedNode: reqBody.selected_node,
@@ -640,7 +663,7 @@
             el(
               "span",
               { style: "opacity:0.7;" },
-              tUi("Zero-PII 메모리 전용 생성", "Zero-PII in-memory export")
+              tUi("Zero-PII · 30분 동안 다운로드", "Zero-PII · available for 30 minutes")
             ),
           ]
         );
@@ -932,7 +955,7 @@
       const e = new Error(`attachment_http_${resp.status}`);
       e.publicMessage =
         (data && data.error && data.error.message) ||
-        tUi("첨부 파일 분석에 실패했습니다 (.csv, .xlsx, .json, .jsonl 지원).", "Attachment analysis failed (.csv, .xlsx, .json, .jsonl supported).");
+        tUi("첨부 파일을 읽지 못했습니다 (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl 지원).", "The attached file could not be read (.pdf, .docx, .pptx, .txt, .md, .csv, .xlsx, .json, .jsonl supported).");
       throw e;
     }
     return data;
@@ -959,6 +982,8 @@
     normalizeStatus,
     buildEvidenceFragment,
     renderStoredTurn,
+    recordWord,
+    readableLookupScope,
     streamTurn,
   };
 })();

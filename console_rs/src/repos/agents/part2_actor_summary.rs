@@ -24,7 +24,7 @@ async fn fetch_handled_events(db: &DbHandle) -> BTreeMap<String, (i64, i64)> {
 }
 
 /// Whether each agent ran in the last two minutes, or `None` when that cannot be read. Core uses the
-/// same limit. An agent without a row never ran.
+/// same limit (`STALE_AFTER_S`). An agent without a row never ran.
 async fn fetch_running(db: &DbHandle) -> Option<BTreeMap<String, bool>> {
     let sql = "SELECT agent, COALESCE(last_seen_at > now() - interval '120 seconds', false)::text \
                FROM agent_runtime";

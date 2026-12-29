@@ -234,6 +234,7 @@ async function run() {
       shots[name] = await page.screenshot({ path: path.join(shotDir, `${name}.png`) });
     };
     const click = async () => {
+      await page.click("[data-chat-menu]");
       await page.click('[data-azure-support-draft="1"]');
       await page.waitForSelector('.ed-case-open[data-state="opening"]');
     };

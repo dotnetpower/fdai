@@ -520,6 +520,37 @@ mod tests {
     }
 
     #[test]
+    fn a_flood_of_credential_changes_keeps_the_rarer_categories_in_the_list() {
+        let now_ms = 1_770_000_000_000_i64;
+        let row = |i: i64, name: &str| {
+            json!({
+                "activityDateTime": unix_ms_to_utc_rfc3339(now_ms - 5_000_000 + i * 20_000),
+                "activityDisplayName": name,
+                "initiatedBy": { "user": { "userPrincipalName": "admin@contoso-example.com", "ipAddress": "198.51.100.5" } },
+                "targetResources": [{ "displayName": format!("app-{i}"), "id": format!("a-{i}") }]
+            })
+        };
+        let mut audits: Vec<Value> = (0..150).map(|i| row(i, "Add service principal credentials")).collect();
+        audits.extend((0..3).map(|i| row(i, "User registered security info")));
+        let meta = AnalysisEnvelopeMeta {
+            window: "7d",
+            measurement_state: "measured",
+            reason: "ok",
+            signins_status: "measured",
+            audits_status: "measured",
+            la_status: "not_configured",
+            now_ms,
+        };
+        let snap = analyze_entra_payloads_with_key(&[], &audits, &[], &meta, &test_hmac_key());
+        let listed = |category: &str| {
+            snap["recent_signals"].as_array().expect("recent_signals").iter().filter(|s| s["category"] == category).count()
+        };
+        assert_eq!(snap["recent_signals"].as_array().map(Vec::len), Some(120));
+        assert_eq!(listed("mfa_auth_method_change"), 3);
+        assert!(listed("app_credential_change") > 100);
+    }
+
+    #[test]
     fn hardening_detects_account_creation_burst_and_preserves_critical_on_truncation_and_window_filter() {
         let key = test_hmac_key();
         let now_ms = 1_770_000_000_000_i64;

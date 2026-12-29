@@ -1,757 +1,434 @@
-    /* ---------------- ENTRA ID SIGN-IN & DIRECTORY AUDIT MONITOR (SRP MODULE) ---------------- */
+    /* ---------------- ENTRA ID SIGN-INS AND DIRECTORY CHANGES ---------------- */
     (() => {
-      const CATEGORY_LABELS = {
-        password_spray: ["패스워드 스프레이", "Password Spray"],
-        impossible_travel: ["불가능한 이동", "Impossible Travel"],
-        mfa_fatigue: ["MFA 피로 공격", "MFA Fatigue"],
-        revoked_sp_secret: ["만료·폐기된 앱 암호 사용", "Expired or revoked app secret"],
-        legacy_auth: ["레거시 인증 프로토콜", "Legacy Auth Protocol"],
-        ca_block_burst: ["조건부 액세스 차단 급증", "CA Block Burst"],
-        high_risk_signin: ["고위험 로그인", "High-Risk Sign-In"],
-        privileged_role_change: ["관리자 역할 변경", "Administrator role change"],
-        app_credential_change: ["앱 암호·인증서 변경", "App secret or certificate change"],
-        ca_policy_change: ["조건부 액세스 정책 변경", "CA Policy Change"],
-        consent_grant_change: ["OAuth 앱 동의 부여", "OAuth Consent Grant"],
-        mfa_auth_method_change: ["MFA·인증 수단 변경", "MFA/Auth Method Change"],
-        signin_anomaly: ["로그인 이상 징후", "Sign-In Anomaly"],
+      /** name, what it means, what to do, and whether it is a recorded change rather than an attack sign. */
+      const CATEGORY = {
+        password_spray: { name: ["여러 계정에 암호 대입", "Password spray"], why: ["한 곳에서 여러 계정에 암호를 넣어 본 흔적입니다.", "One source tried passwords on many accounts."] },
+        impossible_travel: { name: ["먼 두 곳에서 잇따른 로그인", "Impossible travel"], why: ["짧은 시간에 오갈 수 없는 두 곳에서 같은 계정이 로그인했습니다.", "One account signed in from two places too far apart for the time between."], todo: ["본인이 VPN 등을 쓴 것인지 확인하세요. 아니면 로그인 세션을 끊고 최근 인증 수단 변경을 확인하세요.", "Ask whether the person used a VPN. If not, end the sessions and check recent changes to the sign-in methods."] },
+        mfa_fatigue: { name: ["MFA 승인 요청 반복", "Repeated MFA prompts"], why: ["짧은 시간에 MFA 승인 요청이 여러 번 갔습니다.", "Many MFA prompts were sent in a short time."] },
+        revoked_sp_secret: { name: ["만료 · 폐기된 앱 암호 사용", "Expired or revoked app secret in use"], why: ["앱이 더는 쓸 수 없는 암호나 인증서로 로그인을 시도했습니다.", "An app tried to sign in with a secret or certificate that is no longer valid."], todo: ["호출한 앱을 찾아 새 암호나 관리 ID로 바꾸고, 쓰지 않는 앱이면 호출을 멈추세요.", "Find the calling app and move it to a new secret or a managed identity. If the app is unused, stop the calls."] },
+        sp_secret_replay: { name: ["한 앱 암호를 여러 곳에서 사용", "App secret used from many places"], why: ["같은 앱 암호로 서로 다른 주소에서 로그인했습니다.", "The same app secret was used to sign in from different addresses."], todo: ["모두 아는 서버인지 확인하세요. 모르는 주소가 있으면 앱 암호를 바꾸고 허용 IP를 정하세요.", "Check that every address is a server you know. If not, replace the secret and limit the allowed IPs."] },
+        legacy_auth: { name: ["오래된 방식의 로그인", "Legacy authentication"], why: ["MFA를 쓸 수 없는 오래된 방식으로 로그인했습니다.", "The sign-in used an old protocol that cannot use MFA."] },
+        ca_block_burst: { name: ["조건부 액세스 차단 급증", "Burst of Conditional Access blocks"], why: ["조건부 액세스가 막은 로그인이 갑자기 늘었습니다.", "Conditional Access blocked many more sign-ins than usual."] },
+        high_risk_signin: { name: ["위험한 로그인", "Risky sign-in"], why: ["Microsoft Entra ID가 위험하다고 판정한 로그인입니다.", "Microsoft Entra ID rated this sign-in as risky."], todo: ["본인이 한 로그인인지 확인하세요. 아니면 세션을 끊고 암호를 바꾸세요.", "Ask whether the person signed in. If not, end the sessions and change the password."] },
+        script_ua_anomaly: { name: ["사용자 계정의 스크립트 로그인", "Script sign-in with a user account"], why: ["사람 계정으로 스크립트나 명령줄 도구가 로그인했습니다.", "A script or command line tool signed in with a personal account."], todo: ["승인된 자동화인지 확인하세요. 아니면 세션을 끊고 암호를 바꾸세요.", "Check that the automation is approved. If not, end the sessions and change the password."] },
+        signin_anomaly: { name: ["평소와 다른 로그인", "Unusual sign-in"], why: ["평소와 다른 로그인 기록이 있습니다.", "The sign-in differs from the usual pattern."] },
+        privileged_role_change: { change: true, name: ["관리자 역할 변경", "Administrator role change"], why: ["높은 권한이 있는 관리자 역할이 부여되거나 바뀌었습니다.", "A highly privileged administrator role was granted or changed."], todo: ["승인받은 변경인지 확인하고, 상시 권한이 필요 없으면 필요할 때만 켜는 방식(PIM)으로 바꾸세요.", "Check that the change was approved. If standing access is not needed, make it eligible through PIM."] },
+        app_credential_change: { change: true, name: ["앱 암호 · 인증서 변경", "App secret or certificate change"], why: ["앱에 새 암호, 인증서, 연합 자격 증명 또는 소유자가 추가되었습니다.", "A secret, certificate, federated credential or owner was added to an app."], todo: ["승인받은 변경인지 확인하고, 모르는 자격 증명은 지우세요.", "Check that the change was approved and remove credentials that nobody knows."] },
+        mass_app_mutation: { change: true, name: ["짧은 시간에 앱 여러 개 변경", "Many app changes at once"], why: ["짧은 시간에 앱 설정이 여러 번 바뀌었습니다.", "App settings changed many times in a short time."] },
+        ca_policy_change: { change: true, name: ["조건부 액세스 정책 변경", "Conditional Access policy change"], why: ["로그인 조건을 정하는 정책이 바뀌었습니다.", "A policy that controls who can sign in was changed."] },
+        consent_grant_change: { change: true, name: ["앱 권한 동의", "App permission consent"], why: ["앱에 조직 데이터를 읽거나 바꿀 권한을 동의했습니다.", "An app was given permission to read or change organization data."], todo: ["앱과 권한 범위를 확인하고, 필요 없는 동의는 거두세요.", "Check the app and its permissions, and revoke consent that is not needed."] },
+        device_code_flow: { name: ["기기 코드로 로그인", "Device code sign-in"], why: ["다른 기기에 코드를 넣는 방식으로 로그인했습니다. 코드를 가로채는 공격에 자주 쓰이는 방식입니다.", "The sign-in used a code typed on another device, a method that is often abused."], todo: ["본인이 직접 한 로그인인지 확인하세요. 아니면 세션을 끊고, 필요 없으면 이 로그인 방식을 막으세요.", "Ask whether the person did this. If not, end the sessions, and block this method if nobody needs it."] },
+        mfa_bypass_suspect: { name: ["MFA 우회 의심", "Possible MFA bypass"], why: ["MFA를 거치지 않았거나 피해 간 것으로 보이는 로그인입니다.", "The sign-in seems to have avoided MFA."] },
+        cross_tenant_ropc_bypass: { name: ["다른 조직을 거친 암호 직접 로그인", "Password sign-in through another tenant"], why: ["다른 조직을 거쳐 MFA 없이 암호만으로 로그인한 흔적입니다.", "A password-only sign-in went through another tenant and avoided MFA."] },
+        proxy_pool_takeover: { name: ["여러 주소를 바꿔 가며 로그인", "Sign-in from rotating addresses"], why: ["주소를 계속 바꾸면서 같은 계정에 로그인했습니다. 계정이 넘어갔을 수 있습니다.", "One account was used from constantly changing addresses. It may be taken over."] },
+        lockout_dos: { name: ["계정 잠김 반복", "Repeated account lockouts"], why: ["잘못된 암호가 반복되어 계정이 잠겼습니다.", "Accounts were locked by repeated wrong passwords."] },
+        legacy_auth_blocked: { name: ["막힌 오래된 방식의 로그인", "Blocked legacy authentication"], why: ["오래된 방식의 로그인 시도를 정책이 막았습니다. 로그인되지는 않았습니다.", "A policy blocked sign-ins with an old protocol. Nobody got in."] },
+        account_creation_burst: { change: true, name: ["짧은 시간에 계정 여러 개 생성", "Many accounts created at once"], why: ["짧은 시간에 새 계정이 여러 개 만들어졌습니다.", "Many new accounts were created in a short time."] },
+        risk_dismissal_burst: { change: true, name: ["사용자 위험 표시를 한꺼번에 해제", "Many user risks dismissed at once"], why: ["위험하다고 표시된 사용자를 짧은 시간에 여러 명 정상으로 바꾸었습니다.", "Many users flagged as risky were marked safe in a short time."] },
+        mass_user_delete: { change: true, name: ["짧은 시간에 사용자 여러 명 삭제", "Many users deleted at once"], why: ["짧은 시간에 사용자가 여러 명 삭제되었습니다.", "Many users were deleted in a short time."] },
+        mass_user_restore: { change: true, name: ["짧은 시간에 사용자 여러 명 복원", "Many users restored at once"], why: ["삭제된 사용자가 짧은 시간에 여러 명 복원되었습니다.", "Many deleted users were restored in a short time."] },
+        mfa_auth_method_change: { change: true, name: ["인증 수단 변경", "Sign-in method change"], why: ["MFA나 다른 인증 수단이 바뀌었습니다.", "MFA or another sign-in method was changed."] },
       };
-
-      const REASON_LABELS = {
-        graph_token_unavailable: [
-          "Microsoft Graph 읽기 토큰을 획득하지 못해 실측 로그를 수집하지 못했습니다.",
-          "Microsoft Graph read token is unavailable; live logs have not been collected.",
-        ],
-        graph_permission_denied: [
-          "Microsoft Graph 읽기 권한(AuditLog.Read.All, Directory.Read.All)이 부족하여 접근이 거부되었습니다.",
-          "Access denied: missing Microsoft Graph AuditLog.Read.All or Directory.Read.All permission.",
-        ],
-        no_live_snapshot_yet: [
-          "아직 실측 스냅샷이 수집되지 않았습니다. '지금 새로고침'을 눌러 수집하세요.",
-          "No live snapshot collected yet. Select Refresh now to collect one.",
-        ],
+      const EVENT_NAME = {
+        audit_credential_added: ["새 암호나 인증서 추가", "Secret or certificate added"],
+        audit_credential_removed: ["암호나 인증서 삭제", "Secret or certificate removed"],
+        revoked_secret: ["만료 · 폐기된 암호 사용", "Expired or revoked secret in use"],
       };
-
-      const ENTRA_PAGE_SIZE = 8;
-      const state = {
-        plane: "all",
-        severity: "all",
-        window: "7d",
-        page: 1,
-        loading: false,
-        snapshot: null,
+      const REASON = {
+        graph_token_unavailable: ["Microsoft Graph에 로그인하지 못해 기록을 읽지 못했습니다.", "The records could not be read because the Microsoft Graph sign-in failed."],
+        graph_permission_denied: ["Microsoft Graph 읽기 권한이 없어 기록을 읽지 못했습니다.", "The records could not be read because the Microsoft Graph read permission is missing."],
+        no_live_snapshot_yet: ["아직 한 번도 수집하지 않았습니다. '지금 수집 · 재분석'을 누르세요.", "Nothing has been collected yet. Select Collect and analyze now."],
+        graph_query_failed: ["일부 기록을 읽지 못했습니다. 아래 숫자는 읽은 기록만 센 것입니다.", "Some records could not be read. The numbers below count only the records that were read."],
       };
+      const PAGE = 10;
+      const state = { plane: "all", severity: "all", window: "7d", page: 1, grouped: true, snapshot: null, failed: null, run: 0 };
 
-      function tr(ko, en) {
-        return opsTx(ko, en);
+      const tr = (ko, en) => opsTx(ko, en);
+      const byId = (id) => document.getElementById(id);
+      const num = (v) => Number(v || 0);
+      const list = (v) => (Array.isArray(v) ? v : []);
+      const items = (n) => tr(`${n.toLocaleString()}건`, n.toLocaleString());
+      const pick = (ko, en) => opsTx(ko || en || "", en || ko || "");
+      const when = (iso) => (iso ? opsFormatTime(iso) : "");
+      const categoryName = (c) => (CATEGORY[c] ? opsPair(CATEGORY[c].name) : tr("이름이 없는 신호", "Unnamed signal"));
+      const planeName = (p) => ({ entra_audit: tr("변경 기록", "Change log"), entra_signin: tr("로그인 기록", "Sign-in log") }[p] || tr("기록 없음", "Not recorded"));
+      const shortId = (raw) => String(raw || "").replace(/^(?:actor|app|ip)_/, "").slice(0, 8);
+      const person = (raw) => (raw && !/unknown/.test(raw) ? tr(`사용자 ${shortId(raw)}`, `User ${shortId(raw)}`) : tr("사용자 미확인", "Unknown user"));
+      const severityName = (s) => opsPair(OPS_SEVERITY_TEXT[s] || OPS_SEVERITY_TEXT.unknown);
+      const unread = (d) => d.measurement_state === "not-measured";
+
+      /** A recorded change is something to confirm, not an alarm, so it does not get the red badge. */
+      function verdict(sig) {
+        if (CATEGORY[sig.category]?.change || sig.unlisted) return { text: CATEGORY[sig.category]?.change ? tr("승인 확인", "Confirm approval") : tr("확인 필요", "To check"), tone: "human" };
+        return { text: severityName(sig.severity), tone: { critical: "critical", high: "sre" }[sig.severity] || "neutral" };
       }
 
-      function isEnLocale() {
-        return Boolean(
-          window.fdaiV1I18n &&
-            typeof window.fdaiV1I18n.isEn === "function" &&
-            window.fdaiV1I18n.isEn()
-        );
+      function openDrawer(spec, trigger) {
+        const off = Boolean(window.fdaiIsPanelDisabled?.("reports"));
+        const { links = [], ...next } = spec.next || {};
+        const report = off ? [] : [{ label: tr("보안 보고서 열기", "Open the security report"), href: "/evidence/reports?report_id=security-posture-live" }];
+        window.FdaiParts.drawer.open({
+          ...spec,
+          next: spec.next === null ? null : { ...next, links: [...links, ...report] },
+          context: { source_domain: "operations", source_panel: "vulnerability-risk", entity_kind: "audit_event", ...spec.context },
+        }, trigger);
       }
 
-      function pickBilingual(ko, en) {
-        return isEnLocale() ? String(en || ko || "") : String(ko || en || "");
+      /** Total of a kind: the whole period when no filter is on, else the rows that were sent. */
+      function kindTotal(category, listed) {
+        const all = num(state.snapshot?.category_counts?.[category]);
+        return state.plane === "all" && state.severity === "all" ? Math.max(all, listed) : listed;
       }
 
-      function fmtTimestamp(iso) {
-        if (!iso) return "-";
-        if (typeof opsFormatTime === "function") {
-          return opsFormatTime(iso);
-        }
-        return String(iso).replace("T", " ").replace("Z", " UTC");
+      function renderFigures(data) {
+        const host = byId("entraLogKpiGrid");
+        const sum = data?.summary || {};
+        const counts = data?.category_counts || {};
+        const blind = !data || unread(data);
+        const total = (change, only) => Object.entries(counts).reduce((n, [k, v]) => n + (Boolean(CATEGORY[k]?.change) === change && (!only || only.includes(k)) ? num(v) : 0), 0);
+        const admin = ["privileged_role_change", "ca_policy_change", "mfa_auth_method_change"];
+        const odd = total(false);
+        const adminChanges = total(true, admin);
+        const value = (v) => (state.failed ? undefined : !data ? "…" : blind ? undefined : v);
+        const note = (text) => (blind ? "" : text);
+        host.replaceChildren(...window.FdaiParts.figures([
+          { label: tr("평소와 다른 로그인", "Unusual sign-ins"), value: value(odd), note: note(odd ? tr("본인이 한 로그인인지 확인", "Check who signed in") : tr("최근 7일 동안 없음", "None in 7 days")), alert: !blind && odd > 0, onOpen: !blind && odd ? () => showPlane("entra_signin") : undefined },
+          { label: tr("관리 권한 · 로그인 정책 변경", "Admin role and policy changes"), value: value(adminChanges), note: note(tr("승인받은 변경인지 확인", "Check that they were approved")), onOpen: !blind && adminChanges ? () => showPlane("entra_audit") : undefined },
+          { label: tr("앱 암호 · 권한 변경", "App secret and permission changes"), value: value(total(true) - adminChanges), note: note(tr("최근 7일", "Last 7 days")), onOpen: !blind && total(true) > adminChanges ? () => showPlane("entra_audit") : undefined },
+          { label: tr("살펴본 기록", "Records checked"), value: value(num(sum.signins_evaluated) + num(sum.audit_events_evaluated)), note: note(tr(`로그인 ${num(sum.signins_evaluated).toLocaleString()} · 변경 ${num(sum.audit_events_evaluated).toLocaleString()}`, `${num(sum.signins_evaluated).toLocaleString()} sign-ins · ${num(sum.audit_events_evaluated).toLocaleString()} changes`)) },
+        ]).childNodes);
       }
 
-      function categoryLabel(cat) {
-        const pair = CATEGORY_LABELS[String(cat || "")];
-        if (pair) return tr(pair[0], pair[1]);
-        return String(cat || "-").replace(/_/g, " ");
+      function showPlane(plane) {
+        state.plane = plane;
+        state.page = 1;
+        const select = byId("entraLogPlaneFilter");
+        if (select) select.value = plane;
+        fetchEntraLogs();
+        byId("entraLogSignalsBody")?.closest(".fp-card")?.scrollIntoView({ block: "start", behavior: "smooth" });
       }
 
-      function planeLabel(plane) {
-        if (plane === "entra_audit") return tr("디렉터리 감사", "Directory Audit");
-        if (plane === "entra_signin") return tr("로그인 로그", "Sign-In Log");
-        return String(plane || "-");
-      }
-
-      function severityMeta(sev) {
-        const s = String(sev || "medium").toLowerCase();
-        if (s === "critical") return { tone: "sec", label: tr("치명", "Critical") };
-        if (s === "high") return { tone: "human", label: tr("높음", "High") };
-        return { tone: "neutral", label: tr("중간", "Medium") };
-      }
-
-      function statusMeta(measurementState) {
-        switch (String(measurementState || "not-measured")) {
-          case "measured":
-            return { tone: "live", label: tr("실측 수집 중", "Live Measured") };
-          case "partial":
-            return { tone: "human", label: tr("부분 실측", "Partially Measured") };
-          default:
-            return { tone: "neutral", label: tr("미측정 (정상 대체 차단)", "Not Measured") };
-        }
-      }
-
-      function surfaceSummaryText(surfaces) {
-        const s = surfaces || {};
-        const items = [
-          [tr("로그인", "Sign-Ins"), s.entra_graph_signins],
-          [tr("감사", "Audits"), s.entra_graph_directory_audits],
-          ["LA", s.log_analytics_entra],
-        ];
-        let active = 0;
-        items.forEach(([, v]) => {
-          if (v && v.status === "measured") active += 1;
+      /** Rows that say the same thing at the same moment are shown once. */
+      function uniqueSignals(data) {
+        const seen = new Map();
+        list(data.recent_signals).forEach((sig) => {
+          const key = [sig.timestamp_utc, sig.plane, sig.category, sig.severity, sig.actor_hmac, sig.ip_hmac, sig.summary_ko || sig.summary_en].join("|");
+          if (seen.has(key)) seen.get(key).same += 1;
+          else seen.set(key, { ...sig, same: 1 });
         });
-        return `${active}/3 ${tr("원천 활성", "surfaces active")}`;
+        return Array.from(seen.values());
       }
 
-      function renderStatusHeader(data) {
-        const badgeWrap = document.getElementById("entraLogStatusBadge");
-        const updatedEl = document.getElementById("entraLogUpdatedAt");
-        const meta = statusMeta(data.measurement_state);
-        if (badgeWrap) {
-          badgeWrap.replaceChildren(mkBadge(meta.tone, meta.label, true));
-        }
-        if (updatedEl) {
-          const ts = data.collected_at_utc ? fmtTimestamp(data.collected_at_utc) : "-";
-          const pollSecs = Number(data.poll_interval_secs || 900);
-          const pollMin = Math.max(1, Math.round(pollSecs / 60));
-          updatedEl.textContent = `${tr("최근 갱신", "Updated")}: ${ts} · ${tr("주기", "Poll")} ${pollMin}m · Zero-PII`;
-        }
+      function openSignal(sig, trigger) {
+        const kind = CATEGORY[sig.category];
+        const v = verdict(sig);
+        const ip = sig.ip_hmac && sig.ip_hmac !== "ip_unknown" ? String(sig.ip_hmac) : "";
+        const summary = kind ? opsPair(kind.why) : pick(sig.summary_ko, sig.summary_en);
+        openDrawer({
+          title: categoryName(sig.category),
+          badge: v,
+          summary: summary || tr("신호의 설명이 기록되지 않았습니다.", "No description was recorded for this signal."),
+          facts: [
+            [tr("시각", "Time"), when(sig.timestamp_utc)],
+            [tr("기록 종류", "Log"), planeName(sig.plane)],
+            [tr("사용자", "User"), person(sig.actor_hmac)],
+            [tr("접속 주소", "Address"), ip ? tr(`주소 ${shortId(ip)}`, `Address ${shortId(ip)}`) : "", tr("이 기록에는 주소가 없습니다", "This record has no address")],
+            [tr("기록된 심각도", "Recorded severity"), severityName(sig.severity)],
+            sig.same > 1 ? [tr("같은 신호", "Same signal"), tr(`${sig.same}건을 하나로 표시`, `${sig.same} shown as one`)] : null,
+          ].filter(Boolean),
+          next: { text: kind?.todo ? opsPair(kind.todo) : pick(sig.recommended_action_ko, sig.recommended_action_en) || tr("Entra 관리 센터에서 이 시각의 기록을 확인하세요.", "Check the record of this time in the Entra admin center.") },
+          refs: [
+            [tr("공격 기법 (MITRE ATT&CK)", "Attack technique (MITRE ATT&CK)"), sig.mitre_technique],
+            [tr("사용자 (가명 처리)", "User (pseudonym)"), sig.actor_hmac],
+            [tr("접속 IP (가명 처리)", "Source IP (pseudonym)"), ip],
+            [tr("신호 ID", "Signal ID"), sig.signal_id],
+          ],
+          context: { event_type: sig.category, actor: sig.actor_hmac || "", observed_at: sig.timestamp_utc || "", raw_reason: sig.summary_ko || "" },
+          ask: tr(`Entra ID 신호 '${categoryName(sig.category)}'(${when(sig.timestamp_utc)})의 보안 영향과 권장 대응 절차를 설명해 줘.`, `Explain the security impact of the Entra ID signal "${categoryName(sig.category)}" (${when(sig.timestamp_utc)}) and how to respond.`),
+        }, trigger);
       }
 
-      function renderKpiGrid(data) {
-        const grid = document.getElementById("entraLogKpiGrid");
-        if (!grid) return;
-        const sum = data.summary || {};
-        const unmeasured = data.measurement_state === "not-measured";
-        const evaluatedTotal = Number(sum.signins_evaluated || 0) + Number(sum.audit_events_evaluated || 0);
-        const highRiskTotal = Number(sum.critical_signals || 0) + Number(sum.high_signals || 0);
-        const privAndSpTotal =
-          Number(sum.privileged_role_changes || 0) +
-          Number(sum.app_credential_changes || 0) +
-          Number(sum.revoked_sp_secret_hits || 0) +
-          Number(sum.ca_policy_changes || 0);
+      const signalLine = (sig) => ({ name: person(sig.actor_hmac), sub: when(sig.timestamp_utc), badge: verdict(sig), onOpen: () => openSignal(sig, true) });
 
-        const cards = [
-          {
-            label: tr("평가 로그인·감사 수", "Evaluated Sign-Ins & Audits"),
-            value: unmeasured ? "-" : String(evaluatedTotal),
-            sub: unmeasured
-              ? tr("수집 대기 중", "Awaiting live collection")
-              : `${tr("로그인", "Sign-Ins")} ${Number(sum.signins_evaluated || 0)} · ${tr("감사", "Audits")} ${Number(sum.audit_events_evaluated || 0)}`,
-            tone: unmeasured ? "neutral" : "live",
-          },
-          {
-            label: tr("고위험 이상 신호", "High-Risk Anomaly Signals"),
-            value: unmeasured ? "-" : String(highRiskTotal),
-            sub: unmeasured
-              ? tr("미측정 상태", "Not measured")
-              : `${tr("치명", "Critical")} ${Number(sum.critical_signals || 0)} · ${tr("높음", "High")} ${Number(sum.high_signals || 0)}`,
-            tone: !unmeasured && highRiskTotal > 0 ? "sec" : "neutral",
-          },
-          {
-            label: tr("권한·시크릿·CA 정책 변경", "Role, Secret & CA Changes"),
-            value: unmeasured ? "-" : String(privAndSpTotal),
-            sub: unmeasured
-              ? tr("미측정 상태", "Not measured")
-              : `${tr("역할", "Roles")} ${Number(sum.privileged_role_changes || 0)} · ${tr("시크릿", "Secrets")} ${Number(sum.app_credential_changes || 0) + Number(sum.revoked_sp_secret_hits || 0)} · ${tr("CA 정책", "CA")} ${Number(sum.ca_policy_changes || 0)}`,
-            tone: !unmeasured && privAndSpTotal > 0 ? "human" : "neutral",
-          },
-          {
-            label: tr("관측 원천 상태", "Source Surface Status"),
-            value: surfaceSummaryText(data.source_surfaces),
-            sub: tr("읽기 전용 수집 (실행 권한 없음)", "Read-only collection (No exec authority)"),
-            tone: data.measurement_state === "measured" ? "live" : "neutral",
-          },
-        ];
+      function openKind(entry, trigger) {
+        const sig = entry.rows[0];
+        if (entry.rows.length === 1 && entry.total === 1) return openSignal(sig, trigger);
+        const kind = CATEGORY[sig.category];
+        const people = new Set(entry.rows.map((r) => r.actor_hmac)).size;
+        const unlisted = tr("건수만 받았고 목록에는 없습니다", "Only the number was sent, not the records");
+        openDrawer({
+          title: categoryName(sig.category),
+          badge: verdict(sig),
+          meta: items(entry.total),
+          summary: [kind ? opsPair(kind.why) : pick(sig.summary_ko, sig.summary_en), tr(`최근 7일 동안 ${entry.total.toLocaleString()}건 있었습니다.`, `This happened ${entry.total.toLocaleString()} times in the last 7 days.`)].filter(Boolean),
+          facts: [
+            [tr("최근 시각", "Latest"), when(sig.timestamp_utc), unlisted],
+            [tr("기록 종류", "Log"), planeName(sig.plane)],
+            [tr("관련 사용자", "Users"), sig.unlisted ? "" : tr(`${people.toLocaleString()}명`, people.toLocaleString()), unlisted],
+            sig.unlisted ? null : [tr("기록된 심각도", "Recorded severity"), severityName(sig.severity)],
+          ].filter(Boolean),
+          sections: sig.unlisted ? [] : [{
+            title: entry.rows.length < entry.total ? tr("최근 기록", "Latest records") : tr("기록", "Records"),
+            count: entry.rows.length < entry.total ? tr(`${entry.total.toLocaleString()}건 중 ${entry.rows.length.toLocaleString()}건`, `${entry.rows.length.toLocaleString()} of ${entry.total.toLocaleString()}`) : items(entry.rows.length),
+            list: entry.rows.map(signalLine),
+          }],
+          next: { text: kind?.todo ? opsPair(kind.todo) : pick(sig.recommended_action_ko, sig.recommended_action_en) },
+          refs: [[tr("공격 기법 (MITRE ATT&CK)", "Attack technique (MITRE ATT&CK)"), sig.mitre_technique]],
+          context: { event_type: sig.category, raw_reason: sig.summary_ko || "" },
+          ask: tr(`Entra ID에서 '${categoryName(sig.category)}' 신호가 7일 동안 ${entry.total}건 있었어. 무엇부터 확인하면 되는지 알려 줘.`, `Entra ID recorded "${categoryName(sig.category)}" ${entry.total} times in 7 days. What should I check first?`),
+        }, trigger);
+      }
 
-        const frag = document.createDocumentFragment();
-        cards.forEach((c) => {
-          const card = domEl(
-            "div",
-            {
-              className: "ops-kpi-card",
-              style: "border:1px solid var(--cs-border, rgba(148,163,184,0.22));border-radius:10px;padding:12px 14px;background:var(--cs-surface, transparent);",
-            },
-            domEl(
-              "div",
-              {
-                style: "display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;",
-              },
-              domEl("span", { className: "ops-muted", style: "font-size:12px;", text: c.label }),
-              mkBadge(c.tone, c.tone === "sec" ? tr("주의", "Alert") : c.tone === "human" ? tr("검토", "Review") : c.tone === "live" ? tr("활성", "Active") : tr("대기", "Idle"), true)
-            ),
-            domEl("div", { style: "font-size:20px;font-weight:700;line-height:1.25;", text: c.value }),
-            domEl("div", { className: "ops-muted", style: "font-size:12px;margin-top:4px;", text: c.sub })
-          );
-          frag.appendChild(card);
+      function renderSignals(data) {
+        const tbody = byId("entraLogSignalsBody");
+        const wrap = byId("entraLogTableWrap");
+        const host = byId("entraLogState");
+        const pager = byId("entraLogTablePager");
+        const count = byId("entraLogCount");
+        const blank = (node) => {
+          wrap.hidden = true;
+          tbody.replaceChildren();
+          pager.replaceChildren();
+          host.replaceChildren(node);
+          count.textContent = "";
+        };
+        if (state.failed) return blank(window.FdaiParts.failure(state.failed, () => fetchEntraLogs()));
+        if (!data) return blank(window.FdaiParts.loading(5, tr("Entra ID 신호를 읽는 중", "Reading Entra ID signals")));
+        if (unread(data)) return blank(window.FdaiParts.state("unavailable", { title: tr("아직 읽은 기록이 없습니다", "No records have been read"), text: tr("신호가 없다는 뜻이 아닙니다.", "This does not mean that there are no signals.") }));
+        const rows = uniqueSignals(data);
+        if (!rows.length) {
+          return blank(window.FdaiParts.state("empty", { title: state.plane === "all" && state.severity === "all" ? tr("확인할 신호가 없습니다", "No signals to check") : tr("조건에 맞는 신호가 없습니다", "Nothing matches") }));
+        }
+        host.replaceChildren();
+        wrap.hidden = false;
+        const kinds = new Map();
+        rows.forEach((sig) => {
+          const key = state.grouped ? `${sig.category}|${sig.severity}` : `row-${kinds.size}`;
+          if (!kinds.has(key)) kinds.set(key, { rows: [], total: 0 });
+          kinds.get(key).rows.push(sig);
         });
-        grid.replaceChildren(frag);
-      }
-
-      function openEntraDrawer(opts, triggerEl) {
-        if (typeof window.fdaiOpenFloatingDrawer !== "function") return;
-        window.fdaiOpenFloatingDrawer(
-          Object.assign(
-            {
-              userGesture: true,
-              triggerEl: triggerEl || null,
-              source_domain: "operations",
-              source_panel: "vulnerability-risk",
-              footerLinks: [
-                {
-                  href: "/evidence/reports?report_id=security-posture-live",
-                  label: tr("보안 보고서 열기", "Open Security Report"),
-                },
-              ],
-            },
-            opts
-          )
-        );
-      }
-
-      function updateEntraTabBadge(data, dedupCount) {
-        const badge = document.getElementById("vrViewBadgeEntra");
-        if (!badge) return;
-        if (data.measurement_state === "not-measured") {
-          badge.textContent = tr("미측정", "N/A");
-        } else {
-          badge.textContent = typeof opsFormatNumber === "function" ? opsFormatNumber(dedupCount) : String(dedupCount);
-        }
-      }
-
-      function renderDailyBars(data) {
-        const wrap = document.getElementById("entraLogDailyBars");
-        if (!wrap) return;
-        const rows = Array.isArray(data.daily_summary) ? data.daily_summary : [];
-        if (rows.length === 0) {
-          wrap.replaceChildren(
-            domEl("div", {
-              className: "ops-muted",
-              style: "font-size:12px;padding:10px 12px;border:1px solid var(--cs-border, rgba(148,163,184,0.22));border-radius:8px;",
-              text: tr("일별 추이 데이터가 아직 수집되지 않았습니다.", "Daily trend data is not available yet."),
-            })
-          );
-          return;
-        }
-
-        const maxTotal = Math.max(1, ...rows.map((r) => Number(r.total_events || 0)));
-        const frag = document.createDocumentFragment();
-        frag.appendChild(
-          domEl(
-            "div",
-            { className: "entra-trend-legend" },
-            domEl(
-              "span",
-              { className: "entra-trend-legend-item" },
-              domEl("span", { className: "entra-trend-swatch", style: "background:rgba(148,163,184,0.45);" }),
-              document.createTextNode(tr("전체 이벤트량", "Total events"))
-            ),
-            domEl(
-              "span",
-              { className: "entra-trend-legend-item" },
-              domEl("span", { className: "entra-trend-swatch", style: "background:var(--sig-human, #d97706);" }),
-              document.createTextNode(tr("위험·감사 이상 비중", "Risk/Audit anomalies"))
-            ),
-            domEl(
-              "span",
-              { className: "entra-trend-legend-item" },
-              domEl("span", { className: "entra-trend-swatch", style: "background:var(--sig-sec, #e11d48);" }),
-              document.createTextNode(tr("급증 구간", "Spike"))
-            )
-          )
-        );
-        rows.forEach((r, dayIdx) => {
-          const total = Number(r.total_events || 0);
-          const highRisk = Number(r.high_risk_events || 0);
-          const auditChg = Number(r.audit_changes || 0);
-          const anomalySum = highRisk + auditChg;
-          const totalPct = total > 0 ? Math.max(6, Math.round((total / maxTotal) * 100)) : 0;
-          const anomalyPct = anomalySum > 0 ? Math.min(totalPct, Math.max(8, Math.round((anomalySum / maxTotal) * 100))) : 0;
-          const isSpike = Boolean(r.spike_flag);
-          const anomalyColor = isSpike
-            ? "var(--sig-sec, #e11d48)"
-            : highRisk > 0 || auditChg > 0
-              ? "var(--sig-human, #d97706)"
-              : "transparent";
-
-          const openDayDetail = (el) => {
-            wrap.querySelectorAll("[data-entra-day-idx]").forEach((n) => n.classList.toggle("is-selected", n === el));
-            const dayStr = String(r.date || "-");
-            const daySignals = (Array.isArray(data.recent_signals) ? data.recent_signals : []).filter((s) =>
-              String(s.timestamp_utc || "").startsWith(dayStr)
-            );
-            openEntraDrawer(
-              {
-                title: tr(`${dayStr} 로그인 · 감사 요약`, `Sign-in and audit summary for ${dayStr}`),
-                subtitle: tr("Entra ID 하루 집계", "Entra ID daily total"),
-                badgeText: isSpike ? tr("평소보다 급증", "Spike") : highRisk > 0 ? tr("위험 로그인 있음", "Risky sign-ins") : tr("정상 범위", "Normal"),
-                badgeTone: isSpike ? "sec" : highRisk > 0 ? "human" : "live",
-                body: [
-                  highRisk > 0
-                    ? tr(`위험한 로그인 ${highRisk}건을 확인했습니다.`, `${highRisk} risky ${highRisk === 1 ? "sign-in was" : "sign-ins were"} found.`)
-                    : tr("위험한 로그인은 없습니다.", "No risky sign-ins were found."),
-                  isSpike ? tr("이날은 기록이 평소보다 크게 늘었습니다.", "Activity was much higher than usual on this day.") : "",
-                ].filter(Boolean).join(" "),
-                facts: [
-                  [tr("전체 기록", "All events"), tr(`${total}건`, String(total))],
-                  [tr("위험한 로그인", "Risky sign-ins"), tr(`${highRisk}건`, String(highRisk))],
-                  [tr("디렉터리 설정 변경", "Directory changes"), tr(`${auditChg}건`, String(auditChg))],
-                  daySignals.length ? [tr("목록에 있는 신호", "Signals in the list"), tr(`${daySignals.length}건`, String(daySignals.length))] : null,
-                ].filter(Boolean),
-                askChatPrompt: `${dayStr} Entra ID 로그인·감사 이벤트(전체 ${total}건, 위험 ${highRisk}건, 감사 ${auditChg}건${isSpike ? ", 급증" : ""})의 원인과 점검 우선순위를 분석해 줘.`,
-              },
-              el
-            );
-          };
-
-          const rowEl = domEl(
-            "div",
-            {
-              style: "display:grid;grid-template-columns:86px 1fr auto;align-items:center;gap:10px;padding:5px 0;",
-              attrs: { "data-entra-day-idx": String(dayIdx), tabindex: "0", role: "button" },
-              on: {
-                click: (ev) => openDayDetail(ev.currentTarget),
-                keydown: (ev) => {
-                  if (ev.key === "Enter" || ev.key === " ") {
-                    ev.preventDefault();
-                    openDayDetail(ev.currentTarget);
-                  }
-                },
-              },
-            },
-            domEl("span", { className: "ops-mono ops-muted", style: "font-size:12px;", text: String(r.date || "-") }),
-            domEl(
-              "div",
-              {
-                style: "position:relative;height:8px;border-radius:999px;background:var(--cs-border, rgba(148,163,184,0.16));overflow:hidden;",
-                attrs: {
-                  "data-ut-tip": `${r.date || "-"} · ${tr("전체", "Total")} ${total}건 · ${tr("위험", "Risk")} ${highRisk}건 · ${tr("감사 변경", "Audit")} ${auditChg}건`,
-                },
-              },
-              domEl("div", {
-                style: `position:absolute;inset:0 auto 0 0;width:${totalPct}%;border-radius:999px;background:rgba(148,163,184,0.42);`,
-              }),
-              anomalyPct > 0
-                ? domEl("div", {
-                    style: `position:absolute;inset:0 auto 0 0;width:${anomalyPct}%;border-radius:999px;background:${anomalyColor};`,
-                  })
-                : null
-            ),
-            domEl(
-              "div",
-              { style: "display:flex;align-items:center;gap:6px;font-size:12px;" },
-              domEl("span", {
-                className: "ops-mono",
-                text: `${total} (${tr("위험", "risk")} ${highRisk} · ${tr("감사", "audit")} ${auditChg})`,
-              }),
-              isSpike ? mkBadge("sec", tr("급증", "Spike"), true) : null
-            )
-          );
-          frag.appendChild(rowEl);
+        const entries = Array.from(kinds.values());
+        entries.forEach((e) => {
+          const listed = e.rows.reduce((n, r) => n + r.same, 0);
+          const alone = entries.filter((x) => x.rows[0].category === e.rows[0].category).length === 1;
+          e.total = state.grouped && alone ? kindTotal(e.rows[0].category, listed) : listed;
         });
-        wrap.replaceChildren(frag);
-      }
-
-      function shortHmacToken(raw) {
-        const s = String(raw || "-").trim();
-        if (s.length <= 16) return s;
-        return `${s.slice(0, 14)}…`;
-      }
-
-      function renderSignalsTable(data) {
-        const tbody = document.getElementById("entraLogSignalsBody");
-        const pagerHost = document.getElementById("entraLogTablePager");
-        if (!tbody) return;
-        const rawRows = Array.isArray(data.recent_signals) ? data.recent_signals : [];
-        const dedupMap = new Map();
-        const rows = [];
-        rawRows.forEach((sig) => {
-          const key = [
-            sig.timestamp_utc || "",
-            sig.plane || "",
-            sig.category || "",
-            sig.severity || "",
-            sig.actor_hmac || "",
-            sig.ip_hmac || "",
-            sig.summary_ko || sig.summary_en || "",
-          ].join("|");
-          const existing = dedupMap.get(key);
-          if (existing) {
-            existing._dupCount += 1;
-          } else {
-            const entry = Object.assign({}, sig, { _dupCount: 1 });
-            dedupMap.set(key, entry);
-            rows.push(entry);
-          }
-        });
-        const frag = document.createDocumentFragment();
-        updateEntraTabBadge(data, rows.length);
-        if (rows.length === 0) {
-          const emptyMsg =
-            data.measurement_state === "not-measured"
-              ? tr("실측 데이터가 아직 수집되지 않았습니다. 상단 안내를 확인하세요.", "Live telemetry is not yet collected. Review the setup guidance.")
-              : tr("선택한 평면·심각도 필터에 해당하는 이상 신호가 없습니다.", "No signals match the active plane and severity filters.");
-          frag.appendChild(
-            domEl(
-              "tr",
-              null,
-              domEl("td", {
-                className: "ops-muted",
-                attrs: { colspan: "7" },
-                text: emptyMsg,
-              })
-            )
-          );
-          tbody.replaceChildren(frag);
-          if (pagerHost) pagerHost.replaceChildren();
-          return;
-        }
-
-        const totalPages = Math.max(1, Math.ceil(rows.length / ENTRA_PAGE_SIZE));
-        if (state.page > totalPages) state.page = totalPages;
-        if (state.page < 1) state.page = 1;
-        const startIdx = (state.page - 1) * ENTRA_PAGE_SIZE;
-        const pageRows = rows.slice(startIdx, startIdx + ENTRA_PAGE_SIZE);
-
-        pageRows.forEach((sig, localIdx) => {
-          const sev = severityMeta(sig.severity);
-          const actorFull = String(sig.actor_hmac || "-");
-          const hasIp = Boolean(sig.ip_hmac && sig.ip_hmac !== "ip_unknown");
-          const ipFull = hasIp ? String(sig.ip_hmac) : "";
-          const actorCell = domEl(
-            "div",
-            {
-              className: "entra-actor-stack ops-mono",
-              attrs: { "data-ut-tip": hasIp ? `${actorFull} · ${ipFull}` : actorFull },
-            },
-            domEl("span", { className: "entra-actor-token", text: shortHmacToken(actorFull) }),
-            hasIp ? domEl("span", { className: "entra-actor-token ops-muted", text: shortHmacToken(ipFull) }) : null
-          );
-          const catText = sig.mitre_technique
-            ? `${categoryLabel(sig.category)} (${sig.mitre_technique})`
-            : categoryLabel(sig.category);
-          const catCell = sig._dupCount > 1
-            ? domEl(
-                "div",
-                { style: "display:flex;align-items:center;gap:6px;flex-wrap:wrap;" },
-                domEl("span", { text: catText }),
-                mkBadge("neutral", `×${sig._dupCount}`, false)
-              )
-            : catText;
-          const summaryTxt = pickBilingual(sig.summary_ko, sig.summary_en);
-          const actionTxt = pickBilingual(sig.recommended_action_ko, sig.recommended_action_en);
-          const tsDisplay = fmtTimestamp(sig.timestamp_utc);
-
-          const openSigDetail = (el) => {
-            tbody.querySelectorAll("tr[data-entra-sig-idx]").forEach((r) => {
-              const on = r === el;
-              r.classList.toggle("row-active", on);
-              r.setAttribute("aria-selected", String(on));
-            });
-            const facts = [
-              actionTxt ? [tr("지금 할 일", "What to do now"), actionTxt] : null,
-              [tr("확인한 시각", "Detected at"), tsDisplay],
-              [tr("기록 종류", "Log type"), planeLabel(sig.plane)],
-              sig._dupCount > 1 ? [tr("같은 신호", "Same signal"), tr(`${sig._dupCount}건을 하나로 표시`, `${sig._dupCount} shown as one`)] : null,
-            ].filter(Boolean);
-            openEntraDrawer(
-              {
-                title: categoryLabel(sig.category),
-                subtitle: `${planeLabel(sig.plane)} · ${tsDisplay}`,
-                badgeText: sev.label,
-                badgeTone: sev.tone,
-                body: summaryTxt || tr("상세 분석 요약이 기록되지 않았습니다.", "No analysis summary recorded."),
-                facts,
-                techFacts: [
-                  sig.mitre_technique ? [tr("공격 기법 (MITRE ATT&CK)", "Attack technique (MITRE ATT&CK)"), sig.mitre_technique] : null,
-                  [tr("사용자 (가명 처리)", "User (pseudonym)"), actorFull],
-                  hasIp ? [tr("접속 IP (가명 처리)", "Source IP (pseudonym)"), ipFull] : null,
-                ].filter(Boolean),
-                askChatPrompt: `[Entra ID · ${catText}] ${tsDisplay}에 탐지된 ${planeLabel(sig.plane)} 이상 신호(${summaryTxt})의 보안 영향과 권장 대응 절차를 설명해 줘.`,
-              },
-              el
-            );
-          };
-
-          const trEl = domEl(
-            "tr",
-            {
-              attrs: { "data-entra-sig-idx": String(startIdx + localIdx), tabindex: "0", "aria-selected": "false" },
-              on: {
-                click: (ev) => openSigDetail(ev.currentTarget),
-                keydown: (ev) => {
-                  if (ev.key === "Enter" || ev.key === " ") {
-                    ev.preventDefault();
-                    openSigDetail(ev.currentTarget);
-                  }
-                },
-              },
-            },
-            domEl("td", { className: "ops-mono ops-muted", text: tsDisplay }),
-            domEl("td", null, mkBadge(sig.plane === "entra_audit" ? "human" : "neutral", planeLabel(sig.plane), false)),
-            domEl("td", null, typeof catCell === "string" ? document.createTextNode(catCell) : catCell),
-            domEl("td", null, mkBadge(sev.tone, sev.label, true)),
-            domEl("td", null, actorCell),
-            domEl("td", { text: summaryTxt }),
-            domEl("td", { className: "ops-muted", text: actionTxt })
-          );
-          frag.appendChild(trEl);
-        });
-        tbody.replaceChildren(frag);
-        if (pagerHost) {
-          if (rows.length > ENTRA_PAGE_SIZE && typeof buildTablePager === "function") {
-            pagerHost.replaceChildren(
-              buildTablePager(rows.length, ENTRA_PAGE_SIZE, state.page, (nextPage) => {
-                state.page = nextPage;
-                renderSignalsTable(data);
-              })
-            );
-          } else {
-            pagerHost.replaceChildren();
-          }
-        }
-      }
-
-      function renderActorsAndSpList(data) {
-        const wrap = document.getElementById("entraLogActorsList");
-        if (!wrap) return;
-        const actors = Array.isArray(data.top_pseudonymized_actors) ? data.top_pseudonymized_actors : [];
-        const spList = Array.isArray(data.sp_secret_tracking) ? data.sp_secret_tracking : [];
-        const frag = document.createDocumentFragment();
-
-        if (actors.length === 0 && spList.length === 0) {
-          wrap.replaceChildren(
-            domEl("div", {
-              className: "ops-muted",
-              style: "font-size:12px;padding:10px 12px;border:1px solid var(--cs-border, rgba(148,163,184,0.22));border-radius:8px;",
-              text: tr("집계된 가명화 액터 및 서비스 주체 시크릿 이력이 없습니다.", "No pseudonymized actors or service principal secret events recorded."),
-            })
-          );
-          return;
-        }
-
-        if (actors.length > 0) {
-          const actorBox = domEl(
-            "div",
-            {
-              style: "border:1px solid var(--cs-border, rgba(148,163,184,0.22));border-radius:10px;padding:12px;margin-bottom:10px;",
-            },
-            domEl("div", {
-              style: "font-size:12.5px;font-weight:600;margin-bottom:8px;",
-              text: tr("상위 가명화 액터 (HMAC-SHA256)", "Top Pseudonymized Actors (HMAC-SHA256)"),
-            })
-          );
-          actors.forEach((a, actorIdx) => {
-            const planes = Array.isArray(a.planes) ? a.planes.map(planeLabel).join(" · ") : "-";
-            const openActorDetail = (el) => {
-              const actorId = String(a.actor_hmac || "-");
-              const relSigs = (Array.isArray(data.recent_signals) ? data.recent_signals : []).filter((s) => s.actor_hmac === actorId);
-              openEntraDrawer(
-                {
-                  title: tr(`이상 신호가 있는 사용자 ${shortHmacToken(actorId)}`, `User ${shortHmacToken(actorId)} with unusual activity`),
-                  subtitle: tr("개인정보 보호를 위해 이름 대신 가명으로 표시합니다", "Shown under a pseudonym to protect personal data"),
-                  badgeText: tr(`신호 ${Number(a.hit_count || 0)}건`, `${Number(a.hit_count || 0)} ${Number(a.hit_count) === 1 ? "signal" : "signals"}`),
-                  badgeTone: Number(a.hit_count || 0) >= 3 ? "sec" : "human",
-                  body: tr(
-                    `이 사용자에게서 이상 신호 ${Number(a.hit_count || 0)}건을 확인했습니다. 가장 많은 유형은 '${categoryLabel(a.top_category)}'입니다.`,
-                    `${Number(a.hit_count || 0)} unusual ${Number(a.hit_count) === 1 ? "signal was" : "signals were"} found for this user. The most common type is "${categoryLabel(a.top_category)}".`
-                  ),
-                  facts: [
-                    [tr("기록 종류", "Log type"), planes],
-                    [tr("목록에 있는 신호", "Signals in the list"), tr(`${relSigs.length}건`, String(relSigs.length))],
-                  ],
-                  techFacts: [[tr("사용자 (가명 처리)", "User (pseudonym)"), actorId]],
-                  askChatPrompt: `Entra ID 가명화 액터 ${actorId} (${planes}, 주요 유형: ${categoryLabel(a.top_category)}, ${Number(a.hit_count || 0)}건)의 이상 행위 패턴과 점검 방법을 알려 줘.`,
-                },
-                el
-              );
-            };
-            actorBox.appendChild(
-              domEl(
-                "div",
-                {
-                  style: "display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 6px;border-radius:6px;border-top:1px solid var(--cs-border, rgba(148,163,184,0.14));",
-                  attrs: { "data-entra-actor-idx": String(actorIdx), tabindex: "0", role: "button" },
-                  on: {
-                    click: (ev) => openActorDetail(ev.currentTarget),
-                    keydown: (ev) => {
-                      if (ev.key === "Enter" || ev.key === " ") {
-                        ev.preventDefault();
-                        openActorDetail(ev.currentTarget);
-                      }
-                    },
-                  },
-                },
-                domEl(
-                  "div",
-                  null,
-                  domEl("div", { className: "ops-mono", style: "font-size:12px;", text: String(a.actor_hmac || "-") }),
-                  domEl("div", { className: "ops-muted", style: "font-size:12px;", text: `${planes} · ${categoryLabel(a.top_category)}` })
-                ),
-                mkBadge(Number(a.hit_count || 0) >= 3 ? "sec" : "human", `${Number(a.hit_count || 0)} ${tr("건", "hits")}`, true)
-              )
-            );
+        // The answer holds the first 120 signals. Kinds that did not fit are counted but not listed.
+        if (state.grouped && state.plane === "all" && state.severity === "all") {
+          Object.entries(data.category_counts || {}).forEach(([category, n]) => {
+            if (num(n) && !rows.some((x) => x.category === category)) entries.push({ total: num(n), rows: [{ category, unlisted: true, plane: CATEGORY[category]?.change ? "entra_audit" : "entra_signin" }] });
           });
-          frag.appendChild(actorBox);
         }
-
-        if (spList.length > 0) {
-          const spBox = domEl(
-            "div",
-            {
-              style: "border:1px solid var(--cs-border, rgba(148,163,184,0.22));border-radius:10px;padding:12px;",
-            },
-            domEl("div", {
-              style: "font-size:12.5px;font-weight:600;margin-bottom:8px;",
-              text: tr("서비스 주체 시크릿·자격 증명 추적", "Service Principal Secret & Credential Tracking"),
-            })
+        const order = { critical: 0, high: 1, medium: 2, low: 3 };
+        // Signs of an attack come before recorded changes.
+        if (state.grouped) {
+          entries.sort((a, b) => Number(Boolean(CATEGORY[a.rows[0].category]?.change)) - Number(Boolean(CATEGORY[b.rows[0].category]?.change))
+            || (order[a.rows[0].severity] ?? 4) - (order[b.rows[0].severity] ?? 4) || b.total - a.total);
+        }
+        const whole = state.plane === "all" && state.severity === "all" ? Math.max(num(data.summary?.total_signals), rows.length) : rows.length;
+        count.textContent = [
+          whole > rows.length ? tr(`${whole.toLocaleString()}건 중 ${rows.length.toLocaleString()}건`, `${rows.length.toLocaleString()} of ${whole.toLocaleString()}`) : items(rows.length),
+          state.grouped ? tr(`${entries.length.toLocaleString()}가지`, `${entries.length.toLocaleString()} kinds`) : "",
+        ].filter(Boolean).join(" · ");
+        state.page = Math.min(Math.max(1, state.page), Math.ceil(entries.length / PAGE));
+        const start = (state.page - 1) * PAGE;
+        const cell = (ko, en, ...kids) => domEl("td", { attrs: { "data-label": tr(ko, en) } }, ...kids);
+        tbody.replaceChildren(...entries.slice(start, start + PAGE).map((entry, i) => {
+          const sig = entry.rows[0];
+          const v = verdict(sig);
+          const people = new Set(entry.rows.map((r) => r.actor_hmac)).size;
+          const why = CATEGORY[sig.category] ? opsPair(CATEGORY[sig.category].why) : pick(sig.summary_ko, sig.summary_en);
+          const row = domEl("tr", { attrs: { "data-entra-sig-idx": String(start + i) } },
+            domEl("td", { className: "ops-cell-main" },
+              domEl("strong", { text: entry.total > 1 ? `${categoryName(sig.category)} · ${items(entry.total)}` : categoryName(sig.category) }),
+              domEl("small", { text: why })),
+            cell("판단", "Verdict", window.FdaiParts.badge(v.text, v.tone)),
+            cell("기록 종류", "Log", planeName(sig.plane)),
+            cell("사용자", "User", sig.unlisted ? "-" : people > 1 ? tr(`${people.toLocaleString()}명`, `${people.toLocaleString()} users`) : person(sig.actor_hmac)),
+            domEl("td", { className: "ops-cell-time", text: sig.unlisted ? tr("목록에 없음", "Not listed") : when(sig.timestamp_utc) })
           );
-          spList.forEach((sp, spIdx) => {
-            const sev = severityMeta(sp.severity);
-            const errSuffix = sp.error_code != null ? ` (${sp.error_code})` : "";
-            const recTxt = pickBilingual(sp.recommendation_ko, sp.recommendation_en);
-            const openSpDetail = (el) => {
-              openEntraDrawer(
-                {
-                  title: tr(`앱 ${sp.app_pseudonym || "-"}의 암호 · 인증서 신호`, `Secret or certificate signal for app ${sp.app_pseudonym || "-"}`),
-                  subtitle: tr("Entra ID 앱 자격 증명", "Entra ID app credentials"),
-                  badgeText: sev.label,
-                  badgeTone: sev.tone,
-                  body: tr(
-                    `이 앱의 암호나 인증서와 관련된 기록이 ${Number(sp.count || 0)}건 있습니다.`,
-                    `There ${Number(sp.count) === 1 ? "is 1 record" : `are ${Number(sp.count || 0)} records`} about the secret or certificate of this app.`
-                  ),
-                  facts: [
-                    [tr("지금 할 일", "What to do now"), recTxt || tr("암호와 인증서의 만료일과 최근 변경을 확인하세요.", "Check when the secret and certificate expire and what changed recently.")],
-                    [tr("기록된 이벤트", "Recorded event"), String(sp.event_type || "-")],
-                    sp.error_code != null ? [tr("오류 코드", "Error code"), String(sp.error_code)] : null,
-                  ].filter(Boolean),
-                  askChatPrompt: `서비스 주체(${sp.app_pseudonym || "-"})의 ${sp.event_type || "-"}${errSuffix} 이벤트(${Number(sp.count || 0)}건) 원인과 시크릿 로테이션 대응 절차를 안내해 줘.`,
-                },
-                el
-              );
-            };
-            spBox.appendChild(
-              domEl(
-                "div",
-                {
-                  style: "padding:7px 6px;border-radius:6px;border-top:1px solid var(--cs-border, rgba(148,163,184,0.14));",
-                  attrs: { "data-entra-sp-idx": String(spIdx), tabindex: "0", role: "button" },
-                  on: {
-                    click: (ev) => openSpDetail(ev.currentTarget),
-                    keydown: (ev) => {
-                      if (ev.key === "Enter" || ev.key === " ") {
-                        ev.preventDefault();
-                        openSpDetail(ev.currentTarget);
-                      }
-                    },
-                  },
-                },
-                domEl(
-                  "div",
-                  { style: "display:flex;align-items:center;justify-content:space-between;gap:8px;" },
-                  domEl("span", { className: "ops-mono", style: "font-size:12px;", text: `${sp.app_pseudonym || "-"} · ${sp.event_type || "-"}${errSuffix}` }),
-                  mkBadge(sev.tone, `${sev.label} · ${Number(sp.count || 0)}`, true)
-                ),
-                domEl("div", {
-                  className: "ops-muted",
-                  style: "font-size:12px;margin-top:3px;",
-                  text: recTxt,
-                })
-              )
-            );
-          });
-          frag.appendChild(spBox);
-        }
-
-        wrap.replaceChildren(frag);
+          return window.FdaiParts.drawer.bindRow(row, (node) => openKind(entry, node));
+        }));
+        pager.replaceChildren(...(entries.length > PAGE ? [buildTablePager(entries.length, PAGE, state.page, (next) => { state.page = next; renderSignals(data); })] : []));
       }
 
-      function renderGuidanceBox(data) {
-        const box = document.getElementById("entraLogGuidanceBox");
-        if (!box) return;
-        const isNotMeasured = data.measurement_state === "not-measured";
-        box.hidden = !isNotMeasured;
-        if (!isNotMeasured) {
-          box.replaceChildren();
+      function openDay(day, data, trigger) {
+        const total = num(day.total_events);
+        const risky = num(day.high_risk_events);
+        const changes = num(day.audit_changes);
+        const rows = uniqueSignals(data).filter((s) => String(s.timestamp_utc || "").startsWith(String(day.date)));
+        openDrawer({
+          title: tr(`${day.date} 로그인 · 변경 기록`, `Sign-ins and changes on ${day.date}`),
+          badge: risky ? { text: tr(`확인할 신호 ${risky.toLocaleString()}건`, `${risky.toLocaleString()} to check`), tone: "human" } : { text: tr("확인할 신호 없음", "Nothing to check"), tone: "live" },
+          summary: [
+            tr(`이날 기록 ${total.toLocaleString()}건을 살펴봤습니다.`, `${total.toLocaleString()} records of this day were checked.`),
+            day.spike_flag ? tr("평소보다 신호가 많은 날입니다.", "This day had more signals than usual.") : "",
+          ].filter(Boolean),
+          facts: [
+            [tr("살펴본 기록", "Records checked"), items(total)],
+            [tr("확인할 신호", "Signals to check"), items(risky)],
+            [tr("그중 설정 변경", "Of these, changes"), items(changes)],
+          ],
+          sections: [{ title: tr("이날의 신호", "Signals of this day"), count: items(rows.length), list: rows.map((r) => ({ ...signalLine(r), name: categoryName(r.category), sub: `${person(r.actor_hmac)} · ${when(r.timestamp_utc)}` })), empty: risky ? tr("목록에는 최근 신호만 있어 이날의 신호가 빠져 있습니다.", "The list holds only the latest signals, so this day is not included.") : tr("없습니다.", "None.") }],
+          next: risky ? { text: tr("신호를 눌러 승인받은 변경인지, 본인이 한 로그인인지 확인하세요.", "Open each signal and check that the change was approved or that the person really signed in.") } : null,
+          context: { observed_at: String(day.date || "") },
+          ask: tr(`${day.date} Entra ID 기록(전체 ${total}건, 확인할 신호 ${risky}건, 설정 변경 ${changes}건)의 원인과 점검 순서를 알려 줘.`, `Explain the Entra ID records of ${day.date} (${total} in total, ${risky} signals, ${changes} changes) and what to check first.`),
+        }, trigger);
+      }
+
+      function renderDays(data) {
+        const host = byId("entraLogDailyBars");
+        if (state.failed || !data || unread(data) || !list(data.daily_summary).length) {
+          host.replaceChildren(state.failed || !data ? window.FdaiParts.loading(3) : window.FdaiParts.state("unavailable", { title: tr("날짜별 기록이 없습니다", "No daily records") }));
+          if (state.failed) host.replaceChildren(window.FdaiParts.state("unavailable", {}));
           return;
         }
-        const reasonPair = REASON_LABELS[String(data.reason || "")];
-        const reasonText = reasonPair
-          ? tr(reasonPair[0], reasonPair[1])
-          : `${tr("수집 불가 사유", "Reason")}: ${String(data.reason || "not-measured")}`;
-        const guide = data.setup_guidance || {};
-        const guideText = pickBilingual(guide.ko, guide.en);
-        const perms = Array.isArray(guide.required_permissions)
-          ? guide.required_permissions
-          : ["AuditLog.Read.All", "Directory.Read.All"];
+        const days = data.daily_summary.slice().reverse();
+        const top = Math.max(1, ...days.map((d) => num(d.high_risk_events)));
+        host.replaceChildren(domEl("ul", { className: "fp-list" }, ...days.map((day, i) => {
+          const risky = num(day.high_risk_events);
+          const row = window.FdaiParts.row({
+            title: String(day.date || ""),
+            sub: tr(`기록 ${num(day.total_events).toLocaleString()}건`, `${num(day.total_events).toLocaleString()} records`),
+            end: risky ? tr(`신호 ${risky.toLocaleString()}건`, `${risky.toLocaleString()} signals`) : tr("신호 없음", "No signals"),
+            onOpen: (node) => openDay(day, data, node),
+          });
+          row.setAttribute("data-entra-day-idx", String(i));
+          row.querySelector(".fp-row-text").append(domEl("i", { className: "ops-bar", attrs: { "aria-hidden": "true", style: `--w:${Math.round((risky / top) * 100)}%` } }));
+          return domEl("li", null, row);
+        })));
+      }
 
-        const permRow = domEl("div", { style: "display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;" });
-        perms.forEach((p) => {
-          permRow.appendChild(mkBadge("neutral", String(p), false));
-        });
+      function openActor(a, data, trigger) {
+        const hits = num(a.hit_count);
+        const rows = uniqueSignals(data).filter((s) => s.actor_hmac === a.actor_hmac);
+        openDrawer({
+          title: person(a.actor_hmac),
+          badge: { text: tr(`신호 ${hits.toLocaleString()}건`, `${hits.toLocaleString()} signals`), tone: "human" },
+          summary: tr(`이 사용자에게서 신호 ${hits.toLocaleString()}건이 나왔습니다. 가장 많은 종류는 '${categoryName(a.top_category)}'입니다.`, `${hits.toLocaleString()} signals belong to this user. The most common kind is "${categoryName(a.top_category)}".`),
+          facts: [
+            [tr("기록 종류", "Logs"), list(a.planes).map(planeName).join(" · ")],
+            [tr("이름 표시", "Name"), tr("개인정보 보호를 위해 가명으로 표시", "Shown as a pseudonym to protect personal data")],
+          ],
+          sections: [{ title: tr("이 사용자의 신호", "Signals of this user"), count: items(rows.length), list: rows.map((r) => ({ ...signalLine(r), name: categoryName(r.category) })), empty: tr("최근 신호 목록에는 없습니다.", "None in the latest signals.") }],
+          next: { text: tr("같은 시각의 기록을 Entra 관리 센터에서 찾아 본인이 한 작업인지 확인하세요.", "Find the records of the same time in the Entra admin center and check that the person did the work.") },
+          refs: [[tr("사용자 (가명 처리)", "User (pseudonym)"), a.actor_hmac]],
+          context: { actor: a.actor_hmac || "", event_type: a.top_category || "" },
+          ask: tr(`Entra ID ${person(a.actor_hmac)}에게서 '${categoryName(a.top_category)}' 등 신호 ${hits}건이 나왔어. 점검 방법을 알려 줘.`, `${person(a.actor_hmac)} in Entra ID has ${hits} signals, mostly "${categoryName(a.top_category)}". How should I check this?`),
+        }, trigger);
+      }
 
+      function openApp(sp, trigger) {
+        const n = num(sp.count);
+        const name = tr(`앱 ${shortId(sp.app_pseudonym)}`, `App ${shortId(sp.app_pseudonym)}`);
+        const event = EVENT_NAME[sp.event_type] ? opsPair(EVENT_NAME[sp.event_type]) : tr("앱 로그인 정보 관련 기록", "App credential record");
+        openDrawer({
+          title: `${name} · ${event}`,
+          badge: { text: tr("승인 확인", "Confirm approval"), tone: "human" },
+          summary: tr(`이 앱의 암호나 인증서와 관련된 기록이 ${n.toLocaleString()}건 있습니다.`, `There ${n === 1 ? "is 1 record" : `are ${n.toLocaleString()} records`} about the secret or certificate of this app.`),
+          facts: [
+            [tr("기록된 일", "What happened"), event],
+            [tr("처음 본 시각", "First seen"), when(sp.first_seen_utc)],
+            [tr("마지막으로 본 시각", "Last seen"), when(sp.last_seen_utc)],
+            [tr("기록된 심각도", "Recorded severity"), severityName(sp.severity)],
+          ],
+          next: { text: pick(sp.recommendation_ko, sp.recommendation_en) || tr("암호와 인증서의 만료일과 최근 변경을 확인하세요.", "Check when the secret and certificate expire and what changed recently.") },
+          refs: [[tr("앱 (가명 처리)", "App (pseudonym)"), sp.app_pseudonym], [tr("이벤트 이름", "Event name"), sp.event_type], [tr("오류 코드", "Error code"), sp.error_code]],
+          context: { event_type: sp.event_type || "", actor: sp.app_pseudonym || "", observed_at: sp.last_seen_utc || "" },
+          ask: tr(`${name}의 '${event}' 기록 ${n}건의 원인과 앱 암호 교체 절차를 안내해 줘.`, `Explain the ${n} records "${event}" of ${name} and how to replace the app secret.`),
+        }, trigger);
+      }
+
+      function renderActors(data) {
+        const host = byId("entraLogActorsList");
+        if (state.failed || !data) {
+          host.replaceChildren(state.failed ? window.FdaiParts.state("unavailable", {}) : window.FdaiParts.loading(3));
+          return;
+        }
+        const actors = list(data.top_pseudonymized_actors);
+        const apps = list(data.sp_secret_tracking);
+        const mark = (box, attr) => {
+          box.querySelectorAll(".fp-row").forEach((row, i) => row.setAttribute(attr, String(i)));
+          return box;
+        };
+        const part = (title, rows, attr) => (rows.length ? [domEl("h4", { className: "ops-sub", text: title }), mark(window.FdaiParts.list(rows, { page: 5 }), attr)] : []);
+        const kids = [
+          ...part(tr("사용자", "Users"), actors.map((a) => ({
+            title: person(a.actor_hmac),
+            sub: categoryName(a.top_category),
+            end: tr(`신호 ${num(a.hit_count).toLocaleString()}건`, `${num(a.hit_count).toLocaleString()} signals`),
+            onOpen: (node) => openActor(a, data, node),
+          })), "data-entra-actor-idx"),
+          ...part(tr("앱 암호 · 인증서", "App secrets and certificates"), apps.map((sp) => ({
+            title: tr(`앱 ${shortId(sp.app_pseudonym)}`, `App ${shortId(sp.app_pseudonym)}`),
+            sub: EVENT_NAME[sp.event_type] ? opsPair(EVENT_NAME[sp.event_type]) : tr("앱 로그인 정보 관련 기록", "App credential record"),
+            end: items(num(sp.count)),
+            onOpen: (node) => openApp(sp, node),
+          })), "data-entra-sp-idx"),
+        ];
+        host.replaceChildren(...(kids.length ? kids : [window.FdaiParts.state(unread(data) ? "unavailable" : "empty", unread(data) ? {} : { title: tr("신호가 있는 사용자나 앱이 없습니다", "No user or app has signals") })]));
+      }
+
+      function renderNotice(data) {
+        const box = byId("entraLogGuidanceBox");
+        const partial = data?.measurement_state === "partial";
+        box.hidden = !data || Boolean(state.failed) || !(partial || unread(data));
+        if (box.hidden) return box.replaceChildren();
+        const known = REASON[String(data.reason || "")];
+        const perms = unread(data) ? list(data.setup_guidance?.required_permissions) : [];
+        box.className = "ops-notice";
         box.replaceChildren(
-          domEl(
-            "div",
-            {
-              style: "border:1px solid var(--cs-border, rgba(148,163,184,0.28));border-radius:10px;padding:12px 14px;",
-            },
-            domEl(
-              "div",
-              { style: "display:flex;align-items:center;gap:8px;margin-bottom:6px;" },
-              mkBadge("human", tr("실측 권한 설정 필요", "Read-Only Permission Required"), true),
-              domEl("span", { style: "font-size:12.5px;font-weight:600;", text: reasonText })
-            ),
-            domEl("div", { className: "ops-muted", style: "font-size:12px;line-height:1.5;", text: guideText }),
-            permRow
-          )
+          domEl("strong", { text: known ? opsPair(known) : partial ? opsPair(REASON.graph_query_failed) : tr("기록을 읽지 못했습니다.", "The records could not be read.") }),
+          ...(unread(data) ? [domEl("p", { text: tr(`FDAI 실행 ID나 로그인한 계정에 Microsoft Graph 읽기 권한 ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All"]).join(", ")}을 주면 기록을 읽습니다.`, `Give the FDAI identity or the signed-in account the Microsoft Graph read permissions ${(perms.length ? perms : ["AuditLog.Read.All", "Directory.Read.All"]).join(", ")}.`) })] : [])
         );
       }
 
-      function renderAll(data) {
-        if (!data) return;
-        renderStatusHeader(data);
-        renderKpiGrid(data);
-        renderDailyBars(data);
-        renderSignalsTable(data);
-        renderActorsAndSpList(data);
-        renderGuidanceBox(data);
+      function renderHead(data) {
+        const badge = byId("vrViewBadgeEntra");
+        if (badge) badge.textContent = state.failed || !data ? "" : unread(data) ? tr("미측정", "N/A") : opsFormatNumber(Math.max(num(data.summary?.total_signals), list(data.recent_signals).length));
+        const mark = byId("entraLogStatusBadge");
+        const partial = data?.measurement_state === "partial";
+        mark.replaceChildren(...(data && !state.failed && partial ? [window.FdaiParts.badge(tr("일부만 읽음", "Partly read"), "human")] : []));
+        const foot = byId("entraLogUpdatedAt");
+        if (state.failed || !data) foot.textContent = "";
+        else {
+          const min = Math.max(1, Math.round(num(data.poll_interval_secs || 900) / 60));
+          foot.textContent = [
+            data.collected_at_utc ? tr(`마지막 수집 ${when(data.collected_at_utc)}`, `Last collected ${when(data.collected_at_utc)}`) : "",
+            tr(`${min}분마다 읽기 전용으로 수집`, `Collected every ${min} min, read only`),
+            tr("사용자와 앱은 가명으로 표시", "Users and apps are shown as pseudonyms"),
+          ].filter(Boolean).join(" · ");
+        }
+      }
+
+      function renderAll() {
+        if (!window.FdaiParts) return;
+        const data = state.failed ? null : state.snapshot;
+        renderHead(data);
+        renderNotice(data);
+        renderFigures(data);
+        renderSignals(data);
+        renderDays(data);
+        renderActors(data);
+        byId("entraLogGroupBtn")?.setAttribute("aria-pressed", String(state.grouped));
       }
 
       async function fetchEntraLogs() {
-        const section = document.getElementById("entraLogMonitorSection");
-        if (!section) return;
-        state.loading = true;
-        const params = new URLSearchParams({
-          window: state.window,
-          plane: state.plane,
-          severity: state.severity,
-        });
+        if (!byId("entraLogMonitorSection")) return;
+        const run = (state.run += 1);
+        const params = new URLSearchParams({ window: state.window, plane: state.plane, severity: state.severity });
         try {
-          const res = await fetch(`/api/v1/operations/entra-logs?${params.toString()}`, {
-            credentials: "same-origin",
-          });
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const res = await fetch(`/api/v1/operations/entra-logs?${params.toString()}`, { credentials: "same-origin" });
+          if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
           const data = await res.json();
+          if (run !== state.run) return;
           state.snapshot = data;
-          renderAll(data);
-        } catch (_err) {
-          const badgeWrap = document.getElementById("entraLogStatusBadge");
-          if (badgeWrap) {
-            badgeWrap.replaceChildren(
-              mkBadge("neutral", tr("Entra 로그 API 응답 없음", "Entra Log API Unavailable"), true)
-            );
-          }
-        } finally {
-          state.loading = false;
+          state.failed = null;
+        } catch (err) {
+          if (run !== state.run) return;
+          state.failed = err;
         }
+        renderAll();
       }
 
       async function triggerLiveRefresh() {
@@ -795,28 +472,12 @@
         }
       }
 
-      function wireFilterControl(elId, attrName, stateKey) {
-        const el = document.getElementById(elId);
-        if (!el || el.dataset.bound === "1") return;
-        el.dataset.bound = "1";
-        if (el.tagName === "SELECT") {
-          el.addEventListener("change", () => {
-            state[stateKey] = String(el.value || "all");
-            state.page = 1;
-            fetchEntraLogs();
-          });
-        } else {
-          el.addEventListener("click", (ev) => {
-            const btn = ev.target && ev.target.closest ? ev.target.closest(`[${attrName}]`) : null;
-            if (!btn) return;
-            state[stateKey] = String(btn.getAttribute(attrName) || "all");
-            state.page = 1;
-            el.querySelectorAll(`[${attrName}]`).forEach((node) => {
-              node.classList.toggle("is-active", node === btn);
-            });
-            fetchEntraLogs();
-          });
-        }
+      function wireFilterControl(elId, stateKey) {
+        byId(elId)?.addEventListener("change", (ev) => {
+          state[stateKey] = String(ev.currentTarget.value || "all");
+          state.page = 1;
+          fetchEntraLogs();
+        });
       }
 
       function wireEntraLogControls() {
@@ -824,8 +485,10 @@
         if (!section || section.dataset.bound === "1") return;
         section.dataset.bound = "1";
 
-        wireFilterControl("entraLogPlaneFilter", "data-entra-plane", "plane");
-        wireFilterControl("entraLogSeverityFilter", "data-entra-severity", "severity");
+        wireFilterControl("entraLogPlaneFilter", "plane");
+        wireFilterControl("entraLogSeverityFilter", "severity");
+        byId("entraLogGroupBtn")?.addEventListener("click", () => { state.grouped = !state.grouped; state.page = 1; renderAll(); });
+        opsArrowRows(byId("entraLogSignalsBody"));
 
         const refreshBtn = document.getElementById("entraLogRefreshBtn");
         if (refreshBtn && refreshBtn.dataset.bound !== "1") {
@@ -834,19 +497,11 @@
             triggerLiveRefresh();
           });
         }
-
-        const reportBtn = document.getElementById("entraLogOpenSecurityReportBtn");
-        if (reportBtn && reportBtn.dataset.bound !== "1") {
-          reportBtn.dataset.bound = "1";
-          reportBtn.addEventListener("click", (ev) => {
-            if (reportBtn.tagName !== "A") {
-              ev.preventDefault();
-              window.location.assign("/evidence/reports?report_id=security-posture-live");
-            }
-          });
-        }
       }
 
       wireEntraLogControls();
+      if (window.FdaiParts) renderAll();
+      else document.addEventListener("DOMContentLoaded", renderAll, { once: true });
+      document.addEventListener("fdai:i18n-ready", renderAll);
       fetchEntraLogs();
     })();

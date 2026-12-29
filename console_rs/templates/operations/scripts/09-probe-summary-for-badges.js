@@ -162,7 +162,8 @@
       for (const key of ["severity", "status"]) {
         const select = panel.querySelector(`select[data-ops-query-key="${key}"]`);
         if (!select) continue;
-        const present = opsPresentFilterOptions(rows.map((r) => normalizeOpsFilter(r.filterFacts?.[key], key)), OPS_ROW_FILTER_LABELS[key]);
+        const source = panelId === "alert-quality" && key === "severity" ? rows.concat(AQ_ALERTS) : rows;
+        const present = opsPresentFilterOptions(source.map((r) => normalizeOpsFilter(r.filterFacts?.[key], key)), OPS_ROW_FILTER_LABELS[key]);
         const options = [["", OPS_FILTER_SELECT_OPTIONS[key][0][1]], ...present.map(([v, label]) => [v, label === v ? hRes(v) : label])];
         if (select.dataset.opsOptions !== JSON.stringify(options)) {
           select.dataset.opsOptions = JSON.stringify(options);
@@ -280,23 +281,24 @@
           });
           const aqHost = panelId === "alert-quality" ? document.getElementById("aqFilterCollapseHost") : null;
           const vrHost = panelId === "vulnerability-risk" ? document.getElementById("vrFilterCollapseHost") : null;
-          const inlineHost = aqHost || vrHost;
-          if (inlineHost) {
-            inlineHost.replaceChildren(detailsEl);
-            if (vrHost) {
-              document.addEventListener("click", (ev) => {
-                if (detailsEl.open && ev.target instanceof Node && !vrHost.contains(ev.target)) {
-                  detailsEl.open = false;
-                }
-              });
-              detailsEl.addEventListener("keydown", (ev) => {
-                if (ev.key === "Escape" && detailsEl.open) {
-                  ev.stopPropagation();
-                  detailsEl.open = false;
-                  summaryEl.focus();
-                }
-              });
-            }
+          const blHost = panelId === "configuration-baselines" ? document.getElementById("blFilterCollapseHost") : null;
+          const popHost = vrHost || blHost || aqHost;
+          if (popHost) {
+            popHost.replaceChildren(detailsEl);
+            const conf = vrHost ? document.getElementById("vrConfRow") : null;
+            if (conf) bar.append(conf);
+            document.addEventListener("click", (ev) => {
+              if (detailsEl.open && ev.target instanceof Node && !popHost.contains(ev.target)) {
+                detailsEl.open = false;
+              }
+            });
+            detailsEl.addEventListener("keydown", (ev) => {
+              if (ev.key === "Escape" && detailsEl.open) {
+                ev.stopPropagation();
+                detailsEl.open = false;
+                summaryEl.focus();
+              }
+            });
           } else {
             host.prepend(detailsEl);
           }
@@ -322,7 +324,7 @@
         if (foldLabel) {
           foldLabel.textContent = activeExtraCount > 0 ? `세부 필터 (${activeExtraCount}개 적용)` : "세부 필터 (심각도 · 상태 · 범위)";
         }
-        if (activeExtraCount > 0 && bar.hidden) {
+        if (activeExtraCount > 0 && bar.hidden && panelId !== "incidents") {
           bar.hidden = false;
           if (foldBtn) foldBtn.setAttribute("aria-expanded", "true");
           if (foldCaret) foldCaret.textContent = "▴";
@@ -355,10 +357,17 @@
         scope: params.get("scope") || params.get("sub") || params.get("subscription") || "",
         q: params.get("q") || "",
       });
+      if (panelId === "incidents") {
+        // Older links carry the state chip as "status", which the detail filter also reads for its own values.
+        const facets = opsQueryFilters.get(panelId);
+        const chip = params.get("filter") || facets.status;
+        incFilter = INC_FILTERS[chip] ? chip : "all";
+        if (INC_FILTERS[facets.status]) facets.status = "";
+        incSevFilter = INC_SEVERITY[facets.severity] ? facets.severity : "all";
+      }
       const route = `${location.pathname}${location.search}`;
       if (opsQueryLocations.get(panelId) !== route) {
         opsQueryLocations.set(panelId, route);
-        if (panelId === "incidents") incFilter = "all";
         if (panelId === "hil-queue") hilFilter = "all";
         if (panelId === "code-security") { csSev = csLang = "all"; csPage = 1; }
         if (panelId === "vulnerability-risk") { vrTier = vrExp = vrConf = "all"; vrPage = 1; }
@@ -376,7 +385,7 @@
           document.querySelectorAll(`[data-panel-id="${panelId}"] [${attr}]`).forEach((chip) => {
             const active = chip.getAttribute(attr) === "all";
             chip.classList.toggle("is-active", active);
-            chip.setAttribute("aria-pressed", String(active));
+            chip.setAttribute(chip.getAttribute("role") === "tab" ? "aria-selected" : "aria-pressed", String(active));
           });
         }
       }
@@ -428,23 +437,7 @@
           const hit = LIVE_TILES.find((t) => matchesDeepLinkToken(targetId, [t.id, t.rawId, t.rawTarget, t.target, t.title]));
           if (hit) {
             matched = true;
-            if (liveFilter !== "all") {
-              liveFilter = "all";
-              document.querySelectorAll("[data-live-filter]").forEach((b) => b.classList.toggle("is-active", b.getAttribute("data-live-filter") === "all"));
-              renderLiveTiles();
-            }
-            window.requestAnimationFrame(() => {
-              const el = document.querySelector(`[data-tile-id="${CSS.escape(hit.id)}"]`);
-              if (el) { highlightItemEl(el); el.click(); }
-            });
-          } else {
-            const tickEls = Array.from(document.querySelectorAll("#liveTickerList li[data-ticker-id], #liveTickerList li[data-pulse-id]"));
-            const tickHit = tickEls.find((li) => matchesDeepLinkToken(targetId, [li.getAttribute("data-ticker-id"), li.getAttribute("data-pulse-id"), li.getAttribute("data-audit-seq"), li.textContent]));
-            if (tickHit) {
-              matched = true;
-              highlightItemEl(tickHit);
-              tickHit.click();
-            }
+            window.requestAnimationFrame(() => openLiveTile(hit.id));
           }
           break;
         }
@@ -475,19 +468,14 @@
             prepareOpsDeepLink(panelId, hit);
             if (!matchesSub(hit.sub)) currentSub = "all";
             incFilter = "all";
+            incSevFilter = "all";
             incQuery = "";
             const inp = document.getElementById("incSearchInput");
             if (inp) inp.value = "";
-            document.querySelectorAll("[data-inc-filter]").forEach((c) => {
-              const on = c.getAttribute("data-inc-filter") === "all";
-              c.classList.toggle("is-active", on);
-              c.setAttribute("aria-pressed", String(on));
-            });
             selectedIncId = hit.id;
             renderIncidents();
             const sel = `[data-inc-id="${CSS.escape(hit.id)}"]`;
             focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("incInspectorPane"), document.querySelector(sel));
           }
           break;
         }
@@ -557,70 +545,45 @@
             vrExp = "all";
             vrConf = "all";
             vrQuery = "";
-            vrPage = Math.floor(VR_ITEMS.filter((it) => matchesOpsQuery(panelId, it)).indexOf(hit) / VR_PAGE_SIZE) + 1;
+            vrPage = 1;
             const vrInp = document.getElementById("vrSearchInput");
             if (vrInp) vrInp.value = "";
-            selectedVrId = hit.id;
+            setVrActiveView("risk", { skipUrl: true, keepDrawer: true });
             renderVulnRisk();
-            const sel = `[data-vr-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("vrInspectorPane"), document.querySelector(sel));
+            openVulnRiskItem(hit, null);
           }
           break;
         }
         case "configuration-baselines": {
-          const hitIdx = BASELINES.findIndex((b) => matchesDeepLinkToken(targetId, [b.id, b.rawRuleRef, b.rawResourceRef, b.humanTitle]));
-          if (hitIdx >= 0) {
-            const hit = BASELINES[hitIdx];
+          const rule = /^rule:/.test(targetId) ? groupBaselinesByRule(BASELINES).find((g) => g.id === targetId) : null;
+          const hit = rule || BASELINES.find((b) => b.id === targetId) || BASELINES.find((b) => matchesDeepLinkToken(targetId, [b.id, b.rawRuleRef, b.rawResourceRef, b.humanTitle]));
+          if (hit) {
             matched = true;
-            prepareOpsDeepLink(panelId, hit);
-            blFilter = "all";
-            if (blView === "baseline") document.querySelector('[data-bl-view="drift"]')?.click();
-            blPage = Math.floor(Math.max(0, baselineVisibleRows().indexOf(hit)) / BL_PAGE_SIZE) + 1;
-            selectedBlId = hit.id;
+            if (!rule) prepareOpsDeepLink(panelId, hit);
             renderBaselines();
-            const sel = `[data-bl-id="${CSS.escape(hit.id)}"]`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("blInspectorPane"), document.querySelector(sel));
+            openBaselineItem(hit, null);
           }
           break;
         }
         case "alert-quality": {
-          const alertRow = document.querySelector(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
-          if (alertRow) {
+          const alert = AQ_ALERTS.find((row) => row.id === targetId);
+          if (alert) {
             matched = true;
-            alertRow.click();
-            focusAfter(`#aqLiveAlertsTableBody tr[data-alert-id="${CSS.escape(targetId)}"]`);
+            openOpsAlert(alert, null);
             break;
           }
-          const target = opsAlertQualityRows.find((row) => matchesDeepLinkToken(targetId, [row.rule, row.pick]));
-          if (target) {
-            prepareOpsDeepLink(panelId, target);
-            renderOpsQueryPanel(panelId);
-          }
-          const rows = Array.from(document.querySelectorAll("#aqFindingsTableBody tr"));
-          const hit = rows.find((tr) => matchesDeepLinkToken(targetId, [tr.getAttribute("data-aq-rule"), tr.querySelector("[data-aq-pick]")?.getAttribute("data-aq-pick"), tr.textContent]));
-          if (hit) {
-            if (hit.hidden) {
-              prepareOpsDeepLink(panelId, { rule: hit.getAttribute("data-aq-rule"), title: hit.textContent });
-              renderOpsQueryPanel(panelId);
-            }
+          const entry = aqRuleEntries(opsAlertQualityRows).find((e) => matchesDeepLinkToken(targetId, [e.items[0].rule, e.items[0].pick]));
+          if (entry) {
             matched = true;
-            highlightItemEl(hit);
-            hit.click();
-            focusAfter(`#aqFindingsTableBody tr[data-aq-rule="${CSS.escape(hit.getAttribute("data-aq-rule"))}"]`);
+            openAlertRuleEntry(entry, null);
           }
           break;
         }
         case "detection-readiness": {
-          const idx = DET_ROWS.findIndex((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
-          if (idx >= 0) {
+          const hit = DET_ROWS.find((r) => matchesDeepLinkToken(targetId, [r.rawId, r.type, r.rawLimitation]));
+          if (hit) {
             matched = true;
-            detSel = { row: idx, col: DET_COLS[0] };
-            renderDetectionMatrix();
-            const sel = `#detMatrixBody tr:nth-child(${idx + 1})`;
-            focusAfter(sel);
-            openInlineInspectorPane(document.getElementById("detDetailPane"), document.querySelector(sel));
+            openDetectionItem(hit, null);
           }
           break;
         }
@@ -721,6 +684,14 @@
 
     const opsAppliedDeepLinkKeys = new Set();
     const opsPanelDataSig = new Map();
+    // The English word list arrives after the page. Names built from it have to be written once more.
+    const opsLastEnvelopes = new Map();
+    window.addEventListener("fdai:i18n-ready", () => {
+      if (!String(document.documentElement.lang || "").toLowerCase().startsWith("en")) return;
+      ["vulnerability-risk", "configuration-baselines", "alert-quality", "detection-readiness"].forEach((id) => {
+        if (opsLastEnvelopes.has(id)) hydrateOperationsPanel(id, opsLastEnvelopes.get(id), { fromPulse: true });
+      });
+    });
     function hydrateOperationsPanel(panelId, envelope) {
       const opts = (arguments.length > 2 && arguments[2] && typeof arguments[2] === "object") ? arguments[2] : {};
       if (!envelope || typeof envelope !== "object") {
@@ -735,6 +706,7 @@
         }
         return;
       }
+      opsLastEnvelopes.set(panelId, envelope);
       const d = (panelId === "change-requests" || panelId === "change-calendar")
         ? (envelope.data && typeof envelope.data === "object" ? envelope.data : envelope)
         : envelope.data;
@@ -792,14 +764,6 @@
       return (match && match[1]) || "live";
     }
 
-    function updateLiveStreamBadge(stateLabel, text, tone) {
-      const badge = document.getElementById("liveStreamStatusBadge");
-      if (!badge) return;
-      badge.className = `cs-badge tone-${safeTone(tone)}`;
-      badge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(String(text ?? "")));
-      badge.setAttribute("data-measurement-state", stateLabel);
-    }
-
     function updateLiveMeasurementBar(stateLabel, endpoint, detailText, tone, sourceLabel, panelId, fullTip) {
       const bar = document.getElementById("opsLiveMeasurementBar");
       const badge = document.getElementById("opsLiveMeasurementBadge");
@@ -819,6 +783,8 @@
             ? "실제 운영 데이터 연결됨"
             : stateLabel === "partial"
               ? "일부 운영 데이터 연결됨"
+              : stateLabel === "interrupted"
+                ? opsTx("서버 연결 끊김", "Server connection lost")
               : stateLabel === "error"
                 ? "운영 서비스 연결 오류"
                 : "데이터 수집 대기 중 (0 대체 금지)";
@@ -836,14 +802,21 @@
         badge.setAttribute("data-ut-title", "데이터 연결 상태");
         badge.setAttribute("data-ut-meta", endpoint);
       }
-      const showRecovery = stateLabel === "error" || stateLabel === "not-measured";
+      const showRecovery = ["error", "not-measured", "interrupted"].includes(stateLabel);
       if (retryBtn) retryBtn.hidden = !showRecovery;
     }
 
+    function closeLiveStream() {
+      if (!liveEventSource) return;
+      try { liveEventSource.close(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
+      liveEventSource = null;
+    }
+
     function stopLiveSse() {
-      if (liveEventSource) {
-        try { liveEventSource.close(); } catch (_e) { window.__fdaiReportDiag?.("operations", _e); }
-        liveEventSource = null;
+      closeLiveStream();
+      if (liveRetryTimer) {
+        clearTimeout(liveRetryTimer);
+        liveRetryTimer = null;
       }
       if (liveAgeTimer) {
         clearInterval(liveAgeTimer);
@@ -852,133 +825,70 @@
       setStreamingVisual(false);
     }
 
-    function applyLiveStreamFrameToTiles(payload) {
-      const defaultSub = liveKnownSubs[0] || "미지정";
-      const liveIncidents = normalizeLiveIncidents(payload.incidents);
-      liveActiveIncidentCount = liveIncidents.filter((inc) => {
-        const st = String(inc?.state || inc?.projected_state || inc?.lifecycle_state || inc?.status || "").toLowerCase();
-        return st !== "resolved" && st !== "closed";
-      }).length;
-      const incomingAtMs = payload.latest_event_at ? (Date.parse(payload.latest_event_at) || 0) : 0;
-      const incomingSeq = typeof payload.latest_audit_seq === "number" ? payload.latest_audit_seq : 0;
-      const ev1h = typeof payload.events_last_1h === "number" ? payload.events_last_1h : 0;
-      const ev24h = typeof payload.events_last_24h === "number" ? payload.events_last_24h : 0;
-      const hasNewerEvent = (incomingAtMs > 0 && incomingAtMs > liveLastSeenEventAtMs)
-        || (incomingSeq > 0 && incomingSeq > liveLastSeenAuditSeq);
-      const genuineDelta = liveSseFirstFrameApplied && !(ev1h === 0 && ev24h === 0) && hasNewerEvent;
-      if (incomingAtMs > liveLastSeenEventAtMs) liveLastSeenEventAtMs = incomingAtMs;
-      if (incomingSeq > liveLastSeenAuditSeq) liveLastSeenAuditSeq = incomingSeq;
-      liveSseFirstFrameApplied = true;
-
-      const nextTiles = buildLiveTilesFromPayload(payload, defaultSub);
-      if (!nextTiles.length) {
-        updateLiveTileSyncNotice({ deltaCount: 0, latestEventAt: payload.latest_event_at, events1h: ev1h, events24h: ev24h });
-        return;
-      }
-
-      const prevById = new Map(LIVE_TILES.map((t) => [t.id, t]));
-      const hadExisting = LIVE_TILES.length > 0;
-      const changedIds = [];
-      let structuralChange = nextTiles.length !== LIVE_TILES.length;
-      nextTiles.forEach((nt, idx) => {
-        const old = prevById.get(nt.id);
-        if (
-          !old ||
-          old.status !== nt.status ||
-          old.title !== nt.title ||
-          old.reason !== nt.reason ||
-          old.eventAt !== nt.eventAt ||
-          old.stage !== nt.stage ||
-          LIVE_TILES[idx]?.id !== nt.id
-        ) {
-          structuralChange = true;
-          if (hadExisting && genuineDelta) changedIds.push(nt.id);
-        }
-      });
-
-      if (structuralChange || !hadExisting) {
-        replaceArray(LIVE_TILES, nextTiles);
-        syncLiveTileFilterLabels();
-        renderLiveTiles();
-        /* Shimmer ONLY genuinely changed or newly arrived tiles (zero fake rotation shimmer!) */
-        if (genuineDelta) {
-          changedIds.slice(0, 6).forEach((id) => {
-            const el = document.querySelector(`#liveTileWall [data-tile-id="${CSS.escape(id)}"]`);
-            if (el) shimmerPulse(el, 1400);
-          });
-        }
-      }
-      updateLiveTileSyncNotice({
-        deltaCount: genuineDelta ? changedIds.length : 0,
-        latestEventAt: payload.latest_event_at,
-        events1h: ev1h,
-        events24h: ev24h,
-      });
-    }
-
     function startLiveSse() {
       stopLiveSse();
-      if (livePaused) {
-        updateLiveStreamBadge("paused", "자동 갱신 일시정지", "sre");
-        const freshBadge = document.getElementById("liveTileFreshnessBadge");
-        if (freshBadge) {
-          freshBadge.className = "cs-badge tone-sre";
-          freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("갱신 일시정지"));
-        }
-        return;
-      }
+      sseErrorCount = 0;
+      openLiveStream();
+    }
+
+    /** Waits a little longer after each failed attempt, and never gives up while the screen is open. */
+    function retryLiveStream() {
+      closeLiveStream();
+      sseErrorCount += 1;
+      liveStreamDown = true;
+      const wait = liveRetrySeconds(sseErrorCount);
+      showLiveStreamDown(wait);
+      if (liveRetryTimer) clearTimeout(liveRetryTimer);
+      liveRetryTimer = setTimeout(() => {
+        liveRetryTimer = null;
+        openLiveStream();
+      }, wait * 1000);
+    }
+
+    function openLiveStream() {
+      closeLiveStream();
       const live = window.fdaiV1Live;
       if (!live || document.hidden || activePanelId() !== "live") {
         return;
       }
-      sseErrorCount = 0;
       if (!liveAgeTimer) {
         liveAgeTimer = setInterval(tickLiveRelativeAges, 1000);
       }
       lastLiveSseFrameSig = "";
-      liveSseFirstFrameApplied = false;
       const handleFrame = (payload) => {
         if (!payload || typeof payload !== "object") return;
         if (document.hidden || activePanelId() !== "live") return;
-        if (sseErrorCount > 0) {
-          showToast("실시간 SSE 스트림 재연결이 복구되었습니다.");
+        // An update carries only the last hours. After a longer gap the whole screen is read again.
+        const missedUpdates = liveStreamDown || (lastLiveSseRxAt > 0 && Date.now() - lastLiveSseRxAt > 60000);
+        if (liveStreamDown) {
+          liveStreamDown = false;
+          showToast(opsTx("실시간 연결이 복구되었습니다.", "The live connection is back."));
         }
         sseErrorCount = 0;
         const st = payload.measurement_status || payload.measurement_state || "not-measured";
-        if (st === "measured") {
-          liveSseTickCount += 1;
+        if (missedUpdates) {
+          lastLiveSseFrameSig = "";
+          opsPanelFetchedAt.delete("live");
+          probeActivePanelApi("live", { force: true });
+        }
+        if (st === "measured" || st === "partial") {
+          payload = liveFillFrame(payload, liveLastFrame);
           lastLiveSseRxAt = Date.now();
+          liveDataAtMs = lastLiveSseRxAt;
           lastLiveSseLatencyMs = typeof payload.db_latency_ms === "number" ? payload.db_latency_ms : lastLiveSseLatencyMs;
           setStreamingVisual(true);
           const c = payload.counts;
-          updateLiveStreamBadge("measured", "실시간 연결됨", "live");
-          const streamBadgeEl = document.getElementById("liveStreamStatusBadge");
-          if (streamBadgeEl) {
-            const latDesc = typeof lastLiveSseLatencyMs === "number"
-              ? ` · 응답 ${lastLiveSseLatencyMs >= 1000 ? `${(lastLiveSseLatencyMs / 1000).toFixed(1)}초` : `${Math.round(lastLiveSseLatencyMs)}ms`}`
-              : "";
-            streamBadgeEl.title = `실시간 데이터 연결 정상 (${liveSseTickCount}회 수신${latDesc})`;
-          }
+          renderLiveConnection({ state: st, wait: 0 });
 
-          const dropEl = document.getElementById("liveDroppedFrames");
-          if (dropEl) {
-            const serverDropped = typeof payload.dropped_frames === "number" ? payload.dropped_frames : 0;
-            const totalDropped = serverDropped + liveSseDroppedCount;
-            dropEl.textContent = totalDropped === 0
-              ? `정상 (${liveSseTickCount}회 수신)`
-              : `재연결 ${totalDropped}회 (${liveSseTickCount}회 수신)`;
-          }
-
-          /* Wave 4 R032: Diff-gate heavy DOM/tile/source-health updates by frame signature */
+          // The cards are drawn again only when an update brings something new.
           const recent5m = Array.isArray(payload.recent_5m_buckets) ? payload.recent_5m_buckets : [];
           const normalizedSrcHealth = normalizeLiveSourceHealth(payload);
           const srcHash = normalizedSrcHealth
             .map((s) => `${s.source_id}:${s.status}:${s.coverage}:${s.updated_at}`)
             .join(",");
-          const incidentCountSig = c?.incidents ?? normalizeLiveIncidents(payload.incidents).length;
-          const stepMs = liveHeatmapRange === "day" ? 300000 : 1800000;
-          const nowMs = payload.server_now_utc ? Date.parse(payload.server_now_utc) : Date.now();
-          const curSlotMs = Math.floor((Number.isFinite(nowMs) ? nowMs : Date.now()) / stepMs) * stepMs;
+          const incidentSig = normalizeLiveIncidents(payload.incidents)
+            .map((inc) => `${inc.correlation_id || inc.incident_number}:${inc.state || inc.lifecycle_state || inc.status}`)
+            .join(",");
           const rtHead = Array.isArray(payload.realtime_resources) && payload.realtime_resources[0]
             ? `${payload.realtime_resources[0].resource_id || ""}:${payload.realtime_resources[0].observed_at || ""}`
             : "";
@@ -989,7 +899,7 @@
             payload.events_last_1h ?? 0,
             payload.events_last_24h ?? 0,
             c?.hil_pending ?? "",
-            incidentCountSig,
+            incidentSig,
             c?.observed_resources ?? "",
             c?.realtime_resources ?? "",
             rtHead,
@@ -997,95 +907,31 @@
             recent5mSum,
             srcHash,
           ].join("|");
-          const hasDataDelta = frameSig !== lastLiveSseFrameSig;
-          const slotRolled = curSlotMs > liveHeatmapLastNowSlotMs;
-
-          if (!hasDataDelta && !slotRolled) {
+          if (frameSig === lastLiveSseFrameSig) {
             tickLiveRelativeAges();
-            const syncNoticeEl = document.getElementById("liveTileSyncNotice");
-            const syncMono = syncNoticeEl?.querySelector(".ops-mono");
-            if (syncMono && /연결/.test(syncMono.textContent || "")) {
-              syncMono.textContent = "실시간 연결 정상";
-            }
             return;
           }
           lastLiveSseFrameSig = frameSig;
           shimmerPulse(document.getElementById("liveStreamStatusBadge"), 1150);
 
-          updateLiveDataFreshnessBadge(payload.latest_event_at, payload.events_last_1h, payload.events_last_24h);
+          updateLiveActivity(payload.latest_event_at, payload.events_last_1h, payload.events_last_24h);
 
           if (c && typeof c === "object") {
-            const obsEl = document.getElementById("liveObservedCount");
-            if (obsEl && typeof c.observed_resources === "number") {
-              obsEl.textContent = `${c.observed_resources.toLocaleString()}개 (연결 관계 ${(c.observed_links || 0).toLocaleString()}건)`;
-            }
-            const rLbl = document.getElementById("liveActiveRulesLabel");
-            if (rLbl) rLbl.textContent = "승인 대기";
-            const rulesEl = document.getElementById("liveActiveRulesCount");
-            if (rulesEl && typeof c.hil_pending === "number") {
-              rulesEl.textContent = `${c.hil_pending.toLocaleString()}건`;
-            }
+            liveTotals.resources = c.observed_resources ?? liveTotals.resources;
+            liveTotals.links = c.observed_links ?? liveTotals.links;
+            liveTotals.approvals = c.hil_pending ?? liveTotals.approvals;
           }
-
-          /* Merge live 5m buckets into heatmap and keep NOW last box aligned & pulsing */
           if (liveHeatmapState.isLive) {
-            let hmChanged = false;
-            if (recent5m.length) {
-              const dayBySlot = new Map((liveHeatmapState.dayBuckets || []).map((b) => [b.slot_utc, Object.assign({}, b)]));
-              recent5m.forEach((b) => {
-                if (!b || !b.slot_utc) return;
-                const prev = dayBySlot.get(b.slot_utc);
-                if (!prev || prev.total !== b.total || prev.hil !== b.hil || prev.deny !== b.deny) {
-                  dayBySlot.set(b.slot_utc, b);
-                  hmChanged = true;
-                }
-              });
-              liveHeatmapState.dayBuckets = Array.from(dayBySlot.values());
-              const weekBySlot = new Map((liveHeatmapState.weekBuckets || []).map((b) => [b.slot_utc, Object.assign({}, b)]));
-              const roll30m = new Map();
-              recent5m.forEach((b) => {
-                const ms = Date.parse(String(b.slot_utc || ""));
-                if (!Number.isFinite(ms)) return;
-                const slot30 = new Date(Math.floor(ms / 1800000) * 1800000).toISOString().replace(".000Z", "Z");
-                const agg = roll30m.get(slot30) || { slot_utc: slot30, total: 0, shadow: 0, hil: 0, deny: 0 };
-                agg.total += Number(b.total) || 0;
-                agg.shadow += Number(b.shadow) || 0;
-                agg.hil += Number(b.hil) || 0;
-                agg.deny += Number(b.deny) || 0;
-                roll30m.set(slot30, agg);
-              });
-              roll30m.forEach((agg, k) => {
-                const prev = weekBySlot.get(k);
-                if (!prev || agg.total > prev.total) {
-                  weekBySlot.set(k, agg);
-                  hmChanged = true;
-                }
-              });
-              liveHeatmapState.weekBuckets = Array.from(weekBySlot.values());
-            }
-            if (hmChanged || slotRolled) {
-              renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, {
-                dayBuckets: liveHeatmapState.dayBuckets || [],
-                anchorAt: payload.server_now_utc || new Date().toISOString(),
-                latestEventAt: payload.latest_event_at || liveHeatmapState.latestEventAt,
-                emptyMessage: liveHeatmapState.emptyMessage,
-              });
-            }
-            const nowCell = document.querySelector('#liveHeatmapGrid [data-hm-now="1"]');
-            if (nowCell) shimmerPulse(nowCell, 950);
+            liveHeatmapState.dayBuckets = liveMergeBuckets(liveHeatmapState.dayBuckets, recent5m, 300000).buckets;
+            liveHeatmapState.weekBuckets = liveMergeBuckets(liveHeatmapState.weekBuckets, recent5m, 1800000).buckets;
           }
-
-          tickLiveRelativeAges();
-          if (normalizedSrcHealth.length) {
-            renderLiveSourceHealth(normalizedSrcHealth, { detectDelta: true });
-          }
-          applyLiveStreamFrameToTiles(payload);
-        } else if (st === "partial") {
-          setStreamingVisual(true);
-          updateLiveStreamBadge("partial", "실시간 연결됨 · 일부 수집기 점검 필요", "sre");
+          if (normalizedSrcHealth.length) setLiveSources(normalizedSrcHealth);
+          replaceArray(LIVE_TILES, liveKeepTiles(buildLiveTilesFromPayload(payload), LIVE_TILES, Date.now()));
+          renderLiveBoard();
+          notifyLiveRises();
         } else {
           setStreamingVisual(false);
-          updateLiveStreamBadge("not-measured", "실시간 연결됨 · 데이터 대기 중", "neutral");
+          renderLiveConnection({ state: "waiting", wait: 0 });
         }
       };
       let myEs = null;
@@ -1095,18 +941,7 @@
       };
       const es = live.openSse("/api/v1/operations/live/stream", safeHandleFrame, () => {
         if (myEs && liveEventSource !== myEs) return;
-        sseErrorCount += 1;
-        liveSseDroppedCount += 1;
-        const dropEl = document.getElementById("liveDroppedFrames");
-        if (dropEl) dropEl.textContent = `재연결 대기 (${liveSseDroppedCount}회)`;
-        if (sseErrorCount >= 3) {
-          stopLiveSse();
-          updateLiveStreamBadge("not-measured", "실시간 연결 중단 · 새로고침으로 재연결", "neutral");
-          return;
-        }
-        if (!livePaused) {
-          updateLiveStreamBadge("not-measured", `실시간 재연결 중 (${sseErrorCount}/3)`, "sre");
-        }
+        retryLiveStream();
       });
       if (es) {
         myEs = es;
@@ -1116,12 +951,16 @@
           try {
             handleFrame(JSON.parse(ev.data));
           } catch (_e) {
-            liveSseDroppedCount += 1;
+            window.__fdaiReportDiag?.("operations", _e);
           }
         };
         es.addEventListener("snapshot", parseAndHandle);
         es.addEventListener("tick", parseAndHandle);
         es.addEventListener("heartbeat", parseAndHandle);
+        // The server ends each stream after some minutes. This is not a lost connection.
+        es.addEventListener("rotate", () => {
+          if (liveEventSource === myEs) openLiveStream();
+        });
       }
     }
 
@@ -1157,6 +996,8 @@
         if (res && res.aborted) return;
         if (res && res.ok && res.data) {
           opsPanelFetchedAt.set(panelId, Date.now());
+          // An update that replaces the first reading is the first reading: it must open a linked item.
+          const update = Boolean(opts.fromPulse) && hydratedPanels.has(panelId);
           const st = res.data.measurement_status || res.data.measurement_state || "not-measured";
           const src = res.data.source || "";
           if (opts.fromPulse && hydratedPanels.has(panelId) && (st === "measured" || st === "partial")) {
@@ -1184,13 +1025,13 @@
             const msgTip = src === "postgres-direct"
               ? "실제 운영 데이터 조회가 완료되었습니다. 수집되지 않은 값은 0으로 대체하지 않고 미수집으로 구분 표시합니다."
               : "실제 운영 데이터 소스에 정상 연결되었습니다.";
-            hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
-            if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
+            hydrateOperationsPanel(panelId, res.data, { fromPulse: update });
+            if (!update && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             updateLiveMeasurementBar("measured", url, msg, "live", src, panelId, msgTip);
             return res.data;
           } else if (st === "partial") {
-            hydrateOperationsPanel(panelId, res.data, { fromPulse: Boolean(opts.fromPulse) });
-            if (!opts.fromPulse && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
+            hydrateOperationsPanel(panelId, res.data, { fromPulse: update });
+            if (!update && typeof restoreOpsUrlStateForPanel === "function") restoreOpsUrlStateForPanel(panelId);
             const sh = Array.isArray(res.data.source_health) ? res.data.source_health : [];
             const okSrc = sh.filter((x) => /ok|healthy|ready|measured|정상|완료/i.test(String(x?.status || x?.state || ""))).length;
             const unmSrc = Math.max(0, sh.length - okSrc);
@@ -1247,46 +1088,7 @@
       flashBtnFeedback(btn, "재조회 중…", 1200);
       opsPanelFetchedAt.delete(activePanelId());
       probeActivePanelApi(activePanelId(), { force: true });
-      if (activePanelId() === "live" && !livePaused) startLiveSse();
-    });
-    document.getElementById("liveRefreshNowBtn")?.addEventListener("click", (ev) => {
-      const btn = ev.currentTarget;
-      flashBtnFeedback(btn, "갱신 요청됨 ✓", 1600);
-      opsPanelFetchedAt.delete("live");
-      probeActivePanelApi("live", { force: true });
-      if (!livePaused) startLiveSse();
-      showToast("실시간 모니터링 현황을 새로고침했습니다.");
-    });
-
-    const pauseBtn = document.getElementById("livePauseBtn");
-    if (pauseBtn) {
-      pauseBtn.addEventListener("click", () => {
-        livePaused = pauseBtn.getAttribute("aria-pressed") !== "true";
-        pauseBtn.setAttribute("aria-pressed", String(livePaused));
-        pauseBtn.textContent = livePaused ? "자동 갱신 재개" : "자동 갱신 일시정지";
-        if (livePaused) {
-          stopLiveSse();
-          updateLiveStreamBadge("paused", "자동 갱신 일시정지", "sre");
-        } else {
-          startLiveSse();
-        }
-      });
-    }
-
-    document.querySelectorAll('[data-panel-id="alert-quality"] svg rect[data-ut-title]').forEach((rect) => {
-      rect.addEventListener("focus", () => {
-        if (!window.fdaiTip) return;
-        const box = rect.getBoundingClientRect();
-        window.fdaiTip.show({
-          title: rect.getAttribute("data-ut-title") || "",
-          val: rect.getAttribute("data-ut-val") || "",
-          meta: rect.getAttribute("data-ut-meta") || "",
-          tone: rect.getAttribute("data-ut-tone") || "auto",
-          x: box.left + box.width / 2,
-          y: box.top,
-        });
-      });
-      rect.addEventListener("blur", () => window.fdaiTip?.hide?.());
+      if (activePanelId() === "live") startLiveSse();
     });
 
     const onOpsPanelChange = (ev) => {
@@ -1294,7 +1096,7 @@
       const nextPanelId = ev && ev.detail && ev.detail.panelId ? ev.detail.panelId : activePanelId();
       applyOpsUrlFilters(nextPanelId);
       if (!hydratedPanels.has(nextPanelId)) {
-        clearPanelForLive(nextPanelId, "실측 데이터 조회 중...");
+        clearPanelForLive(nextPanelId, OPS_LOADING_REASON);
       } else {
         ensurePanelRendered(nextPanelId);
         renderOpsQueryPanel(nextPanelId);
@@ -1356,10 +1158,9 @@
       if (!Number.isFinite(ms) || ms < 5000) return;
       opsGlobalRefreshTimer = setInterval(() => {
         if (document.hidden) return;
-        const paused = document.getElementById("livePauseBtn")?.getAttribute("aria-pressed") === "true";
         const chatActive = Boolean(window.fdaiIsChatOpen && window.fdaiIsChatOpen());
         const activeTag = (document.activeElement?.tagName || "").toUpperCase();
-        if (paused || chatActive || activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
+        if (chatActive || activeTag === "INPUT" || activeTag === "TEXTAREA" || activeTag === "SELECT") return;
         probeActivePanelApi(activePanelId(), { fromPulse: true });
       }, ms);
     });
@@ -1379,7 +1180,7 @@
       lastProcDagSig = "";
       lastSchedSig = "";
       const pid = activePanelId();
-      if (typeof updateLiveLastUpdatedKst === "function") updateLiveLastUpdatedKst();
+      renderLiveConnection();
       if (hydratedPanels.has(pid)) {
         renderOpsQueryPanel(pid);
         OPS_PANEL_RENDERERS.get(pid)?.();
@@ -1409,7 +1210,8 @@
       const lin = payload.latest_lineage && typeof payload.latest_lineage === "object" ? payload.latest_lineage : null;
       const evSum = ev ? hEvent(ev) : null;
       const linTargetKo = lin && lin.subject_ref ? `${hRes(lin.subject_ref)} (${shortRef(lin.subject_ref)})` : "";
-      const latestLabel = evSum ? evSum.title : (linTargetKo ? `${linTargetKo} 상태 갱신` : "운영 원장 정상 감시 중");
+      const agentRecord = ev ? liveAgentRecord(ev.action_kind || ev.action, ev.resource_type, ev.correlation_id) : null;
+      const latestLabel = agentRecord ? opsTx(...agentRecord.badge) : evSum ? evSum.title : (linTargetKo ? `${linTargetKo} 상태 갱신` : "운영 원장 정상 감시 중");
 
       if (feed) {
         feed.hidden = false;
@@ -1431,10 +1233,8 @@
       if (typeof payload.hil_pending === "number") {
         const prevHil = document.getElementById("hubBadgeHilQueue")?.textContent;
         hilTotalCountFromDb = payload.hil_pending;
-        const rLbl = document.getElementById("liveActiveRulesLabel");
-        if (rLbl) rLbl.textContent = "승인 대기";
-        const rulesEl = document.getElementById("liveActiveRulesCount");
-        if (rulesEl) rulesEl.textContent = `${payload.hil_pending.toLocaleString()}건`;
+        liveTotals.approvals = payload.hil_pending;
+        renderLiveBoard();
         setHubBadge("hubBadgeHilQueue", String(payload.hil_pending), `승인 대기 ${payload.hil_pending}건`);
         if (prevHil !== String(payload.hil_pending)) {
           shimmerPulse(document.getElementById("hubBadgeHilQueue"), 1200);
@@ -1471,10 +1271,9 @@
         document.querySelector('[data-float-inspector="panel"].is-float-open') ||
         document.querySelector("#fdaiFloatDrawer:not([hidden]), #fdaiDrawerBackdrop:not([hidden])")
       );
-      const hoveringChart = Boolean(document.querySelector("#liveHeatmapGrid:hover, #aqChartHost:hover"));
-      const liveAutoPaused = document.getElementById("livePauseBtn")?.getAttribute("aria-pressed") === "true";
+      const hoveringChart = Boolean(document.querySelector("#liveFlowPlot:hover, #aqChartHost:hover"));
       const cooldownMs = OPS_CATALOG_SLOW_PANELS.has(curPanel) ? 60000 : 15000;
-      if (hasDelta && !liveAutoPaused && !chatActive && !deepSuppressed && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
+      if (hasDelta && !chatActive && !deepSuppressed && !overlayOpen && !isEditing && !hoveringChart && nowMs - lastDeltaRefreshAt >= cooldownMs) {
         lastDeltaRefreshAt = nowMs;
         probeActivePanelApi(curPanel, { fromPulse: true });
       }
@@ -1516,17 +1315,10 @@
         };
       }
       if (pid === "configuration-baselines" && selectedBlId) {
-        const it = BASELINES.find((x) => x.id === selectedBlId);
+        const it = BASELINES.find((x) => x.id === selectedBlId) || groupBaselinesByRule(BASELINES).find((x) => x.id === selectedBlId);
         if (it) return {
           prompt: explicitPrompt || `[설정 기준 관리 · ${it.id}] ${it.humanTitle || it.id} (${it.label})의 기준선 이탈 원인과 복구 방안을 설명해 줘.`,
           focusContext: { ...baseCtx, entity_id: it.id, display_title: it.humanTitle || it.id },
-        };
-      }
-      if (pid === "detection-readiness" && Array.isArray(DET_ROWS) && DET_ROWS[detSel?.row ?? 0]) {
-        const it = DET_ROWS[detSel.row] || DET_ROWS[0];
-        return {
-          prompt: explicitPrompt || `[탐지 커버리지 · ${it.type}] (${detSel?.col || DET_COLS[0]}) 항목의 평가율(${typeof it.pct === "number" ? `${it.pct}%` : (it.count || "미측정")})과 공백 보완 방안을 설명해 줘.`,
-          focusContext: { ...baseCtx, entity_id: it.rawId || it.type, display_title: `${it.type} · ${detSel?.col || DET_COLS[0]}` },
         };
       }
       if (pid === "gpu" && selectedGpuId) {
@@ -1590,7 +1382,7 @@
     });
 
     /* Wave 4 R040: Register lazy panel renderers & defer inactive panels until visited */
-    registerPanelRenderer("live", () => { renderLiveHeatmap(liveHeatmapState.weekBuckets || [], liveHeatmapState.topTarget, { emptyMessage: liveHeatmapState.emptyMessage }); renderLiveTiles(); });
+    registerPanelRenderer("live", renderLiveBoard);
     registerPanelRenderer("gpu", renderGpu);
     registerPanelRenderer("incidents", renderIncidents);
     registerPanelRenderer("hil-queue", renderHilQueue);
@@ -1627,7 +1419,7 @@
       const curPanel = activePanelId();
       const canRender = (pid) => opsRenderedPanels.has(pid) && (hydratedPanels.has(pid));
       ensurePanelRendered(curPanel);
-      if (canRender("live")) renderLiveTiles();
+      if (canRender("live")) renderLiveScope();
       if (canRender("gpu")) renderGpu();
       if (canRender("incidents")) renderIncidents();
       if (canRender("hil-queue")) renderHilQueue();

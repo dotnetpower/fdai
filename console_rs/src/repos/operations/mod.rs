@@ -7,6 +7,9 @@ use std::collections::BTreeMap;
 
 mod part1_parse_json_cell;
 mod hil_queue;
+mod live_item;
+pub use live_item::{fetch_live_item, is_live_reference};
+mod live_monitor;
 mod requested_actions;
 use requested_actions::executable_actions;
 pub use requested_actions::judged_parameters;
@@ -60,6 +63,7 @@ pub(crate) mod threat_map;
 pub use threat_map::fetch_threat_map;
 mod threat_coverage;
 pub use threat_coverage::fetch_live_threat_coverage_matrix;
+mod alert_measurement;
 mod observability_closed_loop;
 pub use observability_closed_loop::{
     acknowledge_operational_alert, fetch_closed_loop_live_counts, fetch_observability_closed_loop,

@@ -16,14 +16,15 @@
       const raw = (document.getElementById("slWebhookProbeInput")?.value || "").trim();
       if (!pill) return;
       const detected = raw ? detectWebhookProviderClient(raw) : "";
+      pill.hidden = !detected;
       if (detected === "slack") {
-        setBadgeElement(pill, "live", "Slack 감지됨 (A2)");
+        setBadgeElement(pill, "live", tx("Slack 주소", "Slack address"));
       } else if (detected === "teams") {
-        setBadgeElement(pill, "live", "Teams 감지됨 (A2/A4)");
+        setBadgeElement(pill, "live", tx("Teams 주소", "Teams address"));
       } else if (detected === "webhook") {
-        setBadgeElement(pill, "neutral", "사용자 웹훅 감지됨");
+        setBadgeElement(pill, "neutral", tx("다른 서비스의 주소", "Address of another service"));
       } else {
-        setBadgeElement(pill, "neutral", "공급자 자동 판별");
+        setBadgeElement(pill, "neutral", tx("주소를 넣으면 종류를 알려 줍니다", "The kind shows once you paste an address"));
       }
     }
     document.getElementById("slWebhookProbeInput")?.addEventListener("input", syncWebhookProviderPill);
@@ -63,31 +64,31 @@
       if (setupBox) setupBox.hidden = !isHttpsEnv;
 
       if (badge) {
-        if (!isHttpsEnv) setBadgeElement(badge, "live", "로컬 아웃바운드 모드 (콜백 불필요)");
-        else if (oauth.oauth_ready) setBadgeElement(badge, "live", "1-Click OAuth 준비 완료");
-        else if (oauth.client_id_configured) setBadgeElement(badge, "sre", "부분 구성 · Client Secret 필요");
-        else setBadgeElement(badge, "neutral", "1단계 Manifest 생성 대기");
+        if (!isHttpsEnv) setBadgeElement(badge, "live", tx("바로 연결 가능", "Ready to connect"));
+        else if (oauth.oauth_ready) setBadgeElement(badge, "live", tx("Slack 로그인 준비됨", "Slack sign-in is ready"));
+        else if (oauth.client_id_configured) setBadgeElement(badge, "sre", tx("클라이언트 암호 필요", "Client secret needed"));
+        else setBadgeElement(badge, "neutral", tx("Slack 앱 필요", "Slack app needed"));
       }
       if (desc) {
         desc.textContent = isHttpsEnv
-          ? "1단계 버튼으로 Slack 앱을 만든 뒤 Client ID를 1회 저장하면, 이후 소셜 로그인처럼 [2. Slack으로 연결] 버튼 1회로 알림 채널을 추가할 수 있습니다."
-          : "1단계 버튼으로 Slack 알림 앱을 바로 만든 뒤, 발급된 Webhook URL 1줄만 아래에 붙여넣으면 끝납니다. 콜백 주소나 도메인 설정이 필요 없습니다.";
+          ? tx("Slack 앱을 만들고 클라이언트 ID를 한 번 저장하면, 그다음부터는 'Slack으로 연결'을 눌러 채널을 추가합니다.", "Create a Slack app and save its client ID once. After that, 'Connect with Slack' adds a channel.")
+          : tx("Slack 앱을 만들면 웹훅 주소가 나옵니다. 그 주소를 아래 '웹훅 주소 등록'에 붙여넣으면 끝납니다.", "A new Slack app gives you a webhook address. Paste it under 'Register a webhook address' below.");
       }
       if (appSt) {
         appSt.textContent = oauth.client_id_configured
-          ? `등록됨 (${oauth.client_id_masked || "마스킹됨"})`
-          : "미구성 (Client ID 입력 필요)";
+          ? tx(`저장됨 (${oauth.client_id_masked || "••••"})`, `Saved (${oauth.client_id_masked || "••••"})`)
+          : tx("클라이언트 ID 필요", "Client ID needed");
       }
       if (redirSt) {
         redirSt.textContent = isHttpsEnv
-          ? "HTTPS OAuth 자동 인식됨"
-          : "아웃바운드 즉시 연결 (콜백 불필요)";
+          ? tx("Slack 로그인", "Slack sign-in")
+          : tx("웹훅 주소 붙여넣기", "Paste a webhook address");
       }
       if (secSt) {
-        secSt.textContent = oauth.client_secret_configured ? "설정됨" : "미설정 (실행 환경에서 저장)";
+        secSt.textContent = oauth.client_secret_configured ? tx("저장됨", "Saved") : tx("저장 안 됨", "Not saved");
       }
       if (autoNote && autoRedirect) {
-        autoNote.textContent = `HTTPS 콜백 주소(${autoRedirect})가 자동 적용됩니다. Slack 앱의 Client ID만 입력하고 Client Secret은 설정 > 실행 환경의 서비스 환경변수에서 저장하세요.`;
+        autoNote.textContent = tx(`돌아올 주소로 ${autoRedirect}을 씁니다. 여기에는 클라이언트 ID만 저장하고, 암호는 실행 환경 화면에서 저장하세요.`, `The return address is ${autoRedirect}. Save only the client ID here, and the secret on the environment screen.`);
       }
       if (manifestLink && oauth.manifest_create_url) {
         manifestLink.setAttribute("href", String(oauth.manifest_create_url));
@@ -114,17 +115,17 @@
       if (fb) {
         if (cbStatus === "connected") {
           fb.classList.remove("sl-hint-err");
-          fb.textContent = `Slack OAuth 연결 완료${ch ? ` (${ch})` : ""}. 단방향 A2 알림 채널로 등록되었습니다.`;
-          toast(`Slack 알림 채널 연결 완료${ch ? ` (${ch})` : ""}`);
+          fb.textContent = tx(`Slack 알림 채널${ch ? ` ${ch}` : ""}을 연결했습니다.`, `The Slack alert channel${ch ? ` ${ch}` : ""} is connected.`);
+          toast(tx(`Slack 알림 채널${ch ? ` ${ch}` : ""}을 연결했습니다.`, `The Slack alert channel${ch ? ` ${ch}` : ""} is connected.`));
         } else if (cbStatus === "pending_exchange") {
           fb.classList.remove("sl-hint-err");
-          fb.textContent = "Slack 인증 승인 완료 · operator-service 토큰 교환 엔드포인트가 오프라인이어서 대기 상태입니다. 로컬에서는 아래 웹훅 즉시 등록을 사용할 수 있습니다.";
+          fb.textContent = tx("Slack에서 허용했지만 FDAI 운영 서비스가 꺼져 있어 연결을 끝내지 못했습니다. 운영 서비스를 켠 뒤 다시 연결하거나, 아래에 웹훅 주소를 등록하세요.", "Slack allowed it, but the FDAI operator service is off, so the connection is not finished. Start the service and connect again, or register a webhook address below.");
         } else if (cbStatus === "cancelled") {
           fb.classList.remove("sl-hint-err");
-          fb.textContent = "사용자가 Slack OAuth 승인을 취소했습니다. 기존 알림 설정은 변경되지 않았습니다.";
+          fb.textContent = tx("Slack 연결을 취소했습니다. 바뀐 설정은 없습니다.", "The Slack connection was cancelled. Nothing changed.");
         } else {
           fb.classList.add("sl-hint-err");
-          fb.textContent = `Slack OAuth 연결 실패 (${reason || "state_invalid"}). 다시 [2. Slack으로 연결]을 시도하세요.`;
+          fb.textContent = tx(`Slack에 연결하지 못했습니다 (${reason || "state_invalid"}). 'Slack으로 연결'을 다시 누르세요.`, `Slack could not be connected (${reason || "state_invalid"}). Press 'Connect with Slack' again.`);
         }
       }
       qp.delete("slack_oauth");
@@ -137,14 +138,14 @@
     document.getElementById("slSlackManifestCopyBtn")?.addEventListener("click", async () => {
       const yaml = latestSlackOauthState?.manifest_yaml || "";
       if (!yaml) {
-        toast("Manifest YAML을 불러오는 중입니다. 잠시 후 다시 시도하세요.");
+        toast(tx("앱 설정 파일을 불러오는 중입니다. 잠시 뒤 다시 누르세요.", "The app settings file is loading. Try again in a moment."));
         return;
       }
       try {
         await navigator.clipboard.writeText(yaml);
-        toast("Slack App Manifest YAML을 클립보드에 복사했습니다 (incoming-webhook 전용).");
+        toast(tx("알림용 Slack 앱 설정 파일을 복사했습니다.", "Copied the settings file of the alert app."));
       } catch (_e) {
-        toast("클립보드 복사에 실패했습니다. 1단계 버튼으로 Slack에서 바로 앱을 생성하세요.");
+        toast(tx("복사하지 못했습니다. 'Slack 앱 만들기'를 눌러 Slack에서 바로 만드세요.", "Could not copy. Press 'Create a Slack app' to create it in Slack."));
       }
     });
 
@@ -157,7 +158,7 @@
       if (!clientId && !appDisplayName) {
         if (fb) {
           fb.classList.add("sl-hint-err");
-          fb.textContent = "저장할 Slack Client ID 또는 앱 표시 이름을 입력하세요.";
+          fb.textContent = tx("저장할 클라이언트 ID나 앱 이름을 입력하세요.", "Enter a client ID or an app name to save.");
         }
         return;
       }
@@ -167,22 +168,22 @@
         app_display_name: appDisplayName || undefined
       });
       if (!res.ok) {
-        const msg = res.data?.message || "Client ID 형식을 확인하세요.";
+        const msg = res.data?.message || tx("클라이언트 ID 형식을 확인하세요.", "Check the format of the client ID.");
         if (fb) {
           fb.classList.add("sl-hint-err");
-          fb.textContent = `OAuth 메타데이터 검증 실패 (${res.status}): ${msg}`;
+          fb.textContent = tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`);
         }
-        toast(`OAuth 설정 오류: ${msg}`);
+        toast(tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`));
         return;
       }
       if (res.data?.slack_oauth) renderSlackOauthState(res.data.slack_oauth);
       if (fb) {
         fb.classList.remove("sl-hint-err");
         fb.textContent = res.data?.persisted
-          ? "테넌트 Slack OAuth 메타데이터를 저장했습니다 (시크릿 미포함 · HTTPS 콜백 자동 적용)."
-          : "OAuth 메타데이터 검증 통과 (읽기 전용 보호 모드).";
+          ? tx("클라이언트 ID를 저장했습니다.", "The client ID is saved.")
+          : tx("형식은 맞습니다. 읽기 전용 모드라 저장하지 않았습니다.", "The format is right. Nothing was saved, because the console is read-only.");
       }
-      toast(res.data?.persisted ? "테넌트 Slack Client ID 저장 완료" : "Slack OAuth 메타데이터 검증 통과");
+      toast(res.data?.persisted ? tx("클라이언트 ID를 저장했습니다.", "The client ID is saved.") : tx("읽기 전용 모드라 저장하지 않았습니다.", "Nothing was saved, because the console is read-only."));
     }));
 
     const slackOauthConnectBtn = document.getElementById("slSlackOauthConnectBtn");
@@ -199,11 +200,11 @@
         if (setupBox) setupBox.open = true;
         const errCode = res.data?.error || "";
         const hintMap = {
-          missing_slack_oauth_client_id: "먼저 1단계로 Slack 앱을 생성한 뒤 아래 설정에 Client ID를 입력해 주세요.",
-          https_redirect_uri_required: "Slack OAuth는 HTTPS 콜백이 필요합니다. 배포된 HTTPS 도메인 주소를 입력하거나, 로컬 HTTP에서는 아래 웹훅 즉시 등록을 사용하세요.",
-          missing_slack_oauth_client_secret: "Client ID와 HTTPS 콜백은 준비되었습니다. 설정 > 실행 환경에서 Slack 로그인 Client Secret을 저장한 뒤 다시 클릭하세요."
+          missing_slack_oauth_client_id: tx("먼저 Slack 앱을 만들고 아래에 클라이언트 ID를 저장하세요.", "First create a Slack app, then save its client ID below."),
+          https_redirect_uri_required: tx("이 콘솔 주소가 HTTPS가 아니어서 Slack 로그인을 쓸 수 없습니다. 아래에 웹훅 주소를 등록하세요.", "This console does not run on HTTPS, so Slack sign-in cannot be used. Register a webhook address below."),
+          missing_slack_oauth_client_secret: tx("실행 환경 화면에서 Slack 클라이언트 암호를 저장한 뒤 다시 누르세요.", "Save the Slack client secret on the environment screen, then press again.")
         };
-        const msg = hintMap[errCode] || res.data?.message || "테넌트 Slack OAuth 사전 구성을 먼저 완료해 주세요.";
+        const msg = hintMap[errCode] || res.data?.message || tx("먼저 Slack 앱의 클라이언트 ID와 암호를 저장하세요.", "First save the client ID and the secret of the Slack app.");
         if (fb) {
           fb.classList.add("sl-hint-err");
           fb.textContent = msg;
@@ -213,7 +214,7 @@
       }
       if (fb) {
         fb.classList.remove("sl-hint-err");
-        fb.textContent = "Slack OAuth 승인 화면으로 이동합니다 (권한 범위: incoming-webhook 단방향 전용)...";
+        fb.textContent = tx("Slack 화면으로 이동합니다. 알림을 보낼 권한만 요청합니다.", "Opening Slack. It asks only for the right to send alerts.");
       }
       window.location.assign(String(res.data.authorize_url));
     }));
@@ -228,7 +229,7 @@
       if (!rawUrl) {
         if (resEl) {
           resEl.classList.add("sl-hint-err");
-          resEl.textContent = "등록할 HTTPS 웹훅 URL을 입력하세요.";
+          resEl.textContent = tx("등록할 웹훅 주소를 입력하세요.", "Enter a webhook address to register.");
         }
         urlInput?.focus();
         return;
@@ -239,12 +240,12 @@
         trust_tier: "a2_operational_alert"
       });
       if (!apiRes.ok) {
-        const errMsg = apiRes.data?.message || "HTTPS 공용 주소 및 Teams/Slack 호스트 규칙을 확인하세요.";
+        const errMsg = apiRes.data?.message || tx("https로 시작하는 Teams나 Slack의 웹훅 주소인지 확인하세요.", "Check that it is a webhook address of Teams or Slack that starts with https.");
         if (resEl) {
           resEl.classList.add("sl-hint-err");
-          resEl.textContent = `웹훅 채널 등록 차단 (${apiRes.status}): ${errMsg}`;
+          resEl.textContent = tx(`등록하지 못했습니다: ${errMsg}`, `Not registered: ${errMsg}`);
         }
-        toast(`등록 실패 (${apiRes.status}): ${errMsg}`);
+        toast(tx(`등록하지 못했습니다: ${errMsg}`, `Not registered: ${errMsg}`));
         return;
       }
       // Immediately clear raw secret URL from browser input after masked registration
@@ -256,10 +257,10 @@
         resEl.classList.remove("sl-hint-err");
         resEl.setAttribute("data-sl-tested", "true");
         resEl.textContent = apiRes.data?.persisted
-          ? `채널 등록 완료 (${maskedUrl}) · 주소는 비밀값 저장소에 보관했고 30초 안에 적용됩니다.`
-          : `주소 확인 완료 (${maskedUrl}) · 읽기 전용 모드라 저장하지 않았습니다.`;
+          ? tx(`등록했습니다. 30초 안에 적용됩니다. (${maskedUrl})`, `Registered. It takes effect within 30 seconds. (${maskedUrl})`)
+          : tx(`쓸 수 있는 주소입니다. 읽기 전용 모드라 저장하지 않았습니다. (${maskedUrl})`, `The address can be used. Nothing was saved, because the console is read-only. (${maskedUrl})`);
       }
-      toast(apiRes.data?.persisted ? "단방향 알림 채널(마스킹) 등록 완료" : "웹훅 마스킹 검증 통과 (읽기 전용 보호)");
+      toast(apiRes.data?.persisted ? tx("알림 웹훅을 등록했습니다.", "The alert webhook is registered.") : tx("읽기 전용 모드라 저장하지 않았습니다.", "Nothing was saved, because the console is read-only."));
       if (typeof hydrateIntegrationsPanel === "function") await hydrateIntegrationsPanel();
     }));
 
@@ -289,40 +290,20 @@
       const title = document.getElementById("activePanelTitle")?.textContent?.trim() || pid;
       const modeTag = "Live 실측";
       const metrics = [];
-      if (pid === "settings-diagnostics") {
-        const h = document.getElementById("slDiagHealthyCount")?.textContent?.trim();
-        const p = document.getElementById("slDiagLivePulse")?.textContent?.trim();
-        if (h) metrics.push(`핵심 서비스=${h}`);
-        if (p) metrics.push(`실시간 연결=${p}`);
-      } else if (pid === "settings-environment") {
-        const v = document.getElementById("slEnvVenueName")?.textContent?.trim();
-        const c = document.getElementById("slCollectorCountBadge")?.textContent?.trim();
-        if (v) metrics.push(`실행 환경=${v}`);
-        if (c) metrics.push(`수집기=${c}`);
-      } else if (pid === "settings-provision") {
-        const runId = document.getElementById("slProvRunId")?.textContent?.trim();
-        const prog = document.getElementById("slProvProgressSummary")?.textContent?.trim();
-        if (runId && runId !== "-") metrics.push(`실행 ID=${runId}`);
-        if (prog) metrics.push(`배포 진행률=${prog}`);
-      } else if (pid === "settings-scope") {
+      metrics.push(...window.fdaiSetupPanels.promptFacts(pid));
+      if (pid === "settings-scope") {
         const scopeBadge = document.getElementById("slAzScopeBadgeText")?.textContent?.trim();
-        const pct = document.getElementById("slOnbPercentText")?.textContent?.trim();
-        const missRes = document.getElementById("slOnbMissingRes")?.textContent?.trim();
-        const missRole = document.getElementById("slOnbMissingRole")?.textContent?.trim();
-        if (scopeBadge) metrics.push(`Azure 범위=${scopeBadge}`);
-        if (pct) metrics.push(`초기 설정 완료율=${pct}`);
-        if (missRes) metrics.push(`누락 리소스=${missRes}`);
-        if (missRole) metrics.push(`누락 RBAC=${missRole}`);
+        if (scopeBadge) metrics.unshift(`Azure 범위=${scopeBadge}`);
       } else if (pid === "settings-iam") {
         const cov = document.getElementById("slIamStewardCoverageSummary")?.textContent?.trim();
         const pend = document.getElementById("slIamPendingCount")?.textContent?.trim();
-        if (cov) metrics.push(`15-판테온 담당=${cov}`);
+        if (cov) metrics.push(`에이전트 담당자=${cov}`);
         if (pend) metrics.push(`권한 요청=${pend}`);
       } else if (pid === "settings-integrations") {
-        const tr = document.getElementById("slIntPrimaryTransport")?.textContent?.trim();
-        const dlq = document.getElementById("slDelivRetryDlqBadge")?.textContent?.trim();
-        if (tr) metrics.push(`전송 계층=${tr}`);
-        if (dlq) metrics.push(`알림=${dlq}`);
+        document.querySelectorAll("#slIntStatusList .fp-row").forEach((row) => {
+          const [name, state] = [row.querySelector("strong"), row.querySelector(".fp-badge")].map((n) => n?.textContent?.trim());
+          if (name && state) metrics.push(`${name}=${state}`);
+        });
       } else if (pid === "settings-models") {
         const cat = document.getElementById("slModelsCatalogTitle")?.textContent?.trim();
         if (cat) metrics.push(cat);
@@ -330,7 +311,10 @@
         const rev = document.getElementById("slRuntimeRevBadge")?.textContent?.trim();
         if (rev) metrics.push(`정책=${rev}`);
       }
-      const selected = window.fdaiSettingsChatContext?.selectedTitle;
+      // The item in the shared detail drawer, or the one in the older settings drawer.
+      const selected = window.FdaiParts?.drawer.isOpen()
+        ? document.getElementById("fdaiDrawerTitle")?.textContent?.trim()
+        : window.fdaiSettingsChatContext?.selectedTitle;
       const obsPart = metrics.length ? ` [현재 관측: ${metrics.join(" · ")}]` : "";
       const selPart = selected ? ` 특히 선택된 '${selected}' 항목을 중심으로` : "";
       return `[설정 · ${title} (${modeTag})]${obsPart} 현재 화면의 실측 상태와 우선 점검·개선할 항목을 요약해 줘.${selPart} 설정 변경은 실행하지 말고 조회·안내만 해 줘.`;
@@ -349,19 +333,15 @@
     }, true);
 
     document.getElementById("slOnbAskChatBtn")?.addEventListener("click", () => {
-      const pct = document.getElementById("slOnbPercentText")?.textContent?.trim() || "미측정";
-      const present = document.getElementById("slOnbPresentRes")?.textContent?.trim() || "미측정";
-      const missing = document.getElementById("slOnbMissingRes")?.textContent?.trim() || "미측정";
-      const role = document.getElementById("slOnbMissingRole")?.textContent?.trim() || "미측정";
-      const prompt = `[설정 · 관제 범위] 현재 초기 설정 완료율=${pct}, 확인 리소스=${present}, 누락 리소스=${missing}, 누락 RBAC=${role} 상태입니다. 누락 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`;
+      const facts = window.fdaiSetupPanels.promptFacts("settings-scope").join(", ") || "미측정";
+      const prompt = `[설정 · 관제 범위] 현재 상태: ${facts}. 빠진 항목의 원인 근거와 최소 권한 보완 절차를 단계별로 안내해 줘.`;
       sendSettingsChatPrompt(prompt, "settings-scope", "onboarding", "settings-scope:onboarding", "관제 범위 · 초기 설정 점검");
     });
 
     document.getElementById("slDelivAskChatBtn")?.addEventListener("click", () => {
-      const dlq = document.getElementById("slDelivRetryDlqBadge")?.textContent?.trim() || "미측정";
-      const summary = document.getElementById("slDelivFilterSummary")?.textContent?.trim() || "";
-      const prompt = `[설정 · 외부 연동 · 알림 전송 이력] 현재 알림 상태(${dlq}${summary ? ` · ${summary}` : ""}) 기준으로 전송 지연·재시도·DLQ 원인과 단방향 알림 채널(Teams·Slack·Email) 점검 순서를 분석해 줘.`;
-      sendSettingsChatPrompt(prompt, "settings-integrations", "delivery", "settings-integrations:delivery", "알림 전송 이력");
+      const channels = Array.from(document.querySelectorAll("#slDelivRatioBars .fp-row"), (row) => ["strong", ".fp-badge", "small"].map((q) => row.querySelector(q)?.textContent?.trim()).filter(Boolean).join(": ")).join(" / ") || tx("기록 없음", "no records");
+      const prompt = tx(`[설정 · 외부 연동 · 전송 이력] 지금 상태: ${channels}. 알림이 전달되지 않는 이유와 확인할 순서를 알려 줘. 설정은 바꾸지 마.`, `[Settings · Integrations · Sent alerts] State now: ${channels}. Explain why alerts do not arrive and what to check first. Change no settings.`);
+      sendSettingsChatPrompt(prompt, "settings-integrations", "delivery", "settings-integrations:delivery", tx("전송 이력", "Sent alerts"));
     });
 
     // Search filters for >= 8 item tables (15-Pantheon Stewards, Region AI Models, Approved Model Catalog)
@@ -473,11 +453,11 @@
         const maskedPart = sl?.app_token_masked ? ` (${sl.app_token_masked})` : "";
         const gwState = String(sl?.gateway_status?.live_connection_state || "");
         const connNote = gwState === "connected"
-          ? "Socket Mode 실시간 연결됨"
+          ? tx("실시간으로 연결됨", "connected live")
           : (gwState === "operator_offline"
-            ? "operator-service 기동 시 자동 연결"
-            : "로컬 보안 파일(0600) 저장 완료");
-        appliedSum.textContent = `✓ 실시간 수신 토큰 적용됨${maskedPart} · ${connNote}`;
+            ? tx("FDAI 운영 서비스가 켜지면 연결됩니다", "connects when the FDAI operator service starts")
+            : tx("저장됨", "saved"));
+        appliedSum.textContent = tx(`토큰이 저장되어 있습니다${maskedPart} · ${connNote}`, `The tokens are saved${maskedPart} · ${connNote}`);
       }
       if (!configured) {
         slackRotateFormExpanded = false;
@@ -486,7 +466,7 @@
       if (formBody) formBody.hidden = !showForm;
       if (card) card.setAttribute("data-sl-token-compact", configured && !showForm ? "true" : "false");
       if (rotateBtn) {
-        rotateBtn.textContent = slackRotateFormExpanded ? "입력 접기" : "토큰 교체";
+        rotateBtn.textContent = slackRotateFormExpanded ? tx("입력란 닫기", "Close the form") : tx("토큰 바꾸기", "Replace the tokens");
         rotateBtn.setAttribute("aria-expanded", String(Boolean(slackRotateFormExpanded)));
       }
     }
@@ -496,7 +476,8 @@
       const visBtn = document.getElementById("slA1SlackAppTokenVisBtn");
       if (appIn) appIn.type = "password";
       if (visBtn) {
-        visBtn.textContent = "표시";
+        visBtn.textContent = tx("보기", "Show");
+        visBtn.setAttribute("aria-label", tx("입력한 토큰 보기", "Show the typed token"));
         visBtn.setAttribute("aria-pressed", "false");
       }
     }
@@ -517,19 +498,19 @@
       hintEl.hidden = false;
       if (cleaned.startsWith("xoxb-")) {
         hintEl.classList.add("sl-hint-warn");
-        hintEl.textContent = "⚠ Bot Token(xoxb-)이 입력되었습니다. 아래 'Bot Token 입력란'에 붙여넣거나 App-Level Token(xapp-)을 입력하세요.";
+        hintEl.textContent = tx("봇 토큰(xoxb-)입니다. 첫째 칸에 넣고, 여기에는 xapp-로 시작하는 앱 토큰을 넣으세요.", "This is the bot token (xoxb-). Put it in the first field, and the app token (xapp-) here.");
         return;
       }
       const safeChars = /^[\x21-\x7E]+$/.test(cleaned) && !/["'$`\\]/.test(cleaned);
       if (cleaned.startsWith("xapp-") && cleaned.length >= 20 && cleaned.length <= 256 && safeChars) {
         const masked = maskSlackTokenClient(cleaned);
-        const envNote = extractedFromEnv ? " · 환경변수 형식에서 토큰 값 자동 추출됨" : "";
+        const envNote = extractedFromEnv ? tx(" 붙여넣은 줄에서 토큰만 가져왔습니다.", " Only the token was taken from the pasted line.") : "";
         hintEl.classList.add("sl-hint-ok");
-        hintEl.textContent = `✓ 유효한 App-Level Token 감지됨 (${masked})${envNote} · [토큰 저장 · 즉시 적용] 또는 Enter로 저장`;
+        hintEl.textContent = tx(`앱 토큰 형식이 맞습니다 (${masked}).${envNote} '토큰 저장'이나 Enter를 누르세요.`, `The app token looks right (${masked}).${envNote} Press 'Save the tokens' or Enter.`);
         return;
       }
       hintEl.classList.add("sl-hint-err");
-      hintEl.textContent = "xapp-로 시작하는 App-Level Token(20자 이상)을 붙여넣으세요.";
+      hintEl.textContent = tx("xapp-로 시작하는 앱 토큰을 붙여넣으세요.", "Paste the app token that starts with xapp-.");
     }
 
     document.getElementById("slA1SlackRotateToggleBtn")?.addEventListener("click", () => {
@@ -548,7 +529,7 @@
       if (!appIn || !visBtn) return;
       const reveal = appIn.type === "password";
       appIn.type = reveal ? "text" : "password";
-      visBtn.textContent = reveal ? "숨김" : "표시";
+      visBtn.textContent = reveal ? tx("가리기", "Hide") : tx("보기", "Show");
       visBtn.setAttribute("aria-pressed", String(reveal));
     });
 
@@ -625,10 +606,10 @@
         const hl = document.getElementById("slA1SlackSummaryHeadline");
         const meta = document.getElementById("slA1SlackSummaryMeta");
         const chLinkHost = document.getElementById("slA1SlackSummaryChannelLink");
-        const botName = sl?.bot_user_name ? `@${sl.bot_user_name}` : "Slack 봇";
-        const teamName = sl?.team_name || "Slack 워크스페이스";
-        if (hl) hl.textContent = `${botName} 실시간 연결됨`;
-        if (meta) meta.textContent = `${teamName} · @봇·스레드·DM 대화와 운영 경보 알림이 동작 중입니다. 승인은 콘솔에서 합니다.`;
+        const botName = sl?.bot_user_name ? `@${sl.bot_user_name}` : tx("Slack 봇", "Slack bot");
+        const teamName = sl?.team_name || tx("Slack 워크스페이스", "Slack workspace");
+        if (hl) hl.textContent = tx(`${botName} 연결됨`, `${botName} is connected`);
+        if (meta) meta.textContent = tx(`${teamName}에서 FDAI에 질문하고 운영 알림을 받습니다. 승인은 콘솔에서 합니다.`, `In ${teamName} you ask FDAI questions and get operations alerts. Approvals are given in the console.`);
         renderSlackChannelDisplay(chLinkHost, sl);
       }
 
@@ -678,7 +659,7 @@
       const cname = sl?.channel_name ? String(sl.channel_name).trim().replace(/^#+/, "") : "";
       if (cname && cid) return `#${cname} (${cid})`;
       if (cname) return `#${cname}`;
-      return cid || "미지정";
+      return cid || tx("정하지 않음", "Not set");
     }
 
     function safeSlackChannelHref(url) {
@@ -693,7 +674,7 @@
       const href = safeSlackChannelHref(sl?.channel_url);
       const lookupStatus = String(sl?.channel_lookup_status || "");
       if (!cid && !cname) {
-        container.textContent = "미지정";
+        container.textContent = tx("정하지 않음", "Not set");
         container.removeAttribute("data-ut-tip");
         return;
       }
@@ -721,9 +702,9 @@
       }
       container.replaceChildren(frag);
       if (!cname && lookupStatus === "missing_scope") {
-        container.setAttribute("data-ut-tip", "채널 이름 표시에는 Slack 앱의 channels:read / groups:read 권한이 필요합니다.");
+        container.setAttribute("data-ut-tip", tx("채널 이름을 보려면 Slack 앱에 channels:read, groups:read 권한이 있어야 합니다.", "To show the channel name, the Slack app needs channels:read and groups:read."));
       } else if (href) {
-        container.setAttribute("data-ut-tip", `Slack 채널 열기: ${href}`);
+        container.setAttribute("data-ut-tip", tx(`Slack 채널 열기: ${href}`, `Open the Slack channel: ${href}`));
       } else {
         container.removeAttribute("data-ut-tip");
       }
@@ -732,11 +713,11 @@
     function formatSlackGatewayState(sl) {
       const gw = sl?.gateway_status;
       const state = gw?.live_connection_state || "";
-      if (state === "connected") return "✓ 실시간 연결됨 (Socket Mode)";
-      if (state === "operator_offline") return "미기동 (operator-service 오프라인)";
-      if (state === "socket_disconnected") return "연결 대기 (Socket Mode 미연결)";
-      if (state === "configured_only") return "설정 완료 (핸드오프·HTTP)";
-      return sl?.bot_token_configured ? "미측정 (게이트웨이 미확인)" : "미설정";
+      if (state === "connected") return tx("실시간으로 연결됨", "Connected live");
+      if (state === "operator_offline") return tx("FDAI 운영 서비스가 꺼져 있음", "The FDAI operator service is off");
+      if (state === "socket_disconnected") return tx("연결을 기다리는 중", "Waiting for the connection");
+      if (state === "configured_only") return tx("설정됨", "Set up");
+      return sl?.bot_token_configured ? tx("확인하지 못함", "Not checked") : tx("없음", "None");
     }
 
     function renderA1SlackNextStepCard(sl, overrideMode) {
@@ -770,15 +751,15 @@
       const hasScopeGap = missingReqScopes.length > 0;
 
       const doneChips = [];
-      if (hasBot) doneChips.push(sl.bot_token_masked ? `✓ 봇 토큰(${sl.bot_token_masked})` : "✓ 봇 토큰");
-      if (hasSign) doneChips.push("✓ 서명 검증키");
-      if (hasMap) doneChips.push(`✓ 승인자 매핑(${sl.principal_map_count || 1}명)`);
-      if (hasAppTok) doneChips.push(sl.app_token_masked ? `✓ 실시간 수신 토큰(${sl.app_token_masked})` : "✓ 실시간 수신 토큰");
-      if (hasCh) doneChips.push(`✓ 채널(${chLabel})`);
+      if (hasBot) doneChips.push(sl.bot_token_masked ? tx(`봇 토큰 (${sl.bot_token_masked})`, `bot token (${sl.bot_token_masked})`) : tx("봇 토큰", "bot token"));
+      if (hasSign) doneChips.push(tx("서명 확인 키", "signing secret"));
+      if (hasMap) doneChips.push(tx(`계정 연결 (${sl.principal_map_count || 1}명)`, `linked accounts (${sl.principal_map_count || 1})`));
+      if (hasAppTok) doneChips.push(sl.app_token_masked ? tx(`앱 토큰 (${sl.app_token_masked})`, `app token (${sl.app_token_masked})`) : tx("앱 토큰", "app token"));
+      if (hasCh) doneChips.push(tx(`채널 (${chLabel})`, `channel (${chLabel})`));
 
       doneEl.textContent = doneChips.length > 0
-        ? `이미 완료됨: ${doneChips.join(" · ")}`
-        : "아직 연결된 Slack 항목이 없습니다. 아래 1단계부터 순서대로 진행하세요.";
+        ? tx(`끝난 일: ${doneChips.join(", ")}`, `Done: ${doneChips.join(", ")}`)
+        : tx("아직 시작하지 않았습니다. 1단계부터 차례대로 하세요.", "Nothing is done yet. Start with step 1.");
 
       const mkStep = (txt) => {
         const div = document.createElement("div");
@@ -791,113 +772,113 @@
       let badgeTone = "sre";
       let badgeText = "";
       let steps = [];
-      let copyLabel = "필요한 설정 복사";
+      let copyLabel = tx("필요한 환경 변수 복사", "Copy the environment variables");
       let copySnippet = "";
 
       if (!hasBot) {
-        title = "지금 할 일 (1/3): Slack 앱 만들기 · Bot Token 붙여넣기";
+        title = tx("Slack 앱을 만들고 봇 토큰을 붙여넣으세요", "Create a Slack app and paste its bot token");
         badgeTone = "neutral";
-        badgeText = "1단계 · 앱 생성";
-        copyLabel = "환경변수 5줄 복사";
+        badgeText = tx("1단계", "Step 1");
+        copyLabel = tx("환경 변수 5줄 복사", "Copy 5 environment variables");
         steps = [
-          "1. 아래 [새 양방향 Slack 앱 만들기]로 앱 생성 → Install to Workspace를 완료하세요.",
-          "2. [Bot Token 복사 (OAuth & Permissions) ↗]에서 xoxb-... 값을 복사해 아래 '토큰 직접 붙여넣기'에 바로 저장할 수 있습니다."
+          tx("1. 'Slack 앱 만들기'를 눌러 앱을 만들고 Install to Workspace까지 마치세요.", "1. Press 'Create a Slack app', create the app and finish Install to Workspace."),
+          tx("2. Slack의 OAuth & Permissions에서 xoxb-로 시작하는 봇 토큰을 복사해 2단계에 붙여넣으세요.", "2. Copy the bot token (xoxb-) from OAuth & Permissions in Slack and paste it in step 2.")
         ];
       } else if (mode === "console_handoff") {
         title = hasCh
-          ? "바로 사용 가능! (콘솔 핸드오프 모드)"
-          : "지금 할 일: 메시지를 보낼 Slack 채널 ID 지정";
+          ? tx("메시지를 보낼 수 있습니다", "Messages can be sent")
+          : tx("메시지를 보낼 Slack 채널을 정하세요", "Choose the Slack channel for messages");
         badgeTone = hasCh ? "live" : "sre";
-        badgeText = hasCh ? "준비 완료" : "채널 지정 필요";
-        copyLabel = "채널 설정 1줄 복사";
+        badgeText = hasCh ? tx("준비됨", "Ready") : tx("채널 필요", "Channel needed");
+        copyLabel = tx("채널 환경 변수 복사", "Copy the channel variable");
         copySnippet = `FDAI_SLACK_APPROVAL_CHANNEL_ID="${sl.channel_id || "C0XXXXXXXXX"}"`;
         steps = hasCh
           ? [
-              `추가 토큰 없이 지금 바로 채널(${sl.channel_id})로 메시지를 보낼 수 있습니다.`,
-              "승인은 콘솔의 승인 화면에서 합니다."
+              tx(`채널 ${sl.channel_id}로 메시지를 보냅니다. 이 방식은 Slack에서 온 답을 받지 않습니다.`, `Messages go to channel ${sl.channel_id}. This way does not receive replies from Slack.`),
+              tx("승인은 콘솔의 승인 화면에서 합니다.", "Approvals are given on the approval screen of the console.")
             ]
           : [
-              "1. Slack에서 알림을 받을 채널 이름 클릭 → 맨 아래 채널 ID(C0...)를 복사하세요.",
-              "2. 아래 '기본 승인·채팅 채널 ID' 입력창에 넣고 [방식 · 앱 ID · 채널 저장]을 누르세요."
+              tx("1. Slack에서 채널 이름을 누르고 맨 아래의 채널 ID(C0…)를 복사하세요.", "1. In Slack, click the channel name and copy the channel ID (C0…) at the bottom."),
+              tx("2. 아래 '세부 설정'의 채널 ID 칸에 넣고 '수신 방식과 ID 저장'을 누르세요.", "2. Put it in the channel ID field under 'Detailed settings' below and press 'Save the way and the IDs'.")
             ];
       } else if (!hasSign || !hasMap) {
-        title = "지금 할 일 (2/3): 본인 확인 설정";
+        title = tx("Slack 계정이 누구인지 확인할 수 있게 하세요", "Let FDAI check who a Slack account belongs to");
         badgeTone = "sre";
-        badgeText = "본인 확인 보완";
+        badgeText = tx("본인 확인 필요", "Identity check needed");
         const missingLines = [];
         if (!hasSign) missingLines.push('FDAI_SLACK_SIGNING_SECRET="<Basic Information의 Signing Secret>"');
         if (!hasMap) missingLines.push('FDAI_SLACK_PRINCIPAL_MAP_JSON=\'{"U0XXXXXXXXX":"<Entra OID 또는 Owner ID>"}\'');
         copySnippet = missingLines.join("\n");
-        copyLabel = `누락된 설정 ${missingLines.length}줄 복사`;
+        copyLabel = tx(`빠진 환경 변수 ${missingLines.length}줄 복사`, `Copy ${missingLines.length} missing variables`);
         steps = [
           !hasSign
-            ? "1. [App-Level Token 생성·복사 (Basic Information) ↗]에서 Signing Secret을 복사해 아래 보조 입력란에 붙여넣으세요."
-            : "1. 서명키는 이미 준비되었습니다.",
+            ? tx("1. Slack의 Basic Information에서 Signing Secret을 복사해 2단계의 선택 입력란에 붙여넣으세요.", "1. Copy the Signing Secret from Basic Information in Slack and paste it in the optional field of step 2.")
+            : tx("1. 서명 확인 키는 이미 있습니다.", "1. The signing secret is already there."),
           !hasMap
-            ? "2. Slack 내 프로필 → More → Copy member ID(U0...)를 확인해 승인자 매핑에 등록하세요."
-            : "2. 승인자 매핑은 이미 준비되었습니다."
+            ? tx("2. 3단계의 '내 계정 연결'에 Slack 이메일을 넣으세요.", "2. Enter your Slack email under 'Link my account' in step 3.")
+            : tx("2. 계정 연결은 이미 되어 있습니다.", "2. The account is already linked.")
         ];
       } else if (mode === "socket_mode" && !hasAppTok) {
-        title = "거의 완료! 마지막 1단계: xapp- 토큰 복사 후 아래 입력란에 바로 붙여넣으세요";
+        title = tx("마지막으로 앱 토큰을 붙여넣으세요", "Last step: paste the app token");
         badgeTone = "sre";
-        badgeText = "마지막 1단계";
-        copyLabel = "환경변수 1줄 복사";
+        badgeText = tx("앱 토큰 필요", "App token needed");
+        copyLabel = tx("앱 토큰 환경 변수 복사", "Copy the app token variable");
         copySnippet = 'FDAI_SLACK_APP_TOKEN="xapp-<여기에-발급받은-토큰-붙여넣기>"';
         steps = [
-          "1. [Socket Mode 설정 열기 ↗]에서 Socket Mode가 켜져 있는지 확인하세요.",
-          "2. [App-Level Token 생성·복사 (Basic Information) ↗] → App-Level Tokens에서 이미 connections:write 토큰이 있다면 이름을 클릭해 xapp-... 값만 복사하세요 (없으면 새로 생성).",
-          "3. 복사한 xapp-... 값을 바로 아래 '토큰 직접 붙여넣기' 입력란에 넣고 [토큰 저장 · 즉시 적용]을 누르면 끝납니다."
+          tx("1. Slack의 Socket Mode 설정이 켜져 있는지 확인하세요.", "1. Check that Socket Mode is on in Slack."),
+          tx("2. Slack의 Basic Information에서 App-Level Tokens를 열고, connections:write 권한이 있는 xapp- 토큰을 복사하세요. 없으면 새로 만드세요.", "2. In Basic Information of Slack, open App-Level Tokens and copy the xapp- token that has connections:write. Create one if there is none."),
+          tx("3. 2단계의 앱 토큰 칸에 넣고 '토큰 저장'을 누르세요.", "3. Put it in the app token field of step 2 and press 'Save the tokens'.")
         ];
       } else if (mode === "https_events" && !hasHttps) {
-        title = "로컬 HTTP 환경에서는 '로컬 PC · 사설망 (Socket Mode)' 방식을 권장합니다";
+        title = tx("지금 수신 방식으로는 Slack의 답을 받을 수 없습니다", "FDAI cannot receive replies from Slack this way");
         badgeTone = "sre";
-        badgeText = "수신 방식 변경 권장";
-        copyLabel = "Socket Mode 1줄 복사";
+        badgeText = tx("수신 방식 변경 필요", "Change the way");
+        copyLabel = tx("앱 토큰 환경 변수 복사", "Copy the app token variable");
         copySnippet = 'FDAI_SLACK_APP_TOKEN="xapp-<여기에-발급받은-토큰-붙여넣기>"';
         steps = [
-          "현재 주소가 로컬 HTTP(127.0.0.1)여서 Slack이 외부에서 직접 콜백을 보낼 수 없습니다.",
-          "아래 '어디서 사용하나요?'에서 [로컬 PC · 사설망 (Socket Mode)] 또는 [콘솔 핸드오프]를 선택해 저장하세요."
+          tx("이 콘솔 주소는 HTTPS가 아니어서 Slack이 접속할 수 없습니다.", "This console does not run on HTTPS, so Slack cannot reach it."),
+          tx("아래 '세부 설정'에서 수신 방식을 '이 컴퓨터나 사설망'으로 바꾸고 저장하세요.", "Under 'Detailed settings' below, change the way to 'This computer or a private network' and save.")
         ];
       } else if (hasAppMismatch || hasScopeGap) {
         const problemBits = [];
-        if (hasAppMismatch) problemBits.push(`앱 ID 불일치(${sl.xapp_embedded_app_id || "?"} ≠ ${sl.app_id || "?"})`);
-        if (hasScopeGap) problemBits.push(`필수 권한 누락(${missingReqScopes.join(", ")})`);
-        title = `조치 필요: ${problemBits.join(" · ")}`;
+        if (hasAppMismatch) problemBits.push(tx(`두 토큰이 서로 다른 앱의 것입니다 (${sl.xapp_embedded_app_id || "?"}, ${sl.app_id || "?"})`, `the two tokens belong to different apps (${sl.xapp_embedded_app_id || "?"}, ${sl.app_id || "?"})`));
+        if (hasScopeGap) problemBits.push(tx(`Slack 앱에 권한이 빠져 있습니다 (${missingReqScopes.join(", ")})`, `the Slack app lacks permissions (${missingReqScopes.join(", ")})`));
+        title = tx(`고칠 것이 있습니다: ${problemBits.join(", ")}`, `Something to fix: ${problemBits.join(", ")}`);
         badgeTone = "sre";
-        badgeText = "권한·앱 점검 필요";
-        copyLabel = "현재 설정 템플릿 복사";
+        badgeText = tx("권한 확인 필요", "Check the permissions");
+        copyLabel = tx("환경 변수 복사", "Copy the environment variables");
         steps = [
-          "1. [1. Slack 앱 생성 열기] 클릭 → Create → 좌측 Install App → Install to Workspace → 채널 선택 → Allow 순서로 설치하세요.",
-          "2. [2. 토큰 붙여넣기 열기]에 설치 후 OAuth & Permissions에서 복사한 xoxb-와 Basic Information의 xapp- 토큰 2개를 붙여넣고 저장하세요 (자동 재연결)."
+          tx("1. 'Slack 앱 만들기'를 눌러 Create를 고르고, Install App에서 Install to Workspace를 눌러 채널을 허용하세요.", "1. Press 'Create a Slack app', choose Create, then Install App and Install to Workspace, and allow a channel."),
+          tx("2. 새 앱의 봇 토큰(xoxb-)과 앱 토큰(xapp-)을 2단계에 붙여넣고 저장하세요. 연결은 자동으로 다시 됩니다.", "2. Paste the bot token (xoxb-) and the app token (xapp-) of the new app in step 2 and save. FDAI connects again by itself.")
         ];
       } else if (liveState === "operator_offline") {
-        title = "Slack 토큰 설정은 완료되었으나 operator-service가 실행 중이 아닙니다";
+        title = tx("설정은 끝났지만 FDAI 운영 서비스가 꺼져 있습니다", "The setup is done, but the FDAI operator service is off");
         badgeTone = "sre";
-        badgeText = "operator-service 미기동";
-        copyLabel = "현재 설정 템플릿 복사";
+        badgeText = tx("운영 서비스 꺼짐", "Operator service off");
+        copyLabel = tx("환경 변수 복사", "Copy the environment variables");
         steps = [
-          "1. Slack 토큰·서명키·채널 설정은 모두 준비되었지만, 실시간 Socket Mode를 유지하는 operator-service가 현재 꺼져 있어 Slack에서 봇이 응답하지 않습니다.",
-          "2. 터미널에서 make rust-fullstack-up(또는 operator-service 기동)을 실행한 뒤 [경계 점검]을 누르면 자동 연결 상태가 확인됩니다."
+          tx("1. 운영 서비스가 꺼져 있는 동안 Slack의 봇은 답하지 않습니다.", "1. While the operator service is off, the bot does not answer in Slack."),
+          tx("2. operator-service를 켜고 '연결 확인'을 누르세요. 개발용 컴퓨터에서는 make rust-fullstack-up으로 켭니다.", "2. Start operator-service and press 'Check the connection'. On a development computer, make rust-fullstack-up starts it.")
         ];
       } else if (liveState === "socket_disconnected") {
-        title = "operator-service는 실행 중이나 Slack Socket Mode 연결이 대기 상태입니다";
+        title = tx("Slack의 연결을 기다리고 있습니다", "Waiting for the connection to Slack");
         badgeTone = "sre";
-        badgeText = "Socket Mode 대기";
-        copyLabel = "현재 설정 템플릿 복사";
+        badgeText = tx("연결 대기", "Waiting");
+        copyLabel = tx("환경 변수 복사", "Copy the environment variables");
         steps = [
-          "1. Slack 앱 설정(Socket Mode)에서 Socket Mode가 켜져 있고 xapp- 토큰에 connections:write 권한이 있는지 확인하세요.",
-          "2. 잠시 후 [경계 점검]을 다시 눌러 실시간 연결(Socket Mode) 상태를 확인하세요."
+          tx("1. Slack에서 Socket Mode가 켜져 있고 앱 토큰에 connections:write 권한이 있는지 확인하세요.", "1. In Slack, check that Socket Mode is on and that the app token has connections:write."),
+          tx("2. 잠시 뒤 '연결 확인'을 다시 누르세요.", "2. Press 'Check the connection' again in a moment.")
         ];
       } else {
         title = liveState === "connected"
-          ? "Slack 실시간 연결 완료! 바로 대화할 수 있습니다"
-          : "모든 설정 완료! Slack에서 바로 대화할 수 있습니다";
+          ? tx("Slack에서 바로 질문할 수 있습니다", "You can ask questions in Slack now")
+          : tx("설정이 끝났습니다", "The setup is done");
         badgeTone = "live";
-        badgeText = liveState === "connected" ? "실시간 연결됨" : "양방향 준비 완료";
-        copyLabel = "현재 설정 템플릿 복사";
+        badgeText = liveState === "connected" ? tx("연결됨", "Connected") : tx("준비됨", "Ready");
+        copyLabel = tx("환경 변수 복사", "Copy the environment variables");
         steps = [
-          `1. Slack 채널(${chLabel})에서 @봇이름 <질문> 또는 봇 DM으로 운영 상태를 바로 물어보세요.`,
-          "2. 운영 경보와 요약 알림(A2·A4)도 같은 봇이 보냅니다. 승인은 콘솔에서 합니다. Slack의 승인 버튼은 기록되지 않습니다."
+          tx(`채널 ${chLabel}에서 @봇이름과 함께 질문하거나, 봇에게 직접 메시지를 보내세요.`, `In ${chLabel}, ask with @botname, or send the bot a direct message.`),
+          tx("운영 알림도 같은 봇이 보냅니다. 승인은 콘솔에서 합니다.", "The same bot sends the operations alerts. Approvals are given in the console.")
         ];
       }
 
@@ -907,7 +888,7 @@
       if (badgeEl) setBadgeElement(badgeEl, badgeTone, badgeText);
       const stepNodes = steps.map(mkStep);
       if (hasCh && !sl.channel_name && String(sl.channel_lookup_status || "") === "missing_scope") {
-        stepNodes.push(mkStep("참고: 채널 이름(#이름)을 자동 표시하려면 Slack 앱 OAuth & Permissions에 channels:read / groups:read 권한을 추가하세요."));
+        stepNodes.push(mkStep(tx("채널 이름을 보려면 Slack 앱에 channels:read, groups:read 권한을 더하세요.", "To show the channel name, add channels:read and groups:read to the Slack app.")));
       }
       listEl.replaceChildren(...stepNodes);
 
@@ -917,7 +898,7 @@
           openChBtn.hidden = false;
           openChBtn.setAttribute("href", chHref);
           const cname = sl?.channel_name ? String(sl.channel_name).trim().replace(/^#+/, "") : "";
-          openChBtn.textContent = cname ? `#${cname} 채널 열기` : `Slack 채널 열기 (${sl.channel_id})`;
+          openChBtn.textContent = cname ? tx(`#${cname} 채널 열기`, `Open #${cname}`) : tx(`Slack 채널 열기 (${sl.channel_id})`, `Open the Slack channel (${sl.channel_id})`);
         } else {
           openChBtn.hidden = true;
         }
@@ -966,7 +947,7 @@
 
     function formatTeamsMissingRequirements(missing) {
       const labels = {
-        webhook_url: "Workflows 웹훅 URL"
+        webhook_url: tx("웹훅 주소", "the webhook address")
       };
       return (Array.isArray(missing) ? missing : [])
         .map((k) => labels[String(k)] || String(k))
@@ -1011,19 +992,19 @@
       const sendTestBtn = document.getElementById("slA1TeamsSendTestBtn");
       const summaryTestBtn = document.getElementById("slA1TeamsSummaryTestBtn");
       const missingLabels = formatTeamsMissingRequirements(tm.missing_requirements);
-      const missingSuffix = missingLabels.length > 0 ? ` (부족 항목: ${missingLabels.join(", ")})` : "";
+      const missingSuffix = missingLabels.length > 0 ? tx(` 아직 없는 것: ${missingLabels.join(", ")}`, ` Still missing: ${missingLabels.join(", ")}`) : "";
       if (step3Desc) {
         if (canSendTestCard) {
-          step3Desc.textContent = "아래 [테스트 카드 보내기]를 눌러 연결된 Teams 채널에 Adaptive Card가 도착하는지 확인하세요.";
+          step3Desc.textContent = tx("'테스트 카드 보내기'를 누르고 Teams 채널에 카드가 왔는지 보세요.", "Press 'Send a test card' and check that a card arrives in the Teams channel.");
         } else {
-          step3Desc.textContent = `2단계에서 Teams Workflows 웹훅 URL을 먼저 저장하면 [테스트 카드 보내기]로 Adaptive Card 도착을 확인할 수 있습니다.${missingSuffix}`;
+          step3Desc.textContent = tx(`먼저 2단계에서 웹훅 주소를 저장하세요.${missingSuffix}`, `First save the webhook address in step 2.${missingSuffix}`);
         }
       }
       if (sendTestBtn) {
         sendTestBtn.disabled = !canSendTestCard;
         sendTestBtn.title = canSendTestCard
           ? ""
-          : "2단계에서 Teams Workflows 웹훅 URL을 먼저 저장하세요.";
+          : tx("먼저 2단계에서 웹훅 주소를 저장하세요.", "First save the webhook address in step 2.");
       }
       if (summaryTestBtn) {
         summaryTestBtn.disabled = !canSendTestCard;
@@ -1039,12 +1020,12 @@
         const meta = document.getElementById("slA1TeamsSummaryMeta");
         const targetEl = document.getElementById("slA1TeamsSummaryTarget");
         if (hl) {
-          hl.textContent = "Microsoft Teams Workflows 채널 연결됨";
+          hl.textContent = tx("Teams 채널이 설정되어 있습니다", "The Teams channel is set up");
         }
         if (meta) {
           meta.textContent = activeProv === "teams"
-            ? "현재 기본 협업 채널로 활성화되어 있습니다."
-            : "연결 준비 완료 · 현재 기본 채널은 Slack입니다 (아래 버튼으로 즉시 전환 가능).";
+            ? tx("운영 알림을 이 채널로 먼저 보냅니다.", "Operations alerts go to this channel first.")
+            : tx("지금 기본 채널은 Slack입니다. Teams로 바꿀 수 있습니다.", "Slack is the main channel now. You can switch to Teams.");
         }
         if (targetEl) {
           const chName = tm.channel_name ? `#${String(tm.channel_name).replace(/^#+/, "")}` : "";
@@ -1058,10 +1039,10 @@
             a.target = "_blank";
             a.rel = "noopener noreferrer";
             a.setAttribute("data-action-surface", "external");
-            a.textContent = `${chName || "Teams 채널 열기"} ↗`;
+            a.textContent = tx(`${chName || "Teams 채널 열기"} ↗`, `${chName || "Open the Teams channel"} ↗`);
             targetEl.replaceChildren(a);
           } else {
-            targetEl.textContent = chName || tm.webhook_url_masked || "구성 완료";
+            targetEl.textContent = chName || tm.webhook_url_masked || tx("설정됨", "Set up");
           }
         }
         if (activateSummaryBtn) activateSummaryBtn.hidden = activeProv === "teams";
@@ -1079,11 +1060,11 @@
       const a1Badge = document.getElementById("slA1StateBadge");
       if (a1Badge && activeProv === "teams") {
         if (isReady) {
-          setBadgeElement(a1Badge, "live", "Teams 채널 연결됨");
+          setBadgeElement(a1Badge, "live", tx("Teams 사용 중", "Teams in use"));
         } else if (tm.channel_id) {
-          setBadgeElement(a1Badge, "sre", "Teams 설정 진행 중");
+          setBadgeElement(a1Badge, "sre", tx("Teams 설정 중", "Teams setup not finished"));
         } else {
-          setBadgeElement(a1Badge, "neutral", "Teams 미구성");
+          setBadgeElement(a1Badge, "neutral", tx("연결 안 함", "Not connected"));
         }
       }
     }
@@ -1118,11 +1099,11 @@
       });
       preview.hidden = false;
       if (!res.ok || !res.data?.ok) {
-        preview.textContent = "유효한 Teams 채널 링크(https://teams.microsoft.com/l/channel/...)가 아닙니다.";
+        preview.textContent = tx("Teams 채널 링크가 아닙니다. https://teams.microsoft.com/l/channel/로 시작해야 합니다.", "This is not a Teams channel link. It starts with https://teams.microsoft.com/l/channel/.");
         return;
       }
       const ch = res.data.channel_name ? `#${res.data.channel_name}` : res.data.channel_id;
-      preview.textContent = `✓ 자동 인식 완료: 채널 ${ch}${res.data.team_id ? ` · Team ID 확인됨` : ""}${res.data.tenant_id ? ` · Tenant ID 확인됨` : ""}`;
+      preview.textContent = tx(`채널 ${ch}을 찾았습니다.${res.data.team_id && res.data.tenant_id ? "" : " 팀이나 테넌트 정보는 링크에 없습니다."}`, `Found channel ${ch}.${res.data.team_id && res.data.tenant_id ? "" : " The link has no team or tenant."}`);
     });
 
     const teamsSaveBtn = document.getElementById("slA1TeamsSaveConfigBtn");
@@ -1133,7 +1114,7 @@
       const wh = (whIn?.value || "").trim();
       const link = (linkIn?.value || "").trim();
       if (!wh && !link) {
-        if (fb) fb.textContent = "저장할 Workflows 웹훅 URL이나 채널 링크를 입력하세요.";
+        if (fb) fb.textContent = tx("저장할 웹훅 주소나 채널 링크를 입력하세요.", "Enter a webhook address or a channel link to save.");
         return;
       }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/teams-config", "POST", {
@@ -1141,9 +1122,9 @@
         channel_link: link || undefined
       });
       if (!res.ok) {
-        const msg = res.data?.message || "Teams 설정 검증에 실패했습니다.";
-        if (fb) fb.textContent = `저장 실패: ${msg}`;
-        toast(`Teams 저장 실패: ${msg}`);
+        const msg = res.data?.message || tx("입력한 값을 확인하세요.", "Check what you entered.");
+        if (fb) fb.textContent = tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`);
+        toast(tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`));
         return;
       }
       if (whIn) whIn.value = "";
@@ -1157,10 +1138,10 @@
       setTeamsWizardStep(readyForStep3 ? 3 : 2, true);
       if (fb) {
         fb.textContent = readyForStep3
-          ? "Teams 연결 설정이 안전하게 저장되었습니다. 3단계에서 테스트 및 기본 채널 활성화를 진행하세요."
-          : "채널 정보만 저장했습니다. 경보를 보내려면 2단계의 Workflows 웹훅 URL도 입력해 주세요.";
+          ? tx("저장했습니다. 3단계에서 테스트 카드를 보내 보세요.", "Saved. Send a test card in step 3.")
+          : tx("채널 링크만 저장했습니다. 알림을 보내려면 웹훅 주소도 필요합니다.", "Only the channel link is saved. Alerts also need the webhook address.");
       }
-      toast("Teams 연결 설정 저장 완료");
+      toast(tx("Teams 연결을 저장했습니다.", "The Teams connection is saved."));
     }));
 
     const runTeamsTestSend = async () => {
@@ -1169,19 +1150,19 @@
       if (!res.ok || !res.data?.ok) {
         const errCode = String(res.data?.error_code || res.data?.error || "");
         const httpSt = res.data?.http_status ? ` (HTTP ${res.data.http_status})` : "";
-        let msg = res.data?.message || errCode || "Teams 웹훅 URL을 먼저 저장하세요.";
+        let msg = res.data?.message || errCode || tx("먼저 웹훅 주소를 저장하세요.", "First save the webhook address.");
         if (errCode === "teams_webhook_not_configured") {
-          msg = "2단계에서 유효한 Teams Workflows 웹훅 URL을 먼저 저장하세요.";
+          msg = tx("먼저 2단계에서 웹훅 주소를 저장하세요.", "First save the webhook address in step 2.");
         } else if (errCode === "WorkflowTriggerIsNotEnabled") {
-          msg = `Teams Power Automate 워크플로우 트리거가 일시 중지(Suspended) 상태입니다${httpSt}. Power Automate에서 워크플로우를 다시 켜거나 새 Teams Workflows 웹훅 URL을 발급해 저장하세요.`;
+          msg = tx(`Teams 워크플로가 꺼져 있습니다${httpSt}. Teams의 Workflows에서 다시 켜거나, 새 웹훅 주소를 만들어 저장하세요.`, `The Teams workflow is turned off${httpSt}. Turn it on in Workflows of Teams, or create a new webhook address and save it.`);
         }
-        if (fb) fb.textContent = `테스트 발송 실패: ${msg}`;
-        toast(`Teams 테스트 실패: ${msg}`);
+        if (fb) fb.textContent = tx(`테스트 카드를 보내지 못했습니다: ${msg}`, `The test card was not sent: ${msg}`);
+        toast(tx(`테스트 카드를 보내지 못했습니다: ${msg}`, `The test card was not sent: ${msg}`));
         if (typeof refreshDeliveryHistory === "function") refreshDeliveryHistory();
         return;
       }
-      if (fb) fb.textContent = "✓ Teams 채널로 Adaptive Card 테스트 메시지를 발송했습니다.";
-      toast("Teams 테스트 카드 발송 완료");
+      if (fb) fb.textContent = tx("테스트 카드를 보냈습니다. Teams 채널에서 확인하세요.", "The test card is sent. Check the Teams channel.");
+      toast(tx("테스트 카드를 보냈습니다.", "The test card is sent."));
       if (typeof refreshDeliveryHistory === "function") refreshDeliveryHistory();
     };
     const teamsTestSendBtn = document.getElementById("slA1TeamsSendTestBtn");
@@ -1194,7 +1175,7 @@
         activate_provider: true
       });
       if (!res.ok) {
-        toast(`Teams 전환 실패 (${res.status || "연결 오류"})`);
+        toast(tx(`Teams로 바꾸지 못했습니다 (${res.status || "연결 오류"})`, `Could not switch to Teams (${res.status || "connection error"})`));
         return;
       }
       teamsWizardExpandedByUser = false;
@@ -1204,7 +1185,7 @@
       } else {
         setA1ProviderTab("teams", true);
       }
-      toast("Microsoft Teams가 기본 협업 채널로 활성화되었습니다.");
+      toast(tx("이제 Teams가 기본 채널입니다.", "Teams is the main channel now."));
     };
     const teamsActBtn = document.getElementById("slA1TeamsActivateBtn");
     teamsActBtn?.addEventListener("click", () => runWithSubmitLock(teamsActBtn, activateTeamsProvider));
@@ -1225,14 +1206,15 @@
       } else if (a1ProviderTabChosenByUser) {
         setA1ProviderTab(activeA1ProviderTab, false);
       } else {
-        setA1ProviderTab("teams", false);
+        // Open with the channel that is in use.
+        setA1ProviderTab(activeProv, false);
       }
 
       const setTxt = (id, t) => { const e = document.getElementById(id); if (e) e.textContent = t; };
-      setTxt("slA1SlackBotState", sl.bot_token_configured ? (sl.bot_token_masked ? `✓ 감지됨 (${sl.bot_token_masked})` : "✓ 감지됨") : "미설정");
-      setTxt("slA1SlackSignState", sl.signing_secret_configured ? "✓ 감지됨" : "미설정");
-      setTxt("slA1SlackMapState", sl.principal_map_configured ? `✓ 감지됨 (${sl.principal_map_count || 1}명)` : "미설정");
-      setTxt("slA1SlackAppTokState", sl.app_token_configured ? (sl.app_token_masked ? `✓ 감지됨 (${sl.app_token_masked})` : "✓ 감지됨") : "미설정 (1단계 남음)");
+      setTxt("slA1SlackBotState", sl.bot_token_configured ? (sl.bot_token_masked ? tx(`저장됨 (${sl.bot_token_masked})`, `Saved (${sl.bot_token_masked})`) : tx("저장됨", "Saved")) : tx("없음", "None"));
+      setTxt("slA1SlackSignState", sl.signing_secret_configured ? tx("저장됨", "Saved") : tx("없음", "None"));
+      setTxt("slA1SlackMapState", sl.principal_map_configured ? tx(`${sl.principal_map_count || 1}명 연결됨`, `${sl.principal_map_count || 1} linked`) : tx("없음", "None"));
+      setTxt("slA1SlackAppTokState", sl.app_token_configured ? (sl.app_token_masked ? tx(`저장됨 (${sl.app_token_masked})`, `Saved (${sl.app_token_masked})`) : tx("저장됨", "Saved")) : tx("아직 없음", "Missing"));
       setTxt("slA1SlackGatewayState", formatSlackGatewayState(sl));
       renderSlackChannelDisplay(document.getElementById("slA1SlackChannelState"), sl);
 
@@ -1254,23 +1236,23 @@
       const a1Badge = document.getElementById("slA1StateBadge");
       if (a1Badge && activeProv === "slack") {
         if (hasConfigGap) {
-          setBadgeElement(a1Badge, "sre", "권한·앱 점검 필요");
+          setBadgeElement(a1Badge, "sre", tx("권한 확인 필요", "Check the permissions"));
         } else if (sl.a1_approval_ready && sl.a3_chat_ready) {
           if (liveState === "connected") {
-            setBadgeElement(a1Badge, "live", "Slack 실시간 연결됨");
+            setBadgeElement(a1Badge, "live", tx("Slack 사용 중", "Slack in use"));
           } else if (liveState === "operator_offline") {
-            setBadgeElement(a1Badge, "sre", "설정 완료 · operator-service 미기동");
+            setBadgeElement(a1Badge, "sre", tx("운영 서비스 꺼짐", "Operator service off"));
           } else if (liveState === "socket_disconnected") {
-            setBadgeElement(a1Badge, "sre", "Socket Mode 연결 대기");
+            setBadgeElement(a1Badge, "sre", tx("연결 대기", "Waiting"));
           } else {
-            setBadgeElement(a1Badge, "live", "Slack 대화 준비 완료");
+            setBadgeElement(a1Badge, "live", tx("Slack 사용 중", "Slack in use"));
           }
         } else if (sl.a1_approval_ready) {
-          setBadgeElement(a1Badge, "sre", "마지막 1단계 · xapp 토큰 대기");
+          setBadgeElement(a1Badge, "sre", tx("앱 토큰 필요", "App token needed"));
         } else if (sl.bot_token_configured) {
-          setBadgeElement(a1Badge, "sre", "봇 연결됨 · 본인 확인 필요");
+          setBadgeElement(a1Badge, "sre", tx("본인 확인 필요", "Identity check needed"));
         } else {
-          setBadgeElement(a1Badge, "neutral", "Slack 미구성");
+          setBadgeElement(a1Badge, "neutral", tx("연결 안 함", "Not connected"));
         }
       }
       if (sl.bot_token_configured && typeof loadSlackChannelsDropdown === "function") {
@@ -1280,13 +1262,9 @@
       if (fb) {
         fb.classList.remove("sl-hint-err");
         if (liveState === "operator_offline" && sl.a1_approval_ready && sl.a3_chat_ready) {
-          fb.textContent = "토큰·채널 설정은 완료되었지만 operator-service가 꺼져 있습니다. make rust-fullstack-up 실행 후 [경계 점검]을 누르세요.";
-        } else if (liveState === "connected") {
-          fb.textContent = "Slack Socket Mode가 실시간 연결되어 대화(A3)와 운영 알림(A2·A4)을 바로 사용할 수 있습니다. 승인은 콘솔에서 합니다.";
+          fb.textContent = tx("FDAI 운영 서비스가 꺼져 있습니다. 서비스를 켜고 '연결 확인'을 누르세요.", "The FDAI operator service is off. Start it and press 'Check the connection'.");
         } else {
-          fb.textContent = sl.a1_approval_ready && sl.a3_chat_ready
-            ? "대화 준비가 완료되었습니다. 위 안내대로 Slack에서 바로 대화해 보세요."
-            : "위 안내 카드의 현재 단계만 완료하면 됩니다. 수신 방식을 바꾸면 안내도 자동으로 바뀝니다.";
+          fb.textContent = sl.a1_approval_ready && sl.a3_chat_ready ? "" : tx("수신 방식을 바꾸면 위의 안내도 바뀝니다.", "Changing the way also changes the guide above.");
         }
       }
     }
@@ -1297,9 +1275,9 @@
       const fb = document.getElementById("slSlackOauthFeedback");
       const badge = document.getElementById("slSlackOauthReadyBadge");
       if (count > 0) {
-        if (badge) setBadgeElement(badge, "live", `알림 채널 ${count}건 연결됨`);
-        if (desc) desc.textContent = `이미 단방향 알림 채널 ${count}건이 연결되어 있습니다. 추가 채널이 필요할 때만 새 앱을 만들거나 웹훅을 등록하세요.`;
-        if (fb) fb.textContent = "아래 목록에서 연결된 채널을 확인할 수 있습니다. Slack 대화는 위쪽 카드에서 설정하세요.";
+        if (badge) setBadgeElement(badge, "live", tx(`알림 웹훅 ${count}개`, `${count} alert webhooks`));
+        if (desc) desc.textContent = tx(`알림 웹훅이 이미 ${count}개 있습니다. 채널이 더 필요할 때만 만드세요.`, `There are already ${count} alert webhooks. Create one only if you need another channel.`);
+        if (fb) fb.textContent = "";
       }
     };
 
@@ -1310,14 +1288,14 @@
     document.getElementById("slA1SlackManifestCopyBtn")?.addEventListener("click", async () => {
       const yaml = latestA1Bidirectional?.slack?.manifest_yaml || "";
       if (!yaml) {
-        toast("양방향 Manifest YAML을 불러오는 중입니다. 잠시 후 다시 시도하세요.");
+        toast(tx("앱 설정 파일을 불러오는 중입니다. 잠시 뒤 다시 누르세요.", "The app settings file is loading. Try again in a moment."));
         return;
       }
       try {
         await navigator.clipboard.writeText(yaml);
-        toast("Slack 대화·알림(A3·A2) Manifest YAML을 복사했습니다.");
+        toast(tx("Slack 앱 설정 파일을 복사했습니다.", "Copied the Slack app settings file."));
       } catch (_e) {
-        toast("클립보드 복사에 실패했습니다.");
+        toast(tx("복사하지 못했습니다.", "Could not copy."));
       }
     });
 
@@ -1335,10 +1313,10 @@
       try {
         await navigator.clipboard.writeText(snippet);
         toast(customSnippet
-          ? "지금 필요한 설정 줄만 복사했습니다 (.fdai/local-channel-edge.env 맨 아래에 붙여넣으세요)."
-          : "Slack A1·A3 양방향 환경변수 템플릿을 복사했습니다 (.fdai/local-channel-edge.env 또는 Key Vault에 적용).");
+          ? tx("복사했습니다. .fdai/local-channel-edge.env 파일 끝에 붙여넣으세요.", "Copied. Paste it at the end of .fdai/local-channel-edge.env.")
+          : tx("복사했습니다. .fdai/local-channel-edge.env 파일이나 Key Vault에 넣으세요.", "Copied. Put it in .fdai/local-channel-edge.env or in Key Vault."));
       } catch (_e) {
-        toast("클립보드 복사에 실패했습니다.");
+        toast(tx("복사하지 못했습니다.", "Could not copy."));
       }
     });
 
@@ -1355,22 +1333,22 @@
         slack_app_id: appId || undefined
       });
       if (!res.ok) {
-        const msg = res.data?.message || "Slack 앱 ID(A0...) 또는 채널 ID(C0...) 형식을 확인하세요.";
+        const msg = res.data?.message || tx("앱 ID(A0…)와 채널 ID(C0…) 형식을 확인하세요.", "Check the format of the app ID (A0…) and the channel ID (C0…).");
         if (fb) {
           fb.classList.add("sl-hint-err");
-          fb.textContent = `Slack A1·A3 설정 저장 실패 (${res.status}): ${msg}`;
+          fb.textContent = tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`);
         }
-        toast(`저장 실패: ${msg}`);
+        toast(tx(`저장하지 못했습니다: ${msg}`, `Not saved: ${msg}`));
         return;
       }
       if (res.data?.a1_bidirectional) renderA1BidirectionalState(res.data.a1_bidirectional, { preferredTab: "slack" });
       if (fb) {
         fb.classList.remove("sl-hint-err");
         fb.textContent = res.data?.persisted
-          ? "Slack A1·A3 양방향 설정과 앱 직통 링크를 저장했습니다 (시크릿 미포함)."
-          : "Slack A1·A3 설정 검증 통과 (읽기 전용 보호 모드 · 직통 링크 갱신됨).";
+          ? tx("수신 방식과 ID를 저장했습니다.", "The way and the IDs are saved.")
+          : tx("형식은 맞습니다. 읽기 전용 모드라 저장하지 않았습니다.", "The format is right. Nothing was saved, because the console is read-only.");
       }
-      toast(res.data?.persisted ? "Slack A1·A3 양방향 설정 저장 완료" : "Slack A1·A3 설정 검증 통과");
+      toast(res.data?.persisted ? tx("수신 방식과 ID를 저장했습니다.", "The way and the IDs are saved.") : tx("읽기 전용 모드라 저장하지 않았습니다.", "Nothing was saved, because the console is read-only."));
     }));
 
     const a1DirectSaveBtn = document.getElementById("slA1SlackDirectSaveBtn");
@@ -1389,7 +1367,7 @@
       if (!appToken && !botToken && !signingSecret) {
         if (fb) {
           fb.classList.add("sl-hint-err");
-          fb.textContent = "저장할 xapp- 실시간 수신 토큰(또는 Bot Token / Signing Secret)을 먼저 붙여넣으세요.";
+          fb.textContent = tx("저장할 토큰을 먼저 붙여넣으세요.", "Paste a token first.");
         }
         appIn?.focus();
         return;
@@ -1403,13 +1381,13 @@
       });
       if (!res.ok) {
         const msg = res.data?.message || (res.status === 403
-          ? "쓰기 보호 모드입니다. FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1로 기동된 콘솔에서 저장할 수 있습니다."
-          : "토큰 형식(xapp- / xoxb- / Signing Secret)을 확인하세요.");
+          ? tx("이 콘솔은 읽기 전용입니다. 저장하려면 FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1로 켜야 합니다.", "This console is read-only. It saves only when started with FDAI_CONSOLE_V1_ALLOW_DB_WRITES=1.")
+          : tx("토큰 형식을 확인하세요.", "Check the format of the token."));
         if (fb) {
           fb.classList.add("sl-hint-err");
-          fb.textContent = `토큰 적용 실패 (${res.status || "연결 오류"}): ${msg}`;
+          fb.textContent = tx(`토큰을 저장하지 못했습니다: ${msg}`, `The token was not saved: ${msg}`);
         }
-        toast(`토큰 적용 실패: ${msg}`);
+        toast(tx(`토큰을 저장하지 못했습니다: ${msg}`, `The token was not saved: ${msg}`));
         return;
       }
 
@@ -1427,10 +1405,10 @@
         : (res.data?.bot_token_masked ? ` (${res.data.bot_token_masked})` : "");
       if (fb) {
         fb.classList.remove("sl-hint-err");
-        fb.textContent = `로컬 보안 파일(.fdai/local-channel-edge.env, 0600)에 저장되었습니다${maskedNote}. operator-service가 5초 내 자동 감지해 Socket Mode를 연결합니다.`;
+        fb.textContent = tx(`저장했습니다${maskedNote}. 몇 초 뒤 Slack에 연결합니다.`, `Saved${maskedNote}. FDAI connects to Slack in a few seconds.`);
       }
-      window.fdaiAnnounce?.("Slack 토큰이 로컬 보안 파일에 저장되었으며 입력란에서 즉시 삭제되었습니다.");
-      toast("Slack 토큰 저장 · 즉시 적용 완료 (입력란 평문 삭제됨)");
+      window.fdaiAnnounce?.(tx("Slack 토큰을 저장하고 입력란에서 지웠습니다.", "The Slack tokens are saved and cleared from the form."));
+      toast(tx("Slack 토큰을 저장했습니다.", "The Slack tokens are saved."));
     }));
 
     let slackChannelsLoadedForKey = "";
@@ -1448,12 +1426,12 @@
         const opt = document.createElement("option");
         opt.value = selectedChannelId || "";
         opt.textContent = missingScope
-          ? "채널 목록 권한(channels:read) 없음 · 아래 ID 직접 입력 사용"
-          : (selectedChannelId ? `현재 지정 채널: ${selectedChannelId}` : "Bot Token 저장 후 채널 목록을 불러옵니다");
+          ? tx("채널 목록을 읽을 권한이 없습니다", "No permission to read the channels")
+          : (selectedChannelId ? tx(`지금 채널: ${selectedChannelId}`, `Current channel: ${selectedChannelId}`) : tx("봇 토큰을 저장하면 채널이 나옵니다", "The channels show once the bot token is saved"));
         sel.replaceChildren(opt);
         if (fb) {
           fb.textContent = missingScope
-            ? "channels:read / groups:read 권한을 추가하고 재설치하면 드롭다운에서 채널을 바로 선택할 수 있습니다."
+            ? tx("Slack 앱에 channels:read, groups:read 권한을 더하고 다시 설치하면 여기서 고를 수 있습니다. 세부 설정에서 채널 ID를 직접 넣어도 됩니다.", "Add channels:read and groups:read to the Slack app and install it again to choose here, or enter the channel ID under 'Detailed settings'.")
             : "";
         }
         return;
@@ -1463,14 +1441,14 @@
       if (list.length === 0) {
         const emptyOpt = document.createElement("option");
         emptyOpt.value = selectedChannelId || "";
-        emptyOpt.textContent = "조회된 채널이 없습니다";
+        emptyOpt.textContent = tx("채널이 없습니다", "No channels");
         frag.appendChild(emptyOpt);
       } else {
         list.forEach((ch) => {
           const opt = document.createElement("option");
           opt.value = String(ch.id || "");
           const prefix = ch.is_private ? "🔒 #" : "#";
-          const memberTag = ch.is_member ? " · 봇 참여 중" : (ch.is_private ? " · 비공개(수동 초대)" : " · 자동 초대 가능");
+          const memberTag = ch.is_member ? tx(" (봇이 있음)", " (bot is in)") : (ch.is_private ? tx(" (비공개, 직접 초대)", " (private, invite the bot yourself)") : "");
           opt.textContent = `${prefix}${String(ch.name || ch.id)} (${ch.id})${memberTag}`;
           if (selectedChannelId && opt.value === selectedChannelId) opt.selected = true;
           frag.appendChild(opt);
@@ -1479,7 +1457,7 @@
       sel.replaceChildren(frag);
       slackChannelsLoadedForKey = cacheKey;
       if (fb) {
-        fb.textContent = `워크스페이스 채널 ${list.length}건을 불러왔습니다. 선택 후 [채널 연결 · 봇 자동 초대]를 누르세요.`;
+        fb.textContent = tx(`채널 ${list.length}개 중에서 고르고 '이 채널 연결'을 누르세요.`, `Choose one of ${list.length} channels and press 'Connect this channel'.`);
       }
     }
 
@@ -1493,7 +1471,7 @@
       const fb = document.getElementById("slA1SlackChannelSelectFeedback");
       const cid = (sel?.value || "").trim();
       if (!cid) {
-        toast("연결할 Slack 채널을 먼저 선택하세요.");
+        toast(tx("먼저 채널을 고르세요.", "Choose a channel first."));
         return;
       }
       const res = await callSettingsApi("/api/v1/settings/integrations/a1-channel/slack-channel-select", "POST", {
@@ -1501,19 +1479,19 @@
         auto_join: true
       });
       if (!res.ok) {
-        const msg = res.data?.message || "채널 저장에 실패했습니다.";
-        if (fb) fb.textContent = `채널 연결 실패: ${msg}`;
-        toast(`채널 연결 실패: ${msg}`);
+        const msg = res.data?.message || tx("채널을 저장하지 못했습니다.", "The channel was not saved.");
+        if (fb) fb.textContent = tx(`채널을 연결하지 못했습니다: ${msg}`, `The channel was not connected: ${msg}`);
+        toast(tx(`채널을 연결하지 못했습니다: ${msg}`, `The channel was not connected: ${msg}`));
         return;
       }
       if (res.data?.a1_bidirectional) renderA1BidirectionalState(res.data.a1_bidirectional, { preferredTab: "slack" });
       const joinMsg = res.data?.auto_joined
-        ? "봇이 채널에 자동 초대되었습니다."
+        ? tx("봇이 채널에 들어갔습니다.", "The bot joined the channel.")
         : (res.data?.join_status === "missing_scope"
-          ? "채널은 저장되었습니다 (자동 초대는 channels:join 권한 필요 · Slack에서 /invite @봇이름 가능)."
-          : "채널이 저장되었습니다.");
+          ? tx("채널을 저장했습니다. Slack 채널에서 /invite @봇이름으로 봇을 초대하세요.", "The channel is saved. Invite the bot with /invite @botname in the Slack channel.")
+          : tx("채널을 저장했습니다.", "The channel is saved."));
       if (fb) fb.textContent = joinMsg;
-      toast(`채널 연결 완료: ${joinMsg}`);
+      toast(tx(`${joinMsg}`, `${joinMsg}`));
       loadSlackChannelsDropdown(cid, true);
     }));
 
@@ -1523,7 +1501,7 @@
       const fb = document.getElementById("slA1SlackAutoMapFeedback");
       const email = (emailIn?.value || "").trim();
       if (!email || !email.includes("@")) {
-        if (fb) fb.textContent = "Slack 프로필에 등록된 이메일 주소를 먼저 입력하세요.";
+        if (fb) fb.textContent = tx("Slack 프로필의 이메일 주소를 입력하세요.", "Enter the email address of your Slack profile.");
         emailIn?.focus();
         return;
       }
@@ -1531,15 +1509,15 @@
         email
       });
       if (!res.ok) {
-        const msg = res.data?.message || "Slack 사용자 이메일 조회에 실패했습니다.";
-        if (fb) fb.textContent = `자동 매핑 실패: ${msg}`;
-        toast(`자동 매핑 실패: ${msg}`);
+        const msg = res.data?.message || tx("이 이메일의 Slack 계정을 찾지 못했습니다.", "No Slack account with this email was found.");
+        if (fb) fb.textContent = tx(`계정을 연결하지 못했습니다: ${msg}`, `The account was not linked: ${msg}`);
+        toast(tx(`계정을 연결하지 못했습니다: ${msg}`, `The account was not linked: ${msg}`));
         return;
       }
       if (res.data?.a1_bidirectional) renderA1BidirectionalState(res.data.a1_bidirectional, { preferredTab: "slack" });
       const uid = res.data?.slack_user_id || "";
-      if (fb) fb.textContent = `승인자 매핑 완료: Slack 계정(${uid})이 승인자 목록에 자동 등록되었습니다.`;
-      toast(`내 Slack 계정(${uid}) 자동 매핑 완료`);
+      if (fb) fb.textContent = tx(`Slack 계정 ${uid}을 내 FDAI 계정과 연결했습니다.`, `Slack account ${uid} is linked to your FDAI account.`);
+      toast(tx(`내 Slack 계정을 연결했습니다.`, `Your Slack account is linked.`));
     }));
 
     document.getElementById("slA1SlackQuickFixTokenBtn")?.addEventListener("click", () => {
@@ -1564,14 +1542,14 @@
         channel_id: latestA1Bidirectional?.slack?.channel_id || undefined
       });
       if (!res.ok || !res.data?.ok) {
-        const msg = res.data?.message || res.data?.error || "테스트 메시지 발송에 실패했습니다.";
-        toast(`Slack 테스트 발송 실패: ${msg}`);
+        const msg = res.data?.message || res.data?.error || tx("Slack이 메시지를 받지 않았습니다.", "Slack did not accept the message.");
+        toast(tx(`테스트 메시지를 보내지 못했습니다: ${msg}`, `The test message was not sent: ${msg}`));
         return;
       }
       const ch = latestA1Bidirectional?.slack?.channel_name
         ? `#${String(latestA1Bidirectional.slack.channel_name).replace(/^#+/, "")}`
-        : (res.data?.channel_id || "Slack 채널");
-      const okMsg = `${ch}에 테스트 메시지를 발송했습니다. Slack에서 도착 여부를 확인하세요.`;
+        : (res.data?.channel_id || tx("Slack 채널", "the Slack channel"));
+      const okMsg = tx(`${ch}에 테스트 메시지를 보냈습니다. Slack에서 확인하세요.`, `The test message is sent to ${ch}. Check Slack.`);
       window.fdaiAnnounce?.(okMsg);
       toast(okMsg);
     }));
@@ -1583,7 +1561,7 @@
         boundary: "a1_approval_callback"
       });
       if (!res.ok) {
-        toast(`Slack A1/A3 경계 점검 실패 (${res.status || "연결 오류"})`);
+        toast(tx(`Slack 연결을 확인하지 못했습니다 (${res.status || "연결 오류"})`, `The Slack connection could not be checked (${res.status || "connection error"})`));
         return;
       }
       if (res.data?.a1_bidirectional) renderA1BidirectionalState(res.data.a1_bidirectional, { preferredTab: "slack" });
@@ -1592,22 +1570,22 @@
       const hasMismatch = Boolean(sl.app_id_mismatch);
       if (res.data?.delivery_status === "config_mismatch" || hasMismatch || missReq.length > 0) {
         const reasons = [];
-        if (hasMismatch) reasons.push(`앱 ID 불일치(${sl.xapp_embedded_app_id || "?"} ≠ ${sl.app_id || "?"})`);
-        if (missReq.length > 0) reasons.push(`필수 권한 누락(${missReq.join(", ")})`);
-        const warnMsg = `조치 필요: ${reasons.join(" · ")} · [1. Slack 앱 생성 열기] 후 [2. 토큰 붙여넣기 열기]로 저장하세요.`;
+        if (hasMismatch) reasons.push(tx(`두 토큰이 서로 다른 앱의 것입니다 (${sl.xapp_embedded_app_id || "?"}, ${sl.app_id || "?"})`, `the two tokens belong to different apps (${sl.xapp_embedded_app_id || "?"}, ${sl.app_id || "?"})`));
+        if (missReq.length > 0) reasons.push(tx(`Slack 앱에 권한이 빠져 있습니다 (${missReq.join(", ")})`, `the Slack app lacks permissions (${missReq.join(", ")})`));
+        const warnMsg = tx(`고칠 것이 있습니다: ${reasons.join(", ")}. 새 앱의 토큰을 2단계에 저장하세요.`, `Something to fix: ${reasons.join(", ")}. Save the tokens of a new app in step 2.`);
         window.fdaiAnnounce?.(warnMsg);
         toast(warnMsg);
         return;
       }
       const gwState = String(res.data?.gateway_status?.live_connection_state || res.data?.delivery_status || "");
       const detail = gwState === "connected" || res.data?.delivery_status === "verified_boundary"
-        ? "Socket Mode 실시간 연결 및 권한 정상"
+        ? tx("실시간으로 연결되어 있고 권한도 맞습니다", "connected live, with the right permissions")
         : (gwState === "operator_offline"
-          ? "설정 유효 · operator-service 미기동"
+          ? tx("설정은 맞지만 운영 서비스가 꺼져 있습니다", "the settings are right, but the operator service is off")
           : (gwState === "socket_disconnected"
-            ? "operator-service 실행 중 · Socket Mode 연결 대기"
-            : "서명·권한 경계 확인 완료 (원격 콜백 미측정)"));
-      const msg = `Slack 협업 채널 점검 완료 (${detail})`;
+            ? tx("Slack의 연결을 기다리고 있습니다", "waiting for the connection to Slack")
+            : tx("설정은 맞습니다. 실제 연결은 확인하지 않았습니다", "the settings are right; the live connection was not checked")));
+      const msg = tx(`Slack 연결 확인: ${detail}.`, `Slack connection: ${detail}.`);
       window.fdaiAnnounce?.(msg);
       toast(msg);
     }));

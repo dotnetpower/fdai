@@ -56,18 +56,3 @@ test("the threat map counts what it does not list", () => {
     if (lang === "en") assert.doesNotMatch(JSON.stringify(map.opened), HANGUL);
   }
 });
-
-test("a rule that only Azure evaluates is never shown as active, whatever its severity", () => {
-  const src = read("templates/governance/scripts/02-rules.js");
-  const facts = read("templates/governance/scripts/02c-governance-list-facts.js");
-  const normalize = vm.runInNewContext(`${facts};${functionSource(src, "normalizeRuleActivation")};normalizeRuleActivation`, {
-    normalizeSeverityLabel: (s) => s, isMandatorySeverity: (s) => s === "높음", hMode: (m) => m,
-  });
-  const state = (rule) => {
-    const out = normalize(rule) || rule;
-    return [out.mandatoryActive, out.enabled, out.mode];
-  };
-  assert.deepEqual(state({ severity: "높음", origin: "collected", enabled: true, evaluatorAvailable: false }), [false, false, "Disabled"]);
-  assert.deepEqual(state({ severity: "높음", origin: "active", evaluatorAvailable: true }), [true, true, "Enforce"]);
-  assert.deepEqual(state({ severity: "보통", origin: "active", evaluatorAvailable: true }), [false, true, "Enforce"]);
-});

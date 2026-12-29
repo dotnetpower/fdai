@@ -17,7 +17,7 @@
 use std::fmt::Write as _;
 
 /// Structured screen/item focus context forwarded from Console UI drawers and cards to Chat API.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ChatFocusContext {
     pub source_domain: String,
     pub source_panel: String,

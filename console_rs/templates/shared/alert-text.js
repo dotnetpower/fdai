@@ -129,6 +129,14 @@
         ["Defender for Cloud 요금제 변경", "Defender for Cloud plan changed"],
         ["Azure Portal에서 현재 요금제를 확인하고, 의도하지 않은 변경이면 되돌리세요.", "Check the current plan in the Azure portal, and restore it if the change was not intended."],
       ],
+      "al-08": [
+        ["승인되지 않은 구독·리전에 AI 서비스 계정 생성·변경", "AI service account created or changed in an unapproved subscription or region"],
+        ["계획된 작업인지 확인하고, 맞으면 그 구독과 리전을 승인 목록에 추가하세요.", "Check that the work was planned. If so, add the subscription and region to the approved list."],
+      ],
+      "al-20": [
+        ["승인되지 않은 AI 모델·용량 배포", "AI model or capacity deployed without approval"],
+        ["승인된 모델과 용량인지 확인하고, 아니면 배포를 삭제하세요.", "Check that the model and the capacity are approved. If not, delete the deployment."],
+      ],
       "pq-02": [
         ["공용 IP 신규 생성", "New public IP address"],
         ["이 공용 IP가 필요한지 확인하고, 아니면 연결을 해제하고 삭제하세요.", "Check that this public IP is needed. If not, detach and delete it."],
@@ -141,6 +149,51 @@
         ["활동 로그 수집 범위 누락", "Activity log coverage gap"],
         ["읽을 수 없는 구독의 작업 영역 권한과 활동 로그 내보내기 설정을 확인하세요.", "Check workspace access and the activity log export for the subscriptions that cannot be read."],
       ],
+    };
+    /** Names of the other required checks, for alerts that recorded no operation. */
+    const OPS_MONITOR_NAME_TEXT = {
+      "al-01": ["게시 프로필 다운로드", "Publish profile download"],
+      "al-02": ["게시 자격 증명 조회", "Publishing credentials listed"],
+      "al-03": ["앱 설정 조회", "App settings listed"],
+      "al-04": ["Function 호스트 키 조회", "Function host keys listed"],
+      "al-05": ["앱 시작", "App started"],
+      "al-06": ["역할 할당 추가 또는 변경", "Role assignment added or changed"],
+      "al-07": ["VM 원격 명령 실행", "Remote command on a VM"],
+      "al-09": ["App Service 또는 배포 슬롯 생성", "App Service or deployment slot created"],
+      "al-10": ["네트워크 노출 변경", "Network exposure change"],
+      "al-11": ["VM 원격 명령 리소스 생성", "Remote command resource created on a VM"],
+      "al-12": ["최상위 권한 상승", "Elevated to the highest access"],
+      "al-13": ["사용자 지정 역할 변경", "Custom role definition change"],
+      "al-14": ["진단 설정 변경 또는 삭제", "Diagnostic setting changed or deleted"],
+      "al-15": ["정책 할당 변경 또는 삭제", "Policy assignment changed or deleted"],
+      "al-16": ["리소스 잠금 삭제", "Resource lock deletion"],
+      "al-18": ["App Service 기본 인증 켜짐", "App Service basic authentication on"],
+      "al-19": ["Azure OpenAI 키 조회 또는 재발급", "Azure OpenAI keys listed or regenerated"],
+      "al-21": ["스토리지 계정 키 조회", "Storage account keys listed"],
+      "pq-01": ["중지된 앱의 트래픽 또는 심야 급증", "Traffic on a stopped app, or a night-time spike"],
+      "ex-01": ["로그인 이상", "Unusual sign-in"],
+      "ex-02": ["MFA 없는 로그인", "Sign-in without MFA"],
+      "ex-04": ["인터넷으로 나가는 통신 이상", "Unusual traffic to the internet"],
+      "ex-05": ["고위험 작업", "High-risk operation"],
+      "ex-06": ["짧은 시간의 비용 급증", "Cost spike in a short time"],
+      "ex-07": ["앱 자격 증명 변경", "App credential changed"],
+      "ex-08": ["앱 로그인 이상", "Unusual app sign-in"],
+      "ex-09": ["Key Vault 비밀 조회 이상", "Unusual Key Vault secret access"],
+      "ex-10": ["Azure OpenAI 사용량 이상", "Unusual Azure OpenAI use"],
+      "al-22": ["디스크·스냅샷 외부 반출 링크 발급", "Disk or snapshot export link issued"],
+      "al-23": ["AKS 관리자 자격 증명 조회·원격 명령 실행", "AKS admin credential or remote container command"],
+      "al-24": ["백업 삭제·백업 보호 약화", "Backup deleted or backup protection weakened"],
+      "al-25": ["Key Vault 접근 정책 변경·삭제·영구 삭제", "Key Vault access policy change, delete, or purge"],
+      "al-26": ["관리 ID에 외부 연동 자격 증명 추가", "Federated credential added to a managed identity"],
+      "al-27": ["외부 테넌트에 구독 관리 위임", "Subscription management delegated to another tenant (Lighthouse)"],
+      "al-28": ["Automation 런북·웹훅·배포 스크립트 변경", "Automation runbook, webhook, or deployment script change"],
+      "al-29": ["데이터·메시징·레지스트리 키 조회", "Data store, messaging, or registry key lookup"],
+      "al-30": ["WAF·방화벽 정책 약화·삭제", "WAF or firewall policy weakened or deleted"],
+      "al-31": ["미승인 GPU·고비용 VM 생성", "Unapproved GPU or high-cost compute"],
+      "al-32": ["로그 저장소 삭제 또는 보존 기간 축소", "Log store deleted or its retention shortened"],
+      "ex-13": ["Entra 관리자 역할 부여", "Entra privileged directory role assigned"],
+      "ex-14": ["관리자에 의한 MFA 수단·임시 액세스 패스 등록", "MFA method or Temporary Access Pass registered by an admin"],
+      "ex-15": ["페더레이션·테넌트 간 신뢰 변경", "Domain federation or cross-tenant trust changed"],
     };
     const OPS_ALERT_NEXT_TEXT = {
       resource_health_unavailable: ["Azure Portal의 리소스 상태에서 원인을 확인하고, 직접 중지한 리소스이면 이 알림을 확인 처리하세요.", "Check the cause under Resource health in the Azure portal. If you stopped the resource, acknowledge this alert."],
@@ -188,6 +241,11 @@
         ["대상 리소스의 최근 변경과 지표를 확인하세요.", "Check the recent changes and metrics of the target resource."],
       ],
     };
+    /** Evidence texts of an incident that was opened from an alert, or null. */
+    function opsAlertEvidence(ruleId) {
+      const kind = String(ruleId || "").replace(/^fdai\.alert\./, "");
+      return Object.prototype.hasOwnProperty.call(OPS_ALERT_EVIDENCE_TEXT, kind) ? OPS_ALERT_EVIDENCE_TEXT[kind] : null;
+    }
     const OPS_ALERT_NEXT_DEFAULT = ["대상 리소스의 최근 변경과 상태를 확인하세요.", "Check the recent changes and the state of the target resource."];
     /** What the metric means, because the platform name alone does not say it. */
     const OPS_ALERT_METRIC_TEXT = {
@@ -271,7 +329,11 @@
           ["시도한 주체를 활동 로그에서 확인하고, 자동화이면 필요한 권한과 설정을 점검하세요.", "Find the caller in the activity log. If it is an automation, check its permissions and settings."]
         );
       }
-      const check = OPS_MONITOR_CHECK_TEXT[kind.replace(/^fdai\.mon\./, "")];
+      const checkId = kind.startsWith("fdai.mon.") ? kind.slice(9) : "";
+      const checkName = /^pq-02$/.test(checkId) && !/public ip/i.test(title)
+        ? (/publicNetworkAccess/i.test(title) ? ["공용 네트워크 접근 켜짐", "Public network access turned on"] : ["네트워크 노출 설정 변경", "Network exposure setting changed"])
+        : OPS_MONITOR_NAME_TEXT[checkId];
+      const check = checkName ? [checkName, ["의도한 작업인지 확인하고, 모르는 작업이면 되돌리세요.", "Check that this was intended. If you do not know it, undo it."]] : OPS_MONITOR_CHECK_TEXT[checkId];
       if (known) {
         add(["보안 분류", "Security category"], threat && threat[3] ? `${threat[3]} (${threat[4]})` : "");
         return done(
@@ -287,7 +349,9 @@
         const missing = title.match(/plans missing:\s*(.+)$/i);
         const gap = title.match(/(\d+) unreadable, (\d+) unrouted/i);
         let summary = [`${at[0]}에서 '${check[0][0]}' 항목이 감지되었습니다.`, `"${check[0][1]}" was detected on ${at[1]}.`];
-        if (/pq-02$/.test(kind)) summary = [`공용 IP가 새로 만들어졌습니다. 대상은 ${at[0]}입니다.`, `A new public IP address was created. The target is ${at[1]}.`];
+        if (/pq-02$/.test(kind) && !checkName) summary = [`공용 IP가 새로 만들어졌습니다. 대상은 ${at[0]}입니다.`, `A new public IP address was created. The target is ${at[1]}.`];
+        const sentTo = title.match(/\bdest=`([^`]+)`/);
+        if (sentTo) summary = [`${at[0]}에서 ${sentTo[1]}(으)로 나가는 통신이 감지되었습니다.`, `Traffic from ${at[1]} to ${sentTo[1]} was detected.`];
         if (/pq-03$/.test(kind)) summary = [`${at[0]}의 앱 설정이 기준과 다릅니다.`, `The app settings of ${at[1]} differ from the standard.`];
         if (many) summary = [`한 계정이 ${many[2]}분 안에 서로 다른 리소스 ${many[1]}개를 삭제했습니다.`, `One account deleted ${many[1]} different resources within ${many[2]} minutes.`];
         if (missing) {
@@ -308,6 +372,17 @@
         return done(check[0], summary, check[1]);
       }
 
+      const altered = title.match(/^Audit entry (\d+) was changed after it was written$/i);
+      if (altered) {
+        const missing = /before_it/.test(observation);
+        return done(
+          [`감사 기록 ${altered[1]}번의 무결성 확인 실패`, `Audit entry ${altered[1]} failed its integrity check`],
+          missing
+            ? ["바로 앞의 감사 기록이 없거나 저장된 뒤 바뀌었습니다.", "The audit entry before it is missing or was changed after it was stored."]
+            : ["기록의 내용이 저장할 때 남긴 확인값과 다릅니다.", "The content of the entry does not match the check value stored with it."],
+          ["누가 데이터베이스를 직접 바꿨는지 확인하고, 해당 기록을 백업과 비교하세요.", "Find out who changed the database directly, and compare the entry with a backup."]
+        );
+      }
       const metric = title.match(/^Critical (?:Azure Monitor|OTLP metric) stress on (.+)$/i);
       if (metric) {
         const label = OPS_ALERT_METRIC_TEXT[metric[1].toLowerCase()];
@@ -353,6 +428,17 @@
           [`Azure 서비스 장애: ${outage[1]}`, `Azure service outage: ${outage[1]}`],
           [`Azure가 서비스 장애를 알렸습니다: ${outage[1]}.`, `Azure reported a service outage: ${outage[1]}.`],
           OPS_ALERT_NEXT_TEXT.service_health_outage
+        );
+      }
+      const agent = kind === "agent_agent_health" ? title.match(/^Agent (.+) is (\w+)$/i) : null;
+      if (agent) {
+        const stopped = /^stopped$/i.test(agent[2]);
+        return done(
+          stopped ? [`에이전트 중지: ${agent[1]}`, `Agent stopped: ${agent[1]}`] : [`에이전트 상태 이상: ${agent[1]}`, `Agent problem: ${agent[1]}`],
+          stopped
+            ? [`${agent[1]} 에이전트의 상태 신호가 끊겨 중지로 기록되었습니다.`, `The agent ${agent[1]} sent no status signal and was recorded as stopped.`]
+            : [`${agent[1]} 에이전트의 상태가 ${agent[2]}(으)로 기록되었습니다.`, `The state of the agent ${agent[1]} was recorded as ${agent[2]}.`],
+          ["에이전트 화면에서 지금 동작 중인지 확인하고, 계속 중지 상태이면 FDAI Core를 다시 시작하세요.", "Check on the agent screen whether it runs now. If it is still stopped, restart FDAI Core."]
         );
       }
       const evidence = OPS_ALERT_EVIDENCE_TEXT[kind];

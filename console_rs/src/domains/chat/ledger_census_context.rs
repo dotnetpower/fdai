@@ -332,6 +332,7 @@ pub(super) fn operational_alert_lines(aq: &Value, dlv: &Value) -> Vec<String> {
             ));
         }
     }
+    al_lines.extend(alert_quality_lines(aq.get("measured_quality").unwrap_or(&Value::Null)));
     if let Some(brks) = dlv.get("breakers").and_then(Value::as_array) {
         for b in brks.iter().take(4) {
             let ch = b.get("channel_kind").and_then(Value::as_str).unwrap_or("");
@@ -352,6 +353,32 @@ pub(super) fn operational_alert_lines(aq: &Value, dlv: &Value) -> Vec<String> {
     }
     al_lines.push(String::from("- Cite the exact alert and channel breaker numbers above. A count is unmeasured only where it says so."));
     al_lines
+}
+
+/// How useful the recent alerts were, with the kinds that repeated most.
+fn alert_quality_lines(quality: &Value) -> Vec<String> {
+    let total = &quality["total"];
+    if total["raised"].as_i64().unwrap_or(0) == 0 {
+        return Vec::new();
+    }
+    let expected = total["expected_pct"].as_f64().map_or_else(
+        || String::from("unmeasured, because no person judged an alert"),
+        |share| format!("{share}% of {} judged", total["judged"]),
+    );
+    let mut lines = vec![format!(
+        "- Alert quality, last {} days: raised={}, the same alert again={}, ended without a person={}, open for more than a day={}, answered by a person={}, closed together without a look at each one={}, expected work={expected}",
+        quality["window_days"], total["raised"], total["repeated"], total["ended_alone"], total["open_over_a_day"], total["answered"],
+        total["closed_together"].as_i64().unwrap_or(0)
+    )];
+    let mut kinds: Vec<&Value> = quality["kinds"].as_array().into_iter().flatten().collect();
+    kinds.sort_by_key(|kind| std::cmp::Reverse(kind["repeated"].as_i64().unwrap_or(0)));
+    for kind in kinds.iter().take(3).filter(|kind| kind["repeated"].as_i64().unwrap_or(0) > 0) {
+        lines.push(format!(
+            "  - Repeats most: {} raised={}, the same alert again={}",
+            kind["category"].as_str().unwrap_or(""), kind["raised"], kind["repeated"]
+        ));
+    }
+    lines
 }
 
 /// Identifiers inside the alert evidence, so that quoting one is not taken for an invention.

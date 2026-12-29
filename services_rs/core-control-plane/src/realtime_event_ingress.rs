@@ -15,7 +15,7 @@
 
 use crate::pantheon_control_loop::incident_promotion::{defender_alert_kind, DEFENDER_SIGNAL_KIND};
 use crate::operational_alert_dispatcher::{
-    dispatch_conditional_alert, dispatch_operational_alert, resolve_conditional_alert, retire_unconditional_alert,
+    dispatch_conditional_alert, resolve_conditional_alert, retire_unconditional_alert,
     AlertSeverity, OperationalAlertEvent,
 };
 use crate::agent_runtime::{IncomingSignal, SignalSink};
@@ -36,8 +36,14 @@ use fdai_http_runtime::{
 use std::collections::{BTreeSet, VecDeque};
 use std::sync::{Arc, Mutex};
 
+/// Our own senders get a refusal above these limits, so they can split the batch. Event Grid cannot
+/// split one, so only the body size limits it.
 const MAX_INGRESS_EVENTS_PER_BATCH: usize = 256;
 const MAX_INGRESS_METRICS_PER_BATCH: usize = 512;
+/// Event Grid delivers events of up to 1 MB.
+const MAX_INGRESS_BODY_BYTES: usize = 1024 * 1024;
+const MONITOR_ALERT_FIRED: &str = "monitor_alert_fired";
+const MONITOR_ALERT_RESOLVED: &str = "monitor_alert_resolved";
 const MAX_DEDUP_RING: usize = 32_768;
 const MICROSOFT_EVENTGRID_FIRST_PARTY_APP_ID: &str = "4962773b-9cdb-44cf-a8bf-237846a00ab7";
 
@@ -123,6 +129,7 @@ fn classify_eventgrid_severity(event_type: &str, subject: &str, operation_name: 
         || subj_low.contains("/microsoft.network/networkinterfaces/")
         || subj_low.contains("/microsoft.compute/restorepointcollections/")
         || subj_low.contains("/microsoft.resources/deployments/");
+    let changed_nothing = et_low.contains("failure") || et_low.contains("cancel");
     let is_security_critical = subj_low.contains("roleassignments")
         || subj_low.contains("roledefinitions")
         || subj_low.contains("policyassignments")
@@ -152,14 +159,15 @@ fn classify_eventgrid_severity(event_type: &str, subject: &str, operation_name: 
         || op_low.contains("servicelimits")
         || op_low.contains("runcommand")
         || op_low.contains("roleassignments");
-    if et_low.contains("delete") {
+    if changed_nothing {
+        // The resource is as it was. The agents still count refused attempts.
+        if is_security_critical { "medium" } else { "low" }
+    } else if et_low.contains("delete") {
         if is_ephemeral_leaf && !is_security_critical {
             "medium"
         } else {
             "critical"
         }
-    } else if et_low.contains("failure") && is_security_critical {
-        "high"
     } else if et_low.contains("policy") || is_security_critical {
         "high"
     } else if et_low.contains("write") || et_low.contains("action") {
@@ -191,6 +199,38 @@ pub struct IngressPushEvent {
     /// Who caused the event, when the sender knows it.
     #[serde(default)]
     pub initiator: String,
+    /// The Azure operation behind a change, when the sender knows it.
+    #[serde(default)]
+    pub operation: String,
+    /// The rule that raised a monitoring alert.
+    #[serde(default)]
+    pub alert_rule: String,
+    /// Tells apart alerts that one resource can have at the same time.
+    #[serde(default)]
+    pub condition: String,
+}
+
+impl IngressPushEvent {
+    /// Without an ID of the sender, equal content counts as the same event.
+    fn ensure_event_id(&mut self, now_iso: &str) {
+        if !self.event_id.trim().is_empty() {
+            return;
+        }
+        let at = if self.occurred_at.trim().is_empty() { now_iso } else { self.occurred_at.trim() };
+        let content = [&self.source_kind, &self.event_kind, &self.resource_id, &self.severity, &self.summary]
+            .map(|part| part.trim())
+            .join("|");
+        self.event_id =
+            crate::observation_campaign_collectors::sha256_hex(format!("{content}|{at}").as_bytes());
+    }
+
+    /// `true` when a mandatory control reads this Azure change with its request and judges it, so an
+    /// alert about the operation alone would be a second one for the same act.
+    fn judged_by_control(&self) -> bool {
+        use fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation;
+        is_judged_activity_operation(&self.operation)
+            && crate::mandatory_monitoring_observer::controls_judge_subscription(&self.subscription_id)
+    }
 }
 
 fn default_severity() -> String {
@@ -276,10 +316,18 @@ impl RealtimeIngressState {
     }
 
     fn claim_event_id(&self, event_id: &str) -> bool {
-        let clean = event_id.trim();
-        if clean.is_empty() || clean.len() > 160 {
+        let trimmed = event_id.trim();
+        if trimmed.is_empty() {
             return false;
         }
+        // An Azure alert ID can be long. A short digest keeps the ring small without losing the alert.
+        let digest;
+        let clean = if trimmed.len() > 160 {
+            digest = crate::observation_campaign_collectors::sha256_hex(trimmed.as_bytes());
+            digest.as_str()
+        } else {
+            trimmed
+        };
         let Ok(mut g) = self.dedup.lock() else {
             return true;
         };
@@ -377,13 +425,35 @@ async fn handle_ingress_events(
     if let Err(resp) = require_ingress_operator(&headers).await {
         return resp.into_response();
     }
+    if let Some(refusal) = refuse_large_batch(events.len(), MAX_INGRESS_EVENTS_PER_BATCH) {
+        return refusal.into_response();
+    }
     ingest_verified_events(&st, events).await.into_response()
+}
+
+/// Tells the sender to split a batch. Reading only its first part would lose the rest unnoticed.
+fn refuse_large_batch(len: usize, max: usize) -> Option<(StatusCode, Json<Value>)> {
+    (len > max).then(|| {
+        (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            Json(json!({
+                "status": "batch_too_large",
+                "execution_authority": false,
+                "max_items": max,
+                "error": "Nothing was stored. Send the batch again in smaller parts.",
+            })),
+        )
+    })
 }
 
 async fn ingest_verified_events(
     st: &RealtimeIngressState,
-    events: Vec<IngressPushEvent>,
+    mut events: Vec<IngressPushEvent>,
 ) -> impl IntoResponse {
+    let now_iso = format_utc_rfc3339_now();
+    for ev in &mut events {
+        ev.ensure_event_id(&now_iso);
+    }
     // The signal log comes first. A sender that gets no confirmation sends the events again.
     let signals: Vec<IncomingSignal> = events
         .iter()
@@ -395,12 +465,12 @@ async fn ingest_verified_events(
             source: format!("fdai.ingress.{}", ev.source_kind),
             source_event_id: Some(ev.event_id.clone()),
             initiator: Some(ev.initiator.trim().to_string()).filter(|who| !who.is_empty()),
+            detail: None,
         })
         .collect();
     if let Err(resp) = st.store_signals(&signals).await {
         return resp.into_response();
     }
-    let now_iso = format_utc_rfc3339_now();
     let mut accepted = 0usize;
     let mut deduped = 0usize;
     let mut alerts = 0usize;
@@ -410,7 +480,7 @@ async fn ingest_verified_events(
         None => None,
     };
 
-    for ev in events.into_iter().take(MAX_INGRESS_EVENTS_PER_BATCH) {
+    for ev in events {
         if ev.resource_id.trim().is_empty() || ev.subscription_id.trim().is_empty() {
             continue;
         }
@@ -454,20 +524,35 @@ async fn ingest_verified_events(
                 }
             }
         }
+        let source = format!("realtime_ingress:{}", ev.source_kind);
+        if ev.event_kind == MONITOR_ALERT_RESOLVED {
+            // Azure says that the condition of its own alert is over.
+            if let Some(ref mut c) = pg_client {
+                resolve_conditional_alert(c, &source, MONITOR_ALERT_FIRED, &neutral_rid, &ev.condition).await;
+            }
+            continue;
+        }
+        if ev.judged_by_control() {
+            continue;
+        }
         // A weaker Defender alert matters when its resource is known to be vulnerable.
         if sev >= AlertSeverity::High
             || (ev.event_kind == DEFENDER_SIGNAL_KIND && sev >= AlertSeverity::Medium)
         {
             alerts += 1;
-            let _ = dispatch_operational_alert(
+            let _ = dispatch_conditional_alert(
                 pg_client.as_mut(),
                 OperationalAlertEvent {
-                    source: format!("realtime_ingress:{}", ev.source_kind),
+                    source,
                     alert_kind: ev.event_kind.clone(),
                     severity: sev,
                     subscription_id: ev.subscription_id.clone(),
                     resource_id: neutral_rid,
-                    title: format!("Real-time {} event: {}", ev.source_kind, ev.event_kind),
+                    title: if ev.alert_rule.trim().is_empty() {
+                        format!("Real-time {} event: {}", ev.source_kind, ev.event_kind)
+                    } else {
+                        format!("Azure Monitor alert: {}", ev.alert_rule.trim())
+                    },
                     summary: if ev.summary.trim().is_empty() {
                         format!("Received push event {} from {}", ev.event_id, ev.source_kind)
                     } else {
@@ -477,6 +562,7 @@ async fn ingest_verified_events(
                     evidence_digest: ev.event_id.clone(),
                     observed_at: ts.to_string(),
                 },
+                &ev.condition,
             )
             .await;
             if let Ok(mut g) = st.dedup.lock() {
@@ -510,9 +596,11 @@ async fn handle_ingress_otlp_metrics(
     if let Err(resp) = require_ingress_operator(&headers).await {
         return resp.into_response();
     }
+    if let Some(refusal) = refuse_large_batch(points.len(), MAX_INGRESS_METRICS_PER_BATCH) {
+        return refusal.into_response();
+    }
     let signals: Vec<IncomingSignal> = points
         .iter()
-        .take(MAX_INGRESS_METRICS_PER_BATCH)
         .filter(|pt| !pt.resource_id.trim().is_empty() && pt.value.is_finite())
         .filter(|pt| {
             crate::telemetry_concept_map::normalize_metric_stress(&pt.metric_name, pt.value) >= 0.90
@@ -537,7 +625,7 @@ async fn handle_ingress_otlp_metrics(
         None => None,
     };
 
-    for pt in points.into_iter().take(MAX_INGRESS_METRICS_PER_BATCH) {
+    for pt in points {
         if !pt.value.is_finite() || pt.resource_id.trim().is_empty() || pt.metric_name.trim().is_empty() {
             continue;
         }
@@ -640,7 +728,7 @@ pub fn build_realtime_ingress_routes(state: RealtimeIngressState) -> Router {
         .route("/api/v1/ingress/otlp-metrics", post(handle_ingress_otlp_metrics))
         .route("/api/v1/ingress/azure-eventgrid", post(handle_azure_eventgrid_push))
         .route("/api/v1/ingress/azure-monitor-alert", post(handle_azure_monitor_common_alert))
-        .layer(DefaultBodyLimit::max(256 * 1024))
+        .layer(DefaultBodyLimit::max(MAX_INGRESS_BODY_BYTES))
         .with_state(state)
 }
 
@@ -687,7 +775,7 @@ pub fn parse_azure_eventgrid_payload(body: &Value) -> (Option<String>, Vec<Ingre
         _ => Vec::new(),
     };
     let mut out = Vec::new();
-    for ev in items.into_iter().take(MAX_INGRESS_EVENTS_PER_BATCH) {
+    for ev in items {
         let etype = ev.get("eventType").and_then(Value::as_str).unwrap_or("").trim();
         if etype == "Microsoft.EventGrid.SubscriptionValidationEvent" {
             if let Some(code) = ev.pointer("/data/validationCode").and_then(Value::as_str).filter(|s| !s.trim().is_empty()) {
@@ -734,58 +822,83 @@ pub fn parse_azure_eventgrid_payload(body: &Value) -> (Option<String>, Vec<Ingre
             summary: format!("EventGrid {etype} on {subject}"),
             occurred_at: ev.get("eventTime").and_then(Value::as_str).unwrap_or("").to_string(),
             initiator: initiator_of(ev),
+            operation: op_name.to_string(),
+            alert_rule: String::new(),
+            condition: String::new(),
         });
     }
     (None, out)
 }
 
-/// Parses an official Azure Monitor Common Alert Schema webhook payload (`azureMonitorCommonAlertSchema`).
-#[must_use]
-pub fn parse_azure_monitor_common_alert_payload(body: &Value) -> Option<IngressPushEvent> {
-    let ess = body.pointer("/data/essentials")?;
-    let alert_id = ess.get("alertId").and_then(Value::as_str).unwrap_or("").trim();
-    let rule = ess.get("alertRule").and_then(Value::as_str).unwrap_or("azure-monitor-alert").trim();
-    let sev_raw = ess.get("severity").and_then(Value::as_str).unwrap_or("Sev2").trim();
-    let cond = ess.get("monitorCondition").and_then(Value::as_str).unwrap_or("Fired").trim();
-    let target = ess
-        .get("alertTargetIDs")
+/// What a fired alert and its end have in common: the rule and the dimensions that it split on.
+fn monitor_condition(body: &Value, rule: &str) -> String {
+    let mut dimensions: Vec<String> = body
+        .pointer("/data/alertContext/condition/allOf")
         .and_then(Value::as_array)
-        .and_then(|a| a.first())
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if alert_id.is_empty() || target.is_empty() {
-        return None;
-    }
-    let sub_id = target
-        .split('/')
-        .skip_while(|s| !s.eq_ignore_ascii_case("subscriptions"))
-        .nth(1)
-        .unwrap_or("scope-azure-monitor")
-        .to_string();
-    let eff_sev = if cond.eq_ignore_ascii_case("Resolved") {
-        "low"
-    } else {
-        sev_raw
+        .into_iter()
+        .flatten()
+        .filter_map(|criterion| criterion["dimensions"].as_array())
+        .flatten()
+        .filter_map(|dimension| Some(format!("{}={}", dimension["name"].as_str()?, dimension["value"].as_str()?)))
+        .collect();
+    dimensions.sort();
+    dimensions.dedup();
+    std::iter::once(rule.to_string()).chain(dimensions).collect::<Vec<_>>().join("|")
+}
+
+/// Parses an Azure Monitor Common Alert Schema payload (`azureMonitorCommonAlertSchema`) into one event for
+/// each resource that the alert names. An alert without a resource is about its subscription.
+#[must_use]
+pub fn parse_azure_monitor_common_alert_payload(body: &Value) -> Vec<IngressPushEvent> {
+    let Some(ess) = body.pointer("/data/essentials") else {
+        return Vec::new();
     };
-    Some(IngressPushEvent {
-        event_id: format!("{alert_id}:{cond}"),
-        source_kind: String::from("azure_monitor"),
-        subscription_id: sub_id,
-        resource_id: target.to_string(),
-        resource_type: ess.get("signalType").and_then(Value::as_str).unwrap_or("azure.monitor").to_string(),
-        event_kind: format!("monitor_alert_{}", cond.to_ascii_lowercase()),
-        severity: String::from(eff_sev),
-        summary: format!(
-            "[{}] {} ({}): {}",
-            cond,
-            rule,
-            sev_raw,
-            ess.get("description").and_then(Value::as_str).unwrap_or("Azure Monitor alert")
-        ),
-        occurred_at: ess.get("firedDateTime").and_then(Value::as_str).unwrap_or("").to_string(),
-        initiator: String::new(),
-    })
+    let text = |field: &str, fallback: &'static str| {
+        ess[field].as_str().map(str::trim).filter(|s| !s.is_empty()).unwrap_or(fallback).to_string()
+    };
+    let subscription_of = |id: &str| {
+        id.split('/').skip_while(|s| !s.eq_ignore_ascii_case("subscriptions")).nth(1).map(String::from)
+    };
+    let alert_id = text("alertId", "");
+    if alert_id.is_empty() {
+        return Vec::new();
+    }
+    let rule = text("alertRule", "azure-monitor-alert");
+    let severity = text("severity", "Sev2");
+    let cond = text("monitorCondition", "Fired");
+    let resolved = cond.eq_ignore_ascii_case("Resolved");
+    let mut targets: Vec<String> = Vec::new();
+    for target in ess["alertTargetIDs"].as_array().into_iter().flatten().filter_map(Value::as_str) {
+        let target = target.trim();
+        if !target.is_empty() && !targets.iter().any(|known| known.eq_ignore_ascii_case(target)) {
+            targets.push(target.to_string());
+        }
+    }
+    if targets.is_empty() {
+        targets.extend(subscription_of(&alert_id).map(|sub| format!("/subscriptions/{sub}")));
+    }
+    let condition = monitor_condition(body, &rule);
+    let summary = format!("[{cond}] {rule} ({severity}): {}", text("description", "Azure Monitor alert"));
+    let occurred_at = if resolved { text("resolvedDateTime", "") } else { text("firedDateTime", "") };
+    targets
+        .into_iter()
+        .enumerate()
+        .map(|(index, target)| IngressPushEvent {
+            event_id: if index == 0 { format!("{alert_id}:{cond}") } else { format!("{alert_id}:{cond}:{index}") },
+            source_kind: String::from("azure_monitor"),
+            subscription_id: subscription_of(&target).unwrap_or_else(|| String::from("scope-azure-monitor")),
+            resource_id: target,
+            resource_type: text("signalType", "azure.monitor"),
+            event_kind: String::from(if resolved { MONITOR_ALERT_RESOLVED } else { MONITOR_ALERT_FIRED }),
+            severity: if resolved { String::from("low") } else { severity.clone() },
+            summary: summary.clone(),
+            occurred_at: occurred_at.clone(),
+            initiator: String::new(),
+            operation: String::new(),
+            alert_rule: rule.clone(),
+            condition: condition.clone(),
+        })
+        .collect()
 }
 
 async fn handle_azure_eventgrid_push(
@@ -815,14 +928,15 @@ async fn handle_azure_monitor_common_alert(
     if let Err(resp) = require_eventgrid_webhook_auth(&headers).await {
         return resp.into_response();
     }
-    let Some(ev) = parse_azure_monitor_common_alert_payload(&body) else {
+    let events = parse_azure_monitor_common_alert_payload(&body);
+    if events.is_empty() {
         return (
             StatusCode::BAD_REQUEST,
             Json(json!({ "status": "invalid_common_alert_schema", "execution_authority": false })),
         )
             .into_response();
-    };
-    ingest_verified_events(&st, vec![ev]).await.into_response()
+    }
+    ingest_verified_events(&st, events).await.into_response()
 }
 
 #[cfg(test)]
@@ -924,10 +1038,84 @@ mod tests {
                 }
             }
         });
-        let ev = parse_azure_monitor_common_alert_payload(&payload).unwrap();
+        let ev = parse_azure_monitor_common_alert_payload(&payload).remove(0);
         assert_eq!(ev.source_kind, "azure_monitor");
         assert_eq!(ev.event_kind, "monitor_alert_fired");
         assert_eq!(AlertSeverity::parse_lossy(&ev.severity), AlertSeverity::Critical);
+    }
+
+    const VM: &str = "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/providers/Microsoft.Compute/virtualMachines/vm-push";
+
+    fn monitor_alert(id: &str, rule: &str, condition: &str, targets: Value) -> Value {
+        json!({ "schemaId": "azureMonitorCommonAlertSchema", "data": {
+            "essentials": {
+                "alertId": id, "alertRule": rule, "severity": "Sev1", "signalType": "Metric",
+                "monitorCondition": condition, "alertTargetIDs": targets, "firedDateTime": "2026-12-09T02:05:00Z"
+            },
+            "alertContext": { "condition": { "allOf": [{ "dimensions": [{ "name": "lun", "value": "0" }] }] } }
+        }})
+    }
+
+    #[test]
+    fn an_azure_monitor_alert_counts_for_every_resource_and_for_its_subscription() {
+        let two = parse_azure_monitor_common_alert_payload(&monitor_alert("a", "r", "Fired", json!([VM, "/subscriptions/s/x", VM])));
+        assert_eq!(two.len(), 2);
+        assert_ne!(two[0].event_id, two[1].event_id);
+        assert_eq!(two[0].condition, "r|lun=0");
+        let id = "/subscriptions/sub-9/providers/Microsoft.AlertsManagement/alerts/a";
+        let none = parse_azure_monitor_common_alert_payload(&monitor_alert(id, "r", "Fired", json!([])));
+        assert_eq!(none[0].resource_id, "/subscriptions/sub-9");
+        assert!(parse_azure_monitor_common_alert_payload(&json!({})).is_empty());
+    }
+
+    #[test]
+    fn no_event_is_taken_for_a_repeat_because_of_its_id() {
+        let st = RealtimeIngressState::from_env(None);
+        let long = "x".repeat(300);
+        assert!(st.claim_event_id(&format!("{long}1")) && st.claim_event_id(&format!("{long}2")));
+        assert!(!st.claim_event_id(&format!("{long}1")));
+        let unnamed = |summary: &str| {
+            let mut ev = parse_azure_monitor_common_alert_payload(&monitor_alert("a", "r", "Fired", json!([VM]))).remove(0);
+            (ev.event_id, ev.summary) = (String::new(), summary.to_string());
+            ev.ensure_event_id("now");
+            ev.event_id
+        };
+        assert_eq!(unnamed("one"), unnamed("one"));
+        assert_ne!(unnamed("one"), unnamed("two"));
+        assert!(refuse_large_batch(257, 256).is_some() && refuse_large_batch(256, 256).is_none());
+        let many: Vec<Value> = (0..600).map(|n| json!({ "id": format!("e{n}"), "subject": VM, "eventType": "x" })).collect();
+        assert_eq!(parse_azure_eventgrid_payload(&json!(many)).1.len(), 600);
+    }
+
+    #[test]
+    fn an_attempt_that_changed_nothing_is_no_alarm() {
+        let severity = |event: &str| AlertSeverity::parse_lossy(classify_eventgrid_severity(event, VM, ""));
+        assert_eq!(severity("Microsoft.Resources.ResourceDeleteSuccess"), AlertSeverity::Critical);
+        for event in ["ResourceDeleteFailure", "ResourceWriteFailure", "ResourceDeleteCancel"] {
+            assert_eq!(severity(&format!("Microsoft.Resources.{event}")), AlertSeverity::Medium, "{event}");
+        }
+    }
+
+    #[tokio::test]
+    #[ignore = "needs FDAI_VALIDATION_DATABASE_URL"]
+    async fn each_azure_rule_has_its_own_alert_and_azure_ends_it() {
+        crate::test_database::with_test_database(|db| async move {
+            let mut st = RealtimeIngressState::from_env(None);
+            st.database_url = Some(db.dsn.clone());
+            let states = || async {
+                db.query("SELECT value->>'vector', value->>'state' FROM state_kv \
+                          WHERE key LIKE 'runtime:operational-alert:%' ORDER BY 1").await
+            };
+            for (id, rule, condition) in [("p1", "CPU", "Fired"), ("p2", "Disk", "Fired")] {
+                let events = parse_azure_monitor_common_alert_payload(&monitor_alert(id, rule, condition, json!([VM])));
+                let _ = ingest_verified_events(&st, events).await;
+            }
+            assert_eq!(states().await, [["Azure Monitor alert: CPU", "open"], ["Azure Monitor alert: Disk", "open"]]);
+            let over = parse_azure_monitor_common_alert_payload(&monitor_alert("p1", "CPU", "Resolved", json!([VM])));
+            let _ = ingest_verified_events(&st, over).await;
+            assert_eq!(states().await, [["Azure Monitor alert: CPU", "resolved"], ["Azure Monitor alert: Disk", "open"]]);
+        })
+        .await;
     }
 
     #[test]
@@ -970,6 +1158,9 @@ mod tests {
             summary: String::from("Key Vault modified"),
             occurred_at: String::from("2026-12-15T10:00:00Z"),
             initiator: String::new(),
+            operation: String::new(),
+            alert_rule: String::new(),
+            condition: String::new(),
         };
         let (node_sql, link_sql) = build_ingress_change_node_sql(&ev, "scope-abc/rg/kv-1", "2026-12-15T10:00:00Z", "high");
         assert!(node_sql.contains("'Change'"));

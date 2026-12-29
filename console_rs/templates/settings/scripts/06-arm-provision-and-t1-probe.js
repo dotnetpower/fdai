@@ -10,32 +10,34 @@
   let lastT1ProbeData = null;
   let t1SortKey = "priority";
   let t1SortDir = "asc";
+  let t1ShowAll = false;
+  const T1_FOLD = 6;
 
   function formatPolicyReason(raw) {
     const r = String(raw || "").replace(/^policy:/, "");
     switch (r) {
       case "primary_slo_ok":
-        return t("1순위 고정 (기준 충족)", "Primary pinned (within SLO)");
+        return t("첫 번째 모델이 기준 안에서 응답", "First model within the limit");
       case "hysteresis_hold":
-        return t("대체 유지 (안정화 대기)", "Fallback held (stabilizing)");
+        return t("앞 모델이 안정될 때까지 유지", "Kept until the first model is stable");
       case "hysteresis_recovered":
-        return t("1순위 복귀", "Recovered to primary");
+        return t("첫 번째 모델로 복귀", "Back to the first model");
       case "http_429":
-        return t("자동 전환 (호출량 제한 429)", "Auto-switched (HTTP 429)");
+        return t("앞 모델의 호출량 초과", "Too many requests to the previous model");
       case "passive_circuit_open":
-        return t("자동 전환 (연속 오류 차단)", "Auto-switched (circuit open)");
+        return t("앞 모델의 연속 오류", "Repeated errors of the previous model");
       case "slo_breach":
-        return t("자동 전환 (응답시간 초과)", "Auto-switched (latency exceeded)");
+        return t("앞 모델의 응답이 느림", "The previous model was too slow");
       case "probe_failure":
-        return t("자동 전환 (응답 점검 실패)", "Auto-switched (probe failed)");
+        return t("앞 모델이 응답하지 않음", "The previous model did not reply");
       case "priority_fallback":
-        return t("다음 순위 대체 활성", "Next priority active");
+        return t("다음 순서 모델 사용", "Next model in order");
       case "degraded_fallback":
-        return t("임시 대체 활성", "Degraded fallback");
+        return t("임시로 사용", "Used for now");
       case "all_candidates_unavailable":
-        return t("사용 가능 모델 없음", "No candidate available");
+        return t("쓸 수 있는 모델 없음", "No model available");
       default:
-        return t("기준 우선순위 활성", "Priority active");
+        return t("정해진 순서", "Set order");
     }
   }
 
@@ -69,46 +71,11 @@
     return arr;
   }
 
-  function boundT1Reason(active, routing) {
-    if (!active.isProbePick) {
-      return t("서버 설정으로 지정됨 (속도 점검의 선택과 다름)", "Set in the server configuration (differs from the speed check's pick)");
-    }
-    return active.measured
-      ? formatPolicyReason(routing?.selection_reason)
-      : t("우선순위로 선택됨 · 속도 미측정", "Picked by priority · Speed not measured");
-  }
-
-  function syncModelsRoutingChips(payload) {
-    const chipT0 = document.getElementById("slModelsChipT0");
-    const chipT1 = document.getElementById("slModelsChipT1");
-    const chipT2 = document.getElementById("slModelsChipT2");
-    if (chipT0) {
-      chipT0.className = "cs-badge tone-live";
-      chipT0.replaceChildren(
-        Object.assign(document.createElement("span"), { className: "cs-dot" }),
-        document.createTextNode(t("T0 규칙 우선 활성", "T0 Deterministic Active"))
-      );
-    }
-    const activeT1 = window.fdaiSettingsFacts.activeT1Model(payload).deployment;
-    document.getElementById("slModelsDeploymentCopyBtn")?.setAttribute("data-copy-value", activeT1 || "");
-    if (chipT1) {
-      const sel = activeT1 || document.getElementById("slNarratorSelect")?.value || "auto";
-      chipT1.className = `cs-badge ${activeT1 ? "tone-live" : "tone-neutral"}`;
-      chipT1.replaceChildren(
-        Object.assign(document.createElement("span"), { className: "cs-dot" }),
-        document.createTextNode(sel === "auto" ? t("T1 자동 선택", "T1 Auto-Pick") : `T1 ${sel}`)
-      );
-    }
-    if (chipT2) {
-      const p1 = String(document.getElementById("slT2Primary")?.value || "").split(":")[0];
-      const p2 = String(document.getElementById("slT2Secondary")?.value || "").split(":")[0];
-      const separated = Boolean(p1 && p2 && p1 !== p2);
-      chipT2.className = `cs-badge ${separated ? "tone-human" : "tone-sec"}`;
-      chipT2.replaceChildren(
-        Object.assign(document.createElement("span"), { className: "cs-dot" }),
-        document.createTextNode(separated ? t(`T2 교차검증 (${p1} ≠ ${p2})`, `T2 Cross-Verify (${p1} ≠ ${p2})`) : t("T2 공급자 분리 필요", "T2 Provider Split Needed"))
-      );
-    }
+  // The current model, its pool and the switching rule go to the figures and the detail drawer (00f-people-panels.js).
+  function shareT1(payload) {
+    const active = window.fdaiSettingsFacts.activeT1Model(payload);
+    document.getElementById("slModelsDeploymentCopyBtn")?.setAttribute("data-copy-value", active.deployment || "");
+    window.fdaiPeoplePanels.set("t1", payload);
   }
 
   function formatTzClock(src) {
@@ -152,9 +119,13 @@
   function fmtTpm(tpm) {
     const n = Number(tpm || 0);
     if (!Number.isFinite(n) || n <= 0) return t("할당량 없음", "No quota");
-    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M TPM`;
-    return `${Math.round(n / 1000)}K TPM`;
+    if (n >= 1000000) return `${(n / 1000000).toFixed(1)}M`;
+    return `${Math.round(n / 1000)}K`;
   }
+
+  const tierText = (tier) => (tier === "T1" ? t("빠른 모델", "Fast") : tier === "T2" ? t("심층 모델", "Deep") : String(tier || "-"));
+  const JOB_TEXT = { running: ["진행 중", "running"], succeeded: ["완료", "done"], completed: ["완료", "done"], failed: ["실패", "failed"], cancelled: ["취소됨", "cancelled"], partial: ["일부 실패", "partly failed"] };
+  const jobText = (status) => (JOB_TEXT[status] ? t(...JOB_TEXT[status]) : String(status || "-"));
 
   function showToast(msg) {
     if (typeof window.fdaiToast === "function") {
@@ -254,8 +225,6 @@
     const sw = document.getElementById("slT1ProbeEnabledSwitch");
     const ivSel = document.getElementById("slT1ProbeInterval");
     const latSel = document.getElementById("slT1MaxLatencySelect");
-    const chip = document.getElementById("slT1SelectedChip");
-    const summaryEl = document.getElementById("slT1ProbeSummary");
     const tbody = document.getElementById("slT1LatencyTbody");
 
     if (cfg && sw) {
@@ -275,39 +244,6 @@
     }
 
     const active = window.fdaiSettingsFacts.activeT1Model(payload);
-    const activeP50 = active.candidate?.total_p50_ms ?? null;
-    const activeTtft = active.candidate?.ttft_p50_ms ?? null;
-    if (active.deployment) {
-      const p50Txt = activeP50 != null ? ` (${activeP50}ms)` : "";
-      const reasonLabel = boundT1Reason(active, routing);
-      setStatusChip(
-        chip,
-        active.measured ? "tone-live" : "tone-neutral",
-        t(
-          `활성: ${active.deployment}${p50Txt}`,
-          `Active: ${active.deployment}${p50Txt}`
-        )
-      );
-      if (summaryEl) {
-        const ttftTxt = activeTtft != null ? ` · TTFT p50 ${activeTtft}ms` : "";
-        summaryEl.textContent = t(
-          `현재 활성 T1 모델: ${active.deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · 배포된 후보 ${(routing?.candidates || []).length}개`,
-          `Active T1 model: ${active.deployment}${p50Txt}${ttftTxt} · ${reasonLabel} · ${(routing?.candidates || []).length} deployed candidates`
-        );
-      }
-    } else if (chip) {
-      const candCnt = Number(payload?.candidate_count || (routing?.candidates || []).length || 0);
-      setStatusChip(
-        chip,
-        routing?.selection_reason === "policy:all_candidates_unavailable" ? "tone-alert" : "tone-neutral",
-        routing?.selection_reason === "policy:all_candidates_unavailable"
-          ? t("사용 가능 모델 없음", "No model available")
-          : candCnt > 0
-            ? t(`후보 ${candCnt}개 · 측정 대기`, `${candCnt} candidates · Unmeasured`)
-            : t("자동 선택: 미측정", "Auto-pick: Unmeasured")
-      );
-    }
-
     renderT1Transitions(transitions);
 
     const rawCandidates = Array.isArray(routing?.candidates) ? routing.candidates : [];
@@ -319,73 +255,28 @@
       return `${Math.round(n)}ms`;
     };
 
-    // Update refined 3-column metric strip
-    const mActiveModel = document.getElementById("slT1MetricActiveModel");
-    const mActiveReason = document.getElementById("slT1MetricActiveReason");
-    const mLatency = document.getElementById("slT1MetricLatency");
-    const mTtft = document.getElementById("slT1MetricTtft");
-    const mPool = document.getElementById("slT1MetricPool");
-    if (mActiveModel) {
-      mActiveModel.textContent = active.deployment || t("미측정", "Unmeasured");
-    }
-    if (mActiveReason) {
-      mActiveReason.textContent = active.deployment
-        ? boundT1Reason(active, routing)
-        : t("측정 대기", "Awaiting probe");
-    }
-    if (mLatency) {
-      const selDur = activeP50 != null ? fmtDurShort(activeP50) : "-";
-      mLatency.textContent = `${selDur} / ${(maxLatMs / 1000).toFixed(1)}s`;
-    }
-    if (mTtft) {
-      if (activeTtft != null && activeP50 != null) {
-        const headroom = Math.max(0, Math.round((1 - Number(activeP50) / maxLatMs) * 100));
-        mTtft.textContent = t(
-          `TTFT ${fmtDurShort(activeTtft)} · 기준 여유 ${headroom}%`,
-          `TTFT ${fmtDurShort(activeTtft)} · ${headroom}% headroom`
-        );
-      } else {
-        mTtft.textContent = t("TTFT 측정 대기", "TTFT unmeasured");
-      }
-    }
-    if (mPool) {
-      const pool = window.fdaiSettingsFacts.t1PoolCounts(rawCandidates);
-      const waitKo = pool.unmeasured > 0 ? ` · 미측정 ${pool.unmeasured}` : "";
-      const waitEn = pool.unmeasured > 0 ? ` · ${pool.unmeasured} unmeasured` : "";
-      mPool.textContent = pool.total > 0
-        ? t(`${pool.healthy} / ${pool.total} 정상${waitKo}`, `${pool.healthy} / ${pool.total} healthy${waitEn}`)
-        : t("0개", "0");
-    }
-
     if (!tbody) return;
     lastT1ProbeData = Object.assign({}, payload, { config: cfg, routing, transitions });
-    syncModelsRoutingChips(lastT1ProbeData);
+    shareT1(lastT1ProbeData);
     tbody.textContent = "";
     const candidates = sortT1Candidates(rawCandidates);
-    const fb = document.getElementById("slT1ProbeFeedback");
-    if (fb) {
-      if (candidates.length === 0) {
-        fb.textContent = t("배포된 T1 경량 모델이 없습니다. 아래에서 경량 모델을 배포한 뒤 확인하세요.", "No deployed T1 lightweight models found.");
-      } else {
-        const sortNamesKo = { priority: "우선순위 순", deployment: "배포명 순", ttft: "TTFT 순", total: "총 지연 순", samples: "표본 순" };
-        const sortNamesEn = { priority: "by priority", deployment: "by name", ttft: "by TTFT", total: "by total latency", samples: "by samples" };
-        fb.textContent = t(
-          `배포된 T1 모델 ${candidates.length}개 · ${sortNamesKo[t1SortKey] || "우선순위 순"}`,
-          `${candidates.length} deployed T1 models · ${sortNamesEn[t1SortKey] || "by priority"}`
-        );
-      }
+    const poolCount = document.getElementById("slT1MetricPool");
+    if (poolCount) poolCount.textContent = t(`${candidates.length}개`, String(candidates.length));
+    const moreBtn = document.getElementById("slT1MoreBtn");
+    if (moreBtn) {
+      moreBtn.hidden = candidates.length <= T1_FOLD;
+      moreBtn.textContent = t1ShowAll ? t("접기", "Show fewer") : t(`모두 보기 (${candidates.length}개)`, `Show all (${candidates.length})`);
+      moreBtn.setAttribute("aria-expanded", String(t1ShowAll));
     }
     if (candidates.length === 0) {
-      const fastChip = document.getElementById("slT1FastestChip");
-      if (fastChip) fastChip.hidden = true;
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 6;
       td.className = "wb-item-sub";
-      td.textContent = t(
-        "배포된 T1 경량 모델이 없습니다. 아래 카탈로그에서 경량 모델을 배포한 뒤 '지금 속도 점검'을 실행하세요.",
-        "No deployed T1 lightweight models yet. Provision lightweight models below and run a speed check."
-      );
+      td.appendChild(window.FdaiParts.state("empty", {
+        title: t("빠른 모델이 없습니다", "There is no fast model"),
+        text: t("아래 'Azure에 새 모델 만들기'에서 모델을 만들면 여기에 나옵니다.", "Create one under 'Create new models in Azure' below and it appears here.")
+      }));
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -409,7 +300,7 @@
     };
 
     const totalCount = rawCandidates.length;
-    candidates.forEach((c) => {
+    candidates.slice(0, t1ShowAll ? undefined : T1_FOLD).forEach((c) => {
       const tr = document.createElement("tr");
       const isActive = c.deployment === active.deployment;
       if (isActive) {
@@ -433,8 +324,8 @@
       upBtn.setAttribute("data-rank-move", "up");
       upBtn.setAttribute("data-action-risk", "write");
       upBtn.setAttribute("data-no-float-open", "true");
-      upBtn.setAttribute("aria-label", t(`${c.deployment} 우선순위 올리기`, `Move ${c.deployment} up`));
-      upBtn.title = upBtn.disabled ? t("이미 최상위(1순위)입니다", "Already top priority (rank 1)") : t("우선순위 올리기", "Move up");
+      upBtn.setAttribute("aria-label", t(`${c.deployment} 순서 올리기`, `Move ${c.deployment} up`));
+      upBtn.title = upBtn.disabled ? t("이미 맨 위입니다", "Already first") : t("순서 올리기", "Move up");
       upBtn.appendChild(createChevronSvg("up"));
       upBtn.addEventListener("click", (ev) => { ev.stopPropagation(); moveT1Priority(c.deployment, -1); });
 
@@ -445,8 +336,8 @@
       dnBtn.setAttribute("data-rank-move", "down");
       dnBtn.setAttribute("data-action-risk", "write");
       dnBtn.setAttribute("data-no-float-open", "true");
-      dnBtn.setAttribute("aria-label", t(`${c.deployment} 우선순위 내리기`, `Move ${c.deployment} down`));
-      dnBtn.title = dnBtn.disabled ? t("이미 최하위 순위입니다", "Already lowest priority") : t("우선순위 내리기", "Move down");
+      dnBtn.setAttribute("aria-label", t(`${c.deployment} 순서 내리기`, `Move ${c.deployment} down`));
+      dnBtn.title = dnBtn.disabled ? t("이미 맨 아래입니다", "Already last") : t("순서 내리기", "Move down");
       dnBtn.appendChild(createChevronSvg("down"));
       dnBtn.addEventListener("click", (ev) => { ev.stopPropagation(); moveT1Priority(c.deployment, 1); });
 
@@ -466,18 +357,18 @@
       if (isActive) {
         const pill = document.createElement("span");
         pill.className = "sl-t1-active-pill";
-        pill.textContent = t("활성", "Active");
+        pill.textContent = t("사용 중", "In use");
         modelHead.appendChild(pill);
       }
       const depSub = document.createElement("div");
       depSub.className = "sl-t1-model-sub";
-      depSub.textContent = `${c.family || "-"} · ${String(c.sub_class || "mini").toUpperCase()}`;
+      depSub.textContent = [c.publisher, c.family].filter(Boolean).join(" · ") || "-";
       modelCell.append(modelHead, depSub);
       tdDep.appendChild(modelCell);
 
       const tdTtft = document.createElement("td");
       tdTtft.className = "col-num";
-      tdTtft.textContent = c.ttft_p50_ms != null ? fmtDurShort(c.ttft_p50_ms) : t("미측정", "N/A");
+      tdTtft.textContent = c.ttft_p50_ms != null ? fmtDurShort(c.ttft_p50_ms) : "-";
 
       const tdTot = document.createElement("td");
       tdTot.className = "col-num";
@@ -494,7 +385,7 @@
           valSpan.appendChild(p95Sub);
         }
       } else {
-        valSpan.textContent = t("미측정", "N/A");
+        valSpan.textContent = "-";
       }
       const track = document.createElement("span");
       track.className = "cs-lat-track";
@@ -510,7 +401,8 @@
       fill.className = `cs-lat-fill${fillTone}`;
       fill.style.width = `${ratio}%`;
       track.appendChild(fill);
-      meter.append(valSpan, track);
+      meter.append(valSpan);
+      if (c.total_p50_ms != null) meter.append(track);
       tdTot.appendChild(meter);
 
       const fmtNum = (n) => (typeof window.fdaiFormatNumber === "function" ? window.fdaiFormatNumber(n) : Number(n || 0).toLocaleString());
@@ -519,45 +411,8 @@
       tdSamples.textContent = `${fmtNum(c.samples || 0)}/${fmtNum(8)}`;
 
       const tdStatus = document.createElement("td");
-      const st = document.createElement("span");
-      const circuitRem = Number(c.circuit_open_remaining_secs || 0);
-      if (circuitRem > 0) {
-        st.className = "cs-status-inline tone-alert";
-        const d = document.createElement("span");
-        d.className = "cs-dot";
-        st.append(d, document.createTextNode(t(`일시 차단 (${circuitRem}초)`, `Blocked (${circuitRem}s)`)));
-      } else if (c.selected) {
-        const isFirst = rank === 1;
-        const measuredPick = window.fdaiSettingsFacts.isMeasuredT1(c);
-        st.className = `cs-status-inline ${!measuredPick ? "tone-neutral" : isFirst ? "tone-live" : "tone-human"}`;
-        const d = document.createElement("span");
-        d.className = "cs-dot";
-        st.append(
-          d,
-          document.createTextNode(
-            !measuredPick
-              ? t("1순위 · 미측정", "First choice · Not measured")
-              : isFirst
-              ? t("1순위 고정", "Primary pinned")
-              : formatPolicyReason(routing?.selection_reason)
-          )
-        );
-      } else if (c.status === "unhealthy") {
-        st.className = "cs-status-inline tone-alert";
-        const d = document.createElement("span");
-        d.className = "cs-dot";
-        st.append(d, document.createTextNode(t(`제외 (${c.last_error || "오류"})`, `Excluded (${c.last_error || "error"})`)));
-      } else if (c.status === "measured") {
-        st.className = "cs-status-inline tone-neutral";
-        const d = document.createElement("span");
-        d.className = "cs-dot";
-        st.append(d, document.createTextNode(t("정상 대기", "Standby")));
-      } else {
-        st.className = "cs-status-inline tone-neutral";
-        const d = document.createElement("span");
-        d.className = "cs-dot";
-        st.append(d, document.createTextNode(c.status === "stale" ? t("오래된 표본", "Stale") : t("미측정", "Not measured")));
-      }
+      const state = window.fdaiPeoplePanels.t1State(c, routing);
+      const st = window.FdaiParts.badge(state.text, state.tone);
       tdStatus.appendChild(st);
 
       const depKey = String(c.deployment || `rank-${rank ?? 0}`);
@@ -565,41 +420,23 @@
       tr.tabIndex = 0;
       tr.setAttribute("data-sl-item-id", `model:t1-probe:${depKey}`);
       tr.setAttribute("data-t1-deployment", depKey);
-      tr.setAttribute("data-t1-rank", rank != null ? String(rank) : "미배정");
-      tr.setAttribute("data-t1-ttft", c.ttft_p50_ms != null ? fmtDurShort(c.ttft_p50_ms) : "미측정");
-      tr.setAttribute("data-t1-p50", c.total_p50_ms != null ? fmtDurShort(c.total_p50_ms) : "미측정");
-      tr.setAttribute("data-t1-samples", `${fmtNum(c.samples || 0)}/${fmtNum(8)}회`);
-      tr.setAttribute("data-t1-status", st.textContent.trim() || "대기");
-      tr.setAttribute("data-t1-max-ms", `${(maxLatMs / 1000).toFixed(1)}s`);
-      if (circuitRem > 0) tr.setAttribute("data-t1-circuit", `${circuitRem}초`);
-
       tr.append(tdRank, tdDep, tdTtft, tdTot, tdSamples, tdStatus);
       tbody.appendChild(tr);
     });
 
-    const fastChip = document.getElementById("slT1FastestChip");
-    if (fastChip) {
-      const measured = candidates.filter((c) => c.ttft_p50_ms != null && c.status !== "unhealthy");
-      if (measured.length > 0) {
-        const best = measured.reduce((a, b) => (Number(a.ttft_p50_ms) <= Number(b.ttft_p50_ms) ? a : b));
-        fastChip.hidden = false;
-        fastChip.className = "cs-badge tone-live";
-        const bestDur = typeof window.fdaiFormatDurationMs === "function"
-          ? window.fdaiFormatDurationMs(best.ttft_p50_ms)
-          : `${best.ttft_p50_ms}ms`;
-        fastChip.replaceChildren(
-          Object.assign(document.createElement("span"), { className: "cs-dot" }),
-          document.createTextNode(
-            t(
-              `최저 지연(p50): ${best.deployment || "-"} (${bestDur})`,
-              `Fastest p50: ${best.deployment || "-"} (${bestDur})`
-            )
-          )
-        );
-      } else {
-        fastChip.hidden = true;
-      }
-    }
+  }
+
+  // Without an answer the table must not look as if it were still loading, or as if no model existed.
+  function failT1(res) {
+    window.fdaiPeoplePanels.fail("t1", res);
+    const tbody = document.getElementById("slT1LatencyTbody");
+    if (!tbody) return;
+    const td = document.createElement("td");
+    td.colSpan = 6;
+    td.appendChild(window.FdaiParts.failure(res, () => loadT1ProbeStatus(true)));
+    const tr = document.createElement("tr");
+    tr.appendChild(td);
+    tbody.replaceChildren(tr);
   }
 
   let t1ProbeInflight = null;
@@ -625,9 +462,8 @@
       .then((res) => {
         t1ProbeLastAt = Date.now();
         window.__fdaiT1ProbeLastAt = t1ProbeLastAt;
-        if (res.ok && res.data) {
-          renderT1ProbeState(res.data);
-        }
+        if (res.ok && res.data) renderT1ProbeState(res.data);
+        else if (!lastT1ProbeData) failT1(res);
       })
       .finally(() => {
         t1ProbeInflight = null;
@@ -650,23 +486,24 @@
         }
       }
       if (patch.priority_order) {
-        showToast(t("T1 모델 우선순위를 저장했습니다.", "Saved T1 model priority order."));
+        showToast(t("모델 순서를 저장했습니다.", "Saved the model order."));
       } else if (patch.max_total_p50_ms) {
         showToast(
           t(
-            `자동 전환 응답시간 기준을 ${(patch.max_total_p50_ms / 1000).toFixed(1)}초로 저장했습니다.`,
-            `Saved auto-switch latency threshold (${(patch.max_total_p50_ms / 1000).toFixed(1)}s).`
+            `응답이 ${(patch.max_total_p50_ms / 1000).toFixed(1)}초를 넘으면 다음 모델로 바꿉니다.`,
+            `Switches to the next model after ${(patch.max_total_p50_ms / 1000).toFixed(1)} s.`
           )
         );
       } else {
         showToast(
           res.data.config?.enabled
-            ? t(`주기적 T1 속도 측정을 활성화했습니다 (${res.data.config.interval_seconds}초 주기).`, `Periodic T1 probe enabled (${res.data.config.interval_seconds}s).`)
-            : t("주기적 T1 속도 측정을 비활성화했습니다.", "Periodic T1 probe disabled.")
+            ? t(`정기 속도 측정을 켰습니다 (${Math.round(res.data.config.interval_seconds / 60)}분마다).`, `Regular speed check is on (every ${Math.round(res.data.config.interval_seconds / 60)} min).`)
+            : t("정기 속도 측정을 껐습니다.", "Regular speed check is off.")
         );
       }
     } else {
-      showToast(res.data?.message || t("T1 프로브 설정 저장 실패", "Failed to save T1 probe config"));
+      showToast(res.data?.message || t("설정을 저장하지 못했습니다.", "Could not save the setting."));
+      if (lastT1ProbeData) renderT1ProbeState(lastT1ProbeData); // back to the saved values
     }
   }
 
@@ -700,18 +537,18 @@
         setStatusChip(
           badge,
           "tone-live",
-          t(`인증 확인 (${pf.resolved_via}${who})`, `Auth OK (${pf.resolved_via}${who})`)
+          t(`연결됨${who}`, `Connected${who}`)
         );
       } else {
-        setStatusChip(badge, "tone-alert", t("Azure 관리 권한 미확인", "ARM Auth Unavailable"));
+        setStatusChip(badge, "tone-alert", t("Azure 권한을 확인하지 못함", "Azure access not confirmed"));
       }
     }
     if (preSummary && data?.message && data?.error) {
       preSummary.textContent = data.message;
     } else if (preSummary && pf?.subscription_name) {
       preSummary.textContent = t(
-        `구독 '${pf.subscription_name}' 연결됨 · 실행 주체: ${pf.resolved_via}. 리전 할당량 기준으로 T1(nano·mini 전부) · T2(비-mini 고성능 + 파트너)를 자동 분류했습니다.`,
-        `Connected to '${pf.subscription_name}' via ${pf.resolved_via}. Classified live regional quota into T1 (all nano/mini) and T2 (frontier + partner).`
+        `'${pf.subscription_name}' 구독에서 조회했습니다.`,
+        `Read from the subscription '${pf.subscription_name}'.`
       );
     }
 
@@ -723,13 +560,13 @@
       if (accounts.length === 0) {
         const opt = document.createElement("option");
         opt.value = "";
-        opt.textContent = t("사용 가능한 Azure AI / OpenAI 계정 없음", "No Azure AI / OpenAI account found");
+        opt.textContent = t("쓸 수 있는 Azure AI 계정 없음", "No Azure AI account found");
         accSelect.appendChild(opt);
       } else {
         accounts.forEach((a) => {
           const opt = document.createElement("option");
           opt.value = a.name;
-          const kindTag = a.supports_partner_models ? "AIServices · 파트너 지원" : "OpenAI 전용";
+          const kindTag = a.supports_partner_models ? t("모든 공급사", "all providers") : t("OpenAI만", "OpenAI only");
           opt.textContent = `${a.name} (${a.location} · ${kindTag})`;
           if (a.name === prevVal) opt.selected = true;
           accSelect.appendChild(opt);
@@ -739,23 +576,23 @@
 
     if (partnerHint && selectedAcc) {
       partnerHint.textContent = selectedAcc.supports_partner_models
-        ? t("선택 계정이 AIServices(Foundry)이므로 Anthropic · Mistral · Cohere 파트너 모델 생성 가능", "AIServices (Foundry) account supports Anthropic, Mistral & Cohere partner deployments.")
-        : t("현재 계정은 OpenAI 전용입니다. 파트너 모델 생성을 위해서는 AIServices 계정을 선택하세요.", "OpenAI-only account; select an AIServices (Foundry) account to deploy partner models.");
+        ? t("이 계정은 다른 회사 모델도 만들 수 있습니다.", "This account can also host models of other providers.")
+        : t("이 계정은 OpenAI 모델만 만들 수 있습니다.", "This account can host OpenAI models only.");
     }
 
     const s = data?.summary || {};
     if (sumEl) {
       sumEl.textContent = t(
-        `실측 카탈로그: T1 배포됨 ${s.t1_deployed || 0} · 생성 가능 ${s.t1_provisionable || 0} | T2 배포됨 ${s.t2_deployed || 0} · 생성 가능 ${s.t2_provisionable || 0} (파트너 ${s.partner_provisionable || 0})`,
-        `Live catalog: T1 deployed ${s.t1_deployed || 0} · provisionable ${s.t1_provisionable || 0} | T2 deployed ${s.t2_deployed || 0} · provisionable ${s.t2_provisionable || 0} (partner ${s.partner_provisionable || 0})`
+        `빠른 모델 ${s.t1_deployed || 0}개 사용 중, ${s.t1_provisionable || 0}개 더 만들 수 있음 · 심층 모델 ${s.t2_deployed || 0}개 사용 중, ${s.t2_provisionable || 0}개 더 만들 수 있음`,
+        `Fast models: ${s.t1_deployed || 0} deployed, ${s.t1_provisionable || 0} more can be created · Deep models: ${s.t2_deployed || 0} deployed, ${s.t2_provisionable || 0} more can be created`
       );
     }
 
     const catalog = Array.isArray(data?.catalog) ? data.catalog : [];
     if (detTitle) {
       detTitle.textContent = t(
-        `리전 가용 모델 · 할당량 목록 (${catalog.length}종 · ${selectedAcc?.location || "-"})`,
-        `Regional Available Models & Quota (${catalog.length} models · ${selectedAcc?.location || "-"})`
+        `이 리전에서 쓸 수 있는 모델 ${catalog.length}개 (${selectedAcc?.location || "-"})`,
+        `${catalog.length} models available in this region (${selectedAcc?.location || "-"})`
       );
     }
 
@@ -784,7 +621,7 @@
 
       const tdTier = document.createElement("td");
       tdTier.className = "cell-muted";
-      tdTier.textContent = `${m.tier} (${m.sub_class})`;
+      tdTier.textContent = tierText(m.tier);
 
       const tdVer = document.createElement("td");
       tdVer.className = "cell-muted";
@@ -803,16 +640,16 @@
         chip.append(dot, document.createTextNode(t(`배포됨 (${(m.deployments || []).join(", ")})`, `Deployed (${(m.deployments || []).join(", ")})`)));
       } else if (m.status === "provisionable") {
         chip.className = "cs-status-inline tone-human";
-        chip.append(dot, document.createTextNode(t("생성 가능", "Provisionable")));
+        chip.append(dot, document.createTextNode(t("만들 수 있음", "Can be created")));
       } else if (m.status === "inference-expiring") {
         chip.className = "cs-status-inline tone-neutral";
-        chip.append(dot, document.createTextNode(t("추론 만료 임박", "Inference Expiring")));
+        chip.append(dot, document.createTextNode(t("곧 지원 종료", "Support ends soon")));
       } else if (m.status === "account-kind-mismatch") {
         chip.className = "cs-status-inline tone-neutral";
-        chip.append(dot, document.createTextNode(t("AIServices 계정 필요", "Needs AIServices")));
+        chip.append(dot, document.createTextNode(t("다른 계정 필요", "Needs another account")));
       } else {
         chip.className = "cs-status-inline tone-neutral";
-        chip.append(dot, document.createTextNode(t("할당량 부족", "Quota Unavailable")));
+        chip.append(dot, document.createTextNode(t("할당량 부족", "Not enough quota")));
       }
       tdSt.appendChild(chip);
 
@@ -821,7 +658,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "cs-btn cs-btn-sm";
-        btn.textContent = t("단건 계획", "Plan");
+        btn.textContent = t("계획", "Plan");
         btn.setAttribute("data-arm-plan-family", `${m.publisher}:${m.family}`);
         btn.setAttribute("data-action-surface", "modal");
         tdAct.appendChild(btn);
@@ -840,7 +677,7 @@
     const orig = btn?.textContent || "";
     if (btn) {
       btn.disabled = true;
-      btn.textContent = t("리전 조회 중...", "Querying Azure...");
+      btn.textContent = t("조회하는 중", "Looking up");
     }
     try {
       const qs = new URLSearchParams({ auth_mode: getSelectedAuthMode() });
@@ -850,7 +687,7 @@
       if (res.ok && res.data) {
         renderArmCatalog(res.data);
       } else {
-        showToast(res.data?.message || t("ARM 카탈로그 조회 실패", "ARM catalog discovery failed"));
+        showToast(res.data?.message || t("모델 목록을 불러오지 못했습니다.", "Could not load the model list."));
       }
     } finally {
       if (btn) {
@@ -874,14 +711,14 @@
     const s = plan.summary || {};
     if (titleEl) {
       titleEl.textContent = t(
-        `배포 생성 사전 검증 (Dry-Run) 계획 (${s.total_count || 0}개 · T1 ${s.t1_count || 0} / T2 ${s.t2_count || 0} · 파트너 ${s.partner_count || 0})`,
-        `Provisioning Dry-Run Plan (${s.total_count || 0} total · T1 ${s.t1_count || 0} / T2 ${s.t2_count || 0} · Partner ${s.partner_count || 0})`
+        `만들 모델 ${s.total_count || 0}개 (빠른 모델 ${s.t1_count || 0}, 심층 모델 ${s.t2_count || 0})`,
+        `${s.total_count || 0} models to create (${s.t1_count || 0} fast, ${s.t2_count || 0} deep)`
       );
     }
     if (metaEl) {
       metaEl.textContent = t(
-        `계정: ${plan.account?.name || "-"} (${plan.account?.kind || "-"}, ${plan.account?.location || "-"}) · 총 요청 할당량 ${fmtTpm(s.total_capacity_tpm || 0)} · 권한: ${plan.auth_mode}`,
-        `Account: ${plan.account?.name || "-"} (${plan.account?.kind || "-"}, ${plan.account?.location || "-"}) · Total TPM ${fmtTpm(s.total_capacity_tpm || 0)} · Auth: ${plan.auth_mode}`
+        `계정 ${plan.account?.name || "-"} (${plan.account?.location || "-"}) · 분당 토큰 합계 ${fmtTpm(s.total_capacity_tpm || 0)}`,
+        `Account ${plan.account?.name || "-"} (${plan.account?.location || "-"}) · ${fmtTpm(s.total_capacity_tpm || 0)} tokens per minute in total`
       );
     }
     if (warnEl) {
@@ -895,14 +732,14 @@
     if (applyBtn) {
       applyBtn.disabled = specs.length === 0;
       applyBtn.dataset.confirmedStep = "0";
-      applyBtn.textContent = t("승인 후 Azure 배포 생성 실행", "Approve & Create Deployments");
+      applyBtn.textContent = t("승인하고 만들기", "Approve and create");
     }
     if (specs.length === 0) {
       const tr = document.createElement("tr");
       const td = document.createElement("td");
       td.colSpan = 5;
       td.className = "wb-item-sub";
-      td.textContent = t("추가로 생성할 수 있는 대상 모델이 없습니다.", "No additional models available to provision.");
+      td.textContent = t("더 만들 수 있는 모델이 없습니다.", "No more models can be created.");
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -914,10 +751,10 @@
       c1.className = "cell-strong";
       c1.textContent = sp.deployment_name;
       const c2 = document.createElement("td");
-      c2.textContent = `${sp.publisher} · ${sp.family}${sp.is_partner ? " (Partner)" : ""}`;
+      c2.textContent = `${sp.publisher} · ${sp.family}${""}`;
       const c3 = document.createElement("td");
       c3.className = "cell-muted";
-      c3.textContent = sp.tier;
+      c3.textContent = tierText(sp.tier);
       const c4 = document.createElement("td");
       c4.className = "cell-muted";
       c4.textContent = sp.version || "-";
@@ -938,7 +775,7 @@
       selected_families: selectedFamilies || undefined
     });
     if (!res.ok || !res.data) {
-      showToast(res.data?.message || t("배포 계획 생성 실패", "Failed to build provisioning plan"));
+      showToast(res.data?.message || t("계획을 만들지 못했습니다.", "Could not build the plan."));
       return;
     }
     renderProvisionPlan(res.data);
@@ -958,8 +795,8 @@
     if (cancelBtn) cancelBtn.hidden = !isRunning;
     if (titleEl) {
       titleEl.textContent = t(
-        `배포 생성 작업 (${job.job_id}) · ${job.status}`,
-        `Provisioning Job (${job.job_id}) · ${job.status}`
+        `모델 만들기 · ${jobText(job.status)}`,
+        `Creating models · ${jobText(job.status)}`
       );
     }
     if (metaEl) {
@@ -973,7 +810,7 @@
       c1.className = "cell-strong";
       c1.textContent = it.deployment_name;
       const c2 = document.createElement("td");
-      c2.textContent = `${it.publisher} · ${it.tier}`;
+      c2.textContent = `${it.publisher} · ${tierText(it.tier)}`;
       const c3 = document.createElement("td");
       c3.className = "cell-muted";
       c3.textContent = it.provisioning_state || it.status;
@@ -981,9 +818,9 @@
       c4.className = "cell-num";
       c4.textContent =
         it.probe_ok === true
-          ? `OK (${it.probe_total_ms ?? "-"}ms / TTFT ${it.probe_ttft_ms ?? "-"}ms)`
+          ? t(`응답함 (${it.probe_total_ms ?? "-"}ms)`, `Replied (${it.probe_total_ms ?? "-"} ms)`)
           : it.probe_ok === false
-            ? t("대기/워밍업", "Warmup")
+            ? t("준비 중", "Starting up")
             : "-";
       const c5 = document.createElement("td");
       c5.className = "wb-item-sub";
@@ -1011,7 +848,7 @@
       renderProvisionJob(found);
       if (found.status !== "running") {
         stopJobPolling();
-        showToast(found.summary || t("모델 배포 작업이 완료되었습니다.", "Model provisioning job completed."));
+        showToast(found.summary || t("모델 만들기가 끝났습니다.", "Finished creating models."));
         refreshArmCatalog();
         loadT1ProbeStatus();
       }
@@ -1053,12 +890,12 @@
       const orig = t1RunBtn.textContent || "";
       const fb = document.getElementById("slT1ProbeFeedback");
       const t1Table = document.getElementById("slT1LatencyTable");
-      const t1Group = t1Table?.closest(".settings-group");
+      const t1Group = t1Table?.closest(".fp-card");
       t1RunBtn.disabled = true;
-      t1RunBtn.textContent = t("T1 속도 측정 중...", "Probing T1 models...");
+      t1RunBtn.textContent = t("재는 중", "Measuring");
       if (t1Table) t1Table.setAttribute("aria-busy", "true");
       if (t1Group) t1Group.setAttribute("aria-busy", "true");
-      if (fb) fb.textContent = t("전체 T1 배포 모델의 실시간 TTFT 및 총 지연을 측정하고 있습니다...", "Measuring live TTFT and total latency across deployed T1 models...");
+      if (fb) fb.textContent = t("모든 빠른 모델의 응답 속도를 재고 있습니다. 1분 정도 걸릴 수 있습니다.", "Measuring every fast model. This can take about a minute.");
       try {
         const res = await apiJson("/api/v1/settings/models/t1-probe/run", "POST", {
           auth_mode: getSelectedAuthMode()
@@ -1070,17 +907,17 @@
           const clock = formatTzClock(lastT1MeasuredAt);
           if (fb) {
             fb.textContent = sel
-              ? t(`최근 측정 완료 (${clock}) · 최속 T1 선택됨: ${sel}`, `Latest probe complete (${clock}) · Fastest T1: ${sel}`)
-              : t(`최근 T1 속도 측정을 완료했습니다 (${clock}).`, `Latest T1 latency probe completed (${clock}).`);
+              ? t(`${clock}에 측정했습니다. 선택된 모델: ${sel}`, `Measured at ${clock}. Selected model: ${sel}`)
+              : t(`${clock}에 측정했습니다.`, `Measured at ${clock}.`);
           }
           showToast(
             sel
-              ? t(`속도 측정 완료 · 가장 빠른 T1 모델: ${sel}`, `Probe complete · Fastest T1: ${sel}`)
-              : t("속도 측정을 완료했습니다.", "T1 probe complete.")
+              ? t(`속도를 다시 쟀습니다. 선택된 모델: ${sel}`, `Speed measured. Selected model: ${sel}`)
+              : t("속도를 다시 쟀습니다.", "Speed measured.")
           );
         } else {
-          if (fb) fb.textContent = res.data?.message || t("T1 속도 측정 실패", "T1 probe failed");
-          showToast(res.data?.message || t("T1 속도 측정 실패", "T1 probe failed"));
+          if (fb) fb.textContent = res.data?.message || t("속도를 재지 못했습니다.", "Could not measure the speed.");
+          showToast(res.data?.message || t("속도를 재지 못했습니다.", "Could not measure the speed."));
         }
       } finally {
         t1RunBtn.disabled = false;
@@ -1089,6 +926,15 @@
         if (t1Group) t1Group.setAttribute("aria-busy", "false");
       }
     });
+
+    document.getElementById("slT1MoreBtn")?.addEventListener("click", () => {
+      t1ShowAll = !t1ShowAll;
+      if (lastT1ProbeData) renderT1ProbeState(lastT1ProbeData);
+    });
+    ["fdai:locale-change", "fdai:i18n-ready", "fdai:timezone-change"].forEach((name) => window.addEventListener(name, () => {
+      if (lastT1ProbeData) renderT1ProbeState(lastT1ProbeData);
+      if (lastCatalogData) renderArmCatalog(lastCatalogData);
+    }));
 
     document.querySelectorAll("#slT1LatencyTable th[data-t1-sort]").forEach((th) => {
       const btn = th.querySelector(".sl-sort-btn") || th;
@@ -1113,8 +959,11 @@
     document.getElementById("slT1ExportCsvBtn")?.addEventListener("click", () => {
       const table = document.getElementById("slT1LatencyTable");
       if (typeof window.fdaiExportTableCsv === "function" && table) {
+        const folded = !t1ShowAll && Boolean(lastT1ProbeData);
+        if (folded) { t1ShowAll = true; renderT1ProbeState(lastT1ProbeData); } // the file holds every model, not only the rows shown
         window.fdaiExportTableCsv(table, "fdai-t1-latency.csv");
-        showToast(t("T1 속도 측정 결과를 CSV로 내보냈습니다.", "Exported T1 latency results to CSV."));
+        if (folded) { t1ShowAll = false; renderT1ProbeState(lastT1ProbeData); }
+        showToast(t("속도 표를 CSV로 저장했습니다.", "Saved the speed table as CSV."));
         return;
       }
       if (!table) return;
@@ -1135,7 +984,7 @@
       document.body.appendChild(a);
       a.click();
       window.setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
-      showToast(t("T1 속도 측정 결과를 CSV로 내보냈습니다.", "Exported T1 latency results to CSV."));
+      showToast(t("속도 표를 CSV로 저장했습니다.", "Saved the speed table as CSV."));
     });
 
     document.getElementById("slT1ExportJsonlBtn")?.addEventListener("click", () => {
@@ -1143,12 +992,12 @@
         ? sortT1Candidates(lastT1ProbeData.routing.candidates)
         : [];
       if (!candidates.length) {
-        showToast(t("내보낼 T1 속도 측정 결과가 없습니다.", "No T1 latency results to export."));
+        showToast(t("저장할 속도 기록이 없습니다.", "No speed records to save."));
         return;
       }
       if (typeof window.fdaiExportJsonl === "function") {
         window.fdaiExportJsonl("fdai-t1-latency.jsonl", candidates);
-        showToast(t("T1 속도 측정 결과를 JSONL로 내보냈습니다.", "Exported T1 latency results to JSONL."));
+        showToast(t("속도 표를 JSONL로 저장했습니다.", "Saved the speed table as JSONL."));
         return;
       }
       const lines = candidates.map((item) => JSON.stringify(item)).join("\n");
@@ -1161,7 +1010,7 @@
       document.body.appendChild(a);
       a.click();
       window.setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1000);
-      showToast(t("T1 속도 측정 결과를 JSONL로 내보냈습니다.", "Exported T1 latency results to JSONL."));
+      showToast(t("속도 표를 JSONL로 저장했습니다.", "Saved the speed table as JSONL."));
     });
 
     // W7-102: Add slow/unhealthy T1 model inspection items to runbook checklist
@@ -1170,31 +1019,28 @@
         ? lastT1ProbeData.routing.candidates
         : [];
       const slowOrBad = candidates.filter((c) => c.status === "unhealthy" || (c.ttft_p50_ms != null && Number(c.ttft_p50_ms) > 1000));
-      const targets = slowOrBad.length ? slowOrBad : [{ deployment: "T1 모델 전반", ttft_p50_ms: null, status: "check" }];
+      const targets = slowOrBad.length ? slowOrBad : [{ deployment: t("빠른 모델 전체", "all fast models"), ttft_p50_ms: null, status: "check" }];
       let added = 0;
       targets.forEach((c) => {
         const title = c.status === "unhealthy"
-          ? `[AI 모델] 비정상 T1 배포 점검: ${c.deployment || "-"}`
-          : `[AI 모델] 지연 초과 T1 배포 점검: ${c.deployment || "-"}${c.ttft_p50_ms != null ? ` (TTFT ${c.ttft_p50_ms}ms)` : ""}`;
+          ? t(`AI 모델 오류 확인: ${c.deployment || "-"}`, `Check the failing AI model: ${c.deployment || "-"}`)
+          : t(`AI 모델 응답 속도 확인: ${c.deployment || "-"}`, `Check the speed of the AI model: ${c.deployment || "-"}`);
         if (window.fdaiRunbookChecklist && typeof window.fdaiRunbookChecklist.add === "function") {
           window.fdaiRunbookChecklist.add({ domain: "settings-models", title });
         }
         added += 1;
       });
-      showToast(t(`운영 체크리스트에 모델 점검 항목 ${added}건을 추가했습니다.`, `Added ${added} model check item(s) to runbook checklist.`));
+      showToast(t(`점검 목록에 ${added}건을 추가했습니다.`, `Added ${added} item(s) to the checklist.`));
     });
 
-    document.getElementById("slNarratorSelect")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
-    document.getElementById("slT2Primary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
-    document.getElementById("slT2Secondary")?.addEventListener("change", () => syncModelsRoutingChips(lastT1ProbeData));
+    ["slNarratorSelect", "slT2Primary", "slT2Secondary"].forEach((id) => document.getElementById(id)?.addEventListener("change", () => window.fdaiPeoplePanels.redraw("settings-models")));
     window.addEventListener("fdai:timezone-change", () => {
-      if (lastT1ProbeData) renderT1ProbeState(lastT1ProbeData);
       if (lastT1MeasuredAt) {
         const fb = document.getElementById("slT1ProbeFeedback");
         const sel = lastT1ProbeData?.routing?.selected_deployment;
         const clock = formatTzClock(lastT1MeasuredAt);
         if (fb && sel) {
-          fb.textContent = t(`최근 측정 완료 (${clock}) · 최속 T1 선택됨: ${sel}`, `Latest probe complete (${clock}) · Fastest T1: ${sel}`);
+          fb.textContent = t(`${clock}에 측정했습니다. 선택된 모델: ${sel}`, `Measured at ${clock}. Selected model: ${sel}`);
         }
       }
     });
@@ -1244,14 +1090,14 @@
       if (applyBtn.dataset.confirmedStep !== "1") {
         applyBtn.dataset.confirmedStep = "1";
         applyBtn.textContent = t(
-          `정말 ${pendingPlan.specs.length}개 Azure 배포를 생성할까요? (다시 클릭해 승인 실행)`,
-          `Confirm creating ${pendingPlan.specs.length} Azure deployments? (Click again)`
+          `한 번 더 누르면 모델 ${pendingPlan.specs.length}개를 만듭니다`,
+          `Press again to create ${pendingPlan.specs.length} models`
         );
         return;
       }
       applyBtn.disabled = true;
       applyBtn.dataset.confirmedStep = "0";
-      applyBtn.textContent = t("Azure 배포 시작 중...", "Starting Azure provisioning...");
+      applyBtn.textContent = t("시작하는 중", "Starting");
       try {
         const res = await apiJson("/api/v1/settings/models/provision/apply", "POST", {
           auth_mode: pendingPlan.auth_mode || getSelectedAuthMode(),
@@ -1261,22 +1107,22 @@
           confirmed: true
         });
         if (!res.ok || !res.data?.job) {
-          showToast(res.data?.message || t("배포 생성 시작 거부됨", "Provisioning start rejected"));
+          showToast(res.data?.message || t("모델 만들기를 시작하지 못했습니다.", "Could not start creating the models."));
           return;
         }
         renderProvisionJob(res.data.job);
         startJobPolling(res.data.job.job_id);
-        showToast(t(`${pendingPlan.specs.length}개 모델 배포 생성을 시작했습니다.`, `Started provisioning ${pendingPlan.specs.length} deployments.`));
+        showToast(t(`모델 ${pendingPlan.specs.length}개를 만들기 시작했습니다.`, `Started creating ${pendingPlan.specs.length} models.`));
       } finally {
         applyBtn.disabled = false;
-        applyBtn.textContent = t("승인 후 Azure 배포 생성 실행", "Approve & Create Deployments");
+        applyBtn.textContent = t("승인하고 만들기", "Approve and create");
       }
     });
 
     document.getElementById("slProvisionJobCancelBtn")?.addEventListener("click", async () => {
       if (!activeJobId) return;
       await apiJson("/api/v1/settings/models/provision/cancel", "POST", { job_id: activeJobId });
-      showToast(t("배포 작업 취소를 요청했습니다.", "Requested provisioning job cancellation."));
+      showToast(t("취소를 요청했습니다.", "Asked to cancel."));
     });
 
     window.addEventListener("pagehide", stopJobPolling);

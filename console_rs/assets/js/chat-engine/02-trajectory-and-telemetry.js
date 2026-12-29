@@ -449,11 +449,11 @@
       ];
       CITE_FACT_KEYS.forEach((key) => {
         const value = publicText(c[key]);
-        if (value) facts.push([tx(`evF_${key}`), value]);
+        if (value) facts.push([tx(`evF_${key}`), readableInstant(value)]);
       });
       const bodies = [];
       CITE_BODY_KEYS.forEach((key) => {
-        const value = publicText(c[key]);
+        const value = readableLookupScope(publicText(c[key]));
         if (value && !bodies.includes(value)) bodies.push(value);
       });
       const blocks = claimBlocks(num);
@@ -665,7 +665,8 @@
         tone = "measured";
         label = tx("vfMeasured");
       }
-      const parts = [tx("vfClaims", { n: linkedClaimCount() }), tx("vfSources", { n: citations.length })];
+      const claims = linkedClaimCount();
+      const parts = [claims ? tx("vfClaims", { n: claims }) : "", tx("vfSources", { n: citations.length })].filter(Boolean);
       const done = v ? finiteOrNull(v.checks_completed) : null;
       const total = v ? finiteOrNull(v.checks_total) : null;
       if (done !== null && total !== null) parts.push(tx("vfChecks", { d: done, t: total }));
@@ -761,7 +762,8 @@
         const toggle = row.querySelector("[data-cite-toggle]");
         if (toggle) toggle.setAttribute("aria-expanded", on ? "true" : "false");
         const countEl = row.querySelector("[data-cite-claims]");
-        if (countEl) countEl.textContent = tx("evClaimCount", { n: claimBlocks(num).length });
+        const claims = claimBlocks(num).length;
+        if (countEl) countEl.textContent = claims ? tx("evClaimCount", { n: claims }) : "";
         const detail = row.querySelector(".ed-src-detail");
         if (!detail) return;
         detail.inert = !on;

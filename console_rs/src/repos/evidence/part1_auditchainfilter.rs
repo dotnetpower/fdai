@@ -869,6 +869,7 @@ pub(crate) fn normalize_and_humanize_audit_item(obj: &mut serde_json::Map<String
                 &[
                     "resource_id",
                     "target_resource_ref",
+                    "resource_ref",
                     "subject_ref",
                     "resource_name",
                     "target",
@@ -1062,7 +1063,7 @@ pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut V
             "SELECT seq, event_id::text, COALESCE(correlation_id, ''), actor, action_kind, mode, \
              previous_hash, entry_hash, \
              to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-             COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', entry->>'resource_type', ''), \
+             COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', NULLIF(entry->>'resource_ref', ''), entry->>'subject_ref', entry->>'resource_type', ''), \
              COALESCE(entry->>'resource_type', ''), \
              COALESCE(entry->>'rule_id', ''), \
              COALESCE(entry->>'rca_cause', entry->>'reason', entry->>'t1_reason', ''), \
@@ -1088,7 +1089,7 @@ pub(crate) async fn enrich_upstream_audit_payload(db: &DbHandle, payload: &mut V
             COALESCE(canonical_incident_number, canonical_incident_id, ''), \
             COALESCE(projected_severity, ''), \
             COALESCE(history->0->'entry'->>'target', history->0->'entry'->>'resource_id', '') \
-            FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
+            FROM operator_incident_projection WHERE valid_to_seq IS NULL ORDER BY last_seq DESC LIMIT 40";
 
         let (audit_res, hil_res, inc_res) = tokio::join!(
             db.query_single_readonly(&audit_sql),
@@ -1254,6 +1255,45 @@ pub async fn fetch_audit_chain(
     .await
 }
 
+/// The parts of a stored record that say what happened, in the shape the operator service returns
+/// (`entry`). Filtered lists and older pages read the ledger directly and need them too.
+const ENTRY_DETAIL_KEYS: &[&str] = &[
+    "agent",
+    "cause_topic",
+    "changes_in_hour",
+    "contract",
+    "decision",
+    "drill",
+    "gate_route",
+    "hypothesis",
+    "initiator",
+    "kind",
+    "measured_severity",
+    "outcome",
+    "predicted_outcome",
+    "previous_state",
+    "reason",
+    "resource_name",
+    "resource_ref",
+    "resource_type",
+    "rollback",
+    "route",
+    "rule_title",
+    "score",
+    "severity",
+    "state",
+    "symptom",
+    "title",
+];
+
+pub(super) fn entry_detail_sql() -> String {
+    let pairs: Vec<String> = ENTRY_DETAIL_KEYS
+        .iter()
+        .map(|k| format!("'{k}', entry->>'{k}'"))
+        .collect();
+    format!("json_strip_nulls(json_build_object({}))::text", pairs.join(", "))
+}
+
 pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>) -> Value {
     let lim = clamp_limit(f.limit, 25, 100);
     let mut clauses: Vec<String> = Vec::new();
@@ -1284,6 +1324,9 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
             format!("COALESCE(entry->>'target_resource_ref', '') ILIKE {pat} ESCAPE '\\'"),
             format!("COALESCE(entry->>'subject_ref', '') ILIKE {pat} ESCAPE '\\'"),
             format!("COALESCE(entry->>'target', '') ILIKE {pat} ESCAPE '\\'"),
+            format!("COALESCE(entry->>'resource_ref', '') ILIKE {pat} ESCAPE '\\'"),
+            format!("COALESCE(entry->>'title', '') ILIKE {pat} ESCAPE '\\'"),
+            format!("COALESCE(entry->>'reason', '') ILIKE {pat} ESCAPE '\\'"),
             format!("COALESCE(entry->>'idempotency_key', '') ILIKE {pat} ESCAPE '\\'"),
         ];
         if q.contains("승인") || q.contains("차단") || q.contains("위험") {
@@ -1487,7 +1530,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         "SELECT seq, event_id::text, COALESCE(correlation_id, ''), actor, action_kind, mode, \
          previous_hash, entry_hash, \
          to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-         COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', entry->>'subject_ref', entry->>'resource_type', ''), \
+         COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', NULLIF(entry->>'resource_ref', ''), entry->>'subject_ref', entry->>'resource_type', ''), \
          COALESCE(entry->>'resource_type', ''), \
          COALESCE(entry->>'rule_id', ''), \
          COALESCE(entry->>'rca_cause', entry->>'reason', entry->>'t1_reason', ''), \
@@ -1497,9 +1540,11 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
          COALESCE(entry->>'tier', entry->>'rca_tier', ''), \
          COALESCE(entry->>'severity', ''), \
          COALESCE(entry->>'approval_id', entry->>'request_id', ''), \
-         {severity_bucket} \
+         {severity_bucket}, \
+         {detail} \
          FROM audit_log {where_sql} ORDER BY seq DESC LIMIT {fetch_lim}",
-        severity_bucket = audit_scope::severity_bucket_sql()
+        severity_bucket = audit_scope::severity_bucket_sql(),
+        detail = entry_detail_sql()
     );
     let hil_park_sql = "SELECT \
         COALESCE(value->>'correlation_id', ''), \
@@ -1514,7 +1559,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
         COALESCE(canonical_incident_number, canonical_incident_id, ''), \
         COALESCE(projected_severity, ''), \
         COALESCE(history->0->'entry'->>'target', history->0->'entry'->>'resource_id', '') \
-        FROM operator_incident_projection ORDER BY last_seq DESC LIMIT 40";
+        FROM operator_incident_projection WHERE valid_to_seq IS NULL ORDER BY last_seq DESC LIMIT 40";
 
     let match_count_sql = if !skip_kpi && !filter_where_sql.is_empty() {
         Some(format!("SELECT count(*) FROM audit_log {filter_where_sql}"))
@@ -1801,6 +1846,7 @@ pub async fn fetch_audit_chain_filtered(db: &DbHandle, f: &AuditChainFilter<'_>)
             "severity": severity,
             "severity_label_ko": severity_label_ko,
             "severity_bucket": cell_str(r, 19),
+            "entry": serde_json::from_str::<Value>(&cell_str(r, 20)).unwrap_or(Value::Null),
             "approval_id": approval_id,
             "incident_number": incident_number,
             "risk_label": risk_label,

@@ -2,6 +2,8 @@
     const chartSvgs = new Set();
     const bindSvg = (svg) => {
       if (!(svg instanceof SVGSVGElement)) return;
+      // A drawing in a chat answer keeps its size and scrolls.
+      if (svg.closest(".chat-diagram")) return;
       if (svg.classList.contains("kpi-spark")) {
         svg.querySelectorAll("path, polyline, line").forEach((el) => el.setAttribute("vector-effect", "non-scaling-stroke"));
         return;
@@ -132,24 +134,6 @@
       { re: /미수집|데이터 없음|미연결/, title: "미측정 · 데이터 없음 보존 원칙", body: "수집되지 않은 값은 0이나 정상으로 대체하지 않고 미수집 상태로 명시합니다.", tone: "neutral" },
       { re: /조회 전용|읽기 전용|READ-ONLY/i, title: "조회 전용 안전 경계", body: "이 경로는 어떠한 인프라 상태 변경도 수행하지 않는 읽기 전용 관측입니다.", tone: "auto" }
     ];
-
-    const AGENT_ROLES = {
-      Odin: ["조정", "도메인 목표가 충돌할 때 하나를 고르고 매주 결과를 정리", "live"],
-      Heimdall: ["이상 탐지", "지표 이상·예측·표류 감지, 변경 후 상태 확인", "live"],
-      Huginn: ["신호 수집", "변경·경보·지표·비용 신호를 모아 이벤트로 게시", "auto"],
-      Freyr: ["용량 예측", "용량이 찰 시점을 예측하고 크기 조정을 제안", "sre"],
-      Forseti: ["판정", "규칙과 위험도로 자동·사람 승인·거부를 판정", "sre"],
-      Njord: ["비용 감시", "비용 급증과 월 예산 초과를 감지", "auto"],
-      Loki: ["복원력 점검", "승인받은 실험과 되돌리기 연습을 제안", "sec"],
-      Var: ["승인 관리", "사람에게 승인을 묻고 기한과 필요한 인원을 확인", "human"],
-      Thor: ["실행", "승인된 변경만 격리 실행기로 실행", "human"],
-      Vidar: ["되돌리기", "잘못된 변경을 이전 상태로 되돌림", "live"],
-      Bragi: ["설명·알림", "질문에 답하고 중요한 결과를 사람에게 알림", "auto"],
-      Saga: ["감사 기록", "모든 이벤트를 해시로 이어 기록하고 변조를 감시", "live"],
-      Mimir: ["규칙 관리", "규칙을 배포하고 배운 규칙의 사용을 관리", "auto"],
-      Norns: ["학습", "결과와 사람의 결정에서 새 규칙을 제안", "auto"],
-      Muninn: ["기억", "상태와 과거 사례를 보관하고 찾아 줌", "auto"]
-    };
 
     let visible = false;
     let lastPayloadKey = "";
@@ -584,7 +568,9 @@
 
     function enhanceSvgChartsAndGraphs(root) {
       root.querySelectorAll("svg").forEach((svg) => {
-        if (svg.closest(".topbar, .icon-rail, .rail-btn, .icon-btn, button.cs-btn, .fdai-heartbeat-indicator, .fdai-live-pulse-pill")) return;
+        // A chart with its own text for every mark needs no estimated values and no crosshair.
+        if (svg.hasAttribute("data-ut-own")) return;
+        if (svg.closest(".chat-diagram, .topbar, .icon-rail, .rail-btn, .icon-btn, button.cs-btn, .fdai-heartbeat-indicator, .fdai-live-pulse-pill")) return;
         const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
         const vbW = vb[2] || 0;
         const vbH = vb[3] || 0;

@@ -644,13 +644,6 @@
         "Confirms and executes only the action described above. Close or Esc cancels.",
 
       // Rust API (`domains/chat.rs`, `repos/chat.rs`) exact labels & notices
-      "온톨로지 · 리소스 인벤토리": "Ontology · Resource Inventory",
-      "운영 이력 (2단계 무결성 검증)": "Audit History (2-Phase Integrity Verified)",
-      "감사 로그 (2단계 · SHA-256)": "Audit Log (2-Phase · SHA-256)",
-      "인시던트 · 승인 연계 현황": "Incidents · Approval Linkage",
-      "운영 규칙 (MCSB / WARA)": "Operating Rules (MCSB / WARA)",
-      "지식 관리 · 운영 문서": "Knowledge Base · Runbooks",
-      "focus-cost-export (비용 내보내기)": "focus-cost-export (Cost Export)",
       "operator-service 미연결 (0으로 대체하지 않음)": "operator-service disconnected (never substituted with 0)",
       "operator-service 미연결": "operator-service disconnected",
       "운영 서비스 미연결": "Operations service disconnected",
@@ -816,16 +809,6 @@
         `A backend delay or network error (${err === "연결 실패" ? "Connection failed" : err}) occurred. Check connectivity and retry.`],
 
       // Rust API (`repos/chat.rs`, `domains/chat.rs`) dynamic strings
-      [/^로컬 DB 실측 · 전체 엔티티 (\d[\d,]*)건 \(Azure 리소스 (\d[\d,]*)건\) · 관계 (\d[\d,]*)건 · 연결률 (.+)$/,
-        (_, total, azure, links, pct) => `Local live DB · ${total} entities (${azure} Azure resources) · ${links} links · ${pct === "미측정" ? "Not measured" : pct} connected`],
-      [/^로컬 DB 실측 · 감사 기록 (\d[\d,]*)건 · 해시 체인 검증됨$/,
-        (_, n) => `Local live DB · ${n} audit records · Hash chain verified`],
-      [/^로컬 DB 실측 · 인시던트 (\d[\d,]*)건 \(진행 중 (\d[\d,]*)건\) · 승인 대기 (\d[\d,]*)건$/,
-        (_, total, active, hil) => `Local live DB · ${total} incidents (${active} active) · ${hil} pending approvals`],
-      [/^로컬 DB 실측 · 운영 규칙 (\d[\d,]*)건 · 정책 아티팩트 (\d[\d,]*)건 · 액션 유형 (\d[\d,]*)건$/,
-        (_, rules, pol, act) => `Local live DB · ${rules} rules · ${pol} policy artifacts · ${act} action types`],
-      [/^로컬 DB 실측 · 비용 내보내기 리소스 (\d[\d,]*)건$/,
-        (_, n) => `Local live DB · ${n} cost export resources`],
       [/^승인 대기열 안내 \((.+)\)$/, (_, target) => `Approval Queue Notice (${target})`],
       [/^승인 검토 초안 \((.+)\)$/, (_, target) => `Approval Review Draft (${target})`],
       [/^참고 출처 (\d[\d,]*)건 연결 · (\d[\d,]*)개 구간 실시간 출력 완료$/,

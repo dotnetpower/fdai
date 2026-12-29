@@ -36,6 +36,13 @@
       defender_security_signal: ["Defender 보안 신호", "Defender security signal"],
       honeytoken_touched: ["미끼 자격 증명 사용", "Decoy credential used"],
       attack_stage_chain: ["공격 단계 연속 실행", "Attack stage chain"],
+      agent_agent_health: ["에이전트 상태 이상", "Agent problem"],
+      agent_verdict: ["에이전트 판단 요청", "Agent asks for a decision"],
+      agent_issue: ["에이전트가 보고한 문제", "Problem reported by an agent"],
+      cloud_security_posture_drift: ["보안 설정 이탈", "Security setting drift"],
+      defender_cve_confirmed: ["확인된 취약점", "Confirmed vulnerability"],
+      service_health_planned_maintenance: ["Azure 예정 점검", "Azure planned maintenance"],
+      service_health_advisory: ["Azure 서비스 권고", "Azure service advisory"],
     };
 
     const OPS_ALERT_SOURCE_TEXT = {
@@ -120,6 +127,11 @@
       const resolved = s.match(/^Resolved:\s*(.+)$/i);
       if (resolved) {
         const inner = resolved[1].trim();
+        const closedBy = {
+          "the provider reports recovery": "Azure에서 복구를 확인함",
+          "a change worked": "적용한 조치로 정상화됨",
+        }[inner.toLowerCase()];
+        if (closedBy) return `${closedBy} · 해결됨`;
         const guid = inner.match(/^azure-policy\.([0-9a-f-]{36})$/i);
         const policy = guid
           ? policyNamesKo[guid[1].toLowerCase()] || `Azure Policy (${guid[1].slice(0, 8)}...)`
@@ -137,7 +149,7 @@
       }
       const rule = s.replace(/^Policy violation:\s*/i, "").match(/^([a-z0-9-]+(?:\.[a-z0-9-]+)+)(?=$|[\s:(])/i);
       const name = rule ? opsRuleNameKo(rule[1]) : "";
-      return name ? `${name} 미준수${leaf}` : "";
+      return name ? `${opsUnmetPolicyKo(name)}${leaf}` : "";
     }
     /** The reason that a person wrote for an approval request, or "" when an agent made the request. */
     function opsPersonReason(context) {
@@ -277,7 +289,7 @@
 
     /** Order of two baseline rows for a table column, over the whole list and not one page. */
     function compareBaselineRows(a, b, sort) {
-      const text = (r) => ({ id: `${r.ruleLabel || r.humanTitle || r.id} ${r.resourceLeaf || ""}`, ver: r.ver, status: r.label }[sort.key]);
+      const text = (r) => ({ id: `${r.ruleLabel || r.humanTitle || r.id} ${r.resourceLeaf || ""}`, status: r.label }[sort.key]);
       const number = (r) => ({ count: Number.isFinite(r.countNum) ? r.countNum : parseInt(String(r.count).replace(/\D+/g, ""), 10) || 0, time: r.timeMs || 0 }[sort.key]);
       const cmp = sort.key === "count" || sort.key === "time"
         ? number(a) - number(b) || String(a.time || "").localeCompare(String(b.time || ""))
@@ -383,7 +395,7 @@
         limitation: lite
           ? "Lite 관찰 전용 모드입니다. 이 장애에는 조치 명령이 없고 조회 명령만 제공합니다."
           : "이 장애에는 조치 명령이 없고 조회 명령만 제공합니다.",
-        recommendedAction: "조회 명령으로 현재 설정을 확인하고 직접 조치한 뒤 '상태 재검증'으로 해소를 확인하세요.",
+        recommendedAction: "조회 명령으로 현재 설정을 확인하고 직접 조치한 뒤 '상태 다시 확인'으로 해소를 확인하세요.",
       };
     }
 
@@ -393,6 +405,89 @@
       const names = (it) => [it.id, it.canonicalId, it.correlationId].some((v) => Boolean(v) && String(v) === want);
       return Boolean(want) && all.some(names) && !shown.some(names);
     }
+
+    /**
+     * How a closed incident ended: the sentence of the drawer, whether something checked the recovery, and
+     * what is left to do. A closed state alone does not say that anyone approved, changed or checked anything.
+     */
+    const OPS_INCIDENT_ENDINGS = {
+      provider: { verified: true, check: ["복구 확인", "Recovery confirmed"], by: "Azure",
+        say: ["Azure에서 복구가 확인되어 종결되었습니다. FDAI가 실행한 조치 기록은 없습니다.", "Azure reported the recovery, so this incident is closed. No action by FDAI is recorded."],
+        next: ["같은 장애가 반복되면 Azure 상태 기록에서 원인을 확인하세요.", "If the same incident comes back, look for the cause in the Azure health history."] },
+      change: { verified: true, check: ["조치 효과 확인", "Effect of the change confirmed"], by: "운영 이력",
+        say: ["적용한 조치의 효과가 확인되어 종결되었습니다.", "The applied change worked, so this incident is closed."],
+        next: ["추가로 할 일이 없습니다.", "Nothing more to do."] },
+      rule: { verified: true, check: ["규칙 재평가 통과", "Rule check passed again"], by: "운영 이력",
+        say: ["규칙을 다시 평가한 결과 위반이 해소되어 종결되었습니다. 누가 어떻게 조치했는지는 기록되지 않았습니다.", "A new rule check found no violation, so this incident is closed. Who fixed it, and how, is not recorded."],
+        next: ["추가로 할 일이 없습니다.", "Nothing more to do."] },
+      person: { verified: false, check: ["담당자가 해결로 기록", "Marked as resolved by a person"], by: "운영자",
+        say: ["담당자가 해결됨으로 기록해 종결되었습니다. 실제로 해결되었는지 확인한 기록은 없습니다.", "A person marked this incident as resolved. No check of the result is recorded."],
+        next: ["'상태 다시 확인'으로 실제로 해결되었는지 확인하세요.", "Check the state again to confirm that it is really resolved."] },
+      unknown: { verified: false, check: ["해결됨으로 기록", "Recorded as resolved"], by: "운영 이력",
+        say: ["해결됨으로 기록되어 있습니다. 어떻게 해결되었는지는 기록되지 않았습니다.", "It is recorded as resolved. How it was resolved is not recorded."],
+        next: ["'상태 다시 확인'으로 실제로 해결되었는지 확인하세요.", "Check the state again to confirm that it is really resolved."] },
+    };
+
+    /** Whether the present state comes from a person: their newest state record is later than the last incident event. */
+    function opsStateSetByPerson(item) {
+      const at = (v) => Date.parse(String(v || "")) || 0;
+      const set = Math.max(0, ...(item.interventions || []).filter((iv) => iv && iv.target_status).map((iv) => at(iv.recorded_at)));
+      return set > 0 && set >= Math.max(0, ...(item.history || []).map((h) => at(h?.created_at)));
+    }
+
+    /** Key of OPS_INCIDENT_ENDINGS for a closed incident, read from its last record only. */
+    function opsIncidentEnding(item) {
+      if (opsStateSetByPerson(item)) return "person";
+      const last = (item.history || []).at(-1)?.entry || {};
+      const how = String(last.title || "").match(/^Resolved: (.+)$/)?.[1] || "";
+      if (last.resolved_by === "verified_change" || how === "a change worked") return "change";
+      if (how === "the provider reports recovery") return "provider";
+      return how || /^Compliance verified\b/.test(String(last.summary || "")) ? "rule" : "unknown";
+    }
+
+    /**
+     * Steps of an incident. A step counts as done only when a record says so: `ending` is the key of
+     * OPS_INCIDENT_ENDINGS, `byPerson` says that a person set the state, `approver` and `executor` are display names.
+     */
+    function opsIncidentPhases({ stage, lite, lead, tone, ending, linkedHil, byPerson, approver, executor }) {
+      const step = (n, st, badge, tn, who) => ({ n, st, badge, tone: tn, who });
+      const end = OPS_INCIDENT_ENDINGS[ending] || OPS_INCIDENT_ENDINGS.unknown;
+      const none = "기록 없음";
+      const verifier = "효과 검증기 · 운영 이력";
+      const guide = "운영자 · CLI/Terraform";
+      const recheck = "상태 다시 확인 · 자동 수집";
+      const checked = (n) => (end.verified
+        ? step(n, "done", end.check[0], "live", end.by)
+        : step(n, "wait", "검증 기록 없음", "neutral", end.by));
+      if (lite) {
+        const [a, b, c] = ["1. 탐지·관측", "2. 조치 가이드", "3. 해소 재검증"];
+        if (stage === "resolved") return [step(a, "done", "완료", "live", lead), ending === "change" ? step(b, "done", "적용 완료", "live", guide) : step(b, "wait", none, "neutral", guide), checked(c)];
+        if (stage === "verifying") return [step(a, "done", "완료", "live", lead), step(b, "done", "적용 완료", "live", guide), step(c, "current", "효과 확인 중", "sre", recheck)];
+        if (stage === "responding") return [step(a, "done", "완료", "live", lead), step(b, "current", "대응 진행 중", "sre", guide), step(c, "wait", "예정", "neutral", recheck)];
+        if (stage === "review") return [step(a, "done", "규칙 확인", "live", lead), step(b, "current", "조치 검토", tone, "CLI · Terraform 준비됨"), step(c, "wait", "대기", "neutral", recheck)];
+        return [step(a, "current", "조사 중", tone, lead), step(b, "wait", "준비 시", "neutral", guide), step(c, "wait", "예정", "neutral", recheck)];
+      }
+      const [a, b, c, d] = ["1. 조사", "2. 승인", "3. 대응", "4. 검증"];
+      // A linked request proves that approval was asked for, not that it was given.
+      const approval = step(b, "wait", linkedHil ? "요청됨" : none, "neutral", approver);
+      const doer = byPerson ? "운영자" : executor;
+      if (stage === "resolved") return [step(a, "done", "완료", "live", lead), approval, ending === "change" ? step(c, "done", "완료", "live", executor) : step(c, "wait", none, "neutral", executor), checked(d)];
+      if (stage === "approval") return [step(a, "done", "수집됨", "live", lead), step(b, "current", "승인 대기", "human", approver), step(c, "wait", "대기", "neutral", executor), step(d, "wait", "예정", "neutral", verifier)];
+      if (stage === "responding") return [step(a, "done", "수집됨", "live", lead), approval, step(c, "current", "조치 중", "sre", doer), step(d, "wait", "예정", "neutral", verifier)];
+      if (stage === "verifying") return [step(a, "done", "수집됨", "live", lead), approval, step(c, "done", "완료", "live", doer), step(d, "current", "효과 확인 중", "sre", verifier)];
+      if (stage === "review") return [step(a, "done", "규칙 확인", "live", lead), step("2. 조치·승인", "current", "조치 검토", tone, `권장안 준비 · ${approver}`), step(c, "wait", "대기", "neutral", executor), step(d, "wait", "예정", "neutral", verifier)];
+      return [step(a, "current", "조사 중", tone, lead), step(b, "wait", "필요 시", "neutral", approver), step(c, "wait", "대기", "neutral", executor), step(d, "wait", "예정", "neutral", verifier)];
+    }
+
+    /** Checklist lines of a closed incident. */
+    function opsClosedChecklist(ending, lead) {
+      const end = OPS_INCIDENT_ENDINGS[ending] || OPS_INCIDENT_ENDINGS.unknown;
+      return [
+        { done: true, label: "장애 목록 반영 확인", owner: lead },
+        { done: true, label: end.check[0], owner: end.by },
+        ...(end.verified ? [] : [{ done: false, label: "해결 여부 재확인", owner: "운영자" }]),
+      ];
+    }
     // </fdai-ops-incident-plan>
 
     (() => {
@@ -400,7 +495,21 @@
       [OPS_INCIDENT_STATE_TEXT, OPS_ALERT_KIND_TEXT, OPS_ALERT_SOURCE_TEXT].forEach((table) => {
         Object.values(table).forEach(([ko, en]) => { catalog[ko] = en; });
       });
+      Object.values(OPS_INCIDENT_ENDINGS).forEach((end) => [end.check, end.say, end.next].forEach(([ko, en]) => { catalog[ko] = en; }));
+      Object.assign(catalog, {
+        "장애 요약": "Incident summary", "장애, 리소스 검색": "Search incident or resource",
+        "키보드로 옮기기: j/k, ↑/↓, Enter": "Move with the keyboard: j/k, ↑/↓, Enter",
+        "브리핑, JSONL 내보내기": "Briefing, JSONL export", "고른 장애 한꺼번에 처리": "Work on the chosen incidents together",
+        "기록 없음": "No record", "검증 기록 없음": "No check recorded", "해결 여부 재확인": "Confirm that it is resolved", "운영자": "Operator",
+        "모두 선택": "Select all", "미해결 먼저": "Open first", "조치·승인": "Fix and approval", "해소 재검증": "Re-verify resolution", "권장안 준비": "Proposal ready",
+        "긴급 (바로 대응)": "Critical (respond now)", "높음 (먼저 조사)": "High (investigate first)", "보통 (업무 시간에 처리)": "Medium (during working hours)", "낮음 (지켜보기)": "Low (keep an eye on it)",
+        "해결 확인": "How it was resolved", "후속 조치": "Follow-up", "■ 3. 해결 확인 및 후속 조치": "■ 3. How It Was Resolved & Follow-Up",
+      });
       const rules = [
+        [/^해결 확인 \((\d+) \/ (\d+)\)$/, (_, a, b) => `How it was resolved (${a} / ${b})`],
+        [/^(\S+) 현재 상태 확인$/, (_, name) => `Check the present state of ${name}`],
+        [/^- 대상\((.+)\): 장애 발생 이력$/, (_, name) => `- Target (${name}): incident on record`],
+        [/^\+ 기록된 상태: 해결됨$/, () => "+ Recorded state: Resolved"],
         [/^([^가-힣]+) 미준수$/, (_, name) => `${name} not met`],
         [/^([^가-힣]+) · 해결됨$/, (_, name) => `${name} · Resolved`],
       ];

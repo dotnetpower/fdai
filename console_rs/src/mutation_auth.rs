@@ -57,6 +57,16 @@ impl MutationAuthPolicy {
         }
     }
 
+    /// A Contributor, Approver or Owner whose name goes into a change record.
+    pub const fn recorded_person() -> Self {
+        Self {
+            allow_contributor: true,
+            require_owner_only: false,
+            require_credential_when_offline: true,
+            require_signed_in_person: true,
+        }
+    }
+
     /// The Approver or Owner who makes a decision, such as an approval or an exemption.
     pub const fn deciding_approver() -> Self {
         Self {
@@ -237,10 +247,29 @@ pub fn has_env_authenticator_configured() -> bool {
         || is_truthy_env("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
 }
 
+/// Who made a request: the account id, and the sign-in name when the token holds one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MutationActor {
+    pub id: String,
+    pub name: Option<String>,
+}
+
+impl MutationActor {
+    fn unnamed(id: impl Into<String>) -> Self {
+        Self { id: id.into(), name: None }
+    }
+}
+
+impl From<fdai_http_runtime::VerifiedOperatorIdentity> for MutationActor {
+    fn from(verified: fdai_http_runtime::VerifiedOperatorIdentity) -> Self {
+        Self { id: verified.principal.subject_id, name: verified.username }
+    }
+}
+
 fn try_verify_easy_auth_hs256_mutation(
     explicit_auth_hdr: Option<&str>,
     policy: MutationAuthPolicy,
-) -> Option<Result<String, (StatusCode, &'static str)>> {
+) -> Option<Result<MutationActor, (StatusCode, &'static str)>> {
     if !is_truthy_env("FDAI_CONSOLE_V1_TRUST_EASY_AUTH") {
         return None;
     }
@@ -285,7 +314,7 @@ fn try_verify_easy_auth_hs256_mutation(
         ]
     };
     if verified.principal.roles.iter().any(|r| allowed.contains(r)) {
-        Some(Ok(verified.principal.subject_id))
+        Some(Ok(verified.into()))
     } else {
         Some(Err((
             StatusCode::FORBIDDEN,
@@ -298,13 +327,23 @@ fn try_verify_easy_auth_hs256_mutation(
     }
 }
 
-/// Core fail-closed mutation authentication verifier shared across all Console v1 write domains.
 pub async fn verify_mutation_auth_with_token(
     headers: &HeaderMap,
     db_configured: bool,
     expected_control_token: Option<&str>,
     policy: MutationAuthPolicy,
 ) -> Result<String, (StatusCode, &'static str)> {
+    let actor = verify_mutation_actor_with_token(headers, db_configured, expected_control_token, policy);
+    actor.await.map(|actor| actor.id)
+}
+
+/// Core fail-closed mutation authentication verifier shared across all Console v1 write domains.
+async fn verify_mutation_actor_with_token(
+    headers: &HeaderMap,
+    db_configured: bool,
+    expected_control_token: Option<&str>,
+    policy: MutationAuthPolicy,
+) -> Result<MutationActor, (StatusCode, &'static str)> {
     let explicit_auth_hdr = match validate_authorization_header_syntax(headers) {
         Ok(hdr) => hdr,
         Err(code) => return Err((StatusCode::BAD_REQUEST, code)),
@@ -327,7 +366,7 @@ pub async fn verify_mutation_auth_with_token(
                     return Err((StatusCode::FORBIDDEN, "signed_in_person_required"));
                 }
                 let claimed = sanitized_actor_header(headers, "control-token");
-                return Ok(format!("service:{claimed}"));
+                return Ok(MutationActor::unnamed(format!("service:{claimed}")));
             }
             return Err((StatusCode::FORBIDDEN, "invalid_operator_control_token"));
         }
@@ -335,7 +374,8 @@ pub async fn verify_mutation_auth_with_token(
     }
 
     if let Some(local_cli_actor) = try_verify_loopback_local_cli_dev_session(headers) {
-        return Ok(local_cli_actor);
+        let name = local_cli_actor.strip_prefix("local-azure-cli:").map(String::from);
+        return Ok(MutationActor { id: local_cli_actor, name });
     }
 
     if explicit_auth_hdr.is_none() && has_non_loopback_browser_origin(headers) {
@@ -363,7 +403,7 @@ pub async fn verify_mutation_auth_with_token(
                 ]
             };
             return match auth.require_any(explicit_auth_hdr, allowed).await {
-                Ok(verified) => Ok(verified.principal.subject_id),
+                Ok(verified) => Ok(verified.into()),
                 Err(fdai_http_runtime::AuthError::Unauthenticated(_)) => {
                     Err((StatusCode::UNAUTHORIZED, "operator_authentication_required"))
                 }
@@ -395,7 +435,7 @@ pub async fn verify_mutation_auth_with_token(
         return Err((StatusCode::FORBIDDEN, "cross_origin_mutation_denied"));
     }
 
-    Ok(String::from("console-v1-offline-dryrun"))
+    Ok(MutationActor::unnamed("console-v1-offline-dryrun"))
 }
 
 pub async fn verify_mutation_auth(
@@ -403,11 +443,20 @@ pub async fn verify_mutation_auth(
     db_configured: bool,
     policy: MutationAuthPolicy,
 ) -> Result<String, (StatusCode, &'static str)> {
+    verify_mutation_actor(headers, db_configured, policy).await.map(|actor| actor.id)
+}
+
+/// Like `verify_mutation_auth`, with the name of the person for a change record.
+pub async fn verify_mutation_actor(
+    headers: &HeaderMap,
+    db_configured: bool,
+    policy: MutationAuthPolicy,
+) -> Result<MutationActor, (StatusCode, &'static str)> {
     let expected_tok = std::env::var("FDAI_OPERATOR_CONTROL_TOKEN")
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| s.len() >= 16);
-    verify_mutation_auth_with_token(headers, db_configured, expected_tok.as_deref(), policy).await
+    verify_mutation_actor_with_token(headers, db_configured, expected_tok.as_deref(), policy).await
 }
 
 #[cfg(test)]

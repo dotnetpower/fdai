@@ -951,8 +951,31 @@
     };
 
     let liveEventSource = null;
-    let livePaused = false;
     let sseErrorCount = 0;
+
+    /* The shared page code writes the names of the subscriptions into the filter. Drawing the filter again keeps them. */
+    const opsSubNames = new Map();
+    function opsKeepSubNames(select) {
+      for (const o of select?.options || []) {
+        if (o.value && !/[0-9a-f]{8}(?:-[0-9a-f]{4}|…)/i.test(o.text)) opsSubNames.set(o.value.toLowerCase(), o.text);
+      }
+    }
+    {
+      // The names can arrive after the form for a new incident was filled.
+      const filter = document.getElementById("opsSubFilter");
+      if (filter) new MutationObserver(() => {
+        opsKeepSubNames(filter);
+        for (const o of document.getElementById("incNewSub")?.options || []) {
+          const text = opsNamedOption({ value: o.value, label: o.text }, false).label;
+          if (text !== o.text) o.text = text;
+        }
+      }).observe(filter, { childList: true });
+    }
+    function opsNamedOption({ value, label, title }, withPrefix) {
+      const name = opsSubNames.get(String(value).toLowerCase());
+      if (!name) return { value, label, title };
+      return { value, label: withPrefix ? name : name.replace(/^(?:구독|Subscription): /, ""), title };
+    }
 
     function syncLiveScopeSelects(effectiveScope) {
       const entries = effectiveScope?.monitoring?.entries;
@@ -967,8 +990,9 @@
           ? window.fdaiV1Humanize.shortSubscription(s)
           : s;
         const label = withPrefix ? (/^구독\b/.test(shortLbl) ? shortLbl : `구독: ${shortLbl}`) : shortLbl;
-        return { value: s, label, title: s };
+        return opsNamedOption({ value: s, label, title: s }, withPrefix);
       };
+      opsKeepSubNames(document.getElementById("opsSubFilter"));
       const incSel = document.getElementById("incNewSub");
       if (incSel) {
         setSelectOptions(
@@ -981,7 +1005,7 @@
       if (opsSel) {
         const prev = opsSel.value || "all";
         const opts = effectiveSubs.length
-          ? [{ value: "all", label: `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => fmtSubOpt(s, true))]
+          ? [{ value: "all", label: opsSubNames.get("all") && effectiveSubs.every((x) => opsSubNames.has(x.toLowerCase())) ? opsSubNames.get("all") : `구독: 전체 연결 구독 (${effectiveSubs.length})` }, ...effectiveSubs.map((s) => fmtSubOpt(s, true))]
           : [{ value: "all", label: "구독: 연결된 구독 없음 (미등록)" }];
         setSelectOptions(opsSel, opts);
         if (opts.some((o) => o.value === prev)) opsSel.value = prev;
@@ -1001,7 +1025,8 @@
           if (aEl && axis) aEl.value = axis;
           if (vEl && val) vEl.value = val;
           updateAqPreview();
-          showToast(`${hRule(rule)} 항목을 개선 제안 폼에 불러왔습니다.`);
+          showToast(opsTx(`초안에 '${opsRuleText(rule)}' 규칙을 넣었습니다.`, `The rule "${opsRuleText(rule)}" is in the draft.`));
+          document.getElementById("aqDraftCard")?.scrollIntoView({ block: "nearest", behavior: "smooth" });
         });
       });
     }
@@ -1019,38 +1044,18 @@
       });
     }
 
+    const OPS_LOADING_REASON = "실측 데이터 조회 중...";
     function clearPanelForLive(panelId, reasonMsg) {
       const msg = reasonMsg || "수집된 데이터 없음 (미측정)";
       switch (panelId) {
         case "live": {
           updateGuestLogReview(null, null);
-          const lbl = document.getElementById("liveActiveRulesLabel");
-          if (lbl) lbl.textContent = "승인 대기";
-          const rulesEl = document.getElementById("liveActiveRulesCount");
-          if (rulesEl) rulesEl.textContent = "미측정";
-          const obsEl = document.getElementById("liveObservedCount");
-          if (obsEl) obsEl.textContent = "미측정";
-          const dropEl = document.getElementById("liveDroppedFrames");
-          if (dropEl) dropEl.textContent = "미측정";
-          const unmEl = document.getElementById("liveUnmeasuredNotice");
-          if (unmEl) {
-            unmEl.className = "cs-badge tone-neutral";
-            unmEl.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(msg));
-          }
-          const srcList = document.getElementById("liveSourceHealthList");
-          if (srcList) srcList.replaceChildren(mkEmptyBox("관측 소스 상태 없음", msg));
           replaceArray(LIVE_TILES, []);
-          LIVE_TICKER_ENTRIES.splice(0, LIVE_TICKER_ENTRIES.length);
           lastLiveSseRxAt = 0;
-          const freshBadge = document.getElementById("liveTileFreshnessBadge");
-          if (freshBadge) {
-            freshBadge.className = "cs-badge tone-neutral";
-            freshBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("관측 대기"));
-          }
-          syncLiveTileFilterLabels();
-          renderLiveTiles();
-          renderLiveHeatmap([], "-", { dayBuckets: [], anchorAt: "", emptyMessage: msg });
-          renderLiveTickerFromItems([], msg);
+          liveSources = [];
+          liveEmptyText = msg;
+          liveHeatmapState = { isLive: true, weekBuckets: [], dayBuckets: [] };
+          renderLiveBoard();
           break;
         }
         case "gpu": {
@@ -1070,6 +1075,8 @@
         case "incidents": {
           replaceArray(INCIDENTS, []);
           selectedIncId = "";
+          // Waiting for the first answer is not a failure.
+          incUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg || "unread";
           renderIncidents();
           break;
         }
@@ -1104,13 +1111,7 @@
           VR_BACKEND_SUMMARY = null;
           replaceArray(VR_ITEMS, []);
           selectedVrId = "";
-          const vrUnEl = document.getElementById("vrUnscannedBox");
-          if (vrUnEl) {
-            vrUnEl.replaceChildren(
-              domEl("strong", { text: "커버리지 경계 (미측정)" }),
-              domEl("span", { className: "ops-muted", text: `${msg} (미측정)` })
-            );
-          }
+          vrUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           renderVulnRisk();
           break;
         }
@@ -1118,64 +1119,21 @@
           baselineCoverageFromDb = null;
           replaceArray(BASELINES, []);
           selectedBlId = "";
-          const heading = document.getElementById("blViewHeading");
-          if (heading) heading.textContent = "설정 기준 평가 (실측 조회 중)";
-          const kpiChips = document.getElementById("blKpiChips");
-          if (kpiChips) kpiChips.replaceChildren();
-          const metaCard = document.getElementById("blMetaCard");
-          if (metaCard) {
-            metaCard.replaceChildren(
-              domEl("div", { className: "insp-title", text: "기준선 요약" }),
-              mkKv("활성 세대", "조회 중...", { mono: true }),
-              mkKv("준수 / 이탈", "조회 중..."),
-              mkKv("최근 평가", "조회 중...", { mono: true })
-            );
-          }
+          blUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           renderBaselines();
           break;
         }
         case "alert-quality": {
-          const aqScopeSel = document.getElementById("aqScopeSelect");
-          if (aqScopeSel) setSelectOptions(aqScopeSel, [], "등록된 평가 범위 없음 (미측정)");
-          const aqSupBadge = document.getElementById("aqSuppressionBadge");
-          if (aqSupBadge) {
-            aqSupBadge.className = "cs-badge tone-neutral";
-            aqSupBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode(`알림 품질: ${msg}`));
-          }
-          const aqAckBadge = document.getElementById("aqAckBadge");
-          if (aqAckBadge) {
-            aqAckBadge.className = "cs-badge tone-neutral";
-            aqAckBadge.replaceChildren(domEl("span", { className: "cs-dot" }), document.createTextNode("확인 응답률: 미측정"));
-          }
-          const titleEl = document.getElementById("aqChartTitle");
-          const descEl = document.getElementById("aqChartDesc");
-          const hostEl = document.getElementById("aqChartHost");
-          if (titleEl) titleEl.textContent = "규칙별 실측 알림 전달 · 에피소드 현황";
-          if (descEl) descEl.textContent = "PostgreSQL 알림 품질 평가 리포트 실측 기준입니다. 미수집 일별 시계열은 임의 생성하지 않습니다.";
-          if (hostEl) hostEl.replaceChildren(mkEmptyBox("알림 품질 평가 그래프 미측정", msg));
-          const tbody = document.getElementById("aqFindingsTableBody");
-          if (tbody) {
-            tbody.replaceChildren(
-              domEl("tr", null, domEl("td", { attrs: { colspan: "5" }, style: "text-align:center;padding:18px;color:var(--cs-text-soft)", text: msg }))
-            );
-          }
-          const rSel = document.getElementById("aqRuleSelect");
-          if (rSel) setSelectOptions(rSel, [], "선택 가능한 규칙 없음");
-          const vEl = document.getElementById("aqValueInput");
-          if (vEl) vEl.value = "";
-          updateAqPreview();
+          aqUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
+          opsAlertQualityData = null;
+          opsAlertQualityRows = [];
+          replaceArray(AQ_ALERTS, []);
+          hydrateAlertQualityPanel(null);
           break;
         }
         case "detection-readiness": {
-          const sumEl = document.getElementById("detCoverageSummaryItems");
-          if (sumEl) {
-            sumEl.replaceChildren(
-              mkBadge("neutral", `탐지 커버리지: ${msg}`, true),
-              domEl("span", { className: "ops-coverage-item" }, "K8s 커서 ", domEl("strong", { text: "미측정" }))
-            );
-          }
+          detUnreadReason = reasonMsg === OPS_LOADING_REASON ? "" : msg;
           replaceArray(DET_ROWS, []);
-          detSel = { row: 0, col: DET_COLS[0] };
           renderDetectionMatrix();
           break;
         }
@@ -1292,7 +1250,7 @@
     function resetInteractiveModeState() {
       Object.keys(hilDecisions).forEach((k) => delete hilDecisions[k]);
       currentSub = "all";
-      liveFilter = "all";
+      liveBoard.kind = "all";
       incFilter = "all";
       incQuery = "";
       window._opsIncInterveneOpen = false;
@@ -1314,6 +1272,9 @@
       blFilter = "all";
       blPage = 1;
       aqViewMode = "core";
+      aqState = "open";
+      aqAlertPage = 1;
+      aqRulePage = 1;
       syncAqViewChips();
       delivCh = "all";
       wfMode = "all";
@@ -1339,9 +1300,10 @@
           ? window.fdaiV1Humanize.shortSubscription(s)
           : s;
         const label = withPrefix ? (/^구독\b/.test(shortLbl) ? shortLbl : `구독: ${shortLbl}`) : shortLbl;
-        return { value: s, label, title: s };
+        return opsNamedOption({ value: s, label, title: s }, withPrefix);
       };
       const opsSel = document.getElementById("opsSubFilter");
+      opsKeepSubNames(opsSel);
       if (opsSel) {
         const opts = liveKnownSubs.length
           ? [{ value: "all", label: `구독: 전체 연결 구독 (${liveKnownSubs.length})` }, ...liveKnownSubs.map((s) => fmtSubShort(s, true))]
@@ -1357,7 +1319,7 @@
           "연결된 구독 없음 (미등록)"
         );
       }
-      updateLiveStreamBadge("not-measured", "실시간 연결 준비 중", "neutral");
+      renderLiveConnection();
       [
         "live", "gpu", "incidents", "hil-queue", "code-security",
         "vulnerability-risk", "configuration-baselines", "alert-quality",

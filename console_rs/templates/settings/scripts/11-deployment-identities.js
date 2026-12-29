@@ -1,1079 +1,397 @@
+/* FDAI Console v1 - Settings: the Azure accounts that FDAI uses, compared with what they should have.
+ * Reads only. Nothing on this tab changes a permission in Azure. */
 (function () {
   "use strict";
 
-  const state = {
-    mode: "live",
-    category: "all",
-    statusFilter: "all",
-    subscriptionId: "all",
-    query: "",
-    payload: null,
-    selectedId: null,
-    abortController: null,
-  };
+  const P = window.fdaiPeoplePanels;
+  const { t, el, num } = P;
+  const byId = (id) => document.getElementById(id);
+  const list = (v) => (Array.isArray(v) ? v : []);
+  const FEW = 10;
+  const state = { mode: "live", category: "all", statusFilter: "all", subscriptionId: "all", query: "", payload: null, error: null, all: false, abort: null };
+  const isEn = () => (document.documentElement.lang || "").toLowerCase().startsWith("en");
+  const badge = (s) => P.parts().badge(s.text, s.tone);
+  const setText = (id, value) => { const node = byId(id); if (node) node.textContent = value; };
 
-  function isEn() {
-    const lang = (document.documentElement.lang || "").toLowerCase();
-    return lang.startsWith("en");
-  }
-
-  function t(ko, en) {
-    if (window.fdaiV1I18n?.t) return window.fdaiV1I18n.t(ko, en);
-    return isEn() ? en : ko;
-  }
-
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text != null) node.textContent = String(text);
-    return node;
-  }
-
-  async function copyTextSafe(text) {
+  async function copyText(text) {
     const clean = String(text || "").trim();
-    if (!clean) return false;
-    if (navigator.clipboard?.writeText) {
-      try {
-        await navigator.clipboard.writeText(clean);
-        return true;
-      } catch (_err) {
-        // Fallback below
-      }
-    }
-    try {
-      const ta = document.createElement("textarea");
-      ta.value = clean;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      const ok = document.execCommand("copy");
-      document.body.removeChild(ta);
-      return Boolean(ok);
-    } catch (_err) {
-      return false;
-    }
+    let ok = false;
+    try { await navigator.clipboard.writeText(clean); ok = Boolean(clean); } catch (_e) { /* told below */ }
+    window.fdaiAnnounce?.(ok ? t("복사했습니다", "Copied") : t("복사하지 못했습니다", "Could not copy"));
+    return ok;
   }
 
-  function statusMeta(code) {
-    switch (code) {
-      case "verified":
-        return { tone: "live", label: t("정상 일치", "Verified") };
-      case "no_identity_required":
-        return { tone: "live", label: t("MI 미부착 (정상)", "No MI Required") };
-      case "missing_roles":
-        return { tone: "human", label: t("필수 권한 누락", "Missing Roles") };
-      case "scope_escalated":
-        return { tone: "human", label: t("스코프 확장", "Scope Escalated") };
-      case "unexpected_roles":
-        return { tone: "human", label: t("미계획 권한", "Unexpected Roles") };
-      case "over_privileged":
-        return { tone: "sec", label: t("과권한 경고", "Over-Privileged") };
-      case "not_deployed":
-        return { tone: "neutral", label: t("미배포 / 비활성", "Not Deployed") };
-      default:
-        return { tone: "neutral", label: t("미측정 (설계 명세)", "Blueprint / Unmeasured") };
-    }
+  /* ---------- Words ---------- */
+
+  // rank: what needs a look comes first.
+  function statusOf(code) {
+    return {
+      over_privileged: { rank: 0, tone: "sec", text: t("금지된 권한 있음", "Forbidden permission") },
+      missing_roles: { rank: 1, tone: "sre", text: t("필요한 권한 없음", "Permission missing") },
+      scope_escalated: { rank: 2, tone: "sre", text: t("범위가 너무 넓음", "Scope too wide") },
+      unexpected_roles: { rank: 3, tone: "sre", text: t("설계에 없는 권한", "Not in the design") },
+      verified: { rank: 4, tone: "live", text: t("설계와 같음", "Matches the design") },
+      no_identity_required: { rank: 5, tone: "live", text: t("권한이 필요 없음", "Needs no permission") },
+      not_deployed: { rank: 7, tone: "neutral", text: t("배포 안 됨", "Not deployed") },
+    }[code] || { rank: 6, tone: "neutral", text: t("미측정", "Not measured") };
+  }
+  const diffOf = (code) => ({
+    satisfied: { text: t("있음", "Granted"), tone: "live" },
+    scope_escalated: { text: t("범위가 너무 넓음", "Scope too wide"), tone: "sre" },
+    missing_required: { text: t("없음", "Missing"), tone: "sec" },
+    optional_not_assigned: { text: t("선택 (쓰지 않음)", "Optional (not used)"), tone: "neutral" },
+    forbidden: { text: t("금지된 권한", "Forbidden"), tone: "sec" },
+    unexpected: { text: t("설계에 없음", "Not in the design"), tone: "sre" },
+  }[code] || { text: t("미측정", "Not measured"), tone: "neutral" });
+
+  const SCOPES = {
+    subscription: ["구독", "Subscription"], target_subscriptions: ["관제하는 구독", "Watched subscriptions"], app_resource_group: ["FDAI 리소스 그룹", "FDAI resource group"],
+    target_resource_group: ["대상 리소스 그룹", "Target resource group"], ops_resource_group: ["운영 리소스 그룹", "Operations resource group"], dr_resource_group: ["재해 복구 리소스 그룹", "Recovery resource group"],
+    log_analytics_workspace: ["Log Analytics 작업 영역", "Log Analytics workspace"], container_registry: ["컨테이너 레지스트리", "Container registry"], key_vault: ["Key Vault", "Key Vault"],
+    key_vault_secret: ["Key Vault 비밀값 하나", "One Key Vault secret"], event_hubs_topic: ["Event Hubs 토픽", "Event Hubs topic"], azure_openai: ["Azure OpenAI", "Azure OpenAI"], aks_cluster: ["AKS 클러스터", "AKS cluster"],
+    document_storage: ["문서 저장소", "Document storage"], document_intelligence: ["Document Intelligence", "Document Intelligence"], communication_service: ["메일 발송 서비스", "Email service"],
+    case_history_storage: ["사례 저장소", "Case storage"], state_storage_account: ["Terraform 상태 저장소", "Terraform state storage"], source_postgres_server: ["원본 데이터베이스", "Source database"],
+    virtual_machine: ["VM 하나", "One VM"], forbidden: ["금지", "Forbidden"], unplanned: ["설계에 없음", "Not in the design"],
+  };
+  const scopeName = (kind) => (SCOPES[kind] ? t(...SCOPES[kind]) : String(kind || ""));
+  const categoryName = (id) => {
+    const known = { console_api: ["콘솔", "Console"], observation_log_read: ["관측과 비용", "Watching and cost"], resource_mutation_thor: ["조치 실행", "Carrying out actions"], deploy_runner: ["배포", "Deployment"], platform_internal: ["내부 작업", "Internal work"] }[id];
+    return known ? t(...known) : String(id || "");
+  };
+  // An assignment shows as the name of the resource that it reaches.
+  function assignedTo(scope) {
+    const s = String(scope || "");
+    const parts = s.split("/").filter(Boolean);
+    if (!parts.length) return "";
+    if (parts.length <= 2) return t("구독 전체", "Whole subscription");
+    if (/resourceGroups$/i.test(parts[parts.length - 2])) return t(`리소스 그룹 ${parts[parts.length - 1]}`, `Resource group ${parts[parts.length - 1]}`);
+    return parts[parts.length - 1];
+  }
+  const nameOf = (item) => String((isEn() ? item.display_name_en : item.display_name_ko) || item.name_pattern || item.id);
+  const roleNames = (rows) => [...new Set(list(rows).map((r) => r.role_name).filter(Boolean))];
+  const measured = () => Boolean(state.payload?.db_measured) && state.payload.mode !== "blueprint";
+  const canChange = (item) => (item.identity_kind === "none" ? t("없음", "None") : item.allows_target_write ? t("승인 후 가능", "After approval") : t("읽기만", "Read only"));
+
+  /* ---------- Screen ---------- */
+
+  const alertsOf = (d) => list(d.identities).filter((i) => statusOf(i.verification_status).rank < 4).length;
+
+  function drawFigures() {
+    const d = state.payload, sum = d?.summary || {}, wait = !d && !state.error;
+    const verdict = { PASS: t("가능", "Ready"), WARN: t("보완 권장", "Improve first"), BLOCK: t("보류 권장", "Hold") }[d?.readiness_verdict] || "";
+    const alerts = d && measured() ? sum.alert_identities_count ?? alertsOf(d) : null;
+    const strange = d && measured() ? Number(sum.unmatched_high_priv_count || 0) : null;
+    const used = sum.max_subscription_role_assignments ?? sum.total_subscription_role_assignments;
+    P.figures("slIamIdFigures", [
+      { label: t("운영 배포", "Production deployment"), loading: wait, value: verdict, alert: d?.readiness_verdict === "BLOCK" || d?.readiness_verdict === "WARN", note: d && d.posture_score_100 != null && verdict ? t(`안전 점수 100점 중 ${d.posture_score_100}점`, `Safety score ${d.posture_score_100} of 100`) : "" },
+      { label: t("확인할 FDAI 계정", "FDAI accounts to check"), loading: wait, value: alerts ?? "", unit: t("개", ""), alert: alerts > 0, note: alerts == null ? "" : t(`설계한 계정 ${num(sum.total_manifest_identities ?? 0)}개 중`, `of ${num(sum.total_manifest_identities ?? 0)} planned accounts`) },
+      { label: t("권한이 큰 미등록 관리 ID", "Unknown identities with wide permissions"), loading: wait, value: strange ?? "", unit: t("개", ""), alert: strange > 0, note: strange == null ? "" : strange ? t("설계에 없는데 변경 권한이 있음", "They can change resources but are not in the design") : t("없음", "None") },
+      { label: t("역할 할당", "Role assignments"), loading: wait, value: measured() && used != null ? num(used) : "", alert: Number(sum.role_assignment_utilization_pct) >= 80, note: measured() && used != null ? [t(`구독 한도 ${num(sum.role_assignment_limit ?? 4000)}개 중 가장 많은 구독`, `Fullest subscription, limit ${num(sum.role_assignment_limit ?? 4000)}`), sum.role_assignments_truncated ? t("일부만 읽음", "read in part") : ""].filter(Boolean).join(" · ") : "" },
+    ]);
   }
 
-  function diffStatusMeta(code) {
-    switch (code) {
-      case "satisfied":
-        return { tone: "live", label: t("충족", "Satisfied") };
-      case "scope_escalated":
-        return { tone: "human", label: t("스코프 확장", "Scope Escalated") };
-      case "missing_required":
-        return { tone: "sec", label: t("필수 누락", "Missing Required") };
-      case "optional_not_assigned":
-        return { tone: "neutral", label: t("선택 (미할당)", "Optional (Off)") };
-      case "forbidden":
-        return { tone: "sec", label: t("금지 역할 위반", "Forbidden Violation") };
-      case "unexpected":
-        return { tone: "human", label: t("미계획 추가", "Unexpected Extra") };
-      default:
-        return { tone: "neutral", label: String(code || "-") };
-    }
+  // The same five checks that the server decides, in plain words.
+  function checkText(inv) {
+    const s = state.payload.summary || {};
+    const known = {
+      zero_console_mi: [t("콘솔 화면에는 Azure 권한이 없어야 함", "The Console page has no Azure permission"), inv.status === "pass" ? t("연결된 관리 ID가 없습니다.", "No managed identity is attached.") : ""],
+      single_target_writer: [t("정해진 실행기만 변경할 수 있어야 함", "Only the planned runner can change resources"), s.over_privileged_count == null ? "" : s.over_privileged_count ? t(`금지된 권한을 가진 계정이 ${s.over_privileged_count}개 있습니다.`, `${s.over_privileged_count} accounts have a forbidden permission.`) : t("금지된 권한을 가진 FDAI 계정이 없습니다.", "No FDAI account has a forbidden permission.")],
+      zero_scope_escalations: [t("권한 범위가 설계보다 넓지 않아야 함", "No permission reaches further than planned"), s.scope_escalated_count == null ? "" : s.scope_escalated_count ? t(`설계보다 넓은 범위를 가진 계정이 ${s.scope_escalated_count}개 있습니다.`, `${s.scope_escalated_count} accounts reach further than planned.`) : t("모두 설계한 범위 안에 있습니다.", "All stay within the planned scope.")],
+      zero_unmatched_high_priv: [t("모르는 관리 ID에 큰 권한이 없어야 함", "No unknown identity has wide permissions"), s.unmatched_high_priv_count == null ? "" : s.unmatched_high_priv_count ? t(`설계에 없는데 변경 권한을 가진 관리 ID가 ${s.unmatched_high_priv_count}개 있습니다.`, `${s.unmatched_high_priv_count} identities outside the design can change resources.`) : t("해당하는 관리 ID가 없습니다.", "There is none.")],
+      rbac_quota_headroom: [t("역할 할당 한도에 여유가 있어야 함", "Room is left for role assignments"), s.max_subscription_role_assignments == null ? "" : t(`가장 많은 구독이 ${num(s.role_assignment_limit ?? 4000)}개 중 ${num(s.max_subscription_role_assignments)}개를 씁니다.`, `The fullest subscription uses ${num(s.max_subscription_role_assignments)} of ${num(s.role_assignment_limit ?? 4000)}.`)],
+    }[inv.id];
+    return { title: known ? known[0] : isEn() ? inv.title_en : inv.title_ko, sub: measured() && known?.[1] ? known[1] : known && !measured() ? t("실제 권한을 읽은 뒤 확인합니다.", "Checked once the real permissions are read.") : isEn() ? inv.detail_en : inv.detail_ko };
   }
 
-  function buildStatusBadge(tone, label) {
-    const span = el("span", "cs-status-inline tone-" + tone);
-    span.appendChild(el("span", "cs-dot"));
-    span.appendChild(document.createTextNode(label));
-    return span;
+  function drawChecks() {
+    const box = byId("slIamIdInvariantsGrid");
+    if (!box) return;
+    const d = state.payload;
+    const at = d?.evidence_freshness?.last_synced_at_utc;
+    setText("slIamIdFreshnessBadge", at ? t(`${P.when(at)} 기준`, `As of ${P.when(at)}`) : "");
+    if (!d) return void box.replaceChildren(state.error ? P.parts().failure(state.error, () => hydrate()) : P.parts().loading(3));
+    const order = { fail: 0, warn: 1, pass: 3 };
+    const rows = list(d.security_invariants).slice().sort((a, b) => (order[a.status] ?? 2) - (order[b.status] ?? 2));
+    const mark = (s) => (s === "pass" ? { text: t("정상", "OK"), tone: "live" } : s === "warn" ? { text: t("주의", "Attention"), tone: "sre" } : s === "fail" ? { text: t("확인 필요", "Check"), tone: "sec" } : { text: t("미측정", "Not measured"), tone: "neutral" });
+    box.replaceChildren(P.parts().list(rows.map((inv) => ({ badge: badge(mark(inv.status)), ...checkText(inv) })), { empty: t("점검 결과가 없습니다", "There is no result") }));
   }
 
-  function scopeLabel(scopeKind) {
-    const map = {
-      subscription: t("구독", "Subscription"),
-      target_subscriptions: t("대상 고객 구독", "Target Subscriptions"),
-      app_resource_group: t("앱 RG", "App RG"),
-      target_resource_group: t("대상 RG", "Target RG"),
-      ops_resource_group: t("Ops RG", "Ops RG"),
-      dr_resource_group: t("전용 DR RG", "Dedicated DR RG"),
-      log_analytics_workspace: t("Log Analytics WS", "Log Analytics WS"),
-      container_registry: "ACR",
-      key_vault: "Key Vault",
-      key_vault_secret: t("KV 단일 시크릿", "KV Single Secret"),
-      event_hubs_topic: t("Event Hubs 토픽", "Event Hubs Topic"),
-      azure_openai: "Azure OpenAI",
-      aks_cluster: t("AKS 클러스터", "AKS Cluster"),
-      document_storage: t("문서 ADLS", "Doc ADLS"),
-      document_intelligence: "Document Intelligence",
-      communication_service: "ACS Email",
-      case_history_storage: t("히스토리 Blob", "History Blob"),
-      state_storage_account: t("TF State 스토리지", "TF State Storage"),
-      source_postgres_server: t("원본 DB", "Source DB"),
-      virtual_machine: t("단일 VM", "Single VM"),
-      forbidden: t("금지", "Forbidden"),
-      unplanned: t("미선언", "Unplanned"),
+  function shownItems() {
+    const q = state.query.trim().toLowerCase();
+    return list(state.payload?.identities)
+      .filter((item) => !q || [item.id, item.display_name_ko, item.display_name_en, item.name_pattern, categoryName(item.category), ...list(item.assigned_agents), ...roleNames(item.expected_roles), ...roleNames(item.actual_assignments), ...list(item.observed_instances).flatMap((i) => [i.name, i.principal_id, i.resource_group, i.subscription_id])].join(" ").toLowerCase().includes(q))
+      .map((item, i) => [item, i])
+      .sort((a, b) => statusOf(a[0].verification_status).rank - statusOf(b[0].verification_status).rank || a[1] - b[1])
+      .map(([item]) => item);
+  }
+
+  function drawTable() {
+    const body = byId("slIamIdentitiesTbody");
+    if (!body) return;
+    const whole = (node) => {
+      const td = el("td", "", node);
+      td.colSpan = 6;
+      body.replaceChildren(el("tr", "", td));
     };
-    return map[scopeKind] || scopeKind;
+    const d = state.payload;
+    setText("slIamIdTotalCount", "");
+    if (!d) return void whole(state.error ? P.parts().failure(state.error, () => hydrate()) : P.parts().loading(3));
+    const rows = shownItems();
+    setText("slIamIdTotalCount", P.count(rows.length));
+    if (!rows.length) return void whole(P.parts().state("empty", { title: t("조건에 맞는 계정이 없습니다", "No account matches") }));
+    const shown = state.all || rows.length <= FEW + 2 ? rows : rows.slice(0, FEW);
+    body.replaceChildren(...shown.map((item) => {
+      const needed = roleNames(item.expected_roles), actual = roleNames(item.actual_assignments);
+      const tr = el("tr", "sl-selectable");
+      tr.setAttribute("data-sl-item-id", `iam-identity:${item.id}`);
+      tr.setAttribute("data-iam-identity-id", item.id);
+      tr.tabIndex = 0;
+      const real = item.identity_kind === "none" ? t("필요 없음", "Not needed") : !measured() ? t("미측정", "Not measured") : !item.observed_count ? "-" : P.count(actual.length);
+      const needs = el("td", "cell-num", needed.length ? P.count(needed.length) : t("없음", "None"));
+      needs.title = needed.join(", ");
+      const has = el("td", "cell-num", real);
+      has.title = actual.map(roleName).join(", ");
+      tr.append(
+        el("td", "", el("span", "sl-two-line", el("strong", "", nameOf(item)), el("small", "", item.name_pattern || ""))),
+        el("td", "cell-muted", [categoryName(item.category), list(item.assigned_agents).join(", ")].filter(Boolean).join(" · ")),
+        el("td", "cell-muted", canChange(item)), needs, has,
+        el("td", "", badge(statusOf(item.verification_status))),
+      );
+      return tr;
+    }));
+    if (shown.length < rows.length) {
+      const more = el("button", "fp-more", t(`모두 보기 (남은 ${rows.length - shown.length}개)`, `Show all (${rows.length - shown.length} more)`));
+      more.type = "button";
+      more.addEventListener("click", () => { state.all = true; drawTable(); });
+      const td = el("td", "sl-more-cell", more);
+      td.colSpan = 6;
+      body.append(el("tr", "", td));
+    }
   }
 
-  function categoryLabel(catId) {
-    const cats = state.payload?.categories || [];
-    const found = cats.find((c) => c.id === catId);
-    if (found) return isEn() ? found.label_en : found.label_ko;
-    return catId;
+  const riskOf = (u) => (u.risk_level === "critical" ? { text: t("큰 권한", "Wide permissions"), tone: "sec" } : u.risk_level === "warning" ? { text: t("확인 필요", "Check"), tone: "sre" } : { text: t("참고", "For information"), tone: "neutral" });
+  const strangeKey = (u) => String(u.principal_id || u.name || "").toLowerCase();
+
+  function drawUnmatched() {
+    const wrap = byId("slIamIdUnmatchedWrap"), box = byId("slIamIdUnmatchedBody");
+    if (!wrap || !box) return;
+    const rank = { critical: 0, warning: 1 };
+    const rows = list(state.payload?.unmatched_fdai_identities).slice().sort((a, b) => (rank[a.risk_level] ?? 2) - (rank[b.risk_level] ?? 2));
+    wrap.hidden = !rows.length;
+    setText("slIamIdUnmatchedMeta", P.count(rows.length));
+    if (!rows.length) return void box.replaceChildren();
+    const node = P.parts().list(rows.map((u) => ({ badge: badge(riskOf(u)), title: u.name, sub: list(u.observed_roles).map(roleName).join(", ") || t("역할 없음", "No role"), end: u.resource_group || "", onOpen: (trigger) => openItem(`iam-unmatched:${strangeKey(u)}`, trigger) })), { page: FEW });
+    box.replaceChildren(node);
   }
+
+  function drawSubscriptions() {
+    const wrap = byId("slIamIdSubMatrixWrap"), body = byId("slIamIdSubMatrixBody");
+    const rows = list(state.payload?.per_subscription_matrix);
+    if (wrap && body) {
+      wrap.hidden = !rows.length;
+      setText("slIamIdSubMatrixMeta", P.count(rows.length));
+      body.replaceChildren(...rows.map((r) => {
+        const on = state.subscriptionId === r.subscription_id;
+        const tr = el("tr", `sl-selectable${on ? " is-selected" : ""}`);
+        tr.tabIndex = 0;
+        tr.setAttribute("data-sub-matrix-id", r.subscription_id);
+        tr.setAttribute("aria-selected", String(on));
+        const bad = [[r.over_privileged_identities, t("금지된 권한", "forbidden")], [r.missing_role_identities, t("권한 없음", "missing")], [r.scope_escalated_identities, t("넓은 범위", "too wide")], [r.unmatched_high_priv_count, t("미등록 큰 권한", "unknown and wide")]].filter(([n]) => n).map(([n, word]) => `${word} ${num(n)}`);
+        const quota = { text: `${num(r.role_assignment_count ?? 0)} / ${num(r.role_assignment_limit ?? 4000)}`, tone: r.quota_status === "critical" ? "sec" : r.quota_status === "warning" ? "sre" : "neutral" };
+        tr.append(el("td", "cell-mono", r.subscription_id), el("td", "cell-num", num(r.observed_mi_count ?? 0)), el("td", "", badge(quota)), el("td", "cell-muted", bad.length ? bad.join(" · ") : t("확인할 것 없음", "Nothing to check")));
+        return tr;
+      }));
+    }
+    const select = byId("slIamIdSubFilter");
+    if (!select) return;
+    const ids = list(state.payload?.summary?.distinct_subscriptions);
+    const option = (value, label) => Object.assign(el("option", "", label), { value });
+    select.replaceChildren(option("all", t("모든 구독", "All subscriptions")), ...ids.map((id) => option(id, id)));
+    select.value = ids.includes(state.subscriptionId) ? state.subscriptionId : "all";
+  }
+
+  function draw() {
+    if (!P.parts()) return;
+    const d = state.payload;
+    P.notice("slIamIdStatusBanner", d?.mode === "blueprint" ? t("배포 전 설계입니다. 실제 권한과는 비교하지 않았습니다.", "This is the design before deployment. It was not compared with real permissions.") : d && !d.db_measured ? t("Azure 구독의 권한을 아직 읽지 못해 설계한 권한만 보여 드립니다.", "The permissions in Azure were not read yet, so only the design is shown.") : "");
+    drawFigures();
+    drawChecks();
+    drawTable();
+    drawUnmatched();
+    drawSubscriptions();
+  }
+
+  /* ---------- Detail drawer ---------- */
+
+  function command(title, text) {
+    if (!text) return null;
+    const pre = el("pre", "cs-code-pre", text);
+    const btn = P.parts().button({ label: t("명령 복사", "Copy the command"), onClick: async () => { const ok = await copyText(text); btn.textContent = ok ? t("복사했습니다", "Copied") : t("복사하지 못했습니다", "Could not copy"); } });
+    return { title, node: el("div", "sl-command", pre, btn) };
+  }
+
+  // A role without a name comes back as an id. The id stays under the references of Azure, not in the text.
+  const roleName = (name) => (/^Custom\/Role/i.test(name) ? t("사용자 지정 역할", "Custom role") : name);
+
+  // One line for each role, however many places it is assigned at.
+  function compared(item) {
+    const merged = new Map();
+    list(item.role_diff_rows).forEach((r) => {
+      const key = `${r.status}|${r.role_name}|${r.expected_scope_kind}`;
+      const row = merged.get(key) || { ...r, places: new Set() };
+      list(r.actual_scopes).map(assignedTo).filter(Boolean).forEach((place) => row.places.add(place));
+      merged.set(key, row);
+    });
+    const order = ["forbidden", "missing_required", "scope_escalated", "unexpected", "satisfied"];
+    const rank = (r) => (order.indexOf(r.status) + 1 || 9);
+    return [...merged.values()].sort((a, b) => rank(a) - rank(b)).map((r) => {
+      const places = [...r.places], few = places.slice(0, 3).join(", ");
+      const where = places.length > 3 ? t(`${few} 외 ${places.length - 3}곳`, `${few} and ${places.length - 3} more`) : few;
+      const planned = r.kind === "expected";
+      const pending = item.verification_status === "not_deployed" && r.status === "missing_required";
+      return {
+        name: roleName(r.role_name),
+        badge: pending ? { text: t("배포하면 부여", "Granted on deployment"), tone: "neutral" } : diffOf(r.status),
+        sub: [planned ? (isEn() ? r.purpose_en : r.purpose_ko) : "", planned ? t(`설계 ${scopeName(r.expected_scope_kind)}`, `Planned: ${scopeName(r.expected_scope_kind)}`) : "", where ? t(`실제 ${where}`, `Actual: ${where}`) : ""].filter(Boolean).join(" · "),
+      };
+    });
+  }
+
+  function describeIdentity(id) {
+    const item = list(state.payload?.identities).find((i) => String(i.id).toLowerCase() === id);
+    if (!item) return null;
+    const status = statusOf(item.verification_status);
+    const needed = roleNames(item.expected_roles), actual = roleNames(item.actual_assignments);
+    const missing = list(item.missing_required_roles), wide = list(item.scope_escalations), extra = list(item.unexpected_roles), bad = list(item.forbidden_hits);
+    const problem = [
+      bad.length ? t(`금지된 권한이 있습니다: ${roleNames(bad).join(", ")}.`, `It has a forbidden permission: ${roleNames(bad).join(", ")}.`) : "",
+      missing.length ? t(`필요한 권한이 없습니다: ${missing.join(", ")}.`, `A needed permission is missing: ${missing.join(", ")}.`) : "",
+      wide.length ? t(`설계보다 넓은 범위의 권한이 있습니다: ${roleNames(wide).join(", ")}.`, `A permission reaches further than planned: ${roleNames(wide).join(", ")}.`) : "",
+      extra.length ? t(`설계에 없는 권한이 있습니다: ${roleNames(extra).map(roleName).join(", ")}.`, `Permissions outside the design: ${roleNames(extra).map(roleName).join(", ")}.`) : "",
+    ].filter(Boolean);
+    const instances = list(item.observed_instances);
+    const rows = compared(item);
+    const unread = measured() ? t("구독에서 찾지 못함", "not found in the subscriptions") : t("실제 권한을 읽지 못함", "the real permissions were not read");
+    return {
+      title: nameOf(item),
+      badge: status,
+      meta: [categoryName(item.category), list(item.assigned_agents).join(", ")].filter(Boolean).join(" · "),
+      summary: problem.length ? problem.join(" ") : (isEn() ? item.summary_en : item.summary_ko),
+      facts: [
+        [t("변경 권한", "Can change"), canChange(item)],
+        [t("필요한 권한", "Needed"), needed.length ? P.count(needed.length) : t("없음", "None")],
+        [t("실제 권한", "Actual"), item.identity_kind === "none" ? t("필요 없음", "Not needed") : item.observed_count ? P.count(actual.length) : "", unread],
+        [t("찾은 관리 ID", "Identities found"), item.identity_kind === "none" ? t("필요 없음", "Not needed") : measured() ? P.count(item.observed_count || 0) : "", unread],
+        [t("가지면 안 되는 역할", "Must not have"), list(item.forbidden_roles).join(", "), t("정하지 않음", "none was set")],
+      ],
+      sections: [
+        { title: t("따로 쓰는 이유", "Why it is separate"), text: isEn() ? item.separation_rationale_en : item.separation_rationale_ko },
+        { title: t("권한 비교", "Permissions compared"), count: rows.length || undefined, list: rows },
+        { title: t("찾은 관리 ID", "Identities found"), count: instances.length || undefined, list: instances.map((i) => ({ name: i.name, sub: [i.resource_group, roleNames(i.roles).map(roleName).join(", ")].filter(Boolean).join(" · ") })) },
+        command(t("Azure에서 직접 확인하는 명령", "Command to check it in Azure"), item.verify_cli),
+        command(t("고칠 때 쓰는 명령 (검토 후 직접 실행)", "Command to fix it (review it and run it yourself)"), item.remediation_cli),
+      ].filter((s) => s && (s.text || s.node || s.list?.length)),
+      next: status.rank < 4 ? { text: t("FDAI는 Azure 권한을 바꾸지 않습니다. 권한 관리자가 아래 명령을 검토한 뒤 직접 실행하세요.", "FDAI does not change permissions in Azure. An administrator reviews the command and runs it.") } : null,
+      refs: [[t("이름 규칙", "Name pattern"), item.name_pattern], [t("Terraform 위치", "Terraform source"), item.terraform_module], [t("켜는 설정", "Setting that turns it on"), item.enable_flag], ...instances.flatMap((i) => [[t(`${i.name} 주체 ID`, `${i.name} principal ID`), i.principal_id], [t(`${i.name} 구독 ID`, `${i.name} subscription ID`), i.subscription_id]])],
+      context: { entity_kind: "setting", actor: item.name_pattern },
+    };
+  }
+
+  function describeUnmatched(id) {
+    const u = list(state.payload?.unmatched_fdai_identities).find((x) => strangeKey(x) === id);
+    if (!u) return null;
+    return {
+      title: u.name,
+      badge: riskOf(u),
+      meta: t("설계에 없는 관리 ID", "Managed identity not in the design"),
+      summary: u.risk_level === "critical" ? t("이름은 FDAI 계정처럼 보이지만 설계에 없고, 리소스를 바꿀 수 있는 큰 권한이 있습니다.", "It is named like an FDAI account but is not in the design, and it has wide permissions.") : t("이름은 FDAI 계정처럼 보이지만 설계에 없습니다.", "It is named like an FDAI account but is not in the design."),
+      facts: [[t("역할", "Roles"), list(u.observed_roles).map(roleName).join(", "), t("할당한 역할이 없음", "no role is assigned")], [t("리소스 그룹", "Resource group"), u.resource_group]],
+      sections: [command(t("Azure에서 직접 확인하는 명령", "Command to check it in Azure"), u.verify_cli)].filter(Boolean),
+      next: { steps: [t("누가 만든 관리 ID인지 확인하세요.", "Find out who created it."), t("쓰지 않으면 Azure에서 권한을 회수하거나 지우세요.", "If nobody uses it, remove its permissions or delete it in Azure.")] },
+      refs: [[t("주체 ID", "Principal ID"), u.principal_id], [t("구독 ID", "Subscription ID"), u.subscription_id]],
+      context: { entity_kind: "azure_resource", actor: u.name },
+    };
+  }
+
+  function describe(itemId) {
+    const [, kind, id] = /^(iam-identity|iam-unmatched):(.+)$/i.exec(String(itemId).toLowerCase()) || [];
+    return kind === "iam-identity" ? describeIdentity(id) : kind === "iam-unmatched" ? describeUnmatched(id) : null;
+  }
+  function openItem(id, trigger) {
+    const view = describe(id);
+    if (view) P.parts().drawer.open({ id, ...view }, trigger);
+  }
+
+  /* ---------- Reading ---------- */
 
   function buildQueryParams() {
-    const p = new URLSearchParams();
-    p.set("mode", state.mode);
-    if (state.category && state.category !== "all") p.set("category", state.category);
-    if (state.statusFilter && state.statusFilter !== "all") p.set("status", state.statusFilter);
-    if (state.subscriptionId && state.subscriptionId !== "all") {
-      p.set("subscription_id", state.subscriptionId);
-    }
-    const q = (state.query || "").trim();
+    const p = new URLSearchParams({ mode: state.mode });
+    if (state.category !== "all") p.set("category", state.category);
+    if (state.statusFilter !== "all") p.set("status", state.statusFilter);
+    if (state.subscriptionId !== "all") p.set("subscription_id", state.subscriptionId);
+    const q = state.query.trim();
     if (q) p.set("q", q);
     return p.toString();
   }
 
-  function renderReadiness(data) {
-    const verdictEl = document.getElementById("slIamIdVerdictBadge");
-    const scoreEl = document.getElementById("slIamIdPostureScore");
-    const freshEl = document.getElementById("slIamIdFreshnessBadge");
-    const digestEl = document.getElementById("slIamIdAuditDigest");
-    const invGrid = document.getElementById("slIamIdInvariantsGrid");
-
-    const verdict = data.readiness_verdict || "BLUEPRINT_ONLY";
-    const verdictMap = {
-      PASS: { tone: "live", label: t("배포 승인 가능 (PASS)", "Ready / PASS") },
-      WARN: { tone: "human", label: t("보완 권고 (WARN)", "Caution / WARN") },
-      BLOCK: { tone: "sec", label: t("배포 보류 권고 (BLOCK)", "Blocked / BLOCK") },
-      BLUEPRINT_ONLY: { tone: "neutral", label: t("설계 명세 (BLUEPRINT)", "Blueprint Spec") },
-    };
-    const vm = verdictMap[verdict] || verdictMap.BLUEPRINT_ONLY;
-    if (verdictEl) {
-      verdictEl.className = "cs-status-inline tone-" + vm.tone;
-      verdictEl.replaceChildren(el("span", "cs-dot"), document.createTextNode(vm.label));
-    }
-    if (scoreEl) {
-      const sc = data.posture_score_100 != null ? data.posture_score_100 : "-";
-      scoreEl.textContent = `${t("보안 점수", "Posture")}: ${sc} / 100`;
-    }
-
-    const fr = data.evidence_freshness || {};
-    const frMap = {
-      fresh: { tone: "live", label: t("신선 (<1시간)", "Fresh (<1h)") },
-      aging: { tone: "human", label: t("경과 (<24시간)", "Aging (<24h)") },
-      stale: { tone: "sec", label: t("오래됨 (>24시간)", "Stale (>24h)") },
-      unmeasured: { tone: "neutral", label: t("미측정", "Unmeasured") },
-    };
-    const fm = frMap[fr.freshness_status] || frMap.unmeasured;
-    if (freshEl) {
-      freshEl.className = "cs-status-inline tone-" + fm.tone;
-      const tsSuffix = fr.last_synced_at_utc ? ` · ${fr.last_synced_at_utc}` : "";
-      freshEl.replaceChildren(
-        el("span", "cs-dot"),
-        document.createTextNode(`${t("증거 신선도", "Freshness")}: ${fm.label}${tsSuffix}`)
-      );
-    }
-
-    if (digestEl) {
-      const fullDigest = data.audit_digest_sha256 || "";
-      digestEl.textContent = fullDigest
-        ? `SHA-256: ${fullDigest.slice(0, 12)}…`
-        : "SHA-256: -";
-      digestEl.title = fullDigest;
-    }
-
-    if (invGrid) {
-      const invariants = Array.isArray(data.security_invariants) ? data.security_invariants : [];
-      const frag = document.createDocumentFragment();
-      invariants.forEach((inv) => {
-        const card = el("div");
-        card.style.padding = "8px 10px";
-        card.style.border = "1px solid var(--border-subtle,rgba(148,163,184,0.22))";
-        card.style.borderRadius = "8px";
-        card.style.display = "grid";
-        card.style.gap = "4px";
-        const tone =
-          inv.status === "pass"
-            ? "live"
-            : inv.status === "warn"
-            ? "human"
-            : inv.status === "fail"
-            ? "sec"
-            : "neutral";
-        const label =
-          inv.status === "pass"
-            ? t("충족", "PASS")
-            : inv.status === "warn"
-            ? t("주의", "WARN")
-            : inv.status === "fail"
-            ? t("위반", "FAIL")
-            : t("설계", "SPEC");
-        const top = el("div");
-        top.style.display = "flex";
-        top.style.justifyContent = "space-between";
-        top.style.alignItems = "center";
-        top.style.gap = "6px";
-        const titleNode = el("strong", "", isEn() ? inv.title_en : inv.title_ko);
-        titleNode.style.fontSize = "12px";
-        top.appendChild(titleNode);
-        top.appendChild(buildStatusBadge(tone, label));
-        card.appendChild(top);
-        const detail = el("div", "wb-item-sub", isEn() ? inv.detail_en : inv.detail_ko);
-        detail.style.fontSize = "11.5px";
-        card.appendChild(detail);
-        frag.appendChild(card);
-      });
-      invGrid.replaceChildren(frag);
-    }
-  }
-
-  function renderSubMatrix(data) {
-    const wrap = document.getElementById("slIamIdSubMatrixWrap");
-    const meta = document.getElementById("slIamIdSubMatrixMeta");
-    const tbody = document.getElementById("slIamIdSubMatrixBody");
-    if (!wrap || !meta || !tbody) return;
-    const rows = Array.isArray(data.per_subscription_matrix) ? data.per_subscription_matrix : [];
-    wrap.hidden = rows.length === 0;
-    meta.textContent = `${rows.length}${t("개 구독", " sub(s)")}`;
-    if (rows.length === 0) {
-      tbody.replaceChildren();
-      return;
-    }
-    const frag = document.createDocumentFragment();
-    rows.forEach((r) => {
-      const isSelected = state.subscriptionId === r.subscription_id;
-      const tr = el("tr", "sl-selectable" + (isSelected ? " is-selected" : ""));
-      tr.tabIndex = 0;
-      tr.style.cursor = "pointer";
-      tr.setAttribute("data-sub-matrix-id", r.subscription_id);
-      tr.setAttribute("aria-selected", isSelected ? "true" : "false");
-
-      const tdSub = el("td", "cell-mono", r.subscription_id);
-      tdSub.style.fontSize = "12px";
-      tr.appendChild(tdSub);
-
-      tr.appendChild(el("td", "cell-num", `${r.observed_mi_count ?? 0}${t("개", "")}`));
-
-      const tdQuota = el("td");
-      const qTone =
-        r.quota_status === "critical" ? "sec" : r.quota_status === "warning" ? "human" : "live";
-      tdQuota.appendChild(
-        buildStatusBadge(
-          qTone,
-          `${r.role_assignment_count ?? 0} / ${r.role_assignment_limit ?? 4000} (${r.utilization_pct ?? 0}%)`
-        )
-      );
-      tr.appendChild(tdQuota);
-
-      const tdComp = el("td");
-      const parts = [];
-      if (r.compliant_identities) parts.push(`${t("정상", "OK")} ${r.compliant_identities}`);
-      if (r.missing_role_identities) parts.push(`${t("누락", "Missing")} ${r.missing_role_identities}`);
-      if (r.scope_escalated_identities) parts.push(`${t("스코프확장", "Scope")} ${r.scope_escalated_identities}`);
-      if (r.over_privileged_identities) parts.push(`${t("과권한", "Forbidden")} ${r.over_privileged_identities}`);
-      if (r.unmatched_high_priv_count) {
-        parts.push(`${t("미등록 고권한", "Unmatched Priv")} ${r.unmatched_high_priv_count}`);
-      }
-      tdComp.appendChild(
-        el(
-          "span",
-          r.over_privileged_identities || r.unmatched_high_priv_count ? "cell-strong" : "wb-item-sub",
-          parts.length ? parts.join(" · ") : t("관측된 매니페스트 MI 없음", "No manifest MI observed")
-        )
-      );
-      tr.appendChild(tdComp);
-      frag.appendChild(tr);
-    });
-    tbody.replaceChildren(frag);
-  }
-
-  function renderSummary() {
-    const data = state.payload;
-    if (!data) return;
-    renderReadiness(data);
-    renderSubMatrix(data);
-
-    const sum = data.summary || {};
-    const setText = (id, v) => {
-      const node = document.getElementById(id);
-      if (node) node.textContent = String(v);
-    };
-    setText("slIamIdTotalCount", `${sum.total_manifest_identities ?? 0}${t("종", "")}`);
-    setText(
-      "slIamIdObservedCount",
-      data.db_measured ? `${sum.observed_fdai_mi_count ?? 0}${t("개", "")}` : t("미측정", "Unmeasured")
-    );
-    setText(
-      "slIamIdVerifiedCount",
-      data.db_measured
-        ? `${(sum.verified_count ?? 0) + (sum.no_identity_count ?? 0)}${t("건", "")}`
-        : `${sum.no_identity_count ?? 0}${t("건 (정적)", " (Static)")}`
-    );
-    const alertIds = Array.isArray(data.identities)
-      ? data.identities.filter((it) =>
-          ["over_privileged", "scope_escalated", "missing_roles", "unexpected_roles"].includes(
-            it.verification_status
-          )
-        ).length
-      : 0;
-    const alerts =
-      (sum.alert_identities_count != null
-        ? sum.alert_identities_count
-        : Math.max(
-            alertIds,
-            (sum.over_privileged_count ?? 0) + (sum.scope_escalated_count ?? 0),
-            sum.missing_roles_count ?? 0
-          )) + (sum.unmatched_high_priv_count ?? 0);
-    setText("slIamIdAlertCount", data.db_measured ? `${alerts}${t("건", "")}` : t("미측정", "Unmeasured"));
-    const maxRa =
-      sum.max_subscription_role_assignments != null
-        ? sum.max_subscription_role_assignments
-        : sum.total_subscription_role_assignments;
-    if (data.db_measured && maxRa != null) {
-      const pct = sum.role_assignment_utilization_pct != null ? ` (${sum.role_assignment_utilization_pct}%)` : "";
-      const truncNote = sum.role_assignments_truncated ? t(" · 상한 절단 주의", " · truncated") : "";
-      setText("slIamIdRaUtil", `${maxRa} / ${sum.role_assignment_limit ?? 4000}${pct}${truncNote}`);
-    } else {
-      setText("slIamIdRaUtil", t("미측정 (한도 4,000)", "Unmeasured (4,000 limit)"));
-    }
-
-    const banner = document.getElementById("slIamIdStatusBanner");
-    if (banner) {
-      if (data.mode === "blueprint") {
-        banner.textContent = t(
-          "배포 예정 명세(Blueprint) 모드입니다. 고객 구독 배포 전 보안팀 사전 검토 및 권한 명세서 제출에 활용하세요. (매니페스트 다이제스트: " +
-            (data.manifest_digest || "-") +
-            ")",
-          "Blueprint pre-deploy mode. Use this specification for customer security review prior to deployment. (Digest: " +
-            (data.manifest_digest || "-") +
-            ")"
-        );
-      } else if (!data.db_measured) {
-        banner.textContent = t(
-          "현재 고객 구독 온톨로지 DB가 연결되지 않아 실측값이 미측정 상태입니다. 설계 기대 권한 명세를 먼저 확인할 수 있으며, 구독 연결 후 실권한이 자동 대조됩니다.",
-          "Customer subscription ontology DB is not currently connected; displaying expected blueprint roles until live telemetry is connected."
-        );
-      } else {
-        const subCnt = Array.isArray(sum.distinct_subscriptions) ? sum.distinct_subscriptions.length : 0;
-        banner.textContent = t(
-          `실구독 온톨로지 DB 기준 ${subCnt}개 구독의 Managed Identity와 Role Assignment를 대조 완료했습니다. (정상 ${sum.verified_count ?? 0} · 스코프 확장 ${sum.scope_escalated_count ?? 0} · 누락 ${sum.missing_roles_count ?? 0} · 과권한 ${sum.over_privileged_count ?? 0} · 미계획 권한 ${sum.unexpected_roles_count ?? 0} · 미등록 고권한 ${sum.unmatched_high_priv_count ?? 0})`,
-          `Reconciled live Managed Identities and Role Assignments across ${subCnt} subscription(s). (Verified ${sum.verified_count ?? 0}, Scope Escalated ${sum.scope_escalated_count ?? 0}, Missing ${sum.missing_roles_count ?? 0}, Over-Privileged ${sum.over_privileged_count ?? 0}, Unexpected Roles ${sum.unexpected_roles_count ?? 0}, Unmatched Privileged ${sum.unmatched_high_priv_count ?? 0})`
-        );
-      }
-    }
-
-    const subSelect = document.getElementById("slIamIdSubFilter");
-    if (subSelect) {
-      const subs = Array.isArray(sum.distinct_subscriptions) ? sum.distinct_subscriptions : [];
-      const current = state.subscriptionId;
-      const frag = document.createDocumentFragment();
-      const allOpt = el("option", "", t("전체 구독", "All Subscriptions"));
-      allOpt.value = "all";
-      frag.appendChild(allOpt);
-      subs.forEach((s) => {
-        const opt = el("option", "", s);
-        opt.value = s;
-        frag.appendChild(opt);
-      });
-      subSelect.replaceChildren(frag);
-      subSelect.value = subs.includes(current) ? current : "all";
-    }
-
-    const unmatched = Array.isArray(data.unmatched_fdai_identities) ? data.unmatched_fdai_identities : [];
-    const unmatchedWrap = document.getElementById("slIamIdUnmatchedWrap");
-    const unmatchedMeta = document.getElementById("slIamIdUnmatchedMeta");
-    const unmatchedBody = document.getElementById("slIamIdUnmatchedBody");
-    if (unmatchedWrap && unmatchedMeta && unmatchedBody) {
-      unmatchedWrap.hidden = unmatched.length === 0;
-      const critCount = unmatched.filter((u) => u.risk_level === "critical").length;
-      if (critCount > 0) unmatchedWrap.open = true;
-      unmatchedMeta.textContent =
-        critCount > 0
-          ? `${unmatched.length}${t("건", "")} · ${t("고권한 치명", "Critical")} ${critCount}${t("건", "")}`
-          : `${unmatched.length}${t("건", "")}`;
-      const frag = document.createDocumentFragment();
-      unmatched.forEach((u) => {
-        const row = el("div", "settings-row");
-        row.style.flexWrap = "wrap";
-        row.style.gap = "8px";
-        const left = el("div");
-        const titleRow = el("div");
-        titleRow.style.display = "flex";
-        titleRow.style.alignItems = "center";
-        titleRow.style.gap = "8px";
-        titleRow.style.flexWrap = "wrap";
-        titleRow.appendChild(el("strong", "", u.name));
-        const rTone =
-          u.risk_level === "critical" ? "sec" : u.risk_level === "warning" ? "human" : "neutral";
-        const rLabel =
-          u.risk_level === "critical"
-            ? t("치명 · 미등록 고권한", "CRITICAL · High Privilege")
-            : u.risk_level === "warning"
-            ? t("검토 필요", "Review")
-            : t("정보", "Info");
-        titleRow.appendChild(buildStatusBadge(rTone, rLabel));
-        left.appendChild(titleRow);
-        left.appendChild(
-          el(
-            "div",
-            "wb-item-sub",
-            `${t("구독", "Sub")}: ${u.subscription_id || "-"} · RG: ${u.resource_group || "-"} · Principal: ${u.principal_id || "-"}`
-          )
-        );
-        if (u.verify_cli) {
-          const cli = el("div", "cell-mono", u.verify_cli);
-          cli.style.fontSize = "11px";
-          cli.style.marginTop = "2px";
-          left.appendChild(cli);
-        }
-        row.appendChild(left);
-        const right = el("div");
-        right.style.display = "flex";
-        right.style.alignItems = "center";
-        right.style.gap = "8px";
-        right.style.flexWrap = "wrap";
-        right.appendChild(el("span", "cell-mono", (u.observed_roles || []).join(", ") || "-"));
-        if (u.verify_cli) {
-          const cpBtn = el("button", "cs-btn cs-btn-sm", t("CLI 복사", "Copy CLI"));
-          cpBtn.type = "button";
-          cpBtn.addEventListener("click", async () => {
-            const ok = await copyTextSafe(u.verify_cli);
-            cpBtn.textContent = ok ? t("복사됨 ✓", "Copied ✓") : t("실패", "Failed");
-            window.setTimeout(() => {
-              cpBtn.textContent = t("CLI 복사", "Copy CLI");
-            }, 1400);
-          });
-          right.appendChild(cpBtn);
-        }
-        row.appendChild(right);
-        frag.appendChild(row);
-      });
-      unmatchedBody.replaceChildren(frag);
-    }
-  }
-
-  function renderTable() {
-    const tbody = document.getElementById("slIamIdentitiesTbody");
-    if (!tbody || !state.payload) return;
-    const items = Array.isArray(state.payload.identities) ? state.payload.identities : [];
-    const q = (state.query || "").trim().toLowerCase();
-    const filtered = items.filter((item) => {
-      if (!q) return true;
-      const hay = [
-        item.id,
-        item.display_name_ko,
-        item.display_name_en,
-        item.name_pattern,
-        item.category,
-        (item.assigned_agents || []).join(" "),
-        (item.expected_roles || []).map((r) => r.role_name).join(" "),
-        (item.actual_assignments || []).map((r) => r.role_name).join(" "),
-        (item.observed_instances || [])
-          .map((i) => `${i.name} ${i.principal_id} ${i.resource_group} ${i.subscription_id}`)
-          .join(" "),
-      ]
-        .join(" ")
-        .toLowerCase();
-      return hay.includes(q);
-    });
-
-    const frag = document.createDocumentFragment();
-    if (filtered.length === 0) {
-      const tr = el("tr");
-      const td = el(
-        "td",
-        "cell-muted",
-        t("조건에 해당하는 배포 계정이 없습니다.", "No deployment identities match the active filters.")
-      );
-      td.colSpan = 6;
-      tr.appendChild(td);
-      frag.appendChild(tr);
-      tbody.replaceChildren(frag);
-      return;
-    }
-
-    filtered.forEach((item) => {
-      const isSelected = state.selectedId === item.id;
-      const tr = el("tr", "sl-selectable" + (isSelected ? " is-selected" : ""));
-      tr.setAttribute("data-iam-identity-id", item.id);
-      tr.setAttribute("aria-selected", isSelected ? "true" : "false");
-      tr.tabIndex = 0;
-      tr.style.cursor = "pointer";
-
-      const tdName = el("td");
-      tdName.appendChild(el("div", "cell-strong", isEn() ? item.display_name_en : item.display_name_ko));
-      const pat = el("div", "cell-mono", item.name_pattern);
-      pat.style.fontSize = "11.5px";
-      tdName.appendChild(pat);
-      tr.appendChild(tdName);
-
-      const tdCat = el("td");
-      tdCat.appendChild(el("div", "", categoryLabel(item.category)));
-      const agents = (item.assigned_agents || []).length
-        ? item.assigned_agents.join(", ")
-        : t("플랫폼 구성요소", "Platform Component");
-      tdCat.appendChild(el("div", "wb-item-sub", agents));
-      tr.appendChild(tdCat);
-
-      const tdWrite = el("td");
-      if (item.identity_kind === "none") {
-        tdWrite.appendChild(buildStatusBadge("live", t("MI 없음", "No MI")));
-      } else if (item.allows_target_write) {
-        tdWrite.appendChild(buildStatusBadge("human", t("실행 · 승인 필수", "Write (Approval)")));
-      } else {
-        tdWrite.appendChild(buildStatusBadge("neutral", t("읽기 / 내부 전용", "Read / Internal")));
-      }
-      tr.appendChild(tdWrite);
-
-      const tdExp = el("td");
-      const expRoles = item.expected_roles || [];
-      if (expRoles.length === 0) {
-        tdExp.appendChild(el("span", "cell-muted", t("할당 역할 없음", "No Azure roles")));
-      } else {
-        expRoles.forEach((r) => {
-          const line = el("div");
-          line.style.lineHeight = "1.45";
-          line.appendChild(el("code", "", r.role_name));
-          const suffix =
-            scopeLabel(r.scope_kind) +
-            (r.optional_flag ? " · " + t("옵션", "opt") : "") +
-            (r.abac_constrained ? " · ABAC v2.0" : "");
-          line.appendChild(document.createTextNode(" "));
-          line.appendChild(el("span", "cell-muted", "(" + suffix + ")"));
-          tdExp.appendChild(line);
-        });
-      }
-      tr.appendChild(tdExp);
-
-      const tdObs = el("td");
-      const obsCount = item.observed_count || 0;
-      const actualRoles = Array.from(
-        new Set((item.actual_assignments || []).map((a) => a.role_name))
-      );
-      if (item.identity_kind === "none") {
-        tdObs.appendChild(el("span", "cell-muted", t("MI 미부착 확인", "No MI attached")));
-      } else if (!state.payload.db_measured || state.payload.mode === "blueprint") {
-        tdObs.appendChild(el("span", "cell-muted", t("실측 대기 (Blueprint)", "Pending live scan")));
-      } else if (obsCount === 0) {
-        tdObs.appendChild(el("span", "cell-muted", t("미탐지 (0개)", "Not observed (0)")));
-      } else {
-        tdObs.appendChild(
-          el("div", "cell-strong", `${obsCount}${t("개 MI", " MI(s)")} · ${actualRoles.length}${t("종 역할", " role(s)")}`)
-        );
-        if (actualRoles.length > 0) {
-          const rList = el("div", "wb-item-sub", actualRoles.join(", "));
-          rList.style.fontSize = "11.5px";
-          tdObs.appendChild(rList);
-        }
-        const escCnt = (item.scope_escalations || []).filter((e) => e.severity !== "low").length;
-        const unexpCnt = (item.unexpected_roles || []).length;
-        const missCnt = (item.missing_required_roles || []).length;
-        const notes = [];
-        if (escCnt > 0) notes.push(`${t("스코프 확장", "Scope")} ${escCnt}`);
-        if (unexpCnt > 0) notes.push(`${t("미계획", "Extra")} ${unexpCnt}`);
-        if (missCnt > 0) notes.push(`${t("누락", "Missing")} ${missCnt}`);
-        if (notes.length > 0) {
-          const noteEl = el("div", "wb-item-sub", notes.join(" · "));
-          noteEl.style.fontSize = "11px";
-          tdObs.appendChild(noteEl);
-        }
-      }
-      tr.appendChild(tdObs);
-
-      const tdStatus = el("td");
-      const meta = statusMeta(item.verification_status);
-      tdStatus.appendChild(buildStatusBadge(meta.tone, meta.label));
-      tr.appendChild(tdStatus);
-
-      frag.appendChild(tr);
-    });
-
-    tbody.replaceChildren(frag);
-  }
-
-  function renderDetail(itemId) {
-    const card = document.getElementById("slIamIdDetailCard");
-    const titleEl = document.getElementById("slIamIdDetailTitle");
-    const subEl = document.getElementById("slIamIdDetailSub");
-    const bodyEl = document.getElementById("slIamIdDetailBody");
-    if (!card || !titleEl || !subEl || !bodyEl || !state.payload) return;
-
-    const item = (state.payload.identities || []).find((x) => x.id === itemId);
-    if (!item) {
-      card.hidden = true;
-      state.selectedId = null;
-      return;
-    }
-    state.selectedId = item.id;
-    card.hidden = false;
-    titleEl.textContent = `${isEn() ? item.display_name_en : item.display_name_ko} (${item.name_pattern})`;
-    subEl.textContent = `${t("Terraform 정의", "Terraform Source")}: ${item.terraform_module} · ${t("활성 조건", "Enable Flag")}: ${item.enable_flag}`;
-
-    const frag = document.createDocumentFragment();
-    frag.appendChild(el("div", "wb-item-sub", isEn() ? item.summary_en : item.summary_ko));
-
-    const ratRow = el("div", "settings-row");
-    const ratLeft = el("div");
-    ratLeft.appendChild(el("strong", "", t("권한 분리 근거", "Separation Rationale")));
-    ratLeft.appendChild(
-      el("div", "wb-item-sub", isEn() ? item.separation_rationale_en : item.separation_rationale_ko)
-    );
-    ratRow.appendChild(ratLeft);
-    const forbidden = (item.forbidden_roles || []).join(", ") || "-";
-    ratRow.appendChild(buildStatusBadge("live", `${t("금지 역할", "Blocked")}: ${forbidden}`));
-    frag.appendChild(ratRow);
-
-    const hits = item.forbidden_hits || [];
-    if (hits.length > 0) {
-      const hRow = el("div", "settings-row");
-      const hLeft = el("div");
-      hLeft.appendChild(
-        el("strong", "", t("탐지된 금지 과권한", "Forbidden Over-Privileged Roles Detected"))
-      );
-      hLeft.appendChild(
-        el("div", "wb-item-sub", hits.map((h) => `${h.role_name} (${h.scope})`).join(" · "))
-      );
-      hRow.appendChild(hLeft);
-      hRow.appendChild(buildStatusBadge("sec", t("즉시 회수 권고", "Revoke Recommended")));
-      frag.appendChild(hRow);
-    }
-
-    const escs = item.scope_escalations || [];
-    if (escs.length > 0) {
-      const eRow = el("div", "settings-row");
-      const eLeft = el("div");
-      eLeft.appendChild(el("strong", "", t("탐지된 스코프 확장 (Scope Creep)", "Scope Escalations Detected")));
-      eLeft.appendChild(
-        el(
-          "div",
-          "wb-item-sub",
-          escs
-            .map(
-              (e) =>
-                `${e.role_name}: ${t("기대", "expected")} ${scopeLabel(e.expected_scope_kind)} -> ${t("실측", "actual")} ${e.actual_scope_level} (${e.severity})`
-            )
-            .join(" · ")
-        )
-      );
-      eRow.appendChild(eLeft);
-      eRow.appendChild(
-        buildStatusBadge(
-          escs.some((e) => e.severity === "high") ? "sec" : "human",
-          t("범위 축소 권고", "Narrow Scope")
-        )
-      );
-      frag.appendChild(eRow);
-    }
-
-    const missing = item.missing_required_roles || [];
-    if (missing.length > 0) {
-      const mRow = el("div", "settings-row");
-      const mLeft = el("div");
-      mLeft.appendChild(el("strong", "", t("누락된 필수 역할", "Missing Required Roles")));
-      mLeft.appendChild(el("div", "wb-item-sub", missing.join(", ")));
-      mRow.appendChild(mLeft);
-      mRow.appendChild(buildStatusBadge("human", t("조치 필요", "Action Needed")));
-      frag.appendChild(mRow);
-    }
-
-    const unexps = item.unexpected_roles || [];
-    if (unexps.length > 0) {
-      const uRow = el("div", "settings-row");
-      const uLeft = el("div");
-      uLeft.appendChild(el("strong", "", t("매니페스트 미선언 추가 권한", "Unexpected Extra Roles")));
-      uLeft.appendChild(
-        el("div", "wb-item-sub", unexps.map((u) => `${u.role_name} [${u.severity}] (${u.scope})`).join(" · "))
-      );
-      uRow.appendChild(uLeft);
-      uRow.appendChild(buildStatusBadge("human", t("드리프트 검토", "Drift Review")));
-      frag.appendChild(uRow);
-    }
-
-    const diffRows = Array.isArray(item.role_diff_rows) ? item.role_diff_rows : [];
-    if (diffRows.length > 0) {
-      const diffWrap = el("div");
-      const diffHead = el(
-        "div",
-        "insp-title",
-        t("설계 vs 실측 권한 대조표 (Expected vs Actual Diff)", "Expected vs Actual Role Diff")
-      );
-      diffHead.style.fontSize = "12.5px";
-      diffHead.style.marginBottom = "6px";
-      diffWrap.appendChild(diffHead);
-
-      const tblWrap = el("div", "table-wrap");
-      const tbl = el("table", "cs-table");
-      const thead = el("thead");
-      const htr = el("tr");
-      [
-        t("역할명", "Role"),
-        t("기대 범위", "Expected Scope"),
-        t("실측 할당 범위", "Observed Scope(s)"),
-        t("대조 결과", "Diff Status"),
-      ].forEach((lbl) => {
-        const th = el("th", "", lbl);
-        th.scope = "col";
-        htr.appendChild(th);
-      });
-      thead.appendChild(htr);
-      tbl.appendChild(thead);
-
-      const tb = el("tbody");
-      diffRows.forEach((dr) => {
-        const rtr = el("tr");
-        const tdRole = el("td");
-        tdRole.appendChild(el("code", "", dr.role_name || "-"));
-        const purp = isEn() ? dr.purpose_en : dr.purpose_ko;
-        if (purp) {
-          const pEl = el("div", "wb-item-sub", purp);
-          pEl.style.fontSize = "11px";
-          tdRole.appendChild(pEl);
-        }
-        rtr.appendChild(tdRole);
-        rtr.appendChild(el("td", "", scopeLabel(dr.expected_scope_kind || "-")));
-        const scopes = Array.isArray(dr.actual_scopes) ? dr.actual_scopes : [];
-        const tdSc = el("td", "cell-mono", scopes.length ? scopes.join(" | ") : "-");
-        tdSc.style.fontSize = "11px";
-        tdSc.style.wordBreak = "break-all";
-        rtr.appendChild(tdSc);
-        const dm = diffStatusMeta(dr.status);
-        const tdSt = el("td");
-        tdSt.appendChild(buildStatusBadge(dm.tone, dm.label));
-        rtr.appendChild(tdSt);
-        tb.appendChild(rtr);
-      });
-      tbl.appendChild(tb);
-      tblWrap.appendChild(tbl);
-      diffWrap.appendChild(tblWrap);
-      frag.appendChild(diffWrap);
-    }
-
-    const instWrap = el("div");
-    const instHead = el("div", "insp-title", t("실측 인스턴스 · Principal ID", "Observed Instances & Principal IDs"));
-    instHead.style.fontSize = "12.5px";
-    instHead.style.marginBottom = "6px";
-    instWrap.appendChild(instHead);
-    const instances = item.observed_instances || [];
-    if (instances.length === 0) {
-      instWrap.appendChild(
-        el(
-          "div",
-          "wb-item-sub",
-          item.identity_kind === "none"
-            ? t("콘솔 웹(Static Web App)에는 Managed Identity가 부착되지 않습니다.", "No Managed Identity is attached to the Console Static Web App.")
-            : t("현재 실측된 Managed Identity 인스턴스가 없습니다.", "No live Managed Identity instance observed yet.")
-        )
-      );
-    } else {
-      instances.forEach((inst) => {
-        const iRow = el("div", "settings-row");
-        const iLeft = el("div");
-        iLeft.appendChild(el("strong", "", inst.name));
-        const meta = el("div", "wb-item-sub");
-        meta.textContent = `Subscription: ${inst.subscription_id || "-"} · RG: ${inst.resource_group || "-"} · Principal ID: ${inst.principal_id || "-"} · Client ID: ${inst.client_id || "-"}`;
-        iLeft.appendChild(meta);
-        iRow.appendChild(iLeft);
-        iRow.appendChild(
-          el("span", "cell-mono", (inst.roles || []).map((r) => r.role_name).join(", ") || t("역할 없음", "No roles"))
-        );
-        instWrap.appendChild(iRow);
-      });
-    }
-    frag.appendChild(instWrap);
-
-    const cliWrap = el("div");
-    const cliHead = el("div", "insp-title", t("고객 구독 읽기 전용 확인 명령 (Azure CLI)", "Read-Only Verification Command (Azure CLI)"));
-    cliHead.style.fontSize = "12.5px";
-    cliHead.style.marginBottom = "6px";
-    cliWrap.appendChild(cliHead);
-    const pre = el("pre", "cs-code-pre", item.verify_cli || "");
-    pre.id = "slIamIdVerifyCliPre";
-    pre.style.margin = "0";
-    pre.style.whiteSpace = "pre-wrap";
-    cliWrap.appendChild(pre);
-    frag.appendChild(cliWrap);
-
-    if (item.remediation_cli) {
-      const remWrap = el("div");
-      const remHead = el(
-        "div",
-        "insp-title",
-        t("인간 감사자 검토 · 시정용 명령 템플릿 (콘솔 자동 실행 불가)", "Human-Reviewed Remediation CLI Template (Never Auto-Executed)")
-      );
-      remHead.style.fontSize = "12.5px";
-      remHead.style.marginBottom = "6px";
-      remWrap.appendChild(remHead);
-      const remPre = el("pre", "cs-code-pre", item.remediation_cli);
-      remPre.id = "slIamIdRemediationCliPre";
-      remPre.style.margin = "0";
-      remPre.style.whiteSpace = "pre-wrap";
-      remWrap.appendChild(remPre);
-      frag.appendChild(remWrap);
-    }
-
-    bodyEl.replaceChildren(frag);
-    renderTable();
-  }
-
-  function renderError(statusInfo) {
-    const banner = document.getElementById("slIamIdStatusBanner");
-    if (banner) {
-      banner.textContent = t(
-        `배포 계정 실권한 대조 데이터를 불러오지 못했습니다 (${statusInfo}). [다시 조회]를 눌러 재시도하세요.`,
-        `Failed to load deployment identity reconciliation (${statusInfo}). Click Refresh to retry.`
-      );
-    }
-    const tbody = document.getElementById("slIamIdentitiesTbody");
-    if (tbody && !state.payload) {
-      const tr = el("tr");
-      const td = el(
-        "td",
-        "cell-muted",
-        t(
-          "서버 응답 오류로 배포 계정 목록을 표시할 수 없습니다.",
-          "Unable to display deployment identities due to a server error."
-        )
-      );
-      td.colSpan = 6;
-      tr.appendChild(td);
-      tbody.replaceChildren(tr);
-    }
-  }
-
-  function syncStaticLocale() {
-    const search = document.getElementById("slIamIdSearch");
-    if (search) {
-      search.placeholder = t(
-        "계정명 · 역할 · 에이전트 · Principal ID 검색...",
-        "Search accounts, roles, agents, Principal ID..."
-      );
-      search.setAttribute("aria-label", t("배포 계정 검색", "Search deployment identities"));
-    }
-    const scopeLink = document.getElementById("slAzScopeIdentitiesLink");
-    if (scopeLink) {
-      scopeLink.textContent = t("배포 계정 · 실권한 확인", "Deployment Identities & RBAC");
-    }
-    const panel = document.getElementById("slIamPanel-identities");
-    if (panel) {
-      panel.querySelectorAll("[data-i18n-en]").forEach((node) => {
-        if (!node.getAttribute("data-i18n-ko")) {
-          node.setAttribute("data-i18n-ko", node.textContent || "");
-        }
-        const target = isEn() ? node.getAttribute("data-i18n-en") : node.getAttribute("data-i18n-ko");
-        if (target != null) node.textContent = target;
-      });
-    }
-  }
-
   async function hydrate() {
-    const tbody = document.getElementById("slIamIdentitiesTbody");
-    if (!tbody) return;
-    if (state.abortController) {
-      try {
-        state.abortController.abort();
-      } catch (_err) {
-        // Ignore abort race
-      }
-    }
-    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-    state.abortController = controller;
+    if (!byId("slIamIdentitiesTbody")) return;
+    state.abort?.abort();
+    const controller = new AbortController();
+    state.abort = controller;
     try {
-      const qs = buildQueryParams();
-      const resp = await fetch(`/api/v1/settings/iam/identities?${qs}`, {
-        credentials: "same-origin",
-        headers: { Accept: "application/json" },
-        signal: controller ? controller.signal : undefined,
-      });
-      if (!resp.ok) {
-        renderError(`HTTP ${resp.status}`);
-        return;
-      }
-      const data = await resp.json();
-      if (state.abortController !== controller) return;
-      state.payload = data.deployment_identities || null;
-      if (!state.payload) {
-        renderError(t("응답 페이로드 누락", "missing payload"));
-        return;
-      }
-      renderSummary();
-      renderTable();
-      if (state.selectedId) renderDetail(state.selectedId);
+      const params = new URLSearchParams(buildQueryParams());
+      params.delete("q"); // the search runs on this page
+      const resp = await fetch(`/api/v1/settings/iam/identities?${params}`, { credentials: "same-origin", headers: { Accept: "application/json" }, signal: controller.signal });
+      if (!resp.ok) throw Object.assign(new Error("identities"), { status: resp.status });
+      const found = (await resp.json()).deployment_identities;
+      if (state.abort !== controller) return;
+      if (!found) throw new Error("identities");
+      state.payload = found;
+      state.error = null;
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      renderError(t("네트워크 오류", "network error"));
+      if (err?.name === "AbortError" || state.abort !== controller) return;
+      state.error = err;
+      state.payload = null; // an old answer under a new filter would be wrong
     }
+    draw();
   }
 
   function bindEvents() {
-    const modeSelect = document.getElementById("slIamIdModeSelect");
-    const refreshBtn = document.getElementById("slIamIdRefreshBtn");
-    const exportCsvBtn = document.getElementById("slIamIdExportCsvBtn");
-    const exportJsonBtn = document.getElementById("slIamIdExportJsonBtn");
-    const searchInput = document.getElementById("slIamIdSearch");
-    const statusFilter = document.getElementById("slIamIdStatusFilter");
-    const subFilter = document.getElementById("slIamIdSubFilter");
-    const filterBar = document.getElementById("slIamIdFilterBar");
-    const tbody = document.getElementById("slIamIdentitiesTbody");
-    const subMatrixBody = document.getElementById("slIamIdSubMatrixBody");
-
-    modeSelect?.addEventListener("change", () => {
-      state.mode = modeSelect.value || "live";
-      hydrate();
-    });
-    refreshBtn?.addEventListener("click", () => hydrate());
-    exportCsvBtn?.addEventListener("click", () => {
-      window.location.href = `/api/v1/settings/iam/identities/export?format=csv&${buildQueryParams()}`;
-    });
-    exportJsonBtn?.addEventListener("click", () => {
-      window.location.href = `/api/v1/settings/iam/identities/export?format=json&${buildQueryParams()}`;
-    });
-    searchInput?.addEventListener("input", () => {
-      state.query = searchInput.value || "";
-      renderTable();
-    });
-    statusFilter?.addEventListener("change", () => {
-      state.statusFilter = statusFilter.value || "all";
-      hydrate();
-    });
-    subFilter?.addEventListener("change", () => {
-      state.subscriptionId = subFilter.value || "all";
-      hydrate();
-    });
-
-    const selectSubFromMatrix = (subId) => {
-      if (!subId) return;
-      state.subscriptionId = state.subscriptionId === subId ? "all" : subId;
-      if (subFilter) subFilter.value = state.subscriptionId;
-      hydrate();
+    const on = (id, event, fn) => byId(id)?.addEventListener(event, fn);
+    const refetch = (key, value) => { state[key] = value || "all"; state.all = false; hydrate(); };
+    on("slIamIdModeSelect", "change", (ev) => { state.mode = ev.target.value || "live"; hydrate(); });
+    on("slIamIdRefreshBtn", "click", () => hydrate());
+    on("slIamIdExportCsvBtn", "click", () => { window.location.href = `/api/v1/settings/iam/identities/export?format=csv&${buildQueryParams()}`; });
+    on("slIamIdExportJsonBtn", "click", () => { window.location.href = `/api/v1/settings/iam/identities/export?format=json&${buildQueryParams()}`; });
+    on("slIamIdSearch", "input", (ev) => { state.query = ev.target.value || ""; drawTable(); });
+    on("slIamIdStatusFilter", "change", (ev) => refetch("statusFilter", ev.target.value));
+    on("slIamIdSubFilter", "change", (ev) => refetch("subscriptionId", ev.target.value));
+    const pickSubscription = (ev) => {
+      const id = ev.target?.closest?.("tr[data-sub-matrix-id]")?.getAttribute("data-sub-matrix-id");
+      if (!id || (ev.type === "keydown" && ev.key !== "Enter" && ev.key !== " ")) return;
+      ev.preventDefault();
+      refetch("subscriptionId", state.subscriptionId === id ? "all" : id);
     };
-    subMatrixBody?.addEventListener("click", (ev) => {
-      const tr = ev.target?.closest?.("tr[data-sub-matrix-id]");
-      if (tr) selectSubFromMatrix(tr.getAttribute("data-sub-matrix-id"));
+    on("slIamIdSubMatrixBody", "click", pickSubscription);
+    on("slIamIdSubMatrixBody", "keydown", pickSubscription);
+    on("slIamIdFilterBar", "click", (ev) => {
+      const chip = ev.target?.closest?.("[data-iam-id-cat]");
+      if (!chip) return;
+      document.querySelectorAll("#slIamIdFilterBar [data-iam-id-cat]").forEach((c) => c.setAttribute("aria-pressed", String(c === chip)));
+      refetch("category", chip.getAttribute("data-iam-id-cat"));
     });
-    subMatrixBody?.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Enter" && ev.key !== " ") return;
-      const tr = ev.target?.closest?.("tr[data-sub-matrix-id]");
-      if (!tr) return;
-      ev.preventDefault();
-      selectSubFromMatrix(tr.getAttribute("data-sub-matrix-id"));
+    on("slIamIdCopyDigestBtn", "click", async (ev) => {
+      const btn = ev.currentTarget;
+      const ok = await copyText(state.payload?.audit_digest_sha256);
+      btn.textContent = ok ? t("복사했습니다", "Copied") : t("복사하지 못했습니다", "Could not copy");
+      window.setTimeout(() => { btn.textContent = t("감사용 확인값 복사", "Copy the audit checksum"); }, 1600);
     });
-
-    filterBar?.addEventListener("click", (ev) => {
-      const btn = ev.target?.closest?.("[data-iam-id-cat]");
-      if (!btn) return;
-      state.category = btn.getAttribute("data-iam-id-cat") || "all";
-      filterBar.querySelectorAll("[data-iam-id-cat]").forEach((b) => {
-        const active = b === btn;
-        b.classList.toggle("cs-btn-accent", active);
-        b.setAttribute("aria-pressed", active ? "true" : "false");
-      });
-      hydrate();
-    });
-
-    tbody?.addEventListener("click", (ev) => {
-      const tr = ev.target?.closest?.("tr[data-iam-identity-id]");
-      if (!tr) return;
-      renderDetail(tr.getAttribute("data-iam-identity-id"));
-    });
-    tbody?.addEventListener("keydown", (ev) => {
-      if (ev.key !== "Enter" && ev.key !== " ") return;
-      const tr = ev.target?.closest?.("tr[data-iam-identity-id]");
-      if (!tr) return;
-      ev.preventDefault();
-      renderDetail(tr.getAttribute("data-iam-identity-id"));
-    });
-
-    document.getElementById("slIamIdDetailCloseBtn")?.addEventListener("click", () => {
-      const card = document.getElementById("slIamIdDetailCard");
-      if (card) card.hidden = true;
-      state.selectedId = null;
-      renderTable();
-    });
-
-    document.getElementById("slIamIdCopyDigestBtn")?.addEventListener("click", async () => {
-      const fullDigest = state.payload?.audit_digest_sha256 || "";
-      if (!fullDigest) return;
-      const copied = await copyTextSafe(fullDigest);
-      const btn = document.getElementById("slIamIdCopyDigestBtn");
-      if (btn) {
-        const orig = t("감사 해시 복사", "Copy Audit Digest");
-        btn.textContent = copied ? t("복사됨 ✓", "Copied ✓") : t("복사 실패", "Copy Failed");
-        window.setTimeout(() => {
-          btn.textContent = orig;
-        }, 1600);
-      }
-    });
-
-    document.getElementById("slIamIdCopyCliBtn")?.addEventListener("click", async () => {
-      const pre = document.getElementById("slIamIdVerifyCliPre");
-      const copied = await copyTextSafe(pre?.textContent || "");
-      const btn = document.getElementById("slIamIdCopyCliBtn");
-      if (btn) {
-        const orig = t("검증 CLI 복사", "Copy Verify CLI");
-        btn.textContent = copied ? t("복사됨 ✓", "Copied ✓") : t("복사 실패", "Copy Failed");
-        window.setTimeout(() => {
-          btn.textContent = orig;
-        }, 1600);
-      }
-    });
-
-    document.getElementById("slIamIdCopyRemBtn")?.addEventListener("click", async () => {
-      const pre = document.getElementById("slIamIdRemediationCliPre");
-      const copied = await copyTextSafe(pre?.textContent || "");
-      const btn = document.getElementById("slIamIdCopyRemBtn");
-      if (btn) {
-        const orig = t("시정 CLI 복사", "Copy Remediation CLI");
-        btn.textContent = copied ? t("복사됨 ✓", "Copied ✓") : t("복사 실패", "Copy Failed");
-        window.setTimeout(() => {
-          btn.textContent = orig;
-        }, 1600);
-      }
-    });
-
-    document
-      .querySelector("[data-iam-subtab=\"iam-identities\"]")
-      ?.addEventListener("click", () => {
-        if (!state.payload) hydrate();
-      });
-
-    syncStaticLocale();
-    if (typeof MutationObserver !== "undefined" && document.documentElement) {
-      const mo = new MutationObserver(() => {
-        syncStaticLocale();
-        if (state.payload) {
-          renderSummary();
-          renderTable();
-          if (state.selectedId) renderDetail(state.selectedId);
-        }
-      });
-      mo.observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
-    }
+    document.querySelector('[data-iam-subtab="iam-identities"]')?.addEventListener("click", () => { if (!state.payload) hydrate(); });
+    draw();
   }
 
-  window.fdaiSettingsDeploymentIdentities = {
-    hydrate,
-  };
-
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", bindEvents, { once: true });
-  } else {
-    bindEvents();
-  }
+  window.fdaiSettingsDeploymentIdentities = { hydrate, describe, redraw: draw };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bindEvents, { once: true });
+  else bindEvents();
 })();

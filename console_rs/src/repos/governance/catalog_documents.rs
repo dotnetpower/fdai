@@ -672,14 +672,10 @@ pub async fn fetch_subscription_shield_rules_fast(
     let off = offset.unwrap_or(0);
     let sub_shield_all = load_subscription_security_operational_rules();
     let sub_shield_total = sub_shield_all.len() as u64;
-    let locked_mandatory_count =
-        sub_shield_all.iter().filter(|r| r.locked_mandatory).count() as u64;
 
     let search_low = clean_opt(search).map(|s| s.to_ascii_lowercase());
     let sev_low = clean_opt(severity_filter).map(|s| s.to_ascii_lowercase());
-    let locked_only = clean_opt(activation_state)
-        .is_some_and(|s| s.eq_ignore_ascii_case("locked_constitutional_floor"));
-
+    let overrides = load_rule_overrides(db).await.unwrap_or_default();
     let shield_outcomes = resolve_shield_outcomes(db, injected_shield_outcomes).await;
     let detected_only = finding_facts::wants_detected(activation_state);
 
@@ -689,9 +685,6 @@ pub async fn fetch_subscription_shield_rules_fast(
             if detected_only
                 && !finding_facts::shield_rule_detected(shield_outcomes.get(&r.signature_id))
             {
-                return false;
-            }
-            if locked_only && !r.locked_mandatory {
                 return false;
             }
             if let Some(sv) = &sev_low {
@@ -714,6 +707,7 @@ pub async fn fetch_subscription_shield_rules_fast(
         .collect();
 
     let filtered_total = matched.len() as u64;
+    let enabled_count = matched.iter().filter(|r| shield_rule_on(r, &overrides)).count() as u64;
     let rules: Vec<Value> = matched
         .iter()
         .skip(off)
@@ -722,6 +716,7 @@ pub async fn fetch_subscription_shield_rules_fast(
             render_subscription_shield_rule_json(
                 r,
                 summary_only,
+                shield_rule_on(r, &overrides),
                 shield_outcomes.get(&r.signature_id),
             )
         })
@@ -740,10 +735,9 @@ pub async fn fetch_subscription_shield_rules_fast(
         "summary": {
             "total": filtered_total,
             "mandatory_count": filtered_total,
-            "enabled_count": filtered_total,
-            "disabled_count": 0,
-            "subscription_shield_total": sub_shield_total,
-            "locked_mandatory_count": locked_mandatory_count
+            "enabled_count": enabled_count,
+            "disabled_count": filtered_total - enabled_count,
+            "subscription_shield_total": sub_shield_total
         }
     })
 }
@@ -1815,7 +1809,7 @@ pub(super) fn build_rule_guidance_ko(
 /// Only the evaluation says that a resource complies. A resolved finding does not: it may have been
 /// closed because the resource or the rule is gone, and the same resource can have an open finding
 /// again. An open finding wins over an older evaluation result.
-const BASELINE_OUTCOMES_SQL: &str = "\
+pub(super) const BASELINE_PAIRS_SQL: &str = "\
     WITH results AS ( \
       SELECT regexp_replace(COALESCE(value->>'rule_ref', ''), '^rule:', '') AS rule_id, \
              regexp_replace(COALESCE(value->>'resource_ref', ''), '^resource:', '') AS resource_ref, \
@@ -1834,7 +1828,8 @@ const BASELINE_OUTCOMES_SQL: &str = "\
       FROM results WHERE rule_id <> '' AND resource_ref <> '' \
         AND outcome IN ('violated', 'compliant', 'abstained') \
       GROUP BY 1, 2 \
-    ) \
+    )";
+const BASELINE_OUTCOMES_SQL: &str = "\
     SELECT rule_id, \
            count(*) FILTER (WHERE outcome = 'violated'), \
            count(*) FILTER (WHERE outcome = 'compliant'), \
@@ -1867,7 +1862,7 @@ pub(super) async fn load_baseline_outcomes(
         }
     }
     let mut map: HashMap<String, BaselineRuleOutcome> = HashMap::new();
-    if let Ok(res) = db.query_single_readonly(BASELINE_OUTCOMES_SQL).await {
+    if let Ok(res) = db.query_single_readonly(&format!("{BASELINE_PAIRS_SQL} {BASELINE_OUTCOMES_SQL}")).await {
         let samples = |raw: String| -> Vec<String> {
             raw.split(',').filter(|s| !s.is_empty()).map(String::from).collect()
         };
@@ -1906,9 +1901,7 @@ pub struct SubscriptionShieldOperationalRule {
     pub check_logic_kind: String,
     pub check_logic_ref: String,
     pub remediates: String,
-    pub locked_mandatory: bool,
     pub exemption_allowed: bool,
-    pub disable_allowed: bool,
     #[serde(default)]
     pub mitre_techniques: Vec<String>,
     #[serde(default)]

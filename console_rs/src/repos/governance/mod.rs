@@ -14,7 +14,8 @@ use crate::lineage_graph_layout::{
 };
 use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Map, Value};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use fdai_http_runtime::rule_switch::SwitchedBy;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock, RwLock};
@@ -90,20 +91,25 @@ pub use catalog_documents::{
 pub(crate) use catalog_documents::{humanize_governance_doc_title_ko, humanize_trust_domain_ko};
 mod rules_evaluation;
 pub use rules_evaluation::{
-    enforce_mandatory_rules, fetch_mandatory_rule_counts, fetch_rule_detail,
+    fetch_mandatory_rule_counts, fetch_rule_detail,
     fetch_rule_detail_with_outcomes, fetch_rules_filtered, fetch_rules_filtered_view,
     fetch_rules_filtered_view_with_outcomes, fetch_rules_findings_summary,
-    find_subscription_shield_rule, is_subscription_shield_locked_rule,
+    find_subscription_shield_rule,
     load_subscription_security_operational_rules, load_subscription_shield_live_outcomes,
     parse_operator_shield_outcomes, request_rule_agent_verification, update_rule_activation,
     SubscriptionShieldLiveRuleOutcome,
 };
 #[allow(unused_imports)]
 use rules_evaluation::{
-    matches_sub_shield_filters, render_subscription_shield_rule_json, MAX_EXEMPTION_TTL_MS,
+    matches_sub_shield_filters, render_subscription_shield_rule_json, shield_rule_on,
+    switched_off_shield_signatures, MAX_EXEMPTION_TTL_MS,
     MAX_RULE_VERIFY_REQUESTS, RULE_VERIFY_REQUESTS_KV_KEY, RULE_VERIFY_WRITE_LOCK,
     SUB_SHIELD_RULES_CACHE,
 };
+mod rules_index;
+pub use rules_index::{fetch_reference_rules, fetch_rules_index};
+mod rule_changes;
+pub use rule_changes::fetch_rule_changes;
 mod exemptions_and_gates_p1;
 mod blast_radius;
 #[allow(unused_imports)]
