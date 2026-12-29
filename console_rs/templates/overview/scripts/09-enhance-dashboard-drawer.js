@@ -336,6 +336,7 @@
             if (typeof byClass.open_security_signs === "number") summaryRows.push(["보안 의심 징후", `${fmtNum(byClass.open_security_signs)}건`]);
             if (typeof byClass.open_anomalies === "number") summaryRows.push(["이상 징후", `${fmtNum(byClass.open_anomalies)}건`]);
             if (typeof byClass.open_findings === "number") summaryRows.push(["발견 사항", `${fmtNum(byClass.open_findings)}건 (취약점 ${fmtNum(byClass.open_vulnerabilities)}건 포함)`]);
+            if (typeof posture.policy_escape_count === "number") summaryRows.push(["정책 이탈", `${fmtNum(posture.policy_escape_count)}건`]);
             if (analyzerRows.length) summaryRows.push(["자동 분석 감지", `${fmtNum(analyzerRows.length)}건`]);
             if (typeof sig.code_security_issues === "number" && sig.code_security_issues > 0) {
               summaryRows.push(["코드 보안 스캔", `발견 이슈 ${fmtNum(sig.code_security_issues)}건`]);
@@ -347,6 +348,7 @@
           rich.appendChild(drActionsSection([
             { label: "기준선 규칙 위반 전체 보기", href: "/governance/rules" },
             { label: "코드 보안 이슈 우선 분류", href: "/operations/code-security" },
+            { label: "안전 통제 현황 보기", href: "/overview/control-assurance" },
           ]));
           mountRichDrawerSlot(rich, false);
           return;
@@ -426,92 +428,6 @@
           } else {
             // A failed queue read is not an empty queue: say so instead of implying nothing is waiting.
             qList.replaceChildren(drState(createEl("div", "ov-dr-loading", "승인 대기열을 불러올 수 없습니다."), "unavailable"));
-          }
-          return;
-        }
-
-        // A-4: Governance Maintenance KPI
-        if (itemId === "kpi:governance") {
-          const shPct = typeof posture.shadow_share === "number" ? posture.shadow_share * 100 : 100;
-          const enPct = typeof posture.enforce_share === "number" ? posture.enforce_share * 100 : 0;
-          const t0Cnt = typeof byTier.T0 === "number" ? byTier.T0 : (typeof byTier.t0 === "number" ? byTier.t0 : 0);
-          const t1Cnt = typeof byTier.T1 === "number" ? byTier.T1 : (typeof byTier.t1 === "number" ? byTier.t1 : 0);
-          const t2Cnt = typeof byTier.T2 === "number" ? byTier.T2 : (typeof byTier.t2 === "number" ? byTier.t2 : 0);
-          syncDrawerAskChatPrompt(
-            triggerEl,
-            panelId,
-            itemId,
-            `관찰 ${shPct.toFixed(1)}% · 실행 ${enPct.toFixed(1)}% · 안전 정책 이탈 ${fmtNum(posture.policy_escape_count)}건 · 활성 규칙 ${fmtNum(d.active_rules_count)}개 · T0 ${fmtNum(t0Cnt)} / T1 ${fmtNum(t1Cnt)} / T2 ${fmtNum(t2Cnt)}`
-          );
-
-          const govSumEl = document.getElementById("fdaiDrawerBody");
-          if (govSumEl) govSumEl.hidden = true;
-          // Execution mode is a neutral operating state, not a warning: it uses the automation signal, not the caution one.
-          rich.appendChild(drKpiStrip(
-            [
-              { label: "관찰 모드", value: `${shPct.toFixed(0)}%`, dotColor: "var(--sig-live)", href: "/governance/promotion-gates" },
-              { label: "실행 모드", value: `${enPct.toFixed(0)}%`, dotColor: "var(--sig-auto)", href: "/governance/promotion-gates" },
-              { label: "활성 규칙", value: `${fmtNum(d.active_rules_count)}개`, dotColor: "var(--cs-text-soft)", href: "/governance/rules" },
-            ],
-            [
-              { pct: shPct, color: "var(--sig-live)" },
-              { pct: enPct, color: "var(--sig-auto)" },
-            ]
-          ));
-          const sGuard = drSection("주의 · 미측정 통제", "", {
-            dotColor: "var(--sig-sre)",
-            moreHref: "/overview/control-assurance",
-            moreLabel: "전체 보기",
-          });
-          const gList = createEl("div", "ov-dr-list");
-          gList.appendChild(drLoading("안전 가드 평가 현황을 불러오는 중"));
-          sGuard.appendChild(gList);
-          rich.appendChild(sGuard);
-
-          const sSum = drSection("자율성 단계 · AI 호출 절감", "실측 요약");
-          sSum.appendChild(drStatGrid([
-            ["자율성 모드", `관찰 ${shPct.toFixed(0)}% · 실행 ${enPct.toFixed(0)}% (정책 이탈 ${fmtNum(posture.policy_escape_count)}건)`],
-            ["AI 호출 티어", `T0 ${fmtNum(t0Cnt)} · T1 ${fmtNum(t1Cnt)} · T2 ${fmtNum(t2Cnt)}`],
-          ], { layout: "rows" }));
-          rich.appendChild(sSum);
-
-          rich.appendChild(drActionsSection([
-            { label: "수집기 연동 · 미측정 해소 설정", href: "/settings/integrations" },
-            { label: "관찰 → 실행 승격 심사 게이트", href: "/governance/promotion-gates" },
-          ]));
-          mountRichDrawerSlot(rich, false);
-
-          if (ovPanelOff("control-assurance")) {
-            gList.replaceChildren(drEditionOffNote("안전 통제 현황 화면"));
-            return;
-          }
-          const ctrlData = await fetchDrawerLazyJson("/api/v1/overview/control-assurance", signal);
-          if (reqId !== drawerRichReqSeq) return;
-          const guards = ctrlData && Array.isArray(ctrlData.guards) ? ctrlData.guards : [];
-          const attentionGuards = guards.filter((g) => g && g.status !== "pass");
-          const passCnt = guards.length - attentionGuards.length;
-          // The section has a "more" link and no initial count chip, so the summary needs the chip created for it.
-          if (guards.length) drSetSectionCount(sGuard, `주의·미측정 ${attentionGuards.length}건 · 정상 ${passCnt}건`);
-          if (attentionGuards.length) {
-            const frag = document.createDocumentFragment();
-            attentionGuards.forEach((g) => {
-              const isUnm = g.status !== "fail" && g.status !== "warn";
-              const bdg = isUnm ? ovCtrlTx(OV_CTRL_STATES[ovCtrlStateOf(g)].ko, OV_CTRL_STATES[ovCtrlStateOf(g)].en) : (g.status === "fail" ? "위반" : "주의");
-              const tone = isUnm ? "neutral" : (g.status === "fail" ? "sec" : "sre");
-              frag.appendChild(drItemLink({
-                icon: "/azure-icons/monitor.svg",
-                title: g.title || g.code,
-                sub: g.detail_ko || g.detail || g.threshold || "",
-                badge: bdg,
-                tone,
-                href: ovBuildItemUrl("control-assurance", `guard:${g.code || ""}`),
-              }));
-            });
-            gList.replaceChildren(frag);
-          } else if (guards.length) {
-            gList.replaceChildren(drState(createEl("div", "ov-dr-loading", `전체 안전 가드 ${guards.length}건 모두 정상 통과 상태입니다.`), "ok"));
-          } else {
-            gList.replaceChildren(drState(createEl("div", "ov-dr-loading", "안전 가드 실측 데이터를 불러올 수 없습니다."), "unavailable"));
           }
           return;
         }

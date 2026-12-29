@@ -96,7 +96,7 @@
         return [...found.values()];
       }
 
-      const OV_WORK_FIRST = { incident: 3, approval: 2, alert: 2, rule: 1, recommend: 2 };
+      const OV_WORK_FIRST = { watch: 4, incident: 3, approval: 2, alert: 2, rule: 1, recommend: 2 };
       const OV_WORK_PAGE = 8;
 
       /**
@@ -131,6 +131,20 @@
         return [...groups.values()]
           .filter((g) => ![...g.rules.keys()].every((id) => listed.has(id)))
           .sort((a, b) => rank(a.severity) - rank(b.severity) || b.n - a.n);
+      }
+
+      /** The checks of mandatory monitoring by state. `stateOf` is the rule that the rules screen uses. */
+      function ovWatchSummary(controls, live, stateOf) {
+        const now = new Map((live.controls || []).map((c) => [c.control_id, c]));
+        const list = controls.map((c) => ({ ...c, state: stateOf(now.get(c.id)) }));
+        const of = (state) => list.filter((c) => c.state === state);
+        return {
+          total: list.length,
+          n: Object.fromEntries(["ok", "hit", "off", "set", "none", ""].map((state) => [state || "unknown", of(state).length])),
+          hits: of("hit").sort((a, b) => (a.priority === "medium") - (b.priority === "medium")),
+          off: of("off"),
+          causes: live.console_summary?.causes || [],
+        };
       }
 
       const OV_STRIP_SERIES = [
@@ -169,8 +183,8 @@
       }
       // </ov-dash-home>
 
-      const OV_WORK_KINDS = [["all", "전체", "All"], ["incident", "장애", "Incidents"], ["approval", "승인", "Approvals"], ["alert", "긴급 알림", "Critical alerts"], ["rule", "긴급 규칙 위반", "Critical rule violations"], ["recommend", "권장 조치", "Recommended actions"]];
-      const OV_WORK_WORD = { incident: ["장애", "Incident"], approval: ["승인", "Approval"], alert: ["알림", "Alert"], rule: ["규칙", "Rule"], recommend: ["권장 조치", "Recommended"], clean: ["알림", "Alert"] };
+      const OV_WORK_KINDS = [["all", "전체", "All"], ["watch", "필수 관제", "Monitoring"], ["incident", "장애", "Incidents"], ["approval", "승인", "Approvals"], ["alert", "긴급 알림", "Critical alerts"], ["rule", "긴급 규칙 위반", "Critical rule violations"], ["recommend", "권장 조치", "Recommended actions"]];
+      const OV_WORK_WORD = { watch: ["필수 관제", "Monitoring"], incident: ["장애", "Incident"], approval: ["승인", "Approval"], alert: ["알림", "Alert"], rule: ["규칙", "Rule"], recommend: ["권장 조치", "Recommended"], clean: ["알림", "Alert"] };
       const OV_ACTION_WORD = {
         "remediate.enable-encryption": ["암호화 켜기", "Turn on encryption"],
         "remediate.enable-zone-redundancy": ["가용성 영역 이중화", "Turn on zone redundancy"],
@@ -190,7 +204,7 @@
       };
       const OV_WORK_FRESH_MS = 30000;
       // null: not read yet. false: the read failed, which the list says instead of leaving it out unseen.
-      const ovWork = { sub: "", at: 0, run: 0, alerts: null, approvals: null, rules: null, recommended: null, deleted: null, more: false, tab: "all", open: false, rows: new Map() };
+      const ovWork = { sub: "", at: 0, run: 0, watch: null, alerts: null, approvals: null, rules: null, recommended: null, deleted: null, more: false, tab: "all", open: false, rows: new Map() };
       const ovTx = (ko, en) => window.FdaiParts.tx(ko, en);
       const ovSay = (pair) => (Array.isArray(pair) ? ovTx(pair[0], pair[1]) : String(pair || ""));
       const ovAmount = (n, one, many) => ovTx(`${n.toLocaleString()}건`, `${n.toLocaleString()} ${n === 1 ? one : many || `${one}s`}`);
@@ -211,10 +225,11 @@
         const known = PROBLEM[id] || (/tag/i.test(id) ? PROBLEM.tags : null);
         return known ? { title: ovSay(known[2]), why: ovSay(known[3]), todo: ovSay(known[4]) } : null;
       }
-      const ovNames = (names) => {
+      const ovWatchTitle = (check) => ovTx(check.title_ko, check.title_en) || check.id;
+      const ovNames = (names, kinds) => {
         const all = [...new Set(names.filter(Boolean))];
         const rest = all.length - 2;
-        return all.slice(0, 2).join(", ") + (rest > 0 ? ovTx(` 외 ${rest}곳`, ` and ${rest} more`) : "");
+        return all.slice(0, 2).join(", ") + (rest > 0 ? ovTx(kinds ? ` 외 ${rest}가지` : ` 외 ${rest}곳`, ` and ${rest} more`) : "");
       };
 
       /** The other lists behind the work list. Each one can fail alone. */
@@ -228,15 +243,24 @@
           if (data.measurement_status === "not-measured") throw new Error("not_measured");
           return data;
         };
+        const readWatch = async () => {
+          const [list, live] = await Promise.all([
+            read("/api/v1/governance/mandatory-controls"), read("/api/v1/operations/mandatory-monitoring-readiness"),
+          ]);
+          // Without an answer of the collector the states are not known.
+          if (!live.console_summary || live.live_observer_connected === false) throw new Error("not_connected");
+          return ovWatchSummary(list.controls, live, watchStateOf);
+        };
         const scope = sub === "all" ? "" : `?subscription=${encodeURIComponent(sub)}`;
         const rulesOff = ovPanelOff("rules");
-        const [alerts, approvals, index, cves, exempt, recommended] = await Promise.allSettled([
+        const [alerts, approvals, index, cves, exempt, recommended, watch] = await Promise.allSettled([
           ovPanelOff("alert-quality") ? { alerts: [] } : read("/api/v1/operations/alerts/urgent"),
           ovPanelOff("hil-queue") ? { items: [] } : read("/api/v1/operations/hil-queue"),
           rulesOff ? {} : read(`/api/v1/governance/rules/index${scope}`),
           rulesOff ? { cves: [] } : read("/api/v1/governance/security/cves?runtime_only=1&severity=critical&limit=300"),
           rulesOff ? {} : read("/api/v1/governance/exemptions"),
           read("/api/v1/operations/recommended-actions"),
+          readWatch(),
         ]);
         if (run !== ovWork.run) return;
         const ok = (result) => result.status === "fulfilled";
@@ -245,6 +269,7 @@
           deleted: ok(alerts) ? alerts.value.deleted || null : null,
           more: ok(alerts) && Boolean(alerts.value.more),
           approvals: ok(approvals) ? approvals.value.items || [] : false,
+          watch: ok(watch) ? watch.value : false,
           recommended: ok(recommended) ? recommended.value.actions || [] : false,
           rules: ok(index) && ok(cves) ? ovUrgentRules(index.value, cves.value.cves, ok(exempt) ? exempt.value.exemptions : [], { PROBLEM, REPORTED }) : false,
         });
@@ -289,7 +314,28 @@
             due: !day.endMs ? "" : day.oneTime ? ovTx(`${when[0]} ${clock}까지`, `by ${clock} ${when[1]}`) : ovTx(`${when[0]} ${clock}부터 마감`, `from ${clock} ${when[1]}`),
           };
         });
-        const alerts = ovUrgentAlertGroups((ovWork.alerts || []).filter((a) => inScope(a.resource)), ovAlertTitle).map((group) => ({
+        const urgent = (ovWork.alerts || []).filter((a) => inScope(a.resource));
+        const { hits = [], off = [] } = ovWork.watch || {};
+        const watch = hits.map((check, i) => {
+          const own = urgent.filter((a) => a.category === check.id);
+          return {
+            // More than three would hide the other work. The tab shows them all.
+            kind: "watch", key: `watch:${check.id}`, rank: -2, later: i > 2, check, alerts: own,
+            tone: "critical", badge: ovTx("발견", "Found"), title: ovWatchTitle(check),
+            place: own.length ? `${ovTx(`긴급 알림 ${own.length.toLocaleString()}건`, ovAmount(own.length, "critical alert"))} · ${ovNames(own.map(ovAlertPlace))}` : ovSay(WATCH_WHY.hit),
+            at: own.map((a) => a.detected_at).filter(Boolean).sort().pop(),
+          };
+        });
+        if (off.length) {
+          watch.push({
+            kind: "watch", key: "watch:off", rank: -1, off, tone: "high", badge: ovTx("중단", "Off"),
+            title: ovTx(`지금 지켜보지 못하는 관제 · ${off.length.toLocaleString()}가지`, `Checks that are not watching now · ${off.length.toLocaleString()}`),
+            place: ovNames(off.map(ovWatchTitle), true),
+          });
+        }
+        // The alerts of a check that found something are in its row, so they are not listed twice.
+        const found = new Set(hits.map((check) => check.id));
+        const alerts = ovUrgentAlertGroups(urgent.filter((a) => !found.has(a.category)), ovAlertTitle).map((group) => ({
           kind: "alert", key: group.key, rank: 3, group, tone: "critical", badge: ovTx("긴급", "Critical"),
           title: group.alerts.length > 1 ? ovTx(`${group.title} · ${group.alerts.length.toLocaleString()}건`, `${group.title} · ${group.alerts.length.toLocaleString()}`) : group.title,
           place: ovNames(group.alerts.map(ovAlertPlace)),
@@ -320,18 +366,32 @@
           place: ovTx(`한 번에 정리할 수 있는 알림 ${ovWork.deleted.closable.toLocaleString()}건, 따로 확인할 보안 알림 ${ovWork.deleted.security.toLocaleString()}건`, `${ovWork.deleted.closable.toLocaleString()} can be closed at once, ${ovWork.deleted.security.toLocaleString()} security alerts need a check`),
           href: "/operations/alert-quality?open=deleted",
         }] : [];
-        return [...incidents, ...approvals, ...alerts, ...rules, ...recommended, ...clean].sort((a, b) => a.rank - b.rank);
+        return [...watch, ...incidents, ...approvals, ...alerts, ...rules, ...recommended, ...clean].sort((a, b) => a.rank - b.rank);
+      }
+
+      const ovAlertRow = (a) => ({
+        name: ovAlertPlace(a) || ovTx("대상 기록 없음", "No target recorded"),
+        sub: a.detected_at ? new Date(a.detected_at).toLocaleString(ovTx("ko-KR", "en-US"), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, ...ovZone() }) : "",
+        href: `/operations/alert-quality?item=${encodeURIComponent(a.alert_id)}`,
+      });
+
+      function ovAckSection(alerts) {
+        const n = alerts.length;
+        const ack = createEl("button", "cs-btn cs-btn-accent", ovTx(`${n.toLocaleString()}건 확인 처리`, `Acknowledge ${n.toLocaleString()}`));
+        ack.type = "button";
+        ack.setAttribute("data-ov-ack", String(n));
+        ack.addEventListener("click", () => sendOpsAlerts(AQ_ACK, alerts.map((a) => a.alert_id), ack, readDashboardWork));
+        return {
+          title: ovTx("확인했다면", "When you have checked"),
+          text: ovTx("이미 알고 있는 일이면 한 번에 확인 처리하세요. 누가 언제 확인했는지 알림마다 기록됩니다.", "If you know about this, acknowledge it at once. Who did it and when is recorded for each alert."),
+          node: ack,
+        };
       }
 
       function openAlertWork(work, trigger) {
         const { group } = work;
         const n = group.alerts.length;
         const next = opsReadAlert(group.alerts[0]).next;
-        const ids = group.alerts.map((a) => a.alert_id);
-        const ack = createEl("button", "cs-btn cs-btn-accent", ovTx(`${n.toLocaleString()}건 확인 처리`, `Acknowledge ${n.toLocaleString()}`));
-        ack.type = "button";
-        ack.setAttribute("data-ov-ack", String(n));
-        ack.addEventListener("click", () => sendOpsAlerts(AQ_ACK, ids, ack, readDashboardWork));
         return window.FdaiParts.drawer.open({
           title: group.title,
           badge: { text: ovTx("긴급", "Critical"), tone: "critical" },
@@ -339,18 +399,10 @@
           summary: n > 1
             ? ovTx(`같은 종류의 알림 ${n.toLocaleString()}건을 묶었습니다. 하나의 원인이 여러 번 알려졌을 수 있습니다.`, `These are ${n.toLocaleString()} alerts of one kind. One cause may have been reported many times.`)
             : ovSay(opsReadAlert(group.alerts[0]).summary),
-          sections: [{
-            title: ovTx("확인했다면", "When you have checked"),
-            text: ovTx("이미 알고 있는 일이면 한 번에 확인 처리하세요. 누가 언제 확인했는지 알림마다 기록됩니다.", "If you know about this, acknowledge it at once. Who did it and when is recorded for each alert."),
-            node: ack,
-          }, {
+          sections: [ovAckSection(group.alerts), {
             title: ovTx("알림", "Alerts"),
             count: ovAmount(n, "alert"),
-            list: group.alerts.map((a) => ({
-              name: ovAlertPlace(a) || ovTx("대상 기록 없음", "No target recorded"),
-              sub: a.detected_at ? new Date(a.detected_at).toLocaleString(ovTx("ko-KR", "en-US"), { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, ...ovZone() }) : "",
-              href: `/operations/alert-quality?item=${encodeURIComponent(a.alert_id)}`,
-            })),
+            list: group.alerts.map(ovAlertRow),
           }],
           next: { steps: [ovSay(next)].filter(Boolean), links: [{ label: ovTx("알림 화면 열기", "Open the alert screen"), href: "/operations/alert-quality" }] },
           context: { source_domain: "overview", source_panel: "dashboard", entity_kind: "metric", observed_at: group.at, raw_reason: group.alerts[0].category },
@@ -390,6 +442,56 @@
         }, trigger);
       }
 
+      const OV_WATCH_ROWS = 5;
+
+      function openWatchWork(work, trigger) {
+        const link = (id) => `/governance/rules?tab=watch&item=${encodeURIComponent(id)}`;
+        const all = { label: ovTx("필수 관제 화면 열기", "Open mandatory monitoring"), href: "/governance/rules?tab=watch" };
+        const context = { source_domain: "overview", source_panel: "dashboard", entity_kind: "metric", observed_at: work.at, raw_reason: work.key };
+        const why = (cause) => [ovTx(cause.summary_ko, cause.summary_en), ovTx(cause.remediation_ko, cause.remediation_en)].filter(Boolean).join(" ").replace(/`/g, "");
+        const { causes } = ovWork.watch || { causes: [] };
+        if (work.off) {
+          const names = new Map(work.off.map((check) => [check.id, ovWatchTitle(check)]));
+          const blocked = causes.map((cause) => [cause, cause.controls.filter((id) => names.has(id))]).filter(([cause, ids]) => ids.length && /silence|disabled/.test(cause.code));
+          const told = new Set(blocked.flatMap(([, ids]) => ids));
+          const list = (ids) => ids.map((id) => ({ name: names.get(id), href: link(id) }));
+          const rest = [...names.keys()].filter((id) => !told.has(id));
+          return window.FdaiParts.drawer.open({
+            title: work.title,
+            badge: { text: work.badge, tone: "sre" },
+            meta: ovTx("필수 관제", "Mandatory monitoring"),
+            summary: ovTx("문제가 없는 것이 아니라 지켜보지 못하는 상태입니다. 이 동안 생긴 일은 알 수 없습니다.", "This does not mean that all is well. Nobody sees what happens in the meantime."),
+            sections: [
+              ...blocked.map(([cause, ids]) => ({ title: ovTx(cause.title_ko, cause.title_en), count: ovTx(`${ids.length}가지`, String(ids.length)), text: why(cause), list: list(ids) })),
+              ...(rest.length ? [{ title: ovTx("이유를 확인할 관제", "Checks without a known reason"), count: ovTx(`${rest.length}가지`, String(rest.length)), list: list(rest) }] : []),
+            ],
+            next: { steps: [], links: [all] },
+            context,
+          }, trigger);
+        }
+        const { check, alerts } = work;
+        const rest = alerts.length - OV_WATCH_ROWS;
+        const sections = [
+          { title: ovTx("알리는 경우", "It alerts when"), text: ovTx(check.criteria_ko, check.criteria_en) },
+          ...causes.filter((cause) => cause.controls.includes(check.id)).map((cause) => ({ title: ovTx(cause.title_ko, cause.title_en), text: why(cause) })),
+        ];
+        if (alerts.length) {
+          const list = alerts.slice(0, OV_WATCH_ROWS).map(ovAlertRow);
+          if (rest > 0) list.push({ name: ovTx(`나머지 ${rest.toLocaleString()}건은 알림 화면에서 보기`, `See the other ${rest.toLocaleString()} on the alert screen`), href: "/operations/alert-quality" });
+          sections.push(ovAckSection(alerts), { title: ovTx("이 관제의 긴급 알림", "Critical alerts of this check"), count: ovAmount(alerts.length, "alert"), list });
+        }
+        return window.FdaiParts.drawer.open({
+          title: work.title,
+          badge: { text: work.badge, tone: "critical" },
+          meta: ovTx("필수 관제", "Mandatory monitoring"),
+          summary: ovSay(WATCH_WHY.hit),
+          sections,
+          next: { steps: alerts.length ? [ovSay(opsReadAlert(alerts[0]).next)].filter(Boolean) : [], links: [{ label: ovTx("이 관제 자세히 보기", "See this check"), href: link(check.id) }, all] },
+          refs: [[ovTx("관제 ID", "Check ID"), check.id]],
+          context,
+        }, trigger);
+      }
+
       const OV_RECOMMEND_ROWS = 5;
 
       function openRecommendWork(work, trigger) {
@@ -416,7 +518,7 @@
         }, trigger);
       }
 
-      const OV_WORK_OPEN = { alert: openAlertWork, approval: openApprovalWork, rule: openRuleWork, recommend: openRecommendWork };
+      const OV_WORK_OPEN = { watch: openWatchWork, alert: openAlertWork, approval: openApprovalWork, rule: openRuleWork, recommend: openRecommendWork };
 
       function drWorkRow(work) {
         const row = createEl(work.href ? "a" : "button", "ov-todo-row");
@@ -479,6 +581,25 @@
         window.addEventListener("fdai:locale-change", () => { if (liveDashData) renderDashboardTodo(liveDashData); });
       }
 
+      /** The first figure: how many checks watch without a finding, and why the others do not count. */
+      function drawWatchTile(panel) {
+        const tile = panel.querySelector('[data-ov-tile="watch"]');
+        if (!tile) return;
+        const { watch } = ovWork;
+        const value = tile.querySelector(".kpi-val");
+        const foot = tile.querySelector(".kpi-foot span");
+        tile.classList.toggle("is-alert", Boolean(watch && (watch.n.hit || watch.n.off)));
+        if (ovPanelOff("rules")) tile.removeAttribute("href");
+        if (!watch) {
+          value.textContent = watch === null ? "…" : ovTx("확인 못함", "Unknown");
+          foot.textContent = watch === null ? ovTx("상태를 확인하고 있습니다", "Checking the state") : ovTx("관제 서비스가 답하지 않았습니다", "The monitoring service did not answer");
+          return;
+        }
+        value.replaceChildren(createEl("small", "", ovTx("정상 ", "Running ")), String(watch.n.ok), createEl("small", "", ` / ${watch.total}`));
+        const parts = WATCH.filter(([state]) => state !== "ok" && watch.n[state || "unknown"]).map(([state, name]) => `${ovSay(name)} ${watch.n[state || "unknown"]}`.replace(/ /g, "\u00a0"));
+        foot.textContent = parts.join(" · ") || ovTx("모두 지켜보고 있습니다", "All of them are watching");
+      }
+
       /** One list of what needs a person now: incidents, requests that end today, critical alerts and rules. */
       function renderDashboardTodo(data, reason) {
         const card = document.getElementById("ovDashTodo");
@@ -498,6 +619,7 @@
         const sub = resState.sub || "all";
         if (ovWork.sub !== sub) Object.assign(ovWork, { alerts: null, approvals: null, rules: null, recommended: null, deleted: null, open: false });
         if (ovWork.sub !== sub || Date.now() - ovWork.at > OV_WORK_FRESH_MS) readDashboardWork();
+        drawWatchTile(card.closest(".panel-view") || document);
         // The first answer comes within a second. Drawing half of the list first would move the rows.
         if (ovWork.alerts === null) return;
 
@@ -516,6 +638,7 @@
         const unread = [
           typeof data.signals?.active_incidents !== "number" ? ovTx("장애", "incidents") : "",
           ovWork.approvals === false ? ovTx("승인 요청", "approval requests") : "",
+          ovWork.watch === false ? ovTx("필수 관제", "mandatory monitoring") : "",
           ovWork.alerts === false ? ovTx("알림", "alerts") : "",
           ovWork.rules === false ? ovTx("규칙 위반", "rule violations") : "",
           ovWork.recommended === false ? ovTx("권장 조치", "recommended actions") : "",

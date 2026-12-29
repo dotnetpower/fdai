@@ -1525,6 +1525,7 @@
     .ov-dash-top .kpi-card:hover { border-color: var(--cs-hairline-strong); background: var(--cs-hover-tint); }
     .ov-dash-top .kpi-card > .cs-act-ico { display: none; }
     .ov-dash-top .kpi-val { font-size: 30px; line-height: 1.15; }
+    .ov-dash-top .kpi-val small { font-size: 15px; font-weight: 500; color: var(--cs-text-soft); }
     .ov-dash-top .kpi-foot { padding: 0; border: 0; }
     .ov-dash-top .kpi-card.is-alert .kpi-foot { color: var(--sig-sre-text); }
 
