@@ -23,7 +23,8 @@ Resources \
 | where type =~ 'microsoft.network/virtualnetworks' \
 | mv-expand peering = properties.virtualNetworkPeerings limit 2000 \
 | where tobool(peering.properties.useRemoteGateways) \
-| distinct network = tolower(id)";
+| project network = tolower(id) \
+| distinct network";
 
 /// A Route Server is stored as a hub too, but nothing is connected to it.
 pub const ARG_VIRTUAL_HUBS_KQL: &str = "\
