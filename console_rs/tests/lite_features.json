@@ -987,7 +987,7 @@
   "filter | 알림 품질 개선 축 선택": "",
   "filter | 알림 품질 대상 규칙 선택": "",
   "filter | 알림 품질 범위": "",
-  "input | 검색 필터": "",
+  "input | 검색 필터": "renamed: still 검색 in 세부 필터; its label is put together in code, so this list cannot read it",
   "input | 범위 필터": "",
   "input | 실제 규칙이 바뀌지 않는 초안임을 확인": "",
   "input | 알림 품질 제안 값 입력": "",

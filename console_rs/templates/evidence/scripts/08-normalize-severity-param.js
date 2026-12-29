@@ -793,7 +793,7 @@
           }
           stalePanels[targetPanel] = false;
           if (lastPulseAuditSeq > 0) lastSyncedSeqByPanel[targetPanel] = lastPulseAuditSeq;
-          badge.setAttribute("data-ut-body", "실시간 운영 이력과 정상 연결되어 있습니다.");
+          badge.setAttribute("data-ut-body", integrityCheckText());
           var nextSig = computeEvidencePayloadSig(targetPanel, d);
           if (opts.fromPulse && nextSig && lastPulsePayloadSig[targetPanel] === nextSig) {
             return;
@@ -890,7 +890,7 @@
         var evSummary = ev.action_kind ? hzEventSummary(ev) : null;
         var evNote = evSummary ? ("최근 기록: " + evSummary.title) : "실시간 원장 감시 중";
         var latNote = latency !== null ? (" · 응답 " + latency + "ms") : "";
-        badge.setAttribute("data-ut-body", "실시간 동기화 중 · 누적 감사 " + (total !== null ? fmtNum(total) + "건" : "-") + latNote + " · " + evNote);
+        badge.setAttribute("data-ut-body", "실시간 동기화 중 · 누적 감사 " + (total !== null ? fmtNum(total) + "건" : "-") + latNote + " · " + integrityCheckText() + " · " + evNote);
       }
 
       var activePanel = activeEvidencePanelId();

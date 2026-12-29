@@ -2630,7 +2630,7 @@
   "button | 전체": "",
   "button | 정상으로 도는 작업": "",
   "button | 취약점 목록 동기화": "",
-  "button | 페이지로 이동": "renamed: 다음 페이지 and 이전 페이지; page numbers are not listed on any screen",
+  "button | 페이지로 이동": "renamed: still page numbers below the list; their label is put together in code, so this list cannot read it",
   "button | 확인 필요": "",
   "button | 확인이 필요한 작업": "",
   "choice | Azure 구독 필터: 구독: 전체 연결 구독": "renamed: the first choice also says how many subscriptions there are",

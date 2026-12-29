@@ -1120,8 +1120,6 @@
         badge.setAttribute("data-ut-body", "위변조 방지 연결 결손 또는 변조 경고가 탐지되었습니다. 즉시 운영 이력을 확인하세요.");
         return;
       }
-      // The badge itself stays one word. How much was checked is in its hint.
-      badge.setAttribute("data-ut-body", integrityCheckText());
       if (lastPulseMeta.seq !== null) {
         setBadge(badge, "live", "실시간");
         badge.setAttribute("data-ut-val", "실시간 동기화 중");
@@ -1135,6 +1133,8 @@
         badge.setAttribute("data-ut-val", "미측정");
         syncStreamingIndicators(false);
       }
+      // The badge itself stays one word. How much was checked is in its hint.
+      badge.setAttribute("data-ut-body", integrityCheckText());
     }
 
     function applyAuditKpiCard(id, valText, subText, utTitle, utVal, utBody) {
