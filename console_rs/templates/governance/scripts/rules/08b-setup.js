@@ -5,29 +5,30 @@
       { id: "entra", icon: "door", owns: (c) => /^telemetry_silence_(auditlogs|signinlogs|aad)/.test(c.code), title: ["로그인 · 관리자 기록 받기", "Receive sign-in and admin logs"], why: ["로그인 이상과 관리자 역할 부여 등을 지금 보지 못합니다.", "Unusual sign-ins and admin role grants are not seen now."] },
       { id: "resources", icon: "log", owns: (c) => /^telemetry_silence_(appservice|azurediagnostics|azkv)/.test(c.code), title: ["앱 · Key Vault · AI 서비스 기록 받기", "Receive app, Key Vault and AI service logs"], why: ["앱 배포와 심야 급증, 비밀 조회 이상을 보는 데 필요합니다.", "Needed to see app deployments, night-time spikes and unusual secret reads."] },
       { id: "work", icon: "ops", owns: (c) => WORK_CAUSE.test(c.code), title: ["정상 작업 등록하기", "Register normal work"], why: ["등록하지 않으면 평소 배포와 키 조회도 이상으로 알립니다.", "Without it, normal deployments and key reads are reported too."] },
+      { id: "flow", icon: "log", optional: true, owns: () => false, title: ["네트워크 흐름 기록 받기", "Receive network flow logs"], why: ["허용하지 않은 인터넷 통신을 찾는 데 필요합니다. 통신량만큼 요금이 나와 선택 사항입니다.", "Needed to find internet traffic that is not allowed. It is charged by traffic, so it is optional."] },
     ];
     const setupOf = (id) => SETUPS.find((s) => s.id === id);
     const loadSetup = () => load("setup", async () => {
       // The console reuses an answer for a few seconds. The state right after a change must be new.
       const now = `?at=${Date.now()}`;
-      const [entra, resources, work] = await Promise.all([
-        call(`/api/v1/settings/logs/entra${now}`).catch(() => null), call(`/api/v1/settings/logs/resources${now}`).catch(() => null), read(`${GOV}normal-work${now}`).catch(() => null),
+      const [entra, resources, flow, work] = await Promise.all([
+        call(`/api/v1/settings/logs/entra${now}`).catch(() => null), call(`/api/v1/settings/logs/resources${now}`).catch(() => null), call(`/api/v1/settings/logs/flow${now}`).catch(() => null), read(`${GOV}normal-work${now}`).catch(() => null),
       ]);
-      st.setup = { entra, resources, work };
+      st.setup = { entra, resources, flow, work };
     }, "watch");
     const logsOn = (id) => ["applied", "undo_started"].includes(st.setup?.[id]?.last?.phase);
-    /** Rows for the settings: `todo` is still needed, `done` was made here and can be undone. */
+    /** Rows for the settings: `todo` is still needed, `extra` costs money and is a choice, `done` was made here and can be undone. */
     function setupRows(causes) {
-      const todo = [], done = [];
+      const todo = [], extra = [], done = [];
       for (const s of SETUPS) {
         const open = causes.filter(s.owns), work = st.setup?.work, count = work?.registered.length || 0;
         const made = s.id === "work" ? Boolean(work?.reviewed_at_ms || count) : logsOn(s.id);
         const state = s.id === "work" ? (count ? T(`등록 ${count}개`, `${count} registered`) : made ? T("확인함", "Reviewed") : T("설정 필요", "Needs setup"))
-          : !made ? T("꺼짐", "Off") : open.length ? T("첫 기록 대기", "Waiting for logs") : T("켜짐", "On");
-        const o = { id: `setup:${s.id}`, pane: "setup", setup: s.id, raw: { causes: open }, made, title: tx(s.title), why: made ? "" : tx(s.why), icon: "", pic: s.icon, state, k: `${state}|${Boolean(st.setup)}` };
-        if (made) done.push(o); else if (open.length) todo.push(o);
+          : !made ? (s.optional ? T("선택 사항", "Optional") : T("꺼짐", "Off")) : open.length ? T("첫 기록 대기", "Waiting for logs") : T("켜짐", "On");
+        const o = { id: `setup:${s.id}`, pane: "setup", setup: s.id, raw: { causes: open }, made, title: tx(s.title), why: made ? "" : tx(s.why), icon: "", pic: s.icon, state, k: `${state}|${Boolean(st.setup)}|${Boolean(st.live)}` };
+        if (made) done.push(o); else if (s.optional) { if (st.setup?.[s.id]?.target_total && st.setup[s.id].workspaces.length) extra.push(o); } else if (open.length) todo.push(o);
       }
-      return { todo, done };
+      return { todo, extra, done };
     }
     const setupRow = (o) => row(o, o.pic || "ops");
     const affects = (causes) => {
@@ -38,7 +39,7 @@
 
     // ---- logs ----
     function logsBody(o) {
-      const plan = st.setup?.[o.setup], entra = o.setup === "entra";
+      const plan = st.setup?.[o.setup], entra = o.setup === "entra", flow = o.setup === "flow";
       if (!st.setup) return loading();
       if (!plan) return unread();
       const last = plan.last, open = (more, text) => [`data-job="setup-open" data-more="${more}"`, text];
@@ -50,16 +51,19 @@
       const buttons = blocked ? "" : o.made
         ? actions(open("", T("상태 확인", "Check the state")), open("&do=undo", T("되돌리기", "Undo")))
         : plan.may_change ? actions(open("", T("확인하고 켜기", "Review and turn on")), ask) : `<p>${T("콘솔에 로그인한 기여자 이상만 켤 수 있습니다. 아래 글을 담당자에게 보내세요.", "Only a signed-in Contributor or higher can turn this on. Send the text below to the person in charge.")}</p>${actions(ask)}`;
-      return lead(esc(o.made ? (o.raw.causes.length
+      const noList = flow && (st.live?.console_summary.causes || []).some((c) => c.code === "empty_allowed_egress_allowlist");
+      return lead(esc(o.made ? (flow ? T("켰습니다. 기록은 한두 시간 뒤부터 들어옵니다.", "It is on. Records arrive after one to two hours.") : o.raw.causes.length
         ? T("켰습니다. 첫 기록이 들어오면 관제가 저절로 시작됩니다. Entra 기록은 최대 3일까지 걸릴 수 있습니다.", "It is on. Monitoring starts by itself when the first logs arrive. Entra logs can take up to three days.")
         : T("켜져 있고 기록이 들어옵니다.", "It is on and logs arrive.")) : tx(setupOf(o.setup).why)))
+        + (noList ? `<p>${T("허용한 인터넷 주소가 아직 없어 나가는 통신을 모두 알립니다.", "No allowed internet address is listed yet, so all outgoing traffic is reported.")} <a href="${linkTo("cause:empty_allowed_egress_allowlist")}">${T("먼저 등록하기", "List them first")}</a></p>` : "")
         + who + blocked + buttons + savedLine
         + part(T("바뀌는 것", "What changes"), entra
           ? T("Entra 진단 설정 1개를 새로 만들어 기록을 작업 영역으로 보냅니다. 이미 있는 설정은 그대로 둡니다. 켜기 전에 내용을 먼저 보여 줍니다.", "One new diagnostic setting in Entra sends the logs to the workspace. Existing settings stay. You see the details before anything changes.")
+          : flow ? T(`가상 네트워크 ${num(plan.target_total)}개 중 고른 것에만 흐름 기록을 만듭니다. 원본 기록을 7일 동안 둘 저장 계정이 지역마다 1개 생깁니다. 네트워크 통신에는 영향이 없습니다.`, `Flow logs are made only for the networks you pick out of ${num(plan.target_total)}. Each region gets one storage account that keeps the raw records for 7 days. The traffic itself is not affected.`)
           : T(`기록이 꺼진 리소스에 진단 설정을 1개씩 만듭니다. 살펴볼 리소스는 ${num(plan.target_total)}개이고, 다시 시작하지 않습니다.`, `Each resource without logs gets one diagnostic setting. ${many(plan.target_total, "resource")} will be looked at. Nothing restarts.`))
-        + part(T("필요한 역할", "Needed role"), entra ? T("Entra 보안 관리자와 작업 영역의 Log Analytics 기여자", "Security Administrator in Entra, and Log Analytics Contributor on the workspace") : T("구독의 모니터링 기여자와 작업 영역의 Log Analytics 기여자", "Monitoring Contributor on the subscription, and Log Analytics Contributor on the workspace"))
-        + part(T("비용", "Cost"), T("Log Analytics 저장 요금이 기록 양만큼 나옵니다.", "Log Analytics storage is charged by the amount of logs.") + (entra ? ` ${T("로그인 기록은 Entra ID P1, 위험 기록은 P2가 필요합니다. 관리자 기록은 무료 버전에서도 됩니다.", "Sign-in logs need Entra ID P1, risk logs P2. Admin logs work with the free edition.")}` : ""))
-        + affects(o.raw.causes);
+        + part(T("필요한 역할", "Needed role"), entra ? T("Entra 보안 관리자와 작업 영역의 Log Analytics 기여자", "Security Administrator in Entra, and Log Analytics Contributor on the workspace") : flow ? T("네트워크가 있는 구독의 기여자와 작업 영역이 있는 리소스 그룹의 기여자", "Contributor on the subscription of the networks and on the resource group of the workspace") : T("구독의 모니터링 기여자와 작업 영역의 Log Analytics 기여자", "Monitoring Contributor on the subscription, and Log Analytics Contributor on the workspace"))
+        + part(T("비용", "Cost"), flow ? T("정가는 1GB에 수집 0.5달러(구독마다 매달 5GB 무료), 분석 2.3달러 정도이고 저장 요금이 더 나옵니다. 지역마다 다릅니다.", "List prices are about $0.5 per GB collected (5 GB free per subscription each month) and $2.3 per GB analysed, plus storage. They differ by region.") : T("Log Analytics 저장 요금이 기록 양만큼 나옵니다.", "Log Analytics storage is charged by the amount of logs.") + (entra ? ` ${T("로그인 기록은 Entra ID P1, 위험 기록은 P2가 필요합니다. 관리자 기록은 무료 버전에서도 됩니다.", "Sign-in logs need Entra ID P1, risk logs P2. Admin logs work with the free edition.")}` : ""))
+        + affects(flow ? [{ controls: ["fdai.mon.ex-04"] }] : o.raw.causes);
     }
 
     // ---- normal work ----

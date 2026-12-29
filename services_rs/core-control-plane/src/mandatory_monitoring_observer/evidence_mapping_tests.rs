@@ -4,7 +4,7 @@
 use super::activity_log_direct::activity_event_to_row;
 use super::collectors::{
     format_iso_utc, map_activity_rows_to_arm_events, map_keyvault_rows, map_signin_rows,
-    LA_KEYVAULT_15M_KQL, LA_SIGNIN_15M_KQL,
+    LA_EGRESS_15M_KQL, LA_KEYVAULT_15M_KQL, LA_SIGNIN_15M_KQL,
 };
 use super::*;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -230,4 +230,18 @@ fn a_metric_alert_ends_when_azure_says_so_and_a_query_alert_does_not() {
     }
     // A rule of a control stays open until a person or the control itself ends it.
     assert!(webhook_and_enricher::finding_ended_by(&alert("fdai-aoai-gen-surge", "Resolved", "Metric"), T0).is_none());
+}
+
+#[test]
+fn internet_addresses_of_flow_records_are_read() {
+    // `FlowType has 'External'` never matches `ExternalPublic`, and `DestIp` is blank for it.
+    for needle in ["in~ ('ExternalPublic', 'MaliciousFlow')", "tostring(DestPublicIps)", "ingestion_time() > __SINCE__"] {
+        assert!(LA_EGRESS_15M_KQL.contains(needle), "missing {needle}");
+    }
+    let network = format!("{PROVIDERS}/Microsoft.Network/virtualNetworks/vnet");
+    let rows = [json!({
+        "LastTime": format_iso_utc(T0), "Source": "", "Destination": "203.0.113.9|1|0|4|3|900|300",
+        "ResourceId": network, "Bytes": 900, "Telemetry": "vnet_flow_log"
+    })];
+    assert_eq!(super::collectors::map_egress_rows(&rows, T0)[0].source_resource_id, network);
 }
