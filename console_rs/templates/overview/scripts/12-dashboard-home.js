@@ -147,7 +147,7 @@
         return {
           total: list.length,
           n: Object.fromEntries(["ok", "hit", "off", "set", "none", ""].map((state) => [state || "unknown", of(state).length])),
-          hits: of("hit").sort((a, b) => (a.priority === "medium") - (b.priority === "medium")),
+          hits: of("hit"),
           off: of("off"),
           causes: live.console_summary?.causes || [],
         };
@@ -326,7 +326,10 @@
         const { hits = [], off = [] } = ovWork.watch || {};
         const alertsOf = (check) => urgent.filter((a) => a.category === check.id);
         // A check that is here only for its alerts has no row when all of them are in another subscription.
-        const watch = hits.filter((check) => check.violated || alertsOf(check).length).map((check, i) => {
+        // The newest alert comes first, so what happens now is not below what waits for days.
+        const newest = (check) => alertsOf(check).map((a) => a.detected_at || "").sort().pop() || "";
+        const watch = hits.filter((check) => check.violated || alertsOf(check).length)
+          .sort((a, b) => (a.priority === "medium") - (b.priority === "medium") || newest(b).localeCompare(newest(a))).map((check, i) => {
           const own = alertsOf(check);
           return {
             // More than three would hide the other work. The tab shows them all.

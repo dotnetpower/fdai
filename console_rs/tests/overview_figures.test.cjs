@@ -328,7 +328,7 @@ test("a check counts as running only when the collector judged it, and every oth
   }, watchStateOf);
   assert.deepEqual(plain(watch.n), { ok: 2, hit: 2, off: 1, set: 1, none: 2, unknown: 1 });
   assert.equal(watch.total, 9);
-  assert.deepEqual(plain(watch.hits.map((c) => c.id)), ["found-high", "found"]);
+  assert.deepEqual(plain(watch.hits.map((c) => c.id)), ["found", "found-high"]);
   assert.deepEqual(plain(watch.off.map((c) => c.id)), ["quiet"]);
   assert.equal(watchStateOf({ ...live("ok", "active", "compliant"), open_critical_alerts: 1 }), "hit", "an unchecked critical alert is never shown as fine");
   assert.equal(watchStateOf({ ...live("ok", "active", "compliant"), open_critical_alerts: 0 }), "ok");
