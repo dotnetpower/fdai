@@ -154,8 +154,12 @@
                   <summary class="fp-card-head"><h3 data-i18n-en="Create new models in Azure">Azure에 새 모델 만들기</h3><span class="fp-count" id="slArmAuthBadge" data-i18n-skip></span></summary>
                   <div class="fp-card-body sl-fold-body">
                     <p class="sl-soft" id="slArmPreflightSummary" data-i18n-en="Looks up the models and quota available in your region. Nothing is created before you approve the plan.">이 리전에서 만들 수 있는 모델과 남은 할당량을 조회합니다. 계획을 승인하기 전에는 아무것도 만들지 않습니다.</p>
+                    <div class="sl-azure-note" id="slCreateNote" role="alert" data-i18n-skip hidden>
+                      <p></p>
+                      <div class="sl-azure-cmd"><code></code><button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" data-copy-value="" data-action-surface="copy" aria-label="Azure 명령 복사">복사</button></div>
+                    </div>
                     <div class="sl-iam-form-grid" id="slArmControlGrid">
-                    <label class="sl-field-stack" for="slArmAuthMode">
+                    <label class="sl-field-stack" for="slArmAuthMode" id="slArmAuthField">
                       <span>실행 권한</span>
                       <select class="cs-select" id="slArmAuthMode" aria-label="모델을 만들 때 쓸 권한">
                         <option value="signed_in_user" selected>내 Azure 로그인</option>
@@ -166,7 +170,7 @@
                     <label class="sl-field-stack" for="slArmAccountSelect">
                       <span>Azure AI 계정</span>
                       <select class="cs-select" id="slArmAccountSelect" aria-label="Azure AI 계정">
-                        <option value="">조회를 누르면 계정이 나옵니다</option>
+                        <option value="">자동으로 고름</option>
                       </select>
                     </label>
                     <div class="sl-field-stack">
@@ -178,7 +182,8 @@
                     </div>
                   </div>
                     <div class="toolbar-inline sl-wrap">
-                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slArmCatalogRefreshBtn" data-action-surface="none" data-i18n-en="Look up models and quota">모델과 할당량 조회</button>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slProvisionChatBtn" data-action-surface="modal" data-i18n-en="Plan one chat model">채팅 모델 1개 계획</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slArmCatalogRefreshBtn" data-action-surface="none" data-i18n-en="Look up models and quota">모델과 할당량 조회</button>
                       <button type="button" class="cs-btn cs-btn-sm" id="slProvisionT1AllBtn" data-action-surface="modal" data-i18n-en="Plan all fast models">빠른 모델 전체 계획</button>
                       <button type="button" class="cs-btn cs-btn-sm" id="slProvisionT2AllBtn" data-action-surface="modal" data-i18n-en="Plan all deep models">심층 모델 전체 계획</button>
                       <button type="button" class="cs-btn cs-btn-sm" id="slProvisionBothBtn" data-action-surface="modal" data-i18n-en="Plan both">둘 다 계획</button>
@@ -218,6 +223,10 @@
                         <div class="wb-item-sub" id="slProvisionJobMeta"></div>
                       </div>
                       <button type="button" class="cs-btn cs-btn-sm" id="slProvisionJobCancelBtn" data-action-risk="write" hidden>작업 취소</button>
+                    </div>
+                    <div class="sl-azure-note" id="slProvisionJobNote" role="alert" data-i18n-skip hidden>
+                      <p></p>
+                      <div class="sl-azure-cmd"><code></code><button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" data-copy-value="" data-action-surface="copy" aria-label="Azure 명령 복사">복사</button></div>
                     </div>
                     <div class="table-wrap">
                       <table class="data-table" aria-label="모델 만들기 진행 상태">
@@ -265,80 +274,51 @@
                 <details class="fp-card sl-fold" id="slModelRegisterGroup">
                   <summary class="fp-card-head"><h3 data-i18n-en="Register a model you already created">이미 만든 모델 등록</h3></summary>
                   <div class="fp-card-body sl-fold-body">
+                    <p class="sl-soft" data-i18n-en="Choose a model that already exists in your Azure AI accounts. The Console calls it once to check that it answers.">Azure AI 계정에 이미 있는 모델을 고르세요. 등록할 때 한 번 호출해서 응답하는지 확인합니다.</p>
+                    <div class="sl-azure-note" id="slRegisterNote" role="alert" data-i18n-skip hidden>
+                      <p></p>
+                      <div class="sl-azure-cmd"><code></code><button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" data-copy-value="" data-action-surface="copy" aria-label="Azure 명령 복사">복사</button></div>
+                    </div>
                     <div class="sl-iam-form-grid" id="slModelRegisterForm">
-                    <label class="sl-field-stack" for="slModelAddPublisher">
-                      <span>공급사</span>
-                      <select class="cs-select" id="slModelAddPublisher" aria-label="모델 공급사">
-                        <option value="OpenAI">OpenAI (Azure OpenAI)</option>
-                        <option value="Anthropic" selected>Anthropic (검증용 권장)</option>
-                        <option value="Google">Google (Gemini)</option>
-                        <option value="xAI">xAI (Grok)</option>
-                        <option value="Mistral">Mistral</option>
-                        <option value="Azure-Foundry">Azure Foundry</option>
-                      </select>
-                    </label>
-                    <label class="sl-field-stack" for="slModelAddFamily">
-                      <span>모델</span>
-                      <select class="cs-select" id="slModelAddFamily" aria-label="모델">
-                        <option value="claude-sonnet-4.5" selected>claude-sonnet-4.5</option>
-                        <option value="claude-opus-4.5">claude-opus-4.5</option>
-                        <option value="gpt-5.4">gpt-5.4</option>
-                        <option value="gpt-5.4-mini">gpt-5.4-mini</option>
-                        <option value="o3">o3</option>
-                        <option value="gemini-2.5-pro">gemini-2.5-pro</option>
-                        <option value="text-embedding-3-large">text-embedding-3-large</option>
-                        <option value="__custom__">직접 입력...</option>
-                      </select>
-                    </label>
-                    <label class="sl-field-stack" for="slModelAddFamilyCustom" id="slModelAddFamilyCustomWrap" hidden>
-                      <span>직접 입력 모델명</span>
-                      <input type="text" class="cs-input" id="slModelAddFamilyCustom" maxlength="200" placeholder="예: claude-sonnet-4.6" aria-label="직접 입력 모델명">
-                    </label>
-                    <label class="sl-field-stack" for="slModelAddDeploymentName">
-                      <span>배포 이름</span>
-                      <input type="text" class="cs-input" id="slModelAddDeploymentName" maxlength="200" value="claude-sonnet-4.5-verifier" placeholder="예: claude-sonnet-4.5-verifier" aria-label="모델 배포 이름">
-                    </label>
-                    <label class="sl-field-stack" for="slModelAddTier">
-                      <span>종류</span>
-                      <select class="cs-select" id="slModelAddTier" aria-label="모델 종류">
-                        <option value="T1">빠른 모델 (요약, 분류)</option>
-                        <option value="T2" selected>심층 모델 (분석, 검증)</option>
-                      </select>
-                    </label>
-                    <label class="sl-field-stack" for="slModelAddRole">
-                      <span>쓰는 곳</span>
-                      <select class="cs-select" id="slModelAddRole" aria-label="모델을 쓰는 곳">
-                        <option value="t2.reasoner.verifier" selected>심층 분석 검증</option>
-                        <option value="t2.reasoner.primary">심층 분석</option>
-                        <option value="t1.narrator">채팅 답변</option>
-                        <option value="t1.judge">분류와 판정</option>
-                        <option value="t1.embedding">비슷한 사례 찾기</option>
-                        <option value="t1.vision">이미지와 구성도 읽기</option>
-                      </select>
-                    </label>
-                    <label class="sl-field-stack" for="slModelAddSku">
-                      <span>요금 등급</span>
-                      <select class="cs-select" id="slModelAddSku" aria-label="요금 등급">
-                        <option value="GlobalStandard" selected>GlobalStandard</option>
-                        <option value="Standard">Standard</option>
-                        <option value="DataZoneStandard">DataZoneStandard</option>
-                        <option value="ProvisionedManaged">ProvisionedManaged</option>
-                      </select>
-                    </label>
-                    <label class="sl-field-stack" for="slModelAddTpm">
-                      <span>분당 토큰 한도</span>
-                      <select class="cs-select" id="slModelAddTpm" aria-label="분당 토큰 한도">
-                        <option value="50000">50K</option>
-                        <option value="100000" selected>100K</option>
-                        <option value="200000">200K</option>
-                        <option value="500000">500K</option>
-                        <option value="1000000">1M</option>
-                      </select>
-                    </label>
-                  </div>
+                      <label class="sl-field-stack" for="slModelAddPick">
+                        <span data-i18n-en="Model in Azure">Azure에 있는 모델</span>
+                        <select class="cs-select" id="slModelAddPick" aria-label="Azure에 있는 모델" data-i18n-skip></select>
+                      </label>
+                      <label class="sl-field-stack" for="slModelAddRole">
+                        <span data-i18n-en="Used for">쓰는 곳</span>
+                        <select class="cs-select" id="slModelAddRole" aria-label="모델을 쓰는 곳" data-i18n-skip></select>
+                      </label>
+                    </div>
+                    <details class="sl-disclosure" id="slModelAddDirect">
+                      <summary class="sl-disclosure-head"><span data-i18n-en="Not in the list? Enter it yourself">목록에 없으면 직접 입력</span></summary>
+                      <div class="disc-body sl-fold-body">
+                        <div class="sl-iam-form-grid">
+                          <label class="sl-field-stack" for="slModelAddEndpoint">
+                            <span data-i18n-en="Address of the Azure AI account">Azure AI 계정 주소</span>
+                            <input type="url" class="cs-input" id="slModelAddEndpoint" maxlength="200" autocomplete="off" spellcheck="false" placeholder="https://my-account.openai.azure.com" aria-label="Azure AI 계정 주소">
+                          </label>
+                          <label class="sl-field-stack" for="slModelAddDeploymentName">
+                            <span data-i18n-en="Deployment name">배포 이름</span>
+                            <input type="text" class="cs-input" id="slModelAddDeploymentName" maxlength="128" autocomplete="off" spellcheck="false" aria-label="모델 배포 이름">
+                          </label>
+                          <label class="sl-field-stack" for="slModelAddPublisher">
+                            <span data-i18n-en="Provider">공급사</span>
+                            <select class="cs-select" id="slModelAddPublisher" aria-label="모델 공급사" data-i18n-skip>
+                              <option value="OpenAI" selected>OpenAI</option>
+                              <option value="Anthropic">Anthropic</option>
+                              <option value="Google">Google</option>
+                              <option value="xAI">xAI</option>
+                              <option value="Mistral">Mistral</option>
+                              <option value="Azure-Foundry">Azure Foundry</option>
+                            </select>
+                          </label>
+                        </div>
+                      </div>
+                    </details>
                     <div class="toolbar-inline sl-wrap">
-                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slModelAddBtn" data-action-risk="write" data-i18n-en="Register">등록</button>
-                      <span class="sl-soft" id="slModelAddFeedback" role="status" aria-live="polite" data-i18n-en="Sign-in uses the managed identity, so no key is needed. Registering does not change the model in use.">관리 ID로 연결하므로 키를 입력하지 않습니다. 등록만으로 사용 중인 모델이 바뀌지는 않습니다.</span>
+                      <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slModelAddBtn" data-action-risk="write" data-i18n-en="Check and register">확인하고 등록</button>
+                      <button type="button" class="cs-btn cs-btn-sm" id="slModelFindBtn" data-action-surface="none" data-i18n-en="Look up again">다시 조회</button>
+                      <span class="sl-soft" id="slModelAddFeedback" role="status" aria-live="polite" data-i18n-en="No key is needed.">키는 필요 없습니다.</span>
                     </div>
                   </div>
                 </details>

@@ -240,6 +240,46 @@ fn arm_provision_error_classifier_marks_unavailable_and_expired_as_skippable() {
     );
     assert_eq!(
         classify_arm_provision_error("ARM deployment creation rejected (HTTP 403): AuthorizationFailed"),
-        ("failed", false)
+        ("permission_denied", false)
     );
+    assert_eq!(
+        classify_arm_provision_error("ARM deployment creation rejected (HTTP 403): RequestDisallowedByPolicy"),
+        ("policy_denied", false)
+    );
+}
+
+#[test]
+fn an_identity_without_the_role_is_told_apart_from_a_missing_model() {
+    let refused = "ARM deployment creation rejected (HTTP 403): {\"error\":{\"code\":\"AuthorizationFailed\"}}";
+    assert_eq!(classify_arm_provision_error(refused), ("permission_denied", false));
+    assert!(!is_permission_error("Azure ARM HTTP 404: DeploymentNotFound"));
+}
+
+#[test]
+fn existing_deployments_carry_what_azure_says_about_them() {
+    let rows = [
+        json!({"name": "chat", "sku": {"name": "DataZoneStandard", "capacity": 30}, "properties": {
+            "provisioningState": "Succeeded", "capabilities": {"chatCompletion": "true"},
+            "model": {"format": "OpenAI", "name": "gpt-5.4-mini", "version": "2026-03-17"}}}),
+        json!({"name": "vectors", "sku": {"name": "Standard", "capacity": 10}, "properties": {
+            "provisioningState": "Succeeded", "capabilities": {"embeddings": "true"},
+            "model": {"format": "OpenAI", "name": "text-embedding-3-large", "version": "1"}}}),
+        json!({"name": "no-model"}),
+    ];
+    let found = parse_existing_deployments(&rows);
+    assert_eq!(found.len(), 2);
+    assert_eq!((found[0].tier.as_str(), found[0].capacity_tpm, found[0].sku.as_str()), ("T1", 30_000, "DataZoneStandard"));
+    assert_eq!(found[1].tier, "T1-embedding");
+}
+
+#[test]
+fn a_model_can_be_planned_when_the_quota_is_not_readable() {
+    let models = [json!({"name": "gpt-5.4-mini", "format": "OpenAI", "version": "2026-03-17", "lifecycleStatus": "GenerallyAvailable",
+        "capabilities": {"chatCompletion": "true"},
+        "skus": [{"name": "GlobalStandard", "usageName": "OpenAI.GlobalStandard.gpt-5.4-mini", "capacity": {"default": 10, "maximum": 20}}]})];
+    let mut catalog = classify_catalog_entries("OpenAI", &models, &[], &[]);
+    assert!(!catalog[0].provisionable);
+    plan_without_known_quota(&mut catalog);
+    let plan = build_batch_provision_plan(&catalog, "t1_all", false, None);
+    assert_eq!((plan.len(), plan[0].capacity_tpm, plan[0].sku_name.as_str()), (1, 20_000, "GlobalStandard"));
 }

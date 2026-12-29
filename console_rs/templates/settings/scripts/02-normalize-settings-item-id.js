@@ -1038,7 +1038,7 @@
           const suffix = res.data?.persisted
             ? "자동 저장 완료"
             : "안전 규칙 검증 통과 (읽기 전용 보호 · PR 초안 전용)";
-          toast(`${label} ${suffix} · ${nowTime()}`);
+          toast(window.fdaiPeoplePanels.said(res.data?.notice) || `${label} ${suffix} · ${nowTime()}`);
           return;
         }
         if (panelKey === "settings-runtime") {

@@ -28,6 +28,11 @@ body[data-domain="settings_labs"] .sl-people .sl-rows .settings-row { padding: 1
 .sl-people .sl-fold > summary h3 { margin: 0; font-size: var(--fp-text-title); font-weight: 700; line-height: 1.35; }
 .sl-people .sl-fold-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
 .sl-people .sl-fold-body > * { margin: 0; }
+.sl-azure-note { display: grid; gap: 8px; padding: 12px; border: 1px solid var(--cs-edge); border-radius: var(--cs-radius); font-size: var(--fp-text-body); line-height: 1.55; word-break: keep-all; overflow-wrap: anywhere; }
+.sl-azure-note[hidden], .sl-azure-cmd[hidden] { display: none; }
+.sl-azure-note p { margin: 0; }
+.sl-azure-cmd { display: flex; gap: 8px; align-items: flex-start; }
+.sl-azure-cmd code { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .sl-people .sl-iam-form-grid { gap: 12px; }
 
 /* Tables use the whole width of the card */

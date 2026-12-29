@@ -1,6 +1,7 @@
 //! SRP submodule `part2_merge_models_catalog_and_ver` split from `settings`.
 
 #[allow(unused_imports)]
+use super::part14_model_connection::{azure_access, azure_unreadable, no_account, use_for_chat};
 use super::*;
 
 pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
@@ -20,6 +21,15 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
             .or_insert_with(|| json!([]));
         if let Some(arr) = caps.as_array_mut() {
             for dep in &custom_deps {
+                // The model that chat uses is also known from the settings of this process, without details.
+                let name = dep.get("deployment_name").and_then(Value::as_str).unwrap_or("");
+                let in_use = arr.iter().position(|cap| {
+                    cap.get("selection_mode").and_then(Value::as_str) == Some("runtime-env-keyless")
+                        && cap.get("deployment_name").and_then(Value::as_str) == Some(name)
+                });
+                if let Some(at) = in_use {
+                    arr.remove(at);
+                }
                 let dep_id = dep
                     .get("deployment_id")
                     .and_then(Value::as_str)
@@ -57,7 +67,9 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
                     "capacity_tpm": tpm,
                     "selection_mode": "console-registered",
                     "invocation": if tier == "T1" { "always" } else { "on_residual_ambiguity" },
-                    "status": "registered",
+                    "status": if in_use.is_some() { "resolved" } else { "registered" },
+                    "version": dep.get("version").cloned().unwrap_or(Value::Null),
+                    "account_name": dep.get("account_name").cloned().unwrap_or(Value::Null),
                     "user_registered": true
                 }));
             }
@@ -100,6 +112,22 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
             }
         }
     }
+
+    // The model that the installation connected can always be chosen again.
+    let installed = std::env::var("AZURE_OPENAI_DEPLOYMENT_NAME").unwrap_or_default();
+    if let Some(list) = obj
+        .get_mut("narrator")
+        .and_then(|n| n.get_mut("candidates"))
+        .and_then(Value::as_array_mut)
+        .filter(|_| !installed.trim().is_empty())
+    {
+        if !list.iter().any(|c| c.get("deployment").and_then(Value::as_str) == Some(installed.trim())) {
+            list.push(json!({ "deployment": installed.trim(), "status": "registered" }));
+        }
+    }
+    // In Azure the console signs in with its own identity, so nobody chooses how to sign in.
+    let deployed = fdai_contracts::runtime_settings::is_deployed_venue();
+    obj.insert("deployed".to_string(), json!(deployed));
 
     // 2. Merge custom T2 deployments and distinct-publisher draft options into t2_model_policy.
     let policy = obj
@@ -163,17 +191,6 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub(super) struct ModelDeploymentCreateRequest {
-    publisher: String,
-    pub(super) family: String,
-    pub(super) deployment_name: String,
-    pub(super) tier: String,
-    pub(super) capability_role: String,
-    pub(super) sku: Option<String>,
-    pub(super) capacity_tpm: Option<u64>,
-}
-
 pub(crate) fn contains_secret_pattern(text: &str) -> bool {
     let low = text.to_ascii_lowercase();
     low.contains("sk-")
@@ -184,283 +201,6 @@ pub(crate) fn contains_secret_pattern(text: &str) -> bool {
         || low.contains("password=")
         || low.contains("secret=")
         || low.contains("-----begin ")
-}
-
-pub(super) async fn api_settings_models_deployment_create(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<ModelDeploymentCreateRequest>,
-) -> Response {
-    if let Err((status, code)) =
-        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("models", status, code);
-    }
-    let publisher = req.publisher.trim();
-    let Some(&canon_pub) = ALLOWED_MODEL_PUBLISHERS
-        .iter()
-        .find(|p| p.eq_ignore_ascii_case(publisher))
-    else {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_model_publisher",
-                "message": "Select an allowed AI model provider (OpenAI, Anthropic, Google, xAI, Mistral, Azure-Foundry)."
-            }),
-        );
-    };
-    let family = req.family.trim();
-    let dep_name = req.deployment_name.trim();
-    if family.is_empty()
-        || family.len() > MAX_ID_LEN
-        || has_control_chars(family)
-        || family.chars().any(char::is_whitespace)
-        || contains_secret_pattern(family)
-    {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_model_family",
-                "message": "Enter a valid model family identifier (no whitespace, control characters, or secrets)."
-            }),
-        );
-    }
-    if dep_name.is_empty()
-        || dep_name.len() > MAX_ID_LEN
-        || has_control_chars(dep_name)
-        || dep_name.chars().any(char::is_whitespace)
-        || !dep_name
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | ':'))
-        || contains_secret_pattern(dep_name)
-    {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_deployment_name",
-                "message": "Deployment name allows only ASCII letters, digits, and ._:- characters."
-            }),
-        );
-    }
-    let tier = req.tier.trim();
-    let Some(&canon_tier) = ALLOWED_MODEL_TIERS
-        .iter()
-        .find(|t| t.eq_ignore_ascii_case(tier))
-    else {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_model_tier",
-                "message": "Model tier must be T1 or T2."
-            }),
-        );
-    };
-    let role = req.capability_role.trim();
-    if !ALLOWED_MODEL_ROLES.contains(&role) {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_capability_role",
-                "message": "Select an allowed model capability_role."
-            }),
-        );
-    }
-    let sku = req
-        .sku
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("GlobalStandard");
-    if !ALLOWED_MODEL_SKUS.contains(&sku) {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_model_sku",
-                "message": "Select an allowed SKU (GlobalStandard, Standard, ProvisionedManaged, DataZoneStandard)."
-            }),
-        );
-    }
-    let tpm = req.capacity_tpm.unwrap_or(100_000);
-    if !(1_000..=10_000_000).contains(&tpm) {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_capacity_tpm",
-                "message": "Tokens-per-minute (TPM) limit must be between 1,000 and 10,000,000."
-            }),
-        );
-    }
-
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis())
-        .unwrap_or(0);
-    let dep_id = format!(
-        "custom-{}-{}",
-        sanitize_kv_segment(dep_name),
-        now_ms % 1_000_000
-    );
-    let record = json!({
-        "deployment_id": dep_id,
-        "publisher": canon_pub,
-        "family": family,
-        "deployment_name": dep_name,
-        "tier": canon_tier,
-        "capability_role": role,
-        "sku": sku,
-        "capacity_tpm": tpm,
-        "auth_mode": "managed_identity",
-        "secrets_exposed": false,
-        "execution_authority": false,
-        "console_direct_activation_blocked": true
-    });
-
-    if state.db.settings_mutations_allowed() {
-        let kv_key = format!(
-            "settings:models:deployment:{}",
-            sanitize_kv_segment(&dep_id)
-        );
-        let idem = extract_idempotency_key(&headers, "settings-models-deployment-create");
-        match state
-            .db
-            .execute_audited_kv_mutation(
-                &kv_key,
-                &record.to_string(),
-                "console-v1-operator",
-                "settings.models.deployment_create",
-                &idem,
-            )
-            .await
-        {
-            Ok(receipt) => {
-                return settings_json_response(
-                    StatusCode::OK,
-                    json!({
-                        "source": "postgres-direct",
-                        "domain": "settings",
-                        "panel": "settings-models",
-                        "measurement_status": "measured",
-                        "measurement_state": "measured",
-                        "validated": true,
-                        "persisted": true,
-                        "execution_authority": false,
-                        "db_receipt": receipt,
-                        "deployment": record
-                    }),
-                );
-            }
-            Err(error) => return settings_persistence_failure("settings-models", &error),
-        }
-    }
-
-    settings_json_response(
-        StatusCode::OK,
-        json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
-            "domain": "settings",
-            "panel": "settings-models",
-            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
-            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
-            "validated": true,
-            "persisted": false,
-            "execution_authority": false,
-            "deployment": record
-        }),
-    )
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct ModelDeploymentDeleteRequest {
-    pub(super) deployment_id: String,
-    pub(super) confirmed: bool,
-}
-
-pub(super) async fn api_settings_models_deployment_delete(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    Json(req): Json<ModelDeploymentDeleteRequest>,
-) -> Response {
-    if let Err((status, code)) =
-        verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await
-    {
-        return settings_auth_error_response("models", status, code);
-    }
-    let dep_id = req.deployment_id.trim();
-    if dep_id.is_empty()
-        || dep_id.len() > MAX_ID_LEN
-        || has_control_chars(dep_id)
-        || !dep_id.starts_with("custom-")
-    {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_deployment_id",
-                "message": "Only user-registered custom model deployments (custom-*) can be deleted."
-            }),
-        );
-    }
-    if !req.confirmed {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "delete_confirmation_required",
-                "message": "Deleting a model deployment requires explicit confirmation (confirmed=true)."
-            }),
-        );
-    }
-
-    let tombstone = json!({
-        "deployment_id": dep_id,
-        "deleted": true,
-        "execution_authority": false
-    });
-    if state.db.settings_mutations_allowed() {
-        let kv_key = format!("settings:models:deployment:{}", sanitize_kv_segment(dep_id));
-        let idem = extract_idempotency_key(&headers, "settings-models-deployment-delete");
-        match state
-            .db
-            .execute_audited_kv_mutation(
-                &kv_key,
-                &tombstone.to_string(),
-                "console-v1-operator",
-                "settings.models.deployment_delete",
-                &idem,
-            )
-            .await
-        {
-            Ok(receipt) => {
-                return settings_json_response(
-                    StatusCode::OK,
-                    json!({
-                        "source": "postgres-direct",
-                        "domain": "settings",
-                        "panel": "settings-models",
-                        "measurement_status": "measured",
-                        "measurement_state": "measured",
-                        "deployment_id": dep_id,
-                        "deleted": true,
-                        "persisted": true,
-                        "db_receipt": receipt
-                    }),
-                );
-            }
-            Err(error) => return settings_persistence_failure("settings-models", &error),
-        }
-    }
-
-    settings_json_response(
-        StatusCode::OK,
-        json!({
-            "source": if state.db.is_configured() { "postgres-direct" } else { "console-v1-rust" },
-            "domain": "settings",
-            "panel": "settings-models",
-            "measurement_status": if state.db.is_configured() { "measured" } else { "not-measured" },
-            "measurement_state": if state.db.is_configured() { "measured" } else { "not-measured" },
-            "deployment_id": dep_id,
-            "deleted": true,
-            "persisted": false
-        }),
-    )
 }
 
 #[derive(Debug, Deserialize)]
@@ -487,16 +227,10 @@ pub(super) async fn api_settings_models_arm_catalog(
     headers: HeaderMap,
     Query(query): Query<ArmCatalogQuery>,
 ) -> Response {
-    use fdai_http_runtime::model_provisioning::AzureAuthMode;
     use fdai_http_runtime::KeylessAzureAdapter;
 
-    let mode = AzureAuthMode::parse(query.auth_mode.as_deref().unwrap_or("auto"));
-    let delegated_bearer = headers
-        .get("x-fdai-arm-bearer")
-        .or_else(|| headers.get("authorization"))
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let (mode, bearer) = azure_access(&headers, query.auth_mode.as_deref());
+    let delegated_bearer = bearer.as_deref();
     let force_refresh = query.refresh.as_deref().is_some_and(|v| {
         matches!(
             v.trim().to_ascii_lowercase().as_str(),
@@ -551,7 +285,8 @@ pub(super) async fn api_settings_models_arm_catalog(
                 "catalog": [],
                 "summary": { "t1_deployed": 0, "t1_provisionable": 0, "t2_deployed": 0, "t2_provisionable": 0, "partner_provisionable": 0 },
                 "error": "subscription_unresolved",
-                "message": "Could not resolve an active Azure subscription. Locally run `az login` and select signed-in user credentials, or in Azure select FDAI managed identity."
+                "message": "Could not resolve an active Azure subscription. Locally run `az login` and select signed-in user credentials, or in Azure select FDAI managed identity.",
+                "message_ko": "Azure 구독을 찾지 못했습니다. 이 컴퓨터에서 `az login`을 실행하거나 FDAI 관리 ID를 고르세요."
             }),
         );
     };
@@ -576,7 +311,7 @@ pub(super) async fn api_settings_models_arm_catalog(
                     "catalog": [],
                     "summary": { "t1_deployed": 0, "t1_provisionable": 0, "t2_deployed": 0, "t2_provisionable": 0, "partner_provisionable": 0 },
                     "error": "arm_accounts_unavailable",
-                    "message": err
+                    "notice": azure_unreadable(&err, None).notice()
                 }),
             );
         }
@@ -609,7 +344,8 @@ pub(super) async fn api_settings_models_arm_catalog(
                 "selected_account": null,
                 "catalog": [],
                 "summary": { "t1_deployed": 0, "t1_provisionable": 0, "t2_deployed": 0, "t2_provisionable": 0, "partner_provisionable": 0 },
-                "message": "No Azure OpenAI or Azure AI Foundry (AIServices) account found in subscription."
+                "error": "no_ai_account",
+                "notice": no_account().notice()
             }),
         );
     };
@@ -695,10 +431,21 @@ pub(super) async fn api_settings_models_arm_catalog(
                 "selected_account": account,
                 "catalog": [],
                 "error": "arm_catalog_query_failed",
-                "message": err
+                "notice": azure_unreadable(&err, Some(&account)).notice()
             }),
         ),
     }
+}
+
+/// One model is enough for chat. The order is the one of the installer (`lib/ai-model.sh`).
+fn one_chat_model(
+    mut specs: Vec<fdai_http_runtime::model_provisioning::ArmDeploymentSpec>,
+) -> Vec<fdai_http_runtime::model_provisioning::ArmDeploymentSpec> {
+    const ORDER: [&str; 6] =
+        ["gpt-6-luna", "gpt-5.6-luna", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-5-mini", "gpt-5-nano"];
+    specs.sort_by_key(|spec| ORDER.iter().position(|f| f.eq_ignore_ascii_case(&spec.family)).unwrap_or(ORDER.len()));
+    specs.truncate(1);
+    specs
 }
 
 #[derive(Debug, Deserialize)]
@@ -706,7 +453,7 @@ pub(super) struct ModelProvisionPlanRequest {
     pub(super) auth_mode: Option<String>,
     pub(super) subscription_id: Option<String>,
     pub(super) account: Option<String>,
-    /// `"t1_all"` | `"t2_all"` | `"both"` | `"selected"`
+    /// `"chat_one"` | `"t1_all"` | `"t2_all"` | `"both"` | `"selected"`
     pub(super) tier_scope: String,
     pub(super) include_partners: Option<bool>,
     pub(super) selected_families: Option<Vec<String>>,
@@ -727,29 +474,24 @@ pub(super) async fn api_settings_models_provision_plan(
             }),
         );
     }
-    use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
+    use fdai_http_runtime::model_provisioning::build_batch_provision_plan;
     use fdai_http_runtime::KeylessAzureAdapter;
 
     let scope = req.tier_scope.trim().to_ascii_lowercase();
     if !matches!(
         scope.as_str(),
-        "t1" | "t1_all" | "t2" | "t2_all" | "both" | "all" | "selected"
+        "t1" | "t1_all" | "t2" | "t2_all" | "both" | "all" | "selected" | "chat_one"
     ) {
         return settings_json_response(
             StatusCode::BAD_REQUEST,
             json!({
                 "error": "invalid_tier_scope",
-                "message": "tier_scope must be one of: t1_all, t2_all, both, selected."
+                "message": "tier_scope must be one of: chat_one, t1_all, t2_all, both, selected."
             }),
         );
     }
-    let mode = AzureAuthMode::parse(req.auth_mode.as_deref().unwrap_or("auto"));
-    let delegated_bearer = headers
-        .get("x-fdai-arm-bearer")
-        .or_else(|| headers.get("authorization"))
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
+    let (mode, bearer) = azure_access(&headers, req.auth_mode.as_deref());
+    let delegated_bearer = bearer.as_deref();
 
     let adapter = match KeylessAzureAdapter::try_new(None) {
         Ok(a) => a,
@@ -782,12 +524,7 @@ pub(super) async fn api_settings_models_provision_plan(
         .await
     {
         Ok(a) => a,
-        Err(e) => {
-            return settings_json_response(
-                StatusCode::BAD_GATEWAY,
-                json!({ "error": "arm_accounts_failed", "message": e }),
-            );
-        }
+        Err(e) => return azure_unreadable(&e, None).response(),
     };
     let Some(account) = req
         .account
@@ -802,10 +539,7 @@ pub(super) async fn api_settings_models_provision_plan(
         })
         .or_else(|| accounts.first().cloned())
     else {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "no_cognitive_account", "message": "Target AI cognitive account not found." }),
-        );
+        return no_account().response();
     };
 
     let catalog = match adapter
@@ -813,42 +547,41 @@ pub(super) async fn api_settings_models_provision_plan(
         .await
     {
         Ok(c) => c,
-        Err(e) => {
-            return settings_json_response(
-                StatusCode::BAD_GATEWAY,
-                json!({ "error": "arm_catalog_failed", "message": e }),
-            );
-        }
+        Err(e) => return azure_unreadable(&e, Some(&account)).response(),
     };
 
     let include_partners = req.include_partners.unwrap_or(true);
-    let effective_scope = if scope == "selected" {
-        "both"
-    } else {
-        scope.as_str()
+    let effective_scope = match scope.as_str() {
+        "selected" => "both",
+        "chat_one" => "t1_all",
+        other => other,
     };
-    let specs = build_batch_provision_plan(
+    let mut specs = build_batch_provision_plan(
         &catalog,
         effective_scope,
-        include_partners,
+        include_partners && scope != "chat_one",
         req.selected_families.as_deref(),
     );
+    if scope == "chat_one" {
+        specs = one_chat_model(specs);
+    }
     let total_tpm: u64 = specs.iter().map(|s| s.capacity_tpm).sum();
     let t1_count = specs.iter().filter(|s| s.tier == "T1").count();
     let t2_count = specs.iter().filter(|s| s.tier == "T2").count();
     let partner_count = specs.iter().filter(|s| s.is_partner).count();
 
-    let mut warnings: Vec<String> = Vec::new();
-    if include_partners && !account.supports_partner_models {
-        warnings.push(format!(
-            "선택한 계정('{}', {})은 OpenAI 전용 계정입니다. Anthropic·Mistral·Cohere 등 파트너 모델을 함께 생성하려면 Azure AI Foundry(AIServices) 계정을 선택하세요.",
-            account.name, account.kind
-        ));
+    let mut warnings: Vec<Value> = Vec::new();
+    if include_partners && scope != "chat_one" && !account.supports_partner_models {
+        warnings.push(json!({
+            "ko": format!("'{}' 계정에는 OpenAI 모델만 만들 수 있습니다. 다른 회사 모델은 Azure AI Foundry 계정에 만드세요.", account.name),
+            "en": format!("The account '{}' can host OpenAI models only. Create models of other providers in an Azure AI Foundry account.", account.name)
+        }));
     }
     if specs.is_empty() {
-        warnings.push(String::from(
-            "현재 리전·계정에서 추가 프로비저닝 가능한 모델(할당량 보유 & 미배포)이 없습니다.",
-        ));
+        warnings.push(json!({
+            "ko": "이 계정에 더 만들 수 있는 모델이 없습니다. 이미 있거나 남은 할당량이 없습니다.",
+            "en": "No more models can be created in this account. They exist already, or no quota is free."
+        }));
     }
 
     settings_json_response(
@@ -917,7 +650,7 @@ pub(super) async fn api_settings_models_provision_apply(
             }),
         );
     }
-    use fdai_http_runtime::model_provisioning::{build_batch_provision_plan, AzureAuthMode};
+    use fdai_http_runtime::model_provisioning::build_batch_provision_plan;
     use fdai_http_runtime::KeylessAzureAdapter;
 
     if req.confirmed != Some(true) {
@@ -930,14 +663,7 @@ pub(super) async fn api_settings_models_provision_apply(
         );
     }
 
-    let mode = AzureAuthMode::parse(req.auth_mode.as_deref().unwrap_or("auto"));
-    let delegated_bearer = headers
-        .get("x-fdai-arm-bearer")
-        .or_else(|| headers.get("authorization"))
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from);
+    let (mode, delegated_bearer) = azure_access(&headers, req.auth_mode.as_deref());
 
     let adapter = match KeylessAzureAdapter::try_new(None) {
         Ok(a) => a,
@@ -983,12 +709,7 @@ pub(super) async fn api_settings_models_provision_apply(
         .await
     {
         Ok(a) => a,
-        Err(e) => {
-            return settings_json_response(
-                StatusCode::BAD_GATEWAY,
-                json!({ "error": "arm_accounts_failed", "message": e }),
-            );
-        }
+        Err(e) => return azure_unreadable(&e, None).response(),
     };
     let Some(account) = req
         .account
@@ -1003,10 +724,7 @@ pub(super) async fn api_settings_models_provision_apply(
         })
         .or_else(|| accounts.first().cloned())
     else {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({ "error": "no_cognitive_account", "message": "Target AI cognitive account not found." }),
-        );
+        return no_account().response();
     };
 
     let specs = if let Some(explicit) = req.specs.filter(|v| !v.is_empty()) {
@@ -1017,12 +735,7 @@ pub(super) async fn api_settings_models_provision_apply(
             .await
         {
             Ok(c) => c,
-            Err(e) => {
-                return settings_json_response(
-                    StatusCode::BAD_GATEWAY,
-                    json!({ "error": "arm_catalog_failed", "message": e }),
-                );
-            }
+            Err(e) => return azure_unreadable(&e, Some(&account)).response(),
         };
         let scope = req.tier_scope.as_deref().unwrap_or("t1_all");
         let include_partners = req.include_partners.unwrap_or(true);
@@ -1034,6 +747,17 @@ pub(super) async fn api_settings_models_provision_apply(
         )
     };
 
+    let connect_chat: crate::repos::model_provision_executor::ConnectChat = {
+        let (state, actor) = (state.clone(), approver.clone());
+        let idem = extract_idempotency_key(&headers, "settings-models-first-chat-model");
+        Box::new(move |endpoint, name| {
+            Box::pin(async move {
+                use_for_chat(&state, &name, Some(&endpoint), &actor, &idem)
+                    .await
+                    .map_err(|refused| format!("saving the setting was refused ({})", refused.status()))
+            })
+        })
+    };
     match crate::repos::model_provision_executor::start_governed_provision_job(
         state.model_provision_jobs.clone(),
         state.workspace_root.clone(),
@@ -1044,6 +768,7 @@ pub(super) async fn api_settings_models_provision_apply(
         mode,
         delegated_bearer,
         approver,
+        Some(connect_chat),
     )
     .await
     {

@@ -131,7 +131,7 @@
       ["#slEnvRefreshBtn, #slDiagRefreshBtn, #slBoundaryRetryBtn", "현재 패널 다시 조회", "현재 패널의 측정 기록을 다시 불러옵니다. 운영 리소스나 설정은 변경하지 않습니다."],
       ["[data-sl-mask-toggle]", ["주소 보기", "Show the address"], ["저장된 주소를 가린 채로 보여 주거나 숨깁니다.", "Shows or hides the masked address."]],
       ["[data-email-preview-mode]", ["미리보기 형식", "Preview format"], ["미리보기 모양만 바꿉니다. 메일은 보내지 않습니다.", "Only changes the preview. No email is sent."]],
-      ["#slModelAddBtn", ["모델 등록", "Add the model"], ["이 모델을 목록에 넣어 역할별 모델로 고를 수 있게 합니다. 지금 쓰는 모델은 바뀌지 않습니다.", "Adds the model to the list so that you can choose it. The models in use do not change."]],
+      ["#slModelAddBtn", ["모델 등록", "Register the model"], ["모델을 한 번 호출해 확인한 뒤 목록에 넣습니다. 채팅에 연결된 모델이 없을 때만 채팅에 바로 연결합니다.", "Calls the model once to check it, then adds it to the list. It is connected to chat only when chat has no model."]],
       ["[data-model-del]", ["목록에서 빼기", "Remove from the list"], ["직접 등록한 모델을 목록에서 뺍니다. Azure에 있는 모델은 지우지 않습니다.", "Removes a model that you added. The model in Azure stays."]],
       ["#slMemCreateBtn", ["메모 저장", "Save the note"], ["메모를 저장하고 운영 이력에 남깁니다.", "Saves the note and records it in the audit history."]],
       ["#slCollectorMoreBtn", "수집기 목록 펼치기", "추가 정상 수집기 목록의 표시만 전환합니다. 저장된 설정은 변경하지 않습니다."],
@@ -239,10 +239,10 @@
         return !req || (scopeSel === "__custom__" && !scopeCustom);
       }
       if (button.id === "slModelAddBtn") {
-        const famSel = document.getElementById("slModelAddFamily")?.value || "";
-        const fam = famSel === "__custom__" ? (document.getElementById("slModelAddFamilyCustom")?.value || "").trim() : famSel.trim();
-        const dep = (document.getElementById("slModelAddDeploymentName")?.value || "").trim();
-        return !fam || !dep;
+        const has = (id) => Boolean((document.getElementById(id)?.value || "").trim());
+        return document.getElementById("slModelAddDirect")?.open
+          ? !has("slModelAddEndpoint") || !has("slModelAddDeploymentName")
+          : !has("slModelAddPick") || !has("slModelAddRole");
       }
       if (button.id === "slMemCreateBtn") {
         const body = (document.getElementById("slMemCreateBody")?.value || "").trim();

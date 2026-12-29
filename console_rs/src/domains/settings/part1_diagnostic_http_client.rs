@@ -257,6 +257,10 @@ pub fn router() -> Router<AppState> {
             post(api_settings_models_deployment_delete),
         )
         .route(
+            "/api/v1/settings/models/azure-deployments",
+            get(api_settings_models_azure_deployments),
+        )
+        .route(
             "/api/v1/settings/models/arm-catalog",
             get(api_settings_models_arm_catalog),
         )
@@ -1641,14 +1645,17 @@ pub(super) async fn api_settings_models_patch(
     let payload = Value::Object(changes);
     if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-models-prefs");
+        let mut notice = None;
         // Chat reads its model from the registered settings, so the choice must reach them.
         if let Some(choice) = payload.get("narrator_deployment").and_then(Value::as_str) {
-            for (name, value) in fdai_http_runtime::runtime_settings_store::chat_model_settings(choice) {
-                if let Err(response) =
-                    save_environment_setting(&state, &name, Some(&value), &actor, &idem).await
-                {
-                    return *response;
-                }
+            if let Err(response) = use_for_chat(&state, choice, None, &actor, &idem).await {
+                return *response;
+            }
+        }
+        if let Some(spec) = payload.get("t2_primary").and_then(Value::as_str) {
+            match use_for_analysis(&state, spec, &actor, &idem).await {
+                Ok(said) => notice = said,
+                Err(response) => return *response,
             }
         }
         match state
@@ -1676,6 +1683,7 @@ pub(super) async fn api_settings_models_patch(
                         "execution_authority": false,
                         "console_direct_activation_blocked": true,
                         "db_receipt": receipt,
+                        "notice": notice,
                         "changes": payload
                     }),
                 )

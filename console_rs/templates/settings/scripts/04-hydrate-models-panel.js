@@ -19,7 +19,7 @@
           const items = [{ value: "auto", label: tx("자동 (가장 빠른 모델)", "Automatic (fastest model)") }];
           cands.forEach((c) => {
             if (c && c.deployment) {
-              const stLabel = c.status === "available" ? "" : ` (${tx("확인 필요", "to check")})`;
+              const stLabel = ["available", "registered"].includes(c.status) ? "" : ` (${tx("확인 필요", "to check")})`;
               items.push({ value: String(c.deployment), label: `${c.deployment}${stLabel}` });
             }
           });
@@ -109,6 +109,9 @@
       if (pendingDeepLinkItemId) applyDeepLinkSelection(pendingDeepLinkItemId, { fromPulse: false });
       return res.data;
     }
+
+    // New models appear in the lists without a reload of the page.
+    window.fdaiReloadModels = () => { panelHydratedAt.delete("settings-models"); return hydrateModelsPanel(); };
 
     /** Only an Owner changes the operating policy. Everyone else reads it. */
     function lockRuntimePolicy(locked) {

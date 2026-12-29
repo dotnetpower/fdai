@@ -51,16 +51,19 @@ mod part2_merge_models_catalog_and_ver;
 pub(crate) use part2_merge_models_catalog_and_ver::contains_secret_pattern;
 #[allow(unused_imports)]
 use part2_merge_models_catalog_and_ver::{
-    api_settings_models_arm_catalog, api_settings_models_deployment_create,
-    api_settings_models_deployment_delete, api_settings_models_provision_apply,
+    api_settings_models_arm_catalog, api_settings_models_provision_apply,
     api_settings_models_provision_cancel, api_settings_models_provision_jobs,
     api_settings_models_provision_plan, api_settings_models_t1_probe_get,
     api_settings_models_t1_probe_patch, api_settings_models_t1_probe_run, api_settings_runtime_get,
     api_settings_runtime_patch, api_settings_telemetry_governance_get,
     build_azure_iam_groups_payload, merge_models_catalog_and_verifiers,
-    render_azure_iam_tfvars_preview, ArmCatalogQuery, ModelDeploymentCreateRequest,
-    ModelDeploymentDeleteRequest, ModelProvisionApplyRequest, ModelProvisionCancelRequest,
+    render_azure_iam_tfvars_preview, ArmCatalogQuery, ModelProvisionApplyRequest, ModelProvisionCancelRequest,
     ModelProvisionPlanRequest, RuntimePatchRequest, T1ProbeConfigPatchRequest, T1ProbeRunRequest,
+};
+mod part14_model_connection;
+use part14_model_connection::{
+    api_settings_models_azure_deployments, api_settings_models_deployment_create,
+    api_settings_models_deployment_delete, use_for_analysis, use_for_chat,
 };
 mod part11_environment_settings;
 use part11_environment_settings::{

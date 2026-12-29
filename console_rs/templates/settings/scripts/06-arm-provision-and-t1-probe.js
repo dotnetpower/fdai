@@ -124,7 +124,18 @@
   }
 
   const tierText = (tier) => (tier === "T1" ? t("빠른 모델", "Fast") : tier === "T2" ? t("심층 모델", "Deep") : String(tier || "-"));
-  const JOB_TEXT = { running: ["진행 중", "running"], succeeded: ["완료", "done"], completed: ["완료", "done"], failed: ["실패", "failed"], cancelled: ["취소됨", "cancelled"], partial: ["일부 실패", "partly failed"] };
+  const JOB_TEXT = { pending: ["기다리는 중", "waiting"], provisioning: ["만드는 중", "creating"], running: ["진행 중", "running"], succeeded: ["완료", "done"], completed: ["완료", "done"], failed: ["실패", "failed"], cancelled: ["취소됨", "cancelled"], partial_success: ["일부 실패", "partly failed"], completed_with_skips: ["일부만 만듦", "partly created"], skipped: ["만들지 못함", "nothing created"] };
+  // Why Azure did not create a model, and what helps.
+  const REASON_TEXT = {
+    skipped_quota_exceeded: ["남은 할당량이 없습니다. Azure에서 할당량을 늘리거나 다른 모델을 고르세요.", "No quota is left. Ask Azure for more quota, or choose another model."],
+    skipped_deprecated: ["Azure에서 지원이 끝나는 모델입니다. 다른 모델을 고르세요.", "Azure is retiring this model. Choose another one."],
+    skipped_model_unavailable: ["이 리전이나 구독에서 쓸 수 없는 모델입니다. 다른 모델을 고르세요.", "This model is not available in this region or subscription. Choose another one."],
+    skipped_unsupported: ["이 계정에서 지원하지 않는 모델입니다.", "This account does not support the model."],
+    skipped_already_exists: ["같은 이름의 배포가 이미 있습니다. '이미 만든 모델 등록'에서 등록하세요.", "A deployment with this name exists. Register it under 'Register a model you already created'."],
+    permission_denied: ["모델을 만들 권한이 없습니다. 위의 명령을 Azure 관리자에게 전달하세요.", "The right to create models is missing. Give the command above to an Azure administrator."],
+    policy_denied: ["회사의 Azure Policy가 막았습니다. 정책 담당자에게 문의하세요.", "An Azure Policy of your organization blocked it. Ask the person in charge of the policy."],
+  };
+  const { said, azureNote } = window.fdaiPeoplePanels;
   const jobText = (status) => (JOB_TEXT[status] ? t(...JOB_TEXT[status]) : String(status || "-"));
 
   function showToast(msg) {
@@ -543,9 +554,9 @@
         setStatusChip(badge, "tone-alert", t("Azure 권한을 확인하지 못함", "Azure access not confirmed"));
       }
     }
-    if (preSummary && data?.message && data?.error) {
-      preSummary.textContent = data.message;
-    } else if (preSummary && pf?.subscription_name) {
+    const note = data?.notice || (data?.error ? data : null);
+    azureNote("slCreateNote", note);
+    if (preSummary && pf?.subscription_name) {
       preSummary.textContent = t(
         `'${pf.subscription_name}' 구독에서 조회했습니다.`,
         `Read from the subscription '${pf.subscription_name}'.`
@@ -607,7 +618,7 @@
       const td = document.createElement("td");
       td.colSpan = 6;
       td.className = "wb-item-sub";
-      td.textContent = data?.message || t("조회된 리전 모델이 없습니다.", "No regional models discovered.");
+      td.textContent = t("조회된 모델이 없습니다.", "No models were found.");
       tr.appendChild(td);
       tbody.appendChild(tr);
       return;
@@ -629,7 +640,7 @@
 
       const tdQuota = document.createElement("td");
       tdQuota.className = "cell-num";
-      tdQuota.textContent = `${m.recommended_sku || "-"} · ${fmtTpm(m.available_tpm)}`;
+      tdQuota.textContent = `${m.recommended_sku || "-"} · ${m.status === "quota-unknown" ? t("확인 못 함", "not known") : fmtTpm(m.available_tpm)}`;
 
       const tdSt = document.createElement("td");
       const chip = document.createElement("span");
@@ -641,6 +652,9 @@
       } else if (m.status === "provisionable") {
         chip.className = "cs-status-inline tone-human";
         chip.append(dot, document.createTextNode(t("만들 수 있음", "Can be created")));
+      } else if (m.status === "quota-unknown") {
+        chip.className = "cs-status-inline tone-human";
+        chip.append(dot, document.createTextNode(t("만들어 볼 수 있음", "Can be tried")));
       } else if (m.status === "inference-expiring") {
         chip.className = "cs-status-inline tone-neutral";
         chip.append(dot, document.createTextNode(t("곧 지원 종료", "Support ends soon")));
@@ -687,7 +701,7 @@
       if (res.ok && res.data) {
         renderArmCatalog(res.data);
       } else {
-        showToast(res.data?.message || t("모델 목록을 불러오지 못했습니다.", "Could not load the model list."));
+        azureNote("slCreateNote", { message_ko: "모델 목록을 불러오지 못했습니다. 다시 조회하세요.", message_en: "The model list could not be loaded. Look it up again.", ...res.data });
       }
     } finally {
       if (btn) {
@@ -723,7 +737,7 @@
     }
     if (warnEl) {
       const ws = Array.isArray(plan.warnings) ? plan.warnings : [];
-      warnEl.textContent = ws.join(" / ");
+      warnEl.textContent = ws.map((w) => t(w.ko, w.en)).join(" ");
       warnEl.hidden = ws.length === 0;
     }
 
@@ -767,6 +781,7 @@
   }
 
   async function requestProvisionPlan(tierScope, selectedFamilies) {
+    azureNote("slCreateNote", null);
     const res = await apiJson("/api/v1/settings/models/provision/plan", "POST", {
       auth_mode: getSelectedAuthMode(),
       account: getSelectedAccountName() || undefined,
@@ -775,7 +790,7 @@
       selected_families: selectedFamilies || undefined
     });
     if (!res.ok || !res.data) {
-      showToast(res.data?.message || t("계획을 만들지 못했습니다.", "Could not build the plan."));
+      azureNote("slCreateNote", { message_ko: "계획을 만들지 못했습니다. 다시 시도하세요.", message_en: "Could not build the plan. Try again.", ...res.data });
       return;
     }
     renderProvisionPlan(res.data);
@@ -800,8 +815,16 @@
       );
     }
     if (metaEl) {
-      metaEl.textContent = `${job.summary || ""} · ${t("승인자", "Approver")}: ${job.approved_by} · ${t("실행기", "Executor")}: ${job.executor_identity}`;
+      metaEl.textContent = [
+        t(`전체 ${job.total_count || 0}개 중 ${job.succeeded_count || 0}개 만듦`, `${job.succeeded_count || 0} of ${job.total_count || 0} created`),
+        job.chat_model ? t(`채팅에 ${job.chat_model} 모델을 연결했습니다`, `Chat now uses ${job.chat_model}`) : "",
+      ].filter(Boolean).join(" · ");
     }
+    azureNote("slProvisionJobNote", job.grant_command ? {
+      message_ko: "이 콘솔에는 모델을 만들 권한이 없습니다. Azure 관리자가 아래 명령을 한 번 실행하고 몇 분 뒤 다시 만드세요.",
+      message_en: "This Console may not create models. An Azure administrator runs the command below once. Create the model again a few minutes later.",
+      grant_command: job.grant_command
+    } : null);
 
     tbody.textContent = "";
     (job.items || []).forEach((it) => {
@@ -813,7 +836,7 @@
       c2.textContent = `${it.publisher} · ${tierText(it.tier)}`;
       const c3 = document.createElement("td");
       c3.className = "cell-muted";
-      c3.textContent = it.provisioning_state || it.status;
+      c3.textContent = jobText(it.status);
       const c4 = document.createElement("td");
       c4.className = "cell-num";
       c4.textContent =
@@ -824,7 +847,9 @@
             : "-";
       const c5 = document.createElement("td");
       c5.className = "wb-item-sub";
-      c5.textContent = it.message || "";
+      c5.textContent = REASON_TEXT[it.reason_code] ? t(...REASON_TEXT[it.reason_code])
+        : it.status === "succeeded" ? t("만들었습니다", "Created") : it.status === "failed" ? it.message || "" : "";
+      if (it.reason_code) c5.title = it.message || "";
       tr.append(c1, c2, c3, c4, c5);
       tbody.appendChild(tr);
     });
@@ -848,7 +873,8 @@
       renderProvisionJob(found);
       if (found.status !== "running") {
         stopJobPolling();
-        showToast(found.summary || t("모델 만들기가 끝났습니다.", "Finished creating models."));
+        showToast(t(`모델 만들기 · ${jobText(found.status)}`, `Creating models · ${jobText(found.status)}`));
+        window.fdaiReloadModels?.();
         refreshArmCatalog();
         loadT1ProbeStatus();
       }
@@ -1067,6 +1093,7 @@
       partnerSw.setAttribute("aria-checked", next ? "true" : "false");
     });
 
+    document.getElementById("slProvisionChatBtn")?.addEventListener("click", () => requestProvisionPlan("chat_one"));
     document.getElementById("slProvisionT1AllBtn")?.addEventListener("click", () => requestProvisionPlan("t1_all"));
     document.getElementById("slProvisionT2AllBtn")?.addEventListener("click", () => requestProvisionPlan("t2_all"));
     document.getElementById("slProvisionBothBtn")?.addEventListener("click", () => requestProvisionPlan("both"));
@@ -1107,7 +1134,7 @@
           confirmed: true
         });
         if (!res.ok || !res.data?.job) {
-          showToast(res.data?.message || t("모델 만들기를 시작하지 못했습니다.", "Could not start creating the models."));
+          azureNote("slCreateNote", { message_ko: "모델 만들기를 시작하지 못했습니다. 다시 시도하세요.", message_en: "Could not start creating the models. Try again.", ...res.data });
           return;
         }
         renderProvisionJob(res.data.job);

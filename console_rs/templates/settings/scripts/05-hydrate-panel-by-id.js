@@ -462,110 +462,114 @@
     bindScopeCustomToggle("slIamUserScope", "slIamUserScopeCustomWrap", "slIamUserScopeCustom");
     bindScopeCustomToggle("slIamReqScope", "slIamReqScopeCustomWrap", "slIamReqScopeCustom");
 
-    // AI Model Deployment Registration & Catalog Quick-Bind / Delete
-    const MODEL_PUBLISHER_PRESETS = {
-      OpenAI: ["gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano", "gpt-4.1-mini", "gpt-4.1-nano", "o3", "text-embedding-3-large"],
-      Anthropic: ["claude-sonnet-4.5", "claude-opus-4.5"],
-      Google: ["gemini-2.5-pro", "gemini-2.5-flash"],
-      xAI: ["grok-4", "grok-3-mini"],
-      Mistral: ["mistral-large-2", "mistral-small-latest"],
-      "Azure-Foundry": ["phi-4-reasoning", "llama-4-maverick"]
-    };
-    const modelAddPubEl = document.getElementById("slModelAddPublisher");
-    const modelAddFamEl = document.getElementById("slModelAddFamily");
-    const modelAddFamWrap = document.getElementById("slModelAddFamilyCustomWrap");
-    const modelAddFamCustom = document.getElementById("slModelAddFamilyCustom");
-    const modelAddDepEl = document.getElementById("slModelAddDeploymentName");
-    const modelAddTierEl = document.getElementById("slModelAddTier");
-    const modelAddRoleEl = document.getElementById("slModelAddRole");
+    // Register a model that is already in Azure
+    const { said, azureNote, modelUse } = window.fdaiPeoplePanels;
+    const byId = (id) => document.getElementById(id);
+    const registerFold = byId("slModelRegisterGroup");
+    const modelAddPick = byId("slModelAddPick");
+    const modelAddRole = byId("slModelAddRole");
+    const modelAddDirect = byId("slModelAddDirect");
+    const modelAddBtn = byId("slModelAddBtn");
+    const ALL_MODEL_USES = ["t1.narrator", "t2.reasoner.primary", "t2.reasoner.verifier", "t1.judge", "t1.vision", "t1.embedding"];
+    let azureModels = null; // null until Azure was asked
+    let azureModelsAnswer = null;
 
-    function syncModelRegisterPreset() {
-      const pub = modelAddPubEl?.value || "Anthropic";
-      const presets = MODEL_PUBLISHER_PRESETS[pub] || ["custom-model"];
-      if (modelAddFamEl) {
-        const opts = presets.map((f) => ({ value: f, label: f }));
-        opts.push({ value: "__custom__", label: "직접 입력..." });
-        replaceSelectOptions(modelAddFamEl, opts, presets[0]);
-      }
-      if (modelAddFamWrap) modelAddFamWrap.hidden = true;
-      if (modelAddDepEl) {
-        const suffix = (modelAddRoleEl?.value || "").includes("verifier") ? "-verifier" : "";
-        modelAddDepEl.value = `${presets[0]}${suffix}`;
-      }
+    function modelAddFeedback(text, isError) {
+      const fb = byId("slModelAddFeedback");
+      if (!fb) return;
+      fb.classList.toggle("sl-hint-err", Boolean(isError));
+      fb.textContent = text;
     }
-    modelAddPubEl?.addEventListener("change", syncModelRegisterPreset);
-    modelAddFamEl?.addEventListener("change", () => {
-      const isCustom = modelAddFamEl.value === "__custom__";
-      if (modelAddFamWrap) modelAddFamWrap.hidden = !isCustom;
-      if (!isCustom && modelAddDepEl) {
-        const suffix = (modelAddRoleEl?.value || "").includes("verifier") ? "-verifier" : "";
-        modelAddDepEl.value = `${modelAddFamEl.value}${suffix}`;
-      }
-    });
-    modelAddRoleEl?.addEventListener("change", () => {
-      const r = modelAddRoleEl.value || "";
-      if (modelAddTierEl) {
-        modelAddTierEl.value = r.startsWith("t2.") ? "T2" : "T1";
-      }
-    });
 
-    const modelAddBtn = document.getElementById("slModelAddBtn");
+    function syncModelUses() {
+      const picked = modelAddDirect?.open ? null : (azureModels || [])[Number(modelAddPick?.value || -1)];
+      const uses = modelAddDirect?.open ? ALL_MODEL_USES : picked?.roles || [];
+      const keep = uses.includes(modelAddRole.value) ? modelAddRole.value : uses[0] || "";
+      replaceSelectOptions(modelAddRole, uses.length ? uses.map((use) => ({ value: use, label: modelUse(use) })) : [{ value: "", label: tx("모델을 먼저 고르세요", "Choose a model first") }], keep);
+      modelAddPick.disabled = Boolean(modelAddDirect?.open);
+    }
+
+    function drawAzureModels() {
+      const keep = modelAddPick.value;
+      const rows = azureModels || [];
+      // Only the models that FDAI can use for something can be chosen.
+      const items = rows.map((row, i) => ({ row, i })).filter(({ row }) => (row.roles || []).length).map(({ row, i }) => {
+        const m = row.deployment || {};
+        const name = m.family && m.family !== m.deployment_name ? `${m.deployment_name} (${m.family})` : m.deployment_name;
+        return { value: String(i), label: [name, row.account, row.registered ? tx("등록됨", "registered") : ""].filter(Boolean).join(" · ") };
+      });
+      const none = azureModels === null ? tx("조회하는 중", "Looking up")
+        : azureModelsAnswer?.measurement_status === "measured" ? tx("쓸 수 있는 모델이 없음", "No usable model found") : tx("목록을 읽지 못함", "The list was not read");
+      const first = items.find(({ value }) => !rows[Number(value)].registered) || items[0];
+      replaceSelectOptions(modelAddPick, items.length ? items : [{ value: "", label: none }], items.some((x) => x.value === keep) ? keep : first?.value || "");
+      azureNote("slRegisterNote", (azureModelsAnswer?.notices || [])[0]);
+      syncModelUses();
+    }
+
+    async function findAzureModels() {
+      azureModels = null;
+      azureModelsAnswer = null;
+      modelAddPick.value = "";
+      drawAzureModels();
+      const mode = encodeURIComponent(byId("slArmAuthMode")?.value || "auto");
+      const res = await callSettingsApi(`/api/v1/settings/models/azure-deployments?auth_mode=${mode}`, "GET");
+      azureModels = Array.isArray(res.data?.deployments) ? res.data.deployments : [];
+      azureModelsAnswer = res.ok ? res.data : { notices: [{ message_ko: "모델 목록을 불러오지 못했습니다. 다시 조회하세요.", message_en: "The list of models could not be loaded. Look it up again." }] };
+      drawAzureModels();
+    }
+
+    if (registerFold && modelAddPick && modelAddRole) {
+      registerFold.addEventListener("toggle", () => { if (registerFold.open && !azureModelsAnswer) findAzureModels(); });
+      byId("slModelFindBtn")?.addEventListener("click", (ev) => runWithSubmitLock(ev.currentTarget, findAzureModels));
+      modelAddPick.addEventListener("change", syncModelUses);
+      modelAddDirect?.addEventListener("toggle", syncModelUses);
+      ["fdai:locale-change", "fdai:i18n-ready"].forEach((name) => window.addEventListener(name, () => { if (azureModelsAnswer) drawAzureModels(); }));
+    }
+
     modelAddBtn?.addEventListener("click", () => runWithSubmitLock(modelAddBtn, async () => {
-      const fb = document.getElementById("slModelAddFeedback");
-      const publisher = modelAddPubEl?.value || "Anthropic";
-      const famSel = modelAddFamEl?.value || "";
-      const family = (famSel === "__custom__" ? (modelAddFamCustom?.value || "") : famSel).trim();
-      const deploymentName = (modelAddDepEl?.value || "").trim();
-      const tier = modelAddTierEl?.value || "T2";
-      const capabilityRole = modelAddRoleEl?.value || "t2.reasoner.verifier";
-      const sku = document.getElementById("slModelAddSku")?.value || "GlobalStandard";
-      const capacityTpm = Number(document.getElementById("slModelAddTpm")?.value || 100000);
-      if (!family || !deploymentName || !/^[a-zA-Z0-9._:-]+$/.test(deploymentName)) {
-        if (fb) {
-          fb.classList.add("sl-hint-err");
-          fb.textContent = tx("모델과 배포 이름을 입력하세요. 영문, 숫자와 . _ : - 만 쓸 수 있습니다.", "Enter the model and the deployment name. Use letters, digits and . _ : - only.");
-        }
-        (family ? modelAddDepEl : modelAddFamCustom)?.focus();
-        return;
-      }
-      if (/sk-|ghp_|bearer |api_key=|password=|secret=/i.test(`${family} ${deploymentName}`)) {
-        if (fb) {
-          fb.classList.add("sl-hint-err");
-          fb.textContent = tx("키나 토큰은 입력하지 마세요.", "Do not enter a key or a token.");
-        }
-        return;
-      }
-      const origLabel = modelAddBtn.textContent;
-      modelAddBtn.textContent = tx("등록하는 중", "Registering");
-      try {
-        const res = await callSettingsApi("/api/v1/settings/models/deployments", "POST", {
-          publisher,
-          family,
-          deployment_name: deploymentName,
-          tier,
-          capability_role: capabilityRole,
-          sku,
-          capacity_tpm: capacityTpm
-        });
-        if (!res.ok) {
-          const msg = res.data?.message || tx(`등록하지 못했습니다 (오류 ${res.status}).`, `Could not register it (error ${res.status}).`);
-          if (fb) { fb.classList.add("sl-hint-err"); fb.textContent = msg; }
-          toast(msg);
+      const body = { capability_role: modelAddRole.value, auth_mode: byId("slArmAuthMode")?.value || "auto" };
+      if (modelAddDirect?.open) {
+        body.endpoint = (byId("slModelAddEndpoint")?.value || "").trim();
+        body.deployment_name = (byId("slModelAddDeploymentName")?.value || "").trim();
+        body.publisher = byId("slModelAddPublisher")?.value || "OpenAI";
+        if (!body.endpoint || !body.deployment_name) {
+          modelAddFeedback(tx("계정 주소와 배포 이름을 입력하세요.", "Enter the account address and the deployment name."), true);
+          byId(body.endpoint ? "slModelAddDeploymentName" : "slModelAddEndpoint")?.focus();
           return;
         }
-        if (fb) {
-          fb.classList.remove("sl-hint-err");
-          fb.textContent = res.data?.persisted
-            ? tx(`${family} (${deploymentName})을 등록했습니다.`, `Registered ${family} (${deploymentName}).`)
-            : tx("입력한 내용은 올바르지만, 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but nothing was saved because the console is read-only.");
+      } else {
+        const picked = (azureModels || [])[Number(modelAddPick.value || -1)];
+        if (!picked) {
+          modelAddFeedback(tx("등록할 모델을 고르세요.", "Choose the model to register."), true);
+          return;
         }
+        const m = picked.deployment;
+        Object.assign(body, { account: picked.account, deployment_name: m.deployment_name, family: m.family });
+      }
+      const label = modelAddBtn.textContent;
+      modelAddBtn.textContent = tx("확인하는 중", "Checking");
+      modelAddFeedback("");
+      azureNote("slRegisterNote", null);
+      try {
+        const res = await callSettingsApi("/api/v1/settings/models/deployments", "POST", body);
+        if (!res.ok) {
+          const text = said(res.data) || tx(`등록하지 못했습니다 (오류 ${res.status}).`, `Could not register it (error ${res.status}).`);
+          azureNote("slRegisterNote", { ...res.data, message_ko: text, message_en: text });
+          return;
+        }
+        const name = body.deployment_name;
+        const text = !res.data?.persisted ? tx("입력한 내용은 올바르지만, 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but nothing was saved because the console is read-only.")
+          : res.data.chat_connected ? tx(`${name} 모델을 등록하고 채팅에 연결했습니다.`, `Registered ${name} and connected it to chat.`)
+            : res.data.answered === false ? tx(`${name} 모델을 등록했습니다. 지금은 응답이 늦거나 바쁩니다.`, `Registered ${name}. It is busy at the moment.`)
+              : tx(`${name} 모델을 등록했습니다. '사용 중인 모델'에서 쓰는 곳을 고르세요.`, `Registered ${name}. Choose where to use it under 'Models in use'.`);
+        modelAddFeedback(text);
+        toast(text);
         if (res.data?.persisted) {
           panelHydratedAt.delete("settings-models");
-          await hydrateModelsPanel();
+          await Promise.all([hydrateModelsPanel(), findAzureModels()]);
         }
-        if (fb) toast(fb.textContent);
       } finally {
-        modelAddBtn.textContent = origLabel;
+        modelAddBtn.textContent = label;
       }
     }));
 
@@ -643,14 +647,14 @@
             confirmed: true
           });
           if (!res.ok) {
-            toast(res.data?.message || tx(`삭제하지 못했습니다 (오류 ${res.status}).`, `Could not delete it (error ${res.status}).`));
+            toast(said(res.data) || tx(`목록에서 빼지 못했습니다 (오류 ${res.status}).`, `Could not remove it (error ${res.status}).`));
             return;
           }
           if (res.data?.persisted) {
             panelHydratedAt.delete("settings-models");
             await hydrateModelsPanel();
           }
-          toast(res.data?.persisted ? tx("등록한 모델을 삭제했습니다.", "Deleted the registered model.") : tx("읽기 전용이라 삭제하지 않았습니다.", "Nothing was deleted because the console is read-only."));
+          toast(res.data?.persisted ? tx("모델을 목록에서 뺐습니다. Azure에는 그대로 있습니다.", "Removed the model from the list. It is still in Azure.") : tx("읽기 전용이라 바꾸지 않았습니다.", "Nothing was changed because the console is read-only."));
         });
       }
     });

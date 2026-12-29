@@ -393,6 +393,75 @@ const SCENARIOS = {
     assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 
+  async "a model that is in Azure is found, checked and registered"(browser, origin) {
+    const found = { measurement_status: "measured", notices: [], deployments: [
+      { deployment: { deployment_name: "old-one", family: "gpt-5-mini", publisher: "OpenAI", tier: "T1" }, account: "ai-one", registered: true, roles: ["t1.narrator"] },
+      { deployment: { deployment_name: "embed", family: "text-embedding-3-small", publisher: "OpenAI", tier: "T1-embedding" }, account: "ai-one", registered: false, roles: ["t1.embedding"] },
+      { deployment: { deployment_name: "chat-two", family: "gpt-6-luna", publisher: "OpenAI", tier: "T1" }, account: "ai-two", registered: false, roles: ["t1.narrator", "t1.judge"] },
+    ] };
+    const page = await open(browser, origin, "/settings/models", { "/api/v1/settings/models/azure-deployments": found, "POST /api/v1/settings/models/deployments": { persisted: true, chat_connected: true, answered: true } });
+    await page.locator("#slModelRegisterGroup > summary").click();
+    await page.waitForFunction(() => document.querySelectorAll("#slModelAddPick option").length === 3);
+    assert.equal(await page.locator("#slModelAddRole").inputValue(), "t1.embedding"); // the first that is not registered
+    await page.selectOption("#slModelAddPick", { label: "chat-two (gpt-6-luna) · ai-two" });
+    assert.equal(await page.locator("#slModelAddRole").inputValue(), "t1.narrator");
+    if (process.env.PICTURES) await page.locator("#slModelRegisterGroup").screenshot({ path: path.join(process.env.PICTURES, "model-register.png") });
+    await page.click("#slModelAddBtn");
+    await confirm(page);
+    await page.waitForFunction(() => /채팅에 연결했습니다/.test(document.getElementById("slModelAddFeedback").textContent));
+    assert.equal(page.changes.length, 1);
+    const { sent } = page.changes[0];
+    assert.deepEqual([sent.account, sent.deployment_name, sent.capability_role, sent.endpoint], ["ai-two", "chat-two", "t1.narrator", undefined]);
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "a missing right on the models shows the command for the administrator"(browser, origin) {
+    const denied = { code: "azure_read_denied", message_ko: "콘솔이 Azure AI 계정을 읽을 권한이 없습니다.", message_en: "The console may not read the Azure AI account.", grant_command: "az role assignment create --assignee x" };
+    const page = await open(browser, origin, "/settings/models", { "/api/v1/settings/models/azure-deployments": { measurement_status: "not-measured", notices: [denied], deployments: [] }, "POST /api/v1/settings/models/deployments": { persisted: true } });
+    await page.locator("#slModelRegisterGroup > summary").click();
+    await page.locator("#slRegisterNote code").waitFor();
+    assert.match(await page.locator("#slRegisterNote").innerText(), /읽을 권한이 없습니다[\s\S]*az role assignment create/);
+    assert.equal(await page.locator("#slRegisterNote button").getAttribute("data-copy-value"), denied.grant_command);
+    // Without a chosen model nothing is asked and nothing is sent.
+    await page.click("#slModelAddBtn");
+    assert.match(await page.locator("#slModelAddFeedback").innerText(), /모델을 고르세요/);
+    // The address can be entered instead.
+    await page.locator("#slModelAddDirect > summary").click();
+    await page.fill("#slModelAddEndpoint", "https://other.openai.azure.com");
+    await page.fill("#slModelAddDeploymentName", "mine");
+    await page.click("#slModelAddBtn");
+    await confirm(page);
+    await page.waitForFunction(() => /등록했습니다/.test(document.getElementById("slModelAddFeedback").textContent));
+    assert.deepEqual([page.changes[0].sent.endpoint, page.changes[0].sent.deployment_name, page.changes[0].sent.capability_role], ["https://other.openai.azure.com", "mine", "t1.narrator"]);
+    assert.deepEqual(page.errors, []);
+  },
+
+  async "one chat model is planned, created and explained when Azure refuses"(browser, origin) {
+    const spec = { deployment_name: "fdai-t1-gpt-6-luna", publisher: "OpenAI", family: "gpt-6-luna", tier: "T1", version: "1", sku_name: "GlobalStandard", capacity_tpm: 50000 };
+    const item = { ...spec, status: "failed", reason_code: "permission_denied", message: "403" };
+    const job = { job_id: "job-1", status: "running", total_count: 1, succeeded_count: 0, items: [{ ...item, status: "pending", reason_code: null }] };
+    const page = await open(browser, origin, "/settings/models", {
+      "/api/v1/settings/models": (b) => ({ ...b, data: { ...b.data, deployed: true } }),
+      "POST /api/v1/settings/models/provision/plan": { account: { name: "ai-one", location: "koreacentral" }, specs: [spec], summary: { total_count: 1, t1_count: 1, t2_count: 0, total_capacity_tpm: 50000 }, warnings: [{ ko: "알려 둘 점", en: "A note" }] },
+      "POST /api/v1/settings/models/provision/apply": { job },
+      "/api/v1/settings/models/provision/jobs": { jobs: [{ ...job, status: "failed", grant_command: "az role assignment create --role y", items: [item] }] },
+    });
+    await page.waitForSelector("#slModelsCatalogBody [data-sl-item-id]");
+    await page.locator("#slArmProvisionGroup > summary").click();
+    assert.ok(!(await page.locator("#slArmAuthMode").isVisible()), "a deployed console has one identity");
+    await page.click("#slProvisionChatBtn");
+    await page.waitForSelector("#slProvisionPlanTbody tr");
+    assert.equal(page.changes[0].sent.tier_scope, "chat_one");
+    assert.equal(await page.locator("#slProvisionPlanWarnings").innerText(), "알려 둘 점");
+    await page.click("#slProvisionApplyBtn");
+    assert.equal(page.changes.length, 1, "nothing is created before the second press");
+    await page.click("#slProvisionApplyBtn");
+    await page.waitForFunction(() => /만들 권한이 없습니다/.test(document.getElementById("slProvisionJobTbody").textContent));
+    assert.match(await page.locator("#slProvisionJobNote").innerText(), /az role assignment create --role y/);
+    if (process.env.PICTURES) await page.locator("#slArmProvisionGroup").screenshot({ path: path.join(process.env.PICTURES, "model-create.png") });
+    assert.deepEqual(page.errors, []);
+  },
+
   async "no request form without a store to keep the request"(browser) {
     const page = await alone(browser, accessPage("none", { persistence_available: false }));
     assert.ok(await page.locator("#arClosedNote").isVisible());
