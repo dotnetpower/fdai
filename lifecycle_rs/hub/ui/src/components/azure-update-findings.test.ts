@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AzureDirectUpdateJob, AzureManualChange } from "../api";
 import { readFileSync } from "node:fs";
-import { changeText, jobMessage, sortedChanges, updateWarnings, warningText } from "./azure-update-findings";
+import { changeText, failureCause, sortedChanges, updateWarnings, warningText } from "./azure-update-findings";
 
 const change = (decision: string, code: string): AzureManualChange => ({
   decision,
@@ -33,16 +33,14 @@ describe("update findings", () => {
     }
   });
 
-  it("explains the state in Korean and keeps the cause of a failure", () => {
-    expect(jobMessage(job({}), "검증", "en")).toBe("English");
-    expect(jobMessage(job({}), "검증", "ko")).toContain("아직 아무것도 바꾸지 않았습니다");
-    expect(jobMessage(job({ dry_run: false }), "검증", "ko")).toContain("v1.2.3(으)로 업데이트했습니다");
+  it("names the cause of a failure without repeating that it failed", () => {
     const stopped = job({ phase: "failed", error_code: "update_guard_blocked", manual_changes: [change("stop", "route_missing")] });
-    expect(jobMessage(stopped, "계획", "ko")).toContain("직접 바꾼 항목 1건");
-    expect(jobMessage(stopped, "계획", "en")).toContain("Stopped before the first change: 1 change(s)");
-    const failed = jobMessage(job({ phase: "failed", error_code: "update_rolled_back", message: "ERROR: x" }), "검증", "ko");
-    expect(failed).toContain("이전 버전으로 되돌렸습니다");
-    expect(failed).toContain("ERROR: x");
+    expect(failureCause(stopped, "ko")).toContain("직접 바꾼 항목 1건");
+    expect(failureCause(stopped, "en")).toContain("1 change(s) made by hand");
+    expect(failureCause(job({ phase: "failed", error_code: "update_rolled_back", message: "ERROR: x" }), "ko")).toBe("x");
+    const slow = job({ phase: "failed", error_code: "update_timeout", message: "over 60 min" });
+    expect(failureCause(slow, "ko")).toBe("제한 시간 안에 끝나지 않아 멈췄습니다. over 60 min");
+    expect(failureCause(slow, "en")).toBe("over 60 min");
   });
 
   it("lists each warning once without the name of the script", () => {
@@ -52,6 +50,8 @@ describe("update findings", () => {
     );
     expect(warnings).toEqual(["Ingress IP Rules: none", "slow"]);
     expect(warningText("Ingress IP Rules: 1 rule", "ko")).toBe("Console에 접속할 수 있는 주소가 제한되어 있습니다: 1 rule");
+    expect(warningText("self-hosted PostgreSQL 'ca-pg' has no Azure PITR; recorded pre-migration time 2026-01-02T03:04:05Z.", "ko"))
+      .toBe("이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: 2026-01-02T03:04:05Z.");
     expect(warningText("slow", "ko")).toBe("slow");
     expect(warningText("AI model missing (quota): region x has no free quota", "ko")).toMatch(/할당량을 늘리거나.*상세: region x/);
     expect(warningText("AI model missing (create_failed): why", "ko")).toContain("모델을 만들지 못했습니다. 상세: why");

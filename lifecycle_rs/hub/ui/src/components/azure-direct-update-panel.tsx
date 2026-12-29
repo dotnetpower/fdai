@@ -1,4 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
+import { diagramModel, networkText } from "../azure-resources";
 import {
   hubApi,
   HubApiError,
@@ -15,14 +17,18 @@ import { tr } from "../locale";
 import { startSequentialPoller } from "../polling";
 import { compareSemver } from "../release-order";
 import { catalogPath } from "../router";
+import { CHECK_STAGES, LIVE_STAGES, showsJob, usualMinutes, versionKo } from "../update-progress";
 import { restoreReviewed, storeReviewed, type ReviewedDryRun } from "./azure-update-reviewed";
 import { formatTimestamp } from "../format";
 import { Link } from "./link";
-import { jobMessage, UpdateManualChanges, UpdateReportLinks, UpdateWarnings } from "./azure-update-findings";
+import { failureCause, UpdateManualChanges, UpdateReportLinks, updateWarnings, UpdateWarnings } from "./azure-update-findings";
 import { AzureInstallationPicker, installationKey, noFdaiInGroup } from "./azure-installation-picker";
+import { AzureUpdateDiagram, type ResourcesState } from "./azure-update-diagram";
+import { CopyButton, LiveLog, StageList, UpdateDone, UpdateFacts, UpdateFailure, UpdateProgress, UpdateSteps, type UpdateStep } from "./azure-update-run";
 import { Badge } from "./badge";
 import { ChannelBadges } from "./channel-badges";
 import { safeConsoleUrl } from "./installation-summary";
+import "../azure-update.css";
 
 const ALL_COMPONENTS: readonly { id: string; en: string; ko: string }[] = [
   { id: "core-control-plane", en: "Core Control Plane", ko: "Core Control Plane" },
@@ -300,7 +306,23 @@ export function buildLiveRequestFromDryRun(
   };
 }
 
-/** Live runs require the operator to type the exact resource group name. */
+/** The check that repeats a run, for a page that no longer knows what was sent. */
+export function buildCheckFromJob(job: AzureDirectUpdateJob): AzureDirectUpdateRequest {
+  return {
+    resource_group: job.resource_group,
+    ...(job.subscription_id ? { subscription_id: job.subscription_id } : {}),
+    runtime: job.runtime || "auto",
+    channel: job.channel || "RELEASE",
+    ...(job.requested_version ? { target_version: job.requested_version } : {}),
+    components: canonicalComponents(job.components),
+    dry_run: true,
+    skip_migrations: false,
+    allow_rollback: false,
+    override_lifecycle_agent: false,
+  };
+}
+
+/** Live runs with a risky option require the operator to type the exact resource group name. */
 export function liveConfirmationSatisfied(typed: string, resourceGroup: string): boolean {
   const rg = resourceGroup.trim();
   return rg.length > 0 && typed.trim() === rg;
@@ -379,7 +401,7 @@ export function AzureDirectUpdatePanel({
   onFound,
 }: AzureDirectUpdatePanelProps) {
   const [loading, setLoading] = useState(true);
-  // The recorded installations fill in the subscription and runtime of the target. A Dry-Run waits
+  // The recorded installations fill in the subscription and runtime of the target. A check waits
   // for them, but a failed request never blocks it: the resource group can still be typed.
   const installationsPending = (loading && !sharedInstallationsFailed) || bootstrapPending;
   const [search, setSearch] = useState<AzureSearchState>({ phase: "idle" });
@@ -396,11 +418,18 @@ export function AzureDirectUpdatePanel({
   const [targetNotice, setTargetNotice] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [cliFallback, setCliFallback] = useState("");
-  const [copiedCli, setCopiedCli] = useState(false);
   const [catalogTrustMissing, setCatalogTrustMissing] = useState(false);
   const [reviewed, setReviewed] = useState<ReviewedDryRun | null>(null);
   const [liveConfirmText, setLiveConfirmText] = useState("");
   const [abortConfirmOpen, setAbortConfirmOpen] = useState(false);
+  /** The finished run that the operator closed to choose again. */
+  const [leftJobId, setLeftJobId] = useState("");
+  const [lastRequest, setLastRequest] = useState<AzureDirectUpdateRequest | null>(null);
+  const [resources, setResources] = useState<ResourcesState & { key?: string }>({ phase: "idle" });
+  const [resourcesEpoch, setResourcesEpoch] = useState(0);
+  /** Clock of the Hub minus the clock of this browser, in milliseconds. */
+  const [clockOffset, setClockOffset] = useState(0);
+  const [clock, setClock] = useState(() => Date.now());
   const [pollFailingSince, setPollFailingSince] = useState<string | null>(null);
   const [pollFailureCount, setPollFailureCount] = useState(0);
 
@@ -581,7 +610,7 @@ export function AzureDirectUpdatePanel({
       .catch(() => {});
   }, []);
 
-  // After a reload the Hub still holds the Dry-Run, so the reviewed plan and its form come back too.
+  // After a reload the Hub still holds the check, so the reviewed plan and its form come back too.
   useEffect(() => {
     if (!job || reviewed) return;
     const saved = restoreReviewed(job.job_id);
@@ -616,6 +645,8 @@ export function AzureDirectUpdatePanel({
         const res = await hubApi.getAzureDirectUpdateStatus();
         if (!mountedRef.current || seq !== pollSeqRef.current) return false;
         setLocalExecuteEnabled(res.local_execute_enabled);
+        const hubTime = Date.parse(res.server_time ?? "");
+        if (!Number.isNaN(hubTime)) setClockOffset(hubTime - Date.now());
         if (res.job) {
           setJob(res.job);
           if (res.job.phase !== "running") return false;
@@ -634,6 +665,14 @@ export function AzureDirectUpdatePanel({
     return () => poller.stop();
   }, [job?.phase]);
 
+  // The times on the page count on between two answers of the Hub.
+  useEffect(() => {
+    setClock(Date.now());
+    if (job?.phase !== "running") return;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [job?.phase, job?.job_id]);
+
   // Trigger post-update refresh independently of the poll effect cleanup when a running job finishes
   useEffect(() => {
     const prev = prevJobPhaseRef.current;
@@ -646,6 +685,7 @@ export function AzureDirectUpdatePanel({
           if (mountedRef.current) setRecorded(listRes.installations ?? []);
         })
         .catch(() => {});
+      if (job && !job.dry_run) setResourcesEpoch((epoch) => epoch + 1);
       onUpdatedRef.current?.();
     }
   }, [job?.phase]);
@@ -735,35 +775,38 @@ export function AzureDirectUpdatePanel({
     true,
   );
   const liveRequest = buildLiveRequestFromDryRun(job, reviewed);
-  const formDiverged = Boolean(reviewed && !sameUpdateRequest(formRequest, reviewed.request));
-  const liveConfirmed = liveRequest
-    ? liveConfirmationSatisfied(liveConfirmText, liveRequest.resource_group)
-    : false;
-  const canProceedLive = Boolean(liveRequest) && !formDiverged && liveConfirmed;
+  const riskyOptions = riskyLiveOptions(liveRequest);
+  // What was checked is shown beside the button. Only an option that can break FDAI needs a typed name.
+  const canStartLive = Boolean(liveRequest) &&
+    (riskyOptions.length === 0 || liveConfirmationSatisfied(liveConfirmText, liveRequest!.resource_group));
+
+  function cliFor(body: AzureDirectUpdateRequest): string {
+    return buildDirectUpdateCliFallback({
+      resourceGroup: body.resource_group,
+      ...(body.subscription_id ? { subscriptionId: body.subscription_id } : {}),
+      runtime: body.runtime ?? "auto",
+      releaseHubUrl,
+      channel: body.channel ?? channel,
+      ...(body.target_version ? { targetVersion: body.target_version } : {}),
+      selectedComponents: body.components ?? selectedComponents,
+      skipMigrations: Boolean(body.skip_migrations),
+      allowRollback: Boolean(body.allow_rollback),
+      overrideAgent: Boolean(body.override_lifecycle_agent),
+      acceptNetworkChanges: Boolean(body.accept_network_changes),
+      noInstallationReport: body.installation_report === false,
+      dryRun: body.dry_run,
+    });
+  }
 
   function reportStartError(err: unknown, attempted: AzureDirectUpdateRequest) {
     const kind = classifyDirectUpdateError(err);
-    const fallback = buildDirectUpdateCliFallback({
-      resourceGroup: attempted.resource_group,
-      ...(attempted.subscription_id ? { subscriptionId: attempted.subscription_id } : {}),
-      runtime: attempted.runtime ?? "auto",
-      releaseHubUrl,
-      channel: attempted.channel ?? channel,
-      ...(attempted.target_version ? { targetVersion: attempted.target_version } : {}),
-      selectedComponents: attempted.components ?? selectedComponents,
-      skipMigrations: Boolean(attempted.skip_migrations),
-      allowRollback: Boolean(attempted.allow_rollback),
-      overrideAgent: Boolean(attempted.override_lifecycle_agent),
-      acceptNetworkChanges: Boolean(attempted.accept_network_changes),
-      noInstallationReport: attempted.installation_report === false,
-      dryRun: attempted.dry_run,
-    });
+    const fallback = cliFor(attempted);
     if (kind === "live-disabled") {
       setErrorMsg(
         tr(
           locale,
-          "Live Azure updates from the browser require starting fdai-hub with FDAI_BOOTSTRAP_EXECUTE=1. You can run a Dry-Run preview here or copy the exact CLI command below.",
-          "웹 UI에서 실제 Azure 업데이트를 실행하려면 FDAI_BOOTSTRAP_EXECUTE=1 환경 변수로 fdai-hub를 실행해야 합니다. 여기서 사전 점검(Dry-Run)을 먼저 확인하거나 아래 CLI 명령으로 바로 실행하세요.",
+          "This Hub was started without permission to update from the browser. Start fdai-hub with FDAI_BOOTSTRAP_EXECUTE=1, or run the command below in a terminal.",
+          "이 Hub는 화면에서 업데이트를 실행하지 않도록 시작되었습니다. FDAI_BOOTSTRAP_EXECUTE=1로 fdai-hub를 다시 시작하거나 아래 명령을 터미널에서 실행하세요.",
         ),
       );
       setCliFallback(fallback);
@@ -772,8 +815,8 @@ export function AzureDirectUpdatePanel({
       setErrorMsg(
         tr(
           locale,
-          `This Hub is connected to ${releaseHubUrl} and has no public key to check its signature. You don't create the key: that Release Hub shows it on its Trust page. Register it here once, then run the Dry-Run again.`,
-          `이 Hub는 ${releaseHubUrl}에 연결되어 있는데 그 서명을 확인할 공개 키가 없습니다. 키를 새로 만들 필요는 없습니다. 해당 Release Hub의 신뢰 · 이력 화면에 표시된 키를 여기에 한 번만 등록한 뒤 사전 점검을 다시 실행하세요.`,
+          `This Hub is connected to ${releaseHubUrl} and has no public key to check its signature. You don't create the key: that Release Hub shows it on its Trust page. Register it here once, then check again.`,
+          `이 Hub는 ${releaseHubUrl}에 연결되어 있는데 그 서명을 확인할 공개 키가 없습니다. 키를 새로 만들 필요는 없습니다. 해당 Release Hub의 신뢰 · 이력 화면에 표시된 키를 여기에 한 번만 등록한 뒤 다시 점검하세요.`,
         ),
       );
       setCliFallback(fallback);
@@ -781,8 +824,8 @@ export function AzureDirectUpdatePanel({
       setErrorMsg(
         tr(
           locale,
-          `Azure direct updates, including Dry-Run previews, require the Approver role (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Ask an Approver to run it, or run the CLI below with your own Azure permissions.`,
-          `Azure 직접 업데이트는 사전 점검(Dry-Run)을 포함해 Approver 역할이 필요합니다 (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Approver에게 실행을 요청하거나 본인 Azure 권한으로 아래 CLI를 실행하세요.`,
+          `Azure updates, including the check, require the Approver role (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Ask an Approver to run it, or run the CLI below with your own Azure permissions.`,
+          `Azure 업데이트는 점검을 포함해 Approver 역할이 필요합니다 (${err instanceof HubApiError ? err.reasonCode : "forbidden"}). Approver에게 실행을 요청하거나 본인 Azure 권한으로 아래 CLI를 실행하세요.`,
         ),
       );
       setCliFallback(fallback);
@@ -805,6 +848,8 @@ export function AzureDirectUpdatePanel({
     try {
       const started = await hubApi.startAzureDirectUpdate(body);
       setJob(started);
+      setLeftJobId("");
+      setLastRequest(body);
       if (body.dry_run) {
         const next = { jobId: started.job_id, request: body };
         setReviewed(next);
@@ -822,7 +867,7 @@ export function AzureDirectUpdatePanel({
     }
   }
 
-  async function handleDryRun() {
+  async function handleCheck() {
     if (!formRequest.resource_group) {
       setErrorMsg(
         tr(
@@ -836,10 +881,18 @@ export function AzureDirectUpdatePanel({
     await startUpdate(formRequest);
   }
 
-  /** Live runs only ever replay the reviewed dry-run's parameters, after typed confirmation. */
-  async function handleProceedLive() {
-    if (!liveRequest || formDiverged || !liveConfirmed || starting) return;
+  /** Live runs only ever replay the parameters of the reviewed check. */
+  async function handleStartLive() {
+    if (!liveRequest || !canStartLive || starting) return;
     await startUpdate(liveRequest);
+  }
+
+  /** Checks again exactly what the shown run was about. */
+  async function handleCheckAgain() {
+    if (!job || starting) return;
+    const known = reviewed?.jobId === job.job_id ? reviewed.request : lastRequest;
+    const same = known && known.resource_group.toLowerCase() === job.resource_group.toLowerCase();
+    await startUpdate(same ? { ...known, dry_run: true } : buildCheckFromJob(job));
   }
 
   async function handleAbort() {
@@ -862,16 +915,6 @@ export function AzureDirectUpdatePanel({
     }
   }
 
-  async function copyCli(cmd: string) {
-    try {
-      await navigator.clipboard.writeText(cmd);
-      setCopiedCli(true);
-      window.setTimeout(() => setCopiedCli(false), 1800);
-    } catch {
-      // ignore clipboard restrictions
-    }
-  }
-
   const effectiveTargetVer = selectedTargetVersion || latestInChannel;
   const currentVer = selectedRecord?.current_release ?? "";
   const versionDiff =
@@ -880,7 +923,34 @@ export function AzureDirectUpdatePanel({
   const nothingToChoose = listed.length === 0 && (search.phase === "done" || search.phase === "failed" || sharedInstallationsFailed);
   const typingShown = typing || nothingToChoose || (resourceGroup.trim() !== "" && !selectedRecord);
   const abortInfo = abortAvailability(job);
-  const jobConsoleUrl = safeConsoleUrl(job?.console_url ?? selectedRecord?.console_url);
+  const now = clock + clockOffset;
+  const shown = job && job.job_id !== leftJobId &&
+    showsJob(job, initialResourceGroup, { startedHere: lastRequest !== null, reviewed: reviewed?.jobId === job.job_id }, now) ? job : null;
+  const jobRecord = shown ? findInstallation(combinedInstallations, shown.resource_group, shown.subscription_id ?? "") : null;
+  const record = shown ? jobRecord : selectedRecord;
+  const jobConsoleUrl = safeConsoleUrl(shown?.console_url ?? record?.console_url);
+  const targetGroup = shown?.resource_group ?? (typing ? "" : selectedRecord?.resource_group ?? "");
+  const targetSubscription = shown ? shown.subscription_id ?? jobRecord?.subscription_id ?? "" : selectedRecord?.subscription_id ?? "";
+  const resourcesKey = targetGroup && targetSubscription ? `${targetSubscription}/${targetGroup}`.toLowerCase() : "";
+  const subscriptionName = known.find((sub) => sub.id.toLowerCase() === targetSubscription.toLowerCase())?.name
+    || (resources.phase === "ready" ? resources.data.subscription_name : "")
+    || (resources.phase === "loading" ? tr(locale, "Reading from Azure...", "Azure에서 읽는 중...") : targetSubscription);
+
+  // The diagram follows the chosen installation. An answer for an earlier choice is dropped.
+  useEffect(() => {
+    if (!resourcesKey || remoteMode) {
+      setResources({ phase: "idle" });
+      return;
+    }
+    let active = true;
+    // The picture stays while it is read again after an update.
+    setResources((prev) => prev.key === resourcesKey && prev.phase === "ready" ? prev : { phase: "loading", key: resourcesKey });
+    hubApi
+      .getAzureInstallationResources(targetSubscription, targetGroup)
+      .then((data) => { if (active) setResources({ phase: "ready", data, key: resourcesKey }); })
+      .catch((err) => { if (active) setResources({ phase: "failed", detail: describeHubError(err, locale), key: resourcesKey }); });
+    return () => { active = false; };
+  }, [resourcesKey, resourcesEpoch, remoteMode]);
 
   if (remoteMode) {
     return (
@@ -903,8 +973,254 @@ export function AzureDirectUpdatePanel({
     );
   }
 
+  const step: UpdateStep = !shown
+    ? "choose"
+    : shown.dry_run ? "check" : shown.phase === "ready" ? "done" : "update";
+  const failed = shown?.phase === "failed" || shown?.phase === "aborted";
+  const resourceData = resources.phase === "ready" ? resources.data : null;
+  const planned = shown?.plan_items.find((item) => item.current_version)?.current_version;
+  const fromVersion = (shown ? planned ?? (shown.phase === "ready" && !shown.dry_run ? "" : record?.current_release) : currentVer) ?? "";
+  const toVersion = (shown ? shown.resolved_version ?? shown.requested_version : effectiveTargetVer) ?? "";
+  const nothingNew = shown?.already_current === true;
+  const facts: readonly (readonly [string, ComponentChildren])[] = targetGroup || shown ? [
+    [tr(locale, "Subscription", "구독"), subscriptionName || tr(locale, "Signed-in subscription", "로그인한 구독")],
+    [tr(locale, "Resource group", "리소스 그룹"), <span class="mono">{targetGroup}</span>],
+    [
+      tr(locale, "Version", "버전"),
+      <span class="mono">
+        {fromVersion && fromVersion !== toVersion ? `${fromVersion} → ` : ""}
+        {toVersion || tr(locale, "Newest", "최신")}
+      </span>,
+    ],
+    [tr(locale, "Network", "네트워크"), networkText(resourceData, locale) || (resources.phase === "loading" ? tr(locale, "Reading...", "읽는 중...") : "–")],
+  ] : [];
+  const diagram = resourcesKey || shown ? (
+    <AzureUpdateDiagram
+      model={diagramModel(
+        resourceData,
+        shown,
+        { runtime: resourceData?.resources.some((row) => row.type === "microsoft.containerservice/managedclusters") ? "aks" : shown?.runtime ?? record?.runtime ?? "", release: record?.current_release ?? "", workloads: record?.workloads ?? [] },
+        locale,
+      )}
+      resources={resources}
+      runtime={shown?.runtime === "aks" || record?.runtime === "aks" ? "aks" : "aca"}
+      locale={locale}
+      onRetry={() => setResourcesEpoch((epoch) => epoch + 1)}
+    />
+  ) : null;
+
+  const errorNote = (errorMsg || cliFallback) && (
+    <ErrorNote
+      message={errorMsg}
+      cli={cliFallback}
+      trustMissing={catalogTrustMissing}
+      releaseHubUrl={releaseHubUrl}
+      locale={locale}
+    />
+  );
+  const chooseAgain = (
+    <button type="button" class="btn" onClick={() => { if (job) setLeftJobId(job.job_id); setErrorMsg(""); setCliFallback(""); }}>
+      {tr(locale, "Change the selection", "선택 바꾸기")}
+    </button>
+  );
+  const checkAgain = (primary: boolean) => (
+    <button type="button" class={`btn ${primary ? "primary" : ""}`} disabled={starting} onClick={() => void handleCheckAgain()}>
+      {starting ? tr(locale, "Starting...", "시작 중...") : tr(locale, "Check again", "다시 점검")}
+    </button>
+  );
+
+  if (shown) {
+    return (
+      <div class="lc-direct-update lu-root">
+        <UpdateSteps step={step} failed={Boolean(failed)} locale={locale} />
+        <UpdateFacts rows={facts} locale={locale} />
+        {errorNote}
+
+        {isRunning && (
+          <UpdateProgress job={shown} now={now} locale={locale}>
+            {pollFailingSince && pollFailureCount >= DIRECT_POLL_UNAVAILABLE_AFTER && (
+              <p class="banner warn" role="status">
+                {tr(
+                  locale,
+                  `Status unavailable since ${formatTimestamp(pollFailingSince, undefined, locale)}; retrying with backoff. The update may still be running.`,
+                  `${formatTimestamp(pollFailingSince, undefined, locale)}부터 상태를 확인할 수 없습니다. 간격을 늘려 재시도 중이며, 업데이트는 계속 진행 중일 수 있습니다.`,
+                )}
+              </p>
+            )}
+            {abortConfirmOpen && abortInfo.allowed ? (
+              <div class="banner warn" role="alertdialog" aria-labelledby="lc-abort-confirm-title">
+                <strong id="lc-abort-confirm-title">
+                  {shown.dry_run
+                    ? tr(locale, "Stop the check?", "점검을 멈출까요?")
+                    : tr(locale, `Stop the update during "${abortInfo.stage.en}"?`, `"${abortInfo.stage.ko}" 단계에서 업데이트를 멈출까요?`)}
+                </strong>
+                {!shown.dry_run && (
+                  <span>
+                    {tr(
+                      locale,
+                      "Apps that were already replaced stay on the new version.",
+                      "이미 교체한 앱은 새 버전으로 남습니다.",
+                    )}
+                  </span>
+                )}
+                <div class="acts acts-gap-sm">
+                  <button type="button" class="btn danger" disabled={aborting} onClick={() => void handleAbort()}>
+                    {aborting ? tr(locale, "Stopping...", "멈추는 중...") : tr(locale, "Stop now", "지금 멈추기")}
+                  </button>
+                  <button type="button" class="btn" onClick={() => setAbortConfirmOpen(false)}>
+                    {tr(locale, "Keep running", "계속 진행")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div class="lu-run-foot">
+                <span class="soft">
+                  {abortInfo.allowed
+                    ? tr(locale, "You can close this window. Keep the Hub program running.", "이 창을 닫아도 계속됩니다. Hub 프로그램은 켜 두세요.")
+                    : tr(locale, "The database is changing, so it can't be stopped now.", "데이터베이스를 바꾸는 중이라 지금은 멈출 수 없습니다.")}
+                </span>
+                <button type="button" class="btn" disabled={aborting || !abortInfo.allowed} onClick={() => setAbortConfirmOpen(true)}>
+                  {tr(locale, "Stop", "멈추기")}
+                </button>
+              </div>
+            )}
+          </UpdateProgress>
+        )}
+
+        {failed && (
+          <UpdateFailure
+            job={shown}
+            now={now}
+            message={failureCause(shown, locale)}
+            subscription={subscriptionName}
+            nextHop={resourceData?.network.next_hop ?? null}
+            locale={locale}
+          >
+            {checkAgain(true)}
+            {chooseAgain}
+            {shown.log_file && <UpdateReportLinks jobId={shown.job_id} locale={locale} />}
+          </UpdateFailure>
+        )}
+
+        {step === "done" && (
+          <UpdateDone
+            job={shown}
+            now={now}
+            consoleUrl={jobConsoleUrl}
+            isPrivate={resourceData?.network.access === "private"}
+            locale={locale}
+          >
+            {chooseAgain}
+          </UpdateDone>
+        )}
+
+        {step === "check" && shown.phase === "ready" && (
+          <section class="lu-card lu-result is-ok" aria-label={tr(locale, "Result", "결과")}>
+            <div role="status"><h3>
+              {nothingNew
+                ? tr(locale, `Already on v${toVersion}`, `이미 v${toVersion}입니다`)
+                : tr(locale, `Ready to update to v${toVersion}`, `${versionKo(toVersion)} 업데이트할 수 있습니다`)}
+            </h3></div>
+            {!nothingNew && (
+              <p class="lu-ready-facts">
+                <span>{tr(locale, `About ${usualMinutes(LIVE_STAGES.slice(3)) + 2} min`, `약 ${usualMinutes(LIVE_STAGES.slice(3)) + 2}분`)}</span>
+                {shown.signature_verified && <span>{tr(locale, "Signature checked", "서명 확인됨")}</span>}
+                <span>{tr(locale, "Nothing changed yet", "아직 바뀐 것 없음")}</span>
+              </p>
+            )}
+            {liveRequest && riskyOptions.length > 0 && (
+              <div class="lc-live-confirm">
+                <p class="banner warn">
+                  {tr(locale, "High-risk options enabled: ", "고위험 옵션 사용: ")}
+                  <code class="mono">{riskyOptions.join(" ")}</code>
+                </p>
+                <label class="lc-field">
+                  <span>
+                    {tr(
+                      locale,
+                      `Type the resource group name (${liveRequest.resource_group}) to confirm`,
+                      `확인하려면 리소스 그룹 이름(${liveRequest.resource_group})을 입력하세요`,
+                    )}
+                  </span>
+                  <input
+                    class="input mono"
+                    autoComplete="off"
+                    spellcheck={false}
+                    value={liveConfirmText}
+                    onInput={(e) => setLiveConfirmText(e.currentTarget.value)}
+                  />
+                </label>
+              </div>
+            )}
+            {liveRequest && !localExecuteEnabled && (
+              <p class="banner warn">
+                {tr(
+                  locale,
+                  "This Hub was started without permission to update from the browser. Start fdai-hub with FDAI_BOOTSTRAP_EXECUTE=1, or run the command in a terminal.",
+                  "이 Hub는 화면에서 업데이트를 실행하지 않도록 시작되었습니다. FDAI_BOOTSTRAP_EXECUTE=1로 fdai-hub를 다시 시작하거나 명령을 터미널에서 실행하세요.",
+                )}
+              </p>
+            )}
+            <div class="lu-actions">
+              {liveRequest && (localExecuteEnabled ? (
+                <button type="button" class="btn primary lu-main" disabled={starting || !canStartLive} onClick={() => void handleStartLive()}>
+                  {starting ? tr(locale, "Starting...", "시작 중...") : tr(locale, "Start the update", "업데이트 시작")}
+                </button>
+              ) : (
+                <CopyButton
+                  primary
+                  text={cliFor(liveRequest)}
+                  label={tr(locale, "Copy the command", "명령 복사")}
+                  locale={locale}
+                />
+              ))}
+              {nothingNew && jobConsoleUrl && (
+                <a href={jobConsoleUrl} target="_blank" rel="noreferrer" class="btn primary">{tr(locale, "Open Console", "Console 열기")}</a>
+              )}
+              {checkAgain(!liveRequest && !nothingNew)}
+              {chooseAgain}
+            </div>
+          </section>
+        )}
+
+        {diagram}
+
+        {!isRunning && ((shown.manual_changes?.length ?? 0) > 0 || updateWarnings(shown).length > 0) && (
+          <section class="lu-card" aria-label={tr(locale, "Findings", "확인할 내용")}>
+            <UpdateManualChanges job={shown} locale={locale} />
+            <UpdateWarnings job={shown} locale={locale} />
+          </section>
+        )}
+
+        {!isRunning && (
+          <details class="lc-disclosure lc-disclosure--inline lu-details">
+            <summary>{tr(locale, "Details", "자세히")}</summary>
+            <div class="lu-details-body">
+              <div class="lu-board">
+                <StageList job={shown} now={now} locale={locale} />
+                <LiveLog job={shown} locale={locale} />
+              </div>
+              {shown.plan_items.length > 0 && <PlanTable job={shown} locale={locale} />}
+              {shown.delivery_mode && (
+                <p class="soft">
+                  {tr(locale, "Delivery mode", "이미지 전달 방식")}: <code class="mono">{shown.delivery_mode}</code>
+                </p>
+              )}
+              <div class="lu-actions">
+                <CopyButton text={shown.cli_command} label={tr(locale, "Copy equivalent CLI", "동일 CLI 명령 복사")} locale={locale} />
+                {shown.log_file && !failed && step !== "done" && <UpdateReportLinks jobId={shown.job_id} locale={locale} />}
+              </div>
+            </div>
+          </details>
+        )}
+      </div>
+    );
+  }
+
+  const earlierCheck = job && isReviewableDryRun(job, reviewed) && sameUpdateRequest(formRequest, reviewed!.request);
   return (
-    <div class="lc-direct-update">
+    <div class="lc-direct-update lu-root">
+      <UpdateSteps step={step} failed={false} locale={locale} />
       <AzureInstallationPicker
         locale={locale}
         installations={listed}
@@ -984,6 +1300,55 @@ export function AzureDirectUpdatePanel({
         )
       )}
 
+      {(targetGroup || resourceGroup.trim()) && (
+        <section class="lu-card lu-start" aria-label={tr(locale, "Version", "버전")}>
+          <div class="lu-versions">
+            {versionDiff !== 0 && (
+              <>
+                <span class="mono">{currentVer || tr(locale, "Installed version", "설치된 버전")}</span>
+                <span aria-hidden="true">→</span>
+              </>
+            )}
+            <strong class="mono">{effectiveTargetVer || tr(locale, "Newest", "최신")}</strong>
+            {versionDiff === 0 && <Badge variant="ok">{tr(locale, "Already on this version", "이미 이 버전입니다")}</Badge>}
+            {versionDiff !== null && versionDiff < 0 && (
+              <Badge variant="warn">{tr(locale, "Older than the installed version", "설치된 버전보다 낮음")}</Badge>
+            )}
+            {channel !== "RELEASE" && <ChannelBadges channels={[channel === "all" ? "RELEASE" : channel]} />}
+          </div>
+          {facts.length > 0 && <UpdateFacts rows={facts.filter((_, index) => index !== 2)} locale={locale} />}
+          <div class="lu-actions">
+            <button
+              type="button"
+              class={`btn ${versionDiff === 0 ? "" : "primary"} lu-main`}
+              disabled={starting || isRunning || installationsPending || !resourceGroup.trim()}
+              onClick={() => void handleCheck()}
+            >
+              {starting ? tr(locale, "Starting...", "시작 중...") : tr(locale, "Start the check", "점검 시작")}
+            </button>
+            {earlierCheck && (
+              <button type="button" class="btn" onClick={() => setLeftJobId("")}>
+                {tr(locale, "Back to the result of the check", "점검 결과로 돌아가기")}
+              </button>
+            )}
+            <span class="soft">
+              {tr(
+                locale,
+                `About ${usualMinutes(CHECK_STAGES)} min. The check changes nothing.`,
+                `약 ${usualMinutes(CHECK_STAGES)}분. 점검은 아무것도 바꾸지 않습니다.`,
+              )}
+            </span>
+          </div>
+        </section>
+      )}
+      {!targetGroup && !resourceGroup.trim() && (
+        <p class="note">{tr(locale, "Choose the FDAI to update.", "업데이트할 FDAI를 고르세요.")}</p>
+      )}
+      {errorNote}
+
+      <details class="lc-disclosure lc-disclosure--inline lu-options">
+        <summary>{tr(locale, "Version and options", "버전과 옵션")}</summary>
+        <div class="lu-options-body">
       <div class="lc-form-grid lc-form-grid--2">
         <label class="lc-field">
           <span>{tr(locale, "Target Version", "목표 버전")}</span>
@@ -1034,30 +1399,6 @@ export function AzureDirectUpdatePanel({
         </label>
       </div>
 
-      <div class="lc-preflight-card">
-        <div class="lc-preflight-row">
-          <span>{tr(locale, "Version transition", "버전 변경")}</span>
-          <strong class="mono">
-            {currentVer
-              ? `v${currentVer}`
-              : resourceGroup.trim()
-                ? tr(locale, "Detect on Dry-Run", "사전 점검 시 확인")
-                : tr(locale, "Choose an FDAI", "FDAI를 고르세요")}
-          </strong>
-          <span class="soft" aria-hidden="true">→</span>
-          <strong class="mono">{effectiveTargetVer ? `v${effectiveTargetVer}` : tr(locale, "Latest", "최신")}</strong>
-          {versionDiff !== null && versionDiff > 0 && (
-            <Badge variant="info">{tr(locale, "Upgrade ready", "업그레이드 가능")}</Badge>
-          )}
-          {versionDiff === 0 && (
-            <Badge variant="ok">{tr(locale, "Already on target version", "이미 최신 버전")}</Badge>
-          )}
-          {versionDiff !== null && versionDiff < 0 && (
-            <Badge variant="warn">{tr(locale, "Downgrade (requires rollback option)", "다운그레이드 (롤백 허용 필요)")}</Badge>
-          )}
-          <ChannelBadges channels={[channel === "all" ? "RELEASE" : channel]} />
-        </div>
-
         <div class="lc-component-pills">
           <span class="soft">{tr(locale, "Components", "업데이트 대상")}:</span>
           {ALL_COMPONENTS.map((comp) => {
@@ -1075,10 +1416,7 @@ export function AzureDirectUpdatePanel({
             );
           })}
         </div>
-
-        <details class="lc-disclosure lc-disclosure--inline">
-          <summary>{tr(locale, "Advanced update options", "고급 업데이트 옵션")}</summary>
-          <div class="lc-disclosure-body lc-cli-controls">
+          <div class="lc-cli-controls">
             <label class="lc-check-inline">
               <input
                 type="checkbox"
@@ -1145,140 +1483,77 @@ export function AzureDirectUpdatePanel({
               )}
             </p>
           </div>
-        </details>
-      </div>
+        </div>
+      </details>
 
-      <div class="acts lc-direct-actions">
-        <button
-          type="button"
-          class={`btn ${liveRequest ? "" : "primary"}`}
-          disabled={starting || isRunning || installationsPending || !resourceGroup.trim()}
-          onClick={() => void handleDryRun()}
-        >
-          {starting
-            ? tr(locale, "Starting...", "시작 중...")
-            : tr(locale, "Preview Plan (Dry-Run)", "사전 점검 (Dry-Run)")}
-        </button>
-        <button
-          type="button"
-          class={`btn ${liveRequest ? "primary" : ""}`}
-          disabled={starting || isRunning || !canProceedLive}
-          title={
-            liveRequest
-              ? undefined
-              : tr(locale, "Run a successful Dry-Run preview first.", "먼저 사전 점검(Dry-Run)을 성공적으로 완료하세요.")
-          }
-          onClick={() => void handleProceedLive()}
-        >
-          {isRunning
-            ? tr(locale, "Updating...", "업데이트 진행 중...")
-            : tr(locale, "Apply Update Now", "업데이트 실행")}
-        </button>
-        {isRunning && !abortConfirmOpen && (
-          <button
-            type="button"
-            class="btn"
-            disabled={aborting || !abortInfo.allowed}
-            title={
-              abortInfo.allowed
-                ? undefined
-                : tr(
-                    locale,
-                    "Cancelling is unavailable during the DB migration stage.",
-                    "DB 마이그레이션 단계에서는 취소할 수 없습니다.",
-                  )
-            }
-            onClick={() => setAbortConfirmOpen(true)}
-          >
-            {tr(locale, "Cancel", "취소")}
-          </button>
-        )}
-      </div>
+      {diagram}
 
-      {!liveRequest && !isRunning && (
-        <p class="note stack-xs">
-          {!resourceGroup.trim() && `${tr(locale, "Choose the FDAI to update first.", "먼저 업데이트할 FDAI를 고르세요.")} `}
-          {tr(
-            locale,
-            "Live updates are enabled only after a successful Dry-Run preview; the live run applies exactly the reviewed plan.",
-            "실제 업데이트는 사전 점검(Dry-Run)이 성공한 뒤에만 가능하며, 검토한 계획 그대로 적용됩니다.",
-          )}
-        </p>
-      )}
-
-      {isRunning && !abortInfo.allowed && (
-        <p class="note stack-xs" role="status">
-          {tr(
-            locale,
-            "Cancel is disabled while DB migrations run: interrupting now could leave the schema ahead of the running images.",
-            "DB 마이그레이션 중에는 취소할 수 없습니다. 지금 중단하면 스키마가 실행 중인 이미지보다 앞서게 될 수 있습니다.",
-          )}
-        </p>
-      )}
-
-      {isRunning && abortConfirmOpen && (
-        <div class="banner warn stack-xs" role="alertdialog" aria-labelledby="lc-abort-confirm-title">
-          <strong id="lc-abort-confirm-title">
-            {tr(
-              locale,
-              `Abort the update during the "${abortInfo.stage.en}" stage?`,
-              `"${abortInfo.stage.ko}" 단계에서 업데이트를 중단할까요?`,
-            )}
-          </strong>
-          <span>
-            {tr(
-              locale,
-              "Components that were already rolled out stay on the new version; review the execution log and run a Dry-Run again before retrying.",
-              "이미 배포된 컴포넌트는 새 버전으로 유지됩니다. 재시도 전에 실행 로그를 확인하고 사전 점검을 다시 실행하세요.",
-            )}
-          </span>
+      {lastRun && (
+        <div class="lc-last-run">
+          <p class="note">
+            {tr(locale, "Last run", "마지막 실행")}: <span class="mono">{lastRun.resource_group}</span> ·{" "}
+            {lastRun.dry_run ? tr(locale, "Check", "점검") : tr(locale, "Update", "업데이트")} ·{" "}
+            {formatTimestamp(lastRun.started_at, undefined, locale)}
+          </p>
           <div class="acts acts-gap-sm">
-            <button
-              type="button"
-              class="btn danger"
-              disabled={aborting || !abortInfo.allowed}
-              onClick={() => void handleAbort()}
-            >
-              {aborting
-                ? tr(locale, "Cancelling...", "취소 중...")
-                : tr(locale, `Abort during ${abortInfo.stage.en}`, `${abortInfo.stage.ko} 단계에서 중단`)}
-            </button>
-            <button type="button" class="btn" onClick={() => setAbortConfirmOpen(false)}>
-              {tr(locale, "Keep running", "계속 진행")}
-            </button>
+            <UpdateReportLinks jobId={lastRun.job_id} locale={locale} />
           </div>
         </div>
       )}
+    </div>
+  );
+}
 
-      {isRunning && pollFailingSince && pollFailureCount >= DIRECT_POLL_UNAVAILABLE_AFTER && (
-        <p class="banner warn stack-xs" role="status">
-          {tr(
-            locale,
-            `Status unavailable since ${formatTimestamp(pollFailingSince, undefined, locale)}; retrying with backoff. The update may still be running.`,
-            `${formatTimestamp(pollFailingSince, undefined, locale)}부터 상태를 확인할 수 없습니다. 간격을 늘려 재시도 중이며, 업데이트는 계속 진행 중일 수 있습니다.`,
-          )}
-        </p>
-      )}
+function PlanTable({ job, locale }: { job: AzureDirectUpdateJob; locale: "en" | "ko" }) {
+  return (
+    <div class="table-scroll">
+      <table class="t" aria-label={tr(locale, "Component update plan", "컴포넌트별 변경 계획")}>
+        <thead>
+          <tr>
+            <th scope="col">{tr(locale, "Component", "컴포넌트")}</th>
+            <th scope="col">{tr(locale, "Status", "상태")}</th>
+            <th scope="col">{tr(locale, "Workload", "워크로드")}</th>
+            <th scope="col">{tr(locale, "Current → Target", "현재 → 목표 이미지")}</th>
+          </tr>
+        </thead>
+        <tbody>
+          {job.plan_items.map((item) => (
+            <tr key={`${item.component}/${item.workload}`}>
+              <td class="mono">{item.component}</td>
+              <td>
+                <Badge variant={planStatusVariant(item.status)}>{planStatusLabel(item.status, locale)}</Badge>
+              </td>
+              <td class="mono">{item.workload || "–"}</td>
+              <td class="mono lc-image-diff">
+                <span class="soft">{shortImageLabel(item.current_image)}</span>
+                {" → "}
+                <strong>{shortImageLabel(item.target_image)}</strong>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
-      {!localExecuteEnabled && (
-        <p class="note stack-xs">
-          {tr(
-            locale,
-            "Note: Dry-Run preview works immediately. To apply live updates from this button, start fdai-hub with FDAI_BOOTSTRAP_EXECUTE=1.",
-            "참고: 사전 점검(Dry-Run)은 바로 실행됩니다. 웹 버튼으로 실제 업데이트를 적용하려면 FDAI_BOOTSTRAP_EXECUTE=1로 fdai-hub를 실행하세요.",
-          )}
-        </p>
-      )}
-
-      {errorMsg && (
-        <p class="banner fail stack-xs" role="alert">
-          {errorMsg}
-          {catalogTrustMissing && (
+/** Why a run did not start, and the command that does the same in a terminal. */
+function ErrorNote({ message, cli, trustMissing, releaseHubUrl, locale }: {
+  message: string;
+  cli: string;
+  trustMissing: boolean;
+  releaseHubUrl: string;
+  locale: "en" | "ko";
+}) {
+  return (
+    <>
+      {message && (
+        <p class="banner fail" role="alert">
+          {message}
+          {trustMissing && (
             <>
               {" "}
-              <Link href={catalogPath()}>
-                {tr(locale, "Register the public key", "공개 키 등록하기")}
-              </Link>
+              <Link href={catalogPath()}>{tr(locale, "Register the public key", "공개 키 등록하기")}</Link>
               {" · "}
               <a href={`${releaseHubUrl.replace(/\/+$/, "")}/#/trust`} target="_blank" rel="noreferrer">
                 {tr(locale, "See the key in Release Hub", "Release Hub에서 키 보기")}
@@ -1287,232 +1562,15 @@ export function AzureDirectUpdatePanel({
           )}
         </p>
       )}
-
-      {cliFallback && (
-        <div class="lc-cli-panel stack-xs">
+      {cli && (
+        <div class="lc-cli-panel">
           <div class="lc-cli-head">
-            <span class="soft">{tr(locale, "Run this exact command in your terminal", "터미널에서 아래 명령으로 바로 업데이트할 수 있습니다")}</span>
-            <button type="button" class="btn" onClick={() => void copyCli(cliFallback)}>
-              {copiedCli ? tr(locale, "Copied ✓", "복사됨 ✓") : tr(locale, "Copy CLI", "CLI 복사")}
-            </button>
+            <span class="soft">{tr(locale, "The same in a terminal", "터미널에서 실행하는 명령")}</span>
+            <CopyButton text={cli} label={tr(locale, "Copy", "복사")} locale={locale} />
           </div>
-          <pre class="lc-code-block">{cliFallback}</pre>
+          <pre class="lc-code-block">{cli}</pre>
         </div>
       )}
-
-      {!job && lastRun && (
-        <div class="lc-last-run stack-xs">
-          <p class="note">
-            {tr(locale, "Last run", "마지막 실행")}: <span class="mono">{lastRun.resource_group}</span> ·{" "}
-            {lastRun.dry_run ? tr(locale, "Dry-Run", "사전 점검") : tr(locale, "Update", "업데이트")} ·{" "}
-            {formatTimestamp(lastRun.started_at, undefined, locale)}
-          </p>
-          <div class="acts acts-gap-sm">
-            <UpdateReportLinks jobId={lastRun.job_id} locale={locale} />
-          </div>
-        </div>
-      )}
-
-      {job && (
-        <section class="lc-update-job-card" aria-live="off">
-          <p class="sr-only" role="status">
-            {job.phase === "running"
-              ? tr(
-                  locale,
-                  `Update running: stage ${job.stage_index} of ${job.stage_total}, ${abortInfo.stage.en}`,
-                  `업데이트 진행 중: ${job.stage_total}단계 중 ${job.stage_index}단계, ${abortInfo.stage.ko}`,
-                )
-              : job.phase === "ready"
-                ? tr(locale, "Update job finished", "업데이트 작업 완료")
-                : job.phase === "failed"
-                  ? tr(locale, "Update job failed", "업데이트 작업 실패")
-                  : job.phase === "aborted"
-                    ? tr(locale, "Update job cancelled", "업데이트 작업 취소됨")
-                    : ""}
-          </p>
-          <div class="lc-update-job-head">
-            <div class="lc-azure-card-title">
-              {isRunning && <span class="lc-live-pulse" aria-hidden="true" />}
-              <strong>
-                {job.dry_run
-                  ? tr(locale, "Update Preflight (Dry-Run)", "업데이트 사전 점검 (Dry-Run)")
-                  : tr(locale, "Live Azure Update", "Azure 라이브 업데이트")}
-                {" · "}
-                <span class="mono">{job.resource_group}</span>
-              </strong>
-              <Badge
-                variant={
-                  job.phase === "ready"
-                    ? "ok"
-                    : job.phase === "running"
-                      ? "info"
-                      : job.phase === "failed"
-                        ? "fail"
-                        : "warn"
-                }
-              >
-                {job.phase === "running"
-                  ? tr(locale, `Running (${job.stage_index}/${job.stage_total})`, `진행 중 (${job.stage_index}/${job.stage_total})`)
-                  : job.phase === "ready"
-                    ? job.dry_run
-                      ? tr(locale, "Preflight Ready", "사전 점검 완료")
-                      : tr(locale, "Update Complete", "업데이트 완료")
-                    : job.phase === "aborted"
-                      ? tr(locale, "Cancelled", "취소됨")
-                      : job.error_code === "update_guard_blocked"
-                        ? tr(locale, "Stopped", "멈춤")
-                        : tr(locale, "Failed", "실패")}
-              </Badge>
-              {job.resolved_version && <Badge variant="mute">{`v${job.resolved_version}`}</Badge>}
-              {job.signature_verified && (
-                <Badge variant="ok">{tr(locale, "Signature verified ✓", "서명 검증됨 ✓")}</Badge>
-              )}
-              {job.rollback_triggered && (
-                <Badge variant="warn">{tr(locale, "Auto-rollback triggered", "자동 롤백 수행됨")}</Badge>
-              )}
-            </div>
-            <span class="soft mono">{job.job_id}</span>
-          </div>
-
-          <ol class="lc-update-stages" aria-label={tr(locale, "Update progress stages", "업데이트 진행 단계")}>
-            {UPDATE_STAGES.map((st, idx) => {
-              const stepNum = idx + 1;
-              const isDone = job.phase === "ready" || stepNum < job.stage_index;
-              const isActive = job.phase === "running" && stepNum === job.stage_index;
-              const isFailed = job.phase === "failed" && stepNum === job.stage_index;
-              const cls = isFailed
-                ? "is-failed"
-                : isActive
-                  ? "is-active"
-                  : isDone
-                    ? "is-done"
-                    : "is-pending";
-              return (
-                <li key={st.id} class={`lc-update-stage ${cls}`}>
-                  <span class="lc-update-stage-num">{isDone ? "✓" : stepNum}</span>
-                  <span>{tr(locale, st.en, st.ko)}</span>
-                </li>
-              );
-            })}
-          </ol>
-
-          <p class={job.phase === "failed" ? "banner fail" : job.phase === "ready" ? "banner" : "note"}>
-            {jobMessage(job, abortInfo.stage.ko, locale)}
-          </p>
-
-          <UpdateManualChanges job={job} locale={locale} />
-          <UpdateWarnings job={job} locale={locale} />
-
-          {job.delivery_mode && (
-            <p class="soft">
-              {tr(locale, "Delivery mode", "이미지 전달 방식")}:{" "}
-              <code class="mono">{job.delivery_mode}</code>
-            </p>
-          )}
-
-          {job.plan_items.length > 0 && (
-            <div class="table-scroll">
-              <table class="t" aria-label={tr(locale, "Component update plan", "컴포넌트별 변경 계획")}>
-                <thead>
-                  <tr>
-                    <th scope="col">{tr(locale, "Component", "컴포넌트")}</th>
-                    <th scope="col">{tr(locale, "Status", "상태")}</th>
-                    <th scope="col">{tr(locale, "Workload", "워크로드")}</th>
-                    <th scope="col">{tr(locale, "Current → Target", "현재 → 목표 이미지")}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {job.plan_items.map((item) => (
-                    <tr key={item.component}>
-                      <td class="mono">{item.component}</td>
-                      <td>
-                        <Badge variant={planStatusVariant(item.status)}>
-                          {planStatusLabel(item.status, locale)}
-                        </Badge>
-                      </td>
-                      <td class="mono">{item.workload || "–"}</td>
-                      <td class="mono lc-image-diff">
-                        <span class="soft">{shortImageLabel(item.current_image)}</span>
-                        {" → "}
-                        <strong>{shortImageLabel(item.target_image)}</strong>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-
-          <div class="acts stack-xs">
-            {liveRequest && (
-              <div class="lc-live-confirm stack-xs">
-                {formDiverged && (
-                  <p class="banner warn" role="status">
-                    {tr(
-                      locale,
-                      "The form no longer matches the reviewed Dry-Run. Run a new Dry-Run, or restore the reviewed values, before proceeding.",
-                      "입력값이 검토한 사전 점검과 달라졌습니다. 진행하려면 사전 점검을 다시 실행하거나 검토한 값으로 되돌리세요.",
-                    )}
-                  </p>
-                )}
-                {riskyLiveOptions(liveRequest).length > 0 && (
-                  <p class="banner warn">
-                    {tr(locale, "High-risk options enabled: ", "고위험 옵션 사용: ")}
-                    <code class="mono">{riskyLiveOptions(liveRequest).join(" ")}</code>
-                  </p>
-                )}
-                <label class="lc-field">
-                  <span>
-                    {tr(
-                      locale,
-                      `Type the resource group name (${liveRequest.resource_group}) to confirm the live update to v${liveRequest.target_version ?? "?"}`,
-                      `실제 업데이트(v${liveRequest.target_version ?? "?"})를 확인하려면 리소스 그룹 이름(${liveRequest.resource_group})을 입력하세요`,
-                    )}
-                  </span>
-                  <input
-                    class="input mono"
-                    autoComplete="off"
-                    spellcheck={false}
-                    value={liveConfirmText}
-                    placeholder={liveRequest.resource_group}
-                    onInput={(e) => setLiveConfirmText(e.currentTarget.value)}
-                  />
-                </label>
-                <button
-                  type="button"
-                  class="btn primary"
-                  disabled={starting || !canProceedLive}
-                  onClick={() => void handleProceedLive()}
-                >
-                  {tr(locale, "Proceed with Live Update", "이 계획대로 업데이트 실행")}
-                </button>
-              </div>
-            )}
-            {job.phase === "ready" && !job.dry_run && jobConsoleUrl && (
-              <a href={jobConsoleUrl} target="_blank" rel="noreferrer" class="btn primary">
-                {tr(locale, "Open Updated Console ↗", "업데이트된 Console 열기 ↗")}
-              </a>
-            )}
-            <button type="button" class="btn" onClick={() => void copyCli(job.cli_command)}>
-              {copiedCli
-                ? tr(locale, "Copied CLI ✓", "CLI 복사됨 ✓")
-                : tr(locale, "Copy equivalent CLI", "동일 CLI 명령 복사")}
-            </button>
-            {job.log_file && !isRunning && <UpdateReportLinks jobId={job.job_id} locale={locale} />}
-          </div>
-
-          {job.logs.length > 0 && (
-            <details class="lc-disclosure lc-disclosure--inline" open={isRunning || job.phase === "failed"}>
-              <summary>
-                {tr(locale, `Execution log (${job.logs.length} lines)`, `실행 로그 보기 (${job.logs.length}줄)`)}
-              </summary>
-              <pre class="lc-code-block lc-update-log">
-                {job.logs.map((l) => l.message).join("\n") || tr(locale, "(no diagnostic logs yet)", "(아직 진단 로그가 없습니다)")}
-              </pre>
-            </details>
-          )}
-        </section>
-      )}
-    </div>
+    </>
   );
 }

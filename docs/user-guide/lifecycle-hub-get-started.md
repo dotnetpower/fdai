@@ -778,23 +778,30 @@ make the update fail.
 2. Under **Choose the FDAI to update**, pick one from the list. The Hub searches the subscription
    for ACA and AKS installations when the page opens, which takes about 15 seconds the first time.
    A single installation is chosen for you. If the account can use several subscriptions, choose
-   the one to search. The dry-run button stays off until an FDAI is chosen.
+   the one to search. The page then shows the subscription name, the current and the new version, the
+   network, and a diagram of the installed resources.
    If the FDAI is not in the list, select **Not in the list? Type the resource group**. An AKS
    installation is listed only when its cluster has the tag `fdai:component=aks-runtime`, which
    the installer sets.
-3. Choose channel, version, and components, then click **Preview Plan (Dry-Run)**. A dry-run is
-   required before any live update.
-4. Review the plan and click **Proceed with Live Update**. The live run reuses exactly the
-   parameters of the reviewed dry-run, and you must type the resource group name to confirm.
+3. Select **Start the check**. The check takes about two minutes and changes nothing. To choose
+   another version or channel, or only some of the apps, open **Version and options** first.
+4. See in the diagram which apps will be replaced, then select **Start the update**. The update does
+   exactly what was checked. You type the resource group name to confirm only when a risky option is
+   on, such as skipping DB migrations or allowing an older version.
+5. The progress view shows the current stage, the time left, the state of each app, and the live log.
+   You can close the window, but keep the Hub program running. At the end, select **Open Console**.
 
 Live updates from the web UI require starting `fdai-hub` with `FDAI_BOOTSTRAP_EXECUTE=1`
-(for example `FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start`). Without it only dry-runs are allowed and
-the Hub returns `live_execute_not_enabled` together with the equivalent CLI command.
+(for example `FDAI_BOOTSTRAP_EXECUTE=1 fdai-hub start`). Without it you can only run the
+check, and the page offers **Copy the command** instead of the update button.
 
-- **Cancel:** Cancelling asks for confirmation and names the current stage. Cancel is unavailable
-  during the DB migration stage so a migration is never interrupted midway.
-- **Status polling:** If the Hub cannot be reached, polling backs off and the panel shows
-  "status unavailable since ..." until the connection returns.
+- **Stop:** Stopping asks for confirmation and names the current stage. You can't stop while the
+  database is changing.
+- **Blocked addresses:** When an update fails because an address can't be reached, the page lists the
+  addresses to open and whether to allow them for the computer or in Azure. **Copy the request for the
+  network team** copies the text to send.
+- **Status polling:** If the Hub cannot be reached, polling backs off and the page shows
+  since when the status is unavailable.
 - **409 `catalog_trust_not_configured`:** The Hub is connected to a Release Hub other than
   `hub.msfdai.com` and has no public key for it. Register it once: open **Release Hub & Trust**, compare the shown key ID with the Release Hub Trust page,
   select **Fill form for review**, enter a reason, and select **Approve signing public key**. The CLI
@@ -816,7 +823,7 @@ anything:
 
 An installation without a record says so in its first update. That update writes the record, so
 detection starts with the update after it. If you changed the network on purpose, select **Continue
-although the network was changed** under **Advanced update options**, or pass `--accept-network-changes`.
+although the network was changed** under **Version and options**, or pass `--accept-network-changes`.
 
 ### Read the report of an update
 
