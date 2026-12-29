@@ -4,7 +4,7 @@
 #![deny(clippy::all)]
 
 use crate::subscription_security_shield::account_alerts::{ALERT_SCORE, CRITICAL_SCORE};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use fdai_contracts::subscription_security::AttackPathSeverity;
 use serde::{Deserialize, Serialize};
@@ -134,6 +134,9 @@ pub struct EntraSpAuditEvent {
     pub operation: String,
     #[serde(default)]
     pub result_status: String,
+    /// The record lists the keys before and after, and none was added.
+    #[serde(default)]
+    pub no_key_added: bool,
 }
 
 /// Section 3 #8: Entra Service Principal / Managed Identity sign-in log row.
@@ -146,6 +149,15 @@ pub struct SpSignInSample {
     pub baseline_sample_days: u16,
     #[serde(default)]
     pub is_managed_identity: bool,
+    /// Set when the sign-in used a token of another issuer (OIDC federation) instead of a secret.
+    #[serde(default)]
+    pub federated_credential_id: String,
+    /// This identity signed in from this address before.
+    #[serde(default)]
+    pub address_seen_before: bool,
+    /// This identity comes from ever new addresses, as hosted build machines do.
+    #[serde(default)]
+    pub addresses_change: bool,
 }
 
 /// Section 3 #9: Key Vault diagnostic secret/key/certificate access window sample.
@@ -185,6 +197,49 @@ pub struct AoaiUsageWindowSample {
     pub http_401_count: u64,
     pub http_429_count: u64,
     pub baseline_sample_days: u16,
+    /// Highest token count of the last hours that was a jump by itself (`0` = none). The jump was
+    /// reported then, so it is reported again only when it doubles.
+    #[serde(default)]
+    pub jump_tokens_before: u64,
+    /// Like `jump_tokens_before`, for requests.
+    #[serde(default)]
+    pub jump_requests_before: u64,
+    /// Like `jump_tokens_before`, for 401 and 429 answers together.
+    #[serde(default)]
+    pub error_burst_before: u64,
+}
+
+/// What stands out in one window of Azure OpenAI use, compared with the same hour of earlier days.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct AoaiUsageJump {
+    pub tokens: bool,
+    pub requests: bool,
+    pub errors: bool,
+}
+
+/// Judges one window alone, whether or not the jump was reported before.
+#[must_use]
+pub fn aoai_usage_jump(sample: &AoaiUsageWindowSample, policy: &MandatoryMonitoringPolicy) -> AoaiUsageJump {
+    let known = sample.baseline_sample_days >= policy.baseline_min_days;
+    AoaiUsageJump {
+        tokens: known
+            && exceeds_multiplier_or_floor(
+                sample.total_tokens,
+                sample.baseline_tokens_avg,
+                policy.aoai_spike_multiplier_x100,
+                policy.aoai_tokens_zero_floor,
+                policy.aoai_tokens_min_signal,
+            ),
+        requests: known
+            && exceeds_multiplier_or_floor(
+                sample.total_requests,
+                sample.baseline_requests_avg,
+                policy.aoai_spike_multiplier_x100,
+                policy.aoai_requests_zero_floor,
+                policy.aoai_requests_min_signal,
+            ),
+        errors: sample.http_401_count.saturating_add(sample.http_429_count) >= policy.aoai_error_burst_threshold,
+    }
 }
 
 /// Section 3 #4: Outbound internet egress sample (Firewall / VNet Flow Logs / DNS / NAT / App VNet Route).
@@ -884,6 +939,9 @@ pub fn evaluate_extended_controls(
         {
             continue;
         }
+        if input.identity_sources.replaces_table(&th.table_name) {
+            continue;
+        }
         if th.row_count_24h != 0 || !contains_ci(&policy.required_telemetry_tables, &th.table_name) {
             continue;
         }
@@ -1230,14 +1288,16 @@ pub fn evaluate_extended_controls(
         let op = ev.operation.trim().to_ascii_lowercase();
         let risky = op.contains("add service principal credentials")
             // Entra writes `Update application – Certificates and secrets management` with an en dash.
-            || op.contains("certificates and secrets")
+            // It writes the same record for every new application, also without any key.
+            || (op.contains("certificates and secrets") && !ev.no_key_added)
             || op.contains("add federated identity credential")
             || op.contains("update federated identity credential")
             || op.contains("add owner to service principal")
             || op.contains("add owner to application")
             || op.contains("consent to application")
             || op.contains("add delegated permission grant")
-            || op.contains("add app role assignment");
+            // Letting a person or group use an app gives the app itself no new right.
+            || (op.contains("add app role assignment") && !op.contains("to user") && !op.contains("to group"));
         if risky {
             out.push(MandatoryControlFinding {
                 control_id: String::from("fdai.mon.ex-07"),
@@ -1263,10 +1323,31 @@ pub fn evaluate_extended_controls(
     }
 
     // EX-08: Service Principal & Managed Identity sign-in from non-baseline IP (plus warmup external IP for SPs)
+    // One sign-in session asks for several resources; that is one thing to look at.
+    let mut sp_signins: BTreeMap<(String, String), SpSignInSample> = BTreeMap::new();
     for sp in &input.sp_signin_samples {
+        let key = (sp.sp_id.to_ascii_lowercase(), sp.source_ip.to_ascii_lowercase());
+        sp_signins
+            .entry(key)
+            .and_modify(|s| {
+                if !s.resource_name.split(", ").any(|r| r == sp.resource_name) && !sp.resource_name.is_empty() {
+                    s.resource_name = format!("{}, {}", s.resource_name, sp.resource_name);
+                }
+                s.timestamp_ms = s.timestamp_ms.max(sp.timestamp_ms);
+            })
+            .or_insert_with(|| sp.clone());
+    }
+    for sp in sp_signins.values() {
+        // A federated token is issued for one run and leaves no secret behind that could be used from
+        // elsewhere. Where every run has another address, the address says nothing; who may issue
+        // the token does, and EX-07 watches that.
+        let federated = !sp.federated_credential_id.trim().is_empty();
+        if federated && sp.addresses_change {
+            continue;
+        }
         if sp.baseline_sample_days < policy.baseline_min_days {
             // Managed identities sign in from Azure regional addresses, so only other principals count.
-            if !sp.is_managed_identity && is_external_ip(&sp.source_ip, policy) {
+            if !sp.is_managed_identity && !federated && !sp.address_seen_before && is_external_ip(&sp.source_ip, policy) {
                 out.push(MandatoryControlFinding {
                     control_id: String::from("fdai.mon.ex-08"),
                     priority: MandatoryPriority::Medium,
@@ -1461,24 +1542,13 @@ pub fn evaluate_extended_controls(
                     .iter()
                     .any(|c| c.eq_ignore_ascii_case(aoai.caller_identity.trim()))
             });
-        let token_spike = aoai.baseline_sample_days >= policy.baseline_min_days
-            && exceeds_multiplier_or_floor(
-                aoai.total_tokens,
-                aoai.baseline_tokens_avg,
-                policy.aoai_spike_multiplier_x100,
-                policy.aoai_tokens_zero_floor,
-                policy.aoai_tokens_min_signal,
-            );
-        let req_spike = aoai.baseline_sample_days >= policy.baseline_min_days
-            && exceeds_multiplier_or_floor(
-                aoai.total_requests,
-                aoai.baseline_requests_avg,
-                policy.aoai_spike_multiplier_x100,
-                policy.aoai_requests_zero_floor,
-                policy.aoai_requests_min_signal,
-            );
-        let error_burst = aoai.http_401_count.saturating_add(aoai.http_429_count)
-            >= policy.aoai_error_burst_threshold;
+        let jump = aoai_usage_jump(aoai, policy);
+        // A jump that goes on was reported when it began. Only a doubling is news.
+        let is_news = |now: u64, before: u64| before == 0 || now >= before.saturating_mul(2);
+        let token_spike = jump.tokens && is_news(aoai.total_tokens, aoai.jump_tokens_before);
+        let req_spike = jump.requests && is_news(aoai.total_requests, aoai.jump_requests_before);
+        let error_burst = jump.errors
+            && is_news(aoai.http_401_count.saturating_add(aoai.http_429_count), aoai.error_burst_before);
         let fired = token_spike || req_spike || error_burst || new_ip || new_caller_id;
         if !fired && baseline_warmup {
             out.push(MandatoryControlFinding {

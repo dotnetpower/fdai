@@ -720,7 +720,7 @@ pub fn parse_activity_log_events(payload: &Value, default_ts_ms: i64) -> Vec<Sec
     signals
 }
 
-pub(super) async fn send_arm_json(
+pub(crate) async fn send_arm_json(
     method: Method,
     url: &str,
     bearer_token: &str,

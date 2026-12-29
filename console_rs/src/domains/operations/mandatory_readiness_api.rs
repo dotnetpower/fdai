@@ -174,6 +174,7 @@ fn stops_control(state: &str, advisory: &Value) -> bool {
                     | "log_observer_query_error"
                     | "activity_log_direct_read_partial"
                     | "activity_log_direct_read_failed"
+                    | "identity_records_not_readable"
             ) || category == "telemetry_coverage"
         }
         _ => false,

@@ -563,6 +563,9 @@ locals {
             "Add delegated permission grant",
             "Add app role assignment"
           )
+        | where not(OperationName has "Add app role assignment" and (OperationName has "to user" or OperationName has "to group"))
+        // The same record is written for every new application, also without any key.
+        | where not(OperationName has "Certificates and secrets management" and tostring(TargetResources) has "KeyDescription" and tostring(TargetResources) !contains "KeyIdentifier")
       KQL
     }
 
@@ -578,7 +581,8 @@ locals {
         let internalCidrs = ${local.azure_internal_cidr_list};
         let allSpLogs = union isfuzzy=true
           (AADServicePrincipalSignInLogs | extend IsMI = false),
-          (AADManagedIdentitySignInLogs | extend IsMI = true);
+          (AADManagedIdentitySignInLogs | extend IsMI = true)
+          | extend IsFederated = isnotempty(tostring(column_ifexists("FederatedCredentialId", "")));
         let baseline = allSpLogs
           | where TimeGenerated between (ago(48h) .. ago(15m))
           | where ResultType == "0" and isnotempty(IPAddress)
@@ -590,8 +594,9 @@ locals {
         | extend IpLower = tolower(IPAddress)
         | extend IsExternalWarmupIp = (isnotempty(parse_ipv4(IPAddress)) and not(ipv4_is_in_any_range(IPAddress, internalCidrs)))
             or (isempty(parse_ipv4(IPAddress)) and IpLower != "::1" and not(IpLower startswith "fc") and not(IpLower startswith "fd") and not(IpLower startswith "fe80:"))
-        | where (coalesce(BaselineHits, 0) >= 1 and not(set_has_element(KnownIPs, IPAddress)))
-            or (coalesce(BaselineHits, 0) == 0 and not(IsMI) and IsExternalWarmupIp)
+        | where (coalesce(BaselineHits, 0) >= 1 and not(set_has_element(KnownIPs, IPAddress))
+                and not(IsFederated and array_length(KnownIPs) >= 5))
+            or (coalesce(BaselineHits, 0) == 0 and not(IsMI) and not(IsFederated) and IsExternalWarmupIp)
       KQL
     }
 

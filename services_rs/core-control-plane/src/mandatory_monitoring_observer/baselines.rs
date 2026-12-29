@@ -20,7 +20,8 @@ use fdai_http_runtime::serde::{Deserialize, Serialize};
 pub const BASELINE_WINDOW_DAYS: i64 = 14;
 pub const DAY_MS: i64 = 86_400_000;
 pub const QUARTER_HOUR_MS: i64 = 15 * 60 * 1_000;
-const MAX_BASELINE_SERIES: usize = 8_192;
+/// Room for 512 apps with three metrics and 128 AI accounts with two, each by hour of the day.
+const MAX_BASELINE_SERIES: usize = 45_056;
 const MAX_LEARNED_KEYS: usize = 4_096;
 const MAX_LEARNED_VALUES_PER_KEY: usize = 256;
 
@@ -224,6 +225,9 @@ fn norm(s: &str) -> String {
     s.trim().trim_end_matches('/').to_ascii_lowercase()
 }
 
+/// From this many addresses within the baseline on, another new one is nothing special.
+const CHANGING_ADDRESSES: usize = 5;
+
 fn is_meaningful_ip(ip: &str) -> bool {
     let t = ip.trim();
     !t.is_empty() && t != "0.0.0.0" && t != "::"
@@ -357,6 +361,10 @@ impl LearnedIdentityBaselines {
         for sp in sp_signins {
             let d = sample_days(&self.actor_ips, &sp.sp_id, now_ms);
             sp.baseline_sample_days = sp.baseline_sample_days.max(d.min(u32::from(u16::MAX)) as u16);
+            if let Some(known) = self.actor_ips.get(&norm(&sp.sp_id)) {
+                sp.address_seen_before = known.values.contains_key(&sp.source_ip.trim().to_ascii_lowercase());
+                sp.addresses_change = known.values.len() >= CHANGING_ADDRESSES;
+            }
         }
         for s in kv {
             let d = sample_days(&self.kv_callers, &s.vault_id, now_ms);

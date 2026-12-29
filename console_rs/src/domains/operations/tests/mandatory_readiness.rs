@@ -161,6 +161,7 @@ fn engine_codes() -> Result<BTreeSet<String>, String> {
         "readiness.rs",
         "readiness_intake.rs",
         "activity_log_coverage.rs",
+        "identity_sources.rs",
     ]
     .iter()
     .map(|f| repo_file(&format!("{DIR}/{f}")))
@@ -203,7 +204,7 @@ fn engine_codes() -> Result<BTreeSet<String>, String> {
             codes.insert(value.to_string());
         }
     }
-    for call in all.split("optional_allowlist_advisory(").skip(1) {
+    for call in all.split("optional_allowlist_advisory(").skip(1).chain(all.split("(advisory(").skip(1)) {
         if let Some(first) = call.trim_start().strip_prefix('"') {
             codes.insert(first.split('"').next().unwrap_or_default().to_string());
         }

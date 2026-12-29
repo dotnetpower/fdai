@@ -616,6 +616,7 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
                 target_sp_id: String::from("sp-benign"),
                 operation: String::from("Update service principal"),
                 result_status: String::from("success"),
+                ..EntraSpAuditEvent::default()
             },
             // OIDC Federated Identity Credential backdoor -> MUST alert EX-07
             EntraSpAuditEvent {
@@ -625,6 +626,7 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
                 target_sp_id: String::from("sp-prod"),
                 operation: String::from("Add federated identity credential"),
                 result_status: String::from("success"),
+                ..EntraSpAuditEvent::default()
             },
         ],
         sp_signin_samples: vec![
@@ -636,6 +638,7 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
                 resource_name: String::from("Key Vault"),
                 baseline_sample_days: 3,
                 is_managed_identity: true,
+                ..SpSignInSample::default()
             },
             // Non-MI SP during warmup from external IP -> Violated (warmup blind spot closed)
             SpSignInSample {
@@ -645,6 +648,7 @@ fn wave3_and_fp_fn_noise_audit_dedup_kudu_ntanet_entra_kv_aoai_and_ex06() {
                 resource_name: String::from("ARM"),
                 baseline_sample_days: 2,
                 is_managed_identity: false,
+                ..SpSignInSample::default()
             },
         ],
         kv_access_samples: vec![

@@ -29,7 +29,7 @@ ActivityLogCoverageReport, ActivityLogCoverageState,
     AoaiUsageWindowSample, AppDeploymentEvent, AppServiceConfigDriftSample,
     AppServiceTrafficSample, CostUsageSpikeSample, DefenderPlanPosture, EgressFlowSample,
     EntraCaPolicyAuditEvent, EntraDirectoryAuditEvent, EntraRiskEventSample, EntraSpAuditEvent, InfraDriftDelta,
-    KeyVaultAccessSample, KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
+    IdentitySourceStatus, KeyVaultAccessSample, KuduArtifactProbeSnapshot, MandatoryArmEvent, MandatoryControlFinding,
     MandatoryEvaluationStatus, MandatoryMonitoringInput, MandatoryMonitoringPolicy,
     MandatoryMonitoringReadinessReport, MandatoryMonitoringReport,
     MandatoryMonitoringRuntimeContext, MandatoryPriority,
@@ -48,6 +48,8 @@ use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::{format_utc_rfc3339_now, AuthError, OperatorAuthenticator, OperatorRole};
 use tokio::sync::RwLock;
 
+mod actor_roles;
+mod ai_usage;
 pub mod activity_log_direct;
 mod attack_chain;
 mod activity_log_lane;
@@ -57,6 +59,7 @@ pub mod arg_and_kudu;
 pub mod baselines;
 pub mod collectors;
 mod dispatch_log;
+mod identity_logs;
 pub mod lanes;
 pub mod persistence;
 mod resource_settings;
@@ -288,6 +291,8 @@ pub struct MandatoryEvaluationRequest {
     /// The fast lane read the complete Activity Log window (internal only, like coverage).
     #[serde(skip)]
     pub activity_log_observed: bool,
+    /// Where this cycle's Entra records came from.
+    pub identity_sources: IdentitySourceStatus,
     /// Controls whose log sources were read completely and are known to deliver (internal only).
     #[serde(skip)]
     pub observed_controls: Option<BTreeSet<String>>,
@@ -388,6 +393,10 @@ pub struct MandatoryMonitoringObserverState {
     source_positions: Arc<RwLock<source_windows::SourcePositions>>,
     /// Activity Log events judged so far: `identity hash -> (event time, had request details)`.
     seen_events: Arc<RwLock<BTreeMap<String, (i64, bool)>>>,
+    /// Source of every kind of Entra record in the latest cycle.
+    identity_sources: Arc<RwLock<IdentitySourceStatus>>,
+    account_ids: Arc<RwLock<actor_roles::AccountIds>>,
+    recent_signins: Arc<tokio::sync::Mutex<identity_logs::RecentSignIns>>,
     /// Since when an app has been seen stopped.
     stopped_since: Arc<RwLock<BTreeMap<String, i64>>>,
     /// Settings that writes left behind, to recognise a repeated write.
@@ -475,6 +484,9 @@ impl MandatoryMonitoringObserverState {
             dispatch_log: Arc::default(),
             source_positions: Arc::default(),
             seen_events: Arc::default(),
+            identity_sources: Arc::default(),
+            account_ids: Arc::default(),
+            recent_signins: Arc::default(),
             stopped_since: Arc::default(),
             known_settings: Arc::default(),
             table_health_measured: Arc::default(),
@@ -777,8 +789,13 @@ impl MandatoryMonitoringObserverState {
         // The message goes out at once even then; the Console record follows when the database is back.
         let no_database = pg_client.is_none() && self.persistence.is_pg_configured();
         let mut waiting = Vec::new();
+        let ids = self.account_ids.read().await;
+        let roles = match pg_client.as_mut() {
+            Some(client) => actor_roles::load(client, &log.pending, &ids).await,
+            None => BTreeMap::new(),
+        };
         for f in std::mem::take(&mut log.pending) {
-            let event = self.alert_event_of(&f);
+            let event = self.alert_event_of(&actor_roles::explain(&f, &roles, &ids));
             if dispatch_security_alert(pg_client.as_mut(), event, &f.actor).await.is_err() || no_database {
                 waiting.push(f);
             }
@@ -1051,6 +1068,7 @@ impl MandatoryMonitoringObserverState {
             telemetry_table_health: effective_table_health,
             entra_directory_events: req.entra_directory_events,
             activity_log_direct_read,
+            identity_sources: req.identity_sources,
             activity_log_observed: req.activity_log_observed,
             infra_drift_observed,
             observed_controls: req.observed_controls,
@@ -1210,6 +1228,7 @@ impl MandatoryMonitoringObserverState {
             last_report: self.current_report().await,
             activity_log_coverage: self.effective_coverage(stored_coverage, current_unix_ms()).await,
             activity_log_direct: self.current_direct_read().await.map(|r| r.status),
+            identity_sources: self.identity_sources.read().await.clone(),
             alert_intake: self.alert_intake_status().await,
         };
         evaluate_mandatory_monitoring_readiness(&self.config.policy, &ctx)

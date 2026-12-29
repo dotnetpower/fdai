@@ -120,6 +120,28 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   grants, and app role assignments (excluding overly broad metadata updates); and monitors
   both `AADServicePrincipalSignInLogs` and `AADManagedIdentitySignInLogs` against 14-day
   baselines plus warmup external-IPv4 SP detection.
+  - *Source of each kind of record.* Interactive sign-ins, sign-ins that apps do for people, service
+    principals, managed identities, directory changes, and risk events are decided one by one. A kind
+    whose Log Analytics table had rows within a day comes from there. Any other kind is read from
+    Microsoft Graph beta; interactive sign-ins fall back to v1.0. v1.0 shows neither the protocol nor
+    whether MFA was required, so password spraying is still found, but `ex-01` and `ex-02` stay
+    "on hold" instead of "normal". Directory changes and risk events use v1.0, where they are complete.
+  - *Reading.* Each kind has its own read position. A cycle reads what is new plus one hour of overlap,
+    catches up after an outage oldest first, and waits 2.1 seconds between Graph requests, because the
+    reports allow five every ten seconds. Token refreshes and failed service principal sign-ins are
+    filtered out by Graph. Records are judged and dropped; none is stored or put into the ontology.
+  - *What cannot be seen is said.* `identity_records_not_readable`, `identity_records_without_protocol`,
+    and `identity_records_from_graph` name the kinds, the controls, and the fix. A kind that worked
+    within a day and fails now puts its controls on hold; one that never worked is "not connected".
+  - *Fewer repeated alerts.* An identity and address make one `ex-08` alert however many resources were
+    asked for. During the first 14 days an address is reported once. A federated (OIDC) identity with
+    five or more addresses is not judged by address, because a hosted build machine has a new one for
+    every run; `ex-07` reports a new issuer instead. `ex-07` skips key records in which no key was added
+    (Entra writes one for every new application) and app access given to a person or group.
+  - *The ontology explains, it never decides.* An alert of an account control names the Azure roles the
+    ontology knows for that account. A role that can grant access over a whole subscription or wider
+    raises the priority to high. Missing or old ontology data changes nothing: no finding is dropped or
+    lowered.
 - **Secrets and AI (`ex-03`, `ex-09`, `ex-10`):** Correlates `listKeys`/SAS/regenerateKey
   lookups with 10-minute repetition, 14-day new caller IPs, and both 1-hop (caller) and
   2-hop (`target_principal_id` / `caller_object_id`) prior `roleAssignments/write` within
@@ -127,6 +149,14 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
   `CertificateGet`/`SecretBackup`/`KeyBackup` with service-caller allowlists; and tracks AOAI
   dynamic `ProcessedPromptTokens`, `GeneratedTokens`, and `AzureOpenAIRequests` alerts plus
   401/429 bursts, new IPs (ignoring masked `0.0.0.0`/`::`), and Private Endpoint caller OIDs.
+  - *Every AI account is measured.* `ex-10` reads the platform metrics `TotalTokens` and `ModelRequests`
+    of every Azure OpenAI and AI Services account found in Azure Resource Graph, so no diagnostic
+    setting is needed. The first read takes 15 days, so the comparison with the same hour of earlier
+    days works at once. An idle account counts as zero from its creation on.
+  - *One alert per jump.* A jump that goes on within two hours is reported again only when it doubles.
+    Below 50,000 tokens and 50 requests in a quarter of an hour nothing is a jump.
+  - *Without request logs* a new caller or address cannot be found. The control then stays "on hold"
+    with the reason `no_ai_request_logs`, while jumps and refused calls are still alerted.
 - **Outbound egress visibility (`ex-04`):** Combines `AZFWApplicationRule`, `AZFWDnsQuery`,
   space-then-pipe parsed `NTANetAnalytics` (`parse_ipv4(DestIp)` + CIDR allowlist), NAT
   Gateway `ByteCount` metrics, and App Service `vnetRouteAllEnabled` audits. Sign-in, Azure Resource

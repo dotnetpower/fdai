@@ -29,6 +29,7 @@ pub mod attack_stage_chain;
 pub mod cost_containment_runbook;
 pub mod entra_directory_rules;
 pub mod extended_control_rules;
+pub mod identity_sources;
 pub mod periodic_and_extended_rules;
 pub mod readiness;
 mod readiness_intake;
@@ -81,9 +82,12 @@ pub use extended_control_rules::{
     REQ_RETENTION_IN_DAYS, REQ_SOFT_DELETE_STATE, REQ_THREAT_INTEL_MODE, REQ_VM_SIZE, REQ_WAF_MODE,
     REQ_WAF_STATE,
 };
+pub use identity_sources::{
+    IdentityKindStatus, IdentityRecordKind, IdentityRecordSource, IdentitySourceStatus,
+};
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,
-    is_posture_finding, is_suspicious_i5_filename_with_options, AoaiUsageWindowSample, AppDeploymentEvent,
+    aoai_usage_jump, is_posture_finding, is_suspicious_i5_filename_with_options, AoaiUsageJump, AoaiUsageWindowSample, AppDeploymentEvent,
     AppServiceConfigDriftSample, AppServiceTrafficSample, CostUsageSpikeSample,
     DefenderPlanPosture, EgressFlowSample, EntraCaPolicyAuditEvent, EntraRiskEventSample,
     EntraSpAuditEvent, InfraDriftDelta, KeyVaultAccessSample, KuduArtifactProbeSnapshot,
@@ -317,11 +321,11 @@ pub struct MandatoryMonitoringPolicy {
     pub aoai_spike_multiplier_x100: u32,
     /// Zero-baseline floor for AOAI token surge per window (default 50,000 tokens).
     pub aoai_tokens_zero_floor: u64,
-    /// Minimum non-zero signal floor for AOAI token spike to suppress tiny test FPs (default 1,000 tokens).
+    /// Minimum non-zero signal floor for AOAI token spike to suppress tiny test FPs (default 50,000 tokens, as for an idle account).
     pub aoai_tokens_min_signal: u64,
     /// Zero-baseline floor for AOAI request surge per window (default 50 requests).
     pub aoai_requests_zero_floor: u64,
-    /// Minimum non-zero signal floor for AOAI request spike (default 10 requests).
+    /// Minimum non-zero signal floor for AOAI request spike (default 50 requests, as for an idle account).
     pub aoai_requests_min_signal: u64,
     /// Whether optional Kudu VFS/WebJobs/Process/Trace probing is enabled (Opt-in, default false).
     pub enable_kudu_artifact_probe: bool,
@@ -454,9 +458,9 @@ impl Default for MandatoryMonitoringPolicy {
             aoai_error_burst_threshold: 20,
             aoai_spike_multiplier_x100: 300,
             aoai_tokens_zero_floor: 50_000,
-            aoai_tokens_min_signal: 1_000,
+            aoai_tokens_min_signal: 50_000,
             aoai_requests_zero_floor: 50,
-            aoai_requests_min_signal: 10,
+            aoai_requests_min_signal: 50,
             enable_kudu_artifact_probe: false,
             i5_filename_case_insensitive: false,
             required_defender_plans: vec![
@@ -524,6 +528,8 @@ pub struct MandatoryMonitoringInput {
     /// At least one subscription's Activity Log was read directly from the ARM management API this
     /// cycle, so a silent `AzureActivity` table is not a loss of Activity Log evidence.
     pub activity_log_direct_read: bool,
+    /// Kinds of Entra records that are read from Microsoft Graph, so their empty tables lose nothing.
+    pub identity_sources: IdentitySourceStatus,
     /// The whole Activity Log window of every monitored subscription was read this cycle, so an
     /// empty event list means "nothing happened" rather than "nothing was observed".
     pub activity_log_observed: bool,
