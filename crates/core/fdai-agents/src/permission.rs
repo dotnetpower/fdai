@@ -29,7 +29,7 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
         ],
         Change::Power { on: true } => own("start/action"),
         Change::Power { on: false } => own("deallocate/action"),
-        Change::Failover => own("restart/action"),
+        Change::Failover | Change::Reboot { .. } => own("restart/action"),
         Change::Task { .. } => own("runcommands/write"),
     }
 }

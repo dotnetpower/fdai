@@ -162,6 +162,10 @@ async fn azure_answer(
     let (now, later) = match uri.path().rsplit('/').next() {
         Some("start") => (power("starting"), power("running")),
         Some("deallocate") => (power("deallocating"), power("deallocated")),
+        // A machine or an app looks the same after its restart.
+        Some("restart") if !uri.path().contains("flexibleservers") => {
+            return (StatusCode::ACCEPTED, Json(Value::Null));
+        }
         Some("restart") => {
             assert_eq!(body, json!({"restartWithFailover": true, "failoverMode": "PlannedFailover"}));
             let old = &zones["highAvailability"]["standbyAvailabilityZone"];
@@ -230,11 +234,12 @@ const POSTGRES: &str = "microsoft.dbforpostgresql/flexibleservers";
 const SQL_DATABASE: &str = "microsoft.sql/servers/sql-1/databases";
 const NSG: &str = "microsoft.network/networksecuritygroups";
 const APP: &str = "microsoft.app/containerapps";
+const WEB_APP: &str = "microsoft.web/sites";
 const PUBLIC: &[&str] = &[
     "microsoft.sql/servers", "microsoft.cache/redis", "microsoft.documentdb/databaseaccounts",
     "microsoft.containerregistry/registries",
 ];
-const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG, APP];
+const KINDS: &[&str] = &[STORAGE, SCALE_SET, APP_PLAN, POSTGRES, SQL_DATABASE, NSG, APP, WEB_APP];
 
 fn resource(kind: &str) -> String {
     let digest = sha256_hex_raw(SUBSCRIPTION.as_bytes());
@@ -596,23 +601,17 @@ async fn a_stored_task_runs_once_and_its_result_ends_the_execution() {
     assert_eq!((status, &answer["message"]), (403, &json!("the_machine_is_not_linux")));
 }
 
-/// A restart needs no tested undo, because nothing can undo it. It runs once, also when the caller asks
-/// again, and it is over when every replica is newer than the request.
-#[tokio::test]
-async fn a_restart_replaces_the_old_replicas_once() {
-    let lab = Lab::new().await;
-    *lab.azure.resource.lock().expect("resource") = replica("2026-12-28T00:00:00Z");
+fn restart_of(kind: &str, parameters: &Value) -> Value {
     let action = "ops.restart-service";
-    let asked = json!({"requested_at_s": 1_798_500_000});
-    let mut plan = json!({
-        "logical_target": resource(APP), "action_type": action, "stop_condition": stop_condition(action),
+    json!({
+        "logical_target": resource(kind), "action_type": action, "stop_condition": stop_condition(action),
         "rollback_plan": "state_forward_only", "affected_resources": 1, "blast_radius_limit": 1,
-        "parameters": asked,
-    });
-    let (status, dry_run) = lab.call("dry-run", plan.clone()).await;
-    assert_eq!((status, &dry_run["passed"]), (200, &json!(true)), "{dry_run}");
-    assert_eq!(dry_run["expected_change"]["value_after"], "restarted");
-    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0, "a dry run changes nothing");
+        "parameters": parameters,
+    })
+}
+
+/// Adds what a person approved after the dry run.
+fn order(plan: &mut Value, dry_run: &Value) {
     for (field, value) in [
         ("approval_id", json!("approval-1")), ("approver_id", json!(APPROVER)),
         ("executor_id", json!("thor-example")), ("rollback_tested", json!(false)),
@@ -621,6 +620,21 @@ async fn a_restart_replaces_the_old_replicas_once() {
     ] {
         plan[field] = value;
     }
+}
+
+/// A restart needs no tested undo, because nothing can undo it. It runs once, also when the caller asks
+/// again, and it is over when every replica is newer than the request.
+#[tokio::test]
+async fn a_restart_replaces_the_old_replicas_once() {
+    let lab = Lab::new().await;
+    *lab.azure.resource.lock().expect("resource") = replica("2026-12-28T00:00:00Z");
+    let asked = json!({"requested_at_s": 1_798_500_000});
+    let mut plan = restart_of(APP, &asked);
+    let (status, dry_run) = lab.call("dry-run", plan.clone()).await;
+    assert_eq!((status, &dry_run["passed"]), (200, &json!(true)), "{dry_run}");
+    assert_eq!(dry_run["expected_change"]["value_after"], "restarted");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0, "a dry run changes nothing");
+    order(&mut plan, &dry_run);
     let (status, denied) = lab.call("execute", plan.clone()).await;
     assert_eq!((status, &denied["error"]), (403, &json!("approval_not_recorded")));
     lab.approve_as(&plan, json!({})).await;
@@ -632,6 +646,47 @@ async fn a_restart_replaces_the_old_replicas_once() {
     // Whoever restarts it first, a second request has nothing left to do.
     let (_, again) = lab.call("dry-run", plan).await;
     assert_eq!(again["expected_change"]["would_change"], false);
+}
+
+/// A machine looks the same before and after its restart, so the end comes from Azure's own result.
+#[tokio::test]
+async fn a_machine_is_restarted_once_and_done_when_azure_says_so() {
+    for (result, wanted) in [("Succeeded", 200), ("Failed", 202)] {
+        let lab = Lab::new().await;
+        let running = json!({"statuses": [{"code": "PowerState/running"}]});
+        *lab.azure.resource.lock().expect("resource") = running;
+        let mut plan = restart_of(VM, &json!({"requested_at_s": 1_798_500_000}));
+        let (status, dry_run) = lab.call("dry-run", plan.clone()).await;
+        assert_eq!((status, &dry_run["expected_change"]["value_after"]), (200, &json!("restarted")), "{dry_run}");
+        order(&mut plan, &dry_run);
+        lab.approve_as(&plan, json!({})).await;
+        *lab.azure.work.lock().expect("work") = Some(json!({"status": "InProgress"}));
+        for _ in 0..2 {
+            assert_eq!(lab.call("execute", plan.clone()).await.0, 202, "Azure still works on it");
+        }
+        *lab.azure.work.lock().expect("work") = Some(json!({"status": result}));
+        let (status, done) = lab.call("execute", plan.clone()).await;
+        assert_eq!((status, done["provider_effect_applied"] == true), (wanted, wanted == 200), "{done}");
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1, "{result}: never sent twice");
+    }
+}
+
+#[tokio::test]
+async fn a_web_app_restarts_at_once_and_only_while_it_runs() {
+    let lab = Lab::new().await;
+    let mut plan = restart_of(WEB_APP, &json!({"requested_at_s": 1_798_500_000}));
+    *lab.azure.resource.lock().expect("resource") = json!({"properties": {"state": "Stopped"}});
+    let (_, refused) = lab.call("dry-run", plan.clone()).await;
+    assert!(refused.to_string().contains("only_something_that_runs_can_restart"), "{refused}");
+    *lab.azure.resource.lock().expect("resource") = json!({"properties": {"state": "Running"}});
+    let (_, dry_run) = lab.call("dry-run", plan.clone()).await;
+    order(&mut plan, &dry_run);
+    lab.approve_as(&plan, json!({})).await;
+    for _ in 0..2 {
+        let (status, done) = lab.call("execute", plan.clone()).await;
+        assert_eq!((status, &done["provider_effect_applied"]), (200, &json!(true)), "{done}");
+        assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 1);
+    }
 }
 
 #[tokio::test]

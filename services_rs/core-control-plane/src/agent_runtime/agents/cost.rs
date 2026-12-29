@@ -46,7 +46,7 @@ pub(super) async fn preview(
     if matches!(change, Change::Task { .. }) {
         return Ok(json!({"runs": change.subject()}));
     }
-    if matches!(change, Change::Restart { .. }) {
+    if matches!(change, Change::Restart { .. } | Change::Reboot { .. }) {
         return Ok(json!({"restarts": change.subject()}));
     }
     let (row, location) = inventory_row(tx, resource).await?.unwrap_or_default();

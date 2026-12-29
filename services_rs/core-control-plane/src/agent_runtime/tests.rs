@@ -1768,7 +1768,7 @@ agent_tests! {
         lab.settle().await;
         let controls = lab.runtime.controls().await.expect("controls");
         assert_eq!(controls["kill_switch"]["stopped"], false);
-        assert_eq!(controls["actions"].as_array().map(Vec::len), Some(8));
+        assert_eq!(controls["actions"].as_array().map(Vec::len), Some(9));
         let draft = &controls["drafts"][0];
         assert_eq!((&draft["rule_id"], &draft["evidence"]),
             (&json!("signal.security.defender_threat"), &json!(5)));

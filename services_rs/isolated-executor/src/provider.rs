@@ -24,6 +24,7 @@ const VM_API: &str = "2024-07-01";
 const POSTGRES_API: &str = "2024-08-01";
 const NETWORK_API: &str = "2024-05-01";
 const APP_API: &str = "2024-03-01";
+const WEB_API: &str = "2023-12-01";
 const CALL_TIMEOUT: Duration = Duration::from_secs(6);
 const MAX_REPORT_CHARS: usize = 2000;
 const MAX_REASON_CHARS: usize = 300;
@@ -314,7 +315,12 @@ impl Azure {
                 }
                 Seen::new(restarted(&started, *since), all_run)
             }
-            Change::Power { .. } => {
+            Change::Reboot { machine: false } => {
+                let answer = self.get(&format!("{scope}?api-version={WEB_API}")).await?;
+                let state = answer.pointer("/properties/state").and_then(Value::as_str);
+                Seen::new(json!(state.map(str::to_ascii_lowercase)), true)
+            }
+            Change::Power { .. } | Change::Reboot { machine: true } => {
                 let path = format!("{scope}/instanceView?api-version={VM_API}");
                 let answer = self.get(&path).await?;
                 let state = answer["statuses"].as_array().into_iter().flatten().find_map(|status| {
@@ -416,6 +422,10 @@ impl Azure {
                     self.call(Method::POST, &path, &Value::Null).await?;
                 }
                 return Ok(None);
+            }
+            Change::Reboot { machine } => {
+                let api = if *machine { VM_API } else { WEB_API };
+                (Method::POST, format!("{scope}/restart?api-version={api}"), Value::Null)
             }
             Change::Power { .. } => {
                 let verb = if value == "running" { "start" } else { "deallocate" };

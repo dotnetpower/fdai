@@ -11,7 +11,7 @@
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
-use fdai_agents::change::{self, Change, APPROVAL_LASTS_S, EXECUTABLE_ACTIONS};
+use fdai_agents::change::{self, Change, APPROVAL_LASTS_S, EXECUTABLE_ACTIONS, RESTARTED};
 use fdai_agents::judge::can_roll_back;
 use fdai_agents::python_task::{self, PythonTask};
 use fdai_agents::safeguard::{
@@ -782,6 +782,34 @@ async fn last_request(state: &IsolatedExecutorState, record: &mut Value) -> Last
     }
 }
 
+/// What a machine or an app shows after the restart that was asked for. It looks the same as before, so
+/// the answer comes from what Azure says about this one request. Without such an answer, the restart
+/// is never taken for done, and the time box ends it.
+async fn restart_seen(state: &IsolatedExecutorState, record: &mut Value, mut seen: Seen) -> Seen {
+    let runs = seen.value == record["value_before"];
+    let ended = record["accepted"] == true
+        && match record["work"].as_str() {
+            None => true,
+            Some(path) => match state.azure.work(path).await {
+                Ok(Work::Ended) => true,
+                Ok(Work::Failed(reason)) => {
+                    record["provider_error"] = json!(reason);
+                    false
+                }
+                Err(ProviderError::Refused(code)) => {
+                    record["provider_error"] = json!(format!("result_not_readable:{code}"));
+                    false
+                }
+                Ok(Work::Running) | Err(ProviderError::Unknown(_)) => false,
+            },
+        };
+    seen.settled = runs && ended;
+    if seen.settled {
+        seen.value = json!(RESTARTED);
+    }
+    seen
+}
+
 /// Calls the provider and records what happened. Safe to repeat until it returns an answer.
 async fn dispatch(
     state: &IsolatedExecutorState,
@@ -821,7 +849,13 @@ async fn dispatch(
         match write(state, &scope, &change, &record["value_after"], &seen.value).await {
             Err(error) => return provider_error(state, record, error).await,
             Ok(Err(reason)) => return refuse(state, record, &reason).await,
-            Ok(Ok(work)) => sent(state, &mut record, work).await?,
+            Ok(Ok(work)) => {
+                if let Change::Reboot { machine } = &change {
+                    // Azure restarts a web app at once, and names the work for a machine.
+                    record["accepted"] = json!(!machine || work.is_some());
+                }
+                sent(state, &mut record, work).await?;
+            }
         }
         seen = match state.azure.read(&scope, &change).await {
             Ok(seen) => seen,
@@ -854,6 +888,9 @@ async fn dispatch(
         } else if !untouched && change.changes_at_once() {
             return keep(state, record).await;
         }
+    }
+    if matches!(change, Change::Reboot { .. }) && !record["dispatched_at_s"].is_null() {
+        seen = restart_seen(state, &mut record, seen).await;
     }
     let had_errors = record["provider_errors"].as_u64().unwrap_or(0) > 0;
     record["provider_errors"] = json!(0);

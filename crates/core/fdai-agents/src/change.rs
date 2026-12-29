@@ -32,11 +32,14 @@ const COSMOS: &str = "microsoft.documentdb/databaseaccounts";
 const REGISTRY: &str = "microsoft.containerregistry/registries";
 const NSG: &str = "microsoft.network/networksecuritygroups";
 const CONTAINER_APP: &str = "microsoft.app/containerapps";
+const WEB_APP: &str = "microsoft.web/sites";
 
 const RESTART: &str = "ops.restart-service";
 /// When the person asked for the restart, in Unix seconds. Agents fill it in, never the person.
 const REQUESTED_AT: &str = "requested_at_s";
-const RESTARTED: &str = "restarted";
+/// What a machine or an app shows after its restart.
+pub const RESTARTED: &str = "restarted";
+const RUNNING: &str = "running";
 
 const BLOBS: &str = "/blobServices/default";
 const TLS_ONLY: &str = "/configurations/require_secure_transport";
@@ -81,6 +84,9 @@ pub enum Change {
     Replicas { step: i64 },
     /// Replaces every running replica of a container app that is older than the request.
     Restart { since: i64 },
+    /// Restarts a virtual machine or a web app. The resource looks the same before and after, so only
+    /// Azure's answer to this one request tells that it happened.
+    Reboot { machine: bool },
     Power { on: bool },
     /// Moves the primary of a zone-redundant PostgreSQL server to its standby.
     Failover,
@@ -214,6 +220,11 @@ pub fn plan(action: &str, resource: &str, parameters: &Value) -> Result<Option<C
             let since = parameters[REQUESTED_AT].as_i64().filter(|at| *at > 0);
             Change::Restart { since: since.ok_or("requested_at_missing_or_invalid")? }
         }
+        // Only a request of a person carries a time, so no rule restarts a machine or an app.
+        (RESTART, VM | WEB_APP) => {
+            parameters[REQUESTED_AT].as_i64().ok_or("requested_at_missing_or_invalid")?;
+            Change::Reboot { machine: kind == VM }
+        }
         ("ops.scale-out", CONTAINER_APP) => Change::Replicas { step: 1 },
         ("ops.scale-in", CONTAINER_APP) => Change::Replicas { step: -1 },
         ("ops.scale-out", _) => return Ok(capacity(&kind, 1)),
@@ -271,6 +282,8 @@ const RULE_TYPES: &[(&str, &str)] = &[
     ("container-registry", REGISTRY),
     ("network.nsg", NSG),
     ("compute.container-app", CONTAINER_APP),
+    ("compute.web-app", WEB_APP),
+    ("compute.function", WEB_APP),
 ];
 
 /// Whether the executor can carry out what a rule proposes for its resource type. When it cannot,
@@ -429,6 +442,8 @@ impl Change {
             }
             Self::Restart { .. } if current.is_null() => return Err("no_replica_is_running"),
             Self::Restart { .. } => (current != RESTARTED).then(|| json!(RESTARTED)),
+            Self::Reboot { .. } if current != RUNNING => return Err("only_something_that_runs_can_restart"),
+            Self::Reboot { .. } => Some(json!(RESTARTED)),
             Self::Power { on: true } => (current != "running").then(|| json!("running")),
             Self::Power { on: false } => (current != "deallocated").then(|| json!("deallocated")),
             Self::Failover => {
@@ -467,13 +482,13 @@ impl Change {
     /// Whether a second request could do harm after the first one was accepted.
     #[must_use]
     pub fn must_not_repeat(&self) -> bool {
-        matches!(self, Self::Failover | Self::Task { .. } | Self::Restart { .. })
+        matches!(self, Self::Failover) || self.is_forward_only()
     }
 
     /// Whether nothing can bring the state before the change back.
     #[must_use]
     pub fn is_forward_only(&self) -> bool {
-        matches!(self, Self::Task { .. } | Self::Restart { .. })
+        matches!(self, Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. })
     }
 
     /// Whether another identity can see the result in the inventory.
@@ -492,7 +507,7 @@ impl Change {
     /// Another value then comes from somebody else.
     #[must_use]
     pub fn changes_at_once(&self) -> bool {
-        !matches!(self, Self::Power { .. } | Self::Failover | Self::Task { .. } | Self::Restart { .. })
+        !matches!(self, Self::Power { .. } | Self::Failover) && !self.is_forward_only()
     }
 
     /// Whether the resource shows exactly this value.
@@ -524,7 +539,7 @@ impl Change {
             }
             Self::Power { on } => String::from(if *on { "power-on" } else { "power-off" }),
             Self::Failover => String::from("failover"),
-            Self::Task { .. } | Self::Restart { .. } => return None,
+            Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } => return None,
         };
         Some(format!("{}|{what}", azure_type(resource)))
     }
@@ -550,6 +565,7 @@ impl Change {
             Self::Capacity { .. } => String::from("instance count"),
             Self::Replicas { .. } => String::from("replica count"),
             Self::Restart { .. } => String::from("running replicas"),
+            Self::Reboot { machine } => String::from(if *machine { "virtual machine" } else { "web app" }),
             Self::Power { .. } => String::from("power state"),
             Self::Failover => String::from("zones"),
             Self::Task { artifact, .. } => {
@@ -589,7 +605,7 @@ impl Change {
                 Some(json!(code.trim_start_matches("PowerState/")))
             }
             Self::Failover => zones(raw),
-            Self::Task { .. } | Self::Restart { .. } => None,
+            Self::Task { .. } | Self::Restart { .. } | Self::Reboot { .. } => None,
         }
     }
 
@@ -694,7 +710,7 @@ mod tests {
     fn a_person_can_ask_only_for_what_the_executor_can_do() {
         let at = |kind: &str| format!("scope-1/resource-group/rg/providers/{kind}/one");
         let vm = at("microsoft.compute/virtualmachines");
-        assert_eq!(requestable(&vm), ["remediate.assign-identity", "ops.start-vm", "ops.deallocate-vm"]);
+        assert_eq!(requestable(&vm), ["remediate.assign-identity", "ops.start-vm", "ops.deallocate-vm", RESTART]);
         let scale_set = at("microsoft.compute/virtualmachinescalesets");
         assert_eq!(requestable(&scale_set), ["ops.scale-out", "ops.scale-in"]);
         let app = at(CONTAINER_APP);
@@ -934,6 +950,19 @@ mod tests {
         assert_eq!(restart.goal(&restarted(&[], 100)), Err("no_replica_is_running"));
         assert!(restart.must_not_repeat() && restart.undo_kind("x").is_none() && !restart.leaves_a_trace());
         assert_eq!(dated("ops.scale-out", &Value::Null, 100), Value::Null);
+    }
+
+    #[test]
+    fn a_machine_and_a_web_app_restart_only_while_they_run_and_only_for_a_person() {
+        for kind in [VM, WEB_APP] {
+            assert!(plan(RESTART, &path(kind), &json!({})).is_err(), "a rule gives no time");
+            let restart = planned(RESTART, kind, dated(RESTART, &Value::Null, 100));
+            assert_eq!(restart.goal(&json!("running")), Ok(Some(json!(RESTARTED))));
+            for off in [json!("deallocated"), json!("Stopped"), Value::Null] {
+                assert!(restart.goal(&off).is_err(), "{off}");
+            }
+            assert!(restart.must_not_repeat() && restart.undo_kind("x").is_none() && !restart.leaves_a_trace());
+        }
     }
 
     #[test]
