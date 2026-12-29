@@ -508,6 +508,7 @@ async fn observe(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Re
         };
         let (id, credential, version, digest) = (quote(id), quote(&credential), quote(version), quote(digest));
         let (tenant, subscription) = (uuid_sql(target.tenant_id), uuid_sql(target.subscription_id));
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every text is a quoted literal and the time is a number
         let result = record(query(cfg, &format!(
             "WITH registered AS (
                  SELECT installation_id FROM fdai_release_installation_serials

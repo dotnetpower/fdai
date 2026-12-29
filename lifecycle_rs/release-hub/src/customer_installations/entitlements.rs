@@ -85,6 +85,7 @@ async fn register(State(st): State<Arc<ReleaseHubState>>, request: Request) -> R
         let installation = quote(&recipient.installation_binding);
         let deployment = quote(&recipient.deployment_binding);
         let (fingerprint, public) = (quote(&recipient.fingerprint), quote(&recipient.public_key));
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every value is a quoted literal
         let result = record(query(cfg, &format!(
             "WITH registered AS (
                 SELECT installation_id FROM fdai_release_installation_serials
@@ -196,6 +197,7 @@ async fn stage(
         let (fingerprint, digest) = (quote(&fingerprint), quote(&digest));
         let expected = expected.map_or_else(|| String::from("NULL::text"), quote);
         let carrier = quote(&body.carrier);
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every value is a quoted literal
         query(cfg, &format!(
             "WITH eligible AS (
                 SELECT i.installation_id FROM fdai_release_entitlement_recipients r
