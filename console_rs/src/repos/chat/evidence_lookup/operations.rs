@@ -333,6 +333,7 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         .filter(|n| n.chars().count() >= 8)
         .map(|n| format!(" OR starts_with(lower(correlation_id), lower({}))", pg_quote_literal(n)))
         .collect();
+    // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=values are parsed numbers and quoted literals
     let exact = format!(
         "(seq IN ({}) OR lower(correlation_id) IN ({list}) OR lower(entry->>'correlation_id') IN ({list}){cut})",
         lookup.names.iter().filter_map(|n| n.trim_start_matches('#').parse::<i64>().ok()).chain([-1]).map(|n| n.to_string()).collect::<Vec<_>>().join(", "),
@@ -340,6 +341,7 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     );
     // fdai-ignore: fdai.rust.sql-format-string reason=values are numbers and quoted literals
     let is_exact = !lookup.names.is_empty()
+        // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=values are parsed numbers and quoted literals
         && db.query_single_readonly(&format!("SELECT EXISTS (SELECT 1 FROM audit_log WHERE {exact})")).await
             .is_ok_and(|r| r.rows.first().is_some_and(|row| cell_str(row, 0).starts_with('t')));
     // Rule evaluations and measurements run all day and are no acts.

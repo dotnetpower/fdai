@@ -64,6 +64,7 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
         let (names, note) = name_condition(db, lookup, &format!("state_kv a WHERE {condition}"), "a.value::text").await;
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
         let none = !lookup.kinds.is_empty()
+            // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
             && db.query_single_readonly(&format!("SELECT EXISTS (SELECT 1 FROM state_kv a WHERE {condition} AND {names})")).await
                 .is_ok_and(|r| r.rows.first().is_some_and(|row| cell_str(row, 0).starts_with('f')));
         if none {
@@ -79,13 +80,19 @@ pub(super) async fn alerts(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
     }
     // The open ones come first: they are what a person still has to look at.
     // fdai-ignore: fdai.rust.sql-format-string reason=every inserted value is a quoted literal or constant text
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
     let sqls = [
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
         format!("SELECT CASE WHEN {HANDLED} THEN 'closed' ELSE 'open' END || ', severity ' || COALESCE(NULLIF(a.value->>'severity', ''), 'not set'), count(*) \
                  FROM state_kv a WHERE {condition} GROUP BY 1 ORDER BY 2 DESC, 1"),
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
         format!("SELECT {KIND}, count(*) FILTER (WHERE NOT ({HANDLED})), count(*) FILTER (WHERE {HANDLED}) \
                  FROM state_kv a WHERE {condition} GROUP BY 1 ORDER BY 2 DESC, 3 DESC, 1"),
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
         format!("SELECT {ACTOR}, count(*) FROM state_kv a WHERE {condition} AND {ACTOR} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10"),
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
         format!("SELECT {GROUP}, count(*) FROM state_kv a WHERE {condition} AND {GROUP} IS NOT NULL GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 15"),
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=the condition holds only constant text and quoted literals
         format!("SELECT COALESCE(a.value->>'id', ''), {KIND}, COALESCE(a.value->>'severity', ''), COALESCE(a.value->>'state', 'open'), {TARGET}, \
                  COALESCE(a.value->>'first_detected_at', ''), COALESCE(a.value->>'detected_at', ''), COALESCE(a.value->>'occurrences', ''), \
                  COALESCE(a.value->>'observation', ''), COALESCE(a.value->>'disposition_reason', ''), count(*) OVER () \
