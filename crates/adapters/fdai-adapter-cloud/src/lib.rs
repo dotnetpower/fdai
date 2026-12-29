@@ -8,6 +8,7 @@ pub mod key_vault;
 pub mod image_input;
 pub mod llm_governor;
 pub mod model_compat;
+mod scopes;
 pub mod model_provisioning;
 pub mod model_routing_policy;
 mod uami_pool_auth;
@@ -454,6 +455,7 @@ impl KeylessAzureAdapter {
                 }
             }
         }
+        let resource = scopes::resource_of_scope(resource);
         let cache_key = (resource.trim_end_matches('/').to_string(), mode);
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
