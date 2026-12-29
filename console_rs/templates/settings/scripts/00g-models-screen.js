@@ -109,7 +109,8 @@
       const u = usage.get(cap.name);
       const state = modelState(cap);
       const tr = el("tr", "sl-selectable");
-      tr.setAttribute("data-sl-item-id", `model:${key}`);
+      // Several models can have one role, so a registered model has its own ID.
+      tr.setAttribute("data-sl-item-id", `model:${cap.deployment_id || key}`);
       tr.setAttribute("data-sl-item-aliases", [cap.name, cap.family].filter(Boolean).join("\n"));
       tr.tabIndex = 0;
       const tools = el("div", "toolbar-inline");
@@ -118,7 +119,7 @@
       // Only a model that writes text can answer in the chat.
       if (cap.tier === "T1" && key !== "t1.embedding") tools.append(button(t("채팅 답변에 사용", "Use for chat"), { "data-model-bind-t1": String(cap.deployment_name || family), ...write }));
       if (cap.tier === "T2") tools.append(button(t("분석에 사용", "Use for analysis"), { "data-model-bind-t2p": spec, ...write }), button(t("검증에 사용", "Use for checking"), { "data-model-bind-t2s": spec, ...write }));
-      if (cap.user_registered && cap.deployment_id) tools.append(button(t("삭제", "Delete"), { "data-model-del": String(cap.deployment_id), "data-action-surface": "modal", ...write }));
+      if (cap.user_registered && cap.deployment_id) tools.append(button(t("목록에서 빼기", "Remove"), { "data-model-del": String(cap.deployment_id), "data-action-surface": "modal", ...write }));
       const calls = u ? t(`${num(u.calls)}회`, `${num(u.calls)} calls`) : t("호출 없음", "No calls");
       tr.append(
         el("td", "cell-strong", family),
@@ -134,9 +135,46 @@
     return undefined;
   }
 
+  // The server says each reason in both languages.
+  const said = (item) => (item ? t(item.message_ko || item.message || "", item.message_en || item.message || item.message_ko || "") : "");
+
+  /** Names the chosen models that deep analysis does not use yet, and what helps. */
+  function unusedDeepModels(primary, secondary) {
+    const d = data("models");
+    const saved = d?.saved_preferences?.values || {};
+    const unused = d?.t2_model_policy?.unused_choices || {};
+    const rows = [["t2_primary", primary, t("분석 모델", "analysis model")], ["t2_secondary", secondary, t("검증 모델", "checking model")]]
+      .filter(([key, value]) => unused[key] && saved[key] === value);
+    if (!rows.length) return "";
+    const names = rows.map((row) => row[2]).join(t(", ", " and "));
+    const why = rows.map(([key]) => unused[key]);
+    const help = why.includes("not_registered") ? t("아래 '이미 만든 모델 등록'에서 그 모델을 등록하세요.", "Register the model under 'Register a model you already created'.")
+      : why.includes("call_form") ? t("Anthropic과 Google 모델은 아직 호출할 수 없습니다. 다른 공급사의 모델을 고르세요.", "Models of Anthropic and Google cannot be called yet. Choose another provider.")
+        : t("Azure에 설치된 콘솔에서만 적용됩니다.", "It applies only in a Console that runs in Azure.");
+    return t(`고른 ${names}은 아직 실제 분석에 쓰이지 않습니다. ${help}`, `The chosen ${names} is not used in analyses yet. ${help}`);
+  }
+
+  /** Says what stands in the way, with the command that an Azure administrator runs. No item hides it. */
+  function azureNote(id, item) {
+    const box = byId(id);
+    if (!box) return;
+    box.hidden = !said(item);
+    box.querySelector("p").textContent = said(item);
+    const command = item?.grant_command || "";
+    box.querySelector(".sl-azure-cmd").hidden = !command;
+    box.querySelector("code").textContent = command;
+    const copy = box.querySelector("button");
+    copy.textContent = t("복사", "Copy");
+    copy.setAttribute("aria-label", t("Azure 명령 복사", "Copy the Azure command"));
+    copy.setAttribute("data-copy-value", command);
+  }
+
   function draw() {
     drawFigures();
     drawCatalog();
+    // In Azure the console signs in with its own identity, so there is nothing to choose.
+    const deployed = data("models")?.deployed === true;
+    if (byId("slArmAuthField")) byId("slArmAuthField").hidden = deployed;
     const f = failed("models");
     P.notice("slModelsStatusBadge", f ? t("모델 설정을 불러오지 못했습니다. 지금은 바꿀 수 없습니다.", "The model settings could not be loaded. They cannot be changed now.") : "");
   }
@@ -185,7 +223,9 @@
 
   function describeModel(key) {
     const d = data("models");
-    const cap = (d?.capabilities || []).find((c) => String(c.name || c.family || "").toLowerCase() === key.toLowerCase());
+    const named = (value) => String(value || "").toLowerCase() === key.toLowerCase();
+    const caps = d?.capabilities || [];
+    const cap = caps.find((c) => named(c.deployment_id)) || caps.find((c) => named(c.name || c.family));
     if (!cap) return null;
     const name = String(cap.name || cap.family);
     const u = (d.llm_usage || []).find((x) => x.capability_id === cap.name);
@@ -207,7 +247,8 @@
         [t("요금 등급", "Pricing tier"), cap.sku],
         [t("종류", "Kind"), kind(cap.tier)],
         [t("모델 버전", "Model version"), cap.version],
-        [t("리전", "Region"), d.region],
+        [t("Azure AI 계정", "Azure AI account"), cap.account_name],
+        [t("리전", "Region"), cap.account_name ? "" : d.region],
         [t("입력 토큰", "Input tokens"), u ? num(u.prompt_tokens || 0) : "", noCall],
         [t("출력 토큰", "Output tokens"), u ? num(u.completion_tokens || 0) : "", noCall],
       ].filter((f) => f[1] || f[2]),
@@ -254,5 +295,6 @@
   }
 
   P.t1State = t1State;
+  Object.assign(P, { said, azureNote, unusedDeepModels, modelUse: useName });
   P.screen("settings-models", { sources: ["models", "t1"], draw, describe });
 })();

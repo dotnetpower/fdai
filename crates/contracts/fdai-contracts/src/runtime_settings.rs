@@ -254,7 +254,16 @@ pub fn menu_value(key: &str, pointer: &str) -> Option<serde_json::Value> {
         .cloned()
 }
 
-fn saved_value(name: &str) -> Option<String> {
+/// The value that the installation set, also when a settings screen saved another one. Only for a
+/// screen that offers the way back; a service reads [`var`].
+#[must_use]
+pub fn installed_value(name: &str) -> Option<String> {
+    std::env::var(name).ok().map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
+}
+
+/// The value that a settings screen saved, whether or not this process uses it.
+#[must_use]
+pub fn saved_value(name: &str) -> Option<String> {
     saved_values()
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
