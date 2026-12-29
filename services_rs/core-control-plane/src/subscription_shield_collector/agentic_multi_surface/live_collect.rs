@@ -8,6 +8,7 @@ use fdai_http_runtime::hyper::Method;
 use fdai_http_runtime::serde_json::{json, Value};
 use fdai_http_runtime::KeylessAzureAdapter;
 
+use super::identity_watch::{with_watch, IdentityWatch, LookBack, FIRST_LOOK_BACK_HOURS, WIDE_HOURS};
 use super::ddos_detector::{
     parse_azure_ddos_protection_logs, parse_l7_http_flood_aggregates,
     DDOS_PROTECTION_LOG_ANALYTICS_KQL, L7_HTTP_FLOOD_AGGREGATE_KQL,
@@ -102,7 +103,7 @@ use super::{
     AZURE_GRAPH_BASE_URL, AZURE_GRAPH_RESOURCE_SCOPE, AZURE_LOG_ANALYTICS_BASE_URL,
     AZURE_LOG_ANALYTICS_RESOURCE_SCOPE, DATAPLANE_PII_HARVEST_KQL,
     DEFENDER_XDR_AGENTIC_DETECTION_KQL, ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL,
-    ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, L7_WAF_AND_APP_HTTP_DETECTION_KQL,
+    ENTRA_LOOK_BACK_KQL, ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, L7_WAF_AND_APP_HTTP_DETECTION_KQL,
     MAX_GRAPH_SIGNIN_PAGES, MAX_MULTI_SURFACE_SIGNALS,
 };
 
@@ -287,6 +288,8 @@ async fn paginate_graph_collection(
     (ok, rows)
 }
 
+const MAX_IDENTITY_ROWS: usize = 8_192;
+
 /// Live read-only multi-surface telemetry collector supporting zero-config multi-workspace
 /// Log Analytics discovery (from ARG `microsoft.operationalinsights/workspaces`) plus Graph.
 pub async fn collect_multi_surface_telemetry_live_for_workspaces(
@@ -329,6 +332,10 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
     let mut signals = Vec::new();
     let mut live_payload = MultiSurfaceLivePayload::default();
     let mut extra_blind_spots: Vec<String> = Vec::new();
+    // A test against a local service must not share what this process remembers.
+    let mut own_watch = allow_loopback_test.then(IdentityWatch::default);
+    let mut look_backs: Vec<LookBack> = Vec::new();
+    let mut ca_policies: Option<Vec<Value>> = None;
     let mut resolved_workspaces: Vec<String> = workspace_ids
         .iter()
         .map(|s| s.trim().to_string())
@@ -414,7 +421,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
 
                     if !merged_signin_rows.is_empty() {
                         for row in &merged_signin_rows {
-                            if live_payload.entra_signins.len() < 4_096 {
+                            if live_payload.entra_signins.len() < MAX_IDENTITY_ROWS {
                                 live_payload.entra_signins.push(
                                     fdai_domain_core::subscription_security_shield::parse_entra_signin_record_from_json(
                                         row,
@@ -439,7 +446,7 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                     .await;
                     if !merged_audit_rows.is_empty() {
                         for row in &merged_audit_rows {
-                            if live_payload.m365_audits.len() < 4_096 {
+                            if live_payload.m365_audits.len() < MAX_IDENTITY_ROWS {
                                 let rec = fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(
                                     row,
                                     now_ms,
@@ -453,6 +460,39 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                             &json!({ "value": merged_audit_rows }),
                             now_ms,
                         ));
+                    }
+
+                    // 2b. After a start, and every half hour for events that came late.
+                    if let Some(hours) = with_watch(&mut own_watch, |w| w.wide_hours(now_ms)) {
+                        let from = format_rfc3339_from_unix_secs((now_ms / 1_000).saturating_sub(hours * 3_600));
+                        let signin_from = format_rfc3339_from_unix_secs((now_ms / 1_000).saturating_sub(WIDE_HOURS * 3_600));
+                        // Failures and other unusual sign-ins are few enough; ordinary ones come from the workspace.
+                        let (changes_ok, changes) = paginate_graph_collection(
+                            &graph_base,
+                            format!("{graph_base}/v1.0/auditLogs/directoryAudits?$top=999&$filter=activityDateTime%20ge%20{from}"),
+                            &graph_token,
+                            MAX_GRAPH_SIGNIN_PAGES,
+                        )
+                        .await;
+                        let (_, late) = paginate_graph_collection(
+                            &graph_base,
+                            format!("{graph_base}/v1.0/auditLogs/signIns?$top=999&$filter=createdDateTime%20ge%20{signin_from}"),
+                            &graph_token,
+                            MAX_GRAPH_SIGNIN_PAGES / 2,
+                        )
+                        .await;
+                        look_backs.push(LookBack {
+                            is_past: hours == FIRST_LOOK_BACK_HOURS,
+                            audits: changes.iter().map(|r| {
+                                fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(r, now_ms)
+                            }).collect(),
+                            signins: late.iter().map(|r| {
+                                fdai_domain_core::subscription_security_shield::parse_entra_signin_record_from_json(r, now_ms)
+                            }).collect(),
+                        });
+                        if changes_ok {
+                            with_watch(&mut own_watch, |w| w.looked_wide(now_ms));
+                        }
                     }
 
                     // 3. Identity Protection riskDetections (paginated!)
@@ -485,6 +525,9 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                         )
                         .await;
                         if ok {
+                            if wrapper_key == "conditionalAccessPolicies" {
+                                ca_policies = Some(rows.clone());
+                            }
                             if !rows.is_empty() {
                                 let wrapped = json!({ wrapper_key: rows });
                                 signals.extend(parse_entra_and_graph_agentic_logs(&wrapped, now_ms));
@@ -526,6 +569,22 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                         }
                     }
 
+                    // Which addresses the tenant trusts and which its policies block.
+                    if ca_policies.is_some() {
+                        let (ok, locations) = paginate_graph_collection(
+                            &graph_base,
+                            format!("{graph_base}/v1.0/identity/conditionalAccess/namedLocations?$top=200"),
+                            &graph_token,
+                            4,
+                        )
+                        .await;
+                        if ok {
+                            with_watch(&mut own_watch, |w| w.set_context(Some(&locations), ca_policies.as_deref()));
+                        } else {
+                            extra_blind_spots.push(String::from("entra_graph_named_locations:QueryFailed"));
+                        }
+                    }
+
                     // Honest epistemic status: do NOT mark Entra Graph `Observed` when BOTH core
                     // signIns and directoryAudits failed (e.g., 403 missing AuditLog.Read.All or 429).
                     if !v1_signin_ok {
@@ -563,8 +622,8 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                 Ok(la_token) => {
                     let kql_jobs: [(&str, &str, fn(&Value, i64) -> Vec<SecurityActivitySignal>, u8, bool); 13] = [
                         (L7_WAF_AND_APP_HTTP_DETECTION_KQL, "PT30M", parse_l7_web_and_waf_logs, 0, false),
-                        (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, "PT30M", parse_entra_and_graph_agentic_logs, 1, false),
-                        (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, "PT30M", parse_entra_and_graph_agentic_logs, 1, false),
+                        (ENTRA_AND_GRAPH_LOG_ANALYTICS_KQL, "P1D", parse_entra_and_graph_agentic_logs, 1, false),
+                        (ENTRA_SIGNIN_AGGREGATE_DETECTION_KQL, "P1D", parse_entra_and_graph_agentic_logs, 1, false),
                         (DEFENDER_XDR_AGENTIC_DETECTION_KQL, "PT30M", parse_defender_xdr_and_edr_alerts, 2, false),
                         (DATAPLANE_PII_HARVEST_KQL, "PT30M", extract_dataplane_pii_harvest_signals, 3, false),
                         (DDOS_PROTECTION_LOG_ANALYTICS_KQL, "PT30M", parse_azure_ddos_protection_logs, 4, false),
@@ -579,6 +638,28 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                     let mut collected_agent_deltas = Vec::new();
                     for ws_id in &resolved_workspaces {
                         let query_url = format!("{la_base}/v1/workspaces/{ws_id}/query");
+                        if with_watch(&mut own_watch, |w| w.needs_look_back(ws_id)) {
+                            let body = json!({ "query": ENTRA_LOOK_BACK_KQL, "timespan": "P7D" });
+                            let answer = crate::subscription_shield_collector::send_arm_json(
+                                Method::POST,
+                                &query_url,
+                                &la_token,
+                                Some(body),
+                            )
+                            .await;
+                            if let Ok(val) = answer {
+                                let mut look_back = LookBack { is_past: true, ..LookBack::default() };
+                                for row in super::time_and_decode::normalize_telemetry_rows(&val) {
+                                    if row.get("SourceTable").and_then(Value::as_str) == Some("AuditLogs") {
+                                        look_back.audits.push(fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(&row, now_ms));
+                                    } else {
+                                        look_back.signins.push(fdai_domain_core::subscription_security_shield::parse_entra_signin_record_from_json(&row, now_ms));
+                                    }
+                                }
+                                look_backs.push(look_back);
+                                with_watch(&mut own_watch, |w| w.looked_back(ws_id));
+                            }
+                        }
                         for (kql, timespan, parser, slot, is_agent_delta) in kql_jobs {
                             let body = json!({ "query": kql, "timespan": timespan });
                             let st = match crate::subscription_shield_collector::send_arm_json(
@@ -604,14 +685,14 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
                                                 .unwrap_or("")
                                                 .to_ascii_lowercase();
                                             if stbl == "auditlogs" || stbl == "officeactivity" {
-                                                if live_payload.m365_audits.len() < 4_096 {
+                                                if live_payload.m365_audits.len() < MAX_IDENTITY_ROWS {
                                                     let rec = fdai_domain_core::subscription_security_shield::parse_m365_audit_record_from_json(&row, now_ms);
                                                     if !rec.operation.trim().is_empty() {
                                                         live_payload.m365_audits.push(rec);
                                                     }
                                                 }
                                             } else if row.get("distinctFailedUsers").is_none()
-                                                && live_payload.entra_signins.len() < 4_096
+                                                && live_payload.entra_signins.len() < MAX_IDENTITY_ROWS
                                             {
                                                 live_payload.entra_signins.push(
                                                     fdai_domain_core::subscription_security_shield::parse_entra_signin_record_from_json(&row, now_ms),
@@ -744,6 +825,11 @@ pub async fn collect_multi_surface_telemetry_live_detailed(
         }
     }
 
+    with_watch(&mut own_watch, |w| {
+        w.complete(&mut signals, &look_backs, &live_payload.entra_signins, &live_payload.m365_audits, now_ms);
+    });
+    // The list is long only in a busy tenant; what matters most must survive the cut.
+    signals.sort_by(|a, b| b.anomaly_score_x100.cmp(&a.anomaly_score_x100));
     signals.truncate(MAX_MULTI_SURFACE_SIGNALS);
     let mut final_receipt = receipt.finalize(signals.len());
     for spot in extra_blind_spots {

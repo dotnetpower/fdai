@@ -19,7 +19,7 @@ use fdai_contracts::{canonical_digest_fnv1a64, canonical_kv_jcs_bytes};
 use fdai_domain_core::subscription_security_shield::{
     alert_state_delta_gate, correlate_multilayer_weak_signals, detect_silent_disappearance,
     evaluate_first_seen_novelty, is_off_hours_local, ActivityFiveTuple, InvariantViolationRecord,
-    SensorHeartbeatObservation, WeakSignalEvent, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
+    SensorHeartbeatObservation, WeakSignalEvent, ACCOUNT_ALERT_KEY_PREFIX, ROUTE_ATTACK_PATH_ALERT, SHADOW_AUTONOMY_MODE,
     TRUST_TIER_A2_OPERATIONAL_ALERT,
 };
 
@@ -536,6 +536,8 @@ pub(super) fn reconcile_resolved_incidents(
                 st.last_severity,
                 AttackPathSeverity::Critical | AttackPathSeverity::High
             ) && !still_active.contains(k.as_str())
+                // An account is not safe again because its log lines left the read window.
+                && !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX)
         })
         .map(|(k, st)| (k.clone(), st.last_severity))
         .collect();
@@ -573,8 +575,15 @@ pub(super) fn record_active_incident_states(
     actor_hint: &str,
     max_entries: usize,
 ) {
+    state_map.retain(|k, st| {
+        !k.starts_with(ACCOUNT_ALERT_KEY_PREFIX) || observed_at_ms.saturating_sub(st.last_emitted_at_ms) < 86_400_000
+    });
     for alert in notifications {
-        let is_active_key = alert.dedup_key.starts_with("inv:")
+        let on_account = alert.dedup_key.starts_with(ACCOUNT_ALERT_KEY_PREFIX);
+        // A lesser finding told together with a graver one of the same account counts as told.
+        let told_along = on_account && !state_map.contains_key(&alert.dedup_key);
+        let is_active_key = on_account
+            || alert.dedup_key.starts_with("inv:")
             || alert.title_en.contains("Active Attack Chain")
             || alert.title_en.contains("Canary");
         if !is_active_key {
@@ -586,7 +595,7 @@ pub(super) fn record_active_incident_states(
             AttackPathSeverity::Medium => 60,
             AttackPathSeverity::Low => 30,
         };
-        if alert.should_deliver_now {
+        if alert.should_deliver_now || told_along {
             if state_map.len() >= max_entries.max(1) && !state_map.contains_key(&alert.dedup_key) {
                 if let Some(oldest_k) = state_map
                     .iter()

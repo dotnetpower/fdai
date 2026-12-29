@@ -722,11 +722,16 @@ jobs:
 
   console-web:
     needs: ci-admission
-    name: Console web script tests & browser checks
+    name: Console web script tests & browser checks (${{ matrix.part }}/3)
     if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: >-
       ${{ vars.FDAI_CI_POOLS_ENABLED == 'true' && fromJSON('["self-hosted","Linux","X64","fdai-ci-general"]') || fromJSON('["ubuntu-24.04"]') }}
     timeout-minutes: 15
+    # The browser checks take about eight minutes one after another, longer than any other job.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -773,7 +778,7 @@ jobs:
           cache-dependency-path: console/package-lock.json
 
       - name: Run console web script tests
-        if: steps.scope.outputs.run == 'true'
+        if: steps.scope.outputs.run == 'true' && matrix.part == 1
         run: node --test console_rs/tests/*.test.cjs
 
       # A runner without a usable Chromium skips the browser checks with a visible warning,
@@ -794,10 +799,17 @@ jobs:
 
       - name: Run console web browser checks
         if: steps.scope.outputs.run == 'true' && steps.browser.outputs.ready == 'true'
+        env:
+          PART: ${{ matrix.part }}
+          PARTS: ${{ strategy.job-total }}
         run: |
           set -euo pipefail
           failed=0
+          index=0
+          # Every third file belongs to this part, so a new check always runs in exactly one of them.
           for check in console_rs/tests/*.check.cjs; do
+            index=$((index + 1))
+            [ $(((index - 1) % PARTS + 1)) -eq "$PART" ] || continue
             echo "::group::${check}"
             node "$check" || { echo "::error file=${check}::console web browser check failed"; failed=1; }
             echo "::endgroup::"

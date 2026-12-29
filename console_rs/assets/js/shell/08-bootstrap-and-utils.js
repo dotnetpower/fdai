@@ -51,6 +51,7 @@
         };
       }
     }
+    window.fdaiScreenText.keep();
     const trigger = document.getElementById("fdaiChatTrigger") || document.querySelector("[data-open-chat-context]");
     if (typeof closeDrawer === "function") closeDrawer({ viaUi: false });
     if (typeof closeFloatingDrawer === "function") closeFloatingDrawer(false);

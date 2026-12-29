@@ -5,6 +5,7 @@
 //! match in total and how many of them it lists, so an answer never presents a part as the whole.
 
 mod agent_log;
+mod alerts;
 mod estate;
 mod governance;
 mod graph;
@@ -293,7 +294,7 @@ pub(super) async fn name_condition(db: &DbHandle, lookup: &EvidenceLookup, from:
 }
 
 /// Lookups that restrict their records to `actor`. The others say that they don't.
-const READS_ACTOR: [&str; 4] = ["agent", "audit", "change", "deliberation"];
+const READS_ACTOR: [&str; 5] = ["agent", "alert", "audit", "change", "deliberation"];
 
 /// The complete lists a plan may choose from. They change slowly, so one minute of reuse is enough.
 pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog> {
@@ -319,6 +320,7 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
              AND metric_or_change_concept NOT LIKE 'domain\\_%' ORDER BY 1",
             "SELECT id FROM ontology_resource WHERE object_type = 'ActionType' \
              AND properties->>'category' IN ('ops', 'remediation') ORDER BY 1",
+            alerts::KINDS_SQL,
         ])
         .await
         .ok()?;
@@ -338,6 +340,7 @@ pub async fn evidence_plan_catalog(db: &DbHandle) -> Option<EvidencePlanCatalog>
             .into_iter()
             .filter(|action| fdai_agents::change::EXECUTABLE_ACTIONS.contains(&action.as_str()))
             .collect(),
+        alert_kinds: column(4).iter().map(|kind| alerts::labelled_kind(kind)).collect(),
     };
     *cache = Some((std::time::Instant::now(), catalog.clone()));
     Some(EvidencePlanCatalog { now_kst: now_kst(), ..catalog })
@@ -407,6 +410,7 @@ async fn run_one(db: &DbHandle, lookup: &EvidenceLookup) -> Option<LookupResult>
         "health" => history::health(db, lookup).await,
         "incident" => operations::incidents(db, lookup).await,
         "approval" => operations::approvals(db, lookup).await,
+        "alert" => alerts::alerts(db, lookup).await,
         "audit" => operations::audit(db, lookup).await,
         "deliberation" => operations::deliberations(db, lookup).await,
         "agent" => match agent_log::agent_of(lookup) {
@@ -501,7 +505,7 @@ mod tests {
             .await;
         let db = graph.db.clone();
         for (source, actor) in [("audit", ""), ("audit", "Thor"), ("change", ""), ("incident", ""), ("approval", ""),
-            ("finding", ""), ("deliberation", ""), ("log", ""), ("agent", "Thor")] {
+            ("finding", ""), ("deliberation", ""), ("log", ""), ("agent", "Thor"), ("alert", "")] {
             let month = EvidenceLookup {
                 source: source.to_string(),
                 actor: actor.to_string(),

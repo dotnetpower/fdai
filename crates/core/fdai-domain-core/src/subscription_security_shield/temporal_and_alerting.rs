@@ -436,11 +436,13 @@ pub(super) fn evaluate_temporal_signals(
 
     // Correlate config-tampering + exfiltration/abuse within correlation_window_ms -> AP-12 Active Attack Chain
     for tamper in &config_tamper_signals {
+        let on_account = super::is_account_signal(tamper);
         let correlated = exfil_or_abuse_signals.iter().find(|abuse| {
             let delta = (abuse.event_time_ms - tamper.event_time_ms).abs();
             delta <= snapshot.correlation_window_ms
                 && (abuse.actor_id == tamper.actor_id
                     || abuse.target_node_id == tamper.target_node_id)
+                && !(on_account && super::is_account_signal(abuse))
         });
         if let Some(abuse) = correlated {
             let target_name = nodes_by_id
@@ -482,7 +484,7 @@ pub(super) fn evaluate_temporal_signals(
                     ),
                 },
             ));
-        } else if tamper.anomaly_score_x100 >= 300 {
+        } else if !on_account && tamper.anomaly_score_x100 >= 300 {
             let target_name = nodes_by_id
                 .get(tamper.target_node_id.as_str())
                 .map_or(tamper.target_node_id.as_str(), |n| n.name.as_str());
@@ -518,6 +520,8 @@ pub(super) fn evaluate_temporal_signals(
             ));
         }
     }
+
+    super::account_alerts::findings(snapshot, out);
 }
 
 pub(super) fn compute_choke_points(
@@ -688,6 +692,7 @@ pub(super) fn build_notifications(
     nodes_by_id: &BTreeMap<&str, &SecurityNode>,
 ) -> Vec<SecurityAlertNotification> {
     let mut alerts = Vec::with_capacity(findings.len());
+    let mut told = std::collections::BTreeSet::new();
 
     for f in findings {
         let dedup_key = dedup_key_for(
@@ -699,6 +704,10 @@ pub(super) fn build_notifications(
         let target_rg = nodes_by_id
             .get(f.target_crown_jewel_id.as_str())
             .map_or("", |n| n.resource_group.as_str());
+        if super::account_alerts::is_finding(f) {
+            alerts.push(super::account_alerts::notification(snapshot, f, &mut told));
+            continue;
+        }
         let gate = alert_state_delta_gate(
             snapshot,
             &f.signature_id,

@@ -1245,6 +1245,8 @@ struct IpStats {
     cred_fail_count: usize,
     success_users: BTreeSet<String>,
     mfa_challenged_users: BTreeSet<String>,
+    /// Failures that came from a tool instead of a browser.
+    tool_fail_count: usize,
     ca_blocked_count: usize,
     last_ts_ms: i64,
 }
@@ -1459,6 +1461,9 @@ pub fn evaluate_entra_signin_records(
                 }
                 EntraSignInErrorClass::CredentialOrLockout => {
                     entry.cred_fail_count = entry.cred_fail_count.saturating_add(1);
+                    if super::entra_advanced_detectors::attack_ua_family(rec).is_some() {
+                        entry.tool_fail_count += 1;
+                    }
                     if !user_key.is_empty() {
                         entry.cred_failed_users.insert(user_key.clone());
                     }
@@ -1543,7 +1548,11 @@ pub fn evaluate_entra_signin_records(
             let is_nat_proxy = success_users >= NAT_PROXY_MIN_SUCCESS_USERS
                 && success_users >= failed_users.saturating_mul(NAT_PROXY_SUCCESS_TO_FAIL_RATIO)
                 && failed_users < 100;
-            if is_nat_proxy {
+            // A small office behind one address: people mistype in a browser and most of them get in.
+            let is_office = success_users * 2 >= failed_users
+                && failed_users < 100
+                && st.tool_fail_count * 2 < st.cred_fail_count;
+            if is_nat_proxy || is_office {
                 summary.nat_proxy_dampened_ips += 1;
                 continue;
             }

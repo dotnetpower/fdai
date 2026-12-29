@@ -66,6 +66,218 @@ pub(super) fn classify_signin_signal_category(
     }
 }
 
+/// Findings that need the days before, or the changes around a sign-in: plane, category, MITRE technique.
+/// `None` for a finding this screen already shows from the record itself.
+pub(super) fn classify_history_signal(signal_id: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    const KINDS: [(&'static str, &'static str, &'static str, &'static str); 18] = [
+        ("entra-identity-incident-", "entra_signin", "account_attack", "T1078.004"),
+        ("entra-account-cluster-", "entra_signin", "account_cluster", "T1078.004"),
+        ("entra-sensitive-token-", "entra_signin", "sensitive_token", "T1528"),
+        ("entra-blocked-address-success-", "entra_signin", "blocked_address_signin", "T1078.004"),
+        ("entra-attacker-ip-return-", "entra_signin", "attacker_address_return", "T1078.004"),
+        ("entra-sp-new-source-", "entra_signin", "sp_new_source", "T1528"),
+        ("entra-return-after-response-", "entra_signin", "return_after_response", "T1078.004"),
+        ("entra-admin-off-network-", "entra_audit", "admin_off_network", "T1078.004"),
+        ("entra-persistence-after-signin-", "entra_audit", "persistence_after_signin", "T1098"),
+        ("entra-compromised-dismissed-", "entra_audit", "early_risk_dismissal", "T1562.001"),
+        ("entra-contained-account-enabled-", "entra_audit", "contained_account_enabled", "T1098"),
+        ("entra-owner-then-secret-", "entra_audit", "owner_then_secret", "T1098.001"),
+        ("entra-domain-federation-", "entra_audit", "domain_federation_change", "T1484.002"),
+        ("entra-auth-policy-", "entra_audit", "auth_policy_change", "T1556"),
+        ("entra-mass-account-enable-", "entra_audit", "mass_account_enable", "T1098"),
+        ("entra-mfa-removal-burst-", "entra_audit", "mfa_removal_burst", "T1556.006"),
+        ("ual-ephemeral-secret-", "entra_audit", "short_lived_secret", "T1098.001"),
+        ("ual-temp-secret-name-", "entra_audit", "short_lived_secret", "T1098.001"),
+    ];
+    KINDS.iter().find(|(p, ..)| signal_id.starts_with(p)).map(|(_, plane, c, m)| (*plane, *c, *m))
+}
+
+/// The severity of a finding, on the same scale as the alerts of the Core service.
+pub(super) const fn severity_of_score(score: u32) -> &'static str {
+    if score >= 650 {
+        "critical"
+    } else if score >= 500 {
+        "high"
+    } else {
+        "medium"
+    }
+}
+
+/// Replaces accounts, addresses and names in a finding's text with their pseudonyms. The actor is replaced
+/// first, because the name of an application looks like any other word.
+pub(super) fn mask_identities(key: &hmac::Key, actor: &str, text: &str) -> String {
+    let actor = actor.trim();
+    let own_name = pseudonymize_with_key(key, "actor", actor);
+    // A name of one or two letters would hit parts of ordinary words.
+    let text = if actor.chars().count() < 3 || actor.contains('@') || actor.parse::<std::net::IpAddr>().is_ok() {
+        text.to_string()
+    } else {
+        text.replace(actor, &own_name)
+    };
+    let mask = |word: &str| {
+        if word == own_name {
+            own_name.clone()
+        } else if word.contains('@') {
+            pseudonymize_with_key(key, "actor", word)
+        } else if word.parse::<std::net::IpAddr>().is_ok() {
+            pseudonymize_with_key(key, "ip", word)
+        } else {
+            pseudonymize_app(key, word)
+        }
+    };
+    text.split('`')
+        .enumerate()
+        .map(|(i, part)| {
+            if i % 2 == 1 {
+                return mask(part);
+            }
+            part.split_inclusive(char::is_whitespace)
+                .map(|word| {
+                    let core = word.trim_matches(|c: char| !c.is_alphanumeric());
+                    if core.contains('@') || core.parse::<std::net::IpAddr>().is_ok() {
+                        word.replace(core, &mask(core))
+                    } else {
+                        word.to_string()
+                    }
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// Name (KO, EN) and usual severity of a finding of `classify_history_signal`, for the reports.
+#[must_use]
+pub fn history_category_name(category: &str) -> Option<(&'static str, &'static str, &'static str)> {
+    Some(match category {
+        "account_attack" => ("한 계정에서 이어진 공격", "Attack on one account", "critical"),
+        "account_cluster" => ("같은 도구로 여러 계정 로그인", "One tool signed in to many accounts", "high"),
+        "sensitive_token" => ("스크립트가 중요한 서비스 접근 권한을 받음", "Script got access to a sensitive service", "high"),
+        "blocked_address_signin" => ("막아야 할 주소에서 로그인 성공", "Sign-in from a blocked address", "critical"),
+        "attacker_address_return" => ("공격에 쓰인 주소에서 로그인", "Sign-in from an attacker's address", "critical"),
+        "sp_new_source" => ("앱이 처음 보는 주소에서 로그인", "App signed in from a new address", "high"),
+        "return_after_response" => ("대응 뒤 다시 로그인", "Sign-in after the response", "critical"),
+        "admin_off_network" => ("회사 네트워크 밖에서 관리 작업", "Admin change from outside the network", "high"),
+        "persistence_after_signin" => ("의심스러운 로그인 뒤 재접속 수단 추가", "Way back in after a suspicious sign-in", "critical"),
+        "early_risk_dismissal" => ("침해된 계정의 위험 표시 해제", "Risk of a compromised account dismissed", "high"),
+        "contained_account_enabled" => ("막은 계정을 다시 켬", "Blocked account switched on again", "critical"),
+        "owner_then_secret" => ("앱 소유자가 된 뒤 암호 추가", "New app owner added a secret", "high"),
+        "domain_federation_change" => ("도메인 로그인 방식 변경", "Domain federation change", "critical"),
+        "auth_policy_change" => ("조직 전체 로그인 정책 변경", "Tenant-wide sign-in policy change", "high"),
+        "mass_account_enable" => ("짧은 시간에 계정 여러 개 켬", "Many accounts switched on at once", "high"),
+        "mfa_removal_burst" => ("짧은 시간에 인증 수단 여러 개 삭제", "Many sign-in methods removed at once", "critical"),
+        "short_lived_secret" => ("잠깐 쓰고 지운 앱 암호", "Short-lived app secret", "critical"),
+        _ => return None,
+    })
+}
+
+/// Summary (KO, EN) and what to do (KO, EN) for the findings of `classify_history_signal`.
+pub(super) fn history_category_copy(category: &str) -> [&'static str; 4] {
+    match category {
+        "account_attack" => [
+            "한 계정에서 시작한 공격 단계가 이어졌습니다.",
+            "Several steps of one attack on an account followed each other.",
+            "이 계정의 세션을 끊고 암호를 바꾼 뒤, 단계에 나온 인증 수단, 앱 비밀값, 역할을 모두 되돌리세요.",
+            "End the sessions, change the password, and undo every sign-in method, app secret and role in the steps.",
+        ],
+        "account_cluster" => [
+            "같은 도구가 한 시간 안에 여러 계정으로 MFA 없이 로그인했습니다.",
+            "The same tool signed in to several accounts within an hour without MFA.",
+            "이 계정들의 세션을 모두 끊고 암호를 바꾸세요. 공격 목록에 같은 암호를 쓴 계정이 더 있는지 확인하세요.",
+            "End the sessions of all these accounts, change their passwords, and look for more accounts with the same password.",
+        ],
+        "sensitive_token" => [
+            "암호만으로 로그인한 스크립트가 중요한 서비스의 토큰을 받았습니다.",
+            "A script that signed in with only a password got a token for a sensitive service.",
+            "세션을 끊고, 그 서비스에서 최근에 읽거나 바꾼 데이터를 확인하세요.",
+            "End the sessions and check what was read or changed in that service.",
+        ],
+        "blocked_address_signin" => [
+            "정책이 막기로 한 주소에서 로그인에 성공했습니다.",
+            "A sign-in succeeded from an address the policies are meant to block.",
+            "세션을 끊고, 이 로그인을 막지 못한 정책의 예외와 대상을 확인하세요.",
+            "End the sessions and check the exclusions and scope of the policy that let it through.",
+        ],
+        "attacker_address_return" => [
+            "앞서 공격에 쓰인 주소에서 로그인했습니다.",
+            "A sign-in came from an address used in an earlier attack.",
+            "본인이 한 로그인인지 확인하고, 아니면 세션을 끊고 그 주소를 막으세요.",
+            "Ask whether the person signed in. If not, end the sessions and block the address.",
+        ],
+        "sp_new_source" => [
+            "앱이 처음 보는 주소와 비밀값으로 로그인했습니다.",
+            "An app signed in from a new address with a secret it had not used before.",
+            "아는 서버인지 확인하고, 모르면 비밀값을 지우고 앱이 한 일을 확인하세요.",
+            "Check that you know the server. If not, delete the secret and review what the app did.",
+        ],
+        "return_after_response" => [
+            "대응한 뒤에도 공격자 방식의 로그인이 다시 성공했습니다.",
+            "After the response, a sign-in in the attacker's way succeeded again.",
+            "남은 세션, 앱 비밀값, 인증 수단, 등록된 기기를 모두 확인하고 다시 끊으세요.",
+            "Check and remove remaining sessions, app secrets, sign-in methods and registered devices.",
+        ],
+        "admin_off_network" => [
+            "회사 네트워크 밖에서 중요한 관리 작업을 했습니다.",
+            "A sensitive administrative change was made from outside the company network.",
+            "담당자가 직접 한 작업인지 확인하세요.",
+            "Ask the administrator whether they made this change.",
+        ],
+        "persistence_after_signin" => [
+            "의심스러운 로그인 뒤에 다시 들어올 수단을 남겼습니다.",
+            "After a suspicious sign-in the account kept a way back in.",
+            "추가된 인증 수단, 앱 비밀값, 계정, 기기를 지우고 세션을 끊으세요.",
+            "Remove the added sign-in method, app secret, account or device, and end the sessions.",
+        ],
+        "early_risk_dismissal" => [
+            "침해로 확정된 계정의 위험 표시를 암호 재설정 없이 해제했습니다.",
+            "The risk of a compromised account was dismissed without a password reset.",
+            "암호를 바꾸고 세션을 끊은 뒤에만 위험 표시를 해제하세요.",
+            "Dismiss the risk only after the password was changed and the sessions were ended.",
+        ],
+        "contained_account_enabled" => [
+            "공격 흔적 때문에 막은 계정을 암호 재설정 없이 다시 켰습니다.",
+            "An account blocked after signs of an attack was switched on again without a new password.",
+            "누가 왜 켰는지 확인하고, 암호와 인증 수단을 새로 정하기 전에는 다시 막으세요.",
+            "Ask who switched it on and why. Block it again until the password and sign-in methods are new.",
+        ],
+        "owner_then_secret" => [
+            "앱의 소유자가 된 계정이 곧이어 그 앱에 비밀값을 추가했습니다.",
+            "An account became owner of an app and then added a secret to it.",
+            "승인받은 작업인지 확인하고, 아니면 비밀값과 소유자를 지우세요.",
+            "Check that this was approved. If not, remove the secret and the owner.",
+        ],
+        "domain_federation_change" => [
+            "도메인의 로그인 방식이 바뀌었습니다. 새 설정을 가진 사람은 누구로든 로그인할 수 있습니다.",
+            "How a domain signs in was changed. Whoever controls the new setting can sign in as anyone.",
+            "승인받은 작업인지 바로 확인하고, 아니면 원래 설정으로 되돌리세요.",
+            "Check at once that this was approved. If not, restore the earlier setting.",
+        ],
+        "auth_policy_change" => [
+            "조직 전체의 로그인 정책이 바뀌었습니다.",
+            "A tenant-wide sign-in policy was changed.",
+            "약한 인증 방법을 켜거나 보호를 끈 것이 아닌지 확인하세요.",
+            "Check that no weak method was switched on and no protection was switched off.",
+        ],
+        "mass_account_enable" => [
+            "짧은 시간에 계정을 여러 개 켰습니다.",
+            "Many accounts were switched on in a short time.",
+            "승인받은 작업인지 확인하고, 사용하지 않는 계정은 다시 막으세요.",
+            "Check that this was approved and block accounts that nobody uses.",
+        ],
+        "mfa_removal_burst" => [
+            "짧은 시간에 여러 사용자의 인증 수단을 지웠습니다.",
+            "The sign-in methods of many users were removed in a short time.",
+            "승인받은 작업인지 확인하고, 해당 사용자가 직접 다시 등록하게 하세요.",
+            "Check that this was approved and have the users register again themselves.",
+        ],
+        _ => [
+            "짧게 쓰고 지웠거나 임시 이름을 단 앱 비밀값이 있습니다.",
+            "An app secret was removed soon after it was added, or has a throwaway name.",
+            "그 사이에 앱이 로그인하고 한 일을 확인하세요.",
+            "Check what the app did while the secret was valid.",
+        ],
+    }
+}
+
 pub(super) fn signin_category_copy(category: &str, severity: &str) -> (String, String, String, String) {
     match category {
         "cross_tenant_ropc_bypass" => (
@@ -359,7 +571,7 @@ pub(super) fn classify_directory_audit_event(
             );
             (
                 "app_credential_change",
-                "critical",
+                "high",
                 "T1098.001",
                 String::from("애플리케이션 또는 서비스 주체에 신규 시크릿·인증서·페더레이션 자격 증명 또는 소유자가 추가되었습니다."),
                 String::from("A new secret, certificate, federated identity credential, or owner was added to an application or service principal."),
@@ -374,22 +586,18 @@ pub(super) fn classify_directory_audit_event(
             || low.contains("multitenantorg")
             || low.contains("multi-tenant organization")
             || low.contains("b2b direct")
-            || (low.contains("domain") && low.contains("federat"))
-        {
-            let is_domain_fed = low.contains("domain") && low.contains("federat");
+            {
             let is_xtenant = low.contains("cross-tenant")
                 || low.contains("crosstenant")
                 || low.contains("multitenantorg")
                 || low.contains("multi-tenant organization")
                 || low.contains("b2b direct");
-            let sev = if low.contains("delete") || is_domain_fed || is_xtenant {
+            let sev = if low.contains("delete") || is_xtenant {
                 "critical"
             } else {
                 "high"
             };
-            let mitre = if is_domain_fed {
-                "T1484.002"
-            } else if is_xtenant {
+            let mitre = if is_xtenant {
                 "T1199"
             } else {
                 "T1562.001"
@@ -398,9 +606,7 @@ pub(super) fn classify_directory_audit_event(
                 "ca_policy_change",
                 sev,
                 mitre,
-                if is_domain_fed {
-                    String::from("Entra ID 도메인 페더레이션 설정 변경(Golden SAML 위험)이 감지되었습니다.")
-                } else if is_xtenant {
+                if is_xtenant {
                     String::from("Entra ID 교차 테넌트(Cross-Tenant) 또는 MultiTenantOrg 설정 변경이 감지되었습니다.")
                 } else if low.contains("named location") {
                     String::from("조건부 액세스 신뢰 위치(Named Location) 변경이 감지되었습니다.")
@@ -409,9 +615,7 @@ pub(super) fn classify_directory_audit_event(
                 } else {
                     String::from("조건부 액세스(Conditional Access) 정책 변경이 감지되었습니다.")
                 },
-                if is_domain_fed {
-                    String::from("Entra ID domain federation settings modification (Golden SAML risk) was detected.")
-                } else if is_xtenant {
+                if is_xtenant {
                     String::from("Entra ID Cross-Tenant access or MultiTenantOrg configuration change was detected.")
                 } else if low.contains("named location") {
                     String::from("Conditional Access Named Location modification was detected.")
@@ -446,11 +650,9 @@ pub(super) fn classify_directory_audit_event(
             || low.contains("strongauthentication")
             || low.contains("reset user password")
         {
-            let sev = if low.contains("admin") || low.contains("delete") {
-                "high"
-            } else {
-                "medium"
-            };
+            // One change is daily work of a user or the help desk. Many of them, or one after a
+            // suspicious sign-in, are findings of their own.
+            let sev = "medium";
             (
                 "mfa_auth_method_change",
                 sev,
@@ -480,7 +682,7 @@ pub(super) fn classify_directory_audit_event(
         {
             (
                 "risk_dismissal",
-                "high",
+                "medium",
                 "T1562.001",
                 String::from("Identity Protection 위험 사용자 해제(DismissUser) 이벤트가 감지되었습니다."),
                 String::from("Identity Protection risky-user dismissal (DismissUser) event was detected."),

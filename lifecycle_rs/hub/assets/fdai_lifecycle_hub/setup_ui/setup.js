@@ -3029,7 +3029,7 @@
   };
   // The resource names that share one abbreviation.
   const TYPE_CODE_KEYS = {
-    subnet: ["subnet_aca", "subnet_pe", "subnet_aks"],
+    subnet: ["subnet_aca", "subnet_pe", "subnet_aks", "subnet_probe"],
     pe: ["pe_acr", "pe_key_vault", "pe_ai", "pe_file", "pe_postgres"],
     psc: ["pe_acr_psc", "pe_key_vault_psc", "pe_file_psc", "pe_postgres_psc"],
     dnslink: ["dns_link_acr", "dns_link_key_vault", "private_dns_link", "dns_link_postgres"],
@@ -3043,7 +3043,7 @@
     resource_group: 90, aks_node_rg: 90, acr: 50, storage_account: 24, storage_share: 63,
     key_vault: 24, pe_key_vault: 64, pe_key_vault_psc: 80, dns_link_key_vault: 80, ai_account: 56, pe_ai: 64,
     vnet: 64, pe_file: 64, pe_file_psc: 80, pe_acr: 64, pe_acr_psc: 80, pe_postgres: 64, pe_postgres_psc: 80,
-    subnet_aca: 80, subnet_pe: 80, subnet_aks: 80,
+    subnet_aca: 80, subnet_pe: 80, subnet_aks: 80, subnet_probe: 80,
     private_dns_link: 80, dns_link_acr: 80, dns_link_postgres: 80,
     log_analytics: 63, app_insights: 260, aca_env: 32, ca_console: 32, ca_operator: 32,
     uami_console: 128, uami_operator: 128, uami_core: 128, uami_agent: 128,
@@ -4178,7 +4178,7 @@
         return /^[a-z0-9][a-z0-9-]{1,54}[a-z0-9]$/.test(t);
       case "vnet": case "pe_file": case "pe_acr": case "pe_key_vault": case "pe_ai": case "pe_postgres":
         return t.length >= (key === "vnet" ? 1 : 2) && t.length <= 64 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,62}[A-Za-z0-9])?$/.test(t);
-      case "subnet_aca": case "subnet_pe": case "subnet_aks": case "pe_file_psc": case "pe_acr_psc": case "pe_key_vault_psc": case "pe_postgres_psc": case "private_dns_link": case "dns_link_acr": case "dns_link_key_vault": case "dns_link_postgres":
+      case "subnet_aca": case "subnet_pe": case "subnet_aks": case "subnet_probe": case "pe_file_psc": case "pe_acr_psc": case "pe_key_vault_psc": case "pe_postgres_psc": case "private_dns_link": case "dns_link_acr": case "dns_link_key_vault": case "dns_link_postgres":
         return t.length >= 1 && t.length <= 80 && /^[A-Za-z0-9]([A-Za-z0-9._-]{0,78}[A-Za-z0-9])?$/.test(t);
       case "uami_console": case "uami_core":
         return t.length >= 3 && t.length <= 128 && /^[A-Za-z0-9][A-Za-z0-9_-]{2,127}$/.test(t);
@@ -4343,6 +4343,7 @@
       }
     }
     if (isPrivate) {
+      out.push(row("subnet_probe", "subnet", "Microsoft.Network/virtualNetworks/subnets", "Outbound test subnet (temporary)", "아웃바운드 시험 서브넷 (임시)", "snet-fdai-probe", buildFor("subnet_probe", "subnet", "subnet", "probe", "pri", "", false)));
       out.push(row("pe_acr", "network", "Microsoft.Network/privateEndpoints", "ACR Private Endpoint", "ACR Private Endpoint", `pep-${acrRow.name}-acr`, buildFor("pe_acr", "default", "pe", "acr", "", "", false)));
       out.push(row("pe_acr_psc", "network", "Microsoft.Network/privateEndpoints/privateLinkServiceConnections", "ACR Private Service Connection", "ACR Private Service 연결", `psc-${acrRow.name}-acr`, buildFor("pe_acr_psc", "default", "psc", "acr", "", "", false)));
       out.push(row("dns_link_acr", "network", "Microsoft.Network/privateDnsZones/virtualNetworkLinks", "ACR Private DNS VNet Link", "ACR Private DNS VNet 링크", `link-${resolvedVnet}-acr`, buildFor("dns_link_acr", "default", "dnslink", "acr", "", "", false)));

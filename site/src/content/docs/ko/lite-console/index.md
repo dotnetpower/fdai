@@ -1,0 +1,1 @@
+../../../../../../docs/user-guide/lite-console/README-ko.md

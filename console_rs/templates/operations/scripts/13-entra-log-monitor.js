@@ -27,6 +27,25 @@
         risk_dismissal_burst: { change: true, name: ["사용자 위험 표시를 한꺼번에 해제", "Many user risks dismissed at once"], why: ["위험하다고 표시된 사용자를 짧은 시간에 여러 명 정상으로 바꾸었습니다.", "Many users flagged as risky were marked safe in a short time."] },
         mass_user_delete: { change: true, name: ["짧은 시간에 사용자 여러 명 삭제", "Many users deleted at once"], why: ["짧은 시간에 사용자가 여러 명 삭제되었습니다.", "Many users were deleted in a short time."] },
         mass_user_restore: { change: true, name: ["짧은 시간에 사용자 여러 명 복원", "Many users restored at once"], why: ["삭제된 사용자가 짧은 시간에 여러 명 복원되었습니다.", "Many deleted users were restored in a short time."] },
+        account_attack: { name: ["한 계정에서 이어진 공격", "Attack on one account"], why: ["한 계정에서 시작한 공격 단계가 이어졌습니다.", "Several steps of one attack on an account followed each other."], todo: ["이 계정의 세션을 끊고 암호를 바꾼 뒤, 단계에 나온 인증 수단, 앱 비밀값, 역할을 모두 되돌리세요.", "End the sessions, change the password, and undo every sign-in method, app secret and role in the steps."] },
+        account_cluster: { name: ["같은 도구로 여러 계정 로그인", "One tool signed in to many accounts"], why: ["같은 도구가 한 시간 안에 여러 계정으로 MFA 없이 로그인했습니다.", "The same tool signed in to several accounts within an hour without MFA."], todo: ["이 계정들의 세션을 모두 끊고 암호를 바꾸세요. 공격 목록에 같은 암호를 쓴 계정이 더 있는지 확인하세요.", "End the sessions of all these accounts, change their passwords, and look for more accounts with the same password."] },
+        sensitive_token: { name: ["스크립트가 중요한 서비스 접근 권한을 받음", "Script got access to a sensitive service"], why: ["암호만으로 로그인한 스크립트가 중요한 서비스의 토큰을 받았습니다.", "A script that signed in with only a password got a token for a sensitive service."], todo: ["세션을 끊고, 그 서비스에서 최근에 읽거나 바꾼 데이터를 확인하세요.", "End the sessions and check what was read or changed in that service."] },
+        blocked_address_signin: { name: ["막아야 할 주소에서 로그인 성공", "Sign-in from a blocked address"], why: ["정책이 막기로 한 주소에서 로그인에 성공했습니다.", "A sign-in succeeded from an address the policies are meant to block."], todo: ["세션을 끊고, 이 로그인을 막지 못한 정책의 예외와 대상을 확인하세요.", "End the sessions and check the exclusions and scope of the policy that let it through."] },
+        attacker_address_return: { name: ["공격에 쓰인 주소에서 로그인", "Sign-in from an attacker's address"], why: ["앞서 공격에 쓰인 주소에서 로그인했습니다.", "A sign-in came from an address used in an earlier attack."], todo: ["본인이 한 로그인인지 확인하고, 아니면 세션을 끊고 그 주소를 막으세요.", "Ask whether the person signed in. If not, end the sessions and block the address."] },
+        sp_new_source: { name: ["앱이 처음 보는 주소에서 로그인", "App signed in from a new address"], why: ["앱이 처음 보는 주소와 비밀값으로 로그인했습니다.", "An app signed in from a new address with a secret it had not used before."], todo: ["아는 서버인지 확인하고, 모르면 비밀값을 지우고 앱이 한 일을 확인하세요.", "Check that you know the server. If not, delete the secret and review what the app did."] },
+        return_after_response: { name: ["대응 뒤 다시 로그인", "Sign-in after the response"], why: ["대응한 뒤에도 공격자 방식의 로그인이 다시 성공했습니다.", "After the response, a sign-in in the attacker's way succeeded again."], todo: ["남은 세션, 앱 비밀값, 인증 수단, 등록된 기기를 모두 확인하고 다시 끊으세요.", "Check and remove remaining sessions, app secrets, sign-in methods and registered devices."] },
+        admin_off_network: { change: true, name: ["회사 네트워크 밖에서 관리 작업", "Admin change from outside the network"], why: ["회사 네트워크 밖에서 중요한 관리 작업을 했습니다.", "A sensitive administrative change was made from outside the company network."], todo: ["담당자가 직접 한 작업인지 확인하세요.", "Ask the administrator whether they made this change."] },
+        persistence_after_signin: { change: true, urgent: true, name: ["의심스러운 로그인 뒤 재접속 수단 추가", "Way back in after a suspicious sign-in"], why: ["의심스러운 로그인 뒤에 다시 들어올 수단을 남겼습니다.", "After a suspicious sign-in the account kept a way back in."], todo: ["추가된 인증 수단, 앱 비밀값, 계정, 기기를 지우고 세션을 끊으세요.", "Remove the added sign-in method, app secret, account or device, and end the sessions."] },
+        early_risk_dismissal: { change: true, urgent: true, name: ["침해된 계정의 위험 표시 해제", "Risk of a compromised account dismissed"], why: ["침해로 확정된 계정의 위험 표시를 암호 재설정 없이 해제했습니다.", "The risk of a compromised account was dismissed without a password reset."], todo: ["암호를 바꾸고 세션을 끊은 뒤에만 위험 표시를 해제하세요.", "Dismiss the risk only after the password was changed and the sessions were ended."] },
+        contained_account_enabled: { change: true, urgent: true, name: ["막은 계정을 다시 켬", "Blocked account switched on again"], why: ["공격 흔적 때문에 막은 계정을 암호 재설정 없이 다시 켰습니다.", "An account blocked after signs of an attack was switched on again without a new password."], todo: ["누가 왜 켰는지 확인하고, 암호와 인증 수단을 새로 정하기 전에는 다시 막으세요.", "Ask who switched it on and why. Block it again until the password and sign-in methods are new."] },
+        owner_then_secret: { change: true, urgent: true, name: ["앱 소유자가 된 뒤 암호 추가", "New app owner added a secret"], why: ["앱의 소유자가 된 계정이 곧이어 그 앱에 비밀값을 추가했습니다.", "An account became owner of an app and then added a secret to it."], todo: ["승인받은 작업인지 확인하고, 아니면 비밀값과 소유자를 지우세요.", "Check that this was approved. If not, remove the secret and the owner."] },
+        domain_federation_change: { change: true, urgent: true, name: ["도메인 로그인 방식 변경", "Domain federation change"], why: ["도메인의 로그인 방식이 바뀌었습니다. 새 설정을 가진 사람은 누구로든 로그인할 수 있습니다.", "How a domain signs in was changed. Whoever controls the new setting can sign in as anyone."], todo: ["승인받은 작업인지 바로 확인하고, 아니면 원래 설정으로 되돌리세요.", "Check at once that this was approved. If not, restore the earlier setting."] },
+        auth_policy_change: { change: true, name: ["조직 전체 로그인 정책 변경", "Tenant-wide sign-in policy change"], why: ["조직 전체의 로그인 정책이 바뀌었습니다.", "A tenant-wide sign-in policy was changed."], todo: ["약한 인증 방법을 켜거나 보호를 끈 것이 아닌지 확인하세요.", "Check that no weak method was switched on and no protection was switched off."] },
+        mass_account_enable: { change: true, name: ["짧은 시간에 계정 여러 개 켬", "Many accounts switched on at once"], why: ["짧은 시간에 계정을 여러 개 켰습니다.", "Many accounts were switched on in a short time."], todo: ["승인받은 작업인지 확인하고, 사용하지 않는 계정은 다시 막으세요.", "Check that this was approved and block accounts that nobody uses."] },
+        mfa_removal_burst: { change: true, urgent: true, name: ["짧은 시간에 인증 수단 여러 개 삭제", "Many sign-in methods removed at once"], why: ["짧은 시간에 여러 사용자의 인증 수단을 지웠습니다.", "The sign-in methods of many users were removed in a short time."], todo: ["승인받은 작업인지 확인하고, 해당 사용자가 직접 다시 등록하게 하세요.", "Check that this was approved and have the users register again themselves."] },
+        short_lived_secret: { change: true, urgent: true, name: ["잠깐 쓰고 지운 앱 암호", "Short-lived app secret"], why: ["짧게 쓰고 지웠거나 임시 이름을 단 앱 비밀값이 있습니다.", "An app secret was removed soon after it was added, or has a throwaway name."], todo: ["그 사이에 앱이 로그인하고 한 일을 확인하세요.", "Check what the app did while the secret was valid."] },
+        risk_dismissal: { change: true, name: ["사용자 위험 표시 해제", "User risk dismissed"], why: ["위험하다고 표시된 사용자를 정상으로 바꾸었습니다.", "A user flagged as risky was marked safe."] },
+        account_compromised_confirmed: { name: ["계정 침해 확정", "Account confirmed as compromised"], why: ["관리자나 보안 도구가 이 계정이 침해되었다고 표시했습니다.", "An administrator or a security tool marked this account as compromised."] },
         mfa_auth_method_change: { change: true, name: ["인증 수단 변경", "Sign-in method change"], why: ["MFA나 다른 인증 수단이 바뀌었습니다.", "MFA or another sign-in method was changed."] },
       };
       const EVENT_NAME = {
@@ -57,9 +76,9 @@
       const severityName = (s) => opsPair(OPS_SEVERITY_TEXT[s] || OPS_SEVERITY_TEXT.unknown);
       const unread = (d) => d.measurement_state === "not-measured";
 
-      /** A recorded change is something to confirm, not an alarm, so it does not get the red badge. */
+      /** A recorded change is something to confirm, not an alarm, so it does not get the red badge. A change that follows an attack does. */
       function verdict(sig) {
-        if (CATEGORY[sig.category]?.change || sig.unlisted) return { text: CATEGORY[sig.category]?.change ? tr("승인 확인", "Confirm approval") : tr("확인 필요", "To check"), tone: "human" };
+        if ((CATEGORY[sig.category]?.change && !CATEGORY[sig.category].urgent) || sig.unlisted) return { text: CATEGORY[sig.category]?.change ? tr("승인 확인", "Confirm approval") : tr("확인 필요", "To check"), tone: "human" };
         return { text: severityName(sig.severity), tone: { critical: "critical", high: "sre" }[sig.severity] || "neutral" };
       }
 
@@ -86,7 +105,7 @@
         const counts = data?.category_counts || {};
         const blind = !data || unread(data);
         const total = (change, only) => Object.entries(counts).reduce((n, [k, v]) => n + (Boolean(CATEGORY[k]?.change) === change && (!only || only.includes(k)) ? num(v) : 0), 0);
-        const admin = ["privileged_role_change", "ca_policy_change", "mfa_auth_method_change"];
+        const admin = ["privileged_role_change", "ca_policy_change", "mfa_auth_method_change", "admin_off_network", "persistence_after_signin", "early_risk_dismissal", "contained_account_enabled", "domain_federation_change", "auth_policy_change", "mass_account_enable", "mfa_removal_burst", "risk_dismissal", "risk_dismissal_burst"];
         const odd = total(false);
         const adminChanges = total(true, admin);
         const value = (v) => (state.failed ? undefined : !data ? "…" : blind ? undefined : v);

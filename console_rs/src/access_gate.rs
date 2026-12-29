@@ -89,7 +89,7 @@ fn is_always_public_path(path: &str) -> bool {
             | "/api/v4/auth/self"
             | "/api/v4/auth/access-requests/self"
             | "/favicon.ico"
-            | "/favicon.svg"
+            | "/apple-touch-icon.png"
             | "/fdai-console-shared.css"
             | "/fdai-console-i18n.js"
             | "/fdai-console-i18n-catalog.js"
