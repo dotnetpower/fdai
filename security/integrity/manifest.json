@@ -825,7 +825,7 @@
     "console_rs/tests/settings_setup_browser.check.cjs": "29755da806b1b4fe3a4dd29f4e2922b19fa386463e96e734fa93e0f81b1d18ee",
     "console_rs/tests/setup_view.test.cjs": "62ed1a05053c0483cf0b0a6a2398506173978fb0b50484fb5f72352bc1c7086c",
     "console_rs/tests/shared_parts.test.cjs": "73354d1eefb973f5a0e94d8268315d65954f1248dc1812f0e7be2cc579d3fc39",
-    "console_rs/tests/shared_parts_browser.check.cjs": "d6dce3301191b6ee9f39cf3c92583b286a1d8574de45388b1fa1f815456a79d3",
+    "console_rs/tests/shared_parts_browser.check.cjs": "784e7e8449aec5ba5467158a9b9a7a5cfcfa3a58fea051df5664a12cbd2a9a50",
     "console_rs/tests/subscription_shield_card.test.cjs": "64ba1fcc37b5ea03d511eb70e0ae6ff2583958e21d13b80b92e5b365d382505d",
     "console_rs/tests/support_case_opening_browser.check.cjs": "5fdf9870ab2a236cbf77374e06787fafc78801805cef97eb5ce145de7932720b",
     "console_rs/tests/support_case_opening_contract.test.cjs": "a4cce1d739b92502594dc93da66a354014225bf75995adb72f43ccbeebed7ebd",
@@ -1485,7 +1485,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
     "tools_rs/fdai-xtask/tests/integration.rs": "c30d8bf80b2c3a087110817a5d22ae8ef63b7e4548999440a1fa7da71ad4962a"
   },
-  "generated_at": "2026-12-29T00:40:04Z",
+  "generated_at": "2026-12-29T00:52:57Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
