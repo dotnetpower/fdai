@@ -87,6 +87,14 @@ const WARNING_KO: readonly (readonly [RegExp, string])[] = [
     /^self-hosted PostgreSQL '[^']+' has no Azure PITR; recorded pre-migration time /,
     "이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: ",
   ],
+  [
+    /^the sign-in app could not be changed, .* can run: /,
+    "로그인 앱을 바꿀 권한이 없어 빠진 로그인 주소를 추가하지 못했습니다. 업데이트에는 문제가 없지만, Console에서 로그를 켤 때 로그인이 안 될 수 있습니다. Entra 관리자가 Azure Cloud Shell에서 다음 명령을 한 번 실행하면 됩니다: ",
+  ],
+  [
+    /^the sign-in app could not be read, .* can run: /,
+    "로그인 앱을 읽을 권한이 없어 로그인 주소를 확인하지 못했습니다. Console에서 로그를 켤 때 로그인이 안 되면, Entra 관리자가 Azure Cloud Shell에서 다음 명령을 한 번 실행하면 됩니다: ",
+  ],
   [/^Observer Access: UPDATE REQUIRED/, "관찰용 읽기 권한을 새 버전에 맞게 추가합니다: "],
   ...(
     [

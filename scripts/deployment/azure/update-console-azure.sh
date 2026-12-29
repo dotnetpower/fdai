@@ -839,6 +839,7 @@ AUTH_CONFIG_NEEDS_REPAIR=0
 AUTH_CONFIG_JSON=""
 AUTH_DRIFT_REASONS=()
 AUTH_WARNINGS=()
+AUTH_APP_WARNING=""
 AUTH_OWNER_HANDOFF_CLI=""
 OPENAI_GRANTS=()
 OPENAI_WARNINGS=()
@@ -1444,6 +1445,24 @@ build_expected_console_redirects_json() {
   fi
 }
 
+# The sign-in settings that the Console needs in its Entra app. Existing addresses stay. The window that
+# turns on logs signs in by itself, so it needs its own single-page address. The filter has no single
+# quote, because the administrator command quotes it.
+# shellcheck disable=SC2016
+ENTRA_SIGN_IN_JQ='{
+  web: {
+    redirectUris: (((.web.redirectUris // []) + $add) | unique),
+    implicitGrantSettings: ((.web.implicitGrantSettings // {}) + {enableIdTokenIssuance: true})
+  },
+  spa: {redirectUris: (((.spa.redirectUris // []) + [$add[] | split("/.auth/")[0] + "/setup/logs"]) | unique)}
+}'
+
+# One line that an Entra administrator runs in Azure Cloud Shell. It reads the app first, so it is safe to repeat.
+entra_sign_in_admin_command() {
+  printf "az ad app show --id %s -o json | jq -c --argjson add '%s' '%s' > fdai-sign-in.json && az rest --method PATCH --uri \"%s/v1.0/applications(appId='%s')\" --headers Content-Type=application/json --body @fdai-sign-in.json" \
+    "$AUTH_APP_ID" "$(build_expected_console_redirects_json | jq -c .)" "$(tr -s '\n ' ' ' <<<"$ENTRA_SIGN_IN_JQ" | sed 's/ $//')" "$FDAI_GRAPH_ENDPOINT" "$AUTH_APP_ID"
+}
+
 inspect_auth_and_config_preflight() {
   echo "[update-console-azure] Running auth & configuration preflight..."
   if [[ "$RUNTIME" == "aca" ]]; then
@@ -1563,8 +1582,8 @@ inspect_auth_and_config_preflight() {
         fi
         exp_redirects="$(build_expected_console_redirects_json)"
         missing_redirects="$(jq -r --argjson exp "$exp_redirects" '
-          (.web.redirectUris // []) as $cur
-          | [$exp[] | select(($cur | index(.)) == null)] | join(", ")
+          ($exp - (.web.redirectUris // []))
+          + ([$exp[] | split("/.auth/")[0] + "/setup/logs"] - (.spa.redirectUris // [])) | join(", ")
         ' <<<"$app_json" 2>/dev/null || true)"
         if [[ -n "$missing_redirects" ]]; then
           AUTH_APP_NEEDS_PATCH=1
@@ -1586,6 +1605,8 @@ inspect_auth_and_config_preflight() {
             fi
           fi
         fi
+      elif [[ "$SKIP_AUTH_REPAIR" -eq 0 ]]; then
+        AUTH_APP_WARNING="the sign-in app could not be read, so its sign-in addresses were not checked. If turning on logs in the Console fails at the sign-in, an Entra administrator can run: $(entra_sign_in_admin_command)"
       fi
     fi
   elif [[ "$RUNTIME" == "aks" ]]; then
@@ -1966,8 +1987,9 @@ grant_openai_access() {
   done
 }
 
-print_openai_warnings() {
+print_access_warnings() {
   local msg
+  [[ -z "$AUTH_APP_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_APP_WARNING}" >&2
   [[ -z "$AI_MODEL_WARNING" ]] || echo "[update-console-azure] WARNING: ${AI_MODEL_WARNING}" >&2
   [[ "${#OPENAI_WARNINGS[@]}" -gt 0 ]] || return 0
   for msg in "${OPENAI_WARNINGS[@]}"; do
@@ -2378,7 +2400,7 @@ fi
 
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 && "${#OPENAI_GRANTS[@]}" -eq 0 ]]; then
   print_monitoring_warning
-  print_openai_warnings
+  print_access_warnings
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. No changes needed."
   if [[ "$DRY_RUN" -ne 1 ]]; then
     record_baseline
@@ -2392,6 +2414,7 @@ fi
 if [[ "$DRY_RUN" -eq 1 ]]; then
   update_stage ""
   print_monitoring_warning
+  [[ -z "$AUTH_APP_WARNING" ]] || echo "[update-console-azure] WARNING: ${AUTH_APP_WARNING}" >&2
   if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 1 ]]; then
     echo "[update-console-azure] DRY-RUN complete (images already current; auth repair required). No Azure resources were modified."
   elif [[ "$ALL_ALREADY_CURRENT" -eq 1 ]]; then
@@ -2423,7 +2446,7 @@ fdai_installation_report_remember update-console-azure "$SUB_ID" "$RG"
 grant_openai_access
 if [[ "$ALL_ALREADY_CURRENT" -eq 1 && "$AUTH_REPAIR_PENDING" -eq 0 && "$OBSERVER_ACCESS_PENDING" -eq 0 && "$MONITORING_PENDING" -eq 0 && "$MAIL_APP_PENDING" -eq 0 && "$MAIL_LOGIC_PENDING" -eq 0 && "$AI_MODEL_PENDING" -eq 0 && "$RESTORE_PENDING" -eq 0 ]]; then
   print_monitoring_warning
-  print_openai_warnings
+  print_access_warnings
   record_baseline
   print_final_state
   echo "[update-console-azure] All selected components are already running release '${RESOLVED_VERSION}'. Only Azure OpenAI access was processed."
@@ -3000,38 +3023,27 @@ repair_aca_auth_if_needed() {
   [[ -n "$con_app" && -n "$AUTH_APP_ID" ]] || return 0
   echo "[update-console-azure] Repairing Easy Auth / Entra ID login configuration for '${con_app}' (app=${AUTH_APP_ID})..."
 
-  # 1. Patch Entra app registration (enableIdTokenIssuance + missing callback redirectUris)
+  # 1. Add what is missing to the Entra app. The sign-in worked this way before the update too, so a
+  # missing right never fails the update: the warning gives the administrator the command.
   if [[ "$AUTH_APP_NEEDS_PATCH" -eq 1 && -n "$AUTH_OBJ_ID" ]]; then
-    local app_json exp_redirects patch_file patch_err="" patch_rc=0
-    app_json="$(az ad app show --id "$AUTH_APP_ID" -o json 2>/dev/null || echo '{}')"
-    exp_redirects="$(build_expected_console_redirects_json)"
+    local app_json patch_file patch_err="" patch_rc=1
     patch_file="$(mktemp /tmp/.fdai-update-entra-XXXXXX.json)"
     TEMP_FILES+=("$patch_file")
-    jq -cn --argjson app "$app_json" --argjson add "$exp_redirects" '
-      {
-        web: {
-          redirectUris: ((($app.web.redirectUris // []) + ($add // [])) | unique),
-          implicitGrantSettings: (($app.web.implicitGrantSettings // {}) + { enableIdTokenIssuance: true })
-        }
-      }' > "$patch_file"
-    set +e
-    patch_err="$(az rest --method PATCH --uri "${FDAI_GRAPH_ENDPOINT}/v1.0/applications/${AUTH_OBJ_ID}" \
-      --headers "Content-Type=application/json" --body "@${patch_file}" -o none 2>&1)"
-    patch_rc=$?
-    set -e
-    rm -f "$patch_file"
-    if [[ "$patch_rc" -ne 0 ]]; then
-      echo "ERROR: failed to patch Entra app '${AUTH_APP_ID}' (enableIdTokenIssuance / redirectUris): ${patch_err}" >&2
-      cat >&2 <<ENTRA_REPAIR_HANDOFF_EOF
---- FDAI_PRIVILEGED_HANDOFF_BEGIN (entra_app_admin) ---
-# Run as Entra Application Administrator or Cloud Application Administrator, then re-run update:
-az ad app update --id "${AUTH_APP_ID}" --enable-id-token-issuance true
-# Ensure redirect URI includes: https://${CONSOLE_FQDN}/.auth/login/aad/callback
---- FDAI_PRIVILEGED_HANDOFF_END ---
-ENTRA_REPAIR_HANDOFF_EOF
-      return 1
+    # A failed read must not become an empty list: the patch would then remove the existing addresses.
+    if app_json="$(az ad app show --id "$AUTH_APP_ID" -o json 2>/dev/null)" \
+      && jq -e '(.id // "") != ""' <<<"$app_json" >/dev/null 2>&1 \
+      && jq -c --argjson add "$(build_expected_console_redirects_json)" "$ENTRA_SIGN_IN_JQ" <<<"$app_json" > "$patch_file"; then
+      patch_rc=0
+      patch_err="$(az rest --method PATCH --uri "${FDAI_GRAPH_ENDPOINT}/v1.0/applications/${AUTH_OBJ_ID}" \
+        --headers "Content-Type=application/json" --body "@${patch_file}" -o none 2>&1)" || patch_rc=$?
     fi
-    echo "[update-console-azure] Patched Entra app ${AUTH_APP_ID} (enableIdTokenIssuance=true, redirectUris synced)."
+    rm -f "$patch_file"
+    if [[ "$patch_rc" -eq 0 ]]; then
+      echo "[update-console-azure] Patched Entra app ${AUTH_APP_ID} (enableIdTokenIssuance=true, redirectUris synced)."
+    else
+      [[ -z "$patch_err" ]] || printf '%s\n' "$patch_err" | tail -n 3 | cut -c1-400 >&2
+      AUTH_APP_WARNING="the sign-in app could not be changed, so its missing sign-in addresses were not added and turning on logs in the Console can fail at the sign-in. An Entra administrator can run: $(entra_sign_in_admin_command)"
+    fi
   fi
 
   # 2. Rotate corrupted/expired Easy Auth client secret (strictly separating stdout & stderr!)
@@ -3586,7 +3598,7 @@ update_stage ""
 
 echo ""
 print_monitoring_warning
-print_openai_warnings
+print_access_warnings
 print_key_vault_note
 echo "[update-console-azure] READY: updated ${RG} (${RUNTIME^^}) -> release ${RESOLVED_VERSION} (${IMPORT_COMPONENTS[*]})."
 if [[ -n "$CONSOLE_FQDN" ]]; then

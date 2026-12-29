@@ -767,8 +767,9 @@ that FDAI made.
 | Normal work | Owner in the Console | None |
 
 The administrator signs in to Microsoft in a separate window. The sign-in stays in that window, and
-FDAI records only who changed what. An installation made before this version has no redirect URI for
-that window. Add it as described above, or use the command that the window shows.
+FDAI records only who changed what. An older installation has no redirect URI for that window. On
+Container Apps, an update adds it and keeps the existing addresses. If the update isn't allowed to
+change the Entra app, it continues and shows a command for an Entra administrator.
 
 To start a stopped AKS cluster:
 

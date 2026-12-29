@@ -53,6 +53,8 @@ describe("update findings", () => {
     expect(warningText("self-hosted PostgreSQL 'ca-pg' has no Azure PITR; recorded pre-migration time 2026-01-02T03:04:05Z.", "ko"))
       .toBe("이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: 2026-01-02T03:04:05Z.");
     expect(warningText("slow", "ko")).toBe("slow");
+    expect(warningText("the sign-in app could not be changed, so x. An Entra administrator can run: az ad app show --id a", "ko"))
+      .toMatch(/^로그인 앱을 바꿀 권한이 없어.*다음 명령을 한 번 실행하면 됩니다: az ad app show --id a$/);
     expect(warningText("AI model missing (quota): region x has no free quota", "ko")).toMatch(/할당량을 늘리거나.*상세: region x/);
     expect(warningText("AI model missing (create_failed): why", "ko")).toContain("모델을 만들지 못했습니다. 상세: why");
     expect(warningText("the database 'ca-pg' has no automatic backup. Make one before the update: az containerapp exec -n ca-pg", "ko")).toBe(

@@ -227,6 +227,46 @@ jq -e '.web.redirectUris | index("https://console.example.invalid/.auth/login/aa
 # Ensure rotated secret value was never leaked to stdout
 ! grep -q "clean-rotated-secret-001" <<<"$live_auth_out"
 
+# --- Test 36b: an update of an older installation adds the sign-in address of the log window ---
+echo "[test] 36b. Missing log window address is added beside the existing ones, and a missing right never fails the update"
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+callback="https://console.example.invalid/.auth/login/aad/callback"
+run_spa() { # run_spa [update option...]
+  MOCK_EASY_AUTH=1 MOCK_ENTRA_SECRET="valid-entra-secret" FDAI_LIVE_PROBE_ATTEMPTS=1 \
+    bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --skip-migrations "$@" 2>&1
+}
+spa_out="$(MOCK_APP_SPA_JSON='[]' run_spa --dry-run)"
+grep -q "missing redirect URI(s): https://console.example.invalid/setup/logs$" <<<"$spa_out"
+rm -f "$STATE_DIR/last_app_patch.json"
+MOCK_APP_REDIRECTS_JSON="[\"https://other.example.invalid/x\",\"$callback\"]" MOCK_APP_SPA_JSON='["https://other.example.invalid/spa"]' run_spa --yes >/dev/null
+jq -e --arg cb "$callback" '.web.redirectUris == [$cb, "https://other.example.invalid/x"]
+  and .spa.redirectUris == ["https://console.example.invalid/setup/logs", "https://other.example.invalid/spa"]' "$STATE_DIR/last_app_patch.json" >/dev/null \
+  || { echo "FAIL: the log window address was not merged into the existing ones" >&2; exit 1; }
+
+write_aca_list \
+  "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" \
+  "custacr123.azurecr.io/fdai-operator-service:1.2.0" \
+  "custacr123.azurecr.io/fdai-console-v1:1.2.0"
+: > "$MOCK_LOG"
+spa_out="$(MOCK_APP_SPA_JSON='["https://other.example.invalid/spa"]' MOCK_APP_PATCH_DENIED=1 run_spa --yes)" \
+  || { echo "FAIL: a missing Entra right must not fail the update" >&2; exit 1; }
+grep -q "READY: updated" <<<"$spa_out"
+! grep -q "ROLLBACK" <<<"$spa_out"
+[[ "$(grep -c "WARNING: the sign-in app could not be changed" <<<"$spa_out")" -eq 1 ]]
+# The command of the warning is one line, and it keeps the existing addresses as well.
+admin_cmd="$(sed -n 's/.*WARNING: the sign-in app could not be changed.*can run: //p' <<<"$spa_out")"
+(cd "$TMPDIR_TEST" && MOCK_EASY_AUTH=1 MOCK_APP_SPA_JSON='["https://other.example.invalid/spa"]' bash -c "$admin_cmd")
+jq -e '.spa.redirectUris == ["https://console.example.invalid/setup/logs", "https://other.example.invalid/spa"]
+  and .web.implicitGrantSettings.enableIdTokenIssuance' "$TMPDIR_TEST/fdai-sign-in.json" >/dev/null \
+  || { echo "FAIL: the administrator command does not keep the existing addresses" >&2; exit 1; }
+grep -q "applications(appId=" <<<"$admin_cmd"
+
+spa_out="$(MOCK_APP_UNREADABLE=1 run_spa --dry-run)"
+grep -q "WARNING: the sign-in app could not be read" <<<"$spa_out"
+
 # --- Test 37: Already-current images + broken Easy Auth still repairs auth without re-importing/migrating ---
 echo "[test] 37. Already-current images with broken Easy Auth trigger auth-only repair and skip redundant import/migration"
 write_aca_list \

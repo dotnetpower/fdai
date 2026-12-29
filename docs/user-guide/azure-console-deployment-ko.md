@@ -2,8 +2,8 @@
 title: Azure에 FDAI 관리 콘솔 배포
 description: Pure-Rust FDAI 관리 콘솔의 5가지 Azure 호스팅 구성을 비교하고, Entra ID 및 Azure PostgreSQL 연동 배포 방법과 구독 환경 제약 대응법을 안내합니다.
 translation_of: azure-console-deployment.md
-translation_source_sha: e2af6afd1d32b42796f8a42be476494798310f20
-translation_revised: 2026-12-29
+translation_source_sha: 478e018c0d6ee2cc06d38186b1abbe866ae15b27
+translation_revised: 2026-12-30
 ---
 
 # Azure에 FDAI 관리 콘솔 배포
@@ -738,8 +738,9 @@ Console에서 **운영 규칙 > 필수 관제**를 엽니다. **먼저 설정할
 | 정상 작업 | Console 소유자 | 없음 |
 
 관리자는 별도 창에서 Microsoft에 로그인합니다. 로그인 정보는 그 창에만 있고, FDAI는 누가 무엇을
-바꿨는지만 기록합니다. 이 버전보다 먼저 만든 설치에는 그 창의 리디렉션 URI가 없습니다. 위 설명대로
-추가하거나 창에 나오는 명령을 사용합니다.
+바꿨는지만 기록합니다. 예전에 만든 설치에는 그 창의 리디렉션 URI가 없습니다. Container Apps에서는
+업데이트가 기존 주소를 그대로 두고 이 주소를 추가합니다. Entra 앱을 바꿀 권한이 없으면 업데이트는
+계속 진행하고 Entra 관리자가 실행할 명령을 보여 줍니다.
 
 중지된 AKS 클러스터를 시작하려면 다음 명령을 실행하세요.
 

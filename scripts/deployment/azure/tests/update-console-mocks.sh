@@ -344,13 +344,15 @@ case "$*" in
     exit 0
     ;;
   "ad app show "*)
-    if [[ "${MOCK_EASY_AUTH:-0}" == "1" ]]; then
+    if [[ "${MOCK_EASY_AUTH:-0}" == "1" && "${MOCK_APP_UNREADABLE:-0}" == "0" ]]; then
       jq -cn \
         --arg id "obj-app-001" \
+        --argjson spa "${MOCK_APP_SPA_JSON:-[\"https://console.example.invalid/setup/logs\"]}" \
         --argjson idtok "${MOCK_ID_TOKEN_ISSUANCE:-true}" \
         --argjson redirs "${MOCK_APP_REDIRECTS_JSON:-[\"https://console.example.invalid/.auth/login/aad/callback\"]}" \
         '{
           id: $id,
+          spa: { redirectUris: $spa },
           web: { redirectUris: $redirs, implicitGrantSettings: { enableIdTokenIssuance: $idtok } },
           appRoles: [{ id: "role-owner-1", value: "Owner", isEnabled: true }]
         }'
@@ -432,6 +434,10 @@ case "$*" in
     exit 0
     ;;
   "rest --method PATCH "*"/applications/"*)
+    if [[ "${MOCK_APP_PATCH_DENIED:-0}" == "1" ]]; then
+      echo "Forbidden({\"error\":{\"code\":\"Authorization_RequestDenied\"}})" >&2
+      exit 1
+    fi
     args=("$@")
     for ((i=0; i<${#args[@]}; i++)); do
       if [[ "${args[$i]}" == "--body" ]]; then
