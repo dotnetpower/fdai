@@ -339,6 +339,12 @@ pub fn var(name: &str) -> Result<String, VarError> {
     std::env::var(name)
 }
 
+/// Whether a switch is on. Without a readable value it is off.
+#[must_use]
+pub fn is_on(name: &str) -> bool {
+    var(name).is_ok_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "1" | "true" | "on" | "yes"))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InvalidSetting {
     pub code: &'static str,

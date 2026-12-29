@@ -43,7 +43,7 @@
                 <button type="button" class="cmd-row" data-slash-pick="/trace 최신 실행 추적 요약"><span><strong>/trace</strong> <span class="cmd-row-note">최근 운영 이력과 적용된 규칙</span></span></button>
               </div>
               <div class="chat-pill-box">
-                <input type="file" id="chatFileInput" accept=".pdf,.docx,.pptx,.txt,.md,.log,.out,.err,.yaml,.yml,.tf,.bicep,.xml,.ini,.conf,.cfg,.config,.toml,.properties,.sh,.ps1,.kql,.sql,.py,.js,.ts,.go,.rs,.java,.cs,.diff,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
+                <input type="file" id="chatFileInput" accept=".png,.jpg,.jpeg,.gif,.webp,.pdf,.docx,.pptx,.txt,.md,.log,.out,.err,.yaml,.yml,.tf,.bicep,.xml,.ini,.conf,.cfg,.config,.toml,.properties,.sh,.ps1,.kql,.sql,.py,.js,.ts,.go,.rs,.java,.cs,.diff,.csv,.tsv,.xlsx,.json,.jsonl,.gz,.gzip,.zip,.tar,.tgz,.zst,.bz2,.xz" hidden>
                 <span class="cs-badge tone-live chat-pill-attach-chip" id="chatAttachmentChip" hidden><span id="chatAttachmentName"></span><button type="button" id="chatAttachmentRemove" aria-label="첨부 제거" style="border:0;background:transparent;color:inherit;cursor:pointer;padding:0 2px;font-weight:700">×</button></span>
                 <textarea class="chat-pill-textarea" id="chatInput" data-agent-mentions="chips" rows="1" aria-label="질문 입력" placeholder="리소스, 인시던트, 운영 이력에 대해 질문하세요"></textarea>
                 <div class="chat-pill-bar">

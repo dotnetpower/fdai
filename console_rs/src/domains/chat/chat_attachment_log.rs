@@ -263,6 +263,27 @@ pub(super) fn read_lines(name: &str, extension: &str, bytes: &[u8]) -> Option<At
     } else {
         overview.push(String::from("Each · at the beginning of a line stands for one space of its indentation. Write spaces when you quote it."));
     }
+    let (parts, notable) = blocks_of(&lines, &notable, &mut overview, log);
+    Some(AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable })
+}
+
+/// What a log says over all rows of a table, or the rows that tell of an error when it is no log.
+pub(super) fn notable_rows(rows: &[String], overview: &mut Vec<String>) -> BTreeSet<usize> {
+    let lines: Vec<&str> = rows.iter().map(String::as_str).collect();
+    let mut notable = BTreeSet::new();
+    if is_a_log(&lines) {
+        count(&lines, overview, &mut notable);
+    } else {
+        let failed: Vec<usize> = (1..=lines.len()).filter(|n| level_of(lines[n - 1]) == Level::Error).collect();
+        let shown: Vec<String> = failed.iter().take(60).map(ToString::to_string).collect();
+        overview.push(format!("rows with a word for an error or a failure: {}{}{}", failed.len(), if shown.is_empty() { "" } else { ", rows " }, shown.join(", ")));
+        notable.extend(failed.into_iter().take(200));
+    }
+    notable
+}
+
+/// The lines in blocks, those that matter first when not all can be kept, and which blocks are notable.
+pub(super) fn blocks_of<T: AsRef<str>>(lines: &[T], notable: &BTreeSet<usize>, overview: &mut Vec<String>, log: bool) -> (Vec<(usize, String)>, BTreeSet<usize>) {
     let blocks: Vec<(usize, String)> = lines
         .chunks(BLOCK_LINES)
         .enumerate()
@@ -270,7 +291,7 @@ pub(super) fn read_lines(name: &str, extension: &str, bytes: &[u8]) -> Option<At
             let shown: Vec<String> = block
                 .iter()
                 .map(|line| {
-                    let line = line.replace('\t', "  ");
+                    let line = line.as_ref().replace('\t', "  ");
                     let indent = if log { 0 } else { line.len() - line.trim_start_matches(' ').len() };
                     format!("{}{}", "·".repeat(indent.min(40)), cut(line.trim(), LINE_CHARS))
                 })
@@ -295,7 +316,7 @@ pub(super) fn read_lines(name: &str, extension: &str, bytes: &[u8]) -> Option<At
     }
     let parts: Vec<(usize, String)> = blocks.into_iter().enumerate().filter(|(n, (_, text))| kept.contains(n) && !text.trim().is_empty()).map(|(_, block)| block).collect();
     let notable = parts.iter().enumerate().filter(|(_, (first, _))| notable.contains(&((first - 1) / BLOCK_LINES))).map(|(n, _)| n).collect();
-    Some(AttachedDocument { unit: String::from(LINES), total_parts: parts.len(), parts, overview, notable })
+    (parts, notable)
 }
 
 /// The levels, the kinds of messages and when they came. `notable` gets the first and last line of each kind.
