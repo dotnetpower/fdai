@@ -161,6 +161,8 @@
       [/^Authentication should be enabled on Azure Container Apps/i, () => '컨테이너 앱 인증'], [/^Azure Container Apps should not be exposed/i, () => '컨테이너 앱 인터넷 공개 제한'],
       [/^Enable logging by category group for (.+?) to (Event Hub|Log Analytics|Storage)/i, (m) => `${svc(m[1])} 로그를 ${m[2]}로 보내기`],
       [/^Microsoft Managed Control (\d+)/i, (m) => `규정 통제 ${m[1]}`],
+      [/^Do not allow creation of resource types outside of the allowlist/i, () => "허용 목록에 없는 리소스 유형 생성 금지"],
+      [/^Do not allow creation of specified resource types/i, () => "지정한 리소스 유형과 공급자 생성 금지"],
       [/^Public network access (?:should be disabled )?(?:for|on) (.+?)(?: should be disabled)?$/i, (m) => `${svc(m[1])} 공용 접속 끄기`],
       [/^(.+?) (?:to|should) disable public network access/i, (m) => `${svc(m[1])} 공용 접속 끄기`],
       [/^(.+?) should (?:use|be accessed through|be configured with) (?:an? )?(?:Azure )?private link/i, (m) => `${svc(m[1])} 프라이빗 링크 사용`],

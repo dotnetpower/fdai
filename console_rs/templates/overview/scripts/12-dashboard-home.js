@@ -177,7 +177,7 @@
         return String(alert.title || alert.observation || alert.alert_id).replace(/^\[shadow\]\s*/i, "");
       }
       const ovAlertPlace = (alert) => ovSay(opsReadAlert(alert).target);
-      const ovActionName = (item) => ovSay(OV_ACTION_WORD[item.action_type] || [item.action_type, item.action_type]);
+      const ovWorkActionName = (item) => ovSay(OV_ACTION_WORD[item.action_type] || [item.action_type, item.action_type]);
       const ovLeaf = (ref) => String(ref || "").split("/").filter(Boolean).pop() || ovTx("대상 기록 없음", "No target recorded");
       const ovNames = (names) => {
         const all = [...new Set(names.filter(Boolean))];
@@ -240,7 +240,7 @@
         const approvals = ovApprovalDays((ovWork.approvals || []).filter((i) => inScope(i.target_resource_ref)), Date.now(), ovDayOf).map((day) => {
           const n = day.items.length;
           const kinds = new Map();
-          day.items.forEach((i) => kinds.set(ovActionName(i), [...(kinds.get(ovActionName(i)) || []), i]));
+          day.items.forEach((i) => kinds.set(ovWorkActionName(i), [...(kinds.get(ovWorkActionName(i)) || []), i]));
           const parts = [...kinds].sort((a, b) => b[1].length - a[1].length);
           const tomorrow = ovDayOf(day.endMs) === ovDayOf(Date.now() + 86400000);
           const date = new Date(day.endMs);
