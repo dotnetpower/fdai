@@ -148,3 +148,29 @@ async fn no_traffic_is_kept() {
     }
     assert!(kept.len() < 4_000, "{}", kept.len());
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_restart_remembers_the_firewall_and_stores_no_traffic() {
+    crate::test_database::with_test_database(|db| async move {
+        let now = current_unix_ms();
+        let (src, _) = behind_a_firewall();
+        let allowed = json!({"Kind": "allowed", "Vendor": "V", "Product": "P", "Act": "accept", "Inside": true,
+            "Source": "10.1.0.77", "Destination": "198.51.100.77", "Host": "login.microsoftonline.com", "Rows": 1, "Bytes": 10});
+        src.set_la(LA_FIREWALL_15M_KQL, Ok(vec![allowed, seen(4, 0)]));
+        let first = super::outage::state_on(db.cfg.clone(), &src);
+        assert!(first.hydrate_from_persistence().await);
+        first.run_baseline_lane_with(src.as_ref(), now - STEP).await.expect("report");
+        drop(first);
+        let kept = db.scalar("SELECT string_agg(blob_key || blob_json::text, ' ') FROM mandatory_monitoring_state_blobs").await;
+        assert!(kept.contains("egress_paths") && !kept.contains("10.1.0.77") && !kept.contains("198.51.100.77"), "{kept}");
+
+        route(&src, "Internet", "");
+        let second = super::outage::state_on(db.cfg.clone(), &src);
+        assert!(second.hydrate_from_persistence().await);
+        assert!(second.egress_state.read().await.appliance_ids().contains(FIREWALL_VM));
+        let r = second.run_baseline_lane_with(src.as_ref(), now).await.expect("report");
+        assert_eq!(r.control_statuses[AL_30], MandatoryEvaluationStatus::Violated);
+    })
+    .await;
+}

@@ -257,7 +257,7 @@ pub(super) fn egress_path_advisory(paths: &[EgressPath]) -> Option<PolicyReadine
         ("", "")
     };
     Some(PolicyReadinessAdvisory {
-        code: String::from("egress_paths_unwatched"),
+        code: "egress_paths_unwatched".to_string(),
         severity: ReadinessAdvisorySeverity::Warning,
         category: String::from(TELEMETRY_COVERAGE_CATEGORY),
         policy_key: String::from("egress_paths"),
