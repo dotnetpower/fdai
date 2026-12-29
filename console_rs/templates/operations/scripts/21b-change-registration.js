@@ -69,7 +69,7 @@
     function chgRefusal(status, code) {
       if (CHG_REFUSALS[code]) return opsTx(...CHG_REFUSALS[code]);
       if (status === 401) return opsTx("로그인한 사람을 확인하지 못했습니다. 다시 로그인하세요.", "Your sign-in could not be confirmed. Sign in again.");
-      if (status === 403) return opsTx("이 작업을 할 권한이 없습니다. 승인과 거절은 승인자나 소유자만 할 수 있습니다.", "You are not allowed to do this. Only an approver or an owner can approve or reject.");
+      if (status === 403) return opsTx("이 작업을 할 권한이 없습니다. 승인자나 소유자만 할 수 있습니다.", "You are not allowed to do this. Only an approver or an owner can.");
       return opsTx("저장하지 못했습니다. 잠시 뒤 다시 시도하세요.", "It was not saved. Try again in a moment.");
     }
     /** Sends one step. Returns the answer, or throws an error that a person can read. */
@@ -294,3 +294,61 @@
     document.getElementById("chgRequestFormBtn")?.addEventListener("click", () => chgToggleForm("request"));
     document.getElementById("chgWindowFormBtn")?.addEventListener("click", () => chgToggleForm("window"));
     ["fdai:locale-change", "fdai:i18n-ready", "fdai:timezone-change"].forEach((name) => window.addEventListener(name, () => { chgDrawForm("request"); chgDrawForm("window"); }));
+
+    /* ---- messages about changes without a request ----
+       Only the messages change. Every change is found and listed whatever is chosen. */
+    const CHG_ALERT_MODES = {
+      hourly: ["1시간마다 묶어서", "Together, once an hour"], daily: ["하루에 한 번", "Together, once a day"],
+      instant: ["바로 받기", "Right away"], off: ["알림 끄기", "Off"],
+    };
+    let chgAlertSaid = "";
+    let chgAlertSaving = false;
+    function chgAlertText(alerts) {
+      const text = {
+        hourly: opsTx("바뀐 리소스가 여러 개여도 1시간에 한 번만, 한 건으로 묶어 알립니다.", "However many resources change, one message leaves at most once an hour."),
+        daily: opsTx("하루 동안 바뀐 리소스를 한 건으로 묶어 알립니다.", "One message a day covers all changed resources."),
+        instant: opsTx("바뀐 리소스마다 바로 알립니다. 한꺼번에 4개 이상 바뀌면 한 건으로 묶습니다.", "Each changed resource sends a message. More than three at once leave as one."),
+        off: opsTx("알림이 꺼져 있습니다. 바뀐 리소스는 계속 찾아서 아래에 기록합니다.", "Messages are off. Changed resources are still found and listed below."),
+      }[alerts.mode];
+      const who = alerts.by && alerts.at_ms ? opsTx(`정한 사람 ${alerts.by}, ${chgShort(alerts.at_ms)}.`, `Chosen by ${alerts.by}, ${chgShort(alerts.at_ms)}.`) : opsTx("기본값입니다.", "This is the default.");
+      const last = alerts.mode !== "off" && Date.parse(alerts.last_sent_at || "") ? opsTx(`마지막 알림 ${chgShort(Date.parse(alerts.last_sent_at))}.`, `Last message ${chgShort(Date.parse(alerts.last_sent_at))}.`) : "";
+      return [text, who, last].filter(Boolean).join(" ");
+    }
+    function chgDrawAlertChoice() {
+      const host = document.getElementById("chgAlertChoice");
+      if (!host) return;
+      host.hidden = !chgAlerts;
+      if (!chgAlerts) return;
+      const held = host.contains(document.activeElement) ? document.activeElement.getAttribute("data-chg-alerts") : "";
+      const said = domEl("p", { className: "chg-form-said", attrs: { role: "alert" }, text: chgAlertSaid });
+      said.hidden = !chgAlertSaid;
+      host.classList.toggle("is-muted", chgAlerts.mode === "off");
+      host.replaceChildren(
+        domEl("strong", { text: opsTx("알림 받는 방법", "How to be told") }),
+        domEl("div", { className: "fp-chips", attrs: { role: "group", "aria-label": opsTx("알림 받는 방법", "How to be told") } }, ...Object.entries(CHG_ALERT_MODES).map(([mode, text]) => {
+          const chip = domEl("button", { className: "fp-chip", attrs: { type: "button", "aria-pressed": String(chgAlerts.mode === mode), "data-chg-alerts": mode, "data-action-surface": "none" }, text: opsTx(...text) });
+          chip.addEventListener("click", () => chgChooseAlerts(mode));
+          return chip;
+        })),
+        domEl("p", { className: "chg-alert-note", attrs: { role: "status" }, text: chgAlertText(chgAlerts) }),
+        domEl("p", { className: "chg-alert-note", text: opsTx("보안 위험이 큰 변경 알림은 따로 오며, 여기서 바꿔도 그대로입니다.", "Alerts about changes that are a security risk are separate and stay as they are.") }),
+        said
+      );
+      if (held) host.querySelector(`[data-chg-alerts="${held}"]`)?.focus();
+    }
+    async function chgChooseAlerts(mode) {
+      if (chgAlertSaving || chgAlerts?.mode === mode) return;
+      const before = chgAlerts;
+      chgAlertSaving = true;
+      chgAlertSaid = "";
+      chgAlerts = { ...before, mode, by: "", at_ms: 0 };
+      renderChangeCalendar();
+      try {
+        chgAlerts = { ...before, ...(await chgSend("/api/v1/changes/alerts", { mode })) };
+      } catch (err) {
+        chgAlerts = before;
+        chgAlertSaid = err.message;
+      }
+      chgAlertSaving = false;
+      renderChangeCalendar();
+    }

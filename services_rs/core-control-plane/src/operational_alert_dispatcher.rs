@@ -471,7 +471,10 @@ pub fn build_console_alert_deep_link(
         "/operations/vulnerability-risk"
     } else if kind.contains("cost") {
         "/overview/cost-governance"
-    } else if kind.contains("guard") || kind.contains("unauthorized") || kind.contains("policy") {
+    } else if kind == "unauthorized_change" {
+        // The calendar lists the changes, and the messages can be reduced or switched off there.
+        "/operations/change-calendar"
+    } else if kind.contains("guard") || kind.contains("policy") {
         "/governance/rules"
     } else {
         "/operations/live"
@@ -1153,6 +1156,7 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
 }
 
 mod alert_digest;
+pub(crate) mod change_alerts;
 mod finding_delivery;
 use finding_delivery::defer_delivery;
 pub(crate) use finding_delivery::{
@@ -1723,7 +1727,7 @@ mod tests {
         gov_ev.alert_kind = String::from("unauthorized_change");
         assert_eq!(
             build_console_alert_deep_link(Some("http://evil.example.com"), "alt03", &gov_ev),
-            "/governance/rules?alert=alt03"
+            "/operations/change-calendar?alert=alt03"
         );
         let card = build_teams_adaptive_card_payload(
             "alt01",

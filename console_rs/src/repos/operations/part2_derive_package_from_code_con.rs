@@ -721,6 +721,7 @@ fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at:
         "resource": first_text(record, &["resource", "resource_ref"]),
         "source": first_text(record, &["source_table", "surface"]),
         "acknowledged_by": str_field(record, &["acknowledged_by"]),
+        "notification": str_field(record, &["notification"]),
         "disposition": str_field(record, &["disposition"]),
         "disposition_reason": str_field(record, &["disposition_reason"]),
         "detected_at": str_field(record, &["detected_at"]),

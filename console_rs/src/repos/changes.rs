@@ -258,7 +258,15 @@ pub async fn fetch_unauthorized_changes(db: &DbHandle) -> Value {
                detected_at_utc::text AS detected_at_utc, COALESCE(matched_change_id, ''), \
                severity, COALESCE(remediation_pr_ref, '') \
                FROM unauthorized_change_finding ORDER BY detected_at_utc DESC LIMIT 100";
-    match db.query_readonly(sql).await {
+    // The list is capped, so the count reads every finding.
+    let total = "SELECT count(*) FROM unauthorized_change_finding";
+    let (found, total, alerts) = tokio::join!(
+        db.query_readonly(sql),
+        db.query_readonly(total),
+        crate::repos::change_registration::change_alerts(db),
+    );
+    let total = total.ok().and_then(|res| res.rows.first().and_then(|row| cell_i64(row, 0)));
+    match found {
         Ok(res) => {
             let items: Vec<Value> = res
                 .rows
@@ -279,8 +287,9 @@ pub async fn fetch_unauthorized_changes(db: &DbHandle) -> Value {
             json!({
                 "schema_version": CHANGE_SCHEMA_VERSION,
                 "measurement_status": "measured",
-                "count": items.len(),
+                "count": total.unwrap_or(items.len() as i64),
                 "items": items,
+                "alerts": alerts,
             })
         }
         Err(_) => not_measured_payload("unauthorized_change_table_unavailable", "unauthorized"),

@@ -166,6 +166,7 @@
         next: {
           ...(a.state === "resolved" ? { text: opsTx("해결된 알림이라 할 일이 없습니다.", "This alert is resolved. Nothing needs to be done.") } : { steps: [opsFixStep(a.reasonCode) || opsPair(reading.next)] }),
           links: [
+            a.kind === "unauthorized_change" && !window.fdaiIsPanelDisabled?.("change-calendar") ? { label: opsTx("변경 캘린더 열기", "Open the change calendar"), href: "/operations/change-calendar" } : null,
             al.incident_id ? { label: opsTx("연결된 인시던트 열기", "Open the linked incident"), href: buildPanelItemUrl("incidents", al.incident_id) } : null,
             auditQuery ? { label: opsTx("관련 운영 이력 검색", "Search the related history"), href: buildAuditSearchUrl(auditQuery) } : null,
           ].filter(Boolean),

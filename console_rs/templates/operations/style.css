@@ -1794,6 +1794,10 @@
     .chg-form-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); gap: 12px; width: 100%; }
     .chg-form-row > label { align-content: start; }
     .bg-form .chg-form-check { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: var(--fp-text-body); color: var(--cs-text); }
+    .chg-alert-choice { display: grid; gap: 8px; margin-bottom: 16px; padding: 12px 16px; border: 1px solid var(--cs-hairline-soft); border-radius: 10px; background: var(--cs-shade); }
+    .chg-alert-choice[hidden] { display: none; }
+    .chg-alert-choice.is-muted { border-color: var(--sig-sre); }
+    .chg-alert-note { margin: 0; color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
     .chg-form-said { margin: 0; color: var(--sig-sec); font-size: var(--fp-text-body); font-weight: 600; }
     .chg-note { margin: 10px 0; color: var(--cs-text-soft); font-size: var(--fp-text-body); }
     .chg-gates { display: grid; margin: 0; padding: 0; list-style: none; counter-reset: gate; }

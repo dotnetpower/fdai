@@ -58,6 +58,26 @@ fn id_of(saved: &Value) -> String {
 
 #[tokio::test]
 #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_choice_of_messages_is_saved_with_who_made_it() {
+    let graph = graph("change_alerts").await;
+    let db = graph.writable();
+    let ana = person("ana");
+    let before = change_alerts(&db).await;
+    let unknown = choose_change_alerts(&db, "never", &ana, 5).await;
+    let saved = choose_change_alerts(&db, "off", &ana, 7).await;
+    let after = crate::repos::changes::fetch_unauthorized_changes(&db).await;
+    let records = fetch_records(&db).await.expect("records");
+    graph.remove().await;
+
+    assert_eq!((before["mode"].as_str(), before["by"].as_str()), (Some("hourly"), None));
+    assert_eq!(unknown, Err((400, "alert_mode_invalid")));
+    assert!(saved.is_ok());
+    assert_eq!(after["alerts"], json!({ "mode": "off", "by": "ana", "at_ms": 7, "last_sent_at": null }));
+    assert_eq!(records["change-alerts"][0]["mode"], "off");
+}
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
 async fn a_request_needs_another_person_and_keeps_who_did_what() {
     let graph = graph("change_steps").await;
     let db = graph.writable();

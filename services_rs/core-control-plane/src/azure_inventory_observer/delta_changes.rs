@@ -651,7 +651,7 @@ pub(super) async fn persist_arg_delta_changes(
                 continue;
             }
             // Reconcile against approved `change_request` windows; record unmatched changes as
-            // `unauthorized_change_finding` (0003_change_management.sql) and emit operational alert.
+            // `unauthorized_change_finding` (0003_change_management.sql).
             // Without any change request nothing was ever approved here, so nothing is judged.
             // An undone request was approved, and undoing it is part of the same change.
             let time_q = pg_quote_literal(&ch.change_time_iso);
@@ -672,37 +672,11 @@ pub(super) async fn persist_arg_delta_changes(
                        AND (cr.planned_start_utc IS NULL OR cr.planned_end_utc IS NULL \
                          OR {time_q}::timestamptz BETWEEN cr.planned_start_utc AND cr.planned_end_utc) \
                  ) \
-                 ON CONFLICT (finding_id) DO NOTHING \
-                 RETURNING finding_id;"
+                 ON CONFLICT (finding_id) DO NOTHING;"
             );
-            let is_unauthorized = client
-                .simple_query(&unchg_sql)
-                .await
-                .is_ok_and(|q| !q.rows.is_empty());
-            if is_unauthorized {
-                let _ = crate::operational_alert_dispatcher::dispatch_operational_alert(
-                    Some(&mut client),
-                    crate::operational_alert_dispatcher::OperationalAlertEvent {
-                        source: String::from("azure_inventory_observer"),
-                        alert_kind: String::from("unauthorized_change"),
-                        severity: if ch.change_type == "delete" {
-                            crate::operational_alert_dispatcher::AlertSeverity::Critical
-                        } else {
-                            crate::operational_alert_dispatcher::AlertSeverity::High
-                        },
-                        subscription_id: ch.scope_prefix.clone(),
-                        resource_id: ch.neutral_resource_id.clone(),
-                        title: format!("Unauthorized ARM {} detected", ch.change_type),
-                        summary: format!(
-                            "Observed ARM {} on {} with no matching approved change_request",
-                            ch.change_type, ch.neutral_resource_id
-                        ),
-                        recommended_guard: Some(String::from("azure_policy_change_gate_and_drift_alert")),
-                        evidence_digest: finding_id,
-                        observed_at: ch.change_time_iso.clone(),
-                    },
-                )
-                .await;
+            // `operational_alert_dispatcher::change_alerts` tells people about the findings.
+            if let Err(err) = client.simple_query(&unchg_sql).await {
+                eprintln!("[azure-inventory-observer] change without a request not stored: {err}");
             }
             changed_ids.push(ch.neutral_resource_id.clone());
         }

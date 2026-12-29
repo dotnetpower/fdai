@@ -5,6 +5,8 @@
     const CHG_PANELS = ["change-requests", "change-calendar"];
     /** Each list: null = not read yet, { ok: false } = could not be read, { ok: true, rows } = read. */
     const chgData = { requests: null, windows: null, unauthorized: null };
+    /** How people are told about changes without a request, as the server answered. */
+    let chgAlerts = null;
     let chgType = "all";
     let chgStage = "all";
     let chgQuery = "";
@@ -454,6 +456,7 @@
       const requests = chgRows("requests");
       const hits = requests.filter((r) => chgBlocks(r, chgRows("windows")).length);
       const outside = chgRows("unauthorized");
+      const outsideTotal = chgData.unauthorized?.total || outside.length;
       // Without a single request there is nothing to compare with, so a zero would claim a check that never ran.
       const compared = Boolean(chgData.unauthorized?.ok) && (requests.length > 0 || outside.length > 0);
       const one = opsTx("건", "");
@@ -461,7 +464,7 @@
         { label: opsTx("지금 막힌 기간", "Freezes in effect"), value: read ? frozen.length : null, unit: one, alert: frozen.length > 0, note: !read ? "" : frozen[0] ? frozen[0].title : opsTx("지금은 변경할 수 있습니다", "Changes are possible now"), ...(frozen[0] ? { onOpen: (node) => openChangeWindow(frozen[0], node) } : {}) },
         { label: opsTx("다음 일정", "Next entry"), value: read ? (next[0] ? chgShort(next[0].startMs) : opsTx("없음", "None")) : null, note: next[0]?.title || "", ...(next[0] ? { onOpen: (node) => openChangeWindow(next[0], node) } : {}) },
         { label: opsTx("동결과 겹치는 변경", "Changes in a freeze"), value: read && chgData.requests?.ok ? hits.length : null, unit: one, alert: hits.length > 0, note: hits[0] ? chgTitle(hits[0]) : "", ...(hits[0] ? { onOpen: (node) => openChangeRequest(hits[0], node) } : {}) },
-        { label: opsTx("요청 없이 바뀐 리소스", "Changed without a request"), value: compared ? outside.length : null, unit: one, alert: outside.length > 0, note: compared || !chgData.unauthorized?.ok ? "" : opsTx("맞춰 볼 변경 요청이 없습니다", "No change request to compare with"), ...(outside[0] ? { onOpen: () => document.getElementById("chgUnauthCard")?.scrollIntoView({ block: "start", behavior: "smooth" }) } : {}) },
+        { label: opsTx("요청 없이 바뀐 리소스", "Changed without a request"), value: compared ? outsideTotal : null, unit: one, alert: outside.length > 0, note: chgAlerts?.mode === "off" ? opsTx("알림 꺼짐", "Messages are off") : compared || !chgData.unauthorized?.ok ? "" : opsTx("맞춰 볼 변경 요청이 없습니다", "No change request to compare with"), ...(outside[0] ? { onOpen: () => document.getElementById("chgUnauthCard")?.scrollIntoView({ block: "start", behavior: "smooth" }) } : {}) },
       ]).children);
 
       // An unread calendar must not look like a month without entries.
@@ -494,7 +497,8 @@
 
       const host = document.getElementById("chgUnauthBody");
       const n = document.getElementById("chgUnauthCount");
-      if (n) n.textContent = compared ? opsTx(`${outside.length}건`, String(outside.length)) : "";
+      if (n) n.textContent = !compared ? "" : outsideTotal > outside.length ? opsTx(`전체 ${outsideTotal.toLocaleString()}건 중 최근 ${outside.length}건`, `Latest ${outside.length} of ${outsideTotal.toLocaleString()}`) : opsTx(`${outside.length}건`, String(outside.length));
+      chgDrawAlertChoice();
       if (!host) return;
       if (!chgData.unauthorized?.ok) host.replaceChildren(chgUnread("unauthorized"));
       else if (!compared) host.replaceChildren(parts.state("unavailable", { title: opsTx("아직 맞춰 보지 못했습니다", "Nothing to compare with yet"), text: opsTx("Azure에서 바뀐 기록을 변경 요청과 맞춰 봅니다. 등록된 변경 요청이 하나도 없어 판단하지 않았습니다. 바뀐 것이 없다는 뜻은 아닙니다.", "Changes in Azure are compared with the change requests. There is no request yet, so nothing was judged. It does not mean that nothing changed.") }));
@@ -504,7 +508,7 @@
         sub: [u.actor_principal && u.actor_principal !== "azure-arm-delta" ? u.actor_principal : opsTx("계정 기록 없음", "Account not recorded"), chgShort(chgMs(u.detected_at_utc))].join(" · "),
         badge: parts.badge(OPS_SEVERITY_TEXT[u.severity] ? opsTx(...OPS_SEVERITY_TEXT[u.severity]) : opsTx("기록 없음", "Not recorded"), u.severity === "critical" ? "sec" : "sre"),
         onOpen: (node) => openOutsideChange(u, node),
-      }))));
+      })), { page: 15 }));
     }
 
     /* ---- reading and drawing ---- */
@@ -523,7 +527,8 @@
           const res = await fetch(path, { headers: { Accept: "application/json" } });
           const data = res.ok ? await res.json() : null;
           const rows = data?.measurement_status === "measured" && Array.isArray(data[key]) ? data[key].map(shape) : null;
-          chgData[name] = rows ? { ok: true, rows } : { ok: false };
+          chgData[name] = rows ? { ok: true, rows, total: Number(data.count) || rows.length } : { ok: false };
+          if (name === "unauthorized") chgAlerts = data?.alerts || null;
         } catch (err) {
           window.__fdaiReportDiag?.("operations", err);
           chgData[name] = { ok: false };

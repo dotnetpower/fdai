@@ -8,6 +8,9 @@ use std::collections::{BTreeMap, HashMap};
 
 use fdai_contracts::change_management::{ChangeRequestContract, ChangeWindowContract};
 use fdai_contracts::digest::sha256_hex_raw;
+use fdai_domain_core::change_alerts::{
+    ChangeAlertMode, CHANGE_ALERT_SETTINGS_KEY, CHANGE_ALERT_STATE_KEY,
+};
 use fdai_domain_core::change_management::{
     detect_change_conflicts, evaluate_five_change_gates, find_blocking_freeze_windows,
     is_valid_change_transition, ChangeGateInputs,
@@ -544,6 +547,45 @@ pub async fn take_step(
         return Ok(json!({ "id": id, "state": state, "approved": approved, "approvals_needed": request.quorum_required }));
     }
     Err((409, "state_moved_on"))
+}
+
+/// Chooses how people are told about changes without a request. Finding and recording them goes on.
+pub async fn choose_change_alerts(
+    db: &DbHandle,
+    mode: &str,
+    actor: &MutationActor,
+    now_ms: i64,
+) -> Result<Value, Refusal> {
+    let mode = ChangeAlertMode::parse(mode).ok_or((400, "alert_mode_invalid"))?.code();
+    let choice = json!({ "mode": mode, "by": actor.name.as_deref().unwrap_or(&actor.id), "at_ms": now_ms });
+    // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=the only values are a constant and a quoted literal
+    let change = format!(
+        "INSERT INTO state_kv (key, value, updated_at) VALUES ('{CHANGE_ALERT_SETTINGS_KEY}', {}::jsonb, NOW()) \
+         ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = NOW() RETURNING key",
+        pg_quote_literal(&choice.to_string())
+    );
+    let record = record_of("change-alerts", "choose_alerts", actor, now_ms, json!({ "mode": mode }));
+    if save(db, &change, &record).await? {
+        return Ok(choice);
+    }
+    Err(NOT_SAVED)
+}
+
+/// How people are told, who chose it, and when the last message left. `Null` when it could not be read.
+pub async fn change_alerts(db: &DbHandle) -> Value {
+    let sql = format!(
+        "SELECT key, value::text FROM state_kv WHERE key IN ('{CHANGE_ALERT_SETTINGS_KEY}', '{CHANGE_ALERT_STATE_KEY}')"
+    );
+    let Ok(found) = db.query_readonly(&sql).await else { return Value::Null };
+    let read = |key: &str| {
+        let row = found.rows.iter().find(|row| cell_str(row, 0) == key);
+        row.and_then(|row| serde_json::from_str::<Value>(&cell_str(row, 1)).ok()).unwrap_or_default()
+    };
+    let (choice, told) = (read(CHANGE_ALERT_SETTINGS_KEY), read(CHANGE_ALERT_STATE_KEY));
+    json!({
+        "mode": ChangeAlertMode::from_settings(&choice).code(),
+        "by": choice["by"], "at_ms": choice["at_ms"], "last_sent_at": told["last_sent_at"],
+    })
 }
 
 /// Who did what, for each request and calendar entry, oldest first. `None` when it could not be read.
