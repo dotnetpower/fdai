@@ -18786,7 +18786,7 @@ button.ov-dr-chip:hover {
 .cs-btn-danger-soft {
   border-color: color-mix(in srgb, var(--sig-sec) 36%, var(--cs-hairline));
   background: color-mix(in srgb, var(--sig-sec) 8%, var(--cs-card));
-  color: var(--sig-sec);
+  color: var(--sig-sec-text);
 }
 .cs-btn-danger-soft:hover {
   border-color: color-mix(in srgb, var(--sig-sec) 58%, var(--cs-hairline));
