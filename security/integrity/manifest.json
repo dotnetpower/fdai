@@ -728,7 +728,7 @@
     "console_rs/templates/operations/scripts/09-probe-summary-for-badges.js": "cbc73c647d9ebb92bf0f067970e59c746f23fa6ad36b7747bf06f5671592f066",
     "console_rs/templates/operations/scripts/10-code-security-enterprise.js": "995415defc4a4c41994b83520280f4a4cfbd266840535587c5433cf939440728",
     "console_rs/templates/operations/scripts/11-url-state-sync.js": "669cbc8121a22d244adc783d7d0f48e01fb4df20a9272131ea01b45a2f414a08",
-    "console_rs/templates/operations/scripts/12-threat-coverage-matrix.js": "0f443ca8c7e567b68acc299d1ad09bc5c15e15cbee9d0f383eeeead20e8c012e",
+    "console_rs/templates/operations/scripts/12-threat-coverage-matrix.js": "e7fd4538f756ec9cc6626e581dba0e6b91a38c5e924a8d5347541c3b3868b089",
     "console_rs/templates/operations/scripts/13-entra-log-monitor.js": "aff9d7c048b0e575f28db0be9f9b1632404d567d2300e4b8b52a1bb2058cc85f",
     "console_rs/templates/operations/scripts/14-guest-log-review.js": "a0413407c6da3888eee1e06bbfcb8a7bd5e88dd7b6620d76d9e8109c1cd9792a",
     "console_rs/templates/operations/scripts/15-mandatory-readiness.js": "1d461b48ebf5875f4ab31e347e2bacfacf79c111881397875c065b5696b4ac53",
@@ -1588,7 +1588,7 @@
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
     "tools_rs/fdai-xtask/tests/integration.rs": "7e23f7a1d6098877e56a2d8bd74314850c8f58818d3255aaecf769b5695ff60c"
   },
-  "generated_at": "2026-12-29T07:37:50Z",
+  "generated_at": "2026-12-29T07:53:30Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",

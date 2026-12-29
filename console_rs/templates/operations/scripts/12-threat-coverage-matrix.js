@@ -158,6 +158,7 @@
           summary: threatStateText(entry),
           facts: [
             [tr("기록이 들어온 리소스", "Resources with records"), assetText(entry)],
+            // fdai-ignore: fdai-ql/hot-causal-zero-shot-redos reason=fixed pattern that reads one short label written by this screen
             [tr("구독", "Subscription"), window.FdaiParts?.where?.subscription(entry.subscription_id) || ""],
             [tr("사용하는 기록", "Record source"), observed ? humanizeEvidenceSource(entry.evidence_source).replace(/^[^(]+\((.+)\)$/, "$1") : tr("없음", "None")],
             [tr("마지막 기록", "Last record"), observed ? lagText(entry.freshness_lag_secs) : "", tr("들어온 기록이 없음", "nothing has arrived")],
