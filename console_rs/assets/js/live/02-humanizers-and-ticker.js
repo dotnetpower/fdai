@@ -128,6 +128,7 @@
     remediationAction: humanizeRemediationAction,
     ruleId: humanizeRuleId,
     actor: humanizeActor,
+    account: humanizeAccount,
     mode: humanizeMode,
     severity: humanizeSeverity,
     tableName: humanizeTableName,

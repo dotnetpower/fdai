@@ -506,7 +506,6 @@
     #slEnvCheckedAt,
     #slDiagTimestamp,
     #slMemoryCount,
-    [data-iam-char],
     [data-sl-dirty-badge] {
       font-variant-numeric: tabular-nums;
     }

@@ -265,7 +265,7 @@ fn catalog_is_consistent_and_editions_are_strictly_nested() -> Result<(), String
     let cat = console_menu_catalog();
     assert_eq!(cat.schema_version, CONSOLE_MENU_CATALOG_SCHEMA);
     assert_eq!(cat.domains.len(), 8);
-    assert_eq!(cat.panels.len(), 74);
+    assert_eq!(cat.panels.len(), 72);
 
     let lite = panel_ids_for_edition(EDITION_LITE_ID).ok_or("missing lite edition")?;
     let std = panel_ids_for_edition(EDITION_STANDARD_ID).ok_or("missing standard edition")?;
@@ -277,7 +277,7 @@ fn catalog_is_consistent_and_editions_are_strictly_nested() -> Result<(), String
 
     assert!(lite_set.is_subset(&std_set));
     assert!(std_set.is_subset(&full_set));
-    assert_eq!(full_set.len(), 68);
+    assert_eq!(full_set.len(), 66);
 
     for locked in &cat.locked_panels {
         assert!(lite_set.contains(locked), "locked panel '{locked}' must be in Lite");
@@ -321,6 +321,23 @@ fn catalog_is_consistent_and_editions_are_strictly_nested() -> Result<(), String
         assert!(!cat.panel_aliases.contains_key(dep));
     }
     Ok(())
+}
+
+/// The Console build script keeps its own list to reject unknown names in a limited build.
+#[test]
+fn console_build_script_lists_the_same_panels_as_the_catalog() {
+    let script = include_str!("../../../../console_rs/build.rs");
+    let list = script
+        .split_once("const ALL_PANELS")
+        .and_then(|(_, rest)| rest.split_once("];"))
+        .map_or("", |(list, _)| list);
+    let listed: BTreeSet<&str> = list
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix('"')?.strip_suffix("\","))
+        .collect();
+    let cat = console_menu_catalog();
+    let known: BTreeSet<&str> = cat.panels.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(listed, known);
 }
 
 #[test]

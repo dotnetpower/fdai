@@ -1,5 +1,3 @@
-    /* deferred via registerPanelRenderer("gpu") (Wave 4 R040) */
-
     /* ---------------- 3. INCIDENTS ---------------- */
     const INCIDENTS = [];
     let incFilter = "all";

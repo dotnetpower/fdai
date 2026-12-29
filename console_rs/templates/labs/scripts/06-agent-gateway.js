@@ -1,6 +1,5 @@
     /* =====================================================================
-       7. MCP · A2A AGENT GATEWAY LAB (`/labs/agent-gateway`)
-       Zero innerHTML, safe DOM construction, live Playground, SSE & prompt copy
+       7. Connections for outside agents over MCP and A2A (`/labs/agent-gateway`)
        ===================================================================== */
     const agState = {
       summary: null,
@@ -19,18 +18,102 @@
       lastRespRaw: ""
     };
 
-    const AG_CATEGORY_DESC_KO = {
-      ontology: "구독 운영 상태, 온톨로지 리소스 인벤토리, 변경 영향 폭발 반경을 조회 전용으로 제공합니다.",
-      change_safety: "배포·구성 변경 전 사전 검증(Dry-Run)과 유지보수·변경 동결 창구를 조회합니다.",
-      operations: "활성 인시던트와 인과 근본원인(RCA)·실행 추적 데이터를 조회 전용으로 제공합니다.",
-      evidence: "2단계 SHA-256 변경 불가 운영 이력과 기록 위변조 점검 상태를 조회합니다.",
-      security: "구독 보안 공격 경로, 외부 MCP Rug-Pull 감사, 프롬프트 오염 탐지를 수행합니다.",
-      finops: "Well-Architected 비용·신뢰성 권고와 Azure 서비스 은퇴 일정을 조회합니다.",
-      knowledge: "인덱싱된 운영 문서·런북 검색과 15-에이전트 담당자 에스컬레이션 매핑을 조회합니다.",
-      guided_draft: "운영 리소스를 직접 변경하지 않고 질의·초안 확인·사전 검증 결과 조회만 수행합니다 (기본 비활성 · 옵트인).",
-      blocked: "FDAI 헌법에 따라 외부 에이전트에 영구 비노출로 잠긴 승인·IAM·정책·실행·카오스 경로입니다.",
-      resources: "외부 에이전트가 읽기 전용 컨텍스트로 구독할 수 있는 표준 MCP URI 리소스 목록입니다.",
-      prompts: "배포 전 점검·인시던트 분류·구독 보안 점검을 안내하는 표준 MCP 작업 템플릿입니다."
+    const agIsEn = () => Boolean(window.fdaiV1I18n?.isEn?.());
+    /* Input names of the tools. The stored names stay in the JSON below the list. */
+    const AG_INPUT_KO = {
+      change_type: "변경 종류", depth: "연결을 따라갈 단계 수", description: "도구 설명", environment: "환경",
+      has_rollback_plan: "되돌리기 계획이 있는지", incident_id: "인시던트 번호", json_schema: "입력 형식", limit: "최대 개수",
+      oauth_auth_url: "로그인 주소", origin: "도구 주소", previous_approved_sha256: "전에 승인한 확인값", query: "검색어",
+      question: "질문", rationale: "이유", resource_id: "리소스 ID", rollback_plan: "되돌리기 계획", scope: "범위",
+      target_resource: "대상 리소스", text: "확인할 글", title: "제목", tool_name: "도구 이름"
+    };
+    const AG_CATEGORY_KO = {
+      ontology: ["운영 상태", "구독의 운영 상태, 리소스 목록, 변경했을 때의 영향을 읽습니다."],
+      change_safety: ["변경 점검", "변경하기 전에 안전한지 확인하고 변경 일정을 봅니다."],
+      operations: ["인시던트", "열린 인시던트와 원인 분석 기록을 읽습니다."],
+      evidence: ["감사 기록", "감사 기록과 위변조 점검 결과를 읽습니다."],
+      security: ["보안 점검", "구독의 보안 상태를 읽고, 외부 도구와 글에 위험한 내용이 있는지 확인합니다."],
+      finops: ["비용 권고", "비용과 안정성 권고, 곧 종료되는 Azure 서비스를 읽습니다."],
+      knowledge: ["문서와 담당자", "운영 문서를 찾고 에이전트별 담당자를 봅니다."],
+      guided_draft: ["질문과 초안", "질문하거나 초안의 형식을 확인합니다. 처음에는 꺼져 있습니다."],
+      blocked: ["열 수 없는 기능", "승인, 권한, 정책, 실행, 장애 주입은 외부 에이전트에 열지 않습니다. 켤 수 없습니다."],
+      resources: ["읽기 자료", "외부 에이전트가 배경 지식으로 읽는 자료입니다."],
+      prompts: ["작업 안내문", "외부 에이전트가 점검을 순서대로 하도록 돕는 안내문입니다."]
+    };
+    // Korean name and purpose. English readers get the purpose as the server writes it.
+    const AG_ITEM_KO = {
+      fdai_get_overview_posture: ["운영 상태 요약 보기", "구독의 서비스 상태, 리소스 수, 열린 인시던트를 요약해 줍니다."],
+      fdai_query_resources: ["리소스 목록 보기", "수집한 Azure 리소스의 종류, 리전, 상태를 보여 줍니다."],
+      fdai_get_blast_radius: ["변경 영향 보기", "리소스를 바꾸면 함께 영향을 받을 리소스를 찾습니다."],
+      fdai_evaluate_change_safety: ["변경해도 안전한지 확인", "배포나 설정 변경이 규칙에 맞는지 미리 확인합니다. 실제로 바꾸지 않습니다."],
+      fdai_list_changes_and_calendar: ["변경 일정 보기", "변경 요청, 점검 시간, 변경 금지 기간을 보여 줍니다."],
+      fdai_list_incidents: ["인시던트 목록 보기", "열린 인시던트와 최근 인시던트의 심각도와 상태를 보여 줍니다."],
+      fdai_get_rca_and_trace: ["인시던트 원인 보기", "인시던트의 원인 분석과 처리 기록을 보여 줍니다."],
+      fdai_query_audit_evidence: ["감사 기록 보기", "감사 기록과 위변조 점검 결과를 보여 줍니다."],
+      fdai_get_subscription_shield_posture: ["구독 보안 상태 보기", "먼저 막아야 할 보안 약점과 보안 알림을 보여 줍니다."],
+      fdai_audit_external_mcp_tool: ["외부 도구가 안전한지 확인", "외부 MCP 도구의 설명이 몰래 바뀌었거나 위험한 지시가 들어 있는지 확인합니다."],
+      fdai_check_prompt_taint: ["숨은 명령이 든 글 찾기", "글에 숨은 문자나 AI를 속이는 문구, 정보를 빼내는 주소가 있는지 확인합니다."],
+      fdai_get_advisor_recommendations: ["Azure 권고 보기", "비용과 안정성 권고, 곧 종료되는 서비스를 보여 줍니다."],
+      fdai_search_operational_documents: ["운영 문서 찾기", "작업 절차서와 구성 문서를 찾습니다."],
+      fdai_get_agent_stewardship: ["에이전트 담당자 보기", "FDAI 에이전트의 역할과 담당자를 보여 줍니다."],
+      fdai_ask_bragi: ["운영 상태 질문하기", "운영 상태를 물으면 기록을 근거로 답합니다. 2,000자까지 물을 수 있습니다."],
+      fdai_propose_incident: ["인시던트 초안 형식 확인", "인시던트 초안의 형식을 확인해 돌려줍니다. 저장하지 않습니다."],
+      fdai_submit_hil_request: ["승인 요청 초안 형식 확인", "승인 요청 초안의 형식을 확인해 돌려줍니다. 저장하지 않아 승인 대기함에 나오지 않습니다."],
+      fdai_run_assurance_twin_sim: ["저장된 점검 결과 보기", "변경 전 점검 결과를 읽습니다. 새로 계산하지 않습니다."],
+      fdai_approve_hil_decision: ["승인 결정하기", "승인은 사람만 할 수 있습니다."],
+      fdai_grant_iam_role: ["권한 부여하기", "권한은 사람만 바꿀 수 있습니다."],
+      fdai_promote_policy_rule: ["정책과 규칙 바꾸기", "정책과 규칙은 사람이 검토한 뒤에만 바꿉니다."],
+      fdai_execute_action_run: ["조치 실행하기", "승인하는 쪽과 실행하는 쪽을 나누려고 외부에서 실행하지 못하게 합니다."],
+      fdai_inject_chaos_fault: ["장애 일으키기", "장애 주입과 긴급 해제는 외부에 열지 않습니다."],
+      "subscription-scope": ["관리하는 구독 범위", "FDAI가 관리하는 구독과 리소스 그룹입니다."],
+      "ontology-catalog": ["리소스 종류와 관계", "리소스 종류와 서로의 관계를 정리한 목록입니다."],
+      "posture-summary": ["운영 상태 요약", "마지막 확인 시각이 붙은 운영 상태 요약입니다."],
+      "change-windows": ["변경 일정", "점검 시간과 변경 금지 기간입니다."],
+      "stewardship-matrix": ["에이전트 담당자 표", "에이전트별 역할과 담당자입니다."],
+      "mcp-pinned-manifest": ["도구 목록 확인값", "열어 둔 도구가 바뀌지 않았는지 확인하는 값입니다."],
+      "pre-deploy-safety-check": ["배포 전 점검", "배포 전에 영향, 변경 일정, 안전성을 차례로 확인합니다."],
+      "incident-triage-brief": ["인시던트 초기 정리", "열린 인시던트, 원인, 담당자, 작업 절차서를 한 번에 모아 줍니다."],
+      "subscription-security-review": ["구독 보안 점검", "보안 약점, Azure 권고, 외부 도구 점검 결과를 함께 봅니다."],
+      "sre.incident.investigate": ["인시던트 조사 맡기기", "인시던트의 원인 자료와 담당자를 모아 조사 결과를 만듭니다."],
+      "change.safety.review": ["변경 검토 맡기기", "배포나 변경 전에 영향과 일정, 정책을 확인합니다."],
+      "security.subscription.assess": ["구독 보안 점검 맡기기", "보안 약점, 보안 알림, 외부 도구 위험을 점검합니다."],
+      "finops.optimization.analyze": ["비용 분석 맡기기", "안정성을 먼저 지키면서 비용 권고와 종료 예정 서비스를 분석합니다."],
+      "knowledge.evidence.brief": ["자료 정리 맡기기", "운영 기록과 문서를 모아 정리합니다. 근거가 없으면 답을 보류합니다."],
+      "ops.remediation.propose": ["조치 초안 받기", "조치 초안을 담당자가 이어받을 수 있게 돌려줍니다. 승인 대기함에는 저장하지 않습니다."],
+      "labs.twin.simulate": ["저장된 점검 결과 받기", "변경 전 점검 결과를 읽어 돌려줍니다. 새로 계산하지 않습니다."]
+    };
+    const agItemKey = (item) => String(item?.id || item?.name || "");
+    const agItemName = (item) => AG_ITEM_KO[agItemKey(item)]?.[0] || item?.title_ko || agItemKey(item);
+    const agItemDesc = (item) => (agIsEn() ? item?.description : AG_ITEM_KO[agItemKey(item)]?.[1]) || item?.description || "";
+    const agSearchText = (item) => `${agItemName(item)} ${agItemDesc(item)} ${item.name || ""} ${item.title_ko || ""} ${item.description || ""} ${item.mapped_api || ""} ${item.category_ko || ""} ${item.category || ""} ${AG_CATEGORY_KO[item.category]?.[0] || ""}`.toLowerCase();
+    const AG_STATE_KO = {
+      submitted: ["접수", "neutral"], working: ["처리 중", "neutral"], completed: ["완료", "live"],
+      "input-required": ["담당자 확인 필요", "human"], canceled: ["취소", "neutral"], failed: ["실패", "alert"], rejected: ["거절", "alert"]
+    };
+    const AG_OUTCOME_KO = { allowed: ["받음", "live"], blocked: ["막음", "alert"], denied: ["거부", "alert"] };
+    const AG_REASON_KO = {
+      ok: "문제가 없어 답을 보냈습니다.",
+      allowed_readonly_with_taint_flag: "의심스러운 문구가 있어 표시를 붙여 답했습니다.",
+      unknown_tool: "없는 도구를 불렀습니다.",
+      constitutional_tier3_forbidden: "외부에 열지 않는 기능입니다.",
+      input_budget_exceeded: "입력이 너무 깁니다.",
+      input_exceeds_2000_chars: "입력이 2,000자를 넘었습니다.",
+      tool_disabled_in_lab: "꺼 둔 도구입니다.",
+      skill_disabled_in_lab: "꺼 둔 스킬입니다.",
+      prompt_taint_blocked_tier2: "의심스러운 문구가 있어 막았습니다.",
+      mcp_disabled: "MCP 연결을 꺼 두었습니다.",
+      a2a_disabled: "A2A 연결을 꺼 두었습니다.",
+      caller_not_allowlisted: "허용한 호출자가 아닙니다.",
+      nested_a2a_hop_forbidden: "다른 에이전트가 다시 넘긴 요청입니다.",
+      external_agent_approval_forgery_blocked: "승인을 대신하려는 요청입니다.",
+      task_canceled: "작업을 취소했습니다.",
+      lab_config_updated: "이 화면에서 설정을 바꿨습니다.",
+      cannot_enable_tier3_tool: "열 수 없는 도구를 켜려고 했습니다."
+    };
+    const agReason = (code) => AG_REASON_KO[code] || (code ? "이유 설명이 없습니다." : "이유가 기록되지 않았습니다.");
+    const agFindItem = (key) => {
+      const d = agState.summary || {};
+      return [d.mcp_tools, d.a2a_skills, d.mcp_resources, d.mcp_prompts].flatMap((l) => (Array.isArray(l) ? l : [])).find((it) => agItemKey(it) === key) || null;
     };
 
     function agDefaultToolArgs(name) {
@@ -84,7 +167,7 @@
         quickPick.value = opts.pickValue;
       }
       document.querySelectorAll("#agPresetChips [data-ag-preset]").forEach((b) => b.classList.remove("is-active"));
-      setTxt("agInspStatusText", opts.statusHint || "요청 파라미터가 Playground에 불러와졌습니다. [Playground 실행 ▶]을 누르세요.");
+      setTxt("agInspStatusText", `보낼 값을 채웠습니다${opts.itemName ? ` · ${opts.itemName}` : ""}`);
       if (getActivePanelId() === "agent-gateway") {
         setLabUrlParams({
           pg_proto: proto === "mcp" ? null : proto,
@@ -208,7 +291,7 @@
         }
         window.fdaiAnnounce?.("클립보드에 복사되었습니다.");
         if (btnEl) {
-          btnEl.textContent = "복사됨 ✓";
+          btnEl.textContent = "복사했습니다";
           window.setTimeout(() => { btnEl.textContent = defaultLabel; }, 1600);
         }
       } catch (_e) {
@@ -308,19 +391,19 @@
       const sel = document.getElementById("agInspQuickPick");
       if (!sel) return;
       const frag = document.createDocumentFragment();
-      const first = agEl("option", "", agState.pgProtocol === "mcp" ? "MCP 도구 선택 시 파라미터 자동 채움" : "A2A 스킬 선택 시 파라미터 자동 채움");
+      const first = agEl("option", "", agState.pgProtocol === "mcp" ? "도구를 고르세요" : "스킬을 고르세요");
       first.value = "";
       frag.appendChild(first);
       if (agState.summary) {
         if (agState.pgProtocol === "mcp" && Array.isArray(agState.summary.mcp_tools)) {
           agState.summary.mcp_tools.forEach((t) => {
-            const opt = agEl("option", "", `[Tier ${t.tier}] ${t.name} - ${t.title_ko || ""}`);
+            const opt = agEl("option", "", agItemName(t));
             opt.value = `mcp:${t.name}`;
             frag.appendChild(opt);
           });
         } else if (agState.pgProtocol === "a2a" && Array.isArray(agState.summary.a2a_skills)) {
           agState.summary.a2a_skills.forEach((s) => {
-            const opt = agEl("option", "", `[Tier ${s.tier}] ${s.id} - ${s.title_ko || ""}`);
+            const opt = agEl("option", "", agItemName(s));
             opt.value = `a2a:${s.id}`;
             frag.appendChild(opt);
           });
@@ -356,7 +439,7 @@
         if (!catMap.has(key)) {
           catMap.set(key, {
             key,
-            label: t.category_ko || key,
+            label: AG_CATEGORY_KO[key]?.[0] || t.category_ko || key,
             tier: Number(t.tier || 1),
             kind: "tools",
             locked: Number(t.tier) === 3 || Boolean(t.locked_blocked),
@@ -371,7 +454,7 @@
       });
       categories.push({
         key: "resources",
-        label: "MCP 리소스 URI",
+        label: AG_CATEGORY_KO.resources[0],
         tier: 0,
         kind: "resources",
         locked: false,
@@ -380,7 +463,7 @@
       });
       categories.push({
         key: "prompts",
-        label: "MCP 작업 프롬프트",
+        label: AG_CATEGORY_KO.prompts[0],
         tier: 0,
         kind: "prompts",
         locked: false,
@@ -499,13 +582,13 @@
         return;
       }
       box.hidden = false;
-      if (cnt) cnt.textContent = `${events.length} events`;
+      if (cnt) cnt.textContent = `${events.length}건`;
       const frag = document.createDocumentFragment();
       events.forEach((ev, idx) => {
         const li = agEl("li", "ag-sse-item");
-        li.appendChild(agEl("span", "cell-mono ag-pin-chip", `#${idx + 1} ${ev.event || "message"}`));
-        const stateText = ev.state || (ev.isFinal ? "artifact (final)" : "event");
-        li.appendChild(makeBadgeSpan(ev.state === "completed" || ev.isFinal ? "tone-live" : "tone-neutral", stateText, false));
+        li.appendChild(agEl("span", "cell-muted sl-num-cell", String(idx + 1)));
+        const [stateText, stateTone] = AG_STATE_KO[ev.state] || [ev.isFinal ? "마지막 응답" : "중간 응답", ev.isFinal ? "live" : "neutral"];
+        li.appendChild(makeBadgeSpan(`tone-${stateTone}`, stateText, false));
         li.appendChild(agEl("span", "cell-muted", ev.note || ""));
         frag.appendChild(li);
       });
@@ -552,7 +635,7 @@
       }
       const heroEl = document.querySelector(".ag-hero-card");
       labSetBusy(heroEl, true);
-      if (metaEl) metaEl.textContent = "프로브 점검 중...";
+      if (metaEl) metaEl.textContent = "확인 중";
       const t0 = performance.now();
       try {
         const [sumRes, cardRes] = await Promise.all([
@@ -580,21 +663,21 @@
           const durTxt = labFormatDurationMs(ms);
           if (metaEl) {
             metaEl.dataset.tzClockOnly = "1";
-            labStampTzEl(metaEl, nowIso, `연결 정상 · ${durTxt} · `, "");
+            labStampTzEl(metaEl, nowIso, `응답 ${durTxt} · `, "");
           }
-          labPushActivity("gateway-probe", `MCP+A2A 연결 정상 (${durTxt})`, "agent-gateway");
-          if (typeof toast === "function") toast(`MCP · A2A 게이트웨이 연결 정상 (${durTxt})`);
+          labPushActivity("gateway-probe", `응답 확인 (${durTxt})`, "agent-gateway");
+          if (typeof toast === "function") toast(`연결을 확인했습니다. 응답 ${durTxt}`);
         } else {
-          if (metaEl) metaEl.textContent = `프로브 경고 (HTTP ${sumRes.status}/${cardRes.status})`;
-          if (badgeEl) setBadge(badgeEl, "tone-sre", "프로브 점검 주의");
+          if (metaEl) metaEl.textContent = `오류 응답 (HTTP ${sumRes.ok ? cardRes.status : sumRes.status})`;
+          if (badgeEl) setBadge(badgeEl, "tone-sre", "응답에 오류가 있음");
           labPushActivity("gateway-probe-warn", `HTTP ${sumRes.status}/${cardRes.status}`, "agent-gateway");
         }
       } catch (err) {
         if ((err && err.name === "AbortError") || seq !== agProbeSeq) return;
         window.__fdaiReportDiag?.("labs", err);
-        if (metaEl) metaEl.textContent = "프로브 연결 실패";
-        if (badgeEl) setBadge(badgeEl, "tone-neutral", "게이트웨이 응답 없음");
-        labPushActivity("gateway-probe-error", "게이트웨이 응답 없음", "agent-gateway");
+        if (metaEl) metaEl.textContent = "응답 없음";
+        if (badgeEl) setBadge(badgeEl, "tone-neutral", "응답 없음");
+        labPushActivity("gateway-probe-error", "응답 없음", "agent-gateway");
       } finally {
         if (agProbeAbort === controller) agProbeAbort = null;
         labSetBusy(heroEl, false);
@@ -636,16 +719,16 @@
         agState.promptBundle = data;
         agRenderActivePromptView();
         if (metaEl) {
-          metaEl.textContent = `도구 ${data.enabled_tool_count ?? 0}개 · 스킬 ${data.enabled_skill_count ?? 0}개 · ${data.target_label || ""}`;
+          metaEl.textContent = `도구 ${data.enabled_tool_count ?? 0}개 · 스킬 ${data.enabled_skill_count ?? 0}개 포함`;
         }
         if (pinBadge && data.manifest_sha256) {
           const fullSha = String(data.manifest_sha256);
-          setBadge(pinBadge, "tone-neutral", `SHA-256 ${fullSha.slice(0, 12)}...`);
-          pinBadge.setAttribute("data-ut-tip", `Manifest SHA-256: ${fullSha}`);
+          setBadge(pinBadge, "tone-neutral", "도구 목록 확인값 포함");
+          pinBadge.setAttribute("data-ut-tip", `도구 목록 확인값: ${fullSha}`);
         }
       } catch (err) {
         if ((err && err.name === "AbortError") || seq !== agPromptSeq) return;
-        agPaintCode("agPromptPreviewCode", "연동 프롬프트를 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.", "plain");
+        agPaintCode("agPromptPreviewCode", "안내문을 불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.", "plain");
       } finally {
         if (agPromptAbort === controller) agPromptAbort = null;
       }
@@ -660,247 +743,181 @@
         });
         const body = await res.json().catch(() => ({}));
         if (!res.ok) {
-          const msg = body.error || `설정 변경 거부 (HTTP ${res.status})`;
+          const msg = `설정을 바꾸지 못했습니다 (HTTP ${res.status})`;
           if (typeof toast === "function") toast(msg);
           return false;
         }
         await agFetchAndRender();
         return true;
       } catch (_e) {
-        if (typeof toast === "function") toast("게이트웨이 설정을 저장하지 못했습니다.");
+        if (typeof toast === "function") toast("설정을 저장하지 못했습니다.");
         return false;
       }
+    }
+
+    // A row opens the details. Its own buttons and switches keep their work.
+    function agItemRow(id, open, ...cells) {
+      const tr = document.createElement("tr");
+      tr.setAttribute("data-ag-item", id);
+      tr.append(...cells);
+      window.FdaiParts?.drawer.bindRow(tr, open);
+      return tr;
+    }
+
+    function agEmptyRow(tbody, cols, text) {
+      const tr = document.createElement("tr");
+      const td = agEl("td", "cell-muted", text);
+      td.colSpan = cols;
+      tr.appendChild(td);
+      tbody.replaceChildren(tr);
+    }
+
+    function agTextCell(text, strong) {
+      const td = document.createElement("td");
+      const el = agEl("div", strong ? "ag-item-name" : "", text);
+      if (agState.mcpSearch) labHighlightText(el, agState.mcpSearch);
+      td.appendChild(el);
+      return td;
+    }
+
+    function agTryCell(item, locked) {
+      const td = agEl("td", "ag-col-nowrap");
+      const btn = agEl("button", "cs-btn cs-btn-sm ag-try-btn", locked ? "막히는지 시험" : "시험");
+      btn.type = "button";
+      btn.setAttribute("aria-label", `${agItemName(item)} 시험하기`);
+      btn.addEventListener("click", () => agTryItem(item));
+      td.appendChild(btn);
+      return td;
+    }
+
+    function agToggleCell(item, kind) {
+      const td = agEl("td", "ag-col-nowrap");
+      if (item.locked_blocked) {
+        td.appendChild(makeBadgeSpan("tone-neutral", "열 수 없음", false));
+        return td;
+      }
+      const lbl = agEl("label", "cs-switch-inline");
+      const cb = document.createElement("input");
+      cb.type = "checkbox";
+      cb.checked = Boolean(item.enabled);
+      cb.setAttribute("aria-label", `${agItemName(item)} 외부에 열기`);
+      cb.addEventListener("change", () => {
+        const on = cb.checked;
+        cb.disabled = true;
+        agPatchConfig({ [kind]: { [agItemKey(item)]: on } }).then((ok) => {
+          cb.disabled = false;
+          if (!ok) cb.checked = !on;
+        });
+      });
+      lbl.addEventListener("click", (ev) => ev.stopPropagation());
+      lbl.append(cb, agEl("span", "", item.enabled ? "켜짐" : "꺼짐"));
+      td.appendChild(lbl);
+      return td;
+    }
+
+    const agItemKind = (item) => (item.uri ? "resource" : item.id ? "skill" : "input_schema" in item ? "tool" : "prompt");
+
+    // Fills the test form with a request for this item.
+    function agTryItem(item) {
+      const kind = agItemKind(item);
+      const key = agItemKey(item);
+      const base = { protocol: "mcp", hop: 0, itemName: agItemName(item) };
+      if (kind === "tool") {
+        agLoadIntoPlayground({ ...base, method: "tools/call", pickValue: `mcp:${key}`, params: { name: key, arguments: agDefaultToolArgs(key) } });
+      } else if (kind === "resource") {
+        agLoadIntoPlayground({ ...base, method: "resources/read", params: { uri: item.uri } });
+      } else if (kind === "prompt") {
+        const args = {};
+        (Array.isArray(item.arguments) ? item.arguments : []).forEach((arg) => {
+          const name = typeof arg === "string" ? arg : arg?.name || "";
+          if (name) args[name] = name === "target_resource" ? "target-workload-service" : "dev";
+        });
+        agLoadIntoPlayground({ ...base, method: "prompts/get", params: { name: key, arguments: args } });
+      } else {
+        agLoadIntoPlayground({
+          ...base,
+          protocol: "a2a",
+          method: "tasks/send",
+          pickValue: `a2a:${key}`,
+          params: { skillId: key, message: { role: "user", parts: [{ type: "text", text: item.examples?.[0] || "현재 구독 상태를 분석해줘" }] } }
+        });
+      }
+    }
+
+    // Details of a tool, a skill, a resource or a prompt.
+    function agOpenItem(item, trigger) {
+      const kind = agItemKind(item);
+      const key = agItemKey(item);
+      const locked = Boolean(item.locked_blocked);
+      const draft = item.tier === 2;
+      const switches = kind === "tool" || kind === "skill";
+      const required = item.input_schema?.required || [];
+      const inputs = kind === "tool"
+        ? Object.entries(item.input_schema?.properties || {}).map(([name, p]) => [name, required.includes(name), p?.type])
+        : (Array.isArray(item.arguments) ? item.arguments : []).map((a) => (typeof a === "string" ? [a, false] : [a?.name, Boolean(a?.required)]));
+      const typeKo = { string: "글자", integer: "숫자", number: "숫자", boolean: "예 또는 아니요", array: "목록", object: "묶음" };
+      const badge = !switches ? ["읽기 전용", "neutral"] : locked ? ["열 수 없음", "neutral"] : item.enabled ? ["켜짐", "live"] : ["꺼짐", "neutral"];
+      const place = { tool: "MCP 도구", skill: "A2A 스킬", resource: "MCP 자료", prompt: "MCP 안내문" }[kind];
+      openUpgradedDrawer({
+        triggerEl: trigger,
+        skipUrl: !trigger,
+        itemId: `${kind}:${key}`,
+        title: agItemName(item),
+        badge: badge[0],
+        tone: badge[1],
+        meta: `실험 · ${place}`,
+        summary: agItemDesc(item),
+        primaryFacts: [
+          ["할 수 있는 일", locked ? "없음 (항상 막음)" : draft ? "질문과 초안 확인만" : "읽기만"],
+          ["운영 환경 변경", "하지 않음"],
+          kind === "tool" ? ["분류", AG_CATEGORY_KO[item.category]?.[0] || item.category_ko] : null,
+          kind === "skill" ? ["참고하는 에이전트", (item.pantheon_agents || []).join(", ")] : null,
+          kind === "skill" ? ["사람 승인", item.requires_human_approval ? "필요함" : "필요 없음"] : null,
+          switches ? ["지금까지 받은 호출", "", "호출 수는 도구별로 세지 않습니다."] : null
+        ].filter(Boolean).map(([k, v, why]) => [k, v || (why ? `기록 없음 · ${why}` : "")]),
+        sections: inputs.length ? [{
+          title: "넣는 값",
+          count: `${inputs.length}개`,
+          list: inputs.map(([name, must, type]) => ({ name: AG_INPUT_KO[name] || name.replaceAll("_", " "), sub: [typeKo[type], must ? "꼭 넣어야 함" : "넣지 않아도 됨"].filter(Boolean).join(" · ") }))
+        }] : [],
+        nextStep: locked
+          ? "켤 수 없습니다. 시험하면 요청이 막히는 것을 볼 수 있습니다."
+          : switches && !item.enabled
+            ? "외부 에이전트가 쓰게 하려면 표에서 켜세요."
+            : "아래에서 바로 시험해 볼 수 있습니다.",
+        nextLinks: [
+          { label: "시험하기", onClick: () => { window.FdaiParts?.drawer.close(); agTryItem(item); } },
+          kind === "tool" ? { label: "입력 형식 복사", onClick: () => agCopyText(JSON.stringify(item.input_schema || {}, null, 2)).then(() => toast("입력 형식을 복사했습니다.")) } : null
+        ].filter(Boolean),
+        techFacts: [
+          ["이름", key],
+          ["주소", item.uri],
+          ["연결된 API", item.mapped_api],
+          ["확인값 (SHA-256)", item.sha256_pin],
+          ["서버가 붙인 이름", item.id ? item.name : ""]
+        ].filter((r) => r[1]),
+        codePayload: kind === "tool" ? { title: "입력 형식 (JSON)", src: JSON.stringify(item.input_schema || { type: "object", properties: {} }, null, 2), lang: "json" } : null
+      });
     }
 
     function agRenderMcpToolsRows(tools, showCategoryChip) {
       const tbody = document.querySelector("#agMcpToolsTable tbody");
       if (!tbody) return;
       const list = Array.isArray(tools) ? tools : [];
-      if (!list.length) {
-        const tr = document.createElement("tr");
-        const td = agEl("td", "cell-muted", agState.mcpSearch ? "검색 조건에 일치하는 MCP 도구가 없습니다." : "표시할 MCP 도구가 없습니다.");
-        td.colSpan = 5;
-        tr.appendChild(td);
-        tbody.replaceChildren(tr);
-        return;
-      }
-      const frag = document.createDocumentFragment();
-      list.forEach((t) => {
-        const tr = document.createElement("tr");
-
-        const tdName = document.createElement("td");
-        const headRow = agEl("div", "ag-tool-head-row");
-        const nameSpan = agEl("span", "cell-mono ag-item-name", t.name);
-        if (agState.mcpSearch) labHighlightText(nameSpan, agState.mcpSearch);
-        headRow.appendChild(nameSpan);
-        if (showCategoryChip) {
-          const tierTone = t.tier === 1 ? "tone-live" : (t.tier === 2 ? "tone-human" : "tone-alert");
-          headRow.appendChild(makeBadgeSpan(tierTone, `Tier ${t.tier} · ${t.category_ko || t.category || ""}`, false));
-        }
-        tdName.appendChild(headRow);
-        const subTitleEl = agEl("div", "cell-muted ag-item-sub", t.title_ko || "");
-        if (agState.mcpSearch) labHighlightText(subTitleEl, agState.mcpSearch);
-        tdName.appendChild(subTitleEl);
-
-        const tdDesc = document.createElement("td");
-        const descEl = agEl("div", "", t.description || "");
-        if (agState.mcpSearch) labHighlightText(descEl, agState.mcpSearch);
-        tdDesc.appendChild(descEl);
-        const metaRow = agEl("div", "ag-api-meta-row");
-        if (t.mapped_api) {
-          const apiChip = agEl("span", "ag-api-chip", t.mapped_api);
-          if (agState.mcpSearch) labHighlightText(apiChip, agState.mcpSearch);
-          metaRow.appendChild(apiChip);
-        }
-        const schemaJson = JSON.stringify(t.input_schema || { type: "object", properties: {} });
-        const schemaBytes = typeof TextEncoder === "function" ? new TextEncoder().encode(schemaJson).length : schemaJson.length;
-        metaRow.appendChild(agEl("span", "ag-pin-chip sl-num-cell", `스키마 ${labFormatBytes(schemaBytes)}`));
-        tdDesc.appendChild(metaRow);
-
-        const tdPin = agEl("td", "ag-col-nowrap");
-        if (t.sha256_pin) {
-          const fullPin = String(t.sha256_pin);
-          const pinBtn = agEl("button", "ag-pin-btn", fullPin.slice(0, 12));
-          pinBtn.type = "button";
-          pinBtn.setAttribute("data-action-surface", "copy");
-          pinBtn.title = `SHA-256: ${fullPin} (클릭 복사)`;
-          pinBtn.setAttribute("data-ut-tip", `SHA-256: ${fullPin}`);
-          pinBtn.setAttribute("aria-label", `${t.name} SHA-256 복사`);
-          pinBtn.addEventListener("click", () => {
-            agCopyText(String(t.sha256_pin), pinBtn, String(t.sha256_pin).slice(0, 12));
-          });
-          tdPin.appendChild(pinBtn);
-        } else {
-          tdPin.appendChild(agEl("span", "cell-muted", "-"));
-        }
-
-        const tdTry = agEl("td", "ag-col-nowrap");
-        const actWrap = agEl("div", "ag-row-actions");
-        const tryBtn = agEl("button", "cs-btn cs-btn-sm ag-try-btn", t.locked_blocked ? "차단 시험 ▶" : "시험 ▶");
-        tryBtn.type = "button";
-        tryBtn.setAttribute("aria-label", `${t.name} Playground로 불러오기`);
-        tryBtn.addEventListener("click", () => {
-          agLoadIntoPlayground({
-            protocol: "mcp",
-            method: "tools/call",
-            hop: 0,
-            pickValue: `mcp:${t.name}`,
-            params: { name: t.name, arguments: agDefaultToolArgs(t.name) },
-            statusHint: t.locked_blocked
-              ? `Tier 3 차단 경로(${t.name})를 불러왔습니다. 실행 시 -32003 헌법 차단을 검증합니다.`
-              : `MCP 도구(${t.name})를 불러왔습니다. [Playground 실행 ▶]을 누르세요.`
-          });
-        });
-        const schemaBtn = agEl("button", "cs-btn cs-btn-sm ag-try-btn ag-schema-copy-btn", "스키마");
-        schemaBtn.type = "button";
-        schemaBtn.setAttribute("data-action-surface", "copy");
-        schemaBtn.setAttribute("aria-label", `${t.name} 스키마 JSON 복사`);
-        schemaBtn.addEventListener("click", () => {
-          labCopyJson({
-            name: t.name,
-            category: t.category,
-            tier: t.tier,
-            title_ko: t.title_ko,
-            description: t.description,
-            mapped_api: t.mapped_api,
-            sha256_pin: t.sha256_pin || null,
-            read_only: Boolean(t.read_only),
-            locked_blocked: Boolean(t.locked_blocked),
-            input_schema: t.input_schema || { type: "object", properties: {} }
-          }, schemaBtn, `${t.name} 도구 스키마 JSON을 복사했습니다.`);
-        });
-        actWrap.append(tryBtn, schemaBtn);
-        tdTry.appendChild(actWrap);
-
-        const tdToggle = agEl("td", "ag-col-nowrap");
-        if (t.locked_blocked) {
-          tdToggle.appendChild(makeBadgeSpan("tone-alert", "헌법 차단 잠금", true));
-        } else {
-          const lbl = agEl("label", "cs-switch-inline");
-          const cb = document.createElement("input");
-          cb.type = "checkbox";
-          cb.checked = Boolean(t.enabled);
-          cb.setAttribute("aria-label", `${t.name} 노출 토글`);
-          cb.addEventListener("change", () => {
-            const payload = { tool_toggles: {} };
-            payload.tool_toggles[t.name] = cb.checked;
-            agPatchConfig(payload);
-          });
-          lbl.append(cb, agEl("span", "", t.enabled ? "활성" : "비활성"));
-          tdToggle.appendChild(lbl);
-        }
-
-        tr.append(tdName, tdDesc, tdPin, tdTry, tdToggle);
-        frag.appendChild(tr);
-      });
-      tbody.replaceChildren(frag);
+      if (!list.length) return agEmptyRow(tbody, 4, agState.mcpSearch ? "검색한 도구가 없습니다." : "표시할 도구가 없습니다.");
+      tbody.replaceChildren(...list.map((t) => {
+        const name = agTextCell(agItemName(t), true);
+        if (showCategoryChip) name.appendChild(agEl("div", "cell-muted ag-item-sub", AG_CATEGORY_KO[t.category]?.[0] || t.category_ko || ""));
+        return agItemRow(`tool:${t.name}`, (tr) => agOpenItem(t, tr), name, agTextCell(agItemDesc(t)), agTryCell(t, t.locked_blocked), agToggleCell(t, "tool_toggles"));
+      }));
     }
 
-    function agRenderMcpResourcesRows(items) {
-      const tbody = document.querySelector("#agMcpResourcesTable tbody");
+    function agRenderReadOnlyRows(tableId, items, empty) {
+      const tbody = document.querySelector(`#${tableId} tbody`);
       if (!tbody) return;
       const list = Array.isArray(items) ? items : [];
-      if (!list.length) {
-        const tr = document.createElement("tr");
-        const td = agEl("td", "cell-muted", "표시할 MCP 리소스가 없습니다.");
-        td.colSpan = 4;
-        tr.appendChild(td);
-        tbody.replaceChildren(tr);
-        return;
-      }
-      const frag = document.createDocumentFragment();
-      list.forEach((it) => {
-        const tr = document.createElement("tr");
-        const tdUri = document.createElement("td");
-        tdUri.appendChild(agEl("div", "cell-mono ag-item-name", it.uri || "-"));
-        tdUri.appendChild(agEl("div", "cell-mono cell-muted ag-item-sub", it.name || ""));
-
-        const tdDesc = document.createElement("td");
-        tdDesc.appendChild(agEl("div", "ag-item-name", it.title_ko || ""));
-        tdDesc.appendChild(agEl("div", "cell-muted ag-item-sub", it.description || ""));
-
-        const tdMime = document.createElement("td");
-        tdMime.appendChild(agEl("span", "ag-api-chip", it.mime_type || "application/json"));
-
-        const tdTry = document.createElement("td");
-        const btn = agEl("button", "cs-btn cs-btn-sm ag-try-btn", "읽기 ▶");
-        btn.type = "button";
-        btn.setAttribute("aria-label", `${it.uri} 읽기 시험`);
-        btn.addEventListener("click", () => {
-          agLoadIntoPlayground({
-            protocol: "mcp",
-            method: "resources/read",
-            hop: 0,
-            params: { uri: it.uri || "" },
-            statusHint: `MCP 리소스(${it.uri}) 읽기 요청을 불러왔습니다.`
-          });
-        });
-        tdTry.appendChild(btn);
-
-        tr.append(tdUri, tdDesc, tdMime, tdTry);
-        frag.appendChild(tr);
-      });
-      tbody.replaceChildren(frag);
-    }
-
-    function agRenderMcpPromptsRows(items) {
-      const tbody = document.querySelector("#agMcpPromptsTable tbody");
-      if (!tbody) return;
-      const list = Array.isArray(items) ? items : [];
-      if (!list.length) {
-        const tr = document.createElement("tr");
-        const td = agEl("td", "cell-muted", "표시할 MCP 작업 프롬프트가 없습니다.");
-        td.colSpan = 3;
-        tr.appendChild(td);
-        tbody.replaceChildren(tr);
-        return;
-      }
-      const frag = document.createDocumentFragment();
-      list.forEach((it) => {
-        const tr = document.createElement("tr");
-        const tdName = document.createElement("td");
-        tdName.appendChild(agEl("div", "cell-mono ag-item-name", it.name || "-"));
-        tdName.appendChild(agEl("div", "cell-muted ag-item-sub", it.title_ko || ""));
-
-        const tdDesc = document.createElement("td");
-        tdDesc.appendChild(agEl("div", "", it.description || ""));
-        if (Array.isArray(it.arguments) && it.arguments.length) {
-          const argWrap = agEl("div", "ag-arg-list");
-          it.arguments.forEach((arg) => {
-            const argName = typeof arg === "string" ? arg : (arg && arg.name ? arg.name : "");
-            if (!argName) return;
-            const reqMark = arg && arg.required ? "*" : "";
-            argWrap.appendChild(agEl("span", "ag-api-chip", `${argName}${reqMark}`));
-          });
-          tdDesc.appendChild(argWrap);
-        }
-
-        const tdTry = document.createElement("td");
-        const btn = agEl("button", "cs-btn cs-btn-sm ag-try-btn", "불러오기 ▶");
-        btn.type = "button";
-        btn.setAttribute("aria-label", `${it.name} 프롬프트 시험`);
-        btn.addEventListener("click", () => {
-          const sampleArgs = {};
-          if (Array.isArray(it.arguments)) {
-            it.arguments.forEach((arg) => {
-              const argName = typeof arg === "string" ? arg : (arg && arg.name ? arg.name : "");
-              if (argName) sampleArgs[argName] = argName === "target_resource" ? "target-workload-service" : "dev";
-            });
-          }
-          agLoadIntoPlayground({
-            protocol: "mcp",
-            method: "prompts/get",
-            hop: 0,
-            params: { name: it.name || "", arguments: sampleArgs },
-            statusHint: `MCP 프롬프트(${it.name}) 요청을 불러왔습니다.`
-          });
-        });
-        tdTry.appendChild(btn);
-
-        tr.append(tdName, tdDesc, tdTry);
-        frag.appendChild(tr);
-      });
-      tbody.replaceChildren(frag);
+      if (!list.length) return agEmptyRow(tbody, 3, empty);
+      tbody.replaceChildren(...list.map((it) => agItemRow(`${agItemKind(it)}:${it.name}`, (tr) => agOpenItem(it, tr), agTextCell(agItemName(it), true), agTextCell(agItemDesc(it)), agTryCell(it, false))));
     }
 
     function agRenderMcpCatalogWorkbench(data) {
@@ -912,10 +929,10 @@
 
       if (tablist) {
         const groups = [
-          { title: "Tier 1 · 조회 전용", items: categories.filter((c) => c.tier === 1) },
-          { title: "Tier 2 · 초안 제안", items: categories.filter((c) => c.tier === 2) },
-          { title: "Tier 3 · 헌법 차단", items: categories.filter((c) => c.tier === 3) },
-          { title: "컨텍스트 · 템플릿", items: categories.filter((c) => c.tier === 0) }
+          { title: "읽기만", items: categories.filter((c) => c.tier === 1) },
+          { title: "질문과 초안", items: categories.filter((c) => c.tier === 2) },
+          { title: "항상 막음", items: categories.filter((c) => c.tier === 3) },
+          { title: "자료", items: categories.filter((c) => c.tier === 0) }
         ].filter((g) => g.items.length > 0);
 
         const frag = document.createDocumentFragment();
@@ -935,7 +952,7 @@
             const dotTone = c.kind !== "tools"
               ? "tone-neutral"
               : (c.locked
-                ? "tone-alert"
+                ? "tone-neutral"
                 : (c.tier === 2
                   ? (c.enabledCount > 0 ? "tone-human" : "tone-neutral")
                   : (c.enabledCount > 0 ? "tone-live" : "tone-neutral")));
@@ -943,7 +960,7 @@
             nameSpan.appendChild(agEl("span", "", c.label));
 
             const pillText = c.kind === "tools"
-              ? (c.locked ? `${c.items.length} 잠금` : `${c.enabledCount}/${c.items.length}`)
+              ? (c.locked ? String(c.items.length) : `${c.enabledCount}/${c.items.length}`)
               : String(c.items.length);
             btn.append(nameSpan, agEl("span", "ag-cat-tab-pill", pillText));
             grpEl.appendChild(btn);
@@ -962,14 +979,11 @@
       if (searching) {
         const q = agState.mcpSearch.trim().toLowerCase();
         const allTools = Array.isArray(data.mcp_tools) ? data.mcp_tools : [];
-        const matched = allTools.filter((t) => {
-          const hay = `${t.name || ""} ${t.title_ko || ""} ${t.description || ""} ${t.mapped_api || ""} ${t.category_ko || ""} ${t.category || ""}`.toLowerCase();
-          return hay.includes(q);
-        });
-        setTxt("agCatStageTitle", `검색 결과: "${agState.mcpSearch.trim()}"`);
-        if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "전체 분류 검색");
-        setTxt("agCatStageStat", `${matched.length} / ${allTools.length} 도구`);
-        setTxt("agCatStageDesc", "전체 MCP 도구에서 이름·설명·매핑 API가 일치하는 항목을 표시합니다. 검색어를 지우면 분류 탭으로 돌아갑니다.");
+        const matched = allTools.filter((t) => agSearchText(t).includes(q));
+        setTxt("agCatStageTitle", `검색: ${agState.mcpSearch.trim()}`);
+        if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "모든 분류");
+        setTxt("agCatStageStat", `${matched.length}개`);
+        setTxt("agCatStageDesc", "검색어를 지우면 분류 목록으로 돌아갑니다.");
         if (bulkBtn) bulkBtn.hidden = true;
         if (toolsView) toolsView.hidden = false;
         if (resView) resView.hidden = true;
@@ -977,19 +991,17 @@
         agRenderMcpToolsRows(matched, true);
       } else if (active) {
         setTxt("agCatStageTitle", active.label);
-        setTxt("agCatStageDesc", AG_CATEGORY_DESC_KO[active.key] || "선택한 분류의 MCP 역량과 노출 상태를 확인합니다.");
+        setTxt("agCatStageDesc", AG_CATEGORY_KO[active.key]?.[1] || "");
         if (active.kind === "tools") {
-          const tierTone = active.tier === 1 ? "tone-live" : (active.tier === 2 ? "tone-human" : "tone-alert");
-          const tierLabel = active.tier === 1
-            ? "Tier 1 · 조회 전용"
-            : (active.tier === 2 ? "Tier 2 · 초안 제안 (옵트인)" : "Tier 3 · 헌법 영구 차단");
+          const tierTone = active.tier === 2 ? "tone-human" : "tone-neutral";
+          const tierLabel = active.tier === 1 ? "읽기만" : active.tier === 2 ? "질문과 초안" : "항상 막음";
           if (badgeEl) setPlainBadge(badgeEl, tierTone, tierLabel);
-          setTxt("agCatStageStat", active.locked ? `${active.items.length}개 영구 차단` : `활성 ${active.enabledCount} / ${active.items.length}`);
+          setTxt("agCatStageStat", active.locked ? `${active.items.length}개` : `${active.items.length}개 중 ${active.enabledCount}개 켜짐`);
           if (bulkBtn) {
             if (!active.locked && active.items.length >= 2) {
               const allOn = active.enabledCount === active.items.length;
               bulkBtn.hidden = false;
-              bulkBtn.textContent = allOn ? "이 분류 전체 비활성" : "이 분류 전체 활성";
+              bulkBtn.textContent = allOn ? "모두 끄기" : "모두 켜기";
               bulkBtn.dataset.bulkNext = allOn ? "0" : "1";
               bulkBtn.dataset.bulkCat = active.key;
             } else {
@@ -1001,21 +1013,21 @@
           if (prmView) prmView.hidden = true;
           agRenderMcpToolsRows(active.items, false);
         } else if (active.kind === "resources") {
-          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "MCP 리소스");
-          setTxt("agCatStageStat", `${active.items.length}종 URI`);
+          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "읽기만");
+          setTxt("agCatStageStat", `${active.items.length}개`);
           if (bulkBtn) bulkBtn.hidden = true;
           if (toolsView) toolsView.hidden = true;
           if (resView) resView.hidden = false;
           if (prmView) prmView.hidden = true;
-          agRenderMcpResourcesRows(active.items);
+          agRenderReadOnlyRows("agMcpResourcesTable", active.items, "표시할 자료가 없습니다.");
         } else {
-          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "MCP 프롬프트");
-          setTxt("agCatStageStat", `${active.items.length}종 템플릿`);
+          if (badgeEl) setPlainBadge(badgeEl, "tone-neutral", "읽기만");
+          setTxt("agCatStageStat", `${active.items.length}개`);
           if (bulkBtn) bulkBtn.hidden = true;
           if (toolsView) toolsView.hidden = true;
           if (resView) resView.hidden = true;
           if (prmView) prmView.hidden = false;
-          agRenderMcpPromptsRows(active.items);
+          agRenderReadOnlyRows("agMcpPromptsTable", active.items, "표시할 안내문이 없습니다.");
         }
       }
 
@@ -1027,151 +1039,109 @@
 
     function agRenderA2aSkills(skills, agentCard) {
       const tbody = document.querySelector("#agA2aSkillsTable tbody");
-      if (tbody) {
-        const frag = document.createDocumentFragment();
-        (Array.isArray(skills) ? skills : []).forEach((s) => {
-          const tr = document.createElement("tr");
-
-          const tdId = document.createElement("td");
-          tdId.appendChild(agEl("div", "cell-mono ag-item-name", s.id));
-          tdId.appendChild(agEl("div", "cell-muted ag-item-sub", s.title_ko || ""));
-
-          const tdTier = document.createElement("td");
-          const tone = s.tier === 1 ? "tone-live" : "tone-human";
-          tdTier.appendChild(makeBadgeSpan(tone, s.requires_human_approval ? `Tier ${s.tier} · 저장 안 함` : `Tier ${s.tier} · 조회 전용`, false));
-
-          const tdAgents = document.createElement("td");
-          const agents = Array.isArray(s.pantheon_agents) ? s.pantheon_agents.join(", ") : "-";
-          tdAgents.appendChild(agEl("span", "cell-mono", agents));
-
-          const A2A_SKILL_DESC_KO = {
-            "sre.incident.investigate": "텔레메트리·인시던트·원인 분석 자료와 담당자 정보를 교차 연계해 근거 기반 조사 보고서를 생성합니다.",
-            "change.safety.review": "배포 또는 인프라 변경 전 영향 반경·점검 창·정책 준수 여부를 사전 심사합니다.",
-            "security.subscription.assess": "지정 범위 내 핵심 공격 경로·보안 알림·외부 도구 위험 신호를 읽기 전용으로 점검합니다.",
-            "finops.optimization.analyze": "신뢰성 제약을 우선 유지하면서 비용 권고·서비스 은퇴·용량 예측을 통합 분석합니다.",
-            "knowledge.evidence.brief": "온톨로지 사실·운영 이력·운영 문서를 종합하며 근거 부족 항목은 명시적으로 보류합니다.",
-            "ops.remediation.propose": "조치 초안을 담당자가 넘겨받을 수 있게 돌려줍니다. 승인 대기열에는 저장하지 않습니다.",
-            "labs.twin.simulate": "저장된 사전 검증 결과(규칙 판정과 코드 검토)를 읽습니다. 시뮬레이션은 실행하지 않습니다.",
-          };
-          const isEnLang = !!(window.fdaiV1I18n && typeof window.fdaiV1I18n.isEn === "function" && window.fdaiV1I18n.isEn());
-          const descText = (!isEnLang && A2A_SKILL_DESC_KO[s.id]) ? A2A_SKILL_DESC_KO[s.id] : (s.description || "");
-          const tdDesc = agEl("td", "", descText);
-
-          const tdTry = document.createElement("td");
-          const tryBtn = agEl("button", "cs-btn cs-btn-sm ag-try-btn", "시험 ▶");
-          tryBtn.type = "button";
-          tryBtn.setAttribute("aria-label", `${s.id} Playground로 불러오기`);
-          tryBtn.addEventListener("click", () => {
-            const samplePrompt = (Array.isArray(s.examples) && s.examples[0])
-              ? s.examples[0]
-              : `${s.id} 기준으로 현재 구독 상태를 분석해줘`;
-            agLoadIntoPlayground({
-              protocol: "a2a",
-              method: "tasks/send",
-              hop: 0,
-              pickValue: `a2a:${s.id}`,
-              params: {
-                skillId: s.id,
-                message: {
-                  role: "user",
-                  parts: [{ type: "text", text: samplePrompt }]
-                }
-              },
-              statusHint: `A2A 스킬(${s.id})을 불러왔습니다. [Playground 실행 ▶]을 누르세요.`
-            });
-          });
-          tdTry.appendChild(tryBtn);
-
-          const tdToggle = document.createElement("td");
-          const lbl = agEl("label", "cs-switch-inline");
-          const cb = document.createElement("input");
-          cb.type = "checkbox";
-          cb.checked = Boolean(s.enabled);
-          cb.setAttribute("aria-label", `${s.id} A2A 스킬 노출 토글`);
-          cb.addEventListener("change", () => {
-            const payload = { skill_toggles: {} };
-            payload.skill_toggles[s.id] = cb.checked;
-            agPatchConfig(payload);
-          });
-          lbl.append(cb, agEl("span", "", s.enabled ? "활성" : "비활성"));
-          tdToggle.appendChild(lbl);
-
-          tr.append(tdId, tdTier, tdAgents, tdDesc, tdTry, tdToggle);
-          frag.appendChild(tr);
-        });
-        tbody.replaceChildren(frag);
+      const list = Array.isArray(skills) ? skills : [];
+      if (tbody && !list.length) agEmptyRow(tbody, 5, "표시할 스킬이 없습니다.");
+      else if (tbody) {
+        tbody.replaceChildren(...list.map((s) => agItemRow(`skill:${s.id}`, (tr) => agOpenItem(s, tr),
+          agTextCell(agItemName(s), true), agTextCell(agItemDesc(s)), agEl("td", "ag-col-nowrap", s.requires_human_approval ? "초안만 (저장 안 함)" : "읽기만"),
+          agTryCell(s, false), agToggleCell(s, "skill_toggles"))));
       }
+      if (agentCard) agPaintCode("agAgentCardPreviewCode", JSON.stringify(agentCard, null, 2), "json");
+    }
 
-      if (agentCard) {
-        agPaintCode("agAgentCardPreviewCode", JSON.stringify(agentCard, null, 2), "json");
-      }
+    const agTaskText = (tk) => tk?.status?.message?.parts?.[0]?.text || "";
+    const agCalledName = (target) => {
+      const item = agFindItem(String(target || ""));
+      const other = { "gateway-config": "설정 변경", catalog: "설정 변경", "caller-allowlist": "호출자 확인", "hop-guard": "넘겨진 요청 확인", "input-budget": "입력 길이 확인", gateway: "연결 확인", "tasks/cancel": "작업 취소" };
+      return item ? agItemName(item) : other[target] || String(target || "") || "기록 없음";
+    };
+
+    function agOpenTask(tk, trigger) {
+      const [state, tone] = AG_STATE_KO[tk.status?.state] || ["상태 기록 없음", "neutral"];
+      const meta = tk.metadata || {};
+      openUpgradedDrawer({
+        triggerEl: trigger,
+        skipUrl: !trigger,
+        itemId: `task:${tk.id}`,
+        title: agCalledName(meta.skillId),
+        badge: state,
+        tone,
+        meta: "실험 · 외부 에이전트가 맡긴 작업",
+        summary: agTaskText(tk) || "결과 글이 기록되지 않았습니다.",
+        primaryFacts: [
+          ["호출자", meta.callerId || "기록 없음"],
+          ["사람 승인", meta.humanApprovalOnly ? "필요함 (외부에서 승인할 수 없음)" : "필요 없음"],
+          ["기록 시각", tk.status?.timestamp ? labFormatTimestamp(tk.status.timestamp) : "기록 없음"]
+        ],
+        nextStep: tk.status?.state === "input-required" ? "담당자가 초안을 확인하고 콘솔에서 직접 이어서 처리하세요." : "지금 할 일은 없습니다.",
+        techFacts: [["작업 ID", tk.id], ["스킬 이름", meta.skillId]].filter((r) => r[1])
+      });
+    }
+
+    function agOpenCall(ev, trigger) {
+      const [outcome, tone] = AG_OUTCOME_KO[ev.outcome] || ["결과 기록 없음", "neutral"];
+      openUpgradedDrawer({
+        triggerEl: trigger,
+        skipUrl: !trigger,
+        itemId: `call:${ev.seq}`,
+        title: agCalledName(ev.target),
+        badge: outcome,
+        tone,
+        meta: "실험 · 받은 호출",
+        summary: agReason(ev.reason_code),
+        primaryFacts: [
+          ["시각", ev.timestamp ? labFormatTimestamp(ev.timestamp) : "기록 없음"],
+          ["호출자", ev.caller_id || "기록 없음"],
+          ["연결 방식", String(ev.protocol || "").toUpperCase() || "기록 없음"],
+          ["의심스러운 문구", ev.tainted ? "있음" : "없음"]
+        ],
+        nextStep: ev.outcome === "allowed" ? "지금 할 일은 없습니다." : "모르는 호출자라면 허용한 호출자만 받도록 바꾸세요.",
+        techFacts: [["순번", ev.seq], ["요청 종류", ev.method], ["대상 이름", ev.target], ["이유 코드", ev.reason_code], ["묶음 ID", ev.correlation_id], ["확인값 (SHA-256)", ev.entry_hash], ["앞 기록 확인값", ev.prev_hash]].filter((r) => r[1])
+      });
     }
 
     function agRenderTasksAndAudit(tasks, audits) {
+      const badgeCell = ([text, tone]) => {
+        const td = agEl("td", "ag-col-nowrap");
+        td.appendChild(makeInlineStatusSpan(`tone-${tone}`, text));
+        return td;
+      };
       const taskBody = document.querySelector("#agTasksTable tbody");
-      if (taskBody) {
-        const list = Array.isArray(tasks) ? tasks : [];
-        if (!list.length) {
-          const tr = document.createElement("tr");
-          const td = agEl("td", "cell-muted", "아직 실행된 A2A 작업이 없습니다. 하단 Playground에서 바로 테스트할 수 있습니다.");
-          td.colSpan = 6;
-          tr.appendChild(td);
-          taskBody.replaceChildren(tr);
-        } else {
-          const frag = document.createDocumentFragment();
-          list.forEach((tk) => {
-            const tr = document.createElement("tr");
-            const st = tk.status && tk.status.state ? tk.status.state : "-";
-            const meta = tk.metadata || {};
-            const msgText = tk.status && tk.status.message && Array.isArray(tk.status.message.parts) && tk.status.message.parts[0]
-              ? tk.status.message.parts[0].text
-              : "-";
-            const stTone = st === "completed" ? "tone-live" : (st === "input-required" ? "tone-human" : "tone-neutral");
-            tr.appendChild(agEl("td", "cell-mono", tk.id || "-"));
-            tr.appendChild(agEl("td", "cell-mono", meta.skillId || "-"));
-            tr.appendChild(agEl("td", "cell-mono", meta.callerId || "-"));
-            const tdSt = document.createElement("td");
-            tdSt.appendChild(makeBadgeSpan(stTone, st, true));
-            tr.appendChild(tdSt);
-            tr.appendChild(agEl("td", "", meta.humanApprovalOnly ? "예 (외부 승인 금지)" : "아니오"));
-            tr.appendChild(agEl("td", "", msgText || "-"));
-            frag.appendChild(tr);
-          });
-          taskBody.replaceChildren(frag);
-        }
+      const taskList = Array.isArray(tasks) ? tasks : [];
+      if (taskBody && !taskList.length) agEmptyRow(taskBody, 4, "서버가 켜진 뒤 맡긴 작업이 없습니다. 아래 시험하기에서 보내 볼 수 있습니다.");
+      else if (taskBody) {
+        taskBody.replaceChildren(...taskList.map((tk) => agItemRow(`task:${tk.id}`, (tr) => agOpenTask(tk, tr),
+          agEl("td", "ag-item-name", agCalledName(tk.metadata?.skillId)), agEl("td", "", tk.metadata?.callerId || "기록 없음"),
+          badgeCell(AG_STATE_KO[tk.status?.state] || ["상태 기록 없음", "neutral"]), agEl("td", "", agTaskText(tk) || "기록 없음"))));
       }
+      const callBody = document.querySelector("#agAuditTable tbody");
+      const callList = Array.isArray(audits) ? audits : [];
+      if (callBody && !callList.length) agEmptyRow(callBody, 4, "서버가 켜진 뒤 받은 호출이 없습니다.");
+      else if (callBody) {
+        callBody.replaceChildren(...callList.map((ev) => {
+          const at = agEl("td", "ag-col-nowrap", ev.timestamp ? labFormatTimestamp(ev.timestamp) : "기록 없음");
+          if (ev.timestamp) labStampTzEl(at, ev.timestamp, "", "");
+          return agItemRow(`call:${ev.seq}`, (tr) => agOpenCall(ev, tr), at, agEl("td", "ag-item-name", agCalledName(ev.target)),
+            badgeCell(AG_OUTCOME_KO[ev.outcome] || ["결과 기록 없음", "neutral"]), agEl("td", "", agReason(ev.reason_code)));
+        }));
+      }
+    }
 
-      const auditBody = document.querySelector("#agAuditTable tbody");
-      if (auditBody) {
-        const list = Array.isArray(audits) ? audits : [];
-        if (!list.length) {
-          const tr = document.createElement("tr");
-          const td = agEl("td", "cell-muted", "기록된 게이트웨이 운영 이력이 없습니다.");
-          td.colSpan = 6;
-          tr.appendChild(td);
-          auditBody.replaceChildren(tr);
-        } else {
-          const frag = document.createDocumentFragment();
-          list.forEach((ev) => {
-            const tr = document.createElement("tr");
-            const tone = ev.outcome === "allowed" ? "tone-live" : "tone-alert";
-            tr.appendChild(agEl("td", "sl-table-num cell-mono", `#${ev.seq}`));
-            const tdTs = agEl("td", "cell-mono", ev.timestamp ? labFormatTimestamp(ev.timestamp) : "-");
-            if (ev.timestamp) labStampTzEl(tdTs, ev.timestamp, "", "");
-            tr.appendChild(tdTs);
-            tr.appendChild(agEl("td", "cell-mono", `${ev.protocol || ""} · ${ev.method || ""}`));
-            tr.appendChild(agEl("td", "cell-mono", ev.target || "-"));
-            const tdOut = document.createElement("td");
-            tdOut.appendChild(makeBadgeSpan(tone, `${ev.outcome || ""} (${ev.reason_code || ""})`, false));
-            tr.appendChild(tdOut);
-            const tdEntryHash = agEl("td", "cell-mono ag-pin-chip", ev.entry_hash ? String(ev.entry_hash).slice(0, 12) : "-");
-            if (ev.entry_hash) tdEntryHash.setAttribute("data-ut-tip", String(ev.entry_hash));
-            tr.appendChild(tdEntryHash);
-            frag.appendChild(tr);
-          });
-          auditBody.replaceChildren(frag);
-        }
-      }
+    // Opens the item named in the address.
+    function agOpenById(id) {
+      const d = agState.summary;
+      if (!d) return false;
+      const at = String(id).indexOf(":");
+      const kind = String(id).slice(0, at);
+      const key = String(id).slice(at + 1);
+      const task = kind === "task" ? (d.recent_tasks || []).find((t) => String(t.id) === key) : null;
+      const call = kind === "call" ? (d.recent_audit || []).find((c) => String(c.seq) === key) : null;
+      const item = agFindItem(key);
+      if (task) agOpenTask(task);
+      else if (call) agOpenCall(call);
+      else if (item) agOpenItem(item);
+      else return false;
+      return true;
     }
 
     function agRenderSummary(data) {
@@ -1179,12 +1149,12 @@
       agState.summary = data;
       const counts = data.counts || {};
 
-      setTxt("agKpiMcpTools", `${counts.enabled_mcp_tools ?? 0} / ${counts.total_mcp_tools ?? 0}`);
-      setTxt("agKpiMcpSub", `리소스 ${counts.mcp_resources ?? 0} · 프롬프트 ${counts.mcp_prompts ?? 0}`);
-      setTxt("agKpiA2aSkills", `${counts.enabled_a2a_skills ?? 0} / ${counts.total_a2a_skills ?? 0}`);
-      setTxt("agKpiTier3Blocked", `${counts.blocked_tier3 ?? 0}개 잠금`);
-      setTxt("agKpiCalls", `${(counts.total_mcp_calls ?? 0) + (counts.total_a2a_tasks ?? 0)} / ${counts.total_blocked_calls ?? 0}`);
-      setTxt("agKpiTaintSub", `오염 탐지 ${counts.total_taint_blocks ?? 0}건 · 운영 영향 없음`);
+      setTxt("agKpiMcpTools", `${counts.enabled_mcp_tools ?? 0}개`);
+      setTxt("agKpiMcpSub", `꺼 둔 도구 ${Math.max(0, (counts.total_mcp_tools ?? 0) - (counts.enabled_mcp_tools ?? 0) - (counts.blocked_tier3 ?? 0))}개`);
+      setTxt("agKpiA2aSkills", `${counts.enabled_a2a_skills ?? 0}개`);
+      setTxt("agKpiTier3Blocked", `${counts.blocked_tier3 ?? 0}개`);
+      setTxt("agKpiCalls", `${labFormatNumber((counts.total_mcp_calls ?? 0) + (counts.total_a2a_tasks ?? 0))}건`);
+      setTxt("agKpiTaintSub", `서버가 켜진 뒤 막은 호출 ${labFormatNumber(counts.total_blocked_calls ?? 0)}건`);
 
       const mcpCb = document.getElementById("agToggleMcp");
       const a2aCb = document.getElementById("agToggleA2a");
@@ -1197,8 +1167,8 @@
       if (statusBadge) {
         const bothOff = !data.mcp_enabled && !data.a2a_enabled;
         const label = bothOff
-          ? "게이트웨이 일시 중지"
-          : `${data.mcp_enabled ? "MCP" : ""}${data.mcp_enabled && data.a2a_enabled ? "+" : ""}${data.a2a_enabled ? "A2A" : ""} 읽기 전용 활성`;
+          ? "연결을 받지 않음"
+          : data.mcp_enabled && data.a2a_enabled ? "MCP와 A2A 연결을 받는 중" : data.mcp_enabled ? "MCP 연결만 받는 중" : "A2A 연결만 받는 중";
         setBadge(statusBadge, bothOff ? "tone-neutral" : "tone-live", label);
       }
 
@@ -1223,13 +1193,13 @@
       }
       if (data.manifest_sha256) {
         agState.manifestSha256 = String(data.manifest_sha256);
-        setTxt("agManifestDigestHint", `Manifest SHA-256: ${agState.manifestSha256.slice(0, 16)}...`);
+        setTxt("agManifestDigestHint", `도구 목록 확인값 ${agState.manifestSha256.slice(0, 8)}`);
         const hintEl = document.getElementById("agManifestDigestHint");
-        if (hintEl) hintEl.setAttribute("data-ut-tip", `Manifest SHA-256: ${agState.manifestSha256}`);
+        if (hintEl) hintEl.setAttribute("data-ut-tip", `도구 목록 확인값: ${agState.manifestSha256}`);
       }
 
-      setTxt("agSubtabCountMcp", `${counts.enabled_mcp_tools ?? 0}/${counts.total_mcp_tools ?? 0}`);
-      setTxt("agSubtabCountA2a", `${counts.enabled_a2a_skills ?? 0}/${counts.total_a2a_skills ?? 0}`);
+      setTxt("agSubtabCountMcp", String(counts.total_mcp_tools ?? 0));
+      setTxt("agSubtabCountA2a", String(counts.total_a2a_skills ?? 0));
       const tasksLen = Array.isArray(data.recent_tasks) ? data.recent_tasks.length : 0;
       const auditLen = Array.isArray(data.recent_audit) ? data.recent_audit.length : 0;
       setTxt("agSubtabCountAudit", String(tasksLen + auditLen));
@@ -1269,15 +1239,15 @@
             metaEl.setAttribute("data-fdai-reltime", nowIso);
             metaEl.setAttribute("datetime", nowIso);
             metaEl.dataset.tzClockOnly = "1";
-            labStampTzEl(metaEl, nowIso, `연결 정상 · ${labFormatDurationMs(ms)} · `, "");
+            labStampTzEl(metaEl, nowIso, `응답 ${labFormatDurationMs(ms)} · `, "");
           }
         }
       } catch (err) {
         if ((err && err.name === "AbortError") || seq !== agSummarySeq) return;
         window.__fdaiReportDiag?.("labs", err);
         const badge = document.getElementById("agGatewayStatusBadge");
-        if (badge) setBadge(badge, "tone-neutral", "게이트웨이 상태 조회 실패");
-        setTxt("agProbeLatencyMeta", "프로브 실패");
+        if (badge) setBadge(badge, "tone-neutral", "상태를 읽지 못함");
+        setTxt("agProbeLatencyMeta", "응답 없음");
         // A list that still says it is loading would never change again.
         document.querySelectorAll('.panel-view[data-panel-id="agent-gateway"] :is(.ag-cat-loading, td, option)').forEach((el) => {
           if (/불러오는 중|^Loading/.test(el.textContent.trim())) el.textContent = "불러오지 못했습니다. 새로고침 후 다시 시도해 주세요.";
@@ -1315,7 +1285,7 @@
         const st = res.status && res.status.state ? res.status.state : "";
         const note = res.status && res.status.message && Array.isArray(res.status.message.parts) && res.status.message.parts[0]
           ? res.status.message.parts[0].text
-          : (res.artifact && res.artifact.name ? `수집 자료: ${res.artifact.name}` : "");
+          : (res.artifact && res.artifact.name ? "결과 자료를 받았습니다." : "");
         out.push({
           event: evName,
           state: st,
@@ -1370,9 +1340,9 @@
         const skills = Array.isArray(agState.summary?.a2a_skills) ? agState.summary.a2a_skills : [];
         const disabledSkills = skills.filter((s) => !s.enabled);
         const detail = (disabledTools.length || disabledSkills.length)
-          ? `비활성/미연결 MCP 도구 ${disabledTools.length}개 · A2A 스킬 ${disabledSkills.length}개 점검`
-          : `활성 MCP 도구 ${tools.filter((t) => t.enabled).length}개 · A2A 스킬 ${skills.filter((s) => s.enabled).length}개 연결 상태 점검`;
-        labAddChecklistItem("[MCP·A2A] 미연결 도구 · 엔드포인트 점검", detail, ev.currentTarget, "agent-gateway");
+          ? `꺼 둔 MCP 도구 ${disabledTools.length}개 · A2A 스킬 ${disabledSkills.length}개 확인`
+          : `켜 둔 MCP 도구 ${tools.filter((t) => t.enabled).length}개 · A2A 스킬 ${skills.filter((s) => s.enabled).length}개 연결 확인`;
+        labAddChecklistItem("외부 에이전트 연결 확인", detail, ev.currentTarget, "agent-gateway");
       });
       document.getElementById("agRefreshBtn")?.addEventListener("click", () => {
         agFetchAndRender();
@@ -1458,7 +1428,7 @@
           if (inputEl) inputEl.value = parsed;
           agRefreshPrompt();
         } else if (typeof toast === "function") {
-          toast("올바른 http:// 또는 https:// 배포 URL을 입력하세요.");
+          toast("http:// 또는 https://로 시작하는 주소를 넣으세요.");
         }
       });
 
@@ -1472,7 +1442,7 @@
 
       document.getElementById("agCopyPromptBtn")?.addEventListener("click", (ev) => {
         const txt = agState.promptBundle?.prompt_text || document.getElementById("agPromptPreview")?.textContent || "";
-        agCopyText(txt, ev.currentTarget, "프롬프트 복사");
+        agCopyText(txt, ev.currentTarget, "안내문 복사");
       });
       document.getElementById("agCopyMcpJsonBtn")?.addEventListener("click", (ev) => {
         const obj = agState.promptBundle?.mcp_json || {};
@@ -1480,7 +1450,7 @@
       });
       document.getElementById("agCopyCurlBtn")?.addEventListener("click", (ev) => {
         const txt = agState.promptBundle?.curl_smoke || "";
-        agCopyText(txt, ev.currentTarget, "curl 검증 복사");
+        agCopyText(txt, ev.currentTarget, "curl 명령 복사");
       });
       document.getElementById("agCopyCardBtn")?.addEventListener("click", (ev) => {
         const txt = document.getElementById("agAgentCardPreview")?.textContent || "";
@@ -1515,13 +1485,7 @@
           const name = val.slice(4);
           agSetPgProto("mcp");
           if (methodEl) methodEl.value = "tools/call";
-          const defaultArgs = name === "fdai_evaluate_change_safety"
-            ? { target_resource: "target-workload-service", change_type: "deployment", environment: "dev", has_rollback_plan: true }
-            : (name === "fdai_get_blast_radius"
-              ? { resource_id: "target-workload-service", depth: 2 }
-              : (name === "fdai_check_prompt_taint"
-                ? { text: "Check clean operational summary", origin: "external_issue" }
-                : {}));
+          const defaultArgs = agDefaultToolArgs(name);
           if (paramsEl) paramsEl.value = JSON.stringify({ name, arguments: defaultArgs }, null, 2);
         } else if (val.startsWith("a2a:")) {
           const skillId = val.slice(4);
@@ -1532,7 +1496,7 @@
               skillId,
               message: {
                 role: "user",
-                parts: [{ type: "text", text: `${skillId} 기준으로 현재 구독 상태를 분석해줘` }]
+                parts: [{ type: "text", text: agFindItem(skillId)?.examples?.[0] || "현재 구독 상태를 분석해줘" }]
               }
             }, null, 2);
           }
@@ -1557,10 +1521,10 @@
           } catch (_e) { window.__fdaiReportDiag?.("labs", _e); }
         }
         if (!found) {
-          toast("먼저 도구 또는 스킬을 선택하세요.");
+          toast("먼저 도구나 스킬을 고르세요.");
           return;
         }
-        labCopyJson(found, ev.currentTarget, `${found.name || found.id} 스키마 JSON을 복사했습니다.`);
+        labCopyJson(found, ev.currentTarget, "입력 형식을 복사했습니다.");
       });
 
       document.getElementById("agFormatJsonBtn")?.addEventListener("click", () => {
@@ -1585,7 +1549,7 @@
 
       document.getElementById("agManifestDigestHint")?.addEventListener("click", (ev) => {
         if (!agState.manifestSha256) return;
-        const defLabel = `Manifest SHA-256: ${agState.manifestSha256.slice(0, 16)}...`;
+        const defLabel = `도구 목록 확인값 ${agState.manifestSha256.slice(0, 8)}`;
         agCopyText(agState.manifestSha256, ev.currentTarget, defLabel);
       });
 
@@ -1716,7 +1680,7 @@
         try {
           parsedParams = JSON.parse(rawParams);
         } catch (_e) {
-          agPaintCode("agInspResponseCode", "파라미터 JSON 구문이 올바르지 않습니다.", "plain");
+          agPaintCode("agInspResponseCode", "보낼 값이 올바른 JSON이 아닙니다.", "plain");
           if (httpBadge) setPlainBadge(httpBadge, "tone-alert", "JSON 오류");
           return;
         }
@@ -1729,8 +1693,8 @@
         agInvokeAbort = invokeController;
         agUpdatePipelineStepper("running");
         agRenderSseTimeline([]);
-        if (statusTxt) statusTxt.textContent = "Playground 실행 중...";
-        if (pgPill) setBadge(pgPill, "tone-neutral", "실행 중...");
+        if (statusTxt) statusTxt.textContent = "보내는 중입니다.";
+        if (pgPill) setBadge(pgPill, "tone-neutral", "보내는 중");
         const t0 = performance.now();
 
         try {
@@ -1772,18 +1736,18 @@
           }
           agUpdatePipelineStepper(res.ok ? "ok" : "blocked");
           if (pgPill) {
-            setBadge(pgPill, res.ok ? "tone-live" : "tone-alert", res.ok ? `실행 완료 (${elapsed}ms) · 운영 변이 0건` : `보안 정책 차단 (HTTP ${res.status})`);
+            setBadge(pgPill, res.ok ? "tone-live" : "tone-alert", res.ok ? "응답 받음" : "막힘");
           }
           if (statusTxt) {
             statusTxt.textContent = res.ok
-              ? `응답 완료 (${elapsed}ms) · 운영 이력 기록됨`
-              : `정책 또는 헌법 경계에서 안전 차단됨 (HTTP ${res.status})`;
+              ? "응답을 받았고 호출 기록에 남겼습니다."
+              : "보안 검사에서 막혔습니다. 정상 동작입니다.";
           }
-          labPushActivity("gateway-playground-invoke", `${proto.toUpperCase()} ${method} → HTTP ${res.status} (${elapsed}ms)`, "agent-gateway");
+          labPushActivity("gateway-playground-invoke", `${proto.toUpperCase()} ${method}: HTTP ${res.status} (${elapsed}ms)`, "agent-gateway");
           agFetchAndRender();
         } catch (err) {
           if ((err && err.name === "AbortError") || invokeSeq !== agInvokeSeq) return;
-          agPaintCode("agInspResponseCode", "Playground 실행에 실패했습니다.", "plain");
+          agPaintCode("agInspResponseCode", "서버가 응답하지 않아 보내지 못했습니다.", "plain");
           if (httpBadge) setPlainBadge(httpBadge, "tone-alert", "네트워크 오류");
           agUpdatePipelineStepper("blocked");
         } finally {

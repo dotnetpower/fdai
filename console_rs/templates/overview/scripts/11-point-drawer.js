@@ -17,6 +17,7 @@
         "agent.action_run.planned": ["조치 계획", "조치 계획 작성"],
         "agent.rollback": ["되돌릴 방법", "되돌릴 방법 확인"],
         "agent.action_run.awaiting_approval": ["승인 요청", "사람에게 승인 요청"],
+        "agent.action_run.recommended": ["권장 조치", "권장 조치로 안내"],
         "agent.action_run.superseded": ["조치 취소", "이유가 사라져 조치 취소"],
         "agent.context-index": ["사례 종료", "사례를 닫고 보관"],
         "agent.handoff-escalation": ["사람에게 알림", "사람에게 알림"],
@@ -64,6 +65,7 @@
         if ((m = raw.match(/^Resilience score (\d+) of 100/))) return `복원력 점수 100점 중 ${m[1]}점`;
         if ((m = raw.match(/^(\d+) of (\d+) verdicts would be different now/))) return `지난 판정 ${m[2]}건을 다시 확인해 ${m[1]}건이 달라짐`;
         if (raw === "the_cloud_provider_no_longer_reports_it") return "Azure가 더 이상 이 문제를 보고하지 않음";
+        if (raw === "the_resource_was_deleted") return "리소스가 삭제됨";
         if (raw === "reported_by_the_cloud_provider") return "Azure가 보고한 문제";
         if (raw === "the_policy_check_now_passes") return "정책 점검을 이제 통과함";
         if (raw === "resolved") return "해결됨";
@@ -113,6 +115,7 @@
           case "agent.prospective-lineage": return `예상 결과 기록: ${what}`;
           case "agent.action_run.planned": return `조치 계획: ${what}`;
           case "agent.action_run.awaiting_approval": return `승인 요청: ${what}`;
+          case "agent.action_run.recommended": return `권장 조치: ${what}`;
           case "agent.action_run.superseded": return `조치 취소: ${what}`;
           case "agent.context-index": return `사례 종료: ${what}`;
           case "agent.chaos-experiment": return `장애 시험 제안: ${what}`;
@@ -164,6 +167,8 @@
             if (undo === "prepared") return "조치하기 전에 원래대로 되돌릴 방법을 준비했습니다. 실제로 되돌린 것은 아닙니다.";
             if (undo === "unavailable") return "이 조치는 원래대로 되돌릴 방법이 없다고 기록했습니다.";
             return "조치를 원래대로 되돌릴 방법에 대한 기록입니다.";
+          case "agent.action_run.recommended":
+            return "문제를 고칠 방법을 권장 조치로 남겼습니다. 리소스는 바꾸지 않았습니다.";
           case "agent.action_run.awaiting_approval":
             return pt.mode === "shadow"
               ? "조치 전에 사람에게 승인을 요청했습니다. 관찰 전용이라 승인해도 리소스는 바뀌지 않습니다."

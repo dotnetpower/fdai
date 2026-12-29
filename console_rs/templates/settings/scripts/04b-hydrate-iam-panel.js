@@ -28,6 +28,7 @@
       currentIamActorId = d.self?.principal?.subject_id
         ? String(d.self.principal.subject_id).trim()
         : "console-v1-operator";
+      currentIamActorEmail = String(d.self?.principal?.username || "").trim();
       window.fdaiPeoplePanels.set("iam", res.data); // 00h-iam-screen.js draws it
     applyIamRoleFilter();
     if (typeof applyIamRequestFilter === "function") applyIamRequestFilter();

@@ -581,21 +581,21 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
 
     let app = build_router(offline_state());
 
-    let short_user_revoke = HttpRequest::builder()
+    let long_user_revoke = HttpRequest::builder()
         .method("POST")
         .uri("/api/v1/settings/iam/users/revoke")
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
                 "subject_id": "dev@contoso.com",
-                "reason": "too short"
+                "reason": "a".repeat(501)
             })
             .to_string(),
         ));
-    assert!(short_user_revoke.is_ok());
-    if let Ok(req) = short_user_revoke {
+    assert!(long_user_revoke.is_ok());
+    if let Ok(req) = long_user_revoke {
         let Ok(resp) = app.clone().oneshot(req).await;
-        assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
     }
 
     let ok_user_revoke = HttpRequest::builder()
@@ -604,8 +604,7 @@ async fn settings_iam_revoke_endpoints_and_multi_panel_db_degraded_contract() {
         .header("content-type", "application/json")
         .body(Body::from(
             json!({
-                "subject_id": "dev@contoso.com",
-                "reason": "Offboarding completed after project handover."
+                "subject_id": "dev@contoso.com"
             })
             .to_string(),
         ));

@@ -64,9 +64,7 @@
     "promotion-gates": { domain: "governance", endpoint: "/api/v1/governance/promotion-gates", virtualized: false },
     "workflow-builder": { domain: "governance", endpoint: "/api/v1/governance/workflows", virtualized: false },
     "knowledge": { domain: "governance", endpoint: "/api/v1/governance/knowledge", virtualized: false },
-    "github": { domain: "governance", endpoint: "/api/v1/governance/knowledge/github", virtualized: false },
-    "gitlab": { domain: "governance", endpoint: "/api/v1/governance/knowledge/gitlab", virtualized: false },
-    "azure-devops": { domain: "governance", endpoint: "/api/v1/governance/knowledge/azure-devops", virtualized: false },
+    "repositories": { domain: "governance", endpoint: "/api/v1/governance/knowledge", virtualized: false },
     "documents": { domain: "governance", endpoint: "/api/v1/governance/documents", virtualized: false },
     "audit": { domain: "evidence", endpoint: "/api/v1/evidence/audit", virtualized: true },
     "trace": { domain: "evidence", endpoint: "/api/v1/evidence/trace", virtualized: true },
@@ -1169,6 +1167,7 @@
     "agent.action_run.planned": "조치 계획 작성",
     "agent.rollback": "되돌릴 방법 확인",
     "agent.action_run.awaiting_approval": "사람에게 승인 요청",
+    "agent.action_run.recommended": "권장 조치로 안내",
     "agent.action_run.superseded": "이유가 사라져 조치 취소",
     "agent.context-index": "사례를 닫고 보관",
     "agent.handoff-escalation": "사람에게 알림",
@@ -1398,9 +1397,20 @@
     return s;
   }
 
+  /** Text for a person's account: the email, or the start of an ID that has no known name.
+   *  Empty when `raw` is not a person's account. */
+  function humanizeAccount(raw) {
+    const s = String(raw || "").trim();
+    if (/^[^\s/:@]+@[^\s/:@]+\.[^\s/:@]+$/.test(s)) return s;
+    if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(s)) return "";
+    return isEnglishLocale() ? `Account without a known name (${s.slice(0, 8)}…)` : `이름을 모르는 계정 (${s.slice(0, 8)}…)`;
+  }
+
   function humanizeActor(raw) {
     const s = String(raw || "").trim();
     if (!s) return "FDAI 시스템";
+    const account = humanizeAccount(s);
+    if (account) return account;
     const key = s.toLowerCase();
     if (ACTOR_KO[key]) return ACTOR_KO[key];
     const tokens = key.split(/[^a-z0-9]+/).filter(Boolean);

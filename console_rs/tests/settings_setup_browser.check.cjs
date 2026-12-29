@@ -310,7 +310,7 @@ const SCENARIOS = {
       open(browser, origin, "/settings/provision", { "/api/v1/operations/provision": empty }),
       open(browser, origin, "/settings/scope", { "/api/v1/operations/onboarding": empty, "/api/v1/settings/azure-scope": { measurement_status: "measured", scopes: [] }, "/api/v1/settings/discovery-readiness": { domains: [] } }),
       open(browser, origin, "/settings/environment", { "/api/v1/settings/environment": { ...empty, data: { collectors: [] } } }),
-      open(browser, origin, "/settings/diagnostics", { "/api/v1/settings/diagnostics": { measurement_status: "measured", services: [], infrastructure: { components: [] } } }),
+      open(browser, origin, "/settings/diagnostics", { "/api/v1/settings/diagnostics": { measurement_status: "measured", services: [], infrastructure: { components: [] } }, [PATHS]: { items: [], core_reported: false } }),
     ]);
     for (const page of pages) {
       await page.waitForFunction(() => document.querySelector(".panel-view:not([hidden]) .fp-figures") && !document.querySelector(".panel-view:not([hidden]) .sl-setup .cs-skeleton:not([hidden] *)"));

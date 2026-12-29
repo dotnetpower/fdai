@@ -378,6 +378,7 @@
         statusPendingBody: "관리자는 콘솔의 설정 > 사용자 · 권한 > 권한 요청에서 승인합니다.",
         statusApprovedBody: "다시 로그인해도 열리지 않으면 몇 분 뒤 한 번 더 시도하세요. Microsoft에 권한이 반영되는 데 시간이 걸릴 수 있습니다.",
         statusRejectedBody: "관리자 의견에 맞춰 이유를 고쳐 쓰면 승인에 도움이 됩니다.",
+        statusRejectedNoNote: "관리자가 이유를 적지 않았습니다. 필요한 이유를 적어 다시 신청하거나 관리자에게 문의하세요.",
         metaRequestId: "신청 번호",
         metaCreatedAt: "신청한 때",
         metaReviewerNote: "관리자 의견",
@@ -442,6 +443,7 @@
         statusPendingBody: "Administrators approve it in the console under Settings > Users & IAM > Access requests.",
         statusApprovedBody: "If the console does not open after you sign in again, try once more in a few minutes. Microsoft can take a while to apply the access.",
         statusRejectedBody: "A reason that answers the administrator's note makes approval easier.",
+        statusRejectedNoNote: "The administrator gave no reason. Send it again with your reason, or ask the administrator.",
         metaRequestId: "Request number",
         metaCreatedAt: "Requested",
         metaReviewerNote: "Administrator's note",
@@ -720,7 +722,7 @@
           $("arTitle").textContent = c.titleRejected;
           $("arDesc").textContent = c.descRejected;
           $("arStatusTitle").textContent = c.statusTitle;
-          $("arStatusBody").textContent = c.statusRejectedBody;
+          $("arStatusBody").textContent = req.reviewer_note ? c.statusRejectedBody : c.statusRejectedNoNote;
           reqForm.hidden = false;
           pollNote.hidden = true;
           updateStepper(c, "rejected");

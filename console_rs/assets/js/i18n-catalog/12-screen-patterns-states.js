@@ -251,7 +251,7 @@
     [/^Microsoft Entra ID 다시 로그인이 필요합니다 \((.+)\)$/, (_, st) => `Sign in to Microsoft Entra ID again (${st})`],
     [/^다시 로그인이 필요합니다\((.+)\)\. 인증 확인 전까지 운영 수치를 표시하지 않습니다\.$/, (_, st) => `Sign in again (${st}). No numbers are shown until you do.`],
     [/^마지막 동기화 (.+) \(KST\) · ([\d,]+)분 경과: 새로고침 권장$/, (_, t, n) => `Last sync ${t} (KST), ${n} min ago. Refresh recommended`],
-    [re("Live 실측 연동 · 관측 #분 지연"), (_, n) => `Live data connected, observed ${n} min late`],
+    [re("관측 #분 지연"), (_, n) => `Data ${n} min late`],
     [/^응답 상태: (.+) · 대상 패널: (\S+) · 시각: (.+)$/, (_, st, p, t) => `Status: ${st}, panel: ${p}, time: ${t.replace(/오전 /, "AM ").replace(/오후 /, "PM ")}`],
     [re("안전 정책 위반 #건이 감지되었습니다\\. 즉시 안전 통제 현황에서 회수\\(Recall\\) 및 (?:감사 원장|운영 이력)을 확인하세요\\."), (_, n) => `${count(n, "safety policy violation")} found. Check the recall and the audit ledger in the safety controls now.`],
     [re("운영자 확인이 필요한 사람 승인 요청 #건이 대기 중입니다\\. 승인 대기열에서 변경 내용을 검토하세요\\."), (_, n) => `${count(n, "approval request")} waiting for a person. Review the changes in the approval queue.`],
@@ -299,7 +299,8 @@
     [/^범위 초안은 최대 ([\d,]+)건까지 추가할 수 있습니다\.$/, (_, n) => `The scope draft can hold up to ${n} entries.`],
 
     // Evidence, copies and exports
-    [/^실시간 동기화 중 · (무결성 .+)$/, (_, v) => `Live sync on, ${tr(v).toLowerCase()}`],
+    [/^(최신|전체) ([\d,]+)건 점검 이상 없음$/, (_, r, n) => `${r === "최신" ? "newest" : "all"} ${n} records checked, no problem`],
+    [/^(기록 점검 안 됨|점검 범위 미확인)$/, (_, v) => (v === "기록 점검 안 됨" ? "records not checked" : "checked range unknown")],
     [/^(.+)을\(를\) (?:클립보드에 )?복사했습니다\.$/, (_, what) => `Copied: ${tr(what.replace(/^식별자 /, ""))}.`],
     [/^'(.+)' 스냅샷을 메모장에 추가했습니다\.$/, (_, what) => `Added a snapshot of '${tr(what)}' to the notes.`],
     [/^메모장에 스냅샷을 추가했습니다: (.+)$/, (_, what) => `Added a snapshot to the notes: ${tr(what)}`],

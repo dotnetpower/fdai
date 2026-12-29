@@ -245,7 +245,6 @@ async fn evidence_page_has_all_six_panels_normalized_links_and_tooltips() -> Tes
         "must not slice raw UTC short clock strings"
     );
     assert!(TEMPLATE.contains("drawer-summary-card"));
-    assert!(TEMPLATE.contains("drawer-kv-grid"));
     assert!(TEMPLATE.contains("drawer-tech-details"));
     let markup = TEMPLATE
         .split("<script>")
@@ -790,8 +789,8 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "closed details overlap guard missing"
     );
     assert!(
-        TEMPLATE.contains("ev-wf-label-copy"),
-        "trace 2-line non-clipping waterfall label missing"
+        TEMPLATE.contains("trc-step ev-wf-row"),
+        "trace step rows missing"
     );
     assert!(
         TEMPLATE.contains("cs-status-inline"),
@@ -973,10 +972,6 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         TEMPLATE.contains("function prefersReducedMotion("),
         "Wave 9 JS reduced-motion helper missing"
     );
-    assert!(
-        TEMPLATE.contains("id=\"evBeEmptyUnified\""),
-        "browser-evidence unified .cs-empty-state missing"
-    );
 
     // 2c. Subscription UUID scope shortening removes raw scope UUIDs from primary labels
     let short_sub =
@@ -987,12 +982,12 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "raw scope- prefix leaked: {short_sub}"
     );
     assert!(
-        TEMPLATE.contains("id=\"evBeReset\""),
-        "browser-evidence always-available reset button missing"
+        TEMPLATE.contains("rcNothing("),
+        "lists of records offer a reset when a filter leaves them empty"
     );
     assert!(
-        TEMPLATE.contains("id=\"evConvIncidentTitle\""),
-        "conversation-search honest incident/delivery title missing"
+        TEMPLATE.contains("FDAI가 보낸 알림"),
+        "conversation-search tells sent messages apart from chats"
     );
     assert!(
         TEMPLATE.contains("class=\"cs-action-menu\" id=\"evRepExportMenu\""),
@@ -1120,8 +1115,8 @@ fn evidence_wave1_to_wave10_zero_defect_invariants_locked() {
         "canonical aria-selected state missing"
     );
     assert!(
-        TEMPLATE.contains("is-active is-selected"),
-        "canonical is-selected state missing on workbench items"
+        TEMPLATE.contains("\" is-selected"),
+        "canonical is-selected state missing on evidence rows"
     );
 
     // Component-First code highlighting, shared chat handoff, and 2-tier full-width headers
@@ -1719,6 +1714,46 @@ fn an_english_operations_workbook_has_no_korean_text() {
     assert!(text(WorkbookLocale::Ko).contains("가용성 영역 이중화 기준"));
 }
 
+/// The workbook says that a control has no violation, or that the audit chain has no gap, only for what was checked.
+#[test]
+fn an_operations_workbook_claims_only_what_was_checked() {
+    use fdai_contracts::xlsx_workbook::{CellValue, KpiValueSource, Tone, WorkbookLocale};
+    let build = |counts: [serde_json::Value; 2], integrity: serde_json::Value, locale| {
+        let payload = serde_json::json!({
+            "constitutional_assurance": { "zero_violation_checks": [
+                { "id": "ZVC-1", "name_ko": "대상", "name_en": "Target", "count": counts[0] },
+                { "id": "ZVC-6", "name_ko": "감사", "name_en": "Audit", "count": counts[1] },
+            ] },
+            "governance_assurance": { "integrity": integrity },
+        });
+        super::part3_evidence_reports_export_xlsx::build_evidence_report_workbook_spec(&payload, locale, false, "sha256:0")
+    };
+    let null = serde_json::Value::Null;
+    let verified = serde_json::json!({ "status": "verified", "checked_window": 25, "audit_total": 900 });
+
+    let nothing = build([null.clone(), null.clone()], serde_json::json!({ "status": "not-measured" }), WorkbookLocale::Ko);
+    let first = &nothing.summary.highlights[0];
+    assert_eq!(first.severity, Tone::Info);
+    assert_eq!(first.detail, "이 보고서에서는 감사 체인을 검사하지 않았습니다.");
+    let kpi = nothing.summary.kpi_cards.last().expect("the zero-violation card");
+    assert_eq!(kpi.value, KpiValueSource::Static { value: CellValue::NotMeasured });
+    let sheet = nothing.sheets.iter().find(|s| s.id == "governance_assurance").expect("governance sheet");
+    assert!(sheet.rows.iter().all(|row| row[3] == CellValue::NotMeasured));
+
+    let partly = build([null, 0.into()], verified.clone(), WorkbookLocale::Ko);
+    let first = &partly.summary.highlights[0];
+    assert_eq!(first.severity, Tone::Info);
+    assert_eq!(first.headline, "무위반 통제 2개 중 측정한 1개에서 위반이 없습니다");
+    assert_eq!(first.detail, "감사 기록 최근 25건의 연결을 검사했고 끊긴 곳이 없습니다.");
+
+    let all = build([0.into(), 0.into()], verified, WorkbookLocale::En);
+    assert_eq!(all.summary.highlights[0].severity, Tone::Positive);
+
+    let broken = build([0.into(), 2.into()], serde_json::json!({ "status": "tampered", "checked_window": 25 }), WorkbookLocale::En);
+    assert_eq!(broken.summary.highlights[0].severity, Tone::Critical);
+    assert_eq!(broken.summary.highlights[0].detail, "The check of the audit chain found broken links.");
+}
+
 #[test]
 fn an_english_security_pdf_has_no_korean_risk_text() {
     use super::wef_vector_pdf::{compose_security_report_typst_with_captures, PdfLang, PdfVariant};
@@ -1810,9 +1845,6 @@ fn wave8_evidence_plain_korean_no_em_dash_and_nav_row_invariants() {
         "fdaiAnnounce",
         "fdai-empty-elegant",
         "evAuditActiveFilters",
-        "evBeSyncIndicator",
-        "evConvSyncIndicator",
-        "ev-rep-export-bar",
     ] {
         assert!(
             TEMPLATE.contains(required),

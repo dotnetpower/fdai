@@ -183,11 +183,12 @@ test("Cargo lockfile highlights TOML sections, keys and versions without changin
 });
 
 test("failed original-source lookup preserves the displayed code and exposes retry", async () => {
-  const operations = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/04-filtered-hil.js"), "utf8");
+  const operations = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/04c-code-security-screen.js"), "utf8");
   Object.assign(context, {
     AbortController, URLSearchParams, setTimeout, clearTimeout,
     isLiveDataMode: () => true,
     csEntT: ko => ko,
+    csSourceProblem: reason => `이유: ${reason}`,
     normalizeCodeSecDisplayPath: value => value,
     fetch: async () => ({ ok: false, json: async () => ({ reason: "source_repository_not_registered" }) }),
     domEl: (tag, props = {}, ...children) => {
@@ -200,7 +201,7 @@ test("failed original-source lookup preserves the displayed code and exposes ret
     },
   });
   const factory = operations.slice(operations.indexOf("    function buildCodeSecuritySourceCard("),
-    operations.indexOf("    function renderCodeSecurityInspector("));
+    operations.indexOf("    /* What one finding means for the reader. */"));
   vm.runInContext(`{ const csSourceCache = new Map(); const csSourceSelection = new Map();
     ${factory}
     window.sourceCardForTest = buildCodeSecuritySourceCard; }`, context);

@@ -24,29 +24,39 @@ const CATALOG = path.join(__dirname, "../../config/console-menu-catalog.json");
 const KNOWN = path.join(__dirname, "lite_drawers.known.json");
 const PARALLEL = 7;
 const MAX_ITEMS = 24;
-const WITHOUT_ITEMS = new Set(["/settings/general", "/chat"]);
+const WITHOUT_ITEMS = new Set(["/settings/general", "/chat",
+  // The component catalogue shows samples that open nothing on purpose.
+  "/labs/components-overview", "/labs/components-drawer", "/labs/components-actions", "/labs/components-data", "/labs/components-chat", "/labs/components-visuals"]);
 // Tabs with lists of their own. Each is opened and clicked like a screen.
-const TABS = { "/governance/rules": ["ask", "rules", "watch", "std&view=mcsb", "vuln", "vuln&view=lens", "vuln&view=policy", "adv"] };
+const TABS = { "/governance/rules": ["ask", "rules", "watch", "std&view=mcsb", "vuln", "vuln&view=lens", "vuln&view=policy", "adv"], "/overview/cost-governance": ["efficiency", "cases"] };
 const STREAM = /\/stream|\/pulse$/;
 
 const MAIN_TEXT = () => (document.querySelector("main") || document.body).innerText;
 
-function liteScreens(node = JSON.parse(fs.readFileSync(CATALOG, "utf8")), found = []) {
-  if (Array.isArray(node)) node.forEach((entry) => liteScreens(entry, found));
+// The screens of the second round: every screen of the menu that the lite edition does not have.
+const SECOND_ROUND = {
+  screens: () => liteScreens(undefined, [], (entry) => entry.edition_tier !== "lite"),
+  known: path.join(__dirname, "round_two_drawers.known.json"),
+  answers: path.join(__dirname, "round_two_drawers.fixtures.json"),
+};
+
+function liteScreens(node = JSON.parse(fs.readFileSync(CATALOG, "utf8")), found = [], wanted = (entry) => entry.edition_tier === "lite") {
+  if (Array.isArray(node)) node.forEach((entry) => liteScreens(entry, found, wanted));
   else if (node && typeof node === "object") {
-    if (node.edition_tier === "lite" && node.path) found.push(node.path);
-    Object.values(node).forEach((entry) => liteScreens(entry, found));
+    if (node.path && node.edition_tier && wanted(node)) found.push(node.path);
+    Object.values(node).forEach((entry) => liteScreens(entry, found, wanted));
   }
   return found;
 }
 
-function options(argv) {
+function options(argv, round = { screens: liteScreens, known: KNOWN, answers: FILE }) {
   const read = (name, fallback) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : fallback);
   const only = read("--screen", "").split(",").filter(Boolean);
   return {
     data: read("--data", ""), console: read("--console", ""), lang: read("--lang", "ko"), out: read("--out", ""),
     width: Number(read("--width", 1440)), perKind: Number(read("--per-kind", 3)),
-    screens: liteScreens().flatMap((p) => [p, ...(TABS[p] || []).map((tab) => `${p}?tab=${tab}`)]).filter((p) => !only.length || only.some((o) => o === p || o === p.split("?")[0] || p.endsWith(`/${o}`))),
+    known: round.known, answers: round.answers,
+    screens: round.screens().flatMap((p) => [p, ...(TABS[p] || []).map((tab) => `${p}?tab=${tab}`)]).filter((p) => !only.length || only.some((o) => o === p || o === p.split("?")[0] || p.endsWith(`/${o}`))),
   };
 }
 
@@ -66,8 +76,8 @@ function answers(source) {
 }
 
 // The invented answers. An address that only differs in its query gets the answer of that path.
-function invented() {
-  const known = JSON.parse(fs.readFileSync(FILE, "utf8"));
+function invented(file = FILE) {
+  const known = JSON.parse(fs.readFileSync(file, "utf8"));
   return async (address) => {
     const url = new URL(address);
     const key = known[url.pathname + url.search] ? url.pathname + url.search : Object.keys(known).find((k) => k.split("?")[0] === url.pathname);
@@ -154,12 +164,21 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
       const before = await page.evaluate(readPanels, want);
       const beforeMain = await page.evaluate(MAIN_TEXT);
       const beforeUrl = page.url();
-      try {
-        await page.locator("[data-drawer-check]").evaluate((e) => e.scrollIntoView({ block: "center" }));
+      const press = async () => {
+        await page.locator("[data-drawer-check]").evaluate((e) => e.scrollIntoView({ block: "center" }), undefined, { timeout: 2500 });
         await page.locator("[data-drawer-check]").click({ timeout: 2500 });
+      };
+      try {
+        // Live data can redraw the item between finding and clicking it. A second try on a fresh page tells this from a real cover.
+        await press().catch(async () => {
+          await load(home);
+          await page.evaluate(findItems, opts.perKind);
+          await page.evaluate(markItem, want);
+          await press();
+        });
       } catch (error) {
-        const cover = clean(error.message).match(/<[^>]+>(?=[^<]*(?:<[^<]*){0,6}intercepts pointer events)/);
-        report("cannot-click", cover ? `covered by ${cover[0]}` : clean(error.message).slice(0, 120), item);
+        const cover = error.message.split("\n").find((line) => line.includes("intercepts pointer events"))?.match(/<[^>]+>/);
+        report("cannot-click", cover ? `covered by ${cover[0].slice(0, 120)}` : clean(error.message).slice(0, 120), item);
         if (opts.out) await page.screenshot({ path: path.join(opts.out, `${screen.slice(1).replace(/\//g, "_")}-covered.png`) });
         continue;
       }
@@ -206,8 +225,13 @@ async function checkScreen(browser, screen, { origin, answer, opts }) {
       }
       if (first && address !== beforeUrl && /[?&]item=/.test(address)) {
         await load(address);
-        const again = (await page.evaluate(readPanels)).map((p) => clean(p.text)).join("\n");
-        const title = clean(panel.text.split("\n").map(clean).find((line) => line.length >= 6 && again.includes(line)));
+        // A busy computer opens the panel later, so it is looked for a few times.
+        let title = "";
+        for (let i = 0; i < 12 && !title; i += 1) {
+          if (i) await page.waitForTimeout(300);
+          const again = (await page.evaluate(readPanels)).map((p) => clean(p.text)).join("\n");
+          title = clean(panel.text.split("\n").map(clean).find((line) => line.length >= 6 && again.includes(line)));
+        }
         if (!title) report("link", "the address of the open item does not open it again", item);
         await load(home);
       }
@@ -233,7 +257,7 @@ async function run(opts) {
   opts.fixedTime = !live;
   const server = opts.console ? null : await startServer({ runtimeAssets: true });
   const origin = opts.console || `http://127.0.0.1:${server.address().port}`;
-  const answer = live ? answers(live) : invented();
+  const answer = live ? answers(live) : invented(opts.answers);
   const browser = await playwright.chromium.launch();
   const queue = [...opts.screens];
   const results = [];
@@ -242,7 +266,7 @@ async function run(opts) {
   }));
   // The invented answers always give the same findings, so the ones that wait for the redesign of
   // their screen are listed. A listed one that is gone must leave the list, so it cannot come back.
-  const known = opts.fixedTime && opts.lang === "ko" && opts.width === 1440 && opts.perKind === 3 ? JSON.parse(fs.readFileSync(KNOWN, "utf8")) : {};
+  const known = opts.fixedTime && opts.lang === "ko" && opts.width === 1440 && opts.perKind === 3 ? JSON.parse(fs.readFileSync(opts.known, "utf8")) : {};
   const keyOf = (f) => [f.screen, f.rule, f.kind].filter(Boolean).join(" | ");
   // A click or a screen that was too slow on a busy computer gets one more try, with no other screen open.
   for (const [index, { screen, findings }] of results.entries()) {
@@ -257,7 +281,7 @@ async function run(opts) {
   for (const result of results) {
     result.findings = result.findings.filter((f) => !known[keyOf(f)] || !waiting.add(keyOf(f)));
     for (const key of Object.keys(known).filter((k) => k.startsWith(`${result.screen} | `) && !waiting.has(k))) {
-      result.findings.push({ screen: result.screen, kind: "", row: "", rule: "fixed", detail: `remove "${key}" from lite_drawers.known.json` });
+      result.findings.push({ screen: result.screen, kind: "", row: "", rule: "fixed", detail: `remove "${key}" from ${path.basename(opts.known)}` });
     }
   }
   if (waiting.size) console.log(`${waiting.size} known findings wait for the redesign of their screen`);
@@ -270,6 +294,6 @@ async function run(opts) {
   return results.some((r) => r.findings.length) ? 1 : 0;
 }
 
-module.exports = { liteScreens, invented };
+module.exports = { liteScreens, invented, options, run, SECOND_ROUND };
 
 if (require.main === module) run(options(process.argv.slice(2))).then((code) => process.exit(code));

@@ -953,12 +953,16 @@ pub async fn fetch_gpu_observations(db: &DbHandle) -> Value {
                         WHERE object_type = 'Resource' \
                           AND properties::text ~* 'Standard_N[CDVG]' \
                         ORDER BY updated_at DESC LIMIT 30";
+    // The snapshot of the earlier version counts only while the current inventory holds no Azure
+    // resource. Otherwise a VM that was deleted long ago would come back from it.
     let snap_gpu_sql = "SELECT r.resource_id, r.props::text, \
                         to_char(r.last_seen AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                         FROM inventory_snapshot_resource r \
                         JOIN inventory_snapshot s ON r.snapshot_id = s.id \
                         WHERE s.status = 'active' \
                           AND r.props::text ~* 'Standard_N[CDVG]' \
+                          AND NOT EXISTS (SELECT 1 FROM ontology_resource \
+                                          WHERE object_type = 'Resource' AND id ILIKE '%/providers/%') \
                         ORDER BY r.last_seen DESC LIMIT 30";
     let (obs_res, onto_res, snap_res) = tokio::join!(
         db.query_single_readonly(obs_sql),

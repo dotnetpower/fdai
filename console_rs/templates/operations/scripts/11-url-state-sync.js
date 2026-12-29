@@ -95,41 +95,29 @@
           }
           case "hil-queue": {
             if (params.filter) opsClickIfPresent(panelEl, `[data-hil-filter="${CSS.escape(params.filter)}"]`);
+            if (params.kind) opsClickIfPresent(panelEl, `[data-hil-kind="${CSS.escape(params.kind)}"]`);
             break;
           }
           case "code-security": {
             const rawTab = String(params.tab || "").trim();
             const targetTab = rawTab === "repos" ? "repos-scans" : (rawTab === "policies" ? "governance" : (rawTab || "issues"));
             if (targetTab !== "issues") {
-              const csInsp = document.getElementById("csInspectorPane");
-              if (csInsp && typeof window.fdaiCloseInlineInspector === "function") {
-                window.fdaiCloseInlineInspector(csInsp);
-              }
-              if (typeof window.fdaiSwitchCsEntTab === "function") {
-                window.fdaiSwitchCsEntTab(targetTab);
-              }
-              if (params.sbom_q && typeof fetchAndRenderSbom === "function") {
-                csEntSbomQuery = params.sbom_q;
-                if (targetTab === "supply-chain" && CS_ENTERPRISE_STATE) {
-                  fetchAndRenderSbom(params.sbom_q);
-                }
-              }
+              window.fdaiSwitchCsEntTab?.(targetTab, { skipUrl: true });
+              if (targetTab === "supply-chain" && params.sbom_q && params.sbom_q !== csEntSbomQuery) fetchAndRenderSbom(params.sbom_q);
               if (params.item || params.sev || params.lang) {
                 opsUrlRestoring = false;
                 opsUrlSet({ item: null, sev: null, lang: null });
               }
               break;
             }
-            // An exact issue deep link owns selection; stale facet parameters must not replace it.
+            window.fdaiSwitchCsEntTab?.("issues", { skipUrl: true, keepDrawer: true });
+            // A link to one finding owns the list; old filters must not hide it.
             if (params.item && CS_ISSUES.some((issue) => issue.id === params.item)) {
-              csSev = "all";
-              csLang = "all";
-              selectedCsId = params.item;
               opsUrlSet({ sev: null, lang: null });
-              renderCodeSecurity();
             } else {
-              if (params.sev) opsClickIfPresent(panelEl, `[data-cs-sev="${CSS.escape(params.sev)}"]`);
-              if (params.lang) opsClickIfPresent(panelEl, `[data-cs-lang="${CSS.escape(params.lang)}"]`);
+              csSev = CS_SEV_TEXT[params.sev] ? params.sev : "all";
+              csLang = params.lang || "all";
+              renderCodeSecurity();
             }
             break;
           }
@@ -154,33 +142,15 @@
             if (params.rule) opsSelectIfPresent("aqRuleSelect", params.rule);
             break;
           }
-          case "workflow-apps": {
-            if (params.mode) opsClickIfPresent(panelEl, `[data-wf-mode="${CSS.escape(params.mode)}"]`);
-            if (params.view) opsClickIfPresent(panelEl, `[data-mode-switch-btn="${CSS.escape(params.view)}"]`);
+          case "workflow-apps":
+          case "processes":
+          case "scheduler-runs":
+          case "background-tasks":
+            restoreTaskScreen(panelId, params);
             break;
-          }
-          case "processes": {
-            const procTarget = params.proc || params.item;
-            if (procTarget) opsClickIfPresent(panelEl, `[data-proc-id="${CSS.escape(procTarget)}"]`);
-            break;
-          }
-          case "scheduler-runs": {
-            if (params.task) opsSelectIfPresent("schedTaskFilter", params.task);
-            break;
-          }
-          case "background-tasks": {
-            if (params.filter) opsClickIfPresent(panelEl, `[data-bg-filter="${CSS.escape(params.filter)}"]`);
-            if (typeof params.q === "string") {
-              const bgIn = document.getElementById("bgSearchInput");
-              if (bgIn && bgIn.value !== params.q) {
-                bgIn.value = params.q;
-                bgIn.dispatchEvent(new Event("input", { bubbles: true }));
-              }
-            }
-            break;
-          }
           case "change-requests": {
             if (params.type) opsClickIfPresent(panelEl, `[data-chg-type="${CSS.escape(params.type)}"]`);
+            if (params.stage) opsClickIfPresent(panelEl, `[data-chg-stage="${CSS.escape(params.stage)}"]`);
             break;
           }
           default:
@@ -212,21 +182,6 @@
       const hilFilter = target.closest("[data-hil-filter]");
       if (hilFilter && pid === "hil-queue") { opsUrlSet({ filter: opsUrlNorm(hilFilter.getAttribute("data-hil-filter"), "all") }); return; }
 
-      const csTab = target.closest("[data-cs-ent-tab]");
-      if (csTab && pid === "code-security") {
-        const nextTab = opsUrlNorm(csTab.getAttribute("data-cs-ent-tab"), "issues");
-        opsUrlSet(nextTab ? { tab: nextTab, item: null, sev: null, lang: null, ...(nextTab !== "supply-chain" ? { sbom_q: null } : {}) } : { tab: null, sbom_q: null });
-        return;
-      }
-
-      const csSev = target.closest("[data-cs-sev]");
-      if (csSev && pid === "code-security") { opsUrlSet({ sev: opsUrlNorm(csSev.getAttribute("data-cs-sev"), "all") }); return; }
-
-      const csLang = target.closest("[data-cs-lang]");
-      if (csLang && pid === "code-security") { opsUrlSet({ lang: opsUrlNorm(csLang.getAttribute("data-cs-lang"), "all") }); return; }
-
-      if (target.closest("#csResetFiltersBtn") && pid === "code-security") { opsUrlSet({ sev: null, lang: null }); return; }
-
       const vrView = target.closest("[data-vr-view]");
       if (vrView && pid === "vulnerability-risk") { opsUrlSet({ view: opsUrlNorm(vrView.getAttribute("data-vr-view"), "risk") }); return; }
 
@@ -252,20 +207,6 @@
       const aqView = target.closest("[data-aq-view]");
       if (aqView && pid === "alert-quality") { opsUrlSet({ view: opsUrlNorm(aqView.getAttribute("data-aq-view"), "core") }); return; }
 
-      const wfMode = target.closest("[data-wf-mode]");
-      if (wfMode && pid === "workflow-apps") { opsUrlSet({ mode: opsUrlNorm(wfMode.getAttribute("data-wf-mode"), "all") }); return; }
-
-      const modeSw = target.closest("[data-mode-switch-btn]");
-      if (modeSw && pid === "workflow-apps") { opsUrlSet({ view: opsUrlNorm(modeSw.getAttribute("data-mode-switch-btn"), "") }); return; }
-
-      const procBtn = target.closest("[data-proc-id]");
-      if (procBtn && pid === "processes") { opsUrlSet({ proc: opsUrlNorm(procBtn.getAttribute("data-proc-id"), "") }); return; }
-
-      const bgFilterBtn = target.closest("[data-bg-filter]");
-      if (bgFilterBtn && pid === "background-tasks") { opsUrlSet({ filter: opsUrlNorm(bgFilterBtn.getAttribute("data-bg-filter"), "all") }); return; }
-
-      if (target.closest("#bgSearchClear") && pid === "background-tasks") { opsUrlSet({ q: null }); return; }
-
       // Item row/card selection sync (?item=)
       const incRow = target.closest("#incListBody [data-inc-id]");
       if (incRow && pid === "incidents") { opsUrlSet({ item: opsUrlNorm(incRow.getAttribute("data-inc-id"), "") }); return; }
@@ -273,23 +214,12 @@
       const hilRow = target.closest("#hilListBody [data-hil-id]");
       if (hilRow && pid === "hil-queue") { opsUrlSet({ item: opsUrlNorm(hilRow.getAttribute("data-hil-id"), "") }); return; }
 
-      const csRow = target.closest("#csTableBody tr[data-cs-id]");
-      if (csRow && pid === "code-security") { opsUrlSet({ item: opsUrlNorm(csRow.getAttribute("data-cs-id"), "") }); return; }
-
       const vrRow = target.closest("#vrTableBody tr[data-vr-id]");
       if (vrRow && pid === "vulnerability-risk") { opsUrlSet({ item: opsUrlNorm(vrRow.getAttribute("data-vr-id"), "") }); return; }
 
       const blRow = target.closest("#blTableBody tr[data-bl-id]");
       if (blRow && pid === "configuration-baselines") { opsUrlSet({ item: opsUrlNorm(blRow.getAttribute("data-bl-id"), "") }); return; }
 
-      const bgRow = target.closest("#bgTaskTableBody tr[data-bg-id]");
-      if (bgRow && pid === "background-tasks" && !target.closest("button, a, input")) { opsUrlSet({ item: opsUrlNorm(bgRow.getAttribute("data-bg-id"), "") }); return; }
-
-      const chgCard = target.closest("#chgReqListBody [data-chg-id]");
-      if (chgCard && pid === "change-requests") { opsUrlSet({ item: opsUrlNorm(chgCard.getAttribute("data-chg-id"), "") }); return; }
-
-      const winCard = target.closest("#chgCalWindowsBody [data-window-id]");
-      if (winCard && pid === "change-calendar") { opsUrlSet({ item: opsUrlNorm(winCard.getAttribute("data-window-id"), "") }); return; }
     }, true);
 
     // Delegated change listener: sync select filters across panels into URL
@@ -302,7 +232,6 @@
         case "aqScopeSelect": opsUrlSet({ aq_scope: opsUrlNorm(el.value, "all") }); break;
         case "aqAxisSelect": opsUrlSet({ axis: opsUrlNorm(el.value, "evaluation") }); break;
         case "aqRuleSelect": opsUrlSet({ rule: opsUrlNorm(el.value, "") }); break;
-        case "schedTaskFilter": opsUrlSet({ task: opsUrlNorm(el.value, "all") }); break;
         default: break;
       }
     });

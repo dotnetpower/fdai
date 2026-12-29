@@ -211,3 +211,5 @@ a.rx-btn{display:inline-flex;align-items:center;text-decoration:none;color:inher
 /* Every control is at least 24 px high, and the count on a selected row stays readable. */
 .rx-back,.rx-check,.rx-panel dd a,.rx-panel p a{min-height:24px}.rx-panel dd a,.rx-panel p a{display:inline-flex;align-items:center}.rx-link,.rx-foot button{padding:4px 0}.rx-foot button{min-width:28px}
 .rx-side button[aria-pressed=true] em{color:var(--cs-text-soft)}
+/* The full-width layout has no padding of its own (fdai-console-shared.css, tier 1). */
+@media(min-width:1200px) and (min-height:620px){#rx{max-width:1280px;padding-inline:20px}}

@@ -65,7 +65,7 @@
             <div class="page-head-actions">
               <span class="sl-header-live-chip" id="slHeaderLiveChip" hidden data-ut-title="실측 연결 상태" data-ut-body="미측정 항목은 0으로 대체하지 않습니다." data-ut-tone="neutral">
                 <span class="cs-dot" aria-hidden="true"></span>
-                <span class="cell-num" id="slLivePulseSummary">실시간 연결됨</span>
+                <span class="cell-num" id="slLivePulseSummary">실시간</span>
               </span>
               <button type="button" class="cs-btn cs-btn-sm" data-open-chat-context data-action-surface="chat">이 화면 질문하기</button>
               <button type="button" class="cs-btn cs-btn-sm sl-close-btn" id="slCloseSettingsBtn" data-action-surface="none" aria-label="설정 닫기 (Esc)" data-ut-title="설정 닫기 (Esc)" data-ut-body="설정을 닫고 이전 화면으로 돌아갑니다. 미저장 변경이 있으면 먼저 확인합니다." data-ut-tone="neutral">
@@ -180,18 +180,18 @@
   <div id="slMemoryConfirmModal" class="sl-modal-scrim" hidden>
     <div class="sl-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="slMemModalTitle">
       <div class="card-head">
-        <h3 id="slMemModalTitle" class="card-title">운영 메모 · 보존 정책 안전 확인</h3>
-        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCloseBtn" data-action-surface="none" aria-label="모달 닫기">닫기</button>
+        <h3 id="slMemModalTitle" class="card-title" data-i18n-en="How notes are kept">메모 보관 안내</h3>
+        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCloseBtn" data-action-surface="none" aria-label="닫기">닫기</button>
       </div>
-      <p class="card-desc" id="slMemModalDesc">저장된 운영 메모는 참조 컨텍스트만 제공하며 실행·승인 권한을 부여하지 않습니다. 삭제·만료 연장은 명시적 2단계 확인 후 처리됩니다.</p>
+      <p class="card-desc" id="slMemModalDesc" data-i18n-en="Notes are for people to read. They give nobody the right to run or approve anything. Extending or deleting a note always asks you once more, and both stay in the audit history.">메모는 사람이 읽으려고 남기는 기록이며, 실행이나 승인 권한을 주지 않습니다. 기한을 연장하거나 삭제할 때는 한 번 더 확인하고, 운영 이력에 남깁니다.</p>
       <div class="sl-venue-strip" id="slMemModalStats">
-        <div class="sl-venue-item"><span>보존 정책</span><strong id="slMemModalRetCount">-</strong></div>
-        <div class="sl-venue-item"><span>PII·비밀 차단</span><strong>100% 강제</strong></div>
-        <div class="sl-venue-item"><span>실행 권한</span><strong>없음 (false)</strong></div>
+        <div class="sl-venue-item"><span data-i18n-en="Rules for keeping records">기록 보관 규칙</span><strong id="slMemModalRetCount" data-i18n-skip></strong></div>
+        <div class="sl-venue-item"><span data-i18n-en="Passwords and keys">비밀번호와 키</span><strong data-i18n-en="Refused">저장 거부</strong></div>
+        <div class="sl-venue-item"><span data-i18n-en="Right to run actions">실행 권한</span><strong data-i18n-en="None">없음</strong></div>
       </div>
       <div class="toolbar-inline" style="justify-content:flex-end">
-        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCancelBtn" data-action-surface="none">취소</button>
-        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMemModalConfirmBtn" data-action-surface="none">정책 불변식 확인</button>
+        <button type="button" class="cs-btn cs-btn-sm" id="slMemModalCancelBtn" data-action-surface="none" hidden>취소</button>
+        <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slMemModalConfirmBtn" data-action-surface="none" data-i18n-en="OK">확인</button>
       </div>
     </div>
   </div>
@@ -210,6 +210,8 @@
 /* @include: settings/scripts/00h-iam-screen.js */
 /* @include: settings/scripts/00i-integrations-screen.js */
 /* @include: settings/scripts/00j-self-observation.js */
+/* @include: settings/scripts/00j-policy-screen.js */
+/* @include: settings/scripts/00k-memory-screen.js */
   </script>
   <script>
 /* @include: settings/scripts/01-settings-ids.js */

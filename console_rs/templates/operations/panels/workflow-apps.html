@@ -1,39 +1,37 @@
-          <section class="panel-view" data-panel-id="workflow-apps" data-hub-root="workflow-apps" data-panel-title="자동화 실행" data-panel-summary="승격 등록된 자동화 워크플로의 단계별 칸반 보드와 스케줄 타임라인 전환" hidden>
-            <section class="surface-card" data-mode-switch-root aria-label="자동화 실행 단계 보드 및 스케줄 타임라인">
-              <div class="card-head">
-                <div>
-                  <h3 class="card-title">자동화 실행 보드</h3>
-                  <p class="card-desc">저장된 워크플로 정의와 초안을 보여 줍니다. 아직 이 워크플로를 실행하는 기능은 없습니다.</p>
-                  <p class="card-desc" id="wfFilterSummary">저장된 워크플로를 불러오는 중입니다.</p>
+          <section class="panel-view" data-parts data-panel-id="workflow-apps" data-hub-root="workflow-apps" data-panel-title="자동화 실행" data-panel-summary="저장된 자동화 정의와 실행 상태를 확인합니다" hidden>
+            <div id="wfFigures" class="fp-figures" role="group" aria-label="자동화 요약"></div>
+            <section class="fp-card" aria-label="자동화 목록">
+              <div class="fp-card-head"><h3>자동화 실행 보드</h3><span class="fp-count" id="wfCount" role="status"></span></div>
+              <div class="fp-card-body">
+                <p class="chg-note" id="wfSay" hidden></p>
+                <div class="ops-list-tools">
+                  <div class="fp-toolbar">
+                    <div class="search-wrap">
+                      <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                      <input type="search" class="cs-input search-input" maxlength="200" autocomplete="off" spellcheck="false" placeholder="자동화 이름 검색" aria-label="자동화 워크플로 검색" id="wfSearchInput">
+                    </div>
+                    <div class="fp-chips" role="tablist" aria-label="보기 전환" id="wfViewTabs">
+                      <button type="button" class="fp-chip" role="tab" aria-selected="true" data-mode-switch-btn="board">단계 보드</button>
+                      <button type="button" class="fp-chip" role="tab" aria-selected="false" data-mode-switch-btn="schedule">실행 일정</button>
+                    </div>
+                    <button type="button" class="cs-btn is-end" id="wfExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">내보내기</button>
+                  </div>
+                  <div class="fp-chips" role="group" aria-label="설정된 방식 필터">
+                    <button type="button" class="fp-chip" aria-pressed="true" data-wf-mode="all">전체</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-wf-mode="enforce">실제 적용</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-wf-mode="shadow">감시 전용</button>
+                    <button type="button" class="fp-chip" aria-pressed="false" data-wf-mode="failed">실패 · 주의</button>
+                  </div>
                 </div>
-                <div class="toolbar-inline">
-                  <div class="search-wrap">
-                    <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" id="wfSearchInput" maxlength="200" autocomplete="off" spellcheck="false" placeholder="워크플로 검색..." aria-label="자동화 워크플로 검색">
-                    <button type="button" class="search-clear" id="wfSearchClear" aria-label="검색어 지우기" hidden>×</button>
-                  </div>
-                  <button type="button" class="cs-btn cs-btn-sm" id="wfExportJsonlBtn" title="JSONL 파일로 내보내기" data-no-float-open="true" data-action-surface="download">내보내기</button>
-                  <div class="wb-filter-chips" id="wfModeFilter" role="group" aria-label="실행 모드 필터">
-                    <button type="button" class="wb-chip is-active" aria-pressed="true" data-wf-mode="all">전체</button>
-                    <button type="button" class="wb-chip" aria-pressed="false" data-wf-mode="enforce">실제 적용</button>
-                    <button type="button" class="wb-chip" aria-pressed="false" data-wf-mode="shadow">관찰 모드</button>
-                    <button type="button" class="wb-chip" aria-pressed="false" data-wf-mode="failed">실패 · 주의</button>
-                  </div>
-                  <div class="seg-group" role="group" aria-label="보기 전환">
-                    <button type="button" class="seg-btn is-active" aria-pressed="true" data-mode-switch-btn="board">단계 보드</button>
-                    <button type="button" class="seg-btn" aria-pressed="false" data-mode-switch-btn="schedule">실행 일정</button>
-                  </div>
+                <div id="wfState"></div>
+                <div class="wf-board" id="wfBoard" hidden></div>
+                <div class="ops-rows" id="wfWrap" hidden>
+                  <table class="cs-table" id="wfTable" aria-label="자동화 목록">
+                    <thead><tr><th scope="col">자동화</th><th scope="col">실행 일정</th><th scope="col">최근 실행</th><th scope="col">방식</th><th scope="col">등록 시각</th></tr></thead>
+                    <tbody id="wfBody"></tbody>
+                  </table>
                 </div>
-              </div>
-
-              <div data-mode-switch-pane="board" id="wfBoardShell">
-                <div class="ops-wf-kpi-bar" id="wfStageKpiBar" hidden></div>
-                <div class="kanban-board" id="wfKanbanBoard"></div>
-                <div id="wfBoardPager"></div>
-              </div>
-
-              <div data-mode-switch-pane="schedule" id="wfSchedulePane" hidden>
-                <div class="cs-empty-state ops-wb-empty"><span>자동화 실행 일정을 불러오는 중입니다...</span></div>
+                <div id="wfPager"></div>
               </div>
             </section>
           </section>

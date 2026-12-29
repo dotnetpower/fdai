@@ -235,62 +235,6 @@
       await probeGovernanceApi("architecture", true);
     });
 
-    /* ── 4. Blast Radius Affected List synced to 1/2/3-Hop buttons ────────── */
-    let lastBlastPayload = null;
-    function applyBlastHopSelection(hop) {
-      const panel = document.querySelector(".panel-view[data-panel-id='blast-radius']");
-      if (!panel) return;
-      panel.setAttribute("data-active-hop", String(hop));
-      panel.querySelectorAll("[data-hop-btn]").forEach((b) => {
-        const on = Number(b.getAttribute("data-hop-btn") || "1") === hop;
-        b.classList.toggle("is-active", on);
-        b.setAttribute("aria-pressed", on ? "true" : "false");
-      });
-      if (typeof window.__govRenderBlastSvg === "function") {
-        window.__govRenderBlastSvg(hop);
-      }
-      panel.querySelectorAll("[data-hop-ring]").forEach((el) => {
-        const r = Number(el.getAttribute("data-hop-ring") || "1");
-        el.style.opacity = r <= hop ? "1" : "0.26";
-      });
-      let shown = 0;
-      document.querySelectorAll("#tbl-blast-affected tbody tr").forEach((tr) => {
-        const rHop = Number(tr.getAttribute("data-blast-hop") || "1");
-        const vis = rHop <= hop;
-        tr.hidden = !vis;
-        if (vis) shown += 1;
-      });
-      const h1 = Number(lastBlastPayload?.hop_1 ?? 0);
-      const h2 = Number(lastBlastPayload?.hop_2 ?? 0);
-      const h3 = Number(lastBlastPayload?.hop_3 ?? 0);
-      const cumCount = lastBlastPayload
-        ? (hop === 1 ? h1 : (hop === 2 ? h1 + h2 : h1 + h2 + h3))
-        : shown;
-      const lbl = document.getElementById("govBlastListLabel");
-      const cnt = document.getElementById("govBlastListCount");
-      if (lbl) {
-        lbl.textContent = lastBlastPayload
-          ? hCleanParens(`${hop}단계 이내 표시 · 누적 ${cumCount.toLocaleString("ko-KR")}개`)
-          : `${hop}단계 이내 표시`;
-      }
-      if (cnt) {
-        clearEl(cnt);
-        cnt.appendChild(mkStatusInline("live", lastBlastPayload
-          ? `표시 ${shown}개 · ${hop}단계 누적 ${cumCount.toLocaleString("ko-KR")}개${lastBlastPayload?.affected_resources_truncated ? ` · 목록은 중요한 ${lastBlastPayload.affected_resources.length.toLocaleString("ko-KR")}개까지` : ""}`
-          : `표시 ${shown}개 리소스`));
-      }
-    }
-    document.querySelector(".panel-view[data-panel-id='blast-radius']")?.addEventListener("click", (e) => {
-      if (!(e.target instanceof Element)) return;
-      const btn = e.target.closest("[data-hop-btn]");
-      if (!btn) return;
-      const hop = Number(btn.getAttribute("data-hop-btn") || "1");
-      applyBlastHopSelection(hop);
-      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "blast-radius") {
-        window.FdaiUrlState.set({ hop: hop === 1 ? null : String(hop) }, { push: true });
-      }
-    });
-
     /* ── 4b. Explicit Ontology & Architecture Graph-View Button Handlers ─── */
     document.querySelectorAll('.panel-view[data-panel-id="ontology"] [data-graph-view-btn]').forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -368,7 +312,7 @@
         : panel.querySelector("[data-onto-grid]");
       const collapsed = host?.getAttribute("data-rail-collapsed") === "true";
       btn.setAttribute("aria-expanded", String(!collapsed));
-      btn.textContent = collapsed ? "탐색기" : "탐색기 접기";
+      btn.textContent = collapsed ? "리소스 목록" : "리소스 목록 접기";
     }
     document.getElementById("ontoRailToggleBtn")?.addEventListener("click", (ev) => {
       ev.stopPropagation();

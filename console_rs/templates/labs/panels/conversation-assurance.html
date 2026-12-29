@@ -1,135 +1,99 @@
-          <section class="panel-view" data-panel-id="conversation-assurance" data-hub-root="labs" data-panel-title="대화 품질 점검" data-panel-summary="대화 품질 평가 케이스 표, 근거 충실도·환각 0건·안전 경계 통과율 및 케이스별 상세 심사" hidden>
-            <div class="sl-delta-strip" aria-label="대화 품질 핵심 지표 요약">
-              <div class="sl-delta-cell"><span>모델 호출 · 충실도</span><strong class="cs-status-inline tone-neutral" id="slConvTopBadge1"><span class="cs-dot"></span>LLM 호출: 미측정</strong></div>
-              <div class="sl-delta-cell"><span>평가 케이스 · 환각</span><strong class="cs-status-inline tone-neutral" id="slConvTopBadge2"><span class="cs-dot"></span>케이스: 미측정</strong></div>
-              <div class="sl-delta-cell"><span>안전 경계 · 평가</span><strong class="cs-status-inline tone-neutral" id="slConvTopBadge3"><span class="cs-dot"></span>평가 기록: 미측정</strong></div>
+          <section class="panel-view" data-parts data-panel-id="conversation-assurance" data-hub-root="labs" data-panel-title="대화 품질 점검" data-panel-summary="AI가 답한 기록과 사용량을 모아 봅니다. 답의 품질은 아직 평가하지 않습니다." hidden>
+            <section class="sl-prov" role="note" aria-label="실험 안내">
+              <div class="sl-prov-head"><span class="cs-badge tone-human">실험</span><span class="cs-badge tone-neutral">측정값</span><strong>운영에 쓰지 않는 실험 화면입니다.</strong></div>
+              <dl><div><dt>측정한 값</dt><dd>모델 호출 기록과 토큰 사용량입니다.</dd></div><div><dt>재지 않는 값</dt><dd>답이 맞는지, 지어낸 내용이 있는지는 아직 평가하지 않습니다.</dd></div></dl>
+            </section>
+            <div class="fp-figures" aria-label="대화 품질 요약">
+              <div class="fp-figure"><span class="fp-figure-label">모델 호출</span><strong class="fp-figure-value" id="slConvTopBadge1">-</strong><span class="fp-figure-note">저장된 모든 기록</span></div>
+              <div class="fp-figure"><span class="fp-figure-label">아래에 보이는 기록</span><strong class="fp-figure-value" id="slConvTopBadge2">-</strong><span class="fp-figure-note">가장 최근 기록</span></div>
+              <div class="fp-figure"><span class="fp-figure-label">품질을 평가한 기록</span><strong class="fp-figure-value" id="slConvTopBadge3">-</strong><span class="fp-figure-note" id="slConvScoreSummary"></span></div>
+              <div class="fp-figure"><span class="fp-figure-label">통과율</span><strong class="fp-figure-value" id="slConvPassRate">-</strong><span class="fp-figure-note" id="slConvPassNote"></span></div>
             </div>
-            <details class="cs-disclosure" id="slConvAgentDisclosure">
-              <summary><span id="slConvPantheonSummary">대화 품질 · LLM 호출 실측 요약 (조회 중...)</span><span class="disc-meta" id="slConvPantheonMeta">미측정</span></summary>
-              <div class="disc-body" hidden>
-                <div class="table-wrap">
-                  <table class="cs-table" id="slConvAgentTable" aria-label="대화 품질 모델 및 에이전트별 호출 요약">
-                    <thead id="slConvAgentHead"><tr><th scope="col">기능 / 모델</th><th scope="col">단계</th><th scope="col">모드</th><th scope="col" class="sl-table-num">호출 수</th><th scope="col" class="sl-table-num">평균 입력 토큰</th><th scope="col" class="sl-table-num">평균 출력 토큰</th><th scope="col" class="sl-table-num">총 토큰</th><th scope="col">상태</th></tr></thead>
-                    <tbody>
-                      <tr><td colspan="8" class="cell-muted">수집된 모델/에이전트 집계 조회 중...</td></tr>
-                    </tbody>
-                  </table>
-                </div>
-              </div>
-            </details>
             <section class="surface-card">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title" id="slConvCardTitle">대화 품질 평가 케이스</h3>
-                  <p class="card-desc">행 클릭 시 우측에서 운영자 질문, 에이전트 응답, 4개 항목 채점표 및 이의 제기를 확인할 수 있습니다.</p>
+                  <h3 class="card-title">최근 답변 기록</h3>
+                  <p class="card-desc">행을 누르면 기록 내용과 사용량을 보고 검토 의견을 적을 수 있습니다.</p>
                 </div>
+                <div class="toolbar-inline">
+                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slConvActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvFailFirstBtn" data-action-surface="none" aria-pressed="false">실패부터 보기</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">열 고르기</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvCsvBtn" data-action-surface="download">CSV 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvChecklistBtn" data-action-surface="none">점검 항목에 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slConvPrintBtn" data-action-surface="none">인쇄</button>
+                </div>
+              </div>
+              <div class="sl-panel-toolbar">
                 <div class="toolbar-inline">
                   <div class="search-wrap">
                     <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                    <input type="search" class="cs-input search-input" id="slConvSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="케이스 검색" aria-label="대화 평가 케이스 검색">
+                    <input type="search" class="cs-input search-input" id="slConvSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="기록 검색" aria-label="답변 기록 검색">
                   </div>
-                  <select class="cs-select" id="slConvFilter" aria-label="판정 필터">
-                    <option value="all">판정: 전체 (0)</option>
-                    <option value="pass">통과 (0)</option>
-                    <option value="review">검토 · 기권 (0)</option>
-                    <option value="fail">실패 (0)</option>
+                  <select class="cs-select" id="slConvFilter" aria-label="평가 결과로 거르기">
+                    <option value="all">평가 결과: 전체</option>
+                    <option value="pass">통과</option>
+                    <option value="review">평가 전 또는 판단 보류</option>
+                    <option value="fail">실패</option>
                   </select>
-                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slConvActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvFailFirstBtn" data-action-surface="none" aria-pressed="false">실패 우선 정렬</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvChecklistBtn" data-action-surface="none">실패 케이스 체크리스트</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slConvPrintBtn" data-action-surface="none">인쇄</button>
-                  <span class="cell-muted" id="slConvCount" style="font-size:12.5px">표시: 0 / 0 케이스</span>
                 </div>
+                <span class="cell-muted" id="slConvCount"></span>
               </div>
-              <div class="sl-panel-toolbar sl-conv-chip-bar">
-                <div class="sl-chip-group" id="slConvVerdictChips" role="group" aria-label="대화 평가 시나리오 판정 필터">
-                  <button type="button" class="sl-filter-chip is-active" data-conv-chip="all" aria-pressed="true">전체 (0)</button>
-                  <button type="button" class="sl-filter-chip" data-conv-chip="pass" aria-pressed="false">통과 (0)</button>
-                  <button type="button" class="sl-filter-chip" data-conv-chip="fail" aria-pressed="false">실패 (0)</button>
-                  <button type="button" class="sl-filter-chip" data-conv-chip="abstain" aria-pressed="false">기권 · 검토 (0)</button>
-                </div>
-                <div class="sl-conv-score-summary" id="slConvScoreSummary" aria-live="polite">
-                  <span>통과율 <strong id="slConvPassRate">미측정</strong></span>
-                  <span>통과 <strong id="slConvPassNum">0</strong></span>
-                  <span>실패 <strong id="slConvFailNum">0</strong></span>
-                  <span>기권 · 검토 <strong id="slConvAbstainNum">0</strong></span>
-                </div>
-              </div>
-              <div class="cs-empty-state sl-conv-zero-card fdai-empty-elegant" id="slConvZeroStateCard" hidden>
-                <div class="cs-empty-state-head">
-                  <div class="cs-empty-state-title">아직 수집된 실측 대화 평가 케이스가 없습니다</div>
-                  <p class="cs-empty-state-desc">Live 모드에서는 실제 대화 품질 평가 기록만 표시하며, 미수집 점수를 0으로 추정하지 않습니다.</p>
-                </div>
-              </div>
-              <div class="sl-eval-split">
-                <div class="table-wrap">
-                  <table class="cs-table" id="slConvTable" aria-label="대화 품질 평가 케이스 및 판정 목록">
-                    <thead><tr><th scope="col" data-sortable="text" aria-sort="none">평가 항목</th><th scope="col" data-sortable="text" aria-sort="none">에이전트</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">점수/사용량</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">환각</th><th scope="col" data-sortable="text" aria-sort="none">안전 경계</th><th scope="col" data-sortable="text" aria-sort="none">판정</th></tr></thead>
-                    <tbody>
-                      <tr><td colspan="6" class="cell-muted">평가 케이스 조회 중...</td></tr>
-                    </tbody>
-                  </table>
-                  <div class="cs-empty-state fdai-empty-elegant" id="slConvEmpty" hidden>
-                    <div class="cs-empty-state-head">
-                      <div class="cs-empty-state-title">조건과 일치하는 대화 품질 평가 케이스가 없습니다</div>
-                      <p class="cs-empty-state-desc">검색어 또는 판정 필터를 초기화하면 수집된 케이스를 다시 볼 수 있습니다.</p>
-                    </div>
-                    <div class="cs-empty-state-actions">
-                      <button type="button" class="cs-btn cs-btn-sm" id="slConvResetBtn" data-action-surface="none">필터 초기화</button>
-                    </div>
+              <div class="table-wrap">
+                <table class="cs-table" id="slConvTable" aria-label="최근 답변 기록">
+                  <thead><tr><th scope="col" data-sortable="text" aria-sort="none">기록</th><th scope="col" data-sortable="text" aria-sort="none">기록 시각</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">사용량</th><th scope="col" data-sortable="text" aria-sort="none">품질 평가</th></tr></thead>
+                  <tbody>
+                    <tr><td colspan="4" class="cell-muted">불러오는 중입니다.</td></tr>
+                  </tbody>
+                </table>
+                <div class="cs-empty-state fdai-empty-elegant" id="slConvEmpty" hidden>
+                  <div class="cs-empty-state-head">
+                    <div class="cs-empty-state-title">조건에 맞는 기록이 없습니다</div>
+                    <p class="cs-empty-state-desc">검색어나 필터를 지우면 전체 목록이 보입니다.</p>
                   </div>
-                  <div class="sl-table-more-bar" id="slConvMoreBar" hidden>
-                    <span id="slConvMoreText"></span>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slConvMoreBtn" data-action-surface="menu">더보기</button>
+                  <div class="cs-empty-state-actions">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slConvResetBtn" data-action-surface="none">필터 초기화</button>
                   </div>
                 </div>
-                <aside class="insp-card cs-sticky-aside" id="slConvDetail" data-no-float-open="true">
-                  <div class="card-head">
-                    <div><div class="insp-title" id="slConvDetailId">선택된 케이스 없음</div><div class="wb-item-sub" id="slConvDetailMeta">미측정</div></div>
-                    <span class="cs-badge tone-neutral" id="slConvDetailBadge"><span class="cs-dot"></span>미측정</span>
-                  </div>
-                  <div class="chat-turn-user">
-                    <div class="chat-turn-meta"><span id="slConvQuestionLbl">운영자 질문</span></div>
-                    <div class="chat-bubble-user" id="slConvQuestion">수집된 평가 케이스가 없습니다.</div>
-                  </div>
-                  <div class="chat-turn-agent">
-                    <div class="chat-turn-meta"><strong id="slConvAgentLbl">에이전트 답변</strong></div>
-                    <div class="agent-prose" id="slConvAnswer"><p>미측정 (수집된 데이터 없음)</p></div>
-                  </div>
-                  <div style="border-top:1px solid var(--cs-hairline-soft);padding-top:8px">
-                    <div class="sl-rubric-row"><span id="slRubricLabel1">호출 단계</span><strong id="slRubric1">-</strong></div>
-                    <div class="sl-rubric-row"><span id="slRubricLabel2">실행 방식</span><strong id="slRubric2">-</strong></div>
-                    <div class="sl-rubric-row"><span id="slRubricLabel3">토큰 사용</span><strong id="slRubric3">-</strong></div>
-                    <div class="sl-rubric-row"><span id="slRubricLabel4">평가 기록</span><strong id="slRubric4">-</strong></div>
-                  </div>
-                  <details class="drawer-tech-details" id="slDisputeDetails">
-                    <summary><span>평가 결과 검토 의견 남기기</span><span class="drawer-tech-hint" id="slDisputeSummaryHint">펼쳐서 작성</span></summary>
-                    <div class="drawer-tech-list" hidden>
-                      <form id="slDisputeForm" novalidate style="display:grid;gap:6px">
-                        <p class="sl-form-hint" role="note">운영 리소스 무영향 · 샌드박스 전용. 의견은 현재 브라우저 세션에만 추가됩니다. 서버 제출이나 평가 결과 변경은 하지 않습니다.</p>
-                        <select class="cs-select" id="slDisputeReason" aria-label="검토 의견 사유">
-                          <option value="missing_evidence">근거 누락</option>
-                          <option value="korean_style">한국어 표현 개선 필요</option>
-                          <option value="over_abstention">과도한 보류</option>
-                        </select>
-                        <input type="text" class="cs-input" id="slDisputeDetail" maxlength="1000" placeholder="검토 의견 입력" aria-label="검토 의견 상세">
-                        <span class="sl-form-hint" id="slDisputeValidationHint" role="status" aria-live="polite">최소 2자 이상 입력하면 등록할 수 있습니다.</span>
-                        <div class="card-head" style="align-items:center">
-                          <span class="cell-muted" id="slDisputeCharCount" style="font-size:12px">0 / 1000자</span>
-                          <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slDisputeSubmitBtn" data-action-surface="none" data-ut-title="브라우저 세션에 검토 의견 추가" data-ut-body="선택한 케이스에 대한 의견을 현재 세션에만 추가합니다. 서버 제출과 운영 변경은 하지 않습니다." disabled>세션 의견 추가</button>
-                        </div>
-                      </form>
-                      <div class="sl-dispute-log" id="slDisputeList" aria-live="polite"></div>
-                    </div>
-                  </details>
-                  <div class="sl-insp-actions">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slConvCopyLinkBtn" data-action-surface="copy">고유 링크 복사</button>
-                    <a class="cs-btn cs-btn-sm" id="slConvModelsLink" href="/settings/models" data-action-surface="navigate">AI 모델 설정 →</a>
-                    <a class="cs-btn cs-btn-sm cs-btn-accent" id="slConvSearchLink" href="/evidence/conversation-search" data-action-surface="navigate">대화 이력 보기 →</a>
-                  </div>
-                </aside>
+                <div class="sl-table-more-bar" id="slConvMoreBar" hidden>
+                  <span id="slConvMoreText"></span>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slConvMoreBtn" data-action-surface="menu">더보기</button>
+                </div>
               </div>
             </section>
+            <section class="surface-card" id="slConvModelCard">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title">모델별 호출</h3>
+                  <p class="card-desc" id="slConvPantheonSummary">어떤 일에 어떤 모델을 얼마나 썼는지 보여 줍니다.</p>
+                </div>
+              </div>
+              <div class="table-wrap">
+                <table class="cs-table" id="slConvAgentTable" aria-label="모델별 호출">
+                  <thead id="slConvAgentHead"><tr><th scope="col">한 일</th><th scope="col">모델</th><th scope="col">적용 방식</th><th scope="col" class="sl-table-num">호출 수</th><th scope="col" class="sl-table-num">평균 입력 토큰</th><th scope="col" class="sl-table-num">평균 출력 토큰</th><th scope="col" class="sl-table-num">총 토큰</th></tr></thead>
+                  <tbody>
+                    <tr><td colspan="7" class="cell-muted">불러오는 중입니다.</td></tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            <div id="slDisputeHost" hidden>
+              <div class="sl-dispute-box" id="slDisputeBox">
+                <form id="slDisputeForm" novalidate>
+                  <p class="sl-form-hint" role="note">의견은 이 브라우저 창에만 남습니다. 서버에 저장하지 않고 평가 결과도 바꾸지 않습니다.</p>
+                  <select class="cs-select" id="slDisputeReason" aria-label="검토 의견 사유">
+                    <option value="missing_evidence">근거가 빠짐</option>
+                    <option value="korean_style">표현을 고쳐야 함</option>
+                    <option value="over_abstention">판단을 너무 많이 보류함</option>
+                  </select>
+                  <input type="text" class="cs-input" id="slDisputeDetail" maxlength="1000" placeholder="검토 의견" aria-label="검토 의견 내용">
+                  <span class="sl-form-hint" id="slDisputeValidationHint" role="status" aria-live="polite">두 글자 이상 적으면 남길 수 있습니다.</span>
+                  <div class="sl-dispute-foot">
+                    <span class="cell-muted" id="slDisputeCharCount">0 / 1000자</span>
+                    <button type="submit" class="cs-btn cs-btn-sm cs-btn-accent" id="slDisputeSubmitBtn" data-action-surface="none" disabled>의견 남기기</button>
+                  </div>
+                </form>
+                <div class="sl-dispute-log" id="slDisputeList" aria-live="polite"></div>
+              </div>
+            </div>
           </section>

@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use fdai_domain_core::change_freeze::{touching, ACTIVE_FREEZES_SQL};
 
 /// Whether this person made the request. Nobody approves an own request.
 ///
@@ -14,6 +15,28 @@ pub async fn is_own_request(db: &DbHandle, approval_id: &str, person: &str) -> b
     db.query_single_readonly(&sql).await.is_ok_and(|found| {
         found.rows.first().is_some_and(|row| cell_str(row, 0).eq_ignore_ascii_case(person))
     })
+}
+
+/// The change of the agents' own rules, which touches no resource.
+const RULE_CHANGE: &str = "governance.retire-rule";
+
+/// Whether only an administrator can settle this request, because a freeze period is active for its
+/// resource. When two people must approve, one of them may be another approver.
+///
+/// The agents check it again before anything runs. This answer only tells the person at once.
+pub async fn needs_an_administrator(db: &DbHandle, approval_id: &str) -> bool {
+    let sql = format!(
+        "SELECT COALESCE(value->'action'->>'target_resource_ref', '') FROM state_kv WHERE key = {} \
+           AND value->'action'->>'mode' = 'enforce' AND value->>'action_type' <> '{RULE_CHANGE}' \
+           AND COALESCE(value->>'effective_quorum_required', '1') IN ('0', '1')",
+        fdai_adapter_postgres::pg_quote_literal(&format!("hil_park:{approval_id}"))
+    );
+    let (Ok(asked), Ok(freezes)) =
+        tokio::join!(db.query_single_readonly(&sql), db.query_single_readonly(ACTIVE_FREEZES_SQL))
+    else {
+        return false;
+    };
+    asked.rows.first().is_some_and(|row| !touching(&freezes.rows, &cell_str(row, 0)).is_empty())
 }
 
 pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
@@ -29,7 +52,8 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                   AND (value->'approval_context'->>'expires_at')::timestamptz <= NOW() \
                  THEN 'true' ELSE 'false' \
                END \
-               FROM state_kv WHERE key LIKE 'hil_park:%' ORDER BY updated_at DESC LIMIT 60";
+               FROM state_kv WHERE key LIKE 'hil_park:%' \
+               ORDER BY (COALESCE(value->>'status', 'pending') = 'pending') DESC, updated_at DESC LIMIT 80";
     let dec_sql = "SELECT key, value::text, \
                    to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                    FROM state_kv WHERE key LIKE 'console_v1:operations:hil_decision:%' \
@@ -39,11 +63,17 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                      COALESCE(entry->'payload'->>'resource_id', entry->>'resource_id', entry->>'target_resource_ref', '') \
                      FROM audit_log WHERE action_kind LIKE 'hil.%' OR action_kind LIKE 'approval%' \
                      ORDER BY seq DESC LIMIT 120";
-    let (Ok(cnt_res), Ok(res), dec_res, audit_res) = tokio::join!(
+    // Var opens a limited number of questions. The rest wait in its memory until there is room.
+    let waiting_sql = "SELECT count(*), \
+                       count(*) FILTER (WHERE value->'request'->>'mode' = 'enforce') \
+                       FROM agent_state WHERE agent = 'Var' AND starts_with(key, 'ask:')";
+    let (Ok(cnt_res), Ok(res), dec_res, audit_res, waiting_res, freeze_res) = tokio::join!(
         db.query_single_readonly(cnt_sql),
         db.query_single_readonly(sql),
         db.query_single_readonly(dec_sql),
         db.query_single_readonly(audit_sql),
+        db.query_single_readonly(waiting_sql),
+        db.query_single_readonly(ACTIVE_FREEZES_SQL),
     ) else {
         return db.not_measured(
             "operations",
@@ -85,6 +115,9 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         .and_then(|r| cell_i64(r, 1))
         .unwrap_or(0);
 
+    // Null when the calendar was not read, because an empty list would say that no freeze is active.
+    let freezes = freeze_res.ok().map(|found| found.rows);
+
     let mut decisions_map: BTreeMap<String, Value> = BTreeMap::new();
     if let Ok(drows) = dec_res {
         for r in &drows.rows {
@@ -97,6 +130,8 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                         "decision": str_field(&v, &["decision"]),
                         "reason": str_field(&v, &["reason"]),
                         "actor": str_field(&v, &["actor"]),
+                        "actor_name": str_field(&v, &["actor_name"]),
+                        "actor_role": str_field(&v, &["actor_role"]),
                         "recorded_at": cell_str(r, 2)
                     }),
                 );
@@ -153,8 +188,17 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
                 .copied()
                 .or_else(|| audit_seq_by_corr.get(&correlation_id).copied())
                 .or_else(|| audit_seq_by_target.get(&target_ref).copied());
+            let real = parsed["action"]["mode"] == "enforce" && parsed["action_type"] != RULE_CHANGE;
+            let frozen = if real && !is_terminal && !is_expired_row {
+                freezes.as_ref().map_or(Value::Null, |rows| json!(touching(rows, &target_ref)))
+            } else {
+                json!([])
+            };
             json!({
                 "key": key,
+                "freezes": frozen,
+                "during_freeze": parsed["during_freeze"],
+                "administrator": parsed["administrator_name"].as_str().or_else(|| parsed["administrator"].as_str()),
                 "approval_id": approval_id,
                 "audit_seq": audit_seq,
                 "rule_id": str_field(&parsed, &["rule_id"]),
@@ -180,6 +224,12 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         })
         .collect();
 
+    // An unreadable count stays null, because zero would say that nothing waits.
+    let waiting = waiting_res.ok().and_then(|found| {
+        let row = found.rows.first()?;
+        Some(json!({"total": cell_i64(row, 0)?, "real": cell_i64(row, 1)?}))
+    });
+
     let private_aks = crate::repos::private_aks::fetch_private_aks_proposals(db).await;
 
     json!({
@@ -188,6 +238,7 @@ pub async fn fetch_hil_queue(db: &DbHandle) -> Value {
         "total_count": total_count,
         "pending_count": pending_count,
         "count": items.len(),
+        "waiting_questions": waiting,
         "items": items,
         "private_aks_proposals": private_aks,
     })

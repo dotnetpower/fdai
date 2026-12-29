@@ -41,7 +41,8 @@ const SIGN_OUT_URL: &str = "/.auth/logout?post_logout_redirect_uri=/";
 /// Signs out and stays on the platform's signed-out page; `SIGN_OUT_URL` returns to sign-in instead.
 const END_SESSION_URL: &str = "/.auth/logout";
 const MAX_DISPLAY_CLAIM_CHARS: usize = 160;
-const DEFAULT_SELF_REQUEST_REASON: &str =
+/// Requests from before the reason became optional carry this text instead of a reason.
+const LEGACY_EMPTY_REASON: &str =
     "Self-service Reader access request submitted from Console sign-in gate.";
 const MAX_SELF_REASON_CHARS: usize = 500;
 
@@ -275,6 +276,57 @@ impl PrivateDataViewer {
     }
 }
 
+/// Who is asking, with the names to show next to the account ID in a record.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SignedInPerson {
+    pub(crate) subject_id: String,
+    pub(crate) username: String,
+    pub(crate) display_name: String,
+}
+
+impl SignedInPerson {
+    /// Whether an ID or an email that someone typed means this person.
+    pub(crate) fn is(&self, typed: &str) -> bool {
+        !typed.is_empty()
+            && [&self.subject_id, &self.username]
+                .iter()
+                .any(|own| own.eq_ignore_ascii_case(typed))
+    }
+
+    /// The name for a record about `subject_id`, or nothing when that is somebody else.
+    pub(crate) fn name_for(&self, subject_id: &str) -> &str {
+        if !self.is(subject_id) {
+            ""
+        } else if self.display_name.is_empty() {
+            &self.username
+        } else {
+            &self.display_name
+        }
+    }
+}
+
+/// The verified person on a console with sign-in, or the Azure CLI user on a local console.
+pub(crate) async fn signed_in_person(state: &AppState, headers: &HeaderMap) -> SignedInPerson {
+    if is_console_access_gate_enforced(state) {
+        return resolve_console_identity(state, headers)
+            .await
+            .map(|identity| SignedInPerson {
+                subject_id: identity.principal.subject_id,
+                username: identity.username.unwrap_or_default(),
+                display_name: verified_display_claim(headers, "name").unwrap_or_default(),
+            })
+            .unwrap_or_default();
+    }
+    crate::domains::settings::resolve_cached_local_azure_principal()
+        .await
+        .map(|az| SignedInPerson {
+            subject_id: az.subject_id,
+            username: az.username,
+            display_name: az.display_name.unwrap_or_default(),
+        })
+        .unwrap_or_default()
+}
+
 /// The verified person behind a request on a console with sign-in. `None` on a local console.
 pub(crate) async fn signed_in_principal(state: &AppState, headers: &HeaderMap) -> Option<Value> {
     if !is_console_access_gate_enforced(state) {
@@ -284,6 +336,7 @@ pub(crate) async fn signed_in_principal(state: &AppState, headers: &HeaderMap) -
     Some(json!({
         "subject_id": identity.principal.subject_id,
         "username": identity.username,
+        "display_name": verified_display_claim(headers, "name"),
         "roles": roles_vec(&identity),
     }))
 }
@@ -478,7 +531,7 @@ async fn find_latest_self_request(state: &AppState, subject_id: &str) -> Option<
             "requester_username": v.get("requester_username").and_then(Value::as_str).unwrap_or(""),
             "requested_role": v.get("requested_role").and_then(Value::as_str).unwrap_or("Reader"),
             "scope": v.get("scope").and_then(Value::as_str).unwrap_or("subscription"),
-            "reason": v.get("reason").and_then(Value::as_str).unwrap_or(""),
+            "reason": v.get("reason").and_then(Value::as_str).filter(|r| *r != LEGACY_EMPTY_REASON).unwrap_or(""),
             "status": status,
             "created_at": ts,
             "decided_by": decided_by,
@@ -496,6 +549,17 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
             Some(ref az) => (az.subject_id.as_str(), az.username.as_str()),
             None => ("local-dev-operator", "local-dev@localhost"),
         };
+        // The operator service decides what this account may do, so its role is the one to show.
+        let granted = state.upstream.get_json("/iam/self", None).await;
+        let granted: Vec<&str> = granted
+            .payload
+            .as_ref()
+            .filter(|_| granted.reachable && granted.status == 200)
+            .and_then(|body| body.pointer("/principal/roles"))
+            .and_then(Value::as_array)
+            .map(|roles| roles.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let roles = if granted.is_empty() { vec!["Owner"] } else { granted };
         let tenant_id = local_az.as_ref().and_then(|az| az.tenant_id.as_deref());
         let tenant_name =
             account_profile::organization_name(tenant_id, ProfileCredential::LocalAzureCli).await;
@@ -510,7 +574,7 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
                 "tenant_id": tenant_id,
                 "tenant_name": tenant_name,
                 "photo_url": photo_url(local_az.is_some()),
-                "roles": ["Owner"]
+                "roles": roles
             },
             "session": session_payload(
                 local_az.as_ref().map_or("local-dev", |az| az.auth_source),
@@ -697,14 +761,10 @@ async fn api_auth_self_access_request_create(
             }),
         );
     }
-    let effective_reason = if raw_msg.is_empty() {
-        DEFAULT_SELF_REQUEST_REASON.to_string()
-    } else {
-        raw_msg.to_string()
-    };
-
     let subject_id = identity.principal.subject_id.clone();
-    let username = identity.username.clone().unwrap_or_else(|| subject_id.clone());
+    // Empty when the sign-in names nobody. An account ID is not a name.
+    let username = identity.username.clone().unwrap_or_default();
+    let name = verified_display_claim(&headers, "name").unwrap_or_default();
 
     // Prevent duplicate pending self-requests for the same verified principal.
     if let Some(existing) = find_latest_self_request(&state, &subject_id).await {
@@ -730,11 +790,13 @@ async fn api_auth_self_access_request_create(
         "request_id": request_id,
         "requester_subject_id": subject_id,
         "requester_username": username,
+        "requester_name": name,
         "target_subject_id": subject_id,
         "target_username": username,
+        "target_name": name,
         "requested_role": "Reader",
         "scope": "subscription",
-        "reason": effective_reason,
+        "reason": raw_msg,
         "source": "self_service_access_gate",
         "status": "pending",
         "self_approval_blocked": true,
@@ -963,6 +1025,9 @@ mod tests {
             ("POST", "/api/v1/agents/controls/what-if", "{}"),
             ("POST", "/api/v1/agents/controls/python-tasks", "{}"),
             ("POST", "/api/v1/agents/controls/python-schedule", "{}"),
+            ("POST", "/api/v1/changes/requests/CHG-1/approve", "{}"),
+            ("POST", "/api/v1/changes/requests/CHG-1/start", "{}"),
+            ("POST", "/api/v1/changes/windows/WIN-1/switch-off", "{}"),
             ("POST", "/api/v1/knowledge/ingest", "{}"),
             ("POST", "/api/v1/chat/benchmark", r#"{"benchmark_id":"b","prompt":"p"}"#),
             ("POST", "/api/v1/chat/benchmark/v1/chat/completions", "{}"),

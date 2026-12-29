@@ -1009,7 +1009,7 @@ pub async fn fetch_reports(
          (SELECT count(*) FROM audit_log WHERE mode = 'shadow' AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM audit_log WHERE mode IN ('enforce', 'enforced', 'approval') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM audit_log WHERE mode IN ('auto', 'autonomous', 'auto_remediate') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
-         (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
+         (SELECT count(*) FROM audit_log WHERE (action_kind LIKE 'action.%' OR action_kind LIKE 'executor.%' OR action_kind LIKE '%rollback%' OR action_kind LIKE '%remediate%') AND COALESCE(mode, 'shadow') <> 'shadow' AND created_at >= NOW() - CAST({q_win_iv} AS interval)), \
          (SELECT count(*) FROM ontology_resource WHERE {scope_res_clause}), \
          (SELECT count(*) FROM state_kv kv WHERE {hil_where}), \
          (SELECT count(*) FROM state_kv WHERE {analyzer_where}), \
@@ -1437,13 +1437,14 @@ pub async fn fetch_reports(
             "note": format!("안전 보관 {} / 전체 {}건", retain_count, retention_policies.len())
         }),
         json!({
-            "label": "운영 이력 무결성",
-            "completed": if integrity_verified { json!(1) } else if integrity_status == "not-measured" { Value::Null } else { json!(0) },
+            "label": "최근 운영 이력 무결성",
+            "completed": if integrity_status == "not-measured" { Value::Null } else { json!(i64::from(integrity_verified)) },
             "total": 1,
             "unit": "",
             "tone": if integrity_alert { "sec" } else if integrity_verified { "live" } else { "neutral" },
             "status_label": integrity_summary_ko,
-            "note": format!("누적 {}건 검증", fmt_ko_num(audit_total))
+            // Only the latest records are checked, so the note never claims the whole history.
+            "note": integrity_summary_ko
         }),
     ];
 

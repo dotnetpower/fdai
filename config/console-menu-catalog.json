@@ -10,7 +10,10 @@
     "scheduled-continuations": "workflow-apps",
     "provision": "settings-provision",
     "onboarding": "settings-scope",
-    "dashboard-v2": "resources"
+    "dashboard-v2": "resources",
+    "github": "repositories",
+    "gitlab": "repositories",
+    "azure-devops": "repositories"
   },
   "deprecated_panels": [],
   "domains": [
@@ -733,51 +736,11 @@
       ]
     },
     {
-      "id": "github",
-      "path": "/governance/github",
+      "id": "repositories",
+      "path": "/governance/repositories",
       "group": "governance",
-      "label": "GitHub integration",
-      "label_ko": "GitHub 연동",
-      "locked": false,
-      "edition_tier": "enterprise",
-      "workloads": [
-        "document-ingestion-api",
-        "document-processing-worker"
-      ],
-      "loops": [
-        "document-ingestion"
-      ],
-      "addons": [],
-      "features": [
-        "F11.1"
-      ]
-    },
-    {
-      "id": "gitlab",
-      "path": "/governance/gitlab",
-      "group": "governance",
-      "label": "GitLab integration",
-      "label_ko": "GitLab 연동",
-      "locked": false,
-      "edition_tier": "enterprise",
-      "workloads": [
-        "document-ingestion-api",
-        "document-processing-worker"
-      ],
-      "loops": [
-        "document-ingestion"
-      ],
-      "addons": [],
-      "features": [
-        "F11.1"
-      ]
-    },
-    {
-      "id": "azure-devops",
-      "path": "/governance/azure-devops",
-      "group": "governance",
-      "label": "Azure DevOps integration",
-      "label_ko": "Azure DevOps 연동",
+      "label": "Code repositories",
+      "label_ko": "코드 저장소",
       "locked": false,
       "edition_tier": "enterprise",
       "workloads": [

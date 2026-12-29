@@ -32,6 +32,20 @@ pub(super) async fn load_operational_documents_map(db: &DbHandle) -> Map<String,
         .unwrap_or_default()
 }
 
+/// The stored documents, for a change of them. All of them are one record, so an unread record must
+/// stop the change: writing without it would delete every other document.
+pub(super) async fn stored_documents_to_change(db: &DbHandle) -> Result<Map<String, Value>, (u16, Value)> {
+    if !db.is_configured() {
+        return Ok(Map::new());
+    }
+    let unread = || (503, json!({ "code": "documents_unreadable", "message": "The stored documents could not be read, so nothing was changed." }));
+    let sql = format!("SELECT value::text FROM state_kv WHERE key = {}", pg_quote_literal(OPERATIONAL_DOCS_KV_KEY));
+    let found = db.query_single_readonly(&sql).await.map_err(|_| unread())?;
+    let Some(row) = found.rows.first() else { return Ok(Map::new()) };
+    let saved: Value = serde_json::from_str(&cell_str(row, 0)).map_err(|_| unread())?;
+    saved["documents"].as_object().cloned().ok_or_else(unread)
+}
+
 pub(super) async fn persist_operational_documents_map(
     db: &DbHandle,
     docs: &Map<String, Value>,
@@ -203,7 +217,7 @@ pub(super) fn format_user_doc_for_console(doc: &Value) -> Value {
         "id": doc_id,
         "doc_id": doc_id,
         "origin": "user",
-        "editable": true,
+        "editable": !crate::repos::repository_documents::is_repository_document(doc_id),
         "title": title,
         "raw_title": title,
         "collection": collection,
@@ -459,7 +473,7 @@ pub(super) async fn save_operational_document_with_upload_meta(
     let norm_stem = normalize_document_stem(&clean_title);
 
     let _guard = operational_docs_write_lock().lock().await;
-    let mut docs = load_operational_documents_map(db).await;
+    let mut docs = stored_documents_to_change(db).await?;
 
     let doc_id = if let Some(existing_id) = doc_id_opt.map(str::trim).filter(|s| !s.is_empty()) {
         if !is_valid_user_doc_id(existing_id) {
@@ -661,7 +675,7 @@ pub async fn toggle_operational_document_active(
         ));
     }
     let _guard = operational_docs_write_lock().lock().await;
-    let mut docs = load_operational_documents_map(db).await;
+    let mut docs = stored_documents_to_change(db).await?;
     let Some(mut doc) = docs.get(doc_id).cloned() else {
         return Err((
             404,
@@ -724,7 +738,7 @@ pub async fn revert_operational_document(
         ));
     }
     let _guard = operational_docs_write_lock().lock().await;
-    let mut docs = load_operational_documents_map(db).await;
+    let mut docs = stored_documents_to_change(db).await?;
     let Some(mut doc) = docs.get(doc_id).cloned() else {
         return Err((
             404,
@@ -833,7 +847,7 @@ pub async fn distill_operational_document_now(
         ));
     }
     let _guard = operational_docs_write_lock().lock().await;
-    let mut docs = load_operational_documents_map(db).await;
+    let mut docs = stored_documents_to_change(db).await?;
     let Some(mut doc) = docs.get(doc_id).cloned() else {
         return Err((
             404,
@@ -1113,6 +1127,28 @@ pub async fn commit_document_upload(
         Some((filename, format, artifact_sha256)),
         actor,
         idempotency_key,
+    )
+    .await
+}
+
+/// Saves a document that FDAI read from a connected repository. A person's choice to not use it stays.
+#[allow(clippy::too_many_arguments)]
+pub async fn save_repository_document(
+    db: &DbHandle,
+    doc_id: &str,
+    title: &str,
+    path: &str,
+    markdown: &str,
+    note: &str,
+    actor: &str,
+    idempotency_key: &str,
+) -> Result<Value, (u16, Value)> {
+    scan_upload_security(markdown.as_bytes(), "md")
+        .map_err(|why| (422, json!({ "code": "security_quarantined", "message": why })))?;
+    let sha = sha256_hex_bytes(markdown.as_bytes());
+    let source = Some((path, "repository", sha.as_str()));
+    save_operational_document_with_upload_meta(
+        db, Some(doc_id), title, "sre-runbooks", None, Some(markdown), note, None, None, source, actor, idempotency_key,
     )
     .await
 }

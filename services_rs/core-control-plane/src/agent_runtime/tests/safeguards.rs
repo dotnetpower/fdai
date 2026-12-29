@@ -34,6 +34,21 @@ impl Lab {
         from_str(&self.db.scalar(&sql).await).expect("run")
     }
 
+    /// Forbids changes inside `scope` for the next hour.
+    async fn freeze(&self, id: &str, scope: &str) {
+        self.db.query(&format!("INSERT INTO change_window (window_id, window_kind, title, \
+            scope_pattern, start_utc, end_utc) VALUES ('{id}', 'freeze', 'Year end', '{scope}', \
+            now() - interval '1 hour', now() + interval '1 hour')")).await;
+    }
+
+    async fn decide_as(&self, person: &str, role: &str) {
+        let id = self.questions().await.remove(0).remove(0);
+        let key = format!("console_v1:operations:hil_decision:{id}");
+        self.setting(&key, &json!({"decision": "approve", "reason": "checked", "actor": person,
+            "actor_name": format!("{person}@example.com"), "actor_role": role})).await;
+        self.settle().await;
+    }
+
     async fn depends(&self, from: &str, on: &str) {
         self.resource(from).await;
         self.db.query("INSERT INTO ontology_object_type (name, version, key_field, properties) \
@@ -62,6 +77,25 @@ impl Lab {
 }
 
 agent_tests! {
+    a_small_rise_of_a_cost_is_a_record_until_an_owner_lowers_the_minimum(lab) {
+        let rise = |service: &str| {
+            let values = [vec![0.0; 20], vec![7.0]].concat();
+            NewEvent::new(topic::EVENT, service, service, json!({"kind": "sample.cost",
+                "scope": "sub-1", "resource_ref": "sub-1", "service": service, "currency": "USD",
+                "day": "2026-12-20", "values": values, "scope_amount": 40.0}))
+        };
+        lab.publish(rise("default minimum")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'severity' = 'low' \
+            AND payload->>'below_alert_min' = 'true' AND payload->'alert_min' = '10' \
+            AND payload->>'reason' LIKE '%Below the alert minimum of 10 USD a day'").await, 1);
+        lab.setting("settings:runtime:v1", &json!({"revision": 1, "changes": {"cost_alert_min": 5}})).await;
+        lab.publish(rise("lower minimum")).await;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::COST_ANOMALY, "payload->>'severity' = 'high' \
+            AND payload->>'below_alert_min' = 'false' AND payload->>'service' = 'lower minimum'").await, 1);
+    }
+
     a_change_waits_until_somebody_has_seen_its_kind_of_undo_work(lab) {
         lab.enforced(ACTION).await;
         lab.finding("vm-1", "medium").await;
@@ -112,6 +146,62 @@ agent_tests! {
         assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, trigger).await, 1, "one test is enough");
         lab.decide_all("approve").await;
         assert_eq!(lab.run("vm-1").await["request"]["rollback_tested"], true);
+    }
+
+    a_change_in_a_freeze_waits_for_an_administrator(lab) {
+        lab.freeze("freeze-1", "vm-1/*").await;
+        lab.freeze("freeze-elsewhere", "vm-2/*").await;
+        lab.enforce().await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": null, "value_after": "x"}));
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_as("person-1", "approver").await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        let note = lab.db.scalar("SELECT value->'approval_context'->>'note' FROM state_kv \
+            WHERE key LIKE 'hil_park:%'").await;
+        assert!(note.starts_with("A freeze period is active."), "{note}");
+
+        lab.decide_as("person-2", "owner").await;
+        assert_eq!(lab.executor.called("/execute"), 1, "one administrator is enough");
+        let approval = lab.run("vm-1").await["safeguards"]["approval"].clone();
+        assert_eq!(approval["accepted"]["administrator"], "person-2");
+        assert_eq!(approval["during_freeze"].as_array().map(Vec::len), Some(1));
+        assert_eq!(approval["during_freeze"][0]["window_id"], "freeze-1");
+        let kept = lab.db.scalar("SELECT value->>'administrator_name' || ' ' || \
+            (value->'during_freeze'->0->>'window_id') FROM state_kv WHERE key LIKE 'hil_park:%'").await;
+        assert_eq!(kept, "person-2@example.com freeze-1");
+    }
+
+    a_freeze_that_began_after_the_approval_asks_an_administrator(lab) {
+        lab.enforce().await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        // The emergency stop holds the approved change until the freeze is there.
+        lab.setting(agents::thor::KILL_SWITCH_KEY, &json!({"stopped": true})).await;
+        lab.decide_as("person-1", "approver").await;
+        assert_eq!(lab.run_state("vm-1").await, "held");
+        lab.freeze("freeze-1", "*").await;
+        lab.setting(agents::thor::KILL_SWITCH_KEY, &json!({"stopped": false})).await;
+        lab.db.query("UPDATE agent_state SET updated_at = now() - interval '1 hour' \
+            WHERE key LIKE 'waiting:%'").await;
+        lab.settle().await;
+        assert_eq!(lab.run_state("vm-1").await, "awaiting_approval");
+        assert_eq!(lab.executor.called("/execute"), 0);
+        let summary = lab.db.scalar("SELECT value->'approval_context'->>'summary' FROM state_kv \
+            WHERE key LIKE 'hil_park:%' AND value->>'status' = 'pending'").await;
+        assert!(summary.contains("a freeze period began after the last approval"), "{summary}");
+        lab.decide_as("person-1", "owner").await;
+        assert_eq!(lab.executor.called("/execute"), 1);
+    }
+
+    a_freeze_does_not_stop_a_practice_question(lab) {
+        lab.freeze("freeze-1", "*").await;
+        lab.finding("vm-1", "medium").await;
+        lab.settle().await;
+        lab.decide_as("person-1", "approver").await;
+        assert_eq!(lab.count(topic::APPROVAL, "payload->>'decision' = 'approved'").await, 1);
     }
 
     a_run_that_waits_for_a_rehearsal_does_not_block_its_resource(lab) {

@@ -1,4 +1,4 @@
-    /* ── 10b. Operational Documents Studio (Notion/Loop Editor · GitHub Versions · Upload Lineage · Causal Ontology & Pearl Rung 1-3) ── */
+    /* ── 10b. Operational Documents Studio (editor, versions, uploads, causes and effects) ── */
     // Shared state (`activeDocStatusFilter`, `docEditorState`, `docUploadAnalysis`, `docUploadTargetId`, `DOC_BLOCK_TYPES`)
     // is hoisted in `01-escape-html.js` to guarantee zero TDZ across script initialization order.
 
@@ -316,8 +316,8 @@
       if (!versions.length) {
         listEl.appendChild(mkEl("div", { className: "cell-muted", style: "font-size:12px" },
           doc?.origin === "user"
-            ? docT("기록된 버전 커밋이 없습니다.", "No version commits recorded yet.")
-            : docT("기본 제공 문서라 바뀐 기록이 없습니다. '복제해 편집'으로 사본을 만들면 그때부터 버전이 쌓입니다.", "This built-in document has no change history. Use 'Fork & Edit' to make a copy, and versions are kept from then on.")
+            ? docT("기록된 버전이 없습니다.", "No versions yet.")
+            : docT("기본 제공 문서라 바뀐 기록이 없습니다. '복제해 편집'으로 사본을 만들면 그때부터 버전이 쌓입니다.", "This built-in document has no change history. Use 'Copy and edit' to make a copy, and versions are kept from then on.")
         ));
         renderDocDiffBetween(null, null);
         return;
@@ -331,16 +331,16 @@
         const left = mkEl("div", { style: "display:flex;align-items:center;gap:6px" });
         left.appendChild(mkEl("strong", { className: "cell-mono" }, `v${v.version}`));
         left.appendChild(mkEl("span", { className: `cs-badge ${isCurrent ? "tone-live" : "tone-neutral"}` },
-          isCurrent ? docT("현재 버전", "Current version") : (v.version_id || `v${v.version}`)
+          isCurrent ? docT("지금 버전", "Current") : docT("이전 버전", "Older")
         ));
         top.appendChild(left);
-        if (!isCurrent && doc.origin === "user") {
-          const revBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-action-surface": "modal", "data-action-risk": "write" }, docT(`v${v.version} 복원`, `Revert to v${v.version}`));
+        if (!isCurrent && doc.origin === "user" && !doc.fromRepo) {
+          const revBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-action-surface": "modal", "data-action-risk": "write" }, docT("이 버전으로 되돌리기", "Restore this version"));
           revBtn.addEventListener("click", () => {
             docShowInlineConfirm(
-              docT(`v${v.version} 버전으로 복원 확인`, `Confirm Revert to v${v.version}`),
-              docT("기존 기록은 그대로 두고 이전 내용을 새 버전으로 추가합니다. 개념 관계도 다시 추출합니다.", "Keeps the existing history, adds the older content as a new version, and extracts the concept relationships again."),
-              docT("복원 실행", "Confirm Revert"),
+              docT(`v${v.version} 내용으로 되돌릴까요?`, `Restore version ${v.version}?`),
+              docT("기존 기록은 그대로 두고 이전 내용을 새 버전으로 추가합니다. 관계도 다시 찾습니다.", "Keeps the existing history, adds the older content as a new version, and extracts the concept relationships again."),
+              docT("되돌리기", "Restore"),
               async () => {
                 await revertUserDocVersion(doc.id, Number(v.version));
               }
@@ -351,16 +351,15 @@
         card.appendChild(top);
         card.appendChild(mkEl("div", { style: "font-size:12.5px" }, String(v.commit_message || "-")));
         const metaParts = [
-          v.author || "operator",
-          v.created_at ? String(v.created_at).slice(0, 19).replace("T", " ") : "",
-          v.source_filename ? `파일: ${v.source_filename}` : "",
-          v.content_sha256 ? `sha256:${String(v.content_sha256).slice(0, 10)}` : ""
+          v.author || docT("운영자", "Operator"),
+          v.created_at ? new Date(v.created_at).toLocaleString(docIsEn() ? "en-US" : "ko-KR") : "",
+          v.source_filename ? docT(`파일 ${v.source_filename}`, `file ${v.source_filename}`) : ""
         ].filter(Boolean);
         card.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, metaParts.join(" · ")));
         listEl.appendChild(card);
 
-        if (baseSel) baseSel.appendChild(mkEl("option", { value: String(v.version) }, `Base: v${v.version} (${String(v.commit_message || "").slice(0, 22)})`));
-        if (headSel) headSel.appendChild(mkEl("option", { value: String(v.version) }, `Head: v${v.version} (${String(v.commit_message || "").slice(0, 22)})`));
+        if (baseSel) baseSel.appendChild(mkEl("option", { value: String(v.version) }, `v${v.version} · ${String(v.commit_message || "").slice(0, 22)}`));
+        if (headSel) headSel.appendChild(mkEl("option", { value: String(v.version) }, `v${v.version} · ${String(v.commit_message || "").slice(0, 22)}`));
       });
 
       if (baseSel && headSel && ordered.length >= 1) {
@@ -377,7 +376,11 @@
       }
     }
 
-    /* ── Tab 3: Distilled Causal Ontology SVG DAG & Evidence ── */
+    /* ── Tab 3: causes and effects found in the text ── */
+    const DOC_CONCEPT_KINDS = {
+      Symptom: ["증상", "Symptom"], Guard: ["예방 조건", "Guard"], Action: ["조치", "Action"], Resource: ["리소스", "Resource"], Cause: ["원인", "Cause"], Condition: ["조건", "Condition"], Rule: ["규칙", "Rule"], Metric: ["지표", "Metric"],
+    };
+    const docConceptKind = (kind) => docT(...(DOC_CONCEPT_KINDS[kind] || ["개념", "Concept"]));
     function renderDocOntologyTab(doc) {
       const sumEl = document.getElementById("docOntoDistillSummary");
       const dagWrap = document.getElementById("docOntoDagWrap");
@@ -398,7 +401,7 @@
 
       clearEl(entWrap);
       entities.forEach((e) => {
-        entWrap.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, `${e.kind || "Concept"}: ${e.label || e.id}`));
+        entWrap.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, `${docConceptKind(e.kind)} ${e.label || e.id}`));
       });
 
       clearEl(dagWrap);
@@ -438,11 +441,11 @@
         });
         const maxLayer = Math.max(0, ...Array.from(layers.keys()));
         const maxRows = Math.max(1, ...Array.from(layers.values()).map((a) => a.length));
-        const colW = 172;
+        const colW = 200;
         const rowH = 54;
         const svgW = Math.max(360, (maxLayer + 1) * colW + 24);
         const svgH = Math.max(170, maxRows * rowH + 34);
-        const svg = mkSvgEl("svg", { width: String(svgW), height: String(svgH), viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": docT("문서 증류 온톨로지 인과 그래프", "Distilled Document Causal Ontology Graph") });
+        const svg = mkSvgEl("svg", { width: String(svgW), height: String(svgH), viewBox: `0 0 ${svgW} ${svgH}`, role: "img", "aria-label": docT("문서에서 찾은 원인과 결과 그림", "Causes and effects found in the document") });
 
         const defs = mkSvgEl("defs");
         const mkMarker = (id, color) => {
@@ -479,7 +482,7 @@
             "stroke-dasharray": (ed.unless_inhibitors && ed.unless_inhibitors.length) ? "4 3" : "",
             "marker-end": isNeg ? "url(#docArrowNeg)" : "url(#docArrowPos)"
           }));
-          const lbl = `${ed.relation || "causes"} (${Number(ed.weight || 0) > 0 ? "+" : ""}${Number(ed.weight || 0).toFixed(2)})`;
+          const lbl = isNeg ? docT("줄임", "reduces") : docT("일으킴", "causes");
           svg.appendChild(mkSvgEl("text", {
             x: String(mx),
             y: String((y1 + y2) / 2 - 4),
@@ -539,7 +542,7 @@
       }
     }
 
-    /* ── Tab 4: Pearl Rung 1-3 Causal Inference Controls ── */
+    /* ── Tab 4: what a changed cause would do ── */
     function collectCausalGraphForScope(scope, doc) {
       const nodes = new Map();
       const inhibitors = new Set();
@@ -580,8 +583,8 @@
         return;
       }
       entries.forEach(([id, lbl]) => {
-        tSel.appendChild(mkEl("option", { value: id }, `${lbl} (${id})`));
-        ySel.appendChild(mkEl("option", { value: id }, `${lbl} (${id})`));
+        tSel.appendChild(mkEl("option", { value: id }, lbl));
+        ySel.appendChild(mkEl("option", { value: id }, lbl));
       });
       if (entries.length >= 2) {
         tSel.value = entries[0][0];
@@ -640,7 +643,7 @@
       }
 
       clearEl(resBody);
-      resBody.appendChild(mkEl("div", { className: "cell-muted" }, docT("Pearl Rung 1–3 인과 커널 실행 중...", "Running Pearl Rung 1–3 causal kernel...")));
+      resBody.appendChild(mkEl("div", { className: "cell-muted" }, docT("계산하는 중입니다.", "Calculating.")));
 
       const runBtn = document.getElementById("docCausalRunBtn");
       if (runBtn) runBtn.disabled = true;
@@ -665,7 +668,7 @@
         clearEl(resBody);
         const wrap = mkEl("div", { style: "display:grid;gap:8px" });
 
-        // Rung 1: Causal Paths
+        // The paths
         const pCard = mkEl("div", { className: "gov-doc-lineage-card" });
         pCard.appendChild(mkEl("strong", {}, docT("원인에서 결과로 이어지는 경로", "Paths from cause to effect")));
         const paths = Array.isArray(r1.causal_paths) ? r1.causal_paths : [];
@@ -676,7 +679,7 @@
         }
         wrap.appendChild(pCard);
 
-        // Rung 2: do(X) Intervention & Backdoor Adjustment
+        // The effect of the change
         const iCard = mkEl("div", { className: "gov-doc-lineage-card" });
         iCard.appendChild(mkEl("strong", {}, docT(`'${nodeLabel(r2.do_target)}' 값을 ${r2.do_value}(으)로 바꾸면`, `If '${nodeLabel(r2.do_target)}' is set to ${r2.do_value}`)));
         const bset = (r2.backdoor_adjustment_set || []).map((id) => nodeLabel(id)).join(", ") || docT("없음", "None");
@@ -694,7 +697,7 @@
         });
         wrap.appendChild(iCard);
 
-        // Rung 3: Counterfactual & ITE
+        // Compared with no change
         const cCard = mkEl("div", { className: "gov-doc-lineage-card" });
         cCard.appendChild(mkEl("strong", {}, docT("바꾸지 않았을 때와 비교", "Compared with no change")));
         const mkRow = (k, v) => {
@@ -832,7 +835,7 @@
             "data-kind": blk.type,
             rows: blk.type === "code" ? "4" : "1",
             placeholder: ph,
-            "aria-label": `${blk.type} ${idx + 1}`
+            "aria-label": docT(`${idx + 1}번째 블록 내용`, `Text of block ${idx + 1}`)
           });
           ta.value = String(blk.text || "");
           ta.addEventListener("input", () => {
@@ -917,14 +920,38 @@
       }
     }
 
+    /** The screen shows one of three: the list, the editor, or the check of an uploaded file. */
+    function docShowPane(name) {
+      const panes = { list: "govDocListPane", editor: "govDocEditorPane", upload: "govDocUploadLineageBox" };
+      Object.entries(panes).forEach(([key, id]) => { const el = document.getElementById(id); if (el) el.hidden = key !== name; });
+      const area = document.getElementById("govDocWorkArea");
+      if (area) area.hidden = name === "list";
+    }
+
+    /** What went wrong, in words a reader can act on. */
+    function docFailure(resp, body) {
+      if (resp.status === 401) return docT("로그인이 끝났습니다. 다시 로그인해 주세요.", "Your sign-in has ended. Please sign in again.");
+      if (resp.status === 403) return docT("문서를 바꿀 권한이 없습니다.", "You are not allowed to change documents.");
+      const said = String(body?.error?.message || body?.error || "");
+      return (docIsEn() || /[가-힣]/.test(said) ? said : "") || docT("저장하지 못했습니다. 잠시 후 다시 시도해 주세요.", "It was not saved. Please try again in a moment.");
+    }
+
     function openDocEditor(doc, opts) {
-      const listPane = document.getElementById("govDocListPane");
-      const editorPane = document.getElementById("govDocEditorPane");
-      const uploadBox = document.getElementById("govDocUploadLineageBox");
-      if (!editorPane || !listPane) return;
-      if (uploadBox) uploadBox.hidden = true;
-      listPane.hidden = true;
-      editorPane.hidden = false;
+      if (!document.getElementById("govDocEditorPane")) return;
+      if (window.FdaiParts?.drawer.isOpen()) {
+        // Closing the drawer goes one step back in the history. Open the editor after that step, or it would close again.
+        let started = false;
+        const start = () => {
+          if (started) return;
+          started = true;
+          openDocEditor(doc, opts);
+        };
+        window.addEventListener("popstate", () => setTimeout(start, 0), { once: true });
+        setTimeout(start, 300);
+        window.FdaiParts.drawer.close();
+        return;
+      }
+      docShowPane("editor");
 
       const isFork = Boolean(opts && opts.fork);
       docEditorState.open = true;
@@ -940,25 +967,25 @@
       if (fb) fb.textContent = "";
 
       if (doc) {
-        if (titleInp) titleInp.value = isFork ? `${doc.name} (운영 커스텀)` : doc.name;
-        if (colSel) colSel.value = doc.collection || "sre-runbooks";
+        if (titleInp) titleInp.value = isFork ? `${doc.name} ${docT("(사본)", "(copy)")}` : doc.name;
+        if (colSel) colSel.value = doc.collection === "rules" ? "arch-guides" : doc.collection || "sre-runbooks";
         if (badge) badge.textContent = isFork
-          ? docT("기본 문서 복제 (Fork → v1)", "Forked from Catalog (v1)")
-          : docT(`편집 중 · 현재 ${doc.version}`, `Editing · Current ${doc.version}`);
-        if (commitInp) commitInp.value = isFork ? `기본 카탈로그(${doc.id}) 복제 및 커스터마이징` : "";
+          ? docT("기본 규칙의 사본", "Copy of a built-in rule")
+          : docT(`고치는 중 · 지금 버전 ${doc.version}`, `Editing · current version ${doc.version}`);
+        if (commitInp) commitInp.value = isFork ? docT(`'${doc.name}' 규칙에서 복제`, `Copied from the rule '${doc.name}'`) : "";
         const initialBlocks = Array.isArray(doc.blocks) && doc.blocks.length
           ? deepClone(doc.blocks)
-          : docLocalMdToBlocks(doc.markdown || (doc.chunks || []).map((c) => `## ${c.loc || "섹션"}\n${c.text || ""}`).join("\n\n"));
+          : docLocalMdToBlocks(doc.markdown || (doc.chunks || []).map((c) => `${c.loc ? `## ${c.loc}\n` : ""}${c.text || ""}`).join("\n\n"));
         docEditorState.blocks = initialBlocks;
       } else {
         if (titleInp) titleInp.value = "";
-        if (colSel) colSel.value = activeDocCol === "all" ? "sre-runbooks" : activeDocCol;
-        if (badge) badge.textContent = docT("새 운영 문서 (v1)", "New Operational Document (v1)");
+        if (colSel) colSel.value = ["all", "rules"].includes(activeDocCol) ? "sre-runbooks" : activeDocCol;
+        if (badge) badge.textContent = docT("새 운영 문서", "New document");
         if (commitInp) commitInp.value = "";
         docEditorState.blocks = [
           { id: "blk-1", type: "heading1", text: "" },
           { id: "blk-2", type: "paragraph", text: "" },
-          { id: "blk-3", type: "causal_rule", text: "@aks-prod-02 CPU 포화 -> API p99 지연 급증 -> 5xx 장애 unless HPA 노드 확장" }
+          { id: "blk-3", type: "causal_rule", text: docT("CPU 포화 -> 응답 지연 unless 노드 확장", "CPU saturation -> slow responses unless nodes are added") }
         ];
       }
 
@@ -978,10 +1005,7 @@
     function closeDocEditor() {
       docEditorState.open = false;
       closeDocSlashMenu();
-      const listPane = document.getElementById("govDocListPane");
-      const editorPane = document.getElementById("govDocEditorPane");
-      if (editorPane) editorPane.hidden = true;
-      if (listPane) listPane.hidden = false;
+      docShowPane("list");
       if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
         window.FdaiUrlState.set({ doc_mode: null });
       }
@@ -1003,7 +1027,7 @@
       const mdText = docBlocksToMd(docEditorState.blocks);
       const commitBtn = document.getElementById("govDocCommitBtn");
       if (commitBtn) commitBtn.disabled = true;
-      if (fb) fb.textContent = docT("버전 커밋 및 온톨로지 인과 증류 저장 중...", "Committing version and distilling causal ontology...");
+      if (fb) fb.textContent = docT("저장하는 중입니다.", "Saving.");
 
       try {
         const resp = await docPostJson("/api/v1/governance/documents", {
@@ -1016,18 +1040,8 @@
           forked_from: docEditorState.forkedFrom
         }, "gov-doc-save");
         const jsonResp = await resp.json().catch(() => ({}));
-        if (resp.status === 401) {
-          if (fb) {
-            fb.textContent = docT(
-              "인증이 필요합니다. 운영자 토큰 또는 로그인 세션을 확인한 뒤 다시 커밋하세요.",
-              "Authentication required. Verify your operator token or login session and try committing again."
-            );
-          }
-          return;
-        }
         if (!resp.ok || !jsonResp.persisted) {
-          const msg = jsonResp?.error?.message || jsonResp?.error || docT("원장 저장 실패", "Ledger save failed");
-          if (fb) fb.textContent = String(msg);
+          if (fb) fb.textContent = docFailure(resp, jsonResp);
           return;
         }
         const saved = jsonResp.data?.document;
@@ -1036,99 +1050,65 @@
         if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
         }
-        switchDocInspectorTab("ontology");
+        docOpenSaved();
       } catch (_err) {
-        if (fb) fb.textContent = docT("저장 요청 중 네트워크 오류가 발생했습니다.", "Network error while saving document.");
+        if (fb) fb.textContent = docT("서버에 연결하지 못해 저장하지 못했습니다.", "It was not saved because the server could not be reached.");
       } finally {
         if (commitBtn) commitBtn.disabled = false;
       }
     }
 
-    async function toggleUserDocActive(docId, nextActive) {
-      try {
-        const resp = await docPostJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}/toggle-active`, {
-          active: nextActive,
-          reason: nextActive ? "운영자 활성화 전환" : "운영자 비활성화 (검색·인과 추론 제외)"
-        }, "gov-doc-toggle");
-        const body = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          setGovPanelInlineNotice("documents", "error", docT("문서 활성 상태 변경 실패", "Failed to toggle document active state"), String(body?.error?.message || body?.error || `HTTP ${resp.status}`));
-          return;
-        }
-        setGovPanelInlineNotice("documents", "clear");
-        if (typeof probeGovernanceApi === "function") {
-          await probeGovernanceApi("documents", true);
-        }
-      } catch (_err) {
-        setGovPanelInlineNotice("documents", "error", docT("문서 활성 상태 변경 중 네트워크 오류", "Network error toggling document active state"), "");
-      }
+    /** Shows the saved document and what was found in it. */
+    function docOpenSaved() {
+      const doc = DOCS.find((d) => d.id === selectedDocId);
+      if (doc && openGovernanceDocument(doc, null)) switchDocInspectorTab("ontology");
     }
 
-    async function revertUserDocVersion(docId, targetVersion) {
+    /** One change of a stored document. Returns whether it was saved, and says why when it was not. */
+    async function docChange(request, failTitle) {
+      let why = "";
       try {
-        const resp = await docPostJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}/revert`, {
-          target_version: targetVersion
-        }, "gov-doc-revert");
+        const resp = await request();
         const body = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          setGovPanelInlineNotice("documents", "error", docT("버전 복원 실패", "Failed to revert version"), String(body?.error?.message || body?.error || `HTTP ${resp.status}`));
-          return;
-        }
-        setGovPanelInlineNotice("documents", "clear");
-        if (typeof probeGovernanceApi === "function") {
-          await probeGovernanceApi("documents", true);
-        }
+        if (!resp.ok) why = docFailure(resp, body);
       } catch (_err) {
-        setGovPanelInlineNotice("documents", "error", docT("버전 복원 중 네트워크 오류", "Network error reverting version"), "");
+        why = docT("서버에 연결하지 못했습니다.", "The server could not be reached.");
       }
+      if (why) {
+        setGovPanelInlineNotice("documents", "error", failTitle, why);
+        window.fdaiShowToast?.(`${failTitle}. ${why}`);
+        return false;
+      }
+      setGovPanelInlineNotice("documents", "clear");
+      await probeGovernanceApi("documents", true);
+      return true;
     }
+    const docUrl = (docId, action) => `/api/v1/governance/documents/${encodeURIComponent(docId)}${action ? `/${action}` : ""}`;
+
+    const toggleUserDocActive = (docId, nextActive) => docChange(
+      () => docPostJson(docUrl(docId, "toggle-active"), { active: nextActive, reason: nextActive ? "운영자 활성화 전환" : "운영자 비활성화 (검색·인과 추론 제외)" }, "gov-doc-toggle"),
+      nextActive ? docT("문서를 활성화하지 못했습니다", "The document was not activated") : docT("문서를 비활성화하지 못했습니다", "The document was not deactivated"));
+
+    const revertUserDocVersion = (docId, targetVersion) => docChange(
+      () => docPostJson(docUrl(docId, "revert"), { target_version: targetVersion }, "gov-doc-revert"),
+      docT("이전 버전으로 되돌리지 못했습니다", "The older version was not restored"));
 
     async function deleteUserDocPermanently(docId) {
-      try {
-        const resp = await docDeleteJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}`, "gov-doc-delete");
-        const body = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          setGovPanelInlineNotice("documents", "error", docT("문서 영구 삭제 실패", "Failed to permanently delete document"), String(body?.error?.message || body?.error || `HTTP ${resp.status}`));
-          return;
-        }
-        setGovPanelInlineNotice("documents", "clear");
-        if (selectedDocId === docId) selectedDocId = null;
-        if (typeof probeGovernanceApi === "function") {
-          await probeGovernanceApi("documents", true);
-        }
-      } catch (_err) {
-        setGovPanelInlineNotice("documents", "error", docT("문서 영구 삭제 중 네트워크 오류", "Network error deleting document"), "");
-      }
+      const gone = await docChange(() => docDeleteJson(docUrl(docId), "gov-doc-delete"), docT("문서를 삭제하지 못했습니다", "The document was not deleted"));
+      if (gone) window.FdaiParts.drawer.close();
     }
 
     async function distillUserDocNow(docId) {
-      try {
-        const resp = await docPostJson(`/api/v1/governance/documents/${encodeURIComponent(docId)}/distill`, {}, "gov-doc-distill");
-        const body = await resp.json().catch(() => ({}));
-        if (!resp.ok) {
-          setGovPanelInlineNotice("documents", "error", docT("온톨로지 재증류 실패", "Failed to re-distill ontology"), String(body?.error?.message || body?.error || `HTTP ${resp.status}`));
-          return;
-        }
-        setGovPanelInlineNotice("documents", "clear");
-        if (typeof probeGovernanceApi === "function") {
-          await probeGovernanceApi("documents", true);
-          switchDocInspectorTab("ontology");
-        }
-      } catch (_err) {
-        setGovPanelInlineNotice("documents", "error", docT("온톨로지 재증류 중 네트워크 오류", "Network error re-distilling ontology"), "");
-      }
+      const done = await docChange(() => docPostJson(docUrl(docId, "distill"), {}, "gov-doc-distill"), docT("관계를 다시 찾지 못했습니다", "The relationships were not updated"));
+      if (done) switchDocInspectorTab("ontology");
     }
 
     /* ── PDF / PPTX / DOCX / MD Upload & 3-Stage Lineage Analysis ── */
     function renderDocUploadLineageBox(analysis) {
       docUploadAnalysis = analysis;
       const box = document.getElementById("govDocUploadLineageBox");
-      const listPane = document.getElementById("govDocListPane");
-      const editorPane = document.getElementById("govDocEditorPane");
       if (!box) return;
-      if (editorPane) editorPane.hidden = true;
-      if (listPane) listPane.hidden = true;
-      box.hidden = false;
+      docShowPane("upload");
 
       const metaRow = document.getElementById("govDocUploadMetaRow");
       const candWrap = document.getElementById("govDocUploadCandidates");
@@ -1138,15 +1118,15 @@
 
       if (metaRow) {
         clearEl(metaRow);
-        metaRow.appendChild(mkEl("span", { className: "cs-badge tone-live" }, analysis.scan_verdict || "ClamAV 통과"));
+        metaRow.appendChild(mkEl("span", { className: "cs-badge tone-live" }, docT("파일 형식 검사 통과", "File check passed")));
         metaRow.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, `${String(analysis.format || "").toUpperCase()} · ${Math.max(1, Math.round((analysis.size_bytes || 0) / 1024))}KB`));
-        metaRow.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, `단락 ${(analysis.chunks || []).length}개`));
+        metaRow.appendChild(mkEl("span", { className: "cs-badge tone-neutral" }, docT(`단락 ${(analysis.chunks || []).length}개`, `${(analysis.chunks || []).length} sections`)));
         if (analysis.masked_secret_count > 0) {
-          metaRow.appendChild(mkEl("span", { className: "cs-badge tone-human" }, `민감정보 ${analysis.masked_secret_count}건 마스킹`));
+          metaRow.appendChild(mkEl("span", { className: "cs-badge tone-human" }, docT(`비밀 값 ${analysis.masked_secret_count}건 가림`, `${analysis.masked_secret_count} secrets hidden`)));
         }
       }
       if (titleInp) titleInp.value = analysis.suggested_title || analysis.filename || "";
-      if (commitInp) commitInp.value = `${analysis.filename} 업로드 추출 및 온톨로지 증류`;
+      if (commitInp) commitInp.value = docT(`${analysis.filename} 파일에서 가져옴`, `Taken from the file ${analysis.filename}`);
 
       const candidates = Array.isArray(analysis.lineage_candidates) ? analysis.lineage_candidates : [];
       docUploadTargetId = candidates.length > 0 && candidates[0].similarity_pct >= 55 ? candidates[0].doc_id : null;
@@ -1155,7 +1135,7 @@
         clearEl(candWrap);
         if (analysis.exact_duplicate) {
           const dup = mkEl("div", { className: "gov-doc-lineage-card" });
-          dup.appendChild(mkEl("strong", {}, docT(`동일 파일 중복 감지: ${analysis.exact_duplicate.title} (v${analysis.exact_duplicate.version})`, `Exact duplicate detected: ${analysis.exact_duplicate.title} (v${analysis.exact_duplicate.version})`)));
+          dup.appendChild(mkEl("strong", {}, docT(`같은 파일이 이미 있습니다: ${analysis.exact_duplicate.title} (v${analysis.exact_duplicate.version})`, `The same file is already stored: ${analysis.exact_duplicate.title} (v${analysis.exact_duplicate.version})`)));
           dup.appendChild(mkEl("span", { className: "cell-muted" }, analysis.exact_duplicate.reason || ""));
           candWrap.appendChild(dup);
         }
@@ -1170,7 +1150,7 @@
           card.appendChild(mkEl("span", { className: "cell-muted", style: "font-size:12px" }, subText));
           if (diffSummary) {
             card.appendChild(mkEl("span", { className: "cell-mono", style: "font-size:12px" },
-              `+${diffSummary.added_count || 0} / -${diffSummary.removed_count || 0} 라인 변경`
+              docT(`추가 ${diffSummary.added_count || 0}줄, 삭제 ${diffSummary.removed_count || 0}줄`, `${diffSummary.added_count || 0} lines added, ${diffSummary.removed_count || 0} removed`)
             ));
           }
           card.addEventListener("click", () => {
@@ -1183,15 +1163,15 @@
         candidates.forEach((c) => {
           candWrap.appendChild(mkOptionCard(
             c.doc_id,
-            docT(`계통 연결: 기존 '${c.title}'의 v${c.next_version}로 업데이트 (유사도 ${c.similarity_pct}%)`, `Link Lineage: Update '${c.title}' to v${c.next_version} (${c.similarity_pct}% match)`),
+            docT(`'${c.title}' 문서의 새 버전(v${c.next_version})으로 저장 · ${c.similarity_pct}% 비슷함`, `Save as version ${c.next_version} of '${c.title}' · ${c.similarity_pct}% alike`),
             (c.reasons || []).join(" · "),
             c.diff_summary
           ));
         });
         candWrap.appendChild(mkOptionCard(
           null,
-          docT("신규 운영 문서(v1)로 독립 등록", "Register as New Independent Document (v1)"),
-          docT(`정규화 계통 스템: ${analysis.normalized_stem || "-"}`, `Normalized lineage stem: ${analysis.normalized_stem || "-"}`),
+          docT("새 문서로 저장", "Save as a new document"),
+          docT("기존 문서는 그대로 둡니다.", "The stored documents stay as they are."),
           null
         ));
       }
@@ -1200,7 +1180,7 @@
         const dp = analysis.distillation_preview || {};
         clearEl(distillPrev);
         distillPrev.appendChild(mkEl("span", { className: "gov-chunk-loc" },
-          docT(`자동 증류 미리보기 · 엔티티 ${dp.entity_count || 0}개 · 인과 엣지 ${dp.causal_edge_count || 0}개`, `Auto-Distillation Preview · ${dp.entity_count || 0} entities · ${dp.causal_edge_count || 0} causal edges`)
+          docT(`내용 미리보기 · 개념 ${dp.entity_count || 0}개, 원인과 결과 관계 ${dp.causal_edge_count || 0}건`, `Preview · ${dp.entity_count || 0} concepts, ${dp.causal_edge_count || 0} causes and effects`)
         ));
         const mdPreview = String(analysis.markdown || "").slice(0, 600);
         const codeApi = window.FdaiCodeBlock || window.fdaiCodeHighlight;
@@ -1210,6 +1190,20 @@
         if (richPrev) distillPrev.appendChild(richPrev);
         else distillPrev.appendChild(document.createTextNode(mdPreview.slice(0, 320)));
       }
+    }
+
+    /** Why the server refused a file, in the reader's language, or "" for any other failure. */
+    function docUploadRefusal(said) {
+      const why = [
+        [/malware signature/i, "악성코드 시험 문자열이 들어 있어 받지 않았습니다.", "It holds a malware test signature and was refused."],
+        [/executable binary/i, "실행 파일은 문서로 올릴 수 없습니다.", "A program cannot be added as a document."],
+        [/magic bytes|OOXML/i, "파일 내용이 확장자와 다릅니다. 원래 형식으로 다시 저장해 올려 주세요.", "The content does not match the file extension. Save it again in its own format."],
+        [/active scripts/i, "PDF에 실행되는 스크립트가 있어 받지 않았습니다.", "The PDF holds a script and was refused."],
+        [/macro-enabled/i, "매크로가 든 문서는 받지 않습니다. 매크로 없이 저장해 올려 주세요.", "Documents with macros are refused. Save it without macros."],
+        [/maximum limit/i, "4MB보다 큰 파일은 올릴 수 없습니다.", "Files over 4 MB cannot be added."],
+        [/empty files/i, "빈 파일입니다.", "The file is empty."],
+      ].find(([re]) => re.test(said));
+      return why ? docT(why[1], why[2]) : "";
     }
 
     function handleDocUploadFile(file) {
@@ -1235,7 +1229,7 @@
         }
         return;
       }
-      if (statusEl) statusEl.textContent = docT(`'${file.name}' 보안 검사 및 내용 추출 중...`, `Scanning and extracting '${file.name}'...`);
+      if (statusEl) statusEl.textContent = docT(`'${file.name}' 파일을 확인하고 내용을 읽는 중입니다.`, `Checking and reading '${file.name}'.`);
       const seq = ++docUploadSeq;
       const reader = new FileReader();
       reader.onload = async () => {
@@ -1251,24 +1245,15 @@
           if (seq !== docUploadSeq) return;
           const jsonResp = await resp.json().catch(() => ({}));
           if (seq !== docUploadSeq) return;
-          if (resp.status === 401) {
-            if (statusEl) {
-              statusEl.textContent = docT(
-                "인증이 필요합니다. 운영자 토큰 또는 로그인 세션을 확인한 뒤 다시 업로드하세요.",
-                "Authentication required. Verify your operator token or login session and try uploading again."
-              );
-            }
-            return;
-          }
           if (!resp.ok || !jsonResp.data) {
-            const msg = jsonResp?.error?.message || jsonResp?.error || docT("파일 추출에 실패했습니다.", "File extraction failed.");
-            if (statusEl) statusEl.textContent = String(msg);
+            const refused = String(jsonResp?.error?.message || jsonResp?.error || "");
+            if (statusEl) statusEl.textContent = docUploadRefusal(refused) || docFailure(resp, jsonResp);
             return;
           }
-          if (statusEl) statusEl.textContent = docT("추출 및 계통 탐지 완료: 중앙 패널에서 확인하세요.", "Extraction & lineage check complete: confirm in center panel.");
+          if (statusEl) statusEl.textContent = "";
           renderDocUploadLineageBox(jsonResp.data);
         } catch (_err) {
-          if (statusEl) statusEl.textContent = docT("업로드 분석 중 네트워크 오류가 발생했습니다.", "Network error during upload analysis.");
+          if (statusEl) statusEl.textContent = docT("서버에 연결하지 못해 파일을 읽지 못했습니다.", "The file was not read because the server could not be reached.");
         }
       };
       reader.readAsDataURL(file);
@@ -1277,13 +1262,13 @@
     /* ── Sync Inspector on Selected Document Change ── */
     function syncDocStudioInspector(doc) {
       docHideInlineConfirm();
+      document.getElementById("docPrevQuickActions").hidden = false;
       const editBtn = document.getElementById("docPrevEditBtn");
       const toggleBtn = document.getElementById("docPrevToggleActiveBtn");
       const distillBtn = document.getElementById("docPrevDistillBtn");
       const deleteBtn = document.getElementById("docPrevDeleteBtn");
-      const forkBtn = document.getElementById("docPrevForkBtn");
       const isUser = Boolean(doc && doc.origin === "user");
-      if (editBtn) editBtn.textContent = isUser ? docT("편집", "Edit") : docT("복제해 편집", "Fork & Edit");
+      if (editBtn) editBtn.textContent = isUser && !doc.fromRepo ? docT("고치기", "Edit") : docT("복제해 편집", "Copy and edit");
       if (toggleBtn) {
         toggleBtn.hidden = !isUser;
         if (isUser) {
@@ -1292,11 +1277,9 @@
       }
       if (distillBtn) distillBtn.hidden = !isUser;
       if (deleteBtn) {
-        deleteBtn.hidden = !isUser;
-        deleteBtn.textContent = docT("영구 삭제", "Delete Permanently");
+        deleteBtn.hidden = !isUser || doc.fromRepo; // the repository would bring it back
+        deleteBtn.textContent = docT("영구 삭제", "Delete for good");
       }
-      // The header button already offers the copy for a catalog document.
-      if (forkBtn) forkBtn.hidden = true;
 
       renderDocVersionsTab(doc);
       renderDocOntologyTab(doc);
@@ -1314,10 +1297,23 @@
       }
       const draftDoc = {
         id: docEditorState.docId || "draft",
-        name: document.getElementById("govDocEditTitle")?.value || "초안",
+        name: document.getElementById("govDocEditTitle")?.value || "",
         markdown: docBlocksToMd(docEditorState.blocks),
         blocks: docEditorState.blocks
       };
+      docStudioHome.append(docStudio);
+      docOpenId = "";
+      const opened = window.FdaiParts.drawer.open({
+        title: draftDoc.name || docT("저장하지 않은 문서", "Unsaved document"),
+        badge: { text: docT("저장 전", "Not saved"), tone: "neutral" },
+        summary: docT("지금 쓰고 있는 내용에서 찾은 관계입니다. 아직 저장하지 않았습니다.", "The relationships found in what you are writing. It is not saved yet."),
+        sections: [{ title: docT("찾은 관계", "Relationships found"), node: docStudio }],
+      }, document.getElementById("govDocPreviewDistillBtn"));
+      if (!opened) return;
+      document.getElementById("docPrevQuickActions").hidden = true;
+      document.getElementById("docPrevChunks").replaceChildren(documentText({ origin: "user", chunks: [{ text: draftDoc.markdown }] }));
+      docHideInlineConfirm();
+      renderDocVersionsTab(null);
       renderDocOntologyTab(draftDoc);
       renderDocCausalControls(draftDoc);
       switchDocInspectorTab("ontology");
@@ -1338,9 +1334,9 @@
 
     document.getElementById("govDocInsertLoopRollbackBtn")?.addEventListener("click", () => {
       docEditorState.blocks.push(
-        { id: `blk-loop-h-${Date.now()}`, type: "heading2", text: "공유 롤백 안전 체크리스트 (Loop 블록)" },
-        { id: `blk-loop-1-${Date.now()}`, type: "todo", checked: false, text: "7대 안전장치 확인: 중지 조건 · 롤백 계획 · 드라이런 · 논리 잠금 · 멱등키 · 2단계 감사" },
-        { id: `blk-loop-2-${Date.now()}`, type: "causal_rule", text: "배포 변경 -> 5xx 장애 unless 검증된 롤백" }
+        { id: `blk-loop-h-${Date.now()}`, type: "heading2", text: docT("되돌리기 점검표", "Rollback checklist") },
+        { id: `blk-loop-1-${Date.now()}`, type: "todo", checked: false, text: docT("중지 조건, 되돌리는 절차, 사전 점검 결과 확인", "Check the stop condition, the way back, and the dry run") },
+        { id: `blk-loop-2-${Date.now()}`, type: "causal_rule", text: docT("배포 변경 -> 5xx 오류 unless 검증된 되돌리기", "deployment change -> 5xx errors unless a tested rollback") }
       );
       renderDocBlockList(docEditorState.blocks.length - 1);
     });
@@ -1378,12 +1374,7 @@
     document.getElementById("docPrevEditBtn")?.addEventListener("click", () => {
       const doc = DOCS.find((d) => d.id === selectedDocId);
       if (!doc) return;
-      openDocEditor(doc, { fork: doc.origin !== "user" });
-    });
-
-    document.getElementById("docPrevForkBtn")?.addEventListener("click", () => {
-      const doc = DOCS.find((d) => d.id === selectedDocId);
-      if (doc) openDocEditor(doc, { fork: true });
+      openDocEditor(doc, { fork: doc.origin !== "user" || doc.fromRepo });
     });
 
     document.getElementById("docPrevToggleActiveBtn")?.addEventListener("click", () => {
@@ -1391,11 +1382,11 @@
       if (!doc || doc.origin !== "user") return;
       const nextActive = doc.active === false;
       docShowInlineConfirm(
-        nextActive ? docT("운영 문서 활성화 확인", "Confirm Document Activation") : docT("운영 문서 비활성화 확인", "Confirm Document Deactivation"),
+        nextActive ? docT("이 문서를 다시 사용할까요?", "Use this document again?") : docT("이 문서를 사용하지 않을까요?", "Stop using this document?"),
         nextActive
-          ? docT("활성화하면 이 문서의 청크와 증류된 온톨로지 인과 엣지가 검색 및 인과 추론 그래프에 즉시 포함됩니다.", "Activating immediately includes this document's chunks and distilled causal edges in search and inference.")
-          : docT("비활성화하면 이 문서는 삭제되지 않고 이력이 보존되지만, 검색과 인과 추론 그래프에서 즉시 제외됩니다.", "Deactivating preserves history but immediately excludes this document from search and causal inference."),
-        nextActive ? docT("활성화 적용", "Activate") : docT("비활성화 적용", "Deactivate"),
+          ? docT("바로 AI 채팅의 검색과 원인 분석에 다시 쓰입니다.", "The AI chat and the cause analysis use it again right away.")
+          : docT("문서와 버전 기록은 남지만 AI 채팅의 검색과 원인 분석에서 바로 빠집니다.", "The document and its versions stay, but the AI chat and the cause analysis leave it out right away."),
+        nextActive ? docT("활성화", "Activate") : docT("비활성화", "Deactivate"),
         async () => { await toggleUserDocActive(doc.id, nextActive); }
       );
     });
@@ -1416,29 +1407,14 @@
       const doc = DOCS.find((d) => d.id === selectedDocId);
       if (!doc || doc.origin !== "user") return;
       docShowInlineConfirm(
-        docT("운영 문서 영구 삭제 확인", "Confirm Permanent Document Deletion"),
+        docT("이 문서를 영구 삭제할까요?", "Delete this document for good?"),
         docT(
-          "영구 삭제하면 문서 본문과 버전 이력, 증류된 온톨로지 노드·인과 엣지 및 RAG 청크가 즉시 완전히 제거되며 복구할 수 없습니다.",
-          "Permanent deletion immediately removes this document, its version history, distilled ontology node/causal edges, and RAG chunks. This action cannot be undone."
+          "본문, 버전 기록, 찾은 관계가 모두 지워지며 되살릴 수 없습니다. 잠시 빼 두려면 비활성화를 쓰세요.",
+          "Its text, versions and relationships are removed and cannot be brought back. To leave it out for a while, deactivate it."
         ),
-        docT("영구 삭제 실행", "Delete Permanently"),
+        docT("영구 삭제", "Delete for good"),
         async () => { await deleteUserDocPermanently(doc.id); }
       );
-    });
-
-    // Status filter buttons in left rail
-    document.getElementById("govDocWorkbench")?.addEventListener("click", (e) => {
-      if (!(e.target instanceof Element)) return;
-      const btn = e.target.closest("[data-doc-status-filter]");
-      if (!btn) return;
-      activeDocStatusFilter = btn.getAttribute("data-doc-status-filter") || "all";
-      document.querySelectorAll("#govDocWorkbench [data-doc-status-filter]").forEach((b) => {
-        b.classList.toggle("is-active", b === btn);
-      });
-      if (!applyingGovernanceUrlState && window.FdaiUrlState && activeGovernancePanelId() === "documents") {
-        window.FdaiUrlState.set({ doc_status: activeDocStatusFilter === "all" ? null : activeDocStatusFilter }, { push: true });
-      }
-      renderDocsTable();
     });
 
     // Upload drag-and-drop & file picker
@@ -1466,10 +1442,7 @@
 
     document.getElementById("govDocUploadCancelBtn")?.addEventListener("click", () => {
       docUploadAnalysis = null;
-      const box = document.getElementById("govDocUploadLineageBox");
-      const listPane = document.getElementById("govDocListPane");
-      if (box) box.hidden = true;
-      if (listPane) listPane.hidden = false;
+      docShowPane("list");
     });
 
     document.getElementById("govDocUploadOpenInEditorBtn")?.addEventListener("click", () => {
@@ -1479,7 +1452,7 @@
         origin: docUploadTargetId ? "user" : "upload",
         name: document.getElementById("govDocUploadTitleInput")?.value || docUploadAnalysis.suggested_title,
         collection: docUploadAnalysis.collection || "sre-runbooks",
-        version: docUploadTargetId ? "계통 업데이트" : "v1",
+        version: docUploadTargetId ? docT("새 버전", "new version") : "v1",
         blocks: docUploadAnalysis.blocks || [],
         markdown: docUploadAnalysis.markdown || ""
       };
@@ -1492,7 +1465,8 @@
       const btn = ev.currentTarget;
       const title = (document.getElementById("govDocUploadTitleInput")?.value || docUploadAnalysis.suggested_title || docUploadAnalysis.filename).trim();
       const commitMsg = (document.getElementById("govDocUploadCommitInput")?.value || "").trim();
-      const statusEl = document.getElementById("govDocUploadStatus");
+      const statusEl = document.getElementById("govDocUploadFeedback");
+      if (statusEl) statusEl.textContent = "";
       if (btn) btn.disabled = true;
       try {
         const resp = await docPostJson("/api/v1/governance/documents/commit-upload", {
@@ -1508,23 +1482,21 @@
         }, "gov-doc-upload");
         const jsonResp = await resp.json().catch(() => ({}));
         if (!resp.ok || !jsonResp.persisted) {
-          if (statusEl) statusEl.textContent = String(jsonResp?.error?.message || docT("업로드 편입 실패", "Failed to commit upload"));
+          if (statusEl) statusEl.textContent = docFailure(resp, jsonResp);
           return;
         }
         const saved = jsonResp.data?.document;
         if (saved && saved.doc_id) selectedDocId = saved.doc_id;
         docUploadAnalysis = null;
-        const lineageBox = document.getElementById("govDocUploadLineageBox");
-        const listPane = document.getElementById("govDocListPane");
-        if (lineageBox) lineageBox.hidden = true;
-        if (listPane) listPane.hidden = false;
-        if (statusEl) statusEl.textContent = docT("라이브러리 편입 및 온톨로지 증류가 완료되었습니다.", "Committed to library and distilled into ontology.");
+        docShowPane("list");
+        const listStatus = document.getElementById("govDocUploadStatus");
+        if (listStatus) listStatus.textContent = docT("문서를 저장했습니다.", "The document was saved.");
         if (typeof probeGovernanceApi === "function") {
           await probeGovernanceApi("documents", true);
         }
-        switchDocInspectorTab("ontology");
+        docOpenSaved();
       } catch (_err) {
-        if (statusEl) statusEl.textContent = docT("업로드 편입 중 오류가 발생했습니다.", "Error while committing upload.");
+        if (statusEl) statusEl.textContent = docT("서버에 연결하지 못해 저장하지 못했습니다.", "It was not saved because the server could not be reached.");
       } finally {
         if (btn) btn.disabled = false;
       }

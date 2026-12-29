@@ -703,10 +703,18 @@ pub(super) async fn api_settings_memory_extend(
         let seg = sanitize_kv_segment(mem_id);
         let kv_key = format!("settings:memory:action:extend:{seg}");
         let idem = extract_idempotency_key(&headers, "settings-memory-extend");
+        // One record per note: a second extension adds to the first instead of replacing it.
+        let earlier = match repos::settings::fetch_kv_exact(&state.db, &kv_key).await {
+            Ok(row) => row
+                .and_then(|(value, _)| value.get("extend_days").and_then(Value::as_i64))
+                .unwrap_or(0),
+            Err(error) => return settings_persistence_failure("settings-memory", &error),
+        };
         let rec = json!({
             "action": "extend",
             "memory_id": mem_id,
-            "extend_days": days,
+            "extend_days": earlier + i64::from(days),
+            "added_days": days,
             "execution_authority": false
         });
         match state

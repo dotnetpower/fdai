@@ -84,7 +84,7 @@ use part2_operations_incident_interven::{
     api_operations_hil_decision, api_operations_hil_queue, api_operations_incident_hil_request,
     api_operations_incident_intervention, api_operations_incident_reprobe,
     api_operations_processes, api_operations_scheduler_runs, api_operations_security,
-    api_operations_workflow_apps, HilDecisionRequest, SourceContextQuery, IDEMPOTENCY_HEADER,
+    api_operations_workflow_apps, decider, HilDecisionRequest, SourceContextQuery, IDEMPOTENCY_HEADER,
 };
 mod part3_operations_background_tasks;
 #[allow(unused_imports)]
@@ -104,3 +104,5 @@ mod tests_live;
 mod tests;
 #[cfg(test)]
 mod tests_code_security_wire;
+#[cfg(test)]
+mod tests_approvals;

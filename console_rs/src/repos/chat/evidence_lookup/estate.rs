@@ -1,6 +1,6 @@
 //! Azure resources and what they depend on.
 
-use super::properties::setting_lines;
+use super::properties::{asked_settings, setting_lines};
 use super::*;
 
 /// Resources shown with every setting. More matches are listed one line each.
@@ -287,6 +287,24 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             result.identifier(&cell_str(r, 0));
         }
     }
+    let mut held = std::collections::BTreeMap::new();
+    if !lookup.settings.is_empty() {
+        let sql = format!(
+            // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+            "SELECT r.id, r.properties::text FROM ontology_resource r WHERE r.id IN ({})",
+            rows.iter().map(|r| pg_quote_literal(&cell_str(r, 0))).collect::<Vec<_>>().join(", ")
+        );
+        let Ok(read) = db.query_single_readonly(&sql).await else { return result.failed() };
+        for row in &read.rows {
+            let all: Value = serde_json::from_str(&cell_str(row, 1)).unwrap_or(Value::Null);
+            held.insert(cell_str(row, 0), asked_settings(&all, &lookup.settings));
+        }
+        result.settings_unheld = held.values().all(Vec::is_empty);
+        result.lines.push(format!(
+            "Settings that were read for each resource: {}. \"not recorded\" means that FDAI did not collect it there, never that it is off or on.",
+            lookup.settings.join(", ")
+        ));
+    }
     for (i, r) in rows.iter().enumerate() {
         let (id, name, kind, place, group, state, at) = (
             cell_str(r, 0), cell_str(r, 1), cell_str(r, 2), cell_str(r, 3),
@@ -299,9 +317,14 @@ async fn matching_resources(db: &DbHandle, lookup: &EvidenceLookup) -> LookupRes
             String::new()
         };
         result.lines.push(format!(
-            "{}. {name} | {kind} | resource group {} | {place} | state {state}{observed}",
+            "{}. {name} | {kind} | resource group {} | {place} | state {state}{}{observed}",
             after + 1 + i64::try_from(i).unwrap_or(0),
             if group.is_empty() { "-" } else { &group },
+            match held.get(&id) {
+                None => String::new(),
+                Some(values) if values.is_empty() => String::from(" | settings not recorded"),
+                Some(values) => format!(" | {}", values.join(", ")),
+            },
         ));
         for x in [&name, &kind, &group, &id] {
             result.identifier(x);

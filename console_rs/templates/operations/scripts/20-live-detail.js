@@ -5,6 +5,7 @@
       "control_loop.t0_evaluate": ["기준으로 판정", "Judged against the rules"],
       "control_loop.compliant": ["문제 해소 확인", "Confirmed as fixed"],
       "agent.action_run.awaiting_approval": ["승인 요청", "Approval requested"],
+      "agent.action_run.recommended": ["권장 조치", "Recommended action"],
       "hil.requested": ["승인 요청 등록", "Approval request recorded"],
       "incident.open": ["장애로 등록", "Opened as an incident"],
       "incident.transition": ["장애 상태 변경", "Incident state changed"],

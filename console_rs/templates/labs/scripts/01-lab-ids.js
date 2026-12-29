@@ -312,29 +312,6 @@
       return `${(n / 1048576).toFixed(2)} MB`;
     }
 
-    function labToggleFocusMode(triggerBtn) {
-      let active = false;
-      if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") {
-        try {
-          active = Boolean(window.fdaiFocusMode.toggle());
-        } catch (_e) {
-          window.__fdaiReportDiag?.("labs", _e);
-        }
-      } else {
-        const root = document.getElementById("fdaiShellRoot");
-        if (root) {
-          active = root.getAttribute("data-focus-mode") !== "1";
-          if (active) root.setAttribute("data-focus-mode", "1");
-          else root.removeAttribute("data-focus-mode");
-        }
-      }
-      if (triggerBtn) {
-        triggerBtn.classList.toggle("is-active", active);
-        triggerBtn.setAttribute("aria-pressed", String(active));
-      }
-      return active;
-    }
-
     function labAppendScratchpadSnapshot(title, summary, triggerBtn) {
       if (window.fdaiScratchpad && typeof window.fdaiScratchpad.appendSnapshot === "function") {
         try {
@@ -450,6 +427,20 @@
       labPushActivity("JSONL 내보내기", `${filename} (${records.length}건)`);
       toast(`JSONL 파일(${records.length}건)을 내보냈습니다.`);
       return true;
+    }
+
+    /* Text that does not go through the page, such as a copied summary or a question for the chat. */
+    function labSay(ko, en) {
+      const i18n = window.fdaiV1I18n;
+      if (!i18n || typeof i18n.isEn !== "function" || !i18n.isEn()) return ko;
+      return en || i18n.translate(ko);
+    }
+
+    /* Markdown lines, with each table cell in the chosen language. */
+    function labSayLines(lines) {
+      return lines.map((line) => line.startsWith("|")
+        ? line.split("|").map((cell) => (cell.trim() ? ` ${labSay(cell.trim())} ` : cell)).join("|").replace(/\| (---) (?=\|)/g, "| $1 ")
+        : (line ? labSay(line) : line)).join("\n");
     }
 
     function labCopyText(text, triggerBtn, label) {
@@ -944,7 +935,6 @@
         const convF = document.getElementById("slConvFilter");
         const mappedSel = v === "abstain" ? "review" : v;
         if (convF && mappedSel && Array.from(convF.options).some((o) => o.value === mappedSel)) convF.value = mappedSel;
-        if (typeof syncConvVerdictChipsDom === "function") syncConvVerdictChipsDom(v || (convF ? convF.value : "all"));
         if (typeof setConvFailFirstMode === "function") setConvFailFirstMode(sp.get("sort") === "fail-first", { skipUrl: true, skipFilter: true });
         const convS = document.getElementById("slConvSearch");
         if (convS && sp.has("q")) convS.value = q;
@@ -1143,26 +1133,6 @@
       }
     }
 
-    function isNeutralDiffLine(line) {
-      const s = String(line || "");
-      return /온톨로지 기준선|등록 정책 규칙|평가 정책 규칙|최근 7일 기준선 준수|기준선 준수|기준선 신호|평가 주체|대상 규칙|대상 리소스 유형|운영 차단 여부:\s*없음|최근 갱신|기록 시각|평가 시각|baseline_snapshot|rule_violations:\s*0|blocks_action:\s*false|회귀 0건|호환 유지|소유자 태그 보강|태그 규격 일관화|candidate_diff/i.test(s);
-    }
-
-    function renderDiffLines(container, cls, lines, emptyMsg) {
-      if (!container) return;
-      const frag = document.createDocumentFragment();
-      if (!Array.isArray(lines) || lines.length === 0) {
-        const div = document.createElement("div");
-        div.className = "cell-muted";
-        div.textContent = emptyMsg || "수집된 데이터 없음";
-        frag.appendChild(div);
-      } else {
-        frag.appendChild(createLabCodeBlock(lines.map(String).join("\n"), "diff",
-          cls === "diff-line-del" ? "적용 전 기록" : "적용 후 기록"));
-      }
-      container.replaceChildren(frag);
-    }
-
     function createLabCodeBlock(src, langHint, title) {
       const hl = window.FdaiCodeBlock || window.fdaiCodeHighlight;
       if (hl) {
@@ -1222,83 +1192,6 @@
         else if (/Chat/.test(button.id) || button.hasAttribute("data-open-chat-context")) body = "현재 화면이나 항목을 채팅에 전달합니다. 질문 작성만 도우며 자동 제출하지 않습니다.";
         button.setAttribute("data-ut-body", body);
       });
-    }
-
-    function renderTwinResources(container, items, emptyMsg) {
-      if (!container) return;
-      const frag = document.createDocumentFragment();
-      if (!Array.isArray(items) || items.length === 0) {
-        const note = document.createElement("div");
-        note.className = "sl-unmeasured-note";
-        note.textContent = emptyMsg || "수집된 영향 리소스 데이터가 없습니다 (미측정).";
-        frag.appendChild(note);
-        container.replaceChildren(frag);
-        return;
-      }
-      items.forEach((r) => {
-        const row = document.createElement("div");
-        row.className = "settings-row";
-        row.tabIndex = 0;
-        row.setAttribute("role", "button");
-        row.style.cursor = "pointer";
-
-        const pair = document.createElement("div");
-        pair.className = "sl-icon-pair";
-        const img = document.createElement("img");
-        img.className = "sl-az-ico";
-        img.src = safeAssetSrc(r.ico, "/azure-icons/monitor.svg");
-        img.alt = "";
-        const copy = document.createElement("div");
-        const strong = document.createElement("strong");
-        strong.textContent = r.name || "-";
-        const sub = document.createElement("div");
-        sub.className = "wb-item-sub";
-        sub.textContent = r.sub || "";
-        copy.append(strong, sub);
-        pair.append(img, copy);
-
-        const badge = document.createElement("span");
-        badge.className = `cs-badge ${r.cls || "tone-neutral"}`;
-        badge.textContent = r.sev || "미측정";
-
-        const openResDrawer = () => {
-          const curTwin = activeTwinPrKey ? activeTwinPrMap[activeTwinPrKey] : null;
-          openUpgradedDrawer({
-            triggerEl: row,
-            itemId: activeTwinPrKey || r.name || "",
-            skipUrl: true,
-            title: r.name || "영향받는 리소스",
-            badge: r.sev || "미측정",
-            tone: r.cls || "tone-neutral",
-            meta: "변경 영향 분석",
-            summary: curTwin
-              ? `사전 검증 '${curTwin.displayRef || activeTwinPrKey}'의 영향 범위에 포함된 리소스입니다.`
-              : "사전 검증의 영향 범위에 포함된 리소스입니다.",
-            primaryFacts: [
-              ["리소스 정보", r.sub || ""],
-              ["검증 판정", curTwin?.verdict || ""],
-              ["탐지 내용", curTwin?.afterCount || ""]
-            ],
-            techFacts: [
-              ["검증 ID", activeTwinPrKey || ""],
-              ["기준 스냅샷", curTwin?.rev || ""]
-            ],
-            href: Sel.buildUrl("ontology", r.name || ""),
-            hrefLabel: "온톨로지 보기 →"
-          });
-        };
-        row.addEventListener("click", openResDrawer);
-        row.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            openResDrawer();
-          }
-        });
-
-        row.append(pair, badge);
-        frag.appendChild(row);
-      });
-      container.replaceChildren(frag);
     }
 
     /* --- Shared Humanizer & Deep-Link Selection Adapters --- */
@@ -1542,9 +1435,6 @@
       const panelTargets = {
         "labs": document.getElementById("slLauncherGrid"),
         "aks-commerce": document.getElementById("slAksTopo"),
-        "assurance-twin": document.getElementById("slTwinInspector"),
-        "forecast-learning": document.getElementById("slForecastInspector"),
-        "conversation-assurance": document.getElementById("slConvDetail"),
         "context-selection-comparisons": document.getElementById("slAbSummaryStrip")
       };
       Object.entries(panelTargets).forEach(([id, el]) => {
@@ -1575,17 +1465,14 @@
         const firstTr = document.querySelector("#slAksTransTable tbody tr[data-trans-id]");
         if (firstTr) Shim.bg(firstTr);
       } else if (pid === "assurance-twin") {
-        Shim.border(document.getElementById("slTwinRevisionPill"));
-        if (hasDelta) Shim.pulse(document.getElementById("slTwinVerdict"));
         const selRow = document.querySelector("#slTwinPrTable tbody tr.sl-row-selected");
         if (selRow) Shim.bg(selRow);
       } else if (pid === "forecast-learning") {
-        Shim.border(document.getElementById("slForecastCalBadge"));
-        if (hasDelta) Shim.pulse(document.getElementById("slForecastInspector"));
+        if (hasDelta) Shim.pulse(document.getElementById("slDebtOverdue"));
         const selCell = document.querySelector("#slForecastHeatmap .sl-hm-cell.is-selected");
         if (selCell) Shim.bg(selCell);
       } else if (pid === "conversation-assurance") {
-        Shim.border(document.getElementById("slConvTopBadge1"));
+        if (hasDelta) Shim.pulse(document.getElementById("slConvTopBadge1"));
         const firstCase = document.querySelector("#slConvTable tbody tr[data-conv-id]");
         if (firstCase && hasDelta) Shim.bg(firstCase);
       } else if (pid === "context-selection-comparisons") {
@@ -1720,9 +1607,8 @@
       const selectionChanged = restoreLabScopeSelects();
       const hintEl = document.getElementById("slScopeHint");
       if (hintEl) {
-        hintEl.textContent = sub
-          ? `범위 요청: ${humanizeDisplayText(sub)} · 실험실 원장은 범위별 필터 미지원`
-          : "읽기 전용 운영 DB · 운영 리소스 무변경";
+        hintEl.hidden = !sub;
+        hintEl.textContent = sub ? `고른 범위: ${humanizeDisplayText(sub)}. 실험 화면은 범위를 나누지 않고 전체 기록을 보여 줍니다.` : "";
       }
       const changed = signature !== lastSyncedSubFilter;
       lastSyncedSubFilter = signature;
@@ -1766,230 +1652,64 @@
         itemId ? "선택한 항목의 고유 URL을 복사했습니다." : "현재 화면 URL을 복사했습니다.");
     }
 
-    function renderTechList(container, rows) {
-      if (!container) return;
-      const frag = document.createDocumentFragment();
-      const valid = (Array.isArray(rows) ? rows : []).filter((r) => Array.isArray(r) && r[0]);
-      if (valid.length === 0) {
-        const row = document.createElement("div");
-        row.className = "drawer-tech-row";
-        const sp = document.createElement("span");
-        sp.textContent = "기술 항목";
-        const code = document.createElement("code");
-        code.className = "cell-mono";
-        code.textContent = "-";
-        row.append(sp, code);
-        frag.appendChild(row);
-      } else {
-        valid.forEach(([k, v, langHint]) => {
-          const row = document.createElement("div");
-          row.className = "drawer-tech-row";
-          const sp = document.createElement("span");
-          sp.textContent = String(k);
-          const structured = v !== null && typeof v === "object";
-          const src = structured ? JSON.stringify(v, null, 2) : (v == null || v === "" ? "-" : String(v));
-          const block = structured || langHint || src.includes("\n") || /^\s*[\[{]/.test(src)
-            || /^(?:az|kubectl|terraform|psql|bash)\s/.test(src);
-          const code = block ? createLabCodeBlock(src, structured ? "json" : langHint || "", String(k))
-            : document.createElement("code");
-          if (!block) {
-            code.className = "cell-mono";
-            code.textContent = src;
-            if (src && src !== "-") code.setAttribute("data-ut-tip", src);
-          }
-          row.append(sp, code);
-          frag.appendChild(row);
-        });
-      }
-      container.replaceChildren(frag);
-    }
-
-    let labDrawerTrigger = null;
     let labDrawerItemId = null;
 
+    /* Every lab item opens the shared panel, so it reads and closes like the rest of the console.
+       A panel opened from an address (skipUrl) is not a click, so it never takes the place of an open chat. */
     function openUpgradedDrawer(cfg) {
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      const titleEl = document.getElementById("fdaiDrawerTitle");
-      const metaEl = document.getElementById("fdaiDrawerMeta");
-      const bodyEl = document.getElementById("fdaiDrawerBody");
-      const factsEl = document.getElementById("fdaiDrawerFacts");
-      const foot = bd?.querySelector(".drawer-foot");
-      if (!bd) return;
-
-      labDrawerTrigger = cfg.triggerEl || null;
-      labDrawerItemId = cfg.itemId ? String(cfg.itemId).trim() : null;
-      if (labDrawerItemId && !cfg.skipUrl) {
-        Sel.set(labDrawerItemId, { push: false });
+      const parts = window.FdaiParts;
+      if (!parts || !cfg) return false;
+      const itemId = cfg.itemId ? String(cfg.itemId).trim() : "";
+      const panelTitle = document.getElementById("activePanelTitle")?.textContent?.trim() || "실험실";
+      const facts = (Array.isArray(cfg.primaryFacts) ? cfg.primaryFacts : []).filter((r) => Array.isArray(r) && r[0]);
+      const sections = (Array.isArray(cfg.sections) ? cfg.sections : []).filter(Boolean);
+      if (cfg.codePayload && cfg.codePayload.src) {
+        sections.push({
+          title: cfg.codePayload.title || "계산 결과 원문",
+          node: createLabCodeBlock(cfg.codePayload.src, cfg.codePayload.lang || "json", "")
+        });
       }
-
-      const prose = typeof window.fdaiDetailProse === "function" ? window.fdaiDetailProse : (v) => String(v || "");
-      const drawerTitle = prose(cfg.title) || "상세 보기";
-      const summaryText = prose(cfg.summary);
-      const nextStep = prose(cfg.nextStep);
-      const plan = window.fdaiPlanDetailFacts(cfg.primaryFacts, { title: drawerTitle });
-      const techFacts = [...(Array.isArray(cfg.techFacts) ? cfg.techFacts : []), ...plan.tech]
-        .filter((r, i, all) => Array.isArray(r) && r[1] != null && !/^(?:|-)$/.test(String(r[1]).trim())
-          && all.findIndex((x) => String(x[1]) === String(r[1])) === i);
-
-      if (titleEl) titleEl.textContent = drawerTitle;
-      if (metaEl) {
-        const mFrag = document.createDocumentFragment();
-        if (cfg.badge) {
-          mFrag.appendChild(makeBadgeSpan(cfg.tone || "tone-neutral", cfg.badge, true));
-        }
-        if (cfg.meta) {
-          const sp = document.createElement("span");
-          sp.textContent = prose(cfg.meta);
-          mFrag.appendChild(sp);
-        }
-        metaEl.replaceChildren(mFrag);
-      }
-      if (bodyEl) {
-        bodyEl.className = summaryText ? "drawer-summary-card" : "drawer-desc";
-        bodyEl.textContent = summaryText;
-        bodyEl.hidden = !summaryText;
-        // Reading order: what it is, then the facts.
-        if (factsEl && bodyEl.parentNode === factsEl.parentNode) bodyEl.parentNode.insertBefore(bodyEl, factsEl);
-      }
-      if (factsEl) {
-        const frag = document.createDocumentFragment();
-        const primary = plan.facts.filter(([, v]) => v !== summaryText && v !== cfg.meta && v !== cfg.badge);
-        if (primary.length > 0) {
-          const grid = document.createElement("div");
-          grid.className = "drawer-kv-grid";
-          primary.forEach(([k, v]) => {
-            const cell = document.createElement("div");
-            cell.className = v.length >= 26 ? "drawer-kv-cell is-full" : "drawer-kv-cell";
-            const dt = document.createElement("dt");
-            dt.textContent = k;
-            const dd = document.createElement("dd");
-            dd.textContent = v;
-            dd.setAttribute("data-ut-tip", v);
-            cell.append(dt, dd);
-            grid.appendChild(cell);
-          });
-          frag.appendChild(grid);
-        }
-        if (cfg.codePayload && cfg.codePayload.src) {
-          frag.appendChild(
-            createLabCodeBlock(
-              cfg.codePayload.src,
-              cfg.codePayload.lang || "json",
-              cfg.codePayload.title || "검증 페이로드"
-            )
-          );
-        }
-        if (nextStep) {
-          const next = document.createElement("section");
-          next.className = "drawer-next-actions";
-          next.setAttribute("data-drawer-block", "actions");
-          const head = document.createElement("h4");
-          head.className = "drawer-block-title";
-          head.textContent = "지금 할 일";
-          const step = document.createElement("p");
-          step.className = "drawer-desc";
-          step.textContent = nextStep;
-          next.append(head, step);
-          frag.appendChild(next);
-        }
-        if (techFacts.length > 0) {
-          const details = document.createElement("details");
-          details.className = "drawer-tech-details";
-          details.setAttribute("data-drawer-block", "evidence");
-          const sum = document.createElement("summary");
-          const label = document.createElement("span");
-          label.textContent = `추적 참조 ID (${techFacts.length}건)`;
-          const hint = document.createElement("span");
-          hint.className = "drawer-tech-hint";
-          hint.textContent = "펼쳐서 확인";
-          sum.append(label, hint);
-          const list = document.createElement("div");
-          list.className = "drawer-tech-list";
-          renderTechList(list, techFacts);
-          details.append(sum, list);
-          frag.appendChild(details);
-        }
-        factsEl.replaceChildren(frag);
-      }
-
-      if (foot) {
-        let copyBtn = document.getElementById("fdaiDrawerCopyLink");
-        if (!copyBtn) {
-          copyBtn = document.createElement("button");
-          copyBtn.type = "button";
-          copyBtn.id = "fdaiDrawerCopyLink";
-          copyBtn.className = "cs-btn cs-btn-sm";
-          copyBtn.setAttribute("data-action-surface", "copy");
-          copyBtn.textContent = "링크 복사";
-          copyBtn.addEventListener("click", () => {
-            copyItemDeepLink(getActivePanelId(), labDrawerItemId || Sel.get());
-          });
-          foot.prepend(copyBtn);
-        }
-        copyBtn.hidden = !labDrawerItemId;
-
-        let jmp = document.getElementById("fdaiDrawerJump");
-        if (!jmp) {
-          jmp = document.createElement("a");
-          jmp.id = "fdaiDrawerJump";
-          jmp.className = "cs-btn cs-btn-sm cs-btn-accent";
-          jmp.setAttribute("data-action-surface", "navigate");
-          foot.prepend(jmp);
-        }
-        const safeHref = safeNavHref(cfg.href);
-        if (safeHref) {
-          jmp.href = safeHref;
-          jmp.textContent = cfg.hrefLabel || "관련 상세 화면 열기 →";
-          jmp.hidden = false;
-        } else {
-          jmp.hidden = true;
-        }
-      }
-
-      const askBtn = document.getElementById("fdaiDrawerAskChat");
-      if (askBtn) {
-        const panelTitle = document.getElementById("activePanelTitle")?.textContent?.trim() || "실험실";
-        const factSummary = plan.facts.length
-          ? plan.facts.slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(" · ")
-          : "";
-        askBtn.dataset.askPrompt = `[실험실 · ${panelTitle}] '${cfg.title || labDrawerItemId || "선택 항목"}'${cfg.meta ? ` (${cfg.meta})` : ""}${factSummary ? ` [관측 수치: ${factSummary}]` : ""} · ${cfg.summary || ""} 실측 원장 근거와 권장 조치를 분석해 줘. (운영 리소스 무영향 · 샌드박스 읽기 전용)`;
-      }
-
-      bd.hidden = false;
-      enhanceLabCode(bd);
-      installLabButtonTooltips(bd);
-      updateLabChatContext(
-        document.getElementById("activePanelTitle")?.textContent || "실험실",
-        cfg.title || labDrawerItemId || "",
-        cfg.summary || cfg.meta || ""
-      );
-      document.getElementById("fdaiDrawerClose")?.focus();
-    }
-
-    function closeLabDrawerCleanup() {
-      const bd = document.getElementById("fdaiDrawerBackdrop");
-      if (bd) bd.hidden = true;
-      if (labDrawerItemId) {
-        if (typeof window.fdaiMarkDeepLinkInspectorDismissed === "function") {
-          window.fdaiMarkDeepLinkInspectorDismissed(getActivePanelId(), labDrawerItemId);
-        }
+      const refs = (Array.isArray(cfg.techFacts) ? cfg.techFacts : [])
+        .filter((r) => Array.isArray(r) && r[0])
+        .map(([k, v]) => [k, v !== null && typeof v === "object" ? JSON.stringify(v, null, 2) : v]);
+      const href = safeNavHref(cfg.href);
+      const factSummary = facts.filter(([, v]) => v).slice(0, 4).map(([k, v]) => `${k}: ${v}`).join(" · ");
+      const next = cfg.nextStep || cfg.nextLinks ? { text: cfg.nextStep || "", links: cfg.nextLinks || [] } : undefined;
+      labDrawerItemId = itemId || null;
+      const opened = parts.drawer.open({
+        id: itemId,
+        title: cfg.title || "상세 보기",
+        badge: cfg.badge ? { text: cfg.badge, tone: String(cfg.tone || "neutral").replace(/^tone-/, "") } : null,
+        meta: cfg.meta || "",
+        summary: cfg.summary || "",
+        targets: cfg.targets || [],
+        facts,
+        sections,
+        next,
+        refs,
+        jump: href ? { label: cfg.hrefLabel || "관련 상세 화면 열기", href } : null,
+        part: cfg.part || "",
+        context: { source_domain: "labs", source_panel: getActivePanelId(), entity_kind: "metric", raw_reason: cfg.badge || "" },
+        ask: labSay(`[실험실 · ${panelTitle}] '${cfg.title || itemId || "선택 항목"}'${factSummary ? ` [${factSummary}]` : ""} · ${cfg.summary || ""} 이 값이 측정값인지 모형이 계산한 값인지 구분하고, 근거와 할 일을 설명해 줘. (실험 화면 · 운영 영향 없음)`,
+          `[Labs · ${labSay(panelTitle)}] '${labSay(String(cfg.title || itemId || "선택 항목"))}'${factSummary ? ` [${labSay(factSummary)}]` : ""} · ${labSay(cfg.summary || "")} Say whether this value is measured or calculated by a model, and explain the evidence and the next step. (Experiment · no effect on production)`)
+      }, cfg.skipUrl ? null : (cfg.triggerEl || document.activeElement));
+      if (!opened) {
         labDrawerItemId = null;
-        Sel.clear({ clearCompat: false });
+        return false;
       }
-      if (labDrawerTrigger && typeof labDrawerTrigger.focus === "function") {
-        labDrawerTrigger.focus();
-        labDrawerTrigger = null;
-      }
+      const host = document.getElementById("fdaiDrawerFacts");
+      if (host) enhanceLabCode(host);
+      updateLabChatContext(panelTitle, cfg.title || itemId, cfg.summary || cfg.meta || "");
+      return true;
     }
-    document.getElementById("fdaiDrawerClose")?.addEventListener("click", closeLabDrawerCleanup);
-    document.getElementById("fdaiDrawerDismiss")?.addEventListener("click", closeLabDrawerCleanup);
-    document.getElementById("fdaiDrawerAskChat")?.addEventListener("click", () => {
-      labDrawerItemId = null;
-      labDrawerTrigger = null;
-    });
-    document.getElementById("fdaiDrawerBackdrop")?.addEventListener("click", (ev) => {
-      if (ev.target === ev.currentTarget) closeLabDrawerCleanup();
-    });
+
+    // The shell closes the panel and restores the address and the focus.
+    const labDrawerBackdrop = document.getElementById("fdaiDrawerBackdrop");
+    if (labDrawerBackdrop) {
+      new MutationObserver(() => {
+        if (labDrawerBackdrop.hidden) labDrawerItemId = null;
+      }).observe(labDrawerBackdrop, { attributes: true, attributeFilter: ["hidden"] });
+    }
 
     function bindRowKeyActivation(row, handler) {
       row.addEventListener("keydown", (ev) => {

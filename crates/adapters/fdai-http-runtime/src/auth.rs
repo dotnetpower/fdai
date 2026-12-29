@@ -292,7 +292,12 @@ impl OperatorAuthenticator {
                     "FDAI_OPERATOR_API_LOCAL_AZURE_CLI MUST NOT be combined with DEV_MODE or LOCAL_ENTRA",
                 ));
             }
-            let (profile, principal) = local_cli::identity(az_override)?;
+            let role = local_cli::granted_role(
+                non_empty(env_map, "FDAI_OPERATOR_API_LOCAL_AZURE_CLI_ROLE").as_deref(),
+            )?;
+            let (mut profile, mut principal) = local_cli::identity(az_override)?;
+            profile.roles = vec![role.as_str().to_string()];
+            principal.roles = BTreeSet::from([role]);
             // One token for the whole process: a route that builds its own checker must accept the
             // same local session as the main server.
             static LOCAL_SESSION_TOKEN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -1627,6 +1632,18 @@ mod tests {
             assert_eq!(a.mode_label(), "local-azure-cli");
             assert!(a.local_cli_profile_and_token().is_some());
         }
+
+        let role_with = |value: Option<&str>| {
+            let mut env = ok_cli.clone();
+            if let Some(value) = value {
+                env.insert(String::from("FDAI_OPERATOR_API_LOCAL_AZURE_CLI_ROLE"), value.to_string());
+            }
+            OperatorAuthenticator::from_env_map(&env, Some((acct, &tok_json)))
+                .map(|a| a.local_cli_profile_and_token().map(|(p, _)| p.roles.clone()))
+        };
+        assert_eq!(role_with(None), Ok(Some(vec![String::from("contributor")])));
+        assert_eq!(role_with(Some("Owner")), Ok(Some(vec![String::from("owner")])));
+        assert!(role_with(Some("break-glass")).is_err());
     }
 
     #[test]

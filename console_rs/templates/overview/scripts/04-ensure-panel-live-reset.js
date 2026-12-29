@@ -53,7 +53,7 @@
           case "verticals":
             return `/api/v1/overview/verticals?period=${encodeURIComponent(outPeriod)}${subQ}`;
           case "cost-governance":
-            return `/api/v1/overview/cost-governance?surface=${encodeURIComponent(activeCostSurface)}&budget=${encodeURIComponent(activeCostBudget)}${subQ}`;
+            return `/api/v1/overview/cost-governance?surface=${encodeURIComponent(activeCostSurface)}&budget=${encodeURIComponent(activeCostBudget !== "all" ? activeCostBudget : (resState.sub || "all"))}`;
           case "llm-cost":
             return `/api/v1/overview/llm-cost?range=${encodeURIComponent(activeLlmRange)}${subQ}`;
           default:

@@ -90,3 +90,95 @@ async fn a_recorded_intervention_changes_what_the_incident_list_shows() {
     assert_eq!(open["approval_id"], asked["approval_id"], "{queue}");
     assert_eq!(open["submitter_oid"], "person-1", "{queue}");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_question_in_a_freeze_says_so_and_needs_an_administrator() {
+    let graph = TestGraph::create("hil_freeze", &[], &[]).await;
+    let ask = |id: &str, mode: &str, target: &str, more: &str| {
+        format!(
+            "INSERT INTO state_kv (key, value) VALUES ('hil_park:{id}', '{{\"approval_id\": \"{id}\", \
+               \"status\": \"pending\", \"action_type\": \"remediate.tag-add\", \
+               \"action\": {{\"mode\": \"{mode}\", \"target_resource_ref\": \"{target}\"}}{more}}}');"
+        )
+    };
+    graph
+        .run(&format!(
+            "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, \
+               updated_at timestamptz NOT NULL DEFAULT now()); \
+             CREATE TABLE audit_log (seq bigint, correlation_id text, action_kind text, entry jsonb); \
+             CREATE TABLE change_window (window_id text, window_kind text, title text, scope_pattern text, \
+               start_utc timestamptz, end_utc timestamptz, timezone text, \
+               emergency_override_allowed boolean, active boolean); \
+             INSERT INTO change_window VALUES \
+               ('win-1', 'freeze', 'Year end', 's/rg-a/*', now() - interval '1 h', now() + interval '1 h', 'UTC', true, true), \
+               ('win-2', 'freeze', 'Over', '*', now() - interval '3 h', now() - interval '2 h', 'UTC', true, true), \
+               ('win-3', 'freeze', 'Off', '*', now() - interval '1 h', now() + interval '1 h', 'UTC', true, false); \
+             {}{}{}{}{}",
+            ask("real", "enforce", "s/rg-a/vm-1", ""),
+            ask("two", "enforce", "s/rg-a/vm-2", ", \"effective_quorum_required\": \"2\""),
+            ask("practice", "shadow", "s/rg-a/vm-1", ""),
+            ask("elsewhere", "enforce", "s/rg-b/vm-1", ""),
+            ask("passed", "enforce", "s/rg-a/vm-3", ", \"administrator_name\": \"kim\", \
+                \"during_freeze\": [{\"window_id\": \"win-1\"}]")
+        ))
+        .await;
+    let queue = fetch_hil_queue(&graph.db).await;
+    let calendar = crate::repos::change_registration::calendar_with_records(&graph.db).await;
+    let mut needs = Vec::new();
+    for id in ["real", "two", "practice", "elsewhere", "unknown"] {
+        needs.push(needs_an_administrator(&graph.db, id).await);
+    }
+    graph.run("DROP TABLE change_window").await;
+    let unread = fetch_hil_queue(&graph.db).await;
+    graph.remove().await;
+
+    let of = |queue: &Value, id: &str| {
+        let items = queue["items"].as_array().expect("items").clone();
+        items.into_iter().find(|item| item["approval_id"] == id).expect("item")
+    };
+    for (id, count) in [("real", 1), ("two", 1), ("practice", 0), ("elsewhere", 0)] {
+        assert_eq!(of(&queue, id)["freezes"].as_array().map(Vec::len), Some(count), "{id}");
+    }
+    assert_eq!(of(&queue, "real")["freezes"][0]["title"], "Year end");
+    // Of two people, the first one may be another approver. The agents wait for the owner.
+    assert_eq!(needs, [true, false, false, false, false]);
+    assert!(of(&unread, "real")["freezes"].is_null(), "an unread calendar is not an empty one");
+    assert_eq!(calendar["let_through"][0]["window_ids"], json!(["win-1"]), "{calendar}");
+    assert_eq!(calendar["let_through"][0]["by"], "kim");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn the_queue_counts_the_questions_that_still_wait_behind_it() {
+    let graph = TestGraph::create("hil_waiting", &[], &[]).await;
+    graph
+        .run(
+            "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb NOT NULL, \
+               updated_at timestamptz NOT NULL DEFAULT now()); \
+             CREATE TABLE audit_log (seq bigint, correlation_id text, action_kind text, entry jsonb); \
+             INSERT INTO state_kv SELECT 'hil_park:done-' || n, '{\"status\": \"resolved\"}', now() \
+               FROM generate_series(1, 90) n; \
+             INSERT INTO state_kv VALUES ('hil_park:old', \
+               '{\"approval_id\": \"old\", \"status\": \"pending\"}', now() - interval '20 hours')",
+        )
+        .await;
+    let unread = fetch_hil_queue(&graph.db).await;
+    graph
+        .run(
+            "CREATE TABLE agent_state (agent text, key text, value jsonb); \
+             INSERT INTO agent_state VALUES \
+               ('Var', 'ask:1', '{\"rank\": 0, \"request\": {\"mode\": \"enforce\"}}'), \
+               ('Var', 'ask:2', '{\"rank\": 4, \"request\": {\"mode\": \"shadow\"}}'), \
+               ('Var', 'open:3', '{\"mode\": \"enforce\"}'), \
+               ('Thor', 'ask:4', '{}')",
+        )
+        .await;
+    let queue = fetch_hil_queue(&graph.db).await;
+    graph.remove().await;
+
+    assert_eq!(unread["measurement_status"], "measured", "{unread}");
+    assert!(unread["waiting_questions"].is_null(), "an unread count is not zero: {unread}");
+    assert_eq!(queue["waiting_questions"], json!({"total": 2, "real": 1}));
+    assert_eq!(queue["items"][0]["approval_id"], "old", "finished requests hide no open one");
+}

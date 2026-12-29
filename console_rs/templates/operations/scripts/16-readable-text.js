@@ -165,6 +165,9 @@
       if (note.startsWith("Another person must approve too")) {
         return ["이미 승인한 사람이 다시 승인했습니다. 다른 사람의 승인이 더 필요합니다.", "The same person approved twice. Another person must approve too."];
       }
+      if (note.startsWith("A freeze period is active")) {
+        return ["승인이 있었지만 동결 기간이라 소유자의 승인이 더 필요합니다.", "Somebody approved it, but a freeze is active, so an owner must approve too."];
+      }
       const part = note.match(/^(\d+) of (\d+) people approved/);
       if (part) return [`${part[2]}명 중 ${part[1]}명이 승인했습니다. 다른 사람의 승인이 더 필요합니다.`, note];
       return note === "This decision is not known." ? ["기록된 결정을 알 수 없어 다시 결정해야 합니다.", "The recorded decision is not known. Decide again."] : [note, note];
@@ -172,8 +175,9 @@
     /** Why a decision was not stored, as [Korean, English]. */
     function opsDecisionRefused(status, code) {
       if (code === "own_request") return ["본인이 요청한 변경은 직접 승인할 수 없습니다. 다른 승인자에게 부탁하세요.", "You cannot approve a change that you asked for. Ask another approver."];
+      if (code === "freeze_needs_administrator") return ["동결 기간이라 소유자만 승인할 수 있습니다. 소유자에게 부탁하세요.", "A freeze is active, so only an owner can approve this. Ask an owner."];
       if (status === 401) return ["로그인이 끝나 결정을 기록하지 못했습니다. 다시 로그인한 뒤 시도하세요.", "The decision was not recorded, because you are signed out. Sign in and try again."];
-      if (status === 403) return ["승인자 역할이 없어 결정을 기록하지 못했습니다. 승인자나 소유자에게 부탁하세요.", "The decision was not recorded, because you do not have the Approver role. Ask an approver or an owner."];
+      if (status === 403) return ["승인자나 소유자 역할이 없어 결정을 기록하지 못했습니다. 역할을 받거나 다른 승인자에게 부탁하세요.", "The decision was not recorded, because you have neither the Approver nor the Owner role. Get the role or ask another approver."];
       if (status === 409) return ["이 요청에는 이미 다른 결정이 기록되어 있습니다. 화면을 새로 고쳐 확인하세요.", "Another decision is already recorded for this request. Refresh the page to see it."];
       if (status === 429) return ["요청이 많아 결정을 기록하지 못했습니다. 잠시 뒤에 다시 시도하세요.", "The decision was not recorded, because there are too many requests. Try again in a moment."];
       return ["운영 제어 서비스에 연결하지 못해 결정이 기록되지 않았습니다. 서비스를 연결한 뒤 다시 시도하세요.", "The decision was not recorded, because the operator service cannot be reached. Connect it and try again."];
@@ -215,6 +219,196 @@
         reason: reason ? [hit ? hit[1](hit[0]) : reason, reason] : null,
         effect: parts.length ? [parts.map((p) => p[0]).join(" · "), parts.map((p) => p[1]).join(" · ")] : null,
       };
+    }
+
+    /** Names of the other catalog actions. OPS_ACTION_NAMES also decides what a person may ask for, so they stay apart. */
+    const OPS_OTHER_ACTION_NAMES = {
+      "governance.grant-exemption": ["규칙 예외 허용", "Grant an exemption"],
+      "governance.override-ceiling": ["자동 실행 한도 바꾸기", "Change the limit for automatic actions"],
+      "governance.override-promote-action-type": ["조치를 실제 실행으로 바로 전환", "Let an action run for real, as an exception"],
+      "governance.promote-action-type": ["조치를 실제 실행으로 전환", "Let an action run for real"],
+      "governance.promote-effect-model": ["효과 예측 모델 적용", "Start using an effect model"],
+      "governance.promote-typed-selection-read": ["조회 도구 선택 방식 적용", "Start using a way to select read tools"],
+      "governance.reapply-rule-assignment": ["규칙 할당 다시 적용", "Apply a rule assignment again"],
+      "governance.retire-rule": ["판단 기준 바꾸기", "Change a decision rule"],
+      "ops.assignment-role-grant": ["역할 부여", "Grant a role"],
+      "ops.assignment-role-revoke": ["역할 회수", "Remove a role"],
+      "ops.delete-network-rule": ["네트워크 규칙 삭제", "Delete a network rule"],
+      "ops.drain-connection": ["연결 비우기", "Drain connections"],
+      "ops.flush-cache": ["캐시 비우기", "Flush the cache"],
+      "ops.publish-change-summary": ["변경 요약 게시", "Publish a change summary"],
+      "ops.restart-service": ["서비스 다시 시작", "Restart the service"],
+      "ops.restore-alert-configuration": ["알림 설정 복원", "Restore the alert settings"],
+      "ops.rollback-kubernetes-rollout": ["Kubernetes 배포 되돌리기", "Roll back a Kubernetes rollout"],
+      "ops.rotate-cert": ["인증서 교체", "Rotate a certificate"],
+      "ops.set-alert-notification-window": ["알림 시간대 설정", "Set the notification window of an alert"],
+      "ops.switch-t2-proposer-route": ["제안 모델 경로 바꾸기", "Switch the model that proposes changes"],
+      "ops.tune-alert-evaluation": ["알림 기준 조정", "Tune an alert"],
+      "ops.update-alert-routing": ["알림 받는 곳 바꾸기", "Change who gets an alert"],
+      "ops.upsert-network-rule": ["네트워크 규칙 추가·변경", "Add or change a network rule"],
+      "provision.aks-outbound-observer": ["비공개 AKS 관측 커넥터 배포", "Deploy the connector for a private AKS cluster"],
+      "remediate.apply-preflight-toggle": ["사전 점검 설정 적용", "Apply a preflight setting"],
+      "remediate.azure-policy-managed": ["Azure Policy 수정 작업 실행", "Run an Azure Policy remediation"],
+      "remediate.block-ca-named-location": ["위험한 접속 위치 차단", "Block a risky sign-in location"],
+      "remediate.deploy-security-sensor": ["보안 센서 배포", "Deploy a security sensor"],
+      "remediate.emergency-patch-workload": ["긴급 패치 적용", "Apply an emergency patch"],
+      "remediate.enforce-ai-mcp-guardrail": ["AI 도구 사용 제한 적용", "Enforce a guardrail for AI tools"],
+      "remediate.enforce-ca-mfa-policy": ["다단계 인증 요구", "Require multifactor authentication"],
+      "remediate.enforce-edr-hardening-policy": ["단말 보호 설정 강화", "Harden endpoint protection"],
+      "remediate.kubernetes-network-policy": ["Kubernetes 네트워크 정책 적용", "Apply a Kubernetes network policy"],
+      "remediate.remove-orphan-resource": ["쓰지 않는 리소스 삭제", "Delete an unused resource"],
+      "remediate.remove-rogue-app-credential": ["의심스러운 앱 자격 증명 삭제", "Remove a suspicious app credential"],
+      "remediate.revoke-entra-sessions": ["로그인 세션 끊기", "End the sign-in sessions"],
+      "remediate.revoke-oauth-consent": ["앱 권한 동의 회수", "Revoke the consent given to an app"],
+      "remediate.right-size": ["크기 줄이기", "Resize to fit the load"],
+      "remediate.set-retention-policy": ["보존 기간 설정", "Set a retention period"],
+      "remediate.subscription-tag-add": ["구독에 태그 추가", "Add a tag to the subscription"],
+      "tool.block-cicd-deployment-and-rotate-token": ["배포 차단 후 토큰 교체", "Block a deployment and rotate its token"],
+      "tool.file-irp-followup": ["침해 대응 후속 작업 등록", "File a follow-up for the incident response"],
+      "tool.file-security-followup": ["보안 후속 작업 등록", "File a security follow-up"],
+      "tool.generate-pdf": ["PDF 만들기", "Create a PDF"],
+      "tool.mde-isolate-machine": ["컴퓨터 네트워크 격리", "Isolate a machine"],
+      "tool.open-fix-pr": ["수정 PR 열기", "Open a pull request with a fix"],
+      "tool.open-incident-ticket": ["장애 티켓 열기", "Open an incident ticket"],
+      "tool.purview-dlp-alert": ["정보 유출 알림 보내기", "Send a data loss alert"],
+      "tool.request-release": ["릴리스 요청", "Request a release"],
+      "tool.revoke-developer-deploy-token": ["개발자 배포 토큰 회수", "Revoke a deployment token"],
+      "tool.run-chaos-experiment": ["장애 주입 실험 실행", "Run a chaos experiment"],
+      "tool.run-investigation": ["원인 조사 실행", "Run an investigation"],
+      "tool.run-python-on-vm": ["가상 머신에서 스크립트 실행", "Run a script on a virtual machine"],
+      "tool.sync-siem-incident": ["보안 관제 장애 동기화", "Synchronize a SIEM incident"],
+    };
+
+    /** The way back that an action promises. The audit log says it with the same words (EV_ROLLBACK_WAYS). */
+    const OPS_ROLLBACK_WAYS = {
+      scripted: ["정해진 절차로 되돌리기", "Undo by a prepared procedure"],
+      pr_revert: ["변경 요청(PR) 되돌리기", "Revert the pull request"],
+      snapshot_restore: ["저장해 둔 상태로 복원", "Restore a snapshot"],
+      pitr: ["지정한 시점으로 복원", "Restore to a point in time"],
+      state_forward_only: ["되돌릴 수 없음, 새 변경으로만 고침", "Cannot be undone, only fixed by a new change"],
+    };
+    /** How an approved change is undone, as [Korean, English], or null when nothing was recorded. */
+    function opsRollbackText(raw) {
+      const ref = String(raw || "").trim();
+      if (!ref) return null;
+      return OPS_ROLLBACK_WAYS[ref.toLowerCase()] || (/^(?:rollback:|sha256:)/i.test(ref)
+        ? ["되돌릴 기준이 저장되어 있음", "A state to return to is stored"]
+        : [`기록된 방법: ${ref}`, `Recorded way: ${ref}`]);
+    }
+
+    /** What an approval does. Only `practice` is sure to change nothing. */
+    const OPS_APPROVAL_KINDS = {
+      real: { tone: "sre", label: ["실제 변경", "Real change"], say: ["승인하면 실제 리소스가 바뀝니다. 그 전에는 그대로입니다.", "An approval changes the real resource. Nothing changes before that."] },
+      drill: { tone: "sre", label: ["복구 훈련", "Drill"], say: ["승인하면 리소스 하나를 실제로 바꿨다가 원래대로 되돌립니다.", "An approval changes one real resource and restores it afterwards."] },
+      asked: { tone: "sre", label: ["사람이 요청", "Asked by a person"], say: ["사람이 요청한 조치입니다. 실제 실행이 허용된 조치라면 승인한 뒤 리소스가 바뀝니다.", "A person asked for this. If this action may run for real, an approval changes the resource."] },
+      rule: { tone: "human", label: ["판단 기준", "Decision rule"], say: ["승인하면 FDAI가 판단하는 기준이 바뀝니다. 리소스는 바로 바뀌지 않습니다.", "An approval changes how FDAI decides. It does not change a resource by itself."] },
+      manual: { tone: "human", label: ["직접 적용", "Applied by a person"], say: ["승인하면 적용할 준비가 끝납니다. 실제 적용은 사람이 합니다.", "An approval prepares the change. A person applies it."] },
+      unknown: { tone: "sre", label: ["방식 기록 없음", "Mode not recorded"], say: ["실제로 바뀌는지 기록되지 않았습니다. 바뀔 수 있다고 보고 결정하세요.", "The record does not say whether this changes anything. Decide as if it does."] },
+      practice: { tone: "neutral", label: ["연습", "Practice"], say: ["연습 질문입니다. 승인해도 리소스는 바뀌지 않고, 답은 FDAI가 배우는 데 쓰입니다.", "This is a practice question. An approval changes no resource; FDAI learns from the answer."] },
+    };
+    function opsApprovalKind(raw) {
+      const ctx = (raw && raw.approval_context) || {};
+      const mode = String((raw && raw.mode) || "").toLowerCase();
+      if (raw && raw.action_type === "governance.retire-rule") return "rule";
+      if (ctx.execution_authority === false) return "manual";
+      // The Core takes the mode of such a request from the action catalog, not from this record.
+      if (ctx.origin === "incident-action-launchpad") return "asked";
+      if (mode === "enforce") return /^A drill:/.test(String(ctx.summary || "")) ? "drill" : "real";
+      return mode === "shadow" ? "practice" : "unknown";
+    }
+
+    /** What the Core wrote about a request besides the change and its cost, as [Korean, English] pairs. */
+    function opsApprovalNotes(context) {
+      let rest = ` ${String((context && context.summary) || "").replace(/\s+/g, " ").trim()}`;
+      const said = [];
+      const take = (form, ko) => {
+        const m = rest.match(form);
+        if (!m) return;
+        rest = rest.replace(m[0], " ");
+        if (ko) said.push([ko(m), m[0].trim()]);
+      };
+      const none = (v) => (v === "nothing" ? "없음" : v);
+      // The kind of the request says these already.
+      take(/ Shadow mode:[^.]*\./);
+      take(/ A drill: [^.]*\./);
+      take(/ Changes one resource after your approval\./);
+      // The change and its cost have a place of their own.
+      take(/ Changes .+? from .+? to .+?\.(?= |$)/);
+      take(/ Costs about \d+ USD (?:more|less) each month at list price\./);
+      take(/ The monthly cost stays the same\./);
+      take(/ The change of the cost is not known\./);
+      take(/ Activates what the agents learned from closed cases\. It applies in shadow mode only: a person still approves each change of a real resource\./,
+        () => "FDAI가 지난 처리에서 배운 기준을 적용합니다. 연습에만 쓰이고, 실제 리소스 변경은 계속 사람이 승인합니다.");
+      take(/ Activates what the agents learned from settled forecasts: [^.]*\./, () => "결과가 확인된 예측에서 배운 기준을 적용합니다. 이런 예측에서 시작한 변경은 모두 사람이 결정합니다.");
+      take(/ Activates what the agents learned from closed cases\./, () => "FDAI가 지난 처리에서 배운 기준을 적용합니다.");
+      take(/ Runs (.+?) once\. Nothing can undo what a task did\./, (m) => `${m[1]} 작업을 한 번 실행합니다. 작업이 한 일은 되돌릴 수 없습니다.`);
+      take(/ Changes ([^.]+)\./, (m) => `바뀌는 항목: ${m[1]}`);
+      take(/ The dry run shows: (.+?) from (.+?) to (.+?)\.(?= |$)/, (m) => `미리 실행해 본 결과: ${m[1]} ${none(m[2])} → ${none(m[3])}`);
+      take(/ Nobody has seen the undo of this kind of change work yet\. Your approval accepts that, and this run is the test\./,
+        () => "이런 변경을 되돌려 본 적이 아직 없습니다. 승인하면 이번 실행이 첫 시험이 됩니다.");
+      take(/ FDAI asks again, because the resource or what depends on it changed after the last approval\./,
+        () => "지난 승인 뒤에 리소스나 연결된 리소스가 바뀌어 다시 묻습니다.");
+      take(/ FDAI asks again, because a freeze period began after the last approval\./, () => "지난 승인 뒤에 동결 기간이 시작되어 다시 묻습니다.");
+      take(/ FDAI asks again, because the last approval came before this dry run\./, () => "지난 승인은 이번 사전 실행보다 먼저 한 것이라 다시 묻습니다.");
+      take(/ In the measurements, this came before the problem: (.+?)\. That is a hint and no proof\./, (m) => `문제가 생기기 전에 측정값에서 먼저 보인 일: ${m[1]}. 단서일 뿐 증거는 아닙니다.`);
+      take(/ FDAI fixed this on (.+?), and it came back\./, (m) => `${m[1]}에 고쳤지만 다시 생긴 문제입니다.`);
+      take(/ FDAI fixed this (\d+) times, the last time on (.+?), and it came back\./, (m) => `${m[1]}번 고쳤지만 다시 생긴 문제입니다. 마지막으로 고친 때는 ${m[2]}입니다.`);
+      take(/ With this rule, (\d+) of (\d+) earlier verdicts need no person in shadow mode and (\d+) are not proposed\./,
+        (m) => `지난 판단 ${m[2]}건에 적용해 보면 ${m[1]}건은 연습에서 사람의 확인이 필요 없고 ${m[3]}건은 제안하지 않습니다.`);
+      take(/ Another open question proposes the opposite\. Your approval withdraws that one\./, () => "반대로 제안하는 다른 질문이 열려 있습니다. 이 요청을 승인하면 그 질문은 사라집니다.");
+      take(/ Nobody can undo this change, so (\d+) different people must approve\./, (m) => `되돌릴 수 없는 변경이라 서로 다른 ${m[1]}명이 승인해야 합니다.`);
+      // A sentence that is not known here is shown as it was written, never dropped.
+      const left = rest.replace(/\s+/g, " ").trim();
+      if (left) said.push([left, left]);
+      return said;
+    }
+
+    /** When a running change stops, as [Korean, English], or null when nothing was recorded. */
+    function opsStopText(raw) {
+      const text = String((raw && typeof raw === "object" ? raw.summary : raw) || "").trim();
+      if (!text) return null;
+      const clauses = (s) => s
+        .replace(/a high or critical anomaly on the resource/g, "리소스에 심각한 이상이 생김")
+        .replace(/a serious anomaly on a dependent resource/g, "연결된 리소스에 심각한 이상이 생김")
+        .replace(/a serious anomaly on the resource/g, "리소스에 심각한 이상이 생김")
+        .replace(/(\d+) provider errors in a row/g, "Azure 오류가 $1번 이어짐")
+        .replace(/no result after (\d+) seconds/g, "$1초 안에 결과가 없음")
+        .replace(/\. Nothing measures: /g, ". 측정하지 않는 조건: ")
+        .replace(/\b(error_rate_above|latency_p\w*|slo_burn\w*)\b/g, (code) => (code.startsWith("err") ? "오류율" : code.startsWith("lat") ? "응답 지연" : "서비스 목표 소진 속도"));
+      const plain = (s) => s.replace(/\b(error_rate_above|latency_p\w*|slo_burn\w*)\b/g, (code) => (code.startsWith("err") ? "error rate" : code.startsWith("lat") ? "response time" : "service level burn rate"));
+      const known = {
+        "stops when health or service levels get worse": ["상태나 서비스 수준이 나빠지면 멈춤", "Stops when health or service levels get worse"],
+        provider_api_error_streak: ["Azure 오류가 이어지면 멈춤", "Stops after repeated Azure errors"],
+        dependent_resource_degraded: ["연결된 리소스가 나빠지면 멈춤", "Stops when a connected resource gets worse"],
+        "observer pod fails readinessprobe or gateway rejects enrollment": ["관측기가 준비되지 않거나 게이트웨이가 등록을 거절하면 멈춤", "Stops when the observer is not ready or the gateway rejects it"],
+      }[text.toLowerCase()];
+      if (known) return known;
+      const back = text.match(/^FDAI stops and restores the resource after: (.+)$/);
+      if (back) return [`멈추고 원래대로 되돌림: ${clauses(back[1])}`, `Stops and restores the resource after: ${plain(back[1])}`];
+      const tell = text.match(/^FDAI stops and tells people after: (.+)\. It cannot restore the resource$/);
+      if (tell) return [`멈추고 사람에게 알림(되돌리지 못함): ${clauses(tell[1])}`, `Stops and tells people, without restoring, after: ${plain(tell[1])}`];
+      return [text, text];
+    }
+
+    /** How far a change reaches, as [Korean, English], or null when nobody measured it. */
+    function opsImpactText(raw) {
+      if (!raw || typeof raw !== "object") return null;
+      const text = String(raw.summary || "").trim();
+      const m = text.match(/^It affects (\d+) of at most (.+?) resources\. (.+)$/);
+      if (m) {
+        const deps = m[3].match(/^(more than )?(\d+) resources depend on it$/);
+        const ko = deps ? `이 리소스를 쓰는 리소스 ${deps[2]}개${deps[1] ? " 이상" : ""}` : "이 리소스를 쓰는 다른 리소스 없음";
+        return [`리소스 ${m[1]}개 · ${ko}`, `${m[1]} ${m[1] === "1" ? "resource" : "resources"} · ${m[3]}`];
+      }
+      if (/^One resource$/i.test(text)) return ["리소스 1개", "One resource"];
+      if (raw.cluster) {
+        const more = raw.supporting_resource_count;
+        return Number.isFinite(more) ? [`클러스터 1개와 추가 리소스 ${more}개`, `1 cluster and ${more} more resources`] : ["클러스터 1개", "1 cluster"];
+      }
+      if (raw.scope === "resource") return raw.count == null ? ["리소스 단위 (개수 기록 없음)", "Single resources (count not recorded)"] : [`리소스 ${raw.count}개`, `${raw.count} ${Number(raw.count) === 1 ? "resource" : "resources"}`];
+      if (raw.scope === "resource_group") return ["리소스 그룹 전체", "The whole resource group"];
+      if (raw.scope === "subscription") return ["구독 전체", "The whole subscription"];
+      return text && !/^Not known yet$/i.test(text) ? [text, text] : null;
     }
     // </fdai-ops-readable-text>
 

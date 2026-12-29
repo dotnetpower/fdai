@@ -252,17 +252,20 @@ pub fn has_env_authenticator_configured() -> bool {
 pub struct MutationActor {
     pub id: String,
     pub name: Option<String>,
+    /// Whether the person has the Owner role, which some approvals need.
+    pub owner: bool,
 }
 
 impl MutationActor {
     fn unnamed(id: impl Into<String>) -> Self {
-        Self { id: id.into(), name: None }
+        Self { id: id.into(), name: None, owner: false }
     }
 }
 
 impl From<fdai_http_runtime::VerifiedOperatorIdentity> for MutationActor {
     fn from(verified: fdai_http_runtime::VerifiedOperatorIdentity) -> Self {
-        Self { id: verified.principal.subject_id, name: verified.username }
+        let owner = verified.principal.roles.contains(&fdai_http_runtime::OperatorRole::Owner);
+        Self { id: verified.principal.subject_id, name: verified.username, owner }
     }
 }
 
@@ -375,7 +378,8 @@ async fn verify_mutation_actor_with_token(
 
     if let Some(local_cli_actor) = try_verify_loopback_local_cli_dev_session(headers) {
         let name = local_cli_actor.strip_prefix("local-azure-cli:").map(String::from);
-        return Ok(MutationActor { id: local_cli_actor, name });
+        // This session also passes where only an owner may act.
+        return Ok(MutationActor { id: local_cli_actor, name, owner: true });
     }
 
     if explicit_auth_hdr.is_none() && has_non_loopback_browser_origin(headers) {

@@ -383,18 +383,18 @@
       }
       const focusSelectors = {
         live: ".live-row, .live-line",
-        gpu: ".ops-gpu-node.is-selected, .ops-gpu-node",
+        gpu: "#gpuBody tr",
         incidents: "#incListBody .fp-row.is-active, #incListBody .fp-row",
-        "hil-queue": ".wb-item.is-active, .wb-item",
-        "code-security": "tr.row-active, #csTableBody tr",
+        "hil-queue": "#hilListBody tr",
+        "code-security": "#csTableBody tr",
         "vulnerability-risk": "tr.row-active, #vrTableBody tr",
         "configuration-baselines": "tr.row-active, #blTableBody tr",
         "alert-quality": "#aqFindingsTableBody tr",
         "detection-readiness": "#detMatrixBody tr",
-        "workflow-apps": ".kanban-card",
-        processes: ".ops-dag-node.is-active, .ops-dag-node",
-        "scheduler-runs": ".ops-slot-pill.is-active, .ops-slot-pill",
-        "background-tasks": "#bgTaskTableBody tr",
+        "workflow-apps": "#wfBody tr, #wfBoard .wf-card",
+        processes: "#procBody tr",
+        "scheduler-runs": "#schedBody tr",
+        "background-tasks": "#bgBody tr",
         "change-requests": "#chgReqListBody [data-chg-id]",
         "change-calendar": "#chgCalWindowsBody [data-window-id]",
       };
@@ -734,6 +734,8 @@
     function hActor(raw) {
       const s = String(raw || "").trim();
       if (!s) return "FDAI 시스템";
+      const account = window.fdaiV1Humanize?.account?.(s);
+      if (account) return account;
       const low = s.toLowerCase();
       if (low === "system:control-loop" || low === "control-loop" || low === "fdai.core.control_loop") return "제어 루프 자동 요청";
       if (PANTHEON_ACTOR_KO[low]) return PANTHEON_ACTOR_KO[low];
@@ -1338,7 +1340,7 @@
       if (["audit", "trace", "rca", "browser-evidence", "conversation-search", "reports"].includes(panelId)) {
         return `/evidence/${panelId}${q}`;
       }
-      if (["ontology", "rules", "scope", "architecture", "blast-radius", "promotion-gates", "change-policies", "knowledge", "workflow-builder", "github", "gitlab", "azure-devops"].includes(panelId)) {
+      if (["ontology", "rules", "scope", "architecture", "blast-radius", "promotion-gates", "change-policies", "knowledge", "workflow-builder", "repositories"].includes(panelId)) {
         return `/governance/${panelId}${q}`;
       }
       if (["agents", "pantheon", "agent-activity"].includes(panelId)) {

@@ -110,7 +110,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "agent-activity", path: "/agents/agent-activity", group: "agents", label: "Agent activity log", label_ko: "에이전트 작업 이력", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F03.1"] },
     PanelSpec { id: "skills", path: "/agents/skills", group: "agents", label: "Agent tools (Skills)", label_ko: "에이전트 도구(스킬)", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F07.1"] },
     PanelSpec { id: "capabilities", path: "/agents/capabilities", group: "agents", label: "Supported capabilities", label_ko: "지원 기능 목록", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F07.1"] },
-    // 4. Governance & Knowledge (거버넌스 · 지식 — 14 panels)
+    // 4. Governance & Knowledge (거버넌스 · 지식 — 12 panels)
     PanelSpec { id: "rules", path: "/governance/rules", group: "governance", label: "Operating rules", label_ko: "운영 규칙", locked: false, workloads: &[], loops: &["anomaly-analyzer"], addons: &[], features: &["F04.1"] },
     PanelSpec { id: "trust-routing", path: "/governance/trust-routing", group: "governance", label: "Auto & AI routing ratio", label_ko: "자동 · AI 처리 비율", locked: false, workloads: &[], loops: &[], addons: &[], features: &["F05.1"] },
     PanelSpec { id: "ontology", path: "/governance/ontology", group: "governance", label: "Ontology", label_ko: "온톨로지", locked: false, workloads: &[], loops: &["inventory-reconciliation"], addons: &[], features: &["F02.2"] },
@@ -122,9 +122,7 @@ const PANELS: &[PanelSpec] = &[
     PanelSpec { id: "workflow-builder", path: "/governance/workflow-builder", group: "governance", label: "Automation builder", label_ko: "자동화 편집기", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.2"] },
     PanelSpec { id: "automation-blueprints", path: "/governance/automation-blueprints", group: "governance", label: "Automation blueprints", label_ko: "자동화 템플릿", locked: false, workloads: &["isolated-executor"], loops: &["remediation-execution"], addons: &[], features: &["F07.2"] },
     PanelSpec { id: "knowledge", path: "/governance/knowledge", group: "governance", label: "Knowledge management", label_ko: "지식 관리", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
-    PanelSpec { id: "github", path: "/governance/github", group: "governance", label: "GitHub integration", label_ko: "GitHub 연동", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
-    PanelSpec { id: "gitlab", path: "/governance/gitlab", group: "governance", label: "GitLab integration", label_ko: "GitLab 연동", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
-    PanelSpec { id: "azure-devops", path: "/governance/azure-devops", group: "governance", label: "Azure DevOps integration", label_ko: "Azure DevOps 연동", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
+    PanelSpec { id: "repositories", path: "/governance/repositories", group: "governance", label: "Code repositories", label_ko: "코드 저장소", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
     PanelSpec { id: "documents", path: "/governance/documents", group: "governance", label: "Operating documents", label_ko: "운영 문서", locked: false, workloads: &["document-ingestion-api", "document-processing-worker"], loops: &["document-ingestion"], addons: &[], features: &["F11.1"] },
     // 5. Evidence (감사 · 이력 — 6 panels)
     PanelSpec { id: "audit", path: "/evidence/audit", group: "evidence", label: "Audit log", label_ko: "감사 로그", locked: true, workloads: &[], loops: &["saga-audit"], addons: &[], features: &["F10.1"] },
@@ -1018,6 +1016,10 @@ mod tests {
             }
         }
 
+        let unlisted = shell_js
+            .lines()
+            .find(|line| line.contains("const UNLISTED_PANELS"))
+            .unwrap_or("");
         let mut seen_paths = BTreeSet::new();
         for panel in PANELS {
             let expected_path = expected_console_v1_canonical_path(panel.group, panel.id);
@@ -1031,6 +1033,12 @@ mod tests {
                 "duplicate canonical path '{}'",
                 panel.path
             );
+            // A panel the shell names as unlisted has no menu entry, so no label to compare.
+            if !shell_labels.contains_key(panel.id)
+                && unlisted.contains(&format!("[\"{}\", ", panel.id))
+            {
+                continue;
+            }
             let expected_ko = shell_labels
                 .get(panel.id)
                 .unwrap_or_else(|| panic!("missing panel '{}' in fdai-console-shell.js", panel.id));
@@ -1047,7 +1055,7 @@ mod tests {
         let st = ReleaseHubState::open_ephemeral();
         let catalog = stencil_catalog_payload(&st);
         let panels = catalog["panels"].as_array().expect("panels array");
-        assert_eq!(panels.len(), 74);
+        assert_eq!(panels.len(), 72);
         let presets = catalog["presets"].as_array().expect("presets array");
         let counts: Vec<(&str, usize)> = presets
             .iter()
@@ -1071,7 +1079,7 @@ mod tests {
             vec![
                 ("lite-observe-alert", 26),
                 ("standard-sre", 51),
-                ("full-enterprise", 68),
+                ("full-enterprise", 66),
                 ("role-sre-agent", 29),
                 ("role-change-management", 24),
                 ("role-security-watch", 23),

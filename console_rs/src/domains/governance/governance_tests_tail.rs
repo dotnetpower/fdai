@@ -814,22 +814,19 @@ fn governance_wave8_ui_invariants_hold() -> Result<(), String> {
         "W8-073 violation: min-height: 28px missing in governance/style.css"
     );
     assert!(
-        all_panels.contains("data-fdai-nav-row=\"1\"")
-            && all_scripts.contains("\"data-fdai-nav-row\": \"1\""),
-        "W8-074 violation: data-fdai-nav-row missing in governance tables"
+        all_scripts.contains("\"aria-haspopup\": \"dialog\"") && all_scripts.contains("drawer().open("),
+        "W8-074 violation: the action rows must be buttons that open the shared drawer"
     );
     assert!(
         all_scripts.contains("fdai-copy-chip"),
         "W8-077 violation: .fdai-copy-chip missing in governance views"
     );
     assert!(
-        all_panels.contains("data-fdai-reltime") && all_scripts.contains("data-fdai-reltime"),
+        all_scripts.contains("data-fdai-reltime"),
         "W8-077 violation: data-fdai-reltime missing in governance views"
     );
     assert!(
-        all_panels.contains("fdai-empty-elegant")
-            && all_scripts.contains("fdai-empty-elegant")
-            && all_scripts.contains("fdaiAnnounce"),
+        all_scripts.contains("fdai-empty-elegant") && all_scripts.contains("fdaiAnnounce"),
         "W8-078 violation: .fdai-empty-elegant or fdaiAnnounce missing"
     );
     assert!(
@@ -895,4 +892,17 @@ fn governance_msrc_eval_status_never_leaks_raw_failed() -> Result<(), String> {
     );
 
     Ok(())
+}
+
+#[test]
+fn concept_relations_keep_both_ends_in_every_field_spelling() {
+    let mut payload = json!({"nodes": [{"name": "Resource"}], "edges": [
+        {"from": "Finding", "to": "Resource"},
+        {"from_type": "Rule", "to_type": "Finding"},
+        {"source": "Incident", "target": "Resource", "from": "ignored"}
+    ]});
+    normalize_ontology_graph_payload(&mut payload);
+    let ends: Vec<_> = payload["edges"].as_array().into_iter().flatten().map(|e| json!([e["source"], e["target"]])).collect();
+    assert_eq!(json!(ends), json!([["Finding", "Resource"], ["Rule", "Finding"], ["Incident", "Resource"]]));
+    assert_eq!(payload["nodes"][0]["id"], "Resource");
 }

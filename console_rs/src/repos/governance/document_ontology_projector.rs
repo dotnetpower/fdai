@@ -790,7 +790,7 @@ pub async fn delete_operational_document(
         ));
     }
     let _guard = operational_docs_write_lock().lock().await;
-    let mut docs = load_operational_documents_map(db).await;
+    let mut docs = stored_documents_to_change(db).await?;
     if docs.remove(doc_id).is_none() {
         return Err((
             404,
@@ -833,7 +833,10 @@ pub async fn reconcile_all_operational_documents_projections(db: &DbHandle) -> V
             "reconciled_at": now_iso,
         });
     }
-    let docs = load_operational_documents_map(db).await;
+    // Without the stored documents every projection would look like an orphan and be deleted.
+    let Ok(docs) = stored_documents_to_change(db).await else {
+        return json!({ "reconciled": false, "reason": "documents_unreadable", "reconciled_at": now_iso });
+    };
     let mut reconciled_active = 0_usize;
     let mut reconciled_inactive = 0_usize;
     let mut failed_count = 0_usize;

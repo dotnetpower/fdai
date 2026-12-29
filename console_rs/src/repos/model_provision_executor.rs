@@ -1006,6 +1006,7 @@ pub async fn start_governed_provision_job(
                 "approved_by": current.approved_by,
                 "subscription_id": subscription_id,
                 "account_id": account.id,
+                "target_arm_id": account.id,
                 "deployment": spec,
             });
             let kind = ("model-deployment-change", EXECUTOR_IDENTITY);

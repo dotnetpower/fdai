@@ -48,6 +48,7 @@ pub use part1_diagnostic_http_client::{
     has_distinct_t2_publishers, is_valid_iana_timezone, mask_webhook_url, panel_ids, router,
 };
 mod part2_merge_models_catalog_and_ver;
+pub(crate) use part2_merge_models_catalog_and_ver::contains_secret_pattern;
 #[allow(unused_imports)]
 use part2_merge_models_catalog_and_ver::{
     api_settings_models_arm_catalog, api_settings_models_deployment_create,
@@ -56,7 +57,7 @@ use part2_merge_models_catalog_and_ver::{
     api_settings_models_provision_plan, api_settings_models_t1_probe_get,
     api_settings_models_t1_probe_patch, api_settings_models_t1_probe_run, api_settings_runtime_get,
     api_settings_runtime_patch, api_settings_telemetry_governance_get,
-    build_azure_iam_groups_payload, contains_secret_pattern, merge_models_catalog_and_verifiers,
+    build_azure_iam_groups_payload, merge_models_catalog_and_verifiers,
     render_azure_iam_tfvars_preview, ArmCatalogQuery, ModelDeploymentCreateRequest,
     ModelDeploymentDeleteRequest, ModelProvisionApplyRequest, ModelProvisionCancelRequest,
     ModelProvisionPlanRequest, RuntimePatchRequest, T1ProbeConfigPatchRequest, T1ProbeRunRequest,
@@ -73,7 +74,7 @@ use part3_settings_iam_azure_groups_ge::{
     api_settings_iam_azure_groups_patch, api_settings_iam_decision,
     api_settings_iam_request_create, api_settings_iam_user_assign, api_settings_integrations_get,
     api_settings_integrations_patch, api_settings_integrations_test, normalize_assignable_role,
-    normalize_pantheon_agent, probe_service_healthz, AzureIamGroupsPatchRequest,
+    normalize_pantheon_agent, optional_reason, probe_service_healthz, AzureIamGroupsPatchRequest,
     IamAccessRequestCreate, IamAssignmentUpsertRequest, IamDecisionRequest, IamUserAssignRequest,
     IntegrationTestRequest, IntegrationsPatchRequest, ASSIGNABLE_IAM_ROLES, PANTHEON_AGENT_NAMES,
 };
@@ -84,7 +85,7 @@ use part3b_iam_lifecycle::{
     enrich_iam_self_and_session_principals, generate_iam_request_id, highest_iam_role,
     is_iam_record_revoked, is_placeholder_dev_principal,
     parse_signed_in_azure_principal_from_claims_and_account, validate_authoritative_decision,
-    validate_revoke_reason, validate_user_revocation, IamAssignmentRevokeRequest,
+    validate_user_revocation, IamAssignmentRevokeRequest,
     IamUserRevokeRequest, ResolvedDecisionSubjects,
 };
 pub(crate) use part3b_iam_lifecycle::resolve_cached_local_azure_principal;

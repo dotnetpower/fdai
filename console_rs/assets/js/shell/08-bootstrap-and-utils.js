@@ -96,7 +96,7 @@
     return false;
   };
 
-  // Keep controls that lead to a panel this edition turned off out of reach. Links rendered later by
+  // Keep controls that lead to a panel this edition turned off, or to an unlisted one, out of reach. Links rendered later by
   // live hydration are covered by the observer. A link that carries information of its own (KPI card,
   // table row) keeps its content and only stops being a link; a link inside a sentence becomes plain text, so
   // the sentence keeps its words, also while a streamed answer still fades in; a plain action is hidden.
@@ -156,8 +156,8 @@
       const pid = el.getAttribute("data-tab") || el.getAttribute("data-panel") || el.getAttribute("data-target-panel");
       if (pid && !isStencilPanelEnabled(pid)) el.hidden = true;
     });
-    wireEditionAvailability();
   }
+  wireEditionAvailability();
   const initialPanel = panelFromLocation();
   if (initialPanel && isStencilPanelEnabled(initialPanel) && document.querySelector(`.panel-view[data-panel-id="${initialPanel}"]`)) {
     navigatePanel(initialPanel, true);
@@ -674,7 +674,7 @@
         if (!b.closest("form")) b.setAttribute("type", "button");
       });
       scope.querySelectorAll("select:not([aria-label])").forEach((s) => {
-        s.setAttribute("aria-label", s.getAttribute("name") || "선택");
+        if (!s.labels?.length) s.setAttribute("aria-label", s.getAttribute("name") || "선택");
       });
       scope.querySelectorAll("svg:not([aria-hidden]):not([aria-label]):not([role])").forEach((svg) => {
         svg.setAttribute("aria-hidden", "true");
@@ -693,7 +693,7 @@
         img.setAttribute("decoding", "async");
         if (!img.hasAttribute("loading")) img.setAttribute("loading", "lazy");
       });
-      scope.querySelectorAll("button:not([aria-label]):not([aria-labelledby])").forEach((b) => {
+      scope.querySelectorAll("button:not([aria-label]):not([aria-labelledby]):not(.fp-more)").forEach((b) => {
         if (!(b.textContent || "").trim()) {
           b.setAttribute("aria-label", b.getAttribute("title") || b.getAttribute("data-tip") || "작업 버튼");
         }

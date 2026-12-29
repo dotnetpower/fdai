@@ -107,6 +107,9 @@
     "되돌릴 방법": "Way to undo",
     "되돌릴 방법 확인": "Checked the way to undo",
     "사람에게 승인 요청": "Asked a person for approval",
+    "권장 조치로 안내": "Left as a recommended action",
+    "리소스가 삭제됨": "The resource was deleted",
+    "문제를 고칠 방법을 권장 조치로 남겼습니다. 리소스는 바꾸지 않았습니다.": "The way to fix the problem was left as a recommended action. No resource was changed.",
     "조치 취소": "Action canceled",
     "이유가 사라져 조치 취소": "Canceled, no longer needed",
     "사례 종료": "Case closed",
@@ -1410,14 +1413,14 @@
     "상위 API 또는 DB 연결을 확인할 수 없습니다": "Unable to verify upstream API or DB connection",
     "응답 지연으로 요청을 안전하게 중단했습니다. 예제나 0으로 대체하지 않고 미측정 상태로 유지합니다.":
       "Request aborted safely due to latency; kept as not measured without substituting samples or 0.",
-    "Live 응답 지연": "Live Response Delayed",
-    "Live 연결 오류": "Live Connection Error",
+    "연결 오류": "Connection error",
     "시간 초과": "Timed Out",
     "연결 끊김": "Disconnected",
     "운영 서비스": "Operator Service",
     "실시간 운영 원장과 직접 연동되었습니다. 미수집 필드는 0이나 예제 값으로 대체하지 않습니다.":
       "Connected directly to the live operations ledger. Uncollected fields are never substituted with 0 or sample values.",
-    "Live 부분 실측": "Live Partial",
+    "일부만 연결됨": "Partly connected",
+    "응답 없음": "No response",
     "부분 실측": "Partial Live",
     "연결된 실측 수집기가 없거나 오프라인 상태입니다": "No live collector connected or collector offline",
     "네트워크 또는 실시간 스트림 연결 끊김 · 자동 재연결 대기":

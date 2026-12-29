@@ -101,9 +101,62 @@ pub(super) fn setting_lines(properties: &Value) -> Vec<String> {
     out
 }
 
+/// The values of the asked settings, wherever they stand in the resource. A setting is asked by its name
+/// or by the end of its path (`networkAcls.defaultAction`). One that is not there is left out.
+pub(super) fn asked_settings(properties: &Value, asked: &[String]) -> Vec<String> {
+    fn walk<'a>(value: &'a Value, path: &[String], out: &mut Option<&'a Value>) {
+        let Some(map) = value.as_object() else { return };
+        for (key, inner) in map.iter().filter(|(key, _)| !skipped(key)) {
+            if out.is_some() {
+                return;
+            }
+            if key.eq_ignore_ascii_case(&path[0]) {
+                let found = path[1..].iter().try_fold(inner, |at, part| {
+                    at.as_object()?.iter().find(|(k, _)| k.eq_ignore_ascii_case(part) && !skipped(k)).map(|(_, v)| v)
+                });
+                if let Some(found) = found.filter(|v| !v.is_null()) {
+                    *out = Some(found);
+                    return;
+                }
+            }
+            walk(inner, path, out);
+        }
+    }
+    asked
+        .iter()
+        .filter_map(|name| {
+            let path: Vec<String> = name.trim_start_matches("properties.").split('.').map(String::from).collect();
+            let mut found = None;
+            walk(properties, &path, &mut found);
+            let value = found?;
+            if path.last().is_some_and(|last| last.eq_ignore_ascii_case("defaultSecurityRules")) {
+                // They are the same six rules in every group and would crowd out the rules that people made.
+                return Some(format!("{name}=the defaults of Azure (inbound only from the virtual network and the load balancer, all else denied)"));
+            }
+            let value = if blank(value) { String::from("none") } else { inline(value) };
+            let shown: String = value.chars().take(1_500).collect();
+            let cut = if shown.len() < value.len() { " ... (cut, more entries exist)" } else { "" };
+            Some(format!("{name}={shown}{cut}"))
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_asked_setting_is_found_by_its_name_and_never_a_secret() {
+        let vault = json!({"name": "kv-a", "properties": {"properties": {
+            "publicNetworkAccess": "Disabled", "networkAcls": {"defaultAction": "Deny", "ipRules": []},
+            "adminPassword": "x", "enabled": false}}});
+        let ask = |names: &[&str]| asked_settings(&vault, &names.iter().map(ToString::to_string).collect::<Vec<_>>());
+        assert_eq!(
+            ask(&["properties.publicnetworkaccess", "networkAcls.defaultAction", "ipRules", "enabled"]),
+            ["properties.publicnetworkaccess=Disabled", "networkAcls.defaultAction=Deny", "ipRules=none", "enabled=false"]
+        );
+        assert!(ask(&["adminPassword", "minimumTlsVersion", "networkAcls.bypass"]).is_empty());
+    }
 
     #[test]
     fn settings_keep_rules_and_drop_secrets() {

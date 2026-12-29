@@ -1,4 +1,6 @@
     /* ── 9b. Ontology 5-View Engine (Instance, Knowledge, Lineage, Schema, Semantic) */
+    function isGovChangeRecord(node) { return /^(arm\.resourcechange\.|inventory\.delta$)/i.test(String(node?.resource_type || "")); }
+
     function getOntologyInspectorAside() {
       const byId = document.getElementById("ontoDetailInspector");
       if (byId) return byId;
@@ -162,7 +164,7 @@
       const subFromId = (rawIdStr.match(/^(scope-[^/]+)|\/subscriptions\/([^/]+)/i) || [])[1] || (rawIdStr.match(/\/subscriptions\/([^/]+)/i) || [])[1] || "";
       const rg = String(nodeObj.resource_group || rgFromId || "");
       const sub = String(nodeObj.subscription || subFromId || "");
-      const loc = String(nodeObj.location || "global");
+      const loc = String(nodeObj.location || "");
       const rev = nodeObj.revision ?? 1;
       const isCenter = Boolean(opts && opts.isCenter);
       const exploreNow = opts?.exploreData || window.__ontoExploreLatest || null;
@@ -173,7 +175,9 @@
 
       const setF = (sel, v) => { const el = inspScope.querySelector(sel); if (el) el.textContent = String(v); };
       setGovInspectorTitle(inspScope, nm);
-      setGovInspectorSummary(inspScope, govOntoSummaryKo({
+      // A change is a fact of the past: it has no current state and does not go out of date.
+      const isChange = isGovChangeRecord(nodeObj);
+      setGovInspectorSummary(inspScope, isChange ? "연결된 리소스에 있었던 변경의 기록입니다." : govOntoSummaryKo({
         state: govStateKo(recNow?.operational?.value || nodeObj.operational_state) || govStateKo(recNow?.provisioning?.value || nodeObj.provisioning_state || nodeObj.status),
         incoming: zoneNow ? zoneNow.incoming.length : null,
         outgoing: zoneNow ? zoneNow.outgoing.length : null,
@@ -188,8 +192,8 @@
       setKey("ontoInspStatusKey", "위치");
       setKey("ontoInspLineageKey", "리소스 그룹");
       setF("[data-ginsp-type]", rtKo);
-      setF("[data-ginsp-status]", loc);
-      setF("[data-ginsp-lineage]", /^(?:scope-|[0-9a-f]{8}-)/i.test(rg) || !rg ? "-" : rg);
+      setF("[data-ginsp-status]", loc === "global" ? "지역 구분 없음" : (loc || "기록 없음"));
+      setF("[data-ginsp-lineage]", /^(?:scope-|[0-9a-f]{8}-)/i.test(rg) || !rg ? "기록 없음" : rg);
       const tabsCard = inspScope.querySelector(".onto-insp-tabs-card");
       if (tabsCard) tabsCard.style.display = "";
       inspScope.querySelector("#ontoInstTechDetails")?.remove();
@@ -199,18 +203,18 @@
       ], "ontoInstTechDetails");
       const tlTitle = document.getElementById("ontoInstTimelineTitle");
       if (tlTitle && (nodeObj.updated_at || nodeObj.last_seen)) {
-        tlTitle.textContent = `시간별 상태 · 감사 타임라인 (기준 시각: ${hTimestamp(nodeObj.updated_at || nodeObj.last_seen)})`;
+        tlTitle.textContent = `최근 기록 (기준 시각: ${hTimestamp(nodeObj.updated_at || nodeObj.last_seen)})`;
       }
       renderOntologyInspectorTabs(nodeObj, opts?.exploreData || window.__ontoExploreLatest || null, isCenter);
 
-      // Add/update "이 리소스를 중심으로 관계 탐색" button when selecting a side neighbor node
+      // Add/update "이 리소스를 가운데에 놓고 보기" button when selecting a side neighbor node
       const drillCard = inspScope.querySelector('a[href*="/governance/architecture"]')?.closest(".insp-card");
       if (drillCard) {
         let pivotBtn = drillCard.querySelector("#ontoPivotCenterBtn");
         if (!isCenter && nodeObj.id) {
           if (!pivotBtn) {
             pivotBtn = mkEl("button", { type: "button", className: "insp-action-item", id: "ontoPivotCenterBtn" });
-            pivotBtn.appendChild(mkEl("span", null, "이 리소스를 중심으로 관계 탐색"));
+            pivotBtn.appendChild(mkEl("span", null, "이 리소스를 가운데에 놓고 보기"));
             pivotBtn.appendChild(mkEl("span", null, "→"));
             drillCard.insertBefore(pivotBtn, drillCard.children[1] || null);
           }
@@ -317,6 +321,7 @@
         const opVal = rec?.operational?.value || nodeObj?.operational_state || null;
         const avVal = rec?.availability?.value || nodeObj?.availability_state || null;
         const prVal = rec?.provisioning?.value || nodeObj?.provisioning_state || nodeObj?.status || null;
+        const isChange = isGovChangeRecord(nodeObj);
         const stateTone = (v) => {
           if (!v) return "neutral";
           const low = String(v).toLowerCase();
@@ -325,12 +330,13 @@
           if (low === "unknown") return "neutral";
           return "live";
         };
-        [["실행 상태", opVal], ["가용성", avVal], ["배포 상태", prVal]].forEach(([label, val]) => {
+        (isChange ? [] : [["실행 상태", opVal], ["가용성", avVal], ["배포 상태", prVal]]).forEach(([label, val]) => {
           const word = govStateKo(val);
           if (word) stBody.appendChild(mkRow(label, word, stateTone(val)));
         });
         if (rec) {
-          stBody.appendChild(mkRow("마지막 확인", `${govAgoKo(rec.freshness_seconds) || "미측정"}${rec.stale ? " · 오래된 값" : ""}`, rec.stale ? "sre" : "live"));
+          const old = rec.stale && !isChange;
+          stBody.appendChild(mkRow(isChange ? "기록한 때" : "마지막 확인", `${govAgoKo(rec.freshness_seconds) || "미측정"}${old ? " · 오래된 값" : ""}`, isChange ? null : old ? "sre" : "live"));
           stBody.appendChild(mkRow("수집한 곳", hActor(rec.source_identity || "fdai.pantheon.huginn")));
         }
         if (keyProps.length) {
@@ -364,7 +370,7 @@
           stBody.appendChild(nbSec);
         }
         if (!keyProps.length && !isSameRoot) {
-          stBody.appendChild(mkEl("p", { className: "cell-muted", style: "font-size:12px;margin:4px 0 0" }, isEn ? "Click 'Explore from this resource' to load full properties, rules, and actions." : "이웃 리소스의 전체 속성·규칙·액션을 보려면 '이 리소스를 중심으로 관계 탐색'을 클릭하세요."));
+          stBody.appendChild(mkEl("p", { className: "cell-muted", style: "font-size:12px;margin:4px 0 0" }, isEn ? "Click 'Explore from this resource' to load full properties, rules, and actions." : "속성, 규칙, 조치를 모두 보려면 '이 리소스를 가운데에 놓고 보기'를 누르세요."));
         }
       }
 
@@ -601,8 +607,8 @@
       if (bcEl) {
         clearEl(bcEl);
         const hist = Array.isArray(window.__ontoCenterHist) ? window.__ontoCenterHist : [];
-        if (centerItem && centerItem.id) {
-          bcEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-weight:600" }, "탐색 경로:"));
+        if (centerItem && centerItem.id && hist.length) {
+          bcEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-weight:600" }, "지나온 리소스:"));
           hist.forEach((h, hIdx) => {
             const b = mkEl("button", { type: "button", className: "gov-chip-btn", "data-no-float-open": "1" }, String(h.name || shortRefName(h.id)));
             b.addEventListener("click", (ev) => {
@@ -617,13 +623,6 @@
             bcEl.appendChild(mkEl("span", { className: "cell-muted" }, "→"));
           });
           bcEl.appendChild(mkEl("strong", { style: "color:var(--cs-text)" }, String(centerItem.display_name || centerItem.name || shortRefName(centerItem.id))));
-          const openInspBtn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-action-surface": "sidebar", style: "margin-left:auto;padding:2px 8px;min-height:24px;font-size:12px" }, "선택 노드 상세 보기");
-          openInspBtn.addEventListener("click", (ev) => {
-            ev.stopPropagation();
-            const aside = getOntologyInspectorAside();
-            if (aside && typeof window.fdaiOpenInlineInspector === "function") window.fdaiOpenInlineInspector(aside, openInspBtn);
-          });
-          bcEl.appendChild(openInspBtn);
           bcEl.hidden = false;
         } else {
           bcEl.hidden = true;
@@ -640,7 +639,7 @@
           rels.forEach((r) => relCounts.set(r, (relCounts.get(r) || 0) + 1));
         });
         if (relCounts.size > 0) {
-          relChipsEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-weight:600" }, "관계 유형:"));
+          relChipsEl.appendChild(mkEl("span", { className: "cell-muted", style: "font-weight:600" }, "관계:"));
           const makeRelChip = (key, label, cnt) => {
             const active = relFilter === key;
             const b = mkEl("button", {
@@ -690,7 +689,7 @@
               title: isEn
                 ? "Core workload and network resource types are shown first. Click View All to include ancillary and RBAC resources."
                 : "핵심 워크로드·네트워크 리소스 유형을 우선 표시합니다. 전체 보기를 누르면 부속·권한 리소스까지 모두 표시됩니다."
-            }, isEn ? "Core types first" : "핵심 유형 우선"));
+            }, isEn ? "Core types first" : "중요한 유형부터"));
           } else if (total > ONTO_3ZONE_DEFAULT_LIMIT && shown >= total && typeof onExpand === "function") {
             const btn = mkEl("button", { type: "button", className: "cs-btn cs-btn-sm", "data-no-float-open": "1", style: "padding:1px 7px;min-height:22px;font-size:12px" }, `${ONTO_3ZONE_DEFAULT_LIMIT}건으로 접기`);
             btn.addEventListener("click", (ev) => { ev.stopPropagation(); onExpand(true); });
@@ -698,7 +697,7 @@
           }
           return wrap;
         };
-        head.appendChild(makeZoneHeader("유입 리소스", inSlice.length, filteredIn.length, (collapse) => {
+        head.appendChild(makeZoneHeader("들어오는 연결", inSlice.length, filteredIn.length, (collapse) => {
           renderOntology3ZoneSvg(centerItem, cleanIn, cleanOut, totalNodes, totalLinks, {
             inLimit: collapse ? ONTO_3ZONE_DEFAULT_LIMIT : filteredIn.length,
             outLimit,
@@ -706,9 +705,9 @@
             truncated: isTruncated
           });
         }));
-        const centerFullLabel = centerItem ? `중심 리소스 · ${shortRefName(centerItem.name || centerItem.id)}` : "중심 리소스 (데이터 없음)";
+        const centerFullLabel = centerItem ? `가운데 리소스 · ${labelForItem(centerItem)}` : "가운데 리소스 없음";
         head.appendChild(mkEl("span", { className: "is-center", title: centerFullLabel }, centerFullLabel));
-        head.appendChild(makeZoneHeader("연결 · 유출 리소스", outSlice.length, filteredOut.length, (collapse) => {
+        head.appendChild(makeZoneHeader("나가는 연결", outSlice.length, filteredOut.length, (collapse) => {
           renderOntology3ZoneSvg(centerItem, cleanIn, cleanOut, totalNodes, totalLinks, {
             inLimit,
             outLimit: collapse ? ONTO_3ZONE_DEFAULT_LIMIT : filteredOut.length,
@@ -750,7 +749,10 @@
       }
 
       if (!centerItem) {
-        svg.appendChild(mkSvgEl("text", { x: "580", y: "190", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, "수집된 온톨로지 인스턴스가 없습니다."));
+        svg.appendChild(mkSvgEl("text", { x: "580", y: "190", "text-anchor": "middle", "font-size": "13", fill: "var(--cs-text-soft)" }, "아직 읽은 리소스가 없습니다."));
+        const noneSum = document.getElementById("ontoInstCoverageSummary");
+        if (noneSum) noneSum.textContent = "표시할 연결이 없습니다";
+        setBadgeEl(document.getElementById("ontoInstCoverageBadge"), "neutral", "0건", true);
         return;
       }
 
@@ -770,14 +772,15 @@
       const cName = String(centerItem.display_name || centerItem.name || shortRefName(centerItem.id));
       const cType = String(centerItem.resource_type || centerItem.object_type || "Resource");
       const cTypeKo = hResourceType(cType);
-      const cLoc = String(centerItem.location || "global");
+      const cLoc = String(centerItem.location || "");
       const backCenterBtn = document.getElementById("ontoInstBackCenter");
       const resetRootBtn = document.getElementById("ontoInstResetRoot");
       if (backCenterBtn) {
         const hist = Array.isArray(window.__ontoCenterHist) ? window.__ontoCenterHist : [];
         if (hist.length > 0) {
           const prev = hist[hist.length - 1];
-          backCenterBtn.textContent = `← 이전 중심 (${prev.name || prev.id})`;
+          backCenterBtn.textContent = "← 이전 리소스";
+          backCenterBtn.setAttribute("data-ut-tip", String(prev.name || shortRefName(prev.id)));
           backCenterBtn.hidden = false;
         } else {
           backCenterBtn.hidden = true;
@@ -899,10 +902,13 @@
         const rt = String(it.resource_type || it.object_type || "Resource");
         const nm = hDisplayName(it.display_name || it.name || shortRefName(it.id), rt);
         const rtKo = it.resource_type_ko || hResourceType(rt);
-        const loc = String(it.location || "global");
+        const loc = String(it.location || "");
+        // A change record has no place, only a time.
+        const when = it.object_type === "Change" && it.updated_at ? hTimestamp(it.updated_at) : "";
+        const typeLine = when ? `${rtKo} · ${when}` : (loc && loc !== "global" ? `${rtKo} · ${loc}` : rtKo);
         const linkKo = it.link_type ? hLinkType(it.link_type) : "";
         const relSummary = isCenter
-          ? `유입 ${inSlice.length}건 · 유출 ${outSlice.length}건${it.resource_group ? ` · ${it.resource_group}` : ""}`
+          ? `들어오는 연결 ${inSlice.length}건 · 나가는 연결 ${outSlice.length}건${it.resource_group ? ` · ${it.resource_group}` : ""}`
           : `${roleLabel} · ${linkKo || "연결 관계"} ↔ ${cName}`;
         const rid = String(it.id || nm);
         const cardAttrs = {
@@ -911,8 +917,8 @@
           role: "button",
           "aria-label": `${nm} · ${rtKo}`,
           "data-ut-tip": isCenter
-            ? `${nm} · ${rtKo} (${loc}) · 클릭해 상세 인스펙터 열기`
-            : `${nm} · ${rtKo} (${loc}) · 클릭해 이 리소스 중심 관계 탐색`,
+            ? `${nm} · ${typeLine} · 누르면 상세 정보를 엽니다`
+            : `${nm} · ${typeLine} · 누르면 이 리소스를 가운데에 놓고 상세 정보를 엽니다`,
           style: "cursor:pointer",
           "data-resource-id": rid,
           "data-res-id": rid,
@@ -925,7 +931,7 @@
         };
         if (!isCenter) cardAttrs["data-no-float-open"] = "1";
         const g = mkSvgEl("g", cardAttrs);
-        g.appendChild(mkSvgEl("title", null, `${nm} · ${rtKo} (${loc})`));
+        g.appendChild(mkSvgEl("title", null, `${nm} · ${typeLine}`));
         g.appendChild(mkSvgEl("rect", { class: "node-hit-area", x: String(x), y: String(y), width: String(w), height: String(h), rx: "6", fill: "transparent", "pointer-events": "all" }));
         g.appendChild(mkSvgEl("rect", { class: "onto-card-bg", x: String(x), y: String(y), width: String(w), height: String(h), rx: "6", fill: "var(--cs-card)", stroke: isCenter ? "var(--sig-live)" : "var(--cs-hairline)", "stroke-width": isCenter ? "1.8" : "1" }));
         const expData = o.exploreData || window.__ontoExploreLatest || null;
@@ -945,7 +951,7 @@
         const txtGrp = mkSvgEl("g", { "clip-path": `url(#${clipId})` });
         const titleFs = isCenter ? 14 : 12.5;
         txtGrp.appendChild(mkSvgEl("text", { x: String(txtX), y: String(y + (isCenter ? 32 : 31)), "font-size": String(titleFs), "font-weight": "700", fill: "var(--cs-text)" }, fitSvgText(nm, titleFs, maxTxtW, true, true)));
-        txtGrp.appendChild(mkSvgEl("text", { x: String(txtX), y: String(y + (isCenter ? 53 : 53)), "font-size": "12", fill: "var(--cs-text-soft)" }, fitSvgText(`${rtKo} · ${loc}`, 12, maxTxtW, false, false)));
+        txtGrp.appendChild(mkSvgEl("text", { x: String(txtX), y: String(y + (isCenter ? 53 : 53)), "font-size": "12", fill: "var(--cs-text-soft)" }, fitSvgText(typeLine, 12, maxTxtW, false, false)));
         if (isCenter && it.resource_group) {
           const rgPrefix = isGovEnglishLocale() ? "RG: " : "리소스 그룹: ";
           txtGrp.appendChild(mkSvgEl("text", { x: String(txtX), y: String(y + 73), "font-size": "12", fill: "var(--cs-text-soft)" }, fitSvgText(`${rgPrefix}${it.resource_group}`, 12, maxTxtW, false, false)));
@@ -972,7 +978,7 @@
               : (/(stopped|deallocat|warn|pending|updating)/.test(stLow) ? "var(--sig-human-text)" : "var(--sig-live-text)"));
           const stateChipDisp = centerIsEn ? stateChipVal : ({ succeeded: "정상", running: "실행 중", active: "활성", healthy: "정상", ready: "준비됨", stopped: "중지됨", deallocated: "할당 해제", failed: "실패", degraded: "성능 저하", updating: "갱신 중" }[stLow] || stateChipVal);
           chips.push({
-            label: stateChipDisp ? `${stateChipPrefix}${stateChipDisp}` : (centerIsEn ? "State: Not Exposed" : "상태: 미제공"),
+            label: stateChipDisp ? `${stateChipPrefix}${stateChipDisp}` : (centerIsEn ? "State: no record" : "상태: 기록 없음"),
             color: stateChipColor,
             tab: "state"
           });
@@ -986,7 +992,7 @@
               tab: "governance"
             });
           } else {
-            chips.push({ label: centerIsEn ? "Rules: Pending Eval" : "규칙: 평가 대기", color: "var(--cs-text-soft)", tab: "governance" });
+            chips.push({ label: centerIsEn ? "Rules: not checked" : "규칙: 점검 기록 없음", color: "var(--cs-text-soft)", tab: "governance" });
           }
           const kp0 = expMatchesCenter && Array.isArray(expData?.key_properties) ? expData.key_properties[0] : null;
           if (kp0) {
@@ -999,7 +1005,7 @@
           }
           const actCnt = expMatchesCenter && Array.isArray(expData?.applicable_actions) ? expData.applicable_actions.length : 0;
           if (actCnt > 0) {
-            chips.push({ label: centerIsEn ? `${actCnt} Actions (Observe)` : `허용 조치 ${actCnt}종 · 관찰 전용`, color: "var(--cs-text-soft)", tab: "actions" });
+            chips.push({ label: centerIsEn ? `${actCnt} possible action(s)` : `할 수 있는 조치 ${actCnt}개`, color: "var(--cs-text-soft)", tab: "actions" });
           }
           const chipW = Math.floor((w - 36) / 2);
           chips.slice(0, 4).forEach((ch, cIdx) => {
@@ -1077,44 +1083,49 @@
       };
 
       if (inSlice.length > 0) {
-        inSlice.forEach((it, idx) => drawResourceCard(it, leftX, inStartY + idx * rowStep, leftW, sideH, "유입 리소스", false));
+        inSlice.forEach((it, idx) => drawResourceCard(it, leftX, inStartY + idx * rowStep, leftW, sideH, "들어오는 연결", false));
       } else {
-        drawEmptyZoneCard(leftX, centerMidY, leftW, "◀ 연결된 유입 리소스 없음", "직접 유입 관계가 관측되지 않음");
+        drawEmptyZoneCard(leftX, centerMidY, leftW, "들어오는 연결 없음", "이 리소스에 연결된 다른 리소스가 없습니다");
       }
 
       // Single crisp standalone center resource card with 5-perspective 3-tier summary
-      drawResourceCard(centerItem, centerX, centerY, centerW, centerH, "중심 리소스", true);
+      drawResourceCard(centerItem, centerX, centerY, centerW, centerH, "가운데 리소스", true);
 
       if (outSlice.length > 0) {
-        outSlice.forEach((it, idx) => drawResourceCard(it, rightX, outStartY + idx * rowStep, rightW, sideH, "연결 리소스", false));
+        outSlice.forEach((it, idx) => drawResourceCard(it, rightX, outStartY + idx * rowStep, rightW, sideH, "나가는 연결", false));
       } else {
-        drawEmptyZoneCard(rightX, centerMidY, rightW, "연결된 유출 리소스 없음 ▶", "직접 유출 관계가 관측되지 않음");
+        drawEmptyZoneCard(rightX, centerMidY, rightW, "나가는 연결 없음", "이 리소스가 연결한 다른 리소스가 없습니다");
       }
 
       const covSum = document.getElementById("ontoInstCoverageSummary");
+      const effNodes = liveOntologyTotalRes != null ? liveOntologyTotalRes : (totalNodes != null ? totalNodes : liveOntologyItems.length);
+      const effLinks = liveOntologyLinkCnt != null ? liveOntologyLinkCnt : totalLinks;
       if (covSum) {
         clearEl(covSum);
-        covSum.appendChild(mkEl("strong", null, "표시 커버리지"));
-        const effNodes = liveOntologyTotalRes != null ? liveOntologyTotalRes : (totalNodes != null ? totalNodes : liveOntologyItems.length);
-        const effLinks = liveOntologyLinkCnt != null ? liveOntologyLinkCnt : totalLinks;
+        covSum.appendChild(mkEl("strong", null, "표시한 연결"));
         const totalRel = cleanIn.length + cleanOut.length;
         const shownRel = inSlice.length + outSlice.length;
         const relLabel = shownRel < totalRel
-          ? `중심 1 + 직접 연결 ${totalRel}건 중 ${shownRel}건 표시${isTruncated ? " (API 상한 150건)" : ""}`
-          : `중심 1 + 직접 연결 ${totalRel}건 전체 표시${isTruncated ? " (API 상한 150건)" : ""}`;
-        covSum.appendChild(document.createTextNode(` · 전체 ${Number(effNodes).toLocaleString("ko-KR")}건 / 관계 ${effLinks != null ? Number(effLinks).toLocaleString("ko-KR") : "-"}건 · ${relLabel}`));
+          ? `${totalRel}건 중 ${shownRel}건`
+          : `${totalRel}건 모두`;
+        covSum.appendChild(document.createTextNode(` · ${relLabel}`));
       }
-      setBadgeEl(document.getElementById("ontoInstCoverageBadge"), "live", "운영 데이터 검증됨", true);
+      setBadgeEl(document.getElementById("ontoInstCoverageBadge"), isTruncated ? "sre" : "live", isTruncated ? "일부만 읽음" : "빠짐없이 읽음", true);
       const covDet = document.getElementById("ontoInstCoverageDetail");
       if (covDet) {
-        covDet.textContent = `중심 리소스: ${cName} (${cTypeKo} · ${cLoc}) · 유입 ${cleanIn.length}건 · 유출 ${cleanOut.length}건 · 개별 리소스를 클릭해 중심을 이동하거나 상단 '전체 보기'로 모든 관계를 펼치세요.`;
+        covDet.textContent = [
+          `${cName} (${cTypeKo}${cLoc && cLoc !== "global" ? ` · ${cLoc}` : ""})에 들어오는 연결 ${cleanIn.length}건, 나가는 연결 ${cleanOut.length}건입니다.`,
+          isTruncated ? "연결이 많아 중요한 유형부터 150건까지만 읽었습니다." : "",
+          `전체 기록은 ${effNodes != null ? Number(effNodes).toLocaleString("ko-KR") : "-"}건, 관계는 ${effLinks != null ? Number(effLinks).toLocaleString("ko-KR") : "-"}건입니다.`,
+          "리소스를 누르면 그 리소스가 가운데로 옵니다."
+        ].filter(Boolean).join(" ");
       }
 
       liveOntologySelectedNodeId = String(centerItem.id || cName);
       window.fdaiEnforceSvgEdgeBehindNode?.(svg);
       updateOntologyInspectorForNode(centerItem, {
-        roleLabel: "중심 리소스",
-        relSummary: `유입 ${cleanIn.length}건 · 유출 ${cleanOut.length}건${centerItem.resource_group ? ` · ${centerItem.resource_group}` : ""}`,
+        roleLabel: "가운데 리소스",
+        relSummary: `들어오는 연결 ${cleanIn.length}건 · 나가는 연결 ${cleanOut.length}건${centerItem.resource_group ? ` · ${centerItem.resource_group}` : ""}`,
         isCenter: true
       });
     }

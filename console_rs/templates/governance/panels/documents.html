@@ -1,56 +1,55 @@
-<section class="panel-view" data-panel-id="documents" data-hub-root="knowledge" data-panel-title="운영 문서" data-panel-summary="Notion·Loop 블록 편집 · GitHub식 버전관리 · PDF/PPTX/DOCX 추출 및 계통 추적 · 문서 증류 온톨로지 · Pearl Rung 1–3 인과 추론" hidden>
-  <div class="stat-strip" aria-label="운영 문서 핵심 요약">
-    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 보관 문서" data-drawer-meta="운영 문서 · 안전 검사 완료" data-drawer-badge="미측정" data-drawer-tone="neutral" data-drawer-facts="상태|미측정" data-drawer-body="안전 검사를 통과한 운영 문서와 런북을 버전 이력과 함께 보관하고 검색 색인에 반영합니다." data-drawer-href="/governance/knowledge" data-drawer-href-label="지식 관리 현황 보기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">보관 문서</span><span class="stat-pill-v">미측정</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 문서 단락" data-drawer-meta="운영 문서 · 출처 위치 보존" data-drawer-badge="미측정" data-drawer-tone="neutral" data-drawer-facts="상태|미측정" data-drawer-body="보관 문서에서 페이지 번호와 섹션 구조를 유지한 채 검색 단락을 추출해 답변 검증에 활용합니다." data-drawer-href="/governance/knowledge" data-drawer-href-label="통합 지식 검색 보기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">문서 단락</span><span class="stat-pill-v">미측정</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 연결 관계" data-drawer-meta="운영 문서 · 문서 기반 관계 정리" data-drawer-badge="검증 전용" data-drawer-tone="human" data-drawer-facts="연결 관계|미측정;분석 대상|활성 운영 문서의 장애·조치·원인 관계;권한 경계|의미·인과 검증 전용 (실행 권한 없음);연계 화면|운영 온톨로지 그래프" data-drawer-body="활성 운영 문서에서 추출된 운영 개념과 원인·조치 연결 수입니다. 참고용이며 실행 권한을 부여하지 않습니다." data-drawer-href="/governance/ontology" data-drawer-href-label="온톨로지 그래프 보기"><span class="cs-dot" style="background:var(--sig-human)"></span><span class="stat-pill-k">연결 관계</span><span class="stat-pill-v">미측정</span></button>
-    <button type="button" class="stat-pill" data-drawer-title="운영 문서 · 격리된 파일" data-drawer-meta="운영 문서 · 업로드 보안 검사" data-drawer-badge="미측정" data-drawer-tone="neutral" data-drawer-facts="상태|미측정" data-drawer-body="업로드되는 모든 운영 문서는 악성코드 검사를 통과한 뒤에만 보관 및 색인되며, 위험 파일은 자동 격리됩니다." data-drawer-href="/governance/rules" data-drawer-href-label="보안 운영 규칙 보기"><span class="cs-dot" style="background:var(--sig-live)"></span><span class="stat-pill-k">격리된 파일</span><span class="stat-pill-v">미측정</span></button>
-  </div>
-
-  <section class="gov-doc-3pane" id="govDocWorkbench" aria-label="운영 문서 3단 라이브러리, 블록 스튜디오 및 온톨로지 인과 추론">
-    <!-- Left: Collections, Status Filters & Drag-and-Drop File Upload -->
-    <aside class="gov-rail" aria-label="문서 컬렉션 및 업로드">
-      <div class="gov-rail-group">
-        <button type="button" class="cs-btn cs-btn-accent" id="govDocNewBtn" data-action-surface="modal" data-action-risk="write" style="width:100%;justify-content:center">+ 새 운영 문서 작성</button>
-      </div>
-      <div class="gov-rail-group">
-        <div class="gov-rail-title">문서 분류</div>
-        <button type="button" class="gov-rail-btn is-active" data-doc-col="all"><span>전체 문서</span><span class="gov-rail-count">-</span></button>
-        <button type="button" class="gov-rail-btn" data-doc-col="sre-runbooks"><span>SRE 운영 런북</span><span class="gov-rail-count">-</span></button>
-        <button type="button" class="gov-rail-btn" data-doc-col="arch-guides"><span>아키텍처 기준서</span><span class="gov-rail-count">-</span></button>
-        <button type="button" class="gov-rail-btn" data-doc-col="handover"><span>인수인계 문서</span><span class="gov-rail-count">-</span></button>
-      </div>
-      <div class="gov-rail-group">
-        <div class="gov-rail-title">출처 · 활성 상태</div>
-        <button type="button" class="gov-rail-btn is-active" data-doc-status-filter="all"><span>전체 상태</span></button>
-        <button type="button" class="gov-rail-btn" data-doc-status-filter="user"><span>사용자 운영 문서</span></button>
-        <button type="button" class="gov-rail-btn" data-doc-status-filter="active"><span>활성 문서만</span></button>
-        <button type="button" class="gov-rail-btn" data-doc-status-filter="inactive"><span>비활성 문서</span></button>
-      </div>
-      <div class="gov-doc-upload-box" id="govDocUploadDropzone" aria-label="PDF, PPTX, DOCX, Markdown 파일 업로드 영역">
-        <div class="gov-rail-title" style="margin:0">파일 업로드 · 계통 추적</div>
-        <p class="cell-muted" style="font-size:12px;margin:0;line-height:1.45">PDF · PPTX · DOCX · MD 파일을 올리면 내용을 자동 추출하고 기존 동일 문서 계통을 탐지합니다.</p>
-        <label class="gov-form-field" style="margin:0">
-          <span>업로드 대상 컬렉션</span>
-          <select class="cs-select" id="govDocUploadCol" aria-label="업로드 컬렉션" style="height:32px;min-height:32px;font-size:12.5px">
-            <option value="sre-runbooks">SRE 운영 런북</option>
-            <option value="arch-guides">아키텍처 기준서</option>
-            <option value="handover">인수인계 문서</option>
-          </select>
-        </label>
-        <input type="file" id="govDocUploadInput" accept=".pdf,.pptx,.docx,.md,.markdown,.txt" aria-label="업로드할 운영 문서 파일 선택" hidden>
-        <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadBtn" data-action-surface="modal" data-action-risk="write" style="width:100%;justify-content:center">파일 선택 또는 드래그</button>
-        <div id="govDocUploadStatus" class="cell-muted" style="font-size:12px" aria-live="polite"></div>
-      </div>
-    </aside>
-
-    <!-- Center: Document Library List OR Notion/Loop Block Editor OR Upload Lineage Confirm -->
-    <div class="gov-center-card">
-      <!-- Upload Lineage Confirmation Panel (shown after analyze-upload) -->
+<section class="panel-view" data-parts data-panel-id="documents" data-hub-root="knowledge" data-panel-title="운영 문서" data-panel-summary="운영 규칙과 대응 절차 문서를 찾고, 새로 쓰거나 파일로 올립니다" hidden>
+  <div class="fp-stack" id="govDocWorkbench">
+    <div id="govDocFigures" class="fp-figures" role="group" aria-label="운영 문서 요약"></div>
+    <div id="govDocListPane" class="fp-stack">
+      <section class="fp-card" aria-label="운영 문서 목록">
+        <div class="fp-card-head"><h3>운영 문서 목록</h3><span class="fp-count" id="govDocCount" role="status"></span></div>
+        <div class="fp-card-body">
+          <div class="fp-toolbar gk-tools">
+            <div class="search-wrap">
+              <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+              <input type="search" class="cs-input search-input" id="govDocSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="문서 이름, 내용 검색" aria-label="문서 검색">
+            </div>
+            <button type="button" class="cs-btn cs-btn-accent is-end" id="govDocNewBtn" data-action-surface="modal" data-action-risk="write">새 문서 작성</button>
+            <button type="button" class="cs-btn" data-gov-export-table="tbl-documents" data-gov-export-name="governance-documents.csv" data-action-surface="download" title="지금 보이는 문서 목록을 CSV 파일로 내려받습니다">CSV</button>
+          </div>
+          <div id="govDocStatusChips" class="fp-chips" role="group" aria-label="문서 상태 필터"></div>
+          <div id="govDocColChips" class="fp-chips" role="group" aria-label="문서 종류 필터"></div>
+          <div id="govDocState"></div>
+          <div class="gk-rows" id="govDocWrap" hidden>
+            <table class="cs-table" id="tbl-documents" aria-label="운영 문서 목록">
+              <thead><tr><th scope="col">문서</th><th scope="col">종류</th><th scope="col">연결된 대상</th><th scope="col">고친 시각</th><th scope="col">상태</th></tr></thead>
+              <tbody id="govDocTbody"></tbody>
+            </table>
+          </div>
+          <div id="govDocPager" class="cs-table-pager" hidden></div>
+        </div>
+      </section>
+      <section class="fp-card gk-upload" id="govDocUploadDropzone" aria-label="문서 파일 올리기">
+        <div class="fp-card-head"><h3>파일로 문서 올리기</h3></div>
+        <div class="fp-card-body">
+          <p>PDF, PowerPoint(PPTX), Word(DOCX), Markdown 파일을 여기에 끌어다 놓거나 선택하세요. 4MB까지 올릴 수 있고, 저장하기 전에 내용을 확인합니다.</p>
+          <div class="fp-toolbar">
+            <label for="govDocUploadCol">문서 종류</label>
+            <select class="cs-select" id="govDocUploadCol">
+            <option value="sre-runbooks">장애 대응 절차</option>
+            <option value="arch-guides">구성 기준</option>
+            <option value="handover">인수인계</option>
+            </select>
+            <input type="file" id="govDocUploadInput" accept=".pdf,.pptx,.docx,.md,.markdown,.txt" aria-label="업로드할 운영 문서 파일 선택" hidden>
+            <button type="button" class="cs-btn" id="govDocUploadBtn" data-action-surface="modal" data-action-risk="write">파일 선택</button>
+          </div>
+          <div id="govDocUploadStatus" role="status" aria-live="polite"></div>
+        </div>
+      </section>
+    </div>
+    <div class="fp-card gk-editor" id="govDocWorkArea" hidden>
+      <!-- What an uploaded file contains, before it is kept -->
       <div id="govDocUploadLineageBox" class="gov-doc-studio-box" hidden>
         <div class="card-head" style="margin:0">
           <div>
-            <h3 class="card-title" id="govDocUploadLineageTitle">파일 추출 및 문서 계통 확인</h3>
-            <p class="card-desc" id="govDocUploadLineageDesc">기존 동일 문서 후보와 추출된 온톨로지 인과 항목을 확인한 뒤 원장에 편입하세요.</p>
+            <h3 class="card-title" id="govDocUploadLineageTitle">올린 파일 확인</h3>
+            <p class="card-desc" id="govDocUploadLineageDesc">같은 문서의 새 버전인지, 새 문서인지 고른 뒤 저장하세요.</p>
           </div>
           <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadCancelBtn" data-action-surface="none">취소</button>
         </div>
@@ -62,47 +61,48 @@
             <input type="text" class="cs-input" id="govDocUploadTitleInput" maxlength="200" placeholder="운영 문서 제목" aria-label="등록할 문서 제목">
           </label>
           <label class="gov-form-field">
-            <span>버전 커밋 메시지</span>
-            <input type="text" class="cs-input" id="govDocUploadCommitInput" maxlength="200" placeholder="예: PPTX v4 슬라이드 업데이트 반영 및 인과 증류" aria-label="버전 커밋 메시지">
+            <span>바뀐 내용 메모</span>
+            <input type="text" class="cs-input" id="govDocUploadCommitInput" maxlength="200" placeholder="예: 4분기 연락처 반영" aria-label="바뀐 내용 메모">
           </label>
         </div>
         <div id="govDocUploadDistillPreview" class="gov-chunk-box"></div>
+        <div id="govDocUploadFeedback" role="status" aria-live="polite"></div>
         <div class="toolbar-inline" style="justify-content:flex-end;gap:8px">
-          <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadOpenInEditorBtn" data-action-surface="modal">블록 에디터에서 먼저 수정</button>
-          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocUploadCommitBtn" data-action-surface="modal" data-action-risk="write">확인 · 라이브러리에 편입</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govDocUploadOpenInEditorBtn" data-action-surface="modal">먼저 고치기</button>
+          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocUploadCommitBtn" data-action-surface="modal" data-action-risk="write">문서로 저장</button>
         </div>
       </div>
 
-      <!-- Notion / Microsoft Loop Block Studio Editor -->
+      <!-- Editor -->
       <div id="govDocEditorPane" class="gov-doc-studio-box" hidden>
         <div class="card-head" style="margin:0;align-items:flex-start">
           <div style="flex:1;min-width:0;display:grid;gap:6px">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
               <span class="cs-badge tone-neutral" id="govDocEditorModeBadge">새 운영 문서</span>
-              <span class="cell-muted" style="font-size:12px">슬래시(/)로 블록 추가 · @로 온톨로지·규칙 멘션 · 드래그로 순서 변경</span>
+              <span class="cell-muted" style="font-size:12px">/를 누르면 항목을 고를 수 있고, 끌어서 순서를 바꿀 수 있습니다</span>
             </div>
-            <input type="text" class="cs-input gov-doc-title-input" id="govDocEditTitle" maxlength="200" placeholder="문서 제목을 입력하세요 (예: AKS CPU 포화 5분 전 대응 런북)" aria-label="문서 제목">
+            <input type="text" class="cs-input gov-doc-title-input" id="govDocEditTitle" maxlength="200" placeholder="문서 제목 (예: AKS CPU가 찼을 때 대응 절차)" aria-label="문서 제목">
           </div>
           <div class="toolbar-inline" style="gap:6px">
-            <select class="cs-select" id="govDocEditCol" aria-label="문서 컬렉션" style="height:32px;min-height:32px;font-size:12.5px">
-              <option value="sre-runbooks">SRE 운영 런북</option>
-              <option value="arch-guides">아키텍처 기준서</option>
-              <option value="handover">인수인계 문서</option>
+            <select class="cs-select" id="govDocEditCol" aria-label="문서 종류" style="height:32px;min-height:32px;font-size:12.5px">
+            <option value="sre-runbooks">장애 대응 절차</option>
+            <option value="arch-guides">구성 기준</option>
+            <option value="handover">인수인계</option>
             </select>
             <button type="button" class="cs-btn cs-btn-sm" id="govDocEditCloseBtn" data-action-surface="none">목록으로</button>
           </div>
         </div>
 
-        <!-- Loop Reusable Component & Block Insertion Toolbar -->
-        <div class="gov-doc-toolbar" role="toolbar" aria-label="블록 및 루프 컴포넌트 삽입">
-          <button type="button" class="cs-btn cs-btn-sm" data-add-block="heading2">H2 섹션</button>
+        <!-- What can be added -->
+        <div class="gov-doc-toolbar" role="toolbar" aria-label="문서에 추가">
+          <button type="button" class="cs-btn cs-btn-sm" data-add-block="heading2">제목</button>
           <button type="button" class="cs-btn cs-btn-sm" data-add-block="paragraph">문단</button>
           <button type="button" class="cs-btn cs-btn-sm" data-add-block="todo">체크리스트</button>
-          <button type="button" class="cs-btn cs-btn-sm" data-add-block="callout">콜아웃</button>
-          <button type="button" class="cs-btn cs-btn-sm" data-add-block="code">코드(YAML/Rego)</button>
-          <button type="button" class="cs-btn cs-btn-sm" data-add-block="causal_rule">인과 규칙 (A → B)</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="govDocInsertLoopRollbackBtn">+ Loop 롤백 체크리스트</button>
-          <button type="button" class="cs-btn cs-btn-sm" id="govDocInsertOntoMentionBtn">@ 온톨로지 멘션</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-add-block="callout">강조 상자</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-add-block="code">코드</button>
+          <button type="button" class="cs-btn cs-btn-sm" data-add-block="causal_rule">원인 → 결과</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govDocInsertLoopRollbackBtn">되돌리기 점검표</button>
+          <button type="button" class="cs-btn cs-btn-sm" id="govDocInsertOntoMentionBtn">리소스·규칙 언급</button>
           <button type="button" class="cs-btn cs-btn-sm" id="govDocToggleMdModeBtn">Markdown 원문</button>
         </div>
 
@@ -114,92 +114,42 @@
 
         <!-- Raw Markdown fallback / bulk paste textarea -->
         <div id="govDocMdWrap" hidden>
-          <textarea id="govDocMdTextarea" class="cs-input gov-doc-md-area" rows="12" aria-label="Markdown 원문 편집" placeholder="# 제목&#10;## 인과 규칙&#10;@aks-prod-02 CPU 포화 -> 5xx 급증 unless HPA 노드 확장"></textarea>
+          <textarea id="govDocMdTextarea" class="cs-input gov-doc-md-area" rows="12" aria-label="Markdown 원문 편집" placeholder="# 제목&#10;## 대응 절차&#10;CPU 포화 -> 응답 지연 unless 노드 확장"></textarea>
         </div>
 
-        <!-- GitHub-style Commit Footer -->
+        <!-- Save -->
         <div class="gov-doc-commit-bar">
-          <input type="text" class="cs-input" id="govDocCommitMsg" maxlength="200" placeholder="변경 사유 (GitHub 커밋 메시지 · 예: v2 HPA 인과 억제 조건 및 롤백 절차 추가)" aria-label="버전 커밋 메시지" style="flex:1;min-width:180px">
-          <button type="button" class="cs-btn cs-btn-sm" id="govDocPreviewDistillBtn" data-action-surface="none">인과 증류 미리보기</button>
-          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocCommitBtn" data-action-surface="modal" data-action-risk="write">버전 저장 · 증류 반영</button>
+          <input type="text" class="cs-input" id="govDocCommitMsg" maxlength="200" placeholder="바뀐 내용 메모 (예: 되돌리는 절차 추가)" aria-label="바뀐 내용 메모" style="flex:1;min-width:180px">
+          <button type="button" class="cs-btn cs-btn-sm" id="govDocPreviewDistillBtn" data-action-surface="none">찾은 관계 미리보기</button>
+          <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="govDocCommitBtn" data-action-surface="modal" data-action-risk="write">새 버전으로 저장</button>
         </div>
         <div id="govDocEditorFeedback" class="cell-muted" style="font-size:12px" aria-live="polite"></div>
       </div>
-
-      <!-- Library Table View -->
-      <div id="govDocListPane">
-        <div class="card-head" style="margin:0">
-          <div>
-            <h3 class="card-title">운영 문서 버전 라이브러리</h3>
-            <p class="card-desc">문서를 편집·업로드하면 버전 커밋과 동시에 온톨로지 인과 그래프가 자동 증류됩니다. 비활성 문서는 추론과 검색에서 즉시 제외됩니다.</p>
-          </div>
-          <div class="toolbar-inline" style="gap:8px">
-            <div class="search-wrap">
-              <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-              <input type="search" class="cs-input search-input" id="govDocSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="문서명, 태그 검색..." aria-label="문서 검색">
-            </div>
-            <button type="button" class="cs-btn cs-btn-sm" data-gov-export-table="tbl-documents" data-gov-export-name="governance-documents.csv" data-action-surface="download" data-ut-tip="현재 표시된 운영 문서 목록을 CSV로 내려받습니다">CSV</button>
-          </div>
-        </div>
-        <div id="govDocActiveFilters" class="cs-active-filters" hidden></div>
-        <div class="table-wrap">
-          <table class="cs-table" id="tbl-documents" data-sortable aria-label="운영 문서 목록">
-            <thead><tr><th scope="col">문서명 · 버전</th><th scope="col">컬렉션</th><th scope="col" data-sort-type="num">문서 단락</th><th scope="col">인과 · 24h 인용</th><th scope="col">온톨로지 연결</th><th scope="col">상태</th></tr></thead>
-            <tbody id="govDocTbody"></tbody>
-          </table>
-        </div>
-        <div id="govDocPager" class="cs-table-pager" hidden></div>
-      </div>
     </div>
+  </div>
 
-    <!-- Right: 4-Tab Document Inspector (Preview · Versions/Diff · Distilled Ontology · Pearl Rung 1-3 Causal Inference) -->
-    <aside class="gov-inspector" aria-label="운영 문서 상세">
-      <div class="card-head" style="margin:0">
-        <div style="min-width:0">
-          <span class="gov-rule-id" id="docPrevMeta">-</span>
-          <h3 class="card-title" id="docPrevTitle" style="margin-top:2px">문서를 선택하세요</h3>
-        </div>
-        <div class="toolbar-inline" style="gap:6px">
-          <button type="button" class="cs-btn cs-btn-sm" id="docPrevEditBtn" data-action-surface="modal">편집</button>
-        </div>
-      </div>
-
-      <!-- 2-step inline confirmation for Active/Inactive Toggle, Revert & Permanent Delete -->
-      <div class="toolbar-inline" style="gap:6px;flex-wrap:wrap" id="docPrevQuickActions">
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevToggleActiveBtn" data-action-surface="modal" data-action-risk="write">비활성화</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevDistillBtn" data-action-surface="none">개념 관계 다시 추출</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevDeleteBtn" data-action-surface="modal" data-action-risk="write" hidden>영구 삭제</button>
-        <button type="button" class="cs-btn cs-btn-sm" id="docPrevForkBtn" data-action-surface="modal" data-action-risk="write" hidden>복제해 편집</button>
+  <!-- Tools of one document. They move into the detail drawer while a document is open there. -->
+  <div hidden>
+    <div id="govDocDetail" class="gk-detail">
+      <div class="fp-toolbar" id="docPrevQuickActions">
+        <button type="button" class="cs-btn" id="docPrevEditBtn" data-action-surface="modal">고치기</button>
+        <button type="button" class="cs-btn" id="docPrevToggleActiveBtn" data-action-surface="modal" data-action-risk="write">비활성화</button>
+        <button type="button" class="cs-btn" id="docPrevDistillBtn" data-action-surface="none">관계 다시 찾기</button>
+        <button type="button" class="cs-btn" id="docPrevDeleteBtn" data-action-surface="modal" data-action-risk="write" hidden>영구 삭제</button>
       </div>
       <div id="docPrevInlineConfirm" class="adv-inline-confirm" hidden></div>
 
       <!-- 4 Inspector Tabs -->
       <div class="seg-group" role="tablist" aria-label="문서 상세 탭" id="docInspTabs" style="width:100%">
-        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-doc-insp-tab="preview">요약 · 원문</button>
+        <button type="button" role="tab" class="seg-btn is-active" aria-selected="true" data-doc-insp-tab="preview">원문</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="versions">버전 비교</button>
-        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="ontology">개념 관계</button>
+        <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="ontology">찾은 관계</button>
         <button type="button" role="tab" class="seg-btn" aria-selected="false" data-doc-insp-tab="causal">원인 분석</button>
       </div>
 
-      <!-- Tab 1: Preview & Chunks -->
-      <div data-doc-insp-pane="preview" style="display:grid;gap:10px">
-        <div class="drawer-summary-card" id="docPrevSummary"></div>
-        <div class="insp-card">
-          <div class="insp-title">기본 정보</div>
-          <div id="docPrevFacts"></div>
-        </div>
-        <div class="insp-card">
-          <div class="insp-title">문서 원문</div>
-          <div style="display:grid;gap:8px" id="docPrevChunks"></div>
-        </div>
-        <div class="insp-card" id="docPrevActions">
-          <div class="insp-title">관련 화면</div>
-          <button type="button" class="insp-action-item" data-open-chat-context data-action-surface="chat"><span>이 문서를 근거로 질문하기</span></button>
-          <a class="insp-action-item" href="/governance/ontology" data-action-surface="navigate"><span>연결된 리소스 보기</span></a>
-        </div>
-      </div>
+      <div data-doc-insp-pane="preview" id="docPrevChunks"></div>
 
-      <!-- Tab 2: GitHub-style Version History, Diff & Revert -->
+      <!-- Versions -->
       <div data-doc-insp-pane="versions" hidden style="display:grid;gap:10px">
         <div class="insp-card">
           <div class="insp-title">버전 기록</div>
@@ -215,7 +165,7 @@
         </div>
       </div>
 
-      <!-- Tab 3: Distilled Causal Ontology Graph (SVG DAG + Entities + Evidence Quotes) -->
+      <!-- Causes and effects found in the text -->
       <div data-doc-insp-pane="ontology" hidden style="display:grid;gap:10px">
         <div class="insp-card">
           <div class="insp-title">문서에서 찾은 관계</div>
@@ -229,29 +179,29 @@
         </div>
       </div>
 
-      <!-- Tab 4: Pearl Rung 1-3 Causal Inference Simulator -->
+      <!-- What a changed cause would do -->
       <div data-doc-insp-pane="causal" hidden style="display:grid;gap:10px">
         <div class="insp-card">
           <div class="insp-title">원인을 바꾸면 결과가 어떻게 달라지는지 계산</div>
           <div style="display:grid;gap:8px">
             <label class="gov-form-field">
               <span>분석할 문서</span>
-              <select class="cs-select" id="docCausalScopeSel" aria-label="인과 추론 범위" style="height:32px;min-height:32px;font-size:12.5px">
+              <select class="cs-select" id="docCausalScopeSel" aria-label="분석할 문서" style="height:32px;min-height:32px;font-size:12.5px">
                 <option value="doc">선택한 문서만</option>
-                <option value="all_active">활성 문서 전체</option>
+                <option value="all_active">사용 중인 문서 전체</option>
               </select>
             </label>
             <label class="gov-form-field">
               <span>원인</span>
-              <select class="cs-select" id="docCausalTreatmentSel" aria-label="원인 노드 선택" style="height:32px;min-height:32px;font-size:12.5px"></select>
+              <select class="cs-select" id="docCausalTreatmentSel" aria-label="원인 선택" style="height:32px;min-height:32px;font-size:12.5px"></select>
             </label>
             <label class="gov-form-field">
               <span>결과</span>
-              <select class="cs-select" id="docCausalOutcomeSel" aria-label="결과 노드 선택" style="height:32px;min-height:32px;font-size:12.5px"></select>
+              <select class="cs-select" id="docCausalOutcomeSel" aria-label="결과 선택" style="height:32px;min-height:32px;font-size:12.5px"></select>
             </label>
             <label class="gov-form-field">
               <span>원인을 바꾸는 정도 <strong id="docCausalDoValLabel">1.0</strong></span>
-              <input type="range" id="docCausalDoSlider" min="-1" max="2" step="0.25" value="1" aria-label="개입 강도">
+              <input type="range" id="docCausalDoSlider" min="-1" max="2" step="0.25" value="1" aria-label="원인을 바꾸는 정도">
             </label>
             <div id="docCausalInhibitorsBox" style="display:grid;gap:4px"></div>
             <button type="button" class="cs-btn cs-btn-accent cs-btn-sm" id="docCausalRunBtn">분석 실행</button>
@@ -262,6 +212,6 @@
           <div id="docCausalResultBody" class="cell-muted" style="font-size:12px">원인과 결과를 고르고 분석을 실행하면 예상 변화가 여기에 표시됩니다.</div>
         </div>
       </div>
-    </aside>
-  </section>
+    </div>
+  </div>
 </section>

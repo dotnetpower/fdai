@@ -461,4 +461,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "컨테이너 레지스트리(ACR) 네트워크 접근 제한": "Restricted network access to container registries (ACR)",
   "서브넷 NSG 연결": "Subnets linked to an NSG",
   "컨테이너 레지스트리(ACR) Private Link 사용": "Private Link for container registries (ACR)",
+  "↑/↓ 선택 · Enter: 이동 · > 액션 · Esc: 닫기": "↑/↓: select · Enter: open · >: actions · Esc: close",
+  "채팅 토글: Ctrl+J": "Open or close the chat: Ctrl+J",
 });

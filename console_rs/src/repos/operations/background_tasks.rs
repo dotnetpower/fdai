@@ -244,12 +244,19 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
                             WHERE action_kind LIKE 'inventory%' \
                                OR COALESCE(entry->>'idempotency_key', '') LIKE 'inventory%' \
                             ORDER BY seq DESC LIMIT 80";
-    let (proj_res, prog_res, events_res, snap_res, audit_res) = tokio::join!(
+    let deliberation_sql = "SELECT id, title_ko, title_en, summary_ko, summary_en, cadence, \
+                            trigger_kind, status, consensus_state, \
+                            to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+                            COALESCE(to_char(completed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+                            duration_ms, moderator_agent \
+                            FROM agent_deliberation_session ORDER BY created_at DESC LIMIT 60";
+    let (proj_res, prog_res, events_res, snap_res, audit_res, deliberation_res) = tokio::join!(
         db.query_single_readonly(proj_sql),
         db.query_single_readonly(prog_sql),
         db.query_single_readonly(events_sql),
         db.query_single_readonly(snap_sql),
         db.query_single_readonly(nearby_audit_sql),
+        db.query_single_readonly(deliberation_sql),
     );
     let (Ok(proj), Ok(prog)) = (proj_res, prog_res) else {
         return db.not_measured(
@@ -372,10 +379,37 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
         })
         .collect();
 
+    // Null when they could not be read, so that the page does not say "none".
+    let deliberations = deliberation_res.map_or(Value::Null, |found| {
+        found
+            .rows
+            .iter()
+            .map(|r| {
+                json!({
+                    "task_source": "deliberation",
+                    "id": cell_str(r, 0),
+                    "title_ko": cell_str(r, 1),
+                    "title_en": cell_str(r, 2),
+                    "summary_ko": cell_str(r, 3),
+                    "summary_en": cell_str(r, 4),
+                    "cadence": cell_str(r, 5),
+                    "trigger_kind": cell_str(r, 6),
+                    "status": cell_str(r, 7),
+                    "consensus_state": cell_str(r, 8),
+                    "created_at": cell_str(r, 9),
+                    "completed_at": cell_str(r, 10),
+                    "duration_ms": cell_i64(r, 11),
+                    "moderator_agent": cell_str(r, 12)
+                })
+            })
+            .collect()
+    });
+
     json!({
         "measurement_status": "measured",
         "source": "postgres-direct",
         "count": operator_tasks.len() + inventory_progress_runs.len(),
+        "deliberations": deliberations,
         "operator_tasks": operator_tasks,
         "inventory_progress_runs": inventory_progress_runs
     })

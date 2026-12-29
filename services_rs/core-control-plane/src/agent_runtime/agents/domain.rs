@@ -37,6 +37,14 @@ pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
     if known || (found.latest - found.expected).abs() < scope_amount * MATERIAL_SHARE {
         return Ok(());
     }
+    // Twice almost nothing is still almost nothing, so a small rise is kept as a record only.
+    let policy = shared_setting(tx, fdai_agents::promotion::RUNTIME_POLICY_KEY).await?;
+    let alert_min = fdai_agents::promotion::cost_alert_min(policy.as_ref(), event.text("currency"));
+    let small = rising && found.latest - found.expected < alert_min as f64;
+    let reason = format!(
+        "{} cost {:.2} {}, usually {:.2}",
+        event.text("service"), found.latest, event.text("currency"), found.expected
+    );
     let payload = json!({
         "resource_ref": event.text("scope"),
         "scope": event.text("scope"),
@@ -49,14 +57,17 @@ pub(super) async fn njord(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<()
         "score": found.score,
         // A lower bill is worth a record, not a discussion.
         "severity": match () {
-            () if !rising => "low",
+            () if !rising || small => "low",
             () if found.latest > found.expected * 2.0 => "high",
             () => "medium",
         },
-        "reason": format!(
-            "{} cost {:.2} {}, usually {:.2}",
-            event.text("service"), found.latest, event.text("currency"), found.expected
-        ),
+        "alert_min": alert_min,
+        "below_alert_min": small,
+        "reason": if small {
+            format!("{reason}. Below the alert minimum of {alert_min} {} a day", event.text("currency"))
+        } else {
+            reason
+        },
     });
     let key = format!("cost-anomaly:{}", event.idempotency_key);
     tx.publish(follow_up(event, topic::COST_ANOMALY, key, payload)).await.map(|_| ())

@@ -925,7 +925,7 @@ pub(super) fn scan_upload_security(raw: &[u8], ext: &str) -> Result<&'static str
         }
         _ => {}
     }
-    Ok("ClamAV·시그니처 통과")
+    Ok("파일 형식 검사 통과")
 }
 
 pub(super) fn normalize_document_stem(name: &str) -> String {

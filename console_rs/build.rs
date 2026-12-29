@@ -20,7 +20,7 @@ const MAX_INCLUDE_DEPTH: usize = 8;
 
 const LOCKED_CORE_PANELS: [&str; 3] = ["audit", "dashboard", "settings-general"];
 
-const ALL_PANELS: [&str; 74] = [
+const ALL_PANELS: [&str; 72] = [
     // Overview (7)
     "dashboard",
     "resources",
@@ -52,7 +52,7 @@ const ALL_PANELS: [&str; 74] = [
     "agent-activity",
     "skills",
     "capabilities",
-    // Governance (15)
+    // Governance (13)
     "rules",
     "trust-routing",
     "ontology",
@@ -64,9 +64,7 @@ const ALL_PANELS: [&str; 74] = [
     "workflow-builder",
     "automation-blueprints",
     "knowledge",
-    "github",
-    "gitlab",
-    "azure-devops",
+    "repositories",
     "documents",
     // Evidence (6)
     "audit",

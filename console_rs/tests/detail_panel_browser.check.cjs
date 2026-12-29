@@ -75,6 +75,12 @@ function startServer({ runtimeAssets = false } = {}) {
       return;
     }
     if (pathname.startsWith("/assets/")) {
+      // assets.rs joins the two parts of the threat map.
+      if (pathname === "/assets/fdai-threat-map-webgl.js") {
+        res.writeHead(200, { "content-type": "application/javascript" });
+        return res.end(["01-geo-and-shaders.js", "02-engine-and-ui.js"]
+          .map((name) => fs.readFileSync(path.join(ROOT, "assets/js/threat-map", name), "utf8")).join(""));
+      }
       const dir = pathname.endsWith(".css") ? "assets/css" : "assets/js";
       const file = path.join(ROOT, dir, path.basename(pathname));
       if (!fs.existsSync(file)) {
@@ -103,7 +109,10 @@ function startServer({ runtimeAssets = false } = {}) {
       const html = assemble(`${domain}.html`, 0);
       return res.end(runtimeAssets ? html.replace("</head>",
         '<script defer src="/assets/fdai-console-i18n.js"></script>\n'
-        + '<script defer src="/assets/fdai-console-live.js"></script>\n</head>') : html);
+        + '<script defer src="/assets/fdai-console-live.js"></script>\n'
+        // shell.rs adds the threat map to these screens only.
+        + (/^(labs|components)/.test(domain) ? '<script defer src="/assets/fdai-threat-map-webgl.js"></script>\n' : "")
+        + "</head>") : html);
     }
     res.writeHead(503, { "content-type": "application/json" });
     return res.end('{"error":"harness"}');

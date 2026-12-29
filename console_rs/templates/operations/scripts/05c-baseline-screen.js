@@ -265,7 +265,7 @@
         if (sum) sum.textContent = "";
       };
       if (blUnreadReason) return blank(opsUnreadState("configuration-baselines", opsTx("점검 결과를 읽지 못했습니다", "The check results could not be read")));
-      if (!blIsRead()) return blank(window.FdaiParts.loading(6, opsTx("점검 결과를 읽는 중", "Reading the check results")));
+      if (!blIsRead()) return blank(window.FdaiParts.loading(10, opsTx("점검 결과를 읽는 중", "Reading the check results")));
       const rows = baselineVisibleRows();
       if (!rows.length) {
         return blank(BASELINES.length
