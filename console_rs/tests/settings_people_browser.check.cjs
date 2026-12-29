@@ -436,6 +436,28 @@ const SCENARIOS = {
     assert.deepEqual(page.errors, []);
   },
 
+  async "a chosen model that deep analysis does not use is named, with what helps"(browser, origin) {
+    const [analysis, check] = ["OpenAI:o3", "xAI:grok-4"];
+    let unused = { t2_secondary: "not_registered" };
+    const page = await open(browser, origin, "/settings/models", {
+      "/api/v1/settings/models": (b) => {
+        b.data.saved_preferences.values = { t2_primary: analysis, t2_secondary: check };
+        b.data.t2_model_policy.unused_choices = unused;
+        return b;
+      },
+    });
+    const says = (text) => page.waitForFunction((t) => document.getElementById("slT2PairStatus")?.textContent.includes(t), text);
+    await says("고른 검증 모델은 아직 실제 분석에 쓰이지 않습니다");
+    assert.match(await page.locator("#slT2PairStatus").innerText(), /등록하세요/);
+    unused = { t2_primary: "call_form", t2_secondary: "call_form" };
+    await page.reload();
+    await says("분석 모델, 검증 모델은 아직");
+    unused = {};
+    await page.reload();
+    await says("다음 분석부터 씁니다");
+    assert.deepEqual(page.errors, []);
+  },
+
   async "one chat model is planned, created and explained when Azure refuses"(browser, origin) {
     const spec = { deployment_name: "fdai-t1-gpt-6-luna", publisher: "OpenAI", family: "gpt-6-luna", tier: "T1", version: "1", sku_name: "GlobalStandard", capacity_tpm: 50000 };
     const item = { ...spec, status: "failed", reason_code: "permission_denied", message: "403" };

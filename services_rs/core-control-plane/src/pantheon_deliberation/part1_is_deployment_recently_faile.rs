@@ -669,6 +669,22 @@ pub struct ModelTierRouter {
     pub tier2_frontier: Vec<AzureOpenAiConfig>,
     pub tier3_reasoner: Vec<AzureOpenAiConfig>,
     pub mixed_secondary: Vec<AzureOpenAiConfig>,
+    /// The checking model that a person chose in the settings. It checks before any other model.
+    pub chosen_checker: Option<AzureOpenAiConfig>,
+}
+
+/// A model that a person chose in the settings. It can be in another account than the chat model.
+pub(super) fn chosen_model(
+    base: &AzureOpenAiConfig,
+    deployment: Option<String>,
+    endpoint: Option<String>,
+) -> Option<AzureOpenAiConfig> {
+    let given = |raw: Option<String>| raw.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    Some(AzureOpenAiConfig {
+        deployment: given(deployment)?,
+        endpoint: given(endpoint).map_or_else(|| base.endpoint.clone(), |e| e.trim_end_matches('/').to_string()),
+        ..base.clone()
+    })
 }
 
 impl ModelTierRouter {
@@ -681,6 +697,7 @@ impl ModelTierRouter {
                 tier2_frontier: Vec::new(),
                 tier3_reasoner: Vec::new(),
                 mixed_secondary: Vec::new(),
+                chosen_checker: None,
             };
         };
         let mut tier2: Vec<AzureOpenAiConfig> = Vec::new();
@@ -707,9 +724,17 @@ impl ModelTierRouter {
             list.push(make_cfg(clean, api_ver));
         };
 
-        if let Ok(env_f) = fdai_contracts::runtime_settings::var("FDAI_DELIBERATION_FRONTIER_DEPLOYMENT") {
-            push_unique(&mut tier2, &env_f, None);
-        }
+        let setting = |name: &str| fdai_contracts::runtime_settings::var(name).ok();
+        tier2.extend(chosen_model(
+            &t1,
+            setting("FDAI_DELIBERATION_FRONTIER_DEPLOYMENT"),
+            setting("FDAI_DELIBERATION_FRONTIER_ENDPOINT"),
+        ));
+        let chosen_checker = chosen_model(
+            &t1,
+            setting("FDAI_DELIBERATION_CRITIC_DEPLOYMENT"),
+            setting("FDAI_DELIBERATION_CRITIC_ENDPOINT"),
+        );
         if let Ok(env_r) = fdai_contracts::runtime_settings::var("FDAI_DELIBERATION_REASONER_DEPLOYMENT") {
             push_unique(&mut tier3, &env_r, None);
         }
@@ -794,7 +819,9 @@ impl ModelTierRouter {
         }
         // Ensure Tier 3 gracefully cascades through Tier 2 before falling back to distinct/Tier 1
         for c in &tier2 {
-            push_unique(&mut tier3, &c.deployment, Some(&c.api_version));
+            if !tier3.iter().any(|t| t.deployment.eq_ignore_ascii_case(&c.deployment)) {
+                tier3.push(c.clone());
+            }
         }
         for c in &mixed {
             push_unique(&mut tier2, &c.deployment, Some(&c.api_version));
@@ -806,6 +833,7 @@ impl ModelTierRouter {
             tier2_frontier: tier2,
             tier3_reasoner: tier3,
             mixed_secondary: mixed,
+            chosen_checker,
         }
     }
 
@@ -846,7 +874,7 @@ impl ModelTierRouter {
         let mut out: Vec<AzureOpenAiConfig> = Vec::new();
         let mut push_list = |src: &[AzureOpenAiConfig]| {
             for c in src {
-                if !out.iter().any(|x| x.deployment.eq_ignore_ascii_case(&c.deployment)) {
+                if !out.iter().any(|x| x.deployment.eq_ignore_ascii_case(&c.deployment) && x.endpoint == c.endpoint) {
                     out.push(c.clone());
                 }
             }
@@ -865,6 +893,7 @@ impl ModelTierRouter {
                 }
             }
             "mixed_critic" => {
+                push_list(self.chosen_checker.as_slice());
                 push_list(&self.tier2_frontier);
                 push_list(&self.mixed_secondary);
                 if let Some(t1) = &self.tier1_fast {

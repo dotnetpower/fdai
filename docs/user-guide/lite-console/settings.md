@@ -67,8 +67,8 @@ depend on a person's sign-in. It needs the approval of a Microsoft 365 administr
 
 1. Select **Measure speed now** to measure how fast each model answers.
 2. Choose a model under **Chat replies**. **Automatic** is right for most teams. It is used from your next question.
-3. Choose the analysis model and the checking model under **Deep analysis and its check**. The analysis model
-   must be in the same Azure AI account as the chat model.
+3. Choose the analysis model and the checking model under **Deep analysis and its check**. Only registered models
+   are used in analyses. If a chosen model is not used yet, the screen says why.
 
 A deep analysis counts only when a model of another provider agrees. Without a checking model, the card shows
 **Not ready**.

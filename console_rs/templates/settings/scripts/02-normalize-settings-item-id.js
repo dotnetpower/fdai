@@ -545,10 +545,13 @@
       const distinct = Boolean(p && s && p !== s);
       if (el) {
         const both = Boolean(pVal && sVal);
-        el.classList.toggle("sl-hint-err", both && !distinct);
+        const unused = window.fdaiPeoplePanels.unusedDeepModels(pVal, sVal);
+        el.classList.toggle("sl-hint-err", (both && !distinct) || Boolean(unused));
         el.textContent = both && !distinct
           ? tx("두 모델의 공급사가 달라야 저장할 수 있습니다.", "The two models must come from different providers.")
-          : tx("바꾸면 변경 요청만 저장합니다. 쓰는 모델은 승인 뒤에 바뀝니다.", "A change is saved as a request. The model in use changes after approval.");
+          : unused || (pVal || sVal
+              ? tx("고른 모델은 다음 분석부터 씁니다.", "The chosen models are used from the next analysis.")
+              : tx("고르지 않으면 FDAI가 모델 목록에서 정합니다.", "Without a choice, FDAI takes a model from its list."));
       }
       return distinct;
     }
@@ -1038,7 +1041,8 @@
           const suffix = res.data?.persisted
             ? "자동 저장 완료"
             : "안전 규칙 검증 통과 (읽기 전용 보호 · PR 초안 전용)";
-          toast(window.fdaiPeoplePanels.said(res.data?.notice) || `${label} ${suffix} · ${nowTime()}`);
+          toast(`${label} ${suffix} · ${nowTime()}`);
+          if (res.data?.persisted) window.fdaiReloadModels?.(); // says which models are really used
           return;
         }
         if (panelKey === "settings-runtime") {

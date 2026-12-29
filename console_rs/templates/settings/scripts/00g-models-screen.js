@@ -138,6 +138,22 @@
   // The server says each reason in both languages.
   const said = (item) => (item ? t(item.message_ko || item.message || "", item.message_en || item.message || item.message_ko || "") : "");
 
+  /** Names the chosen models that deep analysis does not use yet, and what helps. */
+  function unusedDeepModels(primary, secondary) {
+    const d = data("models");
+    const saved = d?.saved_preferences?.values || {};
+    const unused = d?.t2_model_policy?.unused_choices || {};
+    const rows = [["t2_primary", primary, t("분석 모델", "analysis model")], ["t2_secondary", secondary, t("검증 모델", "checking model")]]
+      .filter(([key, value]) => unused[key] && saved[key] === value);
+    if (!rows.length) return "";
+    const names = rows.map((row) => row[2]).join(t(", ", " and "));
+    const why = rows.map(([key]) => unused[key]);
+    const help = why.includes("not_registered") ? t("아래 '이미 만든 모델 등록'에서 그 모델을 등록하세요.", "Register the model under 'Register a model you already created'.")
+      : why.includes("call_form") ? t("Anthropic과 Google 모델은 아직 호출할 수 없습니다. 다른 공급사의 모델을 고르세요.", "Models of Anthropic and Google cannot be called yet. Choose another provider.")
+        : t("Azure에 설치된 콘솔에서만 적용됩니다.", "It applies only in a Console that runs in Azure.");
+    return t(`고른 ${names}은 아직 실제 분석에 쓰이지 않습니다. ${help}`, `The chosen ${names} is not used in analyses yet. ${help}`);
+  }
+
   /** Says what stands in the way, with the command that an Azure administrator runs. No item hides it. */
   function azureNote(id, item) {
     const box = byId(id);
@@ -279,6 +295,6 @@
   }
 
   P.t1State = t1State;
-  Object.assign(P, { said, azureNote, modelUse: useName });
+  Object.assign(P, { said, azureNote, unusedDeepModels, modelUse: useName });
   P.screen("settings-models", { sources: ["models", "t1"], draw, describe });
 })();

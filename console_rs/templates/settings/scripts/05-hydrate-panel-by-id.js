@@ -566,7 +566,7 @@
         toast(text);
         if (res.data?.persisted) {
           panelHydratedAt.delete("settings-models");
-          await Promise.all([hydrateModelsPanel(), findAzureModels()]);
+          await Promise.all([window.fdaiReloadModels(), findAzureModels()]);
         }
       } finally {
         modelAddBtn.textContent = label;
@@ -652,7 +652,7 @@
           }
           if (res.data?.persisted) {
             panelHydratedAt.delete("settings-models");
-            await hydrateModelsPanel();
+            await window.fdaiReloadModels();
           }
           toast(res.data?.persisted ? tx("모델을 목록에서 뺐습니다. Azure에는 그대로 있습니다.", "Removed the model from the list. It is still in Azure.") : tx("읽기 전용이라 바꾸지 않았습니다.", "Nothing was changed because the console is read-only."));
         });

@@ -1,5 +1,5 @@
-    async function hydrateModelsPanel() {
-      const res = await callSettingsApi("/api/v1/settings/models", "GET");
+    async function hydrateModelsPanel(extraOpts) {
+      const res = await callSettingsApi("/api/v1/settings/models", "GET", undefined, extraOpts);
       if (res?.aborted) return null;
       if (!isMeasuredResp(res) || !res.data.data) {
         renderModelsUnmeasured(res.data?.reason || null);
@@ -66,7 +66,7 @@
           }
           if (typeof savedValue === "string" && !map.has(savedValue)) {
             map.set(savedValue, savedValue
-              ? `${savedValue} (${tx("요청만 저장됨", "requested only")})`
+              ? `${savedValue} (${tx("Azure에서 찾지 못함", "not found in Azure")})`
               : tx("없음", "None"));
           }
           if (map.size === 0) map.set("", emptyLabel);
@@ -110,8 +110,8 @@
       return res.data;
     }
 
-    // New models appear in the lists without a reload of the page.
-    window.fdaiReloadModels = () => { panelHydratedAt.delete("settings-models"); return hydrateModelsPanel(); };
+    // After a change the lists are read again, never from the short cache.
+    window.fdaiReloadModels = () => { panelHydratedAt.delete("settings-models"); return hydrateModelsPanel({ bypassCache: true }); };
 
     /** Only an Owner changes the operating policy. Everyone else reads it. */
     function lockRuntimePolicy(locked) {

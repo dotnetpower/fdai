@@ -1,7 +1,7 @@
 //! SRP submodule `part2_merge_models_catalog_and_ver` split from `settings`.
 
 #[allow(unused_imports)]
-use super::part14_model_connection::{azure_access, azure_unreadable, no_account, use_for_chat};
+use super::part14_model_connection::{azure_access, azure_unreadable, deep_use, no_account, use_for_chat, ANALYSIS, CHECK};
 use super::*;
 
 pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
@@ -13,6 +13,8 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default();
+
+    let chosen = obj.get("saved_preferences").and_then(|p| p.get("values")).cloned().unwrap_or(Value::Null);
 
     // 1. Merge user-registered deployments into capabilities, narrator candidates, and T2 candidates.
     if !custom_deps.is_empty() {
@@ -114,15 +116,15 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
     }
 
     // The model that the installation connected can always be chosen again.
-    let installed = std::env::var("AZURE_OPENAI_DEPLOYMENT_NAME").unwrap_or_default();
+    let installed = fdai_contracts::runtime_settings::installed_value("AZURE_OPENAI_DEPLOYMENT_NAME").unwrap_or_default();
     if let Some(list) = obj
         .get_mut("narrator")
         .and_then(|n| n.get_mut("candidates"))
         .and_then(Value::as_array_mut)
-        .filter(|_| !installed.trim().is_empty())
+        .filter(|_| !installed.is_empty())
     {
-        if !list.iter().any(|c| c.get("deployment").and_then(Value::as_str) == Some(installed.trim())) {
-            list.push(json!({ "deployment": installed.trim(), "status": "registered" }));
+        if !list.iter().any(|c| c.get("deployment").and_then(Value::as_str) == Some(installed.as_str())) {
+            list.push(json!({ "deployment": installed, "status": "registered" }));
         }
     }
     // In Azure the console signs in with its own identity, so nobody chooses how to sign in.
@@ -132,7 +134,10 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
     // 2. Merge custom T2 deployments and distinct-publisher draft options into t2_model_policy.
     let policy = obj
         .entry("t2_model_policy".to_string())
-        .or_insert_with(|| json!({ "primary_candidates": [], "secondary_candidates": [] }));
+        .or_insert_with(|| json!({}));
+    if policy.is_null() {
+        *policy = json!({});
+    }
     if let Some(pol_obj) = policy.as_object_mut() {
         let mut add_t2 = |list_key: &str, publisher: &str, family: &str, status: &str| {
             let entry = pol_obj
@@ -188,7 +193,38 @@ pub(super) fn merge_models_catalog_and_verifiers(payload: &mut Value) {
             add_t2("primary_candidates", pub_name, fam, "not-deployed");
             add_t2("secondary_candidates", pub_name, fam, "not-deployed");
         }
+        say_what_deep_analysis_uses(pol_obj, &custom_deps, &chosen);
     }
+}
+
+/// Puts the models that the Core really uses into `active_*`, and names each choice that it does not use.
+fn say_what_deep_analysis_uses(policy: &mut Map<String, Value>, registered: &[Value], chosen: &Value) {
+    let mut unused = Map::new();
+    let mut connected = false;
+    for (role, active) in [(&ANALYSIS, "active_primary"), (&CHECK, "active_secondary")] {
+        let Some(spec) = chosen.get(role.choice).and_then(Value::as_str).filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let part = |key: &str| policy.get(active).and_then(|m| m.get(key)).and_then(Value::as_str).unwrap_or("");
+        let listed = format!("{}:{}", part("publisher"), part("family")).eq_ignore_ascii_case(spec);
+        match deep_use(registered, role, spec) {
+            Ok(record) => {
+                let model = json!({ "publisher": record["publisher"], "family": record["family"] });
+                policy.insert(active.to_string(), model);
+                connected = true;
+            }
+            Err(_) if listed => {}
+            Err(reason) => {
+                unused.insert(role.choice.to_string(), json!(reason));
+            }
+        }
+    }
+    if connected {
+        let publisher = |key: &str| policy.get(key).and_then(|m| m.get("publisher")).and_then(Value::as_str).map(str::to_ascii_lowercase);
+        let (a, b) = (publisher("active_primary"), publisher("active_secondary"));
+        policy.insert("quorum_ready".to_string(), json!(a.is_some() && b.is_some() && a != b));
+    }
+    policy.insert("unused_choices".to_string(), Value::Object(unused));
 }
 
 pub(crate) fn contains_secret_pattern(text: &str) -> bool {
@@ -634,6 +670,8 @@ pub(super) async fn api_settings_models_provision_apply(
                 json!({
                     "error": code,
                     "message": "Applying live Azure model provisioning requires verified Owner credentials",
+                    "message_ko": "모델은 소유자로 로그인한 사람만 만들 수 있습니다.",
+                    "message_en": "Only a person who is signed in as an Owner can create models.",
                     "execution_authority": false
                 }),
             );
@@ -646,6 +684,7 @@ pub(super) async fn api_settings_models_provision_apply(
             json!({
                 "error": "signed_in_person_required",
                 "message": "A signed-in Owner must approve a model deployment in Azure.",
+                "message_ko": "모델은 소유자로 로그인한 사람만 만들 수 있습니다.",
                 "execution_authority": false
             }),
         );

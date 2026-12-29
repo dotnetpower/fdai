@@ -1645,17 +1645,17 @@ pub(super) async fn api_settings_models_patch(
     let payload = Value::Object(changes);
     if state.db.settings_mutations_allowed() {
         let idem = extract_idempotency_key(&headers, "settings-models-prefs");
-        let mut notice = None;
         // Chat reads its model from the registered settings, so the choice must reach them.
         if let Some(choice) = payload.get("narrator_deployment").and_then(Value::as_str) {
             if let Err(response) = use_for_chat(&state, choice, None, &actor, &idem).await {
                 return *response;
             }
         }
-        if let Some(spec) = payload.get("t2_primary").and_then(Value::as_str) {
-            match use_for_analysis(&state, spec, &actor, &idem).await {
-                Ok(said) => notice = said,
-                Err(response) => return *response,
+        for role in [&ANALYSIS, &CHECK] {
+            if let Some(spec) = payload.get(role.choice).and_then(Value::as_str) {
+                if let Err(response) = use_for_deep(&state, role, spec, &actor, &idem).await {
+                    return *response;
+                }
             }
         }
         match state
@@ -1683,7 +1683,6 @@ pub(super) async fn api_settings_models_patch(
                         "execution_authority": false,
                         "console_direct_activation_blocked": true,
                         "db_receipt": receipt,
-                        "notice": notice,
                         "changes": payload
                     }),
                 )

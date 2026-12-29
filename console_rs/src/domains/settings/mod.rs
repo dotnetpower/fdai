@@ -63,7 +63,7 @@ use part2_merge_models_catalog_and_ver::{
 mod part14_model_connection;
 use part14_model_connection::{
     api_settings_models_azure_deployments, api_settings_models_deployment_create,
-    api_settings_models_deployment_delete, use_for_analysis, use_for_chat,
+    api_settings_models_deployment_delete, use_for_chat, use_for_deep, ANALYSIS, CHECK,
 };
 mod part11_environment_settings;
 use part11_environment_settings::{

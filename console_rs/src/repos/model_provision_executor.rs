@@ -117,10 +117,15 @@ pub type ConnectChat = Box<
 pub const MODEL_USER_ROLE: &str = "Cognitive Services OpenAI User";
 pub const MODEL_MANAGER_ROLE: &str = "Cognitive Services OpenAI Contributor";
 
-/// The command that gives this service a role on an account. `None` outside Azure, where the service
-/// runs as a person.
+/// The command that gives this service a role on an account. Outside Azure the service runs as the
+/// person who is signed in, so the role is for that person.
 #[must_use]
 pub fn grant_command(role: &str, account_id: &str) -> Option<String> {
+    if !fdai_contracts::runtime_settings::is_deployed_venue() {
+        return Some(format!(
+            "az role assignment create --assignee \"$(az ad signed-in-user show --query id -o tsv)\" --role \"{role}\" --scope \"{account_id}\""
+        ));
+    }
     let client = std::env::var("AZURE_CLIENT_ID").ok()?;
     let client = client.trim();
     (!client.is_empty() && client.chars().all(|c| c.is_ascii_hexdigit() || c == '-')).then(|| {
@@ -1216,7 +1221,8 @@ pub async fn start_governed_provision_job(
         if let (Some(connect), Some(name)) = (connect_chat, first_chat_model(&succeeded_list)) {
             if AzureOpenAiConfig::from_env().is_none() {
                 match connect(account.endpoint.clone(), name.clone()).await {
-                    Ok(()) => current.chat_model = Some(name),
+                    // A console outside Azure keeps the model of its own environment.
+                    Ok(()) => current.chat_model = AzureOpenAiConfig::from_env().map(|_| name),
                     Err(e) => eprintln!("the new model {name} was not connected to chat: {e}"),
                 }
             }

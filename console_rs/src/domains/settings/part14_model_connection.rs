@@ -6,7 +6,7 @@ use super::*;
 use crate::repos::model_provision_executor::{
     collect_t1_probe_candidates, grant_command, MODEL_USER_ROLE,
 };
-use fdai_contracts::runtime_settings;
+use fdai_contracts::runtime_settings::{self, MENU_MODELS_KEY};
 use fdai_http_runtime::model_provisioning::{
     is_permission_error, AzureAuthMode, CognitiveAccountInfo, ExistingDeployment, LatencyProbeSample,
 };
@@ -309,6 +309,13 @@ fn callable(sample: &LatencyProbeSample, account: Option<&CognitiveAccountInfo>)
         return Ok(true);
     }
     match sample.status_code {
+        Some(401 | 403) if !runtime_settings::is_deployed_venue() => Err(Refusal::new(
+            StatusCode::CONFLICT,
+            "model_call_denied",
+            "모델은 있지만 지금 로그인한 Azure 계정으로는 호출할 수 없습니다. 구독 소유자에게도 따로 'Cognitive Services OpenAI User' 역할이 필요합니다. 역할은 몇 분 뒤 적용됩니다.",
+            "The model exists, but the Azure account that is signed in may not call it. Even an owner of the subscription needs the role 'Cognitive Services OpenAI User'. The role applies after a few minutes.",
+        )
+        .with_command(grant_command(MODEL_USER_ROLE, account.map_or("<AI-ACCOUNT-RESOURCE-ID>", |a| a.id.as_str())))),
         Some(401 | 403) => Err(Refusal::new(
             StatusCode::CONFLICT,
             "model_call_denied",
@@ -468,7 +475,7 @@ async fn verified(
         hit
     };
     // Only a model that answers this call form can be tried. The others are registered as Azure lists them.
-    let can_try = role != "t1.embedding" && located.model.publisher.eq_ignore_ascii_case("openai");
+    let can_try = role != "t1.embedding" && answers_chat_form(&located.model.publisher);
     if !can_try {
         return Ok((located, None));
     }
@@ -529,7 +536,18 @@ pub(super) async fn api_settings_models_deployment_create(
         if let Err(response) = use_for_chat(&state, name, Some(&located.endpoint), &actor, &idem).await {
             return *response;
         }
-        chat_connected = true;
+        // A console outside Azure keeps the model of its own environment.
+        chat_connected = AzureOpenAiConfig::from_env().is_some();
+    }
+    // The model was chosen before it was registered.
+    let spec = format!("{}:{}", located.model.publisher, located.model.family);
+    for role in [&ANALYSIS, &CHECK] {
+        let chosen = runtime_settings::menu_value(MENU_MODELS_KEY, &format!("/{}", role.choice));
+        if chosen.as_ref().and_then(Value::as_str).is_some_and(|c| c.eq_ignore_ascii_case(&spec)) {
+            if let Err(response) = use_for_deep(&state, role, &spec, &actor, &idem).await {
+                return *response;
+            }
+        }
     }
     settings_json_response(
         StatusCode::OK,
@@ -648,46 +666,72 @@ pub(super) async fn use_for_chat(
     Ok(())
 }
 
-/// Lets the Core use a registered model for deep analysis. It reads one address only, so the model must
-/// be in the account that chat uses. `spec` is `publisher:family`. Returns what the person should know
-/// when a registered model cannot be used.
-pub(super) async fn use_for_analysis(
+/// A place in the deep analysis: the settings that the Core reads, and the saved choice of the screen.
+pub(super) struct DeepRole {
+    deployment: &'static str,
+    endpoint: &'static str,
+    pub(super) choice: &'static str,
+}
+
+pub(super) const ANALYSIS: DeepRole = DeepRole {
+    deployment: "FDAI_DELIBERATION_FRONTIER_DEPLOYMENT",
+    endpoint: "FDAI_DELIBERATION_FRONTIER_ENDPOINT",
+    choice: "t2_primary",
+};
+pub(super) const CHECK: DeepRole = DeepRole {
+    deployment: "FDAI_DELIBERATION_CRITIC_DEPLOYMENT",
+    endpoint: "FDAI_DELIBERATION_CRITIC_ENDPOINT",
+    choice: "t2_secondary",
+};
+
+/// The services call a model through the chat completions form only.
+fn answers_chat_form(publisher: &str) -> bool {
+    !["Anthropic", "Google"].iter().any(|p| p.eq_ignore_ascii_case(publisher))
+}
+
+/// The registered model behind a choice. `spec` is `publisher:family`.
+fn registered_as<'a>(registered: &'a [Value], spec: &str) -> Option<&'a Value> {
+    let (publisher, family) = spec.split_once(':')?;
+    registered.iter().find(|r| {
+        text(r, "family").eq_ignore_ascii_case(family)
+            && text(r, "publisher").eq_ignore_ascii_case(publisher)
+            && !text(r, "endpoint").is_empty()
+    })
+}
+
+/// Lets the Core use a registered model for a part of the deep analysis. Another choice takes the
+/// earlier model back, and the Core then follows its own model list.
+pub(super) async fn use_for_deep(
     state: &AppState,
+    role: &DeepRole,
     spec: &str,
     actor: &str,
     idempotency_key: &str,
-) -> Result<Option<Value>, Box<Response>> {
-    let current = runtime_settings::var(ENDPOINT).unwrap_or_default();
+) -> Result<(), Box<Response>> {
     let registered = registered_models(state).await;
-    let Some(name) = analysis_deployment(&registered, spec, &current) else {
-        // A model that nobody registered comes from the installation, which connects it by itself.
-        let elsewhere = registered.iter().any(|r| analysis_deployment(std::slice::from_ref(r), spec, text(r, "endpoint")).is_some());
-        return Ok(elsewhere.then(|| {
-            Refusal::new(
-                StatusCode::CONFLICT,
-                "analysis_in_other_account",
-                "선택은 저장했지만 심층 분석은 아직 이 모델을 쓰지 않습니다. 분석 모델은 채팅 모델과 같은 Azure AI 계정에 있어야 합니다.",
-                "The choice is saved, but deep analysis does not use this model yet. The analysis model must be in the same Azure AI account as the chat model.",
-            )
-            .notice()
-        }));
-    };
-    save_environment_setting(state, "FDAI_DELIBERATION_FRONTIER_DEPLOYMENT", Some(&name), actor, idempotency_key)
-        .await?;
-    Ok(None)
+    let model = registered_as(&registered, spec).filter(|r| answers_chat_form(text(r, "publisher")));
+    for (name, key) in [(role.endpoint, "endpoint"), (role.deployment, "deployment_name")] {
+        let next = model.map(|r| text(r, key));
+        let saved = runtime_settings::saved_value(name);
+        if saved.as_deref() != next {
+            save_environment_setting(state, name, next, actor, idempotency_key).await?;
+        }
+    }
+    Ok(())
 }
 
-fn analysis_deployment(registered: &[Value], spec: &str, chat_address: &str) -> Option<String> {
-    let (publisher, family) = spec.split_once(':')?;
-    registered
-        .iter()
-        .find(|r| {
-            text(r, "family").eq_ignore_ascii_case(family)
-                && text(r, "publisher").eq_ignore_ascii_case(publisher)
-                && !chat_address.is_empty()
-                && same_address(text(r, "endpoint"), chat_address)
-        })
-        .map(|r| text(r, "deployment_name").to_string())
+/// Whether the Core uses the chosen model: `Ok` with its record, else the reason for the screen.
+pub(super) fn deep_use<'a>(registered: &'a [Value], role: &DeepRole, spec: &str) -> Result<&'a Value, &'static str> {
+    let record = registered_as(registered, spec).ok_or("not_registered")?;
+    if !answers_chat_form(text(record, "publisher")) {
+        return Err("call_form");
+    }
+    let used = |name: &str, key: &str| runtime_settings::var(name).is_ok_and(|v| same_address(&v, text(record, key)));
+    if used(role.deployment, "deployment_name") && used(role.endpoint, "endpoint") {
+        Ok(record)
+    } else {
+        Err("not_connected")
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -762,6 +806,14 @@ pub(super) async fn api_settings_models_deployment_delete(
             .await
         {
             Ok(receipt) => {
+                // The Core must not keep a model that is no longer in the list.
+                for role in [&ANALYSIS, &CHECK] {
+                    if runtime_settings::saved_value(role.deployment).as_deref() == Some(text(record, "deployment_name")) {
+                        if let Err(response) = use_for_deep(&state, role, "", &actor, &idem).await {
+                            return *response;
+                        }
+                    }
+                }
                 body["persisted"] = json!(true);
                 body["db_receipt"] = json!(receipt);
             }
@@ -871,12 +923,21 @@ mod tests {
     }
 
     #[test]
-    fn deep_analysis_takes_a_model_of_the_same_account_only() {
-        let registered = [json!({"deployment_name": "deep-1", "family": "gpt-5.4", "publisher": "OpenAI", "endpoint": "https://one.openai.azure.com/"})];
-        let chat = "https://one.openai.azure.com";
-        assert_eq!(analysis_deployment(&registered, "openai:gpt-5.4", chat).as_deref(), Some("deep-1"));
-        assert_eq!(analysis_deployment(&registered, "openai:gpt-5.4", "https://two.openai.azure.com"), None);
-        assert_eq!(analysis_deployment(&registered, "openai:gpt-5.4", ""), None);
+    fn deep_analysis_uses_only_a_registered_model_that_the_services_can_call() {
+        let models = [
+            json!({ "publisher": "xAI", "family": "grok-4", "deployment_name": "checker", "endpoint": "https://two.openai.azure.com" }),
+            json!({ "publisher": "Anthropic", "family": "claude", "deployment_name": "c", "endpoint": "https://two.openai.azure.com" }),
+        ];
+        assert_eq!(registered_as(&models, "xai:grok-4").map(|r| text(r, "deployment_name")), Some("checker"));
+        assert_eq!(deep_use(&models, &CHECK, "openai:gpt-5.4").err(), Some("not_registered"));
+        assert_eq!(deep_use(&models, &CHECK, "anthropic:claude").err(), Some("call_form"));
+        // Nothing connected it, so the screen must not say that it is used.
+        assert_eq!(deep_use(&models, &CHECK, "xai:grok-4").err(), Some("not_connected"));
+        for role in [&ANALYSIS, &CHECK] {
+            for name in [role.deployment, role.endpoint] {
+                assert!(runtime_settings::catalog().get(name).is_some_and(|spec| spec.is_editable()), "{name}");
+            }
+        }
     }
 
     #[test]
