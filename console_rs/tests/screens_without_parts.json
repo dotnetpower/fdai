@@ -1,0 +1,8 @@
+{
+  "dashboard": "own layout: designed before the shared parts, uses them in its script",
+  "live": "own layout: designed before the shared parts",
+  "rules": "own layout: designed before the shared parts",
+  "workflow-builder": "waiting: still has its old layout",
+  "ontology": "waiting: text and data are redone, the layout is not",
+  "architecture": "waiting: text and data are redone, the layout is not"
+}

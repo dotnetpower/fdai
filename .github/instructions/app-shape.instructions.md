@@ -60,6 +60,9 @@ The layers communicate through the event bus and git, not direct in-process call
 
 ## Local Console Port Contract (MUST)
 
+This contract covers the Console SPA in `console/`. Console Web, the Rust console in `console_rs/`, runs on
+`http://127.0.0.1:5290`; its screens are validated as the `console-ui-ux` skill says.
+
 - [../../.vscode/launch.json](../../.vscode/launch.json) is the source of truth for the local `Console Web: Full Stack` topology: console SPA `5273`, Manual Studio `5474`, Operator API `8010`, Document Ingestion API `8011`, Document Processing Worker health `8012`, and isolated Executor health `8013`; the compound MUST start all five independently packaged backend services, the SPA, and Manual Studio.
   It MUST NOT restore a co-host, retired top-level package, or fixture gateway.
 - The same managed full-stack supervisor MUST also keep the local analyzer, inventory

@@ -652,7 +652,7 @@
 }
 
 .tm-hub-stat.has-findings {
-  color: var(--sig-sec);
+  color: var(--sig-sec-text);
   font-weight: 600;
 }
 
