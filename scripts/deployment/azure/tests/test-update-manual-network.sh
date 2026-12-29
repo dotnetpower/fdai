@@ -115,4 +115,11 @@ for refuse_error in "$refused" "$expired" ""; do # Azure answers at once with a 
 done
 rm -f "$STATE_DIR"/refused_*
 
+echo "[test] 13. An app that names a refused image is judged by the image that runs, so the next update replaces it"
+installed
+edit 'map(if .name == "ca-custom-web" then .properties.provisioningState = "Failed" | .properties.template.containers[0].image = "custacr123.azurecr.io/fdai-console-v1:REFUSED-1.10.0" else . end)'
+run 0 --dry-run
+has "    current  : custacr123.azurecr.io/fdai-console-v1:1.2.0"
+hasnt "REFUSED"
+
 echo "[test] PASS: network changes, locks, records and the final state are handled."

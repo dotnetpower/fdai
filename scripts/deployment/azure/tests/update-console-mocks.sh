@@ -244,7 +244,7 @@ case "$*" in
       if [[ -n "${MOCK_REFUSE_ERROR:-}" && ! -s "$STATE_DIR/refused_${app}" ]]; then
         echo x > "$STATE_DIR/refused_${app}"; echo '{"provisioningState":"InProgress"}'; exit 0
       fi
-      jq -c --arg n "$app" '.[] | select(.name == $n) | .properties | .provisioningState = "Failed" | .latestRevisionName = "rev-001" | .runningStatus = "Running"' "$MOCK_ACA_LIST"
+      jq -c --arg n "$app" '.[] | select(.name == $n) | .properties | .provisioningState = "Failed" | .template.containers[0].image = "custacr123.azurecr.io/refused:9" | .latestRevisionName = "rev-001" | .runningStatus = "Running"' "$MOCK_ACA_LIST"
       exit 0
     fi
     img="$(cat "$STATE_DIR/img_${app}" 2>/dev/null || echo "")"
@@ -275,7 +275,12 @@ case "$*" in
   "network vnet peering list "*) if [[ "$*" == *vnet-hub* ]]; then cat "$STATE_DIR/hub-peerings.json" 2>/dev/null || echo '[]'; else cat "$STATE_DIR/peerings.json"; fi ;;
   "network private-endpoint list "*) echo "${MOCK_PRIVATE_ENDPOINTS:-[]}" ;;
   "lock list "*) echo "${MOCK_LOCKS:-[]}" ;;
-  "containerapp revision show "*" --revision rev-001 --query properties -o json"*) echo '{"active":true,"runningState":"Running","provisioningState":"Provisioned"}' ;;
+  "containerapp revision show "*" --revision rev-001 --query properties"*)
+    # What runs: the list of the mock has the images from before the run.
+    app="$(sed 's/.* -n \([^ ]*\).*/\1/' <<<"$*")"
+    jq -c --arg n "$app" '.[] | select(.name == $n) | .properties.template.containers | map(.image |= sub("REFUSED-.*$"; "1.2.0"))
+      | if $ARGS.named.only == "1" then . else {active: true, runningState: "Running", provisioningState: "Provisioned", template: {containers: .}} end' \
+      --arg only "$([[ "$*" != *".containers "* ]] || echo 1)" "$MOCK_ACA_LIST" ;;
   "containerapp revision show "*)
     if [[ "${MOCK_ACA_REV_FAILED:-0}" == "1" ]]; then
       jq -cn '{
