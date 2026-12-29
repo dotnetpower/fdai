@@ -8,7 +8,53 @@ use fdai_http_runtime::serde_json::from_str;
 const DRILL: &str = "tool.run-chaos-experiment";
 const GROUP: &str = "scope-1/resource-group/rg/providers";
 
+// The scope is the hash of the subscription.
+const CLUSTER: &str =
+    "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks-1";
+const APP_IN_CLUSTER: &str = "scope-7ac1b8d7010bb6cd/resource-group/rg/providers/microsoft.containerservice/\
+    managedclusters/aks-1/namespaces/shop/deployments/web";
+
+/// Shows the same app for every question, or nothing when the cluster cannot be read.
+#[derive(Default)]
+pub(super) struct FakeClusters(Mutex<Option<Value>>);
+
+impl Clusters for Arc<FakeClusters> {
+    fn app<'a>(&'a self, cluster: &'a str, path: &'a str) -> AppAnswer<'a> {
+        assert_eq!(cluster, "/subscriptions/00000000-0000-0000-0000-000000000001/resourceGroups/rg/\
+            providers/microsoft.containerservice/managedclusters/aks-1");
+        assert_eq!(path, "/apis/apps/v1/namespaces/shop/deployments/web");
+        let shown = self.0.lock().expect("app").clone();
+        Box::pin(async { shown.ok_or_else(|| String::from("cluster_not_reachable")) })
+    }
+}
+
 impl Lab {
+    /// What the cluster shows of the app from now on.
+    fn app_shows(&self, copies: i64, restarted_for: &str) {
+        *self.apps.0.lock().expect("app") = Some(json!({"spec": {"replicas": copies, "template":
+            {"metadata": {"annotations": {"fdai.io/restarted-for-request-at": restarted_for}}}},
+            "status": {"replicas": copies, "updatedReplicas": copies, "availableReplicas": copies}}));
+    }
+
+    /// The inventory row of the cluster.
+    async fn cluster(&self, tags: Value) {
+        self.vm(CLUSTER, "", json!({"tags": tags,
+            "subscriptionId": "00000000-0000-0000-0000-000000000001"})).await;
+    }
+
+    /// A change of the app that a person asked for and another person approved.
+    async fn ask_and_approve(&self, id: &str, action: &str, parameters: Value) {
+        self.setting(&format!("hil_park:{id}"), &json!({
+            "approval_id": id, "status": "pending", "submitter_oid": "person-9", "correlation_id": id,
+            "action_type": action, "severity": "medium", "parked_at": "2026-12-29T05:00:00Z",
+            "action": {"target_resource_ref": APP_IN_CLUSTER, "parameters": parameters},
+            "approval_context": {"origin": "incident-action-launchpad", "reason": "asked"},
+        })).await;
+        self.settle().await;
+        self.decide(id, "person-1", "approve").await;
+        self.settle().await;
+    }
+
     /// Changes what the catalog declares for an action type.
     async fn declare(&self, action: &str, field: &str, value: Value) {
         let key = crate::catalog_materializer::ACTION_TYPE_LIST_KEY;
@@ -668,6 +714,56 @@ agent_tests! {
         lab.decide("ask-3", "person-1", "approve").await;
         assert_eq!(lab.count(topic::APPROVAL, "payload->>'approval_id' = 'ask-3' \
             AND payload->>'decision' = 'approved' AND payload->>'own_request' = 'false'").await, 1);
+    }
+
+    the_restart_of_an_app_in_a_cluster_counts_when_the_cluster_shows_new_copies(lab) {
+        const RESTART: &str = "ops.restart-service";
+        lab.declare(RESTART, "stop_conditions", json!([{"kind": "time_box_exceeded_seconds", "seconds": 300}])).await;
+        lab.declare(RESTART, "blast_radius", json!({"computation": "static_enum", "static_bucket": "resource"})).await;
+        lab.enforced(RESTART).await;
+        lab.cluster(json!({})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": "running_since_before_the_request", "value_after": "restarted"}));
+        lab.ask_and_approve("ask-1", RESTART, json!({})).await;
+        assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "awaiting_approval", "now with its dry run");
+        lab.decide_all("approve").await;
+        assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "executed", "nobody could look into the cluster");
+        // 2026-12-29T05:00:00Z, the time of the request.
+        let asked = 1_798_520_400_i64;
+        let mut lab = lab;
+        lab.runtime.clock_offset_s = 700;
+        lab.app_shows(2, &asked.to_string());
+        lab.settle().await;
+        assert_eq!(lab.run_state(APP_IN_CLUSTER).await, "succeeded");
+        assert_eq!(lab.executor.called("/rollback"), 0);
+    }
+
+    a_replica_change_in_a_cluster_waits_for_an_undo_that_worked_on_the_same_app(lab) {
+        const SCALE_OUT: &str = "ops.scale-out";
+        lab.enforced(SCALE_OUT).await;
+        lab.app_shows(2, "");
+        lab.cluster(json!({})).await;
+        lab.ask_and_approve("ask-1", SCALE_OUT, json!({"replica_count": 4})).await;
+        assert_eq!(lab.executor.called("/execute"), 0, "nobody saw this undo work");
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, "true").await, 0, "nobody allowed a test there");
+        // The owner of the cluster allows tests, and a person approves the one that is proposed.
+        lab.cluster(json!({"fdai-drill": "allowed"})).await;
+        lab.answer(200, json!({"execution_id": "exec-1", "provider_effect_applied": true,
+            "value_before": {"replicas": 2, "autoscaler": null}, "value_after": {"replicas": 4}}));
+        lab.settle().await;
+        assert_eq!(lab.count(topic::CHAOS_EXPERIMENT, &format!("payload->>'kind' = 'undo_rehearsal' \
+            AND payload->>'resource_ref' = '{APP_IN_CLUSTER}'")).await, 1);
+        lab.decide_all("approve").await;
+        lab.app_shows(4, "");
+        let mut lab = lab;
+        lab.runtime.clock_offset_s = 700;
+        lab.settle().await;
+        assert_eq!(lab.executor.called("/rollback"), 1, "the test takes its own change back");
+        lab.app_shows(2, "");
+        lab.runtime.clock_offset_s = 710;
+        lab.settle().await;
+        assert_eq!(lab.count(topic::RECOVERY_EFFECT_OBSERVATION, "payload->>'outcome' = 'undo_verified' \
+            AND payload->>'undo_kind' LIKE '%deployments|replicas-up'").await, 1);
     }
 
     nobody_can_start_a_change_that_the_risk_table_denies(lab) {

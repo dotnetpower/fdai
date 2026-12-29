@@ -3,6 +3,7 @@
 use super::*;
 use fdai_agents::change::{self, DRILL_ALLOWED, DRILL_TAG, REHEARSAL_TAG};
 use fdai_agents::safeguard::UNDO_NOT_TESTED;
+use fdai_agents::workload::{home, Workload};
 use fdai_agents::{detect, judge, spec::topic};
 use fdai_http_runtime::serde_json::json;
 
@@ -258,7 +259,7 @@ async fn want_rehearsal(tx: &mut AgentTx<'_>, event: &AgentEvent) -> Result<(), 
     let known = tx.state(&key).await?.unwrap_or(Value::Null);
     let wanted = json!({
         "action_type": event.payload["action_type"], "parameters": event.payload["parameters"],
-        "wanted_s": tx.now_s, "proposed_s": known["proposed_s"],
+        "resource_ref": event.payload["resource_ref"], "wanted_s": tx.now_s, "proposed_s": known["proposed_s"],
     });
     tx.set_state(&key, &wanted).await
 }
@@ -286,7 +287,11 @@ async fn propose_wanted(tx: &mut AgentTx<'_>) -> Result<(), String> {
         } else {
             record["parameters"].clone()
         };
-        for resource in &allowed {
+        // The inventory does not list the apps in a cluster. The app that waits is tested itself, when
+        // the owner of its cluster allows drills there.
+        let app = Some(text(&record, "resource_ref").to_string()).filter(|id| Workload::of(id).is_some());
+        let app = app.filter(|id| allowed.iter().any(|cluster| cluster == home(id)));
+        for resource in allowed.iter().chain(&app) {
             let planned = change::plan(&action, resource, &parameters);
             let Some(change) = planned.ok().flatten() else {
                 continue;
@@ -294,8 +299,7 @@ async fn propose_wanted(tx: &mut AgentTx<'_>) -> Result<(), String> {
             if change.undo_kind(resource).as_deref() != Some(kind.as_str()) {
                 continue;
             }
-            let row = super::cost::inventory_row(tx, resource).await?;
-            let now = row.and_then(|(row, _)| change.observed(&row));
+            let now = super::cost::seen(tx, resource).await?.and_then(|row| change.observed(&row));
             if !now.is_some_and(|now| matches!(change.goal(&now), Ok(Some(_)))) {
                 continue;
             }

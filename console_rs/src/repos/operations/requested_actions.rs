@@ -26,9 +26,36 @@ pub async fn judged_parameters(db: &DbHandle, action: &str, resource: &str) -> V
         .unwrap_or(Value::Null)
 }
 
+/// The number of copies that a person asked for. It belongs to an app in a cluster and to nothing else,
+/// and a number from an earlier judgment never counts for this request.
+pub fn with_replica_count(mut parameters: Value, action: &str, resource: &str, count: Option<i64>) -> Value {
+    if fdai_agents::workload::Workload::of(resource).is_none() {
+        return parameters;
+    }
+    if let Some(parameters) = parameters.as_object_mut() {
+        parameters.remove(change::REPLICA_COUNT);
+    }
+    match count.filter(|_| action.starts_with("ops.scale-")) {
+        Some(count) if parameters.is_object() => parameters[change::REPLICA_COUNT] = json!(count),
+        Some(count) => parameters = json!({change::REPLICA_COUNT: count}),
+        None => {}
+    }
+    parameters
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_number_of_replicas_belongs_to_the_scaling_of_an_app_in_a_cluster() {
+        const APP: &str = "scope-1/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks/namespaces/shop/deployments/web";
+        let with = |old: Value, action: &str, resource: &str, count| with_replica_count(old, action, resource, count);
+        assert_eq!(with(Value::Null, "ops.scale-out", APP, Some(5)), json!({"replica_count": 5}));
+        assert_eq!(with(json!({"replica_count": 9}), "ops.scale-out", APP, None), json!({}));
+        assert_eq!(with(Value::Null, "ops.restart-service", APP, Some(5)), Value::Null);
+        assert_eq!(with(Value::Null, "ops.scale-out", "vm-1", Some(5)), Value::Null);
+    }
 
     const LABELS: &str = include_str!("../../../templates/operations/scripts/16-readable-text.js");
 

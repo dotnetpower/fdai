@@ -6,7 +6,8 @@ use super::application_log_lines::ask_core;
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_agents::change;
-use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlan};
+use fdai_agents::workload::Workload;
+use fdai_domain_core::conversation_grounding::evidence_plan::{EvidenceLookup, EvidencePlan, PlanOrder};
 
 pub(super) const SOURCE: &str = "permission";
 const NOT_READ: &str = "Whether FDAI could make this change could not be checked now. That is no permission and no refusal: say that it is unknown.";
@@ -51,12 +52,12 @@ fn type_and_region(text: &str) -> (String, String) {
 }
 
 /// The record for the model, and the answer of Core for the sentence of an order.
-pub(super) async fn judge(state: &AppState, auth: &SafeAuthHeaders, lookup: &EvidenceLookup) -> (LookupResult, Option<Value>) {
+pub(super) async fn judge(state: &AppState, auth: &SafeAuthHeaders, lookup: &EvidenceLookup, order: &PlanOrder) -> (LookupResult, Option<Value>) {
     let (kind, region) = type_and_region(&lookup.text);
     let body = json!({
         "names": lookup.names.iter().take(6).collect::<Vec<_>>(),
         "groups": lookup.resource_groups.iter().take(6).collect::<Vec<_>>(),
-        "act": lookup.act, "type": kind, "location": region,
+        "act": lookup.act, "type": kind, "location": region, "app": order.app, "count": order.count,
     });
     let answer = ask_core(state, auth, "/internal/change/judge", &body).await;
     (record_of(lookup, answer.as_ref()), answer)
@@ -84,7 +85,8 @@ fn record_of(lookup: &EvidenceLookup, answer: Option<&Value>) -> LookupResult {
     record.lines = vec![String::from(
         "Read from Azure and from the settings of FDAI just now. It is about FDAI itself, not about what a person may do. Give the reasons with their names, and never call an unchecked point fine.",
     )];
-    if targets.is_empty() && !place.is_empty() {
+    record.lines.extend(cluster_lines(&answer["apps"]).into_iter().map(|(_, en)| en));
+    if targets.is_empty() && !place.is_empty() && answer["apps"].is_null() {
         record.lines.push(format!("No resource or resource group named {place} is in the inventory, so nothing was checked there."));
     }
     for target in targets {
@@ -121,7 +123,49 @@ fn clean(value: &Value) -> String {
 }
 
 fn short(target: &Value) -> String {
-    clean(&target["target"]).rsplit('/').next().unwrap_or("").to_string()
+    let id = clean(&target["target"]);
+    app_name(&id).unwrap_or_else(|| id.rsplit('/').next().unwrap_or("").to_string())
+}
+
+/// `namespace/name (cluster)` of an app inside a cluster.
+pub(super) fn app_name(id: &str) -> Option<String> {
+    let app = Workload::of(id)?;
+    Some(format!("{}/{} ({})", app.namespace, app.name, app.cluster.rsplit('/').next().unwrap_or("")))
+}
+
+/// The apps that the clusters listed for the asked name, as their id and number of copies.
+pub(super) fn apps_found(judged: Option<&Value>) -> Vec<(String, Option<i64>)> {
+    let found = judged.map(|j| list(&j["apps"]["found"])).unwrap_or_default();
+    found.iter().filter_map(|app| Some((app["target"].as_str()?.to_string(), app["replicas"].as_i64()))).collect()
+}
+
+/// What the look into the clusters showed. A cluster that could not be read may hold the app.
+pub(super) fn cluster_lines(apps: &Value) -> Vec<Said> {
+    if !apps.is_object() {
+        return Vec::new();
+    }
+    let asked = clean(&apps["asked"]);
+    let mut out: Vec<Said> = list(&apps["found"]).iter().map(|app| {
+        let (name, copies) = (short(app), app["replicas"].as_i64().unwrap_or(0));
+        said(format!("앱 `{name}`의 복제본은 지금 {copies}개입니다."), format!("The app `{name}` is told to have {copies} replicas now."))
+    }).collect();
+    if list(&apps["found"]).is_empty() {
+        out.push(said(format!("AKS 클러스터에서 앱 `{asked}`을 찾지 못했습니다."), format!("No AKS cluster that could be read has an app `{asked}`.")));
+    }
+    if list(&apps["clusters"]).is_empty() {
+        out.push(said("인벤토리에 AKS 클러스터가 없습니다.", "The inventory holds no AKS cluster."));
+    }
+    for cluster in list(&apps["clusters"]).iter().filter(|cluster| cluster["problem"].is_string()) {
+        let name = clean(&cluster["cluster"]).rsplit('/').next().unwrap_or("").to_string();
+        let problem = clean(&cluster["problem"]);
+        let (ko, en) = match problem.as_str() {
+            "the_cluster_is_stopped" => ("클러스터가 중지돼 있습니다", "it is stopped"),
+            "the_cluster_has_no_entra_sign_in" => ("Entra 로그인을 쓰지 않는 클러스터라서 FDAI가 들어가지 않습니다", "it has no Entra sign-in, so FDAI does not enter it"),
+            other => (other, other),
+        };
+        out.push(said(format!("클러스터 `{name}`은 확인하지 못했습니다: {ko}."), format!("The cluster `{name}` could not be checked: {en}.")));
+    }
+    out
 }
 
 fn joined(items: &[Value]) -> String {

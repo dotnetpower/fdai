@@ -4,7 +4,7 @@
 //! and the operator sends it with one click to the same endpoint that the screen of that feature uses.
 //! That endpoint checks the role, stores the request and, for a change, asks another person to approve.
 
-use super::change_judgment::{offered, order_check, without_action, SOURCE as PERMISSION};
+use super::change_judgment::{app_name, apps_found, cluster_lines, offered, order_check, without_action, SOURCE as PERMISSION};
 use super::*;
 use crate::repos::chat::LookupResult;
 use fdai_domain_core::conversation_grounding::evidence_plan::{EvidencePlan, EvidencePlanCatalog};
@@ -46,6 +46,9 @@ fn short_name(id: &str) -> &str {
 
 /// `name (resource group)`, because several resources can share a name.
 fn name_with_group(id: &str) -> String {
+    if let Some(app) = app_name(id) {
+        return app;
+    }
     let mut parts = id.split('/').skip_while(|p| *p != "resource-group");
     match parts.nth(1) {
         Some(group) if group != short_name(id) => format!("{} ({group})", short_name(id)),
@@ -138,6 +141,28 @@ fn change_order(
         };
     }
     let mut targets = targets(results);
+    let apps = apps_found(judged);
+    let in_cluster = !plan.order.app.is_empty() || (targets.is_empty() && !apps.is_empty());
+    if in_cluster {
+        targets = apps.iter().map(|(id, _)| id.clone()).collect();
+        let shown = |english: bool| {
+            let lines = cluster_lines(judged.map_or(&Value::Null, |j| &j["apps"]));
+            lines.into_iter().map(|(ko, en)| format!("\n- {}", if english { en } else { ko })).collect::<String>()
+        };
+        let already = plan.order.count > 0 && act.starts_with("ops.scale-") && matches!(apps.as_slice(), [(_, Some(now))] if *now == plan.order.count);
+        if already || targets.is_empty() {
+            let (ko, en) = if already {
+                ("복제본이 이미 요청한 개수입니다.", "It already has the wanted number of replicas.")
+            } else {
+                ("바꿀 앱을 찾지 못했습니다. 앱 이름과 네임스페이스, 클러스터 이름을 알려 주세요.", "The app was not found. Give its name, its namespace and the name of the cluster.")
+            };
+            return PlannedOrder {
+                form: None,
+                statement_ko: format!("실행하지 않았습니다. {ko}\n{}", shown(false)),
+                statement_en: format!("Nothing was changed. {en}\n{}", shown(true)),
+            };
+        }
+    }
     if targets.is_empty() {
         return PlannedOrder {
             form: None,
@@ -147,6 +172,8 @@ fn change_order(
     }
     // The plan names the action twice. Sometimes only the check of the permission has it.
     let action = if plan.order.action.is_empty() { act } else { plan.order.action.as_str() };
+    // The cluster knows how many copies run, so Core knows whether the wanted number is more or fewer.
+    let action = judged.and_then(|j| j["act"].as_str()).filter(|act| in_cluster && !act.is_empty()).unwrap_or(action);
     let possible = offered(&targets, actions);
     targets.retain(|id| offered(std::slice::from_ref(id), actions).contains(&action));
     if targets.is_empty() {
@@ -190,6 +217,25 @@ fn change_order(
          "This goes to the approval queue. Another person must approve it, and the change must still pass the execution checks.")
     };
     let first = if targets.len() == 1 { targets[0].as_str() } else { "" };
+    let mut fields = vec![
+        choice("target_resource_ref", ("대상", "Target"), first, &target_options),
+        choice("action_type", ("조치", "Action"), action, &action_options),
+    ];
+    if in_cluster && action.starts_with("ops.scale-") {
+        let count = if plan.order.count > 0 { plan.order.count.to_string() } else { String::new() };
+        let mut number = field("replica_count", ("복제본 수(비워 두면 1개씩 조절)", "Replicas (empty: one more or one fewer)"), "number", &count);
+        (number["required"], number["min"], number["max"]) = (json!(false), json!(1), json!(fdai_agents::workload::MOST_REPLICAS));
+        fields.push(number);
+    }
+    fields.extend([
+        choice("mode", ("승인되면", "When approved"), "enforce", &[
+            ("enforce", "실제로 실행", "Carry it out"),
+            ("shadow", "실행하지 않고 결과만 기록", "Record the outcome without a change"),
+        ]),
+        choice("severity", ("중요도", "Severity"), "medium", &SEVERITIES),
+        field("reason", ("이유", "Reason"), "textarea", req.raw_prompt.trim()),
+    ]);
+    let named = |id: &str| if in_cluster { name_with_group(id) } else { short_name(id).to_string() };
     PlannedOrder {
         form: Some(json!({
             "kind": "order",
@@ -216,26 +262,17 @@ fn change_order(
                     String::from("채팅에서 만든 요청이며, 모의 실행은 하지 않았습니다")
                 },
             },
-            "fields": [
-                choice("target_resource_ref", ("대상", "Target"), first, &target_options),
-                choice("action_type", ("조치", "Action"), action, &action_options),
-                choice("mode", ("승인되면", "When approved"), "enforce", &[
-                    ("enforce", "실제로 실행", "Carry it out"),
-                    ("shadow", "실행하지 않고 결과만 기록", "Record the outcome without a change"),
-                ]),
-                choice("severity", ("중요도", "Severity"), "medium", &SEVERITIES),
-                field("reason", ("이유", "Reason"), "textarea", req.raw_prompt.trim()),
-            ],
+            "fields": fields,
         })),
         statement_ko: format!(
             "아직 실행하지 않았습니다. 채팅은 리소스를 직접 바꾸지 않습니다. 아래에서 대상({})과 조치({})를 확인하고 보내면 승인 요청으로 등록됩니다.\n\n{}",
-            if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("후보 {}개", targets.len()) },
+            if targets.len() == 1 { format!("`{}`", named(&targets[0])) } else { format!("후보 {}개", targets.len()) },
             action_name(action).0,
             check(false)
         ),
         statement_en: format!(
             "Nothing was changed yet, because chat never changes a resource itself. Check the target ({}) and the action ({}) below and send it to register an approval request.\n\n{}",
-            if targets.len() == 1 { format!("`{}`", short_name(&targets[0])) } else { format!("{} candidates", targets.len()) },
+            if targets.len() == 1 { format!("`{}`", named(&targets[0])) } else { format!("{} candidates", targets.len()) },
             action_name(action).1,
             check(true)
         ),
@@ -447,7 +484,8 @@ fn order_form(
 ) -> PlannedOrder {
     match plan.intent.as_str() {
         // A look into Azure says more than a fixed sentence, so the answer comes from it.
-        "change_resource" if results.iter().any(|r| r.source == super::azure_investigation::SOURCE) && targets(results).is_empty() => {
+        "change_resource" if results.iter().any(|r| r.source == super::azure_investigation::SOURCE) && targets(results).is_empty()
+            && plan.order.app.is_empty() && apps_found(judged).is_empty() => {
             PlannedOrder::default()
         }
         "change_resource" => change_order(req, plan, results, &catalog.action_types, judged),
@@ -550,6 +588,41 @@ mod tests {
         assert!(note("ops.restart-service", APP, Some(&policy(true))));
         assert!(!note("ops.restart-service", APP, Some(&policy(false))) && !note("ops.restart-service", APP, None));
         assert!(!note("ops.start-vm", VM_A, Some(&policy(true))));
+    }
+
+    #[test]
+    fn an_app_in_a_cluster_becomes_a_request_with_its_number_of_replicas() {
+        const CLUSTER: &str = "scope-1/resource-group/rg/providers/microsoft.containerservice/managedclusters/aks-1";
+        let ask = |app: &str, count: i64, act: &str, found: &[(&str, i64)]| {
+            let req = parse_stream_request(&json!({"message": "web 복제본을 5개로", "request_id": "req-1", "session_id": "conv-1"}));
+            let order = PlanOrder { action: String::from("ops.scale-in"), app: app.to_string(), count, ..PlanOrder::default() };
+            let look = fdai_domain_core::conversation_grounding::evidence_plan::EvidenceLookup { source: PERMISSION.to_string(), act: String::from("ops.scale-in"), ..Default::default() };
+            let plan = EvidencePlan { intent: String::from("change_resource"), order, lookups: vec![look], ..EvidencePlan::default() };
+            // The lookup shows the cluster and never the app.
+            let cluster = LookupResult { source: String::from("resource"), resource_ids: if app.is_empty() { Vec::new() } else { vec![CLUSTER.to_string()] }, ..LookupResult::default() };
+            let known = ["ops.restart-service", "ops.scale-out", "ops.scale-in"].map(String::from).to_vec();
+            let catalog = EvidencePlanCatalog { action_types: known, ..EvidencePlanCatalog::default() };
+            let found: Vec<Value> = found.iter().map(|(space, now)| json!({"target": format!("{CLUSTER}/namespaces/{space}/deployments/web"), "replicas": now})).collect();
+            let targets: Vec<Value> = found.iter().map(|app| json!({"target": app["target"], "verdict": "can", "fdai_has_action": true})).collect();
+            let judged = json!({"act": act, "targets": targets, "apps": {"asked": "web", "found": found, "clusters": [{"cluster": CLUSTER, "found": 0, "problem": null}]}});
+            planned_order(&req, &plan, &[cluster], &[], &[], &catalog, Some(&judged))
+        };
+        for app in ["web", ""] {
+            let order = ask(app, 5, "ops.scale-out", &[("shop", 2)]);
+            assert!(order.statement_ko.contains("`shop/web (aks-1)`"), "{}", order.statement_ko);
+            let fields = order.form.expect("form")["fields"].clone();
+            assert_eq!(fields[0]["value"], format!("{CLUSTER}/namespaces/shop/deployments/web"));
+            assert_eq!(fields[1]["value"], "ops.scale-out", "five is more than the two that run");
+            assert_eq!((&fields[2]["key"], &fields[2]["value"]), (&json!("replica_count"), &json!("5")));
+        }
+        let two = ask("web", 5, "ops.scale-out", &[("shop", 2), ("test", 2)]).form.expect("form");
+        assert_eq!((&two["fields"][0]["value"], two["fields"][0]["options"].as_array().map(Vec::len)), (&json!(""), Some(2)));
+        let same = ask("web", 5, "ops.scale-in", &[("shop", 5)]);
+        assert!(same.form.is_none() && same.statement_ko.contains("이미 요청한 개수"), "{}", same.statement_ko);
+        let none = ask("web", 5, "ops.scale-in", &[]);
+        assert!(none.form.is_none() && none.statement_ko.contains("찾지 못했습니다"), "{}", none.statement_ko);
+        let system = ask("web", 5, "ops.scale-out", &[("kube-system", 2)]);
+        assert!(system.form.is_none(), "the cluster itself stays as it is");
     }
 
     #[test]

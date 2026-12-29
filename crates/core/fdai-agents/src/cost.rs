@@ -98,6 +98,9 @@ pub fn monthly_change(change: &Change, from: &Value, to: &Value, hourly: Option<
         | Change::Failover
         | Change::Restart { .. }
         | Change::Reboot { .. }
+        | Change::Rollout { .. }
+        // The nodes cost money, not the copies on them. More nodes are a matter of the cluster.
+        | Change::Copies { .. }
         | Change::Task { .. } => return Some(0.0),
         // A container app is billed by its use, so its price for one more replica is not known here.
         Change::Replicas { .. } => return None,

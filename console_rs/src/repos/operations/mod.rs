@@ -12,7 +12,7 @@ pub use live_item::{fetch_live_item, is_live_reference};
 mod live_monitor;
 mod requested_actions;
 use requested_actions::executable_actions;
-pub use requested_actions::judged_parameters;
+pub use requested_actions::{judged_parameters, with_replica_count};
 #[cfg(test)]
 mod interventions_pg_tests;
 mod security_scoring;

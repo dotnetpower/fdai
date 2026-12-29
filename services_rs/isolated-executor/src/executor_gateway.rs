@@ -18,6 +18,7 @@ use fdai_agents::safeguard::{
     ImpactScope, StopCondition, DRILL_ACTION as DRILL, UNDO_NOT_TESTED, UNDO_PROOF_LASTS_S,
     VALUE_CHANGED,
 };
+use fdai_agents::workload::home;
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use fdai_contracts::arm_scope::arm_scope;
 use fdai_contracts::digest::{canonical_json_string, now_unix_secs, sha256_hex_raw};
@@ -364,7 +365,7 @@ impl<'a> Plan<'a> {
             .ok_or_else(|| forbidden("target_not_in_inventory", "The inventory has no such resource."))?;
         // A rehearsal and a drill may disturb only what its owner released for that.
         let on_purpose = self.action == DRILL || body["rehearsal"] == true;
-        if on_purpose && !state.azure.allows_drills(&scope).await.map_err(provider_failed)? {
+        if on_purpose && !state.azure.allows_drills(home(&scope)).await.map_err(provider_failed)? {
             return Err(forbidden(
                 "drill_not_allowed_on_this_resource",
                 "Set the tag fdai-drill to allowed on a resource that may take part in drills.",
@@ -436,7 +437,9 @@ async fn post_permissions(State(state): State<IsolatedExecutorState>, Json(body)
         let scope = subscription
             .and_then(|subscription| arm_scope(target, &subscription))
             .ok_or_else(|| forbidden("target_not_in_inventory", "The inventory has no such resource."))?;
-        state.azure.own_permissions(&scope).await.map_err(provider_failed)
+        // A role can hold for one namespace of a cluster, and no role is smaller than that.
+        let scope = scope.split_once("/deployments/").map_or(scope.as_str(), |(namespace, _)| namespace);
+        state.azure.own_permissions(scope).await.map_err(provider_failed)
     };
     let outcome = read.await;
     answer(&state, outcome)

@@ -428,7 +428,10 @@ pub(super) async fn api_operations_incident_hil_request(
     let requested = RequestedAction {
         action_type: action_type.to_string(),
         target_resource_ref: target_ref.to_string(),
-        parameters: ops_repo::judged_parameters(&state.db, action_type, target_ref).await,
+        parameters: ops_repo::with_replica_count(
+            ops_repo::judged_parameters(&state.db, action_type, target_ref).await,
+            action_type, target_ref, req.replica_count,
+        ),
         enforce: req.mode.as_deref().map(str::trim) == Some("enforce"),
         severity: text(&req.severity),
         rule_id: text(&req.rule_id),

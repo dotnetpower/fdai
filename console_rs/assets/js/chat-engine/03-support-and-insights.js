@@ -221,6 +221,7 @@
       } else {
         input = el("input", { id, type: f.type === "time" ? "time" : "text" });
         if (f.type === "emails") input.placeholder = "name@example.com, …";
+        if (f.type === "number") Object.assign(input, { type: "number", min: String(f.min), max: String(f.max), step: "1" });
       }
       input.value = String(f.value || "");
       input.required = f.required === true;
@@ -272,6 +273,8 @@
           const parts = raw.split(":");
           body.hour = Number(parts[0]);
           body.minute = Number(parts[1]);
+        } else if (inputs[key].type === "number") {
+          if (raw) body[key] = Number(raw);
         } else body[key] = raw;
       });
       send.disabled = true;

@@ -257,7 +257,7 @@ pub(super) async fn plan_and_read(
         planned.plan.lookups.iter().filter(|l| l.source == "log").map(|l| application_log_lines(state, auth, l)),
     );
     let judged = futures_util::future::join_all(
-        planned.plan.lookups.iter().filter(|l| l.source == change_judgment::SOURCE).take(2).map(|l| change_judgment::judge(state, auth, l)),
+        planned.plan.lookups.iter().filter(|l| l.source == change_judgment::SOURCE).take(2).map(|l| change_judgment::judge(state, auth, l, &planned.plan.order)),
     );
     let (results, notes, written, judged) = tokio::join!(
         run_evidence_lookups(&state.db, &planned.plan.lookups),
@@ -306,7 +306,10 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
-    if needs_a_look(&planned) || (may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
+    // The clusters were asked for the app of an order just now, so there is nothing left to look for.
+    if planned.plan.intent == "change_resource" && !change_judgment::apps_found(judged.as_ref()).is_empty() {
+        planned.plan.live = false;
+    } else if needs_a_look(&planned) || (may_lack_something(&planned.plan) && records_lack_the_answer(state, auth, req, &turns, &mut planned).await) {
         planned.plan.live = true;
     }
     planned.results.extend(req.screen_text.record(&planned.plan));

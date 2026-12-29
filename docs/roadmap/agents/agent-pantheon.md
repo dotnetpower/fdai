@@ -551,6 +551,13 @@ The executor compares the limit with the catalog and refuses a request without a
   The approval request says so, and the approval accepts it. The executor reads the tag from Azure before it starts.
 - If no resource has the tag, or no such resource needs this kind of change, the run can't start. An owner then adds the
   tag to a resource that may be disturbed.
+- An app inside an AKS cluster is a target of its own: the id of the cluster, its namespace, and its Deployment. A person
+  can ask to restart it or to change its replica count. Namespaces of Kubernetes and Azure stay out of reach. The
+  executor enters only a cluster with Entra sign-in, and it needs the role of
+  [`aks-app-rbac`](../../../infra/modules/aks-app-rbac). A restart writes the time of the request into the app, so the
+  same request never restarts it twice. A replica change is refused while an autoscaler decides the count. Its undo test
+  runs on the waiting app itself, when its cluster has the tag. Heimdall looks into the cluster with the reader identity
+  of Core.
 - Vidar marks a run without an undo as `unavailable`, and `auto` becomes `hil`.
 - An irreversible ActionType needs two approvers. A restart needs one.
 - Before an undo, the executor compares the current value with the one that FDAI wrote. A newer value of somebody

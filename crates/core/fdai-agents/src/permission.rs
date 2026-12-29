@@ -4,6 +4,7 @@
 //! module holds the rules that join them. Something that nobody could read is never "allowed".
 
 use crate::change::{azure_type, Change};
+use crate::workload::is_data_operation;
 use serde_json::Value;
 
 /// The Azure operations that a change needs.
@@ -27,6 +28,20 @@ pub fn operations(change: &Change, resource: &str) -> Vec<String> {
             format!("{kind}/revisions/replicas/read"),
             format!("{kind}/revisions/restart/action"),
         ],
+        // The address of the cluster is a right of its own, and what happens inside is another.
+        Change::Rollout { .. } | Change::Copies { .. } => {
+            let cluster = "microsoft.containerservice/managedclusters";
+            let mut all = vec![
+                format!("{cluster}/read"),
+                format!("{cluster}/listclusterusercredential/action"),
+                format!("{cluster}/apps/deployments/read"),
+            ];
+            if matches!(change, Change::Copies { .. }) {
+                all.push(format!("{cluster}/autoscaling/horizontalpodautoscalers/read"));
+            }
+            all.push(format!("{cluster}/apps/deployments/write"));
+            all
+        }
         Change::Power { on: true } => own("start/action"),
         Change::Power { on: false } => own("deallocate/action"),
         Change::Failover | Change::Reboot { .. } => own("restart/action"),
@@ -62,7 +77,12 @@ fn any_covers(entries: &Value, operation: &str) -> bool {
 /// Whether one `{"actions": [], "notActions": []}` entry of Azure holds for an operation. What a role
 /// leaves out with `notActions` can still come from another role.
 fn holds(entry: &Value, operation: &str) -> bool {
-    any_covers(&entry["actions"], operation) && !any_covers(&entry["notActions"], operation)
+    let (yes, no) = if is_data_operation(operation) {
+        ("dataActions", "notDataActions")
+    } else {
+        ("actions", "notActions")
+    };
+    any_covers(&entry[yes], operation) && !any_covers(&entry[no], operation)
 }
 
 /// The operations that none of the roles of an identity allows. `permissions` is the list that Azure
@@ -141,10 +161,15 @@ pub fn usual_role(operation: &str) -> &'static str {
         ("microsoft.keyvault/", "Key Vault Contributor"),
         ("microsoft.web/", "Website Contributor"),
         ("microsoft.sql/", "SQL DB Contributor"),
+        ("microsoft.containerservice/managedclusters/apps/", AKS_APP_ROLE),
         ("microsoft.app/containerapps/", "Container Apps Contributor"),
     ];
     ROLES.iter().find(|(start, _)| operation.starts_with(start)).map_or("Contributor", |(_, role)| role)
 }
+
+/// The role of `infra/modules/aks-app-rbac`. It changes apps in a cluster and reads none of its secrets.
+/// The built-in writer role of AKS also reads secrets.
+pub const AKS_APP_ROLE: &str = "FDAI AKS App Operator";
 
 /// The outcome of one check.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
