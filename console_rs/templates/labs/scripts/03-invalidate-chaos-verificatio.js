@@ -11,7 +11,7 @@
           setLabUrlParams({ service: activeAksService === "order-fulfillment" ? null : activeAksService });
         }
         if (typeof LIVE_EMPTY_RENDERERS["aks-commerce"] === "function") {
-          LIVE_EMPTY_RENDERERS["aks-commerce"](`실측 시나리오(${activeAksService}) 조회 중...`);
+          LIVE_EMPTY_RENDERERS["aks-commerce"]("불러오는 중입니다.");
         }
         probePanelApi("aks-commerce", buildActiveLabQuery("aks-commerce"), { force: true });
       });
@@ -61,6 +61,11 @@
       return String(d.verdict || d.tableVerdict || "미측정").replace(/\s*\([a-z_]+\)$/i, "");
     }
 
+    /** No evaluation on record: neither a pass nor a violation. */
+    function twinUnmeasured(d) {
+      return d.verdictKey === "unmeasured" || /미수집|미측정|평가 기록 없음/.test(String(d.verdict || d.tableVerdict || "미측정"));
+    }
+
     function twinModeLabel(d) {
       return H.mode(d.mode || d.tableMode || "shadow");
     }
@@ -70,51 +75,23 @@
     }
 
     function twinSummaryText(d) {
-      if (twinIsMissing(d)) return "이 사전 검증은 저장된 목록에 없습니다. 삭제되었거나 링크가 오래되었을 수 있습니다.";
-      const verdict = twinVerdictKo(d);
+      if (twinIsMissing(d)) return "이 점검 결과는 저장된 목록에 없습니다. 새 점검으로 바뀌었거나 링크가 오래되었을 수 있습니다.";
+      if (twinUnmeasured(d)) return "이 항목은 아직 평가한 기록이 없습니다. 문제가 없다는 뜻이 아닙니다.";
       const effect = twinIsShadow(d)
-        ? "관찰 전용이라 운영 환경은 바꾸지 않았습니다."
-        : "실제 적용 규칙이라 이 판정이 배포에 그대로 반영됩니다.";
-      return `변경을 적용하기 전에 미리 점검한 결과는 '${verdict}'입니다. ${effect}`;
+        ? "관찰만 하는 규칙이라 운영 환경은 바꾸지 않았습니다."
+        : "실제로 적용하는 규칙이라 이 결과가 배포에 반영됩니다.";
+      return `저장된 점검 결과는 '${twinVerdictKo(d)}'입니다. ${effect}`;
     }
 
     function twinRecommendation(d) {
-      if (twinIsMissing(d)) return "목록에서 다른 사전 검증을 선택하세요.";
+      if (twinIsMissing(d)) return "목록에서 다른 점검 결과를 고르세요.";
       const verdict = twinVerdictKo(d);
-      if (/차단/.test(verdict)) return "위반한 규칙에 맞게 변경 내용을 고친 뒤 다시 점검하세요.";
-      if (/미수집|미측정/.test(verdict)) return "빠진 근거를 먼저 수집하세요. 그 전에는 승인하지 마세요.";
-      if (/이상 없음|통과/.test(verdict)) return "위반이 없습니다. 다음 단계로 진행할 수 있습니다.";
-      return "영향받는 리소스를 확인한 뒤 진행 여부를 판단하세요.";
+      if (/차단/.test(verdict)) return "위반한 규칙에 맞게 고친 뒤 다시 점검하세요.";
+      if (twinUnmeasured(d)) return "이 규칙을 먼저 평가하세요. 그 전에는 통과로 보지 마세요.";
+      if (/이상 없음|통과/.test(verdict)) return "이 점검에서는 찾은 항목이 없습니다. 지금 할 일은 없습니다.";
+      return "찾은 항목을 확인하고 고칠지 결정하세요.";
     }
 
-    function twinImpactText(d) {
-      const arr = Array.isArray(d.res) ? d.res : [];
-      const first = arr[0]?.name;
-      return first ? `${first}${arr.length > 1 ? ` 외 ${arr.length - 1}건` : ""}` : "확인된 리소스 없음";
-    }
-
-    function applyTwinDetail(d) {
-      if (!d) return;
-      setBadge(document.getElementById("slTwinVerdict"), d.verdictCls, twinVerdictKo(d));
-      setPlainBadge(document.getElementById("slTwinAfterCount"), d.afterCls, d.afterCount);
-      setTxt("slTwinResTitle", d.resTitle);
-      renderDiffLines(document.getElementById("slTwinBeforeLines"), "diff-line-del", d.before);
-      renderDiffLines(document.getElementById("slTwinAfterLines"), "diff-line-add", d.after);
-      renderTwinResources(document.getElementById("slTwinResources"), d.res);
-      setTxt("slTwinInspTitle", d.displayRef || H.humanizeResourceTokens(d.reviewKey || "선택한 사전 검증"));
-      setTxt("slTwinSummary", twinSummaryText(d));
-      setTxt("slTwinKvVerdict", twinVerdictKo(d));
-      setTxt("slTwinKvMode", twinModeLabel(d));
-      setTxt("slTwinFresh", d.fresh);
-      setTxt("slTwinWithheld", d.withheld);
-      setTxt("slTwinImpactMeta", twinImpactText(d));
-      setTxt("slTwinRecommendation", twinRecommendation(d));
-      const auditLink = document.getElementById("slTwinAuditLink");
-      if (auditLink) {
-        const refVal = d.corr && d.corr !== "-" && !d.corr.includes("unmeasured") ? d.corr : "";
-        auditLink.href = Sel.buildUrl("audit", refVal);
-      }
-    }
 
     function selectTwinPr(key, skipFetch, opts) {
       let resolvedKey = activeTwinPrMap[key] ? key : null;
@@ -132,19 +109,13 @@
         const reloadBtn = document.getElementById("slTwinReloadBtn");
         if (reloadBtn) reloadBtn.disabled = true;
         if (typeof LIVE_EMPTY_RENDERERS["assurance-twin"] === "function") {
-          LIVE_EMPTY_RENDERERS["assurance-twin"]("수집된 사전 검증 리뷰 없음");
+          LIVE_EMPTY_RENDERERS["assurance-twin"]("저장된 점검 결과가 없습니다.");
         }
         return;
       }
       activeTwinPrKey = resolvedKey;
       const reloadBtn = document.getElementById("slTwinReloadBtn");
       if (reloadBtn) reloadBtn.disabled = reloadBtn.hasAttribute("aria-busy");
-      const sel = document.getElementById("slTwinPrSelect");
-      if (sel) {
-        if (sel.value !== resolvedKey) sel.value = resolvedKey;
-        const opt = sel.selectedOptions && sel.selectedOptions[0];
-        sel.title = opt ? (opt.textContent || "").trim() : (d.label || d.title || "");
-      }
       let selectedTr = null;
       document.querySelectorAll("#slTwinPrTable tbody tr").forEach((tr) => {
         const on = tr.getAttribute("data-twin-pr") === resolvedKey;
@@ -153,11 +124,7 @@
         tr.setAttribute("aria-selected", String(on));
         if (on) selectedTr = tr;
       });
-      applyTwinDetail(d);
-      if (!isReducedMotionActive()) Shim.border(document.getElementById("slTwinInspector"));
-      const rulesLink = document.getElementById("slTwinRulesLink");
-      if (rulesLink) rulesLink.href = Sel.buildUrl("rules", d.reviewKey || resolvedKey);
-      updateLabChatContext("변경 영향 시뮬레이션", d.displayRef || d.reviewKey || resolvedKey, d.summary || d.verdict || "");
+      updateLabChatContext("변경 영향 시뮬레이션", d.displayRef || d.reviewKey || resolvedKey, d.verdict || "");
       if (!(opts && opts.skipUrl) && getActivePanelId() === "assurance-twin") {
         Sel.set(resolvedKey, { push: false });
       }
@@ -194,7 +161,7 @@
         "slTwinMoreBtn",
         "건"
       );
-      setTxt("slTwinListCount", `표시: ${shown} / ${rows.length} 리뷰`);
+      setTxt("slTwinListCount", rows.length ? `${rows.length}건 중 ${shown}건` : "");
       const empty = document.getElementById("slTwinEmpty");
       if (empty) empty.hidden = rows.length === 0 || matched.length > 0;
       saveLabFilterState();
@@ -239,7 +206,7 @@
       });
       if (getActivePanelId() === "assurance-twin") setLabUrlParams({ verdict: null, q: null });
       filterTwinRows();
-      toast("PR 목록의 검색어와 필터를 초기화했습니다.");
+      toast("검색어와 필터를 지웠습니다.");
     };
     document.getElementById("slTwinResetBtn")?.addEventListener("click", resetTwinFilters);
     document.getElementById("slTwinActiveFilterBtn")?.addEventListener("click", resetTwinFilters);
@@ -248,18 +215,6 @@
     });
 
     document.getElementById("slTwinPrTable")?.addEventListener("sl:table-sorted", filterTwinRows);
-    document.getElementById("slTwinPrSelect")?.addEventListener("change", (ev) => selectTwinPr(ev.target.value, false));
-    document.getElementById("slTwinCopyLinkBtn")?.addEventListener("click", (ev) => {
-      copyItemDeepLink("assurance-twin", activeTwinPrKey || Sel.get(), ev.currentTarget);
-    });
-    document.getElementById("slTwinCopyHashBtn")?.addEventListener("click", (ev) => {
-      const hashText = (document.getElementById("slTwinDigest")?.textContent || "").trim();
-      if (!hashText || hashText === "-" || /미측정|미수집|unavailable|not-measured/i.test(hashText)) {
-        toast("복사할 무결성 해시가 아직 없습니다.");
-        return;
-      }
-      copyLabText(hashText, ev.currentTarget, "무결성 해시를 복사했습니다.");
-    });
 
     /* --- Panel 4: Forecast Learning Calibration SVG + 84-cell 2D Keyboard Heatmap --- */
     const calSvg = document.getElementById("slCalSvg");
@@ -290,60 +245,64 @@
       }
     }
 
-    function syncForecastInspectorFocus(sourceLabel, toneCls) {
-      setBadge(document.getElementById("slForecastActiveSource"), toneCls || "tone-live", sourceLabel || "전체 요약");
-      Shim.border(document.getElementById("slForecastInspector"));
-    }
 
-    /** Fills the forecast side panel for one item: its own title, up to four facts and the next step. */
-    function setForecastDetail(title, summary, rows, nextStep) {
-      setTxt("slForecastInspTitle", title);
-      setTxt("slForecastSummary", summary);
-      const shown = (Array.isArray(rows) ? rows : []).filter((r) => r && r[1] != null && String(r[1]).trim() && r[1] !== "-").slice(0, 4);
-      [
-        ["slDebtLabel1", "slDebtCompleteness"],
-        ["slDebtLabel2", "slDebtOverdue"],
-        ["slDebtLabel3", "slDebtOutbox"],
-        ["slDebtLabel5", "slDebtLead"]
-      ].forEach(([labelId, valueId], i) => {
-        const cell = document.getElementById(valueId)?.closest(".drawer-kv-cell");
-        if (cell) cell.style.display = shown[i] ? "" : "none";
-        if (!shown[i]) return;
-        setTxt(labelId, shown[i][0]);
-        setTxt(valueId, String(shown[i][1]));
+    /** Opens one forecast item (a test, a time slot or a result) under its own name. */
+    function openForecastDrawer(itemKey, detail, triggerEl, opts) {
+      activeForecastItemId = itemKey;
+      if (opts && opts.open === false) {
+        updateLabChatContext("예측 모델 학습", detail.title, detail.summary);
+        return;
+      }
+      openUpgradedDrawer({
+        triggerEl,
+        itemId: itemKey,
+        skipUrl: !!(opts && opts.skipUrl),
+        title: detail.title,
+        badge: detail.badge || "",
+        tone: detail.tone || "neutral",
+        meta: detail.meta || "실험 · 저장된 기록",
+        summary: detail.summary,
+        primaryFacts: detail.rows,
+        nextStep: detail.next,
+        nextLinks: [{ label: "온톨로지", href: Sel.buildUrl("ontology", "") }],
+        techFacts: [["항목 ID", detail.rawKey || itemKey]],
+        href: Sel.buildUrl("live", ""),
+        hrefLabel: "실시간 모니터링 보기"
       });
-      setForecastRetention(null);
-      if (nextStep) setTxt("slForecastRecommendation", nextStep);
     }
 
-    /** The retention row belongs to the overview only; a selected item hides it. */
-    function setForecastRetention(value) {
-      const row = document.getElementById("slDebtRetention")?.closest(".insp-kv");
-      if (row) row.style.display = value ? "" : "none";
-      if (value) setTxt("slDebtRetention", value);
-    }
+    const FORECAST_TARGET_PCT = 80;
 
     /** Text of one benchmark group, shared by the curve point and the table row. */
     function forecastBinDetail(bin, label) {
       const total = Number(bin.total || 0);
-      const measured = total > 0 && bin.pass_rate_pct != null;
-      if (!measured) {
+      const base = { title: label, meta: "실험 · 준비된 시험의 결과", rawKey: bin.mechanism || "" };
+      if (!(total > 0 && bin.pass_rate_pct != null)) {
         return {
-          title: label,
-          summary: "검증 표본이 없어 통과율을 계산하지 않았습니다.",
-          rows: [["표본", `${labFormatNumber(total, 0)}건`], ["판정", "미측정"]],
-          next: "표본이 더 쌓인 뒤 다시 확인하세요."
+          ...base,
+          badge: "미측정",
+          summary: "시험한 기록이 없어 통과율을 계산하지 않았습니다.",
+          rows: [["시험 수", `${labFormatNumber(total, 0)}건`], ["통과율", "", "시험한 기록이 없습니다."]],
+          next: "시험이 더 쌓인 뒤 다시 확인하세요."
         };
       }
       const rate = Number(bin.pass_rate_pct);
       const passed = Number(bin.passed || 0);
+      const enough = rate >= FORECAST_TARGET_PCT;
       return {
-        title: label,
-        summary: `검증 표본 ${labFormatNumber(total, 0)}건 중 ${labFormatNumber(passed, 0)}건이 통과했습니다. 통과율은 ${labFormatPercent(rate, 1)}입니다.`,
-        rows: [["판정", rate >= 80 ? "목표 충족" : "목표 미달"], ["목표", "80% 이상"], ["통과하지 못한 표본", `${labFormatNumber(Math.max(0, total - passed), 0)}건`]],
-        next: rate >= 80
-          ? "지금 할 일은 없습니다. 통과율이 떨어지는지만 주기적으로 확인하세요."
-          : "통과하지 못한 표본의 원인을 확인한 뒤 판정 기준을 조정하세요."
+        ...base,
+        badge: enough ? "기준 이상" : "기준 미달",
+        tone: enough ? "live" : "sre",
+        summary: `이 진단 방식은 준비된 시험 ${labFormatNumber(total, 0)}건 중 ${labFormatNumber(passed, 0)}건을 통과했습니다. 미래를 예측해 맞힌 비율이 아닙니다.`,
+        rows: [
+          ["통과율", labFormatPercent(rate, 1)],
+          ["통과하지 못한 시험", `${labFormatNumber(Math.max(0, total - passed), 0)}건`],
+          ["기준", `${FORECAST_TARGET_PCT}% 이상 (이 화면에서 정한 값)`],
+          ["예측이 맞은 비율", "", "예측과 실제 결과를 비교한 기록이 없습니다."]
+        ],
+        next: enough
+          ? "지금 할 일은 없습니다."
+          : "통과하지 못한 시험의 원인을 확인하기 전에는 이 방식의 판단을 그대로 믿지 마세요."
       };
     }
 
@@ -362,20 +321,11 @@
       const itemKey = `bin:${circleEl.getAttribute("data-cal-idx") || "0"}`;
       activeForecastItemId = itemKey;
       if (calReadout) calReadout.textContent = p.tip || "";
-      const detail = p.detail || { title: p.utTitle || "선택한 구간", summary: p.tip || "", rows: [], next: "" };
-      setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
-      setTxt("slForecastTechKey", p.rawKey || itemKey);
-      syncForecastInspectorFocus("검증 곡선", p.unmeasured ? "tone-neutral" : "tone-live");
-      updateLabChatContext("예측 모델 학습", p.utTitle || itemKey, p.tip || "");
-      const liveLink = document.getElementById("slForecastLiveLink");
-      if (liveLink) liveLink.href = Sel.buildUrl("live", "");
-      if (!(opts && opts.skipUrl) && getActivePanelId() === "forecast-learning") {
-        Sel.set(itemKey, { push: false });
-      }
+      openForecastDrawer(itemKey, p.detail || { title: p.utTitle || "진단 방식", summary: p.tip || "", rows: [], next: "" }, circleEl, opts);
       if (opts && opts.focus) Sel.focus(circleEl);
     }
 
-    function renderCalSvgSeries(points, dashedTail, emptyText) {
+    function renderCalSvgSeries(points, emptyText) {
       const grp = document.getElementById("slCalSeriesGroup");
       if (!grp) return;
       const frag = document.createDocumentFragment();
@@ -391,7 +341,7 @@
         txt.setAttribute("x", "310");
         txt.setAttribute("y", "142");
         txt.setAttribute("text-anchor", "middle");
-        txt.textContent = emptyText || "아직 수집된 검증 표본이 없습니다 (미측정)";
+        txt.textContent = emptyText || "시험한 기록이 없습니다.";
         frag.append(guideRing, txt);
         moveCalCrosshair(null);
         grp.replaceChildren(frag);
@@ -403,29 +353,22 @@
       const nodeLayer = document.createElementNS(SVG_NS, "g");
       nodeLayer.setAttribute("class", "sl-cal-nodes");
 
-      const solidPts = points.filter((p) => !p.unmeasured);
-      if (solidPts.length >= 2) {
-        const poly = document.createElementNS(SVG_NS, "polyline");
-        poly.setAttribute("fill", "none");
-        poly.setAttribute("stroke", "var(--sig-live)");
-        poly.setAttribute("stroke-width", "2.4");
-        poly.setAttribute("stroke-linecap", "round");
-        poly.setAttribute("stroke-linejoin", "round");
-        poly.setAttribute("points", solidPts.map((p) => `${p.cx},${p.cy}`).join(" "));
-        edgeLayer.appendChild(poly);
-      }
-
-      if (dashedTail) {
-        const line = document.createElementNS(SVG_NS, "line");
-        line.setAttribute("x1", String(dashedTail.x1));
-        line.setAttribute("y1", String(dashedTail.y1));
-        line.setAttribute("x2", String(dashedTail.x2));
-        line.setAttribute("y2", String(dashedTail.y2));
-        line.setAttribute("stroke", "var(--cs-text-soft)");
-        line.setAttribute("stroke-width", "1.8");
-        line.setAttribute("stroke-dasharray", "3 3");
-        edgeLayer.appendChild(line);
-      }
+      // Each point is a different diagnosis, so the points stand on their own stems and are not joined.
+      points.forEach((p, idx) => {
+        const stem = document.createElementNS(SVG_NS, "line");
+        stem.setAttribute("x1", String(p.cx));
+        stem.setAttribute("x2", String(p.cx));
+        stem.setAttribute("y1", "188");
+        stem.setAttribute("y2", String(p.cy));
+        stem.setAttribute("stroke", p.fill || "var(--sig-live)");
+        stem.setAttribute("stroke-width", "2");
+        const no = document.createElementNS(SVG_NS, "text");
+        no.setAttribute("x", String(p.cx));
+        no.setAttribute("y", "208");
+        no.setAttribute("text-anchor", "middle");
+        no.textContent = String(idx + 1);
+        edgeLayer.append(stem, no);
+      });
 
       points.forEach((p, idx) => {
         const c = document.createElementNS(SVG_NS, "circle");
@@ -447,7 +390,7 @@
           c.setAttribute("stroke-width", "1.6");
         }
         c.setAttribute("tabindex", "0");
-        c.setAttribute("data-ut-title", p.utTitle || "예측 확률 보정 곡선");
+        c.setAttribute("data-ut-title", p.utTitle || "진단 방식별 시험 통과율");
         c.setAttribute("data-ut-val", p.utVal || "미측정");
         c.setAttribute("data-ut-meta", p.utMeta || "");
         c.setAttribute("data-ut-tone", p.utTone || "neutral");
@@ -470,7 +413,7 @@
           if (window.fdaiTip && typeof window.fdaiTip.show === "function") {
             const r = c.getBoundingClientRect();
             window.fdaiTip.show({
-              title: p.utTitle || "예측 확률 보정 곡선",
+              title: p.utTitle || "진단 방식별 시험 통과율",
               val: p.utVal || "",
               body: p.tip || "",
               meta: p.utMeta || "",
@@ -485,23 +428,9 @@
       });
       frag.append(edgeLayer, nodeLayer);
 
-      if (solidPts.length > 0) {
-        const latest = solidPts[solidPts.length - 1];
-        const liveRing = document.createElementNS(SVG_NS, "circle");
-        liveRing.setAttribute("class", "fdai-svg-live-ring");
-        liveRing.setAttribute("cx", String(latest.cx));
-        liveRing.setAttribute("cy", String(latest.cy));
-        liveRing.setAttribute("r", "8");
-        nodeLayer.appendChild(liveRing);
-      }
-
       moveCalCrosshair(null);
       grp.replaceChildren(frag);
     }
-
-    document.getElementById("slForecastCopyLinkBtn")?.addEventListener("click", (ev) => {
-      copyItemDeepLink("forecast-learning", activeForecastItemId || Sel.get(), ev.currentTarget);
-    });
 
     if (calSvg && calReadout) {
       let cachedCalRect = null;
@@ -553,16 +482,6 @@
     const HM_HOURS = ["00h", "02h", "04h", "06h", "08h", "10h", "12h", "14h", "16h", "18h+", "+1h", "+2h"];
     const HM_CLASS = { 0: "hm-0", 1: "hm-1", 2: "hm-2", 3: "hm-3", 4: "hm-4", 5: "hm-fc", 6: "sl-hm-unmeasured" };
     const HM_TONE = { 0: "live", 1: "live", 2: "live", 3: "sre", 4: "sec", 5: "sre", 6: "neutral" };
-    const HM_VAL = { 0: "0.6%", 1: "1.2%", 2: "2.8%", 3: "4.1%", 4: "6.4%", 5: "예측 +1~2h", 6: "미수집" };
-    const HM_TEXT = {
-      0: "오차율 0.6% · 정상 (미탐/오탐 0건)",
-      1: "오차율 1.2% · 양호 (안정 구간)",
-      2: "오차율 2.8% · 경미 편차 (주기 학습 반영)",
-      3: "오차율 4.1% · 주의 (수집 지연 1건)",
-      4: "오차율 6.4% · 보정 필요 (주기 이동 4건)",
-      5: "아직 오지 않은 예측 구간",
-      6: "데이터 없음 (미수집)"
-    };
     const hmGrid = document.getElementById("slForecastHeatmap");
     const hmOut = document.getElementById("slHmReadout");
 
@@ -579,7 +498,7 @@
       const day = HM_DAYS[Number(cell.getAttribute("data-hm-row") || "0")] || "";
       const hour = HM_HOURS[Number(cell.getAttribute("data-hm-col") || "0")] || "";
       const m = hour.match(/^(\d{2})h(\+?)$/);
-      if (!m) return `${day}요일 예측 구간 (${hour})`;
+      if (!m) return `${day}요일 예측 자리 (${hour})`;
       const end = m[2] ? 24 : Number(m[1]) + 2;
       return `${day}요일 ${m[1]}~${String(end).padStart(2, "0")}시`;
     }
@@ -587,30 +506,23 @@
     function heatmapCellDetail(cell) {
       const info = cell.fdaiHeatCell || {};
       const title = heatmapSlotName(cell);
+      const meta = "실험 · 저장된 관측 기록 (KST)";
       if (info.level === 5) {
-        return { title, summary: "아직 오지 않은 시간대라 실측값이 없습니다.", rows: [["상태", "예측 구간"]], next: "해당 시간이 지난 뒤 다시 확인하세요." };
+        return { title, meta, badge: "기록 없음", summary: "앞으로의 관측을 예측해 보여 줄 자리입니다. 예측하는 기능이 아직 없어 늘 비어 있습니다.", rows: [["예측 값", "", "예측 기능이 아직 없습니다."]], next: "지금 할 일은 없습니다." };
       }
-      if (info.level === 6 || (info.live && !info.total)) {
-        return { title, summary: "이 시간대에는 수집된 관측이 없습니다.", rows: [["상태", "미수집"]], next: "이 시간대에 수집기가 실행됐는지 확인하세요." };
-      }
-      if (!info.live) {
-        const parts = String(cell.getAttribute("data-hm-body") || "").split(" · ");
-        return {
-          title,
-          summary: `이 시간대의 예측 오차율은 ${cell.getAttribute("data-hm-val") || "-"}입니다.`,
-          rows: [["해석", parts.slice(1).join(" · ")]],
-          next: info.level >= 3 ? "경보가 잘못 울린 원인을 확인하고 판정 기준을 조정하세요." : "지금 할 일은 없습니다."
-        };
+      if (info.level === 6 || !info.total) {
+        return { title, meta, badge: "기록 없음", summary: "고른 기간에 이 시간대의 관측 기록이 없습니다.", rows: [["관측 건수", "", "수집기가 이 시간에 기록하지 않았습니다."]], next: "이 시간대에 수집기가 실행됐는지 확인하세요." };
       }
       const total = Number(info.total || 0);
       const partial = Number(info.incomplete || 0);
       const full = Math.max(0, total - partial);
       return {
         title,
+        meta,
         summary: partial > 0
-          ? `관측 ${labFormatNumber(total, 0)}건 중 ${labFormatNumber(partial, 0)}건은 스냅샷 사이의 구간만 확인됐습니다. 그 사이의 세부 변화는 알 수 없습니다.`
+          ? `관측 ${labFormatNumber(total, 0)}건 중 ${labFormatNumber(partial, 0)}건은 두 수집 시점의 상태만 비교했습니다. 그 사이에 무엇이 바뀌었는지는 알 수 없습니다.`
           : `관측 ${labFormatNumber(total, 0)}건을 모두 빠짐없이 확인했습니다.`,
-        rows: [["관측 건수", `${labFormatNumber(total, 0)}건`], ["빠짐없이 확인", `${labFormatNumber(full, 0)}건`], ["스냅샷 구간만 확인", partial > 0 ? `${labFormatNumber(partial, 0)}건` : ""]],
+        rows: [["관측 건수", `${labFormatNumber(total, 0)}건`], ["빠짐없이 확인", `${labFormatNumber(full, 0)}건`], ["수집 시점만 비교", `${labFormatNumber(partial, 0)}건`]],
         next: partial > 0 ? "세부 변화가 필요하면 활동 로그 수집이 켜져 있는지 확인하세요." : "지금 할 일은 없습니다."
       };
     }
@@ -627,21 +539,11 @@
       cell.tabIndex = 0;
       const slotLabel = cell.getAttribute("data-hm-slot") || "";
       const cellVal = cell.getAttribute("data-hm-val") || "";
-      const cellBody = cell.getAttribute("data-hm-body") || "";
       const rIdx = cell.getAttribute("data-hm-row") || "0";
       const cIdx = cell.getAttribute("data-hm-col") || "0";
-      if (hmOut) hmOut.textContent = `활성 슬롯: ${slotLabel} (${cellVal})`;
+      if (hmOut) hmOut.textContent = `${slotLabel}: ${cellVal}`;
       if (syncUrl) {
-        const detail = heatmapCellDetail(cell);
-        setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
-        const cellKey = `cell:${rIdx}-${cIdx}`;
-        setTxt("slForecastTechKey", cellKey);
-        activeForecastItemId = cellKey;
-        syncForecastInspectorFocus("시간대", "tone-neutral");
-        updateLabChatContext("예측 모델 학습", `${slotLabel} (KST)`, cellBody);
-        if (!(opts && opts.skipUrl) && getActivePanelId() === "forecast-learning") {
-          Sel.set(cellKey, { push: false });
-        }
+        openForecastDrawer(`cell:${rIdx}-${cIdx}`, heatmapCellDetail(cell), cell, opts);
       }
     }
 
@@ -687,7 +589,7 @@
       });
     }
 
-    function renderForecastHeatmapGrid(rowsMatrix, liveMeta) {
+    function renderForecastHeatmapGrid(rowsMatrix) {
       if (!hmGrid) return;
       const matrix = Array.isArray(rowsMatrix) && rowsMatrix.length === 7
         ? rowsMatrix
@@ -723,22 +625,17 @@
           cell.setAttribute("aria-selected", "false");
           if (!firstCellRef) firstCellRef = cell;
           const slotLabel = `${day} ${hr}`;
-          let cellBody = HM_TEXT[lvl] || HM_TEXT[6];
-          let cellVal = HM_VAL[lvl] || "미수집";
-          if (liveMeta && isObj) {
-            if (lvl === 5) {
-              cellVal = "예측 +1~2h";
-              cellBody = "아직 오지 않은 예측 구간";
-            } else if (lvl === 6 || !rawCell.total) {
-              cellVal = "미수집";
-              cellBody = "데이터 없음 (미수집)";
-            } else {
-              cellVal = `${rawCell.total}건`;
-              cellBody = `관측 ${rawCell.total}건 (스냅샷 구간만 확인 ${rawCell.incomplete || 0}건)`;
-            }
+          let cellBody = "기록 없음";
+          let cellVal = "기록 없음";
+          if (lvl === 5) {
+            cellVal = "예측 자리";
+            cellBody = "예측 기능이 아직 없습니다.";
+          } else if (lvl !== 6 && isObj && rawCell.total) {
+            cellVal = `${labFormatNumber(rawCell.total, 0)}건`;
+            cellBody = rawCell.incomplete ? `이 중 ${labFormatNumber(rawCell.incomplete, 0)}건은 수집 시점만 비교` : "모두 빠짐없이 확인";
           }
-          cell.fdaiHeatCell = { level: lvl, live: Boolean(liveMeta), total: isObj ? rawCell.total : null, incomplete: isObj ? rawCell.incomplete : null };
-          const msg = `${slotLabel}: ${cellBody}`;
+          cell.fdaiHeatCell = { level: lvl, total: isObj ? rawCell.total : null, incomplete: isObj ? rawCell.incomplete : null };
+          const msg = `${slotLabel}: ${cellVal}`;
           cell.setAttribute("aria-label", msg);
           cell.setAttribute("data-hm-label", msg);
           cell.setAttribute("data-hm-slot", slotLabel);
@@ -746,18 +643,12 @@
           cell.setAttribute("data-hm-body", cellBody);
           cell.setAttribute("data-hm-row", String(rIdx));
           cell.setAttribute("data-hm-col", String(cIdx));
-          cell.setAttribute("data-ut-title", `예측 커버리지 히트맵 · ${slotLabel}`);
+          cell.setAttribute("data-ut-title", slotLabel);
           cell.setAttribute("data-ut-val", cellVal);
           cell.setAttribute("data-ut-body", cellBody);
-          cell.setAttribute("data-ut-meta", liveMeta ? "실측 커버리지 · 방향키 이동" : "14일 주기 표본 · 방향키 이동");
+          cell.setAttribute("data-ut-meta", "방향키로 옮길 수 있습니다.");
           cell.setAttribute("data-ut-tone", HM_TONE[lvl] || "neutral");
-          if (liveMeta && !firstSelectedMsg && lvl >= 1 && lvl <= 4) {
-            cell.classList.add("is-selected");
-            cell.setAttribute("aria-selected", "true");
-            cell.tabIndex = 0;
-            hasFocusable = true;
-            firstSelectedMsg = msg;
-          } else if (!liveMeta && rIdx === 0 && cIdx === 9) {
+          if (!firstSelectedMsg && lvl >= 1 && lvl <= 4) {
             cell.classList.add("is-selected");
             cell.setAttribute("aria-selected", "true");
             cell.tabIndex = 0;
@@ -773,29 +664,38 @@
       hmGrid.replaceChildren(frag);
       if (hmOut) {
         hmOut.textContent = firstSelectedMsg
-          ? `선택 셀: ${firstSelectedMsg}`
-          : "선택 셀: 모든 시간대 미수집";
+          ? firstSelectedMsg
+          : "고른 기간에 관측 기록이 없습니다.";
       }
     }
 
+    // The first three count rule evaluations, the others count observations, so each row names its own total.
     const FORECAST_OUTCOME_TEXT = {
-      compliant: ["평가한 리소스가 기준선과 일치했습니다.", "지금 할 일은 없습니다."],
-      violated: ["평가한 리소스가 기준선에서 벗어났습니다.", "정책 규칙 화면에서 위반한 규칙과 리소스를 확인하세요."],
-      abstained: ["근거가 부족해 위반인지 판단하지 않았습니다.", "빠진 수집 항목을 채운 뒤 다시 평가하세요."],
-      snapshot_interval_only: ["스냅샷 사이의 구간만 확인돼 그 사이의 세부 변화는 알 수 없습니다.", "세부 변화가 필요하면 활동 로그 수집이 켜져 있는지 확인하세요."],
-      true_positive: ["", "지금 할 일은 없습니다."],
-      false_positive: ["", "바뀐 일정에 맞게 판정 기준을 조정하세요."],
-      false_negative: ["", "수집기 응답 지연부터 해결하세요."]
+      compliant: ["기준에 맞음", "평가한 리소스가 정책 기준과 맞았습니다.", "지금 할 일은 없습니다.", "평가"],
+      violated: ["기준에서 벗어남", "평가한 리소스가 정책 기준과 달랐습니다.", "정책 규칙 화면에서 어떤 규칙과 리소스인지 확인하세요.", "평가"],
+      abstained: ["판단 보류", "근거가 부족해 기준에 맞는지 판단하지 않았습니다.", "빠진 수집 항목을 채운 뒤 다시 평가하세요.", "평가"],
+      benchmark_passed: ["진단 시험 통과", "준비된 시험에서 원인을 바르게 골랐습니다.", "지금 할 일은 없습니다.", "시험"],
+      benchmark_failed: ["진단 시험 미통과", "준비된 시험에서 원인을 바르게 고르지 못했습니다.", "위 표에서 통과율이 낮은 진단 방식을 확인하세요.", "시험"],
+      snapshot_interval_only: ["수집 시점만 비교", "두 수집 시점의 상태만 비교했습니다. 그 사이에 무엇이 바뀌었는지는 알 수 없습니다.", "세부 변화가 필요하면 활동 로그 수집이 켜져 있는지 확인하세요.", "관측"],
+      initial_state_only: ["처음 상태만 기록", "처음 기록한 상태라 비교할 이전 상태가 없습니다.", "다음 수집 뒤에 다시 확인하세요.", "관측"]
     };
 
+    function forecastOutcomeText(it, outKey) {
+      const known = FORECAST_OUTCOME_TEXT[outKey.split(":")[0]];
+      return { label: known?.[0] || it.label || outKey, summary: known?.[1] || it.note || "", next: known?.[2] || "해당 항목의 기록을 확인하세요.", of: known?.[3] || "" };
+    }
+
     function forecastOutcomeDetail(it, outKey) {
-      const known = FORECAST_OUTCOME_TEXT[outKey.split(":")[0]] || ["", ""];
-      const summary = (known[0]) || it.utBody || known[0] || it.note || "";
+      const text = forecastOutcomeText(it, outKey);
+      const count = Number(it.count || 0);
+      const pct = Number(it.pct || 0);
       return {
-        title: it.label || outKey,
-        summary,
-        rows: [["건수", `${labFormatNumber(Number(it.count || 0), 0)}건`], ["비율", `${it.pct ?? 0}%`]],
-        next: known[1] || "해당 항목의 기록을 확인하세요."
+        title: text.label,
+        rawKey: outKey,
+        meta: "실험 · 저장된 평가와 관측",
+        summary: text.summary,
+        rows: [["건수", `${labFormatNumber(count, 0)}건`], [text.of ? `전체 ${text.of} 중 비율` : "비율", labFormatPercent(pct, 1)]],
+        next: text.next
       };
     }
 
@@ -805,7 +705,7 @@
       if (!Array.isArray(items) || items.length === 0) {
         const note = document.createElement("div");
         note.className = "sl-unmeasured-note";
-        note.textContent = emptyMsg || "수집된 결과 분포 데이터가 없습니다 (미측정).";
+        note.textContent = emptyMsg || "저장된 결과가 없습니다.";
         list.replaceChildren(note);
         return;
       }
@@ -817,52 +717,35 @@
         row.tabIndex = 0;
         row.setAttribute("role", "button");
         row.setAttribute("data-outcome-key", outKey);
-        row.setAttribute("data-ut-title", it.utTitle || it.label || it.key || "결과 항목");
-        row.setAttribute("data-ut-val", `${it.count ?? 0}건 (${it.pct ?? 0}%)`);
-        row.setAttribute("data-ut-body", it.utBody || it.note || "로컬 원장 실측");
-        row.setAttribute("data-ut-tone", it.tone || "neutral");
+        const text = forecastOutcomeText(it, outKey);
         const strong = document.createElement("strong");
-        strong.textContent = it.label || it.key || "-";
+        strong.textContent = text.label;
         const track = document.createElement("div");
         track.className = "sl-ratio-track";
         const fill = document.createElement("div");
-        const fillCls = it.tone === "sre" ? "is-sre" : (it.tone === "sec" ? "is-sec" : (it.tone === "neutral" ? "is-neutral" : ""));
+        const fillCls = it.tone === "sre" ? "is-sre" : (it.tone === "live" ? "" : "is-neutral");
         fill.className = `sl-ratio-fill ${fillCls}`.trim();
         const pctVal = Math.max(0, Math.min(100, Number(it.pct || 0)));
         fill.style.width = pctVal > 0 ? `${Math.max(2, pctVal)}%` : "0%";
         track.appendChild(fill);
         const meta = document.createElement("span");
         meta.className = "sl-num-cell";
-        meta.textContent = `${it.count ?? 0}건 (${it.pct ?? 0}%) · ${it.note || "-"}`;
+        meta.textContent = text.of
+          ? `${labFormatNumber(it.count ?? 0, 0)}건 · 전체 ${text.of}의 ${labFormatPercent(Number(it.pct || 0), 1)}`
+          : `${labFormatNumber(it.count ?? 0, 0)}건`;
         const arrowWrap = document.createElement("span");
         arrowWrap.className = "sl-ratio-arrow";
-        const activeTag = document.createElement("span");
-        activeTag.className = "cs-status-inline tone-live sl-ratio-active-badge";
-        const activeDot = document.createElement("span");
-        activeDot.className = "cs-dot";
-        activeTag.append(activeDot, document.createTextNode("✓ 선택됨"));
-        activeTag.hidden = true;
         const chev = document.createElement("span");
         chev.setAttribute("aria-hidden", "true");
         chev.textContent = "›";
-        arrowWrap.append(activeTag, chev);
+        arrowWrap.append(chev);
         row.append(strong, track, meta, arrowWrap);
         const pick = (opts) => {
           list.querySelectorAll(".sl-ratio-row.is-selected").forEach((r) => {
             r.classList.remove("is-selected");
-            const b = r.querySelector(".sl-ratio-active-badge");
-            if (b) b.hidden = true;
           });
           row.classList.add("is-selected");
-          activeTag.hidden = false;
-          const itemId = `out:${outKey}`;
-          activeForecastItemId = itemId;
-          const detail = forecastOutcomeDetail(it, outKey);
-          setForecastDetail(detail.title, detail.summary, detail.rows, detail.next);
-          setTxt("slForecastTechKey", outKey);
-          syncForecastInspectorFocus("결과 분포", it.tone === "sre" ? "tone-sre" : "tone-neutral");
-          updateLabChatContext("예측 모델 학습", it.label || outKey, `${it.count ?? 0}건 (${it.pct ?? 0}%)`);
-          if (!(opts && opts.skipUrl) && getActivePanelId() === "forecast-learning") Sel.set(itemId, { push: false });
+          openForecastDrawer(`out:${outKey}`, forecastOutcomeDetail(it, outKey), row, opts);
         };
         row.fdaiPick = pick;
         row.addEventListener("click", () => pick());
@@ -876,35 +759,22 @@
     let activeConvId = null;
     const sessionDisputes = [];
 
-    const LIVE_DEFAULT_RUBRIC_LABELS = ["호출 단계", "실행 방식", "토큰 사용", "평가 기록"];
-
-    function setRubricRows(labels, values) {
-      const fallbackLabels = LIVE_DEFAULT_RUBRIC_LABELS;
-      for (let i = 0; i < 4; i++) {
-        let lbl = Array.isArray(labels) && labels[i] ? String(labels[i]) : fallbackLabels[i];
-        let val = Array.isArray(values) && values[i] != null ? String(values[i]) : "-";
-        if (!(Array.isArray(labels) && labels[i]) && val.includes(": ")) {
-          const colonIdx = val.indexOf(": ");
-          if (colonIdx > 0 && colonIdx <= 16) {
-            lbl = val.slice(0, colonIdx).trim();
-            val = val.slice(colonIdx + 2).trim();
-          }
-        }
-        setTxt(`slRubricLabel${i + 1}`, lbl);
-        setTxt(`slRubric${i + 1}`, val || "-");
-      }
-    }
+    // The form lives in the page and is shown inside the drawer of the selected record.
+    const disputeBox = document.getElementById("slDisputeBox");
 
     function renderDisputeListForCurrentMode() {
-      const list = document.getElementById("slDisputeList");
+      const list = disputeBox?.querySelector("#slDisputeList");
       if (!list) return;
-      const entries = sessionDisputes;
-      setTxt("slDisputeSummaryHint", entries.length > 0 ? `${entries.length}건 기록됨` : "펼쳐서 작성");
       const frag = document.createDocumentFragment();
-      entries.forEach((entry) => {
+      sessionDisputes.filter((entry) => entry.id === activeConvId).forEach((entry) => {
         const item = document.createElement("div");
         item.className = "sl-dispute-item";
-        item.textContent = entry;
+        const reason = document.createElement("strong");
+        reason.textContent = entry.reason;
+        const body = document.createElement("span");
+        body.setAttribute("data-i18n-skip", "");
+        body.textContent = entry.text;
+        item.append(reason, body);
         frag.appendChild(item);
       });
       list.replaceChildren(frag);
@@ -946,19 +816,10 @@
       tbody.replaceChildren(frag);
     }
 
-    function syncConvVerdictChipsDom(verdict) {
-      const chipVal = verdict === "review" ? "abstain" : (["all", "pass", "fail", "abstain"].includes(verdict) ? verdict : "all");
-      document.querySelectorAll("#slConvVerdictChips [data-conv-chip]").forEach((btn) => {
-        const on = btn.getAttribute("data-conv-chip") === chipVal;
-        btn.classList.toggle("is-active", on);
-        btn.setAttribute("aria-pressed", String(on));
-      });
-    }
 
     function filterConv() {
       const q = (document.getElementById("slConvSearch")?.value || "").trim().toLowerCase();
       const v = document.getElementById("slConvFilter")?.value || "all";
-      syncConvVerdictChipsDom(v);
       if (convFailFirst) applyConvFailFirstOrder();
       const rows = Array.from(document.querySelectorAll("#slConvTable tbody tr[data-conv-id]"));
       const matched = [];
@@ -985,7 +846,7 @@
         "slConvMoreBtn",
         "건"
       );
-      setTxt("slConvCount", `표시: ${shown} / ${rows.length} 케이스`);
+      setTxt("slConvCount", rows.length ? `${rows.length}건 중 ${shown}건` : "");
       const empty = document.getElementById("slConvEmpty");
       if (empty) empty.hidden = rows.length === 0 || matched.length > 0;
       saveLabFilterState();
@@ -1005,24 +866,7 @@
     document.getElementById("slConvFilter")?.addEventListener("change", () => {
       tableExpandedState.conv = false;
       const v = document.getElementById("slConvFilter")?.value || "all";
-      syncConvVerdictChipsDom(v);
       if (getActivePanelId() === "conversation-assurance") setLabUrlParams({ verdict: v === "all" ? null : v });
-      filterConv();
-    });
-    document.getElementById("slConvVerdictChips")?.addEventListener("click", (ev) => {
-      const btn = ev.target instanceof Element ? ev.target.closest("[data-conv-chip]") : null;
-      if (!btn) return;
-      const chip = btn.getAttribute("data-conv-chip") || "all";
-      const selVal = chip === "abstain" ? "review" : chip;
-      const filterSel = document.getElementById("slConvFilter");
-      if (filterSel && Array.from(filterSel.options).some((o) => o.value === selVal)) {
-        filterSel.value = selVal;
-      }
-      syncConvVerdictChipsDom(chip);
-      tableExpandedState.conv = false;
-      if (getActivePanelId() === "conversation-assurance") {
-        setLabUrlParams({ verdict: chip === "all" ? null : chip });
-      }
       filterConv();
     });
     const resetConvFilters = () => {
@@ -1030,44 +874,29 @@
       const s = document.getElementById("slConvSearch"), f = document.getElementById("slConvFilter");
       if (s) s.value = "";
       if (f) f.value = "all";
-      syncConvVerdictChipsDom("all");
       tableExpandedState.conv = false;
       if (getActivePanelId() === "conversation-assurance") setLabUrlParams({ verdict: null, q: null });
       filterConv();
-      toast("대화 목록의 검색어와 필터를 초기화했습니다.");
+      toast("검색어와 필터를 지웠습니다.");
     };
     document.getElementById("slConvFailFirstBtn")?.addEventListener("click", () => {
       setConvFailFirstMode(!convFailFirst);
       if (!convFailFirst) applyConvFailFirstOrder();
-      toast(convFailFirst ? "실패 케이스 우선 정렬을 적용했습니다." : "기본 순서 정렬로 복원했습니다.");
+      toast(convFailFirst ? "실패한 기록을 먼저 보여 줍니다." : "원래 순서로 되돌렸습니다.");
     });
     document.getElementById("slConvResetBtn")?.addEventListener("click", resetConvFilters);
     document.getElementById("slConvActiveFilterBtn")?.addEventListener("click", resetConvFilters);
     document.getElementById("slConvCsvBtn")?.addEventListener("click", (ev) => {
       exportTableToCsv("slConvTable", "conversation-assurance", ev.currentTarget);
     });
-    document.getElementById("slConvJsonlBtn")?.addEventListener("click", (ev) => {
-      const records = Object.entries(activeConvCasesMap || {}).map(([id, c]) => ({
-        case_id: id,
-        label: c.displayLabel || c.id || id,
-        agent: c.agentName || "",
-        verdict: c.badge || "",
-        meta: c.meta || "",
-        question: c.q || "",
-        rubric: c.r || []
-      }));
-      labExportJsonl(records.length ? records : "#slConvTable", "conversation-assurance", ev.currentTarget);
-    });
     document.getElementById("slConvChecklistBtn")?.addEventListener("click", (ev) => {
       const cases = Object.values(activeConvCasesMap || {});
-      const failedOrAbstain = cases.filter((c) => {
-        const b = String(c.badge || "");
-        return b.includes("실패") || b.includes("검토") || b.includes("기권") || c.cls === "tone-sec" || c.cls === "tone-sre";
-      });
-      const detail = failedOrAbstain.length > 0
-        ? `실패/검토 ${failedOrAbstain.length}건 우선 개선 (${failedOrAbstain.slice(0, 2).map((c) => c.displayLabel || c.id).join(", ")})`
-        : `전체 ${cases.length}건 대화 품질 경계 유지 점검`;
-      labAddChecklistItem("[대화 품질] 실패·검토 시나리오 점검", detail, ev.currentTarget, "conversation-assurance");
+      const failed = cases.filter((c) => c.verdictKey === "fail");
+      const open = cases.filter((c) => c.verdictKey === "review" || c.verdictKey === "abstain");
+      const detail = failed.length > 0
+        ? `실패한 기록 ${failed.length}건 확인 (${failed.slice(0, 2).map((c) => c.displayLabel || c.id).join(", ")})`
+        : `평가하지 않은 기록 ${open.length}건 확인`;
+      labAddChecklistItem("[대화 품질] 답변 기록 점검", detail, ev.currentTarget, "conversation-assurance");
     });
     document.getElementById("slConvPrintBtn")?.addEventListener("click", () => {
       labPrintView();
@@ -1081,7 +910,7 @@
       const text = String(rawText || "").trim();
       if (!text) {
         const p = document.createElement("p");
-        p.textContent = "미측정 (수집된 데이터 없음)";
+        p.textContent = "저장된 내용이 없습니다.";
         container.replaceChildren(p);
         return;
       }
@@ -1136,22 +965,8 @@
       container.replaceChildren(frag);
     }
 
-    function clearConvDetail(reasonMsg) {
+    function clearConvDetail() {
       activeConvId = null;
-      setTxt("slConvDetailId", "선택된 케이스 없음");
-      setTxt("slConvDetailMeta", reasonMsg || "미측정");
-      setBadge(document.getElementById("slConvDetailBadge"), "tone-neutral", "미측정");
-      setTxt("slConvQuestion", reasonMsg || "수집된 평가 케이스가 없습니다.");
-      setTxt("slConvAgentLbl", "답변");
-      const ans = document.getElementById("slConvAnswer");
-      if (ans) {
-        const p = document.createElement("p");
-        p.textContent = "미측정 (수집된 데이터 없음)";
-        ans.replaceChildren(p);
-      }
-      setRubricRows(LIVE_DEFAULT_RUBRIC_LABELS, ["-", "-", "-", "-"]);
-      const convLink = document.getElementById("slConvSearchLink");
-      if (convLink) convLink.href = Sel.buildUrl("conversation-search", "");
     }
 
     function selectConvRow(tr, opts) {
@@ -1165,26 +980,6 @@
       if (!cid || !activeConvCasesMap[cid]) return;
       activeConvId = cid;
       const d = activeConvCasesMap[cid];
-      setTxt("slConvDetailId", d.id);
-      const convMetaEl = document.getElementById("slConvDetailMeta");
-      if (convMetaEl && d.recordedAt) {
-        labStampTzEl(convMetaEl, d.recordedAt, `${d.agentName || "Bragi"} · 기록 시각 `, "");
-      } else {
-        setTxt("slConvDetailMeta", d.meta);
-      }
-      setBadge(document.getElementById("slConvDetailBadge"), d.cls, d.badge);
-      setTxt("slConvQuestion", d.q);
-      setTxt("slConvQuestionLbl", "요약");
-      setTxt("slConvAgentLbl", d.agent);
-      const ans = document.getElementById("slConvAnswer");
-      if (ans) {
-        renderReadableConvProse(ans, d.a);
-      }
-      setRubricRows(d.rubricLabels, d.r);
-      const convLink = document.getElementById("slConvSearchLink");
-      if (convLink) convLink.href = Sel.buildUrl("conversation-search", cid);
-      const convModelsLink = document.getElementById("slConvModelsLink");
-      if (convModelsLink) convModelsLink.href = Sel.buildUrl("settings-models", "");
       updateLabChatContext("대화 품질 점검", d.displayLabel || cid, `${d.badge || ""} · ${d.meta || ""}`);
       if (!(opts && opts.skipUrl) && getActivePanelId() === "conversation-assurance") {
         Sel.set(cid, { push: false });
@@ -1192,10 +987,6 @@
       syncDisputeCharCount();
       if (opts && opts.focus) Sel.focus(tr);
     }
-
-    document.getElementById("slConvCopyLinkBtn")?.addEventListener("click", (ev) => {
-      copyItemDeepLink("conversation-assurance", activeConvId || Sel.get(), ev.currentTarget);
-    });
 
     const disputeInp = document.getElementById("slDisputeDetail");
     const disputeSubmitBtn = document.getElementById("slDisputeSubmitBtn");
@@ -1207,16 +998,16 @@
       const trimmed = raw.trim();
       setTxt("slDisputeCharCount", `${raw.length} / 1000자`);
       let valid = true;
-      let msg = "등록 가능합니다.";
+      let msg = "남길 수 있습니다.";
       if (!activeConvId) {
         valid = false;
-        msg = "먼저 좌측 표에서 평가 케이스를 선택해 주세요.";
+        msg = "먼저 표에서 기록을 고르세요.";
       } else if (trimmed.length < 2) {
         valid = false;
-        msg = "최소 2자 이상 입력하면 등록할 수 있습니다.";
+        msg = "두 글자 이상 적으면 남길 수 있습니다.";
       } else if (raw.length > 1000) {
         valid = false;
-        msg = "1000자 이내로 입력해 주세요.";
+        msg = "1,000자까지 적을 수 있습니다.";
       }
       if (disputeHintEl) {
         disputeHintEl.textContent = msg;
@@ -1231,28 +1022,28 @@
       if (disputeSubmitLocked) return;
       if (!activeConvId) {
         syncDisputeCharCount();
-        toast("검토 의견을 등록할 평가 케이스가 선택되지 않았습니다.");
+        toast("먼저 표에서 기록을 고르세요.");
         return;
       }
       const reasonSel = document.getElementById("slDisputeReason");
       const text = (disputeInp?.value || "").trim();
-      if (text.length < 2) { syncDisputeCharCount(); toast("세부 검토 의견을 2자 이상 입력해 주세요."); return; }
-      if (text.length > 1000) { syncDisputeCharCount(); toast("검토 의견은 1000자 이내로 입력해 주세요."); return; }
+      if (text.length < 2) { syncDisputeCharCount(); toast("두 글자 이상 적어 주세요."); return; }
+      if (text.length > 1000) { syncDisputeCharCount(); toast("1,000자까지 적을 수 있습니다."); return; }
       disputeSubmitLocked = true;
       if (disputeSubmitBtn) {
         disputeSubmitBtn.disabled = true;
         disputeSubmitBtn.setAttribute("aria-busy", "true");
       }
-      const reasonLabel = reasonSel?.options?.[reasonSel.selectedIndex]?.text || "근거 누락";
-      sessionDisputes.unshift(`[세션 메모 · ${activeConvId} · ${reasonLabel}] ${text}`);
+      const reasonLabel = reasonSel?.options?.[reasonSel.selectedIndex]?.text || "근거가 빠짐";
+      sessionDisputes.unshift({ id: activeConvId, reason: reasonLabel, text });
       renderDisputeListForCurrentMode();
       if (disputeInp) disputeInp.value = "";
-      flashButtonMicroFeedback(disputeSubmitBtn, "세션에 추가됨 ✓", 1200);
+      flashButtonMicroFeedback(disputeSubmitBtn, "남겼습니다 ✓", 1200);
       window.setTimeout(() => {
         disputeSubmitLocked = false;
         disputeSubmitBtn?.removeAttribute("aria-busy");
         syncDisputeCharCount();
       }, 1250);
-      toast("현재 브라우저 세션에만 의견을 추가했습니다. 서버에 제출하지 않았습니다.");
+      toast("의견을 이 브라우저 창에만 남겼습니다. 서버에는 저장하지 않았습니다.");
     });
 

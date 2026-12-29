@@ -1,137 +1,116 @@
-          <section class="panel-view" data-panel-id="forecast-learning" data-hub-root="labs" data-panel-title="예측 모델 학습" data-panel-summary="예측 정확도 검증 곡선, 요일·시간대별 관측 밀도 히트맵 및 커버리지 요약" hidden>
-            <section class="split-2to1">
-              <div class="surface-card">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title" id="slForecastCalTitle">예측 정확도 검증 곡선</h3>
-                    <p class="card-desc">점선 대각선은 이상적 정확도 기준선, 실선은 실측 적중 비율입니다. 표본이 부족한 구간은 0으로 추정하지 않고 점선으로 분리합니다.</p>
-                  </div>
-                  <div class="toolbar-inline">
-                    <span class="sl-icon-pair"><img class="agent-ico" src="/agent-icons/freyr.svg" alt="" loading="lazy" decoding="async"><span class="cell-muted" style="font-size:12px">Freyr</span></span>
-                    <span class="cs-badge tone-neutral" id="slForecastCalBadge"><span class="cs-dot"></span>미측정</span>
-                  </div>
+          <section class="panel-view" data-parts data-panel-id="forecast-learning" data-hub-root="labs" data-panel-title="예측 모델 학습" data-panel-summary="진단 방식별 시험 통과율과 요일·시간대별 관측 건수입니다. 예측이 맞았는지는 아직 재지 않습니다." hidden>
+            <section class="sl-prov" role="note" aria-label="실험 안내">
+              <div class="sl-prov-head"><span class="cs-badge tone-human">실험</span><span class="cs-badge tone-neutral">측정값</span><strong>운영에 쓰지 않는 실험 화면입니다.</strong></div>
+              <dl><div><dt>측정한 값</dt><dd>진단 시험 통과율과 요일·시간대별 관측 건수입니다.</dd></div><div><dt>재지 않는 값</dt><dd>예측이 얼마나 맞았는지는 아직 재지 않습니다.</dd></div></dl>
+            </section>
+            <div class="fp-figures" aria-label="예측 모델 학습 요약">
+              <div class="fp-figure"><span class="fp-figure-label">진단 시험 통과율</span><strong class="fp-figure-value" id="slDebtLead">-</strong><span class="fp-figure-note" id="slDebtLeadNote"></span></div>
+              <div class="fp-figure"><span class="fp-figure-label">상태 변화 관측</span><strong class="fp-figure-value" id="slDebtOverdue">-</strong><span class="fp-figure-note" id="slDebtOverdueNote"></span></div>
+              <div class="fp-figure"><span class="fp-figure-label">처음 상태만 기록</span><strong class="fp-figure-value" id="slDebtOutbox">-</strong><span class="fp-figure-note">비교할 이전 상태가 없음</span></div>
+              <div class="fp-figure"><span class="fp-figure-label">상태 전환 수집률</span><strong class="fp-figure-value" id="slDebtCompleteness">-</strong><span class="fp-figure-note" id="slDebtCompletenessNote"></span></div>
+              <div class="fp-figure"><span class="fp-figure-label">보관 기한이 지난 예측</span><strong class="fp-figure-value" id="slDebtRetention">-</strong><span class="fp-figure-note" id="slDebtRetentionNote"></span></div>
+            </div>
+            <section class="surface-card" id="slForecastBenchCard">
+              <div class="card-head">
+                <div>
+                  <h3 class="card-title" id="slForecastCalTitle">진단 방식별 시험 통과율</h3>
+                  <p class="card-desc">진단 방식마다 준비된 시험을 몇 번 통과했는지 보여 줍니다. 미래 예측이 맞은 비율이 아닙니다. 시험이 많은 다섯 가지만 표시합니다.</p>
                 </div>
-                <div class="sl-panel-toolbar sl-fc-filter-bar" role="group" aria-label="예측 학습 기간 및 모델 필터">
-                  <div class="toolbar-inline">
-                    <label class="sl-inline-filter-label" for="slForecastPeriodFilter">기간</label>
-                    <select class="cs-select sl-fc-select" id="slForecastPeriodFilter" aria-label="예측 학습 조회 기간">
-                      <option value="7d">최근 7일</option>
-                      <option value="14d" selected>최근 14일</option>
-                      <option value="30d">최근 30일</option>
-                    </select>
-                    <label class="sl-inline-filter-label" for="slForecastModelFilter">모델 · 구간</label>
-                    <select class="cs-select sl-fc-select" id="slForecastModelFilter" aria-label="예측 모델 또는 검증 구간 필터">
-                      <option value="all">전체 모델 · 구간</option>
-                    </select>
-                    <input type="search" class="cs-input sl-fc-search" id="slForecastMetricsSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="지표 · 모델 검색..." aria-label="학습 지표 모델 및 구간 검색">
-                    <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slForecastFilterResetBtn" data-action-surface="none" hidden>필터 초기화</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">컬럼 선택</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastMetricsCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slForecastChecklistBtn" data-action-surface="none">드리프트 점검 등록</button>
-                  </div>
-                  <div class="toolbar-inline">
-                    <span class="cell-muted ag-meta-chip" id="slForecastLatencyChip">처리 지연: 미측정</span>
-                    <span class="cell-muted" id="slForecastFilterStatus" style="font-size:12px">측정하지 못한 구간은 미측정으로 표시합니다.</span>
-                  </div>
+                <div class="toolbar-inline">
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slForecastMetricsColPickerBtn" data-action-surface="menu" aria-haspopup="menu" aria-expanded="false">열 고르기</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slForecastMetricsCsvBtn" data-action-surface="download">CSV 내보내기</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slForecastChecklistBtn" data-action-surface="none">점검 항목에 추가</button>
                 </div>
-                <div class="sl-legend-row" style="margin-bottom:6px">
-                  <span class="cs-status-inline tone-live"><span class="cs-dot"></span>실선: 실측 적중 비율</span>
-                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>대각 점선: 이상적 기준선</span>
-                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>우측 점선: 표본 부족 (미수집)</span>
-                </div>
-                <svg class="sl-cal-svg" id="slCalSvg" viewBox="0 0 580 248" preserveAspectRatio="xMidYMid meet" role="img" aria-label="예측 정확도 검증 곡선 차트" data-ut-chart-title="예측 정확도 검증 곡선">
+              </div>
+              <div class="fp-split sl-fc-split">
+                <div>
+                <svg class="sl-cal-svg" id="slCalSvg" viewBox="0 0 580 248" preserveAspectRatio="xMidYMid meet" role="img" aria-label="진단 방식별 시험 통과율" data-ut-chart-title="진단 방식별 시험 통과율">
                   <line x1="72" y1="20" x2="548" y2="20" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
                   <line x1="72" y1="62" x2="548" y2="62" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
                   <line x1="72" y1="104" x2="548" y2="104" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
                   <line x1="72" y1="146" x2="548" y2="146" stroke="var(--cs-hairline-soft)" stroke-width="1"/>
                   <line x1="72" y1="188" x2="548" y2="188" stroke="var(--cs-hairline)" stroke-width="1.2"/>
                   <line x1="72" y1="20" x2="72" y2="188" stroke="var(--cs-hairline)" stroke-width="1.2"/>
-                  <line x1="72" y1="188" x2="548" y2="20" stroke="var(--cs-text-soft)" stroke-width="1.4" stroke-dasharray="5 4"/>
-                  <text class="sl-cal-ideal-lbl" x="542" y="15" text-anchor="end">이상적 기준선</text>
+                  <line x1="72" y1="54" x2="548" y2="54" stroke="var(--cs-text-soft)" stroke-width="1.4" stroke-dasharray="5 4"/>
+                  <text class="sl-cal-ideal-lbl" x="542" y="48" text-anchor="end">기준 80%</text>
                   <line id="slCalCrosshair" x1="72" y1="20" x2="72" y2="188" stroke="var(--cs-text-soft)" stroke-width="1.1" stroke-dasharray="3 3" opacity="0.65" visibility="hidden" pointer-events="none"/>
                   <circle id="slCalCrosshairDot" cx="72" cy="188" r="9" fill="none" stroke="var(--sig-live)" stroke-width="1.6" opacity="0.7" visibility="hidden" pointer-events="none"/>
                   <g id="slCalSeriesGroup"></g>
-                  <text class="sl-cal-axis-title" x="16" y="104" text-anchor="middle" transform="rotate(-90 16 104)">예측 정확도 · 통과율</text>
-                  <text class="sl-cal-axis-title" x="310" y="240" text-anchor="middle">예측 신뢰도 · 검증 구간</text>
-                  <text x="62" y="24" text-anchor="end">1.0</text>
-                  <text x="62" y="108" text-anchor="end">0.5</text>
-                  <text x="62" y="192" text-anchor="end">0.0</text>
-                  <text x="78" y="212" text-anchor="middle">0.0</text>
-                  <text x="191" y="212" text-anchor="middle">0.25</text>
-                  <text x="310" y="212" text-anchor="middle">0.50</text>
-                  <text x="429" y="212" text-anchor="middle">0.75</text>
-                  <text x="544" y="212" text-anchor="middle">1.0</text>
+                  <text class="sl-cal-axis-title" x="16" y="104" text-anchor="middle" transform="rotate(-90 16 104)">통과율</text>
+                  <text class="sl-cal-axis-title" x="310" y="238" text-anchor="middle">진단 방식 번호 (표의 번호와 같음)</text>
+                  <text x="62" y="24" text-anchor="end">100%</text>
+                  <text x="62" y="108" text-anchor="end">50%</text>
+                  <text x="62" y="192" text-anchor="end">0%</text>
                 </svg>
-                <div class="hm-readout" id="slCalReadout">보정 데이터를 불러오는 중입니다...</div>
-                <div class="table-wrap sl-fc-metrics-wrap">
-                  <table class="cs-table" id="slForecastMetricsTable" aria-label="예측 모델 학습 구간별 정확도 지표">
-                    <thead>
-                      <tr>
-                        <th scope="col" data-sortable="text" aria-sort="none" tabindex="0">검증 구간 · 모델</th>
-                        <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">표본 수</th>
-                        <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">통과 수</th>
-                        <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">적중률</th>
-                        <th scope="col" data-sortable="text" aria-sort="none" tabindex="0">측정 상태</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <tr><td colspan="5" class="cell-muted">학습 지표 표를 불러오는 중입니다...</td></tr>
-                    </tbody>
-                  </table>
+                  <div class="hm-readout" id="slCalReadout">불러오는 중입니다.</div>
+                </div>
+                <div>
+                  <div class="toolbar-inline sl-fc-filter-bar" role="group" aria-label="진단 방식 거르기">
+                    <input type="search" class="cs-input sl-fc-search" id="slForecastMetricsSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="진단 방식 검색" aria-label="진단 방식 검색">
+                    <select class="cs-select sl-fc-select" id="slForecastModelFilter" aria-label="진단 방식 고르기">
+                      <option value="all">전체</option>
+                    </select>
+                    <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slForecastFilterResetBtn" data-action-surface="none" hidden>필터 초기화</button>
+                  </div>
+                  <div class="table-wrap sl-fc-metrics-wrap">
+                    <table class="cs-table" id="slForecastMetricsTable" aria-label="진단 방식별 시험 결과">
+                      <thead>
+                        <tr>
+                          <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">번호</th>
+                          <th scope="col" data-sortable="text" aria-sort="none" tabindex="0">진단 방식</th>
+                          <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">시험 수</th>
+                          <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">통과 수</th>
+                          <th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none" tabindex="0">통과율</th>
+                          <th scope="col" data-sortable="text" aria-sort="none" tabindex="0">상태</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr><td colspan="6" class="cell-muted">불러오는 중입니다.</td></tr>
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
-              <aside class="insp-card cs-sticky-aside" id="slForecastInspector" data-no-float-open="true">
-                <div class="card-head">
-                  <div class="insp-title" id="slForecastInspTitle">예측 정확도 요약</div>
-                  <span class="cs-status-inline tone-neutral" id="slForecastActiveSource"><span class="cs-dot"></span>전체 요약</span>
-                </div>
-                <p class="drawer-summary-card" id="slForecastSummary">보정 곡선의 점이나 아래 히트맵 시간대를 클릭하면 해당 구간의 예측 정확도와 커버리지 해석을 표시합니다.</p>
-                <dl class="drawer-kv-grid">
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel1">상태 전환 수집률</dt><dd id="slDebtCompleteness">미측정</dd></div>
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel2">관측 건수</dt><dd id="slDebtOverdue">미측정</dd></div>
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel3">처음 상태만 기록</dt><dd id="slDebtOutbox">미측정</dd></div>
-                  <div class="drawer-kv-cell"><dt id="slDebtLabel5">검증 결과</dt><dd id="slDebtLead">미측정</dd></div>
-                </dl>
-                <div class="insp-kv insp-kv-wrap"><span id="slDebtLabel4">보관 기한이 지난 예측</span><strong id="slDebtRetention">미측정</strong></div>
-                <div class="insp-kv insp-kv-wrap"><span>지금 할 일</span><strong id="slForecastRecommendation">구간을 선택하면 할 일을 표시합니다.</strong></div>
-                <div class="sl-insp-actions">
-                  <button type="button" class="cs-btn cs-btn-sm" id="slForecastAskChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
-                  <a class="cs-btn cs-btn-sm" id="slForecastOntLink" href="/governance/ontology" data-action-surface="navigate">온톨로지 보기 →</a>
-                  <a class="cs-btn cs-btn-sm cs-btn-accent" id="slForecastLiveLink" href="/operations/live" data-action-surface="navigate">실시간 관측 보기 →</a>
-                </div>
-              </aside>
             </section>
             <section class="surface-card">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title" id="slForecastHmTitle">요일 × 시간대별 관측 커버리지 히트맵 (KST)</h3>
-                  <p class="card-desc" id="slForecastHmDesc">셀에 마우스를 올리거나 클릭하면 해당 시간대(KST)의 실측 관측 밀도와 미수집 구간을 확인할 수 있습니다.</p>
+                  <h3 class="card-title" id="slForecastHmTitle">요일·시간대별 관측 건수 (KST)</h3>
+                  <p class="card-desc" id="slForecastHmDesc">칸을 누르면 그 시간대에 기록한 관측을 볼 수 있습니다. 진할수록 관측이 많다는 뜻이며 문제가 많다는 뜻이 아닙니다.</p>
                 </div>
-                <div class="sl-legend-row">
-                  <span class="cs-status-inline tone-live"><span class="cs-dot"></span><span id="slHmLegend1">&lt;250건 관측</span></span>
-                  <span class="cs-status-inline tone-sre"><span class="cs-dot"></span><span id="slHmLegend2">250~499건 집중</span></span>
-                  <span class="cs-status-inline tone-human"><span class="cs-dot"></span><span id="slHmLegend3">500건+ 고밀도</span></span>
-                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>빗금 예측 +1~2h</span>
-                  <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>점선 미수집</span>
+                <div class="toolbar-inline">
+                  <label class="sl-inline-filter-label" for="slForecastPeriodFilter">관측 기간</label>
+                  <select class="cs-select sl-fc-select" id="slForecastPeriodFilter" aria-label="관측 기간">
+                    <option value="7d">최근 7일</option>
+                    <option value="14d" selected>최근 14일</option>
+                    <option value="30d">최근 30일</option>
+                    <option value="all">전체 기간</option>
+                  </select>
                 </div>
               </div>
-              <div class="sl-hm-scroll" role="region" aria-label="요일 및 시간대별 관측 히트맵 스크롤 영역" tabindex="0">
-                <div class="heatmap-grid" id="slForecastHeatmap" role="grid" aria-label="요일 및 시간대별 관측 히트맵 (KST)">
+              <div class="sl-legend-row">
+                <span class="sl-hm-key"><i class="sl-hm-cell hm-1"></i><span id="slHmLegend1">250건 미만</span></span>
+                <span class="sl-hm-key"><i class="sl-hm-cell hm-2"></i><span id="slHmLegend2">250~499건</span></span>
+                <span class="sl-hm-key"><i class="sl-hm-cell hm-4"></i><span id="slHmLegend3">500건 이상</span></span>
+                <span class="sl-hm-key"><i class="sl-hm-cell sl-hm-unmeasured"></i><span>기록 없음</span></span>
+                <span class="sl-hm-key"><i class="sl-hm-cell hm-fc"></i><span>예측 자리 (아직 쓰지 않음)</span></span>
+              </div>
+              <div class="sl-hm-scroll" role="region" aria-label="요일과 시간대별 관측 건수" tabindex="0">
+                <div class="heatmap-grid" id="slForecastHeatmap" role="grid" aria-label="요일과 시간대별 관측 건수 (KST)">
                   <span></span><span>00h</span><span>02h</span><span>04h</span><span>06h</span><span>08h</span><span>10h</span><span>12h</span><span>14h</span><span>16h</span><span>18h+</span><span>+1h</span><span>+2h</span>
                 </div>
               </div>
-              <div class="hm-readout" id="slHmReadout" role="status" aria-live="polite">히트맵 데이터를 불러오는 중입니다...</div>
+              <div class="hm-readout" id="slHmReadout" role="status" aria-live="polite">불러오는 중입니다.</div>
             </section>
             <section class="surface-card">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title" id="slForecastOutcomeTitle">기준선 · 커버리지 결과 분포</h3>
-                  <p class="card-desc">근거가 부족한 구간은 추정하지 않고 판단 보류로 분류합니다.</p>
+                  <h3 class="card-title" id="slForecastOutcomeTitle">평가와 관측 결과</h3>
+                  <p class="card-desc">근거가 부족한 항목은 추정하지 않고 판단을 보류합니다.</p>
                 </div>
-                <span class="cs-status-inline tone-neutral"><span class="cs-dot"></span>원인 분해</span>
               </div>
               <div class="sl-ratio-list" id="slForecastOutcomeList">
-                <div class="sl-unmeasured-note">수집된 결과 분포 데이터가 없습니다 (미측정).</div>
+                <div class="sl-unmeasured-note">불러오는 중입니다.</div>
               </div>
             </section>
           </section>

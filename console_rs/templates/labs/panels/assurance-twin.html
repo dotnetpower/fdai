@@ -1,192 +1,141 @@
-          <section class="panel-view" data-panel-id="assurance-twin" data-hub-root="labs" data-panel-title="변경 영향 시뮬레이션" data-panel-summary="변경 적용 전/후 정책 비교, 영향 리소스 및 출처 해시 검증" hidden>
-            <section class="surface-card" id="slTwinSimCard" aria-label="다중 분기 변경 시뮬레이터">
+          <section class="panel-view" data-parts data-panel-id="assurance-twin" data-hub-root="labs" data-panel-title="변경 영향 시뮬레이션" data-panel-summary="변경하기 전에 비용과 영향 범위를 모형으로 계산해 보는 실험입니다. 운영 환경은 바꾸지 않습니다." hidden>
+            <section class="sl-prov" role="note" aria-label="실험 안내">
+              <div class="sl-prov-head"><span class="cs-badge tone-human">실험</span><span class="cs-badge tone-neutral">측정값</span><span class="cs-badge tone-neutral">모형 계산값</span><strong>운영에 쓰지 않는 실험 화면입니다.</strong></div>
+              <dl><div><dt>측정한 값</dt><dd>정책 평가 결과, 점검에서 찾은 항목, 리소스 연결 관계입니다.</dd></div><div><dt>모형이 계산한 값</dt><dd>변경했을 때의 비용, 응답 시간, 영향 범위입니다. 실제 결과와 맞춰 본 적이 없습니다.</dd></div></dl>
+            </section>
+            <section class="surface-card" id="slTwinSimCard" aria-label="변경 계산해 보기">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title">다중 분기 변경 시뮬레이터 (격리 복사본)</h3>
-                  <p class="card-desc">실제 온톨로지 그래프 위에서 여러 변경 분기를 동시에 모의 실행하고 90% 예측 신뢰구간·보호 가드·영향 범위를 비교합니다.</p>
+                  <h3 class="card-title">변경 계산해 보기</h3>
+                  <p class="card-desc">리소스와 변경 방법을 고르면 네 가지 안의 예상 결과를 모형으로 계산합니다. 실제 환경은 바뀌지 않습니다.</p>
                 </div>
                 <div class="toolbar-inline">
-                  <span class="cs-status-inline tone-live" id="slSimAuthBadge"><span class="cs-dot"></span>실행 권한 없음 · 운영 변경 없음</span>
-                  <span class="cs-status-inline tone-neutral" id="slSimFidelityBadge"><span class="cs-dot"></span>관찰 모드 · 미보정</span>
+                  <span class="cs-status-inline tone-live" id="slSimAuthBadge"><span class="cs-dot"></span>운영 환경을 바꾸지 않습니다</span>
+                  <span class="cs-status-inline tone-neutral" id="slSimFidelityBadge"><span class="cs-dot"></span>실제 결과로 검증하지 않은 모형</span>
                 </div>
               </div>
-              <div class="sl-sim-controls" role="group" aria-label="시뮬레이션 입력 조건">
+              <div class="sl-sim-controls" role="group" aria-label="계산 조건">
                 <label class="sl-sim-field">
-                  <span>대상 온톨로지 리소스</span>
-                  <select class="cs-select" id="slSimTargetSelect" aria-label="시뮬레이션 대상 리소스">
-                    <option value="">시뮬레이션 대상 리소스 선택 (실측 로드)</option>
+                  <span>바꿀 리소스</span>
+                  <select class="cs-select" id="slSimTargetSelect" aria-label="바꿀 리소스">
+                    <option value="">불러오는 중입니다.</option>
                   </select>
                 </label>
                 <label class="sl-sim-field">
-                  <span>변경 시나리오 (조치 유형)</span>
-                  <select class="cs-select" id="slSimScenarioSelect" aria-label="변경 시나리오 유형">
-                    <option value="scale_capacity">커넥션 풀 · 용량 증설 (지연/큐 포화)</option>
-                    <option value="network_policy">네트워크 정책 변경 (위험 지수/차단)</option>
-                    <option value="region_failover">리전 장애 조치 리허설 (예상 RTO)</option>
-                    <option value="cost_sku_rightsize">SKU · 레플리카 최적화 (여유 용량/지연)</option>
+                  <span>변경 방법</span>
+                  <select class="cs-select" id="slSimScenarioSelect" aria-label="변경 방법">
+                    <option value="scale_capacity">용량 늘리기</option>
+                    <option value="network_policy">네트워크 정책 바꾸기</option>
+                    <option value="region_failover">다른 리전으로 옮기기</option>
+                    <option value="cost_sku_rightsize">사양 줄이기</option>
                   </select>
                 </label>
                 <label class="sl-sim-field">
-                  <span>서킷브레이커 보호 가드</span>
-                  <select class="cs-select" id="slSimGuardBreaker" aria-label="서킷브레이커 보호 가드">
-                    <option value="false">비활성 (전파 허용)</option>
-                    <option value="true">활성 (전파 억제)</option>
-                    <option value="unknown">미확인 (불확실 분리)</option>
+                  <span>장애 전파 차단기</span>
+                  <select class="cs-select" id="slSimGuardBreaker" aria-label="장애 전파 차단기">
+                    <option value="false">꺼짐</option>
+                    <option value="true">켜짐</option>
+                    <option value="unknown">모름</option>
                   </select>
                 </label>
                 <label class="sl-sim-field">
-                  <span>정책 · 오토스케일 보호 가드</span>
-                  <select class="cs-select" id="slSimGuardPolicy" aria-label="정책 및 오토스케일 가드">
-                    <option value="false">비활성 (전파 허용)</option>
-                    <option value="true">활성 (전파 억제)</option>
-                    <option value="unknown">미확인 (불확실 분리)</option>
+                  <span>정책과 자동 확장 제한</span>
+                  <select class="cs-select" id="slSimGuardPolicy" aria-label="정책과 자동 확장 제한">
+                    <option value="false">꺼짐</option>
+                    <option value="true">켜짐</option>
+                    <option value="unknown">모름</option>
                   </select>
                 </label>
                 <div class="sl-sim-run-actions">
-                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slSimRunBtn" data-action-surface="none">다중 분기 실행 ▶</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slSimResetDefaultsBtn" data-action-surface="none">기본값 초기화</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slSimCopyJsonBtn" data-action-surface="copy" disabled title="다중 분기 시뮬레이션 실행 후 활성화됩니다" data-ut-tip="다중 분기 시뮬레이션 실행 후 활성화됩니다">비교 요약 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slSimChecklistBtn" data-action-surface="none" disabled title="다중 분기 시뮬레이션 실행 후 활성화됩니다" data-ut-tip="다중 분기 시뮬레이션 실행 후 활성화됩니다">실패·검토 체크리스트</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slSimCopyProposalBtn" data-action-surface="copy" disabled title="다중 분기 시뮬레이션 실행 후 활성화됩니다" data-ut-tip="다중 분기 시뮬레이션 실행 후 활성화됩니다">승인 초안 복사</button>
-                  <button type="button" class="cs-btn cs-btn-sm" id="slSimAskChatBtn" data-action-surface="chat" disabled title="다중 분기 시뮬레이션 실행 후 활성화됩니다" data-ut-tip="다중 분기 시뮬레이션 실행 후 활성화됩니다">비교 결과 질문</button>
+                  <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slSimRunBtn" data-action-surface="none">계산하기</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimResetDefaultsBtn" data-action-surface="none">기본값으로</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimCopyJsonBtn" data-action-surface="copy" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">결과 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimChecklistBtn" data-action-surface="none" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">점검 항목에 추가</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimCopyProposalBtn" data-action-surface="copy" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">승인 초안 복사</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slSimAskChatBtn" data-action-surface="chat" disabled title="계산한 뒤에 쓸 수 있습니다" data-ut-tip="계산한 뒤에 쓸 수 있습니다">결과 질문하기</button>
                   <span class="sl-sim-validation" id="slSimValidationMsg" role="status" aria-live="polite" hidden></span>
                 </div>
               </div>
               <div class="sl-venue-strip" id="slSimMetaStrip" aria-live="polite">
-                <div class="sl-venue-item"><span>근거 출처</span><strong id="slSimGrounding">실행 대기</strong></div>
-                <div class="sl-venue-item"><span>최적 추천 분기</span><strong id="slSimRecBranch">-</strong></div>
-                <div class="sl-venue-item"><span>비교 다이제스트</span><code class="cell-mono" id="slSimCompDigest">-</code></div>
+                <div class="sl-venue-item"><span>계산에 쓴 자료</span><strong id="slSimGrounding">아직 계산하지 않음</strong></div>
+                <div class="sl-venue-item"><span>모형이 고른 안</span><strong id="slSimRecBranch">-</strong></div>
               </div>
               <div class="sl-sim-snapshot-diff" id="slSimSnapshotDiffBar" role="status" aria-live="polite" hidden>
-                <span class="cs-status-inline tone-neutral" id="slSimSnapBadge"><span class="cs-dot"></span>최근 스냅샷 비교</span>
-                <span id="slSimSnapDiffText">직전 실행 결과와 비교 중...</span>
+                <span class="cs-status-inline tone-neutral" id="slSimSnapBadge"><span class="cs-dot"></span>직전 계산과 비교</span>
+                <span id="slSimSnapDiffText"></span>
               </div>
               <div class="table-wrap">
-                <table class="cs-table" id="slSimBranchTable" aria-label="다중 분기 변경 시뮬레이션 결과 비교">
+                <table class="cs-table" id="slSimBranchTable" aria-label="안별 계산 결과">
                   <thead>
                     <tr>
-                      <th scope="col">가상 분기</th>
-                      <th scope="col" class="sl-table-num">조치 강도</th>
-                      <th scope="col" class="sl-table-num">예측 결과 (90% 신뢰구간)</th>
-                      <th scope="col" class="sl-table-num">수렴 · 억제 · 불확실</th>
-                      <th scope="col">예상 비용 변화</th>
-                      <th scope="col">판정</th>
-                      <th scope="col">시나리오 해시</th>
+                      <th scope="col">안</th>
+                      <th scope="col" class="sl-table-num">변경 크기</th>
+                      <th scope="col" class="sl-table-num">예상 결과와 범위</th>
+                      <th scope="col">계산 상태</th>
+                      <th scope="col">비용 변화</th>
+                      <th scope="col">모형 판단</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr><td colspan="7" class="cell-muted">대상 리소스와 시나리오를 선택한 뒤 [다중 분기 실행 ▶]을 누르면 격리 분기 결과를 비교합니다.</td></tr>
+                    <tr><td colspan="6" class="cell-muted">리소스와 변경 방법을 고르고 계산하기를 누르면 결과가 표시됩니다.</td></tr>
                   </tbody>
                 </table>
               </div>
               <div class="sl-sim-blast-wrap">
                 <div class="sl-panel-toolbar">
-                  <div class="insp-title" id="slSimBlastTitle">온톨로지 1~2단계 영향 범위</div>
-                  <span class="cell-muted" id="slSimBlastMeta" style="font-size:12px">실행 후 연결 리소스가 표시됩니다.</span>
+                  <div class="insp-title" id="slSimBlastTitle">함께 영향을 받을 수 있는 리소스</div>
+                  <span class="cell-muted" id="slSimBlastMeta" style="font-size:12px"></span>
                 </div>
                 <div class="sl-sim-blast-list" id="slSimBlastList">
-                  <div class="sl-unmeasured-note">시뮬레이션을 실행하면 대상 리소스 기준 실제 온톨로지 연결 영향 범위를 표시합니다.</div>
+                  <div class="sl-unmeasured-note">계산하면 고른 리소스와 연결된 리소스가 표시됩니다.</div>
                 </div>
               </div>
             </section>
-            <section class="surface-card">
+            <section class="surface-card" id="slTwinListCard">
               <div class="card-head">
                 <div>
-                  <h3 class="card-title">변경 사전 검증 · 적용 전/후 정책 비교</h3>
-                  <p class="card-desc">리뷰를 선택하면 현재 운영 상태(전)와 변경 적용 결과(후)의 차이를 비교합니다.</p>
+                  <h3 class="card-title">저장된 점검 결과</h3>
+                  <p class="card-desc" id="slTwinRevisionPill">불러오는 중입니다.</p>
                 </div>
                 <div class="toolbar-inline">
-                  <span class="cs-status-inline tone-neutral" id="slTwinRevisionPill"><span class="cs-dot"></span>기준 스냅샷: 미측정</span>
-                  <select class="cs-select" id="slTwinPrSelect" aria-label="검증할 PR 선택" data-ut-title="기존 PR 검증 기록 선택" data-ut-body="선택한 리뷰의 기존 검증 결과를 조회합니다. 새 검증 실행이나 PR 변경은 하지 않습니다.">
-                    <option value="">수집된 리뷰 조회 중...</option>
-                  </select>
-                  <span class="cs-badge tone-neutral" id="slTwinVerdict"><span class="cs-dot"></span>미측정</span>
+                  <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slTwinActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
+                  <button type="button" class="cs-btn cs-btn-sm is-quiet" id="slTwinCsvBtn" data-action-surface="download">CSV 내보내기</button>
+                  <span class="cell-muted" id="slTwinListCount"></span>
                 </div>
               </div>
-              <div class="diff-split">
-                <div class="diff-box">
-                  <div class="card-head"><strong id="slTwinBeforeTitle">적용 전 · 현재 보안·정책 상태</strong><span class="cs-status-inline tone-neutral" id="slTwinBeforeBadge"><span class="cs-dot"></span>미측정</span></div>
-                  <div id="slTwinBeforeLines" data-i18n-notes style="display:grid;gap:6px">
-                    <div class="cell-muted">아직 수집된 비교 기록이 없습니다.</div>
-                  </div>
+              <div class="sl-panel-toolbar">
+                <div class="search-wrap">
+                  <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
+                  <input type="search" class="cs-input search-input" id="slTwinSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="점검 항목 검색" aria-label="점검 결과 검색">
                 </div>
-                <div class="diff-box">
-                  <div class="card-head"><strong>적용 후 · 변경 시뮬레이션 결과</strong><span class="cs-status-inline tone-neutral" id="slTwinAfterCount"><span class="cs-dot"></span>미측정</span></div>
-                  <div id="slTwinAfterLines" data-i18n-notes style="display:grid;gap:6px">
-                    <div class="cell-muted">아직 수집된 비교 기록이 없습니다.</div>
-                  </div>
+                <div class="sl-chip-group" id="slTwinFilterGroup" role="group" aria-label="결과로 거르기">
+                  <button type="button" class="sl-filter-chip is-active" data-twin-filter="all" aria-pressed="true">전체</button>
+                  <button type="button" class="sl-filter-chip" data-twin-filter="needs_review" aria-pressed="false">검토 필요</button>
+                  <button type="button" class="sl-filter-chip" data-twin-filter="blocked" aria-pressed="false">차단</button>
+                  <button type="button" class="sl-filter-chip" data-twin-filter="clear" aria-pressed="false">이상 없음</button>
+                  <button type="button" class="sl-filter-chip" data-twin-filter="unmeasured" aria-pressed="false">미측정</button>
                 </div>
               </div>
-              <div class="split-2to1">
-                <div style="display:grid;gap:4px">
-                  <div class="cs-subpanel">
-                    <div class="insp-title" id="slTwinResTitle">영향받는 리소스</div>
-                    <div id="slTwinResources" style="display:grid;gap:8px">
-                      <div class="sl-unmeasured-note">수집된 데이터 없음</div>
-                    </div>
+              <div class="table-wrap">
+                <table class="cs-table" id="slTwinPrTable" aria-label="저장된 점검 결과">
+                  <thead><tr><th scope="col" data-sortable="text" aria-sort="none">점검 항목</th><th scope="col" data-sortable="text" aria-sort="none">결과</th><th scope="col" data-sortable="text" aria-sort="none">적용 방식</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">찾은 항목</th><th scope="col" data-sortable="text" aria-sort="none">평가 시각</th></tr></thead>
+                  <tbody>
+                    <tr><td colspan="5" class="cell-muted">불러오는 중입니다.</td></tr>
+                  </tbody>
+                </table>
+                <div class="cs-empty-state fdai-empty-elegant" id="slTwinEmpty" hidden>
+                  <div class="cs-empty-state-head">
+                    <div class="cs-empty-state-title">조건에 맞는 점검 결과가 없습니다</div>
+                    <p class="cs-empty-state-desc">검색어나 필터를 지우면 전체 목록이 보입니다.</p>
                   </div>
-                  <div class="cs-subpanel">
-                    <div class="sl-panel-toolbar">
-                      <div class="insp-title">최근 PR 사전 검증 목록</div>
-                      <div class="toolbar-inline">
-                        <button type="button" class="cs-btn cs-btn-sm sl-active-filter-btn" id="slTwinActiveFilterBtn" data-action-surface="none" hidden>필터 초기화</button>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slTwinCsvBtn" data-action-surface="download">CSV 내보내기</button>
-                        <span class="cell-muted" id="slTwinListCount" style="font-size:12.5px">표시: 0 / 0 리뷰</span>
-                      </div>
-                    </div>
-                    <div class="sl-panel-toolbar">
-                      <div class="search-wrap">
-                        <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-                        <input type="search" class="cs-input search-input" id="slTwinSearch" maxlength="200" autocomplete="off" spellcheck="false" placeholder="리뷰·규칙 검색" aria-label="사전 검증 목록 검색">
-                      </div>
-                      <div class="sl-chip-group" id="slTwinFilterGroup" role="group" aria-label="사전 검증 판정 필터">
-                        <button type="button" class="sl-filter-chip is-active" data-twin-filter="all" aria-pressed="true">전체</button>
-                        <button type="button" class="sl-filter-chip" data-twin-filter="needs_review" aria-pressed="false">검토 필요</button>
-                        <button type="button" class="sl-filter-chip" data-twin-filter="blocked" aria-pressed="false">차단됨</button>
-                        <button type="button" class="sl-filter-chip" data-twin-filter="clear" aria-pressed="false">이상 없음</button>
-                        <button type="button" class="sl-filter-chip" data-twin-filter="unmeasured" aria-pressed="false">미측정</button>
-                      </div>
-                    </div>
-                    <div class="table-wrap">
-                      <table class="cs-table" id="slTwinPrTable" aria-label="변경 사전 검증 PR 리뷰 목록">
-                        <thead><tr><th scope="col" data-sortable="text" aria-sort="none">PR 참조</th><th scope="col" data-sortable="text" aria-sort="none">판정</th><th scope="col" data-sortable="text" aria-sort="none">모드</th><th scope="col" class="sl-table-num" data-sortable="num" aria-sort="none">탐지</th><th scope="col" data-sortable="text" aria-sort="none">신선도</th></tr></thead>
-                        <tbody>
-                          <tr><td colspan="5" class="cell-muted">사전 검증 리뷰 조회 중...</td></tr>
-                        </tbody>
-                      </table>
-                      <div class="cs-empty-state fdai-empty-elegant" id="slTwinEmpty" hidden>
-                        <div class="cs-empty-state-head">
-                          <div class="cs-empty-state-title">조건과 일치하는 사전 검증 리뷰가 없습니다</div>
-                          <p class="cs-empty-state-desc">검색어나 판정 필터를 초기화해 전체 사전 검증 목록을 확인하세요.</p>
-                        </div>
-                        <div class="cs-empty-state-actions">
-                          <button type="button" class="cs-btn cs-btn-sm" id="slTwinResetBtn" data-action-surface="none">필터 초기화</button>
-                        </div>
-                      </div>
-                      <div class="sl-table-more-bar" id="slTwinMoreBar" hidden>
-                        <span id="slTwinMoreText"></span>
-                        <button type="button" class="cs-btn cs-btn-sm" id="slTwinMoreBtn" data-action-surface="menu">더보기</button>
-                      </div>
-                    </div>
+                  <div class="cs-empty-state-actions">
+                    <button type="button" class="cs-btn cs-btn-sm" id="slTwinResetBtn" data-action-surface="none">필터 초기화</button>
                   </div>
                 </div>
-                <aside class="insp-card cs-sticky-aside" id="slTwinInspector" data-no-float-open="true">
-                  <div class="insp-title" id="slTwinInspTitle">사전 검증 상세</div>
-                  <p class="drawer-summary-card" id="slTwinSummary">사전 검증 리뷰를 선택하면 변경 영향 요약과 판단 근거를 여기에 표시합니다.</p>
-                  <dl class="drawer-kv-grid">
-                    <div class="drawer-kv-cell"><dt>판정 결과</dt><dd id="slTwinKvVerdict">미측정</dd></div>
-                    <div class="drawer-kv-cell"><dt>실행 방식</dt><dd id="slTwinKvMode">미측정</dd></div>
-                    <div class="drawer-kv-cell"><dt>평가 시점</dt><dd id="slTwinFresh">미측정</dd></div>
-                    <div class="drawer-kv-cell"><dt>보류된 근거</dt><dd id="slTwinWithheld">-</dd></div>
-                  </dl>
-                  <div class="insp-kv insp-kv-wrap"><span>영향 대상</span><strong id="slTwinImpactMeta">항목을 선택하면 영향받는 리소스를 표시합니다.</strong></div>
-                  <div class="insp-kv insp-kv-wrap"><span>지금 할 일</span><strong id="slTwinRecommendation">항목을 선택하면 할 일을 표시합니다.</strong></div>
-                  <div class="sl-insp-actions">
-                    <button type="button" class="cs-btn cs-btn-sm" id="slTwinAskChatBtn" data-action-surface="chat">이 항목 채팅으로 질문</button>
-                    <a class="cs-btn cs-btn-sm" id="slTwinRulesLink" href="/governance/rules" data-action-surface="navigate">정책 규칙 보기 →</a>
-                    <a class="cs-btn cs-btn-sm cs-btn-accent" id="slTwinAuditLink" href="/evidence/audit" data-action-surface="navigate">감사 기록 보기 →</a>
-                  </div>
-                </aside>
+                <div class="sl-table-more-bar" id="slTwinMoreBar" hidden>
+                  <span id="slTwinMoreText"></span>
+                  <button type="button" class="cs-btn cs-btn-sm" id="slTwinMoreBtn" data-action-surface="menu">더보기</button>
+                </div>
               </div>
             </section>
           </section>

@@ -224,12 +224,16 @@ test("a finding title gives the rule, the target and how many more there are", (
 
 const LABS = read("templates/labs/scripts/03-invalidate-chaos-verificatio.js");
 test("a pre-check states its verdict and whether it changed anything", () => {
-  const names = ["twinIsMissing", "twinVerdictKo", "twinIsShadow", "twinSummaryText", "twinRecommendation"];
+  const names = ["twinIsMissing", "twinVerdictKo", "twinUnmeasured", "twinIsShadow", "twinSummaryText", "twinRecommendation"];
   const twin = vm.runInNewContext(`${names.map((n) => functionSource(LABS, n)).join("\n")};({ ${names.join(", ")} })`);
-  assert.match(twin.twinSummaryText({ verdict: "차단 (deny)", mode: "shadow" }), /'차단'입니다\. 관찰 전용이라/);
-  assert.match(twin.twinSummaryText({ verdict: "통과", mode: "enforce" }), /실제 적용 규칙이라/);
+  assert.match(twin.twinSummaryText({ verdict: "차단 (deny)", mode: "shadow" }), /'차단'입니다\. 관찰만 하는 규칙이라/);
+  assert.match(twin.twinSummaryText({ verdict: "통과", mode: "enforce" }), /실제로 적용하는 규칙이라/);
   assert.match(twin.twinSummaryText({ verdict: "등록되지 않은 리뷰" }), /저장된 목록에 없습니다/);
-  assert.match(twin.twinRecommendation({ verdict: "미수집" }), /근거를 먼저 수집/);
+  // A rule that was never evaluated must not read as passed.
+  for (const verdict of ["미수집", "미측정", ""]) {
+    assert.match(twin.twinSummaryText({ verdict }), /문제가 없다는 뜻이 아닙니다/, verdict);
+    assert.match(twin.twinRecommendation({ verdict }), /통과로 보지 마세요/, verdict);
+  }
 });
 
 function loadThreatMap(lang) {

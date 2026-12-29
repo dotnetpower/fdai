@@ -78,10 +78,10 @@
   }
 
   var TM_CATEGORY_TEXT = {
-    exploit: ["익스플로잇 · 침투", "Exploit"],
-    malware: ["악성코드 · 봇넷", "Malware and botnet"],
-    phishing: ["피싱 · 계정 탈취", "Phishing and account takeover"],
-    ddos: ["DDoS", "DDoS"]
+    exploit: ["노출과 취약점", "Exposure and weakness"],
+    malware: ["악성코드", "Malware"],
+    phishing: ["계정과 권한", "Accounts and access"],
+    ddos: ["트래픽 폭주", "Traffic flood"]
   };
   function tmCategory(cat) {
     var t = TM_CATEGORY_TEXT[cat];
@@ -98,6 +98,33 @@
     return s === "critical" ? "sec" : s === "high" ? "sre" : "neutral";
   }
 
+  /* Where a detection came from, in words. The stored value names a program. */
+  function tmSourceName(raw) {
+    var v = String(raw || "");
+    if (v === "airgapped-ingest") return tUi("직접 보낸 로그", "Logs sent in directly");
+    if (/inventory_observer/.test(v)) return tUi("Azure 리소스 점검", "Azure resource check");
+    if (/t0_opa/.test(v)) return tUi("운영 규칙 점검", "Rule check");
+    if (v.indexOf("code-security:") === 0) return tUi("코드 보안 · ", "Code security · ") + v.slice(14);
+    var country = typeof COUNTRY_KO_LABELS === "object" ? COUNTRY_KO_LABELS[v] : "";
+    return country && !tmIsEn() ? country : v || tUi("기록 없음", "No record");
+  }
+
+  /* What each kind of log shows. The stored label lists product names. */
+  var TM_CHANNEL_TEXT = {
+    posture_ontology: ["Azure 설정 점검", "Azure settings"],
+    code_security: ["코드 보안", "Code security"],
+    ddos_volumetric: ["네트워크 트래픽", "Network traffic"],
+    l7_waf_http: ["웹 요청", "Web requests"],
+    entra_identity: ["계정과 활동 로그", "Account and activity logs"],
+    defender_xdr: ["서버 보안", "Server security"],
+    k8s_supply_chain: ["Kubernetes와 빌드", "Kubernetes and builds"],
+    ai_llm_mcp: ["AI 사용", "AI use"]
+  };
+  function tmChannel(c) {
+    var t = TM_CHANNEL_TEXT[c.id];
+    return t ? tUi(t[0], t[1]) : tUi(c.label_ko || c.id, c.label_en || c.id);
+  }
+
   var TM_CHANNEL_LOGS = {
     ddos_volumetric: ["NetFlow · 방화벽 로그", "NetFlow and firewall logs"],
     l7_waf_http: ["WAF · 웹 서버 로그", "WAF and web server logs"],
@@ -111,7 +138,7 @@
   function tmActionLabel(ev) {
     if (ev.state === "resolved") return tUi("해결됨", "Resolved");
     if (ev.tier === "T0") return ev.synthetic ? tUi("자동 차단", "Auto-blocked") : tUi("규칙 평가", "Rule check");
-    if (ev.tier === "T1") return tUi("격리 검토", "Isolation review");
+    if (ev.tier === "T1") return tUi("추가 검토", "Further review");
     if (ev.tier === "T2") return tUi("담당자 검토", "Operator review");
     return tUi("확인 필요", "Needs review");
   }
@@ -165,6 +192,9 @@
     if (m) return { id: "appDrift", detail: m[1].replace(/`/g, "") };
     m = v.match(/^Azure Service Health Active Outage:\s*(.+)$/i);
     if (m) return { id: "serviceHealth", notice: m[1] };
+    m = v.match(/^Outbound internet egress anomaly \(dest=`?([^`,)]+)(?:`?, bytes=(\d+))?/i);
+    if (m) return { id: "egress", dest: m[1], bytes: m[2] };
+    if (/^Log store or data collection rule deleted or purged/i.test(v)) return { id: "logDelete" };
     if (/^Azure ResourceHealth Unavailable/i.test(v)) return { id: "resourceHealth" };
     if (/^Unauthorized Shadow AI Endpoint/i.test(v)) return { id: "shadowAi" };
     if (/^Disk or snapshot export link issued/i.test(v)) return { id: "diskLink" };
@@ -195,6 +225,8 @@
       case "keyList": return tUi("키 목록 반복 조회", "Repeated key listing");
       case "pricing": return tUi("Defender 플랜 등급 변경", "Defender plan tier changed");
       case "vaultDelete": return tUi("Key Vault 삭제", "Key Vault deleted");
+      case "egress": return tUi("평소와 다른 바깥 통신 · ", "Unusual outbound traffic · ") + k.dest;
+      case "logDelete": return tUi("로그 저장소 삭제", "Log store deleted");
       case "diskLink": return tUi("디스크 내보내기 링크 발급", "Disk export link issued");
       case "appDrift": return tUi("App Service 설정이 기준과 다름", "App Service settings differ from the baseline");
       case "serviceHealth": return tUi("Azure 서비스 공지", "Azure service notice");
@@ -297,6 +329,17 @@
       case "shadowAi":
         return {
           summary: tUi(q + "에서 승인되지 않은 AI 엔드포인트나 모델 배포로 의심되는 작업이 탐지됐습니다.", "An action on " + q + " looks like an unapproved AI endpoint or model deployment."),
+          next: activityLog
+        };
+      case "egress":
+        return {
+          summary: tUi(q + "에서 '" + k.dest + "' 주소로 나가는 통신이 평소와 달라 탐지됐습니다.", "Traffic from " + q + " to '" + k.dest + "' differed from the usual pattern."),
+          facts: [[tUi("통신한 주소", "Address contacted"), k.dest]].concat(k.bytes ? [[tUi("보낸 데이터", "Data sent"), Number(k.bytes).toLocaleString("en-US") + tUi("바이트", " bytes")]] : []),
+          next: tUi("이 서버가 써야 하는 주소인지 확인하고, 아니라면 방화벽에서 막으세요.", "Check whether this server needs the address. If not, block it in the firewall.")
+        };
+      case "logDelete":
+        return {
+          summary: tUi("로그 저장소 " + q + "의 삭제가 기록됐습니다. 저장소가 없으면 그 뒤의 활동을 확인할 수 없습니다.", "The deletion of the log store " + q + " was recorded. Without it, later activity cannot be checked."),
           next: activityLog
         };
       case "diskLink":
@@ -657,85 +700,28 @@
         return;
       }
       var opts2 = extraOpts || {};
-      var bd = document.getElementById("fdaiDrawerBackdrop");
-      if (bd) {
-        var tEl = document.getElementById("fdaiDrawerTitle");
-        var mEl = document.getElementById("fdaiDrawerMeta");
-        var fEl = document.getElementById("fdaiDrawerFacts");
-        var bEl = document.getElementById("fdaiDrawerBody");
-        if (tEl) tEl.textContent = title;
-        if (mEl) {
-          var badges = Array.isArray(opts2.badges) ? opts2.badges.filter(function (b) { return b && b.label; }) : [];
-          if (badges.length) {
-            mEl.innerHTML = badges.map(function (b) {
-              return '<span class="cs-badge tone-' + escHtml(b.tone || "neutral") + '"><span class="cs-dot"></span>' + escHtml(b.label) + "</span>";
-            }).join("") + (meta ? ('<span class="ops-muted" style="margin-left:4px">' + escHtml(meta) + "</span>") : "");
-          } else {
-            mEl.textContent = meta || "";
-          }
-        }
-        if (bEl) {
-          bEl.className = "drawer-summary-card";
-          bEl.textContent = body || "";
-          bEl.hidden = !body;
-          /* Reading order: what it is, then the facts. */
-          if (fEl && fEl.parentNode === bEl.parentNode) bEl.parentNode.insertBefore(bEl, fEl);
-        }
-        if (fEl) {
-          var shown = (facts || []).filter(function (kv) { return kv && kv[1] != null && String(kv[1]) !== ""; });
-          var html = shown.length ? '<div class="drawer-kv-grid">' + shown.map(function (kv) {
-            return '<div class="drawer-kv-cell' + (String(kv[1]).length >= 26 ? " is-full" : "") + '"><dt>' + escHtml(kv[0]) + "</dt><dd>" + escHtml(kv[1]) + "</dd></div>";
-          }).join("") + "</div>" : "";
-          if (opts2.next) {
-            html += '<section class="drawer-next-actions" data-drawer-block="actions"><h4 class="drawer-block-title">' + escHtml(tUi("지금 할 일", "What to do now")) +
-              '</h4><p class="drawer-desc">' + escHtml(opts2.next) + "</p></section>";
-          }
-          if (Array.isArray(opts2.items)) {
-            html += '<div class="tm-drawer-section-title">' + escHtml(opts2.itemsTitle || tUi("관련 탐지", "Related detections")) + "</div>";
-            if (opts2.items.length === 0) {
-              html += '<div class="tm-drawer-empty">' + escHtml(opts2.emptyText || tUi("표시할 항목이 없습니다.", "Nothing to show.")) + "</div>";
-            } else {
-              html += '<div class="tm-drawer-list">' + opts2.items.slice(0, 8).map(function (it) {
-                return '<div class="tm-drawer-item"><div class="tm-drawer-item-head"><span class="tm-drawer-item-title">' + escHtml(it.title) + "</span>" +
-                  (it.badge ? '<span class="cs-badge tone-' + escHtml(it.tone || "neutral") + '"><span class="cs-dot"></span>' + escHtml(it.badge) + "</span>" : "") +
-                  '</div><div class="tm-drawer-item-sub"><span>' + escHtml(it.sub || "") + '</span><span class="ops-mono">' + escHtml(it.meta || "") + "</span></div></div>";
-              }).join("") + "</div>";
-            }
-          }
-          var tech = (opts2.techRows || []).filter(function (tr) { return tr && tr[1]; });
-          if (tech.length) {
-            html += '<details class="drawer-tech-details" data-drawer-block="evidence"><summary><span>' + escHtml(tUi("추적 참조 ID (" + tech.length + "건)", "Tracking references (" + tech.length + ")")) +
-              '</span><span class="drawer-tech-hint">' + escHtml(tUi("펼쳐서 확인", "Expand")) + '</span></summary><div class="drawer-tech-list">' +
-              tech.map(function (tr) {
-                return '<div class="drawer-tech-row"><span>' + escHtml(tr[0]) + '</span><code class="ops-mono">' + escHtml(tr[1]) + "</code></div>";
-              }).join("") + "</div></details>";
-          }
-          fEl.innerHTML = html;
-        }
-        /* The labs panels share this drawer; their footer links belong to another item. */
-        ["fdaiDrawerJump", "fdaiDrawerCopyLink"].forEach(function (id) {
-          var el = document.getElementById(id);
-          if (el) el.hidden = true;
-        });
-        var ask = document.getElementById("fdaiDrawerAskChat");
-        if (ask) ask.dataset.askPrompt = tUi("[실시간 위협 탐지] '" + title + "' 항목의 근거와 지금 할 일을 설명해 줘. ", "[Threat detection] Explain the evidence and the next step for '" + title + "'. ") + (body || "");
-        var foot = bd.querySelector(".drawer-foot");
-        if (foot) {
-          var prevLink = foot.querySelector("[data-tm-drawer-jump]");
-          if (prevLink) prevLink.remove();
-          if (opts2.href && opts2.hrefLabel) {
-            var a = document.createElement("a");
-            a.className = "cs-btn cs-btn-sm";
-            a.href = opts2.href;
-            a.setAttribute("data-tm-drawer-jump", "1");
-            a.setAttribute("data-action-surface", "navigate");
-            a.textContent = opts2.hrefLabel;
-            foot.insertBefore(a, foot.firstChild);
-          }
-        }
-        bd.hidden = false;
-        var closeBtn = document.getElementById("fdaiDrawerClose");
-        if (closeBtn) closeBtn.focus();
+      var mark = (opts2.badges || []).filter(function (b) { return b && b.label; });
+      var link = opts2.id && st.linkedItem === opts2.id;
+      if (window.FdaiParts) {
+        window.FdaiParts.drawer.open({
+          id: opts2.id || "",
+          title: title,
+          badge: mark[0] ? { text: mark[0].label, tone: mark[0].tone } : null,
+          meta: [tUi("실험", "Experiment")].concat(mark.slice(1).map(function (b) { return b.label; }), meta || []).join(" · "),
+          summary: body || "",
+          facts: (facts || []).filter(function (kv) { return kv && kv[1] != null && String(kv[1]) !== ""; }),
+          sections: Array.isArray(opts2.items) ? [{
+            title: opts2.itemsTitle || tUi("관련 탐지", "Related detections"),
+            empty: opts2.emptyText || tUi("표시할 항목이 없습니다.", "Nothing to show."),
+            list: opts2.items.map(function (it) {
+              return { name: it.title, sub: [it.sub, it.meta].filter(Boolean).join(" · "), badge: it.badge ? { text: it.badge, tone: it.tone } : null, onOpen: it.onOpen };
+            })
+          }] : [],
+          next: opts2.next || opts2.href ? { text: opts2.next || "", links: opts2.href ? [{ label: opts2.hrefLabel, href: opts2.href }] : [] } : undefined,
+          refs: opts2.techRows || [],
+          ask: tUi("[실시간 위협 탐지] '" + title + "' 항목의 근거와 지금 할 일을 설명해 줘. ", "[Threat detection] Explain the evidence and the next step for '" + title + "'. ") + (body || ""),
+          context: { source_domain: "labs", source_panel: "threat-map", entity_kind: "metric" }
+        }, link ? null : document.activeElement);
       }
       if (focusCoords) {
         if (st.projMode === "globe") {
@@ -755,7 +741,7 @@
     function linkExposure() {
       return {
         href: "/operations/vulnerability-risk",
-        hrefLabel: tUi("취약점 · 노출 위험 열기 →", "Open Vulnerabilities & Exposure Risk →")
+        hrefLabel: tUi("취약점 · 노출 위험", "Vulnerabilities & Exposure Risk")
       };
     }
 
@@ -767,6 +753,12 @@
       return ev.severity === "critical" || ev.severity === "high";
     }
 
+    /* The severity, or that it is resolved. */
+    function tmStateBadge(ev) {
+      var row = detectionRow(ev);
+      return '<span class="cs-badge tone-' + escHtml(row.tone) + '">' + escHtml(row.badge) + "</span>";
+    }
+
     /* One detection as a list row: its name, what it needs, where it is and when. */
     function detectionRow(ev) {
       return {
@@ -774,7 +766,8 @@
         tone: ev.state === "resolved" ? "live" : ev.severity ? tmSeverityTone(ev.severity) : ev.tone,
         badge: ev.state === "resolved" || !ev.severity ? tmActionLabel(ev) : tmSeverity(ev.severity),
         sub: tmTarget(ev).name + " · " + tmHubName(ev.hubName),
-        meta: ev.ts
+        meta: ev.ts,
+        onOpen: function () { openEventDetail(ev); }
       };
     }
 
@@ -814,7 +807,34 @@
           [],
           tUi("아직 보안 탐지를 수집하지 못해 이 수치를 알 수 없습니다.", "Security detections have not been collected yet, so this number is unknown."),
           null,
-          { badges: [{ tone: "neutral", label: tUi("미측정", "Not measured") }], next: tUi("설정의 연동 화면에서 수집 상태를 확인하세요.", "Check the collection status in Settings, Integrations.") }
+          { id: "kpi:" + kind, badges: [{ tone: "neutral", label: tUi("미측정", "Not measured") }], next: tUi("설정의 연동 화면에서 수집 상태를 확인하세요.", "Check the collection status in Settings, Integrations.") }
+        );
+        return;
+      }
+
+      if (kind === "t1" || kind === "t2") {
+        var stepCount = kind === "t1" ? st.tierCounts.T1 : st.tierCounts.T2;
+        var stepRows = events.filter(function (ev) { return ev.tier === (kind === "t1" ? "T1" : "T2"); });
+        openDetailInspector(
+          kind === "t1" ? tUi("추가 검토", "Further review") : tUi("담당자 검토", "Operator review"),
+          now,
+          [
+            [tUi("이 단계에서 끝난 판단", "Decisions made at this step"), countOf(stepCount)],
+            [tUi("전체 판단", "All decisions"), countOf(totalTier)],
+            [tUi("비율", "Share"), totalTier > 0 ? ((stepCount / totalTier) * 100).toFixed(1) + "%" : ""]
+          ],
+          kind === "t1"
+            ? tUi("규칙만으로 판단하지 못해 한 번 더 살펴본 신호입니다.", "Rules alone could not decide on these signals, so they were checked again.")
+            : tUi("사람이 확인하도록 넘긴 신호입니다. 승인 요청이 만들어졌다는 뜻은 아닙니다.", "These signals were handed to a person. It does not mean that an approval request exists."),
+          null,
+          {
+            id: "kpi:" + kind,
+            badges: [modeBadge],
+            next: stepRows.length ? tUi("아래 탐지에서 원인을 확인하세요.", "Check the cause in the detections below.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
+            itemsTitle: tUi("이 단계로 추정한 최근 탐지", "Recent detections placed at this step by name"),
+            items: stepRows.slice(0, 8).map(detectionRow),
+            emptyText: tUi("이 단계의 최근 탐지가 없습니다.", "No recent detections at this step.")
+          }
         );
         return;
       }
@@ -823,19 +843,19 @@
         var resolved = sim ? 0 : st.resolvedCount;
         var open = Math.max(0, st.totalAttacks - resolved);
         openDetailInspector(
-          tUi("실시간 보안 탐지", "Security detections"),
+          tUi("확인이 필요한 탐지", "Detections that need a check"),
           now,
           sim
             ? [
                 [tUi("예시 탐지", "Example detections"), countOf(st.totalAttacks)],
-                [tUi("지금 표시 중인 공격 경로", "Attack paths on the map"), countOf(st.activeArcs.length)],
+                [tUi("지금 표시 중인 공격", "Attacks on the map"), countOf(st.activeArcs.length)],
                 [tUi("예시에 쓰는 리전", "Regions in the example"), String(getDisplayHubs().length) + tUi("곳", "")]
               ]
             : [
                 [tUi("확인이 필요한 탐지", "Needs a check"), countOf(open)],
                 [tUi("해결된 탐지", "Resolved"), countOf(resolved)],
                 [tUi("치명 · 높음", "Critical and high"), countOf(st.highRiskCount)],
-                [tUi("외부에서 들어온 공격 경로", "Attack paths from outside"), countOf(st.liveTrajectoryCount)],
+                [tUi("밖에서 들어온 공격", "Attacks from outside"), countOf(st.liveTrajectoryCount)],
                 [tUi("가장 많은 리전", "Regions with the most"), regionsOf(events, "findingCount")]
               ],
           sim
@@ -843,6 +863,7 @@
             : tUi("보안 탐지 " + countOf(st.totalAttacks) + "이 기록돼 있고, 이 중 " + countOf(open) + "을 확인해야 합니다.", countOf(st.totalAttacks) + " security detections are recorded, and " + countOf(open) + " need a check."),
           null,
           Object.assign({
+            id: "kpi:total",
             badges: [modeBadge],
             next: sim ? simNext : open > 0 ? tUi("치명 등급 탐지부터 확인하세요.", "Start with the critical detections.") : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
             itemsTitle: sim ? tUi("최근 탐지", "Recent detections") : tmListTitle("최근 탐지", "Recent detections", Math.min(8, events.length), st.totalAttacks),
@@ -867,7 +888,7 @@
               };
             });
         openDetailInspector(
-          sim ? tUi("규칙 평가와 차단", "Rule checks and blocks") : tUi("규칙 평가", "Rule checks"),
+          sim ? tUi("규칙 평가와 차단", "Rule checks and blocks") : tUi("규칙만으로 끝난 판단", "Settled by rules alone"),
           now,
           sim
             ? [
@@ -887,6 +908,7 @@
               : tUi("규칙으로 " + countOf(checked + applied) + "을 평가했습니다. 지금은 관찰 전용이라 차단하거나 리소스를 바꾸지 않습니다.", "Rules checked " + countOf(checked + applied) + " signals. The mode is observe only, so nothing is blocked and no resource changes."),
           null,
           {
+            id: "kpi:blocked",
             badges: [modeBadge],
             next: sim ? simNext : enforced
               ? tUi("최근 규칙 평가 기록에서 잘못 판정한 정상 요청이 있는지 확인하세요.", "Check the recent rule checks for valid requests that were judged wrongly.")
@@ -895,7 +917,7 @@
             items: ruleRows,
             emptyText: tUi("최근 규칙 평가 기록이 없습니다.", "No recent rule checks."),
             href: "/governance/rules",
-            hrefLabel: tUi("운영 규칙 열기 →", "Open Rules →")
+            hrefLabel: tUi("운영 규칙", "Rules")
           }
         );
       } else if (kind === "highrisk") {
@@ -903,7 +925,7 @@
         var severeOpen = severe.filter(function (ev) { return ev.state !== "resolved"; });
         var openCount = Math.max(0, st.highRiskCount - st.highRiskResolvedCount);
         openDetailInspector(
-          tUi("고위험 탐지", "High-risk detections"),
+          tUi("치명·높음 탐지", "Critical and high detections"),
           now,
           sim
             ? [[tUi("격리를 검토할 예시", "Examples for isolation review"), countOf(st.tierCounts.T1)]]
@@ -917,19 +939,20 @@
             : tUi("치명 · 높음 등급 탐지가 " + countOf(st.highRiskCount) + " 있습니다. 이 중 " + countOf(openCount) + "이 아직 열려 있습니다.", "There are " + countOf(st.highRiskCount) + " critical or high detections, and " + countOf(openCount) + " are still open."),
           null,
           Object.assign({
+            id: "kpi:highrisk",
             badges: [modeBadge],
             next: sim ? simNext : severeOpen.length
-              ? tUi("치명 등급부터 원인과 영향 범위를 확인하세요. 격리는 담당자가 승인해야 실행됩니다.", "Start with the critical ones and check the cause and the impact. Isolation runs only after a person approves it.")
+              ? tUi("치명 등급부터 원인과 영향을 확인하세요. 격리는 담당자가 승인해야 실행합니다.", "Start with the critical ones and check the cause and the impact. Isolation runs only after a person approves it.")
               : tUi("지금 할 일은 없습니다.", "Nothing to do now."),
-            itemsTitle: sim ? tUi("고위험 탐지 목록", "High-risk list") : tmListTitle("고위험 탐지 목록", "High-risk list", Math.min(8, severeOpen.length), openCount),
+            itemsTitle: sim ? tUi("치명·높음 탐지 목록", "Critical and high list") : tmListTitle("치명·높음 탐지 목록", "Critical and high list", Math.min(8, severeOpen.length), openCount),
             items: (sim ? severe : severeOpen.slice().sort(function (a, b) { return (b.severity === "critical") - (a.severity === "critical"); })).slice(0, 8).map(detectionRow),
-            emptyText: tUi("고위험 탐지가 없습니다.", "No high-risk detections.")
+            emptyText: tUi("치명·높음 탐지가 없습니다.", "No critical or high detections.")
           }, linkExposure())
         );
       } else if (kind === "approval") {
         var waiting = events.filter(function (ev) { return ev.tier === "T2"; });
         var waitCount = sim ? st.tierCounts.T2 : st.hilPendingCount;
-        var toQueue = { href: "/operations/hil-queue", hrefLabel: tUi("승인 대기함 열기 →", "Open Approval Queue →") };
+        var toQueue = { href: "/operations/hil-queue", hrefLabel: tUi("승인 대기함", "Approval Queue") };
         openDetailInspector(
           tUi("담당자 승인 대기", "Waiting for approval"),
           now,
@@ -948,6 +971,7 @@
               : tUi("지금 승인을 기다리는 요청은 없습니다.", "No request is waiting for approval now."),
           null,
           Object.assign({
+            id: "kpi:approval",
             badges: [modeBadge],
             next: sim ? simNext : waitCount === null
               ? tUi("승인 대기함에서 직접 확인하세요.", "Check the approval queue directly.")
@@ -974,7 +998,7 @@
         [tUi("리소스 종류", "Resource type"), kind === "code" ? tUi("코드 저장소", "Code repository") : res.type],
         [tUi("리소스 그룹", "Resource group"), res.group && res.group !== res.name ? res.group : ""],
         [tUi("리전", "Region"), tmHubName(ev.hubName)],
-        [tUi("공격 유형", "Attack type"), ev.category ? tmCategory(ev.category) : ""],
+        [tUi("유형 (추정)", "Type (estimated)"), ev.category ? tmCategory(ev.category) : ""],
         [tUi("출발지", "Origin"), ev.srcIp ? (tUi(COUNTRY_KO_LABELS[ev.originCode] || ev.originCountry || "", ev.originCountry || "") + " " + ev.srcIp).trim() : ""],
         [tUi("작업한 계정", "Account"), caller && caller.indexOf("@") > 0 ? caller.trim() : ""],
         [tUi("필요한 조치", "Needed"), ev.state === "resolved" ? "" : tmActionLabel(ev)]
@@ -990,6 +1014,7 @@
             ev.synthetic ? { tone: "human", label: tUi("시뮬레이션 예시", "Simulation") } : ev.state === "resolved" ? { tone: "live", label: tUi("해결됨", "Resolved") } : null,
             ev.severity ? { tone: tmSeverityTone(ev.severity), label: tmSeverity(ev.severity) } : null
           ],
+          id: "ev:" + ev.id,
           next: told.next,
           techRows: [
             [tUi("탐지 ID", "Detection ID"), ev.id],
@@ -1003,7 +1028,7 @@
             [tUi("수집 출처", "Source"), ev.sourceTable]
           ]
         }, kind === "code"
-          ? { href: "/operations/code-security", hrefLabel: tUi("코드 보안 열기 →", "Open Code Security →") }
+          ? { href: "/operations/code-security", hrefLabel: tUi("코드 보안", "Code Security") }
           : linkExposure())
       );
     }
@@ -1050,6 +1075,7 @@
             : tUi("이 리전에서 나온 보안 탐지가 없습니다.", "There are no security detections in this region."),
         { lon: h.lon, lat: h.lat },
         Object.assign({
+          id: "hub:" + h.code,
           badges: [found > 0 ? { tone: "sec", label: tUi("탐지 있음", "Detections found") } : { tone: "live", label: tUi("탐지 없음", "No detections") }],
           next: st.simulationOn
             ? tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.")
@@ -1085,17 +1111,17 @@
       }
       if (!st.liveMeasured) {
         overlay.hidden = false;
-        setText("[data-tm-overlay-title]", tUi("실측 위협 스트림 대기 중 (미측정)", "Awaiting Live Threat Telemetry (Not Measured)"));
+        setText("[data-tm-overlay-title]", st.answered ? tUi("보안 탐지를 읽지 못했습니다", "Security detections could not be read") : tUi("불러오는 중", "Loading"));
         setText("[data-tm-overlay-desc]", st.liveStatusNote || tUi(
-          "구독 보안 경보 API에 연결되면 실제 공격 경로·탐지 이벤트가 지도에 자동 표시됩니다. Live 모드에서는 미수집 상태를 0이나 가짜 공격으로 채우지 않습니다.",
-          "Live attack trajectories appear once the security alert stream is connected. Live mode never fabricates synthetic attacks or zero-substitutes uncollected state."
+          st.answered ? "새로고침을 눌러 다시 시도하세요. 탐지가 0건이라는 뜻이 아닙니다." : "보안 탐지를 읽고 있습니다.",
+          st.answered ? "Press Refresh to try again. It does not mean that there are no detections." : "Reading the security detections."
         ));
       } else if (st.liveEvents.length === 0) {
         overlay.hidden = false;
-        setText("[data-tm-overlay-title]", tUi("현재 활성 침투 탐지 0건 · 보안 기준 충족", "0 Active Intrusion Detections · Security Baseline Met"));
+        setText("[data-tm-overlay-title]", tUi("기록된 보안 탐지가 없습니다", "No security detections are recorded"));
         setText("[data-tm-overlay-desc]", tUi(
-          "실측 보안 경보 원장이 정상 연결되어 있으며 현재 진행 중인 외부 침투 경보가 없습니다.",
-          "Connected to the live security ledger with 0 active intrusion alerts."
+          "수집하지 않는 로그에서 생긴 일은 여기에 나오지 않습니다. 위에서 수집 중인 로그를 확인하세요.",
+          "Events in logs that are not collected do not appear here. Check above which logs are collected."
         ));
       } else {
         overlay.hidden = true;
@@ -1105,11 +1131,12 @@
     function syncFullUi() {
       var activeArcCount = st.activeArcs.filter(function (e) { return e.telemetryKind !== "exposure_surface"; }).length;
       var activeExpCount = st.simulationOn ? 0 : st.liveExposureCount;
-      var pillLabel = (!st.simulationOn && activeArcCount === 0 && activeExpCount > 0)
-        ? tUi("보안 노출 " + countOf(activeExpCount), "Exposures " + countOf(activeExpCount))
-        : tUi("활성 궤적 " + activeArcCount, "Active arcs " + activeArcCount);
+      var pillLabel = st.simulationOn || activeArcCount > 0
+        ? tUi("밖에서 들어온 공격 " + countOf(activeArcCount), "Attacks from outside: " + activeArcCount)
+        : !st.liveMeasured ? (st.answered ? tUi("미측정", "Not measured") : tUi("불러오는 중", "Loading"))
+        : tUi("탐지 " + countOf(activeExpCount), "Detections: " + countOf(activeExpCount));
       setText("[data-tm-active-pill]", pillLabel);
-      setText("[data-tm-proj-badge]", (st.projMode === "flat" ? tUi("2D 평면", "2D Flat") : tUi("3D 지구본", "3D Globe")) + " · " + st.zoom.toFixed(1) + "x");
+      setText("[data-tm-proj-badge]", (st.projMode === "flat" ? tUi("평면", "Flat") : tUi("지구본", "Globe")) + " " + st.zoom.toFixed(1) + tUi("배", "x"));
       var clockText = tmTimeWithZone(new Date());
       setText("[data-tm-clock]", clockText);
       setText("[data-tm-fps]", st.engine + " · " + st.fps + " FPS" + (st.simulationOn ? " · " + st.evPerSec.toFixed(1) + " ev/s" : ""));
@@ -1117,9 +1144,8 @@
       var enabledCats = Object.keys(st.filters).filter(function (k) { return st.filters[k]; }).length;
       var dispHubs = getDisplayHubs();
       var dispOrigins = getDisplayOriginNodes().filter(function (o) { return !o.isRef; });
-      var filterTxt = dispOrigins.length > 0
-        ? tUi("표시 중: " + enabledCats + "종 · 허브 " + dispHubs.length + "개 · 발원국 " + dispOrigins.length + "개국", "Showing: " + enabledCats + " types · " + dispHubs.length + " hubs · " + dispOrigins.length + " origin countries")
-        : tUi("표시 중: " + enabledCats + "종 · 관제 허브 " + dispHubs.length + "개", "Showing: " + enabledCats + " types · " + dispHubs.length + " hubs");
+      var filterTxt = tUi("유형 " + enabledCats + "개 · 리전 " + dispHubs.length + "곳", enabledCats + " types · " + dispHubs.length + " regions")
+        + (dispOrigins.length ? tUi(" · 들어온 나라 " + dispOrigins.length + "곳", " · " + dispOrigins.length + " origin countries") : "");
       setText("[data-tm-filter-summary]", filterTxt);
 
       ["exploit", "malware", "phishing", "ddos"].forEach(function (ck) {
@@ -1128,7 +1154,12 @@
 
       var hubFoot = rootEl.querySelector("[data-tm-hubs-footer]");
       if (hubFoot && dispHubs.length > 0) {
-        setText("[data-tm-hubs-count]", tUi(dispHubs.length + "개 허브 · 클릭 시 지도 포커스", dispHubs.length + " hubs · Click to focus"));
+      /* Regions are counted from the newest records only, so their sum can be smaller than the total. */
+      var inRegions = dispHubs.reduce(function (n, h) { return n + Number(h.findingCount || 0); }, 0);
+      var regionShare = !st.simulationOn && inRegions > 0 && inRegions < st.totalAttacks
+        ? tUi(" · 전체 " + countOf(st.totalAttacks) + " 중 최근 " + countOf(inRegions) + "을 리전별로 셈", " · the newest " + countOf(inRegions) + " of " + countOf(st.totalAttacks) + " are counted by region")
+        : "";
+        setText("[data-tm-hubs-count]", tUi(dispHubs.length + "곳", dispHubs.length + (dispHubs.length === 1 ? " region" : " regions")) + regionShare);
         var hubsSig = dispHubs.map(function (h) { return (h.provider || "") + ":" + h.code + ":" + (h.findingCount || 0) + ":" + (h.resourceCount || 0); }).join("|");
         if (hubsSig !== st.lastHubsSig) {
           st.lastHubsSig = hubsSig;
@@ -1136,7 +1167,7 @@
             var prov = h.provider || "Global";
             var fCnt = Number(h.findingCount || 0);
             var statCls = fCnt > 0 ? "tm-hub-stat has-findings" : "tm-hub-stat";
-            var statTxt = fCnt > 0 ? tUi("탐지 " + fCnt, fCnt + " hits") : (h.resourceCount > 0 ? (h.resourceCount.toLocaleString() + tUi(" 자산", " res")) : tUi("정상", "OK"));
+            var statTxt = fCnt > 0 ? tUi("탐지 " + countOf(fCnt), fCnt.toLocaleString("en-US") + " found") : tUi("탐지 없음", "None found");
             return '<div class="tm-hub-chip" role="button" tabindex="0" data-tm-hub-code="' + escHtml(h.code) + '" data-no-float-open="true">' +
               '<span class="tm-hub-prov">' + escHtml(prov) + '</span>' +
               '<span class="tm-hub-name">' + escHtml(tmHubName(h.name)) + '</span>' +
@@ -1152,58 +1183,47 @@
       syncOverlayState();
 
       var isLiveUnmeasured = !st.simulationOn && !st.liveMeasured;
+      rootEl.querySelectorAll("[data-tm-kpi-btn]").forEach(function (btn) { btn.disabled = isLiveUnmeasured && !st.answered; });
       var totalTier = st.tierCounts.T0 + st.tierCounts.T1 + st.tierCounts.T2;
 
       if (isLiveUnmeasured) {
-        setText("[data-tm-kpi-total]", tUi("미측정", "Not measured"));
-        setText("[data-tm-kpi-rate]", tUi("수집 대기", "Waiting"));
-        setText("[data-tm-kpi-blocked]", tUi("미측정", "Not measured"));
-        setText("[data-tm-kpi-highrisk]", tUi("미측정", "Not measured"));
-        setText("[data-tm-kpi-approval]", tUi("미측정", "Not measured"));
-        setText("[data-tm-kpi-t0-foot]", tUi("실측 연결 대기", "Awaiting telemetry"));
+        var unread = st.answered ? tUi("미측정", "Not measured") : tUi("불러오는 중", "Loading");
+        ["total", "blocked", "highrisk", "approval"].forEach(function (k) { setText("[data-tm-kpi-" + k + "]", unread); });
+        ["rate", "hr-foot", "t0-foot"].forEach(function (k) { setText("[data-tm-kpi-" + k + "]", ""); });
+        setText("[data-tm-cov-summary]", unread);
         var sp0 = rootEl.querySelector("[data-tm-spark-total]");
         if (sp0) sp0.innerHTML = '<line x1="4" y1="22" x2="176" y2="22" stroke="var(--cs-hairline)" stroke-width="1.5" stroke-dasharray="3 3"/>';
       } else {
-        setText("[data-tm-kpi-total]", st.totalAttacks.toLocaleString("en-US") + (st.simulationOn ? "" : tUi("건", "")));
-        setText("[data-tm-kpi-rate]", st.simulationOn
-          ? Math.round(st.evPerSec * 60) + tUi("건/분", "/min")
-          : (st.liveTrajectoryCount > 0
-              ? tUi("외부 궤적 " + countOf(st.liveTrajectoryCount), "Trajectories " + countOf(st.liveTrajectoryCount))
-              : tUi("실측 보안 노출 " + countOf(st.liveExposureCount), "Live exposures " + countOf(st.liveExposureCount))));
+        var openAll = Math.max(0, st.totalAttacks - (st.resolvedCount || 0));
+        var openSevere = Math.max(0, st.highRiskCount - (st.highRiskResolvedCount || 0));
+        setText("[data-tm-kpi-total]", countOf(openAll));
+        setText("[data-tm-kpi-rate]", tUi("밖에서 들어온 공격 " + countOf(st.liveTrajectoryCount), "Attacks from outside: " + countOf(st.liveTrajectoryCount)));
+        setText("[data-tm-kpi-hr-foot]", tUi("해결된 " + countOf(st.highRiskResolvedCount || 0) + "은 뺐습니다.", countOf(st.highRiskResolvedCount || 0) + " resolved are not counted."));
         var hasEvents = totalTier > 0;
         var t0Pct = hasEvents ? (st.tierCounts.T0 / totalTier) * 100 : 0;
         var t1Pct = hasEvents ? (st.tierCounts.T1 / totalTier) * 100 : 0;
         var t2Pct = hasEvents ? (st.tierCounts.T2 / totalTier) * 100 : 0;
-        setText("[data-tm-kpi-blocked]", hasEvents ? (t0Pct.toFixed(1) + "%") : "-");
-        setText("[data-tm-kpi-highrisk]", countOf(st.simulationOn ? st.tierCounts.T1 : st.highRiskCount));
+        setText("[data-tm-kpi-blocked]", hasEvents ? (t0Pct.toFixed(1) + "%") : tUi("미측정", "Not measured"));
+        if (!(st.surfaceCoverage || []).length) setText("[data-tm-cov-summary]", tUi("미측정", "Not measured"));
+        setText("[data-tm-kpi-highrisk]", countOf(openSevere));
         setText("[data-tm-kpi-approval]", st.simulationOn
           ? countOf(st.tierCounts.T2)
           : st.hilPendingCount === null ? tUi("미측정", "Not measured") : countOf(st.hilPendingCount));
-        var isEnf = st.simulationOn || st.tierMode === "enforced";
-        setText("[data-tm-kpi-t0-title]", st.simulationOn ? tUi("자동 차단 · 보안 가드", "Auto-Block & Guard") : tUi("T0 규칙 평가 · 보안 가드", "T0 Rule Eval & Guard"));
-        setText("[data-tm-kpi-t0-badge]", isEnf ? st.simulationOn ? tUi("예시", "Example") : tUi("실제 적용", "Enforced") : tUi("관찰 전용", "Observe only"));
-        var t0FootText = st.simulationOn
-          ? tUi("T0 자동 차단 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "T0 blocked " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString())
-          : tUi("규칙 평가 " + st.tierCounts.T0.toLocaleString() + " / 전체 " + totalTier.toLocaleString() + "건", "Rule checks " + st.tierCounts.T0.toLocaleString() + " / " + totalTier.toLocaleString());
-        setText("[data-tm-kpi-t0-foot]", t0FootText);
+        setText("[data-tm-kpi-t0-foot]", hasEvents
+          ? tUi("전체 판단 " + countOf(totalTier) + " 중 " + countOf(st.tierCounts.T0), countOf(st.tierCounts.T0) + " of " + countOf(totalTier) + " decisions")
+          : tUi("기록된 판단이 없습니다.", "No decisions are recorded."));
 
         var covHost = rootEl.querySelector("[data-tm-cov-pills]");
         if (covHost && Array.isArray(st.surfaceCoverage) && st.surfaceCoverage.length) {
           var obsCnt = st.surfaceCoverage.filter(function (c) { return c.status === "observed"; }).length;
-          var geoMode = (st.geoipEngine && st.geoipEngine.custom_csv_loaded)
-            ? tUi("오프라인 GeoIP (사내 CSV 적용)", "Offline GeoIP (Custom CSV)")
-            : tUi("오프라인 GeoIP (내장 RIR 테이블)", "Offline GeoIP (Embedded RIR)");
-          var ruleTotal = (st.ruleCatalogSummary && Number(st.ruleCatalogSummary.total_rules || 0)) || 0;
-          var ruleSuffix = ruleTotal > 0 ? tUi(" · 권위 규칙 " + ruleTotal + "종 활성", " · " + ruleTotal + " authoritative rules") : "";
-          setText("[data-tm-cov-summary]", tUi(obsCnt + "/" + st.surfaceCoverage.length + " 채널 관측 중" + ruleSuffix + " · " + geoMode, obsCnt + "/" + st.surfaceCoverage.length + " observed" + ruleSuffix + " · " + geoMode));
-          if (ruleTotal > 0) setText("[data-tm-rules-btn]", tUi("권위 규칙 " + ruleTotal + "종 보기", "View " + ruleTotal + " Rules"));
+          setText("[data-tm-cov-summary]", tUi(st.surfaceCoverage.length + "가지 중 " + obsCnt + "가지를 받고 있습니다.", obsCnt + " of " + st.surfaceCoverage.length + " kinds arrive."));
           var covSig = st.surfaceCoverage.map(function (c) { return c.id + ":" + c.status + ":" + c.signal_count; }).join("|");
           if (covSig !== st.lastCovSig) {
             st.lastCovSig = covSig;
             covHost.innerHTML = st.surfaceCoverage.map(function (c) {
               var obs = c.status === "observed";
-              var lbl = tUi(c.label_ko || c.id, c.label_en || c.id);
-              var cntTxt = obs ? (String(c.signal_count || 0) + tUi("건", "")) : tUi("미수집", "Unlinked");
+              var lbl = tmChannel(c);
+              var cntTxt = obs ? countOf(c.signal_count) : tUi("미수집", "Not collected");
               return '<button type="button" class="tm-cov-pill ' + (obs ? "is-observed" : "is-blind") + '" data-tm-cov-id="' + escHtml(c.id) + '" data-no-float-open="true">' +
                 '<span class="tm-cov-dot" aria-hidden="true"></span><span>' + escHtml(lbl) + '</span><span class="tm-cov-pill-cnt">' + escHtml(cntTxt) + "</span></button>";
             }).join("");
@@ -1235,15 +1255,15 @@
         var visible = st.recentFeed.filter(function (ev) {
           return st.filters[ev.cat];
         });
-        setText("[data-tm-feed-count]", tUi("최근 " + visible.length + "건", "Latest " + visible.length));
-        var feedSig = (isLiveUnmeasured ? "U" : "M") + "|" + (st.selectedEventId || "") + "|" + visible.map(function (ev) { return ev.id; }).join(",");
+        setText("[data-tm-feed-count]", isLiveUnmeasured ? "" : tUi("최근 " + countOf(visible.length), "Latest " + visible.length));
+        var feedSig = (isLiveUnmeasured ? "U" + Boolean(st.answered) : "M") + "|" + (st.selectedEventId || "") + "|" + visible.map(function (ev) { return ev.id; }).join(",");
         if (feedSig !== st.lastFeedSig) {
           st.lastFeedSig = feedSig;
           if (!visible.length) {
             feedBody.innerHTML = '<tr><td colspan="3" style="text-align:center;color:var(--cs-text-soft);padding:18px 10px">' +
               escHtml(isLiveUnmeasured
-                ? tUi("실측 경보 수집 대기 중입니다 (미측정).", "Waiting for live security alerts (not measured).")
-                : tUi("표시할 실시간 공격 탐지 이벤트가 없습니다.", "No live threat detection events to display.")) +
+                ? (st.answered ? tUi("보안 탐지를 읽지 못했습니다.", "Security detections could not be read.") : tUi("불러오는 중입니다.", "Loading."))
+                : tUi("고른 유형의 최근 탐지가 없습니다.", "No recent detections of the chosen types.")) +
               "</td></tr>";
           } else {
             feedBody.innerHTML = visible.map(function (ev) {
@@ -1251,12 +1271,12 @@
               var targetName = tmTarget(ev).name;
               var vectorName = tmVectorLabel(ev.vector);
               var routeText = ev.telemetryKind === "live_trajectory" && ev.originCode
-                ? (tUi(COUNTRY_KO_LABELS[ev.originCode] || ev.originCode, ev.originCountry || ev.originCode) + " → " + targetName)
+                ? (tUi(COUNTRY_KO_LABELS[ev.originCode] || ev.originCode, ev.originCountry || ev.originCode) + tUi("에서 ", " to ") + targetName)
                 : (targetName + " · " + tmHubName(ev.hubName));
               return "<tr data-tm-ev-id=\"" + escHtml(ev.id) + "\" data-no-float-open=\"true\" tabindex=\"0\"" + cls + ">" +
                 "<td class=\"ops-mono\" style=\"white-space:nowrap;color:var(--cs-text-soft)\">" + escHtml(ev.ts) + "</td>" +
                 "<td><span class=\"tm-feed-target\" title=\"" + escHtml(vectorName) + "\">" + escHtml(vectorName) + "</span><span class=\"tm-feed-sub\" title=\"" + escHtml(routeText) + "\">" + escHtml(routeText) + "</span></td>" +
-                "<td style=\"white-space:nowrap\"><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(tmActionLabel(ev)) + "</span></td>" +
+                "<td style=\"white-space:nowrap\">" + tmStateBadge(ev) + "</td>" +
                 "</tr>";
             }).join("");
           }
@@ -1271,7 +1291,7 @@
         if (st.rankTab === "origins") {
           entries = Array.from(st.originCounts.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5).map(function (kv, idx) {
             var node = ORIGIN_NODES.find(function (n) { return n.code === kv[0]; });
-            return { badge: node ? kv[0] : ("S" + (idx + 1)), label: node ? node.country : kv[0], val: kv[1] };
+            return { badge: node ? kv[0] : "0" + (idx + 1), label: node ? tUi(COUNTRY_KO_LABELS[kv[0]] || node.country, node.country) : tmSourceName(kv[0]), val: kv[1] };
           });
         } else if (st.rankTab === "targets") {
           barColor = "var(--sig-live)";
@@ -1281,22 +1301,23 @@
           });
         } else {
           barColor = "var(--sig-sre)";
-          entries = Array.from(st.vectorCounts.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5).map(function (kv, idx) {
-            return { badge: "0" + (idx + 1), label: tmVectorLabel(kv[0]), val: kv[1] };
+          /* Two stored names can mean the same detection. */
+          var byLabel = new Map();
+          st.vectorCounts.forEach(function (n, name) { var l = tmVectorLabel(name); byLabel.set(l, (byLabel.get(l) || 0) + n); });
+          entries = Array.from(byLabel.entries()).sort(function (a, b) { return b[1] - a[1]; }).slice(0, 5).map(function (kv, idx) {
+            return { badge: "0" + (idx + 1), label: kv[0], val: kv[1] };
           });
         }
-        var rankSig = st.rankTab + "|" + entries.map(function (e) { return e.label + ":" + e.val; }).join(",");
+        var rankSig = st.rankTab + "|" + (isLiveUnmeasured ? Boolean(st.answered) : "M") + "|" + entries.map(function (e) { return e.label + ":" + e.val; }).join(",");
         if (rankSig !== st.lastRankSig) {
           st.lastRankSig = rankSig;
           if (!entries.length) {
-            rankHost.innerHTML = '<div class="ops-muted">' + escHtml(tUi("집계된 탐지 분포 데이터가 아직 없습니다.", "No aggregated threat distribution yet.")) + "</div>";
+            rankHost.innerHTML = '<div class="ops-muted">' + escHtml(isLiveUnmeasured ? (st.answered ? tUi("미측정", "Not measured") : tUi("불러오는 중", "Loading")) : tUi("집계한 탐지가 없습니다.", "No detections are counted.")) + "</div>";
           } else {
             var maxVal = Math.max.apply(null, entries.map(function (e) { return e.val; }).concat([1]));
-            var sumVal = entries.reduce(function (a, b) { return a + b.val; }, 0) || 1;
             rankHost.innerHTML = entries.map(function (e) {
               var pct = Math.round((e.val / maxVal) * 100);
-              var share = ((e.val / sumVal) * 100).toFixed(1);
-              return '<div class="tm-rank-row"><span class="tm-rank-name"><span class="tm-rank-code">' + escHtml(e.badge) + "</span><span>" + escHtml(e.label) + '</span></span><span class="tm-rank-val">' + Number(e.val).toLocaleString() + " (" + share + '%)</span><div class="tm-bar-track"><div class="tm-bar-fill" style="width:' + pct + "%;background:" + barColor + '"></div></div></div>';
+              return '<div class="tm-rank-row"><span class="tm-rank-name"><span class="tm-rank-code">' + escHtml(e.badge) + "</span><span>" + escHtml(e.label) + '</span></span><span class="tm-rank-val">' + countOf(e.val) + '</span><div class="tm-bar-track"><div class="tm-bar-fill" style="width:' + pct + "%;background:" + barColor + '"></div></div></div>';
             }).join("");
           }
         }
@@ -1305,25 +1326,24 @@
       /* Audit Table (signature-gated + hover-frozen) */
       var auditBody = rootEl.querySelector("[data-tm-audit-body]");
       if (auditBody && !st.feedHovering) {
-        setText("[data-tm-audit-count]", tUi(st.auditHistory.length + "건 기록됨", st.auditHistory.length + " recorded"));
+        setText("[data-tm-audit-count]", isLiveUnmeasured ? "" : tUi("최근 " + countOf(st.auditHistory.length), "Latest " + st.auditHistory.length));
         var auditSig = st.auditHistory.map(function (ev) { return ev.id; }).join(",");
         if (auditSig !== st.lastAuditSig) {
           st.lastAuditSig = auditSig;
           if (!st.auditHistory.length) {
             auditBody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:var(--cs-text-soft);padding:14px">' +
-              escHtml(tUi("기록된 실시간 차단·격리 이력이 없습니다.", "No live containment or block records yet.")) + "</td></tr>";
+              escHtml(isLiveUnmeasured ? tUi("보안 탐지를 읽지 못했습니다.", "Security detections could not be read.") : tUi("최근 탐지가 없습니다.", "No recent detections.")) + "</td></tr>";
           } else {
             auditBody.innerHTML = st.auditHistory.map(function (ev) {
-              var tierTone = ev.tier === "T0" ? "live" : ev.tier === "T1" ? "sre" : "human";
-              var srcLabel = ev.srcIp ? (ev.originCode ? (ev.srcIp + " (" + ev.originCode + ")") : ev.srcIp) : tUi("외부 IP 없음", "No outside IP");
+              var srcLabel = ev.srcIp ? (ev.originCode ? (ev.srcIp + " (" + ev.originCode + ")") : ev.srcIp) : tUi("기록 없음", "No record");
               return "<tr data-tm-ev-id=\"" + escHtml(ev.id) + "\" data-no-float-open=\"true\" tabindex=\"0\">" +
                 "<td class=\"ops-mono\">" + escHtml(ev.ts) + "</td>" +
-                "<td><span class=\"cs-badge tone-" + escHtml(ev.tone) + "\"><span class=\"cs-dot\"></span>" + escHtml(tmCategory(ev.category) || tUi("기타 신호", "Other signal")) + "</span></td>" +
-                "<td><strong>" + escHtml(tmVectorLabel(ev.vector)) + "</strong><span class=\"tm-feed-sub\">" + escHtml(ev.mitre) + "</span></td>" +
+                "<td>" + escHtml(tmCategory(ev.category) || tUi("기타", "Other")) + "</td>" +
+                "<td><strong>" + escHtml(tmVectorLabel(ev.vector)) + "</strong></td>" +
                 "<td class=\"ops-mono\">" + escHtml(srcLabel) + "</td>" +
                 "<td><strong>" + escHtml(tmTarget(ev).name) + "</strong><span class=\"tm-feed-sub\" title=\"" + escHtml(ev.subscription || "") + "\">" + escHtml(((window.fdaiV1Humanize && typeof window.fdaiV1Humanize.shortSubscription === "function") ? window.fdaiV1Humanize.shortSubscription(ev.subscription) : ev.subscription) + " · " + tmHubName(ev.hubName)) + "</span></td>" +
-                "<td>" + escHtml(ev.agent || "-") + "</td>" +
-                "<td><span class=\"cs-badge tone-" + tierTone + "\"><span class=\"cs-dot\"></span>" + escHtml(tmActionLabel(ev)) + "</span></td>" +
+                "<td>" + escHtml(ev.agent || tUi("기록 없음", "No record")) + "</td>" +
+                "<td>" + tmStateBadge(ev) + "</td>" +
                 "</tr>";
             }).join("");
           }
@@ -1387,6 +1407,7 @@
         .then(function (resp) {
           if (st.simulationOn) return;
           var body = (resp && resp.data && typeof resp.data === "object") ? resp.data : resp;
+          st.answered = true;
           var measured = Boolean(resp && resp.measurement_status === "measured") || Boolean(body && body.measurement_status === "measured");
           st.liveMeasured = measured;
           if (!measured || !body) {
@@ -1394,6 +1415,7 @@
             st.observedHubs = [];
             st.liveEvents = [];
             resetCounters();
+            st.lastCovSig = "";
             syncFullUi();
             return;
           }
@@ -1475,7 +1497,24 @@
             }
           });
           syncFullUi();
+          if (window.FdaiParts) window.FdaiParts.drawer.onLink("threat-map", openLinkedItem);
         });
+    }
+
+    /* Opens the item that the address names. */
+    function openLinkedItem(id) {
+      if (!st.liveMeasured) return false;
+      var at = String(id).indexOf(":");
+      var kind = String(id).slice(0, at);
+      var key = String(id).slice(at + 1);
+      st.linkedItem = String(id);
+      if (kind === "kpi") openKpiSidebar(key);
+      else if (kind === "ev") { var ev = st.eventCache.get(key) || st.liveEvents.find(function (e) { return e.id === key; }); if (ev) openEventDetail(ev); }
+      else if (kind === "hub") { var hub = getDisplayHubs().find(function (x) { return x.code === key; }); if (hub) openHubInspector(hub); }
+      else if (kind === "log") { var pill = Array.from(rootEl.querySelectorAll("button[data-tm-cov-id]")).find(function (b) { return b.getAttribute("data-tm-cov-id") === key; }); if (pill) pill.click(); }
+      else if (id === "rules") { var rb = rootEl.querySelector("[data-tm-rules-btn]"); if (rb) rb.click(); }
+      st.linkedItem = "";
+      return true;
     }
 
     function renderFrame(now, palette) {
@@ -1784,13 +1823,13 @@
         var provLabel = hub.provider || "Cloud";
         var extraRow = (typeof hub.resourceCount === "number" && hub.resourceCount > 0)
           ? ("<span>" + escHtml(tUi("리소스 · 탐지", "Resources · Findings")) + "</span><strong>" + Number(hub.resourceCount).toLocaleString() + " / " + Number(hub.findingCount || 0) + "</strong>")
-          : ("<span>" + escHtml(tUi("관제 리소스", "Resources")) + "</span><strong>" + escHtml(hub.resources.join(", ")) + "</strong>");
+          : ("<span>" + escHtml(tUi("리소스", "Resources")) + "</span><strong>" + escHtml(hub.resources.join(", ")) + "</strong>");
         tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(tmHubName(hub.name)) + '</span><span class="cs-badge ' + (Number(hub.findingCount || 0) > 0 ? "tone-sec" : "tone-live") + '"><span class="cs-dot"></span>' + escHtml(hub.code) + '</span></div>' +
           '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("구독/범위", "Scope")) + "</span><strong>" + escHtml(hub.sub) + "</strong>" + extraRow + "</div>";
       } else if (hit.kind === "origin") {
         var orig = hit.origin;
         var koN = COUNTRY_KO_LABELS[orig.code] || orig.country || orig.code;
-        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(tUi(koN + " (" + orig.code + ")", (orig.country || orig.code) + " (" + orig.code + ")")) + '</span><span class="cs-badge ' + (orig.isRef ? "tone-neutral" : "tone-sec") + '"><span class="cs-dot"></span>' + escHtml(orig.isRef ? tUi("기준 국가", "Reference") : tUi("공격 발원", "Origin")) + '</span></div>' +
+        tooltipEl.innerHTML = '<div class="tm-tooltip-head"><span>' + escHtml(tUi(koN + " (" + orig.code + ")", (orig.country || orig.code) + " (" + orig.code + ")")) + '</span><span class="cs-badge ' + (orig.isRef ? "tone-neutral" : "tone-sec") + '"><span class="cs-dot"></span>' + escHtml(orig.isRef ? tUi("위치 참고", "Reference") : tUi("공격이 들어온 곳", "Origin")) + '</span></div>' +
           '<div class="tm-tooltip-grid"><span>' + escHtml(tUi("탐지 건수", "Detections")) + "</span><strong>" + Number(orig.count || 0) + tUi("건", "") + "</strong><span>" + escHtml(tUi("좌표", "Coords")) + "</span><strong>" + orig.lat.toFixed(1) + "°, " + orig.lon.toFixed(1) + "°</strong></div>";
       } else {
         var ev = hit.ev;
@@ -1856,6 +1895,7 @@
               : tUi("이 나라에서 들어온 공격은 없습니다. 지도에서 위치를 가늠하는 기준점입니다.", "No attack came from this country. It is a reference point on the map."),
             { lon: o.lon, lat: o.lat },
             {
+              id: "origin:" + o.code,
               badges: [origEvs.length > 0 ? { tone: "sec", label: tUi("공격 탐지", "Attacks found") } : { tone: "neutral", label: tUi("공격 없음", "No attacks") }],
               next: st.simulationOn ? tUi("실제 탐지를 보려면 시뮬레이션을 끄세요.", "Turn off the simulation to see real detections.")
                 : origEvs.length ? tUi("정상 사용자가 있는 나라인지 확인한 뒤 차단 여부를 정하세요.", "Check whether you have valid users in this country, then decide whether to block it.") : "",
@@ -1991,8 +2031,9 @@
                 : tUi("위협 탐지 규칙을 불러오지 못했습니다.", "The threat detection rules could not be loaded."),
               null,
               {
+                id: "rules",
                 next: total > 0
-                  ? tUi("규칙은 로그가 들어온 영역에서만 동작합니다. 위쪽 채널에서 미수집 영역을 확인하세요.", "Rules work only where logs arrive. Check the channels above for areas that are not connected.")
+                  ? tUi("규칙은 로그가 들어온 영역에서만 동작합니다. 위쪽 '탐지에 쓰는 로그'에서 미수집 항목을 확인하세요.", "Rules work only where logs arrive. Check 'Logs used for detection' above for kinds that are not collected.")
                   : tUi("잠시 후 다시 열어 보세요.", "Open it again in a moment."),
                 itemsTitle: tUi("규칙 예시", "Example rules"),
                 items: rules.slice(0, 8).map(function (r) {
@@ -2094,7 +2135,7 @@
           var logs = TM_CHANNEL_LOGS[cov.id];
           var bySurface = (st.ruleCatalogSummary && st.ruleCatalogSummary.by_surface) || {};
           openDetailInspector(
-            tUi(cov.label_ko || cov.id, cov.label_en || cov.id),
+            tmChannel(cov),
             "",
             [
               [tUi("들어온 신호", "Signals received"), obs ? countOf(cov.signal_count) : tUi("미수집", "Not collected")],
@@ -2106,6 +2147,7 @@
               : tUi("아직 들어온 로그가 없어 이 영역의 위협은 볼 수 없습니다.", "No logs have arrived yet, so threats in this area cannot be seen."),
             null,
             {
+              id: "log:" + cov.id,
               badges: [{ tone: obs ? "live" : "neutral", label: obs ? tUi("수집 중", "Collecting") : tUi("미수집", "Not collected") }],
               next: obs
                 ? tUi("지금 할 일은 없습니다.", "Nothing to do now.")

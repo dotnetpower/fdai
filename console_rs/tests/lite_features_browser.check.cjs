@@ -187,13 +187,14 @@ async function run(argv, { screens: all = liteScreens, file: FILE = LITE_FILE, a
   server.close();
   let failed = 0;
   for (const screen of Object.keys(now).sort()) {
-    const listed = list[screen] || {};
+    // An area such as /labs is also a screen. When that screen was not read, only its addresses are compared.
+    const listed = Object.fromEntries(Object.entries(list[screen] || {}).filter(([f]) => screens.includes(screen) || f.startsWith("address | ")));
     const missing = Object.keys(listed).filter((f) => !now[screen].includes(f) && !EXPLAINED.test(listed[f]));
     const added = now[screen].filter((f) => !(f in listed));
     failed += missing.length;
     console.log(`${missing.length ? "not ok" : "ok"} - ${screen}: ${Object.keys(listed).length} listed, ${missing.length} missing, ${added.length} new`);
     missing.forEach((f) => console.log(`    missing: ${f}`));
-    if (argv.includes("--add")) list[screen] = Object.fromEntries([...Object.keys(listed), ...added].sort().map((f) => [f, listed[f] || ""]));
+    if (argv.includes("--add")) list[screen] = Object.fromEntries([...Object.keys(list[screen] || {}), ...added].sort().map((f) => [f, (list[screen] || {})[f] || ""]));
   }
   if (argv.includes("--add")) fs.writeFileSync(FILE, `${JSON.stringify(Object.fromEntries(Object.entries(list).sort(([a], [b]) => (a < b ? -1 : 1))), null, 1)}\n`);
   return failed ? 1 : 0;

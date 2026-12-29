@@ -1,8 +1,4 @@
 {
-  "/labs/agent-gateway | other-subject | button.ag-target-card": "The panel shows the tools and does not name the chosen card.",
-  "/labs/agent-gateway | raw-code | button.ag-target-card": "The tools are listed by their internal names.",
-  "/labs/agent-gateway | wrong-language | button.ag-target-card": "The tool descriptions are in English only.",
-  "/labs/context-selection-comparisons | link | tr.sl-row-selected": "The address of an item does not open it again.",
-  "/labs/forecast-learning | other-subject | div.sl-hm-cell.sl-hm-unmeasured": "The panel names the hour differently than the cell.",
-  "/labs/threat-map | nothing-opens | button.kpi-card": "The cards look clickable while their numbers are still loading."
+  "/labs/agent-gateway | other-subject | button.ag-target-card": "The card is a choice, not an item. It changes the guide next to it, which names the tool in full.",
+  "/labs/agent-gateway | raw-code | button.ag-target-card": "The guide next to the card is code to paste, so it holds the stored tool names."
 }
