@@ -4,6 +4,7 @@
 //! in the operator's Azure subscription) with the embedded `update-console-azure.sh` engine,
 //! without forging Ed25519 Lifecycle Agent enrollments or weakening TUF trust boundaries.
 
+use crate::hub_azure_running_images::with_running_images;
 use crate::hub_azure_update_progress::{
     classify_component_from_app, extract_image_tag, plan_row,
     apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, update_failure_code, AzureUpdateRollout, AzureUpdateStage,
@@ -1119,7 +1120,7 @@ pub fn record_bootstrap_completion(
 /// the version cannot be told: an AKS installation, or a digest that Release Hub does not list.
 pub(crate) async fn read_installed_release(hub: &LifecycleHubState, subscription_id: &str, resource_group: &str) -> Option<String> {
     let args = ["containerapp", "list", "--subscription", subscription_id, "-g", resource_group, "-o", "json", "--only-show-errors"];
-    let raw = run_az_stdout(&args, 25).await.ok()?;
+    let raw = with_running_images(run_az_stdout(&args, 25).await.ok()?, subscription_id).await;
     let release = |versions: &BTreeMap<String, String>| {
         parse_aca_discovery_json(&raw, subscription_id, versions).into_iter().find_map(|i| i.current_release)
     };
@@ -1360,6 +1361,7 @@ pub async fn handle_discover_azure_installations(
     let mut discovered = match aca_list {
         Ok(raw_json) => {
             searched_runtimes.push("aca");
+            let raw_json = with_running_images(raw_json, &subscription_id).await;
             parse_aca_discovery_json(&raw_json, &subscription_id, &digest_map)
         }
         Err(err) => {
