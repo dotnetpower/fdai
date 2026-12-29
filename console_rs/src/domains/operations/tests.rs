@@ -978,7 +978,7 @@ fn operations_template_hardening_invariants() {
         "fdaiSetInlineInspectorContent",
         "mkStatusInline",
         "cs-status-inline",
-        "LIVE_TILE_INITIAL_LIMIT",
+        "LIVE_FEED_LIMIT",
         "HIL_INITIAL_LIMIT",
         "BL_PAGE_SIZE",
         "dr-failover-drill",
@@ -993,8 +993,6 @@ fn operations_template_hardening_invariants() {
         "lastSchedSig",
         "lastLiveSseFrameSig",
         "flashBtnFeedback",
-        "saveOpsViewPref",
-        "loadOpsViewPref",
         "csExportCsvBtn",
         "vrExportCsvBtn",
         "blExportCsvBtn",
@@ -1003,7 +1001,7 @@ fn operations_template_hardening_invariants() {
         "data-sortable",
         "buildActiveOpsChatContextPrompt",
         "opsDrawerDismissedAt",
-        "cs-sticky-inspector",
+        "FdaiParts.drawer.open(",
         "data-no-float-open",
         "ops-sg-progress-bar",
         "ops-prov-progress",
@@ -1012,7 +1010,6 @@ fn operations_template_hardening_invariants() {
         "ops-aq-bar",
         "cs-empty-state",
         "opsLiveRetryBtn",
-        "liveRefreshNowBtn",
         "aria-busy",
         "@media (max-width: 1024px)",
         ":root[data-theme=\"dark\"]",
@@ -1026,16 +1023,15 @@ fn operations_template_hardening_invariants() {
         "localTzLabel",
         "fdaiV1Shimmer",
         "markStreaming",
-        "applyLiveStreamFrameToTiles",
         "buildLiveTilesFromPayload",
-        "renderLiveSourceHealth",
-        "liveTileSyncNotice",
+        "renderLiveSources",
+        "renderLiveFeed",
         "applyDeepLinkSelection",
         "showDeepLinkNotFound",
         "clearAllPanelsForLive",
         "data-hm-range=\"week\"",
         "data-hm-range=\"day\"",
-        "ops-hm-gh",
+        "live-week-cells",
         "replaceInspectorBody",
         "openInlineInspectorPane",
         "normalizeCsPriority",
@@ -1050,21 +1046,17 @@ fn operations_template_hardening_invariants() {
         "cs-subpanel",
         "ops-sched-axis",
         "blKpiChips",
-        "liveDataFreshnessBadge",
+        "liveStreamStatusBadge",
         "humanizeAuditAction",
         "humanizeAuditEventForTicker",
-        "data-hm-now",
-        "is-now-lbl",
         "isOpsReducedMotion",
-        "liveSseDroppedCount",
         "7대 안전장치",
         "승인자 ≠ 실행자",
         "모의 실행 (Shadow)",
         "실제 적용 (Enforce)",
-        "ops-inc-quickbar",
         "incQuickInterveneToggle",
         "incOpenInspectorBtn",
-        "ops-inc-intervene-bar",
+        "incInterveneBtn",
     ] {
         assert!(
             TEMPLATE.contains(required_hook),
@@ -1097,7 +1089,7 @@ fn operations_actions_require_confirmation_before_writes() {
     for (handler, endpoint) in [
         (
             "incInterveneBtn?.addEventListener(\"click\", async",
-            "/api/v1/operations/incidents/intervention",
+            "submitGovernedTriage({ action, reason }",
         ),
         (
             "incCreateForm?.addEventListener(\"submit\", async",
@@ -1131,7 +1123,8 @@ fn operations_actions_require_confirmation_before_writes() {
         TEMPLATE.contains("cb.highlightElement(node, hint")
             && TEMPLATE.contains("cb.paint(code, source, hint")
     );
-    assert!(TEMPLATE.contains("createOpsCodeBlock(cur.before"));
+    // The checks keep only a result, so the drawer must say that instead of showing made-up values.
+    assert!(TEMPLATE.contains("값은 수집하지 않고 판정만 남깁니다"));
 }
 
 #[test]
@@ -1153,14 +1146,15 @@ fn operations_url_filters_and_deep_links_survive_live_hydration() {
         !TEMPLATE.contains("lastAppliedOpsDeepLink"),
         "a previous selection must not suppress reopening after a live render"
     );
-    for pane in ["incInspectorPane", "hilInspectorPane"] {
-        assert!(
-            TEMPLATE.contains(&format!(
-                "openInlineInspectorPane(document.getElementById(\"{pane}\"), document.querySelector(sel))"
-            )),
-            "deep links must open the {pane} inspector, not only highlight a row"
-        );
-    }
+    assert!(
+        TEMPLATE.contains(
+            "openInlineInspectorPane(document.getElementById(\"hilInspectorPane\"), document.querySelector(sel))"
+        ),
+        "deep links must open the approval inspector, not only highlight a row"
+    );
+    // An incident link selects the incident, and its whole case stands next to the list.
+    assert!(TEMPLATE.contains("selectedIncId = hit.id;\n            renderIncidents();"));
+    assert!(TEMPLATE.contains("renderIncidentCase(cur, bodyEl);"));
     assert!(
         !TEMPLATE.contains("#tab="),
         "navigation uses canonical paths"
@@ -1795,14 +1789,14 @@ async fn operations_threat_map_api_enforces_zero_fabrication_and_merges_upstream
 #[test]
 fn live_monitoring_plain_korean_and_calendar_heatmap_invariants() {
     for required in [
-        "수집기 연결 상태",
-        "실시간 운영 활동 피드",
-        "운영 이력 전체 보기",
+        "지금 처리할 일",
+        "활동 흐름",
+        "방금 일어난 일",
+        "수집 상태",
+        "전체 이력 보기",
         "운영 데이터 저장소",
-        "isCalendarWeek",
+        "liveWeekRows",
         "is-future",
-        "formatLatencyKo",
-        "연결 품질",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -1828,14 +1822,14 @@ fn live_monitoring_plain_korean_and_calendar_heatmap_invariants() {
 fn incidents_accuracy_and_plain_korean_invariants() {
     for required in [
         "data-inc-sev=\"low\"",
-        "unresolved: \"미해결만\"",
+        "unresolved: [\"미해결\", \"Open\"]",
         "correlation_id: cur.correlationId || cur.id",
         "involved_agents",
         "장애 목록",
-        "+ 장애 등록",
+        "장애 등록",
         "확인된 사실",
-        "연결 리소스 영향",
-        "요약 데이터 복사",
+        "연결된 리소스 보기",
+        "데이터 복사",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -1902,7 +1896,7 @@ fn security_and_vuln_risk_accuracy_and_plain_korean_invariants() {
         "사전 검토 수정 팩",
         "외부 내보내기 차단",
         "table-layout: fixed; width: 100%;",
-        "baseVrId",
+        "/^(?:CVE-|GHSA-|CWE-)/i.test(code)",
         "pkgDisplay",
     ] {
         assert!(
@@ -1937,7 +1931,7 @@ fn vulnerability_risk_cve_tier_and_inspector_invariants() {
         "opsTx(\"지금 할 일\", \"What to do now\")",
         "opsTx(\"확인 수준\", \"Confidence\")",
         "점검 범위 요약",
-        "vrTargetLabel",
+        "function vrItemView(it)",
     ] {
         assert!(
             TEMPLATE.contains(required),
@@ -1965,10 +1959,8 @@ fn baselines_classification_and_plain_korean_invariants() {
         "isSecurityBaselineRule",
         "보안 기준 이탈",
         "운영 기준 이탈",
-        "준수 리소스",
-        "비교 내용 복사",
-        "기준 설정",
-        "현재 상태",
+        "지키는 리소스",
+        "평가 내용 복사",
         "#blTable { table-layout: fixed; width: 100%; }",
     ] {
         assert!(

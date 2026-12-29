@@ -60,7 +60,7 @@ test("a source build does not claim a Hub signature check", () => {
 test("the storage summary reads the fields that the shell's storage doctor returns", () => {
   const settings = fs.readFileSync(path.join(dir, "07-provision-and-delivery_parts/part02.js"), "utf8");
   const shell = fs.readFileSync(path.join(__dirname, "../assets/js/shell/09-extensions.js"), "utf8");
-  assert.match(settings, /info\.local\.count/);
+  assert.match(settings, /info\.local\.bytes/);
   assert.match(settings, /fdaiStorageDoctor\.clearTransientCaches\(\)/);
   assert.match(shell, /local: loc/);
   assert.match(shell, /clearTransientCaches\(\) \{/);

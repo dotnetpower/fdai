@@ -27,7 +27,7 @@ the model to understand the question and to write the answer. The facts come fro
 | Every kind of question is accounted for | It compiles, or FDAI says why it can't | No |
 | No unsupported claim | Every statement in an answer has a record | Checked during each chat turn, not counted over time |
 | Right understanding | How often FDAI answers another question than the one that was asked | No |
-| As good as Azure SRE Agent | Side-by-side comparison | Recorded by hand in the past |
+| As good as Azure SRE Agent | Side-by-side comparison | By hand, last on 2026-12-29 |
 
 ## Owner directives
 
@@ -98,7 +98,11 @@ turns. People agree on the right meaning first. A locked part is used only for t
 
 The [parity skill](../../../.github/skills/sre-agent-parity/SKILL.md) describes how to ask both products the same question
 and compare them. The [comparison ledger](../../internals/sre-agent-comparison-ledger.md) holds the past runs. They
-compared the Python version. Nobody has repeated them with the Rust chat.
+compared the Python version until `RUN-0039`. `RUN-0040` of 2026-12-29 is the first with the Rust chat.
+
+The goal for the Rust chat is that at least 80% of realistic questions of an SRE team get an answer that an engineer can
+act on at once. An answer that is only partly useful doesn't count. A reviewer who doesn't know which version wrote an
+answer decides, against facts read directly from Azure.
 
 ## Closure program
 
@@ -107,7 +111,7 @@ compared the Python version. Nobody has repeated them with the Rust chat.
 3. Fix the gaps that real questions show most often.
 4. Compare with Azure SRE Agent again.
 
-None of these steps has started.
+Steps 3 and 4 have started. The question set of step 4 isn't in the repository, because its answers name real resources.
 
 ## Decisions requiring approval
 

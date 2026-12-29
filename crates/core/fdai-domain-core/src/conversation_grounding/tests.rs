@@ -396,6 +396,12 @@ fn technical_standards_soft_disclosure_alternative_absence_and_plain_fallback_av
         v_tech.violations
     );
 
+    // An option of a command, a blank to fill in and a name inside a long Azure path are no invented names.
+    let path = "id: /subscriptions/00000000-0000-0000-0000-000000000000/resourceGroups/rg-shop-01/providers/Microsoft.Network/virtualNetworks/vnet-shop-01/subnets/snet-app-01";
+    let runbook = "`vnet-shop-01`과 `snet-app-01`을 씁니다.\n```bash\naz vm show -g rg-shop-01 -n <vm-of-the-team-1>\ndu -xhd1 /var --name vm-name\n```";
+    let v_path = verify_answer_claims("observed_fact", false, &candidate_identifiers(path), runbook);
+    assert!(v_path.passed, "{:?}", v_path.violations);
+
     // Real hallucinated cloud/code-sec identifiers MUST still be blocked
     let bad_cloud = "실측 결과 `aks-ghost-99`, `ca-ghost-worker`, `CVE-2099-99999`가 확인되었습니다.";
     let v_bad = verify_answer_claims(
@@ -859,4 +865,19 @@ fn a_date_in_a_table_row_is_not_a_count() {
     assert_eq!(extract_markdown_table_metric("| 열린 인시던트 기준 시각 | **2026년 12월 26일** |", labels), None);
     assert_eq!(extract_markdown_table_metric("| 열린 인시던트 관측 | 2026-12-26 21:00 KST |", labels), None);
     assert_eq!(extract_markdown_table_metric("| 열린 인시던트 | 2026건 |", labels), Some(2026));
+}
+
+#[test]
+fn a_guid_copied_wrongly_becomes_the_one_that_was_meant() {
+    let known = "0a1b2c3d-0000-0000-0000-000000000001";
+    let input = VClaimInput {
+        allowed_identifiers: vec![format!("/subscriptions/{known}/x"), String::from("99999999-0000-0000-0000-000000000001"), String::from("99999999-0000-0000-0000-000000000002")],
+        ..Default::default()
+    };
+    let fixed = |text: &str| super::correct_miscopied_guids(&input, text);
+    assert_eq!(fixed("by `0a1b2c3d-0000-0000-0000-000000000009`."), format!("by `{known}`."));
+    // Two candidates, none at all, and a right one: nothing changes.
+    for same in ["99999999-0000-0000-0000-000000000003", "deadbeef-0000-0000-0000-000000000001", known] {
+        assert_eq!(fixed(same), same);
+    }
 }

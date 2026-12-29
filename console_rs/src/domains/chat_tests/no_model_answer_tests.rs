@@ -151,6 +151,16 @@ async fn stream_says_no_model_answered_when_the_service_sends_its_canned_reply(
 
 #[test]
 fn a_rewrite_replaces_the_streamed_draft() {
-    let sse = "event: delta\ndata: {\"text\":\"draft\"}\n\nevent: restart\ndata: {}\n\nevent: delta\ndata: {\"text\":\"rewrite\"}\n\n";
+    let sse = "event: delta\ndata: {\"text\":\"draft\"}\n\nevent: restart\ndata: {}\n\nevent: delta\ndata: {\"text\":\"rewrite\"}\n\nevent: done\ndata: {\"model\":\"gpt-stub\"}\n\n";
     assert_eq!(parse_upstream_sse_payload(sse, 200).answer.as_deref(), Some("rewrite"));
+}
+
+#[test]
+fn text_that_breaks_off_is_not_an_answer() {
+    let part = "event: delta\ndata: {\"text\":\"There are no failed\"}\n\n";
+    assert!(parse_upstream_sse_payload(part, 200).answer.is_none());
+    let refused = format!("{part}event: error\ndata: {{\"error\":{{\"status\":429,\"code\":\"model_rate_limited\"}}}}\n\n");
+    let result = parse_upstream_sse_payload(&refused, 200);
+    assert!(result.answer.is_none());
+    assert_eq!(result.status, MODEL_BUSY);
 }

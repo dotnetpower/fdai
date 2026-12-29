@@ -6,13 +6,16 @@ use fdai_adapter_postgres::pg_quote_literal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+use crate::repos::recorded_changes::recorded_change_where_sql;
+
 mod audit_scope;
 pub(crate) use audit_scope::adopt_upstream_audit_paging;
+mod incident_changes;
 mod part1_auditchainfilter;
 #[allow(unused_imports)]
 use part1_auditchainfilter::{
     audit_action_ko, check_head_integrity, entry_nested_str, fmt_ko_num, human_actor_meta, humanize_action_ko,
-    humanize_reason_ko, humanize_target_ko, json_non_empty_str, json_set_if_empty,
+    entry_detail_sql, humanize_reason_ko, humanize_target_ko, json_non_empty_str, json_set_if_empty,
     short_resource_name, target_display_or_empty, target_icon_for,
 };
 #[allow(unused_imports)]
@@ -52,3 +55,7 @@ pub mod site_login_probe;
 
 #[cfg(test)]
 mod conversation_owner_tests;
+#[cfg(test)]
+mod rca_pg_tests;
+#[cfg(test)]
+mod rca_exclusion_pg_tests;

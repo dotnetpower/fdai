@@ -1,6 +1,6 @@
 ---
 translation_of: conversation-attachments.md
-translation_source_sha: 1a9337705b7b363c054641033d9a6e5faba93df7
+translation_source_sha: b53df905ef62a8d35521f0ca363bd84aece009ae
 translation_revised: 2026-12-26
 title: 대화 첨부파일
 ---
@@ -9,7 +9,7 @@ title: 대화 첨부파일
 이 문서는 Console, Slack, Teams 대화에 첨부하는 파일을 다룹니다. 지금 동작하는 것을 설명하고, 첨부 파일을
 관리되는 문서로 만드는 설계도 남겨 둡니다.
 
-> **현재 상태(2026-12-27 확인):** Console 채팅은 질문 하나를 위해 표 파일을 분석할 수 있습니다. 이 문서의
+> **현재 상태(2026-12-28 확인):** Console 채팅은 질문 하나를 위해 표 파일을 분석하거나 문서를 읽을 수 있습니다. 이 문서의
 > 나머지에서 설명하는 관리되는 전달은 Rust 버전에 구현되지 않았습니다. Slack과 Teams 파일, 채팅의
 > `document_refs`, 질문에 넣는 이미지, 첨부 파일로 하는 소유권 인계가 여기에 해당합니다. 제거된 Python
 > 구현은 [Rust 기준으로 고치기 전 버전](https://github.com/dotnetpower/fdai/blob/236701bc117adc5858dcdcfc376e782ce4c2abbe/docs/roadmap/interfaces/conversation-attachments-ko.md)에서 볼 수 있습니다.
@@ -27,7 +27,9 @@ title: 대화 첨부파일
 
 | 영역 | 상태 | 현재 파일 | 참고 |
 |------|------|-----------|------|
-| Console 채팅의 표 분석 | implemented | `console_rs/src/domains/chat/chat_attachment_analyzer.rs`; `console_rs/src/domains/chat/chat_attachment_easm.rs`; `console_rs/src/domains/chat/chat_attachment_m365.rs` | `.csv`, `.xlsx`, `.json`, `.jsonl` 파일입니다. 아무것도 보관하지 않습니다. |
+| Console 채팅의 표 분석 | implemented | `console_rs/src/domains/chat/chat_attachment_analyzer.rs`; `console_rs/src/domains/chat/chat_attachment_easm.rs`; `console_rs/src/domains/chat/chat_attachment_m365.rs` | `.csv`, `.xlsx`, `.json`, `.jsonl` 파일입니다. 파일은 저장하지 않습니다. |
+| Console 채팅의 문서 읽기 | implemented | `console_rs/src/domains/chat/chat_attachment_document.rs` | `.pdf`, `.docx`, `.pptx`, `.txt`, `.md` 파일입니다. 파일은 저장하지 않으며 스캔 문서는 읽지 못합니다. |
+| Console 사이의 결과 공유 | implemented | `console_rs/src/repos/chat/shared_state.rs` | 암호화해 잠시만 둡니다. |
 | 문서의 글자 인식 | implemented | `crates/adapters/fdai-http-runtime/src/hybrid_ocr.rs`; `services_rs/document-processing-worker/` | 올린 문서에 쓰며 채팅 첨부 파일에는 쓰지 않습니다. |
 | Slack 첨부 파일 | not-started | `services_rs/operator-service/src/slack_bidirectional_gateway.rs` | Slack 채팅은 동작하지만 파일은 읽지 않습니다. |
 | Teams 첨부 파일 | not-started | 없음 | |
@@ -52,8 +54,17 @@ title: 대화 첨부파일
 ### 기본 근거
 
 Console 채팅에서 `POST /api/v1/chat/analyze-attachment`는 요청이 같은 사이트에서 왔는지 확인하고 사용자의 질문
-한도를 적용합니다. 파일을 메모리에서 읽고 요약을 반환한 뒤 내용을 버립니다. 요약에는 이메일 주소, IP 주소,
-원본 셀이 들어가지 않습니다. 이 파일은 이후 질문이나 에이전트가 쓰는 근거가 되지 않습니다.
+한도를 적용합니다. 파일을 메모리에서 읽은 뒤 내용을 버립니다. 이 파일은 이후 질문이나 에이전트가 쓰는 근거가
+되지 않습니다.
+
+- **표:** 이메일 주소, IP 주소, 원본 셀이 없는 요약으로 답합니다. 모델에는 보내지 않습니다.
+- **문서:** 알려진 형식의 비밀 값을 지운 글을 답변 모델에 기록으로 보냅니다. 기록에 적용하는 규칙과 답변 확인을
+  똑같이 적용하므로 문서는 자료일 뿐 지시가 아닙니다. 답변은 문서를 출처로 밝힙니다. 문서가 너무 길면 앞부분과
+  질문에 나온 말이 많이 겹치는 쪽만 읽고, 일부만 읽었다고 답변에 적습니다.
+
+질문은 파일을 받은 Console이 아닌 다른 Console에 도착할 수 있습니다. 그래서 결과는 최대 2분, 내려받을 보고서는
+15분이나 30분 동안 데이터베이스를 거칩니다. 이 행은 업로드 토큰에서 만든 키로 암호화합니다. 토큰은 올린 사람만
+갖고 있고 데이터베이스에는 토큰의 해시만 있습니다. 저장된 대화에는 답변만 남고 문서의 글은 남지 않습니다.
 
 **설계입니다.** 관리되는 첨부 파일은 기본적으로 일반 근거입니다. 글에서 인계를 언급하기만 해서는 용도가
 바뀌지 않습니다.
@@ -123,7 +134,9 @@ Rust 프로그램이 없으므로 꺼 두세요.
 |---------------------|------|
 | 다른 사이트에서 온 요청 | `403` |
 | 빈 파일이나 160 MiB가 넘는 파일 | 이유와 함께 거부 |
-| 압축을 풀면 지나치게 커지는 통합 문서 | 거부 |
+| 압축을 풀면 지나치게 커지는 파일 | 거부 |
+| 스캔 문서, 보호된 PDF, 예전 `.doc`와 `.ppt` 파일 | 이유와 함께 거부 |
+| 질문이 왔을 때 결과가 이미 없는 경우 | 파일을 다시 첨부해 달라고 답합니다 |
 | 한도를 강제할 때 질문이 너무 많음 | `429` |
 
 관리되는 전달의 설계 원칙은 ID, 호스트, 크기, 해시, 안전 확인 가운데 하나라도 의심스러우면 내려받지 않거나
@@ -131,8 +144,10 @@ Rust 프로그램이 없으므로 꺼 두세요.
 
 ## 검증
 
-`console_rs/src/domains/chat/chat_attachment_analyzer.rs` 옆의 테스트가 표 분석을 다룹니다. 이번 수정에서는
-실행하지 않았습니다. 관리되는 전달에 대한 테스트는 없습니다.
+`console_rs/src/domains/chat/chat_attachment_analyzer.rs`, `chat_attachment_document.rs`,
+`console_rs/src/repos/chat/shared_state.rs`의 테스트와 그 옆의 테스트가 두 종류의 파일과 공유 결과를 다룹니다.
+2026-12-28에 데이터베이스 하나를 쓰는 로컬 Console 두 대에서, 한쪽이 받은 PDF, Word, PowerPoint 파일에 대한
+질문에 다른 쪽이 답하는 것을 확인했습니다. 관리되는 전달에 대한 테스트는 없습니다.
 
 ## 관련 문서
 

@@ -64,10 +64,7 @@ pub async fn fetch_twin_target_blast_radius(
 pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
     let (batch_res, trans_res, cov_summary, cov_heatmap, bench_totals, bench_res, baseline_res) = tokio::join!(
         db.query_single_readonly("SELECT count(*) FROM operational_state_transition_batch"),
-        db.query_single_readonly(
-            "SELECT count(*), COALESCE(round(avg(completeness_basis_points)::numeric, 1), 0) \
-                 FROM operational_state_transition",
-        ),
+        db.query_single_readonly(recorded_changes::COUNT_SQL),
         db.query_single_readonly(
             "SELECT count(*), \
                  count(*) FILTER (WHERE complete), \
@@ -120,15 +117,6 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
 
     let batch_count = br.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let transition_count = tr.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
-    let avg_comp_pct: Option<f64> = if transition_count > 0 {
-        tr.rows
-            .first()
-            .and_then(|r| cell_f64(r, 1))
-            .map(|bps| ((bps / 100.0) * 10.0).round() / 10.0)
-    } else {
-        None
-    };
-
     let cov_total = cs.rows.first().and_then(|r| cell_i64(r, 0)).unwrap_or(0);
     let cov_complete = cs.rows.first().and_then(|r| cell_i64(r, 1)).unwrap_or(0);
     let cov_snapshot_only = cs.rows.first().and_then(|r| cell_i64(r, 2)).unwrap_or(0);
@@ -295,10 +283,8 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
         bench_total + cov_total
     };
 
-    let completeness_text = match avg_comp_pct {
-        Some(pct) => format!("{pct:.1}% (전환 {}건 · 배치 {}건)", format_int_commas(transition_count), format_int_commas(batch_count)),
-        None => String::from("미측정 (전환 기록 없음)"),
-    };
+    // A recorded change has no completeness value.
+    let completeness_text = "미측정";
     let coverage_text = if cov_total > 0 {
         format!(
             "{}건 (완전 {} · 스냅샷 구간 {})",
@@ -330,7 +316,7 @@ pub async fn fetch_forecast_learning(db: &DbHandle) -> Value {
             "coverage_complete": cov_complete,
             "coverage_snapshot_only": cov_snapshot_only,
             "coverage_initial_only": cov_initial_only,
-            "avg_completeness_pct": avg_comp_pct,
+            "avg_completeness_pct": Value::Null,
             "benchmark_total": bench_total,
             "benchmark_passed": bench_passed,
             "benchmark_pass_rate_pct": bench_pass_rate

@@ -2,6 +2,11 @@
 
 #![recursion_limit = "256"]
 
+/// Keeps every line that the Console prints to stderr in its operation log.
+macro_rules! eprintln {
+    ($($arg:tt)*) => { fdai_http_runtime::log_line!($($arg)*) };
+}
+
 pub mod access_gate;
 mod account_profile;
 pub mod assets;
@@ -11,6 +16,7 @@ pub mod code_security_source;
 pub mod db;
 pub mod domain_inline_assets;
 pub mod domains;
+mod error_page;
 pub mod governance_security_policy;
 pub mod i18n;
 mod licensing_notice;
@@ -21,6 +27,7 @@ pub mod perf_http;
 pub mod repos;
 pub mod request_guard;
 pub mod resource_index;
+pub mod serve;
 pub mod shell;
 pub mod stencil;
 pub mod template_loader;
@@ -33,7 +40,7 @@ use axum::{
     middleware::{self, Next},
     response::{
         sse::{Event, KeepAlive, Sse},
-        Html, IntoResponse, Redirect, Response,
+        IntoResponse, Redirect, Response,
     },
     routing::get,
     Json, Router,
@@ -653,14 +660,7 @@ fn stencil_blocked_response(
             .insert(HeaderName::from_static("x-fdai-stencil-blocked"), hdr_val);
         resp
     } else {
-        let safe_id = blocked_id
-            .replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;");
-        let body = format!(
-            "<!doctype html><html lang=\"ko\"><head><meta charset=\"utf-8\"><title>비활성화된 메뉴 — FDAI Console v1</title></head><body><main style=\"font-family:system-ui,sans-serif;max-width:560px;margin:48px auto;padding:24px\"><h1>이 메뉴는 현재 Stencil 구성에서 제외되었습니다</h1><p>요청한 메뉴(<code>{safe_id}</code>)는 현재 배포된 Stencil 정책에 포함되지 않아 접근할 수 없습니다.</p><p><a href=\"/overview/dashboard\">대시보드로 돌아가기</a></p></main></body></html>"
-        );
-        let mut resp = (status, Html(body)).into_response();
+        let mut resp = error_page::response(status, error_page::ErrorPage::MenuOff);
         resp.headers_mut()
             .insert(HeaderName::from_static("x-fdai-stencil-blocked"), hdr_val);
         resp
@@ -849,6 +849,7 @@ pub fn build_router(state: AppState) -> Router {
             gate_state,
             enforce_stencil_menu_gate,
         ))
+        .layer(middleware::from_fn(error_page::fill_empty_errors))
         .layer(middleware::from_fn(request_guard::apply_page_script_policy))
         .layer(middleware::from_fn(compress_gzip_response))
         .layer(DefaultBodyLimit::max(GLOBAL_MAX_REQUEST_BODY_BYTES))
@@ -858,6 +859,7 @@ pub fn build_router(state: AppState) -> Router {
         ))
         .layer(middleware::from_fn(apply_security_headers))
         .layer(cors)
+        .layer(middleware::from_fn(fdai_http_runtime::service_log::log_requests))
 }
 
 async fn healthz() -> Response {

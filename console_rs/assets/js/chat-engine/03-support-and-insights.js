@@ -77,7 +77,7 @@
             kindIcon(family),
             el("span", { className: "ed-ref-kind" }, catalogLabel("stage", q.stage)),
             el("span", { className: "ed-ref-title" }, textOrUnknown(q.title)),
-            el("span", { className: "ed-ref-meta" }, `${formatCount(q.row_count)} · ${formatDurationMs(q.duration_ms)}`),
+            el("span", { className: "ed-ref-meta" }, [formatCount(q.row_count), finiteOrNull(q.duration_ms) === null ? "" : formatDurationMs(q.duration_ms)].filter(Boolean).join(" · ")),
             createStateGlyph(stepState),
             el("span", { className: "ed-sr" }, stateLabel(stepState, step.status)),
           ])
@@ -339,7 +339,7 @@
       const sgDetails = sgs.length
         ? el("details", { className: "ed-proposal-sg" }, [
             el("summary", null, [
-              el("span", null, `안전장치 ${sgs.length} / ${sgs.length} 항목 확인`),
+              el("span", null, `안전장치 ${sgs.length}개`),
               el("span", { className: "ed-chev", "aria-hidden": "true" }),
             ]),
             el(
@@ -369,8 +369,8 @@
               pr.id ? `검토 번호 ${shortFn ? shortFn(pr.id) : pr.id}` : "승인 워크플로 연계"
             ),
             el("div", { className: "ed-proposal-actions" }, [
-              el("a", { className: "ed-link-btn is-primary", href: hilHref }, "승인 검토 →"),
-              el("a", { className: "ed-link-btn", href: ontHref }, "계통 →"),
+              el("a", { className: "ed-link-btn is-primary", href: hilHref }, "승인 검토"),
+              el("a", { className: "ed-link-btn", href: ontHref }, "구성도"),
             ]),
           ]),
         ])
@@ -395,13 +395,12 @@
                 el("span", { className: "ed-src-ref" }, [
                   kindIcon(family),
                   el("span", { className: "ed-src-kind" }, catalogLabel("panel", c.panel_id)),
-                  el("code", { className: "ed-src-id" }, textOrUnknown(c.ref_id)),
-                ]),
+                                  ]),
               ]),
               el("span", { className: "ed-src-claims", "data-cite-claims": "" }),
               el("span", { className: "ed-chev", "aria-hidden": "true" }),
             ]),
-            el("a", { className: "ed-src-open", href, "aria-label": `${tx("srcOpen")} [${id}]` }, `${tx("srcOpen")} →`),
+            el("a", { className: "ed-src-open", href, "aria-label": `${tx("srcOpen")} [${id}]` }, tx("srcOpen")),
           ]),
           el("div", { className: "ed-src-detail" }),
         ]);
@@ -474,6 +473,83 @@
     return frag;
   }
 
+  /* The less used actions of an answer sit in one menu, with the same look as "복사와 저장" elsewhere. */
+  let moreMenuSeq = 0;
+  function asMenuItem(btn) {
+    if (!btn) return btn;
+    btn.classList.add("cs-action-menu-item");
+    btn.setAttribute("role", "menuitem");
+    return btn;
+  }
+  function buildMoreMenu(items) {
+    moreMenuSeq += 1;
+    const id = `chatMoreMenu${moreMenuSeq}`;
+    return el("span", { className: "cs-action-menu chat-more" }, [
+      el("button", {
+        type: "button",
+        className: "chat-ghost-action",
+        "data-chat-menu": "",
+        "data-action-surface": "none",
+        "aria-haspopup": "menu",
+        "aria-expanded": "false",
+        "aria-controls": id,
+      }, tUi("더 보기", "More")),
+      el("div", { id, className: "cs-action-menu-pop", role: "menu", hidden: true }, items.filter(Boolean).map(asMenuItem)),
+    ]);
+  }
+
+  function closeChatMenus(except) {
+    document.querySelectorAll('[data-chat-menu][aria-expanded="true"]').forEach((btn) => {
+      if (btn === except) return;
+      btn.setAttribute("aria-expanded", "false");
+      const pop = document.getElementById(btn.getAttribute("aria-controls") || "");
+      if (pop) pop.hidden = true;
+    });
+  }
+  const openChatMenu = () => document.querySelector('[data-chat-menu][aria-expanded="true"]');
+  const menuItemsOf = (pop) => Array.from(pop.querySelectorAll('[role="menuitem"]')).filter((n) => !n.hidden && !n.disabled);
+  document.addEventListener("click", (ev) => {
+    const target = ev.target instanceof Element ? ev.target : null;
+    const btn = target && target.closest("[data-chat-menu]");
+    if (btn) {
+      const open = btn.getAttribute("aria-expanded") !== "true";
+      const pop = document.getElementById(btn.getAttribute("aria-controls") || "");
+      closeChatMenus(btn);
+      btn.setAttribute("aria-expanded", String(open));
+      if (!pop) return;
+      pop.hidden = !open;
+      if (!open) return;
+      pop.classList.remove("is-up");
+      const scroller = btn.closest(".cd-transcript, .chat-transcript, .chat-sidebar");
+      const floor = scroller ? scroller.getBoundingClientRect().bottom : window.innerHeight;
+      pop.classList.toggle("is-up", Boolean(btn.closest(".chat-more")) && pop.getBoundingClientRect().bottom > floor);
+      const first = menuItemsOf(pop)[0];
+      if (first) first.focus({ preventScroll: true });
+      return;
+    }
+    if (!target || !target.closest(".cs-action-menu-pop") || target.closest("[data-menu-close]")) closeChatMenus();
+  });
+  document.addEventListener("keydown", (ev) => {
+    const btn = openChatMenu();
+    if (!btn) return;
+    const pop = document.getElementById(btn.getAttribute("aria-controls") || "");
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      closeChatMenus();
+      btn.focus();
+    } else if (ev.key === "Tab") {
+      closeChatMenus();
+    } else if (pop && (ev.key === "ArrowDown" || ev.key === "ArrowUp")) {
+      const items = menuItemsOf(pop);
+      if (!items.length) return;
+      ev.preventDefault();
+      const at = items.indexOf(document.activeElement);
+      const step = ev.key === "ArrowDown" ? 1 : -1;
+      items[(at + step + items.length) % items.length].focus();
+    }
+  }, true);
+
   function buildTurnActionBar(opts) {
     const o = opts || {};
     const copyBtn = el("button", { type: "button", className: "chat-ghost-action sse-copy-btn" }, "복사");
@@ -521,7 +597,7 @@
       if (typeof o.onQuickAsk === "function" && o.userText) o.onQuickAsk(o.userText);
     });
 
-    const linkBtn = el("button", { type: "button", className: "chat-ghost-action", "data-copy-msg-link": "" }, "링크 복사");
+    const linkBtn = el("button", { type: "button", className: "chat-ghost-action", "data-copy-msg-link": "" }, tUi("링크 복사", "Copy link"));
     linkBtn.addEventListener("click", async () => {
       try {
         const u = new URL(window.location.href);
@@ -537,24 +613,24 @@
         u.hash = "turn-" + tidx;
         if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
           await navigator.clipboard.writeText(u.toString());
-          linkBtn.textContent = "링크 복사됨";
-          window.setTimeout(() => { linkBtn.textContent = "링크 복사"; }, 1400);
+          linkBtn.textContent = tUi("링크 복사됨", "Link copied");
+          window.setTimeout(() => { linkBtn.textContent = tUi("링크 복사", "Copy link"); }, 1400);
         }
       } catch (_e) {
-        linkBtn.textContent = "복사 불가";
-        window.setTimeout(() => { linkBtn.textContent = "링크 복사"; }, 1400);
+        linkBtn.textContent = tUi("복사하지 못함", "Not copied");
+        window.setTimeout(() => { linkBtn.textContent = tUi("링크 복사", "Copy link"); }, 1400);
       }
     });
 
     const hasAnswerText = Boolean(String(o.answer || "").trim());
     const reportBtn = hasAnswerText
-      ? el("button", { type: "button", className: "chat-ghost-action", "data-save-live-report": "" }, "리포트 저장")
+      ? el("button", { type: "button", className: "chat-ghost-action", "data-save-live-report": "" }, tUi("보고서로 저장", "Save as report"))
       : null;
     if (reportBtn) {
       reportBtn.addEventListener("click", async () => {
         if (reportBtn.disabled) return;
         reportBtn.disabled = true;
-        reportBtn.textContent = "저장 중…";
+        reportBtn.textContent = tUi("저장 중", "Saving");
         try {
           const resp = await fetch("/api/v1/chat/reports", {
             method: "POST",
@@ -569,24 +645,24 @@
           });
           const data = await resp.json().catch(() => null);
           if (resp.ok && data && data.saved) {
-            reportBtn.textContent = "리포트 저장됨";
-            const linkEl = el("a", { className: "chat-ghost-action", href: "/evidence/reports" }, "리포트 보기 →");
+            reportBtn.textContent = tUi("보고서 저장됨", "Report saved");
+            const linkEl = asMenuItem(el("a", { className: "chat-ghost-action", href: "/evidence/reports" }, tUi("저장한 보고서 보기", "Open the report")));
             reportBtn.replaceWith(linkEl);
           } else {
             reportBtn.disabled = false;
-            reportBtn.textContent = "리포트 저장 실패";
-            window.setTimeout(() => { reportBtn.textContent = "리포트 저장"; }, 1800);
+            reportBtn.textContent = tUi("저장하지 못함", "Not saved");
+            window.setTimeout(() => { reportBtn.textContent = tUi("보고서로 저장", "Save as report"); }, 1800);
           }
         } catch (_e) {
           reportBtn.disabled = false;
-          reportBtn.textContent = "리포트 저장 실패";
-          window.setTimeout(() => { reportBtn.textContent = "리포트 저장"; }, 1800);
+          reportBtn.textContent = tUi("저장하지 못함", "Not saved");
+          window.setTimeout(() => { reportBtn.textContent = tUi("보고서로 저장", "Save as report"); }, 1800);
         }
       });
     }
 
     const supportBtn = hasAnswerText
-      ? el("button", { type: "button", className: "chat-ghost-action", "data-azure-support-draft": "1" }, "Azure 지원 요청")
+      ? el("button", { type: "button", className: "chat-ghost-action", "data-azure-support-draft": "1", "data-menu-close": "" }, tUi("Azure 지원 요청", "Azure support request"))
       : null;
     if (supportBtn) {
       supportBtn.addEventListener("click", () => {
@@ -615,12 +691,12 @@
     const techPanel = el("div", { className: "chat-tech-popover", hidden: true }, [
       el("div", { className: "drawer-tech-list" }, [
         el("div", { className: "drawer-tech-row" }, [el("span", null, "요청 ID"), el("code", null, o.reqId || "req-chat")]),
-        el("div", { className: "drawer-tech-row" }, [el("span", null, "세션 ID"), el("code", null, o.sessionId || "active")]),
-        el("div", { className: "drawer-tech-row" }, [el("span", null, "데이터 출처"), el("code", null, o.source || "console-v1-rust")]),
+        el("div", { className: "drawer-tech-row" }, [el("span", null, "대화 ID"), el("code", null, o.sessionId || "active")]),
+        el("div", { className: "drawer-tech-row" }, [el("span", null, "자료를 준 곳"), el("code", null, o.source || "console-v1-rust")]),
         el("div", { className: "drawer-tech-row" }, [el("span", null, "측정 상태"), el("code", null, o.measurement || "measured")]),
-        el("div", { className: "drawer-tech-row" }, [el("span", null, "정책 경계"), el("code", null, o.policyGuard || "read_only_enforced")]),
+        el("div", { className: "drawer-tech-row" }, [el("span", null, "권한"), el("code", null, o.policyGuard || "read_only_enforced")]),
         o.model ? el("div", { className: "drawer-tech-row" }, [el("span", null, "응답 모델"), el("code", null, String(o.model))]) : null,
-        usageSummary ? el("div", { className: "drawer-tech-row" }, [el("span", null, "실측 토큰"), el("code", null, usageSummary)]) : null,
+        usageSummary ? el("div", { className: "drawer-tech-row" }, [el("span", null, "사용한 토큰"), el("code", null, usageSummary)]) : null,
         modelCallLines.length
           ? el("div", { className: "drawer-tech-row" }, [el("span", null, "단계별 호출"), el("code", null, modelCallLines.join(" / "))])
           : null,
@@ -628,15 +704,14 @@
       ]),
     ]);
 
-    const techBtn = el("button", { type: "button", className: "chat-ghost-action", "aria-expanded": "false" }, "기술 상세 ⌄");
+    const techBtn = el("button", { type: "button", className: "chat-ghost-action", "aria-expanded": "false", "data-menu-close": "" }, tUi("기술 정보", "Technical details"));
     techBtn.addEventListener("click", () => {
       techPanel.hidden = !techPanel.hidden;
       techBtn.setAttribute("aria-expanded", String(!techPanel.hidden));
     });
 
-    const buttons = o.userText && typeof o.onQuickAsk === "function"
-      ? [copyBtn, linkBtn, reportBtn, supportBtn, upBtn, downBtn, reaskBtn, techBtn]
-      : [copyBtn, linkBtn, reportBtn, supportBtn, upBtn, downBtn, techBtn];
+    const moreMenu = buildMoreMenu([linkBtn, reportBtn, supportBtn, techBtn]);
+    const buttons = [copyBtn, o.userText && typeof o.onQuickAsk === "function" ? reaskBtn : null, upBtn, downBtn, moreMenu];
     return { bar: el("div", { className: "chat-action-bar" }, buttons), techPanel };
   }
 
@@ -1695,7 +1770,7 @@
     if (!insight || typeof insight !== "object") return null;
     const isEn = uiLocale() === "en";
     const t = (ko, en) => (isEn ? en : ko);
-    const headline = humanizeHeadlineTokens(publicText(insight.headline), isEn) || t("세션 실측 요약", "Session Insight");
+    const headline = humanizeHeadlineTokens(publicText(insight.headline), isEn) || t("답변 요약", "Answer summary");
     const findings = Array.isArray(insight.key_findings) ? insight.key_findings.map(publicText).filter(Boolean) : [];
     const tools = Array.isArray(insight.tools_executed) ? insight.tools_executed : [];
     const mem = insight.memory_status && typeof insight.memory_status === "object" ? insight.memory_status : null;
@@ -1707,7 +1782,7 @@
         el(
           "ul",
           { className: "ed-insight-list" },
-          findings.map((f) => el("li", null, f))
+          findings.map((f) => el("li", null, readableLookupScope(f)))
         )
       );
     }
@@ -1744,8 +1819,8 @@
     }
     if (mem) {
       const memLine = mem.merged
-        ? t(`안전 버전 메모리 v${mem.version} 병합 완료 (기존 항목 보존)`, `Safe versioned memory v${mem.version} merged (prior entries preserved)`)
-        : t(`안전 버전 메모리 v${mem.version} 참조`, `Safe versioned memory v${mem.version} referenced`);
+        ? t(`기억한 운영 정보에 추가했습니다 (v${mem.version})`, `Added to the remembered facts (v${mem.version})`)
+        : t(`기억한 운영 정보를 함께 썼습니다 (v${mem.version})`, `Used the remembered facts (v${mem.version})`);
       bodyKids.push(el("p", { className: "ed-insight-note" }, memLine));
     }
     if (cov) {
@@ -1754,7 +1829,7 @@
     return el("details", { className: "ed-session-insight", "data-session-insight": "1" }, [
       el("summary", { className: "ed-session-insight-head" }, [
         createStateGlyph("done"),
-        el("span", { className: "ed-eyebrow" }, t("세션 요약", "Session Insight")),
+        el("span", { className: "ed-eyebrow" }, t("답변 요약", "Answer summary")),
         el("span", { className: "ed-session-insight-title" }, headline),
         el("span", { className: "ed-chev", "aria-hidden": "true" }),
       ]),

@@ -1,7 +1,7 @@
 //! Opens an incident from strong evidence alone, or because a person promoted an alert.
 //!
 //! Only two kinds of evidence are strong enough. The provider confirms that a service or resource
-//! is down, or a security signal by itself proves a compromise. Everything else stays a finding or
+//! is down and nobody asked for it ([`super::power_requests`]), or a security signal by itself proves a compromise. Everything else stays a finding or
 //! a suspicious sign that a person can promote in the Console. A sign that stays below the bar
 //! still alerts at once.
 //!
@@ -13,6 +13,7 @@ use super::canonical_incident_projection::{
     evidence_incident_identity, evidence_source_hash, incident_transition_envelope, IncidentEnd,
     RuleIncident, EVIDENCE_INCIDENT_PREFIX,
 };
+use super::power_requests::OutageCause;
 use super::*;
 use fdai_domain_core::anti_hallucination::parse_rfc3339_epoch_secs;
 
@@ -75,6 +76,8 @@ pub struct EvidenceAlert {
     /// `security` or `service`: what the Console recorded for a promoted alert.
     pub promoted_class: String,
     pub promotion_reason: String,
+    /// Whether somebody asked for the power change that the outage reports.
+    pub outage_cause: OutageCause,
 }
 
 /// The newest incident that a source opened earlier.
@@ -148,10 +151,14 @@ impl EvidenceAlert {
     fn sighting_at_s(&self, class: IncidentClass) -> Option<i64> {
         self.evidence_class()?;
         let seen = parse_rfc3339_epoch_secs(&self.detected_at)?;
+        let began = parse_rfc3339_epoch_secs(&self.first_detected_at).unwrap_or(seen);
+        match self.outage_cause {
+            OutageCause::Unchecked => {}
+            OutageCause::NotAnOutage => return None,
+            OutageCause::Outage => return Some(began),
+        }
         match (class, self.state.as_str()) {
-            (IncidentClass::Service, "open") => {
-                Some(parse_rfc3339_epoch_secs(&self.first_detected_at).unwrap_or(seen))
-            }
+            (IncidentClass::Service, "open") => Some(began),
             (IncidentClass::Security, "open") => Some(seen),
             // A person judged what was known at that time. A later act is new evidence.
             (IncidentClass::Security, "acknowledged") => {
@@ -319,7 +326,7 @@ pub(super) async fn promote_evidence(
         .simple_query(&sql)
         .await
         .map_err(|_| String::from("incident_evidence_read_failed"))?;
-    let alerts: Vec<EvidenceAlert> = result
+    let mut alerts: Vec<EvidenceAlert> = result
         .rows
         .iter()
         .map(|row| {
@@ -341,6 +348,7 @@ pub(super) async fn promote_evidence(
                 promoted_class: cell(13),
                 promotion_reason: cell(14),
                 finding_id: cell(15),
+                outage_cause: OutageCause::Unchecked,
             }
         })
         .filter(|alert| !alert.alert_id.is_empty() && alert.class().is_some())
@@ -348,6 +356,7 @@ pub(super) async fn promote_evidence(
     if alerts.is_empty() {
         return Ok(Vec::new());
     }
+    power_requests::check_outages(client, &mut alerts, now_iso).await;
     let sources: BTreeSet<String> =
         alerts.iter().map(|alert| evidence_source_hash(&alert.source_key())).collect();
     let existing = read_evidence_incidents(client, &sources).await?;

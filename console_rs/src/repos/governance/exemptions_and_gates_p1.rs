@@ -51,7 +51,7 @@ pub struct GovernanceExemptionCreateReq {
 /// Validates a time-bounded governance exemption that `approver` grants, without mutating storage.
 /// The approver is the authenticated caller. A name in the request is ignored.
 /// Fail-closed: rejects wildcard scope/targets (`wildcard_exemption_forbidden`),
-/// oversized/control-char text, and `locked_mandatory=true` rules (`409 locked_constitutional_floor`).
+/// oversized/control-char text, and rules that take no exemption (`409 rule_takes_no_exemption`).
 pub fn validate_governance_exemption_request(
     req: &GovernanceExemptionCreateReq,
     approver: &str,
@@ -101,16 +101,15 @@ pub fn validate_governance_exemption_request(
         ));
     };
 
-    if shield_rule.locked_mandatory || !shield_rule.exemption_allowed {
+    if !shield_rule.exemption_allowed {
         return Err((
             409,
             json!({
-                "error": "locked_constitutional_floor",
-                "code": "locked_constitutional_floor",
-                "message": "This subscription security guard rule is a constitutional safety floor and cannot be granted a time-bounded exemption.",
+                "error": "rule_takes_no_exemption",
+                "code": "rule_takes_no_exemption",
+                "message": "This rule reports attacks and takes no exemption for one resource. Turn the whole rule off instead.",
                 "rule_id": shield_rule.id,
                 "signature_id": shield_rule.signature_id,
-                "locked_mandatory": true,
                 "exemption_allowed": false
             }),
         ));
@@ -163,7 +162,7 @@ pub fn validate_governance_exemption_request(
 }
 
 /// Validates and persists a time-bounded `Var`-approved governance exemption in `state_kv`.
-/// Fail-closed: rejects `locked_mandatory=true` rules with `409 locked_constitutional_floor`.
+/// Fail-closed: refuses a rule that takes no exemption with `409 rule_takes_no_exemption`.
 pub async fn create_governance_exemption(
     db: &DbHandle,
     req: &GovernanceExemptionCreateReq,

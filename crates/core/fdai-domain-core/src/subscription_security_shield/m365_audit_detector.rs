@@ -80,7 +80,7 @@ pub struct EphemeralSecretWindow {
     pub lifetime_secs: i64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct M365AuditDetectionSummary {
     pub records_evaluated: usize,
     pub duplicate_rows_skipped: usize,

@@ -851,17 +851,13 @@
       }
       // Enter opens the details of the selected row. On any other control it must press that control.
       const focused = document.activeElement;
-      const onRow = !focused || focused === document.body || Boolean(focused.closest("[data-inc-id], [data-hil-id]"));
+      const onRow = !window.FdaiParts?.drawer.isOpen() && (!focused || focused === document.body || Boolean(focused.closest("[data-inc-id].is-active, [data-hil-id]")));
       if (e.key === "Enter" && onRow) {
         const incPanel = document.querySelector('[data-panel-id="incidents"]');
         if (incPanel && !incPanel.hidden && selectedIncId) {
-          const activeRow = document.querySelector(`[data-inc-id="${CSS.escape(selectedIncId)}"]`);
-          const insp = document.getElementById("incInspectorPane");
-          if (insp && typeof openInlineInspectorPane === "function") {
-            e.preventDefault();
-            openInlineInspectorPane(insp, activeRow);
-            return;
-          }
+          e.preventDefault();
+          openSelectedIncident(document.querySelector(`[data-inc-id="${CSS.escape(selectedIncId)}"]`));
+          return;
         }
         const hilPanel = document.querySelector('[data-panel-id="hil-queue"]');
         if (hilPanel && !hilPanel.hidden && selectedHilId) {
@@ -874,7 +870,7 @@
           }
         }
       }
-      if (e.key === "ArrowDown" || e.key === "ArrowUp" || e.key === "j" || e.key === "k") {
+      if (!window.FdaiParts?.drawer.isOpen() && ["ArrowDown", "ArrowUp", "j", "k"].includes(e.key)) {
         const step = (e.key === "ArrowDown" || e.key === "j") ? 1 : -1;
         const incPanel = document.querySelector('[data-panel-id="incidents"]');
         if (incPanel && !incPanel.hidden) {
@@ -885,7 +881,10 @@
             selectedIncId = rows[(idx + step + rows.length) % rows.length].id;
             reflectSelectedItemUrl(selectedIncId);
             renderIncidents();
-            document.querySelector(`[data-inc-id="${CSS.escape(selectedIncId)}"]`)?.scrollIntoView({ block: "nearest" });
+            const row = document.querySelector(`[data-inc-id="${CSS.escape(selectedIncId)}"]`);
+            row?.scrollIntoView({ block: "nearest" });
+            // The focus moves along, so Enter opens the row that is marked.
+            if (document.activeElement?.closest("#incListBody")) row?.focus({ preventScroll: true });
           }
           return;
         }

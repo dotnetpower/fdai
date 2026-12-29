@@ -24,8 +24,14 @@ use crate::perf_http::{
 use crate::AppState;
 
 pub const META_STRIP_CSS: &str = include_str!("../templates/components/meta-strip.css");
+pub const PARTS_CSS: &str = include_str!("../assets/css/fdai-console-parts.css");
+pub const CHAT_ANSWER_CSS: &str = include_str!("../assets/css/fdai-chat-answer.css");
 pub const SHARED_CSS: &str = concat!(
     include_str!("../assets/css/fdai-console-shared.css"),
+    "\n",
+    include_str!("../assets/css/fdai-console-parts.css"),
+    "\n",
+    include_str!("../assets/css/fdai-chat-answer.css"),
     "\n",
     include_str!("../templates/components/meta-strip.css"),
 );
@@ -33,10 +39,13 @@ pub const SHARED_SHELL_JS: &str = concat!(
     include_str!("../assets/js/shell/01-nav-and-chrome.js"),
     include_str!("../assets/js/shell/01b-account-menu.js"),
     include_str!("../assets/js/shell/01c-first-discovery.js"),
+    include_str!("../assets/js/shell/01d-outbound-paths.js"),
     include_str!("../assets/js/shell/02a-chat-side-panes.js"),
+    include_str!("../assets/js/shell/02b-agent-mentions.js"),
     include_str!("../assets/js/shell/02-chat-drawer.js"),
     include_str!("../assets/js/shell/03-ontology-graph.js"),
     include_str!("../assets/js/shell/04-panels-and-settings.js"),
+    include_str!("../assets/js/shell/04b-parts.js"),
     include_str!("../assets/js/shell/05-svg-and-charts.js"),
     include_str!("../assets/js/shell/06-tooltips-and-zoom.js"),
     include_str!("../assets/js/shell/07-jobs-and-highlight.js"),
@@ -69,6 +78,7 @@ pub const I18N_CATALOG_JS: &str = concat!(
     include_str!("../assets/js/i18n-catalog/17-page-patterns.js"),
     include_str!("../assets/js/i18n-catalog/18-security-finding-sentences.js"),
     include_str!("../assets/js/i18n-catalog/19-page-text-empty-and-error-states.js"),
+    include_str!("../assets/js/i18n-catalog/20-page-text-ai-chat.js"),
 );
 pub const I18N_JS: &str = concat!(
     include_str!("../assets/js/i18n/01-exact-dictionary.js"),
@@ -77,6 +87,7 @@ pub const I18N_JS: &str = concat!(
 pub const CHAT_ENGINE_JS: &str = concat!(
     include_str!("../assets/js/chat-engine/01-core-and-markdown.js"),
     include_str!("../assets/js/chat-engine/01b-smooth-stream.js"),
+    include_str!("../assets/js/chat-engine/01c-flowchart.js"),
     include_str!("../assets/js/chat-engine/02-trajectory-and-telemetry.js"),
     include_str!("../assets/js/chat-engine/03-support-and-insights.js"),
     include_str!("../assets/js/chat-engine/03b-support-case-opening.js"),
@@ -476,12 +487,18 @@ async fn serve_domain_asset(
 async fn serve_shared_css(headers: HeaderMap, uri: Uri) -> Response {
     if crate::template_loader::dev_reload_enabled() {
         let base = crate::template_loader::asset_text("css/fdai-console-shared.css", SHARED_CSS);
+        let parts = crate::template_loader::asset_text("css/fdai-console-parts.css", PARTS_CSS);
+        let answer = crate::template_loader::asset_text("css/fdai-chat-answer.css", CHAT_ANSWER_CSS);
         let extra_path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("templates/components/meta-strip.css");
         let extra = std::fs::read_to_string(&extra_path)
             .unwrap_or_else(|_| META_STRIP_CSS.to_string());
-        let mut combined = String::with_capacity(base.len() + extra.len() + 2);
+        let mut combined = String::with_capacity(base.len() + parts.len() + answer.len() + extra.len() + 3);
         combined.push_str(&base);
+        combined.push('\n');
+        combined.push_str(&parts);
+        combined.push('\n');
+        combined.push_str(&answer);
         combined.push('\n');
         combined.push_str(&extra);
         return (

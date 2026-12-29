@@ -145,6 +145,20 @@
       blob_soft_delete_retention_too_short: ["삭제한 Blob의 보관 기간을 기준 일수 이상으로 늘리세요.", "Keep deleted blobs for at least the required number of days."],
       infrastructure_encryption_disabled: ["인프라 암호화는 계정을 만들 때만 켤 수 있습니다. 꼭 필요하면 새 계정으로 데이터를 옮기세요.", "Infrastructure encryption can only be turned on when an account is created. If you need it, move the data to a new account."],
       blob_versioning_disabled: ["Blob 버전 관리를 켜세요.", "Turn on blob versioning."],
+      no_ddos_plan: ["인터넷에 공개하는 서비스가 있으면 DDoS 보호 요금제를 연결하세요. 비용이 크니 먼저 필요한지 확인하세요.", "If a service here is open to the internet, attach a DDoS protection plan. It is costly, so check first whether you need it."],
+      no_snapshot_policy: ["지켜야 할 데이터가 있는 디스크면 정기 스냅샷이나 백업을 설정하세요.", "If this disk holds data you must keep, set up regular snapshots or a backup."],
+      single_zone_scale_set: ["운영용이면 확장 집합이 여러 영역을 쓰도록 하세요.", "For production, let the scale set span several zones."],
+      single_zone_node_pool: ["운영용이면 여러 영역에 걸친 노드 풀을 새로 만들고 작업을 옮기세요. 기존 노드 풀의 영역은 바꿀 수 없습니다.", "For production, create a node pool that spans several zones and move the workload. The zones of an existing pool cannot be changed."],
+      sql_not_zone_redundant: ["운영용이면 데이터베이스의 영역 중복을 켜세요. 요금제에 따라 추가 비용이 듭니다.", "For production, turn on zone redundancy for the database. Depending on the tier, this costs extra."],
+      geo_redundant_backup_disabled: ["다른 지역에서도 복구해야 하면 백업 저장소를 지역 중복으로 바꾸세요.", "If you must be able to restore in another region, change the backup storage to geo-redundant."],
+      workload_identity_privileged_at_subscription_scope: ["이 관리 ID에 구독 전체 권한이 필요한지 확인하고, 필요한 리소스 그룹으로 범위를 줄이세요.", "Check whether this identity needs rights on the whole subscription, and limit them to the resource groups it uses."],
+      workload_identity_role_grants_wildcard_action: ["모든 작업을 허용하는 역할 대신 필요한 작업만 허용하는 역할을 주세요.", "Replace the role that allows every action with one that allows only what is needed."],
+      standing_privileged_subscription_access: ["항상 켜진 관리자 권한이 필요한지 확인하고, 필요할 때만 켜는 권한(PIM)으로 바꾸세요.", "Check whether this always-on admin access is needed, and change it to access on request (PIM)."],
+      inbound_ssh_internet: ["인터넷에서 들어오는 SSH(22번 포트)를 막고, Azure Bastion이나 정해진 IP만 허용하세요.", "Block SSH (port 22) from the internet and allow only Azure Bastion or fixed IP addresses."],
+      tde_disabled: ["데이터베이스의 투명한 데이터 암호화(TDE)를 켜세요.", "Turn on transparent data encryption (TDE) for the database."],
+      audit_disabled: ["감사를 켜고 기록을 Log Analytics나 스토리지 계정에 저장하세요.", "Turn on auditing and keep the records in Log Analytics or a storage account."],
+      rbac_authorization_disabled: ["Key Vault의 권한 방식을 Azure 역할 기반(RBAC)으로 바꾸세요. 먼저 지금 쓰는 계정에 역할을 주어야 접근이 끊기지 않습니다.", "Change the Key Vault to Azure role-based access (RBAC). Give the accounts in use a role first, so that they keep their access."],
+      ssl_enforcement_disabled: ["암호화된 연결만 받도록 'require_secure_transport' 설정을 켜세요.", "Turn on the \"require_secure_transport\" setting so that only encrypted connections are accepted."],
     };
 
     function opsFixStep(reasonCode) {
@@ -167,79 +181,107 @@
 
     /** Name of a rule in the page language. */
     function opsRuleText(ruleRef) {
+      if (/^alert:/.test(String(ruleRef))) return aqKindName(String(ruleRef).slice(6));
       const ko = hRule(ruleRef);
       return opsTx(ko, opsEnOf(ko));
     }
 
     const OPS_CHECK_FIRST = ["의도한 설정인지 먼저 확인하세요.", "First check that the setting is intended."];
 
-    /** Drawer of one alert rule: how many alerts it sent, for how many events, and what to adjust. */
-    function openAlertRuleDetail(row) {
-      const name = opsRuleText(row.rule);
-      const sent = row.deliveries;
-      const events = row.episodes;
-      const measured = Number.isFinite(sent) && Number.isFinite(events);
-      const guard = row.isProtected === true;
-      openDetailDrawer(
-        name,
-        opsTx("알림 규칙 품질 점검", "Alert rule quality check"),
-        [
-          measured ? [opsTx("보낸 알림", "Alerts sent"), opsTx(`${sent}건`, String(sent))] : null,
-          measured ? [opsTx("원인 사건", "Source events"), opsTx(`${events}건`, String(events))] : null,
-          !guard && row.reasonCode ? [opsTx("알림이 많은 이유", "Why there are many alerts"), opsReasonText(row.reasonCode)] : null,
-          !guard && row.rec ? [opsTx("검토할 조건", "Condition to review"), opsTx(row.rec, opsEnOf(row.rec))] : null,
-          [opsTx("지금 할 일", "What to do now"), guard
-            ? opsTx("보호 규칙이므로 알림을 줄이지 말고 그대로 유지하세요.", "This rule is protected. Keep it as it is and do not reduce its alerts.")
-            : opsTx("'알림 개선 초안 만들기'에서 임계치나 평가 시간을 조정한 초안을 검토하세요.", "Review a draft with a different threshold or evaluation window under the alert improvement draft.")],
+    /** Drawer of one alert kind: how often it repeats, how it ends, and what to adjust. */
+    function openAlertRuleDetail(row, trigger) {
+      const k = row.figures;
+      const m = aqMeasurement();
+      const listed = AQ_ALERTS.filter((a) => a.kind === row.category);
+      return window.FdaiParts.drawer.open({
+        id: row.rule,
+        title: opsRuleText(row.rule),
+        badge: { text: opsTx("반복 알림", "Repeats"), tone: "sre" },
+        meta: opsTx(`최근 ${m.days}일`, `Last ${m.days} days`),
+        summary: [
+          opsTx(`알림 ${aqItems(k.raised)} 중 ${aqItems(k.repeated)}은 같은 대상에서 이미 받은 알림입니다.`, `${aqItems(k.repeated)} of ${aqItems(k.raised)} alerts had already been raised for the same resource.`),
+          Number(k.open_over_a_day) ? opsTx(`${aqItems(k.open_over_a_day)}은 하루가 넘도록 확인하지 않았습니다.`, `${aqItems(k.open_over_a_day)} have not been checked for over a day.`) : "",
         ].filter(Boolean),
-        measured
-          ? opsTx(`사건 ${events}건에 알림 ${sent}건이 전달되었습니다.`, `${sent} alerts were delivered for ${events} events.`)
-          : opsTx("이 규칙의 알림 전달 건수는 측정되지 않았습니다.", "The number of alerts from this rule was not measured."),
-        {
-          itemId: row.rule,
-          badgeText: guard ? opsTx("보호 규칙", "Protected rule") : opsTx("조정 검토", "Review"),
-          badgeTone: guard ? "live" : "sre",
-          techFacts: [["규칙 ID", row.rule], row.rawResourceRef ? ["평가 범위 ID", row.rawResourceRef] : null].filter(Boolean),
-          footerLinks: [
-            { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", row.rule) },
-            { label: "관련 운영 이력 검색 →", href: buildAuditSearchUrl(row.rule) },
-          ],
-          focusContext: { source_domain: "operations", source_panel: "alert-quality", entity_id: row.rule, display_title: name },
-        }
-      );
+        facts: [
+          [opsTx("반복된 알림", "Repeated alerts"), aqShare(k.repeated, k.repeated_pct)],
+          [opsTx("확인할 알림", "Alerts to check"), aqItems(k.open)],
+          [opsTx("사람이 확인한 알림", "Checked by a person"), aqShare(k.answered, k.answered_pct)],
+          Number(k.closed_together) ? [opsTx("일괄 정리", "Closed together"), aqItems(k.closed_together)] : null,
+          [opsTx("저절로 끝난 알림", "Ended by themselves"), !Number(k.ended_alone) ? aqItems(0) : opsTx(`${aqItems(k.ended_alone)}, ${m.minutes}분 안에 ${aqItems(k.ended_alone_shortly)}`, `${aqItems(k.ended_alone)}, ${aqItems(k.ended_alone_shortly)} within ${m.minutes} minutes`)],
+          [opsTx("오탐 비율", "False alerts"), Number.isFinite(k.expected_pct) ? opsTx(`${aqPct(k.judged_expected, k.expected_pct)} (판단한 ${aqItems(k.judged)} 중 정상 작업)`, `${aqPct(k.judged_expected, k.expected_pct)} (expected work, of ${aqItems(k.judged)} judged)`) : opsTx("미측정 (판단한 알림이 아직 없음)", "Not measured (no alert judged yet)")],
+          [opsTx("검토할 조건", "Condition to review"), row.rec],
+        ].filter(Boolean),
+        sections: [{
+          title: opsTx("최근 알림", "Latest alerts"),
+          count: aqItems(listed.length),
+          list: listed.map((a) => ({ name: a.title, sub: [a.target, a.atMs ? formatEventClockWithDate(a.at) : ""].filter(Boolean).join(" · "), onOpen: () => openOpsAlert(a, true) })),
+          empty: opsTx("최근에 받은 목록에는 이 종류의 알림이 없습니다.", "The latest list has no alert of this kind."),
+        }],
+        next: { steps: [
+          opsPair(opsReadAlert({ category: row.category, title: "" }).next),
+          opsTx("'알림 개선 초안 만들기'에서 조건을 바꾼 초안을 검토하세요.", "Review a draft with a different condition under \"Draft an alert improvement\"."),
+        ] },
+        refs: [[opsTx("종류 ID", "Kind ID"), row.category]],
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", raw_reason: row.category },
+      }, trigger);
     }
 
-    /** Drawer of one analyzer signal: which resource does not meet which rule. */
-    function openAnalyzerSignalDetail(row) {
-      const name = opsRuleText(row.rule);
-      const target = opsAlertTarget(row.rawResourceRef);
-      const at = target ? opsTx(target[0], target[1]) : opsTx("대상 기록 없음", "No target recorded");
-      const code = (String(row.rawObservation || "").match(/\(([a-z_]+(?::[\w-]+)?)\)\s*$/i) || [])[1] || "";
-      const found = code ? opsReasonText(code) : (window.fdaiV1I18n?.isEn?.() ? row.rawObservation : humanizeIncidentText(row.rawObservation)).replace(/[.]$/, "");
-      const sev = String(row.severity || "").toLowerCase();
-      openDetailDrawer(
-        name,
-        [opsTx("분석기 신호", "Analyzer signal"), row.updatedAt ? formatEventClockWithDate(row.updatedAt) : ""].filter(Boolean).join(" · "),
-        [
-          [opsTx("대상 리소스", "Target resource"), at],
-          [opsTx("지금 할 일", "What to do now"), opsFixStep(code) || opsTx(...(code ? OPS_CHECK_FIRST : OPS_ALERT_NEXT_DEFAULT))],
+    /** Links from a rule to its definition and to its history. */
+    function opsRuleLinks(rule, query) {
+      return [
+        { label: opsTx("운영 규칙 상세 보기", "Open the rule"), href: buildPanelItemUrl("rules", rule) },
+        { label: opsTx("관련 운영 이력 검색", "Search the related history"), href: buildAuditSearchUrl(query) },
+      ];
+    }
+
+    /** One analyzer signal: which resource does not meet which rule. */
+    function openAnalyzerSignalDetail(row, trigger, own) {
+      const rule = String(row.rule).replace(/^analyzer:/, "");
+      const at = row.target || opsTx("대상 기록 없음", "No target recorded");
+      const code = row.reasonCode;
+      const sev = aqSeverity(row.severity);
+      return window.FdaiParts.drawer.open({
+        id: own === false ? "" : row.rule,
+        title: opsRuleText(row.rule),
+        badge: sev,
+        meta: opsTx("분석기 신호", "Analyzer signal"),
+        summary: row.rawObservation ? opsTx(`${at}에서 확인된 문제: ${row.reason.replace(/[.]$/, "")}.`, `Problem found on ${at}: ${row.reason.replace(/[.]$/, "")}.`) : opsTx("관측 내용이 기록되지 않았습니다.", "No observation was recorded."),
+        targets: row.target ? [{ name: row.target, icon: iconForResourceType(row.rawResourceRef) }] : [],
+        facts: [
+          [opsTx("확인 시각", "Checked"), row.updatedAt ? formatEventClockWithDate(row.updatedAt) : ""],
+          [opsTx("찾은 문제", "Problem"), row.reason],
         ],
-        found ? opsTx(`${at}에서 확인된 문제: ${found}.`, `Problem found on ${at}: ${found}.`) : opsTx("관측 내용이 기록되지 않았습니다.", "No observation was recorded."),
-        {
-          itemId: row.rule,
-          badgeText: hSev(sev || "high"),
-          badgeTone: { critical: "sec", high: "sre" }[sev] || "neutral",
-          techFacts: [
-            ["규칙 ID", String(row.rule).replace(/^analyzer:/, "")],
-            row.rawResourceRef ? ["대상 리소스 ID", maskSubscriptionIds(row.rawResourceRef)] : null,
-            row.rawObservation ? ["기록된 관측 내용", row.rawObservation] : null,
-          ].filter(Boolean),
-          footerLinks: [
-            { label: "운영 규칙 상세 보기 →", href: buildPanelItemUrl("rules", String(row.rule).replace(/^analyzer:/, "")) },
-            buildSafeAuditLink("", leafResourceName(row.rawResourceRef)),
-          ],
-        }
-      );
+        next: { steps: [opsFixStep(code) || opsTx(...(code ? OPS_CHECK_FIRST : OPS_ALERT_NEXT_DEFAULT))], links: opsRuleLinks(rule, leafResourceName(row.rawResourceRef) || rule) },
+        refs: [
+          [opsTx("규칙 ID", "Rule ID"), rule],
+          row.rawResourceRef ? [opsTx("대상 리소스 ID", "Target resource ID"), maskSubscriptionIds(row.rawResourceRef)] : null,
+          row.rawObservation ? [opsTx("기록된 관측 내용", "Recorded observation"), maskSubscriptionIds(row.rawObservation)] : null,
+        ].filter(Boolean),
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "rule", raw_reason: code, observed_at: row.updatedAt },
+      }, trigger);
+    }
+
+    /** Analyzer signals of one rule, one for each resource. */
+    function openAnalyzerSignalGroup(items, trigger) {
+      const first = items[0];
+      const rule = String(first.rule).replace(/^analyzer:/, "");
+      const times = items.map((r) => Date.parse(r.updatedAt)).filter(Boolean);
+      return window.FdaiParts.drawer.open({
+        id: first.rule,
+        title: opsRuleText(first.rule),
+        badge: aqSeverity(first.severity),
+        meta: opsTx("분석기 신호", "Analyzer signal"),
+        summary: opsTx(`같은 규칙에서 신호 ${items.length}건이 나왔습니다. 찾은 문제: ${first.reason}`, `This rule raised ${items.length} signals. Problem: ${first.reason}`),
+        facts: [[opsTx("최근 확인", "Last checked"), times.length ? formatEventClockWithDate(Math.max(...times)) : ""]],
+        sections: [{
+          title: opsTx("대상", "Targets"),
+          count: aqItems(items.length),
+          list: items.map((r) => ({ name: r.target || opsTx("대상 기록 없음", "No target recorded"), sub: r.reason, onOpen: () => openAnalyzerSignalDetail(r, true, false) })),
+        }],
+        next: { steps: [opsFixStep(first.reasonCode) || opsTx(...(first.reasonCode ? OPS_CHECK_FIRST : OPS_ALERT_NEXT_DEFAULT))], links: opsRuleLinks(rule, rule) },
+        refs: [[opsTx("규칙 ID", "Rule ID"), rule]],
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "rule", raw_reason: first.reasonCode },
+      }, trigger);
     }
 
     /** Text pair -> page language; anything else is returned as it is. */
@@ -252,99 +294,84 @@
       return ms ? formatEventClockWithDate(ms) : opsFormatTime(clock);
     }
 
-    /** Body of the baseline inspector: one resource against one rule, or one rule over all resources. */
-    function opsBaselineBody(cur, tools) {
-      const outcome = cur.outcome || (cur.tone === "live" ? "compliant" : "violated");
+    /** A whole subscription is recorded as a masked id; say what it is. */
+    function opsPlaceName(name) {
+      const sub = String(name || "").match(/^scope-([0-9a-f]{8})[0-9a-f]*$/i);
+      return sub ? opsTx(`Azure 구독 ${sub[1]}`, `Azure subscription ${sub[1]}`) : String(name || "");
+    }
+
+    /** What the drawer says about one baseline check: one resource against one rule, or one rule over all resources. */
+    function opsBaselineView(cur) {
+      const outcomeOf = (m) => m.outcome || (m.tone === "live" ? "compliant" : "violated");
+      const outcome = outcomeOf(cur);
       const rule = cur.rawRuleRef ? opsRuleText(cur.rawRuleRef) : (cur.ruleLabel || cur.humanTitle || cur.id);
       const ruleQuoted = `'${rule}'${/기준$/.test(rule) ? "" : " 기준"}`;
-      const place = cur.resourceLeaf || cur.humanTitle || cur.id;
-      const tagged = /^missing_required_tag:/i.test(cur.rawReasonCode || "");
-      const reason = cur.rawReasonCode && outcome !== "compliant" ? opsReasonText(cur.rawReasonCode) : "";
-      const icon = domEl("span", { className: "ops-inline-flex" }, mkIcon(cur.icon, "ops-ico-sm", "/azure-icons/key-vault.svg"));
-      const badge = mkBadge(cur.tone, cur.label, false);
-      const auditLink = domEl("a", {
-        className: "cs-btn",
-        href: buildPanelItemUrl("incidents", cur.resourceLeaf || cur.id),
-        attrs: { "data-action-surface": "navigate" },
-        text: opsTx("관련 장애 찾기", "Find related incidents"),
-      });
-      const heading = (title, sub) => {
-        const head = opsDetailHead(null, title, badge, sub);
-        head.firstElementChild?.prepend(icon);
-        return head;
-      };
+      const checked = [opsTx("확인 시각", "Checked"), opsWhen(cur.timeMs, cur.time)];
+      const version = [opsTx("기준 버전", "Rule version"), cur.ver && cur.ver !== "미수집" ? cur.ver : "", opsTx("점검할 때 버전을 남기지 않았습니다", "The check did not record a version")];
+      const badge = { text: { sec: opsTx("보안 기준 이탈", "Security violation"), sre: opsTx("운영 기준 이탈", "Operations violation"), live: opsTx("기준 일치", "Compliant") }[cur.tone] || opsTx("판정 보류", "Not judged"),
+        tone: { sec: "sre", live: "live" }[cur.tone] || "neutral" };
+      const severityOf = (m) => ({ critical: ["치명", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(m?.filterFacts?.severity || "").toLowerCase()]);
+      const recheck = opsTx("고친 뒤 다음 점검에서 판정이 바뀌는지 확인하세요.", "After the fix, check that the next evaluation changes the result.");
+      const collect = opsTx("이 리소스의 설정이 수집되고 있는지 확인하세요. 판정이 없다는 것은 문제가 없다는 뜻이 아닙니다.", "Check that the settings of this resource are collected. No result does not mean that nothing is wrong.");
+      const fixSteps = (code) => [/^missing_required_tag:/i.test(code || "") ? "" : opsPair(OPS_CHECK_FIRST), opsFixStep(code), recheck].filter(Boolean);
       if (cur.isRuleGroup) {
         const members = Array.isArray(cur.members) ? cur.members : [];
-        const of = (m) => m.outcome || (m.tone === "live" ? "compliant" : "violated");
-        const bad = members.filter((m) => of(m) === "violated");
-        const ok = members.filter((m) => of(m) === "compliant").length;
+        const bad = members.filter((m) => outcomeOf(m) === "violated");
+        const ok = members.filter((m) => outcomeOf(m) === "compliant").length;
         const rest = members.length - bad.length - ok;
-        const step = opsFixStep(bad[0]?.rawReasonCode);
-        // Resources of the same name in several subscriptions show as one line.
-        const names = new Map();
-        bad.forEach((m) => names.set(m.resourceLeaf || m.id, (names.get(m.resourceLeaf || m.id) || 0) + 1));
-        const shown = [...names].slice(0, 20);
-        return [
-          heading(rule),
-          opsSummarySection(
+        const code = bad.find((m) => m.rawReasonCode)?.rawReasonCode || "";
+        const severity = severityOf(bad[0]);
+        return {
+          title: rule,
+          badge,
+          summary: [
             bad.length
               ? opsTx(`판정한 리소스 ${bad.length + ok}개 중 ${bad.length}개가 이 기준을 지키지 않습니다.`, `${bad.length} of ${bad.length + ok} judged resources do not meet this rule.`)
               : ok
-              ? opsTx(`판정한 리소스 ${ok}개에서 위반이 없습니다.`, `None of the ${ok} judged resources violates this rule.`)
+              ? opsTx(`판정한 리소스 ${ok}개에서 이탈이 없습니다.`, `None of the ${ok} judged resources violates this rule.`)
               : opsTx("이 기준으로 판정한 리소스가 아직 없습니다.", "No resource has been judged by this rule yet."),
-            rest ? opsTx(`${rest}개는 평가에 필요한 정보가 없어 판정을 보류했습니다.`, `${rest} could not be judged because information was missing.`) : ""
-          ),
-          mkKvGrid([
-            [opsTx("위반", "Violations"), opsTx(`${bad.length}개`, String(bad.length))],
-            [opsTx("준수", "Compliant"), opsTx(`${ok}개`, String(ok))],
+            rest ? opsTx(`${rest}개는 평가에 필요한 정보가 없어 판정을 보류했습니다.`, `${rest} could not be judged because information was missing.`) : "",
+          ].filter(Boolean),
+          facts: [
+            [opsTx("이탈", "Violations"), opsTx(`${bad.length}개`, String(bad.length))],
+            [opsTx("일치", "Compliant"), opsTx(`${ok}개`, String(ok))],
             [opsTx("판정 보류", "Not judged"), opsTx(`${rest}개`, String(rest))],
-            ["확인 시각", opsWhen(cur.timeMs, cur.time)],
-          ]),
-          shown.length
-            ? opsSection(
-                opsTx("위반한 리소스", "Resources that violate it"),
-                domEl("ul", { className: "ov-dr-steps" }, ...shown.map(([name, n]) => domEl("li", { text: n > 1 ? opsTx(`${name} (${n}개)`, `${name} (${n} resources)`) : name }))),
-                names.size > shown.length ? opsPara(opsTx(`외 이름 ${names.size - shown.length}개`, `${names.size - shown.length} more names`), "is-soft") : null
-              )
-            : null,
-          bad.length ? opsNextSection([step || opsPair(OPS_CHECK_FIRST), opsTx("리소스별 내용은 '설정 변경 감지' 탭에서 확인하세요.", `See the "${opsEnOf("설정 변경 감지")}" tab for each resource.`)]) : null,
-          opsToolRow(...tools),
-          mkTechDetails(cur.rawRuleRef ? [["규칙 ID", cur.rawRuleRef]] : []),
-        ];
+            severity ? [opsTx("심각도", "Severity"), opsPair(severity)] : null,
+            checked,
+            version,
+          ].filter(Boolean),
+          next: bad.length
+            ? { steps: fixSteps(code) }
+            : rest ? { steps: [opsTx("판정하지 못한 리소스의 설정이 수집되고 있는지 확인하세요.", "Check that the settings of the resources that were not judged are collected.")] } : null,
+          refs: [[opsTx("규칙 ID", "Rule ID"), cur.rawRuleRef]],
+        };
       }
-      const summary = outcome === "violated"
-        ? opsTx(`${place} 리소스가 ${ruleQuoted}을 지키지 않습니다.`, `The resource ${place} does not meet the rule "${rule}".`)
-        : outcome === "compliant"
-        ? opsTx(`${place} 리소스가 ${ruleQuoted}을 지키고 있습니다.`, `The resource ${place} meets the rule "${rule}".`)
-        : opsTx(`${place} 리소스를 ${ruleQuoted}으로 평가하지 못했습니다.`, `The resource ${place} could not be judged against the rule "${rule}".`);
-      const severity = { critical: ["치명", "Critical"], high: ["높음", "High"], medium: ["보통", "Medium"], low: ["낮음", "Low"] }[String(cur.filterFacts?.severity || "").toLowerCase()];
+      const place = opsPlaceName(cur.resourceLeaf || cur.humanTitle || cur.id);
+      const reason = cur.rawReasonCode && cur.rawReasonCode !== "ontology_posture_drift" ? opsReasonText(cur.rawReasonCode) : "";
+      const severity = outcome === "violated" ? severityOf(cur) : null;
       const type = cur.rawResourceRef ? hRes(cur.rawResourceRef) : "";
-      const steps = outcome === "violated"
-        ? [tagged ? "" : opsPair(OPS_CHECK_FIRST), opsFixStep(cur.rawReasonCode), opsTx("고친 뒤 다음 평가에서 판정이 바뀌는지 확인하세요.", "After the fix, check that the next evaluation changes the result.")]
-        : outcome === "compliant"
-        ? []
-        : [opsTx("이 리소스의 설정이 수집되고 있는지 확인하세요. 판정이 없다는 것은 문제가 없다는 뜻이 아닙니다.", "Check that the settings of this resource are collected. No result does not mean that nothing is wrong.")];
-      return [
-        heading(rule),
-        opsSummarySection(summary, outcome === "violated" && cur.valuesCollected === false
-          ? opsTx("설정 값 자체는 수집하지 않으므로 판정과 이유만 보여 줍니다.", "The setting values are not collected, so only the result and the reason are shown.")
-          : ""),
-        mkKvGrid([
-          reason ? [opsTx("위반 내용", "What is wrong"), reason] : null,
-          [opsTx("영향 대상", "Affected"), type && !place.includes(type) ? `${place} · ${opsTx(type, opsEnOf(type))}` : place, cur.rawResourceRef],
+      return {
+        title: rule,
+        badge,
+        summary: outcome === "violated"
+          ? [opsTx(`${place} 리소스가 ${ruleQuoted}을 지키지 않습니다.`, `The resource ${place} does not meet the rule "${rule}".`), reason ? opsTx(`찾은 문제: ${reason}`, `Problem: ${reason}`) : ""].filter(Boolean)
+          : outcome === "compliant"
+          ? opsTx(`${place} 리소스가 ${ruleQuoted}을 지키고 있습니다.`, `The resource ${place} meets the rule "${rule}".`)
+          : opsTx(`${place} 리소스를 ${ruleQuoted}으로 판정하지 못했습니다. 필요한 설정 정보가 없습니다.`, `The resource ${place} could not be judged against the rule "${rule}" because its settings are not known.`),
+        targets: [{ name: place, icon: cur.icon, sub: type && !place.includes(type) ? opsTx(type, opsEnOf(type)) : "" }],
+        facts: [
+          outcome === "violated" ? [opsTx("문제", "What is wrong"), reason, opsTx("점검 결과에 이유가 없습니다", "The check recorded no reason")] : null,
           severity ? [opsTx("심각도", "Severity"), opsPair(severity)] : null,
-          cur.ver && cur.ver !== "미수집" ? ["기준 버전", cur.ver] : null,
-          ["확인 시각", opsWhen(cur.timeMs, cur.time)],
-        ].filter(Boolean)),
-        opsNextSection(steps, outcome === "violated" ? auditLink : null),
-        cur.valuesCollected === false ? null : domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.before, "yaml", opsTx("기준 설정", "Expected setting"), { prose: true })),
-        cur.valuesCollected === false ? null : domEl("div", { className: "insp-card" }, createOpsCodeBlock(cur.after, "yaml", opsTx("현재 상태", "Current state"), { prose: true })),
-        opsToolRow(...tools),
-        mkTechDetails([
-          cur.rawRuleRef ? ["규칙 ID", cur.rawRuleRef] : null,
-          cur.rawResourceRef ? ["대상 리소스 ID", cur.rawResourceRef] : null,
-        ].filter(Boolean)),
-      ];
+          outcome === "violated" ? [opsTx("설정 값", "Setting value"), "", opsTx("값은 수집하지 않고 판정만 남깁니다", "Only the result is kept, not the value")] : null,
+          checked,
+          version,
+        ].filter(Boolean),
+        next: outcome === "compliant" ? null : {
+          steps: outcome === "violated" ? fixSteps(cur.rawReasonCode) : [collect],
+          links: outcome === "violated" ? [{ label: opsTx("관련 장애 찾기", "Find related incidents"), href: buildPanelItemUrl("incidents", cur.resourceLeaf || cur.id) }] : [],
+        },
+        refs: [[opsTx("규칙 ID", "Rule ID"), cur.rawRuleRef], [opsTx("대상 리소스 ID", "Target resource ID"), cur.rawResourceRef]],
+      };
     }
 
     /**
@@ -466,7 +493,7 @@
       }
       const runtime = /restart|anomaly|spike/.test(sig);
       const nameKo = hRes(signal || "이상 감지 신호");
-      const name = opsTx(nameKo, opsEnOf(nameKo));
+      const name = OPS_RULE_TEXT[signal] ? opsRuleText(signal) : opsTx(nameKo, opsEnOf(nameKo));
       return base({
         tier: "predictive",
         tierLabel: runtime ? ["점검 · 런타임 이상", "Check · Runtime"] : ["점검 · 사전 신호", "Check · Early signal"],
@@ -518,10 +545,9 @@
       return opsTx(`${Math.round(n / 86400)}일 전`, `${Math.round(n / 86400)} d ago`);
     }
 
-    /** Body of the detection-readiness inspector: one collector, or one group of recorded events. */
-    function opsDetectionBody(cur) {
+    /** What the drawer says about one collector, or one group of recorded events. */
+    function opsDetectionView(cur) {
       const r = cur.raw || {};
-      const id = cur.rawId || cur.type;
       const name = opsTx(cur.name || cur.type, opsEnOf(cur.name || cur.type));
       const collector = opsTx(`${name.replace(/\s*수집기$/, "")} 수집기`, `${name.replace(/\s+collector$/i, "")} collector`);
       const reasons = (r.reason_codes || []).map((code) => opsTx(opsReasonKo(code) || hRes(code), OPS_REASON_TEXT[code]?.[1] || opsEnOf(hRes(code))));
@@ -552,42 +578,38 @@
         const coverage = String(r.coverage || "").toLowerCase();
         const late = freshness === "stale" || freshness === "expired";
         const partial = coverage.startsWith("partial");
-        const healthy = cur.stateTone === "live" && !late;
+        const healthy = !late && (cur.stateTone === "live" || (partial && cur.stateLabel === "정상"));
         summary = [
           !healthy
-            ? opsTx(`${collector}에 문제가 있습니다 (${cur.stateLabel}).`, `The ${collector} has a problem (${opsEnOf(cur.stateLabel)}).`)
+            ? opsTx(`${collector}에 문제가 있습니다 (${cur.stateLabel}).`, `The ${collector} has a problem (${detWord(cur.stateLabel).toLowerCase()}).`)
             : partial
             ? opsTx(`${collector}는 정상으로 동작하지만, 대상의 일부만 관측합니다.`, `The ${collector} works, but it observes only part of its targets.`)
             : opsTx(`${collector}가 정상으로 동작하며 최신 상태입니다.`, `The ${collector} works and is up to date.`),
           !healthy || partial ? opsTx("관측하지 못한 부분에서 생긴 문제는 탐지되지 않습니다.", "A problem in the part that is not observed is not detected.") : "",
         ];
         rows = [
-          [opsTx("관측 범위", "Coverage"), { ready: opsTx("전체 관측", "Full"), complete: opsTx("전체 관측", "Full") }[coverage] || opsTx(cur.coverageLabel, opsEnOf(cur.coverageLabel))],
+          [opsTx("관측 범위", "Coverage"), { ready: opsTx("전체 관측", "Full"), complete: opsTx("전체 관측", "Full") }[coverage] || detWord(cur.coverageLabel)],
           [opsTx("최근 갱신", "Last update"), r.updated_at ? opsWhen(Date.parse(r.updated_at) || 0, r.updated_at) : opsTx("기록 없음", "No record")],
           r.updated_at && Number.isFinite(r.age_seconds) ? [opsTx("화면을 열었을 때", "When this page loaded"), opsAgeText(r.age_seconds)] : null,
           typeof r.duration_ms === "number" && r.duration_ms > 0 ? [opsTx("수집에 걸린 시간", "Collection time"), opsFormatDurationMs(r.duration_ms)] : null,
-          [opsTx("담당", "Owner"), r.owner_agent ? hActor(r.owner_agent) : opsTx("기록 없음", "No record")],
+          [opsTx("담당", "Owner"), r.owner_agent ? opsTx(hActor(r.owner_agent), opsEnOf(hActor(r.owner_agent))) : opsTx("기록 없음", "No record")],
           reasons.length ? [opsTx("이유", "Reason"), reasons.join(", ")] : null,
         ];
         if (!healthy) steps = [opsTx("수집 권한과 대상 연결 상태를 확인하세요.", "Check the collection permission and the connection to the target."), opsTx("고친 뒤 최근 갱신 시각이 바뀌는지 확인하세요.", "After the fix, check that the last update time changes.")];
         else if (partial) steps = [opsTx("수집 범위 설정에서 빠진 대상이 있는지 확인하세요.", "Check the collection scope for targets that are left out.")];
       }
-      return [
-        opsDetailHead(cur.icon, name, [mkBadge(cur.stateTone || "neutral", cur.badgeLabel || cur.stateLabel, true), mkCopyLinkBtn("detection-readiness", id)], cur.kind === "group" ? opsTx("수집 기록", "Collected records") : opsTx("데이터 수집기", "Data collector")),
-        opsSummarySection(...summary),
-        mkKvGrid(rows.filter(Boolean)),
-        opsNextSection(steps, steps.length ? opsNavLink(opsTx("수집 범위와 권한 보기", "Open collection scope"), "/settings/scope", true) : null),
-        opsToolRow(
-          opsAskAiButton(
-            steps.length
-              ? opsTx(`데이터 수집기 '${name}'의 상태(${cur.stateLabel}, ${cur.coverageLabel || cur.count})를 설명하고 보완할 방법을 알려 줘.`, `Explain the state of the data source "${name}" (${opsEnOf(cur.stateLabel)}) and how to improve it.`)
-              : opsTx(`데이터 수집기 '${name}'가 어떤 탐지에 쓰이는지 설명해 줘.`, `Explain which detections use the data source "${name}".`),
-            "detection-readiness",
-            id
-          )
-        ),
-        mkTechDetails([[opsTx("원천 ID", "Source ID"), cur.rawId], r.reason_codes?.length ? [opsTx("이유 코드", "Reason codes"), r.reason_codes.join(", ")] : null].filter((x) => x && x[1])),
-      ];
+      return {
+        title: cur.kind === "group" ? opsTx(`${name} 수집 기록`, `Records from ${name}`) : name,
+        badge: { text: detWord(cur.badgeLabel || cur.stateLabel), tone: detNeedsCheck(cur) && cur.stateTone === "live" ? "sre" : cur.stateTone || "neutral" },
+        meta: cur.kind === "group" ? opsTx("수집 기록", "Collected records") : opsTx("데이터 수집기", "Data collector"),
+        summary: summary.filter(Boolean),
+        facts: rows.filter(Boolean),
+        next: steps.length ? { steps, links: [{ label: opsTx("수집 범위와 권한 보기", "Open collection scope and access"), href: "/settings/scope" }] } : null,
+        refs: [[opsTx("원천 ID", "Source ID"), cur.rawId], [opsTx("이유 코드", "Reason codes"), (r.reason_codes || []).join(", ")]].filter((x) => x[1]),
+        ask: steps.length
+          ? opsTx(`데이터 수집기 '${name}'의 상태를 설명하고 보완할 방법을 알려 줘.`, `Explain the state of the data source "${name}" and how to improve it.`)
+          : opsTx(`데이터 수집기 '${name}'가 어떤 탐지에 쓰이는지 설명해 줘.`, `Explain which detections use the data source "${name}".`),
+      };
     }
 
     /** Body of the process inspector. */
@@ -897,76 +919,132 @@
       return String(rawTitle || "").match(/\(([a-z]+(?:_[a-z]+)+(?::[\w-]+)?)\)/)?.[1] || "";
     }
 
-    /** Body of the incident inspector: summary, violation and affected resources, next step, links, IDs. */
-    function opsIncidentBody(cur, { plan, approvalBtn, links, tools }) {
-      const resolved = cur.tone === "live";
+    /** "vm-a", or "vm-a and 2 more" when a problem hit several resources. Every screen names them this way. */
+    function opsNameAndMore(name, count) {
+      if (count <= 1) return name;
+      if (!name) return opsTx(`리소스 ${count.toLocaleString("ko-KR")}개`, `${count.toLocaleString("en-US")} resources`);
+      return opsTx(`${name} 외 ${(count - 1).toLocaleString("ko-KR")}개`, `${name} and ${(count - 1).toLocaleString("en-US")} more`);
+    }
+
+    /** The resource of an incident as { name, type, sub }. name is "" when the record names none. */
+    function opsIncidentTarget(cur) {
+      const raw = String(cur.rawResource || "");
       const count = Number(cur.resourceCount) || 1;
-      const title = opsTx(cur.title, opsEnOf(cur.title));
-      const reasonCode = opsIncidentReason(cur.rawTitle);
-      const isPolicy = /^azure-policy\./i.test(cur.ruleId || "") || /^Azure Policy NonCompliant/i.test(cur.rawTitle || "");
-      const isDefender = /^defender\.assessment\./i.test(cur.ruleId || "") || /^Microsoft Defender for/i.test(cur.rawTitle || "");
-      const isRule = isPolicy || isDefender || cur.isRuleConfirmed || Boolean(reasonCode);
       const listed = String(cur.affectedText || "");
       const names = (listed.match(/\(([^()]*)\)\s*$/)?.[1] ?? listed).split(",").map((s) => s.trim())
         .filter((s) => s && !/^scope-/i.test(s) && !/[가-힣\s]/.test(s));
-      const place = count > 1 ? "" : (names[0] || leafResourceName(String(cur.rawResource || "").replace(/^resource:/i, "")) || "");
-      const wholeSub = count === 1 && !names.length && /^scope-[0-9a-f]+$/i.test(String(cur.rawResource || ""));
-      const known = place && !/^(?:inc-corr-|corr-|scope-)/i.test(place) ? place : "";
-      const type = known && /\/providers\//i.test(cur.rawResource || "") ? hRes(cur.rawResource) : "";
-      const target = count > 1 ? opsTx(`리소스 ${count.toLocaleString("ko-KR")}개`, `${count.toLocaleString("en-US")} resources`) : wholeSub ? opsTx("Azure 구독 전체", "the whole Azure subscription") : known;
+      const whole = /^scope-[0-9a-f]+$/i.test(raw) || /^\/subscriptions\/[^/]+\/?$/i.test(raw);
+      const own = whole ? "" : leafResourceName(raw.replace(/^resource:/i, "")) || "";
+      const first = own && !/^(?:inc-corr-|corr-|scope-)/i.test(own) ? own : names[0] || "";
+      if (count > 1) return { name: opsNameAndMore(first, count), type: "", sub: names.slice(0, 5).join(", ") + (names.length && count > names.slice(0, 5).length ? opsTx(` 외 ${count - names.slice(0, 5).length}개`, ` and ${count - names.slice(0, 5).length} more`) : ""), many: true };
+      if (whole) return { name: opsTx("Azure 구독 전체", "Whole Azure subscription"), type: "microsoft.resources/subscriptions", sub: cur.rawSub ? opsTx(`구독 ${cur.rawSub.slice(0, 8)}`, `Subscription ${cur.rawSub.slice(0, 8)}`) : "", whole: true };
+      const leaf = names[0] || leafResourceName(raw.replace(/^resource:/i, "")) || "";
+      if (!leaf || /^(?:inc-corr-|corr-|scope-)/i.test(leaf)) return { name: "", type: "", sub: "" };
+      const kind = /\/providers\//i.test(raw) || /^resource:/i.test(raw) ? hCleanParens(hRes(raw)) : "";
+      const group = raw.match(/\/resource-?groups?\/([^/]+)/i)?.[1] || "";
+      return {
+        name: leaf,
+        type: raw.match(/\/providers\/([^/]+\/[^/]+)/i)?.[1] || "",
+        sub: [kind && kind !== leaf && !/[/:]/.test(kind) ? opsTx(kind, opsEnOf(kind)) : "", group ? opsTx(`리소스 그룹 ${group}`, `Resource group ${group}`) : ""].filter(Boolean).join(" · "),
+      };
+    }
+
+    const OPS_ACT_STAGE = {
+      privilege_gain: ["권한 얻음", "Gained access"], credential_read: ["키 읽음", "Read a key"], evidence_removal: ["로그 삭제", "Removed logs"],
+      defense_evasion: ["보호 해제", "Removed protection"], data_access: ["데이터 접근", "Read data"],
+    };
+    const OPS_ACT_NAME = [
+      [/roleAssignments\/write$/i, ["역할을 부여함", "Assigned a role"]],
+      [/listCluster(?:Admin|User)Credential\/action$/i, ["AKS 접속 정보를 읽음", "Read the AKS credentials"]],
+      [/storageAccounts\/listKeys\/action$/i, ["스토리지 계정 키를 읽음", "Read the storage account keys"]],
+      [/(?:listKeys|listSecrets|listCredentials|regenerateKey)\/action$/i, ["접속 키를 읽음", "Read access keys"]],
+      [/secrets\/(?:read|getSecret\/action)$/i, ["Key Vault 비밀 값을 읽음", "Read a Key Vault secret"]],
+      [/workspaces\/delete$/i, ["Log Analytics 작업 영역을 지움", "Deleted a Log Analytics workspace"]],
+      [/diagnosticSettings\/delete$/i, ["진단 로그 설정을 지움", "Deleted a diagnostic setting"]],
+      [/\/delete$/i, ["리소스를 지움", "Deleted a resource"]],
+      [/\/write$/i, ["설정을 바꿈", "Changed a setting"]],
+    ];
+    /** What one account did, read from the recorded chain "[actor=…; stage: operation on resource; …]", or null. */
+    function opsIncidentActs(summary) {
+      const text = String(summary || "");
+      const actor = text.match(/^\[actor=([^;\]]+)/)?.[1]?.trim();
+      if (!actor) return null;
+      const list = [...text.matchAll(/([a-z_]+): (Microsoft\.\S+) on (\/subscriptions\/[^;\]]+)/gi)].map(([, stage, operation, resource]) => {
+        const words = OPS_ACT_NAME.find(([form]) => form.test(operation));
+        // A role assignment or a setting sits below the resource that it applies to.
+        const owner = resource.trim().replace(/\/providers\/Microsoft\.(?:Authorization|Insights)\/.*$/i, "");
+        return {
+          stage: opsTx(...(OPS_ACT_STAGE[stage] || [hRes(stage), stage.replace(/_/g, " ")])),
+          name: words ? opsTx(...words[1]) : operation,
+          place: leafResourceName(owner), group: /\/providers\//i.test(owner) ? owner.match(/\/resourceGroups\/([^/]+)/i)?.[1] || "" : "",
+          type: owner.match(/\/providers\/([^/]+\/[^/]+)/i)?.[1] || "", operation, resource: resource.trim(),
+        };
+      });
+      return list.length ? { actor, list } : null;
+    }
+
+    /** An incident in the parts of the detail drawer: summary, target, facts, cause, next step and IDs. */
+    function opsIncidentView(cur, { plan, links }) {
+      const resolved = cur.tone === "live" && !cur.isReclassified;
+      const words = incidentWords(cur.openedTitle || cur.rawTitle);
+      const target = opsIncidentTarget(cur);
+      const code = opsIncidentReason(cur.rawTitle);
+      const isPolicy = /^azure-policy\./i.test(cur.ruleId || "") || /^Azure Policy NonCompliant/i.test(cur.rawTitle || "");
+      const isDefender = /^defender\.assessment\./i.test(cur.ruleId || "") || /^Microsoft Defender for/i.test(cur.rawTitle || "");
+      const isRule = !words && (isPolicy || isDefender || cur.isRuleConfirmed || Boolean(code));
       const ruleName = hRule(cur.ruleId || "") || cur.title;
       const source = isPolicy ? ["Azure Policy 기준", "Azure Policy"] : isDefender ? ["Defender for Cloud 보안 권장 사항", "the Defender for Cloud security recommendation"] : [/기준$/.test(ruleName) ? `'${ruleName}'` : `'${ruleName}' 기준`, `the rule "${opsEnOf(ruleName)}"`];
-      const summary = resolved
-        ? [cur.isReclassified
-            ? opsTx("서비스에 영향을 준 장애가 아니라 규칙 위반이어서 발견 사항으로 재분류했습니다. 위반이 해결된 것은 아닙니다.", "This is a rule violation without service impact, so it is now a finding. The violation itself may still be open.")
-            : opsTx("이 장애는 해결되어 종료되었습니다.", "This incident is resolved and closed."), !isRule && cur.summary && cur.summary !== cur.title ? opsTx(cur.summary, opsEnOf(cur.summary)) : ""]
-        : isRule
-        ? [
-            wholeSub
-              ? opsTx(`Azure 구독이 ${source[0]}을 지키지 않습니다.`, `The Azure subscription does not meet ${source[1]}.`)
-              : target
-              ? opsTx(`${target}${count > 1 ? "가" : " 리소스가"} ${source[0]}을 지키지 않습니다.`, `${count > 1 ? target : `The resource ${target}`} ${count > 1 ? "do" : "does"} not meet ${source[1]}.`)
-              : opsTx(`${source[0]}을 지키지 않는 리소스가 있습니다.`, `A resource does not meet ${source[1]}.`),
-          ]
-        : [opsTx(cur.summary || cur.title, opsEnOf(cur.summary || cur.title))];
-      const fix = opsFixStep(reasonCode);
-      const steps = resolved
-        ? []
+      const what = words ? opsTx(...words.what)
+        : isRule ? (target.whole ? opsTx(`Azure 구독이 ${source[0]}을 지키지 않습니다.`, `The Azure subscription does not meet ${source[1]}.`)
+          : target.name ? opsTx(`${target.name}${target.many ? "가" : " 리소스가"} ${source[0]}을 지키지 않습니다.`, `${target.many ? target.name : `The resource ${target.name}`} ${target.many ? "do" : "does"} not meet ${source[1]}.`)
+          : opsTx(`${source[0]}을 지키지 않는 리소스가 있습니다.`, `A resource does not meet ${source[1]}.`))
+        : opsTx(cur.summary || cur.title, opsEnOf(cur.summary || cur.title));
+      const end = OPS_INCIDENT_ENDINGS[cur.ending] || OPS_INCIDENT_ENDINGS.unknown;
+      const outcome = cur.isReclassified
+        ? opsTx("서비스에 영향을 준 장애가 아니라 규칙 위반이어서 발견 사항으로 재분류했습니다. 위반이 해결된 것은 아닙니다.", "This is a rule violation without service impact, so it is now a finding. The violation itself may still be open.")
+        : resolved ? opsTx(...end.say) : "";
+      const fix = opsFixStep(code);
+      const steps = (resolved
+        ? [opsTx(...end.next)]
         : [
-            isRule && !/^missing_required_tag:/.test(reasonCode) ? opsPair(OPS_CHECK_FIRST) : "",
-            fix || (plan?.inspectOnly
-              ? opsTx("가운데 화면의 조회 명령으로 현재 상태를 확인하세요.", "Run the read-only command in the middle column to check the current state.")
-              : opsTx("가운데 화면의 조치 계획을 검토한 뒤 적용하세요.", "Review the action plan in the middle column, then apply it.")),
-            opsTx("고친 뒤 '상태 재검증'으로 해결되었는지 확인하세요.", `After the fix, use "${opsEnOf("상태 재검증")}" to check that it is resolved.`),
-          ];
+            words ? opsTx(...words.next) : "",
+            isRule && !/^missing_required_tag:/.test(code) ? opsPair(OPS_CHECK_FIRST) : "",
+            words ? "" : fix || (plan?.inspectOnly
+              ? opsTx("'확인 방법'의 명령으로 지금 상태를 확인하세요.", "Run the commands under \"How to check\" to see the present state.")
+              : opsTx("'조치 방법'을 검토한 뒤 적용하세요.", "Review \"How to fix it\", then apply it.")),
+            opsTx("조치한 뒤 다음 자동 수집이 끝나면 '상태 다시 확인'을 누르세요.", "After the next automatic collection, press \"Check the state again\"."),
+          ]).filter(Boolean);
       const cause = cur.causeAnalyzed && cur.hypothesis && cur.hypothesis !== cur.summary ? opsTx(cur.hypothesis, opsEnOf(cur.hypothesis)) : "";
-      const text = (ko) => opsTx(ko, opsEnOf(ko));
-      return [
-        opsDetailHead(cur.rawResource && type ? iconForResourceType(cur.rawResource) : cur.icon, title, [
-          resolved ? null : mkBadge(cur.severity === "치명" ? "sec" : cur.severity === "낮음" ? "neutral" : "sre", cur.severity, true),
-          mkBadge(resolved ? "live" : "neutral", cur.status, true),
-        ]),
-        opsSummarySection(...summary),
-        mkKvGrid([
-          reasonCode ? [opsTx("위반 내용", "What is wrong"), opsReasonText(reasonCode)] : null,
-          [opsTx("영향 대상", "Affected"), count > 1
-            ? (names.length ? `${target}: ${names.slice(0, 5).join(", ")}${count > Math.min(5, names.length) ? opsTx(` 외 ${(count - Math.min(5, names.length)).toLocaleString("ko-KR")}개`, ` and ${(count - Math.min(5, names.length)).toLocaleString("en-US")} more`) : ""}` : target)
-            : wholeSub ? opsTx("Azure 구독 전체", "Whole Azure subscription") : known ? (type && type !== known ? opsTx(`${known} · ${type}`, `${known} · ${opsEnOf(type)}`) : known) : opsTx("기록되지 않음", "Not recorded"), cur.rawResource || ""],
-          [opsTx("발생 시각", "Opened"), opsWhen(cur.openedMs, cur.time)],
-          cur.origin ? [opsTx("등록 방식", "Registered by"), text(cur.origin)] : null,
-          cur.agents?.length ? [opsTx("담당 에이전트", "Agent in charge"), cur.agents.map(hActor).join(", ")] : null,
-        ].filter(Boolean)),
-        cause ? opsSection(opsTx("원인", "Cause"), opsPara(cause)) : null,
-        opsNextSection(steps, approvalBtn),
-        opsNextSection([], ...links),
-        opsToolRow(...tools),
-        mkTechDetails([
+      const span = (ms) => (typeof incSpan === "function" ? incSpan(ms) : "");
+      return {
+        title: opsTx(cur.title, opsEnOf(cur.title)),
+        badge: { text: cur.status, tone: resolved ? "live" : cur.isReclassified ? "neutral" : cur.sevKey === "critical" ? "critical" : "sre" },
+        meta: cur.id,
+        summary: [resolved ? opsTx(what.replace("알렸습니다.", "알렸던 장애입니다."), what) : what, outcome],
+        targets: target.name ? [target] : [],
+        facts: [
+          [opsTx("심각도", "Severity"), { critical: opsTx("긴급", "Critical"), high: opsTx("높음", "High"), medium: opsTx("보통", "Medium"), low: opsTx("낮음", "Low") }[cur.sevKey] || ""],
+          [opsTx("시작", "Started"), opsWhen(cur.openedMs, cur.time)],
+          resolved
+            ? [opsTx("끝난 시각", "Ended"), cur.closedMs ? opsWhen(cur.closedMs) : "", opsTx("끝난 시각이 남아 있지 않습니다", "No end time was recorded")]
+            : [opsTx("이어진 시간", "Lasting"), cur.openedMs ? span(Date.now() - cur.openedMs) : ""],
+          resolved && cur.closedMs && cur.openedMs ? [opsTx("걸린 시간", "Took"), span(cur.closedMs - cur.openedMs)] : null,
+          code ? [opsTx("위반 내용", "What is wrong"), opsReasonText(code)] : null,
+          [opsTx("찾은 방법", "Found by"), cur.origin === "운영자 수동 등록" ? opsTx("사람이 직접 등록", "Registered by a person") : cur.ruleLabelKo ? opsTx(cur.ruleLabelKo, opsEnOf(cur.ruleLabelKo)) : opsTx("자동 감지", "Automatic detection")],
+          [opsTx("담당자", "Owner"), cur.owner, opsTx("아직 정하지 않았습니다", "nobody is named yet")],
+          cur.agents?.length ? [opsTx("맡은 에이전트", "Agent in charge"), [...new Set(cur.agents.map(hActor))].map((name) => opsTx(name, opsEnOf(name))).join(", ")] : null,
+          cur.exemption ? [opsTx("예외", "Exception"), opsTx(`${cur.exemption.ttl_days || 30}일`, `${cur.exemption.ttl_days || 30} days`)] : null,
+        ].filter(Boolean),
+        sections: cause ? [{ title: opsTx("원인", "Cause"), text: cause }] : [],
+        next: { text: steps[0], steps, links: links || [] },
+        refs: [
           [opsTx("장애 번호", "Incident number"), cur.id],
-          cur.correlationId ? ["상관 ID", cur.correlationId] : null,
-          cur.ruleId ? ["규칙 ID", cur.ruleId] : null,
-          cur.rawResource && cur.rawResource !== cur.correlationId ? ["대상 리소스 ID", cur.rawResource] : null,
-        ].filter(Boolean)),
-      ];
+          [opsTx("추적 번호", "Tracking ID"), cur.correlationId],
+          [opsTx("규칙 번호", "Rule ID"), cur.ruleId],
+          [opsTx("대상 리소스 ID", "Resource ID"), cur.rawResource && cur.rawResource !== cur.correlationId ? maskSubscriptionIds(cur.rawResource) : ""],
+          [opsTx("기록된 제목", "Recorded title"), cur.openedTitle || cur.rawTitle],
+        ],
+      };
     }
 
     /** Title, facts and summary of a live tile: what happened, to which resource, and what to do. */
@@ -978,15 +1056,15 @@
       const sub = t.sub && t.sub !== "-" && t.sub !== "미지정" ? ["구독 범위", hSub(t.sub)] : null;
       if (kind === "incident") {
         const name = String(t.humanTitle || "").replace(/^INC-\d+ · /, "");
-        const step = opsFixStep(opsIncidentReason(raw.title));
-        const wholeSub = /^scope-[0-9a-f]+$/i.test(String(raw.resource || ""));
-        const place = wholeSub ? opsTx("Azure 구독 전체", "Whole Azure subscription") : opsTx(t.targetHuman, opsEnOf(t.targetHuman));
+        const wholeSub = /^(?:scope-[0-9a-f]+|\/subscriptions\/[0-9a-f-]+)$/i.test(String(raw.resource || ""));
+        const scope = wholeSub && t.sub ? ` · ${hSub(t.sub)}` : "";
+        const place = wholeSub ? opsTx(`Azure 구독 전체${scope}`, `Whole Azure subscription${opsEnOf(scope)}`) : opsTx(t.targetHuman, opsEnOf(t.targetHuman));
         const done = t.stage === 5;
+        const lead = liveIncidentLead(raw, done);
         return {
           title: name,
-          facts: [["영향 대상", place], ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null,
-            !done && step ? ["지금 할 일", step] : null],
-          summary: done
+          facts: [["영향 대상", place], ["심각도", raw.severity ? hSev(raw.severity) : opsTx("기록 없음", "Not recorded")], t.eventAt ? ["발생 시각", time[1]] : null],
+          summary: lead ? opsTx(lead[0], lead[1]) : done
             ? opsTx("이 장애는 해결되어 종료되었습니다.", "This incident is resolved and closed.")
             : opsTx("아직 해결되지 않은 장애입니다. 장애 대응 화면에서 원인과 조치를 확인하세요.", "This incident is still open. See its cause and fix on the Incidents screen."),
         };
@@ -1017,33 +1095,53 @@
           const typeEn = opsEnOf(t.targetHuman);
           const gone = kind === "deleted_resource";
           const source = kind === "observer_source";
+          const deployment = /(?:^|\/)deployments$/i.test(String(raw.resource_type || ""));
           const isGuid = /^[0-9a-f]{8}(?:-|…|\.)/i.test(leaf);
           return {
             title: isGuid ? opsTx(t.targetHuman, typeEn) : opsTx(`${leaf} · ${t.targetHuman}`, `${leaf} · ${typeEn}`),
             facts: [[source ? "데이터 원본" : "대상 리소스", isGuid ? opsTx(t.targetHuman, typeEn) : pair ? opsTx(pair[0], pair[1]) : leaf], sub, time],
             summary: gone
-              ? opsTx("이 리소스가 Azure에서 삭제된 것을 확인했습니다. 의도한 삭제인지 확인하세요.", "This resource was deleted from Azure. Check that the deletion was intended.")
+              ? opsTx("이 리소스가 Azure에서 삭제된 것을 확인했습니다.", "This resource was deleted from Azure.")
+              : deployment
+                ? opsTx("Azure 배포 작업의 기록입니다. 배포로 바뀐 리소스는 따로 표시됩니다. 지금 할 일은 없습니다.", "This is the record of an Azure deployment. The resources that it changed are listed on their own. Nothing to do now.")
               : source
                 ? opsTx("이 데이터 원본에서 최신 상태를 가져왔습니다.", "The latest data was collected from this source.")
-                : opsTx("이 리소스의 최신 상태를 Azure에서 가져와 목록에 반영했습니다. 지금 할 일은 없습니다.", "The latest state of this resource was read from Azure and saved to the inventory. Nothing to do now."),
+                : opsTx("이 리소스의 최신 상태를 Azure에서 가져와 목록에 반영했습니다. 문제가 생겼다는 뜻이 아닙니다.", "The latest state of this resource was read from Azure and saved to the inventory. This does not mean that something is wrong."),
           };
         }
       }
-      if (kind === "audit_event" && raw.rule_id && raw.resource_name && /t0_evaluate/.test(raw.action_kind || "")) {
+      if (kind === "audit_event" && raw.rule_id && !liveSignalRule(raw.rule_id) && raw.resource_name && /t0_evaluate/.test(raw.action_kind || "")) {
         const rule = hRule(raw.rule_id);
         const ruleKo = /기준$/.test(rule) ? `'${rule}'` : `'${rule}' 기준`;
+        const cve = opsCveOfRule(raw.rule_id);
         const reason = opsReasonText(raw.reason);
-        const step = opsFixStep(raw.reason);
         return {
           title: opsTx(t.humanTitle, `${raw.resource_name} · ${opsEnOf(rule)}`),
-          facts: [reason ? ["위반 내용", reason] : null, ["대상 리소스", raw.resource_type ? opsTx(`${raw.resource_name} · ${hRes(raw.resource_type)}`, `${raw.resource_name} · ${opsEnOf(hRes(raw.resource_type))}`) : raw.resource_name],
-            raw.severity ? ["심각도", hSev(raw.severity)] : null, time, step ? ["지금 할 일", step] : null],
-          summary: opsTx(`${raw.resource_name} 리소스가 ${ruleKo}을 지키지 않습니다.`, `The resource ${raw.resource_name} does not meet the rule "${opsEnOf(rule)}".`),
+          facts: [reason ? [cve ? "찾은 방법" : "위반 내용", reason] : null, ["대상 리소스", raw.resource_type ? opsTx(`${raw.resource_name} · ${hRes(raw.resource_type)}`, `${raw.resource_name} · ${opsEnOf(hRes(raw.resource_type))}`) : raw.resource_name],
+            raw.severity ? ["심각도", hSev(raw.severity)] : null, time],
+          summary: cve
+            ? opsTx(`${raw.resource_name} 리소스에서 ${cve} 취약점이 발견되었습니다.`, `The vulnerability ${cve} was found on the resource ${raw.resource_name}.`)
+            : opsTx(`${raw.resource_name} 리소스가 ${ruleKo}을 지키지 않습니다.`, `The resource ${raw.resource_name} does not meet the rule "${opsEnOf(rule)}".`),
         };
       }
+      if (kind === "hil_approval") {
+        const watchOnly = String(raw.mode || "").toLowerCase() === "shadow";
+        const act = hAct(raw.action_type || raw.rule_id);
+        return {
+          title: t.humanTitle || t.title,
+          facts: [["대상 리소스", t.targetHuman || t.target], [opsTx("제안한 조치", "Proposed action"), opsTx(act, opsEnOf(act))],
+            raw.severity ? ["심각도", hSev(raw.severity)] : null, sub, time],
+          summary: opsTx("조치하기 전에 사람의 승인을 기다리고 있습니다.", "This action waits for a person's approval.")
+            + (watchOnly ? opsTx(" 관찰 모드라서 승인해도 리소스는 바뀌지 않습니다.", " In observation mode an approval does not change the resource.") : ""),
+        };
+      }
+      const known = liveLeadText(raw.action_kind, raw.rule_id, raw.correlation_id);
+      const lead = known ? opsTx(known[0], known[1]) : "";
+      const incidentRecord = /^incident\./.test(raw.action_kind);
+      const cause = raw.action_kind === "incident.open" && raw.rule_id ? (liveSignalRule(raw.rule_id) ? opsTx(...liveSignalRule(raw.rule_id)) : hRule(raw.rule_id)) : "";
       return {
         title: t.humanTitle || t.title,
-        facts: [["대상 리소스", t.targetHuman || t.target], sub, time],
-        summary: t.reason || "",
+        facts: [cause ? [opsTx("내용", "What was seen"), cause] : lead && t.reason && (incidentRecord || !isAzureRule(raw.rule_id)) && !/^(?:에이전트가 남긴 기록입니다|A record that an agent made)/.test(t.reason) && !/deliberation/.test(raw.action_kind) ? [opsTx("내용", "What was seen"), t.reason] : null, ["대상 리소스", t.targetHuman || t.target], raw.severity ? ["심각도", hSev(raw.severity)] : null, sub, time],
+        summary: lead || t.reason || "",
       };
     }

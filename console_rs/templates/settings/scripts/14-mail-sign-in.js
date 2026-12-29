@@ -145,6 +145,7 @@
         };
         Object.entries(labels).forEach(([id, text]) => { $(id).textContent = text; });
         mm.setBadge($("slMailSignInBadge"), ...badgeMeta());
+        if (current) window.fdaiPeoplePanels.set("mail-sign-in", { badge: badgeMeta(), sender: current.account?.sender || "", transport: current.transport || "", trouble: Boolean(current.request_failed || current.settings_readable === false) });
         renderMethods();
         $("slMailSignInStatus").replaceChildren(...statusView());
         $("slMailSignInSummary").hidden = !usable || !shown;

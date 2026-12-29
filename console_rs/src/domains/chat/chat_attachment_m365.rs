@@ -1,5 +1,5 @@
 //! SRP helper for Microsoft 365 / Purview Unified Audit Log (UAL) attachment summarization &
-//! bilingual grounded Markdown rendering (Zero-Disk, Zero-PII-Retention).
+//! bilingual grounded Markdown rendering (the file is not stored, the result holds no PII).
 #![forbid(unsafe_code)]
 #![deny(clippy::all)]
 
@@ -79,6 +79,7 @@ pub(super) fn summarize_m365_audit_report(
         entra_signals_emitted: signals_emitted,
         entra_max_score_x100: max_score,
         general_summary: None,
+        document: None,
     }
 }
 
@@ -101,7 +102,7 @@ pub(super) fn render_m365_audit_markdown(
             analysis.filename
         ));
         md.push_str(&format!(
-            "- **Privacy boundary**: Ephemeral RAM-only analysis (`raw_file_persisted=false`, zero disk/DB storage, zero raw PII retained)\n- **Dataset**: `{}` rows across `{}` M365 workloads (`{}` format, analyzed in `{} ms`)\n- **Overall verdict**: {} ({} prioritized security signals emitted, max score `{}`)\n\n",
+            "- **Privacy boundary**: The file is not stored. Only the result is kept, encrypted, for two minutes at most, without raw customer identifiers\n- **Dataset**: `{}` rows across `{}` M365 workloads (`{}` format, analyzed in `{} ms`)\n- **Overall verdict**: {} ({} prioritized security signals emitted, max score `{}`)\n\n",
             s.records_evaluated,
             s.distinct_workloads,
             analysis.format.to_ascii_uppercase(),
@@ -140,7 +141,7 @@ pub(super) fn render_m365_audit_markdown(
             analysis.filename
         ));
         md.push_str(&format!(
-            "- **보안·프라이버시 경계**: 요청 메모리 전용 분석 완료 (**디스크·DB·로그 비저장**, 원시 고객 식별자 미보관)\n- **분석 규모**: 총 **{}행** · **{}개 M365 워크로드** (`{}` 포맷 · 소요 **{} ms**)\n- **종합 판정**: {} (우선순위 보안 시그널 **{}건** 도출 · 최고 위험 점수 `{}`)\n\n",
+            "- **보안·프라이버시 경계**: **원본 파일은 저장하지 않습니다.** 분석 결과만 암호화해 최대 2분 보관하며, 원시 고객 식별자는 넣지 않습니다\n- **분석 규모**: 총 **{}행** · **{}개 M365 워크로드** (`{}` 포맷 · 소요 **{} ms**)\n- **종합 판정**: {} (우선순위 보안 시그널 **{}건** 도출 · 최고 위험 점수 `{}`)\n\n",
             s.records_evaluated,
             s.distinct_workloads,
             analysis.format.to_ascii_uppercase(),

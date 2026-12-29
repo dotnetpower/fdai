@@ -1072,7 +1072,6 @@
       "#govScopeSearch",
       "#scopeDraftRg",
       "#govKnowledgeSearch",
-      "#govRuleSearch",
       "#trustEventSearch",
       // Agents
       "#agSearchInput",

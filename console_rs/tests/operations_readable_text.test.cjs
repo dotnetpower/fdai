@@ -17,7 +17,7 @@ const NAMES = [
   "opsRuleTitleKo", "isSecurityBaselineRule", "baselineVersionText", "baselineCompliantText", "baselineAbstainedText", "groupBaselinesByRule",
   "compareBaselineRows", "compareVulnRiskRows", "matchesOpsScope", "opsPresentFilterOptions", "opsPolicyNameFromTitle", "isHashedResourceName",
   "opsPlanForEdition", "opsInspectOnlyTexts", "isHiddenLinkedIncident", "opsUnmetPolicyKo", "opsAgentNotes", "opsPersonReason",
-  "opsStillOpenNote", "opsDecisionRefused",
+  "opsStillOpenNote", "opsDecisionRefused", "OPS_INCIDENT_ENDINGS", "opsStateSetByPerson", "opsIncidentEnding", "opsIncidentPhases", "opsClosedChecklist",
 ];
 const code = [block("fdai-rule-text", shared), ...["fdai-ops-readable-text", "fdai-ops-list-logic", "fdai-ops-incident-plan"].map((n) => block(n))].join("\n");
 const ops = vm.runInNewContext(`(() => {${code}\nreturn { ${NAMES.join(", ")} };})()`);
@@ -101,6 +101,8 @@ test("a catalog rule has its own name, so two tag rules do not look the same", (
   const owner = ops.opsRuleNameKo("rule:object-storage.owner-tag.required");
   assert.ok(cost && owner && cost !== owner);
   assert.equal(ops.opsRuleNameKo("unknown.rule"), "");
+  assert.equal(ops.opsRuleNameKo("defender.cve.cve-2026-124851"), "CVE-2026-124851 취약점");
+  assert.equal(ops.opsRuleTitleKo("Policy violation: defender.cve.cve-2026-124851"), "CVE-2026-124851 취약점");
 });
 
 test("an open incident is in progress, not a circuit breaker state", () => {
@@ -286,8 +288,10 @@ test("a sign says that nothing is confirmed, and every evidence kind has its own
   assert.equal(new Set(titles).size, kinds.length);
 });
 
+const incidentText = new Function(`${fs.readFileSync(path.join(__dirname, "../templates/shared/incident-text.js"), "utf8")}\nreturn { incidentWords, incidentStateWords };`)();
+
 /** Runs the shipped mapping of the incident list; helpers of other fragments return plain text. */
-function mapIncidents(items) {
+function mapIncidents(items, lite = false) {
   const file = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/07-icon-for-resource-type.js"), "utf8");
   const start = file.indexOf("function hydrateIncidentsPanel(d) {");
   const end = file.indexOf("\n    }\n", start) + 6;
@@ -295,23 +299,30 @@ function mapIncidents(items) {
   const out = [];
   const known = {
     INCIDENTS: out, opsLinkedIncident: { item: null, list: null }, selectedIncId: "", incidentListIsPartial: false,
-    isLiteOperationsMode: () => false, replaceArray: (target, next) => target.splice(0, target.length, ...next),
+    isLiteOperationsMode: () => lite, replaceArray: (target, next) => target.splice(0, target.length, ...next),
     parseIncidentSummaryParts: () => ({ summaryKo: "s", ruleLabelKo: "r", affectedText: "a" }),
+    ...ops,
   };
   const scope = new Proxy(known, {
     has: (t, k) => k in t || !(k in globalThis),
     get: (t, k) => (k === Symbol.unscopables ? undefined : k in t ? t[k] : (v) => String(v ?? "")),
     set: (t, k, v) => { t[k] = v; return true; },
   });
+  const cut = (name) => { const at = file.indexOf(`function ${name}(`); return file.slice(at, file.indexOf("\n    }\n", at) + 6); };
+  Object.assign(known, incidentText, { opsTx: (ko) => ko, opsEnOf: (ko) => ko });
+  const screen = fs.readFileSync(path.join(__dirname, "../templates/operations/scripts/03b-incident-screen.js"), "utf8");
+  known.INC_STATES = new Function(`return (${screen.match(/const INC_STATES = (\{[\s\S]*?\n    \});/)[1]})`)();
+  known.shortIncidentTime = new Function(`return (${cut("shortIncidentTime")})`)();
+  known.opsIncidentEvent = new Function("scope", `with (scope) { return (${cut("opsIncidentEvent")}); }`)(scope);
   known.payload = { items };
   new Function("scope", `with (scope) { (${file.slice(start, end)})(payload); }`)(scope);
   return out;
 }
 
-test("a reclassified record is not shown as fixed or verified, and a resolved one is", () => {
+test("a reclassified record is not shown as fixed or verified, and a changed one is", () => {
   const record = (reason) => ({
     correlation_id: "inc-corr-1", state: "closed", severity: "high", title: "t", opened_at: "2026-12-24T00:00:00Z",
-    history: [{ entry: { kind: "incident.transition", reason } }],
+    history: [{ entry: { kind: "incident.transition", reason, title: reason === "verified" ? "Resolved: a change worked" : "" } }],
   });
   const [moved] = mapIncidents([record("reclassified_as_finding")]);
   assert.equal(moved.status, "발견 사항으로 재분류");
@@ -320,5 +331,48 @@ test("a reclassified record is not shown as fixed or verified, and a resolved on
   assert.ok(moved.checklist.some((c) => !c.done));
   const [resolved] = mapIncidents([record("verified")]);
   assert.equal(resolved.status, "해결됨");
-  assert.equal(resolved.phases.at(-1).badge, "검증됨");
+  assert.equal(resolved.phases.at(-1).badge, "조치 효과 확인");
+});
+
+const closedIncident = (last, over = {}) => ({
+  correlation_id: "inc-evi-1", state: "resolved", severity: "high", title: "t", opened_at: "2026-12-28T15:52:17Z",
+  history: [
+    { created_at: "2026-12-28T15:52:17Z", entry: { kind: "incident.open", title: "Azure Resource Health: unplanned outage" } },
+    { created_at: "2026-12-28T15:58:31Z", entry: { kind: "incident.transition", ...last } },
+  ], ...over,
+});
+const stateRecord = (target_status, recorded_at) => ({ action: "triage_status", target_status, recorded_at });
+
+test("a closed incident only names steps that a record proves", () => {
+  const provider = closedIncident({ title: "Resolved: the provider reports recovery", reason: "resolved" });
+  const cases = [
+    [provider, "provider", ["done", "wait", "wait", "done"]],
+    [closedIncident({ title: "Resolved: a change worked", resolved_by: "verified_change" }), "change", ["done", "wait", "done", "done"]],
+    [closedIncident({ title: "Resolved: some.rule", summary: "Compliance verified for rule some.rule" }), "rule", ["done", "wait", "wait", "done"]],
+    [closedIncident({ title: "Configuration baseline drift reconciled" }), "unknown", ["done", "wait", "wait", "wait"]],
+    [closedIncident({ title: "Resolved: some.rule" }, { interventions: [stateRecord("resolved", "2026-12-29T00:00:00Z")] }), "person", ["done", "wait", "wait", "wait"]],
+    // The record of a person before the last event does not decide the end.
+    [{ ...provider, interventions: [stateRecord("resolved", "2026-12-28T15:55:00Z")] }, "provider", ["done", "wait", "wait", "done"]],
+  ];
+  for (const [item, ending, steps] of cases) {
+    const [shown] = mapIncidents([item]);
+    assert.equal(shown.ending, ending);
+    assert.deepEqual(plain(shown.phases.map((p) => p.st)), steps, ending);
+    assert.equal(shown.phases[1].badge, "기록 없음", ending);
+    assert.equal(shown.checklist.every((c) => c.done), ops.OPS_INCIDENT_ENDINGS[ending].verified, ending);
+    assert.doesNotMatch(JSON.stringify([shown.checklist, shown.recommendedAction]), /효과 검증기|기준선 유지/, ending);
+  }
+  const [asked] = mapIncidents([{ ...provider, linked_hil: "ap-1" }]);
+  assert.equal(asked.phases[1].badge, "요청됨", "a linked request is not an approval");
+  const [lite] = mapIncidents([provider], true);
+  assert.deepEqual(plain(lite.phases.map((p) => p.st)), ["done", "wait", "done"]);
+});
+
+test("a state that a person sets claims no approval and names no executor", () => {
+  for (const state of ["responding", "verifying"]) {
+    const item = { ...closedIncident({ title: "x" }), state, interventions: [stateRecord(state, "2026-12-29T00:00:00Z")] };
+    const [shown] = mapIncidents([item]);
+    assert.equal(shown.phases[1].badge, "기록 없음", state);
+    assert.equal(shown.phases[2].who, "운영자", state);
+  }
 });

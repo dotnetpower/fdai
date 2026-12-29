@@ -16,8 +16,9 @@ const block = (name, file) => {
 const NAMES = [
   "ovFindingTitleKo", "ovFindingProblemKo", "ovIncidentStatusKo", "ovCleanRuleText", "ovSameRuleViolations",
   "ovApprovalState", "ovFixCorrelationId", "ovIsViolationPoint", "ovFindingFromPoint",
+  "ovIsEventIncident", "opsAlertEvidence", "opsReadAlert",
 ];
-const code = block("fdai-rule-text", "templates/shared/rule-text.js") + block("ov-finding-text", "templates/overview/scripts/10-finding-drawer.js");
+const code = block("fdai-rule-text", "templates/shared/rule-text.js") + block("fdai-alert-text", "templates/shared/alert-text.js") + block("ov-finding-text", "templates/overview/scripts/10-finding-drawer.js");
 const ov = vm.runInNewContext(`(() => {
   const ovHumanize = { ruleId: (id) => "규칙:" + id };
   const extractRgFromArmPath = () => "";
@@ -28,9 +29,34 @@ const plain = (v) => JSON.parse(JSON.stringify(v));
 
 test("a title says what is wrong and where, for every kind of recorded incident", () => {
   assert.equal(ov.ovFindingTitleKo({ rule_id: "object-storage.https-only.required", affected_resource: "stfdai", affected_count: 1 }).endsWith("미준수 · stfdai"), true);
-  assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.e71308d3-144b-4262-b144-efdc3cc90517", affected_resource: "workers", affected_count: 13 }), "서브넷 NSG 연결 미준수 · 리소스 13개");
+  assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.e71308d3-144b-4262-b144-efdc3cc90517", affected_resource: "workers", affected_count: 13 }), "서브넷 NSG 연결 미준수 · workers 외 12개");
   assert.equal(ov.ovFindingTitleKo({ rule_id: "azure-policy.00000000-0000-0000-0000-000000000000", affected_resource: "vm-a", affected_count: 1 }), "Azure Policy (00000000) 미준수 · vm-a");
   assert.equal(ov.ovFindingTitleKo({ statement: "Microsoft Defender for Key Vault should be enabled", resource_type: "subscription", affected_count: null }), "Key Vault용 Microsoft Defender 보호 플랜 비활성화 · Azure 구독 전체");
+});
+
+test("a Defender rule id without its sentence is never shown as a raw id", () => {
+  assert.equal(ov.ovFindingProblemKo({ rule_id: "defender.assessment.authentication-should-be-enabled-on-azure-container-apps" }), "Container Apps 인증 비활성화");
+  assert.equal(ov.ovFindingProblemKo({ rule_id: "defender.assessment.some-new-check" }), "Some new check");
+});
+
+test("an outage is something that happened, and a setting finding is not", () => {
+  const incident = (rule_id) => ov.ovIsEventIncident({ rule_id, observation_class: "incident" });
+  assert.equal(incident("fdai.alert.resource_health_outage"), true);
+  assert.equal(incident(""), false);
+  assert.equal(ov.ovIsEventIncident({ statement: "Container restart spike", observation_class: "incident" }), true);
+  assert.equal(incident("defender.assessment.some-new-check"), false);
+  assert.equal(ov.ovIsEventIncident({ rule_id: "fdai.alert.resource_health_outage" }), false);
+  assert.ok(ov.opsAlertEvidence("fdai.alert.attack_stage_chain"));
+  assert.equal(ov.opsAlertEvidence("object-storage.https-only.required"), null);
+  assert.equal(ov.opsAlertEvidence("toString"), null);
+});
+
+test("an altered audit entry and the AI account checks have readable titles in both languages", () => {
+  const read = (alert) => plain(ov.opsReadAlert(alert));
+  const altered = read({ title: "Audit entry 143816 was changed after it was written", category: "agent_issue" });
+  assert.deepEqual(altered.title, ["감사 기록 143816번의 무결성 확인 실패", "Audit entry 143816 failed its integrity check"]);
+  assert.match(read({ title: "raw", category: "fdai.mon.al-08" }).title[0], /^승인되지 않은 구독·리전/);
+  assert.match(read({ title: "raw", category: "fdai.mon.al-20" }).title[0], /^승인되지 않은 AI 모델/);
 });
 
 test("an incident without a rule or sentence says so and invents nothing", () => {

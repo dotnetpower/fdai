@@ -307,34 +307,6 @@
     });
   }
 
-  function isMandatorySeverity(severity) {
-    const s = String(severity || "").trim().toLowerCase();
-    return s === "critical" || s === "high" || s === "sev1" || s === "sev2" || s === "p0" || s === "p1" || s === "긴급" || s === "높음";
-  }
-
-  async function toggleRuleActivation(ruleId, enabled, severity, reason, bearerToken) {
-    if (!enabled && isMandatorySeverity(severity)) {
-      return { ok: false, status: 409, data: { error: "mandatory_severity_cannot_be_disabled", rule_id: ruleId, severity } };
-    }
-    return submitAuditedMutation(
-      "/api/v1/governance/rules/" + encodeURIComponent(ruleId) + "/activation",
-      "PATCH",
-      { enabled: !!enabled, severity: String(severity || "medium"), reason: String(reason || "") },
-      bearerToken,
-      "rule-act-" + ruleId + "-" + Date.now()
-    );
-  }
-
-  async function enforceMandatoryRules(bearerToken) {
-    return submitAuditedMutation(
-      "/api/v1/governance/rules/enforce-mandatory",
-      "POST",
-      {},
-      bearerToken,
-      "rule-enforce-mandatory-" + Date.now()
-    );
-  }
-
   function renderAuditIntegrityBadge(container, auditIntegrity) {
     if (!container) return;
     container.replaceChildren();
@@ -1173,11 +1145,39 @@
     "observability.application-insights": "앱 성능 모니터링",
     "observability.data-collection-rule": "데이터 수집 규칙",
     "observability.action-group": "알림 작업 그룹",
+    "microsoft.app/containerapps": "컨테이너 앱",
+    "microsoft.app/jobs": "컨테이너 앱 작업",
+    "microsoft.app/managedenvironments": "컨테이너 앱 환경",
+    "microsoft.cognitiveservices/accounts": "AI 서비스",
+    "microsoft.compute/virtualmachines": "가상 머신 (VM)",
+    "microsoft.containerregistry/registries": "컨테이너 레지스트리 (ACR)",
+    "microsoft.containerservice/managedclusters": "AKS 쿠버네티스 클러스터",
+    "microsoft.dbforpostgresql/flexibleservers": "PostgreSQL 데이터베이스",
+    "microsoft.eventhub/namespaces": "이벤트 허브",
+    "microsoft.keyvault/vaults": "Key Vault (키 보관소)",
+    "microsoft.network/virtualnetworks": "가상 네트워크 (VNet)",
+    "microsoft.storage/storageaccounts": "스토리지 계정",
     "resource": "운영 리소스",
     "azure.resource": "운영 리소스",
   };
 
   const ACTION_KIND_KO = {
+    "agent.event": "로그 신호 수신",
+    "agent.anomaly": "평소와 다르다고 판단",
+    "agent.drift": "변경 감지",
+    "agent.prospective-lineage": "예상 결과를 미리 기록",
+    "agent.action_run.planned": "조치 계획 작성",
+    "agent.rollback": "되돌릴 방법 확인",
+    "agent.action_run.awaiting_approval": "사람에게 승인 요청",
+    "agent.action_run.superseded": "이유가 사라져 조치 취소",
+    "agent.context-index": "사례를 닫고 보관",
+    "agent.handoff-escalation": "사람에게 알림",
+    "agent.agent-health": "에이전트 상태 변화",
+    "agent.state-snapshot": "전체 현황 저장",
+    "agent.resilience-score": "복원력 점수 계산",
+    "agent.chaos-experiment": "장애 시험 제안",
+    "agent.capacity-forecast": "용량 부족 예측",
+    "agent.verdict": "지난 판정 다시 확인",
     "hil.requested": "담당자 승인 요청 생성",
     "hil.approved": "담당자 승인 완료",
     "hil.rejected": "담당자 승인 반려",
@@ -1393,7 +1393,8 @@
     if (key.startsWith("policy.") || key.startsWith("rule.")) return "운영 정책 평가 이벤트";
     if (key.startsWith("inventory.") || key.startsWith("ontology.")) return "리소스 상태 갱신";
     if (key.startsWith("container.")) return "컨테이너 운영 이벤트";
-    if (key.startsWith("action.")) return "운영 조치 처리";
+    if (key.startsWith("action.") || key.startsWith("agent.action_run.")) return "운영 조치 처리";
+    if (key.startsWith("agent.")) return "에이전트 기록";
     return s;
   }
 
@@ -1475,7 +1476,8 @@
     const actionKo = humanizeAction(rawAction);
     const targetKo = humanizeResourceType(rawTarget);
     const modeKo = rawMode ? humanizeMode(rawMode) : "";
-    const title = rawTarget && targetKo !== "관측 대상"
+    // A target without a Korean name is an internal key, so it stays in the reference rows only.
+    const title = rawTarget && targetKo !== "관측 대상" && /[가-힣]/.test(targetKo)
       ? `${targetKo}: ${actionKo}`
       : actionKo;
     const description = `${actorKo}에서 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다.${modeKo ? ` 현재 실행 모드는 ${modeKo}입니다.` : ""}`;
@@ -1523,6 +1525,8 @@
     "ops.apply-patch": "보안 패치 적용",
     "ops.upgrade-version": "고정 버전 업그레이드",
     "ops.isolate-workload": "워크로드 네트워크 격리",
+    "ops.scale-out": "인스턴스 늘리기",
+    "tool.run-chaos-experiment": "장애 시험 실행",
   };
 
   function humanizeRuleId(raw) {

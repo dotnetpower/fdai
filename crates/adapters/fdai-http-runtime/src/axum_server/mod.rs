@@ -3,11 +3,11 @@
 
 use crate::auth::{
     check_loopback_and_origin, AuthError, OperatorAuthenticator, OperatorRole,
-    VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, READER_ROLES,
+    VerifiedOperatorIdentity, APPROVAL_ROLES, CONTRIBUTOR_ROLES, OWNER_ROLES, READER_ROLES,
 };
 use crate::console_routes::{build_console_get_projection, build_runtime_settings_json};
 use crate::state_store::{
-    is_mandatory_rule_severity, RuleActivationUpdate, RuntimeStateStore,
+    RuleActivationUpdate, RuntimeStateStore,
 };
 use axum::body::{to_bytes, Body};
 use axum::extract::{ConnectInfo, Request, State};
@@ -39,7 +39,12 @@ mod part2b_dispatch_axum_routes;
 #[allow(unused_imports)]
 use part2b_dispatch_axum_routes::{dispatch_axum_request_tail, parse_dynamical_causal_edges};
 mod evidence_plan_route;
+mod next_reads_route;
+mod number_reading_route;
+mod patient_model;
 use evidence_plan_route::handle_evidence_plan;
+use next_reads_route::handle_next_reads;
+use number_reading_route::handle_number_reading;
 mod part3_auth_me_payload;
 #[allow(unused_imports)]
 pub use part3_auth_me_payload::{format_utc_rfc3339, format_utc_rfc3339_now};

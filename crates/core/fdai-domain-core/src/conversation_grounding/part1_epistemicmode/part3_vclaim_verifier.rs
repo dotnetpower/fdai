@@ -41,6 +41,30 @@ fn states_certainty(sentence_lower: &str, phrase: &str) -> bool {
     !denied
 }
 
+/// Corrects a GUID that was copied wrongly. A long GUID gets garbled in its later groups. When the
+/// records hold exactly one GUID with the same first eight characters, that one was meant. Every other
+/// unknown GUID stays, so that the check still finds it.
+#[must_use]
+pub fn correct_miscopied_guids(input: &VClaimInput, answer_text: &str) -> String {
+    let is_guid = |word: &str| {
+        let groups: Vec<&str> = word.split('-').collect();
+        groups.iter().map(|g| g.len()).eq([8, 4, 4, 4, 12]) && groups.iter().all(|g| g.chars().all(|c| c.is_ascii_hexdigit()))
+    };
+    let of = |text: &str| -> BTreeSet<String> {
+        text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).filter(|word| is_guid(word)).map(str::to_string).collect()
+    };
+    let known: BTreeSet<String> = input.allowed_identifiers.iter().flat_map(|id| of(&id.to_ascii_lowercase())).collect();
+    let mut text = answer_text.to_string();
+    for wrong in of(answer_text) {
+        let low = wrong.to_ascii_lowercase();
+        let mut meant = known.iter().filter(|id| id[..8] == low[..8]);
+        if let (false, Some(right), None) = (known.contains(&low), meant.next(), meant.next()) {
+            text = text.replace(&wrong, right);
+        }
+    }
+    text
+}
+
 /// Deterministic post-generation V-CLAIM verifier.
 /// Checks 10 zero-hallucination & epistemic invariants (V1..V10) before any model output is exposed.
 #[must_use]

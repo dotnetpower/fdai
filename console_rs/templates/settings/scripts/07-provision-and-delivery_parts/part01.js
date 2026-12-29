@@ -455,20 +455,6 @@
     return map[k] || String(code || "-");
   }
 
-  function humanProbeName(id, probe) {
-    const k = String(id || "").trim();
-    const fact = window.fdaiSettingsFacts.probeText(k, probe);
-    if (fact) return fact[0][0];
-    const map = {
-      "audit.append": "감사 로그 기록 점검",
-      "db.connection": "PostgreSQL 원장 연결 점검",
-      "ontology.ready": "온톨로지 스키마 준비 점검",
-      "policy.bundle": "정책 번들 무결성 점검",
-      "semantic.catalog": "시맨틱 카탈로그 로드 점검",
-    };
-    return map[k] || k || "기동 준비 프로브";
-  }
-
   function setUrlParam(patch, opts) {
     if (window.FdaiUrlState && typeof window.FdaiUrlState.set === "function") {
       window.FdaiUrlState.set(patch, { push: opts?.push !== false });
@@ -491,21 +477,6 @@
   // 1. Settings Provision & Onboarding Panel (settings-provision)
   // =========================================================================
 
-  const PROV_PATHS = {
-    hub: {
-      title: "Hub 서명 이미지 · 7단계 배포 재생 현황",
-      desc: "다이제스트 검증 후 실패 시 임의로 소스 빌드로 우회하지 않습니다.",
-    },
-    source: {
-      title: "로컬 소스 빌드 (--source) · 7단계 배포 재생 현황",
-      desc: "Hub 독립적 1줄 소스 배포 경로입니다. 기본 30일 Trial이며 무결성 서명 키 선택 시 전체 권한으로 동작합니다.",
-    },
-    offline: {
-      title: "서명 오프라인 패키지 · 7단계 배포 재생 현황",
-      desc: "폐쇄망 반입 서명 번들의 체크섬과 공개키 서명을 검증한 뒤 배포합니다.",
-    },
-  };
-
   const CHANNEL_LABEL_KO = {
     git_ops_pull: "GitOps 자동 반영 (Flux · Argo)",
     existing_vnet_runner: "사내 망 기존 배포 서버 사용",
@@ -523,14 +494,8 @@
     Unknown: "상태 미확인",
   };
 
-  let provSection = "provision";
-  let provTab = "stages";
-  let provPath = "hub";
-  let provHasRun = false;
-  let provStageStep = 0;
-  let onbIncompleteOnly = false;
-  let liveProvTabRows = { stages: null, readiness: null, resources: null };
-  let liveOnbItems = null;
+  // The rows on the screen (00e-setup-panels.js); exports and checklists send the same rows.
+  const setup = () => window.fdaiSetupPanels.state();
   let privAksSeq = 0;
 
   function setProvSection(next, opts) {
@@ -543,10 +508,6 @@
       }
       return;
     }
-    provSection = "provision";
-    document.querySelectorAll("[data-prov-section-panel]").forEach((panel) => {
-      panel.hidden = panel.getAttribute("data-prov-section-panel") !== "provision";
-    });
   }
 
   function syncProvisionFromUrl() {
@@ -565,207 +526,6 @@
       return;
     }
     setProvSection("provision", { skipUrlSync: true });
-  }
-
-  // The selected path decides only the image stage; the other rows describe this installation now.
-  function provTabRows() {
-    const rows = liveProvTabRows[provTab];
-    if (!Array.isArray(rows) || provTab !== "stages") return rows;
-    return rows.map((r) => (r.id === "stage-3-signature" ? { ...r, ...window.fdaiSettingsFacts.signatureStage(provPath) } : r));
-  }
-
-  function renderProvisionTab() {
-    const body = document.getElementById("slProvTabBody");
-    const statusBadge = document.getElementById("slProvStageStatus");
-    const progTrack = document.getElementById("slProvProgressTrack");
-    const progFill = document.getElementById("slProvProgressFill");
-    if (!body) return;
-
-    const rows = provTabRows();
-
-    if (!Array.isArray(rows) || rows.length === 0) {
-      body.replaceChildren(
-        mkEmptyBox("수집된 배포 근거 없음 (미측정)", "상위 운영 API 또는 PostgreSQL에서 해당 배포 근거 항목이 아직 수집되지 않았습니다.")
-      );
-      if (statusBadge) {
-        statusBadge.className = "cs-badge tone-neutral";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode("미측정"));
-      }
-      if (provTab === "stages" && progTrack && progFill) {
-        progTrack.setAttribute("aria-valuenow", "0");
-        progFill.style.width = "0%";
-      }
-      return;
-    }
-
-    if (provTab === "stages") {
-      // Without a deployment run there is no progress to show, only what is in place now.
-      const hasRun = provHasRun;
-      const doneCnt = rows.filter((r) => r.tone === "live").length;
-      const pct = hasRun ? Math.round((doneCnt / rows.length) * 100) : 0;
-      if (progTrack) progTrack.setAttribute("aria-valuenow", String(pct));
-      if (progFill) progFill.style.width = `${pct}%`;
-      const sumEl = document.getElementById("slProvProgressSummary");
-      if (sumEl) {
-        sumEl.textContent = hasRun
-          ? `${fmtPercent(pct)} (${fmtNumber(doneCnt)} / ${fmtNumber(rows.length)} 단계)`
-          : `실행 기록 없음 · 현재 확인 ${fmtNumber(doneCnt)} / ${fmtNumber(rows.length)}`;
-      }
-    }
-
-    const frag = document.createDocumentFragment();
-    rows.forEach((r, idx) => {
-      const tone = safeTone(r.tone || "neutral");
-      if (r.detail) {
-        const sym = tone === "live" ? "✓" : tone === "sre" ? "●" : tone === "sec" ? "×" : "○";
-        const row = el("div", "sl-prov-stage-row sl-selectable");
-        row.setAttribute("role", "button");
-        row.setAttribute("tabindex", "0");
-        const rowId = r.id || `${provTab}-${idx + 1}`;
-        row.setAttribute("data-prov-row-id", rowId);
-        row.setAttribute("data-sl-item-id", rowId.startsWith("stage-") ? rowId : `prov:${rowId}`);
-        if (provTab === "stages" && idx === (provStageStep % rows.length)) {
-          row.classList.add("is-focused");
-        }
-        const copy = el("div", "sl-prov-stage-copy");
-        copy.appendChild(el("strong", "", `${sym} ${r.label}`));
-        copy.appendChild(el("span", "wb-item-sub", r.detail));
-        row.appendChild(copy);
-        row.appendChild(mkStatusInline(tone, r.badge || "-"));
-        row.addEventListener("click", () => {
-          provStageStep = idx;
-          renderProvisionTab();
-        });
-        row.addEventListener("keydown", (ev) => {
-          if (ev.key === "Enter" || ev.key === " ") {
-            ev.preventDefault();
-            provStageStep = idx;
-            renderProvisionTab();
-          }
-        });
-        frag.appendChild(row);
-      } else {
-        const kv = mkKv(r.label, mkStatusInline(tone, r.badge || "-"));
-        frag.appendChild(kv);
-      }
-    });
-    body.replaceChildren(frag);
-
-    if (statusBadge) {
-      if (provTab === "stages") {
-        const idx = (provStageStep % rows.length) + 1;
-        statusBadge.className = "cs-badge tone-live";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(`단계 ${idx} / ${rows.length}`));
-      } else if (provTab === "readiness") {
-        statusBadge.className = "cs-badge tone-live";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(`준비 프로브 ${rows.length}건`));
-      } else {
-        statusBadge.className = "cs-badge tone-live";
-        statusBadge.replaceChildren(el("span", "cs-dot"), document.createTextNode(`생성 리소스 ${rows.length}건`));
-      }
-    }
-  }
-
-  function renderOnboardingChecklist() {
-    const box = document.getElementById("slOnbChecklist");
-    const badge = document.getElementById("slOnbStatusBadge");
-    const track = document.getElementById("slOnbProgressTrack");
-    const fill = document.getElementById("slOnbProgressFill");
-    const pctText = document.getElementById("slOnbPercentText");
-    if (!box) return;
-
-    const items = liveOnbItems;
-    if (!Array.isArray(items) || items.length === 0) {
-      const answered = Array.isArray(items);
-      box.replaceChildren(
-        mkEmptyBox("초기 설정 점검 데이터 없음 (미측정)", answered
-          ? "초기 설정 점검 결과를 기록하는 기능이 아직 없습니다. 위의 준비 상태 카드에서 수집 상태를 확인하세요."
-          : "운영 API 응답을 받지 못해 초기 설정 점검 결과를 확인하지 못했습니다.")
-      );
-      const probeModeEl = document.getElementById("slOnbProbeModeDesc");
-      if (probeModeEl && answered) probeModeEl.textContent = "점검 상태: 미측정 (기록 기능 없음)";
-      if (badge) {
-        badge.className = "cs-badge tone-neutral";
-        badge.replaceChildren(el("span", "cs-dot"), document.createTextNode("미측정"));
-      }
-      if (track) track.setAttribute("aria-valuenow", "0");
-      if (fill) fill.style.width = "0%";
-      if (pctText) pctText.textContent = "미측정";
-      return;
-    }
-
-    const doneCount = items.filter((it) => it.done).length;
-    const pct = Math.round((doneCount / items.length) * 100);
-    if (track) track.setAttribute("aria-valuenow", String(pct));
-    if (fill) fill.style.width = `${pct}%`;
-    if (pctText) pctText.textContent = `${fmtPercent(pct)} (${fmtNumber(doneCount)} / ${fmtNumber(items.length)})`;
-    if (badge) {
-      const allDone = doneCount === items.length;
-      badge.className = `cs-badge tone-${allDone ? "live" : "sre"}`;
-      badge.replaceChildren(
-        el("span", "cs-dot"),
-        document.createTextNode(allDone ? `준비 완료 · ${doneCount} / ${items.length}` : `보완 필요 · ${doneCount} / ${items.length} 완료`)
-      );
-    }
-
-    const visibleItems = onbIncompleteOnly ? items.filter((it) => !it.done) : items;
-    if (visibleItems.length === 0) {
-      box.replaceChildren(
-        mkEmptyBox("미완료 초기 설정 항목이 없습니다", "모든 초기 설정 항목이 완료 상태로 표시되어 있습니다.")
-      );
-      return;
-    }
-
-    const frag = document.createDocumentFragment();
-    visibleItems.forEach((it, idx) => {
-      const row = el("div", "sl-onb-item sl-selectable");
-      row.setAttribute("data-sl-item-id", `onb:${it.id || idx + 1}`);
-      row.tabIndex = 0;
-      const left = el("div", "sl-onb-item-main");
-      const toggleBtn = el("button", `sl-onb-check ${it.done ? "is-done" : ""}`, it.done ? "✓" : "○");
-      toggleBtn.type = "button";
-      toggleBtn.setAttribute("aria-pressed", String(Boolean(it.done)));
-      toggleBtn.setAttribute("aria-label", `${it.title} 완료 여부 전환`);
-      toggleBtn.addEventListener("click", () => {
-        it.done = !it.done;
-        renderOnboardingChecklist();
-      });
-      const copy = el("div", "sl-onb-copy");
-      copy.appendChild(el("strong", "", it.title));
-      if (it.detail) {
-        const rawDetail = String(it.detail);
-        const shortDetail = rawDetail.replace(/([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-([0-9a-f]{12})/gi, (_, p1, p5) => `${p1}…${p5.slice(-4)}`);
-        const detailEl = el("span", "wb-item-sub", shortDetail);
-        if (shortDetail !== rawDetail) detailEl.setAttribute("data-ut-tip", rawDetail);
-        copy.appendChild(detailEl);
-      }
-      left.appendChild(toggleBtn);
-      left.appendChild(copy);
-      row.appendChild(left);
-
-      const right = el("div", "toolbar-inline");
-      right.appendChild(mkStatusInline(it.done ? "live" : "sre", it.done ? "완료" : "보완 필요"));
-      if (it.action === "iam") {
-        const a = el("a", "cs-btn cs-btn-sm", "IAM 설정");
-        a.href = "/settings/iam";
-        a.setAttribute("data-action-surface", "navigate");
-        right.appendChild(a);
-      } else if (it.action === "env") {
-        const a = el("a", "cs-btn cs-btn-sm", "환경 보기");
-        a.href = "/settings/environment";
-        a.setAttribute("data-action-surface", "navigate");
-        right.appendChild(a);
-      } else if (it.action === "provision") {
-        const a = el("a", "cs-btn cs-btn-sm", "배포 관리");
-        a.href = "/settings/provision";
-        a.setAttribute("data-action-surface", "navigate");
-        right.appendChild(a);
-      }
-      row.appendChild(right);
-      frag.appendChild(row);
-    });
-    box.replaceChildren(frag);
-    window.fdaiActionAffordance?.enhance?.(box);
   }
 
   async function requestObservers(path, body) {
@@ -1084,520 +844,183 @@
 
   async function hydrateProvisionAndOnboarding(opts) {
     const signal = opts?.signal;
-
-    const [provRes, onbRes] = await Promise.allSettled([
-      fetch("/api/v1/operations/provision", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-      fetch("/api/v1/operations/onboarding", { credentials: "same-origin", signal }).then((r) => (r.ok ? r.json() : Promise.reject(new Error(`HTTP ${r.status}`)))),
-      hydratePrivateAks(signal),
-    ]);
-
-    if (signal && signal.aborted) return;
-
-    // Provision payload hydration
-    if (provRes.status === "fulfilled" && provRes.value && typeof provRes.value === "object") {
-      const rawProv = provRes.value;
-      const d = (rawProv.data && typeof rawProv.data === "object") ? rawProv.data : rawProv;
-      const probes = Array.isArray(d?.startup_readiness?.payload?.results) ? d.startup_readiness.payload.results : [];
-      const passedProbes = probes.filter((p) => p.status === "passed" || p.status === "ok").length;
-      const totalProbes = probes.length;
-      const snaps = Array.isArray(d?.snapshots) ? d.snapshots : [];
-      const pf = Array.isArray(d?.preflight) ? d.preflight : [];
-      const ent = d?.entitlement && typeof d.entitlement === "object" ? d.entitlement : null;
-      const progRun = (d?.latest_progress_run && typeof d.latest_progress_run === "object")
-        ? d.latest_progress_run
-        : (d?.progress_run && typeof d.progress_run === "object" ? d.progress_run : null);
-      const runId = progRun?.id || progRun?.run_id || "";
-      const runLabel = progRun?.name || runId || "미측정";
-      const pfRev = pf[0]?.payload?.revision ?? null;
-      const auditProbe = probes.find((p) => p.probe_id === "audit.chain") || null;
-      const auditLinked = auditProbe?.check === "hash_links" && auditProbe.status === "passed";
-      provHasRun = Boolean(progRun);
-
-      const streamEl = document.getElementById("slProvStreamState");
-      const runIdEl = document.getElementById("slProvRunId");
-      if (streamEl) streamEl.textContent = "실시간 연결됨";
-      if (runIdEl) runIdEl.textContent = runId || "기록 없음";
-
-      const sumBody = document.getElementById("slProvSummaryBody");
-      if (sumBody) {
-        const snapTxt = snaps[0]
-          ? `${fmtNumber(snaps[0].resource_count)}개 리소스 / ${fmtNumber(snaps[0].link_count)}개 관계`
-          : "미측정";
-        const entLabel = ent?.notice && ent.notice !== "none" ? ent.notice : (ent ? "정상 권한" : "미측정");
-        const stageLabel = progRun?.stage ? humanMode(progRun.stage) : (progRun?.state ? humanMode(progRun.state) : "확인 대기");
-        const recordedAt = progRun?.recorded_at || ent?.observed_at || "";
-        const nodes = [
-          mkKv("최근 실행 상태", runId ? `${stageLabel} (${runLabel})` : "실행 기록 없음"),
-          mkKv("사전 점검 리비전", pfRev != null ? `리비전 ${fmtNumber(pfRev)}` : "미측정"),
-          mkKv("활성 스냅샷", snapTxt),
-          mkKv("사용 권한 상태", entLabel),
-        ];
-        if (probes.length > 0) {
-          nodes.push(mkKv("기동 준비 프로브", `${passedProbes} / ${totalProbes} 통과`));
-        }
-        if (recordedAt) {
-          nodes.push(mkKv("마지막 관측 시각", shortWhen(recordedAt)));
-        }
-        sumBody.replaceChildren(...nodes);
+    const read = async (name) => {
+      await window.fdaiSetupPanels.ready;
+      try {
+        const data = await window.FdaiParts.fetchJson(`/api/v1/operations/${name}`, { signal });
+        window.fdaiSetupPanels.set(name, data);
+      } catch (err) {
+        // A background refresh that fails keeps the last answer on the screen.
+        if (signal?.aborted || err?.name === "AbortError" || opts?.fromPulse) return;
+        window.fdaiSetupPanels.fail(name, err, () => read(name));
       }
-
-      liveProvTabRows.readiness = probes.map((p, idx) => {
-        const ok = p.status === "passed" || p.status === "ok";
-        const lat = typeof p.latency_ms === "number" ? `${p.latency_ms.toFixed(1)}ms` : "미측정";
-        return {
-          id: p.probe_id || `probe-${idx + 1}`,
-          label: humanProbeName(p.probe_id, p),
-          tone: ok ? "live" : "sre",
-          badge: `${ok ? "통과" : humanMode(p.status || "점검 필요")} · ${lat}`,
-        };
-      });
-
-      liveProvTabRows.stages = [
-        {
-          id: "stage-1-entitlement",
-          label: "1단계 · 라이선스 · 사용 권한 검증",
-          detail: "구독·권한 프로젝션 및 실행 범위 경계 확인",
-          tone: ent ? "live" : "neutral",
-          badge: ent ? (ent.notice === "none" ? "정상 권한 확인" : (ent.notice || "확인됨")) : "미측정",
-        },
-        {
-          id: "stage-2-preflight",
-          label: "2단계 · 배포 환경 사전 점검",
-          detail: "필수 인프라·네트워크·정책 선행 조건 검증",
-          tone: pf.length ? "live" : "neutral",
-          badge: pf.length ? `리비전 ${pfRev ?? "-"} · ${shortWhen(pf[0]?.updated_at)}` : "기록 대기",
-        },
-        {
-          id: "stage-3-signature",
-          label: "3단계 · Hub 공개키 서명 · 다이제스트 검증",
-          detail: "hub.msfdai.com 서명 이미지 검증 · 실패 시 소스 빌드 임의 우회 금지",
-          tone: "neutral",
-          badge: "배포 실행 시 검증",
-        },
-        {
-          id: "stage-4-db-migration",
-          label: "4단계 · PostgreSQL 원장 스키마 · 기동 프로브",
-          detail: "데이터베이스 스키마·운영 이력·시맨틱 카탈로그 기동 준비 확인",
-          tone: totalProbes > 0 && passedProbes === totalProbes ? "live" : (totalProbes > 0 ? "sre" : "neutral"),
-          badge: totalProbes > 0 ? `프로브 ${passedProbes} / ${totalProbes} 통과` : "미측정",
-        },
-        {
-          id: "stage-5-inventory",
-          label: "5단계 · Azure Resource Graph 인벤토리 스냅샷",
-          detail: snaps[0]
-            ? `활성 스냅샷 기준 ${snaps[0].resource_count ?? "미측정"}개 리소스 · ${snaps[0].link_count ?? "미측정"}개 관계 적재`
-            : "인벤토리 스냅샷 수집 대기",
-          tone: snaps[0] && (snaps[0].status === "active" || snaps[0].status === "superseded") ? "live" : "neutral",
-          badge: snaps[0] ? `${humanMode(snaps[0].status)} · ${snaps[0].resource_count ?? "미측정"}개` : "미수집",
-        },
-        {
-          id: "stage-6-control-plane",
-          label: "6단계 · 제어 평면 · 관측 수집기 연결",
-          detail: "핵심 제어 루프·관측 에이전트 채널 정상 연결 확인",
-          tone: progRun ? "live" : "neutral",
-          badge: progRun ? `${runLabel} 완료` : "실행 기록 대기",
-        },
-        {
-          id: "stage-7-effect-verify",
-          label: "7단계 · 독립 효과 검증 · 운영 이력 봉인",
-          detail: "최근 운영 이력의 해시 연결만 확인합니다. 배포 효과 검증 기록은 아직 없습니다.",
-          tone: auditLinked ? "live" : (auditProbe?.status === "failed" ? "sre" : "neutral"),
-          badge: auditLinked
-            ? `최근 ${fmtNumber(auditProbe.records_checked)}건 해시 연결 확인`
-            : (auditProbe?.status === "failed" ? "운영 이력 점검 실패" : "미측정"),
-        },
-      ];
-
-      liveProvTabRows.resources = snaps.slice(0, 6).map((s, idx) => ({
-        id: s.id || `res-snap-${idx + 1}`,
-        label: `${s.source || "인벤토리 스냅샷"} #${idx + 1}`,
-        tone: s.status === "active" ? "live" : "neutral",
-        badge: `${s.resource_count ?? "미측정"}개 리소스 / ${s.link_count ?? "미측정"}개 관계`,
-      }));
-    } else {
-      liveProvTabRows = { stages: [], readiness: [], resources: [] };
-      const streamEl = document.getElementById("slProvStreamState");
-      if (streamEl) streamEl.textContent = "미연결 · 미측정";
-      const sumBody = document.getElementById("slProvSummaryBody");
-      if (sumBody) {
-        sumBody.replaceChildren(mkEmptyBox("배포 요약 미측정", "상위 운영 API에서 배포 프로젝션을 가져오지 못했습니다."));
-      }
-    }
-    renderProvisionTab();
-
-    // Onboarding payload hydration
-    if (onbRes.status === "fulfilled" && onbRes.value && typeof onbRes.value === "object") {
-      const rawOnb = onbRes.value;
-      const d = (rawOnb.data && typeof rawOnb.data === "object") ? rawOnb.data : rawOnb;
-      const onb = d?.onboarding && typeof d.onboarding === "object" ? d.onboarding : null;
-      if (!onb) {
-        liveOnbItems = [];
-      } else {
-        const missingRes = Array.isArray(onb.missing_resources) ? onb.missing_resources : [];
-        const missingRoles = Array.isArray(onb.missing_role_assignments) ? onb.missing_role_assignments : [];
-        const scopeEntries = Array.isArray(d?.effective_scope?.monitoring?.entries) ? d.effective_scope.monitoring.entries : [];
-        const subLabel = scopeEntries.length > 0
-          ? scopeEntries.map((e) => e.subscription || e.address).filter(Boolean).join(", ")
-          : "미등록";
-        const probes = Array.isArray(d?.startup_readiness?.payload?.results) ? d.startup_readiness.payload.results : [];
-        const passedProbes = probes.filter((p) => p.status === "passed" || p.status === "ok").length;
-        const totalProbes = probes.length;
-
-        const probeDesc = document.getElementById("slOnbProbeModeDesc");
-        if (probeDesc) probeDesc.textContent = `프로브 상태: ${humanMode(onb.probe_mode || "unconfigured")} · PostgreSQL 실측`;
-        const presEl = document.getElementById("slOnbPresentRes");
-        if (presEl) presEl.textContent = onb.present_resource_count != null ? `${onb.present_resource_count}개` : "미측정";
-        const missResEl = document.getElementById("slOnbMissingRes");
-        if (missResEl) {
-          missResEl.textContent = missingRes.length
-            ? `${missingRes.length}개 (${missingRes.join(", ")})`
-            : "0개 (누락 없음)";
-        }
-        const missRoleEl = document.getElementById("slOnbMissingRole");
-        if (missRoleEl) missRoleEl.textContent = `${missingRoles.length}건`;
-
-        const tupleCard = document.getElementById("slOnbMissingTupleCard");
-        if (tupleCard) {
-          if (missingRoles.length > 0) {
-            const first = missingRoles[0];
-            const roleTxt = typeof first === "string" ? first : (first?.role || JSON.stringify(first));
-            tupleCard.replaceChildren(
-              el("div", "insp-title", "누락 RBAC 3-튜플 (주체 · 역할 · 대상)"),
-              mkKv("필요 역할", roleTxt),
-              mkKv("대상 범위", subLabel, true)
-            );
-          } else {
-            tupleCard.replaceChildren(
-              el("div", "insp-title", "RBAC · 유효 범위 검증 완료"),
-              mkKv("확인된 역할", onb.present_role_count != null ? `${onb.present_role_count}개 할당 완료` : "미측정"),
-              mkKv("프로브 상태", humanMode(onb.probe_mode || "configured")),
-              mkKv("대상 범위", subLabel, true)
-            );
-          }
-        }
-
-        liveOnbItems = [
-          {
-            id: "onb-db-1",
-            done: Boolean(onb.ready && !onb.blocked),
-            title: "초기 설정 전체 상태",
-            detail: onb.ready ? "초기 설정을 마쳤습니다. 막고 있는 항목이 없습니다." : (onb.error ? `막고 있는 이유: ${onb.error}` : "아직 끝나지 않은 항목이 있습니다."),
-            action: null,
-          },
-          {
-            id: "onb-db-2",
-            done: missingRes.length === 0,
-            title: `필수 Azure 리소스 연결 (${onb.present_resource_count ?? "미측정"}개 확인 · 누락 ${missingRes.length}개)`,
-            detail: missingRes.length ? `누락 리소스: ${missingRes.join(", ")}` : "필요한 Azure 리소스를 모두 확인했습니다.",
-            action: missingRes.length ? "provision" : null,
-          },
-          {
-            id: "onb-db-3",
-            done: missingRoles.length === 0,
-            title: `Azure RBAC 역할 할당 (${onb.present_role_count ?? "미측정"}개 확인 · 누락 ${missingRoles.length}건)`,
-            detail: missingRoles.length ? `빠진 역할: ${missingRoles.join(", ")}` : "필요한 Azure 역할이 모두 할당되어 있습니다.",
-            action: missingRoles.length ? "iam" : null,
-          },
-          {
-            id: "onb-db-4",
-            done: scopeEntries.length > 0,
-            title: `관제할 Azure 범위 등록 (구독 ${scopeEntries.length}개)`,
-            detail: scopeEntries.length > 0 ? `관측 범위: ${subLabel}` : "등록된 관측 구독 범위가 없습니다.",
-            action: "env",
-          },
-          {
-            id: "onb-db-5",
-            done: totalProbes > 0 && passedProbes === totalProbes,
-            title: `서비스 시작 점검 (${totalProbes > 0 ? `${passedProbes} / ${totalProbes} 통과` : "미측정"})`,
-            detail: totalProbes > 0 ? "데이터베이스와 핵심 서비스가 제대로 시작했는지 확인합니다." : "점검 결과가 아직 없습니다.",
-            action: "env",
-          },
-        ];
-      }
-    } else {
-      liveOnbItems = null;
-      const probeDesc = document.getElementById("slOnbProbeModeDesc");
-      if (probeDesc) probeDesc.textContent = "프로브 상태: 미측정 (상위 API 미연결)";
-      const tupleCard = document.getElementById("slOnbMissingTupleCard");
-      if (tupleCard) {
-        tupleCard.replaceChildren(mkEmptyBox("누락 권한 정보 미측정", "온보딩 프로브 응답을 불러오지 못했습니다."));
-      }
-    }
-    renderOnboardingChecklist();
+    };
+    await Promise.allSettled([read("provision"), read("onboarding"), hydratePrivateAks(signal)]);
   }
 
   // =========================================================================
-  // 2. Settings Integrations - Delivery History & Breakers Tab
+  // 2. Settings Integrations - tabs and the list of sent alerts
   // =========================================================================
 
-  let activeIntTab = "channels";
+  const INT_TABS = ["status", "channels", "mail", "intake", "delivery"];
+  const DELIV_PAGE = 20;
+  const dt = (ko, en) => (window.FdaiParts ? window.FdaiParts.tx(ko, en) : ko);
   let delivChannelFilter = "all";
   let delivSearchQuery = "";
+  let delivShown = DELIV_PAGE;
   let liveDelivRows = null;
-  let liveDelivBreakers = null;
-  let liveDelivMeta = null;
+  let delivFailed = false;
   let lastNotifiedDlqCount = 0;
 
+  const intTabOf = (id) => (/^[\w-]+$/.test(id || "") ? document.getElementById(id)?.closest("[data-int-tab-panel]")?.getAttribute("data-int-tab-panel") || "" : "");
+
   function setIntegrationsTab(next, opts) {
-    const normalized = next === "delivery" ? "delivery" : "channels";
-    activeIntTab = normalized;
+    const tab = INT_TABS.includes(next) ? next : "status";
     document.querySelectorAll("#slIntSubtabs [data-int-tab]").forEach((btn) => {
-      const on = btn.getAttribute("data-int-tab") === normalized;
+      const on = btn.getAttribute("data-int-tab") === tab;
       btn.classList.toggle("is-active", on);
       btn.setAttribute("aria-selected", String(on));
+      btn.tabIndex = on ? 0 : -1;
     });
     document.querySelectorAll("[data-int-tab-panel]").forEach((panel) => {
-      panel.hidden = panel.getAttribute("data-int-tab-panel") !== normalized;
+      panel.hidden = panel.getAttribute("data-int-tab-panel") !== tab;
     });
     if (!opts?.skipUrlSync) {
-      setUrlParam({ tab: normalized === "delivery" ? "delivery" : "" }, { push: opts?.push !== false });
+      landedTab = "";
+      setUrlParam({ tab: tab === "status" ? "" : tab }, { push: opts?.push !== false });
+      // A card named in the address belongs to the tab that was left.
+      const hashTab = intTabOf(location.hash.slice(1));
+      if (hashTab && hashTab !== tab) history.replaceState(history.state, "", location.pathname + location.search);
     }
-    if (normalized === "delivery") {
-      if (liveDelivRows === null) {
-        hydrateDeliveryTab().catch(() => {});
-      } else {
-        renderDeliveryTab();
-      }
-    }
+    if (tab === "delivery" && liveDelivRows) renderDeliveryTab();
+  }
+
+  let integrationsTabRead = false;
+  let landedTab = ""; // the tab a link opened; it stays until another tab is chosen
+
+  // The tab an address asks for: named, or the one that holds the card or the item it points to.
+  function integrationsTabFromUrl(firstLoad) {
+    const params = new URLSearchParams(location.search);
+    const named = (params.get("tab") || "").trim().toLowerCase();
+    if (INT_TABS.includes(named)) return named;
+    // The page drops the card name and the approval answer from the address while it starts.
+    const opened = firstLoad ? performance.getEntriesByType?.("navigation")?.[0]?.name || "" : "";
+    const card = intTabOf(location.hash.slice(1)) || intTabOf(opened.split("#")[1]) || (/[?&]mail_approval=/.test(location.search + opened) ? "mail" : "");
+    if (card) landedTab = card;
+    if (landedTab) return landedTab;
+    if (params.has("slack_oauth")) return "channels";
+    const item = (params.get("item") || "").toLowerCase();
+    if (/^(deliv:|integration:delivery:)/.test(item)) return "delivery";
+    return item.startsWith("integration:webhook:") ? "channels" : "status";
   }
 
   function syncIntegrationsTabFromUrl() {
-    const params = new URLSearchParams(location.search);
-    const t = (params.get("tab") || "").trim().toLowerCase();
-    setIntegrationsTab(t === "delivery" ? "delivery" : "channels", { skipUrlSync: true });
+    setIntegrationsTab(integrationsTabFromUrl(!integrationsTabRead), { skipUrlSync: true });
+    integrationsTabRead = true;
+  }
+
+  function visibleDeliveries() {
+    const q = delivSearchQuery.trim().toLowerCase();
+    return (liveDelivRows || []).filter((r) => {
+      if (delivChannelFilter === "DLQ" ? r.sent : delivChannelFilter !== "all" && r.channel_kind !== delivChannelFilter.toLowerCase()) return false;
+      const rec = r.record;
+      return !q || [r.channel, r.name, r.status, r.reason, rec.delivery_id, rec.conversation_id, rec.last_error_code, rec.error_detail].join(" ").toLowerCase().includes(q);
+    });
+  }
+
+  // The wording follows the display language, so the rows are written again at every draw.
+  function readDelivery(record) {
+    const { channelName, alertName, tookMs, isSent, isFailed } = window.fdaiPeoplePanels.integrations;
+    const text = window.fdaiSettingsFacts.deliveryText(record);
+    const say = (pair) => (Array.isArray(pair) ? dt(pair[0], pair[1]) : "");
+    const kind = String(record.channel_kind || "web").toLowerCase();
+    return {
+      id: record.delivery_id || "deliv", record, channel_kind: kind, channel: channelName(kind), name: alertName(record),
+      sent: isSent(record), tone: text.tone, status: say(text.state),
+      reason: isFailed(record) ? say(text.summary) : "",
+      latency: window.fdaiPeoplePanels.duration(tookMs(record)) || (isSent(record) ? dt("재지 않음", "Not measured") : "-"),
+      created_at: record.created_at || "",
+    };
   }
 
   function renderDeliveryTab() {
     const tbody = document.getElementById("slDelivTableBody");
-    const ratioEl = document.getElementById("slDelivRatioBars");
-    const brkEl = document.getElementById("slDelivBreakersBody");
+    if (!tbody || (!liveDelivRows && !delivFailed)) return;
+    const parts = window.FdaiParts;
+    liveDelivRows = liveDelivRows && liveDelivRows.map((r) => readDelivery(r.record));
+    const all = liveDelivRows || [];
+    const rows = visibleDeliveries();
+
     const summaryEl = document.getElementById("slDelivFilterSummary");
-    const retryDlqBadge = document.getElementById("slDelivRetryDlqBadge");
-    if (!tbody) return;
+    if (summaryEl) summaryEl.textContent = delivFailed ? "" : rows.length === all.length ? dt(`${fmtNumber(all.length)}건`, fmtNumber(all.length)) : dt(`${fmtNumber(all.length)}건 중 ${fmtNumber(rows.length)}건`, `${fmtNumber(rows.length)} of ${fmtNumber(all.length)}`);
 
-    const allRows = liveDelivRows || [];
-    if (retryDlqBadge) {
-      const retryOrDlqCnt = allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq)).length;
-      const measured = Boolean(liveDelivMeta?.measured);
-      retryDlqBadge.className = `cs-badge tone-${!measured ? "neutral" : (retryOrDlqCnt > 0 ? "sre" : "live")}`;
-      retryDlqBadge.replaceChildren(
-        el("span", "cs-dot"),
-        document.createTextNode(measured ? `재시도/DLQ: ${retryOrDlqCnt}건` : "재시도/DLQ: 미측정")
-      );
-    }
-    const channelFiltered = delivChannelFilter === "all"
-      ? allRows
-      : delivChannelFilter === "DLQ"
-        ? allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
-        : allRows.filter((r) => String(r.ch || "").toLowerCase() === delivChannelFilter.toLowerCase());
-    const qLower = delivSearchQuery.trim().toLowerCase();
-    const filtered = qLower
-      ? channelFiltered.filter((r) =>
-          `${r.id || ""} ${r.ch || ""} ${r.ref || ""} ${r.status || ""} ${r.record?.last_error_code || ""}`.toLowerCase().includes(qLower)
-        )
-      : channelFiltered;
+    // An address that names an alert further down the list shows its row too.
+    const asked = (new URLSearchParams(location.search).get("item") || "").toLowerCase();
+    const at = asked.startsWith("deliv:") ? rows.findIndex((r) => `deliv:${r.id}`.toLowerCase() === asked) : -1;
+    if (at >= delivShown) delivShown = Math.ceil((at + 1) / DELIV_PAGE) * DELIV_PAGE;
 
-    if (summaryEl) {
-      summaryEl.textContent = delivChannelFilter === "all"
-        ? `전체 채널 전송 이력 ${filtered.length}건 표시 중 (채널 버튼으로 필터링)`
-        : delivChannelFilter === "DLQ"
-          ? `DLQ(실패·재시도) 빠른 필터 적용 중 (${filtered.length} / ${allRows.length}건)`
-          : `${delivChannelFilter} 채널 필터 적용 중 (${filtered.length} / ${allRows.length}건)`;
-    }
-
-    // Ratio bars
-    if (ratioEl) {
-      if (!allRows.length) {
-        ratioEl.replaceChildren(
-          mkEmptyBox("채널별 전송 비율 없음 (미측정)", "수집된 아웃바운드 알림 전송 기록이 아직 없습니다.")
-        );
-      } else {
-        const groups = new Map();
-        allRows.forEach((r) => {
-          const g = groups.get(r.ch) || { total: 0, ok: 0 };
-          g.total += 1;
-          if (r.tone === "live") g.ok += 1;
-          groups.set(r.ch, g);
-        });
-        const frag = document.createDocumentFragment();
-        groups.forEach((g, ch) => {
-          const pct = g.total > 0 ? Math.round((g.ok / g.total) * 1000) / 10 : 0;
-          const row = el("div", "sl-ratio-row");
-          row.appendChild(el("strong", "", `${ch} 채널`));
-          const track = el("div", "sl-meter-track");
-          const fill = el("div", `sl-meter-fill ${pct < 95 ? "is-sre" : ""}`);
-          fill.style.width = `${pct}%`;
-          track.appendChild(fill);
-          row.appendChild(track);
-          row.appendChild(el("span", "cell-num", `${fmtPercent(pct)} · ${fmtNumber(g.total)}건`));
-          frag.appendChild(row);
-        });
-        ratioEl.replaceChildren(frag);
-      }
-    }
-
-    // Delivery rows table
-    if (!filtered.length) {
-      const trEl = document.createElement("tr");
+    const more = document.getElementById("slDelivMore");
+    more?.replaceChildren();
+    if (!rows.length) {
       const td = document.createElement("td");
-      td.colSpan = 6;
-      td.className = "wb-item-sub";
-      td.textContent = allRows.length === 0
-        ? "수집된 알림 전송 이력이 없습니다 (미측정)."
-        : `${delivChannelFilter} 채널의 전송 이력이 없습니다.`;
-      trEl.appendChild(td);
-      tbody.replaceChildren(trEl);
-    } else {
-      const frag = document.createDocumentFragment();
-      // The detail panel reads the whole record from here; the row shows only part of it.
-      window.fdaiSettingsDeliveryRecords = new Map(filtered.map((r) => [String(r.id), r.record || {
-        channel_kind: r.ch,
-        state: r.tone === "live" ? "delivered" : "retrying",
-        latency_text: r.latency,
-        time_text: r.time,
-      }]));
-      filtered.forEach((r) => {
-        const trEl = document.createElement("tr");
-        trEl.className = "sl-selectable";
-        trEl.setAttribute("data-deliv-id", r.id);
-        trEl.setAttribute("data-sl-item-id", `deliv:${r.id}`);
-        trEl.tabIndex = 0;
-        const tdId = el("td", "cell-mono", r.id);
-        const tdCh = el("td", "", r.ch);
-        const tdRef = el("td", "", r.ref);
-        if (delivSearchQuery.trim()) {
-          safeHighlightNode(tdId, delivSearchQuery);
-          safeHighlightNode(tdCh, delivSearchQuery);
-          safeHighlightNode(tdRef, delivSearchQuery);
-        }
-        trEl.appendChild(tdId);
-        trEl.appendChild(tdCh);
-        trEl.appendChild(tdRef);
-        const stTd = document.createElement("td");
-        stTd.appendChild(mkStatusInline(r.tone, r.status));
-        trEl.appendChild(stTd);
-        trEl.appendChild(el("td", "cell-mono", r.latency));
-        const tdTime = document.createElement("td");
-        tdTime.className = "cell-mono";
-        const timeEl = document.createElement("time");
-        if (r.rawCreatedAt) timeEl.setAttribute("data-fdai-reltime", String(r.rawCreatedAt));
-        timeEl.textContent = r.rawCreatedAt ? shortWhen(r.rawCreatedAt) : (r.time || "-");
-        tdTime.appendChild(timeEl);
-        trEl.appendChild(tdTime);
-        frag.appendChild(trEl);
-      });
-      tbody.replaceChildren(frag);
+      td.colSpan = 5;
+      td.appendChild(delivFailed
+        ? parts.failure(delivFailed, () => hydrateDeliveryTab())
+        : parts.state("empty", all.length
+          ? { title: dt("조건에 맞는 알림이 없습니다", "No alert matches") }
+          : { title: dt("아직 보낸 알림이 없습니다", "No alert was sent yet"), text: dt("채널을 연결하면 보낸 알림과 결과가 여기에 쌓입니다.", "After a channel is connected, every alert and its result is listed here.") }));
+      const row = document.createElement("tr");
+      row.appendChild(td);
+      tbody.replaceChildren(row);
+      return;
     }
-
-    // Breakers & latency metrics
-    if (brkEl) {
-      const breakers = Array.isArray(liveDelivBreakers) ? liveDelivBreakers : [];
-      const nodes = [];
-      if (!breakers.length) {
-        nodes.push(mkEmptyBox("등록된 채널 브레이커 없음 (미측정)", "기록된 서킷 브레이커 상태가 없습니다."));
-      } else {
-        breakers.forEach((b) => {
-          const closed = String(b.mode || "").toLowerCase() === "closed";
-          const chName = b.channel_kind ? String(b.channel_kind).toUpperCase() : "채널";
-          const rawAdapter = String(b.adapter_id || "").replace(/^adapter:/i, "");
-          const adapterLabel = rawAdapter.includes("primary") ? "기본 어댑터" : (rawAdapter || "어댑터");
-          nodes.push(
-            mkKv(
-              `${chName} ${adapterLabel}`,
-              mkBadge(closed ? "live" : "sre", `${humanMode(b.mode)} · ${humanMode(b.reason || "healthy")}`)
-            )
-          );
-        });
-        const latestBrkTs = breakers.map((b) => b.updated_at).filter(Boolean).sort().reverse()[0];
-        if (latestBrkTs) {
-          nodes.push(mkKv("마지막 검증 시각", shortWhen(latestBrkTs), true));
-        }
-      }
-      const meta = liveDelivMeta || {};
-      nodes.push(
-        mkKv("실측 전송 건수", meta.measured ? `${fmtNumber(allRows.length)}건` : "미측정"),
-        mkKv("p95 전송 지연", meta.p95Text || "미측정"),
-        mkKv("중복 전송 위험", meta.measured ? `${fmtNumber(meta.dupRisk ?? 0)}건` : "미측정"),
-        mkKv("전송 실패 보관함(DLQ)", meta.measured ? `${fmtNumber(meta.dlqCount ?? 0)}건` : "미측정")
-      );
-      brkEl.replaceChildren(...nodes);
+    tbody.replaceChildren(...rows.slice(0, delivShown).map((r) => {
+      const tr = document.createElement("tr");
+      tr.className = "sl-selectable";
+      tr.setAttribute("data-deliv-id", r.id);
+      tr.setAttribute("data-sl-item-id", `deliv:${r.id}`);
+      tr.tabIndex = 0;
+      const time = document.createElement("time");
+      if (r.created_at) time.setAttribute("data-fdai-reltime", String(r.created_at));
+      time.textContent = r.created_at ? shortWhen(r.created_at) : "-";
+      const channel = el("td", "", r.channel);
+      const name = el("strong", "", r.name);
+      const reason = r.reason ? el("small", "", r.reason) : null;
+      [channel, name, reason].forEach((node) => node && delivSearchQuery.trim() && safeHighlightNode(node, delivSearchQuery));
+      const twoLine = el("div", "sl-two-line");
+      twoLine.append(...[name, reason].filter(Boolean));
+      const cell = (cls, ...kids) => { const td = document.createElement("td"); td.className = cls; td.append(...kids.filter(Boolean)); return td; };
+      tr.append(cell("sl-nowrap", time), channel, cell("", twoLine), cell("", parts.badge(r.status, r.tone)), cell("cell-num sl-nowrap", r.latency));
+      return tr;
+    }));
+    if (rows.length > delivShown && more) {
+      const next = fmtNumber(Math.min(DELIV_PAGE, rows.length - delivShown));
+      const button = el("button", "fp-more", dt(`${next}건 더 보기`, `Show ${next} more`));
+      button.type = "button";
+      button.addEventListener("click", () => { delivShown += DELIV_PAGE; renderDeliveryTab(); });
+      more.append(button);
     }
   }
 
   async function hydrateDeliveryTab(opts) {
     try {
-      const res = await fetch("/api/v1/operations/conversation-delivery", {
-        credentials: "same-origin",
-        signal: opts?.signal,
-      });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const rawDeliv = await res.json();
-      const d = (rawDeliv && rawDeliv.data && typeof rawDeliv.data === "object") ? rawDeliv.data : rawDeliv;
+      const raw = await window.FdaiParts.fetchJson("/api/v1/operations/conversation-delivery", { signal: opts?.signal });
+      const d = raw && raw.data && typeof raw.data === "object" ? raw.data : raw;
       const items = Array.isArray(d?.items) ? d.items : [];
       const breakers = Array.isArray(d?.breakers) ? d.breakers : [];
-
-      const durations = [];
-      liveDelivRows = items.map((it) => {
-        const chRaw = String(it.channel_kind || "web");
-        const ch = chRaw.charAt(0).toUpperCase() + chRaw.slice(1).toLowerCase();
-        const ok = it.state === "delivered" || it.state === "sent";
-        let latencyText = "미측정";
-        const measuredMs = typeof it.duration_ms === "number" && Number.isFinite(it.duration_ms) && it.duration_ms >= 0
-          ? it.duration_ms
-          : (typeof it.latency_ms === "number" && Number.isFinite(it.latency_ms) && it.latency_ms >= 0 ? it.latency_ms : null);
-        if (measuredMs !== null) {
-          durations.push(measuredMs);
-          latencyText = measuredMs < 1000 ? `${Math.round(measuredMs)}ms` : `${(measuredMs / 1000).toFixed(2)}초`;
-        } else if (it.created_at && it.terminal_at) {
-          const cMs = Date.parse(String(it.created_at));
-          const tMs = Date.parse(String(it.terminal_at));
-          if (Number.isFinite(cMs) && Number.isFinite(tMs) && tMs >= cMs) {
-            const diff = tMs - cMs;
-            durations.push(diff);
-            latencyText = diff < 1000 ? `${diff}ms` : `${(diff / 1000).toFixed(1)}초`;
-          }
-        } else if (!ok) {
-          latencyText = "전송 중";
-        }
-        const convNum = String(it.conversation_id || "").replace(/^conv-local-/i, "#");
-        return {
-          id: it.delivery_id || "deliv",
-          record: it,
-          ch,
-          ref: `${it.scope_ref || "기본 범위"} · 대화 ${convNum || "-"}`,
-          tone: ok ? "live" : (it.last_error_code ? "sec" : "sre"),
-          status: ok
-            ? `전송 완료 (${it.attempt_count || 1}회)`
-            : (it.last_error_code || it.state === "failed" ? "전달 실패" : humanMode(it.state || "pending")),
-          latency: latencyText,
-          rawCreatedAt: it.created_at || "",
-          time: shortWhen(it.created_at),
-        };
-      });
-
-      let p95Text = "미측정";
-      if (durations.length > 0) {
-        durations.sort((a, b) => a - b);
-        const idx = Math.min(durations.length - 1, Math.floor(durations.length * 0.95));
-        p95Text = `${Math.round(durations[idx])}ms`;
-      }
-      const dlqCount = items.filter((i) => i.last_error_code || i.state === "failed" || i.state === "dlq").length;
-      liveDelivBreakers = breakers;
-      liveDelivMeta = {
-        measured: true,
-        p95Text,
-        dupRisk: items.filter((i) => i.duplicate_risk).length,
-        dlqCount,
-      };
-      if (dlqCount > 0 && lastNotifiedDlqCount !== dlqCount) {
-        lastNotifiedDlqCount = dlqCount;
-        pushSettingsNotification("warn", "알림 전송 DLQ 감지", `실패·DLQ 건수 ${dlqCount}건이 감지되었습니다.`);
+      delivFailed = false;
+      liveDelivRows = items.map((record) => ({ record }));
+      window.fdaiPeoplePanels.set("delivery", { items, breakers });
+      const failedCount = items.filter(window.fdaiPeoplePanels.integrations.isFailed).length;
+      if (failedCount > 0 && lastNotifiedDlqCount !== failedCount) {
+        lastNotifiedDlqCount = failedCount;
+        pushSettingsNotification("warn", dt("전달되지 않은 알림이 있습니다", "Some alerts did not arrive"), dt(`최근 알림 ${fmtNumber(items.length)}건 중 ${fmtNumber(failedCount)}건이 전달되지 않았습니다.`, `${fmtNumber(failedCount)} of the last ${fmtNumber(items.length)} alerts did not arrive.`));
       }
     } catch (err) {
-      if (err && err.name === "AbortError") return;
-      liveDelivRows = [];
-      liveDelivBreakers = [];
-      liveDelivMeta = { measured: false };
+      if (opts?.signal?.aborted || err?.name === "AbortError") return;
+      window.fdaiPeoplePanels.fail("delivery", err, () => hydrateDeliveryTab());
+      // The last list stays when only a later read failed.
+      if (!liveDelivRows) delivFailed = err || {};
     }
     renderDeliveryTab();
   }
@@ -1607,78 +1030,41 @@
   // =========================================================================
 
   function bindEvents() {
-    // Provision section tabs (배포 관리 | 초기 설정 체크리스트)
-    document.querySelectorAll("#slProvSectionTabs [data-prov-section]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        setProvSection(btn.getAttribute("data-prov-section"), { push: true });
-      });
-    });
-
-    // 3 deployment paths radio cards (click + ArrowLeft/ArrowRight keyboard navigation)
-    const provPathBtns = Array.from(document.querySelectorAll("#slProvPathGrid [data-prov-path]"));
-    function selectProvPathBtn(btn, focusBtn) {
-      const key = btn.getAttribute("data-prov-path") || "hub";
-      provPathBtns.forEach((x) => {
-        const on = x === btn;
-        x.classList.toggle("is-selected", on);
-        x.setAttribute("aria-checked", String(on));
-        x.tabIndex = on ? 0 : -1;
-      });
-      if (focusBtn) btn.focus();
-      provPath = PROV_PATHS[key] ? key : "hub";
-      renderProvisionTab();
-      const meta = PROV_PATHS[key];
-      if (meta) {
-        const t = document.getElementById("slProvPathTitle");
-        const d = document.getElementById("slProvPathDesc");
-        if (t) t.textContent = meta.title;
-        if (d) d.textContent = meta.desc;
-      }
-      showToast(`배포 경로 선택: ${meta ? meta.title : key}`);
-    }
-    provPathBtns.forEach((btn, idx) => {
-      btn.tabIndex = btn.classList.contains("is-selected") ? 0 : -1;
-      btn.addEventListener("click", () => selectProvPathBtn(btn, false));
-      btn.addEventListener("keydown", (ev) => {
-        if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
-          ev.preventDefault();
-          selectProvPathBtn(provPathBtns[(idx + 1) % provPathBtns.length], true);
-        } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
-          ev.preventDefault();
-          selectProvPathBtn(provPathBtns[(idx - 1 + provPathBtns.length) % provPathBtns.length], true);
-        }
-      });
-    });
-
-    // Provision evidence subtabs (단계 진행 | 준비 상태 | 생성 리소스)
-    document.querySelectorAll("#slProvEvidenceTabs [data-prov-tab]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        provTab = btn.getAttribute("data-prov-tab") || "stages";
-        document.querySelectorAll("#slProvEvidenceTabs [data-prov-tab]").forEach((x) => {
-          const on = x === btn;
-          x.classList.toggle("is-active", on);
-          x.setAttribute("aria-selected", String(on));
-        });
-        renderProvisionTab();
-      });
-    });
-
     // Private AKS refresh
     document.getElementById("slPrivAksRefreshBtn")?.addEventListener("click", () => {
       hydratePrivateAks().catch(() => {});
     });
 
-    // Integrations subtabs (외부 채널 연동 설정 | 알림 전송 이력 · 브레이커)
-    document.querySelectorAll("#slIntSubtabs [data-int-tab]").forEach((btn) => {
+    // Integrations tabs
+    const intTabs = Array.from(document.querySelectorAll("#slIntSubtabs [data-int-tab]"));
+    intTabs.forEach((btn, i) => {
       btn.addEventListener("click", () => {
         setIntegrationsTab(btn.getAttribute("data-int-tab"), { push: true });
       });
+      btn.addEventListener("keydown", (ev) => {
+        const step = { ArrowRight: 1, ArrowLeft: -1 }[ev.key];
+        if (!step) return;
+        ev.preventDefault();
+        const next = intTabs[(i + step + intTabs.length) % intTabs.length];
+        next.click();
+        next.focus();
+      });
     });
+    // A link to a card shows the tab that holds it.
+    window.addEventListener("hashchange", () => {
+      const id = location.hash.slice(1);
+      const tab = intTabOf(id);
+      if (!tab) return;
+      setIntegrationsTab(tab, { push: false });
+      document.getElementById(id).scrollIntoView({ block: "start" });
+    });
+    ["fdai:locale-change", "fdai:i18n-ready"].forEach((name) => window.addEventListener(name, () => renderDeliveryTab()));
 
     // Delivery channel filter chips
     document.querySelectorAll("#slDelivChannelFilter [data-deliv-ch]").forEach((btn) => {
       btn.addEventListener("click", () => {
         delivChannelFilter = btn.getAttribute("data-deliv-ch") || "all";
+        delivShown = DELIV_PAGE;
         document.querySelectorAll("#slDelivChannelFilter [data-deliv-ch]").forEach((x) => {
           const on = x === btn;
           x.classList.toggle("is-active", on);
@@ -1695,66 +1081,32 @@
 
     // Delivery CSV export (C100-110, safe CSV formula neutralization)
     document.getElementById("slDelivExportCsvBtn")?.addEventListener("click", () => {
-      const allRows = liveDelivRows || [];
-      const filtered = delivChannelFilter === "all"
-        ? allRows
-        : delivChannelFilter === "DLQ"
-          ? allRows.filter((r) => r.tone === "sec" || r.tone === "sre" || Boolean(r.isDlq))
-          : allRows.filter((r) => String(r.ch || "").toLowerCase() === delivChannelFilter.toLowerCase());
-      if (!filtered.length) {
-        showToast("내보낼 알림 전송 이력이 없습니다.");
+      const rows = visibleDeliveries();
+      if (!rows.length) {
+        showToast(dt("내보낼 알림이 없습니다.", "There is no alert to export."));
         return;
       }
       downloadCsvFile(
         `fdai-delivery-history-${delivChannelFilter.toLowerCase()}.csv`,
-        ["전송 ID", "채널", "연계 항목", "상태 · 재시도", "지연", "시각"],
-        filtered.map((r) => [r.id, r.ch, r.ref, r.status, r.latency, r.time])
+        [dt("전송 ID", "Delivery ID"), dt("채널", "Channel"), dt("알림", "Alert"), dt("대화 ID", "Conversation ID"), dt("결과", "Result"), dt("이유", "Reason"), dt("걸린 시간", "Time taken"), dt("보낸 시각", "Sent")],
+        rows.map((r) => [r.id, r.channel, r.name, r.record.conversation_id || "", r.status, r.reason, r.latency, r.created_at])
       );
-      showToast(`알림 전송 이력 ${filtered.length}건을 CSV로 내보냈습니다.`);
+      showToast(dt(`보낸 알림 ${rows.length}건을 CSV로 내보냈습니다.`, `Exported ${rows.length} alerts as CSV.`));
     });
 
     // Environment collector CSV export + one-click block reason copy (C100-105)
     document.getElementById("slCollectorExportCsvBtn")?.addEventListener("click", () => {
-      const rows = Array.from(document.querySelectorAll("#slCollectorList [data-collector-row]"))
-        .filter((r) => !r.hidden);
+      const rows = window.fdaiSetupPanels.visibleCollectors();
       if (!rows.length) {
         showToast("내보낼 수집기 항목이 없습니다.");
         return;
       }
-      const csvRows = rows.map((row) => {
-        const id = row.getAttribute("data-sl-item-id") || "";
-        const status = row.getAttribute("data-collector-status") || "";
-        const title = row.querySelector("strong")?.textContent?.trim() || "";
-        const desc = row.querySelector(".wb-item-sub")?.textContent?.trim() || "";
-        const reason = row.querySelector(".disc-body")?.textContent?.replace(/\s+/g, " ").trim() || "없음";
-        return [id, title, status, desc, reason];
-      });
+      const csvRows = rows.map((r) => [r.raw.id, r.title, r.badge.text, r.raw.about, r.raw.reason]);
       downloadCsvFile(
         "fdai-collectors.csv",
         ["수집기 ID", "이름", "상태", "설명", "차단 사유"],
         csvRows
       );
       showToast(`수집기 ${csvRows.length}건을 CSV로 내보냈습니다.`);
-    });
-
-    document.getElementById("slCollectorList")?.addEventListener("click", async (ev) => {
-      const copyBtn = ev.target?.closest?.("[data-sl-copy-reason]");
-      if (!copyBtn) return;
-      ev.stopPropagation();
-      const discBody = copyBtn.closest(".disc-body");
-      const reasonLines = discBody
-        ? Array.from(discBody.querySelectorAll("div:not(.toolbar-inline)"))
-            .map((d) => (d.textContent || "").trim())
-            .filter(Boolean)
-            .join("\n")
-        : "";
-      if (!reasonLines) return;
-      try {
-        await navigator.clipboard.writeText(reasonLines);
-        showToast("수집기 차단 사유를 클립보드에 복사했습니다.");
-      } catch (_e) {
-        window.__fdaiReportDiag?.("settings", _e);
-        showToast("클립보드 복사에 실패했습니다. 내용을 직접 선택해 복사하세요.");
-      }
     });
 

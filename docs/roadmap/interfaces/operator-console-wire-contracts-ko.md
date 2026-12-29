@@ -1,8 +1,8 @@
 ---
 title: Operator Console - Data and Wire Contracts
 translation_of: operator-console-wire-contracts.md
-translation_source_sha: a2d5a0bc9277720b6f87a081d59ab8a0c6e95c09
-translation_revised: 2026-11-30
+translation_source_sha: 652100704bcd391bcfc78e54e7e6fcc326ae9acb
+translation_revised: 2026-12-29
 ---
 
 # Operator Console - 데이터와 통신 계약
@@ -140,6 +140,21 @@ Console은 Microsoft 클라우드 보안 벤치마크 같은 프레임워크의 
 `reason`이 있습니다. Console은 로그인한 사람을 더해 Core의 `POST /internal/agents/kill-switch`를 호출합니다. Core는 상태를
 저장하고 감사 로그에 남을 이벤트를 게시합니다. 응답은 저장된 상태를 돌려주며, `GET /api/v1/agents/controls`로 다시 확인할 수
 있습니다.
+
+### 13.17 운영 규칙
+
+| 요청 | 응답 |
+|------|------|
+| `GET /api/v1/governance/rules/index` | 켜고 끌 수 있는 모든 규칙, 규칙의 상태, 발견한 내용. `subscription`을 넣으면 한 구독의 결과만 반환 |
+| `GET /api/v1/governance/rules/reference` | FDAI가 평가하지 않는 카탈로그 규칙. 켜고 끌 수 없음 |
+| `PATCH /api/v1/governance/rules/{rule_id}/activation` | 규칙을 켜거나 끔. 본문에는 true나 false인 `enabled`가 있음 |
+| `GET /api/v1/governance/rules/changes` | 규칙을 켜거나 끈 사람과 시각. `rule_id`를 넣으면 한 규칙의 기록만 반환 |
+
+규칙 목록에는 규칙마다 리소스 이름이 최대 `named_per_rule`개 있으며, `violated`가 전체 수입니다. 연결할 규칙이 없는
+Azure Policy나 Defender의 결과는 `findings`에 있습니다.
+
+허용된 역할의 사용자는 심각도와 관계없이 모든 규칙을 끌 수 있습니다. 변경과 기록은 한 트랜잭션으로 저장되므로 기록 없는
+변경은 생길 수 없습니다.
 
 ## 관련 문서
 

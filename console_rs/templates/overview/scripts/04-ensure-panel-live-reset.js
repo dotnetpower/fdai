@@ -182,75 +182,16 @@
         return "";
       }
 
-      function buildScatterEventView(pt, sKey) {
-        const isViolation = ovIsViolationPoint(pt);
-        const finding = isViolation ? ovFindingFromPoint(pt) : null;
-        const ruleKo = pt.rule_id ? (opsRuleNameKo(pt.rule_id) || ovHumanize.ruleId(pt.rule_id)) : "";
-        const remedyKo = pt.action_type ? ovHumanize.remediationAction(pt.action_type) : "";
-        const actionKo = ovHumanize.action(pt.action_kind || "audit.record");
-        const resTypeKo = pt.resource_type ? ovHumanize.resourceType(pt.resource_type) : "";
-        const resName = String(pt.resource_name || "").trim();
-        const actorClean = ovHumanize.actor(pt.actor || "").replace(/\s*\(([^)]+)\)/g, " · $1");
-        const modeKo = ovHumanize.mode(pt.mode || "shadow").replace(/\s*\(([^)]+)\)/g, "");
-        const sevKo = ovHumanize.severity(pt.severity || "info");
-        const apprKo = approvalStatusLabelKo(pt.approval_status);
-        const statusKo = apprKo || (isViolation ? "규칙 위반" : "") || (
-          sKey === "human" ? "승인 요청"
-            : sKey === "sec" ? "위험 관문"
-              : sKey === "sre" ? "이상 주의"
-                : "관측 완료"
-        );
-        const epochVal = typeof pt.recorded_epoch_ms === "number" ? pt.recorded_epoch_ms : pt.recorded_at;
-        const clockKo = ovHumanize.localClock(epochVal);
-        const timeFullKo = ovHumanize.timestamp(epochVal);
-
-        let resDisplay = "대상 리소스 미지정";
-        if (resName && resTypeKo && resName.toLowerCase() !== String(pt.resource_type || "").toLowerCase()) {
-          resDisplay = `${resName} · ${resTypeKo}`;
-        } else if (resName) {
-          resDisplay = resName;
-        } else if (resTypeKo) {
-          resDisplay = resTypeKo;
-        }
-
-        let title = "";
-        if (finding) {
-          title = ovFindingTitleKo(finding);
-        } else if (ruleKo && remedyKo) {
-          title = `${ruleKo}: ${remedyKo} ${statusKo}`;
-        } else if (ruleKo) {
-          title = `${ruleKo}: ${statusKo}`;
-        } else if (remedyKo) {
-          title = `${resTypeKo || resName || "운영 리소스"}: ${remedyKo}`;
-        } else {
-          title = `${resTypeKo || resName || "운영 리소스"}: ${actionKo}`;
-        }
-
-        const causeLine = (isViolation && opsReasonKo(pt.reason)) || ruleKo || pt.reason || actionKo;
-        const actionLine = remedyKo || actionKo;
-        const headerBadge = isViolation ? `${sevKo} · ${statusKo}` : `${statusKo} · ${sevKo}`;
-        const tipHeaderVal = `${headerBadge} · ${clockKo}`;
-        // Concise 1-line summary (structured KV rows come automatically from data-drawer-facts without duplication)
-        const tipBody = `${actorClean} · ${modeKo} 모드에서 기록됨`;
-        const drawerBody = finding ? ovFindingLeadKo(finding) : `${actorClean}가 ${resDisplay} 대상으로 '${causeLine}' 사유에 따라 '${actionLine}' 작업을 '${statusKo}' 상태로 기록했습니다. 현재 실행 모드는 ${modeKo}입니다.`;
-        const tipStr = `${clockKo} · ${headerBadge} · ${title}`;
-
+      /** Texts of one chart point, shared by the hover card and the drawer head. */
+      function buildScatterEventView(pt) {
+        const finding = ovIsViolationPoint(pt) && !ovIsSignalPoint(pt) ? ovFindingFromPoint(pt) : null;
+        const when = typeof pt.recorded_epoch_ms === "number" ? pt.recorded_epoch_ms : pt.recorded_at;
         return {
-          title,
-          headerBadge,
-          tipHeaderVal,
-          tipBody,
-          drawerBody,
-          tipStr,
-          resDisplay,
-          causeLine,
-          actionLine,
-          statusKo,
-          sevKo,
-          actorClean,
-          modeKo,
-          clockKo,
-          timeFullKo,
+          title: finding ? ovFindingTitleKo(finding) : ovPointTitle(pt),
+          headerBadge: finding ? `${ovHumanize.severity(pt.severity || "info")} · 규칙 위반` : ovPointBadge(pt),
+          drawerBody: finding ? ovFindingLeadKo(finding) : ovPointLead(pt),
+          modeKo: ovHumanize.mode(pt.mode || "shadow").replace(/\s*\(([^)]+)\)/g, ""),
+          timeFullKo: ovHumanize.timestamp(when),
         };
       }
 
@@ -267,7 +208,7 @@
         const PAD_BOTTOM = 50;
         const PAD_RIGHT = 10;
         const MAX_ZOOM = 200;
-        const MAX_GL_POINTS = 2048;
+        const MAX_GL_POINTS = 4096;
         const FLOATS_PER_VERT = 11; // x, y, u, v, r, g, b, a, shape, tilt, state
         const FRESH_SETTLE_MS = 1200;
         const SHAPE_MAP = { auto: 0, sre: 1, sec: 2, human: 3 };
@@ -430,7 +371,6 @@
               rgba: pal.kindRgba.live_pulse,
               cssStr: pal.kindStr.live_pulse,
               tiltScale: 0,
-              kindLabel: "실시간 관제 핑 (●)",
             };
           }
 
@@ -442,7 +382,6 @@
               rgba: pal.kindRgba.res_delete,
               cssStr: pal.kindStr.res_delete,
               tiltScale: 0.75,
-              kindLabel: "Azure 리소스 삭제 감지 (▬)",
             };
           }
 
@@ -459,7 +398,6 @@
                 rgba: pal.kindRgba.rg_upsert,
                 cssStr: pal.kindStr.rg_upsert,
                 tiltScale: 1.0,
-                kindLabel: "Azure 리소스 그룹 관측 (❏)",
               };
             }
             if (
@@ -477,7 +415,6 @@
                 rgba: pal.kindRgba.res_compute,
                 cssStr: pal.kindStr.res_compute,
                 tiltScale: 0.85,
-                kindLabel: "컴퓨트 · 컨테이너 관측 (⬡)",
               };
             }
             if (
@@ -495,7 +432,6 @@
                 rgba: pal.kindRgba.res_network,
                 cssStr: pal.kindStr.res_network,
                 tiltScale: 0.85,
-                kindLabel: "네트워크 · 스토리지 관측 (⬡)",
               };
             }
             if (
@@ -512,7 +448,6 @@
                 rgba: pal.kindRgba.res_identity,
                 cssStr: pal.kindStr.res_identity,
                 tiltScale: 0.85,
-                kindLabel: "권한 · 보안 · 거버넌스 관측 (⬡)",
               };
             }
             return {
@@ -521,9 +456,6 @@
               rgba: pal.kindRgba.res_other,
               cssStr: pal.kindStr.res_other,
               tiltScale: 0.85,
-              kindLabel: rtype.startsWith("observability.")
-                ? "관측 · 메트릭 · 로그 갱신 (⬡)"
-                : "Azure 리소스 상태 갱신 (⬡)",
             };
           }
 
@@ -536,7 +468,6 @@
               rgba: isForecast ? pal.kindRgba.sre_forecast : pal.kindRgba.sre_anomaly,
               cssStr: isForecast ? pal.kindStr.sre_forecast : pal.kindStr.sre_anomaly,
               tiltScale: 1.0,
-              kindLabel: isForecast ? "SRE 원인 분석 · 예측 (▲)" : "SRE 이상 감지 (▲)",
             };
           }
 
@@ -549,7 +480,6 @@
               rgba: isBlock ? pal.kindRgba.sec_block : pal.kindRgba.sec_observe,
               cssStr: isBlock ? pal.kindStr.sec_block : pal.kindStr.sec_observe,
               tiltScale: 1.0,
-              kindLabel: isBlock ? "보안 정책 차단 · 위반 (◆)" : "잠재 보안 취약점 (◆)",
             };
           }
 
@@ -562,7 +492,6 @@
               rgba: isExpired ? pal.kindRgba.human_expired : pal.kindRgba.human_pending,
               cssStr: isExpired ? pal.kindStr.human_expired : pal.kindStr.human_pending,
               tiltScale: 1.0,
-              kindLabel: isExpired ? "사람 승인 만료 (■)" : "사람 승인 · 확인 필요 (■)",
             };
           }
 
@@ -573,7 +502,6 @@
             rgba: pal.seriesRgba.auto,
             cssStr: pal.seriesStr.auto,
             tiltScale: 0,
-            kindLabel: "자율 제어 · 자동 처리 (●)",
           };
         }
 
@@ -786,8 +714,8 @@
           const h = st.height;
           const xLeft = PAD_LEFT;
           const xRight = w - PAD_RIGHT;
-          // Narrow the +5m forecast lane while no forecast model is connected.
-          const divFrac = st.forecastPts && st.forecastPts.length ? 0.79 : 0.86;
+          // The +5m lane needs a forecast; without one the measured time takes the whole width.
+          const divFrac = st.forecastPts.length ? 0.79 : 1;
           const xDiv = Math.round(xLeft + (xRight - xLeft) * divFrac);
           const yTop = PAD_TOP;
           const yBot = h - PAD_BOTTOM;
@@ -816,7 +744,8 @@
           const stage = document.getElementById("ovScatterGlStage");
           if (!stage) return false;
           const rect = stage.getBoundingClientRect();
-          const w = Math.max(320, Math.round(rect.width || 820));
+          // A larger minimum than the box squeezes the drawing, and clicks miss the points on a phone.
+          const w = Math.max(160, Math.round(rect.width || 820));
           const h = Math.max(240, Math.round(rect.height || STAGE_H));
           const dpr = Math.min(2, window.devicePixelRatio || 1);
           const changed = w !== st.width || h !== st.height || dpr !== st.dpr;
@@ -1051,24 +980,12 @@
           ctx.textAlign = "right";
           ctx.fillText(rightLbl, g.xDiv - 4, tickY);
 
-          // Future header & honest not-measured state
-          const fMid = (g.xDiv + g.xRight) / 2;
-          ctx.textAlign = "center";
-          ctx.fillStyle = pal.liveTextStr;
-          ctx.font = '600 12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-          ctx.fillText(ovCanvasTr("미래 예측 (+5m)", "Forecast (+5m)"), fMid, g.yTop + 42);
-          if (!st.forecastPts.length) {
-            const midY = (g.yTop + g.yBot) / 2;
-            ctx.fillStyle = pal.textSoftStr;
-            ctx.font = '600 12.5px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-            ctx.fillText(ovCanvasTr("예측 데이터 없음", "No forecast data"), fMid, midY - 6);
-            ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-            ctx.fillText(ovCanvasTr("예측 모델 연결 대기", "Waiting for model"), fMid, midY + 13, g.xRight - g.xDiv - 6);
+          if (st.forecastPts.length) {
+            const fMid = (g.xDiv + g.xRight) / 2;
+            ctx.textAlign = "center";
+            ctx.fillStyle = pal.liveTextStr;
+            ctx.fillText(ovCanvasTr("미래 예측 (+5m)", "Forecast (+5m)"), fMid, g.yTop + 42);
           }
-          ctx.fillStyle = pal.textSoftStr;
-          ctx.font = '12px "Pretendard", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif';
-          ctx.textAlign = "center";
-          ctx.fillText(ovCanvasTr("+5분 (미측정)", "+5m (Not measured)"), fMid, tickY);
 
           ctx.restore();
           st.gridDirty = false;
@@ -1142,7 +1059,6 @@
               shape: vis.shape,
               rgba: vis.rgba,
               cssStr: vis.cssStr,
-              kindLabel: vis.kindLabel,
               tilt,
             });
           }

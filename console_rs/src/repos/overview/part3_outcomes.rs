@@ -212,6 +212,9 @@ pub fn disambiguate_duplicate_outcome_names(items: &mut [Value]) {
     }
 }
 
+/// Resources sent with a rule, so its detail panel can name them. The count beside them is complete.
+const RULE_TARGETS_SENT: usize = 200;
+
 pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value {
     let q_iv = pg_quote_literal(period_interval_sql(period));
 
@@ -265,11 +268,22 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
          count(*) FILTER (WHERE value->>'outcome' = 'violated'), \
          count(*) FILTER (WHERE value->>'outcome' = 'compliant'), \
          count(*) FILTER (WHERE value->>'outcome' = 'abstained'), \
-         COALESCE(max(value->>'resource_ref'), '') \
+         COALESCE(max(value->>'resource_ref'), ''), \
+         COALESCE(to_json((array_agg(value->>'resource_ref' ORDER BY value->>'resource_ref') \
+           FILTER (WHERE value->>'outcome' = 'violated'))[1:{RULE_TARGETS_SENT}])::text, '[]'), \
+         COALESCE(max(value->>'evaluated_at'), '') \
          FROM state_kv, anchor WHERE key LIKE 'baseline-evaluation:outcomes:%' \
          AND updated_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY 1 ORDER BY count(*) FILTER (WHERE value->>'outcome' = 'violated') DESC, count(*) DESC LIMIT 15"
+         GROUP BY 1 ORDER BY count(*) FILTER (WHERE value->>'outcome' = 'violated') DESC, count(*) DESC LIMIT 2000"
     );
+
+    // A rule acts only when its own records say so. One acting rule does not change the others.
+    let acting_rules_sql = format!(
+        "SELECT DISTINCT entry->>'rule_id' FROM audit_log \
+         WHERE mode = 'enforce' AND COALESCE(entry->>'rule_id', '') <> '' \
+         AND created_at >= NOW() - CAST({q_iv} AS interval) LIMIT 2000"
+    );
+    let t0_sql = t0_events_sql(&q_iv);
 
     let cl_rules_sql = format!(
         "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
@@ -308,8 +322,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
          SELECT \
          (SELECT count(*) FROM cost_governance_analytics_run_receipt, anchor WHERE recorded_at >= anchor.ts - CAST({q_iv} AS interval)), \
          (SELECT count(*) FILTER (WHERE status IN ('completed', 'succeeded', 'ok')) FROM cost_governance_analytics_run_receipt, anchor WHERE recorded_at >= anchor.ts - CAST({q_iv} AS interval)), \
-         (SELECT count(*) FROM llm_invocation, anchor WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval)), \
-         (SELECT count(*) FILTER (WHERE COALESCE(prompt_tokens, 0) + COALESCE(completion_tokens, 0) = 0) FROM llm_invocation, anchor WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval))"
+         (SELECT count(*) FROM llm_invocation WHERE occurred_at >= NOW() - CAST({q_iv} AS interval))"
     );
 
     let (
@@ -321,6 +334,8 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
         cov_res,
         code_sec_res,
         cost_rule_res,
+        acting_res,
+        t0_res,
     ) = tokio::join!(
         db.query_single_readonly(&audit_win_sql),
         db.query_single_readonly(&trend_sql),
@@ -330,7 +345,20 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
         db.query_single_readonly(cov_sql),
         db.query_single_readonly(&code_sec_sql),
         db.query_single_readonly(&cost_rule_sql),
+        db.query_single_readonly(&acting_rules_sql),
+        db.query_single_readonly(&t0_sql),
     );
+    let acting_rules: std::collections::HashSet<String> = acting_res
+        .map(|res| {
+            res.rows
+                .iter()
+                .map(|row| normalize_outcome_rule_key(&cell_str(row, 0)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let t0_events = t0_res
+        .ok()
+        .and_then(|res| res.rows.first().and_then(|row| cell_i64(row, 0)));
 
     let (Ok(a), Ok(cov)) = (audit_res, cov_res) else {
         return db.not_measured(
@@ -461,7 +489,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 "name": disp.name,
                 "name_en": disp.name_en,
                 "domain": disp.domain,
-                "auth": if enforce_cnt > 0 { "approval" } else { "observe" },
+                "auth": if acting_rules.contains(&norm_key) { "approval" } else { "observe" },
                 "resource": disp.resource_type,
                 "sample_resource": sample_res.strip_prefix("resource:").unwrap_or(&sample_res),
                 "evaluated": evaluated,
@@ -470,6 +498,8 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                 "compliant": comp,
                 "abstained": abst,
                 "suppress_pct": suppress_pct,
+                "violated_resources": serde_json::from_str::<Value>(&cell_str(row, 6)).unwrap_or(Value::Null),
+                "evaluated_at": cell_str(row, 7),
                 "href": format!("/governance/rules?item={}", encode_item_param(&rule_ref))
             }));
         }
@@ -626,7 +656,6 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
             let cost_runs = cell_i64(row, 0).unwrap_or(0);
             let cost_ok = cell_i64(row, 1).unwrap_or(0);
             let llm_calls = cell_i64(row, 2).unwrap_or(0);
-            let llm_zero_tok = cell_i64(row, 3).unwrap_or(0);
             if cost_runs > 0 {
                 let abst = (cost_runs - cost_ok).max(0);
                 rule_outcomes.push(json!({
@@ -645,10 +674,10 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                     "href": "/overview/cost-governance"
                 }));
             }
-            if llm_calls > 0 || event_count > 0 {
-                let t0_avoided = (event_count - llm_calls).max(0);
-                let eval_n = event_count.max(llm_calls);
-                let sup_pct = pct_rounded(t0_avoided + llm_zero_tok, eval_n).unwrap_or(0.0);
+            // Without the rule count the row is left out instead of being shown as zero.
+            if let Some(settled) = t0_events.filter(|n| *n > 0 || llm_calls > 0) {
+                let eval_n = settled + llm_calls;
+                let sup_pct = pct_rounded(settled, eval_n).unwrap_or(0.0);
                 rule_outcomes.push(json!({
                     "id": "llm-cost:t0-deterministic-bypass",
                     "name": "규칙 기반 즉시 처리 (AI 호출 절감)",
@@ -658,7 +687,7 @@ pub async fn fetch_outcomes(db: &DbHandle, period: &str, metric: &str) -> Value 
                     "evaluated": eval_n,
                     "detected": 0,
                     "violated": 0,
-                    "compliant": t0_avoided,
+                    "compliant": settled,
                     "abstained": llm_calls,
                     "auto_resolved": Value::Null,
                     "suppress_pct": sup_pct,
@@ -1608,68 +1637,76 @@ pub async fn fetch_cost_governance(db: &DbHandle, surface: &str, budget: &str) -
     })
 }
 
+/// Costs of single calls are far below a cent, so four decimals would turn them into zero.
+fn cost_rounded(value: f64) -> f64 {
+    (value * 1e8).round() / 1e8
+}
+
+/// Number of events that rules settled without a model call. One event leaves several records
+/// (evaluation, measurement, result), so events are counted, not records.
+fn t0_events_sql(quoted_interval: &str) -> String {
+    format!(
+        "SELECT count(DISTINCT correlation_id) FROM audit_log \
+         WHERE LOWER(COALESCE(entry->>'tier', '')) = 't0' \
+         AND created_at >= NOW() - CAST({quoted_interval} AS interval)"
+    )
+}
+
 pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
     let interval = llm_range_interval_sql(range);
     let q_iv = pg_quote_literal(interval);
     let q_bucket_fmt = pg_quote_literal(if range == "24h" { "HH24:00" } else { "MM/DD" });
 
     let models_sql = format!(
-        "WITH anchor AS (SELECT COALESCE(max(occurred_at), NOW()) AS ts FROM llm_invocation) \
-         SELECT model_key, tier, COALESCE(capability_id, ''), count(*), \
+        "SELECT model_key, tier, COALESCE(capability_id, ''), count(*), \
          COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0), \
-         COALESCE(SUM(cost), 0)::text, COALESCE(max(currency), 'USD') \
-         FROM llm_invocation, anchor \
-         WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY model_key, tier, capability_id ORDER BY count(*) DESC LIMIT 50"
+         SUM(cost)::text, COALESCE(max(currency), 'USD'), count(cost), \
+         to_char(max(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM llm_invocation \
+         WHERE occurred_at >= NOW() - CAST({q_iv} AS interval) \
+         GROUP BY 1, 2, 3 ORDER BY count(*) DESC, 1, 2, 3 LIMIT 500"
     );
 
+    // Hours or days of the reader's calendar. Each one keeps its start time for the label.
+    let bucket_unit = pg_quote_literal(if range == "24h" { "hour" } else { "day" });
     let buckets_sql = format!(
-        "WITH anchor AS ( \
-           SELECT COALESCE(max(occurred_at), NOW()) AS ts, \
-                  COALESCE(max(occurred_at) - min(occurred_at), INTERVAL '0 seconds') AS span \
-           FROM llm_invocation \
-         ) \
-         SELECT CASE \
-           WHEN anchor.span < INTERVAL '1 hour' THEN to_char(occurred_at AT TIME ZONE 'UTC', 'HH24:MI:SS') \
-           ELSE to_char(occurred_at AT TIME ZONE 'UTC', {q_bucket_fmt}) \
-         END AS bkt, \
+        "SELECT to_char(date_trunc({bucket_unit}, occurred_at AT TIME ZONE 'Asia/Seoul'), {q_bucket_fmt}), \
          count(*) FILTER (WHERE UPPER(tier) = 'T1'), \
          count(*) FILTER (WHERE UPPER(tier) = 'T2'), \
          COALESCE(SUM(prompt_tokens + completion_tokens) FILTER (WHERE UPPER(tier) = 'T1'), 0), \
          COALESCE(SUM(prompt_tokens + completion_tokens) FILTER (WHERE UPPER(tier) = 'T2'), 0), \
-         COALESCE(SUM(cost), 0)::text, \
-         to_char(min(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM llm_invocation, anchor \
-         WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY 1 ORDER BY min(occurred_at) DESC LIMIT 24"
+         SUM(cost)::text, \
+         to_char(date_trunc({bucket_unit}, occurred_at AT TIME ZONE 'Asia/Seoul') AT TIME ZONE 'Asia/Seoul' AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         count(*) FILTER (WHERE UPPER(tier) NOT IN ('T1', 'T2')), \
+         COALESCE(SUM(prompt_tokens + completion_tokens) FILTER (WHERE UPPER(tier) NOT IN ('T1', 'T2')), 0), \
+         count(cost) \
+         FROM llm_invocation \
+         WHERE occurred_at >= NOW() - CAST({q_iv} AS interval) \
+         GROUP BY date_trunc({bucket_unit}, occurred_at AT TIME ZONE 'Asia/Seoul') \
+         ORDER BY date_trunc({bucket_unit}, occurred_at AT TIME ZONE 'Asia/Seoul') DESC LIMIT 32"
     );
 
     let scopes_sql = format!(
-        "WITH anchor AS (SELECT COALESCE(max(occurred_at), NOW()) AS ts FROM llm_invocation) \
-         SELECT COALESCE(usage_scope, 'unknown'), count(*), \
-         COALESCE(SUM(prompt_tokens + completion_tokens), 0), COALESCE(SUM(cost), 0)::text \
-         FROM llm_invocation, anchor \
-         WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval) \
-         GROUP BY 1 ORDER BY count(*) DESC LIMIT 10"
+        "SELECT COALESCE(usage_scope, 'unknown'), count(*), \
+         COALESCE(SUM(prompt_tokens + completion_tokens), 0), SUM(cost)::text, count(cost) \
+         FROM llm_invocation \
+         WHERE occurred_at >= NOW() - CAST({q_iv} AS interval) \
+         GROUP BY 1 ORDER BY count(*) DESC LIMIT 50"
     );
 
     let bounds_sql = format!(
-        "WITH anchor AS (SELECT COALESCE(max(occurred_at), NOW()) AS ts FROM llm_invocation) \
-         SELECT \
+        "SELECT \
          to_char(min(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
          to_char(max(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), \
          GREATEST(EXTRACT(EPOCH FROM (max(occurred_at) - min(occurred_at))) / 86400.0, 1.0)::text, \
          to_char(min(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
-         to_char(max(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
-         FROM llm_invocation, anchor \
-         WHERE occurred_at >= anchor.ts - CAST({q_iv} AS interval)"
+         to_char(max(occurred_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
+         to_char((SELECT max(occurred_at) FROM llm_invocation) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
+         FROM llm_invocation \
+         WHERE occurred_at >= NOW() - CAST({q_iv} AS interval)"
     );
 
-    let t0_sql = format!(
-        "WITH anchor AS (SELECT COALESCE(max(created_at), NOW()) AS ts FROM audit_log) \
-         SELECT count(*) FILTER (WHERE LOWER(COALESCE(entry->>'tier', '')) = 't0') \
-         FROM audit_log, anchor WHERE created_at >= anchor.ts - CAST({q_iv} AS interval)"
-    );
+    let t0_sql = t0_events_sql(&q_iv);
 
     let cache_sql = "SELECT \
         COALESCE(SUM(CASE WHEN (fact_snapshot->'prompt_audit'->>'cached_tokens') ~ '^[0-9]+$' THEN (fact_snapshot->'prompt_audit'->>'cached_tokens')::bigint ELSE 0 END), 0), \
@@ -1697,9 +1734,13 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
 
     let mut t1_calls = 0_i64;
     let mut t2_calls = 0_i64;
+    // A chat that picks its model by itself records "auto". That is neither T1 nor T2.
+    let mut untiered_calls = 0_i64;
     let mut total_prompt_tokens = 0_i64;
     let mut total_completion_tokens = 0_i64;
     let mut total_cost_usd = 0.0_f64;
+    // A call without a price record has an unknown cost, which is not a cost of zero.
+    let mut priced_calls = 0_i64;
 
     let models: Vec<Value> = mq
         .rows
@@ -1711,17 +1752,21 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
             let inv = cell_i64(row, 3).unwrap_or(0);
             let p_tok = cell_i64(row, 4).unwrap_or(0);
             let c_tok = cell_i64(row, 5).unwrap_or(0);
-            let cost_val = cell_f64(row, 6).unwrap_or(0.0);
+            let cost_val = cell_f64(row, 6);
             let currency = cell_str(row, 7);
+            let priced = cell_i64(row, 8).unwrap_or(0);
 
             if tier.eq_ignore_ascii_case("T2") {
                 t2_calls += inv;
-            } else {
+            } else if tier.eq_ignore_ascii_case("T1") {
                 t1_calls += inv;
+            } else {
+                untiered_calls += inv;
             }
             total_prompt_tokens += p_tok;
             total_completion_tokens += c_tok;
-            total_cost_usd += cost_val;
+            total_cost_usd += cost_val.unwrap_or(0.0);
+            priced_calls += priced;
 
             json!({
                 "model_key": model_key,
@@ -1731,7 +1776,9 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
                 "prompt_tokens": p_tok,
                 "completion_tokens": c_tok,
                 "total_tokens": p_tok + c_tok,
-                "cost_total_usd": (cost_val * 10000.0).round() / 10000.0,
+                "cost_total_usd": cost_val.map(cost_rounded),
+                "priced_invocations": priced,
+                "last_call_at": cell_str(row, 9),
                 "currency": currency
             })
         })
@@ -1739,14 +1786,14 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
 
     let t0_calls = t0_res
         .ok()
-        .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)))
-        .unwrap_or(0);
-    let total_all_calls = t0_calls + t1_calls + t2_calls;
-    let t0_share_pct = pct_rounded(t0_calls, total_all_calls);
+        .and_then(|res| res.rows.first().and_then(|r| cell_i64(r, 0)));
+    let total_all_calls = t0_calls.unwrap_or(0) + t1_calls + t2_calls + untiered_calls;
+    let t0_share_pct = t0_calls.and_then(|n| pct_rounded(n, total_all_calls));
     let t1_share_pct = pct_rounded(t1_calls, total_all_calls);
     let t2_share_pct = pct_rounded(t2_calls, total_all_calls);
+    let untiered_share_pct = pct_rounded(untiered_calls, total_all_calls);
 
-    let (win_start, win_end, span_days, win_start_iso, win_end_iso) = bounds_res
+    let (win_start, win_end, span_days, win_start_iso, win_end_iso, last_call_iso) = bounds_res
         .ok()
         .and_then(|res| res.rows.into_iter().next())
         .map(|r| {
@@ -1756,6 +1803,7 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
                 cell_f64(&r, 2).unwrap_or(1.0).max(1.0),
                 cell_str(&r, 3),
                 cell_str(&r, 4),
+                cell_str(&r, 5),
             )
         })
         .unwrap_or_else(|| {
@@ -1765,10 +1813,12 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
                 1.0,
                 String::new(),
                 String::new(),
+                String::new(),
             )
         });
 
-    let daily_estimated_cost = ((total_cost_usd / span_days) * 10000.0).round() / 10000.0;
+    let total_cost = (priced_calls > 0).then(|| cost_rounded(total_cost_usd));
+    let daily_estimated_cost = total_cost.map(|v| cost_rounded(v / span_days));
 
     let mut buckets: Vec<Value> = Vec::new();
     if let Ok(bq) = buckets_res {
@@ -1781,7 +1831,10 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
                 "t2_invocations": cell_i64(row, 2).unwrap_or(0),
                 "t1_tokens": cell_i64(row, 3).unwrap_or(0),
                 "t2_tokens": cell_i64(row, 4).unwrap_or(0),
-                "cost_usd": cell_f64(row, 5).map(|v| (v * 10000.0).round() / 10000.0)
+                "untiered_invocations": cell_i64(row, 7).unwrap_or(0),
+                "untiered_tokens": cell_i64(row, 8).unwrap_or(0),
+                "cost_usd": cell_f64(row, 5).map(cost_rounded),
+                "priced_invocations": cell_i64(row, 9).unwrap_or(0)
             }));
         }
     }
@@ -1793,7 +1846,8 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
                 "usage_scope": cell_str(row, 0),
                 "invocations": cell_i64(row, 1).unwrap_or(0),
                 "total_tokens": cell_i64(row, 2).unwrap_or(0),
-                "cost_usd": cell_f64(row, 3).map(|v| (v * 10000.0).round() / 10000.0)
+                "cost_usd": cell_f64(row, 3).map(cost_rounded),
+                "priced_invocations": cell_i64(row, 4).unwrap_or(0)
             }));
         }
     }
@@ -1843,14 +1897,20 @@ pub async fn fetch_llm_cost(db: &DbHandle, range: &str) -> Value {
         "t0_invocations": t0_calls,
         "t1_invocations": t1_calls,
         "t2_invocations": t2_calls,
+        "untiered_invocations": untiered_calls,
         "total_invocations": total_all_calls,
         "t0_share_pct": t0_share_pct,
         "t1_share_pct": t1_share_pct,
         "t2_share_pct": t2_share_pct,
+        "untiered_share_pct": untiered_share_pct,
         "prompt_tokens_total": total_prompt_tokens,
         "completion_tokens_total": total_completion_tokens,
         "total_tokens": total_prompt_tokens + total_completion_tokens,
-        "total_cost_usd": (total_cost_usd * 10000.0).round() / 10000.0,
+        "total_cost_usd": total_cost,
+        "model_invocations": t1_calls + t2_calls + untiered_calls,
+        "priced_invocations": priced_calls,
+        "last_call_iso": if last_call_iso.is_empty() { Value::Null } else { json!(last_call_iso) },
+        "bucket_unit": if range == "24h" { "hour" } else { "day" },
         "daily_estimated_cost_usd": daily_estimated_cost,
         "prompt_cache_hit_rate": measured_cache_hit_rate,
         "prompt_cache_cached_tokens": combined_cached_tok,

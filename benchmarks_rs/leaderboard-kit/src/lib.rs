@@ -9,6 +9,7 @@
 
 pub mod catalog;
 pub mod chat_quality;
+pub mod number_review;
 pub mod cybergym_afl_engine;
 pub mod cybergym_honggfuzz_engine;
 pub mod cybergym_breakthrough_v23;

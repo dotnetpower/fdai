@@ -19,44 +19,44 @@
   function formatErrorMessageKo(rawMsg) {
     const msg = String(rawMsg || "");
     if (msg.includes("owner_role_required") || msg.includes("owner_actor_identity_required")) {
-      return t("소유자(Owner) 인증 주체만 Danger Zone 정책을 변경할 수 있습니다.", "Only a verified Owner can modify Danger Zone policy.");
+      return t("소유자만 바꿀 수 있습니다.", "Only an Owner can change this.");
     }
     if (msg.includes("direct_ssh_forbidden")) {
-      return t("직접 SSH 접속은 헌법 보안 경계에 의해 영구 차단됩니다.", "Direct SSH access is permanently prohibited.");
+      return t("VM에 직접 접속하는 방법은 쓸 수 없습니다.", "Signing in to the VM directly is not possible.");
     }
     if (msg.includes("invalid_private_network_mode")) {
-      return t("공용 SAS(AllowAll)는 차단됩니다. AllowPrivate 또는 격리 스캐너 디스크 Attach를 선택하세요.", "Public SAS is blocked. Select AllowPrivate or isolated disk attach.");
+      return t("공개 주소로는 읽을 수 없습니다. 사설 디스크 액세스나 격리된 검사용 서버를 고르세요.", "A public address cannot be used. Choose private disk access or an isolated scanner.");
     }
     if (msg.includes("forbidden_broad_scope") || msg.includes("scope_allowlist_required")) {
-      return t("와일드카드(*) 및 구독 전체 범위는 금지됩니다. 특정 리소스 그룹 또는 VM ARM ID를 입력하세요.", "Wildcards and subscription-wide scopes are blocked. Specify exact RG or VM ARM IDs.");
+      return t("구독 전체나 * 는 쓸 수 없습니다. 리소스 그룹이나 VM을 쓰세요.", "A whole subscription or * is not allowed. Enter resource groups or VMs.");
     }
     if (msg.includes("approved_iac_principals_required_when_enabled")) {
-      return t("정상 IaC VM을 무접속으로 유지하려면 승인된 IaC 배포 주체를 1개 이상 입력하세요.", "Configure at least one approved IaC principal before enabling.");
+      return t("정상 배포로 인정할 계정을 하나 이상 쓰세요.", "Enter at least one account that may deploy.");
     }
     if (msg.includes("owner_risk_acknowledgment_required")) {
-      return t("활성화 전에 Owner 위험 인지 확인에 체크해야 합니다.", "Owner risk acknowledgment is required before enabling.");
+      return t("디스크 복사본 검사에 동의해야 켤 수 있습니다.", "Agree to the disk copy check before turning it on.");
     }
     if (msg.includes("unsafe or HCL-injectable")) {
-      return t("허용되지 않은 특수문자 또는 HCL 보간 구문이 포함되어 차단되었습니다.", "Blocked unsafe or HCL-injectable characters.");
+      return t("쓸 수 없는 문자가 들어 있습니다.", "The entry has characters that are not allowed.");
     }
-    return msg || t("안전 정책 검증에 실패했습니다.", "Policy validation failed.");
+    return msg || t("저장하지 못했습니다. 입력한 값을 확인하세요.", "Not saved. Check the values.");
   }
 
   function formatActionLabelKo(action) {
     const map = {
-      skip_iac_verified: t("정상 IaC 검증 완료 · VM 무접속 생략", "IaC verified · zero-touch skip"),
-      alert_only_danger_zone_off: t("Danger Zone 비활성 · 담당자 승인 경보만 생성", "Danger Zone OFF · alert only"),
-      trigger_agentless_disk_snapshot: t("1순위 Agentless OS 디스크 스냅샷 스캔 트리거 (즉시 파기)", "Trigger Agentless OS Disk Snapshot (immediate cleanup)"),
-      trigger_signed_readonly_run_command: t("2순위 서명 Read-Only Run Command 트리거", "Trigger signed Read-Only Run Command"),
-      block_danger_zone_grant_expired: t("차단 · Danger Zone TTL 만료", "Blocked · Danger Zone TTL expired"),
-      block_missing_dual_lock_rbac: t("차단 · Dual-Lock Azure RBAC 미부여", "Blocked · Dual-Lock RBAC missing"),
-      block_out_of_allowlist: t("차단 · 허용 목록 외 VM 또는 RG 불일치", "Blocked · target outside allowlist or RG mismatch"),
-      block_cmk_access_denied: t("차단 · CMK 디스크 복호화 권한 미충족", "Blocked · CMK decrypt unauthorized"),
-      block_private_disk_access_not_ready: t("차단 · 사설망 DiskAccess Private Endpoint 미준비", "Blocked · DiskAccess PE not ready"),
-      block_snapshot_concurrency_cap_exceeded: t("차단 · 동시 스냅샷 상한 초과", "Blocked · snapshot concurrency cap exceeded"),
-      block_self_approval_violation: t("차단 · 승인자·요청자·실행기 자가 승인 위반", "Blocked · self-approval violation"),
-      block_unsigned_collector_script: t("차단 · 서명 수집기 SHA-256 미검증", "Blocked · unsigned collector script"),
-      block_cross_region_disk_attach_unsupported: t("차단 · 교차 리전 디스크 Attach 불가", "Blocked · cross-region disk attach unsupported"),
+      skip_iac_verified: t("정상 절차로 배포한 VM이므로 검사하지 않습니다.", "Deployed through the process, so it is not checked."),
+      alert_only_danger_zone_off: t("검사가 꺼져 있어 알림과 승인 요청만 만듭니다.", "The check is off, so only an alert and an approval request are made."),
+      trigger_agentless_disk_snapshot: t("디스크 복사본을 만들어 검사하고 바로 지웁니다.", "Checks a copy of the disk and deletes it at once."),
+      trigger_signed_readonly_run_command: t("VM에서 읽기 전용 명령을 실행해 확인합니다.", "Runs a read-only command on the VM."),
+      block_danger_zone_grant_expired: t("검사하지 않습니다. 허용한 시간이 지났습니다.", "Not checked: the permission has expired."),
+      block_missing_dual_lock_rbac: t("검사하지 않습니다. Azure 권한을 따로 주지 않았습니다.", "Not checked: the Azure permissions were not granted."),
+      block_out_of_allowlist: t("검사하지 않습니다. 지정한 리소스 그룹이나 VM이 아닙니다.", "Not checked: it is not one of the chosen resource groups or VMs."),
+      block_cmk_access_denied: t("검사하지 않습니다. 암호화된 디스크를 읽을 권한이 없습니다.", "Not checked: the encrypted disk cannot be read."),
+      block_private_disk_access_not_ready: t("검사하지 않습니다. 사설 디스크 액세스가 준비되지 않았습니다.", "Not checked: private disk access is not ready."),
+      block_snapshot_concurrency_cap_exceeded: t("검사하지 않습니다. 동시에 검사할 수 있는 수를 넘었습니다.", "Not checked: too many checks at once."),
+      block_self_approval_violation: t("검사하지 않습니다. 요청한 사람이 스스로 승인할 수 없습니다.", "Not checked: nobody can approve their own request."),
+      block_unsigned_collector_script: t("검사하지 않습니다. 명령의 서명을 확인하지 못했습니다.", "Not checked: the signature of the command was not confirmed."),
+      block_cross_region_disk_attach_unsupported: t("검사하지 않습니다. 디스크와 검사용 서버의 리전이 다릅니다.", "Not checked: the disk and the scanner are in different regions."),
     };
     return map[action] || String(action || "");
   }
@@ -75,14 +75,9 @@
     return null;
   }
 
-  function setStatusTone(el, tone, text) {
+  function setStatusText(el, text) {
     if (!el) return;
-    el.className = `cs-status-inline tone-${tone}`;
-    el.textContent = "";
-    const dot = document.createElement("span");
-    dot.className = "cs-dot";
-    el.appendChild(dot);
-    el.appendChild(document.createTextNode(text));
+    el.textContent = text;
   }
 
   function buildPolicyPayload() {
@@ -148,19 +143,13 @@
 
     const badge = document.getElementById("slVmDzStatusBadge");
     if (policy.enabled) {
-      setStatusTone(
-        badge,
-        "human",
-        t(
-          `옵트인 활성 (${policy.mode === "snapshot_plus_signed_run_command" ? "스냅샷+서명RunCmd" : "Agentless 스냅샷"}) · Dual-Lock 필요`,
-          `Opt-In Active (${policy.mode}) · Dual-Lock Required`
+      setStatusText(badge, t(
+          "켜짐 (Azure 권한 별도 필요)",
+          "On (needs Azure permissions)"
         )
       );
     } else {
-      setStatusTone(
-        badge,
-        "neutral",
-        t("기본 비활성 (OFF · IaC 무접속 / 직접 배포 경보 전용)", "Disabled by Default (OFF · IaC Zero-Touch / Alert Only)")
+      setStatusText(badge, t("꺼짐", "Off")
       );
     }
 
@@ -168,13 +157,13 @@
     if (invMeta && inv) {
       if (inv.measurement_status === "measured" && typeof inv.vm_total === "number") {
         invMeta.textContent = t(
-          `관측된 VM ${inv.vm_total}대 (사설망 ${inv.private_network_vm_total ?? 0}대) · 직접 SSH 영구 차단`,
-          `Observed VMs: ${inv.vm_total} (Private network: ${inv.private_network_vm_total ?? 0}) · Direct SSH blocked`
+          `관제 중인 VM은 ${inv.vm_total}대이고, 그중 ${inv.private_network_vm_total ?? 0}대가 사설망에 있습니다.`,
+          `FDAI watches ${inv.vm_total} VMs; ${inv.private_network_vm_total ?? 0} of them are in a private network.`
         );
       } else {
         invMeta.textContent = t(
-          "VM 인벤토리 미측정 · 직접 SSH 및 공용 SAS 영구 차단",
-          "VM inventory not measured · Direct SSH and public SAS permanently blocked"
+          "관제 중인 VM 수를 아직 읽지 못했습니다.",
+          "The number of watched VMs was not read yet."
         );
       }
     }
@@ -214,19 +203,19 @@
     if (!btn) return;
     const orig = btn.textContent;
     btn.disabled = true;
-    btn.textContent = t("검사·저장 중...", "Validating...");
+    btn.textContent = t("저장하는 중", "Saving");
     try {
       const body = buildPolicyPayload();
       const clientErr = validateClientDraft(body);
       if (clientErr) {
-        if (st) st.textContent = t("안전 규칙 차단", "Blocked by safety rule");
+        if (st) st.textContent = t("저장 안 됨", "Not saved");
         if (fb) {
           fb.classList.add("sl-hint-err");
           fb.textContent = formatErrorMessageKo(clientErr);
         }
         return;
       }
-      const actorPrincipal = (document.getElementById("slIamSelfPrincipal")?.textContent || "console-owner").trim();
+      const actorPrincipal = String(window.fdaiPeoplePanels?.data("iam")?.data?.self?.principal?.username || "console-owner").trim();
       const idemKey = `vm-dz-${Date.now()}-${crypto.getRandomValues(new Uint32Array(2)).join("-")}`;
       const resp = await fetch("/api/v1/settings/iam/vm-forensic-danger-zone", {
         method: "PATCH",
@@ -243,17 +232,16 @@
       if (resp.ok && data.validated) {
         applyPolicyToDom(data.policy, data.tfvars_preview, null);
         if (st) st.textContent = data.persisted
-          ? t("초안 저장 완료 · Azure 직접 변경 없음", "Draft saved · zero direct Azure mutation")
-          : t("검증 통과 · 읽기 전용 초안", "Validated · read-only draft");
+          ? t("저장됨", "Saved")
+          : t("읽기 전용", "Read only");
         if (fb) {
           fb.classList.remove("sl-hint-err");
-          const digest = data.policy?.policy_digest ? ` (${data.policy.policy_digest})` : "";
           fb.textContent = data.persisted
-            ? t(`Danger Zone 포렌식 정책이 운영 이력과 함께 저장되었습니다${digest}. 별도 Opt-in Azure RBAC 부여 전에는 실행되지 않습니다.`, `Danger Zone forensic policy saved with audit trail${digest}. Requires Dual-Lock Azure RBAC before execution.`)
-            : t(`안전 규칙 검사를 통과했습니다${digest} (읽기 전용 모드).`, `Passed safety validation${digest} (read-only mode).`);
+            ? t("저장했습니다. Azure 권한을 따로 주어야 검사가 시작됩니다.", "Saved. The check starts once the Azure permissions are granted.")
+            : t("입력은 올바르지만 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but this Console is read-only and nothing was saved.");
         }
       } else {
-        if (st) st.textContent = t("안전 규칙 차단", "Blocked by safety rule");
+        if (st) st.textContent = t("저장 안 됨", "Not saved");
         if (fb) {
           fb.classList.add("sl-hint-err");
           fb.textContent = formatErrorMessageKo(data.message || data.error);
@@ -262,7 +250,7 @@
     } catch (_e) {
       if (fb) {
         fb.classList.add("sl-hint-err");
-        fb.textContent = t("서버 통신 중 오류가 발생했습니다.", "Request failed.");
+        fb.textContent = t("서버에 연결하지 못했습니다. 다시 시도하세요.", "The server could not be reached. Try again.");
       }
     } finally {
       btn.disabled = false;
@@ -277,7 +265,7 @@
     if (!btn || !out) return;
     const orig = btn.textContent;
     btn.disabled = true;
-    btn.textContent = t("판정 중...", "Evaluating...");
+    btn.textContent = t("확인하는 중", "Checking");
     try {
       const policy = buildPolicyPayload();
       const firstScope = policy.scope_allowlist[0] || "rg-prod-app";
@@ -367,12 +355,12 @@
       const data = await resp.json().catch(() => ({}));
       if (resp.ok && data.posture && data.gate) {
         const label = formatActionLabelKo(data.gate.action);
-        out.textContent = `${label} [${data.posture.disposition} -> ${data.gate.action} · ${data.gate.private_network_transport}]`;
+        out.textContent = label;
       } else {
         out.textContent = formatErrorMessageKo(data.message || data.error);
       }
     } catch (_e) {
-      out.textContent = t("시뮬레이션 요청 오류", "Evaluation request error");
+      out.textContent = t("서버에 연결하지 못했습니다. 다시 시도하세요.", "The server could not be reached. Try again.");
     } finally {
       btn.disabled = false;
       btn.textContent = orig;
@@ -393,10 +381,10 @@
       await navigator.clipboard?.writeText(pre.textContent || "");
       if (fb) {
         fb.classList.remove("sl-hint-err");
-        fb.textContent = t("Opt-in Terraform 초안을 클립보드에 복사했습니다 (Azure 권한 변경 없음).", "Copied Opt-in Terraform draft to clipboard.");
+        fb.textContent = t("초안을 복사했습니다.", "Copied the draft.");
       }
     } catch (_e) {
-      if (fb) fb.textContent = t("클립보드 복사가 차단되었습니다. 미리보기 블록에서 직접 복사하세요.", "Clipboard write blocked.");
+      if (fb) fb.textContent = t("복사하지 못했습니다. 위 내용을 직접 선택해 복사하세요.", "Could not copy. Select the text above instead.");
     }
   });
 

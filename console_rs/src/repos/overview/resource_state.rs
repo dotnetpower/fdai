@@ -29,6 +29,10 @@ pub(crate) use resource_state_sql;
 pub(crate) const STOPPED_STATES_SQL: &str =
     "('stopped', 'deallocated', 'disabled', 'paused', 'stopping', 'deallocating')";
 
+/// SQL list of the states that name a problem: a failed or degraded resource, or a security alert.
+pub(crate) const PROBLEM_STATES_SQL: &str = "('failed', 'degraded', 'unhealthy', \
+     'noncompliant', 'violated', 'exposed', 'quarantined', 'alert')";
+
 /// Rust side of [`STOPPED_STATES_SQL`].
 #[must_use]
 pub fn is_stopped_state(normalized: &str) -> bool {

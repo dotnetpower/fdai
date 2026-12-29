@@ -13,10 +13,13 @@ use std::time::Duration;
 const KEY_PREFIX: &str = "operator-state:governance:exemption:";
 const INTERVAL: Duration = Duration::from_secs(30);
 
-/// Keeps the ledger equal to the stored exemptions while Core runs.
+/// Keeps the ledger equal to the stored exemptions, and the guard to the stored switches, while Core runs.
 pub fn spawn_saved_exemptions_sync(state: SubscriptionShieldGatewayState, dsn: String) {
     tokio::spawn(async move {
         loop {
+            if let Err(error) = crate::rule_switches::refresh(&dsn).await {
+                eprintln!("[subscription-shield] rule switches not read: {error}");
+            }
             if let Err(error) = state.apply_saved_exemptions(&dsn).await {
                 eprintln!("[subscription-shield] saved exemptions not read: {error}");
             }

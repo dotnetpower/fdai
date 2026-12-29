@@ -91,7 +91,7 @@ pub struct EntraSignInRecord {
     pub applied_ca_policies_count: Option<usize>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EntraSignInDetectionSummary {
     pub records_evaluated: usize,
     pub duplicate_rows_skipped: usize,

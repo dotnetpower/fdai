@@ -1610,6 +1610,7 @@ pub fn build_network_whitelist_manifest_for_cloud(
         "Routes privately when Azure Monitor Private Link Scope (AMPLS) is linked to this VNet.",
         "VNet에 Azure Monitor Private Link Scope(AMPLS)가 연결되어 있으면 사설 경로로 전송됩니다.",
     ));
+    rules.extend(crate::hub_bootstrap_public_information::rules(&app_source_en, &app_source_ko));
     rules.push(rule_row(
         "optional-lifecycle-agent-hub",
         "outbound",
@@ -1740,12 +1741,12 @@ pub fn build_network_whitelist_manifest_for_cloud(
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::hub_bootstrap::validate_bootstrap_matrix;
     use crate::hub_bootstrap_naming::{resolve_planned_resources_with_network, NamingConvention};
 
-    fn make_manifest(
+    pub(crate) fn make_manifest(
         target: &str,
         rt: &str,
         db: &str,

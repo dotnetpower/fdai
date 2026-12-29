@@ -258,9 +258,9 @@ pub async fn fetch_dashboard(db: &DbHandle, subscription: &str, window: &str) ->
     };
     let findings_sql = "SELECT COALESCE(value->>'signal', 'signal'), COALESCE(value->>'assessed_by', 'analyzer'), COALESCE(value->>'resource_ref', key), COALESCE(value->>'publication', 'recorded'), COALESCE(value->>'recorded_at', to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) FROM state_kv WHERE key LIKE 'runtime:analyzer-finding-receipt:%' ORDER BY updated_at DESC LIMIT 8";
     // The selector always lists every group, so another group can be picked while one is active.
-    let subs_sql = resource_group_counts_sql("WHERE object_type = 'Resource'");
+    let subs_sql = resource_group_counts_sql("WHERE object_type = 'Resource'", 50);
     let scoped_groups_sql = if is_sub_filtered {
-        resource_group_counts_sql(&format!("{res_where} AND object_type = 'Resource'"))
+        resource_group_counts_sql(&format!("{res_where} AND object_type = 'Resource'"), 50)
     } else {
         subs_sql.clone()
     };
@@ -1539,9 +1539,13 @@ pub async fn fetch_resources(
     let cat_summary_sql = format!(
         "SELECT cat, count(*) FROM (SELECT {category_sql} AS cat FROM ontology_resource {scope_where_sql}) c GROUP BY 1"
     );
-    let rg_sql = resource_group_counts_sql(&scope_where_sql);
+    let rg_sql = resource_group_counts_sql(&scope_where_sql, 5000);
+    let bands_sql = resource_bands_sql(
+        &where_sql,
+        &format!("({eff_state} IN {PROBLEM_STATES_SQL})"),
+    );
 
-    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res, agent_cov_res) = tokio::join!(
+    let (summary_res, cnt_res, list_res, rg_res, cov_res, cat_res, agent_cov_res, bands_res) = tokio::join!(
         db.query_single_readonly(&status_summary_sql),
         db.query_single_readonly(&filtered_count_sql),
         db.query_single_readonly(&list_sql),
@@ -1554,6 +1558,7 @@ pub async fn fetch_resources(
         db.query_single_readonly(
             "SELECT value::text FROM state_kv WHERE key = 'ai-agent-discovery:coverage:v1' LIMIT 1"
         ),
+        db.query_single_readonly(&bands_sql),
     );
 
     let (Ok(sum_q), Ok(cnt_q), Ok(list_q)) = (summary_res, cnt_res, list_res) else {
@@ -1641,9 +1646,7 @@ pub async fn fetch_resources(
                 resource_status_display(&object_type, &rtype, &prov_state);
             let icon = resource_icon_for(&rtype, &provider_type, &object_type);
             let category = cell_str(row, 14);
-            let is_ai_agent = agent_profile_val.is_object()
-                || self_hosted_llm_val.is_object()
-                || category == "agent";
+            let is_ai_agent = category == "agent";
 
             let (sub_display, group_kind, group_icon, group_label) = if !rg.is_empty() {
                 (
@@ -1682,7 +1685,8 @@ pub async fn fetch_resources(
                 "" => "미수집".to_string(),
                 "succeeded" => "정상 완료".to_string(),
                 "running" | "active" | "enabled" | "ready" => "실행 중".to_string(),
-                "failed" => "배포 실패".to_string(),
+                // Azure sets this after any failed operation, a deletion too, and does not say which.
+                "failed" => "마지막 작업 실패".to_string(),
                 "degraded" | "unhealthy" => "상태 저하".to_string(),
                 s if is_stopped_state(s) => "중지됨".to_string(),
                 "noncompliant" | "violated" | "exposed" | "quarantined" | "alert" => {
@@ -1761,6 +1765,20 @@ pub async fn fetch_resources(
         }
     }
 
+    // Null when it was not read, so the screen does not take it for "no groups".
+    let resource_bands: Value = bands_res.map_or(Value::Null, |q| {
+        q.rows
+            .iter()
+            .map(|row| {
+                json!({
+                    "name": cell_str(row, 0),
+                    "count": cell_i64(row, 1).unwrap_or(0),
+                    "problems": cell_i64(row, 2).unwrap_or(0),
+                })
+            })
+            .collect()
+    });
+
     let mut coverage_rows: Vec<Value> = Vec::new();
     if let Ok(cov_q) = cov_res {
         for row in &cov_q.rows {
@@ -1816,12 +1834,14 @@ pub async fn fetch_resources(
             "sre": sre_count,
             "sec": sec_count,
             "stopped": stopped_count,
-            "delayed": 0,
+            // Nothing records when a resource was last read, only when it last changed.
+            "delayed": Value::Null,
             "uncollected": neutral_count,
             "neutral": neutral_count
         },
         "facets": {
             "resource_groups": resource_groups,
+            "bands": resource_bands,
             "by_category": by_category
         },
         "detection_coverage": {

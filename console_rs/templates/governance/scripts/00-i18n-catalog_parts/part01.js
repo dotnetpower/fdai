@@ -652,7 +652,6 @@
     "Override보다 Recall 우선": "Recall Overrides Exemptions",
 
     // ── Rules panel & 21 subtabs ──
-    "필수 잠금 적용 중": "Mandatory Lock Active",
     "관측 지표·구성을 즉시 평가하는 결정론 규칙 카탈로그":
       "Deterministic rule catalog evaluating observed telemetry and configuration",
     "탐지 규칙과 분리된 보안·신뢰성·도입 기준 매트릭스":
@@ -1482,7 +1481,6 @@
     "12종": "12",
     "상태 보기": "By Status",
     "집중 보기": "Focus Views",
-    "필수 잠금": "Mandatory",
     "선택 활성": "Optional ON",
     "보안 규칙": "Security Rules",
     "핵심 기준": "Core Frameworks",
@@ -1558,12 +1556,8 @@
     "구독 보안 가드 (Subscription Shield)": "Subscription Security Guard (Subscription Shield)",
     "구독 보안 가드 필수 보안 규칙(Critical/High · Var 담당자 승인 기한부 예외만 허용)":
       "Subscription Security Guard Mandatory Rule (Critical/High · Time-Bound Var Approval Exemption Only)",
-    "이 구독 보안 가드 규칙은 헌법적 보안 안전 바닥(잠금 필수)이므로 비활성화하거나 예외 처리할 수 없습니다.":
-      "This Subscription Security Guard rule is a constitutional security floor (hard-locked) and cannot be disabled or exempted.",
     "심각도가 Critical 또는 High인 구독 보안 가드 운영 규칙은 비활성화할 수 없습니다(기한부 담당자 승인 예외만 허용).":
       "Critical or High Subscription Security Guard rules cannot be disabled (time-bound approval exemptions only).",
-    "이 구독 보안 가드 규칙은 헌법적 보안 안전 바닥(절대 잠금)이므로 기한부 예외를 생성할 수 없습니다.":
-      "This Subscription Security Guard rule is a constitutional security floor (hard-locked) and cannot have time-bound exemptions.",
     "구독 보안 가드 · 공격 경로 및 핵심 차단점":
       "Subscription Security Guard · Attack Paths & Choke Points",
     "구독 보안 가드 공격 경로 및 핵심 차단점":
@@ -1742,7 +1736,6 @@
     "최근 평가 위반": "Violations in last evaluation",
     "준수 · 완료": "Compliant · Done",
     "증적 대기": "Awaiting evidence",
-    "절대 잠금 (예외 불가)": "Hard lock (no exceptions)",
     "자동 관측 (연결 규칙 없음)": "Auto-observed (no linked rule)",
     "대상 리소스 없음": "No target resource",
     "수동 검토": "Manual review",

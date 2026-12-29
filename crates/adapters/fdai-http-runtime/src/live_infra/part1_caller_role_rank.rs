@@ -46,13 +46,11 @@ pub(super) fn effective_rule_enabled(
     severity: &str,
     override_rec: Option<&StoredRuleActivation>,
 ) -> bool {
-    if is_mandatory_rule_severity(severity) {
-        true
-    } else if let Some(ov) = override_rec {
-        ov.enabled
-    } else {
-        catalog_origin == "active"
-    }
+    // A severe rule runs from the start, and any rule stays as a person last switched it.
+    override_rec.map_or_else(
+        || catalog_origin == "active" || is_mandatory_rule_severity(severity),
+        |saved| saved.enabled,
+    )
 }
 
 pub(super) fn quote_like_contains(raw: &str) -> String {

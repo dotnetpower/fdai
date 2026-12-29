@@ -455,7 +455,7 @@ async function alertMail(browser, origin) {
   };
   const BOX = "#slAlertMailCard";
   const subject = (p, text) => p.waitForFunction((t) => document.querySelector("#slEmailPreviewSubject")?.textContent.includes(t), text, { timeout: 8000 });
-  let p = await open(browser, origin, "/settings/integrations", fx);
+  let p = await open(browser, origin, "/settings/integrations?tab=mail", fx);
   await subject(p, "높음");
   await p.waitForFunction(() => Number(document.querySelector("#slEmailPreviewFrame").height) >= 300 && document.querySelector("#slEmailPreviewFrame").contentDocument.body.childElementCount > 0, null, { timeout: 8000 });
   check("nothing can be saved before the saved recipient is known", (await p.isDisabled("#slEmailOriginSave")) && (await p.isDisabled("#slEmailLang")));
@@ -479,7 +479,7 @@ async function alertMail(browser, origin) {
   check("no page error", !p.errors.length, p.errors);
   await p.context().close();
 
-  p = await open(browser, origin, "/settings/integrations", { ...fx, dark: true, lang: "en" }, { width: 390, height: 844 });
+  p = await open(browser, origin, "/settings/integrations?tab=mail", { ...fx, dark: true, lang: "en" }, { width: 390, height: 844 });
   await subject(p, "높음");
   const en = await p.innerText("#slEmailPreviewNote");
   check("the screen language does not change the mail language", !HANGUL.test(en) && (await p.inputValue("#slEmailLang")) === "ko", en);
@@ -487,7 +487,7 @@ async function alertMail(browser, origin) {
   await shot(p, "alert-mail-narrow-dark-en", BOX);
   await p.context().close();
 
-  p = await open(browser, origin, "/settings/integrations", {});
+  p = await open(browser, origin, "/settings/integrations?tab=mail", {});
   await p.waitForFunction(() => document.querySelector("#slEmailPreviewNote")?.textContent.includes("불러오지 못했습니다"), null, { timeout: 8000 });
   check("a failed preview shows no mail", await p.isHidden("#slEmailPreviewBox"));
   await p.context().close();
@@ -524,7 +524,7 @@ async function mailLevels(browser, origin) {
   };
 
   const mine = { email_mode: "custom", custom_email: "ops@example.com", email_lang: "ko" };
-  let p = await open(browser, origin, "/settings/integrations", make(mine));
+  let p = await open(browser, origin, "/settings/integrations?tab=mail", make(mine));
   await ready(p);
   check("levels: the defaults are shown", (await chosen(p)) === "now,digest,off,off", await chosen(p));
   const text = await p.innerText(BOX);
@@ -554,7 +554,7 @@ async function mailLevels(browser, origin) {
   await p.context().close();
 
   const kept = { email_mode: "login", email_lang: "ko", email_levels: { critical: "digest", high: "off", medium: "off", low: "now" }, email_digest_hours: 24 };
-  p = await open(browser, origin, "/settings/integrations", { ...make(kept), dark: true, lang: "en" }, { width: 390, height: 844 });
+  p = await open(browser, origin, "/settings/integrations?tab=mail", { ...make(kept), dark: true, lang: "en" }, { width: 390, height: 844 });
   await ready(p);
   check("levels: saved choices are shown", (await chosen(p)) === "digest,off,off,now" && (await p.inputValue("#slMailDigestHours")) === "24", await chosen(p));
   const en = await p.innerText(BOX);
@@ -564,7 +564,7 @@ async function mailLevels(browser, origin) {
   await shot(p, "mail-levels-narrow-dark-en", BOX);
   await p.context().close();
 
-  p = await open(browser, origin, "/settings/integrations", make({ email_mode: "login" }, { recipient_from_env: true }));
+  p = await open(browser, origin, "/settings/integrations?tab=mail", make({ email_mode: "login" }, { recipient_from_env: true }));
   await ready(p);
   check("levels: a recipient of the deployment is enough", await p.isHidden("#slMailLevelsWarn"));
   await p.route("**/api/v1/settings/integrations", (route) => route.fulfill({ status: 503, contentType: "application/json", body: "{}" }));

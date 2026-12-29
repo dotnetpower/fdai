@@ -268,22 +268,6 @@
     }
   }
 
-  function hasAdvisorDeepLinkParams() {
-    try {
-      const sp = new URLSearchParams(location.search || "");
-      return Boolean(
-        sp.get("adv_pillar")
-        || sp.get("adv_rule")
-        || sp.get("adv_viewing")
-        || sp.get("adv_sort")
-        || sp.get("advisor_view")
-        || sp.get("framework") === "adv-waf"
-      );
-    } catch (_e) {
-      return false;
-    }
-  }
-
   function syncAdvisorUrlState() {
     try {
       const sp = new URLSearchParams(location.search || "");
@@ -291,21 +275,6 @@
         if (!v || v === defVal) sp.delete(k);
         else sp.set(k, String(v));
       };
-      const pid = activePanelId();
-      if (pid === "rules") {
-        const host = document.querySelector('.panel-view[data-panel-id="rules"] #govAdvisorWafPane');
-        if (host && host.hidden) {
-          sp.delete("adv_pillar");
-          sp.delete("adv_viewing");
-          sp.delete("adv_sort");
-          sp.delete("advisor_view");
-        } else {
-          put("adv_pillar", st.pillar, "all");
-          put("adv_viewing", st.viewing, "active");
-          put("adv_sort", st.sort, "score_desc");
-          put("advisor_view", st.advisorView, "");
-        }
-      }
       put("adv_rule", st.activeRule?.id || "", "");
       const qs = sp.toString();
       const next = qs ? `${location.pathname}?${qs}` : location.pathname;
@@ -313,47 +282,9 @@
     } catch (_e) { if (window.__fdaiReportDiag) window.__fdaiReportDiag("advisor", _e); }
   }
 
-  function resetAdvisorRulesFilters() {
-    st.pillar = "all";
-    st.viewing = "active";
-    st.impact = "all";
-    st.resourceType = "all";
-    st.sort = "score_desc";
-    st.groupBy = "none";
-    st.search = "";
-    st.advisorView = "";
-    st.retirementsOnly = false;
-    st.savingsOnly = false;
-  }
-
-  function hydrateFromUrl() {
-    try {
-      const sp = new URLSearchParams(location.search || "");
-      const pillar = sp.get("adv_pillar");
-      const viewing = sp.get("adv_viewing");
-      const sort = sp.get("adv_sort");
-      const advView = (sp.get("advisor_view") || "").toLowerCase();
-      const onAdvisor = sp.get("framework") === "adv-waf" || Boolean(pillar || viewing || sort || advView);
-      if (!onAdvisor) {
-        resetAdvisorRulesFilters();
-        return sp.get("adv_rule") || "";
-      }
-      st.pillar = pillar || "all";
-      st.viewing = viewing || "active";
-      st.sort = sort || "score_desc";
-      st.advisorView = ["retirements", "assessments", "savings"].includes(advView) ? advView : "";
-      st.retirementsOnly = st.advisorView === "retirements";
-      st.savingsOnly = st.advisorView === "savings";
-      if (st.retirementsOnly && !pillar) {
-        st.pillar = "reliability";
-      }
-      if (st.savingsOnly && !pillar) {
-        st.pillar = "cost";
-      }
-      return sp.get("adv_rule") || "";
-    } catch (_e) {
-      return "";
-    }
+  /** The item that the address asks for. The operating rules screen opens it in its own list. */
+  function linkedRule() {
+    return activePanelId() === "rules" ? "" : new URLSearchParams(location.search || "").get("adv_rule") || "";
   }
 
   function impactPill(imp) {
@@ -857,27 +788,6 @@
     govCard.querySelectorAll("[data-adv-kpi-line]").forEach((el) => el.remove());
 
     const s = data.summary || {};
-    const foots = govCard.querySelectorAll(".kpi-foot span");
-    if (foots[1]) {
-      const rawNextText = data.measured
-        ? `포스처 ${esc(data.overall_score_pct)}% · 은퇴 ${esc(s.active_retirements ?? 0)}건`
-        : "포스처 미측정";
-      const nextText =
-        window.fdaiV1I18n && typeof window.fdaiV1I18n.t === "function"
-          ? window.fdaiV1I18n.t(rawNextText)
-          : rawNextText;
-      if (foots[1].textContent !== nextText) {
-        foots[1].textContent = nextText;
-      }
-      foots[1].setAttribute("data-ut-title", "Advisor 포스처 요약");
-      foots[1].setAttribute(
-        "data-ut-body",
-        data.measured
-          ? `종합 ${esc(data.overall_score_pct)}% · 활성 권장 ${esc(s.active_recommendations)}/${s.total_rules_evaluated} · 서비스 은퇴 ${s.active_retirements}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}`
-          : "PostgreSQL 실제 자산 목록 미연결 (미측정 유지)"
-      );
-    }
-
     // Merge Advisor facts cleanly into govCard's data-drawer-facts without duplicating
     const baseFacts = (govCard.getAttribute("data-drawer-facts") || "")
       .split(";")
@@ -960,7 +870,7 @@
     if (!govCard || govCard.dataset.advBridgeWired === "1") return;
     govCard.dataset.advBridgeWired = "1";
 
-    // Re-sync 1-line footer & drawer facts if overview.html live hydration updates cards[3]
+    // Re-sync 1-line footer & drawer facts if overview.html live hydration updates the card
     let syncing = false;
     const obs = new MutationObserver(() => {
       if (syncing || !st.overview) return;
@@ -999,166 +909,63 @@
     if (!data) return;
     st.overview = data;
 
-    // 1a. Keep all 4 KPI cards at identical 1-line footer height & sync #fdaiDrawer
-    const kpiCards = panel.querySelectorAll(".kpi-grid > *");
-    const govCard = kpiCards[3];
+    // 1a. Add the advisor score to the drawer of the policy card
+    const govCard = panel.querySelector('[data-ov-tile="policy"]');
     if (govCard) {
       syncGovCardFooterAndDrawer(govCard, data);
       wireGovCardDrawerBridge(govCard);
     }
 
-    // 1b. Mount Well-Architected advisor summary inside dashboard right rail (#ovDashAdvisorSlot) when available, else fallback below dashboard grid
-    const railSlot = panel.querySelector("#ovDashAdvisorSlot");
+    // 1b. Score, pillars from the lowest up, and the changes that raise the score most
+    const slot = panel.querySelector("#ovDashAdvisorSlot");
+    if (!slot) return;
     let box = panel.querySelector("#advDashInlineMount");
     if (!box) {
-      box = document.createElement("details");
+      box = document.createElement("section");
       box.id = "advDashInlineMount";
-      box.className = "adv-inline-disclosure";
-      if (railSlot) {
-        box.open = true;
-        railSlot.appendChild(box);
-      } else {
-        box.style.gridColumn = "1 / -1";
-        panel.appendChild(box);
-      }
-    } else if (railSlot && box.parentElement !== railSlot) {
-      box.style.gridColumn = "";
-      box.open = true;
-      railSlot.appendChild(box);
+      box.className = "surface-card ov-dash-card ov-wa";
+      box.setAttribute("aria-labelledby", "advDashTitle");
+      slot.appendChild(box);
     }
-    const s = data.summary || {};
-    const pills = (data.pillars || [])
-      .map((p) => `<a class="adv-pill" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-adv-stop-prop="1"><span>${esc(p.label_ko)}</span><strong>${p.measured ? `${esc(p.score_pct)}%` : "미측정"}</strong></a>`)
-      .join(" ");
-    const qw = (data.quick_wins || []).slice(0, railSlot ? 3 : 4);
+    const SHORT_PILLAR = { cost: "비용", security: "보안", reliability: "신뢰성", operational_excellence: "운영", performance: "성능" };
+    const pillars = (data.pillars || []).slice().sort((a, b) => Number(b.measured) - Number(a.measured) || a.score_pct - b.score_pct);
+    const bars = pillars.map((p) => {
+      const pct = p.measured ? Math.max(0, Math.min(100, Number(p.score_pct) || 0)) : 0;
+      return `<a class="${p.measured ? "" : "is-unmeasured"}" href="/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}" data-ut-title="${esc(p.label_ko)}" data-ut-body="${p.measured ? `개선 권장 ${esc(p.active_recommendations)}건` : "아직 수집된 데이터가 없습니다."}">
+          <span>${esc(SHORT_PILLAR[p.pillar] || p.label_ko)}</span>
+          <span class="ov-wa-track" aria-hidden="true"><i class="${pct < 50 ? "is-low" : ""}" style="width:${pct}%"></i></span>
+          <strong>${p.measured ? `${Math.round(pct)}%` : "미측정"}</strong>
+        </a>`;
+    });
     const sh = data.service_health_status;
-    const shUnknown = Boolean(sh) && sh.state !== "measured";
-    const shMessage = shUnknown ? (currentLang() === "en" ? sh.message : sh.message_ko) : "";
-    const shStateText = shUnknown ? serviceHealthStateText(sh.state, "ko") : "";
-    const shNote = shUnknown
-      ? `<span class="adv-pill" data-ut-title="Service Health 상태" data-ut-body="${esc(shMessage)}"><span>Service Health</span><strong>${esc(shStateText)}</strong></span>`
-      : "";
-    if (railSlot) {
-      const shortPillarLabel = (p) => {
-        const key = String(p.pillar || "").toLowerCase();
-        if (key === "cost") return "비용";
-        if (key === "security") return "보안";
-        if (key === "reliability") return "신뢰성";
-        if (key === "operational_excellence") return "운영";
-        if (key === "performance") return "성능";
-        return String(p.label_ko || key).slice(0, 4);
-      };
-      const CIRC = 2 * Math.PI * 16; // ~100.53
-      const buildRingItem = ({ href, shortLbl, fullTitle, scorePct, measured, activeCnt, evalCnt, bodyText, tone, metaText }) => {
-        const pct = measured && typeof scorePct === "number" ? Math.max(0, Math.min(100, scorePct)) : 0;
-        const dashOffset = (CIRC * (1 - pct / 100)).toFixed(2);
-        const strokeColor = !measured
-          ? "var(--cs-hairline)"
-          : pct >= 70
-            ? "var(--sig-live)"
-            : pct >= 40
-              ? "var(--sig-auto)"
-              : "var(--sig-sre)";
-        const centerTxt = measured ? `${Math.round(pct)}%` : "—";
-        const valText = measured ? `${esc(scorePct)}%` : "미측정";
-        const defaultBody = measured
-          ? `${fullTitle} 실측 포스처 점수 ${esc(scorePct)}%${typeof activeCnt === "number" ? ` · 개선 권장 ${esc(activeCnt)}건` : ""}${typeof evalCnt === "number" ? ` (평가 ${esc(evalCnt)}건)` : ""}`
-          : (bodyText || "아직 수집된 데이터가 없습니다.");
-        const tag = href ? "a" : "div";
-        const hrefAttr = href ? ` href="${esc(href)}" data-adv-stop-prop="1"` : ` tabindex="0" role="note"`;
-        return `<${tag} class="adv-ring-item${measured ? "" : " is-unmeasured"}"${hrefAttr} data-ut-title="${esc(fullTitle)}" data-ut-val="${esc(valText)}" data-ut-body="${esc(bodyText || defaultBody)}" data-ut-meta="${esc(metaText || (href ? "클릭하여 해당 필러 규칙 보기" : "아직 측정하지 않음"))}" data-ut-tone="${esc(tone || (measured ? (pct >= 70 ? "live" : pct >= 40 ? "auto" : "sre") : "auto"))}">
-          <svg class="adv-ring-svg" viewBox="0 0 44 44" aria-hidden="true">
-            <circle cx="22" cy="22" r="16" fill="none" stroke="${measured ? "var(--cs-hairline-soft)" : "var(--cs-hairline)"}" stroke-width="${measured ? "3.2" : "1.6"}"${measured ? "" : ' stroke-dasharray="2.5 3.5" stroke-linecap="round"'} />
-            ${measured ? `<circle cx="22" cy="22" r="16" fill="none" stroke="${strokeColor}" stroke-width="3.2" stroke-linecap="round" stroke-dasharray="${CIRC.toFixed(2)}" stroke-dashoffset="${dashOffset}" transform="rotate(-90 22 22)" />` : ""}
-            <text x="22" y="22.5" text-anchor="middle" dominant-baseline="central" class="adv-ring-val">${esc(centerTxt)}</text>
-          </svg>
-          <span class="adv-ring-lbl">${esc(shortLbl)}</span>
-        </${tag}>`;
-      };
-      const pillarRings = (data.pillars || []).map((p) => buildRingItem({
-        href: `/governance/rules?framework=adv-waf&adv_pillar=${encodeURIComponent(p.pillar)}`,
-        shortLbl: shortPillarLabel(p),
-        fullTitle: `Well-Architected · ${p.label_ko}`,
-        scorePct: p.score_pct,
-        measured: Boolean(p.measured),
-        activeCnt: p.active_recommendations,
-        evalCnt: p.evaluated_count,
-      }));
-      if (shUnknown) {
-        pillarRings.push(buildRingItem({
-          href: "",
-          shortLbl: "상태",
-          fullTitle: "Azure Service Health",
-          scorePct: null,
-          measured: false,
-          bodyText: shMessage,
-          tone: "auto",
-          metaText: shStateText,
-        }));
-      }
-      box.innerHTML = `
-        <summary>
-          <span>Well-Architected 개선 권장</span>
-          <span class="disc-meta">${data.measured ? `${esc(data.overall_score_pct)}% · 활성 ${esc(s.active_recommendations)}건 · 추정 연 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"}</span>
-        </summary>
-        <div class="adv-inline-body">
-          <div class="adv-rail-ring-row" role="list" aria-label="Well-Architected 6대 영역 원형 점수">${pillarRings.join("")}</div>
-          <div class="adv-rail-qw-list">
-            ${qw.length ? qw.map((r) => `
-              <button type="button" class="adv-rail-qw-item" data-adv-open="${esc(r.id)}" data-action-surface="sidebar">
-                <span class="adv-rail-qw-title">${esc(r.title_ko)}</span>
-                <span class="adv-rail-qw-meta">
-                  <span>${esc(r.pillar_label_ko)} · ${esc(r.active_count)}/${esc(r.total_evaluated)}</span>
-                  <span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span>
-                </span>
-              </button>
-            `).join("") : `<div style="font-size:12px;color:var(--cs-text-soft);padding:6px 2px;">활성 Quick-Win 없음 또는 미측정 상태</div>`}
-          </div>
-          <div class="adv-inline-bar" style="justify-content:space-between;padding-top:2px;">
-            <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
-            <div class="adv-inline-bar">
-              <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 →</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx">Excel</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv">CSV</a>
-            </div>
-          </div>
-        </div>
-      `;
-    } else {
-      box.innerHTML = `
-        <summary>
-          <span>Well-Architected 개선 권장 · 포스처 요약 (${data.measured ? `${esc(data.overall_score_pct)}% · 활성 ${esc(s.active_recommendations)}건 · 연 추정 절감 ${fmtUsd(s.total_yearly_savings_usd)}` : "미측정"})</span>
-          <span class="adv-inline-bar">${pills} ${shNote}</span>
-        </summary>
-        <div class="adv-inline-body">
-          <div class="adv-inline-bar" style="justify-content:space-between;">
-            <span style="font-size:12.5px;color:var(--cs-text-soft);">먼저 하면 좋은 개선 항목입니다. 누르면 이유와 조치 방법을 볼 수 있습니다.</span>
-            <div class="adv-inline-bar">
-              <a class="cs-btn cs-btn-sm" href="/overview/verticals">점수 · What-If →</a>
-              <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">전체 32규칙 · 은퇴 →</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx">Excel</a>
-              <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv">CSV</a>
-            </div>
-          </div>
-          <div class="adv-inline-table-wrap">
-            <table class="adv-inline-table">
-              <thead><tr><th>권장사항 (Quick-Win Top 4)</th><th>필러 · 담당</th><th>활성 리소스</th><th>점수 상승</th><th>비용 파급 / 추정 절감</th></tr></thead>
-              <tbody>
-                ${qw.length ? qw.map((r) => `
-                  <tr class="adv-click-row" data-adv-open="${esc(r.id)}">
-                    <td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td>
-                    <td><span class="adv-pill">${esc(r.pillar_label_ko)} · ${esc(r.owner_agent)}</span></td>
-                    <td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td>
-                    <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
-                    <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
-                  </tr>
-                `).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">활성 Quick-Win 없음 또는 미측정 상태</td></tr>`}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      `;
+    if (sh && sh.state !== "measured") {
+      const note = currentLang() === "en" ? sh.message : sh.message_ko;
+      bars.push(`<div class="is-unmeasured" tabindex="0" role="note" data-ut-title="Azure Service Health" data-ut-body="${esc(note)}"><span>서비스 상태</span><span></span><strong>${esc(serviceHealthStateText(sh.state, "ko"))}</strong></div>`);
     }
+    const recs = (data.quick_wins || []).slice(0, 4).map((r) => `
+        <button type="button" class="ov-wa-rec" data-adv-open="${esc(r.id)}">
+          <span><strong>${esc(r.title_ko)}</strong><small>${esc(r.pillar_label_ko)} · 대상 ${esc(r.active_count)}개</small></span>
+          <em>+${esc(r.potential_score_increase_pct)}%p</em>
+        </button>`).join("");
+    const active = data.summary?.active_recommendations;
+    // A refresh must not close an open export menu.
+    if (box.querySelector(".ov-wa-export[open]")) return;
+    box.innerHTML = `
+      <div class="ov-dash-card-head">
+        <h3 class="card-title" id="advDashTitle">Well-Architected 점수</h3>
+        <strong class="ov-wa-score">${data.measured ? `${esc(data.overall_score_pct)}%` : "미측정"}</strong>
+      </div>
+      <div class="ov-wa-bars">${bars.join("")}</div>
+      <h4>점수를 가장 많이 올리는 개선</h4>
+      ${recs || `<p class="ov-dash-note">${data.measured ? "지금 권장하는 개선이 없습니다." : "아직 측정하지 못했습니다"}</p>`}
+      <div class="ov-wa-foot">
+        <a class="cs-btn cs-btn-sm" href="/governance/rules?framework=adv-waf">${active ? `권장 ${esc(active)}건 모두 보기` : "권장 규칙 모두 보기"}</a>
+        <details class="ov-wa-export">
+          <summary class="cs-btn cs-btn-sm">내보내기</summary>
+          <div><a href="/api/v1/advisor/export?format=xlsx">Excel</a><a href="/api/v1/advisor/export?format=csv">CSV</a></div>
+        </details>
+      </div>
+    `;
     bindOpenTriggers(box);
   }
 
@@ -1320,400 +1127,6 @@
     box.querySelector("#advCostLbSel")?.addEventListener("change", (e) => { st.riLookback = Number(e.target.value || 30); enhanceCost(panelId); });
   }
 
-  /* ── 4. /governance/rules (Unified Well-Architected 5-Pillar Rail Pane — Lazy Loaded on Tab Click) ── */
-  async function enhanceGovernanceRules(explicitHost) {
-    const panel = document.querySelector('.panel-view[data-panel-id="rules"]');
-    if (!panel || panel.hidden) return;
-    const host = explicitHost || panel.querySelector("#govAdvisorWafPane");
-    if (!host) return;
-    if (host.hidden && hasAdvisorDeepLinkParams()) {
-      if (typeof window.fdaiActivateGovernanceRulesRail === "function") {
-        window.fdaiActivateGovernanceRulesRail("adv-waf", { preserveFilters: true });
-      } else {
-        const railBtn = panel.querySelector('[data-rule-rail="adv-waf"], [data-rail="adv-waf"], [data-gov-rail="adv-waf"]');
-        if (railBtn) railBtn.click();
-        else host.hidden = false;
-      }
-    }
-    // Only render into the dedicated rail tab pane (#govAdvisorWafPane) when active; never bolt onto bottom of rules table.
-    if (host.hidden) return;
-
-    host.setAttribute("aria-busy", "true");
-    const qs = new URLSearchParams({
-      rg: st.rg,
-      pillar: st.pillar,
-      viewing: st.viewing,
-      impact: st.impact,
-      resource_type: st.resourceType,
-      sort: st.sort,
-      search: st.search,
-      ri_term: st.riTerm,
-      ri_lookback: String(st.riLookback),
-    });
-    const ovQs = new URLSearchParams({ rg: st.rg, ri_term: st.riTerm, ri_lookback: String(st.riLookback) });
-    const [recs, assess, ovResp] = await Promise.all([
-      fetchJson(`/api/v1/advisor/recommendations?${qs}`, null, "adv_gov_rules"),
-      fetchJson("/api/v1/advisor/assessments", null, "adv_gov_assess"),
-      st.overview ? Promise.resolve(st.overview) : fetchJson(`/api/v1/advisor/overview?${ovQs}`, null, "adv_gov_ov"),
-    ]);
-    // A newer request has taken over the pane and will draw it.
-    if (!recs && st.inFlight.has("adv_gov_rules")) return;
-    host.setAttribute("aria-busy", "false");
-    if (!recs) {
-      const skeleton = host.querySelector("[data-adv-rules-skeleton]");
-      if (skeleton) {
-        host.querySelector(".cs-badge")?.remove();
-        const note = document.createElement("p");
-        note.className = "cell-muted";
-        note.textContent = "권장 사항을 불러오지 못했습니다. 잠시 뒤 다시 열어 주세요.";
-        skeleton.replaceWith(note);
-      }
-      return;
-    }
-    if (host.hidden) return;
-    if (ovResp) st.overview = ovResp;
-    const ov = st.overview || {};
-    const ovSum = ov.summary || {};
-    syncAdvisorUrlState();
-
-    const rawItems = recs.items || [];
-    let items = rawItems;
-    if (st.retirementsOnly) {
-      items = items.filter((r) => r.retirement_days_left !== null && r.retirement_days_left !== undefined);
-    } else if (st.savingsOnly) {
-      items = items.filter((r) => Number(r.total_yearly_savings_usd || 0) > 0);
-    }
-    const k = recs.kpi || {};
-    const assessList = assess?.items || [];
-    const totalActiveRecs = typeof ovSum.active_recommendations === "number"
-      ? ovSum.active_recommendations
-      : Number(k.matching_recommendations ?? rawItems.length);
-
-    const totalYearlySavings = Number(ovSum.total_yearly_savings_usd ?? k.total_yearly_savings_usd ?? 0);
-    const totalCarbonKg = Number(ovSum.total_yearly_carbon_kg_co2e ?? k.total_yearly_carbon_kg_co2e ?? 0);
-    const retirementsCount = typeof ovSum.active_retirements === "number"
-      ? ovSum.active_retirements
-      : rawItems.filter((r) => r.retirement_days_left !== null && r.retirement_days_left !== undefined).length;
-    const savingsRecsCount = Number((ov.pillars || []).find((p) => p.pillar === "cost")?.active_recommendations
-      ?? rawItems.filter((r) => Number(r.total_yearly_savings_usd || 0) > 0).length);
-
-    window.__govAdvisorSummaryCache = {
-      overview: ov,
-      totalActiveRecs,
-      retirementsCount,
-      savingsRecsCount,
-      assessCount: assessList.length,
-    };
-    if (typeof window.fdaiRefreshGovRulesSideRail === "function") {
-      window.fdaiRefreshGovRulesSideRail();
-    }
-
-    const impCounts = { high: 0, medium: 0, low: 0 };
-    rawItems.forEach((r) => {
-      const imp = String(r.impact || "low").toLowerCase();
-      if (imp === "high" || imp === "medium" || imp === "low") impCounts[imp] += 1;
-    });
-    const impTotal = Math.max(1, impCounts.high + impCounts.medium + impCounts.low);
-
-    const pillarsSorted = (ov.pillars || []).slice().sort((a, b) => Number(a.score_pct ?? 100) - Number(b.score_pct ?? 100));
-    const pillarBarsHtml = pillarsSorted.map((p) => {
-      const pct = typeof p.score_pct === "number" ? Math.max(0, Math.min(100, p.score_pct)) : 0;
-      const tone = pct < 30 ? "is-violated" : pct < 60 ? "is-pending" : "is-compliant";
-      const isAct = st.pillar === p.pillar && !st.retirementsOnly && !st.savingsOnly;
-      const cnt = Number(p.active_recommendations ?? 0);
-      return `
-        <button type="button" class="cs-bar-btn${isAct ? " is-active" : ""}" data-adv-pillar-btn="${esc(p.pillar)}" aria-pressed="${isAct}">
-          <span class="cs-bar-label">${esc(p.label_ko || p.pillar)}</span>
-          <span class="cs-bar-track"><span class="cs-bar-fill ${tone}" style="width:${Math.max(4, Math.round(pct))}%"></span></span>
-          <span class="cs-bar-num">${pct.toFixed(1)}% · ${esc(cnt)}건</span>
-        </button>`;
-    }).join("");
-
-    const quickWins = (ov.quick_wins && ov.quick_wins.length ? ov.quick_wins : rawItems).slice(0, 3);
-    const qwHtml = quickWins.length
-      ? quickWins.map((r) => {
-          const sav = Number(r.total_yearly_savings_usd || 0);
-          const metric = sav > 0 ? `추정 연 ${fmtUsd(sav)}` : `+${Number(r.potential_score_increase_pct || 0).toFixed(1)}%p`;
-          return `
-            <button type="button" class="gov-adv-qw-btn" data-adv-open="${esc(r.id)}">
-              <span class="gov-adv-qw-title">${esc(r.title_ko)}</span>
-              <span class="gov-adv-qw-metric">${esc(metric)}</span>
-            </button>`;
-        }).join("")
-      : `<div class="cell-muted" style="font-size:12px;">표시할 우선 개선 항목이 없습니다.</div>`;
-
-    const pillarLabelMap = {
-      all: "전체 5대 영역",
-      cost: "비용 최적화",
-      security: "보안",
-      reliability: "신뢰성",
-      operational_excellence: "운영 우수성",
-      performance: "성능 효율성",
-    };
-    const activeScopeTag = st.retirementsOnly
-      ? "서비스 은퇴 임박"
-      : st.savingsOnly
-        ? "비용 절감 항목"
-        : (pillarLabelMap[st.pillar] || st.pillar);
-    const activeRuleId = (st.activeRule && st.activeRule.id) || (new URLSearchParams(location.search || "").get("adv_rule") || "");
-
-    const viewModes = [
-      { id: "active", label: "활성" },
-      { id: "completed", label: "완료" },
-      { id: "postponed", label: "연기" },
-      { id: "dismissed", label: "예외" },
-      { id: "all", label: "전체" },
-    ];
-
-    host.innerHTML = `
-      <div class="card-head gov-pane-compact-head">
-        <div>
-          <h3 class="card-title">Azure 아키텍처 5대 영역 권장 조치</h3>
-          <p class="card-desc">비용·보안·신뢰성·운영·성능 5대 영역의 실측 권장사항과 서비스 은퇴 일정을 확인합니다. 항목 클릭 시 상세 검토 · 조치 패널이 열립니다.</p>
-        </div>
-        <div class="toolbar-inline">
-          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=xlsx&pillar=${encodeURIComponent(st.pillar)}">Excel (.xlsx)</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=csv&pillar=${encodeURIComponent(st.pillar)}">CSV 내보내기</a>
-          <a class="cs-btn cs-btn-sm" href="/api/v1/advisor/export?format=json&pillar=${encodeURIComponent(st.pillar)}">JSON 내보내기</a>
-        </div>
-      </div>
-
-      <div class="cs-kpi-strip" aria-label="Azure 권장 조치 핵심 요약" style="margin-bottom:10px;">
-        <div class="cs-kpi-tile" style="cursor:default;">
-          <div class="cs-kpi-head"><span class="cs-kpi-label">종합 점수</span></div>
-          <div class="cs-kpi-metric-row"><strong class="cs-kpi-val">${ov.measured ? `${Number(ov.overall_score_pct ?? 0).toFixed(1)}%` : "미측정"}</strong><span class="cs-kpi-unit">5대 영역</span></div>
-          <div class="cs-kpi-meta"><span>실측 리소스 <strong>${Number(ovSum.total_inventory_resources ?? k.evaluated_resources ?? 0).toLocaleString("ko-KR")}개</strong></span></div>
-        </div>
-        <button type="button" class="cs-kpi-tile${!st.retirementsOnly && !st.savingsOnly && st.pillar === "all" && st.impact === "all" ? " is-active" : ""}" id="advKpiAllBtn">
-          <div class="cs-kpi-head"><span class="cs-kpi-label">활성 권장 조치</span><span class="cs-kpi-arrow">전체</span></div>
-          <div class="cs-kpi-metric-row"><strong class="cs-kpi-val">${Number(totalActiveRecs).toLocaleString("ko-KR")}건</strong></div>
-          <div class="cs-kpi-meta"><span>영향 리소스 <strong>${Number(ovSum.active_resource_findings ?? k.active_resources ?? 0).toLocaleString("ko-KR")}</strong> / ${Number(k.evaluated_resources ?? ovSum.total_inventory_resources ?? 0).toLocaleString("ko-KR")}</span></div>
-        </button>
-        <button type="button" class="cs-kpi-tile${st.savingsOnly ? " is-active" : ""}" id="advKpiSavingsBtn">
-          <div class="cs-kpi-head"><span class="cs-kpi-label">연간 추정 절감</span><span class="cs-kpi-arrow">필터</span></div>
-          <div class="cs-kpi-metric-row"><strong class="cs-kpi-val">${totalYearlySavings > 0 ? fmtUsd(totalYearlySavings) : "없음"}</strong></div>
-          <div class="cs-kpi-meta"><span>비용 <strong>${savingsRecsCount}건</strong>${totalCarbonKg > 0 ? ` · 탄소 ${totalCarbonKg.toFixed(0)} kg/yr` : ""}</span></div>
-        </button>
-        <button type="button" class="cs-kpi-tile${st.retirementsOnly ? " is-active" : ""}" id="advKpiRetireBtn">
-          <div class="cs-kpi-head"><span class="cs-kpi-label">서비스 은퇴 임박</span><span class="cs-kpi-arrow">필터</span></div>
-          <div class="cs-kpi-metric-row"><strong class="cs-kpi-val">${Number(retirementsCount).toLocaleString("ko-KR")}건</strong></div>
-          <div class="cs-kpi-meta"><span>클릭해 은퇴 D-Day 항목만 보기</span></div>
-        </button>
-      </div>
-
-      <section class="gov-visual-summary" id="advVisualSummary" data-collapsed="${st.summaryCollapsed ? "true" : "false"}" aria-label="Azure 권장 조치 분포 요약">
-        <div class="gov-visual-summary-head">
-          <div class="gov-visual-summary-meta">
-            <span>보기 범위 <strong>${esc(activeScopeTag)}</strong></span>
-            <span>표시 <strong>${items.length}건</strong></span>
-            ${st.impact !== "all" ? `<span>영향도 <strong>${st.impact === "high" ? "높음" : st.impact === "medium" ? "보통" : "낮음"}</strong></span>` : ""}
-          </div>
-          <button type="button" class="cs-btn cs-btn-sm" id="advToggleSummaryBtn">${st.summaryCollapsed ? "요약 펼치기" : "요약 접기"}</button>
-        </div>
-        <div class="gov-visual-summary-grid">
-          <div class="gov-vsum-col">
-            <div class="gov-vsum-col-title"><span>1. 5대 영역 실측 점수 (클릭 필터)</span></div>
-            <div class="cs-bar-list">${pillarBarsHtml || `<div class="cell-muted" style="font-size:12px;">영역별 점수 미측정</div>`}</div>
-          </div>
-          <div class="gov-vsum-col">
-            <div class="gov-vsum-col-title"><span>2. 영향도 · 처리 상태</span><span>총 ${rawItems.length}건</span></div>
-            <div class="cs-stack-bar is-compact" role="img" aria-label="영향도 분포 높음 ${impCounts.high}건 보통 ${impCounts.medium}건 낮음 ${impCounts.low}건">
-              <span class="cs-stack-seg is-violated" style="width:${((impCounts.high / impTotal) * 100).toFixed(1)}%"></span>
-              <span class="cs-stack-seg is-pending" style="width:${((impCounts.medium / impTotal) * 100).toFixed(1)}%"></span>
-              <span class="cs-stack-seg is-compliant" style="width:${((impCounts.low / impTotal) * 100).toFixed(1)}%"></span>
-            </div>
-            <div class="cs-bar-list">
-              <button type="button" class="cs-bar-btn${st.impact === "high" ? " is-active" : ""}" data-adv-impact-btn="high" aria-pressed="${st.impact === "high"}">
-                <span class="cs-bar-label">높음 (High)</span>
-                <span class="cs-bar-track"><span class="cs-bar-fill is-violated" style="width:${Math.round((impCounts.high / impTotal) * 100)}%"></span></span>
-                <span class="cs-bar-num">${impCounts.high}건</span>
-              </button>
-              <button type="button" class="cs-bar-btn${st.impact === "medium" ? " is-active" : ""}" data-adv-impact-btn="medium" aria-pressed="${st.impact === "medium"}">
-                <span class="cs-bar-label">보통 (Medium)</span>
-                <span class="cs-bar-track"><span class="cs-bar-fill is-pending" style="width:${Math.round((impCounts.medium / impTotal) * 100)}%"></span></span>
-                <span class="cs-bar-num">${impCounts.medium}건</span>
-              </button>
-              <button type="button" class="cs-bar-btn${st.impact === "low" ? " is-active" : ""}" data-adv-impact-btn="low" aria-pressed="${st.impact === "low"}">
-                <span class="cs-bar-label">낮음 (Low)</span>
-                <span class="cs-bar-track"><span class="cs-bar-fill is-compliant" style="width:${Math.round((impCounts.low / impTotal) * 100)}%"></span></span>
-                <span class="cs-bar-num">${impCounts.low}건</span>
-              </button>
-            </div>
-            <div class="gov-adv-state-pills" role="group" aria-label="처리 상태 빠른 전환">
-              ${viewModes.map((m) => `<button type="button" class="gov-adv-state-pill${st.viewing === m.id ? " is-active" : ""}" data-adv-view-btn="${m.id}" aria-pressed="${st.viewing === m.id}">${m.label}</button>`).join("")}
-            </div>
-          </div>
-          <div class="gov-vsum-col">
-            <div class="gov-vsum-col-title"><span>3. 즉시 효과 Top 3 (클릭 상세)</span></div>
-            <div class="gov-adv-qw-list">${qwHtml}</div>
-          </div>
-        </div>
-      </section>
-
-      ${serviceHealthSection(ov, currentLang())}
-
-      <div class="gov-adv-filter-bar" role="search" aria-label="Azure 권장 조치 필터">
-        <div class="search-wrap">
-          <svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg>
-          <input type="search" class="cs-input search-input" id="advGovSearch" value="${esc(st.search)}" placeholder="권장사항 · 은퇴 · 리소스 검색..." aria-label="권장사항 검색">
-        </div>
-        <select class="cs-select" id="advGovViewSel" aria-label="상태 필터">
-          <option value="active" ${st.viewing === "active" ? "selected" : ""}>상태: 활성</option>
-          <option value="completed" ${st.viewing === "completed" ? "selected" : ""}>상태: 완료 · 준수</option>
-          <option value="postponed" ${st.viewing === "postponed" ? "selected" : ""}>상태: 연기됨</option>
-          <option value="dismissed" ${st.viewing === "dismissed" ? "selected" : ""}>상태: 예외 처리</option>
-          <option value="all" ${st.viewing === "all" ? "selected" : ""}>상태: 전체</option>
-        </select>
-        <select class="cs-select" id="advResourceTypeFilter" aria-label="리소스 유형 필터">
-          <option value="all">리소스 유형: 전체 (${(recs.resource_types || []).length})</option>
-          ${(recs.resource_types || []).map((rt) => `<option value="${esc(rt)}" ${st.resourceType === rt ? "selected" : ""}>${esc(rt)}</option>`).join("")}
-        </select>
-        <select class="cs-select" id="advSortFilter" aria-label="정렬 기준">
-          <option value="score_desc" ${st.sort === "score_desc" ? "selected" : ""}>정렬: 점수 상승순</option>
-          <option value="savings_desc" ${st.sort === "savings_desc" ? "selected" : ""}>정렬: 연간 절감순</option>
-          <option value="active_desc" ${st.sort === "active_desc" ? "selected" : ""}>정렬: 영향 리소스순</option>
-          <option value="impact_desc" ${st.sort === "impact_desc" ? "selected" : ""}>정렬: 영향도순</option>
-          <option value="completion_asc" ${st.sort === "completion_asc" ? "selected" : ""}>정렬: 준수율 낮은순</option>
-        </select>
-        <button type="button" class="cs-btn cs-btn-sm" id="advGovResetBtn">초기화</button>
-      </div>
-
-      <div class="table-wrap">
-        <table class="cs-table" aria-label="Azure 아키텍처 5대 영역 개선 권장 목록">
-          <thead>
-            <tr>
-              <th>권장사항 (클릭 시 상세 검토 · 조치 패널)</th>
-              <th>영향도</th>
-              <th>영향 / 평가</th>
-              <th>준수율</th>
-              <th>점수 상승</th>
-              <th>비용 영향 · 추정 절감</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${items.length ? items.map((r) => `
-              <tr class="gov-rule-row adv-click-row${activeRuleId && activeRuleId === r.id ? " is-selected" : ""}" tabindex="0" aria-selected="${activeRuleId && activeRuleId === r.id ? "true" : "false"}" data-adv-open="${esc(r.id)}">
-                <td>
-                  <button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button>
-                  <div class="cell-muted" style="font-size:12px;margin-top:2px;">
-                    <span class="cs-badge tone-neutral">${esc(r.pillar_label_ko)}</span> ${esc(r.waf_ref)} · ${esc(r.owner_agent)}
-                    ${r.retirement_days_left !== null && r.retirement_days_left !== undefined ? `<span class="adv-dday-pill ${r.retirement_days_left <= 45 ? "is-urgent" : "is-soon"}">${retirementLabel(r.retirement_days_left)}</span>` : ""}
-                  </div>
-                </td>
-                <td>${impactPill(r.impact)}</td>
-                <td class="cell-mono"><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td>
-                <td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td>
-                <td><span class="adv-score-delta-pill">+${esc(r.potential_score_increase_pct)}%p</span></td>
-                <td>${r.total_yearly_savings_usd > 0 ? `<span class="adv-carbon-pill">추정 연 ${fmtUsd(r.total_yearly_savings_usd)}</span>` : costPill(r.cost_implication_tier)}</td>
-              </tr>
-            `).join("") : `<tr><td colspan="6" class="cell-muted" style="text-align:center;padding:16px;">일치하는 권장사항이 없습니다.</td></tr>`}
-          </tbody>
-        </table>
-      </div>
-
-      <details class="adv-inline-disclosure" id="advGovAssessDetails" style="margin-top:12px;"${st.advisorView === "assessments" ? " open" : ""}>
-        <summary><span>워크로드 평가 실행 · 이력 (WARA 393 · WAF 59 · 현재 ${assessList.length}건)</span><span class="cs-badge tone-neutral">실측 기반 생성</span></summary>
-        <div class="adv-inline-body">
-          <form id="advGovAssessForm" class="adv-form-inline">
-            <label class="adv-field-inline">평가명<input type="text" name="name" placeholder="예: Q4 핵심 워크로드 WARA 평가" required></label>
-            <label class="adv-field-inline">프레임워크<select name="framework"><option value="azure-wara">WARA 393</option><option value="azure-waf">WAF 5대 영역</option><option value="azure-mcsb">MCSB</option><option value="finops">FinOps</option></select></label>
-            <label class="adv-field-inline">워크로드<input type="text" name="workload" value="fdai-core-control-plane" required></label>
-            <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">새 평가 생성</button>
-          </form>
-          ${assessList.length ? `<div class="table-wrap"><table class="cs-table"><thead><tr><th>평가명</th><th>프레임워크</th><th>워크로드</th><th>자동 검증</th><th>실측 점수</th></tr></thead><tbody>${assessList.map((a) => `<tr><td><strong>${esc(a.name)}</strong></td><td><code>${esc(a.framework)}</code></td><td>${esc(a.workload)}</td><td>${esc(a.auto_checked)}규칙 / 탐지 ${esc(a.recommendations_found)}건</td><td><strong>${a.score_pct !== null && a.score_pct !== undefined ? `${esc(a.score_pct)}%` : "미측정"}</strong></td></tr>`).join("")}</tbody></table></div>` : `<div class="cell-muted" style="font-size:12.5px;">아직 생성된 워크로드 평가가 없습니다 (가짜 시드 점수를 표시하지 않습니다).</div>`}
-        </div>
-      </details>
-    `;
-
-    bindOpenTriggers(host);
-    host.querySelectorAll("tr.adv-click-row").forEach((tr) => {
-      tr.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          const rid = tr.getAttribute("data-adv-open");
-          if (rid) openRuleDrawer(rid);
-        }
-      });
-    });
-    host.querySelector("#advToggleSummaryBtn")?.addEventListener("click", () => {
-      st.summaryCollapsed = !st.summaryCollapsed;
-      const box = host.querySelector("#advVisualSummary");
-      const btn = host.querySelector("#advToggleSummaryBtn");
-      if (box) box.setAttribute("data-collapsed", st.summaryCollapsed ? "true" : "false");
-      if (btn) btn.textContent = st.summaryCollapsed ? "요약 펼치기" : "요약 접기";
-    });
-    host.querySelector("#advKpiAllBtn")?.addEventListener("click", () => {
-      st.pillar = "all"; st.impact = "all"; st.retirementsOnly = false; st.savingsOnly = false; st.advisorView = "";
-      enhanceGovernanceRules(host);
-    });
-    host.querySelector("#advKpiSavingsBtn")?.addEventListener("click", () => {
-      st.savingsOnly = !st.savingsOnly;
-      st.retirementsOnly = false;
-      st.advisorView = st.savingsOnly ? "savings" : "";
-      st.pillar = st.savingsOnly ? "cost" : "all";
-      enhanceGovernanceRules(host);
-    });
-    host.querySelector("#advKpiRetireBtn")?.addEventListener("click", () => {
-      st.retirementsOnly = !st.retirementsOnly;
-      st.savingsOnly = false;
-      st.advisorView = st.retirementsOnly ? "retirements" : "";
-      st.pillar = st.retirementsOnly ? "reliability" : "all";
-      enhanceGovernanceRules(host);
-    });
-    host.querySelectorAll("[data-adv-pillar-btn]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const pid = btn.getAttribute("data-adv-pillar-btn") || "all";
-        st.retirementsOnly = false;
-        st.savingsOnly = false;
-        st.advisorView = "";
-        st.pillar = st.pillar === pid ? "all" : pid;
-        enhanceGovernanceRules(host);
-      });
-    });
-    host.querySelectorAll("[data-adv-impact-btn]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        const imp = btn.getAttribute("data-adv-impact-btn") || "all";
-        st.impact = st.impact === imp ? "all" : imp;
-        enhanceGovernanceRules(host);
-      });
-    });
-    host.querySelectorAll("[data-adv-view-btn]").forEach((btn) => {
-      btn.addEventListener("click", () => {
-        st.viewing = btn.getAttribute("data-adv-view-btn") || "active";
-        enhanceGovernanceRules(host);
-      });
-    });
-    host.querySelector("#advGovViewSel")?.addEventListener("change", (e) => { st.viewing = e.target.value; enhanceGovernanceRules(host); });
-    host.querySelector("#advResourceTypeFilter")?.addEventListener("change", (e) => { st.resourceType = e.target.value; enhanceGovernanceRules(host); });
-    host.querySelector("#advSortFilter")?.addEventListener("change", (e) => { st.sort = e.target.value; enhanceGovernanceRules(host); });
-    let advSearchTimer = 0;
-    host.querySelector("#advGovSearch")?.addEventListener("input", (e) => {
-      st.search = e.target.value;
-      window.clearTimeout(advSearchTimer);
-      advSearchTimer = window.setTimeout(() => enhanceGovernanceRules(host), 220);
-    });
-    host.querySelector("#advGovResetBtn")?.addEventListener("click", () => {
-      st.pillar = "all"; st.viewing = "active"; st.impact = "all"; st.resourceType = "all"; st.sort = "score_desc"; st.search = ""; st.advisorView = ""; st.retirementsOnly = false; st.savingsOnly = false;
-      enhanceGovernanceRules(host);
-    });
-    host.querySelector("#advGovAssessForm")?.addEventListener("submit", async (e) => {
-      e.preventDefault();
-      const fd = new FormData(e.target);
-      const ok = await fetchJson("/api/v1/advisor/assessments", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ name: fd.get("name"), framework: fd.get("framework"), workload: fd.get("workload") }),
-      }, "adv_create_assess");
-      if (ok) enhanceGovernanceRules(host);
-    });
-    if (st.advisorView === "assessments") {
-      host.querySelector("#advGovAssessDetails")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
-    } else if (activeRuleId) {
-      const hitRow = host.querySelector(`tr.adv-click-row[data-adv-open="${CSS.escape(activeRuleId)}"]`);
-      if (hitRow) hitRow.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }
-
   /* ── 5. /governance/ontology (Lazy IQL Workbooks) & /governance/scope (Lazy RG Inclusion/Exclusion) ── */
   async function enhanceOntologyWorkbooks() {
     const panel = document.querySelector('.panel-view[data-panel-id="ontology"]');
@@ -1825,42 +1238,50 @@
     const panel = document.querySelector('.panel-view[data-panel-id="vulnerability-risk"]');
     if (!panel || panel.hidden) return;
     const data = await fetchJson("/api/v1/advisor/recommendations?pillar=security&viewing=active", null, "adv_ops_sec");
-    if (!data) return;
     const mountTarget = panel.querySelector("#vrViewPaneAdvisor") || panel;
+    if (!data) {
+      // A read that was replaced by a newer one also ends here, so an earlier list stays.
+      if (window.FdaiParts && !panel.querySelector("#advOpsSecMount") && !st.inFlight.has("adv_ops_sec")) mountTarget.replaceChildren(window.FdaiParts.state("error", { onRetry: enhanceOpsSecurity }));
+      return;
+    }
     let box = panel.querySelector("#advOpsSecMount");
     if (!box) {
-      box = document.createElement("details");
+      box = document.createElement("div");
       box.id = "advOpsSecMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
-      mountTarget.appendChild(box);
+      mountTarget.replaceChildren(box);
     } else if (box.parentElement !== mountTarget) {
       mountTarget.appendChild(box);
     }
-    const items = data.items || [];
+    const items = (data.items || []).filter((r) => Number(r.active_count) > 0 || !Number(r.total_evaluated));
     const tabBadge = document.getElementById("vrViewBadgeAdvisor");
     if (tabBadge) tabBadge.textContent = String(items.length);
-    box.innerHTML = `
-      <summary><span>Advisor 보안 하드닝 권장사항 (${items.length}건 · 활성 ${esc(data.kpi?.active_resources ?? 0)}/${esc(data.kpi?.evaluated_resources ?? 0)})</span><span class="adv-pill is-human">Forseti · Fix PR</span></summary>
-      <div class="adv-inline-body">
-        <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>보안 권장사항</th><th>영향도</th><th>활성 리소스</th><th>준수율</th></tr></thead><tbody>
-          ${items.map((r) => `<tr class="adv-click-row" data-adv-open="${esc(r.id)}" tabindex="0"><td><button type="button" class="adv-rec-btn" data-adv-open="${esc(r.id)}">${esc(r.title_ko)}</button></td><td>${impactPill(r.impact)}</td><td><strong>${esc(r.active_count)}</strong> / ${esc(r.total_evaluated)}</td><td>${progressHtml(r.completion_pct, r.active_count, r.total_evaluated)}</td></tr>`).join("")}
-        </tbody></table></div>
-      </div>
-    `;
-    bindOpenTriggers(box);
-    box.querySelectorAll("tr.adv-click-row[data-adv-open]").forEach((row) => {
-      row.addEventListener("click", () => {
-        box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
-      });
-      row.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          box.querySelectorAll("tr.adv-click-row").forEach((r) => r.classList.toggle("row-active", r === row));
-          openRuleDrawer(row.getAttribute("data-adv-open"));
-        }
-      });
-    });
+    const parts = window.FdaiParts;
+    if (!parts) return;
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const num = (n) => Number(n || 0).toLocaleString();
+    const impact = { high: [tx("높음", "High"), "sre"], medium: [tx("보통", "Medium"), "neutral"], low: [tx("낮음", "Low"), "neutral"] };
+    const rank = { high: 0, medium: 1, low: 2 };
+    const rows = items.slice().sort((x, y) => (rank[x.impact] ?? 3) - (rank[y.impact] ?? 3) || Number(y.active_count) - Number(x.active_count));
+    const list = parts.list(rows.map((r) => ({
+      badge: parts.badge(...(impact[r.impact] || impact.low)),
+      title: tx(r.title_ko, r.title_en || r.title_ko),
+      sub: tx(`평가한 ${num(r.total_evaluated)}개 중 ${num(r.active_count)}개를 고쳐야 함`, `${num(r.active_count)} of ${num(r.total_evaluated)} resources need a change`),
+      end: tx(`${num(r.active_count)}개`, num(r.active_count)),
+      onOpen: (node) => {
+        box.querySelectorAll(".fp-row").forEach((row) => row.classList.toggle("row-active", row === node));
+        openRuleDrawer(r.id);
+      },
+    })), { empty: tx("고칠 보안 권장 사항이 없습니다", "No security recommendation to apply") });
+    list.querySelectorAll(".fp-row").forEach((row, i) => row.setAttribute("data-adv-rec", rows[i].id));
+    const body = document.createElement("div");
+    body.className = "fp-card-body";
+    body.append(list);
+    const evaluated = Number(data.kpi?.evaluated_resources || 0);
+    box.replaceChildren(parts.card({
+      title: tx("고칠 보안 권장 사항", "Security recommendations to apply"),
+      count: tx(`${num(items.length)}가지 · 리소스 ${num(data.kpi?.active_resources)}개${evaluated ? ` (평가 ${num(evaluated)}개)` : ""}`, `${num(items.length)} kinds · ${num(data.kpi?.active_resources)} resources${evaluated ? ` (${num(evaluated)} checked)` : ""}`),
+      body,
+    }));
   }
 
   async function enhanceOpsAlerts() {
@@ -1868,32 +1289,50 @@
     if (!panel || panel.hidden) return;
     const data = await fetchJson("/api/v1/advisor/alerts", null, "adv_ops_alerts");
     if (!data) return;
+    const parts = window.FdaiParts;
+    if (!parts) return;
+    const tx = (ko, en) => (advIsEn() ? en : ko);
+    const signals = { new_recommendation: tx("새 권장 사항", "New recommendation"), score_regression: tx("점수 하락", "Score drop"), retirement_approaching: tx("서비스 종료 임박", "Service retirement ahead"), postpone_expired: tx("연기 기간 만료", "Postponement ended") };
+    const categories = { all: tx("모든 분야", "Every area"), cost: tx("비용", "Cost"), security: tx("보안", "Security"), reliability: tx("안정성", "Reliability"), operational_excellence: tx("운영", "Operations"), performance: tx("성능", "Performance") };
     let box = panel.querySelector("#advOpsAlertsMount");
+    // A refresh must not empty a form that someone is filling in.
+    if (box?.contains(document.activeElement)) return;
+    const wasOpen = Boolean(box?.querySelector("details")?.open);
     if (!box) {
-      box = document.createElement("details");
+      box = document.createElement("div");
       box.id = "advOpsAlertsMount";
-      box.className = "adv-inline-disclosure";
-      box.open = true;
       panel.appendChild(box);
     }
     const sp = new URLSearchParams(location.search || "");
     const preRule = sp.get("adv_alert_rule") || "";
     const preCat = sp.get("adv_alert_cat") || "all";
-    box.innerHTML = `
-      <summary><span>Advisor 권장사항 · 점수 회귀 · 은퇴 알림 규칙 (${(data.items || []).length}건)</span><span class="adv-pill">Action Group · Steward</span></summary>
-      <div class="adv-inline-body">
-        <form id="advOpsAlertForm" class="adv-form-inline">
-          <label class="adv-field-inline">알림 이름<input type="text" name="name" value="${preRule ? esc(`[Advisor] ${preRule}`) : ""}" placeholder="예: High 신뢰성·은퇴 알림" required></label>
-          <label class="adv-field-inline">시그널<select name="signal"><option value="new_recommendation">신규 권장사항</option><option value="score_regression">점수 회귀</option><option value="retirement_approaching">은퇴 임박</option><option value="postpone_expired">연기 만료</option></select></label>
-          <label class="adv-field-inline">카테고리<select name="category"><option value="all" ${preCat === "all" ? "selected" : ""}>전체</option><option value="cost" ${preCat === "cost" ? "selected" : ""}>비용</option><option value="security" ${preCat === "security" ? "selected" : ""}>보안</option><option value="reliability" ${preCat === "reliability" ? "selected" : ""}>신뢰성</option><option value="operational_excellence" ${preCat === "operational_excellence" ? "selected" : ""}>운영 우수성</option><option value="performance" ${preCat === "performance" ? "selected" : ""}>성능</option></select></label>
-          <label class="adv-field-inline">Action Group<input type="text" name="action_group" value="ag-fdai-sre-stewards" required></label>
-          <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">알림 생성</button>
-        </form>
-        <div class="adv-inline-table-wrap"><table class="adv-inline-table"><thead><tr><th>알림 이름</th><th>시그널</th><th>카테고리</th><th>Action Group</th><th>상태</th></tr></thead><tbody>
-          ${(data.items || []).length ? data.items.map((a) => `<tr><td><strong>${esc(a.name)}</strong></td><td><code>${esc(a.signal)}</code></td><td>${esc(a.category)}</td><td>${esc(a.action_group)}</td><td><span class="adv-pill ${a.enabled ? "is-low" : ""}">${a.enabled ? "활성" : "비활성"}</span></td></tr>`).join("") : `<tr><td colspan="5" style="text-align:center;color:var(--cs-text-soft);padding:12px;">등록된 Advisor 알림 규칙이 없습니다.</td></tr>`}
-        </tbody></table></div>
-      </div>
-    `;
+    const items = data.items || [];
+    const options = (map, chosen) => Object.entries(map).map(([value, label]) => `<option value="${value}" ${value === chosen ? "selected" : ""}>${esc(label)}</option>`).join("");
+    const body = document.createElement("div");
+    body.className = "fp-card-body";
+    body.append(parts.list(items.map((a) => ({
+      badge: parts.badge(a.enabled ? tx("사용", "On") : tx("꺼짐", "Off"), a.enabled ? "live" : "neutral"),
+      title: String(a.name || ""),
+      sub: [signals[a.signal] || a.signal, categories[a.category] || a.category, a.action_group].filter(Boolean).join(" · "),
+    })), { empty: tx("만든 알림이 없습니다", "No alert has been created"), page: 10 }));
+    const fold = document.createElement("details");
+    fold.className = "ops-fold";
+    fold.open = wasOpen || Boolean(preRule);
+    fold.innerHTML = `
+      <summary>${tx("새 알림 만들기", "Create an alert")}</summary>
+      <form id="advOpsAlertForm" class="adv-form-inline">
+        <label class="adv-field-inline">${tx("알림 이름", "Alert name")}<input type="text" name="name" value="${preRule ? esc(`[Advisor] ${preRule}`) : ""}" placeholder="${tx("예: 안정성 권장 사항 알림", "Example: reliability recommendations")}" required></label>
+        <label class="adv-field-inline">${tx("알릴 때", "When")}<select name="signal">${options(signals, "new_recommendation")}</select></label>
+        <label class="adv-field-inline">${tx("분야", "Area")}<select name="category">${options(categories, preCat)}</select></label>
+        <label class="adv-field-inline">${tx("받을 곳 (Action Group)", "Action Group")}<input type="text" name="action_group" value="ag-fdai-sre-stewards" required></label>
+        <button type="submit" class="cs-btn cs-btn-sm cs-btn-primary">${tx("알림 만들기", "Create alert")}</button>
+      </form>`;
+    body.append(fold);
+    box.replaceChildren(parts.card({
+      title: tx("Azure Advisor 권장 사항 알림", "Azure Advisor recommendation alerts"),
+      count: tx(`${items.length}건`, String(items.length)),
+      body,
+    }));
     box.querySelector("#advOpsAlertForm")?.addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
@@ -1913,7 +1352,9 @@
           enabled: true,
         }),
       }, "adv_create_alert");
-      if (ok) enhanceOpsAlerts();
+      if (!ok) return;
+      document.activeElement?.blur?.();
+      enhanceOpsAlerts();
     });
   }
 
@@ -2070,7 +1511,6 @@
     if (pid === "dashboard") enhanceDashboard(forceRefresh);
     else if (pid === "verticals") enhanceVerticals(forceRefresh);
     else if (pid === "cost-governance" || pid === "llm-cost") enhanceCost(pid);
-    else if (pid === "rules") enhanceGovernanceRules();
     else if (pid === "ontology") enhanceOntologyWorkbooks();
     else if (pid === "scope") enhanceScopeConfig();
     else if (pid === "vulnerability-risk") enhanceOpsSecurity();
@@ -2090,46 +1530,20 @@
   window.fdaiAdvisor = {
     openRule: openRuleDrawer,
     closeDrawer: closeAdvisorDrawer,
-    resetRulesFilters: resetAdvisorRulesFilters,
-    loadRulesPane: (host) => enhanceGovernanceRules(host),
-    setRulesFilter: (patch) => {
-      if (!patch || typeof patch !== "object") return;
-      if (patch.pillar !== undefined) st.pillar = patch.pillar;
-      if (patch.advisorView !== undefined) {
-        st.advisorView = patch.advisorView;
-        st.retirementsOnly = patch.advisorView === "retirements";
-        st.savingsOnly = patch.advisorView === "savings";
-      }
-      if (patch.impact !== undefined) st.impact = patch.impact;
-      if (patch.viewing !== undefined) st.viewing = patch.viewing;
-      const host = document.querySelector('.panel-view[data-panel-id="rules"] #govAdvisorWafPane');
-      if (host) enhanceGovernanceRules(host);
-    },
-    getState: () => ({
-      pillar: st.pillar,
-      advisorView: st.advisorView,
-      retirementsOnly: st.retirementsOnly,
-      savingsOnly: st.savingsOnly,
-      impact: st.impact,
-      viewing: st.viewing,
-    }),
     refresh: () => enhanceActivePanel(true),
   };
 
-  window.addEventListener("fdai:urlstatechange", () => {
-    hydrateFromUrl();
-  });
+  document.addEventListener("fdai:i18n-ready", () => { if (document.getElementById("advOpsSecMount")) enhanceOpsSecurity(); if (document.getElementById("advOpsAlertsMount")) enhanceOpsAlerts(); });
   window.addEventListener("fdai:panelchange", () => setTimeout(() => {
-    hydrateFromUrl();
     enhanceActivePanel(false);
   }, 60));
   window.addEventListener("popstate", () => setTimeout(() => {
-    const deepRule = hydrateFromUrl();
+    const deepRule = linkedRule();
     enhanceActivePanel(false);
     if (deepRule) openRuleDrawer(deepRule);
   }, 60));
   document.addEventListener("DOMContentLoaded", () => {
-    const deepRule = hydrateFromUrl();
+    const deepRule = linkedRule();
     setTimeout(() => {
       enhanceActivePanel(false);
       if (deepRule) openRuleDrawer(deepRule);

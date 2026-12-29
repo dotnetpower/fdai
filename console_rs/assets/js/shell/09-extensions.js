@@ -38,6 +38,14 @@
     const notifPreviewList = document.getElementById("fdaiNotifPreviewList");
     const notifCenterButton = document.getElementById("fdaiNotifOpenCenter");
     let notifModalReturnFocus = null;
+    const NOTIF_READ = "fdai:notice-read:";
+    const readNotice = (key) => {
+      try { return localStorage.getItem(NOTIF_READ + key) || ""; } catch (_e) { return ""; }
+    };
+    const rememberRead = (entry) => {
+      if (!entry.stateKey) return;
+      try { localStorage.setItem(NOTIF_READ + entry.reviewKey, entry.stateKey); } catch (_e) { /* storage can be off */ }
+    };
     const reviewNotifications = () => notifStore.filter((n) => n.reviewKey);
     const visibleNotifications = () => notifStore;
     const renderNotifBadge = () => {
@@ -71,6 +79,7 @@
       row.addEventListener("click", () => {
         if (!entry.openReview()) return;
         entry.unread = false;
+        rememberRead(entry);
         if (notifPreview?.matches(":popover-open")) notifPreview.hidePopover();
         if (notifBd && !notifBd.hidden) closeNotifModal();
         renderNotifBadge();
@@ -168,11 +177,18 @@
         const openReview = typeof obj.openReview === "function" ? obj.openReview : null;
         if (reviewKey && (!openReview)) return null;
         const nowIso = new Date().toISOString();
+        // With a state key, a notice that was read stays read on every page until its state changes.
+        const stateKey = reviewKey ? String(obj.stateKey || "") : "";
+        const isRead = Boolean(stateKey) && readNotice(reviewKey) === stateKey;
         const existing = reviewKey
           ? notifStore.find((x) => x.reviewKey === reviewKey)
           : notifStore.find((x) => !x.reviewKey && x.title === title && x.body === body);
         if (existing) {
           if (reviewKey) {
+            if (existing.stateKey !== stateKey) {
+              Object.assign(existing, { stateKey, unread: !isRead });
+              renderNotifBadge();
+            }
             if (existing.title !== title.slice(0, 120) || existing.body !== body.slice(0, 280) || existing.openReview !== openReview) {
               Object.assign(existing, { title: title.slice(0, 120), body: body.slice(0, 280), openReview, updatedAt: nowIso });
               refreshOpenNotifPreview();
@@ -193,9 +209,10 @@
           tone: String(obj.tone || "neutral"),
           href,
           reviewKey,
+          stateKey,
           openReview,
           count: 1,
-          unread: true,
+          unread: !isRead,
           updatedAt: nowIso,
         };
         notifStore.unshift(entry);
@@ -220,7 +237,7 @@
       list() { return visibleNotifications().slice(); },
       unreadCount() { return visibleNotifications().filter((x) => x.unread).length; },
       markAllRead() {
-        visibleNotifications().forEach((x) => { x.unread = false; });
+        visibleNotifications().forEach((x) => { x.unread = false; rememberRead(x); });
         renderNotifBadge();
         renderNotifModalBody();
       },

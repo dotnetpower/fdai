@@ -95,8 +95,12 @@ pub fn evaluate_unless_inhibition(
     edge: &CausalEdge,
     active_inhibitors: &BTreeMap<String, Option<bool>>,
 ) -> UnlessVerdict {
+    unless_verdict(&edge.unless_inhibitors, active_inhibitors)
+}
+
+fn unless_verdict(inhibitors: &[String], active_inhibitors: &BTreeMap<String, Option<bool>>) -> UnlessVerdict {
     let mut saw_unknown = false;
-    for inh in &edge.unless_inhibitors {
+    for inh in inhibitors {
         match active_inhibitors.get(inh) {
             Some(Some(true)) => return UnlessVerdict::Inhibit,
             Some(None) => saw_unknown = true,
@@ -600,6 +604,167 @@ mod tests {
         Ok(())
     }
 
+    /// The definition of the simulation, which reads every edge by name in every step.
+    fn simulate_step_by_step(
+        edges: &[DynamicalCausalEdge],
+        initial_state: &BTreeMap<String, f64>,
+        treatment: &str,
+        do_value: f64,
+        steps: usize,
+        damping: f64,
+        active_inhibitors: &BTreeMap<String, Option<bool>>,
+    ) -> Result<TimeUnrolledFeedbackReceipt, &'static str> {
+        let mut nodes: BTreeSet<String> = initial_state.keys().cloned().collect();
+        for e in edges {
+            nodes.insert(e.from.clone());
+            nodes.insert(e.to.clone());
+        }
+        if !nodes.contains(treatment) {
+            return Err("target node not present in dynamical causal graph");
+        }
+
+        let mut current: BTreeMap<String, f64> = nodes
+            .iter()
+            .map(|n| (n.clone(), initial_state.get(n).copied().unwrap_or(0.0)))
+            .collect();
+        current.insert(treatment.to_string(), do_value);
+        let mut history: Vec<BTreeMap<String, f64>> = vec![current.clone()];
+
+        let mut converged = false;
+        let mut max_delta = 0.0_f64;
+        let mut steps_executed = 0_usize;
+        let mut inhibited_edges = 0_usize;
+        let mut uncertain_edges = 0_usize;
+
+        for step in 1..=steps {
+            steps_executed = step;
+            let mut next = current.clone();
+            max_delta = 0.0;
+            let mut step_inhibited = 0_usize;
+            let mut step_uncertain = 0_usize;
+
+            for node in &nodes {
+                if node == treatment {
+                    next.insert(node.clone(), do_value);
+                    continue;
+                }
+                let mut acc = 0.0_f64;
+                let mut has_incoming = false;
+                for e in edges.iter().filter(|e| &e.to == node) {
+                    has_incoming = true;
+                    let proxy = CausalEdge {
+                        from: e.from.clone(),
+                        to: e.to.clone(),
+                        weight: e.weight,
+                        unless_inhibitors: e.unless_inhibitors.clone(),
+                    };
+                    match evaluate_unless_inhibition(&proxy, active_inhibitors) {
+                        UnlessVerdict::Allow => {
+                            let lag = e.lag_steps.clamp(1, 8);
+                            let src_idx = history.len().saturating_sub(lag);
+                            let pv = history[src_idx].get(&e.from).copied().unwrap_or(0.0);
+                            acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
+                        }
+                        UnlessVerdict::Inhibit => step_inhibited += 1,
+                        UnlessVerdict::Unknown => {
+                            // Fail-Closed: unobserved guard never suppresses causal propagation.
+                            step_uncertain += 1;
+                            let lag = e.lag_steps.clamp(1, 8);
+                            let src_idx = history.len().saturating_sub(lag);
+                            let pv = history[src_idx].get(&e.from).copied().unwrap_or(0.0);
+                            acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
+                        }
+                    }
+                }
+                if !has_incoming {
+                    continue;
+                }
+                let prev = current.get(node).copied().unwrap_or(0.0);
+                let updated = ((1.0 - damping) * prev + damping * acc).clamp(-1e6, 1e6);
+                if !updated.is_finite() {
+                    return Err("numeric overflow during time-unrolled feedback simulation");
+                }
+                let delta = (updated - prev).abs();
+                if delta > max_delta {
+                    max_delta = delta;
+                }
+                next.insert(node.clone(), updated);
+            }
+            inhibited_edges = step_inhibited;
+            uncertain_edges = step_uncertain;
+            current = next;
+            history.push(current.clone());
+            if history.len() > 16 {
+                history.remove(0);
+            }
+            if max_delta < 1e-4 {
+                converged = true;
+                break;
+            }
+        }
+
+        Ok(TimeUnrolledFeedbackReceipt {
+            treatment: treatment.to_string(),
+            do_value,
+            steps_executed,
+            converged,
+            max_step_delta: max_delta,
+            inhibited_edges,
+            uncertain_edges,
+            final_values: current,
+        })
+    }
+
+    #[test]
+    fn a_simulation_by_position_gives_the_result_of_the_definition() {
+        let mut seed = 7_u64;
+        let mut next = |below: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (seed >> 33) % below
+        };
+        let guards: BTreeMap<String, Option<bool>> =
+            [("on", Some(true)), ("off", Some(false)), ("unread", None)].map(|(k, v)| (k.to_string(), v)).into();
+        for round in 0..200 {
+            let size = 2 + next(12);
+            let mut edges = Vec::new();
+            for _ in 0..1 + next(40) {
+                let (from, to) = (next(size), next(size));
+                if from == to {
+                    continue;
+                }
+                edges.push(DynamicalCausalEdge {
+                    from: format!("n{from}"),
+                    to: format!("n{to}"),
+                    weight: next(400) as f64 / 100.0 - 2.0,
+                    polarity: [CausalPolarity::Excitatory, CausalPolarity::Inhibitory, CausalPolarity::Homeostatic]
+                        [next(3) as usize],
+                    mechanism: [
+                        CausalMechanismKind::Linear,
+                        CausalMechanismKind::PiecewiseSaturation { threshold: 0.4, knee_gain: 1.7 },
+                        CausalMechanismKind::QueueingKingman { capacity_ceiling: 1.5 },
+                        CausalMechanismKind::ThresholdBreaker { trip_point: 0.5 },
+                    ][next(4) as usize],
+                    lag_steps: next(10) as usize,
+                    unless_inhibitors: [vec![], vec!["on"], vec!["off"], vec!["unread"], vec!["unread", "on"], vec!["unnamed"]]
+                        [next(6) as usize]
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect(),
+                });
+            }
+            let Some(treatment) = edges.first().map(|e| e.from.clone()) else { continue };
+            // Some nodes have no first value, and one has no edge.
+            let mut first: BTreeMap<String, f64> =
+                (0..size / 2).map(|n| (format!("n{n}"), next(300) as f64 / 100.0 - 1.0)).collect();
+            first.insert(String::from("alone"), 0.5);
+            let steps = 1 + next(32) as usize;
+            let run = |f: fn(&[DynamicalCausalEdge], &BTreeMap<String, f64>, &str, f64, usize, f64, &BTreeMap<String, Option<bool>>) -> Result<TimeUnrolledFeedbackReceipt, &'static str>| {
+                f(&edges, &first, &treatment, 1.0, steps, 0.75, &guards)
+            };
+            assert_eq!(run(simulate_time_unrolled_feedback), run(simulate_step_by_step), "round {round}");
+        }
+    }
+
     #[test]
     fn nonlinear_time_unrolled_feedback_rls_conformal_and_did_bridge_work() -> Result<(), &'static str> {
         let edges = vec![
@@ -776,6 +941,174 @@ pub fn evaluate_edge_mechanism(
     }
 }
 
+/// Edges by position, for many simulations over one graph. Names are looked up and edges are checked
+/// once, because one evaluation of a subscription runs a simulation for each resource and guard.
+pub(crate) struct FeedbackGraph<'a> {
+    names: Vec<&'a str>,
+    edges: &'a [DynamicalCausalEdge],
+    /// Source and target of each edge.
+    ends: Vec<(usize, usize)>,
+    outgoing: Vec<Vec<usize>>,
+}
+
+/// The edges that can change something after a treatment, by target and in their given order, so sums
+/// stay the same to the last digit.
+pub(crate) struct Spread {
+    treated: usize,
+    incoming: Vec<(usize, Vec<usize>)>,
+}
+
+impl Spread {
+    pub(crate) fn uses(&self, edge: usize) -> bool {
+        self.incoming.iter().any(|(_, edges)| edges.contains(&edge))
+    }
+}
+
+pub(crate) struct FeedbackRun {
+    pub(crate) values: Vec<f64>,
+    steps_executed: usize,
+    converged: bool,
+    max_step_delta: f64,
+}
+
+impl<'a> FeedbackGraph<'a> {
+    pub(crate) fn new(
+        edges: &'a [DynamicalCausalEdge],
+        more_names: impl Iterator<Item = &'a str>,
+    ) -> Result<Self, &'static str> {
+        if edges.is_empty() {
+            return Err("dynamical causal graph requires at least one edge");
+        }
+        for e in edges {
+            if e.from.is_empty()
+                || e.to.is_empty()
+                || e.from == e.to
+                || !e.weight.is_finite()
+                || !(-10.0..=10.0).contains(&e.weight)
+            {
+                return Err("invalid dynamical edge weight or self-loop");
+            }
+            let mech_ok = match e.mechanism {
+                CausalMechanismKind::Linear => true,
+                CausalMechanismKind::PiecewiseSaturation {
+                    threshold,
+                    knee_gain,
+                } => threshold.is_finite() && knee_gain.is_finite() && knee_gain >= 0.0,
+                CausalMechanismKind::QueueingKingman { capacity_ceiling } => {
+                    capacity_ceiling.is_finite() && capacity_ceiling > 0.0
+                }
+                CausalMechanismKind::ThresholdBreaker { trip_point } => trip_point.is_finite(),
+            };
+            if !mech_ok {
+                return Err("invalid nonlinear mechanism parameter");
+            }
+        }
+        let mut names: BTreeSet<&str> = more_names.collect();
+        for e in edges {
+            names.insert(&e.from);
+            names.insert(&e.to);
+        }
+        let names: Vec<&str> = names.into_iter().collect();
+        let mut outgoing = vec![Vec::new(); names.len()];
+        let mut ends = Vec::with_capacity(edges.len());
+        for (index, e) in edges.iter().enumerate() {
+            let at = |name: &str| names.binary_search(&name).map_err(|_| "edge end not in graph");
+            let (from, to) = (at(&e.from)?, at(&e.to)?);
+            outgoing[from].push(index);
+            ends.push((from, to));
+        }
+        Ok(Self { names, edges, ends, outgoing })
+    }
+
+    pub(crate) fn size(&self) -> usize {
+        self.names.len()
+    }
+
+    pub(crate) fn position(&self, name: &str) -> Option<usize> {
+        self.names.binary_search(&name).ok()
+    }
+
+    /// Whether the guards of each edge stop it.
+    pub(crate) fn verdicts(&self, guards: &BTreeMap<String, Option<bool>>) -> Vec<UnlessVerdict> {
+        self.edges.iter().map(|e| unless_verdict(&e.unless_inhibitors, guards)).collect()
+    }
+
+    /// `at_rest` says that every value starts at zero. Then only what the treatment can reach changes.
+    pub(crate) fn spread(&self, treated: usize, at_rest: bool) -> Spread {
+        let silent = |e: &DynamicalCausalEdge| {
+            evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, 0.0) == 0.0
+        };
+        let mut reached = vec![!(at_rest && self.edges.iter().all(silent)); self.names.len()];
+        let mut open = if reached[treated] { Vec::new() } else { vec![treated] };
+        reached[treated] = true;
+        while let Some(node) = open.pop() {
+            for edge in &self.outgoing[node] {
+                let to = self.ends[*edge].1;
+                if !std::mem::replace(&mut reached[to], true) {
+                    open.push(to);
+                }
+            }
+        }
+        let mut incoming: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for (edge, (from, to)) in self.ends.iter().enumerate() {
+            if *to != treated && reached[*from] {
+                incoming.entry(*to).or_default().push(edge);
+            }
+        }
+        Spread { treated, incoming: incoming.into_iter().collect() }
+    }
+
+    /// Sets the treated node to `do_value` in every step. A node whose edges are all inhibited decays.
+    pub(crate) fn run(
+        &self,
+        spread: &Spread,
+        mut current: Vec<f64>,
+        do_value: f64,
+        steps: usize,
+        damping: f64,
+        verdicts: &[UnlessVerdict],
+    ) -> Result<FeedbackRun, &'static str> {
+        current[spread.treated] = do_value;
+        let mut history: Vec<Vec<f64>> = vec![current.clone()];
+        let (mut converged, mut max_step_delta, mut steps_executed) = (false, 0.0_f64, 0);
+        for step in 1..=steps {
+            steps_executed = step;
+            let mut next = current.clone();
+            max_step_delta = 0.0;
+            for (node, edges_in) in &spread.incoming {
+                let mut acc = 0.0_f64;
+                for edge in edges_in {
+                    // Fail-Closed: unobserved guard never suppresses causal propagation.
+                    if verdicts[*edge] == UnlessVerdict::Inhibit {
+                        continue;
+                    }
+                    let e = &self.edges[*edge];
+                    let lag = e.lag_steps.clamp(1, 8);
+                    let pv = history[history.len().saturating_sub(lag)][self.ends[*edge].0];
+                    acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
+                }
+                let prev = current[*node];
+                let updated = ((1.0 - damping) * prev + damping * acc).clamp(-1e6, 1e6);
+                if !updated.is_finite() {
+                    return Err("numeric overflow during time-unrolled feedback simulation");
+                }
+                max_step_delta = max_step_delta.max((updated - prev).abs());
+                next[*node] = updated;
+            }
+            history.push(next.clone());
+            current = next;
+            if history.len() > 16 {
+                history.remove(0);
+            }
+            if max_step_delta < 1e-4 {
+                converged = true;
+                break;
+            }
+        }
+        Ok(FeedbackRun { values: current, steps_executed, converged, max_step_delta })
+    }
+}
+
 /// Time-unrolled bounded fixed-point solver supporting nonlinear saturation and cyclic
 /// cloud feedback loops (e.g., retry storm <-> pool saturation) with guaranteed termination.
 pub fn simulate_time_unrolled_feedback(
@@ -796,132 +1129,25 @@ pub fn simulate_time_unrolled_feedback(
     if !do_value.is_finite() || initial_state.values().any(|v| !v.is_finite()) {
         return Err("non-finite initial state or do_value rejected");
     }
-    if edges.is_empty() {
-        return Err("dynamical causal graph requires at least one edge");
-    }
-    for e in edges {
-        if e.from.is_empty()
-            || e.to.is_empty()
-            || e.from == e.to
-            || !e.weight.is_finite()
-            || !(-10.0..=10.0).contains(&e.weight)
-        {
-            return Err("invalid dynamical edge weight or self-loop");
-        }
-        let mech_ok = match e.mechanism {
-            CausalMechanismKind::Linear => true,
-            CausalMechanismKind::PiecewiseSaturation {
-                threshold,
-                knee_gain,
-            } => threshold.is_finite() && knee_gain.is_finite() && knee_gain >= 0.0,
-            CausalMechanismKind::QueueingKingman { capacity_ceiling } => {
-                capacity_ceiling.is_finite() && capacity_ceiling > 0.0
-            }
-            CausalMechanismKind::ThresholdBreaker { trip_point } => trip_point.is_finite(),
-        };
-        if !mech_ok {
-            return Err("invalid nonlinear mechanism parameter");
-        }
-    }
-
-    let mut nodes: BTreeSet<String> = initial_state.keys().cloned().collect();
-    for e in edges {
-        nodes.insert(e.from.clone());
-        nodes.insert(e.to.clone());
-    }
-    if !nodes.contains(treatment) {
+    let graph = FeedbackGraph::new(edges, initial_state.keys().map(String::as_str))?;
+    let Some(treated) = graph.position(treatment) else {
         return Err("target node not present in dynamical causal graph");
-    }
-
-    let mut current: BTreeMap<String, f64> = nodes
-        .iter()
-        .map(|n| (n.clone(), initial_state.get(n).copied().unwrap_or(0.0)))
-        .collect();
-    current.insert(treatment.to_string(), do_value);
-    let mut history: Vec<BTreeMap<String, f64>> = vec![current.clone()];
-
-    let mut converged = false;
-    let mut max_delta = 0.0_f64;
-    let mut steps_executed = 0_usize;
-    let mut inhibited_edges = 0_usize;
-    let mut uncertain_edges = 0_usize;
-
-    for step in 1..=steps {
-        steps_executed = step;
-        let mut next = current.clone();
-        max_delta = 0.0;
-        let mut step_inhibited = 0_usize;
-        let mut step_uncertain = 0_usize;
-
-        for node in &nodes {
-            if node == treatment {
-                next.insert(node.clone(), do_value);
-                continue;
-            }
-            let mut acc = 0.0_f64;
-            let mut has_incoming = false;
-            for e in edges.iter().filter(|e| &e.to == node) {
-                has_incoming = true;
-                let proxy = CausalEdge {
-                    from: e.from.clone(),
-                    to: e.to.clone(),
-                    weight: e.weight,
-                    unless_inhibitors: e.unless_inhibitors.clone(),
-                };
-                match evaluate_unless_inhibition(&proxy, active_inhibitors) {
-                    UnlessVerdict::Allow => {
-                        let lag = e.lag_steps.clamp(1, 8);
-                        let src_idx = history.len().saturating_sub(lag);
-                        let pv = history[src_idx].get(&e.from).copied().unwrap_or(0.0);
-                        acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
-                    }
-                    UnlessVerdict::Inhibit => step_inhibited += 1,
-                    UnlessVerdict::Unknown => {
-                        // Fail-Closed: unobserved guard never suppresses causal propagation.
-                        step_uncertain += 1;
-                        let lag = e.lag_steps.clamp(1, 8);
-                        let src_idx = history.len().saturating_sub(lag);
-                        let pv = history[src_idx].get(&e.from).copied().unwrap_or(0.0);
-                        acc += evaluate_edge_mechanism(e.mechanism, e.polarity, e.weight, pv);
-                    }
-                }
-            }
-            if !has_incoming {
-                continue;
-            }
-            let prev = current.get(node).copied().unwrap_or(0.0);
-            let updated = ((1.0 - damping) * prev + damping * acc).clamp(-1e6, 1e6);
-            if !updated.is_finite() {
-                return Err("numeric overflow during time-unrolled feedback simulation");
-            }
-            let delta = (updated - prev).abs();
-            if delta > max_delta {
-                max_delta = delta;
-            }
-            next.insert(node.clone(), updated);
-        }
-        inhibited_edges = step_inhibited;
-        uncertain_edges = step_uncertain;
-        current = next;
-        history.push(current.clone());
-        if history.len() > 16 {
-            history.remove(0);
-        }
-        if max_delta < 1e-4 {
-            converged = true;
-            break;
-        }
-    }
-
+    };
+    let verdicts = graph.verdicts(active_inhibitors);
+    let first = graph.names.iter().map(|name| initial_state.get(*name).copied().unwrap_or(0.0)).collect();
+    let run = graph.run(&graph.spread(treated, false), first, do_value, steps, damping, &verdicts)?;
+    let edges_with = |verdict: UnlessVerdict| {
+        verdicts.iter().zip(&graph.ends).filter(|(v, (_, to))| **v == verdict && *to != treated).count()
+    };
     Ok(TimeUnrolledFeedbackReceipt {
         treatment: treatment.to_string(),
         do_value,
-        steps_executed,
-        converged,
-        max_step_delta: max_delta,
-        inhibited_edges,
-        uncertain_edges,
-        final_values: current,
+        steps_executed: run.steps_executed,
+        converged: run.converged,
+        max_step_delta: run.max_step_delta,
+        inhibited_edges: edges_with(UnlessVerdict::Inhibit),
+        uncertain_edges: edges_with(UnlessVerdict::Unknown),
+        final_values: graph.names.iter().map(|name| (*name).to_string()).zip(run.values).collect(),
     })
 }
 

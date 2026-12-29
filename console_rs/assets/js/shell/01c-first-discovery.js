@@ -360,9 +360,9 @@
         if (area.dataset.mark === mark) return;
         area.dataset.mark = mark;
         const denied = sub.status === "denied";
-        area.innerHTML = `<div class="fdisc-deny"><b>${esc(denied ? tUi("이 구독을 읽을 권한이 없습니다", "Core may not read this subscription") : tUi("이 구독을 읽지 못했습니다", "This subscription could not be read"))}</b>
+        area.innerHTML = `<div class="fdisc-deny"><b>${esc(denied ? tUi("이 구독을 읽을 권한이 없습니다", "FDAI may not read this subscription") : tUi("이 구독을 읽지 못했습니다", "This subscription could not be read"))}</b>
           <p>${esc(tUi("구독 ID", "Subscription ID"))} ${esc(sub.id)}${denied || !sub.reason ? "" : `<br>${esc(sub.reason)}`}</p>
-          ${denied ? `<p>${esc(tUi("Core의 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어서 탐색합니다. 다른 구독은 계속 진행합니다.", "Give Core's managed identity the Reader role and the discovery continues by itself. The other subscriptions go on."))}</p><code>${esc(commandFor(sub))}</code><button type="button" class="cs-btn" data-fdisc-copy>${esc(tUi("명령 복사", "Copy command"))}</button>`
+          ${denied ? `<p>${esc(tUi("FDAI 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어서 탐색합니다. 다른 구독은 계속 진행합니다.", "Give FDAI's managed identity the Reader role and the discovery continues by itself. The other subscriptions go on."))}</p><code>${esc(commandFor(sub))}</code><button type="button" class="cs-btn" data-fdisc-copy>${esc(tUi("명령 복사", "Copy command"))}</button>`
             : `<p>${esc(tUi("자동으로 다시 시도합니다.", "It is tried again automatically."))}</p>`}</div>`;
         return;
       }
@@ -482,7 +482,7 @@
       const done = isDone();
       const found = subs.reduce((sum, s) => sum + s.found, 0);
       const missing = subs.filter((s) => matches(s, "denied")).length;
-      put($("title"), done ? tUi("Azure 환경 파악이 끝났습니다", "Your Azure environment is mapped") : tUi("Azure 환경을 처음 살펴보고 있습니다", "Taking a first look at your Azure environment"));
+      put($("title"), done ? tUi("첫 리소스 탐색 완료", "First resource discovery done") : tUi("첫 리소스 탐색", "First resource discovery"));
       put($("lead"), (subs.length ? `${tUi(`구독 ${subs.length}개`, `${subs.length} subscription${subs.length === 1 ? "" : "s"}`)} · ` : "") + tUi("읽기만 하며 설정을 바꾸지 않습니다", "It only reads and changes no settings"));
       put($("small"), done ? tUi("닫기", "Close") : tUi("작게 보기", "Minimize"));
       put($("go"), done ? tUi("대시보드 열기", "Open the dashboard") : tUi("대시보드 먼저 보기", "See the dashboard first"));
@@ -490,7 +490,7 @@
       const problem = done ? "" : board.problem;
       $("problem").hidden = !problem;
       put($("problem"), !problem ? "" : problem === "arm_no_subscriptions"
-        ? tUi("읽을 수 있는 구독이 아직 없습니다. Core의 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어집니다. 방금 권한을 줬다면 적용까지 몇 분 걸릴 수 있습니다.", "No subscription can be read yet. Give Core's managed identity the Reader role and the discovery continues by itself. A role that was just given can take a few minutes to work.")
+        ? tUi("읽을 수 있는 구독이 아직 없습니다. FDAI 관리 ID에 읽기 권한(Reader)을 주면 자동으로 이어집니다. 방금 권한을 줬다면 적용까지 몇 분 걸릴 수 있습니다.", "No subscription can be read yet. Give FDAI's managed identity the Reader role and the discovery continues by itself. A role that was just given can take a few minutes to work.")
         : tUi(`Azure에서 읽지 못한 부분이 있어 자동으로 다시 시도합니다 (${problem}).`, `Part of Azure could not be read and is tried again automatically (${problem}).`));
       const left = missing ? tUi(` 읽지 못한 구독 ${missing}개는 빠져 있습니다.`, ` ${missing} subscription${missing === 1 ? " that" : "s that"} could not be read ${missing === 1 ? "is" : "are"} left out.`) : "";
       put($("note"), done ? tUi(`리소스 ${count(found)}개와 관계 ${count(board.relations.found)}개를 찾았습니다. 대시보드는 리소스 그룹과 역할 할당도 함께 세어 더 많습니다.${left}`, `Found ${things(found, "", "resource", "resources")} and ${things(board.relations.found, "", "relation", "relations")}. The dashboard also counts resource groups and role assignments, so its total is higher.${left}`)

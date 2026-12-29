@@ -1294,6 +1294,8 @@ pub(super) async fn api_settings_runtime_get(
     headers: HeaderMap,
 ) -> Response {
     let auth = extract_auth(&headers);
+    // Only an Owner may change the operating policy. The screen locks its controls for everyone else.
+    let can_manage = crate::access_gate::private_data_viewer(&state, &headers).await.is_owner_role();
     let up = state.upstream.get_json("/runtime/settings", auth).await;
     let locked_invariants = json!({
         "shadow_default_locked": true,
@@ -1343,6 +1345,7 @@ pub(super) async fn api_settings_runtime_get(
                 "measurement_status": "measured",
                 "measurement_state": "measured",
                 "locked_invariants": locked_invariants,
+                "can_manage": can_manage,
                 "data": payload
             });
             if state.db.is_configured() {
@@ -1368,6 +1371,7 @@ pub(super) async fn api_settings_runtime_get(
                     "measurement_status": "measured",
                     "measurement_state": "measured",
                     "locked_invariants": locked_invariants,
+                    "can_manage": can_manage,
                     "db_writes_allowed": state.db.settings_mutations_allowed(),
                     "data": db_data
                 }),
@@ -1384,6 +1388,7 @@ pub(super) async fn api_settings_runtime_get(
         obj.insert("measurement_status".to_string(), json!("not-measured"));
         obj.insert("panel".to_string(), json!("settings-runtime"));
         obj.insert("locked_invariants".to_string(), locked_invariants);
+        obj.insert("can_manage".to_string(), json!(can_manage));
     }
     settings_json_response(StatusCode::OK, env)
 }
@@ -1407,7 +1412,7 @@ pub(super) async fn api_settings_runtime_patch(
     headers: HeaderMap,
     Json(req): Json<RuntimePatchRequest>,
 ) -> Response {
-    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), false).await {
+    let actor = match verify_settings_mutation_auth(&headers, state.db.is_configured(), true).await {
         Ok(actor) => actor,
         Err((status, code)) => return settings_auth_error_response("runtime", status, code),
     };

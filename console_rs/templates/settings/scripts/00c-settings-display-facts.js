@@ -175,7 +175,7 @@
     const name = channel ? channel.charAt(0).toUpperCase() + channel.slice(1).toLowerCase() : "";
     const what = String(rec.conversation_id || "").startsWith("alert:") ? "경보 알림" : "알림";
     const [status, , tone] = DELIVERY_STATE[kind];
-    return { title: `${name ? `${name} ` : ""}${what} · ${status}`, status, tone, summary, next };
+    return { title: `${name ? `${name} ` : ""}${what} · ${status}`, status, state: DELIVERY_STATE[kind].slice(0, 2), tone, summary, next };
   }
 
   window.fdaiSettingsFacts = {

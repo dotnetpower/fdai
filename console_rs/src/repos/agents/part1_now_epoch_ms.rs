@@ -582,7 +582,7 @@ pub(super) async fn fetch_correlation_enrichment_for(
          COALESCE(projected_severity, ''), \
          COALESCE({}, '') \
          FROM operator_incident_projection \
-         WHERE correlation_id IN ({in_list}) \
+         WHERE valid_to_seq IS NULL AND correlation_id IN ({in_list}) \
          ORDER BY last_seq DESC LIMIT 40",
         crate::repos::overview::INCIDENT_STATE_SQL
     );
@@ -888,10 +888,10 @@ pub(super) async fn fetch_supplementary_activities_in(
                         (EXTRACT(HOUR FROM updated_at AT TIME ZONE 'UTC')::int / 2), \
                         to_char(date_trunc('hour', updated_at AT TIME ZONE 'UTC'), 'YYYY-MM-DD\"T\"HH24:00:00\"Z\"') \
                         FROM state_kv \
-                        WHERE key LIKE 'runtime:analyzer-finding-current:%' \
+                        WHERE key LIKE 'runtime:analyzer-finding-current:%' AND {} \
                           AND updated_at >= now() - interval '7 days'{updated_window} \
                         ORDER BY updated_at DESC \
-                        LIMIT {}", SUPP_ANALYZER_ROWS.max(min_rows));
+                        LIMIT {}", fdai_http_runtime::real_finding_sql!(), SUPP_ANALYZER_ROWS.max(min_rows));
     let journal_window = window_sql("effective_at", window);
     let journal_sql = format!("SELECT watermark, \
                        COALESCE(source_identity, 'fdai.delivery.azure_inventory_observer'), \

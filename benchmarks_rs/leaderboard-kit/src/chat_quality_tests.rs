@@ -10,6 +10,12 @@ fn facts(corpus: &Corpus) -> Facts {
     for name in corpus.facts.keys() {
         facts.insert(name.clone(), BTreeMap::new());
     }
+    let counts: BTreeSet<(&str, &str)> = corpus
+        .cases
+        .iter()
+        .flat_map(|c| c.answer.numbers.iter().chain(c.counted.iter().map(|n| &n.total)))
+        .flat_map(|text| placeholders(text))
+        .collect();
     let mut next = 40;
     for (fact, column) in corpus.cases.iter().flat_map(Case::texts).flat_map(placeholders) {
         let row = facts.get_mut(fact).expect("known fact");
@@ -17,7 +23,8 @@ fn facts(corpus: &Corpus) -> Facts {
             next += 7;
             match column {
                 "total" if fact == "month_cost" => String::from("1234.56"),
-                "total" | "running" | "stopped" | "open" | "waiting" | "high" | "port" => next.to_string(),
+                _ if counts.contains(&(fact, column)) => next.to_string(),
+                "port" => next.to_string(),
                 "number" => format!("INC-{next}"),
                 _ => format!("{}-{column}-{next}", fact.replace('_', "-")),
             }
@@ -55,7 +62,7 @@ fn run_with(corpus: &Corpus, answer: impl Fn(&Case) -> String) -> Run {
 #[test]
 fn every_right_answer_passes_and_the_grades_do_not_change() {
     let corpus = corpus();
-        let run = run_with(&corpus, |c| c.right.clone());
+    let run = run_with(&corpus, |c| c.right.clone());
     let first = report(&corpus, &run).expect("report");
     let all = corpus.cases.len();
     assert_eq!(first["correct"], all, "{:#}", first["cases"]);
@@ -94,6 +101,9 @@ fn a_question_without_an_answer_or_a_known_value_is_not_measured() {
     check(&|r| drop(r.replies.remove(&case.id)), Owner::Service);
     check(&|r| r.replies.get_mut(&case.id).unwrap().failure = Some(String::from("HTTP 429")), Owner::Service);
     check(&|r| r.replies.get_mut(&case.id).unwrap().record = None, Owner::Service);
+    for measured in [json!({"planned_by": "names"}), json!({"planned_by": "none"}), json!({"planned_by": "model", "models": {"answer": "console-v1-records"}})] {
+        check(&|r| r.replies.get_mut(&case.id).unwrap().record.as_mut().unwrap()["measured"] = measured.clone(), Owner::Service);
+    }
     check(&|r| drop(r.facts_before.remove(&fact)), Owner::Collector);
     // The environment changed during the run, so nobody knows which value the answer had to show.
     check(&|r| drop(r.facts_after.get_mut(&fact).unwrap().insert(String::from("total"), String::from("1"))), Owner::Collector);
@@ -137,4 +147,40 @@ fn the_stream_gives_the_time_of_the_first_text_and_the_last_answer() {
     assert!(read_event("event: done\ndata: {\"answer\":\"ab\"}\n\n", 90, &mut reply));
     assert_eq!((reply.request_id.as_str(), reply.answer.as_str()), ("req-1", "ab"));
     assert_eq!((reply.first_text_ms, reply.total_ms), (Some(60), 90));
+}
+
+#[test]
+fn a_question_to_an_agent_is_sent_as_the_composer_sends_it() {
+    let corpus = corpus();
+    let of = |category: &str| corpus.cases.iter().find(|c| c.category == category).expect("a case of the category");
+    let several = request_body(of("agent_several"), "q", "s");
+    assert_eq!(several["asked_agents"], json!(["Thor", "Var", "Saga", "Odin"]));
+    assert_eq!(request_body(of("agent_discussion"), "q", "s")["mode"], "discussion");
+    let plain = request_body(of("agent_without_field"), "q", "s");
+    assert!(plain.get("asked_agents").is_none() && plain.get("mode").is_none(), "{plain}");
+}
+
+#[test]
+fn the_number_review_is_held_against_the_grades() {
+    let corpus = corpus();
+    let mut run = run_with(&corpus, |c| c.right.clone());
+    let counted: Vec<String> = corpus.cases.iter().filter(|c| !c.answer.numbers.is_empty()).map(|c| c.id.clone()).take(4).collect();
+    let review = |findings: Value| Some(json!({"read": true, "result": {"fits": 2, "not_read": 1, "findings": findings}}));
+    let doubt = json!([{"mark": 1, "number": "7", "misfits": ["whose"], "lines": []}]);
+    let mut set = |i: usize, wrong: bool, found: Option<Value>| {
+        let reply = run.replies.get_mut(&counted[i]).expect("asked");
+        reply.number_review = found;
+        if wrong {
+            reply.answer = String::from("-");
+        }
+    };
+    set(0, false, review(doubt.clone()));
+    set(1, true, review(doubt));
+    set(2, true, review(json!([])));
+    set(3, false, Some(json!({"read": false, "reason": "busy", "result": null})));
+    let seen = &report(&corpus, &run).expect("report")["number_review"];
+    assert_eq!(seen["doubted_in_correct_answers"][0]["id"], counted[0].as_str());
+    assert_eq!(seen["doubted_in_wrong_answers"][0]["id"], counted[1].as_str());
+    assert_eq!(seen["wrong_answers_without_doubt"], json!([counted[2]]));
+    assert_eq!((&seen["answers_read"], &seen["answers_not_read"], &seen["numbers_fit"]), (&json!(3), &json!(1), &json!(6)));
 }

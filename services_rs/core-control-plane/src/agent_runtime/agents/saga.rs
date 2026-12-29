@@ -118,14 +118,19 @@ pub(super) async fn check_chain(tx: &mut AgentTx<'_>) -> Result<(), String> {
         let broken = if !hash.is_empty() && cell(row, 7) != hash {
             Some("an_entry_before_it_is_missing_or_changed")
         } else if digest(&content) != cell(row, 8) {
-            Some("its_content_does_not_match_its_hash")
+            if has_older_format(row, &entry) {
+                end_false_report(tx, seq).await?;
+                None
+            } else {
+                Some("its_content_does_not_match_its_hash")
+            }
         } else {
             None
         };
         if let Some(reason) = broken {
             let id = format!("audit-chain:{seq}");
             let issue = json!({
-                "issue_id": id, "title": format!("Audit entry {seq} was changed after it was written"),
+                "issue_id": id, "title": changed_title(seq),
                 "severity": "critical", "cause_topic": "audit_chain", "detail": reason,
             });
             tx.publish(NewEvent::new(topic::ISSUE, id.clone(), id, issue)).await?;
@@ -138,6 +143,39 @@ pub(super) async fn check_chain(tx: &mut AgentTx<'_>) -> Result<(), String> {
     tx.delete_state("chain-check").await?;
     let done = json!({"at_s": tx.now_s, "last_seq": seq});
     tx.set_state("chain-checked", &done).await
+}
+
+/// The title of the issue about an entry, which is also how its alert is found again.
+fn changed_title(seq: i64) -> String {
+    format!("Audit entry {seq} was changed after it was written")
+}
+
+/// Whether an intact entry has the hash that deliberations wrote until 2026-12-26. That hash covers
+/// less, but the entry after it still proves its place in the chain.
+fn has_older_format(row: &[Option<String>], entry: &Value) -> bool {
+    cell(row, 3) == "fdai.pantheon.saga"
+        && entry["audit_writer"].is_null()
+        && digest(&format!("{}|{}|{entry}", cell(row, 2), cell(row, 4))) == cell(row, 8)
+}
+
+/// Ends the alert of an earlier check that did not know the older format.
+async fn end_false_report(tx: &mut AgentTx<'_>, seq: i64) -> Result<(), String> {
+    let sql = format!(
+        "WITH ended AS (UPDATE state_kv SET updated_at = clock_timestamp(), \
+             value = value || jsonb_build_object('state', 'resolved', 'resolved_at', \
+               to_char(to_timestamp({now}) AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')) \
+           WHERE key LIKE 'runtime:operational-alert:%' AND value->>'category' = 'agent_issue' \
+             AND value->>'vector' = {title} \
+             AND value->>'observation' = 'its_content_does_not_match_its_hash' \
+             AND COALESCE(value->>'state', 'open') IN ('open', 'acknowledged') \
+             AND COALESCE(value->>'disposition', '') <> 'promoted' \
+           RETURNING value->>'alert_id' AS id) \
+         SELECT pg_notify({channel}, jsonb_build_object('alert_id', id, 'state', 'resolved')::text) FROM ended",
+        now = tx.now_s,
+        title = pg_quote_literal(&changed_title(seq)),
+        channel = pg_quote_literal(crate::operational_alert_dispatcher::OPERATIONAL_ALERT_NOTIFY_CHANNEL),
+    );
+    tx.sql(&sql).await.map(|_| ())
 }
 
 /// The outcomes that need a person although no agent can act on them.

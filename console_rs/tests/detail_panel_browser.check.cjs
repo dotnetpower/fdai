@@ -47,6 +47,7 @@ const DASHBOARD_DATA = {
       raw_status: "open",
       raw_vertical: "resilience",
       raw_severity: "high",
+      observation_class: "incident",
       badge_label: "장애 · 높음",
       tone: "sre",
       icon: "/azure-icons/monitor.svg",
@@ -83,7 +84,10 @@ function startServer({ runtimeAssets = false } = {}) {
       res.writeHead(200, { "content-type": pathname.endsWith(".css") ? "text/css" : "application/javascript" });
       return res.end(pathname.endsWith(".js")
         ? assemble(`js/${path.basename(pathname)}`, 0, "assets")
-        : fs.readFileSync(file));
+        // assets.rs serves the shared sheet with the shared parts behind it.
+        : path.basename(file) === "fdai-console-shared.css"
+          ? `${fs.readFileSync(file, "utf8")}\n${fs.readFileSync(path.join(ROOT, "assets/css/fdai-console-parts.css"), "utf8")}`
+          : fs.readFileSync(file));
     }
     if (/\.(svg|png)$/.test(pathname)) {
       res.writeHead(200, { "content-type": "image/svg+xml" });

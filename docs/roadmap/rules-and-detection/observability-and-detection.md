@@ -85,13 +85,16 @@ Once an hour, Heimdall gets the last finished hour of every metric with the 72 h
 |------|------|
 | History | At least 12 earlier hours. With fewer, there is no result |
 | Usual value | The median, so one old peak doesn't hide a new one |
-| Unusual | At least 4 times the usual spread, and at least 30% away. For availability, 0.05% is enough |
-| Bad | Only the bad direction counts: more errors, more delay, less availability. A percentage of use counts from 60% |
+| Unusual | At least 4 times the usual spread, and at least 30% away. For availability, 0.05% is enough. When more than half of the hours have the same value, the spread comes from the other hours, so a value that occurs now and then is usual |
+| Bad | Only the bad direction counts: more errors, delay, waiting work, dead letters, or restarts, and less availability. A percentage of use counts from 60% |
 
 A change in traffic alone is never reported. The reason in the event names the value and the usual value.
 
 Other detectors:
 
+- **Log errors and critical metrics:** the log and metric collector raises an alert when at least 15% and at least five of the log
+  records of a resource are errors, or when a platform metric reaches a critical level. The agents get exactly these problems, with
+  the measured values as the reason. While the alert of the collector is open, Bragi doesn't tell people a second time.
 - **Repeated security events:** three within one hour for one person or resource.
 - **Cost:** Njord compares the daily cost of a service in the same way.
 - **Drills:** an anomaly on a resource that FDAI disturbs in a drill has the severity low.
@@ -109,6 +112,21 @@ such as low disk space or a certificate that ends soon. **No program reads this 
 ### Distributed trace continuity
 
 **Not built.** FDAI doesn't check whether a trace continues across all services.
+
+### When an alert ends
+
+An alert ends when its subject is over, not when somebody has read it:
+
+- **A finding:** when the finding is closed, or when it went away together with its resource. The same problem later is a new
+  finding with a new alert.
+- **An agent:** when the agent works again or has another state.
+- **A log error burst or a critical metric:** when the measured value is normal again.
+- **An unavailable resource:** when Azure Resource Health reports it as available. The alert has the severity low when Azure says
+  that a person or automation stopped the resource, and high for every other cause.
+- **A deleted resource:** its alerts about a critical metric or missing availability end after a day outside the inventory.
+
+An alert that a person promoted to an incident stays, because the incident ends on its own evidence. Alerts about a single moment,
+such as an operation in the Azure Activity Log, have no later state and stay open until a person handles them.
 
 ## 3. Predictive / Forecasting
 

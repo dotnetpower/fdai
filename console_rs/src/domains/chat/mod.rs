@@ -152,7 +152,7 @@ use part4_friendly_safe_summary_fallba::{
     derive_ontology_iql, extract_done_fields, intent_label_for_topic, iql_quote_literal,
     is_ascii_english_prompt, is_runtime_placeholder_model, mark_turns_without_model_answer,
     no_model_answer_notice, no_model_answer_result, parse_upstream_sse_payload,
-    record_safe_summary_fallback_metrics, relay_upstream_chat_stream_live,
+    record_safe_summary_fallback_metrics, relay_upstream_chat_stream_live, restart_event, MODEL_BUSY, MODEL_TOO_SLOW,
     run_console_secondary_grounding_guard, ChatTurnBundle, ConversationalKind,
     NO_MODEL_ANSWER_REASON,
 };
@@ -174,16 +174,18 @@ use part5_executed_query_buckets::{
 };
 mod ledger_census_context;
 mod network_answer;
+mod number_review;
 mod planned_evidence;
 mod planned_orders;
 mod turn_record;
 mod planned_surfaces;
 use planned_evidence::{
-    apply_plan_intent, apply_plan_to_bundle, needs_plan, plan_and_read, planned_payload, PriorTurns,
+    apply_plan_intent, apply_plan_to_bundle, needs_plan, plan_and_read, planned_payload, read_with_document, PriorTurns,
     records_without_model, PlannedEvidence,
 };
 use planned_surfaces::{planned_insight, planned_surfaces};
 use network_answer::network_answer;
+use number_review::observe_numbers;
 mod question_axis;
 mod question_breakdowns;
 mod question_labels;
@@ -203,13 +205,18 @@ mod part7_grounded_citations_and_follo;
 #[allow(unused_imports)]
 use part7_grounded_citations_and_follo::build_grounded_citations_and_followups;
 mod chat_attachment_analyzer;
+mod application_log_lines;
+mod azure_investigation;
+mod change_judgment;
+mod asked_agents;
 mod chat_attachment_cli_summary;
+mod chat_attachment_document;
 pub mod chat_attachment_easm;
 mod chat_attachment_m365;
 #[allow(unused_imports)]
 use chat_attachment_analyzer::{
     api_chat_analyze_attachment, emit_ephemeral_attachment_sse, extract_attachment_token_from_json,
-    take_ephemeral_analysis, MAX_CHAT_ATTACHMENT_BYTES,
+    lost_attachment_answer, take_attachment_analysis, MAX_CHAT_ATTACHMENT_BYTES,
 };
 #[allow(unused_imports)]
 use chat_attachment_cli_summary::{
@@ -237,7 +244,7 @@ use focus_and_intent_router::{
     build_focused_item_grounded_reply, build_targeted_mutation_blocked_reply,
     build_typed_quantity_reply, is_billing_cost_prompt_guarded, is_quantity_or_count_prompt,
     normalize_selected_node_scope, prompt_is_console_item_or_agent_ops_ask,
-    prompt_mentions_compute_server, reconcile_session_focus_context,
+    prompt_mentions_compute_server, reconcile_session_focus,
     should_route_as_focused_item_reply,
 };
 mod part8_db_grounded_reply;

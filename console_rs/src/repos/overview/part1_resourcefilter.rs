@@ -29,9 +29,13 @@ pub fn resource_order_sql(sort: Option<&str>, descending: bool) -> String {
             "LOWER(COALESCE(properties->>'location', properties->'properties'->>'location', ''))",
         ),
         "axis" | "status" => eff_state.to_string(),
+        "type" => String::from("LOWER(COALESCE(properties->>'type', object_type))"),
+        "changed" => String::from("updated_at"),
         _ => {
-            return String::from(
-                "(LOWER(COALESCE(properties->>'type', '')) LIKE '%role-assignment%') ASC, updated_at DESC, id ASC",
+            // A problem must be on the first page, also among thousands of healthy resources.
+            return format!(
+                "({eff_state} IN {PROBLEM_STATES_SQL}) DESC, \
+                 (LOWER(COALESCE(properties->>'type', '')) LIKE '%role-assignment%') ASC, updated_at DESC, id ASC"
             )
         }
     };
@@ -475,7 +479,7 @@ pub(super) fn vertical_label_ko(raw: &str) -> &'static str {
 
 pub(super) fn severity_label_ko(raw: &str) -> &'static str {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "critical" => "치명",
+        "critical" => "긴급",
         "high" => "높음",
         "medium" => "보통",
         "low" => "낮음",
@@ -1010,6 +1014,7 @@ pub fn build_resource_where_sql(filter: &ResourceFilter<'_>) -> String {
             "sre" | "failed" | "degraded" | "unhealthy" => clauses.push(format!(
                 "{eff_state} IN ('failed', 'degraded', 'unhealthy')"
             )),
+            "problem" => clauses.push(format!("{eff_state} IN {PROBLEM_STATES_SQL}")),
             "stopped" | "disabled" | "deallocated" => clauses.push(format!(
                 "{eff_state} IN {STOPPED_STATES_SQL}"
             )),

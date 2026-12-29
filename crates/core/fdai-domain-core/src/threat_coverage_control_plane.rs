@@ -198,7 +198,8 @@ pub const CANONICAL_THREAT_TRENDS: [ThreatTrendSpec; 15] = [
         slug: "onprem_edge_persistence_bootkit_boundary",
         ownership_layer: ThreatOwnershipLayer::EpistemicEdgeBoundary,
         primary_agents: &["Huginn", "Heimdall", "Forseti", "Var", "Thor", "Saga"],
-        default_autonomy: AutonomyClass::A3E,
+        // FDAI controls only the cloud side of these devices, so a person decides.
+        default_autonomy: AutonomyClass::A3H,
         execution_path: ActionExecutionPath::DirectApi,
         requires_independent_effect_check: true,
     },

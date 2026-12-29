@@ -125,15 +125,17 @@ pub(super) async fn api_chat_stream(
             .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
             .and_then(|m| m.get("content").and_then(Value::as_str))
             .map(str::to_string);
-        let attachment_analysis = req
-            .attachment_analysis_token
-            .as_deref()
-            .and_then(take_ephemeral_analysis);
-        let has_attachment_analysis = attachment_analysis.is_some();
-        reconcile_session_focus_context(&mut req);
+        let attachment_analysis = match req.attachment_analysis_token.as_deref() {
+            Some(token) => take_attachment_analysis(&state_bg.db, token).await,
+            None => None,
+        };
+        let document = attachment_analysis.as_ref().and_then(|a| Some((a, a.document.as_ref()?)));
+        // A table is answered from its counts, a document by the model.
+        let has_attachment_analysis = req.attachment_analysis_token.is_some() && document.is_none();
+        reconcile_session_focus(&state_bg.db, &mut req).await;
         let is_console_item_ask = req.focus_context.is_some()
             || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
-        let mut conv_kind = if is_console_item_ask {
+        let mut conv_kind = if is_console_item_ask || !req.asked_agents.is_empty() {
             ConversationalKind::Operational
         } else {
             classify_conversational_kind(&req.prompt)
@@ -173,6 +175,7 @@ pub(super) async fn api_chat_stream(
             && state_bg.db.is_configured()
             && needs_plan(&req, conv_kind);
         let is_pure_self_knowledge = !wants_plan
+            && document.is_none()
             && !has_live_focus_target
             && !is_console_item_ask
             && !is_general_tech_or_live_priority
@@ -192,7 +195,7 @@ pub(super) async fn api_chat_stream(
             build_closed_evidence_pack(&sk_hits)
         };
         let status_label = if has_attachment_analysis {
-            "첨부 파일 인메모리 분석 결과 정리 중 (디스크·DB 비저장)…"
+            "첨부 파일 분석 결과 정리 중…"
         } else if is_pure_self_knowledge {
             "FDAI 증류 제품 지식(L0-Meta) · 최신 문서 변경 여부 확인 중…"
         } else if wants_plan {
@@ -257,7 +260,15 @@ pub(super) async fn api_chat_stream(
             return;
         }
 
-        let (db_evidence, mut tool_bundle, focus_ledger_ev, handover_ledger_val, alerts_ledger_pair, planned, db_query_ms) = if should_query_db || wants_plan {
+        let (db_evidence, mut tool_bundle, focus_ledger_ev, handover_ledger_val, alerts_ledger_pair, planned, db_query_ms) = if let Some((attached, document)) = document {
+            let label = json!({ "label": "첨부한 문서를 읽는 중…" });
+            if tx.send(make_sse_event("status", &label)).await.is_err() {
+                return;
+            }
+            let planned = read_with_document(&state_bg, &req, attached, document).await;
+            let ms = planned.read_ms;
+            (None, AutonomousToolBundle::default(), None, None, None, Some(planned), Some(ms))
+        } else if should_query_db || wants_plan {
             if tx
                 .send(make_sse_event(
                     "status",
@@ -505,6 +516,7 @@ pub(super) async fn api_chat_stream(
                 "busy_mode": req.busy_mode,
                 "attachments": req.attachments,
                 "read_only": true,
+                "long_answer": planned.as_ref().is_some_and(|p| p.plan.live),
                 "stream_repair": true
             });
             if let (Some(obj), Some(vc)) = (body.as_object_mut(), verification_context) {
@@ -667,7 +679,7 @@ pub(super) async fn api_chat_stream(
             has_attachment_analysis || is_pure_self_knowledge || t0_fast_answer.is_some();
         let since_question = || u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0);
         let before_answer_ms = since_question();
-        let (mut upstream_res, first_text_ms) = if let Some(ref att) = attachment_analysis {
+        let (mut upstream_res, first_text_ms) = if let Some(att) = attachment_analysis.as_ref().filter(|a| a.document.is_none()) {
             let Some(res) = emit_ephemeral_attachment_sse(
                 att,
                 &req.prompt,
@@ -679,6 +691,13 @@ pub(super) async fn api_chat_stream(
                 return;
             };
             (res, Some(0))
+        } else if has_attachment_analysis {
+            let lost = lost_attachment_answer(is_english_dominant_prompt(&req.raw_prompt));
+            let text = json!({ "text": lost.answer });
+            if tx.send(make_sse_event("delta", &text)).await.is_err() {
+                return;
+            }
+            (lost, Some(0))
         } else if is_pure_self_knowledge {
             let sk_rev = sk_snap_opt.as_ref().map_or(1, |s| s.revision);
             let sk_fp = sk_snap_opt
@@ -826,8 +845,13 @@ pub(super) async fn api_chat_stream(
             generation_ms: upstream_res.elapsed_ms,
             total_ms: u64::try_from(turn_started.elapsed().as_millis()).unwrap_or(0),
         };
+        // What is shown of a broken answer gives way to the records.
+        let streamed_deltas = streamed_deltas && upstream_res.answer.is_some();
+        if upstream_res.answer.is_none() && first_text_ms.is_some() {
+            let _ = tx.send(restart_event()).await;
+        }
         if let Some(p) = planned.as_ref().filter(|p| upstream_res.answer.is_none() && !req.mutation_blocked && p.has_basis()) {
-            upstream_res = records_without_model(p, &req);
+            upstream_res = records_without_model(p, &req, upstream_res.status);
         }
         if upstream_res.answer.is_none()
             && sk_intent != SelfKnowledgeIntent::NotSelfKnowledge
@@ -907,6 +931,12 @@ pub(super) async fn api_chat_stream(
                     det.insert(String::from("t0_fast_path"), json!(true));
                     det.insert(String::from("llm_calls"), json!(0));
                 }
+            }
+        }
+        if document.is_some() {
+            // The conversation is stored, and the document must not be stored with it.
+            for step in bundle.trajectory.iter_mut().filter_map(Value::as_object_mut) {
+                step.remove("prompt");
             }
         }
         // Safe Versioned Memory: non-overwriting automatic learning capture on deep verified network/inference turns
@@ -1027,6 +1057,13 @@ pub(super) async fn api_chat_stream(
             model_calls: &model_calls,
         };
         record_turn(&state_bg.db, &req, planned.as_ref(), &outcome).await;
+        if let Some(p) = planned.as_ref() {
+            let open_item = focus_ledger_ev
+                .as_ref()
+                .filter(|_| req.focus_context.is_some())
+                .map_or("", |fl| fl.evidence_block.as_str());
+            observe_numbers(&state_bg, &auth, &req, p, &hist_ctx.messages, open_item, &upstream_res).await;
+        }
     });
 
     let event_stream = stream::unfold(rx, |mut rx| async move {
@@ -1122,10 +1159,10 @@ pub(super) async fn api_chat_messages(
         .find(|m| m.get("role").and_then(Value::as_str) == Some("user"))
         .and_then(|m| m.get("content").and_then(Value::as_str))
         .map(str::to_string);
-    reconcile_session_focus_context(&mut req);
+    reconcile_session_focus(&state.db, &mut req).await;
     let is_console_item_ask = req.focus_context.is_some()
         || prompt_is_console_item_or_agent_ops_ask(&req.prompt);
-    let mut conv_kind = if is_console_item_ask {
+    let mut conv_kind = if is_console_item_ask || !req.asked_agents.is_empty() {
         ConversationalKind::Operational
     } else {
         classify_conversational_kind(&req.prompt)
@@ -1487,7 +1524,7 @@ pub(super) async fn api_chat_messages(
     }
 
     if let Some(p) = planned.as_ref().filter(|p| upstream_res.answer.is_none() && !req.mutation_blocked && p.has_basis()) {
-        upstream_res = records_without_model(p, &req);
+        upstream_res = records_without_model(p, &req, upstream_res.status);
     }
     if upstream_res.answer.is_none()
         && sk_intent != SelfKnowledgeIntent::NotSelfKnowledge

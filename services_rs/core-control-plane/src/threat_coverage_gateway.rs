@@ -461,7 +461,7 @@ async fn post_evaluate_wave(
             let trend_id = handoff
                 .get("trend_id")
                 .and_then(Value::as_str)
-                .unwrap_or("T01");
+                .unwrap_or("none");
             let now_s = u64::try_from(unix_now_ms().max(0) / 1000).unwrap_or(0);
             let replay_digest = compute_security_replay_digest(
                 trend_id,

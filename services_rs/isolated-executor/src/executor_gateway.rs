@@ -19,6 +19,7 @@ use fdai_agents::safeguard::{
     VALUE_CHANGED,
 };
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
+use fdai_contracts::arm_scope::arm_scope;
 use fdai_contracts::digest::{canonical_json_string, now_unix_secs, sha256_hex_raw};
 use fdai_http_runtime::axum::{
     extract::{Path, State},
@@ -31,7 +32,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::execution_entitlement::{self, ProjectionDecision, TYPED_MUTATION_CAPABILITY};
-use crate::provider::{arm_scope, Azure, ProviderError, Seen, Work};
+use crate::provider::{Azure, ProviderError, Seen, Work};
 use crate::store::{Reserved, Store};
 
 const DRY_RUN_TTL_SECS: u64 = 1800;
@@ -423,6 +424,22 @@ async fn get_capabilities(State(state): State<IsolatedExecutorState>) -> Answer 
         "denied_audit_count": state.denied.load(Ordering::Relaxed),
     });
     (StatusCode::OK, Json(body))
+}
+
+/// What Azure allows this service on one resource or resource group. It changes nothing, so it needs no
+/// safeguard and leaves no audit record. The place comes from the inventory, never from the request.
+async fn post_permissions(State(state): State<IsolatedExecutorState>, Json(body): Json<Value>) -> Answer {
+    let read = async {
+        let target = field(&body, "logical_target")
+            .ok_or_else(|| bad_request("missing_logical_target", "logical_target is required"))?;
+        let subscription = state.store.subscription_of(target).await.map_err(store_failed)?;
+        let scope = subscription
+            .and_then(|subscription| arm_scope(target, &subscription))
+            .ok_or_else(|| forbidden("target_not_in_inventory", "The inventory has no such resource."))?;
+        state.azure.own_permissions(&scope).await.map_err(provider_failed)
+    };
+    let outcome = read.await;
+    answer(&state, outcome)
 }
 
 async fn post_dry_run(State(state): State<IsolatedExecutorState>, Json(body): Json<Value>) -> Answer {
@@ -1122,6 +1139,7 @@ async fn get_execution(
 pub fn build_isolated_executor_routes(state: IsolatedExecutorState) -> Router {
     Router::new()
         .route("/internal/executor/capabilities", get(get_capabilities))
+        .route("/internal/executor/permissions", post(post_permissions))
         .route("/internal/executor/dry-run", post(post_dry_run))
         .route("/internal/executor/execute", post(post_execute))
         .route("/internal/executor/verify-effect", post(post_verify_effect))

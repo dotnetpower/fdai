@@ -1,9 +1,11 @@
 //! Pure-Rust Axum binary for FDAI Console v1 (`fdai-console-v1`).
 //! Default bind: 127.0.0.1:5290 (keeps existing console/ untouched on :5273).
 
+use fdai_console_v1::serve::{serve_until, OPEN_REQUEST_GRACE};
 use fdai_console_v1::{build_router, domains, AppState};
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 fn detect_repo_root() -> PathBuf {
     if let Ok(env_root) = std::env::var("FDAI_REPO_ROOT") {
@@ -29,13 +31,19 @@ fn detect_repo_root() -> PathBuf {
 /// stack overflow ends the whole process, not just the request. Unused stack costs no memory.
 const WORKER_STACK_BYTES: usize = 16 * 1024 * 1024;
 
+/// Time that background work gets to finish once the server has ended.
+const BACKGROUND_WORK_GRACE: Duration = Duration::from_secs(2);
+
 fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    tokio::runtime::Builder::new_multi_thread()
+    let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .thread_stack_size(WORKER_STACK_BYTES)
-        .build()?
-        // Spawned so that startup code also runs on a worker with the larger stack.
-        .block_on(async { tokio::spawn(run()).await })?
+        .build()?;
+    // Spawned so that startup code also runs on a worker with the larger stack.
+    let ended = runtime.block_on(async { tokio::spawn(run()).await });
+    // Dropping the runtime would wait for background work, such as a code scan, however long it takes.
+    runtime.shutdown_timeout(BACKGROUND_WORK_GRACE);
+    ended?
 }
 
 /// `--check-code [--base <commit>]`: the pull request check. It needs no database and no server.
@@ -137,11 +145,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             "WARNING: fdai-console-v1 listens on {addr} without a sign-in check, so anyone who can reach the address can read its data. Set FDAI_ENTRA_TENANT_ID and FDAI_API_AUDIENCE, or bind to 127.0.0.1."
         );
     }
+    state.db.start_self_observation();
     let db_configured = state.db.is_configured();
     let settings_writes_allowed = state.db.settings_mutations_allowed();
     if db_configured {
         fdai_console_v1::spawn_live_pulse_recorder(state.db.clone());
         fdai_console_v1::resource_index::spawn_warmup(state.db.clone());
+        fdai_console_v1::repos::chat::spawn_conversation_retention(state.db.clone());
         fdai_console_v1::repos::governance::spawn_rule_catalog_warmup(state.db.clone());
         fdai_console_v1::repos::governance::spawn_document_projection_reconciler(state.db.clone());
     }
@@ -174,9 +184,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     };
     let listener = tokio::net::TcpListener::bind(addr).await?;
     println!("fdai-console-v1 listening on http://{addr} (db_configured={db_configured} settings_writes_allowed={settings_writes_allowed} operator_url={operator_url})");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await?;
+    serve_until(listener, app, shutdown_signal(), OPEN_REQUEST_GRACE).await?;
+    fdai_http_runtime::service_log::finish().await;
     Ok(())
 }
 

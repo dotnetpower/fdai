@@ -317,6 +317,11 @@ pub(super) async fn api_chat_session_delete(
             .is_some_and(|v| viewer.may_access(persisted_session_owner(&v)))
         {
             delete_persisted_chat_session(&state.db, &clean_id).await;
+            if let Some(focus) = crate::repos::chat::SharedFocus::of(&state.db, viewer.owner_id(), &clean_id) {
+                if let Err(reason) = focus.clear().await {
+                    eprintln!("[fdai-console] the item of a deleted conversation stays until it expires: {reason}");
+                }
+            }
             deleted = true;
         }
     }

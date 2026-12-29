@@ -141,7 +141,6 @@
 
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
       renderHandoverTable();
       renderHandoverChecklist();
       renderActivityPanel();
@@ -169,7 +168,6 @@
         });
         updateLiveBoundaryBadge("not-measured", detail);
         renderAgentsPanel();
-        renderOrgInspector(orgState.selected);
         hydrateAgentNodeTooltips();
       } else if (panelId === "handover") {
         hoState.measured = false;
@@ -186,7 +184,6 @@
         });
         renderHandoverTable();
         renderHandoverChecklist();
-        renderOrgInspector(orgState.selected);
         hydrateAgentNodeTooltips();
       } else if (panelId === "agent-activity") {
         TRAJECTORIES.splice(0, TRAJECTORIES.length);
@@ -528,12 +525,15 @@
     }
 
     function formatObserverLaneSummary(rec) {
-      if (!rec || !rec.completed_epoch_ms) return "대기 중";
-      const age = formatRelativeSecKo(rec.completed_epoch_ms);
-      const dur = rec.duration_ms > 0 ? ` · ${formatElapsedMs(rec.duration_ms)}` : "";
-      const deltaTxt = rec.delta_total > 0 ? `변경 +${rec.delta_total}건` : "변화 0";
-      return `${age} · ${rec.observed_resources_count.toLocaleString()}건 · ${deltaTxt}${dur}`;
+      if (!rec || !rec.completed_epoch_ms) return T("확인 전", "not checked yet");
+      const age = i18nText(formatRelativeSecKo(rec.completed_epoch_ms));
+      return [age, T(`자산 ${rec.observed_resources_count.toLocaleString()}건`, `${rec.observed_resources_count.toLocaleString()} resources`), scanChangeText(rec)].filter(Boolean).join(" · ");
     }
+
+    const scanLaneText = (c) => (c.lane === "arg-deep" ? T("전체 확인", "Full check") : T("빠른 확인", "Quick check"));
+    const scanChangeText = (c) => (c.delta_total > 0
+      ? T(`바뀐 것 ${c.delta_total.toLocaleString()}건`, `${c.delta_total.toLocaleString()} changed`)
+      : T("바뀐 것 없음", "no changes"));
 
     function renderObserverTelemetryClock() {
       const armRec = observerTelemetryState.lanes.arm_fast;
@@ -546,8 +546,8 @@
       const staleThresholdSec = Math.max(30, (observerTelemetryState.fastIntervalSecs || 5) * 4);
       const elapsedSec = Math.max(0, Math.floor((Date.now() - latestMs) / 1000));
       const isStale = elapsedSec >= staleThresholdSec;
-      const armTxt = armRec ? formatObserverLaneSummary(armRec) : "대기 중";
-      const argTxt = argRec ? formatObserverLaneSummary(argRec) : "대기 중";
+      const armTxt = formatObserverLaneSummary(armRec);
+      const argTxt = formatObserverLaneSummary(argRec);
       [["agObsDot", "agObsArmMeta", "agObsArgMeta"], ["actObsDot", "actObsArmMeta", "actObsArgMeta"]].forEach(([dotId, armId, argId]) => {
         const dotEl = document.getElementById(dotId);
         if (dotEl) dotEl.classList.toggle("is-stale", isStale);
@@ -572,12 +572,11 @@
         const hasDelta = Number(c.delta_total || 0) > 0;
         const ratio = c.duration_ms > 0 ? Math.max(0.28, Math.min(1, c.duration_ms / maxDur)) : (isArg ? 0.85 : 0.45);
         const hPx = Math.round(5 + ratio * 13);
-        const laneKo = isArg ? "ARG 심층" : "ARM 고속";
-        const tip = `${laneKo} #${c.seq || "—"} · ${H.localClock(c.completed_epoch_ms)} · 관측 ${c.observed_resources_count.toLocaleString()}건 · ${hasDelta ? `변경 ${c.delta_total}건` : "변화 0"}${c.duration_ms > 0 ? ` (${formatElapsedMs(c.duration_ms)})` : ""}`;
+        const tip = [scanLaneText(c), H.localClock(c.completed_epoch_ms), scanChangeText(c), c.duration_ms > 0 ? durationText(c.duration_ms) : ""].filter(Boolean).join(" · ");
         frag.appendChild(createEl("span", {
           className: `ag-obs-spark-bar${isArg ? " is-arg" : ""}${hasDelta ? " is-delta" : ""}`,
           style: `height:${hPx}px`,
-          attrs: { title: i18nText(tip) }
+          attrs: { title: tip }
         }));
       });
       container.replaceChildren(frag);
@@ -591,7 +590,7 @@
       if (actDet) actDet.hidden = !show || actState.view === "deliberations";
       if (!show) return;
 
-      const seqLabel = observerTelemetryState.cycleSeq > 0 ? `#${observerTelemetryState.cycleSeq.toLocaleString()}` : `#${observerTelemetryState.recentCycles.length}`;
+      const seqLabel = observerTelemetryState.cycleSeq > 0 ? T(`${observerTelemetryState.cycleSeq.toLocaleString()}번째`, `No. ${observerTelemetryState.cycleSeq.toLocaleString()}`) : "";
       ["agObsSeq", "actObsSeq"].forEach((id) => {
         const el = document.getElementById(id);
         if (el) el.textContent = seqLabel;
@@ -612,26 +611,19 @@
 
       const hintEl = document.getElementById("actObsHint");
       if (hintEl) {
-        hintEl.textContent = i18nText(`최근 스캔 ${observerTelemetryState.recentCycles.length}회`);
+        hintEl.textContent = T(`최근 ${observerTelemetryState.recentCycles.length}번 보기`, `Show the last ${observerTelemetryState.recentCycles.length}`);
       }
 
       const listEl = document.getElementById("actObserverCyclesList");
       if (listEl) {
         const frag = document.createDocumentFragment();
         observerTelemetryState.recentCycles.slice(0, 24).forEach((c) => {
-          const isArg = c.lane === "arg-deep";
-          const laneLbl = isArg ? "ARG 심층 조회" : "ARM 고속 확인";
-          const deltaLbl = c.delta_total > 0
-            ? `변경 +${c.delta_total}건 (+${c.inserted_count}/~${c.updated_count}/-${c.deleted_count})`
-            : "변화 없음 (0건)";
-          const summaryTxt = `리소스 ${c.observed_resources_count.toLocaleString()}건 스캔 · ${deltaLbl}`;
-          frag.appendChild(createEl("div", { className: "ag-obs-cycle-row" },
-            createEl("span", { className: "cell-mono", text: c.seq > 0 ? `#${c.seq}` : "—" }),
-            createEl("span", { className: "cell-mono", text: c.completed_epoch_ms ? H.localClock(c.completed_epoch_ms) : "—" }),
-            createEl("strong", { text: laneLbl }),
-            createEl("span", { text: summaryTxt }),
-            createEl("span", { className: "cell-mono", style: "text-align:right", text: c.duration_ms > 0 ? formatElapsedMs(c.duration_ms) : "—" })
-          ));
+          frag.appendChild(bindOpen(createEl("div", { className: "ag-obs-cycle-row fp-row", attrs: { role: "button" } },
+            createEl("span", { className: "cell-mono", text: c.completed_epoch_ms ? H.localClock(c.completed_epoch_ms) : "" }),
+            createEl("strong", { text: scanLaneText(c) }),
+            createEl("span", { text: `${T(`자산 ${c.observed_resources_count.toLocaleString()}건`, `${c.observed_resources_count.toLocaleString()} resources`)} · ${scanChangeText(c)}` }),
+            createEl("span", { className: "cell-mono", style: "text-align:right", text: c.duration_ms > 0 ? durationText(c.duration_ms) : "" })
+          ), (node) => openScanDrawer(c, node)));
         });
         listEl.replaceChildren(frag);
         applyDomainI18nSync(listEl);
@@ -645,16 +637,13 @@
       return observerTelemetryState.recentCycles.map((c, idx) => {
         const isArg = c.lane === "arg-deep";
         const hasDelta = Number(c.delta_total || 0) > 0;
-        const durTxt = c.duration_ms > 0 ? ` · ${formatElapsedMs(c.duration_ms)}` : "";
-        const headline = isArg ? "Azure Resource Graph 심층 조회" : "Azure ARM 고속 상태 확인";
-        const deltaTxt = hasDelta
-          ? `변경 ${c.delta_total}건 (+${c.inserted_count}/~${c.updated_count}/-${c.deleted_count})`
-          : "변경 없음 (0건)";
-        const summary = `구독 ${c.subscriptions_observed || 1}개 · 리소스 ${c.observed_resources_count.toLocaleString()}건 관측 · ${deltaTxt}${durTxt}`;
+        const headline = T("Azure 자산 확인", "Azure resource check");
+        const summary = [scanLaneText(c), T(`자산 ${c.observed_resources_count.toLocaleString()}건`, `${c.observed_resources_count.toLocaleString()} resources`), scanChangeText(c)].join(" · ");
         const seqId = c.seq > 0 ? `scan-${c.seq}` : `scan-${c.completed_epoch_ms || idx}`;
         return {
           id: seqId,
           isObserverScan: true,
+          cycle: c,
           agent: "Huginn",
           lane: "ingest",
           time: c.completed_epoch_ms ? H.timestamp(c.completed_epoch_ms) : (c.completed_at || "—"),
@@ -662,18 +651,18 @@
           actionLabel: headline,
           headline,
           target: isArg ? "azure-resource-graph" : "azure-arm-control-plane",
-          targetLabel: isArg ? "ARG 심층 스캔" : "ARM 고속 스캔",
+          targetLabel: scanLaneText(c),
           summary,
           humanSummary: summary,
           dur: "shadow",
           modeShortLabel: "관찰 전용",
-          result: hasDelta ? `변경 ${c.delta_total}건` : "변화 0 · 정상",
-          tone: hasDelta ? "sre" : "live",
+          result: scanChangeText(c),
+          tone: hasDelta ? "live" : "neutral",
           severityLabel: "",
           payload: { created_at_ms: c.completed_epoch_ms || 0 },
           traj: {
             id: `observer:${c.lane}`,
-            displayLabel: c.seq > 0 ? `연속 감시 #${c.seq}` : "연속 감시"
+            displayLabel: scanLaneText(c)
           }
         };
       });
@@ -819,7 +808,6 @@
       renderObserverTelemetryClock();
       if (!lastLiveSyncMeta.rxAt) return;
       const nowClock = H.localClock(Date.now());
-      const tzLabel = getLocalTzLabel();
       const elapsedSec = Math.max(0, Math.floor((Date.now() - lastLiveSyncMeta.rxAt) / 1000));
       const isStale = elapsedSec >= 30;
       const ageTxt = isStale ? `지연 (${formatRelativeSecKo(lastLiveSyncMeta.rxAt)})` : formatRelativeSecKo(lastLiveSyncMeta.rxAt);
@@ -827,7 +815,7 @@
       const latTxt = lastLiveSyncMeta.latencyMs != null ? ` · DB 응답 ${Number(lastLiveSyncMeta.latencyMs)}ms` : "";
       const agMetaEl = document.getElementById("agLivePulseMeta");
       const agBannerEl = document.getElementById("agLivePulseBanner");
-      const fullSyncTitle = `${totalTxt} · 동기화 ${ageTxt} (${nowClock} ${tzLabel})${latTxt}`;
+      const fullSyncTitle = `${totalTxt} · 동기화 ${ageTxt} (${nowClock})${latTxt}`;
       if (agMetaEl) agMetaEl.textContent = ageTxt;
       if (agBannerEl) {
         agBannerEl.title = fullSyncTitle;
@@ -975,8 +963,8 @@
     }
 
     function statusMetaForLive(status) {
-      if (status === "working") return { status: "working", label: "작업 중", tone: "sre" };
-      if (status === "watching") return { status: "watching", label: "감시 중", tone: "live" };
+      if (status === "working") return { status: "working", label: "작업 중", tone: "live" };
+      if (status === "watching") return { status: "watching", label: "감시 중", tone: "neutral" };
       if (status === "idle") return { status: "idle", label: "대기", tone: "neutral" };
       if (status === "stopped") return { status: "stopped", label: "멈춤", tone: "sec" };
       return { status: "unobserved", label: "상태 미확인", tone: "neutral" };
@@ -1229,6 +1217,7 @@
         a.observed = rec.observed !== false;
         a.liveEventCount = Number(rec.event_count || 0);
         a.liveEventCount7d = rec.event_count_7d != null ? Number(rec.event_count_7d) : null;
+        a.liveHandled7d = Number(rec.handled_event_count_7d || 0);
         a.recent24h = Boolean(rec.recent_24h);
         if (a.recent24h) recent24hSet.add(a.name);
         a.liveModes = Array.isArray(rec.modes) ? rec.modes : [];
@@ -1254,10 +1243,9 @@
           a.workHeadline = copy.targetDisplay || copy.ruleKo || copy.remedKo ? copy.headline : copy.actionKo;
           a.liveDirectCount = Number(rec.direct_event_count || 0);
           a.liveAttributedCount = Number(rec.attributed_event_count || 0);
-          const modeLabel = a.liveModes.length ? a.liveModes.map((mv) => H.modeShort(mv)).join(" · ") : "기록 없음";
-          a.work = copy.targetDisplay || copy.ruleKo || copy.remedKo
-            ? `${copy.headline} · 누적 ${a.liveEventCount.toLocaleString()}건 (${modeLabel})`
-            : `누적 관측 ${a.liveEventCount.toLocaleString()}건 · ${copy.actionKo} · ${modeLabel}`;
+          const res = resourceFromRef("", rec.latest_target_name || "");
+          // The target of a regular check is only its own name again.
+          a.work = [workTitleText(rec.latest_action_kind || ""), /^observation_campaign\./.test(rec.latest_action_kind || "") ? "" : res.name, ruleNameText(rec.latest_rule_id || "")].filter(Boolean).join(" · ");
         } else {
           const handled = Number(rec.handled_event_count_7d || 0);
           a.lastSeenEpochMs = 0;
@@ -1269,8 +1257,8 @@
           a.liveAttributedCount = 0;
           a.workHeadline = "";
           a.work = handled
-            ? `최근 7일 동안 이벤트 ${handled.toLocaleString()}건을 확인했고, 기록할 조치는 없었습니다.`
-            : "최근 관측된 활동이 없어 대기 중입니다.";
+            ? T(`최근 7일 동안 ${handled.toLocaleString()}건을 확인했고, 기록할 일은 없었습니다.`, `Checked ${handled.toLocaleString()} events in the last 7 days; nothing had to be recorded.`)
+            : T("아직 기록된 작업이 없습니다.", "No work is recorded yet.");
         }
       });
       if (recent24hSet.size > 0) {
@@ -1291,13 +1279,8 @@
       const auditTotal = Number(data.audit_total || 0);
       const orgBadge = document.getElementById("orgInvariantBadge");
       if (orgBadge && data.status_counts) {
-        const wCnt = recent24hSet.size;
-        const latestRel = data.latest_audit_at ? formatRelativeAgeKo(data.latest_audit_at) : "";
-        setBadgeTextSafe(
-          orgBadge,
-          "live",
-          `승인(Var) ≠ 실행(Thor) · 38종 전담 · 24h 활성 ${wCnt}명${latestRel ? ` · 최신 ${latestRel}` : ""}`
-        );
+        const areas = AGENTS.reduce((n, a) => n + a.owns.length, 0);
+        setBadgeTextSafe(orgBadge, "neutral", T(`승인(Var)과 실행(Thor) 분리 · 맡은 일 ${areas}종`, `Approval (Var) and execution (Thor) are separate · ${areas} areas`));
       }
       const latestRelForPulse = data.latest_audit_at ? formatRelativeAgeKo(data.latest_audit_at) : "";
       updateLiveBoundaryBadge(
@@ -1322,7 +1305,6 @@
       }
       renderAgentsPanel();
       highlightOrgNode(orgState.selected);
-      renderOrgInspector(orgState.selected);
       if (hoState.measured || activePanelId() === "handover") {
         renderHandoverChecklist();
       }
@@ -1346,54 +1328,6 @@
         Shimmer.bg(document.getElementById("agLivePulseBanner"), 950);
         tryResolvePendingDeepLink("agents", opts);
         tryResolvePendingDeepLink("pantheon", opts);
-      }
-    }
-
-    let pantheonReqSeq = 0;
-    let pantheonAbortCtrl = null;
-    async function fetchPantheonAgentLive(agentName) {
-      const live = window.fdaiV1Live;
-      if (!live || typeof live.fetchJson !== "function") return;
-      if (pantheonAbortCtrl) {
-        try { pantheonAbortCtrl.abort(); } catch (_e) { window.__fdaiReportDiag?.("agents", _e); }
-      }
-      const ctrl = typeof AbortController === "function" ? new AbortController() : null;
-      pantheonAbortCtrl = ctrl;
-      const myPanSeq = ++pantheonReqSeq;
-      const mySeq = liveHydrateSeq;
-      const slug = safeAgentSlug(agentName);
-      let res;
-      try {
-        res = await live.fetchJson(
-          `/api/v1/agents/pantheon/${encodeURIComponent(slug)}`,
-          ctrl ? { signal: ctrl.signal } : undefined
-        );
-      } catch (_err) {
-        return;
-      }
-      if ((ctrl && ctrl.signal.aborted) || myPanSeq !== pantheonReqSeq || mySeq !== liveHydrateSeq) return;
-      if (!res.ok || !res.data) return;
-      const ms = res.data.measurement_status || res.data.measurement_state;
-      if (ms !== "measured" || !res.data.live_activity) return;
-      const la = res.data.live_activity;
-      const a = AGENT_MAP[agentName];
-      if (!a) return;
-      a.liveEventCount = Number(la.event_count || 0);
-      a.observed = la.observed !== false;
-      const tsMs = parseEventEpochMs(la);
-      if (tsMs != null) a.lastSeenEpochMs = tsMs;
-      a.since = tsMs != null ? H.timestamp(tsMs) : (la.last_seen_at ? H.timestamp(la.last_seen_at) : "기록 없음");
-      a.liveModes = Array.isArray(la.modes) ? la.modes : [];
-      if (Array.isArray(la.items)) {
-        const recentItems = la.items.slice(0, 5);
-        a.liveRecentItems = recentItems;
-        agentRecentCache.set(agentName, { ts: Date.now(), items: recentItems });
-      }
-      if (orgState.selected === agentName) {
-        renderOrgInspector(agentName, { skipFetch: true });
-      }
-      if (agState.selected === agentName) {
-        renderAgentsInspector(agentName, { skipFetch: true });
       }
     }
 
@@ -1502,8 +1436,6 @@
 
       renderHandoverTable();
       renderHandoverChecklist();
-      renderAgentsInspector(agState.selected, { skipFetch: true });
-      renderOrgInspector(orgState.selected, { skipFetch: true });
       hydrateAgentNodeTooltips();
       if (!fromPulse) {
         Shimmer.bg(document.getElementById("hoFilterSummary"), 950);
@@ -1512,7 +1444,7 @@
     }
 
     // <act-heatmap>
-    /* The heatmap shows today and the six days before it. Rows are weekdays, Monday first. */
+    /* The heatmap shows today and the six days before it. `di` is the weekday, Monday first. */
     function actSlotWindow(nowMs, di, si) {
       const now = new Date(nowMs);
       const back = ((now.getDay() + 6) % 7 - di + 7) % 7;
@@ -1577,7 +1509,7 @@
         type: "button",
         className: "cs-btn cs-btn-sm",
         id: "actLoadOlderBtn",
-        style: "width:calc(100% - 8px);margin:4px;justify-content:center",
+        style: "width:calc(100% - 8px);margin:4px;justify-content:center;white-space:normal;height:auto",
         attrs: { "data-no-float-open": "true" },
         text: `이전 기록 더 불러오기 (${actCoverageText(cov)})`,
         onClick: () => {

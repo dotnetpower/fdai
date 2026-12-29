@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark light">
-  <title>접근 권한 필요 · FDAI Operations Console</title>
+  <title>로그인과 권한 신청 · FDAI</title>
   <link rel="icon" type="image/svg+xml" href="/brand/fdai-favicon.svg">
   <link rel="stylesheet" href="/assets/fdai-console-shared.css">
   <style>
@@ -13,16 +13,7 @@
   <!--FDAI_ACCESS_BOOTSTRAP-->
 </head>
 <body>
-  <div class="ar-nebula" aria-hidden="true">
-    <div class="ar-nebula-band"></div>
-    <div class="ar-cloud ar-cloud-a"></div>
-    <div class="ar-cloud ar-cloud-b"></div>
-    <div class="ar-cloud ar-cloud-c"></div>
-    <div class="ar-cloud ar-cloud-d"></div>
-    <canvas id="arStarCanvas"></canvas>
-    <div class="ar-nebula-grain"></div>
-    <div class="ar-nebula-vignette"></div>
-  </div>
+  <div class="ar-backdrop" aria-hidden="true"><canvas id="arMapCanvas"></canvas></div>
 
   <div class="ar-shell">
     <header class="ar-topbar">
@@ -61,9 +52,9 @@
         <div class="ar-editorial-top">
           <span class="ar-pill" id="arBadge">
             <span class="ar-dot" id="arBadgeDot" aria-hidden="true"></span>
-            <span id="arBadgeText">접근 권한 필요</span>
+            <span id="arBadgeText">권한 없음</span>
           </span>
-          <h1 class="ar-title" id="arTitle">FDAI 콘솔 접근 권한이 아직 부여되지 않았습니다</h1>
+          <h1 class="ar-title" id="arTitle">권한 신청</h1>
           <p class="ar-desc" id="arDesc"></p>
 
           <ol class="ar-steps" id="arSteps" aria-label="접근 승인 절차">
@@ -111,33 +102,33 @@
                 <polyline points="10 17 15 12 10 7"></polyline>
                 <line x1="15" y1="12" x2="3" y2="12"></line>
               </svg>
-              <span id="arSignInText">Microsoft Entra ID로 로그인</span>
+              <span id="arSignInText">Microsoft 계정으로 로그인</span>
             </a>
           </div>
         </div>
 
         <div id="arAuthSection" class="ar-auth-stack" hidden>
           <div>
-            <p class="ar-section-label" id="arIdentityHeading">인증된 계정 정보</p>
+            <p class="ar-section-label" id="arIdentityHeading">로그인한 계정</p>
             <dl class="ar-identity">
               <div class="ar-id-cell">
-                <dt id="arLblAccount">로그인 계정</dt>
+                <dt id="arLblAccount">계정</dt>
                 <dd id="arValAccount">-</dd>
               </div>
               <div class="ar-id-cell">
-                <dt id="arLblCurrentRole">현재 FDAI 역할</dt>
+                <dt id="arLblCurrentRole">지금 권한</dt>
                 <dd id="arValCurrentRole">-</dd>
               </div>
               <div class="ar-id-cell">
-                <dt id="arLblSubject">디렉터리 개체 ID</dt>
+                <dt id="arLblSubject">계정 ID</dt>
                 <dd class="ar-oid-row">
                   <span class="ar-mono" id="arValSubject">-</span>
                   <button type="button" class="ar-copy-btn" id="arCopyOidBtn" hidden>복사</button>
                 </dd>
               </div>
               <div class="ar-id-cell">
-                <dt id="arLblRequestedRole">신청 대상 역할</dt>
-                <dd id="arValRequestedRole">Reader (조회자)</dd>
+                <dt id="arLblRequestedRole">신청할 권한</dt>
+                <dd id="arValRequestedRole">조회자 (보기만 가능)</dd>
               </div>
             </dl>
           </div>
@@ -145,25 +136,23 @@
           <div class="ar-status-box" id="arStatusBox" role="status" aria-live="polite" hidden>
             <div class="ar-status-head">
               <span class="ar-status-title" id="arStatusTitle"></span>
-              <span class="ar-pill">
-                <span class="ar-dot" id="arStatusDot" aria-hidden="true"></span>
-                <span id="arStatusPillText"></span>
-              </span>
             </div>
             <p class="ar-status-body" id="arStatusBody"></p>
             <div class="ar-status-meta" id="arStatusMeta"></div>
             <span class="ar-poll-note" id="arPollNote" hidden></span>
           </div>
 
+          <p class="ar-status-body" id="arClosedNote" hidden></p>
+
           <form class="ar-form" id="arRequestForm" hidden>
             <div class="ar-form-label-row">
-              <label for="arReasonInput" id="arLblReason">권한 신청 사유 (선택)</label>
+              <label for="arReasonInput" id="arLblReason">신청 이유 (선택)</label>
               <span class="ar-char-count" id="arCharCount">0 / 500</span>
             </div>
             <textarea id="arReasonInput" maxlength="500" autocomplete="off"></textarea>
             <div class="ar-form-foot">
               <span class="ar-hint" id="arReasonHint"></span>
-              <button type="submit" class="ar-btn ar-btn-primary" id="arSubmitBtn">Reader 권한 신청</button>
+              <button type="submit" class="ar-btn ar-btn-primary" id="arSubmitBtn">권한 신청</button>
             </div>
           </form>
 
@@ -172,9 +161,9 @@
           <div class="ar-actions">
             <div class="ar-actions-left">
               <button type="button" class="ar-btn" id="arCheckBtn">권한 다시 확인</button>
-              <a class="ar-btn" id="arRefreshLoginLink" href="/.auth/login/aad?post_login_redirect_uri=/">권한 갱신 (재로그인)</a>
+              <a class="ar-btn" id="arRefreshLoginLink" href="/.auth/login/aad?post_login_redirect_uri=/">다시 로그인</a>
             </div>
-            <a class="ar-btn ar-btn-ghost" id="arSignOutLink" href="/.auth/logout?post_logout_redirect_uri=/">다른 계정으로 로그인 / 로그아웃</a>
+            <a class="ar-btn ar-btn-ghost" id="arSignOutLink" href="/.auth/logout?post_logout_redirect_uri=/">다른 계정으로 로그인</a>
           </div>
         </div>
       </section>
@@ -195,6 +184,8 @@
       return "dark";
     }
 
+    let redrawMap = () => {};
+
     function applyTheme(theme) {
       document.documentElement.setAttribute("data-theme", theme);
       const sun = $("arThemeIconSun");
@@ -203,365 +194,274 @@
         sun.style.display = theme === "dark" ? "block" : "none";
         moon.style.display = theme === "dark" ? "none" : "block";
       }
-      if (typeof window.__arRedrawStars === "function") {
-        window.__arRedrawStars(true);
-      }
+      redrawMap();
     }
 
     let currentTheme = resolveInitialTheme();
     applyTheme(currentTheme);
 
-    /* Procedural high-DPI volumetric nebula filaments, galactic dust band & starfield */
-    (function initStarfield() {
-      const canvas = $("arStarCanvas");
-      if (!canvas || !canvas.getContext) return;
-      const ctx = canvas.getContext("2d");
-      const nebulaOffscreen = document.createElement("canvas");
-      const nebCtx = nebulaOffscreen.getContext("2d");
-      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-      let width = 0;
-      let height = 0;
-      let dpr = 1;
-      let rafId = 0;
-      let stars = [];
+    /* The background: a quiet map of connected resources. Now and then one of them turns amber, a
+       signal runs to it from its hub, and it is well again. */
+    (function initMap() {
+      const canvas = $("arMapCanvas");
+      const ctx = canvas?.getContext?.("2d");
+      if (!ctx) return;
+      const still = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      const EVERY = 2600, RUN = 1500, GLOW = 1100; // one signal: start, travel, fade
+      let width = 0, height = 0, frame = 0, hubs = [], leaves = [], links = [];
 
-      function seededRandom(seed) {
-        let s = seed % 2147483647;
-        if (s <= 0) s += 2147483646;
-        return () => {
-          s = (s * 16807) % 2147483647;
-          return (s - 1) / 2147483646;
-        };
+      function random(seed) {
+        let s = seed;
+        return () => (s = (s * 16807) % 2147483647) / 2147483647;
       }
+      const far = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
 
-      function paintOffscreenNebula() {
-        if (!nebCtx || width <= 0 || height <= 0) return;
-        nebulaOffscreen.width = Math.max(1, Math.floor(width));
-        nebulaOffscreen.height = Math.max(1, Math.floor(height));
-        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-        const rand = seededRandom(847291);
-        nebCtx.clearRect(0, 0, width, height);
-
-        /* Sweeping diagonal galactic nebula plumes (Carina / Orion inspired) */
-        const darkClouds = [
-          { x: 0.14, y: 0.18, rx: 0.42, ry: 0.24, rot: -0.45, color: [45, 212, 191], a: 0.16 },
-          { x: 0.26, y: 0.30, rx: 0.34, ry: 0.18, rot: -0.38, color: [56, 139, 253], a: 0.18 },
-          { x: 0.52, y: 0.46, rx: 0.48, ry: 0.15, rot: -0.34, color: [110, 148, 255], a: 0.11 },
-          { x: 0.78, y: 0.62, rx: 0.38, ry: 0.22, rot: -0.30, color: [147, 94, 248], a: 0.19 },
-          { x: 0.86, y: 0.24, rx: 0.28, ry: 0.16, rot: -0.52, color: [216, 120, 212], a: 0.13 },
-          { x: 0.68, y: 0.36, rx: 0.24, ry: 0.12, rot: -0.26, color: [244, 196, 138], a: 0.08 },
-          { x: 0.22, y: 0.78, rx: 0.32, ry: 0.17, rot: -0.22, color: [34, 184, 207], a: 0.12 }
-        ];
-        const lightClouds = [
-          { x: 0.14, y: 0.18, rx: 0.42, ry: 0.24, rot: -0.45, color: [20, 184, 166], a: 0.11 },
-          { x: 0.26, y: 0.30, rx: 0.34, ry: 0.18, rot: -0.38, color: [59, 130, 246], a: 0.10 },
-          { x: 0.52, y: 0.46, rx: 0.48, ry: 0.15, rot: -0.34, color: [124, 114, 232], a: 0.08 },
-          { x: 0.78, y: 0.62, rx: 0.38, ry: 0.22, rot: -0.30, color: [139, 92, 246], a: 0.11 },
-          { x: 0.86, y: 0.24, rx: 0.28, ry: 0.16, rot: -0.52, color: [219, 112, 186], a: 0.09 },
-          { x: 0.68, y: 0.36, rx: 0.24, ry: 0.12, rot: -0.26, color: [232, 164, 98], a: 0.06 }
-        ];
-        const plumes = isDark ? darkClouds : lightClouds;
-
-        nebCtx.globalCompositeOperation = isDark ? "screen" : "multiply";
-        for (let i = 0; i < plumes.length; i++) {
-          const p = plumes[i];
-          /* Layer 5 organic sub-puffs per plume for authentic gaseous filament texture */
-          for (let j = 0; j < 5; j++) {
-            const jx = (p.x + (rand() - 0.5) * 0.11) * width;
-            const jy = (p.y + (rand() - 0.5) * 0.09) * height;
-            const rx = Math.max(width, height) * p.rx * (0.58 + rand() * 0.56);
-            const ry = Math.max(width, height) * p.ry * (0.52 + rand() * 0.54);
-            const alpha = p.a * (0.48 + rand() * 0.52) * 0.48;
-            nebCtx.save();
-            nebCtx.translate(jx, jy);
-            nebCtx.rotate(p.rot + (rand() - 0.5) * 0.28);
-            nebCtx.scale(1, ry / Math.max(1, rx));
-            const g = nebCtx.createRadialGradient(0, 0, 0, 0, 0, rx);
-            g.addColorStop(0, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," + alpha.toFixed(3) + ")");
-            g.addColorStop(0.45, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + "," + (alpha * 0.38).toFixed(3) + ")");
-            g.addColorStop(1, "rgba(" + p.color[0] + "," + p.color[1] + "," + p.color[2] + ",0)");
-            nebCtx.fillStyle = g;
-            nebCtx.beginPath();
-            nebCtx.arc(0, 0, rx, 0, Math.PI * 2);
-            nebCtx.fill();
-            nebCtx.restore();
+      function build() {
+        const rand = random(20261229);
+        const step = Math.max(190, Math.min(260, width / 6));
+        hubs = []; leaves = []; links = [];
+        for (let row = 0, y = step * 0.35; y < height + step * 0.4; row += 1, y += step * 0.82) {
+          for (let x = (row % 2 ? 0 : step / 2) - step * 0.1; x < width + step * 0.4; x += step) {
+            hubs.push({ x: x + (rand() - 0.5) * step * 0.34, y: y + (rand() - 0.5) * step * 0.3 });
           }
         }
-
-        /* Fine luminous stardust cluster along the diagonal galactic plane */
-        nebCtx.globalCompositeOperation = "source-over";
-        const dustCount = Math.min(300, Math.max(140, Math.round((width * height) / 4800)));
-        for (let i = 0; i < dustCount; i++) {
-          const u = rand();
-          const spread = (rand() + rand() - 1) * 0.26;
-          const x = u * width;
-          const y = (0.14 + u * 0.68 + spread) * height;
-          const r = 0.35 + rand() * 0.65;
-          const a = (0.08 + rand() * 0.34) * (isDark ? 1 : 0.36);
-          nebCtx.fillStyle = isDark
-            ? "rgba(218,232,255," + a.toFixed(3) + ")"
-            : "rgba(68,94,162," + a.toFixed(3) + ")";
-          nebCtx.beginPath();
-          nebCtx.arc(x, y, r, 0, Math.PI * 2);
-          nebCtx.fill();
-        }
+        const seen = new Set();
+        hubs.forEach((hub, i) => {
+          hubs.map((other, j) => [far(hub, other), j]).filter(([, j]) => j !== i).sort((p, q) => p[0] - q[0]).slice(0, 2).forEach(([, j]) => {
+            const key = `${Math.min(i, j)}-${Math.max(i, j)}`;
+            if (!seen.has(key)) { seen.add(key); links.push([hub, hubs[j]]); }
+          });
+          const count = 3 + Math.floor(rand() * 3), turn = rand() * Math.PI * 2;
+          for (let n = 0; n < count; n += 1) {
+            const angle = turn + (n / count) * Math.PI * 2 + (rand() - 0.5) * 0.5, reach = step * (0.17 + rand() * 0.13);
+            leaves.push({ hub, x: hub.x + Math.cos(angle) * reach, y: hub.y + Math.sin(angle) * reach, r: 2 + rand() * 1.4 });
+          }
+        });
       }
 
-      function buildStars() {
-        const rand = seededRandom(20260719);
-        const area = Math.max(1, width * height);
-        const count = Math.min(165, Math.max(80, Math.round(area / 9600)));
-        const darkPalette = [
-          [242, 247, 255],
-          [194, 224, 255],
-          [224, 212, 255],
-          [174, 242, 232],
-          [255, 234, 198]
-        ];
-        const lightPalette = [
-          [54, 88, 168],
-          [94, 72, 166],
-          [24, 126, 134],
-          [78, 102, 148]
-        ];
-        stars = [];
-        for (let i = 0; i < count; i++) {
-          const isHero = i < 8;
-          const baseRadius = isHero ? (1.25 + rand() * 0.7) : (0.45 + rand() * 1.0);
-          stars.push({
-            x: rand() * width,
-            y: rand() * height,
-            r: baseRadius,
-            phase: rand() * Math.PI * 2,
-            speed: 0.35 + rand() * 0.85,
-            baseAlpha: isHero ? (0.72 + rand() * 0.24) : (0.20 + rand() * 0.56),
-            darkRgb: darkPalette[Math.floor(rand() * darkPalette.length)],
-            lightRgb: lightPalette[Math.floor(rand() * lightPalette.length)],
-            hero: isHero
-          });
+      /** The leaf of a signal number. It lies beside the card, where it can be seen. */
+      function chosen(n) {
+        const open = leaves.filter((l) => l.x > 24 && l.x < width - 24 && l.y > 24 && l.y < height - 24 && (Math.abs(l.x - width / 2) > 500 || Math.abs(l.y - height / 2) > 300));
+        return open[Math.floor(random(n * 7919 + 13)() * open.length)];
+      }
+
+      function line(from, to, color, thick) {
+        ctx.strokeStyle = color;
+        ctx.lineWidth = thick;
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+      }
+      function dot(x, y, r, color) {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      function draw(now) {
+        const dark = document.documentElement.getAttribute("data-theme") !== "light";
+        const ink = (rgb, a) => `rgba(${rgb},${a})`;
+        const link = dark ? "148,178,196" : "71,98,120", teal = dark ? "45,212,191" : "13,148,136", amber = dark ? "245,180,80" : "202,120,8", card = dark ? "#0f1722" : "#ffffff";
+        ctx.clearRect(0, 0, width, height);
+        links.forEach(([from, to]) => line(from, to, ink(link, dark ? 0.13 : 0.16), 1));
+        leaves.forEach((l) => line(l.hub, l, ink(link, dark ? 0.1 : 0.13), 1));
+
+        const signals = [];
+        if (!still) {
+          const latest = Math.floor(now / EVERY);
+          for (let n = Math.max(0, latest - 1); n <= latest; n += 1) {
+            const leaf = chosen(n + 1), age = now - n * EVERY;
+            if (leaf && age < RUN + GLOW) signals.push({ leaf, age });
+          }
         }
+        leaves.forEach((l) => {
+          if (!signals.some((s) => s.leaf === l && s.age < RUN)) dot(l.x, l.y, l.r, ink(link, dark ? 0.42 : 0.4));
+        });
+        hubs.forEach((h) => {
+          ctx.fillStyle = card;
+          ctx.strokeStyle = ink(teal, dark ? 0.5 : 0.48);
+          ctx.lineWidth = 1.2;
+          ctx.beginPath();
+          ctx.roundRect ? ctx.roundRect(h.x - 7, h.y - 7, 14, 14, 4) : ctx.rect(h.x - 7, h.y - 7, 14, 14);
+          ctx.fill();
+          ctx.stroke();
+          dot(h.x, h.y, 2, ink(teal, dark ? 0.8 : 0.7));
+        });
+        signals.forEach(({ leaf, age }) => {
+          if (age < RUN) {
+            const seen = Math.min(1, age / 350), way = Math.max(0, (age - 500) / (RUN - 500));
+            dot(leaf.x, leaf.y, 9, ink(amber, 0.16 * seen));
+            dot(leaf.x, leaf.y, 3.6, ink(amber, 0.95 * seen));
+            if (way > 0) {
+              const at = { x: leaf.hub.x + (leaf.x - leaf.hub.x) * way, y: leaf.hub.y + (leaf.y - leaf.hub.y) * way };
+              line(leaf.hub, at, ink(teal, 0.75), 1.6);
+              dot(at.x, at.y, 2.8, ink(teal, 1));
+            }
+          } else {
+            const left = 1 - (age - RUN) / GLOW;
+            line(leaf.hub, leaf, ink(teal, 0.6 * left), 1.6);
+            dot(leaf.x, leaf.y, 5 + (1 - left) * 14, ink(teal, 0.22 * left));
+            dot(leaf.x, leaf.y, 3.6, ink(teal, 0.4 + 0.6 * left));
+          }
+        });
       }
 
       function resize() {
-        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const sharp = Math.min(window.devicePixelRatio || 1, 2);
         width = window.innerWidth;
         height = window.innerHeight;
-        canvas.width = Math.max(1, Math.floor(width * dpr));
-        canvas.height = Math.max(1, Math.floor(height * dpr));
-        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-        paintOffscreenNebula();
-        buildStars();
-        drawFrame(performance.now());
+        canvas.width = Math.floor(width * sharp);
+        canvas.height = Math.floor(height * sharp);
+        ctx.setTransform(sharp, 0, 0, sharp, 0, 0);
+        build();
+        draw(performance.now());
       }
-
-      function drawFrame(now) {
-        const isDark = document.documentElement.getAttribute("data-theme") !== "light";
-        const t = now * 0.001;
-        ctx.clearRect(0, 0, width, height);
-        ctx.drawImage(nebulaOffscreen, 0, 0, width, height);
-
-        for (let i = 0; i < stars.length; i++) {
-          const s = stars[i];
-          const twinkle = reducedMotion ? 1 : (0.72 + 0.28 * Math.sin(t * s.speed + s.phase));
-          const alpha = s.baseAlpha * twinkle * (isDark ? 1 : 0.38);
-          const rgb = isDark ? s.darkRgb : s.lightRgb;
-          const color = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + alpha.toFixed(3) + ")";
-
-          if (s.hero) {
-            const glow = ctx.createRadialGradient(s.x, s.y, 0, s.x, s.y, s.r * 7.2);
-            glow.addColorStop(0, "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (alpha * 0.52).toFixed(3) + ")");
-            glow.addColorStop(1, "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ",0)");
-            ctx.fillStyle = glow;
-            ctx.beginPath();
-            ctx.arc(s.x, s.y, s.r * 7.2, 0, Math.PI * 2);
-            ctx.fill();
-
-            /* Delicate 4-point optical diffraction cross */
-            const ray = s.r * 5.6;
-            ctx.strokeStyle = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + "," + (alpha * 0.44).toFixed(3) + ")";
-            ctx.lineWidth = 0.65;
-            ctx.beginPath();
-            ctx.moveTo(s.x - ray, s.y);
-            ctx.lineTo(s.x + ray, s.y);
-            ctx.moveTo(s.x, s.y - ray);
-            ctx.lineTo(s.x, s.y + ray);
-            ctx.stroke();
-          }
-
-          ctx.fillStyle = color;
-          ctx.beginPath();
-          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
       function tick(now) {
-        if (document.hidden || reducedMotion) {
-          rafId = 0;
-          return;
-        }
-        drawFrame(now);
-        rafId = window.requestAnimationFrame(tick);
+        draw(now);
+        frame = window.requestAnimationFrame(tick);
+      }
+      function run() {
+        window.cancelAnimationFrame(frame);
+        if (!still && !document.hidden) frame = window.requestAnimationFrame(tick);
       }
 
-      function start() {
-        if (reducedMotion || document.hidden || rafId) return;
-        rafId = window.requestAnimationFrame(tick);
-      }
-
-      window.__arRedrawStars = (rebuildNebula) => {
-        if (rebuildNebula) paintOffscreenNebula();
-        drawFrame(performance.now());
-      };
+      redrawMap = () => draw(performance.now());
       window.addEventListener("resize", resize, { passive: true });
-      document.addEventListener("visibilitychange", () => {
-        if (document.hidden) {
-          if (rafId) {
-            window.cancelAnimationFrame(rafId);
-            rafId = 0;
-          }
-        } else {
-          drawFrame(performance.now());
-          start();
-        }
-      });
-
+      document.addEventListener("visibilitychange", run);
       resize();
-      start();
+      run();
     })();
 
     const COPY = {
       ko: {
-        pageTitle: "접근 권한 필요 · FDAI Operations Console",
-        themeToggle: "다크 / 라이트 테마 전환",
-        badgeAuth: "접근 권한 필요",
-        badgePending: "승인 검토 대기 중",
-        badgeApproved: "승인 완료 · 재로그인 필요",
-        badgeRejected: "요청 반려됨",
+        pageTitle: "로그인과 권한 신청 · FDAI",
+        themeToggle: "밝은 화면과 어두운 화면 바꾸기",
+        badgeAuth: "권한 없음",
+        badgePending: "승인 대기",
+        badgeApproved: "승인됨",
+        badgeRejected: "반려됨",
         badgeUnauth: "로그인 필요",
-        titleAuth: "FDAI 콘솔 접근 권한이 아직 부여되지 않았습니다",
-        titlePending: "권한 승인 요청이 검토 대기 중입니다",
-        titleApproved: "접근 권한이 승인되었습니다",
-        titleUnauth: "FDAI 운영 콘솔에 로그인하세요",
-        descAuth: "Microsoft Entra ID 인증은 완료되었으나 이 계정에 할당된 FDAI 앱 역할이 없습니다. 오른쪽에서 읽기 전용(Reader) 권한을 신청하면 소유자(Owner) 검토 후 콘솔에 접속할 수 있습니다.",
-        descPending: "제출된 Reader 권한 요청을 소유자(Owner)가 검토할 수 있도록 전달했습니다. 역할이 할당되면 재로그인으로 즉시 콘솔에 진입할 수 있습니다.",
-        descApproved: "소유자가 요청을 승인했습니다. Entra ID 앱 역할이 반영된 새 세션을 받으려면 '권한 갱신 (재로그인)'을 선택하세요.",
-        descUnauth: "조직의 Microsoft Entra ID 계정으로 로그인하세요. 계정에 아직 FDAI 역할이 없다면 이 화면에서 바로 접근 권한을 신청할 수 있습니다.",
-        unauthHeading: "조직 계정 인증",
-        unauthCopy: "FDAI 운영 콘솔은 Microsoft Entra ID 앱 역할을 기준으로 최소 권한 접근을 적용합니다. 로그인 후 권한 상태를 자동으로 확인합니다.",
-        signIn: "Microsoft Entra ID로 로그인",
-        identityHeading: "인증된 계정 정보",
-        lblAccount: "로그인 계정",
-        lblCurrentRole: "현재 FDAI 역할",
-        valNoRole: "없음 (미할당)",
-        lblSubject: "디렉터리 개체 ID",
-        lblRequestedRole: "신청 대상 역할",
-        valRequestedRole: "Reader (조회자 · 읽기 전용)",
+        titleAuth: "권한 신청",
+        titlePending: "관리자가 확인하는 중",
+        titleApproved: "승인 완료",
+        titleRejected: "권한 다시 신청",
+        titleUnauth: "FDAI 로그인",
+        descAuth: "로그인은 되었지만 이 계정에는 아직 FDAI 권한이 없습니다. 권한을 신청하면 관리자가 확인한 뒤 콘솔을 쓸 수 있습니다.",
+        descPending: "관리자가 신청을 확인하고 있습니다. 승인되면 이 화면에 바로 나타납니다.",
+        descApproved: "관리자가 권한을 승인했습니다. 다시 로그인하면 콘솔이 열립니다.",
+        descRejected: "관리자가 지난 신청을 반려했습니다. 의견을 확인하고 다시 신청할 수 있습니다.",
+        descUnauth: "회사 Microsoft 계정으로 로그인하세요. 권한이 없는 계정이면 로그인한 뒤 바로 신청할 수 있습니다.",
+        unauthHeading: "회사 계정으로 로그인",
+        unauthCopy: "비밀번호는 Microsoft 화면에서만 입력합니다. FDAI는 비밀번호를 받지 않습니다.",
+        signIn: "Microsoft 계정으로 로그인",
+        identityHeading: "로그인한 계정",
+        lblAccount: "계정",
+        lblCurrentRole: "지금 권한",
+        valNoRole: "없음",
+        lblSubject: "계정 ID",
+        lblRequestedRole: "신청할 권한",
+        valRequestedRole: "조회자 (보기만 가능)",
         copyBtn: "복사",
         copiedBtn: "복사됨",
-        lblReason: "권한 신청 사유 (선택)",
-        reasonPlaceholder: "예: 구독 운영 현황 및 보안 점검 결과를 확인하기 위해 조회자(Reader) 권한을 신청합니다.",
-        reasonHint: "자체 권한 신청은 최소 권한 원칙에 따라 Reader 역할로 제출됩니다.",
-        submitBtn: "Reader 권한 신청",
-        submittingBtn: "신청 제출 중...",
+        lblReason: "신청 이유 (선택)",
+        reasonPlaceholder: "예: 운영 현황과 보안 점검 결과를 보려고 합니다.",
+        reasonHint: "다른 권한은 콘솔에 들어온 뒤 신청할 수 있습니다.",
+        submitBtn: "권한 신청",
+        submittingBtn: "신청하는 중",
         checkBtn: "권한 다시 확인",
-        checkingBtn: "권한 확인 중...",
-        refreshLogin: "권한 갱신 (재로그인)",
-        signOut: "다른 계정으로 로그인 / 로그아웃",
-        statusPendingPill: "승인 대기 중",
-        statusPendingTitle: "권한 신청이 정상적으로 접수되었습니다",
-        statusPendingBody: "소유자(Owner)가 콘솔의 '설정 · 사용자 및 권한 · 권한 요청 승인 대기'에서 요청을 검토합니다. 역할 부여 완료 후 '권한 갱신 (재로그인)'을 눌러 접속하세요.",
-        statusApprovedPill: "승인 완료",
-        statusApprovedTitle: "권한 요청이 승인되었습니다",
-        statusApprovedBody: "소유자가 요청을 승인했습니다. Entra ID 앱 역할이 계정에 반영되었다면 '권한 갱신 (재로그인)'을 눌러 새 토큰으로 콘솔에 진입하세요.",
-        statusRejectedPill: "반려됨",
-        statusRejectedTitle: "이전 권한 요청이 반려되었습니다",
-        statusRejectedBody: "검토 사유를 확인한 뒤 필요하면 아래에서 새 권한 요청을 다시 제출할 수 있습니다.",
-        metaRequestId: "요청 ID",
-        metaCreatedAt: "신청 시각",
-        metaReviewerNote: "검토 사유",
-        metaReason: "신청 사유",
-        pollNote: "승인 상태를 15초마다 자동으로 확인하고 있습니다.",
-        step1DoneTitle: "Microsoft Entra ID 인증 완료",
-        step1DoneSub: "디렉터리 계정이 정상적으로 확인되었습니다.",
-        step1ActiveTitle: "Microsoft Entra ID 로그인",
-        step1ActiveSub: "조직 계정으로 로그인해 접근 상태를 확인합니다.",
-        step2Title: "Reader 권한 신청 및 Owner 검토",
-        step2SubDefault: "최소 권한(Reader)으로 요청을 제출하면 소유자가 검토합니다.",
-        step2SubPending: "요청이 접수되어 소유자 검토를 기다리고 있습니다.",
-        step2SubApproved: "소유자 승인이 완료되었습니다.",
-        step3Title: "역할 반영 후 콘솔 접속",
-        step3Sub: "Entra ID 앱 역할 할당 후 권한 갱신으로 진입합니다.",
-        footNote: "역할이 할당되지 않은 계정은 운영 대시보드·리소스 목록·실시간 스트림에 접근할 수 없도록 서버에서 차단됩니다. 요청자 본인은 자가 승인할 수 없습니다.",
-        errGeneric: "요청 처리 중 오류가 발생했습니다. 잠시 후 다시 시도하세요.",
-        errPersistOff: "현재 환경에서는 권한 신청 저장소가 읽기 전용입니다. 관리자에게 직접 Entra ID 앱 역할 할당을 요청하세요.",
-        previewNotice: "로컬 개발 미리보기 모드 · 실제 프로덕션 접근 제어에는 영향이 없습니다.",
+        checkingBtn: "확인하는 중",
+        refreshLogin: "다시 로그인",
+        signOut: "다른 계정으로 로그인",
+        statusTitle: "신청 내용",
+        statusPendingBody: "관리자는 콘솔의 설정 > 사용자 · 권한 > 권한 요청에서 승인합니다.",
+        statusApprovedBody: "다시 로그인해도 열리지 않으면 몇 분 뒤 한 번 더 시도하세요. Microsoft에 권한이 반영되는 데 시간이 걸릴 수 있습니다.",
+        statusRejectedBody: "관리자 의견에 맞춰 이유를 고쳐 쓰면 승인에 도움이 됩니다.",
+        metaRequestId: "신청 번호",
+        metaCreatedAt: "신청한 때",
+        metaReviewerNote: "관리자 의견",
+        metaReason: "신청 이유",
+        pollNote: "15초마다 승인 여부를 확인합니다.",
+        step1DoneTitle: "Microsoft 계정 로그인",
+        step1DoneSub: "완료",
+        step1ActiveTitle: "Microsoft 계정 로그인",
+        step1ActiveSub: "회사 계정으로 로그인",
+        step2Title: "권한 신청과 승인",
+        step2SubDefault: "신청하면 관리자가 확인",
+        step2SubPending: "관리자 확인을 기다리는 중",
+        step2SubApproved: "완료",
+        step3Title: "콘솔 열기",
+        step3Sub: "승인된 뒤 다시 로그인",
+        footNote: "권한이 없는 계정에는 운영 정보가 보이지 않습니다. 자신의 신청은 스스로 승인할 수 없습니다.",
+        errGeneric: "요청을 처리하지 못했습니다. 잠시 뒤 다시 시도하세요.",
+        errPersistOff: "지금은 이 화면에서 신청할 수 없습니다. 관리자에게 이 계정의 FDAI 권한을 직접 요청하세요.",
+        previewNotice: "개발용 미리보기입니다. 실제 접근 권한은 바뀌지 않습니다.",
+        roles: { Reader: "조회자", Contributor: "엔지니어", Approver: "승인자", Owner: "소유자", BreakGlass: "비상 권한" },
       },
       en: {
-        pageTitle: "Access Required · FDAI Operations Console",
-        themeToggle: "Toggle dark or light theme",
-        badgeAuth: "Access Required",
-        badgePending: "Pending Owner Review",
-        badgeApproved: "Approved · Refresh Sign-in",
-        badgeRejected: "Request Rejected",
-        badgeUnauth: "Sign-in Required",
-        titleAuth: "You do not have access to FDAI Console yet",
-        titlePending: "Your access request is awaiting review",
-        titleApproved: "Your access request has been approved",
-        titleUnauth: "Sign in to FDAI Operations Console",
-        descAuth: "Your Microsoft Entra ID sign-in succeeded, but no FDAI App Role is assigned to this account. Submit a least-privilege Reader request on the right for Owner review.",
-        descPending: "Your Reader access request has been queued for an Owner to review. Once your role is assigned, refresh sign-in to enter the console.",
-        descApproved: "An Owner approved your request. Click 'Refresh sign-in' to obtain a fresh Entra ID token with your assigned FDAI App Role.",
-        descUnauth: "Sign in with your organization's Microsoft Entra ID account. If no FDAI App Role is assigned yet, you can request access immediately from this page.",
-        unauthHeading: "Organization sign-in",
-        unauthCopy: "FDAI Operations Console enforces least-privilege access via Microsoft Entra ID App Roles. Your current role assignment is verified right after sign-in.",
-        signIn: "Sign in with Microsoft Entra ID",
-        identityHeading: "Authenticated principal",
-        lblAccount: "Signed-in account",
-        lblCurrentRole: "Assigned FDAI role",
-        valNoRole: "None (unassigned)",
-        lblSubject: "Directory object ID",
-        lblRequestedRole: "Requested role",
-        valRequestedRole: "Reader (read-only)",
+        pageTitle: "Sign in and request access · FDAI",
+        themeToggle: "Switch between light and dark",
+        badgeAuth: "No access",
+        badgePending: "Waiting for approval",
+        badgeApproved: "Approved",
+        badgeRejected: "Declined",
+        badgeUnauth: "Sign-in needed",
+        titleAuth: "Request access",
+        titlePending: "Request received",
+        titleApproved: "Access approved",
+        titleRejected: "Request access again",
+        titleUnauth: "Sign in to FDAI",
+        descAuth: "You are signed in, but this account has no FDAI access yet. Request access, and you can use the console after an administrator approves it.",
+        descPending: "An administrator is checking your request. This page shows the approval as soon as it is given.",
+        descApproved: "An administrator approved your access. Sign in again to open the console.",
+        descRejected: "An administrator declined the last request. Read the note and request access again.",
+        descUnauth: "Sign in with your work Microsoft account. If the account has no access yet, you can request it right after you sign in.",
+        unauthHeading: "Sign in with your work account",
+        unauthCopy: "You enter your password only on Microsoft's page. FDAI never receives it.",
+        signIn: "Sign in with Microsoft",
+        identityHeading: "Signed-in account",
+        lblAccount: "Account",
+        lblCurrentRole: "Access now",
+        valNoRole: "None",
+        lblSubject: "Account ID",
+        lblRequestedRole: "Access to request",
+        valRequestedRole: "Reader (view only)",
         copyBtn: "Copy",
         copiedBtn: "Copied",
-        lblReason: "Justification (optional)",
-        reasonPlaceholder: "Example: Requesting Reader access to review Azure operational posture and audit evidence.",
-        reasonHint: "Self-service requests are always scoped to the least-privilege Reader role.",
-        submitBtn: "Request Reader Access",
-        submittingBtn: "Submitting...",
+        lblReason: "Reason (optional)",
+        reasonPlaceholder: "For example: I want to see the operations status and the security results.",
+        reasonHint: "You can request other roles once you are in the console.",
+        submitBtn: "Request access",
+        submittingBtn: "Sending the request",
         checkBtn: "Check access again",
-        checkingBtn: "Checking...",
-        refreshLogin: "Refresh sign-in",
-        signOut: "Sign out / Switch account",
-        statusPendingPill: "Pending review",
-        statusPendingTitle: "Your access request has been submitted",
-        statusPendingBody: "An Owner can review your request under Settings · Identity & Access · Access Requests. After approval and Entra App Role assignment, click 'Refresh sign-in' to enter the console.",
-        statusApprovedPill: "Approved",
-        statusApprovedTitle: "Your access request was approved",
-        statusApprovedBody: "An Owner approved your request. Once the Entra App Role is assigned to your account, click 'Refresh sign-in' to obtain a fresh session token.",
-        statusRejectedPill: "Rejected",
-        statusRejectedTitle: "Your previous access request was rejected",
-        statusRejectedBody: "Review the feedback below. You may submit a new Reader access request if needed.",
-        metaRequestId: "Request ID",
-        metaCreatedAt: "Submitted",
-        metaReviewerNote: "Reviewer note",
+        checkingBtn: "Checking",
+        refreshLogin: "Sign in again",
+        signOut: "Use another account",
+        statusTitle: "Your request",
+        statusPendingBody: "Administrators approve it in the console under Settings > Users & IAM > Access requests.",
+        statusApprovedBody: "If the console does not open after you sign in again, try once more in a few minutes. Microsoft can take a while to apply the access.",
+        statusRejectedBody: "A reason that answers the administrator's note makes approval easier.",
+        metaRequestId: "Request number",
+        metaCreatedAt: "Requested",
+        metaReviewerNote: "Administrator's note",
         metaReason: "Reason",
-        pollNote: "Checking approval status automatically every 15 seconds.",
-        step1DoneTitle: "Microsoft Entra ID verified",
-        step1DoneSub: "Your directory identity has been authenticated.",
-        step1ActiveTitle: "Sign in with Microsoft Entra ID",
-        step1ActiveSub: "Authenticate with your organization account.",
-        step2Title: "Request Reader access & Owner review",
-        step2SubDefault: "Submit a least-privilege Reader request for Owner approval.",
-        step2SubPending: "Request recorded and waiting in the Owner IAM queue.",
-        step2SubApproved: "Approved by an Owner.",
-        step3Title: "Refresh session & enter console",
-        step3Sub: "Once the Entra App Role is assigned, refresh sign-in.",
-        footNote: "Accounts without an FDAI App Role are blocked server-side from dashboards, inventory search, and live telemetry streams. Self-approval is prohibited.",
-        errGeneric: "Failed to process the request. Please try again shortly.",
-        errPersistOff: "Request persistence is read-only in this environment. Contact an Owner to assign your Entra ID App Role directly.",
-        previewNotice: "Local development preview mode · does not alter production enforcement.",
+        pollNote: "Checks for the approval every 15 seconds.",
+        step1DoneTitle: "Sign in with Microsoft",
+        step1DoneSub: "Done",
+        step1ActiveTitle: "Sign in with Microsoft",
+        step1ActiveSub: "Use your work account",
+        step2Title: "Request and approval",
+        step2SubDefault: "An administrator checks your request",
+        step2SubPending: "Waiting for an administrator",
+        step2SubApproved: "Done",
+        step3Title: "Open the console",
+        step3Sub: "Sign in again after the approval",
+        footNote: "An account without access sees no operations data. Nobody can approve their own request.",
+        errGeneric: "The request did not go through. Try again in a moment.",
+        errPersistOff: "Access cannot be requested on this page now. Ask an administrator directly to give this account FDAI access.",
+        previewNotice: "Development preview. It does not change real access.",
+        roles: {},
       },
     };
 
@@ -657,11 +557,16 @@
       }
     }
 
+    function whenText(raw) {
+      const at = new Date(raw || "");
+      return Number.isNaN(at.getTime()) ? "" : at.toLocaleString(lang === "en" ? "en-US" : "ko-KR", { dateStyle: "medium", timeStyle: "short" });
+    }
+
     function addMetaChip(container, label, value, mono) {
       if (!value) return;
       const span = document.createElement("span");
       const strong = document.createElement("strong");
-      strong.textContent = label + ": ";
+      strong.textContent = label;
       span.appendChild(strong);
       const val = document.createElement(mono ? "code" : "span");
       if (mono) val.className = "ar-mono";
@@ -775,7 +680,7 @@
       }
 
       const roles = Array.isArray(principal.roles) ? principal.roles : [];
-      $("arValCurrentRole").textContent = roles.length > 0 ? roles.join(", ") : c.valNoRole;
+      $("arValCurrentRole").textContent = roles.length > 0 ? roles.map((role) => c.roles[role] || role).join(", ") : c.valNoRole;
 
       $("arLblReason").textContent = c.lblReason;
       $("arReasonInput").placeholder = c.reasonPlaceholder;
@@ -803,10 +708,8 @@
           $("arBadgeDot").className = "ar-dot is-ok";
           $("arTitle").textContent = c.titleApproved;
           $("arDesc").textContent = c.descApproved;
-          $("arStatusTitle").textContent = c.statusApprovedTitle;
+          $("arStatusTitle").textContent = c.statusTitle;
           $("arStatusBody").textContent = c.statusApprovedBody;
-          $("arStatusPillText").textContent = c.statusApprovedPill;
-          $("arStatusDot").className = "ar-dot is-ok";
           reqForm.hidden = true;
           pollNote.hidden = true;
           updateStepper(c, "approved");
@@ -814,12 +717,10 @@
         } else if (st === "rejected") {
           $("arBadgeText").textContent = c.badgeRejected;
           $("arBadgeDot").className = "ar-dot is-danger";
-          $("arTitle").textContent = c.titleAuth;
-          $("arDesc").textContent = c.descAuth;
-          $("arStatusTitle").textContent = c.statusRejectedTitle;
+          $("arTitle").textContent = c.titleRejected;
+          $("arDesc").textContent = c.descRejected;
+          $("arStatusTitle").textContent = c.statusTitle;
           $("arStatusBody").textContent = c.statusRejectedBody;
-          $("arStatusPillText").textContent = c.statusRejectedPill;
-          $("arStatusDot").className = "ar-dot is-danger";
           reqForm.hidden = false;
           pollNote.hidden = true;
           updateStepper(c, "rejected");
@@ -829,20 +730,18 @@
           $("arBadgeDot").className = "ar-dot";
           $("arTitle").textContent = c.titlePending;
           $("arDesc").textContent = c.descPending;
-          $("arStatusTitle").textContent = c.statusPendingTitle;
+          $("arStatusTitle").textContent = c.statusTitle;
           $("arStatusBody").textContent = c.statusPendingBody;
-          $("arStatusPillText").textContent = c.statusPendingPill;
-          $("arStatusDot").className = "ar-dot";
           reqForm.hidden = true;
           pollNote.textContent = c.pollNote;
           pollNote.hidden = false;
           updateStepper(c, "pending");
           if (!previewParam) startPolling();
         }
-        addMetaChip(meta, c.metaRequestId, req.request_id, true);
-        addMetaChip(meta, c.metaCreatedAt, req.created_at, false);
-        addMetaChip(meta, c.metaReason, req.reason, false);
         addMetaChip(meta, c.metaReviewerNote, req.reviewer_note, false);
+        addMetaChip(meta, c.metaReason, req.reason, false);
+        addMetaChip(meta, c.metaCreatedAt, whenText(req.created_at), false);
+        addMetaChip(meta, c.metaRequestId, req.request_id, true);
       } else {
         $("arBadgeText").textContent = c.badgeAuth;
         $("arBadgeDot").className = "ar-dot";
@@ -854,6 +753,12 @@
         updateStepper(c, "roleless");
         stopPolling();
       }
+      // The next step gets the filled button, and a request that cannot be stored is not offered.
+      $("arRefreshLoginLink").classList.toggle("ar-btn-primary", Boolean(req) && String(req.status).toLowerCase() === "approved");
+      const closed = state.persistence_available === false;
+      $("arClosedNote").textContent = c.errPersistOff;
+      $("arClosedNote").hidden = !closed || reqForm.hidden;
+      if (closed) reqForm.hidden = true;
     }
 
     function startPolling() {
@@ -917,7 +822,7 @@
           if (payload && payload.error === "persistence_disabled") {
             setError(c.errPersistOff);
           } else {
-            setError((payload && payload.message) || c.errGeneric);
+            setError(c.errGeneric + (payload && payload.message ? " (" + payload.message + ")" : ""));
           }
           return;
         }

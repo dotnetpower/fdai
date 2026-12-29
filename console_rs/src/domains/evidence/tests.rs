@@ -766,24 +766,24 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "audit sticky table class missing"
     );
     assert!(
-        TEMPLATE.contains("id=\"evAuditBackdrop\""),
-        "audit drawer backdrop missing"
+        TEMPLATE.contains("window.FdaiParts.drawer.open("),
+        "evidence screens must open the shared drawer"
     );
     assert!(
-        TEMPLATE.contains("id=\"evAuditDiffSection\""),
-        "audit conditional diff section missing"
+        TEMPLATE.contains("function evRecordWords(rec)"),
+        "plain words of a record missing"
     );
     assert!(
-        TEMPLATE.contains("ev-lifecycle-bar cs-stepper"),
-        "trace shared cs-stepper missing"
+        TEMPLATE.contains("function traceStages(d, steps)"),
+        "trace stages missing"
     );
     assert!(
         TEMPLATE.contains("id=\"evTraceLookupReset\""),
         "trace lookup reset button missing"
     );
     assert!(
-        TEMPLATE.contains("viewBox: \"0 0 760 204\""),
-        "RCA expanded 760x204 non-overlapping SVG viewBox missing"
+        TEMPLATE.contains("function rcaNodes(c)"),
+        "RCA flow missing"
     );
     assert!(
         TEMPLATE.contains("details.drawer-tech-details:not([open]) > :not(summary)"),
@@ -890,12 +890,12 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "Wave 6 5-block drawer structure missing"
     );
     assert!(
-        TEMPLATE.contains("id=\"evAuditOpenHil\""),
-        "Wave 6 audit->hil-queue cross journey missing"
+        TEMPLATE.contains("buildPanelItemUrl(\"hil-queue\", rec.approvalId"),
+        "audit to approvals link missing"
     );
     assert!(
-        TEMPLATE.contains("id=\"evAuditOpenIncident\""),
-        "Wave 6 audit->incidents cross journey missing"
+        TEMPLATE.contains("buildPanelItemUrl(\"incidents\", \"incident:\" + rec.incidentNumber)"),
+        "audit to incident link missing"
     );
     assert!(
         TEMPLATE.contains("id=\"evRepCrossLinks\""),
@@ -906,8 +906,8 @@ async fn evidence_round2_ui_ux_and_humanized_filters_contract() -> TestResult {
         "Wave 6 AI chat context injection missing"
     );
     assert!(
-        TEMPLATE.contains("closeAuditDrawerAndClearUrl"),
-        "Wave 6 unified drawer close + URL cleanup missing"
+        TEMPLATE.contains("function evCloseDrawer()"),
+        "one way to close the drawer missing"
     );
     assert!(
         TEMPLATE.contains("ev-wf-legend"),
@@ -1186,10 +1186,6 @@ fn evidence_wave1_to_wave10_zero_defect_invariants_locked() {
     assert!(
         TEMPLATE.contains("#evAuditDrawer.aud-drawer:not(.is-open)"),
         "closed audit drawer overflow guard missing"
-    );
-    assert!(
-        TEMPLATE.contains("width:160px"),
-        "audit authority column non-overlap width missing"
     );
 }
 

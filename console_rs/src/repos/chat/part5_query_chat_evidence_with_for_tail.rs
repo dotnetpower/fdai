@@ -230,7 +230,7 @@
             )
         } else if change_prompt {
             format!(
-                "실측 변경·신선도 조회: 최근 24시간 갱신 리소스 {}건 · 상태 전이 {}건 · 감사 {}건",
+                "실측 변경·신선도 조회: 최근 24시간 갱신 리소스 {}건 · 리소스 변경 {}건 · 감사 {}건",
                 resources_updated_24h, transitions_24h, audits_24h
             )
         } else {
@@ -251,7 +251,7 @@
             policies_total
         ),
         format!(
-            "감사 이력 요약: 운영 이력 {}건 무결성 검증 완료",
+            "감사 이력 요약: 운영 이력 {}건",
             audits_total
         ),
     ];
@@ -474,7 +474,7 @@
                 row_count: recent_changes.len(),
                 duration_ms: step1_ms,
                 summary: format!(
-                    "최근 24시간 갱신 리소스 {resources_updated_24h}건 ({}개 그룹/유형 버킷) · 상태 전이 {transitions_24h}건",
+                    "최근 24시간 갱신 리소스 {resources_updated_24h}건 ({}개 그룹/유형 버킷) · 리소스 변경 {transitions_24h}건",
                     recent_changes.len()
                 ),
             }
@@ -534,13 +534,13 @@
     {
         executed_queries.push(ChatExecutedQuery {
             stage: "audit_log".to_string(),
-            title: "운영 이력 · 무결성 해시 검증".to_string(),
+            title: "운영 이력 조회".to_string(),
             iql: None,
             sql: recent_audit_sql.to_string(),
             row_count: recent_audits.len(),
             duration_ms: step3_ms,
             summary: format!(
-                "운영 이력 총 {audits_total}건 · 최근 {}건 무결성 검증 완료",
+                "운영 이력 총 {audits_total}건 · 최근 {}건 조회",
                 recent_audits.len()
             ),
         });

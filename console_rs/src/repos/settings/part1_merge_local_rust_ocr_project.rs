@@ -1166,7 +1166,7 @@ pub async fn fetch_settings_models(db: &DbHandle) -> Option<Value> {
 }
 
 pub async fn fetch_settings_runtime(db: &DbHandle) -> Option<Value> {
-    let proc_sql = "SELECT count(*) FROM process_runtime";
+    let proc_sql = concat!("SELECT count(*) FROM process_runtime WHERE ", crate::repos::sample_records::real_process_sql!());
     let (Ok(rt_kv), Ok(override_kv), Ok(retention), Ok(proc_res)) = tokio::join!(
         fetch_kv_exact(db, "operator-projection:iam:runtime-settings"),
         fetch_kv_exact(db, "settings:runtime:v1"),

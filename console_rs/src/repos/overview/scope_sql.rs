@@ -13,16 +13,22 @@ use fdai_adapter_postgres::pg_quote_literal;
 /// an incident only when a person worked on it.
 macro_rules! current_incident_sql {
     () => {
-        "valid_to_seq IS NULL AND has_canonical_incident \
-         AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w \
+        concat!(
+            "valid_to_seq IS NULL AND has_canonical_incident AND ",
+            fdai_http_runtime::real_incident_sql!(),
+            " AND (correlation_id NOT LIKE 'inc-corr-%' OR EXISTS (SELECT 1 FROM state_kv w \
          WHERE w.key LIKE 'console\\_v1:operations:intervention:%' \
          AND w.value->>'correlation_id' IN (correlation_id, canonical_incident_id, canonical_incident_number)))"
+        )
     };
 }
 pub(crate) use current_incident_sql;
 
 /// [`current_incident_sql`] for queries that are built with `format!`.
 pub(crate) const CURRENT_INCIDENT_PREDICATE_SQL: &str = current_incident_sql!();
+
+/// [`fdai_http_runtime::real_incident_sql`] for queries that are built with `format!`.
+pub(crate) const REAL_INCIDENT_SQL: &str = fdai_http_runtime::real_incident_sql!();
 
 pub(crate) use fdai_http_runtime::incident_state_sql;
 
@@ -46,16 +52,35 @@ pub(super) const RESOURCE_GROUP_EXPR_SQL: &str = "COALESCE(\
      substring(id from '(?i)/resource-?groups?/([^/]+)'), '')";
 
 /// Resource counts per group. Names are grouped without regard to case, as Azure treats them.
-pub(super) fn resource_group_counts_sql(where_sql: &str) -> String {
+pub(super) fn resource_group_counts_sql(where_sql: &str, limit: u32) -> String {
     // fdai-ignore: fdai.rust.sql-format-string reason=where_sql is a predicate built by the helpers below
     format!(
         "SELECT max(rg), count(*) FROM (SELECT {RESOURCE_GROUP_EXPR_SQL} AS rg \
          FROM ontology_resource {where_sql}) g WHERE rg <> '' \
-         GROUP BY LOWER(rg) ORDER BY count(*) DESC, 1 ASC LIMIT 50"
+         GROUP BY LOWER(rg) ORDER BY count(*) DESC, 1 ASC LIMIT {limit}"
+    )
+}
+
+/// Filter value for the resources that belong to no resource group. An Azure group name cannot end
+/// with a period, and the route accepts this value unchanged.
+pub(super) const NO_RESOURCE_GROUP: &str = "none.";
+
+/// Every group of the filtered list with its resources and its problems, problems first. The map of
+/// the resources screen reads the resources of one group only when it is opened.
+pub(super) fn resource_bands_sql(where_sql: &str, problem_sql: &str) -> String {
+    // fdai-ignore: fdai.rust.sql-format-string reason=both predicates are built by the helpers of this module
+    format!(
+        "SELECT max(rg), count(*), count(*) FILTER (WHERE problem) \
+         FROM (SELECT {RESOURCE_GROUP_EXPR_SQL} AS rg, {problem_sql} AS problem \
+         FROM ontology_resource {where_sql}) g \
+         GROUP BY LOWER(rg) ORDER BY 3 DESC, LOWER(max(rg)) = '', 2 DESC, 1 ASC LIMIT 5000"
     )
 }
 
 pub(super) fn resource_group_match_sql(resource_group: &str) -> String {
+    if resource_group.trim() == NO_RESOURCE_GROUP {
+        return format!("{RESOURCE_GROUP_EXPR_SQL} = ''");
+    }
     let q = pg_quote_literal(resource_group.trim());
     format!("LOWER({RESOURCE_GROUP_EXPR_SQL}) = LOWER({q})")
 }
@@ -111,7 +136,8 @@ pub(crate) fn incident_scope_sql(scope: &str) -> String {
 }
 
 /// Category keys in match order: the first match wins, so every resource has exactly one category
-/// and the category counts add up to the total.
+/// and the category counts add up to the total. The agent detector leaves a profile on every
+/// container app it looked at; only a profile with a finding (not `abstain`) makes it an AI agent.
 const RESOURCE_CATEGORIES: &[(&str, &str)] = &[
     (
         "agent",
@@ -121,8 +147,8 @@ const RESOURCE_CATEGORIES: &[(&str, &str)] = &[
          OR COALESCE(properties->>'type', '') ILIKE '%llm-agent%' \
          OR COALESCE(properties->>'type', '') ILIKE '%self-hosted-llm%' \
          OR COALESCE(properties->'properties'->>'providerType', '') ILIKE '%microsoft.app/agents%' \
-         OR properties ? 'agent_profile' \
-         OR properties->'properties' ? 'agent_profile' \
+         OR COALESCE(properties->'agent_profile'->>'confidence', \
+              properties->'properties'->'agent_profile'->>'confidence', 'abstain') <> 'abstain' \
          OR properties ? 'self_hosted_llm_profile' \
          OR properties->'properties' ? 'self_hosted_llm_profile'",
     ),

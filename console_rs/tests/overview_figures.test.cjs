@@ -24,7 +24,7 @@ function load(rel, tag, names, globals = {}) {
 const SCRIPTS = "templates/overview/scripts";
 
 test("outcome headline uses the same totals as the rule table", () => {
-  const { ovRuleTotals, ovBarWidth } = load(`${SCRIPTS}/06-apply-live-dashboard.js`, "ov-rule-totals", ["ovRuleTotals", "ovBarWidth"]);
+  const { ovRuleTotals, ovPctText, ovRuleResult, ovViolatedResources } = load(`${SCRIPTS}/15-operating-outcomes.js`, "ov-rule-totals", ["ovRuleTotals", "ovPctText", "ovRuleResult", "ovViolatedResources"]);
   const t = ovRuleTotals([
     { id: "rule:a", detected: 30, violated: 30, compliant: 0, abstained: 0 },
     { id: "rule:b", detected: 0, violated: 0, compliant: 9, abstained: 32 },
@@ -35,17 +35,31 @@ test("outcome headline uses the same totals as the rule table", () => {
   assert.equal(t.violated, 30);
   assert.equal(t.checked, 73);
   assert.equal(t.passPct, 25);
-  assert.ok(t.compliantPct < 14, "open violations never read as full compliance");
+  assert.deepEqual([t.rules, t.violatedRules], [3, 1], "a record of finished work is not a rule");
 
   const undecided = ovRuleTotals([{ id: "rule:c", violated: 0, compliant: 0, abstained: 6 }]);
   assert.equal(undecided.passPct, null);
-  assert.equal(ovRuleTotals([]).compliantPct, null);
-  assert.equal(ovBarWidth(0), "0%");
-  assert.equal(ovBarWidth(0.5), "4%");
+  assert.equal(ovRuleTotals([]).passPct, null);
+  assert.deepEqual([0, 0.02, 25, 99.97, 100, null].map(ovPctText), ["0%", "0.1%", "25%", "99.9%", "100%", ""]);
+  assert.deepEqual([{ violated: 1, compliant: 9 }, { compliant: 1, abstained: 5 }, { abstained: 5 }, { id: "llm-cost:t0-deterministic-bypass", compliant: 5 }].map(ovRuleResult),
+    ["violated", "passed", "undecided", "record"]);
+  const both = [{ violated: 2, violated_resources: ["resource:a/x", "a/y"] }, { violated: 1, violated_resources: ["A/X"] }];
+  assert.equal(ovViolatedResources(both), 2, "one resource counts once");
+  assert.equal(ovViolatedResources([{ violated: 300, violated_resources: ["a/x"] }]), null, "a cut list gives no total");
+});
+
+test("the check chart shows the days without a record", () => {
+  const { ovFillDays: fill } = load(`${SCRIPTS}/15-operating-outcomes.js`, "ov-rule-totals", ["ovFillDays"], { Date, Map });
+  const day = (label) => ({ label, detected: 3, alerts: 1 });
+  const out = fill([day("12/30"), day("01/02")], Date.parse("2027-01-02T09:00:00Z"));
+  assert.equal(out.map((s) => s.label).join(), "12/30,12/31,01/01,01/02");
+  assert.equal(out[1].detected, 0);
+  const hours = [day("12/30 09:00"), day("12/30 11:00")];
+  assert.equal(fill(hours, 0), hours);
 });
 
 test("agent profile without call telemetry is not measured and not cleared", () => {
-  const fns = load(`${SCRIPTS}/01-escape-html.js`, "ov-agent-profile",
+  const fns = load(`${SCRIPTS}/01b-resources.js`, "ov-agent-profile",
     ["ovAgentBehaviorText", "ovAgentNoFindingText", "ovAgentConfidenceLabel", "ovAgentRolloutLabel"]);
   const inventoryOnly = {
     confidence: "abstain",
@@ -84,19 +98,44 @@ test("a linked resource is matched exactly and searched by its last segment", ()
   assert.equal(url(id), "/api/v1/overview/resources?limit=50&search=vm-1");
 });
 
-test("time buckets name their width and the window count excludes older records", () => {
-  const { ovBucketUnitText: unit, ovBucketAxisLabel: axis, ovWindowAuditText: count } = load(`${SCRIPTS}/05-frac.js`, "ov-time-buckets",
-    ["ovBucketUnitText", "ovBucketAxisLabel", "ovWindowAuditText"]);
-  assert.deepEqual([1, 180, 14400, 259200, null].map(unit), ["1초", "3분", "4시간", "3일", ""]);
-  assert.equal(axis({ label: "12/24 08:43", bucket_seconds: 60 }), "08:43");
-  assert.equal(axis({ label: "12/24 08:00", bucket_seconds: 3600 }), "12/24 08:00");
-  const now = 1_000_000_000;
-  const at = (ago, table = "audit_log") => ({ source_table: table, recorded_epoch_ms: now - ago * 1000 });
-  const meta = { window_seconds: 900, window_end_epoch_ms: now - 3_600_000 };
-  assert.equal(count([at(10), at(899), at(901), at(5, "inventory_observation_journal")], meta, true, now), "2건");
-  assert.equal(count([at(10), at(3700)], meta, false, now), "1건");
-  assert.equal(count(Array.from({ length: 2000 }, () => at(1)), meta, true, now), "2,000건 이상");
-  assert.equal(count(undefined, meta, true, now), "미측정");
+test("the work list holds open incidents only, the most severe and newest first", () => {
+  const { ovOpenIncidents: open, ovPendingApprovals: pending } = load(`${SCRIPTS}/12-dashboard-home.js`, "ov-dash-home", ["ovOpenIncidents", "ovPendingApprovals"]);
+  const item = (id, severity, status, at, kind = "incident") => ({ id, raw_severity: severity, raw_status: status, observed_at: at, observation_class: kind });
+  const list = open([
+    item("old-high", "high", "open", "2026-12-28T01:00:00Z"),
+    item("done", "critical", "resolved", "2026-12-28T03:00:00Z"),
+    item("unknown", "", "open", "2026-12-28T05:00:00Z"),
+    item("new-high", "high", "in_progress", "2026-12-28T02:00:00Z"),
+    item("critical", "critical", "open", "2026-12-27T01:00:00Z"),
+    item("rule", "critical", "open", "2026-12-28T04:00:00Z", "rule"),
+  ]);
+  assert.deepEqual([...list].map((o) => o.id), ["critical", "new-high", "old-high", "unknown"]);
+  assert.equal(open(undefined).length, 0);
+  assert.equal(pending({ hil_pending: 0, hil_requested_total: 9 }), 0);
+  assert.equal(pending({ hil_requested_total: 9, hil_timeout_total: 4 }), 5);
+  assert.equal(pending({}), null, "an unmeasured queue is not an empty queue");
+});
+
+test("the bars add up to every record and follow the visible time range and series", () => {
+  const { ovStripBuckets: bars, ovScatterCutMs: cut } = load(`${SCRIPTS}/12-dashboard-home.js`, "ov-dash-home", ["ovStripBuckets", "ovScatterCutMs"]);
+  const start = Date.parse("2026-12-28T00:00:00Z");
+  const bucket = (hour, values) => ({ bucket_at: new Date(start + hour * 3_600_000).toISOString(), bucket_seconds: 3600, label: `${hour}h`, ...values });
+  const data = [
+    bucket(-1, { total: 9, auto: 9 }),
+    bucket(0, { total: 10, auto: 4, sre: 1, sec: 0, human: 2 }),
+    bucket(1, { total: 3, auto: 3 }),
+  ];
+  const end = start + 1.5 * 3_600_000;
+  const all = bars(data, start, end, new Set());
+  assert.deepEqual([...all].map((r) => r.total), [10, 3]);
+  assert.equal(all[0].parts.find((p) => p.key === "other").count, 3);
+  assert.equal(all[1].endMs, end, "a bar ends where the axis ends");
+  assert.deepEqual([...bars(data, start, end, new Set(["auto"]))].map((r) => r.total), [6, 0]);
+  assert.equal(bars(null, start, end, new Set()).length, 0);
+
+  const points = (n) => Array.from({ length: n }, (_v, i) => ({ source_table: "audit_log", recorded_epoch_ms: 5000 + i }));
+  assert.equal(cut(points(1999)), 0);
+  assert.equal(cut([{ source_table: "inventory_observation_journal", recorded_epoch_ms: 1 }, ...points(2000)]), 5000);
 });
 
 test("advisor codes and times read as words and local time", () => {
@@ -110,18 +149,120 @@ test("advisor codes and times read as words and local time", () => {
 
 test("scoped dashboards and edition gates keep their guards", () => {
   const pulse = source(`${SCRIPTS}/08-ov-not-measured-field-ko.js`);
-  assert.match(pulse, /const valEl = scoped \? null : cards\[0\]/);
-  assert.match(pulse, /payload\.open_incidents === "number" && cards\[1\] && !scoped/);
+  assert.match(pulse, /!scoped && typeof payload\.azure_resources_total === "number"/);
+  assert.match(pulse, /sig && !scoped && typeof payload\.open_incidents === "number"/);
+  assert.match(source(`${SCRIPTS}/12-dashboard-home.js`), /showApprovals = !ovPanelOff\("hil-queue"\)/);
   const drawer = source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`);
   assert.ok(drawer.indexOf('ovPanelOff("hil-queue")') < drawer.indexOf('fetchDrawerLazyJson("/api/v1/operations/hil-queue'));
   assert.ok(drawer.indexOf('ovPanelOff("control-assurance")') < drawer.indexOf('fetchDrawerLazyJson("/api/v1/overview/control-assurance"'));
   assert.doesNotMatch(drawer, /ovBuildItemUrl\("audit", rawRuleId/);
 });
 
-test("a resource without a state has its own status and Back reopens the previous one", () => {
+test("a resource without a state has its own status and a link opens its panel", () => {
   const panel = source("templates/overview/panels/resources.html");
   assert.match(panel, /data-res-quick="stateless"/);
   assert.match(source(`${SCRIPTS}/06-apply-live-dashboard.js`), /\["all", "live", "stateless", "sre"/);
   assert.match(source(`${SCRIPTS}/01-escape-html.js`), /\["live", "stateless", "sre", "sec", "delayed", "stopped"\]\.includes\(low\)/);
-  assert.match(source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`), /pendingJumpResource = \{ id: item, ts: Date\.now\(\) \}/);
+  assert.match(source(`${SCRIPTS}/06-apply-live-dashboard.js`), /drawer\.onLink\("resources"/);
+});
+
+test("the state of a resource is read from its own record and never guessed as healthy", () => {
+  const { ovResState } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResState"]);
+  const key = (status, provisioning) => ovResState({ status, axes: { provisioning } }).key;
+  assert.equal(key("sre", "마지막 작업 실패"), "failed");
+  assert.equal(key("sre", "정상 완료"), "sre");
+  assert.equal(key("sec", "정상 완료"), "sec");
+  assert.equal(key("live", "정상 완료"), "live");
+  assert.equal(key("live", "실행 중"), "live");
+  assert.equal(key("live", "Updating"), "moving");
+  assert.equal(key("live", "Suspended"), "other");
+  assert.equal(key("stopped", "정상 완료"), "stopped");
+  for (const status of ["", "uncollected", "unknown"]) assert.equal(key(status, "미수집"), "uncollected");
+  assert.equal(ovResState(null).key, "uncollected");
+  assert.deepEqual(["sre", "sec", "live", "stopped", "uncollected", "stateless"].filter((s) => ovResState({ status: s }).problem), ["sre", "sec"]);
+});
+
+test("the Azure portal link is built only when the record names the subscription", () => {
+  const { ovResPortalUrl: url } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResPortalUrl"]);
+  const id = "scope-1/resource-group/rg-app/providers/microsoft.network/privateendpoints/pe-1";
+  const sub = "00000000-0000-0000-0000-000000000001";
+  assert.equal(url({ id, subscription_id: sub }), `https://portal.azure.com/#@/resource/subscriptions/${sub}/resourceGroups/rg-app/providers/microsoft.network/privateendpoints/pe-1/overview`);
+  assert.equal(url({ id: "scope-1/resource-group/rg-app", subscription_id: sub }), `https://portal.azure.com/#@/resource/subscriptions/${sub}/resourceGroups/rg-app/overview`);
+  assert.equal(url({ id }), "");
+  assert.equal(url({ id: "scope-1/providers/role-1", subscription_id: sub }), "");
+});
+
+test("the detail panel lists only the rules that name this resource", () => {
+  const { ovResBrokenRules: broken } = load(`${SCRIPTS}/01b-resources.js`, "ov-res-state", ["ovResBrokenRules"]);
+  const rules = [
+    { id: "a", violated_resources: ["resource:Scope-1/x/vm-1"] },
+    { id: "b", violated_resources: ["resource:scope-1/x/vm-10"] },
+    { id: "c" },
+  ];
+  assert.deepEqual([...broken(rules, "scope-1/x/vm-1")].map((r) => r.id), ["a"]);
+  assert.equal(broken(rules, "").length, 0);
+  assert.equal(broken(null, "x").length, 0);
+});
+
+test("rows that share one model each open their own usage", () => {
+  const { ovLlmRowId, ovLlmRowOf } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmRowId", "ovLlmRowOf"]);
+  const models = [
+    { tier: "auto", model_key: "m", capability_id: "chat.intent", calls: 58, prompt_tokens: 188083 },
+    { tier: "auto", model_key: "m", capability_id: "chat.generation", calls: 51, prompt_tokens: 174914 },
+    { tier: "auto", model_key: "m", capability_id: "chat.generation_repair", calls: 1, prompt_tokens: 2635 },
+    { tier: "auto", model_key: "m", calls: 3, prompt_tokens: 7 },
+  ];
+  assert.equal(new Set(models.map(ovLlmRowId)).size, models.length);
+  for (const m of models) assert.equal(ovLlmRowOf(models, ovLlmRowId(m)), m);
+  assert.equal(ovLlmRowOf(models, "llm:auto:m:gone"), null, "a missing row never shows another one");
+  assert.equal(ovLlmRowOf(null, "llm:T0:deterministic-rules"), null);
+});
+
+test("a call without a recorded tier is never called T1, and its tokens stay in the trend", () => {
+  const { ovLlmTier, ovLlmBucket } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmTier", "ovLlmBucket"]);
+  assert.deepEqual(["T1", "t2", "auto", "", null].map((tier) => ovLlmTier({ tier }).key), ["T1", "T2", "NONE", "NONE", "NONE"]);
+  const b = ovLlmBucket({ t1_tokens: 10, t1_invocations: 1, t2_tokens: 5, t2_invocations: 1, untiered_tokens: 379411, untiered_invocations: 110 });
+  assert.equal(b.tokens, 379426);
+  assert.equal(b.calls, 112);
+  assert.equal(ovLlmBucket({}).tokens, 0);
+});
+
+test("a call without a price record never costs zero dollars", () => {
+  const { ovLlmCostState: state, ovLlmMoney: money } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmCostState", "ovLlmMoney"]);
+  assert.equal(state(null, 0, 110), "unknown");
+  assert.equal(state(0, undefined, 110), "unknown", "an older server sends 0 for calls without a price");
+  assert.equal(state(0.4, 58, 110), "partial");
+  assert.equal(state(0.4, 110, 110), "known");
+  assert.equal(state(0, 0, 0), "known", "no call at all costs nothing");
+  assert.equal(money(0, false), "$0");
+  assert.equal(money(0.0003, false), "$0.01 미만");
+  assert.equal(money(0.0003, false, true), "$0.0003");
+  assert.equal(money(1234.5, true), "$1,234.50");
+});
+
+test("the token chart covers the whole period and puts a call on its day in Seoul", () => {
+  const { ovLlmSlots: slots } = load(`${SCRIPTS}/14-llm-cost.js`, "fdai-ov-llm-row", ["ovLlmSlots"], { Date });
+  const now = Date.parse("2026-11-04T03:00:00Z");
+  const days = slots([{ bucket_at: "2026-11-03T15:00:00Z", untiered_tokens: 7, untiered_invocations: 2, cost_usd: null, priced_invocations: 0 }], "7d", now);
+  assert.equal(days.length, 8);
+  assert.equal(days.at(-1).tokens, 7);
+  assert.equal(days.at(-1).cost, null, "an unknown cost stays unknown");
+  assert.equal(days.slice(0, -1).reduce((n, s) => n + s.calls, 0), 0);
+  assert.equal(slots([], "24h", now).length, 25);
+});
+
+test("unknown cells come last in both sort directions", () => {
+  const { ovCompareCells: cmp } = load(`${SCRIPTS}/13-paged-table.js`, "ov-paged-table", ["ovCompareCells"]);
+  const sorted = (dir) => [3, null, 20, 1].sort((a, b) => cmp(a, b, dir));
+  assert.deepEqual(sorted("ascending"), [1, 3, 20, null]);
+  assert.deepEqual(sorted("descending"), [20, 3, 1, null]);
+});
+
+test("a failed state is not called a failed deployment, because Azure does not say which operation failed", () => {
+  const files = [
+    source(`${SCRIPTS}/01b-resources.js`), source(`${SCRIPTS}/06-apply-live-dashboard.js`), source(`${SCRIPTS}/09-enhance-dashboard-drawer.js`),
+    fs.readFileSync(path.join(__dirname, "../src/repos/overview/part2_dashboard.rs"), "utf8"),
+  ];
+  files.forEach((text) => assert.doesNotMatch(text, /배포 실패|배포가 실패|배포에 실패|프로비저닝 실패|다시 배포하세요|deployment failed|deploy again/i));
+  assert.match(files[3], /"failed" => "마지막 작업 실패"/);
 });

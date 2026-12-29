@@ -36,6 +36,8 @@ struct FakeAzure {
     /// How the accepted work goes on. Until it ends, the resource keeps its value. Without it, the
     /// answer names no such work.
     work: Mutex<Option<Value>>,
+    /// Roles and deny assignments by list name. A list that is not here is refused.
+    access: Mutex<Value>,
 }
 
 async fn tags_answer(State(azure): State<Arc<FakeAzure>>, body: String) -> Answer {
@@ -94,6 +96,15 @@ async fn azure_answer(
         return (StatusCode::LENGTH_REQUIRED, Json(Value::Null));
     }
     assert!(uri.query().is_some_and(|query| query.starts_with("api-version=20")), "{uri}");
+    if uri.path().contains("/Microsoft.Authorization/") {
+        assert_eq!(method, "GET", "reading the own permissions changes nothing");
+        let known = azure.access.lock().expect("access");
+        let list = uri.path().rsplit('/').next().unwrap_or("");
+        return match &known[list] {
+            Value::Null => (StatusCode::FORBIDDEN, Json(json!({"error": {"code": "AuthorizationFailed"}}))),
+            found => (StatusCode::OK, Json(found.clone())),
+        };
+    }
     if uri.path().ends_with("/tags/default") {
         return tags_answer(State(azure), body).await;
     }
@@ -731,6 +742,23 @@ async fn a_refusal_by_azure_is_final_and_frees_the_target() {
     }
     let other = lab.prepared("aks.pod.restart", &target(), "other").await;
     assert_eq!(lab.call("execute", other).await.0, 200);
+}
+
+#[tokio::test]
+async fn it_says_what_it_may_do_and_never_takes_a_part_for_the_whole() {
+    let lab = Lab::new().await;
+    let ask = |body: Value| post_permissions(State(lab.state.clone()), Json(body));
+    let (status, _) = ask(json!({"logical_target": target()})).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "Azure refused the reading");
+    let role = json!({"actions": ["Microsoft.Compute/*"], "notActions": []});
+    *lab.azure.access.lock().expect("access") = json!({"permissions": {"value": [role]}});
+    let (status, Json(answer)) = ask(json!({"logical_target": target()})).await;
+    assert_eq!((status, &answer["permissions"], &answer["deny_assignments"]), (StatusCode::OK, &json!([role]), &Value::Null));
+    *lab.azure.access.lock().expect("access") = json!({"permissions": {"value": [role], "nextLink": "more"}});
+    assert_eq!(ask(json!({"logical_target": target()})).await.0, StatusCode::BAD_GATEWAY);
+    let unknown = ask(json!({"logical_target": "scope-0/resource-group/other"})).await;
+    assert_eq!(unknown.1["error"], "target_not_in_inventory");
+    assert_eq!(lab.azure.changes.load(Ordering::SeqCst), 0);
 }
 
 #[tokio::test]

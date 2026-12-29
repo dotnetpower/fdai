@@ -228,11 +228,12 @@ test("shared drawer close paths separate UI close, history close and programmati
 
   // Programmatic callers (panel navigation, chat hand-off) must keep the replace behaviour.
   // Panel navigation and the auto-close link handler call it bare; every chat hand-off goes through
-  // fdaiOpenChatWithPrompt, which spells the same non-UI path out as `{ viaUi: false }`.
+  // fdaiOpenChatWithPrompt, which spells the same non-UI path out as `{ viaUi: false }`. A pinned drawer
+  // that makes room for the chat (the top bar button) closes the same way.
   const bare = SHELL.match(/\bcloseDrawer\(\);/g) || [];
   assert.equal(bare.length, 2, "panel navigation and auto-close stay bare programmatic closes");
   const explicitProgrammatic = SHELL.match(/\bcloseDrawer\(\{ viaUi: false \}\);/g) || [];
-  assert.equal(explicitProgrammatic.length, 1, "the shared chat hand-off closes the drawer without Back");
+  assert.equal(explicitProgrammatic.length, 2, "the chat hand-off and the pinned drawer close without Back");
   assert.equal((close.match(/history\.back\(\)/g) || []).length, 1, "only the viaUi === true branch may trigger Back");
   assert.ok(SHELL.includes("closeDrawer({ fromHistory: true })"), "popstate closes the drawer without a URL write");
 });
@@ -409,7 +410,6 @@ test("dashboard drawer is laid out as head, key facts, next actions and one coll
 test("repeated boilerplate is gone and lazy sections load as accessible skeletons", () => {
   assert.ok(!OV_09.includes('["검증 기준", "미측정 0 대체 금지 · 조회 전용"]'));
   assert.ok(!OV_09.includes('drCheckPills("안전장치 및 추적 경계"'));
-  assert.match(OV_09, /rich\.appendChild\(drBoundaryNote\(/);
   assert.ok(!/createEl\("div", "ov-dr-loading", "[^"]*불러오는 중/.test(OV_09), "no loading text nodes");
   assert.ok((OV_09.match(/drLoading\("/g) || []).length >= 3);
   const loading = functionSource(OV_08, "function drLoading(label)");

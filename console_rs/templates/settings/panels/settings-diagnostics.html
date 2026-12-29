@@ -1,73 +1,72 @@
-          <section class="panel-view" data-panel-id="settings-diagnostics" data-hub-root="settings-diagnostics" data-panel-title="시스템 상태 진단" data-panel-summary="조회 전용 실시간 진단: 핵심 6개 서비스 상태 표 및 주요 인프라 4종 연결 진단" hidden>
-              <div class="settings-body sl-body-wide">
-                <div class="card-head">
-                  <div>
-                    <h3 class="card-title">시스템 상태 진단</h3>
-                    <p class="card-desc">핵심 6개 서비스의 실시간 응답 상태와 주요 인프라 4종 연결 상태를 조회합니다.</p>
-                  </div>
-                  <div class="toolbar-inline">
-                    <button type="button" class="cs-btn cs-btn-sm cs-btn-accent" id="slDiagRefreshBtn" data-action-surface="none">지금 다시 진단 ↻</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagCopyReportJsonBtn" data-action-surface="copy" aria-label="6대 서비스 진단 리포트 JSON 복사">진단 리포트 JSON 복사</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagExportJsonlBtn" data-action-surface="download" aria-label="6대 서비스 진단 결과 JSONL 내보내기">진단 JSONL</button>
-                    <button type="button" class="cs-btn cs-btn-sm" id="slDiagAddChecklistBtn" data-action-surface="none" aria-label="비정상 서비스 점검 항목 체크리스트 추가">비정상 서비스 체크리스트 추가</button>
-                    <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slDiagCopyBtn" data-action-surface="copy">지원용 진단 요약 복사</button>
-                  </div>
+          <section class="panel-view" data-panel-id="settings-diagnostics" data-parts data-hub-root="settings-diagnostics" data-panel-title="시스템 상태 진단" data-panel-summary="서비스와 데이터베이스의 응답, 외부 연결, 동작 로그" hidden>
+              <div class="settings-body sl-body-wide sl-setup">
+                <div class="cs-subtabs" role="tablist" aria-label="시스템 상태 나누어 보기" id="slDiagSubtabs">
+                  <button type="button" role="tab" class="cs-subtab is-active" aria-selected="true" aria-controls="slDiagPanel-status" data-diag-view="status"><span data-i18n-en="Services">서비스 상태</span></button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" tabindex="-1" aria-controls="slDiagPanel-outbound" data-diag-view="outbound"><span data-i18n-en="Outside connections">외부 연결</span><span class="sl-diag-tab-badge" id="slDiagPathsBadge" data-i18n-skip hidden></span></button>
+                  <button type="button" role="tab" class="cs-subtab" aria-selected="false" tabindex="-1" aria-controls="slDiagPanel-log" data-diag-view="log"><span data-i18n-en="Operation log">동작 로그</span></button>
                 </div>
-                <div class="cs-empty-state fdai-empty-elegant" id="slDiagEmptyNotice" role="status" aria-live="polite" hidden>
-                  <div class="cs-empty-state-head">
-                    <h4 class="cs-empty-state-title">수집된 실시간 진단 데이터가 없습니다</h4>
-                  </div>
-                  <p class="cs-empty-state-desc" id="slDiagEmptyDesc">핵심 서비스 프로브가 아직 연결되지 않았거나 미수집 상태입니다. 미측정 값은 0ms로 대체하지 않습니다.</p>
-                  <div class="cs-empty-state-actions">
-                    <button type="button" class="cs-btn cs-btn-sm fdai-copy-chip" id="slDiagEmptyCopyBtn" data-action-surface="copy">진단 요약 원클릭 복사</button>
-                  </div>
-                </div>
-                <div class="wb-item-sub" id="slDiagProbeFeedback" role="status" aria-live="polite">6대 핵심 서비스 및 4종 인프라 헬스 프로브를 일괄 재측정할 수 있습니다.</div>
-                <div class="sl-venue-strip" id="slDiagVenueStrip" role="status" aria-live="polite">
-                  <div class="sl-venue-item"><span>핵심 서비스</span><strong id="slDiagHealthyCount">미측정</strong></div>
-                  <div class="sl-venue-item"><span>최근 진단</span><strong class="cell-num" id="slDiagTimestamp">미측정</strong></div>
-                  <div class="sl-venue-item"><span>실시간 연결</span><strong class="cell-num" id="slDiagLivePulse">대기 중</strong></div>
-                  <div class="sl-venue-item"><span>보안 안내</span><span>복사 요약에는 비밀값·DB 접속 주소·테넌트 ID가 포함되지 않습니다.</span></div>
-                </div>
-                <div class="sl-legend-row" aria-label="진단 상태 범례">
-                  <span class="sl-legend-item"><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>정상</span></span>
-                  <span class="sl-legend-item"><span class="cs-status-inline tone-sre"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">!</span>저하 · 주의</span></span>
-                  <span class="sl-legend-item"><span class="sl-mini-track cs-track-unmeasured" style="width:28px;margin-left:0" aria-hidden="true"></span>미수집 · 미연결 (실측 대기)</span>
-                  <span class="sl-legend-item">· 기준 시각: KST</span>
-                </div>
-                <div class="sl-diag-sections" id="slDiagBodySections">
-                <div class="settings-group" id="slDiagServicesGroup">
-                  <div class="card-head">
-                    <div class="insp-title">핵심 6개 서비스 상태 매트릭스</div>
-                    <span class="sl-scope-meta" id="slDiagOfflineSummary" hidden>로컬 6개 서비스 미기동 · 인프라 실측 우선 표시</span>
-                  </div>
-                  <details class="cs-disclosure" id="slDiagServicesDisclosure" open>
-                    <summary><span id="slDiagServicesSummaryLabel">핵심 6개 서비스 세부 점검 표</span><span class="disc-meta">클릭해 접기 / 펼치기</span></summary>
-                    <div class="disc-body" style="padding:8px 0 0">
-                  <div class="table-wrap">
-                    <table class="cs-table" id="slDiagServiceTable" aria-label="핵심 6개 서비스 상태 진단 표">
-                      <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">서비스명</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">포트</th><th scope="col" data-sortable tabindex="0" aria-sort="none">응답 상태</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">응답 시간 (이번 측정)</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">메모리 사용량</th><th scope="col" data-sortable tabindex="0" aria-sort="none">연속 가동 (응답한 복제본)</th><th scope="col" data-sortable tabindex="0" aria-sort="none">상태</th></tr></thead>
-                      <tbody id="slDiagServiceTbody">
-                        <tr><td colspan="7" class="cell-muted">불러오는 중...</td></tr>
-                      </tbody>
-                    </table>
-                  </div>
+                <div id="slDiagPanel-status" role="tabpanel" data-diag-panel="status" class="fp-stack">
+                <div id="slDiagFigures" data-i18n-skip role="status" aria-live="polite"></div>
+                <section class="fp-card" id="slDiagServicesGroup" aria-labelledby="slDiagServicesTitle">
+                  <div class="fp-card-head">
+                    <h3 id="slDiagServicesTitle">서비스</h3>
+                    <span class="fp-count" id="slDiagServicesCount" data-i18n-skip></span>
+                    <div class="sl-card-tools">
+                      <button type="button" class="cs-btn cs-btn-accent" id="slDiagRefreshBtn" data-action-surface="none">지금 다시 진단 ↻</button>
+                      <details class="sl-tools">
+                        <summary class="cs-btn is-quiet">내보내기</summary>
+                        <div class="sl-tools-menu">
+                          <button type="button" class="cs-btn is-quiet fdai-copy-chip" id="slDiagCopyBtn" data-action-surface="copy" title="비밀값, 데이터베이스 주소, 테넌트 ID는 넣지 않습니다.">지원용 진단 요약 복사</button>
+                          <button type="button" class="cs-btn is-quiet" id="slDiagCopyReportJsonBtn" data-action-surface="copy" aria-label="서비스 진단 리포트 JSON 복사">진단 리포트 JSON 복사</button>
+                          <button type="button" class="cs-btn is-quiet" id="slDiagAddChecklistBtn" data-action-surface="none" aria-label="비정상 서비스 점검 항목 체크리스트 추가">비정상 서비스 체크리스트 추가</button>
+                        </div>
+                      </details>
                     </div>
-                  </details>
-                </div>
-                <div class="settings-group" id="slDiagInfraGroup">
-                  <div class="insp-title">핵심 인프라 4종 연결 진단</div>
-                  <div class="sl-infra-grid" id="slDiagInfraGrid">
-                    <div class="sl-infra-card sl-selectable" data-infra-id="postgres" data-sl-item-id="infra:postgres" data-ut-title="PostgreSQL 상태 저장소" data-ut-body="로컬 영속 상태·운영 이력·온톨로지 스냅샷 저장소 연결 상태입니다." data-ut-tone="live" tabindex="0"><div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/postgresql.svg" alt="" loading="lazy" decoding="async"><div><strong>PostgreSQL 상태 저장소</strong><div class="wb-item-sub">미측정</div></div></div><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>정상</span></div>
-                    <div class="sl-infra-card sl-selectable" data-infra-id="event-bus" data-sl-item-id="infra:event-bus" data-ut-title="에이전트 이벤트 저장소" data-ut-body="에이전트가 주고받는 이벤트를 저장하고 전달하는 상태입니다." data-ut-tone="live" tabindex="0"><div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/monitor.svg" alt="" loading="lazy" decoding="async"><div><strong>에이전트 이벤트 저장소</strong><div class="wb-item-sub">미측정</div></div></div><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>정상</span></div>
-                    <div class="sl-infra-card sl-selectable" data-infra-id="ontology-cache" data-sl-item-id="infra:ontology-cache" data-ut-title="온톨로지 캐시" data-ut-body="리소스 관계 그래프 조회를 가속하는 스냅샷 캐시 상태입니다." data-ut-tone="live" tabindex="0"><div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/cache-redis.svg" alt="" loading="lazy" decoding="async"><div><strong>온톨로지 캐시</strong><div class="wb-item-sub">미측정</div></div></div><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>정상</span></div>
-                    <div class="sl-infra-card sl-selectable" data-infra-id="identity-keyvault" data-sl-item-id="infra:identity-keyvault" data-ut-title="인증 · 키 보관소" data-ut-body="관리 ID 인증과 서명 키 만료 상태를 점검합니다. 콘솔에 시크릿 값은 노출되지 않습니다." data-ut-tone="live" tabindex="0"><div class="sl-icon-pair"><img class="sl-az-ico" src="/azure-icons/key-vault.svg" alt="" loading="lazy" decoding="async"><div><strong>인증 · 키 보관소</strong><div class="wb-item-sub">미측정</div></div></div><span class="cs-status-inline tone-live"><span class="cs-dot"></span><span class="sl-a11y-glyph" aria-hidden="true">✓</span>정상</span></div>
                   </div>
-                  <div class="sl-infra-card is-unmeasured" data-ut-title="선택적 런타임 프로파일 (미수집)" data-ut-body="명시적인 힙/CPU 진단 요청 전에는 상시 수집하지 않으며 0으로 표시하지 않습니다." data-ut-tone="neutral">
-                    <div><strong>선택적 힙/CPU 런타임 프로파일</strong><div class="wb-item-sub">명시적 진단 요청 전까지 수집하지 않습니다 (요청 전 미수집)</div></div>
-                    <span class="cs-status-inline tone-neutral"><span class="sl-mini-track cs-track-unmeasured" style="width:42px;margin:0 4px 0 0" aria-hidden="true"></span>미수집</span>
+                  <div class="fp-card-body">
+                    <div class="table-wrap">
+                      <table class="cs-table" id="slDiagServiceTable" aria-label="서비스 상태 진단 표">
+                        <thead><tr><th scope="col" data-sortable tabindex="0" aria-sort="none">서비스명</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">포트</th><th scope="col" data-sortable tabindex="0" aria-sort="none">응답 상태</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">응답 시간 (이번 측정)</th><th scope="col" data-sortable="num" tabindex="0" aria-sort="none">메모리 사용량</th><th scope="col" data-sortable tabindex="0" aria-sort="none">연속 가동 (응답한 복제본)</th><th scope="col" data-sortable tabindex="0" aria-sort="none">상태</th></tr></thead>
+                        <tbody id="slDiagServiceTbody" data-i18n-skip></tbody>
+                      </table>
+                    </div>
                   </div>
+                </section>
+                <section class="fp-card" id="slDiagInfraGroup" aria-labelledby="slDiagInfraTitle">
+                  <div class="fp-card-head">
+                    <h3 id="slDiagInfraTitle">저장소와 설정</h3>
+                    <span class="fp-count" id="slDiagInfraCount" data-i18n-skip></span>
+                  </div>
+                  <div id="slDiagInfraGrid" data-i18n-skip></div>
+                </section>
                 </div>
+                <div id="slDiagPanel-outbound" role="tabpanel" data-diag-panel="outbound" class="fp-stack" hidden>
+                <section class="fp-card" aria-labelledby="slPathsTitle">
+                  <div class="fp-card-head">
+                    <h3 id="slPathsTitle" data-i18n-en="Outside connections">외부 연결</h3>
+                    <span class="fp-count" id="slPathsCount" data-i18n-skip></span>
+                    <div class="sl-card-tools">
+                      <button type="button" class="cs-btn is-quiet" id="slPathsReload" data-action-surface="none" data-i18n-en="Reload">새로 고침</button>
+                    </div>
+                  </div>
+                  <div id="slPathsList" data-i18n-skip></div>
+                </section>
+                </div>
+                <div id="slDiagPanel-log" role="tabpanel" data-diag-panel="log" class="fp-stack" hidden>
+                <section class="fp-card" aria-labelledby="slLogTitle">
+                  <div class="fp-card-head">
+                    <h3 id="slLogTitle" data-i18n-en="Operation log">동작 로그</h3>
+                    <div class="sl-card-tools">
+                      <div class="search-wrap"><svg class="search-ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="7" cy="7" r="4.8"/><path d="M10.7 10.7L14 14"/></svg><input type="search" class="cs-input search-input" id="slLogSearch" maxlength="120" autocomplete="off" spellcheck="false" aria-label="로그 검색"></div>
+                      <select class="cs-select" id="slLogService" aria-label="서비스로 거르기" data-i18n-skip></select>
+                      <select class="cs-select" id="slLogHours" aria-label="기간" data-i18n-skip></select>
+                      <button type="button" class="cs-btn is-quiet" id="slLogReload" data-action-surface="none" data-i18n-en="Reload">새로 고침</button>
+                    </div>
+                  </div>
+                  <div id="slLogLevels" data-i18n-skip></div>
+                  <p class="sl-soft sl-log-note" id="slLogNote" data-i18n-skip hidden></p>
+                  <div id="slLogList" data-i18n-skip></div>
+                </section>
                 </div>
               </div>
           </section>

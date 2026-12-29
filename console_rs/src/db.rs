@@ -6,6 +6,7 @@ use fdai_adapter_postgres::{pg_quote_literal, PgConnectionConfig, PgQueryResult,
 use fdai_http_runtime::incident_interventions::{
     record_intervention, Intervention, InterventionError, InterventionOutcome,
 };
+use fdai_http_runtime::rule_switch::{save_rule_switch_sql, SwitchedBy};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, AtomicU8, Ordering};
 use std::sync::Arc;
@@ -249,6 +250,15 @@ impl DbHandle {
         }
     }
 
+    /// Starts the operation log of the Console and its tests of the addresses outside. A Console that
+    /// may not write keeps both in memory.
+    pub fn start_self_observation(&self) {
+        let database = self.cfg.clone().filter(|_| self.settings_mutations_allowed());
+        let service = fdai_contracts::outbound_addresses::CONSOLE;
+        fdai_http_runtime::service_log::start(service, database.clone());
+        fdai_http_runtime::outbound_paths::spawn(service, database);
+    }
+
     /// Makes a change that was just saved take effect in this process now.
     pub async fn reload_saved_settings(&self) -> Result<(), &'static str> {
         let cfg = self.cfg.as_ref().ok_or("database_not_configured")?;
@@ -396,6 +406,26 @@ impl DbHandle {
             KvWrite::Replace,
         )
         .await
+    }
+
+    /// Saves how a rule runs together with who changed it. `true` when that changed the rule.
+    pub(crate) async fn save_rule_switch(
+        &self,
+        rule_id: &str,
+        activation: &Value,
+        on_by_default: bool,
+        by: SwitchedBy<'_>,
+    ) -> Result<bool, String> {
+        let cfg = self.kv_write_config(false)?;
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+        let sql = save_rule_switch_sql(rule_id, activation, on_by_default, by);
+        let saved = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, &sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))??;
+        match saved.rows.last().and_then(|row| row.last()) {
+            Some(Some(changed)) => Ok(changed == "true"),
+            _ => Err(String::from("rule_switch_not_saved")),
+        }
     }
 
     /// Records a decision once. A repeat of the same decision by the same actor replays, and a
@@ -759,6 +789,16 @@ impl DbHandle {
             .acquire()
             .await
             .map_err(|_| String::from("db_semaphore_closed"))?;
+        tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))?
+    }
+
+    /// Runs one statement of `repos::chat`, which quotes every value. The shared rows expire
+    /// and change nothing that an audit has to explain. `retention` writes its own audit entry.
+    pub(crate) async fn change_shared_chat_state(&self, sql: &str) -> Result<PgQueryResult, String> {
+        let cfg = self.kv_write_config(false)?;
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
         tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql))
             .await
             .map_err(|_| String::from("pg_mutation_timeout"))?

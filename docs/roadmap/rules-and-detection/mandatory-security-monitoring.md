@@ -216,6 +216,9 @@ Missing values stay empty so rules never guess.
 | `al-04`, `al-19` | Weighted signal score over non-allowlisted caller, new source IP, and 10-minute repetition. One weak signal from an allowlisted caller is Medium; a non-allowlisted caller or two or more signals is High. Evidence records `signal_score`. |
 | `al-09` | A new slot that is not `restore-*` and is absent from a non-empty `approved_slot_names` escalates like a `restore-*` slot for non-CI/CD callers (`is_unapproved_new_slot`). |
 | `al-10` | A public access write is `compliant` only when Azure recorded its request body. A write without a body is `Abstained`. |
+| `al-17`, `al-18`, `al-20` | Without any value of the request, these are `Abstained`: neither a violation nor compliant. For `al-20`, one known value is enough to see that a deployment isn't approved. |
+| `al-*` request details | Azure writes the request body only on the record that opens an operation. FDAI joins it to the final record by correlation ID, operation, and resource. AI account and model deployment writes carry no body at all, so FDAI reads the region, model, and capacity from the resource itself, and abstains when that read fails. |
+| Operation signatures | A signature that knows only the operation name raises an alert only for an operation that took effect, and not for an operation that a control judges itself. When the direct Activity Log reads of a subscription stop, its signatures raise alerts again. |
 | `al-recon` | A failed high-risk call is filed under the control that owns the operation. An unknown operation stays under `al-14`. |
 | `ex-02` | Failed sign-in attempts on a break-glass account also raise a finding. |
 | `ex-03` | `allowed_key_callers`, CI/CD, and observer principals are exempt, in the native rule as well. A key read soon after a role assignment always alerts. |
@@ -461,6 +464,8 @@ landing-zone policy; FDAI does not create the setting.
   contextual High alerts before Teams/SMS, non-terminal ARM lifecycle (`Started`/`Accepted`)
   deduplication, and deterministic `(control_id, status, target_resource, actor)` consolidation
   within `dedup_window_ms` (default 10 minutes) preserving highest priority and duplicate counts.
+  An Azure Monitor metric alert that belongs to no control has its own alert for each rule and
+  resource, and that alert ends when Azure sends `Resolved`. Query alerts and control alerts stay open.
 - **Lost-alert prevention:** Every Scheduled Query Rule splits its stateful alert by the
   `FdaiActor`, `FdaiTarget`, and `FdaiDetail` columns, so an open alert silences only a repeat of
   the same combination. The dispatcher coalesces repeats per actor. A High or Critical alert that
@@ -489,7 +494,7 @@ silence from 30-minute snapshots) and surfaces `collector_feed_unobserved` whene
 is active before periodic bundles arrive. Periodic ARG queries inspect child
 `basicPublishingCredentialsPolicies` resources (`ARG_BASIC_AUTH_POLICIES_KQL`) for accurate
 SCM/FTP Basic Auth state, `/evaluate` correlates cross-cycle rolling ARM history and enriches
-`al-05` Stopped-app state, and webhooks short-circuit `Resolved` alerts while routing Defender
+`al-05` Stopped-app state, and webhooks never raise an alert for `Resolved` while routing Defender
 (`Security` -> `ex-11`) and Budget (`Cost Management` -> `ex-06`) notifications. Root Terraform
 output `mandatory_35_monitoring_readiness_warnings` surfaces deployment-time gaps directly during
 `terraform plan` and `terraform apply`, while `mandatory_monitoring_core_service_config` feeds

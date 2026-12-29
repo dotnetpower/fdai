@@ -311,6 +311,21 @@ fn detects_structural_ironclad_gaps_across_subscription_resources() {
 }
 
 #[test]
+fn a_switched_off_rule_finds_nothing_and_sends_nothing() {
+    let mut snap = sample_hardened_subscription();
+    if let Some(pg) = snap.nodes.iter_mut().find(|n| n.node_id == "pg-prod") {
+        pg.local_auth_enabled = true;
+    }
+    let before = evaluate_subscription_defense(&snap);
+    let off = before.attack_paths.first().expect("a finding").signature_id.clone();
+    snap.switched_off_signatures.insert(off.clone());
+    let after = evaluate_subscription_defense(&snap);
+    assert!(after.attack_paths.iter().all(|f| f.signature_id != off));
+    assert!(after.notifications.iter().all(|n| !n.title_en.contains(&off)));
+    assert!(after.attack_paths.len() < before.attack_paths.len());
+}
+
+#[test]
 fn active_attack_chain_and_canary_tripwire_never_suppressed_by_cooldown_or_change_window() {
     let mut snap = sample_hardened_subscription();
     let now = snap.observed_at_ms;

@@ -28,6 +28,7 @@ use crate::{
 
 mod part1_panel_ids;
 mod entra_logs_api;
+mod live_item_api;
 mod alert_decision_api;
 use entra_logs_api::{api_operations_entra_logs, api_operations_entra_logs_refresh};
 mod mandatory_alert_intake_api;
@@ -53,7 +54,7 @@ use part1_panel_ids::{
     build_live_stream_payload, default_incident_vertical, enrich_incident_items_from_db,
     enrich_upstream_object_from_db, has_disallowed_control_chars, is_db_envelope_meta_key,
     is_db_measured, is_enrichable_count_key, is_measured, is_safe_path_segment,
-    json_no_store_response, live_sse_limiter, merge_db_live_fields, merge_db_object_fields,
+    json_no_store_response, live_sse_limiter, live_stream_event_kind, merge_db_live_fields, merge_db_object_fields,
     not_measured_reason, now_unix_ms, page_operations, database_response, postgres_direct_response, query_param_value,
     sanitize_query_string, single_upstream_response, validated_bearer_actor, with_optional_query,
     CreateIncidentRequest, IncidentHilRequestPayload, IncidentInterventionRequest,
@@ -97,6 +98,8 @@ use threat_map_api::{
     api_operations_threat_map, api_operations_threat_map_ingest, api_operations_threat_map_rules,
 };
 
+#[cfg(test)]
+mod tests_live;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

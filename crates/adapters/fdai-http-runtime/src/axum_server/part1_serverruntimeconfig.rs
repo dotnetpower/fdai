@@ -660,6 +660,12 @@ pub(super) async fn serve_axum_http_inner(
         infra.pg_configured(),
         infra.kafka_configured()
     );
+    // The hubs keep an audit log of their own and have no Console.
+    if !own_host_guard {
+        let database = crate::runtime_settings_store::database_from_env();
+        crate::service_log::start(&cfg.service_id, database.clone());
+        crate::outbound_paths::spawn(&cfg.service_id, database);
+    }
     let app = build_axum_router_with_store_infra_and_routes(
         cfg,
         authenticator,
@@ -668,6 +674,11 @@ pub(super) async fn serve_axum_http_inner(
         service_routes,
         route_guard,
     );
+    let app = if own_host_guard {
+        app
+    } else {
+        app.layer(axum::middleware::from_fn(crate::service_log::log_requests))
+    };
     // The hubs enforce their own trusted-host list; every other loopback-bound service must not
     // answer a browser that reached it through a re-pointed (rebound) DNS name.
     let app = if local_addr.ip().is_loopback() && !own_host_guard {
@@ -682,6 +693,9 @@ pub(super) async fn serve_axum_http_inner(
     .with_graceful_shutdown(shutdown_signal())
     .await
     .map_err(|e| format!("axum serve error: {e}"))?;
+    if !own_host_guard {
+        crate::service_log::finish().await;
+    }
     Ok(local_addr.port())
 }
 

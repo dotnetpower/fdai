@@ -430,7 +430,6 @@
           } else {
             renderHandoverTable();
             renderHandoverChecklist();
-            renderOrgInspector(orgState.selected);
           }
           const okMsg = `${a.name} 담당자 배정이 운영 DB에 영속 저장되었습니다 (실행 권한 미변경).`;
           showLocalToast(okMsg);
@@ -460,7 +459,6 @@
       const saved = saveHoPersistedState();
       renderHandoverTable();
       renderHandoverChecklist();
-      renderOrgInspector(orgState.selected);
       if (saved) {
         const okMsg = `${a.name} 담당자 변경안을 이 브라우저에 저장했습니다. 서버 설정과 실행 권한은 변경하지 않았습니다.`;
         showLocalToast(okMsg);
@@ -524,7 +522,6 @@
       const saved = saveHoPersistedState();
       renderHandoverTable();
       renderHandoverChecklist();
-      renderOrgInspector(orgState.selected);
       if (saved) {
         const resetMsg = "브라우저의 임시 수정 내역을 원래 상태로 되돌렸습니다. 서버 설정은 변경하지 않았습니다.";
         showLocalToast(resetMsg);
@@ -599,159 +596,9 @@
       selectedLogRow: null
     };
 
-    function renderPayloadInspector(step, traj) {
-      const inspEl = document.getElementById("actPayloadInspector");
-      if (!inspEl) return;
-      const logRow = actState.selectedLogRow;
-      if (!step || !traj) {
-        inspEl.removeAttribute("data-inspected-item");
-        const msg = !actState.activityMeasured
-          ? "수집된 에이전트 작업 이력 데이터가 없습니다 (미측정)."
-          : "왼쪽 목록에서 작업을 선택하면 무엇을 했고 결과가 어땠는지 보여 줍니다.";
-        nameInspector(inspEl, "작업 상세");
-        setInspectorContent(inspEl, createEl("div", { className: "insp-card" },
-          createSummaryCallout(msg)
-        ));
-        return;
-      }
-
-      const activeLogRow = (logRow && logRow.corrId === traj.id && logRow.id === step.id) ? logRow : null;
-      const stepItemId = activeLogRow
-        ? `log-${activeLogRow.rowIndex}::${traj.id}::${step.id}`
-        : `${traj.id}::${step.id}`;
-      inspEl.setAttribute("data-inspected-item", stepItemId);
-      const rawAction = (activeLogRow && activeLogRow.headline) || step.actionLabel || "";
-      const actionKo = (rawAction && /[가-힣]/.test(rawAction)) ? rawAction : H.action(step.topic || rawAction);
-      const targetKo = (activeLogRow && activeLogRow.target) || step.targetLabel || "특정 리소스 미지정";
-      const modeKo = step.modeShortLabel || H.modeShort(step.dur);
-      const ruleKo = step.ruleLabel || "기록 없음";
-      const sevKo = step.severityLabel || "미기록";
-      const rawStepResult = String(step.result || "").trim();
-      const distinctResult = (!rawStepResult || rawStepResult === rawAction || rawStepResult === step.topic || rawStepResult === actionKo)
-        ? H.stage(step.stage || step.dur || "recorded")
-        : rawStepResult;
-      const summarySentence = (activeLogRow && activeLogRow.summary && /[가-힣]/.test(activeLogRow.summary) && !activeLogRow.summary.includes("'live_"))
-        ? activeLogRow.summary
-        : /위반 탐지$/.test(actionKo) && ruleKo !== "기록 없음"
-        ? `${targetKo} 점검에서 규칙 위반을 찾았습니다. 어긴 규칙: ${ruleKo}.`
-        : `${step.agent} 에이전트가 ${targetKo} 대상으로 '${actionKo}' 작업을 처리했습니다 (${distinctResult}).`;
-      const effTime = (activeLogRow && activeLogRow.time) || step.time;
-      const stepConstraint = String(step.dur || "").toLowerCase().includes("enforce")
-        ? `${modeKo} · 실행 결과를 반영함`
-        : `${modeKo} · 리소스는 변경하지 않음`;
-
-      const cardHead = createEl("div", { className: "insp-card" },
-        createEl("div", { className: "ag-insp-head" },
-          createEl("span", { className: "ag-avatar" }, createIconEl(step.agent)),
-          createEl("div", null,
-            createEl("h4", { text: `${step.agent} · ${actionKo}` }),
-            createEl("p", { text: effTime })
-          )
-        ),
-        createEl("div", { className: "insp-title", text: "요약" }),
-        createSummaryCallout(summarySentence),
-        createKvGridEl([
-          ["대상", targetKo],
-          ["한 일", stepConstraint],
-          ["결과", distinctResult],
-          ...(ruleKo !== "기록 없음" ? [["적용한 규칙", ruleKo]] : []),
-          ...(sevKo !== "미기록" ? [["심각도", sevKo]] : []),
-          ...(traj.steps.length > 1 ? [["같은 사건의 작업", `${traj.steps.length}건`]] : [])
-        ])
-      );
-
-      // Collapsible JSON payload via shared window.FdaiCodeBlock (no redundant metadata dump)
-      const payloadJson = JSON.stringify(step.payload || {}, null, 2);
-      const codeMod = window.FdaiCodeBlock || window.fdaiCodeHighlight;
-      const payloadBlock = codeMod && typeof codeMod.createBlock === "function"
-        ? codeMod.createBlock(payloadJson, "json", { title: "이벤트 페이로드", maxHeight: "260px", compact: true, copyable: true })
-        : createAgentCodeBlock(payloadJson, "json", "이벤트 페이로드");
-      const payloadDetails = document.createElement("details");
-      payloadDetails.className = "drawer-tech-details";
-      payloadDetails.appendChild(createEl("summary", null,
-        createEl("span", { text: "추적 정보 · 원본 기록(JSON)" }),
-        createEl("span", { className: "drawer-tech-hint", text: "펼쳐서 확인" })
-      ));
-      const payloadList = createEl("div", { className: "drawer-tech-list" });
-      if (step.hash) {
-        const shortHash = String(step.hash).length > 20 ? `${String(step.hash).slice(0, 16)}…` : String(step.hash);
-        payloadList.appendChild(createEl("div", { style: "display:flex;align-items:center;justify-content:space-between;gap:8px" },
-          createEl("code", { className: "cell-mono", style: "font-size:12px;color:var(--cs-text-soft)", attrs: { "data-ut-tip": step.hash }, text: `감사 해시: ${shortHash}` }),
-          createEl("button", {
-            type: "button", className: "cs-btn cs-btn-sm", id: "actCopyHashBtn", attrs: { "data-action-surface": "copy" }, text: "해시 복사",
-            onClick: (ev) => copyText(step.hash, "감사 해시", ev.currentTarget)
-          })
-        ));
-      }
-      payloadList.appendChild(payloadBlock);
-      payloadDetails.appendChild(payloadList);
-
-      // Core immediate actions: 1 primary + 2 secondary
-      const primaryAskBtn = createEl("button", {
-        type: "button", className: "cs-btn cs-btn-accent cs-btn-sm", id: "actAskStepBtn",
-        attrs: { "data-action-surface": "chat" }, text: "근거 질문하기",
-        onClick: () => askInChat(`${step.agent} 에이전트의 '${actionKo}'(${targetKo}) 판단 근거와 다음 안전 절차를 설명해 줘.`)
-      });
-      const secTraceLink = createEl("a", {
-        className: "cs-btn cs-btn-sm",
-        attrs: { "data-action-surface": "navigate" },
-        href: Sel.buildUrl("trace", traj.baseCorrelationId || traj.id),
-        text: "단계별 실행 흐름 보기"
-      });
-      const isHilEvent = step.agent === "Var" || String(step.topic || "").includes("hil") || String(step.topic || "").includes("approval");
-      const secAuditOrHilLink = isHilEvent
-        ? createEl("a", {
-            className: "cs-btn cs-btn-sm",
-            attrs: { "data-action-surface": "navigate" },
-            href: Sel.buildUrl("hil-queue", traj.id),
-            text: "승인 요청 대기열"
-          })
-        : createEl("a", {
-            className: "cs-btn cs-btn-sm",
-            attrs: { "data-action-surface": "navigate" },
-            href: Sel.buildUrl("audit", step.seq != null ? String(step.seq) : step.id),
-            text: "운영 이력에서 보기"
-          });
-      const cardLinks = createEl("div", { className: "insp-card cs-subpanel" },
-        createEl("div", { className: "insp-title", text: "더 확인할 곳" }),
-        createEl("div", { className: "ag-insp-action-bar" }, primaryAskBtn, secTraceLink, secAuditOrHilLink)
-      );
-
-      nameInspector(inspEl, `${step.agent} · ${actionKo}`);
-      setInspectorContent(inspEl, [cardHead, cardLinks, payloadDetails]);
-    }
-
-    const REASON_KO = {
-      no_rule_matches_resource_and_signal_type: "해당 리소스·신호 유형에 일치하는 운영 규칙 없음",
-      no_rule_denied: "차단 정책 위반 없음 (준수 확인)",
-      dispatch_unavailable: "외부 승인 알림 채널 미구성 (콘솔 대기열 유지)",
-      abstain: "증거 보수 판단 (실행 유보)",
-      hil_required: "고위험 또는 변경 수반 작업으로 담당자 승인 필요",
-      policy_denied: "보안·거버넌스 정책에 의해 차단됨",
-      shadow_only: "관찰 전용 모드 (실제 변경 미실행)",
-      api_server_public: "AKS API 서버가 공용 인터넷에 노출됨",
-      no_private_endpoint: "프라이빗 엔드포인트가 구성되지 않음",
-      purge_protection_disabled: "영구 삭제 보호(Purge Protection)가 비활성화됨",
-      ha_disabled: "고가용성(HA) 구성이 비활성화됨",
-      high_availability_disabled: "고가용성(HA) 구성이 비활성화됨",
-      ha_not_zone_redundant: "영역 중복 고가용성(Zone-Redundant HA) 미구성",
-      no_managed_identity: "관리 ID(Managed Identity)가 할당되지 않음",
-      managed_identity_missing: "관리 ID(Managed Identity)가 할당되지 않음",
-      "missing_required_tag:owner": "필수 소유자(owner) 태그 누락",
-      "missing_required_tag:cost_center": "필수 비용센터(cost_center) 태그 누락",
-      "missing_required_tag:environment": "필수 환경(environment) 태그 누락"
-    };
-
+    /** Reason in plain words; "" when the reason has no plain wording yet. */
     function humanizeReason(raw) {
-      const s = String(raw || "").trim();
-      if (!s) return "";
-      const low = s.toLowerCase();
-      if (REASON_KO[low]) return REASON_KO[low];
-      if (low.startsWith("missing_required_tag:")) {
-        const tag = s.slice("missing_required_tag:".length).trim();
-        return tag ? `필수 태그(${tag}) 누락` : "필수 태그 누락";
-      }
-      return s.replace(/[_-]+/g, " ");
+      return reasonText(raw);
     }
 
     function stepCategoryInfo(step) {
@@ -806,7 +653,7 @@
       const sevCounts = { critical: 0, high: 0, medium: 0, low: 0, other: 0 };
       const allResources = new Set();
       steps.forEach((s) => {
-        const resKey = s.targetLabel && s.targetLabel !== "특정 리소스 미지정" ? s.targetLabel : (s.target || "");
+        const resKey = s.targetLabel || "";
         if (resKey) allResources.add(resKey);
         const sev = String(s.severityLabel || "").trim();
         if (sev === "긴급") sevCounts.critical += 1;
@@ -816,16 +663,15 @@
         else sevCounts.other += 1;
 
         const key = s.rawRuleId || s.ruleLabel || s.topic || "operation";
-        const title = s.ruleLabel || s.actionLabel || H.action(s.topic);
+        const title = (s.view && (s.view.rule || s.view.title)) || s.actionLabel;
         let rec = groupMap.get(key);
         if (!rec) {
           rec = {
             key,
             title,
-            rawKey: s.rawRuleId || s.topic || "",
-            severityLabel: sev || "",
+                        severityLabel: sev || "",
             sevRank: severityOrderRank(sev),
-            tone: sev === "긴급" || sev === "높음" ? "sre" : (sev === "보통" ? "human" : "live"),
+            tone: sev === "긴급" ? "critical" : (sev === "높음" ? "sre" : "neutral"),
             count: 0,
             resources: new Set(),
             sampleReason: "",
@@ -839,7 +685,7 @@
         if (rk < rec.sevRank) {
           rec.sevRank = rk;
           rec.severityLabel = sev;
-          rec.tone = sev === "긴급" || sev === "높음" ? "sre" : (sev === "보통" ? "human" : "live");
+          rec.tone = sev === "긴급" ? "critical" : (sev === "높음" ? "sre" : "neutral");
         }
         if (!rec.sampleReason && s.reason) {
           rec.sampleReason = humanizeReason(s.reason);
@@ -886,18 +732,10 @@
         if (s.agent && !uniqueAgents.includes(s.agent)) uniqueAgents.push(s.agent);
       });
       let handoffs = 0;
-      let flagged = 0;
-      let highRisk = 0;
       const tiers = new Set();
       const modes = new Set();
       steps.forEach((s, idx) => {
         if (idx > 0 && steps[idx - 1].agent !== s.agent) handoffs += 1;
-        const low = `${s.topic || ""} ${s.result || ""} ${s.outcome || ""} ${s.decision || ""}`.toLowerCase();
-        const isHighSev = s.severityLabel === "긴급" || s.severityLabel === "높음";
-        if (isHighSev) highRisk += 1;
-        if (isHighSev || s.tone === "human" || low.includes("abstain") || low.includes("hil") || low.includes("deny") || low.includes("fail") || low.includes("unavailable") || low.includes("대기") || low.includes("유보")) {
-          flagged += 1;
-        }
         if (s.tier && /^T[012]$/i.test(String(s.tier).trim())) tiers.add(String(s.tier).trim().toUpperCase());
         if (s.modeShortLabel) modes.add(s.modeShortLabel);
         else if (s.dur && ["shadow", "enforce", "dry_run", "advisory"].includes(String(s.dur).toLowerCase())) {
@@ -907,27 +745,10 @@
       return {
         agents: uniqueAgents,
         handoffs,
-        flagged,
-        highRisk,
+        flagged: openChecks(steps).length,
         started: steps[0] ? (steps[0].time || "") : "",
         tiers: [...tiers],
         modes: [...modes]
       };
-    }
-
-    function createTjDataBlock(heading, pairs, mono) {
-      const valid = (pairs || []).filter((p) => p && p[1] != null && String(p[1]).trim() !== "");
-      if (valid.length === 0) return null;
-      const dl = createEl("dl", { className: `ag-tj-dl${mono ? " is-mono" : ""}` });
-      valid.forEach(([k, v]) => {
-        dl.appendChild(createEl("div", null,
-          createEl("dt", { text: String(k) }),
-          createEl("dd", { text: String(v) })
-        ));
-      });
-      return createEl("section", { className: "ag-tj-block" },
-        createEl("h5", { text: heading }),
-        dl
-      );
     }
 

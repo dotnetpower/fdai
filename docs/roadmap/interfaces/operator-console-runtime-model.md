@@ -58,8 +58,22 @@ Chat can't search the public web. The Operator service reports web search as not
 
 ### 4.1.1 Cross-process agent introspection
 
-**Not built in the Rust version.** The chat doesn't ask an agent a question. When somebody asks about an
-agent, the answer comes from the records that agent saved in PostgreSQL.
+**Not built in the Rust version.** No agent runs for a question of the chat. An agent handles events without a
+model, so it has no words of its own.
+
+A person can still name up to three agents with `@`, for example `@Thor what happened today?`:
+
+- **Choice:** Typing `@` lists the 15 agents with their role. The English name, the Korean name, and words of the
+  role find them. The chosen agents stand above the question until it is sent. The part is
+  `console_rs/assets/js/shell/02b-agent-mentions.js`, and the discussions between the agents use the same list.
+- **Records:** The browser sends the names as `asked_agents`. The Console then reads the events that these agents
+  wrote and received (`console_rs/src/repos/chat/evidence_lookup/agent_log.rs`), before the other records of the
+  plan. Without a period in the question, it reads the last seven days. A resource counts only when its whole
+  name stands in the event, and resources with a longer name are listed apart. The counts cover every kind of
+  event and action. For a time before the first event, the answer says "unknown" and not zero.
+- **Answer:** Bragi writes it, in the third person, and the answer shows whose records it used. If the question
+  belongs to another agent, the answer names that agent. If the agent recorded nothing, the answer says so.
+- **Orders:** `@Thor restart vm-a` prepares the same form as the order without a name. It starts nothing.
 
 ### 4.2 Escalation triggers (T1 -> T2)
 
@@ -73,10 +87,81 @@ through the tier that the person selects.
   to the same endpoint as the matching screen, which checks the role and, for a change, asks another
   person to approve (`console_rs/src/domains/chat/planned_orders.rs`).
 - **Say more than the evidence.** The check in `crates/core/fdai-domain-core/src/conversation_grounding/`
-  compares names, numbers, and claims with the evidence.
+  compares names, numbers, and claims with the evidence. It only asks whether a number above 12 stands
+  somewhere in the records. The number review below compares what the number means.
 - **Follow instructions in data.** Earlier turns are cleaned of text that imitates FDAI's own markers
   before they reach the model.
 - **Claim that an action is safe or allowed.** Forseti and the approval path decide that.
+
+#### Looking into Azure for one question
+
+The stored records answer how many, which, and in which state. They don't answer why something fails, whether a
+port can be reached, or how to roll back. For such a question the evidence plan sets `live`, and the Console looks
+into Azure step by step (`console_rs/src/domains/chat/azure_investigation.rs`). It also does so when a stored state
+is more than 30 minutes old, a stored metric is more than two hours old, or a stored lookup failed.
+
+1. `POST /chat/next-reads` on the Operator service asks the model for the next reads. The model sees the question,
+   the records, and the results so far. It writes no answer in this step.
+2. Core checks each read again in fixed code (`azure_reads.rs` in `fdai-domain-core`) and carries it out with its own
+   reader identity: `POST /internal/azure/read`. Only observed subscriptions and resource groups can be read, only with
+   reading requests, and never the content of a secret.
+3. The results go back to step 1. The look ends when the question is settled, after six steps, or when no new step
+   may start after 75 seconds. The operator sees each step while it runs.
+4. One more call to the same route with `judge` weighs all results as a whole. It proposes no read and names the points
+   that the answer has to make: the verdict, each finding with a judgement, the likely cause, and what to do.
+5. The answer model gets the results as records, with these points, what failed, and what was left out. The same check
+   as for every other answer follows. When the model writes nothing for 60 seconds, it is asked once more.
+
+An order to change something whose target isn't in the stored inventory is answered from this look too. Without a look,
+the Console says that it didn't find the target.
+
+| Read | What it gives |
+|------|---------------|
+| `graph` | One query of Azure Resource Graph |
+| `get` | One read of Azure Resource Manager, such as revisions or quotas |
+| `metrics`, `activity`, `cost`, `logs` | Ranked measurements, who did what, sums of costs, grouped log lines |
+| `health`, `access`, `expiry`, `unused`, `networks`, `group` | Fixed looks where one free query gave wrong or partial answers |
+
+`metrics` can read every observed resource of one type and rank them all. `cost` can compare this month with the same
+days of last month. `activity` can give one line for each caller, and it names a stopped machine that networks need.
+
+`networks` also follows the default route of each network to the machine behind it, and says so when that machine is
+switched off. `group` gives what decides whether something new can be put into a resource group: its location, locks,
+policies, and resources.
+
+Azure runs only five log queries of one identity at a time, and a query over many workspaces starts slowly. So a log
+read asks groups of eight workspaces, at most four groups at a time, and the regular log collection uses at most three.
+A read that found the log service busy can be repeated in a later step.
+
+Sums, ranks, overlaps, and free address ranges are computed in code and not by the model. Free log queries are not
+possible. A failed read comes back with the part of the error that says what to correct, so the next step can correct
+it. One question of this kind takes about 15 to 120 seconds and 14,000 to 135,000 model tokens. All of them count
+toward `hourly_token_cap` in [`llm-guardrails-policy.json`](../../../config/llm-guardrails-policy.json).
+
+#### The number review
+
+A number can stand in the records and still be wrong in its sentence: the count of another kind, of another
+agent, or of a part that is told as the whole. The number review looks for that
+(`console_rs/src/domains/chat/number_review.rs`).
+
+1. After the answer was sent, the Console sends the answer and its records, line by line, to
+   `POST /chat/number-reading` on the Operator service. A second model call names the record line that each
+   number comes from, and what the sentence says otherwise than that line. It decides nothing.
+2. Fixed code in `number_claims.rs` looks up that line. It checks that the value stands there, that a sum or
+   a share gives the number, whose records they are, and whether the list is complete.
+3. When a number does not fit, one more call looks at the whole answer again. A doubt counts only when a
+   person who reads the answer would believe something that the records contradict.
+4. The Console keeps the result under `chat:number-review:<request id>`: how many numbers fit, which don't and
+   why, and how many were not read. A number that was not read counts as neither right nor wrong. The
+   conversation retention deletes these results too.
+
+The review only observes. No answer changes because of it. `FDAI_CHAT_NUMBER_REVIEW` turns it on with
+`observe`, and it is off by default, because every question then costs one or two more model calls. It does
+not wait for a busy model, so answers come first. Its calls may take longer, so their duration does not count
+when FDAI chooses the fastest model for answers.
+
+It leaves out dates and lengths of time, numbers written as words, answers from an attached document, and
+answers that don't come through the live stream, such as those for Teams.
 
 ### 4.4 Cost and rate limits
 
@@ -86,6 +171,8 @@ through the tier that the person selects.
 - At most 32 answers run at the same time in one Console process.
 - Each model call is stored in `llm_invocation` with its time, model, tier, and token counts. Usage is
   shown in the Console.
+- One Operator process may use 2 million tokens in an hour and 15 million in a day
+  (`config/llm-guardrails-policy.json`). Above that no model answers, and the Console shows its records.
 - Costs that come from a price table are estimates. They can differ from the invoice.
 
 ### 4.5 Routed turn deadline

@@ -146,15 +146,15 @@ pub(super) async fn forseti_evaluate_with_opa(
     let mut active_rules_count = 0usize;
     let mut enabled_rules: BTreeSet<String> = BTreeSet::new();
     for row in raw_rego_rules.iter() {
-        let mandatory = matches!(
+        // A severe rule runs from the start, and any rule stays as a person last switched it.
+        let severe = matches!(
             row.severity.to_ascii_lowercase().as_str(),
             "critical" | "high" | "sev1" | "sev2" | "p0" | "p1"
         );
-        let enabled = mandatory
-            || activation_overrides
-                .get(&row.id)
-                .copied()
-                .unwrap_or(row.origin == "active");
+        let enabled = activation_overrides
+            .get(&row.id)
+            .copied()
+            .unwrap_or(severe || row.origin == "active");
         if enabled {
             active_rules_count += 1;
             enabled_rules.insert(row.id.clone());
@@ -319,19 +319,20 @@ pub(super) async fn forseti_evaluate_with_opa(
     // `judged` is false for a finding that was open before the agents had a memory.
     let existing_sql = "SELECT id::text, rule_id, resource_ref, EXISTS (SELECT 1 FROM agent_state \
                           WHERE agent = 'Forseti' AND key IN ('open:' || ontology_finding.id, \
-                            'judge:' || ontology_finding.id || ':opened'))::text \
+                            'judge:' || ontology_finding.id || ':opened'))::text, \
+                          COALESCE(details->>'reason', '') \
                         FROM ontology_finding WHERE state = 'open' \
                           AND details->>'evaluator' IN ('fdai.pantheon.forseti.t0_opa', 'fdai.delivery.rule_evaluator')";
-    let mut existing_open: BTreeMap<(String, String), (String, bool)> = BTreeMap::new();
+    let mut existing_open: BTreeMap<(String, String), (String, bool, String)> = BTreeMap::new();
     let existing_rows = client
         .simple_query(existing_sql)
         .await
         .map_err(|_| String::from("open_findings_read_failed"))?;
     for row in existing_rows.rows {
-        let [Some(fid), Some(rid), Some(rref), Some(judged)] = row.as_slice() else {
+        let [Some(fid), Some(rid), Some(rref), Some(judged), Some(stored)] = row.as_slice() else {
             return Err(String::from("invalid_open_finding_row"));
         };
-        existing_open.insert((rid.clone(), rref.clone()), (fid.clone(), judged == "true"));
+        existing_open.insert((rid.clone(), rref.clone()), (fid.clone(), judged == "true", stored.clone()));
     }
 
     let mut current_pairs: BTreeSet<(String, String)> = BTreeSet::new();
@@ -361,21 +362,35 @@ pub(super) async fn forseti_evaluate_with_opa(
                 "observation": observation,
             })
         };
-        if let Some((finding_id, judged)) = existing_open.get(&pair) {
+        let details = json!({
+            "evaluator": PANTHEON_EVALUATOR_IDENTITY,
+            "policy_engine": "opa-rego",
+            "reason": reason,
+            "observation": observation,
+            "resource_name": proj.resource_name,
+            "resource_type": proj.resource_type,
+            "category": rule.category,
+            "execution_authority": false,
+        });
+        if let Some((finding_id, judged, stored_reason)) = existing_open.get(&pair) {
+            // The rule can fail for another reason than when the finding was opened, for example a
+            // tag that is spelled differently. The finding stays the same one and tells the current reason.
+            if stored_reason != reason {
+                let upd_sql = format!(
+                    "UPDATE ontology_finding SET details = COALESCE(details, '{{}}') || {}::jsonb \
+                     WHERE id = {}::uuid AND state = 'open'",
+                    pg_quote_literal(&details.to_string()),
+                    pg_quote_literal(finding_id),
+                );
+                client
+                    .simple_query(&upd_sql)
+                    .await
+                    .map_err(|_| String::from("finding_reason_update_failed"))?;
+            }
             if !judged {
                 finding_changes.push(opened(finding_id));
             }
         } else {
-            let details = json!({
-                "evaluator": PANTHEON_EVALUATOR_IDENTITY,
-                "policy_engine": "opa-rego",
-                "reason": reason,
-                "observation": observation,
-                "resource_name": proj.resource_name,
-                "resource_type": proj.resource_type,
-                "category": rule.category,
-                "execution_authority": false,
-            });
             let rref_lit = pg_quote_literal(&proj.resource_ref);
             let rule_lit = pg_quote_literal(&rule.rule_id);
             let open_pair_sql = format!(
@@ -421,7 +436,7 @@ pub(super) async fn forseti_evaluate_with_opa(
     // Evidence-governed resolution: ONLY resolve an open finding when this evaluation pass
     // EXPLICITLY observed and verified compliance (`deny == false`) for `(rule_id, resource_ref)`.
     // Never auto-resolve findings for abstained rules or resources outside the fetched slice.
-    for (pair, (fid, _)) in &existing_open {
+    for (pair, (fid, _, _)) in &existing_open {
         if let Some(fids) = filter_ids {
             if !fids.contains(&pair.1) {
                 continue;

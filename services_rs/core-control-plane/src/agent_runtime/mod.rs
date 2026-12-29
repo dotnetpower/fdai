@@ -69,11 +69,28 @@ impl SignalSink {
     }
 }
 
+/// A problem that the log and metric collector measured on one resource.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObservedAnomaly {
+    pub resource_id: String,
+    pub resource_type: String,
+    /// [`LOG_ERROR_BURST`] or [`METRIC_STRESS`].
+    pub symptom: &'static str,
+    /// What was measured, for the person who reads it.
+    pub detail: String,
+}
+
+/// Many of the log records of a resource are errors.
+pub const LOG_ERROR_BURST: &str = "log_error_burst";
+/// A platform metric is at a critical level. Unlike `metric_stress_critical` of an application, it
+/// can also be an error count or an availability, so it does not ask for more capacity.
+pub const METRIC_STRESS: &str = "metric_stress";
+
 /// Passes what the collectors found to Huginn. A signal waits until the database has stored it.
 pub fn relay_collectors(
     sink: SignalSink,
     mut inventory: broadcast::Receiver<InventoryStreamEvent>,
-    mut log_errors: broadcast::Receiver<Vec<String>>,
+    mut anomalies: broadcast::Receiver<Vec<ObservedAnomaly>>,
 ) {
     use broadcast::error::RecvError;
     let signal = |resource: &str, kind: &str, change: &str, collector: &str| IncomingSignal {
@@ -110,13 +127,16 @@ pub fn relay_collectors(
     });
     tokio::spawn(async move {
         loop {
-            let kind = "observability.log-error-burst";
-            let signals: Vec<IncomingSignal> = match log_errors.recv().await {
-                Ok(ids) => {
-                    ids.iter().map(|id| signal(id, kind, "anomaly", "azure_log_observer")).collect()
-                }
+            let signals: Vec<IncomingSignal> = match anomalies.recv().await {
+                Ok(found) => found
+                    .into_iter()
+                    .map(|anomaly| IncomingSignal {
+                        detail: Some(anomaly.detail),
+                        ..signal(&anomaly.resource_id, &anomaly.resource_type, anomaly.symptom, "azure_log_observer")
+                    })
+                    .collect(),
                 Err(RecvError::Lagged(_)) => {
-                    vec![signal("*", kind, "missed_changes", "azure_log_observer")]
+                    vec![signal("*", "observability.resync", "missed_changes", "azure_log_observer")]
                 }
                 Err(RecvError::Closed) => return,
             };
@@ -139,9 +159,15 @@ pub(crate) struct ChangeMark {
 }
 
 const WORKERS: usize = 4;
+/// Agents that do their scheduled work at the same time, so one long job does not hold up the others.
+const TICK_WORKERS: usize = 4;
 const IDLE_POLL: Duration = Duration::from_secs(2);
 /// An agent that has not run for this long counts as stopped.
 pub(crate) const STALE_AFTER_S: i64 = 120;
+/// How often an agent that is still busy with its scheduled work says so.
+const BEAT: Duration = Duration::from_secs(30);
+/// Work that takes longer than this many beats hangs, and its agent counts as stopped again.
+const MAX_BEATS: u32 = 20;
 
 #[derive(Clone)]
 pub struct AgentRuntime {
@@ -259,19 +285,47 @@ impl AgentRuntime {
                 }
             });
         }
-        let runtime = self.clone();
-        tokio::spawn(async move {
-            loop {
-                match runtime.tick_next().await {
-                    Ok(true) => runtime.wake.notify_waiters(),
-                    Ok(false) => tokio::time::sleep(IDLE_POLL).await,
-                    Err(error) => {
-                        eprintln!("[agents] scheduled work unavailable: {error}");
-                        tokio::time::sleep(IDLE_POLL * 2).await;
+        for _ in 0..TICK_WORKERS {
+            let runtime = self.clone();
+            tokio::spawn(async move {
+                loop {
+                    match runtime.tick_next().await {
+                        Ok(true) => runtime.wake.notify_waiters(),
+                        Ok(false) => tokio::time::sleep(IDLE_POLL).await,
+                        Err(error) => {
+                            eprintln!("[agents] scheduled work unavailable: {error}");
+                            tokio::time::sleep(IDLE_POLL * 2).await;
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    /// Waits for the scheduled work of an agent. Work that takes long keeps the agent seen and its turn
+    /// taken, until it counts as hanging.
+    async fn while_seen<T>(&self, agent: AgentName, beat: Duration, work: impl Future<Output = T>) -> T {
+        let mut work = std::pin::pin!(work);
+        for _ in 0..MAX_BEATS {
+            if let Ok(done) = tokio::time::timeout(beat, &mut work).await {
+                return done;
+            }
+            let seen = format!(
+                "UPDATE agent_runtime SET last_seen_at = clock_timestamp(), \
+                 next_tick_at = clock_timestamp() + interval '60 seconds' WHERE agent = '{agent}'"
+            );
+            // The work may already hold the row for its last statement, so do not wait for the row here.
+            let update = PgWireClient::query_once(&self.cfg, &seen);
+            tokio::select! {
+                done = &mut work => return done,
+                stored = update => {
+                    if let Err(error) = stored {
+                        eprintln!("[agents] {agent} is busy but could not say so: {error}");
                     }
                 }
             }
-        });
+        }
+        work.await
     }
 
     /// Stores an event that arrived from outside, before the caller confirms its receipt.
@@ -379,7 +433,7 @@ impl AgentRuntime {
                 "UPDATE agent_runtime SET next_tick_at = clock_timestamp() + interval '60 seconds' \
                  WHERE agent = (SELECT agent FROM agent_runtime \
                    WHERE next_tick_at <= clock_timestamp() \
-                   ORDER BY next_tick_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING agent",
+                   ORDER BY next_tick_at LIMIT 1 FOR UPDATE SKIP LOCKED) RETURNING agent, last_seen_at::text",
             )
             .await?
             .rows;
@@ -388,8 +442,9 @@ impl AgentRuntime {
             PgWireClient::checkin_pooled(&self.cfg, client).await;
             return Ok(false);
         };
+        let seen_before = Some(cell(&rows[0], 1)).filter(|at| !at.is_empty()).map(str::to_string);
         client.simple_query("BEGIN").await?;
-        let outcome = self.tick(&mut client, agent).await;
+        let outcome = self.while_seen(agent, BEAT, self.tick(&mut client, agent)).await;
         if outcome.is_ok() {
             PgWireClient::checkin_pooled(&self.cfg, client).await;
         } else {
@@ -398,11 +453,13 @@ impl AgentRuntime {
         if let Err(error) = outcome {
             eprintln!("[agents] scheduled work of {agent} failed: {error}");
             let error: String = error.chars().take(400).collect();
+            // Work that failed is no sign of life, even when it took long.
+            let seen = seen_before.map_or_else(|| String::from("NULL"), |at| format!("'{at}'::timestamptz"));
             PgWireClient::query_once(
                 &self.cfg,
                 &format!(
                     "UPDATE agent_runtime SET last_error = {}, last_error_at = clock_timestamp(), \
-                     next_tick_at = clock_timestamp() + interval '30 seconds' \
+                     last_seen_at = {seen}, next_tick_at = clock_timestamp() + interval '30 seconds' \
                      WHERE agent = '{agent}'",
                     fdai_http_runtime::pg_adapter::pg_quote_literal(&error)
                 ),

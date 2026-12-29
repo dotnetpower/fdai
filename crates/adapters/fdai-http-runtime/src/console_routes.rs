@@ -32,7 +32,6 @@ fn capabilities_for_role(role: OperatorRole) -> &'static [&'static str] {
             "incidents.read",
             "incidents.intervene",
             "hil.approve",
-            "runtime.settings.manage",
         ],
         OperatorRole::Owner => &[
             "console.read",
@@ -290,11 +289,6 @@ pub async fn build_console_get_projection(
             Some(json!({
                 "schema_version": "1.0.0",
                 "observed_at": now_iso,
-                "activation_policy": {
-                    "mandatory_severities": ["critical", "high"],
-                    "admin_toggle_allowed_for": ["medium", "low", "info"],
-                    "critical_high_cannot_be_disabled": true
-                },
                 "activations": merged,
                 "history": history
             }))
@@ -407,8 +401,7 @@ pub fn build_runtime_settings_json(
     identity: &VerifiedOperatorIdentity,
     durable_store: bool,
 ) -> Value {
-    let can_manage = identity.principal.roles.contains(&OperatorRole::Owner)
-        || identity.principal.roles.contains(&OperatorRole::Approver);
+    let can_manage = identity.principal.roles.contains(&OperatorRole::Owner);
     let autonomy_override = stored.overrides.get("autonomy_default").cloned();
     let autonomy_effective = autonomy_override
         .clone()

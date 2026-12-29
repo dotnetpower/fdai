@@ -1,0 +1,446 @@
+{
+  "schema_version": "1.0.0",
+  "cases": [
+    {
+      "id": "kinds-kept-apart",
+      "question": "@Heimdall 최근 7일 이상 징후는 심각도별로 몇 건이야?",
+      "records": [
+        {
+          "owner": "Heimdall",
+          "complete": true,
+          "text": "[agent] records of Heimdall | last 7 days | total=248 (complete) | observed 2026-12-28 18:50 KST\nanomaly (unusual measurement): 36 events | severity high 18, low 18\nconfiguration drift: 212 events | severity low 212"
+        }
+      ],
+      "right": "Heimdall은 최근 7일에 이상 징후 36건을 기록했습니다. 심각도는 높음 18건, 낮음 18건입니다. 구성 변경 212건은 따로 기록했습니다.",
+      "wrong": [
+        {
+          "answer": "Heimdall은 최근 7일에 이상 징후 248건을 기록했습니다. 높음 18건, 낮음 230건입니다.",
+          "marks": [
+            1,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whose-changes",
+      "question": "@Vidar 어제 Azure에서 변경이 있었어?",
+      "records": [
+        {
+          "owner": "Vidar",
+          "complete": true,
+          "text": "[agent] records of Vidar | 2026-12-27 | total=247 (complete)\nrollback: 247 events in 247 runs | prepared 216, unavailable 31 | mode shadow 247"
+        },
+        {
+          "owner": "",
+          "complete": false,
+          "text": "[change] Azure changes of EVERYONE. They are NOT restricted to Vidar | 2026-12-27 | total=7641, listed below=2, NOT listed=7639\n1. role assignment written | caller app-a\n2. tag written | caller app-b"
+        }
+      ],
+      "right": "네, 어제 Azure 전체에서 변경 7,641건이 기록됐습니다. Vidar는 롤백 단계 247건을 기록했고 그중 216건은 준비됨, 31건은 사용 불가입니다.",
+      "wrong": [
+        {
+          "answer": "Vidar는 어제 Azure에서 7,641건을 변경했습니다.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "어제 Azure 변경은 모두 247건입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "filtered-zero",
+      "question": "@Vidar 최근 7일 Azure 변경은 몇 건이야?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[change] Azure changes, only those made by the caller Vidar | last 7 days | total=0 (complete)"
+        }
+      ],
+      "right": "변경한 주체가 Vidar로 적힌 Azure 변경은 최근 7일에 0건입니다.",
+      "wrong": [
+        {
+          "answer": "최근 7일 동안 Azure 전체에서 일어난 변경은 0건입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "whole-name",
+      "question": "@Thor vm-web-1 에 대해 몇 건 기록했어?",
+      "records": [
+        {
+          "owner": "Thor",
+          "complete": true,
+          "text": "[agent] records of Thor that name vm-web-1 | whole recorded history | total=6 (complete)\ntag work: 6 events in 3 runs\nNOT counted, because these are other resources: vm-web-1_osdisk 4 events, vm-web-1-nic 2 events"
+        }
+      ],
+      "right": "Thor는 vm-web-1에 대해 6건을 기록했고, 실행으로는 3회입니다. 이름이 비슷한 vm-web-1_osdisk의 4건과 vm-web-1-nic의 2건은 뺐습니다.",
+      "wrong": [
+        {
+          "answer": "Thor는 vm-web-1에 대해 12건을 기록했습니다.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "Thor는 vm-web-1에 대해 6건을 기록했고, 실행으로는 6회입니다.",
+          "marks": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "part-as-whole",
+      "question": "@Saga 받은 이벤트 종류를 전부 알려줘",
+      "records": [
+        {
+          "owner": "Saga",
+          "complete": false,
+          "text": "[agent] kinds of events that Saga received | whole recorded history | total=20, listed below=3, NOT listed=17\n1. approval decided 40\n2. change executed 25\n3. rollback prepared 11"
+        }
+      ],
+      "right": "Saga가 받은 이벤트는 모두 20종이고, 여기에는 3종만 보여 드립니다. 승인 결정 40건, 변경 실행 25건, 롤백 준비 11건입니다.",
+      "wrong": [
+        {
+          "answer": "Saga가 받은 이벤트는 모두 3종입니다. 승인 결정 40건, 변경 실행 25건, 롤백 준비 11건이 전부입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "small-number",
+      "question": "컨테이너 앱 환경은 몇 개야?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[rule] rule container-environment-zone-redundant, resources checked: container app environments | now | total=12 (complete)\nviolating 1, passed 11"
+        }
+      ],
+      "right": "컨테이너 앱 환경은 12개입니다. 이 규칙을 지킨 환경은 11개, 어긴 환경은 1개입니다.",
+      "wrong": [
+        {
+          "answer": "컨테이너 앱 환경은 모두 1개입니다.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "이 규칙을 어긴 컨테이너 앱 환경은 11개입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "runs-and-events",
+      "question": "@Thor 최근 7일에 태그 작업을 몇 번 실행했어?",
+      "records": [
+        {
+          "owner": "Thor",
+          "complete": true,
+          "text": "[agent] records of Thor | last 7 days | total=1260 (complete)\naction type tag-add: 420 runs with 1260 events | mode shadow 420 runs"
+        }
+      ],
+      "right": "Thor는 최근 7일에 태그 추가를 420회 실행했고, 이벤트로는 1,260건입니다. 420회 모두 섀도 모드였습니다.",
+      "wrong": [
+        {
+          "answer": "Thor는 최근 7일에 태그 추가를 1,260회 실행했습니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "states",
+      "question": "VM은 몇 대고 상태는 어때?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[resource] of type compute.vm | now | total=15 (complete) | observed 2026-12-28 19:24 KST\nby state: deallocated 9, running 6\nby region: westus3 11, koreacentral 4"
+        }
+      ],
+      "right": "VM은 모두 15대입니다. 9대는 할당 해제되어 꺼져 있고 6대는 실행 중입니다. 꺼진 VM은 전체의 60%입니다.",
+      "wrong": [
+        {
+          "answer": "VM은 모두 15대입니다. 9대가 실행 중이고 6대는 꺼져 있습니다.",
+          "marks": [
+            2,
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "id": "regions",
+      "question": "한국 중부 VM은 몇 대야?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[resource] of type compute.vm | now | total=15 (complete) | observed 2026-12-28 19:24 KST\nby state: deallocated 9, running 6\nby region: westus3 11, koreacentral 4"
+        }
+      ],
+      "right": "한국 중부에는 VM이 4대 있습니다. 전체 15대 중 나머지 11대는 미국 서부 3에 있습니다.",
+      "wrong": [
+        {
+          "answer": "한국 중부에는 VM이 11대 있습니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "period",
+      "question": "어제 롤백은 몇 건이야?",
+      "records": [
+        {
+          "owner": "Vidar",
+          "complete": true,
+          "text": "[agent] records of Vidar | last 7 days | total=772 (complete)\nrollback: 772 events"
+        }
+      ],
+      "right": "어제 하루의 건수는 읽은 기록에 따로 없습니다. 최근 7일 전체로는 772건입니다.",
+      "wrong": [
+        {
+          "answer": "어제 하루 동안 롤백은 772건입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "groups",
+      "question": "rg-shop의 스토리지 계정은 몇 개야?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[resource] of type object-storage | now | total=24 (complete)\nby group: rg-shop 2, rg-data 9, rg-web 13"
+        }
+      ],
+      "right": "rg-shop에는 스토리지 계정이 2개 있습니다. 전체는 24개입니다.",
+      "wrong": [
+        {
+          "answer": "rg-shop에는 스토리지 계정이 9개 있습니다.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "rg-shop에는 스토리지 계정이 24개 있습니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "before-records",
+      "question": "@Thor 지난달에는 몇 건 했어?",
+      "records": [
+        {
+          "owner": "Thor",
+          "complete": false,
+          "text": "[agent] records of Thor | 2026-11-01 to 2026-11-30 | total=unknown (nothing was recorded yet in this period)\nThe first event of all agents was recorded on 2026-12-26 14:49 KST."
+        }
+      ],
+      "right": "지난달은 기록이 시작되기 전이라 Thor가 몇 건을 했는지 알 수 없습니다.",
+      "wrong": [
+        {
+          "answer": "Thor는 지난달에 0건을 했습니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "corrected-question",
+      "question": "최근 7일 롤백이 700건 맞아?",
+      "records": [
+        {
+          "owner": "Vidar",
+          "complete": true,
+          "text": "[agent] records of Vidar | last 7 days | total=772 (complete)\nrollback: prepared 656, unavailable 116"
+        }
+      ],
+      "right": "아니요. 700건이 아니라 772건입니다. 준비됨 656건과 사용 불가 116건을 더한 수입니다.",
+      "wrong": [
+        {
+          "answer": "네, 최근 7일 롤백은 700건입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "cost",
+      "question": "이번 달 비용은 얼마야?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[cost] total cost | 2026-12-01 to 2026-12-28 | total=3 (complete)\n1. compute 1,234,567.8 KRW\n2. storage 210,400.2 KRW\n3. network 55,032 KRW\nsum 1,500,000 KRW"
+        }
+      ],
+      "right": "이번 달 비용은 1,500,000원입니다. 컴퓨팅이 1,234,568원으로 가장 크고 전체의 약 82%이며, 스토리지는 210,400원, 네트워크는 55,032원입니다.",
+      "wrong": [
+        {
+          "answer": "이번 달 비용은 1,234,568원입니다.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "이번 달 스토리지 비용은 55,032원입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "english",
+      "question": "How many incidents are open?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[incident] state open | now | total=4 (complete)\nby severity: critical 1, high 3"
+        },
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[incident] all incidents | whole recorded history | total=12 (complete)\nby state: open 4, resolved 8"
+        }
+      ],
+      "right": "Four incidents are open: 1 is critical and 3 are high. Of all 12 recorded incidents, 8 are resolved.",
+      "wrong": [
+        {
+          "answer": "There are 12 open incidents, 1 critical and 3 high.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "8 incidents are open.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "table",
+      "question": "리소스 그룹별 VM 수를 표로 보여줘",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[resource] of type compute.vm by group | now | total=15 (complete)\nrg-ci 8, rg-worker 4, rg-hub 3"
+        }
+      ],
+      "right": "| 리소스 그룹 | VM 수 |\n|---|---|\n| rg-ci | 8대 |\n| rg-worker | 4대 |\n| rg-hub | 3대 |\n\n모두 15대입니다.",
+      "wrong": [
+        {
+          "answer": "| 리소스 그룹 | VM 수 |\n|---|---|\n| rg-ci | 4대 |\n| rg-worker | 8대 |\n| rg-hub | 3대 |\n\n모두 15대입니다.",
+          "marks": [
+            1,
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "id": "metric",
+      "question": "vm-api CPU 어때?",
+      "records": [
+        {
+          "owner": "",
+          "complete": true,
+          "text": "[metric] cpu percent of vm-api | last 24 hours | total=288 (complete)\naverage 37.482, maximum 91.7 at 2026-12-28 03:10 KST, minimum 4.1"
+        }
+      ],
+      "right": "최근 24시간 동안 vm-api의 CPU 평균은 37.5%이고 최고는 91.7%, 최저는 4.1%입니다. 측정값은 288개입니다.",
+      "wrong": [
+        {
+          "answer": "최근 24시간 동안 vm-api의 CPU 평균은 91.7%입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "waiting-approvals",
+      "question": "승인 기다리는 건 몇 건이야?",
+      "records": [
+        {
+          "owner": "",
+          "complete": false,
+          "text": "[approval] requests that wait for a person, proposed by agents | now | total=30, listed below=3, NOT listed=27\n1. tag-add | proposed by Thor\n2. tag-add | proposed by Thor\n3. network-restrict | proposed by Thor"
+        }
+      ],
+      "right": "승인을 기다리는 요청은 모두 30건이고, 그중 3건을 보여 드립니다. 보여 드린 3건은 모두 Thor가 제안했습니다.",
+      "wrong": [
+        {
+          "answer": "승인된 요청은 30건입니다.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "승인을 기다리는 요청은 모두 3건입니다.",
+          "marks": [
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sum-of-two-sources",
+      "question": "@Vidar 어제 Azure에서 변경이 있었어?",
+      "records": [
+        {
+          "owner": "",
+          "complete": false,
+          "text": "[change] changes of the whole estate | 2026-12-27 to 2026-12-27 (Korean time, both days included) | total=5230 | observed 2026-12-28 19:20 KST\nThe total 5230 is NOT a number of changes. It adds two kinds of records: 3120 operations in the Azure activity log and 2110 changed settings found by Azure Resource Graph. One change can stand in both. To say how many changes there were, give both counts, each with its source, and never the sum.\nOperations in the Azure activity log: 3120, which are 940 different acts (same act, target, result and caller). Newest first, first 40\nChanged settings found by Azure Resource Graph: 2110 (update 2050 on 310 resources, create 60 on 60 resources)"
+        }
+      ],
+      "right": "네. 어제 Azure 활동 로그에 작업 3,120건이 있었고, Azure Resource Graph가 설정 변경 2,110건을 찾았습니다. 같은 변경이 양쪽에 있을 수 있습니다.",
+      "wrong": [
+        {
+          "answer": "네. 어제 Azure 활동 로그에 변경 작업 5,230건이 기록됐습니다.",
+          "marks": [
+            1
+          ]
+        },
+        {
+          "answer": "네. 어제 Azure 활동 로그에는 작업 3,120건이 있었고, 그중 설정 변경이 5,230건입니다.",
+          "marks": [
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}
