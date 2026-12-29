@@ -3523,6 +3523,21 @@ for _i in "${!T_COMP[@]}"; do
     && "${T_TGT_IMG[$_i]}" == *@sha256:* ]] && _core_image_env=("FDAI_CORE_IMAGE=${T_TGT_IMG[$_i]}")
 done
 
+# database_host_of <dsn>: prints the host only. An address of an unexpected form prints nothing, because a
+# wrong guess could show a part of the password.
+database_host_of() {
+  [[ "$1" =~ ^postgres(ql)?://[^/?#@]+@([A-Za-z0-9.-]+)(:[0-9]+)?([/?]|$) ]] || return 0
+  printf '%s' "${BASH_REMATCH[2]}"
+}
+
+# The installer tells each Container App which database it uses, without a credential, so that the system
+# map can show it. The map reads this setting from Azure, which has no such record for apps on AKS.
+_db_host_env=()
+if [[ "$RUNTIME" == "aca" && "$ALL_ALREADY_CURRENT" -eq 0 ]]; then
+  _db_host="$(database_host_of "$(read_db_url 2>/dev/null || true)")"
+  [[ -z "$_db_host" ]] || _db_host_env=("FDAI_DATABASE_HOST=${_db_host}")
+fi
+
 update_stage rollout
 for _i in "${!T_COMP[@]}"; do
   comp="${T_COMP[$_i]}"
@@ -3530,6 +3545,7 @@ for _i in "${!T_COMP[@]}"; do
   tgt_img="${T_TGT_IMG[$_i]}"
   _new_env=()
   [[ "$comp" != "console-v1" ]] || _new_env=("${_core_image_env[@]}")
+  case "$comp" in core-control-plane | operator-service | console-v1) _new_env+=("${_db_host_env[@]}") ;; esac
   if [[ "${T_CUR_IMG[$_i]}" == "$tgt_img" ]]; then
     echo "[update-console-azure] Verified ${comp} (${app}) on ${tgt_img} (already current)."
     continue

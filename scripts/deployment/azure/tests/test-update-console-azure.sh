@@ -92,6 +92,14 @@ grep -q "containerapp update -g rg-fdai-mock -n ca-custom-web --image custacr123
 grep "FDAI_CORE_IMAGE=" "$MOCK_LOG" > "$STATE_DIR/core_image_calls"
 [[ "$(wc -l < "$STATE_DIR/core_image_calls")" -eq 1 ]]
 grep -q -- "-n ca-custom-web .*--set-env-vars FDAI_CORE_IMAGE=custacr123.azurecr.io/fdai-core-control-plane@${DG_CORE}" "$STATE_DIR/core_image_calls"
+# Every app learns the database address, and no credential comes with it.
+[[ "$(grep -cE "containerapp update .*FDAI_DATABASE_HOST=pg( |$)" "$MOCK_LOG")" -eq 3 ]]
+! grep -E "containerapp update" "$MOCK_LOG" | grep -q "user:pass"
+eval "$(sed -n '/^database_host_of() {/,/^}/p' "$SCRIPTS_DIR/update-console-azure.sh")"
+[[ "$(database_host_of 'postgresql://u:p%40w@db.postgres.database.azure.com:5432/fdai?sslmode=require')" == "db.postgres.database.azure.com" ]]
+for odd in 'postgresql://u:p@w@db:5432/fdai' 'postgresql://u:p/w@db/fdai' 'host=db password=secret' ''; do
+  [[ -z "$(database_host_of "$odd")" ]] || { echo "FAIL: an unclear database address was used" >&2; exit 1; }
+done
 
 # --- Test 6: Single-component --only console-v1 update ---
 echo "[test] 6. Single-component --only console-v1 updates only console app"
