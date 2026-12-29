@@ -428,6 +428,16 @@ impl DbHandle {
         }
     }
 
+    /// Runs one statement that saves entries with their change records. The answer is how many changed.
+    pub(crate) async fn save_counted(&self, sql: &str) -> Result<i64, String> {
+        let cfg = self.kv_write_config(false)?;
+        let _permit = self.sem.acquire().await.map_err(|_| String::from("db_semaphore_closed"))?;
+        let saved = tokio::time::timeout(QUERY_TIMEOUT, PgWireClient::query_once(cfg, sql))
+            .await
+            .map_err(|_| String::from("pg_mutation_timeout"))??;
+        saved.rows.last().and_then(|row| cell_i64(row, 0)).ok_or_else(|| String::from("not_saved"))
+    }
+
     /// Runs one statement that changes a change request or a calendar entry together with the record
     /// of who did it. `true` when it changed something.
     pub(crate) async fn save_change_record(&self, sql: &str) -> Result<bool, String> {

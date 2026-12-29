@@ -23,6 +23,7 @@ mod operator_state_sql;
 pub use operator_state_sql::{approval_queue_state_sql, APPROVAL_QUEUE_STATE_KEY};
 pub mod outbound_paths;
 pub mod release_key_serial;
+pub mod normal_work;
 pub mod rule_switch;
 pub mod runtime_settings_store;
 pub mod service_bootstrap;

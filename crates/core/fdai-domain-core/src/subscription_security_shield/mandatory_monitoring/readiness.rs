@@ -170,7 +170,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
         });
     }
 
-    if policy.cicd_principals.is_empty() {
+    if policy.cicd_principals.is_empty() && !policy.normal_work_reviewed {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_cicd_principals_allowlist"),
             severity: ReadinessAdvisorySeverity::Warning,
@@ -193,7 +193,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
         });
     }
 
-    if policy.allowed_key_callers.is_empty() {
+    if policy.allowed_key_callers.is_empty() && !policy.normal_work_reviewed {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_allowed_key_callers"),
             severity: ReadinessAdvisorySeverity::Warning,
@@ -215,7 +215,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
         });
     }
 
-    if policy.allowed_observer_principals.is_empty() {
+    if policy.allowed_observer_principals.is_empty() && !policy.normal_work_reviewed {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_allowed_observer_principals"),
             severity: ReadinessAdvisorySeverity::Info,
@@ -230,7 +230,7 @@ pub fn collect_policy_advisories(policy: &MandatoryMonitoringPolicy) -> Vec<Poli
         });
     }
 
-    if policy.allowed_rbac_callers.is_empty() {
+    if policy.allowed_rbac_callers.is_empty() && !policy.normal_work_reviewed {
         advisories.push(PolicyReadinessAdvisory {
             code: s("empty_allowed_rbac_callers"),
             severity: ReadinessAdvisorySeverity::Warning,

@@ -476,6 +476,9 @@
           const told = new Set(blocked.flatMap(([, ids]) => ids));
           const list = (ids) => ids.map((id) => ({ name: names.get(id), href: link(id) }));
           const rest = [...names.keys()].filter((id) => !told.has(id));
+          const entra = blocked.some(([cause]) => /_(auditlogs|signinlogs|aad)/.test(cause.code));
+          const turnOn = blocked.some(([cause]) => /silence/.test(cause.code))
+            ? [{ label: ovTx("필요한 기록 켜기", "Turn on the logs"), href: link(entra ? "setup:entra" : "setup:resources") }] : [];
           return window.FdaiParts.drawer.open({
             title: work.title,
             badge: { text: work.badge, tone: "sre" },
@@ -485,7 +488,7 @@
               ...blocked.map(([cause, ids]) => ({ title: ovTx(cause.title_ko, cause.title_en), count: ovTx(`${ids.length}가지`, String(ids.length)), text: why(cause), list: list(ids) })),
               ...(rest.length ? [{ title: ovTx("이유를 확인할 관제", "Checks without a known reason"), count: ovTx(`${rest.length}가지`, String(rest.length)), list: list(rest) }] : []),
             ],
-            next: { steps: [], links: [all] },
+            next: { steps: [], links: [...turnOn, all] },
             context,
           }, trigger);
         }

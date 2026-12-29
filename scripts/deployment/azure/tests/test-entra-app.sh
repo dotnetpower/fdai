@@ -30,6 +30,7 @@ chmod +x "$T/bin/"*
 OUT="$T/bodies" PATH="$T/bin:$PATH" bash -euo pipefail -c "$(jq -r .grant_cli <<<"$handoff")"
 [[ "$(wc -l < "$T/bodies")" == 3 ]] || fail "expected two app changes and one role assignment"
 jq -se '.[0].web.redirectUris == ["https://new/.auth/login/aad/callback","https://old"]
+  and .[0].spa.redirectUris == ["https://new/setup/logs"]
   and (.[0].api.oauth2PermissionScopes | map(.id)) == ["other","scope-old"]
   and (.[0].appRoles | map(.id)) == ["custom","owner-old","approver-new","contributor-new","reader-new"]
   and .[0].api.requestedAccessTokenVersion == 2

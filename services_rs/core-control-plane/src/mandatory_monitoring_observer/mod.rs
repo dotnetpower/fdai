@@ -969,7 +969,7 @@ impl MandatoryMonitoringObserverState {
             .learned
             .read()
             .await
-            .merge_into_policy(&self.config.policy, now_ms);
+            .merge_into_policy(&crate::normal_work::added_to(&self.config.policy), now_ms);
         let mut report = evaluate_mandatory_monitoring(&input, &effective_policy);
         if has_prior_arm {
             filter_report_to_current_arm_batch(&mut report, &current_arm_keys);
@@ -1048,7 +1048,7 @@ impl MandatoryMonitoringObserverState {
         };
 
         // Same policy as the polling lanes, so an address the baseline already knows is not "new" here.
-        let policy = self.learned.read().await.merge_into_policy(&self.config.policy, now_ms);
+        let policy = self.learned.read().await.merge_into_policy(&crate::normal_work::added_to(&self.config.policy), now_ms);
         let arg_cache = self.previous_arg_by_sub.read().await;
         let (result, parsed_ev) = evaluate_azure_alert_webhook_with_history(
             payload,
@@ -1117,7 +1117,7 @@ impl MandatoryMonitoringObserverState {
             activity_log_direct: self.current_direct_read().await.map(|r| r.status),
             alert_intake: self.alert_intake_status().await,
         };
-        evaluate_mandatory_monitoring_readiness(&self.config.policy, &ctx)
+        evaluate_mandatory_monitoring_readiness(&crate::normal_work::added_to(&self.config.policy), &ctx)
     }
 }
 

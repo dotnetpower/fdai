@@ -46,6 +46,7 @@ pub mod realtime_event_ingress;
 pub mod pantheon_deliberation;
 pub mod pg_direct_access_guard;
 pub mod realtime_admin_alert_bridge;
+mod normal_work;
 mod rule_switches;
 pub mod scheduled_jobs;
 pub mod startup_readiness;

@@ -446,7 +446,9 @@ Service `sitecontainers` API를 사용해 단일 Linux B1 App Service에 3개 di
 4. Microsoft Entra ID로 App Service 인증(`authsettingsV2`)을 활성화하고
    `login.tokenStore.enabled: true`를 설정한 뒤(App Service는 자체 로컬 파일시스템 TokenStore를
    사용하므로 공용 Storage Account가 필요하지 않음), Entra ID 앱 등록에
-   `https://<your-hostname>/.auth/login/aad/callback` 리디렉션 URI를 추가합니다.
+   `https://<your-hostname>/.auth/login/aad/callback` 리디렉션 URI를 추가합니다. Console에서 로그를
+   켜려면 `https://<your-hostname>/setup/logs`도 단일 페이지 애플리케이션 리디렉션 URI로
+   등록합니다. 배포 스크립트는 둘 다 등록합니다.
 
 ## 아키텍처 및 운영 검증에서 얻은 핵심 사항
 
@@ -720,6 +722,21 @@ Azure에서는 호스팅 서비스가 FDAI를 자동으로 시작합니다. [필
 - **직접 끈 설정:** `FDAI_MANDATORY_MONITORING_ENABLED=false`인 설치는 업데이트해도 꺼진 상태를 유지합니다.
   `--enable-mandatory-monitoring`을 지정해야만 다시 켜지며, 이미지가 이미 최신이어도 적용됩니다. 새
   설정으로 Core가 준비되지 않으면 이전 설정으로 되돌립니다.
+
+### 관제에 필요한 로그 켜기
+
+Console에서 **운영 규칙 > 필수 관제**를 엽니다. **먼저 설정할 것**에 빠진 설정이 나옵니다. 적용하기
+전에 바뀌는 내용을 그대로 보여 주고, **되돌리기**는 FDAI가 만든 설정만 지웁니다.
+
+| 설정 | 필요한 역할 | 비용 |
+|---|---|---|
+| 로그인 및 관리자 기록 | Microsoft Entra ID의 보안 관리자, 작업 영역의 Log Analytics 기여자 | Log Analytics 저장 요금. 로그인 기록은 Entra ID P1, 위험 기록은 P2 필요 |
+| 앱, Key Vault, AI 서비스 기록 | 구독의 모니터링 기여자, 작업 영역의 Log Analytics 기여자 | Log Analytics 저장 요금 |
+| 정상 작업 | Console 소유자 | 없음 |
+
+관리자는 별도 창에서 Microsoft에 로그인합니다. 로그인 정보는 그 창에만 있고, FDAI는 누가 무엇을
+바꿨는지만 기록합니다. 이 버전보다 먼저 만든 설치에는 그 창의 리디렉션 URI가 없습니다. 위 설명대로
+추가하거나 창에 나오는 명령을 사용합니다.
 
 중지된 AKS 클러스터를 시작하려면 다음 명령을 실행하세요.
 

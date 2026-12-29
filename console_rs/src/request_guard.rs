@@ -66,7 +66,11 @@ fn inline_script_hashes(html: &str) -> BTreeSet<String> {
     hashes
 }
 
-fn page_policy(html: &str) -> String {
+/// Only this page talks to Microsoft from the browser, with the sign-in of the person who uses it.
+const LOG_SETUP_PAGE: &str = "/setup/logs";
+const LOG_SETUP_HOSTS: &str = " https://login.microsoftonline.com https://management.azure.com";
+
+fn page_policy(html: &str, connect: &str) -> String {
     let hashes: String = inline_script_hashes(html)
         .into_iter()
         .map(|h| format!(" {h}"))
@@ -74,7 +78,7 @@ fn page_policy(html: &str) -> String {
     format!(
         // fdai-ignore: fdai-ql/client-csp-unsafe-directive reason=only styles may be inline, inline scripts need a hash
         "default-src 'self'; script-src 'self'{hashes}; style-src 'self' 'unsafe-inline'; \
-         img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'; \
+         img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'{connect}; \
          object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"
     )
 }
@@ -84,6 +88,7 @@ fn page_policy(html: &str) -> String {
 /// Only the console's own files and the exact inline scripts it rendered may run, so injected
 /// markup cannot execute. Must run outside every layer that rewrites HTML and inside compression.
 pub async fn apply_page_script_policy(req: Request<Body>, next: Next) -> Response {
+    let connect = if req.uri().path() == LOG_SETUP_PAGE { LOG_SETUP_HOSTS } else { "" };
     let resp = next.run(req).await;
     let is_html = resp
         .headers()
@@ -108,7 +113,7 @@ pub async fn apply_page_script_policy(req: Request<Body>, next: Next) -> Respons
     let policy = match cached {
         Some(policy) => policy,
         None => {
-            let text = page_policy(&String::from_utf8_lossy(&bytes));
+            let text = page_policy(&String::from_utf8_lossy(&bytes), connect);
             let policy = HeaderValue::from_str(&text)
                 .unwrap_or_else(|_| HeaderValue::from_static("default-src 'self'"));
             if let Ok(mut c) = cache.write() {
@@ -137,7 +142,7 @@ mod tests {
         let expected = STANDARD.encode(digest(&SHA256, b"a\nb"));
         assert!(hashes.contains(&format!("'sha256-{expected}'")));
 
-        let policy = page_policy(html);
+        let policy = page_policy(html, "");
         let script_src = policy.split(';').find(|d| d.contains("script-src")).unwrap_or("");
         assert!(!script_src.contains("unsafe-inline") && !script_src.contains("unsafe-eval"));
     }

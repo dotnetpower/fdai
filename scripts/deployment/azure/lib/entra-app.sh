@@ -16,6 +16,8 @@ ENTRA_APP_PATCH_JQ='
       redirectUris: ((($app.web.redirectUris // []) + $add) | unique),
       implicitGrantSettings: (($app.web.implicitGrantSettings // {}) + {enableIdTokenIssuance: true})
     },
+    spa: {redirectUris: ((($app.spa.redirectUris // [])
+      + [$add[] | select(contains("/.auth/")) | split("/.auth/")[0] + "/setup/logs"]) | unique)},
     api: {
       requestedAccessTokenVersion: 2,
       oauth2PermissionScopes: ([$app.api.oauth2PermissionScopes[]? | select(.value != "access" and .id != $scope)] + [{

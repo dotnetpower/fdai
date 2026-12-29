@@ -68,6 +68,8 @@ use part2_governance_rule_detail::{
     ontology_instances_payload_has_data, ontology_lineage_payload_has_data,
     ontology_states_payload_has_data, sync_exemption_to_core_gateway, validate_workflows_query,
 };
+pub(crate) mod normal_work_routes;
+use normal_work_routes::{api_governance_normal_work, api_governance_normal_work_save};
 mod rule_switch_routes;
 use rule_switch_routes::{
     api_governance_reference_rules, api_governance_rule_activation_toggle,

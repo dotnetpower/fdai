@@ -359,6 +359,8 @@ pub struct MandatoryMonitoringPolicy {
     /// Entra directory roles reviewed by `ex-13`. Empty falls back to
     /// [`DEFAULT_PRIVILEGED_DIRECTORY_ROLES`].
     pub privileged_directory_roles: Vec<String>,
+    /// A person went through the lists of normal work, so an empty one means that nobody does it.
+    pub normal_work_reviewed: bool,
 }
 
 /// Lowercased non-blank entries of `configured`, or `defaults` when nothing usable is configured.
@@ -490,6 +492,7 @@ impl Default for MandatoryMonitoringPolicy {
             privileged_directory_roles: DEFAULT_PRIVILEGED_DIRECTORY_ROLES
                 .map(String::from)
                 .to_vec(),
+            normal_work_reviewed: false,
         }
     }
 }
