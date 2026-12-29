@@ -15,9 +15,9 @@ function useAzureIcons(): Icons {
     let active = true;
     void import("../../../assets/fdai_lifecycle_hub/setup_ui/network-diagram.js")
       .then(() => {
-        const source = (globalThis as { __fdaiNetworkDiagram?: { icons: Record<string, string> } }).__fdaiNetworkDiagram?.icons ?? {};
+        const drawing = (globalThis as { __fdaiNetworkDiagram?: { icons: Record<string, string>; ownIcons: Record<string, string> } }).__fdaiNetworkDiagram;
         loadedIcons = Object.fromEntries(
-          Object.entries(source).map(([name, svg]) => [name, `data:image/svg+xml,${encodeURIComponent(svg)}`]),
+          Object.entries({ ...drawing?.icons, ...drawing?.ownIcons }).map(([name, svg]) => [name, `data:image/svg+xml,${encodeURIComponent(svg)}`]),
         );
         if (active) setIcons(loadedIcons);
       })
@@ -181,7 +181,7 @@ export function AzureUpdateDiagram({ model, resources, runtime, locale, onRetry 
         {outbound && (
           <>
             <Edge label={tr(locale, "Outbound", "나가는 통신")} />
-            <Outside icon={icons.firewall} title={tr(locale, "Firewall", "방화벽")} detail={outbound} />
+            <Outside icon={icons["any-firewall"]} title={tr(locale, "Firewall", "방화벽")} detail={outbound} />
           </>
         )}
       </div>

@@ -35,6 +35,11 @@
     "virtual-machine": "<svg id=\"fd454f1c-5506-44b8-874e-8814b8b2f70b\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><linearGradient id=\"f34d9569-2bd0-4002-8f16-3d01d8106cb5\" x1=\"8.88\" y1=\"12.21\" x2=\"8.88\" y2=\"0.21\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#0078d4\" /><stop offset=\"0.82\" stop-color=\"#5ea0ef\" /></linearGradient><linearGradient id=\"bdb45a0b-eb58-4970-a60a-fb2ce314f866\" x1=\"8.88\" y1=\"16.84\" x2=\"8.88\" y2=\"12.21\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0.15\" stop-color=\"#ccc\" /><stop offset=\"1\" stop-color=\"#707070\" /></linearGradient></defs><title>Icon-compute-21</title><rect x=\"-0.12\" y=\"0.21\" width=\"18\" height=\"12\" rx=\"0.6\" fill=\"url(#f34d9569-2bd0-4002-8f16-3d01d8106cb5)\" /><polygon points=\"11.88 4.46 11.88 7.95 8.88 9.71 8.88 6.21 11.88 4.46\" fill=\"#50e6ff\" /><polygon points=\"11.88 4.46 8.88 6.22 5.88 4.46 8.88 2.71 11.88 4.46\" fill=\"#c3f1ff\" /><polygon points=\"8.88 6.22 8.88 9.71 5.88 7.95 5.88 4.46 8.88 6.22\" fill=\"#9cebff\" /><polygon points=\"5.88 7.95 8.88 6.21 8.88 9.71 5.88 7.95\" fill=\"#c3f1ff\" /><polygon points=\"11.88 7.95 8.88 6.21 8.88 9.71 11.88 7.95\" fill=\"#9cebff\" /><path d=\"M12.49,15.84c-1.78-.28-1.85-1.56-1.85-3.63H7.11c0,2.07-.06,3.35-1.84,3.63a1,1,0,0,0-.89,1h9A1,1,0,0,0,12.49,15.84Z\" fill=\"url(#bdb45a0b-eb58-4970-a60a-fb2ce314f866)\" /></svg>",
     "resource-graph": "<svg id=\"a5043521-e54b-4e71-96d7-f0f67d7a7413\" xmlns=\"http://www.w3.org/2000/svg\" width=\"18\" height=\"18\" viewBox=\"0 0 18 18\"><defs><linearGradient id=\"aaf70b12-8383-43d3-8674-d08878f903d1\" x1=\"2.63\" y1=\"5.99\" x2=\"2.63\" y2=\"1.75\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#773adc\" /><stop offset=\"1\" stop-color=\"#b77af4\" /></linearGradient><linearGradient id=\"ac810344-4e2d-4dad-99ba-9567b44e7523\" x1=\"14.76\" y1=\"6.31\" x2=\"14.76\" y2=\"0.85\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#773adc\" /><stop offset=\"1\" stop-color=\"#b77af4\" /></linearGradient><linearGradient id=\"b4b36432-ae36-466e-9abd-a30eb14585d3\" x1=\"11.92\" y1=\"17.27\" x2=\"11.92\" y2=\"7.71\" gradientUnits=\"userSpaceOnUse\"><stop offset=\"0\" stop-color=\"#773adc\" /><stop offset=\"1\" stop-color=\"#b77af4\" /></linearGradient></defs><path d=\"M11.56,14.24,1.79,4.35A.77.77,0,0,1,2.34,3H14.76V4.58H4.19l8.47,8.58Z\" fill=\"#b796f9\" /><ellipse cx=\"2.63\" cy=\"3.87\" rx=\"2.13\" ry=\"2.12\" fill=\"url(#aaf70b12-8383-43d3-8674-d08878f903d1)\" /><ellipse cx=\"14.76\" cy=\"3.58\" rx=\"2.74\" ry=\"2.73\" fill=\"url(#ac810344-4e2d-4dad-99ba-9567b44e7523)\" /><ellipse cx=\"11.92\" cy=\"13.69\" rx=\"3.47\" ry=\"3.46\" fill=\"url(#b4b36432-ae36-466e-9abd-a30eb14585d3)\" /></svg>",
   });
+  // Drawings of FDAI for things without an official icon. A firewall of an unknown product gets this one,
+  // because only a firewall that Azure itself reports as Azure Firewall may carry that icon.
+  const OWN_ICONS = Object.freeze({
+    "any-firewall": '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect x="1" y="1" width="22" height="22" rx="5" fill="#5b6b86"/><g fill="none" stroke="#fff" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 6h14v12H5zM5 10h14M5 14h14M12 6v4M8.500 10v4M15.500 10v4M12 14v4"/></g></svg>',
+  });
   // Neutral line symbols for things that are not an Azure service in the icon set.
   const SYMBOLS = {
     box: '<path d="M12 3 20 7.5v9L12 21 4 16.5v-9zM4 7.5l8 4.5 8-4.5M12 12v9"/>',
@@ -61,7 +66,8 @@
     return `<text x="${x}" y="${y}" font-size="${size}" font-weight="${weight}" fill="${fill}" text-anchor="${anchor}">${tip}${esc(shown)}</text>`;
   }
   function icon(name, x, y, size) {
-    if (ICONS[name]) return `<image x="${x}" y="${y}" width="${size}" height="${size}" href="data:image/svg+xml,${encodeURIComponent(ICONS[name])}"/>`;
+    const drawing = ICONS[name] || OWN_ICONS[name];
+    if (drawing) return `<image x="${x}" y="${y}" width="${size}" height="${size}" href="data:image/svg+xml,${encodeURIComponent(drawing)}"/>`;
     return `<svg x="${x}" y="${y}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="#475569" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${SYMBOLS[name] || SYMBOLS.globe}</svg>`;
   }
   function frame(x, y, w, h, { title, sub, iconName, stroke = LINE, dash = "", fill = "none" }) {
@@ -356,26 +362,26 @@
     let internetX = farX, exit;
     if (udr) {
       const hubW = 232, hubNodeX = farX + 14, hubNodeW = hubW - 28;
-      const firewall = nextHop?.kind === "firewall";
+      const firewall = nextHop?.kind === "firewall", balancer = Boolean(nextHop) && !firewall;
       const vnetId = String(egress.hub_vnet_id || "").split("/");
       add(frame(farX, topY, hubW, rgBottom - topY, {
         title: hubName ? `${t("허브", "Hub")} ${hubName}` : t("허브 VNet (선택 필요)", "Hub VNet (not selected yet)"),
         sub: vnetId[2] ? `${t("구독", "Subscription")} ${vnetId[2].slice(0, 8)}…` : "", iconName: "virtual-network", stroke: MUTED, dash: "6 4", fill: "#fafafa",
       }));
       add(node(hubNodeX, laneTop, hubNodeW, laneH, {
-        title: firewall ? "Azure Firewall" : nextHop ? t("내부 Load Balancer", "Internal load balancer") : t("다음 홉", "Next hop"),
+        title: firewall ? "Azure Firewall" : balancer ? t("내부 Load Balancer", "Internal load balancer") : t("방화벽", "Firewall"),
         lines: [egress.next_hop_ip || t("선택 필요", "Not selected yet"), nextHop?.name],
-        iconName: firewall ? "firewall" : nextHop ? "load-balancer" : "shield",
+        iconName: firewall ? "firewall" : balancer ? "load-balancer" : "any-firewall",
       }));
       add(arrow([[boxX + boxW, laneY], [hubNodeX - 3, laneY]]));
       add(label(svcX + svcW / 2, laneY - 8, t("VNet 피어링 · 공인 IP 없음", "VNet peering, no public IP"), { size: 10.5, fill: MUTED, anchor: "middle" }));
       internetX = farX + hubW + 48;
-      if (firewall) {
+      if (!balancer) {
         exit = [hubNodeX + hubNodeW, laneY];
       } else {
         const fwY = laneTop - 118;
         add(arrow([[hubNodeX + hubNodeW / 2, laneTop], [hubNodeX + hubNodeW / 2, fwY + laneH + 3]]));
-        add(node(hubNodeX, fwY, hubNodeW, laneH, { title: t("방화벽 · NVA", "Firewall or NVA"), lines: [t("허브 관리자가 운영", "Run by the hub team")], iconName: "shield", optional: true }));
+        add(node(hubNodeX, fwY, hubNodeW, laneH, { title: t("방화벽", "Firewall"), lines: [t("허브 관리자가 운영", "Run by the hub team")], iconName: "any-firewall", optional: true }));
         exit = [hubNodeX + hubNodeW, fwY + laneH / 2];
       }
     } else {
@@ -429,5 +435,5 @@
       `<defs>${marker("private", LINE)}${marker("internet", INTERNET)}${marker("grant", GRANT)}</defs><rect y="${originY}" width="${width}" height="${height}" fill="#ffffff"/>${out.join("")}</svg>`;
   }
 
-  globalThis.__fdaiNetworkDiagram = Object.freeze({ networkDiagramSvg, icons: ICONS });
+  globalThis.__fdaiNetworkDiagram = Object.freeze({ networkDiagramSvg, icons: ICONS, ownIcons: OWN_ICONS });
 })();

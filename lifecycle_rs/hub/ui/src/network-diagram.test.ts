@@ -10,10 +10,11 @@ const ICON_DIR = resolve(REPO_ROOT, "tools/architecture-diagrams/assets");
 interface Diagram {
   networkDiagramSvg(wl: unknown, options?: Record<string, unknown>): string;
   icons: Record<string, string>;
+  ownIcons: Record<string, string>;
 }
 const sandbox: Record<string, unknown> = {};
 runInContext(SOURCE, createContext(sandbox));
-const { networkDiagramSvg, icons } = sandbox.__fdaiNetworkDiagram as Diagram;
+const { networkDiagramSvg, icons, ownIcons } = sandbox.__fdaiNetworkDiagram as Diagram;
 
 const HUB = "/subscriptions/00000000-0000-0000-0000-000000000009/resourceGroups/rg-hub/providers/Microsoft.Network/virtualNetworks/vnet-hub";
 const plan = (over: Record<string, unknown> = {}) => ({
@@ -61,6 +62,20 @@ describe("Network architecture diagram", () => {
     expect(svg).toContain("Hub vnet-hub");
     // Hosts that only the deployment computer needs are not part of the running system.
     expect(svg).not.toContain("deploy-only.example.com");
+  });
+
+  it("names Azure Firewall only when Azure reports one, and any other firewall by its kind", () => {
+    const has = (svg: string, icon: string) => svg.includes(encodeURIComponent(icon));
+    const azure = networkDiagramSvg(plan(), { nextHop: { kind: "firewall", name: "afw" } });
+    expect(has(azure, icons.firewall!)).toBe(true);
+    expect(has(azure, ownIcons["any-firewall"]!)).toBe(false);
+    for (const nextHop of [{ kind: "load_balancer", name: "lb" }, undefined]) {
+      const other = networkDiagramSvg(plan(), { nextHop });
+      expect(other).toContain(">Firewall<");
+      expect(other).not.toContain("Azure Firewall");
+      expect(has(other, ownIcons["any-firewall"]!)).toBe(true);
+      expect(has(other, icons.firewall!)).toBe(false);
+    }
   });
 
   it("shows a public IP only where the plan creates one", () => {
