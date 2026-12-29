@@ -7,6 +7,8 @@
     const HIL_PAGE_SIZE = 12;
     /** Questions that wait behind this list: { total, real }, or null when nobody could count them. */
     let hilWaiting = null;
+    /** What the server says about the signed-in person: { can_decide, role, sign_in }, or null when not known. */
+    let hilDecider = null;
     // Why the queue has no measured rows yet. An unread queue must never look like an empty one.
     // Empty while the first answer is on its way.
     let hilUnreadReason = "";
@@ -250,46 +252,47 @@
       }
     }
 
-    /** The decision: a reason, then approve or reject. Nothing is sent before a second confirmation. */
+    /** Why this person cannot decide and what to do about it, or null when nothing speaks against it. */
+    function hilNoRole() {
+      if (hilDecider?.can_decide !== false) return null;
+      const role = { Contributor: ["엔지니어", "Contributor"], Reader: ["조회자", "Reader"] }[hilDecider.role];
+      const link = window.fdaiIsPanelDisabled?.("settings-iam") ? null : domEl("a", { text: opsTx("내 역할 보기", "See my role"), attrs: { href: "/settings/iam", "data-action-surface": "navigate" } });
+      return domEl("p", { className: "hil-warn", id: "hilNoRole" },
+        domEl("strong", { text: role ? opsTx(`지금 역할은 ${role[0]}라서 결정할 수 없습니다.`, `Your role is ${role[1]}, so you cannot decide.`) : opsTx("승인할 수 있는 역할이 없습니다.", "You have no role that can approve.") }), " ",
+        hilDecider.sign_in === "local"
+          ? opsTx("이 컴퓨터의 콘솔은 az login 계정을 씁니다. 운영 서비스 설정에서 이 계정의 역할을 소유자로 바꿔야 합니다.", "This local Console uses the az login account. Set the role of that account to owner in the operator service.")
+          : opsTx("관리자가 Entra에서 승인자나 소유자 역할을 준 뒤 다시 로그인하세요.", "Ask an administrator to give you the Approver or Owner role in Entra, then sign in again."), " ", link);
+    }
+
+    /** The decision, kept in sight at the bottom of the drawer. The reason is optional. Nothing is sent before a second confirmation. */
     function hilDecisionForm(cur) {
       const v = cur.view;
       const practice = v.kindId === "practice";
       const missing = v.safeguards.filter((s) => s.check).map((s) => s.name);
+      const noRole = hilNoRole();
       const input = domEl("textarea", { className: "chat-textarea", id: "hilReasonInput", attrs: {
-        rows: "2", maxlength: "2000", "aria-label": opsTx("승인 또는 거절 사유 입력", "Reason for the decision"), "aria-describedby": "hilReasonHint",
-        placeholder: opsTx("결정한 이유 (5자 이상)", "Reason for the decision (at least 5 characters)"),
+        rows: "1", maxlength: "2000", "aria-label": opsTx("결정한 이유 (선택)", "Reason for the decision (optional)"),
+        placeholder: opsTx("이유 (선택)", "Reason (optional)"),
       } });
-      const hint = domEl("span", { id: "hilReasonHint" });
-      const counter = domEl("span", { id: "hilReasonCount" });
       const approveBtn = domEl("button", { type: "button", className: "cs-btn cs-btn-accent", id: "hilApproveBtn", attrs: { "data-action-surface": "modal", "data-action-risk": "write" } });
       const rejectBtn = domEl("button", { type: "button", className: "cs-btn", id: "hilRejectBtn", attrs: { "data-action-surface": "modal", "data-action-risk": "write" } });
-      const form = domEl("form", { className: "hil-form", id: "hilDecisionSection", on: { submit: (ev) => ev.preventDefault() } },
-        missing.length && !practice ? domEl("p", { className: "hil-warn", text: opsTx(`기록되지 않은 안전장치가 있습니다: ${missing.join(", ")}. 먼저 확인하세요.`, `Some safeguards are not recorded: ${missing.join(", ")}. Check them first.`) }) : null,
-        v.frozen ? domEl("p", { className: "hil-warn", text: opsTx("동결 기간입니다. 소유자가 승인하면 지금 실행되고, 승인한 사람이 기록에 남습니다. 급하지 않으면 동결이 끝난 뒤 결정하세요.", "A freeze is active. If an owner approves, it runs now and the record names that person. If it can wait, decide after the freeze.") }) : null,
-        input,
-        domEl("div", { className: "hil-form-foot" }, hint, counter),
-        domEl("div", { className: "toolbar-inline" }, approveBtn, rejectBtn)
+      if (noRole) [approveBtn, rejectBtn].forEach((btn) => btn.setAttribute("aria-describedby", "hilNoRole"));
+      const form = domEl("form", { className: "hil-form", id: "hilDecisionSection", attrs: { "aria-label": opsTx("결정", "Decision") }, on: { submit: (ev) => ev.preventDefault() } },
+        noRole || (missing.length && !practice ? domEl("p", { className: "hil-warn", text: opsTx(`기록되지 않은 안전장치가 있습니다: ${missing.join(", ")}. 먼저 확인하세요.`, `Some safeguards are not recorded: ${missing.join(", ")}. Check them first.`) }) : null),
+        v.frozen && !noRole ? domEl("p", { className: "hil-warn", text: opsTx("동결 기간입니다. 소유자가 승인하면 지금 실행되고, 승인한 사람이 기록에 남습니다. 급하지 않으면 동결이 끝난 뒤 결정하세요.", "A freeze is active. If an owner approves, it runs now and the record names that person. If it can wait, decide after the freeze.") }) : null,
+        domEl("div", { className: "hil-form-row" }, noRole ? null : input, rejectBtn, approveBtn)
       );
       let hilDecisionInFlight = false;
       const paint = (busyKind = "") => {
-        const len = input.value.trim().length;
-        const ok = len >= 5 && !busyKind;
-        approveBtn.disabled = !ok;
-        rejectBtn.disabled = !ok;
+        approveBtn.disabled = rejectBtn.disabled = Boolean(busyKind || noRole);
         approveBtn.textContent = busyKind === "approve" ? opsTx("승인 기록 중", "Recording") : practice ? opsTx("승인 (연습)", "Approve (practice)") : opsTx("승인", "Approve");
         rejectBtn.textContent = busyKind === "reject" ? opsTx("거절 기록 중", "Recording") : opsTx("거절", "Reject");
-        counter.textContent = `${input.value.length} / 2000`;
-        hint.textContent = len >= 5 ? opsTx("결정은 이유와 함께 운영 이력에 남습니다.", "The decision and its reason are kept in the audit log.")
-          : len ? opsTx(`${5 - len}자 더 입력하세요.`, `Enter ${5 - len} more characters.`)
-          : opsTx("이유를 적으면 버튼을 누를 수 있습니다.", "Write a reason to enable the buttons.");
       };
-      input.addEventListener("input", () => paint());
       setOpsActionHint(approveBtn, "write", practice ? opsTx("연습 질문의 답을 기록합니다. 리소스는 바뀌지 않습니다.", "Records the answer to a practice question. No resource changes.") : opsTx("승인을 기록합니다. 승인된 범위의 조치가 실행될 수 있습니다.", "Records the approval. The approved action may then run."));
       setOpsActionHint(rejectBtn, "write", opsTx("거절을 기록하고 이 요청의 실행을 막습니다.", "Records the rejection and blocks this request."));
       const recordDecision = async (kind) => {
         if (hilDecisionInFlight) return;
-        const reason = input.value.trim();
-        if (reason.length < 5) return;
+        const reason = input.value.replace(/\s+/g, " ").trim(); // a line break is refused by the server
         if (!await confirmOpsAction({
           button: kind === "approve" ? approveBtn : rejectBtn,
           target: `${v.place} · ${v.action}`,
@@ -372,13 +375,12 @@
         sections: [
           dec && dec.decision ? { title: opsTx("기록된 결정", "Recorded decision"), facts: [
             [opsTx("결정", "Decision"), dec.decision === "approve" ? opsTx("승인", "Approved") : opsTx("거절", "Rejected")],
-            [opsTx("이유", "Reason"), dec.reason],
+            [opsTx("이유", "Reason"), dec.reason, opsTx("이유를 적지 않았습니다", "No reason was given")],
             [opsTx("결정한 사람", "Decided by"), dec.actor_name || (dec.actor && hActor(dec.actor)) || (hilDecisions[cur.id] ? opsTx("나", "You") : ""), opsTx("이름이 기록되지 않았습니다", "No name was recorded")],
             [opsTx("결정 시각", "Decided at"), dec.recorded_at ? formatEventClockWithDate(dec.recorded_at) : hilDecisions[cur.id] ? opsTx("방금", "Just now") : "", opsTx("시각이 기록되지 않았습니다", "No time was recorded")],
           ] } : null,
           v.why.length ? { title: opsTx("요청한 이유", "Why it was asked"), node: domEl("ul", { className: "ov-dr-steps" }, ...v.why.map((s) => domEl("li", { text: s }))) } : { title: opsTx("요청한 이유", "Why it was asked"), empty: opsTx("이유가 기록되지 않았습니다.", "No reason was recorded.") },
           waiting ? { title: opsTx("선택지 비교", "What each decision does"), list: v.choices } : null,
-          waiting ? { title: opsTx("결정", "Decision"), node: hilDecisionForm(cur) } : null,
           { title: opsTx("안전장치", "Safeguards"), count: opsTx(`${v.safeguards.length}개 중 ${v.safeguards.filter((s) => !s.missing).length}개 기록됨`, `${v.safeguards.filter((s) => !s.missing).length} of ${v.safeguards.length} recorded`), list: v.safeguards.map(({ name, sub, badge }) => ({ name, sub, badge })) },
           v.resources.length ? { title: opsTx("함께 만드는 리소스", "Resources it creates"), count: String(v.resources.length), list: v.resources.map((x) => ({ name: x.resource_id, sub: x.resource_kind })) } : null,
           { title: opsTx("남기기", "Keep"), node: opsToolRow(
@@ -388,8 +390,9 @@
             target ? quiet(opsTx("대상 리소스 복사", "Copy target ID"), (btn) => hilCopy(btn, target, "대상 리소스")) : null
           ) },
         ].filter(Boolean),
+        foot: waiting ? hilDecisionForm(cur) : null,
         next: {
-          text: waiting ? opsTx("바뀌는 내용과 안전장치를 확인한 뒤 위의 '결정'에서 승인하거나 거절하세요.", "Check the change and the safeguards, then approve or reject it under Decision above.")
+          text: waiting ? opsTx("바뀌는 내용과 안전장치를 확인한 뒤 아래에서 승인하거나 거절하세요.", "Check the change and the safeguards, then approve or reject it below.")
             : v.steps.length ? "" : opsTx("할 일은 없습니다.", "Nothing needs to be done."),
           steps: hilDecisions[cur.id] ? [] : v.steps,
           links: [

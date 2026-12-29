@@ -602,6 +602,26 @@ pub(super) async fn api_operations_incident_reprobe(
     )
 }
 
+/// Whether the signed-in person may decide, so that the screen says it before a button is pressed.
+/// `can_decide` is null when the service did not name the roles.
+pub(super) fn decider(person: &UpstreamOutcome, signs_in: bool) -> Value {
+    let roles: Vec<&str> = person
+        .payload
+        .as_ref()
+        .filter(|_| person.reachable && person.status == 200)
+        .and_then(|body| body.pointer("/principal/roles"))
+        .and_then(Value::as_array)
+        .map(|roles| roles.iter().filter_map(Value::as_str).collect())
+        .unwrap_or_default();
+    let held = |name: &&str| roles.iter().any(|role| role.eq_ignore_ascii_case(name));
+    let role = ["Owner", "Approver", "Contributor", "Reader"].into_iter().find(held);
+    json!({
+        "can_decide": role.map(|name| matches!(name, "Owner" | "Approver")),
+        "role": role,
+        "sign_in": if signs_in { "entra" } else { "local" }
+    })
+}
+
 pub(super) async fn api_operations_hil_queue(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -616,7 +636,8 @@ pub(super) async fn api_operations_hil_queue(
             None
         }
     };
-    let (queue, contacts, db_fallback) = tokio::join!(
+    let (person, queue, contacts, db_fallback) = tokio::join!(
+        state.upstream.get_json("/iam/self", auth),
         state.upstream.get_json(&queue_path, auth),
         state
             .upstream
@@ -638,6 +659,7 @@ pub(super) async fn api_operations_hil_queue(
         db_fallback,
         json!({
             "decision_endpoint": "/api/v1/operations/hil-queue/decision",
+            "decider": decider(&person, crate::access_gate::is_console_access_gate_enforced(&state)),
             "silence_denies": true,
             "safeguards_required": 7
         }),
@@ -648,6 +670,8 @@ pub(super) async fn api_operations_hil_queue(
 pub(super) struct HilDecisionRequest {
     pub(super) approval_id: String,
     pub(super) decision: String,
+    /// Optional. An empty reason is stored as it is.
+    #[serde(default)]
     pub(super) reason: String,
     #[serde(default)]
     pub(super) idempotency_key: Option<String>,
@@ -714,8 +738,7 @@ pub(super) async fn api_operations_hil_decision(
     }
 
     let reason = req.reason.trim();
-    let reason_len = reason.chars().count();
-    if !(5..=2000).contains(&reason_len) || has_disallowed_control_chars(reason) {
+    if reason.chars().count() > 2000 || has_disallowed_control_chars(reason) {
         return json_no_store_response(
             StatusCode::BAD_REQUEST,
             json!({
@@ -728,7 +751,7 @@ pub(super) async fn api_operations_hil_decision(
                 "silence_denies": true,
                 "observed_unix_ms": now_unix_ms(),
                 "error": "invalid_reason",
-                "message": "Approval or rejection reason must be 5 to 2000 characters without control characters."
+                "message": "A reason is optional. It must have at most 2000 characters and no control characters."
             }),
         );
     }

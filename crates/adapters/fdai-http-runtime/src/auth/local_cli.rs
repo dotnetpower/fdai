@@ -19,6 +19,20 @@ type LocalCliIdentitySlot = std::sync::Mutex<Option<(Instant, LocalCliIdentity)>
 
 static LOCAL_CLI_IDENTITY: LocalCliIdentitySlot = std::sync::Mutex::new(None);
 
+/// The role of the local `az login` user. A Contributor cannot approve, so a person who tries
+/// approvals on their own computer names a higher role in `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_ROLE`.
+/// Like the whole mode, this works on a loopback development server only.
+pub(super) fn granted_role(configured: Option<&str>) -> Result<OperatorRole, String> {
+    match configured.map(str::to_ascii_lowercase).as_deref() {
+        None | Some("contributor") => Ok(OperatorRole::Contributor),
+        Some("approver") => Ok(OperatorRole::Approver),
+        Some("owner") => Ok(OperatorRole::Owner),
+        Some(_) => Err(String::from(
+            "FDAI_OPERATOR_API_LOCAL_AZURE_CLI_ROLE must be contributor, approver or owner",
+        )),
+    }
+}
+
 /// The identity of the local `az login` user. `az_override` holds the two Azure CLI answers in tests.
 pub(super) fn identity(az_override: Option<(&str, &str)>) -> Result<LocalCliIdentity, String> {
     if az_override.is_some() {

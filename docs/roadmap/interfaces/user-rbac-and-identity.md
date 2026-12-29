@@ -268,7 +268,7 @@ People never get a permanent password or token of FDAI.
 
 | Mode | Settings | Result |
 |------|----------|--------|
-| Azure CLI session | `FDAI_OPERATOR_API_LOCAL_AZURE_CLI` and `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM` | The signed-in CLI user as Contributor, only on this computer |
+| Azure CLI session | `FDAI_OPERATOR_API_LOCAL_AZURE_CLI` and `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_CONFIRM` | The signed-in CLI user as Contributor, only on this computer. `FDAI_OPERATOR_API_LOCAL_AZURE_CLI_ROLE` can name `approver` or `owner` instead |
 | Development mode | `FDAI_OPERATOR_API_DEV_MODE` | Every role without a sign-in |
 | Browser tests | `FDAI_E2E_BEARER` | Every role for the holder of this token |
 

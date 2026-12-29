@@ -889,7 +889,7 @@
         if (fb) {
           fb.classList.remove("sl-hint-err");
           fb.textContent = res.data?.persisted
-            ? tx(`${displayName}에게 ${slHumanize.role(role)} 역할을 주었습니다.`, `Gave ${displayName} the ${role} role.`)
+            ? tx(`${displayName}의 역할을 ${slHumanize.role(role)}(으)로 기록했습니다. Entra에서 역할을 바꿔야 적용됩니다.`, `Recorded the ${role} role for ${displayName}. It takes effect after the role is changed in Entra.`)
             : tx("입력은 올바르지만 읽기 전용이라 저장하지 않았습니다.", "The entry is valid, but this Console is read-only and nothing was saved.");
         }
         if (res.data?.persisted) {
@@ -900,7 +900,7 @@
           panelHydratedAt.delete("settings-iam");
           await hydrateIamPanel();
         }
-        toast(res.data?.persisted ? tx(`${displayName}의 역할을 저장했습니다.`, `Saved the role of ${displayName}.`) : tx("읽기 전용이라 저장하지 않았습니다.", "This Console is read-only, so nothing was saved."));
+        toast(res.data?.persisted ? tx(`${displayName}의 역할을 기록했습니다. Entra에서 역할을 바꿔야 적용됩니다.`, `Recorded the role of ${displayName}. It takes effect after the role is changed in Entra.`) : tx("읽기 전용이라 저장하지 않았습니다.", "This Console is read-only, so nothing was saved."));
       } finally {
         iamAssignUserBtn.textContent = origLabel;
       }

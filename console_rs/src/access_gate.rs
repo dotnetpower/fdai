@@ -549,6 +549,17 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
             Some(ref az) => (az.subject_id.as_str(), az.username.as_str()),
             None => ("local-dev-operator", "local-dev@localhost"),
         };
+        // The operator service decides what this account may do, so its role is the one to show.
+        let granted = state.upstream.get_json("/iam/self", None).await;
+        let granted: Vec<&str> = granted
+            .payload
+            .as_ref()
+            .filter(|_| granted.reachable && granted.status == 200)
+            .and_then(|body| body.pointer("/principal/roles"))
+            .and_then(Value::as_array)
+            .map(|roles| roles.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let roles = if granted.is_empty() { vec!["Owner"] } else { granted };
         let tenant_id = local_az.as_ref().and_then(|az| az.tenant_id.as_deref());
         let tenant_name =
             account_profile::organization_name(tenant_id, ProfileCredential::LocalAzureCli).await;
@@ -563,7 +574,7 @@ async fn build_auth_self_payload(state: &AppState, headers: &HeaderMap) -> Value
                 "tenant_id": tenant_id,
                 "tenant_name": tenant_name,
                 "photo_url": photo_url(local_az.is_some()),
-                "roles": ["Owner"]
+                "roles": roles
             },
             "session": session_payload(
                 local_az.as_ref().map_or("local-dev", |az| az.auth_source),
