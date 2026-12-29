@@ -143,6 +143,7 @@ the Console says that it didn't find the target.
 | `metrics`, `activity`, `cost`, `logs` | Ranked measurements, who did what, sums of costs, grouped log lines |
 | `query` | One KQL query of the model in one Log Analytics workspace or Application Insights resource, or the tables that hold data there |
 | `diagnose` | The checks that Azure itself runs on one container app, App Service, Functions, AKS, or API Management resource, the worst finding first |
+| `cluster` | The inside of one AKS cluster at this moment: what isn't healthy, one kind of object, or the last lines of one pod |
 | `health`, `access`, `expiry`, `unused`, `networks`, `group` | Fixed looks where one free query gave wrong or partial answers |
 
 `metrics` can read every observed resource of one type and rank them all. `cost` can compare this month with the same
@@ -160,6 +161,14 @@ A free log query goes to exactly one observed place, for at most 30 days, and gi
 (`log_query.rs` in `fdai-domain-core`) refuses functions that reach another workspace or an outside address, and
 tables about sign-ins, mail, and accounts of people. Secrets in the lines are hidden. For a container app, Core looks up
 the workspace of its environment. `diagnose` needs only the Reader role, like the other reads.
+
+`cluster` asks the Kubernetes interface of the cluster directly (`azure_reads/cluster.rs` in Core), with read requests
+only. A fixed list of object kinds (`cluster_read.rs` in `fdai-domain-core`) leaves out secrets, configuration maps, and
+service accounts, and secret values in environment settings and log lines are hidden. The reader identity needs the roles
+Azure Kubernetes Service Cluster User Role and Azure Kubernetes Service RBAC Reader, which `enable_inventory_aks_reader`
+gives. The second role doesn't include nodes, so the answer says when they couldn't be read. Core never enters a cluster
+without Entra sign-in, because its access file would hold administrator rights. For such a cluster, and for one that the
+network of Core doesn't reach, the look uses the Container insights tables through `query`.
 
 Sums, ranks, overlaps, and free address ranges are computed in code and not by the model. In a free log query, the
 query itself counts and ranks. A failed read comes back with the part of the error that says what to correct, so the next step can correct

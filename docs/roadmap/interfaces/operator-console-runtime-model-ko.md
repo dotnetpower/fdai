@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 63953e6bf85dab3a87f482a0a922080d9b1df7dd
+translation_source_sha: cb40ed0f6dd70e1d99dade5219421c8e325b2828
 translation_revised: 2026-12-29
 ---
 
@@ -136,6 +136,7 @@ Operator 서비스에는 `t1.fast`, `t1.standard`, `t1.precise`, `t2.reasoning` 
 | `metrics`, `activity`, `cost`, `logs` | 순위를 매긴 측정값, 누가 무엇을 했는지, 비용 합계, 묶은 로그 줄 |
 | `query` | Log Analytics 작업 영역이나 Application Insights 리소스 한 곳에 모델이 쓴 KQL 쿼리 하나, 또는 그곳에서 데이터가 있는 테이블 목록 |
 | `diagnose` | 컨테이너 앱, App Service, Functions, AKS, API Management 리소스 하나에 Azure가 직접 실행하는 진단. 심각한 결과가 먼저 나옵니다 |
+| `cluster` | AKS 클러스터 하나의 지금 내부 상태. 정상이 아닌 것, 한 종류의 오브젝트, 또는 파드 하나의 마지막 로그 |
 | `health`, `access`, `expiry`, `unused`, `networks`, `group` | 자유 쿼리로는 답이 틀리거나 일부만 나온 곳을 위한 고정 조회 |
 
 `metrics`는 관찰 중인 한 유형의 리소스를 모두 읽어 순위를 매길 수 있습니다. `cost`는 이번 달을 지난달 같은 기간과 비교할
@@ -152,6 +153,14 @@ Azure는 한 ID의 로그 쿼리를 동시에 다섯 개만 실행하고, 작업
 나가는 함수와 사람의 로그인, 메일, 계정을 담은 테이블은 고정된 코드(`fdai-domain-core`의 `log_query.rs`)가 거부합니다.
 로그 줄에 있는 비밀은 가립니다. 컨테이너 앱을 지정하면 Core가 그 환경의 작업 영역을 찾습니다. `diagnose`도 다른 조회처럼
 Reader 역할만 있으면 됩니다.
+
+`cluster`는 클러스터의 Kubernetes 인터페이스에 직접, 읽기 요청만 보냅니다(Core의 `azure_reads/cluster.rs`). 읽을 수 있는
+오브젝트 종류는 고정된 목록(`fdai-domain-core`의 `cluster_read.rs`)이며 시크릿, 컨피그맵, 서비스 계정은 들어 있지 않습니다.
+환경 변수와 로그 줄에 있는 비밀 값은 가립니다. 조회용 ID에는 Azure Kubernetes Service Cluster User Role과 Azure Kubernetes
+Service RBAC Reader 역할이 필요하고, `enable_inventory_aks_reader`가 이 역할을 줍니다. 두 번째 역할에는 노드 권한이 없어서,
+노드를 읽지 못하면 답에 그렇다고 나옵니다. Entra 로그인이 없는 클러스터의 접속 파일에는 관리자 권한이 들어 있으므로 Core는
+그런 클러스터에 들어가지 않습니다. 이런 클러스터와 Core의 네트워크가 닿지 않는 클러스터는 `query`로 Container insights
+테이블을 조회합니다.
 
 합계, 순위, 주소 겹침, 빈 주소 범위는 모델이 아니라 코드가 계산합니다. 자유 로그 쿼리에서는 쿼리가 직접 세고 순위를 매깁니다.
 조회가 실패하면 오류 중 고칠 곳을 알려 주는 부분이 돌아오므로 다음 단계에서 고칠 수 있습니다. 이런 질문 하나에 약 15~120초와 모델 토큰
