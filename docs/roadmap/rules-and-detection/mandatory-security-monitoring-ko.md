@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: f2a403176628c35caeca814a788b94d21d9c7d39
+translation_source_sha: 1201f13dc8177c987508ab3b7f720de7ccc5e231
 translation_revised: 2026-12-29
 ---
 # 필수 보안 관제 기준
