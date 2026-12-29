@@ -653,6 +653,23 @@ const EXTERNAL_CRATE_INPUTS: &[(&str, &[&str])] = &[
     ("deploy_rs/easm-visual-probe-egress-check.sh", &["fdai-console-v1"]),
 ];
 
+/// Sources of other crates that a crate's own tests read: path prefixes, file suffix, crate.
+/// Only the tests of that crate run again, because nothing in the crate itself changed.
+const SOURCES_READ_BY_TESTS: &[(&[&str], &str, &str)] = &[
+    // The settings registry test looks for environment variables that nobody registered.
+    (
+        &["console_rs/src/", "services_rs/", "crates/", "tools/fdai-code-analyzer/"],
+        ".rs",
+        "fdai-contracts",
+    ),
+    // The panel list of the Release Hub must match the Console.
+    (
+        &["console_rs/src/domains/", "console_rs/assets/js/", "console_rs/templates/"],
+        "",
+        "fdai-release-hub",
+    ),
+];
+
 fn external_input_matches(pattern: &str, path: &str) -> bool {
     if let Some(prefix) = pattern.strip_suffix('/') {
         return path.starts_with(prefix) && path.as_bytes().get(prefix.len()) == Some(&b'/');
@@ -704,6 +721,14 @@ pub fn resolve_affected_crates(
         for owner in external_input_owners(&p) {
             if crates.iter().any(|c| c.name == owner) {
                 transitive_roots.insert(String::from(owner));
+            }
+        }
+        for (prefixes, suffix, reader) in SOURCES_READ_BY_TESTS {
+            if p.ends_with(suffix)
+                && prefixes.iter().any(|prefix| p.starts_with(prefix))
+                && crates.iter().any(|c| c.name == *reader)
+            {
+                direct_only.insert(String::from(*reader));
             }
         }
         for c in &sorted_crates {
