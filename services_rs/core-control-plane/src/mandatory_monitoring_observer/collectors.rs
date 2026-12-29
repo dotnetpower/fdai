@@ -603,8 +603,8 @@ Calls | join kind=inner Touched on ResourceId, WindowStart \
 | project ResourceId, SubscriptionId, CallerIp, Caller, WindowStart, Requests, E401, E429, LastTime \
 | take 5000";
 
-/// Flow records reach the workspace up to an hour after the traffic, so they are picked by arrival.
-/// Their internet addresses are in `DestPublicIps`; `DestIp` is blank for those flows.
+/// The internet addresses of flow records are in `DestPublicIps`; `DestIp` is blank for those flows,
+/// and `has 'External'` would never match `ExternalPublic`.
 pub const LA_EGRESS_15M_KQL: &str = "\
 union isfuzzy=true (datatable(LastTime:datetime, Source:string, Destination:string, ResourceId:string, Bytes:long, Telemetry:string)[]), \
   (AZFWApplicationRule | where TimeGenerated > __FROM__ and ingestion_time() > __SINCE__ and ingestion_time() <= __UNTIL__ | where Action =~ 'Allow' \
@@ -1706,6 +1706,16 @@ pub fn app_metric_names(app: &AppInventoryEntry) -> (&'static str, Option<&'stat
     } else {
         ("Requests,BytesSent", Some("CpuTime,AppConnections"))
     }
+}
+
+/// Azure refuses a whole request for one metric that the app does not have: a Linux web app has no
+/// `AppConnections` and a function app often no `CpuTime`. Returns the metrics left to ask for.
+#[must_use]
+pub fn metric_names_without_refused(names: &str, error: &str) -> Option<String> {
+    let refused = error.split("Failed to find metric configuration").nth(1)?.split("metric: ").nth(1)?;
+    let refused = refused.split(|c: char| !c.is_ascii_alphanumeric()).next()?;
+    let left: Vec<&str> = names.split(',').filter(|n| !n.eq_ignore_ascii_case(refused)).collect();
+    (!left.is_empty() && left.len() < names.split(',').count()).then(|| left.join(","))
 }
 
 /// Request-equivalent count from a parsed metric map (Flex: sum of function executions).

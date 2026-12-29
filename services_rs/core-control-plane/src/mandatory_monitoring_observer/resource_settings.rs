@@ -23,6 +23,7 @@ use super::collectors::{map_activity_rows_to_arm_events, ACTIVITY_REQUEST_COLUMN
 use super::lanes::{bounded, LaneRun, ARM_CONCURRENCY};
 use super::telemetry_source::MandatoryTelemetrySource;
 use super::{arm_event_hash, MandatoryMonitoringObserverState};
+use crate::subscription_shield_collector::parse_iso8601_utc_ms;
 
 /// Row column that carries [`settings_digest`].
 pub(crate) const DIGEST_COLUMN: &str = "SettingsDigest";
@@ -261,6 +262,57 @@ impl KnownSettings {
     }
 }
 
+/// `(write, resource type)` of the resources whose record says `OK`, not `Created`, when they are new.
+const UNMARKED_CREATIONS: &[(&str, &str)] = &[
+    ("microsoft.web/sites/write", "Microsoft.Web/sites"),
+    ("microsoft.web/sites/slots/write", "Microsoft.Web/sites/slots"),
+];
+/// Longest time from the request to the record that says the app is ready.
+const CREATION_MS: i64 = 10 * 60_000;
+/// Set once the creation time is known, so that the event counts as judged.
+const CREATED_TIME_READ: &str = "created_time_read";
+
+/// Whether the creation time of the written resource must be read to tell a new one from an update.
+fn needs_created_time(ev: &MandatoryArmEvent) -> bool {
+    activity_took_effect(&ev.status) && !ev.is_new_resource && !has_request_details(ev) && created_time_path(ev).is_some()
+}
+
+/// Resource Manager returns the creation time only in a list, so the list is narrowed to one name.
+fn created_time_path(ev: &MandatoryArmEvent) -> Option<String> {
+    let op = ev.operation.trim();
+    let (_, kind) = UNMARKED_CREATIONS.iter().find(|(name, _)| op.eq_ignore_ascii_case(name))?;
+    let id = resource_key(ev);
+    let parts: Vec<&str> = id.split('/').collect();
+    let name = match parts.as_slice() {
+        ["", "subscriptions", _, "resourcegroups", _, "providers", _, "sites", app] => (*app).to_string(),
+        ["", "subscriptions", _, "resourcegroups", _, "providers", _, "sites", app, "slots", slot] => format!("{app}/{slot}"),
+        _ => return None,
+    };
+    let filter = encode(&format!("name eq '{}' and resourceType eq '{kind}'", name.replace('\'', "''")));
+    Some(format!("/subscriptions/{}/resources?api-version=2021-04-01&$expand=createdTime&$filter={filter}", encode(parts[2])))
+}
+
+/// Marks the first write after the creation time as the one that created the resource.
+fn mark_creations(events: &mut [MandatoryArmEvent], created: &BTreeMap<String, i64>) {
+    let mut first: BTreeMap<&str, i64> = BTreeMap::new();
+    let ids: Vec<String> = events.iter().map(resource_key).collect();
+    for (ev, id) in events.iter().zip(&ids) {
+        let Some(&at) = created.get(id).filter(|_| activity_took_effect(&ev.status) && created_time_path(ev).is_some()) else {
+            continue;
+        };
+        if (at..=at + CREATION_MS).contains(&ev.timestamp_ms) {
+            let t = first.entry(id).or_insert(ev.timestamp_ms);
+            *t = ev.timestamp_ms.min(*t);
+        }
+    }
+    for (ev, id) in events.iter_mut().zip(&ids) {
+        if created.contains_key(id) && needs_created_time(ev) {
+            ev.is_new_resource = first.get(id.as_str()) == Some(&ev.timestamp_ms);
+            ev.request_scalars.insert(String::from(CREATED_TIME_READ), String::from("true"));
+        }
+    }
+}
+
 fn was_open_before(ev: &MandatoryArmEvent, resource: &str, snapshots: &BTreeMap<String, ArgSecuritySnapshot>) -> bool {
     let blob_public = ev.request_scalars.get(REQ_ALLOW_BLOB_PUBLIC_ACCESS).is_some_and(|v| v.eq_ignore_ascii_case("true"));
     // The account write is also judged by its region, which the snapshot does not know.
@@ -318,6 +370,51 @@ impl MandatoryMonitoringObserverState {
                 apply_resource(ev, resource);
             }
         }
+    }
+}
+
+impl MandatoryMonitoringObserverState {
+    /// Finds the web apps and slots that were created, not updated. A failed read is retried while the
+    /// event is recent.
+    pub(crate) async fn read_creation_times(
+        &self,
+        src: &dyn MandatoryTelemetrySource,
+        run: &LaneRun,
+        events: &mut [MandatoryArmEvent],
+    ) {
+        let paths: BTreeSet<String> = {
+            let seen = self.seen_events.read().await;
+            let judged = |ev: &MandatoryArmEvent| seen.get(&arm_event_hash(ev)).is_some_and(|(_, detailed)| *detailed);
+            let mut waiting: Vec<&MandatoryArmEvent> =
+                events.iter().filter(|ev| needs_created_time(ev) && !judged(ev)).collect();
+            waiting.sort_by_key(|ev| std::cmp::Reverse(ev.timestamp_ms));
+            let mut paths = BTreeSet::new();
+            for path in waiting.into_iter().filter_map(created_time_path) {
+                if paths.len() >= MAX_SETTING_READS {
+                    break;
+                }
+                paths.insert(path);
+            }
+            paths
+        };
+        let per_call = run.per_call;
+        let answers: Vec<Value> = stream::iter(paths)
+            .map(|path| async move { bounded(per_call, src.arm_get(&path)).await.ok() })
+            .buffer_unordered(ARM_CONCURRENCY)
+            .filter_map(|r| async move { r })
+            .collect()
+            .await;
+        // Apps in different groups can share a name in the list, so the ID decides.
+        let created: BTreeMap<String, i64> = answers
+            .iter()
+            .filter_map(|answer| answer.get("value")?.as_array())
+            .flatten()
+            .filter_map(|r| {
+                let id = text(r, "/id").trim_end_matches('/').to_ascii_lowercase();
+                Some((id, parse_iso8601_utc_ms(&text(r, "/createdTime"))?))
+            })
+            .collect();
+        mark_creations(events, &created);
     }
 }
 

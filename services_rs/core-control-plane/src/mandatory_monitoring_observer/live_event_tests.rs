@@ -6,8 +6,8 @@ use std::time::Duration;
 use super::lanes::{LANE_BASELINE, LANE_FAST};
 use super::*;
 
-/// `FDAI_LIVE_EVENTS_MINUTES` is how long to watch and `FDAI_LIVE_EVENTS_MATCH` a part of the names of
-/// the test resources. Subscription and workspace come from the variables of the service.
+/// `FDAI_LIVE_EVENTS_MINUTES` is how long to watch and `FDAI_LIVE_EVENTS_MATCH` names parts of the
+/// names of the test resources, separated by commas. Subscription and workspace come from the variables of the service.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "reads a real subscription"]
 async fn watch_real_test_events() {
@@ -33,8 +33,8 @@ async fn watch_real_test_events() {
                 continue;
             };
             for f in &report.findings {
-                let text = format!("{} {}", f.target_resource, f.evidence.join(" ")).to_lowercase();
-                let ours = f.status == MandatoryEvaluationStatus::Violated && text.contains(&part);
+                let text = format!("{} {} {}", f.target_resource, f.actor, f.evidence.join(" ")).to_lowercase();
+                let ours = f.status == MandatoryEvaluationStatus::Violated && part.split(',').any(|p| text.contains(p));
                 if ours && told.insert((f.control_id.clone(), f.target_resource.clone(), f.event_time_ms)) {
                     let late = (current_unix_ms() - f.event_time_ms) / 60_000;
                     println!("FOUND {} after {late} min: {} [{}]", f.control_id, f.title_en, f.target_resource);
