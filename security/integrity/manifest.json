@@ -1610,9 +1610,9 @@
     "tools_rs/fdai-xtask/src/public_ids.rs": "bbb24e89b94d4c3ea2a48bd7e9efd2a133c3e6acba58351890b9f922fc1737f5",
     "tools_rs/fdai-xtask/src/repo_contracts.rs": "dda085283e63b265be56ed9641fa407f34d5364922ad608c984ecc3631c79831",
     "tools_rs/fdai-xtask/src/repo_ops.rs": "ab46d50193b79be33a3e5963757c724c9990696e3f7313185d99900fe9ddd475",
-    "tools_rs/fdai-xtask/tests/integration.rs": "7e23f7a1d6098877e56a2d8bd74314850c8f58818d3255aaecf769b5695ff60c"
+    "tools_rs/fdai-xtask/tests/integration.rs": "c4cc4a9e4b58df256cd0ea18c7f09a886fa96f6c5457bb0583a5b1a30685c888"
   },
-  "generated_at": "2026-12-29T08:30:20Z",
+  "generated_at": "2026-12-29T08:36:15Z",
   "surface": [
     "crates/core/fdai-domain-core/",
     "crates/contracts/fdai-contracts/",
