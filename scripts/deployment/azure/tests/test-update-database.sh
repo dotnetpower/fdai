@@ -123,6 +123,9 @@ fresh
 MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","backup":"no_room"}')" oai_run 0 --yes --without-database-backup
 [[ "$(job_env FDAI_DB_NO_BACKUP)" == 1 ]] || oai_fail "the decision about the backup did not reach the job"
 has "WARNING: the database was updated without a backup"
+fresh
+MOCK_DB_LOG="$(line '{"mode":"check","result":"ok","backup":"no_room"}')" oai_run 0 --dry-run --check-database --without-database-backup
+has "WARNING: the database will be updated without a backup"
 
 echo "[test] 7. A change that fails in the middle keeps the apps and says that the next update continues"
 fresh

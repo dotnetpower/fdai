@@ -54,6 +54,8 @@ describe("update findings", () => {
     expect(warningText("Ingress IP Rules: 1 rule", "ko")).toBe("Console에 접속할 수 있는 주소가 제한되어 있습니다: 1 rule");
     expect(warningText("the database was updated without a backup, because its volume has too little space for one. No stored data was removed.", "ko"))
       .toBe("데이터베이스 볼륨에 공간이 부족해 백업 없이 업데이트했습니다. 저장된 데이터는 지우지 않았습니다.");
+    expect(warningText("the database will be updated without a backup, because its volume has too little space for one. No stored data is removed.", "ko"))
+      .toContain("백업 없이 업데이트하게 됩니다");
     expect(warningText("slow", "ko")).toBe("slow");
     expect(warningText("the sign-in app could not be changed, so x. An Entra administrator can run: az ad app show --id a", "ko"))
       .toMatch(/^로그인 앱을 바꿀 권한이 없어.*다음 명령을 한 번 실행하면 됩니다: az ad app show --id a$/);

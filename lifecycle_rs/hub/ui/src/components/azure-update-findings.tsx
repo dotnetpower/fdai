@@ -77,6 +77,10 @@ export function updateWarnings(job: AzureDirectUpdateJob): string[] {
 
 const WARNING_KO: readonly (readonly [RegExp, string])[] = [
   [
+    /^the database will be updated without a backup, because/,
+    "데이터베이스를 백업 없이 업데이트하게 됩니다. 업데이트 전으로 되돌릴 수 없습니다. 저장된 데이터는 지우지 않습니다.",
+  ],
+  [
     /^mandatory monitoring does not run on this installation/,
     "이 설치에서는 필수 모니터링이 실행되지 않으며, 이번 업데이트도 이를 바꾸지 않습니다. 켜려면 --enable-mandatory-monitoring 옵션으로 업데이트를 다시 실행하세요.",
   ],

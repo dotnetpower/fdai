@@ -2479,7 +2479,7 @@ finish_database_job() {
   fi
   case "$(jq -r '.backup // empty' <<<"$DB_RESULT")" in
     done) echo "[update-console-azure] Verified: the database was backed up to /var/lib/postgresql/data/fdai-pre-update.dump on its own volume before the change." ;;
-    no_room | failed) echo "[update-console-azure] WARNING: the database was updated without a backup, because $([[ "$(jq -r .backup <<<"$DB_RESULT")" == no_room ]] && echo "its volume has too little space for one" || echo "making it failed"). No stored data was removed." >&2 ;;
+    no_room | failed) echo "[update-console-azure] WARNING: the database $([[ "$mode" == check ]] && echo "will be updated" || echo "was updated") without a backup, because $([[ "$(jq -r .backup <<<"$DB_RESULT")" == no_room ]] && echo "its volume has too little space for one" || echo "making it failed"). No stored data $([[ "$mode" == check ]] && echo "is" || echo "was") removed." >&2 ;;
   esac
 }
 
