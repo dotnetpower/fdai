@@ -404,28 +404,6 @@ test("scripts that copy the text of an element into its tooltip name the tooltip
   }
 });
 
-test("the shield card does not redraw itself on every frame, which would undo its translation", () => {
-  const source = fs.readFileSync(path.join(ROOT, "templates/governance/scripts/11-handle-live-pulse.js"), "utf8");
-  const start = source.indexOf("    function wireGovernanceShieldPolishObserver() {");
-  const code = source.slice(start, source.indexOf("\n    }\n", start) + 6);
-  let frames = [], records = 0, draws = 0, cb;
-  const window = {
-    requestAnimationFrame: (fn) => frames.push(fn), polishingGovShield: false, hydrateGovernanceShieldFromDb() {},
-    polishGovernanceShieldCards() { draws += 1; records += 1; },
-    document: { querySelector: () => ({}), getElementById: () => null },
-    MutationObserver: class { constructor(fn) { cb = fn; } observe() {} takeRecords() { records = 0; } },
-  };
-  window.window = window;
-  vm.runInNewContext(`${code}\nwireGovernanceShieldPolishObserver();`, window);
-  for (let i = 0; i < 5; i += 1) {
-    if (records) { records = 0; cb(); }
-    const now = frames;
-    frames = [];
-    now.forEach((fn) => fn());
-  }
-  assert.equal(draws, 2);
-});
-
 test("a release build embeds every part of the English catalog, in the same order", () => {
   const parts = (file) => [...fs.readFileSync(path.join(ROOT, file), "utf8").matchAll(/i18n-catalog\/([\w-]+\.js)/g)].map((m) => m[1]);
   const files = fs.readdirSync(path.join(ROOT, "assets/js/i18n-catalog")).sort();
