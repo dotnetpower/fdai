@@ -23,6 +23,8 @@ const MUCH_GROWN: u64 = 4;
 /// The Activity Log can be hours late.
 const REMEMBER_MS: i64 = 6 * HOUR_MS;
 const MAX_ACTS: usize = 400;
+/// Resource groups that one alert about a long deletion names.
+const MAX_PLACES: usize = 20;
 const UNKNOWN_CALLER: &str = "unknown-caller";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -54,6 +56,14 @@ fn same_actor(a: &MandatoryControlFinding, b: &MandatoryControlFinding) -> bool 
 
 fn deleted(f: &MandatoryControlFinding) -> u64 {
     evidence(f, "distinct_deletes_10m").and_then(|n| n.parse().ok()).unwrap_or(0)
+}
+
+/// Name of the resource group in which the last deletion of a burst happened.
+fn deleted_in(f: &MandatoryControlFinding) -> String {
+    let target = f.target_resource.trim().trim_end_matches('/');
+    let parts: Vec<&str> = target.split('/').collect();
+    let group = parts.windows(2).find(|pair| pair[0].eq_ignore_ascii_case("resourceGroups")).map(|pair| pair[1]);
+    group.or(parts.last().copied()).unwrap_or("").to_string()
 }
 
 /// Whether the state change that `state` reports is what `event` did.
@@ -150,16 +160,40 @@ impl ToldAct {
         self.findings.first().is_some_and(|first| first.priority <= new.priority)
             // The same control finds one act once; a second time is another act.
             && (is_deletion || self.findings.iter().all(|f| f.control_id != new.control_id))
-            && self.findings.iter().any(|told| is_same_act(told, new, is_waiting))
+            // A deletion is compared with what was told, or one that never ends would stay silent.
+            && self.findings.iter().take(if is_deletion { 1 } else { usize::MAX }).any(|told| is_same_act(told, new, is_waiting))
     }
 
     /// `false` when the alert already says all of it.
     pub(super) fn add(&mut self, new: &MandatoryControlFinding) -> bool {
-        if control(new) == "ex-12" {
-            return false;
+        if control(new) != "ex-12" {
+            self.findings.push(new.clone());
+            return true;
         }
-        self.findings.push(new.clone());
-        true
+        let before = self.further_deletions();
+        let place = deleted_in(new);
+        let has_room = self.findings.len() <= MAX_PLACES;
+        match self.findings.iter_mut().skip(1).find(|f| deleted_in(f).eq_ignore_ascii_case(&place)) {
+            Some(known) if deleted(known) < deleted(new) => known.clone_from(new),
+            Some(_) => {}
+            None if has_room => self.findings.push(new.clone()),
+            None => {}
+        }
+        self.further_deletions() != before
+    }
+
+    /// Other resource groups in which the same person went on deleting, and the most deletions in ten
+    /// minutes when they grew.
+    fn further_deletions(&self) -> (Vec<String>, Option<u64>) {
+        let first = self.first();
+        let mut places: Vec<String> = Vec::new();
+        for f in &self.findings[1..] {
+            let place = deleted_in(f);
+            if !place.eq_ignore_ascii_case(&deleted_in(first)) && !place.is_empty() {
+                places.push(place);
+            }
+        }
+        (places, self.findings.iter().map(deleted).max().filter(|most| *most > deleted(first)))
     }
 
     /// The alert about the whole act.
@@ -173,6 +207,18 @@ impl ToldAct {
         }
         let others = &self.findings[1..];
         if others.is_empty() {
+            return out;
+        }
+        if control(&out) == "ex-12" {
+            let (places, most) = self.further_deletions();
+            if !places.is_empty() {
+                out.title_ko.push_str(&format!(" 이어서 다른 리소스 그룹에서도 삭제했습니다: {}.", places.join(", ")));
+                out.evidence.push(format!("also_deleted_in={}", places.join(",")));
+            }
+            if let Some(most) = most {
+                out.title_ko.push_str(&format!(" 그 뒤 10분 동안 최대 {most}개를 삭제했습니다."));
+                out.evidence.push(format!("most_deletes_10m={most}"));
+            }
             return out;
         }
         for other in others {
@@ -318,6 +364,29 @@ mod tests {
         assert_eq!(sent(&[deletion(0, 24, WHO), deletion(5, 96, WHO), deletion(10, 120, WHO)]), 2, "much grown");
         assert_eq!(sent(&[deletion(0, 24, WHO), deletion(5, 24, "other@example.invalid")]), 2, "another person");
         assert_eq!(sent(&[deletion(0, 24, WHO), deletion(61, 24, WHO)]), 2, "still going on after an hour");
+    }
+
+    #[test]
+    fn a_deletion_that_goes_on_elsewhere_completes_the_alert() {
+        let deletion = |minute: i64, group: &str, count: u64| {
+            let target = format!("/subscriptions/s/resourceGroups/{group}/providers/Microsoft.Compute/disks/d{minute}");
+            finding("ex-12", &target, WHO, minute, &[&format!("distinct_deletes_10m={count}")])
+        };
+        let mut log = DispatchLog::default();
+        log.enqueue(&deletion(0, "rg-a", 24));
+        assert_eq!(std::mem::take(&mut log.pending).len(), 1);
+        log.enqueue(&deletion(5, "RG-A", 20));
+        assert!(log.completed.is_empty(), "nothing new to say");
+        log.enqueue(&deletion(20, "rg-b", 22));
+        log.enqueue(&deletion(25, "rg-b", 40));
+        log.enqueue(&deletion(50, "rg-c", 21));
+        assert!(log.pending.is_empty(), "no further message");
+        let (first, whole) = log.completed.last().expect("completed");
+        assert_eq!(first, &deletion(0, "rg-a", 24));
+        assert_eq!(whole.evidence[1..], ["also_deleted_in=rg-b,rg-c", "most_deletes_10m=40"]);
+        assert!(whole.title_ko.contains("rg-b, rg-c"));
+        log.enqueue(&deletion(70, "rg-d", 22));
+        assert_eq!(log.pending.len(), 1, "an hour after the message, not after the last deletion");
     }
 
     #[test]

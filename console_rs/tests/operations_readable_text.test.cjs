@@ -273,6 +273,12 @@ test("an alert names what other controls found in the same operation", () => {
   assert.match(texts(read.facts), /같은 작업에서 함께 확인됨.*네트워크 노출 설정 변경/);
 });
 
+test("an alert about a mass deletion names where the same person went on deleting", () => {
+  const read = detail.opsReadAlert({ category: "fdai.mon.ex-12", title: "x", observation: "x [actor=a; also_deleted_in=rg-b,rg-c; most_deletes_10m=40]", resource: "/r/a" });
+  assert.match(texts(read.facts), /이어서 삭제한 리소스 그룹.*rg-b, rg-c/);
+  assert.match(texts(read.facts), /Most deletions in 10 minutes.*40/);
+});
+
 test("an alert about an unknown target says so and still has a next step", () => {
   const read = detail.opsReadAlert({ category: "something_new", title: "Unmapped alert", observation: "" });
   assert.equal(read.title, null);
