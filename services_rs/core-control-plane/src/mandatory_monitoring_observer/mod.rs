@@ -70,6 +70,8 @@ mod evidence_mapping_tests;
 #[cfg(test)]
 mod lane_tests;
 #[cfg(test)]
+mod live_event_tests;
+#[cfg(test)]
 mod tests;
 pub mod webhook_and_enricher;
 
