@@ -19,7 +19,7 @@ pub const LOOKUP_SOURCES: [(&str, &str); 21] = [
     ("health", "Azure resource health and service health events."),
     ("incident", "FDAI incidents: count, list, timeline, recorded cause and evidence, similar earlier incidents and how they ended. A rule violation is no incident."),
     ("finding", "Rule violations, recommendations and vulnerabilities on resources: how many are open, how severe, and what each rule says."),
-    ("approval", "Requests that wait for a person, and who approved or rejected earlier ones."),
+    ("approval", "Requests that wait for a person, who approved or rejected earlier ones, and what became of a change that a person asked for in this chat or from an incident: still waiting, approved, running, done or failed. Always use it when the question asks what happened to a request, a restart or another change that <history> says was asked for."),
     ("permission", "Whether FDAI can make a change in Azure, and what stops it: the permissions of its own identity and the role it lacks, locks, Azure Policy, and the changes that FDAI has no way to make. Use it for can, may, allowed, blocked, locked and forbidden, and for every order to change, create or delete a resource. Not for what a person may do: that is me."),
     ("audit", "What FDAI itself did: decisions, planned actions, rollbacks and escalations, with the actor. Also one audit record by its number, such as #145711, and one course of events by its trace number: put the number in names."),
     ("cost", "Measured cost per service, resource group, resource or day."),

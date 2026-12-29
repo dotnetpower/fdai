@@ -235,6 +235,38 @@ pub(super) async fn incidents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     result
 }
 
+/// What became of a change that a person asked for, in words that claim no more than the records.
+fn fate(status: &str, decision: &str, decided_by: &str, run: &str) -> String {
+    let known = match run {
+        "" => "",
+        "planned" | "awaiting_approval" => "waits: after the dry run a person has to approve it again. Nothing was changed yet",
+        "recommended" => "left as a recommendation, because nobody can approve in this edition. Nothing was changed",
+        "held" | "queued" => "approved, and waits for its turn. Nothing was changed yet",
+        "executing" => "Azure works on it now",
+        "executed" => "carried out, and FDAI still checks the effect",
+        "succeeded" => "done, and FDAI saw the effect",
+        "unverified" => "carried out, but FDAI could not check the effect",
+        "recorded" => "approved, but only recorded. Nothing was changed, because the action type is in shadow mode or no executor is connected",
+        "rejected" => "rejected. Nothing was changed",
+        "expired" => "expired. Nothing was changed",
+        "superseded" => "withdrawn. Nothing was changed",
+        "rolling_back" => "FDAI is undoing it now",
+        "rolled_back" => "undone. The resource has its earlier value again",
+        "failed" => "failed",
+        other => return format!("state {other}"),
+    };
+    if !known.is_empty() {
+        return known.to_string();
+    }
+    let who = if decided_by.is_empty() { "a person" } else { decided_by };
+    match (status, decision) {
+        ("pending", "") => String::from("registered, and waits for another person to approve it. Nothing was changed yet"),
+        (_, "approve" | "approved") => format!("approved by {who}. No result is recorded yet"),
+        (_, "") => format!("closed as {status}. No run is recorded"),
+        _ => format!("{decision} by {who}. Nothing was changed"),
+    }
+}
+
 pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResult {
     let mut result = LookupResult::new(lookup, format!("approval requests | {}", period_text(lookup)));
     let mut filter = period_sql(lookup, "updated_at");
@@ -267,7 +299,24 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
          WHERE (key LIKE 'console\\_v1:operations:hil\\_decision:%' \
                 OR (key LIKE 'hil\\_park:%' AND value->>'status' <> 'pending')){filter} ORDER BY updated_at DESC LIMIT 20"
     );
-    let Ok(read) = db.query_many_readonly(&[&pending, &decided, &all_waiting]).await else {
+    // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
+    let asked = format!(
+        // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
+        "SELECT to_char(park.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(park.value->>'action_type', ''), \
+         COALESCE(park.value->'action'->>'target_resource_ref', ''), COALESCE(park.value->>'submitter_oid', ''), \
+         COALESCE(park.value->>'status', ''), COALESCE(said.value->>'decision', ''), COALESCE(said.value->>'actor', ''), \
+         COALESCE(run.value->>'state', ''), COALESCE(run.value->>'reason', ''), \
+         COALESCE(to_char(run.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), ''), \
+         COALESCE(to_char(said.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), '') \
+         FROM (SELECT key, value, updated_at FROM state_kv WHERE key LIKE 'hil\\_park:%' \
+                 AND value->'approval_context'->>'origin' = 'incident-action-launchpad'{filter} \
+               ORDER BY updated_at DESC LIMIT 5) park \
+         LEFT JOIN state_kv said ON said.key = 'console_v1:operations:hil_decision:' || (park.value->>'approval_id') \
+         LEFT JOIN LATERAL (SELECT value, updated_at FROM agent_state WHERE agent = 'Thor' AND key LIKE 'run:%' \
+               AND value->>'correlation_id' = park.value->>'correlation_id' ORDER BY updated_at DESC LIMIT 1) run ON TRUE \
+         ORDER BY park.updated_at DESC"
+    );
+    let Ok(read) = db.query_many_readonly(&[&pending, &decided, &all_waiting, &asked]).await else {
         return result.failed();
     };
     let waiting = &read[0].rows;
@@ -300,6 +349,25 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
         let at = cell_str(r, 7);
         if at > result.observed_at {
             result.observed_at = at;
+        }
+    }
+    let asked = &read[3].rows;
+    if !asked.is_empty() {
+        result.lines.push(String::from("Changes that a person asked for in the chat or from an incident, newest first, each with what became of it:"));
+    }
+    for r in asked {
+        let target = cell_str(r, 2);
+        let run_at = cell_str(r, 9);
+        result.lines.push(format!(
+            "  - asked {} | {} | {} | by {}{} | {}{}{}",
+            format_iso_utc_to_kst(&cell_str(r, 0)), cell_str(r, 1), short_target(&target), cell_str(r, 3),
+            match cell_str(r, 10) { x if x.is_empty() => x, x => format!(" | decision {} by {} at {}", cell_str(r, 5), cell_str(r, 6), format_iso_utc_to_kst(&x)) },
+            fate(&cell_str(r, 4), &cell_str(r, 5), &cell_str(r, 6), &cell_str(r, 7)),
+            match cell_str(r, 8) { x if x.is_empty() => x, x => format!(" | reason {}", brief(&x, 160)) },
+            if run_at.is_empty() { run_at } else { format!(" | since {}", format_iso_utc_to_kst(&run_at)) }
+        ));
+        for x in [&cell_str(r, 1), target.rsplit('/').next().unwrap_or("")] {
+            result.identifier(x);
         }
     }
     let done = &read[1].rows;
@@ -550,6 +618,16 @@ pub(super) async fn agents(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResu
 #[cfg(test)]
 mod tests {
     use super::{open_and_ended, open_whenever};
+
+    #[test]
+    fn a_requested_change_is_called_done_only_when_its_effect_was_seen() {
+        assert!(super::fate("pending", "", "", "").starts_with("registered, and waits for another person"));
+        assert!(super::fate("approved", "approve", "lee", "").contains("No result is recorded yet"));
+        assert!(super::fate("pending", "reject", "lee", "").ends_with("Nothing was changed"));
+        assert!(super::fate("approved", "approve", "lee", "recorded").contains("Nothing was changed"));
+        assert!(super::fate("approved", "approve", "lee", "succeeded").starts_with("done"));
+        assert!(!super::fate("approved", "approve", "lee", "unverified").contains("done"));
+    }
 
     #[test]
     fn an_incident_in_progress_counts_as_open() {
