@@ -266,6 +266,7 @@ async fn issue(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Resp
             installation_id: &id,
             customer_name: text(&body.customer_name)?,
             label: text(&body.label)?,
+            serial: &serial,
             serial_digest: &serial_digest(&serial)?,
             serial_suffix: &serial[15..],
         };

@@ -98,8 +98,9 @@ The **Deployment management > Customer installations** screen separates installa
 and reported-version history from self-reported deployment requests. The registry needs no
 database: without PostgreSQL, the Hub keeps it in `state/customer-installations.json` in its Blob
 container, or next to its state file. Every write carries the ETag that it read, so several Hub
-replicas can issue and revoke at the same time without losing a record. The document holds digests of
-serials and credentials, never their text, and an entry for every change with the person who made it.
+replicas can issue and revoke at the same time without losing a record. The document holds the text of
+each serial, only the digest of each installation credential, and an entry for every change with the
+person who made it.
 
 With PostgreSQL, apply the schema with
 `fdai-release-hub --migrate-customer-installations` in the Release Hub's approved database
@@ -110,8 +111,9 @@ The preview requires the configured HTTPS origin, Entra, and the people who may 
 them by Entra object ID in `operator_auth.serial_issuer_ids`, or in the
 `FDAI_CUSTOMER_REGISTRY_ISSUER_IDS` variable, which wins when both are set. A named person may issue,
 list and revoke serials when they are also in `operator_ids` or hold the Contributor or Owner app
-role. Nobody can issue while the list is empty. The serial appears once and expires
-after one day if unclaimed. The list retains only its suffix. An enrolled installation can send
+role. Nobody can issue while the list is empty. A serial expires
+after one day if unclaimed. The list shows it in full to the issuers; with PostgreSQL it appears once,
+and the list retains only its suffix. An enrolled installation can send
 version and image-digest observations with its own credential and bound tenant and subscription.
 The history is attributed to that installation, not independently verified Azure ownership.
 

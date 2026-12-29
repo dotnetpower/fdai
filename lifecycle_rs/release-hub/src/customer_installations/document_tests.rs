@@ -20,6 +20,7 @@ async fn issue(registry: &DocumentRegistry, id: &str) -> RegistryResult<Value> {
         installation_id: id,
         customer_name: "Example customer",
         label: "Production",
+        serial: "ABCD-EFGH-JKLM-WXYZ",
         serial_digest: &digest,
         serial_suffix: "WXYZ",
     };
@@ -39,7 +40,8 @@ fn status<T: std::fmt::Debug>(result: RegistryResult<T>) -> u16 {
 async fn a_serial_is_issued_claimed_once_reported_and_revoked() {
     let registry = memory();
     issue(&registry, "ins-1").await.unwrap();
-    assert_eq!(registry.list(0).await.unwrap()[0]["claimed_at"], Value::Null);
+    let listed = registry.list(0).await.unwrap();
+    assert_eq!((&listed[0]["claimed_at"], &listed[0]["serial"]), (&Value::Null, &json!("ABCD-EFGH-JKLM-WXYZ")));
     assert_eq!(status(registry.claim("digest-unknown", &target("cred")).await), 401);
 
     let claimed = registry.claim("digest-ins-1", &target("cred")).await.unwrap();

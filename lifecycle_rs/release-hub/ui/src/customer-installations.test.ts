@@ -112,4 +112,17 @@ describe("customer entitlement delivery", () => {
     expect((caught as CustomerInstallationsError).status).toBe(503);
     expect((caught as CustomerInstallationsError).detail).toBe("Name the people who may issue installation serials in FDAI_CUSTOMER_REGISTRY_ISSUER_IDS.");
   });
+
+  it("accepts a list with the full serial and one from a Hub that keeps only its end", async () => {
+    const row = {
+      installation_id: "ins-1", customer_name: "Example", label: "Test", serial_suffix: "WXYZ", issued_at: "t", expires_at: "t",
+      claimed_at: null, revoked_at: null, tenant_id: null, subscription_id: null,
+      release_version: null, image_digest: null, observed_at: null, received_at: null,
+    };
+    const rows = [{ ...row, serial: "ABCD-EFGH-JKLM-WXYZ" }, row];
+    fetch.mockResolvedValueOnce(Response.json(rows));
+    await expect(listCustomerInstallations(0)).resolves.toEqual(rows);
+    fetch.mockResolvedValueOnce(Response.json([{ ...row, serial: 7 }]));
+    await expect(listCustomerInstallations(0)).rejects.toThrow("Invalid customer installation response.");
+  });
 });

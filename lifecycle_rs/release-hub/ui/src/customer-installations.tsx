@@ -18,7 +18,7 @@ const installationFields = ["installation_id", "customer_name", "label", "serial
 const nullableFields = ["claimed_at", "revoked_at", "tenant_id", "subscription_id", ...observationFields] as const;
 type TextFields<K extends string> = Record<K, string>;
 type Observation = TextFields<typeof observationFields[number]>;
-type Installation = TextFields<typeof installationFields[number]> & Record<typeof nullableFields[number], string | null>;
+type Installation = TextFields<typeof installationFields[number]> & Record<typeof nullableFields[number], string | null> & { serial?: string | null };
 type EntitlementRecipient = TextFields<"installation_binding" | "deployment_binding" | "recipient_fingerprint" | "public_key"> & {
   staged_carrier_digest?: string;
   delivery_reserved?: boolean;
@@ -43,7 +43,8 @@ function isObservation(value: unknown): value is Observation {
 function isInstallation(value: unknown): value is Installation {
   return isRecord(value) &&
     installationFields.every(key => typeof value[key] === "string") &&
-    nullableFields.every(key => value[key] === null || typeof value[key] === "string");
+    nullableFields.every(key => value[key] === null || typeof value[key] === "string") &&
+    (value.serial === undefined || value.serial === null || typeof value.serial === "string");
 }
 
 async function request(path: string, init?: RequestInit): Promise<unknown> {
@@ -447,7 +448,7 @@ export function CustomerInstallations({
     </section>}
     {issued && <section aria-label={t("Issued serial", "발급한 시리얼")}>
       <div role="status" class="note">
-        <p>{t("Shown once. Share privately before", "한 번만 표시합니다. 다음 시각 전에 비공개로 전달하세요:")} {date(issued.expiresAt)}</p>
+        <p>{t("Share privately before", "다음 시각 전에 비공개로 전달하세요:")} {date(issued.expiresAt)}</p>
         <code>{issued.serial}</code>{" "}
         <button type="button" onClick={() => {
           if (!navigator.clipboard) { setCopyState("failed"); return; }
@@ -467,7 +468,7 @@ export function CustomerInstallations({
         <thead><tr>{[t("Installation", "설치본"), t("Serial / status", "시리얼 / 상태"), t("Azure target", "Azure 대상"), t("Last reported version", "최근 보고 버전"), t("Actions", "작업")].map(name => <th key={name} scope="col">{name}</th>)}</tr></thead>
         <tbody>{records.slice(0, pageSize).map(row => <tr key={row.installation_id}>
           <th scope="row">{row.customer_name}<br />{row.label}</th>
-          <td><code>****-{row.serial_suffix}</code><br />{row.revoked_at ? t("Revoked", "폐기됨")
+          <td><code>{row.serial ?? `****-${row.serial_suffix}`}</code><br />{row.revoked_at ? t("Revoked", "폐기됨")
             : row.claimed_at ? t("Enrolled", "등록됨")
               : Date.parse(row.expires_at) <= Date.now() ? t("Expired", "만료됨") : t("Unclaimed", "등록 전")}</td>
           <td>{row.tenant_id && row.subscription_id ? <>

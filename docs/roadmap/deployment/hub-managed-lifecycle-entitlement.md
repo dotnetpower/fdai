@@ -36,16 +36,18 @@ Lifecycle Hub installer or the Console installer. An existing installation can u
 without redeployment. The public Release signing-key identifier is separate and cannot be
 redeemed.
 
-The serial is a private enrollment code, not a Release public-key lookup or a license. Display it
-only at issuance. Redeem it over the independently trusted Hub origin with bounded attempts, and
+The serial is a private enrollment code, not a Release public-key lookup or a license. Only
+serial issuers can read it. Redeem it over the independently trusted Hub origin with bounded attempts, and
 exchange it for a private installation credential. Bind redemption to one approved installation,
 Azure tenant and subscription. An exact retry is safe; a second installation or changed target
-cannot take over the binding. Mask the serial in history. Do not send it on recurring update
+cannot take over the binding. Do not send it on recurring update
 checks or store it in URLs, logs or public catalogs.
 
 A Release Hub needs no database for this. It keeps the registry in PostgreSQL when configured, and
 otherwise in one private document beside the catalog, with conditional writes and an audit entry for
-every change. Only the people named as serial issuers can issue, list and revoke.
+every change. Only the people named as serial issuers can issue, list and revoke. That document keeps
+the serial, so the list shows it in full; PostgreSQL keeps a digest, and its list shows the last four
+characters.
 
 Configure `FDAI_CUSTOMER_RELEASE_HUB_ORIGIN` independently of the serial. The Lifecycle Hub
 setup form sends the serial only when you approve a live deployment. The direct Console

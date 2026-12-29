@@ -32,6 +32,9 @@ struct Installation {
     label: String,
     serial_digest: String,
     serial_suffix: String,
+    /// The text of the serial, which only serial issuers can read in the list.
+    #[serde(default)]
+    serial: Option<String>,
     issued_by: String,
     issued_at: String,
     expires_at: String,
@@ -106,6 +109,7 @@ pub(super) struct NewSerial<'a> {
     pub installation_id: &'a str,
     pub customer_name: &'a str,
     pub label: &'a str,
+    pub serial: &'a str,
     pub serial_digest: &'a str,
     pub serial_suffix: &'a str,
 }
@@ -160,7 +164,7 @@ impl Installation {
         let latest = self.observations.last();
         json!({
             "installation_id": self.installation_id, "customer_name": self.customer_name,
-            "label": self.label, "serial_suffix": self.serial_suffix, "issued_at": self.issued_at,
+            "label": self.label, "serial": self.serial, "serial_suffix": self.serial_suffix, "issued_at": self.issued_at,
             "expires_at": self.expires_at, "claimed_at": enrollment.map(|e| &e.claimed_at),
             "revoked_at": self.revoked_at, "tenant_id": enrollment.map(|e| &e.tenant_id),
             "subscription_id": enrollment.map(|e| &e.subscription_id),
@@ -353,6 +357,7 @@ impl DocumentRegistry {
                     label: String::from(new.label),
                     serial_digest: String::from(new.serial_digest),
                     serial_suffix: String::from(new.serial_suffix),
+                    serial: Some(String::from(new.serial)),
                     issued_by: String::from(actor),
                     issued_at: String::from(now),
                     expires_at,
