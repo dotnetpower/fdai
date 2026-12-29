@@ -208,4 +208,29 @@ mod tests {
         // The new level is the usual one after a week.
         assert!(judge(&costs(&[("Storage", &[300.0; 9], 100.0)]), &days()).is_empty());
     }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn a_growth_is_told_once_and_ends() {
+        crate::test_database::with_test_database(|db| async move {
+            let mut client = PgWireClient::connect(&db.cfg).await.expect("connection");
+            let real_days = |newest: f64| {
+                let mut costs = costs(&[("Virtual Machines", &[newest], 100.0)]);
+                for (row, ago) in costs.services.iter_mut().zip(0..) {
+                    row.day = utc_date_days_ago_iso(COMPLETE_AFTER_DAYS + ago)[..10].to_string();
+                }
+                costs
+            };
+            let alerts = "SELECT string_agg(value->>'vector' || '|' || COALESCE(value->>'state', 'open') || '|' || updated_at, ' ') \
+                 FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'";
+            watch(&mut client, &real_days(400.0)).await.expect("judged");
+            let told = db.scalar(alerts).await;
+            assert!(told.contains("Daily cost rose from 100 USD to 400 USD|open"), "{told}");
+            watch(&mut client, &real_days(400.0)).await.expect("judged");
+            assert_eq!(db.scalar(alerts).await, told, "nothing new");
+            watch(&mut client, &real_days(101.0)).await.expect("judged");
+            assert!(!db.scalar(alerts).await.contains("|open|"));
+        })
+        .await;
+    }
 }
