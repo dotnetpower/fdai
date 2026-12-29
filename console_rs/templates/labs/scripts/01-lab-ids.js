@@ -312,29 +312,6 @@
       return `${(n / 1048576).toFixed(2)} MB`;
     }
 
-    function labToggleFocusMode(triggerBtn) {
-      let active = false;
-      if (window.fdaiFocusMode && typeof window.fdaiFocusMode.toggle === "function") {
-        try {
-          active = Boolean(window.fdaiFocusMode.toggle());
-        } catch (_e) {
-          window.__fdaiReportDiag?.("labs", _e);
-        }
-      } else {
-        const root = document.getElementById("fdaiShellRoot");
-        if (root) {
-          active = root.getAttribute("data-focus-mode") !== "1";
-          if (active) root.setAttribute("data-focus-mode", "1");
-          else root.removeAttribute("data-focus-mode");
-        }
-      }
-      if (triggerBtn) {
-        triggerBtn.classList.toggle("is-active", active);
-        triggerBtn.setAttribute("aria-pressed", String(active));
-      }
-      return active;
-    }
-
     function labAppendScratchpadSnapshot(title, summary, triggerBtn) {
       if (window.fdaiScratchpad && typeof window.fdaiScratchpad.appendSnapshot === "function") {
         try {

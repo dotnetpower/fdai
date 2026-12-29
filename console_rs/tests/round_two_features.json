@@ -822,7 +822,7 @@
   "button | 위협 탐지": "",
   "button | 이 화면 질문하기": "",
   "button | 전체": "",
-  "button | 집중 모드": "",
+  "button | 집중 모드": "removed: the search and Ctrl+Shift+F still start it; no other screen has this button",
   "button | 참조 비교": "",
   "button | 참조 정보 비교": "",
   "button | 체크리스트 추가": "",

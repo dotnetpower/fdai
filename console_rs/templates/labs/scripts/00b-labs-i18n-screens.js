@@ -481,8 +481,6 @@ AI가 답한 기록과 사용량을 모아 봅니다. 답의 품질은 아직 �
 전체 기간 | All time
 250건 미만 | Under 250
 250~499건 | 250 to 499
-예측 자리 (아직 쓰지 않음) | Reserved for forecasts (not used yet)
-예측 자리 | Reserved for a forecast
 평가와 관측 결과 | Results of checks and observations
 근거가 부족한 항목은 추정하지 않고 판단을 보류합니다. | When evidence is missing, the decision is withheld, not guessed.
 점이나 표의 행을 누르면 자세한 내용이 열립니다. | Select a point or a row to see the details.
@@ -494,9 +492,7 @@ AI가 답한 기록과 사용량을 모아 봅니다. 답의 품질은 아직 �
 예측이 맞은 비율 | Forecasts that were right
 예측과 실제 결과를 비교한 기록이 없습니다. | No forecast was compared with a real result.
 통과하지 못한 시험의 원인을 확인하기 전에는 이 방식의 판단을 그대로 믿지 마세요. | Do not rely on this method until you know why the tests failed.
-앞으로의 관측을 예측해 보여 줄 자리입니다. 예측하는 기능이 아직 없어 늘 비어 있습니다. | Reserved for a forecast of later observations. Nothing makes this forecast yet, so it is always empty.
 예측 값 | Forecast
-예측 기능이 아직 없습니다. | There is no forecast function yet.
 고른 기간에 이 시간대의 관측 기록이 없습니다. | There are no observations for this hour in the chosen period.
 수집기가 이 시간에 기록하지 않았습니다. | The collector recorded nothing at this hour.
 수집 시점만 비교 | Only two snapshots compared
@@ -1020,8 +1016,6 @@ http:// 또는 https://로 시작하는 주소를 넣으세요. | Enter an addre
 §% 이상 (이 화면에서 정한 값) | $1% or more (set by this screen)
 통과율이 기준보다 낮거나 시험하지 않은 진단 방식 §개 확인 | Check $1 diagnosis methods below the target or without tests
 진단 방식 §개 모두 기준 이상 | All $1 diagnosis methods meet the target
-§요일 예측 자리 (§) | Reserved for a forecast, $1 ($2)
-§: 예측 자리 | $1: reserved for a forecast
 관측 §건 중 §건은 두 수집 시점의 상태만 비교했습니다. 그 사이에 무엇이 바뀌었는지는 알 수 없습니다. | For $2 of $1 observations, only two snapshots were compared. It is unknown what changed between them.
 이 중 §건은 수집 시점만 비교 | $1 of them compare only two snapshots
 전체 § 중 비율 | Share of all $1

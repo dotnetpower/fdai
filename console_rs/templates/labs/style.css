@@ -385,17 +385,6 @@
     }
     .sl-hm-cell.is-selected { border-color: var(--cs-text); box-shadow: 0 0 0 2px var(--cs-focus-ring); }
     .sl-hm-cell.hm-0 { background: var(--cs-card); border-style: solid; border-color: var(--cs-hairline); }
-    .sl-hm-cell.hm-fc {
-      background: repeating-linear-gradient(
-        -45deg,
-        var(--cs-bg),
-        var(--cs-bg) 4px,
-        var(--cs-shade) 4px,
-        var(--cs-shade) 8px
-      );
-      border-style: solid;
-      border-color: var(--cs-hairline);
-    }
     .sl-hm-unmeasured { background: var(--cs-bg); border-style: solid; border-color: var(--cs-hairline); opacity: 0.72; }
     .sl-cal-svg { width: 100%; max-height: 280px; height: auto; display: block; shape-rendering: geometricPrecision; }
     .sl-cal-svg text { font-family: var(--cs-font); font-size: 12px; fill: var(--cs-text-soft); font-variant-numeric: tabular-nums; }
@@ -850,7 +839,7 @@
     }
     #slForecastHeatmap.heatmap-grid {
       display: grid;
-      grid-template-columns: 32px repeat(12, minmax(38px, 1fr));
+      grid-template-columns: 32px repeat(10, minmax(38px, 1fr));
       gap: 4px;
       align-items: center;
       min-width: 560px;
@@ -2087,19 +2076,13 @@
     .console-app[data-focus-mode="1"] .ag-playground-card {
       padding: 14px 16px;
     }
-    #slLabsFocusModeBtn.is-active {
-      background: var(--cs-shade);
-      border-color: var(--cs-text);
-      font-weight: 600;
-    }
     :root[data-contrast="high"] .surface-card, :root[data-contrast="high"] .cs-prompt-copy, :root[data-contrast="high"] .ag-pg-pane, :root[data-contrast="high"] .ag-toggle-pill, :root[data-contrast="high"] .ag-target-card, :root[data-contrast="high"] .sl-launcher-card, :root[data-contrast="high"] .sl-topo-node, :root[data-contrast="high"] .sl-sim-snapshot-diff, :root[data-contrast="high"] .sl-fc-filter-bar, :root[data-contrast="high"] .sl-diff-row.is-diff-changed, :root[data-contrast="high"] .ag-manifest-btn, :root[data-contrast="high"] .sl-probe-reltime {
       border-color: var(--cs-text-soft);
     }
     :root[data-contrast="high"] .ag-cat-tab.is-active,
     :root[data-contrast="high"] .ag-target-card.is-active,
     :root[data-contrast="high"] .sl-filter-chip.is-active,
-    :root[data-contrast="high"] #slConvFailFirstBtn.is-active,
-    :root[data-contrast="high"] #slLabsFocusModeBtn.is-active {
+    :root[data-contrast="high"] #slConvFailFirstBtn.is-active {
       border-color: var(--cs-text);
       color: var(--cs-text);
       font-weight: 700;
