@@ -465,7 +465,6 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
   "이메일 또는 그룹 ID": "Email or group ID",
   "해제하는 이유": "Why you remove this owner",
   "회수하는 이유": "Why you remove this role",
-  "이유를 20자 이상 쓰면 보낼 수 있습니다": "Write at least 20 characters to send it",
   "외부 연동 설정": "Integration settings",
   "외부 연동 나누어 보기": "Parts of Integrations",
   "연결할 서비스": "Service to connect",

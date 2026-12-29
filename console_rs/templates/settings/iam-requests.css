@@ -275,20 +275,6 @@ body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .sl-iam-chip.is
   flex-wrap: wrap;
 }
 
-[data-panel-id="settings-iam"] .sl-iam-char-status {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  color: var(--cs-text-soft);
-  line-height: 1.35;
-}
-
-[data-panel-id="settings-iam"] .sl-iam-char-status.is-ready {
-  color: var(--sig-live, var(--cs-accent));
-  font-weight: 600;
-}
-
 /* Always-visible, unmistakable Reject & Approve action buttons (overrides ghost hover-only rule) */
 body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-reject,
 body[data-domain="settings_labs"] [data-panel-id="settings-iam"] .settings-body .cs-btn.cs-btn-sm.sl-iam-btn-toggle {

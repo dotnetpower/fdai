@@ -227,7 +227,7 @@ pub(super) async fn api_settings_iam(
     let invariants = json!({
         "approver_ne_executor": true,
         "self_approval_blocked": true,
-        "min_review_reason_chars": 20,
+        "min_review_reason_chars": 0,
         "direct_infra_mutation_blocked": true,
         "pim_required": false
     });
@@ -348,10 +348,27 @@ pub(super) async fn api_settings_iam(
     settings_json_response(StatusCode::OK, env)
 }
 
+/// The reason of an access change. It may be empty; the audit history records who, what and when anyway.
+pub(super) fn optional_reason(raw: &str, most: usize) -> Result<&str, Response> {
+    let reason = raw.trim();
+    let refusal = if has_control_chars(reason) {
+        ("invalid_reason_characters", String::from("The reason must not contain control characters."))
+    } else if reason.chars().count() > most {
+        ("reason_too_long", format!("The reason must not exceed {most} characters."))
+    } else {
+        return Ok(reason);
+    };
+    Err(settings_json_response(
+        StatusCode::BAD_REQUEST,
+        json!({ "error": refusal.0, "message": refusal.1 }),
+    ))
+}
+
 #[derive(Debug, Deserialize)]
 pub(super) struct IamDecisionRequest {
     pub(super) request_id: String,
     pub(super) decision: String,
+    #[serde(default)]
     pub(super) reason: String,
     pub(super) actor_subject_id: Option<String>,
     pub(super) requester_subject_id: Option<String>,
@@ -490,37 +507,31 @@ pub(super) async fn api_settings_iam_decision(
         }
     };
 
-    let trimmed_reason = req.reason.trim();
-    if has_control_chars(trimmed_reason) {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "invalid_reason_characters",
-                "message": "Review reason must not contain control characters"
-            }),
-        );
-    }
-    let reason_len = trimmed_reason.chars().count();
-    if !(20..=MAX_REASON_LEN).contains(&reason_len) {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "reason_too_short",
-                "message": "Review reason must be between 20 and 1000 characters",
-                "min_chars": 20,
-                "max_chars": MAX_REASON_LEN,
-                "actual_chars": reason_len
-            }),
-        );
-    }
+    let trimmed_reason = match optional_reason(&req.reason, MAX_REASON_LEN) {
+        Ok(reason) => reason,
+        Err(response) => return response,
+    };
+    let person = crate::access_gate::signed_in_person(&state, &headers).await;
+    let asked = |key: &str| {
+        stored_request
+            .as_ref()
+            .and_then(|r| r.get(key))
+            .and_then(Value::as_str)
+            .unwrap_or("")
+    };
 
     let decision_record = json!({
         "request_id": req_id,
         "decision": req.decision,
         "reason": trimmed_reason,
         "actor_subject_id": effective_actor,
+        "actor_name": person.name_for(effective_actor),
         "requester_subject_id": resolved_subjects.requester_subject_id,
+        "requester_username": asked("requester_username"),
+        "requester_name": asked("requester_name"),
         "target_subject_id": resolved_subjects.target_subject_id,
+        "target_username": asked("target_username"),
+        "target_name": asked("target_name"),
         "requested_role": resolved_subjects.requested_role,
         "scope": resolved_subjects.scope,
         "authority": "proposal_only",
@@ -633,6 +644,7 @@ pub(super) struct IamUserAssignRequest {
     pub(super) principal_kind: Option<String>,
     pub(super) role: String,
     pub(super) scope: Option<String>,
+    #[serde(default)]
     pub(super) justification: String,
     pub(super) actor_subject_id: Option<String>,
 }
@@ -737,25 +749,10 @@ pub(super) async fn api_settings_iam_user_assign(
             }),
         );
     }
-    let justification = req.justification.trim();
-    if has_control_chars(justification) || justification.chars().count() < 10 {
-        return settings_json_response(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({
-                "error": "justification_too_short",
-                "message": "Role assignment reason must be at least 10 characters."
-            }),
-        );
-    }
-    if justification.chars().count() > 500 {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "justification_too_long",
-                "message": "Role assignment reason must not exceed 500 characters."
-            }),
-        );
-    }
+    let justification = match optional_reason(&req.justification, 500) {
+        Ok(reason) => reason,
+        Err(response) => return response,
+    };
 
     let auth = extract_auth(&headers);
     let self_up = state.upstream.get_json("/iam/self", auth).await;
@@ -802,6 +799,7 @@ pub(super) async fn api_settings_iam_user_assign(
         "scope": scope,
         "justification": justification,
         "assigned_by": assigned_by,
+        "assigned_by_name": crate::access_gate::signed_in_person(&state, &headers).await.name_for(assigned_by),
         "authority": "console_iam_assignment",
         "execution_authority": false,
         "direct_infra_mutation_blocked": true
@@ -862,6 +860,7 @@ pub(super) struct IamAccessRequestCreate {
     pub(super) target_subject_id: Option<String>,
     pub(super) requested_role: String,
     pub(super) scope: Option<String>,
+    #[serde(default)]
     pub(super) reason: String,
 }
 
@@ -942,25 +941,21 @@ pub(super) async fn api_settings_iam_request_create(
             }),
         );
     }
-    let reason = req.reason.trim();
-    if has_control_chars(reason) || reason.chars().count() < 20 {
-        return settings_json_response(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({
-                "error": "review_reason_too_short",
-                "message": "Permission request reason must be at least 20 characters with specific justification."
-            }),
-        );
-    }
-    if reason.chars().count() > 500 {
-        return settings_json_response(
-            StatusCode::BAD_REQUEST,
-            json!({
-                "error": "review_reason_too_long",
-                "message": "Permission request reason must not exceed 500 characters."
-            }),
-        );
-    }
+    let reason = match optional_reason(&req.reason, 500) {
+        Ok(reason) => reason,
+        Err(response) => return response,
+    };
+    // My own email becomes my account ID, so that I can't decide on the request as somebody else.
+    let person = crate::access_gate::signed_in_person(&state, &headers).await;
+    let account = |typed: &str| {
+        if person.is(typed) {
+            (person.subject_id.clone(), person.username.clone(), person.display_name.clone())
+        } else {
+            (typed.to_string(), String::new(), String::new())
+        }
+    };
+    let (requester, requester_username, requester_name) = account(requester);
+    let (target, target_username, target_name) = account(target);
 
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -970,7 +965,11 @@ pub(super) async fn api_settings_iam_request_create(
     let record = json!({
         "request_id": request_id,
         "requester_subject_id": requester,
+        "requester_username": requester_username,
+        "requester_name": requester_name,
         "target_subject_id": target,
+        "target_username": target_username,
+        "target_name": target_name,
         "requested_role": requested_role,
         "scope": scope,
         "reason": reason,
@@ -988,7 +987,7 @@ pub(super) async fn api_settings_iam_request_create(
             .execute_audited_kv_mutation(
                 &kv_key,
                 &record.to_string(),
-                requester,
+                &requester,
                 "settings.iam.request_create",
                 &idem,
             )
@@ -1035,6 +1034,7 @@ pub(super) struct IamAssignmentUpsertRequest {
     pub(super) assignee_id: String,
     pub(super) assignee_name: Option<String>,
     pub(super) role: Option<String>,
+    #[serde(default)]
     pub(super) justification: String,
     pub(super) actor_subject_id: Option<String>,
 }
@@ -1114,16 +1114,10 @@ pub(super) async fn api_settings_iam_assignment_upsert(
         },
         _ => "Approver",
     };
-    let justification = req.justification.trim();
-    if has_control_chars(justification) || justification.chars().count() < 10 {
-        return settings_json_response(
-            StatusCode::UNPROCESSABLE_ENTITY,
-            json!({
-                "error": "justification_too_short",
-                "message": "Steward assignment reason must be at least 10 characters."
-            }),
-        );
-    }
+    let justification = match optional_reason(&req.justification, 500) {
+        Ok(reason) => reason,
+        Err(response) => return response,
+    };
 
     let actor_label = if state.db.is_configured() || verified_actor != "console-v1-offline-dryrun" {
         verified_actor.as_str()
@@ -1143,6 +1137,7 @@ pub(super) async fn api_settings_iam_assignment_upsert(
         "role": role,
         "justification": justification,
         "assigned_by": actor_label,
+        "assigned_by_name": crate::access_gate::signed_in_person(&state, &headers).await.name_for(actor_label),
         "authority": "stewardship_assignment_only",
         "execution_authority": false
     });

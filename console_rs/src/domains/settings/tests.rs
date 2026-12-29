@@ -209,6 +209,103 @@ async fn settings_runtime_patch_enforces_invariants_and_risk_ack() {
     }
 }
 
+const ACCESS_FLOW_CHILD: &str = "FDAI_TEST_ACCESS_FLOW_CHILD";
+
+#[test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+fn access_is_asked_for_and_decided_without_a_reason_and_keeps_the_names() {
+    let output = std::process::Command::new(std::env::current_exe().expect("test program"))
+        .args(["--exact", "domains::settings::tests::access_flow_child", "--ignored", "--nocapture"])
+        .env(ACCESS_FLOW_CHILD, "1")
+        .env("FDAI_CONSOLE_V1_TRUST_EASY_AUTH", "true")
+        .env("FDAI_EASY_AUTH_ASSERTION_KEY", "fdai-test-easy-auth-assertion-secret-0123456789abcdef")
+        .env_remove("FDAI_OPERATOR_API_LOCAL_AZURE_CLI")
+        .env_remove("FDAI_OPERATOR_CONTROL_TOKEN")
+        .output()
+        .expect("child test");
+    let text = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success(), "{text}{}", String::from_utf8_lossy(&output.stderr));
+    assert!(text.contains("1 passed"), "the child test did not run: {text}");
+}
+
+#[tokio::test]
+#[ignore = "run by access_is_asked_for_and_decided_without_a_reason_and_keeps_the_names"]
+async fn access_flow_child() {
+    use fdai_http_runtime::base64::Engine as _;
+    if std::env::var(ACCESS_FLOW_CHILD).is_err() {
+        return;
+    }
+    let graph = crate::repos::test_graph::TestGraph::create("access_flow", &[], &[]).await;
+    graph
+        .run("CREATE TABLE IF NOT EXISTS state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now())")
+        .await;
+    let secret = std::env::var("FDAI_EASY_AUTH_ASSERTION_KEY").expect("key");
+    let mut state = offline_state()
+        .with_trust_easy_auth(true)
+        .with_easy_auth_assertion_key(Some(secret));
+    state.db = graph.writable();
+    let app = build_router(state);
+    let ask = async |who: &str, name: &str, role: &str, method: &str, path: &str, body: Value| {
+        let mut claims = vec![
+            json!({"typ": "oid", "val": format!("oid-{who}")}),
+            json!({"typ": "preferred_username", "val": format!("{who}@example.com")}),
+            json!({"typ": "name", "val": name}),
+        ];
+        if !role.is_empty() {
+            claims.push(json!({"typ": "roles", "val": role}));
+        }
+        let principal = json!({ "auth_typ": "aad", "claims": claims }).to_string();
+        let request = HttpRequest::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("x-ms-client-principal", fdai_http_runtime::base64::engine::general_purpose::STANDARD.encode(principal))
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        let resp = app.clone().oneshot(request).await.expect("answer");
+        let status = resp.status();
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.expect("body");
+        (status, serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null))
+    };
+    const IAM: &str = "/api/v1/settings/iam";
+    let decisions = format!("{IAM}/decisions");
+    // One person asks on the sign-in page, and an Owner asks on the screen with an email.
+    let (at_door, _) = ask("new", "새사람", "", "POST", "/api/v1/auth/access-requests/self", json!({})).await;
+    let mine = json!({ "requester_subject_id": "kim@example.com", "requested_role": "Approver" });
+    let (on_screen, sent) = ask("kim", "김운영", "Owner", "POST", &format!("{IAM}/requests"), mine).await;
+    let (_, before) = ask("lee", "이소유", "Owner", "GET", IAM, json!({})).await;
+    let decide = json!({ "request_id": sent["request"]["request_id"], "decision": "reject", "requester_subject_id": "someone-else" });
+    let (own, _) = ask("kim", "김운영", "Owner", "POST", &decisions, decide.clone()).await;
+    let (other, _) = ask("lee", "이소유", "Owner", "POST", &decisions, decide).await;
+    let given = json!({ "subject_id": "park@example.com", "display_name": "박운영", "role": "Reader" });
+    let (assigned, _) = ask("lee", "이소유", "Owner", "POST", &format!("{IAM}/users"), given).await;
+    let (_, after) = ask("lee", "이소유", "Owner", "GET", IAM, json!({})).await;
+    let gone = json!({ "subject_id": "park@example.com" });
+    let (removed, _) = ask("lee", "이소유", "Owner", "POST", &format!("{IAM}/users/revoke"), gone).await;
+    graph.remove().await;
+
+    assert_eq!((at_door, on_screen), (StatusCode::CREATED, StatusCode::OK));
+    let waiting = before["data"]["pending_requests"].as_array().expect("requests");
+    let mut seen: Vec<_> = waiting
+        .iter()
+        .map(|r| ["requester_subject_id", "requester_name", "target_name", "requester_username", "reason"].map(|k| r[k].as_str().unwrap_or("missing")))
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(
+        seen,
+        [["oid-kim", "김운영", "김운영", "kim@example.com", ""], ["oid-new", "새사람", "새사람", "new@example.com", ""]]
+    );
+    assert_eq!((own, other), (StatusCode::FORBIDDEN, StatusCode::OK), "nobody decides on their own request");
+    let decision = &after["data"]["recorded_decisions"][0]["decision"];
+    assert_eq!(
+        ["decision", "reason", "target_name", "actor_name"].map(|k| decision[k].as_str().unwrap_or("missing")),
+        ["reject", "", "김운영", "이소유"]
+    );
+    assert_eq!((assigned, removed), (StatusCode::OK, StatusCode::OK));
+    let user = &after["data"]["managed_users"][0];
+    assert_eq!(["justification", "assigned_by_name"].map(|k| user[k].as_str().unwrap_or("missing")), ["", "이소유"]);
+}
+
 const POLICY_ROLE_CHILD: &str = "FDAI_TEST_POLICY_ROLE_CHILD";
 
 /// The sign-in settings come from the environment, which every test shares, so this one runs again in
@@ -245,7 +342,12 @@ async fn operating_policy_roles_child() {
     for (role, status) in [("Approver", StatusCode::FORBIDDEN), ("Owner", StatusCode::OK)] {
         let principal = json!({
             "auth_typ": "aad",
-            "claims": [{"typ": "oid", "val": format!("oid-{role}")}, {"typ": "roles", "val": role}]
+            "claims": [
+                {"typ": "oid", "val": format!("oid-{role}")},
+                {"typ": "roles", "val": role},
+                {"typ": "preferred_username", "val": "asker@example.com"},
+                {"typ": "name", "val": "김운영"}
+            ]
         });
         let header = fdai_http_runtime::base64::engine::general_purpose::STANDARD.encode(principal.to_string());
         let request = |method: &str, path: &str, body: Body| {
@@ -275,11 +377,23 @@ async fn operating_policy_roles_child() {
             let refused: Value = serde_json::from_slice(&bytes).expect("json");
             assert_eq!(refused["error"], json!("owner_role_required"));
         }
+
+        // A request holds the account of the verified person and the names to show for it.
+        let body = json!({ "requester_subject_id": "Asker@example.com", "target_subject_id": "other@example.com", "requested_role": "Reader" });
+        let asked = request("POST", "/api/v1/settings/iam/requests", Body::from(body.to_string()));
+        let resp = app.clone().oneshot(asked).await.expect("request");
+        assert_eq!(resp.status(), StatusCode::OK, "{role}");
+        let bytes = axum::body::to_bytes(resp.into_body(), 1 << 20).await.expect("body");
+        let sent: Value = serde_json::from_slice(&bytes).expect("json");
+        let sent = &sent["request"];
+        assert_eq!(sent["requester_subject_id"], json!(format!("oid-{role}")));
+        assert_eq!([&sent["requester_username"], &sent["requester_name"]], [&json!("asker@example.com"), &json!("김운영")]);
+        assert_eq!([&sent["target_subject_id"], &sent["target_name"], &sent["reason"]], [&json!("other@example.com"), &json!(""), &json!("")]);
     }
 }
 
 #[tokio::test]
-async fn settings_iam_decision_blocks_self_approval_and_short_reason() {
+async fn settings_iam_decision_blocks_self_approval_and_needs_no_reason() {
     let app = build_router(offline_state());
 
     let self_approve = HttpRequest::builder()
@@ -302,7 +416,7 @@ async fn settings_iam_decision_blocks_self_approval_and_short_reason() {
         assert_eq!(resp.status(), StatusCode::FORBIDDEN);
     }
 
-    let short_reason = HttpRequest::builder()
+    let no_reason = HttpRequest::builder()
         .method("POST")
         .uri("/api/v1/settings/iam/decisions")
         .header("content-type", "application/json")
@@ -310,16 +424,15 @@ async fn settings_iam_decision_blocks_self_approval_and_short_reason() {
             json!({
                 "request_id": "req-iam-104",
                 "decision": "approve",
-                "reason": "too short",
                 "actor_subject_id": "kim.lead@org",
                 "requester_subject_id": "park.sre@org"
             })
             .to_string(),
         ));
-    assert!(short_reason.is_ok());
-    if let Ok(req) = short_reason {
+    assert!(no_reason.is_ok());
+    if let Ok(req) = no_reason {
         let Ok(resp) = app.clone().oneshot(req).await;
-        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 }
 
@@ -1331,8 +1444,8 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
     let resp = app.clone().oneshot(ok_user).await.expect("oneshot");
     assert_eq!(resp.status(), StatusCode::OK);
 
-    // 4. Access request with <20 char reason is rejected (422), valid >=20 char succeeds (200)
-    let short_req = Request::builder()
+    // 4. An access request needs no reason (200), but one that is too long is refused (400)
+    let long_req = Request::builder()
         .method("POST")
         .uri("/api/v1/settings/iam/requests")
         .header("content-type", "application/json")
@@ -1340,13 +1453,13 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
             json!({
                 "requester_subject_id": "park@company.com",
                 "requested_role": "Approver",
-                "reason": "너무 짧음"
+                "reason": "가".repeat(501)
             })
             .to_string(),
         ))
-        .expect("build short req");
-    let resp = app.clone().oneshot(short_req).await.expect("oneshot");
-    assert_eq!(resp.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        .expect("build long req");
+    let resp = app.clone().oneshot(long_req).await.expect("oneshot");
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
 
     let ok_req = Request::builder()
         .method("POST")
@@ -1357,8 +1470,7 @@ async fn settings_iam_b_option_full_user_request_and_assignment_contracts() {
                 "requester_subject_id": "park@company.com",
                 "target_subject_id": "oncall@company.com",
                 "requested_role": "Approver",
-                "scope": "rg-prod-kr",
-                "reason": "주말 온콜 교대 기간 동안 AKS 복구 조치 승인자 권한이 필요합니다."
+                "scope": "rg-prod-kr"
             })
             .to_string(),
         ))

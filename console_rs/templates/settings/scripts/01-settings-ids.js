@@ -177,7 +177,7 @@
         const roleText = row?.querySelector(".sl-iam-role-pill")?.textContent?.trim() || "";
         text.textContent = iamDecide === "approve"
           ? tx(`${subjectText}의 ${roleText} 권한 요청을 승인합니다. 실제 역할은 Entra ID에 반영된 뒤 바뀝니다.`, `Approve the ${roleText} role for ${subjectText}. The role changes once Entra ID applies it.`)
-          : tx(`${subjectText}의 ${roleText} 권한 요청을 반려합니다. 이유는 운영 이력에 남습니다.`, `Decline the ${roleText} role for ${subjectText}. The reason stays in the audit history.`);
+          : tx(`${subjectText}의 ${roleText} 권한 요청을 반려합니다. 운영 이력에 남습니다.`, `Decline the ${roleText} role for ${subjectText}. This is recorded in the audit history.`);
       } else if (button.id === "slIamAssignUserBtn") {
         const who = document.getElementById("slIamUserDisplayName")?.value.trim() || document.getElementById("slIamUserSubject")?.value.trim();
         const role = document.getElementById("slIamUserRole")?.selectedOptions[0]?.textContent.trim() || "";
@@ -227,22 +227,18 @@
       if (!button) return false;
       if (button.id === "slIamAssignUserBtn") {
         const sub = (document.getElementById("slIamUserSubject")?.value || "").trim();
-        const reason = (document.getElementById("slIamUserReason")?.value || "").trim();
         const scopeSel = document.getElementById("slIamUserScope")?.value || "subscription";
         const scopeCustom = (document.getElementById("slIamUserScopeCustom")?.value || "").trim();
-        return !sub || reason.length < 10 || (scopeSel === "__custom__" && !scopeCustom);
+        return !sub || (scopeSel === "__custom__" && !scopeCustom);
       }
       if (button.id === "slIamAssignStewardBtn") {
-        const id = (document.getElementById("slIamStewardId")?.value || "").trim();
-        const reason = (document.getElementById("slIamStewardReason")?.value || "").trim();
-        return !id || reason.length < 10;
+        return !(document.getElementById("slIamStewardId")?.value || "").trim();
       }
       if (button.id === "slIamReqSubmitBtn") {
-        const req = (document.getElementById("slIamReqRequester")?.value || "").trim();
-        const reason = (document.getElementById("slIamReqReason")?.value || "").trim();
+        const req = iamRequester();
         const scopeSel = document.getElementById("slIamReqScope")?.value || "subscription";
         const scopeCustom = (document.getElementById("slIamReqScopeCustom")?.value || "").trim();
-        return !req || reason.length < 20 || (scopeSel === "__custom__" && !scopeCustom);
+        return !req || (scopeSel === "__custom__" && !scopeCustom);
       }
       if (button.id === "slModelAddBtn") {
         const famSel = document.getElementById("slModelAddFamily")?.value || "";
@@ -318,9 +314,7 @@
         toast("요청을 완료하지 못했습니다. 입력값은 유지됩니다. 연결 상태를 확인한 뒤 다시 시도하세요.");
       } finally {
         btn.setAttribute("aria-busy", "false");
-        if (btn.id === "slIamReqSubmitBtn") {
-          btn.disabled = (document.getElementById("slIamReqReason")?.value || "").trim().length < 20;
-        } else if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) {
+        if (!wasDisabled && !btn.hasAttribute("data-sl-action-complete")) {
           btn.disabled = false;
         }
         const form = btn.closest("[data-sl-form-panel]");
@@ -1541,6 +1535,12 @@
 
     let dbWritesAllowed = null;
     let currentIamActorId = "";
+    let currentIamActorEmail = "";
+    /** Who asks for access: the account that was typed, or the person who is signed in. */
+    function iamRequester() {
+      const typed = (document.getElementById("slIamReqRequester")?.value || "").trim();
+      return typed || (currentIamActorId === "console-v1-operator" ? "" : currentIamActorId);
+    }
     function syncReadonlyPills(allowed) {
       if (typeof allowed === "boolean") dbWritesAllowed = allowed;
       const showReadonly = dbWritesAllowed === false;

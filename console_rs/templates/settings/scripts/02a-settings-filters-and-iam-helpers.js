@@ -158,21 +158,6 @@
       applyIamRequestFilter();
     });
     const iamInboxListEl = document.getElementById("slIamInboxList");
-    const syncIamReasonState = (input) => {
-      if (!input) return;
-      const reqId = input.getAttribute("data-iam-reason") || "";
-      const len = input.value.trim().length;
-      const box = input.closest("[data-iam-req]");
-      const cnt = box?.querySelector("[data-iam-char]");
-      const ready = len >= 20;
-      if (cnt) {
-        cnt.classList.toggle("is-ready", ready);
-        cnt.textContent = tx(`${len} / 20자`, `${len} / 20`);
-      }
-      box?.querySelectorAll(`[data-iam-id="${reqId}"]`).forEach((btn) => {
-        btn.disabled = !ready || btn.hasAttribute("data-sl-action-complete");
-      });
-    };
     iamInboxListEl?.addEventListener("input", (ev) => {
       const input = ev.target?.closest?.("[data-iam-reason]");
       if (!input) return;
@@ -182,7 +167,6 @@
           chip.classList.remove("is-selected");
         }
       });
-      syncIamReasonState(input);
     });
     const handleIamUtilityClick = (ev) => {
       const copyBtn = ev.target?.closest?.("[data-iam-copy-oid]");
@@ -229,7 +213,6 @@
           box.querySelectorAll("[data-iam-quick-reason]").forEach((c) => {
             c.classList.toggle("is-selected", c === quickChip);
           });
-          syncIamReasonState(reasonInput);
           const targetBtn = box.querySelector(`[data-iam-decide="${quickKind}"][data-iam-id="${reqId}"]`);
           if (targetBtn && !targetBtn.disabled) targetBtn.focus();
         }

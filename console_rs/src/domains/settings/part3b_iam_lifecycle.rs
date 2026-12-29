@@ -587,43 +587,12 @@ pub(super) fn validate_authoritative_decision(
     })
 }
 
-pub(super) fn validate_revoke_reason(
-    raw_reason: &str,
-) -> Result<&str, (StatusCode, &'static str, &'static str)> {
-    let trimmed = raw_reason.trim();
-    if has_control_chars(trimmed) {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "invalid_revoke_reason",
-            "Revocation reason must not contain control characters.",
-        ));
-    }
-    let len = trimmed.chars().count();
-    if len < 10 {
-        return Err((
-            StatusCode::UNPROCESSABLE_ENTITY,
-            "revoke_reason_too_short",
-            "Revocation reason must be at least 10 characters with specific justification.",
-        ));
-    }
-    if len > 500 {
-        return Err((
-            StatusCode::BAD_REQUEST,
-            "revoke_reason_too_long",
-            "Revocation reason must not exceed 500 characters.",
-        ));
-    }
-    Ok(trimmed)
-}
-
 pub(super) fn validate_user_revocation(
     effective_actor: &str,
     target_subject_id: &str,
     current_record: Option<&Value>,
     active_owner_count: usize,
-    reason: &str,
 ) -> Result<String, (StatusCode, &'static str, &'static str)> {
-    let _ = validate_revoke_reason(reason)?;
     let Some(record) = current_record else {
         return Err((
             StatusCode::NOT_FOUND,
@@ -667,6 +636,7 @@ pub(super) fn validate_user_revocation(
 #[derive(Debug, Deserialize)]
 pub(super) struct IamUserRevokeRequest {
     pub(super) subject_id: String,
+    #[serde(default)]
     pub(super) reason: String,
     pub(super) actor_subject_id: Option<String>,
 }
@@ -697,11 +667,9 @@ pub(super) async fn api_settings_iam_user_revoke(
             }),
         );
     }
-    let reason = match validate_revoke_reason(&req.reason) {
-        Ok(r) => r,
-        Err((status, code, msg)) => {
-            return settings_json_response(status, json!({ "error": code, "message": msg }));
-        }
+    let reason = match optional_reason(&req.reason, 500) {
+        Ok(reason) => reason,
+        Err(response) => return response,
     };
 
     let auth = extract_auth(&headers);
@@ -763,7 +731,6 @@ pub(super) async fn api_settings_iam_user_revoke(
             subject_id,
             existing_val,
             active_owner_count,
-            reason,
         ) {
             Ok(role) => role,
             Err((status, code, msg)) => {
@@ -771,12 +738,15 @@ pub(super) async fn api_settings_iam_user_revoke(
             }
         };
 
+        let person = crate::access_gate::signed_in_person(&state, &headers).await;
+        let revoked_by_name = person.name_for(revoked_by);
         let mut tombstone = existing_val.cloned().unwrap_or_else(|| json!({}));
         if let Some(obj) = tombstone.as_object_mut() {
             obj.insert("subject_id".to_string(), json!(subject_id));
             obj.insert("previous_role".to_string(), json!(previous_role));
             obj.insert("revoked".to_string(), json!(true));
             obj.insert("revoked_by".to_string(), json!(revoked_by));
+            obj.insert("revoked_by_name".to_string(), json!(revoked_by_name));
             obj.insert("revoked_at_ms".to_string(), json!(now_ms));
             obj.insert("revoke_reason".to_string(), json!(reason));
             obj.insert("authority".to_string(), json!("console_iam_revocation"));
@@ -839,6 +809,7 @@ pub(super) async fn api_settings_iam_user_revoke(
 pub(super) struct IamAssignmentRevokeRequest {
     pub(super) agent: String,
     pub(super) duty: String,
+    #[serde(default)]
     pub(super) reason: String,
     pub(super) actor_subject_id: Option<String>,
 }
@@ -878,11 +849,9 @@ pub(super) async fn api_settings_iam_assignment_revoke(
             );
         }
     };
-    let reason = match validate_revoke_reason(&req.reason) {
-        Ok(r) => r,
-        Err((status, code, msg)) => {
-            return settings_json_response(status, json!({ "error": code, "message": msg }));
-        }
+    let reason = match optional_reason(&req.reason, 500) {
+        Ok(reason) => reason,
+        Err(response) => return response,
     };
 
     let revoked_by = if state.db.is_configured() || verified_caller != "console-v1-offline-dryrun" {
@@ -928,12 +897,15 @@ pub(super) async fn api_settings_iam_assignment_revoke(
             );
         }
 
+        let person = crate::access_gate::signed_in_person(&state, &headers).await;
+        let revoked_by_name = person.name_for(revoked_by);
         let mut tombstone = existing_val;
         if let Some(obj) = tombstone.as_object_mut() {
             obj.insert("agent".to_string(), json!(agent));
             obj.insert("duty".to_string(), json!(duty));
             obj.insert("revoked".to_string(), json!(true));
             obj.insert("revoked_by".to_string(), json!(revoked_by));
+            obj.insert("revoked_by_name".to_string(), json!(revoked_by_name));
             obj.insert("revoked_at_ms".to_string(), json!(now_ms));
             obj.insert("revoke_reason".to_string(), json!(reason));
             obj.insert("authority".to_string(), json!("console_steward_revocation"));
@@ -1085,7 +1057,6 @@ mod tests {
             "owner@contoso.com",
             Some(&owner_rec),
             2,
-            "Attempting self owner revocation test",
         );
         assert!(matches!(
             self_rev,
@@ -1097,7 +1068,6 @@ mod tests {
             "owner@contoso.com",
             Some(&owner_rec),
             1,
-            "Attempting last owner revocation test",
         );
         assert!(matches!(
             last_rev,
@@ -1110,7 +1080,6 @@ mod tests {
             "dev@contoso.com",
             Some(&contrib_rec),
             1,
-            "Project offboarding completed cleanly",
         );
         assert_eq!(ok_rev.ok().as_deref(), Some("Contributor"));
 
@@ -1121,7 +1090,6 @@ mod tests {
             "dev@contoso.com",
             Some(&revoked_rec),
             2,
-            "Duplicate revocation should return conflict",
         );
         assert!(matches!(
             dup_rev,
