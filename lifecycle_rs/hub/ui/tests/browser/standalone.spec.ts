@@ -170,8 +170,8 @@ for (const mode of ["local-development", "remote"] as const) {
       expect(registryRequests).toEqual([]);
       expect(localSessions).toBeGreaterThanOrEqual(1);
     } else {
-      // Without the serial registry, the screen names the read-only Blob source it shows instead.
-      await expect(page.getByText("This Release Hub runs in Blob storage mode", { exact: false })).toBeVisible();
+      // Without a named issuer, the screen says so and names the read-only Blob source it shows instead.
+      await expect(page.getByText("Serial issuance is off on this Release Hub", { exact: false })).toBeVisible();
       await expect(page.getByRole("status").filter({ hasText: "https://hub.msfdai.com / Blob" })).toBeVisible();
       await expect(page.getByRole("row", { name: /example-installation/ })).toBeVisible();
       await expect(page.getByRole("button", { name: "Issue serial" })).toHaveCount(0);
