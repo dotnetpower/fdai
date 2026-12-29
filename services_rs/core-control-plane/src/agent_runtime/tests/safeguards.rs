@@ -816,7 +816,7 @@ agent_tests! {
         assert_eq!(field("4", "status").await, "expired");
     }
 
-    a_replica_change_in_a_cluster_waits_for_an_undo_that_worked_on_the_same_app(lab) {
+    a_replica_change_in_a_cluster_waits_for_an_undo_that_somebody_saw_work(lab) {
         const SCALE_OUT: &str = "ops.scale-out";
         lab.enforced(SCALE_OUT).await;
         lab.app_shows(2, "");

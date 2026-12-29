@@ -167,7 +167,7 @@
       const isNew = !checks && nowMs - Date.parse(String(raw.parked_at || "")) < 60000;
       if (checks !== "running" && !isNew) return null;
       const why = {
-        undo_not_tested: ["이 앱이나 리소스에서 되돌리기가 되는지 먼저 시험해야 합니다. 대상(앱이면 그 클러스터)에 fdai-drill=allowed 태그가 있으면 FDAI가 시험을 제안합니다.", "The undo has to be tested on this app or resource first. FDAI proposes the test when the target, or the cluster of the app, has the tag fdai-drill=allowed."],
+        undo_not_tested: ["이런 종류의 변경을 되돌릴 수 있는지 처음 한 번 시험해야 합니다. 시험해도 되는 리소스(앱이면 그 클러스터)에 fdai-drill=allowed 태그를 붙이면 FDAI가 시험을 제안합니다.", "The undo of this kind of change has to be tested once. FDAI proposes the test when a resource that may be used for it, or the cluster of an app, has the tag fdai-drill=allowed."],
         executor_not_available: ["조치를 실행하는 서비스에 연결되면 이어서 확인합니다.", "The check goes on when the service that carries out actions can be reached."],
         the_executor_needs_an_update: ["조치를 실행하는 서비스를 업데이트하면 이어서 확인합니다.", "The check goes on after an update of the service that carries out actions."],
       }[String(raw.checks_wait_for || "")];

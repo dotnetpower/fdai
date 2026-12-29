@@ -304,7 +304,7 @@ pub(super) async fn approvals(db: &DbHandle, lookup: &EvidenceLookup) -> LookupR
     // fdai-ignore: fdai-ql/rust-sqli-format reason=every inserted value is a quoted literal, a number or constant text
     let asked = format!(
         // fdai-ignore: fdai.rust.sql-format-string reason=values are quoted literals
-        "SELECT to_char(park.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), COALESCE(park.value->>'action_type', ''), \
+        "SELECT COALESCE(NULLIF(park.value->>'parked_at', ''), to_char(park.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), COALESCE(park.value->>'action_type', ''), \
          COALESCE(park.value->'action'->>'target_resource_ref', ''), COALESCE(park.value->>'submitter_oid', ''), \
          COALESCE(park.value->>'status', ''), COALESCE(said.value->>'decision', ''), COALESCE(said.value->>'actor', ''), \
          COALESCE(run.value->>'state', ''), COALESCE(CASE WHEN run.value->>'state' = 'held' THEN run.value->>'hold_reason' ELSE run.value->>'reason' END, ''), \
