@@ -1,7 +1,7 @@
 ---
 title: 에스컬레이션과 상시 권한(감독형 OODA 루프)
 translation_of: escalation-and-standing-authority.md
-translation_source_sha: cca2eda897a3299ca2cfa19707294cfbd261493c
+translation_source_sha: 87a90f45b4a63162e956e8cf0d54a2256e22fb4e
 translation_revised: 2026-12-26
 ---
 

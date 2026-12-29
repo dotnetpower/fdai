@@ -1,7 +1,7 @@
 ---
 title: 에이전트 워크플로우
 translation_of: agent-workflows.md
-translation_source_sha: c96af96e3a94d29567eb19a9b52026e211de3f87
+translation_source_sha: 0f875b94faf80ac255e406471aa3e39e529b6c0c
 translation_revised: 2026-12-26
 ---
 

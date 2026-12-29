@@ -1,7 +1,7 @@
 ---
 title: Action 온톨로지
 translation_of: action-ontology.md
-translation_source_sha: 929e5d3689a186c93008708e01ac638e0d78b82c
+translation_source_sha: b69e661de5989a4a13b93182134f79b7c22487cb
 translation_revised: 2026-11-30
 ---
 

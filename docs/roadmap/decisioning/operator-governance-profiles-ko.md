@@ -1,7 +1,7 @@
 ---
 title: 운영자 거버넌스 프로필
 translation_of: operator-governance-profiles.md
-translation_source_sha: 59718cc8d9df70ac046da8843899837344034ec0
+translation_source_sha: 919b797d02418d3cdbac6e8d138f4c92f32a400c
 translation_revised: 2026-12-26
 ---
 # 운영자 거버넌스 프로필

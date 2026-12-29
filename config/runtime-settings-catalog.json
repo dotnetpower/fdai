@@ -373,6 +373,7 @@
     {"name": "FDAI_LOOPBACK_ALLOWED_HOSTS", "class": "deployment", "reason": "startup_address"},
     {"name": "FDAI_UPSTREAM_CONNECT_TIMEOUT_MS", "class": "deployment", "reason": "startup_address"},
     {"name": "FDAI_CONSOLE_RUNTIME_CONFIG_JSON", "class": "deployment", "reason": "startup_address"},
+    {"name": "FDAI_PRODUCT_VERSION", "class": "deployment", "reason": "installer_managed"},
     {"name": "XDG_CACHE_HOME", "class": "deployment", "reason": "image_path"},
     {"name": "FDAI_SETTINGS_LOCKED", "class": "deployment", "reason": "settings_store"},
     {"name": "FDAI_SETTINGS_SECRET_DIR", "class": "deployment", "reason": "settings_store"},

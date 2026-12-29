@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온 지원 부록
 translation_of: README.md
-translation_source_sha: 0358ac512dabea36be55a62866fd135001017c2e
+translation_source_sha: ad9113d9b5515c797507ed65dc2ee7a04b4d594f
 translation_revised: 2026-12-26
 ---
 

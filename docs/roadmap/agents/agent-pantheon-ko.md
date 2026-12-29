@@ -1,7 +1,7 @@
 ---
 title: 에이전트 판테온
 translation_of: agent-pantheon.md
-translation_source_sha: 0570481a1c0cf8ac72e8625b3fb395c9283ce6fb
+translation_source_sha: 6ad03094f723221aa76a8466efe736a82100e644
 translation_revised: 2026-12-28
 ---
 # 에이전트 판테온
