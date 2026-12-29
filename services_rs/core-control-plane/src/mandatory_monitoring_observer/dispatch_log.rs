@@ -19,6 +19,7 @@ use fdai_http_runtime::ring::digest::{digest, SHA256};
 use fdai_http_runtime::serde::{Deserialize, Serialize};
 
 use super::finding_dispatch_digest;
+use super::joined_alerts::{self, ToldAct};
 
 const HOUR_MS: i64 = 60 * 60 * 1_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
@@ -31,6 +32,10 @@ const REMEMBER_EPISODES_MS: i64 = 9 * DAY_MS;
 #[serde(crate = "fdai_http_runtime::serde", default)]
 pub struct DispatchLog {
     pub pending: Vec<MandatoryControlFinding>,
+    /// Alerts that were sent and that another control completed since: the first finding, and the whole.
+    pub completed: Vec<(MandatoryControlFinding, MandatoryControlFinding)>,
+    /// What was alerted in the last hours, so that one act is one alert.
+    acts: Vec<ToldAct>,
     digests: VecDeque<String>,
     /// `finding statement -> event times it was alerted for`.
     episodes: BTreeMap<String, Vec<i64>>,
@@ -141,10 +146,36 @@ impl DispatchLog {
         } else {
             self.first_statement(f)
         };
-        if is_new {
+        if is_new && !(joined_alerts::can_join(f) && self.join(f)) {
             self.pending.push(f.clone());
         }
         is_new
+    }
+
+    /// `true` when an alert about the same act takes this finding, so that it needs no message.
+    fn join(&mut self, f: &MandatoryControlFinding) -> bool {
+        self.unsaved = true;
+        for act in self.acts.iter_mut().rev() {
+            let before = act.alert();
+            let waiting = self.pending.iter().position(|p| *p == before);
+            if !act.takes(f, waiting.is_some()) {
+                continue;
+            }
+            if act.add(f) {
+                let whole = act.alert();
+                match waiting {
+                    Some(at) => {
+                        act.sent_as(&whole);
+                        self.pending[at] = whole;
+                    }
+                    None => self.completed.push((act.first().clone(), whole)),
+                }
+            }
+            return true;
+        }
+        self.acts.push(ToldAct::new(f));
+        joined_alerts::forget_old(&mut self.acts);
+        false
     }
 
     pub fn prune(&mut self, now_ms: i64) {
@@ -170,6 +201,8 @@ impl DispatchLog {
             self.episodes.entry(key).or_default().extend(times);
         }
         self.pending.splice(0..0, saved.pending);
+        self.completed.splice(0..0, saved.completed);
+        self.acts.splice(0..0, saved.acts);
     }
 }
 

@@ -157,11 +157,11 @@ async fn offline_answer_is_labelled_and_carries_no_live_numbers() -> Result<(), 
 #[test]
 fn a_control_carries_its_unchecked_critical_alerts_only_when_they_were_read() {
     let controls = json!({ "controls": [{ "control_id": "fdai.mon.al-14" }, { "control_id": "fdai.mon.al-01" }] });
-    let alerts = json!([{ "category": "fdai.mon.al-14" }, { "category": "fdai.mon.al-14" }, { "category": "other" }]);
+    let alerts = json!([{ "category": "fdai.mon.al-14" }, { "category": "fdai.mon.al-14", "observation": "x [actor=a; also_controls=al-01,zz]" }, { "category": "other" }]);
     let mut body = controls.clone();
     add_open_alerts(&mut body, &json!({ "measurement_status": "measured", "alerts": alerts }));
     assert_eq!(body["controls"][0]["open_critical_alerts"], 2);
-    assert_eq!(body["controls"][1]["open_critical_alerts"], 0);
+    assert_eq!(body["controls"][1]["open_critical_alerts"], 1, "named by the alert of another control");
     let mut unread = controls.clone();
     add_open_alerts(&mut unread, &json!({ "measurement_status": "not-measured", "alerts": [] }));
     assert_eq!(unread, controls);

@@ -326,6 +326,10 @@
       if (Number(fields.suppressed_duplicates) > 0) {
         add(["묶인 중복 알림", "Grouped duplicates"], [`${fields.suppressed_duplicates}건`, fields.suppressed_duplicates]);
       }
+      const also = String(fields.also_controls || "").split(",").map((id) => id.trim())
+        .map((id) => (id === "pq-02" ? ["네트워크 노출 설정 변경", "Network exposure setting changed"] : OPS_MONITOR_NAME_TEXT[id] || OPS_MONITOR_CHECK_TEXT[id]?.[0]))
+        .filter(Boolean);
+      if (also.length) add(["같은 작업에서 함께 확인됨", "Also found in the same operation"], [also.map((n) => n[0]).join(", "), also.map((n) => n[1]).join(", ")]);
       const done = (head, summary, next) => ({ title: head, summary, next, facts, target, operation, caller: fields.caller || "", recordedTitle: title });
 
       const known = operation ? OPS_ALERT_OPERATION_TEXT.find(([re]) => re.test(operation)) : null;

@@ -133,3 +133,35 @@ async fn an_alert_raised_without_a_database_reaches_the_console_later() {
     })
     .await;
 }
+
+#[tokio::test]
+#[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+async fn a_control_that_finds_a_told_act_later_completes_its_record() {
+    with_test_database(|db| async move {
+        let state = state_on(db.cfg.clone(), &Arc::new(MockSource::default()));
+        let address = PIP.replace("pip-rogue", "pip-joined");
+        let finding = |control: &str, actor: &str, at: i64, evidence: &[&str]| -> MandatoryControlFinding {
+            fdai_http_runtime::serde_json::from_value(json!({
+                "control_id": control, "priority": "high", "severity": "critical", "channel": "teams_sms",
+                "direct_azure_alert_sms": false, "status": "violated", "actor": actor, "source_ip": "", "target_resource": address,
+                "subscription_id": "sub-1", "event_time_ms": at, "title_en": "New", "title_ko": "새 주소",
+                "evidence": evidence, "governance_proposal_hint": null
+            }))
+            .expect("finding")
+        };
+        let now = current_unix_ms();
+        state.enqueue_findings(&[finding("fdai.mon.pq-02", "unknown-caller", now, &["is_ci=false"])]).await;
+        state.flush_pending_alerts().await;
+        db.scalar("UPDATE state_kv SET value = value || '{\"state\": \"acknowledged\"}' WHERE key LIKE 'runtime:operational-alert:%' RETURNING 'x'").await;
+        state.enqueue_findings(&[finding("fdai.mon.al-10", "a@example.invalid", now - 5 * MINUTE, &["is_new=true"])]).await;
+        state.flush_pending_alerts().await;
+
+        assert_eq!(records(&db, "pip-joined").await, "1");
+        assert_eq!(alerts(&state).await, 1);
+        assert_eq!(
+            db.scalar("SELECT value->>'state' || ' ' || (value->>'observation') FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'").await,
+            "acknowledged 새 주소 [actor=a@example.invalid; is_ci=false; also_controls=al-10]"
+        );
+    })
+    .await;
+}

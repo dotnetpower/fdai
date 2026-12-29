@@ -268,6 +268,11 @@ test("an alert summary keeps recorded values out of its sentences and does not r
   assert.equal(texts([read.title, read.summary, read.next, read.facts]).includes(SUB), false);
 });
 
+test("an alert names what other controls found in the same operation", () => {
+  const read = detail.opsReadAlert({ category: "fdai.mon.al-08", title: "New account", observation: "x [actor=a; also_controls=pq-02,zz]", resource: "/r/a" });
+  assert.match(texts(read.facts), /같은 작업에서 함께 확인됨.*네트워크 노출 설정 변경/);
+});
+
 test("an alert about an unknown target says so and still has a next step", () => {
   const read = detail.opsReadAlert({ category: "something_new", title: "Unmapped alert", observation: "" });
   assert.equal(read.title, null);

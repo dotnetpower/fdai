@@ -1157,6 +1157,8 @@ fn alert_dedup_key(event: &OperationalAlertEvent, part: Option<&str>) -> String 
 }
 
 mod alert_digest;
+mod amended_alerts;
+pub(crate) use amended_alerts::amend_security_alert;
 pub(crate) mod change_alerts;
 mod finding_delivery;
 use finding_delivery::defer_delivery;
