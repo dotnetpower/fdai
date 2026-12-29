@@ -50,6 +50,8 @@ describe("update findings", () => {
     );
     expect(warnings).toEqual(["Ingress IP Rules: none", "slow"]);
     expect(warningText("Ingress IP Rules: 1 rule", "ko")).toBe("Console에 접속할 수 있는 주소가 제한되어 있습니다: 1 rule");
+    expect(warningText("self-hosted PostgreSQL 'ca-pg' has no Azure PITR; recorded pre-migration time 2026-01-02T03:04:05Z.", "ko"))
+      .toBe("이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: 2026-01-02T03:04:05Z.");
     expect(warningText("slow", "ko")).toBe("slow");
     expect(warningText("AI model missing (quota): region x has no free quota", "ko")).toMatch(/할당량을 늘리거나.*상세: region x/);
     expect(warningText("AI model missing (create_failed): why", "ko")).toContain("모델을 만들지 못했습니다. 상세: why");

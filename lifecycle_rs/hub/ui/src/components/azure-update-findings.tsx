@@ -83,6 +83,10 @@ const WARNING_KO: readonly (readonly [RegExp, string])[] = [
     /^the database '[^']+' has no automatic backup\. Make one before the update: /,
     "이 데이터베이스에는 자동 백업이 없습니다. 업데이트 전에 다음 명령으로 백업하세요: ",
   ],
+  [
+    /^self-hosted PostgreSQL '[^']+' has no Azure PITR; recorded pre-migration time /,
+    "이 데이터베이스는 Azure 자동 백업으로 되돌릴 수 없습니다. 데이터베이스를 바꾸기 직전 시각: ",
+  ],
   [/^Observer Access: UPDATE REQUIRED/, "관찰용 읽기 권한을 새 버전에 맞게 추가합니다: "],
   ...(
     [
