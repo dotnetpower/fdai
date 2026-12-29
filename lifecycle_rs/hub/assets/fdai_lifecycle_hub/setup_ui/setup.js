@@ -548,10 +548,152 @@
   // The server adds this sentence to the completion message only when the installation has no public
   // ingress, so it also covers an existing installation that kept its public address.
   const PRIVATE_ACCESS_MARK = "It has no public address: ";
-  function privateAccess(message, url) {
-    const isPrivate = String(message || "").includes(PRIVATE_ACCESS_MARK);
-    const zone = isPrivate ? /^https:\/\/[^./]+\.([a-z0-9.-]+\.azurecontainerapps\.io)(?:[:/]|$)/i.exec(String(url || "")) : null;
-    return { isPrivate, zone: zone ? zone[1] : "" };
+  function privateAccess(message) {
+    return String(message || "").includes(PRIVATE_ACCESS_MARK);
+  }
+  // Which problems keep this computer from opening the new installation. `check` comes from the Hub
+  // (console-access) and `browser` from the hidden frame: "ok", "fail" or "" when it gave no answer.
+  // The browser decides whether it opens, and the Hub finds the step that stops it.
+  function consoleAccessView(check, browser) {
+    const checked = check?.state === "checked", found = checked && Array.isArray(check.problems) ? check.problems : [];
+    const answered = found.filter(p => p === "allow" || p === "not_ready");
+    let problems = found;
+    if (answered.length) problems = answered;
+    else if (browser === "ok") problems = [];
+    else if (browser === "fail" && checked && check.same_computer === false) problems = check.private ? ["path", "name"] : ["path"];
+    else if (browser === "fail" && checked && !found.length) problems = ["browser"];
+    // A public address needs no company DNS record, so an unknown name means a blocked way out.
+    if (checked && !check.private) problems = [...new Set(problems.map(p => p === "name" ? "path" : p))];
+    const state = problems.length ? "fail" : browser === "ok" || (checked && check.https === "ok") ? "ok" : "unknown";
+    const all = !checked || check.private ? ["path", "name", "hosts", "tls", "browser"] : ["path", "tls", "browser"];
+    // One computer can open the address with a hosts line as soon as the path is open.
+    const needed = problems.includes("name") && !problems.includes("path") ? [...problems, "hosts"] : problems;
+    return { state, problems, needed, rest: checked ? all.filter(id => !needed.includes(id)) : [] };
+  }
+  function consoleAccessSteps(check, browser, lang) {
+    const t = (ko, en) => lang === "ko" ? ko : en;
+    if (check?.state !== "checked") return [];
+    const ips = Array.isArray(check.resolved) ? check.resolved.join(", ") : "", at = `${check.used_ip || check.ip || ""}:${check.port || 443}`;
+    const dns = {
+      ok: ips, missing: t("DNS가 이 이름을 모릅니다", "DNS does not know this name"), timeout: t("DNS가 응답하지 않습니다", "DNS does not answer"),
+      other: t(`다른 주소(${ips})로 연결됩니다. 맞는 주소는 ${check.ip}입니다`, `Points to another address (${ips}). The right one is ${check.ip}`),
+    }[check.dns] || "";
+    const tcp = {
+      ok: at, timeout: t(`${at} 응답 없음. 방화벽이 막거나 경로가 없습니다`, `${at} does not answer. A firewall blocks it or there is no route`),
+      refused: t(`${at} 연결이 거부됩니다`, `${at} refuses the connection`),
+      unreachable: t(`${at}로 가는 경로가 없습니다. VPN 연결을 확인하세요`, `No route to ${at}. Check the VPN connection`),
+      skipped: t("주소를 몰라 확인하지 못했습니다", "Not checked, because the address is unknown"),
+    }[check.tcp] || "";
+    const https = {
+      ok: t("응답했습니다", "Answered"), forbidden: t("이 PC의 주소는 허용되지 않습니다 (403)", "The address of this computer is not allowed (403)"),
+      status: t(`아직 준비되지 않았습니다 (HTTP ${check.http_status})`, `Not ready yet (HTTP ${check.http_status})`),
+      certificate: t("다른 인증서가 왔습니다. 보안 장비가 연결을 검사하는 것 같습니다", "Another certificate came back. A security device probably inspects the connection"),
+      cut: t("보안 연결이 중간에 끊깁니다", "The secure connection is cut"), timeout: t("연결은 되지만 응답이 없습니다", "Connected, but no answer"),
+      skipped: t("앞 단계가 막혀 확인하지 못했습니다", "Not checked, because an earlier step is blocked"), unknown: t("확인하지 못했습니다", "Could not be checked"),
+    }[check.https] || "";
+    // These three rows describe the computer of the Hub, which is not always the one of the browser.
+    const where = check.same_computer === false ? t("Hub 컴퓨터: ", "Hub computer: ") : "";
+    const state = value => value === "ok" ? "ok" : value === "skipped" || value === "unknown" ? "none" : "fail";
+    const rows = [
+      { label: where + t("이름 찾기 (DNS)", "Name (DNS)"), state: state(check.dns), text: dns },
+      { label: where + t("연결 (TCP 443)", "Connection (TCP 443)"), state: state(check.tcp), text: tcp },
+      { label: where + t("응답 (HTTPS)", "Answer (HTTPS)"), state: state(check.https), text: https },
+    ];
+    if (browser) rows.push({ label: t("이 브라우저", "This browser"), state: browser, text: browser === "ok" ? t("응답을 받았습니다", "Received an answer") : t("열리지 않습니다", "Does not open") });
+    return rows;
+  }
+  const consoleAccessRecord = (check, lang) => check.zone
+    ? { zone: check.zone, name: "*", line: `*.${check.zone}  A  ${check.ip || (lang === "ko" ? "<사설 IP>" : "<private IP>")}` }
+    : { zone: check.host, name: check.host, line: `${check.host}  A  ${check.ip || (lang === "ko" ? "<사설 IP>" : "<private IP>")}` };
+  function consoleAccessGuide(id, check, profile, lang) {
+    const t = (ko, en) => lang === "ko" ? ko : en, record = consoleAccessRecord(check, lang), dest = check.ip || check.host;
+    const range = check.vnet_cidr ? ` (${check.vnet_cidr})` : "", udr = profile?.egress_mode === "udr";
+    if (id === "path" && !check.private) return {
+      title: t("회사 방화벽에서 나가는 연결 열기", "Open the outbound connection in the company firewall"),
+      paragraphs: [t("공개 주소이지만 이 PC의 네트워크에서 막혀 있습니다. 아래 연결을 허용해 달라고 요청하세요.", "The address is public, but the network of this computer blocks it. Ask for this connection to be allowed.")],
+      code: `${t("사용자 PC", "User computers")} → ${check.host}  TCP ${check.port || 443}`, points: [],
+    };
+    if (id === "path") return {
+      title: t("방화벽과 경로 열기", "Open the firewall and the route"),
+      paragraphs: [t("먼저 이 PC가 사내망이나 VPN에 연결되어 있는지 확인하세요. 연결되어 있다면 아래 연결을 허용해야 합니다.", "First check that this computer is on the company network or VPN. If it is, this connection must be allowed.")],
+      code: `${t("사용자 PC와 VPN 대역", "User computers and the VPN range")} → ${dest}  TCP ${check.port || 443}`,
+      points: [
+        t(`사내망에서 FDAI VNet${range}으로 가는 경로와 돌아오는 경로가 모두 있어야 합니다. 허브 게이트웨이를 거치면 피어링의 게이트웨이 전송이 켜져 있어야 합니다.`, `The company network needs a route to the FDAI VNet${range} and a route back. Through a hub gateway, the peering needs gateway transit.`),
+        ...(udr ? [t("이 설치는 나가는 트래픽을 허브 방화벽으로 보냅니다. 들어오는 연결도 같은 방화벽을 거쳐야 응답이 끊기지 않습니다.", "This installation sends its traffic to the hub firewall. Incoming connections must pass the same firewall, or the answers are dropped.")] : []),
+        t("앱 서브넷에 NSG를 붙였다면 인바운드 TCP 443도 허용하세요.", "If the app subnet has an NSG, allow inbound TCP 443 there too."),
+      ],
+    };
+    if (id === "name") return {
+      title: t("회사 DNS에 이 주소 등록하기", "Make the company DNS know this address"),
+      paragraphs: check.zone ? [t("회사 DNS 서버에서 아래 둘 중 하나를 설정합니다.", "Set up one of these two on the company DNS server.")] : [],
+      code: record.line,
+      points: [
+        ...(check.zone ? [t(`조건부 전달자: ${check.zone} 조회를 허브 VNet의 DNS(Azure DNS Private Resolver의 인바운드 주소 또는 DNS 서버)로 넘깁니다. 이 영역이 그 허브 VNet에 연결되어 있어야 합니다. 168.63.129.16은 Azure 밖에서 쓸 수 없습니다.`, `Conditional forwarder: send queries for ${check.zone} to the DNS in the hub VNet (inbound address of Azure DNS Private Resolver, or a DNS server). The zone must be linked to that hub VNet. 168.63.129.16 does not work from outside Azure.`)] : []),
+        check.zone
+          ? t("직접 등록: 허브에 DNS가 없으면 회사 DNS에 이 영역을 만들고 위 A 레코드를 넣습니다.", "Direct record: without a DNS in the hub, create this zone in the company DNS and add the A record above.")
+          : t("직접 등록: 회사 DNS에 위 A 레코드를 넣습니다.", "Direct record: add the A record above to the company DNS."),
+      ],
+      command: check.dns_link_cli || "",
+      commandTitle: t("중앙 DNS 영역을 쓰는 설치라서 허브 연결은 자동으로 만들지 않았습니다. 연결이 없다면 허브 관리자가 실행합니다.", "This installation uses the central DNS zones, so it did not link them to the hub. If the link is missing, a hub administrator runs this."),
+    };
+    if (id === "hosts") return {
+      title: t("DNS 설정 전까지 이 PC에서만 열기 (임시)", "Open it on this computer until DNS is ready (temporary)"),
+      paragraphs: [t("관리자 권한으로 연 메모장에서 C:\\Windows\\System32\\drivers\\etc\\hosts 끝에 아래 줄을 추가합니다. macOS와 Linux는 /etc/hosts입니다. 방화벽이 열려 있어야 하고, DNS를 설정한 뒤에는 이 줄을 지우세요.", "Open C:\\Windows\\System32\\drivers\\etc\\hosts in Notepad as administrator and add this line at the end. On macOS and Linux it is /etc/hosts. The firewall must be open, and the line must be removed when DNS is ready.")],
+      code: `${check.ip || t("<사설 IP>", "<private IP>")}  ${check.host}`, points: [],
+    };
+    if (id === "tls") return {
+      title: t("보안 장비의 HTTPS 검사에서 제외하기", "Exclude the address from HTTPS inspection"),
+      paragraphs: [t("방화벽이나 프록시가 HTTPS를 검사하면 연결이 끊기거나 인증서 경고가 나옵니다. 아래 주소를 검사 예외로 등록해 달라고 요청하세요.", "When a firewall or proxy inspects HTTPS, the connection is cut or the browser shows a certificate warning. Ask for this address to be excluded.")],
+      code: check.host, points: [],
+    };
+    if (id === "allow") return {
+      title: t("허용 주소에 이 PC 추가하기", "Add this computer to the allowed addresses"),
+      paragraphs: [t(`Console이 정해진 주소에서만 열리도록 설치되었습니다${profile?.console_allowed_cidrs ? ` (현재 ${profile.console_allowed_cidrs})` : ""}. 회사에서 인터넷으로 나가는 공인 IP를 허용 주소에 추가하세요.`, `Console opens only from the allowed addresses${profile?.console_allowed_cidrs ? ` (now ${profile.console_allowed_cidrs})` : ""}. Add the public IP that your company uses for the internet.`)],
+      code: "", points: [],
+    };
+    if (id === "not_ready") return {
+      title: t("Console이 시작될 때까지 기다리기", "Wait until Console has started"),
+      paragraphs: [t(`네트워크는 열려 있고 Console이 HTTP ${check.http_status}로 응답했습니다. 1~2분 뒤 다시 확인하세요. 계속되면 설치 기록의 로그를 확인하세요.`, `The network is open and Console answered with HTTP ${check.http_status}. Check again in one or two minutes. If it stays, look at the log in the installation record.`)],
+      code: "", points: [],
+    };
+    return {
+      title: t("브라우저 설정 확인하기", "Check the browser settings"),
+      paragraphs: [t("PC의 네트워크와 브라우저가 서로 다른 경로를 쓸 때 확인합니다.", "Check these when the browser takes another path than the computer.")],
+      code: "",
+      points: [
+        t("Hub를 다른 컴퓨터에서 실행하고 있다면(SSH 터널 등) 이 PC에도 방화벽과 DNS 설정이 필요합니다. 아래 다른 안내를 확인하세요.", "If the Hub runs on another computer (for example through an SSH tunnel), this computer needs the firewall and DNS settings too. See the other guidance below."),
+        t(`프록시를 쓴다면 ${check.host}를 프록시 예외에 추가합니다.`, `With a proxy, add ${check.host} to the proxy exceptions.`),
+        t("브라우저의 보안 DNS(DNS over HTTPS)를 끕니다. 켜져 있으면 회사 DNS를 거치지 않습니다.", "Turn off secure DNS (DNS over HTTPS) in the browser. It bypasses the company DNS."),
+        ...(check.wsl ? [t("Hub가 WSL에서 실행 중입니다. hosts 파일, DNS, VPN은 Windows 쪽 설정이 적용되어야 합니다.", "The Hub runs in WSL. The hosts file, DNS and VPN must be set on the Windows side.")] : []),
+      ],
+    };
+  }
+  /** Plain text that the operator sends to the network team as it is. */
+  function consoleAccessRequest(check, browser, lang, name = "FDAI Console") {
+    const t = (ko, en) => lang === "ko" ? ko : en, record = consoleAccessRecord(check, lang), port = check.port || 443;
+    const lines = [
+      t(`[${name} 접속 허용 요청]`, `[Request: open access to ${name}]`),
+      t("사용자 PC에서 열 수 있도록 아래 설정을 부탁드립니다.", `Please set up the following so that users can open ${name}.`), "",
+      `${t("주소", "Address")}: https://${check.host}`, "",
+      t("1. 방화벽", "1. Firewall"),
+      `- ${t("출발지: 사용자 PC 대역, VPN 대역 (대역을 적어 주세요)", "Source: user computers and the VPN range (fill in the ranges)")}`,
+      `- ${t("목적지", "Destination")}: ${check.private ? check.ip || check.host : check.host}`,
+      `- ${t("포트", "Port")}: TCP ${port}`,
+    ];
+    if (check.private) {
+      lines.push(
+        `- ${t("경로: 사내망과 FDAI VNet 사이 양방향", "Route: both ways between the company network and the FDAI VNet")}${check.vnet_cidr ? ` (${check.vnet_cidr})` : ""}`, "",
+        check.zone ? t("2. DNS (둘 중 하나)", "2. DNS (one of the two)") : "2. DNS",
+        ...(check.zone ? [`- ${t("조건부 전달자", "Conditional forwarder")}: ${check.zone} → ${t("허브 VNet의 DNS 주소", "address of the DNS in the hub VNet")}`] : []),
+        `- ${t("A 레코드", "A record")}: ${record.line}`,
+      );
+    }
+    lines.push("",
+      t(`${check.private ? 3 : 2}. 로그인 (이미 Microsoft 365를 쓰면 대부분 열려 있음)`, `${check.private ? 3 : 2}. Sign-in (usually open already where Microsoft 365 is used)`),
+      `- ${t("목적지", "Destination")}: login.microsoftonline.com, aadcdn.msauth.net, aadcdn.msftauth.net`, `- ${t("포트", "Port")}: TCP 443`);
+    const steps = consoleAccessSteps(check, browser, lang).filter(step => step.text);
+    if (steps.length) lines.push("", t("현재 확인 결과", "Current result"), ...steps.map(step => `- ${step.label}: ${step.text}`));
+    return lines.join("\n");
   }
   // The account to connect without asking. With several accounts, or when Azure CLI itself uses another
   // identity, the operator chooses: the wrong tenant would be an expensive guess.
@@ -877,6 +1019,7 @@
   const abortCtrl = typeof AbortController !== "undefined" ? new AbortController() : null;
   const listenerOpts = abortCtrl ? { signal: abortCtrl.signal } : undefined;
   let destroyed = false;
+  let consoleAccess = { url: "", busy: false, check: null, browser: "" };
   const en = {
     skip: "Skip to setup", backToHub: "← Installations", local: "Local setup", language: "Language", eyebrow: "INSTALLATION",
     title: "FDAI Setup Wizard",
@@ -1123,8 +1266,9 @@
     readyFinished: (at, took) => [at && `Finished at ${at}`, took && `took ${took}`].filter(Boolean).join(" · "),
     readyStart: "Open Console to get started", readyStartHub: "Your Lifecycle Hub is ready", readyTasks: n => n === 1 ? "One task is left" : `Do ${["", "", "two", "three"][n] || n} things to get started`,
     readyOpenTitle: "Open Console", readyOpenPrivate: "This is a private installation, so the address opens only from your internal network or VPN.", readyOpenPublic: "Sign in with your company account.",
+    accessAgain: "Check again", accessCopyRequest: "Copy the request for the network team",
     readyOpenAllowed: list => `The address opens only from the allowed addresses (${list}). Other addresses get error 403.`,
-    readyRecord: "Installation record", readyRecordNote: n => `${n} stages complete · times and log`, privateDnsMore: "If the address does not open", consoleDnsLinkTitle: "Connect the private address to the hub network",
+    readyRecord: "Installation record", readyRecordNote: n => `${n} stages complete · times and log`, consoleDnsLinkTitle: "Connect the private address to the hub network",
     wlUsed: "Plan used for this installation",
     sumPlace: "Location", sumNetwork: "Network", sumVersion: "Version", sumSubscription: "Subscription",
     sumRange: { none: "Address range is chosen automatically", udr: "Hub route, no public IP", nat: "NAT gateway", existing: "Existing network", public: "Public access" },
@@ -1209,7 +1353,6 @@
     recoveryHelp: "To change the target or region, reset setup, stop Bootstrap, and restart with reviewed launcher options. Requests are never automatically replayed.",
     inspect: "Inspect the saved state", resume: "Resume", reset: "Reset setup", readyTitle: "The installation is complete",
     
-    privateDnsBadge: "Private DNS zone", privateDnsHelp: "Public DNS does not resolve this address. Open it from an internal network that is connected to this VNet and can resolve this zone.",
     openConsole: "Open FDAI Console",
     copyConsoleUrl: "Copy the address", copiedConsoleUrl: "Copied!",
     consoleUnavailable: "A safe HTTPS Console destination is unavailable. Inspect the deployment before continuing.",
@@ -1737,8 +1880,9 @@
     readyFinished: (at, took) => [at && `${at} 완료`, took && `${took} 걸림`].filter(Boolean).join(" · "),
     readyStart: "Console을 열어 시작하세요", readyStartHub: "상시 Lifecycle Hub가 준비되었습니다", readyTasks: n => n === 1 ? "할 일이 한 가지 남았습니다" : `${["", "", "두", "세"][n] || n} 가지만 하면 시작할 수 있습니다`,
     readyOpenTitle: "Console 열기", readyOpenPrivate: "사설망 설치라서 사내망이나 VPN에 연결된 상태에서만 열립니다.", readyOpenPublic: "회사 계정으로 로그인하세요.",
+    accessAgain: "다시 확인", accessCopyRequest: "네트워크 담당자 요청문 복사",
     readyOpenAllowed: list => `허용한 주소(${list})에서만 열립니다. 다른 주소에서는 403 오류가 나옵니다.`,
-    readyRecord: "설치 기록", readyRecordNote: n => `${n}단계 완료 · 단계별 시간과 로그`, privateDnsMore: "주소가 열리지 않는다면", consoleDnsLinkTitle: "사설 주소를 허브 네트워크에 연결",
+    readyRecord: "설치 기록", readyRecordNote: n => `${n}단계 완료 · 단계별 시간과 로그`, consoleDnsLinkTitle: "사설 주소를 허브 네트워크에 연결",
     wlUsed: "이 설치에 사용한 계획",
     sumPlace: "설치 위치", sumNetwork: "네트워크", sumVersion: "버전", sumSubscription: "구독",
     sumRange: { none: "주소 대역 자동 선택", udr: "허브 경유, 공인 IP 없음", nat: "NAT 게이트웨이", existing: "기존 네트워크", public: "공개 접속" },
@@ -1913,7 +2057,6 @@
     recoveryHelp: "대상이나 리전을 바꾸려면 설정을 초기화하고 Bootstrap을 중지한 다음 검토된 시작 옵션으로 다시 실행하세요.",
     inspect: "저장된 상태 점검", resume: "다시 시작", reset: "설정 초기화", readyTitle: "설치가 끝났습니다",
     
-    privateDnsBadge: "프라이빗 DNS 영역", privateDnsHelp: "공인 DNS에서는 조회되지 않는 주소입니다. 이 VNet에 연결되고 이 영역을 조회할 수 있는 사내망에서 접속하세요.",
     openConsole: "FDAI Console 열기", copyConsoleUrl: "주소 복사", copiedConsoleUrl: "복사됨!",
     consoleUnavailable: "안전한 HTTPS Console 주소가 없습니다. 진행하기 전에 배포 상태를 점검하세요.",
     targetSubscription: "대상 구독", bindExecTitle: "Phase-2 Entra 바인딩 (별도 작업)",
@@ -7100,6 +7243,91 @@
     $("failure-error-detail-code").hidden = !error;
     setText("failure-error-detail-code", error);
   }
+  // Loads the probe page in a hidden frame. A Hub without that page, or a blocked frame, gives no answer.
+  function askBrowser() {
+    return new Promise(resolve => {
+      const frame = document.createElement("iframe");
+      const finish = answer => { clearTimeout(limit); window.removeEventListener("message", listen); frame.remove(); resolve(answer); };
+      const listen = event => {
+        const answer = event.data?.fdaiConsoleProbe;
+        if (event.source === frame.contentWindow && event.origin === window.location.origin && (answer === "ok" || answer === "fail")) finish(answer);
+      };
+      const limit = setTimeout(() => finish(""), 15000);
+      // fdai-ignore: fdai-ql/client-postmessage-no-origin-check reason=listen accepts only this frame and only the origin of this page
+      window.addEventListener("message", listen);
+      frame.hidden = true;
+      frame.title = "";
+      frame.src = "/setup/console-probe";
+      document.body.append(frame);
+    });
+  }
+  async function checkConsoleAccess(url) {
+    if (consoleAccess.busy) return;
+    consoleAccess = { ...consoleAccess, url, busy: true };
+    renderConsoleAccess(url);
+    const [check, browser] = await Promise.all([request("console-access", undefined, 60000).catch(() => null), askBrowser()]);
+    if (destroyed) return;
+    consoleAccess = { url, busy: false, check, browser };
+    // The page can show another installation by now.
+    renderConsoleAccess(status?.deployment_ready ? safeConsole(status.console_url) : null);
+  }
+  function accessGuideCard(guide) {
+    const el = (tag, value, className) => { const node = document.createElement(tag); node.textContent = value; if (className) node.className = className; return node; };
+    const card = document.createElement("section");
+    card.className = "access-guide";
+    card.append(el("h4", guide.title), ...guide.paragraphs.map(value => el("p", value)));
+    if (guide.code) card.append(el("pre", guide.code, "run-code"));
+    if (guide.points.length) {
+      const list = document.createElement("ul");
+      list.append(...guide.points.map(value => el("li", value)));
+      card.append(list);
+    }
+    if (guide.command) card.append(el("p", guide.commandTitle), el("pre", guide.command, "run-code"));
+    return card;
+  }
+  function renderConsoleAccess(url) {
+    const box = $("console-access");
+    box.hidden = !url;
+    if (!url) return;
+    if (consoleAccess.url !== url && !consoleAccess.busy) { checkConsoleAccess(url); return; }
+    const { busy, check, browser } = consoleAccess, key = JSON.stringify([url, busy, check, browser, locale]);
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    const ko = locale === "ko", view = consoleAccessView(check, browser), known = !busy && check?.state === "checked";
+    box.dataset.state = busy ? "busy" : view.state;
+    $("console-access-again").disabled = busy;
+    setText("console-access-title", busy ? (ko ? "이 PC에서 열리는지 확인하는 중" : "Checking whether it opens from this computer")
+      : view.state === "ok" ? (ko ? "이 PC에서 열립니다" : "It opens from this computer")
+      : view.state === "fail" ? (view.problems[0] === "not_ready" ? (ko ? "Console이 아직 준비되지 않았습니다" : "Console is not ready yet") : ko ? "이 PC에서는 아직 열리지 않습니다" : "It does not open from this computer yet")
+      : (ko ? "이 PC에서 열리는지 확인하지 못했습니다" : "Could not check whether it opens from this computer"));
+    const sub = busy ? (ko ? "이름 찾기, 연결, 응답을 차례로 봅니다. 최대 30초쯤 걸립니다." : "Name, connection and answer are checked in turn. This takes up to about 30 seconds.")
+      : view.state === "fail" && view.problems.some(p => ["path", "name", "tls"].includes(p)) ? (ko ? "설치는 정상으로 끝났습니다. 사내 네트워크에서 아래 설정이 더 필요합니다." : "The installation is complete. The company network needs the settings below.") : "";
+    $("console-access-sub").hidden = !sub;
+    setText("console-access-sub", sub);
+    const steps = known && view.state !== "ok" ? consoleAccessSteps(check, browser, locale) : [];
+    $("console-access-steps").hidden = !steps.length;
+    $("console-access-steps").replaceChildren(...steps.map(step => {
+      const li = document.createElement("li"), mark = document.createElement("span"), label = document.createElement("span"), value = document.createElement("span");
+      li.dataset.state = step.state;
+      mark.className = "launch-mark";
+      mark.setAttribute("aria-hidden", "true");
+      label.textContent = step.label;
+      value.textContent = step.text;
+      li.append(mark, label, value);
+      return li;
+    }));
+    const card = id => accessGuideCard(consoleAccessGuide(id, check, status?.guided_profile, locale));
+    $("console-access-needed").replaceChildren(...(known ? view.needed.map(card) : []));
+    const more = known && view.rest.length > 0, request = $("copy-console-access-request");
+    $("console-access-more").hidden = !more;
+    if (busy) $("console-access-more").open = false;
+    setText("console-access-more-title", view.state === "ok" ? (ko ? "다른 PC에서 열리지 않는다면" : "If it does not open from another computer") : (ko ? "다른 원인과 안내 보기" : "Other causes and guidance"));
+    $("console-access-rest").replaceChildren(...(more ? view.rest.map(card) : []));
+    // The request is the main action while the network blocks, and one of the extras otherwise.
+    const asked = view.problems.some(p => ["path", "name", "tls"].includes(p));
+    if (asked) $("console-access-needed").after(request); else $("console-access-rest").after(request);
+    request.hidden = !more;
+  }
   function render() {
     const phase = status.phase;
     updateStepper(phase);
@@ -7214,15 +7442,13 @@
       $("console-origin-text").hidden = !url;
       $("console-origin-text").textContent = url || "";
     }
-    const access = privateAccess(ready ? status.message : "", url);
+    const isPrivate = privateAccess(ready ? status.message : "");
     const mode = status?.guided_profile?.network_access_mode || "public";
     const cidrs = String(status?.guided_profile?.console_allowed_cidrs || "").trim();
     const isHubReady = status?.guided_profile?.install_target === "lifecycle-hub";
     const limited = Boolean(ready && !isHubReady && mode === "private-backends" && cidrs);
-    setText("ready-help", access.isPrivate || mode === "full-private" ? text("readyOpenPrivate") : limited ? text("readyOpenAllowed")(cidrs) : text("readyOpenPublic"));
-    $("console-private-dns").hidden = !url || !access.isPrivate;
-    setText("console-private-zone", access.zone);
-    $("console-private-zone").hidden = !access.zone;
+    setText("ready-help", isPrivate || mode === "full-private" ? text("readyOpenPrivate") : limited ? text("readyOpenAllowed")(cidrs) : text("readyOpenPublic"));
+    renderConsoleAccess(url);
     if ($("copy-console-url")) $("copy-console-url").hidden = !url;
     if (url) $("console-link").href = url;
     if ($("console-link")) {
@@ -9612,6 +9838,12 @@
       }
     }, listenerOpts);
   }
+  $("console-access-again").addEventListener("click", () => {
+    if (consoleAccess.url) checkConsoleAccess(consoleAccess.url);
+  }, listenerOpts);
+  $("copy-console-access-request").addEventListener("click", () => {
+    if (consoleAccess.check?.state === "checked") copyWithFeedback("copy-console-access-request", consoleAccessRequest(consoleAccess.check, consoleAccess.browser, locale, status?.guided_profile?.install_target === "lifecycle-hub" ? "Lifecycle Hub" : "FDAI Console"));
+  }, listenerOpts);
   if ($("copy-console-dns-link")) {
     $("copy-console-dns-link").addEventListener("click", () => {
       const val = status?.console_dns_link_cli || "";
@@ -9869,7 +10101,7 @@
   mountSetupWizard.helpers = Object.freeze({
     wlCsvEscape, wlTsvEscape, whitelistExportSheets, sheetHtml, buildXlsx, logRowChange, bootstrapErrorMessage, failureCategoryHint,
     describeStopSummary, describeExecutionNotes, firewallWait, orphanDeploymentState, bindExecutionView,
-    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, networkTestView, networkTestReport, withTestedVnetRange, networkTestSteps, failureTitle, withButtonName, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
+    egressInputError, observeInputError, shortenResourceName, withPageLogs, vnetCidrErrorKey, overlappingRange, freeRangeAfter, onlyHubCandidate, oneClickAccounts, privateAccess, consoleAccessView, consoleAccessSteps, consoleAccessGuide, consoleAccessRequest, networkTestView, networkTestReport, withTestedVnetRange, networkTestSteps, failureTitle, withButtonName, formatDurationSeconds, formatIsoHms, formatElapsedBetween,
   });
   if (typeof window !== "undefined") {
     window.__fdaiMountSetupWizard = mountSetupWizard;

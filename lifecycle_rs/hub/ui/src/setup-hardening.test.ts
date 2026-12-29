@@ -54,7 +54,11 @@ interface SetupHelpers {
   };
   networkTestReport(net: unknown, lang: string): string;
   withTestedVnetRange(wl: unknown, vnetCidr: string): { subnet_plan: { vnet_cidr: string } };
-  privateAccess(message: unknown, url: unknown): { isPrivate: boolean; zone: string };
+  privateAccess(message: unknown): boolean;
+  consoleAccessView(check: unknown, browser: string): { state: string; problems: string[]; needed: string[]; rest: string[] };
+  consoleAccessSteps(check: unknown, browser: string, lang: string): { label: string; state: string; text: string }[];
+  consoleAccessGuide(id: string, check: unknown, profile: unknown, lang: string): { title: string; code: string; points: string[]; command?: string };
+  consoleAccessRequest(check: unknown, browser: string, lang: string, name?: string): string;
   networkTestSteps(progress: unknown): { id: string; state: string }[];
   failureTitle(category: unknown, lang: string): string;
   withButtonName(value: unknown, button: string, lang: string): string;
@@ -448,17 +452,63 @@ describe("private network setup", () => {
     expect(onlyHubCandidate([plain, first], "", true)).toBeNull();
   });
 
-  it("shows the private DNS zone only for an installation without a public address", () => {
+  it("knows an installation without a public address from the completion message", () => {
     const { privateAccess } = loadSetupHelpers();
     const done = "Deployment verified ready (container-apps + postgres-aca in koreacentral).";
-    const note = " It has no public address: open it from an internal network.";
-    const url = "https://acme1-web.example-env.koreacentral.azurecontainerapps.io/";
-    expect(privateAccess(done + note, url)).toEqual({ isPrivate: true, zone: "example-env.koreacentral.azurecontainerapps.io" });
-    expect(privateAccess(done, url)).toEqual({ isPrivate: false, zone: "" });
-    expect(privateAccess(done + note, "https://10.9.0.7/")).toEqual({ isPrivate: true, zone: "" });
-    expect(privateAccess(undefined, null)).toEqual({ isPrivate: false, zone: "" });
+    expect(privateAccess(`${done} It has no public address: open it from an internal network.`)).toBe(true);
+    expect(privateAccess(done)).toBe(false);
+    expect(privateAccess(undefined)).toBe(false);
     // The wizard finds the note by this text, so the server must keep it.
     expect(readFileSync(new URL("../../src/hub_bootstrap_egress.rs", import.meta.url), "utf8")).toContain('INTERNAL_ACCESS_NOTE: &str = "It has no public address: ');
+  });
+
+  describe("access to the new Console", () => {
+    const { consoleAccessView, consoleAccessSteps, consoleAccessGuide, consoleAccessRequest } = loadSetupHelpers();
+    const zone = "example-env.koreacentral.azurecontainerapps.io";
+    const check = (over: Record<string, unknown> = {}) => ({
+      state: "checked", host: `ca-console.${zone}`, port: 443, ip: "10.20.0.12", zone, vnet_cidr: "10.20.0.0/24", private: true, same_computer: true, wsl: false,
+      dns: "ok", resolved: ["10.20.0.12"], used_ip: "10.20.0.12", tcp: "ok", https: "ok", http_status: 200, problems: [], dns_link_cli: null, ...over,
+    });
+    const blocked = check({ dns: "missing", resolved: [], tcp: "timeout", https: "skipped", http_status: 0, problems: ["path", "name"] });
+
+    it("shows only the guidance for the step that is blocked", () => {
+      expect(consoleAccessView(check(), "ok")).toMatchObject({ state: "ok", needed: [] });
+      expect(consoleAccessView(blocked, "fail")).toEqual({ state: "fail", problems: ["path", "name"], needed: ["path", "name"], rest: ["hosts", "tls", "browser"] });
+      // The hosts line helps at once when only the name is missing.
+      expect(consoleAccessView(check({ dns: "missing", problems: ["name"] }), "fail").needed).toEqual(["name", "hosts"]);
+      expect(consoleAccessView(check({ private: false, ip: null, dns: "missing", tcp: "skipped", https: "skipped", problems: ["name"] }), "fail").needed).toEqual(["path"]);
+    });
+
+    it("trusts the browser about the result and the Hub about the cause", () => {
+      expect(consoleAccessView(blocked, "ok")).toMatchObject({ state: "ok", problems: [] });
+      expect(consoleAccessView(check(), "fail").problems).toEqual(["browser"]);
+      // A Hub on another computer says nothing about this one.
+      expect(consoleAccessView(check({ same_computer: false }), "fail").problems).toEqual(["path", "name"]);
+      // The browser cannot read the answer, so a refusal that the Hub saw still counts.
+      expect(consoleAccessView(check({ https: "forbidden", http_status: 403, problems: ["allow"] }), "ok").problems).toEqual(["allow"]);
+      expect(consoleAccessView(check({ https: "unknown" }), "")).toMatchObject({ state: "unknown", problems: [] });
+      expect(consoleAccessView(null, "")).toEqual({ state: "unknown", problems: [], needed: [], rest: [] });
+    });
+
+    it("fills the real address into every guide and into the request", () => {
+      for (const lang of ["ko", "en"]) {
+        for (const id of ["path", "name", "hosts", "tls", "allow", "not_ready", "browser"]) {
+          const text = JSON.stringify(consoleAccessGuide(id, blocked, { egress_mode: "udr" }, lang));
+          expect(text).not.toMatch(/undefined|null|</);
+        }
+        const request = consoleAccessRequest(blocked, "fail", lang);
+        for (const part of ["10.20.0.12", "TCP 443", "10.20.0.0/24", `*.${zone}  A  10.20.0.12`, "login.microsoftonline.com"]) expect(request).toContain(part);
+        expect(request).not.toMatch(/undefined|null/);
+        const open = consoleAccessRequest(check({ private: false, zone: null, ip: "203.0.113.5" }), "fail", lang);
+        expect(open).toContain(`ca-console.${zone}`);
+        expect(open).not.toContain("DNS (");
+      }
+      expect(consoleAccessGuide("path", check(), {}, "en").points).toHaveLength(2);
+      expect(consoleAccessGuide("name", check({ dns_link_cli: "az network private-dns link vnet create" }), {}, "en").command).toContain("link vnet create");
+      expect(consoleAccessSteps(check({ same_computer: false }), "fail", "en").map(s => s.label)).toEqual(
+        ["Hub computer: Name (DNS)", "Hub computer: Connection (TCP 443)", "Hub computer: Answer (HTTPS)", "This browser"]);
+      expect(consoleAccessSteps(blocked, "fail", "en").map(s => s.state)).toEqual(["fail", "fail", "none", "fail"]);
+    });
   });
 
   it("orders the live network steps and starts with the sign-in step", () => {
