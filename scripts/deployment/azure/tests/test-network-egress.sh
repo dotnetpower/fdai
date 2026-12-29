@@ -380,6 +380,16 @@ out="$(during 'fail=mcr.microsoft.com fail=hub.example fail=graph.microsoft.com|
 [[ "$out" == *"hub.example answers now"*"rc=0"* && "$out" != *"graph.microsoft.com answers now"* ]] || fail "an address that somebody opened during the wait: $out"
 out="$(LIMIT=0 during 'fail=mcr.microsoft.com')"; [[ "$out" == *"ERROR: the new network still cannot reach mcr.microsoft.com"*"rc=1"* ]] || fail "it must end with the cause: $out"
 out="$(MODE=report during 'fail=mcr.microsoft.com')"; [[ "$out" == *"rc=0"* && "$out" != *"installation waits"* ]] || fail "a finished installation must not wait: $out"
+# The test subnet has the name from the naming rules, and an old one with the fixed name is removed.
+for name in snet-fdai-probe acme-fdai-sbn-probe-pri; do
+  ( FDAI_PROBE_SUBNET="$name" EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4 FDAI_PROBE_POLL_SECS=0 TEMP_FILES=() EGRESS_SUBNET_ARGS=()
+    az() { echo "$*" >>"$T/subnets"; [[ "$*" != *"subnet show"*"-n $name" ]]; }
+    fdai_net_probe() { :; }
+    : >"$T/subnets"; fdai_net_probe_start rg vnet region 10.1.0.0/24 aca https://hub.example; fdai_net_probe_finish ) >/dev/null 2>&1
+  is "created subnet" "$(sed -n 's/.*subnet create.* -n \([^ ]*\).*/\1/p' "$T/subnets")" "$name"
+  is "deleted subnets" "$(sed -n 's/.*subnet delete.* -n \([^ ]*\).*/\1/p' "$T/subnets" | sort -u | tr '\n' ' ')" "$([[ "$name" == snet-* ]] || echo "$name ")snet-fdai-probe "
+done
+echo "PASS name of the test subnet"
 abort() { # a run that stops: <results> <seconds of the test>
   ( EGRESS_MODE=udr EGRESS_NEXT_HOP_IP=10.0.0.4 TEMP_FILES=() EGRESS_SUBNET_ARGS=()
     az() { :; }; _fdai_stop_tree() { kill "$1" 2>/dev/null; }

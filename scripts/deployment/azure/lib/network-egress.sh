@@ -1018,10 +1018,13 @@ fdai_net_probe_range() {
   fdai_net_free_block "$3" "$ranges" "$(( start >> 24 & 255 )).$(( start >> 16 & 255 )).$(( start >> 8 & 255 )).$(( start & 255 ))/28" 28
 }
 
+# Subnet of the temporary test container. The caller sets it from the naming rules.
+FDAI_PROBE_SUBNET="${FDAI_PROBE_SUBNET:-snet-fdai-probe}"
+
 # Test every channel from inside the spoke with a temporary container that has no public IP.
 #   fdai_net_probe RG VNET REGION CIDR RUNTIME RELEASE_HUB_URL [MORE HOSTS...]
 fdai_net_probe() {
-  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="snet-fdai-probe" name script out="" read_now logs_error="" rc=0 prefix="${4##*/}" err shown="" line deadline
+  local rg="$1" vnet="$2" region="$3" cidr="$4" runtime="$5" release_hub="$6" subnet="$FDAI_PROBE_SUBNET" name script out="" read_now logs_error="" rc=0 prefix="${4##*/}" err shown="" line deadline
   if (( prefix > 24 )); then
     echo "FDAI_NETWORK_CHECK_JSON=$(fdai_net_check channel-probe unverified "The live probe needs a /24 or larger VNet; ${cidr} has no free range.")"
     return 1
@@ -1082,9 +1085,13 @@ fdai_net_probe() {
 fdai_net_probe_delete_subnet() {
   local _
   for _ in 1 2 3 4 5 6; do
-    az network vnet subnet delete -g "$1" --vnet-name "$2" -n snet-fdai-probe -o none 2>/dev/null && return 0
+    az network vnet subnet delete -g "$1" --vnet-name "$2" -n "$FDAI_PROBE_SUBNET" -o none 2>/dev/null && break
     sleep "${FDAI_PROBE_POLL_SECS:-10}"
   done
+  # Until Hub v0.2.39 the test subnet always had this name, and a run that was stopped left it behind.
+  if [[ "$FDAI_PROBE_SUBNET" != "snet-fdai-probe" ]] && az network vnet subnet show -g "$1" --vnet-name "$2" -n snet-fdai-probe >/dev/null 2>&1; then
+    az network vnet subnet delete -g "$1" --vnet-name "$2" -n snet-fdai-probe -o none 2>/dev/null || true
+  fi
 }
 
 # An installation can start without the network test. These functions then test the outbound path beside the
@@ -1106,8 +1113,8 @@ fdai_net_probe_start() {
   fi
   FDAI_PROBE_ARGS=("$@")
   # The subnet is made here and deleted later in the foreground: Azure refuses two changes of one VNet at once.
-  if ! az network vnet subnet show -g "$1" --vnet-name "$2" -n snet-fdai-probe >/dev/null 2>&1 \
-    && ! az network vnet subnet create -g "$1" --vnet-name "$2" -n snet-fdai-probe --address-prefixes "$(fdai_net_probe_range "$1" "$2" "$4")" \
+  if ! az network vnet subnet show -g "$1" --vnet-name "$2" -n "$FDAI_PROBE_SUBNET" >/dev/null 2>&1 \
+    && ! az network vnet subnet create -g "$1" --vnet-name "$2" -n "$FDAI_PROBE_SUBNET" --address-prefixes "$(fdai_net_probe_range "$1" "$2" "$4")" \
       --default-outbound-access false --delegations Microsoft.ContainerInstance/containerGroups "${EGRESS_SUBNET_ARGS[@]}" -o none 2>/dev/null; then
     fdai_net_log "NOTE: the subnet for the outbound test could not be created, so blocked addresses are not listed in this run."
     FDAI_PROBE_ARGS=()

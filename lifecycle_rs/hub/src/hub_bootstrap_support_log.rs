@@ -835,6 +835,7 @@ impl SupportLogMasker {
             ("subnet_aca", "res"),
             ("subnet_pe", "res"),
             ("subnet_aks", "res"),
+            ("subnet_probe", "res"),
             ("pe_acr", "res"),
             ("pe_acr_psc", "res"),
             ("dns_link_acr", "res"),
