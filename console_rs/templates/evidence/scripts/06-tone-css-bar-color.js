@@ -1358,21 +1358,18 @@
     function renderLiveBridgeBadge() {
       var badge = document.getElementById("evLiveBridgeBadge");
       if (!badge) return;
-      var integrity = liveBridgeState.integrity || "not-measured";
       if (liveBridgeState.integrityAlert) {
         setBadge(badge, "sec", "감사 무결성 경고");
         badge.setAttribute("data-ut-val", "무결성 점검 필요");
         badge.setAttribute("data-ut-body", "위변조 방지 연결 결손 또는 변조 경고가 탐지되었습니다. 즉시 운영 이력을 확인하세요.");
         return;
       }
-      var intKo = integrity === "verified" ? "무결성 검증됨" : (integrity === "not-measured" ? "무결성 미측정" : (integrity || ""));
-      var intPart = intKo ? (" · " + intKo) : "";
       if (lastPulseMeta.seq !== null) {
-        setBadge(badge, "live", "실시간 동기화 중" + intPart);
+        setBadge(badge, "live", "실시간");
         badge.setAttribute("data-ut-val", "실시간 동기화 중");
         syncStreamingIndicators(true);
       } else if (liveBridgeState.measurement_state === "measured") {
-        setBadge(badge, "live", "실측 연결됨" + intPart);
+        setBadge(badge, "live", "실시간");
         badge.setAttribute("data-ut-val", "실측 연결됨");
         syncStreamingIndicators(true);
       } else {

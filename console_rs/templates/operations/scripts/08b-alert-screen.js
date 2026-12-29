@@ -2,6 +2,8 @@
     const AQ_ALERTS = [];
     const AQ_ALERT_PAGE_SIZE = 10;
     const AQ_RULE_PAGE_SIZE = 8;
+    // The server takes at most this many alerts at once.
+    const AQ_ACK_LIMIT = 200;
     const AQ_STATE_TEXT = {
       open: ["확인할 알림", "To check"],
       acknowledged: ["확인함", "Acknowledged"],
@@ -84,8 +86,8 @@
       return Array.from(kinds.values()).sort((x, y) => aqSevRank(x.severity) - aqSevRank(y.severity) || y.count - x.count);
     }
 
-    function aqAlertGroups(rows) {
-      if (!aqGrouped) return rows.map((a) => ({ name: a.title, items: [a] }));
+    function aqAlertGroups(rows, grouped = aqGrouped) {
+      if (!grouped) return rows.map((a) => ({ name: a.title, items: [a] }));
       const groups = new Map();
       rows.forEach((a) => {
         // Every agent has its own title for the same event.
@@ -97,36 +99,78 @@
         .sort((x, y) => aqSevRank(x.items[0].severity) - aqSevRank(y.items[0].severity) || y.items.length - x.items.length);
     }
 
-    async function acknowledgeOpsAlert(id, btn) {
-      if (!btn || btn.disabled) return;
+    const AQ_ACK = {
+      url: "/api/v1/operations/observability-closed-loop/ack",
+      read: (body) => ({ ok: body.acknowledged, done: body.acknowledged_count, kept: body.already_handled_count }),
+      none: ["다른 사람이 이미 처리한 알림입니다.", "Somebody already handled this."],
+      ko: "확인 처리",
+      en: "acknowledged",
+    };
+    const AQ_CLOSE_DELETED = {
+      url: "/api/v1/operations/alerts/deleted-resources",
+      read: (body) => ({ ok: body.closed, done: body.closed_count, kept: body.kept_count }),
+      none: ["그 사이 상태가 바뀌어 정리할 알림이 없습니다.", "Nothing to close, because the alerts changed in the meantime."],
+      ko: "정리",
+      en: "closed",
+    };
+
+    /** Records what a person decided about these alerts. Every alert keeps its own entry in the audit log. */
+    async function sendOpsAlerts(act, ids, btn) {
+      if (!btn || btn.disabled || !ids.length) return;
       const label = btn.textContent;
       btn.disabled = true;
       btn.textContent = opsTx("처리 중...", "Working...");
+      let done = 0;
+      let handled = 0;
       let said = "";
       try {
-        const resp = await fetch("/api/v1/operations/observability-closed-loop/ack", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          body: JSON.stringify({ alert_id: id }),
-        });
-        const body = await resp.json().catch(() => ({}));
-        if (resp.ok && body.acknowledged) {
-          showToast(opsTx("알림을 확인 처리했습니다.", "The alert is acknowledged."));
-          if (window.FdaiParts.drawer.isOpen()) window.FdaiParts.drawer.close();
-          opsReadAgain("alert-quality");
-          return;
+        for (let i = 0; i < ids.length && !said; i += AQ_ACK_LIMIT) {
+          const part = ids.slice(i, i + AQ_ACK_LIMIT);
+          const resp = await fetch(act.url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Accept: "application/json" },
+            body: JSON.stringify({ alert_ids: part }),
+          });
+          const body = await resp.json().catch(() => ({}));
+          const answer = act.read(body);
+          done += Number(answer.done) || 0;
+          handled += Number(answer.kept) || 0;
+          if (!resp.ok || !answer.ok) said = body.error || body.status || String(resp.status);
         }
-        said = body.error || body.status || String(resp.status);
       } catch (_err) {
         said = "network";
       }
+      if (done || handled) opsReadAgain("alert-quality");
+      if (!said) {
+        showToast(!done
+          ? opsTx(...act.none)
+          : ids.length === 1
+          ? opsTx(`알림을 ${act.ko}했습니다.`, `The alert is ${act.en}.`)
+          : opsTx(`알림 ${done.toLocaleString()}건을 ${act.ko}했습니다.`, `${done.toLocaleString()} alerts are ${act.en}.`));
+        if (window.FdaiParts.drawer.isOpen()) window.FdaiParts.drawer.close();
+        return;
+      }
       btn.disabled = false;
       btn.textContent = label;
-      showToast(said === "db_writes_disabled"
-        ? opsTx("이 콘솔은 읽기 전용이라 확인 처리하지 못했습니다. 관리자에게 쓰기 설정을 요청하세요.", "Not acknowledged, because this Console is read-only. Ask an administrator to allow writes.")
+      const part = done ? opsTx(`${ids.length.toLocaleString()}건 중 ${done.toLocaleString()}건만 ${act.ko}했습니다. `, `Only ${done.toLocaleString()} of ${ids.length.toLocaleString()} were ${act.en}. `) : "";
+      showToast(part + (said === "db_writes_disabled"
+        ? opsTx(`이 콘솔은 읽기 전용이라 ${act.ko}하지 못했습니다. 관리자에게 쓰기 설정을 요청하세요.`, `Not ${act.en}, because this Console is read-only. Ask an administrator to allow writes.`)
+        : said === "operator_authentication_required"
+        ? opsTx(`로그인이 필요합니다. 다시 로그인한 뒤 ${act.ko}하세요.`, `Not ${act.en}. Sign in again, then try once more.`)
         : said === "network"
-        ? opsTx("연결 문제로 확인 처리하지 못했습니다. 다시 시도하세요.", "Not acknowledged, because the connection failed. Try again.")
-        : opsTx(`확인 처리하지 못했습니다: ${said}`, `Not acknowledged: ${said}`));
+        ? opsTx(`연결 문제로 ${act.ko}하지 못했습니다. 다시 시도하세요.`, `Not ${act.en}, because the connection failed. Try again.`)
+        : opsTx(`${act.ko}하지 못했습니다: ${said}`, `Not ${act.en}: ${said}`)));
+    }
+
+    function aqAckGroupButton(items) {
+      const n = items.length;
+      return domEl("button", {
+        type: "button",
+        className: "cs-btn cs-btn-accent",
+        text: opsTx(`${n.toLocaleString()}건 모두 확인 처리`, `Acknowledge all ${n.toLocaleString()}`),
+        attrs: { "data-aq-ack-group": String(n), "data-no-float-open": "true" },
+        on: { click: (ev) => sendOpsAlerts(AQ_ACK, items.map((a) => a.id), ev.currentTarget) },
+      });
     }
 
     function aqAckButton(id) {
@@ -135,7 +179,7 @@
         className: "cs-btn cs-btn-sm",
         text: opsTx("확인 처리", "Acknowledge"),
         attrs: { "data-aq-ack-id": id, "data-no-float-open": "true" },
-        on: { click: (ev) => { ev.stopPropagation(); acknowledgeOpsAlert(id, ev.currentTarget); } },
+        on: { click: (ev) => { ev.stopPropagation(); sendOpsAlerts(AQ_ACK, [id], ev.currentTarget); } },
       });
     }
 
@@ -154,7 +198,7 @@
         badge: aqSeverity(a.severity),
         meta: opsTx(...(AQ_STATE_TEXT[a.state] || AQ_STATE_TEXT.open)),
         summary: reading.summary ? opsPair(reading.summary) : opsTx(`${a.target || nowhere}에서 확인된 문제: ${reason || a.title}.`, `Problem found on ${a.target || nowhere}: ${reason || a.title.replace(/[.]$/, "")}.`),
-        targets: a.target ? [{ name: a.target, icon: iconForResourceType(al.resource) }] : [],
+        targets: a.target ? [{ name: a.target, ref: al.resource, icon: iconForResourceType(al.resource) }] : [],
         facts: [
           [opsTx("발생 시각", "Detected"), a.atMs ? formatEventClockWithDate(a.at) : ""],
           source ? [opsTx("감지한 곳", "Detected by"), opsTx(source, opsEnOf(source))] : null,
@@ -204,7 +248,11 @@
           targets ? [opsTx("대상", "Targets"), opsTx(`${targets.toLocaleString()}곳`, targets.toLocaleString())] : null,
           [opsTx("종류", "Kind"), first.kindName],
         ].filter(Boolean),
-        sections: [{
+        sections: [first.state === "open" ? {
+          title: opsTx("한 번에 처리하기", "Handle together"),
+          text: opsTx("이미 알고 있는 문제라면 이 묶음을 한 번에 확인 처리하세요. 누가 언제 확인했는지 알림마다 기록됩니다.", "If you know this problem, acknowledge the group at once. Who did it and when is recorded for each alert."),
+          node: aqAckGroupButton(group.items),
+        } : null, {
           title: opsTx("알림", "Alerts"),
           count: aqItems(n),
           list: group.items.slice().sort((x, y) => y.atMs - x.atMs).map((a) => ({
@@ -213,7 +261,7 @@
             onOpen: () => openOpsAlert(a, true),
           })),
         }],
-        next: first.state === "resolved" ? null : { steps: [opsFixStep(first.reasonCode) || opsPair(first.reading.next), first.state === "open" ? opsTx("알림을 하나씩 열어 확인 처리하거나 인시던트로 승격하세요.", "Open each alert to acknowledge it or promote it to an incident.") : ""].filter(Boolean) },
+        next: first.state === "resolved" ? null : { steps: [opsFixStep(first.reasonCode) || opsPair(first.reading.next), first.state === "open" ? opsTx("바로 고쳐야 하는 알림은 아래에서 열어 인시던트로 승격하세요.", "Open an alert that needs a fix now and promote it to an incident.") : ""].filter(Boolean) },
         context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", observed_at: first.at, raw_reason: first.kind },
         ask: opsTx(`'${group.name}' 알림이 ${n}건 있어. 공통 원인과 먼저 할 일을 알려 줘.`, `There are ${n} alerts "${group.name}". What is the common cause, and what should be done first?`),
       }, trigger);
@@ -239,6 +287,78 @@
         next: { steps: [opsPair(opsReadAlert({ category: kind.category, title: "" }).next)] },
         refs: [[opsTx("종류 ID", "Kind ID"), kind.category]],
         context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", raw_reason: kind.category },
+      }, trigger);
+    }
+
+    /* Alerts whose Azure resource was deleted. Showing them changes nothing. */
+    let aqDeleted = null;
+    let aqDeletedAsked = 0;
+
+    async function readDeletedAlerts() {
+      const asked = ++aqDeletedAsked;
+      let found = null;
+      try {
+        found = await window.FdaiParts.fetchJson("/api/v1/operations/alerts/deleted-resources");
+      } catch (_err) {
+        // The list is extra help: without it every alert is still in the table.
+      }
+      if (asked !== aqDeletedAsked) return;
+      aqDeleted = found?.measurement_status === "measured"
+        ? { closable: aqList(found.closable).map(aqReadAlertRow), security: aqList(found.security).map(aqReadAlertRow), readAt: found.inventory_read_at }
+        : null;
+      renderDeletedAlertsButton();
+    }
+
+    function renderDeletedAlertsButton() {
+      const btn = document.getElementById("aqDeletedBtn");
+      if (!btn) return;
+      const n = aqDeleted ? aqDeleted.closable.length + aqDeleted.security.length : 0;
+      btn.hidden = !n || aqListView === "kinds" || aqState !== "open";
+      btn.replaceChildren(opsTx("삭제된 리소스의 알림", "Alerts of deleted resources"), " ", domEl("span", { className: "fp-count", text: n.toLocaleString() }));
+      btn.onclick = () => openDeletedAlerts(btn);
+    }
+
+    function openDeletedAlerts(trigger) {
+      if (!aqDeleted) return false;
+      const { closable, security, readAt } = aqDeleted;
+      const list = (rows) => aqAlertGroups(rows, true).map((g) => ({
+        name: g.name,
+        sub: [aqItems(g.items.length), Array.from(new Set(g.items.map((a) => a.target).filter(Boolean))).slice(0, 2).join(", ")].filter(Boolean).join(" · "),
+        badge: aqSeverity(g.items[0].severity),
+        onOpen: () => openOpsAlertGroup(g, true),
+      }));
+      return window.FdaiParts.drawer.open({
+        title: opsTx("삭제된 리소스의 알림", "Alerts of deleted resources"),
+        meta: aqItems(closable.length + security.length),
+        summary: [
+          opsTx("알림이 가리키는 Azure 리소스가 이미 삭제되었습니다.", "The Azure resources of these alerts were deleted."),
+          opsTx("Azure의 삭제 기록이 있고 지금 리소스 목록에도 없는 것만 모았습니다.", "Only alerts are listed whose resource has a deletion record in Azure and is not in the current inventory."),
+        ],
+        facts: [[opsTx("리소스 목록 확인", "Inventory read"), readAt ? formatEventClockWithDate(readAt) : ""]],
+        sections: [
+          {
+            title: opsTx("정리할 수 있는 알림", "Can be closed"),
+            count: aqItems(closable.length),
+            text: closable.length ? opsTx("버튼을 누르기 전에는 아무것도 바뀌지 않습니다. 정리한 알림은 해결됨으로 옮기고, 누가 정리했는지 기록합니다.", "Nothing changes until you press the button. Closed alerts move to Resolved, and who closed them is recorded.") : "",
+            list: list(closable),
+            node: closable.length ? domEl("button", {
+              type: "button",
+              className: "cs-btn cs-btn-accent",
+              text: opsTx(`${closable.length.toLocaleString()}건 정리`, `Close ${closable.length.toLocaleString()}`),
+              attrs: { "data-aq-close-deleted": String(closable.length), "data-no-float-open": "true" },
+              on: { click: (ev) => sendOpsAlerts(AQ_CLOSE_DELETED, closable.map((a) => a.id), ev.currentTarget) },
+            }) : null,
+            empty: opsTx("정리할 수 있는 알림이 없습니다.", "There is nothing to close."),
+          },
+          {
+            title: opsTx("따로 확인할 보안 알림", "Security alerts to check"),
+            count: aqItems(security.length),
+            text: security.length ? opsTx("리소스가 없어져도 누가 왜 바꾸거나 지웠는지는 확인해야 합니다. 그래서 정리 대상에서 뺐습니다. 종류를 열면 묶음째 확인 처리할 수 있습니다.", "Who changed or deleted a resource, and why, still matters after it is gone. These are not closed here. Open a kind to acknowledge it as a group.") : "",
+            list: list(security),
+            empty: opsTx("보안 알림은 없습니다.", "There are no security alerts."),
+          },
+        ],
+        context: { source_domain: "operations", source_panel: "alert-quality", entity_kind: "metric", raw_reason: "deleted_resource" },
       }, trigger);
     }
 
@@ -278,6 +398,7 @@
       opsPaintChips("data-aq-state", aqState, AQ_STATE_TEXT, ready ? Object.fromEntries(Object.keys(AQ_STATE_TEXT).map((s) => [s, count(s)])) : null);
       opsPaintChips("data-aq-list", aqListView, AQ_LIST_TEXT, null);
       const byKind = aqListView === "kinds";
+      renderDeletedAlertsButton();
       const groupBtn = document.getElementById("aqGroupBtn");
       if (groupBtn) {
         groupBtn.setAttribute("aria-pressed", String(aqGrouped));
@@ -292,7 +413,7 @@
         if (sum) sum.textContent = "";
       };
       if (aqUnreadReason) return blank(opsUnreadState("alert-quality", opsTx("알림을 읽지 못했습니다", "The alerts could not be read")));
-      if (!ready) return blank(window.FdaiParts.loading(6, opsTx("알림을 읽는 중", "Reading the alerts")));
+      if (!ready) return blank(window.FdaiParts.loading(10, opsTx("알림을 읽는 중", "Reading the alerts")));
       if (byKind) {
         blank(kinds.length ? "" : window.FdaiParts.state("empty", { title: aqOpenKinds().length ? opsTx("조건에 맞는 종류가 없습니다", "No kind matches") : opsTx("확인할 알림이 없습니다", "Nothing to check") }));
         if (sum) sum.textContent = opsTx(`확인할 알림 ${kinds.reduce((n, k) => n + k.count, 0).toLocaleString()}건 · ${kinds.length.toLocaleString()}가지`, `${kinds.reduce((n, k) => n + k.count, 0).toLocaleString()} to check · ${kinds.length.toLocaleString()} kinds`);
@@ -512,6 +633,7 @@
       opsAlertQualityData = d;
       syncLiveScopeSelects(d?.effective_scope);
       syncAlertScopeSelect(d);
+      if (fresh) readDeletedAlerts();
       if (fresh) replaceArray(AQ_ALERTS, orderOperationalAlerts(aqList(d?.operational_alerts)).map(aqReadAlertRow));
       opsAlertQualityRows = aqRuleRows(d);
       syncOpsFilterControls("alert-quality");

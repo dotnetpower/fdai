@@ -319,7 +319,7 @@
         title,
         badge: { text: it.tierLabel, tone: it.tone },
         summary: [...said, early && !said.some((s) => /확인된 취약점은 아닙|not a confirmed vuln/i.test(s || "")) ? early : ""].filter(Boolean),
-        targets: it.resource ? [{ name: it.resource, icon: it.icon, sub: it.typeLabel ? opsTx(it.typeLabel, opsEnOf(it.typeLabel)) : it.finding ? opsTx("코드 저장소", "Code repository") : "" }] : [],
+        targets: it.resource ? [{ name: it.resource, ref: it.rawTargetId, icon: it.icon, sub: it.typeLabel ? opsTx(it.typeLabel, opsEnOf(it.typeLabel)) : it.finding ? opsTx("코드 저장소", "Code repository") : "" }] : [],
         facts: [
           [opsTx("노출 상태", "Exposure"), it.expLabel],
           use ? [opsTx("패키지 사용", "Package use"), opsPair(use)] : null,
@@ -453,7 +453,7 @@
         if (sum) sum.textContent = text;
       };
       if (vrUnreadReason) return blank(opsUnreadState("vulnerability-risk", opsTx("위험 목록을 읽지 못했습니다", "The list could not be read")), "");
-      if (!vrIsRead()) return blank(window.FdaiParts.loading(6, opsTx("위험 목록을 읽는 중", "Reading the list")), "");
+      if (!vrIsRead()) return blank(window.FdaiParts.loading(10, opsTx("위험 목록을 읽는 중", "Reading the list")), "");
       const rows = vrSorted(vrMatching());
       if (!rows.length) {
         return blank(VR_ITEMS.length

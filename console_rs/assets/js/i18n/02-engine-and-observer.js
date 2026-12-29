@@ -871,11 +871,17 @@
     return false;
   }
 
+  /** The wording a template gives its own element. Icons and notes that the console adds later do not count. */
+  function givenText(parent, attr) {
+    const text = parent && parent.getAttribute(attr);
+    return text && Array.from(parent.children).every((c) => c.matches(".cs-act-ico, .cs-act-sr-only, .cs-act-write-dot")) ? text : null;
+  }
+
   function applyTextNode(node, lang) {
     if (shouldSkipTextNode(node)) return;
     const parent = node.parentElement;
-    const explicitEn = parent && parent.childElementCount === 0 ? parent.getAttribute("data-i18n-en") : null;
-    const explicitKo = parent && parent.childElementCount === 0 ? parent.getAttribute("data-i18n-ko") : null;
+    const explicitEn = givenText(parent, "data-i18n-en");
+    const explicitKo = givenText(parent, "data-i18n-ko");
     const cur = node.nodeValue || "";
     if (!cur.trim()) return;
 
@@ -929,7 +935,7 @@
       const raw = String((own ? origTextMap.get(n) : n.nodeValue) || "");
       const part = raw.replace(/\s+/g, " ").trim();
       ko += raw;
-      if (part) en.push(shouldSkipTextNode(n) ? part : translateWhole(part));
+      if (part) en.push(shouldSkipTextNode(n) ? part : givenText(n.parentElement, "data-i18n-en") || translateWhole(part));
     }
     return { ko: ko.replace(/\s+/g, ""), en: en.join(" ").replace(/\s*\(opens in new tab\)/gi, "") };
   }

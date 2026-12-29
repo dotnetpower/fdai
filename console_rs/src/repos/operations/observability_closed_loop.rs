@@ -200,13 +200,13 @@ fn mark_acknowledged(alert: &mut Value, actor: &str) {
     }
 }
 
-fn is_alert_id(id: &str) -> bool {
+pub(super) fn is_alert_id(id: &str) -> bool {
     (1..=64).contains(&id.len())
         && id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
 }
 
 /// Whether an alert kind reports an act or an attack, and not a state of the service.
-fn is_security_alert(kind: &str) -> bool {
+pub(super) fn is_security_alert(kind: &str) -> bool {
     let kind = kind.to_ascii_lowercase();
     kind.starts_with("fdai.mon.")
         || ["security", "threat", "honeytoken", "attack", "unauthorized", "access_denied"]
@@ -297,6 +297,33 @@ pub(crate) async fn record_alert_disposition(
     .is_ok()
 }
 
+/// Marks one open alert as checked and keeps who did it.
+async fn acknowledge_open_alert(
+    db: &DbHandle,
+    alert_id: &str,
+    actor: &str,
+) -> Result<(), (u16, &'static str)> {
+    let mut alert = read_open_alert(db, alert_id).await?;
+    mark_acknowledged(&mut alert, actor);
+    db.execute_audited_kv_mutation(
+        &format!("runtime:operational-alert:{alert_id}"),
+        &alert.to_string(),
+        actor,
+        "operations.alert.acknowledge",
+        &format!("ops-alert-ack:{alert_id}:{}", fdai_http_runtime::format_utc_rfc3339_now()),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|_| (403, "mutation_denied"))
+}
+
+fn acknowledging_actor(actor: &str) -> &str {
+    match actor.trim() {
+        "" => "operator",
+        actor => actor,
+    }
+}
+
 /// Persists an audited operator acknowledgment on `runtime:operational-alert:<alert_id>` in `state_kv`.
 pub async fn acknowledge_operational_alert(
     db: &DbHandle,
@@ -304,89 +331,72 @@ pub async fn acknowledge_operational_alert(
     actor: &str,
 ) -> (u16, Value) {
     let clean = alert_id.trim();
-    if clean.is_empty()
-        || clean.len() > 64
-        || !clean
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
-        return (
-            400,
-            json!({ "status": "invalid_alert_id", "acknowledged": false, "execution_authority": false }),
-        );
-    }
-    if !db.is_configured() {
-        return (
-            503,
-            json!({ "status": "postgres_unconfigured", "acknowledged": false, "execution_authority": false }),
-        );
-    }
-    if !db.mutations_allowed() {
-        return (
-            403,
-            json!({ "status": "db_writes_disabled", "acknowledged": false, "execution_authority": false }),
-        );
-    }
-    let kv_key = format!("runtime:operational-alert:{clean}");
-    let read_sql = format!(
-        "SELECT value::text FROM state_kv WHERE key = {} LIMIT 1",
-        pg_quote_literal(&kv_key)
-    );
-    let mut payload = match db.query_single_readonly(&read_sql).await {
-        Ok(qr) => match qr.rows.first() {
-            Some(row) => parse_json_cell(row, 0),
-            None => {
-                return (
-                    404,
-                    json!({ "status": "alert_not_found", "alert_id": clean, "acknowledged": false, "execution_authority": false }),
-                );
-            }
-        },
-        Err(_) => {
-            return (
-                503,
-                json!({ "status": "postgres_unreachable", "acknowledged": false, "execution_authority": false }),
-            );
-        }
-    };
-    let clean_actor = if actor.trim().is_empty() {
-        "operator"
-    } else {
-        actor.trim()
-    };
-    mark_acknowledged(&mut payload, clean_actor);
-    let idem_key = format!("ops-alert-ack:{clean}:{clean_actor}");
-    match db
-        .execute_audited_kv_mutation(
-            &kv_key,
-            &payload.to_string(),
-            clean_actor,
-            "operations.alert.acknowledge",
-            &idem_key,
-        )
-        .await
-    {
-        Ok(_) => (
+    let actor = acknowledging_actor(actor);
+    match acknowledge_open_alert(db, clean, actor).await {
+        Ok(()) => (
             200,
             json!({
                 "status": "acknowledged",
                 "alert_id": clean,
                 "acknowledged": true,
-                "acknowledged_by": clean_actor,
+                "acknowledged_by": actor,
                 "execution_authority": false,
             }),
         ),
-        Err(err) => (
-            403,
-            json!({
-                "status": "mutation_denied",
-                "alert_id": clean,
-                "acknowledged": false,
-                "error": err,
-                "execution_authority": false,
-            }),
+        Err((code, status)) => (
+            code,
+            json!({ "status": status, "acknowledged": false, "execution_authority": false }),
         ),
     }
+}
+
+/// The most alerts that one request may acknowledge.
+const ACKNOWLEDGE_LIMIT: usize = 200;
+
+/// Acknowledges alerts of one kind together. Each alert keeps its own audit entry, and an alert
+/// that somebody handled in the meantime stays as it is.
+pub async fn acknowledge_operational_alerts(
+    db: &DbHandle,
+    alert_ids: &[&str],
+    actor: &str,
+) -> (u16, Value) {
+    let ids: std::collections::BTreeSet<&str> = alert_ids.iter().map(|id| id.trim()).collect();
+    if ids.is_empty() || ids.len() > ACKNOWLEDGE_LIMIT || !ids.iter().all(|id| is_alert_id(id)) {
+        return (
+            400,
+            json!({ "status": "invalid_alert_ids", "acknowledged": false, "execution_authority": false }),
+        );
+    }
+    let actor = acknowledging_actor(actor);
+    let (mut acknowledged, mut already_handled) = (0, 0);
+    let mut stopped = None;
+    for id in &ids {
+        match acknowledge_open_alert(db, id, actor).await {
+            Ok(()) => acknowledged += 1,
+            Err((404 | 409, _)) => already_handled += 1,
+            Err(failure) => {
+                stopped = Some(failure);
+                break;
+            }
+        }
+    }
+    let (code, status) = match stopped {
+        Some((code, status)) if acknowledged == 0 => (code, status),
+        Some((_, status)) => (200, status),
+        None => (200, "acknowledged"),
+    };
+    (
+        code,
+        json!({
+            "status": status,
+            "acknowledged": stopped.is_none(),
+            "acknowledged_count": acknowledged,
+            "already_handled_count": already_handled,
+            "remaining_count": ids.len() - acknowledged - already_handled,
+            "acknowledged_by": actor,
+            "execution_authority": false,
+        }),
+    )
 }
 
 #[cfg(test)]
@@ -406,6 +416,17 @@ mod tests {
 
         let (code_unconf, _) = acknowledge_operational_alert(&db, "abc1234567890def", "op").await;
         assert_eq!(code_unconf, 503);
+
+        let (code, _) = acknowledge_operational_alerts(&db, &[], "op").await;
+        assert_eq!(code, 400);
+        let (code, _) = acknowledge_operational_alerts(&db, &["a1", "bad;sql"], "op").await;
+        assert_eq!(code, 400);
+        let many: Vec<String> = (0..=ACKNOWLEDGE_LIMIT).map(|n| format!("a{n}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let (code, _) = acknowledge_operational_alerts(&db, &many, "op").await;
+        assert_eq!(code, 400);
+        let (code, body) = acknowledge_operational_alerts(&db, &["a1"], "op").await;
+        assert_eq!((code, body["acknowledged"].as_bool()), (503, Some(false)));
     }
 
     #[tokio::test(flavor = "multi_thread")]
@@ -489,6 +510,41 @@ mod tests {
         assert_eq!(stored["disposition"], "expected_work");
         assert_eq!(stored["disposition_class"], "security");
         assert!(stored["acknowledged_at"].as_str().is_some_and(|at| at.contains('T')));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore = "needs PostgreSQL: set FDAI_VALIDATION_DATABASE_URL"]
+    async fn alerts_checked_together_leave_the_handled_ones_alone() {
+        let graph = crate::repos::test_graph::TestGraph::create("alert_group", &[], &[]).await;
+        graph
+            .run(
+                "CREATE TABLE state_kv (key text PRIMARY KEY, value jsonb, updated_at timestamptz DEFAULT now()); \
+                 INSERT INTO state_kv VALUES \
+                   ('runtime:operational-alert:a1', '{\"state\": \"open\", \"title\": \"T\"}'), \
+                   ('runtime:operational-alert:a2', '{\"state\": \"open\"}'), \
+                   ('runtime:operational-alert:a3', '{\"state\": \"resolved\"}'), \
+                   ('runtime:operational-alert:a4', '{\"state\": \"open\"}')",
+            )
+            .await;
+        let db = graph.writable();
+        let (code, body) =
+            acknowledge_operational_alerts(&db, &["a1", "a2", "a3", "a9", "a1"], "op").await;
+        let (again, _) = acknowledge_operational_alert(&db, "a1", "other").await;
+        let stored = db
+            .query_single_readonly(
+                "SELECT string_agg(concat_ws(':', right(key, 2), value->>'state', value->>'acknowledged_by'), ' ' ORDER BY key) \
+                 FROM state_kv WHERE key LIKE 'runtime:operational-alert:%'",
+            )
+            .await
+            .map(|result| cell_str(&result.rows[0], 0));
+        graph.remove().await;
+
+        assert_eq!(code, 200);
+        assert_eq!(body["acknowledged_count"], 2);
+        assert_eq!(body["already_handled_count"], 2);
+        assert_eq!(body["remaining_count"], 0);
+        assert_eq!(again, 409);
+        assert_eq!(stored.unwrap(), "a1:acknowledged:op a2:acknowledged:op a3:resolved a4:open");
     }
 
     #[tokio::test(flavor = "multi_thread")]

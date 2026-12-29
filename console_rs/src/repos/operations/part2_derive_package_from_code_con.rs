@@ -711,7 +711,7 @@ fn first_text(record: &Value, keys: &[&str]) -> String {
 
 /// Console row of a stored `runtime:operational-alert:*` record. The dispatcher stores the alert title
 /// as `vector`.
-fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at: &str) -> Value {
+pub(super) fn operational_alert_item(kv_key: &str, record: &Value, state: &str, updated_at: &str) -> Value {
     let alert_id = first_text(record, &["alert_id"]);
     let key_id = kv_key
         .strip_prefix("runtime:operational-alert:")

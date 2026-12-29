@@ -50,6 +50,7 @@
     const opsQueryLocations = new Map();
     let opsAlertQualityRows = [];
     let opsAlertQualityData = null;
+    let opsThreatIds = null;
 
     function normalizeOpsFilter(value, kind) {
       const token = String(value || "").trim().toLowerCase().replace(/^scope:/, "");
@@ -584,6 +585,9 @@
           if (hit) {
             matched = true;
             openDetectionItem(hit, null);
+          } else {
+            // A link can name a threat too. That list loads on its own (12-threat-coverage-matrix.js).
+            matched = !opsThreatIds || opsThreatIds.includes(targetId);
           }
           break;
         }
@@ -771,7 +775,17 @@
       const ep = document.getElementById("opsLiveMeasurementEndpoint");
       const retryBtn = document.getElementById("opsLiveRetryBtn");
       if (!bar) return;
-      bar.hidden = false;
+      // A working connection needs one word in the title row. The strip appears only when a reader has to act.
+      const calm = { loading: ["neutral", "연결 확인 중", "Checking"], measured: ["live", "실시간", "Live"], partial: ["sre", "일부만 연결됨", "Partly connected"] }[stateLabel];
+      const state = document.getElementById("opsDataStateBadge");
+      if (state) {
+        state.hidden = !calm;
+        if (calm) {
+          setLiveBadge("opsDataStateBadge", calm[0], opsTx(calm[1], calm[2]));
+          state.setAttribute("data-ut-tip", fullTip || detailText || "");
+        }
+      }
+      bar.hidden = Boolean(calm);
       bar.setAttribute("data-measurement-state", stateLabel);
       bar.setAttribute("data-measurement-source", sourceLabel || "");
       bar.setAttribute("data-measurement-panel", panelId || activePanelId());
@@ -1202,25 +1216,7 @@
       if (key === lastPulseKey) return;
       lastPulseKey = key;
 
-      const feed = document.getElementById("opsLivePulseFeed");
-      const seq = payload.audit_latest_seq ?? payload.audit_total ?? "";
-      const wm = payload.journal_watermark ?? "";
-      const lat = typeof payload.db_latency_ms === "number" ? `${payload.db_latency_ms}ms` : "-";
-      const ev = payload.latest_event && typeof payload.latest_event === "object" ? payload.latest_event : null;
-      const lin = payload.latest_lineage && typeof payload.latest_lineage === "object" ? payload.latest_lineage : null;
-      const evSum = ev ? hEvent(ev) : null;
-      const linTargetKo = lin && lin.subject_ref ? `${hRes(lin.subject_ref)} (${shortRef(lin.subject_ref)})` : "";
-      const agentRecord = ev ? liveAgentRecord(ev.action_kind || ev.action, ev.resource_type, ev.correlation_id) : null;
-      const latestLabel = agentRecord ? opsTx(...agentRecord.badge) : evSum ? evSum.title : (linTargetKo ? `${linTargetKo} 상태 갱신` : "운영 원장 정상 감시 중");
-
-      if (feed) {
-        feed.hidden = false;
-        feed.setAttribute("data-pulse-tick", String(payload.tick ?? 0));
-        if (seq !== "") feed.setAttribute("data-audit-seq", String(seq));
-        feed.textContent = `실시간 감지 정상 · 최신: ${latestLabel} · 응답 ${lat}`;
-        shimmerBg(feed, 1100);
-      }
-      shimmerBorder(document.getElementById("opsLiveMeasurementBadge"), 1100);
+      shimmerBorder(document.getElementById("opsDataStateBadge"), 1100);
 
       if (typeof payload.open_incidents === "number") {
         const prevInc = document.getElementById("hubBadgeIncidents")?.textContent;

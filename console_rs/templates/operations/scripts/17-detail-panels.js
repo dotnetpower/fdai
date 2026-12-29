@@ -246,7 +246,7 @@
         badge: sev,
         meta: opsTx("분석기 신호", "Analyzer signal"),
         summary: row.rawObservation ? opsTx(`${at}에서 확인된 문제: ${row.reason.replace(/[.]$/, "")}.`, `Problem found on ${at}: ${row.reason.replace(/[.]$/, "")}.`) : opsTx("관측 내용이 기록되지 않았습니다.", "No observation was recorded."),
-        targets: row.target ? [{ name: row.target, icon: iconForResourceType(row.rawResourceRef) }] : [],
+        targets: row.target ? [{ name: row.target, ref: row.rawResourceRef, icon: iconForResourceType(row.rawResourceRef) }] : [],
         facts: [
           [opsTx("확인 시각", "Checked"), row.updatedAt ? formatEventClockWithDate(row.updatedAt) : ""],
           [opsTx("찾은 문제", "Problem"), row.reason],
@@ -358,7 +358,7 @@
           : outcome === "compliant"
           ? opsTx(`${place} 리소스가 ${ruleQuoted}을 지키고 있습니다.`, `The resource ${place} meets the rule "${rule}".`)
           : opsTx(`${place} 리소스를 ${ruleQuoted}으로 판정하지 못했습니다. 필요한 설정 정보가 없습니다.`, `The resource ${place} could not be judged against the rule "${rule}" because its settings are not known.`),
-        targets: [{ name: place, icon: cur.icon, sub: type && !place.includes(type) ? opsTx(type, opsEnOf(type)) : "" }],
+        targets: [{ name: place, ref: cur.rawResourceRef, icon: cur.icon, sub: type && !place.includes(type) ? opsTx(type, opsEnOf(type)) : "" }],
         facts: [
           outcome === "violated" ? [opsTx("문제", "What is wrong"), reason, opsTx("점검 결과에 이유가 없습니다", "The check recorded no reason")] : null,
           severity ? [opsTx("심각도", "Severity"), opsPair(severity)] : null,
