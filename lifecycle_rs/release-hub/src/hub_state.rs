@@ -504,6 +504,8 @@ pub struct ReleaseHubState {
     pub public_key_bytes: Vec<u8>,
     keypair: Option<Ed25519KeyPair>,
     pub(crate) serial_publisher: Result<Option<crate::key_serial::SerialPublisher>, &'static str>,
+    /// Customer installation serials of a Hub without PostgreSQL.
+    pub(crate) installation_registry: crate::customer_installations::DocumentRegistry,
     pub data: RwLock<PersistedReleaseHubData>,
     catalog_cache: RwLock<CatalogArtifactCache>,
     pub entra_session: RwLock<Option<ActiveEntraSession>>,
@@ -622,8 +624,11 @@ impl ReleaseHubState {
             .unwrap_or_else(|_| fdai_http_runtime::OperatorAuthenticator::new(fdai_http_runtime::AuthMode::FailClosedUnconfigured));
         let serial_publisher =
             crate::key_serial::SerialPublisher::from_env(remote_policy.remote_origin.as_deref());
+        let installation_registry =
+            crate::customer_installations::DocumentRegistry::beside_catalog(&blob_store, state_path.as_deref());
         Arc::new(Self {
             state_path,
+            installation_registry,
             pg_ledger,
             blob_store,
             blob_hydrated: std::sync::atomic::AtomicBool::new(!blob_configured),

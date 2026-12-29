@@ -158,6 +158,7 @@ variable "operator_auth" {
     operator_scope    = string
     operator_ids      = set(string)
     viewer_ids        = optional(set(string), [])
+    serial_issuer_ids = optional(set(string), [])
     service_object_id = optional(string)
     service_client_id = optional(string)
     service_role      = optional(string, "Catalog.Read")
@@ -200,6 +201,13 @@ variable "operator_auth" {
   validation {
     condition     = var.operator_auth == null ? true : (var.kind == "release" || length(var.operator_auth.viewer_ids) == 0)
     error_message = "Only the Release Hub supports view-only people."
+  }
+  validation {
+    condition = var.operator_auth == null ? true : (
+      (var.kind == "release" || length(var.operator_auth.serial_issuer_ids) == 0) &&
+      alltrue([for id in var.operator_auth.serial_issuer_ids : can(regex("^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", id))])
+    )
+    error_message = "Only the Release Hub issues installation serials; name its issuers by lowercase Entra object id."
   }
   validation {
     condition = var.operator_auth == null ? true : (

@@ -9,6 +9,7 @@ pub mod hub_stencil_routes;
 mod image_signatures;
 mod installation_reports;
 mod key_serial;
+mod private_document;
 mod storage_http;
 mod storage_installations;
 pub mod stencils;

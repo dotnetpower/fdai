@@ -95,15 +95,25 @@ sign-in sessions remain separate. Opening the other Hub doesn't copy data or sen
 another origin.
 
 The **Deployment management > Customer installations** screen separates installation enrollment
-and reported-version history from self-reported deployment requests. Apply the schema with
+and reported-version history from self-reported deployment requests. The registry needs no
+database: without PostgreSQL, the Hub keeps it in `state/customer-installations.json` in its Blob
+container, or next to its state file. Every write carries the ETag that it read, so several Hub
+replicas can issue and revoke at the same time without losing a record. The document holds the text of
+each serial, only the digest of each installation credential, and an entry for every change with the
+person who made it.
+
+With PostgreSQL, apply the schema with
 `fdai-release-hub --migrate-customer-installations` in the Release Hub's approved database
 environment. This idempotent command uses `FDAI_RELEASE_HUB_DATABASE_URL`; it doesn't select a
 generic or local runtime database as a fallback. Run it before enabling access to the registry.
 
-The preview requires the configured HTTPS origin, Entra, PostgreSQL, and a
-`FDAI_CUSTOMER_REGISTRY_ISSUER_IDS` allowlist of Entra object IDs. An allowlisted human
-Contributor or Owner may issue, list and revoke serials. The serial appears once and expires
-after one day if unclaimed. The list retains only its suffix. An enrolled installation can send
+The preview requires the configured HTTPS origin, Entra, and the people who may issue serials. Name
+them by Entra object ID in `operator_auth.serial_issuer_ids`, or in the
+`FDAI_CUSTOMER_REGISTRY_ISSUER_IDS` variable, which wins when both are set. A named person may issue,
+list and revoke serials when they are also in `operator_ids` or hold the Contributor or Owner app
+role. Nobody can issue while the list is empty. A serial stays
+valid until it is redeemed or revoked. The list shows it in full to the issuers; with PostgreSQL it appears once,
+and the list retains only its suffix. An enrolled installation can send
 version and image-digest observations with its own credential and bound tenant and subscription.
 The history is attributed to that installation, not independently verified Azure ownership.
 

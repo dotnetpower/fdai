@@ -16,12 +16,17 @@ use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
+mod document;
 mod entitlements;
+
+pub(crate) use document::DocumentRegistry;
+use document::{NewSerial, Target};
 
 const REGISTRY: &str = "/v1/customer-installations";
 const CLAIM: &str = "/v1/customer-installations/claim";
 const REPORT: &str = "/v1/customer-installations/observations";
-const ISSUERS: &str = "FDAI_CUSTOMER_REGISTRY_ISSUER_IDS";
+/// Rows of one page; an answer holds one more when another page follows.
+const PAGE_LIMIT: usize = 20;
 const ALPHABET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
 type RegistryResult<T> = Result<T, CatalogError>;
@@ -31,25 +36,43 @@ pub(crate) fn uses_installation_auth(method: &Method, path: &str) -> bool {
         || (method == Method::GET && matches!(path, entitlements::DELIVERY | entitlements::INSTALLATION))
 }
 
-fn registry(st: &ReleaseHubState) -> RegistryResult<&PgConnectionConfig> {
+/// Where this Hub keeps the registry: PostgreSQL when configured, otherwise a document beside the catalog.
+enum Registry<'a> {
+    Postgres(&'a PgConnectionConfig),
+    Document(&'a DocumentRegistry),
+}
+
+fn registry(st: &ReleaseHubState) -> RegistryResult<Registry<'_>> {
     if !st
         .remote_policy
         .remote_origin
         .as_deref()
         .is_some_and(|url| url.starts_with("https://"))
         || st.authenticator.mode_label() != "entra-jwt-rs256"
-        || std::env::var(ISSUERS)
-            .ok()
-            .is_none_or(|ids| ids.is_empty() || !ids.split(',').all(|id| is_valid_uuid(id.trim())))
     {
         return Err(CatalogError::unavailable(
-            "Customer installations require HTTPS, Entra, and an issuer allowlist.",
+            "Customer installations require HTTPS and Entra sign-in.",
         ));
     }
-    st.pg_ledger
-        .as_ref()
-        .map(|pg| &pg.cfg)
-        .ok_or_else(|| CatalogError::unavailable("Customer installations require PostgreSQL."))
+    let issuers = &st.remote_policy.serial_issuer_ids;
+    if issuers.is_empty() || !issuers.iter().all(|id| is_valid_uuid(id)) {
+        return Err(CatalogError::unavailable(
+            "Name the people who may issue installation serials in FDAI_CUSTOMER_REGISTRY_ISSUER_IDS.",
+        ));
+    }
+    Ok(match &st.pg_ledger {
+        Some(pg) => Registry::Postgres(&pg.cfg),
+        None => Registry::Document(&st.installation_registry),
+    })
+}
+
+/// The registry for a request that an installation makes with its credential or serial.
+async fn installation_registry(st: &ReleaseHubState, claim: bool) -> RegistryResult<Registry<'_>> {
+    let registry = registry(st)?;
+    if let Registry::Document(document) = &registry {
+        document.admit(claim).await?;
+    }
+    Ok(registry)
 }
 
 fn authorization(headers: &HeaderMap) -> Option<&str> {
@@ -58,7 +81,9 @@ fn authorization(headers: &HeaderMap) -> Option<&str> {
         .and_then(|v| v.to_str().ok())
 }
 
-async fn issuer_sql(st: &ReleaseHubState, headers: &HeaderMap) -> RegistryResult<String> {
+/// The object id of the signed-in person who may use the registry: named as an issuer, and either a
+/// Contributor or Owner of the Hub application or one of its named operators.
+async fn issuer(st: &ReleaseHubState, headers: &HeaderMap) -> RegistryResult<String> {
     let identity = st
         .authenticator
         .authenticate_hub_principal(authorization(headers), &[])
@@ -70,23 +95,22 @@ async fn issuer_sql(st: &ReleaseHubState, headers: &HeaderMap) -> RegistryResult
             };
             CatalogError::new(status, "Customer serial issuer authorization failed.")
         })?;
-    let ids = std::env::var(ISSUERS).map_err(|_| {
-        CatalogError::unavailable("Customer serial issuer allowlist is unavailable.")
-    })?;
-    if identity.principal_kind != OperatorPrincipalKind::Human
-        || !identity.authenticated_via_credential
-        || !identity
+    let trusted = st.remote_policy.is_named_operator(&identity)
+        || identity
             .app_roles
             .iter()
-            .any(|role| matches!(role.as_str(), "Contributor" | "Owner"))
-        || !ids.split(',').any(|id| id.trim() == identity.subject_id)
+            .any(|role| matches!(role.as_str(), "Contributor" | "Owner"));
+    if identity.principal_kind != OperatorPrincipalKind::Human
+        || !identity.authenticated_via_credential
+        || !trusted
+        || !st.remote_policy.serial_issuer_ids.contains(&identity.subject_id)
     {
         return Err(CatalogError::new(
             403,
             "Customer serial issuer authorization failed.",
         ));
     }
-    uuid_sql(&identity.subject_id)
+    uuid(&identity.subject_id).map(String::from)
 }
 
 async fn query(cfg: &PgConnectionConfig, sql: &str) -> RegistryResult<Option<Value>> {
@@ -165,18 +189,18 @@ fn serial_digest(value: &str) -> RegistryResult<String> {
             "Installation enrollment was not accepted.",
         ));
     }
-    Ok(quote(&sha256_hex(serial.as_bytes())))
+    Ok(sha256_hex(serial.as_bytes()))
 }
 
-fn credential_sql(headers: &HeaderMap) -> RegistryResult<String> {
+fn credential_digest(headers: &HeaderMap) -> RegistryResult<String> {
     let value = authorization(headers)
         .and_then(|v| v.strip_prefix("Bearer "))
         .filter(|value| is_hex_len(value, 64))
         .ok_or_else(|| CatalogError::new(401, "Installation authorization required."))?;
-    Ok(quote(&sha256_hex(value.as_bytes())))
+    Ok(sha256_hex(value.as_bytes()))
 }
 
-fn text(value: &str) -> RegistryResult<String> {
+fn text(value: &str) -> RegistryResult<&str> {
     if value.trim() != value
         || !(1..=120).contains(&value.chars().count())
         || value.chars().any(|c| c.is_control() || c == '\\')
@@ -185,16 +209,20 @@ fn text(value: &str) -> RegistryResult<String> {
             "Use 1 to 120 display characters.",
         ));
     }
-    Ok(quote(value))
+    Ok(value)
 }
 
-fn uuid_sql(value: &str) -> RegistryResult<String> {
+fn uuid(value: &str) -> RegistryResult<&str> {
     if !is_valid_uuid(value) || value == "00000000-0000-0000-0000-000000000000" {
         return Err(CatalogError::unprocessable(
             "A nonzero lowercase UUID is required.",
         ));
     }
-    Ok(format!("{}::uuid", quote(value)))
+    Ok(value)
+}
+
+fn uuid_sql(value: &str) -> String {
+    format!("{}::uuid", quote(value))
 }
 
 async fn input<T: DeserializeOwned>(request: Request) -> RegistryResult<T> {
@@ -224,34 +252,39 @@ struct Issue {
 
 async fn issue(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
+        let registry = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let actor = issuer_sql(&st, request.headers()).await?;
+        let actor = issuer(&st, request.headers()).await?;
         let body = input::<Issue>(request).await?;
-        let name = text(&body.customer_name)?;
-        let label = text(&body.label)?;
         let serial = serial_code(random()?);
-        let digest = serial_digest(&serial)?;
-        let suffix = quote(&serial[15..]);
         let id = String::from("ins-")
             + &random::<16>()?
                 .iter()
                 .map(|byte| format!("{byte:02x}"))
                 .collect::<String>();
-        let install = quote(&id);
-        let row = record(
-            query(
-                cfg,
-                &format!(
+        let new = NewSerial {
+            installation_id: &id,
+            customer_name: text(&body.customer_name)?,
+            label: text(&body.label)?,
+            serial: &serial,
+            serial_digest: &serial_digest(&serial)?,
+            serial_suffix: &serial[15..],
+        };
+        match registry {
+            Registry::Document(document) => document.issue(&new, &actor).await?,
+            Registry::Postgres(cfg) => {
+                let (install, name, label) = (quote(&id), quote(new.customer_name), quote(new.label));
+                let (digest, suffix) = (quote(new.serial_digest), quote(new.serial_suffix));
+                let actor = uuid_sql(&actor);
+                record(query(cfg, &format!(
                     "INSERT INTO fdai_release_installation_serials
-                 (installation_id, customer_name, label, serial_digest, serial_suffix, issued_by)
-             VALUES ({install}, {name}, {label}, {digest}, {suffix}, {actor})
-             RETURNING jsonb_build_object('expires_at', expires_at)::text"
-                ),
-            )
-            .await?,
-        )?;
-        Ok(json!({"installation_id": id, "serial": serial, "expires_at": row["expires_at"]}))
+                 (installation_id, customer_name, label, serial_digest, serial_suffix, issued_by, expires_at)
+             VALUES ({install}, {name}, {label}, {digest}, {suffix}, {actor}, 'infinity')
+             RETURNING jsonb_build_object('installation_id', installation_id)::text"
+                )).await?)?
+            }
+        };
+        Ok(json!({"installation_id": id, "serial": serial}))
     }
     .await;
     respond(result, StatusCode::CREATED)
@@ -270,16 +303,20 @@ async fn list(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
-        issuer_sql(&st, &headers).await?;
+        let registry = registry(&st)?;
+        issuer(&st, &headers).await?;
         let offset = page.offset;
         if offset > 10_000 {
             return Err(CatalogError::bad_request("Installation page offset is out of range."));
         }
+        let cfg = match registry {
+            Registry::Document(document) => return document.list(offset).await,
+            Registry::Postgres(cfg) => cfg,
+        };
         record(query(cfg, &format!(
             "SELECT COALESCE(jsonb_agg(to_jsonb(page)), '[]')::text
              FROM (SELECT i.installation_id, i.customer_name, i.label, i.serial_suffix,
-                          i.issued_at, i.expires_at, i.claimed_at, i.revoked_at, i.tenant_id,
+                          i.issued_at, NULLIF(i.expires_at, 'infinity') AS expires_at, i.claimed_at, i.revoked_at, i.tenant_id,
                           i.subscription_id, latest.release_version, latest.image_digest,
                           latest.observed_at, latest.received_at
                    FROM fdai_release_installation_serials i
@@ -300,10 +337,15 @@ async fn revoke(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
+        let registry = registry(&st)?;
         check_same_origin_mutation(&headers)?;
-        let actor = issuer_sql(&st, &headers).await?;
-        let id = installation_id_sql(&id)?;
+        let actor = issuer(&st, &headers).await?;
+        let id = installation_id(&id)?;
+        let cfg = match registry {
+            Registry::Document(document) => return document.revoke(id, &actor).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let (id, actor) = (quote(id), uuid_sql(&actor));
         query(cfg, &format!(
             "UPDATE fdai_release_installation_serials
              SET revoked_at = COALESCE(revoked_at, statement_timestamp()), revoked_by = COALESCE(revoked_by, {actor})
@@ -320,15 +362,20 @@ async fn history(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
-        issuer_sql(&st, &headers).await?;
-        let id = installation_id_sql(&id)?;
+        let registry = registry(&st)?;
+        issuer(&st, &headers).await?;
+        let id = installation_id(&id)?;
         let offset = page.offset;
         if offset > 10_000 {
             return Err(CatalogError::bad_request(
                 "Observation page offset is out of range.",
             ));
         }
+        let cfg = match registry {
+            Registry::Document(document) => return document.history(id, offset).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let id = quote(id);
         record(
             query(
                 cfg,
@@ -346,7 +393,7 @@ async fn history(
     respond(result, StatusCode::OK)
 }
 
-fn installation_id_sql(id: &str) -> RegistryResult<String> {
+fn installation_id(id: &str) -> RegistryResult<&str> {
     if !id
         .strip_prefix("ins-")
         .is_some_and(|value| is_hex_len(value, 32))
@@ -355,7 +402,7 @@ fn installation_id_sql(id: &str) -> RegistryResult<String> {
             "Invalid installation identifier.",
         ));
     }
-    Ok(quote(id))
+    Ok(id)
 }
 
 #[derive(Deserialize)]
@@ -368,13 +415,22 @@ struct Claim {
 
 async fn claim(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
+        let registry = installation_registry(&st, true).await?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential_sql(request.headers())?;
+        let credential = credential_digest(request.headers())?;
         let body = input::<Claim>(request).await?;
         let serial = serial_digest(&body.serial)?;
-        let tenant = uuid_sql(&body.tenant_id)?;
-        let subscription = uuid_sql(&body.subscription_id)?;
+        let target = Target {
+            credential_digest: &credential,
+            tenant_id: uuid(&body.tenant_id)?,
+            subscription_id: uuid(&body.subscription_id)?,
+        };
+        let cfg = match registry {
+            Registry::Document(document) => return document.claim(&serial, &target).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let (credential, serial) = (quote(&credential), quote(&serial));
+        let (tenant, subscription) = (uuid_sql(target.tenant_id), uuid_sql(target.subscription_id));
         // The shared budget and binding are atomic across server replicas.
         let result = record(query(cfg, &format!(
             "WITH budget AS (
@@ -416,30 +472,43 @@ struct Observation {
     observed_unix_seconds: u64,
 }
 
-fn release_observation(version: &str, digest: &str) -> RegistryResult<(String, String)> {
+fn check_release(version: &str, digest: &str) -> RegistryResult<()> {
     if version.len() > 80 || !is_valid_semver(version) || !is_valid_sha256_digest(digest) {
         return Err(CatalogError::unprocessable(
             "Use a valid Release version and SHA-256 image digest.",
         ));
     }
-    Ok((quote(version), quote(digest)))
+    Ok(())
 }
 
 async fn observe(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
+        let registry = installation_registry(&st, false).await?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential_sql(request.headers())?;
+        let credential = credential_digest(request.headers())?;
         let body = input::<Observation>(request).await?;
-        let id = installation_id_sql(&body.installation_id)?;
-        let tenant = uuid_sql(&body.tenant_id)?;
-        let subscription = uuid_sql(&body.subscription_id)?;
-        let (version, digest) = release_observation(&body.release_version, &body.image_digest)?;
+        let id = installation_id(&body.installation_id)?;
+        let target = Target {
+            credential_digest: &credential,
+            tenant_id: uuid(&body.tenant_id)?,
+            subscription_id: uuid(&body.subscription_id)?,
+        };
+        let (version, digest) = (body.release_version.as_str(), body.image_digest.as_str());
+        check_release(version, digest)?;
         let now = crate::hub_state::now_unix_secs();
         let timestamp = body.observed_unix_seconds;
         if timestamp < now.saturating_sub(3600) || timestamp > now.saturating_add(60) {
             return Err(CatalogError::unprocessable("Installation observation is outside the accepted time window."));
         }
+        let cfg = match registry {
+            Registry::Document(document) => {
+                return document.observe(id, &target, version, digest, timestamp).await;
+            }
+            Registry::Postgres(cfg) => cfg,
+        };
+        let (id, credential, version, digest) = (quote(id), quote(&credential), quote(version), quote(digest));
+        let (tenant, subscription) = (uuid_sql(target.tenant_id), uuid_sql(target.subscription_id));
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every text is a quoted literal and the time is a number
         let result = record(query(cfg, &format!(
             "WITH registered AS (
                  SELECT installation_id FROM fdai_release_installation_serials
@@ -518,8 +587,8 @@ mod tests {
     #[test]
     fn observation_requires_an_exact_release_version_and_image_digest() {
         let digest = format!("sha256:{}", "a".repeat(64));
-        assert!(release_observation("1.2.3", &digest).is_ok());
-        assert!(release_observation("latest", &digest).is_err());
-        assert!(release_observation("1.2.3", "sha256:short").is_err());
+        assert!(check_release("1.2.3", &digest).is_ok());
+        assert!(check_release("latest", &digest).is_err());
+        assert!(check_release("1.2.3", "sha256:short").is_err());
     }
 }

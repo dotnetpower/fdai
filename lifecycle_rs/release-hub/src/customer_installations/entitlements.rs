@@ -1,6 +1,7 @@
+use super::document::{Recipient, Target};
 use super::{
-    credential_sql, input, installation_id_sql, issuer_sql, query, record, registry, respond,
-    uuid_sql, RegistryResult,
+    credential_digest, input, installation_id, installation_registry, issuer, query, record,
+    registry, respond, uuid, uuid_sql, Registry, RegistryResult,
 };
 use crate::hub_routes::{check_same_origin_mutation, read_strict_json_body};
 use crate::hub_state::{is_hex_len, sha256_hex, CatalogError, ReleaseHubState};
@@ -33,13 +34,13 @@ struct RecipientInput {
     public_key: String,
 }
 
-fn binding(value: &str) -> RegistryResult<String> {
+fn binding(value: &str) -> RegistryResult<&str> {
     if !is_hex_len(value, 64) || !value.bytes().any(|b| b != b'0') {
         return Err(CatalogError::unprocessable(
             "An exact installation binding is required.",
         ));
     }
-    Ok(quote(value))
+    Ok(value)
 }
 
 fn fingerprint(encoded: &str) -> RegistryResult<String> {
@@ -59,17 +60,32 @@ fn fingerprint(encoded: &str) -> RegistryResult<String> {
 
 async fn register(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
+        let registry = installation_registry(&st, false).await?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential_sql(request.headers())?;
+        let credential = credential_digest(request.headers())?;
         let body = input::<RecipientInput>(request).await?;
-        let id = installation_id_sql(&body.installation_id)?;
-        let tenant = uuid_sql(&body.tenant_id)?;
-        let subscription = uuid_sql(&body.subscription_id)?;
-        let installation = binding(&body.installation_binding)?;
-        let deployment = binding(&body.deployment_binding)?;
-        let fingerprint = quote(&fingerprint(&body.public_key)?);
-        let public = quote(&body.public_key);
+        let id = installation_id(&body.installation_id)?;
+        let target = Target {
+            credential_digest: &credential,
+            tenant_id: uuid(&body.tenant_id)?,
+            subscription_id: uuid(&body.subscription_id)?,
+        };
+        let recipient = Recipient {
+            installation_binding: String::from(binding(&body.installation_binding)?),
+            deployment_binding: String::from(binding(&body.deployment_binding)?),
+            fingerprint: fingerprint(&body.public_key)?,
+            public_key: body.public_key.clone(),
+        };
+        let cfg = match registry {
+            Registry::Document(document) => return document.register_recipient(id, &target, &recipient).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let (id, credential) = (quote(id), quote(&credential));
+        let (tenant, subscription) = (uuid_sql(target.tenant_id), uuid_sql(target.subscription_id));
+        let installation = quote(&recipient.installation_binding);
+        let deployment = quote(&recipient.deployment_binding);
+        let (fingerprint, public) = (quote(&recipient.fingerprint), quote(&recipient.public_key));
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every value is a quoted literal
         let result = record(query(cfg, &format!(
             "WITH registered AS (
                 SELECT installation_id FROM fdai_release_installation_serials
@@ -104,9 +120,14 @@ async fn recipient(
     headers: HeaderMap,
 ) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
-        issuer_sql(&st, &headers).await?;
-        let id = installation_id_sql(&id)?;
+        let registry = registry(&st)?;
+        issuer(&st, &headers).await?;
+        let id = installation_id(&id)?;
+        let cfg = match registry {
+            Registry::Document(document) => return document.recipient(id).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let id = quote(id);
         query(cfg, &format!(
             "SELECT jsonb_build_object('installation_binding', r.installation_binding,
                      'deployment_binding', r.deployment_binding, 'recipient_fingerprint', r.fingerprint,
@@ -138,9 +159,9 @@ fn carrier_bindings(carrier: &str) -> RegistryResult<(String, String, String)> {
         CatalogError::unprocessable("Invalid opaque installation entitlement carrier.")
     })?;
     Ok((
-        binding(header.recipient.installation_binding())?,
-        binding(header.recipient.deployment_binding())?,
-        binding(header.recipient.fingerprint())?,
+        String::from(binding(header.recipient.installation_binding())?),
+        String::from(binding(header.recipient.deployment_binding())?),
+        String::from(binding(header.recipient.fingerprint())?),
     ))
 }
 
@@ -150,22 +171,33 @@ async fn stage(
     request: Request,
 ) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
+        let registry = registry(&st)?;
         check_same_origin_mutation(request.headers())?;
-        let actor = issuer_sql(&st, request.headers()).await?;
-        let id = installation_id_sql(&id)?;
+        let actor = issuer(&st, request.headers()).await?;
+        let id = installation_id(&id)?;
         let (_, document) = read_strict_json_body(request, 24_576).await?;
         let body: StageInput = serde_json::from_value(Value::Object(document))
             .map_err(|_| CatalogError::unprocessable("Invalid entitlement carrier input."))?;
         let (installation, deployment, fingerprint) = carrier_bindings(&body.carrier)?;
-        let digest = quote(&sha256_hex(body.carrier.as_bytes()));
-        let expected = body.expected_carrier_digest.as_deref().map(binding).transpose()?
-            .unwrap_or_else(|| "NULL::text".into());
+        let digest = sha256_hex(body.carrier.as_bytes());
+        let expected = body.expected_carrier_digest.as_deref().map(binding).transpose()?;
         // All envelope fields are opaque ASCII strings. Do not send control characters or SQL escapes.
         if body.carrier.bytes().any(|byte| !byte.is_ascii_graphic() || byte == b'\\') {
             return Err(CatalogError::unprocessable("Use the compact ASCII issuer carrier."));
         }
+        let cfg = match registry {
+            Registry::Document(document) => {
+                let bindings = (installation.as_str(), deployment.as_str(), fingerprint.as_str());
+                return document.stage(id, &actor, bindings, (&body.carrier, &digest), expected).await;
+            }
+            Registry::Postgres(cfg) => cfg,
+        };
+        let (id, actor) = (quote(id), uuid_sql(&actor));
+        let (installation, deployment) = (quote(&installation), quote(&deployment));
+        let (fingerprint, digest) = (quote(&fingerprint), quote(&digest));
+        let expected = expected.map_or_else(|| String::from("NULL::text"), quote);
         let carrier = quote(&body.carrier);
+        // fdai-ignore: fdai-ql/rust-sqli-format reason=every value is a quoted literal
         query(cfg, &format!(
             "WITH eligible AS (
                 SELECT i.installation_id FROM fdai_release_entitlement_recipients r
@@ -195,8 +227,13 @@ async fn stage(
 
 async fn delivery(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
-        let credential = credential_sql(&headers)?;
+        let registry = installation_registry(&st, false).await?;
+        let credential = credential_digest(&headers)?;
+        let cfg = match registry {
+            Registry::Document(document) => return document.delivery(&credential).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let credential = quote(&credential);
         query(
             cfg,
             &format!(
@@ -215,8 +252,13 @@ async fn delivery(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) ->
 
 async fn installation(State(st): State<Arc<ReleaseHubState>>, headers: HeaderMap) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
-        let credential = credential_sql(&headers)?;
+        let registry = installation_registry(&st, false).await?;
+        let credential = credential_digest(&headers)?;
+        let cfg = match registry {
+            Registry::Document(document) => return document.installation(&credential).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let credential = quote(&credential);
         let binding = query(cfg, &format!(
             "SELECT jsonb_build_object('installation_id', installation_id, 'tenant_id', tenant_id,
                 'subscription_id', subscription_id)::text
@@ -235,10 +277,16 @@ struct ReservationInput {
 
 async fn reserve(State(st): State<Arc<ReleaseHubState>>, request: Request) -> Response {
     let result = async {
-        let cfg = registry(&st)?;
+        let registry = installation_registry(&st, false).await?;
         check_same_origin_mutation(request.headers())?;
-        let credential = credential_sql(request.headers())?;
-        let digest = binding(&input::<ReservationInput>(request).await?.carrier_digest)?;
+        let credential = credential_digest(request.headers())?;
+        let body = input::<ReservationInput>(request).await?;
+        let digest = binding(&body.carrier_digest)?;
+        let cfg = match registry {
+            Registry::Document(document) => return document.reserve(&credential, digest).await,
+            Registry::Postgres(cfg) => cfg,
+        };
+        let (credential, digest) = (quote(&credential), quote(digest));
         let outcome = record(query(cfg, &format!(
             "WITH registered AS (
                 SELECT installation_id FROM fdai_release_installation_serials
