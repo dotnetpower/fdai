@@ -1,7 +1,7 @@
 ---
 title: Operator Console - Narrator, DI Seams, and Session Model
 translation_of: operator-console-runtime-model.md
-translation_source_sha: 0f7d96c444ba559a67e0ce3dfe67312e02ef7cdc
+translation_source_sha: 28ceb6a66513782a4f9d47730974154de806db4e
 translation_revised: 2026-12-29
 ---
 
