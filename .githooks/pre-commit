@@ -45,6 +45,12 @@ if [ "${#staged_paths[@]}" -gt 0 ] && [ "${#unstaged_paths[@]}" -gt 0 ]; then
   fi
 fi
 
+# The names must match in any letter case and language, so this step needs a UTF-8 locale. The script
+# is the one beside this hook, because a worktree of an older branch may not have it.
+if ! LC_ALL=C.UTF-8 bash "$(dirname "${BASH_SOURCE[0]}")/../scripts/agent/check-private-content.sh" staged; then
+  exit 1
+fi
+
 if ! bash scripts/integrity/resign-if-surface-staged.sh; then
   exit 1
 fi
