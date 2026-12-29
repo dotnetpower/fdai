@@ -5,40 +5,38 @@
 use super::*;
 
 pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
-    let by_type_sql = "SELECT object_type, count(*) \
-                       FROM ontology_resource \
-                       GROUP BY 1 ORDER BY 2 DESC LIMIT 120";
-    let totals_sql = "WITH linked AS MATERIALIZED ( \
-            SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
-            UNION SELECT to_id FROM ontology_link WHERE link_type <> 'resource_classified_as') \
-        SELECT \
+    // One pass over the links and the objects gives every count. With a million change records each
+    // extra pass takes seconds.
+    let by_type_sql = "WITH linked AS ( \
+                           SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
+                           UNION \
+                           SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
+                       ) \
+                       SELECT whole.object_type, whole.n, COALESCE(joined.n, 0) \
+                       FROM (SELECT object_type, count(*) AS n FROM ontology_resource GROUP BY 1) whole \
+                       LEFT JOIN (SELECT r.object_type, count(*) AS n FROM linked l \
+                         JOIN ontology_resource r ON r.id = l.nid GROUP BY 1) joined USING (object_type) \
+                       ORDER BY 2 DESC, 1 LIMIT 5000";
+    // The database refuses a link without its two ends and a second link of the same kind between
+    // them, so the links are walked only when one of these rules is missing.
+    let totals_sql = "SELECT \
         (SELECT count(*) FROM ontology_object_type), \
         (SELECT count(*) FROM ontology_link_type), \
-        (SELECT count(*) FROM ontology_resource), \
         (SELECT count(*) FROM ontology_link), \
-        (SELECT count(*) FROM ontology_resource r WHERE r.id IN (SELECT nid FROM linked)), \
-        (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource'), \
-        (SELECT count(*) FROM ontology_resource r WHERE r.object_type = 'Resource' AND r.id IN (SELECT nid FROM linked)), \
-        (SELECT count(*) FROM ontology_link l LEFT JOIN ontology_resource rf ON rf.id = l.from_id LEFT JOIN ontology_resource rt ON rt.id = l.to_id WHERE rf.id IS NULL OR rt.id IS NULL), \
-        (SELECT COALESCE(sum(cnt - 1), 0) FROM (SELECT from_id, to_id, link_type, count(*) AS cnt FROM ontology_link GROUP BY 1, 2, 3 HAVING count(*) > 1) dup)";
+        CASE WHEN (SELECT count(DISTINCT conkey) FROM pg_constraint WHERE conrelid = 'ontology_link'::regclass \
+                     AND confrelid = 'ontology_resource'::regclass AND contype = 'f' AND convalidated) = 2 THEN 0 \
+          ELSE (SELECT count(*) FROM ontology_link l LEFT JOIN ontology_resource rf ON rf.id = l.from_id \
+                  LEFT JOIN ontology_resource rt ON rt.id = l.to_id WHERE rf.id IS NULL OR rt.id IS NULL) END, \
+        CASE WHEN EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = 'ontology_link'::regclass \
+                     AND i.indisunique AND i.indisvalid AND i.indpred IS NULL AND i.indnatts = 3 \
+                     AND (SELECT array_agg(a.attname::text ORDER BY a.attname) FROM pg_attribute a \
+                          WHERE a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)) = '{from_id,link_type,to_id}') THEN 0 \
+          ELSE (SELECT COALESCE(sum(cnt - 1), 0) FROM (SELECT count(*) AS cnt FROM ontology_link \
+                  GROUP BY from_id, to_id, link_type HAVING count(*) > 1) dup) END";
 
-    let isolated_by_type_sql = "WITH linked AS ( \
-                                    SELECT from_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
-                                    UNION \
-                                    SELECT to_id AS nid FROM ontology_link WHERE link_type <> 'resource_classified_as' \
-                                ) \
-                                SELECT whole.object_type, whole.n - COALESCE(joined.n, 0) \
-                                FROM (SELECT object_type, count(*) AS n FROM ontology_resource GROUP BY 1) whole \
-                                LEFT JOIN (SELECT r.object_type, count(*) AS n FROM linked l \
-                                  JOIN ontology_resource r ON r.id = l.nid GROUP BY 1) joined USING (object_type) \
-                                WHERE whole.n > COALESCE(joined.n, 0) ORDER BY 2 DESC, 1 ASC LIMIT 12";
-
-    let (types_res, totals_res, iso_types_res) = tokio::join!(
-        db.query_single_readonly(by_type_sql),
-        db.query_single_readonly(totals_sql),
-        db.query_single_readonly(isolated_by_type_sql),
-    );
-    let (Ok(tq), Ok(tot_q)) = (types_res, totals_res) else {
+    let (types_res, totals_res) =
+        tokio::join!(db.query_single_readonly(by_type_sql), db.query_single_readonly(totals_sql));
+    let (Ok(types), Ok(tot_q)) = (types_res, totals_res) else {
         return db.not_measured(
             "governance",
             "/api/v1/governance/ontology/instances/states",
@@ -47,39 +45,26 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
     };
 
     let row = tot_q.rows.first();
-    let object_type_count = row.and_then(|r| cell_i64(r, 0)).unwrap_or(0).max(0);
-    let link_type_count = row.and_then(|r| cell_i64(r, 1)).unwrap_or(0).max(0);
-    let total_resources = row.and_then(|r| cell_i64(r, 2)).unwrap_or(0).max(0);
-    let total_links = row.and_then(|r| cell_i64(r, 3)).unwrap_or(0).max(0);
-    let connected_count = row.and_then(|r| cell_i64(r, 4)).unwrap_or(0).max(0);
-    let azure_resource_total = row.and_then(|r| cell_i64(r, 5)).unwrap_or(0).max(0);
-    let azure_resource_connected = row.and_then(|r| cell_i64(r, 6)).unwrap_or(0).max(0);
-    let dangling_links = row.and_then(|r| cell_i64(r, 7)).unwrap_or(0).max(0);
-    let duplicate_links = row.and_then(|r| cell_i64(r, 8)).unwrap_or(0).max(0);
+    let total = |i: usize| row.and_then(|r| cell_i64(r, i)).unwrap_or(0).max(0);
+    let (object_type_count, link_type_count, total_links) = (total(0), total(1), total(2));
+    let (dangling_links, duplicate_links) = (total(3), total(4));
+    let types: Vec<(String, i64, i64)> = types
+        .rows
+        .iter()
+        .map(|r| (cell_str(r, 0), cell_i64(r, 1).unwrap_or(0).max(0), cell_i64(r, 2).unwrap_or(0).max(0)))
+        .collect();
+    let total_resources: i64 = types.iter().map(|t| t.1).sum();
+    let connected_count: i64 = types.iter().map(|t| t.2).sum();
+    let (azure_resource_total, azure_resource_connected) =
+        types.iter().find(|t| t.0 == "Resource").map_or((0, 0), |t| (t.1, t.2));
 
     let isolated_count = (total_resources - connected_count).max(0);
     let azure_resource_isolated = (azure_resource_total - azure_resource_connected).max(0);
-    let isolated_by_type: Vec<Value> = iso_types_res
-        .ok()
-        .map(|q| {
-            q.rows
-                .iter()
-                .filter_map(|r| {
-                    let ot = cell_str(r, 0);
-                    let cnt = cell_i64(r, 1).unwrap_or(0);
-                    if ot.trim().is_empty() || cnt <= 0 {
-                        None
-                    } else {
-                        Some(json!({
-                            "object_type": ot,
-                            "label_ko": ontology_type_label_ko(&ot),
-                            "count": cnt
-                        }))
-                    }
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let of_type = |name: &str, count: i64| json!({ "object_type": name, "label_ko": ontology_type_label_ko(name), "count": count });
+    let mut isolated: Vec<(&str, i64)> =
+        types.iter().filter(|t| !t.0.trim().is_empty()).map(|t| (t.0.as_str(), t.1 - t.2)).filter(|t| t.1 > 0).collect();
+    isolated.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    let isolated_by_type: Vec<Value> = isolated.iter().take(12).map(|(name, count)| of_type(name, *count)).collect();
     let connectivity_pct = if total_resources > 0 {
         ((connected_count as f64 / total_resources as f64) * 1000.0).round() / 10.0
     } else {
@@ -91,18 +76,7 @@ pub async fn fetch_ontology_instances_states(db: &DbHandle) -> Value {
         0.0
     };
 
-    let by_object_type: Vec<Value> = tq
-        .rows
-        .iter()
-        .map(|r| {
-            let ot = cell_str(r, 0);
-            json!({
-                "object_type": ot,
-                "label_ko": ontology_type_label_ko(&ot),
-                "count": cell_i64(r, 1).unwrap_or(0)
-            })
-        })
-        .collect();
+    let by_object_type: Vec<Value> = types.iter().take(120).map(|(name, count, _)| of_type(name, *count)).collect();
 
     json!({
         "measurement_status": "measured",
