@@ -452,6 +452,7 @@
           meta: ovTx("규칙 위반", "Rule violation"),
           summary: work.place,
           sections: list.length ? [{ title: ovTx("문제가 있는 곳", "Where it is"), list }] : [],
+          ...(hits.length ? { where: hits.map((h) => h.id) } : {}),
           next: {
             steps: [ovSay(rule.todo)].filter(Boolean),
             links: [{ label: ovTx("대상과 해결 방법 보기", "See the targets and how to fix it"), href: `/governance/rules?tab=todo&item=${encodeURIComponent(rule.id)}` }],
@@ -505,6 +506,8 @@
           meta: ovTx("필수 관제", "Mandatory monitoring"),
           summary: ovSay(WATCH_WHY.hit),
           sections,
+          // The list is cut, the count per subscription is not.
+          ...(alerts.length ? { where: alerts.map((a) => a.resource) } : {}),
           next: { steps: alerts.length ? [ovSay(opsReadAlert(alerts[0]).next)].filter(Boolean) : [], links: [{ label: ovTx("이 관제 자세히 보기", "See this check"), href: link(check.id) }, all] },
           refs: [[ovTx("관제 ID", "Check ID"), check.id]],
           context,
@@ -522,6 +525,7 @@
           badge: { text: ovTx("권장", "Advice"), tone: "human" },
           meta: ovTx("권장 조치", "Recommended action"),
           summary: ovTx("에이전트가 찾은 문제와 고치는 방법입니다. FDAI가 직접 바꾸지는 않습니다.", "These are problems the agents found and how to fix them. FDAI does not change anything itself."),
+          where: [...group.rules.values()].flat().map((a) => a.resource_ref),
           sections: [...group.rules].map(([id, targets]) => {
             const problem = ovRuleProblem(id);
             const rest = targets.length - OV_RECOMMEND_ROWS;
