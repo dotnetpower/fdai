@@ -238,6 +238,17 @@ pub fn resolve_update_script_path() -> Result<PathBuf, &'static str> {
     Ok(resolved.path.clone())
 }
 
+/// This program, for the scripts that verify signatures with it. The installer replaces the file while an
+/// older Hub still runs; Linux then names the running file `<path> (deleted)`, which no script can start.
+pub fn hub_program() -> std::io::Result<std::path::PathBuf> {
+    std::env::current_exe().map(replaced_program)
+}
+
+fn replaced_program(exe: std::path::PathBuf) -> std::path::PathBuf {
+    let current = exe.to_str().and_then(|path| path.strip_suffix(" (deleted)")).map(std::path::PathBuf::from);
+    current.filter(|path| !exe.exists() && path.is_file()).unwrap_or(exe)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -274,6 +285,19 @@ mod tests {
         let resolved = materialize_update_script_bytes(b"echo hi").expect("materialize");
         assert!(!resolved.path().starts_with(&dir));
         assert_eq!(fs::read(resolved.path()).ok().as_deref(), Some(&b"echo hi"[..]));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_program_that_the_installer_replaced_is_still_found() {
+        let dir = std::env::temp_dir().join(format!("fdai-hub-program-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("dir");
+        let program = dir.join("fdai-hub");
+        let replaced = std::path::PathBuf::from(format!("{} (deleted)", program.display()));
+        assert_eq!(replaced_program(replaced.clone()), replaced, "nothing took its place");
+        fs::write(&program, b"new").expect("write");
+        assert_eq!(replaced_program(replaced), program);
+        assert_eq!(replaced_program(program.clone()), program);
         let _ = fs::remove_dir_all(&dir);
     }
 

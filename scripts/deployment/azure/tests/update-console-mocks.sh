@@ -291,6 +291,7 @@ case "$*" in
       if [[ "${args[$i]}" == "--image" ]]; then img="${args[$((i+1))]}"; fi
     done
     if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then
+      [[ -z "${MOCK_FAIL_APP_ERROR:-}" ]] || echo "ERROR: ${MOCK_FAIL_APP_ERROR}" >&2
       exit 1
     fi
     if [[ "${MOCK_FAIL_MAIL_ENV:-0}" == "logic" && "$*" == *"-n ca-custom-web "*"FDAI_MAIL_LOGIC_APP_URL=https"* ]]; then exit 1; fi
@@ -447,7 +448,7 @@ case "$*" in
     cat > "$STATE_DIR/last_job.json"
     if [[ -n "${MOCK_JOB_PUT_ERROR:-}" ]]; then
       echo x >> "$STATE_DIR/job_puts"
-      if [[ "$(wc -l < "$STATE_DIR/job_puts")" -lt 3 ]]; then echo "ERROR: ${MOCK_JOB_PUT_ERROR}" >&2; exit 1; fi
+      if [[ "$(wc -l < "$STATE_DIR/job_puts")" -lt "${MOCK_JOB_PUT_OK_AT:-3}" ]]; then echo "ERROR: ${MOCK_JOB_PUT_ERROR}" >&2; exit 1; fi
     fi
     touch "$STATE_DIR/job_exists"
     [[ "$*" == *"--body @/dev/stdin"* ]] || echo "BODY_FILE_USED" >> "$MOCK_LOG"

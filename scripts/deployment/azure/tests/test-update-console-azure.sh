@@ -263,6 +263,7 @@ write_aca_list \
   "custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" \
   "custacr123.azurecr.io/fdai-operator-service@${DG_OLD}" \
   "custacr123.azurecr.io/fdai-console-v1@${DG_OLD}"
+printf '%s' "custacr123.azurecr.io/fdai-console-v1@${DG_OLD}" > "$STATE_DIR/img_ca-custom-web"
 : > "$MOCK_LOG"
 if MOCK_FAIL_APP="ca-custom-web" bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --skip-migrations --yes 2>/dev/null; then
   echo "FAIL: failed console rollout must return non-zero" >&2
@@ -270,7 +271,14 @@ if MOCK_FAIL_APP="ca-custom-web" bash "$SCRIPTS_DIR/update-console-azure.sh" --r
 fi
 grep -q "ca-custom-ops --image custacr123.azurecr.io/fdai-operator-service@${DG_OLD}" "$MOCK_LOG"
 grep -q "ca-custom-core --image custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}" "$MOCK_LOG"
-# The Console offers the Core image for new observers, so that setting goes back too.
+# Azure refused the new Console image, so the Console never changed and is not sent again.
+[[ "$(grep -c -- "containerapp update -g rg-fdai-mock -n ca-custom-web --image" "$MOCK_LOG")" -eq 1 ]]
+# The Console offers the Core image for new observers, so that setting goes back too after a later failure.
+: > "$MOCK_LOG"
+if MOCK_HEALTH_CODE=500 bash "$SCRIPTS_DIR/update-console-azure.sh" --resource-group rg-fdai-mock --skip-migrations --yes >/dev/null 2>&1; then
+  echo "FAIL: an unhealthy Console must return non-zero" >&2
+  exit 1
+fi
 grep "ca-custom-web --image custacr123.azurecr.io/fdai-console-v1@${DG_OLD}" "$MOCK_LOG" \
   | grep -q -- "--set-env-vars FDAI_CORE_IMAGE=custacr123.azurecr.io/fdai-core-control-plane@${DG_OLD}"
 

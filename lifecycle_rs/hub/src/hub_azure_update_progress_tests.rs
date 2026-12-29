@@ -67,6 +67,11 @@ fn applications_follow_the_rollout_and_the_way_back() {
     finish_progress(&mut verified, false, "2026-01-02T03:05:00Z");
     assert_eq!(states(&verified), [("core-control-plane", "restored"), ("operator-service", "restored")]);
     assert_eq!(verified.stage_log[0].state, "failed");
+    // One app that did not come back must not hide that the others did.
+    let mut mixed = j.clone();
+    feed(&mut mixed, &["ERROR: ROLLBACK verification failed for: operator-service(app-ops) (manual intervention required)."]);
+    finish_progress(&mut mixed, false, "2026-01-02T03:05:00Z");
+    assert_eq!(states(&mixed), [("core-control-plane", "restored"), ("operator-service", "restore_failed")]);
     // Without the confirmation of the script nobody may read that the earlier version is back.
     finish_progress(&mut j, false, "2026-01-02T03:05:00Z");
     assert_eq!(states(&j), [("core-control-plane", "restore_failed"), ("operator-service", "restore_failed")]);

@@ -84,4 +84,28 @@ run_any
 has "    version  : 99.0.0 -> "
 grep -A1 -F "core-control-plane" "$OUT" | grep -q "DOWNGRADE" || fail "the downgrade must be noticed"
 
+echo "[test] 11. Behind a firewall a refused image pull names the sign-in address, and only then"
+refused='Bad Request({"error":{"message":"Invalid value: x: unable to pull image using Managed identity y for registry z"}})'
+named="failed to connect to login.microsoftonline.com through the firewall 10.1.0.4"
+installed; rm -f "$STATE_DIR/job_puts"
+MOCK_JOB_PUT_ERROR="$refused" MOCK_JOB_PUT_OK_AT=99 FDAI_ACA_RETRY_DELAY=0 run 1 --yes
+has "ERROR: Azure Container Apps could not pull the image, most likely because it $named"
+has "(attempt 1/5; the firewall 10.1.0.4 may block login.microsoftonline.com, or"
+[[ "$(grep -m1 '^ERROR:' "$OUT")" == *"$named"* ]] || fail "the address must be the first error, because the Hub shows that one"
+! grep -q "^AZ: containerapp update" "$MOCK_LOG" || fail "no app may change after a refused migration job"
+# The firewall opens during the attempts: the update goes on, and no address counts as blocked.
+installed; rm -f "$STATE_DIR/job_puts"
+MOCK_JOB_PUT_ERROR="$refused" FDAI_ACA_RETRY_DELAY=0 run 0 --yes --no-verify-live
+hasnt "failed to connect to"
+installed; echo '{"routes":[]}' > "$STATE_DIR/route-table.json"; edit 'map(del(.tags))'; rm -f "$STATE_DIR/job_puts"
+MOCK_JOB_PUT_ERROR="$refused" MOCK_JOB_PUT_OK_AT=99 FDAI_ACA_RETRY_DELAY=0 run 1 --yes
+hasnt "login.microsoftonline.com"
+
+echo "[test] 12. An app whose new image Azure refused still runs the old one, so the way back is complete"
+installed; printf '%s' "custacr123.azurecr.io/fdai-console-v1:1.2.0" > "$STATE_DIR/img_ca-custom-web"
+MOCK_FAIL_APP=ca-custom-web MOCK_FAIL_APP_ERROR="$refused" FDAI_AZ_RETRY_BASE_DELAY=0 run 1 --yes
+has "$named"
+has "ROLLBACK: console-v1 (ca-custom-web) still runs custacr123.azurecr.io/fdai-console-v1:1.2.0; nothing to restore."
+has "ROLLBACK completed and verified."
+
 echo "[test] PASS: network changes, locks, records and the final state are handled."

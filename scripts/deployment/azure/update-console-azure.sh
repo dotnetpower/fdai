@@ -629,6 +629,8 @@ verify_revision_traffic() {
   fi
 }
 
+REFUSED_IDX="" # the workload whose new image Azure refused in this run
+
 rollback_entry() {
   # rollback_entry <index>: restore the snapshot image/revision and verify it (no failure masking)
   local i="$1"
@@ -659,6 +661,12 @@ rollback_entry() {
       [[ "${T_CUR_IMG[$k]}" != *@sha256:* ]] || prev_env=("FDAI_CORE_IMAGE=${T_CUR_IMG[$k]}")
       break # the main workload of a component comes first
     done
+  fi
+  # When Azure refused the new image the app never changed. Sending the old image again would fail for the
+  # same reason, for example a blocked sign-in address, and report a failed restore of a healthy app.
+  if [[ "$i" == "$REFUSED_IDX" ]] && FDAI_ACA_READBACK_MAX_ATTEMPTS=1 verify_workload_readback "$kind" "$name" "$prev_img" "$comp" 2>/dev/null; then
+    echo "[update-console-azure] ROLLBACK: ${comp} (${name}) still runs ${prev_img}; nothing to restore." >&2
+    return 0
   fi
   # Single-revision mode / AKS / jobs: pin the previous image back and verify readback.
   set_workload_image "$kind" "$name" "$c" "$prev_img" "${prev_env[@]}" >&2 || return 1
@@ -2627,6 +2635,22 @@ record_db_restore_point() {
 # entrypoint with the ledger runner from lib/az-common.sh. It applies each migration file at most
 # once, in its own transaction, recorded in public.fdai_schema_migrations.
 
+# Azure names no address when a firewall stops the sign-in that comes before an image pull. With a default
+# route to a firewall this is the usual cause, so name the address in words that the Lifecycle Hub lists.
+refused_pull_host() { # refused_pull_host <what Azure said>: prints the address, or fails for another cause
+  [[ "$RUNTIME" == "aca" && -n "${MC_NET_HOP:-}" ]] || return 1
+  grep -qiE 'unable to pull image|required network access being blocked' <<<"$1" || return 1
+  local host="${FDAI_AAD_ENDPOINT:-https://login.microsoftonline.com}"
+  host="${host#https://}"
+  printf '%s' "${host%%/*}"
+}
+
+print_refused_pull() { # print_refused_pull <what Azure said>
+  local host
+  host="$(refused_pull_host "$1")" || return 0
+  echo "ERROR: Azure Container Apps could not pull the image, most likely because it failed to connect to ${host} through the firewall ${MC_NET_HOP}. Allow TCP 443 to this address from the FDAI network." >&2
+}
+
 run_aca_migration_job() {
   local mig_img="$1"
   local db_url
@@ -2714,7 +2738,7 @@ run_aca_migration_job() {
 
   # Azure checks the image when it creates the job, and a closed registry can refuse single pulls while its
   # private address is not known everywhere. The job has not started yet, so sending it again is safe.
-  local job_prov="" put_err="" attempt
+  local job_prov="" put_err="" attempt refused_host
   for attempt in 1 2 3 4 5; do
     job_prov="Failed"
     if put_err="$(printf '%s' "$job_body" | az rest --method PUT \
@@ -2731,10 +2755,16 @@ run_aca_migration_job() {
       break
     fi
     [[ "$attempt" -lt 5 ]] || break
-    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; the private registry address may still be spreading) - sending it again..." >&2
+    if refused_host="$(refused_pull_host "$put_err")"; then
+      refused_host="the firewall ${MC_NET_HOP} may block ${refused_host}, or the private registry address may still be spreading"
+    else
+      refused_host="the private registry address may still be spreading"
+    fi
+    echo "[update-console-azure] Azure did not accept '${job_name}' yet (attempt ${attempt}/5; ${refused_host}) - sending it again..." >&2
     sleep "${FDAI_ACA_RETRY_DELAY:-15}"
   done
   unset job_body
+  print_refused_pull "$put_err"
   [[ -z "$put_err" ]] || printf '%s\n' "${put_err:0:900}" >&2
   if [[ "$job_prov" != "Succeeded" ]]; then
     echo "ERROR: ACA DB migration job '${job_name}' failed provisioning (state=${job_prov}). Aborting before workload rollout." >&2
@@ -3425,8 +3455,13 @@ for _i in "${!T_COMP[@]}"; do
   echo "[update-console-azure] Rolling out ${comp} (${app}) -> ${tgt_img}..."
   # Record the workload BEFORE mutation so a failed/partial update is also rolled back.
   UPDATED_IDX+=("$_i")
-  if ! set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img" "${_new_env[@]}"; then
+  _set_err="$(mktemp "${TMPDIR:-/tmp}/.fdai-set-err-XXXXXX")"
+  TEMP_FILES+=("$_set_err")
+  if ! FDAI_AZ_ERR_FILE="$_set_err" set_workload_image "${T_KIND[$_i]}" "$app" "${T_CONTAINER[$_i]}" "$tgt_img" "${_new_env[@]}"; then
+    print_refused_pull "$(<"$_set_err")"
+    [[ ! -s "$_set_err" ]] || printf '%s\n' "$(head -c 900 "$_set_err")" >&2
     echo "ERROR: failed to update ${T_KIND[$_i]} '${app}'." >&2
+    REFUSED_IDX="$_i"
     rollback_updated_components
     exit 1
   fi

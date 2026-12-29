@@ -20,7 +20,7 @@ use crate::hub_state::{
     now_unix_secs, parse_strict_json_object, AuditContext, AzureUpdateLockRecord, HubError,
     LifecycleHubState, PersistedLifecycleHubData,
 };
-use crate::hub_update_exec::resolve_update_script;
+use crate::hub_update_exec::{hub_program, resolve_update_script};
 use fdai_http_runtime::axum::body::to_bytes;
 use fdai_http_runtime::axum::extract::{Request, State};
 use fdai_http_runtime::axum::http::StatusCode;
@@ -1650,7 +1650,7 @@ async fn start_azure_update_inner(
             cmd.process_group(0);
         }
         if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
-            if let Ok(exe) = std::env::current_exe() {
+            if let Ok(exe) = hub_program() {
                 cmd.env("FDAI_ENROLLMENT_HELPER", exe);
             }
         }

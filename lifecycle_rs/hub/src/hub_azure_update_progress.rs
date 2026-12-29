@@ -124,8 +124,13 @@ pub fn apply_rollout_line(job: &mut AzureDirectUpdateJob, line: &str, now: &str)
         set_rollout(job, component, workload, "restoring", now);
     } else if text.starts_with("ROLLBACK completed and verified") {
         end_restoring(job, "restored", now);
-    } else if text.starts_with("ERROR: ROLLBACK verification failed") {
-        end_restoring(job, "restore_failed", now);
+    } else if let Some(failed) = text.strip_prefix("ERROR: ROLLBACK verification failed for: ") {
+        // The line names the applications that did not come back; the others run the earlier version again.
+        for row in job.rollouts.iter_mut().filter(|r| r.state == "restoring") {
+            let named = failed.split(' ').any(|name| name == format!("{}({})", row.component, row.workload));
+            row.state = String::from(if named { "restore_failed" } else { "restored" });
+            row.finished_at = Some(now.to_string());
+        }
     }
 }
 
