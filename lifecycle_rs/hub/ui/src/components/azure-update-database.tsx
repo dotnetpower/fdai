@@ -82,7 +82,7 @@ export function UpdateDatabase({ job, locale, busy, canCheck, onCheck }: {
       )}
       {decision && canCheck && (
         <div class="lu-actions">
-          <button type="button" class="btn primary" disabled={busy} onClick={() => onCheck(decision.change)}>
+          <button type="button" class={`btn ${decision.recommended ? "primary" : ""}`} disabled={busy} onClick={() => onCheck(decision.change)}>
             {decision.label}
           </button>
           <span class="soft">{decision.note}</span>

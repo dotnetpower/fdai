@@ -192,6 +192,20 @@ test("stored data is removed only after a person agreed", async ({ page }) => {
     .toMatchObject({ resource_group: GROUP, dry_run: true, check_database: true, accept_database_changes: true });
 });
 
+test("a database without room for a backup waits for a decision", async ({ page }) => {
+  const hub = await serveUpdateHub(page, "ko");
+  hub.job = updateJob({
+    phase: "failed", error_code: "update_guard_blocked", check_database: true, message: "ERROR: The database was not changed",
+    database: { mode: "check", result: "blocked", reason: "no_backup", managed: false, pending: 2, backup: "no_room", db_mb: 61440, need_mb: 1024, reserve_mb: 512, free_mb: 11776, backup_mb: 30720 },
+  });
+  await page.goto(URL_UPDATE);
+  await expect(page.getByText("데이터베이스 볼륨에 백업할 공간이 부족합니다. 20 GB가 더 필요합니다. 볼륨을 늘린 뒤 다시 점검하거나 백업 없이 계속할 수 있습니다.")).toBeVisible();
+  hub.onStart = () => updateJob({ phase: "running", check_database: true, stage_log: stageLog("plan"), finished_at: null });
+  await page.getByRole("button", { name: "백업 없이 계속하도록 다시 점검" }).click();
+  await expect(page.getByText("Step 3 of 4", { exact: true }).or(page.getByText("4단계 중 3단계", { exact: true }))).toBeVisible();
+  expect(hub.calls.find((call) => call.method === "POST" && /update/.test(call.path))!.body).toMatchObject({ dry_run: true, check_database: true, without_database_backup: true });
+});
+
 test("a long database change shows how far it came", async ({ page }) => {
   const hub = await serveUpdateHub(page);
   hub.job = liveJob("database", { stage: "migrate", stage_index: 5, database_progress: [3, 12], stage_log: stageLog("database", "running", 600) });

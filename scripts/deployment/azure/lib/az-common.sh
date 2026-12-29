@@ -312,9 +312,17 @@ aca_job_waits_for_image() {
     <<<"$replicas" >/dev/null 2>&1
 }
 
+# True when a container of the execution runs. An unknown state does not count as running.
+aca_job_runs() {
+  az rest --method GET -o json 2>/dev/null </dev/null \
+    --uri "${FDAI_ARM_ENDPOINT:-https://management.azure.com}/subscriptions/${SUB_ID}/resourceGroups/${RG}/providers/Microsoft.App/jobs/$1/executions/$2/replicas?api-version=2024-10-02-preview" \
+    | jq -e 'any(.value[]?.properties.containers[]?; .runningState == "Running")' >/dev/null 2>&1
+}
+
 # run_aca_job_execution <job> [polls] : starts the job, waits for it, and sets ACA_JOB_EXEC and ACA_JOB_STATUS.
 # Azure does not repeat a refused image pull of a job. A new node can still know only the public address of a
 # registry that was just closed, so an execution whose container never started is stopped and started again.
+# FDAI_ACA_POLL_HOOK names a function that is called after each poll; it ends the waiting when it fails.
 run_aca_job_execution() {
   local job="$1" polls="${2:-90}" attempt i
   for attempt in 1 2 3 4; do
@@ -323,7 +331,7 @@ run_aca_job_execution() {
     for i in $(seq 1 "$polls"); do
       ACA_JOB_STATUS="$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$ACA_JOB_EXEC" --query properties.status -o tsv 2>/dev/null || echo Running)"
       case "$ACA_JOB_STATUS" in Succeeded|Failed|Stopped|Degraded) return 0 ;; esac
-      [[ -z "${FDAI_ACA_POLL_HOOK:-}" ]] || "$FDAI_ACA_POLL_HOOK" "$job" "$ACA_JOB_EXEC"
+      [[ -z "${FDAI_ACA_POLL_HOOK:-}" ]] || "$FDAI_ACA_POLL_HOOK" "$job" "$ACA_JOB_EXEC" || return 0
       if [[ "$attempt" -lt 4 && "$i" -ge "${FDAI_ACA_JOB_START_POLLS:-15}" ]] && aca_job_waits_for_image "$job" "$ACA_JOB_EXEC"; then
         echo "[fdai-az] Job ${job} could not get its image yet (attempt ${attempt}/4; the private registry address may still be spreading) - starting it again..." >&2
         az containerapp job stop -g "$RG" -n "$job" --job-execution-name "$ACA_JOB_EXEC" -o none >/dev/null 2>&1 || true

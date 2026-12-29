@@ -928,9 +928,11 @@ fn embedded_deploy_script_hardens_self_hosted_postgres_readiness_delete_and_pass
     );
     assert!(
         script.contains("pg_isready -t 5 -h \"$PGHOST\"")
-            && script.contains("replicaTimeout: 420")
+            && !script.contains("replicaTimeout: 420")
+            && script.matches("replicaTimeout: $secs").count() == 2
+            && script.contains("did not start within ${FDAI_DB_START_SECS:-450} seconds")
             && script.contains("did not respond to pg_isready after 30 retries"),
-        "ACA migration job must bound pg_isready with -t 5, allow 420s replicaTimeout, and log explicit connection/auth diagnostics"
+        "ACA migration job must bound pg_isready with -t 5, give a large database hours but a job that never starts only minutes, and log explicit connection/auth diagnostics"
     );
 }
 

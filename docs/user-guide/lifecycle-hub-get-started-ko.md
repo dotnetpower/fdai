@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: 36bab2e9d4c42b2331444505cfbec90421553272
+translation_source_sha: 0255d0c9a25e4e1a3a4e4b5f79d9628906287cc0
 translation_revised: 2026-12-30
 ---
 
@@ -714,8 +714,15 @@ fdai-hub update-console --resource-group "$FDAI_RG" --dry-run --check-database
 
 `--rollback`은 데이터베이스 변경을 되돌리지 않습니다. Azure Database for PostgreSQL은 자동으로 백업되며
 특정 시점으로 복원할 수 있습니다. 설치 안에서 컨테이너로 실행되는 데이터베이스에는 이런 백업이 없으므로,
-업데이트가 바꾸기 직전에 백업을 만듭니다. 볼륨에 공간이 부족하면 백업 없이 계속하고 그 사실을 알려 줍니다.
-데이터를 지우는 업데이트는 백업 없이 진행하지 않습니다.
+업데이트가 바꾸기 직전에 백업을 만듭니다.
+
+볼륨에 백업할 공간이 부족하면 업데이트는 바꾸기 전에 멈추고, 다음 중 하나를 고르게 합니다.
+
+- **볼륨 늘리기:** 늘린 뒤 다시 점검합니다. Azure Container Apps에서는 볼륨이 파일 공유입니다. 더 큰 크기를 GiB로
+  지정합니다. `az storage share-rm update -g "$FDAI_RG" --storage-account <계정> -n <공유> --quota <GiB>`. AKS에서는
+  스토리지 클래스가 허용하면 `fdai-postgres`의 볼륨 클레임을 늘립니다.
+- **백업 없이 계속하기:** 화면에서 고르거나 `--without-database-backup`을 씁니다. 이 경우 데이터베이스를 업데이트
+  전으로 되돌릴 수 없습니다. 저장된 데이터를 지우는 업데이트는 백업 없이 실행되지 않습니다.
 
 백업은 데이터베이스 볼륨에 `fdai-pre-update.dump`로 남고, 다음 백업이 이 파일을 덮어씁니다. 볼륨 자체가
 삭제되면 백업도 함께 사라집니다. Azure Container Apps에서 직접 백업하려면 PC나 VM에서 다음을 실행합니다.
@@ -819,6 +826,7 @@ fdai-hub update-console --resource-group "$FDAI_RG" \
 | `--dry-run` | 꺼짐 | 업데이트 계획만 출력하고 Azure를 변경하지 않은 채 종료합니다. |
 | `--check-database` | 꺼짐 | `--dry-run`과 함께 사용: 저장된 데이터로 데이터베이스 변경까지 시험하고 되돌립니다. 실제 업데이트는 항상 이 확인을 합니다. |
 | `--accept-database-changes` | 꺼짐 | 점검에 나온 저장된 데이터를 새 버전이 지우는 것에 동의합니다. |
+| `--without-database-backup` | 꺼짐 | 설치 안의 데이터베이스 볼륨에 백업할 공간이 없어도 바꿉니다. 이 옵션이 없으면 업데이트가 멈춥니다. 저장된 데이터를 지우는 업데이트에는 적용되지 않습니다. |
 | `--grow-database-disk <GiB>` | 꺼짐 | 바꾸기 전에 Azure Database for PostgreSQL의 디스크를 늘립니다. 다시 줄일 수 없고 비용이 늘어납니다. |
 | `--yes`, `-y` | 꺼짐 | 확인 질문을 생략합니다. 비대화형 셸에서는 필수입니다(없으면 종료 코드 `2`). |
 
@@ -842,7 +850,7 @@ Lifecycle Agent 감지, 업데이트를 실패하게 만들 직접 변경 또는
 4. **데이터베이스**에서 데이터베이스까지 점검했는지 확인합니다. 데이터가 많거나 여러 버전을 건너뛰었다면 먼저
    **데이터베이스까지 점검**을 누릅니다. 막는 것이 있으면 원인과 다음에 할 일(예: 디스크 늘리기)이 나옵니다.
 5. 구성도에서 교체할 앱을 확인하고 **업데이트 시작**을 누릅니다. 업데이트는 점검한 내용 그대로
-   실행됩니다. DB 마이그레이션 건너뛰기, 이전 버전 허용, 디스크 늘리기, 삭제 동의처럼 위험한 옵션을 켰을 때만 확인을 위해
+   실행됩니다. DB 마이그레이션 건너뛰기, 이전 버전 허용, 디스크 늘리기, 삭제 동의, 백업 없이 계속하기처럼 위험한 옵션을 켰을 때만 확인을 위해
    리소스 그룹 이름을 입력합니다.
 6. 진행 화면에는 현재 단계, 남은 시간, 앱별 상태, 실시간 로그가 나옵니다. 창을 닫아도 업데이트는
    계속되지만 Hub 프로그램은 켜 두어야 합니다. 끝나면 **Console 열기**를 누릅니다.
@@ -960,7 +968,7 @@ dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합�
 | `catalog_trust_not_configured` (HTTP 409) | Hub에 카탈로그 신뢰/공개 키가 설정되지 않았습니다. Release Hub 연결 / 카탈로그 신뢰에서 설정하거나 CLI에서 `--hub-public-key`를 사용하세요. |
 | `Lifecycle Agent detected` (종료 코드 `3`) | Lifecycle Agent가 이 리소스 그룹을 조정(reconcile)하고 있어 수동 업데이트를 덮어쓸 수 있습니다. Lifecycle Hub로 릴리스를 승격하거나, 수동 업데이트가 의도된 경우 `--override-lifecycle-agent`를 지정하세요. |
 | `update_guard_blocked` (종료 코드 `3`): 직접 바꾼 항목 때문에 업데이트가 실패할 상황 | 아무것도 바꾸지 않았습니다. 계획에 나온 고치는 명령을 실행한 뒤 사전 점검을 다시 시작하세요. [직접 바꾼 항목](#직접-바꾼-항목)을 참고하세요. |
-| `update_guard_blocked` (종료 코드 `3`): `The database was not changed` | 데이터베이스가 준비되지 않았습니다. 공간 부족, 새 규칙에 맞지 않는 데이터, 동의가 필요한 삭제, 아직 실행 중인 변경이 원인입니다. 화면과 로그에 원인이 나옵니다. [업데이트할 때 데이터베이스 처리](#업데이트할-때-데이터베이스-처리)를 참고하세요. |
+| `update_guard_blocked` (종료 코드 `3`): `The database was not changed` | 데이터베이스가 준비되지 않았습니다. 변경이나 백업에 쓸 공간 부족, 새 규칙에 맞지 않는 데이터, 동의가 필요한 삭제, 아직 실행 중인 변경이 원인입니다. 화면과 로그에 원인이 나옵니다. [업데이트할 때 데이터베이스 처리](#업데이트할-때-데이터베이스-처리)를 참고하세요. |
 | `transient_in_progress`, `update_already_running` 또는 "another operation in progress" | 다른 업데이트나 Azure 작업이 아직 실행 중입니다. 해당 작업이 끝날 때까지 기다린 뒤(패널의 실행 중 작업 또는 `az containerapp revision list`로 확인) 업데이트를 재개하거나 다시 시도하세요. |
 
 ## `fdai-hub` 자체 업그레이드

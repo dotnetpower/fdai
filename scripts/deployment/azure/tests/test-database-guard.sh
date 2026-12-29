@@ -65,7 +65,9 @@ newdb() { # newdb <name>: a database at the base with 1000 orders and 3 notes
 }
 start() { # start <group>: a server of its own, because the groups run side by side
   C="fdai-database-guard-test-$$-$1"
-  docker run -d --name "$C" -e POSTGRES_USER=fdai -e POSTGRES_PASSWORD=fdai -e POSTGRES_DB=postgres -v "$WORK:/w:ro" "$IMAGE" >/dev/null
+  # A disk of its own for the cases about space, because other programs change the free space of this computer.
+  local disk=(); [[ "$1" != other ]] || disk=(--tmpfs /var/lib/postgresql/data:size=2g)
+  docker run -d --name "$C" "${disk[@]}" -e POSTGRES_USER=fdai -e POSTGRES_PASSWORD=fdai -e POSTGRES_DB=postgres -v "$WORK:/w:ro" "$IMAGE" >/dev/null
   for _ in $(seq 1 60); do docker exec "$C" pg_isready -h 127.0.0.1 -U fdai >/dev/null 2>&1 && break; sleep 1; done
   sql postgres 'CREATE DATABASE seed;' >/dev/null
   run seed base FDAI_DB_GUARD=update
@@ -158,6 +160,25 @@ is "removing stored data after the decision, with a backup" 0 '.result == "updat
 
 other() {
 # --- space, read-only server, other work on the database ---
+newdb space
+# The change and half of a backup fit.
+sql space "CREATE UNLOGGED TABLE filler AS SELECT repeat(md5(g::text), 30) AS t FROM generate_series(1, 200000) g;" >/dev/null
+run space fits FDAI_DB_GUARD=check
+spare="$(jq -r '.free_mb - .need_mb - (.backup_mb / 2 | floor)' <<<"$J")"
+[[ "$(jq -r .backup_mb <<<"$J")" -gt 80 ]] || fail "size of a backup: ${J}"
+for mode in check update; do
+  run space fits FDAI_DB_GUARD=$mode FDAI_DB_RESERVE_MB="$spare"
+  is "no room for a backup needs a decision ($mode)" 6 '.reason == "no_backup" and .backup == "no_room" and (.removes // []) == []'
+  [[ "$(ledger space)" == 1 ]] || fail "the database was changed without a backup or a decision"
+done
+run space fits FDAI_DB_GUARD=update FDAI_DB_RESERVE_MB="$spare" FDAI_DB_NO_BACKUP=1
+is "a change without a backup after the decision" 0 '.result == "updated" and .backup == "no_room" and .applied == 2'
+newdb needs_dump
+sql needs_dump "CREATE UNLOGGED TABLE filler AS SELECT repeat(md5(g::text), 30) AS t FROM generate_series(1, 200000) g;" >/dev/null
+bundle needs_dump 2_remove 'DROP TABLE notes;'
+run needs_dump needs_dump FDAI_DB_GUARD=update FDAI_DB_ACCEPT=1 FDAI_DB_NO_BACKUP=1 FDAI_DB_RESERVE_MB=1500
+is "stored data is never removed without a backup" 6 '.reason == "no_backup" and .removes[0].table == "notes"'
+sql postgres 'DROP DATABASE space;' >/dev/null
 newdb space
 run space fits FDAI_DB_GUARD=update FDAI_DB_RESERVE_MB=99999999
 is "too little space" 6 '.reason == "disk" and .free_mb < .reserve_mb'

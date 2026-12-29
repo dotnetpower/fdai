@@ -184,6 +184,7 @@ export function buildDirectUpdateCliFallback(params: {
   overrideAgent?: boolean;
   acceptNetworkChanges?: boolean;
   acceptDatabaseChanges?: boolean;
+  withoutDatabaseBackup?: boolean;
   growDatabaseDisk?: number;
   noInstallationReport?: boolean;
   dryRun?: boolean;
@@ -207,6 +208,7 @@ export function buildDirectUpdateCliFallback(params: {
     ...(params.overrideAgent ? ["--override-lifecycle-agent"] : []),
     ...(params.acceptNetworkChanges ? ["--accept-network-changes"] : []),
     ...(params.acceptDatabaseChanges ? ["--accept-database-changes"] : []),
+    ...(params.withoutDatabaseBackup ? ["--without-database-backup"] : []),
     ...(params.growDatabaseDisk ? [`--grow-database-disk ${params.growDatabaseDisk}`] : []),
     ...(params.noInstallationReport ? ["--installation-report off"] : []),
     ...(params.dryRun ? ["--dry-run"] : []),
@@ -269,6 +271,7 @@ export function sameUpdateRequest(a: AzureDirectUpdateRequest, b: AzureDirectUpd
       Boolean(r.override_lifecycle_agent),
       Boolean(r.accept_network_changes),
       Boolean(r.accept_database_changes),
+      Boolean(r.without_database_backup),
       r.grow_database_disk ?? null,
       r.installation_report ?? null,
     ]);
@@ -313,6 +316,7 @@ export function buildLiveRequestFromDryRun(
     override_lifecycle_agent: Boolean(sent.override_lifecycle_agent),
     ...(sent.accept_network_changes ? { accept_network_changes: true } : {}),
     ...(sent.accept_database_changes ? { accept_database_changes: true } : {}),
+    ...(sent.without_database_backup ? { without_database_backup: true } : {}),
     ...(sent.grow_database_disk ? { grow_database_disk: sent.grow_database_disk } : {}),
     ...(sent.installation_report === undefined ? {} : { installation_report: sent.installation_report }),
   };
@@ -348,6 +352,7 @@ export function riskyLiveOptions(req: AzureDirectUpdateRequest | null): string[]
     ...(req.override_lifecycle_agent ? ["--override-lifecycle-agent"] : []),
     ...(req.accept_network_changes ? ["--accept-network-changes"] : []),
     ...(req.accept_database_changes ? ["--accept-database-changes"] : []),
+    ...(req.without_database_backup ? ["--without-database-backup"] : []),
     ...(req.grow_database_disk ? [`--grow-database-disk ${req.grow_database_disk}`] : []),
   ];
 }
@@ -809,6 +814,7 @@ export function AzureDirectUpdatePanel({
       overrideAgent: Boolean(body.override_lifecycle_agent),
       acceptNetworkChanges: Boolean(body.accept_network_changes),
       acceptDatabaseChanges: Boolean(body.accept_database_changes),
+      withoutDatabaseBackup: Boolean(body.without_database_backup),
       ...(body.grow_database_disk ? { growDatabaseDisk: body.grow_database_disk } : {}),
       checkDatabase: Boolean(body.check_database),
       noInstallationReport: body.installation_report === false,
@@ -1117,7 +1123,7 @@ export function AzureDirectUpdatePanel({
             nextHop={resourceData?.network.next_hop ?? null}
             locale={locale}
           >
-            {checkAgain(!databaseDecision(shown, locale))}
+            {checkAgain(!databaseDecision(shown, locale)?.recommended)}
             {chooseAgain}
             {shown.log_file && <UpdateReportLinks jobId={shown.job_id} locale={locale} />}
           </UpdateFailure>

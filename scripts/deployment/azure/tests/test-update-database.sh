@@ -110,6 +110,20 @@ MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","backup":"done"}')" oai
 [[ "$(job_env FDAI_DB_ACCEPT)" == 1 ]] || oai_fail "the decision did not reach the job"
 has "Verified: the database was backed up"
 
+fresh
+full='{"mode":"update","result":"blocked","reason":"no_backup","backup":"no_room","free_mb":900,"backup_mb":600,"need_mb":100,"reserve_mb":512}'
+MOCK_JOB_STATUS=Failed MOCK_DB_LOG="$(line "$full")" oai_run 3 --yes
+[[ "$(job_env FDAI_DB_NO_BACKUP)" == 0 ]] || oai_fail "a run without a decision must need a backup"
+has "900 MiB free, 1212 MiB needed"
+has "--without-database-backup"
+fresh
+MOCK_JOB_STATUS=Failed MOCK_DB_LOG="$(line "$(jq -c '. + {removes: [{table: "notes", how: "drop"}]}' <<<"$full")")" oai_run 3 --yes --accept-database-changes
+has "does not run without a backup"
+fresh
+MOCK_DB_LOG="$(line '{"mode":"update","result":"updated","backup":"no_room"}')" oai_run 0 --yes --without-database-backup
+[[ "$(job_env FDAI_DB_NO_BACKUP)" == 1 ]] || oai_fail "the decision about the backup did not reach the job"
+has "WARNING: the database was updated without a backup"
+
 echo "[test] 7. A change that fails in the middle keeps the apps and says that the next update continues"
 fresh
 MOCK_JOB_STATUS=Failed MOCK_DB_LOG="$(line '{"mode":"update","result":"failed","reason":"busy","file":"3_x.sql","applied":1}')" oai_run 1 --yes

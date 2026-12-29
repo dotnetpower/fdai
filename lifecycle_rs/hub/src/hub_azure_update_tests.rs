@@ -79,6 +79,7 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         accept_network_changes: false,
         check_database: false,
         accept_database_changes: false,
+        without_database_backup: false,
         grow_database_disk: None,
         installation_report: None,
     };
@@ -126,8 +127,11 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
     assert!(argv.contains(&String::from("--check-database")));
     assert!(argv.windows(2).any(|w| w == ["--grow-database-disk", "128"]));
     assert!(!argv.contains(&String::from("--accept-database-changes")));
-    let live = AzureDirectUpdateRequest { check_database: false, accept_database_changes: true, dry_run: false, ..trial.clone() };
-    assert!(build(&live).map_err(|e| e.code)?.0.contains(&String::from("--accept-database-changes")));
+    let live = AzureDirectUpdateRequest { check_database: false, accept_database_changes: true, without_database_backup: true, dry_run: false, ..trial.clone() };
+    let (argv, _, _, _) = build(&live).map_err(|e| e.code)?;
+    for flag in ["--accept-database-changes", "--without-database-backup"] {
+        assert!(argv.iter().any(|arg| arg == flag), "{flag}");
+    }
     for (wrong, code) in [
         (AzureDirectUpdateRequest { dry_run: false, ..trial.clone() }, "database_check_needs_a_check"),
         (AzureDirectUpdateRequest { skip_migrations: true, ..trial.clone() }, "database_check_needs_a_check"),
@@ -192,6 +196,7 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         accept_network_changes: false,
         check_database: false,
         accept_database_changes: false,
+        without_database_backup: false,
         grow_database_disk: None,
         installation_report: None,
     };

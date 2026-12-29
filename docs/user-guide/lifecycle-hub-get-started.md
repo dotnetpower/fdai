@@ -713,8 +713,15 @@ This check copies one image to your registry and runs one job, which it deletes 
 
 `--rollback` does not undo a database change. Azure Database for PostgreSQL has automatic
 backups and can be restored to a point in time. A database that runs as a container in the installation
-has none, so the update makes a backup right before the change. When its volume has too little space, the
-update goes on without a backup and says so. An update that removes data doesn't go on without one.
+has none, so the update makes a backup right before the change.
+
+When the volume has too little space for a backup, the update stops before the change and you choose:
+
+- **Enlarge the volume**, and then check again. In Azure Container Apps the volume is a file share. Set a larger
+  size in GiB: `az storage share-rm update -g "$FDAI_RG" --storage-account <account> -n <share> --quota <GiB>`. In
+  AKS, enlarge the volume claim of `fdai-postgres`, if its storage class allows that.
+- **Go on without a backup**, on the page or with `--without-database-backup`. The database then can't go back to the
+  time before the update. An update that removes stored data never runs without a backup.
 
 The backup stays on the database volume as `fdai-pre-update.dump`, and the next backup replaces it. It does
 not protect you if the volume itself is deleted. To make one yourself in Azure Container Apps, run this on
@@ -818,6 +825,7 @@ refuses to fall back to the unsigned catalog. `fdai-hub update-console` sets the
 | `--dry-run` | off | Print the update plan and exit without modifying Azure. |
 | `--check-database` | off | With `--dry-run`: also try the database changes with the stored data and undo them. An update always does this check. |
 | `--accept-database-changes` | off | Agree that the new version removes the stored data that the check listed. |
+| `--without-database-backup` | off | Change a database in the installation although its volume has no room for a backup. Without this option the update stops. Never counts for an update that removes stored data. |
 | `--grow-database-disk <GiB>` | off | Enlarge the disk of Azure Database for PostgreSQL before the change. It can't be made smaller again and costs more. |
 | `--yes`, `-y` | off | Skip the confirmation prompt. Required in non-interactive shells (otherwise exit code `2`). |
 
@@ -847,7 +855,7 @@ make the update fail, or a database that is not ready for the change.
    the cause and offers the next step, such as a larger disk.
 5. See in the diagram which apps will be replaced, then select **Start the update**. The update does
    exactly what was checked. You type the resource group name to confirm only when a risky option is
-   on, such as skipping DB migrations, allowing an older version, enlarging the disk, or agreeing to a removal.
+   on, such as skipping DB migrations, allowing an older version, enlarging the disk, agreeing to a removal, or going on without a backup.
 6. The progress view shows the current stage, the time left, the state of each app, and the live log.
    You can close the window, but keep the Hub program running. At the end, select **Open Console**.
 
@@ -969,7 +977,7 @@ Review the dry-run, then re-run with `--yes` instead of `--dry-run`.
 | `catalog_trust_not_configured` (HTTP 409) | Catalog trust / public key not configured in the Hub. Configure it under Release Hub connection / catalog trust, or use the CLI with `--hub-public-key`. |
 | `Lifecycle Agent detected` (exit code `3`) | A Lifecycle Agent reconciles this resource group and may overwrite manual updates. Promote the release through Lifecycle Hub, or pass `--override-lifecycle-agent` if you intend to update manually. |
 | `update_guard_blocked` (exit code `3`): a change made by hand would make the update fail | Nothing was changed. Run the repair command that the plan shows, then start the dry-run again. See [Changes made by hand](#changes-made-by-hand). |
-| `update_guard_blocked` (exit code `3`): `The database was not changed` | The database is not ready: too little space, data that breaks a new rule, a removal that needs your consent, or a change that still runs. The page and the log name the cause. See [How an update treats the database](#how-an-update-treats-the-database). |
+| `update_guard_blocked` (exit code `3`): `The database was not changed` | The database is not ready: too little space for the change or for a backup, data that breaks a new rule, a removal that needs your consent, or a change that still runs. The page and the log name the cause. See [How an update treats the database](#how-an-update-treats-the-database). |
 | `transient_in_progress`, `update_already_running`, or "another operation in progress" | Another update or Azure operation is still running. Wait for it to finish (watch the running job in the panel or `az containerapp revision list`), then resume or retry the update. |
 
 ## Upgrading `fdai-hub` itself

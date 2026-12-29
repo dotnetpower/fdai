@@ -151,8 +151,14 @@ for ca in "" "$CA"; do
     # shellcheck disable=SC2034
     K8S_NAMESPACE=fdai FDAI_MIGRATION_POLL_INTERVAL=0
     aks_db_secret_name() { printf fdai-kv-core; }
+    ACCEPT_DATABASE_CHANGES=0 WITHOUT_DATABASE_BACKUP=0
+    # shellcheck source=/dev/null
+    source "$SD/lib/database-guard.sh"
+    # shellcheck source=/dev/null
+    source "$SD/lib/database-update.sh"
+    finish_database_job() { :; }
     eval "$(function_of "$SD/update-console-azure.sh" run_aks_migration_job)"
-    run_aks_migration_job image:1
+    run_aks_migration_job image:1 update
   ) > "$WORK/log" 2>&1 || fail "AKS migration job: $(cat "$WORK/log")"
   [[ -n "$ca" ]] && want=1 || want=0
   [[ "$(grep -c 'mountPath: /etc/fdai/pg-ca' "$WORK/out/job.yaml" || true)" -eq "$want" ]] || fail "AKS migration job CA mount (want $want)"

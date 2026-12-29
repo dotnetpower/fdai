@@ -7,6 +7,8 @@
 #   FDAI_DB_GUARD=check    check only: every statement of the check is rolled back, then the job ends
 #   FDAI_DB_GUARD=update   check, back up a self-hosted database, then apply the files
 #   FDAI_DB_ACCEPT=1       a person agreed that the update removes stored data or breaks the earlier version
+#   FDAI_DB_NO_BACKUP=1    a person agreed to change a self-hosted database although no backup can be made. It does
+#                          not count for an update that removes stored data
 #   FDAI_DB_FREE_MB        free space of a managed server, which PostgreSQL itself cannot see
 #   FDAI_DB_RESERVE_MB     space that must stay free (a managed server refuses writes before the disk is full)
 #   FDAI_DB_TRIAL_MAX_MB   larger tables are not locked for the trial run (default 256)
@@ -19,11 +21,16 @@
 #
 # The result is one line for the Lifecycle Hub: FDAI_DATABASE_JSON={...}. It names tables, rules and files, but
 # never a stored value. Exit code 6: blocked, nothing was changed.
+
+# A large table can take hours to change, and stopping the change in the middle wastes all of it. Used by the
+# updater and by the installer for the time that they wait.
+FDAI_DB_JOB_SECS="${FDAI_MIGRATION_TIMEOUT_SECS:-14400}"
+
 fdai_database_guard_script() {
   cat <<'FDAI_DATABASE_GUARD_EOF'
 GUARD="${FDAI_DB_GUARD:-}"
 DUMP_DIR=/var/lib/postgresql/data
-R_TRIAL=none R_TESTED=0 R_DEL="" R_FREE="${FDAI_DB_FREE_MB:-}" R_BACKUP="" R_NEWER=0 R_LEGACY=0 R_PENDING=0 EFF=""
+R_TRIAL=none R_TESTED=0 R_DEL="" R_FREE="${FDAI_DB_FREE_MB:-}" R_BACKUP="" R_BACKUP_MB="" NEED=0 R_NEWER=0 R_LEGACY=0 R_PENDING=0 EFF=""
 RESERVE="${FDAI_DB_RESERVE_MB:-512}"
 APPLIED=0
 # Which existing tables a file changes, and how: "<file> <kind> <1 when writers are not blocked> <table>".
@@ -107,7 +114,8 @@ facts() {
   { cat "$W/facts.sql"; printf '%s\n' "$1"; } | q -tA -v eff="$EFF" -v del="$R_DEL" -v trial="$R_TRIAL" -v tested_to="$R_TESTED_TO" \
     -v trial_max="${FDAI_DB_TRIAL_MAX_MB:-256}" -v mode="$GUARD" -v result="${2:-}" -v reason="${3:-}" -v state="${4:-}" -v tab="${5:-}" \
     -v rule="${6:-}" -v file="${7:-}" -v pending="$R_PENDING" -v tested="$R_TESTED" -v applied="$APPLIED" -v newer="$R_NEWER" \
-    -v legacy="$R_LEGACY" -v free="$R_FREE" -v reserve="$RESERVE" -v backup="$R_BACKUP" -f -
+    -v legacy="$R_LEGACY" -v free="$R_FREE" -v reserve="$RESERVE" -v backup="$R_BACKUP" \
+    -v backup_mb="$R_BACKUP_MB" -f -
 }
 # report <result> <reason> <sqlstate> <table> <rule> <file>
 report() {
@@ -119,6 +127,7 @@ report() {
     'newer', :'newer'::int, 'legacy', :'legacy' = '1',
     'db_mb', pg_database_size(current_database()) / 1048576, 'need_mb', (SELECT need FROM f),
     'free_mb', nullif(:'free', '')::bigint, 'reserve_mb', :'reserve'::bigint, 'backup', nullif(:'backup', ''),
+    'backup_mb', nullif(:'backup_mb', '')::bigint,
     'tables', (SELECT jsonb_agg(jsonb_build_object('name', tab, 'mb', bytes / 1048576, 'rows', nrows, 'pauses', pauses, 'kinds', kinds) ORDER BY bytes DESC, tab)
       FROM (SELECT * FROM t WHERE heavy_from IS NOT NULL ORDER BY bytes DESC, tab LIMIT 12) x),
     'removes', (SELECT jsonb_agg(jsonb_build_object('table', tab, 'how', how, 'rows', nrows) ORDER BY tab) FROM (SELECT * FROM gone ORDER BY tab LIMIT 12) x),
@@ -184,11 +193,15 @@ trial_run() {
 }
 # One file on the volume of the database, and the one before it. The database program itself writes it, so no
 # password and no other machine is needed.
+backup_room() {
+  R_BACKUP_MB="$(q -tAc 'SELECT pg_database_size(current_database()) / 1048576 / 2;')"
+  if [ -z "$R_FREE" ]; then R_BACKUP=failed; return 1; fi
+  if [ "$R_FREE" -lt $((R_BACKUP_MB + NEED + RESERVE)) ]; then R_BACKUP=no_room; return 1; fi
+}
 backup_database() {
+  backup_room || return 0
   db="$(q -tAc 'SELECT current_database();')"; user="$(q -tAc 'SELECT current_user;')"
   case "$db$user" in *[!A-Za-z0-9_-]*) R_BACKUP=failed; return 0 ;; esac
-  size="$(q -tAc 'SELECT pg_database_size(current_database()) / 1048576 / 2;')"
-  if [ -z "$R_FREE" ] || [ "$R_FREE" -lt $((size + NEED + RESERVE)) ]; then R_BACKUP=no_room; return 0; fi
   echo "[fdai-pg-migrator] Backing up the database to $DUMP_DIR/fdai-pre-update.dump..."
   d="$DUMP_DIR/fdai-pre-update"
   if q -c "COPY (SELECT 1) TO PROGRAM 'cat >/dev/null; pg_dump -w -U $user -d $db -Fc -f $d.part && { [ ! -f $d.dump ] || mv -f $d.dump $d.previous.dump; } && mv -f $d.part $d.dump';" > "$W/log" 2>&1; then
@@ -196,6 +209,14 @@ backup_database() {
   else
     R_BACKUP=failed; tail -n 5 "$W/log" >&2
   fi
+}
+# protect_data <removed tables>: no change of a self-hosted database without a backup, unless a person agreed.
+protect_data() {
+  self_hosted || return 0
+  [ -n "$R_FREE" ] || R_FREE="$(disk_free)"
+  if [ "$GUARD" = update ]; then backup_database; else backup_room || true; fi
+  case "$R_BACKUP" in ''|done) return 0 ;; esac
+  [ "$1" = 0 ] && [ "${FDAI_DB_NO_BACKUP:-}" = 1 ] || blocked no_backup
 }
 guard_database() {
   [ "$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public' AND table_name <> 'fdai_schema_migrations';")" != 0 ] || { GUARD=""; [ "$FDAI_DB_GUARD" != check ] || exit 0; return 0; }
@@ -207,22 +228,19 @@ guard_database() {
   awk -v r="$W/recorded" 'BEGIN { while ((getline l < r) > 0) seen[l] = 1 } !($2 in seen)' "$W/index" > "$W/pending"
   R_NEWER="$(awk -v i="$W/index" 'BEGIN { while ((getline l < i) > 0) { split(l, p, " "); seen[p[2]] = 1 } } !($0 in seen)' "$W/recorded" | wc -l | tr -d ' ')"
   [ "$(q -tAc "SELECT current_setting('transaction_read_only') = 'on' OR pg_is_in_recovery();")" = f ] || blocked read_only
-  if [ "$R_LEGACY" = 1 ]; then return 0; fi
+  if [ "$R_LEGACY" = 1 ]; then protect_data 0; return 0; fi
   R_PENDING="$(wc -l < "$W/pending" | tr -d ' ')"
   [ "$R_PENDING" != 0 ] || return 0
   while read -r n name; do awk -v file="$n" -f "$W/effects.awk" "$W/$n.sql"; done < "$W/pending" | sort -u > "$W/effects"
   EFF="$(tr ' ' ':' < "$W/effects" | tr '\n' ',')"
   trial_run "$(facts 'SELECT large_from FROM f;')"
   NEED="$(facts 'SELECT need FROM f;')"
-  own=0; if self_hosted; then own=1; R_FREE="$(disk_free)"; fi
+  if self_hosted; then R_FREE="$(disk_free)"; fi
   if [ -n "$R_FREE" ] && [ "$R_FREE" -lt $((NEED + RESERVE)) ]; then blocked disk; fi
   removes="$(facts 'SELECT count(*) FROM gone;')"
   breaks="$(facts "SELECT count(*) FROM t WHERE kinds && '{rename,drop,dropcol}';")"
   if [ "$removes$breaks" != 00 ] && [ "${FDAI_DB_ACCEPT:-}" != 1 ]; then blocked needs_consent; fi
-  if [ "$GUARD" = update ] && [ "$own" = 1 ]; then
-    backup_database
-    if [ "$R_BACKUP" != done ] && [ "$removes" != 0 ]; then blocked no_backup; fi
-  fi
+  protect_data "$removes"
 }
 FDAI_DATABASE_GUARD_EOF
 }

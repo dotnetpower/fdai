@@ -29,7 +29,8 @@ describe("database part of an update", () => {
   it("never promises a backup that was not made", () => {
     expect(backupText(db({ managed: false }), "en")).toBe("The update makes one before the change");
     expect(backupText(db({ mode: "update", result: "failed", managed: false }), "en")).toBe("");
-    expect(backupText(db({ backup: "no_room" }), "ko")).toBe("공간이 부족해 만들지 못했습니다");
+    expect(backupText(db({ result: "blocked", backup: "no_room" }), "ko")).toBe("공간이 부족해 만들지 못했습니다");
+    expect(backupText(db({ result: "ok", backup: "no_room" }), "ko")).toBe("선택한 대로 백업 없이 진행합니다");
   });
 
   it("gives every reason of the script its own words in both languages", () => {
@@ -48,6 +49,10 @@ describe("database part of an update", () => {
     expect(blocked({ reason: "needs_consent", removes: [{ table: "a", how: "drop" }] })?.change).toEqual({ accept_database_changes: true });
     expect(blocked({ reason: "disk", grow_to_gb: 128 })).toMatchObject({ label: "디스크를 128 GB로 늘려 다시 점검", change: { grow_database_disk: 128 } });
     expect(blocked({ reason: "disk" })).toBeNull();
+    expect(blocked({ reason: "no_backup", backup: "no_room" })?.change).toEqual({ without_database_backup: true });
+    expect(blocked({ reason: "no_backup", backup: "no_room", removes: [{ table: "a", how: "drop" }] })).toBeNull();
+    const noRoom = db({ result: "blocked", reason: "no_backup", backup: "no_room", backup_mb: 3000, need_mb: 1000, reserve_mb: 512, free_mb: 2464 });
+    expect(databaseCause({ database: noRoom }, "en")).toContain("2 GB more is needed");
     expect(blocked({ reason: "data_conflict" })).toBeNull();
     expect(databaseDecision({ database: db({}) }, "ko")).toBeNull();
   });

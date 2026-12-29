@@ -39,7 +39,7 @@
 #     [--allow-skew] \
 #     [--accept-network-changes] \
 #     [--pre-migration-dump] \
-#     [--check-database] [--accept-database-changes] [--grow-database-disk <GiB>] \
+#     [--check-database] [--accept-database-changes] [--without-database-backup] [--grow-database-disk <GiB>] \
 #     [--installation-report on|off] \
 #     [--dry-run] \
 #     [--yes|-y]
@@ -160,6 +160,7 @@ ACCEPT_NETWORK_CHANGES=0
 PRE_MIGRATION_DUMP=0
 CHECK_DATABASE=0
 ACCEPT_DATABASE_CHANGES=0
+WITHOUT_DATABASE_BACKUP=0
 GROW_DATABASE_DISK=""
 ROLLBACK_SNAPSHOT=""
 DRY_RUN=0
@@ -246,6 +247,7 @@ while [[ $# -gt 0 ]]; do
     --pre-migration-dump) PRE_MIGRATION_DUMP=1; shift ;;
     --check-database) CHECK_DATABASE=1; shift ;;
     --accept-database-changes) ACCEPT_DATABASE_CHANGES=1; shift ;;
+    --without-database-backup) WITHOUT_DATABASE_BACKUP=1; shift ;;
     --grow-database-disk) require_opt_arg "$1" "$#"; GROW_DATABASE_DISK="$2"; shift 2 ;;
     --installation-report) require_opt_arg "$1" "$#"; fdai_installation_report_option "$2" || exit 2; shift 2 ;;
     --rollback) require_opt_arg "$1" "$#"; ROLLBACK_SNAPSHOT="$2"; shift 2 ;;
@@ -2588,7 +2590,7 @@ record_db_restore_point() {
   else
     [[ -z "$GROW_DATABASE_DISK" ]] || fdai_db_grow_disk "$RG" "$GROW_DATABASE_DISK" || exit 1
     backup_cmd="$(self_hosted_backup_command "$db_url" "$host")"
-    echo "[update-console-azure] The database '${host}' has no backup by Azure. Before the first change it is backed up on its own volume when there is room (time before the change: ${pitr})."
+    echo "[update-console-azure] The database '${host}' has no backup by Azure. Before the first change it is backed up on its own volume (time before the change: ${pitr})."
   fi
   if [[ "$PRE_MIGRATION_DUMP" -eq 1 ]]; then
     command -v pg_dump >/dev/null 2>&1 || { echo "ERROR: --pre-migration-dump requires pg_dump on PATH." >&2; exit 2; }
@@ -2685,7 +2687,7 @@ run_aca_migration_job() {
     --arg img "$mig_img" \
     --arg cmd "$mig_cmd" \
     --rawfile dbUrl /dev/stdin \
-    --argjson guard "$(fdai_db_job_env "$mode" "$ACCEPT_DATABASE_CHANGES")" \
+    --argjson guard "$(fdai_db_job_env "$mode" "$ACCEPT_DATABASE_CHANGES" "$WITHOUT_DATABASE_BACKUP")" \
     --argjson secs "$FDAI_DB_JOB_SECS" \
     --argjson regs "$reg_cfg" \
     --argjson ident "$id_cfg" \
@@ -2816,7 +2818,7 @@ aca_database_progress() {
 
 run_aks_migration_job() {
   local mig_img="$1" mode="$2" guard_env
-  guard_env="$(fdai_db_job_env "$mode" "$ACCEPT_DATABASE_CHANGES" | jq -r '.[] | "            - { name: \(.name), value: \"\(.value)\" }"')"
+  guard_env="$(fdai_db_job_env "$mode" "$ACCEPT_DATABASE_CHANGES" "$WITHOUT_DATABASE_BACKUP" | jq -r '.[] | "            - { name: \(.name), value: \"\(.value)\" }"')"
   local job="fdai-update-migrate" job_json active
   echo "[update-console-azure] Running AKS DB $([[ "$mode" == check ]] && echo check || echo migration) job '${job}' (${mig_img})..."
   job_json="$(kubectl -n "$K8S_NAMESPACE" get job "$job" -o json 2>/dev/null || true)"

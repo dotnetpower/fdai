@@ -8,8 +8,6 @@
 DB_SERVER="" DB_DISK_GB="" DB_FREE_MB="" DB_RESERVE_MB="" DB_AUTOGROW="" DB_RESULT="" DB_LOG=""
 # Disk sizes that every managed server offers. A disk can only grow.
 FDAI_DB_DISK_SIZES="32 64 128 256 512 1024 2048 4096 8192 16384 32767"
-# A large table can take hours to change, and stopping the change in the middle wastes all of it.
-FDAI_DB_JOB_SECS="${FDAI_MIGRATION_TIMEOUT_SECS:-14400}"
 
 # fdai_db_server_facts <resource group> <server>: unknown values stay empty.
 fdai_db_server_facts() {
@@ -65,10 +63,10 @@ fdai_db_grow_disk() {
   echo "[${FDAI_LOG_TAG}] Verified: the disk of '${DB_SERVER}' has ${DB_DISK_GB} GiB."
 }
 
-# fdai_db_job_env <check|update> <accept 0|1>: the settings of the database job as a JSON array of {name, value}.
+# fdai_db_job_env <check|update> <accept 0|1> <without backup 0|1>: the settings of the database job as a JSON array of {name, value}.
 fdai_db_job_env() {
-  jq -cn --arg mode "$1" --arg accept "$2" --arg free "$DB_FREE_MB" --arg reserve "$DB_RESERVE_MB" '
-    [{name: "FDAI_DB_GUARD", value: $mode}, {name: "FDAI_DB_ACCEPT", value: $accept},
+  jq -cn --arg mode "$1" --arg accept "$2" --arg nobackup "$3" --arg free "$DB_FREE_MB" --arg reserve "$DB_RESERVE_MB" '
+    [{name: "FDAI_DB_GUARD", value: $mode}, {name: "FDAI_DB_ACCEPT", value: $accept}, {name: "FDAI_DB_NO_BACKUP", value: $nobackup},
      {name: "FDAI_DB_FREE_MB", value: $free}, {name: "FDAI_DB_RESERVE_MB", value: $reserve}] | map(select(.value != ""))'
 }
 
@@ -135,7 +133,10 @@ fdai_db_explain() {
       fi ;;
     read_only) echo "the database accepts no changes now, usually because its disk is almost full$(jq -r 'if .grow_to_gb then ". Start again with --grow-database-disk \(.grow_to_gb)" else "" end' <<<"$DB_RESULT")." ;;
     needs_consent) echo "the new version removes stored data or something that the earlier version still uses: $(jq -r '[((.removes // [])[] | "\(.table)\(if .rows then " (\(.rows) rows)" else "" end)"), ((.breaks_old // [])[])] | unique | join(", ")' <<<"$DB_RESULT"). If that is right, start again with --accept-database-changes." ;;
-    no_backup) echo "the update removes stored data, but no backup could be made before it. Make room on the volume of the database or a backup of your own, then start again." ;;
+    no_backup) jq -r '"no backup of the database can be made before the change"
+      + (if .backup == "no_room" then ", because its volume has too little free space (\(.free_mb // 0) MiB free, \((.backup_mb // 0) + (.need_mb // 0) + (.reserve_mb // 0)) MiB needed)" else "" end)
+      + ". Enlarge the volume, then start again."
+      + (if (.removes // []) == [] then " To change the database without a backup, start again with --without-database-backup." else " This update removes stored data, so it does not run without a backup." end)' <<<"$DB_RESULT" ;;
     busy) echo "other work kept a table locked for too long${where}. Start again at a quieter time. The update continues where it stopped." ;;
     running) echo "another change of the same database is still running. Wait until it ends, then start again." ;;
     permission) echo "the database user may not make this change${where}." ;;

@@ -945,6 +945,8 @@ export interface AzureUpdateDatabase {
   /** The next disk size that is large enough. */
   grow_to_gb?: number;
   backup?: "done" | "no_room" | "failed" | string;
+  /** Room that a backup needs. */
+  backup_mb?: number;
   tables?: readonly { name: string; mb?: number; rows?: number | null; pauses?: boolean }[];
   removes?: readonly { table: string; how: string; rows?: number | null }[];
   breaks_old?: readonly string[];
@@ -1029,6 +1031,8 @@ export interface AzureDirectUpdateRequest {
   /** A check that also tries the change in the database. It needs the same rights as an update. */
   check_database?: boolean;
   accept_database_changes?: boolean;
+  /** Change a self-hosted database although no backup can be made. */
+  without_database_backup?: boolean;
   /** New disk size of the managed database in GiB. */
   grow_database_disk?: number;
   /** False sends neither the installation report nor the status code. Without it the remembered choice counts. */

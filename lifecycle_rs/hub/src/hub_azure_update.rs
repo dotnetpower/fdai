@@ -245,6 +245,9 @@ pub struct AzureDirectUpdateRequest {
     /// The person agreed that the new version removes stored data.
     #[serde(default)]
     pub accept_database_changes: bool,
+    /// Agrees to change a self-hosted database although its volume has no room for a backup.
+    #[serde(default)]
+    pub without_database_backup: bool,
     /// New disk size of the managed database in GiB. It can never become smaller again.
     #[serde(default)]
     pub grow_database_disk: Option<u32>,
@@ -722,6 +725,9 @@ pub fn build_update_console_argv(
     }
     if req.accept_database_changes {
         argv.push(String::from("--accept-database-changes"));
+    }
+    if req.without_database_backup {
+        argv.push(String::from("--without-database-backup"));
     }
     if let Some(gb) = req.grow_database_disk {
         argv.extend([String::from("--grow-database-disk"), gb.to_string()]);
@@ -1601,6 +1607,7 @@ async fn start_azure_update_inner(
         "accept_network_changes": parsed_req.accept_network_changes,
         "check_database": parsed_req.check_database,
         "accept_database_changes": parsed_req.accept_database_changes,
+        "without_database_backup": parsed_req.without_database_backup,
         "grow_database_disk": parsed_req.grow_database_disk,
         "installation_report": parsed_req.installation_report,
     });

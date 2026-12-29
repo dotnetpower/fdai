@@ -75,6 +75,9 @@ export function backupText(database: AzureUpdateDatabase, locale: HubLocale): st
   if (database.backup === "done") {
     return tr(locale, "Made before the change, on the volume of the database", "바꾸기 전에 데이터베이스 볼륨에 만들었습니다");
   }
+  if (database.backup === "no_room" && database.result === "ok") {
+    return tr(locale, "None will be made, as you decided", "선택한 대로 백업 없이 진행합니다");
+  }
   if (database.backup === "no_room") return tr(locale, "Not made, too little free space", "공간이 부족해 만들지 못했습니다");
   if (database.backup === "failed") return tr(locale, "Not made, it failed", "만들지 못했습니다");
   if (database.managed) return tr(locale, "Azure keeps automatic backups", "Azure가 자동으로 백업합니다");
@@ -93,6 +96,7 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
   ]);
   const at = where ? ` (${where})` : "";
   const missing = Math.max(0, (database.need_mb ?? 0) + (database.reserve_mb ?? 0) - (database.free_mb ?? 0));
+  const missingBackup = missing + (database.backup_mb ?? 0) - Math.max(0, (database.free_mb ?? 0) - (database.need_mb ?? 0) - (database.reserve_mb ?? 0));
   switch (database.reason) {
     case "data_conflict":
       return tr(
@@ -130,10 +134,24 @@ export function databaseCause(job: Pick<AzureDirectUpdateJob, "database">, local
             "이 변경 뒤에는 이전 버전이 데이터베이스를 쓸 수 없습니다. 아래 목록을 보고 결정하세요.",
           );
     case "no_backup":
+      if ((database.removes ?? []).length > 0) {
+        return tr(
+          locale,
+          "The update removes stored data, but no backup could be made before it. Enlarge the volume of the database, then check again.",
+          "저장된 데이터를 지우는 업데이트인데 먼저 백업을 만들지 못했습니다. 데이터베이스 볼륨을 늘린 뒤 다시 점검하세요.",
+        );
+      }
+      if (database.backup !== "no_room") {
+        return tr(
+          locale,
+          "No backup of the database could be made before the change. The log says why. Correct that and check again, or go on without a backup.",
+          "바꾸기 전에 데이터베이스를 백업하지 못했습니다. 이유는 로그에 있습니다. 고친 뒤 다시 점검하거나 백업 없이 계속할 수 있습니다.",
+        );
+      }
       return tr(
         locale,
-        "The update removes stored data, but no backup could be made before it. Enlarge the volume of the database, then check again.",
-        "저장된 데이터를 지우는 업데이트인데 먼저 백업을 만들지 못했습니다. 데이터베이스 볼륨을 늘린 뒤 다시 점검하세요.",
+        `The volume of the database has no room for a backup${missingBackup > 0 ? `, ${sizeText(missingBackup, locale)} more is needed` : ""}. Enlarge it and check again, or go on without a backup.`,
+        `데이터베이스 볼륨에 백업할 공간이 부족합니다${missingBackup > 0 ? `. ${sizeText(missingBackup, locale)}가 더 필요합니다` : ""}. 볼륨을 늘린 뒤 다시 점검하거나 백업 없이 계속할 수 있습니다.`,
       );
     case "busy":
       return tr(
@@ -173,7 +191,9 @@ export interface DatabaseDecision {
   label: string;
   /** What it costs. */
   note: string;
-  change: Pick<AzureDirectUpdateRequest, "accept_database_changes" | "grow_database_disk">;
+  /** False when repairing the cause is the better way, so the page does not lead to this choice. */
+  recommended: boolean;
+  change: Pick<AzureDirectUpdateRequest, "accept_database_changes" | "without_database_backup" | "grow_database_disk">;
 }
 
 export function databaseDecision(job: Pick<AzureDirectUpdateJob, "database">, locale: HubLocale): DatabaseDecision | null {
@@ -186,7 +206,20 @@ export function databaseDecision(job: Pick<AzureDirectUpdateJob, "database">, lo
       note: removes
         ? tr(locale, "Nothing is removed before you start the update.", "업데이트를 시작하기 전에는 아무것도 지우지 않습니다.")
         : tr(locale, "Going back to the earlier version then needs a restore of the database.", "이전 버전으로 돌아가려면 데이터베이스를 복원해야 합니다."),
+      recommended: true,
       change: { accept_database_changes: true },
+    };
+  }
+  if (database.reason === "no_backup" && (database.removes ?? []).length === 0) {
+    return {
+      label: tr(locale, "Go on without a backup and check again", "백업 없이 계속하도록 다시 점검"),
+      note: tr(
+        locale,
+        "Without a backup, the database cannot go back to the time before the update.",
+        "백업이 없으면 데이터베이스를 업데이트 전으로 되돌릴 수 없습니다.",
+      ),
+      recommended: false,
+      change: { without_database_backup: true },
     };
   }
   if (database.grow_to_gb) {
@@ -197,6 +230,7 @@ export function databaseDecision(job: Pick<AzureDirectUpdateJob, "database">, lo
         "The disk grows only when you start the update. Azure cannot make it smaller again, and a larger disk costs more.",
         "디스크는 업데이트를 시작할 때 늘어납니다. 늘린 디스크는 다시 줄일 수 없고 비용이 늘어납니다.",
       ),
+      recommended: true,
       change: { grow_database_disk: database.grow_to_gb },
     };
   }
