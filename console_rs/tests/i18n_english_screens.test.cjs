@@ -511,7 +511,9 @@ test("every Azure Policy name on the operations screens has an English text", ()
 test("every fixed sentence of the dashboard and of a chart point has an English text", () => {
   const i18n = loadEngine("overview");
   const scripts = ["11-point-drawer.js", "12-dashboard-home.js"].map((file) => fs.readFileSync(path.join(ROOT, "templates/overview/scripts", file), "utf8"))
-    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "");
+    .join("\n").replace(/^\s*(?:\/\/|\*|\/\*).*$/gm, "")
+    // A text written next to its English text needs no catalog entry.
+    .replace(/"(?:[^"\\\n]|\\.)*", "[^"\n가-힣]+"/g, (pair) => (/^"[^"]*[가-힣]/.test(pair) ? '""' : pair));
   const panel = fs.readFileSync(path.join(ROOT, "templates/overview/panels/dashboard.html"), "utf8");
   const texts = [...[...scripts.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)].map((m) => m[1]), ...[...panel.replace(/<span[^>]*data-i18n-skip>[^<]*/g, "").matchAll(/>([^<>]+)</g)].map((m) => m[1].trim())]
     .filter((text) => HANGUL.test(text) && !/^\s/.test(text) && text !== "승인 미측정" && text !== "해결");

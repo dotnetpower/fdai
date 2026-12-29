@@ -1333,9 +1333,6 @@
       padding-left: 16px;
       padding-right: 16px;
     }
-    .console-app[data-focus-mode="1"] .ov-dash-bento {
-      grid-template-columns: minmax(0, 1fr);
-    }
 
     /* W6-027 & W6-030: High-contrast accessibility mode (:root[data-contrast="high"]) */
     :root[data-contrast="high"] .surface-card,
@@ -1450,27 +1447,32 @@
     .page-head-actions > .ov-live-bar::after,
     .page-head-actions > .ov-live-bar #ovLivePulseMeta { display: none; }
     body:has(.panel-view[data-panel-id="dashboard"]:not([hidden])) #ovGlobalSubFilter { flex: 0 1 240px; width: 240px; min-width: 0; }
-    .ov-dash-top,
-    .ov-dash-bento {
+    /* Two columns of their own height, so a longer list never leaves a hole beside it. */
+    .ov-dash-top {
       display: grid;
       grid-template-columns: minmax(0, 1.9fr) minmax(0, 1fr);
-      align-items: stretch;
+      align-items: start;
       gap: 14px;
       min-width: 0;
     }
+    .ov-dash-col { display: grid; gap: 14px; min-width: 0; }
     .panel-view .ov-dash-card { display: flex; flex-direction: column; gap: 0; min-width: 0; padding: 0; }
     .ov-dash-card-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 14px 18px 10px; }
     .ov-dash-card-head > .card-title,
     .panel-view .chart-panel .card-title { margin: 0; font-size: 16px; }
     .ov-dash-card-count { font-size: 13px; color: var(--cs-text-soft); }
-    .ov-dash-card-head > a { margin-left: auto; font-size: 13px; color: var(--sig-live-text); text-decoration: none; white-space: nowrap; }
-    .ov-dash-card-head > a:hover { text-decoration: underline; }
     .ov-dash-note { padding: 8px 10px 14px; font-size: 13px; color: var(--cs-text-soft); }
 
+    .ov-dash-todo-tabs { padding: 0 14px 10px; }
+    .ov-dash-todo-tabs:empty { display: none; }
     .ov-dash-todo { list-style: none; margin: 0; padding: 0 8px 8px; }
+    /* Before the first answer the card keeps the height of a usual list. */
+    .ov-dash-todo-tabs:empty + .ov-dash-todo { min-height: 330px; }
+    .ov-dash-todo-more { justify-content: center; padding: 10px; text-align: center; border: 0; border-top: 1px solid var(--cs-hairline-soft); border-radius: 0 0 var(--cs-radius) var(--cs-radius); background: none; color: var(--sig-live-text); font: inherit; font-size: 13px; cursor: pointer; }
+    .ov-dash-todo-more:hover { background: var(--cs-hover-tint); }
     .ov-todo-row {
       display: grid;
-      grid-template-columns: 48px minmax(0, 1fr) auto 12px;
+      grid-template-columns: 48px 62px minmax(0, 1fr) auto 12px;
       align-items: center;
       gap: 12px;
       box-sizing: border-box;
@@ -1486,7 +1488,7 @@
       text-decoration: none;
       cursor: pointer;
     }
-    :root[lang="en"] .ov-todo-row { grid-template-columns: 70px minmax(0, 1fr) auto 12px; }
+    :root[lang="en"] .ov-todo-row { grid-template-columns: 72px 92px minmax(0, 1fr) auto 12px; }
     .ov-todo-row:hover { background: var(--cs-hover-tint); }
     .ov-todo-row > .cs-act-ico { display: none; }
     .ov-todo-badge { justify-self: start; padding: 2px 8px; border-radius: 4px; font-size: 12px; font-weight: 600; white-space: nowrap; }
@@ -1494,12 +1496,16 @@
     :root[data-theme="dark"] .ov-todo-badge.is-critical { color: #14181f; }
     .ov-todo-badge.is-high { background: var(--sig-sre-soft); color: var(--sig-sre-text); }
     .ov-todo-badge.is-approval { background: var(--sig-human-soft); color: var(--sig-human-text); }
+    .ov-todo-badge.is-clean { background: var(--cs-shade); color: var(--cs-text-soft); }
+    .ov-todo-kind { font-size: 12px; color: var(--cs-text-soft); white-space: nowrap; }
+    .ov-todo-text { min-width: 0; }
     .ov-todo-text > strong { display: block; font-size: 14px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
-    .ov-todo-text > small { display: block; font-size: 12px; color: var(--cs-text-soft); overflow-wrap: anywhere; }
+    .ov-todo-text > small { display: block; overflow: hidden; font-size: 12px; color: var(--cs-text-soft); text-overflow: ellipsis; white-space: nowrap; }
     .ov-todo-row > time { font-size: 12px; color: var(--cs-text-soft); white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .ov-todo-row > time.is-due { color: var(--sig-sre-text); font-weight: 600; }
     .ov-todo-row > i { width: 7px; height: 7px; border-top: 1.6px solid var(--cs-text-soft); border-right: 1.6px solid var(--cs-text-soft); transform: rotate(45deg); }
 
-    .ov-dash-top > .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; border: 0; background: none; box-shadow: none; overflow: visible; }
+    .ov-dash-top .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; border: 0; background: none; box-shadow: none; overflow: visible; }
     .ov-dash-top .kpi-card {
       display: flex;
       flex-direction: column;
@@ -1648,24 +1654,31 @@
       .panel-view[data-panel-id="dashboard"] .chart-panel > .card-head .seg-btn { padding-inline: 9px; }
     }
     @container (max-width: 940px) {
-      .ov-dash-top,
-      .ov-dash-bento { grid-template-columns: minmax(0, 1fr); }
-      .ov-dash-top > .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .ov-dash-top { grid-template-columns: minmax(0, 1fr); }
+      /* One column reads: work, figures, chart, recommendations. */
+      .ov-dash-col { display: contents; }
+      .ov-dash-top .chart-panel { order: 1; }
+      .ov-dash-advisor-slot { order: 2; }
+      .ov-dash-top .kpi-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
     }
     @container (max-width: 680px) {
-      .ov-dash-top > .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+      .ov-dash-top .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
       .ov-dash-top .kpi-card { padding: 12px; }
       .ov-dash-top .kpi-val { font-size: 24px; }
       .ov-dash-card-head { padding: 12px 14px 8px; }
+      .ov-dash-todo-tabs { flex-wrap: nowrap; overflow-x: auto; padding: 0 10px 8px; }
+      .ov-dash-todo-tabs > button { flex: none; }
       :root[lang="en"] .ov-todo-row { grid-template-columns: 70px minmax(0, 1fr) 8px; }
+      .ov-todo-kind { display: none; }
+      .ov-todo-text > small { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; }
       .ov-todo-row { grid-template-columns: 44px minmax(0, 1fr) 8px; gap: 2px 8px; padding: 9px 6px; }
       .ov-todo-row > time { grid-column: 2; grid-row: 2; }
       .ov-todo-row > i { grid-column: 3; grid-row: 1; }
       .ov-wa-rec,
       .ov-wa-bars > a { min-height: 44px; }
       /* Fingers need 44 px. The zoom buttons get their own row above the plot. */
-      .panel-view[data-panel-id="dashboard"] :is(.seg-btn, .cs-btn-sm, .legend-chip, .ov-gl-zoom-btn, .ov-kind-guide > summary, .ov-dash-card-head > a, .ov-wa-export a, #ovDashboardAuditDisclosure > summary) { min-height: 44px; }
-      .panel-view[data-panel-id="dashboard"] :is(.ov-kind-guide > summary, .ov-dash-card-head > a, .ov-wa-export a) { display: inline-flex; align-items: center; }
+      .panel-view[data-panel-id="dashboard"] :is(.seg-btn, .cs-btn-sm, .legend-chip, .ov-gl-zoom-btn, .ov-kind-guide > summary, .ov-dash-todo-more, .ov-dash-todo-tabs > button, .ov-wa-export a, #ovDashboardAuditDisclosure > summary) { min-height: 44px; }
+      .panel-view[data-panel-id="dashboard"] :is(.ov-kind-guide > summary, .ov-wa-export a) { display: inline-flex; align-items: center; }
       .panel-view[data-panel-id="dashboard"] .chart-panel .seg-group { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; height: auto; }
       .panel-view[data-panel-id="dashboard"] .chart-panel .seg-btn { padding-inline: 2px; white-space: nowrap; }
       .panel-view[data-panel-id="dashboard"] .chart-panel .legend-strip { gap: 0 8px; }
