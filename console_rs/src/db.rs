@@ -256,7 +256,10 @@ impl DbHandle {
         let database = self.cfg.clone().filter(|_| self.settings_mutations_allowed());
         let service = fdai_contracts::outbound_addresses::CONSOLE;
         fdai_http_runtime::service_log::start(service, database.clone());
-        fdai_http_runtime::outbound_paths::spawn(service, database);
+        fdai_http_runtime::outbound_paths::spawn(service, database.clone());
+        if let Some(database) = database {
+            crate::db_size_history::spawn(database);
+        }
     }
 
     /// Makes a change that was just saved take effect in this process now.

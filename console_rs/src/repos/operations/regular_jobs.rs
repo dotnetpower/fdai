@@ -68,7 +68,7 @@ fn read_jobs(rows: &[Vec<Option<String>>]) -> Vec<Value> {
 }
 
 /// Regular jobs and the last cycles of the inventory. `Null` when they could not be read.
-pub(super) async fn fetch_regular_jobs(db: &DbHandle) -> (Value, Value) {
+pub(crate) async fn fetch_regular_jobs(db: &DbHandle) -> (Value, Value) {
     let jobs_sql = jobs_sql();
     let cycles_sql = format!(
         "SELECT COALESCE(value->'recent_cycles', '[]'::jsonb)::text \

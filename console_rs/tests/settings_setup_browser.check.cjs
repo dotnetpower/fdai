@@ -5,6 +5,7 @@
 const assert = require("node:assert/strict");
 const { loadPlaywright, startServer } = require("./detail_panel_browser.check.cjs");
 const { invented } = require("./lite_drawers_browser.check.cjs");
+const { HEALTH, FILE } = require("./self_health.fixture.cjs");
 
 const guid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, "0")}`;
 const base = invented();
@@ -46,6 +47,8 @@ const figure = (page, box, n) => page.locator(`${box} .fp-figure`).nth(n).innerT
 
 const PATHS = "/api/v1/settings/outbound-paths";
 const LOG = "/api/v1/settings/service-log";
+const HEALTH_API = "/api/v1/settings/health";
+const FILE_API = "/api/v1/settings/diagnostic-file";
 const outsidePath = (id, state, cause) => ({
   id, state, cause, host: `${id}.example.com`, port: 443, service: "console-web", private_address: false, remote_problem: null,
   name: { ko: `이름 ${id}`, en: `Name ${id}` }, effect: { ko: `영향 ${id}`, en: `Effect ${id}` },
@@ -121,7 +124,7 @@ const SCENARIOS = {
       ["scope", "/api/v1/operations/onboarding", "#slOnbChecklist", "#slOnbChecklist [data-setup-id]"],
       ["scope", "/api/v1/settings/discovery-readiness", "#slAzReadinessGrid", "#slAzReadinessGrid [data-setup-id]"],
       ["environment", "/api/v1/settings/environment", "#slCollectorList", "#slCollectorList [data-collector-row]"],
-      ["diagnostics", "/api/v1/settings/diagnostics", "#slDiagServiceTbody", "#slDiagServiceTbody [data-diag-service]"],
+      ["diagnostics?view=status", "/api/v1/settings/diagnostics", "#slDiagServiceTbody", "#slDiagServiceTbody [data-diag-service]"],
     ];
     await Promise.all(cases.map(async ([screen, api, box, row]) => {
       const answers = { [api]: 503 };
@@ -205,7 +208,7 @@ const SCENARIOS = {
   },
 
   async "a refresh of the diagnostics keeps the chosen order and closes no detail"(browser, origin) {
-    const page = await open(browser, origin, "/settings/diagnostics");
+    const page = await open(browser, origin, "/settings/diagnostics?view=status");
     const names = () => page.locator("#slDiagServiceTbody tr").evaluateAll((all) => all.map((tr) => tr.dataset.diagService));
     await page.locator("#slDiagServiceTbody [data-diag-service]").first().waitFor();
     await page.click("#slDiagServiceTable th:nth-child(2)");
@@ -298,9 +301,89 @@ const SCENARIOS = {
     await page.getByText("소유자만 볼 수 있습니다").waitFor();
     // The tabs work with the arrow keys, and Back returns to the tab before.
     await page.locator('[data-diag-view="log"]').press("ArrowRight");
-    assert.equal(await page.locator('[data-diag-view="status"]').getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator('[data-diag-view="health"]').getAttribute("aria-selected"), "true");
     await page.goBack();
     await page.waitForFunction(() => document.querySelector('[data-diag-view="log"]').getAttribute("aria-selected") === "true");
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "the health check opens first, shows problems first and explains its code"(browser, origin) {
+    const page = await open(browser, origin, "/settings/diagnostics", { [HEALTH_API]: HEALTH });
+    const rows = page.locator("#slHealthList [data-check-id]");
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 12);
+    assert.deepEqual((await rows.evaluateAll((all) => all.map((r) => r.dataset.checkId))).slice(0, 3), ["alerts", "database", "collection"]);
+    assert.equal(await page.locator('[data-diag-view="health"]').getAttribute("aria-selected"), "true");
+    assert.equal(await page.locator("#slDiagServiceTable").isVisible(), false);
+    assert.equal(await page.locator("#slHealthCode").innerText(), HEALTH.code.text);
+    await rows.first().click();
+    const alerts = await drawerText(page);
+    for (const part of ["WorkflowTriggerIsNotEnabled", "N21", "시험 알림을 보내세요", "연동 보기", "진단 파일 받기"]) assert.ok(alerts.includes(part), `${part} in ${alerts}`);
+    assert.match(page.url(), /item=check%3Aalerts|item=check:alerts/);
+    await closeDrawer(page);
+    await page.getByRole("button", { name: "풀이" }).click();
+    await page.locator(DRAWER).getByText("더 보기").click();
+    const code = await drawerText(page);
+    for (const part of HEALTH.code.parts) assert.ok(code.includes(part.meaning.ko), `${part.code} is missing: ${JSON.stringify(code)}`);
+    await closeDrawer(page);
+    // A link to one check opens it again, also in English.
+    const linked = await open(browser, origin, "/settings/diagnostics?item=check:database", { [HEALTH_API]: HEALTH }, { locale: "en-US" });
+    const english = await drawerText(linked);
+    assert.match(english, /It grows by 412 MB a day/);
+    assert.doesNotMatch(await linked.locator("#slHealthList").innerText() + english, /[가-힣]/);
+    assert.ok(await linked.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    assert.deepEqual([page.errors, linked.errors, page.changes], [[], [], []]);
+  },
+
+  async "the diagnostic file is shown whole, downloaded as shown, and recorded"(browser, origin) {
+    const page = await open(browser, origin, "/settings/diagnostics", { [HEALTH_API]: HEALTH, [FILE_API]: FILE, [`${FILE_API}/name`]: { name: "example payments" } });
+    const sent = [];
+    let recorded = true;
+    await page.route(`**${FILE_API}/downloads`, (route) => {
+      sent.push(route.request().postDataJSON());
+      return route.fulfill({ json: { recorded } });
+    });
+    await page.locator("#slHealthList [data-check-id]").first().waitFor();
+    await page.click("#slHealthFile");
+    await page.locator("#slHealthDownload:not([disabled])").waitFor();
+    const shown = await drawerText(page);
+    for (const part of ["밖으로 보내지 않습니다", "가린 정보", "IP 주소"]) assert.ok(shown.includes(part), `${part} in ${shown}`);
+    assert.equal(await page.locator(`${DRAWER} .sl-health-preview`).evaluate((e) => e.textContent), FILE.text);
+    const [saved] = await Promise.all([page.waitForEvent("download"), page.click("#slHealthDownload")]);
+    assert.equal(saved.suggestedFilename(), FILE.file_name);
+    assert.equal(require("node:fs").readFileSync(await saved.path(), "utf8"), FILE.text);
+    assert.deepEqual(sent, [{ hours: 24, sha256: FILE.sha256 }]);
+    await page.getByText("감사 이력에 남겼습니다").first().waitFor();
+    // With the database down the file is still handed out, and the screen says that no record was made.
+    recorded = false;
+    await Promise.all([page.waitForEvent("download"), page.click("#slHealthDownload")]);
+    await page.getByText("감사 이력에 남기지 못했습니다").first().waitFor();
+    await page.locator(".sl-health-alias input").fill("sub#1a2b3c4d");
+    await page.locator(".sl-health-alias input").press("Enter");
+    await page.getByText("example payments").waitFor();
+    const [week] = await Promise.all([page.waitForRequest((r) => r.url().includes(`${FILE_API}?hours=168`)), page.locator(DRAWER).getByText("최근 7일").click()]);
+    assert.ok(week);
+    assert.deepEqual([page.errors, page.changes], [[], []]);
+  },
+
+  async "the health check is for owners only, and a failed reading can be tried again"(browser, origin) {
+    const answers = { [HEALTH_API]: 403 };
+    const page = await open(browser, origin, "/settings/diagnostics", answers);
+    await page.locator("#slHealthList").getByText("소유자만 볼 수 있습니다").waitFor();
+    assert.equal(await page.locator("#slHealthFile").isDisabled(), true);
+    answers[HEALTH_API] = 503;
+    await page.reload();
+    const retry = page.locator("#slHealthList .fp-state button");
+    await retry.waitFor();
+    assert.equal(await page.locator("#slHealthFile").isDisabled(), false, "the file is still there when the check fails");
+    answers[HEALTH_API] = HEALTH;
+    await retry.click();
+    await page.locator("#slHealthList [data-check-id]").first().waitFor();
+    // A second check that fails keeps the first result.
+    answers[HEALTH_API] = 503;
+    await page.click("#slHealthReload");
+    await page.getByText("이전 결과를 보여 드립니다").first().waitFor();
+    assert.equal(await page.locator("#slHealthList [data-check-id]").count(), 12);
     assert.deepEqual([page.errors, page.changes], [[], []]);
   },
 
@@ -310,7 +393,7 @@ const SCENARIOS = {
       open(browser, origin, "/settings/provision", { "/api/v1/operations/provision": empty }),
       open(browser, origin, "/settings/scope", { "/api/v1/operations/onboarding": empty, "/api/v1/settings/azure-scope": { measurement_status: "measured", scopes: [] }, "/api/v1/settings/discovery-readiness": { domains: [] } }),
       open(browser, origin, "/settings/environment", { "/api/v1/settings/environment": { ...empty, data: { collectors: [] } } }),
-      open(browser, origin, "/settings/diagnostics", { "/api/v1/settings/diagnostics": { measurement_status: "measured", services: [], infrastructure: { components: [] } }, [PATHS]: { items: [], core_reported: false } }),
+      open(browser, origin, "/settings/diagnostics?view=status", { "/api/v1/settings/diagnostics": { measurement_status: "measured", services: [], infrastructure: { components: [] } }, [PATHS]: { items: [], core_reported: false } }),
     ]);
     for (const page of pages) {
       await page.waitForFunction(() => document.querySelector(".panel-view:not([hidden]) .fp-figures") && !document.querySelector(".panel-view:not([hidden]) .sl-setup .cs-skeleton:not([hidden] *)"));

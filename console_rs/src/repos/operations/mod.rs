@@ -39,7 +39,7 @@ mod source_freshness;
 pub use source_freshness::compute_dynamic_source_freshness;
 mod action_runs;
 pub use action_runs::fetch_processes;
-mod regular_jobs;
+pub(crate) mod regular_jobs;
 mod background_tasks;
 pub use background_tasks::fetch_background_tasks;
 pub(crate) use background_tasks::parse_utc_iso_epoch_secs;

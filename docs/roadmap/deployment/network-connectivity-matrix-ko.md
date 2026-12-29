@@ -1,8 +1,8 @@
 ---
 title: 네트워크 연결 매트릭스
 translation_of: network-connectivity-matrix.md
-translation_source_sha: 513fe5566f974e41940d44a1c5e8a5826425f708
-translation_revised: 2026-10-01
+translation_source_sha: f98e77853f8fbc44ca26b3aba03d877e064d8503
+translation_revised: 2026-12-29
 ---
 # 네트워크 연결 매트릭스
 
@@ -280,6 +280,10 @@ fdaictl run-runner-preflight \
 같은 화면의 **동작 로그**는 콘솔웹, 핵심 제어 서비스, 운영 API가 최근 7일 동안 남긴 기록이며, 서비스마다 최대
 50,000줄입니다(`service_log` 테이블). 소유자만 읽을 수 있습니다. 자격 증명, 쿼리 문자열, 메일 주소, 전체 식별자는
 저장하기 전에 지웁니다.
+
+그 화면의 첫 번째 탭인 **상태 점검**은 이 결과를 FDAI 자신에 대한 다른 점검과 함께 보여 줍니다. 상태 코드와 진단
+파일은 [Lite 콘솔 매뉴얼](../../user-guide/lite-console/settings-ko.md#상태-확인하기-시스템-상태-진단)에서 설명합니다.
+둘 다 설치 밖으로 보내지 않습니다.
 
 ## 검증 체크리스트
 

@@ -336,6 +336,9 @@ COPY --from=code-analyzer-builder /out/fdai-code-analyzer /usr/local/bin/fdai-co
 COPY tools/architecture-diagrams/assets/azure /app/tools/architecture-diagrams/assets/azure
 COPY --from=builder /src/console_rs/assets /app/console_rs/assets
 COPY --from=builder /out/fdai-console-v1 /app/fdai-console-v1
+# The health check shows this version. A build outside a release leaves it empty.
+ARG FDAI_PRODUCT_VERSION=""
+ENV FDAI_PRODUCT_VERSION=${FDAI_PRODUCT_VERSION}
 ENV FDAI_CONSOLE_V1_HOST=0.0.0.0 FDAI_CONSOLE_V1_PORT=5290
 EXPOSE 5290
 ENTRYPOINT ["/app/fdai-console-v1", "--host", "0.0.0.0", "--port", "5290"]

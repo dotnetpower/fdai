@@ -1,0 +1,151 @@
+use super::*;
+use std::collections::HashSet;
+
+const NOW: u64 = 1_800_000_000;
+
+fn healthy() -> Facts {
+    let service = |id: &str| Service { id: id.into(), name: text("이름", id), expected: true, answers: true, latency_ms: Some(4), starts: 0 };
+    Facts {
+        now: NOW,
+        version: "0.7.5".into(),
+        services: vec![service("fdai-core-control-plane"), service("fdai-operator-service")],
+        database: Some(Database { answer_ms: 3, size: 2 * GB, connections: 20, max_connections: 200, ..Database::default() }),
+        scopes: Some((0..60).map(|n| Scope { name: format!("sub {n}"), read_at: Some(NOW - 60) }).collect()),
+        scope_interval: 300,
+        jobs: Some(vec![Job { id: "metrics".into(), interval: 300, last_run: Some(NOW - 100), failed: false }]),
+        permissions: Some((Vec::new(), false)),
+        monitoring: Some(Monitoring { total: 60, ..Monitoring::default() }),
+        ai: Some(AiUse { configured: true, last_use: Some(NOW - 60), calls: 5, failures: 0 }),
+        alerts: Some(Alerts::default()),
+        outside: Some((Vec::new(), 12)),
+        migrations: Some(Migrations { expected: 172, missing: Vec::new() }),
+        work: Some(Work::default()),
+        errors: Some(Vec::new()),
+    }
+}
+
+fn check(facts: &Facts, id: &str) -> Check {
+    assess(facts).into_iter().find(|c| c.id == id).expect("a known check")
+}
+
+fn cause(facts: &Facts, id: &str) -> &'static str {
+    check(facts, id).cause.unwrap_or("none")
+}
+
+#[test]
+fn a_healthy_installation_has_the_code_ok() {
+    let facts = healthy();
+    let checks = assess(&facts);
+    assert_eq!(checks.len(), 12);
+    for c in &checks {
+        assert_eq!(c.state, State::Ok, "{}: {}", c.id, c.reason.1);
+    }
+    assert!(code_of(&facts, &checks).text().starts_with("H1-0.7.5-0-OK-"));
+    assert_eq!(report(&facts)["state"], "ok");
+}
+
+#[test]
+fn without_the_database_only_that_is_a_problem_and_nothing_counts_as_healthy_by_mistake() {
+    let facts = Facts {
+        database: None, scopes: None, jobs: None, permissions: None, monitoring: None, ai: None, alerts: None,
+        migrations: None, work: None, errors: None, ..healthy()
+    };
+    let checks = assess(&facts);
+    assert_eq!(checks[0].cause, Some("D21"));
+    assert_eq!(checks.iter().filter(|c| c.state == State::Unknown).count(), 9);
+    let answer = report(&facts);
+    assert_eq!(answer["state"], "problem");
+    assert!(answer["code"]["text"].as_str().is_some_and(|t| t.contains("-2-D21") && t.contains("U9")), "{}", answer["code"]["text"]);
+}
+
+#[test]
+fn unread_facts_alone_are_not_shown_as_healthy() {
+    assert_eq!(report(&Facts { monitoring: None, ..healthy() })["state"], "unknown");
+}
+
+#[test]
+fn services_tell_silent_restarting_and_slow_apart() {
+    let mut facts = healthy();
+    facts.services[1].latency_ms = Some(3_000);
+    assert_eq!(cause(&facts, "services"), "S12");
+    facts.services[1].starts = 3;
+    assert_eq!(cause(&facts, "services"), "S11");
+    facts.services[1].answers = false;
+    assert_eq!(cause(&facts, "services"), "S22");
+    facts.services[1].expected = false;
+    facts.services[1].starts = 0;
+    assert_eq!(cause(&facts, "services"), "none", "a service that is not installed is no problem");
+    facts.services[0].answers = false;
+    assert_eq!(cause(&facts, "services"), "S21");
+}
+
+#[test]
+fn the_database_tells_what_is_wrong() {
+    let with = |change: fn(&mut Database)| {
+        let mut facts = healthy();
+        change(facts.database.as_mut().expect("set above"));
+        cause(&facts, "database")
+    };
+    assert_eq!(with(|db| db.answer_ms = 1_500), "D11");
+    assert_eq!(with(|db| db.connections = 150), "D12");
+    assert_eq!(with(|db| db.connections = 180), "D22");
+    assert_eq!(with(|db| db.waiting_for_lock = 1), "D14");
+    assert_eq!(with(|db| db.longest_query_secs = 400), "D14");
+    assert_eq!(with(|db| db.read_only = true), "D23");
+    assert_eq!(with(|db| db.sizes = vec![(NOW - 86_400, GB / 2), (NOW, 2 * GB)]), "D13");
+    assert_eq!(with(|db| db.sizes = vec![(NOW - 86_400, 2 * GB - MB), (NOW, 2 * GB)]), "none");
+}
+
+#[test]
+fn collection_names_the_late_subscriptions() {
+    let mut facts = healthy();
+    let scopes = facts.scopes.as_mut().expect("set above");
+    scopes[0].read_at = None;
+    assert_eq!(cause(&facts, "collection"), "C12");
+    facts.scopes.as_mut().expect("set above")[1].read_at = Some(NOW - 7_200);
+    let found = check(&facts, "collection");
+    assert_eq!(found.cause, Some("C11"));
+    assert_eq!(found.items.iter().map(|i| i.name.1.as_str()).collect::<Vec<_>>(), ["sub 0", "sub 1"]);
+    for scope in facts.scopes.as_mut().expect("set above") {
+        scope.read_at = None;
+    }
+    assert_eq!(cause(&facts, "collection"), "C21");
+    facts.scopes = Some(Vec::new());
+    for id in ["collection", "permissions"] {
+        assert_eq!(check(&facts, id).state, State::Unknown, "{id}: nothing was read yet");
+    }
+}
+
+#[test]
+fn the_other_checks_find_their_cause() {
+    let mut facts = healthy();
+    facts.jobs = Some(vec![
+        Job { id: "metrics".into(), interval: 300, last_run: Some(NOW - 9_000), failed: false },
+        Job { id: "cost".into(), interval: 86_400, last_run: Some(NOW - 9_000), failed: false },
+    ]);
+    facts.permissions = Some((vec![text("지표", "Metrics")], false));
+    facts.monitoring = Some(Monitoring { total: 60, without_data: 10, causes: Vec::new() });
+    facts.ai = Some(AiUse { configured: true, failures: 2, ..AiUse::default() });
+    facts.alerts = Some(Alerts { channels: vec![Channel { kind: "teams".into(), stopped: true, since: Some(NOW), reason: "404".into() }], sent: 0, failed: 1 });
+    facts.outside = Some((vec![(text("가", "a"), "h".into(), text("나", "b"))], 12));
+    facts.migrations = Some(Migrations { expected: 172, missing: vec!["0172".into()] });
+    facts.work = Some(Work { waiting: 0, set_aside: 1 });
+    facts.errors = Some(vec![ErrorKind { service: "Core".into(), title: text("오류", "Error"), times: 3, crash: false }]);
+    for (id, expected) in [
+        ("jobs", "J11"), ("permissions", "P11"), ("monitoring", "M11"), ("ai", "A11"), ("alerts", "N21"),
+        ("outside", "X11"), ("version", "V11"), ("events", "E12"), ("errors", "R11"),
+    ] {
+        assert_eq!(cause(&facts, id), expected, "{id}");
+    }
+    let code = code_of(&facts, &assess(&facts)).text();
+    assert_eq!(HealthCode::parse(&code).map(|c| (c.level, c.more)), Some((2, 3)), "{code}");
+}
+
+#[test]
+fn every_check_belongs_to_an_area_with_a_name() {
+    let ids: HashSet<&str> = assess(&healthy()).iter().map(|c| c.id).collect();
+    assert_eq!(ids.len(), 12);
+    for c in report(&healthy())["checks"].as_array().expect("a list") {
+        assert!(c["name"]["ko"].as_str().is_some_and(|n| !n.is_empty()), "{c}");
+    }
+}

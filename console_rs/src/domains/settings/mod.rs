@@ -178,6 +178,10 @@ mod part9_deployment_identity_audit;
 mod part10_discovery_readiness;
 mod part12_first_discovery;
 mod part13_self_observation;
+mod part14_self_health;
+mod part14b_self_health_checks;
+mod part15_diagnostic_file;
+mod part15b_aliases;
 #[allow(unused_imports)]
 use part8_deployment_identities::{
     api_settings_iam_identities_export, api_settings_iam_identities_get, resolve_azure_role_name,
