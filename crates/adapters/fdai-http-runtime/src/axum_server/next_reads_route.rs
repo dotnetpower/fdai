@@ -86,6 +86,7 @@ pub(super) async fn handle_next_reads(body: Body) -> Response {
         "refused": next.as_ref().map(refused),
         "gaps": next.as_ref().map(|n| n.gaps.clone()),
         "points": next.as_ref().map(|n| n.points.clone()),
+        "fact": next.as_ref().is_some_and(|n| n.fact),
         "model": answer.model,
         "duration_ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(0),
         "usage": {

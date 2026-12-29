@@ -228,6 +228,7 @@ async fn investigate(
     let mut asked: Vec<Value> = Vec::new();
     let mut failed: Vec<(Value, String)> = Vec::new();
     let mut read_at = String::new();
+    let mut fact = false;
     for step in 1..=MAX_STEPS {
         if started.elapsed() > LAST_START {
             planned.gaps.push(String::from("the look into Azure ended because of its time limit"));
@@ -261,6 +262,7 @@ async fn investigate(
                 continue;
             }
             planned.points = points_of(&next);
+            fact = next["fact"] == true && !planned.points.is_empty();
             planned.gaps.extend(next["gaps"].as_array().into_iter().flatten().filter_map(Value::as_str).map(String::from));
             break;
         }
@@ -282,6 +284,7 @@ async fn investigate(
                 planned.results.push(record_of(found, &read_at));
             } else {
                 let why = text(found, "error");
+                eprintln!("chat evidence: a live read of kind {} failed: {}", text(read, "kind"), why.chars().take(200).collect::<String>().replace(['\n', '\r'], " "));
                 if why.contains("in time") {
                     // A busy service often answers the second time.
                     asked.retain(|before| *before != plain);
@@ -296,8 +299,8 @@ async fn investigate(
             let _ = tx.send(make_sse_event("trajectory", &so_far)).await;
         }
     }
-    // One fact needs no judge. Everything else is weighed once as a whole before the answer is written.
-    if !read_at.is_empty() && (results.len() > 1 || planned.points.len() != 1) {
+    // A fact that the results show directly needs no judge. Everything else is weighed once as a whole before the answer is written.
+    if !read_at.is_empty() && !fact && (results.len() > 1 || planned.points.len() != 1) {
         if let Some(tx) = progress {
             let label = if english { "Weighing what was found" } else { "찾은 내용을 종합해 판단하는 중" };
             let _ = tx.send(make_sse_event("status", &json!({ "label": label }))).await;

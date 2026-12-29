@@ -8,6 +8,15 @@ const TABLES: &str = "union withsource=InTable * | summarize Rows=count(), Newes
 const TABLES_OF_A_COMPONENT: &str = "union withsource=InTable requests, dependencies, exceptions, traces, availabilityResults, customEvents, customMetrics, pageViews, performanceCounters \
     | summarize Rows=count(), Newest=max(timestamp) by InTable | order by Rows desc";
 
+/// So many tables of a list come with their columns.
+const TABLES_WITH_COLUMNS: usize = 6;
+
+/// The table that a query starts with. A name of its own from `let` is no table.
+fn first_table(query: &str) -> Option<&str> {
+    let name = query.trim_start().split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).next()?;
+    (!name.is_empty() && name.len() <= 80 && !["let", "union", "print", "range", "datatable"].contains(&name)).then_some(name)
+}
+
 /// The rows with the names of their columns. A line of a log can hold a secret of the application.
 fn rows_of(answer: &Value) -> Vec<Value> {
     let table = &answer["tables"][0];
@@ -57,6 +66,14 @@ impl Reader<'_> {
         }
     }
 
+    /// The columns of a table, or nothing: they only help the next query.
+    async fn columns_of(&self, place: &str, table: &str, from: &str, to: &str) -> Option<String> {
+        let query = format!("{table} | getschema | project ColumnName | take 90");
+        let answer = tokio::time::timeout(Duration::from_secs(6), crate::azure_log_observer::lines::query_one(place, &query, from, to)).await.ok()?.ok()?;
+        let names: Vec<String> = rows_of(&answer).iter().filter_map(|row| row["ColumnName"].as_str().map(String::from)).collect();
+        (!names.is_empty()).then(|| format!("columns of {table}: {}", names.join(", ")))
+    }
+
     pub(super) async fn free_query(&self, read: &Value) -> Result<Found, String> {
         let place = self.log_place(read["target"].as_str().unwrap_or("")).await?;
         // The name was looked up inside the observed scope. The id is checked once more, because it is sent.
@@ -67,12 +84,29 @@ impl Reader<'_> {
             "" => TABLES.to_string(),
             query => format!("{query}\n| take {TAKEN}"),
         };
-        let answer = crate::azure_log_observer::lines::query_one(&place, &query, &from, &to).await?;
+        let listing = read["query"].as_str().unwrap_or("").is_empty();
+        let answer = match crate::azure_log_observer::lines::query_one(&place, &query, &from, &to).await {
+            Ok(answer) => answer,
+            // A wrong name of a column is put right in the next step, without a step that only asks for the names.
+            Err(why) if why.starts_with("http 400") => {
+                let columns = match first_table(&query) {
+                    Some(table) => self.columns_of(&place, table, &from, &to).await,
+                    None => None,
+                };
+                return Err(columns.map_or(why.clone(), |columns| format!("{why}. {columns}")));
+            }
+            Err(why) => return Err(why),
+        };
         let mut rows = rows_of(&answer);
         let cut = rows.len() >= TAKEN;
         rows.truncate(MAX_ROWS);
         let mut found = Found::of_rows(&rows, rows.len());
         found.lines.insert(0, format!("{} from {from} to {to}, {}{} rows", last_part(&place), if cut { "more than " } else { "" }, rows.len()));
+        if listing {
+            let tables: Vec<&str> = rows.iter().filter_map(|row| row["InTable"].as_str()).filter(|name| first_table(name) == Some(*name)).take(TABLES_WITH_COLUMNS).collect();
+            let columns = futures_util::future::join_all(tables.iter().map(|table| self.columns_of(&place, table, &from, &to))).await;
+            found.lines.extend(columns.into_iter().flatten());
+        }
         if cut {
             found.notes.push(format!("the query gives more than {MAX_ROWS} rows, so count or rank in the query"));
         }
@@ -86,6 +120,15 @@ impl Reader<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_plain_name_of_a_table_is_asked_for_its_columns() {
+        assert_eq!(first_table("  AppRequests\n| where Nme == 1"), Some("AppRequests"));
+        assert_eq!(first_table("Usage"), Some("Usage"));
+        for query in ["let x = 1; AppRequests", "union A, B", "(AppRequests | take 1)", ""] {
+            assert_eq!(first_table(query), None, "{query}");
+        }
+    }
 
     #[test]
     fn a_row_has_the_names_of_its_columns_and_no_secret() {
