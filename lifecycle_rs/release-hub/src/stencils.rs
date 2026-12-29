@@ -1016,6 +1016,10 @@ mod tests {
             }
         }
 
+        let unlisted = shell_js
+            .lines()
+            .find(|line| line.contains("const UNLISTED_PANELS"))
+            .unwrap_or("");
         let mut seen_paths = BTreeSet::new();
         for panel in PANELS {
             let expected_path = expected_console_v1_canonical_path(panel.group, panel.id);
@@ -1029,6 +1033,12 @@ mod tests {
                 "duplicate canonical path '{}'",
                 panel.path
             );
+            // A panel the shell names as unlisted has no menu entry, so no label to compare.
+            if !shell_labels.contains_key(panel.id)
+                && unlisted.contains(&format!("[\"{}\", ", panel.id))
+            {
+                continue;
+            }
             let expected_ko = shell_labels
                 .get(panel.id)
                 .unwrap_or_else(|| panic!("missing panel '{}' in fdai-console-shell.js", panel.id));
