@@ -327,18 +327,30 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         lookup,
         format!("what FDAI did{} | {}", if lookup.actor.is_empty() { String::new() } else { format!(", actor {}", lookup.actor) }, period_text(lookup)),
     );
+    // The screens name one record as `#145711` and one course of events by its trace number.
+    let exact = format!(
+        "(seq IN ({}) OR lower(correlation_id) IN ({list}) OR lower(entry->>'correlation_id') IN ({list}))",
+        lookup.names.iter().filter_map(|n| n.trim_start_matches('#').parse::<i64>().ok()).chain([-1]).map(|n| n.to_string()).collect::<Vec<_>>().join(", "),
+        list = sql_list(&lookup.names),
+    );
+    // fdai-ignore: fdai.rust.sql-format-string reason=values are numbers and quoted literals
+    let is_exact = !lookup.names.is_empty()
+        && db.query_single_readonly(&format!("SELECT EXISTS (SELECT 1 FROM audit_log WHERE {exact})")).await
+            .is_ok_and(|r| r.rows.first().is_some_and(|row| cell_str(row, 0).starts_with('t')));
     // Rule evaluations and measurements run all day and are no acts.
     let mut condition = format!(
         "action_kind NOT LIKE 'measurement.%' AND action_kind NOT LIKE 'control\\_loop.%' AND action_kind <> 'agent.event'{}",
         period_sql(lookup, "created_at")
     );
-    if !lookup.actor.is_empty() {
+    if is_exact {
+        condition = exact;
+    } else if !lookup.actor.is_empty() {
         condition.push_str(&format!(
             " AND regexp_replace(lower(actor), '^.*\\.', '') = regexp_replace(lower({}), '^.*\\.', '')",
             pg_quote_literal(&lookup.actor)
         ));
     }
-    if !lookup.names.is_empty() {
+    if !lookup.names.is_empty() && !is_exact {
         let from = format!("audit_log WHERE {condition}");
         let (names, note) = name_condition(db, lookup, &from, "concat_ws(' ', correlation_id, entry::text)").await;
         condition.push_str(&format!(" AND {names}"));
@@ -357,7 +369,9 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
         "SELECT to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), actor, action_kind, mode, \
          COALESCE(entry->>'title', entry->>'summary', entry->>'reason', ''), \
          COALESCE(entry->>'target_resource_ref', entry->>'resource_ref', entry->>'resource_id', ''), \
-         COALESCE(entry->>'rule_id', '') FROM audit_log WHERE {condition} ORDER BY created_at DESC, seq DESC LIMIT 30"
+         COALESCE(entry->>'rule_id', ''), seq, COALESCE(correlation_id, entry->>'correlation_id', ''), \
+         left((entry - '{{actor,action_kind,mode,event_id,correlation_id,idempotency_key,entry_hash,prev_hash,payload_digest}}'::text[])::text, 1200) \
+         FROM audit_log WHERE {condition} ORDER BY created_at DESC, seq DESC LIMIT 30"
     );
     let Ok(read) = db.query_many_readonly(&[&groups, &rows]).await else {
         return result.failed();
@@ -395,9 +409,12 @@ pub(super) async fn audit(db: &DbHandle, lookup: &EvidenceLookup) -> LookupResul
     result.lines.push(String::from("Newest records:"));
     for r in &read[1].rows {
         let target = cell_str(r, 5);
-        result.lines.push(format!("  - {} | {} | {} | {} | {} | {}", format_iso_utc_to_kst(&cell_str(r, 0)), cell_str(r, 1), cell_str(r, 2),
+        result.lines.push(format!("  - #{} | {} | {} | {} | {} | {} | {}", cell_str(r, 7), format_iso_utc_to_kst(&cell_str(r, 0)), cell_str(r, 1), cell_str(r, 2),
             cell_str(r, 6), short_target(&target), brief(&cell_str(r, 4), 180)));
-        for x in [&cell_str(r, 6), target.rsplit('/').next().unwrap_or("")] {
+        if is_exact && read[1].rows.len() <= 5 {
+            result.lines.push(format!("    trace number {} | everything recorded: {}", cell_str(r, 8), cell_str(r, 9)));
+        }
+        for x in [&cell_str(r, 6), &cell_str(r, 7), &cell_str(r, 8), target.rsplit('/').next().unwrap_or("")] {
             result.identifier(x);
         }
     }

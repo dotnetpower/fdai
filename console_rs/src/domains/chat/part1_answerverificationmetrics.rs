@@ -1101,6 +1101,8 @@ pub(super) struct ParsedStreamRequest {
     pub(super) prior_user_prompt: Option<String>,
     /// FDAI agents that the operator named with `@`.
     pub(super) asked_agents: Vec<&'static str>,
+    /// What the operator had open when asking.
+    pub(super) screen_text: super::screen_text::ScreenText,
     pub(super) viewer: PrivateDataViewer,
 }
 

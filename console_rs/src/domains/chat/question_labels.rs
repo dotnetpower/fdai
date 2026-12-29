@@ -176,7 +176,7 @@ pub(super) fn incident_state_names(raw: &str) -> (String, String) {
 
 /// The control catalog names the `fdai.mon.*` checks. The other kinds have the names of the alert
 /// screen (`OPS_ALERT_KIND_TEXT`).
-pub(super) fn alert_category_names(raw: &str) -> (String, String) {
+pub(crate) fn alert_category_names(raw: &str) -> (String, String) {
     let known = match raw {
         "two_layer_rca" => ("원인 상관 분석", "Root cause correlation"),
         "service_health_outage" => ("Azure 서비스 장애", "Azure service outage"),
