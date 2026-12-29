@@ -63,7 +63,9 @@ function findSwitches(wanted) {
   document.querySelectorAll("[data-switch]").forEach((e) => e.removeAttribute("data-switch"));
   for (const e of root.querySelectorAll("[role=tab],[class*=seg-btn],[class*=tab-btn],button[aria-expanded=false],button[aria-haspopup],summary")) {
     if (!e.getClientRects().length || e.disabled || e.closest("nav,[role=dialog],aside,tbody,li,[class*=drawer],[class*=breadcrumb]")) continue;
-    const name = `${e.tagName} ${e.id} ${(e.getAttribute("aria-label") || e.innerText).replace(/[\d\s]+/g, " ").trim()}`;
+    // Two tabs can each have an export menu with the same title and other entries.
+    const tab = e.tagName === "SUMMARY" ? [...root.querySelectorAll("[role=tab][aria-selected=true]")].map((t) => t.innerText).join(" ") : "";
+    const name = `${e.tagName} ${e.id} ${`${tab} ${e.getAttribute("aria-label") || e.innerText}`.replace(/[\d\s]+/g, " ").trim()}`;
     if (name === wanted && !names.includes(name)) e.setAttribute("data-switch", "");
     if (!names.includes(name)) names.push(name);
   }
@@ -71,7 +73,7 @@ function findSwitches(wanted) {
 }
 
 async function featuresOf(browser, screen, origin, answer, isStatic) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "ko-KR", serviceWorkers: "block" });
+  const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "ko-KR", timezoneId: "Asia/Seoul", serviceWorkers: "block" });
   await context.route("**/*", async (route) => {
     if (route.request().method() !== "GET") return route.abort();
     const url = new URL(route.request().url());
@@ -97,22 +99,34 @@ async function featuresOf(browser, screen, origin, answer, isStatic) {
   };
   await load();
   await collect(false);
-  // A tab can bring its own menus, so names found on the way join the queue.
+  // A tab can bring its own menus, so names found on the way join the queue, with the clicks that lead to them.
   const queue = await page.evaluate(findSwitches);
+  const pathTo = new Map(queue.map((name) => [name, []]));
+  const press = () => page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false);
   for (let i = 0; i < Math.min(queue.length, MAX_SWITCHES); i += 1) {
     // A menu of the first tab is hidden after another tab was opened, so it is looked for on a fresh page.
     if (!(await page.evaluate(findSwitches, queue[i])).includes(queue[i])) {
       await load();
+      for (const step of pathTo.get(queue[i])) {
+        await page.evaluate(findSwitches, step);
+        await press();
+        await page.waitForTimeout(200);
+      }
       await page.evaluate(findSwitches, queue[i]);
     }
-    if (!(await page.locator("[data-switch]").click({ timeout: 700 }).then(() => true, () => false))) continue;
+    if (!(await press())) continue;
     await page.waitForTimeout(200);
     if (new URL(page.url()).pathname !== screen) {
       await load();
       continue;
     }
     await collect(false);
-    for (const name of await page.evaluate(findSwitches)) if (!queue.includes(name)) queue.push(name);
+    for (const name of await page.evaluate(findSwitches)) {
+      if (queue.includes(name)) continue;
+      // Menus come first, so the rows of long lists do not use up MAX_SWITCHES before them.
+      queue.splice(name.startsWith("SUMMARY") ? i + 1 : queue.length, 0, name);
+      pathTo.set(name, [...pathTo.get(queue[i]), queue[i]]);
+    }
     await page.keyboard.press("Escape");
   }
   await load();
