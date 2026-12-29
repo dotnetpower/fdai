@@ -36,6 +36,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio::sync::RwLock;
 
+mod activity_record;
 mod change_actors;
 pub(crate) mod lines;
 mod metrics;
@@ -225,7 +226,9 @@ impl AzureLogObserverState {
         }
         let state = self.clone();
         let interval = Duration::from_secs(self.config.interval_secs);
-        tokio::spawn(async move {
+        crate::keep_running::keep_running("azure-log-observer", move || {
+            let state = state.clone();
+            async move {
             // Brief startup stagger so inventory observer acquires initial token first.
             tokio::time::sleep(Duration::from_secs(3)).await;
             loop {
@@ -262,6 +265,7 @@ impl AzureLogObserverState {
                 }
                 tokio::time::sleep(interval).await;
             }
+        }
         });
     }
 
@@ -794,6 +798,8 @@ struct LogAnalyticsOutcome {
 #[derive(Debug, Clone)]
 struct ActivityLogEventItem {
     event_id: String,
+    /// The same for the start, the acceptance, and the result of one operation.
+    correlation_id: String,
     operation: String,
     operation_status: String,
     /// A mandatory control judges this event with its request, so its name alone raises nothing.
@@ -1378,10 +1384,12 @@ fn parse_activity_log_events(val: &Value, subscription_id: &str, controls_judge:
             .chars()
             .take(256)
             .collect();
+        let correlation_id = item.get("correlationId").and_then(Value::as_str).unwrap_or("").trim().chars().take(128).collect();
         let judged_by_control = controls_judge
             && fdai_domain_core::subscription_security_shield::mandatory_monitoring::is_judged_activity_operation(&operation);
         out.push(ActivityLogEventItem {
             event_id,
+            correlation_id,
             judged_by_control,
             operation,
             operation_status,

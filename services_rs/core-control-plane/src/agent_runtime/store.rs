@@ -215,7 +215,7 @@ pub(crate) async fn claim(client: &mut PgWireClient) -> Result<Option<Claimed>, 
                to_char(e.emitted_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"'), \
                floor(extract(epoch FROM e.emitted_at))::bigint, e.payload::text, e.hop \
              FROM agent_event_delivery d JOIN agent_event e ON e.seq = d.seq \
-             WHERE d.state = 'pending' AND d.next_attempt_at <= clock_timestamp() \
+             WHERE d.state = 'pending' AND d.next_attempt_at <= statement_timestamp() \
                AND NOT EXISTS (SELECT 1 FROM agent_event_delivery earlier \
                  WHERE earlier.agent = d.agent AND earlier.ordering_key = d.ordering_key \
                    AND earlier.seq < d.seq AND earlier.state <> 'done' \
@@ -317,38 +317,62 @@ pub(crate) async fn redrive(
         .len())
 }
 
+const EXPIRED_BATCH: usize = 2_000;
+const EXPIRED_BATCHES: usize = 5;
+
 /// Deletes old events that every receiver has handled. Samples are kept for a shorter time. What
 /// Heimdall saw of an undo is kept longer, because the executor uses it as evidence for 90 days.
 pub(crate) async fn delete_expired(client: &mut PgWireClient) -> Result<(), String> {
+    // Records from before the first run of this rule keep the 30 days that were promised for them.
     client
         .simple_query(
-            "DELETE FROM agent_event WHERE seq IN ( \
-               SELECT e.seq FROM agent_event e \
-               WHERE e.emitted_at < clock_timestamp() - CASE \
-                   WHEN e.payload->>'kind' LIKE 'sample.%' THEN interval '2 days' \
-                   WHEN e.payload ? 'undo_kind' THEN interval '100 days' \
-                   ELSE interval '30 days' END \
-                 AND NOT EXISTS (SELECT 1 FROM agent_event_delivery d \
-                   WHERE d.seq = e.seq AND d.state <> 'done') \
-               ORDER BY e.seq LIMIT 5000)",
+            "INSERT INTO agent_state (agent, key, value) \
+             VALUES ('Muninn', 'short_copies_since', to_jsonb(statement_timestamp())) ON CONFLICT DO NOTHING",
         )
         .await?;
+    // Each kind has its own index and limit: looking through every event for the few old ones took
+    // seconds in a large installation, and one limit for all let the samples pile up.
+    for due in [
+        "e.payload->>'kind' LIKE 'sample.%' AND e.emitted_at < statement_timestamp() - interval '2 days'",
+        // The audit log keeps every receipt, and the ontology keeps every change of the inventory.
+        "(e.topic = 'object.audit-entry' OR e.payload->>'kind' = 'change.delta') \
+          AND e.emitted_at < statement_timestamp() - interval '7 days' \
+          AND e.emitted_at >= (SELECT (value #>> '{}')::timestamptz FROM agent_state \
+            WHERE agent = 'Muninn' AND key = 'short_copies_since')",
+        "NOT e.payload ? 'undo_kind' AND e.emitted_at < statement_timestamp() - interval '30 days'",
+        "e.emitted_at < statement_timestamp() - interval '100 days'",
+    ] {
+        for _ in 0..EXPIRED_BATCHES {
+            let deleted = client
+                .simple_query(&format!(
+                    "DELETE FROM agent_event WHERE seq IN ( \
+                       SELECT e.seq FROM agent_event e WHERE {due} \
+                         AND NOT EXISTS (SELECT 1 FROM agent_event_delivery d \
+                           WHERE d.seq = e.seq AND d.state <> 'done') \
+                       ORDER BY e.emitted_at LIMIT {EXPIRED_BATCH})"
+                ))
+                .await?;
+            if deleted.command_tag != format!("DELETE {EXPIRED_BATCH}") {
+                break;
+            }
+        }
+    }
     // Notes that only matter for a while. Nothing else removes them.
     client
         .simple_query(
             "DELETE FROM agent_state WHERE \
-               (starts_with(key, 'changed:') AND updated_at < clock_timestamp() - interval '1 day') \
+               (starts_with(key, 'changed:') AND updated_at < statement_timestamp() - interval '1 day') \
                OR ((starts_with(key, 'disputed:') OR starts_with(key, 'bad:')) \
-                 AND updated_at < clock_timestamp() - interval '3 days') \
+                 AND updated_at < statement_timestamp() - interval '3 days') \
                OR (starts_with(key, 'conversation:') \
-                 AND updated_at < clock_timestamp() - interval '30 days')",
+                 AND updated_at < statement_timestamp() - interval '30 days')",
         )
         .await?;
     // Closed cases after their end date, unless somebody has to keep them.
     client
         .simple_query(
             "WITH due AS (SELECT case_id FROM case_history WHERE purpose = 'agent_learning' \
-                 AND deletion_due_at < clock_timestamp() AND legal_hold = FALSE \
+                 AND deletion_due_at < statement_timestamp() AND legal_hold = FALSE \
                  AND deleted_at IS NULL ORDER BY deletion_due_at, case_id LIMIT 1000), \
                chunks AS (DELETE FROM case_history_chunk WHERE case_id IN (SELECT case_id FROM due)), \
                revisions AS (DELETE FROM case_history_revision \

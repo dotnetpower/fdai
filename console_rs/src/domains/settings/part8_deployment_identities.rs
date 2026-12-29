@@ -296,7 +296,7 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
                  NULLIF(trim(properties->'tags'->>'fdai_component'), ''), ''), \
         COALESCE(NULLIF(trim(properties->'tags'->>'fdai:vertical'), ''), '') \
         FROM ontology_resource \
-        WHERE properties->>'type' = 'managed-identity' \
+        WHERE object_type = 'Resource' AND properties->>'type' = 'managed-identity' \
         ORDER BY 2 \
         LIMIT 2000";
 
@@ -312,13 +312,13 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'scope'), ''), \
                  NULLIF(trim(properties->'properties'->>'scope'), ''), '') \
         FROM ontology_resource \
-        WHERE properties->>'type' = 'authorization.role-assignment' \
+        WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment' \
           AND lower(COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'principalId'), ''), \
                              NULLIF(trim(properties->'properties'->>'principalId'), ''), '')) IN ( \
               SELECT lower(COALESCE(NULLIF(trim(properties->'properties'->'properties'->>'principalId'), ''), \
                                     NULLIF(trim(properties->'properties'->>'principalId'), ''), '')) \
               FROM ontology_resource \
-              WHERE properties->>'type' = 'managed-identity' \
+              WHERE object_type = 'Resource' AND properties->>'type' = 'managed-identity' \
           ) \
         LIMIT 10000";
 
@@ -326,14 +326,14 @@ pub(super) async fn fetch_live_rbac_snapshot(state: &AppState) -> LiveRbacSnapsh
         lower(COALESCE(NULLIF(substring(COALESCE(properties->'properties'->'properties'->>'scope', properties->'properties'->>'scope', '') from '(?i)/subscriptions/([^/]+)'), ''), '')), \
         count(*)::text \
         FROM ontology_resource \
-        WHERE properties->>'type' = 'authorization.role-assignment' \
+        WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment' \
         GROUP BY 1";
 
     let fresh_sql = "SELECT \
         COALESCE(max(to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"')), ''), \
         COALESCE(FLOOR(EXTRACT(EPOCH FROM (now() - max(updated_at))))::bigint::text, '') \
         FROM ontology_resource \
-        WHERE properties->>'type' IN ('managed-identity', 'authorization.role-assignment')";
+        WHERE object_type = 'Resource' AND properties->>'type' IN ('managed-identity', 'authorization.role-assignment')";
 
     let (mi_res, ra_res, cnt_res, fresh_res) = tokio::join!(
         state.db.query_single_readonly(mi_sql),

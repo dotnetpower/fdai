@@ -50,8 +50,8 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<BTreeMap<String, Measured>, Str
     let metrics = metrics.join(", ");
     let within = |period: &str| {
         format!(
-            "COALESCE(sum(s.value) FILTER (WHERE s.valid_at > clock_timestamp() - interval '{period}'), 0), \
-             count(*) FILTER (WHERE s.valid_at > clock_timestamp() - interval '{period}')"
+            "COALESCE(sum(s.value) FILTER (WHERE s.valid_at > statement_timestamp() - interval '{period}'), 0), \
+             count(*) FILTER (WHERE s.valid_at > statement_timestamp() - interval '{period}')"
         )
     };
     let rows = tx
@@ -65,8 +65,8 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<BTreeMap<String, Measured>, Str
                  count(DISTINCT date_trunc('hour', s.valid_at)) \
                FROM azure_telemetry_series s LEFT JOIN goal g ON g.resource_id = s.resource_id \
                WHERE s.metric_or_change_concept IN ({metrics}) \
-                 AND s.valid_at > clock_timestamp() - interval '{WINDOW_DAYS} days' \
-                 AND (g.resource_id IS NOT NULL OR s.valid_at > clock_timestamp() - interval '1 day') \
+                 AND s.valid_at > statement_timestamp() - interval '{WINDOW_DAYS} days' \
+                 AND (g.resource_id IS NOT NULL OR s.valid_at > statement_timestamp() - interval '1 day') \
                GROUP BY 1, 3 \
                UNION ALL \
                SELECT h.resource_id, max(h.resource_type), h.metric_or_change_concept, \
@@ -74,7 +74,7 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<BTreeMap<String, Measured>, Str
                  count(DISTINCT h.bucket_hour) \
                FROM azure_telemetry_rollup_hourly h JOIN goal g ON g.resource_id = h.resource_id \
                WHERE h.metric_or_change_concept IN ({metrics}) \
-                 AND h.bucket_hour > clock_timestamp() - interval '{WINDOW_DAYS} days' \
+                 AND h.bucket_hour > statement_timestamp() - interval '{WINDOW_DAYS} days' \
                GROUP BY 1, 3) \
              SELECT COALESCE(f.resource_id, g.resource_id), g.target, f.* \
              FROM found f FULL JOIN goal g ON g.resource_id = f.resource_id",

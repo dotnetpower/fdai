@@ -34,7 +34,7 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<Option<Value>, String> {
     let rows = tx
         .sql(&format!(
             "WITH week AS (SELECT topic, payload, emitted_at FROM agent_event \
-               WHERE emitted_at > clock_timestamp() - interval '7 days' AND topic IN \
+               WHERE emitted_at > statement_timestamp() - interval '7 days' AND topic IN \
                  ('{verdict}', '{run}', '{rollback}', '{approval}', '{outcome}', '{decision}', '{score}')), \
              verdicts AS (SELECT COALESCE(NULLIF(payload->>'goal', ''), 'other') AS goal, \
                  payload->>'route' AS route, count(*) AS n FROM week \
@@ -84,7 +84,7 @@ async fn measure(tx: &mut AgentTx<'_>) -> Result<Option<Value>, String> {
                   FROM week WHERE topic = '{score}' GROUP BY 1 ORDER BY 2, 1 LIMIT 3) weak), \
                'old_quiet_rules', (SELECT count(*) FROM agent_state WHERE agent = 'Mimir' \
                  AND starts_with(key, 'active:') AND value->>'effect' = 'stop_proposing' \
-                 AND updated_at < clock_timestamp() - interval '{OLD_RULE_DAYS} days'))::text",
+                 AND updated_at < statement_timestamp() - interval '{OLD_RULE_DAYS} days'))::text",
             verdict = topic::VERDICT,
             run = topic::ACTION_RUN,
             rollback = topic::ROLLBACK,

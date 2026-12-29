@@ -88,9 +88,10 @@
   }
 
   // The answer of Azure as { status, body }.
-  async function azure(method, path, body) {
+  async function azure(method, path, body, query) {
     if (plan.cli_sign_in) return own("/azure", { method, path, body: body || null });
-    const response = await fetch(`${ARM}${path}?api-version=${path.includes("/Microsoft.Storage/") ? plan.storage_api_version : plan.api_version}`, {
+    const version = `api-version=${path.includes("/Microsoft.Storage/") ? plan.storage_api_version : plan.api_version}`;
+    const response = await fetch(`${ARM}${path}?${query || version}`, {
       method, body: body ? JSON.stringify(body) : undefined,
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
     }).catch(() => { throw new Stop("azure_not_reached"); });
@@ -164,6 +165,35 @@
     const name = ours?.name
       || (all.some(s => same(s.name, plan.setting_name)) ? `${plan.setting_name}-${place().customer_id.slice(0, 8)}` : plan.setting_name);
     return { target, name, ours: !!ours, mine, other: others.length > 0, missing: need.filter(c => !mine.some(m => same(m, c))) };
+  }
+
+  // Expected volume of a day in bytes, from what the resources did last week. null when it is not known.
+  const volumes = new Map();
+  async function volumeOf(target) {
+    const parts = await each(target.usage || [], async u => {
+      const read = await azure("GET", u.path, null, u.query).catch(() => ({}));
+      if (read.status !== 200) return null;
+      const points = (read.body?.value || []).flatMap(m => m.timeseries || []).flatMap(t => t.data || []);
+      return points.reduce((sum, p) => sum + (p[u.aggregation] || 0), 0) * u.daily_bytes;
+    });
+    return parts.length && parts.every(p => p !== null) ? parts.reduce((a, b) => a + b, 0) : null;
+  }
+
+  // What the chosen logs cost in a month at list prices, before anything is turned on.
+  const PRICE = item === "flow" ? 0.5 + 2.3 : 3;
+  function expected(chosen) {
+    if (undoing || !chosen.length) return "";
+    if (item === "entra") return note(T("요금은 로그인 수에 따라 달라집니다. 하루 로그인이 1만 건이면 한 달에 약 1GB, 3달러 정도입니다.", "The cost depends on the number of sign-ins. With 10,000 sign-ins a day it is about 1 GB and $3 a month."));
+    const known = chosen.map(s => volumes.get(s.target.path)).filter(v => v !== null && v !== undefined);
+    const unknown = chosen.length - known.length;
+    const missing = unknown ? T(` ${unknown}개는 ${item === "flow" ? "가상 머신이 없거나 " : ""}사용량을 읽지 못해 넣지 못했습니다.`, ` ${unknown} not included: ${item === "flow" ? "no virtual machine, or " : ""}usage not readable.`) : "";
+    if (!known.length) return note(T("지난주 사용량을 읽지 못해 예상 요금을 계산하지 못했습니다. 켠 뒤 며칠 동안 Azure 비용을 확인하세요.", "Last week's usage could not be read, so there is no estimate. Check the Azure cost for a few days after turning this on."));
+    const gb = known.reduce((a, b) => a + b, 0) * 30 / 1e9;
+    const size = gb < 0.1 ? T("0.1GB 미만", "less than 0.1 GB") : T(`약 ${gb.toFixed(1)}GB`, `about ${gb.toFixed(1)} GB`);
+    const cost = gb * PRICE < 1 ? T("1달러 미만", "less than $1") : T(`약 ${Math.ceil(gb * PRICE).toLocaleString()}달러`, `about $${Math.ceil(gb * PRICE).toLocaleString()}`);
+    const basis = item === "flow" ? T("지난주 가상 머신의 연결 수로 어림한 값입니다.", "Estimated from the connections of the virtual machines last week.")
+      : T("지난주 요청 수로 어림한 값입니다.", "Estimated from the requests of last week.");
+    return note(`${T(`한 달 예상: 기록 ${size}, 요금 ${cost}. ${basis}`, `Expected each month: ${size} of logs, ${cost}. ${basis}`)}${missing}`);
   }
 
   async function each(list, work, workers = 4) {
@@ -403,6 +433,7 @@
     show(`<p>${T("지금 설정을 읽고 있습니다.", "Reading the current settings.")}</p>`);
     seen.clear();
     states = await each(plan.targets, inspect);
+    if (!undoing) await each(states.filter(able), async s => volumes.set(s.target.path, await volumeOf(s.target)), 3);
     if (item === "flow" && undoing) states.filter(able).forEach(s => picked.add(s.target.path));
     preview();
   }
@@ -423,7 +454,7 @@
     const cut = plan.target_total > plan.targets.length
       ? note(T(`리소스 ${plan.target_total}개 중 ${plan.targets.length}개를 먼저 보여 줍니다. 끝난 뒤 다시 열면 이어서 합니다.`, `Showing ${plan.targets.length} of ${plan.target_total} resources.`)) : "";
     show(`<p>${esc(lead)}</p>${account ? `<p>${T("로그인한 계정", "Signed in as")}: ${esc(account)}</p>` : ""}${cut}
-      <h2>${T("바뀌는 내용", "What changes")}</h2>${lines()}${item === "flow" && undoing && todo.length ? `<div class="ls-card" style="margin-top:12px"><label class="ls-line"><input type="checkbox" data-storage${dropStorage ? " checked" : ""}><span>${T("저장 계정과 그 안의 원본 기록도 지우기", "Also delete the storage accounts and the raw records in them")}<small>${T("되살릴 수 없습니다. 남는 흐름 기록이 쓰는 저장 계정은 지우지 않습니다.", "This cannot be undone. An account that another flow log uses is kept.")}</small></span></label></div>` : ""}${undoing || !todo.length ? "" : facts()}
+      <h2>${T("바뀌는 내용", "What changes")}</h2>${lines()}${expected(chosen)}${item === "flow" && undoing && todo.length ? `<div class="ls-card" style="margin-top:12px"><label class="ls-line"><input type="checkbox" data-storage${dropStorage ? " checked" : ""}><span>${T("저장 계정과 그 안의 원본 기록도 지우기", "Also delete the storage accounts and the raw records in them")}<small>${T("되살릴 수 없습니다. 남는 흐름 기록이 쓰는 저장 계정은 지우지 않습니다.", "This cannot be undone. An account that another flow log uses is kept.")}</small></span></label></div>` : ""}${undoing || !todo.length ? "" : facts()}
       <div class="ls-acts">${chosen.length ? button("go", undoing ? T("설정 지우기", "Delete the settings") : T("켜기", "Turn on"), true) : ""}
       ${button("close", todo.length ? T("취소", "Cancel") : T("닫기", "Close"))}</div>`);
   }

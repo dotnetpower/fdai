@@ -169,6 +169,11 @@ pub async fn fetch_ontology_instances(
             "ORDER BY CASE WHEN object_type = 'Resource' THEN 0 ELSE 1 END, updated_at DESC",
         )
     };
+    let rows_sql = if where_sql.is_empty() && rank_q.is_none() {
+        super::ontology_instances_states::newest_rows_sql(lim + off)
+    } else {
+        format!("ontology_resource {where_sql} {order_sql}")
+    };
     let count_sql = format!("SELECT count(*) FROM ontology_resource {where_sql}");
     let total_all_sql = "SELECT count(*) FROM ontology_resource";
     let link_cnt_sql = "SELECT count(*) FROM ontology_link";
@@ -182,8 +187,7 @@ pub async fn fetch_ontology_instances(
          COALESCE(properties->>'location', ''), \
          COALESCE(properties->>'operational_state', properties->>'status', '관측됨'), \
          COALESCE(properties::text, '{{}}') \
-         FROM ontology_resource {where_sql} \
-         {order_sql} \
+         FROM {rows_sql} \
          LIMIT {lim} OFFSET {off}"
     );
     let batch = db
@@ -946,7 +950,8 @@ pub async fn fetch_ontology_instances_explore(
                 "SELECT id, object_type, COALESCE(properties->>'name', id), \
                  COALESCE(properties->>'type', properties->>'resource_type', object_type), revision \
                  FROM ontology_resource \
-                 WHERE id = {exact} OR lower(id) = {exact_low} OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} ESCAPE '\\' \
+                 WHERE id = {exact} OR (object_type <> 'Change' AND (lower(id) = {exact_low} \
+                   OR COALESCE(properties->>'name','') = {exact} OR id ILIKE {pat} ESCAPE '\\')) \
                  ORDER BY CASE WHEN id = {exact} THEN 0 WHEN lower(id) = {exact_low} THEN 1 WHEN COALESCE(properties->>'name','') = {exact} THEN 2 ELSE 3 END \
                  LIMIT 1"
             )
@@ -994,7 +999,7 @@ pub async fn fetch_ontology_instances_explore(
                     "SELECT id, object_type, COALESCE(properties->>'name', id), \
                      COALESCE(properties->>'type', properties->>'resource_type', object_type), revision \
                      FROM ontology_resource \
-                     WHERE lower(id) IN ({in_list}) \
+                     WHERE object_type <> 'Change' AND lower(id) IN ({in_list}) \
                      ORDER BY {order_cases} \
                      LIMIT 1"
                 );
@@ -1091,8 +1096,8 @@ pub async fn fetch_ontology_instances_explore(
         "SELECT watermark, observation_id, mutation_kind, source_identity, \
                 to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
          FROM inventory_observation_journal \
-         WHERE subject_ref = {q_root} \
-         ORDER BY watermark DESC LIMIT 20"
+         WHERE subject_kind = 'object' AND subject_ref = {q_root} \
+         ORDER BY effective_at DESC, watermark DESC LIMIT 20"
     );
 
     let root_props_sql = format!(

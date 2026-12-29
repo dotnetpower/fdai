@@ -308,6 +308,8 @@ pub const ABSTAIN_CATCHING_UP: &str = "catching_up_after_a_gap";
 pub const ABSTAIN_GAP_TOO_LONG: &str = "gap_longer_than_catch_up";
 /// Some networks reach the internet unrecorded.
 pub const ABSTAIN_PATHS_UNWATCHED: &str = "egress_paths_unwatched";
+/// A firewall sends logs that say nothing about its traffic.
+pub const ABSTAIN_FIREWALL_UNREAD: &str = "firewall_logs_unreadable";
 /// Jumps in use are judged from metrics, but who called from where is only in the request logs.
 pub const ABSTAIN_NO_REQUEST_LOGS: &str = "no_ai_request_logs";
 
@@ -326,6 +328,9 @@ fn source_text(source: &str) -> (&str, &str) {
         "la_aoai_15m" => ("request logs of Azure OpenAI", "Azure OpenAI 요청 기록"),
         "metrics_ai_accounts" => ("use of AI accounts in Azure metrics", "Azure 메트릭의 AI 계정 사용량"),
         "la_firewall_15m" => ("firewall logs in Log Analytics", "Log Analytics의 방화벽 로그"),
+        "la_cloud_ngfw_15m" => ("Palo Alto Cloud NGFW logs in Log Analytics", "Log Analytics의 Palo Alto Cloud NGFW 로그"),
+        "arm_virtual_hubs" | "arg_virtual_hubs" => ("Virtual WAN hubs", "Virtual WAN 허브"),
+        "flow_log_storage" => ("network flow logs in Storage", "Storage의 네트워크 흐름 로그"),
         "egress_paths" => ("ways to the internet", "인터넷으로 나가는 경로"),
         "arg_ai_accounts" => ("the list of AI accounts", "AI 계정 목록"),
         other => (other, other),
@@ -340,6 +345,7 @@ fn abstention_text(reason: &str) -> (&'static str, &'static str) {
             "no request logs arrive, so a new caller or address is not found; jumps in tokens, requests, and errors are",
             "요청 기록이 들어오지 않아 새 호출자나 새 IP는 찾지 못합니다. 토큰, 요청, 오류 급증은 찾습니다",
         ),
+        ABSTAIN_FIREWALL_UNREAD => ("a firewall sends logs that cannot be judged", "판단할 수 없는 방화벽 로그가 들어옵니다"),
         ABSTAIN_PATHS_UNWATCHED => ("some networks reach the internet unrecorded", "인터넷 통신이 기록되지 않는 네트워크가 있습니다"),
         ABSTAIN_COLLECTION_LIMIT => ("there are more resources than one cycle reads", "한 번에 읽는 리소스 수를 넘었습니다"),
         ABSTAIN_CATCHING_UP => ("records from an earlier gap are still being read", "끊겼던 동안의 기록을 아직 읽는 중입니다"),
@@ -881,7 +887,11 @@ impl MandatoryMonitoringObserverState {
         let now = current_unix_ms();
         match lane {
             LANE_FAST => self.run_fast_lane_with(src.as_ref(), now).await,
-            LANE_BASELINE => self.run_baseline_lane_with(src.as_ref(), now).await,
+            LANE_BASELINE => {
+                let report = self.run_baseline_lane_with(src.as_ref(), now).await;
+                self.watch_log_volume(src.as_ref(), now).await;
+                report
+            }
             LANE_WEEKLY => self.run_weekly_lane_with(src.as_ref(), now).await,
             LANE_KUDU => self.run_kudu_lane_with(src.as_ref(), now).await,
             _ => None,
@@ -1201,17 +1211,20 @@ impl MandatoryMonitoringObserverState {
                 req.egress_flow_samples = map_egress_rows(&rows, now_ms);
             }
         }
-        let ways_out = self.read_ways_out(src, &mut run, &subs).await;
+        let mut ways_out = self.read_ways_out(src, &mut run, &subs).await;
         req.egress_evidence = self
-            .read_egress_evidence(src, &mut run, (&subs, &workspaces), ways_out.as_ref(), &mut req.egress_flow_samples, now_ms)
+            .read_egress_evidence(src, &mut run, (&subs, &workspaces), ways_out.as_mut(), &mut req.egress_flow_samples, now_ms)
             .await;
-        let egress_paths = match &ways_out {
+        let egress_paths = match &mut ways_out {
             Some(reading) => self.judge_ways_out(&run, reading, now_ms).await,
             None => Vec::new(),
         };
         let watched = egress_paths.iter().filter(|p| p.watch == EgressWatch::Watched).count();
         if watched > 0 && watched < egress_paths.len() {
             run.incomplete.insert(String::from(SOURCE_PATHS), ABSTAIN_PATHS_UNWATCHED);
+        } else if ways_out.as_ref().is_some_and(|r| r.has_unread_logs()) {
+            // Flow logs may still show the traffic, but not the threats that this firewall found.
+            run.incomplete.insert(String::from(SOURCE_PATHS), ABSTAIN_FIREWALL_UNREAD);
         }
 
         let graph = self.read_identity_from_graph(&mut run, src, &identity_tables, now_ms).await;

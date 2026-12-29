@@ -231,6 +231,7 @@
     {"name": "FDAI_DATABASE_URL", "class": "deployment", "reason": "needed_before_settings_load"},
     {"name": "FDAI_STATE_STORE_DSN", "class": "deployment", "reason": "needed_before_settings_load"},
     {"name": "FDAI_MANDATORY_OBSERVER_PG_DSN", "class": "deployment", "reason": "needed_before_settings_load"},
+    {"name": "FDAI_PG_MAX_CONNECTIONS", "class": "deployment", "reason": "needed_before_settings_load"},
     {"name": "FDAI_PG_SSLROOTCERT", "class": "deployment", "reason": "needed_before_settings_load"},
     {"name": "KAFKA_BOOTSTRAP_SERVERS", "class": "deployment", "reason": "needed_before_settings_load"},
     {"name": "KAFKA_TOPIC_EVENTS", "class": "deployment", "reason": "needed_before_settings_load"},

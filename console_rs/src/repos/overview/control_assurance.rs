@@ -128,7 +128,8 @@ pub async fn fetch_control_assurance(db: &DbHandle, scope: &str) -> Value {
            count(*) FILTER (WHERE object_type = 'FrameworkControl'), \
            count(*) FILTER (WHERE object_type = 'BenchmarkValidation'), \
            count(*) FILTER (WHERE object_type = 'BenchmarkValidation' AND properties->>'passed' = 'true') \
-         FROM ontology_resource";
+         FROM ontology_resource \
+         WHERE object_type IN ('Rule', 'PolicyArtifact', 'ActionType', 'FrameworkControl', 'BenchmarkValidation')";
     let settled_sql = "SELECT count(*), count(*) FILTER (WHERE terminal) FROM cost_governance_settlement";
     // The stored totals cover every subscription, so one subscription is counted from its results.
     let baseline_sql = if scope == "all" {

@@ -10,7 +10,8 @@
 #      newest file): older files are adopted without replay, the newest file applies, and the
 #      resulting schema is identical to a fresh install;
 #   4. legacy database that already has every file: all are adopted and none runs again, even
-#      trailing idempotent files whose probe succeeds;
+#      trailing idempotent files whose probe succeeds. Only trailing files that build indexes
+#      online (they cannot be probed) run once more, with the same resulting schema;
 #   5. a broken new file after the ledger exists fails closed with exit 3.
 set -euo pipefail
 
@@ -147,8 +148,15 @@ echo "PASS legacy adoption (schema & grants identical to brand-new fresh install
 mkdb legacyfull
 pg legacyfull psql -q -v ON_ERROR_STOP=1 -f /w/full.sql >/dev/null 2>&1 || fail "legacy full-bundle replay of the full bundle failed"
 out="$(run legacyfull /w/full.sql)" || fail "up-to-date legacy adoption failed: ${out}"
-grep -q "applied=0 already_recorded=${expected} " <<<"$out" || fail "an up-to-date legacy database re-ran applied files: ${out}"
-echo "PASS up-to-date legacy adoption re-runs nothing"
+# A file that builds an index without blocking writers cannot be probed inside a transaction, so
+# such a file at the end of the bundle runs once more. It must leave the same schema behind.
+rerun="$(awk '/^-- [A-Za-z0-9_.\/-]+\.sql$/ { n++; nontx[n] = 0 } n && toupper($0) ~ /CONCURRENTLY|ADD VALUE|VACUUM/ { nontx[n] = 1 }
+  END { while (n > 0 && nontx[n]) { n--; c++ } print c + 0 }' "$WORK/full.sql")"
+grep -q "applied=${rerun} already_recorded=$((expected - rerun)) " <<<"$out" || fail "an up-to-date legacy database re-ran applied files (allowed ${rerun}): ${out}"
+diff <(schema fresh) <(schema legacyfull) >"$WORK/legacyfull.diff" || fail "schema after up-to-date adoption differs from a fresh install: $(head -20 "$WORK/legacyfull.diff")"
+out="$(run legacyfull /w/full.sql)" || fail "second run after up-to-date adoption failed: ${out}"
+grep -q "applied=0 already_recorded=${expected} " <<<"$out" || fail "second run after adoption re-ran files: ${out}"
+echo "PASS up-to-date legacy adoption re-runs only ${rerun} trailing online index file(s)"
 
 # Idempotent files that do have an effect must never be adopted as already applied. A two-file
 # bundle keeps each case short; the second file recreates an identical trigger (no effect).

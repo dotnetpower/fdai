@@ -36,7 +36,7 @@ async fn likely_causes(tx: &mut AgentTx<'_>, resource: &str, metric: &str) -> Re
                  AND properties->>'status' = 'supported' \
                  AND lower(properties->>'effect_ref') = lower({}) \
                  AND split_part(properties->>'mechanism', ' -> ', 2) = {} \
-                 AND updated_at > clock_timestamp() - interval '1 day' \
+                 AND updated_at > statement_timestamp() - interval '1 day' \
                ORDER BY strength DESC, id LIMIT 3) AS found",
             pg_quote_literal(resource),
             pg_quote_literal(canonical_concept_for_metric(metric))

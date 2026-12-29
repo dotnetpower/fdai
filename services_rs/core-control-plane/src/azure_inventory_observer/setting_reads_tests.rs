@@ -38,7 +38,7 @@ async fn read(cache: &SettingReadCache, base: &str, rows: &mut [Value]) {
 async fn read_changed(cache: &SettingReadCache, base: &str, changed: &[&str], rows: &mut [Value]) {
     let changed = changed.iter().map(|id| to_neutral_id(id)).collect();
     let subscriptions = [String::from("sub-1")];
-    add_observed_settings(cache, base, "t", true, &subscriptions, &changed, rows).await;
+    add_observed_settings(cache, base, "t", true, &subscriptions, &changed, &StoredSettings::new(), rows).await;
 }
 
 fn observed(row: &Value) -> &Value {
@@ -271,4 +271,43 @@ fn storage_logs_are_read_where_azure_configures_them() {
     assert_eq!(source("StorageV2"), "/blobServices/default");
     assert_eq!(source("FileStorage"), "/fileServices/default");
     assert_eq!(log_source(&json!({ "type": "microsoft.keyvault/vaults", "kind": "" })), "");
+}
+
+#[tokio::test]
+async fn a_new_process_keeps_the_stored_settings_until_azure_answers() {
+    let step = Arc::new(AtomicUsize::new(0));
+    let now = Arc::clone(&step);
+    let (base, _) = azure(move |path, _| {
+        if now.load(Ordering::SeqCst) == 0 {
+            return None;
+        }
+        Some(if path.contains("Microsoft.ResourceGraph") {
+            json!({ "data": [] })
+        } else {
+            json!({ "properties": { "deleteRetentionPolicy": { "enabled": false } }, "value": [] })
+        })
+    })
+    .await;
+    let account = format!("{GROUP}/Microsoft.Storage/storageAccounts/st1");
+    let disk = format!("{GROUP}/Microsoft.Compute/disks/os1");
+    let rows = [row(&account, "microsoft.storage/storageaccounts"), row(&disk, "microsoft.compute/disks")];
+    let stored = StoredSettings::from([
+        (to_neutral_id(&account), Map::from_iter([(String::from("blob_soft_delete_enabled"), json!(true))])),
+        (to_neutral_id(&disk), Map::from_iter([(String::from("snapshot_policy_present"), json!(true))])),
+    ]);
+    let cache = SettingReadCache::default();
+    let changed = std::collections::HashSet::new();
+    let subscriptions = [String::from("sub-1")];
+    // Azure does not answer: the inventory keeps showing what it showed before the restart.
+    let mut first = rows.to_vec();
+    add_observed_settings(&cache, &base, "t", true, &subscriptions, &changed, &stored, &mut first).await;
+    assert_eq!(observed(&first[0]), &json!({ "blob_soft_delete_enabled": true }));
+    assert_eq!(observed(&first[1]), &json!({ "snapshot_policy_present": true }));
+    // Azure answers: its answer replaces the stored one, also when it knows nothing about the disk.
+    step.store(1, Ordering::SeqCst);
+    let changed = [to_neutral_id(&account)].into();
+    let mut second = rows.to_vec();
+    add_observed_settings(&cache, &base, "t", true, &subscriptions, &changed, &stored, &mut second).await;
+    assert_eq!(observed(&second[0])["blob_soft_delete_enabled"], json!(false));
+    assert_eq!(observed(&second[1]), &Value::Null);
 }

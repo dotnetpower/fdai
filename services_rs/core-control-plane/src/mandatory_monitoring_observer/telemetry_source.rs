@@ -28,6 +28,7 @@ use fdai_http_runtime::hyper_util::{client::legacy::Client, rt::TokioExecutor};
 use fdai_http_runtime::serde_json::{json, Map, Value};
 use tokio::sync::RwLock;
 
+use super::flow_log_blobs::{ranges_of_service_tags, AddressRanges};
 use super::arg_and_kudu::{build_arm_appsettings_list_url, validate_kudu_readonly_probe_target};
 use crate::azure_log_observer::{
     http_json_request, is_auth_token_error, AzureLogObserverState, CachedToken, ARM_BASE_URL,
@@ -367,6 +368,16 @@ pub trait MandatoryTelemetrySource: Send + Sync {
         Box::pin(async { Err(String::from("graph_not_available")) })
     }
 
+    /// GET from the Blob endpoint of a storage account, with an optional byte range `(first, last)`.
+    fn storage_get<'a>(&'a self, _account: &'a str, _path_and_query: &'a str, _range: Option<(u64, u64)>) -> SourceFuture<'a, Vec<u8>> {
+        Box::pin(async { Err(String::from("storage_not_available")) })
+    }
+
+    /// The public address ranges of Microsoft services.
+    fn microsoft_addresses<'a>(&'a self, _subscription: &'a str, _location: &'a str) -> SourceFuture<'a, AddressRanges> {
+        Box::pin(async { Err(String::from("microsoft_addresses_not_available")) })
+    }
+
     /// Kudu SCM metadata GET (Entra Bearer only).
     fn kudu_get<'a>(&'a self, request: &'a KuduGetRequest) -> SourceFuture<'a, Value>;
 }
@@ -457,6 +468,7 @@ pub struct LiveAzureTelemetrySource {
     la_token: RwLock<Option<CachedToken>>,
     kudu_token: RwLock<Option<CachedToken>>,
     graph_token: RwLock<Option<CachedToken>>,
+    storage_token: RwLock<Option<CachedToken>>,
     /// When the latest Graph request started; the reports allow five requests every ten seconds.
     graph_last: tokio::sync::Mutex<Option<tokio::time::Instant>>,
     kudu_scope: String,
@@ -470,6 +482,7 @@ impl Default for LiveAzureTelemetrySource {
             la_token: RwLock::new(None),
             kudu_token: RwLock::new(None),
             graph_token: RwLock::new(None),
+            storage_token: RwLock::new(None),
             graph_last: tokio::sync::Mutex::new(None),
             kudu_scope: String::from(ARM_SCOPE),
             la_group_size: super::collectors::DEFAULT_LA_GROUP_SIZE,
@@ -551,6 +564,49 @@ impl LiveAzureTelemetrySource {
     }
 }
 
+const STORAGE_SCOPE: &str = "https://storage.azure.com/.default";
+/// The list of Microsoft addresses is about 3 MB; a page of blob names is smaller.
+const MAX_LIST_BYTES: usize = 16 * 1024 * 1024;
+
+/// Bounded GET with a bearer token. Errors carry the status and the error code only.
+async fn get_bytes(url: &str, token: &str, extra: &[(&str, String)], max_bytes: usize) -> Result<Bytes, String> {
+    let limit = Duration::from_secs(LA_QUERY_TIMEOUT_SECS);
+    let https = HttpsConnectorBuilder::new().with_webpki_roots().https_only().enable_http1().build();
+    let client: Client<_, Full<Bytes>> = Client::builder(TokioExecutor::new()).build(https);
+    let mut attempt = 1;
+    loop {
+        let mut req = Request::builder().method(Method::GET).uri(url).header(header::AUTHORIZATION, format!("Bearer {token}"));
+        for (name, value) in extra {
+            req = req.header(*name, value);
+        }
+        let req = req.body(Full::new(Bytes::new())).map_err(|_| String::from("request_build_error"))?;
+        let resp = tokio::time::timeout(limit, client.request(req))
+            .await
+            .map_err(|_| String::from("request_timeout"))?
+            .map_err(|_| String::from("transport_error"))?;
+        let status = resp.status().as_u16();
+        let text = |name: &str| resp.headers().get(name).and_then(|v| v.to_str().ok()).map(String::from);
+        let (retry_after, code) = (text("retry-after"), text("x-ms-error-code").unwrap_or_default());
+        if (200..300).contains(&status) {
+            let body = tokio::time::timeout(limit, Limited::new(resp.into_body(), max_bytes).collect()).await;
+            return body
+                .map_err(|_| String::from("request_timeout"))?
+                .map(|b| b.to_bytes())
+                .map_err(|_| String::from("body_read_error"));
+        }
+        if attempt == LA_MAX_ATTEMPTS || !crate::azure_log_observer_telemetry::is_retryable_azure_status(status) {
+            return Err(match code.as_str() {
+                "AuthorizationPermissionMismatch" => String::from("storage_role_missing"),
+                "AuthorizationFailure" => String::from("storage_network_blocked"),
+                _ => format!("http_{status} {}", sanitize_code(&code)),
+            });
+        }
+        let wait = crate::azure_log_observer_telemetry::parse_retry_after_secs(retry_after.as_deref(), None, attempt);
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        attempt += 1;
+    }
+}
+
 /// Bounded HTTPS POST to the fixed Log Analytics query host. Returns `(status, Retry-After, body)`;
 /// transport errors are sanitized (no URL, token, or body echo).
 async fn la_post(url: &str, token: &str, body: &str) -> Result<(u16, Option<String>, Bytes), String> {
@@ -590,6 +646,41 @@ async fn la_post(url: &str, token: &str, body: &str) -> Result<(u16, Option<Stri
 }
 
 impl MandatoryTelemetrySource for LiveAzureTelemetrySource {
+    fn storage_get<'a>(&'a self, account: &'a str, path_and_query: &'a str, range: Option<(u64, u64)>) -> SourceFuture<'a, Vec<u8>> {
+        Box::pin(async move {
+            // The token goes to an address of Azure Storage only.
+            let named = (3..=24).contains(&account.len()) && account.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+            if !named || !path_and_query.starts_with('/') {
+                return Err(String::from("storage_account_invalid"));
+            }
+            let token = AzureLogObserverState::acquire_cached_token(&self.storage_token, STORAGE_SCOPE, false)
+                .await
+                .map_err(|_| String::from("storage_token_unavailable"))?;
+            let mut extra = vec![("x-ms-version", String::from("2023-11-03"))];
+            let mut limit = MAX_LIST_BYTES;
+            if let Some((first, last)) = range {
+                extra.push(("x-ms-range", format!("bytes={first}-{last}")));
+                limit = usize::try_from(last.saturating_sub(first)).unwrap_or(0) + 1;
+            }
+            let url = format!("https://{account}.blob.core.windows.net{path_and_query}");
+            get_bytes(&url, &token, &extra, limit).await.map(|body| body.to_vec())
+        })
+    }
+
+    fn microsoft_addresses<'a>(&'a self, subscription: &'a str, location: &'a str) -> SourceFuture<'a, AddressRanges> {
+        Box::pin(async move {
+            let path = format!(
+                "/subscriptions/{subscription}/providers/Microsoft.Network/locations/{location}/serviceTags?api-version=2024-05-01"
+            );
+            validate_arm_relative_path(&path)?;
+            let token = AzureLogObserverState::acquire_cached_token(&self.arm_token, ARM_SCOPE, false).await?;
+            let body = get_bytes(&format!("{ARM_BASE_URL}{path}"), &token, &[], MAX_LIST_BYTES).await?;
+            let answer: Value =
+                fdai_http_runtime::serde_json::from_slice(&body).map_err(|_| String::from("microsoft_addresses_unreadable"))?;
+            Ok(ranges_of_service_tags(&answer))
+        })
+    }
+
     fn query_log_analytics_multi<'a>(
         &'a self,
         workspace_ids: &'a [String],

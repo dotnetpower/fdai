@@ -241,8 +241,9 @@ pub async fn fetch_background_tasks(db: &DbHandle) -> Value {
     let nearby_audit_sql = "SELECT seq, actor, action_kind, \
                             to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') \
                             FROM audit_log \
-                            WHERE action_kind LIKE 'inventory%' \
-                               OR COALESCE(entry->>'idempotency_key', '') LIKE 'inventory%' \
+                            WHERE seq > (SELECT COALESCE(max(seq), 0) - 20000 FROM audit_log) \
+                              AND (action_kind LIKE 'inventory%' \
+                               OR COALESCE(entry->>'idempotency_key', '') LIKE 'inventory%') \
                             ORDER BY seq DESC LIMIT 80";
     let deliberation_sql = "SELECT id, title_ko, title_en, summary_ko, summary_en, cadence, \
                             trigger_kind, status, consensus_state, \

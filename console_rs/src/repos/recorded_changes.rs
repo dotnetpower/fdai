@@ -35,7 +35,7 @@ pub(crate) const COUNT_SQL: &str =
 
 /// The time of the latest recorded change, empty when there is none.
 pub(crate) const LATEST_AT_SQL: &str = concat!(
-    "SELECT COALESCE(left(max(properties->>'effective_at'), 19) || 'Z', '') FROM ontology_resource WHERE ",
+    "SELECT COALESCE(left(NULLIF(max(COALESCE(properties->>'effective_at', '')), ''), 19) || 'Z', '') FROM ontology_resource WHERE ",
     recorded_change_where_sql!()
 );
 

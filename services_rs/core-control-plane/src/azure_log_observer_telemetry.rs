@@ -8,7 +8,7 @@
 #![deny(clippy::all)]
 
 use fdai_http_runtime::pg_adapter::temporal_causal_pg::{
-    build_insert_azure_telemetry_point_sql, TelemetrySeriesInsertRecord,
+    build_insert_azure_telemetry_points_sql, TelemetrySeriesInsertRecord,
 };
 use fdai_http_runtime::pg_adapter::{PgConnectionConfig, PgWireClient};
 use fdai_http_runtime::serde_json::Value;
@@ -165,20 +165,21 @@ pub async fn persist_metric_series_points(
                 .is_some_and(|start| start + METRIC_BUCKET_SECS > current_unix_secs_now() as i64)
     };
     if !series_points.is_empty() {
+        let mut records = Vec::with_capacity(series_points.len());
         for (ts, val) in series_points {
             if val.is_finite() {
                 let eff_ts = if ts.trim().is_empty() { fallback_now_iso } else { ts.as_str() };
                 let st = crate::telemetry_concept_map::normalize_metric_stress(metric_name, *val);
                 let tag = if st >= 0.90 { "critical" } else if st >= 0.75 { "warning" } else { "ok" };
-                persist_telemetry_series_point(
-                    client, eff_scope, resource_id, resource_type, metric_name, eff_ts, *val, tag, None,
-                )
-                .await;
+                records.push(series_record(
+                    eff_scope, resource_id, resource_type, metric_name, eff_ts, *val, tag, None,
+                ));
                 if st >= 0.90 || !unfinished(eff_ts) {
                     latest_observed = Some((eff_ts.to_string(), *val));
                 }
             }
         }
+        persist_series_records(client, &records).await;
     } else if let Some(val) = latest_value.filter(|v| v.is_finite()) {
         let eff_ts = if latest_timestamp.trim().is_empty() { fallback_now_iso } else { latest_timestamp };
         let st = crate::telemetry_concept_map::normalize_metric_stress(metric_name, val);
@@ -797,10 +798,24 @@ pub async fn persist_telemetry_series_point(
     status_tag: &str,
     change_digest: Option<&str>,
 ) {
-    if !value.is_finite() {
-        return;
-    }
-    let rec = TelemetrySeriesInsertRecord {
+    let rec = series_record(
+        subscription_id, resource_id, resource_type, concept, valid_at_iso, value, status_tag, change_digest,
+    );
+    persist_series_records(client, &[rec]).await;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn series_record(
+    subscription_id: &str,
+    resource_id: &str,
+    resource_type: &str,
+    concept: &str,
+    valid_at_iso: &str,
+    value: f64,
+    status_tag: &str,
+    change_digest: Option<&str>,
+) -> TelemetrySeriesInsertRecord {
+    TelemetrySeriesInsertRecord {
         subscription_id: subscription_id.chars().take(128).collect(),
         resource_id: resource_id.chars().take(512).collect(),
         resource_type: resource_type.chars().take(256).collect(),
@@ -809,9 +824,32 @@ pub async fn persist_telemetry_series_point(
         value,
         status_tag: status_tag.chars().take(64).collect(),
         change_digest: change_digest.map(|d| d.chars().take(128).collect()),
-    };
-    if let Ok(sql) = build_insert_azure_telemetry_point_sql(&rec) {
-        let _ = client.simple_query(&sql).await;
+    }
+}
+
+/// Points in one statement, so that a statement stays far below the time limit.
+const SERIES_POINTS_PER_WRITE: usize = 200;
+
+/// Stores the points and reports a refused write. A missing point looks like a quiet resource, so it
+/// must not disappear without a trace.
+async fn persist_series_records(client: &mut PgWireClient, records: &[TelemetrySeriesInsertRecord]) {
+    static LOST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static REPORTED_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    use std::sync::atomic::Ordering::Relaxed;
+    for part in records.chunks(SERIES_POINTS_PER_WRITE) {
+        let Some(sql) = build_insert_azure_telemetry_points_sql(part) else {
+            continue;
+        };
+        let Err(err) = client.simple_query(&sql).await else {
+            continue;
+        };
+        let lost = LOST.fetch_add(part.len() as u64, Relaxed) + part.len() as u64;
+        let (now, last) = (current_unix_secs_now(), REPORTED_AT.load(Relaxed));
+        // One line a minute, because every write fails while the database is away.
+        if now >= last + 60 && REPORTED_AT.compare_exchange(last, now, Relaxed, Relaxed).is_ok() {
+            LOST.fetch_sub(lost, Relaxed);
+            eprintln!("[telemetry-series] {lost} collected values were not stored: {err}");
+        }
     }
 }
 

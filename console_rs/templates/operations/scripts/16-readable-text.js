@@ -24,6 +24,7 @@
       resource_state_degraded: ["리소스 상태 저하", "Resource state degraded"],
       resource_health_unavailable: ["리소스 사용 불가", "Resource unavailable"],
       metric_stress_critical: ["지표 임계 초과", "Metric over threshold"],
+      log_volume_growth: ["로그 양 급증", "Log volume growth"],
       log_error_burst: ["로그 오류 급증", "Log error burst"],
       activity_threat_hit: ["의심 활동 로그", "Suspicious activity"],
       k8s_workload_anomaly: ["AKS 워크로드 이상", "AKS workload anomaly"],

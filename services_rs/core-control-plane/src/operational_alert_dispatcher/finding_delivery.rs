@@ -503,8 +503,11 @@ pub(crate) fn spawn_finding_delivery_worker(dsn: &str) {
     if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
-    tokio::spawn(super::alert_digest::run_worker(cfg.clone()));
-    tokio::spawn(async move {
+    let digest = cfg.clone();
+    crate::keep_running::keep_running("alert-digest", move || super::alert_digest::run_worker(digest.clone()));
+    crate::keep_running::keep_running("finding-delivery", move || {
+        let cfg = cfg.clone();
+        async move {
         let mut ticks = tokio::time::interval(Duration::from_secs(3));
         ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -524,6 +527,7 @@ pub(crate) fn spawn_finding_delivery_worker(dsn: &str) {
                 Err(code) => eprintln!("{code}"),
             }
         }
+    }
     });
 }
 

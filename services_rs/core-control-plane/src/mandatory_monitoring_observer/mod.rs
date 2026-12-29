@@ -60,7 +60,11 @@ pub mod baselines;
 pub mod collectors;
 mod dispatch_log;
 mod identity_logs;
+mod firewall_logs;
+mod flow_log_blobs;
+mod log_volume;
 mod network_egress;
+mod virtual_hubs;
 pub mod lanes;
 pub mod persistence;
 mod resource_settings;
@@ -409,6 +413,9 @@ pub struct MandatoryMonitoringObserverState {
     known_settings: Arc<RwLock<resource_settings::KnownSettings>>,
     /// Ways from each network to the internet, and which machines they led over.
     egress_state: Arc<RwLock<network_egress::EgressPathState>>,
+    flow_logs: Arc<flow_log_blobs::FlowLogReader>,
+    /// Day whose log volume was judged last.
+    log_volume_day: Arc<std::sync::atomic::AtomicI64>,
     /// The baseline lane counted the tables itself; the counts of the log observer cover a shorter time.
     table_health_measured: Arc<std::sync::atomic::AtomicBool>,
     lane_locks: Arc<[tokio::sync::Mutex<()>; 4]>,
@@ -498,6 +505,8 @@ impl MandatoryMonitoringObserverState {
             stopped_since: Arc::default(),
             known_settings: Arc::default(),
             egress_state: Arc::default(),
+            flow_logs: Arc::default(),
+            log_volume_day: Arc::default(),
             table_health_measured: Arc::default(),
             lane_locks: Arc::new([
                 tokio::sync::Mutex::new(()),
@@ -660,7 +669,9 @@ impl MandatoryMonitoringObserverState {
         ];
         for (lane, secs, startup_delay_secs, lock_idx) in lanes_cfg {
             let state = self.clone();
-            tokio::spawn(async move {
+            crate::keep_running::keep_running("mandatory-monitoring", move || {
+                let state = state.clone();
+                async move {
                 tokio::time::sleep(Duration::from_secs(startup_delay_secs)).await;
                 let mut ticker = tokio::time::interval(Duration::from_secs(secs.max(60)));
                 ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
@@ -676,6 +687,7 @@ impl MandatoryMonitoringObserverState {
                     }
                     let _ = state.run_lane_once(lane).await;
                 }
+            }
             });
         }
     }
@@ -1243,6 +1255,7 @@ impl MandatoryMonitoringObserverState {
             activity_log_direct: self.current_direct_read().await.map(|r| r.status),
             identity_sources: self.identity_sources.read().await.clone(),
             egress_paths: self.egress_state.read().await.paths.clone(),
+            egress_unread_logs: self.egress_state.read().await.unread.clone(),
             alert_intake: self.alert_intake_status().await,
         };
         evaluate_mandatory_monitoring_readiness(&crate::normal_work::added_to(&self.config.policy), &ctx)

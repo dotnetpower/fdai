@@ -188,6 +188,7 @@ mod tests {
             fingerprint: String::new(),
             updated_recently: false,
             has_properties: true,
+            being_deleted: false,
         };
         let vm = |rg: &str, name: &str| format!("s/resource-group/{rg}/providers/c/virtualmachines/{name}");
         let command = |rg: &str, name: &str| format!("{}/runcommands/r", vm(rg, name));

@@ -42,25 +42,32 @@
       direct: ["인터넷으로 바로 나갑니다", "Straight to the internet"], azure_firewall: ["Azure Firewall을 지나 나갑니다", "Through Azure Firewall"],
       appliance: ["다른 회사 방화벽이나 직접 둔 장비를 지나 나갑니다", "Through a firewall of another vendor or a machine of your own"],
       gateway: ["VPN이나 ExpressRoute로 회사 네트워크를 지나 나갑니다", "Through your own network by VPN or ExpressRoute"], unknown_hop: ["FDAI가 확인하지 못한 장비를 지나 나갑니다", "Through a device that FDAI could not identify"],
+      learned: ["바로 나가거나, VPN·ExpressRoute로 받은 경로를 따라 나갑니다", "Straight to the internet, or by a route learned from VPN or ExpressRoute"],
     };
-    const SEEN = { watched: ["감시 중", "Watched"], waiting: ["첫 기록 대기", "Waiting for records"], blocked_only: ["막은 통신만 보임", "Only blocked traffic seen"], unwatched: ["기록 없음", "No records"] };
+    const SEEN = { watched: ["감시 중", "Watched"], waiting: ["첫 기록 대기", "Waiting for records"], blocked_only: ["막은 통신만 보임", "Only blocked traffic seen"], unreadable: ["읽지 못하는 방화벽 로그", "Firewall logs that cannot be read"], unwatched: ["기록 없음", "No records"] };
+    const UNREAD = {
+      syslog: ["CEF 형식이 아닌 일반 syslog로 들어옵니다. 방화벽에서 CEF 형식으로 보내도록 바꾸세요.", "It arrives as plain syslog. Set the firewall to send the CEF format."],
+      no_traffic: ["통신 기록이 없습니다. 방화벽에서 통신 로그와 위협 로그도 보내도록 켜세요.", "It holds no traffic records. Turn on traffic and threat logs on the firewall."],
+      unknown_action: ["허용했는지 막았는지 FDAI가 알 수 없는 표현입니다.", "FDAI does not know the word it uses for allowed or blocked."],
+    };
     const wayHelp = (p) => p.watch === "watched" || p.watch === "waiting" ? ""
       : !p.apps ? T("이 화면에서 흐름 기록을 켜면 방화벽 제품과 상관없이 보입니다.", "Turn on flow logs on this screen. That works with any firewall.")
       : p.way_out === "azure_firewall" ? T("앱이 쓰는 서브넷은 흐름 기록이 없습니다. Azure Firewall의 네트워크 규칙과 애플리케이션 규칙 로그를 켜세요.", "App subnets have no flow logs. Turn on the network and application rule logs of Azure Firewall.")
-      : p.way_out === "direct" ? T("앱이 쓰는 서브넷은 흐름 기록이 없습니다. 방화벽을 지나게 해야 통신을 볼 수 있습니다.", "App subnets have no flow logs. The traffic is only seen when it passes a firewall.")
+      : ["direct", "learned"].includes(p.way_out) ? T("앱이 쓰는 서브넷은 흐름 기록이 없습니다. 방화벽을 지나게 해야 통신을 볼 수 있습니다.", "App subnets have no flow logs. The traffic is only seen when it passes a firewall.")
       : T("앱이 쓰는 서브넷은 흐름 기록이 없습니다. 방화벽이 허용한 통신 로그를 보내세요.", "App subnets have no flow logs. Send the logs of the traffic that the firewall allows.");
     function waysOut() {
-      const paths = st.live?.egress_paths || [];
-      if (!paths.length) return "";
+      const paths = st.live?.egress_paths || [], unread = st.live?.egress_unread_logs || [];
+      const unreadList = unread.length ? `<h4>${T(`읽지 못하는 방화벽 로그 ${num(unread.length)}개`, `${many(unread.length, "firewall log")} that cannot be read`)}</h4><ul class="rx-res rx-ways">${unread.map((u) => `<li><b>${esc(u.source)}</b><span class="is-warn">${tx(UNREAD[u.reason] || UNREAD.unknown_action)}${u.sample && u.reason === "unknown_action" ? ` (${esc(u.sample)})` : ""}</span></li>`).join("")}</ul>` : "";
+      if (!paths.length) return unreadList;
       const rank = (p) => (p.watch === "watched" ? 1 : 0), shown = [...paths].sort((a, b) => rank(a) - rank(b)).slice(0, 50);
       const line = (p) => {
         const nets = `${p.subnets.slice(0, 3).join(", ")}${p.subnets.length > 3 ? " …" : ""}`, guard = p.guard_id ? p.guard_id.split("/").pop() : p.hop, help = wayHelp(p);
         return `<li><b>${esc(p.network_id.split("/").pop())}</b><span>${tx(SEEN[p.watch])} · ${esc(nets)}</span><span>${tx(WAY[p.way_out])}${guard ? ` (${esc(guard)})` : ""}</span>${help ? `<span class="is-warn">${help}</span>` : ""}</li>`;
       };
       const other = paths.some((p) => ["appliance", "gateway", "unknown_hop"].includes(p.way_out));
-      return `<h4>${T(`인터넷으로 나가는 길 ${num(paths.length)}개 중 ${num(paths.filter(rank).length)}개 감시 중`, `${num(paths.filter(rank).length)} of ${many(paths.length, "way")} to the internet watched`)}</h4><ul class="rx-res rx-ways">${shown.map(line).join("")}</ul>`
+      return unreadList + `<h4>${T(`인터넷으로 나가는 길 ${num(paths.length)}개 중 ${num(paths.filter(rank).length)}개 감시 중`, `${num(paths.filter(rank).length)} of ${many(paths.length, "way")} to the internet watched`)}</h4><ul class="rx-res rx-ways">${shown.map(line).join("")}</ul>`
         + (paths.length > shown.length ? `<p>${T(`나머지 ${num(paths.length - shown.length)}개는 줄였습니다.`, `${num(paths.length - shown.length)} more are not shown.`)}</p>` : "")
-        + (other ? part(T("다른 회사 방화벽을 쓴다면", "With a firewall of another vendor"), `${T("흐름 기록만 켜도 어디로 얼마나 나가는지 보입니다. 방화벽이 찾은 위협까지 보려면 위협 로그를 CEF 형식으로 Log Analytics의 CommonSecurityLog 표에 보내세요. 막은 통신만 보내면 허용한 통신은 볼 수 없습니다.", "Flow logs alone show where traffic goes and how much. To see threats that the firewall found, send its threat logs in the CEF format to the CommonSecurityLog table of Log Analytics. If only blocked traffic is sent, allowed traffic is not seen.")} <a href="https://learn.microsoft.com/azure/sentinel/connect-cef-syslog-ama" target="_blank" rel="noopener">${T("보내는 방법", "How to send them")}</a>`) : "");
+        + (other ? part(T("다른 회사 방화벽을 쓴다면", "With a firewall of another vendor"), `${T("흐름 기록만 켜도 어디로 얼마나 나가는지 보입니다. 방화벽이 찾은 위협까지 보려면 위협 로그를 CEF 형식으로 Log Analytics의 CommonSecurityLog 표에 보내세요. 제품은 가리지 않으며, Palo Alto Cloud NGFW는 자체 로그 표를 그대로 읽습니다. 막은 통신만 보내면 허용한 통신은 볼 수 없습니다.", "Flow logs alone show where traffic goes and how much. To see threats that the firewall found, send its threat logs in the CEF format to the CommonSecurityLog table of Log Analytics. Any product works, and the own table of Palo Alto Cloud NGFW is read as it is. If only blocked traffic is sent, allowed traffic is not seen.")} <a href="https://learn.microsoft.com/azure/sentinel/connect-cef-syslog-ama" target="_blank" rel="noopener">${T("보내는 방법", "How to send them")}</a>`) : "");
     }
 
     // ---- logs ----

@@ -584,7 +584,7 @@ mod pg_tests {
                      'fdaiObservedSettings', CASE WHEN id = 'scope-1/0001' THEN jsonb_build_object( \
                        'role_name', 'Storage Blob Data Reader', 'role_actions', '[]'::jsonb, 'role_data_actions', \
                        '[\"Microsoft.Storage/storageAccounts/blobServices/containers/blobs/read\"]'::jsonb) END))) \
-                 WHERE properties->>'type' = 'authorization.role-assignment'",
+                 WHERE object_type = 'Resource' AND properties->>'type' = 'authorization.role-assignment'",
             )
             .await;
         // The identity owns another subscription through its management group. A store there has an

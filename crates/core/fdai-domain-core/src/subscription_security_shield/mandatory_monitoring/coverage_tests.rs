@@ -79,9 +79,10 @@ const SUFFIX_SAMPLES: [&str; 6] = [
 ];
 
 /// pq-02 caller-attribution-only operations (no Activity Log rule fires on them by design).
-const ATTRIBUTION_ONLY: [&str; 8] = [
+const ATTRIBUTION_ONLY: [&str; 9] = [
     // Judged by the rules for ways to the internet, not by the Activity Log rules.
     "microsoft.network/networkvirtualappliances/delete",
+    "paloaltonetworks.cloudngfw/firewalls/delete",
     "microsoft.compute/virtualmachines/delete",
     "microsoft.compute/virtualmachinescalesets/delete",
     "microsoft.network/loadbalancers/delete",

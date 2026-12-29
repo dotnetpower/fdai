@@ -40,13 +40,13 @@ fn finding_links_sql(refs: &BTreeSet<String>) -> String {
         .join(", ");
     format!(
         "WITH refs (ref, stored) AS (VALUES {refs}), \
-         res AS (SELECT id, lower(id) AS low, object_type FROM ontology_resource), \
-         exact AS (SELECT ref, min(id) AS id FROM refs JOIN res ON low = stored GROUP BY ref), \
+         exact AS (SELECT ref, min(id) AS id FROM refs JOIN ontology_resource ON lower(id) = stored \
+                   WHERE object_type <> 'Change' GROUP BY ref), \
          loose AS (SELECT ref, substring(ref FROM '[^/]+/[^/]+$') AS typed_name FROM refs \
                    WHERE stored = ref AND ref NOT IN (SELECT ref FROM exact)), \
-         tails AS (SELECT id, substring(low FROM '[^/]+$') AS name, \
-                          substring(low FROM '[^/]+/[^/]+$') AS typed_name \
-                   FROM res WHERE object_type = 'Resource'), \
+         tails AS (SELECT id, substring(lower(id) FROM '[^/]+$') AS name, \
+                          substring(lower(id) FROM '[^/]+/[^/]+$') AS typed_name \
+                   FROM ontology_resource WHERE object_type = 'Resource'), \
          matched AS (SELECT ref, id FROM loose JOIN tails USING (typed_name) \
                      UNION ALL \
                      SELECT ref, id FROM loose JOIN tails ON name = ref \

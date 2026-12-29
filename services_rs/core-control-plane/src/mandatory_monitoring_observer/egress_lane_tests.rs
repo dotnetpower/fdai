@@ -3,10 +3,14 @@
 
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{EgressWatch, WayOut};
 
+use super::super::firewall_logs::{LA_CLOUD_NGFW_15M_KQL, LA_FIREWALL_15M_KQL, LA_FIREWALL_SYSLOG_15M_KQL};
 use super::super::network_egress::{
-    holders_kql, ARG_EGRESS_ROUTES_KQL, ARG_EGRESS_SUBNETS_KQL, ARG_OWN_SERVICES_KQL, LA_AZURE_EGRESS_15M_KQL,
-    LA_EGRESS_SEEN_15M_KQL, LA_FIREWALL_15M_KQL,
+    holders_kql, ARG_EGRESS_ROUTES_KQL, ARG_FLOW_LOGS_KQL, ARG_EGRESS_SUBNETS_KQL, ARG_OWN_SERVICES_KQL, LA_AZURE_EGRESS_15M_KQL,
+    LA_EGRESS_SEEN_15M_KQL,
 };
+use super::super::virtual_hubs::{ARG_REMOTE_GATEWAYS_KQL, ARG_VIRTUAL_HUBS_KQL};
+use super::super::collectors::LA_EGRESS_15M_KQL;
+use super::super::flow_log_blobs::tests::{tuple, LOG};
 use super::*;
 
 const EX_04: &str = "fdai.mon.ex-04";
@@ -89,6 +93,66 @@ async fn threats_of_the_firewall_raise_an_alert() {
 }
 
 #[tokio::test]
+async fn cloud_ngfw_records_watch_a_network_even_when_the_common_table_fails() {
+    let (src, state) = behind_a_firewall();
+    src.set_la(LA_FIREWALL_15M_KQL, Err(String::from("LA HTTP 503")));
+    src.set_la(LA_CLOUD_NGFW_15M_KQL, Ok(vec![seen(4, 0)]));
+    state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
+    assert_eq!(state.egress_state.read().await.paths[0].watch, EgressWatch::Watched);
+}
+
+#[tokio::test]
+async fn a_firewall_that_cannot_be_read_is_never_reported_as_watched() {
+    let (src, state) = behind_a_firewall();
+    let unread = json!({"Kind": "seen", "Source": "10.1.0.8", "Rows": 0, "Blocked": 0, "Unread": 9});
+    let product = json!({"Kind": "source", "Vendor": "New Maker", "Product": "Wall", "Flows": 9, "Leaves": 9, "Readable": 0, "Unknown": 9, "Act": "zugelassen"});
+    src.set_la(LA_FIREWALL_15M_KQL, Ok(vec![unread, product]));
+    src.set_la(LA_FIREWALL_SYSLOG_15M_KQL, Ok(vec![json!({"Kind": "syslog", "Vendor": "Cisco", "Rows": 9})]));
+    let r = state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
+    assert_ne!(r.control_statuses[EX_04], MandatoryEvaluationStatus::Compliant);
+    let kept = state.egress_state.read().await.clone();
+    assert_eq!(kept.paths[0].watch, EgressWatch::Unreadable);
+    let names: Vec<(&str, &str)> = kept.unread.iter().map(|u| (u.source.as_str(), u.reason.as_str())).collect();
+    assert_eq!(names, [("Cisco", "syslog"), ("New Maker Wall", "unknown_action")]);
+
+    // Once the words are known, the notice goes away by itself.
+    let fixed = json!({"Kind": "source", "Vendor": "New Maker", "Product": "Wall", "Flows": 9, "Leaves": 9, "Readable": 9, "Unknown": 0});
+    src.set_la(LA_FIREWALL_15M_KQL, Ok(vec![seen(9, 0), fixed]));
+    src.set_la(LA_FIREWALL_SYSLOG_15M_KQL, Ok(Vec::new()));
+    let r = state.run_baseline_lane_with(src.as_ref(), T0 + STEP).await.expect("report");
+    assert_ne!(r.control_statuses[EX_04], MandatoryEvaluationStatus::Compliant, "the plain syslog is still unread");
+    let left: Vec<String> = state.egress_state.read().await.unread.iter().map(|u| u.source.clone()).collect();
+    assert_eq!(left, ["Cisco"]);
+    src.set_la(LA_FIREWALL_15M_KQL, Ok(vec![seen(9, 0)]));
+    let r = state.run_baseline_lane_with(src.as_ref(), T0 + STEP + DAY_MS + 60_000).await.expect("report");
+    assert_eq!(r.control_statuses[EX_04], MandatoryEvaluationStatus::Compliant);
+}
+
+#[tokio::test]
+async fn a_network_of_a_secured_hub_is_behind_the_hub_firewall() {
+    let (src, state) = behind_a_firewall();
+    let hub = "/subscriptions/sub-1/resourceGroups/rg/providers/Microsoft.Network/virtualHubs/h";
+    let firewall = "/subscriptions/sub-1/providers/microsoft.network/azurefirewalls/hub";
+    src.set_arg(ARG_EGRESS_ROUTES_KQL, Ok(vec![json!({"id": "/rt", "routes": []})]));
+    src.set_arg(ARG_REMOTE_GATEWAYS_KQL, Ok(vec![json!({"network": NET})]));
+    src.set_arg(ARG_VIRTUAL_HUBS_KQL, Ok(vec![json!({"id": hub})]));
+    src.set_arm(&format!("{hub}/hubVirtualNetworkConnections"), Ok(json!({"value": [
+        {"properties": {"remoteVirtualNetwork": {"id": NET}, "enableInternetSecurity": true}}]})));
+    let intent = format!("{hub}/routingIntent");
+    src.set_arm(&intent, Ok(json!({"value": [{"properties": {"routingPolicies": [{"destinations": ["Internet"], "nextHop": firewall}]}}]})));
+    state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
+    let path = state.egress_state.read().await.paths[0].clone();
+    assert_eq!((path.way_out, path.guard_id.as_str()), (WayOut::AzureFirewall, firewall));
+
+    src.set_arm(&intent, Err(String::from("ARM HTTP 503")));
+    let r = state.run_baseline_lane_with(src.as_ref(), T0 + STEP).await.expect("report");
+    assert_ne!(r.control_statuses[AL_30], MandatoryEvaluationStatus::Violated, "a hub that did not answer is no bypass");
+    src.set_arm(&intent, Ok(json!({"value": []})));
+    let r = state.run_baseline_lane_with(src.as_ref(), T0 + 2 * STEP).await.expect("report");
+    assert_eq!(r.control_statuses[AL_30], MandatoryEvaluationStatus::Violated, "the hub no longer sends it to the firewall");
+}
+
+#[tokio::test]
 async fn deleting_the_firewall_machine_or_going_around_it_is_reported() {
     let (src, state) = behind_a_firewall();
     state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
@@ -130,6 +194,42 @@ async fn a_large_transfer_to_azure_is_reported_unless_own_storage_received_it() 
             {"data": [{"timeStamp": format_iso_utc(T0 - STEP), "total": received}]}]}]})));
         let r = state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
         assert_eq!(r.control_statuses[EX_04] == MandatoryEvaluationStatus::Violated, expected, "received {received}");
+    }
+}
+
+/// The same traffic gives the same answer from the storage account as from a workspace.
+#[tokio::test]
+async fn a_flow_log_in_storage_is_judged_like_one_in_a_workspace() {
+    let at = T0 - 5 * 60_000;
+    for (to, bytes) in [("198.51.100.7", 4_000_u64), ("20.60.0.1", 4_000), ("20.60.0.1", 50 * 1024 * 1024 * 1024)] {
+        let mut answers = Vec::new();
+        for stored in [false, true] {
+            let src = Arc::new(MockSource::default());
+            networks(&src, &[(NET, "10.1.0.0/24")]);
+            route(&src, "Internet", "");
+            let state = state_with(MandatoryMonitoringPolicy::default(), src.clone());
+            src.set_arg(ARG_FLOW_LOGS_KQL, Ok(vec![json!({"id": LOG, "target": NET, "storage": "/x/logs", "location": "westeurope", "analytics": !stored})]));
+            if stored {
+                src.flow_files.write(at, "AA", &[tuple(at, "10.1.0.9", to, "O,E", bytes)]);
+            } else {
+                let row = json!({"Source": "10.1.0.9", "Destination": to, "ResourceId": NET, "Bytes": bytes, "Telemetry": "vnet_flow_log",
+                    "FirstTime": format_iso_utc(at), "LastTime": format_iso_utc(at)});
+                src.set_la(if to.starts_with("20.") { LA_AZURE_EGRESS_15M_KQL } else { LA_EGRESS_15M_KQL }, Ok(vec![row]));
+                src.set_la(LA_EGRESS_SEEN_15M_KQL, Ok(vec![json!({"Kind": "vnet_flow_log", "Key": NET, "Allowed": 1, "Blocked": 0})]));
+            }
+            let r = state.run_baseline_lane_with(src.as_ref(), T0).await.expect("report");
+            assert_eq!(state.egress_state.read().await.paths[0].watch, EgressWatch::Watched, "stored {stored}");
+            let kept = fdai_http_runtime::serde_json::to_string(&*state.source_positions.read().await).expect("json");
+            assert!(!kept.contains(to) && !kept.contains("10.1.0.9"));
+            answers.push(r.control_statuses[EX_04]);
+            // The next cycle does not read the record again.
+            let r = state.run_baseline_lane_with(src.as_ref(), T0 + STEP).await.expect("report");
+            if stored {
+                assert_eq!(r.control_statuses[EX_04], MandatoryEvaluationStatus::Compliant);
+            }
+        }
+        assert_eq!(answers[0], answers[1], "{to} {bytes}");
+        assert_eq!(answers[1] == MandatoryEvaluationStatus::Compliant, to.starts_with("20.") && bytes == 4_000);
     }
 }
 

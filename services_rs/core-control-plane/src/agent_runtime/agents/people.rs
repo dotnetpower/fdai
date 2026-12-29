@@ -781,9 +781,8 @@ async fn end_settled_alerts(tx: &mut AgentTx<'_>) -> Result<(), String> {
              AND COALESCE(alert.value->>'state', 'open') IN ('open', 'acknowledged') \
              AND COALESCE(alert.value->>'disposition', '') <> 'promoted' \
              AND ((starts_with(alert.value->>'evidence_digest', 'finding:') \
-                 AND NOT EXISTS (SELECT 1 FROM ontology_finding found \
-                   WHERE 'finding:' || found.id = alert.value->>'evidence_digest' \
-                     AND found.state = 'open')) \
+                 AND substr(alert.value->>'evidence_digest', 9) NOT IN ( \
+                   SELECT found.id::text FROM ontology_finding found WHERE found.state = 'open')) \
                OR (alert.value->>'evidence_digest' ~ '^(posture|opa):' \
                  AND NOT EXISTS (SELECT 1 FROM ontology_finding found \
                    WHERE found.resource_ref = alert.value->>'resource' \

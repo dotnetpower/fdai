@@ -55,6 +55,7 @@ pub mod subscription_shield_collector;
 pub mod subscription_shield_gateway;
 pub mod telemetry_concept_map;
 pub mod telemetry_gateway;
+mod keep_running;
 pub mod telemetry_series_collector;
 pub mod threat_coverage_gateway;
 pub(crate) mod temporal_causal_hypothesis_links;

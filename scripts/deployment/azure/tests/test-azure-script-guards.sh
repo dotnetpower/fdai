@@ -120,6 +120,7 @@ grep -q '"administratorLoginPassword":"Fd-SuperSecret-123a"' "$T/az.body" || fai
 grep -q '"administratorLoginPassword":"Fd-Rotated-456b"' "$T/az.body" || fail "patch body must carry the rotated password"
 grep -q '"publicNetworkAccess":"Disabled"' "$T/az.body" || fail "private mode must disable PG public access"
 grep -q '"mode":"ZoneRedundant"' "$T/az.body" || fail "production GP must request zone-redundant HA"
+grep -q '"autoGrow":"Enabled"' "$T/az.body" || fail "a new server must enlarge its disk by itself"
 ! grep -q -- '--admin-password' "$SD/deploy-console-azure.sh" || fail "deploy script still passes --admin-password"
 grep -q -- '--allow-pg-downgrade' "$SD/deploy-console-azure.sh" || fail "production downgrade guard missing"
 
@@ -602,6 +603,28 @@ _pg="$(_pg_settings denied '[{"name":"azure.extensions","value":"vector,pg_trgm,
 _pg="$(_pg_settings ok '[{"name":"azure.extensions","value":"HSTORE,VECTOR","source":"user-override"}]')"
 [[ "$_pg" == *"set azure.extensions=HSTORE,VECTOR,PG_TRGM,PGCRYPTO,UUID-OSSP,PGAUDIT"* ]] || fail "extensions of the operator must stay: ${_pg}"
 [[ "$(grep -c 'apply_managed_pg_settings || exit 1' "$SD/deploy-console-azure.sh")" -eq 2 ]] || fail "both runtimes must apply the settings before the migrations"
+
+echo "[test] the database disk grows by itself, unless the operator said no"
+_pg_growth() { # <server json> [refuse]
+  INFO="$1" REFUSE="${2:-}" bash -c '
+    set -euo pipefail
+    source "$1"
+    az() {
+      if [[ "$*" == *"flexible-server show"* ]]; then [[ -n "$INFO" ]] || return 3; printf "%s" "$INFO"; return 0; fi
+      if [[ -n "$REFUSE" ]]; then echo "(AuthorizationFailed) no write access" >&2; return 1; fi
+      echo "az $*" >&9
+    }
+    fdai_pg_enable_storage_growth rg srv 9>&1 && echo continued' _ "$SD/lib/az-common.sh" 2>&1 || true
+}
+_pg="$(_pg_growth '{"storage":{"autoGrow":"Disabled"},"tags":null}')"
+[[ "$_pg" == *"--storage-auto-grow Enabled"*continued* ]] || fail "an existing server must get disk growth: ${_pg}"
+[[ "$(_pg_growth '{"storage":{"autoGrow":"Enabled"}}')" == continued ]] || fail "a server that grows already must stay untouched"
+[[ "$(_pg_growth '{"storage":{"autoGrow":"Disabled"},"tags":{"fdai:storage-auto-grow":"off"}}')" == continued ]] || fail "the tag of the operator must win"
+_pg="$(_pg_growth '{"storage":{"autoGrow":"Disabled"}}' refuse)"
+[[ "$_pg" == *"WARNING: Automatic disk growth"*"no write access"*continued* ]] || fail "a refusal must not stop the installation: ${_pg}"
+[[ "$(_pg_growth '')" == *WARNING*continued* ]] || fail "an unreadable server must not stop the installation"
+grep -q 'fdai_pg_enable_storage_growth "$RG"' "$SD/update-console-azure.sh" || fail "an update must turn on disk growth"
+
 _hidden="$(grep -rnE 'parameter set.*\|\| true' "$SD" --include='*.sh' --exclude-dir=tests || true)"
 [[ -z "$_hidden" ]] || fail "a refused database setting must not be hidden: ${_hidden}"
 

@@ -171,18 +171,38 @@ endpoint (`/api/v1/mandatory-monitoring/health`), and PostgreSQL snapshot/baseli
     or firewall of another vendor, or over a gateway. A way counts as watched only when records of
     allowed traffic arrived within a day. If one way is not watched, `ex-04` is not compliant and
     `/readiness` shows `egress_paths_unwatched` and `egress_paths`.
-  - *Firewalls of other vendors* are read from `CommonSecurityLog` by the common CEF fields, without
-    settings per product. Allowed traffic is judged like that of Azure Firewall. A threat that was
-    let through is a High alert, and one that was stopped on its way out is Medium. A threat from the
-    internet that was stopped raises no alert. Products that write to another table, such as Palo Alto
-    Cloud NGFW, are covered by flow logs only.
+  - *Firewalls of other vendors* need no settings per product. FDAI reads `CommonSecurityLog` (CEF) and
+    the `fluentbit_CL` table of Palo Alto Cloud NGFW, and knows the words and severity scales that Palo
+    Alto Networks, Fortinet, Check Point, Cisco, SonicWall, Barracuda, and Forcepoint document. Other
+    products work when they use common words such as allow, permit, or deny. Allowed traffic is judged
+    like that of Azure Firewall. A threat that was let through is a High alert, and one that was stopped
+    on its way out is Medium. A threat from the internet that was stopped raises no alert.
+  - *Logs that cannot be judged* never count as watched. `/readiness` lists the product in
+    `egress_unread_logs` with a reason: `syslog` (not sent as CEF), `no_traffic` (no traffic records), or
+    `unknown_action` (an unknown word for allowed or blocked). Until then `ex-04` is not compliant.
+  - *Routes outside route tables.* For Virtual WAN, FDAI reads the hub connections, routing intent, and
+    hub route tables, so it sees the firewall of a secured hub. A network that is connected to a VPN,
+    ExpressRoute, or Route Server gateway and has no default route of its own is shown as leaving
+    directly or by a learned route, because reading learned routes needs more than reading rights.
   - *Addresses that Microsoft owns* are shared by all customers. A large transfer to them is reported
     unless a storage account of yours received about as much in that time. Small transfers to the
     storage of someone else cannot be told apart in flow logs.
   - *Apps* on App Service, Functions, Container Apps, or Container Instances have no flow logs, so they
     need the logs of a firewall.
-  - *Limits.* Routes that come from BGP or Virtual WAN are not in route tables, so such a network is
-    shown as leaving directly. Addresses that two networks share are not assigned to either.
+  - *Flow logs without Traffic Analytics* are read straight from their storage account, which saves the
+    price of the analysis. FDAI needs the role Storage Blob Data Reader on that account and a network
+    path to it. It reads only what Azure added since the last cycle and judges the addresses in memory.
+    The list of Microsoft addresses comes from Azure service tags. Without that list, or when an
+    account can't be read, `ex-04` is not compliant and the reason names the role or the network.
+    Traffic Analytics also marks known malicious addresses. FDAI doesn't need the mark for addresses
+    outside Microsoft, because each one that isn't allowed is reported. A malicious address inside the
+    ranges of Microsoft is reported only for a large transfer. This way of reading was tested with
+    invented records and not yet with a storage account in Azure.
+  - *Growing logs.* Once a day FDAI compares the billed volume of its workspaces with the week before.
+    If it more than doubles and grows by at least 1 GB a day, the Console shows an alert with the
+    tables that grew. FDAI never turns a log off by itself.
+  - *Limits.* Cisco ASA records of allowed traffic hold no volume, so large transfers are only found by
+    flow logs. Addresses that two networks share are not assigned to either.
   - *What FDAI stores.* Original records stay in Log Analytics. The FDAI database keeps the list of
     ways, the time of the last record for each, and the alerts.
 - **Real-time High alerting (`ex-05`):** Dedicated `security_critical` Action Group in
