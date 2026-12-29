@@ -583,10 +583,9 @@ mod tests {
     #[test]
     fn inline_widget_asset_forbids_colored_left_or_top_accent_borders() {
         let js = crate::assets::SUBSCRIPTION_SHIELD_INLINE_JS;
-        assert!(js.contains("fdai-choke-point-card"));
         assert!(js.contains("/api/v1/subscription-shield/choke-points"));
         assert!(js.contains("/api/v1/subscription-shield/threat-intel/dynamic-rules"));
-        assert!(js.contains("data-threat-intel-dynamic"));
+        assert!(js.contains("data-shield-extra"));
         assert!(!js.contains("border-left"));
         assert!(!js.contains("border-top-color"));
         assert!(!js.contains("철통방어"));

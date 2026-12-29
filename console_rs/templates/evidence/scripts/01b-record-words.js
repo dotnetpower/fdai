@@ -179,10 +179,10 @@
       return evTx(ko, en && !/[가-힣]/.test(en) ? en : evKeyWords(raw));
     }
 
-    /** Name of a resource out of its reference. A whole subscription has no name of its own. */
+    /** Name of a resource out of its reference. A whole subscription gets its own name when it is known. */
     function evRecordTarget(ref, label) {
       var s = String(ref || "").trim().replace(/^resource:/, "");
-      if (/^(?:scope-[0-9a-f]{8,}|(?:\/?subscriptions\/)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(s)) return evTx("연결된 Azure 구독", "Connected Azure subscription");
+      if (/^(?:scope-[0-9a-f]{8,}|(?:\/?subscriptions\/)?[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i.test(s)) return window.fdaiSubscriptionName?.(s) || evTx("연결된 Azure 구독", "Connected Azure subscription");
       var known = EV_METRIC_NAMES[s.toLowerCase()];
       if (known) return evTx(known[0], known[1]);
       if (s.indexOf("/") !== -1) return s.replace(/\/+$/, "").split("/").pop();

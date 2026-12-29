@@ -6,7 +6,8 @@ use crate::domains::operations::mandatory_fix_guide::{
     cause_guide, definition_href, describe, Fix, ALERT_INTAKE_HREF, CAUSE_GUIDES, SCOPE_HREF,
 };
 use crate::domains::operations::mandatory_readiness_api::{
-    console_summary, fetch_core_readiness, offline_response, CoreServiceTokens, CoreUnavailable,
+    add_open_alerts, console_summary, fetch_core_readiness, offline_response, CoreServiceTokens,
+    CoreUnavailable,
 };
 use crate::upstream::UpstreamClient;
 use fdai_domain_core::subscription_security_shield::mandatory_monitoring::{
@@ -151,6 +152,19 @@ async fn offline_answer_is_labelled_and_carries_no_live_numbers() -> Result<(), 
     let advisories = body["advisories"].as_array().ok_or("missing advisories")?;
     assert!(!advisories.is_empty() && advisories.iter().all(|a| a["auto_detectable"] == false));
     Ok(())
+}
+
+#[test]
+fn a_control_carries_its_unchecked_critical_alerts_only_when_they_were_read() {
+    let controls = json!({ "controls": [{ "control_id": "fdai.mon.al-14" }, { "control_id": "fdai.mon.al-01" }] });
+    let alerts = json!([{ "category": "fdai.mon.al-14" }, { "category": "fdai.mon.al-14" }, { "category": "other" }]);
+    let mut body = controls.clone();
+    add_open_alerts(&mut body, &json!({ "measurement_status": "measured", "alerts": alerts }));
+    assert_eq!(body["controls"][0]["open_critical_alerts"], 2);
+    assert_eq!(body["controls"][1]["open_critical_alerts"], 0);
+    let mut unread = controls.clone();
+    add_open_alerts(&mut unread, &json!({ "measurement_status": "not-measured", "alerts": [] }));
+    assert_eq!(unread, controls);
 }
 
 /// Every advisory code in the engine source, resolving `const` names.

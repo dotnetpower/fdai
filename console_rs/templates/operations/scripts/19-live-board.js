@@ -218,7 +218,7 @@
 
     function liveIncidentPlace(inc, tile) {
       const ref = String(inc.resource || "").replace(/^resource:/i, "");
-      if (ref && liveScopeKey(ref) === ref.toLowerCase().replace(/^\/?subscriptions\/|\/$/g, "")) return opsTx("Azure 구독 전체", "Whole Azure subscription");
+      if (ref && liveScopeKey(ref) === ref.toLowerCase().replace(/^\/?subscriptions\/|\/$/g, "")) return window.FdaiParts.where.wholeName(ref);
       const place = tile?.targetHuman ? liveSay(tile.targetHuman) : leafResourceName(ref);
       const name = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(place) ? `${place.slice(0, 8)}…` : place;
       return opsNameAndMore(name, Number(inc.affected_resource_count) || 1);

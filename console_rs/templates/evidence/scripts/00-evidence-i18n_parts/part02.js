@@ -458,13 +458,13 @@
     [/^규칙 평가에서 이 문제가 확인됐습니다\.(?: (.+))?$/, function (_m, rest) {
       return "Rule evaluation found this problem." + (rest ? " " + subTr(rest) : "");
     }],
-    [/^(\S+(?: 외 \d+개)?|연결된 Azure 구독(?: 외 \d+개)?|전체 정책 규칙|리소스 \d+개)에서 이 문제가 확인됐습니다\.(?: (.+))?$/, function (_m, target, rest) {
+    [/^([^.:]+?|\S+(?: 외 \d+개)?)에서 이 문제가 확인됐습니다\.(?: (.+))?$/, function (_m, target, rest) {
       return "This problem was found on " + targetEn(target) + "." + (rest ? " " + subTr(rest) : "");
     }],
     [/^규칙 평가에서 확인된 문제: (.+?)\.(?: ((?:직접|규칙) .+))?$/, function (_m, why, rest) {
       return "Problem found by rule evaluation: " + subTr(why) + "." + (rest ? " " + subTr(rest) : "");
     }],
-    [/^(\S+(?: 외 \d+개)?|연결된 Azure 구독(?: 외 \d+개)?|전체 정책 규칙|리소스 \d+개)에서 확인된 문제: (.+?)\.(?: ((?:직접|규칙) .+))?$/, function (_m, target, why, rest) {
+    [/^([^.:]+?|\S+(?: 외 \d+개)?)에서 확인된 문제: (.+?)\.(?: ((?:직접|규칙) .+))?$/, function (_m, target, why, rest) {
       return "Problem found on " + targetEn(target) + ": " + subTr(why) + "." + (rest ? " " + subTr(rest) : "");
     }],
     [/^필수 태그 (.+) 없음$/, function (_m, tag) { return "Required tag " + subTr(tag) + " is missing"; }],

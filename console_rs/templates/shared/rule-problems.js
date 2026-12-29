@@ -59,3 +59,21 @@
       [/defender|cspm/i, "az:defender", "ops", "sub", ["Microsoft Defender 보호 꺼짐", "Microsoft Defender protection is off"], ["위협을 자동으로 찾지 못합니다", "Threats are not found automatically"], ["필요한 서비스의 Defender 보호를 켜세요.", "Turn on Defender for the services that need it."], ["서비스마다 비용이 추가됩니다.", "Each service costs extra."]],
       [/diagnosticsetting/i, "az:diag", "log", "la", ["Logic App 로그 수집 안 됨", "Logic app logs are not collected"], ["실패 원인을 찾기 어렵습니다", "The cause of a failure is hard to find"], ["진단 설정에서 로그를 Log Analytics로 보내세요.", "Send the logs to Log Analytics in the diagnostic settings."], ["로그 저장 비용이 추가됩니다.", "Storing logs costs money."]],
     ];
+
+    // Mandatory monitoring: the states of a check, the most urgent first, and what each one means.
+    const WATCH = [["hit", ["이상 발견", "Problem found"]], ["set", ["설정 필요", "Needs setup"]], ["off", ["작동 안 함", "Not running"]], ["none", ["자료 부족", "Not enough data"]], ["ok", ["정상", "Running"]], ["", ["상태 모름", "Unknown"]]];
+    const WATCH_WHY = {
+      ok: ["정상적으로 지켜보고 있습니다.", "It is watching as it should."], hit: ["기준에 맞지 않는 상태가 발견됐습니다.", "Something was found that breaks the rule."],
+      set: ["필요한 설정이 비어 있습니다. 정상 작업도 알리거나 일부를 놓칠 수 있습니다.", "A needed setting is empty. It may report normal work or miss something."],
+      off: ["지금은 지켜보지 못합니다.", "It is not watching right now."], none: ["아직 자료가 부족해 판단하지 못합니다.", "There is not enough data to judge yet."], "": ["관제 서비스에 연결되지 않아 알 수 없습니다.", "Unknown, because the monitoring service did not answer."],
+    };
+    /** The state of one check. Without a judgment nobody knows that all is well, so it is never "ok". */
+    const watchStateOf = (check) => {
+      const run = check?.operational_state || "", found = check?.evaluation_status;
+      if (!check) return "";
+      // A control that watches events is compliant again soon, while its alert still waits for a person.
+      if (found === "violated" || check.open_critical_alerts > 0) return "hit";
+      if (run === "needs_policy_configuration") return "set";
+      if (/silence|disabled/.test(run)) return "off";
+      return /^active/.test(run) && found === "compliant" ? "ok" : "none";
+    };

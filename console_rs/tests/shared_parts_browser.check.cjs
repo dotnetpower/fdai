@@ -81,10 +81,10 @@ async function main() {
         return { loading: Boolean(panel.querySelector(".fp-loading")?.checkVisibility()), titles: [...panel.querySelectorAll(heads)].map((e) => e.innerText) };
       }, [ROWS, TITLES]);
       check("a skeleton shows while loading", first.loading);
-      check("known facts show at once", first.titles.join(">") === "요약>대상>판단 근거>지금 할 일>추적 정보", first.titles);
+      check("known facts show at once", first.titles.join(">") === "요약>대상>지금 할 일>판단 근거>추적 정보", first.titles);
       const problems = await drawerProblems(page, { needsNext: true });
       check("a complete panel", problems.length === 0, problems);
-      check("the reading order", (await titles(page)).join(">") === "요약>대상>내용>처리 과정>지금 할 일>추적 정보", await titles(page));
+      check("the reading order", (await titles(page)).join(">") === "요약>대상>지금 할 일>내용>처리 과정>추적 정보", await titles(page));
       check("references stay closed", await drawer(page).locator("details").evaluate((d) => !d.open));
       await page.keyboard.press("Escape");
       await page.waitForTimeout(150);

@@ -138,6 +138,81 @@
       return /^(\/subscriptions\/|scope-[0-9a-f]+\/).*\/providers\/[^/]+\/[^/]+\/[^/]+/i.test(id) ? `/overview/resources?item=${encodeURIComponent(id)}` : "";
     }
 
+    /* Where an item is. A record holds a subscription as its ID, or as the scope hash in front of a
+       stored resource ID. The reader gets the name; the ID stays in the references. */
+    const where = (() => {
+      const KEPT = "fdai-subscription-names";
+      const names = new Map(); // ID or scope hash -> { id, name }
+      let asked = null;
+      let ready = false;
+
+      const learn = (rows) => (Array.isArray(rows) ? rows : []).forEach((s) => [s?.id, s?.scope].forEach((key) => { if (key) names.set(String(key).toLowerCase(), s); }));
+      try { learn(JSON.parse(sessionStorage.getItem(KEPT) || "[]")); } catch (_e) { /* The names are read again below. */ }
+
+      function load() {
+        asked ||= fetchJson("/api/v1/overview/subscriptions").then((got) => {
+          if (got?.measurement_status !== "measured") throw new Error("not measured");
+          learn(got.subscriptions);
+          ready = true;
+          try { sessionStorage.setItem(KEPT, JSON.stringify(got.subscriptions)); } catch (_e) { /* Only costs one more read. */ }
+        }).catch(() => { asked = null; });
+        return asked;
+      }
+
+      function keyOf(ref) {
+        const s = String(ref ?? "").trim().toLowerCase();
+        const guid = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}";
+        const hit = s.match(new RegExp(`(?:^|/)subscriptions/(${guid})(?:/|$)`)) || s.match(/^(scope-[0-9a-f]{16})(?:\/|$)/) || s.match(new RegExp(`^(${guid})$`));
+        return hit ? hit[1] : "";
+      }
+
+      const nameOf = (ref) => clean(names.get(keyOf(ref))?.name);
+      const idOf = (ref) => { const key = keyOf(ref); return names.get(key)?.id || (/^scope-/.test(key) ? "" : key); };
+      const groupOf = (ref) => { const g = String(ref ?? "").match(/\/resource-?groups?\/([^/]+)/i); return g ? g[1] : ""; };
+
+      // Never empty for a reference that names a subscription, also when its name is not known.
+      function subscription(ref) {
+        if (!keyOf(ref)) return "";
+        const id = idOf(ref);
+        return nameOf(ref) || (id ? tx(`이름 확인 안 됨 (ID ${id.slice(0, 8)}…)`, `Name not known (ID ${id.slice(0, 8)}…)`) : tx("이름 확인 안 됨", "Name not known"));
+      }
+
+      // One entry per subscription of these references, the largest first. "" stands for unknown.
+      function spread(refs) {
+        const found = new Map();
+        refs.forEach((ref) => {
+          const key = nameOf(ref) || idOf(ref) || keyOf(ref);
+          const seen = found.get(key) || { ref: key ? ref : "", count: 0 };
+          seen.count += 1;
+          found.set(key, seen);
+        });
+        return Array.from(found.values()).sort((a, b) => Boolean(b.ref) - Boolean(a.ref) || b.count - a.count);
+      }
+
+      const isSubscription = (ref) => Boolean(keyOf(ref)) && !groupOf(ref) && !/\/providers\//i.test(ref);
+
+      // "rg-app · Payments production", for the second line of a list item.
+      const line = (ref) => [groupOf(ref), subscription(ref)].filter(Boolean).join(" · ");
+
+      // Name of a reference that is a whole subscription. Without a name the reader still learns what it is.
+      const wholeName = (ref) => nameOf(ref) || (idOf(ref) ? tx(`Azure 구독 ${idOf(ref).slice(0, 8)}…`, `Azure subscription ${idOf(ref).slice(0, 8)}…`) : tx("Azure 구독 (이름 확인 안 됨)", "Azure subscription (name not known)"));
+
+      // The subscription and the resource group as lines under the item called `name`, or null.
+      function grid(ref, name) {
+        if (!keyOf(ref) || isSubscription(ref)) return null;
+        const group = groupOf(ref);
+        const rows = [[tx("구독", "Subscription"), subscription(ref)], [tx("리소스 그룹", "Resource group"), group.toLowerCase() === clean(name).toLowerCase() ? "" : group]].filter(([, v]) => v);
+        return el("div", "ov-dr-stat-grid is-rows fp-place", ...rows.map(([k, v]) => {
+          const value = el("strong", "ov-dr-stat-val", v);
+          value.setAttribute("data-fact-value", "");
+          return el("div", "ov-dr-stat", el("span", "ov-dr-stat-label", k), value);
+        }));
+      }
+      return { load, keyOf, nameOf, idOf, groupOf, subscription, spread, isSubscription, line, wholeName, grid, isReady: () => ready };
+    })();
+    window.fdaiSubscriptionName = where.nameOf;
+    if (document.querySelector(".panel-view")) where.load();
+
     /* Resource name with its icon: resource({ name, type, icon }) */
     function resource({ name, type, icon }) {
       const src = safeHref(icon) || (typeof window.fdaiResolveAzureIcon === "function" ? safeHref(window.fdaiResolveAzureIcon(type || "", name || "")) : "");
@@ -250,11 +325,16 @@
     }
 
     /* Detail drawer. One reading order for every screen:
-         summary, target, content, steps, what to do, references (closed).
+         summary, target, what to do, content, steps so far, related screens, references (closed).
+       What to do comes before the content, so a long list never hides it.
        drawer.open({
          id, title, badge: { text, tone }, meta, summary,
-         targets: [{ name, type, icon, sub, href, ref }],   ref: the Azure resource ID, opens it on the resource screen
+         targets: [{ name, type, icon, sub, href, ref }],   ref: the Azure resource ID. It opens the resource screen
+                                                            and shows the subscription and the resource group by itself.
+         where: [ref, …]   the resource of every item, for a panel about many items: lists their subscriptions.
+                           Without it the refs of the list items are used; null leaves the section out.
          facts: [[label, value, why it is missing]] (the first six show, the rest open on request), sections: [{ title, count, link, facts, text, list, node }],
+                                                            A list item with a ref says its resource group, and its subscription when the list has several.
          flow: [{ title, text, time, current }],
          next: { text, steps: [], links: [{ label, href | onClick }] }, or null when nothing has to be done,
          foot: a node that stays at the bottom while the details scroll, such as the buttons of a decision,
@@ -443,28 +523,33 @@
         }));
       }
 
+      const usable = (links) => (links || []).filter((l) => clean(l.label) && (typeof l.onClick === "function" || safeHref(l.href)));
+
+      function linkRows(links) {
+        return el("div", "ov-dr-actions", ...links.map((l) => {
+          const act = typeof l.onClick === "function";
+          const node = el(act ? "button" : "a", "ov-dr-action", el("span", "ov-dr-action-label", clean(l.label)));
+          if (act) {
+            node.type = "button";
+            node.setAttribute("data-action-surface", "none");
+            node.addEventListener("click", (ev) => runBusy(node, () => l.onClick(ev)));
+          } else {
+            node.setAttribute("data-action-surface", "navigate");
+            setLink(node, safeHref(l.href));
+          }
+          return node;
+        }));
+      }
+
+      // The first link belongs to the step. The others lead to more about the item, at the end.
       function nextSection(next) {
-        const links = (next.links || []).filter((l) => clean(l.label) && (typeof l.onClick === "function" || safeHref(l.href)));
+        const links = usable(next.links).slice(0, 1);
         const steps = (next.steps || []).map(clean).filter(Boolean);
-        const say = text(next.text);
+        const say = clean(next.text) === steps[0] ? null : text(next.text);
         if (!say && !steps.length && !links.length) return null;
         const sec = section(tx("지금 할 일", "What to do now"), { block: "actions" }, say);
         if (steps.length) sec.append(el("ul", "ov-dr-steps", ...steps.map((s) => el("li", "", s))));
-        if (links.length) {
-          sec.append(el("div", "ov-dr-actions", ...links.map((l) => {
-            const act = typeof l.onClick === "function";
-            const node = el(act ? "button" : "a", "ov-dr-action", el("span", "ov-dr-action-label", clean(l.label)));
-            if (act) {
-              node.type = "button";
-              node.setAttribute("data-action-surface", "none");
-              node.addEventListener("click", (ev) => runBusy(node, () => l.onClick(ev)));
-            } else {
-              node.setAttribute("data-action-surface", "navigate");
-              setLink(node, safeHref(l.href));
-            }
-            return node;
-          })));
-        }
+        if (links.length) sec.append(linkRows(links));
         return sec;
       }
 
@@ -483,6 +568,53 @@
         return box;
       }
 
+      const SUB_ICON = "/azure-icons/subscriptions.svg";
+
+      // The subscription and the resource group are lines of their own for one target, and part of the
+      // second line when there are several.
+      function targetSection(targets, refs) {
+        const alone = targets.length === 1;
+        const rows = targets.map((t) => {
+          const sub = where.subscription(t.ref);
+          if (!sub) return t;
+          if (where.isSubscription(t.ref)) return { ...t, name: where.wholeName(t.ref), icon: SUB_ICON, type: "", sub: tx("Azure 구독 전체", "The whole Azure subscription") };
+          const group = where.groupOf(t.ref);
+          // A screen may have put the group in the second line already.
+          const rest = clean(t.sub).split(" · ").filter((part) => part && !(group && part.toLowerCase().includes(group.toLowerCase()))).join(" · ");
+          return { ...t, sub: alone ? rest : [rest, group, sub].filter(Boolean).join(" · ") };
+        });
+        const sec = section(tx("대상", "Affected"), { count: alone ? "" : tx(`${targets.length}개`, String(targets.length)) }, items(rows));
+        const only = alone ? targets[0].ref : "";
+        const grid = only ? where.grid(only, targets[0].name) : null;
+        if (grid) sec.append(grid);
+        if (only && where.idOf(only)) refs.push([tx("구독 ID", "Subscription ID"), where.idOf(only)]);
+        return sec;
+      }
+
+      function whereSection(all) {
+        const spread = where.spread(all);
+        if (!spread.some((s) => s.ref)) return null;
+        const known = spread.filter((s) => s.ref).length;
+        return section(tx("대상 구독", "Subscriptions"), { count: known > 1 ? tx(`${known}개`, String(known)) : "" }, items(spread.map((s) => ({
+          name: s.ref ? where.subscription(s.ref) : tx("구독 기록 없음", "No subscription recorded"),
+          icon: s.ref ? SUB_ICON : "",
+          badge: all.length > 1 ? { text: tx(`${s.count.toLocaleString()}건`, s.count.toLocaleString()), tone: "neutral" } : null,
+        }))));
+      }
+
+      // The resource group of every resource, and the subscription when the list has several.
+      function placedList(list) {
+        const several = where.spread(list.map((i) => i?.ref)).length > 1;
+        return items(list.map((i) => {
+          if (!i || !where.keyOf(i.ref)) return i;
+          // A stored ID says nothing to the reader. The subscription is then the item itself.
+          if (where.isSubscription(i.ref) && where.keyOf(clean(i.name))) return { ...i, name: where.wholeName(i.ref), icon: SUB_ICON };
+          const said = `${clean(i.name)} · ${clean(i.sub)}`.toLowerCase();
+          const more = [where.groupOf(i.ref), several ? where.subscription(i.ref) : ""].filter((s) => s && !said.includes(s.toLowerCase()));
+          return { ...i, sub: [clean(i.sub), ...more].filter(Boolean).join(" · ") };
+        }));
+      }
+
       // status: "" | "loading" | "failed"
       function draw(root, view, status, retry, err) {
         const refs = [];
@@ -490,12 +622,20 @@
         const summary = [].concat(view.summary || []).map((s) => text(s)).filter(Boolean);
         if (summary.length) blocks.push(section(tx("요약", "Summary"), { block: "summary" }, ...summary));
         const targets = (view.targets || []).filter((t) => t && clean(t.name)).map((t) => ({ ...t, href: t.href || resourceHref(t.ref) }));
-        if (targets.length) blocks.push(section(tx("대상", "Affected"), { count: targets.length > 1 ? tx(`${targets.length}개`, String(targets.length)) : "" }, items(targets)));
+        const placeRefs = [];
+        if (targets.length) blocks.push(targetSection(targets, placeRefs));
+        // Without one target, the resources in the lists say which subscriptions this is about.
+        const listed = targets.length ? [] : (view.sections || []).flatMap((s) => (s?.list || []).map((i) => i?.ref)).filter(Boolean);
+        // A list of subscriptions says it already.
+        const places = view.where !== null && !(listed.length && listed.every(where.isSubscription)) && whereSection(view.where || listed);
+        if (places) blocks.push(places);
+        const next = view.next === undefined ? null : nextSection(view.next || { text: tx("할 일은 없습니다.", "Nothing needs to be done.") });
+        if (next) blocks.push(next);
         const facts = factGrid(view.facts || [], view.title, refs);
         if (facts) blocks.push(section(tx("내용", "Details"), {}, facts));
         (view.sections || []).forEach((s) => {
           if (!s) return;
-          const kids = [text(s.text), s.facts ? factGrid(s.facts, view.title, refs) : null, (s.list || []).length ? items(s.list) : null, s.node || null].filter(Boolean);
+          const kids = [text(s.text), s.facts ? factGrid(s.facts, view.title, refs) : null, (s.list || []).length ? placedList(s.list) : null, s.node || null].filter(Boolean);
           if (kids.length) blocks.push(section(s.title, { count: s.count, link: s.link }, ...kids));
           else if (clean(s.empty)) blocks.push(section(s.title, { link: s.link }, text(s.empty, "ov-dr-text is-soft")));
         });
@@ -506,10 +646,10 @@
         }
         const steps = (view.flow || []).filter((s) => s && clean(s.title));
         if (steps.length) blocks.push(section(tx("처리 과정", "Steps so far"), {}, flowList(steps)));
-        const next = view.next === undefined ? null : nextSection(view.next || { text: tx("할 일은 없습니다.", "Nothing needs to be done.") });
-        if (next) blocks.push(next);
+        const more = usable(view.next?.links).slice(1);
+        if (more.length) blocks.push(section(tx("관련 화면", "Related screens"), { block: "links" }, linkRows(more)));
         if (!blocks.length) blocks.push(state("empty", { title: tx("기록된 상세 내용이 없습니다", "No details were recorded") }));
-        const tech = references(refs.concat(view.refs || []));
+        const tech = references(refs.concat(view.refs || [], placeRefs));
         const opened = root.querySelector("details.drawer-tech-details")?.open === true;
         const focusInside = root.contains(document.activeElement);
         // The decision of an item stays in sight while its details scroll.
@@ -572,7 +712,7 @@
         lastDrawerTrigger = memo;
         // The older drawer of a page writes the number of its incident here.
         const note = document.querySelector("#fdaiDrawerPanel .ov-drawer-boundary-note");
-        if (note) note.textContent = "실측 상세";
+        if (note) note.textContent = "상세 내용";
         const ask = document.getElementById("fdaiDrawerAskChat");
         if (ask) {
           if (clean(opts.ask)) ask.dataset.askPrompt = clean(opts.ask);
@@ -595,11 +735,15 @@
         };
 
         const current = () => mine === run && root.isConnected && isOpen();
+        // The names can come after the first drawing. The panel is drawn once more with them.
+        let last = [opts, ""];
+        const show = (...now) => { last = now; draw(root, ...now); };
+        if (!where.isReady()) where.load().then(() => { if (current() && where.isReady()) { const top = body?.scrollTop; draw(root, ...last); if (body) body.scrollTop = top; } });
         const fetchMore = async () => {
           if (abort) abort.abort();
           const ctl = new AbortController();
           abort = ctl;
-          draw(root, opts, "loading");
+          show(opts, "loading");
           resume();
           const shownAt = body ? body.scrollTop : 0;
           try {
@@ -608,16 +752,16 @@
             const view = merge(opts, more);
             drawHead(view);
             const moved = body && body.scrollTop !== shownAt;
-            draw(root, view, "");
+            show(view, "");
             if (!moved) resume();
           } catch (err) {
             if (!current() || abort !== ctl) return;
-            draw(root, opts, "failed", fetchMore, err);
+            show(opts, "failed", fetchMore, err);
           }
         };
         if (typeof opts.load === "function") fetchMore();
         else {
-          draw(root, opts, "");
+          show(opts, "");
           resume();
         }
         if (held && held.isConnected) held.focus({ preventScroll: true });
@@ -667,7 +811,7 @@
       return { open, isOpen, close: () => closeDrawer({ viaUi: true }), onLink, syncLink, bindRow };
     })();
 
-    return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, state, loading, failure, fetchJson, drawer };
+    return { tx, badge, severity, button, link, row, list, card, figure, figures, chips, resource, where, state, loading, failure, fetchJson, drawer };
   })();
   window.FdaiParts = FdaiParts;
   // </fdai-parts>

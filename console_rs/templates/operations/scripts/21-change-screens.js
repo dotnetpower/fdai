@@ -262,7 +262,7 @@
           opsTx(...CHG_TYPE_SAY[r.type]),
           r.promotion_mode === "enforce" ? "" : opsTx("FDAI는 이 변경을 대신 실행하지 않습니다. 담당자가 직접 바꿉니다.", "FDAI does not carry it out. The person in charge makes the change."),
         ],
-        targets: [{ name: chgScopeText(r.target_scope), icon: iconForResourceType(liveRefType(`${r.target_scope || ""}/`) || r.target_scope) }],
+        targets: [{ name: chgScopeText(r.target_scope), ref: r.target_scope, icon: iconForResourceType(liveRefType(`${r.target_scope || ""}/`) || r.target_scope) }],
         facts: [
           [opsTx("예정 시각", "Planned"), chgRange(r.startMs, r.endMs), opsTx("일정을 정하지 않았습니다", "No time was set")],
           [opsTx("위험도", "Risk"), CHG_RISK_TEXT[r.risk_tier] ? opsTx(...CHG_RISK_TEXT[r.risk_tier]) : ""],
@@ -400,7 +400,7 @@
             : opsTx(...w.kindView.say),
           w.kindView.blocks && (phase === "now" || phase === "next") ? (w.emergency_override_allowed ? opsTx("긴급 변경은 소유자가 없어도 승인자 두 명이 승인하면 진행됩니다.", "An emergency change also passes without an owner when two approvers approve it.") : opsTx("긴급 변경도 소유자 승인이 필요합니다.", "An emergency change needs an owner too.")) : "",
         ],
-        targets: [{ name: chgScopeText(w.scope_pattern) }],
+        targets: [{ name: chgScopeText(w.scope_pattern), ref: w.scope_pattern }],
         facts: [
           [opsTx("시작", "Starts"), w.startMs ? formatEventClockWithDate(w.startMs) : ""],
           [opsTx("끝", "Ends"), w.endMs ? formatEventClockWithDate(w.endMs) : ""],
@@ -437,7 +437,7 @@
           opsTx("Azure에서 바뀐 기록은 있지만 그 시각에 맞는 승인된 변경 요청이 없습니다.", "Azure recorded a change, but no approved change request covers that time."),
           opsTx("포털이나 명령으로 직접 바꿨을 수 있습니다. 잘못된 변경이라는 뜻은 아닙니다.", "Someone may have used the portal or a command. It does not have to be a wrong change."),
         ],
-        targets: [{ name: chgLeaf(u.resource_id), icon: iconForResourceType(liveRefType(`${u.resource_id || ""}/`) || u.resource_id) }],
+        targets: [{ name: chgLeaf(u.resource_id), ref: u.resource_id, icon: iconForResourceType(liveRefType(`${u.resource_id || ""}/`) || u.resource_id) }],
         facts: [
           [opsTx("찾은 시각", "Found at"), chgMs(u.detected_at_utc) ? formatEventClockWithDate(chgMs(u.detected_at_utc)) : ""],
           [opsTx("바꾼 계정", "Changed by"), unknown ? "" : u.actor_principal, opsTx("Azure 기록에 계정이 없었습니다", "The Azure record named no account")],

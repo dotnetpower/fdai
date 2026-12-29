@@ -1434,7 +1434,7 @@
   "button | 일시정지": "",
   "button | 전체 관측 항목": "",
   "button | 점 모양 안내": "",
-  "button | 정책 이탈 상세 열기": "",
+  "button | 정책 이탈 상세 열기": "moved: the rule violations card says the number, and its panel links to the safety controls",
   "choice | Azure 구독 필터: 스코프: 전체 실측": "",
   "column | 대상 · 식별자": "",
   "column | 분류 · 근거": "",

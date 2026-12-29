@@ -2858,62 +2858,7 @@
       align-items: flex-start;
     }
 
-    /* 6. Subscription Security Guard Inline Widget (.fdai-shield-card) - Control Plane v3 Hero Dock */
-    body[data-domain="governance"] .gov-top-shield-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 7px;
-      height: 30px;
-      padding: 0 11px;
-      max-width: 400px;
-      border-radius: var(--cs-radius-sm);
-      border: 1px solid var(--cs-edge);
-      background: var(--cs-bg);
-      color: var(--cs-text);
-      font-size: 12.5px;
-      font-weight: 550;
-      white-space: nowrap;
-      transition: background-color 0.14s ease, border-color 0.14s ease;
-    }
-    body[data-domain="governance"] .gov-top-shield-pill:hover,
-    body[data-domain="governance"] .gov-top-shield-pill.is-active {
-      background: var(--cs-hover-tint);
-      border-color: var(--cs-hairline);
-    }
-    body[data-domain="governance"] .gov-shield-kpi-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 10px;
-    }
-    body[data-domain="governance"] .gov-shield-kpi {
-      display: grid;
-      gap: 4px;
-      padding: 10px 12px;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-      min-width: 0;
-    }
-    body[data-domain="governance"] .gov-shield-kpi-lbl {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      font-weight: 550;
-    }
-    body[data-domain="governance"] .gov-shield-kpi-val {
-      font-size: 16px;
-      font-weight: 700;
-      letter-spacing: -0.02em;
-      color: var(--cs-text);
-      line-height: 1.25;
-    }
-    body[data-domain="governance"] .gov-shield-kpi-sub {
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      line-height: 1.35;
-    }
+    /* 6. Security check of the subscriptions, closed at the end of the change impact screen */
     body[data-domain="governance"] .gov-blast-shield-dock {
       margin: 14px 16px 0;
       padding: 10px 14px;
@@ -2930,139 +2875,19 @@
       cursor: pointer;
       font-size: 13px;
     }
-    body[data-domain="governance"] .gov-blast-shield-dock .fdai-shield-card {
-      margin-top: 4px !important;
-      border: 0 !important;
-      box-shadow: none !important;
-      padding: 8px 2px 2px !important;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-card {
-      margin-top: 14px;
-      padding: 14px 16px;
-      gap: 10px;
-      border: 1px solid var(--cs-edge);
-      border-radius: var(--cs-radius);
-      background: var(--cs-card);
-      box-shadow: var(--cs-card-lift);
-      color: var(--cs-text);
-      font-size: 13px;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-head {
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-      gap: 8px 12px;
-      align-items: center;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-title-wrap {
-      gap: 6px 10px;
-      align-items: center;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-title {
-      font-size: 13.5px;
-      font-weight: 650;
-      letter-spacing: -0.01em;
-      color: var(--cs-text);
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-head .cs-badge,
-    body[data-domain="governance"] .panel-view .fdai-choke-point-card .cs-badge,
-    body[data-domain="governance"] .panel-view .fdai-shield-sig .cs-badge {
-      border-color: transparent;
-      background: transparent;
-      padding: 0 2px;
-      font-size: 12px;
+    body[data-domain="governance"] .gov-blast-shield-dock .ops-fold > summary {
+      width: fit-content;
+      min-height: 32px;
+      padding: 6px 0;
+      color: var(--cs-text-soft);
+      font-size: var(--fp-text-body);
       font-weight: 600;
+      cursor: pointer;
     }
-    body[data-domain="governance"] .panel-view .fdai-shield-head .cs-btn {
-      height: 30px;
-      min-height: 30px;
-      padding: 0 10px;
-      font-size: 12.5px;
-      border-color: var(--cs-edge);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-      box-shadow: var(--cs-ctl-shadow);
-      white-space: nowrap;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-head .cs-btn:hover {
-      background: var(--cs-hover-tint);
-      border-color: var(--cs-hairline);
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-sub {
-      font-size: 12.5px;
-      line-height: 1.5;
+    body[data-domain="governance"] .gov-blast-shield-dock .ops-note {
+      margin: 0;
       color: var(--cs-text-soft);
-      max-width: 82ch;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-card > .fdai-choke-point-card[role="status"] {
-      border: 0;
-      border-top: 1px solid var(--cs-hairline-soft);
-      border-radius: 0;
-      background: transparent;
-      padding: 10px 2px 2px;
-      gap: 6px;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-grid {
-      grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
-      gap: 10px;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-grid .fdai-choke-point-card {
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius-sm);
-      background: var(--cs-bg);
-      padding: 10px 12px;
-      gap: 6px;
-      transition: background-color 0.14s ease, border-color 0.14s ease;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-grid .fdai-choke-point-card:hover {
-      background: var(--cs-hover-tint);
-      border-color: var(--cs-edge);
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-list {
-      gap: 0;
-      border-top: 1px solid var(--cs-hairline-soft);
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-list .fdai-choke-point-card {
-      border: 0;
-      border-bottom: 1px solid var(--cs-hairline-soft);
-      border-radius: 0;
-      background: transparent;
-      padding: 9px 4px;
-      gap: 4px;
-      transition: background-color 0.14s ease;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-list .fdai-choke-point-card:last-child {
-      border-bottom: 0;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-list .fdai-choke-point-card:hover {
-      background: var(--cs-hover-tint);
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-code {
-      font-family: var(--cs-font-mono);
-      font-size: 12px;
-      color: var(--cs-text-soft);
-      padding: 1px 6px;
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius-badge);
-      background: var(--cs-card);
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-catalog {
-      grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
-      gap: 8px;
-      padding-top: 10px;
-      border-top: 1px solid var(--cs-hairline-soft);
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-sig {
-      border: 1px solid var(--cs-hairline-soft);
-      border-radius: var(--cs-radius-sm);
-      background: transparent;
-      padding: 9px 11px;
-      gap: 5px;
-      font-size: 12px;
-      transition: background-color 0.14s ease, border-color 0.14s ease;
-    }
-    body[data-domain="governance"] .panel-view .fdai-shield-sig:hover {
-      background: var(--cs-hover-tint);
-      border-color: var(--cs-edge);
+      font-size: var(--fp-text-meta);
     }
 
     /* ── Automation Blueprints Panel (Governance > Workflow Builder Subtab) ── */

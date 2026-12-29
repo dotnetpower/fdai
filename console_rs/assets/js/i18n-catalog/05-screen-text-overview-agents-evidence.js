@@ -74,6 +74,7 @@ Object.assign(window.__FDAI_I18N_CATALOG__, {
     "Until live operations data is collected, values stay as not measured. They are not assumed to be 0.",
   "수집기 연동 확인": "Check collector connections",
   "실측 상세": "Measured details",
+  "상세 내용": "Details",
   "바로가기": "Shortcuts",
   "정상 가동": "Running",
   "중지": "Stopped",

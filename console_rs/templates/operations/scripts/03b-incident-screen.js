@@ -333,7 +333,7 @@
         badge: { text: act.stage, tone: "sec" },
         meta: cur.title,
         summary: opsTx(`${actor} 계정이 한 일입니다.`, `The account ${actor} did this.`),
-        targets: [{ name: act.place || opsTx("이름 없음", "Unnamed"), type: act.type, sub: act.group }],
+        targets: [{ name: act.place || opsTx("이름 없음", "Unnamed"), type: act.type, ref: act.resource, sub: act.group }],
         facts: [
           [opsTx("한 계정", "Account"), actor],
           [opsTx("확인한 때", "Found at"), opsWhen(cur.openedMs, cur.time)],
