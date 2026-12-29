@@ -433,8 +433,15 @@ async fn stored_request(db: &DbHandle, id: &str) -> Result<Stored, Refusal> {
     })
 }
 
-/// Refuses a change that runs into a freeze, or into another change of the same target.
-async fn calendar_is_free(db: &DbHandle, request: &ChangeRequestContract) -> Result<(), Refusal> {
+/// The freezes that a request runs into.
+struct FreezesHit {
+    /// All of them.
+    all: Vec<String>,
+    /// Without the ones that let an emergency pass with its usual approvals.
+    holding: Vec<String>,
+}
+
+async fn freezes_hit(db: &DbHandle, request: &ChangeRequestContract) -> Result<FreezesHit, Refusal> {
     let sql = "SELECT window_id, window_kind, scope_pattern, emergency_override_allowed, \
                  floor(extract(epoch FROM start_utc) * 1000)::bigint, floor(extract(epoch FROM end_utc) * 1000)::bigint \
                FROM change_window WHERE active AND end_utc > NOW() AND window_kind IN ('freeze', 'blackout')";
@@ -453,9 +460,15 @@ async fn calendar_is_free(db: &DbHandle, request: &ChangeRequestContract) -> Res
             ..ChangeWindowContract::default()
         })
         .collect();
-    if !find_blocking_freeze_windows(request, &windows).is_empty() {
-        return Err((409, "freeze_in_the_way"));
-    }
+    let planned = ChangeRequestContract { change_model: String::from("normal"), ..request.clone() };
+    Ok(FreezesHit {
+        all: find_blocking_freeze_windows(&planned, &windows),
+        holding: find_blocking_freeze_windows(request, &windows),
+    })
+}
+
+/// Refuses a change that runs into another change of the same target.
+async fn no_other_change(db: &DbHandle, request: &ChangeRequestContract) -> Result<(), Refusal> {
     let sql = "SELECT change_id, floor(extract(epoch FROM planned_start_utc) * 1000)::bigint, \
                  floor(extract(epoch FROM planned_end_utc) * 1000)::bigint, affected_resources::text \
                FROM change_request WHERE state IN ('approved', 'implementing', 'verifying') \
@@ -499,6 +512,14 @@ pub async fn take_step(
     {
         return Err((409, "state_moved_on"));
     }
+    // The freezes that an owner let this request through, from the stored approvals.
+    let mut let_through: Vec<String> = records
+        .iter()
+        .filter(|r| r["action"] == "approve")
+        .flat_map(|r| r["let_through"].as_array().into_iter().flatten())
+        .filter_map(|id| id.as_str().map(String::from))
+        .collect();
+    let mut let_through_now: Vec<String> = Vec::new();
     match step {
         Step::Approve => {
             if is_requester {
@@ -513,7 +534,15 @@ pub async fn take_step(
             if end_ms <= now_ms {
                 return Err((409, "period_is_over"));
             }
-            calendar_is_free(db, &request).await?;
+            let freezes = freezes_hit(db, &request).await?;
+            if actor.owner {
+                let_through_now.clone_from(&freezes.all);
+                let_through.extend(freezes.all);
+            }
+            if freezes.holding.iter().any(|id| !let_through.contains(id)) {
+                return Err((403, "freeze_needs_owner"));
+            }
+            no_other_change(db, &request).await?;
         }
         Step::Withdraw if !is_requester => return Err((403, "not_your_request")),
         Step::Start => {
@@ -523,13 +552,18 @@ pub async fn take_step(
             if end_ms <= now_ms {
                 return Err((409, "period_is_over"));
             }
-            calendar_is_free(db, &request).await?;
+            if freezes_hit(db, &request).await?.holding.iter().any(|id| !let_through.contains(id)) {
+                return Err((409, "freeze_in_the_way"));
+            }
+            no_other_change(db, &request).await?;
         }
         _ => {}
     }
     let seen = request.quorum_approved;
     let approved = seen.saturating_add(u8::from(step == Step::Approve));
-    let state = if step == Step::Approve && approved < request.quorum_required.max(1) {
+    // In a freeze the approval of one owner is enough for every type of change.
+    let needed = if let_through_now.is_empty() { request.quorum_required } else { 1 };
+    let state = if step == Step::Approve && approved < needed.max(1) {
         "pending_approval"
     } else {
         step.target_state()
@@ -537,14 +571,18 @@ pub async fn take_step(
     // The state and the count are the ones that were judged above. If they moved, nothing is saved.
     // fdai-ignore: fdai-ql/rust-sql-unquoted-value reason=the ID is a quoted literal, the states are fixed words and the rest are numbers
     let change = format!(
-        "UPDATE change_request SET state = '{state}', quorum_approved = {approved}, updated_at = NOW() \
+        "UPDATE change_request SET state = '{state}', quorum_approved = {approved}, quorum_required = {needed}, updated_at = NOW() \
          WHERE change_id = {} AND state = {} AND quorum_approved = {seen} RETURNING change_id",
         pg_quote_literal(id),
         pg_quote_literal(&request.state),
     );
-    let record = record_of(id, step.name(), actor, now_ms, json!({ "reason": reason, "state": state }));
+    let mut more = json!({ "reason": reason, "state": state });
+    if !let_through_now.is_empty() {
+        more["let_through"] = json!(let_through_now);
+    }
+    let record = record_of(id, step.name(), actor, now_ms, more);
     if save(db, &change, &record).await? {
-        return Ok(json!({ "id": id, "state": state, "approved": approved, "approvals_needed": request.quorum_required }));
+        return Ok(json!({ "id": id, "state": state, "approved": approved, "approvals_needed": needed }));
     }
     Err((409, "state_moved_on"))
 }
@@ -620,6 +658,7 @@ async fn with_records(db: &DbHandle, mut payload: Value, list: &str, id_field: &
             .map(|r| {
                 json!({
                     "action": r["action"], "at_ms": r["at_ms"], "reason": r["reason"],
+                    "let_through": r["let_through"],
                     "actor": r["actor_name"].as_str().or_else(|| r["actor_id"].as_str()),
                 })
             })
