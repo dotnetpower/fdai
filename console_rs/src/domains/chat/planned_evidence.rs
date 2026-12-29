@@ -175,16 +175,10 @@ fn reads_nothing(plan: &EvidencePlan) -> bool {
     plan.intent == "answer" && plan.lookups.is_empty() && !plan.live && plan.clarify.is_empty()
 }
 
-/// Whether old or unread records have to be read again from Azure, which takes a minute or more. A
-/// question about an opened item has its facts on the screen, so there only the main record counts.
-fn needs_a_look(planned: &PlannedEvidence, from_item: bool) -> bool {
-    match planned.plan.lookups.first() {
-        Some(main) if from_item => {
-            let main: Vec<LookupResult> = planned.results.iter().filter(|r| r.source == main.source).cloned().collect();
-            azure_investigation::is_stale(&main)
-        }
-        _ => azure_investigation::is_stale(&planned.results),
-    }
+/// Whether Azure has to be read because the stored records cannot answer, which takes a minute or more.
+/// The first lookup carries the answer. The others only add to it.
+fn needs_a_look(planned: &PlannedEvidence) -> bool {
+    planned.plan.lookups.first().is_some_and(|main| planned.results.iter().any(|record| azure_investigation::leaves_open(main, record)))
 }
 
 /// Plan the question and read its records. `None` when no plan could be made.
@@ -272,7 +266,7 @@ pub(super) async fn plan_and_read(
             _ => {}
         }
     }
-    if needs_a_look(&planned, req.screen_text.is_item()) {
+    if needs_a_look(&planned) {
         planned.plan.live = true;
     }
     planned.results.extend(req.screen_text.record(&planned.plan));
@@ -1072,19 +1066,19 @@ mod tests {
     }
 
     #[test]
-    fn an_opened_item_waits_for_azure_only_when_its_main_record_is_old() {
-        let record = |source: &str, observed_at: &str| LookupResult {
-            source: source.into(), total: Some(1), observed_at: observed_at.into(), ..LookupResult::default()
+    fn azure_is_read_only_when_the_main_record_leaves_the_question_open() {
+        let record = |source: &str, total: Option<i64>| LookupResult {
+            source: source.into(), total, observed_at: "2026-01-01T00:00:00Z".into(), ..LookupResult::default()
         };
         let lookup = |source: &str| EvidenceLookup { source: source.into(), ..EvidenceLookup::default() };
         let mut planned = PlannedEvidence::unread();
         assert!(reads_nothing(&EvidencePlan { intent: "answer".into(), ..EvidencePlan::default() }));
-        planned.plan.lookups = vec![lookup("alert"), lookup("change")];
+        planned.plan.lookups = vec![lookup("resource"), lookup("log")];
         assert!(!reads_nothing(&planned.plan));
-        planned.results = vec![record("alert", ""), record("change", "2026-01-01T00:00:00Z")];
-        assert!(!needs_a_look(&planned, true) && needs_a_look(&planned, false));
+        planned.results = vec![record("resource", Some(1)), record("log", None)];
+        assert!(!needs_a_look(&planned), "an old record answers, and the log only adds to it");
         planned.plan.lookups.reverse();
-        assert!(needs_a_look(&planned, true));
+        assert!(needs_a_look(&planned));
     }
 
     #[test]

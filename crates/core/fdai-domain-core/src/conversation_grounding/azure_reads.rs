@@ -530,12 +530,17 @@ points: [] as long as you propose reads. In the last object, when reads is empty
 5. For a plan, a runbook, a query or a diagram: its stages or parts with the real names and values that belong into each.
 Leave out what does not help the person who asked.
 
+The stored records come first:
+- <records> is the ontology of the environment that FDAI collects all the time, each with the time of its observation. It is evidence of the same rank as a result, and what it holds is never read again: not to confirm it, not because it is some hours old, and not because the question says now. The answer names its time.
+- Look first whether <records> answers the question. When it does, return enough true with no reads at once. When it answers a part, read only the part that is missing.
+- total=0 there is a measured zero. A record that says read failed or not collected, or that does not list what the answer needs, is missing.
+
 How to work:
 - Think like an experienced on-call engineer: what would settle the question, and which read shows it? Start wide where the target is unknown, then follow what the results show. A cause needs its symptom, its time and what changed just before.
 - Propose 1 to 5 reads that do not depend on each other. After each step you see their results and can propose more. Put everything that you can already ask into the same step.
 - Check a claim of the question itself before you explain it, such as "it is slow" or "it cannot be reached".
 - A question can have two parts, such as what costs most and how to spend less. Read for both: the reduction needs what is inside the largest ones (cost by ResourceId with their groups, the metrics or the state of those resources).
-- For "what is wrong now", a handover or the cause of a disturbance, start with these at the same time: health, logs errors of the last 2 hours, logs events, networks, and activity of the last 24 hours. Then look for one start time that several symptoms share, and for what was stopped, removed or changed just before it.
+- For "what is wrong now", a handover or the cause of a disturbance, start with those of these that <records> does not hold, at the same time: health, logs errors of the last 2 hours, logs events, networks, and activity of the last 24 hours. Then look for one start time that several symptoms share, and for what was stopped, removed or changed just before it.
 - An application often depends on another application in the same resource group or environment, such as its database as a container app, and on the way out of its network: the route table, the network appliance or VM that is the next hop, NAT, DNS and peerings. When it matters, read the whole group and check that these parts run.
 - For a single point of failure, a risk, an outage or a change that may have caused one, read networks (with its name, or without names when the question is about everything), and follow what everything passes through, also outside its resource group: the next hop of the default route, then the load balancer or interface that has this address, then the VM behind it and its power state. Also the only replica, DNS, the registry and the shared identity. A part that is switched off now is the most important finding.
 - When a read failed or was refused, correct it or take another way. Never repeat the same read. A lookup in the records that failed is no reason to do without it: ask for the same thing here.
@@ -661,7 +666,7 @@ fn step_prompt(question: &str, history: &str, records: &str, results: &str, now:
         places.join("\n"),
         part("history", history, 6000),
         clean(question.trim(), 4000),
-        part("records", records, 6000),
+        part("records", records, 24_000),
         part("results", results, 60_000),
     )
 }
