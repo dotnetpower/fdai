@@ -496,7 +496,7 @@ where
     cmd.env("FDAI_SKIP_PLAN_CHECK", "1");
     // The script checks the image signatures with this program. It is often not on PATH.
     if std::env::var_os("FDAI_ENROLLMENT_HELPER").is_none() {
-        if let Ok(helper) = std::env::current_exe() {
+        if let Ok(helper) = crate::hub_update_exec::hub_program() {
             cmd.env("FDAI_ENROLLMENT_HELPER", helper);
         }
     }
@@ -508,7 +508,7 @@ where
                 Some("enrollment_requires_live".into()),
             );
         }
-        let Ok(helper) = std::env::current_exe() else {
+        let Ok(helper) = crate::hub_update_exec::hub_program() else {
             return (
                 1,
                 "Customer enrollment helper unavailable.".into(),

@@ -86,6 +86,7 @@ describe("a run that did not finish", () => {
     ["curl: (6) Could not resolve host: hub.msfdai.com", "hub.msfdai.com", false],
     ["HTTPSConnectionPool(host='management.azure.com', port=443): Max retries exceeded", "management.azure.com", false],
     ["revision x: Failed to pull image: dial tcp: lookup demo.azurecr.io: no such host", "demo.azurecr.io", true],
+    ["ERROR: Azure Container Apps could not pull the image, most likely because it failed to connect to login.microsoftonline.com through the firewall 10.0.0.4. Allow TCP 443 to this address from the FDAI network.", "login.microsoftonline.com", true],
     ["Failed to resolve 'login.microsoftonline.com'", "login.microsoftonline.com", false],
   ])("finds the address in %s", (message, host, fromAzure) => {
     expect(blockedAddresses(job({ phase: "failed", logs: lines(message, message) }))).toMatchObject([{ host, fromAzure }]);

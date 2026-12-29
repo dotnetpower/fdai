@@ -67,6 +67,11 @@ fn applications_follow_the_rollout_and_the_way_back() {
     finish_progress(&mut verified, false, "2026-01-02T03:05:00Z");
     assert_eq!(states(&verified), [("core-control-plane", "restored"), ("operator-service", "restored")]);
     assert_eq!(verified.stage_log[0].state, "failed");
+    // One app that did not come back must not hide that the others did.
+    let mut mixed = j.clone();
+    feed(&mut mixed, &["ERROR: ROLLBACK verification failed for: operator-service(app-ops) (manual intervention required)."]);
+    finish_progress(&mut mixed, false, "2026-01-02T03:05:00Z");
+    assert_eq!(states(&mixed), [("core-control-plane", "restored"), ("operator-service", "restore_failed")]);
     // Without the confirmation of the script nobody may read that the earlier version is back.
     finish_progress(&mut j, false, "2026-01-02T03:05:00Z");
     assert_eq!(states(&j), [("core-control-plane", "restore_failed"), ("operator-service", "restore_failed")]);
@@ -119,4 +124,12 @@ fn a_database_that_stays_as_it_is_is_not_called_changed() {
     feed(&mut j, &["FDAI_STAGE_START=database", "[update-console-azure] Skipping DB migrations (--skip-migrations).", "FDAI_STAGE_DONE=database", "FDAI_STAGE_START=rollout"]);
     let stages: Vec<_> = j.stage_log.iter().map(|s| (s.id.as_str(), s.state.as_str())).collect();
     assert_eq!(stages, [("database", "skipped"), ("rollout", "running")]);
+}
+
+#[test]
+fn a_way_back_that_did_not_work_is_not_called_restored() {
+    assert_eq!(update_failure_code(1, true), "update_rolled_back");
+    assert_eq!(update_failure_code(4, true), "update_rollback_failed");
+    assert_eq!(update_failure_code(1, false), "update_failed");
+    assert_eq!(update_failure_code(3, false), "update_guard_blocked");
 }

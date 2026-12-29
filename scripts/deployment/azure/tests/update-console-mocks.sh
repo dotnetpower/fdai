@@ -240,6 +240,13 @@ case "$*" in
     for ((i=0; i<${#args[@]}; i++)); do
       if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
     done
+    if [[ -e "$STATE_DIR/refused_${app}" ]]; then
+      if [[ -n "${MOCK_REFUSE_ERROR:-}" && ! -s "$STATE_DIR/refused_${app}" ]]; then
+        echo x > "$STATE_DIR/refused_${app}"; echo '{"provisioningState":"InProgress"}'; exit 0
+      fi
+      jq -c --arg n "$app" '.[] | select(.name == $n) | .properties | .provisioningState = "Failed" | .template.containers[0].image = "custacr123.azurecr.io/refused:9" | .latestRevisionName = "rev-001" | .runningStatus = "Running"' "$MOCK_ACA_LIST"
+      exit 0
+    fi
     img="$(cat "$STATE_DIR/img_${app}" 2>/dev/null || echo "")"
     show_count_file="$STATE_DIR/show_count_${app}"
     show_count=$(( $(cat "$show_count_file" 2>/dev/null || echo 0) + 1 ))
@@ -268,6 +275,12 @@ case "$*" in
   "network vnet peering list "*) if [[ "$*" == *vnet-hub* ]]; then cat "$STATE_DIR/hub-peerings.json" 2>/dev/null || echo '[]'; else cat "$STATE_DIR/peerings.json"; fi ;;
   "network private-endpoint list "*) echo "${MOCK_PRIVATE_ENDPOINTS:-[]}" ;;
   "lock list "*) echo "${MOCK_LOCKS:-[]}" ;;
+  "containerapp revision show "*" --revision rev-001 --query properties"*)
+    # What runs: the list of the mock has the images from before the run.
+    app="$(sed 's/.* -n \([^ ]*\).*/\1/' <<<"$*")"
+    jq -c --arg n "$app" '.[] | select(.name == $n) | .properties.template.containers | map(.image |= sub("REFUSED-.*$"; "1.2.0"))
+      | if $ARGS.named.only == "1" then . else {active: true, runningState: "Running", provisioningState: "Provisioned", template: {containers: .}} end' \
+      --arg only "$([[ "$*" != *".containers "* ]] || echo 1)" "$MOCK_ACA_LIST" ;;
   "containerapp revision show "*)
     if [[ "${MOCK_ACA_REV_FAILED:-0}" == "1" ]]; then
       jq -cn '{
@@ -290,6 +303,13 @@ case "$*" in
       if [[ "${args[$i]}" == "-n" ]]; then app="${args[$((i+1))]}"; fi
       if [[ "${args[$i]}" == "--image" ]]; then img="${args[$((i+1))]}"; fi
     done
+    # Azure refuses the new image: at once with an error, or later without one. Both leave the app as it is.
+    if [[ "${MOCK_REFUSE_APP:-}" == "$app" ]]; then
+      touch "$STATE_DIR/refused_${app}"
+      [[ -n "${MOCK_REFUSE_ERROR:-}" ]] || exit 0
+      printf '| Running ..\r                \r\033[KERROR: %s\n' "${MOCK_REFUSE_ERROR}" >&2
+      exit 1
+    fi
     if [[ "${MOCK_FAIL_APP:-}" == "$app" && "$img" != *"${DG_OLD:-}"* ]]; then
       exit 1
     fi
@@ -447,7 +467,7 @@ case "$*" in
     cat > "$STATE_DIR/last_job.json"
     if [[ -n "${MOCK_JOB_PUT_ERROR:-}" ]]; then
       echo x >> "$STATE_DIR/job_puts"
-      if [[ "$(wc -l < "$STATE_DIR/job_puts")" -lt 3 ]]; then echo "ERROR: ${MOCK_JOB_PUT_ERROR}" >&2; exit 1; fi
+      if [[ "$(wc -l < "$STATE_DIR/job_puts")" -lt "${MOCK_JOB_PUT_OK_AT:-3}" ]]; then echo "ERROR: ${MOCK_JOB_PUT_ERROR}" >&2; exit 1; fi
     fi
     touch "$STATE_DIR/job_exists"
     [[ "$*" == *"--body @/dev/stdin"* ]] || echo "BODY_FILE_USED" >> "$MOCK_LOG"
