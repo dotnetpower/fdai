@@ -9,7 +9,8 @@ use crate::hub_azure_update_progress::{
     classify_component_from_app, extract_image_tag, plan_row,
     apply_rollout_line, apply_stage_line, finish_progress, is_changing_database, update_failure_code, AzureUpdateRollout, AzureUpdateStage,
 };
-use crate::hub_azure_update_report::{collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
+pub use crate::hub_azure_update_lock::{acquire_update_lock, finish_update_lock, renew_update_lock, UPDATE_LOCK_TTL_SECS};
+use crate::hub_azure_update_report::{collect_database, collect_manual_change, is_machine_line, last_run, AzureManualChange, UpdateRunLog};
 use crate::hub_bootstrap_exec::{is_live_bootstrap_execute_enabled, redact_log_secrets};
 use crate::hub_bootstrap_validation::{
     validate_azure_resource_group, validate_azure_subscription_id, validate_release_channel,
@@ -56,10 +57,13 @@ pub fn official_release_public_key(hub_url: &str) -> Option<&'static str> {
 const MAX_UPDATE_REQ_BYTES: usize = 16 * 1024;
 const MAX_UPDATE_LOG_LINES: usize = 400;
 const MAX_CATALOG_LOOKUP_BYTES: usize = 4 * 1024 * 1024;
-/// A migration of a large database and three rollouts, each with its own wait, need more than half an hour.
-const UPDATE_TIMEOUT_SECS: u64 = 3_600;
-/// Persisted run locks outlive the process; they expire after the update timeout plus slack.
-const UPDATE_LOCK_TTL_SECS: u64 = UPDATE_TIMEOUT_SECS + 600;
+/// The change of a large database may take the four hours of `FDAI_DB_JOB_SECS`; the rest of the update needs its
+/// own time after that. Every step of the script has a shorter limit of its own.
+const UPDATE_TIMEOUT_SECS: u64 = 19_800;
+/// A running update renews its lock this often.
+const UPDATE_LOCK_RENEW_SECS: u64 = 600;
+/// Disk sizes that Azure offers for PostgreSQL, in GiB; the same list as `FDAI_DB_DISK_SIZES` of the script.
+const DATABASE_DISK_SIZES_GB: [u32; 11] = [32, 64, 128, 256, 512, 1024, 2048, 4096, 8192, 16384, 32767];
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct AzureWorkloadSnapshot {
@@ -177,6 +181,15 @@ pub struct AzureDirectUpdateJob {
     /// Differences from the end of the last run, each with what this update does about it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub manual_changes: Vec<AzureManualChange>,
+    /// The check includes a trial of the database change.
+    #[serde(default)]
+    pub check_database: bool,
+    /// What the script found in the database: `FDAI_DATABASE_JSON` of `lib/database-guard.sh`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database: Option<Value>,
+    /// Finished and planned files of the database change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub database_progress: Option<[u32; 2]>,
     /// Complete output on the Hub computer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub log_file: Option<String>,
@@ -226,6 +239,15 @@ pub struct AzureDirectUpdateRequest {
     pub override_lifecycle_agent: bool,
     #[serde(default)]
     pub accept_network_changes: bool,
+    /// A check that also tries the database change in the database and rolls it back.
+    #[serde(default)]
+    pub check_database: bool,
+    /// The person agreed that the new version removes stored data.
+    #[serde(default)]
+    pub accept_database_changes: bool,
+    /// New disk size of the managed database in GiB. It can never become smaller again.
+    #[serde(default)]
+    pub grow_database_disk: Option<u32>,
     /// `Some(false)` sends neither the installation report nor the status code. `None` keeps the choice
     /// that the resource group remembers.
     #[serde(default)]
@@ -646,6 +668,13 @@ pub fn build_update_console_argv(
         });
     }
 
+    if req.check_database && (!req.dry_run || req.skip_migrations) {
+        return Err(HubError::unprocessable("database_check_needs_a_check"));
+    }
+    if req.grow_database_disk.is_some_and(|gb| !DATABASE_DISK_SIZES_GB.contains(&gb)) {
+        return Err(HubError::unprocessable("invalid_database_disk_size"));
+    }
+
     let mut argv = vec![
         String::from("--resource-group"),
         rg,
@@ -691,11 +720,20 @@ pub fn build_update_console_argv(
     if req.accept_network_changes {
         argv.push(String::from("--accept-network-changes"));
     }
+    if req.accept_database_changes {
+        argv.push(String::from("--accept-database-changes"));
+    }
+    if let Some(gb) = req.grow_database_disk {
+        argv.extend([String::from("--grow-database-disk"), gb.to_string()]);
+    }
     if let Some(report) = req.installation_report {
         argv.extend([String::from("--installation-report"), String::from(if report { "on" } else { "off" })]);
     }
     if req.dry_run {
         argv.push(String::from("--dry-run"));
+    }
+    if req.check_database {
+        argv.push(String::from("--check-database"));
     }
 
     Ok((argv, selected_components, runtime, channel))
@@ -712,6 +750,7 @@ pub fn apply_update_output_line(job: &mut AzureDirectUpdateJob, stream: &str, ra
     if is_machine_line(trimmed) {
         apply_stage_line(job, trimmed, &now);
         collect_manual_change(&mut job.manual_changes, trimmed);
+        collect_database(job, trimmed);
         if trimmed.starts_with("FDAI_STAGE_START=") {
             job.first_error = None;
         }
@@ -1009,53 +1048,6 @@ pub fn upsert_azure_direct_installation(
         return Err(HubError::unprocessable("resource_group_required"));
     }
     upsert_azure_direct_installations(hub, vec![record], audit_action)
-}
-
-/// Acquires the persisted `sub/rg` run lock (expired locks are reclaimed) and records the
-/// `azure_direct_update_started` audit event in the same atomic write.
-pub fn acquire_update_lock(
-    hub: &LifecycleHubState,
-    lock: AzureUpdateLockRecord,
-    detail: Value,
-) -> Result<String, HubError> {
-    let key = direct_installation_key(&lock.subscription_id, &lock.resource_group);
-    let now = now_unix_secs();
-    hub.mutate_and_persist(|draft| {
-        draft.azure_update_locks.retain(|_, l| l.expires_at_unix > now);
-        if let Some(existing) = draft.azure_update_locks.get(&key) {
-            if existing.job_id != lock.job_id {
-                return Err(HubError::conflict("update_already_running"));
-            }
-        }
-        let job_id = lock.job_id.clone();
-        draft.azure_update_locks.insert(key.clone(), lock);
-        LifecycleHubState::append_audit_detail(draft, "azure_direct_update_started", &key, &job_id, detail);
-        Ok(())
-    })?;
-    Ok(key)
-}
-
-/// Releases the run lock, optionally upserts the resulting installation record, and appends the
-/// terminal audit event, all in one atomic write.
-pub fn finish_update_lock(
-    hub: &LifecycleHubState,
-    lock_key: &str,
-    job_id: &str,
-    action: &str,
-    record: Option<AzureDirectInstallationRecord>,
-    detail: Value,
-) -> Result<(), HubError> {
-    hub.mutate_and_persist(|draft| {
-        if draft.azure_update_locks.get(lock_key).is_some_and(|l| l.job_id == job_id) {
-            draft.azure_update_locks.remove(lock_key);
-        }
-        let key = match record {
-            Some(rec) => upsert_direct_record_in(draft, rec, None),
-            None => lock_key.to_string(),
-        };
-        LifecycleHubState::append_audit_detail(draft, action, &key, job_id, detail);
-        Ok(())
-    })
 }
 
 /// Called automatically when `/setup` completes a live FDAI Console deployment.
@@ -1463,6 +1455,10 @@ async fn start_azure_update_inner(
     // regardless of the client-supplied `dry_run` boolean.
     if force_dry_run {
         parsed_req.dry_run = true;
+        // The trial in the database copies an image and starts a job, which this route never does.
+        if parsed_req.check_database {
+            return err_resp(&HubError::new(403, "database_check_not_allowed_here"));
+        }
     }
     if needs_dry_run_subscription(&parsed_req) {
         let signed_in = run_az_stdout(&["account", "show", "--query", "id", "-o", "tsv"], 15).await;
@@ -1481,7 +1477,7 @@ async fn start_azure_update_inner(
         };
     let cli_command = format!("fdai-hub update-console {}", argv.join(" "));
 
-    if !parsed_req.dry_run && !is_live_bootstrap_execute_enabled() {
+    if (!parsed_req.dry_run || parsed_req.check_database) && !is_live_bootstrap_execute_enabled() {
         return json_resp(
             StatusCode::FORBIDDEN,
             &json!({
@@ -1537,6 +1533,9 @@ async fn start_azure_update_inner(
         stage_log: Vec::new(),
         rollouts: Vec::new(),
         manual_changes: Vec::new(),
+        check_database: parsed_req.check_database,
+        database: None,
+        database_progress: None,
         log_file: None,
         started_at,
         finished_at: None,
@@ -1600,6 +1599,9 @@ async fn start_azure_update_inner(
         "allow_rollback": parsed_req.allow_rollback,
         "skip_migrations": parsed_req.skip_migrations,
         "accept_network_changes": parsed_req.accept_network_changes,
+        "check_database": parsed_req.check_database,
+        "accept_database_changes": parsed_req.accept_database_changes,
+        "grow_database_disk": parsed_req.grow_database_disk,
         "installation_report": parsed_req.installation_report,
     });
     let lock_key = match acquire_update_lock(&st, lock, lock_detail) {
@@ -1713,9 +1715,17 @@ async fn start_azure_update_inner(
         let mut timed_out = false;
         let deadline = tokio::time::sleep(std::time::Duration::from_secs(UPDATE_TIMEOUT_SECS));
         tokio::pin!(deadline);
+        let mut renew = tokio::time::interval(std::time::Duration::from_secs(UPDATE_LOCK_RENEW_SECS));
+        renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        renew.tick().await;
 
         loop {
             tokio::select! {
+                _ = renew.tick() => {
+                    if let Err(e) = renew_update_lock(&st_bg, &lock_key_bg, &job_id_bg) {
+                        fdai_http_runtime::log_structured_hub_event("hub", "error", "azure_update_state_persist_failed", &job_id_bg, &e.code);
+                    }
+                }
                 maybe_line = rx_line.recv() => {
                     match maybe_line {
                         Some((stream, line)) => {

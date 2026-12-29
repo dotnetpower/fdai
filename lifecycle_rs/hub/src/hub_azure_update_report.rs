@@ -27,6 +27,9 @@ const MAX_RUNS: usize = 40;
 const MAX_LOG_BYTES: u64 = 24 * 1024 * 1024;
 const MAX_MANUAL_CHANGES: usize = 200;
 const MANUAL_CHANGE_PREFIX: &str = "FDAI_MANUAL_CHANGE_JSON=";
+const DATABASE_PREFIX: &str = "FDAI_DATABASE_JSON=";
+const DATABASE_PROGRESS_PREFIX: &str = "FDAI_DB_PROGRESS=";
+const MAX_DATABASE_REPORT_BYTES: usize = 64 * 1024;
 
 /// One difference between the installation now and the end of its last installation or update.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
@@ -48,7 +51,30 @@ pub struct AzureManualChange {
 #[must_use]
 pub fn is_machine_line(line: &str) -> bool {
     let line = line.trim();
-    line.starts_with("FDAI_STAGE_") || line.starts_with("FDAI_RUN_FACT_JSON=") || line.starts_with(MANUAL_CHANGE_PREFIX)
+    ["FDAI_STAGE_", "FDAI_RUN_FACT_JSON=", MANUAL_CHANGE_PREFIX, DATABASE_PREFIX, DATABASE_PROGRESS_PREFIX]
+        .iter()
+        .any(|prefix| line.starts_with(prefix))
+}
+
+/// Keeps what the script says about the database: the newest result, and how far the change came.
+pub fn collect_database(job: &mut AzureDirectUpdateJob, line: &str) {
+    let line = line.trim();
+    if let Some(raw) = line.strip_prefix(DATABASE_PREFIX) {
+        if raw.len() > MAX_DATABASE_REPORT_BYTES {
+            return;
+        }
+        if let Ok(value @ Value::Object(_)) = serde_json::from_str::<Value>(raw) {
+            job.database = Some(value);
+        }
+    } else if let Some((done, total)) = line
+        .strip_prefix(DATABASE_PROGRESS_PREFIX)
+        .and_then(|rest| rest.split_whitespace().next())
+        .and_then(|count| count.split_once('/'))
+    {
+        if let (Ok(done), Ok(total)) = (done.parse::<u32>(), total.parse::<u32>()) {
+            job.database_progress = (total > 0 && done <= total).then_some([done, total]);
+        }
+    }
 }
 
 /// Adds the change that `line` reports to `changes`.

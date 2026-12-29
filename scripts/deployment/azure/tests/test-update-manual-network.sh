@@ -64,7 +64,7 @@ installed; MOCK_ACA_REV_FAILED=1 MOCK_ACA_ASYNC_LAG_CALLS=99 run 4 --yes --no-ve
 grep -q '^FDAI_RUN_FACT_JSON=.*"group":"apps"' "$OUT" || fail "the final state is missing after a failure"
 ! grep -q "^AZ: tag update .*fdai:baseline=v1;" "$MOCK_LOG" || fail "a failed run must not replace the record"
 
-echo "[test] 9. A preview tells how to back up a database in a container, without its password, and names the versions"
+echo "[test] 9. A preview says nothing about a manual backup, because the update makes one, and names the versions"
 write_aca_list "custacr123.azurecr.io/fdai-core-control-plane:1.2.0" "custacr123.azurecr.io/fdai-operator-service:1.2.0" "custacr123.azurecr.io/fdai-console-v1:1.2.0"
 run 0 --dry-run
 hasnt "no automatic backup"
@@ -72,7 +72,7 @@ jq '. + [{name: "ca-pg", location: "koreacentral", properties: {environmentId: "
   env: [{name: "POSTGRES_USER", value: "fdaiadmin"}, {name: "POSTGRES_PASSWORD", secretRef: "pg-password"}, {name: "POSTGRES_DB", value: "fdai"}]}]}}}]' \
   "$MOCK_ACA_LIST" > "$TMPDIR_TEST/aca.new" && mv "$TMPDIR_TEST/aca.new" "$MOCK_ACA_LIST"
 run 0 --dry-run
-has "WARNING: the database 'ca-pg' has no automatic backup. Make one before the update: az containerapp exec -g rg-fdai-mock -n ca-pg --command \"pg_dump -U fdaiadmin -d fdai"
+hasnt "no automatic backup"
 hasnt "pg-password"
 has "    version  : 1.2.0 -> "
 

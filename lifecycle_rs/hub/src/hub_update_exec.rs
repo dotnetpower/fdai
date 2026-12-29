@@ -31,6 +31,14 @@ pub const EMBEDDED_PRIVATE_ENDPOINT_LIB: &str =
 pub const EMBEDDED_AI_MODEL_LIB: &str =
     include_str!("../../../scripts/deployment/azure/lib/ai-model.sh");
 
+/// Checks the database before a change; sourced by `lib/az-common.sh` as `lib/database-guard.sh`.
+pub const EMBEDDED_DATABASE_GUARD_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/database-guard.sh");
+
+/// Disk facts, result and progress of the database job; sourced as `lib/database-update.sh`.
+pub const EMBEDDED_DATABASE_UPDATE_LIB: &str =
+    include_str!("../../../scripts/deployment/azure/lib/database-update.sh");
+
 fn validate_script_file(path: &Path) -> Result<PathBuf, &'static str> {
     let meta = fs::symlink_metadata(path).map_err(|_| "update_script_not_found")?;
     if meta.file_type().is_symlink() || !meta.is_file() {
@@ -96,6 +104,8 @@ fn materialize_update_script_bytes(content: &[u8]) -> Result<ResolvedUpdateScrip
             ("manual-changes.sh", EMBEDDED_MANUAL_CHANGES_LIB),
             ("private-endpoint.sh", EMBEDDED_PRIVATE_ENDPOINT_LIB),
             ("ai-model.sh", EMBEDDED_AI_MODEL_LIB),
+            ("database-guard.sh", EMBEDDED_DATABASE_GUARD_LIB),
+            ("database-update.sh", EMBEDDED_DATABASE_UPDATE_LIB),
         ] {
             let mut lib_opts = fs::OpenOptions::new();
             lib_opts.write(true).create_new(true);
@@ -313,10 +323,14 @@ mod tests {
         let vault = resolved.path().parent().expect("dir").join("lib/key-vault.sh");
         assert_eq!(fs::read_to_string(&vault).ok().as_deref(), Some(EMBEDDED_KEY_VAULT_LIB));
         // Every library that the script sources must be in the private copy, or the update cannot start.
-        let sourced: Vec<&str> = EMBEDDED_UPDATE_SCRIPT.lines().filter_map(|l| l.strip_prefix("# shellcheck source=")).collect();
-        assert!(sourced.contains(&"lib/manual-changes.sh"), "{sourced:?}");
+        let mut sourced: Vec<String> =
+            EMBEDDED_UPDATE_SCRIPT.lines().filter_map(|l| l.strip_prefix("# shellcheck source=")).map(String::from).collect();
+        let of_common = EMBEDDED_AZ_COMMON_LIB.lines().filter_map(|l| l.strip_prefix("# shellcheck source="));
+        sourced.extend(of_common.map(|name| format!("lib/{name}")));
+        assert!(sourced.contains(&String::from("lib/database-guard.sh")), "{sourced:?}");
+        assert!(sourced.contains(&String::from("lib/manual-changes.sh")), "{sourced:?}");
         for lib in sourced {
-            assert!(resolved.path().parent().expect("dir").join(lib).is_file(), "{lib} is not materialized");
+            assert!(resolved.path().parent().expect("dir").join(&lib).is_file(), "{lib} is not materialized");
         }
         let status = std::process::Command::new("bash")
             .arg("-n")

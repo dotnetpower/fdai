@@ -133,3 +133,19 @@ fn a_way_back_that_did_not_work_is_not_called_restored() {
     assert_eq!(update_failure_code(1, false), "update_failed");
     assert_eq!(update_failure_code(3, false), "update_guard_blocked");
 }
+
+#[test]
+fn the_database_result_and_its_progress_reach_the_page_and_not_the_log() {
+    let mut j = job();
+    feed(&mut j, &["FDAI_STAGE_START=database", "FDAI_DB_PROGRESS=3/12 0180_large.sql"]);
+    assert_eq!(j.database_progress, Some([3, 12]));
+    feed(&mut j, &[
+        r#"FDAI_DATABASE_JSON={"mode":"plan","result":"not_checked"}"#,
+        r#"FDAI_DATABASE_JSON={"mode":"update","result":"blocked","reason":"disk","grow_to_gb":128}"#,
+        "FDAI_DATABASE_JSON=not json",
+        "FDAI_DB_PROGRESS=9/0 x",
+    ]);
+    assert_eq!(j.database.as_ref().map(|d| (d["reason"].as_str(), d["grow_to_gb"].as_u64())), Some((Some("disk"), Some(128))));
+    assert_eq!(j.database_progress, None, "a count that cannot be true is not shown");
+    assert!(j.logs.is_empty());
+}

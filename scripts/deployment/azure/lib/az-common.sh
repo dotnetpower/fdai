@@ -323,6 +323,7 @@ run_aca_job_execution() {
     for i in $(seq 1 "$polls"); do
       ACA_JOB_STATUS="$(az containerapp job execution show -g "$RG" -n "$job" --job-execution-name "$ACA_JOB_EXEC" --query properties.status -o tsv 2>/dev/null || echo Running)"
       case "$ACA_JOB_STATUS" in Succeeded|Failed|Stopped|Degraded) return 0 ;; esac
+      [[ -z "${FDAI_ACA_POLL_HOOK:-}" ]] || "$FDAI_ACA_POLL_HOOK" "$job" "$ACA_JOB_EXEC"
       if [[ "$attempt" -lt 4 && "$i" -ge "${FDAI_ACA_JOB_START_POLLS:-15}" ]] && aca_job_waits_for_image "$job" "$ACA_JOB_EXEC"; then
         echo "[fdai-az] Job ${job} could not get its image yet (attempt ${attempt}/4; the private registry address may still be spreading) - starting it again..." >&2
         az containerapp job stop -g "$RG" -n "$job" --job-execution-name "$ACA_JOB_EXEC" -o none >/dev/null 2>&1 || true
@@ -1198,6 +1199,9 @@ fdai_secure_state_dir() {
 #
 # The runner is POSIX sh and needs only psql, awk, grep, sha256sum, and mktemp, so it runs in
 # both the Debian pgvector image and the Alpine migrator image.
+# shellcheck source=database-guard.sh
+source "${BASH_SOURCE[0]%/*}/database-guard.sh"
+
 fdai_ledger_migrator_script() {
   cat <<'FDAI_LEDGER_MIGRATOR_EOF'
 #!/bin/sh
@@ -1208,7 +1212,8 @@ CONN=""
 if [ -n "${FDAI_DATABASE_URL:-}" ] && [ -z "${PGHOST:-}" ]; then CONN="$FDAI_DATABASE_URL"; fi
 export PGOPTIONS="${PGOPTIONS:-} -c client_min_messages=warning"
 W="$(mktemp -d /tmp/fdai-mig-XXXXXX)"
-trap 'rm -rf "$W"' EXIT INT TERM
+trap 'rm -rf "$W"' EXIT
+trap 'exit 143' INT TERM
 q() { psql ${CONN:+"$CONN"} -X -q -v ON_ERROR_STOP=1 "$@"; }
 NONTX='CONCURRENTLY|ADD VALUE|VACUUM'
 # Split the bundle: $W/0.sql is the preamble, $W/<n>.sql is file n, $W/index lists "<n> <name>".
@@ -1249,6 +1254,41 @@ if awk '
   rmdir "$W/ord"
   rm -f "$W/remap"
   echo "[fdai-pg-migrator] NOTE: normalized legacy bundle order (services/0107 before services/0104)."
+fi
+FDAI_LEDGER_MIGRATOR_EOF
+  fdai_database_guard_script
+  cat <<'FDAI_LEDGER_MIGRATOR_EOF'
+# Only one migrator works on a database. This connection holds the lock until this program ends, however it ends.
+# A server that just restarts refuses connections for a moment, so a refused one is tried again.
+mkfifo "$W/lock.in"
+lock_connect() {
+  q -tA -f - < "$W/lock.in" > "$W/lock.out" 2>&1 &
+  exec 9> "$W/lock.in"
+}
+# Writing to a connection that ended would end this program without a reason.
+lock_ask() { (trap '' PIPE; echo "SELECT 'fdai_lock ' || pg_try_advisory_lock(7310582640113);" >&9) 2>/dev/null; }
+lock_connect
+i=0
+while ! grep -q '^fdai_lock true$' "$W/lock.out"; do
+  if [ "$i" -ge "${FDAI_DB_LOCK_WAIT:-60}" ]; then
+    if grep -q '^fdai_lock false$' "$W/lock.out"; then
+      [ -z "$GUARD" ] || blocked running
+      echo "[fdai-pg-migrator] ERROR: another migration of this database is still running. Wait until it ends and start again." >&2
+    else
+      tail -n 5 "$W/lock.out" >&2
+      [ -z "$GUARD" ] || blocked unreachable
+      echo "[fdai-pg-migrator] ERROR: the database did not accept a connection. Nothing was changed." >&2
+    fi
+    exit 5
+  fi
+  if [ $((i % 5)) -eq 0 ] || grep -q 'psql: error' "$W/lock.out"; then lock_ask || { exec 9>&-; lock_connect; lock_ask || true; }; fi
+  i=$((i + 1))
+  sleep 1
+done
+if [ -n "$GUARD" ]; then
+  guard_database
+  if [ -n "$GUARD" ]; then report ok; fi
+  if [ "$GUARD" = check ]; then exit 0; fi
 fi
 q -f "$W/0.sql"
 # Pre-create FDAI NOLOGIN runtime roles idempotently so fresh clusters never skip
@@ -1327,21 +1367,53 @@ FDAI_FP_EOF
   echo "[fdai-pg-migrator] Adopted files 1..${LAST} of $(wc -l < "$W/index") as already applied; applying the rest."
 fi
 q -tAc "SELECT name FROM public.fdai_schema_migrations;" > "$W/applied"
-APPLIED=0 SKIPPED=0
+SKIPPED=0
+TODO="$(awk -v r="$W/applied" 'BEGIN { while ((getline l < r) > 0) seen[l] = 1 } !($2 in seen)' "$W/index" | wc -l | tr -d ' ')"
+# An index that is built without blocking writers stays behind unusable when its build is interrupted, and
+# IF NOT EXISTS then takes it for a finished one.
+invalid_indexes() {
+  grep -oiE 'CREATE (UNIQUE )?INDEX CONCURRENTLY (IF NOT EXISTS )?[a-z0-9_.]+' "$1" | awk '{ print $NF }' | sort -u | while read -r idx; do
+    q -tAc "SELECT '$idx' FROM pg_index WHERE indexrelid = to_regclass('$idx') AND NOT indisvalid;"
+  done
+}
+# A waiting change holds up every query behind it. So it gives up soon, lets them pass, and tries again.
+apply_file() {
+  if grep -qiE "$NONTX" "$f"; then
+    invalid_indexes "$f" > "$W/invalid"
+    while read -r idx; do q -c "DROP INDEX CONCURRENTLY IF EXISTS $idx;" || return 1; done < "$W/invalid"
+    # An interrupted file starts again from its first statement, so what it already did must not stop it.
+    { echo "SET lock_timeout = '120s';"
+      sed -E 's/(CREATE (UNIQUE )?INDEX CONCURRENTLY )(IF NOT EXISTS )?/\1IF NOT EXISTS /Ig; s/(DROP INDEX CONCURRENTLY )(IF EXISTS )?/\1IF EXISTS /Ig' "$f"
+    } > "$W/run.sql"
+    q -v VERBOSITY=verbose -f "$W/run.sql" || return 1
+    if [ -n "$(invalid_indexes "$f")" ]; then echo "ERROR: an index of this file is not usable"; return 1; fi
+    q -c "$rec"
+  else
+    { echo "SET LOCAL lock_timeout = '10s';"; tx_body "$f"; printf '\n%s\n' "$rec"; } | q -v VERBOSITY=verbose --single-transaction -f -
+  fi
+}
 while read -r n name; do
   f="$W/$n.sql"
   if grep -qxF "$name" "$W/applied"; then SKIPPED=$((SKIPPED + 1)); continue; fi
   sha="$(sha256sum "$f" | cut -d' ' -f1)"
   rec="INSERT INTO public.fdai_schema_migrations (name, sha256, mode) VALUES ('$name', '$sha', 'applied') ON CONFLICT (name) DO NOTHING;"
-  rc=0
-  if grep -qiE "$NONTX" "$f"; then
-    { q -f "$f" && q -c "$rec"; } > "$W/log" 2>&1 || rc=$?
-  else
-    { cat "$f"; printf '\n%s\n' "$rec"; } | q --single-transaction -f - > "$W/log" 2>&1 || rc=$?
-  fi
+  [ -z "$GUARD" ] || echo "FDAI_DB_PROGRESS=$((APPLIED + 1))/$TODO $name"
+  try=1
+  while :; do
+    rc=0
+    apply_file > "$W/log" 2>&1 || rc=$?
+    [ "$rc" -ne 0 ] || break
+    [ "$(reason_for "$(sql_state "$W/log")")" = busy ] && [ "$try" -lt "${FDAI_DB_LOCK_TRIES:-20}" ] || break
+    echo "[fdai-pg-migrator] '$name' waits for other work on its tables (try $try)."
+    try=$((try + 1))
+    sleep "${FDAI_DB_LOCK_PAUSE:-5}"
+  done
   if [ "$rc" -ne 0 ]; then
+    state="$(sql_state "$W/log")"
+    report failed "$(reason_for "$state")" "$state" "$(error_field "$W/log" TABLE)" "$(error_field "$W/log" CONSTRAINT)" "$name"
     echo "[fdai-pg-migrator] ERROR: migration '$name' failed (exit=$rc):" >&2
-    tail -n 20 "$W/log" >&2
+    # DETAIL can hold stored values.
+    grep -vE '^DETAIL:' "$W/log" | tail -n 20 >&2
     exit 3
   fi
   APPLIED=$((APPLIED + 1))
@@ -1368,12 +1440,13 @@ END
 \$fdai_grants\$;"
 TABLE_COUNT="$(q -tAc "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public';")"
 echo "[fdai-pg-migrator] applied=${APPLIED} already_recorded=${SKIPPED} public_tables=${TABLE_COUNT} ledger_total=${RECORDED_COUNT}"
+report updated
 echo "$TABLE_COUNT" | grep -Eq '^[1-9][0-9]*$'
 FDAI_LEDGER_MIGRATOR_EOF
 }
 
 # Prints a /bin/sh -c command that materializes the ledger migrator and runs it against $1
-# (default /tmp/fdai-migrations.sql). Use it to override the entrypoint of prebuilt migrator
+# (default /tmp/fdai-migrations.sql). FDAI_DB_GUARD turns on the check of database-guard.sh. Use it to override the entrypoint of prebuilt migrator
 # images whose baked fdai-run-migrations.sh still replays the whole bundle.
 fdai_ledger_migrator_cmd() {
   local sql="${1:-/tmp/fdai-migrations.sql}" b64

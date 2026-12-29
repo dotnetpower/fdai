@@ -77,6 +77,9 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
         allow_rollback: false,
         override_lifecycle_agent: false,
         accept_network_changes: false,
+        check_database: false,
+        accept_database_changes: false,
+        grow_database_disk: None,
         installation_report: None,
     };
     let test_pk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=";
@@ -115,6 +118,25 @@ fn build_update_console_argv_validates_inputs_and_supports_dry_run_and_only() ->
             );
         }
     }
+
+    // The trial in the database belongs to a check that includes the database change.
+    let trial = AzureDirectUpdateRequest { check_database: true, skip_migrations: false, grow_database_disk: Some(128), ..req.clone() };
+    let build = |r: &AzureDirectUpdateRequest| build_update_console_argv(r, "https://hub.msfdai.com", false, Some(test_pk));
+    let (argv, _, _, _) = build(&trial).map_err(|e| e.code)?;
+    assert!(argv.contains(&String::from("--check-database")));
+    assert!(argv.windows(2).any(|w| w == ["--grow-database-disk", "128"]));
+    assert!(!argv.contains(&String::from("--accept-database-changes")));
+    let live = AzureDirectUpdateRequest { check_database: false, accept_database_changes: true, dry_run: false, ..trial.clone() };
+    assert!(build(&live).map_err(|e| e.code)?.0.contains(&String::from("--accept-database-changes")));
+    for (wrong, code) in [
+        (AzureDirectUpdateRequest { dry_run: false, ..trial.clone() }, "database_check_needs_a_check"),
+        (AzureDirectUpdateRequest { skip_migrations: true, ..trial.clone() }, "database_check_needs_a_check"),
+        (AzureDirectUpdateRequest { grow_database_disk: Some(100), ..trial.clone() }, "invalid_database_disk_size"),
+    ] {
+        assert_eq!(build(&wrong).err().map(|e| e.code).as_deref(), Some(code));
+    }
+    let sizes = DATABASE_DISK_SIZES_GB.map(|gb| gb.to_string()).join(" ");
+    assert!(crate::hub_update_exec::EMBEDDED_DATABASE_UPDATE_LIB.contains(&format!("FDAI_DB_DISK_SIZES=\"{sizes}\"")));
 
     let bad_rg = AzureDirectUpdateRequest {
         resource_group: String::from("--bad-flag"),
@@ -168,6 +190,9 @@ fn only_a_preview_without_a_subscription_takes_the_signed_in_one() -> Result<(),
         allow_rollback: false,
         override_lifecycle_agent: false,
         accept_network_changes: false,
+        check_database: false,
+        accept_database_changes: false,
+        grow_database_disk: None,
         installation_report: None,
     };
     assert!(needs_dry_run_subscription(&req));
@@ -219,6 +244,9 @@ fn apply_update_output_line_tracks_stages_plan_items_and_rollback() {
         stage_log: Vec::new(),
         rollouts: Vec::new(),
         manual_changes: Vec::new(),
+        check_database: false,
+        database: None,
+        database_progress: None,
         log_file: None,
         started_at: String::from("2026-12-23T00:00:00Z"),
         finished_at: None,
@@ -406,6 +434,28 @@ fn persisted_update_lock_rejects_concurrent_runs_until_released_or_expired() -> 
 }
 
 #[test]
+fn only_the_run_that_holds_the_lock_renews_it() -> Result<(), String> {
+    let hub = LifecycleHubState::open_ephemeral("https://hub.msfdai.com");
+    let soon = now_unix_secs() + 60;
+    let lock = AzureUpdateLockRecord {
+        job_id: String::from("job-1"),
+        resource_group: String::from("rg-a"),
+        subscription_id: String::from("sub-1"),
+        actor: String::from("tester"),
+        dry_run: false,
+        started_at: format_utc_rfc3339_now(),
+        expires_at_unix: soon,
+    };
+    let key = acquire_update_lock(&hub, lock, Value::Null).map_err(|e| e.code)?;
+    let until = |hub: &LifecycleHubState| hub.data.read().ok().and_then(|g| g.azure_update_locks.get("sub-1/rg-a").map(|l| l.expires_at_unix));
+    renew_update_lock(&hub, &key, "job-2").map_err(|e| e.code)?;
+    assert_eq!(until(&hub), Some(soon));
+    renew_update_lock(&hub, &key, "job-1").map_err(|e| e.code)?;
+    assert!(until(&hub).is_some_and(|at| at >= soon + 3_600));
+    Ok(())
+}
+
+#[test]
 fn direct_update_state_write_failure_is_surfaced() -> Result<(), String> {
     let dir = crate::hub_security_helpers::create_secure_temp_dir("fdai-azupd-fail").map_err(String::from)?;
     let hub = LifecycleHubState::open_with_paths(
@@ -475,6 +525,9 @@ fn ingest_update_log_tracks_auth_preflight_repair_and_boundary_verification() {
         stage_log: Vec::new(),
         rollouts: Vec::new(),
         manual_changes: Vec::new(),
+        check_database: false,
+        database: None,
+        database_progress: None,
         log_file: None,
         started_at: String::from("2026-12-24T00:00:00Z"),
         finished_at: None,
