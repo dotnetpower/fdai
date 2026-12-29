@@ -30,6 +30,7 @@ pub mod cost_containment_runbook;
 pub mod entra_directory_rules;
 pub mod extended_control_rules;
 pub mod identity_sources;
+pub mod network_egress;
 pub mod periodic_and_extended_rules;
 pub mod readiness;
 mod readiness_intake;
@@ -84,6 +85,9 @@ pub use extended_control_rules::{
 };
 pub use identity_sources::{
     IdentityKindStatus, IdentityRecordKind, IdentityRecordSource, IdentitySourceStatus,
+};
+pub use network_egress::{
+    AzureEgressSample, EgressBypass, EgressEvidence, EgressPath, EgressWatch, FirewallThreatSample, WayOut,
 };
 pub use periodic_and_extended_rules::{
     evaluate_extended_controls, evaluate_periodic_controls, is_suspicious_i5_filename,
@@ -523,6 +527,8 @@ pub struct MandatoryMonitoringInput {
     pub kv_access_samples: Vec<KeyVaultAccessSample>,
     pub aoai_usage_samples: Vec<AoaiUsageWindowSample>,
     pub egress_flow_samples: Vec<EgressFlowSample>,
+    /// Firewall threats, transfers to Azure addresses, and changes of the way to the internet.
+    pub egress_evidence: EgressEvidence,
     pub cost_usage_spikes: Vec<CostUsageSpikeSample>,
     pub defender_postures: Vec<DefenderPlanPosture>,
     pub telemetry_table_health: Vec<TelemetryTableHealth>,
@@ -594,6 +600,12 @@ pub fn evaluate_mandatory_monitoring(
 
     // Section 3 (remaining Identity, Network, Cost, Defender, Telemetry health controls)
     evaluate_extended_controls(input, policy, &mut findings);
+    network_egress::evaluate_network_egress(
+        &input.egress_evidence,
+        &input.arm_events,
+        policy.egress_high_volume_bytes,
+        &mut findings,
+    );
 
     // Before duplicates are merged: a late event would otherwise vanish in a newer, already judged one.
     if let Some(current) = &input.current_arm_event_keys {

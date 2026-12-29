@@ -1,7 +1,7 @@
 ---
 title: 필수 보안 관제 기준
 translation_of: mandatory-security-monitoring.md
-translation_source_sha: 1201f13dc8177c987508ab3b7f720de7ccc5e231
+translation_source_sha: 7575aca8bba5d81934f5ff98a884e4e038510cf9
 translation_revised: 2026-12-29
 ---
 # 필수 보안 관제 기준
@@ -147,6 +147,24 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
   허용합니다. 그 밖의 스토리지, 앱, Key Vault, 레지스트리 주소는 `mandatory_allowed_egress_domains`에
   추가하지 않는 한 알리며, 전송량 한도를 넘는 통신은 주소와 상관없이 모두 알립니다. `windows.net`처럼
   여러 고객이 함께 쓰는 접미사는 다른 사람의 스토리지까지 허용하므로 추가하지 마세요.
+  - *나가는 길마다 따로 판단합니다.* FDAI는 Azure Resource Graph에서 네트워크, 경로 테이블, 흐름 로그를
+    읽어 각 네트워크가 바로 나가는지, Azure Firewall이나 다른 회사의 방화벽 또는 장비, 게이트웨이를 지나
+    나가는지 보여 줍니다. 허용한 통신의 기록이 하루 안에 들어온 길만 감시 중으로 봅니다. 감시하지 못하는
+    길이 하나라도 있으면 `ex-04`는 정상이 아니며, `/readiness`에 `egress_paths_unwatched`와
+    `egress_paths`가 나옵니다.
+  - *다른 회사의 방화벽*은 `CommonSecurityLog`에서 CEF 공통 항목으로 읽으므로 제품별 설정이 필요 없습니다.
+    허용한 통신은 Azure Firewall의 기록과 똑같이 판단합니다. 막지 않은 위협은 High, 밖으로 나가다 막힌
+    위협은 Medium으로 알립니다. 인터넷에서 들어오다 막힌 위협은 알리지 않습니다. Palo Alto Cloud NGFW처럼
+    다른 테이블에 기록하는 제품은 흐름 로그로만 살펴봅니다.
+  - *Microsoft 소유 주소*는 모든 고객이 함께 씁니다. 이 주소로 많은 데이터를 보내면 알리되, 같은 시간에 내
+    스토리지 계정이 비슷한 양을 받았으면 알리지 않습니다. 다른 사람의 스토리지로 보낸 적은 양은 흐름 로그로
+    구분할 수 없습니다.
+  - *앱*(App Service, Functions, Container Apps, Container Instances)은 흐름 로그가 없으므로 방화벽 로그가
+    필요합니다.
+  - *한계.* BGP나 Virtual WAN에서 받은 경로는 경로 테이블에 없으므로 바로 나가는 네트워크로 표시됩니다.
+    두 네트워크가 함께 쓰는 주소는 어느 쪽에도 넣지 않습니다.
+  - *FDAI가 저장하는 것.* 원본 기록은 Log Analytics에 그대로 둡니다. FDAI 데이터베이스에는 나가는 길 목록,
+    길마다 마지막 기록이 들어온 시각, 알림만 저장합니다.
 - **고위험 실시간 알림 (`ex-05`):**
   [`infra/modules/observability/monitoring/main.tf`](../../../infra/modules/observability/monitoring/main.tf)의
   전용 `security_critical` Action Group을 통해 Teams Webhook + SMS + FDAI Ingress Webhook으로
@@ -192,7 +210,7 @@ KST 심야 `00:00-06:00`, 10분 슬라이딩 반복, `Failed`/`Denied` 반복 �
 | `al-27` | 외부 테넌트에 구독 관리 위임(Lighthouse) |
 | `al-28` | Automation 런북, 웹훅, 배포 스크립트 변경 |
 | `al-29` | 데이터 저장소, 메시징, 레지스트리 키 조회 |
-| `al-30` | WAF·방화벽 정책 약화 또는 삭제 |
+| `al-30` | WAF·방화벽 정책 약화 또는 삭제, 인터넷으로 나가는 길에 있는 장비 삭제, 방화벽을 지나지 않게 된 서브넷 |
 | `al-31` | 미승인 GPU·고비용 컴퓨팅 |
 | `al-32` | 로그 저장소 삭제, 영구 삭제, 보존 기간 단축 |
 | `ex-12` | 한 호출자가 10분 안에 대량 삭제 |
@@ -511,7 +529,7 @@ Azure Monitor Action Group 웹훅은 HTTPS `?code=`/`?token=` 또는 Entra `aad_
 | Entra ID P2 라이선스 또는 테넌트 수준 Entra 진단 설정 미연동 | `al-12`, `ex-01`, `ex-02`, `ex-07`, `ex-08`, `ex-13..15` | `AADUserRiskEvents`, `SigninLogs`, `AuditLogs`(테넌트 루트 `elevateAccess` 포함), SP/MI 로그인 테이블 공백(구독 Policy 배포 불가) | 24시간 침묵 시 `degraded_telemetry_silence` 표시, `/readiness` 및 Terraform 출력에 테넌트 선행 조건 경고 |
 | Entra 조건부 액세스(CA) MFA 정책 미적용 | `ex-02` | MFA 없는 로그인은 탐지되나 사전 차단은 미동작 | `ex-02` 외부 선행 조건에 명시 |
 | 기존 리소스 Azure Policy DINE Remediation Task 미실행 (6개 정책) | `pq-01`, `pq-03`, `ex-09`, `ex-10` | DINE은 신규 리소스에만 자동 적용되므로 기존 리소스 로그 누락 | DINE MI에 `Monitoring Contributor` + `Log Analytics Contributor` 자동 부여 후 6개 정책(Activity Log, App Service, 슬롯, Function App, Key Vault, AOAI) Remediation 1회 실행 |
-| Azure Firewall 진단 로그 / VNet Flow Logs(`NTANetAnalytics`) 미활성 | `ex-04` | 아웃바운드 통신 테이블 공백(`AZFW*`, 레거시 `AzureDiagnostics`, `NTANetAnalytics`) | 24시간 침묵 워치독 및 `prereq_network_egress_telemetry` 경고 표시 |
+| Azure Firewall 진단 로그 / VNet Flow Logs(`NTANetAnalytics`) 미활성 | `ex-04` | 아웃바운드 통신 테이블 공백(`AZFW*`, 레거시 `AzureDiagnostics`, `NTANetAnalytics`) | 24시간 침묵 워치독 및 `prereq_network_egress_telemetry`, `egress_paths_unwatched` 경고 표시 |
 | Defender 비용 Opt-in 플랜(`AppServices`, `AI`) 또는 Continuous Export 비활성 | `ex-11`, `al-17` | Defender 기본 탐지 및 `SecurityAlert` KQL 알람(`ex-11-defender-high-medium-alerts`) 미동작 | Terraform `mandatory_35_monitoring_readiness_warnings` 및 `/readiness`에 표시 |
 | `EX-06` Shadow/DryRun, `enable_mandatory_cost_runbook_rbac=false`, 폐쇄망 Automation PE/DNS, 또는 비용 데이터 지연 | `ex-06` | RiskGate 승인, 최소 권한 RBAC, 분리된 Webhook/`DSCAndHybridWorker` PE(`privatelink.azure-automation.net`) 또는 Hybrid Worker 구성 전까지 DryRun만 수행, 비용 데이터는 수 시간 지연 | Terraform 출력 및 `/readiness`에 표시, 즉각 탐지는 5분 사용량 메트릭 활용 |
 | `mandatory_policy_enforcement_mode = "Audit"`(`"Deny"` 미전환) | `al-08`, `al-10`, `al-18`, `ex-04` | Azure Policy가 위반 기록만 남기고 리소스 생성을 차단하지 않음(`GuardWebAppVnetRouteAll`의 `"Deny"` 전환 시 VNet 미통합 사이트 생성도 차단됨) | Terraform 출력에 표시, 안정화 후 `"Deny"` 전환 |

@@ -150,6 +150,7 @@
 .rx-probs i{width:8px;height:8px;border-radius:2px;background:var(--c)}.rx-probs em{font-style:normal;font-size:12.5px;color:var(--cs-text-muted)}
 .rx-nf{width:100%;height:34px;margin-top:10px;border:1px solid var(--cs-hairline-strong);border-radius:6px;background:var(--cs-card);color:var(--cs-text);padding:0 10px;font:inherit;font-size:13px}
 .rx-res li[hidden]{display:none}
+.rx-ways li{display:block}.rx-ways :is(b,span){display:block;text-align:left;max-width:none;line-height:1.6}
 @media(max-width:1280px){.rx-cat.is-open{grid-template-columns:200px minmax(0,1fr)}.rx-cat .rx-panel{position:fixed;z-index:60;right:0;top:50px;bottom:48px;width:min(420px,100vw);border-radius:0;box-shadow:var(--cs-shadow-lg);max-height:none!important}}
 @media(max-width:860px){.rx-cat,.rx-cat.is-open{grid-template-columns:minmax(0,1fr);gap:12px}.rx-side{position:static;flex-direction:row;overflow-x:auto}.rx-side button{flex:none;border:1px solid var(--cs-hairline);background:var(--cs-card);grid-template-columns:18px auto auto}.rx-cat .rx-th,.rx-cat .rx-tr{grid-template-columns:minmax(0,1fr) 72px!important}.rx-cat :is(.rx-th,.rx-tr)>span:is(:nth-child(2),:nth-child(3)){display:none}.rx-seg{margin-left:0}.rx-row.is-child{padding-left:28px;grid-template-columns:28px minmax(0,1fr) 16px}.rx-row.is-child .rx-n{grid-column:2;grid-row:2}.rx-row.is-group .rx-badge{grid-column:2;grid-row:2;justify-self:start}.rx-pager{flex-wrap:wrap}.rx-tabs{overflow-x:auto}}
 @media(max-width:720px){.rx-seg button{padding:0 9px;font-size:13px}.rx-seg{max-width:100%}}

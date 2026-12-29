@@ -668,6 +668,9 @@ fn flex_consumption_apps_use_function_execution_metrics() {
 #[path = "outage_tests.rs"]
 mod outage;
 
+#[path = "egress_lane_tests.rs"]
+mod egress;
+
 mod multi_workspace {
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::atomic::{AtomicUsize, Ordering};

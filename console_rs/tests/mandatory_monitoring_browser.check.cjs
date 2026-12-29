@@ -108,6 +108,7 @@ async function open(browser, origin, url, fx, viewport = { width: 1440, height: 
     if (pathname.endsWith("/mandatory-controls")) return send({ total: CATALOG.length, tiers: { core: 35, extended: 15 }, controls: CATALOG });
     if (pathname.endsWith("/rules/index")) return send({ data: { measurement_status: "measured", scope: null, checked_at_ms: 1, named_per_rule: 200, rules: RULES, hits: {}, findings: [] } });
     if (pathname.endsWith("/mandatory-monitoring-alert-intake")) return send(fx.intake);
+    if (pathname.endsWith("/settings/logs/flow") && fx.flow) return send(fx.flow);
     return route.fulfill({ status: 503, contentType: "application/json", body: "{}" });
   });
   await p.goto(origin + url, { waitUntil: "load" });
@@ -312,6 +313,34 @@ async function intake(browser, origin) {
   await p.context().close();
 }
 
+/** Networks that leave over a firewall of another vendor, over none, and one that hosts apps. */
+async function waysOut(browser, origin) {
+  const PANEL = "#rx .rx-panel";
+  const way = (name, way_out, watch, more = {}) => ({ network_id: `/subscriptions/s/resourcegroups/rg/providers/microsoft.network/virtualnetworks/${name}`, subscription_id: "s", subnets: ["one", "two"], way_out, guard_id: "", hop: "", apps: false, flow_log: false, watch, watched_by: [], ...more });
+  const egress_paths = [
+    way("vnet-app", "appliance", "watched", { guard_id: "/subscriptions/s/virtualmachines/vm-firewall", hop: "10.0.0.4" }),
+    way("vnet-web", "appliance", "blocked_only", { guard_id: "/subscriptions/s/virtualmachines/vm-firewall", hop: "10.0.0.4", apps: true }),
+    way("vnet-test", "direct", "unwatched"), way(EVIL, "unknown_hop", "waiting", { hop: "10.0.9.9", subnets: [EVIL] }),
+  ];
+  const cause = { code: "egress_paths_unwatched", severity: "warning", controls: ["fdai.mon.ex-04"], policy_key: "egress_paths", title_en: "t", title_ko: "t", summary_en: "s", summary_ko: "s" };
+  const readiness = { ...LIVE, egress_paths, console_summary: { ...LIVE.console_summary, causes: [...LIVE.console_summary.causes, cause] } };
+  const flow = { item: "flow", workspace_configured: true, workspaces: [{ id: "/w", name: "log" }], targets: [], target_total: 4, may_change: true, last: null };
+  for (const lang of ["ko", "en"]) {
+    const p = await open(browser, origin, "/governance/rules?framework=mandatory-monitoring", { readiness, flow, lang }, lang === "en" ? { width: 390, height: 844 } : undefined);
+    await p.click('#rx [data-open="setup:flow"]');
+    await p.waitForSelector(`${PANEL} .rx-ways`);
+    const body = await p.innerText(PANEL);
+    const words = lang === "ko" ? ["4개 중 1개 감시 중", "vm-firewall", "막은 통신만 보임", "CommonSecurityLog"] : ["1 of 4 ways", "vm-firewall", "Only blocked traffic seen", "CommonSecurityLog"];
+    check(`ways out are listed (${lang})`, words.every((w) => body.includes(w)), body);
+    check(`unwatched ways come first (${lang})`, (await p.innerText(`${PANEL} .rx-ways li:last-child`)).includes("vnet-app"));
+    check(`no error, no foreign markup, fits (${lang})`, !p.errors.length && !(await p.evaluate(() => window.__xss)) && await fits(p, PANEL), p.errors);
+    if (lang === "en") check("no Korean in English", !HANGUL.test(await p.innerText(`${PANEL} .rx-ways`)));
+    await p.locator(`${PANEL} .rx-ways`).scrollIntoViewIfNeeded();
+    await shot(p, `ways-out-${lang}`, PANEL);
+    await p.context().close();
+  }
+}
+
 (async () => {
   let playwright;
   try {
@@ -334,7 +363,7 @@ async function intake(browser, origin) {
     console.error(`needs-infrastructure: ${e.message.split("\n")[0]}`);
     process.exit(2);
   }
-  for (const [name, run] of Object.entries({ readiness, definitions, intake })) {
+  for (const [name, run] of Object.entries({ readiness, definitions, intake, waysOut })) {
     try {
       await run(browser, origin);
     } catch (e) {
