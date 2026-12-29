@@ -2,7 +2,7 @@
 title: Lifecycle Hub 시작하기
 description: 로컬 PC, SSH/Bastion 터널을 통한 Azure Linux VM, 또는 Azure 상시 서비스로 FDAI Lifecycle Hub를 설치하고 실행합니다.
 translation_of: lifecycle-hub-get-started.md
-translation_source_sha: eaf4ac5cf016140554344e80ff3d8365fbcd9519
+translation_source_sha: 4c397a0142d0d5b45449c5922336a586ae2f57cb
 translation_revised: 2026-12-29
 ---
 
@@ -634,13 +634,17 @@ Lifecycle Hub로 FDAI 관리 콘솔(ACA 또는 AKS)을 배포한 뒤에는 단�
 저장소 스크립트, 또는 Lifecycle Hub 웹 UI를 사용해 `https://hub.msfdai.com`의 최신 게시(미회수)
 릴리스로 직접 업데이트할 수 있습니다.
 
-### Release Hub 서명 공개 키 확보 (필수)
+### Release Hub 서명 공개 키
 
 업데이트 도구는 Release Hub 카탈로그의 Ed25519 서명을 검증하며 **실패 시 차단(fail-closed)**
-방식으로 동작합니다. 반드시 `--hub-public-key <path-or-base64>`를 지정하거나
-`FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 export해야 합니다. 키가 없으면 스크립트는
-`Release Hub Ed25519 public key is required` 메시지를 출력하고 Azure를 변경하기 전에 종료 코드
-`2`로 종료합니다.
+방식으로 동작합니다. `https://hub.msfdai.com`의 공개 키는 `fdai-hub`와 업데이트 스크립트에 들어
+있으므로 키를 입력하거나 만들 필요가 없습니다.
+
+다른 Release Hub를 쓰거나, `hub.msfdai.com`이 새 서명 키를 공지했는데 `fdai-hub`가 그보다 오래된
+경우에만 키가 필요합니다. `--hub-public-key <path-or-base64>`를 지정하거나
+`FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 export하세요. 직접 지정한 키가 기본으로 들어 있는 키보다
+우선합니다. 다른 Release Hub의 키가 없으면 스크립트는 `Release Hub Ed25519 public key is required`
+메시지를 출력하고 Azure를 변경하기 전에 종료 코드 `2`로 종료합니다.
 
 Release Hub는 `GET /v1/catalog/public-key`에서 공개 키를 JSON으로 제공합니다. 응답에는 `key_id`,
 `algorithm`(`Ed25519`), `public_key_b64`(32바이트 원시 키의 base64), `public_key_pem`이 포함됩니다.
@@ -744,7 +748,7 @@ fdai-hub update-console --resource-group "$FDAI_RG" \
 | 플래그 | 기본값 | 설명 |
 |--------|--------|------|
 | `--resource-group`, `-g` | 필수 | FDAI Console 설치가 있는 기존 리소스 그룹. |
-| `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 키(base64, 원시 키 파일 또는 PEM 파일). `--allow-unsigned`가 아니면 필수. |
+| `--hub-public-key <path-or-base64>` | `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64` | Release Hub Ed25519 키(base64, 원시 키 파일 또는 PEM 파일). `https://hub.msfdai.com`의 키는 기본으로 들어 있으며, 다른 Release Hub는 `--allow-unsigned`가 아니면 필수. |
 | `--allow-unsigned` | 꺼짐 | 실습 전용: 카탈로그 서명 검증을 건너뛰고, 올바른 서명이 없는 이미지도 허용. |
 | `--subscription`, `-s` | 현재 `az` 구독 | 모든 ARM 조회/변경을 이 구독으로 한정합니다. Azure CLI 전역 기본 구독은 바꾸지 않습니다. |
 | `--runtime`, `-r` | `auto` | `auto`, `aca`, `aks` 중 하나. `auto`는 설치된 런타임을 자동 감지합니다. |
@@ -790,8 +794,8 @@ Lifecycle Agent 감지 또는 업데이트를 실패하게 만들 직접 변경.
   DB 마이그레이션 단계에서는 취소할 수 없습니다.
 - **상태 조회:** Hub에 연결할 수 없으면 조회 간격을 점차 늘리고, 연결이 복구될 때까지 패널에
   "status unavailable since ..."(상태 확인 불가 시작 시각)를 표시합니다.
-- **409 `catalog_trust_not_configured`:** Hub에 신뢰하는 Release Hub 공개 키가 없습니다. 한 번만
-  등록하면 됩니다. **Release Hub · 신뢰**를 열어 표시된 키 ID를 Release Hub의 신뢰 화면과 대조하고,
+- **409 `catalog_trust_not_configured`:** Hub가 `hub.msfdai.com`이 아닌 Release Hub에 연결되어 있고
+  그 공개 키가 없습니다. 한 번만 등록하면 됩니다. **Release Hub · 신뢰**를 열어 표시된 키 ID를 Release Hub의 신뢰 화면과 대조하고,
   **검토용으로 입력란 채우기**를 누른 뒤 사유를 적고 **서명 공개 키 승인 및 등록**을 누르세요. CLI에서는
   `--hub-public-key`로 지정합니다.
 
@@ -854,7 +858,7 @@ dry-run 결과를 검토한 뒤 `--dry-run` 대신 `--yes`로 다시 실행합�
 
 | 증상 | 원인 및 해결 |
 |------|--------------|
-| 종료 코드 `2`: `Release Hub Ed25519 public key is required` | 서명 키가 없습니다. `--hub-public-key`를 지정하거나 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 export하세요([Release Hub 서명 공개 키 확보](#release-hub-서명-공개-키-확보-필수) 참고). |
+| 종료 코드 `2`: `Release Hub Ed25519 public key is required` | 서명 키가 없습니다. `--hub-public-key`를 지정하거나 `FDAI_CUSTOMER_RELEASE_PUBLIC_KEY_B64`를 export하세요([Release Hub 서명 공개 키](#release-hub-서명-공개-키) 참고). |
 | `live_execute_not_enabled` (HTTP 403) | 웹 UI 실제 업데이트에는 `FDAI_BOOTSTRAP_EXECUTE=1`로 시작한 `fdai-hub`가 필요합니다. 다시 시작하거나 반환된 CLI 명령을 실행하세요. |
 | `catalog_trust_not_configured` (HTTP 409) | Hub에 카탈로그 신뢰/공개 키가 설정되지 않았습니다. Release Hub 연결 / 카탈로그 신뢰에서 설정하거나 CLI에서 `--hub-public-key`를 사용하세요. |
 | `Lifecycle Agent detected` (종료 코드 `3`) | Lifecycle Agent가 이 리소스 그룹을 조정(reconcile)하고 있어 수동 업데이트를 덮어쓸 수 있습니다. Lifecycle Hub로 릴리스를 승격하거나, 수동 업데이트가 의도된 경우 `--override-lifecycle-agent`를 지정하세요. |
