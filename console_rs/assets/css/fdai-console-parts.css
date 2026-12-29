@@ -123,6 +123,9 @@ a.fp-row:hover, button.fp-row:hover { background: var(--cs-hover-tint); }
 
 /* 6. Figures */
 .fp-figures { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: var(--fp-gap); min-width: 0; }
+/* Keeps the full height of the figures while they load, so the list below does not jump. */
+.panel-view .fp-figures { grid-template-rows: minmax(110px, auto); }
+.panel-view[data-parts] .fp-figures:empty, .panel-view[data-parts] [id$="Figures"]:empty { min-height: 110px; }
 .fp-figure {
   display: flex;
   flex-direction: column;
@@ -222,6 +225,7 @@ button.fp-item-btn { display: block; width: 100%; border: 0; background: none; f
 }
 @container (max-width: 680px) {
   .fp-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .panel-view .fp-figures { grid-template-rows: none; }
   .fp-figure { padding: 12px; }
   .fp-figure-value { font-size: var(--fp-text-figure-narrow); }
   .fp-card-head { padding: 12px 14px 8px; }

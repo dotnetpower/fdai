@@ -1122,11 +1122,11 @@
       }
       var intPart = " · " + integrityCheckText();
       if (lastPulseMeta.seq !== null) {
-        setBadge(badge, "live", "실시간 동기화 중" + intPart);
+        setBadge(badge, "live", "실시간");
         badge.setAttribute("data-ut-val", "실시간 동기화 중");
         syncStreamingIndicators(true);
       } else if (liveBridgeState.measurement_state === "measured") {
-        setBadge(badge, "live", "실측 연결됨" + intPart);
+        setBadge(badge, "live", "실시간");
         badge.setAttribute("data-ut-val", "실측 연결됨");
         syncStreamingIndicators(true);
       } else {

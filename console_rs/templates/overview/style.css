@@ -1761,6 +1761,9 @@
     .ov-res-card-head { align-items: center; }
     .ov-res-card-head > .fp-toolbar { margin-left: auto; }
     .ov-res-stamp { color: var(--cs-text-soft); font-size: var(--fp-text-meta); }
+    /* Keeps the place of the problem list while it loads. */
+    #ovResClusterPane:empty:not([hidden]) { min-height: 538px; }
+    #ovResProblems:empty, #ovResProblems:has(> .fp-loading) { min-height: 233px; }
     .ov-res-calm { margin: 0; padding: 4px 0; color: var(--cs-text-soft); }
     .ov-res-links { padding-top: 10px; }
     .ov-res-pager { justify-content: center; }

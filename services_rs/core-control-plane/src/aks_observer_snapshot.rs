@@ -67,10 +67,16 @@ pub(crate) fn listed_kinds() -> impl Iterator<Item = &'static str> {
     NAMESPACED.iter().chain(&CLUSTER_SCOPED).map(|listed| listed.kind)
 }
 
-/// The Kubernetes API as the observer Pod sees it.
+enum Token {
+    /// The projected token of a Pod. Kubernetes replaces it, so it is read again for every request.
+    File(PathBuf),
+    Bearer(String),
+}
+
+/// The Kubernetes API of one cluster, for reads only.
 pub struct ClusterApi {
     origin: String,
-    token_path: PathBuf,
+    token: Token,
     client: Client<ServiceHttpConnector, Body>,
 }
 
@@ -84,12 +90,17 @@ impl ClusterApi {
     /// Trusts only the cluster's own CA.
     pub fn new(host: &str, port: &str, ca_pem: &[u8], token_path: PathBuf) -> Result<Self, String> {
         let host = if host.contains(':') { format!("[{host}]") } else { String::from(host) };
-        Ok(Self {
-            origin: format!("https://{host}:{port}"),
-            token_path,
-            client: fdai_http_runtime::build_private_https_client(Some(ca_pem), false)
-                .map_err(|e| format!("cluster CA: {e}"))?,
-        })
+        Self::at(format!("https://{host}:{port}"), ca_pem, Token::File(token_path))
+    }
+
+    /// The API from outside of the cluster, with the token of an Entra identity.
+    pub(crate) fn from_outside(origin: String, ca_pem: &[u8], token: String) -> Result<Self, String> {
+        Self::at(origin, ca_pem, Token::Bearer(token))
+    }
+
+    fn at(origin: String, ca_pem: &[u8], token: Token) -> Result<Self, String> {
+        let client = fdai_http_runtime::build_private_https_client(Some(ca_pem), false).map_err(|e| format!("cluster CA: {e}"))?;
+        Ok(Self { origin, token, client })
     }
 
     /// Lists every kind in the allowed namespaces, or in the whole cluster when `namespaces` is `None`.
@@ -131,7 +142,7 @@ impl ClusterApi {
         let mut seen: BTreeSet<String> = BTreeSet::new();
         loop {
             let path = list_path(kind, namespace, resume.as_deref());
-            let (status, body) = self.get(&path).await?;
+            let (status, body) = self.get(&path, METADATA_ONLY, LIST_TIMEOUT).await?;
             match status {
                 StatusCode::OK => {}
                 StatusCode::FORBIDDEN => return Ok(false),
@@ -151,18 +162,20 @@ impl ClusterApi {
         }
     }
 
-    async fn get(&self, path: &str) -> Result<(StatusCode, Vec<u8>), String> {
-        // Kubernetes replaces the projected token, so it is read again for every request.
-        let token = tokio::fs::read_to_string(&self.token_path)
-            .await
-            .map_err(|e| format!("cannot read the cluster token: {e}"))?;
+    pub(crate) async fn get(&self, path: &str, accept: &str, limit: Duration) -> Result<(StatusCode, Vec<u8>), String> {
+        let token = match &self.token {
+            Token::Bearer(token) => token.clone(),
+            Token::File(path) => tokio::fs::read_to_string(path)
+                .await
+                .map_err(|e| format!("cannot read the cluster token: {e}"))?,
+        };
         let request = Request::builder()
             .uri(format!("{}{path}", self.origin))
-            .header("accept", METADATA_ONLY)
+            .header("accept", accept)
             .header("authorization", format!("Bearer {}", token.trim()))
             .body(Body::empty())
             .map_err(|_| String::from("cannot build the Kubernetes request"))?;
-        tokio::time::timeout(LIST_TIMEOUT, async {
+        tokio::time::timeout(limit, async {
             let response = self
                 .client
                 .request(request)

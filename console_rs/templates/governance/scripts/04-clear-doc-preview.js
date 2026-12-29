@@ -166,7 +166,7 @@
         setBadgeEl(
           badge,
           "live",
-          `실시간 연결 · ${resText} · ${lat}`,
+          "실시간",
           true
         );
         badge.setAttribute(
@@ -179,11 +179,11 @@
       }
       const srcSuffix = source === "postgres-direct" ? " · 실DB" : (source === "operator-service" ? " · 운영 API" : "");
       if (state === "measured") {
-        setBadgeEl(badge, "live", `Live 실측 연결${srcSuffix}`, true);
+        setBadgeEl(badge, "live", "실시간", true);
       } else if (state === "partial") {
         setBadgeEl(badge, "sre", `부분 실측${srcSuffix}`, true);
       } else if (state === "loading") {
-        setBadgeEl(badge, "neutral", "Live 실측 확인 중...", true);
+        setBadgeEl(badge, "neutral", "연결 확인 중", true);
       } else {
         setBadgeEl(badge, "neutral", "미측정 · 연결 대기", true);
       }

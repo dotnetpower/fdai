@@ -52,6 +52,8 @@ pub struct LookupResult {
     /// Newest observation time (ISO, UTC) of exactly these records.
     pub observed_at: String,
     pub series: Vec<LookupSeries>,
+    /// The resources are known, but none of them holds the settings that were asked for.
+    pub settings_unheld: bool,
     /// The records themselves name a confirmed cause.
     pub cause_recorded: bool,
     /// Counts per group, largest first, for the bars under the answer.

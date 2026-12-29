@@ -54,6 +54,7 @@
             </div>
             <div class="page-head-actions">
               <span class="cs-badge tone-neutral" id="liveStreamStatusBadge"><span class="cs-dot"></span>실시간 연결 확인 중...</span>
+              <span class="cs-badge tone-neutral" id="opsDataStateBadge" role="status"><span class="cs-dot"></span>연결 확인 중</span>
               <select class="cs-select" aria-label="Azure 구독 필터" data-sub-filter id="opsSubFilter">
                 <option value="all">구독: 전체 연결 구독</option>
               </select>
@@ -66,7 +67,6 @@
             <div class="ops-coverage-items">
               <span class="cs-badge tone-neutral" id="opsLiveMeasurementBadge"><span class="cs-dot"></span>Live 관측 상태 확인 중</span>
               <span class="ops-muted" id="opsLiveMeasurementDetail" data-ut-tip="운영 제어 서비스 실시간 연결 상태를 확인하고 있습니다. 미수집 값은 0으로 대체하지 않습니다.">실시간 연결 확인 중 · 미수집 0 대체 금지</span>
-              <span class="ops-muted" id="opsLivePulseFeed" hidden></span>
             </div>
             <div class="toolbar-inline">
               <span class="ops-mono ops-muted" id="opsLiveMeasurementEndpoint" hidden>/api/v1/operations/live</span>

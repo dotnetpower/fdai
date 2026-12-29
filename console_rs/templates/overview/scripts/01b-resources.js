@@ -642,7 +642,7 @@
         }
         const sig = `${resState.sub}|${resEpoch}|${document.documentElement.lang}`;
         if (resProblems.sig === sig) return;
-        if (!resProblems.items) host.replaceChildren(parts.loading(2));
+        if (!resProblems.items) host.replaceChildren(parts.loading(4));
         resProblems = { ...resProblems, sig };
         const url = `/api/v1/overview/resources?subscription=${encodeURIComponent(resState.sub || "all")}&resource_type=all&status=problem&lens=resource&limit=200&offset=0`;
         parts.fetchJson(url).then((v) => {
@@ -691,7 +691,12 @@
         host.replaceChildren(...rows);
       }
 
-      function renderResourceViews(liveReason, waiting) {
+      let resAnswered = false;
+
+      function renderResourceViews(liveReason, isWaiting) {
+        // Before the first answer the list is still on its way, which is not the same as "not measured".
+        if (liveResState.active || (liveReason && !isWaiting)) resAnswered = true;
+        const waiting = isWaiting || !resAnswered;
         ovWithParts(() => ovResKeepFocus(() => {
           const parts = window.FdaiParts;
           const measured = liveResState.active;
@@ -727,9 +732,9 @@
           document.getElementById("ovResTableTools").hidden = view !== "list";
           const pane = document.getElementById(panes[view]);
           if (!measured) {
-            const wait = () => (waiting ? parts.loading(4) : parts.state("unavailable", { text: liveReason, onRetry: () => hydrateActivePanel("resources", { force: true }) }));
+            const wait = () => (waiting ? parts.loading(12) : parts.state("unavailable", { text: liveReason, onRetry: () => hydrateActivePanel("resources", { force: true }) }));
             pane.replaceChildren(wait());
-            document.getElementById("ovResProblems").replaceChildren(waiting ? parts.loading(2) : parts.state("unavailable", {}));
+            document.getElementById("ovResProblems").replaceChildren(waiting ? parts.loading(4) : parts.state("unavailable", {}));
             document.getElementById("ovResCollection").replaceChildren(waiting ? parts.loading(2) : ovKvRow(parts.tx("상태", "State"), parts.tx("미측정", "Not measured")));
           } else if (!total) pane.replaceChildren(ovResEmpty());
           else if (view === "cluster") ovResDrawBands(pane);

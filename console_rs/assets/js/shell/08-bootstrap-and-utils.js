@@ -693,7 +693,7 @@
         img.setAttribute("decoding", "async");
         if (!img.hasAttribute("loading")) img.setAttribute("loading", "lazy");
       });
-      scope.querySelectorAll("button:not([aria-label]):not([aria-labelledby])").forEach((b) => {
+      scope.querySelectorAll("button:not([aria-label]):not([aria-labelledby]):not(.fp-more)").forEach((b) => {
         if (!(b.textContent || "").trim()) {
           b.setAttribute("aria-label", b.getAttribute("title") || b.getAttribute("data-tip") || "작업 버튼");
         }

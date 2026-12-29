@@ -1774,6 +1774,8 @@
     .ag-tj-facts strong { margin-left: 4px; color: var(--cs-text); font-weight: 600; }
 
     /* 6-Phase Circular Node Lifecycle Stepper */
+    /* Shows what follows only when the record is filled in, so nothing moves under the pointer. */
+    .ag-tj-phases:empty ~ * { visibility: hidden; }
     .ag-tj-phases {
       display: grid;
       grid-template-columns: repeat(6, minmax(0, 1fr));

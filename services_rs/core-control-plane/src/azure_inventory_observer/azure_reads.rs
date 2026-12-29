@@ -9,6 +9,10 @@ use fdai_domain_core::conversation_grounding::azure_reads::{checked_read, row_li
 use fdai_http_runtime::axum::{extract::State, http::HeaderMap, http::StatusCode, response::Response, Json};
 use fdai_http_runtime::{format_utc_rfc3339, json_no_store};
 
+mod app_checks;
+mod cluster;
+mod free_query;
+
 const DEADLINE: Duration = Duration::from_secs(22);
 /// Characters of one result.
 const MAX_CHARS: usize = 12_000;
@@ -176,7 +180,7 @@ impl Reader<'_> {
     async fn helped(&self, read: &Value, why: String) -> String {
         let asked = read["query"].as_str().unwrap_or("");
         let mut said = plain_error(&why, asked);
-        let path = [&read["path"], &read["resource"]].into_iter().find_map(Value::as_str).unwrap_or("");
+        let path = [&read["path"], &read["resource"], &read["target"]].into_iter().find_map(Value::as_str).unwrap_or("");
         if why.contains("NotFound") && !path.is_empty() {
             let parts: Vec<&str> = path.split('?').next().unwrap_or("").split('/').collect();
             let name = parts.iter().rposition(|part| part.eq_ignore_ascii_case("providers")).and_then(|at| parts.get(at + 3)).unwrap_or(&"");
@@ -765,6 +769,9 @@ impl Reader<'_> {
                 "activity" => self.activity(read).await,
                 "cost" => self.cost(read).await,
                 "logs" => self.logs(read).await,
+                "query" => self.free_query(read).await,
+                "diagnose" => self.diagnose(read).await,
+                "cluster" => self.cluster(read).await,
                 "access" => self.access(&strings(read, "roles")).await,
                 "health" => self.health().await,
                 "expiry" => self.expiry().await,

@@ -405,7 +405,7 @@
         badge: { text: s.status, tone: s.tone },
         meta: evTx(s.order + "번째 단계 · ", "Step " + s.order + " · ") + safeFormatTimezone(s.recordedAt, "full"),
         summary: s.body || evTx(s.actor + "의 처리 기록입니다. 자세한 내용은 남아 있지 않습니다.", "Work recorded by " + s.actor + ". No further details were stored."),
-        targets: s.target ? [{ name: s.target, type: (s.ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", sub: auditTargetGroup(s.ref) }] : [],
+        targets: s.target ? [{ name: s.target, ref: s.ref, type: (s.ref.match(/\/providers\/([^/]+\/[^/]+)\//i) || [])[1] || "", sub: auditTargetGroup(s.ref) }] : [],
         facts: [
           [evTx("담당", "Handled by"), s.actor],
           [evTx("시작 뒤 지난 시간", "Time since the start"), s.offset],

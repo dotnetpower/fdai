@@ -1754,6 +1754,7 @@ async fn operations_writes_accept_the_consoles_own_address_and_refuse_other_site
     let own = "https://console.example.com";
     for (path, body) in [
         ("alerts/decision", r#"{"alert_id":"a1","decision":"expected","reason":"x"}"#),
+        ("alerts/deleted-resources", r#"{"alert_ids":[]}"#),
         ("incidents", r#"{"title":"x","severity":"","subscription":"","resource":"","summary":""}"#),
         ("incidents/intervention", r#"{"correlation_id":"","action":"","reason":""}"#),
         (

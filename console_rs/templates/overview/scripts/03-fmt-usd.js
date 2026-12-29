@@ -407,7 +407,13 @@
         const norm = (v) => String(v || "").replace(/^\/+/, "").toLowerCase();
         const want = norm(targetId);
         const list = Array.isArray(items) ? items.filter((r) => r && typeof r === "object") : [];
-        return list.find((r) => norm(r.id) === want) || list.find((r) => norm(r.name) === want) || null;
+        const same = list.find((r) => norm(r.id) === want);
+        if (same) return same;
+        // Screens hide the subscription in different ways, so group and provider path decide when just one fits.
+        const path = (v) => (/(?:^|\/)resource-?groups?\/([^/]+\/providers\/.+)$/.exec(norm(v)) || [])[1] || "";
+        const place = path(targetId);
+        const near = place ? list.filter((r) => path(r.id) === place) : [];
+        return (near.length === 1 && near[0]) || list.find((r) => norm(r.name) === want) || null;
       }
       /* Search by the last path segment: the API limits the search text, and a full id can exceed it. */
       function ovLinkedResourceSearchUrl(targetId) {

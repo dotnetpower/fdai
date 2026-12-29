@@ -308,16 +308,18 @@ function loadWithDom() {
     constructor(value) { super(3); this.nodeValue = value; }
   }
   class FakeElement extends FakeNode {
-    constructor(...children) { super(1); this.tagName = "DIV"; this.attrs = new Map(); this.children = []; children.forEach((c) => this.append(c)); }
-    get childElementCount() { return this.children.filter((c) => c.nodeType === 1).length; }
-    append(child) { child.parentElement = this; this.children.push(child); observer?.records.push({ type: "childList", addedNodes: [child] }); }
+    constructor(...children) { super(1); this.tagName = "DIV"; this.attrs = new Map(); this.kids = []; children.forEach((c) => this.append(c)); }
+    get children() { return this.kids.filter((c) => c.nodeType === 1); }
+    get childElementCount() { return this.children.length; }
+    matches(list) { return list.split(", ").includes(`.${this.className}`); }
+    append(child) { child.parentElement = this; this.kids.push(child); observer?.records.push({ type: "childList", addedNodes: [child] }); }
     getAttribute(name) { return this.attrs.get(name) ?? null; }
     hasAttribute(name) { return this.attrs.has(name); }
     setAttribute(name, value) { this.attrs.set(name, value); }
     closest(selector) { for (let n = this; n; n = n.parentElement) if (selector === `.${n.className}`) return n; return null; }
   }
   const body = new FakeElement();
-  const flat = (n) => [n, ...(n.children || []).flatMap(flat)];
+  const flat = (n) => [n, ...(n.kids || []).flatMap(flat)];
   const document = {
     body, title: "", readyState: "complete", addEventListener() {}, contains: (n) => body.contains(n),
     documentElement: { lang: "ko", setAttribute() {} }, head: { appendChild() {} }, createElement: () => ({}),
@@ -373,6 +375,27 @@ test("a tooltip that repeats the text of its element follows the parts of that t
   assert.equal(other.getAttribute("title"), "Test two");
   i18n.apply("ko");
   assert.equal(copied.getAttribute("title"), "시험 하나시험 둘");
+});
+
+test("the English of a template is used after the console adds an icon, but not over other parts", () => {
+  const { i18n, window, body, FakeText, FakeElement } = loadWithDom();
+  window.__FDAI_I18N_CATALOG__ = {};
+  const make = (className) => {
+    const el = new FakeElement(new FakeText("시험 버튼"), new FakeElement());
+    el.children[0].className = className;
+    el.setAttribute("data-i18n-en", "Test button");
+    el.setAttribute("data-own-text", "title");
+    el.setAttribute("title", "시험 버튼");
+    body.append(el);
+    return el;
+  };
+  const [icon, part] = [make("cs-act-ico"), make("other")];
+  i18n.apply("en");
+  assert.equal(icon.kids[0].nodeValue, "Test button");
+  assert.equal(icon.getAttribute("title"), "Test button");
+  assert.equal(part.kids[0].nodeValue, "시험 버튼");
+  i18n.apply("ko");
+  assert.equal(icon.kids[0].nodeValue, "시험 버튼");
 });
 
 test("scripts that copy the text of an element into its tooltip name the tooltip", () => {

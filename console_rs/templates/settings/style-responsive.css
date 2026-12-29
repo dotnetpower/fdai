@@ -363,6 +363,12 @@
       vertical-align: middle;
       border-bottom: 1px solid color-mix(in srgb, var(--cs-hairline) 68%, transparent);
     }
+    /* Leaves room for the model name next to the side column. */
+    @media (max-width: 1420px) {
+      #slT1LatencyTable thead th,
+      #slT1LatencyTable tbody td { padding-inline: 7px; }
+      #slT1LatencyTable thead th[data-t1-sort="total"] { width: 92px !important; }
+    }
     #slT1LatencyTable tbody tr:last-child td {
       border-bottom: 0;
     }
